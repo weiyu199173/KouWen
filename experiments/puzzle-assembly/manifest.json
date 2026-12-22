@@ -1,0 +1,4341 @@
+{
+  "schemaVersion": 1,
+  "base": {
+    "sha": "0f04dfeb4670f2f4a9b63f1e76494181536f6b28",
+    "tree": "63a5d110a0cfc3a62ac5c70d9a8ee9c3f40f3090"
+  },
+  "official": {
+    "repo": "deepseek-ai/deepseek-harness",
+    "version": "0.3.0-rc.4",
+    "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+    "lockedScopedPackageCount": 379,
+    "sourceIndexNote": "106 个是固定源码位置的候选，105 已出现在锁文件；非逐包完整实现审计，非启用状态。"
+  },
+  "state": "static research inventory; no runtime assembly, no installation, no integration, no acceptance",
+  "workflow": {
+    "mainline": "TASKS 1.5→1.6→1.7→1.8，按原表和验收。不等待整块研究完成。",
+    "fusion": "独立分支持续搜集・源码证据・许可・边界・目标编号；按需移交碎片，可选静态组合。不启用实际权限，不改状态。",
+    "handoff": "主线按目标选取碎片，审查依赖/接收方/许可/权限，独立验证接口和真实效果后按原标准签核。"
+  },
+  "blocks": [
+    {
+      "id": "B1",
+      "title": "DSH 运行时、模型与授权",
+      "names": [
+        "agent",
+        "agent-loop",
+        "sdk-app",
+        "sdk-client",
+        "sdk-jsonrpc-server",
+        "sdk-minimal",
+        "llm",
+        "llm-deepseek-api-key",
+        "llm-pi-ai",
+        "llm-retry",
+        "token-meter",
+        "tools",
+        "tool-registry-native",
+        "user-approval",
+        "user-questions",
+        "tool-ask-user",
+        "sandbox",
+        "sandbox-policy",
+        "sandbox-local",
+        "sandbox-windows-acl",
+        "settings",
+        "credentials",
+        "credentials-local",
+        "session-log-deepseek",
+        "plugin-package-inventory-deepseek"
+      ],
+      "owner": "DSH manages session/agent/tool seams; KouWen manages identity, grants, request recipients and effects",
+      "seams": [
+        "packages/xk-agent/agent.ts",
+        "packages/xk-agent/desktop.patch.yml",
+        "desktop/assistant/dsh.py"
+      ]
+    },
+    {
+      "id": "B2",
+      "title": "实时语音、视觉感知与时间轴",
+      "names": [
+        "experimental-speech-to-text",
+        "experimental-speech-to-text-sensevoice",
+        "experimental-api-speech-to-text",
+        "speech-to-text-deepseek",
+        "text-to-speech",
+        "text-to-speech-deepseek",
+        "attachment-local",
+        "timeline"
+      ],
+      "owner": "KouWen local time axis and recording permission; only one allowed provider route at each transfer",
+      "seams": [
+        "desktop/voice/",
+        "desktop/timeline.py",
+        "desktop/dsh_visual/__init__.py"
+      ]
+    },
+    {
+      "id": "B3",
+      "title": "同桌面控制、读回与协作",
+      "names": [
+        "computer-use",
+        "cua",
+        "cua-macos",
+        "cua-windows",
+        "cua-mcp",
+        "win32-process",
+        "subprocess-local",
+        "tool-call-timeout-policy"
+      ],
+      "owner": "KouWen native control, scoped grants, effect ledger and resource ownership; candidate CUA provider supplies platform primitives",
+      "seams": [
+        "desktop/control/loop.py",
+        "desktop/control/readback.py",
+        "desktop/dsh_visual/native.py",
+        "desktop/assistant/visual_progress.py",
+        "desktop/execution/workflow_guard.py"
+      ]
+    },
+    {
+      "id": "B4",
+      "title": "自主工作、工具、子任务和调度",
+      "names": [
+        "goal",
+        "goal-round-driver",
+        "tool-goal",
+        "plan-mode",
+        "subagent",
+        "subagent-spawn-in-process",
+        "subagent-fork-in-process",
+        "tool-subagent",
+        "tool-subagent-control",
+        "jobs",
+        "jobs-local",
+        "tool-jobs",
+        "schedule",
+        "tool-schedule",
+        "storage",
+        "storage-domain",
+        "storage-json",
+        "storage-sqlite",
+        "workflow",
+        "workflow-ptc",
+        "tool-workflow",
+        "tool-todo",
+        "fs-sandbox",
+        "tool-fs",
+        "tool-fs-search",
+        "mcp-client",
+        "mcp-manager",
+        "mcp-resources",
+        "web",
+        "web-fetch-http",
+        "web-search-deepseek",
+        "tool-web",
+        "plugin-market",
+        "plugin-market-index",
+        "plugin-manager",
+        "skill",
+        "skill-filesystem",
+        "tool-skill"
+      ],
+      "owner": "Official DSH scheduling and child activation; local host task tree, scope, budgets/effect dedupe and user priorities; no tool registration activated now",
+      "seams": [
+        "desktop/assistant/delegation.py",
+        "desktop/scheduler/",
+        "desktop/host.py",
+        "packages/xk-agent/agent.ts"
+      ]
+    },
+    {
+      "id": "B5",
+      "title": "长期记忆、人格与原桌宠",
+      "names": [
+        "session",
+        "session-store",
+        "session-data-persisted",
+        "session-persistence-jsonl",
+        "session-persistence-sqlite",
+        "session-query",
+        "session-query-sqlite",
+        "tool-session-query",
+        "session-log-export",
+        "session-projection",
+        "session-projection-cache",
+        "session-checkpoint-policy",
+        "compaction",
+        "compaction-basic",
+        "compaction-image-offload",
+        "compaction-tool-result-pruner",
+        "persona",
+        "session-reference",
+        "session-title"
+      ],
+      "owner": "KouWen user/profile/project memory canonical and erase policy; DSH session events are evidence and transport; pet is projection only",
+      "seams": [
+        "desktop/assistant/session.py",
+        "desktop/assistant/dsh_project.py",
+        "desktop/pet/web/pet.js",
+        "desktop/pet/web/bridge.js",
+        "desktop/native/"
+      ]
+    },
+    {
+      "id": "B6",
+      "title": "安装与交付",
+      "names": [
+        "home-paths",
+        "official-bundles",
+        "package-manifest",
+        "plugin-detail",
+        "app-boot",
+        "launch-environment",
+        "native-command",
+        "util-crypto"
+      ],
+      "owner": "KouWen package inventory, per-platform runtime, signed artifact/data migration/rollback; DSH reusable runtime packages only",
+      "seams": [
+        "packages/xk-agent/install-check.ts",
+        "desktop/native/qa_preflight_test.py",
+        "packaging/",
+        "scripts/check_qa_wheelhouse.py"
+      ]
+    }
+  ],
+  "officialCandidates": [
+    {
+      "name": "@deepseek-ai/dsh-agent",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-Qlhtl2cExNJfN+Zd5HMtHHkknbQzrNDr0G9rwip3ZfLrfw2q4w6RWg5iFp6Dn0+gdY1Y/OGU4VnWxFwGi1/tug==",
+      "officialSourceIndex": "packages/core/agent/src",
+      "sdkMinimalRow": "agent",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-scope",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-data",
+        "@deepseek-ai/dsh-session-projection",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-typert-protocol",
+        "@deepseek-ai/dsh-util-values",
+        "@deepseek-ai/dsh-workspace"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent-loop",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-f2BZbdCsmJ7/vSmePcyL9k0NUwvH9kBZNuclDRJp85gsOgTrUe4PrKMdbup2m/GRIErYM50khGB3u8sH6HKB/A==",
+      "officialSourceIndex": "packages/core/agent-loop/src",
+      "sdkMinimalRow": "agent-loop",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-scope",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-data",
+        "@deepseek-ai/dsh-session-projection",
+        "@deepseek-ai/dsh-session-store",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-tools"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-sdk-app",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-O2/NTNvYY86ZsirMvtIIdfsWoexq+3xYKGTlK6OYYoixx0YXUehA/R0jbA2pHovbYb/ygPbV83XVNL4CEqtByg==",
+      "officialSourceIndex": "packages/bundle/sdk-app/src",
+      "sdkMinimalRow": "sdk-app-startup",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-action-cards",
+        "@deepseek-ai/dsh-agent-preset",
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-file-upload",
+        "@deepseek-ai/dsh-cmdline",
+        "@deepseek-ai/dsh-cordis-host-runner",
+        "@deepseek-ai/dsh-creation-recommendations",
+        "@deepseek-ai/dsh-deliverable-file-references",
+        "@deepseek-ai/dsh-file-reference",
+        "@deepseek-ai/dsh-file-reference-local",
+        "@deepseek-ai/dsh-mcp-manager",
+        "@deepseek-ai/dsh-office-kit",
+        "@deepseek-ai/dsh-plugin-recommendations",
+        "@deepseek-ai/dsh-schedule",
+        "@deepseek-ai/dsh-sdk-jsonrpc-server",
+        "@deepseek-ai/dsh-skill-office",
+        "@deepseek-ai/dsh-time-context",
+        "@deepseek-ai/dsh-tool-ask-user",
+        "@deepseek-ai/dsh-tool-cordis",
+        "@deepseek-ai/dsh-tool-document",
+        "@deepseek-ai/dsh-tool-present",
+        "@deepseek-ai/dsh-tool-schedule",
+        "@deepseek-ai/dsh-tool-workspace-dependencies",
+        "@deepseek-ai/dsh-workspace"
+      ],
+      "dshPeerDependencies": []
+    },
+    {
+      "name": "@deepseek-ai/dsh-sdk-client",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-oW/46fbZEbFu1zypCjonI2CVk+8z6/G3xc2w11mZgfKj3dtZbxdAd2x/Ca1OCrRzRP7zdvCQ2F+S6/HW8MP8aw==",
+      "officialSourceIndex": "packages/sdk/client/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-error",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-sdk-protocol",
+        "@deepseek-ai/dsh-session"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-sdk-jsonrpc-server",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-FGn9dLNtiLBuFFghYfJwDvToSrh7ttvEqiZHohG2jCSE4cpep0AghyxxdHCXYelUrnYk82DbrmQ0NjE1F/wIGw==",
+      "officialSourceIndex": "packages/sdk/server/src",
+      "sdkMinimalRow": "sdk-jsonrpc-server",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-timeout"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-agent-preset-registry",
+        "@deepseek-ai/dsh-attachment",
+        "@deepseek-ai/dsh-commands",
+        "@deepseek-ai/dsh-deepseek-auth",
+        "@deepseek-ai/dsh-goal",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-llm-deepseek-api-key",
+        "@deepseek-ai/dsh-mcp-manager",
+        "@deepseek-ai/dsh-permission-presets",
+        "@deepseek-ai/dsh-schedule",
+        "@deepseek-ai/dsh-scope",
+        "@deepseek-ai/dsh-sdk-protocol",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-subagent",
+        "@deepseek-ai/dsh-user-approval",
+        "@deepseek-ai/dsh-user-questions",
+        "@deepseek-ai/dsh-util-time",
+        "@deepseek-ai/dsh-working-directory"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-sdk-minimal",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-x/jK6/F3OlYkHH7frs+Ib9Mb9sVTklFFPhti3anKdLqc9JxBh+IEJ8ABWplsz8gNm0sBMHEzeFny3HHaudm8PA==",
+      "officialSourceIndex": "packages/bundle/sdk-minimal/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-agent-loop",
+        "@deepseek-ai/dsh-attachment-local",
+        "@deepseek-ai/dsh-compaction-basic",
+        "@deepseek-ai/dsh-compaction-image-offload",
+        "@deepseek-ai/dsh-deepseek-auth",
+        "@deepseek-ai/dsh-deepseek-llm-api-extensions",
+        "@deepseek-ai/dsh-fs-local",
+        "@deepseek-ai/dsh-jobs-local",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-llm-deepseek-api-key",
+        "@deepseek-ai/dsh-llm-retry",
+        "@deepseek-ai/dsh-mcp-resources",
+        "@deepseek-ai/dsh-plugin-package-inventory-deepseek",
+        "@deepseek-ai/dsh-sandbox-local",
+        "@deepseek-ai/dsh-sandbox-policy",
+        "@deepseek-ai/dsh-sdk-app",
+        "@deepseek-ai/dsh-sdk-jsonrpc-server",
+        "@deepseek-ai/dsh-session-checkpoint-policy",
+        "@deepseek-ai/dsh-session-data-persisted",
+        "@deepseek-ai/dsh-session-log-deepseek",
+        "@deepseek-ai/dsh-session-persistence-jsonl",
+        "@deepseek-ai/dsh-session-projection",
+        "@deepseek-ai/dsh-session-store",
+        "@deepseek-ai/dsh-session-title",
+        "@deepseek-ai/dsh-subprocess-local",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-terminal",
+        "@deepseek-ai/dsh-terminal-bash",
+        "@deepseek-ai/dsh-token-meter",
+        "@deepseek-ai/dsh-tool-bash-persistent",
+        "@deepseek-ai/dsh-tool-fs",
+        "@deepseek-ai/dsh-tool-pwsh-persistent",
+        "@deepseek-ai/dsh-tool-registry-native",
+        "@deepseek-ai/dsh-tools",
+        "@deepseek-ai/dsh-working-directory",
+        "@deepseek-ai/dsh-working-directory-context"
+      ],
+      "dshPeerDependencies": []
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-BC81d2puC6fQ466AG+45u+yjaaSatcA0HJUb10aqTz4a2tTfgOPnYV/Pe7KNv7YgfqgHXaSgGelrExbklnkYiA==",
+      "officialSourceIndex": "packages/llm/llm/src",
+      "sdkMinimalRow": "llm",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-timeout",
+        "@deepseek-ai/dsh-typert-protocol",
+        "@deepseek-ai/dsh-util-crypto",
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-error"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm-deepseek-api-key",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-w3Rub50lPLfpegBWVJwm8qf+j3BMb/Cb26USf+reF3Qx1Fe0bLXFy+7GT2J/wlxfSjjLEpczp/F0oZt/sFx1Pg==",
+      "officialSourceIndex": "packages/llm/llm-deepseek-api-key/src",
+      "sdkMinimalRow": "llm-deepseek",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-credentials",
+        "@deepseek-ai/dsh-deepseek-auth",
+        "@deepseek-ai/dsh-launch-environment",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-llm-deepseek"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm-pi-ai",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-et9J89hlHKhkcsby3Pr+J3Yh9GbgX7G0pmZds+cxkU67GDDZ2bgmutTUlVeJN5n6HPI26iXOpF3Z0ML2v4BoVQ==",
+      "officialSourceIndex": "packages/llm/llm-pi-ai/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-attachment",
+        "@deepseek-ai/dsh-authorization",
+        "@deepseek-ai/dsh-credentials",
+        "@deepseek-ai/dsh-fs",
+        "@deepseek-ai/dsh-launch-environment",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-timeout"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm-retry",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-t3U4r8VXPJ5Nq36lceL8W9nwSkKop+E/OajU14YhRS1Ok41JSwNc1iqE2g3F86Fjmmh/uqNlphXDCEHY2SfE8g==",
+      "officialSourceIndex": "packages/llm/llm-retry/src",
+      "sdkMinimalRow": "llm-retry",
+      "currentPatchDisabled": true,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-projection",
+        "@deepseek-ai/dsh-timeout"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-token-meter",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-pP6IJYYcnsnHN7szO0MpvuTJt8odmJqWUCuNOSGDUoOZLXlpDw9Jw6Nu+j+w/rjQGJN4QeXA5jfJB72N0Y1Sxw==",
+      "officialSourceIndex": "packages/llm/token-meter/src",
+      "sdkMinimalRow": "token-meter",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-compaction",
+        "@deepseek-ai/dsh-compaction-image-offload",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-llm-retry",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-projection",
+        "@deepseek-ai/dsh-session-store"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-tools",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-EuEe1gULlq9SfKAmFnptEJ/XCBTDZLmMrtNjieQIzexnk/v3LCZTaerfArYh/g69/qoJ0yil8FR9OP7oGY6HLQ==",
+      "officialSourceIndex": "packages/core/tools/src",
+      "sdkMinimalRow": "tools",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-error",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-scope",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-user-approval"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-registry-native",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-9blBLkty1utKSm0ve+ZIzjx40SY77ianZlki9kyN5I0n8ane47Fv+oCPAoUQdyeLN9D7qgWcHD2LD3SLnd0qxw==",
+      "officialSourceIndex": "packages/core/tool-registry-native/src",
+      "sdkMinimalRow": "tool-registry-native",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-tools"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-user-approval",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-X01OpN34MwYfFg0noTosLNSX+uqChGf8gLIwUr9RnJX/13l59j5LPAcbgN/Or3nRXn2cB6jBndarODPuPdff0g==",
+      "officialSourceIndex": "packages/interaction/user-approval/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-scope",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-projection",
+        "@deepseek-ai/dsh-system-prompt"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-user-questions",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-zXsQAzoxqIXze+u8MpH2OaX3jEz+ftxDxdMXGBkTJ/L1D4Kw9bUuzI+vvN5e2KYADEIqJ55wrmsf0Qx9YRE5VA==",
+      "officialSourceIndex": "packages/interaction/user-questions/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-scope",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-projection",
+        "@deepseek-ai/dsh-typert-protocol"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-ask-user",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-/9G9ikuBnNjKnN/ZWm7c/+KBSXM4sCFA23JvtP8vRpB51gBs7UN7pcPkgVsNWqAxZkaaBv6L2G17nlFRpeGXiA==",
+      "officialSourceIndex": "packages/interaction/tool-ask-user/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-tools",
+        "@deepseek-ai/dsh-user-questions"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-sandbox",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-liGlBqjVqjpuPFCj9+79DHpWh9BfjTaY6HiiGD3n0KxGtu0v6rnhoE4g7OlJOdw6kB4BLTpVtCphryXAx3MwCA==",
+      "officialSourceIndex": "packages/sandbox/sandbox/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-error",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-sandbox-policy",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-DDOVkq2dx/VtpPVsODzqKAkMOdmG1nueoS/hkFaLgAApepb3izWjb1uscTJG/mOov4aiqWq/kZ9AiO2VexVWfw==",
+      "officialSourceIndex": "packages/sandbox/sandbox-policy/src",
+      "sdkMinimalRow": "sandbox-policy",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-sandbox",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-projection",
+        "@deepseek-ai/dsh-system-prompt"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-sandbox-local",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-fwF0cA4jk+KIfe7A70AJFOrUWmXEEyRHIv4ggtW9E11txjJ9Ts4qmieOD1hiuOvM/UFeCS1UTO2W6Z/iEaH8AA==",
+      "officialSourceIndex": "packages/sandbox/sandbox-local/src",
+      "sdkMinimalRow": "sandbox",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-sandbox-windows-acl",
+        "@deepseek-ai/dsh-util-bwrap",
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-sandbox",
+        "@deepseek-ai/dsh-session"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-sandbox-windows-acl",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-SkBeaDuZUmZ4M4hIM05yvy46Zmk4V68f+KxlQdSduK9Ndz9V2u8XJUouQL5ao8cTqbA7joOa6ARzdlfbuqXK3Q==",
+      "officialSourceIndex": "packages/sandbox/sandbox-windows-acl/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-lazy-require",
+        "@deepseek-ai/dsh-win32-process"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-skill",
+        "@deepseek-ai/dsh-subprocess"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-settings",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-4LzVRjB1Hcjaob9CbmDMRmh4uczhor2boZWKUxrKlvWd6Ut1sVbnZHb/gmxH8lIcCDFmIo+RxyzaNtVWot/lfQ==",
+      "officialSourceIndex": "packages/settings/settings/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-config-editor",
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-session"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-credentials",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-dUDZGOBgNbdXBOPlUJD35m6iEzhThht0iIzepbQUttgsGM1eOjEJfM4rjGWKoly5vUGo5G4OaCu5UreSov5JeQ==",
+      "officialSourceIndex": "packages/credentials/credentials/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-launch-environment"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-credentials-local",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-wZ+n2NZLYS797w+Y+OHAxW27voaGg43GaGOOMATBgZo8onvaFYSeyN0d7bB7h51hcmzK3QS4J7dpfSbT72tEzw==",
+      "officialSourceIndex": "packages/credentials/credentials-local/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-atomic-write",
+        "@deepseek-ai/dsh-credentials",
+        "@deepseek-ai/dsh-home-paths",
+        "@deepseek-ai/dsh-launch-environment"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-log-deepseek",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-laFDK1H93jwdYq85l/GNquJrkJKZoD1kuO39wMHRpzhVf5fEhtFGsyAsKF9Vt/ye2sz6lFszK2aV+AHS3/lyKw==",
+      "officialSourceIndex": "packages/session/session-log-deepseek/src",
+      "sdkMinimalRow": "session-log-deepseek",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "audit-then-disable-unapproved-outbound",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-host-environment",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-deepseek-llm-api-extensions",
+        "@deepseek-ai/dsh-otel",
+        "@deepseek-ai/dsh-session"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-plugin-package-inventory-deepseek",
+      "block": "B1",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-IREWuFuBbHSPyWtWEHXO2c9gUlm9DBVx3KD34OuM/vU0s3HwfuIqg+lUw+6LuegwxlAALMPGTccPHu6zyPQYtg==",
+      "officialSourceIndex": "packages/llm/plugin-package-inventory-deepseek/src",
+      "sdkMinimalRow": "plugin-package-inventory-deepseek",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "audit-then-disable-unapproved-outbound",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-agent-preset-registry",
+        "@deepseek-ai/dsh-deepseek-llm-api-extensions",
+        "@deepseek-ai/dsh-session"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-speech-to-text",
+      "block": "B2",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-BIGhTHFYBIvFMjpY/zADIubH57ElTj9Z9+KbcLCuhUv0wuIrubIaAj8APGZODuKvv7itEo2cbuqDLrQAy9OeYA==",
+      "officialSourceIndex": "packages/experimental/speech-to-text/src/index.ts",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-settings"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-speech-to-text-sensevoice",
+      "block": "B2",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-q7n+/wmHORNQmqvI02iWHCJv8q4i7rQGQJ0O3R/rrp//Ewne/1wa1beTZr+xFt+clNcHkbz4b6wanhxsTkKqUQ==",
+      "officialSourceIndex": "packages/experimental/speech-to-text-sensevoice/src/index.ts",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-timeout"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-experimental-speech-to-text",
+        "@deepseek-ai/dsh-subprocess"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-api-speech-to-text",
+      "block": "B2",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-3+BVNbateC9fdTlnh7JcDU41ZKrTGEMPl5M3Ewuw5a/2PeUGu+1X2NLDu272At/5mLRNJ4wlvW7gk1dTN+j1qQ==",
+      "officialSourceIndex": "packages/experimental/api-speech-to-text/src/index.ts",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-experimental-speech-to-text",
+        "@deepseek-ai/dsh-typert-protocol"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-speech-to-text-deepseek",
+      "block": "B2",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-GtAx3HH8hZ8FDE7tqhXll36EEV/8JWd6UoEppcRzu4831GMbdqWmXanbaYmRNLg9A8Pe8iZ8Dr9O+NcO2K1P3A==",
+      "officialSourceIndex": "packages/experimental/speech-to-text-deepseek/src/index.ts",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-timeout",
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-credentials",
+        "@deepseek-ai/dsh-deepseek-auth",
+        "@deepseek-ai/dsh-experimental-speech-to-text"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-text-to-speech",
+      "block": "B2",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-i17krYEddL39MRrSf9BCWdU8A2PO+Srsvlm2vrzwunXljvrnG/0O8MUg57YkQngzXOenujbpUtgHNmRghCsoCg==",
+      "officialSourceIndex": "packages/experimental/text-to-speech/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-settings"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-text-to-speech-deepseek",
+      "block": "B2",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-vYtis5p/2qAQrSDjSPtVZAUsUyykylayug8RzxK1Q6tCc1cXi6jnHlukva6yHH5UZ2mkzgrM5iIg8EKYIepdGA==",
+      "officialSourceIndex": "packages/experimental/text-to-speech-deepseek/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-timeout",
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-credentials",
+        "@deepseek-ai/dsh-deepseek-auth",
+        "@deepseek-ai/dsh-text-to-speech"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-attachment-local",
+      "block": "B2",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-JA8h69+lq5ZvtSYrRR2nT8MG2Ugb2s5yrcin6kSSlTeOe/hXkxy+KQPEiNXwMTOn4/Ysi8KKnYxODKb0w7q0Cg==",
+      "officialSourceIndex": "packages/attachment/attachment-local/src",
+      "sdkMinimalRow": "attachment-local",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-lazy-require"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-attachment",
+        "@deepseek-ai/dsh-home-paths"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-timeline",
+      "block": "B2",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-DslDA8UkZ7SIhElhgcubj+wik7Sb2/+Q/yyxbAgxMtzykP0AEXQnu0SUVPNyWqhHVwNLWtxPTjrnsbCYHAblAg==",
+      "officialSourceIndex": "packages/experimental/timeline/src/index.ts",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-util-crypto"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-error",
+        "@deepseek-ai/dsh-scope",
+        "@deepseek-ai/dsh-session-store",
+        "@deepseek-ai/dsh-tools"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-computer-use",
+      "block": "B3",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-gOMz4obZGHHWXbveeCY0vMX+YpwfLnObn2VmQLf0/SPIQ8eZOwywGe+h6EOALRfTqfELXx1D1dhuY2voa5NPyw==",
+      "officialSourceIndex": "packages/computer-use/computer-use/src/index.ts",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": []
+    },
+    {
+      "name": "@deepseek-ai/dsh-cua",
+      "block": "B3",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-X9L2MSgjb6Tsi1Nkxsx5dxOOE4vg9tYQz9e+Kr3EwrZGIwpCZyZQJnxSCElVTp0WTlv3t4gl/yv5925rwoplig==",
+      "officialSourceIndex": "packages/computer-use/cua/src/index.ts",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-atomic-write",
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-storage-domain",
+        "@deepseek-ai/dsh-typert-protocol"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-attachment",
+        "@deepseek-ai/dsh-error",
+        "@deepseek-ai/dsh-ptc-runtime-node",
+        "@deepseek-ai/dsh-scope",
+        "@deepseek-ai/dsh-tool-registry-ptc",
+        "@deepseek-ai/dsh-tools",
+        "@deepseek-ai/dsh-user-questions"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-cua-macos",
+      "block": "B3",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": true,
+      "integrity": "sha512-CpsiQYC8G7E6ps4OK6du6uH22RJkMCkuntoj9tbk+GvYFEVeal10bK6hX995gSV59/ZRVI/Ei8iR5ID3ze6s0w==",
+      "officialSourceIndex": "packages/computer-use/cua-macos/src/index.ts",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-cua"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-computer-use",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-subprocess",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-tools",
+        "@deepseek-ai/dsh-user-questions"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-cua-windows",
+      "block": "B3",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": true,
+      "integrity": "sha512-D3kDgvD8nuVWSNKpO8E2D54D2HZg2z/LWtH7XyQMPZ4rPIy4CKtc9nMszFotc0/fUOTLUTqW0w6yzVTe14qdOw==",
+      "officialSourceIndex": "packages/computer-use/cua-windows/src/index.ts",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-atomic-write",
+        "@deepseek-ai/dsh-cua",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-native-command"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-computer-use",
+        "@deepseek-ai/dsh-subprocess",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-tools",
+        "@deepseek-ai/dsh-user-questions"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-cua-mcp",
+      "block": "B3",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-Vc3f1tg3U7F2GmcHj5J20iKH7JHSJaRdcwcJrIHhpXWemCIBxGVcMdsc6YUHmFNYJNaJxFKVO4GfBDjizIFi3g==",
+      "officialSourceIndex": "packages/computer-use/cua-mcp/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-agent-loop",
+        "@deepseek-ai/dsh-agent-preset",
+        "@deepseek-ai/dsh-agent-preset-registry",
+        "@deepseek-ai/dsh-attachment-local",
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-cmdline",
+        "@deepseek-ai/dsh-computer-use",
+        "@deepseek-ai/dsh-cua",
+        "@deepseek-ai/dsh-fs-sandbox",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-sandbox-local",
+        "@deepseek-ai/dsh-sandbox-policy",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-data-persisted",
+        "@deepseek-ai/dsh-session-persistence-jsonl",
+        "@deepseek-ai/dsh-session-projection",
+        "@deepseek-ai/dsh-session-store",
+        "@deepseek-ai/dsh-storage",
+        "@deepseek-ai/dsh-storage-domain",
+        "@deepseek-ai/dsh-storage-json",
+        "@deepseek-ai/dsh-subprocess-local",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-tool-registry-native",
+        "@deepseek-ai/dsh-tools",
+        "@deepseek-ai/dsh-user-approval",
+        "@deepseek-ai/dsh-user-questions",
+        "@deepseek-ai/dsh-working-directory"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-app-boot",
+        "@deepseek-ai/dsh-attachment"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-win32-process",
+      "block": "B3",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-nBcYJNLaTRoP3kfrEtAdi69NAxukLD+yqwek6KvSegYGFJ8CbWL6/nTWoNxb41QntKGdtkcKiAtNQGQsGSGlQQ==",
+      "officialSourceIndex": "packages/subprocess/win32-process/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-lazy-require"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-error"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-subprocess-local",
+      "block": "B3",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-4LT7Hgx42F+5ZTJwf3wHASX/W/i75ZRwpKLi22Ebs8TFqM7Z7xSv/mePAWIJAffbNqQ7qsOYpcCB8rEJWhKe3A==",
+      "officialSourceIndex": "packages/subprocess/subprocess-local/src",
+      "sdkMinimalRow": "subprocess",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-lazy-require",
+        "@deepseek-ai/dsh-win32-process"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-subprocess",
+        "@deepseek-ai/dsh-timeout"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-call-timeout-policy",
+      "block": "B3",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-DiyE9hzfuI/uQwg13PYBAPQTQRIK2Vp03S+fFvTN2H2hu3ZsX47YHdaNKqVB4chBOYiiV1jv0w8V67ztK2ffIg==",
+      "officialSourceIndex": "packages/guard/timeout-policy/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-timeout",
+        "@deepseek-ai/dsh-tools"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-goal",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-ot+Eklo1gXdlqbc7oYbDOuSc4l+QWY7P0aLUtRgcdGjf636ThDqhbXDyKavu155PLfakr2kT58mWnR7cd9o6lw==",
+      "officialSourceIndex": "packages/goal/goal/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-scope",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-projection",
+        "@deepseek-ai/dsh-typert-protocol"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-goal-round-driver",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-B/Bp4gfBnkcGyHCjiX4e5B4FknU8sux+bQkhNOyoTJkSRA3Ccj/WGus3Xi66yl2V2n329ibCRLVMIO8VzgC23A==",
+      "officialSourceIndex": "packages/goal/goal-round-driver/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-goal",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-subagent"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-goal",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-fPd9/mxpzH3GxnBonQh1nsZiyqIeLW4Tibt0P5E5HCAVcA20qQVQLpQPcNBRqr4Xjdhc6m5fPNst0fiYjP+Y0Q==",
+      "officialSourceIndex": "packages/goal/tool-goal/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-goal",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-projection",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-tools"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-plan-mode",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-IWVRUnrPrUvSwVxGPupo48ckt4pRczbpiiPUmlHAFjlcUcMhM4Y+fQF9skCfjET9v98x5LYjnngX8wTHj7hrLQ==",
+      "officialSourceIndex": "packages/plan/plan-mode/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-commands",
+        "@deepseek-ai/dsh-error",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-projection",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-tools",
+        "@deepseek-ai/dsh-user-questions"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-subagent",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-VvDoZMTH4tRUr8i1TXzyvcLwtz+shXrTuDOPlOdCkvrPYRBMfHak6ydCQ6DIrgxXN14Fq4P8CtOTHeBeWUlSAw==",
+      "officialSourceIndex": "packages/subagent/subagent/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-chunked-list",
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-agent-preset-registry",
+        "@deepseek-ai/dsh-attachment",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-permission-presets",
+        "@deepseek-ai/dsh-sandbox",
+        "@deepseek-ai/dsh-sandbox-policy",
+        "@deepseek-ai/dsh-scope",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-persistence",
+        "@deepseek-ai/dsh-session-projection",
+        "@deepseek-ai/dsh-session-query",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-tools",
+        "@deepseek-ai/dsh-typert-protocol",
+        "@deepseek-ai/dsh-user-approval",
+        "@deepseek-ai/dsh-util-time",
+        "@deepseek-ai/dsh-working-directory",
+        "@deepseek-ai/dsh-workspace"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-subagent-spawn-in-process",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-AewksA/HsNembDjWcBa66H04cy/yTzjkpKizfqoPyhH/722XYikqxj5LeKQ8uNW1J3tr8f0kpknjC46pvOxnvw==",
+      "officialSourceIndex": "packages/subagent/subagent-spawn-in-process/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-subagent"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-subagent-fork-in-process",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-A7rvlfuU8FuTu31/lZkBvy7zkmYrPYClot9OXhXZwutMpaNk+MaqFft0VAJuMNkrbqgg6+f7ATLW0krV0eBP0Q==",
+      "officialSourceIndex": "packages/subagent/subagent-fork-in-process/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-subagent"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-subagent",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-3ixLSkpuGlp2c5UBMM4gyk+0cVTLh3xpJHKy5jz7WMfSUP7fSsbDaY0R7dhzQ5lB4f/q66sG8IC7margyy1gmQ==",
+      "officialSourceIndex": "packages/subagent/tool-subagent/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-agent-preset-registry",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-subagent",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-tools"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-subagent-control",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-hGyIFSxrQ81aUDYOAGmXvwMyVjjXrNtmaD1cEmSh8ZlTA2k12dJkcwrzuogY+7Z+O1GxCdeRlZZVlGfPrbDTwg==",
+      "officialSourceIndex": "packages/subagent/tool-subagent-control/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-agent-team",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-subagent",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-tools"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-jobs",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-PwnFq87YmIAeEbTdQcoUs2OEk13iUOdZTDXW9YoNoy47kssG5+6THDMIJHXFc9cUNLuAzjTSr6SB+jcIrSgkvw==",
+      "officialSourceIndex": "packages/jobs/jobs/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-error",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-workspace"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-jobs-local",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-ktVvTeMGV+Vgbf4+B8+KJ+7oR0bdlcu36f2iVlY89V7ffRJTsu52Xmjb36ZE4+QETCrr72badsAKdlgWPAD1Dw==",
+      "officialSourceIndex": "packages/jobs/jobs-local/src",
+      "sdkMinimalRow": "jobs",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-jobs",
+        "@deepseek-ai/dsh-scope",
+        "@deepseek-ai/dsh-timeout"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-jobs",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-/AoqxXVp/kaAlctBUgtxGSHzsSjIxJZQTR54YK1YXdiGTjGP+Ln004BJKI2oU0oXg8yhIBDIcyDXKM0oOkdT2Q==",
+      "officialSourceIndex": "packages/jobs/tool-jobs/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-jobs",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-output-retention",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-tools"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-schedule",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-M1Zu+VTZA0ZZH/8ax5LrB4N3W6/RKP69FaDbc6rBFurRX+8UTdzi7PgfpHGHAjyG1eUt0Jwu5G+oDHiwUGFcLQ==",
+      "officialSourceIndex": "packages/schedule/schedule/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-error",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-persistence",
+        "@deepseek-ai/dsh-session-projection",
+        "@deepseek-ai/dsh-storage-domain",
+        "@deepseek-ai/dsh-subagent",
+        "@deepseek-ai/dsh-tools",
+        "@deepseek-ai/dsh-typert-protocol",
+        "@deepseek-ai/dsh-util-time",
+        "@deepseek-ai/dsh-workspace"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-schedule",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-cgAR9f293U2cHkdANDeNteGm0ZRTY+g6vPmtekcBU3bk8DGiLY3KQvVD+NmqHuqX5NyKhz2LEJEHvrZjFRSIAQ==",
+      "officialSourceIndex": "packages/schedule/tool-schedule/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-schedule",
+        "@deepseek-ai/dsh-subagent",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-tools"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-storage",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-/Id4CWE1Onp05aIKwmOQnCgtuAqV4/ocuIViKzMYQMXC2AXTGKoDpXM6ywcESV1x6kkuAb10ZPJLS1KSWrCdDg==",
+      "officialSourceIndex": "packages/storage/storage/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": []
+    },
+    {
+      "name": "@deepseek-ai/dsh-storage-domain",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-DGRYrTi2GM9WpEbHarCydCh3VVNNRoRSiA+eNK1bioGh8jZds2NBo8iob/ps1JAdD34LnUW7xrndpK4EqUcbpg==",
+      "officialSourceIndex": "packages/storage/storage-domain/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-storage"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-storage-json",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-hta8ZWVMKZaSQ9C0tcxkyvq4iiLu+ET3cDt75CFLrF+Qki6TnCBd4nWmh2/jjG19HKe4hBUX3HE1hWLknn/SAg==",
+      "officialSourceIndex": "packages/storage/storage-json/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-storage"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-storage-sqlite",
+      "block": "B4",
+      "locked": false,
+      "version": null,
+      "license": null,
+      "optional": null,
+      "integrity": null,
+      "officialSourceIndex": "packages/storage/storage-sqlite/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": []
+    },
+    {
+      "name": "@deepseek-ai/dsh-workflow",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-p4GH7JeOuFrzpN3IJKdBhhNJjGhzLOFjGSsSrycvtHvLmwPKiVKkKgSUhmOKU2la0y7qsS5aU8qw+FBsS7CdOA==",
+      "officialSourceIndex": "packages/workflow/workflow/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-workflow-ptc",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-zXuTUQwSwwu1Jw85liuFxVShCWxuldyxfp/hxAt4JNOcefKPNP3RIIGBRlOKIIHakjvfZJpkcSh8MNHjSx8gFA==",
+      "officialSourceIndex": "packages/workflow/workflow-ptc/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-ptc-runtime",
+        "@deepseek-ai/dsh-sandbox",
+        "@deepseek-ai/dsh-sandbox-policy",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-subagent",
+        "@deepseek-ai/dsh-tools",
+        "@deepseek-ai/dsh-workflow",
+        "@deepseek-ai/dsh-working-directory"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-workflow",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-o418UqHem34Xfl2PhIu/D4LiUqSzMHkn9RSC2QJzWPzTU7IcG/NRLn+tsRlFhmRjlqACFrogAjnVt6Czem5YKg==",
+      "officialSourceIndex": "packages/workflow/tool-workflow/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-jobs",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-tools",
+        "@deepseek-ai/dsh-workflow"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-todo",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-uaOqE+BdiBBP+5v5J19oI/+H2lpkSrg+uol1Fq9p23DGWmfp/xG1trBNdFeIO9Lgn45ZTbVAD8VjTC/0qhtXVQ==",
+      "officialSourceIndex": "packages/todo/tool-todo/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-projection",
+        "@deepseek-ai/dsh-tools"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-fs-sandbox",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-9Rp+UJHAh8Dl9hG2Q3aHBII56bA/9IfylL2AnnI5/Lr/FTPDbwvRpzs5cnhwi67PW0agTq3m9c2JgIzhwNsdbw==",
+      "officialSourceIndex": "packages/fs/fs-sandbox/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-fs",
+        "@deepseek-ai/dsh-fs-local",
+        "@deepseek-ai/dsh-sandbox",
+        "@deepseek-ai/dsh-sandbox-policy"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-fs",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-mEsUj2S13BXXU0ztevc35H11nTe4ioAzXh4a6TbY1fAN4ZXLdmHYQiqsotVjRcuGsnP2wdxZM/5oUxQMu1pV2A==",
+      "officialSourceIndex": "packages/fs/tool-fs/src",
+      "sdkMinimalRow": "tool-fs",
+      "currentPatchDisabled": true,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-fs-exec-host",
+        "@deepseek-ai/dsh-fs-patch",
+        "@deepseek-ai/dsh-util-code-language",
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-attachment",
+        "@deepseek-ai/dsh-error",
+        "@deepseek-ai/dsh-fs",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-sandbox",
+        "@deepseek-ai/dsh-sandbox-policy",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-store",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-tools",
+        "@deepseek-ai/dsh-user-approval",
+        "@deepseek-ai/dsh-working-directory"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-fs-search",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-F6I6UzW189EviUO3B5uxoujJRgmNK3xF2IHVThA0H4v67d6+6stUGSCC8tLzcMYacAOccD+IUMJ+7m/ba9WlDg==",
+      "officialSourceIndex": "packages/fs/tool-fs-search/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-util-ripgrep"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-output-retention",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-spill",
+        "@deepseek-ai/dsh-subprocess",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-timeout",
+        "@deepseek-ai/dsh-tools",
+        "@deepseek-ai/dsh-working-directory"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-mcp-client",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-j6G1sacG0XkZ9FFIMvIYGltwesAV7t66H3I4vnrCW/184gtmOzh4H/RmB/bmbCe9RoeC1J6zjXrOlHqNhRqHtA==",
+      "officialSourceIndex": "packages/mcp/mcp-client/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-attachment",
+        "@deepseek-ai/dsh-authorization",
+        "@deepseek-ai/dsh-credentials",
+        "@deepseek-ai/dsh-error",
+        "@deepseek-ai/dsh-host-webserver",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-mcp-resources",
+        "@deepseek-ai/dsh-output-retention",
+        "@deepseek-ai/dsh-scope",
+        "@deepseek-ai/dsh-subprocess",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-timeout",
+        "@deepseek-ai/dsh-tools"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-mcp-manager",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-pDaSnn4awjb4l+E8wNYVOTRP7MC1flmSkplDNdmKMW75oiE91jl0Boa4lqEXD+1pQ5YgNPmmU4mK6bqsbl7FRQ==",
+      "officialSourceIndex": "packages/mcp/mcp-manager/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-timeout"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-credentials",
+        "@deepseek-ai/dsh-mcp-client",
+        "@deepseek-ai/dsh-tools",
+        "@deepseek-ai/dsh-typert-protocol",
+        "@deepseek-ai/dsh-util-values"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-mcp-resources",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-m2saxGcCXPvkGgKEEH94IpUtIA0GkHhlS0Qn7CawOtn0eBT9VEqL0A+p7jaAMIjemnxkC9H+8GidpsfDvHUzQg==",
+      "officialSourceIndex": "packages/mcp/mcp-resources/src",
+      "sdkMinimalRow": "mcp-resources",
+      "currentPatchDisabled": true,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-scope",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-tools"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-web",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-NrNhC61Ur1XvkGKno/kzcQLlRvTz4hfxZ/PSjPXUpQvXHv/LxJX2DREf7rimHBN19Sn4W1nPil7FXseqtYBFRA==",
+      "officialSourceIndex": "packages/web/web/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-package-manifest",
+        "@deepseek-ai/dsh-typert-protocol"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-error"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-web-fetch-http",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-EG7HwpUZQWk/lGy+gaXqlmysHeL+yTdZn3I6w8JwOockBVcU2Q1GdcO2uvNwxSq8iQBa3iHKUVa61Dayg2F6dA==",
+      "officialSourceIndex": "packages/web/web-fetch-http/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-timeout",
+        "@deepseek-ai/dsh-web"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-web-search-deepseek",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-bskO6sg5e7WXrQgsW/yuW5uONJrnZr5VxO+V8xvYntg27UJhEaljgJ9t2ZhGZZn9Cx2mLUOw6akVrD+6H+kHww==",
+      "officialSourceIndex": "packages/web/web-search-deepseek/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-credentials",
+        "@deepseek-ai/dsh-deepseek-auth",
+        "@deepseek-ai/dsh-launch-environment",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-web"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-web",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-w3cdV8ONyC2BSXR93G/RqU6IYWWkyl9GHXx+NupeXeFcVnD3g83Og71JrnU21p5ku8BJwxZXbtBocfRHlFu2AA==",
+      "officialSourceIndex": "packages/web/tool-web/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-output-retention",
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-tools",
+        "@deepseek-ai/dsh-web"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-plugin-market",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-bCsLjh4iBL5Fh60s5i9fkTDDKibbXGL4i6BmH7pN+uQueiIRl6bL6ajt1iahKom/+Lobyzke32rFKhFMcemd2g==",
+      "officialSourceIndex": "packages/boot/plugin-market/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-app-boot",
+        "@deepseek-ai/dsh-atomic-write",
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-package-manifest",
+        "@deepseek-ai/dsh-plugin-detail",
+        "@deepseek-ai/dsh-plugin-market-index",
+        "@deepseek-ai/dsh-timeout",
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-error",
+        "@deepseek-ai/dsh-plugin-manager",
+        "@deepseek-ai/dsh-settings",
+        "@deepseek-ai/dsh-subprocess",
+        "@deepseek-ai/dsh-tools",
+        "@deepseek-ai/dsh-typert-protocol"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-plugin-market-index",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-LcCNe1m41d5l4C+qvbRDxg0UujYi194Rz1KKzRs99RxO5n6mn94glg/AGeeL4Y6bKVp+/yUd/dUNugCvari36g==",
+      "officialSourceIndex": "packages/util/plugin-market-index/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-package-manifest"
+      ],
+      "dshPeerDependencies": []
+    },
+    {
+      "name": "@deepseek-ai/dsh-plugin-manager",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-jbRFpSnqpZWhWXrODjgNJY/HjMjfIQ+k3FPCZj4W7PR9XjmuyKYT86nF5TejLozjTqWLxG1npbsZcHawPDUDpQ==",
+      "officialSourceIndex": "packages/boot/plugin-manager/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-app-boot",
+        "@deepseek-ai/dsh-atomic-write",
+        "@deepseek-ai/dsh-official-bundles",
+        "@deepseek-ai/dsh-plugin-detail",
+        "@deepseek-ai/dsh-timeout",
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-error",
+        "@deepseek-ai/dsh-hmr",
+        "@deepseek-ai/dsh-host-plugin-inventory",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-sandbox",
+        "@deepseek-ai/dsh-sandbox-policy",
+        "@deepseek-ai/dsh-subprocess",
+        "@deepseek-ai/dsh-tools",
+        "@deepseek-ai/dsh-typert-protocol",
+        "@deepseek-ai/dsh-user-approval"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-skill",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-snGm1sn/7Ts/PG0X3OvFYdENfvMuo2/EGkeaY9Hlx3Ilcw5n6CcGREJhfhTUTKnp5Bnxdl3Hox2EHciOu/m71w==",
+      "officialSourceIndex": "packages/skill/skill/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-error",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-scope"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-skill-filesystem",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-qFBK8SpzDGwLyGXpmzAK+nEoPTiLQ7vyx6F1JWAr5aftcVmf0hVUjtewqErcXycW3161K0l00TQZFO947xDwlg==",
+      "officialSourceIndex": "packages/skill/skill-filesystem/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-fs-exec-host",
+        "@deepseek-ai/dsh-util-file-operations"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-error",
+        "@deepseek-ai/dsh-fs",
+        "@deepseek-ai/dsh-home-paths",
+        "@deepseek-ai/dsh-skill"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-skill",
+      "block": "B4",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-c4T/Cs+Vv2goF3RwhrYnSQn8lHA96YW+qdkVS+fLN1UOqyq8Tv3yRRoDovugjteFJi0BNLq/1MrR6DnAhgO8Og==",
+      "officialSourceIndex": "packages/skill/tool-skill/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-skill",
+        "@deepseek-ai/dsh-tools",
+        "@deepseek-ai/dsh-working-directory"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-session",
+      "block": "B5",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-vlkSh3jp57+Goshcqkqu8J8aLp0PEGR2XIJr+6SRAL6lcZ6KFtG/dHHkI3PoPNSHDSkrhwm3gzWpd9qjtiQvjw==",
+      "officialSourceIndex": "packages/core/session/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-llm"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-store",
+      "block": "B5",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-KByjz0eREywcZ2hWNzCBJjw28FhwF9nrKxogBsdTICRAyKLEML8+rns8iYKMkdDsRxmzzH9NnFteLn6dmlCjmA==",
+      "officialSourceIndex": "packages/core/session-store/src",
+      "sdkMinimalRow": "session",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-error",
+        "@deepseek-ai/dsh-scope",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-data"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-data-persisted",
+      "block": "B5",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-qL/I/HF5mXwmIX3gl8IpTdblO2w2LZ9W4/9k2HNEBw17Za01RbZFDWzotB1zOMNOSr9DlhoFm3zRT7ejtdddtA==",
+      "officialSourceIndex": "packages/session/session-data-persisted/src",
+      "sdkMinimalRow": "session-data-persisted",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-error",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-data",
+        "@deepseek-ai/dsh-session-persistence",
+        "@deepseek-ai/dsh-session-projection-cache",
+        "@deepseek-ai/dsh-session-store"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-persistence-jsonl",
+      "block": "B5",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-vrW+fTe0oUg9wcDUVOTtpWYiqaUHZ2SibbyRtYmWlKjGi255lCJceVcuMDwibkPNB11IYBoYkP59CgIK7PEzgA==",
+      "officialSourceIndex": "packages/session/session-persistence-jsonl/src",
+      "sdkMinimalRow": "sessions",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session-format",
+        "@deepseek-ai/dsh-session-format-catalog",
+        "@deepseek-ai/dsh-session-format-v3-to-v4"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-persistence",
+        "@deepseek-ai/dsh-session-store"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-persistence-sqlite",
+      "block": "B5",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-evP6VSzQjX7Kj1pYCchpGmOBingJfYOyjIB0ybQzXh9JFi+ztveMAoL4Tn8fMImlcoKlNAXs9NJlhhuYzv+NHw==",
+      "officialSourceIndex": "packages/session/session-persistence-sqlite/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session-format",
+        "@deepseek-ai/dsh-session-format-v3-to-v4",
+        "@deepseek-ai/dsh-session-persistence-jsonl",
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-persistence"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-query",
+      "block": "B5",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-zyn701wt3dgs9qSMZUdLNcn6AILie1MGA/mzQhtP65HoMDM/F0vjh5Zn/yG5vVN8qbC+Zs6h5ve1mQ4vVAWfAg==",
+      "officialSourceIndex": "packages/session-query/session-query/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-session-format-catalog"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-data",
+        "@deepseek-ai/dsh-session-persistence",
+        "@deepseek-ai/dsh-session-projection",
+        "@deepseek-ai/dsh-session-store",
+        "@deepseek-ai/dsh-session-title",
+        "@deepseek-ai/dsh-tool-todo"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-query-sqlite",
+      "block": "B5",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-rkzeW5d2dXu4WejFpidEivIShn+fhv49cygy9h8dzu01eHxaOm1PD3PhTnMHVTUE0NpIYT7UJZSt45uF/9wqMQ==",
+      "officialSourceIndex": "packages/session-query/session-query-sqlite/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-persistence",
+        "@deepseek-ai/dsh-session-query"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-session-query",
+      "block": "B5",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-+ef3LTZJxjf+bedQtTRnFlIJaQev8JNzUmJoxP60NAv+XNjflE8lNaehuDbrecKNpUaCOeHt8JYXE6xHTSAGIw==",
+      "officialSourceIndex": "packages/experimental/tool-session-query/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-query",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-timeout",
+        "@deepseek-ai/dsh-tools"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-log-export",
+      "block": "B5",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-5M0WLRpnlJmm8WilGEhhDuZAtGIKy310OSc1F+EEJ+fY0GMXXYjkwrFBXP8aEWEtPXR+Z4b+uPqWebnxnoEePQ==",
+      "officialSourceIndex": "packages/session-query/session-log-export/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-session-format"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-persistence"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-projection",
+      "block": "B5",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-HgcL6CIrtceOCZeVZ5EX+Lig0jlZ3RIcNevDK7UByADqNwXSjoFXgWoUXtyGWnUD43RBiVf9awRhPrhL5SugCA==",
+      "officialSourceIndex": "packages/session/session-projection/src",
+      "sdkMinimalRow": "session-projection",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-data"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-projection-cache",
+      "block": "B5",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-A7tkB8JxXBABv/FUDk6ybg2Bg06U3tMaJFVHJ2RLcJA8nBDI88FvYQhGWsIh7fDSGB8c/m0m7wRi8iBEDNjcUQ==",
+      "officialSourceIndex": "packages/session/session-projection-cache/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-data",
+        "@deepseek-ai/dsh-storage-domain"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-checkpoint-policy",
+      "block": "B5",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-Y5kTL854a7Yxm9eK8uXwgppRUQpcHYHOPEOH7GTe3sRoBnIMvohFSt0ylZcU7dchrnyTm0I6uBVxWskhbP7TDg==",
+      "officialSourceIndex": "packages/session/session-checkpoint-policy/src",
+      "sdkMinimalRow": "session-checkpoint-policy",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-persistence",
+        "@deepseek-ai/dsh-tools"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-compaction",
+      "block": "B5",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-sgXelxLdyriuBz6JrMJUj96hZrr7VLH3cNeSuu/0T2aUmCE2KXmY6HtygdZwvjDJ3Y0rCCHFTeDh6O1DpbdLog==",
+      "officialSourceIndex": "packages/compaction/compaction/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-commands",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-compaction-basic",
+      "block": "B5",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-FqUJ2NbGIF8+irQUtQdjatdN5xFa7nM6GgYFYkManVk5EneT9ljI7Z0BPP0qJZbwILpK9W2jjgvAfPzvfIKidA==",
+      "officialSourceIndex": "packages/compaction/compaction-basic/src",
+      "sdkMinimalRow": "compaction-basic",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-commands",
+        "@deepseek-ai/dsh-compaction",
+        "@deepseek-ai/dsh-compaction-tool-result-pruner",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-projection",
+        "@deepseek-ai/dsh-token-meter"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-compaction-image-offload",
+      "block": "B5",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-gtVYBGcjGTrtI2aP0IKq46O5oker4sQCoQuD6qd/t3s3BjAHH9gUsH5I7Tw9XWpAU7vULTpniCVG5dpQFge8+w==",
+      "officialSourceIndex": "packages/compaction/compaction-image-offload/src",
+      "sdkMinimalRow": "image-offload",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-compaction",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-compaction-tool-result-pruner",
+      "block": "B5",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-qSXiSbGn+vO35SuZqxb8dOdNt0+LHdNmhQDyEqWyYI1l/Lq/tLZTnr+V61F6wsoEciqNU3GVf97JHxWHBRhGcg==",
+      "officialSourceIndex": "packages/compaction/compaction-tool-result-pruner/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-compaction",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-token-meter"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-persona",
+      "block": "B5",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-n8iJ6uCVtaVlIWWgDw+V8ViN80cLMMZgyyioMWqiuUc7zLE8WgDl6xiX7qtc9qOv+PVscqM3KbdN1LSvIF3gQA==",
+      "officialSourceIndex": "packages/preset/persona/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-system-prompt"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-reference",
+      "block": "B5",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-AMJwt9YcN3dBaB39waW51aVUmfx3ZXVmH4VFUU86JfjGr1dAudEcN/r4qRaB3s9ZFiLhPM3WJX4i+j3sLDDSmg==",
+      "officialSourceIndex": "packages/context/session-reference/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-brand",
+        "@deepseek-ai/dsh-util-crypto",
+        "@deepseek-ai/dsh-util-text-search",
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-compaction",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-output-retention",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-projection",
+        "@deepseek-ai/dsh-session-query",
+        "@deepseek-ai/dsh-session-title",
+        "@deepseek-ai/dsh-spill",
+        "@deepseek-ai/dsh-subagent",
+        "@deepseek-ai/dsh-system-prompt",
+        "@deepseek-ai/dsh-typert-protocol"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-title",
+      "block": "B5",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-TWj81NA29rXNFp6As6E1CbQKQwn+FxFDpQPchbXIZj/LO569lD/RtxAEXOWPtViAFIju4JrL83whquQbOjPZvA==",
+      "officialSourceIndex": "packages/session/session-title/src",
+      "sdkMinimalRow": "session-title",
+      "currentPatchDisabled": false,
+      "candidateDisposition": "inspect-existing-composition",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-util-values"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-agent",
+        "@deepseek-ai/dsh-llm",
+        "@deepseek-ai/dsh-session",
+        "@deepseek-ai/dsh-session-projection"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-home-paths",
+      "block": "B6",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-Bi3tvNFeIBdr7sYNl6ofufGZtjDsV3P2hNsiq8cmLrNWGheikTZCGdKyOabvvMLNsaKBoOd26sGBNfpxb8j4LQ==",
+      "officialSourceIndex": "packages/util/home-paths/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": []
+    },
+    {
+      "name": "@deepseek-ai/dsh-official-bundles",
+      "block": "B6",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-JuaYOOd7D2io9i6XeZRGUoF3+gVLshZ4nqTDwd55phhU9ujSDTgoS113TfpfkSuagb2UGXbFYO15KpsQ7gwacg==",
+      "officialSourceIndex": "packages/util/official-bundles/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-package-manifest"
+      ],
+      "dshPeerDependencies": []
+    },
+    {
+      "name": "@deepseek-ai/dsh-package-manifest",
+      "block": "B6",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-74lgG/L+a5olPdSbKYjy0ejx1PeAuYbByaQ/+iENIRBfJhLF6W/GyN3nzfjzToyR6SkDH/6BL6tNeLyCn0RODQ==",
+      "officialSourceIndex": "packages/util/package-manifest/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": []
+    },
+    {
+      "name": "@deepseek-ai/dsh-plugin-detail",
+      "block": "B6",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-nNEIyX61waRfzu813i3O/P1UEHmmjVICh6b0+nP8n9wUnkO1eFzQ+w+b5nUOwHhc3YHblM7U6q6M5nYNEpgsbQ==",
+      "officialSourceIndex": "packages/util/plugin-detail/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": []
+    },
+    {
+      "name": "@deepseek-ai/dsh-app-boot",
+      "block": "B6",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-omNGDt9ASG++NbKPl1/lavpeHuQiipQwCWl/e3ZGgjb0Fx0aULRKVYwNX179Cpn5oGT+ObiVickEx+d9xqvWfQ==",
+      "officialSourceIndex": "packages/boot/app-boot/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [
+        "@deepseek-ai/dsh-atomic-write",
+        "@deepseek-ai/dsh-native-command",
+        "@deepseek-ai/dsh-official-bundles",
+        "@deepseek-ai/dsh-package-manifest"
+      ],
+      "dshPeerDependencies": [
+        "@deepseek-ai/dsh-home-paths",
+        "@deepseek-ai/dsh-launch-environment"
+      ]
+    },
+    {
+      "name": "@deepseek-ai/dsh-launch-environment",
+      "block": "B6",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-rvjApglg+O9qATuaRd4Wtx6dGJ3Hzih/YbtBOKsJG8Qi8xULqDDv8hNkK063Z3/genWsEXtYZp4x++uOAxVsyg==",
+      "officialSourceIndex": "packages/util/launch-environment/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": []
+    },
+    {
+      "name": "@deepseek-ai/dsh-native-command",
+      "block": "B6",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-XpwB8W0w/MHqNGL30BEoqzaGRA0wYiVl+F+pVcEH2EvIy2sAfe46kw66vRA/m7JtYuYGtdrvXRUz91FbVJ08Xw==",
+      "officialSourceIndex": "packages/util/native-command/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": []
+    },
+    {
+      "name": "@deepseek-ai/dsh-util-crypto",
+      "block": "B6",
+      "locked": true,
+      "version": "0.3.0-rc.4",
+      "license": "MIT",
+      "optional": false,
+      "integrity": "sha512-XrgKfyRTXavmCk3/xBP3me50TYpjofQbNK/noIoA3jWVDGEFH9QefsFkx+8QXZoqnkU8YHNNGM9Ac95u37zmvA==",
+      "officialSourceIndex": "packages/util/crypto/src",
+      "sdkMinimalRow": null,
+      "currentPatchDisabled": false,
+      "candidateDisposition": "candidate-not-mounted",
+      "directDshDependencies": [],
+      "dshPeerDependencies": []
+    }
+  ],
+  "externalCandidates": [
+    {
+      "id": "E01",
+      "block": "B3",
+      "repo": "walidboulanouar/freefall",
+      "sha": "67d375713405aab12cea4bc5eadab121d822af71",
+      "path": "clients/windows/src/win/input.rs",
+      "license": "MIT",
+      "disposition": "extract",
+      "take": "目标/进程身份",
+      "boundary": "不移植 Brain/UI",
+      "source": "https://github.com/walidboulanouar/freefall/blob/67d375713405aab12cea4bc5eadab121d822af71/clients/windows/src/win/input.rs"
+    },
+    {
+      "id": "E02",
+      "block": "B2",
+      "repo": "walidboulanouar/freefall",
+      "sha": "67d375713405aab12cea4bc5eadab121d822af71",
+      "path": "src/freefall/capture/ring.py",
+      "license": "MIT",
+      "disposition": "extract",
+      "take": "有界帧缓冲",
+      "boundary": "不持续外发",
+      "source": "https://github.com/walidboulanouar/freefall/blob/67d375713405aab12cea4bc5eadab121d822af71/src/freefall/capture/ring.py"
+    },
+    {
+      "id": "E03",
+      "block": "B3",
+      "repo": "walidboulanouar/freefall",
+      "sha": "67d375713405aab12cea4bc5eadab121d822af71",
+      "path": "scripts/bench_speed.py",
+      "license": "MIT",
+      "disposition": "reference",
+      "take": "独立时延测量",
+      "boundary": "不当验收",
+      "source": "https://github.com/walidboulanouar/freefall/blob/67d375713405aab12cea4bc5eadab121d822af71/scripts/bench_speed.py"
+    },
+    {
+      "id": "E04",
+      "block": "B3",
+      "repo": "trycua/cua",
+      "sha": "dbbf5c769f5103dcdf5b4622a2d573ac9e3e2fa8",
+      "path": "libs/cua-driver/README.md",
+      "license": "MIT native; other parts separate",
+      "disposition": "inspect",
+      "take": "原生驱动",
+      "boundary": "不复制 AGPL 模块",
+      "source": "https://github.com/trycua/cua/blob/dbbf5c769f5103dcdf5b4622a2d573ac9e3e2fa8/libs/cua-driver/README.md"
+    },
+    {
+      "id": "E05",
+      "block": "B3",
+      "repo": "bytedance/UI-TARS-desktop",
+      "sha": "3ac2cb8d946d78d5ff92ad17b318eaafa18c178c",
+      "path": "multimodal/gui-agent/operator-nutjs/README.md",
+      "license": "Apache-2.0",
+      "disposition": "reference",
+      "take": "通用动作",
+      "boundary": "不另建 Agent",
+      "source": "https://github.com/bytedance/UI-TARS-desktop/blob/3ac2cb8d946d78d5ff92ad17b318eaafa18c178c/multimodal/gui-agent/operator-nutjs/README.md"
+    },
+    {
+      "id": "E06",
+      "block": "B2",
+      "repo": "nashaofu/xcap",
+      "sha": "ca72fdd6cfb6f2ee5bd48a8e806916428000ec8d",
+      "path": "src/video_recorder.rs",
+      "license": "Apache-2.0",
+      "disposition": "inspect",
+      "take": "区域帧与缓冲",
+      "boundary": "不持续上传",
+      "source": "https://github.com/nashaofu/xcap/blob/ca72fdd6cfb6f2ee5bd48a8e806916428000ec8d/src/video_recorder.rs"
+    },
+    {
+      "id": "E07",
+      "block": "B2",
+      "repo": "k2-fsa/sherpa-onnx",
+      "sha": "5e66ba3db9e93f1b76a7ae748f15e343ecbb6786",
+      "path": "python-api-examples/online-decode-files.py",
+      "license": "Apache-2.0 code",
+      "disposition": "reuse-existing",
+      "take": "本地流式转写",
+      "boundary": "模型权重独立核验",
+      "source": "https://github.com/k2-fsa/sherpa-onnx/blob/5e66ba3db9e93f1b76a7ae748f15e343ecbb6786/python-api-examples/online-decode-files.py"
+    },
+    {
+      "id": "E08",
+      "block": "B2",
+      "repo": "snakers4/silero-vad",
+      "sha": "446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4",
+      "path": "README.md",
+      "license": "MIT",
+      "disposition": "optional",
+      "take": "VAD 候选",
+      "boundary": "不强制双套",
+      "source": "https://github.com/snakers4/silero-vad/blob/446da2ad95fc90d67a3b12e12ea3f5410b9b3ec4/README.md"
+    },
+    {
+      "id": "E09",
+      "block": "B2",
+      "repo": "livekit/agents",
+      "sha": "949bea17ee0fef6df281926dc9b1508abef9d9fd",
+      "path": "livekit-agents/livekit/agents/voice/agent_activity.py",
+      "license": "Apache-2.0",
+      "disposition": "extract",
+      "take": "插话、轮次撤销",
+      "boundary": "不建第二循环",
+      "source": "https://github.com/livekit/agents/blob/949bea17ee0fef6df281926dc9b1508abef9d9fd/livekit-agents/livekit/agents/voice/agent_activity.py"
+    },
+    {
+      "id": "E10",
+      "block": "B2",
+      "repo": "pipecat-ai/pipecat",
+      "sha": "c0626edcc5ea56ab149275b53439a4c7fe7fe4ab",
+      "path": "src/pipecat/processors/frame_processor.py",
+      "license": "BSD-2-Clause",
+      "disposition": "extract",
+      "take": "中断队列",
+      "boundary": "不引入整框架",
+      "source": "https://github.com/pipecat-ai/pipecat/blob/c0626edcc5ea56ab149275b53439a4c7fe7fe4ab/src/pipecat/processors/frame_processor.py"
+    },
+    {
+      "id": "E11",
+      "block": "B2",
+      "repo": "xiph/speexdsp",
+      "sha": "7a158783df74efe7c2d1c6ee8363c1e695c71226",
+      "path": "include/speex/speex_echo.h",
+      "license": "BSD-3-Clause",
+      "disposition": "inspect",
+      "take": "播放参考回声消除",
+      "boundary": "不替代授权",
+      "source": "https://github.com/xiph/speexdsp/blob/7a158783df74efe7c2d1c6ee8363c1e695c71226/include/speex/speex_echo.h"
+    },
+    {
+      "id": "E12",
+      "block": "B2",
+      "repo": "AmphionTeam/AmphionLive",
+      "sha": "6b43961e2940af7b560a617159b0d342f2df7f7b",
+      "path": "harness/hosts/dsh/src/pet-api.ts",
+      "license": "Apache-2.0",
+      "disposition": "extract",
+      "take": "语音会话代际",
+      "boundary": "不移植宠物/UI/云语音",
+      "source": "https://github.com/AmphionTeam/AmphionLive/blob/6b43961e2940af7b560a617159b0d342f2df7f7b/harness/hosts/dsh/src/pet-api.ts"
+    },
+    {
+      "id": "E13",
+      "block": "B2",
+      "repo": "Jstn-1g/dsh-live-voice",
+      "sha": "3b4a17a2aa25a40c73e11291b6d8ff196bcaa477",
+      "path": "src/host/manual-turn.ts",
+      "license": "MIT",
+      "disposition": "extract",
+      "take": "停采、清播、撤销",
+      "boundary": "单轮不等同全双工",
+      "source": "https://github.com/Jstn-1g/dsh-live-voice/blob/3b4a17a2aa25a40c73e11291b6d8ff196bcaa477/src/host/manual-turn.ts"
+    },
+    {
+      "id": "E14",
+      "block": "B2",
+      "repo": "tesseract-ocr/tesseract",
+      "sha": "86c6c547f9377e4e0211509ba9f40203d2e413e6",
+      "path": "include/tesseract/baseapi.h",
+      "license": "Apache-2.0",
+      "disposition": "optional",
+      "take": "像素 OCR 辅助",
+      "boundary": "不替代模型",
+      "source": "https://github.com/tesseract-ocr/tesseract/blob/86c6c547f9377e4e0211509ba9f40203d2e413e6/include/tesseract/baseapi.h"
+    },
+    {
+      "id": "E15",
+      "block": "B2",
+      "repo": "tesseract-ocr/tessdata_fast",
+      "sha": "87416418657359cb625c412a48b6e1d6d41c29bd",
+      "path": "README.md",
+      "license": "Apache-2.0",
+      "disposition": "optional",
+      "take": "中英 OCR 权重",
+      "boundary": "独立权重审核",
+      "source": "https://github.com/tesseract-ocr/tessdata_fast/blob/87416418657359cb625c412a48b6e1d6d41c29bd/README.md"
+    },
+    {
+      "id": "E16",
+      "block": "B2",
+      "repo": "microsoft/OmniParser",
+      "sha": "a25511420c0785b4d1b92c0809aabf29cbb01285",
+      "path": "LICENSE",
+      "license": "CC BY 4.0 root; README different; weights mixed",
+      "disposition": "hold",
+      "take": "像素候选",
+      "boundary": "许可矛盾，不移植",
+      "source": "https://github.com/microsoft/OmniParser/blob/a25511420c0785b4d1b92c0809aabf29cbb01285/LICENSE"
+    },
+    {
+      "id": "E17",
+      "block": "B2",
+      "repo": "microsoft/GUI-Actor",
+      "sha": "23f27214d5043bc79dce3523af030364aadc4a0e",
+      "path": "src/gui_actor/inference.py",
+      "license": "MIT code",
+      "disposition": "optional",
+      "take": "像素定位",
+      "boundary": "权重待审核，不强制额外模型",
+      "source": "https://github.com/microsoft/GUI-Actor/blob/23f27214d5043bc79dce3523af030364aadc4a0e/src/gui_actor/inference.py"
+    },
+    {
+      "id": "E18",
+      "block": "B2",
+      "repo": "screenpipe/screenpipe",
+      "sha": "af7f6f53f852f0b3e76e83745f62ebc7497a1d96",
+      "path": "LICENSE.md",
+      "license": "commercial terms",
+      "disposition": "reference-only",
+      "take": "有界本地记录概念",
+      "boundary": "不复制，不全天录制",
+      "source": "https://github.com/screenpipe/screenpipe/blob/af7f6f53f852f0b3e76e83745f62ebc7497a1d96/LICENSE.md"
+    },
+    {
+      "id": "E19",
+      "block": "B2",
+      "repo": "dscripka/openWakeWord",
+      "sha": "368c03716d1e92591906a84949bc477f3a834455",
+      "path": "README.md",
+      "license": "Apache-2.0 code; CC BY-NC-SA weights",
+      "disposition": "hold",
+      "take": "可选唤醒",
+      "boundary": "不分发受限权重",
+      "source": "https://github.com/dscripka/openWakeWord/blob/368c03716d1e92591906a84949bc477f3a834455/README.md"
+    },
+    {
+      "id": "E20",
+      "block": "B3",
+      "repo": "robmikh/Win32CaptureSample",
+      "sha": "49fefe79fd9b11025f0b5eb91783a98888516070",
+      "path": "Win32CaptureSample/SimpleCapture.cpp",
+      "license": "MIT",
+      "disposition": "inspect",
+      "take": "Windows WGC 窗口捕获",
+      "boundary": "不证明输入归属",
+      "source": "https://github.com/robmikh/Win32CaptureSample/blob/49fefe79fd9b11025f0b5eb91783a98888516070/Win32CaptureSample/SimpleCapture.cpp"
+    },
+    {
+      "id": "E21",
+      "block": "B3",
+      "repo": "ejc3/windowcast",
+      "sha": "fc29d031b6bb226712e13532aa3eb61e38e0059c",
+      "path": "Sources/windowcast/main.swift",
+      "license": "MIT",
+      "disposition": "extract",
+      "take": "macOS 单窗过滤",
+      "boundary": "不记录视频或窗口标题",
+      "source": "https://github.com/ejc3/windowcast/blob/fc29d031b6bb226712e13532aa3eb61e38e0059c/Sources/windowcast/main.swift"
+    },
+    {
+      "id": "E22",
+      "block": "B3",
+      "repo": "flatpak/xdg-desktop-portal",
+      "sha": "383383e02538af1487e14b9e2acda7a3684bc410",
+      "path": "data/org.freedesktop.portal.ScreenCast.xml",
+      "license": "LGPL-2.1+",
+      "disposition": "protocol-only",
+      "take": "Wayland 捕获接口",
+      "boundary": "不当作输入授权",
+      "source": "https://github.com/flatpak/xdg-desktop-portal/blob/383383e02538af1487e14b9e2acda7a3684bc410/data/org.freedesktop.portal.ScreenCast.xml"
+    },
+    {
+      "id": "E23",
+      "block": "B3",
+      "repo": "Mint-hfut/AgentMouse",
+      "sha": "17869f0d07c15da2371121f936ea6653791a0541",
+      "path": "WindowCapture.cs",
+      "license": "Apache-2.0",
+      "disposition": "inspect",
+      "take": "窗口捕获",
+      "boundary": "不照搬激活钩子",
+      "source": "https://github.com/Mint-hfut/AgentMouse/blob/17869f0d07c15da2371121f936ea6653791a0541/WindowCapture.cs"
+    },
+    {
+      "id": "E24",
+      "block": "B3",
+      "repo": "pithpusher/backdesk",
+      "sha": "04e1375943d960e8a898b67c51c021df414e798b",
+      "path": "README.md",
+      "license": "Apache-2.0",
+      "disposition": "reference",
+      "take": "资源租约概念",
+      "boundary": "不使用隐藏桌面",
+      "source": "https://github.com/pithpusher/backdesk/blob/04e1375943d960e8a898b67c51c021df414e798b/README.md"
+    },
+    {
+      "id": "E25",
+      "block": "B4",
+      "repo": "angel291592/dsh-submodel",
+      "sha": "9d7d0a813d7684f07297ee7793692c390a8ba446",
+      "path": "lib/delegation.js",
+      "license": "MIT",
+      "disposition": "extract",
+      "take": "子模型路由",
+      "boundary": "不自动扩大权限或重试",
+      "source": "https://github.com/angel291592/dsh-submodel/blob/9d7d0a813d7684f07297ee7793692c390a8ba446/lib/delegation.js"
+    },
+    {
+      "id": "E26",
+      "block": "B1",
+      "repo": "jwilson411/dsh-spend-receipt",
+      "sha": "95551cc2009c179cc1ab2734193964906ab10ac2",
+      "path": "src/usage.js",
+      "license": "MIT",
+      "disposition": "extract",
+      "take": "用量归一及缺价未知",
+      "boundary": "旧 peer，预算预留自研",
+      "source": "https://github.com/jwilson411/dsh-spend-receipt/blob/95551cc2009c179cc1ab2734193964906ab10ac2/src/usage.js"
+    },
+    {
+      "id": "E27",
+      "block": "B1",
+      "repo": "jwilson411/dsh-llamacpp",
+      "sha": "c2e0b3639f7f7c63937c929095f7f486555c9254",
+      "path": "src/openai.js",
+      "license": "MIT",
+      "disposition": "reference",
+      "take": "本地兼容端点",
+      "boundary": "避免重复官方适配",
+      "source": "https://github.com/jwilson411/dsh-llamacpp/blob/c2e0b3639f7f7c63937c929095f7f486555c9254/src/openai.js"
+    },
+    {
+      "id": "E28",
+      "block": "B2",
+      "repo": "kaixinbaba/dsh-vision-recognizer",
+      "sha": "167ef3d7fa803854469e7f770ffc52e6bfec5845",
+      "path": "lib/core.js",
+      "license": "MIT",
+      "disposition": "hold",
+      "take": "可选图像转文字",
+      "boundary": "不强制第二云模型或作为纯视觉证据",
+      "source": "https://github.com/kaixinbaba/dsh-vision-recognizer/blob/167ef3d7fa803854469e7f770ffc52e6bfec5845/lib/core.js"
+    },
+    {
+      "id": "E29",
+      "block": "B1",
+      "repo": "ggml-org/llama.cpp",
+      "sha": "1e7cca681d74feb5306a33ad7a13779bc7e3fcbb",
+      "path": "docs/multimodal.md",
+      "license": "MIT code",
+      "disposition": "optional",
+      "take": "本地多模态",
+      "boundary": "权重独立；不默认安装",
+      "source": "https://github.com/ggml-org/llama.cpp/blob/1e7cca681d74feb5306a33ad7a13779bc7e3fcbb/docs/multimodal.md"
+    },
+    {
+      "id": "E30",
+      "block": "B1",
+      "repo": "ollama/ollama",
+      "sha": "587e5b47c83ac2a273595f3040d0cac7b8e4f475",
+      "path": "openai/openai.go",
+      "license": "MIT code",
+      "disposition": "optional",
+      "take": "本地兼容图像",
+      "boundary": "与 llama 互斥候选，不隐性回云",
+      "source": "https://github.com/ollama/ollama/blob/587e5b47c83ac2a273595f3040d0cac7b8e4f475/openai/openai.go"
+    },
+    {
+      "id": "E31",
+      "block": "B4",
+      "repo": "mugnimaestra/dsh-browser-use",
+      "sha": "4741dfeb4fe3bf07301cd6aff8d7519c1471501a",
+      "path": "README.md",
+      "license": "MIT",
+      "disposition": "inspect",
+      "take": "获准浏览器混合工具",
+      "boundary": "不是纯视觉；单一权属",
+      "source": "https://github.com/mugnimaestra/dsh-browser-use/blob/4741dfeb4fe3bf07301cd6aff8d7519c1471501a/README.md"
+    },
+    {
+      "id": "E32",
+      "block": "B4",
+      "repo": "modelcontextprotocol/servers",
+      "sha": "27190e142ff46b7795382ebdb54bff916d751726",
+      "path": "src/filesystem/read-only-directories.ts",
+      "license": "MIT→Apache transition; check per file",
+      "disposition": "reference",
+      "take": "路径约束",
+      "boundary": "不要自动运行",
+      "source": "https://github.com/modelcontextprotocol/servers/blob/27190e142ff46b7795382ebdb54bff916d751726/src/filesystem/read-only-directories.ts"
+    },
+    {
+      "id": "E33",
+      "block": "B4",
+      "repo": "fjzzwxp/awesome-dsh-plugins",
+      "sha": "2d882a281abc1aeb1aa87c154fe938e3f9d0ccb9",
+      "path": "scripts/collect.mjs",
+      "license": "unclear",
+      "disposition": "index-only",
+      "take": "候选发现",
+      "boundary": "不复制",
+      "source": "https://github.com/fjzzwxp/awesome-dsh-plugins/blob/2d882a281abc1aeb1aa87c154fe938e3f9d0ccb9/scripts/collect.mjs"
+    },
+    {
+      "id": "E34",
+      "block": "B4",
+      "repo": "ydhrdh/dsh-marketplace",
+      "sha": "ace1cb4a971c8462338ccc87210b3d50ddacf7cc",
+      "path": "scripts/validate-registry.mjs",
+      "license": "MIT",
+      "disposition": "extract",
+      "take": "注册表校验",
+      "boundary": "不自动安装",
+      "source": "https://github.com/ydhrdh/dsh-marketplace/blob/ace1cb4a971c8462338ccc87210b3d50ddacf7cc/scripts/validate-registry.mjs"
+    },
+    {
+      "id": "E35",
+      "block": "B4",
+      "repo": "ylxmf2005/dsh-scheduled",
+      "sha": "28054f4368d7d4cc5beb4464711447061f394e11",
+      "path": "src/scheduler.ts",
+      "license": "MIT",
+      "disposition": "reference",
+      "take": "调度缺口比较",
+      "boundary": "官方优先，不建第二调度器",
+      "source": "https://github.com/ylxmf2005/dsh-scheduled/blob/28054f4368d7d4cc5beb4464711447061f394e11/src/scheduler.ts"
+    },
+    {
+      "id": "E36",
+      "block": "B4",
+      "repo": "samuelcolvin/watchfiles",
+      "sha": "ebd3184788d87c801370a4fcb84303d5e033c138",
+      "path": "src/lib.rs",
+      "license": "MIT",
+      "disposition": "optional",
+      "take": "本地事件触发",
+      "boundary": "必须有范围/过期/停止",
+      "source": "https://github.com/samuelcolvin/watchfiles/blob/ebd3184788d87c801370a4fcb84303d5e033c138/src/lib.rs"
+    },
+    {
+      "id": "E37",
+      "block": "B3",
+      "repo": "giampaolo/psutil",
+      "sha": "6cd3813ef66d6f71b7cad24f8d2a731b5a2ee50c",
+      "path": "psutil/__init__.py",
+      "license": "BSD-3-Clause",
+      "disposition": "reference",
+      "take": "PID 启动代际",
+      "boundary": "不全机枚举",
+      "source": "https://github.com/giampaolo/psutil/blob/6cd3813ef66d6f71b7cad24f8d2a731b5a2ee50c/psutil/__init__.py"
+    },
+    {
+      "id": "E38",
+      "block": "B4",
+      "repo": "temporalio/documentation",
+      "sha": "1fbe8730129c7f8f7b46c93de39cb1f85cbcd442",
+      "path": "docs/develop/python/best-practices/error-handling.mdx",
+      "license": "docs license unverified",
+      "disposition": "concept-only",
+      "take": "幂等和至少一次",
+      "boundary": "不增服务、不自动重放",
+      "source": "https://github.com/temporalio/documentation/blob/1fbe8730129c7f8f7b46c93de39cb1f85cbcd442/docs/develop/python/best-practices/error-handling.mdx"
+    },
+    {
+      "id": "E39",
+      "block": "B5",
+      "repo": "DWJZ/dsh-reflection",
+      "sha": "cad52449dac3dbdafe9ef14396ba45ac9ddb5633",
+      "path": "CONTRACT.md",
+      "license": "MIT",
+      "disposition": "reference",
+      "take": "来源、淡化、删除标记",
+      "boundary": "不复制第二记忆库",
+      "source": "https://github.com/DWJZ/dsh-reflection/blob/cad52449dac3dbdafe9ef14396ba45ac9ddb5633/CONTRACT.md"
+    },
+    {
+      "id": "E40",
+      "block": "B5",
+      "repo": "abckfc4/dsh-memory-tracks",
+      "sha": "f2350815a9ef1a494e3ee68dd72b4bc6ef7e31b3",
+      "path": "README.md",
+      "license": "MIT",
+      "disposition": "reference",
+      "take": "原始与派生分层",
+      "boundary": "不全量永久保存",
+      "source": "https://github.com/abckfc4/dsh-memory-tracks/blob/f2350815a9ef1a494e3ee68dd72b4bc6ef7e31b3/README.md"
+    },
+    {
+      "id": "E41",
+      "block": "B5",
+      "repo": "vpromise/dsh-memory",
+      "sha": "1e1109b08890e9b3aa12cce4962e28634a2cfe65",
+      "path": "README.md",
+      "license": "MIT",
+      "disposition": "reference",
+      "take": "带时间的摘要",
+      "boundary": "更正优先",
+      "source": "https://github.com/vpromise/dsh-memory/blob/1e1109b08890e9b3aa12cce4962e28634a2cfe65/README.md"
+    },
+    {
+      "id": "E42",
+      "block": "B5",
+      "repo": "Phant0Meow/dsh-meow-memory",
+      "sha": "ee1c1ccdc33ee14642a34952111e2e9e7da762bf",
+      "path": "src/bm25.ts",
+      "license": "MIT",
+      "disposition": "extract",
+      "take": "中日英本地检索",
+      "boundary": "先过滤范围，不全量注入",
+      "source": "https://github.com/Phant0Meow/dsh-meow-memory/blob/ee1c1ccdc33ee14642a34952111e2e9e7da762bf/src/bm25.ts"
+    },
+    {
+      "id": "E43",
+      "block": "B5",
+      "repo": "hr98w/dsh-memory",
+      "sha": "a5239de8a524cf6cb0496ed43887560a57e15761",
+      "path": "src/consolidation-evidence.ts",
+      "license": "MIT",
+      "disposition": "extract",
+      "take": "摘要引文锚与凭据",
+      "boundary": "不另设 Markdown 权威",
+      "source": "https://github.com/hr98w/dsh-memory/blob/a5239de8a524cf6cb0496ed43887560a57e15761/src/consolidation-evidence.ts"
+    },
+    {
+      "id": "E44",
+      "block": "B5",
+      "repo": "asg017/sqlite-vec",
+      "sha": "04d28bd21773981e2d266bbf6aa4efbd011eb4f6",
+      "path": "LICENSE-MIT",
+      "license": "MIT OR Apache-2.0",
+      "disposition": "optional",
+      "take": "本地向量检索",
+      "boundary": "遗忘和权限先于检索",
+      "source": "https://github.com/asg017/sqlite-vec/blob/04d28bd21773981e2d266bbf6aa4efbd011eb4f6/LICENSE-MIT"
+    },
+    {
+      "id": "E45",
+      "block": "B5",
+      "repo": "sqlite/sqlite",
+      "sha": "e7df4ab25ecfd6f4cd3514f7b07d461230ac3564",
+      "path": "src/backup.c",
+      "license": "public domain",
+      "disposition": "reuse-existing",
+      "take": "一致备份与本地检索",
+      "boundary": "原库不等于安全导出",
+      "source": "https://github.com/sqlite/sqlite/blob/e7df4ab25ecfd6f4cd3514f7b07d461230ac3564/src/backup.c"
+    },
+    {
+      "id": "E46",
+      "block": "B5",
+      "repo": "agentskills/agentskills",
+      "sha": "83021e2be457a9b6679148719c1f6074f0ad975e",
+      "path": "skills-ref/src/skills_ref/validator.py",
+      "license": "Apache-2.0 code; CC BY 4.0 docs",
+      "disposition": "extract",
+      "take": "技能格式",
+      "boundary": "不代表执行权限",
+      "source": "https://github.com/agentskills/agentskills/blob/83021e2be457a9b6679148719c1f6074f0ad975e/skills-ref/src/skills_ref/validator.py"
+    },
+    {
+      "id": "E47",
+      "block": "B5",
+      "repo": "LittleBlackTong/dsh-plugin-memory",
+      "sha": "2e05d719e684f563114a7281b650368b1bd8f449",
+      "path": "lib/autocommit.js",
+      "license": "unclear",
+      "disposition": "exclude",
+      "take": "反例",
+      "boundary": "不自动 Git 保存个人记忆",
+      "source": "https://github.com/LittleBlackTong/dsh-plugin-memory/blob/2e05d719e684f563114a7281b650368b1bd8f449/lib/autocommit.js"
+    },
+    {
+      "id": "E48",
+      "block": "B5",
+      "repo": "csyangwen/dsh-memory-evolve",
+      "sha": "44b6b3eb65a1d50ceba0afb2c13acdd4a8b81423",
+      "path": "lib/skills.js",
+      "license": "MIT",
+      "disposition": "reference",
+      "take": "技能整理",
+      "boundary": "不默认全局写入",
+      "source": "https://github.com/csyangwen/dsh-memory-evolve/blob/44b6b3eb65a1d50ceba0afb2c13acdd4a8b81423/lib/skills.js"
+    },
+    {
+      "id": "E49",
+      "block": "B5",
+      "repo": "LamplitIsles/dsh-companion",
+      "sha": "4cdbecb0e975d3136554fd3b8bc1e8c70a48f1d0",
+      "path": "src/domain.ts",
+      "license": "Apache-2.0",
+      "disposition": "extract",
+      "take": "人格和情绪分层",
+      "boundary": "不更换视觉/亲密度游戏",
+      "source": "https://github.com/LamplitIsles/dsh-companion/blob/4cdbecb0e975d3136554fd3b8bc1e8c70a48f1d0/src/domain.ts"
+    },
+    {
+      "id": "E50",
+      "block": "B5",
+      "repo": "sereinmono/dsh-desktop-pet",
+      "sha": "955cbcebbdb280c20f76d267b12fc0fbf13ea",
+      "path": "src/integration/event-mapping.ts",
+      "license": "package MIT; root unverified",
+      "disposition": "reference-only",
+      "take": "事件映射反例",
+      "boundary": "模型结束≠任务完成",
+      "source": "https://github.com/sereinmono/dsh-desktop-pet/blob/955cbcebbdb280c20f76d267b12fc0fbf13ea/src/integration/event-mapping.ts"
+    },
+    {
+      "id": "E51",
+      "block": "B5",
+      "repo": "Because66666/dsh-desktop-pet",
+      "sha": "564866263b5becadd5190003482dd75da1156a3b",
+      "path": "packages/desktop-pet/src/index.ts",
+      "license": "MIT",
+      "disposition": "reference",
+      "take": "投影概念",
+      "boundary": "不开放任意 HTTP 端点",
+      "source": "https://github.com/Because66666/dsh-desktop-pet/blob/564866263b5becadd5190003482dd75da1156a3b/packages/desktop-pet/src/index.ts"
+    },
+    {
+      "id": "E52",
+      "block": "B6",
+      "repo": "astral-sh/python-build-standalone",
+      "sha": "bbf8afddb4b350535643bbfd75be265e18a4f583",
+      "path": "LICENSE",
+      "license": "MPL-2.0 build repo; binaries separate",
+      "disposition": "inspect",
+      "take": "嵌入 Python",
+      "boundary": "分发件许可另核",
+      "source": "https://github.com/astral-sh/python-build-standalone/blob/bbf8afddb4b350535643bbfd75be265e18a4f583/LICENSE"
+    },
+    {
+      "id": "E53",
+      "block": "B6",
+      "repo": "beeware/briefcase",
+      "sha": "f3a7c7a0e5dbe158a65553a20da44d8b24a0a25d",
+      "path": "src/briefcase/platforms/windows/__init__.py",
+      "license": "BSD-3-Clause",
+      "disposition": "reference",
+      "take": "打包流程",
+      "boundary": "不换 Qt UI",
+      "source": "https://github.com/beeware/briefcase/blob/f3a7c7a0e5dbe158a65553a20da44d8b24a0a25d/src/briefcase/platforms/windows/__init__.py"
+    },
+    {
+      "id": "E54",
+      "block": "B6",
+      "repo": "anchore/syft",
+      "sha": "ce24ad3ac1e0b91f355d244b00e66d25d6b2c866",
+      "path": "syft/format/cyclonedxjson/encoder.go",
+      "license": "Apache-2.0",
+      "disposition": "inspect",
+      "take": "SBOM",
+      "boundary": "不是完整许可证明",
+      "source": "https://github.com/anchore/syft/blob/ce24ad3ac1e0b91f355d244b00e66d25d6b2c866/syft/format/cyclonedxjson/encoder.go"
+    },
+    {
+      "id": "E55",
+      "block": "B6",
+      "repo": "jaraco/keyring",
+      "sha": "99f7ed9850aef2296352234a9ae6298129f350f9",
+      "path": "keyring/backends/Windows.py",
+      "license": "MIT metadata",
+      "disposition": "inspect",
+      "take": "系统凭据后端",
+      "boundary": "无明文回退",
+      "source": "https://github.com/jaraco/keyring/blob/99f7ed9850aef2296352234a9ae6298129f350f9/keyring/backends/Windows.py"
+    },
+    {
+      "id": "E56",
+      "block": "B6",
+      "repo": "theupdateframework/python-tuf",
+      "sha": "ce26d244cc94e419ab758740064227daa7a918fb",
+      "path": "tuf/ngclient/updater.py",
+      "license": "MIT OR Apache-2.0",
+      "disposition": "inspect",
+      "take": "签名元数据",
+      "boundary": "安装/迁移/数据回滚自研",
+      "source": "https://github.com/theupdateframework/python-tuf/blob/ce26d244cc94e419ab758740064227daa7a918fb/tuf/ngclient/updater.py"
+    },
+    {
+      "id": "E57",
+      "block": "B6",
+      "repo": "pytest-dev/pytest-qt",
+      "sha": "218e1c9677e2a12a0b343387bd0151bbd7f6814d",
+      "path": "src/pytestqt/qtbot.py",
+      "license": "MIT",
+      "disposition": "inspect",
+      "take": "Qt 事件组件检验",
+      "boundary": "不当旗舰验收",
+      "source": "https://github.com/pytest-dev/pytest-qt/blob/218e1c9677e2a12a0b343387bd0151bbd7f6814d/src/pytestqt/qtbot.py"
+    },
+    {
+      "id": "E58",
+      "block": "B6",
+      "repo": "xlang-ai/OSWorld",
+      "sha": "c357695dc49cef6aef5c9fd80fd47e3dcc65764d",
+      "path": "evaluation_examples/README.md",
+      "license": "Apache-2.0 repo",
+      "disposition": "reference",
+      "take": "独立评分设计",
+      "boundary": "不泄露答案",
+      "source": "https://github.com/xlang-ai/OSWorld/blob/c357695dc49cef6aef5c9fd80fd47e3dcc65764d/evaluation_examples/README.md"
+    },
+    {
+      "id": "E59",
+      "block": "B6",
+      "repo": "microsoft/WindowsAgentArena",
+      "sha": "eb220c4dcf64babefc1bfc287edda91ab04132ed",
+      "path": "README.md",
+      "license": "MIT code",
+      "disposition": "reference",
+      "take": "Win 陌生桌面任务设计",
+      "boundary": "不直接当验收",
+      "source": "https://github.com/microsoft/WindowsAgentArena/blob/eb220c4dcf64babefc1bfc287edda91ab04132ed/README.md"
+    },
+    {
+      "id": "E60",
+      "block": "B6",
+      "repo": "likaixin2000/ScreenSpot-Pro-GUI-Grounding",
+      "sha": "0b9125d150399a8ba408731d6c671fa40b0b2941",
+      "path": "readme.md",
+      "license": "MIT metadata; dataset separate",
+      "disposition": "reference",
+      "take": "定位评估",
+      "boundary": "定位≠效果",
+      "source": "https://github.com/likaixin2000/ScreenSpot-Pro-GUI-Grounding/blob/0b9125d150399a8ba408731d6c671fa40b0b2941/readme.md"
+    },
+    {
+      "id": "E61",
+      "block": "B6",
+      "repo": "ServiceNow/BrowserGym",
+      "sha": "2706238abbbb9793cd55193b3417aae207979128",
+      "path": "browsergym/core/src/browsergym/core/task.py",
+      "license": "Apache-2.0",
+      "disposition": "reference",
+      "take": "独立 setup/validate",
+      "boundary": "不泄露 DOM/答案",
+      "source": "https://github.com/ServiceNow/BrowserGym/blob/2706238abbbb9793cd55193b3417aae207979128/browsergym/core/src/browsergym/core/task.py"
+    },
+    {
+      "id": "E62",
+      "block": "B6",
+      "repo": "DanielLin94144/Full-Duplex-Bench",
+      "sha": "35c6a95dfb0070341b148498d590b589e0f0ce55",
+      "path": "v1_v1.5/evaluation/get_timing.py",
+      "license": "CC BY-NC 4.0 root",
+      "disposition": "concept-only",
+      "take": "停播和恢复延迟",
+      "boundary": "不复制受限代码/语料",
+      "source": "https://github.com/DanielLin94144/Full-Duplex-Bench/blob/35c6a95dfb0070341b148498d590b589e0f0ce55/v1_v1.5/evaluation/get_timing.py"
+    }
+  ],
+  "goalCoverage": [
+    {
+      "id": "1.1",
+      "baselineStatus": "🟢",
+      "goal": "完成主线审计、需求对齐、仓库整理与交接基线",
+      "blocks": [
+        "B6"
+      ],
+      "pieces": [
+        "E54"
+      ],
+      "existingSeam": "仓库清单与许可",
+      "customGap": "实际仓库、用户审批与基线锁定"
+    },
+    {
+      "id": "1.2",
+      "baselineStatus": "🟢",
+      "goal": "DSH 锁版 SDK 接通文字与图像；真实 SDK 回环验证、请求去重",
+      "blocks": [
+        "B1"
+      ],
+      "pieces": [
+        "llm-pi-ai",
+        "sdk-minimal"
+      ],
+      "existingSeam": "已有 SDK 回环",
+      "customGap": "真实接收方与重复请求约束"
+    },
+    {
+      "id": "1.3",
+      "baselineStatus": "🟢",
+      "goal": "统一文字、确认听写、显式关联视觉身份；修复跨项目归属（P0-1）",
+      "blocks": [
+        "B1",
+        "B5"
+      ],
+      "pieces": [
+        "session-store",
+        "persona"
+      ],
+      "existingSeam": "assistant/delegation.py,visual_progress.py",
+      "customGap": "委托/修订/项目归属"
+    },
+    {
+      "id": "1.4",
+      "baselineStatus": "🟢",
+      "goal": "读回目标实例与画面准确绑定（P0-2）",
+      "blocks": [
+        "B3"
+      ],
+      "pieces": [
+        "cua-windows",
+        "cua-macos",
+        "E01",
+        "E37"
+      ],
+      "existingSeam": "native.py,readback.py",
+      "customGap": "目标实例本机见证、拒绝错窗"
+    },
+    {
+      "id": "1.5",
+      "baselineStatus": "🔴",
+      "goal": "操作后的异常退出、未决结果及防重复投递（P0-3）",
+      "blocks": [
+        "B3",
+        "B5"
+      ],
+      "pieces": [
+        "session-checkpoint-policy",
+        "E45",
+        "E38"
+      ],
+      "existingSeam": "control/loop.py,visual_progress.py",
+      "customGap": "持久最小意图、已提交/未知/核实、不可重放"
+    },
+    {
+      "id": "1.6",
+      "baselineStatus": "⚪",
+      "goal": "宿主、子进程、输入租约的生命周期与失联保护（P0-4）",
+      "blocks": [
+        "B3",
+        "B4"
+      ],
+      "pieces": [
+        "jobs-local",
+        "subprocess-local",
+        "E37"
+      ],
+      "existingSeam": "host,workflow_guard",
+      "customGap": "宿主生命期、失联停控、资源租约"
+    },
+    {
+      "id": "1.7",
+      "baselineStatus": "🟡",
+      "goal": "复核统一任务的授权、撤销、改口、过期与失败阻断贯穿所有现有入口",
+      "blocks": [
+        "B1",
+        "B4"
+      ],
+      "pieces": [
+        "tools",
+        "user-approval",
+        "sandbox-policy"
+      ],
+      "existingSeam": "delegation,host",
+      "customGap": "每入口授权/撤权/改口/过期，宿主最终门"
+    },
+    {
+      "id": "1.8",
+      "baselineStatus": "⚪",
+      "goal": "P0 联合回归、证据、剩余限制与真实入口安全准入条件",
+      "blocks": [
+        "B6"
+      ],
+      "pieces": [
+        "E57",
+        "E58",
+        "E61"
+      ],
+      "existingSeam": "原隔离测试",
+      "customGap": "联合安全反例、实际入口准入"
+    },
+    {
+      "id": "2.1",
+      "baselineStatus": "⚪",
+      "goal": "现有小黑洞直接发起关联 DSH 看屏任务，无需另开终端",
+      "blocks": [
+        "B1",
+        "B5"
+      ],
+      "pieces": [
+        "sdk-app",
+        "session-projection",
+        "E50"
+      ],
+      "existingSeam": "原桌宠,host",
+      "customGap": "同一气泡关联发起而非 CLI"
+    },
+    {
+      "id": "2.2",
+      "baselineStatus": "🟡",
+      "goal": "接通可核对的屏幕、输入、任务范围和监督授权",
+      "blocks": [
+        "B1",
+        "B3"
+      ],
+      "pieces": [
+        "user-approval",
+        "cua",
+        "E01"
+      ],
+      "existingSeam": "control/loop.py",
+      "customGap": "明确屏幕接收方、范围、只读与监督许可"
+    },
+    {
+      "id": "2.3",
+      "baselineStatus": "🟡",
+      "goal": "关联语音区间、指针轨迹、说话当时的候选帧和当前帧",
+      "blocks": [
+        "B2"
+      ],
+      "pieces": [
+        "timeline",
+        "E02",
+        "E07",
+        "E12"
+      ],
+      "existingSeam": "timeline.py,voice",
+      "customGap": "同钟域、指针、说话当时候选帧归属"
+    },
+    {
+      "id": "2.4",
+      "baselineStatus": "🟡",
+      "goal": "真实多模态模型依据图像自主理解指代与提出通用动作",
+      "blocks": [
+        "B1",
+        "B2"
+      ],
+      "pieces": [
+        "llm-pi-ai",
+        "attachment-local",
+        "E14"
+      ],
+      "existingSeam": "xk-agent,visual",
+      "customGap": "真实模型，原像素、无强制第二模型"
+    },
+    {
+      "id": "2.5",
+      "baselineStatus": "🟡",
+      "goal": "原生执行、独立新画面读回、失败重观察与重规划",
+      "blocks": [
+        "B3"
+      ],
+      "pieces": [
+        "cua",
+        "E01",
+        "E20"
+      ],
+      "existingSeam": "native.py,readback.py",
+      "customGap": "提交与独立新帧证据，失败重观察"
+    },
+    {
+      "id": "2.6",
+      "baselineStatus": "🟡",
+      "goal": "已核实结果和未决结果回到原小黑洞气泡，支持保存进度",
+      "blocks": [
+        "B5"
+      ],
+      "pieces": [
+        "session-projection",
+        "E50"
+      ],
+      "existingSeam": "visual_progress.py,pet",
+      "customGap": "同任务气泡诚实投影和最小保存"
+    },
+    {
+      "id": "2.7",
+      "baselineStatus": "⚪",
+      "goal": "第一类真实陌生软件完成语音→DSH→操作→核验闭环",
+      "blocks": [
+        "B6"
+      ],
+      "pieces": [
+        "E58",
+        "E59",
+        "E61"
+      ],
+      "existingSeam": "原端到端入口",
+      "customGap": "真人语音、真实模型、陌生软件证据"
+    },
+    {
+      "id": "2.8",
+      "baselineStatus": "⚪",
+      "goal": "冻结代码后第二陌生界面盲验，同时验证改口、停止、只指示和禁止工具",
+      "blocks": [
+        "B6"
+      ],
+      "pieces": [
+        "E58",
+        "E60",
+        "E61"
+      ],
+      "existingSeam": "盲验夹具",
+      "customGap": "留出任务、独立判定、停止改口与禁工具"
+    },
+    {
+      "id": "3.1",
+      "baselineStatus": "🟡",
+      "goal": "原生实时音视频与普通图文模型自动适配，单模型可用",
+      "blocks": [
+        "B1",
+        "B2"
+      ],
+      "pieces": [
+        "llm-pi-ai",
+        "speech-to-text-deepseek",
+        "text-to-speech",
+        "E07"
+      ],
+      "existingSeam": "SDK,voice",
+      "customGap": "能力探测、单模型、无暗转云"
+    },
+    {
+      "id": "3.2",
+      "baselineStatus": "🟡",
+      "goal": "显式启用后的连续听说、自然句尾、半句及否定理解",
+      "blocks": [
+        "B2"
+      ],
+      "pieces": [
+        "E07",
+        "E08",
+        "E12",
+        "E13"
+      ],
+      "existingSeam": "voice",
+      "customGap": "自然句尾和否定，转写不作授权"
+    },
+    {
+      "id": "3.3",
+      "baselineStatus": "⚪",
+      "goal": "全双工语音播报、插话、回声和误打断恢复",
+      "blocks": [
+        "B2"
+      ],
+      "pieces": [
+        "E09",
+        "E10",
+        "E11",
+        "E13",
+        "E62"
+      ],
+      "existingSeam": "voice",
+      "customGap": "停播、停动作分离，假插话恢复"
+    },
+    {
+      "id": "3.4",
+      "baselineStatus": "🟡",
+      "goal": "动态视觉采样、有界短期历史、区域选帧及隐私控制",
+      "blocks": [
+        "B2"
+      ],
+      "pieces": [
+        "E02",
+        "E06",
+        "E14"
+      ],
+      "existingSeam": "timeline,native",
+      "customGap": "有界历史、区域选择和发送许可"
+    },
+    {
+      "id": "3.5",
+      "baselineStatus": "⚪",
+      "goal": "连续指代和动态目标追踪，移动或改口时重新判断",
+      "blocks": [
+        "B2",
+        "B3"
+      ],
+      "pieces": [
+        "E14",
+        "E17",
+        "E20"
+      ],
+      "existingSeam": "timeline,control",
+      "customGap": "指代随目标移动或修订失效"
+    },
+    {
+      "id": "3.6",
+      "baselineStatus": "🟡",
+      "goal": "通用点击、滚动、拖拽、长按、框选、组合键等完整动作",
+      "blocks": [
+        "B3"
+      ],
+      "pieces": [
+        "cua-windows",
+        "cua-macos",
+        "E01",
+        "E04",
+        "E05"
+      ],
+      "existingSeam": "native,control",
+      "customGap": "通用动作与参数安全和读回"
+    },
+    {
+      "id": "3.7",
+      "baselineStatus": "🟡",
+      "goal": "集中风险确认及授权内连续自主操作，本机可立即接管",
+      "blocks": [
+        "B1",
+        "B3"
+      ],
+      "pieces": [
+        "user-approval",
+        "E01",
+        "E24"
+      ],
+      "existingSeam": "control,host",
+      "customGap": "集中风险确认、范围内连贯执行、随时接管"
+    },
+    {
+      "id": "3.8",
+      "baselineStatus": "⚪",
+      "goal": "Win11/macOS 真实语音操控、弱网、故障和延迟成本实测",
+      "blocks": [
+        "B6"
+      ],
+      "pieces": [
+        "E03",
+        "E57",
+        "E62"
+      ],
+      "existingSeam": "端到端证据",
+      "customGap": "平台真人、延迟成本、弱网与故障"
+    },
+    {
+      "id": "4.1",
+      "baselineStatus": "⚪",
+      "goal": "统一获准文件、网页、API、MCP、编程和视觉工具调用",
+      "blocks": [
+        "B1",
+        "B4"
+      ],
+      "pieces": [
+        "tools",
+        "tool-fs",
+        "mcp-client",
+        "web",
+        "E31",
+        "E32"
+      ],
+      "existingSeam": "agent.ts,desktop.patch.yml",
+      "customGap": "获准工具/对象/路径范围，最终宿主守卫"
+    },
+    {
+      "id": "4.2",
+      "baselineStatus": "🟡",
+      "goal": "自主规划复杂目标、连续执行、独立核验与失败纠错",
+      "blocks": [
+        "B4"
+      ],
+      "pieces": [
+        "goal",
+        "goal-round-driver",
+        "plan-mode",
+        "workflow"
+      ],
+      "existingSeam": "delegation,control",
+      "customGap": "复杂目标、核验与未知不盲重试"
+    },
+    {
+      "id": "4.3",
+      "baselineStatus": "⚪",
+      "goal": "DSH 原生子智能体创建、分工、消息、复核、父子取消",
+      "blocks": [
+        "B4"
+      ],
+      "pieces": [
+        "subagent",
+        "subagent-spawn-in-process",
+        "tool-subagent-control",
+        "E25"
+      ],
+      "existingSeam": "delegation",
+      "customGap": "任务树、父子范围、取消到停稳"
+    },
+    {
+      "id": "4.4",
+      "baselineStatus": "⚪",
+      "goal": "多模型动态路由、推理档位、预算与授权内故障切换",
+      "blocks": [
+        "B1",
+        "B4"
+      ],
+      "pieces": [
+        "llm-pi-ai",
+        "token-meter",
+        "E25",
+        "E26"
+      ],
+      "existingSeam": "xk-agent",
+      "customGap": "事前预算、费率未知、接收方和故障切换"
+    },
+    {
+      "id": "4.5",
+      "baselineStatus": "🟡",
+      "goal": "即时、定时、周期、监测、条件触发统一任务调度",
+      "blocks": [
+        "B4"
+      ],
+      "pieces": [
+        "schedule",
+        "tool-schedule",
+        "jobs",
+        "E35",
+        "E36"
+      ],
+      "existingSeam": "scheduler",
+      "customGap": "触发不是授权、重复投递与过期"
+    },
+    {
+      "id": "4.6",
+      "baselineStatus": "🟡",
+      "goal": "前后台任务抢占、恢复、主动检查与跨重启约定",
+      "blocks": [
+        "B4"
+      ],
+      "pieces": [
+        "jobs-local",
+        "storage-domain",
+        "E38"
+      ],
+      "existingSeam": "workflow_guard,screen_drain",
+      "customGap": "任务资源仲裁、不可重放效果、跨启动恢复"
+    },
+    {
+      "id": "4.7",
+      "baselineStatus": "⚪",
+      "goal": "插件发现、审核、安装、自测、通用技能扩展及开发接口",
+      "blocks": [
+        "B4"
+      ],
+      "pieces": [
+        "plugin-market",
+        "plugin-manager",
+        "skill",
+        "E33",
+        "E34",
+        "E46"
+      ],
+      "existingSeam": "xk-agent",
+      "customGap": "许可、审核、隔离、自测和明确安装授权"
+    },
+    {
+      "id": "4.8",
+      "baselineStatus": "⚪",
+      "goal": "实证多任务与混合工具闭环，停用独立 Hermes 运行路径前完成迁移核对",
+      "blocks": [
+        "B4",
+        "B6"
+      ],
+      "pieces": [
+        "workflow",
+        "tool-workflow",
+        "E61"
+      ],
+      "existingSeam": "DSH现有入口",
+      "customGap": "多任务实证、旧 Hermes 退役另授权"
+    },
+    {
+      "id": "5.1",
+      "baselineStatus": "🟡",
+      "goal": "唯一人格跨模型、重启及升级延续，称呼/性格/声音可设",
+      "blocks": [
+        "B5"
+      ],
+      "pieces": [
+        "persona",
+        "session-reference",
+        "E49"
+      ],
+      "existingSeam": "pet,本地资料",
+      "customGap": "唯一且可设置的人格身份"
+    },
+    {
+      "id": "5.2",
+      "baselineStatus": "🟡",
+      "goal": "用户、项目、事实、经历、技能及委托结果分层保存",
+      "blocks": [
+        "B5"
+      ],
+      "pieces": [
+        "session-query",
+        "session-persistence-sqlite",
+        "E40"
+      ],
+      "existingSeam": "项目和记忆文件",
+      "customGap": "单一权威、scope、事实/经历/技能分层"
+    },
+    {
+      "id": "5.3",
+      "baselineStatus": "⚪",
+      "goal": "自动提炼长期记忆、来源与可信度、按需检索",
+      "blocks": [
+        "B5"
+      ],
+      "pieces": [
+        "compaction",
+        "session-query-sqlite",
+        "E42",
+        "E43",
+        "E44"
+      ],
+      "existingSeam": "现有本地数据",
+      "customGap": "来源可信度、范围先过滤、按需检索"
+    },
+    {
+      "id": "5.4",
+      "baselineStatus": "🟡",
+      "goal": "去重、淡化、固定、冲突处理和用户更正优先",
+      "blocks": [
+        "B5"
+      ],
+      "pieces": [
+        "compaction-tool-result-pruner",
+        "E39",
+        "E41",
+        "E43"
+      ],
+      "existingSeam": "显式更正",
+      "customGap": "冲突、淡化、去重和删除派生传播"
+    },
+    {
+      "id": "5.5",
+      "baselineStatus": "🟡",
+      "goal": "记忆查看、锁定、删除、迁移、备份与恢复完整闭环",
+      "blocks": [
+        "B5",
+        "B6"
+      ],
+      "pieces": [
+        "session-log-export",
+        "E45",
+        "E55"
+      ],
+      "existingSeam": "档案、项目记录",
+      "customGap": "查看锁定删除迁移，安全导出与恢复"
+    },
+    {
+      "id": "5.6",
+      "baselineStatus": "⚪",
+      "goal": "从示范和经验中学习通用技能，换环境仍能有效迁移",
+      "blocks": [
+        "B4",
+        "B5"
+      ],
+      "pieces": [
+        "skill",
+        "tool-skill",
+        "E46",
+        "E48"
+      ],
+      "existingSeam": "技能接口",
+      "customGap": "经验抽象与新环境迁移，禁止旧授权坐标复演"
+    },
+    {
+      "id": "5.7",
+      "baselineStatus": "🟡",
+      "goal": "保持原有视觉，真实状态驱动表情、视线、动画、光标和气泡",
+      "blocks": [
+        "B5"
+      ],
+      "pieces": [
+        "session-projection",
+        "E49",
+        "E50",
+        "E51"
+      ],
+      "existingSeam": "原 pet/web,原 native",
+      "customGap": "完成仅凭 host 效果证据，保留美术"
+    },
+    {
+      "id": "5.8",
+      "baselineStatus": "⚪",
+      "goal": "自然陪伴、适时关心、主动程度调节与连续人格体验实证",
+      "blocks": [
+        "B5"
+      ],
+      "pieces": [
+        "persona",
+        "E49"
+      ],
+      "existingSeam": "原人设",
+      "customGap": "主动度设置、真实连续性、不额外监听"
+    },
+    {
+      "id": "6.1",
+      "baselineStatus": "🟡",
+      "goal": "专用助手光标、指示、圈选、示范，纯指示零输入",
+      "blocks": [
+        "B3",
+        "B5"
+      ],
+      "pieces": [
+        "cua",
+        "E04"
+      ],
+      "existingSeam": "原光标",
+      "customGap": "指示零 OS 输入、原视觉"
+    },
+    {
+      "id": "6.2",
+      "baselineStatus": "🟡",
+      "goal": "同一桌面的独立窗口捕获和目标身份、遮挡验证",
+      "blocks": [
+        "B3"
+      ],
+      "pieces": [
+        "E20",
+        "E21",
+        "E22",
+        "E23"
+      ],
+      "existingSeam": "native.py,readback.py",
+      "customGap": "目标归属、遮挡、坐标和窗口流"
+    },
+    {
+      "id": "6.3",
+      "baselineStatus": "⚪",
+      "goal": "Windows 原生后台窗口输入，复杂动作独立核验",
+      "blocks": [
+        "B3"
+      ],
+      "pieces": [
+        "cua-windows",
+        "E01",
+        "E20",
+        "E23"
+      ],
+      "existingSeam": "现有 Win native",
+      "customGap": "不抢焦点的支持矩阵、复杂动作核实"
+    },
+    {
+      "id": "6.4",
+      "baselineStatus": "⚪",
+      "goal": "macOS 原生后台窗口输入，复杂动作独立核验",
+      "blocks": [
+        "B3"
+      ],
+      "pieces": [
+        "cua-macos",
+        "E04",
+        "E21"
+      ],
+      "existingSeam": "现有 mac native",
+      "customGap": "平台权限、独立窗口后端、未支持必停"
+    },
+    {
+      "id": "6.5",
+      "baselineStatus": "🟡",
+      "goal": "用户与智能体资源仲裁、实时避让和接管释放",
+      "blocks": [
+        "B3",
+        "B4"
+      ],
+      "pieces": [
+        "jobs",
+        "E24",
+        "E37"
+      ],
+      "existingSeam": "workflow_guard,host",
+      "customGap": "同桌面用户优先、租约与明确止控"
+    },
+    {
+      "id": "6.6",
+      "baselineStatus": "🟡",
+      "goal": "前台必要操作、冲突结束重新观察与安全接续",
+      "blocks": [
+        "B3"
+      ],
+      "pieces": [
+        "cua",
+        "E01",
+        "E24"
+      ],
+      "existingSeam": "control/loop.py",
+      "customGap": "前台只在允许时、重新观察后恢复"
+    },
+    {
+      "id": "6.7",
+      "baselineStatus": "⚪",
+      "goal": "用户持续工作时，助手通过获准工具或后台窗口同步完成任务",
+      "blocks": [
+        "B3",
+        "B4"
+      ],
+      "pieces": [
+        "cua",
+        "tool-jobs",
+        "E24",
+        "E31"
+      ],
+      "existingSeam": "scheduler,control",
+      "customGap": "同一桌面并发真实任务、隐私、资源调度"
+    },
+    {
+      "id": "6.8",
+      "baselineStatus": "⚪",
+      "goal": "Win11/macOS 实际同桌面协作验收，记录误点、误输、焦点、干扰与完成率",
+      "blocks": [
+        "B6"
+      ],
+      "pieces": [
+        "E03",
+        "E57",
+        "E59",
+        "E61"
+      ],
+      "existingSeam": "独立评分",
+      "customGap": "实际平台焦点、误输入、干扰及完成率"
+    },
+    {
+      "id": "7.1",
+      "baselineStatus": "🟡",
+      "goal": "形成可复现构建、锁版依赖、第三方许可与分发清单",
+      "blocks": [
+        "B6"
+      ],
+      "pieces": [
+        "official-bundles",
+        "package-manifest",
+        "E52",
+        "E54"
+      ],
+      "existingSeam": "lock,packaging",
+      "customGap": "可复现构建、第三方声明、每件许可"
+    },
+    {
+      "id": "7.2",
+      "baselineStatus": "⚪",
+      "goal": "Windows 11 安装版与便携版，干净系统正确启动",
+      "blocks": [
+        "B6"
+      ],
+      "pieces": [
+        "E52",
+        "E53",
+        "E57"
+      ],
+      "existingSeam": "Windows安装自检",
+      "customGap": "干净系统无需全局依赖"
+    },
+    {
+      "id": "7.3",
+      "baselineStatus": "⚪",
+      "goal": "macOS 安装版与便携交付，原生权限及干净系统正确启动",
+      "blocks": [
+        "B6"
+      ],
+      "pieces": [
+        "E52",
+        "E53",
+        "E55"
+      ],
+      "existingSeam": "macOS原生与打包",
+      "customGap": "签名、平台权限、干净启动"
+    },
+    {
+      "id": "7.4",
+      "baselineStatus": "🟡",
+      "goal": "首次配置、单模型、内置依赖与可选完全本地推理路径",
+      "blocks": [
+        "B1",
+        "B6"
+      ],
+      "pieces": [
+        "llm-pi-ai",
+        "E27",
+        "E29",
+        "E30"
+      ],
+      "existingSeam": "模型配置、自检",
+      "customGap": "单模型，任选本地权重许可/硬件，不暗回云"
+    },
+    {
+      "id": "7.5",
+      "baselineStatus": "🟡",
+      "goal": "用户数据、人格、插件和凭据隔离及安全迁移、卸载恢复",
+      "blocks": [
+        "B5",
+        "B6"
+      ],
+      "pieces": [
+        "E45",
+        "E55"
+      ],
+      "existingSeam": "档案、项目",
+      "customGap": "密钥隔离、最小迁移、卸载恢复"
+    },
+    {
+      "id": "7.6",
+      "baselineStatus": "⚪",
+      "goal": "签名更新、完整性检查、升级失败与版本/数据回滚",
+      "blocks": [
+        "B6"
+      ],
+      "pieces": [
+        "E56",
+        "E45"
+      ],
+      "existingSeam": "packaging",
+      "customGap": "签名更新、版本与用户数据恢复，不能回滚外部效果"
+    },
+    {
+      "id": "7.7",
+      "baselineStatus": "⚪",
+      "goal": "逐平台复验 CORE R7 八项强制验收、稳定性、性能与原视觉",
+      "blocks": [
+        "B6"
+      ],
+      "pieces": [
+        "E57",
+        "E58",
+        "E59",
+        "E61",
+        "E62"
+      ],
+      "existingSeam": "CORE R7",
+      "customGap": "八项逐平台真实证据、原视觉"
+    },
+    {
+      "id": "7.8",
+      "baselineStatus": "⚪",
+      "goal": "Win11/macOS 各自签核，Linux 持续支持，获明确授权后公开 Beta",
+      "blocks": [
+        "B6"
+      ],
+      "pieces": [
+        "E54",
+        "E56"
+      ],
+      "existingSeam": "发布材料",
+      "customGap": "Win/mac分别签核、Linux支持、明确发布授权"
+    }
+  ],
+  "guardrails": [
+    "CORE、原视觉、TASKS 编号/优先级和 R7 验收不变",
+    "DSH 唯一运行时，宿主负责委托/作用域/权限/外部效果",
+    "候选锁版不等同加载；不直接复制整体插件、模型或第二套 UI",
+    "纯视觉不读取 AX/UIA；同一桌面、不做隐藏桌面",
+    "受限/不明许可证或模型权重保持 hold；第三方许可及 NOTICE 独立处理",
+    "原始档案只读；无发布、真实输入、模型请求、下载或安装"
+  ],
+  "criticalFindings": [
+    {
+      "id": "F01",
+      "severity": "preactivation",
+      "summary": "SDK minimal 默认 session-log-deepseek 及 plugin-package-inventory-deepseek；当前桌面 patch 未禁载。符合条件的 deepseek.com 请求可能携带会话事件、主机信息、插件版本；不是已发生的用户数据外传证据。",
+      "sources": [
+        "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/session/session-log-deepseek/src/index.ts",
+        "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/llm/plugin-package-inventory-deepseek/README.md",
+        "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/docs/deepseek-llm-api-wire-extensions.md"
+      ],
+      "gate": "真实端点启用前默认禁载/审核，核实全部请求字段；仅停日志字段不够，验证旧事件不回填、子代理关联头与其他元数据。"
+    },
+    {
+      "id": "F02",
+      "severity": "P0-3",
+      "summary": "DSH checkpoint 策略可借写前置意图、防重复原则，但宿主实际效果在 Python 外部；DSH 临时 home 关闭即删，不可替代本地权威。",
+      "sources": [
+        "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/session/session-checkpoint-policy/README.md",
+        "https://github.com/weiyu199173/KouWen/blob/0f04dfeb4670f2f4a9b63f1e76494181536f6b28/packages/xk-agent/agent.ts#L47-L107"
+      ],
+      "gate": "本地持久最小动作意图；真实提交后缺终态必须未知，未决禁止自动重放。"
+    },
+    {
+      "id": "F03",
+      "severity": "P0-4",
+      "summary": "官方 SDK dispose 给出请求停止→等待实际退出→温和/强制终止的语义，单进程退出不证明子任务树、键鼠和租约均释放。",
+      "sources": [
+        "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/sdk/client/src/dispose.ts"
+      ],
+      "gate": "本机宿主持有唯一有效租约，故障无新投递，已提交未知。"
+    },
+    {
+      "id": "F04",
+      "severity": "4.5/4.6",
+      "summary": "jobs-local 非跨进程持久；schedule receipt 只是消息入箱，另存收据可能崩溃重发；workflow-ptc 无全程预算。",
+      "sources": [
+        "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/schedule/schedule/README.md"
+      ],
+      "gate": "调度到达不授予执行，效果去重/资源仲裁/撤销自研；PTC 不启用。"
+    },
+    {
+      "id": "F05",
+      "severity": "4.1",
+      "summary": "按需加载 MCP 新 scope 不必继承现有掩码；模型工具注册不是最终许可。",
+      "gate": "每次执行核对具体对象、用户、项目、修订、作用域和接收方。"
+    },
+    {
+      "id": "F06",
+      "severity": "2.4/2.5/3.4",
+      "summary": "sdk-minimal 默认 image-offload：超预算图像可能被文字/路径替代，并可重派生请求而不消耗 llm-retry 预算。模型答复不证明指定图像实际进入模型。",
+      "sources": [
+        "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/compaction/compaction-image-offload/README.md#L40-L54"
+      ],
+      "gate": "实际图像接收证据，超预算重拍/重新授权或明示无法核实，不能启用禁用文件工具；上下文省略不等同物理删除。"
+    }
+  ]
+}
