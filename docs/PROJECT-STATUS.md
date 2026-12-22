@@ -16,22 +16,27 @@
 - 运行时、锁定依赖、测试、构建、旧 Go/USB、Hermes 和 CORE 无代码变化；目录精简不是 DSH 运行时退役。原代码基线仍 `7286498`。清理后复跑本页 240 选择集 237/240 通过、3 环境跳过；SDK 8/8、桌宠 152/152、官网 12/12、source_check 39/39，旧分发脚本 3/3 + 5/5 和 eval discover 5/5。Go 工具链不可用，Go 运行/真实安装未重验；仍未测试真实模型/用户设备。精确删除集合与冻结链接已核对，原代码路径、评分样例、工作流不变。
 - **P0 缺陷没有因清理修复。** 同一临时档案复现 P0-1、合成屏复现 P0-2、假设备提交后模拟丢回调复现 P0-3；P0-4 宿主失联仍待验证。工作区更纯净，但成熟度未提升。后续以 P0-1 为第一实现任务，P0 全部通过才扩展真实入口，后续仍按 [TASKS](../TASKS.md) P1–P4 验证。B/C 退役待明确批准，不能把其代码当作本次已移除。
 
-### 当前代码断点：P0-1 已修（2026-12-22）
+### 历史节点：P0-1 已修（2026-12-22）
 
-- 代码基线 `8abcce58c7a3664a902f9717a0db465beef01dc4`，本次修复代码 [9461c88](https://github.com/weiyu199173/KouWen/commit/9461c884551599af139321b7397444cc68bbb5cf)；最新交接文档是此代码提交之后的说明增量。主线仍阶段 1，P0-1 隔离回归通过，八项平台首发、真人/真实模型/真机整链仍未验收。下一步 **P0-2（跨帧目标归属）**，P0-3 未决副作用和 P0-4 宿主生命周期仍阻塞新入口；不重开 A/B/C 清理。
+- 代码基线 `8abcce58c7a3664a902f9717a0db465beef01dc4`，本次修复代码 [9461c88](https://github.com/weiyu199173/KouWen/commit/9461c884551599af139321b7397444cc68bbb5cf)；当时交接文档是此代码提交之后的说明增量。当时主线仍阶段 1，P0-1 隔离回归通过，八项平台首发、真人/真实模型/真机整链仍未验收。当时下一步 **P0-2（跨帧目标归属）**，P0-3 未决副作用和 P0-4 宿主生命周期仍阻塞新入口；不重开 A/B/C 清理。
 - 项目与不可变运行凭据独立于显示版本，保存或忘掉只轮换显示凭据，命名项目隔离且默认项目并非通配。不能证实归属的原记录不读取、不修改、不停止、不自动认领、不让新看屏覆盖；旧数据原样保留。本次只用合成档案完成验证，不代表实际事故或用户真实档案已迁移。
 - 核对详情与回退边界见 [P0-1 修复与验证](#p0-1-修复与验证)。
 
 ### 2026-12-22 开发细节对齐（仅文档）
 
 - 负责人完成 [开发细节对齐与开源调查归档](DEVELOPMENT-ALIGNMENT-20261222.md) 的 13 题及三组补问；访谈基线为 main `24f055031198cc47098ed3769acdbc32c980c313`，即 P0-1 代码 `9461c884551599af139321b7397444cc68bbb5cf` 之后的文档节点。冻结调研源、确认选择、补问与不做边界集中记录。
-- 本次只读 GitHub 复核与文档归档，未修改产品、配置、依赖、视觉或测试；没有安装第三方插件、使用真实模型/设备或声称新验收通过。P0-1 证据范围不变，下一项 P0-2，P0-3/4 尚未处理；P1–P4 与 R7 仍待真实验收。后续优先级只见 [TASKS](../TASKS.md)。回滚为单独文档提交 revert，非重置或改动数据。
+- 本次只读 GitHub 复核与文档归档，未修改产品、配置、依赖、视觉或测试；没有安装第三方插件、使用真实模型/设备或声称新验收通过。P0-1 证据范围不变，当时下一项 P0-2，P0-3/4 尚未处理；P1–P4 与 R7 仍待真实验收。后续优先级只见 [TASKS](../TASKS.md)。回滚为单独文档提交 revert，非重置或改动数据。
 
 ### 2026-12-22 负责人批准七阶段 × 八目标（仅文档）
 
 - 负责人批准 7×8 里程碑；编号、全部 56 个目标、限定状态及阶段验收仅见 [TASKS](../TASKS.md)。起点为 main `6cc9d94cf9c6e51a43b57413efe89e3757116069`（实证代码仍 `9461c884551599af139321b7397444cc68bbb5cf`），此处只记录证据与恢复断点，不复制第二套进度表。
-- 当前 **阶段 1 · 1.4（P0-2）待修**：1.1 审计及获准清理/需求交接、1.2 真实 SDK 与模拟服务回环/去重、1.3 一前台委托关联及 P0-1 隔离修复分别达到其限定工程目标；P0-2/3 已复现失败，P0-4 宿主生命周期与失联故障场景待验。1.7/1.8 是原 P0 联合核对及准入复核，不另外扩大实际操作入口。实际“关环”仍是新阶段 2 的目标；新阶段 3–7 有局部组件但均未阶段验收。
+- 当时 **阶段 1 · 1.4（P0-2）待修**：1.1 审计及获准清理/需求交接、1.2 真实 SDK 与模拟服务回环/去重、1.3 一前台委托关联及 P0-1 隔离修复分别达到其限定工程目标；P0-2/3 已复现失败，P0-4 宿主生命周期与失联故障场景待验。1.7/1.8 是原 P0 联合核对及准入复核，不另外扩大实际操作入口。实际“关环”仍是新阶段 2 的目标；新阶段 3–7 有局部组件但均未阶段验收。
 - 原 P0–P4、V1–V5、R1–R4、G1–G5 等编号保留复现细则和历史链接，不是额外目标。平台 R7（A/B/C/D/E/F/G/K）仍全部待验，既有测试统计与证据等级不变。本次只重新编号与整理 TASKS/交接；未变更产品代码、依赖、许可证、视觉或测试，未运行新产品测试。回滚为本库对应文档提交 revert。下一次提交须明确更新 1.4 实际状态、证据与下一目标，不能只凭编号推断通过。
+
+### 当前代码断点：1.4 / P0-2 隔离回归通过（2026-12-23，UTC+08）
+
+- 锁定开发基线 `c4927278251c5846cf676deee07abfcec21761b8`（七阶段进度表文档），主控合并修复代码 [39daf18](https://github.com/weiyu199173/KouWen/commit/39daf1810c3e5ab67edff0c4f9ca56b174bde7e5)。本次实际源码：`Frame` 带本机目标归属，native Windows/macOS 真实后端要求显示器、进程创建代际及逻辑尺寸等可用，跨帧比较在后继模型、等待、未知输入复核和终态前拒绝换属或缺见证；不扩权、不暴露原始身份。X11 仍为旧弱见证路径，不冒称已获得窗口进程实例证明。
+- **当前 1.5 / P0-3（未决副作用）为下一项。** 1.1–1.4 各自在限定工程验收范围达到；P0-3/4 及联合准入未通过。P1–P4 真人/真实模型/真机闭环未通过，R7 所有平台仍待验。详情见 [P0-2 修复与验证](#p0-2-修复与验证)。只按 [TASKS](../TASKS.md) 决定开工顺序。
 
 ### 证据标签（不按测试数量计百分比）
 
@@ -48,9 +53,9 @@
 | 任务 | 目前代码证据（状态） | 缺口（不能据此宣称达标） |
 |---|---|---|
 | V1 任务身份 | `desktop/assistant/delegation.py` 单前台槽：实际档案身份、项目备注版本、任务号/修订、原始及当前目标/来源、本地逐代次否决。`host.py` DSH 控制与 `voice/controller.py` 受邀语音起声暂停、确认后修订；`pet.js` 原有输入/听写/Stop 绑定见证；`dsh.py`→`pet.ts` 私有请求/回执核对 taskId、revision、独立 nonce；`visual_progress.py` 同项目/修订关联一次看屏，P0-1 新显示凭据不改变归属。**组件 + 回环** | 不是全任务树、完整来源历史、授权/预算/期限记录或跨重启自动续办。语音尚需独立唤醒后确认草稿。停止后已发出的效果仍可能未知；不把本地否决等同远端撤回。 |
-| V2 感知关联 | `timeline.py` 有界诊断，`voice` 单调有声区间，`desktop/pet/web/timeline.js` 观察页与内置虚构几何样例。`dsh_visual` 当前帧预览保持时钟来源。`control/readback.py` 同钟域新帧条件。**组件 / 隔离** | 实际 DSH 模型没有接上说话时的外部窗口、指针时间和短时历史；旧帧只能辅助指代，不能用作执行或新读回。动态布局、多屏与缺图、迟到、时钟不明的澄清/阻断待接线验收。 |
+| V2 感知关联 | `timeline.py` 有界诊断，`voice` 单调有声区间，`desktop/pet/web/timeline.js` 观察页与内置虚构几何样例。`dsh_visual` 当前帧预览保持时钟来源和本机目标归属，不将归属见证写进模型请求。`control/readback.py` 同钟域新帧条件。**组件 / 隔离** | 实际 DSH 模型没有接上说话时的外部窗口、指针时间和短时历史；旧帧只能辅助指代，不能用作执行或新读回。动态布局、多屏与缺图、迟到、时钟不明的澄清/阻断待接线验收。 |
 | V3 同一入口 | `desktop.host --dsh` 是文字与手动确认听写入口；`desktop.dsh_visual --upload-screen-to-files --progress-profile ... --delegation-project ...` 选取当前委托修订、明示上传范围、每步人工确认的监督路径，默认仅预览。`control/loop.py`、`dsh_visual/native.py`、windows/macOS/X11 平台适配执行前复核。**组件 + 回环** | 仍要另开视觉进程并在终端确认；桌宠没有发起实际 DSH 看屏或自动取得屏幕/键鼠授权；不具备目标的自主普通操作。需要关联委托、调用、显示和故障回收，而不是再造独立控制器。 |
-| V4 读回 | `control/loop.py`、`readback.py`、`dsh_visual/native.py`：同步驱动返回后的同钟域新帧、焦点几何检查、变化未核实、unknown 无盲重试；Win/mac 通用单步滚轮映射。`visual_progress.py` 单槽运行进度与 stop 见证。**组件 + 回环** | 还没有完整逐动作持久化效果/证据账本；新帧像素变化不等于用户目标正确，当前 done 依旧依赖独立的人审确认。断电/崩溃、迟到回执、跨修订结果和真实键鼠释放要验证。 |
+| V4 读回 | `control/loop.py`、`readback.py`、`dsh_visual/native.py`：同步驱动返回后的同钟域新帧、焦点几何检查、P0-2 native 进程与显示目标采样归属、变化未核实、unknown 无盲重试；Win/mac 通用单步滚轮映射。`visual_progress.py` 单槽运行进度与 stop 见证。**组件 + 回环** | 还没有完整逐动作持久化效果/证据账本；新帧像素变化不等于用户目标正确，当前 done 依旧依赖独立的人审确认。断电/崩溃、迟到回执、跨修订结果和真实键鼠释放要验证。 |
 | V5 记忆与简报 | `assistant/session.py` 显式笔记、提醒、最近对话/结果；`dsh_project.py` 按项目一条明确手写续办；`visual_progress.py` 可查询关联看屏修订和停止进度，P0-1 已做进度编辑归属与版本栅栏回归；原桌宠气泡展示文字及进度。**组件 / 隔离** | 没有把同一次真实操作的核实、不符、未知自动投影成同一委托的简报并在另行获准后持久保存；不可把模型建议、终端退出码或手写进度当作效果事实。完整人格、项目记忆、学习、删除/恢复仍待做。 |
 
 ## 四项体验 / 八项首发条件（CORE R7）
@@ -79,6 +84,8 @@
 | [4d681e5](https://github.com/weiyu199173/KouWen/commit/4d681e5312e86fb14494742321fa167e35e5ea1d) | Freefall 同会话请求去重、严格回执、档案实例和视觉运行停止绑定；非完整 action ID 幂等或实时语音 |
 | [66b9671](https://github.com/weiyu199173/KouWen/commit/66b9671fda3323da4d68f0a4038efb1c57cf4066) | 同主机单调时钟投递后读回、异钟域拒绝、Win/mac 单步滚轮；替身与回环未证明真实设备 |
 | [7286498](https://github.com/weiyu199173/KouWen/commit/72864982003bdaa9c146e884a8183ad494ad661d) | V1/V3 同委托修订、确认语音与显式关联视觉、本地停令否决、项目隔离、一修订一看屏、原气泡关联修订；不是桌宠自动发起或真正 V1–V5 闭环 |
+| [9461c88](https://github.com/weiyu199173/KouWen/commit/9461c884551599af139321b7397444cc68bbb5cf) | 1.3/P0-1 项目归属隔离；原档案与不可验证旧行保留 |
+| [39daf18](https://github.com/weiyu199173/KouWen/commit/39daf1810c3e5ab67edff0c4f9ca56b174bde7e5) | 1.4/P0-2 native 跨帧目标归属、只读复核与不外发本机标识；限定隔离和回环，非物理设备或原子租约 |
 
 ## 实际启动、授权与回归索引
 
@@ -102,12 +109,12 @@ python3 -m unittest desktop.test_host desktop.test_timeline desktop.voice.test_p
 
 ## 优先修复的审计反例（按项记录，不扩大入口）
 
-这些是此前审核的具体发现，不是已发生在用户设备上的事故。P0-1 已在本轮修复；其余反例不因此变绿。所有复现仅限虚构数据、临时 SQLite、假屏幕/驱动，以及隔离子进程；不提交原屏、原话、密钥或个人记录。既有正常路径绿测不能覆盖这些新增反例。按 [TASKS 的 P0](../TASKS.md) 分派小提交，先复现失败再验证修复。
+这些是此前审核的具体发现，不是已发生在用户设备上的事故。P0-1 和 P0-2 已通过各自隔离回归；其余反例不因此变绿。所有复现仅限虚构数据、临时 SQLite、假屏幕/驱动，以及隔离子进程；不提交原屏、原话、密钥或个人记录。既有正常路径绿测不能覆盖这些新增反例。按 [TASKS 的 P0](../TASKS.md) 分派小提交，先复现失败再验证修复。
 
 | 编号 / 状态 | 实际源码与复现 | 必须补的保护 |
 |---|---|---|
 | P0-1 · **已修：历史反例进度编辑后项目隔离丢失** | [`visual_progress.py`](https://github.com/weiyu199173/KouWen/blob/72864982003bdaa9c146e884a8183ad494ad661d/desktop/assistant/visual_progress.py) `_get` 通过 checkpoint nonce JOIN `visual_delegation`，`mutate` 保存下一项时仅轮换 checkpoint nonce。真实临时档案中创建 alpha 委托并关联看屏、记录虚构终态，beta 初始查询隐藏；alpha 保存虚构下一项后，beta 查询却可读该虚构文字，alpha 标签也丢失。冻结基线 `test_other_project_cannot_read_or_stop_linked_run` 只测编辑前，Host 原保存/忘掉见证缺事务内项目核对。 | 不可变的 run/owner、taskId/revision/project 与展示见证分开；读、保存、忘掉、编号停、迟到回执、恢复时都在同一事务/正确作用域检查。本次已在隔离回归实现（见下节）。遗留归属不明记录仍不可显示或认领；尚未真实外部输入/设备验收。保留一次关联和旧见证拒绝。 |
-| P0-2 · **复现失败：跨帧目标归属不足** | [`native.py`](https://github.com/weiyu199173/KouWen/blob/72864982003bdaa9c146e884a8183ad494ad661d/desktop/dsh_visual/native.py) 捕获 `Surface` 知道 focus、owner、display、逻辑尺寸；`Frame` / [`readback.py`](https://github.com/weiyu199173/KouWen/blob/72864982003bdaa9c146e884a8183ad494ad661d/desktop/control/readback.py) `scope_issue` 跨帧仅核对 focus 数值与像素几何。假后端更换 owner/display、保持同 focus/尺寸、两次正常捕获，`scope_issue` 却返回 None。此处没有证明实际系统出现过窗口标识复用，也未实际投递输入。 | 在本机帧/读回保留可比较的窗口实例/显示目标/几何证据；变化或未知先拒绝后继上传、提交与成功反馈。不同平台能取得的见证分别报告，不新增 AX/后台读来绕开纯视觉。继续保留提交点原生门槛及同钟域新帧。 |
+| P0-2 · **已修：历史反例跨帧目标归属不足** | [`native.py`](https://github.com/weiyu199173/KouWen/blob/72864982003bdaa9c146e884a8183ad494ad661d/desktop/dsh_visual/native.py) 捕获 `Surface` 知道 focus、owner、display、逻辑尺寸；`Frame` / [`readback.py`](https://github.com/weiyu199173/KouWen/blob/72864982003bdaa9c146e884a8183ad494ad661d/desktop/control/readback.py) `scope_issue` 跨帧仅核对 focus 数值与像素几何。假后端更换 owner/display、保持同 focus/尺寸、两次正常捕获，`scope_issue` 却返回 None。此处没有证明实际系统出现过窗口标识复用，也未实际投递输入。 | 在本机帧/读回保留可比较的窗口实例/显示目标/几何证据；变化或未知先拒绝后继上传、提交与成功反馈。不同平台能取得的见证分别报告，不新增 AX/后台读来绕开纯视觉。继续保留提交点原生门槛及同钟域新帧。已通过隔离回归，见 [P0-2 修复与验证](#p0-2-修复与验证)。 |
 | P0-3 · **复现失败：提交后异常退出，持久状态仍像未提交** | [`control/loop.py`](https://github.com/weiyu199173/KouWen/blob/72864982003bdaa9c146e884a8183ad494ad661d/desktop/control/loop.py) 同步 `screen.apply` 先于 `progress('reading_back')`，单槽还显示 reviewing。在真实 `begin_linked → run → ForegroundScreen.apply` + 假后端收到输入后立刻终止子进程，重开 SQLite 仍显示“未执行当前提议”的旧阶段描述；已有同修订禁止重接如期工作。主控另以假驱动调用一次、模拟丢失回调复现。 | 每动作最小持久意图/提交边界、未决/未知与独立核实结果、序号和作用域，不存原始图像/音频/模型隐藏推理。异常退出/断连后可能已执行就进入待核实，不能报确定未执行、不得再次投递；原记录与回执可查询并按用户许可保留。 |
 | P0-4 · **代码确认的生命周期片段 / 故障场景待实测** | 当前 Host 正常 shutdown 撤销自己的委托，新 Host 不自动接管旧行；但持久 active 行可在异常终止后留下。目前关联 CLI 显式选择确认，不拥有唯一桌宠进程的活性见证。候选新入口若自动管理子进程，将新增宿主失联、双客户端、重复启动与收尾竞争。当前单次 claim、Busy veto、提交中 unknown 反例已有；不宣称真实双鼠标或不同平台驱动间的全局仲裁。 | 在扩展发起之前验证 Host 生命期及资源租约、EOF/SIGKILL/卡死、重复启动、过期确认、复位清理；失联后零新动作，已提交未知先核对；一次 claim 不被释放/重启悄悄变成重放。新 Host 只提示未决问题，不恢复权限。对 legacy 与 DSH 输入仲裁明确隔离。 |
 
@@ -130,7 +137,7 @@ with TemporaryDirectory() as root:
     assert 'fictional note' not in vp.read(b, b.path, project='beta')  # 在复审基线失败
 ```
 
-P0-2 和 P0-3 可用 `unittest.mock.Mock` 的 `ForegroundScreen` / `Surface`、合成 PIL 图片，隔离真实设备。后续应把这些失败场景加入正式回归并注明验证提交；此前复审与 A 组只处理文档/历史测量输出；本次 P0-1 仅变更指定持久层、Host、CLI 拒绝提示和测试，不改 UI/VI、依赖、发布配置。剩余反例未修。
+P0-2 和 P0-3 可用 `unittest.mock.Mock` 的 `ForegroundScreen` / `Surface`、合成 PIL 图片，隔离真实设备。后续应把这些失败场景加入正式回归并注明验证提交；此前复审与 A 组只处理文档/历史测量输出；P0-1 仅变更指定持久层、Host、CLI 拒绝提示和测试，不改 UI/VI、依赖、发布配置。其余当时未修的反例以后续各修复记录为准。
 
 ## P0-1 修复与验证
 
@@ -147,12 +154,43 @@ P0-2 和 P0-3 可用 `unittest.mock.Mock` 的 `ForegroundScreen` / `Surface`、�
 python3 -m unittest desktop.test_host desktop.test_timeline desktop.voice.test_partials scripts.test_agent_task desktop.assistant.test_dsh desktop.assistant.test_dsh_feedback desktop.test_visual_progress desktop.dsh_visual.test_loop desktop.dsh_visual.test_platforms desktop.dsh_visual.test_scroll desktop.assistant.test_delegation desktop.test_dsh_delegation_host desktop.test_dsh_delegation_flow desktop.dsh_visual.test_delegation desktop.assistant.test_session desktop.assistant.test_memory_edit desktop.assistant.test_memory_commands desktop.scheduler.test_scheduler desktop.scheduler.test_monitor_handoff desktop.scheduler.test_rebind_identity desktop.native.qa_preflight_test scripts.test_check_qa_wheelhouse desktop.test_visual_continuation desktop.test_visual_project_isolation
 ```
 
-268 项：265 通过、3 环境跳过（2 本地语音模型、1 隔离 X11）。DSH 锁定 SDK（真实 SDK + 本机模拟服务，非真实云模型）8/8；桌宠 Node 152/152、官网静态 12/12、source_check 39/39。三个工作者独立交付的交集测试不重复累加。没有真实云服务、个人档案、真实麦克风/桌面/键鼠或跨平台设备测试；未修 P0-2/3/4。全控制套件上次 AF_UNIX EPERM 环境错误未当作通过。git diff --check 通过，CORE、视觉资产/UI、工作流、锁定依赖、许可证及发布分支不变。
+268 项：265 通过、3 环境跳过（2 本地语音模型、1 隔离 X11）。DSH 锁定 SDK（真实 SDK + 本机模拟服务，非真实云模型）8/8；桌宠 Node 152/152、官网静态 12/12、source_check 39/39。三个工作者独立交付的交集测试不重复累加。没有真实云服务、个人档案、真实麦克风/桌面/键鼠或跨平台设备测试；当时未修 P0-2/3/4。全控制套件上次 AF_UNIX EPERM 环境错误未当作通过。git diff --check 通过，CORE、视觉资产/UI、工作流、锁定依赖、许可证及发布分支不变。
 
-**回退与恢复：** 只回退本库对应代码/交接提交，先退出所有正在持有该档案的新/旧进程并备份原档案，不清空 DB、不自动移除见证表、不让旧版本并行读写重新引入缺陷。旧二进制本身仍有原漏洞，回退代码不能保证其隔离或撤回先前输入；旧记录归属不明时保留并人工核对，不恢复任何旧权限。下一步 P0-2 保留跨帧的真实窗口实例/显示目标见证和读回失败反例。
+**回退与恢复：** 只回退本库对应代码/交接提交，先退出所有正在持有该档案的新/旧进程并备份原档案，不清空 DB、不自动移除见证表、不让旧版本并行读写重新引入缺陷。旧二进制本身仍有原漏洞，回退代码不能保证其隔离或撤回先前输入；旧记录归属不明时保留并人工核对，不恢复任何旧权限。当时下一步 P0-2 保留跨帧的真实窗口实例/显示目标见证和读回失败反例；后续结果见本页 P0-2 修复。
+
+## P0-2 修复与验证
+
+**目标、基线与证据提交：** 1.4/P0-2，基线 `c4927278251c5846cf676deee07abfcec21761b8`，代码 [39daf18](https://github.com/weiyu199173/KouWen/commit/39daf1810c3e5ab67edff0c4f9ca56b174bde7e5)。原反例不是实际用户事故；在真实本机委托/CLI/SQLite 及合成屏、模拟驱动层复现：窗口 focus 与像素尺寸相同，只替换 owner 或 display，`scope_issue` 返回 None，已提交输入后仍有第二次模型请求，独立复核甚至返回 `user_verified`；新增关联 CLI owner 反例旧版退出码 0 而正确应为 1。基线对另一个 owner=0 的反例已有正确保护。独立验证的 6 个可运行反例方法（不依赖新增类型），5 个方法共 8 个失败子例，稳定对照通过。无个人屏幕、真实设备、云模型或真实输入。
+
+**上游对照（未引入新外部实现或依赖）：** 每轮按对齐归档检索并实际复读：
+- [DSH 官方 Computer Use，9e7a0955](https://github.com/deepseek-ai/deepseek-harness/blob/9e7a0955611d0ce6ad198b8b750cbb90ee1d120b/docs/subsystems/computer-use.md)：提供者限定目标窗口、授权和事件，不自动等价于跨 Session 桌面资源租约。
+- [Freefall 67d3757，Windows input.rs](https://github.com/walidboulanouar/freefall/blob/67d375713405aab12cea4bc5eadab121d822af71/clients/windows/src/win/input.rs) 的 owned_by 以 PID 和进程起始时间核对；借鉴本机代际校验思路而非后台消息/Brain。 [Cua Driver dbbf5c7 capture contract](https://github.com/trycua/cua/blob/dbbf5c769f5103dcdf5b4622a2d573ac9e3e2fa8/libs/cua-driver/docs/perception-extension.md) 以目标/代次见证拒绝旧帧，借鉴此原则而不采用其视觉附加组件。
+- 本次独立实现平台查询：[Microsoft GetProcessTimes](https://learn.microsoft.com/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes)、[MonitorFromWindow](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-monitorfromwindow)、[Apple NSRunningApplication launchDate](https://developer.apple.com/documentation/appkit/nsrunningapplication/launchdate)。不复制外部源文件，未新装 CUA/Freefall/Cua Driver；没有取得更高系统权限或新增数据通道。
+
+**实际修改：**
+- `desktop/control/readback.py` 的不可变 `TargetScope` 与 `Frame.target_scope` 保留本机 owner、display、逻辑宽高、进程启动代际（原有 focus 与像素宽高、同钟域时间独立）；类型、正值、未知是否存在严格验证。native 明确要求见证，双方缺失也拒绝；已知代际变成缺失标 unbound，同一旧弱路径 X11/合成替身仅双方明确无 scope 时仍保留焦点/像素尺寸验证，不伪造进程见证。scope 比较用于等待/局部重观察、投递后新图、未知输入本机复核与 done 新画面最终确认。换属返回 `readback_target_changed`，见证缺失/损坏返回 `readback_scope_unbound`；仅给脱敏封闭状态，不是权限。原有异钟域、严格晚于提交、确认、撤回、租约与禁止盲重发规则继续适用。
+- `desktop/dsh_visual/native.py` 的 capture 前、取图后、编码后再次校验，已观察到漂移令旧许可作废；已知替换的本地复核或 apply 重新抓取前即拒绝。最后 ready / gate / 投递检查保留。未知投递只允许同归属的一次本机复核，review-only Frame 与可输入许可分别保存；额外最后元数据确认不产生新许可。实际 Windows 前台进程使用 PROCESS_QUERY_LIMITED_INFORMATION 取创建时间并 CloseHandle，HMONITOR 由当前窗口获得；macOS 使用 NSRunningApplication.launchDate 和真实 CGMainDisplayID。真实后端拿不到其中必要见证时拒绝本次任务，不回退到 PID/编号猜测、不请求管理员权限。
+- `desktop/dsh_visual/__init__.py` 缩略图采用 replace 保留时钟和本机 scope；模型请求只用原有显式字段白名单；scope 不在常规 Frame repr、模型提示、历史、SQLite 或输出中。只记录状态枚举及既有用户许可的进度。直接视觉 model 拒绝不合法的已提供 witness；native 实际调用入口也强制 scope，不走旧 X11 降级。历史 X11 本机 handoff 不扩展到 native。界面设计、原有用户授权、数据 schema、依赖与工作流未改。
+
+**可复测反例及限度：** 三个原生子智能体分别贡献控制/复核、原生采样、独立验证，并由主控联合检查及添加关联委托的真入口替身回归。核心/原生/DSH 新增 7 + 9 + 12 项及关联 CLI 2 项，**30/30**。涵盖同号 owner/display/代际变化、逻辑尺寸与像素规模变化、同像素 wait、旧历史 wait、最终确认、缺见证、未知投递复核、实际 native 局部拒绝和一次许可、操作输出及持久记录不含内部标识、稳定正例、原有时序/停止/撤权、X11 弱路径。最终整合对观测代际丢失的期望改为更诚实的 unbound（严格拒绝、一次请求及零追加投递断言保留）。
+
+```sh
+python3 -m unittest desktop.control.test_target_scope desktop.dsh_visual.test_native_scope desktop.dsh_visual.test_target_scope desktop.dsh_visual.test_delegation.LinkedVisual.test_changed_native_owner_cannot_reach_model_or_success_in_same_delegation desktop.dsh_visual.test_delegation.LinkedVisual.test_lost_native_owner_cannot_reach_model_or_success_in_same_delegation
+python3 -m unittest desktop.test_host desktop.test_timeline desktop.voice.test_partials scripts.test_agent_task desktop.assistant.test_dsh desktop.assistant.test_dsh_feedback desktop.test_visual_progress desktop.dsh_visual.test_loop desktop.dsh_visual.test_platforms desktop.dsh_visual.test_scroll desktop.assistant.test_delegation desktop.test_dsh_delegation_host desktop.test_dsh_delegation_flow desktop.dsh_visual.test_delegation desktop.assistant.test_session desktop.assistant.test_memory_edit desktop.assistant.test_memory_commands desktop.scheduler.test_scheduler desktop.scheduler.test_monitor_handoff desktop.scheduler.test_rebind_identity desktop.native.qa_preflight_test scripts.test_check_qa_wheelhouse desktop.test_visual_continuation desktop.test_visual_project_isolation desktop.dsh_visual.test_native_scope desktop.dsh_visual.test_target_scope
+python3 -m unittest discover -s desktop/control -t .
+(cd packages/xk-agent && npm test)
+node --test desktop/pet/tests/*.cjs
+python3 -m unittest discover -s site -p 'test*.py'
+python3 desktop/qa/source_check.py
+git diff --check
+```
+
+- 主控最终联合 291 项：**288 通过、3 跳过**（2 本机 ASR 模型、1 隔离 X11）；原基线同组合加两条新关联测试 270 项 266 通过、3 跳过、1 反例失败，故非凭新测试自说自话。全控制 174 = 167 通过 + 6 跳过 + 1 旧问题：`test_cli_isolates_credentials_before_capture` 在未改的 c492727 全控制 167 项也同样错误，实际 `socket(AF_UNIX)` EPERM，CLI 在采屏与模拟 HTTP 前退出；断言无法取到请求，未删除此测试或当通过。SDK 8/8（真实锁版 SDK + 本机模拟服务）、桌宠 152/152、官网 12/12、source_check 39/39。git diff --check 通过。以上选择集分别记录，不将重叠测试相加。
+- **确切证据边界：** 平台 API 仅以替身测试参数与拒绝；没有 Windows/macOS 真实系统、真实模型/用户、实际鼠标键盘、跨屏图像或真实输入时序。仍单屏，OS ID/进程起始为本机采样证据而非原子锁、无法排除在两次查询之间离开又回来、同进程窗口句柄与显示 ID 复用、系统输入竞争。macOS 非 LaunchServices 应用或权限受限 Windows 进程可能无可用创建时间，此时会拒绝而非退化。X11 尚无同等原生进程/显示见证，不宣布已证实实例归属。旧 X11 仅本机手动 handoff 的独立钟域进一步审查不在本次 native 变更。P0-3 持久效果账本、P0-4 生命周期与资源隔离均未修，不提前开放 P1。
+- **回退与下一步：** 关闭相关运行进程再 revert 本库该代码/交接提交，旧版缺陷会恢复，不能撤销已投递动作或恢复旧权限。不改原存档、不改已部署 gh-pages、不触碰用户数据。原 schema 不变，新 outcome 枚举在老版本不应当作已验证；回退前核对待查状态。下一目标 **1.5/P0-3 未决副作用**，必须先复现提交后异常退出，再增加最小持久意图/提交/未知/独立核实和防重放。
 
 ## 下次会话恢复卡（状态，不是第二路线图）
 
-- 当前代码断点：[9461c88](https://github.com/weiyu199173/KouWen/commit/9461c884551599af139321b7397444cc68bbb5cf)（如果之后有代码变更，按最新 main 核对与此证据的差异，再更新本页相应事实）。主线仍为 V1–V5 基础纵切的安全底座，新编号阶段 1，所有 R7 待验。**1.3（P0-1）组件隔离修复已过；下一道门为 1.4（P0-2），之后 1.5/1.6（P0-3/4），不要直接扩展自动启动或无人监督。** 下一步的实现顺序与通过条件见 [TASKS](../TASKS.md) 顶部。
-- 未完成：P0-2/P0-3 两个复现反例未修，宿主失联场景未签；无真实云模型、真实语音/跨平台用户输入联合证据；历史实验/Go 包/官网概念不是成品。新会话不要重复提取已有请求去重、身份或滚轮；只因新的反例/验收缺口做局部维护。
+- 当前代码断点：[39daf18](https://github.com/weiyu199173/KouWen/commit/39daf1810c3e5ab67edff0c4f9ca56b174bde7e5)（如果之后有代码变更，按最新 main 核对与此证据的差异，再更新本页相应事实）。主线仍为 V1–V5 基础纵切的安全底座，新编号阶段 1，所有 R7 待验。**1.3/1.4（P0-1/2）限定隔离修复已过；下一道门为 1.5（P0-3），之后 1.6（P0-4），不要直接扩展自动启动或无人监督。** 下一步的实现顺序与通过条件见 [TASKS](../TASKS.md) 顶部。
+- 未完成：P0-3 复现反例未修，P0-4 宿主失联场景未签；无真实云模型、真实语音/跨平台用户输入联合证据；历史实验/Go 包/官网概念不是成品。新会话不要重复提取已有请求去重、身份或滚轮；只因新的反例/验收缺口做局部维护。
 - 开发需使用最新可信 main 和独立分支。文档、测试原始记录与提交一起审计；每阶段更新 TASKS 的当前阻塞、目标与判据和本页被改变的事实/证据，不维护多套路线。已发出的 RPC/系统输入不能靠 git revert 撤回。保留原存档、用户资料、CORE 与已有原生/界面设计；真实数据、屏幕上传、收费请求、发布与破坏性动作须获得本次合适授权。
