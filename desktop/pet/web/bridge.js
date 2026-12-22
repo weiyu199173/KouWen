@@ -367,7 +367,7 @@
     const timer=setTimeout(()=>abort.abort(),3000);
     let outcome='unknown', result=null, rejectedInTime=false;
     try {
-      const reply=await fetch('/api/command',{method:'POST',headers,body:JSON.stringify(payload),signal:abort.signal});
+      const reply=await fetch('/api/command',{method:'POST',headers,body:JSON.stringify(payload),signal:abort.signal,keepalive:payload.kind==='dsh_preview_cancel'});
       if(reply.status===200||reply.status===409){
         const receipt=await reply.json();
         if(reply.status===200&&receipt?.ok===true){
@@ -439,7 +439,7 @@
       });
       return;
     }
-    if(scopedTextStop||['take_voice_draft','text','snooze_due_reminder','voice_capture','stop_monitor','dsh_revise','dsh_stop','dsh_preview_prepare','dsh_preview_start','dsh_preview_cancel','dsh_scope_prepare','dsh_scope_read','dsh_scope_grant','dsh_scope_step','dsh_scope_discard'].includes(kind)){
+    if(scopedTextStop||['take_voice_draft','text','snooze_due_reminder','voice_capture','stop_monitor','dsh_revise','dsh_stop','dsh_preview_prepare','dsh_preview_start','dsh_preview_cancel','dsh_scope_prepare','dsh_scope_read','dsh_scope_grant','dsh_scope_step','dsh_scope_discard','dsh_scope_presence'].includes(kind)){
       if(typeof e.hostAck==='function')sendAcknowledged(e.detail,e.hostAck);
       return;
     }

@@ -5,7 +5,7 @@ import threading
 import time
 from desktop.assistant import delegation
 
-SCOPE_KINDS=frozenset('dsh_scope_'+s for s in ('prepare','read','grant','step','discard'))
+SCOPE_KINDS=frozenset('dsh_scope_'+s for s in ('prepare','read','grant','step','discard','presence'))
 
 
 @dataclass(eq=False)

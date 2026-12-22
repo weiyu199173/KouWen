@@ -78,6 +78,7 @@ class PetScope(unittest.TestCase):
         self.host.command(dict(kind='text',text='DSH 本地合成测试'))
         self.wait(lambda:self.host.snapshot().get('dshPreview',{}).get('status')=='ready')
         task=self.host._dsh_task
+        self.watch_token=None
         self.ids=dict(taskId=task.task_id,revision=task.revision)
         pre=self.call('dsh_preview_prepare')
         self.ids['offerId']=pre['previewOffer']['offerId']
@@ -91,11 +92,23 @@ class PetScope(unittest.TestCase):
         while time.monotonic()<deadline:
             if f():return
             time.sleep(.03)
-        self.fail('condition did not settle')
+        self.fail('condition did not settle; phase='+str(getattr(getattr(self.host._pet_preview.attempt,'scope',None),'phase',None))+' reads/writes/input='+str(self.counters()))
     def prepared(self,mode):
         reply=self.call('dsh_scope_prepare',mode=mode)['permissionScope']
         self.wait(lambda:self.call('dsh_scope_read')['permissionScope']['phase']=='offered')
+        self.watch_token=reply['scopeId']
         return reply['scopeId']
+    def watching(self):
+        done=threading.Event()
+        def poll():
+            while not done.wait(.06):
+                token=self.watch_token
+                scope=self.call('dsh_scope_read',scopeId=token) if token else None
+                if scope and (nonce:=scope['permissionScope']['presenceId']):
+                    self.call('dsh_scope_presence',scopeId=token,presenceId=nonce)
+        th=threading.Thread(target=poll,daemon=True);th.start()
+        self.addCleanup(th.join,1);self.addCleanup(done.set)
+        return done
     def counters(self):
         return self.io.grab.call_count,len(self.api.seen),self.io.send.call_count
 
@@ -122,6 +135,7 @@ class PetScope(unittest.TestCase):
         self.assertIsNone(self.call('dsh_scope_grant',scopeId=old))
         new=self.prepared('local')
         self.assertIsNone(self.call('dsh_scope_grant',scopeId=old))
+        self.watching()
         self.io.surface.return_value=replace(self.io.surface.return_value,generation=33)
         self.assertEqual(self.call('dsh_scope_grant',scopeId=new),{})
         self.wait(lambda:self.call('dsh_scope_read')['permissionScope']['phase']=='unavailable')
@@ -140,7 +154,7 @@ class PetScope(unittest.TestCase):
 
     @unittest.skipUnless(SDK.is_dir(),'locked local SDK not installed')
     def test_input_grant_is_not_step_approval_and_refusal_never_returns_input(self):
-        self.bind();token=self.prepared('input')
+        self.bind();token=self.prepared('input');self.watching()
         self.assertEqual(self.call('dsh_scope_grant',scopeId=token),{})
         self.assertIsNone(self.call('dsh_scope_grant',scopeId=token))
         self.assertIsNone(self.call('dsh_scope_step',scopeId=token,actionId=token,accept=True))
@@ -154,7 +168,7 @@ class PetScope(unittest.TestCase):
     @unittest.skipUnless(SDK.is_dir(),'locked local SDK not installed')
     def test_actual_files_already_read_then_owner_cancel_means_no_messages_or_input(self):
         import time
-        self.bind();token=self.prepared('input')
+        self.bind();token=self.prepared('input');self.watching()
         ended=threading.Event()
         def withdraw():
             if self.call('dsh_preview_cancel')=={}:ended.set()
@@ -168,7 +182,7 @@ class PetScope(unittest.TestCase):
     @unittest.skipUnless(SDK.is_dir(),'locked local SDK not installed')
     def test_actual_files_received_then_target_owner_replaced_means_no_messages(self):
         from dataclasses import replace
-        self.bind();token=self.prepared('send');ended=threading.Event()
+        self.bind();token=self.prepared('send');self.watching();ended=threading.Event()
         def move():
             self.io.surface.return_value=replace(self.io.surface.return_value,owner=99)
             ended.set()
@@ -176,5 +190,21 @@ class PetScope(unittest.TestCase):
         self.assertEqual(self.call('dsh_scope_grant',scopeId=token),{})
         self.assertTrue(ended.wait(8))
         self.wait(lambda:self.call('dsh_scope_read')['permissionScope']['phase'] in ('finished','unavailable'))
+        self.assertEqual([path for path,_ in self.api.seen],['/v1/files'])
+        self.io.send.assert_not_called()
+
+    def test_lost_page_after_grant_never_opens_capture_or_sends(self):
+        self.bind();token=self.prepared('local')
+        self.assertEqual(self.call('dsh_scope_grant',scopeId=token),{})
+        # No page, no challenge response. Reading a stale scope must not renew it.
+        self.wait(lambda:self.call('dsh_scope_read')['permissionScope']['phase']=='disconnected')
+        self.assertEqual(self.counters(),(0,0,0))
+
+    @unittest.skipUnless(SDK.is_dir(),'locked local SDK not installed')
+    def test_lost_page_after_files_no_new_messages_even_with_fresh_grant(self):
+        self.bind();token=self.prepared('input');end_watch=self.watching()
+        self.api.after_files=end_watch.set
+        self.assertEqual(self.call('dsh_scope_grant',scopeId=token),{})
+        self.wait(lambda:self.call('dsh_scope_read')['permissionScope']['phase']=='disconnected')
         self.assertEqual([path for path,_ in self.api.seen],['/v1/files'])
         self.io.send.assert_not_called()

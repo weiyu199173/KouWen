@@ -48,7 +48,8 @@ def target(screen):
 class BoundScreen:
     """Never grab a replacement target to determine whether it has changed."""
     requires_target_scope=True
-    def __init__(self,screen,bound,live,input_enabled):
+    def __init__(self,screen,bound,live,input_enabled,present):
+        self.present=present
         self.raw,self.bound,self.live,self.input_enabled=screen,bound,live,input_enabled
     @property
     def frame(self):return self.raw.frame
@@ -59,7 +60,7 @@ class BoundScreen:
     def current(self):
         return self.live() and target(self.raw)==self.bound and self.live()
     def capture(self):
-        if not self.current():raise PermissionError('scope changed')
+        if not self.present() or not self.current():raise PermissionError('scope changed')
         # Bind the actual pre-grab Surface, not just the preceding sample.
         self.raw.frame=self.raw._capture(active=self.current,expected=self.bound)
         if self.raw.frame is None or not self.current():raise PermissionError('scope changed')
@@ -74,7 +75,7 @@ class BoundScreen:
         f=getattr(self.raw,'supports_visible_text',None)
         return self.input_enabled and self.current() and callable(f) and f(frame,text)
     def apply(self,frame,choice,stopped):
-        return self.input_enabled and self.current() and self.raw.apply(frame,choice,lambda:stopped() or not self.live())
+        return self.input_enabled and self.present() and self.current() and self.raw.apply(frame,choice,lambda:stopped() or not self.live())
 
 
 @dataclass(eq=False)
@@ -96,12 +97,16 @@ class Scope:
     action_until:float=0.
     answer:threading.Event=field(default_factory=threading.Event,repr=False)
     used:bool=False
+    # Private observing page only: absence is a veto, presence is NOT consent.
+    page_until:float=0.
+    request_id:str|None=None
+    observed:threading.Event=field(default_factory=threading.Event,repr=False)
 
     def clear_media(self):
         self.image=self.action=self.action_proof=None
     def retire(self):
         self.stop.set()
-        self.answer.set()
+        self.answer.set();self.observed.set();self.request_id=None
         self.clear_media()
 
     def detail(self,a):
@@ -110,7 +115,7 @@ class Scope:
         # The 2.1 proof, grant and per-step proof have distinct functions.
         result=dict(taskId=a.task.task_id,revision=a.task.revision,mode=self.mode,
             goal=a.task.goal,originalGoal=a.task.original_goal,project=a.task.project,
-            phase=self.phase,remainingMs=max(0,int(((min(self.active_until,self.action_until) if self.phase=='step' else self.active_until if self.used else self.deadline)-time.monotonic())*1000)),scopeId=self.token,offerSeconds=30,activeSeconds=90,
+            phase=self.phase,presenceId=self.request_id,remainingMs=max(0,int(((min(self.active_until,self.action_until) if self.phase=='step' else self.active_until if self.used else self.deadline)-time.monotonic())*1000)),scopeId=self.token,offerSeconds=30,activeSeconds=90,
             recipient=dest.label if dest is not None and self.mode!='local' else None,
             routePaths=list(dest.paths) if dest is not None and self.mode!='local' else [],
             target=(f'显示器 {surface.display}（{surface.width}×{surface.height}），前台窗口 {surface.focus}'
@@ -126,10 +131,10 @@ def proof(left,right):
 def scope_command(lane,h,p):
     from desktop.assistant import delegation
     kind=p['kind']
-    fields=BASE|({'mode'} if kind=='dsh_scope_prepare' else
+    fields=BASE|({'scopeId','presenceId'} if kind=='dsh_scope_presence' else {'mode'} if kind=='dsh_scope_prepare' else
                   {'scopeId','actionId','accept'} if kind=='dsh_scope_step' else
                   {'scopeId'} if kind in ('dsh_scope_grant','dsh_scope_discard') else set())
-    if set(p)!=fields:return None
+    if set(p)!=fields and not(kind=='dsh_scope_read' and set(p)==BASE|{'scopeId'}):return None
     with h.lock:
         t=h._dsh_task
         if not lane.matches(h,t) or type(p['revision']) is not int or p['revision']!=t.revision or p['taskId']!=t.task_id:return None
@@ -171,8 +176,19 @@ def scope_command(lane,h,p):
         if s is None:return None
         if s.provider is not lane._platform or (s.mode!='local' and s.provider.destination is not s.destination):
             s.retire();s.phase='cancelled'
-        if kind=='dsh_scope_read':return {'permissionScope':s.detail(a)}
+        if s.used and s.phase in ('accepted','step','observation') and time.monotonic()>=s.page_until:
+            s.retire();s.phase='disconnected'
+        if kind=='dsh_scope_read':
+            if 'scopeId' in p:
+                if not proof(s.token,p['scopeId']):return None
+                if s.used and not s.stop.is_set():s.page_until=min(s.active_until,time.monotonic()+1.5)
+            return {'permissionScope':s.detail(a)}
         if not proof(s.token,p['scopeId']):return None
+        if kind=='dsh_scope_presence':
+            if (not s.used or not s.request_id or not proof(s.request_id,p['presenceId'])
+                    or not live_locked(lane,h,a,s)):return None
+            s.request_id=None;s.observed.set()
+            return {}
         if kind=='dsh_scope_discard':
             s.retire();s.phase='cancelled'
             if not s.used:a.scope=None
@@ -184,7 +200,7 @@ def scope_command(lane,h,p):
             return {}
         if (s.used or s.phase!='offered' or not live_locked(lane,h,a,s)
                 or not delegation.allow_followup(a.app,t)):return None
-        a.status='scoped';s.used=True;s.phase='accepted';s.active_until=time.monotonic()+90
+        a.status='scoped';s.used=True;s.phase='accepted';s.active_until=time.monotonic()+90;s.page_until=time.monotonic()+1.5
         launch(lambda:operate(lane,h,a,s))
         return {}
 
@@ -197,13 +213,17 @@ def live_locked(lane,h,a,s):
     return (lane.attempt is a and lane._platform is s.provider and a.scope is s and not a.stop.is_set() and not s.stop.is_set()
             and a.selection is h._visual_selection and a.app is h.assistant and lane.matches(h,a.task)
             and (s.mode=='local' or s.destination is not None and s.provider.destination is s.destination)
+            and (not s.used or time.monotonic()<s.page_until)
             and time.monotonic()<(s.active_until if s.used else s.deadline))
 
 
 def live(lane,h,a,s):
     with h.lock:
         ok=live_locked(lane,h,a,s)
-        if not ok:s.retire()
+        if not ok:
+            if s.used and s.phase not in ('cancelled','expired') and time.monotonic()>=s.page_until:
+                s.phase='disconnected'
+            s.retire()
         return ok
 
 
@@ -218,18 +238,33 @@ def operate(lane,h,a,s):
     from .__main__ import Stop
     from .linked import run_linked
     active=lambda:live(lane,h,a,s)
+    def present():
+        # Each source open, capture, guarded HTTP write or administered action
+        # must have an answer to its own fresh private challenge. A cached
+        # heartbeat, a previous gesture or a different page cannot answer.
+        with h.lock:
+            if not live_locked(lane,h,a,s) or s.request_id is not None:return False
+            question=secrets.token_hex(16);s.observed.clear();s.request_id=question
+        replied=s.observed.wait(1.25)
+        with h.lock:
+            answer=replied and s.request_id is None and live_locked(lane,h,a,s)
+            if not answer:
+                s.request_id=None;s.retire();s.phase='disconnected'
+            return answer
     try:
         if s.stop.wait(s.provider.focus_delay) or not active() or not delegation.responsive(a.app,a.task) or not active():
             raise PermissionError('owner lost')
         @contextmanager
         def source():
-            if not active():raise PermissionError
+            if not present() or not active():raise PermissionError
             with s.provider.screen_lease(),closing(s.provider.open()) as raw:
-                screen=BoundScreen(raw,s.surface,active,s.mode=='input')
+                screen=BoundScreen(raw,s.surface,active,s.mode=='input',present)
                 if not screen.current():raise PermissionError('original foreground required')
                 def make_model(stop,bound,owner_check):
                     if not active():raise PermissionError
-                    return s.destination.model(stop,bound,owner_check)
+                    model=s.destination.model(stop,bound,owner_check)
+                    model._page_witness=present
+                    return model
                 yield screen,make_model
         stop=Stop();stop.revoked=lambda:not active()
         if s.mode=='local':

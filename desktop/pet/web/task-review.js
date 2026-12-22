@@ -267,12 +267,17 @@
     permissionTimer=setTimeout(()=>{
       if(!owned()||epoch!==permissionEpoch||local!==owner||permissionBusy)return;
       const started=performance.now();
-      send('dsh_scope_read',{...owner.id,offerId:owner.token},(ack,x)=>{
+      send('dsh_scope_read',{...owner.id,offerId:owner.token,scopeId:old.scopeId},(ack,x)=>{
         if(epoch!==permissionEpoch||local!==owner||!owned())return;
-        if(ack==='accepted'&&same(x,bound)&&x.scopeId===old.scopeId&&x.mode===old.mode)receiveScope(x,started);
+        if(ack==='accepted'&&same(x,bound)&&x.scopeId===old.scopeId&&x.mode===old.mode){
+          receiveScope(x,started);
+          if(epoch===permissionEpoch&&owned()&&permission?.scopeId===old.scopeId&&
+             typeof x.presenceId==='string'&&/^[a-f0-9]{32}$/.test(x.presenceId))
+            send('dsh_scope_presence',{...owner.id,offerId:owner.token,scopeId:old.scopeId,presenceId:x.presenceId},()=>{});
+        }
         else {clearPermission();drawPermission();return}
         drawPermission();
-        if(permission&&!['finished','local_viewed','unavailable','cancelled','expired'].includes(permission.phase))pollScope();
+        if(permission&&!['finished','local_viewed','unavailable','cancelled','expired','disconnected'].includes(permission.phase))pollScope();
       });
     },340);
   }
@@ -280,6 +285,11 @@
     const box=$('dsh-scope');if(!box)return;
     box.hidden=!owned();
     const x=permission;
+    const proposalText=a=>{
+      const names={click:'点击',key:'按键',type_text:'输入文本',scroll_up:'向上滚动',scroll_down:'向下滚动',wait:'等待',done:'核实目标是否完成',ask:'需要澄清'};
+      const args=a.key?' '+a.key:a.text?'「'+a.text+'」':Number.isInteger(a.x)&&Number.isInteger(a.y)?'（'+a.x+'，'+a.y+'）':'';
+      return (names[a.action]||'未识别的提议')+args+'。画面依据：'+(a.evidence||'未提供')+'。预期变化：'+(a.expected||'未提供');
+    };
     let msg='';
     if(x?.phase==='expired'){msg='本次核对或许可已过期，已隐藏画面，不能确认或继续。已发出的内容不能撤回。'}else if(x){
       const target=x.target||'尚未取得前台范围';let what='';
@@ -290,17 +300,18 @@
       else if(x.phase==='finished')what='本轮已结束。结果：'+(x.outcome==='user_verified'?'用户另行核实本轮目标':x.outcome==='input_outcome_unknown'?'输入可能已交付，结果未知。先核对，不要重发':'未核实目标达成')+'。已发送或已提交的内容不会被撤回。';
       else if(x.phase==='local_viewed')what='已取得一张本机整屏；没有网络发送或输入。';
       else if(x.phase==='unavailable')what='本次通道不可用。若已发出数据或逐步核准过输入，结果可能未知；先核实，不要重发或重试。正式云接收与费用未开放。';
+      else if(x.phase==='disconnected')what='本机核对页失联，许可已停。已发送的不能撤回，输入结果不明时先核实，不要重试。';
       else if(x.phase==='expired')what='许可已过期，不能继续，已发送的请求不能撤回。';
       else what='本次已停止或等待本机核对，未确认结果。';
       msg='项目：'+(x.project??'默认项目')+' · 委托 '+x.taskId+' · 修订 '+x.revision+'。本次目标：'+x.goal+'。'+
         (x.originalGoal!==x.goal?'同时作为上下文的原目标：'+x.originalGoal+'。':'')+
-        '范围：整个已绑定显示器，可能含其他窗口和通知，不是只发单窗。'+target+'。'+scopes[x.mode]+'。'+
+        '范围：整个已绑定显示器，可能含其他窗口和通知，不是只发单窗；若只允许指定窗口或区域，不要批准。'+target+'。'+scopes[x.mode]+'。'+
         (x.mode==='local'?'无接收方，不调用模型，不产生模型费用。':
          (x.recipient?'接收方 '+x.recipient+'；本次同时允许 '+(x.routePaths||[]).join('、')+
            '。Files 可先上传（原 SDK 请求 7 天后过期，不保证届时删除）；Messages 可引用文件或在同一服务内联同图。':'正式云通道已关闭。原 SDK 的 DeepSeek 接口包括 api.deepseek.com/models（凭据查询模型列表）、/anthropic/v1/files 与 /anthropic/v1/messages；本次不准向其发出请求。')+
           '范围包括整屏图、目标及本轮动作历史、服务识别字段；正式服务可能留存及计费，不能保证删除、免费或撤回。')+
-        '核对票最长 30 秒；确认后最多 90 秒，不续期。'+what+
-        (x.action?' 模型提议（不是授权）：'+JSON.stringify(x.action):'');
+        '核对票最长 30 秒；确认后最多 90 秒，不续期。原核对页须保持可见，不必一直聚焦；关页或失联即停止新增操作。'+what+
+        (x.action?' 模型提议（不是授权）：'+proposalText(x.action):'');
     }
     const detail=$('dsh-scope-detail');if(detail)detail.textContent=box.hidden?'':msg;
     const img=$('dsh-scope-image');

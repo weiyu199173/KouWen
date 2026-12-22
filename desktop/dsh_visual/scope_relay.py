@@ -263,7 +263,8 @@ class LoopbackReceiver:
             # a previous receiver or nonce. If a prior worker is draining, the
             # existing P0 gateway rejects or waits and rechecks before spawn.
             def allowed(stage,evidence):
-                return not stop.is_set() and (stage!='write' or permit() is True)
+                return (not stop.is_set() and (stage!='write' or
+                    getattr(model,'_page_witness',lambda:False)() is True and permit() is True))
             with VisualRelay(fixed,'offline-fixture-upstream',allowed) as relay:
                 model._env['DEEPSEEK_API_KEY']=relay.secret
                 model._env['XK_DSH_BOUND_RELAY_PORT']=str(relay.port)
