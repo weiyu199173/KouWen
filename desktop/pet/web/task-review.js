@@ -329,7 +329,8 @@
     for(const action of ['local','send','input','grant','accept','decline']){
       const b=$('dsh-scope-'+action);if(!b)continue;
       const selecting=Object.hasOwn(scopes,action);
-      b.hidden=box.hidden||(selecting?!!x&&['accepted','step','observation','finished'].includes(x.phase):
+      const allowed=Array.isArray(view?.scopeModes)&&view.scopeModes.includes(action);
+      b.hidden=box.hidden||(selecting&&!allowed)||(selecting?!!x&&['accepted','step','observation','finished'].includes(x.phase):
                        action==='grant'?x?.phase!=='offered':x?.phase!=='step'||!x?.actionId);
       b.disabled=permissionBusy;
       if(action==='accept'&&x?.action)b.textContent=x.action.action==='done'?'我另行核实本轮目标达成':'仅允许这一步，随后切回原窗口';

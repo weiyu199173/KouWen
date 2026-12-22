@@ -36,7 +36,6 @@ class PetScope(unittest.TestCase):
     setup_app=handoff.PetHandoff.setup_app
     pages=handoff.PetHandoff.pages
     def setUp(self):
-        self.setup_app()
         self.api=self.enterContext(ThreadingHTTPServer(('127.0.0.1',0),Receiver))
         self.api.seen=[];self.api.calls=[];self.api.files=[];self.api.file_status=200;self.api.hold=False
         self.api.answer=lambda _:json.dumps(dict(action='key',key='Tab',evidence='white',expected='change'))
@@ -45,10 +44,12 @@ class PetScope(unittest.TestCase):
         self.io=Mock();self.io.surface.return_value=Surface(55,32,16,1,8,32)
         self.io.grab.side_effect=lambda _:Image.new('RGB',(32,16),'white')
         self.io.ready.return_value=True
-        from desktop.dsh_visual.pet_scope import Platform
-        p=self.host._pet_preview._platform=Platform()
+        from desktop.dsh_visual.pet_scope import Platform, ScopeAccess
+        p=Platform()
         p.focus_delay=0;p.open=lambda:ForegroundScreen(self.io);p.screen_lease=nullcontext
         p.destination=LoopbackReceiver(self.api.server_port)
+        modes = getattr(self, 'modes', frozenset({'local', 'send', 'input'}))
+        self.setup_app(ScopeAccess(p, modes) if modes else None)
 
     def test_local_reads_original_frame_no_network_no_model_claim_no_input(self):
         from desktop.assistant import delegation

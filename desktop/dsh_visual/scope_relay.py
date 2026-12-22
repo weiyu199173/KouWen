@@ -1,11 +1,11 @@
-"""Loopback-only reference seam for a single supervised visual model turn (official endpoint disabled; synthetic receiver only)."""
+"""Per-turn supervised transport. No service is registered by default."""
 import base64
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from email.parser import BytesParser
 from email import policy
 from hashlib import sha256
 from hmac import compare_digest
-from http.client import HTTPConnection, HTTPException
+from http.client import HTTPConnection, HTTPSConnection, HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import re
@@ -39,7 +39,7 @@ def dump(obj):
 
 @dataclass(frozen=True)
 class Destination:
-    """Created by trusted test owner, never HTTP/page codeload. This type cannot address a real provider."""
+    """Approved single-turn payload. Only a host receiver chooses the origin."""
     port: int
     paths: frozenset
     # A separately validated deterministic *transport representation* paired with approved source.
@@ -74,11 +74,15 @@ class Evidence:
 class VisualRelay:
     """Each instance and secret are single-turn; after expiry or close, do not reopen it."""
     def __init__(self,destination,real_key,admit):
+        # A loopback receiver can only ever receive the synthetic credential.
+        need(type(real_key) is str and real_key=='offline-fixture-upstream')
+        self.key = real_key
+        self._init_turn(destination, admit)
+
+    def _init_turn(self, destination, admit):
         need(type(destination) is Destination and callable(admit))
         destination.check()
-        # Real upstream credentials and real providers intentionally unsupported in this isolated prototype.
-        need(type(real_key) is str and real_key=='offline-fixture-upstream')
-        self.dest,self.key,self.admit=destination,real_key,admit
+        self.dest,self.admit=destination,admit
         self.secret='kw-scope-'+secrets.token_urlsafe(32)
         self.used=set();self.serial=Lock();self.closed=Event()
         self.wire_sha256=None;self.upload_state=None;self.file_id=None;self.mime=None
@@ -168,6 +172,10 @@ class VisualRelay:
         return dump({'model':'deepseek-flash','stream':True,'max_tokens':1024,'system':SYSTEM,
                    'messages':[{'role':'user','content':[goal,{'type':'image','source':src}]}]})
 
+    def upstream(self, path):
+        need(path in BOTH)
+        return HTTPConnection('127.0.0.1', self.dest.port, timeout=2), path, self.key
+
     def handle(self,h):
         locked=False;conn=None
         try:
@@ -191,15 +199,15 @@ class VisualRelay:
                 need(ct=='application/json');body=self.message_body(data)
             # A failed/unknown write spends its slot; never replay it.
             self.used.add(path)
-            conn=HTTPConnection('127.0.0.1',self.dest.port,timeout=2)
+            conn, route, key = self.upstream(path)
             self.check('connect',path)
             conn.connect()
             # Fresh check after connection; after request() begins bytes may cross and cannot be recalled.
             self.check('write',path)
-            hdr={'Content-Type':ct,'x-api-key':self.key,'anthropic-version':'2023-06-01'}
+            hdr={'Content-Type':ct,'x-api-key':key,'anthropic-version':'2023-06-01'}
             if path==FILES or self.upload_state=='reference':hdr['anthropic-beta']='files-api-2025-04-14'
             if path==MESSAGES:hdr['Accept']='text/event-stream'
-            conn.request('POST',path,body=body,headers=hdr)
+            conn.request('POST',route,body=body,headers=hdr)
             res=conn.getresponse()
             payload=res.read(REPLY_LIMIT+1);need(len(payload)<=REPLY_LIMIT)
             status=res.status
@@ -235,19 +243,8 @@ class VisualRelay:
             if locked:self.serial.release()
 
 
-@dataclass(frozen=True)
-class LoopbackReceiver:
-    """Only constructible in-process. No CLI flag, GUI field, environment
-    discovery or remote key. A real cloud recipient is NOT registered here."""
-    port:int
-
-    def __post_init__(self):
-        need(type(self.port) is int and 0<self.port<65536)
-    @property
-    def label(self):return f'本机隔离收件器 http://127.0.0.1:{self.port}（不调用正式云服务）'
-    @property
-    def paths(self):return (FILES,MESSAGES)
-
+class _Receiver:
+    """The SDK sees only the per-turn loopback relay and its ephemeral key."""
     def model(self,stop,bound,owner_check):
         from desktop.assistant.dsh import DshGateway
         from . import VisualModel
@@ -265,10 +262,60 @@ class LoopbackReceiver:
             def allowed(stage,evidence):
                 return (not stop.is_set() and (stage!='write' or
                     getattr(model,'_page_witness',lambda:False)() is True and permit() is True))
-            with VisualRelay(fixed,'offline-fixture-upstream',allowed) as relay:
+            with self.relay(fixed, allowed) as relay:
                 model._env['DEEPSEEK_API_KEY']=relay.secret
                 model._env['XK_DSH_BOUND_RELAY_PORT']=str(relay.port)
                 try:return DshGateway._exchange(model,*args,**kwargs)
                 finally:model.reset()
         model._bounded_exchange=bounded
         return model
+
+
+@dataclass(frozen=True)
+class LoopbackReceiver(_Receiver):
+    """Only constructible in-process. No CLI flag, GUI field, environment
+    discovery or remote key. A real cloud recipient is NOT registered here."""
+    port:int
+
+    def __post_init__(self):
+        need(type(self.port) is int and 0<self.port<65536)
+    @property
+    def label(self):return f'本机隔离收件器 http://127.0.0.1:{self.port}（不调用正式云服务）'
+    @property
+    def paths(self):return (FILES,MESSAGES)
+
+    def relay(self, destination, allowed):
+        need(destination.port == self.port)
+        return VisualRelay(destination, 'offline-fixture-upstream', allowed)
+
+
+class _DeepSeekRelay(VisualRelay):
+    """Fixed TLS origin. No URL overrides, proxy discovery or redirects."""
+    def __init__(self, destination, allowed, receiver):
+        need(type(receiver) is DeepSeekReceiver and destination.port == 443)
+        self._init_turn(destination, allowed)
+        self.receiver = receiver
+
+    def upstream(self, path):
+        need(path in BOTH)
+        return (HTTPSConnection('api.deepseek.com', 443, timeout=12),
+                '/anthropic' + path, self.receiver.api_key)
+
+
+@dataclass(frozen=True, eq=False)
+class DeepSeekReceiver(_Receiver):
+    """Dormant adapter. Requires explicit trusted application provisioning.
+
+    Never constructed from a page, CLI, environment or prior text session.
+    Credentials stay outside the SDK process and the review projection.
+    """
+    api_key: str = field(repr=False)
+    port = 443
+    label = 'DeepSeek https://api.deepseek.com（deepseek-flash，每次最多 1024 输出 token）'
+    paths = ('/anthropic' + FILES, '/anthropic' + MESSAGES)
+
+    def __post_init__(self):
+        need(type(self.api_key) is str and re.fullmatch(r'[!-~]{1,512}', self.api_key) is not None)
+
+    def relay(self, destination, allowed):
+        return _DeepSeekRelay(destination, allowed, self)

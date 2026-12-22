@@ -248,7 +248,8 @@ class _VisualProgressView:
 class Host:
     def __init__(self, assistant, executor=None, *, draft_executor=None, enable_draft=False,
                  external_mock=None, dictation_fixture=None, timeline=False, plan_fixture=None, native_fixture_preview=False,
-                 hermes=None, dsh=None, dsh_project_name=None, monitor_stop=False, owned_x11_draft_executor=None, vision_provider=None):
+                 hermes=None, dsh=None, dsh_project_name=None, monitor_stop=False, owned_x11_draft_executor=None, vision_provider=None,
+                 scope_access=None):
         if vision_provider is not None and type(vision_provider) is not VisionProvider:
             raise TypeError("vision_provider requires trusted application configuration")
         self._monitor_stop_enabled = monitor_stop is True and sys.platform == "linux"
@@ -258,7 +259,9 @@ class Host:
         self._dsh_project = dsh_project.validate(dsh_project_name) if dsh_project_name is not None else None
         self.dsh = dsh
         from desktop.assistant.pet_preview import PetPreview
-        self._pet_preview = PetPreview()
+        if scope_access is not None and dsh is None:
+            raise ValueError('supervised review requires DSH')
+        self._pet_preview = PetPreview(scope_access)
         # Never adopt a persisted row on restart. Only an explicit send opens a task.
         self._dsh_task = self._dsh_profile = self._dsh_speech = self._dsh_taken = None
         self._draft_dsh_witness = self._dsh_completed = None

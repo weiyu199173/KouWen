@@ -27,6 +27,21 @@ class Platform:
         return lease()
 
 
+@dataclass(frozen=True)
+class ScopeAccess:
+    """Host ceiling, never a consent. Only the application owner supplies it."""
+    platform: Platform
+    modes: frozenset[str] = frozenset({'local'})
+
+    def __post_init__(self):
+        from .scope_relay import LoopbackReceiver, DeepSeekReceiver
+        if (type(self.platform) is not Platform or type(self.modes) is not frozenset
+                or not self.modes or not self.modes <= {'local', 'send', 'input'}):
+            raise ValueError('invalid supervised modes')
+        if self.modes - {'local'} and type(self.platform.destination) not in (LoopbackReceiver, DeepSeekReceiver):
+            raise ValueError('a configured recipient is required')
+
+
 def shot(frame):
     from PIL import Image
     with Image.open(io.BytesIO(frame.png),formats=('PNG',)) as im:
@@ -185,7 +200,7 @@ def scope_command(lane,h,p):
             s.retire();s.phase='expired'
         if kind=='dsh_scope_prepare':
             mode=p['mode']
-            if mode not in ('local','send','input') or a.status not in ('awaiting_permissions','scoped') or not delegation.allow_followup(a.app,t):return None
+            if type(mode) is not str or mode not in lane.modes or a.status not in ('awaiting_permissions','scoped') or not delegation.allow_followup(a.app,t):return None
             if s and s.used and s.phase not in ('local_viewed','unavailable','expired'):return None
             if s:s.retire()
             plat=lane._platform
@@ -264,7 +279,7 @@ def launch(fn):
 
 
 def live_locked(lane,h,a,s):
-    return (lane.attempt is a and lane._platform is s.provider and a.scope is s and not a.stop.is_set() and not s.stop.is_set()
+    return (s.mode in lane.modes and lane.attempt is a and lane._platform is s.provider and a.scope is s and not a.stop.is_set() and not s.stop.is_set()
             and a.selection is h._visual_selection and a.app is h.assistant and lane.matches(h,a.task)
             and (s.mode=='local' or s.destination is not None and s.provider.destination is s.destination)
             and (not s.used or time.monotonic()<s.page_until)
