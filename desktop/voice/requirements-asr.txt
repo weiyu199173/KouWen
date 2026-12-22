@@ -1,0 +1,3 @@
+# Installer/build only. The application never downloads or installs these.
+sherpa-onnx==2.0.4
+numpy==2.3.5

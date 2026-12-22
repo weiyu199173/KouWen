@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src blob:; base-uri 'none'; form-action 'none'">
+<title>虚空叩问 · 观察时间轴</title>
+<link rel="stylesheet" href="/timeline.css">
+<script defer src="/order-preview.js"></script>
+<script defer src="/order-demo.js"></script>
+<script defer src="/timeline.js"></script>
+</head>
+<body>
+<main>
+  <header><span>虚空叩问　/　工程预览</span><strong id="connection">连接中</strong></header>
+  <h1>观察时间轴</h1>
+  <p>整屏共享会看到所选显示器上的所有窗口和通知。切换窗口无需重新授权。画面仅在本页内存短暂保留，不上传、不写盘。</p>
+  <p><strong>监督操作期间请留意屏幕。</strong>选择监督模式会同时开麦，最长 5 分钟。此页只供观察和语音联调，不会直接操作系统计算器。在本页按 Esc、点停止或在桌宠关麦即可接管，已完成的操作无法撤回。</p>
+  <div class="actions">
+    <label>会话
+      <select id="scope">
+        <option value="window">单窗口观察</option>
+        <option value="monitor">整屏观察</option>
+        <option value="supervised">整屏监督观察 · 同时开麦</option>
+      </select>
+    </label>
+    <label>指针来源
+      <select id="mode">
+        <option value="preview">在预览图上指示</option>
+        <option value="surface" disabled>共享窗口（浏览器不支持）</option>
+      </select>
+    </label>
+    <button id="start" disabled>选择窗口</button>
+    <button id="stop" disabled>停止本次会话并清空画面</button>
+    <output id="status" aria-live="polite">未采集</output>
+  </div>
+  <output id="takeover-receipt" aria-live="polite"></output>
+  <p id="guide">在当前窗口预览图上移动鼠标，停稳后两秒内开始说话。仅标记语音开始时的位置，不会点击原窗口。</p>
+  <p>窗口预览图上的语音仅供核对：单独唤醒后指向一处，再说「选这条」或「算了」。不会选择控件或操作窗口。</p>
+  <section>
+    <article><h2>当前画面</h2><small id="pointer">未记录指针</small><canvas id="live"></canvas><small id="stats">等待窗口授权</small><small id="coverage">未在采样</small></article>
+    <article><h2>语音起点附近</h2><small id="location">等待指示</small><canvas id="anchor"></canvas><small id="match">等待可对齐的语音段</small><small id="span" aria-live="polite"></small><small id="voice-decision" role="status"></small></article>
+  </section>
+  <details id="demo">
+    <summary>试指同名订单 · 只读实验</summary>
+    <p>无需共享窗口。把鼠标移到虚构订单上，按 P 键试指，或先单独说「你好虚空」，等提示后指向订单，两秒内说「选这条」并保持不动。试指只看整句分类，试试「不是这条」和「这条，算了」。</p>
+    <p>展开后，仅在核对时将下方列表的相对位置、行编号和边界交给本机宿主。收起即停止。不会选中或修改订单。</p>
+    <div class="actions">
+      <button id="reorder">调换前两行</button>
+      <button id="cards" aria-pressed="false">双列布局</button>
+      <button id="order-preview-share" type="button" aria-pressed="false">同步只读候选到桌宠</button>
+    </div>
+    <output id="order-preview-share-status" role="status"></output>
+    <div id="orders">
+      <div data-row="1">星河商店 <b>A-017 · ¥128</b></div>
+      <div data-row="2">星河商店 <b>B-025 · ¥369</b></div>
+      <div data-row="3">山川书局 <b>C-031 · ¥82</b></div>
+      <div data-row="4">春风花店 <b>D-048 · ¥96</b></div>
+      <div data-row="5">山川书局 <b>E-052 · ¥168</b></div>
+      <div data-row="6">星河商店 <b>F-063 · ¥209</b></div>
+    </div>
+    <output id="candidate" aria-live="polite"></output>
+    <button id="order-draft-source" type="button" aria-describedby="order-draft-source-status" hidden disabled>留作历史草稿</button>
+    <output id="order-draft-source-status" role="status"></output>
+    <p id="order-draft-source-guide" hidden>核对唯一虚构编号后，保持指针，按 Shift+Enter，或保持指针并用键盘激活按钮。编号不是当前操作目标，也不会发送。</p>
+    <output id="order-plan-fixture" aria-live="polite" hidden></output>
+  </details>
+  <div class="label"><h2>任务与语音事件</h2><small id="summary"></small></div>
+  <p>时间相对本次启动。画面按浏览器呈现时间估算，仅供复核。语句编号与任务编号分别计数。</p>
+  <table><thead><tr><th>序号</th><th>来源</th><th>事件</th><th>观测时间</th><th>接收时间</th></tr></thead>
+  <tbody id="events"></tbody></table>
+</main>
+</body></html>

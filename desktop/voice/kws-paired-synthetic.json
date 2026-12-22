@@ -1,0 +1,164 @@
+{
+  "scope": "Two fixed synthetic Mandarin voices in a Linux desktop-app audio pipeline. No human mic, no threshold tuning. Positive-only paired set; does not measure false triggers.",
+  "baseline_exact": {
+    "matched": 3,
+    "total": 8
+  },
+  "dedicated_vad_asr_fusion": {
+    "matched": 7,
+    "total": 8
+  },
+  "gated_record_fields": [
+    "asr_text",
+    "acoustic_label",
+    "first_token_time_seconds",
+    "wake_label",
+    "decision_source"
+  ],
+  "rows": [
+    {
+      "id": "paired-1/zf036",
+      "kind": "paired-baseline",
+      "stimulus": "你好虚空。",
+      "expected": "你好虚空",
+      "voice": 22,
+      "speed": 1.0,
+      "base": "你好虚空",
+      "gated": [
+        [
+          "你好虚空",
+          "你好虚空",
+          0.32,
+          "你好虚空",
+          "agreement"
+        ]
+      ]
+    },
+    {
+      "id": "paired-1/zm009",
+      "kind": "paired-baseline",
+      "stimulus": "你好虚空。",
+      "expected": "你好虚空",
+      "voice": 58,
+      "speed": 1.0,
+      "base": "你好虚空",
+      "gated": [
+        [
+          "你好虚空",
+          "你好虚空",
+          0.24,
+          "你好虚空",
+          "agreement"
+        ]
+      ]
+    },
+    {
+      "id": "paired-2/zf036",
+      "kind": "paired-baseline",
+      "stimulus": "你好叩问。",
+      "expected": "你好叩问",
+      "voice": 22,
+      "speed": 1.0,
+      "base": null,
+      "gated": [
+        [
+          "你好叇吻",
+          "你好叩问",
+          0.24,
+          "你好叩问",
+          "acoustic_followup"
+        ]
+      ]
+    },
+    {
+      "id": "paired-2/zm009",
+      "kind": "paired-baseline",
+      "stimulus": "你好叩问。",
+      "expected": "你好叩问",
+      "voice": 58,
+      "speed": 1.0,
+      "base": null,
+      "gated": [
+        [
+          "你好揣问",
+          "你好叩问",
+          0.24,
+          "你好叩问",
+          "acoustic_followup"
+        ]
+      ]
+    },
+    {
+      "id": "paired-3/zf036",
+      "kind": "paired-baseline",
+      "stimulus": "帮忙叩问。",
+      "expected": "帮忙叩问",
+      "voice": 22,
+      "speed": 1.0,
+      "base": "帮忙叩问",
+      "gated": [
+        [
+          "帮忙叩问",
+          "帮忙叩问",
+          0.32,
+          "帮忙叩问",
+          "agreement"
+        ]
+      ]
+    },
+    {
+      "id": "paired-3/zm009",
+      "kind": "paired-baseline",
+      "stimulus": "帮忙叩问。",
+      "expected": "帮忙叩问",
+      "voice": 58,
+      "speed": 1.0,
+      "base": null,
+      "gated": [
+        [
+          "帮忙揣位",
+          "帮忙叩问",
+          0.32,
+          "帮忙叩问",
+          "acoustic_followup"
+        ]
+      ]
+    },
+    {
+      "id": "paired-4/zf036",
+      "kind": "paired-baseline",
+      "stimulus": "叩问帮我。",
+      "expected": "叩问帮我",
+      "voice": 22,
+      "speed": 1.0,
+      "base": null,
+      "gated": [
+        [
+          "臭问帮我",
+          "叩问帮我",
+          0.32,
+          "叩问帮我",
+          "acoustic_followup"
+        ]
+      ]
+    },
+    {
+      "id": "paired-4/zm009",
+      "kind": "paired-baseline",
+      "stimulus": "叩问帮我。",
+      "expected": "叩问帮我",
+      "voice": 58,
+      "speed": 1.0,
+      "base": null,
+      "gated": [
+        [
+          "揣问当为",
+          null,
+          null,
+          null,
+          null
+        ]
+      ]
+    }
+  ]
+}

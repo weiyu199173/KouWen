@@ -1,0 +1,60 @@
+"""DSH supervised vision. No application tools, UI trees or text-session history."""
+import base64
+import io
+import json
+import os
+import secrets
+import time
+
+from PIL import Image
+
+from desktop.assistant.dsh import DshGateway
+from desktop.control.loop import Frame, proposal
+from desktop.control.model import PROMPT
+
+
+def preview(frame):
+    with Image.open(io.BytesIO(frame.png), formats=("PNG",)) as image:
+        if image.size != (frame.width, frame.height) or frame.width * frame.height > 16_000_000:
+            raise ValueError("Invalid frame geometry")
+        image.thumbnail((1280, 960), Image.Resampling.LANCZOS)
+        out = io.BytesIO()
+        image.convert("RGB").save(out, format="PNG")
+        return Frame(out.getvalue(), image.width, image.height, frame.focus, frame.captured)
+
+
+def scale(pixel, source, target):
+    if not 0 <= pixel < source or target <= 0:
+        raise ValueError("Outside capture")
+    return ((2 * pixel + 1) * target) // (2 * source)
+
+
+class VisualModel(DshGateway):
+    """Reuse the runtime, never the previous image-bearing SDK session."""
+
+    def __init__(self, key, stopped, *, fixture_port=None):
+        super().__init__(key, fixture_port=fixture_port, runtime_root=os.getenv("XUKONG_DSH_NODE_ROOT"))
+        self._env["XK_DSH_SURFACE"] = "visual"
+        self._stopped = stopped
+
+    def __call__(self, goal, frame, history):
+        def current():
+            return not self._stopped() and 0 <= time.monotonic() - frame.captured < 30
+
+        if not current() or frame.focus in (0, 1):
+            raise ValueError("No current target")
+        small = preview(frame)
+        context = dict(goal=goal, width=small.width, height=small.height,
+                       monotonicSeconds=frame.captured, history=history,
+                       historyPixelSize=[frame.width, frame.height])
+        prompt = PROMPT + "\n" + json.dumps(context, ensure_ascii=False)
+        raw = self._exchange(self, secrets.token_hex(12), {
+            "goal": prompt, "png": base64.b64encode(small.png).decode("ascii")
+        }, current, timeout=24)
+        if not current():
+            raise ValueError("Expired frame")
+        decision = proposal(raw, small)
+        if "x" in decision:
+            decision["x"] = scale(decision["x"], small.width, frame.width)
+            decision["y"] = scale(decision["y"], small.height, frame.height)
+        return json.dumps(decision, ensure_ascii=False)

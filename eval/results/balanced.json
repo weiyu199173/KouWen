@@ -1,0 +1,98 @@
+{
+  "format": 1,
+  "engine_sha256": "f73ad2be6a25ea53b751abf5d9b00c8a1eb34019238dc77b3a908d573a43c656",
+  "model_sha256": "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223",
+  "bytes": 1280835840,
+  "ctx": 2048,
+  "threads": 4,
+  "temperature": 0,
+  "max_tokens": 32,
+  "samples": [
+    {
+      "id": "read",
+      "reply": "32",
+      "ok": false,
+      "elapsed_s": 12.249,
+      "tokens": 3,
+      "prompt_ms": 11361.02,
+      "generation_ms": 883.44,
+      "finish": "stop"
+    },
+    {
+      "id": "math",
+      "reply": "36",
+      "ok": true,
+      "elapsed_s": 9.322,
+      "tokens": 3,
+      "prompt_ms": 8362.76,
+      "generation_ms": 945.92,
+      "finish": "stop"
+    },
+    {
+      "id": "dates",
+      "reply": "周二",
+      "ok": false,
+      "elapsed_s": 8.391,
+      "tokens": 2,
+      "prompt_ms": 7966.17,
+      "generation_ms": 381.3,
+      "finish": "stop"
+    },
+    {
+      "id": "reject",
+      "reply": "根据您提供的资料，文中**没有提及林涛的年龄**，也未说明林涛是谁。因此，仅依据现有资料，林涛几岁",
+      "ok": false,
+      "elapsed_s": 19.033,
+      "tokens": 32,
+      "prompt_ms": 8159.68,
+      "generation_ms": 10849.27,
+      "finish": "length"
+    },
+    {
+      "id": "noise",
+      "reply": "73",
+      "ok": true,
+      "elapsed_s": 11.197,
+      "tokens": 3,
+      "prompt_ms": 10121.91,
+      "generation_ms": 1064.42,
+      "finish": "stop"
+    },
+    {
+      "id": "memory",
+      "reply": "青松厅",
+      "ok": true,
+      "elapsed_s": 14.836,
+      "tokens": 3,
+      "prompt_ms": 13513.54,
+      "generation_ms": 1297.2,
+      "finish": "stop"
+    },
+    {
+      "id": "order",
+      "reply": "丙",
+      "ok": true,
+      "elapsed_s": 13.47,
+      "tokens": 2,
+      "prompt_ms": 12929.47,
+      "generation_ms": 524.45,
+      "finish": "stop"
+    },
+    {
+      "id": "format",
+      "reply": "```json\n{\"count\": 7}\n```",
+      "ok": false,
+      "elapsed_s": 32.381,
+      "tokens": 12,
+      "prompt_ms": 10551.52,
+      "generation_ms": 21812.03,
+      "finish": "stop"
+    }
+  ],
+  "startup_s": 2.218,
+  "peak_engine_rss_MiB": 1693.3,
+  "median_elapsed_s": 12.86,
+  "passed": 4,
+  "evaluated": 8,
+  "llama_predicted_tokens_per_s": 1.59
+}

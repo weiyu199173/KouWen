@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "cases": [
+    {"id":"H01","events":[[45,"point","ZZ-2F"],[523,"final",1,"这条"]],"expected":{"outcome":"preview","target":"ZZ-2F"}},
+    {"id":"H02","events":[[70,"point","QX-9T","LAB-41"],[551,"final",1,"这条"]],"expected":{"outcome":"clarify","target":null}},
+    {"id":"H03","events":[[25,"point","LAB-41"],[280,"partial",8,"选这个"],[530,"final",9,"先取消"],[730,"final",8,"选这个"]],"expected":{"outcome":"cancel","target":null},"checkpoints":[{"eventIndex":2,"expected":{"outcome":"wait","target":null}},{"eventIndex":3,"expected":{"outcome":"cancel","target":null}}]},
+    {"id":"H04","events":[[40,"point","QX-9T"],[390,"point","LAB-41"],[601,"final",1,"这条"]],"expected":{"outcome":"clarify","target":null}},
+    {"id":"H05","events":[[10,"point","ZZ-2F"],[401,"point","QX-9T"],[590,"final",1,"这条"]],"expected":{"outcome":"preview","target":"ZZ-2F"},"acceptableAlternatives":[{"outcome":"clarify","target":null}]},
+    {"id":"H06","events":[[90,"point","ZZ-2F"],[525,"final",2,"帮我选这条"],[570,"revoke"],[742,"final",3,"帮我选这条"]],"expected":{"outcome":"invalid","target":null},"checkpoints":[{"eventIndex":3,"expected":{"outcome":"invalid","target":null}}]},
+    {"id":"H07","events":[[75,"point"],[623,"final",1,"这条"]],"expected":{"outcome":"clarify","target":null}},
+    {"id":"H08","events":[[28,"point","LAB-41"],[220,"partial",6,"帮忙看看这条"]],"expected":{"outcome":"wait","target":null}}
+  ]
+}

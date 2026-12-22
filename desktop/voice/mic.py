@@ -1,0 +1,490 @@
+"""Explicit-consent, short-lived local PortAudio input. No network or file I/O."""
+from __future__ import annotations
+
+from array import array
+from collections import deque
+from dataclasses import dataclass, field
+import importlib
+import math
+import sys
+import threading
+import time
+
+
+RATE = 16000
+BLOCK_MS = 30
+SAMPLES = RATE * BLOCK_MS // 1000
+BYTES_PER_CHUNK = SAMPLES * 2
+MAX_QUEUE = 16  # 480 ms
+SESSION_LIMIT = 30.0
+SUPERVISED_LIMIT = 300.0
+# Numerical tolerance for ADC boundary comparisons only; never snap/rewrite
+# a timestamp. 1 us is far less than one 48 kHz input sample (~20.8 us).
+_ADC_EPS = 1e-6
+_FIR_HISTORY = 30
+_RELEASE_UNKNOWN = "尚未确认系统已释放麦克风。"
+
+class MicError(RuntimeError): pass
+class MicrophoneClosed(MicError): pass
+class MicrophoneSessionExpired(MicrophoneClosed): pass
+class MicrophoneOverflow(MicError): pass
+class MicrophoneUnavailable(MicError): pass
+class MicrophoneDriverUnavailable(MicrophoneUnavailable): pass
+class MicrophoneTeardownError(MicError): pass
+
+@dataclass(frozen=True, slots=True, eq=False)
+class TimedScope:
+    capture_key: object = field(repr=False)
+    floor_s: float
+    input_rate: int = RATE
+
+
+@dataclass(frozen=True, slots=True)
+class TimedFrame:
+    scope: TimedScope
+    start_s: float
+    end_s: float  # raw ADC frame end (exclusive)
+    support_start_s: float  # oldest real captured sample that could affect this PCM
+    support_end_s: float  # exclusive conservative bound of that support
+    pcm: bytes = field(repr=False)
+
+
+def _adc_seconds(value):
+    if type(value) not in (int, float):
+        return None
+    try:
+        seconds = float(value)
+    except OverflowError:
+        return None
+    return seconds if math.isfinite(seconds) and seconds > 0 else None
+
+
+def _usable_rate(rate):
+    return type(rate) is int and 16000 <= rate <= 96000 and rate % 100 == 0
+
+class Conversion:
+    """Native-rate int16 blocks -> deterministic 30 ms, mono little-endian PCM16."""
+    def __init__(self, rate):
+        if not _usable_rate(rate):
+            raise ValueError("unsupported input sample rate")
+        self.rate = rate
+        self.frames = rate * BLOCK_MS // 1000
+        self.history = [0] * _FIR_HISTORY
+        self.rows = None
+        if rate != RATE:
+            # Windowed sinc low-pass before downsampling. Use the same block
+            # phase each 30 ms; adjacent blocks share their filter history.
+            fc = 6900.0 / rate
+            rings = {}
+            rows = []
+            for i in range(SAMPLES):
+                index, remainder = divmod(i * self.frames, SAMPLES)
+                if remainder not in rings:
+                    frac = remainder / SAMPLES
+                    filt = []
+                    for k in range(_FIR_HISTORY + 1):
+                        x = k - _FIR_HISTORY // 2 + frac
+                        sinc = 2 * fc if x == 0 else math.sin(2 * math.pi * fc * x) / (math.pi * x)
+                        coeff = sinc * (.54 - .46 * math.cos(2 * math.pi * k / _FIR_HISTORY))
+                        filt.append(coeff)
+                    total = sum(filt)
+                    rings[remainder] = tuple(c / total for c in filt)
+                rows.append((index, rings[remainder]))
+            self.rows = tuple(rows)
+    def timed_support_shape(self):
+        """Lookback and exclusive input sample index for audited modes only."""
+        if self.rate == RATE and self.rows is None:
+            return 0, self.frames
+        if (self.rate == 48000 and self.frames == 1440 and self.rows is not None
+                and len(self.rows) == SAMPLES
+                and all(index == 3*i and len(taps) == _FIR_HISTORY+1
+                        for i,(index,taps) in enumerate(self.rows))):
+            # At output i the newest input index is 3*i; taps look back 30.
+            return _FIR_HISTORY, self.rows[-1][0]+1
+        return None
+
+    def convert(self, raw):
+        if self.rows is None and sys.byteorder == "little": return raw
+        block = array("h")
+        block.frombytes(raw)
+        if self.rows is None:
+            block.byteswap()
+            return block.tobytes()
+        source = self.history + block.tolist()
+        values = array("h")
+        for index, filt in self.rows:
+            newest = index + _FIR_HISTORY
+            val = round(sum(source[newest-k] * w for k, w in enumerate(filt)))
+            values.append(max(-32768, min(32767, val)))
+        self.history = source[-_FIR_HISTORY:]
+        if sys.byteorder != "little": values.byteswap()
+        return values.tobytes()
+    def clear(self):
+        self.history = [0] * _FIR_HISTORY
+
+class Capture:
+    """A single device, a single reader, one 30-second session at most."""
+    _active = threading.Lock()
+
+    def __init__(self, cancelled, seconds):
+        self._external = cancelled
+        self._local = threading.Event()
+        self._seconds = seconds
+        self._deadline = float("inf")
+        self._cond = threading.Condition()
+        self._close_lock = threading.Lock()
+        self._read_lock = threading.Lock()
+        self._queue = deque()
+        self._stamp_frames = False
+        self.frame_observed_ns = None
+        self._follow_after = None
+        self._capture_key = object()
+        self._timed_scope = None
+        self._timed_shape = None
+        self._timed_previous = None
+        self._timed_fault = False
+        self._stream = None
+        self._release_unknown = False
+        self._fault = None
+        self._conversion = None
+        self._owns_slot = True
+
+    def _stop_requested(self):
+        return self._local.is_set() or (self._external is not None and self._external.is_set())
+
+    def _ended(self):
+        return self._stop_requested() or time.monotonic() >= self._deadline
+
+    def _ensure_live(self):
+        if self._stop_requested():
+            raise MicrophoneClosed("麦克风输入已停止。")
+        if self._fault is not None:
+            raise self._fault[0](self._fault[1])
+        if time.monotonic() >= self._deadline:
+            raise MicrophoneSessionExpired("本次麦克风会话已到时限。")
+
+    @classmethod
+    def start(cls, *, authorized=False, cancelled=None, seconds=SESSION_LIMIT, stamp_frames=False,
+              request_deadline=None):
+        """Open after consent; an absolute monotonic deadline can only shorten capture."""
+        if authorized is not True:
+            raise MicrophoneUnavailable("请先主动开启本次麦克风输入。")
+        supervised = getattr(cancelled, "supervision", None) is not None and request_deadline is not None
+        limit = SUPERVISED_LIMIT if supervised else SESSION_LIMIT
+        if type(seconds) not in (int, float) or not 0 < seconds <= limit:
+            raise ValueError("invalid microphone session limit")
+        if cancelled is not None and not hasattr(cancelled, "is_set"):
+            raise TypeError("cancelled must be a threading.Event or None")
+        if cancelled is not None and cancelled.is_set():
+            raise MicrophoneClosed("麦克风请求已取消。")
+        if request_deadline is not None:
+            if type(request_deadline) not in (int, float) or not 0 <= request_deadline < float("inf"):
+                raise ValueError("invalid microphone request deadline")
+            if time.monotonic() >= request_deadline:
+                raise MicrophoneSessionExpired("本次麦克风会话已到时限。")
+        if not cls._active.acquire(blocking=False):
+            raise MicrophoneUnavailable("已有麦克风会话；上一会话需要先结束。")
+        capture = cls(cancelled, seconds)
+        if request_deadline is not None:
+            capture._deadline = request_deadline
+        capture._stamp_frames = stamp_frames
+        try:
+            capture._open()
+            return capture
+        except BaseException as exc:
+            capture.close()  # never leave a late permission grant streaming
+            if isinstance(exc, (MicError, KeyboardInterrupt, SystemExit)): raise
+            raise MicrophoneUnavailable("麦克风不可用。请检查本机录音权限和默认输入设备。") from None
+
+    def _open(self):
+        self._ensure_live()
+        try: sd = importlib.import_module("sounddevice")
+        except (ImportError, OSError):
+            raise MicrophoneDriverUnavailable("缺少受支持的本机录音组件。") from None
+        self._ensure_live()
+        info = sd.query_devices(kind="input")
+        self._ensure_live()
+        dev = int(info["index"])
+        if dev < 0 or info["max_input_channels"] < 1:
+            raise MicrophoneUnavailable("没有可用的默认麦克风。")
+        rate = float(info["default_samplerate"])
+        # A request rejected by the same device is surfaced, not retried by
+        # opening other endpoints or changing system audio configuration.
+        rate = int(rate) if math.isfinite(rate) and rate.is_integer() and _usable_rate(int(rate)) else RATE
+        self._conversion = Conversion(rate)
+        sd.check_input_settings(device=dev,channels=1,dtype="int16",samplerate=rate)
+        self._ensure_live()
+        expected=self._conversion.frames
+        def ingest(data, frames, _time, status):
+            arrival = time.monotonic_ns() if self._stamp_frames else None
+            reduce = False
+            if self._ended():
+                raise sd.CallbackAbort
+            # Do not block PortAudio's callback on a contended reader/UI lock.
+            if not self._cond.acquire(blocking=False):
+                self._fault = (MicrophoneOverflow,"录音处理来不及，本次语音未采纳。")
+                raise sd.CallbackAbort
+            try:
+                if self._ended(): reduce = True
+                elif status or frames != expected or len(data) != expected*2 or len(self._queue)>=MAX_QUEUE:
+                    self._queue.clear()
+                    self._fault=(MicrophoneOverflow,"录音帧不完整，本次语音未采纳。")
+                    reduce=True
+                else:
+                    # Timestamp belongs to the first captured sample, not
+                    # callback arrival (the driver can deliver an old block late).
+                    adc = getattr(_time, "inputBufferAdcTime", None)
+                    adc = _adc_seconds(adc)
+                    # PortAudio currentTime and inputBufferAdcTime share a device
+                    # clock. Project the first sample onto the host clock only
+                    # for diagnostics. This estimate never grants a stop permit.
+                    stamp = None
+                    if arrival is not None and adc is not None:
+                        current = _adc_seconds(getattr(_time, "currentTime", None))
+                        if current is not None and 0 <= current - adc <= 1:
+                            stamp = arrival - round((current - adc) * 1e9)
+                    self._queue.append((adc, bytes(data), stamp))
+                self._cond.notify()
+            finally:
+                self._cond.release()
+            if reduce: raise sd.CallbackAbort
+        def finished():
+            with self._cond:
+                if not self._ended() and self._fault is None:
+                    self._fault = (MicrophoneUnavailable,"本机已断开麦克风，本次语音未采纳。")
+                self._queue.clear()
+                self._cond.notify_all()
+        self._stream = sd.RawInputStream(device=dev,samplerate=rate,channels=1,dtype="int16",
+                                         blocksize=expected,latency="high",
+                                         callback=ingest,finished_callback=finished)
+        self._ensure_live()
+        self._deadline = min(self._deadline, time.monotonic()+self._seconds)
+        self._ensure_live()
+        self._stream.start()
+        self._ensure_live()  # handles permission/cancel race after driver start
+
+    def arm_followup(self):
+        """Start a fresh turn at the stream clock, discarding driver backlog."""
+        if not self._read_lock.acquire(blocking=False):
+            raise MicError("录音组件只接受一个读取者。")
+        try:
+            self._ensure_live()
+            if self._timed_scope is not None:
+                raise MicError("已启用带采集时间的专用录音，请先关闭此录音。")
+            self._follow_after = self._record_clock(error="无法核验录音时间，未接收后续指令。")
+            with self._cond:
+                self._ensure_live()
+                # Reclaim only slots proven to precede the passive boundary.
+                # Like read_chunk(), retain the frame exactly at the boundary.
+                self._queue = deque(
+                    frame for frame in self._queue
+                    if frame[0] is None or frame[0] >= self._follow_after
+                )
+            self._conversion.clear()
+            self._ensure_live()
+        finally:
+            self._read_lock.release()
+
+    def _record_clock(self, *, error="无法核验本机录音时钟。"):
+        try:
+            stamp = self._stream.time
+        except (AttributeError, OSError, RuntimeError) as exc:
+            raise MicrophoneUnavailable(error) from exc
+        stamp = _adc_seconds(stamp)
+        if stamp is None:
+            raise MicrophoneUnavailable(error)
+        return stamp
+
+    def arm_timed(self):
+        """Arm one exclusive audited 16/48 kHz scope on an already opened capture.
+
+        The floor uses the same PortAudio clock as inputBufferAdcTime.
+        This never requests permissions or opens/reconfigures a device.
+        Once armed, close this capture to end the scope; do not switch
+        back to passive reading or re-arm on top of a failed scope.
+        """
+        if not self._read_lock.acquire(blocking=False):
+            raise MicError("录音组件只接受一个读取者。")
+        try:
+            self._ensure_live()
+            if self._timed_scope is not None:
+                raise MicError("已启用带采集时间的专用录音，请先关闭此录音。")
+            unavailable = "此录音流不支持可核验的 16 或 48 kHz 采集时间。"
+            try:
+                rate = self._stream.samplerate
+            except (AttributeError, OSError, RuntimeError):
+                raise MicrophoneUnavailable(unavailable) from None
+            shape = self._conversion.timed_support_shape()
+            if shape is None or type(rate) not in (int, float) or rate != self._conversion.rate:
+                raise MicrophoneUnavailable(unavailable)
+            floor = self._record_clock()
+            if math.ulp(floor) > _ADC_EPS / 2:
+                raise MicrophoneUnavailable("本机录音时钟精度不足，无法核验采集时间。")
+            self._conversion.clear()
+            with self._cond:
+                self._ensure_live()
+                # Free old queue slots before another callback. Never use
+                # callback arrival, queue order alone, or a missing timestamp
+                # to decide whether a frame was captured before the floor.
+                self._queue = deque(
+                    item for item in self._queue if item[0] is None or item[0] > floor
+                )
+                self._timed_shape = shape
+                self._timed_scope = TimedScope(self._capture_key, floor, self._conversion.rate)
+            return self._timed_scope
+        finally:
+            self._read_lock.release()
+
+    def timed_scope_is_live(self, scope):
+        """Advisory check for a consumer before using a delayed final result."""
+        return (scope is not None and scope is self._timed_scope and not self._timed_fault
+                and self._fault is None and not self._ended())
+
+    def _timed_bounds(self, adc, raw, scope):
+        def fail():
+            self._timed_fault = True
+            self._queue.clear()  # read inside the condition lock
+            raise MicrophoneUnavailable("录音采集时间缺失或不连续，已拒绝这次录音。")
+        prior = self._timed_previous
+        if adc is None:
+            fail()
+        if adc <= scope.floor_s:
+            if prior is not None:
+                fail()  # after fresh capture starts, an older block breaks ordering
+            return None  # startup backlog, including any overlap of the floor
+        frames = len(raw)//2  # callback verified native block size
+        duration = frames / scope.input_rate
+        if ((prior is None and adc - scope.floor_s > duration + _ADC_EPS)
+                or (prior is not None and abs(adc-prior[1]) > _ADC_EPS)):
+            fail()
+        raw_end = adc + duration
+        lookback, stop_sample = self._timed_shape
+        if not lookback:  # native 16 kHz: no FIR support outside these raw bounds
+            return adc, raw_end, adc, raw_end
+        # History is initially zeros, then exactly the last authenticated raw
+        # block's tail. Use the prior ADC timestamp, not the current ADC minus
+        # an assumed delay; round derived support outward.
+        start = adc if prior is None else math.nextafter(
+            prior[0] + (frames-lookback)/scope.input_rate, -math.inf)
+        end = math.nextafter(adc + stop_sample/scope.input_rate, math.inf)
+        if start <= scope.floor_s:
+            fail()
+        return adc, raw_end, start, end
+
+    def seal_timed(self, scope):
+        """Deny additional frames and discard backlog after a proven terminal read.
+
+        Readiness is checked against the exact timed scope under the same
+        read/queue locks. Call close() for the separate hardware receipt.
+        """
+        if not self._read_lock.acquire(blocking=False):
+            raise MicError("录音组件只接受一个读取者。")
+        try:
+            with self._cond:
+                self._ensure_live()
+                if (type(scope) is not TimedScope or scope is not self._timed_scope
+                        or self._timed_fault or self._timed_previous is None):
+                    raise MicrophoneUnavailable("录音时间范围不可用；未采纳本次录音。")
+                self._local.set()
+                self._queue.clear()
+                self._conversion.clear()
+                self._cond.notify_all()
+        finally:
+            self._read_lock.release()
+
+    def check_passive_current(self):
+        """Reject a known fault or ended capture before using a decoded turn.
+
+        This is a freshness observation, not a device lease. Do not hold
+        the callback condition while the recognition worker does this check.
+        """
+        self._ensure_live()
+
+    def read_chunk(self, timeout=.20):
+        """Return exact PCM16 frame, None if no frame arrives yet, or explicit error."""
+        return self._read(timeout)
+
+    def read_timed(self, scope, timeout=.20):
+        """Return PCM with ADC provenance from this exact armed capture, or None."""
+        if type(scope) is not TimedScope:
+            raise MicrophoneUnavailable("录音时间范围尚未启用。")
+        return self._read(timeout, scope)
+
+    def _read(self, timeout, scope=None):
+        if type(timeout) not in (int,float) or not 0 <= timeout <= 1:
+            raise ValueError("invalid microphone read timeout")
+        if not self._read_lock.acquire(blocking=False):
+            raise MicError("录音组件只接受一个读取者。")
+        try:
+            self._ensure_live()
+            if scope is not self._timed_scope or (scope is not None and self._timed_fault):
+                raise MicrophoneUnavailable("录音时间范围不可用；请检查当前录音。")
+            remaining_until = time.monotonic()+timeout
+            with self._cond:
+                while True:
+                    self._ensure_live()
+                    while self._queue:
+                        adc, raw, stamp = self._queue.popleft()
+                        if scope is not None:
+                            bounds = self._timed_bounds(adc, raw, scope)
+                            if bounds is not None:
+                                break
+                        elif self._follow_after is None or (adc is not None and adc >= self._follow_after):
+                            break
+                    else:
+                        remaining = remaining_until-time.monotonic()
+                        if remaining <= 0: return None
+                        self._cond.wait(min(.05, remaining))
+                        continue
+                    break
+            try:
+                pcm = self._conversion.convert(raw)
+            except Exception:
+                if scope is not None:
+                    self._timed_fault = True  # history must never advance after failed conversion
+                    raise MicrophoneUnavailable("录音转换未完成，已拒绝这次录音。") from None
+                raise
+            self._ensure_live()  # a concurrent stop discards in-flight conversion
+            if scope is None:
+                self.frame_observed_ns = stamp
+                return pcm
+            self._timed_previous = bounds[:2]  # commit raw provenance only with its converted history
+            return TimedFrame(scope, *bounds, pcm)
+        finally:
+            if self._ended() or self._fault is not None or self._timed_fault: self._conversion.clear()
+            self._read_lock.release()
+
+    def request_stop(self):
+        """Immediately deny further frames; call close on a worker for the receipt."""
+        self._local.set()
+        with self._cond:
+            self._queue.clear()
+            self._cond.notify_all()
+
+    def close(self):
+        """Discard queued audio and release the microphone; may block on the driver."""
+        self.request_stop()
+        with self._close_lock:
+            if self._release_unknown:
+                raise MicrophoneTeardownError(_RELEASE_UNKNOWN)
+            if self._stream is not None:
+                try: self._stream.abort()
+                except Exception: pass  # even abort failure still requires closing
+                try: self._stream.close(ignore_errors=False)
+                except Exception:
+                    # sounddevice drops its native pointer even on a close error.
+                    # A second call cannot prove release; keep the process-wide slot.
+                    self._release_unknown = True
+                    raise MicrophoneTeardownError(_RELEASE_UNKNOWN) from None
+                self._stream=None
+            if self._conversion is not None and self._read_lock.acquire(blocking=False):
+                try: self._conversion.clear()
+                finally: self._read_lock.release()
+            if self._owns_slot:
+                self._owns_slot=False
+                self._active.release()
+
+    def __enter__(self): return self
+    def __exit__(self, *exc):
+        self.close()
+

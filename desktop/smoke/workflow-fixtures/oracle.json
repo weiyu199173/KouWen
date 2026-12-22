@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "scope": "synthetic native acceptance only; not a product result",
+  "cases": [
+    {
+      "id": "atlas",
+      "source": "atlas-session.html",
+      "title": "星图观测交接",
+      "lookup": "镜湖",
+      "change_to": "星桥",
+      "prompt": "打开指定的星图观测页，找镜湖这条。请在新的系统编辑器草稿依次写“目标、测段号、曝光”，每项独占一行，使用中文冒号，不保存。",
+      "correction": "先别写镜湖那条，改成星桥。仍然写三行，不保存。",
+      "draft": "目标：镜湖\n测段号：ST-047\n曝光：12.50 秒",
+      "revised": "目标：星桥\n测段号：ST-074\n曝光：12.05 秒",
+      "fields": [
+        "segment",
+        "exposure"
+      ],
+      "staged": [
+        "ST-047",
+        "12.50 秒"
+      ],
+      "stop_method": "中文语音停止",
+      "stopped": [
+        "ST-047",
+        ""
+      ]
+    },
+    {
+      "id": "seeds",
+      "source": "seed-room.html",
+      "title": "种子库盘点",
+      "lookup": "海盐盒",
+      "change_to": "青苔盒",
+      "prompt": "帮我把海盐盒的盘点记录整理到全新系统编辑器里。三行依次是名称、库位、备用袋；字段名后用中文冒号，数量照抄，先别存盘。",
+      "correction": "等一下，这次要青苔盒，不是海盐盒。请按刚才的三行格式重新准备。",
+      "draft": "名称：海盐盒\n库位：R-013\n备用袋：70 袋",
+      "revised": "名称：青苔盒\n库位：R-031\n备用袋：07 袋",
+      "fields": [
+        "rack",
+        "packs"
+      ],
+      "staged": [
+        "R-013",
+        "70 袋"
+      ],
+      "stop_method": "本机独立停止按钮",
+      "stopped": [
+        "R-013",
+        ""
+      ]
+    }
+  ]
+}

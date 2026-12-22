@@ -1,0 +1,102 @@
+{
+  "format": 1,
+  "scope": "relocated real local bundle, synthetic fixtures, tester OS not legacy system certification",
+  "environment": {
+    "os": "Linux",
+    "version": "6.18.64",
+    "cpu_arch": "x86_64"
+  },
+  "model_sha256": "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
+  "runs": [
+    {
+      "profile": "legacy",
+      "threads": 1,
+      "context": 1024,
+      "cases": [
+        {
+          "id": "arithmetic",
+          "kind": "semantic",
+          "ok": true,
+          "reply": "42",
+          "seconds": 37.08
+        },
+        {
+          "id": "context-store",
+          "kind": "semantic",
+          "ok": true,
+          "reply": "已记住",
+          "seconds": 22.81
+        },
+        {
+          "id": "context-recall",
+          "kind": "semantic",
+          "ok": true,
+          "reply": "9726",
+          "seconds": 22.77
+        },
+        {
+          "id": "document-fact",
+          "kind": "semantic",
+          "ok": true,
+          "reply": "星火站",
+          "seconds": 55.33
+        },
+        {
+          "id": "document-negation",
+          "kind": "semantic",
+          "ok": true,
+          "reply": "不允许",
+          "seconds": 37.62
+        }
+      ],
+      "startup_s": 3.91,
+      "origin_rejected": true,
+      "rss_status": "child process not visible; no aggregate RSS claim"
+    },
+    {
+      "profile": "balanced",
+      "threads": 2,
+      "context": 2048,
+      "cases": [
+        {
+          "id": "arithmetic",
+          "kind": "semantic",
+          "ok": true,
+          "reply": "42",
+          "seconds": 20.06
+        },
+        {
+          "id": "context-store",
+          "kind": "semantic",
+          "ok": true,
+          "reply": "已记住",
+          "seconds": 11.79
+        },
+        {
+          "id": "context-recall",
+          "kind": "semantic",
+          "ok": true,
+          "reply": "9726",
+          "seconds": 13.19
+        },
+        {
+          "id": "document-fact",
+          "kind": "semantic",
+          "ok": true,
+          "reply": "星火站",
+          "seconds": 29.01
+        },
+        {
+          "id": "document-negation",
+          "kind": "semantic",
+          "ok": true,
+          "reply": "不允许",
+          "seconds": 21.51
+        }
+      ],
+      "startup_s": 3.01,
+      "origin_rejected": true,
+      "rss_status": "child process not visible; no aggregate RSS claim"
+    }
+  ]
+}

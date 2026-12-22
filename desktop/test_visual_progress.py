@@ -1,0 +1,293 @@
+"""CLI -> durable local pet snapshot. Display, decision model and human confirmation are doubles."""
+import io
+import json
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from contextlib import ExitStack, redirect_stdout, redirect_stderr
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from desktop.assistant import Assistant, visual_progress
+from desktop.control import cli
+from desktop.control.loop import Frame
+from desktop.control.request_wait import WaitDeadline
+from desktop.host import Host, main
+
+
+class VisualProgressTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = self.enterContext(tempfile.TemporaryDirectory())
+        self.root = Path(self.tmp)
+        self.path = self.root / "state.sqlite3"
+        self.private = "synthetic-goal-MUST-NOT-PERSIST"
+
+    def exercise(self, action="done", *, opted=True, accepted=True, empty=False, exception=None,
+                 readback_focus=7, probe=lambda _: None, second=None):
+        screen = Mock()
+        screen.review_target_is_current.return_value = True
+        screen.apply.return_value = True
+        screen.frame = None
+        model = Mock(metrics=None)
+
+        def capture():
+            probe(("capture", screen.capture.call_count))
+            changed = bool(second and screen.capture.call_count > 1)
+            return Frame(b"synthetic-screen-MUST-NOT-PERSIST" + bytes([changed]), 10, 10, 7 if screen.capture.call_count == 1 else readback_focus, time.monotonic())
+
+        def decide(*_):
+            probe(("model", model.call_count))
+            if exception is not None:
+                raise exception
+            current = action if model.call_count == 1 else second
+            choice = {"action": current, "evidence": "synthetic-private-evidence", "expected": "fictional"}
+            if current == "key":
+                choice["key"] = "Tab"
+            return json.dumps(choice)
+
+        def review(*args):
+            probe(("review", args[1]["action"]))
+            return accepted
+
+        screen.capture.side_effect = capture
+        model.side_effect = decide
+        args = ["--visual"] + (["--progress-profile", self.tmp] if opted else []) + [
+            "--local-port", "8000", "--model", "fixture", "--send-screen", "--allow-input",
+            "--steps", "2" if second else "1"]
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(sys,"argv",["desktop.host",*args]))
+            stack.enter_context(patch.dict("os.environ",{"DISPLAY":":955"}))
+            stack.enter_context(patch.object(cli.socket,"socket"))
+            stack.enter_context(patch.object(cli,"X11",return_value=screen))
+            stack.enter_context(patch.object(cli,"VisionModel",return_value=model))
+            stack.enter_context(patch.object(cli,"review",side_effect=review))
+            stack.enter_context(patch("builtins.input",return_value="" if empty else self.private))
+            stack.enter_context(patch.object(cli.time,"sleep"))
+            output=stack.enter_context(redirect_stdout(io.StringIO()))
+            errors=stack.enter_context(redirect_stderr(io.StringIO()))
+            with self.assertRaises(SystemExit) as rc:
+                main()
+        return rc.exception.code, screen, model, output.getvalue()+errors.getvalue()
+
+    def query(self,root=None, *, return_snapshot=False):
+        model = Mock(cloud=False)
+        assistant = Assistant((root or self.root)/"state.sqlite3",local_model=model)
+        gateway, executor = Mock(), Mock()
+        host = Host(assistant, executor=executor, hermes=gateway)
+        self.assertTrue(host.command({"kind":"text","text":visual_progress.QUERY}))
+        end=time.monotonic()+2
+        while time.monotonic()<end:
+            s=host.snapshot()
+            if s["phase"]!="thinking":
+                break
+            time.sleep(.005)
+        self.assertEqual(s["phase"], "done",s)
+        self.assertEqual(s["replySource"],"visual_progress")
+        self.assertFalse(s["receiptCurrent"])
+        self.assertIsNone(s["taskId"])
+        self.assertIsNone(s["receipt"])
+        executor.assert_not_called()
+        gateway.ask.assert_not_called()
+        self.assertEqual(model.mock_calls, [])
+        return s if return_snapshot else s["detail"]
+
+    def test_real_entry_and_reopen_profile_no_raw_task_or_input_authority(self):
+        rc, screen, model, output=self.exercise()
+        self.assertEqual(rc,0,output)
+        self.assertEqual(screen.capture.call_count,2)
+        screen.apply.assert_not_called()
+        self.assertEqual(model.call_args.args[0],self.private)
+        result=self.query()
+        self.assertIn("第 1 次",result)
+        self.assertIn("用户对照画面核实",result)
+        self.assertIn("重新授权并观察",result)
+        with sqlite3.connect(self.path) as db:
+            dump=" ".join(db.iterdump())
+        for raw in (self.private,"synthetic-private-evidence","synthetic-screen", "fixture"):
+            self.assertNotIn(raw,dump)
+        self.assertIn("没有主动保存",self.query(self.root/"separate"))
+
+    def query_in_pet_process(self):
+        # Each interpreter constructs the ordinary Host from the same explicit SQLite profile.
+        # The writer uses test doubles; the process boundary, profile file and Host query are real.
+        script = """from pathlib import Path
+from desktop.test_visual_progress import VisualProgressTest
+import sys
+case = VisualProgressTest()
+case.root = Path(sys.argv[1])
+print(case.query())
+"""
+        child = subprocess.run([sys.executable,"-c",script,self.tmp],capture_output=True,
+                               text=True,check=True,timeout=10)
+        return child.stdout
+
+    def test_separate_reader_process_can_open_record_without_model_or_display(self):
+        self.exercise(accepted=False)
+        self.assertIn("第 1 次已记录的看屏任务：已停止", self.query_in_pet_process())
+
+    def test_closed_or_lost_run_cannot_be_presented_as_success(self):
+        self.exercise()
+        rc,screen,_,_=self.exercise(accepted=False)
+        self.assertEqual(rc,1)
+        screen.apply.assert_not_called()
+        self.assertIn("第 2 次已记录的看屏任务：已停止",self.query())
+        rc,screen,_,_=self.exercise(exception=TimeoutError())
+        self.assertEqual(rc,2)
+        screen.apply.assert_not_called()
+        self.assertIn("第 3 次已记录的看屏任务：尚无结束回执",self.query())
+
+    def test_submitted_input_without_evidence_is_never_retried_by_pet_query(self):
+        rc, screen, model, _=self.exercise(action="key")
+        self.assertEqual(rc,1)
+        screen.apply.assert_called_once()
+        self.assertIn("输入结果未核实",self.query())
+        self.assertIn("输入结果未核实",self.query())
+        screen.apply.assert_called_once()
+        model.assert_called_once()
+
+    def test_last_step_focus_change_reaches_read_only_pet_with_no_target_or_input(self):
+        rc, screen, model, output = self.exercise(action="key", readback_focus=773291)
+        self.assertEqual(rc, 1)
+        self.assertIn("readback_focus_changed", output)
+        self.assertEqual(screen.capture.call_count, 2)
+        self.assertIn("焦点指向不同窗口", self.query())
+        self.assertIn("未核实前不要重复操作", self.query())
+        with sqlite3.connect(self.path) as db:
+            dump = " ".join(db.iterdump())
+        self.assertIn("readback_focus_changed", dump)
+        self.assertNotIn("773291", output)
+        self.assertNotIn("773291", self.query())
+        for private in (self.private, "synthetic-screen", "fictional", "Tab"):
+            self.assertNotIn(private, dump)
+        screen.apply.assert_called_once()
+        model.assert_called_once()
+
+    def test_integrated_veto_and_unknown_states_are_read_only(self):
+        for status, label in (("stale_review", "核对前目标失效"),
+                              ("readback_scope_unverified", "请先核实原窗口"),
+                              ("input_outcome_unknown", "勿重复提交"),
+                              ("readback_focus_changed", "焦点指向不同窗口"),
+                              ("readback_geometry_changed", "桌面尺寸不同"),
+                              ("readback_focus_unbound", "不能断言发生了切窗"),
+                              ("readback_unavailable", "没有可用的新画面")):
+            with self.subTest(status=status):
+                finish = visual_progress.begin(self.root)
+                self.assertTrue(finish(status))
+                text = self.query()
+                self.assertIn(label, text)
+                self.assertNotIn("当时用户对照画面核实", text)
+
+    def test_no_opt_in_or_empty_goal_does_not_create_profile(self):
+        self.exercise(opted=False)
+        self.assertFalse(self.path.exists())
+        rc,screen,model,_=self.exercise(empty=True)
+        self.assertEqual(rc,0)
+        screen.capture.assert_not_called()
+        model.assert_not_called()
+        self.assertFalse(self.path.exists())
+
+    def test_actual_cli_projects_live_checkpoints_into_pet_before_it_finishes(self):
+        seen = {}
+        def probe(event):
+            seen[event] = self.query_in_pet_process()
+
+        rc, screen, model, _ = self.exercise(action="key", second="ask", probe=probe)
+        self.assertEqual(rc, 1)
+        self.assertIn("任务已启动", seen["capture", 1])
+        self.assertIn("等待视觉模型回复", seen["model", 1])
+        self.assertIn("未执行当前提议", seen["review", "key"])
+        self.assertIn("已向本机输入系统提交操作，待读回", seen["capture", 2])
+        self.assertIn("已看到新画面有变化，结果未核实", seen["model", 2])
+        self.assertIn("需要用户澄清", self.query())
+        for snapshot in seen.values():
+            self.assertIn("尚无结束回执", snapshot)
+            self.assertIn("不能确认任务仍在运行", snapshot)
+            self.assertNotIn("用户对照画面核实", snapshot)
+        screen.apply.assert_called_once()
+        self.assertEqual(model.call_count, 2)
+
+    def test_ctrl_c_ends_local_wait_but_does_not_confirm_remote_stop(self):
+        interrupted = []
+        def probe(event):
+            if event == ("model", 1):
+                interrupted.append(self.query_in_pet_process())
+                signal.raise_signal(signal.SIGINT)  # self, not a keyboard operation
+
+        rc, screen, model, _ = self.exercise(action="key", probe=probe)
+        self.assertEqual(rc, 130)
+        self.assertIn("等待视觉模型回复", interrupted[0])
+        snapshot = self.query()
+        self.assertIn("本机已停止", snapshot)
+        self.assertIn("可能仍在远端处理", snapshot)
+        self.assertNotIn("用户对照画面核实", snapshot)
+        screen.apply.assert_not_called()
+        model.assert_called_once()
+
+    def test_known_wait_expiry_is_not_presented_as_active_or_remote_cancelled(self):
+        rc, screen, model, _ = self.exercise(action="key", exception=WaitDeadline())
+        self.assertEqual(rc, 2)
+        snapshot = self.query()
+        self.assertIn("本机等待已到时限", snapshot)
+        self.assertIn("可能仍在远端处理", snapshot)
+        screen.apply.assert_not_called()
+        model.assert_called_once()
+
+    def test_late_old_cli_review_and_terminal_do_not_replace_new_run(self):
+        new = []
+        def probe(event):
+            if event == ("model", 1):
+                b = visual_progress.begin(self.root)
+                self.assertTrue(b("waiting_model", live=True))
+                new.append(b)
+            elif event == ("review", "done"):
+                status = self.query_in_pet_process()
+                self.assertIn("第 2 次", status)
+                self.assertIn("等待视觉模型回复", status)
+                self.assertNotIn("等待本机核对", status)
+
+        rc, screen, _, _ = self.exercise(probe=probe)
+        self.assertEqual(rc, 0)  # A finished for A, not for run B.
+        screen.apply.assert_not_called()
+        self.assertIn("第 2 次", self.query())
+        self.assertIn("等待视觉模型回复", self.query())
+        self.assertTrue(new[0]("unverified"))
+        self.assertFalse(new[0]("reviewing", live=True))
+        self.assertIn("输入结果未核实", self.query())
+
+    def test_busy_live_checkpoint_does_not_block_model_or_review(self):
+        lock = None
+        self.addCleanup(lambda: lock.close() if lock is not None else None)
+        def probe(event):
+            nonlocal lock
+            if event == ("capture", 1):
+                lock = sqlite3.connect(self.path)
+                lock.execute("BEGIN IMMEDIATE")
+            elif event == ("model", 1):
+                row = lock.execute("SELECT outcome FROM visual_checkpoint").fetchone()
+                self.assertEqual(row, ("open",))  # Missed this update; normal model path was reached.
+                lock.close()
+                lock = None
+
+        rc, screen, model, _ = self.exercise(probe=probe)
+        self.assertEqual(rc, 0)
+        screen.apply.assert_not_called()
+        model.assert_called_once()
+        self.assertIn("用户对照画面核实", self.query())
+
+    def test_delayed_finish_cannot_overwrite_newer_task_or_store_arbitrary_text(self):
+        finish1=visual_progress.begin(self.root)
+        finish2=visual_progress.begin(self.root)
+        self.assertFalse(finish1("user_verified"))
+        with self.assertRaises(ValueError):
+            finish2("private text")
+        with self.assertRaises(ValueError):
+            finish2("private text", live=True)
+        with self.assertRaises(ValueError):
+            finish2("user_verified", live=True)
+        self.assertTrue(finish2("unverified"))
+        self.assertFalse(finish2("user_verified"))
+        self.assertIn("输入结果未核实",self.query())

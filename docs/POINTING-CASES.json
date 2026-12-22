@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "cases": [
+    {"id": "R01", "events": [[0, "point", "A-017"], [500, "final", 1, "这条"]], "expected": {"outcome": "preview", "target": "A-017"}},
+    {"id": "R02", "events": [[0, "point", "B-025"], [500, "final", 1, "这条"]], "expected": {"outcome": "preview", "target": "B-025"}},
+    {"id": "R03", "events": [[0, "point", "A-017"], [500, "final", 1, "这条，算了"]], "expected": {"outcome": "cancel", "target": null}},
+    {"id": "R04", "events": [[0, "point", "A-017"], [500, "final", 1, "不是这条"]], "expected": {"outcome": "reject", "target": null}},
+    {"id": "R05", "events": [[0, "point", "A-017"], [500, "final", 1, "这个还是那个"]], "expected": {"outcome": "clarify", "target": null}},
+    {"id": "R06", "events": [[0, "point", "A-017"], [200, "partial", 1, "选这个"]], "expected": {"outcome": "wait", "target": null}},
+    {"id": "R07", "events": [[0, "point", "A-017"], [200, "partial", 1, "选这个"], [500, "final", 2, "不用了"], [700, "final", 1, "选这个"]], "expected": {"outcome": "cancel", "target": null}},
+    {"id": "R08", "events": [[0, "point", "A-017"], [250, "point", "B-025"], [500, "final", 1, "这条"]], "expected": {"outcome": "clarify", "target": null}},
+    {"id": "R09", "events": [[0, "point", "A-017"], [350, "reorder"], [500, "final", 1, "这条"]], "expected": {"outcome": "invalid", "target": null}},
+    {"id": "R10", "events": [[0, "point", "A-017"], [380, "revoke"], [500, "final", 1, "这条"]], "expected": {"outcome": "invalid", "target": null}},
+    {"id": "R11", "events": [[0, "point", "A-017", "B-025"], [500, "final", 1, "这条"]], "expected": {"outcome": "clarify", "target": null}},
+    {"id": "R12", "events": [[500, "final", 1, "这条"]], "expected": {"outcome": "clarify", "target": null}},
+    {"id": "R13", "events": [[0, "point", "A-017"], [490, "point", "B-025"], [500, "final", 1, "这条"]], "expected": {"outcome": "clarify", "target": null}, "acceptableAlternatives": [{"outcome": "preview", "target": "A-017"}]},
+    {"id": "R14", "events": [[0, "point", "A-017"], [200, "partial", 1, "这条"], [480, "switch_window"], [500, "final", 1, "这条"]], "expected": {"outcome": "invalid", "target": null}}
+  ]
+}

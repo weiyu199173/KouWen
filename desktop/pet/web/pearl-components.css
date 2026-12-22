@@ -1,0 +1,80 @@
+/* Pearl surfaces for the current app controls. No faux features or change
+   to the Host contract. Status meaning remains present in actual text. */
+#panel,#reminder{
+ --surface-line:#a8a1a045;
+ --surface-sheen:linear-gradient(145deg,#fffefbde 0%,#fdfdfdc9 32%,#f0edf1ad 64%,#eeedefb5 100%);
+ --surface-inset:inset 0 1px 1px #fff,inset 0 -1px 1px #fff6;
+ --gold-key:#9b732d;
+ --gold-edge:#b6955e;
+ --ink-key:#252529;
+}
+#panel {border-radius:26px;border-color:#fffc #cac5c858 #ad9fa159 #ddd6d2a3;box-shadow:var(--surface-inset),0 12px 34px #3130441c; color:var(--ink-key)}
+#panel > #panel-scroll > header {border-bottom-color:#bdb3a638;padding-bottom:.68rem;margin-bottom:.42rem}
+#panel #pet-name {letter-spacing:.04em}
+#panel .eyebrow {color:#6c5435;letter-spacing:.1em}
+#panel #close-panel,.pearl-cabochon {
+  border-radius:50%;background:var(--surface-sheen);border:1px solid var(--surface-line);
+  box-shadow:var(--surface-inset),0 3px 5px #33242912;
+}
+#panel button .pearl-glyph {flex:none;width:16px;height:16px;color:#785521;vertical-align:-.17em;}
+#panel .pearl-cabochon {display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;flex:none}
+#panel .pearl-cabochon .pearl-glyph{width:16px;height:16px;filter:drop-shadow(0 1px .6px #563c2633)}
+#panel #appearance-open .pearl-glyph{color:#624622}
+#panel #approval button {min-height:44px;position:relative;gap:5px;display:inline-flex;align-items:center;justify-content:center;padding-inline:11px}
+#panel #approval button:focus,#panel button:focus-visible,#reminder button:focus-visible {outline:2px solid #8a652c;outline-offset:2px}
+#panel :is(#deny,#appearance-reset){
+ background:linear-gradient(146deg,#fffdf9 7%,#eeebed 96%);
+ box-shadow:var(--surface-inset),0 2px 5px #3f3b4215;
+}
+#panel :is(#approve,#appearance-done){
+ background:linear-gradient(145deg,#fffdf7 6%,#f3e7cc 96%);
+ border-color:#a98447;
+ box-shadow:var(--surface-inset),0 2px 6px #71532c28;
+}
+#panel #approval{padding:6px 0 5px;border-radius:0;background:none;box-shadow:none}
+#panel .input-line {padding:4px;border-color:#a79e9e66;border-radius:14px;box-shadow:inset 0 1px 3px #47425112,0 1px 1px #fff}
+#panel #composer #message:focus {outline:0}
+#panel .input-line:focus-within {outline:2px solid #b095633f}
+#panel #send{border-radius:50%;width:44px;height:44px;min-height:44px;}
+#panel #detail{
+ border:1px solid #c7c0bf73;border-top-color:#fffd;border-radius:16px 17px 17px 7px;
+ background:var(--surface-sheen);box-shadow:var(--surface-inset),0 3px 8px #33323b14;
+ color:var(--ink-key);padding:.54rem .65rem;
+}
+#panel #detail[data-verified-result=true] {border-color:#b9a3719e;border-radius:16px 16px 9px 16px;}
+body[data-phase=awaiting_approval] #panel #detail{border-color:#b08a4c9f;background:linear-gradient(146deg,#fffdf7,#f7f0dfcc);}
+body[data-phase=error] #panel #detail{border-color:#a870558f;background:linear-gradient(145deg,#fff8f3,#fef1e8);}
+#panel .appearance-card {border-color:#fffb #c7bcbc83 #c7bcbc72 #fbfaf8;box-shadow:var(--surface-inset),0 3px 9px #30303c0b}
+#panel .appearance-rail button{gap:6px}
+#panel .appearance-card>h3{letter-spacing:.025em}
+#panel input[type=range]{accent-color:#b08a4e}
+#panel .appearance-switch input:checked+i {background:#353338}
+#panel .appearance-switch input:checked+i::after {background:radial-gradient(circle at 33% 28%,#fff9e5 5%,#e0bf7a 74%);}
+#reminder{border-color:#b29762b3;border-radius:19px 19px 9px 19px;}
+#reminder #dismiss-reminder {border-radius:50%;}
+#reminder .reminder-kicker{color:#775123}
+@media (max-width:290px),(max-height:350px){
+ #panel{border-radius:19px}
+ #panel #approval button {min-height:44px;padding-inline:7px}
+ #panel #approval .pearl-glyph{display:none}
+ #panel .pearl-cabochon{height:23px;width:23px}
+}
+@media(prefers-reduced-transparency:reduce){#panel,#reminder{--surface-sheen:linear-gradient(#f8f7f5,#f8f7f5)}}
+@media(forced-colors:active){
+ #panel,#reminder {--surface-sheen:Canvas;--surface-inset:none;--ink-key:CanvasText}
+ #panel :is(#detail,#input-line,#approve,#deny,#appearance-reset,#appearance-done,#close-panel),#reminder{
+   background:Canvas;color:CanvasText;border-color:CanvasText;box-shadow:none;
+ }
+ #panel button .pearl-glyph,#panel .pearl-cabochon .pearl-glyph,#reminder .reminder-kicker{color:CanvasText;filter:none}
+ #panel #approval button:focus,#panel button:focus-visible,#reminder button:focus-visible{outline-color:Highlight}
+}
+/* Native-width configuration rail: labels stay intact rather than stacking
+   individual Chinese characters beside the icon at narrow viewport widths. */
+#panel .appearance-grid {grid-template-columns:53px minmax(0,1fr)}
+#panel .appearance-rail button {
+ display:flex;flex-direction:column;align-items:center;justify-content:center;
+ gap:3px;white-space:nowrap;word-break:keep-all;min-width:0;width:100%;
+ padding:4px 0;font-size:.74rem;line-height:1.2
+}
+@media(max-width:290px){#panel .appearance-grid,#panel .appearance-cards{grid-template-columns:minmax(0,1fr)}}
+@media(max-height:350px) and (min-width:291px){#panel .appearance-grid{grid-template-columns:40px minmax(0,1fr)}}

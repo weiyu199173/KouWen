@@ -1,0 +1,5 @@
+name: xukong-xieyue
+version: "1.0"
+description: Read-only comparison of two operator-selected Python source versions
+provides_tools:
+  - xieyue_compare

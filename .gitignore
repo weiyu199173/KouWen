@@ -1,0 +1,15 @@
+/dist/
+/build/
+/vendor-src/
+*.gguf
+*.zip
+*.exe
+.env
+.env.*
+/runtime/
+/models/
+/void
+
+__pycache__/
+*.pyc
+node_modules/

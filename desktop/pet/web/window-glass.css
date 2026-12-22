@@ -1,0 +1,75 @@
+/* One continuous glass sheet per window. No opaque paint behind the cards.
+   OS desktop sampling is not implied; this blends the backdrop in the renderer. */
+#panel,#reminder {
+ --glass-tint:var(--pearl-opacity,.18);
+ --glass-highlight:rgba(255,255,255,.34);
+ --inner-glass:rgba(255,255,255,.13);
+ --glass-palette:253 251 249;
+ --glass-ink:#27232a;
+ --glass-secondary:#4b4249;
+ background:linear-gradient(143deg,rgba(255,255,255,.19),transparent 36% 75%,rgba(240,224,201,.09)),rgb(var(--glass-palette));
+ color:var(--glass-ink);
+ border:1px solid rgba(255,255,255,.62);
+ box-shadow:inset 0 1px 1px rgba(255,255,255,.83),inset 0 -1px 1px rgba(255,255,255,.24),0 17px 38px #211a2d29;
+ -webkit-backdrop-filter:blur(12px) saturate(1.18);
+ backdrop-filter:blur(12px) saturate(1.18);
+}
+/* Translucency is an enhancement; match the same fallback reported by the settings slider. */
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+ #panel,#reminder {background-color:rgb(var(--glass-palette) / var(--glass-tint));}
+}
+#panel::before,#reminder::before {
+ opacity:.57;background:linear-gradient(164deg,rgba(255,255,255,.23),transparent 42%);mix-blend-mode:normal
+}
+#panel :is(#panel-scroll,#conversation-view,#appearance-settings,.appearance-cards,#composer,#approval,#panel-controls) {background:transparent;background-image:none}
+#panel :is(.appearance-card,.appearance-rail,.motion-plot,#detail,.input-line,#phase-line,#speech-toggle) {
+ background:var(--inner-glass);
+ background-image:none;
+ border-color:#fff7;
+ box-shadow:inset 0 1px 1px #fff7,0 2px 5px #211a2d10;
+}
+#panel :is(#appearance-title,h3,#detail,#message,#phase-name),#reminder #reminder-text {color:var(--glass-ink)}
+#panel :is(.appearance-heading p,.appearance-card p,.motion-plot figcaption,#composer-status,#composer label),#panel #message::placeholder {color:var(--glass-secondary)}
+#panel :is(#detail[data-verified-result=true],#phase-line[data-verified=true]){
+ border-color:#bd985c94;background:rgb(248 227 177/.20);
+}
+body[data-phase=awaiting_approval] #panel #detail {border-color:#b68f5095;background:rgb(251 230 183/.24)}
+body[data-phase=thinking] #panel #phase-line {background:var(--inner-glass);border-color:#fff9}
+body[data-phase=thinking] #panel #phase-line::after {background:var(--inner-glass);border-color:#fff7}
+#reminder {border-color:#d7b57bad}
+#reminder::after {opacity:.62}
+#panel :is(.appearance-card,.appearance-rail) {-webkit-backdrop-filter:none;backdrop-filter:none}
+html[data-glass-scene=night] :is(#panel,#reminder) {
+ --glass-palette:15 18 30;
+ --inner-glass:rgba(18,20,32,.36);
+ --glass-ink:#fff7e8;
+ --glass-secondary:#efe3d9;
+ border-color:#eee0d85c;
+}
+html[data-glass-scene=night] #panel :is(.appearance-rail button,.appearance-switch span,.appearance-range output,#composer-status,#message::placeholder,#notice,.eyebrow),html[data-glass-scene=night] #reminder .reminder-kicker {color:var(--glass-secondary)}
+html[data-glass-scene=night] #panel :is(#phase-line[data-verified=true] #phase-name){background:#211e2e80}
+html[data-glass-scene=night] #panel :is(#approve,#deny,#appearance-open,#close-panel) {color:#31261b}
+html[data-glass-scene=night] #panel #detail[data-verified-result=true],html[data-glass-scene=night] body[data-phase=awaiting_approval] #panel #detail{background:rgb(31 25 39/.54);border-color:#e8bc5fa6}
+@media(prefers-reduced-transparency:reduce){
+ #panel,#reminder{background:#f8f7f5;color:#27232a;--glass-ink:#27232a;--glass-secondary:#4b4249;--inner-glass:#fdfcfa;backdrop-filter:none;-webkit-backdrop-filter:none}
+ html[data-glass-scene=night] :is(#panel,#reminder){background:#222330;--glass-ink:#fff7e8;--glass-secondary:#efe3d9;--inner-glass:#302e39}
+}
+@media(forced-colors:active){
+ #panel,#reminder,html[data-glass-scene=night] :is(#panel,#reminder){
+  --glass-ink:CanvasText;--glass-secondary:CanvasText;--inner-glass:Canvas;
+  background:Canvas;color:CanvasText;border-color:CanvasText;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;
+ }
+ #panel::before,#reminder::before,#reminder::after{display:none}
+}
+#panel,#reminder{isolation:auto}
+html[data-glass-scene=night] #panel #pet-name,html[data-glass-scene=night] #panel #appearance-title{color:var(--glass-ink)}
+html[data-glass-scene=night] #panel :is(#speech-toggle,#appearance-reset,#appearance-done) {color:#f6e9cd}
+@media(forced-colors:active){#glass-preview-wallpaper{display:none}}
+html[data-glass-scene=night] #panel #phase-line[data-verified=true] #phase-name {
+ color:#fff1d4;background:rgb(30 26 41/.73)
+}
+html[data-glass-scene=night] #panel #phase-line[data-verified=true] .glass-phase-shield{color:#f7dba2}
+html[data-glass-scene=night] #panel #phase-line:not([data-verified=true]) #phase-name{color:#f8e8c7}
+@media (forced-colors:active){
+ html[data-glass-scene=night] #panel #phase-line #phase-name,html[data-glass-scene=night] #panel #phase-line[data-verified=true] .glass-phase-shield{background:Canvas;color:CanvasText}
+}
