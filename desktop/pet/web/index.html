@@ -46,6 +46,12 @@
    <div id="speech-feedback" class="glass-voice-note" hidden><span class="glass-waveform" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><p id="speech-status" role="status" aria-atomic="true"></p></div>
   </div>
  </div>
+ <section id="dsh-preview" hidden aria-label="本机看屏委托预览">
+   <p id="dsh-preview-detail" role="status" aria-live="polite"></p>
+   <button type="button" id="dsh-preview-prepare">核对看屏委托</button>
+   <button type="button" id="dsh-preview-start" hidden>发起本机预览</button>
+   <button type="button" id="dsh-preview-cancel" hidden>取消预览</button>
+ </section>
  <details id="task-review" hidden><summary>本机会话任务核对</summary><p id="task-review-local"></p><p id="task-review-hermes"></p>
   <button type="button" id="withdrawn-history-read" hidden>查看本机最近对话（只读）</button>
   <p id="withdrawn-history-text" role="status" hidden></p>

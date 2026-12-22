@@ -140,6 +140,7 @@
     if(!show)approvalFocus=null;
     if(!show&&!$('appearance-settings').hidden)setAppearanceOpen(false,false);
     $('panel').hidden=!show;
+    if(!show)window.XukongTaskReview?.leaveDshPreview?.();
     $('summon').setAttribute('aria-expanded',String(show));
     drawDockVoice();
     if(!focus)return;
@@ -342,6 +343,7 @@
     const id=typeof s.taskId==='string'||Number.isSafeInteger(s.taskId)?s.taskId:null;
     // Missing or invalid authority never reuses the last displayed revision.
     dshTask=dshWitness(s.dshTask);
+    window.XukongTaskReview?.drawDshPreview?.(s.dshTask?.paused===false?dshTask:null,s.dshPreview,command);
     mock=mockProjection(s,p,id);
     localReplyId=p==='thinking'&&id===null&&typeof s.localReplyId==='string'&&reviewID.test(s.localReplyId)?
       s.localReplyId:null;

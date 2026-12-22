@@ -257,6 +257,8 @@ class Host:
             raise ValueError("同一桌宠只能启用一个主 Agent。")
         self._dsh_project = dsh_project.validate(dsh_project_name) if dsh_project_name is not None else None
         self.dsh = dsh
+        from desktop.assistant.pet_preview import PetPreview
+        self._pet_preview = PetPreview()
         # Never adopt a persisted row on restart. Only an explicit send opens a task.
         self._dsh_task = self._dsh_profile = self._dsh_speech = self._dsh_taken = None
         self._draft_dsh_witness = self._dsh_completed = None
@@ -984,6 +986,8 @@ class Host:
             if self._dsh_lane_visible_locked() and task_state and task_now is sampled_task:
                 state["dshTask"] = {"taskId": task_now.task_id, "revision": task_now.revision,
                                     "paused": self._dsh_paused or task_state == "paused"}
+                preview=self._pet_preview.view(self,task_now)
+                if preview:state["dshPreview"]=preview
             if pending is not None and pending.dsh and (
                     self._closing or self._local_reply is not pending
                     or pending.revoked != local_reply_draining):
@@ -1580,6 +1584,7 @@ class Host:
         return True
 
     def _reset_dsh_task(self, task):
+        self._pet_preview.retire(task)
         # Production Gateway compares its live worker scope under its guard.
         # A delayed local receipt must not close a worker for a successor.
         scoped = getattr(type(self.dsh), "reset_task", None)
@@ -2537,6 +2542,9 @@ class Handler(BaseHTTPRequestHandler):
                 if history is None:
                     return self.reply(409, {"ok": False})
                 return self.reply(200, {"ok": True, "history": history})
+            if command.get("kind") in ("dsh_preview_prepare","dsh_preview_start","dsh_preview_cancel"):
+                result=self.server.core._pet_preview.command(self.server.core,command)
+                return self.reply(200, {"ok":True,**result}) if result is not None else self.reply(409,{"ok":False})
             if command.get("kind") == SNOOZE_DUE_KIND:
                 receipt = self.server.core.snooze_displayed_reminder(command)
                 if receipt is None:

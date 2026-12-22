@@ -158,5 +158,68 @@
     }
     addButton('vision_withdraw','撤回视觉核对');
   }
-  window.XukongTaskReview = Object.freeze({draw,drawVision,hasVisionOffer,withdrawVision});
+
+  const stages={ready:'可核对当前委托，不读取真实屏幕。',offered:'本机核对请求已准备。',starting:'正在连接原委托。',awaiting_permissions:'已关联，等待屏幕范围与接收方另行授权。未读取、上传或操作电脑。',previewed:'只读演练已返回，不是操作回执。',cancelled:'本机预览已取消，不能据此判断外部操作。',unavailable:'未取得本次预览，未确认结果。'};
+  let bound=null,view=null,send=null,local=null,pending=null,pressed=null;
+  const same=(a,b)=>a&&b&&a.taskId===b.taskId&&a.revision===b.revision;
+  const visible=()=>!document.hidden&&!$('panel')?.hidden&&document.hasFocus();
+  function leaveDshPreview(){
+    pressed=null;pending=null;
+    const old=local;local=null;
+    if(old)send?.('dsh_preview_cancel',{...old.id,offerId:old.token},()=>{});
+    renderPreview();
+  }
+  function renderPreview(){
+    const box=$('dsh-preview'),prepare=$('dsh-preview-prepare'),start=$('dsh-preview-start'),cancel=$('dsh-preview-cancel');
+    if(!box||!prepare||!start||!cancel)return;
+    const status=view?.status;
+    box.hidden=!bound;
+    prepare.hidden=!bound||!!local||status!=='ready';prepare.disabled=!!pending;
+    start.hidden=!local||local.used;start.disabled=!!pending;
+    cancel.hidden=!local||status==='cancelled';
+    const label=$('dsh-preview-detail');
+    if(label)label.textContent=!bound?'':local&&!local.used
+      ? '项目：'+(local.project??'默认项目')+' · 修订 '+bound.revision+'。'+
+        (local.original!==local.goal?'原始目标（仅作上下文）：'+local.original+'。':'')+
+        '本次目标：'+local.goal+'。仅关联本机委托；不采集屏幕、不发送、不输入。'
+      : stages[status]??'未取得本机状态。';
+    for(const [button,action] of [[prepare,'prepare'],[start,'start'],[cancel,'cancel']]){
+      const arm=e=>{pressed=e.isTrusted&&visible()&&!button.hidden&&!button.disabled&&bound?
+        {id:bound,action,token:local?.token}:null};
+      button.onpointerdown=e=>{if(e.button===0&&e.isPrimary!==false)arm(e)};
+      button.onkeydown=e=>{if(!e.repeat&&['Enter',' ','Spacebar'].includes(e.key))arm(e)};
+      button.onpointercancel=()=>{pressed=null};
+      button.onclick=e=>{
+        const press=pressed;pressed=null;
+        if(!e.isTrusted||!visible()||button.disabled||button.hidden||!same(press?.id,bound)||
+           press.action!==action||press.token!==local?.token||pending)return;
+        const id=bound,request=pending={};
+        if(action==='cancel'){leaveDshPreview();return}
+        if(action==='start')local.used=true;
+        renderPreview();
+        send('dsh_preview_'+action,{...id,...(action==='start'?{offerId:local.token}:{})},(ack,offer)=>{
+          const valid=ack==='accepted'&&same(id,offer)&&typeof offer.offerId==='string'&&/^[a-f0-9]{32}$/.test(offer.offerId);
+          if(request!==pending||!same(bound,id)||!visible()){
+            if(action==='prepare'&&valid)send('dsh_preview_cancel',{...id,offerId:offer.offerId},()=>{});
+            return
+          }
+          pending=null;
+          if(action==='prepare'&&valid&&typeof offer.goal==='string'&&typeof offer.originalGoal==='string'){
+            local={id,token:offer.offerId,goal:offer.goal,original:offer.originalGoal,project:offer.project,used:false};
+          }
+          renderPreview();
+        });
+      };
+    }
+  }
+  function drawDshPreview(id,state,command){
+    const next=id&&same(id,state)&&Object.hasOwn(stages,state.status)?id:null;
+    if(!same(next,bound)){leaveDshPreview();bound=next}
+    view=next?state:null;send=command;
+    if(local&&['cancelled','unavailable'].includes(state?.status))local=null;
+    renderPreview();
+  }
+  window.addEventListener?.('pagehide',leaveDshPreview);
+  document.addEventListener?.('visibilitychange',()=>{if(document.hidden)leaveDshPreview()});
+  window.XukongTaskReview = Object.freeze({draw,drawVision,hasVisionOffer,withdrawVision,drawDshPreview,leaveDshPreview});
 })();

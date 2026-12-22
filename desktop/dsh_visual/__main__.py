@@ -185,7 +185,7 @@ def main(argv=None):
         if args.delegation_project is not None:
             from desktop.assistant import delegation
             from desktop.assistant.session import Assistant
-            from desktop.assistant.visual_progress import UnresolvedVisualOwnership, begin_linked
+            from desktop.assistant.visual_progress import UnresolvedVisualOwnership
             path = args.progress_profile.expanduser().absolute() / "state.sqlite3"
             if not path.is_file() or path.is_symlink() or path.parent.is_symlink():
                 raise ValueError("No existing local delegation profile")
@@ -211,6 +211,25 @@ def main(argv=None):
             if not delegation.current(app, task):
                 print("该修订已失效；未看屏或发送。")
                 return 1
+            from .linked import run_linked
+            @contextmanager
+            def source():
+                with lease(), closing(open_screen()) as screen:
+                    yield screen, lambda stop, bound, check: VisualModel(os.environ["DEEPSEEK_API_KEY"],
+                        stop.is_set,task=bound,owner_check=check)
+            def countdown():
+                print("3 秒后开始。请切到测试窗口。Ctrl+C 停止。",flush=True)
+                time.sleep(3)
+            try:
+                status=run_linked(app,task,stop,source,steps=args.steps,allow_input=args.allow_input,startup=countdown)
+            except UnresolvedVisualOwnership:
+                print("旧看屏记录归属无法核实，原记录已保留。请先核对并备份档案；本次未发送或输入。",file=sys.stderr)
+                return 1
+            except ValueError:
+                print("该修订已接入过或已失效，不会重复。请核实原结果，回桌宠明确新修订。")
+                return 1
+            print(READBACK_NOTICES.get(status,status))
+            return 0 if status in ("user_verified","needs_user","stopped") else 1
         with lease(), closing(open_screen()) as screen:
             if args.probe_owned_input:
                 from .probe import check
@@ -224,31 +243,19 @@ def main(argv=None):
                     raise RuntimeError("Target changed")
                 print(f"采集通过 {frame.width}×{frame.height}，模型预览 {small.width}×{small.height}。未发送。")
                 return 0
-            if task is not None:
+            print("将向 DeepSeek 发送整屏、目标和本次动作历史。Files 可能远端留存。"
+                  "仅使用虚构内容。核对窗可停止，终端 Ctrl+C 中断。")
+            goal = input("输入目标后 3 秒开始，留空退出：").strip()
+            if not goal:
+                return 0
+            if args.progress_profile:
+                from desktop.assistant.visual_progress import UnresolvedVisualOwnership, begin
                 try:
-                    record, stop.revoked, screen.effect_gate = begin_linked(app, task)
+                    record, stop.revoked = begin(args.progress_profile.expanduser().absolute(), dsh=True)
+                    screen.effect_gate = record.input_fence
                 except UnresolvedVisualOwnership:
                     print("旧看屏记录归属无法核实，原记录已保留。请先核对并备份档案；本次未发送或输入。", file=sys.stderr)
                     return 1
-                except ValueError:
-                    print("该修订已接入过或已失效，不会重复。请先核实原结果，回桌宠明确新修订。")
-                    return 1
-                goal = task.goal
-                print("3 秒后开始。请切到测试窗口。Ctrl+C 停止。", flush=True)
-            else:
-                print("将向 DeepSeek 发送整屏、目标和本次动作历史。Files 可能远端留存。"
-                      "仅使用虚构内容。核对窗可停止，终端 Ctrl+C 中断。")
-                goal = input("输入目标后 3 秒开始，留空退出：").strip()
-                if not goal:
-                    return 0
-                if args.progress_profile:
-                    from desktop.assistant.visual_progress import UnresolvedVisualOwnership, begin
-                    try:
-                        record, stop.revoked = begin(args.progress_profile.expanduser().absolute(), dsh=True)
-                        screen.effect_gate = record.input_fence
-                    except UnresolvedVisualOwnership:
-                        print("旧看屏记录归属无法核实，原记录已保留。请先核对并备份档案；本次未发送或输入。", file=sys.stderr)
-                        return 1
             time.sleep(3)
             if stop.is_set():
                 return 1

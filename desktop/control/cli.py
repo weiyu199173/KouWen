@@ -237,8 +237,10 @@ def replacement(target, may_request_input):
 
 
 def supervised(goal, screen, decide, stopped, *, steps, allow_input, target, pause=None,
-               allow_handoff=False, progress=None, wait_polls=0, fixed_goal=False):
+               allow_handoff=False, progress=None, wait_polls=0, fixed_goal=False, preview_review=None):
     """One synchronous run per goal, sharing only the original request budget."""
+    if preview_review is not None and (allow_input or not fixed_goal):
+        raise ValueError("preview review cannot authorize input or change the goal")
     if pause is None:
         pause = time.sleep
     remaining = steps
@@ -267,6 +269,9 @@ def supervised(goal, screen, decide, stopped, *, steps, allow_input, target, pau
             context = {"previous_click": previous_click} if click and previous_click else {}
             if wait_polls:
                 context.update(stopped=stopped, watch_stop=True)
+            if preview_review is not None:
+                preview_review()  # projection only; cannot approve a key/click/done result
+                return False
             answer = review(screen.frame, choice, input_enabled, goal, revoked.set, **context)
             previous_click = click if answer is True else None
             declined = answer is False and not revoked.is_set()

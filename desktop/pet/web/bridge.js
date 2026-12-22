@@ -373,6 +373,7 @@
         if(reply.status===200&&receipt?.ok===true){
           if(payload.kind!=='snooze_due_reminder'){
             outcome='accepted';
+            if(payload.kind==='dsh_preview_prepare')result=receipt.previewOffer??null;
             if(payload.kind==='text'&&typeof receipt.reviewTaskId==='string'&&/^[a-f0-9]{24}$/.test(receipt.reviewTaskId))
               result={reviewTaskId:receipt.reviewTaskId};
           }
@@ -437,7 +438,7 @@
       });
       return;
     }
-    if(scopedTextStop||['take_voice_draft','text','snooze_due_reminder','voice_capture','stop_monitor','dsh_revise','dsh_stop'].includes(kind)){
+    if(scopedTextStop||['take_voice_draft','text','snooze_due_reminder','voice_capture','stop_monitor','dsh_revise','dsh_stop','dsh_preview_prepare','dsh_preview_start','dsh_preview_cancel'].includes(kind)){
       if(typeof e.hostAck==='function')sendAcknowledged(e.detail,e.hostAck);
       return;
     }
