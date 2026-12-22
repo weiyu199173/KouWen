@@ -120,6 +120,37 @@ class PetScope(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertIn(result['permissionScope']['phase'], phases)
 
+    def test_unstable_foreground_never_offered_for_consent(self):
+        from dataclasses import replace
+        self.bind()
+        original = self.io.surface.return_value
+        for delta in (dict(focus=56), dict(owner=9), dict(generation=33),
+                      dict(display=2), dict(width=64), dict(height=32)):
+            with self.subTest(delta=delta):
+                self.io.surface.side_effect = [original, replace(original, **delta)]
+                result = self.call('dsh_scope_prepare', mode='local')['permissionScope']
+                self.wait(lambda: self.host._pet_preview.attempt.scope.phase != 'selecting')
+                detail = self.call('dsh_scope_read', scopeId=result['scopeId'])['permissionScope']
+                self.assertEqual(detail['phase'], 'unavailable')
+                self.assertIsNone(detail['target'])
+                self.assertIsNone(self.call('dsh_scope_grant', scopeId=result['scopeId']))
+                self.assertEqual(self.counters(), (0, 0, 0))
+
+    def test_revocation_during_first_sample_stops_selection(self):
+        self.bind()
+        sampled = threading.Event()
+        def withdraw():
+            self.call('dsh_preview_cancel')
+            sampled.set()
+            return self.io.surface.return_value
+        self.io.surface.side_effect = withdraw
+        self.call('dsh_scope_prepare', mode='local')
+        self.assertTrue(sampled.wait(2))
+        scope = self.host._pet_preview.attempt.scope
+        self.assertTrue(scope.stop.is_set())
+        self.assertIsNone(scope.surface)
+        self.assertEqual(self.counters(), (0, 0, 0))
+
     def test_preparing_a_scope_does_not_extend_initial_review(self):
         import time
         self.bind()

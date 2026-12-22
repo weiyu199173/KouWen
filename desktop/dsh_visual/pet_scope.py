@@ -46,6 +46,16 @@ def target(screen):
     return surface
 
 
+def review_target(screen, active):
+    """Sample only identity before offering consent. This is not a focus lease."""
+    if not active():
+        raise PermissionError('selection withdrawn')
+    first = target(screen)
+    if not active() or target(screen) != first or not active():
+        raise PermissionError('foreground changed during selection')
+    return first
+
+
 class BoundScreen:
     """Never grab a replacement target to determine whether it has changed."""
     requires_target_scope=True
@@ -191,7 +201,7 @@ def scope_command(lane,h,p):
                     if mode!='local' and s.destination is None:raise PermissionError('remote not commissioned')
                     if s.stop.wait(plat.focus_delay) or not live(lane,h,a,s):return
                     with closing(plat.open()) as raw:
-                        sample=target(raw)
+                        sample=review_target(raw, lambda: live(lane,h,a,s))
                     if not live(lane,h,a,s):return
                     with h.lock:
                         if live_locked(lane,h,a,s):
