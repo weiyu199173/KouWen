@@ -55,7 +55,10 @@ class PetPreview:
             if a.scope:a.scope.retire()
             self.attempt=None
             return None
-        if a.local_only and a.scope is None and a.status in ('starting', 'awaiting_permissions') and time.monotonic() >= a.deadline:
+        if (a.local_only and a.status in ('starting', 'awaiting_permissions')
+                and time.monotonic() >= a.deadline):
+            if a.scope:
+                a.scope.retire()
             a.stop.set()
             a.status = 'expired'
         if a.status=='offered' and time.monotonic()>=a.deadline:

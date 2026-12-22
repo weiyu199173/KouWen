@@ -120,6 +120,98 @@ class PetScope(unittest.TestCase):
         self.assertIsNotNone(result)
         self.assertIn(result['permissionScope']['phase'], phases)
 
+    def test_preparing_a_scope_does_not_extend_initial_review(self):
+        import time
+        self.bind()
+        attempt = self.host._pet_preview.attempt
+        attempt.deadline = time.monotonic() + 10
+        self.prepared('local')
+        self.assertLessEqual(attempt.scope.deadline, attempt.deadline)
+        attempt.deadline = time.monotonic() - 1
+        self.assertIsNone(self.call('dsh_scope_grant', scopeId=self.watch_token))
+        self.assertTrue(attempt.scope.stop.is_set())
+        self.assertEqual(self.host.snapshot()['dshPreview']['status'], 'expired')
+        self.assertEqual(self.counters(), (0, 0, 0))
+
+    def test_granted_local_scope_uses_its_own_lifetime(self):
+        import time
+        self.bind()
+        token = self.prepared('local')
+        self.watching()
+        self.assertEqual(self.call('dsh_scope_grant', scopeId=token), {})
+        self.host._pet_preview.attempt.deadline = time.monotonic() - 1
+        self.wait_for_terminal('local_viewed')
+        self.assertEqual(self.counters(), (1, 0, 0))
+
+    def test_expiry_during_final_followup_check_cannot_start_provider(self):
+        import time
+        from unittest.mock import patch
+        self.bind()
+        token = self.prepared('local')
+        scope = self.host._pet_preview.attempt.scope
+        def expire(*_):
+            scope.deadline = time.monotonic() - 1
+            return True
+        with patch('desktop.assistant.delegation.allow_followup', side_effect=expire):
+            self.assertIsNone(self.call('dsh_scope_grant', scopeId=token))
+        self.assertFalse(scope.used)
+        self.assertTrue(scope.stop.is_set())
+        self.assertEqual(self.counters(), (0, 0, 0))
+
+    def check_interrupted_read(self, cancel):
+        from unittest.mock import patch
+        self.bind()
+        self.prepared('local')
+        waiting, release = threading.Event(), threading.Event()
+        replies = []
+
+        def wait_for_read(*_):
+            waiting.set()
+            return release.wait(3)
+
+        with patch('desktop.assistant.delegation.projection_ready', side_effect=wait_for_read):
+            reader = threading.Thread(target=lambda: replies.append(self.call('dsh_scope_read')))
+            reader.start()
+            try:
+                self.assertTrue(waiting.wait(2))
+                if cancel:
+                    self.assertEqual(self.call('dsh_preview_cancel'), {})
+                else:
+                    self.assertIsNotNone(self.call('dsh_scope_prepare', mode='input'))
+                self.assertTrue(reader.is_alive())
+            finally:
+                release.set()
+                reader.join(2)
+        self.assertEqual(replies, [None])
+        self.assertEqual(self.counters(), (0, 0, 0))
+
+    def test_cancel_during_status_read(self):
+        self.check_interrupted_read(True)
+
+    def test_mode_switch_during_status_read(self):
+        self.check_interrupted_read(False)
+
+    def test_projection_during_brief_ledger_write(self):
+        import sqlite3
+        from contextlib import closing
+        self.bind()
+        token = self.prepared('local')
+        with closing(sqlite3.connect(self.app.path, check_same_thread=False)) as db:
+            db.execute("BEGIN EXCLUSIVE")
+            release = threading.Timer(.005, db.rollback)
+            release.start()
+            try:
+                state = self.call('dsh_scope_read', scopeId=token)
+            finally:
+                release.join()
+            self.assertIsNotNone(state)
+            self.assertEqual(state['permissionScope']['phase'], 'offered')
+            db.execute("BEGIN EXCLUSIVE")
+            self.assertIsNone(self.call('dsh_scope_read', scopeId=token))
+            self.assertIsNone(self.call('dsh_scope_grant', scopeId=token))
+            self.assertEqual(self.call('dsh_preview_cancel'), {})
+        self.assertEqual(self.counters(), (0, 0, 0))
+
     def test_unavailable_task_read_cannot_grant_or_expose_scope(self):
         from unittest.mock import patch
         self.bind()
