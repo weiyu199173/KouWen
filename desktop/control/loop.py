@@ -270,7 +270,14 @@ def run(goal, screen, decide, confirm, stopped, *, steps=5, clock=time.monotonic
                     or scope_issue(frame, current, required=required) or frame.png != current.png
                     or (required and screen.review_target_is_current(current) is not True)):
                 return "stale"
-            return "stopped" if stopped() else "user_verified"
+            # Native target sampling may block. Its answer does not extend
+            # either the reviewed frame or the independently sampled witness.
+            if stopped():
+                return "stopped"
+            observed = clock()
+            if not (0 <= observed - frame.captured < 30 and 0 <= observed - current.captured < 30):
+                return "stale"
+            return "user_verified"
         if history:
             prior = history[-1]["submitted"]
             if all(prior.get(k) == choice.get(k) for k in ("action", "x", "y", "key")):

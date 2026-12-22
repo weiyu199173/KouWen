@@ -178,7 +178,7 @@ class DshGateway:
         wire = json.dumps({"id": request_id, **metadata, **content}, ensure_ascii=False).encode() + b"\n"
         ticket = object()
         drain_deadline = time.monotonic() + 2.25
-        restarted = waited = False
+        restarted = waited = spawn_reserved = False
         waiter = (scope, request_id, ticket)
         try:
             while True:
@@ -186,10 +186,10 @@ class DshGateway:
                 # may have expired meanwhile. Do not create its successor or
                 # burn its admission on this stale request. No caller callback
                 # under _guard; the actual payload still has a separate veto.
-                if waited and current is not None and current() is not True:
+                if (waited or spawn_reserved) and current is not None and current() is not True:
                     raise RuntimeError("Retired")
                 with self._guard:
-                    if waited and self._waiting is not waiter:
+                    if (waited or spawn_reserved) and self._waiting is not waiter:
                         raise RuntimeError("Retired")
                     if self._waiting is not None and self._waiting is not waiter:
                         raise RuntimeError("Busy")
@@ -205,6 +205,13 @@ class DshGateway:
                             self._draining.pop(old, None)
                     if not self._draining:
                         if self._process is None:
+                            if not spawn_reserved:
+                                # Even instant predecessor exit is a handoff. Reserve
+                                # the empty slot before rechecking scope outside this
+                                # lock. A matching reset cancels the reservation.
+                                self._waiting = waiter
+                                spawn_reserved = True
+                                continue
                             self._process = self._start()
                             self._owner, self._scope = owner, scope
                         process = self._process

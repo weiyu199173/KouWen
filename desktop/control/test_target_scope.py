@@ -112,6 +112,23 @@ class LocalTargetScope(unittest.TestCase):
         model.assert_called_once()
         screen.apply.assert_not_called()
 
+    def test_final_target_check_does_not_refresh_either_frame_or_override_stop(self):
+        for delay, stop_after, expected in ((0,False,"user_verified"),(28,False,"user_verified"),
+                (29,False,"stale"),(31,False,"stale"),(31,True,"stopped")):
+            with self.subTest(delay=delay, stop=stop_after):
+                now=[11]; stopped=[False]
+                screen=Mock(requires_target_scope=True)
+                last=replace(FIRST,captured=11)
+                screen.capture.side_effect=[FIRST,last]
+                def check(frame):
+                    if frame is last: now[0]+=delay; stopped[0]=stop_after
+                    return True
+                screen.review_target_is_current.side_effect=check
+                model=Mock(return_value=json.dumps(dict(action="done",evidence="test",expected="test")))
+                self.assertEqual(run("fixture",screen,model,lambda _:True,lambda:stopped[0],
+                    steps=1,clock=lambda:now[0]),expected)
+                screen.apply.assert_not_called();model.assert_called_once()
+
     def test_native_target_cannot_be_armed_or_observed_through_legacy_handoff(self):
         other = replace(FIRST, focus=405, captured=11)
         handoff = Mock()

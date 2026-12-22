@@ -175,6 +175,22 @@ class VisualIngress(unittest.TestCase):
 
 
 class WorkerAdmission(unittest.TestCase):
+    def test_predecessor_exit_observed_immediately_also_rechecks_spawn_permission(self):
+        g=DshGateway('offline-fixture')
+        old=Mock(); retired=threading.Event()
+        def exited():
+            retired.set()     # boundary: the old child is already known gone
+            return 0
+        old.poll.side_effect=exited
+        g._draining[old]=threading.Event()
+        g._start=Mock(side_effect=AssertionError('stale empty worker'))
+        admit=Mock(side_effect=AssertionError('spent stale admission'))
+        with self.assertRaises(RuntimeError):
+            g.ask('owner','f'*24,'fiction',admit,task_id='a'*32,revision=1,
+                  current=lambda:not retired.is_set())
+        g._start.assert_not_called();admit.assert_not_called()
+        self.assertIsNone(g._waiting)
+
     def test_exact_waiting_scope_cancellation_does_not_create_a_worker(self):
         for mode in ('scope','global','expired'):
             with self.subTest(mode=mode):
