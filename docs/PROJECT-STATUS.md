@@ -246,8 +246,43 @@ git diff --check 59171e67ee520556d9580c814b2a7ec160fe3738 HEAD
 
 **双线与回退。** 主线只按 TASKS 顺序接入，融合线可交单片、不改变验收。[首批碎片](https://github.com/weiyu199173/KouWen/tree/2c5cb9d8e7e2ac833f0aa27c55aacb7da5ed48d8/experiments/puzzle-assembly)、[第二批运行时文件清单](https://github.com/weiyu199173/KouWen/blob/441301ab741f1562ddd6f2a1cd9e6b91bb9734b1/experiments/puzzle-assembly/BATCH-02.md)、[第三批广域索引及 1.7/感知预拼交接](https://github.com/weiyu199173/KouWen/blob/68b4a7c0e0022944a7e88415ed7fdee8fad68a0f/experiments/puzzle-assembly/WIDE-03.md) 均未混入本代码树。可分别取[1.7 十入口预审](https://github.com/weiyu199173/KouWen/commit/1226bc62ca796b0ed93afc84089412f798803e00)、[感知时间轴/打断预拼](https://github.com/weiyu199173/KouWen/commit/9c2186818fc5b4e472c63bdd9e0dd877d489f532)、[记忆/交付预拼](https://github.com/weiyu199173/KouWen/commit/d6337bc2b7be0c5f73e9483a7cf667ea04ddec54)，不是对应阶段已经通过。参考固定版 [DSH managed-owner](https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/subprocess/subprocess-local/src/managed-owner.ts) 区分“已发停止”与“已核实受管范围退出”，不复制实现或推断整设备已停。回退须先退出相关生产进程、核对未决记录并保留当前档案；只按序 revert 本库变更，以隔离临时档案评估旧版。旧程序不懂新宿主锁，不得用同一活跃真实档案运行旧版输入；回退不能撤销已发生动作。P0 联合准入、P1 新入口、平台 R7、公开发布仍未授权或未通过。
 
+## 1.7 统一授权与撤销复核
+
+**阶段范围：1.7 限定隔离工程验收，1.8 是唯一下一项。** 基线 [6d421c2](https://github.com/weiyu199173/KouWen/tree/6d421c246c341f9dc9ce85ea16622c883e1b91d2) → [9bcbfb7：发送前由原屏幕线程重新核验](https://github.com/weiyu199173/KouWen/commit/9bcbfb7421669d3d4c5a567343f556aa1816f4aa) → [08903bf：原宿主答复与目标取样不可互相无限延期](https://github.com/weiyu199173/KouWen/commit/08903bf526cd4947fd1108713adae44d41816158)，生产代码冻结树 `cf96c333c244758521afef5ffb1fe65bb7f9085a`。没有改 CORE、UI、角色、部署、模型供应商，也没开真实端点或新入口。用户换走正在核对的窗口，能在下一次发送前按实际原窗口判断；旧稿、旧修订、失效工作器不能冒充新委托。
+
+**逐入口复核。** 原 [十类入口预审](https://github.com/weiyu199173/KouWen/blob/1226bc62ca796b0ed93afc84089412f798803e00/experiments/p0_authorization_audit/README.md) 的表只是起点。下列证据来自新基线的现有入口，不代表所有旧实验或将来每个插件都通过同一门。
+
+| 入口 | 实际边界与本轮证据 |
+|---|---|
+| 原桌宠 → 本机 HTTP/Host；文字、初始语音稿、改口/停止 | HTTP 命令一次严格解析；普通文字携 taskId/revision 不再丢掉信息后另起委托。受邀语音要有领取见证、原文、目标/修订，先暂停，手动送出才发。正常文字/改口、旧页停令、伪造或过期草稿、独立进度查询均用真实 Host；也跑本地 HTTP 和合成语音路径，没启用真实麦克风。页面访问本身不是输入权。 |
+| 文字撤回、未完成工作器、新目标、项目/档案切换、重启 | 所有撤销路径都只退本实例、本修订，先熄灭本机资格，再记录共享停止；记录写失败照实，不转报成功。等上一直接子进程退出期间，本轮可单独撤销；已撤销后不再启动后继，不烧掉入管凭据。精确一次的授权只接受布尔 true。私有 Node 收到首个有效封包前不导入/初始化 SDK；空管、拒绝、异常都不重发。已经提交的请求不能撤回。 |
+| 关联视觉 CLI；当前目标、模型收发、逐步用户确认、OS 输入和结果核实 | 原 CLI 线程在**宿主应答以后、写私有管道以前**核对本次待发帧的原目标（native 的窗口/进程/显示见证；X11 仍是较弱的焦点/区域见证）。工作线程只传一次性问题，不调用 Xlib/native UI；检查超时即拒绝。屏幕采样与宿主短期答复均须在写入关口仍有效。原受控对照中换目标后仍有 1 次假传输；候选在同一时点 0 写、0 输入。正例 2 次假图像请求/1 次假输入；预览即使替身点允许仍 0 输入；拒绝或错项目 0 打开设备、0 开工作器、0 写。保留 1.3–1.6 的独占、停止/故障、效果持久化、不确定不重放和目标独立核对。 |
+| 本地进度查/存/忘/按轮停止；项目备忘、调度、独立实验 | 查旧记录不申请新输入；忘记可见记录不清旧防重标记；显式读入项目备注与纯本地查询继续分开。运行原进度/项目与调度回归，未增加跨重启权限。独立看屏 CLI 仍要自行明确发送并逐步确认；有档案仅记无委托 scope 的本地回执，无档案不写统一账本。真实入口用合成数据验两种；本地只读探针、专用自有窗输入探针与旧 control CLI 不宣称受桌宠所有者统一操控。 |
+
+**出站许可。** 新桌面 patch 只把 `session-log-deepseek`、`plugin-package-inventory-deepseek`、`image-offload` 三个可选贡献器整项禁载，保留原工具禁用、模型与 Files 限制。不把模型回复当作已核实；不把缺图的纯文字答复当看过原帧。证据分别记：
+
+- **真实锁版 SDK 与 127.0.0.1 虚构服务**：用原 lock 安装、禁 install scripts；`npm test` (含 TypeScript) **10/10**。官方 boot 解析/组合 sdk-minimal 与桌面 patch，三种原本启用的 row 各自仅一条，组合后均 disabled，无组合警告；这不是完整活跃插件快照。合成图片正常可按原授权走 Files 或内联。隔离副本只把图像预算改为 1 字节，同一配置的普通文字到达本机受理器；图像明确失败，**0 Files、0 Messages、0 替代建议**。
+- [出站实验与独立真实 SDK 对照](https://github.com/weiyu199173/KouWen/blob/078ac5c3e455ed9d2047d13999885ff8290414c7/experiments/p0_joint_gate/README.md)：3/3 真实锁版、仅本机收件。默认配置普通 localhost 有非空包清单；使测试 localhost 具备会话日志资格后，旧配置收到合成目标、临时 cwd/OS、日志与库存。候选同资格接收器不再有这两种扩展。三种情况各跑两遍；每次 1 次 Messages、0 工具；仍有基础 user/session 标识头与系统提示。另以固定官方源码 + 内存收件器检查 6 封信，不混作完整 SDK 或云端测试。没有真实用户数据泄漏证据。
+- **仍不可断言：** 授权、可见窗口采样、最终写管、实际远端/OS 作用不可能合成一个原子操作。已经过最后检查的一次可能到达，服务器留存/收费不由关闭进程消除。尚未核实全部端点、全部出站头、所有 Files/子会话重派、MCP 插件范围、真实键鼠/麦克风/Windows/macOS；真实模型和新入口仍不开。不能把三项禁载或这次回环解释成完整数据白名单或 P0 联合准入。恢复时须核对当前文件与提交，先停相关进程；若回退须保留未决账本，按本库提交有序 revert，仅用隔离档案/虚构端点检查。旧版会恢复已知风险，不得用回滚当撤回外部副作用。
+
+**复测及双线交接。** 沿 1.6 的联合命令，在末尾增加 `desktop.dsh_visual.test_authorization_boundaries`（17 项）。其余独立复核命令：
+
+```sh
+python3 -B -m unittest -v desktop.dsh_visual.test_authorization_boundaries
+(cd packages/xk-agent && npm ci --ignore-scripts --no-fund --no-audit && npm test)
+python3 -B -m unittest discover -s desktop/control -t . -q
+python3 -B desktop/qa/source_check.py
+node --test desktop/pet/tests/*.cjs
+python3 -B -m unittest discover -s site -p 'test*.py'
+git diff --check 6d421c246c341f9dc9ce85ea16622c883e1b91d2 HEAD
+```
+
+主线最终联合 355 项：352 过、3 跳（模型替身之外的 ASR 依赖、隔离 X11）。记录首轮 1 项停令用例曾提前否决；另一轮旧 CLI 的跨进程现场观测未达预期，二者未改原断言、未放宽生产时限，单独复测 2/2，此次完整重跑亦通过。另修正旧单测对本地回调列表的过期断言：现在要求两个函数可调用，实际出站字段白名单原样不动。冻结独审：8 种真实 CLI 入口组合和两项旧故障均按预期；最终代码独立 Python 8 模块 113 项，带原锁版补跑后去重为 112 通过、1 项因无隔离 X11 跳过；另 SDK 10/10。集合重叠，不相加。源码检查 39/39、桌宠 152/152、站点 12/12。旧 control 单列 174 项：167 过、6 跳、1 项因云端不许创建 AF_UNIX 显示租约而失败，基线也是如此；不是 X11 实机通过。
+
+主线按 TASKS 逐项验；融合线仅交可复用碎片。本轮[第四批源码对照](https://github.com/weiyu199173/KouWen/blob/91d1be2b058455ec1786399fc3b1403c6b259822/experiments/puzzle-assembly/WIDE-04.md)（原三批链接保留在上节）、[感知预拼](https://github.com/weiyu199173/KouWen/commit/bd566c1c212126fefdc9e13253b529a15ca61c04)、[记忆/交付预拼](https://github.com/weiyu199173/KouWen/commit/754b91462010c48a3bd12996b3d99443eb48c79b)仍不改变其里程碑。[1.8 准备矩阵](https://github.com/weiyu199173/KouWen/blob/e85db265aaa4904ec62b901033e577bc2d695cb9/experiments/p0_joint_gate/README.md) 的旧基线 138/138 只能用作起点：进入 1.8 后须按新 main 重跑，复核配置/实际收件、是否收到被授权的同一图像、正反例与发布边界，再单独决定 P0 准入。**1.8、P1、R7 和发布尚未通过。**
+
 ## 下次会话恢复卡（状态，不是第二路线图）
 
-- 当前宿主/输入安全代码冻结在 [e3bdac3](https://github.com/weiyu199173/KouWen/commit/e3bdac39949f611c51ddf918b4f3b5c0fafee14f)，实证见[本次修复](#p0-4-修复与验证)；代码改变须比对增量，不自动沿用签核。阶段 1 的 1.1–1.6 仅各自限定工程通过。**唯一下一项 1.7：逐个复核现有入口的同一委托授权、撤销、改口、过期与失败阻断**，用本轮宿主失联反例重新验证预备分支，再按 1.8 做 P0 联合准入，不开放 P1。
+- 当前授权/撤销代码冻结在 [08903bf](https://github.com/weiyu199173/KouWen/commit/08903bf526cd4947fd1108713adae44d41816158)，见[1.7 证据与限制](#17-统一授权与撤销复核)。代码变化须比对增量，不能沿用签核。1.1–1.7 仅各自限定工程通过。**唯一下一项 1.8：在该基线上联合复跑 P0 反例、复核实际收件与图像证据和真实入口安全准入条件。** P0 整体未签，不开放 P1。
 - 未完成：P0 联合准入、真人/真机/真实模型整链、未决账的人工对账，以及各平台 R7；历史实验、模拟输出、融合清单均不是成品或进度证明。
 - 开发需使用最新可信 main 和独立分支。文档、测试原始记录与提交一起审计；每阶段更新 TASKS 的当前阻塞、目标与判据和本页被改变的事实/证据，不维护多套路线。已发出的 RPC/系统输入不能靠 git revert 撤回。保留原存档、用户资料、CORE 与已有原生/界面设计；真实数据、屏幕上传、收费请求、发布与破坏性动作须获得本次合适授权。

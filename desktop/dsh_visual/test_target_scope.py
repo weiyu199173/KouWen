@@ -124,7 +124,11 @@ class TargetScopeTests(unittest.TestCase):
             model("fixture", frame, ())
         content = wire.call_args.args[2]
         self.assertEqual(set(content), {"goal", "png"})
-        self.assertEqual(set(wire.call_args.kwargs), {"timeout"})
+        # These two functions are local vetoes, not serialized model metadata.
+        # The actual outgoing field/value allow-list above remains unchanged.
+        self.assertEqual(set(wire.call_args.kwargs), {"timeout", "current", "before_write"})
+        self.assertTrue(callable(wire.call_args.kwargs["current"]))
+        self.assertTrue(callable(wire.call_args.kwargs["before_write"]))
         self.assertEqual(json.loads(content["goal"].splitlines()[-1]), dict(
             goal="fixture", width=1280, height=640, monotonicSeconds=frame.captured,
             history=[], historyPixelSize=[1344, 672]))
