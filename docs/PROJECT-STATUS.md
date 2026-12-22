@@ -349,3 +349,10 @@ python3 -B -m unittest discover -s site -p 'test*.py'
 - 当前联接代码冻结在 [c569f27](https://github.com/weiyu199173/KouWen/commit/c569f272f083950af7dbe4a8c2b5894def4e9c81)。[2.1 原小黑洞发起同一委托](#21-原小黑洞发起同一委托)仅限本机元数据发起与共享 runner 隔离验证通过；对真屏幕、真实端点和输入无授权。**唯一下一项 2.2：在原小黑洞中单独核对并绑定此次屏幕、接收方、任务范围与输入限制。** 不自动续跑或升级 2.1 票。
 - 未完成：真实端点/设备准入、真人/真机/真实模型整链、未决账的人工对账，以及各平台 R7；历史实验、模拟输出、融合清单均不是成品或进度证明。
 - 开发需使用最新可信 main 和独立分支。文档、测试原始记录与提交一起审计；每阶段更新 TASKS 的当前阻塞、目标与判据和本页被改变的事实/证据，不维护多套路线。已发出的 RPC/系统输入不能靠 git revert 撤回。保留原存档、用户资料、CORE 与已有原生/界面设计；真实数据、屏幕上传、收费请求、发布与破坏性动作须获得本次合适授权。
+
+### 2.2 分支复核记录 · 本机请求到期与重核（进行中，未签核）
+
+- 基线 `77c21c849519d64735704d759c0f4db7c1095c62`，分支 `agent/dev-82cd70af13/permission-expiry`，代码 `6be3ccf7ea68b2c2c45534f3971865246b27c7a8`。不改变主线冻结结论。原两页新增反例均失败（等待不退出、撤回后按钮隐藏）。复用准备时已有的 30 秒期限，Host 在状态读取或命令时判定到期，页面随状态更新。仅无设备或模型提供方的本机关联可重新核对，用户需重新点击，旧取消返回 409。页面断开不保证即时刷新。未定义真实授权时长。
+- 沿用上节复跑命令，npm ci 另用可写缓存 `--cache /tmp/kw-npm`。合成 DOM、真实本机 HTTP、临时档案，交接 7/7、桌宠 154/154、源码 39/39、站点 12/12、SDK 回环 10/10。无原生截图录屏、真屏幕、真实端点、费用、键鼠或 R7 证据。
+- **P0 未通过。** 初跑后台信号与依赖环境不完整，多模块失败。前台依赖就绪前曾见 test_new_revision_during_readback_never_routes_old_pixels_to_next_plan 返回 0。锁定依赖就绪后前台 `python3 -B scripts/verify_p0_joint.py` 共 367，363 过，2 个语音和 1 个 X11 未测，test_receipt_write_contention_after_device_return_preserves_unknown_boundary 期望模拟 send 一次、实际零次，未覆盖预期写锁时点。两例分别在 main 快照和本分支各独跑 5 次均过，`python3 -B -m unittest desktop.dsh_visual.test_delegation desktop.dsh_visual.test_durable_receipts` 42/42。间歇失败原因未定位，不以补跑抵消。
+- 下次先追踪上述修订与回执失败，保留原断言，再按 TASKS 2.2 核对本次屏幕、Files/Messages 接收方及留存费用、范围期限和监督输入，绑定同一修订及操作。不得启用真实权限。回退时先停止待核对请求，独立分支反向提交 6be3ccf，保留账本和未决事实。
