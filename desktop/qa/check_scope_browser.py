@@ -8,7 +8,12 @@ from desktop.dsh_visual import test_pet_scope
 
 class BrowserScope(unittest.TestCase):
     setup_app = test_pet_scope.PetScope.setup_app
-    setUp = test_pet_scope.PetScope.setUp
+    def setUp(self):
+        if self._testMethodName == 'test_uncommissioned':
+            self.modes = frozenset()
+        elif self._testMethodName == 'test_local_only_ceiling':
+            self.modes = frozenset({'local'})
+        test_pet_scope.PetScope.setUp(self)
 
     def run_scope(self, mode, decision="decline"):
         chrome = shutil.which("chromium")
@@ -37,6 +42,10 @@ class BrowserScope(unittest.TestCase):
             self.io.send.assert_not_called()
             self.assertEqual(self.api.seen, [])
             return
+        if getattr(self, 'modes', None) == frozenset({'local'}):
+            expect(get("#dsh-scope-local")).to_be_visible()
+            expect(get("#dsh-scope-send")).to_be_hidden()
+            expect(get("#dsh-scope-input")).to_be_hidden()
         get("#dsh-scope-" + mode).click()
         grant = get("#dsh-scope-grant")
         expect(grant).to_be_visible()
@@ -46,6 +55,27 @@ class BrowserScope(unittest.TestCase):
         self.assertEqual(self.api.seen, [])
         self.io.grab.assert_not_called()
         self.io.send.assert_not_called()
+        if decision == "lost":
+            events = []
+            def lose_reply(route):
+                kind = route.request.post_data_json['kind']
+                events.append(kind)
+                if kind == 'dsh_scope_grant':
+                    response = route.fetch()
+                    self.assertEqual(response.status, 200)
+                    route.fulfill(status=503, body="")
+                else:
+                    route.continue_()
+            page.route(origin + '/api/command', lose_reply)
+            grant.click()
+            expect(get("#dsh-preview-detail")).to_contain_text("已取消")
+            self.assertEqual(events.count('dsh_scope_grant'), 1)
+            self.assertEqual(events.count('dsh_preview_cancel'), 1)
+            self.assertTrue(self.host._pet_preview.attempt.scope.stop.is_set())
+            self.io.grab.assert_not_called()
+            self.io.send.assert_not_called()
+            self.assertEqual(self.api.seen, [])
+            return
         grant.click()
         if mode == "local":
             expect(get("#dsh-scope-image")).to_be_visible()
@@ -72,14 +102,19 @@ class BrowserScope(unittest.TestCase):
         self.assertEqual(self.io.send.call_count, int(decision == "accept"))
 
     def test_uncommissioned(self):
-        self.host._pet_preview._platform = None
         self.run_scope(None)
+
+    def test_lost_grant_reply(self):
+        self.run_scope("input", "lost")
 
     def test_close_before_input(self):
         self.run_scope("input", "close")
 
     def test_one_approved_step(self):
         self.run_scope("input", "accept")
+
+    def test_local_only_ceiling(self):
+        self.run_scope("local")
 
     def test_local(self):
         self.run_scope("local")
@@ -89,6 +124,48 @@ class BrowserScope(unittest.TestCase):
 
     def test_decline(self):
         self.run_scope("input")
+
+
+class NativeSessionBrowser(unittest.TestCase):
+    def test_native_session_uses_identity_only(self):
+        from contextlib import nullcontext
+        from unittest.mock import Mock, patch
+        from desktop.dsh_visual.native import ForegroundScreen, Surface
+        from desktop.dsh_visual.pet_scope import Platform
+        from desktop.host import serve_native
+        from desktop.qa.native_scope_session import session
+
+        device = Mock()
+        device.surface.return_value = Surface(43, 640, 480, 1, 12, 99)
+        device.grab.side_effect = device.send.side_effect = AssertionError('real device')
+        def runner(server):
+            with sync_playwright() as driver:
+                browser = driver.chromium.launch(executable_path=shutil.which('chromium'), headless=True)
+                page = browser.new_page(viewport={'width': 600, 'height': 800})
+                page.set_default_timeout(14000)
+                page.route('**/*', lambda route: route.continue_()
+                           if route.request.url.startswith(server.origin + '/') else route.abort())
+                page.goto(server.origin + '/#' + server.token)
+                get = page.locator
+                get('#summon').click()
+                get('#message').fill('DSH 虚构窗口')
+                for name in ('send','dsh-preview-prepare','dsh-preview-start','dsh-scope-input'):
+                    get('#' + name).click()
+                expect(get('#dsh-scope-detail')).to_contain_text('隔离验收-合成图及模拟输入')
+                get('#dsh-scope-grant').click()
+                get('#dsh-scope-accept').click()
+                expect(get('#dsh-scope-detail')).to_contain_text('本轮已结束', timeout=14000)
+                browser.close()
+
+        with patch.object(Platform, 'open', side_effect=lambda platform: ForegroundScreen(device)), \
+                patch.object(Platform, 'screen_lease', side_effect=nullcontext), \
+                session() as (server, counts):
+            serve_native(server, runner)
+        self.assertEqual(counts['simulated_steps'], 1)
+        self.assertEqual(counts['loopback_requests'], 2)
+        self.assertGreater(counts['synthetic_frames'], 0)
+        device.grab.assert_not_called()
+        device.send.assert_not_called()
 
 
 if __name__ == "__main__":

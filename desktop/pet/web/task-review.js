@@ -267,6 +267,15 @@
         scopeTimer=setTimeout(expire,Math.max(1,Math.ceil(scopeUntil-performance.now())))},Math.max(1,Math.ceil(scopeUntil-performance.now())));
     }
   }
+  function lostScope(){
+    // An ambiguous reply never means consent. Retire private media, stop
+    // presence replies and veto this exact association without resubmission.
+    const owner=local;
+    clearPermission();
+    permission={phase:'lost'};
+    drawPermission();
+    if(owner)send('dsh_preview_cancel',{...owner.id,offerId:owner.token},()=>{});
+  }
   function pollScope(){
     if(permissionTimer!==null)clearTimeout(permissionTimer);
     if(!owned()||!permission?.scopeId||permissionBusy||expirePermission())return;
@@ -282,7 +291,7 @@
              typeof x.presenceId==='string'&&/^[a-f0-9]{32}$/.test(x.presenceId))
             send('dsh_scope_presence',{...owner.id,offerId:owner.token,scopeId:old.scopeId,presenceId:x.presenceId},()=>{});
         }
-        else {clearPermission();drawPermission();return}
+        else {lostScope();return}
         drawPermission();
         if(permission&&!['finished','local_viewed','unavailable','cancelled','expired','disconnected'].includes(permission.phase))pollScope();
       });
@@ -298,7 +307,9 @@
       return (names[a.action]||'未识别的提议')+args+'。画面依据：'+(a.evidence||'未提供')+'。预期变化：'+(a.expected||'未提供');
     };
     let msg='';
-    if(x?.phase==='expired'){msg='本次核对或许可已过期，已隐藏画面，不能确认或继续。已发出的内容不能撤回。'+(x.uncertainInput===true?'此笔输入可能已执行，先核实，不要重试。':'')}else if(x){
+    if(x?.phase==='lost'){
+      msg='无法核对授权状态，已请求撤回。已发出的内容或输入请先核实，不要重试。';
+    }else if(x?.phase==='expired'){msg='本次核对或许可已过期，已隐藏画面，不能确认或继续。已发出的内容不能撤回。'+(x.uncertainInput===true?'此笔输入可能已执行，先核实，不要重试。':'')}else if(x){
       const target=x.target||'尚未取得前台范围';let what='';
       if(x.phase==='selecting')what='只核对窗口身份，请切到目标，再返回此处；尚未读取或发送。';
       else if(x.phase==='offered')what='尚未授权。核对后如同意，请在 3 秒内切回同一窗口；不自动激活窗口。';
@@ -306,7 +317,7 @@
       else if(x.phase==='step')what='以下是待核对的单步提议；不是操作回执。';
       else if(x.phase==='finished')what='本轮已结束。结果：'+(x.outcome==='user_verified'?'用户另行核实本轮目标':x.outcome==='input_outcome_unknown'?'输入可能已交付，结果未知。先核对，不要重发':'未核实目标达成')+'。已发送或已提交的内容不会被撤回。';
       else if(x.phase==='local_viewed')what='已取得一张本机整屏；没有网络发送或输入。';
-      else if(x.phase==='unavailable')what='本次通道不可用。若已发出数据或逐步核准过输入，结果可能未知；先核实，不要重发或重试。正式云接收与费用未开放。';
+      else if(x.phase==='unavailable')what='本次通道不可用。若已发出数据或逐步核准过输入，结果可能未知；先核实，不要重发或重试。';
       else if(x.phase==='disconnected')what='本机核对页失联，许可已停。已发送的不能撤回，输入结果不明时先核实，不要重试。';
       else if(x.phase==='expired')what='许可已过期，不能继续，已发送的请求不能撤回。';
       else what='本次已停止或等待本机核对，未确认结果。';
@@ -330,7 +341,7 @@
       const b=$('dsh-scope-'+action);if(!b)continue;
       const selecting=Object.hasOwn(scopes,action);
       const allowed=Array.isArray(view?.scopeModes)&&view.scopeModes.includes(action);
-      b.hidden=box.hidden||(selecting&&!allowed)||(selecting?!!x&&['accepted','step','observation','finished'].includes(x.phase):
+      b.hidden=box.hidden||x?.phase==='lost'||(selecting&&!allowed)||(selecting?!!x&&['accepted','step','observation','finished'].includes(x.phase):
                        action==='grant'?x?.phase!=='offered':x?.phase!=='step'||!x?.actionId);
       b.disabled=permissionBusy;
       if(action==='accept'&&x?.action)b.textContent=x.action.action==='done'?'我另行核实本轮目标达成':'仅允许这一步，随后切回原窗口';
@@ -354,8 +365,12 @@
         send('dsh_scope_'+kind,p,(ack,offer)=>{
           if(!owned()||local!==owner||epoch!==permissionEpoch)return;
           permissionBusy=false;
+          if(ack!=='accepted'){lostScope();return}
           if(selecting){
-            if(ack==='accepted'&&same(offer,bound)&&offer.mode===action&&typeof offer.scopeId==='string'&&/^[a-f0-9]{32}$/.test(offer.scopeId))receiveScope(offer,started);
+            if(!same(offer,bound)||offer.mode!==action||typeof offer.scopeId!=='string'||!/^[a-f0-9]{32}$/.test(offer.scopeId)){
+              lostScope();return
+            }
+            receiveScope(offer,started);
           }else if(permission){permission={...permission,phase:'waiting',actionId:null,action:null,image:null}}
           drawPermission();pollScope();
         });

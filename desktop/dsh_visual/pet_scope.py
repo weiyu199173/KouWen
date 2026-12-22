@@ -242,9 +242,13 @@ def scope_command(lane,h,p):
         if s.used and (s.phase in ('accepted','step','observation') or s.uncertain_input) and time.monotonic()>=s.page_until:
             s.retire();s.phase='disconnected'
         if kind=='dsh_scope_read':
-            if 'scopeId' in p:
-                if not proof(s.token,p['scopeId']):return None
-                if s.used and not s.stop.is_set():s.page_until=min(s.active_until,time.monotonic()+1.5)
+            if 'scopeId' not in p:
+                # A local association may observe completion but cannot recover
+                # the grant, step proof, private target, pixels or heartbeat.
+                return {'permissionScope': dict(phase=s.phase, uncertainInput=s.uncertain_input,
+                                                image=None, actionId=None)}
+            if not proof(s.token,p['scopeId']):return None
+            if s.used and not s.stop.is_set():s.page_until=min(s.active_until,time.monotonic()+1.5)
             return {'permissionScope':s.detail(a)}
         if not proof(s.token,p['scopeId']):return None
         if kind=='dsh_scope_presence':

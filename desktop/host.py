@@ -2621,8 +2621,12 @@ def _check_web_assets(*, timeline):
             raise RuntimeError(f"缺少或无法读取随附的桌宠界面文件：{filename}。请核对源码或离线包是否完整。")
 
 
-def main():
+def main(*, scope_access=None):
+    # Deployment may provide a reviewed ceiling. CLI, page and text-model
+    # configuration cannot enable screen access or choose a visual account.
     if sys.argv[1:2] == ["--visual"]:
+        if scope_access is not None:
+            raise SystemExit("桌宠授权配置不能转交独立视觉入口。")
         from desktop.control.cli import main as visual
         args = sys.argv[2:]
         if args[:1] == ["--dsh"]:
@@ -2665,6 +2669,11 @@ def main():
     ui.add_argument("--native", action="store_true", help="试运行平台原生浮窗；不开外部浏览器")
     p.add_argument("--print-local-url", action="store_true", help="仅供受控验收：向标准输出打印本地会话链接")
     a = p.parse_args()
+    if scope_access is not None:
+        from desktop.dsh_visual.pet_scope import ScopeAccess
+        if (type(scope_access) is not ScopeAccess or not a.native or not a.dsh
+                or a.timeline or a.print_local_url or a.vision_pixel_review):
+            p.error("分项核对仅用于独立的原生 DSH 桌宠会话。")
     if a.dsh_project is not None:
         try:
             dsh_project.validate(a.dsh_project)
@@ -2738,7 +2747,7 @@ def main():
             p.exit(2, "桌宠未启动：本机档案须存放在仅当前用户可访问的位置，不能使用符号链接。"
                       "没有自动改动已有档案或权限。请先核对档案设置。\n")
         core = Host(assistant, monitor_stop=a.monitor_stop, hermes=gateway, dsh=dsh, dsh_project_name=a.dsh_project,
-                    vision_provider=vision_provider,
+                    vision_provider=vision_provider, scope_access=scope_access,
                     timeline=a.timeline, plan_fixture=canned_stream if a.plan_preview_fixture else None)
         if a.voice_model_dir:
             core.configure_voice(a.voice_model_dir, a.wake_model_dir, partials=a.voice_partials)

@@ -44,6 +44,17 @@ class AccessTests(TestCase):
         self.assertIsNone(self.call('dsh_scope_grant', scopeId=old))
         self.assertEqual(self.counters(), (0, 0, 0))
 
+    def test_local_association_alone_cannot_retrieve_private_scope(self):
+        self.bind()
+        token = self.prepared('local')
+        brief = self.call('dsh_scope_read')['permissionScope']
+        self.assertEqual(brief['phase'], 'offered')
+        self.assertNotIn('scopeId', brief)
+        self.assertNotIn('goal', brief)
+        self.assertNotIn('target', brief)
+        self.assertIsNone(self.call('dsh_scope_read', scopeId='0' * 32))
+        self.assertEqual(self.call('dsh_scope_read', scopeId=token)['permissionScope']['scopeId'], token)
+
     def test_host_stop_retires_private_scope(self):
         self.bind()
         token = self.prepared('local')
@@ -114,3 +125,33 @@ class AccessTests(TestCase):
 
     def test_cancel_between_connect_and_write(self):
         self.service(200, cancel_at_connect=True)
+
+
+class Provisioning(TestCase):
+    def test_only_injected_native_dsh_gets_modes(self):
+        import os
+        import sys
+        from tempfile import TemporaryDirectory
+        from desktop import host
+
+        seen = []
+
+        def runner(server):
+            seen.append(server.core._pet_preview.modes)
+
+        for access in (None, ScopeAccess(Platform())):
+            with TemporaryDirectory() as folder, \
+                    mock.patch.object(sys, 'argv', ['desktop.host', '--native', '--dsh', '--profile', folder]), \
+                    mock.patch.dict(os.environ, {'DEEPSEEK_API_KEY': 'offline-fixture'}), \
+                    mock.patch.object(host, '_prepare_native', return_value=runner):
+                host.main(scope_access=access)
+        self.assertEqual(seen, [frozenset(), frozenset({'local'})])
+
+    def test_other_entries_reject_injection(self):
+        import sys
+        from desktop import host
+        for flags in ('--visual', '--native', '--dsh', '--native --dsh --print-local-url',
+                      '--native --dsh --timeline', '--native --dsh --vision-pixel-review'):
+            with self.subTest(flags=flags), mock.patch.object(sys, 'argv', ['desktop.host', *flags.split()]), \
+                    mock.patch.object(sys, 'stderr'), self.assertRaises(SystemExit):
+                host.main(scope_access=ScopeAccess(Platform()))

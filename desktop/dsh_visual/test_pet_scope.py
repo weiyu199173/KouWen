@@ -304,7 +304,7 @@ class PetScope(unittest.TestCase):
         self.assertIsNone(self.call('dsh_scope_grant',scopeId=token))
         self.assertIsNone(self.call('dsh_scope_step',scopeId=token,actionId=token,accept=True))
         self.wait(lambda:self.host._pet_preview.attempt.scope.phase=='step')
-        action=self.call('dsh_scope_read')['permissionScope']['actionId']
+        action=self.call('dsh_scope_read',scopeId=token)['permissionScope']['actionId']
         self.assertEqual(self.call('dsh_scope_step',scopeId=token,actionId=action,accept=False),{})
         self.assertIsNone(self.call('dsh_scope_step',scopeId=token,actionId=action,accept=True))
         self.wait_for_terminal('finished')
@@ -364,7 +364,7 @@ class PetScope(unittest.TestCase):
         self.io.send.side_effect=uncertain
         self.assertEqual(self.call('dsh_scope_grant',scopeId=token),{})
         self.wait(lambda:self.host._pet_preview.attempt.scope.phase=='step')
-        action=self.call('dsh_scope_read')['permissionScope']['actionId']
+        action=self.call('dsh_scope_read',scopeId=token)['permissionScope']['actionId']
         self.assertEqual(self.call('dsh_scope_step',scopeId=token,actionId=action,accept=True),{})
         self.assertTrue(attempted.wait(3))
         # This page was killed: it cannot issue further private reads, including while
@@ -390,7 +390,7 @@ class PetScope(unittest.TestCase):
         self.io.send.side_effect=hold_reader
         self.assertEqual(self.call('dsh_scope_grant',scopeId=token),{})
         self.wait(lambda:self.host._pet_preview.attempt.scope.phase=='step')
-        action=self.call('dsh_scope_read')['permissionScope']['actionId']
+        action=self.call('dsh_scope_read',scopeId=token)['permissionScope']['actionId']
         self.assertEqual(self.call('dsh_scope_step',scopeId=token,actionId=action,accept=True),{})
         self.assertTrue(attempted.wait(3))
         self.wait(lambda:self.host._pet_preview.attempt.scope.uncertain_input)
