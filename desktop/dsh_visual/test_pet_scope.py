@@ -91,7 +91,7 @@ class PetScope(unittest.TestCase):
         deadline=time.monotonic()+7
         while time.monotonic()<deadline:
             if f():return
-            time.sleep(.03)
+            time.sleep(.12)
         self.fail('condition did not settle; phase='+str(getattr(getattr(self.host._pet_preview.attempt,'scope',None),'phase',None))+' reads/writes/input='+str(self.counters()))
     def prepared(self,mode):
         reply=self.call('dsh_scope_prepare',mode=mode)['permissionScope']
@@ -101,7 +101,7 @@ class PetScope(unittest.TestCase):
     def watching(self):
         done=threading.Event()
         def poll():
-            while not done.wait(.06):
+            while not done.wait(.21):
                 token=self.watch_token
                 scope=self.call('dsh_scope_read',scopeId=token) if token else None
                 if scope and (nonce:=scope['permissionScope']['presenceId']):
@@ -208,3 +208,23 @@ class PetScope(unittest.TestCase):
         self.wait(lambda:self.call('dsh_scope_read')['permissionScope']['phase']=='disconnected')
         self.assertEqual([path for path,_ in self.api.seen],['/v1/files'])
         self.io.send.assert_not_called()
+
+    @unittest.skipUnless(SDK.is_dir(),'locked local SDK not installed')
+    def test_unknown_input_then_page_dies_no_new_local_review_capture(self):
+        import sqlite3,time
+        self.bind();token=self.prepared('input');end_watch=self.watching();attempted=threading.Event();counts=[]
+        def uncertain(*_):
+            counts.append(self.counters());end_watch.set();attempted.set()
+            raise OSError('synthetic unconfirmed post')
+        self.io.send.side_effect=uncertain
+        self.assertEqual(self.call('dsh_scope_grant',scopeId=token),{})
+        self.wait(lambda:self.call('dsh_scope_read')['permissionScope']['phase']=='step')
+        action=self.call('dsh_scope_read')['permissionScope']['actionId']
+        self.assertEqual(self.call('dsh_scope_step',scopeId=token,actionId=action,accept=True),{})
+        self.assertTrue(attempted.wait(3))
+        self.wait(lambda:self.call('dsh_scope_read')['permissionScope']['phase']=='disconnected')
+        time.sleep(.2)
+        self.assertEqual(self.counters(),counts[0])
+        self.assertEqual(counts[0][1:],(2,1))
+        with sqlite3.connect(self.app.path) as db:
+            self.assertEqual(db.execute('SELECT state FROM visual_input_receipt').fetchall(),[('unknown',)])

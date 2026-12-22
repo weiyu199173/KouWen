@@ -48,7 +48,8 @@ def target(screen):
 class BoundScreen:
     """Never grab a replacement target to determine whether it has changed."""
     requires_target_scope=True
-    def __init__(self,screen,bound,live,input_enabled,present):
+    def __init__(self,screen,bound,live,input_enabled,present,owner):
+        self.owner=owner
         self.present=present
         self.raw,self.bound,self.live,self.input_enabled=screen,bound,live,input_enabled
     @property
@@ -60,7 +61,7 @@ class BoundScreen:
     def current(self):
         return self.live() and target(self.raw)==self.bound and self.live()
     def capture(self):
-        if not self.present() or not self.current():raise PermissionError('scope changed')
+        if not self.present() or not self.owner() or not self.current():raise PermissionError('scope changed')
         # Bind the actual pre-grab Surface, not just the preceding sample.
         self.raw.frame=self.raw._capture(active=self.current,expected=self.bound)
         if self.raw.frame is None or not self.current():raise PermissionError('scope changed')
@@ -70,7 +71,10 @@ class BoundScreen:
     def review_capture_is_current(self,frame):
         return self.current() and self.raw.review_capture_is_current(frame) and self.live()
     def capture_for_review(self,previous,active):
-        return self.raw.capture_for_review(previous,lambda:active() and self.current()) if self.current() else None
+        # An uncertain previous input does not authorize even a local follow-up
+        # observation on an abandoned page. Never put this gate on resource release.
+        if not active() or not self.present() or not self.owner() or not active() or not self.current():return None
+        return self.raw.capture_for_review(previous,lambda:active() and self.current())
     def supports_visible_text(self,frame,text):
         f=getattr(self.raw,'supports_visible_text',None)
         return self.input_enabled and self.current() and callable(f) and f(frame,text)
@@ -250,7 +254,7 @@ def operate(lane,h,a,s):
             answer=replied and s.request_id is None and live_locked(lane,h,a,s)
             if not answer:
                 s.request_id=None;s.retire();s.phase='disconnected'
-            return answer
+        return answer
     try:
         if s.stop.wait(s.provider.focus_delay) or not active() or not delegation.responsive(a.app,a.task) or not active():
             raise PermissionError('owner lost')
@@ -258,7 +262,7 @@ def operate(lane,h,a,s):
         def source():
             if not present() or not active():raise PermissionError
             with s.provider.screen_lease(),closing(s.provider.open()) as raw:
-                screen=BoundScreen(raw,s.surface,active,s.mode=='input',present)
+                screen=BoundScreen(raw,s.surface,active,s.mode=='input',present,lambda:delegation.responsive(a.app,a.task))
                 if not screen.current():raise PermissionError('original foreground required')
                 def make_model(stop,bound,owner_check):
                     if not active():raise PermissionError
