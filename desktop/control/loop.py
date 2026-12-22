@@ -6,6 +6,7 @@ import time
 
 from .readback import HOST_MONOTONIC, TargetScope, scope_issue, shows_after_dispatch
 from .request_wait import WaitDeadline
+from .effect_boundary import PendingPreviousInput
 
 
 @dataclass(frozen=True)
@@ -276,6 +277,8 @@ def run(goal, screen, decide, confirm, stopped, *, steps=5, clock=time.monotonic
                 return "unverified"
         try:
             submitted = screen.apply(frame, choice, stopped)
+        except PendingPreviousInput:
+            return "pending_previous_input"
         except InputOutcomeUnknown:
             offer_unknown_review(screen, frame, stopped, clock, review_unknown, dispatched_by=clock())
             return "input_outcome_unknown"

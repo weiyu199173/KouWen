@@ -8,6 +8,7 @@ import secrets
 import sqlite3
 
 from desktop.assistant.session import Assistant
+from desktop.assistant import visual_effects
 
 QUERY = "查看看屏进度"
 SAVE = "保存看屏下一项"
@@ -16,7 +17,7 @@ _LIVE = {
     "open": "任务已启动，尚未记录模型请求。",
     "waiting_model": "准备请求或等待视觉模型回复。",
     "waiting_after_observation": "已看到新画面有变化，结果未核实；准备请求或等待模型重新判断。",
-    "reviewing": "准备或等待本机核对，未执行当前提议。",
+    "reviewing": "最后记录为准备或等待本机核对；这不能证明尚未投递。",
     "reading_back": "已向本机输入系统提交操作，待读回；应用结果未核实。",
 }
 _LIVE_SLOTS = ",".join("?" for _ in _LIVE)
@@ -70,6 +71,7 @@ class _Stamp:
     identity: tuple
     project: str | None
     view: _View | None
+    effects: tuple = ()
 
 
 def _valid_link(link):
@@ -123,7 +125,7 @@ def _stamp_in(db, identity, project):
     view = _view(db)
     if view is not None and (view.link[2] if view.link else None) != project:
         view = None
-    return _Stamp(identity, project, view)
+    return _Stamp(identity, project, view, visual_effects.receipts(db, project))
 
 
 def _bind_view(db, serial, run, link):
@@ -204,6 +206,18 @@ def _begin(app, *, dsh, task=None):
         if (_table(db, "visual_checkpoint") and
                 db.execute("SELECT 1 FROM visual_checkpoint WHERE slot=1").fetchone() and _view(db) is None):
             raise UnresolvedVisualOwnership()
+        # Migrate only a demonstrably owned legacy row. The old pre/post
+        # callback cannot prove absence of an effect (even at "reviewing").
+        if not visual_effects.available(db):
+            prior = _view(db)
+            visual_effects.setup(db)
+            if prior is not None and prior.outcome not in ("open", "forgotten", "user_verified"):
+                prior_task, prior_rev, prior_project = prior.link or (None, None, None)
+                db.execute("""INSERT INTO visual_input_receipt(run,step,serial,task_id,revision,project,state)
+                              VALUES(?,0,?,?,?,?, 'legacy_unknown')""",
+                           (prior.run,prior.serial,prior_task,prior_rev,prior_project))
+                if prior_task is not None:
+                    db.execute("INSERT INTO visual_input_hold VALUES(?,?,?)", (prior_task,prior_rev,prior.run))
         if task is not None and claimed_in(db, task):
             raise ValueError("visual revision has already been attached; do not replay")
         db.execute("""CREATE TABLE IF NOT EXISTS visual_checkpoint(
@@ -240,7 +254,7 @@ def _begin(app, *, dsh, task=None):
 
     def selected(db):
         return (owned(db) and (marker is None or not _latched(marker))
-                and db.execute("SELECT requested FROM dsh_visual_veto WHERE slot=1 AND nonce=?", (nonce,)).fetchone() == (0,)
+                and (not dsh or db.execute("SELECT requested FROM dsh_visual_veto WHERE slot=1 AND nonce=?", (nonce,)).fetchone() == (0,))
                 and (task is None or delegation.current_in(app, db, task)))
 
     def running(db):
@@ -267,6 +281,8 @@ def _begin(app, *, dsh, task=None):
             if db is not None:
                 db.close()  # read-only checks in this transaction
 
+    effect_gate.reserve = visual_effects.Journal(app, path, nonce, serial, link, running).reserve
+
     def revoked():
         # A backup restored at the same path may retain the same run nonce.
         if not app._profile_file_current(path):
@@ -284,13 +300,37 @@ def _begin(app, *, dsh, task=None):
         # in the foreground capture, review or stop path.
         sql = f"""UPDATE visual_checkpoint SET outcome=?
             WHERE slot=1 AND nonce=? AND outcome IN ({_LIVE_SLOTS})"""
-        ok = _owned_update(app, path, sql, (outcome, nonce, *_LIVE), guard=selected if task is not None else owned)
+        def recordable(db):
+            if not (selected(db) if task is not None else owned(db)):
+                return False
+            return (outcome != "user_verified" or not db.execute(
+                "SELECT 1 FROM visual_input_receipt WHERE run=? AND state IN ('intent','unknown') LIMIT 1",
+                (nonce,)).fetchone())
+        ok = _owned_update(app, path, sql, (outcome, nonce, *_LIVE), guard=recordable)
         if not ok and task is not None and not live:
             # An input may already have crossed the local commit gate. Never turn
             # stale success into a verified outcome; only retire our own old nonce.
             _owned_update(app, path, sql, ("interrupted", nonce, *_LIVE), guard=lambda db: owned(db) and not selected(db))
+        if ok and not live and outcome == "user_verified":
+            # This is a scoped, human-verified GOAL receipt, not a per-input
+            # proof. An independent transaction may fail conservatively.
+            with closing(sqlite3.connect(path.as_uri()+"?mode=rw", uri=True, timeout=0)) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                if (not app._profile_file_current(path) or not owned(db)
+                        or _view(db).outcome != "user_verified" or (dsh and not selected(db))):
+                    return False
+                # Never clear an ambiguous posting (even if a caller returns
+                # stale/model-only success). The real run cannot verify it.
+                if db.execute("SELECT 1 FROM visual_input_receipt WHERE run=? AND state IN ('intent','unknown')",
+                              (nonce,)).fetchone():
+                    return False
+                db.execute("UPDATE visual_input_receipt SET goal_verified=1 WHERE run=?", (nonce,))
+                db.execute("DELETE FROM visual_input_hold WHERE run=?", (nonce,))
+                if not app._profile_file_current(path):
+                    raise ValueError("profile changed")
         return ok
 
+    record.input_fence = effect_gate
     if task is not None:
         return record, revoked, effect_gate
     return (record, revoked) if dsh else record
@@ -374,8 +414,9 @@ def read(app, path, stamp=None, *, project=None):
         if stamp is not None and current != stamp:
             raise ValueError("visual checkpoint changed")
         view = current.view
+        facts = visual_effects.describe(current.effects)
         if view is None or view.outcome == "forgotten":
-            return _NONE
+            return _NONE + facts
         # Select the private body only after proving ownership, in the same snapshot.
         item = (db.execute("SELECT next_item FROM visual_checkpoint WHERE slot=1").fetchone()[0]
                 if _has_column(db) else None)
@@ -392,13 +433,13 @@ def read(app, path, stamp=None, *, project=None):
     if outcome in _LIVE:
         return (f"本机第 {serial} 次已记录的看屏任务{label}：尚无结束回执。"
                 f"最后记录：{_LIVE[outcome]}这条记录不能确认任务仍在运行。"
-                "如需停止，请回原看屏终端按 Ctrl+C。此处只查询，不操作电脑。")
+                "如需停止，请回原看屏终端按 Ctrl+C。此处只查询，不操作电脑。" + facts)
     if outcome not in _TERMINAL:
         raise ValueError("unknown visual receipt")
     saved = ("\n你录入的下一项（未执行、未核实）：" + item) if item is not None else ""
     help_text = f"\n可输入「{SAVE} {serial}：一句待办」保存或替换本机下一项；"
     return (f"本机第 {serial} 次已记录的看屏任务{label}：{_TERMINAL[outcome]}{saved}\n"
-            f"{_NEXT}{help_text}输入「{FORGET} {serial}」可删除本条和下一项。新运行会替换这条记录和下一项。")
+            f"{_NEXT}{help_text}输入「{FORGET} {serial}」可删除本条和下一项。新运行会替换阶段与下一项；最小动作回执保留在原项目，可按轮次忘掉。" + facts)
 
 
 def is_mutation(text):
@@ -416,6 +457,20 @@ def mutate(app, path, stamp, text, gate, *, project=None):
                                              or item.endswith(("？", "?"))))):
         return "请查看进度后按明确格式输入编号和一句待办，或明确输入忘掉指令；没有修改。"
     serial = int((add or forget)[1])
+    if (forget and isinstance(stamp, _Stamp) and stamp.project == project
+            and (stamp.view is None or stamp.view.serial != serial)
+            and any(row[1] == serial for row in stamp.effects)):
+        with closing(sqlite3.connect(path.as_uri()+"?mode=rw", uri=True, timeout=.035)) as db, db:
+            db.execute("PRAGMA secure_delete=ON")
+            db.execute("BEGIN IMMEDIATE")
+            with gate():
+                if _stamp_in(db, _scope(app, path), project) != stamp:
+                    return _CHANGED
+                db.execute("DELETE FROM visual_input_receipt WHERE project IS ? AND serial=?", (project, serial))
+                if _scope(app, path) != stamp.identity:
+                    raise ValueError("profile changed")
+                db.commit()
+        return "已忘掉所选历史动作回执。未重发或恢复旧许可。"
     if (not isinstance(stamp, _Stamp) or stamp.project != project or stamp.view is None
             or stamp.view.serial != serial or stamp.view.outcome == "forgotten"):
         return _CHANGED
@@ -452,8 +507,10 @@ def mutate(app, path, stamp, text, gate, *, project=None):
                     raise ValueError("visual checkpoint changed")
             else:
                 display = _bind_view(db, serial, expected.run, expected.link)
+            if forget and visual_effects.available(db):
+                db.execute("DELETE FROM visual_input_receipt WHERE run=? AND project IS ?", (expected.run, project))
             saved = _View(serial, expected.run, new_outcome, expected.link, display)
-            if _stamp_in(db, _scope(app, path), project) != _Stamp(stamp.identity, project, saved):
+            if _stamp_in(db, _scope(app, path), project) != _Stamp(stamp.identity, project, saved, visual_effects.receipts(db, project)):
                 raise ValueError("visual checkpoint changed")
             db.commit()
             if _scope(app, path) != stamp.identity:

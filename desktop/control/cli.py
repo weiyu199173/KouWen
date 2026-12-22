@@ -388,6 +388,8 @@ def main(argv=None, *, begin_progress=None):
             if not goal:
                 return 0
             finish_progress = begin_progress() if begin_progress is not None else None
+            if finish_progress is not None:
+                screen.effect_gate = finish_progress.input_fence
             time.sleep(3)
 
             samples = []

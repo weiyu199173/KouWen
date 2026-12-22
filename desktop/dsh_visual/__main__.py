@@ -187,6 +187,7 @@ def main(argv=None):
                     from desktop.assistant.visual_progress import UnresolvedVisualOwnership, begin
                     try:
                         record, stop.revoked = begin(args.progress_profile.expanduser().absolute(), dsh=True)
+                        screen.effect_gate = record.input_fence
                     except UnresolvedVisualOwnership:
                         print("旧看屏记录归属无法核实，原记录已保留。请先核对并备份档案；本次未发送或输入。", file=sys.stderr)
                         return 1

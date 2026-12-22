@@ -114,7 +114,9 @@ class X11:
                     failure = exc
 
         gate = getattr(self, "effect_gate", None)
-        fence = None
+        from .effect_boundary import boundary
+        ticket = fence = None
+        moved = False
         db.grab_server()
         try:
             ready = (frame is self.frame and not stopped() and self._pixels() == self.last
@@ -127,19 +129,25 @@ class X11:
                          and all(type(byte) is int and byte == 0 for byte in keys)
                          and not stopped() and 0 <= time.monotonic()-frame.captured < 30)
             if ready and gate is not None:
-                scope = gate()
-                ready = scope.__enter__()
+                scope = boundary(gate)
+                ticket = scope.__enter__()
+                ready = ticket.allowed
                 fence = scope  # keep the fence across unconditional device cleanup/sync
                 ready = ready and not stopped()
             if ready:
                 self.frame = None
                 if kind != "key":
+                    moved = True
+                    if ticket is not None:
+                        ticket.started = True
                     self.xtest.fake_input(db, X.MotionNotify, x=choice["x"], y=choice["y"])
                 if not stopped():
                     db.set_error_handler(note_protocol_error)
                     watching_errors = True
                     if not stopped():
                         # XTEST is queued. The fence spans the final sync too.
+                        if ticket is not None:
+                            ticket.started = True
                         delivery_started = True
                         self.xtest.fake_input(db, press, code)
         except Exception as exc:
@@ -160,8 +168,9 @@ class X11:
                                 cleanup(db.set_error_handler, None)
                         finally:
                             if fence is not None:
+                                ticket.completed = delivery_started and failure is None and not protocol_error
                                 fence.__exit__(None, None, None)
-        if delivery_started and (failure is not None or protocol_error):
+        if (delivery_started and (failure is not None or protocol_error)) or (ticket is not None and moved and not delivery_started):
             raise InputOutcomeUnknown("X11 input delivery not confirmed") from failure
         if failure is not None:
             raise failure

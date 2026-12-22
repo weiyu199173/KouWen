@@ -7,6 +7,7 @@ from dataclasses import dataclass
 _SUBMITTED = "已向本机输入系统提交操作，应用结果未核实。"
 _CHECK = "本次已停止，不会重发。请先核实原窗口中的实际结果，未核实前不要重复操作。"
 READBACK_NOTICES = {
+    "pending_previous_input": "此委托还有未核实的旧动作，未投递新输入；请先核对原应用，勿重发。",
     "readback_focus_changed": _SUBMITTED + "前后两次观察的焦点指向不同窗口。这不能证明是操作打开的对话框，也不能证明是人为切窗。" + _CHECK,
     "readback_geometry_changed": _SUBMITTED + "前后两次观察的桌面尺寸不同，无法归属结果。" + _CHECK,
     "readback_focus_unbound": _SUBMITTED + "至少一次未能确定焦点窗口，不能断言发生了切窗。" + _CHECK,
