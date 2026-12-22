@@ -81,6 +81,13 @@ class Perception:
     def playback_epoch(self):
         return self._play if self._open else None
 
+    def owns_observation(self, epoch, observed_ns, *, revision=None, surface=None):
+        """Read-only integration fence; not authority to submit, play or control input."""
+        return (self._open and epoch is self._capture and _integer(observed_ns)
+                and observed_ns >= self._start
+                and (revision is None or _integer(revision, 1) and revision == self._revision)
+                and (surface is None or type(surface) is Surface and surface.valid() and surface == self._surface))
+
     def _tick(self, now):
         if not self._time(now) or now.ns < self._now:
             return False
