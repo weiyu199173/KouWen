@@ -303,10 +303,26 @@ def _begin(app, *, dsh, task=None):
                 finish("not_sent")
                 return None
             # A long native ready()/display-server delay after the one-shot
-            # owner reply also vetoes the old proposal. No blocking handshake
-            # while holding the X server or the existing SQLite input fence.
+            # owner reply also vetoes the old proposal. Initial full handshake
+            # remains outside all device/SQLite gates.
             until = time.monotonic_ns() + 200_000_000
-            finish.owner_current = lambda: time.monotonic_ns() < until and delegation.current(app, task)
+            def within():
+                return time.monotonic_ns() < until and delegation.current(app, task) and time.monotonic_ns() < until
+            def final_ack():
+                # Last check AFTER expensive platform readiness, not an old
+                # heartbeat. The answering Host uses a nonblocking lock and
+                # read-only metadata. Do not wait on HTTP, UI, stop or SDK.
+                nonlocal until
+                from . import host_life
+                started = time.monotonic_ns()
+                if not within() or not host_life.challenge(app, task, final=True):
+                    return False
+                # Scheduling or a slow last foreground sample must not turn
+                # a positive short response into a reusable dispatch window.
+                until = min(until, started + int(host_life.FINAL_SECONDS * 1e9),
+                            time.monotonic_ns() + 20_000_000)
+                return within()
+            finish.owner_current, finish.owner_confirm = within, final_ack
         return finish
     effect_gate.reserve = reserve
 

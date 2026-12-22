@@ -137,6 +137,8 @@ class X11:
                     ready = scope.__enter__()
                     fence = scope  # keep the fence across unconditional device cleanup/sync
                     ready = ready and not stopped() and ticket.owner_current()
+                    if ready and kind != "key":
+                        ready = ticket.owner_confirm() and not stopped() and ticket.owner_current()
                 if ready:
                     self.frame = None
                     if kind != "key":
@@ -146,7 +148,7 @@ class X11:
                     if not stopped():
                         db.set_error_handler(note_protocol_error)
                         watching_errors = True
-                        if not stopped() and ticket.owner_current():
+                        if not stopped() and ticket.owner_confirm() and not stopped() and ticket.owner_current():
                             # XTEST is queued. The fence spans the final sync too.
                             ticket.started = True
                             delivery_started = True

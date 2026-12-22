@@ -262,6 +262,33 @@ finally:
         self.assertIsNone(delegation.latest(copy,"项目甲"))
         self.assertFalse(delegation.current(copy,self.target))
 
+    @unittest.skipUnless(hasattr(signal,"SIGSTOP"),"requires process suspension")
+    def test_owner_freezes_inside_last_native_ready_before_dispatch_cannot_post(self):
+        def ready(*_):
+            if self.fx.io.ready.call_count == 2:
+                os.kill(self.owner.pid,signal.SIGSTOP)
+            return True
+        self.fx.io.ready.side_effect=ready
+        self.fx.launch()
+        self.fx.io.send.assert_not_called()
+        self.assertEqual(len(self.fx.requests),1)
+        self.assertNotEqual(self.fx.outcome(),"user_verified")
+
+    @unittest.skipUnless(hasattr(signal,"SIGSTOP"),"requires process suspension")
+    def test_owner_freezes_during_x11_final_keymap_before_first_event(self):
+        from desktop.dsh_visual.test_delegation import device
+        _,revoked,fence=visual_progress.begin_linked(self.app,self.target)
+        x=device([0]*32);x.effect_gate=fence
+        def keys():
+            os.kill(self.owner.pid,signal.SIGSTOP)
+            return [0]*32
+        x.db.query_keymap.side_effect=keys
+        self.assertFalse(x.apply(x.frame,{"action":"key","key":"Tab"},revoked))
+        x.xtest.fake_input.assert_not_called()
+        x.db.ungrab_server.assert_called_once();x.db.sync.assert_called_once()
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT state FROM visual_input_receipt").fetchall(),[("not_sent",)])
+
     def test_expired_final_owner_response_during_native_ready_blocks_post(self):
         def slow(*_):
             if self.fx.io.ready.call_count==2:

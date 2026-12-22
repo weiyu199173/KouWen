@@ -22,6 +22,7 @@ TTL_NS = 2_000_000_000
 PERIOD = .045
 RENEW_NS = 400_000_000
 CHALLENGE_SECONDS = .65
+FINAL_SECONDS = .080  # local only, after native/X readiness; deny a late reply
 _REQUEST = struct.Struct('!Q16s')
 _sleep = time.sleep  # bounded polling; unaffected by a UI animation callback
 _STAMP = struct.Struct("!QQ")
@@ -102,9 +103,9 @@ class Owner:
         threading.Thread(target=self._pulse, name="kouwen-task-liveness", daemon=True).start()
 
     def _pulse(self):
-        answered = None
+        answered, hot_until = None, 0.0
         try:
-            while not self.ended.wait(PERIOD):
+            while not self.ended.wait(.005 if time.monotonic() < hot_until else PERIOD):
                 with self.guard:
                     now = time.monotonic_ns()
                     if (self.ended.is_set() or os.getpid() != self.pid or
@@ -139,6 +140,7 @@ class Owner:
                         if os.write(self.fd, ask) != _REQUEST.size:
                             break
                         answered = ask
+                        hot_until = time.monotonic() + .25
         except (OSError, sqlite3.Error, ValueError):
             pass
         finally:
@@ -202,14 +204,17 @@ def valid(db, profile, task_id):
         return False
 
 
-def challenge(app, task):
+def challenge(app, task, *, final=False):
     """Demand a *new* response after this approval, not a cached pulse.
 
-    Never called while holding the input writer fence, an X grab, or the
-    caller's Host state lock. Overlapping requests may veto one another;
+    Regular confirmation stays outside all device gates. A final short local
+    acknowledgement can only read the profile under an existing RESERVED
+    writer fence (no remote, user or external-device call). Failure refuses
+    instead of retrying; the owner never waits for a Host lock. Overlapping requests may veto;
     a response to another question/generation can never authorize this one.
     """
     path = app.path
+    end = time.monotonic() + (FINAL_SECONDS if final else CHALLENGE_SECONDS)
     try:
         if not app._profile_file_current(path) or app._opened_file_id != task.profile_identity:
             return False
@@ -222,7 +227,8 @@ def challenge(app, task):
             return False
         _, pulse = _paths(path, row[0])
         question = _REQUEST.pack(task.revision, secrets.token_bytes(16))
-        end = time.monotonic() + CHALLENGE_SECONDS
+        if time.monotonic() >= end:
+            return False
         fd = os.open(pulse, os.O_RDWR | getattr(os, "O_NOFOLLOW", 0))
         try:
             if not _regular(pulse, row[1]) or _identity(os.fstat(fd)) != row[1]:
@@ -235,8 +241,8 @@ def challenge(app, task):
                 if os.read(fd, _REQUEST.size) == question:
                     with closing(_connect(path.as_uri()+"?mode=ro", uri=True, timeout=0)) as db:
                         return (time.monotonic() < end and app._profile_file_current(path)
-                                and valid(db,path,task.task_id))
-                _sleep(.01)
+                                and valid(db,path,task.task_id) and time.monotonic() < end)
+                _sleep(.004 if final else .01)
         finally:
             os.close(fd)
     except (OSError, ValueError, sqlite3.Error):
