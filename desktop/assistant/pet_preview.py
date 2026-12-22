@@ -26,11 +26,17 @@ class Attempt:
 
 
 class PetPreview:
-    def __init__(self):
+    def __init__(self, access=None):
         self.attempt=None
         # No native rollout until the original window and device pass review.
-        # Only in-process fixtures can supply a scoped platform.
-        self._platform=None
+        self._platform = None
+        self.modes = frozenset()
+        if access is not None:
+            from desktop.dsh_visual.pet_scope import ScopeAccess
+            if type(access) is not ScopeAccess:
+                raise TypeError('expected trusted ScopeAccess')
+            self._platform = access.platform
+            self.modes = access.modes
         # Production never supplies real capture, SDK or input here (2.2).
         # Tests supply only in-memory screen and model through the same runner.
         self._fixture_source=None
@@ -75,6 +81,7 @@ class PetPreview:
             view['canReviewAgain'] = True
         if self._platform is not None:
             view['scopeAvailable'] = True
+            view['scopeModes'] = sorted(self.modes)
         return view
 
     def command(self,h,p):

@@ -248,7 +248,8 @@ class _VisualProgressView:
 class Host:
     def __init__(self, assistant, executor=None, *, draft_executor=None, enable_draft=False,
                  external_mock=None, dictation_fixture=None, timeline=False, plan_fixture=None, native_fixture_preview=False,
-                 hermes=None, dsh=None, dsh_project_name=None, monitor_stop=False, owned_x11_draft_executor=None, vision_provider=None):
+                 hermes=None, dsh=None, dsh_project_name=None, monitor_stop=False, owned_x11_draft_executor=None, vision_provider=None,
+                 scope_access=None):
         if vision_provider is not None and type(vision_provider) is not VisionProvider:
             raise TypeError("vision_provider requires trusted application configuration")
         self._monitor_stop_enabled = monitor_stop is True and sys.platform == "linux"
@@ -258,7 +259,9 @@ class Host:
         self._dsh_project = dsh_project.validate(dsh_project_name) if dsh_project_name is not None else None
         self.dsh = dsh
         from desktop.assistant.pet_preview import PetPreview
-        self._pet_preview = PetPreview()
+        if scope_access is not None and dsh is None:
+            raise ValueError('supervised review requires DSH')
+        self._pet_preview = PetPreview(scope_access)
         # Never adopt a persisted row on restart. Only an explicit send opens a task.
         self._dsh_task = self._dsh_profile = self._dsh_speech = self._dsh_taken = None
         self._draft_dsh_witness = self._dsh_completed = None
@@ -2618,8 +2621,12 @@ def _check_web_assets(*, timeline):
             raise RuntimeError(f"缺少或无法读取随附的桌宠界面文件：{filename}。请核对源码或离线包是否完整。")
 
 
-def main():
+def main(*, scope_access=None):
+    # Deployment may provide a reviewed ceiling. CLI, page and text-model
+    # configuration cannot enable screen access or choose a visual account.
     if sys.argv[1:2] == ["--visual"]:
+        if scope_access is not None:
+            raise SystemExit("桌宠授权配置不能转交独立视觉入口。")
         from desktop.control.cli import main as visual
         args = sys.argv[2:]
         if args[:1] == ["--dsh"]:
@@ -2662,6 +2669,11 @@ def main():
     ui.add_argument("--native", action="store_true", help="试运行平台原生浮窗；不开外部浏览器")
     p.add_argument("--print-local-url", action="store_true", help="仅供受控验收：向标准输出打印本地会话链接")
     a = p.parse_args()
+    if scope_access is not None:
+        from desktop.dsh_visual.pet_scope import ScopeAccess
+        if (type(scope_access) is not ScopeAccess or not a.native or not a.dsh
+                or a.timeline or a.print_local_url or a.vision_pixel_review):
+            p.error("分项核对仅用于独立的原生 DSH 桌宠会话。")
     if a.dsh_project is not None:
         try:
             dsh_project.validate(a.dsh_project)
@@ -2735,7 +2747,7 @@ def main():
             p.exit(2, "桌宠未启动：本机档案须存放在仅当前用户可访问的位置，不能使用符号链接。"
                       "没有自动改动已有档案或权限。请先核对档案设置。\n")
         core = Host(assistant, monitor_stop=a.monitor_stop, hermes=gateway, dsh=dsh, dsh_project_name=a.dsh_project,
-                    vision_provider=vision_provider,
+                    vision_provider=vision_provider, scope_access=scope_access,
                     timeline=a.timeline, plan_fixture=canned_stream if a.plan_preview_fixture else None)
         if a.voice_model_dir:
             core.configure_voice(a.voice_model_dir, a.wake_model_dir, partials=a.voice_partials)

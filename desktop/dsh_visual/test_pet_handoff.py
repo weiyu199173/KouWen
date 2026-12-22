@@ -18,10 +18,10 @@ from desktop.test_dsh_delegation_flow import Gateway
 
 
 class PetHandoff(unittest.TestCase):
-    def setup_app(self):
+    def setup_app(self, scope_access=None):
         self.tmp=Path(self.enterContext(TemporaryDirectory()))
         self.app=Assistant(self.tmp/'state.sqlite3')
-        self.host=Host(self.app,dsh=Gateway(),dsh_project_name='fictional')
+        self.host=Host(self.app,dsh=Gateway(),dsh_project_name='fictional',scope_access=scope_access)
         self.addCleanup(self.host.begin_shutdown)
         self.server=self.enterContext(make_server(self.host))
         thread=threading.Thread(target=self.server.serve_forever,daemon=True);thread.start()

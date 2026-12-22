@@ -27,6 +27,21 @@ class Platform:
         return lease()
 
 
+@dataclass(frozen=True)
+class ScopeAccess:
+    """Host ceiling, never a consent. Only the application owner supplies it."""
+    platform: Platform
+    modes: frozenset[str] = frozenset({'local'})
+
+    def __post_init__(self):
+        from .scope_relay import LoopbackReceiver, DeepSeekReceiver
+        if (type(self.platform) is not Platform or type(self.modes) is not frozenset
+                or not self.modes or not self.modes <= {'local', 'send', 'input'}):
+            raise ValueError('invalid supervised modes')
+        if self.modes - {'local'} and type(self.platform.destination) not in (LoopbackReceiver, DeepSeekReceiver):
+            raise ValueError('a configured recipient is required')
+
+
 def shot(frame):
     from PIL import Image
     with Image.open(io.BytesIO(frame.png),formats=('PNG',)) as im:
@@ -44,6 +59,16 @@ def target(screen):
     if not scope.generation or scope.display<=0:
         raise PermissionError('unproven generation')
     return surface
+
+
+def review_target(screen, active):
+    """Sample only identity before offering consent. This is not a focus lease."""
+    if not active():
+        raise PermissionError('selection withdrawn')
+    first = target(screen)
+    if not active() or target(screen) != first or not active():
+        raise PermissionError('foreground changed during selection')
+    return first
 
 
 class BoundScreen:
@@ -175,7 +200,7 @@ def scope_command(lane,h,p):
             s.retire();s.phase='expired'
         if kind=='dsh_scope_prepare':
             mode=p['mode']
-            if mode not in ('local','send','input') or a.status not in ('awaiting_permissions','scoped') or not delegation.allow_followup(a.app,t):return None
+            if type(mode) is not str or mode not in lane.modes or a.status not in ('awaiting_permissions','scoped') or not delegation.allow_followup(a.app,t):return None
             if s and s.used and s.phase not in ('local_viewed','unavailable','expired'):return None
             if s:s.retire()
             plat=lane._platform
@@ -191,7 +216,7 @@ def scope_command(lane,h,p):
                     if mode!='local' and s.destination is None:raise PermissionError('remote not commissioned')
                     if s.stop.wait(plat.focus_delay) or not live(lane,h,a,s):return
                     with closing(plat.open()) as raw:
-                        sample=target(raw)
+                        sample=review_target(raw, lambda: live(lane,h,a,s))
                     if not live(lane,h,a,s):return
                     with h.lock:
                         if live_locked(lane,h,a,s):
@@ -217,9 +242,13 @@ def scope_command(lane,h,p):
         if s.used and (s.phase in ('accepted','step','observation') or s.uncertain_input) and time.monotonic()>=s.page_until:
             s.retire();s.phase='disconnected'
         if kind=='dsh_scope_read':
-            if 'scopeId' in p:
-                if not proof(s.token,p['scopeId']):return None
-                if s.used and not s.stop.is_set():s.page_until=min(s.active_until,time.monotonic()+1.5)
+            if 'scopeId' not in p:
+                # A local association may observe completion but cannot recover
+                # the grant, step proof, private target, pixels or heartbeat.
+                return {'permissionScope': dict(phase=s.phase, uncertainInput=s.uncertain_input,
+                                                image=None, actionId=None)}
+            if not proof(s.token,p['scopeId']):return None
+            if s.used and not s.stop.is_set():s.page_until=min(s.active_until,time.monotonic()+1.5)
             return {'permissionScope':s.detail(a)}
         if not proof(s.token,p['scopeId']):return None
         if kind=='dsh_scope_presence':
@@ -254,7 +283,7 @@ def launch(fn):
 
 
 def live_locked(lane,h,a,s):
-    return (lane.attempt is a and lane._platform is s.provider and a.scope is s and not a.stop.is_set() and not s.stop.is_set()
+    return (s.mode in lane.modes and lane.attempt is a and lane._platform is s.provider and a.scope is s and not a.stop.is_set() and not s.stop.is_set()
             and a.selection is h._visual_selection and a.app is h.assistant and lane.matches(h,a.task)
             and (s.mode=='local' or s.destination is not None and s.provider.destination is s.destination)
             and (not s.used or time.monotonic()<s.page_until)

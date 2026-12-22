@@ -9,6 +9,7 @@ from PIL import Image
 from desktop.control.readback import TargetScope
 from . import macos, windows
 from .native import ForegroundScreen, Surface
+from .pet_scope import review_target
 
 
 class NativeScope(TestCase):
@@ -141,7 +142,7 @@ class PlatformScope(TestCase):
         win.kernel.OpenProcess.assert_called_once_with(0x1000, False, 123)
         win.kernel.GetProcessTimes.assert_not_called()
 
-    def test_mac_observes_single_display_owner_generation_requires_launch_date(self):
+    def mac(self):
         mac = macos.Mac.__new__(macos.Mac)
         mac.app, mac.q = Mock(), Mock()
         q = mac.q
@@ -154,6 +155,36 @@ class PlatformScope(TestCase):
         front = mac.app.NSWorkspace.sharedWorkspace.return_value.frontmostApplication.return_value
         front.processIdentifier.return_value = 123
         front.launchDate.return_value.timeIntervalSince1970.return_value = 1000.25
+        return mac
+
+    def test_selection_rechecks_windows_and_mac_without_pixels_or_input(self):
+        for backend in (self.win(), self.mac()):
+            with self.subTest(driver=type(backend).__name__):
+                backend.grab = Mock(side_effect=AssertionError)
+                backend.send = Mock(side_effect=AssertionError)
+                screen = ForegroundScreen(backend)
+                self.assertEqual(review_target(screen, lambda: True), backend.surface())
+                if isinstance(backend, windows.Windows):
+                    backend.api.GetForegroundWindow.side_effect = [42, 43]
+                else:
+                    backend.q.CGMainDisplayID.side_effect = [14, 15]
+                with self.assertRaises(PermissionError):
+                    review_target(screen, lambda: True)
+                backend.grab.assert_not_called()
+                backend.send.assert_not_called()
+
+    def test_selection_stops_between_samples(self):
+        backend = self.win()
+        checks = iter([True, False])
+        with self.assertRaises(PermissionError):
+            review_target(ForegroundScreen(backend), lambda: next(checks))
+        backend.api.GetForegroundWindow.assert_called_once()
+        backend.kernel.CloseHandle.assert_called_once_with(99)
+
+    def test_mac_observes_single_display_owner_generation_requires_launch_date(self):
+        mac = self.mac()
+        q = mac.q
+        front = mac.app.NSWorkspace.sharedWorkspace.return_value.frontmostApplication.return_value
         self.assertEqual(mac.surface(), Surface(42, 8, 6, 14, 123, 1_000_250_000))
         front.launchDate.return_value = None
         with self.assertRaises(RuntimeError):
