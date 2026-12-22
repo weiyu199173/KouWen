@@ -1,5 +1,6 @@
 """One local visual checkpoint: CLI status plus an explicitly selected, local-only next item."""
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 import os
 import re
 from desktop.control.readback import READBACK_NOTICES
@@ -39,19 +40,101 @@ _TERMINAL = {
 _NEXT = "如需继续，请重新启动看屏任务、重新授权并观察当前画面。查看进度不会操作电脑。"
 _NONE = "这个本机档案中没有主动保存的看屏进度。"
 _CHANGED = "这条看屏进度已变更或暂无法核对，请重新查看。"
-_ANY_PROJECT = object()
+
+
+class UnresolvedVisualOwnership(ValueError):
+    """A pre-existing receipt has no provable owner; leave it untouched."""
+    def __init__(self):
+        super().__init__("原看屏进度归属无法核实。没有覆盖原记录或启动新任务；请先备份档案并核对。")
 
 
 def _has_column(db):
     return any(row[1] == "next_item" for row in db.execute("PRAGMA table_info(visual_checkpoint)"))
 
 
-def _row(db, *, body=False):
-    exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='visual_checkpoint'").fetchone()
-    if not exists:
+def _table(db, name):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
+@dataclass(frozen=True, slots=True)
+class _View:
+    serial: int
+    run: str           # immutable for this run; never rotate on user edits
+    outcome: str
+    link: tuple | None # (task ID, revision, project); independent runs have no project
+    display: str       # rolls with an edit/forget, not admission or ownership
+
+
+@dataclass(frozen=True, slots=True)
+class _Stamp:
+    identity: tuple
+    project: str | None
+    view: _View | None
+
+
+def _valid_link(link):
+    task_id, revision, project = link
+    return (type(task_id) is str and re.fullmatch(r"[0-9a-f]{32}", task_id) is not None
+            and type(revision) is int and 1 <= revision < (1 << 53)
+            and (project is None or (type(project) is str and re.fullmatch(r"[\w.-]{1,64}", project))))
+
+
+def _view(db):
+    """Read metadata only. An unprovable owner is never a standalone receipt."""
+    if not _table(db, "visual_checkpoint"):
         return None
-    suffix = (",next_item" if _has_column(db) else ",NULL") if body else ""
-    return db.execute("SELECT serial,nonce,outcome" + suffix + " FROM visual_checkpoint WHERE slot=1").fetchone()
+    row = db.execute("SELECT serial,nonce,outcome FROM visual_checkpoint WHERE slot=1").fetchone()
+    if row is None:
+        return None
+    serial, run, outcome = row
+    if type(serial) is not int or serial < 1 or not isinstance(run, str) or not run or not isinstance(outcome, str):
+        return None
+    has_claim = _table(db, "visual_delegation")
+    claim = (db.execute("SELECT nonce,task_id,revision,project FROM visual_delegation WHERE slot=1").fetchone()
+             if has_claim else None)
+    link = None
+    if claim is not None and claim[0] == run:
+        link = claim[1:]
+        if not _valid_link(link) or not re.fullmatch(r"[0-9a-f]{32}", run):
+            return None
+
+    if _table(db, "visual_view_owner"):
+        # Old writers do not know this ledger. Do not infer or repair a
+        # disagreement, even if the row has the same human-facing number.
+        proof = db.execute("""SELECT serial,run,kind,task_id,revision,project,display
+            FROM visual_view_owner WHERE slot=1""").fetchone()
+        expected = (serial, run, "linked", *link) if link else (serial, run, "standalone", None, None, None)
+        if (proof is None or proof[:-1] != expected or type(proof[-1]) is not str
+                or not re.fullmatch(r"[0-9a-f]{32}", proof[-1])):
+            return None
+        display = proof[-1]
+    else:
+        # Old schema: an exact linked nonce proves its owner. Without a
+        # claim table a legacy standalone is unscoped. With any unmatched
+        # claim there is no way to distinguish a replaced independent run
+        # from an orphaned linked note: leave it untouched and invisible.
+        if has_claim and not link:
+            return None
+        display = run
+    return _View(serial, run, outcome, link, display)
+
+
+def _stamp_in(db, identity, project):
+    view = _view(db)
+    if view is not None and (view.link[2] if view.link else None) != project:
+        view = None
+    return _Stamp(identity, project, view)
+
+
+def _bind_view(db, serial, run, link):
+    db.execute("""CREATE TABLE IF NOT EXISTS visual_view_owner(
+        slot INTEGER PRIMARY KEY CHECK(slot=1), serial INTEGER NOT NULL, run TEXT NOT NULL, kind TEXT NOT NULL,
+        task_id TEXT, revision INTEGER, project TEXT, display TEXT NOT NULL)""")
+    owner = ("linked", *link) if link else ("standalone", None, None, None)
+    display = secrets.token_hex(16)
+    db.execute("INSERT OR REPLACE INTO visual_view_owner VALUES (1,?,?,?,?,?,?,?)",
+               (serial, run, *owner, display))
+    return display
 
 
 def _visual_marker(app, nonce):
@@ -118,6 +201,9 @@ def _begin(app, *, dsh, task=None):
         db.execute("BEGIN IMMEDIATE")
         if not app._profile_file_current(path) or (task is not None and not delegation.current_in(app, db, task)):
             raise ValueError("profile or delegation changed")
+        if (_table(db, "visual_checkpoint") and
+                db.execute("SELECT 1 FROM visual_checkpoint WHERE slot=1").fetchone() and _view(db) is None):
+            raise UnresolvedVisualOwnership()
         if task is not None and claimed_in(db, task):
             raise ValueError("visual revision has already been attached; do not replay")
         db.execute("""CREATE TABLE IF NOT EXISTS visual_checkpoint(
@@ -139,18 +225,23 @@ def _begin(app, *, dsh, task=None):
                 task_id TEXT NOT NULL, revision INTEGER NOT NULL, project TEXT)""")
             db.execute("INSERT OR REPLACE INTO visual_delegation VALUES(1,?,?,?,?)",
                        (nonce, task.task_id, task.revision, task.project))
+        link = (task.task_id, task.revision, task.project) if task is not None else None
+        serial = db.execute("SELECT serial FROM visual_checkpoint WHERE slot=1").fetchone()[0]
+        _bind_view(db, serial, nonce, link)
         if not app._profile_file_current(path):
-            raise ValueError("profile changed")  # roll back the new run, including its nonce
+            raise ValueError("profile changed")  # roll back checkpoint, claim and view together
 
     marker = _visual_marker(app, nonce) if task is not None else None
 
+    def owned(db):
+        view = _view(db)
+        return (view is not None and view.serial == serial and view.run == nonce and view.link == link
+                and view.outcome != "forgotten")
+
     def selected(db):
-        return ((marker is None or not _latched(marker)) and db.execute("""SELECT requested FROM visual_checkpoint c JOIN dsh_visual_veto v
-                    ON v.slot=c.slot AND v.nonce=c.nonce WHERE c.slot=1 AND c.nonce=?""",
-                           (nonce,)).fetchone() == (0,)
-                and (task is None or (delegation.current_in(app, db, task)
-                     and db.execute("SELECT task_id,revision,project FROM visual_delegation WHERE slot=1 AND nonce=?",
-                                    (nonce,)).fetchone() == (task.task_id, task.revision, task.project))))
+        return (owned(db) and (marker is None or not _latched(marker))
+                and db.execute("SELECT requested FROM dsh_visual_veto WHERE slot=1 AND nonce=?", (nonce,)).fetchone() == (0,)
+                and (task is None or delegation.current_in(app, db, task)))
 
     def running(db):
         return selected(db) and db.execute(
@@ -193,11 +284,11 @@ def _begin(app, *, dsh, task=None):
         # in the foreground capture, review or stop path.
         sql = f"""UPDATE visual_checkpoint SET outcome=?
             WHERE slot=1 AND nonce=? AND outcome IN ({_LIVE_SLOTS})"""
-        ok = _owned_update(app, path, sql, (outcome, nonce, *_LIVE), guard=selected if task is not None else None)
+        ok = _owned_update(app, path, sql, (outcome, nonce, *_LIVE), guard=selected if task is not None else owned)
         if not ok and task is not None and not live:
             # An input may already have crossed the local commit gate. Never turn
             # stale success into a verified outcome; only retire our own old nonce.
-            _owned_update(app, path, sql, ("interrupted", nonce, *_LIVE), guard=lambda db: not selected(db))
+            _owned_update(app, path, sql, ("interrupted", nonce, *_LIVE), guard=lambda db: owned(db) and not selected(db))
         return ok
 
     if task is not None:
@@ -205,15 +296,15 @@ def _begin(app, *, dsh, task=None):
     return (record, revoked) if dsh else record
 
 
-def request_stop(app, serial, *, project=_ANY_PROJECT):
-    """A local veto only. An old task number must never affect its successor."""
+def request_stop(app, serial, *, project=None):
+    """Stop only the displayed project's numbered run; None is not a wildcard."""
+    if type(serial) is not int or not 0 < serial < (1 << 63):
+        return False
     path = app.path
     def project_ok(db):
-        if project is _ANY_PROJECT or not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='visual_delegation'").fetchone():
-            return True
-        row = db.execute("""SELECT a.project FROM visual_checkpoint c JOIN visual_delegation a
-            ON a.slot=c.slot AND a.nonce=c.nonce WHERE c.slot=1 AND c.serial=?""", (serial,)).fetchone()
-        return row is None or row[0] == project
+        view = _view(db)
+        return (view is not None and view.serial == serial and view.outcome in _LIVE
+                and (view.link[2] if view.link else None) == project and _table(db, "dsh_visual_veto"))
 
     def busy_linked_stop(db):
         # The in-flight driver's writer fence must not let a second proposal
@@ -241,40 +332,54 @@ def request_stop(app, serial, *, project=_ANY_PROJECT):
 
 
 def _scope(app, path):
-    if app.path != path or not app._profile_file_current(path):
+    if app.path != path or path.is_symlink() or path.parent.is_symlink() or not app._profile_file_current(path):
         raise ValueError("profile changed")
     return app._file_id(path)
 
 
-def _get(app, path, *, body=False, link=False, project=_ANY_PROJECT):
+@contextmanager
+def _read_tx(app, path):
     identity = _scope(app, path)
-    # Query must not create a database or a table and never waits behind a writer.
     with closing(sqlite3.connect(path.as_uri()+"?mode=ro", uri=True, timeout=0)) as db:
         db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
-        row = _row(db, body=body)
-        linked = None
-        if (link or project is not _ANY_PROJECT) and row and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='visual_delegation'").fetchone():
-            linked = db.execute("SELECT task_id,revision,project FROM visual_delegation WHERE slot=1 AND nonce=?", (row[1],)).fetchone()
-            if linked is not None and project is not _ANY_PROJECT and linked[2] != project:
-                row = linked = None
-    if _scope(app, path) != identity:
-        raise ValueError("profile changed")
-    return (identity, row, linked) if link else (identity, row)
+        if _scope(app, path) != identity:
+            raise ValueError("profile changed")
+        yield db, identity
+        if _scope(app, path) != identity:
+            raise ValueError("profile changed")
 
 
-def witness(app, path, *, project=_ANY_PROJECT):
-    return _get(app, path, project=project)
+def witness(app, path, *, project=None):
+    with _read_tx(app, path) as (db, identity):
+        return _stamp_in(db, identity, project)
 
 
-def read(app, path, stamp=None, *, project=_ANY_PROJECT):
-    identity, row, linked = _get(app, path, body=True, link=True, project=project)
-    state = identity, row[:3] if row else None
-    if stamp is not None and state != stamp:
-        raise ValueError("visual checkpoint changed")
-    if row is None or row[2] == "forgotten":
-        return _NONE
-    serial, _, outcome, item = row
+def with_current_view(app, path, stamp, project_view, *, project=None):
+    """Short projection under the caller's Host lock, not a lease after return.
+
+    Only rollback-journal DELETE mode pins the committed version here; reject
+    other modes rather than changing the user's database configuration.
+    """
+    with _read_tx(app, path) as (db, identity):
+        if (db.execute("PRAGMA journal_mode").fetchone() != ("delete",)
+                or _stamp_in(db, identity, project) != stamp or _scope(app, path) != identity):
+            raise ValueError("visual checkpoint changed")
+        return project_view()
+
+
+def read(app, path, stamp=None, *, project=None):
+    with _read_tx(app, path) as (db, identity):
+        current = _stamp_in(db, identity, project)
+        if stamp is not None and current != stamp:
+            raise ValueError("visual checkpoint changed")
+        view = current.view
+        if view is None or view.outcome == "forgotten":
+            return _NONE
+        # Select the private body only after proving ownership, in the same snapshot.
+        item = (db.execute("SELECT next_item FROM visual_checkpoint WHERE slot=1").fetchone()[0]
+                if _has_column(db) else None)
+    serial, outcome, linked = view.serial, view.outcome, view.link
     if type(serial) is not int or serial < 1 or type(outcome) is not str:
         raise ValueError("unknown visual receipt")
     label = ""
@@ -301,7 +406,7 @@ def is_mutation(text):
     return text.lstrip().startswith((SAVE, FORGET))
 
 
-def mutate(app, path, stamp, text, gate):
+def mutate(app, path, stamp, text, gate, *, project=None):
     # Exact, user-entered command after viewing this specific local record.
     s = text.strip()
     add = re.fullmatch(SAVE + r" ([1-9][0-9]{0,17})[：:]([^\r\n]+)", s)
@@ -311,31 +416,47 @@ def mutate(app, path, stamp, text, gate):
                                              or item.endswith(("？", "?"))))):
         return "请查看进度后按明确格式输入编号和一句待办，或明确输入忘掉指令；没有修改。"
     serial = int((add or forget)[1])
-    if stamp is None or stamp[1] is None or stamp[1][0] != serial or stamp[1][2] == "forgotten":
+    if (not isinstance(stamp, _Stamp) or stamp.project != project or stamp.view is None
+            or stamp.view.serial != serial or stamp.view.outcome == "forgotten"):
         return _CHANGED
-    identity, expected = stamp
-    if _scope(app, path) != identity:
+    expected = stamp.view
+    if expected.outcome not in _LIVE and expected.outcome not in _TERMINAL:
+        return _CHANGED
+    if _scope(app, path) != stamp.identity:
         raise ValueError("profile changed")
-    if expected[2] not in _LIVE and expected[2] not in _TERMINAL:
-        return _CHANGED
-    if add and expected[2] in _LIVE:
-        return "这轮尚无结束回执，尚未保存下一项。"
-    with app._db(expected_path=path) as db:
-        # A short bound lets a routine concurrent dashboard read finish.
-        # Never wait on the normal five-second profile budget at commit.
-        db.execute("PRAGMA busy_timeout=35")
+    # Never recreate a deleted/replaced profile. Hold the Host gate until commit.
+    with closing(sqlite3.connect(path.as_uri()+"?mode=rw", uri=True, timeout=.035)) as db, db:
+        db.execute("PRAGMA secure_delete=ON")
         db.execute("BEGIN IMMEDIATE")
-        if _scope(app, path) != identity or _row(db) != expected:
+        if _stamp_in(db, _scope(app, path), project) != stamp:
             return _CHANGED
         with gate():
-            if _scope(app, path) != identity:
+            if _scope(app, path) != stamp.identity:
                 raise ValueError("profile changed")
+            if add and expected.outcome in _LIVE:
+                return "这轮尚无结束回执，尚未保存下一项。"
             if not _has_column(db):
                 db.execute("ALTER TABLE visual_checkpoint ADD COLUMN next_item TEXT")
-            # Rotate the private witness so an older display cannot write or
-            # republish prior content. No note update is allowed on open runs.
-            db.execute("UPDATE visual_checkpoint SET outcome=?,next_item=?,nonce=? WHERE slot=1",
-                       (expected[2] if add else "forgotten", item, secrets.token_hex(16)))
+            new_outcome = expected.outcome if add else "forgotten"
+            changed = db.execute("UPDATE visual_checkpoint SET outcome=?,next_item=? WHERE slot=1 AND serial=? AND nonce=?",
+                                 (new_outcome, item, serial, expected.run))
+            if changed.rowcount != 1:
+                raise ValueError("visual checkpoint changed")
+            # For a proven legacy receipt, install provenance only on an
+            # explicitly authorized write. Never replace the historical claim.
+            if _table(db, "visual_view_owner"):
+                display = secrets.token_hex(16)
+                changed = db.execute("UPDATE visual_view_owner SET display=? WHERE slot=1 AND serial=? AND run=? AND display=?",
+                                     (display, serial, expected.run, expected.display))
+                if changed.rowcount != 1:
+                    raise ValueError("visual checkpoint changed")
+            else:
+                display = _bind_view(db, serial, expected.run, expected.link)
+            saved = _View(serial, expected.run, new_outcome, expected.link, display)
+            if _stamp_in(db, _scope(app, path), project) != _Stamp(stamp.identity, project, saved):
+                raise ValueError("visual checkpoint changed")
             db.commit()
+            if _scope(app, path) != stamp.identity:
+                raise ValueError("profile changed")
     return ("已保存这条本机下一项。未执行、未核实；可重新查看进度。"
             if add else "已忘掉这条本机看屏进度和下一项。未重新执行任务。")

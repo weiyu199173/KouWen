@@ -90,6 +90,26 @@ class LinkedVisual(unittest.TestCase):
         self.open.assert_not_called()
         self.assertEqual(self.requests, [])
 
+    def test_orphaned_previous_record_blocks_new_visual_start_and_explains_preservation(self):
+        # Simulate the pre-fix writer rotating only the legacy checkpoint
+        # nonce. No real screen, input, credentials or remote service.
+        old = self.task
+        with closing(sqlite3.connect(self.app.path)) as db, db:
+            db.execute("CREATE TABLE visual_checkpoint(slot PRIMARY KEY, serial, nonce, outcome, next_item)")
+            db.execute("INSERT INTO visual_checkpoint VALUES(1,1,?,'user_verified','fictional old note')", ("b"*32,))
+            db.execute("CREATE TABLE visual_delegation(slot PRIMARY KEY, nonce, task_id, revision, project)")
+            db.execute("INSERT INTO visual_delegation VALUES(1,?,?,?,?)", ("a"*32, old.task_id, old.revision, old.project))
+        self.task = self.revise()
+        self.assertEqual(self.launch(), 1)
+        self.assertIn("归属无法核实", self.stderr.getvalue())
+        self.assertIn("原记录已保留", self.stderr.getvalue())
+        self.assertNotIn("fictional old note", self.stderr.getvalue())
+        self.assertEqual(self.requests, [])
+        self.io.send.assert_not_called()
+        with closing(sqlite3.connect(self.app.path)) as db:
+            self.assertEqual(db.execute("SELECT nonce,next_item FROM visual_checkpoint").fetchone(),
+                             ("b"*32, "fictional old note"))
+
     def test_revise_at_explicit_consent_never_binds_successor(self):
         def change():
             self.revise()
@@ -203,9 +223,9 @@ class LinkedVisual(unittest.TestCase):
         rec, retired, fence = visual_progress.begin_linked(self.app, self.task)
         with fence() as admitted:
             self.assertTrue(admitted)
-            self.assertFalse(visual_progress.request_stop(self.app, 7))
+            self.assertFalse(visual_progress.request_stop(self.app, 7, project=self.task.project))
             self.assertFalse(retired())
-            self.assertTrue(visual_progress.request_stop(self.app, 1))
+            self.assertTrue(visual_progress.request_stop(self.app, 1, project=self.task.project))
             self.assertTrue(retired())
         self.assertFalse(rec("user_verified"))
         self.assertEqual(self.outcome(), "interrupted")
@@ -213,7 +233,7 @@ class LinkedVisual(unittest.TestCase):
         with self.assertRaises(ValueError):
             visual_progress.begin_linked(self.app, self.task)
         _, successor, _ = visual_progress.begin_linked(self.app, self.revise())
-        self.assertFalse(visual_progress.request_stop(self.app, 1))
+        self.assertFalse(visual_progress.request_stop(self.app, 1, project=self.task.project))
         self.assertFalse(successor())
 
     def test_gate_covers_x11_flush_release_and_prevents_new_press_after_stop(self):

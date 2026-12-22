@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import ExitStack, closing, redirect_stdout, redirect_stderr
+from contextlib import ExitStack, closing, nullcontext, redirect_stdout, redirect_stderr
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -264,6 +264,19 @@ print(case.query())
                 self.assertIn(label, text)
                 self.assertNotIn("当时用户对照画面核实", text)
 
+    def test_legacy_entry_ambiguous_ownership_does_not_capture_send_or_input(self):
+        # The contract with begin(): a stored owner cannot safely be recovered.
+        failure = visual_progress.UnresolvedVisualOwnership()
+        failure.args = ("synthetic-private-note",)  # Never format exception details into the notice.
+        with patch.object(visual_progress, "begin", side_effect=failure):
+            rc, screen, model, output = self.exercise()
+        self.assertEqual(rc, 2)
+        self.assertIn("旧看屏记录归属无法核实，原记录已保留", output)
+        self.assertNotIn("synthetic-private-note", output)
+        screen.capture.assert_not_called()
+        model.assert_not_called()
+        screen.apply.assert_not_called()
+
     def test_no_opt_in_or_empty_goal_does_not_create_profile(self):
         self.exercise(opted=False)
         self.assertFalse(self.path.exists())
@@ -374,3 +387,133 @@ print(case.query())
         self.assertTrue(finish2("unverified"))
         self.assertFalse(finish2("user_verified"))
         self.assertIn("输入结果未核实",self.query())
+
+
+class ProjectReceiptTests(unittest.TestCase):
+    """Local ledger tests. No screen, worker, real user data or model."""
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.app = Assistant(self.root / "state.sqlite3")
+        self.path = self.app.path
+
+    def linked(self):
+        from desktop.assistant import delegation
+        task = delegation.start(self.app, "alpha", "fictional goal")
+        record, revoked, gate = visual_progress.begin_linked(self.app, task)
+        return task, record, revoked, gate
+
+    def stamp(self, project="alpha"):
+        return visual_progress.witness(self.app, self.path, project=project)
+
+    def save(self, stamp, text, project="alpha"):
+        return visual_progress.mutate(self.app, self.path, stamp, text, nullcontext, project=project)
+
+    def test_roll_only_display_witness_preserve_claim_and_scope_after_every_edit(self):
+        task, record, _, _ = self.linked()
+        self.assertTrue(record("unverified"))
+        def rows():
+            with closing(sqlite3.connect(self.path)) as db:
+                return (db.execute("SELECT serial,nonce FROM visual_checkpoint").fetchone(),
+                        db.execute("SELECT * FROM visual_delegation").fetchone(),
+                        db.execute("SELECT display FROM visual_view_owner").fetchone())
+        first = rows()
+        old = self.stamp()
+        self.assertIn("已保存", self.save(old, f"{visual_progress.SAVE} 1：synthetic A"))
+        second = rows()
+        self.assertEqual(first[:2], second[:2])
+        self.assertNotEqual(first[-1], second[-1])
+        stamp = self.stamp()
+        self.assertNotEqual(old, stamp)
+        self.assertNotIn("已保存", self.save(old, f"{visual_progress.SAVE} 1：stale"))
+        for wrong in ("beta", None):
+            self.assertNotIn("synthetic", visual_progress.read(self.app, self.path, project=wrong))
+            self.assertNotIn("已忘掉", self.save(stamp, f"{visual_progress.FORGET} 1", wrong))
+            self.assertFalse(visual_progress.request_stop(self.app, 1, project=wrong))
+        self.assertIn(f"{task.task_id[:8]} · 修订 1", visual_progress.read(self.app, self.path, stamp, project="alpha"))
+        self.assertIn("已忘掉", self.save(stamp, f"{visual_progress.FORGET} 1"))
+        self.assertFalse(record("user_verified"))
+        self.assertEqual(rows()[:2], first[:2])
+        with self.assertRaises(ValueError):
+            visual_progress.begin_linked(self.app, task)
+        with self.assertRaises(ValueError):
+            visual_progress.read(self.app, self.path, stamp, project="alpha")
+
+    def test_wrong_project_cannot_latch_numbered_stop_even_when_driver_holds_writer(self):
+        _, record, retired, fence = self.linked()
+        with fence() as admitted:
+            self.assertTrue(admitted)
+            for wrong in ("beta", None):
+                self.assertFalse(visual_progress.request_stop(self.app, 1, project=wrong))
+                self.assertFalse(retired())
+            self.assertTrue(visual_progress.request_stop(self.app, 1, project="alpha"))
+            self.assertTrue(retired())
+        self.assertFalse(record("user_verified"))
+
+    def test_post_edit_profile_invalidation_rolls_back_claim_display_and_body(self):
+        _, record, _, _ = self.linked()
+        self.assertTrue(record("unverified"))
+        stamp = self.stamp()
+        connect, valid = sqlite3.connect, True
+        profile_current = self.app._profile_file_current
+        class RetiredAfterWrite(sqlite3.Connection):
+            def execute(db, sql, *args):
+                nonlocal valid
+                result = super().execute(sql, *args)
+                if sql.startswith("UPDATE visual_view_owner SET display"):
+                    valid = False
+                return result
+        with (patch.object(visual_progress.sqlite3, "connect", side_effect=lambda *a, **kw: connect(*a, **kw, factory=RetiredAfterWrite)),
+              patch.object(self.app, "_profile_file_current", side_effect=lambda path: valid and profile_current(path))):
+            with self.assertRaises(ValueError):
+                self.save(stamp, f"{visual_progress.SAVE} 1：not committed")
+        self.assertEqual(stamp, self.stamp())
+        self.assertNotIn("not committed", visual_progress.read(self.app, self.path, project="alpha"))
+
+    def test_projection_pins_committed_version_and_refuses_wal(self):
+        _, record, _, _ = self.linked()
+        self.assertTrue(record("unverified"))
+        stamp = self.stamp()
+        def publish():
+            # Another connection cannot commit a forget during our short projection.
+            with self.assertRaises(sqlite3.OperationalError):
+                self.save(stamp, f"{visual_progress.FORGET} 1")
+            return "current"
+        self.assertEqual(visual_progress.with_current_view(self.app, self.path, stamp, publish, project="alpha"), "current")
+        self.assertEqual(stamp, self.stamp())
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("PRAGMA journal_mode=wal").fetchone(), ("wal",))
+        denied = Mock()
+        with self.assertRaises(ValueError):
+            visual_progress.with_current_view(self.app, self.path, stamp, denied, project="alpha")
+        denied.assert_not_called()
+
+    def test_detectable_mixed_writer_mismatch_quarantines_without_overwriting(self):
+        from desktop.assistant import delegation
+        task, record, _, _ = self.linked()
+        self.assertTrue(record("unverified"))
+        with closing(sqlite3.connect(self.path)) as db, db:
+            # What the previous writer did to a terminal run on explicit SAVE.
+            db.execute("UPDATE visual_checkpoint SET nonce=?,next_item=?", ("a"*32, "synthetic preserved"))
+            original = db.execute("SELECT * FROM visual_checkpoint").fetchone()
+        for p in ("alpha", "beta", None):
+            self.assertNotIn("synthetic", visual_progress.read(self.app, self.path, project=p))
+            self.assertFalse(visual_progress.request_stop(self.app, 1, project=p))
+        with self.assertRaises(visual_progress.UnresolvedVisualOwnership):
+            visual_progress.begin(self.root)
+        successor = delegation.revise(self.app, task, "new fictional goal")
+        with self.assertRaises(visual_progress.UnresolvedVisualOwnership):
+            visual_progress.begin_linked(self.app, successor)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT * FROM visual_checkpoint").fetchone(), original)
+            self.assertTrue(visual_progress.claimed_in(db, task))
+
+    def test_stale_live_view_cannot_be_used_to_describe_or_save_new_terminal_version(self):
+        _, record, _, _ = self.linked()
+        live = self.stamp()
+        self.assertTrue(record("unverified"))
+        # A late request must refresh even when its *old* view was live.
+        reply = self.save(live, f"{visual_progress.SAVE} 1：stale fictional note")
+        self.assertIn("请重新查看", reply)
+        self.assertNotIn("尚无结束回执", reply)
+        self.assertNotIn("stale fictional note", visual_progress.read(self.app, self.path, project="alpha"))
+        self.assertIn("已保存", self.save(self.stamp(), f"{visual_progress.SAVE} 1：current fictional note"))

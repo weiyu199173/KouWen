@@ -81,7 +81,7 @@ class UnifiedFlow(unittest.TestCase):
     def test_invited_speech_pauses_visual_before_final_then_confirms_same_task(self):
         record, stop = self.linked()
         self.assertTrue(record("waiting_model", live=True))
-        self.assertIn(f"DSH 委托 {self.task.task_id[:8]} · 修订 1", visual_progress.read(self.app, self.app.path))
+        self.assertIn(f"DSH 委托 {self.task.task_id[:8]} · 修订 1", visual_progress.read(self.app, self.app.path, project=self.task.project))
         # VAD callback arrives before final decode; no new model request is sent.
         witness = self.host._bind_dsh_onset(lambda: True)
         self.assertIsNotNone(witness)
@@ -103,7 +103,7 @@ class UnifiedFlow(unittest.TestCase):
         self.assertEqual(changed.original_goal, self.task.goal)
         self.assertTrue(stop.is_set())
         self.assertFalse(record("user_verified"))
-        brief=visual_progress.read(self.app, self.app.path)
+        brief=visual_progress.read(self.app, self.app.path, project=self.task.project)
         self.assertIn("修订 1", brief)
         self.assertNotIn("当时用户对照画面核实了目标", brief)
         self.assertFalse(self.host.command(dict(kind="dsh_stop", taskId=self.task.task_id, revision=1)))

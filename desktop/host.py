@@ -235,6 +235,15 @@ class _SpeechWitness:
     project: str | None
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class _VisualProgressView:
+    profile: Assistant
+    path: Path
+    project: str | None
+    selection: object
+    stamp: object
+
+
 class Host:
     def __init__(self, assistant, executor=None, *, draft_executor=None, enable_draft=False,
                  external_mock=None, dictation_fixture=None, timeline=False, plan_fixture=None, native_fixture_preview=False,
@@ -309,7 +318,8 @@ class Host:
         self._reply_source = None
         self._published_observation = None
         self._published_result = None
-        self._published_visual_progress = None
+        self._published_visual_progress = self._displayed_visual_progress = None
+        self._visual_selection = object()
         self._published_recent_dialogue = None
         self._observation_poll = False
         self._local_reply = None
@@ -341,6 +351,13 @@ class Host:
                 self._dsh_project = project
 
     def _retire_dsh_owner_locked(self):
+        # A -> B -> A is still a new selection. An outstanding query/edit
+        # cannot adopt it even if the profile, project and run number match.
+        self._visual_selection = object()
+        self._published_visual_progress = self._displayed_visual_progress = None
+        if self._reply_source in ("visual_progress", "visual_progress_edit", "visual_progress_stop"):
+            self._reply_source = None
+            self.phase, self.detail = "error", "看屏进度的项目或档案已变更，请重新查看。"
         task = self._dsh_task
         if self._task_matches(task):
             self._dsh_paused = True
@@ -855,6 +872,7 @@ class Host:
             observation_poll=self._observation_poll and isinstance(assistant, Assistant)
             phase, detail, source = self.phase, self.detail, self._reply_source
             sampled_task = self._dsh_task
+            sampled_selection = self._visual_selection
             dsh_view = self._dsh_view if source in ("dsh_text_reply", "dsh_checkpoint") else None
             observation = (self._published_observation
                            if source in ("observation_summary", "observation_resume") else None)
@@ -948,6 +966,15 @@ class Host:
         voice_projection = self._snapshot_voice_pair(voice_owner, draft, publication)
 
         def publish_locked():
+            if source in ("visual_progress_edit", "visual_progress_stop") and (
+                    self._closing or self._visual_selection is not sampled_selection
+                    or self._reply_source != source or self.detail is not detail):
+                denied = dict(phase="error", detail="看屏进度或项目已变更，请重新查看。",
+                              replySource=None, taskId=None, receipt=None, receiptCurrent=False,
+                              voiceDraft=None, reminder=None)
+                if native:
+                    denied["dueReminderOccurrences"] = ()
+                return denied
             task_now = self._dsh_task
             task_state = delegation.state(self.assistant, task_now) if self._task_matches(task_now) else None
             if (task_state is None and self._dsh_paused and self._task_matches(task_now)
@@ -1060,21 +1087,32 @@ class Host:
                     denied["dueReminderOccurrences"] = ()
                 return denied
         if progress_view is not None:
-            profile, path, stamp = progress_view
+            view = progress_view
             try:
-                text = visual_progress.read(profile, path, stamp, project=self.dsh_project)
-                current = visual_progress.witness(profile, path, project=self.dsh_project) == stamp
+                text = visual_progress.read(view.profile, view.path, view.stamp, project=view.project)
             except (OSError, ValueError, sqlite3.Error):
-                current = False
+                text = None
             with self.lock:
-                same = self._published_visual_progress is progress_view and self._reply_source == source
-                if current and same and not self._closing and self.assistant is profile and profile.path == path:
-                    state["detail"] = text
-                    return publish_locked()
+                same = self._published_visual_progress is view and self._reply_source == source
+                if (text is not None and same and not self._closing
+                        and self.assistant is view.profile and self.dsh_project == view.project
+                        and self._visual_selection is view.selection):
+                    try:
+                        # The model and body read never hold the Host lock. Only
+                        # the final projection holds a non-waiting read fence.
+                        state["detail"] = text
+                        result = visual_progress.with_current_view(
+                            view.profile, view.path, view.stamp, publish_locked, project=view.project)
+                        if result.get("replySource") == "visual_progress":
+                            self._displayed_visual_progress = view
+                        return result
+                    except (OSError, ValueError, sqlite3.Error):
+                        pass
                 msg = "看屏进度或当前档案已变更，请重新查看。"
                 if same:
                     self.phase, self.detail = "error", msg
-                    self._published_visual_progress = None
+                    self._published_visual_progress = self._displayed_visual_progress = None
+                    self._reply_source = None
                 denied = dict(phase="error", detail=msg, replySource=None, taskId=None,
                               receipt=None, receiptCurrent=False, voiceDraft=None, reminder=None)
                 if native:
@@ -2042,12 +2080,14 @@ class Host:
             # Only an accepted new turn changes the presentation context.
             # Keep the prior receipt addressable for the completed task.
             self._receipt_current = False
+            prior_progress = (self._displayed_visual_progress
+                              if self._reply_source == "visual_progress" and
+                              self._displayed_visual_progress is self._published_visual_progress else None)
             self._reply_source = None
             self._dsh_view = None
             self._published_observation = None
             self._published_result = None
-            prior_progress = self._published_visual_progress
-            self._published_visual_progress = None
+            self._published_visual_progress = self._displayed_visual_progress = None
             self._published_recent_dialogue = None
             self._observation_poll = False
             self._monitor_offer = None
@@ -2075,6 +2115,7 @@ class Host:
                 except (OSError, sqlite3.Error, ValueError):
                     requested = False
                 self.phase = "done" if requested else "error"
+                self._reply_source = "visual_progress_stop"
                 self.detail = ("已请求停止。请再查看看屏进度核对结束回执，已发出的操作可能生效。" if requested else
                                "未确认停止。请在核对窗停止或在控制终端按 Ctrl+C，检查任务编号与档案。")
                 return True
@@ -2132,6 +2173,7 @@ class Host:
             observation = re.fullmatch(r"查看观察(?:简报|续办) (\S+) (\S+)(?: \d{1,2})?", " ".join(cmd.split()))
             progress_lookup = cmd == visual_progress.QUERY
             progress_edit = visual_progress.is_mutation(s)
+            query_project, selection = self.dsh_project, self._visual_selection
             scoped_lookup = result_lookup or monitor_lookup or observation is not None or progress_lookup or progress_edit
             query_profile = self.assistant if scoped_lookup else None
             query_path = query_profile.path if isinstance(query_profile, Assistant) else None
@@ -2220,6 +2262,9 @@ class Host:
                 return query_profile is self.assistant and (
                     not isinstance(query_profile, Assistant) or query_profile.path == query_path)
 
+            def progress_selection_current():
+                return self.dsh_project == query_project and self._visual_selection is selection
+
             def local_reply_gate(stage):
                 with self.lock:
                     if self._closing or turn.revoked or self.phase != "thinking":
@@ -2254,12 +2299,14 @@ class Host:
                         if not isinstance(query_profile, Assistant):
                             r = {"kind":"unavailable", "text":"未配置本机桌宠档案，无法查看看屏进度。"}
                         else:
-                            progress_view = (query_profile, query_path, visual_progress.witness(query_profile, query_path, project=self.dsh_project))
+                            stamp = visual_progress.witness(query_profile, query_path, project=query_project)
+                            progress_view = _VisualProgressView(query_profile, query_path, query_project, selection, stamp)
                             # Keep the user's text out of the cached generic reply.
                             r = {"kind":"visual_progress", "text":"本机看屏进度。"}
                     elif progress_edit:
-                        stamp = (prior_progress[2] if prior_progress is not None and
-                                 prior_progress[:2] == (query_profile, query_path) else None)
+                        stamp = (prior_progress.stamp if prior_progress is not None
+                                 and prior_progress.profile is query_profile and prior_progress.path == query_path
+                                 and prior_progress.project == query_project and prior_progress.selection is selection else None)
                         if not isinstance(query_profile, Assistant):
                             r = {"kind":"unavailable", "text":"未配置本机桌宠档案，未修改进度。"}
                         else:
@@ -2268,13 +2315,15 @@ class Host:
                                 if not self.lock.acquire(timeout=.025):
                                     raise ValueError("local selection busy")
                                 try:
-                                    if self._closing or not result_profile_current() or self.phase != "thinking":
+                                    if (self._closing or not result_profile_current() or
+                                            not progress_selection_current() or self.phase != "thinking"):
                                         raise ValueError("local selection changed")
                                     yield
                                 finally:
                                     self.lock.release()
                             try:
-                                text = visual_progress.mutate(query_profile, query_path, stamp, s, progress_gate)
+                                text = visual_progress.mutate(query_profile, query_path, stamp, s, progress_gate,
+                                                              project=query_project)
                             except (OSError, ValueError, sqlite3.Error):
                                 r = {"kind":"unavailable", "text":"无法确认本机进度改动。请重新查看，未自动重试。"}
                             else:
@@ -2322,6 +2371,9 @@ class Host:
                     elif not self._closing:
                         if scoped_lookup and not result_profile_current():
                             self.phase, self.detail = "error", "档案已变更，本次结果未显示。"
+                            self._reply_source = None
+                        elif (progress_lookup or progress_edit) and not progress_selection_current():
+                            self.phase, self.detail = "error", "看屏进度的项目或档案已变更，请重新查看。"
                             self._reply_source = None
                         elif observation_target and phase == "done" and source in ("observation_resume","observation_summary"):
                             def publish():
@@ -2533,7 +2585,14 @@ def main():
             if len(args) < 2 or not args[1] or args[1].startswith("-"):
                 raise SystemExit("--visual --progress-profile 后需要本机桌宠档案目录。")
             directory = Path(args[1]).expanduser().absolute()
-            raise SystemExit(visual(args[2:], begin_progress=lambda: visual_progress.begin(directory)))
+            def begin_progress():
+                try:
+                    return visual_progress.begin(directory)
+                except visual_progress.UnresolvedVisualOwnership:
+                    print("旧看屏记录归属无法核实，原记录已保留；先核对/备份再继续，本次未发送或输入。",
+                          file=sys.stderr)
+                    raise
+            raise SystemExit(visual(args[2:], begin_progress=begin_progress))
         raise SystemExit(visual(args))
     p = argparse.ArgumentParser(epilog="通用看屏操作请运行 python3 -m desktop --help")
     p.add_argument("--timeline", action="store_true", help="启用时间轴、整屏观察与可选监督操作")

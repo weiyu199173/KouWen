@@ -153,8 +153,8 @@ print(json.dumps([send(Host(Assistant(Path(p)/"state.sqlite3")), visual_progress
         old = progress.read
         answers = []
 
-        def slow(*args):
-            text = old(*args)
+        def slow(*args, **kwargs):
+            text = old(*args, **kwargs)
             if threading.current_thread().name == "old-view":
                 sampled.set()
                 if not resume.wait(2):
@@ -203,11 +203,11 @@ print(json.dumps([send(Host(Assistant(Path(p)/"state.sqlite3")), visual_progress
         parked, release = threading.Event(), threading.Event()
         original = progress.mutate
 
-        def delayed(*args):
+        def delayed(*args, **kwargs):
             parked.set()
             if not release.wait(2):
                 raise ValueError("test timeout")
-            return original(*args)
+            return original(*args, **kwargs)
 
         with patch.object(progress, "mutate", side_effect=delayed):
             self.assertTrue(h.command({"kind": "text", "text": f"{progress.SAVE} 1：{self.note}"}))
@@ -240,3 +240,105 @@ print(json.dumps([send(Host(Assistant(Path(p)/"state.sqlite3")), visual_progress
         self.assertNotIn(self.note, serialized)
         gateway.ask.assert_not_called()
         self.assertIn(self.note, send(reopened, progress.QUERY)["detail"])
+
+    def linked_hosts(self):
+        from desktop.assistant import delegation
+        h, peer = self.host(self.a), self.host(self.a)
+        h.dsh_project = peer.dsh_project = "alpha"
+        owner = h.assistant
+        task = delegation.start(owner, "alpha", "synthetic task")
+        finish, _, _ = progress.begin_linked(owner, task)
+        self.assertTrue(finish("unverified"))
+        return h, peer
+
+    def test_queried_but_not_projected_witness_cannot_modify(self):
+        h, other = self.linked_hosts()
+        self.assertTrue(h.command({"kind":"text", "text":progress.QUERY}))
+        # Wait for the read to finish, deliberately without requesting a snapshot.
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            with h.lock:
+                if h.phase != "thinking":
+                    self.assertEqual("done", h.phase)
+                    break
+            time.sleep(.005)
+        else:
+            self.fail("query did not settle")
+        self.assertNotIn("已保存", send(h, f"{progress.SAVE} 1：{self.note}")["detail"])
+        self.assertNotIn(self.note, send(other, progress.QUERY)["detail"])
+
+    def test_two_same_project_hosts_only_newly_viewed_version_can_edit(self):
+        h, peer = self.linked_hosts()
+        for actor in (h, peer):
+            self.assertIn("DSH 委托", send(actor, progress.QUERY)["detail"])
+        self.assertIn("已保存", send(peer, f"{progress.SAVE} 1：{self.note}")["detail"])
+        self.assertNotIn("已忘掉", send(h, f"{progress.FORGET} 1")["detail"])
+        confirmed = send(h, progress.QUERY)["detail"]
+        self.assertIn(self.note, confirmed)
+        self.assertIn("DSH 委托", confirmed)
+        # Back to the same name and inode must not revive an earlier view.
+        h.dsh_project = "beta"
+        h.dsh_project = "alpha"
+        self.assertNotIn(self.note, h.snapshot()["detail"])
+        self.assertNotIn("已忘掉", send(h, f"{progress.FORGET} 1")["detail"])
+        self.assertIn(self.note, send(peer, progress.QUERY)["detail"])
+
+    def test_project_round_trip_during_edit_gate_rejects_entire_write(self):
+        from contextlib import contextmanager
+        h, peer = self.linked_hosts()
+        self.assertIn("DSH 委托", send(h, progress.QUERY)["detail"])
+        entered, resume = threading.Event(), threading.Event()
+        mutate = progress.mutate
+
+        def delay_gate(app, path, stamp, text, gate, *, project):
+            @contextmanager
+            def parked():
+                entered.set()
+                if not resume.wait(2):
+                    raise ValueError("test timeout")
+                with gate():
+                    yield
+            return mutate(app, path, stamp, text, parked, project=project)
+
+        with patch.object(progress, "mutate", side_effect=delay_gate):
+            self.assertTrue(h.command({"kind":"text", "text":f"{progress.SAVE} 1：{self.note}"}))
+            try:
+                self.assertTrue(entered.wait(2))
+                h.dsh_project = "beta"
+                h.dsh_project = "alpha"
+            finally:
+                resume.set()
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline and h.snapshot()["phase"] == "thinking":
+                time.sleep(.005)
+        self.assertEqual("error", h.snapshot()["phase"])
+        self.assertNotIn(self.note, send(peer, progress.QUERY)["detail"])
+
+    def test_delayed_progress_snapshot_after_project_round_trip_is_redacted(self):
+        h, peer = self.linked_hosts()
+        send(peer, progress.QUERY)
+        self.assertIn("已保存", send(peer, f"{progress.SAVE} 1：{self.note}")["detail"])
+        self.assertIn(self.note, send(h, progress.QUERY)["detail"])
+        observed, resume = threading.Event(), threading.Event()
+        answers = []
+        read = progress.read
+        def parked(*args, **kwargs):
+            body = read(*args, **kwargs)
+            observed.set()
+            if not resume.wait(2):
+                raise ValueError("test timeout")
+            return body
+        with patch.object(progress, "read", side_effect=parked):
+            worker = threading.Thread(target=lambda: answers.append(h.snapshot(native=True)))
+            worker.start()
+            try:
+                self.assertTrue(observed.wait(2))
+                h.dsh_project = "beta"
+                h.dsh_project = "alpha"
+            finally:
+                resume.set()
+                worker.join(2)
+        self.assertEqual(1, len(answers))
+        self.assertNotIn(self.note, answers[0]["detail"])
+        self.assertIsNone(answers[0]["replySource"])
+        self.assertEqual((), answers[0]["dueReminderOccurrences"])

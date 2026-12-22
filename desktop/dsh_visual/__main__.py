@@ -127,7 +127,7 @@ def main(argv=None):
         if args.delegation_project is not None:
             from desktop.assistant import delegation
             from desktop.assistant.session import Assistant
-            from desktop.assistant.visual_progress import begin_linked
+            from desktop.assistant.visual_progress import UnresolvedVisualOwnership, begin_linked
             path = args.progress_profile.expanduser().absolute() / "state.sqlite3"
             if not path.is_file() or path.is_symlink() or path.parent.is_symlink():
                 raise ValueError("No existing local delegation profile")
@@ -169,6 +169,9 @@ def main(argv=None):
             if task is not None:
                 try:
                     record, stop.revoked, screen.effect_gate = begin_linked(app, task)
+                except UnresolvedVisualOwnership:
+                    print("旧看屏记录归属无法核实，原记录已保留。请先核对并备份档案；本次未发送或输入。", file=sys.stderr)
+                    return 1
                 except ValueError:
                     print("该修订已接入过或已失效，不会重复。请先核实原结果，回桌宠明确新修订。")
                     return 1
@@ -181,8 +184,12 @@ def main(argv=None):
                 if not goal:
                     return 0
                 if args.progress_profile:
-                    from desktop.assistant.visual_progress import begin
-                    record, stop.revoked = begin(args.progress_profile.expanduser().absolute(), dsh=True)
+                    from desktop.assistant.visual_progress import UnresolvedVisualOwnership, begin
+                    try:
+                        record, stop.revoked = begin(args.progress_profile.expanduser().absolute(), dsh=True)
+                    except UnresolvedVisualOwnership:
+                        print("旧看屏记录归属无法核实，原记录已保留。请先核对并备份档案；本次未发送或输入。", file=sys.stderr)
+                        return 1
             time.sleep(3)
             if stop.is_set():
                 return 1
