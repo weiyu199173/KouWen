@@ -51,6 +51,31 @@ async function page(){
   assert.equal(a.posts.filter(x=>x.body.kind==='dsh_preview_start').length,1);
   assert.equal(b.posts.length,0);
   assert(a.get('dsh-preview-start').hidden);
+  if(opts.mode.startsWith('permission-')){
+   assert.match(a.get('dsh-preview-detail').textContent,/30 秒.*接收方.*键鼠输入均未授权/);
+   const expired=opts.mode==='permission-expiry';
+   if(expired)FS.writeFileSync(opts.expire,'timeout');
+   else click(a,'dsh-preview-cancel');
+   const terminal=expired?'expired':'cancelled';
+   await until(()=>stage(a)===terminal&&stage(b)===terminal);
+   assert(a.get('dsh-preview-cancel').hidden);
+   assert(!a.get('dsh-preview-prepare').hidden);
+   assert(b.get('dsh-preview-start').hidden);
+   const old=a.posts.find(x=>x.body.kind==='dsh_preview_start').body;
+   click(a,'dsh-preview-prepare');
+   await until(()=>!a.get('dsh-preview-start').hidden);
+   assert.equal(a.posts.filter(x=>x.body.kind==='dsh_preview_start').length,1);
+   const response=await fetch(new URL('/api/command',base),{
+    method:'POST',headers:{Origin:base.origin,'Content-Type':'application/json','X-Xukong-Key':opts.key},
+    body:JSON.stringify({...old,kind:'dsh_preview_cancel'})
+   });
+   assert.equal(response.status,409);
+   click(a,'dsh-preview-cancel');
+   await until(()=>stage(a)==='ready');
+   assert.notEqual(a.posts.at(-1).body.offerId,old.offerId);
+   console.log('two pages: permission wait retired, fresh private review only');
+   return;
+  }
   click(a,'dsh-preview-cancel');
   await until(()=>stage(a)==='cancelled');
   a.release();await sleep(40);
@@ -59,4 +84,4 @@ async function page(){
   assert.equal(a.posts.filter(q=>q.body.kind==='dsh_preview_start'&&q.status===200).length,1);
   console.log('two pages: original pet/bridge via HTTP, exact task/revision and private offer, one run, scoped cancel');
  }finally{a.end();b.end()}
-})().catch(e=>{console.error(String(e));process.exitCode=1});
+})().catch(e=>{console.error(e.stack);process.exitCode=1});

@@ -159,7 +159,7 @@
     addButton('vision_withdraw','撤回视觉核对');
   }
 
-  const stages={ready:'可核对当前委托，不读取真实屏幕。',offered:'本机核对请求已准备。',starting:'正在连接原委托。',awaiting_permissions:'已关联，等待屏幕范围与接收方另行授权。未读取、上传或操作电脑。',previewed:'只读演练已返回，不是操作回执。',cancelled:'本机预览已取消，不能据此判断外部操作。',unavailable:'未取得本次预览，未确认结果。'};
+  const stages={ready:'可核对当前委托，不读取真实屏幕。',offered:'本机核对请求已准备。',starting:'正在连接原委托。',expired:'本机请求已过期，请重新核对。',awaiting_permissions:'已关联，核对请求自准备起 30 秒有效。屏幕、接收方、任务范围和期限、键鼠输入均未授权。未读取、上传或操作电脑。',previewed:'只读演练已返回，不是操作回执。',cancelled:'本机预览已取消，不能据此判断外部操作。',unavailable:'未取得本次预览，未确认结果。'};
   let bound=null,view=null,send=null,local=null,pending=null,pressed=null,expiryTimer=null;
   function expireUnused(){
     if(!local||local.used||performance.now()<local.until)return false;
@@ -187,9 +187,14 @@
     if(!box||!prepare||!start||!cancel)return;
     const status=view?.status;
     box.hidden=!bound;
-    prepare.hidden=!bound||!!local||status!=='ready';prepare.disabled=!!pending;
-    start.hidden=!local||local.used;start.disabled=!!pending;
-    cancel.hidden=!local||status==='cancelled';
+    const retired=status==='expired'||status==='cancelled';
+    const canPrepare=status==='ready'||(retired&&view.canReviewAgain===true);
+    prepare.hidden=!bound||!!local||!canPrepare;
+    prepare.disabled=!!pending;
+    // A new private offer can arrive before the old terminal snapshot changes.
+    start.hidden=!local||local.used||retired;
+    start.disabled=!!pending;
+    cancel.hidden=!local;
     const label=$('dsh-preview-detail');
     if(label)label.textContent=!bound?'':local&&!local.used
       ? '项目：'+(local.project??'默认项目')+' · 修订 '+bound.revision+'。'+
@@ -235,7 +240,7 @@
         performance.now()>=local.until))local=null;
     if(local?.used&&view?.status==='offered'&&state?.status==='ready')local=null;
     view=next?state:null;send=command;
-    if(local&&['cancelled','unavailable'].includes(state?.status))local=null;
+    if(state?.status==='unavailable'||(local?.used&&['expired','cancelled'].includes(state?.status)))local=null;
     renderPreview();
   }
   window.addEventListener?.('pagehide',leaveDshPreview);
