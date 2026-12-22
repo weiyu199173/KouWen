@@ -160,12 +160,25 @@
   }
 
   const stages={ready:'可核对当前委托，不读取真实屏幕。',offered:'本机核对请求已准备。',starting:'正在连接原委托。',awaiting_permissions:'已关联，等待屏幕范围与接收方另行授权。未读取、上传或操作电脑。',previewed:'只读演练已返回，不是操作回执。',cancelled:'本机预览已取消，不能据此判断外部操作。',unavailable:'未取得本次预览，未确认结果。'};
-  let bound=null,view=null,send=null,local=null,pending=null,pressed=null;
+  let bound=null,view=null,send=null,local=null,pending=null,pressed=null,expiryTimer=null;
+  function expireUnused(){
+    if(!local||local.used||performance.now()<local.until)return false;
+    local=null;pressed=null;return true;
+  }
+  function armExpiry(){
+    if(expiryTimer!==null)clearTimeout(expiryTimer);
+    expiryTimer=null;
+    if(local&&!local.used)expiryTimer=setTimeout(tickExpiry,Math.max(0,Math.ceil(local.until-performance.now())));
+  }
+  function tickExpiry(){
+    expiryTimer=null;
+    if(expireUnused())renderPreview();else armExpiry();
+  }
   const same=(a,b)=>a&&b&&a.taskId===b.taskId&&a.revision===b.revision;
   const visible=()=>!document.hidden&&!$('panel')?.hidden&&document.hasFocus();
   function leaveDshPreview(){
     pressed=null;pending=null;
-    const old=local;local=null;
+    const old=local;local=null;armExpiry();
     if(old)send?.('dsh_preview_cancel',{...old.id,offerId:old.token},()=>{});
     renderPreview();
   }
@@ -190,6 +203,7 @@
       button.onkeydown=e=>{if(!e.repeat&&['Enter',' ','Spacebar'].includes(e.key))arm(e)};
       button.onpointercancel=()=>{pressed=null};
       button.onclick=e=>{
+        if(expireUnused()){renderPreview();return}
         const press=pressed;pressed=null;
         if(!e.isTrusted||!visible()||button.disabled||button.hidden||!same(press?.id,bound)||
            press.action!==action||press.token!==local?.token||(pending&&action!=='cancel'))return;
@@ -205,7 +219,7 @@
           }
           pending=null;
           if(action==='prepare'&&valid&&typeof offer.goal==='string'&&typeof offer.originalGoal==='string'){
-            local={id,token:offer.offerId,goal:offer.goal,original:offer.originalGoal,project:offer.project,used:false,until:request.at+30000};
+            local={id,token:offer.offerId,goal:offer.goal,original:offer.originalGoal,project:offer.project,used:false,until:request.at+30000};armExpiry();
           }
           renderPreview();
         });

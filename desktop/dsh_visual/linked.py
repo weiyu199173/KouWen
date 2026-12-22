@@ -1,6 +1,6 @@
 """Bound supervised run. A local start is not a capture, transfer or input grant."""
 from desktop.assistant import delegation
-from desktop.assistant.visual_progress import begin_linked
+from desktop.assistant import visual_progress
 from . import task_goals
 
 
@@ -28,7 +28,7 @@ def run_linked(app, task, stop, provide, *, steps, allow_input=False, startup=No
     try:
         with provide() as (screen, make_model):
             if stop.is_set(): return status
-            record, withdrawn, screen.effect_gate=begin_linked(app,task)
+            record, withdrawn, screen.effect_gate=visual_progress.begin_linked(app,task)
             stop.revoked=lambda: (old_check is not None and old_check()) or withdrawn()
             if startup: startup()
             if not stop.is_set():
