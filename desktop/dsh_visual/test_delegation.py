@@ -1,5 +1,6 @@
 """Real local authority, CLI, visual policy and driver seam; no real pixels, network or OS input."""
 from contextlib import closing, nullcontext, redirect_stderr, redirect_stdout
+from dataclasses import replace
 import io
 import json
 from pathlib import Path
@@ -75,6 +76,39 @@ class LinkedVisual(unittest.TestCase):
         self.assertIn(repr(self.task.goal), self.stdout.getvalue())
         self.io.send.assert_called_once()
         self.assertEqual(self.outcome(), "user_verified")
+
+    def test_changed_native_owner_cannot_reach_model_or_success_in_same_delegation(self):
+        # Same focus number, display dimensions and task; only the actual
+        # target owner changes after the mocked OS dispatch. Neither its new
+        # pixels nor its local identity may reach the model or persist.
+        old = self.io.surface.return_value
+        self.io.send.side_effect = lambda *_: setattr(
+            self.io.surface, "return_value", replace(old, owner=773291))
+        self.assertEqual(self.launch(), 1)
+        self.assertEqual(len(self.requests), 1)
+        self.open_review.assert_called_once()
+        self.io.send.assert_called_once()
+        self.assertEqual(self.outcome(), "readback_target_changed")
+        self.assertIn("未核实", self.stdout.getvalue())
+        self.assertIn("未核实前不要重复操作", self.stdout.getvalue())
+        self.assertNotIn("773291", self.stdout.getvalue())
+        self.assertNotIn("773291", str(self.requests))
+        with closing(sqlite3.connect(self.app.path)) as db:
+            dump = " ".join(db.iterdump())
+        self.assertIn("readback_target_changed", dump)
+        self.assertNotIn("773291", dump)
+
+    def test_lost_native_owner_cannot_reach_model_or_success_in_same_delegation(self):
+        old = self.io.surface.return_value
+        self.io.send.side_effect = lambda *_: setattr(
+            self.io.surface, "return_value", replace(old, owner=0))
+        self.assertEqual(self.launch(), 1)
+        self.assertEqual(len(self.requests), 1)
+        self.open_review.assert_called_once()
+        self.io.send.assert_called_once()
+        self.assertEqual(self.outcome(), "readback_unavailable")
+        self.assertIn("未核实", self.stdout.getvalue())
+        self.assertIn("未核实前不要重复操作", self.stdout.getvalue())
 
     def test_initial_goal_preview_only_cannot_act_even_if_review_returns_true(self):
         self.assertEqual(self.launch(allow=False), 0)

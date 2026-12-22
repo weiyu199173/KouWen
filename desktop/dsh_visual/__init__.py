@@ -1,5 +1,6 @@
 """DSH supervised vision. No application tools, UI trees or text-session history."""
 import base64
+from dataclasses import replace
 import io
 import json
 import os
@@ -10,18 +11,21 @@ from PIL import Image
 
 from desktop.assistant.dsh import DshGateway
 from desktop.control.loop import Frame, proposal
-from desktop.control.readback import HOST_MONOTONIC
+from desktop.control.readback import HOST_MONOTONIC, scope_issue
 from desktop.control.model import PROMPT
 
 
 def preview(frame):
+    if scope_issue(frame, frame) is not None:
+        raise ValueError("No bound target for preview")
     with Image.open(io.BytesIO(frame.png), formats=("PNG",)) as image:
         if image.size != (frame.width, frame.height) or frame.width * frame.height > 16_000_000:
             raise ValueError("Invalid frame geometry")
         image.thumbnail((1280, 960), Image.Resampling.LANCZOS)
         out = io.BytesIO()
         image.convert("RGB").save(out, format="PNG")
-        return Frame(out.getvalue(), image.width, image.height, frame.focus, frame.captured, frame.clock_domain)
+        # Resize only the pixel plane; the local target and its logical size are unchanged.
+        return replace(frame, png=out.getvalue(), width=image.width, height=image.height)
 
 
 def scale(pixel, source, target):
@@ -53,7 +57,7 @@ class VisualModel(DshGateway):
                     and isinstance(frame, Frame) and frame.clock_domain == HOST_MONOTONIC
                     and type(frame.captured) in (int, float) and 0 <= time.monotonic() - frame.captured < 30)
 
-        if not current() or frame.focus in (0, 1):
+        if not current():
             raise ValueError("No current target")
         small = preview(frame)
         context = dict(goal=goal, width=small.width, height=small.height,

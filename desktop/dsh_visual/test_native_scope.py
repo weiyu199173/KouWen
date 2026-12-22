@@ -1,0 +1,163 @@
+"""Local synthetic target and OS API doubles; never touches a real desktop."""
+import ctypes as c
+from dataclasses import replace
+from unittest import TestCase
+from unittest.mock import Mock
+
+from PIL import Image
+
+from desktop.control.readback import TargetScope
+from . import macos, windows
+from .native import ForegroundScreen, Surface
+
+
+class NativeScope(TestCase):
+    target = Surface(42, 8, 6, 1, 123, 777)
+    click = dict(action="click", x=2, y=2)
+
+    def setUp(self):
+        self.backend = Mock()
+        self.backend.surface.return_value = self.target
+        self.backend.grab.return_value = Image.new("RGB", (16, 12))
+        self.backend.ready.return_value = True
+        self.screen = ForegroundScreen(self.backend)
+        self.frame = self.screen.capture()
+
+    def test_local_review_retains_scope_not_input_permit(self):
+        frame = self.frame
+        self.assertEqual(frame.target_scope, TargetScope(123, 1, 8, 6, 777))
+        self.assertEqual((frame.width, frame.height), (16, 12))
+        current = self.screen.capture_for_review(frame, lambda: True)
+        self.assertIsNotNone(current)
+        self.assertIsNot(current, frame)
+        self.assertTrue(frame.matches(current))
+        self.assertTrue(self.screen.review_capture_is_current(current))
+        self.assertFalse(self.screen.review_target_is_current(current))
+        self.assertFalse(self.screen.apply(current, self.click, lambda: False))
+        self.backend.surface.return_value = replace(self.target, owner=124)
+        self.assertFalse(self.screen.review_capture_is_current(current))
+        self.backend.surface.return_value = self.target
+        self.assertFalse(self.screen.review_capture_is_current(current))  # drift retired this view
+        self.backend.send.assert_not_called()
+
+    def test_known_change_before_review_never_reads_replacement_pixels(self):
+        for delta in (dict(owner=124), dict(display=2), dict(focus=43), dict(generation=778),
+                      dict(width=16, height=12), dict(generation=None), dict(display=True),
+                      dict(focus=42.), dict(owner=True), dict(width=8.), dict(generation=777.)):
+            with self.subTest(delta=delta):
+                self.backend.surface.return_value = replace(self.target, **delta)
+                self.assertIsNone(self.screen.capture_for_review(self.frame, lambda: True))
+        self.backend.grab.assert_called_once_with(self.target)
+        self.backend.send.assert_not_called()
+
+    def test_missing_malformed_stopped_review_does_not_grab(self):
+        for previous, active in ((None, True), (replace(self.frame, target_scope=None), True),
+                                 (replace(self.frame, target_scope={"owner": 123}), True),
+                                 (replace(self.frame, width=16.), True), (self.frame, False)):
+            self.assertIsNone(self.screen.capture_for_review(previous, lambda: active))
+        self.backend.grab.assert_called_once()
+        self.assertIsNone(self.screen.frame)
+
+    def test_changed_during_grab_or_encoding_and_changed_pixel_scale_not_exposed(self):
+        for seq in ([self.target, replace(self.target, owner=124)],
+                    [self.target, self.target, replace(self.target, generation=778)]):
+            self.backend.surface.side_effect = seq
+            self.assertIsNone(self.screen.capture_for_review(self.frame, lambda: True))
+            self.assertIsNone(self.screen.frame)
+        self.backend.surface.side_effect = None
+        self.backend.grab.return_value = Image.new("RGB", (24, 18))
+        self.assertIsNone(self.screen.capture_for_review(self.frame, lambda: True))
+        self.assertFalse(self.screen.review_target_is_current(self.frame))
+        self.backend.send.assert_not_called()
+
+    def test_drift_at_apply_recapture_or_last_ready_vetoes_input(self):
+        # Just after initial admit, before recapture: refuse replacement without a grab.
+        self.backend.surface.side_effect = [self.target, replace(self.target, display=2)]
+        self.assertFalse(self.screen.apply(self.frame, self.click, lambda: False))
+        self.backend.grab.assert_called_once()
+        self.backend.surface.side_effect = None
+        frame = self.screen.capture()
+
+        def change(*_):
+            self.backend.surface.return_value = replace(self.target, owner=124)
+            return True
+        self.backend.ready.side_effect = change
+        self.assertFalse(self.screen.apply(frame, self.click, lambda: False))
+        self.backend.send.assert_not_called()
+
+    def test_malformed_fresh_sample_has_no_permit_and_never_grabs(self):
+        for surface in (None, object(), replace(self.target, display=-1),
+                        replace(self.target, owner=0), replace(self.target, generation=True)):
+            self.backend.surface.return_value = surface
+            with self.assertRaises(ValueError):
+                self.screen.capture()
+            self.assertIsNone(self.screen.frame)
+        self.backend.grab.assert_called_once()
+
+
+class PlatformScope(TestCase):
+    def win(self):
+        win = windows.Windows.__new__(windows.Windows)
+        win.api = u = Mock()
+        win.kernel = k = Mock()
+        u.GetForegroundWindow.return_value = 42
+        u.GetSystemMetrics.side_effect = lambda n: {80: 1, 0: 8, 1: 6}[n]
+
+        def owner(hwnd, ptr):
+            c.cast(ptr, c.POINTER(windows.w.DWORD)).contents.value = 123
+            return 1
+        def times(handle, start, *_):
+            t = c.cast(start, c.POINTER(windows.w.FILETIME)).contents
+            t.dwHighDateTime, t.dwLowDateTime = 1, 9
+            return 1
+        u.GetWindowThreadProcessId.side_effect = owner
+        u.MonitorFromWindow.return_value = 123456
+        k.OpenProcess.return_value = 99
+        k.GetProcessTimes.side_effect = times
+        return win
+
+    def test_windows_uses_actual_monitor_and_process_start_releases_handle(self):
+        win = self.win()
+        self.assertEqual(win.surface(), Surface(42, 8, 6, 123456, 123, (1 << 32) + 9))
+        win.api.MonitorFromWindow.assert_called_once_with(42, 0)
+        win.kernel.OpenProcess.assert_called_once_with(0x1000, False, 123)
+        win.kernel.CloseHandle.assert_called_once_with(99)
+        win.kernel.GetProcessTimes.side_effect = None
+        win.kernel.GetProcessTimes.return_value = 0
+        with self.assertRaises(RuntimeError):
+            win.surface()
+        self.assertEqual(win.kernel.CloseHandle.call_count, 2)
+
+    def test_windows_unavailable_monitor_or_process_does_not_fall_back(self):
+        win = self.win()
+        win.api.MonitorFromWindow.return_value = 0
+        with self.assertRaises(RuntimeError):
+            win.surface()
+        win.kernel.OpenProcess.assert_not_called()
+        win.api.MonitorFromWindow.return_value = 14
+        win.kernel.OpenProcess.return_value = None
+        with self.assertRaises(RuntimeError):
+            win.surface()
+        win.kernel.OpenProcess.assert_called_once_with(0x1000, False, 123)
+        win.kernel.GetProcessTimes.assert_not_called()
+
+    def test_mac_observes_single_display_owner_generation_requires_launch_date(self):
+        mac = macos.Mac.__new__(macos.Mac)
+        mac.app, mac.q = Mock(), Mock()
+        q = mac.q
+        q.kCGWindowNumber, q.kCGWindowOwnerPID, q.kCGWindowLayer = "id", "owner", "layer"
+        mac.windows = lambda: [dict(id=42, owner=123, layer=0)]
+        mac.app.NSScreen.screens.return_value = [object()]
+        q.CGMainDisplayID.return_value = 14
+        sz = q.CGDisplayBounds.return_value.size
+        sz.width, sz.height = 8., 6.
+        front = mac.app.NSWorkspace.sharedWorkspace.return_value.frontmostApplication.return_value
+        front.processIdentifier.return_value = 123
+        front.launchDate.return_value.timeIntervalSince1970.return_value = 1000.25
+        self.assertEqual(mac.surface(), Surface(42, 8, 6, 14, 123, 1_000_250_000))
+        front.launchDate.return_value = None
+        with self.assertRaises(RuntimeError):
+            mac.surface()
+        q.CGMainDisplayID.return_value = 0
+        with self.assertRaises(RuntimeError):
+            mac.surface()

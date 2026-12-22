@@ -5,6 +5,7 @@ import io
 import time
 
 from desktop.control.loop import Frame, InputOutcomeUnknown, KEYS
+from desktop.control.readback import TargetScope, valid_target_scope
 
 
 @dataclass(frozen=True)
@@ -14,43 +15,105 @@ class Surface:
     height: int
     display: int
     owner: int
+    generation: int | None = None  # Real Windows/macOS drivers reject unavailable process starts.
+
+    def witness(self):
+        # These OS-scoped IDs are samples, not a lease. They cannot rule out
+        # leave-and-return between samples or window-ID reuse inside one process.
+        scope = TargetScope(self.owner, self.display, self.width, self.height, self.generation)
+        if type(self.focus) is not int or not 1 < self.focus <= 0xffffffff or not valid_target_scope(scope):
+            raise ValueError("Unbound target")
+        return scope
 
 
 class ForegroundScreen:
+    requires_target_scope = True
+
     def __init__(self, backend):
         self.backend = backend
-        self.frame = self.surface = None
+        self.frame = self.surface = self._review_frame = None
 
-    def capture(self):
-        self.frame = self.surface = None
-        stamp = time.monotonic()
+    def _observed(self):
         target = self.backend.surface()
-        if not (1 < target.focus <= 0xffffffff and target.owner > 0
-                and target.width > 0 and target.height > 0):
-            raise RuntimeError("Unbound target")
+        if type(target) is not Surface:
+            raise ValueError("Missing surface witness")
+        # Validate each sample before equality (True compares equal to 1).
+        return target, target.witness()
+
+    @staticmethod
+    def _bound(frame, target, scope):
+        return (type(frame.focus) is int and frame.focus == target.focus
+                and type(frame.width) is int and frame.width > 0
+                and type(frame.height) is int and frame.height > 0
+                and valid_target_scope(getattr(frame, "target_scope", None))
+                and frame.target_scope == scope)
+
+    def _still_on(self, target, frame=None):
+        try:
+            observed, scope = self._observed()
+            return observed == target and (frame is None or self._bound(frame, observed, scope))
+        except Exception:
+            return False
+
+    def _capture(self, *, previous=None, active=lambda: True):
+        self.frame = self.surface = self._review_frame = None
+        stamp = time.monotonic()
+        if not active():
+            return None
+        target, scope = self._observed()
+        if previous is not None and not self._bound(previous, target, scope):
+            return None  # Do not grab a replacement just to prove it was replaced.
+        if not active():
+            return None
         pixels = self.backend.grab(target)
-        if (self.backend.surface() != target or pixels.width * pixels.height > 16_000_000
+        if not self._still_on(target) or not active():
+            raise RuntimeError("Unstable capture")
+        if (not 0 < pixels.width * pixels.height <= 16_000_000
                 or pixels.width * target.height != pixels.height * target.width):
-            raise RuntimeError("Unstable capture or unsupported scale")
+            raise RuntimeError("Unsupported scale")
+        if previous is not None and pixels.size != (previous.width, previous.height):
+            return None  # Same logical area but a different pixel map.
         data = io.BytesIO()
         pixels.convert("RGB").save(data, "PNG")
-        self.frame = Frame(data.getvalue(), *pixels.size, target.focus, stamp)
+        frame = Frame(data.getvalue(), *pixels.size, target.focus, stamp, target_scope=scope)
+        if not self._still_on(target) or not active():
+            raise RuntimeError("Target left during capture")
         self.surface = target
+        return frame
+
+    def capture(self):
+        self.frame = self._capture()
         return self.frame
 
+    def _current(self, frame, held):
+        if frame is None or frame is not held:
+            return False
+        if not self._still_on(self.surface, frame):
+            self.close()  # An observed mismatch retires this frame, even if the IDs reappear.
+            return False
+        return True
+
     def review_target_is_current(self, frame):
-        return self.frame is frame and self.surface == self.backend.surface()
+        return self._current(frame, self.frame)
+
+    def review_capture_is_current(self, frame):
+        # A local review snapshot can be shown, never spent as an input permit.
+        return self._current(frame, self._review_frame)
 
     def capture_for_review(self, previous, active):
-        if not active() or self.backend.surface().focus != previous.focus:
+        try:
+            if previous is None:
+                self.close()
+                return None
+            self._review_frame = self._capture(previous=previous, active=active)
+            return self._review_frame
+        except Exception:
             return None
-        current = self.capture()
-        self.frame = None
-        return current if active() and current.focus == previous.focus else None
 
     def apply(self, frame, choice, stopped):
         if stopped() or not self.review_target_is_current(frame):
             return False
+        self.frame = None  # consume the permit even when subsequent checks fail
         target = self.surface
         action = choice["action"]
         point = None
@@ -72,16 +135,18 @@ class ForegroundScreen:
                     return False  # An unavailable wheel is never replaced by a click or a key.
         else:
             return False
-        check = self.capture()
-        self.frame = None  # consume the permit even if the final check fails
-        if (not frame.matches(check) or self.surface != target or stopped()
-                or ready(target, point) is not True or self.backend.surface() != target
+        try:
+            check = self._capture(previous=frame, active=lambda: not stopped())
+        except Exception:
+            return False  # No input attempted; unreadable or unstable target.
+        if (check is None or not frame.matches(check) or self.surface != target or stopped()
+                or ready(target, point) is not True or not self._still_on(target)
                 or not 0 <= time.monotonic() - frame.captured < 30 or stopped()):
             return False
         gate = getattr(self, "effect_gate", None)
         with (gate() if gate is not None else nullcontext(True)) as admitted:
-            if gate is not None and (not admitted or self.backend.surface() != target
-                                     or ready(target, point) is not True or self.backend.surface() != target
+            if gate is not None and (not admitted or not self._still_on(target)
+                                     or ready(target, point) is not True or not self._still_on(target)
                                      or not 0 <= time.monotonic() - frame.captured < 30 or stopped()):
                 return False
             try:
@@ -94,4 +159,4 @@ class ForegroundScreen:
         return True
 
     def close(self):
-        self.frame = self.surface = None
+        self.frame = self.surface = self._review_frame = None

@@ -1,5 +1,6 @@
 """macOS 14+ ScreenCaptureKit display capture and foreground Quartz events."""
 import io
+import math
 from threading import Event
 
 from .native import Surface
@@ -40,12 +41,24 @@ class Mac:
         if len(self.app.NSScreen.screens()) != 1:
             raise RuntimeError("Requires one active screen")
         display = q.CGMainDisplayID()
+        if not display:  # CGDirectDisplayID 0 is kCGNullDirectDisplay.
+            raise RuntimeError("Foreground display unavailable")
         size = q.CGDisplayBounds(display).size
-        owner = self.app.NSWorkspace.sharedWorkspace().frontmostApplication().processIdentifier()
+        front = self.app.NSWorkspace.sharedWorkspace().frontmostApplication()
+        if front is None:
+            raise RuntimeError("No frontmost application")
+        owner = front.processIdentifier()
+        # AppKit can omit launchDate (e.g. apps not launched by LaunchServices).
+        # Never substitute PID, a wall-clock sample or a fixed generation.
+        launched = front.launchDate()
+        seconds = launched.timeIntervalSince1970() if launched is not None else None
+        if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0:
+            raise RuntimeError("Application instance unavailable")
+        start = int(seconds * 1_000_000)
         top = next((w for w in self.windows() if w[q.kCGWindowLayer] == 0), None)
         if not top or top[q.kCGWindowOwnerPID] != owner:
             raise RuntimeError("No stable top window")
-        return Surface(int(top[q.kCGWindowNumber]), int(size.width), int(size.height), display, owner)
+        return Surface(int(top[q.kCGWindowNumber]), int(size.width), int(size.height), display, owner, start)
 
     def grab(self, target):
         from PIL import Image

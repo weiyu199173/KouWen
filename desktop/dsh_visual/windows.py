@@ -31,6 +31,7 @@ class Windows:
         for name, result, args in [
             ("GetForegroundWindow", w.HWND, []), ("WindowFromPoint", w.HWND, [w.POINT]),
             ("GetAncestor", w.HWND, [w.HWND, w.UINT]),
+            ("MonitorFromWindow", w.HANDLE, [w.HWND, w.DWORD]),
             ("GetWindowThreadProcessId", w.DWORD, [w.HWND, c.POINTER(w.DWORD)]),
             ("GetAsyncKeyState", c.c_short, [c.c_int]),
             ("GetClipCursor", w.BOOL, [c.POINTER(w.RECT)]),
@@ -39,8 +40,34 @@ class Windows:
         ]:
             fn = getattr(u, name)
             fn.restype, fn.argtypes = result, args
+        self.kernel = kernel = c.WinDLL("kernel32", use_last_error=True)
+        for name, result, args in [
+            ("OpenProcess", w.HANDLE, [w.DWORD, w.BOOL, w.DWORD]),
+            ("GetProcessTimes", w.BOOL, [w.HANDLE] + [c.POINTER(w.FILETIME)] * 4),
+            ("CloseHandle", w.BOOL, [w.HANDLE]),
+        ]:
+            fn = getattr(kernel, name)
+            fn.restype, fn.argtypes = result, args
         if not u.SetThreadDpiAwarenessContext(-4):
             raise RuntimeError("Per-monitor DPI unavailable")
+
+    def _process_start(self, pid):
+        # PID alone can be reused. Query only foreground process timing; no
+        # memory access, elevation, retries with broader rights, or fallback.
+        kernel = self.kernel
+        handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            raise RuntimeError("Process instance unavailable")
+        try:
+            times = [w.FILETIME() for _ in range(4)]  # creation, exit, kernel, user
+            if not kernel.GetProcessTimes(handle, *(c.byref(t) for t in times)):
+                raise RuntimeError("Process instance unavailable")
+            start = (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+            if not start:
+                raise RuntimeError("Process instance unavailable")
+            return start
+        finally:
+            kernel.CloseHandle(handle)
 
     def surface(self):
         u = self.api
@@ -49,7 +76,13 @@ class Windows:
         if (u.GetSystemMetrics(80) != 1 or not hwnd or
                 not u.GetWindowThreadProcessId(hwnd, c.byref(pid))):
             raise RuntimeError("Requires a single screen and foreground window")
-        return Surface(hwnd, u.GetSystemMetrics(0), u.GetSystemMetrics(1), 0, pid.value)
+        # MONITOR_DEFAULTTONULL: never substitute the primary monitor when the
+        # foreground window doesn't intersect the single captured display.
+        monitor = u.MonitorFromWindow(hwnd, 0)
+        if not monitor or not pid.value:
+            raise RuntimeError("Foreground display or owner unavailable")
+        return Surface(hwnd, u.GetSystemMetrics(0), u.GetSystemMetrics(1), monitor,
+                       pid.value, self._process_start(pid.value))
 
     def grab(self, target):
         from PIL import ImageGrab

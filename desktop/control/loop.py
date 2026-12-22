@@ -1,10 +1,10 @@
 """The model proposes one effect. The host owns freshness, cancellation and outcome."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import re
 import time
 
-from .readback import HOST_MONOTONIC, scope_issue, shows_after_dispatch
+from .readback import HOST_MONOTONIC, TargetScope, scope_issue, shows_after_dispatch
 from .request_wait import WaitDeadline
 
 
@@ -17,28 +17,30 @@ class Frame:
     captured: float
     # Local adapters stamp the start of pixel acquisition, never receipt/decoding.
     clock_domain: str = HOST_MONOTONIC
+    target_scope: TargetScope | None = field(default=None, repr=False)  # local only
 
     def matches(self, other):
-        return (self.focus, self.width, self.height, self.png) == (
-            other.focus, other.width, other.height, other.png)
+        return scope_issue(self, other) is None and self.png == other.png
 
 
 @dataclass(frozen=True)
 class ReadbackTarget:
-    """Only the newer focus and its geometry; never the old action or readback pixels."""
+    """Legacy X11 local-only handoff. Never a native target, receipt, or input permit."""
     focus: int
     width: int
     height: int
     captured: float
 
+    target_scope = None
+
     def matches(self, frame):
-        return (self.focus, self.width, self.height) == (frame.focus, frame.width, frame.height)
+        return scope_issue(self, frame) is None
 
 
 def note_changed_target(previous, current, handoff_target):
-    if (handoff_target is not None and current.captured >= previous.captured
-            and previous.focus not in (0, 1) and current.focus not in (0, 1)
-            and previous.focus != current.focus):
+    if (handoff_target is not None and previous.target_scope is None and current.target_scope is None
+            and current.captured >= previous.captured
+            and scope_issue(previous, current) == "readback_focus_changed"):
         handoff_target(ReadbackTarget(current.focus, current.width, current.height, current.captured))
 
 
@@ -96,7 +98,9 @@ def offer_unknown_review(screen, previous, stopped, clock, review_unknown, *, di
     def active():
         return not stopped() and 0 <= clock() - previous.captured < 30
 
-    if review_unknown is None or not active():
+    required = getattr(screen, "requires_target_scope", False) is True
+    if (review_unknown is None or not active()
+            or scope_issue(previous, previous, required=required) is not None):
         return
     try:
         not_before = clock()
@@ -104,8 +108,9 @@ def offer_unknown_review(screen, previous, stopped, clock, review_unknown, *, di
         if (current is not previous and isinstance(current, Frame) and current.png and active()
                 and shows_after_dispatch(current, dispatched_by, clock())
                 and previous.captured <= dispatched_by <= not_before <= current.captured
-                and (current.focus, current.width, current.height) ==
-                    (previous.focus, previous.width, previous.height)):
+                and scope_issue(previous, current, required=required) is None
+                and (not required or screen.review_capture_is_current(current) is True)
+                and active()):
             review_unknown(current)
     except Exception:
         # A capture or a local reviewer failure cannot justify a retry or success.
@@ -118,12 +123,18 @@ def run(goal, screen, decide, confirm, stopped, *, steps=5, clock=time.monotonic
     if not goal.strip() or len(goal) > 2000 or type(steps) is not int or not 1 <= steps <= 12:
         raise ValueError("invalid task")
 
+    required = getattr(screen, "requires_target_scope", False) is True
+
     def retired(frame):
         if stopped():
             return "stopped"
         if (not isinstance(frame, Frame) or not frame.png or frame.clock_domain != HOST_MONOTONIC
                 or type(frame.captured) not in (int, float) or not 0 <= clock() - frame.captured < 30):
             return "stale"
+        if required or frame.target_scope is not None:
+            issue = scope_issue(frame, frame, required=required)
+            if issue:
+                return issue if pending or history else "stale_review"
         return None
 
     if type(wait_polls) is not int or not 0 <= wait_polls <= 12:
@@ -144,8 +155,8 @@ def run(goal, screen, decide, confirm, stopped, *, steps=5, clock=time.monotonic
             # target must reach the scope checks below before any upload.
             for poll in range(wait_polls + 1):
                 frame = screen.capture()
-                if stopped():
-                    return "stopped"
+                if reason := retired(frame):
+                    return "readback_unavailable" if (pending or history) and reason == "stale" else reason
                 if (not wait_polls or waiting_on is None or not waiting_on.matches(frame)
                         or frame.captured < waiting_on.captured):
                     break
@@ -158,12 +169,10 @@ def run(goal, screen, decide, confirm, stopped, *, steps=5, clock=time.monotonic
             if pending is None and not history:
                 raise
             return "stopped" if stopped() else "readback_unavailable"
-        if reason := retired(frame):
-            return "readback_unavailable" if (pending or history) and reason == "stale" else reason
         # A wait consumes a request, not the scope of its observation. In
         # particular, never attach the old history to a newly focused window.
         if waiting_on is not None:
-            issue = scope_issue(waiting_on, frame)
+            issue = scope_issue(waiting_on, frame, required=required)
             if frame.captured < waiting_on.captured:
                 return "readback_unavailable" if history else "stale"
             if issue:
@@ -178,7 +187,7 @@ def run(goal, screen, decide, confirm, stopped, *, steps=5, clock=time.monotonic
             if (not shows_after_dispatch(frame, dispatched_by, clock())
                     or dispatched_by < previous.captured):
                 return "readback_unavailable"
-            if issue := scope_issue(previous, frame):
+            if issue := scope_issue(previous, frame, required=required):
                 if issue == "readback_focus_changed":
                     note_changed_target(previous, frame, handoff_target)
                 return issue
@@ -257,7 +266,8 @@ def run(goal, screen, decide, confirm, stopped, *, steps=5, clock=time.monotonic
             if (not isinstance(current, Frame) or type(current.captured) not in (int, float)
                     or current.clock_domain != HOST_MONOTONIC or not frame.captured < current.captured
                     or not started <= current.captured <= clock()
-                    or scope_issue(frame, current) or not frame.matches(current)):
+                    or scope_issue(frame, current, required=required) or frame.png != current.png
+                    or (required and screen.review_target_is_current(current) is not True)):
                 return "stale"
             return "stopped" if stopped() else "user_verified"
         if history:
