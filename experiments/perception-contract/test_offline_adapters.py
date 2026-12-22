@@ -7,7 +7,7 @@ from desktop.timeline import Timeline
 from desktop.voice.mic import TimedFrame, TimedScope
 from perception_contract import Mark, Perception, Surface
 from offline_adapters import (Bounds, BracketClock, FrameLane, MemoryPlaybackLane,
-                              from_timed_frame, note_exact_onset)
+                              from_timed_frame, read_voice_mark, VoiceBinding, VoiceTurn)
 
 N = 1_000_000_000
 STAMP = "host-monotonic"
@@ -68,23 +68,50 @@ class Adapters(unittest.TestCase):
         self.assertIsNone(self.voice(TimedFrame(self.adc, 1.125, 1.25, 0.5, 1.25, b"")))
         self.assertNotIn("pcm", repr(self.window))
 
-    def test_diagnostics_use_real_timeline_no_pcm_and_no_last_voiced_fabrication(self):
+    def test_voice_mark_reads_actual_timeline_without_advancing_its_order_fence(self):
         with patch("desktop.timeline.time.monotonic_ns", return_value=9*N):
             timeline = Timeline()
             capture = timeline.begin_voice_capture()
+        bind = VoiceBinding(self.epoch, self.adc, timeline, capture)
+        def read(binding=bind, task_revision=5, utterance_id=41, onset=10_125_000_000):
+            return read_voice_mark(self.p, self.epoch, self.window,
+                                   VoiceTurn(binding, utterance_id, onset), task_revision=task_revision)
         with patch("desktop.timeline.time.monotonic_ns", return_value=11*N):
-            self.assertTrue(note_exact_onset(self.p, self.epoch, self.window, timeline,
-                                             revision=5, capture=capture))
-            event = timeline.snapshot()["events"][0]
-            self.assertEqual((event["observedUs"], event["receivedUs"]), (1_125_000, 2_000_000))
-            self.assertIsNone(event["lastVoicedUs"])
-            self.assertFalse(note_exact_onset(self.p, self.epoch, self.window, timeline,
-                                              revision=6, capture=capture))
-            self.assertFalse(note_exact_onset(self.p, self.epoch,
-                self.voice(clock=self.clock(self.adc, 8)), timeline, revision=5, capture=capture))
+            self.assertIsNone(read())  # the reader cannot create a speech event
+            timeline.record(41, "voice", "speech", observed_ns=self.window.first_sample.lo, capture=capture)
+            before = timeline.snapshot(), timeline.order_cursor()
+            note = read()
+            self.assertEqual((note.task_revision, note.capture_id, note.utterance_id,
+                              note.event_seq, note.onset_ns), (5, capture, 41, 1, 10_125_000_000))
+            self.assertIsNone(read(task_revision=41))
+            self.assertIsNone(read(utterance_id=5))
+            self.assertIsNone(read(onset=10_126_000_000))
+            self.assertIsNone(read(binding=VoiceBinding(self.epoch, self.adc, timeline, capture+1)))
+            self.assertIsNone(read(binding=VoiceBinding(self.epoch, TimedScope(object(), 1), timeline, capture)))
+            self.assertIsNone(read_voice_mark(self.p, self.epoch, self.voice(clock=self.clock(self.adc, 8)),
+                              VoiceTurn(bind, 41, 10_125_000_000), task_revision=5))
+            self.assertEqual((timeline.snapshot(), timeline.order_cursor()), before)
+            self.assertIsNone(before[0]["events"][0]["lastVoicedUs"])
             timeline.end_voice_capture(capture)
-            note_exact_onset(self.p, self.epoch, self.window, timeline, revision=5, capture=capture)
+            self.assertIsNone(read())
             self.assertEqual(len(timeline.snapshot()["events"]), 1)
+
+    def test_same_number_from_closed_capture_or_duplicate_event_is_not_a_new_reference(self):
+        with patch("desktop.timeline.time.monotonic_ns", return_value=10*N):
+            timeline = Timeline()
+            old = timeline.begin_voice_capture()
+            timeline.record(5, "voice", "speech", observed_ns=10*N, capture=old)
+            timeline.end_voice_capture(old)
+            active = timeline.begin_voice_capture()
+            bind = VoiceBinding(self.epoch, self.adc, timeline, active)
+            turn = VoiceTurn(bind, 5, self.window.first_sample.lo)
+            ids = dict(task_revision=5)
+            self.assertIsNone(read_voice_mark(self.p, self.epoch, self.window, turn, **ids))
+            for _ in range(2):
+                timeline.record(5, "voice", "speech", observed_ns=10*N, capture=active)
+            self.assertIsNone(read_voice_mark(self.p, self.epoch, self.window, turn, **ids))
+            self.p.close()
+            self.assertIsNone(read_voice_mark(self.p, self.epoch, self.window, turn, **ids))
 
     def test_uncertain_bounds_do_not_imply_order_or_use_arrival_as_capture(self):
         self.lane = FrameLane(self.p, self.surface, self.clock(self.cam, 8), ttl_ns=N)

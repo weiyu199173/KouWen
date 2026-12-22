@@ -62,6 +62,7 @@ class BracketClock:
 @dataclass(frozen=True, slots=True)
 class VoiceWindow:
     epoch: object
+    source: TimedScope
     first_sample: Bounds
     support_start: Bounds
     support_end: Bounds  # exclusive, never the existing timeline's lastVoicedUs
@@ -82,19 +83,65 @@ def from_timed_frame(p, epoch, frame, scope, clock, *, received):
     if (None in (first, start, end) or start.hi >= end.lo or end.hi > received
             or not p.owns_observation(epoch, start.lo)):
         return None
-    return VoiceWindow(epoch, first, start, end)
+    return VoiceWindow(epoch, scope, first, start, end)
 
 
-def note_exact_onset(p, epoch, span, timeline, *, revision, capture):
-    """One-way bounded host diagnostics. No PCM, text or fabricated endpoint; not a delivery receipt."""
+@dataclass(frozen=True, slots=True)
+class LocalVoiceMark:
+    # Memory-only correlation hint, not serializable authority or a dispatch request.
+    epoch: object
+    task_revision: int
+    capture_id: int
+    utterance_id: int
+    event_seq: int
+    onset_ns: int
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class VoiceBinding:
+    # Supplied by one trusted producer while this capture is opened, not reconstructed by a reader.
+    epoch: object
+    scope: TimedScope
+    timeline: Timeline
+    capture_id: int
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class VoiceTurn:
+    # Supplied together by the same producer when it emitted the speech event.
+    binding: VoiceBinding
+    utterance_id: int
+    observed_ns: int
+
+
+def read_voice_mark(p, epoch, span, turn, *, task_revision):
+    """Read-only lookup after a trusted source tagged the span; never add/replay a Timeline event.
+
+    Timeline's voice revision is its producer's utterance number (not the DSH revision).
+    A Timeline snapshot has relative microseconds, not a device-to-host clock mapping.
+    """
+    if type(turn) is not VoiceTurn:
+        return None
+    binding, utterance_id = turn.binding, turn.utterance_id
     if (epoch is None or epoch is not p.capture_epoch or type(span) is not VoiceWindow
-            or span.epoch is not epoch or not p.owns_observation(epoch, span.first_sample.lo, revision=revision)
-            or type(timeline) is not Timeline
-            or not integer(revision) or revision == 0 or not integer(capture) or capture == 0
+            or span.epoch is not epoch or not p.owns_observation(epoch, span.first_sample.lo, revision=task_revision)
+            or type(binding) is not VoiceBinding or binding.epoch is not epoch or binding.scope is not span.source
+            or type(binding.timeline) is not Timeline
+            or not all(integer(k) and k > 0 for k in (task_revision, binding.capture_id, utterance_id))
+            or not integer(turn.observed_ns) or turn.observed_ns != span.first_sample.lo
             or span.first_sample.lo != span.first_sample.hi):
-        return False
-    timeline.record(revision, "voice", "speech", observed_ns=span.first_sample.lo, capture=capture)
-    return True  # offered only; Timeline independently filters stale capture IDs
+        return None
+    capture_id = binding.capture_id
+    shot = binding.timeline.snapshot()
+    capture = shot["voiceCapture"]
+    if not capture or capture["revision"] != capture_id:
+        return None
+    matches = [e for e in shot["events"] if e["seq"] > capture["afterSeq"]
+               and e["source"] == "voice" and e["kind"] == "speech"
+               and e["revision"] == utterance_id and e["observedUs"] >= capture["openedUs"]]
+    if len(matches) != 1 or epoch is not p.capture_epoch:
+        return None
+    return LocalVoiceMark(epoch, task_revision, capture_id, utterance_id, matches[0]["seq"], span.first_sample.lo)
 
 
 @dataclass(frozen=True, slots=True)
