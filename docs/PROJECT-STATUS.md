@@ -360,42 +360,9 @@ python3 -B -m unittest discover -s site -p 'test*.py'
 <a id="rc5-integration"></a>
 ### 2.2 RC5 集成复核 · 仅隔离工程范围
 
-- 主线基线 77c21c849519d64735704d759c0f4db7c1095c62，RC5 48c715324059b5afc6934fbe9de8aebb3686e40b 与 54c09df8b33ece9668ae733e4ee07aca60767f3f 集成代码 。更新上节分支状态。2.2 继续进行，2.1 为最后限定通过项。
-- 原页保留未进入分项流程时的 30 秒过期和主动重新核对。取消不依赖档案可读性，使用过的分项许可不能转成重核票。RC5 原本可打开原生采集器，缺原生验证，集成后默认不提供平台，页面隐藏新增选择，宿主拒绝三种模式。仅进程内测试注入模拟设备，使用锁定 SDK 和本机 Files/Messages 接收方，验证原窗在场、范围更新、逐步确认、失联和未知回执。不接真实服务、不增加正式设备权限。
-- 串行复测  22/22。并行初测 test_inline_same_host_same_image_input_only_after_separate_gesture 模拟输入 0 次（预期 1），test_lost_page_after_files_no_new_messages_even_with_fresh_grant 读状态为空；串行全套和单独两项均通过，原因未定，不能据此宣称并发稳定。
-- OK desktop.test_host
-OK desktop.test_timeline
-OK desktop.voice.test_partials
-OK scripts.test_agent_task
-OK desktop.assistant.test_dsh
-OK desktop.assistant.test_dsh_feedback
-OK desktop.test_visual_progress
-OK desktop.dsh_visual.test_loop
-OK desktop.dsh_visual.test_platforms
-OK desktop.dsh_visual.test_scroll
-OK desktop.assistant.test_delegation
-OK desktop.test_dsh_delegation_host
-OK desktop.test_dsh_delegation_flow
-OK desktop.dsh_visual.test_delegation
-OK desktop.assistant.test_session
-OK desktop.assistant.test_memory_edit
-OK desktop.assistant.test_memory_commands
-OK desktop.scheduler.test_scheduler
-OK desktop.scheduler.test_monitor_handoff
-OK desktop.scheduler.test_rebind_identity
-OK desktop.native.qa_preflight_test
-OK scripts.test_check_qa_wheelhouse
-OK desktop.test_visual_continuation
-OK desktop.test_visual_project_isolation
-OK desktop.dsh_visual.test_native_scope
-OK desktop.dsh_visual.test_target_scope
-OK desktop.dsh_visual.test_durable_receipts
-OK desktop.dsh_visual.test_owner_lifetime
-OK desktop.dsh_visual.test_authorization_boundaries
-OK desktop.control.test_target_scope
-OK desktop.dsh_visual.test_joint_admission
-Ran 367; skipped 3 (NOT verified); failing modules 0
-NOT VERIFIED: desktop.voice.test_partials.ModelTests.test_host_publishes_real_speech_before_final_draft
-NOT VERIFIED: desktop.voice.test_partials.ModelTests.test_partial_progress_before_end_and_unchanged_final
-NOT VERIFIED: desktop.dsh_visual.test_loop.VisualTests.test_private_x11 367 项，364 过、语音模型两项和隔离 X11 一项未测，零失败模块。上轮两项 P0 失败本次未复现。按 2.1 命令运行桌宠 154/154、源码 39/39、SDK 10/10。控制与定位按工作流仅运行存在的文件，83 项中 82 过、1 私有 X11 未测（初次误传两个不存在的测试路径，纠正后复测）。git diff --check 通过。
-- 下次先复现负载下两项异常，再核对原生窗口、焦点、屏幕身份、撤回和逐平台视觉对照。真实屏幕、真实接收方与留存费用、系统输入、R7 未验，未授权前保持关闭。回退先停止请求，按主线此次合并第一父反向提交，保留未决账本，不重放。
+- 主线基线 77c21c849519d64735704d759c0f4db7c1095c62，RC5 48c715324059b5afc6934fbe9de8aebb3686e40b 与 54c09df8b33ece9668ae733e4ee07aca60767f3f 的集成代码为 d18e26578f7185f2db32ac68092781cd4a7a9dac。更新上节分支状态。2.2 继续进行，2.1 为最后限定通过项。
+- 保留进入分项流程之前的 30 秒过期和手动重核。撤回不依赖档案可读性，已用范围不能转成重核票。RC5 原可打开原生采集器，缺原生验证，集成后默认不提供平台，页面隐藏新增选择，宿主拒绝三种模式。仅进程内测试注入模拟设备，使用锁定 SDK 和本机 Files/Messages 接收方，验证原窗在场、范围更新、逐步确认、失联和未知回执。不接真实服务、不增加正式设备权限。
+- 复测命令为 `python3 -B -m unittest -v desktop.dsh_visual.test_pet_handoff desktop.dsh_visual.test_pet_scope desktop.dsh_visual.test_scope_relay`。初版并行测试中 test_inline_same_host_same_image_input_only_after_separate_gesture 模拟输入 0 次（预期 1），test_lost_page_after_files_no_new_messages_even_with_fresh_grant 读状态为空。串行全套 22/22，以上两项另跑 2/2。再跑时 test_input_grant_is_not_step_approval_and_refusal_never_returns_input 在等结束时读状态为空。尚不能证明并发稳定或归因于数据库。测试改为等待同一对象进入终态，再要求原接口成功读回，新增任务不可查时拒绝读取和授权、零采集发送输入。生产校验不变。
+- `python3 -B scripts/verify_p0_joint.py` 两轮均 367 项，364 过、语音模型两项和隔离 X11 一项未测，零失败模块。上轮两项 P0 失败本次未复现。按 2.1 命令运行桌宠 154/154、源码 39/39、SDK 10/10。控制与定位按工作流仅运行存在的文件，83 项中 82 过、1 私有 X11 未测（初次误传两个不存在的测试路径，纠正后复测）。
+- 下次继续定位负载下拒绝与状态不可用的原因，再核对原生窗口、焦点、屏幕身份、撤回和逐平台视觉对照。真实屏幕、真实接收方与留存费用、系统输入、R7 未验，未授权前保持关闭。回退先停止请求，按主线此次合并第一父反向提交，保留未决账本，不重放。
+- 最终授权专项 23/23，含默认入口拒绝三种范围与任务不可查反例。串行结果仅覆盖上述隔离条件。

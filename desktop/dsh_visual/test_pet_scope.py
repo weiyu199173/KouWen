@@ -110,6 +110,26 @@ class PetScope(unittest.TestCase):
         th=threading.Thread(target=poll,daemon=True);th.start()
         self.addCleanup(th.join,1);self.addCleanup(done.set)
         return done
+    def wait_for_terminal(self, *phases):
+        # Avoid competing with the worker's ledger writes while observing
+        # completion. Still require a successful original API read afterwards.
+        scope = self.host._pet_preview.attempt.scope
+        self.wait(lambda: scope.phase in phases)
+        self.assertIs(self.host._pet_preview.attempt.scope, scope)
+        result = self.call('dsh_scope_read')
+        self.assertIsNotNone(result)
+        self.assertIn(result['permissionScope']['phase'], phases)
+
+    def test_unavailable_task_read_cannot_grant_or_expose_scope(self):
+        from unittest.mock import patch
+        self.bind()
+        token = self.prepared('input')
+        with patch('desktop.assistant.delegation.current', return_value=False):
+            self.assertIsNone(self.call('dsh_scope_read', scopeId=token))
+            self.assertIsNone(self.call('dsh_scope_grant', scopeId=token))
+        self.assertFalse(self.host._pet_preview.attempt.scope.used)
+        self.assertEqual(self.counters(), (0, 0, 0))
+
     def counters(self):
         return self.io.grab.call_count,len(self.api.seen),self.io.send.call_count
 
@@ -163,7 +183,7 @@ class PetScope(unittest.TestCase):
         action=self.call('dsh_scope_read')['permissionScope']['actionId']
         self.assertEqual(self.call('dsh_scope_step',scopeId=token,actionId=action,accept=False),{})
         self.assertIsNone(self.call('dsh_scope_step',scopeId=token,actionId=action,accept=True))
-        self.wait(lambda:self.call('dsh_scope_read')['permissionScope']['phase']=='finished')
+        self.wait_for_terminal('finished')
         self.assertEqual(len(self.api.seen),2);self.io.send.assert_not_called()
 
     @unittest.skipUnless(SDK.is_dir(),'locked local SDK not installed')
@@ -190,7 +210,7 @@ class PetScope(unittest.TestCase):
         self.api.after_files=move
         self.assertEqual(self.call('dsh_scope_grant',scopeId=token),{})
         self.assertTrue(ended.wait(8))
-        self.wait(lambda:self.call('dsh_scope_read')['permissionScope']['phase'] in ('finished','unavailable'))
+        self.wait_for_terminal('finished', 'unavailable')
         self.assertEqual([path for path,_ in self.api.seen],['/v1/files'])
         self.io.send.assert_not_called()
 
@@ -198,7 +218,7 @@ class PetScope(unittest.TestCase):
         self.bind();token=self.prepared('local')
         self.assertEqual(self.call('dsh_scope_grant',scopeId=token),{})
         # No page, no challenge response. Reading a stale scope must not renew it.
-        self.wait(lambda:self.call('dsh_scope_read')['permissionScope']['phase']=='disconnected')
+        self.wait_for_terminal('disconnected')
         self.assertEqual(self.counters(),(0,0,0))
 
     @unittest.skipUnless(SDK.is_dir(),'locked local SDK not installed')
@@ -206,7 +226,7 @@ class PetScope(unittest.TestCase):
         self.bind();token=self.prepared('input');end_watch=self.watching()
         self.api.after_files=end_watch.set
         self.assertEqual(self.call('dsh_scope_grant',scopeId=token),{})
-        self.wait(lambda:self.call('dsh_scope_read')['permissionScope']['phase']=='disconnected')
+        self.wait_for_terminal('disconnected')
         self.assertEqual([path for path,_ in self.api.seen],['/v1/files'])
         self.io.send.assert_not_called()
 
