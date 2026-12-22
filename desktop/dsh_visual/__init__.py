@@ -91,7 +91,15 @@ class VisualModel(DshGateway):
                 # slow native readiness sample; no automatic re-confirmation.
                 owner_until = time.monotonic() + .05
             return (target is None or target.ask() is True) and before_write()
-        raw = self._exchange(self, secrets.token_hex(12), {
+        exchange=self._exchange
+        if getattr(self,'_bounded_exchange',None) is not None:
+            # A scoped adapter sees only this approved prompt/preview. A new
+            # native-thread witness is required for every actual HTTP write.
+            def permit_http():
+                return (current() and self._owner_check is not None and self._owner_check() is True
+                        and target is not None and target.ask_again() is True and current() and target.current() is True)
+            exchange=lambda *args,**kw:self._bounded_exchange(small,prompt,permit_http,*args,**kw)
+        raw = exchange(self, secrets.token_hex(12), {
             "goal": prompt, "png": base64.b64encode(small.png).decode("ascii")
         }, admit, timeout=24, current=current, before_write=before_write, **metadata)
         if not current():

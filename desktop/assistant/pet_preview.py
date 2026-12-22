@@ -16,11 +16,14 @@ class Attempt:
     stop: threading.Event=field(default_factory=threading.Event,repr=False)
     status: str='offered'
     started: bool=False
+    scope: object=None
 
 
 class PetPreview:
     def __init__(self):
         self.attempt=None
+        from desktop.dsh_visual.pet_scope import Platform
+        self._platform=Platform()
         # Production never supplies real capture, SDK or input here (2.2).
         # Tests supply only in-memory screen and model through the same runner.
         self._fixture_source=None
@@ -29,6 +32,7 @@ class PetPreview:
         a=self.attempt
         if a is not None and a.task is task:
             a.stop.set()
+            if a.scope:a.scope.retire()
             a.status='cancelled'
 
     @staticmethod
@@ -56,6 +60,8 @@ class PetPreview:
 
     def command(self,h,p):
         kind=p.get('kind')
+        from desktop.dsh_visual.pet_scope import SCOPE_KINDS,scope_command
+        if kind in SCOPE_KINDS:return scope_command(self,h,p)
         base={'kind','taskId','revision'}
         if kind not in ('dsh_preview_prepare','dsh_preview_start','dsh_preview_cancel'):return None
         if set(p)!=(base if kind=='dsh_preview_prepare' else base|{'offerId'}):return None
@@ -73,6 +79,7 @@ class PetPreview:
             if (a is None or type(p['offerId']) is not str or len(p['offerId'])!=32
                     or not p['offerId'].isascii() or not secrets.compare_digest(a.proof,p['offerId'])):return None
             if kind=='dsh_preview_cancel':
+                if a.scope:a.scope.retire()
                 a.stop.set()
                 if not a.started:self.attempt=None
                 else:a.status='cancelled'

@@ -51,6 +51,23 @@ async function page(){
   assert.equal(a.posts.filter(x=>x.body.kind==='dsh_preview_start').length,1);
   assert.equal(b.posts.length,0);
   assert(a.get('dsh-preview-start').hidden);
+  if(opts.mode?.startsWith('scope-')){
+   const mode=opts.mode.slice(6);assert(b.get('dsh-scope').hidden);
+   await until(()=>!a.get('dsh-scope').hidden);
+   assert(a.get('dsh-scope-grant').hidden);assert(a.get('dsh-scope-accept').hidden);
+   click(a,'dsh-scope-'+mode);
+   await until(()=>!a.get('dsh-scope-grant').hidden);
+   assert.match(a.get('dsh-scope-detail').textContent,/整个已绑定显示器/);
+   assert.match(a.get('dsh-scope-detail').textContent,/用户合成的清单/);
+   if(mode!=='local')assert.match(a.get('dsh-scope-detail').textContent,/127.0.0.1.*v1\/files.*v1\/messages/);
+   click(a,'dsh-scope-grant');
+   if(mode==='input'){
+     await until(()=>!a.get('dsh-scope-accept').hidden);click(a,'dsh-scope-accept');
+   }
+   await until(()=>/已取得一张本机整屏|本轮已结束/.test(a.get('dsh-scope-detail').textContent));
+   assert.equal(b.posts.length,0);assert(!JSON.stringify(b.states).includes('data:image/png'));
+   assert.equal(a.posts.filter(x=>x.body.kind==='dsh_scope_grant').length,1);
+  }
   click(a,'dsh-preview-cancel');
   await until(()=>stage(a)==='cancelled');
   a.release();await sleep(40);

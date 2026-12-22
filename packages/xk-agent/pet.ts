@@ -18,6 +18,7 @@ input.once('close', () => {
 const visual = process.env.XK_DSH_SURFACE === 'visual'
 const apiKey = process.env.DEEPSEEK_API_KEY ?? ''
 const testPort = process.env.XK_FIXTURE_PORT
+const relayPort = process.env.XK_DSH_BOUND_RELAY_PORT
 // Adapted from Freefall SeenCommands.swift (67d375713405aab12cea4bc5eadab121d822af71,
 // MIT, Copyright (c) 2026 Freefall contributors; see docs/licenses/Freefall-MIT.txt).
 // A complete private request, unlike a streaming delta, can be admitted only
@@ -68,6 +69,7 @@ async function runAdmitted() {
   const { DshTurnFailure, withSession } = await import('./agent.ts')
   stop.signal.throwIfAborted()
   await withSession({signal:stop.signal, apiKey, freshTurns:visual,
+    relayPort:relayPort === undefined ? undefined : Number(relayPort),
     testPort:testPort === undefined ? undefined : Number(testPort)}, async ask => {
     while (!stop.signal.aborted) {
       const {id, goal, png, metadata} = turn
