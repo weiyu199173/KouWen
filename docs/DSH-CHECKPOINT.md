@@ -1,6 +1,6 @@
 # 旗舰版开发交接 · DSH 视觉监督实验
 
-> 历史基线与专项复现参考。以下旧优先级、首版范围和演示约束不作为当前排期。请先读[七轮契约](../CORE.md)、[固定版本审计](FLAGSHIP-AUDIT.md)及[交付计划](../TASKS.md)。
+> **历史/固定证据，不是当前状态或排期。** 本文原有结论与命令只在所述基线和配置下成立。新会话请先读[现行实证状态](PROJECT-STATUS.md)、[开发计划](../TASKS.md)及[仓库索引](REPOSITORY-MAP.md)；以 [CORE](../CORE.md) 为产品契约。
 
 从 [CORE](../CORE.md) 和 [架构边界](DSH.md) 开始。先用 `git fetch origin`、`git status -sb`、`git log --oneline 9bc324d..origin/main` 核实已合入内容。以下记录对应基线 9bc324d5389c01047d55b3a9bf0a4cfcce7a160e 至代码 b45bd8f。后续按实际提交追加。对话中没有留下代码或任务记录的意图无法通过 Git 还原。
 

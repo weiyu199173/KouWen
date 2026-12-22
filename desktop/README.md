@@ -1,18 +1,18 @@
 # 虚空叩问：桌面工程入口
 
-旗舰版依据[产品契约](../CORE.md)和[任务](../TASKS.md)推进。现有 [DSH 实验](../docs/DSH-CHECKPOINT.md)和 [Linux 视觉对照](control/README.md)分开验证。已移除 Host 默认计算器、编辑器和自有草稿窗执行绑定。下方专用试验记录仅作历史对照。
+旗舰版依据[产品契约](../CORE.md)和[任务](../TASKS.md)推进。现有 [关联 DSH 实验](../docs/FREEFALL-FUSION.md#当前使用与限制)和 [Linux 视觉对照](control/README.md)分开验证。已移除 Host 默认计算器、编辑器和自有草稿窗执行绑定。下方专用试验记录仅作历史对照。
 
 纯视觉对照见[真实模型看屏决策与读回](../docs/MODEL-FIRST.md)。Host 已移除附近事件专用录入、Mousepad 自动化和对应启动参数。现有监看账本和用户文件不变。隔离环境中的固定步骤只作回归，不能证明通用能力。
 
-[代码审计](../docs/FLAGSHIP-AUDIT.md)列出实际入口和缺口。优先贯通桌宠、语音与 DSH 的同一任务。Hermes 仅供迁移对照。
+[主线实证状态](../docs/PROJECT-STATUS.md)列出实际入口、风险与缺口。先处理[TASKS](../TASKS.md) 的 P0，再贯通同一任务。Hermes 仅供迁移对照。
 
 本目录是首版的**工程集成**，不是可发布的首版。历史验收参考见 [首版规格](../docs/BLACKHOLE-DESKTOP-REQUIREMENTS.md)。
 
 [旗舰 Beta 屏幕观察试跑](SCREEN-WATCH.md)可在指定区域读取固定格式播报，按时段生成供桌宠查询的候选简报。
 
-开发优先级见[两条主线路线图](../docs/CORE-ROADMAP.md)。启用 [--timeline](TIMELINE.md) 后可选择单窗口、整屏观察或[整屏监督操作](../docs/SUPERVISED-HERMES.md)。普通聊天、真实外部服务与系统操作分开验收。
+开发优先级见[当前计划](../TASKS.md)，文件与旧试验见[仓库索引](../docs/REPOSITORY-MAP.md)。启用 [--timeline](TIMELINE.md) 后可选择单窗口、整屏观察或[整屏监督操作](../docs/SUPERVISED-HERMES.md)。普通聊天、真实外部服务与系统操作分开验收。
 
-## 当前可核验
+## 迁移前工程能力记录（历史对照）
 
 - 同一只原创小黑洞呈现真实程序任务状态：文本入口、待授权、执行、停止请求和结果；提醒不覆盖执行态。
 - SQLite 保存明确记忆、上一次已验证的实际结果以及提醒；当前到点提醒在运行中的小黑洞面板展示，用户确认关闭后才消除。Windows 驻留开发入口现可请求不含正文的系统托盘通知，尚未做目标 Windows 验收；macOS 仍只有应用内提醒。见 [后台提醒验收](native/REMINDER-ACCEPTANCE.md)。
@@ -45,7 +45,7 @@ Linux Chromium 界面联调（需要 Playwright 和实际 Chromium 可执行文�
 CHROMIUM=/path/to/chromium python3 -m desktop.smoke.browser
 ```
 
-仓库不随此提交分发第三方角色美术。上游选型链接在需求文档，选择不等于已经集成。
+角色原设计许可见[根 LICENSE](../LICENSE)和[第三方许可](../docs/THIRD-PARTY.md)。上游选型链接在需求文档，选择不等于已经集成。
 
 ## M0 / M1 工程入口
 

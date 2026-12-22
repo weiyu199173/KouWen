@@ -38,13 +38,13 @@
 - UI 保持原逻辑：Node 146 个桌宠测试全过；官网静态 12 项全过。Node/DSH SDK 锁定回环 8/8 已在第 1 接点验证。
 - 本次仅为组件与隔离/回环验证。下一步仍需从小黑洞入口统一任务及语音修订/权限，把真实视觉操作结果与记忆、气泡接在一起。回滚只回退本库对应提交，不触碰原档案或已发送动作。
 
-## 下一接点
+## 第 2 个接点结束时的下一步（历史记录，已由第 3 个接点部分实施）
 - V1 尚须由宿主统一语音、文字、视觉的长期 taskId/修订、限制与原话；接着按 V2–V5 贯通 DSH 真实任务。不得用若干组件测试宣称旗舰完成或双鼠标通过。
 - 回滚：只回退 KouWen 此接点的提交，不触碰原始库或用户档案；软件回退不能撤销外部已发生的副作用。
 
 ## 第 3 个接点：同一 DSH 委托的身份和修订
 
-基线 `66b9671fda3323da4d68f0a4038efb1c57cf4066`。在前两个接点的去重、档案见证、同钟域新帧与本地停令之上，把文字、经确认的听写、显式关联看屏统一为宿主任务身份，而非把 SDK 会话或视觉运行编号冒充任务号。参考 Freefall 固定版本的归属检查、逐请求撤销和过期输入保护，自研产品任务生命周期；没有提取 Freefall Brain、预设业务流程或界面。
+基线 `66b9671fda3323da4d68f0a4038efb1c57cf4066`，合入 [7286498](https://github.com/weiyu199173/KouWen/commit/72864982003bdaa9c146e884a8183ad494ad661d)。在前两个接点的去重、档案见证、同钟域新帧与本地停令之上，把文字、经确认的听写、显式关联看屏统一为宿主任务身份，而非把 SDK 会话或视觉运行编号冒充任务号。参考 Freefall 固定版本的归属检查、逐请求撤销和过期输入保护，自研产品任务生命周期；没有提取 Freefall Brain、预设业务流程或界面。
 
 - `desktop/assistant/delegation.py` 在同一用户私有档案维护一个前台 DSH 委托槽，区别 taskId、revision、项目、请求 nonce、原始目标/来源和当前修订/来源。原文及当前目标只为可核对接续保存在本机槽中，不作为自动长期记忆或授权；新任务替换，停止的持久回执清除正文。旧代次用同一实际档案文件身份和项目进度版本核验。另一处同项目进度变更会使旧委托失效；其他项目不影响。没有通用任务树、多任务账本或全历史修订日志。
 - 声音起点的本地暂停与最终确认分离，部分稿不交模型、不操作。修订以原任务号递增代次；旧提议、旧确认、迟到终稿和旧的停止请求不能借当前身份执行。逐代次本地否决标记先于数据库写锁，若本机记录争用，旧版本仍失效，失败不当作停止已确认。已跨入驱动边界的效果可能发生，必须核实，禁止重放。
@@ -67,3 +67,5 @@
 - 复测：`python3 -m unittest desktop.test_host desktop.test_timeline desktop.voice.test_partials scripts.test_agent_task desktop.assistant.test_dsh desktop.assistant.test_dsh_feedback desktop.test_visual_progress desktop.dsh_visual.test_loop desktop.dsh_visual.test_platforms desktop.dsh_visual.test_scroll desktop.assistant.test_delegation desktop.test_dsh_delegation_host desktop.test_dsh_delegation_flow desktop.dsh_visual.test_delegation` 共 175 项，172 通过、3 环境跳过（2 本地语音模型、1 隔离 X11）。随后针对独立本机文字回复期间的迟到 DSH 停令及语音绑定补最后一个保护，重跑 Host、DSH 联动和旧终止问题回归 51/51。`node --test desktop/pet/tests/*.cjs` 152/152，`python3 -m unittest discover -s site -p 'test*.py'` 12/12，`python3 desktop/qa/source_check.py` 39/39；`packages/xk-agent` 中 `npm test` 8/8（含类型检查）。
 - 全控制回归 `python3 -m unittest discover -s desktop/control -t .` 167 项，160 通过、6 跳过、1 环境错误：`test_cli_isolates_credentials_before_capture` 受 cloud AF_UNIX socket EPERM 影响，旧基线亦复现。未删测试、未弱化隔离，也不计为通过。
 - 回滚仅回退 KouWen 本次提交；不要清空 profile、重放旧租约或改动原始 xukong-kouwen。软件回滚不能撤回已发出的模型/输入请求。下一步以 V2/V3/V5 为主：用被允许的桌宠入口发起关联视觉、语音区间与历史候选帧/指针的统一关联、让真实核实结果返回同一任务的气泡及可撤销进度；然后用两个陌生界面进行真实模型+真机验收。V1 组件贯通不等于 R7 通过。
+
+> 后续复审：以 `7286498` 的 [主线实证状态](PROJECT-STATUS.md) 为准；其中列出新复现的归属和未决效果故障及验证。当前先处理 [TASKS 的 P0](../TASKS.md)，不将本次历史“下一步”当作新的实际入口授权。

@@ -1,6 +1,6 @@
 # 旗舰版目标架构
 
-[产品契约](CORE.md)定义体验，[固定提交审计](docs/FLAGSHIP-AUDIT.md)记录实际实现。负责人已确认设计方向。以下模块、事件名、接口和状态是目标设计，实际 API 以对应提交的代码为准。保留原有 UI、UX、VI、全部视觉效果和交互，见[视觉基准](docs/DSH.md)。
+[产品契约](CORE.md)定义体验，[主线实证状态](docs/PROJECT-STATUS.md)记录实际实现与缺口，[固定提交审计](docs/FLAGSHIP-AUDIT.md)为历史证据。负责人已确认设计方向。以下模块、事件名、接口和状态是目标设计，实际 API 以对应提交的代码为准。保留原有 UI、UX、VI、全部视觉效果和交互，见[视觉基准](docs/DSH.md)。
 
 ## 一次委托如何贯穿产品
 
@@ -48,7 +48,7 @@
 
 [M 轮接入](docs/SUPERVISED-HERMES.md)采用会话授权。切换前台窗口只更新目标证据，停止、过期或超出范围才需重新授权。桌宠的显式请求与可选邪月插件复用同一 Hermes 服务。
 
-当前实现以 [README](README.md) 为入口，目标和里程碑见[核心路线图](docs/CORE-ROADMAP.md)。
+本节仅记录迁移前的设计与证据；现行实现见 [主线实证状态](docs/PROJECT-STATUS.md)，开发顺序见 [TASKS](TASKS.md)。[旧核心路线图](docs/CORE-ROADMAP.md) 仅作历史对照。
 
 | 责任 | 代码入口 | 并行开发边界 |
 | --- | --- | --- |
@@ -59,4 +59,4 @@
 | 系统执行 | desktop/execution/ | 授权、停止、目标再校验和回执由宿主及执行器处理，观察结果不能直接驱动写入。 |
 | Hermes 专业工具 · 邪月 | desktop/assistant/xieyue_source.py | 遵循[现有静态来源边界](desktop/assistant/XIEYUE-SOURCE.md)，独立于桌面执行链。 |
 
-[当前进度](docs/CORE-STATUS.md)区分正式入口与独立试验。时间轴传递首尾有声帧的单调微秒，共享画面、共享指针留在观察页。独立的内置订单试验区通过 /api/order-demo 将列表内相对坐标、可见行号、矩形和布局版本提交给本机 desktop/grounding/order_demo.py，调用 controls.candidates。只返回版本与编号。外部窗口尚无控件提供方。主控先检查坐标系、时间单位、版本与撤权语义，再安排联合回放和宿主接入。任何单项通过都不能证明真实跨应用操作可用。
+[迁移前状态](docs/CORE-STATUS.md)曾区分正式入口与独立试验。时间轴传递首尾有声帧的单调微秒，共享画面、共享指针留在观察页。独立的内置订单试验区通过 /api/order-demo 将列表内相对坐标、可见行号、矩形和布局版本提交给本机 desktop/grounding/order_demo.py，调用 controls.candidates。只返回版本与编号。外部窗口尚无控件提供方。主控先检查坐标系、时间单位、版本与撤权语义，再安排联合回放和宿主接入。任何单项通过都不能证明真实跨应用操作可用。

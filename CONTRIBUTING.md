@@ -21,7 +21,9 @@
 ```sh
 git fetch origin --prune
 git log -1 --oneline origin/main
+git show origin/main:START-HERE.md
 git show origin/main:TASKS.md
+git show origin/main:docs/PROJECT-STATUS.md
 git branch -r --no-merged origin/main
 git log --remotes='origin/agent/*' --not origin/main --oneline -40
 ```
@@ -61,3 +63,5 @@ python3 scripts/agent_task.py claim pine-7b32 123
 每轮同时检查无 PR 的远程开发分支和开放 PR，按提交 SHA 去重，区分进行中、待审和已合并。对照主线审查完整差异、同题方案的效果、依赖、权限和失败路径，在隔离环境重跑测试。普通分支仅推送不会触发 PR 工作流，主控需自行验证或补建 PR。
 
 对 main 的 PR 自动检查差异并跑基础回归；已有 Issue 占位时额外核对认领提交。共享账号下这些检查不能强制隔离权限。只有主控能决定是否合入，记录复核结论和受审 SHA，更新后重审。合并后核对主线，按需关闭对应 Issue。
+
+主控有授权合入时，更新 [TASKS](TASKS.md) 受影响的开工门、[主线实证状态](docs/PROJECT-STATUS.md) 对应代码/证据与未测项。按 [仓库索引](docs/REPOSITORY-MAP.md) 保留历史资料、原路径和用户数据；不复制路线或凭旧会话宣称已过验收。文档-only 更新不提升能力成熟度。

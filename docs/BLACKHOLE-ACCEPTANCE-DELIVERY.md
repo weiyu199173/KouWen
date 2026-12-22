@@ -1,6 +1,6 @@
 # 虚空叩问｜验收录像与移动端接续
 
-> 历史基线与专项复现参考。以下旧优先级、首版范围和演示约束不作为当前排期。请先读[七轮契约](../CORE.md)、[固定版本审计](FLAGSHIP-AUDIT.md)及[交付计划](../TASKS.md)。
+> **历史/固定证据，不是当前状态或排期。** 本文原有结论与命令只在所述基线和配置下成立。新会话请先读[现行实证状态](PROJECT-STATUS.md)、[开发计划](../TASKS.md)及[仓库索引](REPOSITORY-MAP.md)；以 [CORE](../CORE.md) 为产品契约。
 
 这份交付规则补充 [首版规格](BLACKHOLE-DESKTOP-REQUIREMENTS.md)，不改变首版最低要求。
 

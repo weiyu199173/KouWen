@@ -1,5 +1,7 @@
 # 官方主页与 README 视觉重作 · 设计和验证记录
 
+> **历史/固定证据，不是当前状态或排期。** 本文原有结论与命令只在所述基线和配置下成立。新会话请先读[现行实证状态](PROJECT-STATUS.md)、[开发计划](../TASKS.md)及[仓库索引](REPOSITORY-MAP.md)；以 [CORE](../CORE.md) 为产品契约。
+
 ## 目标与基线
 
 - 基线：`origin/main@098a51f6dccdcc73f3100b6ef1251b00ae6322c1`。

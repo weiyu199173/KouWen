@@ -1,6 +1,6 @@
 # 旗舰版 DSH 迁移决策
 
-> 完整集成是目标。实际启用路径、锁版与禁用工具见[审计](FLAGSHIP-AUDIT.md)，接口提案见[架构](../ARCHITECTURE.md)。目标为单个合格模型即可运行，多个模型可动态路由。
+> 完整集成是目标。实际启用路径、锁版与禁用工具见[主线实证状态](PROJECT-STATUS.md)及[早期固定审计](FLAGSHIP-AUDIT.md)，接口提案见[架构](../ARCHITECTURE.md)。目标为单个合格模型即可运行，多个模型可动态路由。
 
 产品契约见 [CORE](../CORE.md)，并行目标见 [TASKS](../TASKS.md)。迁移前基线为 `6e226ebc02d931a1cdee8ff40dc20fa123c54f72`。本页区分架构决定与已运行的代码。
 
@@ -28,7 +28,7 @@
 
 ## 第一批代码和上游维护
 
-[主 Agent](../packages/xk-agent/README.md) 使用官方 TypeScript SDK 与同版 CLI。SDK 在本机启动 DSH 子进程，加载 sdk-minimal 和随包配置。独立 CLI 支持单轮图文建议。桌宠 --dsh 通过本地 stdio 复用同一会话，显式前缀仅发送文字。已用回环模型验证多轮、断开和档案边界。后续已接入显式项目进度续办与独立视觉监督实验。桌宠能查看和停止指定看屏任务。自动历史恢复、语音改口联动和原生真机验收仍待完成。详见[开发交接](DSH-CHECKPOINT.md)。
+[主 Agent](../packages/xk-agent/README.md) 使用官方 TypeScript SDK 与同版 CLI。SDK 在本机启动 DSH 子进程，加载 sdk-minimal 和随包配置。独立 CLI 支持单轮图文建议。桌宠 --dsh 通过本地 stdio 复用同一会话，显式前缀仅发送文字。已用回环模型验证多轮、断开和档案边界。后续已接入显式项目进度续办与独立视觉监督实验。桌宠能查看和停止指定看屏任务。`7286498` 已将经人工确认的听写、文字与显式关联视觉同委托修订接通；仍是本机替身/回环，桌宠直接启动视觉、全双工语音、实际指代、经核实简报和原生真机验收待完成。当前复审发现的 P0 见[主线实证状态](PROJECT-STATUS.md)及[TASKS](../TASKS.md)。历史实验复现见[开发交接](DSH-CHECKPOINT.md)。
 
 以 [DSH 源码](https://github.com/deepseek-ai/deepseek-harness/tree/9e7a0955611d0ce6ad198b8b750cbb90ee1d120b) 的 packages/sdk/client、packages/bundle/sdk-minimal、packages/computer-use 为起点。依次检查官方稳定模块、实验模块、社区实现与必要的自研适配。优先使用配置和插件接口，产品体验受阻且适配不足时可修改底层。集中维护补丁，记录原始版本、接口差异、合并成本、回归、回滚与可撤销条件，不直接修改安装缓存。记录候选版本、许可证、进程、联网、数据保存及维护成本。第三方插件未经审查不自动安装。
 
