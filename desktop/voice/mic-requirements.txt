@@ -1,2 +1,0 @@
-# Native engineering candidates; bundled PortAudio on Windows/macOS.
-sounddevice==0.5.6; sys_platform == "win32" or sys_platform == "darwin"

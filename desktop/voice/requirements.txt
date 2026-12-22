@@ -1,3 +1,0 @@
-# Engineering only. No model is downloaded by the app.
--r requirements-asr.txt
--r mic-requirements.txt

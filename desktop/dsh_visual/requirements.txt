@@ -1,5 +1,0 @@
-Pillow>=11.3,<14
-python-xlib==0.33; sys_platform == "linux"
-pyobjc-framework-Quartz>=10.3,<13; sys_platform == "darwin"
-pyobjc-framework-Cocoa>=10.3,<13; sys_platform == "darwin"
-pyobjc-framework-ScreenCaptureKit>=10.3,<13; sys_platform == "darwin"
