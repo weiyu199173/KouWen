@@ -24,6 +24,7 @@ class LinkedVisual(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.app = Assistant(Path(self.tmp.name) / "state.sqlite3")
         self.task = delegation.start(self.app, "项目甲", "在测试页核对清单")
+        self.addCleanup(self.app._dsh_live_creator.close)
         self.io = Mock()
         self.io.surface.return_value = Surface(42, 10, 10, 1, 5)
         self.io.ready.return_value = True

@@ -401,6 +401,9 @@ class ProjectReceiptTests(unittest.TestCase):
     def linked(self):
         from desktop.assistant import delegation
         task = delegation.start(self.app, "alpha", "fictional goal")
+        # This fixture created the live owner. Retire it before deleting the
+        # temporary profile; the next independent CLI must own its signal timer.
+        self.addCleanup(self.app._dsh_live_creator.close)
         record, revoked, gate = visual_progress.begin_linked(self.app, task)
         return task, record, revoked, gate
 
