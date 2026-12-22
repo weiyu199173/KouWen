@@ -93,6 +93,7 @@ class Scope:
     action:dict|None=None
     action_proof:str|None=field(default=None,repr=False)
     action_reply:bool|None=None
+    action_until:float=0.
     answer:threading.Event=field(default_factory=threading.Event,repr=False)
     used:bool=False
 
@@ -109,7 +110,7 @@ class Scope:
         # The 2.1 proof, grant and per-step proof have distinct functions.
         result=dict(taskId=a.task.task_id,revision=a.task.revision,mode=self.mode,
             goal=a.task.goal,originalGoal=a.task.original_goal,project=a.task.project,
-            phase=self.phase,remainingMs=max(0,int(((self.active_until if self.used else self.deadline)-time.monotonic())*1000)),scopeId=self.token,offerSeconds=30,activeSeconds=90,
+            phase=self.phase,remainingMs=max(0,int(((min(self.active_until,self.action_until) if self.phase=='step' else self.active_until if self.used else self.deadline)-time.monotonic())*1000)),scopeId=self.token,offerSeconds=30,activeSeconds=90,
             recipient=dest.label if dest is not None and self.mode!='local' else None,
             routePaths=list(dest.paths) if dest is not None and self.mode!='local' else [],
             target=(f'显示器 {surface.display}（{surface.width}×{surface.height}），前台窗口 {surface.focus}'
@@ -117,7 +118,6 @@ class Scope:
             action=self.action,actionId=self.action_proof)
         return result
 
-SCOPE_KINDS=frozenset('dsh_scope_'+s for s in ('prepare','read','grant','step','discard'))
 BASE={'kind','taskId','revision','offerId'}
 def proof(left,right):
     return type(right) is str and len(right)==32 and right.isascii() and secrets.compare_digest(left,right)
@@ -169,6 +169,8 @@ def scope_command(lane,h,p):
             launch(selected)
             return {'permissionScope':s.detail(a)}
         if s is None:return None
+        if s.provider is not lane._platform or (s.mode!='local' and s.provider.destination is not s.destination):
+            s.retire();s.phase='cancelled'
         if kind=='dsh_scope_read':return {'permissionScope':s.detail(a)}
         if not proof(s.token,p['scopeId']):return None
         if kind=='dsh_scope_discard':
@@ -176,7 +178,7 @@ def scope_command(lane,h,p):
             if not s.used:a.scope=None
             return {}
         if kind=='dsh_scope_step':
-            if (not s.used or s.mode!='input' or s.phase!='step' or s.action_proof is None or
+            if (not s.used or s.mode!='input' or s.phase!='step' or s.action_proof is None or time.monotonic()>=s.action_until or
                     not proof(s.action_proof,p['actionId']) or type(p['accept']) is not bool or not live_locked(lane,h,a,s)):return None
             s.action_reply=p['accept'];s.action_proof=None;s.answer.set()
             return {}
@@ -192,7 +194,7 @@ def launch(fn):
 
 
 def live_locked(lane,h,a,s):
-    return (lane.attempt is a and a.scope is s and not a.stop.is_set() and not s.stop.is_set()
+    return (lane.attempt is a and lane._platform is s.provider and a.scope is s and not a.stop.is_set() and not s.stop.is_set()
             and a.selection is h._visual_selection and a.app is h.assistant and lane.matches(h,a.task)
             and (s.mode=='local' or s.destination is not None and s.provider.destination is s.destination)
             and time.monotonic()<(s.active_until if s.used else s.deadline))
@@ -254,7 +256,7 @@ def operate(lane,h,a,s):
                     s.phase='observation'
                     return False
                 s.action_proof=secrets.token_hex(16)
-                s.action_reply=None;s.answer.clear();s.phase='step'
+                s.action_reply=None;s.action_until=frame.captured+25;s.answer.clear();s.phase='step'
             while active() and time.monotonic()-frame.captured<25 and not s.answer.wait(.08):pass
             with h.lock:
                 accepted=s.action_reply is True and live_locked(lane,h,a,s)

@@ -21,6 +21,7 @@ class Receiver(Messages):
         data=self.rfile.read(n)
         self.server.seen.append((self.path,dict(self.headers)))
         self.server.files.append(data)
+        if getattr(self.server,'after_files',None):self.server.after_files()
         self.send_response(self.server.file_status)
         self.send_header('Content-Type','application/json');self.end_headers()
         from email import policy
@@ -71,3 +72,109 @@ class PetScope(unittest.TestCase):
     @unittest.skipUnless(SDK.is_dir(),'locked local SDK not installed')
     def test_inline_same_host_same_image_input_only_after_separate_gesture(self):
         self.net('input',404)
+
+    def bind(self):
+        import time
+        self.host.command(dict(kind='text',text='DSH 本地合成测试'))
+        self.wait(lambda:self.host.snapshot().get('dshPreview',{}).get('status')=='ready')
+        task=self.host._dsh_task
+        self.ids=dict(taskId=task.task_id,revision=task.revision)
+        pre=self.call('dsh_preview_prepare')
+        self.ids['offerId']=pre['previewOffer']['offerId']
+        self.assertEqual(self.call('dsh_preview_start'),{})
+        self.wait(lambda:self.host.snapshot().get('dshPreview',{}).get('status')=='awaiting_permissions')
+    def call(self,kind,**kwargs):
+        return self.host._pet_preview.command(self.host,dict(kind=kind,**(self.ids|kwargs)))
+    def wait(self,f):
+        import time
+        deadline=time.monotonic()+7
+        while time.monotonic()<deadline:
+            if f():return
+            time.sleep(.03)
+        self.fail('condition did not settle')
+    def prepared(self,mode):
+        reply=self.call('dsh_scope_prepare',mode=mode)['permissionScope']
+        self.wait(lambda:self.call('dsh_scope_read')['permissionScope']['phase']=='offered')
+        return reply['scopeId']
+    def counters(self):
+        return self.io.grab.call_count,len(self.api.seen),self.io.send.call_count
+
+    def test_original_association_is_not_permission_and_modes_cannot_be_widened(self):
+        self.bind()
+        self.assertIsNone(self.call('dsh_scope_grant',scopeId=self.ids['offerId']))
+        self.assertIsNone(self.call('dsh_scope_prepare',mode='local',allowInput=True))
+        self.assertIsNone(self.call('dsh_scope_prepare',mode='window'))
+        self.assertIsNone(self.call('dsh_scope_prepare',mode='local',offerId='0'*32))
+        ticket=self.prepared('local')
+        self.assertIsNone(self.call('dsh_scope_grant',scopeId=ticket,deadline=99999))
+        self.assertIsNone(self.call('dsh_scope_grant',scopeId=ticket,revision=2))
+        self.assertEqual(self.counters(),(0,0,0))
+
+    def test_replaced_receiver_source_generation_or_expiry_never_releases_pixels(self):
+        from dataclasses import replace
+        import time
+        self.bind()
+        old=self.prepared('input')
+        self.host._pet_preview._platform.destination=LoopbackReceiver(self.api.server_port)
+        self.assertIsNone(self.call('dsh_scope_grant',scopeId=old))
+        old=self.prepared('local')
+        self.host._pet_preview.attempt.scope.deadline=time.monotonic()-1
+        self.assertIsNone(self.call('dsh_scope_grant',scopeId=old))
+        new=self.prepared('local')
+        self.assertIsNone(self.call('dsh_scope_grant',scopeId=old))
+        self.io.surface.return_value=replace(self.io.surface.return_value,generation=33)
+        self.assertEqual(self.call('dsh_scope_grant',scopeId=new),{})
+        self.wait(lambda:self.call('dsh_scope_read')['permissionScope']['phase']=='unavailable')
+        self.assertEqual(self.counters(),(0,0,0))
+
+    def test_missing_remote_or_unknown_target_never_opens_capture(self):
+        from dataclasses import replace
+        self.bind()
+        self.host._pet_preview._platform.destination=None
+        self.assertIsNotNone(self.call('dsh_scope_prepare',mode='input'))
+        self.wait(lambda:self.call('dsh_scope_read')['permissionScope']['phase']=='unavailable')
+        self.io.surface.return_value=replace(self.io.surface.return_value,generation=None)
+        self.assertIsNotNone(self.call('dsh_scope_prepare',mode='local'))
+        self.wait(lambda:self.call('dsh_scope_read')['permissionScope']['phase']=='unavailable')
+        self.assertEqual(self.counters(),(0,0,0))
+
+    @unittest.skipUnless(SDK.is_dir(),'locked local SDK not installed')
+    def test_input_grant_is_not_step_approval_and_refusal_never_returns_input(self):
+        self.bind();token=self.prepared('input')
+        self.assertEqual(self.call('dsh_scope_grant',scopeId=token),{})
+        self.assertIsNone(self.call('dsh_scope_grant',scopeId=token))
+        self.assertIsNone(self.call('dsh_scope_step',scopeId=token,actionId=token,accept=True))
+        self.wait(lambda:self.call('dsh_scope_read')['permissionScope']['phase']=='step')
+        action=self.call('dsh_scope_read')['permissionScope']['actionId']
+        self.assertEqual(self.call('dsh_scope_step',scopeId=token,actionId=action,accept=False),{})
+        self.assertIsNone(self.call('dsh_scope_step',scopeId=token,actionId=action,accept=True))
+        self.wait(lambda:self.call('dsh_scope_read')['permissionScope']['phase']=='finished')
+        self.assertEqual(len(self.api.seen),2);self.io.send.assert_not_called()
+
+    @unittest.skipUnless(SDK.is_dir(),'locked local SDK not installed')
+    def test_actual_files_already_read_then_owner_cancel_means_no_messages_or_input(self):
+        import time
+        self.bind();token=self.prepared('input')
+        ended=threading.Event()
+        def withdraw():
+            if self.call('dsh_preview_cancel')=={}:ended.set()
+        self.api.after_files=withdraw
+        self.assertEqual(self.call('dsh_scope_grant',scopeId=token),{})
+        self.assertTrue(ended.wait(8))
+        time.sleep(.7)
+        self.assertEqual([path for path,_ in self.api.seen],['/v1/files'])
+        self.assertIsNone(self.call('dsh_scope_grant',scopeId=token));self.io.send.assert_not_called()
+
+    @unittest.skipUnless(SDK.is_dir(),'locked local SDK not installed')
+    def test_actual_files_received_then_target_owner_replaced_means_no_messages(self):
+        from dataclasses import replace
+        self.bind();token=self.prepared('send');ended=threading.Event()
+        def move():
+            self.io.surface.return_value=replace(self.io.surface.return_value,owner=99)
+            ended.set()
+        self.api.after_files=move
+        self.assertEqual(self.call('dsh_scope_grant',scopeId=token),{})
+        self.assertTrue(ended.wait(8))
+        self.wait(lambda:self.call('dsh_scope_read')['permissionScope']['phase'] in ('finished','unavailable'))
+        self.assertEqual([path for path,_ in self.api.seen],['/v1/files'])
+        self.io.send.assert_not_called()

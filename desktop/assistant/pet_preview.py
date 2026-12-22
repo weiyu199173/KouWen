@@ -5,6 +5,8 @@ import threading
 import time
 from desktop.assistant import delegation
 
+SCOPE_KINDS=frozenset('dsh_scope_'+s for s in ('prepare','read','grant','step','discard'))
+
 
 @dataclass(eq=False)
 class Attempt:
@@ -22,11 +24,22 @@ class Attempt:
 class PetPreview:
     def __init__(self):
         self.attempt=None
-        from desktop.dsh_visual.pet_scope import Platform
-        self._platform=Platform()
+        self._selected_platform=None
         # Production never supplies real capture, SDK or input here (2.2).
         # Tests supply only in-memory screen and model through the same runner.
         self._fixture_source=None
+
+    @property
+    def _platform(self):
+        # Ordinary text-only Hosts need not load an image library or device.
+        if self._selected_platform is None:
+            from desktop.dsh_visual.pet_scope import Platform
+            self._selected_platform=Platform()
+        return self._selected_platform
+
+    @_platform.setter
+    def _platform(self,value):
+        self._selected_platform=value
 
     def retire(self, task):
         a=self.attempt
@@ -60,13 +73,26 @@ class PetPreview:
 
     def command(self,h,p):
         kind=p.get('kind')
-        from desktop.dsh_visual.pet_scope import SCOPE_KINDS,scope_command
-        if kind in SCOPE_KINDS:return scope_command(self,h,p)
+        if type(kind) is str and kind in SCOPE_KINDS:
+            from desktop.dsh_visual.pet_scope import scope_command
+            return scope_command(self,h,p)
         base={'kind','taskId','revision'}
         if kind not in ('dsh_preview_prepare','dsh_preview_start','dsh_preview_cancel'):return None
         if set(p)!=(base if kind=='dsh_preview_prepare' else base|{'offerId'}):return None
         with h.lock:
             t=h._dsh_task
+            if kind=='dsh_preview_cancel':
+                # Revocation does not need a healthy archive or a fresh model
+                # admission. The private token can only veto this exact slot.
+                a=self.attempt
+                from desktop.dsh_visual.pet_scope import proof
+                if (a is None or a.task is not t or type(p['revision']) is not int or
+                        p['revision']!=t.revision or p['taskId']!=t.task_id or not proof(a.proof,p['offerId'])):return None
+                if a.scope:a.scope.retire()
+                a.stop.set()
+                if not a.started:self.attempt=None
+                else:a.status='cancelled'
+                return {}
             if (not self.matches(h,t) or type(p['revision']) is not int or p['revision']!=t.revision
                     or type(p['taskId']) is not str or p['taskId']!=t.task_id):return None
             a=self.current(h,t)
@@ -78,12 +104,6 @@ class PetPreview:
                                               project=t.project,goal=t.goal,originalGoal=t.original_goal))
             if (a is None or type(p['offerId']) is not str or len(p['offerId'])!=32
                     or not p['offerId'].isascii() or not secrets.compare_digest(a.proof,p['offerId'])):return None
-            if kind=='dsh_preview_cancel':
-                if a.scope:a.scope.retire()
-                a.stop.set()
-                if not a.started:self.attempt=None
-                else:a.status='cancelled'
-                return {}
             if a.started or a.status!='offered' or not delegation.allow_followup(h.assistant,t):return None
             a.started=True;a.status='starting'
             source=self._fixture_source

@@ -67,7 +67,7 @@ class Destination:
 class Evidence:
     scope: tuple
     path: str
-    image_sha256: str
+    image_sha256: str | None
     source_sha256: str
 
 
@@ -125,9 +125,17 @@ class VisualRelay:
         from io import BytesIO
         with Image.open(BytesIO(data),formats=('PNG','WEBP')) as im:
             need(im.size==self.dest.geometry and getattr(im,'n_frames',1)==1 and im.getexif().get(274,1)==1)
-            need(compare_digest(sha256(im.convert('RGBA').tobytes()).hexdigest(),self.dest.rgba_sha256))
+            pixels=im.convert('RGBA').tobytes()
+            need(compare_digest(sha256(pixels).hexdigest(),self.dest.rgba_sha256))
+            # Pixel equality does not authorize arbitrary ancillary chunks,
+            # profiles, EXIF or trailing bytes. Serialize a new, metadata-free
+            # image from only the witnessed samples. Reuse exactly THIS image
+            # for the allowed same-origin inline fallback.
+            approved=BytesIO()
+            Image.frombytes('RGBA',im.size,pixels).save(approved,'PNG')
+            self.clean_data=approved.getvalue()
         self.wire_sha256=sha256(data).hexdigest()
-        self.file_size=len(data);self.mime=mime
+        self.input_size=len(data);self.mime=mime;mime='image/png';data=self.clean_data;self.file_size=len(data)
         boundary='kw-'+secrets.token_hex(18)
         head=('--'+boundary+'\r\n').encode()
         body=b''.join([head,b'Content-Disposition: form-data; name="expires_after[anchor]"\r\n\r\ncreated_at\r\n',
@@ -148,11 +156,13 @@ class VisualRelay:
         last=blocks[-1];need(set(last)=={'type','source'} and last['type']=='image')
         src=last['source']
         if self.upload_state=='reference':
-            need(src=={'type':'file','file_id':self.file_id})
+            need(src=={'type':'file','file_id':self.local_id})
+            src={'type':'file','file_id':self.file_id}
         else:
             need(self.upload_state=='inline' and set(src)=={'type','media_type','data'} and
                  src['type']=='base64' and src['media_type']==self.mime)
             need(compare_digest(sha256(base64.b64decode(src['data'],validate=True)).hexdigest(),self.wire_sha256))
+            src={'type':'base64','media_type':'image/png','data':base64.b64encode(self.clean_data).decode('ascii')}
         # Don't forward SDK's environment/session headers, filename, ID text, arbitrary system content or options.
         # This is an explicitly limited experimental projection, not a transparent production transport.
         return dump({'model':'deepseek-flash','stream':True,'max_tokens':1024,'system':SYSTEM,
@@ -201,11 +211,16 @@ class VisualRelay:
                     need(status==200)
                     obj=decode(payload);fid=obj.get('id')
                     need(obj.get('type')=='file' and isinstance(fid,str) and re.fullmatch(r'file_[A-Za-z0-9_-]{1,96}',fid) is not None)
-                    need(obj.get('mime_type')==self.mime and type(obj.get('size_bytes')) is int and obj['size_bytes']==self.file_size)
+                    need(obj.get('mime_type')=='image/png' and type(obj.get('size_bytes')) is int and obj['size_bytes']==self.file_size)
                     when=obj.get('created_at');need(type(when) is str and re.fullmatch(r'[0-9T:.+Z-]{16,40}',when) is not None)
                     self.upload_state='reference';self.file_id=fid
-                    payload=dump(dict(id=fid,type='file',created_at=when,mime_type=self.mime,
-                                      size_bytes=self.file_size,filename='approved-frame.'+self.mime.split('/')[1]))
+                    # The SDK submitted its encoded attachment to this LOCAL
+                    # receiver. Give it a fresh local ID for exactly those
+                    # bytes. Only this map may project it to the downstream
+                    # receipt for the CLEAN, pixel-equivalent representation.
+                    self.local_id='file_local_'+secrets.token_hex(16)
+                    payload=dump(dict(id=self.local_id,type='file',created_at=when,mime_type=self.mime,
+                                      size_bytes=self.input_size,filename='accepted-frame.'+self.mime.split('/')[1]))
                     ct='application/json' 
             else:
                 need(status==200 and res.getheader('Content-Type','').split(';')[0]=='text/event-stream')

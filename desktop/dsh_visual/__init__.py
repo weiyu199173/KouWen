@@ -96,8 +96,11 @@ class VisualModel(DshGateway):
             # A scoped adapter sees only this approved prompt/preview. A new
             # native-thread witness is required for every actual HTTP write.
             def permit_http():
-                return (current() and self._owner_check is not None and self._owner_check() is True
-                        and target is not None and target.ask_again() is True and current() and target.current() is True)
+                if not current() or self._owner_check is None or self._owner_check() is not True:
+                    return False
+                fresh_until=time.monotonic()+.05
+                return (target is not None and target.ask_again() is True and current()
+                        and target.current() is True and time.monotonic()<fresh_until)
             exchange=lambda *args,**kw:self._bounded_exchange(small,prompt,permit_http,*args,**kw)
         raw = exchange(self, secrets.token_hex(12), {
             "goal": prompt, "png": base64.b64encode(small.png).decode("ascii")

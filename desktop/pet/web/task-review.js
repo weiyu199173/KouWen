@@ -159,7 +159,7 @@
     addButton('vision_withdraw','撤回视觉核对');
   }
 
-  const stages={ready:'可核对当前委托，不读取真实屏幕。',offered:'本机核对请求已准备。',starting:'正在连接原委托。',awaiting_permissions:'已关联，等待屏幕范围与接收方另行授权。未读取、上传或操作电脑。',scoped:'原窗已核对过本次范围。是否已读取、发送或操作须独立核实。',previewed:'只读演练已返回，不是操作回执。',cancelled:'本机预览已取消，不能据此判断外部操作。',unavailable:'未取得本次预览，未确认结果。'};
+  const stages={ready:'可核对当前委托，不读取真实屏幕。',offered:'本机核对请求已准备。',starting:'正在连接原委托。',awaiting_permissions:'已关联，等待屏幕范围与接收方另行授权。未读取、上传或操作电脑。',scoped:'原窗已核对过本次范围。是否已读取、发送或操作须独立核实。',previewed:'只读演练已返回，不是操作回执。',cancelled:'本机预览已取消；已发出的内容不能撤回，输入结果不明时先核实，不要重试。',unavailable:'未取得本次预览，未确认结果。'};
   let bound=null,view=null,send=null,local=null,pending=null,pressed=null,expiryTimer=null;
   function expireUnused(){
     if(!local||local.used||performance.now()<local.until)return false;
@@ -190,6 +190,7 @@
     prepare.hidden=!bound||!!local||status!=='ready';prepare.disabled=!!pending;
     start.hidden=!local||local.used;start.disabled=!!pending;
     cancel.hidden=!local||status==='cancelled';
+    cancel.textContent=status==='scoped'?'撤销本次看屏、发送及输入许可':'取消预览';
     const label=$('dsh-preview-detail');
     if(label)label.textContent=!bound?'':local&&!local.used
       ? '项目：'+(local.project??'默认项目')+' · 修订 '+bound.revision+'。'+
@@ -229,28 +230,49 @@
   }
   // The owner view alone can read the short private grant. Shared polling
   // carries no scope, picture, suggestion or reusable permission.
-  let permission=null,permissionEpoch=0,permissionTimer=null,permissionBusy=false;
+  let permission=null,permissionEpoch=0,permissionTimer=null,permissionBusy=false,scopeTimer=null,scopeUntil=0,expiryKey=null;
   function clearPermission(){
-    ++permissionEpoch;permission=null;permissionBusy=false;clearTimeout(permissionTimer);permissionTimer=null;
+    if(scopeTimer!==null)clearTimeout(scopeTimer);scopeTimer=null;scopeUntil=0;expiryKey=null;
+    ++permissionEpoch;permission=null;permissionBusy=false;if(permissionTimer!==null)clearTimeout(permissionTimer);permissionTimer=null;
     const img=$('dsh-scope-image');if(img){img.removeAttribute?.('src');img.hidden=true}
   }
   const scopes={local:'只在本机看一张，不发送、不输入',send:'发送至列出的接收方；只指示，禁止系统输入',
                 input:'允许发送；每笔系统输入仍需在这里单独核对，拒绝即不投递'};
   const owned=()=>!!(local?.used&&bound&&same(bound,local.id)&&['awaiting_permissions','scoped'].includes(view?.status)&&
                         !document.hidden&&!$('panel')?.hidden);
+  function expirePermission(){
+    if(!permission||!scopeUntil||performance.now()<scopeUntil)return false;
+    const old=permission;clearPermission();
+    // Retire the epoch, including in-flight reads. No old image, proposal,
+    // scope token or target detail remains usable after tab suspension.
+    permission={taskId:old.taskId,revision:old.revision,mode:old.mode,phase:'expired'};
+    drawPermission();return true;
+  }
+  function receiveScope(x,started){
+    if(scopeTimer!==null)clearTimeout(scopeTimer);
+    scopeTimer=null;
+    if(!Number.isSafeInteger(x.remainingMs)||x.remainingMs<0||x.remainingMs>90000){clearPermission();return}
+    const key=x.scopeId+':'+(x.actionId||(['offered','selecting'].includes(x.phase)?'offer':'active'));
+    const observed=started+x.remainingMs;
+    scopeUntil=expiryKey===key?Math.min(scopeUntil,observed):observed;expiryKey=key;permission=x;
+    if(!expirePermission()){
+      scopeTimer=setTimeout(function expire(){scopeTimer=null;if(!expirePermission()&&permission)
+        scopeTimer=setTimeout(expire,Math.max(1,Math.ceil(scopeUntil-performance.now())))},Math.max(1,Math.ceil(scopeUntil-performance.now())));
+    }
+  }
   function pollScope(){
-    clearTimeout(permissionTimer);
-    if(!owned()||!permission||permissionBusy)return;
+    if(permissionTimer!==null)clearTimeout(permissionTimer);
+    if(!owned()||!permission?.scopeId||permissionBusy||expirePermission())return;
     const epoch=permissionEpoch,owner=local,old=permission;
     permissionTimer=setTimeout(()=>{
       if(!owned()||epoch!==permissionEpoch||local!==owner||permissionBusy)return;
+      const started=performance.now();
       send('dsh_scope_read',{...owner.id,offerId:owner.token},(ack,x)=>{
         if(epoch!==permissionEpoch||local!==owner||!owned())return;
-        if(ack==='accepted'&&same(x,bound)&&x.scopeId===old.scopeId&&x.mode===old.mode)permission=x;
+        if(ack==='accepted'&&same(x,bound)&&x.scopeId===old.scopeId&&x.mode===old.mode)receiveScope(x,started);
         else {clearPermission();drawPermission();return}
         drawPermission();
-        if(!['finished','local_viewed','unavailable','cancelled','expired'].includes(permission.phase))pollScope();
-        else if(permission.image){permissionTimer=setTimeout(()=>{if(epoch===permissionEpoch){clearPermission();drawPermission()}},Math.min(90000,Math.max(0,Number(permission.remainingMs)||0)))}
+        if(permission&&!['finished','local_viewed','unavailable','cancelled','expired'].includes(permission.phase))pollScope();
       });
     },340);
   }
@@ -259,15 +281,15 @@
     box.hidden=!owned();
     const x=permission;
     let msg='';
-    if(x){
+    if(x?.phase==='expired'){msg='本次核对或许可已过期，已隐藏画面，不能确认或继续。已发出的内容不能撤回。'}else if(x){
       const target=x.target||'尚未取得前台范围';let what='';
       if(x.phase==='selecting')what='只核对窗口身份，请切到目标，再返回此处；尚未读取或发送。';
       else if(x.phase==='offered')what='尚未授权。核对后如同意，请在 3 秒内切回同一窗口；不自动激活窗口。';
       else if(x.phase==='accepted')what='本机已收到本次许可，不代表已看见、已发送或执行成功。';
       else if(x.phase==='step')what='以下是待核对的单步提议；不是操作回执。';
-      else if(x.phase==='finished')what='本轮已结束。结果：'+(x.outcome==='user_verified'?'用户另行核实本轮目标':'未核实目标达成')+'。已发送或已提交的内容不会被撤回。';
+      else if(x.phase==='finished')what='本轮已结束。结果：'+(x.outcome==='user_verified'?'用户另行核实本轮目标':x.outcome==='input_outcome_unknown'?'输入可能已交付，结果未知。先核对，不要重发':'未核实目标达成')+'。已发送或已提交的内容不会被撤回。';
       else if(x.phase==='local_viewed')what='已取得一张本机整屏；没有网络发送或输入。';
-      else if(x.phase==='unavailable')what='本次通道不可用，不能确认操作结果。正式云接收与费用尚未开放。';
+      else if(x.phase==='unavailable')what='本次通道不可用。若已发出数据或逐步核准过输入，结果可能未知；先核实，不要重发或重试。正式云接收与费用未开放。';
       else if(x.phase==='expired')what='许可已过期，不能继续，已发送的请求不能撤回。';
       else what='本次已停止或等待本机核对，未确认结果。';
       msg='项目：'+(x.project??'默认项目')+' · 委托 '+x.taskId+' · 修订 '+x.revision+'。本次目标：'+x.goal+'。'+
@@ -299,12 +321,13 @@
       b.onpointercancel=()=>{pressed=null};
       b.onclick=e=>{
         const q=pressed;pressed=null;
+        if(expirePermission())return;
         if(!e.isTrusted||!visible()||b.disabled||b.hidden||!owned()||!same(q?.id,bound)||q.action!==action||
           q.scope!==x?.scopeId||q.step!==x?.actionId||q.epoch!==permissionEpoch)return;
-        const owner=local,epoch=++permissionEpoch;
-        clearTimeout(permissionTimer);permissionBusy=true;
+        const owner=local,epoch=++permissionEpoch,started=performance.now();
+        if(permissionTimer!==null)clearTimeout(permissionTimer);permissionBusy=true;
         const kind=selecting?'prepare':action==='grant'?'grant':'step';
-        if(selecting)permission=null;
+        if(selecting){if(scopeTimer!==null)clearTimeout(scopeTimer);scopeTimer=null;scopeUntil=0;expiryKey=null;permission=null}
         drawPermission();
         const p={...owner.id,offerId:owner.token,...(selecting?{mode:action}:kind==='grant'?{scopeId:x.scopeId}:
                       {scopeId:x.scopeId,actionId:x.actionId,accept:action==='accept'})};
@@ -312,7 +335,7 @@
           if(!owned()||local!==owner||epoch!==permissionEpoch)return;
           permissionBusy=false;
           if(selecting){
-            if(ack==='accepted'&&same(offer,bound)&&offer.mode===action&&typeof offer.scopeId==='string'&&/^[a-f0-9]{32}$/.test(offer.scopeId))permission=offer;
+            if(ack==='accepted'&&same(offer,bound)&&offer.mode===action&&typeof offer.scopeId==='string'&&/^[a-f0-9]{32}$/.test(offer.scopeId))receiveScope(offer,started);
           }else if(permission){permission={...permission,phase:'waiting',actionId:null,action:null,image:null}}
           drawPermission();pollScope();
         });
