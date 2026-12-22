@@ -56,12 +56,14 @@ class ForegroundScreen:
         except Exception:
             return False
 
-    def _capture(self, *, previous=None, active=lambda: True):
+    def _capture(self, *, previous=None, active=lambda: True, expected=None):
         self.frame = self.surface = self._review_frame = None
         stamp = time.monotonic()
         if not active():
             return None
         target, scope = self._observed()
+        if expected is not None and target != expected:
+            return None
         if previous is not None and not self._bound(previous, target, scope):
             return None  # Do not grab a replacement just to prove it was replaced.
         if not active():

@@ -1,0 +1,331 @@
+"""One private pet view. No persisted approval; no default external destination."""
+from contextlib import closing, contextmanager
+from dataclasses import dataclass, field
+import base64
+import io
+import secrets
+import sqlite3
+import sys
+import threading
+import time
+
+from .native import ForegroundScreen, Surface
+
+
+class Platform:
+    # Production device adapters; never infer a recipient from a user string,
+    # environment, old grant, or model. External rollout has a separate gate.
+    focus_delay = 3.
+    destination = None
+    def open(self):
+        if sys.platform not in ('win32','darwin'):
+            raise PermissionError('single physical display and owner generation unproved')
+        from .__main__ import open_screen
+        return open_screen()
+    def screen_lease(self):
+        from .__main__ import lease
+        return lease()
+
+
+def shot(frame):
+    from PIL import Image
+    with Image.open(io.BytesIO(frame.png),formats=('PNG',)) as im:
+        image=im.convert('RGB')
+        image.thumbnail((384,216))
+        out=io.BytesIO()
+        image.save(out,format='PNG')
+    return 'data:image/png;base64,'+base64.b64encode(out.getvalue()).decode('ascii')
+
+
+def target(screen):
+    if not isinstance(screen,ForegroundScreen):
+        raise PermissionError('no single-display instance witness')
+    surface,scope=screen._observed()
+    if not scope.generation or scope.display<=0:
+        raise PermissionError('unproven generation')
+    return surface
+
+
+class BoundScreen:
+    """Never grab a replacement target to determine whether it has changed."""
+    requires_target_scope=True
+    def __init__(self,screen,bound,live,input_enabled,present,owner,uncertain):
+        self.owner=owner
+        self.uncertain=uncertain
+        self.present=present
+        self.raw,self.bound,self.live,self.input_enabled=screen,bound,live,input_enabled
+    @property
+    def frame(self):return self.raw.frame
+    @property
+    def effect_gate(self):return getattr(self.raw,'effect_gate',None)
+    @effect_gate.setter
+    def effect_gate(self,value):self.raw.effect_gate=value
+    def current(self):
+        return self.live() and target(self.raw)==self.bound and self.live()
+    def capture(self):
+        if not self.present() or not self.owner() or not self.current():raise PermissionError('scope changed')
+        # Bind the actual pre-grab Surface, not just the preceding sample.
+        self.raw.frame=self.raw._capture(active=self.current,expected=self.bound)
+        if self.raw.frame is None or not self.current():raise PermissionError('scope changed')
+        return self.raw.frame
+    def review_target_is_current(self,frame):
+        return self.current() and self.raw.review_target_is_current(frame) and self.live()
+    def review_capture_is_current(self,frame):
+        return self.current() and self.raw.review_capture_is_current(frame) and self.live()
+    def capture_for_review(self,previous,active):
+        # An uncertain previous input does not authorize even a local follow-up
+        # observation on an abandoned page. Never put this gate on resource release.
+        if not active() or not self.present() or not self.owner() or not active() or not self.current():return None
+        return self.raw.capture_for_review(previous,lambda:active() and self.current())
+    def supports_visible_text(self,frame,text):
+        f=getattr(self.raw,'supports_visible_text',None)
+        return self.input_enabled and self.current() and callable(f) and f(frame,text)
+    def apply(self,frame,choice,stopped):
+        if not self.input_enabled or not self.present() or not self.current():return False
+        from desktop.control.loop import InputOutcomeUnknown
+        try:
+            return self.raw.apply(frame,choice,lambda:stopped() or not self.live())
+        except (InputOutcomeUnknown,sqlite3.Error):
+            # A receipt commit can fail after the OS boundary. Keep the written
+            # intent in the P0 ledger; no reissue, no blocking retry, no invented
+            # durable 'unknown' or success. A separate local projection is a warning.
+            self.uncertain()
+            raise
+
+
+@dataclass(eq=False)
+class Scope:
+    mode:str
+    provider:object
+    destination:object
+    deadline:float
+    phase:str='selecting'
+    token:str=field(default_factory=lambda:secrets.token_hex(16),repr=False)
+    surface:object=None
+    active_until:float=0.
+    image:str|None=None
+    outcome:str|None=None
+    stop:threading.Event=field(default_factory=threading.Event,repr=False)
+    action:dict|None=None
+    action_proof:str|None=field(default=None,repr=False)
+    action_reply:bool|None=None
+    action_until:float=0.
+    answer:threading.Event=field(default_factory=threading.Event,repr=False)
+    uncertain_input:bool=False
+    used:bool=False
+    # Private observing page only: absence is a veto, presence is NOT consent.
+    page_until:float=0.
+    request_id:str|None=None
+    observed:threading.Event=field(default_factory=threading.Event,repr=False)
+
+    def clear_media(self):
+        self.image=self.action=self.action_proof=None
+    def retire(self):
+        self.stop.set()
+        self.answer.set();self.observed.set();self.request_id=None
+        self.clear_media()
+
+    def detail(self,a):
+        dest=self.destination
+        surface=self.surface
+        # The 2.1 proof, grant and per-step proof have distinct functions.
+        result=dict(taskId=a.task.task_id,revision=a.task.revision,mode=self.mode,
+            goal=a.task.goal,originalGoal=a.task.original_goal,project=a.task.project,
+            phase=self.phase,presenceId=self.request_id,remainingMs=max(0,int(((min(self.active_until,self.action_until) if self.phase=='step' else self.active_until if self.used else self.deadline)-time.monotonic())*1000)),scopeId=self.token,offerSeconds=30,activeSeconds=90,
+            recipient=dest.label if dest is not None and self.mode!='local' else None,
+            routePaths=list(dest.paths) if dest is not None and self.mode!='local' else [],
+            target=(f'显示器 {surface.display}（{surface.width}×{surface.height}），前台窗口 {surface.focus}'
+                    if surface else None),image=self.image,outcome=self.outcome,
+            action=self.action,actionId=self.action_proof,uncertainInput=self.uncertain_input)
+        return result
+
+BASE={'kind','taskId','revision','offerId'}
+def proof(left,right):
+    return type(right) is str and len(right)==32 and right.isascii() and secrets.compare_digest(left,right)
+
+
+def scope_command(lane,h,p):
+    from desktop.assistant import delegation
+    kind=p['kind']
+    fields=BASE|({'scopeId','presenceId'} if kind=='dsh_scope_presence' else {'mode'} if kind=='dsh_scope_prepare' else
+                  {'scopeId','actionId','accept'} if kind=='dsh_scope_step' else
+                  {'scopeId'} if kind in ('dsh_scope_grant','dsh_scope_discard') else set())
+    if set(p)!=fields and not(kind=='dsh_scope_read' and set(p)==BASE|{'scopeId'}):return None
+    with h.lock:
+        t=h._dsh_task
+        if not lane.matches(h,t) or type(p['revision']) is not int or p['revision']!=t.revision or p['taskId']!=t.task_id:return None
+        a=lane.current(h,t)
+        if a is None or not a.started or a.stop.is_set() or not proof(a.proof,p['offerId']):return None
+        s=a.scope
+        if s and s.phase not in ('cancelled','expired') and ((not s.used and time.monotonic()>=s.deadline) or
+                    (s.used and time.monotonic()>=s.active_until)):
+            s.retire();s.phase='expired'
+        if kind=='dsh_scope_prepare':
+            mode=p['mode']
+            if mode not in ('local','send','input') or a.status not in ('awaiting_permissions','scoped') or not delegation.allow_followup(a.app,t):return None
+            if s and s.used and s.phase not in ('local_viewed','unavailable','expired'):return None
+            if s:s.retire()
+            plat=lane._platform
+            s=a.scope=Scope(mode,plat,plat.destination,time.monotonic()+30)
+            def selected():
+                try:
+                    if mode!='local' and s.destination is None:raise PermissionError('remote not commissioned')
+                    if s.stop.wait(plat.focus_delay) or not live(lane,h,a,s):return
+                    with closing(plat.open()) as raw:
+                        sample=target(raw)
+                    if not live(lane,h,a,s):return
+                    with h.lock:
+                        if live_locked(lane,h,a,s):
+                            s.surface=sample;s.phase='offered'
+                except Exception:
+                    unavailable(h,a,s)
+            def expire():
+                while not s.stop.is_set():
+                    with h.lock:
+                        remaining=(s.active_until if s.used else s.deadline)-time.monotonic()
+                        if remaining<=0:
+                            s.retire();s.phase='expired';return
+                        if (s.used and time.monotonic()>=s.page_until and
+                                (s.phase in ('accepted','step','observation') or s.uncertain_input)):
+                            s.retire();s.phase='disconnected';return
+                    s.stop.wait(min(remaining,.25))
+            launch(expire)
+            launch(selected)
+            return {'permissionScope':s.detail(a)}
+        if s is None:return None
+        if s.provider is not lane._platform or (s.mode!='local' and s.provider.destination is not s.destination):
+            s.retire();s.phase='cancelled'
+        if s.used and (s.phase in ('accepted','step','observation') or s.uncertain_input) and time.monotonic()>=s.page_until:
+            s.retire();s.phase='disconnected'
+        if kind=='dsh_scope_read':
+            if 'scopeId' in p:
+                if not proof(s.token,p['scopeId']):return None
+                if s.used and not s.stop.is_set():s.page_until=min(s.active_until,time.monotonic()+1.5)
+            return {'permissionScope':s.detail(a)}
+        if not proof(s.token,p['scopeId']):return None
+        if kind=='dsh_scope_presence':
+            if (not s.used or not s.request_id or not proof(s.request_id,p['presenceId'])
+                    or not live_locked(lane,h,a,s)):return None
+            s.request_id=None;s.observed.set()
+            return {}
+        if kind=='dsh_scope_discard':
+            s.retire();s.phase='cancelled'
+            if not s.used:a.scope=None
+            return {}
+        if kind=='dsh_scope_step':
+            if (not s.used or s.mode!='input' or s.phase!='step' or s.action_proof is None or time.monotonic()>=s.action_until or
+                    not proof(s.action_proof,p['actionId']) or type(p['accept']) is not bool or not live_locked(lane,h,a,s)):return None
+            s.action_reply=p['accept'];s.action_proof=None;s.answer.set()
+            return {}
+        if (s.used or s.phase!='offered' or not live_locked(lane,h,a,s)
+                or not delegation.allow_followup(a.app,t)):return None
+        a.status='scoped';s.used=True;s.phase='accepted';s.active_until=time.monotonic()+90;s.page_until=time.monotonic()+1.5
+        launch(lambda:operate(lane,h,a,s))
+        return {}
+
+
+def launch(fn):
+    threading.Thread(target=fn,name='kouwen-bound-visual-scope',daemon=True).start()
+
+
+def live_locked(lane,h,a,s):
+    return (lane.attempt is a and lane._platform is s.provider and a.scope is s and not a.stop.is_set() and not s.stop.is_set()
+            and a.selection is h._visual_selection and a.app is h.assistant and lane.matches(h,a.task)
+            and (s.mode=='local' or s.destination is not None and s.provider.destination is s.destination)
+            and (not s.used or time.monotonic()<s.page_until)
+            and time.monotonic()<(s.active_until if s.used else s.deadline))
+
+
+def live(lane,h,a,s):
+    with h.lock:
+        ok=live_locked(lane,h,a,s)
+        if not ok:
+            if s.used and s.phase not in ('cancelled','expired') and time.monotonic()>=s.page_until:
+                s.phase='disconnected'
+            s.retire()
+        return ok
+
+
+def unavailable(h,a,s):
+    with h.lock:
+        if a.scope is s and not s.stop.is_set():
+            s.clear_media();s.phase='unavailable'
+
+
+def operate(lane,h,a,s):
+    from desktop.assistant import delegation
+    from .__main__ import Stop
+    from .linked import run_linked
+    active=lambda:live(lane,h,a,s)
+    def present():
+        # Each source open, capture, guarded HTTP write or administered action
+        # must have an answer to its own fresh private challenge. A cached
+        # heartbeat, a previous gesture or a different page cannot answer.
+        with h.lock:
+            if not live_locked(lane,h,a,s) or s.request_id is not None:return False
+            question=secrets.token_hex(16);s.observed.clear();s.request_id=question
+        replied=s.observed.wait(1.25)
+        with h.lock:
+            answer=replied and s.request_id is None and live_locked(lane,h,a,s)
+            if not answer:
+                s.request_id=None;s.retire();s.phase='disconnected'
+        return answer
+    try:
+        if s.stop.wait(s.provider.focus_delay) or not active() or not delegation.responsive(a.app,a.task) or not active():
+            raise PermissionError('owner lost')
+        @contextmanager
+        def source():
+            if not present() or not active():raise PermissionError
+            with s.provider.screen_lease(),closing(s.provider.open()) as raw:
+                def uncertain():
+                    with h.lock:s.uncertain_input=True
+                screen=BoundScreen(raw,s.surface,active,s.mode=='input',present,
+                                   lambda:delegation.responsive(a.app,a.task),uncertain)
+                if not screen.current():raise PermissionError('original foreground required')
+                def make_model(stop,bound,owner_check):
+                    if not active():raise PermissionError
+                    model=s.destination.model(stop,bound,owner_check)
+                    model._page_witness=present
+                    return model
+                yield screen,make_model
+        stop=Stop();stop.revoked=lambda:not active()
+        if s.mode=='local':
+            # A local-only observation must not consume the model/side-effect claim
+            # or create a model. A later remote mode always needs a new private grant.
+            with source() as (screen,_):
+                frame=screen.capture()
+                png=shot(frame)
+                if not screen.review_target_is_current(frame) or not delegation.responsive(a.app,a.task) or not screen.review_target_is_current(frame):
+                    raise PermissionError
+                with h.lock:
+                    if live_locked(lane,h,a,s):
+                        s.image=png;s.phase='local_viewed'
+            return
+        def review(frame,choice,can_input,**_):
+            if not active():return False
+            png=shot(frame)
+            with h.lock:
+                if not live_locked(lane,h,a,s):return False
+                s.image=png;s.action=dict(choice) if choice is not None else None
+                # Read-only suggestions, ask and uncertain outcomes can never
+                # mint an input or completion permission.
+                if s.mode!='input' or not can_input or not choice or choice['action']=='ask':
+                    s.phase='observation'
+                    return False
+                s.action_proof=secrets.token_hex(16)
+                s.action_reply=None;s.action_until=frame.captured+25;s.answer.clear();s.phase='step'
+            while active() and time.monotonic()-frame.captured<25 and not s.answer.wait(.08):pass
+            with h.lock:
+                accepted=s.action_reply is True and live_locked(lane,h,a,s)
+                s.action_proof=None;s.action_reply=None;s.clear_media()
+                if accepted:s.phase='accepted'
+            # Never activate/focus a target. Allow the user to switch back.
+            return accepted and not s.stop.wait(s.provider.focus_delay) and active()
+        status=run_linked(a.app,a.task,stop,source,steps=2,allow_input=s.mode=='input',private_review=review)
+        with h.lock:
+            if live_locked(lane,h,a,s):
+                s.outcome=status
+                if s.phase!='observation':s.clear_media()
+                s.phase='finished'
+    except Exception:
+        unavailable(h,a,s)

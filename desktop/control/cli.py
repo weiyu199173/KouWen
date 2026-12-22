@@ -237,7 +237,7 @@ def replacement(target, may_request_input):
 
 
 def supervised(goal, screen, decide, stopped, *, steps, allow_input, target, pause=None,
-               allow_handoff=False, progress=None, wait_polls=0, fixed_goal=False, preview_review=None):
+               allow_handoff=False, progress=None, wait_polls=0, fixed_goal=False, preview_review=None, local_review=None):
     """One synchronous run per goal, sharing only the original request budget."""
     if preview_review is not None and (allow_input or not fixed_goal):
         raise ValueError("preview review cannot authorize input or change the goal")
@@ -272,7 +272,8 @@ def supervised(goal, screen, decide, stopped, *, steps, allow_input, target, pau
             if preview_review is not None:
                 preview_review()  # projection only; cannot approve a key/click/done result
                 return False
-            answer = review(screen.frame, choice, input_enabled, goal, revoked.set, **context)
+            answer = (local_review(screen.frame,choice,input_enabled,**context) if local_review is not None
+                      else review(screen.frame,choice,input_enabled,goal,revoked.set,**context))
             previous_click = click if answer is True else None
             declined = answer is False and not revoked.is_set()
             return answer is True and input_enabled and not revoked.is_set()
@@ -280,7 +281,7 @@ def supervised(goal, screen, decide, stopped, *, steps, allow_input, target, pau
         try:
             status = run(goal, screen, counted, confirm, lambda: stopped() or revoked.is_set(),
                          steps=remaining, pause=pause,
-                         review_unknown=(lambda frame: review(frame, None, False, stopped=stopped))
+                         review_unknown=(lambda frame: (local_review or review)(frame, None, False, stopped=stopped))
                          if input_enabled else None,
                          progress=progress, handoff_target=note_handoff if input_enabled and allow_handoff else None,
                          **({"wait_polls": wait_polls} if wait_polls else {}))

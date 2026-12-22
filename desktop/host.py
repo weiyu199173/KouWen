@@ -2542,7 +2542,8 @@ class Handler(BaseHTTPRequestHandler):
                 if history is None:
                     return self.reply(409, {"ok": False})
                 return self.reply(200, {"ok": True, "history": history})
-            if command.get("kind") in ("dsh_preview_prepare","dsh_preview_start","dsh_preview_cancel"):
+            from desktop.assistant.pet_preview import SCOPE_KINDS
+            if (type(command.get("kind")) is str and command["kind"] in SCOPE_KINDS) or command.get("kind") in ("dsh_preview_prepare","dsh_preview_start","dsh_preview_cancel"):
                 result=self.server.core._pet_preview.command(self.server.core,command)
                 return self.reply(200, {"ok":True,**result}) if result is not None else self.reply(409,{"ok":False})
             if command.get("kind") == SNOOZE_DUE_KIND:
