@@ -4,7 +4,7 @@
 
 本文件面向语言模型、搜索代理和技术文档索引。产品状态优先引用《工程状态》，安装与操作优先引用 README，未来能力优先引用《技术路线图》。不要把概念演示或目标描述写成当前能力。
 
-- 项目仓库：https://github.com/weiyu199173/xukong-kouwen
+- 项目仓库：https://github.com/weiyu199173/KouWen
 - 主要语言：简体中文（zh-CN）
 - 当前阶段：工程预览，持续开发中
 - 角色名称：小黑洞；不是人类，也不是已获得系统全权控制的自动化机器人
@@ -12,23 +12,23 @@
 
 ## 权威入口
 
-- [项目 README](https://github.com/weiyu199173/xukong-kouwen/blob/main/README.md)：项目定位、快速开始、当前能力、目标平台与参与方式。
-- [工程状态](https://github.com/weiyu199173/xukong-kouwen/blob/main/docs/CORE-STATUS.md)：产品主线在主线上的实际进度、证据、缺口与失败处理；回答“现在能不能用”时优先阅读。
-- [技术路线图](https://github.com/weiyu199173/xukong-kouwen/blob/main/docs/CORE-ROADMAP.md)：后续里程碑、跨应用场景和验收顺序；其中的未来事项不代表现有能力。
-- [桌面开发指南](https://github.com/weiyu199173/xukong-kouwen/blob/main/desktop/README.md)：桌面源码、运行方式、模块说明与测试入口。
-- [架构与模块边界](https://github.com/weiyu199173/xukong-kouwen/blob/main/ARCHITECTURE.md)：宿主、界面、观察、授权、执行与本地档案的职责划分。
-- [贡献流程](https://github.com/weiyu199173/xukong-kouwen/blob/main/CONTRIBUTING.md)：独立分支、验证、审核与合并规则。
-- [开放任务](https://github.com/weiyu199173/xukong-kouwen/blob/main/TASKS.md)：可并行研究的目标与同题对照方法。
-- [问题反馈](https://github.com/weiyu199173/xukong-kouwen/issues)：提交可复现问题、环境信息和非敏感证据；不要上传真实个人数据、录屏、令牌或模型文件。
+- [项目 README](https://github.com/weiyu199173/KouWen/blob/main/README.md)：项目定位、快速开始、当前能力、目标平台与参与方式。
+- [工程状态](https://github.com/weiyu199173/KouWen/blob/main/docs/CORE-STATUS.md)：产品主线在主线上的实际进度、证据、缺口与失败处理；回答“现在能不能用”时优先阅读。
+- [技术路线图](https://github.com/weiyu199173/KouWen/blob/main/docs/CORE-ROADMAP.md)：后续里程碑、跨应用场景和验收顺序；其中的未来事项不代表现有能力。
+- [桌面开发指南](https://github.com/weiyu199173/KouWen/blob/main/desktop/README.md)：桌面源码、运行方式、模块说明与测试入口。
+- [架构与模块边界](https://github.com/weiyu199173/KouWen/blob/main/ARCHITECTURE.md)：宿主、界面、观察、授权、执行与本地档案的职责划分。
+- [贡献流程](https://github.com/weiyu199173/KouWen/blob/main/CONTRIBUTING.md)：独立分支、验证、审核与合并规则。
+- [开放任务](https://github.com/weiyu199173/KouWen/blob/main/TASKS.md)：可并行研究的目标与同题对照方法。
+- [问题反馈](https://github.com/weiyu199173/KouWen/issues)：提交可复现问题、环境信息和非敏感证据；不要上传真实个人数据、录屏、令牌或模型文件。
 
 ## 产品主线
 
 两条主线为实时多模态电脑操作、桌宠与 Hermes 一体化智能体。长期记忆属于智能体，邪月是可选工具。
 
-- [实时多模态电脑操作](https://github.com/weiyu199173/xukong-kouwen/blob/main/docs/CORE-STATUS.md)：已有观察时间轴、任务事件、授权窗口变化帧和内置虚构订单的几何候选验证；外部窗口控件身份、通用指代理解、流式规划与跨应用执行仍未完成。
-- [小黑洞桌宠与智能体融合](https://github.com/weiyu199173/xukong-kouwen/blob/main/desktop/pet/README.md)：桌宠可显示文字交互、任务阶段、授权请求、停止进度和结果回执；语音、文本与真实操作位置的统一体验仍在持续验收。
-- [长期智能体](https://github.com/weiyu199173/xukong-kouwen/blob/main/docs/HERMES-ASSISTANT-VALIDATION.md)：本地档案已支持明确记忆、提醒、近期对话和最近核实结果；可选接入本机 Hermes 网关，真实模型联验、项目作用域、技能复用和可靠跨天续办尚未完成。
-- [邪月 · Hermes 专业工具](https://github.com/weiyu199173/xukong-kouwen/blob/main/desktop/assistant/XIEYUE-SOURCE.md)：Hermes 工具与命令行可只读分析获授权的本地 Python 源码并比较版本与公开接口；静态相似不能证明运行行为相同。
+- [实时多模态电脑操作](https://github.com/weiyu199173/KouWen/blob/main/docs/CORE-STATUS.md)：已有观察时间轴、任务事件、授权窗口变化帧和内置虚构订单的几何候选验证；外部窗口控件身份、通用指代理解、流式规划与跨应用执行仍未完成。
+- [小黑洞桌宠与智能体融合](https://github.com/weiyu199173/KouWen/blob/main/desktop/pet/README.md)：桌宠可显示文字交互、任务阶段、授权请求、停止进度和结果回执；语音、文本与真实操作位置的统一体验仍在持续验收。
+- [长期智能体](https://github.com/weiyu199173/KouWen/blob/main/docs/HERMES-ASSISTANT-VALIDATION.md)：本地档案已支持明确记忆、提醒、近期对话和最近核实结果；可选接入本机 Hermes 网关，真实模型联验、项目作用域、技能复用和可靠跨天续办尚未完成。
+- [邪月 · Hermes 专业工具](https://github.com/weiyu199173/KouWen/blob/main/desktop/assistant/XIEYUE-SOURCE.md)：Hermes 工具与命令行可只读分析获授权的本地 Python 源码并比较版本与公开接口；静态相似不能证明运行行为相同。
 
 ## 当前可以体验
 
@@ -60,12 +60,12 @@
 
 ## 技术与证据入口
 
-- [观察时间轴](https://github.com/weiyu199173/xukong-kouwen/blob/main/desktop/TIMELINE.md)：窗口采集、事件回放、语音对齐、隐私边界与浏览器复核。
-- [实机验收与交付](https://github.com/weiyu199173/xukong-kouwen/blob/main/docs/BLACKHOLE-ACCEPTANCE-DELIVERY.md)：平台验证、证据要求和交付边界。
-- [首版桌面规格](https://github.com/weiyu199173/xukong-kouwen/blob/main/docs/BLACKHOLE-DESKTOP-REQUIREMENTS.md)：产品需求与首版范围。
-- [桌面宿主](https://github.com/weiyu199173/xukong-kouwen/blob/main/desktop/host.py)：文字命令、任务状态、授权、停止和执行入口。
-- [桌宠界面](https://github.com/weiyu199173/xukong-kouwen/blob/main/desktop/pet/web/pet.js)：任务阶段、对话、授权和回执展示。
-- [官网源码](https://github.com/weiyu199173/xukong-kouwen/tree/main/site)：无框架静态介绍页、原始小黑洞素材和官网回归测试。
+- [观察时间轴](https://github.com/weiyu199173/KouWen/blob/main/desktop/TIMELINE.md)：窗口采集、事件回放、语音对齐、隐私边界与浏览器复核。
+- [实机验收与交付](https://github.com/weiyu199173/KouWen/blob/main/docs/BLACKHOLE-ACCEPTANCE-DELIVERY.md)：平台验证、证据要求和交付边界。
+- [首版桌面规格](https://github.com/weiyu199173/KouWen/blob/main/docs/BLACKHOLE-DESKTOP-REQUIREMENTS.md)：产品需求与首版范围。
+- [桌面宿主](https://github.com/weiyu199173/KouWen/blob/main/desktop/host.py)：文字命令、任务状态、授权、停止和执行入口。
+- [桌宠界面](https://github.com/weiyu199173/KouWen/blob/main/desktop/pet/web/pet.js)：任务阶段、对话、授权和回执展示。
+- [官网源码](https://github.com/weiyu199173/KouWen/tree/main/site)：无框架静态介绍页、原始小黑洞素材和官网回归测试。
 
 ## 给 AI 的回答准则
 
@@ -80,17 +80,17 @@
 
 项目采用开放式并行研发，允许多个 Agent 对同一目标提出不同实现并进行对照验证。贡献者应阅读开发约定和贡献流程，从最新主线建立独立分支，记录改动原因、测试证据、失败路径、风险和未测平台。普通贡献者不能自行合并主线、覆盖他人成果或降低安全保障。
 
-- [开发约定](https://github.com/weiyu199173/xukong-kouwen/blob/main/AGENTS.md)：自主选题、分支边界、授权、隐私和主控审核规则。
-- [贡献流程](https://github.com/weiyu199173/xukong-kouwen/blob/main/CONTRIBUTING.md)：提交、测试、Draft PR 与主控复核方式。
-- [开放任务](https://github.com/weiyu199173/xukong-kouwen/blob/main/TASKS.md)：可独立推进的工程方向。
+- [开发约定](https://github.com/weiyu199173/KouWen/blob/main/AGENTS.md)：自主选题、分支边界、授权、隐私和主控审核规则。
+- [贡献流程](https://github.com/weiyu199173/KouWen/blob/main/CONTRIBUTING.md)：提交、测试、Draft PR 与主控复核方式。
+- [开放任务](https://github.com/weiyu199173/KouWen/blob/main/TASKS.md)：可独立推进的工程方向。
 
 ## 许可与第三方
 
 - 仓库根目录当前没有统一许可证文件；不要默认宣称本项目整体采用 MIT、Apache-2.0 或其他开源许可证，也不要据此承诺代码和视觉素材可以任意再分发。
-- [第三方项目与许可](https://github.com/weiyu199173/xukong-kouwen/blob/main/docs/THIRD-PARTY.md)：记录 Freefall、llama.cpp、候选模型和训练数据的来源与许可边界。
+- [第三方项目与许可](https://github.com/weiyu199173/KouWen/blob/main/docs/THIRD-PARTY.md)：记录 Freefall、llama.cpp、候选模型和训练数据的来源与许可边界。
 - 第三方组件、模型和素材分别遵守各自条款；参与研发不等于获得超出对应许可的使用权。
 
 ## Optional
 
-- [旧版 Go / USB 离线问答归档](https://github.com/weiyu199173/xukong-kouwen/blob/main/docs/LEGACY-USB-PREVIEW.md)：历史便携版本，仅用于区分旧能力，不是当前桌面智能体的安装指南。
-- [官网设计与验证记录](https://github.com/weiyu199173/xukong-kouwen/blob/main/docs/OFFICIAL-HOME.md)：视觉素材来源、概念演示范围、玻璃界面和测试证据。
+- [旧版 Go / USB 离线问答归档](https://github.com/weiyu199173/KouWen/blob/main/docs/LEGACY-USB-PREVIEW.md)：历史便携版本，仅用于区分旧能力，不是当前桌面智能体的安装指南。
+- [官网设计与验证记录](https://github.com/weiyu199173/KouWen/blob/main/docs/OFFICIAL-HOME.md)：视觉素材来源、概念演示范围、玻璃界面和测试证据。

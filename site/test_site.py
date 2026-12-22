@@ -81,7 +81,7 @@ class OfficialPageTest(unittest.TestCase):
         self.assertNotRegex(self.html, r"<(?:script|img|link)\b[^>]*(?:src|href)=[\"']https?://")
         external = [href for href in self.parser.hrefs if href.startswith("https://")]
         self.assertTrue(external)
-        self.assertTrue(all(href.startswith("https://github.com/weiyu199173/xukong-kouwen") for href in external))
+        self.assertTrue(all(href.startswith("https://github.com/weiyu199173/KouWen") for href in external))
         self.assertNotIn("fetch(", self.html)
         self.assertNotIn("getUserMedia", self.html)
         self.assertNotIn("eval(", self.html)
@@ -167,7 +167,7 @@ class DocumentationTest(unittest.TestCase):
         self.assertLess(LLMS.stat().st_size, 24 * 1024)
         urls = re.findall(r"\[[^]]+\]\((https://[^)]+)\)", text)
         self.assertGreaterEqual(len(urls), 20)
-        repository = "https://github.com/weiyu199173/xukong-kouwen"
+        repository = "https://github.com/weiyu199173/KouWen"
         for url in urls:
             self.assertTrue(url.startswith(repository), url)
             for kind, kind_check in (("blob", "is_file"), ("tree", "is_dir")):

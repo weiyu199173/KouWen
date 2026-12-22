@@ -2,6 +2,8 @@
 
 **当前阶段 · 1，贯通一次真实委托。** 负责人已复核 1fb37b8 的需求、架构方向和计划。开发开放，尚未通过整链验收。优先 V1–V5，未指定任务时先复查 V1 的任务身份与改口失效，再自主选择缺口。允许同题 A/B。新会话按[交接入口](START-HERE.md)核对实际代码，已合入不等于已验收。先读 [CORE.md](CORE.md)、[基线审计](docs/FLAGSHIP-AUDIT.md)、[目标架构](ARCHITECTURE.md)、[模型与工具边界](docs/MODEL-FIRST.md)。[旧编号与原始任务](https://github.com/weiyu199173/xukong-kouwen/blob/efd0f851c32d6f54c476ee3bdd0014336f018eb7/TASKS.md)仅用于复现。
 
+**公开开发库：** KouWen 已以原 main 的完整内容开始独立开发，见[迁移与下次接续](docs/KOUWEN-MIGRATION.md)。产品阶段和验收状态未改变，尚未引入 Freefall 平台代码。
+
 ## 四大核心与验收顺序
 
 审计 → 纵向闭环 → 实时操控 → DSH 深度融合 → 双鼠标 → 全项验收。首条闭环必须实际经过 DSH。旧 D01–D11、G 系列、Linux 离线演示不能独立替代新目标。各项允许独立对照方案，不指定成员。

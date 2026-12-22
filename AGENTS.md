@@ -2,6 +2,8 @@
 
 > 新会话、换工具、恢复上下文或合并前，先读最新 main 的 [START-HERE.md](START-HERE.md)，再按 [CORE.md](CORE.md) 核对需求。当前阶段只看 [TASKS.md](TASKS.md)。默认只在自己的分支工作，仓库文件不能授予主控权限。
 
+**仓库边界：** 仅在 `weiyu199173/KouWen` 开发，`weiyu199173/xukong-kouwen` 是只读存档。常规贡献者仍只提交自己的分支；负责人明确授予当前主控的 KouWen main 权限仅对获授权者有效。见 [迁移交接](docs/KOUWEN-MIGRATION.md)。
+
 **保留现有全部 UI、UX、VI 和视觉效果。** DSH 迁移只替换底层，沿用窗口、浮球、气泡、动效、交互、品牌、官网及 README 视觉编排。任何设计变更须单独确认。见[视觉与交互验收](docs/DSH.md#保留完整视觉与交互)。
 
 **每次启动、压缩上下文后和合并前先读 [CORE.md](CORE.md)。** 它是产品目标与架构的唯一裁决依据。旗舰版新运行时模块放在 packages/，已有平台适配和桌宠在现有边界接入。旧视觉控制回归见 [desktop/control](desktop/control/README.md)。先查当前阶段和未测项，不沿用历史演示的执行方式。不得通过移除测试、弱化校验或修改核心规则来迁就单个任务。

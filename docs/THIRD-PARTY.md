@@ -1,5 +1,9 @@
 # 来源与许可证
 
+本仓库的原创代码、文档、角色设计、渲染器、动画和素材按根目录 [MIT LICENSE](../LICENSE) 授权。第三方代码、依赖、模型、品牌及其许可声明不因本项目采用 MIT 而被重新授权。保留已存在的 [BINARY-NOTICES.txt](BINARY-NOTICES.txt) 与第三方原始版权、许可证；后续引入上游代码时逐项记录版本、文件、差异与许可证。
+
+- 新一轮组件评估：[Freefall 67d375713405aab12cea4bc5eadab121d822af71](https://github.com/walidboulanouar/freefall/tree/67d375713405aab12cea4bc5eadab121d822af71)，MIT。拟参考原生采集、键鼠执行、局部安全防护及验证方法；本次仓库迁移尚未复制该版本任何代码。DSH 继续作为唯一主运行时。
+
 - 产品参考：[Freefall v0.2.0](https://github.com/walidboulanouar/freefall/tree/e92774592e0f7502c630040acdf3fe2df6da1872)，固定提交 `e92774592e0f7502c630040acdf3fe2df6da1872`。上游 native 应用、权限自动化、Python/Rust 服务没有直接打入此兼容版；这里只保留可选本地／API 推理的思路与 OpenAI 兼容协议。上游原代码为 [MIT](https://github.com/walidboulanouar/freefall/blob/e92774592e0f7502c630040acdf3fe2df6da1872/LICENSE)。本项目不是 Freefall 官方版本。
 - 推理引擎：[llama.cpp](https://github.com/ggml-org/llama.cpp/tree/15f00d21603db490f0a563b12e85080ae44a91d6)，固定提交 `15f00d21603db490f0a563b12e85080ae44a91d6`，MIT。打包时在 `licenses/llama.cpp.txt` 保留引擎许可证。
 - 演示候选：千问官方 GGUF；随包分发时须保留对应许可证、固定来源与 SHA-256。DeepSeek 只指官方已蒸馏的候选权重；Google Gemma 须单独核实对应版本的下发条款；这里不预装也不代为接受条款。
