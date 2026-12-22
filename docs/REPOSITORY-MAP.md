@@ -1,13 +1,13 @@
 # KouWen · 仓库文件分区与文档索引
 
-此索引解决“代码在哪里、哪些资料仍可作为开发依据”。它不定义新需求，也不复制开发计划。以 [START-HERE](../START-HERE.md) 开始；[CORE](../CORE.md) 决定产品要求，[PROJECT-STATUS](PROJECT-STATUS.md) 是主线实证状态，[TASKS](../TASKS.md) 是当前优先级和验收。文件路径为仓库相对路径。原 [xukong-kouwen](https://github.com/weiyu199173/xukong-kouwen) 为只读存档，禁止在其中进行新的开发。
+此索引解决“代码在哪里、哪些资料仍可作为开发依据”。它不定义新需求，也不复制开发计划。以 [START-HERE](../START-HERE.md) 开始；[CORE](../CORE.md) 决定产品要求，[PROJECT-STATUS](PROJECT-STATUS.md) 是主线实证状态，[TASKS](../TASKS.md) 是七阶段 × 八小目标唯一编号、当前优先级和验收。文件路径为仓库相对路径。原 [xukong-kouwen](https://github.com/weiyu199173/xukong-kouwen) 为只读存档，禁止在其中进行新的开发。
 
 ## 1. 分清四类文件
 
 | 类别 | 最常用文件 | 使用方法 |
 |---|---|---|
 | 规范与入口 | [START-HERE](../START-HERE.md)、[CORE](../CORE.md)、[AGENTS](../AGENTS.md)、[CONTRIBUTING](../CONTRIBUTING.md)、[ARCHITECTURE](../ARCHITECTURE.md)、[DSH](DSH.md)、[MODEL-FIRST](MODEL-FIRST.md) | 当前规则和目标设计；架构是目标，不是运行能力证明。`CLAUDE.md`、`GEMINI.md` 等工具适配入口只引导到 START-HERE，不另写计划。 |
-| 当前证据与待做 | [PROJECT-STATUS](PROJECT-STATUS.md)、[TASKS](../TASKS.md)、[README](../README.md) | 查看锁定代码基线、目前实现、通过/失败/未测与下一项任务。README 面向使用者的展示不是另一份进度裁决。每次开发结束更新受影响项，不复制整页到其他文件。 |
+| 当前证据与待做 | [PROJECT-STATUS](PROJECT-STATUS.md)、[TASKS](../TASKS.md)、[README](../README.md) | 查看锁定代码基线、目前实现、通过/失败/未测与七阶段 × 八目标的当前编号。README 面向使用者的展示不是另一份进度裁决。每次开发结束更新受影响项，不复制整页到其他文件。 |
 | 主线增量与固定历史证据 | [KOUWEN-MIGRATION](KOUWEN-MIGRATION.md)、[FREEFALL-FUSION](FREEFALL-FUSION.md)、[FLAGSHIP-AUDIT](FLAGSHIP-AUDIT.md)、[DSH-CHECKPOINT](DSH-CHECKPOINT.md) | 依提交与命令复现。前三个融合接点、旧基线、历史反例都保留；历史“下一步”只记录当时判断，不凌驾最新 TASKS。 |
 | 历史、试验、兼容与素材 | 下列目录/专题；[THIRD-PARTY](THIRD-PARTY.md)、[BINARY-NOTICES](BINARY-NOTICES.txt)、[LICENSE](../LICENSE) | 查来源、测试、构件、历史 UI 或许可证。不是首发要求。不可直接删除用户数据、已有测试、素材和旧证据；保留路径与 Git 链接，待证明所有依赖、迁移与授权后再决定实际退出运行入口。 |
 
