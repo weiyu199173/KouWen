@@ -1,6 +1,7 @@
 """Private DSH worker. The pet channel sends explicit text only."""
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -39,6 +40,16 @@ def _selected_node(runtime_root):
         raise ValueError("应用随附的 DSH 入口、配置、CLI 或 SDK 不完整或版本与应用不符。未使用系统 Node。") from None
     return str(node)
 
+
+def _task_scope(task_id, revision):
+    if task_id is None and revision is None:
+        return None  # Legacy standalone tools have no host delegation.
+    if (type(task_id) is not str or re.fullmatch(r"[0-9a-f]{32}", task_id) is None
+            or type(revision) is not int or not 1 <= revision <= (1 << 53) - 1):
+        raise ValueError("Invalid delegation identity")
+    return task_id, revision
+
+
 _FAILURE_CATEGORIES = frozenset({"credentials", "quota", "rate_limited", "connection"})
 
 
@@ -72,7 +83,7 @@ class DshGateway:
         self._guard = threading.Lock()
         self._process = None
         self._owner = None
-        self._active = None
+        self._active = self._scope = self._ticket = None
 
     def _start(self):
         node = self._node if self._node is not None else shutil.which("node")
@@ -86,7 +97,7 @@ class DshGateway:
 
     def _reset_locked(self):
         process = self._process
-        self._process = self._owner = self._active = None
+        self._process = self._owner = self._active = self._scope = self._ticket = None
         if process is None:
             return
 
@@ -114,16 +125,43 @@ class DshGateway:
             if request_id is None or self._active == request_id:
                 self._reset_locked()
 
-    def ask(self, owner, request_id, text, admit):
-        return self._exchange(owner, request_id, {"goal": text}, admit)
+    def reset_task(self, task_id, revision):
+        """Stop only the worker owned by this task version; an old stop cannot close its successor."""
+        scope = _task_scope(task_id, revision)
+        if scope is None:
+            raise ValueError("Missing delegation identity")
+        with self._guard:
+            if self._scope == scope:
+                self._reset_locked()
 
-    def _exchange(self, owner, request_id, content, admit, *, timeout=65):
-        wire = json.dumps({"id": request_id, **content}, ensure_ascii=False).encode() + b"\n"
+    def _reset_ticket(self, ticket):
+        with self._guard:
+            if self._ticket is ticket:
+                self._reset_locked()
+
+    def ask(self, owner, request_id, text, admit, *, task_id=None, revision=None, current=None):
+        return self._exchange(owner, request_id, {"goal": text}, admit,
+                              task_id=task_id, revision=revision, current=current)
+
+    def _exchange(self, owner, request_id, content, admit, *, timeout=65,
+                  task_id=None, revision=None, current=None):
+        scope = _task_scope(task_id, revision)
+        if scope is not None and not callable(current):
+            raise ValueError("Scoped turn requires a local currentness check")
+        if set(content) not in ({"goal"}, {"goal", "png"}):
+            raise ValueError("Invalid private payload")
+        if current is not None and current() is not True:
+            raise RuntimeError("Retired")
+        # This metadata stays in the local envelope. The worker never adds it
+        # to the prompt or treats it as a model/tool/input permission.
+        metadata = {"taskId": task_id, "revision": revision} if scope is not None else {}
+        wire = json.dumps({"id": request_id, **metadata, **content}, ensure_ascii=False).encode() + b"\n"
+        ticket = object()
         with self._guard:
             if self._active is not None:
                 raise RuntimeError("Busy")
             restarted = False
-            if self._owner != owner:
+            if self._owner != owner or self._scope != scope:
                 self._reset_locked()
             elif self._process is not None and self._process.poll() is not None:
                 # Only replace a worker known dead before this new turn. A
@@ -132,15 +170,22 @@ class DshGateway:
                 restarted = True
             if self._process is None:
                 self._process = self._start()
-                self._owner = owner
+                self._owner, self._scope = owner, scope
             process = self._process
-            self._active = request_id
-        timer = threading.Timer(timeout, self.reset, args=(request_id,))
+            self._active, self._ticket = request_id, ticket
+        timer = threading.Timer(timeout, self._reset_ticket, args=(ticket,))
         timer.daemon = True
         timer.start()
         try:
-            if not admit():
+            # admit() owns the single send decision and must run exactly once.
+            # All external callbacks run outside _guard (Host may call reset under its lock).
+            if not admit() or current is not None and current() is not True:
                 raise RuntimeError("Withdrawn")
+            with self._guard:
+                if self._ticket is not ticket:
+                    raise RuntimeError("Retired")
+            # After this boundary the bytes might already have reached the provider.
+            # Don't block local cancellation on IPC or try to replay an uncertain send.
             process.stdin.write(wire)
             process.stdin.flush()
             line = process.stdout.readline(262145)
@@ -149,23 +194,28 @@ class DshGateway:
             reply = json.loads(line, object_pairs_hook=_unique_reply_fields)
             if not isinstance(reply, dict) or reply.get("id") != request_id:
                 raise ValueError("Invalid response")
+            if scope is not None and (reply.get("taskId") != task_id
+                                      or type(reply.get("revision")) is not int or reply["revision"] != revision):
+                raise ValueError("Mismatched delegation response")
             category = reply.get("category")
             failed = (reply.get("kind") == "turn_failure"
-                      and set(reply) == {"id", "kind", "category"}
+                      and set(reply) == {"id", "kind", "category", *metadata}
                       and type(category) is str and category in _FAILURE_CATEGORIES)
-            if not failed and (set(reply) != {"id", "kind", "text"} or reply.get("kind") != "suggestion"
+            if not failed and (set(reply) != {"id", "kind", "text", *metadata} or reply.get("kind") != "suggestion"
                                or not isinstance(reply.get("text"), str) or not reply["text"].strip()):
                 raise ValueError("Invalid suggestion")
+            if current is not None and current() is not True:
+                raise RuntimeError("Retired")
             with self._guard:
-                if self._process is not process or self._active != request_id:
+                if self._ticket is not ticket:
                     raise RuntimeError("Retired")
                 if failed:
                     raise DshTurnFailure(category)  # reset the matching failed worker below
-                self._active = None
-            self.restarted = restarted
+                self._active = self._ticket = None
+                self.restarted = restarted
             return reply["text"]
         except Exception:
-            self.reset(request_id)
+            self._reset_ticket(ticket)
             raise
         finally:
             timer.cancel()

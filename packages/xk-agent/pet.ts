@@ -19,6 +19,10 @@ const testPort = process.env.XK_FIXTURE_PORT
 // request may open a new worker; no answer or action is replayed on failure.
 const MAX_REQUESTS = 4096
 const seen = new Set<string>()
+// One SDK worker may answer multiple requests inside one host delegation
+// revision, but it never carries conversation history across that boundary.
+// The unbound standalone CLI remains a separate protocol mode.
+let workerScope: string | undefined
 try {
   await withSession({signal:stop.signal, apiKey, freshTurns:visual,
     testPort:testPort === undefined ? undefined : Number(testPort)}, async ask => {
@@ -26,6 +30,8 @@ try {
       const turn = JSON.parse(line)
       if (!turn || typeof turn !== 'object' || Array.isArray(turn)) throw new Error('Invalid turn')
       const expected = visual ? ['id', 'goal', 'png'] : ['id', 'goal']
+      const scoped = Object.hasOwn(turn, 'taskId') || Object.hasOwn(turn, 'revision')
+      if (scoped) expected.push('taskId', 'revision')
       if (Object.keys(turn).length !== expected.length || !expected.every(key => Object.hasOwn(turn, key)))
         throw new Error('Invalid turn')
       const {id, goal, png} = turn
@@ -36,6 +42,14 @@ try {
         throw new Error('Invalid turn')
       if (visual && (typeof png !== 'string' || !png.startsWith('iVBORw0KGgo') || png.length > 8000000))
         throw new Error('Invalid channel')
+      const {taskId, revision} = turn
+      if (scoped && (typeof taskId !== 'string' || !/^[0-9a-f]{32}$/.test(taskId)
+          || !Number.isSafeInteger(revision) || revision < 1)) throw new Error('Invalid delegation')
+      const scope = scoped ? taskId + ':' + revision : 'standalone'
+      if (workerScope !== undefined && workerScope !== scope) throw new Error('Retired delegation')
+      workerScope = scope
+      // Echo only host-supplied metadata on the private pipe; ask() receives goal/PNG alone.
+      const metadata = scoped ? {taskId, revision} : {}
       stop.signal.throwIfAborted()
       if (seen.has(id) || seen.size >= MAX_REQUESTS) throw new Error('Retired request')
       seen.add(id)
@@ -43,12 +57,12 @@ try {
       try {
         const reply = await ask(goal, visual ? Buffer.from(png, "base64") : undefined)
         stop.signal.throwIfAborted()
-        process.stdout.write(JSON.stringify({id, ...reply}) + '\n')
+        process.stdout.write(JSON.stringify({id, ...metadata, ...reply}) + '\n')
       } catch (error) {
         if (stop.signal.aborted || !(error instanceof DshTurnFailure)) throw error
         // Fixed enum in a private envelope bound to this request; never
         // serialize a provider/SDK error, status body, credential or path.
-        process.stdout.write(JSON.stringify({id, kind:'turn_failure', category:error.category}) + '\n')
+        process.stdout.write(JSON.stringify({id, ...metadata, kind:'turn_failure', category:error.category}) + '\n')
         break  // failed session is never resumed or replayed
       } finally { clearTimeout(deadline) }
     }

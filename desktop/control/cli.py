@@ -237,7 +237,7 @@ def replacement(target, may_request_input):
 
 
 def supervised(goal, screen, decide, stopped, *, steps, allow_input, target, pause=None,
-               allow_handoff=False, progress=None, wait_polls=0):
+               allow_handoff=False, progress=None, wait_polls=0, fixed_goal=False):
     """One synchronous run per goal, sharing only the original request budget."""
     if pause is None:
         pause = time.sleep
@@ -298,6 +298,9 @@ def supervised(goal, screen, decide, stopped, *, steps, allow_input, target, pau
                 # receiver has no decide/apply/confirm callback or goal.
                 local_handoff(screen, next_target, stopped, pause)
             return status
+        if fixed_goal:
+            print("此看屏授权仅限原委托修订。请回桌宠改口，并重新确认要查看的修订。", flush=True)
+            return "stopped"
         if status == "request_revised":
             print("旧提议已在本机作废，已发请求仍可能在远端处理。新目标仅可预览。", flush=True)
             allow_input = False  # A request-stage veto cannot resume input in this launch.

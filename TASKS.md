@@ -2,7 +2,7 @@
 
 **当前阶段 · 1，贯通一次真实委托。** 负责人已复核 1fb37b8 的需求、架构方向和计划。开发开放，尚未通过整链验收。优先 V1–V5，未指定任务时先复查 V1 的任务身份与改口失效，再自主选择缺口。允许同题 A/B。新会话按[交接入口](START-HERE.md)核对实际代码，已合入不等于已验收。先读 [CORE.md](CORE.md)、[基线审计](docs/FLAGSHIP-AUDIT.md)、[目标架构](ARCHITECTURE.md)、[模型与工具边界](docs/MODEL-FIRST.md)。[旧编号与原始任务](https://github.com/weiyu199173/xukong-kouwen/blob/efd0f851c32d6f54c476ee3bdd0014336f018eb7/TASKS.md)仅用于复现。
 
-**公开开发库：** KouWen 已以原 main 的完整内容开始独立开发，见[迁移与下次接续](docs/KOUWEN-MIGRATION.md)。产品阶段和整链验收状态未改变。Freefall 通用组件按固定版本逐步提取。V1 局部安全已接入（提交 `4d681e5`：DSH 私有请求去重、档案实例与看屏 run 绑定）；本轮增加 V2/V4 同钟域投递后读回门槛与 R3 Windows/macOS 单步滚轮映射（仅离线/回环验证）。统一语音、文字、视觉任务身份及真人/真机闭环仍待完成。见 [融合记录](docs/FREEFALL-FUSION.md)。
+**公开开发库：** KouWen 已以原 main 的完整内容开始独立开发，见[迁移与下次接续](docs/KOUWEN-MIGRATION.md)。产品阶段和整链验收状态未改变。Freefall 通用组件按固定版本逐步提取。V1 局部安全已接入（提交 `4d681e5`：DSH 私有请求去重、档案实例与看屏 run 绑定）；`66b9671` 增加 V2/V4 同钟域投递后读回门槛与 R3 Windows/macOS 单步滚轮映射。本轮继续 V1/V3：本机委托号与修订号贯穿文字、经人工确认听写和显式关联视觉，增加本地即时否决、作用域/项目校验、逐修订去重。仍是隔离/回环证据，未完成自动桌宠看屏启动、实时语音指代联动、V1–V5 真人/真实模型/真机整链验收。见 [融合记录](docs/FREEFALL-FUSION.md)。
 
 ## 四大核心与验收顺序
 

@@ -437,7 +437,7 @@
       });
       return;
     }
-    if(scopedTextStop||['take_voice_draft','text','snooze_due_reminder','voice_capture','stop_monitor'].includes(kind)){
+    if(scopedTextStop||['take_voice_draft','text','snooze_due_reminder','voice_capture','stop_monitor','dsh_revise','dsh_stop'].includes(kind)){
       if(typeof e.hostAck==='function')sendAcknowledged(e.detail,e.hostAck);
       return;
     }

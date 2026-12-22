@@ -1,4 +1,5 @@
 """Shared policy for a single, visible primary screen. Drivers supply pixels, not controls."""
+from contextlib import nullcontext
 from dataclasses import dataclass
 import io
 import time
@@ -77,13 +78,19 @@ class ForegroundScreen:
                 or ready(target, point) is not True or self.backend.surface() != target
                 or not 0 <= time.monotonic() - frame.captured < 30 or stopped()):
             return False
-        try:
-            if wheel is not None:
-                scroll(target, point, wheel)
-            else:
-                self.backend.send(target, point, choice.get("key"))
-        except Exception as exc:
-            raise InputOutcomeUnknown("Cannot establish delivery") from exc
+        gate = getattr(self, "effect_gate", None)
+        with (gate() if gate is not None else nullcontext(True)) as admitted:
+            if gate is not None and (not admitted or self.backend.surface() != target
+                                     or ready(target, point) is not True or self.backend.surface() != target
+                                     or not 0 <= time.monotonic() - frame.captured < 30 or stopped()):
+                return False
+            try:
+                if wheel is not None:
+                    scroll(target, point, wheel)
+                else:
+                    self.backend.send(target, point, choice.get("key"))
+            except Exception as exc:
+                raise InputOutcomeUnknown("Cannot establish delivery") from exc
         return True
 
     def close(self):

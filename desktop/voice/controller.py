@@ -68,6 +68,8 @@ class _DraftPublication:
 class _DraftPermit:
     check: Callable[[], bool]
     publication: _DraftPublication
+    dsh_witness: object = None
+    dsh_guarded: bool = False
 
     def __call__(self):
         return self.check()
@@ -123,7 +125,8 @@ class Utterances:
 class VoiceController:
     def __init__(self, start_capture, decode, deliver, stop_task, *, detect_wake=None, clock=time.monotonic,
                  engineering_review=None, start_dictation_capture=None, deliver_dictation=None,
-                 deliver_passive=None, withdraw_passive=None, bind_passive_stop=None, timeline=None, preview_factory=None):
+                 deliver_passive=None, withdraw_passive=None, bind_passive_stop=None, timeline=None, preview_factory=None,
+                 bind_dsh_onset=None):
         self._preview_factory = preview_factory
         self._partial = ""
         self._instruction_prompt = None
@@ -140,6 +143,7 @@ class VoiceController:
         self._withdraw_passive = withdraw_passive
         self._draft_owner = object()
         self._draft_publication = None
+        self._bind_dsh_onset = bind_dsh_onset
         self._bind_passive_stop = bind_passive_stop
         self._lock = threading.RLock()
         self._thread = self._capture = self._signal = None
@@ -436,13 +440,13 @@ class VoiceController:
         finally:
             open_permit = False
 
-    def _publish_passive_locked(self, text, event, capture):
+    def _publish_passive_locked(self, text, event, capture, *, witness=None, guarded=False):
         self._draft_publication = None
         if self._deliver_passive is None:
             return self._deliver(text)  # Unchanged injected legacy fixtures.
         publication = _DraftPublication(self._draft_owner)
         accepted = self._with_passive_permit_locked(
-            event, capture, lambda permit: self._deliver_passive(text, _DraftPermit(permit, publication))
+            event, capture, lambda permit: self._deliver_passive(text, _DraftPermit(permit, publication, witness, guarded))
         )
         if accepted:
             self._draft_publication = publication
@@ -496,6 +500,7 @@ class VoiceController:
             consumed = 0
             preview_announced = False
             confirmed_followup = False
+            speech_witness, speech_guarded = None, False
             current_draft = invited_draft = None
             standby_hint = _WAKE_HINT
             buffer = Utterances()
@@ -528,6 +533,18 @@ class VoiceController:
                 discarding = buffer.discard
                 starting = not buffer.frames and not discarding
                 pcm = buffer.feed(chunk)
+                if starting and buffer.frames and not buffer.quiet:
+                    speech_witness, speech_guarded = None, False
+                    if deadline and confirmed_followup and self._bind_dsh_onset is not None:
+                        # Bind before recognition can block. A missing proof rejects the final;
+                        # it must not become a correction of whichever task is current later.
+                        speech_guarded = True
+                        def bind(permit):
+                            nonlocal speech_witness
+                            speech_witness = self._bind_dsh_onset(permit)
+                            return speech_witness is not None
+                        with self._lock:
+                            self._with_passive_permit_locked(event, capture, bind)
                 if self._timeline is not None and buffer.frames and not buffer.quiet:
                     # The VAD already classified this frame. Do not count pre-roll,
                     # interior pauses or the silence that finalizes the utterance.
@@ -736,7 +753,8 @@ class VoiceController:
                             hint = ("监督模式已接收计算指令，请查看桌宠回执。" if accepted else
                                     "本次计算未启动，请检查任务和监督状态。")
                         else:
-                            staged = self._publish_passive_locked(command, event, capture)
+                            staged = self._publish_passive_locked(command, event, capture, witness=speech_witness,
+                                                                  guarded=speech_guarded)
                             current_draft = self._draft_publication if staged else None
                             hint = (_DRAFT_STAGED_HINT if staged
                                     else "没有生成听写草稿。请先单独说「你好虚空」，再重试。")

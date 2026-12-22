@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 import webbrowser
 
 from desktop.assistant import Assistant, ChatEndpoint
-from desktop.assistant import dsh_project, visual_progress
+from desktop.assistant import delegation, dsh_project, visual_progress
 
 from desktop.assistant.dsh import DshTurnFailure
 from desktop.assistant.hermes_gateway import (
@@ -228,6 +228,13 @@ class _MonitorStopOffer:
     deadline: float
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class _SpeechWitness:
+    task: delegation.Delegation | None
+    profile: object
+    project: str | None
+
+
 class Host:
     def __init__(self, assistant, executor=None, *, draft_executor=None, enable_draft=False,
                  external_mock=None, dictation_fixture=None, timeline=False, plan_fixture=None, native_fixture_preview=False,
@@ -238,8 +245,12 @@ class Host:
         self._monitor_offer = self._monitor_pending = None
         if dsh is not None and hermes is not None:
             raise ValueError("同一桌宠只能启用一个主 Agent。")
-        self.dsh_project = dsh_project.validate(dsh_project_name) if dsh_project_name is not None else None
+        self._dsh_project = dsh_project.validate(dsh_project_name) if dsh_project_name is not None else None
         self.dsh = dsh
+        # Never adopt a persisted row on restart. Only an explicit send opens a task.
+        self._dsh_task = self._dsh_profile = self._dsh_speech = self._dsh_taken = None
+        self._draft_dsh_witness = self._dsh_completed = None
+        self._dsh_paused = False
         self._dsh_view = None
         self.hermes = hermes
         # Request evidence lives only in this Host. Never promote a transport
@@ -249,7 +260,7 @@ class Host:
         self._order_preview = OrderPetPreview() if timeline else None
         self._native_fixture_preview = native_fixture_preview is True and self._order_preview is not None
         self._revision = 0
-        self.assistant = assistant
+        self._assistant = assistant
         self.executor = executor
         self.draft_executor = draft_executor
         self.enable_draft = enable_draft is True
@@ -306,8 +317,46 @@ class Host:
                                      self._vision_context_active_locked)
                         if vision_provider is not None else None)
 
+    @property
+    def assistant(self):
+        return self._assistant
+
+    @assistant.setter
+    def assistant(self, profile):
+        with self.lock:
+            if profile is not self._assistant:
+                self._retire_dsh_owner_locked()
+                self._assistant = profile
+
+    @property
+    def dsh_project(self):
+        return self._dsh_project
+
+    @dsh_project.setter
+    def dsh_project(self, project):
+        project = dsh_project.validate(project) if project is not None else None
+        with self.lock:
+            if project != self._dsh_project:
+                self._retire_dsh_owner_locked()
+                self._dsh_project = project
+
+    def _retire_dsh_owner_locked(self):
+        task = self._dsh_task
+        if self._task_matches(task):
+            self._dsh_paused = True
+            delegation.revoke(self.assistant, task)
+            self._reset_dsh_task(task)
+            # Keep an in-flight request object only to drain its local receipt;
+            # its current/admission callbacks already fail after this switch.
+            if self._reply_source == "dsh_text_reply":
+                self._reply_source = self._dsh_view = None
+                self.phase, self.detail = "done", "档案或项目已更换，未接续旧委托。"
+        self._dsh_task = self._dsh_profile = self._dsh_completed = None
+        self._dsh_speech = self._dsh_taken = None
+
     def _vision_context_active_locked(self):
-        return (not self._closing and self.task is None and self._local_reply is None
+        # Independent screenshot review cannot borrow an existing DSH identity.
+        return (not self._task_matches(self._dsh_task) and not self._closing and self.task is None and self._local_reply is None
                 and self._external_thread is None and self._external_active is None
                 and self.phase in ("idle", "done", "error", "paused"))
 
@@ -327,6 +376,8 @@ class Host:
                     or self.phase in ("acting", "stopping", "thinking", "awaiting_approval")
                     or self._external_active or self._external_thread
                     or (self._vision is not None and self._vision.busy)):
+                return False
+            if self._task_matches(self._dsh_task) and not self._dsh_stop_locked(self._dsh_task):
                 return False
             if self._external_consent.prepare_mock(text,secrets.token_hex(12)) is None:
                 return False
@@ -483,7 +534,9 @@ class Host:
                                 deliver_passive=self._store_passive_voice_draft,
                                 withdraw_passive=lambda proof, permit: self._withdraw_passive_voice_draft(
                                     voice, proof, permit),
-                                bind_passive_stop=self._bind_passive_voice_stop, timeline=self.timeline)
+                                bind_passive_stop=self._bind_passive_voice_stop,
+                                bind_dsh_onset=self._bind_dsh_onset if self.dsh is not None else None,
+                                timeline=self.timeline)
         with self.lock:
             self.voice = voice
 
@@ -491,9 +544,17 @@ class Host:
         with self.lock:
             if self._closing:
                 return False
+            witness = getattr(permit, "dsh_witness", None)
+            if getattr(permit, "dsh_guarded", False) and not self._speech_current_locked(witness):
+                return False
             draft = {"id": secrets.token_hex(12), "text": text}
+            if witness is not None:
+                draft["dshVoiceSource"] = True
+            if witness is not None and witness.task is not None:
+                draft["dshTask"] = {"taskId": witness.task.task_id, "revision": witness.task.revision}
             if permit() is not True:
                 return False
+            self._draft_dsh_witness, self._dsh_taken = witness, None
             self._voice_draft = draft
             self._voice_draft_publication = getattr(permit, "publication", None)
             return True
@@ -517,6 +578,7 @@ class Host:
         with self.lock:
             if self._closing:
                 return False
+            self._draft_dsh_witness = self._dsh_taken = None
             self._voice_draft = {"id": secrets.token_hex(12), "text": text}
             self._voice_draft_publication = None
             return True
@@ -524,7 +586,13 @@ class Host:
     def take_voice_draft(self, key):
         with self.lock:
             if self._voice_draft and self._voice_draft["id"] == key:
-                self._voice_draft = self._voice_draft_publication = None
+                draft, witness = self._voice_draft, self._draft_dsh_witness
+                self._voice_draft = self._voice_draft_publication = self._draft_dsh_witness = None
+                self._dsh_taken = None
+                if witness is not None:
+                    if not self._speech_current_locked(witness):
+                        return False
+                    self._dsh_taken = draft, witness
                 return True
             return False
 
@@ -535,6 +603,7 @@ class Host:
             if self.voice is not None:
                 thread = self.voice.mute()
                 with self.lock:
+                    self._dsh_speech = self._dsh_taken = self._draft_dsh_witness = None
                     self._voice_stop_epoch += 1
                     self._voice_draft = self._voice_draft_publication = None
                 return thread
@@ -553,7 +622,8 @@ class Host:
             return None
         try:
             task, cancel = self.task, self.cancel
-            if self._closing or task is None or self.phase != "acting" or cancel.is_set():
+            scoped = self._dsh_task if self._dsh_lane_visible_locked() else None
+            if not self._task_matches(scoped) and (self._closing or task is None or self.phase != "acting" or cancel.is_set()):
                 return None
         finally:
             self.lock.release()
@@ -567,6 +637,9 @@ class Host:
             if not self.lock.acquire(blocking=False):
                 return False
             try:
+                if scoped is not None:
+                    return (self._task_matches(scoped) and self._dsh_lane_visible_locked()
+                            and permit() is True and self._dsh_stop_locked(scoped))
                 if (self._closing or self.phase != "acting" or self.task is not task
                         or self.cancel is not cancel or cancel.is_set() or permit() is not True):
                     return False
@@ -608,8 +681,16 @@ class Host:
         pending.revoked = True
         self.phase = "stopping"
         if pending.dsh:
-            self.dsh.reset()
-            self.detail = "已撤回本轮显示并中断 DSH 会话，已送达的文字无法撤回。"
+            self._dsh_paused = True
+            self._dsh_speech = self._dsh_taken = None
+            task = self._dsh_task
+            stopped = self._task_matches(task) and delegation.revoke(self.assistant, task)
+            if task is not None:
+                self._reset_dsh_task(task)
+            if stopped:
+                self._dsh_task = self._dsh_profile = None
+            self.detail = ("已撤回本轮显示并中断 DSH 会话，已送达的文字无法撤回。" if stopped else
+                           "已撤回本机显示，未确认共享委托已停止。")
         elif pending.hermes:
             self._hermes_request_state = "withdrawn"
             self.hermes.session = None
@@ -636,6 +717,8 @@ class Host:
                 return self._external_clear_request_locked("cancel")
             if self._local_reply is not None:
                 return self._stop_local_reply_locked(self._local_reply.id)
+            if self._task_matches(self._dsh_task):
+                return self._dsh_stop_locked(self._dsh_task)
             return vision_stopped
 
     def begin_shutdown(self, *, wait_for_voice=False):
@@ -643,6 +726,8 @@ class Host:
             if self._dictation_panel is not None:
                 self._dictation_panel.revoke(closing=True)
             with self.lock:
+                if self._task_matches(self._dsh_task):
+                    self._dsh_stop_locked(self._dsh_task)
                 self._closing = True
                 if self.dsh is not None:
                     self.dsh.reset()
@@ -769,6 +854,7 @@ class Host:
             assistant=self.assistant
             observation_poll=self._observation_poll and isinstance(assistant, Assistant)
             phase, detail, source = self.phase, self.detail, self._reply_source
+            sampled_task = self._dsh_task
             dsh_view = self._dsh_view if source in ("dsh_text_reply", "dsh_checkpoint") else None
             observation = (self._published_observation
                            if source in ("observation_summary", "observation_resume") else None)
@@ -862,6 +948,14 @@ class Host:
         voice_projection = self._snapshot_voice_pair(voice_owner, draft, publication)
 
         def publish_locked():
+            task_now = self._dsh_task
+            task_state = delegation.state(self.assistant, task_now) if self._task_matches(task_now) else None
+            if (task_state is None and self._dsh_paused and self._task_matches(task_now)
+                    and delegation.stop_pending(self.assistant, task_now)):
+                task_state = "paused"  # exact stop latch, DB receipt still pending; allow scoped retry
+            if self._dsh_lane_visible_locked() and task_state and task_now is sampled_task:
+                state["dshTask"] = {"taskId": task_now.task_id, "revision": task_now.revision,
+                                    "paused": self._dsh_paused or task_state == "paused"}
             if pending is not None and pending.dsh and (
                     self._closing or self._local_reply is not pending
                     or pending.revoked != local_reply_draining):
@@ -879,7 +973,9 @@ class Host:
             if dsh_view is not None:
                 profile, path, project, stamp = dsh_view
                 same = self._dsh_view is dsh_view and self._reply_source == source
-                if (not same or self._closing or self.assistant is not profile or not profile._profile_file_current(path)
+                if (not same or (source == "dsh_text_reply" and
+                                 (task_state != "active" or self._dsh_paused or self._dsh_completed is not task_now))
+                        or self._closing or self.assistant is not profile or not profile._profile_file_current(path)
                         or project != self.dsh_project or not dsh_project.matches(path, project, stamp)):
                     message = "档案或当前回复已变更，本次建议未显示。"
                     if same:
@@ -898,6 +994,9 @@ class Host:
             if (self._voice_stop_epoch == voice_stop_epoch and self.voice is voice_owner
                     and self._voice_draft is draft and self._voice_draft_publication is publication):
                 result.update(voice_projection)
+                if (draft and draft.get("dshVoiceSource") and
+                        not self._speech_current_locked(self._draft_dsh_witness)):
+                    result["voiceDraft"] = None
             elif self._voice_draft is None:
                 result["voiceDraft"] = None
             return result
@@ -963,8 +1062,8 @@ class Host:
         if progress_view is not None:
             profile, path, stamp = progress_view
             try:
-                text = visual_progress.read(profile, path, stamp)
-                current = visual_progress.witness(profile, path) == stamp
+                text = visual_progress.read(profile, path, stamp, project=self.dsh_project)
+                current = visual_progress.witness(profile, path, project=self.dsh_project) == stamp
             except (OSError, ValueError, sqlite3.Error):
                 current = False
             with self.lock:
@@ -1088,6 +1187,8 @@ class Host:
             return True
 
     def _offer_calculator_locked(self, payload, expression, detail):
+        if self._task_matches(self._dsh_task) and not self._dsh_stop_locked(self._dsh_task):
+            return False
         if self.executor is None:
             detail = "仅供预览，系统计算器执行已移除。通用看屏操作请运行 python3 -m desktop --help。"
         self.task = PendingTask(secrets.token_hex(12), "calculator", expression)
@@ -1405,7 +1506,7 @@ class Host:
                             and self.phase not in {"acting", "stopping", "thinking", "awaiting_approval"})
             return panel.handle(payload, admitted=admitted)  # no controller call under Host.lock
 
-    def _dsh_checkpoint_locked(self, action, text):
+    def _dsh_checkpoint_locked(self, action, text, *, source="text"):
         project = self.dsh_project
         profile = self.assistant
         if project is None or not isinstance(profile, Assistant):
@@ -1417,13 +1518,17 @@ class Host:
             return True
         try:
             if action in (dsh_project.SAVE, dsh_project.DELETE, dsh_project.RESUME) and self.dsh:
-                self.dsh.reset()
+                if self._task_matches(self._dsh_task):
+                    if not self._dsh_stop_locked(self._dsh_task):
+                        return False
+                else:
+                    self.dsh.reset()
             if action == dsh_project.RESUME:
                 note = dsh_project.checkpoint(path, project, dsh_project.VIEW)
                 if not note:
                     self.phase, self.detail = "error", "当前项目没有已保存进度。未发送。"
                     return True
-                return self._ask_dsh_locked(dsh_project.resume_prompt(note[1], text), note)
+                return self._ask_dsh_locked(dsh_project.resume_prompt(note[1], text), note, task_goal=text, source=source)
             note = dsh_project.checkpoint(path, project, action, text)
         except (sqlite3.Error, OSError, ValueError):
             self.phase, self.detail = "error", "请核对档案状态和输入。进度及续办目标各限 800 字。未发送。"
@@ -1435,7 +1540,112 @@ class Host:
         self.phase, self.detail = "done", f"本机项目 {project} · {message}"
         return True
 
-    def _ask_dsh_locked(self, prompt, note=None):
+    def _reset_dsh_task(self, task):
+        # Production Gateway compares its live worker scope under its guard.
+        # A delayed local receipt must not close a worker for a successor.
+        scoped = getattr(type(self.dsh), "reset_task", None)
+        if scoped is None:  # trusted in-process local test adapter
+            self.dsh.reset()
+        else:
+            scoped(self.dsh, task.task_id, task.revision)
+
+    def _dsh_lane_visible_locked(self):
+        if (self.phase in ("acting", "awaiting_approval") or self._external_active
+                or self._mock_preview_locked()):
+            return False
+        if self._local_reply is not None:
+            return self._local_reply.dsh
+        return self.phase not in ("thinking", "stopping")
+
+    def _task_matches(self, task):
+        return (task is not None and self._dsh_task is task and self._dsh_profile is self.assistant
+                and task.project == self.dsh_project and not self._closing)
+
+    def _dsh_detach_locked(self):
+        pending = self._local_reply
+        if pending is not None and pending.dsh:
+            pending.revoked = True
+            self._local_reply = None
+        self._dsh_view = self._reply_source = None
+
+    def _dsh_stop_locked(self, task):
+        if not self._task_matches(task):
+            return False
+        self._dsh_paused = True       # fail closed locally even when the external writer is busy
+        self._dsh_speech = self._dsh_taken = None
+        stopped = delegation.revoke(self.assistant, task)
+        self._dsh_detach_locked()
+        self._reset_dsh_task(task)
+        if stopped:
+            self._dsh_task = self._dsh_profile = None
+        self.phase = "done" if stopped else "error"
+        self.detail = ("已撤销这项委托，已送达的请求或操作仍需核对。" if stopped else
+                       "本机已阻断旧回复，但未能确认共享委托已撤销。请核对状态后再试。")
+        return stopped
+
+    def _bind_dsh_onset(self, permit):
+        """Authenticated, invited speech only. Pausing never authorizes sending the final."""
+        with self.lock:
+            if self._closing or permit() is not True:
+                return None
+            task = self._dsh_task
+            witness = _SpeechWitness(task, self.assistant, self.dsh_project)
+            self._dsh_speech = witness
+            if task is not None:
+                if not self._task_matches(task) or not self._dsh_lane_visible_locked():
+                    return None
+                self._dsh_paused = True
+                confirmed = delegation.pause(self.assistant, task)
+                self._dsh_detach_locked()
+                self._reset_dsh_task(task)  # local cancellation cannot retract an admitted turn
+                if not confirmed and delegation.state(self.assistant, task) != "paused":
+                    self._dsh_speech = None
+                    self.phase, self.detail = "error", "已停止采用本机旧回复，未确认共享任务已暂停。"
+                    return None
+                self.phase, self.detail = "done", ("已暂停这项委托。核对听写后可确认改口；未发送语音或草稿。" if confirmed else
+                    "已在本机阻断旧委托，未确认共享状态。可核对草稿后重新确认目标。")
+            return witness
+
+    def _speech_current_locked(self, witness):
+        if (witness is None or witness is not self._dsh_speech or witness.profile is not self.assistant
+                or witness.project != self.dsh_project or witness.task is not self._dsh_task
+                or not isinstance(self.assistant, Assistant)
+                or not self.assistant._profile_file_current(self.assistant.path)):
+            return False
+        return witness.task is None or (self._dsh_paused and
+               delegation.state(self.assistant, witness.task) == "paused")
+
+    def _dsh_control(self, payload):
+        kind = payload["kind"]
+        base = {"kind", "taskId", "revision"}
+        expected = base if kind == "dsh_stop" else base | {"text"}
+        if ("voiceDraftId" in payload and kind == "dsh_revise"):
+            expected.add("voiceDraftId")
+        with self.lock:
+            task = self._dsh_task
+            if (set(payload) != expected or not self._task_matches(task)
+                    or not self.assistant._profile_file_current(task.profile_path)
+                    or type(payload["taskId"]) is not str or task.task_id != payload["taskId"]
+                    or type(payload["revision"]) is not int or task.revision != payload["revision"]):
+                return False
+            if not self._dsh_lane_visible_locked():
+                return False  # a delayed scope must not replace another lane's display or Stop
+            if kind == "dsh_stop":
+                return self._dsh_stop_locked(task)
+            text = payload["text"]
+            if type(text) is not str or not text.strip() or len(text) > 2000:
+                return False
+            source = "text"
+            if "voiceDraftId" in payload:
+                taken = self._dsh_taken
+                if (not taken or not self._speech_current_locked(taken[1]) or taken[1].task is not task
+                        or payload["voiceDraftId"] != taken[0]["id"] or text != taken[0]["text"]):
+                    return False
+                source = "voice"
+            return self._ask_dsh_locked(text, revise=task, source=source)
+
+
+    def _ask_dsh_locked(self, prompt, note=None, *, revise=None, source="text", fresh=False, task_goal=None):
         gateway = self.dsh
         profile = self.assistant
         if gateway is None or not isinstance(profile, Assistant) or not prompt.strip():
@@ -1453,13 +1663,57 @@ class Host:
             self.phase, self.detail = "error", "无法核对当前项目，本次未发送。"
             gateway.reset()
             return True
+        model_text = prompt
+        if revise is not None:
+            # A fresh worker gets only the original goal and the explicitly confirmed
+            # correction. Neither field is authorization or proof of completed work.
+            model_text = json.dumps({"原始目标（仅供理解，不再执行）": revise.original_goal,
+                                     "当前有效目标": prompt}, ensure_ascii=False)
+            if len(model_text) > 2000:
+                # The user vetoed the old target, even if their replacement
+                # cannot be admitted as one complete context envelope.
+                self._dsh_paused = True
+                delegation.pause(profile, revise)
+                self._dsh_detach_locked()
+                self._reset_dsh_task(revise)
+                self.phase = "error"
+                self.detail = "原目标和改口合计过长，未发送。请缩短改口，或明确开始新任务。"
+                return False
+        previous = self._dsh_task
+        followup = (not fresh and revise is None and source == "text" and note is None
+                    and self._task_matches(previous) and self._dsh_completed is previous and not self._dsh_paused
+                    and delegation.allow_followup(profile, previous))
+        if previous is not None and revise is None and not followup and self._task_matches(previous):
+            # A new explicit foreground task supersedes the old one even when
+            # the database later refuses the replacement write.
+            self._dsh_paused = True
+            delegation.revoke(profile, previous)
+        try:
+            task = (delegation.revise(profile, revise, prompt, source=source) if revise is not None else
+                    previous if followup else delegation.start(profile, self.dsh_project, task_goal or prompt,
+                                                               source=source, expected_stamp=stamp))
+        except (OSError, ValueError, sqlite3.Error):
+            if self._task_matches(previous):
+                self._dsh_paused = True
+                self._dsh_speech = self._dsh_taken = None
+                self._dsh_detach_locked()
+                self._reset_dsh_task(previous)
+            self.phase, self.detail = "error", "未确认委托或修订号，本机已阻断旧回复。未发送，请刷新后重试。"
+            return False
+        if not followup:
+            self._dsh_detach_locked()
+            if previous is not None:
+                self._reset_dsh_task(previous)
+        self._dsh_task, self._dsh_profile, self._dsh_paused = task, profile, False
+        self._dsh_speech = self._dsh_taken = self._dsh_completed = None
         owner = (profile, profile.path, self.dsh_project, stamp)
         turn = self._local_reply = _LocalReply(dsh=True)
         self.phase, self.detail = "thinking", "正在等待 DSH 文字建议，可撤回本轮显示。"
 
         def current():
             return (not self._closing and not turn.revoked and self._local_reply is turn
-                    and self.assistant is profile and profile._profile_file_current(owner[1]) and self.dsh_project == owner[2])
+                    and self._task_matches(task) and not self._dsh_paused and delegation.current(profile, task)
+                    and (not followup or delegation.allow_followup(profile, task)))
 
         def admit():
             with self.lock:
@@ -1473,7 +1727,8 @@ class Host:
         def ask():
             failure = None
             try:
-                answer = gateway.ask(owner, turn.id, prompt, admit)
+                answer = gateway.ask(owner, turn.id, model_text, admit, task_id=task.task_id, revision=task.revision,
+                                     current=lambda: current() and dsh_project.matches(*owner[1:]))
             except DshTurnFailure as error:
                 failure, answer = _DSH_FAILURE_DETAILS.get(error.category), None
             except Exception:
@@ -1489,13 +1744,13 @@ class Host:
                     return
                 if not valid:
                     self._reply_source = "local_chat_cancelled"
-                    self.phase, self.detail = "done", "DSH 会话已结束，未显示本轮回复。已送达的文字无法撤回。"
+                    self.phase, self.detail = "done", "未显示本轮回复。已送达的文字无法撤回，请核对任务状态。"
                 elif not answer:
                     self.phase, self.detail = "error", (
                         failure + " 本应用没有自动重试。" if failure else
                         "DSH 未返回完整建议，原因未能确认。请检查运行环境或模型配置。本应用没有自动重试。")
                 else:
-                    self._dsh_view = owner
+                    self._dsh_completed, self._dsh_view = task, owner
                     self._reply_source = "dsh_text_reply"
                     prefix = ("本机 DSH 对话进程已重启，未接续之前的对话。\n" if getattr(gateway, "restarted", False) is True else "")
                     self.phase, self.detail = "done", prefix + "DSH 文字建议 · " + answer
@@ -1652,6 +1907,8 @@ class Host:
 
     def _command(self, payload):
         kind = payload.get("kind")
+        if kind in ("dsh_revise", "dsh_stop"):
+            return self._dsh_control(payload)
         if type(kind) is str and kind in VISION_REVIEW_KINDS:
             return self._vision is not None and self._vision.command(payload)
         if kind == "stop_monitor":
@@ -1671,6 +1928,7 @@ class Host:
                                                  lambda key: SupervisedSession(self, key))
                 if accepted and payload["action"] == "stop":
                     with self.lock:
+                        self._dsh_speech = self._dsh_taken = self._draft_dsh_witness = None
                         self._voice_stop_epoch += 1
                 return accepted
         if kind == "voice_capture":
@@ -1686,6 +1944,7 @@ class Host:
                 ok = voice.set_capture_target(payload["enabled"], payload["captureRevision"])
                 if ok and payload["enabled"] is False:
                     with self.lock:
+                        self._dsh_speech = self._dsh_taken = self._draft_dsh_witness = None
                         self._voice_stop_epoch += 1
                         self._voice_draft = self._voice_draft_publication = None
                 return ok
@@ -1756,10 +2015,30 @@ class Host:
             s = payload.get("text")
             if kind != "text" or not isinstance(s, str) or not s.strip() or len(s) > 2000:
                 return False
+            voice_source = False
+            if "voiceDraftId" in payload:
+                taken = self._dsh_taken
+                if (set(payload) != {"kind", "text", "voiceDraftId"} or not taken
+                        or not self._speech_current_locked(taken[1]) or taken[1].task is not None
+                        or payload["voiceDraftId"] != taken[0]["id"] or s != taken[0]["text"]
+                        or re.fullmatch(r"(?ai:dsh)\s+.+", s.strip(), re.DOTALL) is None):
+                    return False
+                voice_source = True
             if self._vision is not None:
                 if self._vision.busy:
                     return False  # one client request lane, including after local withdrawal
                 self._vision.withdraw()
+            # A separate foreground request never inherits or obscures an active
+            # visual delegation. Numbered progress controls/reads are independent.
+            text = s.strip()
+            keep = (re.fullmatch(r"(?ai:dsh)(?:\s.*)?", text, re.DOTALL) is not None
+                    or text.startswith(("停止 DSH 看屏", "结束 DSH 会话", dsh_project.VIEW,
+                                        dsh_project.SAVE, dsh_project.DELETE))
+                    or text == visual_progress.QUERY or visual_progress.is_mutation(text))
+            if (not keep and self._task_matches(self._dsh_task)
+                    and (self._dsh_paused or not delegation.allow_followup(self.assistant, self._dsh_task))
+                    and not self._dsh_stop_locked(self._dsh_task)):
+                return False
             # Only an accepted new turn changes the presentation context.
             # Keep the prior receipt addressable for the completed task.
             self._receipt_current = False
@@ -1792,7 +2071,7 @@ class Host:
                 match = re.fullmatch(r"停止 DSH 看屏 ([1-9][0-9]{0,15})", s.strip())
                 try:
                     requested = (match and isinstance(self.assistant, Assistant)
-                                 and visual_progress.request_stop(self.assistant, int(match[1])))
+                                 and visual_progress.request_stop(self.assistant, int(match[1]), project=self.dsh_project))
                 except (OSError, sqlite3.Error, ValueError):
                     requested = False
                 self.phase = "done" if requested else "error"
@@ -1805,7 +2084,7 @@ class Host:
                     if operation in (dsh_project.VIEW, dsh_project.DELETE) and arg:
                         self.phase, self.detail = "error", "请单独输入完整项目命令。"
                         return True
-                    return self._dsh_checkpoint_locked(operation, arg)
+                    return self._dsh_checkpoint_locked(operation, arg, source="voice" if voice_source else "text")
             # Local privacy control, not a chat turn. Only the whole command
             # (optionally with one full stop) ends a session; a question never does.
             end_command = "结束 DSH 会话"
@@ -1818,12 +2097,23 @@ class Host:
                 elif text.endswith(("？", "?")):
                     self.phase, self.detail = "done", "本次未结束会话。要断开，请输入「结束 DSH 会话」。"
                 else:
-                    self.dsh.reset()
+                    if self._task_matches(self._dsh_task):
+                        if not self._dsh_stop_locked(self._dsh_task):
+                            return False
+                    else:
+                        self.dsh.reset()
                     self.phase, self.detail = "done", "已断开本机 DSH 会话，下次从新对话开始。"
                 return True
             dsh_message = re.fullmatch(r"(?ai:dsh)(?:\s(.*))?", s.strip(), re.DOTALL)
             if dsh_message:
-                return self._ask_dsh_locked(dsh_message[1] or "")
+                prompt = (dsh_message[1] or "").strip()
+                if prompt == "改口" or prompt.startswith("改口 "):
+                    return False  # Never reinterpret an unbound correction as a new goal.
+                if prompt == "新任务":
+                    return False
+                fresh = prompt.startswith("新任务 ")
+                return self._ask_dsh_locked(prompt[4:].strip() if fresh else prompt,
+                                            source="voice" if voice_source else "text", fresh=fresh or voice_source)
             addressed = HERMES_TEXT.fullmatch(s.strip())
             if addressed is not None:
                 prompt = addressed[1]
@@ -1908,6 +2198,8 @@ class Host:
                     prompt = ("允许我仅在系统编辑器新窗口中写入下列草稿并核对？"
                               "虚空叩问不会主动保存；系统编辑器可能保留草稿恢复数据。"
                               "请在读回完成前不要编辑新窗口。")
+                if self._task_matches(self._dsh_task) and not self._dsh_stop_locked(self._dsh_task):
+                    return False
                 self.task = PendingTask(secrets.token_hex(12), "editor_draft", (text,), scope)
                 self.cancel = threading.Event()
                 self._receipt = None
@@ -1962,7 +2254,7 @@ class Host:
                         if not isinstance(query_profile, Assistant):
                             r = {"kind":"unavailable", "text":"未配置本机桌宠档案，无法查看看屏进度。"}
                         else:
-                            progress_view = (query_profile, query_path, visual_progress.witness(query_profile, query_path))
+                            progress_view = (query_profile, query_path, visual_progress.witness(query_profile, query_path, project=self.dsh_project))
                             # Keep the user's text out of the cached generic reply.
                             r = {"kind":"visual_progress", "text":"本机看屏进度。"}
                     elif progress_edit:
@@ -2139,7 +2431,8 @@ class Handler(BaseHTTPRequestHandler):
             command = json.loads(data)
             if not isinstance(command, dict):
                 raise ValueError()
-            if (command.get("kind") in (SNOOZE_DUE_KIND, "ack_reminder", "voice_capture", "supervised", "stop_monitor", "read_withdrawn_history")
+            if (command.get("kind") in (SNOOZE_DUE_KIND, "ack_reminder", "voice_capture", "supervised", "stop_monitor", "read_withdrawn_history",
+                                        "dsh_stop", "dsh_revise", "text")
                     or type(command.get("kind")) is str and command["kind"] in VISION_REVIEW_KINDS
                     or command.get("kind") == "stop" and "localReplyId" in command):
                 command = json.loads(data, object_pairs_hook=_unique_json_command)

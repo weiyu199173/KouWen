@@ -517,3 +517,56 @@ test('DSH suggestions use the existing text bubble without creating an action re
   assert.equal(f.$('approval').hidden,true);
   assert.equal(f.posted.length,0);
 });
+
+const D1='a'.repeat(32), D2='b'.repeat(32);
+const dsh=(task=D1,revision=1)=>({phase:'thinking',taskId:null,dshTask:{taskId:task,revision,paused:false}});
+
+test('explicit DSH correction goes to the selected revision; never starts a new text task',async()=>{
+  const f=fixture();await done();f.render(dsh());
+  f.input('DSH 改口 修改后的虚构目标');f.submit();
+  assert.deepEqual(f.posted.map(x=>x.data),[{kind:'dsh_revise',taskId:D1,revision:1,text:'修改后的虚构目标'}]);
+  f.posted[0].resolve(200,{ok:true});await done();assert.equal(f.$('message').value,'');
+});
+
+test('stale correction composer is not silently redirected to a newer DSH task',async()=>{
+  const f=fixture();await done();f.render(dsh());f.input('DSH 改口 修改目标');
+  f.render(dsh(D1,2));f.submit();assert.equal(f.posted.length,0);assert.match(f.feedback(),/委托已变化/);
+  assert.equal(f.$('message').value,'DSH 改口 修改目标');
+  f.input('');f.input('DSH 改口 再次核对');f.submit();
+  assert.deepEqual(f.posted[0].data,{kind:'dsh_revise',taskId:D1,revision:2,text:'再次核对'});
+});
+
+test('voice draft attached to a DSH revision requires manual send and keeps its trusted draft id',async()=>{
+  const f=fixture();await done();const id='e'.repeat(24), text='修改为另外一个虚构目标';
+  f.render({...dsh(),dshTask:{taskId:D1,revision:1,paused:true},voiceDraft:{id,text,dshTask:{taskId:D1,revision:1}}});
+  f.$('use-voice-draft').onclick({isTrusted:true});f.posted[0].resolve(200,{ok:true});await done();
+  assert.equal(f.posted.length,1);assert.equal(f.$('message').value,text);
+  f.submit();assert.deepEqual(f.posted[1].data,{kind:'dsh_revise',taskId:D1,revision:1,text,voiceDraftId:id});
+});
+
+test('a newer DSH revision retires a filled listening draft and an old stop gesture',async()=>{
+  const f=fixture();await done();const id='e'.repeat(24), text='旧听写';
+  f.render({...dsh(),voiceDraft:{id,text,dshTask:{taskId:D1,revision:1}}});
+  f.$('use-voice-draft').onclick({isTrusted:true});f.posted[0].resolve(200,{ok:true});await done();
+  f.$('stop').listeners.pointerdown({isTrusted:true,button:0,isPrimary:true});
+  f.render(dsh(D2,1));f.submit();f.$('stop').onclick();
+  assert.equal(f.posted.length,1);assert.equal(f.$('message').value,text);
+  f.$('stop').onclick();assert.deepEqual(f.posted[1].data,{kind:'dsh_stop',taskId:D2,revision:1});
+});
+
+test('editing a bound voice correction preserves task scope without pretending it is unedited speech',async()=>{
+  const f=fixture();await done();const id='e'.repeat(24), text='先前的改口';
+  f.render({...dsh(),voiceDraft:{id,text,dshTask:{taskId:D1,revision:1}}});
+  f.$('use-voice-draft').onclick({isTrusted:true});f.posted[0].resolve(200,{ok:true});await done();
+  f.input('修订过的目标');f.submit();
+  assert.deepEqual(f.posted[1].data,{kind:'dsh_revise',taskId:D1,revision:1,text:'修订过的目标'});
+});
+
+test('new DSH voice provenance is sent only for explicitly trusted, unedited draft',async()=>{
+  for(const trusted of [false,true]){
+    const f=fixture();await done();const id='e'.repeat(24), text='DSH 虚构任务';
+    f.render({phase:'idle',taskId:null,voiceDraft:{id,text,dshVoiceSource:trusted}});
+    f.$('use-voice-draft').onclick({isTrusted:true});f.posted[0].resolve(200,{ok:true});await done();f.submit();
+    assert.deepEqual(f.posted[1].data,{kind:'text',text,...(trusted?{voiceDraftId:id}:{})});
+  }
+});

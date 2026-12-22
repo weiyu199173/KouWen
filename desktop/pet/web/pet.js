@@ -13,6 +13,10 @@
   let phaseLabel=phases.idle[0];
   let phase='idle', detail=phases.idle[1], taskId=null, decisionSent=false, target=null, reminderKey=null, reminderRef=null, snoozeAttempt=null, voiceActive=false, voiceDraft=null;
   let localReplyId=null, localReplyDraining=false, hermesDraining=false;
+  let dshTask=null, composerDsh=null, composerDshBound=false, composerVoice=null, composerDraftDsh=null, dshStopPress=null;
+  const dshWitness=value=>value&&typeof value.taskId==='string'&&/^[a-f0-9]{32}$/.test(value.taskId)&&
+    Number.isSafeInteger(value.revision)&&value.revision>0?Object.freeze({taskId:value.taskId,revision:value.revision}):null;
+  const sameDsh=(a,b)=>Boolean(a&&b&&a.taskId===b.taskId&&a.revision===b.revision);
   let draftTransfer=null, retiredDraftId=null, draftOfferRevision=0, draftPress=null;
   // A Stop press retires approval for that review in this page, not in Host.
   let approvalStopId=null;
@@ -210,7 +214,7 @@
     $('approve').disabled=$('deny').disabled||taskId===approvalStopId;
     $('stop').hidden=Boolean(mock.proposal||mock.active);
     $('stop').disabled=$('stop').hidden||
-      !(window.XukongTaskReview?.hasVisionOffer?.()||(phase==='thinking'?Boolean(localReplyId):['listening','awaiting_approval','acting'].includes(phase)));
+      !(window.XukongTaskReview?.hasVisionOffer?.()||(taskId===null&&dshTask)||(phase==='thinking'?Boolean(localReplyId):['listening','awaiting_approval','acting'].includes(phase)));
     const waiting=phase==='stopping';
     const title=hermesDraining?'本页已撤回，等待网关回复':localReplyDraining?'等待本机模型结束':waiting?'等待停止回执':localReplyId?'撤回文字回复':'停止任务';
     put('stop-wide',title);
@@ -336,6 +340,8 @@
     window.XukongTaskReview?.draw(s.taskReview);
     window.XukongTaskReview?.drawVision?.(s.visionReview,command);
     const id=typeof s.taskId==='string'||Number.isSafeInteger(s.taskId)?s.taskId:null;
+    // Missing or invalid authority never reuses the last displayed revision.
+    dshTask=dshWitness(s.dshTask);
     mock=mockProjection(s,p,id);
     localReplyId=p==='thinking'&&id===null&&typeof s.localReplyId==='string'&&reviewID.test(s.localReplyId)?
       s.localReplyId:null;
@@ -471,6 +477,21 @@
     const input=$('message'), raw=input.value, text=raw.trim();
     if(!text||textAttempt||composing||imeEnter||input.readOnly||mockAttempt?.kind==='external_request')return;
     invalidateDraftTransfer();
+    // Only the user's explicit correction or their exact, confirmed bound
+    // listening draft can name a revision. Never repurpose a stale composer
+    // for a newly displayed delegation; the Host independently validates it.
+    const voiceProof=composerVoice&&composerVoice.text===raw?composerVoice:null;
+    const explicit=text.match(/^DSH\s+改口\s+(.+)$/isu);
+    const boundVoice=voiceProof?.dshTask;
+    const witness=boundVoice||composerDraftDsh||composerDsh;
+    let kind='text', payload={text};
+    if(boundVoice||composerDraftDsh||explicit){
+      if(!witness||!sameDsh(witness,dshTask)){
+        composerStatus('这条委托已变化，未发送改口。请核对当前任务后重新编辑。');return;
+      }
+      kind='dsh_revise';payload={...witness,text:boundVoice?voiceProof.text:(explicit?explicit[1].trim():text)};
+      if(boundVoice)payload.voiceDraftId=voiceProof.id;
+    }else if(voiceProof?.dshVoiceSource&&/^DSH\s+/iu.test(text))payload.voiceDraftId=voiceProof.id;
     const approvalAtSubmit=e.isTrusted&&!document.hidden&&document.hasFocus()&&!$('panel').hidden&&
       phase==='awaiting_approval'&&!decisionSent&&typeof taskId==='string'&&reviewID.test(taskId)?taskId:null;
     const attempt=textAttempt={raw,revision:composerRevision,approvalAtSubmit,reviewContext};
@@ -486,6 +507,8 @@
       if(outcome==='accepted'){
         if(composerRevision===attempt.revision&&input.value===attempt.raw){
           input.value='';
+          composerVoice=composerDsh=composerDraftDsh=null;
+          composerDshBound=false;
           composerRevision++;
           if(approvalFocus?.attempt===attempt){
             const id=receipt?.reviewTaskId;
@@ -513,7 +536,7 @@
         composerStatus('未能确认是否送达。可能已送达，请先查看状态，不要重复发送。');
       }
     };
-    if(command('text',{text},settled)){
+    if(command(kind,payload,settled)){
       composerStatus('等待本机确认，文字暂时保留。');
     }else{
       textAttempt=null;approvalFocus=null;updateComposerButtons();
@@ -593,7 +616,12 @@
       micPending=before; dockMuteRevision=previousMute; drawDockVoice();
     }else notice(press.enabled?'已申请打开本机麦克风。':'已请求关闭麦克风。');
   }
-  function composerEdited() {composerRevision++;approvalFocus=null;invalidateDraftTransfer();invalidateReviewHint()}
+  function composerEdited() {
+    composerRevision++;approvalFocus=null;invalidateDraftTransfer();invalidateReviewHint();
+    composerVoice=null;
+    if(!composerInput.value){composerDsh=composerDraftDsh=null;composerDshBound=false;}
+    else if(!composerDshBound){composerDsh=dshTask;composerDshBound=true;}
+  }
   const composerInput=$('message');
   // Chromium emits beforeinput(insertLineBreak) for Enter even when
   // this single-line input never changes. Only actual input or IME edits
@@ -666,7 +694,7 @@
       notice('这条听写不能原样放入输入框，未填入。');return;
     }
     const waitingNotice={};
-    const attempt=draftTransfer={id:d.id,text:d.text,valid:true};
+    const attempt=draftTransfer={id:d.id,text:d.text,dshTask:dshWitness(d.dshTask),dshVoiceSource:d.dshVoiceSource===true,valid:true};
     drawDraft();
     const settled=outcome=>{
       if(draftTransfer!==attempt)return;
@@ -692,9 +720,12 @@
         return;
       }
       input.value=attempt.text;
+      composerVoice={id:attempt.id,text:attempt.text,dshTask:attempt.dshTask,dshVoiceSource:attempt.dshVoiceSource};
+      composerDraftDsh=attempt.dshTask;
+      composerDsh=attempt.dshTask||dshTask;composerDshBound=true;
       composerRevision++;
       input.focus();
-      if(noticeOwner===waitingNotice)notice('已填入待核对听写，请核对后手动发送。');
+      if(noticeOwner===waitingNotice)notice(attempt.dshTask?'已填入本次 DSH 改口听写；核对后手动发送才会修订。':'已填入待核对听写，请核对后手动发送。');
     };
     if(command('take_voice_draft',{draftId:d.id},settled)){
       if(draftTransfer===attempt)notice('正在确认这条听写，尚未填入。',waitingNotice);
@@ -702,8 +733,27 @@
       draftTransfer=null;drawDraft();
     }
   };
+  $('stop').addEventListener('pointerdown',e=>{
+    if(e.isTrusted&&e.button===0&&e.isPrimary!==false)dshStopPress=dshTask;
+  });
+  $('stop').addEventListener('pointercancel',()=>{dshStopPress=null});
+  $('stop').addEventListener('keydown',e=>{
+    if(e.isTrusted&&!e.repeat&&['Enter',' ','Spacebar'].includes(e.key))dshStopPress=dshTask;
+  });
   function stop(){
+    const pressed=dshStopPress;dshStopPress=null;
+    if(pressed&&!sameDsh(pressed,dshTask)){
+      notice('当前委托已变化，没有停止新的任务。请重新核对。');return;
+    }
     if($('stop').disabled)return;
+    if(taskId===null&&dshTask){
+      const owner=dshTask;
+      if(command('dsh_stop',owner,outcome=>{
+        if(!sameDsh(owner,dshTask))return;
+        notice(outcome==='accepted'?'已申请停止本次 DSH 委托，已投递结果仍需核实。':'停止回执未确认，请查看当前委托状态。');
+      }))notice('正在提交本次委托停止请求。');
+      return;
+    }
     if(taskId===null&&!localReplyId&&window.XukongTaskReview?.withdrawVision?.())return;
     if(localReplyId){
       const owner=localReplyId;

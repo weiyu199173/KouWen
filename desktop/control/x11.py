@@ -113,6 +113,8 @@ class X11:
                 if failure is None:
                     failure = exc
 
+        gate = getattr(self, "effect_gate", None)
+        fence = None
         db.grab_server()
         try:
             ready = (frame is self.frame and not stopped() and self._pixels() == self.last
@@ -124,6 +126,11 @@ class X11:
                 ready = (type(keys) is list and len(keys) == 32
                          and all(type(byte) is int and byte == 0 for byte in keys)
                          and not stopped() and 0 <= time.monotonic()-frame.captured < 30)
+            if ready and gate is not None:
+                scope = gate()
+                ready = scope.__enter__()
+                fence = scope  # keep the fence across unconditional device cleanup/sync
+                ready = ready and not stopped()
             if ready:
                 self.frame = None
                 if kind != "key":
@@ -132,7 +139,7 @@ class X11:
                     db.set_error_handler(note_protocol_error)
                     watching_errors = True
                     if not stopped():
-                        # XTEST is queued. An exception cannot disprove delivery.
+                        # XTEST is queued. The fence spans the final sync too.
                         delivery_started = True
                         self.xtest.fake_input(db, press, code)
         except Exception as exc:
@@ -148,8 +155,12 @@ class X11:
                     try:
                         cleanup(db.sync)
                     finally:
-                        if watching_errors:
-                            cleanup(db.set_error_handler, None)
+                        try:
+                            if watching_errors:
+                                cleanup(db.set_error_handler, None)
+                        finally:
+                            if fence is not None:
+                                fence.__exit__(None, None, None)
         if delivery_started and (failure is not None or protocol_error):
             raise InputOutcomeUnknown("X11 input delivery not confirmed") from failure
         if failure is not None:

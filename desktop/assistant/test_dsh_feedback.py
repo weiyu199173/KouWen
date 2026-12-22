@@ -1,4 +1,5 @@
 """Real Host/stdio/Node sources against a deterministic SDK seam (no real DSH/API)."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, redirect_stderr, redirect_stdout
 from http.client import HTTPConnection
 from io import StringIO
@@ -10,10 +11,10 @@ import secrets
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from desktop.assistant import Assistant, dsh
 from desktop.host import Host, make_server
@@ -162,8 +163,8 @@ class DshFeedbackTest(unittest.TestCase):
                     worker.stdin.flush()
                     line = output.get(timeout=5)
                     self.assertIsNotNone(line)
-                    self.assertEqual(json.loads(line), {"id": turn["id"], "kind": "suggestion",
-                                                        "text": "synthetic reply"})
+                    metadata = {k: turn[k] for k in ("id", "taskId", "revision") if k in turn}
+                    self.assertEqual(json.loads(line), {**metadata, "kind": "suggestion", "text": "synthetic reply"})
                 worker.stdin.write(json.dumps(rejected) + "\n")
                 worker.stdin.flush()
                 # An invalid/repeated admission must terminate this session
@@ -182,6 +183,105 @@ class DshFeedbackTest(unittest.TestCase):
         second = {"id": secrets.token_hex(12), "goal": "EARLIER_OK"}
         self._private_wire([first, second], first)
         self.assertEqual(self.calls.read_text().splitlines(), ["EARLIER_OK"] * 2)
+
+    def test_scoped_worker_echoes_both_ids_and_refuses_changed_or_missing_scope(self):
+        task, nonce = "a" * 32, lambda: secrets.token_hex(12)
+        first = {"id": nonce(), "taskId": task, "revision": 1, "goal": "EARLIER_OK"}
+        for bad in ({"taskId": task, "revision": 2}, {"taskId": "b" * 32, "revision": 1}, {}):
+            self._private_wire([first, {**first, "id": nonce()}], {"id": nonce(), "goal": "EARLIER_OK", **bad})
+        self.assertEqual(self.calls.read_text().splitlines(), ["EARLIER_OK"] * 6)
+
+    def test_scoped_private_request_rejects_unpaired_or_malformed_identity(self):
+        for fields in ({"taskId": "a"*32}, {"revision": 1}, {"taskId": "a"*31, "revision": 1},
+                       {"taskId": "a"*32, "revision": True}, {"taskId": "a"*32, "revision": 2**53}):
+            with self.subTest(fields=fields):
+                self._private_wire([], {"id": secrets.token_hex(12), "goal": "EARLIER_OK", **fields})
+        self.assertFalse(self.calls.exists())
+
+    def test_scoped_gateway_routes_one_request_once_and_retires_only_matching_scope(self):
+        task, key = "a"*32, self.core.dsh
+        def ask(rev, *, goal="EARLIER_OK", current=lambda: True):
+            return key.ask("synthetic-owner", secrets.token_hex(12), goal, lambda: True,
+                           task_id=task, revision=rev, current=current)
+        with patch.object(dsh.subprocess, "Popen", side_effect=self.spawn):
+            for rev in [1, 1, 2]:
+                self.assertEqual(ask(rev), "synthetic reply")
+            self.assertEqual(len(self.spawned), 2)
+            key.reset_task(task, 1)
+            self.assertIs(key._process, self.spawned[-1])
+            current = Mock(side_effect=[True, True, False])
+            with self.assertRaisesRegex(RuntimeError, "Retired"):
+                ask(2, goal="AUTH", current=current)
+            self.assertIsNone(key._process)
+            self.assertEqual(self.calls.read_text().splitlines(), ["EARLIER_OK"]*3 + ["AUTH"])
+
+    def test_retired_waiter_and_timer_cannot_cancel_an_inflight_successor(self):
+        key, task, nonce = self.core.dsh, "a"*32, secrets.token_hex(12)
+        waiting, release = [Event(), Event()], [Event(), Event()]
+        def ask(which):
+            calls = 0
+            def current():
+                nonlocal calls
+                calls += 1
+                if calls == 3:  # response arrived; local currentness not yet admitted
+                    waiting[which].set()
+                    if not release[which].wait(5):
+                        raise RuntimeError("fixture deadline")
+                    return which == 1
+                return True
+            return key.ask("owner", nonce, "EARLIER_OK", lambda: True,
+                           task_id=task, revision=which+1, current=current)
+        with patch.object(dsh.subprocess, "Popen", side_effect=self.spawn), ThreadPoolExecutor(2) as pool:
+            old = pool.submit(ask, 0)
+            try:
+                self.assertTrue(waiting[0].wait(5))
+                ticket = key._ticket
+                key.reset_task(task, 1)
+                new = pool.submit(ask, 1)  # deliberately reuse the per-process nonce across workers
+                self.assertTrue(waiting[1].wait(5))
+                key._reset_ticket(ticket)  # even a late old timeout must not reset new
+                key.reset_task(task, 1)
+                release[0].set()
+                with self.assertRaisesRegex(RuntimeError, "Retired"):
+                    old.result(timeout=5)
+                self.assertIs(key._process, self.spawned[1])
+                self.assertEqual(key._active, nonce)
+                release[1].set()
+                self.assertEqual(new.result(timeout=5), "synthetic reply")
+            finally:
+                for e in release: e.set()
+        self.assertEqual(self.calls.read_text().splitlines(), ["EARLIER_OK"]*2)
+
+    def test_scoped_gateway_rechecks_admission_and_rejects_spoofed_reply_bindings(self):
+        task, key = "b"*32, self.core.dsh
+        nonce = lambda: secrets.token_hex(12)
+        self.dir.joinpath("pet.ts").write_text("""
+import {createInterface} from 'node:readline'
+for await (const line of createInterface({input:process.stdin})) {
+  const {id,taskId,revision,goal}=JSON.parse(line)
+  const reply={id,taskId,revision,kind:'suggestion',text:'synthetic reply'}
+  if(goal==='WRONG_TASK') reply.taskId='a'.repeat(32)
+  if(goal==='WRONG_REV') reply.revision++
+  if(goal==='BOOL') reply.revision=true
+  if(goal==='MISSING') delete reply.revision
+  console.log(JSON.stringify(reply))
+}
+""")
+        with patch.object(dsh.subprocess, "Popen", side_effect=self.spawn):
+            for goal in ("WRONG_TASK", "WRONG_REV", "MISSING", "BOOL"):
+                with self.subTest(goal=goal), self.assertRaises(ValueError):
+                    key.ask("owner", nonce(), goal, lambda: True, task_id=task, revision=1, current=lambda: True)
+                self.assertIsNone(key._process)
+            # A revision superseded during admission isn't written. The response reader never runs.
+            check = Mock(side_effect=[True,False])
+            admit = Mock(return_value=True)
+            with self.assertRaisesRegex(RuntimeError, "Withdrawn"):
+                key.ask("owner", nonce(), "OLD", admit, task_id=task, revision=1, current=check)
+            admit.assert_called_once()
+            self.assertIsNone(key._process)
+            with self.assertRaises(ValueError):
+                key.ask("owner", nonce(), "OLD", admit, task_id=task, revision=1)
+            self.assertEqual(len(self.spawned), 5)
 
     def test_private_wire_bound_retires_worker_without_forgetting_requests(self):
         turns = [{"id": f"{n:024x}", "goal": "EARLIER_OK"} for n in range(4096)]
@@ -206,8 +306,8 @@ class DshFeedbackTest(unittest.TestCase):
         self.dir.joinpath("pet.ts").write_text("""
 import {createInterface} from 'node:readline'
 for await (const line of createInterface({input:process.stdin})) {
-  const {id,goal}=JSON.parse(line)
-  const reply={id,kind:'turn_failure',category:'credentials'}
+  const {id,goal,taskId,revision}=JSON.parse(line)
+  const reply={id,taskId,revision,kind:'turn_failure',category:'credentials'}
   if (goal==='BAD_ID') reply.id='old-request'
   if (goal==='BAD_CAT') reply.category='RAW-REMOTE-DIAGNOSTIC'
   if (goal==='EXTRA') reply.message='/private/synthetic/path '+process.env.DEEPSEEK_API_KEY
@@ -227,8 +327,8 @@ for await (const line of createInterface({input:process.stdin})) {
         self.dir.joinpath("pet.ts").write_text("""
 import {createInterface} from 'node:readline'
 for await (const line of createInterface({input:process.stdin})) {
-  const {id,goal}=JSON.parse(line)
-  const reply={id,kind:'suggestion',text:'synthetic reply'}
+  const {id,goal,taskId,revision}=JSON.parse(line)
+  const reply={id,taskId,revision,kind:'suggestion',text:'synthetic reply'}
   if (goal==='EXTRA_SUGGESTION') reply.extra='foreign diagnostic'
   if (goal==='DUPLICATE_ID') {
     console.log(JSON.stringify(reply).replace('{', '{"id":"retired",'))

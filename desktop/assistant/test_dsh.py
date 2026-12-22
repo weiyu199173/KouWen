@@ -62,7 +62,7 @@ class HeldLocalReply:
         self.admitted = {goal: Event() for goal in ("甲", "乙")}
         self.release = {goal: Event() for goal in self.admitted}
 
-    def ask(self, owner, request_id, goal, admit):
+    def ask(self, owner, request_id, goal, admit, **scope):
         if not admit():
             raise RuntimeError("withdrawn before send")
         self.admitted[goal].set()
@@ -90,7 +90,7 @@ for line in sys.stdin:
         deadline = time.monotonic() + 6
         while not (root / "worker-release").exists() and time.monotonic() < deadline:
             time.sleep(.01)
-    print(json.dumps(dict(id=request["id"], kind="suggestion", text=" / ".join(history))), flush=True)
+    print(json.dumps(dict({k:request[k] for k in ("id","taskId","revision") if k in request}, kind="suggestion", text=" / ".join(history))), flush=True)
 """
 
 
@@ -119,7 +119,7 @@ for line in sys.stdin:
     turn = json.loads(line)
     if turn["goal"] == "在途退出":
         sys.exit(7)
-    print(json.dumps(dict(id=turn["id"], kind="suggestion", text=turn["goal"])), flush=True)
+    print(json.dumps(dict({k:turn[k] for k in ("id","taskId","revision") if k in turn}, kind="suggestion", text=turn["goal"])), flush=True)
     if turn["goal"] == "回复后退出":
         break
 """
@@ -201,7 +201,7 @@ class PetDSH(unittest.TestCase):
             'import json, sys\n'
             'for line in sys.stdin:\n'
             '    r = json.loads(line)\n'
-            '    print(json.dumps(dict(id=r["id"], kind="suggestion", text=r["goal"])), flush=True)\n',
+            '    print(json.dumps(dict({k:r[k] for k in ("id","taskId","revision") if k in r}, kind="suggestion", text=r["goal"])), flush=True)\n',
             encoding="utf-8")
         return agent
 
@@ -437,6 +437,30 @@ class PetDSH(unittest.TestCase):
         self.assertEqual(len(gateway.workers), 2)
 
     @unittest.skipUnless(SDK.is_dir(), "install packages/xk-agent dependencies first")
+    def test_scoped_official_worker_keeps_ids_local_and_retires_old_conversation(self):
+        mock = self.serve(ThreadingHTTPServer(("127.0.0.1", 0), Messages))
+        mock.calls, mock.hold = [], False
+        gateway = DshGateway("offline-fixture", fixture_port=mock.server_port)
+        self.addCleanup(gateway.reset)
+        a, b = "a"*32, "b"*32
+        turns = [(a, 1, "最早的虚构标记"), (a, 1, "同版本追问"), (a, 2, "改口后的新目标"), (b, 1, "另一个任务")]
+        for n,(task,revision,goal) in enumerate(turns):
+            nonce = f"{n+17:024x}"
+            self.assertEqual(gateway.ask("owner", nonce, goal, lambda: True,
+                             task_id=task, revision=revision, current=lambda: True), "合成回复甲")
+            sent = json.dumps(mock.calls[-1], ensure_ascii=False)
+            for private in (a, b, nonce, "taskId"):
+                self.assertNotIn(private, sent)
+            self.assertIn(goal, sent)
+            self.assertFalse(mock.calls[-1].get("tools"))
+            if n == 1:
+                self.assertIn(turns[0][2], sent)
+            elif n >= 2:
+                for old in turns[:n]:
+                    self.assertNotIn(old[2], sent)
+        self.assertEqual(len(mock.calls), 4)
+
+    @unittest.skipUnless(SDK.is_dir(), "install packages/xk-agent dependencies first")
     def test_closed_idle_official_worker_starts_fresh(self):
         mock = self.serve(ThreadingHTTPServer(("127.0.0.1", 0), Messages))
         mock.calls, mock.hold = [], False
@@ -584,7 +608,7 @@ class PetDSH(unittest.TestCase):
         history, calls = [], []
         gateway = Mock()
 
-        def ask(owner, request_id, text, admit):
+        def ask(owner, request_id, text, admit, **scope):
             if not admit():
                 raise RuntimeError("not admitted")
             history.append(text)

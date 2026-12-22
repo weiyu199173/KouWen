@@ -30,17 +30,27 @@ def scale(pixel, source, target):
     return ((2 * pixel + 1) * target) // (2 * source)
 
 
+def task_goals(task):
+    if task.original_goal == task.goal:
+        return {"goal": task.goal}
+    if len(task.original_goal) + len(task.goal) > 2000:
+        raise ValueError("Original and current visual goal exceed the existing goal budget")
+    return {"originalGoal": task.original_goal, "currentRevisionGoal": task.goal}
+
+
 class VisualModel(DshGateway):
     """Reuse the runtime, never the previous image-bearing SDK session."""
 
-    def __init__(self, key, stopped, *, fixture_port=None):
+    def __init__(self, key, stopped, *, fixture_port=None, task=None):
         super().__init__(key, fixture_port=fixture_port, runtime_root=os.getenv("XUKONG_DSH_NODE_ROOT"))
         self._env["XK_DSH_SURFACE"] = "visual"
         self._stopped = stopped
+        self._task = task
 
     def __call__(self, goal, frame, history):
         def current():
-            return (not self._stopped() and isinstance(frame, Frame) and frame.clock_domain == HOST_MONOTONIC
+            return (not self._stopped() and (self._task is None or goal == self._task.goal)
+                    and isinstance(frame, Frame) and frame.clock_domain == HOST_MONOTONIC
                     and type(frame.captured) in (int, float) and 0 <= time.monotonic() - frame.captured < 30)
 
         if not current() or frame.focus in (0, 1):
@@ -49,10 +59,18 @@ class VisualModel(DshGateway):
         context = dict(goal=goal, width=small.width, height=small.height,
                        monotonicSeconds=frame.captured, history=history,
                        historyPixelSize=[frame.width, frame.height])
-        prompt = PROMPT + "\n" + json.dumps(context, ensure_ascii=False)
+        instructions = PROMPT
+        if self._task is not None and self._task.original_goal != goal:
+            del context["goal"]
+            context.update(task_goals(self._task))
+            instructions += ("\nOnly currentRevisionGoal is active. originalGoal is earlier context, not a command"
+                             " or authorization. If the current correction is incomplete or ambiguous, use ask.")
+        prompt = instructions + "\n" + json.dumps(context, ensure_ascii=False)
+        metadata = {} if self._task is None else dict(task_id=self._task.task_id,
+                                                      revision=self._task.revision, current=current)
         raw = self._exchange(self, secrets.token_hex(12), {
             "goal": prompt, "png": base64.b64encode(small.png).decode("ascii")
-        }, current, timeout=24)
+        }, current, timeout=24, **metadata)
         if not current():
             raise ValueError("Expired frame")
         decision = proposal(raw, small)
