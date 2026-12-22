@@ -75,15 +75,25 @@ class VisualModel(DshGateway):
             instructions += ("\nOnly currentRevisionGoal is active. originalGoal is earlier context, not a command"
                              " or authorization. If the current correction is incomplete or ambiguous, use ask.")
         prompt = instructions + "\n" + json.dumps(context, ensure_ascii=False)
-        metadata = {} if self._task is None else dict(task_id=self._task.task_id,
-                                                      revision=self._task.revision, current=current)
+        metadata = {} if self._task is None else dict(task_id=self._task.task_id, revision=self._task.revision)
+        owner_until = None
+        def before_write():
+            return (current() and (target is None or target.current() is True)
+                    and (self._task is None or owner_until is not None and time.monotonic() < owner_until))
         def admit():
-            return (current() and (self._task is None or
-                    (self._owner_check is not None and self._owner_check() is True))
-                    and (target.ask() if target is not None else self._task is None) and current())
+            nonlocal owner_until
+            if not current():
+                return False
+            if self._task is not None:
+                if target is None or self._owner_check is None or self._owner_check() is not True:
+                    return False
+                # Do not stretch a host acknowledgement over an arbitrarily
+                # slow native readiness sample; no automatic re-confirmation.
+                owner_until = time.monotonic() + .05
+            return (target is None or target.ask() is True) and before_write()
         raw = self._exchange(self, secrets.token_hex(12), {
             "goal": prompt, "png": base64.b64encode(small.png).decode("ascii")
-        }, admit, timeout=24, **({"before_write": target.current} if target is not None else {}), **metadata)
+        }, admit, timeout=24, current=current, before_write=before_write, **metadata)
         if not current():
             raise ValueError("Expired frame")
         decision = proposal(raw, small)

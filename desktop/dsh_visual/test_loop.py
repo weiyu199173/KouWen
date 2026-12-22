@@ -110,7 +110,8 @@ class VisualTests(unittest.TestCase):
 
     def test_cancel_during_decision(self):
         stop = Event()
-        model = Mock(side_effect=lambda *args: stop.set() or "late answer")
+        model = Mock(spec=('decide_observed','reset'))
+        model.decide_observed.side_effect = lambda *args: stop.set() or "late answer"
         with self.assertRaises(RuntimeError):
             cancellable(model, stop, self.screen.review_target_is_current)("goal", self.screen.capture(), ())
         model.reset.assert_called_once()

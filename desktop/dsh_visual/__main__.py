@@ -97,13 +97,10 @@ def cancellable(model, stop, current):
         gate = _FrameSendCheck()
         ready = Event()
         reply = []
-        # A non-VisualModel callable exists only for a local test adapter.
-        observed = getattr(type(model), "decide_observed", None)
 
         def request():
             try:
-                reply.append(observed(model, goal, frame, history, gate) if observed is not None
-                             else model(goal, frame, history))
+                reply.append(model.decide_observed(goal, frame, history, gate))
             except Exception as exc:
                 reply.append(exc)
             finally:

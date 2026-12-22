@@ -99,6 +99,25 @@ class VisualIngress(unittest.TestCase):
         self.assertEqual(self.writes(),[])
         self.fx.io.send.assert_not_called()
 
+    def test_slow_screen_sample_cannot_extend_same_owner_approval(self):
+        active=threading.Event()
+        original=delegation.responsive
+        def owner(app,task):
+            ok=original(app,task)
+            if threading.current_thread().name=='xk-visual-request':active.set()
+            return ok
+        observed=self.fx.screen.review_target_is_current
+        def target(frame):
+            if active.is_set():
+                active.clear()
+                threading.Event().wait(.09)  # exact target but previous owner response is old
+            return observed(frame)
+        with (patch.object(delegation,'responsive',side_effect=owner),
+              patch.object(self.fx.screen,'review_target_is_current',side_effect=target)):
+            self.launch()
+        self.assertEqual(self.writes(),[]);self.fx.io.send.assert_not_called()
+        self.assertNotEqual(self.fx.outcome(),'user_verified')
+
     def test_stopped_screen_owner_cannot_issue_delayed_send_even_if_same_visible_name(self):
         original=delegation.responsive
         def stop_on_admission(app,task):

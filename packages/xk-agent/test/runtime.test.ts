@@ -2,6 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer, type ServerResponse } from 'node:http'
 import { once } from 'node:events'
+import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
 import { propose } from '../agent.ts'
 
 const apiKey = 'offline-fixture'
@@ -44,6 +48,7 @@ for (const mode of ['complete', 'stop', 'truncate']) {
         res.end()
         return
       }
+      assert.equal(req.headers['x-deepseek-harness-subagent-parent-session-id'], undefined)
       requests.push(body.toString())
       if (mode === 'stop') { controller.abort(); res.end(); return }
       sendSuggestion(res, mode === 'truncate')
@@ -67,6 +72,8 @@ for (const mode of ['complete', 'stop', 'truncate']) {
     assert.equal(requests.length, 1)
     const data = JSON.parse(requests[0])
     assert.deepEqual(data.tools ?? [], [])
+    assert.equal(Object.hasOwn(data, 'dsh_session_log'), false)
+    assert.equal(Object.hasOwn(data, 'dsh_plugin_packages'), false)
     assert.equal(data.model, 'deepseek-flash')
     assert.match(requests[0], /虚空叩问/)
     assert.match(requests[0], /核对当前画面/)
@@ -138,6 +145,8 @@ for (const mode of ['upload', 'quota'] as const) {
     assert.equal(uploads[0]?.mime, 'image/webp')
     const data = JSON.parse(messages[0])
     assert.deepEqual(data.tools ?? [], [])
+    assert.equal(Object.hasOwn(data, 'dsh_session_log'), false)
+    assert.equal(Object.hasOwn(data, 'dsh_plugin_packages'), false)
     const image = data.messages[0].content.find((block: {type: string}) => block.type === 'image')
     if (mode === 'upload') {
       assert.deepEqual(image?.source, {type:'file', file_id:'file_synthetic_upload'})
@@ -148,3 +157,46 @@ for (const mode of ['upload', 'quota'] as const) {
     }
   })
 }
+
+test('installed sdk-minimal and the exact desktop overlay compose with three rows disabled', () => {
+  const base = loadOverlayPatches('dsh', fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-sdk-minimal/cordis.patch.yml')))
+  const overlay = loadOverlayPatches('dsh', fileURLToPath(new URL('../desktop.patch.yml', import.meta.url)))
+  const warnings: string[] = []
+  const entries = composeEntries([base, overlay], msg=>warnings.push(msg))
+  for (const id of ['session-log-deepseek','plugin-package-inventory-deepseek','image-offload']) {
+    assert.equal(composeEntries([base]).filter(r=>r.id===id && r.disabled!==true).length,1)
+    assert.equal(entries.filter(r=>r.id===id && r.disabled===true).length,1)
+  }
+  assert.deepEqual(warnings,[])
+  // This checks the real boot layer composition, not every live plugin instance or header.
+})
+
+test('over-budget synthetic image fails before upload/messages, not a successful text surrogate',async t=>{
+  const app = fileURLToPath(new URL('..', import.meta.url))
+  // Isolate the changed test-only budget from the actual production patch;
+  // below app/ to use its exact pinned dependencies without installing again.
+  const tmp = await mkdtemp(join(app,'.budget-fixture-'))
+  t.after(()=>rm(tmp,{recursive:true,force:true}))
+  await copyFile(join(app,'agent.ts'),join(tmp,'agent.ts'))
+  const real = await readFile(join(app,'desktop.patch.yml'),'utf8')
+  assert.equal(real.match(/fileUploadMaxRetries: 0/g)?.length,1)
+  await writeFile(join(tmp,'desktop.patch.yml'),real.replace('fileUploadMaxRetries: 0',
+      'fileUploadMaxRetries: 0\n    maxRequestFilesBytes: 1\n    imageOffloadByteQuantum: 1'))
+  const {propose: bounded} = await import(pathToFileURL(join(tmp,'agent.ts')).href)
+  const routes: string[]=[]
+  const server=createServer((req,res)=>{
+    req.resume()
+    routes.push(req.url?.replace(/.*\//,'') ?? '')
+    if (req.url?.endsWith('/messages')) sendSuggestion(res)
+    else {res.writeHead(404);res.end()}
+  })
+  server.listen(0,'127.0.0.1');await once(server,'listening')
+  t.after(()=>{server.close();server.closeAllConnections()})
+  const address=server.address();assert.ok(address && typeof address!=='string')
+  const options=()=>({apiKey,goal:'仅合成预算验证',testPort:address.port,signal:AbortSignal.timeout(15000)})
+  // Prove the constrained profile actually starts and the receiver is reachable.
+  assert.deepEqual(await bounded(options()),{kind:'suggestion',text:'建议等待'})
+  assert.deepEqual(routes,['messages']);routes.length=0
+  await assert.rejects(bounded({...options(),png}))
+  assert.deepEqual(routes,[]) // no Files upload, no Messages dispatch or text-only retry
+})
