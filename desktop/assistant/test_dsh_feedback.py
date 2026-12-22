@@ -219,11 +219,10 @@ class DshFeedbackTest(unittest.TestCase):
         key, task, nonce = self.core.dsh, "a"*32, secrets.token_hex(12)
         waiting, release = [Event(), Event()], [Event(), Event()]
         def ask(which):
-            calls = 0
             def current():
-                nonlocal calls
-                calls += 1
-                if calls == 3:  # response arrived; local currentness not yet admitted
+                # The fixture logs actual model turns. Admission polling and
+                # post-drain checks are not evidence that a result arrived.
+                if self.calls.exists() and len(self.calls.read_text().splitlines()) > which:
                     waiting[which].set()
                     if not release[which].wait(5):
                         raise RuntimeError("fixture deadline")
@@ -273,8 +272,11 @@ for await (const line of createInterface({input:process.stdin})) {
                     key.ask("owner", nonce(), goal, lambda: True, task_id=task, revision=1, current=lambda: True)
                 self.assertIsNone(key._process)
             # A revision superseded during admission isn't written. The response reader never runs.
-            check = Mock(side_effect=[True,False])
-            admit = Mock(return_value=True)
+            # Tie withdrawal to actual admission, not the number of checks:
+            # there can also be a pre-spawn check after a previous drain.
+            admitted = Event()
+            check = lambda: not admitted.is_set()
+            admit = Mock(side_effect=lambda: admitted.set() or True)
             with self.assertRaisesRegex(RuntimeError, "Withdrawn"):
                 key.ask("owner", nonce(), "OLD", admit, task_id=task, revision=1, current=check)
             admit.assert_called_once()

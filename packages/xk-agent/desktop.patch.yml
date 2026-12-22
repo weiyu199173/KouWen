@@ -11,6 +11,16 @@
   disabled: true
 - id: llm-retry
   disabled: true
+# A selected prompt/image is not permission to send past session events,
+# current environmental details or the package inventory. Disable whole
+# contributors (a body-only config toggle would not suppress all hooks).
+- id: session-log-deepseek
+  disabled: true
+- id: plugin-package-inventory-deepseek
+  disabled: true
+# Do not turn an over-budget image into a path/text-only model retry.
+- id: image-offload
+  disabled: true
 # Opting into an upload does not authorize deleting other Files API objects.
 - id: llm-deepseek
   config:

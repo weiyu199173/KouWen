@@ -1611,8 +1611,6 @@ class Host:
         if not self._task_matches(task):
             return False
         self._dsh_paused = True       # fail closed locally even when the external writer is busy
-        # A failed durable stop still removes this instance's independent input witness.
-        delegation.close_owned(self.assistant, task)
         self._dsh_speech = self._dsh_taken = None
         stopped = delegation.revoke(self.assistant, task)
         self._dsh_detach_locked()
@@ -1891,6 +1889,23 @@ class Host:
         return ""
 
     def command(self, payload):
+        # A text field is either ordinary typed input or a specifically
+        # claimed initial DSH voice draft. A scoped correction/stop has
+        # its own exact envelope; never reinterpret its metadata as a new
+        # text goal or let an invalid voice draft alter a neighboring lane.
+        if payload.get("kind") == "text":
+            if any(key in payload for key in ("taskId", "revision")):
+                return False
+            if "voiceDraftId" in payload:
+                text = payload.get("text")
+                if (set(payload) != {"kind", "text", "voiceDraftId"} or type(text) is not str
+                        or re.fullmatch(r"(?ai:dsh)\s+.+", text.strip(), re.DOTALL) is None):
+                    return False
+                with self.lock:
+                    taken = self._dsh_taken
+                    if (not taken or not self._speech_current_locked(taken[1]) or taken[1].task is not None
+                            or payload["voiceDraftId"] != taken[0]["id"] or text != taken[0]["text"]):
+                        return False
         explicit = self._queue_command_text(payload)
         if _QUEUE_CALC.fullmatch(explicit) is not None or explicit == "清空计算队列":
             # Editing unapproved proposals must not revoke a separate draft.
@@ -2503,14 +2518,11 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/order-preview":
                 result = self.server.core.order_preview_command(json.loads(data, object_pairs_hook=_unique_json_command))
                 return self.reply(200, result) if result is not None else self.reply(409, {"ok": False})
-            command = json.loads(data)
+            # Parse once, before dispatch; do not choose parsing rules from
+            # the last value of an ambiguous kind/identity declaration.
+            command = json.loads(data, object_pairs_hook=_unique_json_command)
             if not isinstance(command, dict):
                 raise ValueError()
-            if (command.get("kind") in (SNOOZE_DUE_KIND, "ack_reminder", "voice_capture", "supervised", "stop_monitor", "read_withdrawn_history",
-                                        "dsh_stop", "dsh_revise", "text")
-                    or type(command.get("kind")) is str and command["kind"] in VISION_REVIEW_KINDS
-                    or command.get("kind") == "stop" and "localReplyId" in command):
-                command = json.loads(data, object_pairs_hook=_unique_json_command)
         except (ValueError, TimeoutError, RecursionError):
             return self.reply(400, {"error": "无法读取请求"})
         try:

@@ -6,7 +6,7 @@ import sqlite3
 import socket
 import sys
 import time
-from threading import Event, Thread
+from threading import Condition, Event, Thread
 from contextlib import closing, contextmanager
 
 from desktop.control.cli import supervised
@@ -58,36 +58,94 @@ def lease():
         yield
 
 
+class _FrameSendCheck:
+    """Single request. Only the screen-owning caller samples the real target."""
+    def __init__(self):
+        self.cv = Condition()
+        self.pending = self.asked = self.granted = self.closed = False
+        self.deadline = 0.
+
+    def ask(self):
+        # A worker must not query Xlib/native UI. Ask the screen owner to
+        # inspect this original frame AFTER the task owner's response.
+        with self.cv:
+            if self.asked or self.closed:
+                return False
+            self.asked = self.pending = True
+            self.deadline = time.monotonic() + .35
+            self.cv.notify_all()
+            while self.pending and not self.closed:
+                left = self.deadline - time.monotonic()
+                if left <= 0:
+                    break
+                self.cv.wait(left)
+            return self.current()
+
+    def current(self):
+        with self.cv:
+            return self.granted and not self.closed and time.monotonic() < self.deadline
+
+    def close(self):
+        with self.cv:
+            self.closed = True
+            self.cv.notify_all()
+
+
 def cancellable(model, stop, current):
-    """Keep the UI thread interruptible even on a blocked Windows pipe read."""
+    """Interrupt blocked IPC; bind image admission to a fresh screen-owner sample."""
     def decide(goal, frame, history):
+        gate = _FrameSendCheck()
         ready = Event()
         reply = []
+        # A non-VisualModel callable exists only for a local test adapter.
+        observed = getattr(type(model), "decide_observed", None)
 
         def request():
             try:
-                reply.append(model(goal, frame, history))
+                reply.append(observed(model, goal, frame, history, gate) if observed is not None
+                             else model(goal, frame, history))
             except Exception as exc:
                 reply.append(exc)
             finally:
-                ready.set()
+                with gate.cv:
+                    ready.set()
+                    gate.cv.notify_all()
 
-        if stop.is_set() or not current(frame):
+        def permitted():
+            return (not stop.is_set() and 0 <= time.monotonic() - frame.captured < 25
+                    and current(frame) is True and not stop.is_set())
+
+        if not permitted():
             raise RuntimeError("Target retired")
         Thread(target=request, daemon=True, name="xk-visual-request").start()
         try:
-            while not ready.wait(.1):
-                if stop.is_set() or not current(frame) or time.monotonic() - frame.captured >= 25:
+            while True:
+                with gate.cv:
+                    gate.cv.wait_for(lambda: gate.pending or ready.is_set(), .1)
+                    pending = gate.pending
+                # Sample after observing the worker's challenge. Never use an
+                # old poll result, never use a new image in lieu of this one.
+                if not permitted():
                     raise RuntimeError("Visual request retired")
-            if stop.is_set() or not current(frame):
-                raise RuntimeError("Late visual reply")
+                if pending:
+                    with gate.cv:
+                        now = time.monotonic()
+                        gate.granted = not gate.closed and now < gate.deadline
+                        gate.deadline = min(gate.deadline, now + .05)
+                        gate.pending = False
+                        gate.cv.notify_all()
+                if ready.is_set():
+                    break
             if isinstance(reply[0], Exception):
                 raise reply[0]
             return reply[0]
         except BaseException:
+            gate.close()
             stop.set()
             model.reset()
             raise
+        finally:
+            gate.close()
     return decide
 
 

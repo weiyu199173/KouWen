@@ -84,6 +84,7 @@ class DshGateway:
         self._guard = threading.Lock()
         self._process = None
         self._draining = {}
+        self._waiting = None  # (scope, request id, unique waiter); never authority
         self._owner = None
         self._active = self._scope = self._ticket = None
 
@@ -137,6 +138,8 @@ class DshGateway:
 
     def reset(self, request_id=None):
         with self._guard:
+            if self._waiting is not None and (request_id is None or self._waiting[1] == request_id):
+                self._waiting = None
             if request_id is None or self._active == request_id:
                 self._reset_locked()
 
@@ -146,6 +149,8 @@ class DshGateway:
         if scope is None:
             raise ValueError("Missing delegation identity")
         with self._guard:
+            if self._waiting is not None and self._waiting[0] == scope:
+                self._waiting = None
             if self._scope == scope:
                 self._reset_locked()
 
@@ -159,7 +164,7 @@ class DshGateway:
                               task_id=task_id, revision=revision, current=current)
 
     def _exchange(self, owner, request_id, content, admit, *, timeout=65,
-                  task_id=None, revision=None, current=None):
+                  task_id=None, revision=None, current=None, before_write=None):
         scope = _task_scope(task_id, revision)
         if scope is not None and not callable(current):
             raise ValueError("Scoped turn requires a local currentness check")
@@ -173,48 +178,68 @@ class DshGateway:
         wire = json.dumps({"id": request_id, **metadata, **content}, ensure_ascii=False).encode() + b"\n"
         ticket = object()
         drain_deadline = time.monotonic() + 2.25
-        restarted = False
-        while True:
-            with self._guard:
-                if self._active is not None:
-                    raise RuntimeError("Busy")
-                if self._owner != owner or self._scope != scope:
-                    self._reset_locked()
-                elif self._process is not None and self._process.poll() is not None:
-                    self._reset_locked()
-                    restarted = True
-                for old in tuple(self._draining):
-                    if type(old.poll()) is int:  # positively observed direct child exit
-                        self._draining.pop(old, None)
-                if not self._draining:
-                    if self._process is None:
-                        self._process = self._start()
-                        self._owner, self._scope = owner, scope
-                    process = self._process
-                    self._active, self._ticket = request_id, ticket
-                    break
-                stopped = next(iter(self._draining.values()))
-            # Wait outside the Host and gateway locks. This explicit new turn
-            # has not been admitted or written; no failed call is replayed.
-            left = drain_deadline-time.monotonic()
-            if left <= 0 or not stopped.wait(left):
-                raise RuntimeError("Previous worker exit unconfirmed")
-            with self._guard:
-                if any(event is stopped and type(old.poll()) is not int for old,event in self._draining.items()):
+        restarted = waited = False
+        waiter = (scope, request_id, ticket)
+        try:
+            while True:
+                # An explicit turn which waited for a previous process to exit
+                # may have expired meanwhile. Do not create its successor or
+                # burn its admission on this stale request. No caller callback
+                # under _guard; the actual payload still has a separate veto.
+                if waited and current is not None and current() is not True:
+                    raise RuntimeError("Retired")
+                with self._guard:
+                    if waited and self._waiting is not waiter:
+                        raise RuntimeError("Retired")
+                    if self._waiting is not None and self._waiting is not waiter:
+                        raise RuntimeError("Busy")
+                    if self._active is not None:
+                        raise RuntimeError("Busy")
+                    if self._owner != owner or self._scope != scope:
+                        self._reset_locked()
+                    elif self._process is not None and self._process.poll() is not None:
+                        self._reset_locked()
+                        restarted = True
+                    for old in tuple(self._draining):
+                        if type(old.poll()) is int:  # positively observed direct child exit
+                            self._draining.pop(old, None)
+                    if not self._draining:
+                        if self._process is None:
+                            self._process = self._start()
+                            self._owner, self._scope = owner, scope
+                        process = self._process
+                        self._active, self._ticket = request_id, ticket
+                        break
+                    self._waiting = waiter
+                    stopped = next(iter(self._draining.values()))
+                # Wait outside the Host and gateway locks. This explicit new turn
+                # has not been admitted or written; no failed call is replayed.
+                waited = True
+                left = drain_deadline-time.monotonic()
+                if left <= 0 or not stopped.wait(left):
                     raise RuntimeError("Previous worker exit unconfirmed")
-            # The one authoritative admit/current check below still occurs
-            # immediately before the first pipe write. Spawn alone sends nothing.
+                with self._guard:
+                    if any(event is stopped and type(old.poll()) is not int for old,event in self._draining.items()):
+                        raise RuntimeError("Previous worker exit unconfirmed")
+                # The one authoritative admit/current check below still occurs
+                # immediately before the first pipe write. Spawn alone sends nothing.
+        finally:
+            with self._guard:
+                if self._waiting is waiter:
+                    self._waiting = None
         timer = threading.Timer(timeout, self._reset_ticket, args=(ticket,))
         timer.daemon = True
         timer.start()
         try:
             # admit() owns the single send decision and must run exactly once.
             # All external callbacks run outside _guard (Host may call reset under its lock).
-            if not admit() or current is not None and current() is not True:
+            if admit() is not True or current is not None and current() is not True:
                 raise RuntimeError("Withdrawn")
             with self._guard:
                 if self._ticket is not ticket:
                     raise RuntimeError("Retired")
+            if before_write is not None and before_write() is not True:
+                raise RuntimeError("Target permission expired")
             # After this boundary the bytes might already have reached the provider.
             # Don't block local cancellation on IPC or try to replay an uncertain send.
             process.stdin.write(wire)

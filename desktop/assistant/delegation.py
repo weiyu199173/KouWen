@@ -314,7 +314,9 @@ def pause(app, task):
 def close_owned(app, task):
     """Revoke only the witness created here, never a replacement Host's generation."""
     local = getattr(app, "_dsh_live_creator", None)
-    if isinstance(task, Delegation) and local is not None and local.task_id == task.task_id:
+    if (isinstance(task, Delegation) and local is not None and local.task_id == task.task_id
+            and local.revision == task.revision and local.profile == task.profile_path
+            and app._opened_file_id == task.profile_identity):
         local.close()
 
 
@@ -322,6 +324,10 @@ def revoke(app, task):
     """Retire the exact delegation. No success report for a busy or replaced profile."""
     if not isinstance(task, Delegation):
         return False
+    # A project switch, current text-reply withdrawal, explicit new goal,
+    # passive voice stop and visible stop must all revoke the same instance
+    # even if the shared stop record cannot be written.
+    close_owned(app, task)
     try:
         _latch(app, task, "stop")
         with _db(app, write=True) as (db, path, identity):
@@ -329,7 +335,6 @@ def revoke(app, task):
                 return False
             # Stop retains only the identity, not raw user text. No replay.
             db.execute("UPDATE dsh_delegation SET active=0,goal='',original_goal='' WHERE slot=1")
-        close_owned(app, task)
         return True
     except (OSError, ValueError, sqlite3.Error):
         return False

@@ -53,6 +53,10 @@ class VisualModel(DshGateway):
         self._owner_check = owner_check
 
     def __call__(self, goal, frame, history):
+        # Direct, unlinked synthetic/diagnostic images have no screen owner.
+        return self.decide_observed(goal, frame, history, None)
+
+    def decide_observed(self, goal, frame, history, target):
         def current():
             return (not self._stopped() and (self._task is None or goal == self._task.goal)
                     and isinstance(frame, Frame) and frame.clock_domain == HOST_MONOTONIC
@@ -75,10 +79,11 @@ class VisualModel(DshGateway):
                                                       revision=self._task.revision, current=current)
         def admit():
             return (current() and (self._task is None or
-                    (self._owner_check is not None and self._owner_check() is True)) and current())
+                    (self._owner_check is not None and self._owner_check() is True))
+                    and (target.ask() if target is not None else self._task is None) and current())
         raw = self._exchange(self, secrets.token_hex(12), {
             "goal": prompt, "png": base64.b64encode(small.png).decode("ascii")
-        }, admit, timeout=24, **metadata)
+        }, admit, timeout=24, **({"before_write": target.current} if target is not None else {}), **metadata)
         if not current():
             raise ValueError("Expired frame")
         decision = proposal(raw, small)
