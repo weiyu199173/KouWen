@@ -221,7 +221,7 @@ class VisualRelay:
                     self.local_id='file_local_'+secrets.token_hex(16)
                     payload=dump(dict(id=self.local_id,type='file',created_at=when,mime_type=self.mime,
                                       size_bytes=self.input_size,filename='accepted-frame.'+self.mime.split('/')[1]))
-                    ct='application/json' 
+                    ct='application/json'
             else:
                 need(status==200 and res.getheader('Content-Type','').split(';')[0]=='text/event-stream')
                 ct='text/event-stream'

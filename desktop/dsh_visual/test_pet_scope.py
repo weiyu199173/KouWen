@@ -45,7 +45,8 @@ class PetScope(unittest.TestCase):
         self.io=Mock();self.io.surface.return_value=Surface(55,32,16,1,8,32)
         self.io.grab.side_effect=lambda _:Image.new('RGB',(32,16),'white')
         self.io.ready.return_value=True
-        p=self.host._pet_preview._platform
+        from desktop.dsh_visual.pet_scope import Platform
+        p=self.host._pet_preview._platform=Platform()
         p.focus_delay=0;p.open=lambda:ForegroundScreen(self.io);p.screen_lease=nullcontext
         p.destination=LoopbackReceiver(self.api.server_port)
 

@@ -19,27 +19,21 @@ class Attempt:
     status: str='offered'
     started: bool=False
     scope: object=None
+    local_only: bool=False
+
+    def can_review_again(self):
+        return self.local_only and (self.scope is None or not self.scope.used) and self.status in ('expired', 'cancelled')
 
 
 class PetPreview:
     def __init__(self):
         self.attempt=None
-        self._selected_platform=None
+        # No native rollout until the original window and device pass review.
+        # Only in-process fixtures can supply a scoped platform.
+        self._platform=None
         # Production never supplies real capture, SDK or input here (2.2).
         # Tests supply only in-memory screen and model through the same runner.
         self._fixture_source=None
-
-    @property
-    def _platform(self):
-        # Ordinary text-only Hosts need not load an image library or device.
-        if self._selected_platform is None:
-            from desktop.dsh_visual.pet_scope import Platform
-            self._selected_platform=Platform()
-        return self._selected_platform
-
-    @_platform.setter
-    def _platform(self,value):
-        self._selected_platform=value
 
     def retire(self, task):
         a=self.attempt
@@ -58,8 +52,12 @@ class PetPreview:
         if a is None:return None
         if (a.task is not t or h.assistant is not a.app or h._visual_selection is not a.selection):
             a.stop.set()
+            if a.scope:a.scope.retire()
             self.attempt=None
             return None
+        if a.local_only and a.scope is None and a.status in ('starting', 'awaiting_permissions') and time.monotonic() >= a.deadline:
+            a.stop.set()
+            a.status = 'expired'
         if a.status=='offered' and time.monotonic()>=a.deadline:
             a.stop.set()
             self.attempt=None
@@ -69,11 +67,18 @@ class PetPreview:
     def view(self,h,t):
         if not self.matches(h,t):return None
         a=self.current(h,t)
-        return dict(taskId=t.task_id,revision=t.revision,status=a.status if a else 'ready')
+        view = dict(taskId=t.task_id, revision=t.revision, status=a.status if a else 'ready')
+        if a and a.can_review_again() and delegation.allow_followup(h.assistant, t):
+            view['canReviewAgain'] = True
+        if self._platform is not None:
+            view['scopeAvailable'] = True
+        return view
 
     def command(self,h,p):
         kind=p.get('kind')
         if type(kind) is str and kind in SCOPE_KINDS:
+            if self._platform is None:
+                return None
             from desktop.dsh_visual.pet_scope import scope_command
             return scope_command(self,h,p)
         base={'kind','taskId','revision'}
@@ -85,9 +90,10 @@ class PetPreview:
                 # Revocation does not need a healthy archive or a fresh model
                 # admission. The private token can only veto this exact slot.
                 a=self.attempt
-                from desktop.dsh_visual.pet_scope import proof
                 if (a is None or a.task is not t or type(p['revision']) is not int or
-                        p['revision']!=t.revision or p['taskId']!=t.task_id or not proof(a.proof,p['offerId'])):return None
+                        p['revision']!=t.revision or p['taskId']!=t.task_id or type(p['offerId']) is not str
+                        or len(p['offerId'])!=32 or not p['offerId'].isascii()
+                        or not secrets.compare_digest(a.proof,p['offerId'])):return None
                 if a.scope:a.scope.retire()
                 a.stop.set()
                 if not a.started:self.attempt=None
@@ -97,7 +103,8 @@ class PetPreview:
                     or type(p['taskId']) is not str or p['taskId']!=t.task_id):return None
             a=self.current(h,t)
             if kind=='dsh_preview_prepare':
-                if a is not None or not delegation.allow_followup(h.assistant,t):return None
+                if a is not None and not a.can_review_again():return None
+                if not delegation.allow_followup(h.assistant,t):return None
                 if t.goal!=t.original_goal and len(t.goal)+len(t.original_goal)>2000:return None
                 a=self.attempt=Attempt(t,h.assistant,h._visual_selection,time.monotonic()+30)
                 return dict(previewOffer=dict(offerId=a.proof,taskId=t.task_id,revision=t.revision,
@@ -107,6 +114,9 @@ class PetPreview:
             if a.started or a.status!='offered' or not delegation.allow_followup(h.assistant,t):return None
             a.started=True;a.status='starting'
             source=self._fixture_source
+            # Keep the original 30-second deadline. Only a metadata-only run
+            # may be replaced, never a provider run with possible effects.
+            a.local_only = source is None
             def withdrawn():
                 with h.lock:
                     lost=(self.attempt is not a or h._visual_selection is not a.selection or
