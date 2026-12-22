@@ -1,6 +1,6 @@
 # G11 · 不加表的已看记忆列表确认
 
-基线 `ed4f7a4f5bdea9e38400239f0fe20574525940e0`，参照 [REVIEW-H](../REVIEW-H.md) 的三项取舍。只用本地临时合成档案，不读真实资料、不发外部服务、不改 Host、UI、现有命令、表结构或授权策略。
+基线 `ed4f7a4f5bdea9e38400239f0fe20574525940e0`，参照 [REVIEW-H](https://github.com/weiyu199173/KouWen/blob/54e2aece3c264460c35c49fd105273a4bf97a04c/docs/REVIEW-H.md) 的三项取舍。只用本地临时合成档案，不读真实资料、不发外部服务、不改 Host、UI、现有命令、表结构或授权策略。
 
 ## 缺口与有意保守的替代
 
