@@ -267,7 +267,6 @@ h.begin_shutdown()"""
         self.assertNotEqual(self.fx.outcome(),"user_verified")
 
     def test_keyboard_interrupt_in_x11_press_or_sync_keeps_unknown(self):
-        from unittest.mock import Mock
         for cut in ("press","sync"):
             task=delegation.start(self.app,"项目甲","新的虚构输入")
             rec,retired,fence=visual_progress.begin_linked(self.app,task)
@@ -359,3 +358,20 @@ h.begin_shutdown()"""
         self.assertNotEqual(rc,0)
         self.assertNotIn("user_verified",target.getvalue())
         self.assertNotEqual(self.fx.outcome(),"user_verified")
+
+    def test_legacy_forgotten_progress_is_not_restored_or_used_as_permission(self):
+        rec,_,_=visual_progress.begin_linked(self.app,self.task)
+        self.assertTrue(rec("reviewing",live=True))
+        with closing(sqlite3.connect(self.path)) as db,db:
+            db.execute("DROP TABLE visual_input_writer")
+            db.execute("DROP TABLE visual_input_hold")
+            db.execute("DROP TABLE visual_input_receipt")
+        stamp=visual_progress.witness(self.app,self.path,project=self.task.project)
+        result=visual_progress.mutate(self.app,self.path,stamp,"忘掉看屏进度 1",nullcontext,project=self.task.project)
+        self.assertIn("已忘掉",result)
+        self.fx.task=delegation.revise(self.app,self.task,"虚构的新修订")
+        self.assertEqual(self.fx.launch(),1)
+        self.fx.io.send.assert_not_called()
+        self.assertEqual(self.fx.outcome(),"pending_previous_input")
+        self.assertEqual(self.query_db("SELECT count(*) FROM visual_input_receipt"),[(0,)])
+        self.assertNotIn("第 1 轮",self.read())

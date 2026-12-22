@@ -216,11 +216,14 @@ def _begin(app, *, dsh, task=None):
         prior = _view(db)
         tracked = prior is not None and visual_effects.tracked(db, prior.run)
         visual_effects.setup(db)
-        if prior is not None and not tracked and prior.outcome not in ("forgotten", "user_verified"):
+        if prior is not None and not tracked and prior.outcome != "user_verified":
             prior_task, prior_rev, prior_project = prior.link or (None, None, None)
-            db.execute("""INSERT OR IGNORE INTO visual_input_receipt(run,step,serial,task_id,revision,project,state)
-                          VALUES(?,0,?,?,?,?, 'legacy_unknown')""",
-                       (prior.run,prior.serial,prior_task,prior_rev,prior_project))
+            if prior.outcome != "forgotten":
+                db.execute("""INSERT OR IGNORE INTO visual_input_receipt(run,step,serial,task_id,revision,project,state)
+                              VALUES(?,0,?,?,?,?, 'legacy_unknown')""",
+                           (prior.run,prior.serial,prior_task,prior_rev,prior_project))
+            # A forgotten linked legacy run has no trustworthy zero-post fact.
+            # Retain only the opaque veto, never restore a user-deleted receipt.
             if prior_task is not None:
                 db.execute("INSERT OR IGNORE INTO visual_input_hold VALUES(?,?,?)",
                            (prior_task,prior_rev,prior.run))
