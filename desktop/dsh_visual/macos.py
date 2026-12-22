@@ -81,6 +81,23 @@ class Mac:
                 return window[q.kCGWindowNumber] == target.focus
         return False
 
+    def ready_scroll(self, target, point):
+        return (point is not None and callable(getattr(self.q, "CGEventCreateScrollWheelEvent2", None))
+                and self.ready(target, point))
+
+    def scroll(self, target, point, wheel):
+        # Freefall (MIT, Copyright (c) 2026 Freefall contributors), 67d3757,
+        # app/Sources/FreefallClient/EventPoster.swift: line-unit wheel at the reviewed point.
+        # One vertical tick only, through the same foreground HID path. No click or held input.
+        if type(wheel) is not int or wheel not in (-1, 1):
+            raise ValueError("Invalid wheel direction")
+        q = self.q
+        event = q.CGEventCreateScrollWheelEvent2(None, q.kCGScrollEventUnitLine, 1, wheel, 0, 0)
+        if event is None:
+            raise RuntimeError("Wheel event creation failed")
+        q.CGEventSetLocation(event, point)
+        q.CGEventPost(q.kCGHIDEventTap, event)
+
     def send(self, target, point, key):
         q = self.q
         if point is None:

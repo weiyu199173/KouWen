@@ -33,6 +33,7 @@ class Windows:
             ("GetAncestor", w.HWND, [w.HWND, w.UINT]),
             ("GetWindowThreadProcessId", w.DWORD, [w.HWND, c.POINTER(w.DWORD)]),
             ("GetAsyncKeyState", c.c_short, [c.c_int]),
+            ("GetClipCursor", w.BOOL, [c.POINTER(w.RECT)]),
             ("SendInput", w.UINT, [w.UINT, c.POINTER(Input), c.c_int]),
             ("SetThreadDpiAwarenessContext", w.HANDLE, [w.HANDLE]),
         ]:
@@ -63,6 +64,34 @@ class Windows:
             return False
         return point is None or u.GetAncestor(u.WindowFromPoint(w.POINT(*point)), 2) == target.focus
 
+    def ready_scroll(self, target, point):
+        # A clipped pointer could send the wheel somewhere other than the reviewed pixel.
+        # Allow at least two 16-bit absolute units per pixel to keep the centre mapping exact.
+        if (point is None or max(target.width, target.height) > 32768
+                or not self.ready(target, point)):
+            return False
+        clip = w.RECT()
+        return bool(self.api.GetClipCursor(c.byref(clip))
+                    and clip.left <= point[0] < clip.right and clip.top <= point[1] < clip.bottom)
+
+    def scroll(self, target, point, wheel):
+        # Freefall (MIT, Copyright (c) 2026 Freefall contributors), 67d3757,
+        # clients/windows/src/{keys.rs,win/input.rs}: foreground wheel via SendInput.
+        # One bounded notch, never a background window message or a simulated click.
+        if type(wheel) is not int or wheel not in (-1, 1):
+            raise ValueError("Invalid wheel direction")
+        move = self._move(target, point)
+        tick = Input(0, Data(mouse=Mouse(0, 0, (wheel * 120) & 0xffffffff, 0x0800)))
+        if self.api.SendInput(2, (Input * 2)(move, tick), c.sizeof(Input)) != 2:
+            # No key/button to release. If only the move was accepted, don't send the wheel again.
+            raise RuntimeError("Partial wheel SendInput")
+
+    @staticmethod
+    def _move(target, point):
+        x, y = point
+        return Input(0, Data(mouse=Mouse((2*x+1)*32768//target.width,
+                                        (2*y+1)*32768//target.height, 0, 0x8001)))
+
     def send(self, target, point, key):
         if point is None:
             code = KEYS[key]
@@ -70,9 +99,7 @@ class Windows:
             events = [Input(1, Data(key=Keyboard(code, 0, flags | f))) for f in (0, 2)]
         else:
             # Send absolute move, down, up as one serialized system input batch.
-            x, y = point
-            events = [Input(0, Data(mouse=Mouse((2*x+1)*32768//target.width,
-                                                (2*y+1)*32768//target.height, 0, 0x8001))),
+            events = [self._move(target, point),
                       Input(0, Data(mouse=Mouse(0, 0, 0, 2))),
                       Input(0, Data(mouse=Mouse(0, 0, 0, 4)))]
         n = len(events)

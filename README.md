@@ -198,7 +198,7 @@ flowchart TD
 
 - **DeepSeek Harness**：[集成策略](docs/DSH.md)和[实现入口](packages/xk-agent/)，是旗舰版唯一主 Agent 基座；旧 Hermes 运行时只保留迁移对照。
 - **视觉优先**：陌生软件无需适配专用业务脚本。模型从当前画面判断，宿主负责授权、通用执行和结果校验；用户也可以授权混合工具。
-- **Freefall**：研究其原生捕获、键鼠执行、实时媒体和安全测试。已完成固定版本评估，尚未迁入新版本的执行代码。[来源与许可](docs/THIRD-PARTY.md)
+- **Freefall**：研究其原生捕获、键鼠执行、实时媒体和安全测试。已开始提取通用请求去重、档案归属、投递后画面核对与原生滚轮组件；处于离线及回环验证，尚未通过真机。[来源与许可](docs/THIRD-PARTY.md)
 - **邪月**：未来为旗舰版内置专业能力；当前只是授权源码的静态分析/版本对比实验，不运行样本。[现有边界](desktop/assistant/XIEYUE-SOURCE.md)
 
 [完整目标架构](ARCHITECTURE.md) · [模型与工具边界](docs/MODEL-FIRST.md)

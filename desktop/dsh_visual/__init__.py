@@ -10,6 +10,7 @@ from PIL import Image
 
 from desktop.assistant.dsh import DshGateway
 from desktop.control.loop import Frame, proposal
+from desktop.control.readback import HOST_MONOTONIC
 from desktop.control.model import PROMPT
 
 
@@ -20,7 +21,7 @@ def preview(frame):
         image.thumbnail((1280, 960), Image.Resampling.LANCZOS)
         out = io.BytesIO()
         image.convert("RGB").save(out, format="PNG")
-        return Frame(out.getvalue(), image.width, image.height, frame.focus, frame.captured)
+        return Frame(out.getvalue(), image.width, image.height, frame.focus, frame.captured, frame.clock_domain)
 
 
 def scale(pixel, source, target):
@@ -39,7 +40,8 @@ class VisualModel(DshGateway):
 
     def __call__(self, goal, frame, history):
         def current():
-            return not self._stopped() and 0 <= time.monotonic() - frame.captured < 30
+            return (not self._stopped() and isinstance(frame, Frame) and frame.clock_domain == HOST_MONOTONIC
+                    and type(frame.captured) in (int, float) and 0 <= time.monotonic() - frame.captured < 30)
 
         if not current() or frame.focus in (0, 1):
             raise ValueError("No current target")

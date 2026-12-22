@@ -33,7 +33,8 @@ class StaleReviewTests(unittest.TestCase):
         screen.root.get_geometry.side_effect = geometry
         original = Frame(b"fictional", 12, 12, 100, time.monotonic())
         screen.frame = original
-        screen.capture = Mock(return_value=original)
+        screen.capture = Mock(side_effect=lambda: original if screen.capture.call_count == 1 else
+                              Frame(original.png, 12, 12, 100, time.monotonic()))
         screen.apply = Mock(return_value=True)
         screen.close = Mock()
         decisions = []

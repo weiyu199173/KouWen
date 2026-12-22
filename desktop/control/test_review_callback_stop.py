@@ -34,7 +34,7 @@ class ReviewCallbackStop(unittest.TestCase):
         frame = Frame(renders.getvalue(), 16, 16, 11, time.monotonic())
         screen = Mock(frame=frame)
         screen.review_target_is_current.return_value = True
-        screen.capture.return_value = frame
+        screen.capture.side_effect = lambda: Frame(frame.png, 16, 16, 11, time.monotonic())
 
         def apply(_frame, choice, _stopped):
             submitted.append(choice["action"])

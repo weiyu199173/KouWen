@@ -128,7 +128,7 @@ class OffsetReadback(unittest.TestCase):
             return approve_next
 
         status = run("fictional visible task", screen, trace, confirm, lambda: False, steps=2,
-                     clock=lambda: 20, pause=lambda _: None)
+                     clock=lambda: 9 + len(screen.captures), pause=lambda _: None)
         self.assertNotEqual(status, "user_verified")
         self.assertEqual(trace.calls[0][2], ())
         if len(trace.calls) == 2:

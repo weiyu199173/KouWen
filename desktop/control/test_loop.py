@@ -20,21 +20,21 @@ B = Frame(b"b", 12, 12, 101, 11)
 
 
 class ControlTests(unittest.TestCase):
-    def task(self, decisions, frames, confirm=lambda _:True, stopped=lambda:False):
+    def task(self, decisions, frames, confirm=lambda _:True, stopped=lambda:False, *, start=10):
         self.screen = Mock()
         self.screen.capture.side_effect = frames
         self.screen.review_target_is_current.return_value = True
         self.screen.apply.return_value = True
         self.decide = Mock(side_effect=decisions)
         return run("goal", self.screen, self.decide, confirm, stopped,
-                   clock=lambda:12, pause=lambda _:None, steps=3)
+                   clock=lambda:max(start, 9 + self.screen.capture.call_count), pause=lambda _:None, steps=3)
 
     def test_fresh_pixels_and_human_required(self):
         script = [json.dumps(CLICK), json.dumps(DONE)]
         self.assertEqual(self.task(script, [A,B,Frame(B.png, B.width, B.height, B.focus, 12)]), "user_verified")
         self.assertFalse(self.decide.call_args.args[-1][0]["verified"])
         self.screen.apply.assert_called_once()
-        self.assertEqual(self.task(script, [A,A]), "unverified")
+        self.assertEqual(self.task(script, [A,Frame(A.png, A.width, A.height, A.focus, 11)]), "unverified")
         self.assertEqual(self.task(script, [A,B,A]), "stale")
         self.assertEqual(self.task(script, [A], lambda _:False), "stopped")
         self.screen.apply.assert_not_called()
@@ -51,10 +51,10 @@ class ControlTests(unittest.TestCase):
             ("unbound focus", unbound, Frame(A.png, A.width, A.height, 1, 12)),
         ):
             with self.subTest(case=case):
-                self.assertEqual(self.task([json.dumps(DONE)], [reviewed, witness]), "stale")
+                self.assertEqual(self.task([json.dumps(DONE)], [reviewed, witness], start=12), "stale")
                 self.screen.apply.assert_not_called()
                 self.decide.assert_called_once()
-        self.assertEqual(self.task([json.dumps(DONE)], [A, fresh]), "user_verified")
+        self.assertEqual(self.task([json.dumps(DONE)], [A, fresh], start=12), "user_verified")
         self.screen.apply.assert_not_called()
 
     def test_stop_during_confirmation_capture_still_wins(self):
@@ -83,7 +83,7 @@ class ControlTests(unittest.TestCase):
     def test_wait_cannot_send_a_different_window_or_carry_over_history(self):
         wait = json.dumps(dict(DONE, action="wait"))
         switched = Frame(b"other", 12, 12, 202, 12)
-        self.assertEqual(self.task([wait], [A, switched]), "stale_review")
+        self.assertEqual(self.task([wait], [A, switched], start=12), "stale_review")
         self.decide.assert_called_once()
         self.screen.apply.assert_not_called()
         for after, expected in ((switched, "readback_focus_changed"),

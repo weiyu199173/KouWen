@@ -42,14 +42,18 @@ class ReadbackScope(unittest.TestCase):
         b = Frame(second, *size, after_focus, now + time_offset)
         screen = Mock()
         screen.review_target_is_current.return_value = True
-        frames = iter([a, b])
+        captured_b = None
         def capture():
+            nonlocal captured_b
             if read_error is not None and screen.capture.call_count == 2:
                 raise read_error
             if screen.capture.call_count == 3:
-                screen.frame = b if replay_confirmation else replace(b, captured=time.monotonic())
+                screen.frame = captured_b if replay_confirmation else replace(b, captured=time.monotonic())
+            elif screen.capture.call_count == 2:
+                captured_b = replace(b, captured=time.monotonic() + time_offset)
+                screen.frame = captured_b
             else:
-                screen.frame = next(frames)
+                screen.frame = a
             return screen.frame
         screen.capture.side_effect = capture
         screen.apply.return_value = True

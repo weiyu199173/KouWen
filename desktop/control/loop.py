@@ -4,7 +4,7 @@ import json
 import re
 import time
 
-from .readback import scope_issue
+from .readback import HOST_MONOTONIC, scope_issue, shows_after_dispatch
 from .request_wait import WaitDeadline
 
 
@@ -15,6 +15,8 @@ class Frame:
     height: int
     focus: int
     captured: float
+    # Local adapters stamp the start of pixel acquisition, never receipt/decoding.
+    clock_domain: str = HOST_MONOTONIC
 
     def matches(self, other):
         return (self.focus, self.width, self.height, self.png) == (
@@ -89,7 +91,7 @@ class InputOutcomeUnknown(RuntimeError):
     """Input delivery was attempted, but native completion is uncertain."""
 
 
-def offer_unknown_review(screen, previous, stopped, clock, review_unknown, *, fresh=False):
+def offer_unknown_review(screen, previous, stopped, clock, review_unknown, *, dispatched_by):
     """One local snapshot after an uncertain attempt; never a new model decision."""
     def active():
         return not stopped() and 0 <= clock() - previous.captured < 30
@@ -97,13 +99,13 @@ def offer_unknown_review(screen, previous, stopped, clock, review_unknown, *, fr
     if review_unknown is None or not active():
         return
     try:
-        not_before = clock() if fresh else None
+        not_before = clock()
         current = screen.capture_for_review(previous, active)
-        if (current and current.png and active() and
-                (not_before is None or (current is not previous and current.captured >= not_before)) and
-                (current.focus, current.width, current.height) ==
-                (previous.focus, previous.width, previous.height) and
-                previous.captured <= current.captured <= clock()):
+        if (current is not previous and isinstance(current, Frame) and current.png and active()
+                and shows_after_dispatch(current, dispatched_by, clock())
+                and previous.captured <= dispatched_by <= not_before <= current.captured
+                and (current.focus, current.width, current.height) ==
+                    (previous.focus, previous.width, previous.height)):
             review_unknown(current)
     except Exception:
         # A capture or a local reviewer failure cannot justify a retry or success.
@@ -119,7 +121,8 @@ def run(goal, screen, decide, confirm, stopped, *, steps=5, clock=time.monotonic
     def retired(frame):
         if stopped():
             return "stopped"
-        if not frame.png or not 0 <= clock() - frame.captured < 30:
+        if (not isinstance(frame, Frame) or not frame.png or frame.clock_domain != HOST_MONOTONIC
+                or type(frame.captured) not in (int, float) or not 0 <= clock() - frame.captured < 30):
             return "stale"
         return None
 
@@ -171,8 +174,9 @@ def run(goal, screen, decide, confirm, stopped, *, steps=5, clock=time.monotonic
                 return issue
             waiting_on = None
         if pending is not None:
-            previous, action = pending
-            if frame.captured < previous.captured:
+            previous, action, dispatched_by = pending
+            if (not shows_after_dispatch(frame, dispatched_by, clock())
+                    or dispatched_by < previous.captured):
                 return "readback_unavailable"
             if issue := scope_issue(previous, frame):
                 if issue == "readback_focus_changed":
@@ -251,7 +255,7 @@ def run(goal, screen, decide, confirm, stopped, *, steps=5, clock=time.monotonic
             # Matching contents alone cannot make a cached or unordered image
             # the new witness. Capture and admission share the monotonic clock.
             if (not isinstance(current, Frame) or type(current.captured) not in (int, float)
-                    or not frame.captured < current.captured
+                    or current.clock_domain != HOST_MONOTONIC or not frame.captured < current.captured
                     or not started <= current.captured <= clock()
                     or scope_issue(frame, current) or not frame.matches(current)):
                 return "stale"
@@ -263,17 +267,20 @@ def run(goal, screen, decide, confirm, stopped, *, steps=5, clock=time.monotonic
         try:
             submitted = screen.apply(frame, choice, stopped)
         except InputOutcomeUnknown:
-            offer_unknown_review(screen, frame, stopped, clock, review_unknown, fresh=kind == "type_text")
+            offer_unknown_review(screen, frame, stopped, clock, review_unknown, dispatched_by=clock())
             return "input_outcome_unknown"
         if not submitted:
             return "stopped" if stopped() else "stale"
+        # apply() is synchronous. Its return bounds the latest possible posting
+        # time, NOT when the application accepted or acted on the input.
+        dispatched_by = clock()
         if kind == "type_text":
             # This bounded seam is terminal. Even an unrelated animation must
             # not send the literal or the new frame to a new decision/replay.
             pause(.35)
-            offer_unknown_review(screen, frame, stopped, clock, review_unknown, fresh=True)
+            offer_unknown_review(screen, frame, stopped, clock, review_unknown, dispatched_by=dispatched_by)
             return "unverified"
-        pending = frame, choice
+        pending = frame, choice, dispatched_by
         if progress is not None:
             progress("reading_back")
         pause(.35)

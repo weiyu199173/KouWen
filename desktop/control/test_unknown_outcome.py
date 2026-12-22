@@ -58,19 +58,20 @@ class UnknownOutcomeTests(unittest.TestCase):
                     raise InputOutcomeUnknown
 
                 def read(*_):
-                    nonlocal stopped
+                    nonlocal stopped, now
+                    now += .25  # fresh pixel acquisition after the uncertain attempt
                     stopped = case == "stopped during"
                     if case == "bad capture":
                         raise OSError
                     params = {
-                        "missing image": (b"", 96, 64, 23, 11),
-                        "other window": (b"new", 96, 64, 24, 11),
-                        "other size": (b"new", 95, 64, 23, 11),
+                        "missing image": (b"", 96, 64, 23, now),
+                        "other window": (b"new", 96, 64, 24, now),
+                        "other size": (b"new", 95, 64, 23, now),
                         "older frame": (b"new", 96, 64, 23, 9),
                         "newer than clock": (b"new", 96, 64, 23, 12),
-                        "unchanged": (BEFORE.png, 96, 64, 23, 11),
+                        "unchanged": (BEFORE.png, 96, 64, 23, now),
                     }
-                    return Frame(*params.get(case, (b"new", 96, 64, 23, 11)))
+                    return Frame(*params.get(case, (b"new", 96, 64, 23, now)))
 
                 screen.apply.side_effect = attempt
                 screen.capture_for_review.side_effect = read
@@ -206,11 +207,15 @@ class LocalReviewIntegration(unittest.TestCase):
         for case, key in (("toggle", "space"), ("draft", "BackSpace")):
             for changed in (False, True):
                 with self.subTest(case=case, changed=changed):
-                    old, new = self.make_frame(case, False), self.make_frame(case, changed)
+                    old = self.make_frame(case, False)
+                    captured = []
                     screen = Mock()
                     screen.review_target_is_current.return_value = True
                     screen.frame = screen.capture.return_value = old
-                    screen.capture_for_review.return_value = new
+                    def read(*_):
+                        captured.append(self.make_frame(case, changed))
+                        return captured[-1]
+                    screen.capture_for_review.side_effect = read
                     screen.apply.side_effect = InputOutcomeUnknown
                     choice = {**KEY, "key": key}
                     model = Mock(return_value=json.dumps(choice))
@@ -230,7 +235,7 @@ class LocalReviewIntegration(unittest.TestCase):
                     screen.apply.assert_called_once()
                     screen.capture_for_review.assert_called_once()
                     self.assertEqual(review.call_count, 2)
-                    self.assertEqual(review.call_args.args, (new, None, False))
+                    self.assertEqual(review.call_args.args, (captured[0], None, False))
                     output.assert_any_call("本次状态", "input_outcome_unknown")
 
     def test_local_review_never_has_an_approval_button(self):

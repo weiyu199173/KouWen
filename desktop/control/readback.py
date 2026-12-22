@@ -11,6 +11,20 @@ READBACK_NOTICES = {
 }
 
 
+# Timing rule adapted from walidboulanouar/freefall@67d3757,
+# src/freefall/capture/ring.py:shows_after (MIT, Copyright (c) 2026 Freefall contributors).
+# Unlike its network compatibility path, host arrival order is NEVER capture evidence.
+HOST_MONOTONIC = "host-monotonic"
+
+
+def shows_after_dispatch(frame, dispatched_by, observed_at):
+    captured = getattr(frame, "captured", None)
+    return (getattr(frame, "clock_domain", None) == HOST_MONOTONIC
+            and type(captured) in (int, float) and type(dispatched_by) in (int, float)
+            and type(observed_at) in (int, float)
+            and float("-inf") < dispatched_by < captured <= observed_at < float("inf"))
+
+
 def scope_issue(before, after):
     # None and PointerRoot (0 and 1) are not window identities. Bound focus
     # IDs are hints from two samples, not proof of causation or a foreground lease.

@@ -53,24 +53,35 @@ class ForegroundScreen:
         target = self.surface
         action = choice["action"]
         point = None
+        wheel = {"scroll_up": 1, "scroll_down": -1}.get(action)
+        ready = self.backend.ready
         if action == "key":
             if choice["key"] not in KEYS:
                 return False
-        elif action == "click":
-            x, y = choice["x"], choice["y"]
-            if not (0 <= x < frame.width and 0 <= y < frame.height):
+        elif action == "click" or wheel is not None:
+            x, y = choice.get("x"), choice.get("y")
+            if (type(x) is not int or type(y) is not int
+                    or not (0 <= x < frame.width and 0 <= y < frame.height)):
                 return False
             point = (x * target.width // frame.width, y * target.height // frame.height)
+            if wheel is not None:
+                ready = getattr(self.backend, "ready_scroll", None)
+                scroll = getattr(self.backend, "scroll", None)
+                if not callable(ready) or not callable(scroll):
+                    return False  # An unavailable wheel is never replaced by a click or a key.
         else:
             return False
         check = self.capture()
         self.frame = None  # consume the permit even if the final check fails
         if (not frame.matches(check) or self.surface != target or stopped()
-                or not self.backend.ready(target, point) or self.backend.surface() != target
+                or ready(target, point) is not True or self.backend.surface() != target
                 or not 0 <= time.monotonic() - frame.captured < 30 or stopped()):
             return False
         try:
-            self.backend.send(target, point, choice.get("key"))
+            if wheel is not None:
+                scroll(target, point, wheel)
+            else:
+                self.backend.send(target, point, choice.get("key"))
         except Exception as exc:
             raise InputOutcomeUnknown("Cannot establish delivery") from exc
         return True

@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 from PIL import Image
 from desktop.assistant.test_dsh import Messages, SDK
 from desktop.control.loop import InputOutcomeUnknown, run
-from desktop.dsh_visual import VisualModel, scale
+from desktop.dsh_visual import VisualModel, preview, scale
 from desktop.dsh_visual.__main__ import cancellable
 from desktop.dsh_visual.native import ForegroundScreen, Surface
 
@@ -121,6 +121,23 @@ class VisualTests(unittest.TestCase):
         with self.assertRaises(InputOutcomeUnknown):
             self.screen.apply(self.screen.capture(), self.click, lambda: False)
         self.backend.send.assert_called_once()
+
+    def test_preview_preserves_capture_clock_provenance(self):
+        frame = replace(self.screen.capture(), clock_domain="other-clock")
+        small = preview(frame)
+        self.assertEqual(small.clock_domain, frame.clock_domain)
+        self.assertEqual(small.captured, frame.captured)
+
+    def test_direct_visual_entry_rejects_foreign_or_unknown_capture_clock(self):
+        model = VisualModel("offline-fixture", lambda: False, fixture_port=1)
+        frame = self.screen.capture()
+        with patch.object(model, "_exchange") as wire:
+            for candidate in (replace(frame, clock_domain="other-clock"),
+                              replace(frame, clock_domain=""), replace(frame, captured=None)):
+                with self.subTest(candidate=candidate.clock_domain):
+                    with self.assertRaises(ValueError):
+                        model("goal", candidate, ())
+            wire.assert_not_called()
 
     def test_expired_and_out_of_bounds(self):
         model = VisualModel("offline-fixture", lambda: False, fixture_port=1)

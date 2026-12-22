@@ -71,7 +71,7 @@ class Scene:
     def capture(self):
         if self.submitted and self.updates:
             self.phase = self.updates.popleft()
-        frame = Frame(self.draw(), *SIZE, 101, self.monotonic())
+        frame = Frame(self.draw(), *SIZE, 101, self.monotonic() + 1)
         self.seen.append(frame)
         return frame
 

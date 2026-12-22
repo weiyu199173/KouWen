@@ -110,6 +110,10 @@ class RetireTests(unittest.TestCase):
                 self.screen.apply.assert_not_called()
 
     def test_current_input_has_one_dispatch_and_no_claim_from_a_final_frame(self):
+        def observe():
+            self.now += 1
+            return loop.Frame(self.frame.png, 12, 12, 1, self.now)
+        self.screen.capture.side_effect = observe
         self.assertEqual(self.run_loop(Mock(return_value=self.click)), "readback_focus_unbound")
         self.confirm.assert_called_once()
         self.screen.apply.assert_called_once()
