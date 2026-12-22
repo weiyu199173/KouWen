@@ -202,7 +202,7 @@
         (local.original!==local.goal?'原始目标（仅作上下文）：'+local.original+'。':'')+
         '本次目标：'+local.goal+'。仅关联本机委托；不采集屏幕、不发送、不输入。'
       : status==='awaiting_permissions'&&view?.scopeAvailable!==true
-        ? stages[status]+' 当前环境未开放看屏、发送或输入，可取消本次核对。'
+        ? '已关联，核对自准备起 30 秒有效。屏幕、接收方、任务范围和键鼠输入均未授权。当前环境未开放看屏、发送和输入。'
         : stages[status]??'未取得本机状态。';
     drawPermission();
     for(const [button,action] of [[prepare,'prepare'],[start,'start'],[cancel,'cancel']]){
