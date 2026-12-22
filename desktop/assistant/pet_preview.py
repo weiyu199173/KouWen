@@ -82,8 +82,10 @@ class PetPreview:
             source=self._fixture_source
             def withdrawn():
                 with h.lock:
-                    return (self.attempt is not a or h._visual_selection is not a.selection or
-                            not self.matches(h,t))
+                    lost=(self.attempt is not a or h._visual_selection is not a.selection or
+                          not self.matches(h,t))
+                    if lost:a.stop.set()   # A retired lane cannot become current again for this attempt.
+                    return lost
             def work():
                 observed=[]
                 try:
@@ -98,7 +100,7 @@ class PetPreview:
                 except Exception:
                     result='unavailable'
                 with h.lock:
-                    if (self.attempt is a and a.status=='starting' and
+                    if (self.attempt is a and a.status=='starting' and not a.stop.is_set() and
                             h._visual_selection is a.selection and self.matches(h,t)):
                         a.status=result
             try:threading.Thread(target=work,name='kouwen-supervised-preview',daemon=True).start()

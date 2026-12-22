@@ -15,8 +15,12 @@ def run_linked(app, task, stop, provide, *, steps, allow_input=False, startup=No
     task_goals(task)
     if stop.is_set() or not delegation.responsive(app, task):
         return 'interrupted'
+    # The fresh Host challenge may itself have blocked. Do not open the source
+    # if this exact run was withdrawn while the challenge was being answered.
+    if stop.is_set() or not delegation.current(app,task):
+        return 'interrupted'
     if provide is None:
-        return 'interrupted' if stop.is_set() or not delegation.current(app,task) else 'awaiting_permissions'
+        return 'awaiting_permissions'
     record=None
     model=None
     status='interrupted'

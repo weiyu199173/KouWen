@@ -192,8 +192,8 @@
       button.onclick=e=>{
         const press=pressed;pressed=null;
         if(!e.isTrusted||!visible()||button.disabled||button.hidden||!same(press?.id,bound)||
-           press.action!==action||press.token!==local?.token||pending)return;
-        const id=bound,request=pending={};
+           press.action!==action||press.token!==local?.token||(pending&&action!=='cancel'))return;
+        const id=bound,request=pending={at:performance.now()};
         if(action==='cancel'){leaveDshPreview();return}
         if(action==='start')local.used=true;
         renderPreview();
@@ -205,7 +205,7 @@
           }
           pending=null;
           if(action==='prepare'&&valid&&typeof offer.goal==='string'&&typeof offer.originalGoal==='string'){
-            local={id,token:offer.offerId,goal:offer.goal,original:offer.originalGoal,project:offer.project,used:false};
+            local={id,token:offer.offerId,goal:offer.goal,original:offer.originalGoal,project:offer.project,used:false,until:request.at+30000};
           }
           renderPreview();
         });
@@ -215,6 +215,11 @@
   function drawDshPreview(id,state,command){
     const next=id&&same(id,state)&&Object.hasOwn(stages,state.status)?id:null;
     if(!same(next,bound)){leaveDshPreview();bound=next}
+    // A successful prepare response may precede the poll that observes its offer.
+    // Once actually retired/expired, clear private text and allow a fresh gesture.
+    if(local&&!local.used&&((view?.status==='offered'&&state?.status==='ready')||
+        performance.now()>=local.until))local=null;
+    if(local?.used&&view?.status==='offered'&&state?.status==='ready')local=null;
     view=next?state:null;send=command;
     if(local&&['cancelled','unavailable'].includes(state?.status))local=null;
     renderPreview();

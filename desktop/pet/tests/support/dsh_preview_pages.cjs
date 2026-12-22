@@ -1,0 +1,62 @@
+'use strict';
+// Test-only environment: run the shipped companion+bridge JS from real local HTTP.
+// No browser binary, simulated DOM/control activation; deny any nonloopback URL.
+const vm=require('node:vm'),FS=require('node:fs'),assert=require('node:assert/strict');
+const {webcrypto}=require('node:crypto'), file=process.argv[2],opts=JSON.parse(FS.readFileSync(file));
+const base=new URL(opts.origin);assert.equal(base.hostname,'127.0.0.1');
+const sleep=ms=>new Promise(r=>setTimeout(r,ms)),until=async fn=>{for(let n=0;n<120;n++){if(await fn())return;await sleep(30)}throw Error('timed out')};
+async function page(){
+ const posts=[],states=[],faults=[],events=[],storage=new Map();let doc,closed=false,releaseStart=null;const pageListeners=new Map(),elements=new Map(),timers=new Set(),win={};
+ const make=(id,attrs={})=>({id,attrs,dataset:{},value:'',textContent:'',disabled:false,hidden:false,valueAsNumber:0,type:attrs.type||'',
+ style:{v:{},getPropertyValue(k){return this.v[k]||''},setProperty(k,v){this.v[k]=v}},
+ listeners:{},addEventListener(k,v){(this.listeners[k]??=[]).push(v)},getAttribute(k){return this.attrs[k]},setAttribute(k,v){this.attrs[k]=String(v)},hasAttribute(k){return Object.hasOwn(this.attrs,k)},removeAttribute(k){delete this.attrs[k]},contains(x){return x===this},querySelectorAll(){return[]},querySelector(){return make('span')},focus(){doc.activeElement=this},scrollIntoView(){},append(){},appendChild(){},replaceChildren(){},classList:{toggle(){},add(){},remove(){}}});
+ let html=await (await fetch(base)).text();
+ for(const m of html.matchAll(/<([A-Za-z][\w.-]*)\b([^>]*?\sid="([^"]+)"[^>]*)>/g)){const attrs=Object.fromEntries([...m[2].matchAll(/([\w-]+)="([^"]*)"/g)].map(x=>[x[1],x[2]]));let e=make(m[3],attrs);e.hidden=/\s+hidden(?:\s|$)/.test(m[2]);e.value=attrs.value||'';elements.set(m[3],e)}
+ doc={getElementById:k=>elements.get(k)||null,createElement:t=>make(t),body:make('body'),addEventListener(){},hidden:false,hasFocus:()=>true};
+ class Ev{constructor(type,init={}){Object.assign(this,{type,defaultPrevented:false},init)}preventDefault(){this.defaultPrevented=true}stopPropagation(){}}
+ Object.assign(win,{addEventListener(k,v){if(!pageListeners.has(k))pageListeners.set(k,[]);pageListeners.get(k).push(v)},dispatchEvent(ev){events.push(ev.type);for(let f of pageListeners.get(ev.type)||[])f(ev);return !ev.defaultPrevented},removeEventListener(){}});
+ const get=(id)=>{let e=doc.getElementById(id);assert.ok(e,id+' must exist in rendered source');return e};
+ const wrapFetch=async(path,init={})=>{const url=new URL(path,base);assert.equal(url.origin,base.origin);let headers=new Headers(init.headers);if(init.method==='POST')headers.set('Origin',base.origin);const b=init.body?JSON.parse(init.body):null;let rec=b?{body:b,status:null}:null;if(rec)posts.push(rec);
+ const r=await fetch(url,{...init,headers});if(rec){rec.status=r.status;
+  if(opts.mode==='pending-cancel'&&rec.body.kind==='dsh_preview_start')await new Promise(resolve=>releaseStart=resolve)}
+ if(url.pathname==='/api/state'&&r.ok)states.push(await r.clone().json());return r};
+ const u=new URL(base);u.hash=opts.key;
+ const ctx=vm.createContext({window:win,document:doc,fetch:wrapFetch,location:u,URL,URLSearchParams,history:{replaceState(){}},sessionStorage:{getItem:k=>storage.get(k)||null,setItem:(k,v)=>storage.set(k,v)},CSS:{supports:()=>true},matchMedia:()=>({matches:false,addEventListener(){}}),AbortController,AbortSignal,TextEncoder,TextDecoder,performance,crypto:webcrypto,Uint8Array,Date,CustomEvent:Ev,Event:Ev,MutationObserver:class{observe(){}},innerWidth:600,innerHeight:500,console,setTimeout:(fn,ms)=>{let t=setTimeout(()=>{timers.delete(t);if(!closed)fn()},ms);timers.add(t);return t},clearTimeout,requestAnimationFrame:f=>setTimeout(f,0),cancelAnimationFrame:clearTimeout});
+ for(const name of ['task-review.js','pet.js','bridge.js']) vm.runInContext(await (await fetch(new URL(name,base))).text(),ctx,{filename:name});
+ win.XukongPet.open();
+ return {win,get,release(){releaseStart?.()},posts,states,elements,events,end(){closed=true;for(const t of timers)clearTimeout(t)},act(id,k='click',extra={}){const el=get(id);el.focus();const e=new Ev(k,{isTrusted:true,button:0,isPrimary:true,repeat:false,target:el,currentTarget:el,...extra});for(const f of el.listeners[k]||[])f.call(el,e);el['on'+k]?.call(el,e)}};
+}
+(async()=>{
+ const a=await page(),b=await page();
+ const click=(p,id)=>{p.act(id,'pointerdown',{button:0,isPrimary:true});p.act(id,'click',{button:0})};
+ const stage=(p)=>p.states.at(-1)?.dshPreview?.status;
+ try{
+  await until(()=>a.states.length&&b.states.length);
+  a.get('message').value='DSH 用户合成的清单';a.act('message','input');a.act('composer','submit');
+  await until(()=>stage(a)==='ready'&&stage(b)==='ready');
+  assert(!a.get('dsh-preview-prepare').hidden);
+  click(a,'dsh-preview-prepare');
+  await until(()=>!a.get('dsh-preview-start').hidden&&stage(b)==='offered');
+  assert.match(a.get('dsh-preview-detail').textContent,/用户合成的清单/);
+  assert(b.get('dsh-preview-start').hidden);
+  assert(!b.get('dsh-preview-detail').textContent.includes('用户合成的清单'));
+  if(opts.mode==='expiry'){
+   FS.writeFileSync(opts.expire,'synthetic timeout');await until(()=>stage(a)==='ready');
+   assert(a.get('dsh-preview-start').hidden);assert(!a.get('dsh-preview-prepare').hidden);
+   assert(!a.get('dsh-preview-detail').textContent.includes('用户合成的清单'));
+   click(a,'dsh-preview-prepare');await until(()=>!a.get('dsh-preview-start').hidden);
+  }
+  click(a,'dsh-preview-start');
+  await until(()=>stage(a)===opts.expected&&stage(b)===opts.expected);
+  assert.equal(a.posts.filter(x=>x.body.kind==='dsh_preview_start').length,1);
+  assert.equal(b.posts.length,0);
+  assert(a.get('dsh-preview-start').hidden);
+  click(a,'dsh-preview-cancel');
+  await until(()=>stage(a)==='cancelled');
+  a.release();await sleep(40);
+  assert.equal(stage(a),'cancelled');
+  assert.equal(a.posts.filter(q=>q.body.kind==='dsh_preview_cancel').length,1);
+  assert.equal(a.posts.filter(q=>q.body.kind==='dsh_preview_start'&&q.status===200).length,1);
+  console.log('two pages: original pet/bridge via HTTP, exact task/revision and private offer, one run, scoped cancel');
+ }finally{a.end();b.end()}
+})().catch(e=>{console.error(String(e));process.exitCode=1});
