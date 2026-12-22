@@ -1,226 +1,276 @@
-<h1 align="center">虚空叩问</h1>
+<div align="center">
 
-<p align="center"><strong>XUKONG KOUWEN</strong></p>
+<h1>虚空叩问 · KouWen</h1>
 
-<p align="center">
-  <strong>让桌面，听懂你的下一步。</strong><br>
-  一只正在开发的小黑洞桌面智能体。<br>
-  指着屏幕交代任务，做了一半可以改口，明天回来还能接着做。
-</p>
+<strong>让桌面，听懂你的下一步。</strong><br>
+<em>Talk to your desktop. Work with a companion that remembers.</em>
 
-<p align="center">
-  <a href="#快速开始">快速开始</a> ·
-  <a href="CORE.md">核心契约</a> ·
-  <a href="#产品主线">产品主线</a> ·
-  <a href="#安全边界">安全边界</a> ·
-  <a href="#参与开发">参与开发</a> ·
-  <a href="TASKS.md">技术路线图</a>
-</p>
+<img src="docs/media/event-horizon.svg" alt="虚空叩问：暖白透明玻璃桌面与原始黑金小黑洞角色" width="100%">
 
-![大面积暖白透明玻璃桌面与项目原始黑金小黑洞角色](docs/media/event-horizon.svg)
+<code>ENGINEERING PREVIEW</code> · <code>MIT</code> · <code>LOCAL-FIRST</code> · <code>DSH</code>
 
-<p align="center">
-  <code>ENGINEERING PREVIEW</code> ·
-  <code>Python 3.12+</code> ·
-  <code>本地优先</code> ·
-  <code>用户授权</code>
-</p>
+<a href="https://weiyu199173.github.io/KouWen/"><strong>🌐 官网与交互演示</strong></a> ·
+<a href="#快速开始">快速开始</a> ·
+<a href="#产品愿景">产品愿景</a> ·
+<a href="#开发状态">开发状态</a> ·
+<a href="#参与开发">参与开发</a>
 
-> [!NOTE]
-> **这是工程预览，不是正式安装版。** 现在可以从源码体验小黑洞桌宠、本地记忆与提醒、任务授权和整屏监督会话。理解真实屏幕指代、自主规划和跨天续办仍在开发中；Windows 与 macOS 的签名安装包尚未发布。
+</div>
 
-**公开开发仓库：** [weiyu199173/KouWen](https://github.com/weiyu199173/KouWen)。原仓库只作为历史存档；新开发与问题反馈均在此进行。项目原创代码、文档、角色设计、渲染器、动画与素材采用 [MIT License](LICENSE)；第三方代码、依赖和模型遵守各自许可证，见[第三方声明](docs/THIRD-PARTY.md)。
+> [!IMPORTANT]
+> **当前是工程预览，不是正式发布的旗舰版。** 已有桌宠、本地记忆与提醒、观察时间轴、DSH 文字入口及独立视觉监督实验。真实语音、通用看屏操作、改口与独立核验尚未贯通同一委托。暂无正式签名安装包。
 
-## 不是另一个聊天窗口
+## 产品愿景
 
-你在浏览器里查看订单，指着一行说「把这条的编号和金额写到新草稿」。小黑洞先显示它选中的记录，等你确认。你移开鼠标，又说「等等，换下面那条」。
-
-在这个[目标场景](docs/DESKTOP-REAL-WORK-ACCEPTANCE.md)里，助手要能分清**你说话时指的是哪一条**：改口后立即作废旧计划，重新核对目标，得到本次授权后才继续；写完还要从编辑器读回内容。你随时可以接管，第二天也能查到做了什么、还差哪一步。
-
-这也是项目的验收方式：不靠一段看似聪明的回答，而靠目标、授权、动作和回执能否逐一核对。
-
-## 产品主线
-
-虚空叩问的目标是让你既能实时指挥电脑，也能明确委托它持续工作。小黑洞将把实时操控、自主工作、长期成长与桌面陪伴融为一体。旗舰版以 [DeepSeek Harness（DSH）](docs/DSH.md) 承载主 Agent，计划内置邪月。当前进度与缺口见[代码审计](docs/FLAGSHIP-AUDIT.md)。
-
-[四项核心体验](CORE.md) · [旗舰场景：地震播报、定时简报与卡牌对局](docs/FLAGSHIP-SCENARIO.md) · [当前能做到什么](docs/FLAGSHIP-AUDIT.md)
-
-多窗口持续监视、任务抢占和离席委托仍是研发目标。
+虚空叩问是一只住在桌面上的开源智能体。它不是让你换一个聊天窗口，而是让**同一个小黑洞**听懂你正在做的事：你可以边工作边指挥它，交代完整目标让它自主处理，也可以随时改口、停止、接管或只让它指给你看。
 
 <table>
   <tr>
     <td width="50%" valign="top">
-      <h3>01 · 看见你的所指</h3>
-      <p><strong>实时多模态自主电脑操作系统</strong></p>
-      <p>对齐说话时的画面、指针、控件与已核实历史，理解「这一条」。内置虚构订单页已能按真实 DOM 矩形提供候选，外部窗口控件树尚未接入。</p>
-      <p><code>整屏观察与语音采集可试</code></p>
-      <a href="desktop/TIMELINE.md">查看观察时间轴</a> · <a href="docs/FLAGSHIP-AUDIT.md">查看缺口</a>
+      <h3>01 / 实时操控 · See & Act</h3>
+      <p>听见你的指令，理解说话时的画面和指向，在陌生、没有应用接口的软件中凭画面与键鼠操作，核实每一步实际结果。</p>
+      <p><code>目标：实时多模态 · 通用视觉操作</code></p>
     </td>
     <td width="50%" valign="top">
-      <h3>02 · 桌宠与 DSH</h3>
-      <p><strong>具有长期记忆与自主工作能力的桌宠智能体</strong></p>
-      <p>桌宠能显示任务进度和结果，支持显式 DSH 文字对话。语音改口与看屏操作尚未贯通同一个任务。</p>
-      <p><code>桌宠已可体验</code></p>
-      <a href="desktop/pet/README.md">查看角色与宿主契约</a>
+      <h3>02 / 自主工作 · Delegate</h3>
+      <p>同一智能体理解完整目标，调动获准的工具及子智能体，规划、执行、纠错并汇报。实时指挥与后台工作可以协调并行。</p>
+      <p><code>目标：一个主智能体 · 多任务协作</code></p>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>智能体能力 · 长期记忆</h3>
-      <p><strong>记得来时的路</strong></p>
-      <p>本地保存明确交代的记忆、提醒和最近一次核实结果。旧版可选 Hermes 网关仅供迁移对照。DSH 可按项目保存手写进度，真实模型与跨天任务待联验。</p>
-      <p><code>本地记忆已可体验</code></p>
-      <a href="desktop/assistant/README.md">本地助手说明</a> · <a href="docs/HERMES-ASSISTANT-VALIDATION.md">Hermes 边界</a>
+      <h3>03 / 长期成长 · Remember</h3>
+      <p>记住项目决策、偏好和有依据的经验；更正、删除、备份都由你掌控。换模型或跨天回来，身份与有用进度仍然连续。</p>
+      <p><code>目标：本地优先 · 可查看与撤销</code></p>
     </td>
     <td width="50%" valign="top">
-      <h3>专业工具 · 邪月</h3>
-      <p><strong>迁移前实验 · 授权源码版本对比</strong></p>
-      <p>Hermes 插件与离线命令行复用同一比较器，只读分析获授权的本地 Python 源码，对比文件版本与公开接口，不运行样本。静态事实、运行观察和推断分别记录。</p>
-      <p><code>上游插件加载已验证</code></p>
-      <a href="desktop/assistant/XIEYUE-SOURCE.md">查看邪月源码分析</a>
+      <h3>04 / 桌面陪伴 · Companion</h3>
+      <p>有表情、视线和自然动效的小黑洞既是陪伴，也是任务的交互中心。它不靠第二个光标冒充协作，而是让你和它都能真正完成工作、互不明显干扰。</p>
+      <p><code>目标：单一人格 · 双方真实协作</code></p>
     </td>
   </tr>
 </table>
 
-## 快速开始
+<div align="center">
 
-**旗舰版迁移**　[DSH 主 Agent](packages/xk-agent/) 可选接入桌宠连续文字对话，另有[单屏监督实验](docs/DSH-CHECKPOINT.md)，默认仅预览。Windows 11、macOS 优先，Linux 同步支持。见[开放任务](TASKS.md)。
+[**七轮旗舰产品契约**](CORE.md) · [旗舰场景](docs/FLAGSHIP-SCENARIO.md) · [目标架构](ARCHITECTURE.md)
 
-**Linux X11 通用看屏实验**　运行 `python3 -m desktop --help`。详见[模型配置、全屏发送范围、键鼠权限与验证边界](desktop/control/README.md)。已接入 DeepSeek Flash，支持先用合成图验证接口，再由模型看屏选择下一步。桌面模式默认只预览。尚未通过真实模型的陌生界面验收。
+</div>
 
-### 桌宠与记忆预览
+## 一次委托，应该怎样发生
 
-在仓库根目录使用 **Python 3.12+** 启动浏览器预览。下面的体验无需下载模型，也无需开启麦克风或共享窗口。
+<div align="center">
+  <table>
+    <tr>
+      <td align="center" width="33%">
+        <img src="site/assets/black-hole-listening.png" alt="原始角色：聆听与只读定位" width="160"><br>
+        <strong>01 · 聆听</strong><br>
+        <sub>「把这条写进草稿。」</sub>
+      </td>
+      <td align="center" width="33%">
+        <img src="site/assets/black-hole-confused.png" alt="原始角色：改口后重新核对" width="160"><br>
+        <strong>02 · 改口</strong><br>
+        <sub>「等等，换下面那条。」</sub>
+      </td>
+      <td align="center" width="33%">
+        <img src="site/assets/black-hole-focused.png" alt="原始角色：专注待命" width="160"><br>
+        <strong>03 · 核对与继续</strong><br>
+        <sub>「对，继续。」</sub>
+      </td>
+    </tr>
+  </table>
+  <sub>原始角色素材 · 概念演示 · 不开麦、不读取真实屏幕、不输入 · 不是运行实录</sub>
+</div>
 
-**macOS / Linux**
+- **理解**：结合当时的画面、指针、语音及历史，识别你指的目标；歧义时先澄清。
+- **改变**：改口会让旧提议失效，而不是仅仅换掉字幕或气泡。
+- **执行**：在当前委托与授权内核对目标，执行有效动作，再观察新画面。
+- **核实**：实际结果未核实就标为未知，不盲目重复；已提交的操作不会因停止自动撤销。
+- **交接**：在同一个小黑洞中简报真实进度，默认重启后询问是否继续未完成的工作。
 
-```sh
-python3 -m desktop.host --timeline
-```
+[在官网体验概念演示](https://weiyu199173.github.io/KouWen/#experience) · [验收场景](docs/DESKTOP-REAL-WORK-ACCEPTANCE.md)
 
-**Windows**
+## 开发状态
 
-```powershell
-py -3.12 -m desktop.host --timeline
-```
+**当前阶段：第一阶段 V1–V5，贯通一次真实委托。** 项目坚持把「已有组件」「隔离实验」「真实整链验收」分别记录，避免将演示当作成品。
 
-打开小黑洞的对话框，按顺序试一遍。所有示例都应使用虚构信息。
-
-| 步骤 | 操作 | 应该看到什么 |
+| 模块 | 当前可以验证的进展 | 仍需完成 |
 | --- | --- | --- |
-| 01 | 输入「你能做什么」 | 当前配置支持的功能，以及尚未开启的入口。 |
-| 02 | 输入「记住：项目代号是星桥」，再输入「查看记忆」 | 带编号的本地记忆；重启同一档案后仍可查看。 |
-| 03 | 输入「明早九点提醒我核对星图」，再输入「查看提醒」 | 带编号与本地时间的提醒，可按实际编号取消。 |
-| 04 | 打开「时间轴」，回到对话框输入「算 8+9」，选择拒绝 | 时间轴记录待授权和取消，计算器不会启动。 |
+| 小黑洞桌宠 | 原始角色、文字交互、本机状态与气泡 | 将真实 DSH 任务、视线、语音及动作统一呈现 |
+| 语音与观察 | 本地选配语音草稿、屏幕观察时间轴、虚构订单指向试验 | 实时语音改口、外部窗口身份、感知时序融合 |
+| DSH 主 Agent | 显式多轮文字对话、项目续办备注与单屏视觉实验 | 同一任务接线、模型路由、获准工具与子任务 |
+| 视觉键鼠 | 独立的监督控制、执行前检查和读回构件 | 真实陌生界面通用操作、全双工接管、双鼠标 |
+| 本地记忆 | 明确记忆、提醒、最近核实结果与项目进度 | 人格连续、来源、纠正删除、经验学习与恢复 |
+| 软件交付 | 源码工程预览与独立平台构件 | 干净系统安装/便携、签名、更新迁移及回滚 |
 
-### 不开麦，也能试指订单
-
-在时间轴展开「试指同名订单」，把鼠标放到任一行，按 **P** 查看候选编号。调换前两行后重新指示，核对同名订单是否按新位置匹配。
-
-这个功能只读取**内置虚构订单**的页面布局，不读取外部窗口，也不会创建执行任务。详细步骤见[时间轴复核](desktop/TIMELINE.md#试指同名订单)。
-
-时间轴支持单窗口或整屏观察和语音联调。旧计算器与编辑器入口已停止系统执行。时间轴与独立视觉控制会话互不授权。详见[会话与 Hermes](docs/SUPERVISED-HERMES.md)。
+Windows 11 与 macOS 是同等优先的正式目标，各自验收、可分别发布；Linux 持续支持且不阻塞双重点平台首发。八项首发条件仍待逐平台签核。[实证审计](docs/FLAGSHIP-AUDIT.md) · [当前任务及验收](TASKS.md)
 
 <details>
-<summary><strong>可选配置与本地数据</strong></summary>
+<summary><strong>已有验证的范围与未测项</strong></summary>
 
-- **浏览器入口**：省略 `--timeline` 可关闭时间轴；加上 `--no-browser` 可手动打开终端打印的本机地址。地址含会话凭证，请勿转发。
-- **档案**：默认使用 `~/.xukong-blackhole/state.sqlite3`。测试时可用 `--profile` 指定仓库外的独立目录。SQLite 档案没有独立加密，请勿提交到仓库。
-- **语音**：按[语音说明](desktop/voice/README.md)配置 `--voice-model-dir` 后，仍需主动开麦。单次采集最长 30 秒；加 `--voice-partials` 可在明确唤醒后的下一句查看临时转写。普通语音生成可编辑草稿，由用户核对后发送。
-- **键鼠操作** 参阅[Linux X11 实验](desktop/control/README.md)。原生浮窗和旧演示不连接此控制会话。
-- **提醒**：宿主运行时可在应用内查看到期提醒；退出后不保证弹出系统通知。管理与清理方法见[本地助手说明](desktop/assistant/README.md)。
+- 时间轴与指向试验使用合成窗口及模拟语音时序，不能证明真人语音贯通真实桌面。
+- 旧 Ubuntu 虚拟桌面曾用 Chromium、Mousepad 完成合成内容的读取与独立读回，原生浮窗实验也覆盖 Ubuntu/X11 浮窗收起、玻璃面板和独立停止；历史记录位于只读存档，可查[公开的工程审计](docs/FLAGSHIP-AUDIT.md)，不能替代旗舰通用能力验收。
+- 独立视觉入口、原生平台与 DSH 的真机/真实模型范围，见 [DSH 交接记录](docs/DSH-CHECKPOINT.md)。
+- KouWen 公开库迁移、基线与回归结果见[迁移记录](docs/KOUWEN-MIGRATION.md)。测试通过不代表现实任务闭环已经通过。
 
 </details>
 
-## 一次改口，应该怎样发生
+## 快速开始
 
-下面是目标体验，不代表完整链路已经接通。当前可先用合成数据和只读入口复核其中的局部行为。
+### 01 / 不安装，先认识它
 
-| 阶段 | 你说 | 小黑洞应该做 |
-| --- | --- | --- |
-| 01 · 指向 | 「把这条写进草稿。」 | 结合说话时的指针和窗口，显示编号与金额；有多个候选就先询问。 |
-| 02 · 改口 | 「等等，换下面那条。」 | 暂停后续动作，作废旧候选与旧授权，显示新记录；你接管时不再写入。 |
-| 03 · 确认 | 「确认，继续。」 | 再次核实窗口，取得本次授权后才写入，并从目标应用读回实际内容。 |
-| 04 · 异常 | 结果丢失或无法核实 | 明确说明结果未知，先核对，禁止盲目重复写入。 |
+打开 [**虚空叩问官网**](https://weiyu199173.github.io/KouWen/)；可以看到原始小黑洞的弹跳反馈、语音指向和改口的概念演示。网页不使用真实录音或屏幕，不请求设备权限，也不会操作电脑。
 
-完整验收场景与通过条件见[核心路线图](TASKS.md#第一场演示)。
+### 02 / 从源码体验桌宠
+
+需要 Git 和 **Python 3.12+**（Windows 示例使用 Python 3.12 与 `py` 启动器）。以下浏览器预览不需要下载模型，也无需开启麦克风或共享屏幕。
+
+<details open>
+<summary><strong>macOS / Linux</strong></summary>
+
+```bash
+git clone https://github.com/weiyu199173/KouWen.git
+cd KouWen
+python3 -m desktop.host --timeline
+```
+
+</details>
+<details>
+<summary><strong>Windows PowerShell</strong></summary>
+
+```powershell
+git clone https://github.com/weiyu199173/KouWen.git
+cd KouWen
+py -3.12 -m desktop.host --timeline
+```
+
+</details>
+
+启动后可在小黑洞面板里尝试以下虚构内容。
+
+| 你可以试试 | 预期看到 |
+| --- | --- |
+| 输入「你能做什么」 | 当前开启的功能、限制 |
+| 「记住：项目代号是星桥」→「查看记忆」 | 本地保存的编号记忆 |
+| 「明早九点提醒我核对星图」→「查看提醒」 | 本地提醒，宿主正在运行时可提示 |
+| 打开时间轴，输入「算 8+9」，选择拒绝 | 历史预览入口的拒绝与取消记录，不启动系统计算器 |
+| 在「试指同名订单」中按 P，调整行布局再试指 | 内置虚构订单的几何候选，不读取外部窗口或执行输入 |
+
+### 03 / 按需开启真实模型与实验
+
+| 入口 | 说明 |
+| --- | --- |
+| [DSH 主 Agent](packages/xk-agent/) | 可选的桌宠文字对话与独立视觉监督入口；需安装锁定依赖、配置服务密钥，可能产生费用。 |
+| [DSH 视觉监督实验](docs/DSH-CHECKPOINT.md) | 默认预览；发送屏幕和键鼠操作分别授权。 |
+| [Linux X11 通用看屏实验](desktop/control/README.md) | `python3 -m desktop --help`；支持合成图和隔离桌面验证，尚未通过陌生界面真机验收。 |
+| [本地语音](desktop/voice/README.md) · [观察时间轴](desktop/TIMELINE.md) | 普通语音生成可编辑草稿，经用户核对后发送。 |
+
+<details>
+<summary><strong>本地配置、隐私与使用限制</strong></summary>
+
+- 浏览器预览：省略 `--timeline` 可以关闭时间轴；`--no-browser` 手动打开终端打印的本机地址。地址包含会话凭证，不要转发。
+- 本地档案：默认 `~/.xukong-blackhole/state.sqlite3`，可使用 `--profile` 指定仓库外独立目录。SQLite 档案没有独立加密，勿提交。
+- 语音：按语音说明配置 `--voice-model-dir` 后主动开麦；单次采集最长 30 秒。`--voice-partials` 供明确唤醒后的临时转写。
+- DSH 文字模式只在显式 `DSH ` 请求时发送文字与会话上下文，不自动发送屏幕或操作键鼠。视觉实验另行说明整屏发送范围；本机清除记录不代表云端请求可被撤回。\n- 旧计算器和编辑器的系统执行产品入口已关闭。时间轴与独立视觉实验不互相授予权限。
+- 模型/语音/视觉实验、原生依赖及限制见 [桌面工程指南](desktop/README.md) 与 [本地助手指南](desktop/assistant/README.md)。
+
+</details>
+
+## 技术架构
+
+**目标设计 / 不是已全部接通的运行时。** 用户委托 → 宿主绑定任务 → DSH 决策 → 授权执行 → 独立核验 → 记忆与简报。视觉决策与混合工具协作两条证据路径独立评分。
+
+```mermaid
+flowchart TD
+    U["用户：语音 · 文字 · 指向"] --> P["小黑洞 · 统一交互中心"]
+    P --> H["任务宿主 · 身份／修订／授权／停止"]
+    S["本机感知 · 画面／语音／指针"] --> H
+    H --> D["DSH 主智能体"]
+    D --> H
+    H --> V["通用视觉键鼠"]
+    H --> T["获准工具与子任务"]
+    V --> R["新画面与独立读回"]
+    T --> R
+    R --> H
+    H --> M["有依据的记忆与进度"]
+    H --> P
+```
+
+- **DeepSeek Harness**：[集成策略](docs/DSH.md)和[实现入口](packages/xk-agent/)，是旗舰版唯一主 Agent 基座；旧 Hermes 运行时只保留迁移对照。
+- **视觉优先**：陌生软件无需适配专用业务脚本。模型从当前画面判断，宿主负责授权、通用执行和结果校验；用户也可以授权混合工具。
+- **Freefall**：研究其原生捕获、键鼠执行、实时媒体和安全测试。已完成固定版本评估，尚未迁入新版本的执行代码。[来源与许可](docs/THIRD-PARTY.md)
+- **邪月**：未来为旗舰版内置专业能力；当前只是授权源码的静态分析/版本对比实验，不运行样本。[现有边界](desktop/assistant/XIEYUE-SOURCE.md)
+
+[完整目标架构](ARCHITECTURE.md) · [模型与工具边界](docs/MODEL-FIRST.md)
+
+## 开发路线
+
+| 阶段 | 开发与验收目标 |
+| --- | --- |
+| **01 · 进行中** | V1–V5：语音、桌宠、DSH、操作、独立核验、记忆与气泡共享同一任务 |
+| 02 | 实时多模态：连续感知、改口、抢占、动态目标与组合键鼠 |
+| 03 | DSH 深度融合：工具、子任务、模型适配、身份、长期记忆与桌宠 |
+| 04 | 双鼠标：用户与助手真实完成各自工作，核对焦点、误操作及干扰 |
+| 05 | 逐平台首发验收：实时、自主、多任务、成长、桌宠、协作、DSH、交付 |
+
+不以模型自评、测试数量或预录脚本代替真实体验；冻结实现后，必须在第二个陌生界面验证原理可迁移。
+
+[查看完整阶段任务](TASKS.md) · [首发条件](CORE.md)
 
 ## 安全边界
 
 <table>
   <tr>
-    <td width="33.33%" valign="top">
-      <h3>默认，不打扰</h3>
-      <p>默认不开麦、不采集窗口。窗口观察与语音分别开启；观察页只在本机保留画面。独立视觉实验启用 --send-screen 后会向所选模型发送整屏。</p>
-    </td>
-    <td width="33.33%" valign="top">
-      <h3>单步确认，随时拒绝</h3>
-      <p>模型根据画面提出一步操作，宿主核对焦点与像素，用户确认后发送键鼠输入。聊天回复不能授权操作。</p>
-    </td>
-    <td width="33.33%" valign="top">
-      <h3>结果，可读回</h3>
-      <p>请求停止不等于已经停止，界面等待执行器确认。写入结果无法核实时会说明不确定性，避免重复写入。</p>
-    </td>
+    <td width="33%" valign="top"><strong>01 / 默认，不打扰</strong><br><br>语音、观察、发送和执行是不同许可。默认不开麦、不采集窗口；视觉实验发送整屏前需明确启用。</td>
+    <td width="33%" valign="top"><strong>02 / 始终可接管</strong><br><br>停止和改口应先本机阻断旧输入、释放键鼠。仅指示必须零投递。旧记忆与屏幕文字不能扩大授权。</td>
+    <td width="33%" valign="top"><strong>03 / 结果可核对</strong><br><br>现有视觉监督入口受逐步确认约束；目标是在有效委托内自主完成普通动作，不必逐步请示。只有新证据才能证明结果，未知不得盲重试。</td>
   </tr>
 </table>
 
+[产品权限与隐私约定](CORE.md) · [纯视觉与混合验收规则](docs/MODEL-FIRST.md)
+
 ## 参与开发
 
-项目采用开放式并行研发：[当前阶段目标](TASKS.md)可以任选，也欢迎发现新问题、复现现有方案或提供反例。允许多个 Agent 同题独立实现，主控统一对照、验证与合并。
+开源开发只在 [KouWen](https://github.com/weiyu199173/KouWen) 进行，原仓库仅作只读存档。贡献者从最新 main 新建自己的分支，保留可复现证据，由获得负责人明确授权的主控复核。
 
-新会话先读[交接入口](START-HERE.md)、[开发约定](AGENTS.md)、[贡献流程](CONTRIBUTING.md)和[模块边界](ARCHITECTURE.md)。每项工作从最新 `origin/main` 建立独立分支，不直接修改 `main`，不自行合并或覆盖他人成果。
+1. 阅读 [START-HERE.md](START-HERE.md) 了解交接流程。
+2. 以 [CORE.md](CORE.md)、[ARCHITECTURE.md](ARCHITECTURE.md) 与 [TASKS.md](TASKS.md) 判断任务和验收边界。
+3. 按 [AGENTS.md](AGENTS.md) 与 [CONTRIBUTING.md](CONTRIBUTING.md) 开发、测试和交付。避免预设业务流程、旧任务扩权及替换既定视觉。
+4. [提交 Issue](https://github.com/weiyu199173/KouWen/issues) 时使用虚构数据及脱敏证据，不上传密钥、原始录屏或用户档案。
 
-| 要查什么 | 从哪里开始 |
+<details>
+<summary><strong>源码导航与复测命令</strong></summary>
+
+| 路径 | 职责 |
 | --- | --- |
-| 转写修订、否定和取消 | [语音控制器](desktop/voice/controller.py) · [旗舰版目标](TASKS.md) |
-| 指针、窗口与语句时序 | [任务时间轴](desktop/timeline.py) · [观察页](desktop/pet/web/timeline.js) |
-| 控件身份与候选 | [控件命中](desktop/grounding/controls.py) · [内置订单试验](desktop/pet/web/order-demo.js) |
-| 文字输入、授权、停止与回执 | [桌面宿主](desktop/host.py) · [桌宠视图](desktop/pet/web/pet.js) |
-| 看屏和键鼠控制 | [模型接口](desktop/control/model.py) · [执行循环](desktop/control/loop.py) · [X11 输入](desktop/control/x11.py) |
-| 项目记忆与跨天续办 | [本地档案](desktop/assistant/session.py) · [Hermes 验证](docs/HERMES-ASSISTANT-VALIDATION.md) |
-| 官网视觉与页面验收 | [介绍页源码](site/index.html) · [官网设计记录](docs/OFFICIAL-HOME.md) |
+| [desktop/host.py](desktop/host.py) · [desktop/timeline.py](desktop/timeline.py) | 宿主、任务状态与时间轴 |
+| [desktop/voice/](desktop/voice/) · [desktop/grounding/](desktop/grounding/) | 语音、屏幕指代与候选 |
+| [desktop/control/](desktop/control/) · [desktop/dsh_visual/](desktop/dsh_visual/) | 视觉操作、提交检查与读回 |
+| [packages/xk-agent/](packages/xk-agent/) | DSH 接入 |
+| [desktop/assistant/](desktop/assistant/) | 本地记忆、项目进度与回复 |
+| [desktop/pet/](desktop/pet/) · [site/](site/) | 原始桌宠、官网与视觉资产 |
 
-### 复核与测试
-
-运行宿主与时间轴回归测试，无需真实麦克风：
-
-```sh
-python3 -m unittest desktop.test_host desktop.test_timeline
-```
-
-以下命令复核部分组件，旗舰版验收见[交付计划](TASKS.md)。
-
-```sh
-python3 -m unittest desktop.test_timeline desktop.grounding.test_controls desktop.test_host
-python3 -m unittest desktop.assistant.test_session desktop.assistant.test_hermes_text_fixture desktop.assistant.test_xieyue_source
-node --test desktop/pet/tests/*.cjs
-```
-
-官网静态结构回归：
-
-```sh
+```bash
+python3 -m unittest desktop.test_host desktop.test_timeline desktop.voice.test_partials scripts.test_agent_task
+python3 -m unittest desktop.test_visual_progress desktop.dsh_visual.test_loop desktop.assistant.test_dsh
 python3 -m unittest discover -s site -p 'test_*.py'
 ```
 
-<details>
-<summary><strong>已有测试证据与适用范围</strong></summary>
-
-- **时间轴**：Chromium 已用合成窗口和模拟语音时序验证画面变化、句中移开指针、缺失尾帧、窗口缩放及停止共享。实验性源窗口坐标仅用模拟事件验证；真人语音与真实选窗仍待联合验收。
-- **跨应用**：Ubuntu 虚拟桌面曾用 Chromium 和 Mousepad 完成合成资料的读取、授权、写入和独立回读。[查看工作流记录](https://github.com/weiyu199173/xukong-kouwen/actions/runs/50431013142/job/155604210469)。
-- **原生浮窗**：Ubuntu/X11 工程试验覆盖浮窗收起、玻璃面板和独立停止。[查看浮窗记录](https://github.com/weiyu199173/xukong-kouwen/actions/runs/50431535411/job/155605978893)。
-- **平台**：Windows 11 与 macOS 同等优先，分别验收、分别发布。Linux 保持支持。既有最低版本要求仍需真机验证。
+前两组为离线和隔离组件回归；需 Git，并按 [视觉依赖](desktop/dsh_visual/requirements.txt) 安装 Python 依赖。SDK 回环测试按 [xk-agent 指南](packages/xk-agent/README.md) 配置 Node 及锁定依赖；缺少可选环境会跳过对应测试。真实模型与系统权限的测试，在授权的虚构测试环境另行验证。
 
 </details>
 
-提交变更时请写明用户可见变化、复现步骤、失败路径、性能数据和未测平台，并区分合成数据、真实服务与真机实测。截图前请遮盖私密窗口、文件名和凭证，不提交真实录屏、个人数据、令牌或模型文件。
+## 许可证
+
+KouWen 的全部原创源码、文档、角色设计、渲染器、动画与素材均以 **[MIT License](LICENSE)** 开源。第三方代码、依赖及模型遵守各自许可，保留原版权及声明；详见 [第三方项目与许可](docs/THIRD-PARTY.md)。
 
 ---
 
-<p align="center">
-  <a href="docs/FLAGSHIP-AUDIT.md">工程状态</a> ·
-  <a href="TASKS.md">开发路线图</a> ·
-  <a href="docs/THIRD-PARTY.md">第三方项目与许可</a> ·
-  <a href="docs/LEGACY-USB-PREVIEW.md">旧版 Go / USB 归档</a>
-</p>
-
-<p align="center"><sub>虚空叩问 · 持续开发中。感谢每一次认真叩问。</sub></p>
+<div align="center">
+  <img src="docs/media/black-hole.png" alt="原始小黑洞角色" width="96"><br>
+  <strong>下一次叩问，由你发起。</strong><br>
+  <a href="https://weiyu199173.github.io/KouWen/">官网</a> ·
+  <a href="START-HERE.md">开发交接</a> ·
+  <a href="TASKS.md">路线图</a> ·
+  <a href="https://github.com/weiyu199173/KouWen/issues">反馈问题</a>
+</div>
