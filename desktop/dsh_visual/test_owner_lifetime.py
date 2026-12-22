@@ -296,6 +296,25 @@ finally:
         with closing(sqlite3.connect(self.path)) as db:
             self.assertEqual(db.execute("SELECT state FROM visual_input_receipt").fetchall(),[("not_sent",)]*2)
 
+    def test_x11_human_takes_over_after_motion_never_starts_press_or_releases_users_key(self):
+        from unittest.mock import patch
+        from desktop.control.loop import InputOutcomeUnknown
+        from desktop.dsh_visual.test_delegation import device
+        _,revoked,fence=visual_progress.begin_linked(self.app,self.target)
+        x=device([0]*32);x.effect_gate=fence
+        actual=host_life.challenge
+        def answer(*args,**kwargs):
+            ok=actual(*args,**kwargs)
+            if kwargs.get('final') and ok and x.xtest.fake_input.called:
+                x.db.query_keymap.return_value=[1]*32
+            return ok
+        with patch.object(host_life,'challenge',side_effect=answer), self.assertRaises(InputOutcomeUnknown):
+            x.apply(x.frame,{"action":"click","x":3,"y":4},revoked)
+        x.xtest.fake_input.assert_called_once_with(x.db,x.X.MotionNotify,x=3,y=4)
+        x.db.ungrab_server.assert_called_once();x.db.sync.assert_called_once()
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT state FROM visual_input_receipt").fetchall(),[("unknown",)])
+
     @unittest.skipUnless(hasattr(signal,"SIGSTOP"),"requires process suspension")
     def test_owner_freezes_inside_last_native_ready_before_dispatch_cannot_post(self):
         def ready(*_):
