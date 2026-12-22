@@ -349,3 +349,53 @@ python3 -B -m unittest discover -s site -p 'test*.py'
 - 当前联接代码冻结在 [c569f27](https://github.com/weiyu199173/KouWen/commit/c569f272f083950af7dbe4a8c2b5894def4e9c81)。[2.1 原小黑洞发起同一委托](#21-原小黑洞发起同一委托)仅限本机元数据发起与共享 runner 隔离验证通过；对真屏幕、真实端点和输入无授权。**唯一下一项 2.2：在原小黑洞中单独核对并绑定此次屏幕、接收方、任务范围与输入限制。** 不自动续跑或升级 2.1 票。
 - 未完成：真实端点/设备准入、真人/真机/真实模型整链、未决账的人工对账，以及各平台 R7；历史实验、模拟输出、融合清单均不是成品或进度证明。
 - 开发需使用最新可信 main 和独立分支。文档、测试原始记录与提交一起审计；每阶段更新 TASKS 的当前阻塞、目标与判据和本页被改变的事实/证据，不维护多套路线。已发出的 RPC/系统输入不能靠 git revert 撤回。保留原存档、用户资料、CORE 与已有原生/界面设计；真实数据、屏幕上传、收费请求、发布与破坏性动作须获得本次合适授权。
+
+### 2.2 分支复核记录 · 本机请求到期与重核（进行中，未签核）
+
+- 基线 `77c21c849519d64735704d759c0f4db7c1095c62`，分支 `agent/dev-82cd70af13/permission-expiry`，代码 `6be3ccf7ea68b2c2c45534f3971865246b27c7a8`。不改变主线冻结结论。原两页新增反例均失败（等待不退出、撤回后按钮隐藏）。复用准备时已有的 30 秒期限，Host 在状态读取或命令时判定到期，页面随状态更新。仅无设备或模型提供方的本机关联可重新核对，用户需重新点击，旧取消返回 409。页面断开不保证即时刷新。未定义真实授权时长。
+- 沿用上节复跑命令，npm ci 另用可写缓存 `--cache /tmp/kw-npm`。合成 DOM、真实本机 HTTP、临时档案，交接 7/7、桌宠 154/154、源码 39/39、站点 12/12、SDK 回环 10/10。无原生截图录屏、真屏幕、真实端点、费用、键鼠或 R7 证据。
+- **P0 未通过。** 初跑后台信号与依赖环境不完整，多模块失败。前台依赖就绪前曾见 test_new_revision_during_readback_never_routes_old_pixels_to_next_plan 返回 0。锁定依赖就绪后前台 `python3 -B scripts/verify_p0_joint.py` 共 367，363 过，2 个语音和 1 个 X11 未测，test_receipt_write_contention_after_device_return_preserves_unknown_boundary 期望模拟 send 一次、实际零次，未覆盖预期写锁时点。两例分别在 main 快照和本分支各独跑 5 次均过，`python3 -B -m unittest desktop.dsh_visual.test_delegation desktop.dsh_visual.test_durable_receipts` 42/42。间歇失败原因未定位，不以补跑抵消。
+- 下次先追踪上述修订与回执失败，保留原断言，再按 TASKS 2.2 核对本次屏幕、Files/Messages 接收方及留存费用、范围期限和监督输入，绑定同一修订及操作。不得启用真实权限。回退时先停止待核对请求，独立分支反向提交 6be3ccf，保留账本和未决事实。
+
+<a id="rc5-integration"></a>
+### 2.2 RC5 集成复核 · 仅隔离工程范围
+
+- 主线基线 77c21c849519d64735704d759c0f4db7c1095c62，RC5 48c715324059b5afc6934fbe9de8aebb3686e40b 与 54c09df8b33ece9668ae733e4ee07aca60767f3f 集成代码 。更新上节分支状态。2.2 继续进行，2.1 为最后限定通过项。
+- 原页保留未进入分项流程时的 30 秒过期和主动重新核对。取消不依赖档案可读性，使用过的分项许可不能转成重核票。RC5 原本可打开原生采集器，缺原生验证，集成后默认不提供平台，页面隐藏新增选择，宿主拒绝三种模式。仅进程内测试注入模拟设备，使用锁定 SDK 和本机 Files/Messages 接收方，验证原窗在场、范围更新、逐步确认、失联和未知回执。不接真实服务、不增加正式设备权限。
+- 串行复测  22/22。并行初测 test_inline_same_host_same_image_input_only_after_separate_gesture 模拟输入 0 次（预期 1），test_lost_page_after_files_no_new_messages_even_with_fresh_grant 读状态为空；串行全套和单独两项均通过，原因未定，不能据此宣称并发稳定。
+- OK desktop.test_host
+OK desktop.test_timeline
+OK desktop.voice.test_partials
+OK scripts.test_agent_task
+OK desktop.assistant.test_dsh
+OK desktop.assistant.test_dsh_feedback
+OK desktop.test_visual_progress
+OK desktop.dsh_visual.test_loop
+OK desktop.dsh_visual.test_platforms
+OK desktop.dsh_visual.test_scroll
+OK desktop.assistant.test_delegation
+OK desktop.test_dsh_delegation_host
+OK desktop.test_dsh_delegation_flow
+OK desktop.dsh_visual.test_delegation
+OK desktop.assistant.test_session
+OK desktop.assistant.test_memory_edit
+OK desktop.assistant.test_memory_commands
+OK desktop.scheduler.test_scheduler
+OK desktop.scheduler.test_monitor_handoff
+OK desktop.scheduler.test_rebind_identity
+OK desktop.native.qa_preflight_test
+OK scripts.test_check_qa_wheelhouse
+OK desktop.test_visual_continuation
+OK desktop.test_visual_project_isolation
+OK desktop.dsh_visual.test_native_scope
+OK desktop.dsh_visual.test_target_scope
+OK desktop.dsh_visual.test_durable_receipts
+OK desktop.dsh_visual.test_owner_lifetime
+OK desktop.dsh_visual.test_authorization_boundaries
+OK desktop.control.test_target_scope
+OK desktop.dsh_visual.test_joint_admission
+Ran 367; skipped 3 (NOT verified); failing modules 0
+NOT VERIFIED: desktop.voice.test_partials.ModelTests.test_host_publishes_real_speech_before_final_draft
+NOT VERIFIED: desktop.voice.test_partials.ModelTests.test_partial_progress_before_end_and_unchanged_final
+NOT VERIFIED: desktop.dsh_visual.test_loop.VisualTests.test_private_x11 367 项，364 过、语音模型两项和隔离 X11 一项未测，零失败模块。上轮两项 P0 失败本次未复现。按 2.1 命令运行桌宠 154/154、源码 39/39、SDK 10/10。控制与定位按工作流仅运行存在的文件，83 项中 82 过、1 私有 X11 未测（初次误传两个不存在的测试路径，纠正后复测）。git diff --check 通过。
+- 下次先复现负载下两项异常，再核对原生窗口、焦点、屏幕身份、撤回和逐平台视觉对照。真实屏幕、真实接收方与留存费用、系统输入、R7 未验，未授权前保持关闭。回退先停止请求，按主线此次合并第一父反向提交，保留未决账本，不重放。

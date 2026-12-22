@@ -36,7 +36,7 @@ class PetHandoff(unittest.TestCase):
                     with self.host.lock:
                         if self.host._pet_preview.attempt:self.host._pet_preview.attempt.deadline=time.monotonic()-1
                     return
-        if mode=="expiry":
+        if mode in ("expiry", "permission-expiry"):
             monitor=threading.Thread(target=advance,daemon=True);monitor.start()
             self.addCleanup(monitor.join,1);self.addCleanup(done.set)
 
@@ -82,6 +82,17 @@ class PetHandoff(unittest.TestCase):
 
     def test_expired_offer_clears_private_details_and_can_be_prepared_again(self):
         self.setup_app();self.pages('awaiting_permissions','expiry')
+
+    def test_permission_wait_expires_without_capture_and_requires_fresh_review(self):
+        self.setup_app()
+        with patch('desktop.dsh_visual.__main__.open_screen') as capture:
+            self.pages('awaiting_permissions', 'permission-expiry')
+            capture.assert_not_called()
+        self.assertTrue(delegation.allow_followup(self.app, self.host._dsh_task))
+
+    def test_cancelled_permission_wait_can_be_reviewed_again(self):
+        self.setup_app()
+        self.pages('awaiting_permissions', 'permission-cancel')
 
     def test_same_ui_and_linked_runner_use_in_memory_screen_only_and_no_input(self):
         self.setup_app();device,seen=self.fixture()

@@ -159,7 +159,7 @@
     addButton('vision_withdraw','撤回视觉核对');
   }
 
-  const stages={ready:'可核对当前委托，不读取真实屏幕。',offered:'本机核对请求已准备。',starting:'正在连接原委托。',awaiting_permissions:'已关联，等待屏幕范围与接收方另行授权。未读取、上传或操作电脑。',previewed:'只读演练已返回，不是操作回执。',cancelled:'本机预览已取消，不能据此判断外部操作。',unavailable:'未取得本次预览，未确认结果。'};
+  const stages={ready:'可核对当前委托，不读取真实屏幕。',offered:'本机核对请求已准备。',starting:'正在连接原委托。',expired:'本机请求已过期，请重新核对。',awaiting_permissions:'已关联，核对请求自准备起 30 秒有效。屏幕、接收方、任务范围和期限、键鼠输入均未授权。未读取、上传或操作电脑。',scoped:'原窗已核对过本次范围。是否已读取、发送或操作须独立核实。',previewed:'只读演练已返回，不是操作回执。',cancelled:'本机预览已取消；已发出的内容不能撤回，输入结果不明时先核实，不要重试。',unavailable:'未取得本次预览，未确认结果。'};
   let bound=null,view=null,send=null,local=null,pending=null,pressed=null,expiryTimer=null;
   function expireUnused(){
     if(!local||local.used||performance.now()<local.until)return false;
@@ -177,7 +177,7 @@
   const same=(a,b)=>a&&b&&a.taskId===b.taskId&&a.revision===b.revision;
   const visible=()=>!document.hidden&&!$('panel')?.hidden&&document.hasFocus();
   function leaveDshPreview(){
-    pressed=null;pending=null;
+    clearPermission();pressed=null;pending=null;
     const old=local;local=null;armExpiry();
     if(old)send?.('dsh_preview_cancel',{...old.id,offerId:old.token},()=>{});
     renderPreview();
@@ -187,15 +187,22 @@
     if(!box||!prepare||!start||!cancel)return;
     const status=view?.status;
     box.hidden=!bound;
-    prepare.hidden=!bound||!!local||status!=='ready';prepare.disabled=!!pending;
-    start.hidden=!local||local.used;start.disabled=!!pending;
-    cancel.hidden=!local||status==='cancelled';
+    const retired=status==='expired'||status==='cancelled';
+    const canPrepare=status==='ready'||(retired&&view.canReviewAgain===true);
+    prepare.hidden=!bound||!!local||!canPrepare;
+    prepare.disabled=!!pending;
+    // A new private offer can arrive before the old terminal snapshot changes.
+    start.hidden=!local||local.used||retired;
+    start.disabled=!!pending;
+    cancel.hidden=!local;
+    cancel.textContent=status==='scoped'?'撤销本次看屏、发送及输入许可':'取消预览';
     const label=$('dsh-preview-detail');
     if(label)label.textContent=!bound?'':local&&!local.used
       ? '项目：'+(local.project??'默认项目')+' · 修订 '+bound.revision+'。'+
         (local.original!==local.goal?'原始目标（仅作上下文）：'+local.original+'。':'')+
         '本次目标：'+local.goal+'。仅关联本机委托；不采集屏幕、不发送、不输入。'
       : stages[status]??'未取得本机状态。';
+    drawPermission();
     for(const [button,action] of [[prepare,'prepare'],[start,'start'],[cancel,'cancel']]){
       const arm=e=>{pressed=e.isTrusted&&visible()&&!button.hidden&&!button.disabled&&bound?
         {id:bound,action,token:local?.token}:null};
@@ -226,16 +233,143 @@
       };
     }
   }
+  // The owner view alone can read the short private grant. Shared polling
+  // carries no scope, picture, suggestion or reusable permission.
+  let permission=null,permissionEpoch=0,permissionTimer=null,permissionBusy=false,scopeTimer=null,scopeUntil=0,expiryKey=null;
+  function clearPermission(){
+    if(scopeTimer!==null)clearTimeout(scopeTimer);scopeTimer=null;scopeUntil=0;expiryKey=null;
+    ++permissionEpoch;permission=null;permissionBusy=false;if(permissionTimer!==null)clearTimeout(permissionTimer);permissionTimer=null;
+    const img=$('dsh-scope-image');if(img){img.removeAttribute?.('src');img.hidden=true}
+  }
+  const scopes={local:'只在本机看一张，不发送、不输入',send:'发送至列出的接收方；只指示，禁止系统输入',
+                input:'允许发送；每笔系统输入仍需在这里单独核对，拒绝即不投递'};
+  const owned=()=>!!(view?.scopeAvailable===true&&local?.used&&bound&&same(bound,local.id)&&['awaiting_permissions','scoped'].includes(view?.status)&&
+                        !document.hidden&&!$('panel')?.hidden);
+  function expirePermission(){
+    if(!permission||!scopeUntil||performance.now()<scopeUntil)return false;
+    const old=permission;clearPermission();
+    // Retire the epoch, including in-flight reads. No old image, proposal,
+    // scope token or target detail remains usable after tab suspension.
+    permission={taskId:old.taskId,revision:old.revision,mode:old.mode,phase:'expired',uncertainInput:old.uncertainInput===true};
+    drawPermission();return true;
+  }
+  function receiveScope(x,started){
+    if(scopeTimer!==null)clearTimeout(scopeTimer);
+    scopeTimer=null;
+    if(!Number.isSafeInteger(x.remainingMs)||x.remainingMs<0||x.remainingMs>90000){clearPermission();return}
+    const key=x.scopeId+':'+(x.actionId||(['offered','selecting'].includes(x.phase)?'offer':'active'));
+    const observed=started+x.remainingMs;
+    scopeUntil=expiryKey===key?Math.min(scopeUntil,observed):observed;expiryKey=key;permission=x;
+    if(!expirePermission()){
+      scopeTimer=setTimeout(function expire(){scopeTimer=null;if(!expirePermission()&&permission)
+        scopeTimer=setTimeout(expire,Math.max(1,Math.ceil(scopeUntil-performance.now())))},Math.max(1,Math.ceil(scopeUntil-performance.now())));
+    }
+  }
+  function pollScope(){
+    if(permissionTimer!==null)clearTimeout(permissionTimer);
+    if(!owned()||!permission?.scopeId||permissionBusy||expirePermission())return;
+    const epoch=permissionEpoch,owner=local,old=permission;
+    permissionTimer=setTimeout(()=>{
+      if(!owned()||epoch!==permissionEpoch||local!==owner||permissionBusy)return;
+      const started=performance.now();
+      send('dsh_scope_read',{...owner.id,offerId:owner.token,scopeId:old.scopeId},(ack,x)=>{
+        if(epoch!==permissionEpoch||local!==owner||!owned())return;
+        if(ack==='accepted'&&same(x,bound)&&x.scopeId===old.scopeId&&x.mode===old.mode){
+          receiveScope(x,started);
+          if(epoch===permissionEpoch&&owned()&&permission?.scopeId===old.scopeId&&
+             typeof x.presenceId==='string'&&/^[a-f0-9]{32}$/.test(x.presenceId))
+            send('dsh_scope_presence',{...owner.id,offerId:owner.token,scopeId:old.scopeId,presenceId:x.presenceId},()=>{});
+        }
+        else {clearPermission();drawPermission();return}
+        drawPermission();
+        if(permission&&!['finished','local_viewed','unavailable','cancelled','expired','disconnected'].includes(permission.phase))pollScope();
+      });
+    },340);
+  }
+  function drawPermission(){
+    const box=$('dsh-scope');if(!box)return;
+    box.hidden=!owned();
+    const x=permission;
+    const proposalText=a=>{
+      const names={click:'点击',key:'按键',type_text:'输入文本',scroll_up:'向上滚动',scroll_down:'向下滚动',wait:'等待',done:'核实目标是否完成',ask:'需要澄清'};
+      const args=a.key?' '+a.key:a.text?'「'+a.text+'」':Number.isInteger(a.x)&&Number.isInteger(a.y)?'（'+a.x+'，'+a.y+'）':'';
+      return (names[a.action]||'未识别的提议')+args+'。画面依据：'+(a.evidence||'未提供')+'。预期变化：'+(a.expected||'未提供');
+    };
+    let msg='';
+    if(x?.phase==='expired'){msg='本次核对或许可已过期，已隐藏画面，不能确认或继续。已发出的内容不能撤回。'+(x.uncertainInput===true?'此笔输入可能已执行，先核实，不要重试。':'')}else if(x){
+      const target=x.target||'尚未取得前台范围';let what='';
+      if(x.phase==='selecting')what='只核对窗口身份，请切到目标，再返回此处；尚未读取或发送。';
+      else if(x.phase==='offered')what='尚未授权。核对后如同意，请在 3 秒内切回同一窗口；不自动激活窗口。';
+      else if(x.phase==='accepted')what='本机已收到本次许可，不代表已看见、已发送或执行成功。';
+      else if(x.phase==='step')what='以下是待核对的单步提议；不是操作回执。';
+      else if(x.phase==='finished')what='本轮已结束。结果：'+(x.outcome==='user_verified'?'用户另行核实本轮目标':x.outcome==='input_outcome_unknown'?'输入可能已交付，结果未知。先核对，不要重发':'未核实目标达成')+'。已发送或已提交的内容不会被撤回。';
+      else if(x.phase==='local_viewed')what='已取得一张本机整屏；没有网络发送或输入。';
+      else if(x.phase==='unavailable')what='本次通道不可用。若已发出数据或逐步核准过输入，结果可能未知；先核实，不要重发或重试。正式云接收与费用未开放。';
+      else if(x.phase==='disconnected')what='本机核对页失联，许可已停。已发送的不能撤回，输入结果不明时先核实，不要重试。';
+      else if(x.phase==='expired')what='许可已过期，不能继续，已发送的请求不能撤回。';
+      else what='本次已停止或等待本机核对，未确认结果。';
+      msg='项目：'+(x.project??'默认项目')+' · 委托 '+x.taskId+' · 修订 '+x.revision+'。本次目标：'+x.goal+'。'+
+        (x.originalGoal!==x.goal?'同时作为上下文的原目标：'+x.originalGoal+'。':'')+
+        '范围：整个已绑定显示器，可能含其他窗口和通知，不是只发单窗；若只允许指定窗口或区域，不要批准。'+target+'。'+scopes[x.mode]+'。'+
+        (x.mode==='local'?'无接收方，不调用模型，不产生模型费用。':
+         (x.recipient?'接收方 '+x.recipient+'；本次同时允许 '+(x.routePaths||[]).join('、')+
+           '。Files 可先上传（原 SDK 请求 7 天后过期，不保证届时删除）；Messages 可引用文件或在同一服务内联同图。':'正式云通道已关闭。原 SDK 的 DeepSeek 接口包括 api.deepseek.com/models（凭据查询模型列表）、/anthropic/v1/files 与 /anthropic/v1/messages；本次不准向其发出请求。')+
+          '范围包括整屏图、目标及本轮动作历史、服务识别字段；正式服务可能留存及计费，不能保证删除、免费或撤回。')+
+        '核对票最长 30 秒；确认后最多 90 秒，不续期。原核对页须保持可见，不必一直聚焦；关页或失联即停止新增操作。'+what+
+        (x.uncertainInput===true?' 此笔输入可能已执行，最终回执不确定；先在原目标核实，不要重试。':'')+
+        (x.action?' 模型提议（不是授权）：'+proposalText(x.action):'');
+    }
+    const detail=$('dsh-scope-detail');if(detail)detail.textContent=box.hidden?'':msg;
+    const img=$('dsh-scope-image');
+    if(img){if(!box.hidden&&typeof x?.image==='string'&&/^data:image\/png;base64,[A-Za-z0-9+/=]{1,360000}$/.test(x.image)){
+      img.src=x.image;img.hidden=false;
+    }else{img.removeAttribute?.('src');img.hidden=true}}
+    for(const action of ['local','send','input','grant','accept','decline']){
+      const b=$('dsh-scope-'+action);if(!b)continue;
+      const selecting=Object.hasOwn(scopes,action);
+      b.hidden=box.hidden||(selecting?!!x&&['accepted','step','observation','finished'].includes(x.phase):
+                       action==='grant'?x?.phase!=='offered':x?.phase!=='step'||!x?.actionId);
+      b.disabled=permissionBusy;
+      if(action==='accept'&&x?.action)b.textContent=x.action.action==='done'?'我另行核实本轮目标达成':'仅允许这一步，随后切回原窗口';
+      const arm=e=>{pressed=e.isTrusted&&visible()&&!b.hidden&&!b.disabled&&owned()?
+        {id:bound,action,scope:x?.scopeId,step:x?.actionId,epoch:permissionEpoch}:null};
+      b.onpointerdown=e=>{if(e.button===0&&e.isPrimary!==false)arm(e)};
+      b.onkeydown=e=>{if(!e.repeat&&['Enter',' ','Spacebar'].includes(e.key))arm(e)};
+      b.onpointercancel=()=>{pressed=null};
+      b.onclick=e=>{
+        const q=pressed;pressed=null;
+        if(expirePermission())return;
+        if(!e.isTrusted||!visible()||b.disabled||b.hidden||!owned()||!same(q?.id,bound)||q.action!==action||
+          q.scope!==x?.scopeId||q.step!==x?.actionId||q.epoch!==permissionEpoch)return;
+        const owner=local,epoch=++permissionEpoch,started=performance.now();
+        if(permissionTimer!==null)clearTimeout(permissionTimer);permissionBusy=true;
+        const kind=selecting?'prepare':action==='grant'?'grant':'step';
+        if(selecting){if(scopeTimer!==null)clearTimeout(scopeTimer);scopeTimer=null;scopeUntil=0;expiryKey=null;permission=null}
+        drawPermission();
+        const p={...owner.id,offerId:owner.token,...(selecting?{mode:action}:kind==='grant'?{scopeId:x.scopeId}:
+                      {scopeId:x.scopeId,actionId:x.actionId,accept:action==='accept'})};
+        send('dsh_scope_'+kind,p,(ack,offer)=>{
+          if(!owned()||local!==owner||epoch!==permissionEpoch)return;
+          permissionBusy=false;
+          if(selecting){
+            if(ack==='accepted'&&same(offer,bound)&&offer.mode===action&&typeof offer.scopeId==='string'&&/^[a-f0-9]{32}$/.test(offer.scopeId))receiveScope(offer,started);
+          }else if(permission){permission={...permission,phase:'waiting',actionId:null,action:null,image:null}}
+          drawPermission();pollScope();
+        });
+      };
+    }
+  }
   function drawDshPreview(id,state,command){
     const next=id&&same(id,state)&&Object.hasOwn(stages,state.status)?id:null;
     if(!same(next,bound)){leaveDshPreview();bound=next}
+    if(permission&&(!local||!same(next,bound)||!['awaiting_permissions','scoped'].includes(state?.status)))clearPermission()
     // A successful prepare response may precede the poll that observes its offer.
     // Once actually retired/expired, clear private text and allow a fresh gesture.
     if(local&&!local.used&&((view?.status==='offered'&&state?.status==='ready')||
         performance.now()>=local.until))local=null;
     if(local?.used&&view?.status==='offered'&&state?.status==='ready')local=null;
     view=next?state:null;send=command;
-    if(local&&['cancelled','unavailable'].includes(state?.status))local=null;
+    if(state?.status==='unavailable'||(local?.used&&['expired','cancelled'].includes(state?.status)))local=null;
     renderPreview();
   }
   window.addEventListener?.('pagehide',leaveDshPreview);

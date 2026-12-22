@@ -81,6 +81,14 @@ class _FrameSendCheck:
                 self.cv.wait(left)
             return self.current()
 
+    def ask_again(self):
+        # Used only by the active supervised receiver before EACH request.
+        # It cannot repurpose the first stdio admission or revive a closed frame.
+        with self.cv:
+            if self.pending or not self.asked or self.closed:return False
+            self.asked=self.granted=False
+        return self.ask()
+
     def current(self):
         with self.cv:
             return self.granted and not self.closed and time.monotonic() < self.deadline
