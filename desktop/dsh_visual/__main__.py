@@ -198,7 +198,8 @@ def main(argv=None):
             if stop.is_set():
                 return 1
             model = VisualModel(os.environ["DEEPSEEK_API_KEY"], stop.is_set,
-                                **({"task": task} if task is not None else {}))
+                                **({"task": task, "owner_check": lambda: delegation.responsive(app, task)}
+                                   if task is not None else {}))
             decide = cancellable(model, stop, screen.review_target_is_current)
             status = supervised(goal, screen, decide, stop.is_set, steps=args.steps, wait_polls=6, progress=progress,
                                 allow_input=args.allow_input, target="DeepSeek（含 Files）", fixed_goal=task is not None)

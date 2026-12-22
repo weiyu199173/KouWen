@@ -12,7 +12,7 @@ import secrets
 import sqlite3
 from pathlib import Path
 
-from . import dsh_project
+from . import dsh_project, host_life
 
 MAX_REVISION = (1 << 53) - 1
 _SOURCES = frozenset(("text", "voice"))
@@ -155,17 +155,29 @@ def _project_stamp(db, project):
     return row[0] if row else None
 
 
-def start(app, project, text, *, source="text", expected_stamp=_UNSET):
+def start(app, project, text, *, source="text", expected_stamp=_UNSET, can_tick=None):
     """Explicit new goal retires the prior foreground delegation atomically."""
     _validate(project, text, source)
-    with _db(app, write=True) as (db, path, identity):
-        old = _from_row(_row(db), path, identity, paused=True)
-        stamp = _project_stamp(db, project)
-        if expected_stamp is not _UNSET and stamp != expected_stamp:
-            raise ValueError("project checkpoint changed")
-        task = Delegation(secrets.token_hex(16), 1, project, text, source, path, identity, text, source, stamp)
-        db.execute("""INSERT OR REPLACE INTO dsh_delegation VALUES(1,?,?,?,?,?,?,?,?,1)""",
-                   (task.task_id, task.revision, project, text, source, text, source, task.project_stamp))
+    path, _ = _scope(app)
+    owner = host_life.Owner(path, secrets.token_hex(16), can_tick)
+    try:
+        with _db(app, write=True) as (db, path, identity):
+            old = _from_row(_row(db), path, identity, paused=True)
+            stamp = _project_stamp(db, project)
+            if expected_stamp is not _UNSET and stamp != expected_stamp:
+                raise ValueError("project checkpoint changed")
+            task = Delegation(owner.task_id, 1, project, text, source, path, identity, text, source, stamp)
+            db.execute("""INSERT OR REPLACE INTO dsh_delegation VALUES(1,?,?,?,?,?,?,?,?,1)""",
+                       (task.task_id, task.revision, project, text, source, text, source, task.project_stamp))
+            owner.bind(db)
+        owner.start(app)
+    except BaseException:
+        owner.close()
+        raise
+    previous_owner = getattr(app, "_dsh_live_creator", None)
+    app._dsh_live_creator = owner
+    if previous_owner is not None and previous_owner.task_id == (old.task_id if old else None):
+        previous_owner.close()
     if old is not None:
         _discard_marker(old)
     return task
@@ -177,7 +189,8 @@ def latest(app, project):
         dsh_project.validate(project)
     with _db(app) as (db, path, identity):
         task = _from_row(_row(db), path, identity)
-        if task is not None and task.project_stamp != _project_stamp(db, task.project):
+        if task is not None and (task.project_stamp != _project_stamp(db, task.project)
+                                 or not host_life.valid(db, path, task.task_id)):
             return None
     return task if task is not None and task.project == project and not _marked(task) else None
 
@@ -192,7 +205,8 @@ def current_in(app, db, task):
         if not main or Path(main).resolve() != path.resolve():
             return False
         good = (not _marked(task) and _from_row(_row(db), path, identity) == task
-                and task.project_stamp == _project_stamp(db, task.project))
+                and task.project_stamp == _project_stamp(db, task.project)
+                and host_life.valid(db, path, task.task_id))
         _check(app, path, identity)
         return good and not _marked(task)
     except (OSError, ValueError, sqlite3.Error):
@@ -207,7 +221,7 @@ def state(app, task):
         with _db(app) as (db, path, identity):
             row = _row(db)
             if (_from_row(row, path, identity, paused=True) != task
-                    or task.project_stamp != _project_stamp(db, task.project)):
+                    or not host_life.valid(db, path, task.task_id) or task.project_stamp != _project_stamp(db, task.project)):
                 return None
             return None if _marked(task, "stop") else ("paused" if row[-1] == 2 or _marked(task) else "active")
     except (OSError, ValueError, sqlite3.Error):
@@ -232,6 +246,11 @@ def current(app, task):
         return latest(app, task.project) == task
     except (OSError, ValueError, sqlite3.Error):
         return False
+
+
+def responsive(app, task):
+    """Fresh response by the owner of this exact still-selected task version."""
+    return current(app, task) and host_life.challenge(app, task) and current(app, task)
 
 
 def allow_followup(app, task):
@@ -260,6 +279,7 @@ def revise(app, task, text, *, source="text"):
     _latch(app, task, "pause")
     with _db(app, write=True) as (db, path, identity):
         if (_from_row(_row(db), path, identity, paused=True) != task
+                or not host_life.valid(db, path, task.task_id)
                 or task.revision >= MAX_REVISION or _marked(task, "stop")
                 or task.project_stamp != _project_stamp(db, task.project)):
             raise ValueError("delegation revision retired")
@@ -288,6 +308,13 @@ def pause(app, task):
         return False
 
 
+def close_owned(app, task):
+    """Revoke only the witness created here, never a replacement Host's generation."""
+    local = getattr(app, "_dsh_live_creator", None)
+    if isinstance(task, Delegation) and local is not None and local.task_id == task.task_id:
+        local.close()
+
+
 def revoke(app, task):
     """Retire the exact delegation. No success report for a busy or replaced profile."""
     if not isinstance(task, Delegation):
@@ -299,6 +326,7 @@ def revoke(app, task):
                 return False
             # Stop retains only the identity, not raw user text. No replay.
             db.execute("UPDATE dsh_delegation SET active=0,goal='',original_goal='' WHERE slot=1")
+        close_owned(app, task)
         return True
     except (OSError, ValueError, sqlite3.Error):
         return False

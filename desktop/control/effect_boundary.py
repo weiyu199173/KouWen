@@ -17,6 +17,10 @@ class DispatchReceipt:
         self.reserved = self.reserve is None or self.finish is not None
         return self
 
+    def owner_current(self):
+        check = getattr(self.finish, "owner_current", None)
+        return check is None or check() is True
+
     def __exit__(self, *_):
         if self.finish is not None:
             # Only an explicit normal return/sync proves local submission.

@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import threading
+import time
 
 
 _AGENT_PACKAGE = Path(__file__).resolve().parents[2] / "packages" / "xk-agent"
@@ -82,6 +83,7 @@ class DshGateway:
             self._env["XK_FIXTURE_PORT"] = str(fixture_port)
         self._guard = threading.Lock()
         self._process = None
+        self._draining = {}
         self._owner = None
         self._active = self._scope = self._ticket = None
 
@@ -101,24 +103,37 @@ class DshGateway:
         if process is None:
             return
 
-        def drain():
-            # A large frame may still be blocked in a pipe write. Ensure
-            # closing the buffered stream cannot wait forever for its lock.
-            deadline = threading.Timer(5, process.kill)
-            deadline.daemon = True
-            deadline.start()
+        # Detach the old admission synchronously. Its slot is only reusable
+        # after observing the exact Popen child's exit, not after sending EOF.
+        # This is NOT a statement about remote requests, other descendants,
+        # input-device releases or the effect of an already-posted operation.
+        finished = self._draining[process] = threading.Event()
+        def close_pipe(stream):
             try:
-                process.stdin.close()
-            except OSError:
+                stream.close()
+            except (OSError, ValueError):
                 pass
-            try:
-                process.wait()
-            finally:
-                deadline.cancel()
-            process.stdout.close()
 
-        # Never wait for Node or a pipe while holding the desktop state lock.
-        threading.Thread(target=drain, name="xk-dsh-close", daemon=False).start()
+        def drain():
+            threading.Thread(target=close_pipe, args=(process.stdin,), daemon=True).start()
+            try:
+                try:
+                    result = process.wait(timeout=1.0)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    result = process.wait(timeout=1.0)
+                if type(result) is int:
+                    with self._guard:
+                        self._draining.pop(process, None)
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                pass  # unobserved exit retains its gate (later poll may settle)
+            finally:
+                finished.set()
+            # Buffered readers or inherited pipe writers might still be stuck.
+            # This cannot hold the Host lock or turn a request into a retry.
+            close_pipe(process.stdout)
+
+        threading.Thread(target=drain, name="xk-dsh-close", daemon=True).start()
 
     def reset(self, request_id=None):
         with self._guard:
@@ -157,22 +172,38 @@ class DshGateway:
         metadata = {"taskId": task_id, "revision": revision} if scope is not None else {}
         wire = json.dumps({"id": request_id, **metadata, **content}, ensure_ascii=False).encode() + b"\n"
         ticket = object()
-        with self._guard:
-            if self._active is not None:
-                raise RuntimeError("Busy")
-            restarted = False
-            if self._owner != owner or self._scope != scope:
-                self._reset_locked()
-            elif self._process is not None and self._process.poll() is not None:
-                # Only replace a worker known dead before this new turn. A
-                # failed write/read below is never retried or replayed.
-                self._reset_locked()
-                restarted = True
-            if self._process is None:
-                self._process = self._start()
-                self._owner, self._scope = owner, scope
-            process = self._process
-            self._active, self._ticket = request_id, ticket
+        drain_deadline = time.monotonic() + 2.25
+        restarted = False
+        while True:
+            with self._guard:
+                if self._active is not None:
+                    raise RuntimeError("Busy")
+                if self._owner != owner or self._scope != scope:
+                    self._reset_locked()
+                elif self._process is not None and self._process.poll() is not None:
+                    self._reset_locked()
+                    restarted = True
+                for old in tuple(self._draining):
+                    if type(old.poll()) is int:  # positively observed direct child exit
+                        self._draining.pop(old, None)
+                if not self._draining:
+                    if self._process is None:
+                        self._process = self._start()
+                        self._owner, self._scope = owner, scope
+                    process = self._process
+                    self._active, self._ticket = request_id, ticket
+                    break
+                stopped = next(iter(self._draining.values()))
+            # Wait outside the Host and gateway locks. This explicit new turn
+            # has not been admitted or written; no failed call is replayed.
+            left = drain_deadline-time.monotonic()
+            if left <= 0 or not stopped.wait(left):
+                raise RuntimeError("Previous worker exit unconfirmed")
+            with self._guard:
+                if any(event is stopped and type(old.poll()) is not int for old,event in self._draining.items()):
+                    raise RuntimeError("Previous worker exit unconfirmed")
+            # The one authoritative admit/current check below still occurs
+            # immediately before the first pipe write. Spawn alone sends nothing.
         timer = threading.Timer(timeout, self._reset_ticket, args=(ticket,))
         timer.daemon = True
         timer.start()

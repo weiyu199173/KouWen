@@ -17,6 +17,7 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 import webbrowser
+import weakref
 
 from desktop.assistant import Assistant, ChatEndpoint
 from desktop.assistant import delegation, dsh_project, visual_progress
@@ -744,7 +745,9 @@ class Host:
                 self._dictation_panel.revoke(closing=True)
             with self.lock:
                 if self._task_matches(self._dsh_task):
-                    self._dsh_stop_locked(self._dsh_task)
+                    owned_task = self._dsh_task
+                    delegation.close_owned(self.assistant, owned_task)
+                    self._dsh_stop_locked(owned_task)
                 self._closing = True
                 if self.dsh is not None:
                     self.dsh.reset()
@@ -1683,6 +1686,20 @@ class Host:
             return self._ask_dsh_locked(text, revise=task, source=source)
 
 
+    def _dsh_liveness_probe(self):
+        reference = weakref.ref(self)
+        def ready(task_id):
+            host = reference()
+            if host is None or not host.lock.acquire(blocking=False):
+                return False
+            try:
+                task = host._dsh_task
+                return (not host._closing and task is not None and task.task_id == task_id
+                        and host._dsh_profile is host.assistant and task.project == host.dsh_project)
+            finally:
+                host.lock.release()
+        return ready
+
     def _ask_dsh_locked(self, prompt, note=None, *, revise=None, source="text", fresh=False, task_goal=None):
         gateway = self.dsh
         profile = self.assistant
@@ -1729,7 +1746,8 @@ class Host:
         try:
             task = (delegation.revise(profile, revise, prompt, source=source) if revise is not None else
                     previous if followup else delegation.start(profile, self.dsh_project, task_goal or prompt,
-                                                               source=source, expected_stamp=stamp))
+                                                               source=source, expected_stamp=stamp,
+                                                               can_tick=self._dsh_liveness_probe()))
         except (OSError, ValueError, sqlite3.Error):
             if self._task_matches(previous):
                 self._dsh_paused = True

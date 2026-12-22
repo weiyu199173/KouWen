@@ -7,7 +7,15 @@ const input = createInterface({input:process.stdin, crlfDelay:Infinity})
 // Subscribe before the first await. Host can write immediately after spawn.
 const lines = input[Symbol.asyncIterator]()
 const stop = new AbortController()
-input.once('close', () => stop.abort())
+// An owner's EOF is an immediate veto, not evidence that the SDK has
+// stopped. Bound this direct bridge's own cleanup when the SDK ignores
+// abort. No new request/answer is admitted; remote outcomes stay unknown.
+let eofDeadline: ReturnType<typeof setTimeout> | undefined
+input.once('close', () => {
+  stop.abort()
+  eofDeadline = setTimeout(() => process.exit(1), 1500)
+  eofDeadline.unref()
+})
 const visual = process.env.XK_DSH_SURFACE === 'visual'
 const apiKey = process.env.DEEPSEEK_API_KEY ?? ''
 const testPort = process.env.XK_FIXTURE_PORT
@@ -71,5 +79,6 @@ try {
   if (!stop.signal.aborted) process.exitCode = 1
 } finally {
   input.close()
+  clearTimeout(eofDeadline)
   process.stdin.unref()
 }

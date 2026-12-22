@@ -6,6 +6,7 @@ import re
 from desktop.control.readback import READBACK_NOTICES
 import secrets
 import sqlite3
+import time
 
 from desktop.assistant.session import Assistant
 from desktop.assistant import visual_effects
@@ -188,6 +189,9 @@ def begin(profile_dir, *, dsh=False):
 
 def begin_linked(app, task):
     """Attach to one already confirmed task revision. Never select a successor."""
+    from desktop.assistant import delegation
+    if not delegation.responsive(app, task):
+        raise ValueError("original host unavailable")
     return _begin(app, dsh=True, task=task)
 
 
@@ -291,7 +295,20 @@ def _begin(app, *, dsh, task=None):
             if db is not None:
                 db.close()  # read-only checks in this transaction
 
-    effect_gate.reserve = visual_effects.Journal(app, path, nonce, serial, link, running).reserve
+    journal = visual_effects.Journal(app, path, nonce, serial, link, running)
+    def reserve():
+        finish = journal.reserve()
+        if finish is not None and task is not None:
+            if not delegation.responsive(app, task):
+                finish("not_sent")
+                return None
+            # A long native ready()/display-server delay after the one-shot
+            # owner reply also vetoes the old proposal. No blocking handshake
+            # while holding the X server or the existing SQLite input fence.
+            until = time.monotonic_ns() + 200_000_000
+            finish.owner_current = lambda: time.monotonic_ns() < until and delegation.current(app, task)
+        return finish
+    effect_gate.reserve = reserve
 
     def revoked():
         # A backup restored at the same path may retain the same run nonce.
@@ -310,7 +327,13 @@ def _begin(app, *, dsh, task=None):
         # in the foreground capture, review or stop path.
         sql = f"""UPDATE visual_checkpoint SET outcome=?
             WHERE slot=1 AND nonce=? AND outcome IN ({_LIVE_SLOTS})"""
+        # No old approval or cached heartbeat can publish human-verified
+        # success for a disappeared/frozen owner. Do not hold the writer
+        # while waiting for the owner to acknowledge this inspection.
+        answer_current = (outcome != "user_verified" or task is None or delegation.responsive(app, task))
         def recordable(db):
+            if not answer_current:
+                return False
             if not (selected(db) if task is not None or (dsh and outcome == "user_verified") else owned(db)):
                 return False
             return (outcome != "user_verified" or not db.execute(
@@ -324,7 +347,7 @@ def _begin(app, *, dsh, task=None):
         if not ok and task is not None and not live:
             # An input may already have crossed the local commit gate. Never turn
             # stale success into a verified outcome; only retire our own old nonce.
-            _owned_update(app, path, sql, ("interrupted", nonce, *_LIVE), guard=lambda db: owned(db) and not selected(db))
+            _owned_update(app, path, sql, ("interrupted", nonce, *_LIVE), guard=lambda db: owned(db) and (not selected(db) or not answer_current))
         return ok
 
     record.input_fence = effect_gate

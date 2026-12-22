@@ -45,11 +45,12 @@ def task_goals(task):
 class VisualModel(DshGateway):
     """Reuse the runtime, never the previous image-bearing SDK session."""
 
-    def __init__(self, key, stopped, *, fixture_port=None, task=None):
+    def __init__(self, key, stopped, *, fixture_port=None, task=None, owner_check=None):
         super().__init__(key, fixture_port=fixture_port, runtime_root=os.getenv("XUKONG_DSH_NODE_ROOT"))
         self._env["XK_DSH_SURFACE"] = "visual"
         self._stopped = stopped
         self._task = task
+        self._owner_check = owner_check
 
     def __call__(self, goal, frame, history):
         def current():
@@ -72,9 +73,12 @@ class VisualModel(DshGateway):
         prompt = instructions + "\n" + json.dumps(context, ensure_ascii=False)
         metadata = {} if self._task is None else dict(task_id=self._task.task_id,
                                                       revision=self._task.revision, current=current)
+        def admit():
+            return (current() and (self._task is None or
+                    (self._owner_check is not None and self._owner_check() is True)) and current())
         raw = self._exchange(self, secrets.token_hex(12), {
             "goal": prompt, "png": base64.b64encode(small.png).decode("ascii")
-        }, current, timeout=24, **metadata)
+        }, admit, timeout=24, **metadata)
         if not current():
             raise ValueError("Expired frame")
         decision = proposal(raw, small)
