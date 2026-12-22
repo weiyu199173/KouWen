@@ -1,0 +1,295 @@
+{
+  "schemaVersion": 1,
+  "base": "59171e67ee520556d9580c814b2a7ec160fe3738",
+  "previousBatch": "441301ab741f1562ddd6f2a1cd9e6b91bb9734b1",
+  "status": "research-only. No downloads, installs, activation or acceptance.",
+  "counts": {
+    "files": 17,
+    "newRepos": 15,
+    "rootIndependentGitHubFileReads": 16,
+    "researcherGitilesOnly": 1
+  },
+  "records": [
+    {
+      "block": "B3",
+      "repo": "GNOME/glib",
+      "sha": "e712095f35f4f4d6398eece956869268b8c7c17c",
+      "path": "gio/gdbusnamewatching.c",
+      "license": "LGPL-2.1-or-later",
+      "goals": [
+        "1.6",
+        "1.7"
+      ],
+      "take": "稳定服务名与 unique owner，替换先撤旧新建；断线撤权",
+      "boundary": "仅状态/反例，不用 D-Bus 替代本机授权",
+      "source": "https://github.com/GNOME/glib/blob/e712095f35f4f4d6398eece956869268b8c7c17c/gio/gdbusnamewatching.c#L325-L380",
+      "evidence": "source inspected at fixed revision; actual reuse requires file and dependency licensing review",
+      "id": "W01"
+    },
+    {
+      "block": "B3",
+      "repo": "GNOME/glib",
+      "sha": "e712095f35f4f4d6398eece956869268b8c7c17c",
+      "path": "gio/gcancellable.c",
+      "license": "LGPL-2.1-or-later",
+      "goals": [
+        "1.6",
+        "1.8"
+      ],
+      "take": "撤订等待在途回调退出，禁止回调内自等待",
+      "boundary": "仅清理/故障用例，非设备已释放",
+      "source": "https://github.com/GNOME/glib/blob/e712095f35f4f4d6398eece956869268b8c7c17c/gio/gcancellable.c#L663-L718",
+      "evidence": "source inspected at fixed revision; actual reuse requires file and dependency licensing review",
+      "id": "W02"
+    },
+    {
+      "block": "B3",
+      "repo": "libinput/libei",
+      "sha": "19b64535408aa47abbc8151bc2c925afd6583851",
+      "path": "src/libei-device.c",
+      "license": "MIT file",
+      "goals": [
+        "1.6",
+        "2.2",
+        "6.5"
+      ],
+      "take": "Wayland 合成器可独立暂停每客户端专属设备，paused/resumed",
+      "boundary": "不跨暂停重放；resumed 非新的授权或效果成功",
+      "source": "https://chromium.googlesource.com/external/gitlab.freedesktop.org/libinput/libei/+/refs/tags/1.5.0/src/libei-device.c",
+      "evidence": "source read by researcher at Gitiles tag 1.5.0; root independently verified public official paused/resumed contract; exact file unavailable through root web tool",
+      "id": "W03",
+      "supportingSource": "https://libinput.pages.freedesktop.org/libei/api/group__libei.html"
+    },
+    {
+      "block": "B6",
+      "repo": "tokio-rs/loom",
+      "sha": "d450c264e138d1661721dd194d2dea1bca0e46cb",
+      "path": "src/model.rs",
+      "license": "MIT",
+      "goals": [
+        "1.6",
+        "1.8",
+        "4.6"
+      ],
+      "take": "有界枚举执行交错，路径可复现",
+      "boundary": "不引 Rust、不冒充真实内核",
+      "source": "https://github.com/tokio-rs/loom/blob/d450c264e138d1661721dd194d2dea1bca0e46cb/src/model.rs",
+      "evidence": "source inspected at fixed revision; actual reuse requires file and dependency licensing review",
+      "id": "W04"
+    },
+    {
+      "block": "B2",
+      "repo": "GStreamer/gstreamer",
+      "sha": "1903ec6a5f3c59d06d782f9b021cf6f62ea1af4a",
+      "path": "subprojects/gstreamer/libs/gst/check/gsttestclock.c",
+      "license": "LGPL-2.0-or-later",
+      "goals": [
+        "1.8",
+        "2.3",
+        "3.3"
+      ],
+      "take": "推进时钟与放行具体到期回调分离，确定性迟到/同刻竞争",
+      "boundary": "不代替真实进程，不引整 GStreamer",
+      "source": "https://github.com/GStreamer/gstreamer/blob/1903ec6a5f3c59d06d782f9b021cf6f62ea1af4a/subprojects/gstreamer/libs/gst/check/gsttestclock.c",
+      "evidence": "source inspected at fixed revision; actual reuse requires file and dependency licensing review",
+      "id": "W05"
+    },
+    {
+      "block": "B2",
+      "repo": "GStreamer/gstreamer",
+      "sha": "1903ec6a5f3c59d06d782f9b021cf6f62ea1af4a",
+      "path": "subprojects/gstreamer/gst/gstsegment.c",
+      "license": "LGPL-2.0-or-later",
+      "goals": [
+        "2.3",
+        "3.4"
+      ],
+      "take": "带速率/方向/基点的分段媒体时间换算，片段外拒",
+      "boundary": "媒体 PTS 不直接作宿主新鲜度",
+      "source": "https://github.com/GStreamer/gstreamer/blob/1903ec6a5f3c59d06d782f9b021cf6f62ea1af4a/subprojects/gstreamer/gst/gstsegment.c",
+      "evidence": "source inspected at fixed revision; actual reuse requires file and dependency licensing review",
+      "id": "W06"
+    },
+    {
+      "block": "B2",
+      "repo": "PipeWire/pipewire",
+      "sha": "fe5ee773e1591429603f9ad2cbcec0e13b4d2c7f",
+      "path": "spa/include/spa/buffer/meta.h",
+      "license": "MIT file",
+      "goals": [
+        "2.3",
+        "3.4"
+      ],
+      "take": "spa_meta_header 断流、损坏、缺口、delta 和 seq/pts",
+      "boundary": "候选无效，不能当画面无变化",
+      "source": "https://github.com/PipeWire/pipewire/blob/fe5ee773e1591429603f9ad2cbcec0e13b4d2c7f/spa/include/spa/buffer/meta.h",
+      "evidence": "source inspected at fixed revision; actual reuse requires file and dependency licensing review",
+      "id": "W07"
+    },
+    {
+      "block": "B3",
+      "repo": "KDE/kpipewire",
+      "sha": "0241fb3b2e48af3d4be4e1d71766673e7a4eeb8b",
+      "path": "src/pipewiresourcestream.cpp",
+      "license": "LGPL-2.1-only OR LGPL-3.0-only OR LicenseRef-KDE-Accepted-LGPL",
+      "goals": [
+        "2.3",
+        "3.4",
+        "6.2"
+      ],
+      "take": "同帧消费 damage/PTS、光标热点、损坏否决",
+      "boundary": "仅重观候选，不搬 KDE UI，不当效果",
+      "source": "https://github.com/KDE/kpipewire/blob/0241fb3b2e48af3d4be4e1d71766673e7a4eeb8b/src/pipewiresourcestream.cpp#L695-L755",
+      "evidence": "source inspected at fixed revision; actual reuse requires file and dependency licensing review",
+      "id": "W08"
+    },
+    {
+      "block": "B3",
+      "repo": "obsproject/obs-studio",
+      "sha": "8057a2e642bd3700d3ace9dce987e12d3c99b0b8",
+      "path": "plugins/mac-capture/mac-sck-common.m",
+      "license": "GPL-2.0 root; reference only",
+      "goals": [
+        "2.3",
+        "2.5",
+        "6.2"
+      ],
+      "take": "屏幕帧 contentRect/contentScale/scaleFactor 三项区分逻辑点与像素",
+      "boundary": "不引 OBS，不复制 GPL；不采用显示回退作输入",
+      "source": "https://github.com/obsproject/obs-studio/blob/8057a2e642bd3700d3ace9dce987e12d3c99b0b8/plugins/mac-capture/mac-sck-common.m#L232-L318",
+      "evidence": "source inspected at fixed revision; actual reuse requires file and dependency licensing review",
+      "id": "W09"
+    },
+    {
+      "block": "B2",
+      "repo": "brailcom/speechd",
+      "sha": "6036a5e15bf923cf9d49c33d52d82523149a4cd6",
+      "path": "src/server/speaking.c",
+      "license": "GPL-2.0-or-later; reference only",
+      "goals": [
+        "3.3",
+        "6.5"
+      ],
+      "take": "speaking_stop(uid)/speaking_cancel(uid) 仅停止对应客户端当前播报/排队",
+      "boundary": "不全局静音/打断用户读屏器，不复制 GPL",
+      "source": "https://github.com/brailcom/speechd/blob/6036a5e15bf923cf9d49c33d52d82523149a4cd6/src/server/speaking.c#L505-L608",
+      "evidence": "source inspected at fixed revision; actual reuse requires file and dependency licensing review",
+      "id": "W10"
+    },
+    {
+      "block": "B1",
+      "repo": "open-telemetry/opentelemetry-collector-contrib",
+      "sha": "9e9def8209402974e43375cf9b0cf9defeccad26",
+      "path": "processor/redactionprocessor/processor.go",
+      "license": "Apache-2.0",
+      "goals": [
+        "1.7",
+        "4.1",
+        "7.5"
+      ],
+      "take": "分层允字段、递归 map/slice 审核，合成最终收件检查正文头",
+      "boundary": "ignored/skip/摘要字段/标量未自动拒绝，不启用 OTEL，不是已修泄露",
+      "source": "https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/9e9def8209402974e43375cf9b0cf9defeccad26/processor/redactionprocessor/processor.go",
+      "evidence": "source inspected at fixed revision; actual reuse requires file and dependency licensing review",
+      "id": "W11"
+    },
+    {
+      "block": "B5",
+      "repo": "unicode-org/icu",
+      "sha": "37111b824325da8a7d0500c7073372d2d65c0334",
+      "path": "icu4c/source/common/dictbe.cpp",
+      "license": "Unicode License v3 + third-party/dictionary notices",
+      "goals": [
+        "5.3",
+        "5.4"
+      ],
+      "take": "CjkBreakEngine 将中日文归一化范围映回原始字符串",
+      "boundary": "不直接拷贝字典，优先合法随包 ICU，不把分词当事实",
+      "source": "https://github.com/unicode-org/icu/blob/37111b824325da8a7d0500c7073372d2d65c0334/icu4c/source/common/dictbe.cpp#L1134",
+      "evidence": "source inspected at fixed revision; actual reuse requires file and dependency licensing review",
+      "id": "W12"
+    },
+    {
+      "block": "B5",
+      "repo": "tilgovi/dom-anchor-text-quote",
+      "sha": "b7fa38af4a27c7d3a6e6587bb0ce0ecf0430237f",
+      "path": "src/index.js",
+      "license": "MIT dependencies separate",
+      "goals": [
+        "5.3",
+        "5.4"
+      ],
+      "take": "纯文本引文 exact+prefix+suffix 版本变化时候选重定位",
+      "boundary": "需核原文唯一性、项目、版本；不读纯视觉 DOM",
+      "source": "https://github.com/tilgovi/dom-anchor-text-quote/blob/b7fa38af4a27c7d3a6e6587bb0ce0ecf0430237f/src/index.js",
+      "evidence": "source inspected at fixed revision; actual reuse requires file and dependency licensing review",
+      "id": "W13"
+    },
+    {
+      "block": "B6",
+      "repo": "fgnt/meeteval",
+      "sha": "bd4e1a878dcd40ead241e0e55466315405f85bde",
+      "path": "meeteval/wer/wer/time_constrained.py",
+      "license": "MIT",
+      "goals": [
+        "3.2",
+        "3.3",
+        "3.8"
+      ],
+      "take": "按说话时间、重叠配对计算转写误差，检查旧半句进入新修订",
+      "boundary": "伪词时间非实测，中文分词和否定行动风险单列、不引语料",
+      "source": "https://github.com/fgnt/meeteval/blob/bd4e1a878dcd40ead241e0e55466315405f85bde/meeteval/wer/wer/time_constrained.py",
+      "evidence": "source inspected at fixed revision; actual reuse requires file and dependency licensing review",
+      "id": "W14"
+    },
+    {
+      "block": "B6",
+      "repo": "pyannote/pyannote-metrics",
+      "sha": "c0cf211dc4511b0301f4da23be57d8c2969564ea",
+      "path": "src/pyannote/metrics/detection.py",
+      "license": "MIT",
+      "goals": [
+        "3.2",
+        "3.3",
+        "3.8"
+      ],
+      "take": "DetectionErrorRate 分别计误触与漏触区间",
+      "boundary": "测试平均分不是授权，不引生物识别或权重",
+      "source": "https://github.com/pyannote/pyannote-metrics/blob/c0cf211dc4511b0301f4da23be57d8c2969564ea/src/pyannote/metrics/detection.py",
+      "evidence": "source inspected at fixed revision; actual reuse requires file and dependency licensing review",
+      "id": "W15"
+    },
+    {
+      "block": "B6",
+      "repo": "FSFE/reuse-tool",
+      "sha": "3dc7613625d82c67505bb846316808f84a84703e",
+      "path": "src/reuse/report.py",
+      "license": "GPL-3.0-or-later; separate dev-tool only",
+      "goals": [
+        "7.1",
+        "4.7"
+      ],
+      "take": "按文件查缺失许可、未用许可与无效声明",
+      "boundary": "单独开发工具候选，不合入 MIT 产品，不作法律结论",
+      "source": "https://github.com/FSFE/reuse-tool/blob/3dc7613625d82c67505bb846316808f84a84703e/src/reuse/report.py",
+      "evidence": "source inspected at fixed revision; actual reuse requires file and dependency licensing review",
+      "id": "W16"
+    },
+    {
+      "block": "B6",
+      "repo": "ostreedev/ostree",
+      "sha": "e98c62b35897510969b6d0317e4526a45807c91f",
+      "path": "src/libostree/ostree-sysroot-deploy.c",
+      "license": "LGPL-2.0-or-later",
+      "goals": [
+        "7.5",
+        "7.6"
+      ],
+      "take": "创建完整新一代，最后切换可启动指针",
+      "boundary": "只借两阶段发布，非数据/外部副作用回滚，不引系统引导",
+      "source": "https://github.com/ostreedev/ostree/blob/e98c62b35897510969b6d0317e4526a45807c91f/src/libostree/ostree-sysroot-deploy.c",
+      "evidence": "source inspected at fixed revision; actual reuse requires file and dependency licensing review",
+      "id": "W17"
+    }
+  ]
+}
