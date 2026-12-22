@@ -1,0 +1,203 @@
+{
+  "schemaVersion": 1,
+  "mainBase": "6d421c246c341f9dc9ce85ea16622c883e1b91d2",
+  "previousBatch": "68b4a7c0e0022944a7e88415ed7fdee8fad68a0f",
+  "state": "source research only; no code copied/installed/run/activated; no milestone change",
+  "counts": {
+    "files": 12,
+    "repos": 12,
+    "recheckedPaths": 12
+  },
+  "records": [
+    {
+      "block": "B1",
+      "repo": "kubernetes/apiserver",
+      "sha": "6cf60905845f0997abb9b3dafc078c7b87d94cfa",
+      "path": "pkg/storage/interfaces.go",
+      "license": "Apache-2.0",
+      "goals": [
+        "1.7",
+        "1.8"
+      ],
+      "take": "Preconditions.Check 分别比较活实例 UID、版本",
+      "boundary": "nil 可跳过不照搬，非已发现 bug；不引 Kubernetes",
+      "source": "https://github.com/kubernetes/apiserver/blob/6cf60905845f0997abb9b3dafc078c7b87d94cfa/pkg/storage/interfaces.go#L130-L170",
+      "id": "W4-01"
+    },
+    {
+      "block": "B4",
+      "repo": "capnproto/capnproto",
+      "sha": "b1dd448f0d1df967b8381e1976d8592876c706db",
+      "path": "c++/src/capnp/membrane.h",
+      "license": "MIT file",
+      "goals": [
+        "1.7",
+        "4.3"
+      ],
+      "take": "onRevoked/allowFdPassthrough 使返回/传入派生能力也受撤销域约束",
+      "boundary": "裸 FD 交出无法由 wrapper 收回，不引 C++ IPC",
+      "source": "https://github.com/capnproto/capnproto/blob/b1dd448f0d1df967b8381e1976d8592876c706db/c++/src/capnp/membrane.h#L98-L148",
+      "id": "W4-02"
+    },
+    {
+      "block": "B2",
+      "repo": "Kotlin/kotlinx.coroutines",
+      "sha": "c4b492a719ab8e944c183cb7f00d8ba494fc2715",
+      "path": "kotlinx-coroutines-core/common/src/CancellableContinuationImpl.kt",
+      "license": "Apache-2.0",
+      "goals": [
+        "1.7",
+        "3.3"
+      ],
+      "take": "已生成但未交付结果撤销要恰好一次清理、零最终动作",
+      "boundary": "只借调度用例，不引 Kotlin",
+      "source": "https://github.com/Kotlin/kotlinx.coroutines/blob/c4b492a719ab8e944c183cb7f00d8ba494fc2715/kotlinx-coroutines-core/common/src/CancellableContinuationImpl.kt#L493-L517",
+      "id": "W4-03"
+    },
+    {
+      "block": "B1",
+      "repo": "cedar-policy/cedar",
+      "sha": "02bc0852b5e2e2d5b1d74085cda36382284b84e2",
+      "path": "cedar-policy-core/src/authorizer.rs",
+      "license": "Apache-2.0",
+      "goals": [
+        "1.7",
+        "4.1"
+      ],
+      "take": "permit 与求值失败 forbid 的真值表",
+      "boundary": "KouWen 风险决策遇错/缺项先拒，不采用 Cedar 默认",
+      "source": "https://github.com/cedar-policy/cedar/blob/02bc0852b5e2e2d5b1d74085cda36382284b84e2/cedar-policy-core/src/authorizer.rs#L211-L264",
+      "id": "W4-04"
+    },
+    {
+      "block": "B1",
+      "repo": "nodejs/undici",
+      "sha": "685ab2a180b0eaf1c72529aee634856f9477f612",
+      "path": "lib/handler/redirect-handler.js",
+      "license": "MIT",
+      "goals": [
+        "1.7",
+        "3.1",
+        "4.4"
+      ],
+      "take": "307/308 重定向可能再次送正文，仅去敏感头不足",
+      "boundary": "目的服务授权绑定；未证 DSH 使用此路径",
+      "source": "https://github.com/nodejs/undici/blob/685ab2a180b0eaf1c72529aee634856f9477f612/lib/handler/redirect-handler.js#L75-L177",
+      "id": "W4-05"
+    },
+    {
+      "block": "B1",
+      "repo": "grpc/grpc-go",
+      "sha": "80aaccd1c86767b29ba11a7a2486a4c6a5fba51b",
+      "path": "stream.go",
+      "license": "Apache-2.0",
+      "goals": [
+        "1.5",
+        "1.7",
+        "4.2"
+      ],
+      "take": "attempt commit 后丢 replayBuffer，透明 retry 与普通 retry 不同",
+      "boundary": "记录实际末端次数，不引 gRPC 或将 transport commit 当成功",
+      "source": "https://github.com/grpc/grpc-go/blob/80aaccd1c86767b29ba11a7a2486a4c6a5fba51b/stream.go#L792-L839",
+      "id": "W4-06"
+    },
+    {
+      "block": "B3",
+      "repo": "pqrs-org/Karabiner-Elements",
+      "sha": "61287503e9104994ab1f79327a3993ff0e824adc",
+      "path": "src/share/pointing_button_manager.hpp",
+      "license": "Unlicense root, own file; deps separate",
+      "goals": [
+        "3.6",
+        "6.5"
+      ],
+      "take": "同设备 ID/按键/press_id 配对，断开仅清自己的键",
+      "boundary": "不带 press_id 宽松配对不可用作归属，不装驱动",
+      "source": "https://github.com/pqrs-org/Karabiner-Elements/blob/61287503e9104994ab1f79327a3993ff0e824adc/src/share/pointing_button_manager.hpp#L59-L108",
+      "id": "W4-07"
+    },
+    {
+      "block": "B3",
+      "repo": "microsoft/PowerToys",
+      "sha": "37b0f11a3d933f1227828e1cb70d570d434f42e1",
+      "path": "src/modules/keyboardmanager/KeyboardManagerEngineLibrary/KeyboardEventHandlers.cpp",
+      "license": "MIT",
+      "goals": [
+        "3.6",
+        "6.5"
+      ],
+      "take": "仅一次按键与组合键分离，替代注入被拒不无声吞掉真人输入",
+      "boundary": "不装全局 hook/强截、标志非身份；UIPI 拒绝应暂停",
+      "source": "https://github.com/microsoft/PowerToys/blob/37b0f11a3d933f1227828e1cb70d570d434f42e1/src/modules/keyboardmanager/KeyboardManagerEngineLibrary/KeyboardEventHandlers.cpp#L278-L340",
+      "id": "W4-08"
+    },
+    {
+      "block": "B6",
+      "repo": "scikit-learn/scikit-learn",
+      "sha": "f8b5af7c3b8b4187b2f27417239a2cfda7e332d9",
+      "path": "sklearn/model_selection/_split.py",
+      "license": "BSD-3-Clause",
+      "goals": [
+        "2.8",
+        "6.8",
+        "7.7"
+      ],
+      "take": "按应用家族/会话分组划分盲测",
+      "boundary": "不可随机拆相邻帧，多折组可重叠；冻结一次封存",
+      "source": "https://github.com/scikit-learn/scikit-learn/blob/f8b5af7c3b8b4187b2f27417239a2cfda7e332d9/sklearn/model_selection/_split.py#L2066-L2165",
+      "id": "W4-09"
+    },
+    {
+      "block": "B6",
+      "repo": "restic/restic",
+      "sha": "20a603e98f42a64b56015d9ca8d88ce78440edc8",
+      "path": "internal/restorer/restorer.go",
+      "license": "BSD-2-Clause",
+      "goals": [
+        "5.5",
+        "7.5"
+      ],
+      "take": "恢复计划、覆盖/删除授权、写入、独立读回分离",
+      "boundary": "VerifyFiles 仅本次普通文件，非完整档案；不接网络后端或删除默认许可",
+      "source": "https://github.com/restic/restic/blob/20a603e98f42a64b56015d9ca8d88ce78440edc8/internal/restorer/restorer.go#L641-L700",
+      "id": "W4-10"
+    },
+    {
+      "block": "B6",
+      "repo": "libarchive/libarchive",
+      "sha": "2d3a853910193791ca11e71784542603e17f4924",
+      "path": "libarchive/archive_write_disk_posix.c",
+      "license": "Modified two-clause BSD file; retain notice",
+      "goals": [
+        "5.5",
+        "7.5",
+        "7.6"
+      ],
+      "take": "安全写与解包路径策略分离，独立空暂存按类型/路径/清单验收再切换",
+      "boundary": "无 symlink 需求先禁；Windows 另证，不接所有格式",
+      "source": "https://github.com/libarchive/libarchive/blob/2d3a853910193791ca11e71784542603e17f4924/libarchive/archive_write_disk_posix.c#L3252-L3310",
+      "id": "W4-11"
+    },
+    {
+      "block": "B6",
+      "repo": "bazelbuild/rules_pkg",
+      "sha": "9b20f87d5eb1afc2e1e4856fc791d72ada3af947",
+      "path": "pkg/private/zip/build_zip.py",
+      "license": "Apache-2.0",
+      "goals": [
+        "7.1",
+        "7.2"
+      ],
+      "take": "固定 UTC/ZIP 时间、清单顺序、权限及压缩器版，比较未签名产物",
+      "boundary": "读取宿主可执行位，非即跨平台可复现，不换 Bazel/不签名发布",
+      "source": "https://github.com/bazelbuild/rules_pkg/blob/9b20f87d5eb1afc2e1e4856fc791d72ada3af947/pkg/private/zip/build_zip.py#L198-L259",
+      "id": "W4-12"
+    }
+  ],
+  "notices": [
+    "官方 DSH rc.4 Messages 和 Files 源码均指定 redirect:'error'；通用 Undici 路由转发是对照用例，非已证实项目漏洞。",
+    "Cedar 对错误策略有跳过行为，不能直接移植默认；扣除未知/错误授权优先。",
+    "授权与外部效果必须绑定同一实例、修订、接收方；网络传输 commit、单个设备事件、模型完成均不证明目标已经完成。",
+    "候选许可仅源码线索，接入检查实际文件/依赖，未经验证或不需要的库不安装。"
+  ]
+}
