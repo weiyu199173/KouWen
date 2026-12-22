@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import base64
 import io
 import secrets
+import sqlite3
 import sys
 import threading
 import time
@@ -48,8 +49,9 @@ def target(screen):
 class BoundScreen:
     """Never grab a replacement target to determine whether it has changed."""
     requires_target_scope=True
-    def __init__(self,screen,bound,live,input_enabled,present,owner):
+    def __init__(self,screen,bound,live,input_enabled,present,owner,uncertain):
         self.owner=owner
+        self.uncertain=uncertain
         self.present=present
         self.raw,self.bound,self.live,self.input_enabled=screen,bound,live,input_enabled
     @property
@@ -79,7 +81,16 @@ class BoundScreen:
         f=getattr(self.raw,'supports_visible_text',None)
         return self.input_enabled and self.current() and callable(f) and f(frame,text)
     def apply(self,frame,choice,stopped):
-        return self.input_enabled and self.present() and self.current() and self.raw.apply(frame,choice,lambda:stopped() or not self.live())
+        if not self.input_enabled or not self.present() or not self.current():return False
+        from desktop.control.loop import InputOutcomeUnknown
+        try:
+            return self.raw.apply(frame,choice,lambda:stopped() or not self.live())
+        except (InputOutcomeUnknown,sqlite3.Error):
+            # A receipt commit can fail after the OS boundary. Keep the written
+            # intent in the P0 ledger; no reissue, no blocking retry, no invented
+            # durable 'unknown' or success. A separate local projection is a warning.
+            self.uncertain()
+            raise
 
 
 @dataclass(eq=False)
@@ -100,6 +111,7 @@ class Scope:
     action_reply:bool|None=None
     action_until:float=0.
     answer:threading.Event=field(default_factory=threading.Event,repr=False)
+    uncertain_input:bool=False
     used:bool=False
     # Private observing page only: absence is a veto, presence is NOT consent.
     page_until:float=0.
@@ -124,7 +136,7 @@ class Scope:
             routePaths=list(dest.paths) if dest is not None and self.mode!='local' else [],
             target=(f'显示器 {surface.display}（{surface.width}×{surface.height}），前台窗口 {surface.focus}'
                     if surface else None),image=self.image,outcome=self.outcome,
-            action=self.action,actionId=self.action_proof)
+            action=self.action,actionId=self.action_proof,uncertainInput=self.uncertain_input)
         return result
 
 BASE={'kind','taskId','revision','offerId'}
@@ -173,14 +185,17 @@ def scope_command(lane,h,p):
                         remaining=(s.active_until if s.used else s.deadline)-time.monotonic()
                         if remaining<=0:
                             s.retire();s.phase='expired';return
-                    s.stop.wait(remaining)
+                        if (s.used and time.monotonic()>=s.page_until and
+                                (s.phase in ('accepted','step','observation') or s.uncertain_input)):
+                            s.retire();s.phase='disconnected';return
+                    s.stop.wait(min(remaining,.25))
             launch(expire)
             launch(selected)
             return {'permissionScope':s.detail(a)}
         if s is None:return None
         if s.provider is not lane._platform or (s.mode!='local' and s.provider.destination is not s.destination):
             s.retire();s.phase='cancelled'
-        if s.used and s.phase in ('accepted','step','observation') and time.monotonic()>=s.page_until:
+        if s.used and (s.phase in ('accepted','step','observation') or s.uncertain_input) and time.monotonic()>=s.page_until:
             s.retire();s.phase='disconnected'
         if kind=='dsh_scope_read':
             if 'scopeId' in p:
@@ -262,7 +277,10 @@ def operate(lane,h,a,s):
         def source():
             if not present() or not active():raise PermissionError
             with s.provider.screen_lease(),closing(s.provider.open()) as raw:
-                screen=BoundScreen(raw,s.surface,active,s.mode=='input',present,lambda:delegation.responsive(a.app,a.task))
+                def uncertain():
+                    with h.lock:s.uncertain_input=True
+                screen=BoundScreen(raw,s.surface,active,s.mode=='input',present,
+                                   lambda:delegation.responsive(a.app,a.task),uncertain)
                 if not screen.current():raise PermissionError('original foreground required')
                 def make_model(stop,bound,owner_check):
                     if not active():raise PermissionError

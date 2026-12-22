@@ -245,7 +245,7 @@
     const old=permission;clearPermission();
     // Retire the epoch, including in-flight reads. No old image, proposal,
     // scope token or target detail remains usable after tab suspension.
-    permission={taskId:old.taskId,revision:old.revision,mode:old.mode,phase:'expired'};
+    permission={taskId:old.taskId,revision:old.revision,mode:old.mode,phase:'expired',uncertainInput:old.uncertainInput===true};
     drawPermission();return true;
   }
   function receiveScope(x,started){
@@ -291,7 +291,7 @@
       return (names[a.action]||'未识别的提议')+args+'。画面依据：'+(a.evidence||'未提供')+'。预期变化：'+(a.expected||'未提供');
     };
     let msg='';
-    if(x?.phase==='expired'){msg='本次核对或许可已过期，已隐藏画面，不能确认或继续。已发出的内容不能撤回。'}else if(x){
+    if(x?.phase==='expired'){msg='本次核对或许可已过期，已隐藏画面，不能确认或继续。已发出的内容不能撤回。'+(x.uncertainInput===true?'此笔输入可能已执行，先核实，不要重试。':'')}else if(x){
       const target=x.target||'尚未取得前台范围';let what='';
       if(x.phase==='selecting')what='只核对窗口身份，请切到目标，再返回此处；尚未读取或发送。';
       else if(x.phase==='offered')what='尚未授权。核对后如同意，请在 3 秒内切回同一窗口；不自动激活窗口。';
@@ -311,6 +311,7 @@
            '。Files 可先上传（原 SDK 请求 7 天后过期，不保证届时删除）；Messages 可引用文件或在同一服务内联同图。':'正式云通道已关闭。原 SDK 的 DeepSeek 接口包括 api.deepseek.com/models（凭据查询模型列表）、/anthropic/v1/files 与 /anthropic/v1/messages；本次不准向其发出请求。')+
           '范围包括整屏图、目标及本轮动作历史、服务识别字段；正式服务可能留存及计费，不能保证删除、免费或撤回。')+
         '核对票最长 30 秒；确认后最多 90 秒，不续期。原核对页须保持可见，不必一直聚焦；关页或失联即停止新增操作。'+what+
+        (x.uncertainInput===true?' 此笔输入可能已执行，最终回执不确定；先在原目标核实，不要重试。':'')+
         (x.action?' 模型提议（不是授权）：'+proposalText(x.action):'');
     }
     const detail=$('dsh-scope-detail');if(detail)detail.textContent=box.hidden?'':msg;

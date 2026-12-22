@@ -104,7 +104,7 @@ class PetScope(unittest.TestCase):
             while not done.wait(.21):
                 token=self.watch_token
                 scope=self.call('dsh_scope_read',scopeId=token) if token else None
-                if scope and (nonce:=scope['permissionScope']['presenceId']):
+                if not done.is_set() and scope and (nonce:=scope['permissionScope']['presenceId']):
                     self.call('dsh_scope_presence',scopeId=token,presenceId=nonce)
         th=threading.Thread(target=poll,daemon=True);th.start()
         self.addCleanup(th.join,1);self.addCleanup(done.set)
@@ -158,7 +158,7 @@ class PetScope(unittest.TestCase):
         self.assertEqual(self.call('dsh_scope_grant',scopeId=token),{})
         self.assertIsNone(self.call('dsh_scope_grant',scopeId=token))
         self.assertIsNone(self.call('dsh_scope_step',scopeId=token,actionId=token,accept=True))
-        self.wait(lambda:self.call('dsh_scope_read')['permissionScope']['phase']=='step')
+        self.wait(lambda:self.host._pet_preview.attempt.scope.phase=='step')
         action=self.call('dsh_scope_read')['permissionScope']['actionId']
         self.assertEqual(self.call('dsh_scope_step',scopeId=token,actionId=action,accept=False),{})
         self.assertIsNone(self.call('dsh_scope_step',scopeId=token,actionId=action,accept=True))
@@ -218,13 +218,41 @@ class PetScope(unittest.TestCase):
             raise OSError('synthetic unconfirmed post')
         self.io.send.side_effect=uncertain
         self.assertEqual(self.call('dsh_scope_grant',scopeId=token),{})
-        self.wait(lambda:self.call('dsh_scope_read')['permissionScope']['phase']=='step')
+        self.wait(lambda:self.host._pet_preview.attempt.scope.phase=='step')
         action=self.call('dsh_scope_read')['permissionScope']['actionId']
         self.assertEqual(self.call('dsh_scope_step',scopeId=token,actionId=action,accept=True),{})
         self.assertTrue(attempted.wait(3))
-        self.wait(lambda:self.call('dsh_scope_read')['permissionScope']['phase']=='disconnected')
+        # This page was killed: it cannot issue further private reads, including while
+        # the device receipt transaction is committing. Observe the worker externally.
+        self.wait(lambda:self.host._pet_preview.attempt.scope.phase=='disconnected')
         time.sleep(.2)
         self.assertEqual(self.counters(),counts[0])
         self.assertEqual(counts[0][1:],(2,1))
         with sqlite3.connect(self.app.path) as db:
             self.assertEqual(db.execute('SELECT state FROM visual_input_receipt').fetchall(),[('unknown',)])
+
+    @unittest.skipUnless(SDK.is_dir(),'locked local SDK not installed')
+    def test_receipt_commit_locked_keeps_intent_and_explicit_unknown_without_reissue(self):
+        import sqlite3,time
+        self.bind();token=self.prepared('input');end_watch=self.watching();attempted=threading.Event();counts=[]
+        reader=sqlite3.connect(self.app.path,check_same_thread=False,timeout=0)
+        self.addCleanup(reader.close)
+        def hold_reader(*_):
+            reader.execute('BEGIN')
+            reader.execute('SELECT state FROM visual_input_receipt').fetchall()
+            counts.append(self.counters());end_watch.set();attempted.set()
+            raise OSError('uncertain simulated submission')
+        self.io.send.side_effect=hold_reader
+        self.assertEqual(self.call('dsh_scope_grant',scopeId=token),{})
+        self.wait(lambda:self.host._pet_preview.attempt.scope.phase=='step')
+        action=self.call('dsh_scope_read')['permissionScope']['actionId']
+        self.assertEqual(self.call('dsh_scope_step',scopeId=token,actionId=action,accept=True),{})
+        self.assertTrue(attempted.wait(3))
+        self.wait(lambda:self.host._pet_preview.attempt.scope.uncertain_input)
+        self.assertEqual(reader.execute('SELECT state FROM visual_input_receipt').fetchall(),[('intent',)])
+        reader.rollback()
+        self.wait(lambda:self.host._pet_preview.attempt.scope.phase=='disconnected')
+        view=self.call('dsh_scope_read')['permissionScope']
+        self.assertTrue(view['uncertainInput']);self.assertIsNone(view['image']);self.assertIsNone(view['actionId'])
+        self.assertEqual(self.counters(),counts[0]);self.assertEqual(counts[0][1:],(2,1))
+        self.assertEqual(reader.execute('SELECT state FROM visual_input_receipt').fetchall(),[('intent',)])
