@@ -151,12 +151,25 @@ def scope_command(lane,h,p):
                   {'scopeId','actionId','accept'} if kind=='dsh_scope_step' else
                   {'scopeId'} if kind in ('dsh_scope_grant','dsh_scope_discard') else set())
     if set(p)!=fields and not(kind=='dsh_scope_read' and set(p)==BASE|{'scopeId'}):return None
+    if kind == 'dsh_scope_read':
+        # Never hold up cancellation while SQLite is finishing a write.
+        with h.lock:
+            pending = lane.attempt
+            if pending is None or pending.stop.is_set() or not proof(pending.proof, p['offerId']):
+                return None
+            pending_scope = pending.scope
+            if pending_scope is None:
+                return None
+        if not delegation.projection_ready(pending.app, pending.task):
+            return None
     with h.lock:
         t=h._dsh_task
         if not lane.matches(h,t) or type(p['revision']) is not int or p['revision']!=t.revision or p['taskId']!=t.task_id:return None
         a=lane.current(h,t)
         if a is None or not a.started or a.stop.is_set() or not proof(a.proof,p['offerId']):return None
         s=a.scope
+        if kind == 'dsh_scope_read' and (a is not pending or s is not pending_scope):
+            return None
         if s and s.phase not in ('cancelled','expired') and ((not s.used and time.monotonic()>=s.deadline) or
                     (s.used and time.monotonic()>=s.active_until)):
             s.retire();s.phase='expired'
@@ -166,7 +179,13 @@ def scope_command(lane,h,p):
             if s and s.used and s.phase not in ('local_viewed','unavailable','expired'):return None
             if s:s.retire()
             plat=lane._platform
-            s=a.scope=Scope(mode,plat,plat.destination,time.monotonic()+30)
+            # Mode changes cannot renew an unapproved 2.1 offer.
+            deadline = time.monotonic() + 30
+            if a.status == 'awaiting_permissions':
+                deadline = min(deadline, a.deadline)
+            if time.monotonic() >= deadline:
+                return None
+            s=a.scope=Scope(mode,plat,plat.destination,deadline)
             def selected():
                 try:
                     if mode!='local' and s.destination is None:raise PermissionError('remote not commissioned')
@@ -219,7 +238,13 @@ def scope_command(lane,h,p):
             return {}
         if (s.used or s.phase!='offered' or not live_locked(lane,h,a,s)
                 or not delegation.allow_followup(a.app,t)):return None
-        a.status='scoped';s.used=True;s.phase='accepted';s.active_until=time.monotonic()+90;s.page_until=time.monotonic()+1.5
+        # A slow final ledger check cannot turn an expired offer into a grant.
+        now = time.monotonic()
+        if now >= s.deadline:
+            s.retire()
+            s.phase = 'expired'
+            return None
+        a.status='scoped';s.used=True;s.phase='accepted';s.active_until=now+90;s.page_until=now+1.5
         launch(lambda:operate(lane,h,a,s))
         return {}
 

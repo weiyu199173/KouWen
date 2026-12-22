@@ -201,7 +201,9 @@
       ? '项目：'+(local.project??'默认项目')+' · 修订 '+bound.revision+'。'+
         (local.original!==local.goal?'原始目标（仅作上下文）：'+local.original+'。':'')+
         '本次目标：'+local.goal+'。仅关联本机委托；不采集屏幕、不发送、不输入。'
-      : stages[status]??'未取得本机状态。';
+      : status==='awaiting_permissions'&&view?.scopeAvailable!==true
+        ? stages[status]+' 当前环境未开放看屏、发送或输入，可取消本次核对。'
+        : stages[status]??'未取得本机状态。';
     drawPermission();
     for(const [button,action] of [[prepare,'prepare'],[start,'start'],[cancel,'cancel']]){
       const arm=e=>{pressed=e.isTrusted&&visible()&&!button.hidden&&!button.disabled&&bound?

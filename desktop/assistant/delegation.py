@@ -100,10 +100,13 @@ def _validate(project, goal, source):
 
 
 @contextmanager
-def _db(app, *, write=False):
+def _db(app, *, write=False, projection=False):
     path, identity = _scope(app)
     mode = "rw" if write else "ro"
-    with closing(sqlite3.connect(path.as_uri()+"?mode="+mode, uri=True, timeout=0)) as db:
+    # Only the private status poll may wait briefly for a committing writer.
+    # Never delay a stop, write, admission, or device/transport witness.
+    timeout = .020 if projection and not write else 0
+    with closing(sqlite3.connect(path.as_uri()+"?mode="+mode, uri=True, timeout=timeout)) as db:
         if write:
             # Keep the UI/local stop path bounded; failure is not a successful revoke.
             db.execute("PRAGMA secure_delete=ON")
@@ -181,6 +184,15 @@ def start(app, project, text, *, source="text", expected_stamp=_UNSET, can_tick=
     if old is not None:
         _discard_marker(old)
     return task
+
+
+def projection_ready(app, task):
+    """Wait outside the Host lock. The caller must revalidate under that lock."""
+    try:
+        with _db(app, projection=True) as (db, _, __):
+            return current_in(app, db, task)
+    except (OSError, ValueError, sqlite3.Error):
+        return False
 
 
 def latest(app, project):
