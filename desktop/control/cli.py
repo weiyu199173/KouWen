@@ -386,7 +386,7 @@ def main(argv=None, *, begin_progress=None):
                 print("实验模式：仅在等待模型时，启动终端的 Ctrl+Z 会作废旧请求并改口，而非挂起。"
                       "其他阶段保留终端原行为；Ctrl+C 停止。", flush=True)
             if begin_progress is not None:
-                print("已选择在指定桌宠档案记录本次最新状态；不保存目标原文、画面、输入或授权。")
+                print("已选择本机进度档案：保留最新阶段及逐轮最小输入回执，可按轮查看、忘掉。未知不重发。不保存画面、键值、目标原文或可复用授权。")
             goal = input("输入任务，回车后 3 秒开始采集，留空退出：").strip()
             if not goal:
                 return 0

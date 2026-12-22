@@ -99,7 +99,7 @@ def main(argv=None):
     mode.add_argument("--upload-screen-to-files", action="store_true",
                       help="允许向 DeepSeek Files 和模型发送整屏、目标与动作历史，可能留存及计费")
     p.add_argument("--allow-input", action="store_true", help="逐步人工确认后允许输入")
-    p.add_argument("--progress-profile", type=Path, help="与桌宠共用本机档案，记录阶段并接收按编号停止")
+    p.add_argument("--progress-profile", type=Path, help="与桌宠共用本机档案，保存阶段与最小动作回执，可按轮查询、遗忘或停止")
     p.add_argument("--delegation-project", metavar="PROJECT",
                    help="仅本次：选取同档案该项目的活动 DSH 委托，在本机核对原文及修订后使用")
     p.add_argument("--steps", type=int, choices=range(1, 13), default=4)
@@ -114,6 +114,9 @@ def main(argv=None):
         p.error("只有真实模型模式可以记录任务进度")
     if args.delegation_project is not None and not (args.progress_profile and args.upload_screen_to_files):
         p.error("--delegation-project 需要明确选择 --progress-profile 和 --upload-screen-to-files")
+    if args.progress_profile:
+        print("已选择本机进度档案：保留最新阶段及逐轮最小输入回执，可按轮查看、忘掉。"
+              "未知不重发。不保存画面、键值、目标原文或可复用授权到动作账本。")
     stop = Stop()
     app = task = None
     record = model = None
