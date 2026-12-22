@@ -61,7 +61,9 @@
 
 `site/llms.txt` 按 llms.txt 约定提供单一 H1、项目摘要和分组的 Markdown 绝对链接，部署路径为官网根目录 `/llms.txt`。内容覆盖项目定位、四大核心、当前可体验范围、尚未完成事项、安全隐私、技术证据、AI 引用规则、贡献入口和第三方许可。
 
-正式公开域名尚未配置，因此文件只使用可核验的 GitHub 地址，不猜测 `github.io` 或其他官网 URL。状态问题指向 `CORE-STATUS.md`，安装问题指向 README，未来能力指向路线图；明确禁止把概念演示、模拟服务、目标平台和测试数量写成正式能力。仓库根目录没有统一许可证文件，文件也明确要求模型不得擅自宣称整体许可。
+历史记录原文（仅所述旧基线）：正式公开域名尚未配置，因此文件只使用可核验的 GitHub 地址，不猜测 `github.io` 或其他官网 URL。状态问题指向 `CORE-STATUS.md`，安装问题指向 README，未来能力指向路线图；明确禁止把概念演示、模拟服务、目标平台和测试数量写成正式能力。仓库根目录没有统一许可证文件，文件也明确要求模型不得擅自宣称整体许可。
+
+> 当前开发状态见 [PROJECT-STATUS](PROJECT-STATUS.md)，现行开工顺序见 [TASKS](../TASKS.md)，官网地址见 [README](../README.md)，原创许可见 [LICENSE](../LICENSE)。历史事实保留于[冻结原文](https://github.com/weiyu199173/KouWen/blob/54e2aece3c264460c35c49fd105273a4bf97a04c/docs/OFFICIAL-HOME.md)。
 
 ## 验证
 

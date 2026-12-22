@@ -27,7 +27,7 @@ git show FETCH_HEAD:START-HERE.md
 | 此刻先做什么 | [TASKS.md](TASKS.md) 开头的阶段和具体任务。用户本次明确范围优先。未指定可选题，不用等待派单 |
 | 到底完成了什么 | [主线实证状态](docs/PROJECT-STATUS.md)：锁定代码、实际入口、验证级别、失败与剩余问题。比对其中基线与最新 main 差异；[早期审计](docs/FLAGSHIP-AUDIT.md)是历史证据 |
 | 目标怎么实现 | [架构](ARCHITECTURE.md)、[DSH](docs/DSH.md)。设计不能证明功能已上线 |
-| 该找哪份文件、旧资料是什么 | [仓库索引](docs/REPOSITORY-MAP.md)，旧路线、专用演示与迁移前版本只作对照 |
+| 该找哪份文件、旧资料是什么 | [仓库索引](docs/REPOSITORY-MAP.md)，旧路线、专用演示与迁移前版本只作对照；获准清理的历史原路径与恢复方法见 [A 组清理记录](docs/CLEANUP-20261222.md) |
 | 我能改什么，怎么验收 | [AGENTS.md](AGENTS.md)、[贡献流程](CONTRIBUTING.md)、[模型与工具边界](docs/MODEL-FIRST.md) |
 
 ### 上下文恢复的最小状态

@@ -38,9 +38,9 @@ python3 -m desktop.scheduler --db "$PROFILE/watch-watch-1.sqlite3" --project lab
 
 再次查询可区分调度器接收停止和原工作进程完成在途处理。后者需要启动时启用 `--worker-drain-evidence`。两者均不能证明进程已经退出或采屏设备已释放。监看停止后，独立简报计划仍可运行。用「查看观察续办 lab watch-1」核对分段生成情况。采样失败只保留次数及首末记录时点，缺少失败凭据不能证明没有漏采。
 
-Linux 正式监看要求本地 X11、Pillow XCB、Tesseract 和私有档案。预检不抓屏，实际启动还会试抓一次，Wayland 暂不支持。本地测试窗口的隔离要求详见 [Linux 验收](../docs/LINUX-FIRST.md)。
+Linux 正式监看要求本地 X11、Pillow XCB、Tesseract 和私有档案。预检不抓屏，实际启动还会试抓一次，Wayland 暂不支持。本地测试窗口的隔离要求详见 [Linux 验收](https://github.com/weiyu199173/KouWen/blob/54e2aece3c264460c35c49fd105273a4bf97a04c/docs/LINUX-FIRST.md)。
 
-独立控制沿用 [调度器命令](../docs/experiments/P12-P13-TASK-HANDOVER.md)。例如将下面 TASK_ID 替换为第一行 monitor.taskId，按 snapshot 的 taskRevision 填入版本。恢复用 resume，终止用 stop，每次新操作换新 operation_id。暂停监看时仍能出简报。暂停简报时仍会采样。普通停止按钮和关闭桌宠都不会终止独立进程。
+独立控制沿用 [调度器命令](https://github.com/weiyu199173/KouWen/blob/54e2aece3c264460c35c49fd105273a4bf97a04c/docs/experiments/P12-P13-TASK-HANDOVER.md)。例如将下面 TASK_ID 替换为第一行 monitor.taskId，按 snapshot 的 taskRevision 填入版本。恢复用 resume，终止用 stop，每次新操作换新 operation_id。暂停监看时仍能出简报。暂停简报时仍会采样。普通停止按钮和关闭桌宠都不会终止独立进程。
 
 ```sh
 echo '{"run_id":"watch-1","task_id":"TASK_ID","operation_id":"pause1","action":"pause","expected_revision":1}' |

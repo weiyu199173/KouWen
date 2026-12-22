@@ -88,7 +88,7 @@
 - **核实**：实际结果未核实就标为未知，不盲目重复；已提交的操作不会因停止自动撤销。
 - **交接**：在同一个小黑洞中简报真实进度，默认重启后询问是否继续未完成的工作。
 
-[在官网体验概念演示](https://weiyu199173.github.io/KouWen/#experience) · [验收场景](docs/DESKTOP-REAL-WORK-ACCEPTANCE.md)
+[在官网体验概念演示](https://weiyu199173.github.io/KouWen/#experience) · [现行验收场景](docs/MODEL-FIRST.md#首次纯视觉端到端验收)
 
 ## 开发状态
 

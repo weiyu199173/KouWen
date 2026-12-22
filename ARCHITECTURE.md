@@ -46,17 +46,17 @@
 
 ## 迁移前的监督实验记录（旧执行绑定已撤下）
 
-[M 轮接入](docs/SUPERVISED-HERMES.md)采用会话授权。切换前台窗口只更新目标证据，停止、过期或超出范围才需重新授权。桌宠的显式请求与可选邪月插件复用同一 Hermes 服务。
+[M 轮接入](https://github.com/weiyu199173/KouWen/blob/54e2aece3c264460c35c49fd105273a4bf97a04c/docs/SUPERVISED-HERMES.md)采用会话授权。切换前台窗口只更新目标证据，停止、过期或超出范围才需重新授权。桌宠的显式请求与可选邪月插件复用同一 Hermes 服务。
 
-本节仅记录迁移前的设计与证据；现行实现见 [主线实证状态](docs/PROJECT-STATUS.md)，开发顺序见 [TASKS](TASKS.md)。[旧核心路线图](docs/CORE-ROADMAP.md) 仅作历史对照。
+本节仅记录迁移前的设计与证据；现行实现见 [主线实证状态](docs/PROJECT-STATUS.md)，开发顺序见 [TASKS](TASKS.md)。[旧核心路线图](https://github.com/weiyu199173/KouWen/blob/54e2aece3c264460c35c49fd105273a4bf97a04c/docs/CORE-ROADMAP.md) 仅作历史对照。
 
 | 责任 | 代码入口 | 并行开发边界 |
 | --- | --- | --- |
 | 窗口观察和回看 | desktop/pet/web/timeline.js、desktop/timeline.py | 浏览器保留画面和指针，宿主提供事件。共享序号只标记一次共享，不能替代系统控件 ID。 |
 | 采音与转写 | desktop/voice/mic.py、controller.py、local_asr.py | 部分稿可能修订，整句起点不能当作词级时间。 |
 | 桌宠和对话 | desktop/pet/web/pet.js、desktop/host.py | 保留文字入口、用户确认、状态反馈及接管。 |
-| 智能体与记忆 | desktop/assistant/runtime.py、session.py | 区分本地记忆与外部模型接口，Hermes 网关与插件见[接入说明](docs/SUPERVISED-HERMES.md)。 |
+| 智能体与记忆 | desktop/assistant/runtime.py、session.py | 区分本地记忆与外部模型接口，Hermes 网关与插件见[接入说明](https://github.com/weiyu199173/KouWen/blob/54e2aece3c264460c35c49fd105273a4bf97a04c/docs/SUPERVISED-HERMES.md)。 |
 | 系统执行 | desktop/execution/ | 授权、停止、目标再校验和回执由宿主及执行器处理，观察结果不能直接驱动写入。 |
 | Hermes 专业工具 · 邪月 | desktop/assistant/xieyue_source.py | 遵循[现有静态来源边界](desktop/assistant/XIEYUE-SOURCE.md)，独立于桌面执行链。 |
 
-[迁移前状态](docs/CORE-STATUS.md)曾区分正式入口与独立试验。时间轴传递首尾有声帧的单调微秒，共享画面、共享指针留在观察页。独立的内置订单试验区通过 /api/order-demo 将列表内相对坐标、可见行号、矩形和布局版本提交给本机 desktop/grounding/order_demo.py，调用 controls.candidates。只返回版本与编号。外部窗口尚无控件提供方。主控先检查坐标系、时间单位、版本与撤权语义，再安排联合回放和宿主接入。任何单项通过都不能证明真实跨应用操作可用。
+[迁移前状态](https://github.com/weiyu199173/KouWen/blob/54e2aece3c264460c35c49fd105273a4bf97a04c/docs/CORE-STATUS.md)曾区分正式入口与独立试验。时间轴传递首尾有声帧的单调微秒，共享画面、共享指针留在观察页。独立的内置订单试验区通过 /api/order-demo 将列表内相对坐标、可见行号、矩形和布局版本提交给本机 desktop/grounding/order_demo.py，调用 controls.candidates。只返回版本与编号。外部窗口尚无控件提供方。主控先检查坐标系、时间单位、版本与撤权语义，再安排联合回放和宿主接入。任何单项通过都不能证明真实跨应用操作可用。

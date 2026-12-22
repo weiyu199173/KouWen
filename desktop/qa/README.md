@@ -1,6 +1,6 @@
 # 桌面版基础源码检查
 
-**Linux 首发优先。** 先按[跨窗写入与重启读回验收](../../docs/LINUX-FIRST.md)复现，优先补齐真实桌面、语音接管与长时观察。其他平台可独立推进，不阻塞 Linux 验收。
+**现行首发以 CORE/TASKS 为准：Windows 11、macOS 同等优先，Linux 持续支持。** [历史 Linux 跨窗写入与重启读回验收](https://github.com/weiyu199173/KouWen/blob/54e2aece3c264460c35c49fd105273a4bf97a04c/docs/LINUX-FIRST.md)仅用作固定专项复现；实际新路径与验收参见[主线实证状态](../../docs/PROJECT-STATUS.md)及[当前任务](../../TASKS.md)。
 
 从仓库根目录用 CPython 3.12 运行：
 

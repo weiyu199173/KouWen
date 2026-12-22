@@ -39,7 +39,7 @@
 |---|---|
 | CORE.md 第 4 项职责、ARCHITECTURE.md:7–15、docs/FLAGSHIP-SCENARIO.md | 旧规则将全产品限于纯视觉。R1.5 允许工具协同，场景保留为纯视觉留出测试，混合成绩另记 |
 | AGENTS.md:17–21、CONTRIBUTING.md:11、docs/DSH.md:24、31、README.md:42 | 旧规则禁止改上游、把邪月定为可选。R6 允许有依据的集中补丁，邪月为内置目标，完整专业能力不独立阻塞首发 |
-| TASKS.md:24 以后、desktop/README.md:3–9、docs/CORE-ROADMAP.md、docs/BLACKHOLE-DESKTOP-REQUIREMENTS.md | Linux 专项、旧两条主线、Hermes 续接和旧交付规格并存。改用 R7 的八项独立验收，历史编号只作检索 |
+| TASKS.md:24 以后、desktop/README.md:3–9、[docs/CORE-ROADMAP.md](https://github.com/weiyu199173/KouWen/blob/54e2aece3c264460c35c49fd105273a4bf97a04c/docs/CORE-ROADMAP.md)、[docs/BLACKHOLE-DESKTOP-REQUIREMENTS.md](https://github.com/weiyu199173/KouWen/blob/54e2aece3c264460c35c49fd105273a4bf97a04c/docs/BLACKHOLE-DESKTOP-REQUIREMENTS.md) | Linux 专项、旧两条主线、Hermes 续接和旧交付规格并存。改用 R7 的八项独立验收，历史编号只作检索 |
 | desktop/control/model.py:14–16 与 desktop/dsh_visual/native.py:apply | 提示允许滚动，当前 Win/mac 前台适配仅接受点击与有限键。模型端和执行端需共享平台能力清单，未支持的动作在提议前过滤 |
 | packages/xk-agent/package.json、package-lock.json、desktop.patch.yml | DSH 与 SDK 0.3.0-rc.4，Node ^24.22.3 或 >=26.13.1。锁内出现子智能体和语音模块不能证明已加载。补丁禁用文件、持久终端、MCP 资源等。不得直接解除全部限制。升级逐项验证接口、工具、网络、依赖声明和退出行为 |
 | desktop/dsh_visual/requirements.txt、desktop/native/requirements.txt、desktop/execution/requirements-native.txt、desktop/voice/{requirements-asr,mic-requirements}.txt | Pillow、Xlib、PyObjC、PySide6、pywinauto、sherpa-onnx、sounddevice 等分平台分用途。范围版本与 QA 锁不能替代产品锁。检查各架构 wheel、模型资产、许可、签名和无开发环境安装 |
@@ -48,7 +48,7 @@
 
 ## 分支与验证
 
-[493 个远端头快照](FLAGSHIP-REFS.md)含 main，201 个在基线祖先链，16 个有明确摘取来源，276 个需另查等效性。最近 DSH 批次 27 个头中 16 个有来源记录，11 个保留分支，见[逐组依据](DSH-CHECKPOINT.md)。1ad4abb 的 AGENT_FILES 缺 install-check.ts，检查签名前先对齐启动清单。其余旧分支不凭日期或标题判断可合并性。此次没有合入任何代码分支。
+[493 个远端头快照](https://github.com/weiyu199173/KouWen/blob/54e2aece3c264460c35c49fd105273a4bf97a04c/docs/FLAGSHIP-REFS.md)含 main，201 个在基线祖先链，16 个有明确摘取来源，276 个需另查等效性。最近 DSH 批次 27 个头中 16 个有来源记录，11 个保留分支，见[逐组依据](DSH-CHECKPOINT.md)。1ad4abb 的 AGENT_FILES 缺 install-check.ts，检查签名前先对齐启动清单。其余旧分支不凭日期或标题判断可合并性。此次没有合入任何代码分支。
 
 本轮 Linux 本地复测，Node 24.22.3。Python 选择集 524 项，518 通过，6 跳过。系统 Python 离屏补跑两个 Qt 模块 14 项通过，覆盖其中 5 个跳过项，不重复累计。旧 test_real_local 缺固定模型文件，仍未测。npm test 8 项通过，自检 failed 为空。桌宠与观察相关 JS 201 项通过。文档调整后另跑 source_check 39 项和 test_boundaries 2 项通过。未测真实 API、Win11、macOS、真实用户硬件并发、Go 旧版全套及安装升级。测试只能证明对应组件。以下需要先准备本机 Python 依赖、语音模型、Xvfb、Qt 与锁定 Node 依赖。
 

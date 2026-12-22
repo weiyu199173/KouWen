@@ -10,7 +10,7 @@
 
 [旗舰 Beta 屏幕观察试跑](SCREEN-WATCH.md)可在指定区域读取固定格式播报，按时段生成供桌宠查询的候选简报。
 
-开发优先级见[当前计划](../TASKS.md)，文件与旧试验见[仓库索引](../docs/REPOSITORY-MAP.md)。启用 [--timeline](TIMELINE.md) 后可选择单窗口、整屏观察或[整屏监督操作](../docs/SUPERVISED-HERMES.md)。普通聊天、真实外部服务与系统操作分开验收。
+开发优先级见[当前计划](../TASKS.md)，文件与旧试验见[仓库索引](../docs/REPOSITORY-MAP.md)。启用 [--timeline](TIMELINE.md) 后可选择单窗口、整屏观察或[历史整屏监督对照](https://github.com/weiyu199173/KouWen/blob/54e2aece3c264460c35c49fd105273a4bf97a04c/docs/SUPERVISED-HERMES.md)。普通聊天、真实外部服务与系统操作分开验收。
 
 ## 迁移前工程能力记录（历史对照）
 

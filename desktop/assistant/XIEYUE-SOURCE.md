@@ -2,7 +2,7 @@
 
 compare 的 status 在两次复验所得完整静态快照相同时为 `same_static_version`，有差异时为 `static_version_difference`。调用方应兼容两个值。公开顶层名称重复，或与模块顶层显式同名写入、导入绑定或删除冲突时，相关文件标为 `ambiguous_public_definitions`，保留声明证据但不推断接口或形态增删。不解析通配导入、条件分支或其他运行时绑定。
 
-`verify` 与 `compare` 的可选 `content_evidence` 仅比较被扫描的 Python 路径和字节，与包含解析状态的静态快照指纹不同。不证明全项目或行为相同。详见[证据对照](../../docs/experiments/G13-XIEYUE-CONTENT-EVIDENCE.md)。
+`verify` 与 `compare` 的可选 `content_evidence` 仅比较被扫描的 Python 路径和字节，与包含解析状态的静态快照指纹不同。不证明全项目或行为相同。详见[证据对照](https://github.com/weiyu199173/KouWen/blob/54e2aece3c264460c35c49fd105273a4bf97a04c/docs/experiments/G13-XIEYUE-CONTENT-EVIDENCE.md)。
 
 这是独立第四核心的第二块能力，与开源发现入口分开。当前支持**用户明确选定且有权读取的本地 Python 源码**，不是黑盒逆向或目标探测。确认开关不鉴定许可证，也不替代用户的授权判断。
 

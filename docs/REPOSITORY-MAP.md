@@ -33,19 +33,20 @@
 
 ## 3. 文档导航与历史目录
 
-**优先读第 1 节现行索引。** 下列专题是保留的证据/使用参考，不要从文件名中的“当前/首发/路线/M/G”推断仍有效；如文档和现行规则冲突，以 CORE 与项目实际代码为准并记录差距。
+**现行入口见第 1 节。** A 组获准将 112 份历史材料移出当前工作树，原文保留于[公开冻结源码树 54e2aec](https://github.com/weiyu199173/KouWen/tree/54e2aece3c264460c35c49fd105273a4bf97a04c)。逐文件原路径、原 blob、分类和恢复方法集中在 [清理记录](CLEANUP-20261222.md)；历史引用指向冻结提交，而不是假称历史路线仍在当前开发树。旧 URL 保留必要的六个导航文件，不提供另一份计划。
 
-| 文档组 | 路径与说明 |
+| 文档组 | 现行位置 / 查阅方式 |
 |---|---|
-| 历史目标、旧路线、旧首版规格 | [CORE-STATUS](CORE-STATUS.md)、[CORE-ROADMAP](CORE-ROADMAP.md)、[AUTONOMOUS-DESKTOP](AUTONOMOUS-DESKTOP.md)、[BLACKHOLE-DESKTOP-REQUIREMENTS](BLACKHOLE-DESKTOP-REQUIREMENTS.md)、[BLACKHOLE-ACCEPTANCE-DELIVERY](BLACKHOLE-ACCEPTANCE-DELIVERY.md)、[DESKTOP-REAL-WORK-ACCEPTANCE](DESKTOP-REAL-WORK-ACCEPTANCE.md)、[FLAGSHIP-SCENARIO](FLAGSHIP-SCENARIO.md) — 历史验证设计。按现行 R7/MODEL-FIRST 重新取证，旧专项流程不得成为新需求。 |
-| 历史基线与合并核对 | [FLAGSHIP-AUDIT](FLAGSHIP-AUDIT.md)、[FLAGSHIP-REFS](FLAGSHIP-REFS.md)、[DSH-CHECKPOINT](DSH-CHECKPOINT.md)、[DESKTOP-ENGINEERING-PROOF](DESKTOP-ENGINEERING-PROOF.md)、`REVIEW-*.md`、[VISUAL-REVIEW](VISUAL-REVIEW.md)、[LINUX-CONTROL-REVIEW](LINUX-CONTROL-REVIEW.md) — 固定提交与分支证据；旧库远端分支清单不能视为当前待合入队列。 |
-| 旧 Hermes/离线/原生试验 | [SUPERVISED-HERMES](SUPERVISED-HERMES.md)、[HERMES-ASSISTANT-VALIDATION](HERMES-ASSISTANT-VALIDATION.md)、[LINUX-FIRST](LINUX-FIRST.md)、[LINUX-FOREGROUND](LINUX-FOREGROUND.md)、[OFFLINE-PLAN](OFFLINE-PLAN.md)、[OFFLINE-REVIEW](OFFLINE-REVIEW.md)、[OFFLINE-SHIFT-TAB](OFFLINE-SHIFT-TAB.md)、[LEGACY-USB-PREVIEW](LEGACY-USB-PREVIEW.md)、[USB 说明](USB说明.md) — 旧操作参数或旧发布条件不能直接使用。 |
-| 指代、语音、动作、记忆专项记录 | `G01-*` 到 `G10-*`、`POINTING-*`、`VOICE-*`、`OBSERVATION-*`、[LOCAL-TASK-REVIEW](LOCAL-TASK-REVIEW.md)、[READ-ONLY-RESULT-QUERIES](READ-ONLY-RESULT-QUERIES.md)、[`docs/experiments/`](experiments/) — 固定案例、反例、测量和复现；仅验证各自能力，不是“新任务清单”。 |
-| 模块运行/QA 入口 | [desktop/README](../desktop/README.md)、[xk-agent/README](../packages/xk-agent/README.md)、[voice/README](../desktop/voice/README.md)、[TIMELINE](../desktop/TIMELINE.md)、[control/README](../desktop/control/README.md)、[native/README](../desktop/native/README.md)、[qa/README](../desktop/qa/README.md) — 运行前看实际代码、参数、范围和版本；带网络/屏幕/键鼠的步骤须另具本次许可。 |
-| 素材与许可 | [OFFICIAL-HOME](OFFICIAL-HOME.md)、[`media/`](media/)、[THIRD-PARTY](THIRD-PARTY.md)、[BINARY-NOTICES](BINARY-NOTICES.txt)、[`licenses/`](licenses/)、[根 LICENSE](../LICENSE) — 原设计证据、MIT 授权和第三方边界。不得为清理而替换美术、删署名或许可证。 |
+| 现行实证、任务、架构 | [PROJECT-STATUS](PROJECT-STATUS.md)、[TASKS](../TASKS.md)、[CORE](../CORE.md)、[START-HERE](../START-HERE.md)、[ARCHITECTURE](../ARCHITECTURE.md) 与第 1 节规则 |
+| 固定证据与迁移 | [FLAGSHIP-AUDIT](FLAGSHIP-AUDIT.md)、[DSH-CHECKPOINT](DSH-CHECKPOINT.md)、[KOUWEN-MIGRATION](KOUWEN-MIGRATION.md)、[FREEFALL-FUSION](FREEFALL-FUSION.md)：保留实际来源、当前 probe 及失败反例。早期报告以冻结原文索引 |
+| 保留的旧入口 | [CORE-STATUS](CORE-STATUS.md)、[CORE-ROADMAP](CORE-ROADMAP.md)、[BLACKHOLE-ACCEPTANCE-DELIVERY](BLACKHOLE-ACCEPTANCE-DELIVERY.md)、[BLACKHOLE-DESKTOP-REQUIREMENTS](BLACKHOLE-DESKTOP-REQUIREMENTS.md)、[HERMES-ASSISTANT-VALIDATION](HERMES-ASSISTANT-VALIDATION.md)、[LEGACY-USB-PREVIEW](LEGACY-USB-PREVIEW.md) 已缩为历史导航，原文不丢。 |
+| 旧路线、G/M 号报告与评测结果 | [逐文件清单](CLEANUP-20261222.md) 或冻结的 [docs 历史树](https://github.com/weiyu199173/KouWen/tree/54e2aece3c264460c35c49fd105273a4bf97a04c/docs)、[历史评测输出](https://github.com/weiyu199173/KouWen/tree/54e2aece3c264460c35c49fd105273a4bf97a04c/eval/results)。这些不是新任务或当前入口。 |
+| 仍由 QA/打包实际使用的资料 | [FLAGSHIP-SCENARIO](FLAGSHIP-SCENARIO.md)、[POINTING-CASES](POINTING-CASES.json)、[POINTING-HELD-OUT](POINTING-HELD-OUT.json)、[嵌套复现](experiments/g01-terminal-feedback/REPRODUCE.md)、[USB 说明](USB说明.md)、[使用说明](使用说明.md)。不能因清理旧报告同时删除实际输入。 |
+| 模块运行/QA 入口 | [desktop/README](../desktop/README.md)、[xk-agent/README](../packages/xk-agent/README.md)、[voice/README](../desktop/voice/README.md)、[TIMELINE](../desktop/TIMELINE.md)、[control/README](../desktop/control/README.md)、[native/README](../desktop/native/README.md)、[qa/README](../desktop/qa/README.md)：运行前核对实际代码、参数、范围与权限。 |
+| 素材与许可 | [OFFICIAL-HOME](OFFICIAL-HOME.md)、[`media/`](media/)、[THIRD-PARTY](THIRD-PARTY.md)、[BINARY-NOTICES](BINARY-NOTICES.txt)、[`licenses/`](licenses/)、[根 LICENSE](../LICENSE)：设计证据及原许可。 |
 
 ## 4. 文件整理维护原则
 
-- 本次保留所有历史路径和内容，只对易误导入口做事实/导航校正和历史标签。不批量搬动 docs、文件夹、测试、构建/资产路径或改写 Git 历史。新文件按职责落地：现行状态 PROJECT-STATUS，开工优先级 TASKS，规则 CORE/START-HERE，新增具体证据记录到对应专题，并由 PROJECT-STATUS 链接版本。
+- A 组仅按负责人确认的精确历史白名单清理，保留冻结原文、必要旧链接、实际测试/输入、构建/资产路径和 Git 历史。B/C 运行时退役没有授权，不能借此清理。新文件按职责落地：现行状态 PROJECT-STATUS，开工优先级 TASKS，规则 CORE/START-HERE，新增具体证据记录到对应专题，并由 PROJECT-STATUS 链接版本。
 - 后续若发现重复或过时文件，先在本索引注明其角色与版本，查所有引用/脚本/测试/页面/分发清单；只在有安全替代、链接迁移、数据恢复、验证与适当授权时实际移动、删除或停用。对历史“下一步”用当时的时间/提交标记，而不是反复改旧证据。
 - 每轮开发之前重新锁 main，检查未提交成果和分支差异；开发后只更新受影响的事实及当前阻塞。不用文件数量、代码行、测试总数、子智能体数量换算里程碑完成度。
