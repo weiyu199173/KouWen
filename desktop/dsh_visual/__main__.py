@@ -199,11 +199,11 @@ def main(argv=None):
             decide = cancellable(model, stop, screen.review_target_is_current)
             status = supervised(goal, screen, decide, stop.is_set, steps=args.steps, wait_polls=6, progress=progress,
                                 allow_input=args.allow_input, target="DeepSeek（含 Files）", fixed_goal=task is not None)
-            if task is not None:
+            if record is not None:
                 # Do not print stale success if the task changed after final readback.
                 if not record(status):
                     status = "interrupted"
-                    print("原委托或修订已失效，不能确认完成。请核实已发出的请求及操作。")
+                    print("原委托、修订或本机进度已失效，不能确认完成。请核实已发出的请求及操作。")
                 record = None
             print(READBACK_NOTICES.get(status, status))
             return 0 if status in ("user_verified", "needs_user", "stopped") else 1

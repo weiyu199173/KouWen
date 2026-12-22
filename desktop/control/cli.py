@@ -368,8 +368,11 @@ def main(argv=None, *, begin_progress=None):
             try:
                 if not finish_progress(status):
                     print("本次结束状态未覆盖较新的本机记录。", file=sys.stderr)
+                    return False
             except Exception:
                 print("结束状态未能写入桌宠档案；档案结果仍需核对。", file=sys.stderr)
+                return False
+        return True
 
     with lease:
         try:
@@ -414,10 +417,11 @@ def main(argv=None, *, begin_progress=None):
             # Output only after capture ends. A terminal update can invalidate the frame.
             for n, sample in enumerate(samples, 1):
                 print(f"请求 {n}", sample)
+            if not finish_status(status) and status == "user_verified":
+                status = "interrupted"
             if status in READBACK_NOTICES:
                 print(READBACK_NOTICES[status])
             print("本次状态", status)
-            finish_status(status)
             if status == "text_input_unavailable":
                 print("当前驱动不支持向此可见目标逐字输入这段原文；本步未输入，也未改写或重发。")
             if status == "input_outcome_unknown":

@@ -346,8 +346,9 @@ print(case.query())
                 self.assertIn("等待视觉模型回复", status)
                 self.assertNotIn("等待本机核对", status)
 
-        rc, screen, _, _ = self.exercise(probe=probe)
-        self.assertEqual(rc, 0)  # A finished for A, not for run B.
+        rc, screen, _, status = self.exercise(probe=probe)
+        self.assertNotEqual(rc, 0)  # A superseded opted-in run cannot publish success.
+        self.assertNotIn("user_verified", status)
         screen.apply.assert_not_called()
         self.assertIn("第 2 次", self.query())
         self.assertIn("等待视觉模型回复", self.query())

@@ -2072,7 +2072,7 @@ class Host:
             keep = (re.fullmatch(r"(?ai:dsh)(?:\s.*)?", text, re.DOTALL) is not None
                     or text.startswith(("停止 DSH 看屏", "结束 DSH 会话", dsh_project.VIEW,
                                         dsh_project.SAVE, dsh_project.DELETE))
-                    or text == visual_progress.QUERY or visual_progress.is_mutation(text))
+                    or visual_progress.is_query(text) or visual_progress.is_mutation(text))
             if (not keep and self._task_matches(self._dsh_task)
                     and (self._dsh_paused or not delegation.allow_followup(self.assistant, self._dsh_task))
                     and not self._dsh_stop_locked(self._dsh_task)):
@@ -2171,7 +2171,7 @@ class Host:
             result_lookup = cmd in RESULT_LOOKUP_COMMANDS
             monitor_lookup = cmd.startswith("查看监看状态")
             observation = re.fullmatch(r"查看观察(?:简报|续办) (\S+) (\S+)(?: \d{1,2})?", " ".join(cmd.split()))
-            progress_lookup = cmd == visual_progress.QUERY
+            progress_lookup = visual_progress.is_query(cmd)
             progress_edit = visual_progress.is_mutation(s)
             query_project, selection = self.dsh_project, self._visual_selection
             scoped_lookup = result_lookup or monitor_lookup or observation is not None or progress_lookup or progress_edit
@@ -2299,7 +2299,8 @@ class Host:
                         if not isinstance(query_profile, Assistant):
                             r = {"kind":"unavailable", "text":"未配置本机桌宠档案，无法查看看屏进度。"}
                         else:
-                            stamp = visual_progress.witness(query_profile, query_path, project=query_project)
+                            stamp = visual_progress.witness(query_profile, query_path, project=query_project,
+                                                            requested=visual_progress.query_serial(cmd))
                             progress_view = _VisualProgressView(query_profile, query_path, query_project, selection, stamp)
                             # Keep the user's text out of the cached generic reply.
                             r = {"kind":"visual_progress", "text":"本机看屏进度。"}

@@ -17,6 +17,8 @@ def setup(db):
         run TEXT NOT NULL, step INTEGER NOT NULL, serial INTEGER NOT NULL,
         task_id TEXT, revision INTEGER, project TEXT, state TEXT NOT NULL,
         goal_verified INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(run,step))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS visual_input_writer(
+        slot INTEGER PRIMARY KEY CHECK(slot=1), run TEXT NOT NULL)""")
     db.execute("CREATE INDEX IF NOT EXISTS visual_input_project ON visual_input_receipt(project,serial,step)")
     # This opaque veto is not a record of what happened and is never queried as
     # evidence. Forgetting a displayed receipt must not re-enable a past effect.
@@ -29,17 +31,27 @@ def available(db):
                          AND name='visual_input_receipt'""").fetchone() is not None
 
 
-def receipts(db, project):
+def tracked(db, run):
+    return (available(db) and db.execute("""SELECT 1 FROM sqlite_master WHERE type='table'
+                AND name='visual_input_writer'""").fetchone() is not None and
+            db.execute("SELECT run FROM visual_input_writer WHERE slot=1").fetchone() == (run,))
+
+
+def receipts(db, project, requested=None):
     if not available(db):
         return ()
+    if requested is not None:
+        return tuple(db.execute("""SELECT run,serial,step,task_id,revision,state,goal_verified
+            FROM visual_input_receipt WHERE project IS ? AND serial=? ORDER BY step DESC""", (project,requested)))
     return tuple(db.execute("""SELECT run,serial,step,task_id,revision,state,goal_verified
         FROM visual_input_receipt WHERE project IS ? ORDER BY serial DESC,step DESC LIMIT 24""", (project,)))
 
 
-def describe(rows):
+def describe(rows, requested=None):
     if not rows:
         return ""
-    lines = ["本项目最近的本机动作回执（最多 24 笔，只读）："]
+    lines = ([f"本项目第 {requested} 轮的本机动作回执（只读）："] if requested is not None else
+             ["本项目最近 24 笔以内的本机动作回执（只读）；更早的可输入「查看看屏进度 编号」："])
     for _, serial, step, task, rev, state, verified in rows:
         label = LABELS.get(state)
         if label is None:

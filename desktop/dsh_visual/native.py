@@ -1,5 +1,6 @@
 """Shared policy for a single, visible primary screen. Drivers supply pixels, not controls."""
-from desktop.control.effect_boundary import boundary
+from contextlib import nullcontext
+from desktop.control.effect_boundary import DispatchReceipt
 from dataclasses import dataclass
 import io
 import time
@@ -144,20 +145,23 @@ class ForegroundScreen:
                 or not 0 <= time.monotonic() - frame.captured < 30 or stopped()):
             return False
         gate = getattr(self, "effect_gate", None)
-        with boundary(gate) as ticket:
-            if gate is not None and (not ticket.allowed or not self._still_on(target)
-                                     or ready(target, point) is not True or not self._still_on(target)
-                                     or not 0 <= time.monotonic() - frame.captured < 30 or stopped()):
+        with DispatchReceipt(gate) as ticket:
+            if not ticket.reserved:
                 return False
-            try:
-                ticket.started = True
-                if wheel is not None:
-                    scroll(target, point, wheel)
-                else:
-                    self.backend.send(target, point, choice.get("key"))
-                ticket.completed = True
-            except Exception as exc:
-                raise InputOutcomeUnknown("Cannot establish delivery") from exc
+            with (gate() if gate is not None else nullcontext(True)) as admitted:
+                if gate is not None and (not admitted or not self._still_on(target)
+                                         or ready(target, point) is not True or not self._still_on(target)
+                                         or not 0 <= time.monotonic() - frame.captured < 30 or stopped()):
+                    return False
+                try:
+                    ticket.started = True
+                    if wheel is not None:
+                        scroll(target, point, wheel)
+                    else:
+                        self.backend.send(target, point, choice.get("key"))
+                    ticket.completed = True
+                except Exception as exc:
+                    raise InputOutcomeUnknown("Cannot establish delivery") from exc
         return True
 
     def close(self):

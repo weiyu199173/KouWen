@@ -72,6 +72,7 @@ class _Stamp:
     project: str | None
     view: _View | None
     effects: tuple = ()
+    requested: int | None = None
 
 
 def _valid_link(link):
@@ -121,11 +122,13 @@ def _view(db):
     return _View(serial, run, outcome, link, display)
 
 
-def _stamp_in(db, identity, project):
+def _stamp_in(db, identity, project, requested=None):
     view = _view(db)
     if view is not None and (view.link[2] if view.link else None) != project:
         view = None
-    return _Stamp(identity, project, view, visual_effects.receipts(db, project))
+    if requested is not None and view is not None and view.serial != requested:
+        view = None
+    return _Stamp(identity, project, view, visual_effects.receipts(db, project, requested), requested)
 
 
 def _bind_view(db, serial, run, link):
@@ -154,7 +157,7 @@ def _latched(marker):
     return True
 
 
-def _owned_update(app, path, sql, parameters, *, guard=None, on_busy=None):
+def _owned_update(app, path, sql, parameters, *, guard=None, on_busy=None, after=None):
     """Apply one bounded status update to the opened profile, or none."""
     if not app._profile_file_current(path):
         return False
@@ -169,6 +172,8 @@ def _owned_update(app, path, sql, parameters, *, guard=None, on_busy=None):
         if not app._profile_file_current(path) or (guard is not None and not guard(db)):
             return False
         changed = db.execute(sql, parameters).rowcount
+        if changed == 1 and after is not None:
+            after(db)
         if not app._profile_file_current(path) or (guard is not None and not guard(db)):
             db.rollback()  # Returning from 'with db' alone would commit the pending UPDATE.
             return False
@@ -208,16 +213,17 @@ def _begin(app, *, dsh, task=None):
             raise UnresolvedVisualOwnership()
         # Migrate only a demonstrably owned legacy row. The old pre/post
         # callback cannot prove absence of an effect (even at "reviewing").
-        if not visual_effects.available(db):
-            prior = _view(db)
-            visual_effects.setup(db)
-            if prior is not None and prior.outcome not in ("open", "forgotten", "user_verified"):
-                prior_task, prior_rev, prior_project = prior.link or (None, None, None)
-                db.execute("""INSERT INTO visual_input_receipt(run,step,serial,task_id,revision,project,state)
-                              VALUES(?,0,?,?,?,?, 'legacy_unknown')""",
-                           (prior.run,prior.serial,prior_task,prior_rev,prior_project))
-                if prior_task is not None:
-                    db.execute("INSERT INTO visual_input_hold VALUES(?,?,?)", (prior_task,prior_rev,prior.run))
+        prior = _view(db)
+        tracked = prior is not None and visual_effects.tracked(db, prior.run)
+        visual_effects.setup(db)
+        if prior is not None and not tracked and prior.outcome not in ("forgotten", "user_verified"):
+            prior_task, prior_rev, prior_project = prior.link or (None, None, None)
+            db.execute("""INSERT OR IGNORE INTO visual_input_receipt(run,step,serial,task_id,revision,project,state)
+                          VALUES(?,0,?,?,?,?, 'legacy_unknown')""",
+                       (prior.run,prior.serial,prior_task,prior_rev,prior_project))
+            if prior_task is not None:
+                db.execute("INSERT OR IGNORE INTO visual_input_hold VALUES(?,?,?)",
+                           (prior_task,prior_rev,prior.run))
         if task is not None and claimed_in(db, task):
             raise ValueError("visual revision has already been attached; do not replay")
         db.execute("""CREATE TABLE IF NOT EXISTS visual_checkpoint(
@@ -242,6 +248,7 @@ def _begin(app, *, dsh, task=None):
         link = (task.task_id, task.revision, task.project) if task is not None else None
         serial = db.execute("SELECT serial FROM visual_checkpoint WHERE slot=1").fetchone()[0]
         _bind_view(db, serial, nonce, link)
+        db.execute("INSERT OR REPLACE INTO visual_input_writer VALUES(1,?)", (nonce,))
         if not app._profile_file_current(path):
             raise ValueError("profile changed")  # roll back checkpoint, claim and view together
 
@@ -301,33 +308,20 @@ def _begin(app, *, dsh, task=None):
         sql = f"""UPDATE visual_checkpoint SET outcome=?
             WHERE slot=1 AND nonce=? AND outcome IN ({_LIVE_SLOTS})"""
         def recordable(db):
-            if not (selected(db) if task is not None else owned(db)):
+            if not (selected(db) if task is not None or (dsh and outcome == "user_verified") else owned(db)):
                 return False
             return (outcome != "user_verified" or not db.execute(
                 "SELECT 1 FROM visual_input_receipt WHERE run=? AND state IN ('intent','unknown') LIMIT 1",
                 (nonce,)).fetchone())
-        ok = _owned_update(app, path, sql, (outcome, nonce, *_LIVE), guard=recordable)
+        def verified_goal(db):
+            db.execute("UPDATE visual_input_receipt SET goal_verified=1 WHERE run=?", (nonce,))
+            db.execute("DELETE FROM visual_input_hold WHERE run=?", (nonce,))
+        ok = _owned_update(app, path, sql, (outcome, nonce, *_LIVE), guard=recordable,
+                           after=verified_goal if outcome == "user_verified" else None)
         if not ok and task is not None and not live:
             # An input may already have crossed the local commit gate. Never turn
             # stale success into a verified outcome; only retire our own old nonce.
             _owned_update(app, path, sql, ("interrupted", nonce, *_LIVE), guard=lambda db: owned(db) and not selected(db))
-        if ok and not live and outcome == "user_verified":
-            # This is a scoped, human-verified GOAL receipt, not a per-input
-            # proof. An independent transaction may fail conservatively.
-            with closing(sqlite3.connect(path.as_uri()+"?mode=rw", uri=True, timeout=0)) as db, db:
-                db.execute("BEGIN IMMEDIATE")
-                if (not app._profile_file_current(path) or not owned(db)
-                        or _view(db).outcome != "user_verified" or (dsh and not selected(db))):
-                    return False
-                # Never clear an ambiguous posting (even if a caller returns
-                # stale/model-only success). The real run cannot verify it.
-                if db.execute("SELECT 1 FROM visual_input_receipt WHERE run=? AND state IN ('intent','unknown')",
-                              (nonce,)).fetchone():
-                    return False
-                db.execute("UPDATE visual_input_receipt SET goal_verified=1 WHERE run=?", (nonce,))
-                db.execute("DELETE FROM visual_input_hold WHERE run=?", (nonce,))
-                if not app._profile_file_current(path):
-                    raise ValueError("profile changed")
         return ok
 
     record.input_fence = effect_gate
@@ -390,9 +384,22 @@ def _read_tx(app, path):
             raise ValueError("profile changed")
 
 
-def witness(app, path, *, project=None):
+def is_query(cmd):
+    return cmd.startswith(QUERY)
+
+
+def query_serial(cmd):
+    match = re.fullmatch(QUERY + r"(?: ([1-9][0-9]{0,17}))?", cmd)
+    if not match:
+        raise ValueError("invalid visual query")
+    return int(match[1]) if match[1] else None
+
+
+def witness(app, path, *, project=None, requested=None):
+    if requested is not None and (type(requested) is not int or not 0 < requested < 10**18):
+        raise ValueError("invalid visual serial")
     with _read_tx(app, path) as (db, identity):
-        return _stamp_in(db, identity, project)
+        return _stamp_in(db, identity, project, requested)
 
 
 def with_current_view(app, path, stamp, project_view, *, project=None):
@@ -403,20 +410,24 @@ def with_current_view(app, path, stamp, project_view, *, project=None):
     """
     with _read_tx(app, path) as (db, identity):
         if (db.execute("PRAGMA journal_mode").fetchone() != ("delete",)
-                or _stamp_in(db, identity, project) != stamp or _scope(app, path) != identity):
+                or _stamp_in(db, identity, project, stamp.requested) != stamp or _scope(app, path) != identity):
             raise ValueError("visual checkpoint changed")
         return project_view()
 
 
 def read(app, path, stamp=None, *, project=None):
     with _read_tx(app, path) as (db, identity):
-        current = _stamp_in(db, identity, project)
+        current = _stamp_in(db, identity, project, stamp.requested if stamp is not None else None)
         if stamp is not None and current != stamp:
             raise ValueError("visual checkpoint changed")
         view = current.view
-        facts = visual_effects.describe(current.effects)
+        facts = visual_effects.describe(current.effects, current.requested)
         if view is None or view.outcome == "forgotten":
-            return _NONE + facts
+            if current.effects:
+                return facts.lstrip()
+            return _NONE
+        if not visual_effects.tracked(db, view.run) and view.outcome not in ("forgotten", "user_verified"):
+            facts = "\n旧版仅有阶段记录，不能确定是否或多少输入已投递；请先核对原应用，勿重发。" + facts
         # Select the private body only after proving ownership, in the same snapshot.
         item = (db.execute("SELECT next_item FROM visual_checkpoint WHERE slot=1").fetchone()[0]
                 if _has_column(db) else None)
@@ -464,7 +475,7 @@ def mutate(app, path, stamp, text, gate, *, project=None):
             db.execute("PRAGMA secure_delete=ON")
             db.execute("BEGIN IMMEDIATE")
             with gate():
-                if _stamp_in(db, _scope(app, path), project) != stamp:
+                if _stamp_in(db, _scope(app, path), project, stamp.requested) != stamp:
                     return _CHANGED
                 db.execute("DELETE FROM visual_input_receipt WHERE project IS ? AND serial=?", (project, serial))
                 if _scope(app, path) != stamp.identity:
@@ -483,7 +494,7 @@ def mutate(app, path, stamp, text, gate, *, project=None):
     with closing(sqlite3.connect(path.as_uri()+"?mode=rw", uri=True, timeout=.035)) as db, db:
         db.execute("PRAGMA secure_delete=ON")
         db.execute("BEGIN IMMEDIATE")
-        if _stamp_in(db, _scope(app, path), project) != stamp:
+        if _stamp_in(db, _scope(app, path), project, stamp.requested) != stamp:
             return _CHANGED
         with gate():
             if _scope(app, path) != stamp.identity:
@@ -510,7 +521,8 @@ def mutate(app, path, stamp, text, gate, *, project=None):
             if forget and visual_effects.available(db):
                 db.execute("DELETE FROM visual_input_receipt WHERE run=? AND project IS ?", (expected.run, project))
             saved = _View(serial, expected.run, new_outcome, expected.link, display)
-            if _stamp_in(db, _scope(app, path), project) != _Stamp(stamp.identity, project, saved, visual_effects.receipts(db, project)):
+            if _stamp_in(db, _scope(app, path), project, stamp.requested) != _Stamp(
+                    stamp.identity, project, saved, visual_effects.receipts(db, project, stamp.requested), stamp.requested):
                 raise ValueError("visual checkpoint changed")
             db.commit()
             if _scope(app, path) != stamp.identity:
