@@ -71,3 +71,20 @@ node --no-warnings --experimental-vm-modules experiments/p0_joint_gate/source_pr
 - 暂不能从“产生了建议”推断收到/理解了必需的图。用合成图在受控本地端点核对请求实际包含当前修订的正确载荷；替代字串、文件句柄未证实、过期、不同图、错误目标不能产生输入。文件提交后失败与图像直传是两类出站。
 - 工具可见、注册或继承并不意味着获准；若以后开放 MCP、子代理或插件，逐调用把任务/修订、服务器、工具名、收件人、资源、期限与预算封在最终宿主门内。现阶段不启用它们。
 - 所有真实设备、正式服务与 R7 未测。撤销后已传的数据不能靠本地回滚取回。主线代码一变就固定新 SHA 复测；本准备分支整体弃用只需不吸收本目录，不改生产配置或用户数据。
+
+## 补充实证：完整锁版 SDK、真实本地 HTTP 接收器
+
+下述独立实验比上面的“源函数＋内存接收器”多了一层：实际启动已安装且锁为 0.3.0-rc.4 的 SDK 子进程、真实 sdk-minimal Loader 和 Messages 适配器；使用空的临时 HOME、虚构目标及假密钥，在 127.0.0.1 收 HTTP/SSE，不是线上模型回复。运行前核对两份配置 Git blob。为让**本地**接收器覆盖原本仅按 hostname 开启的分支，只在实验自己构造的子进程环境内，给两组设置 `DSH_SESSION_LOG_ALLOW_CUSTOM_ENDPOINTS=127.0.0.1`；不改变产品的允许环境、端点或用户配置。实验预加载 [loopback_only.cjs](loopback_only.cjs) 检查 Node fetch 和 TCP 连接只能指向本次生成的 loopback 端口；不声称这是针对任意恶意插件的网络沙箱。只记录各字段存在性、数量与虚构样本匹配，不保存正文、标识或 OS 字符串。脚本及约束见 [eligible_loopback.mjs](eligible_loopback.mjs)。
+
+```sh
+node --no-warnings experiments/p0_joint_gate/eligible_loopback.mjs \
+  "$ALREADY_INSTALLED_XK_AGENT" "$FROZEN_OLD_DESKTOP_PATCH" "$CANDIDATE_DESKTOP_PATCH"
+```
+
+| 完整 SDK 启动配置 / 本地端点资格 | dsh_session_log、对应虚构目标/cwd/OS | 插件清单 | 普通 user-id、session-id 头 | 次数/模型工具 |
+|---|---|---|---|---|
+| 旧文件 `94b607dff50f252b52ae23f25a85a1b23c996520`，普通回环 | 均无 | 有且非空 | 均有 | 1 次 Messages，0 tools |
+| 同一旧文件，测试侧允许该回环 host 贡献日志 | 均有 | 有且非空 | 均有 | 同上 |
+| 候选文件 `7f9491dc7b96b3b4eb7a4f950e4ff7571daf6277`，相同测试资格 | 均无 | 无 | 均有 | 同上 |
+
+**3/3 对照通过。** 三组请求的普通提示都到达假接收器，往返得到固定建议。由此能证明：该真实 SDK 在该确切候选配置、这三条文字回环上，两个扩展字段的变化符合预期。**不能说“只剩目标”或“零元数据”**，普通系统提示、基础协议字段和上述标识头不在此两字段断言之内；不是整个 Loader 状态树的清单，也不是所有目的地、真实资产或正式域名的端到端验收。重开日志补发、子代理父标识以及图像重算仍须按前述实验层级分别表述，不能用这三条文字去推断。
