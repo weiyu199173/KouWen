@@ -376,3 +376,9 @@ python3 -B -m unittest discover -s site -p 'test*.py'
 - 授权专项与 P0 有并行运行时段。运行 python3 -B -m unittest -v desktop.dsh_visual.test_pet_handoff desktop.dsh_visual.test_pet_scope desktop.dsh_visual.test_scope_relay 为 29/29。python3 -B scripts/verify_p0_joint.py 为 364 过、3 未测（语音两项、隔离 X11 一项），零失败模块。node --test desktop/pet/tests/*.cjs 为 154/154，python3 -B desktop/qa/source_check.py 为 39/39。
 - 可选复验 python3 -B -m unittest -v desktop.qa.check_scope_browser（本机 Playwright 1.62、Chromium 156、锁定 SDK）。真实 Linux 无头浏览器、原页真实点击、临时档案，默认关闭、本机只读、只发送、拒绝、单步允许、关页共 6/6。仅虚构任务、合成图、本机回环服务及模拟键鼠。文案缩短后默认关闭复跑通过。原面板 600×800、缩放 1，对照主线新提示同为三行，面板和按钮位置保持；前后截图和短录屏随本次交付。没有改变视觉样式。
 - 下一步仍按 TASKS 2.2，在隔离的 Windows 11 与 macOS 原生窗口核对焦点、显示器和撤回，再核准实际接收路径、留存费用及输入限制。本环境缺少这两种原生设备，正式外发、计费与系统输入未授权未测，默认不注入平台。回退先停止请求，分支按新到旧反向提交，保留未决记录。
+
+### 2.2 前台身份复核 · 独立分支待审
+
+- 主线 9eb38ecdb1f87bff5dc351dd55162347ddd7e426，分支 agent/dev-82cd70af13/native-scope-review，代码 57f162562b45529f36c698fe74e94c018882d86c。原来在取样期间切换焦点、所属进程、进程代次、显示器、宽或高时，六种情况仍提供旧范围供批准。现展示前两次读取前台身份，中间复核撤销，变化或缺失拒绝展示目标与授权。仅为离散样本，不能排除两次之间离开又返回。没有改变默认权限。
+- 在仓库根目录运行 python3 -B -m unittest 并分别附以下模块。desktop.dsh_visual.test_native_scope desktop.dsh_visual.test_platforms desktop.dsh_visual.test_target_scope 为 28/28；desktop.dsh_visual.test_pet_scope desktop.dsh_visual.test_pet_handoff desktop.dsh_visual.test_scope_relay 为 31/31；desktop.qa.test_check_native_scope 为 1/1；desktop.qa.check_scope_browser 为 6/6。Linux Chromium 真实网页，虚构任务、本机回环和模拟设备，Windows/macOS 系统接口为替身。本轮未重跑完整 P0。
+- 原生下一步在单屏隔离 Windows 11 和 macOS 分别执行 `python3 -B -m desktop.qa.check_native_scope --expect same` 与 `python3 -B -m desktop.qa.check_native_scope --expect changed`，按提示保持或切换虚构窗口。仅核对身份，不输出窗口编号，不截图或输入，不申请额外权限。0 为预期符合，1 为不符，2 为未验证。本机 Linux 返回 2。后续仍须原生桌宠焦点、撤回、真实服务及输入授权实证，本工具不能代替。回退先停本机请求，分支内逆序反向提交，保留未决事实。
