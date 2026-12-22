@@ -42,6 +42,15 @@ def _selected_node(runtime_root):
 _FAILURE_CATEGORIES = frozenset({"credentials", "quota", "rate_limited", "connection"})
 
 
+def _unique_reply_fields(pairs):
+    # JSON's default last-key-wins behavior could turn a retired reply id
+    # into a current one. Reject ambiguity before displaying a suggestion.
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate response field")
+    return result
+
+
 class DshTurnFailure(Exception):
     def __init__(self, category):
         super().__init__("DSH turn failed")
@@ -137,14 +146,14 @@ class DshGateway:
             line = process.stdout.readline(262145)
             if not line.endswith(b"\n") or len(line) > 262144:
                 raise ValueError("Incomplete response")
-            reply = json.loads(line)
+            reply = json.loads(line, object_pairs_hook=_unique_reply_fields)
             if not isinstance(reply, dict) or reply.get("id") != request_id:
                 raise ValueError("Invalid response")
             category = reply.get("category")
             failed = (reply.get("kind") == "turn_failure"
                       and set(reply) == {"id", "kind", "category"}
                       and type(category) is str and category in _FAILURE_CATEGORIES)
-            if not failed and (reply.get("kind") != "suggestion"
+            if not failed and (set(reply) != {"id", "kind", "text"} or reply.get("kind") != "suggestion"
                                or not isinstance(reply.get("text"), str) or not reply["text"].strip()):
                 raise ValueError("Invalid suggestion")
             with self._guard:

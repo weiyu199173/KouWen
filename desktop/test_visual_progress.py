@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import ExitStack, redirect_stdout, redirect_stderr
+from contextlib import ExitStack, closing, redirect_stdout, redirect_stderr
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -94,6 +94,89 @@ class VisualProgressTest(unittest.TestCase):
         gateway.ask.assert_not_called()
         self.assertEqual(model.mock_calls, [])
         return s if return_snapshot else s["detail"]
+
+    def test_numbered_stop_cannot_cross_a_replaced_profile(self):
+        host = Host(Assistant(self.path))
+        visual_progress.begin(self.root, dsh=True)
+        self.path.rename(self.root / "retired.sqlite3")
+        _, replacement_veto = visual_progress.begin(self.root, dsh=True)
+        command = {"kind": "text", "text": "停止 DSH 看屏 1"}
+        self.assertTrue(host.command(command))  # consumption is not proof of stopping
+        self.assertIn("未确认停止", host.detail)
+        self.assertFalse(replacement_veto())
+        reopened = Host(Assistant(self.path))
+        self.assertTrue(reopened.command(command))
+        self.assertIn("已请求停止", reopened.detail)
+        self.assertTrue(replacement_veto())
+
+    def test_numbered_stop_rechecks_profile_when_opening_the_writer(self):
+        owner = Assistant(self.path)
+        visual_progress.begin(self.root, dsh=True)
+        other = self.root / "other"
+        visual_progress.begin(other, dsh=True)
+        connect = sqlite3.connect
+
+        def swap_then_connect(*args, **kwargs):
+            self.path.rename(self.root / "retired.sqlite3")
+            (other / "state.sqlite3").replace(self.path)
+            return connect(*args, **kwargs)
+
+        with patch.object(visual_progress.sqlite3, "connect", side_effect=swap_then_connect):
+            self.assertFalse(visual_progress.request_stop(owner, 1))
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT requested FROM dsh_visual_veto WHERE slot=1").fetchone(), (0,))
+
+    def test_numbered_stop_rolls_back_if_owner_retires_after_update(self):
+        host = Host(Assistant(self.path))
+        _, revoked = visual_progress.begin(self.root, dsh=True)
+        connect = sqlite3.connect
+
+        class RetireOnUpdate(sqlite3.Connection):
+            def execute(db, sql, *args):
+                cursor = super().execute(sql, *args)
+                if sql.startswith("UPDATE dsh_visual_veto"):
+                    host.assistant.path = self.root / "new-owner.sqlite3"
+                return cursor
+
+        with patch.object(visual_progress.sqlite3, "connect",
+                          side_effect=lambda *a, **kw: connect(*a, **kw, factory=RetireOnUpdate)):
+            self.assertTrue(host.command({"kind": "text", "text": "停止 DSH 看屏 1"}))
+        self.assertIn("未确认停止", host.detail)
+        self.assertFalse(revoked())  # UPDATE was rolled back, not just reported as failed
+
+    def test_missing_profile_does_not_get_recreated_by_stop(self):
+        host = Host(Assistant(self.path))
+        visual_progress.begin(self.root, dsh=True)
+        self.path.rename(self.root / "retired.sqlite3")
+        self.assertTrue(host.command({"kind": "text", "text": "停止 DSH 看屏 1"}))
+        self.assertIn("未确认停止", host.detail)
+        self.assertFalse(self.path.exists())
+
+    def test_numbered_stop_refuses_busy_writer_without_wait_or_retry(self):
+        host = Host(Assistant(self.path))
+        _, revoked = visual_progress.begin(self.root, dsh=True)
+        with closing(sqlite3.connect(self.path)) as holder:
+            holder.execute("BEGIN IMMEDIATE")
+            with patch.object(visual_progress.sqlite3, "connect", wraps=sqlite3.connect) as opened:
+                self.assertTrue(host.command({"kind": "text", "text": "停止 DSH 看屏 1"}))
+                opened.assert_called_once_with(self.path.as_uri()+"?mode=rw", uri=True, timeout=0)
+        self.assertIn("未确认停止", host.detail)
+        self.assertFalse(revoked())
+
+    def test_restored_copy_does_not_reauthorize_prior_run_or_its_receipts(self):
+        # A restored snapshot may carry the exact same serial AND private run nonce.
+        # Only the profile instance that was opened owns that run.
+        import shutil
+        record, revoked = visual_progress.begin(self.root, dsh=True)
+        self.assertFalse(revoked())
+        self.assertTrue(record("reviewing", live=True))
+        backup = self.root / "restored.sqlite3"
+        shutil.copy2(self.path, backup)
+        backup.replace(self.path)
+        self.assertTrue(revoked())
+        self.assertFalse(record("user_verified"))
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute("SELECT outcome FROM visual_checkpoint WHERE slot=1").fetchone(), ("reviewing",))
 
     def test_real_entry_and_reopen_profile_no_raw_task_or_input_authority(self):
         rc, screen, model, output=self.exercise()

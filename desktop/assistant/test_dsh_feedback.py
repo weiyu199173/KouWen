@@ -4,6 +4,7 @@ from http.client import HTTPConnection
 from io import StringIO
 import json
 import os
+from queue import Queue
 from pathlib import Path
 import secrets
 import shutil
@@ -139,6 +140,68 @@ class DshFeedbackTest(unittest.TestCase):
             self.assertEqual(len(self.spawned),len(cases))
         self.assertEqual(captured.getvalue(),"")
 
+    def _private_wire(self, requests, rejected, *, visual=False):
+        """Real bundled stdin bridge + deterministic SDK, no provider traffic."""
+        env = {k: os.environ[k] for k in ("PATH", "SystemRoot", "TEMP", "TMP", "TMPDIR") if k in os.environ}
+        env["DEEPSEEK_API_KEY"] = self.key
+        if visual:
+            env["XK_DSH_SURFACE"] = "visual"
+        with self.proc([NODE, str(self.dir / "pet.ts")], cwd=self.dir, env=env,
+                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       text=True, encoding="utf-8") as worker:
+            output = Queue()
+            def read():
+                for line in worker.stdout:
+                    output.put(line)
+                output.put(None)
+            reader = Thread(target=read, daemon=True)
+            reader.start()
+            try:
+                for turn in requests:
+                    worker.stdin.write(json.dumps(turn) + "\n")
+                    worker.stdin.flush()
+                    line = output.get(timeout=5)
+                    self.assertIsNotNone(line)
+                    self.assertEqual(json.loads(line), {"id": turn["id"], "kind": "suggestion",
+                                                        "text": "synthetic reply"})
+                worker.stdin.write(json.dumps(rejected) + "\n")
+                worker.stdin.flush()
+                # An invalid/repeated admission must terminate this session
+                # before a second SDK request. EOF is not a success receipt.
+                self.assertIsNone(output.get(timeout=5), "retired request returned a reply")
+                self.assertEqual(worker.wait(timeout=5), 1)
+                self.assertEqual(worker.stderr.read(), "")
+            finally:
+                if worker.poll() is None:
+                    worker.kill()
+                    worker.wait(timeout=5)
+                reader.join(timeout=5)
+
+    def test_private_wire_rejects_replayed_turn_id_but_not_repeated_goal(self):
+        first = {"id": secrets.token_hex(12), "goal": "EARLIER_OK"}
+        second = {"id": secrets.token_hex(12), "goal": "EARLIER_OK"}
+        self._private_wire([first, second], first)
+        self.assertEqual(self.calls.read_text().splitlines(), ["EARLIER_OK"] * 2)
+
+    def test_private_wire_bound_retires_worker_without_forgetting_requests(self):
+        turns = [{"id": f"{n:024x}", "goal": "EARLIER_OK"} for n in range(4096)]
+        self._private_wire(turns, {"id": f"{4096:024x}", "goal": "EARLIER_OK"})
+        self.assertEqual(len(self.calls.read_text().splitlines()), len(turns))
+
+    def test_private_wire_rejects_unrecognized_fields_before_sdk(self):
+        self._private_wire([], {"id": secrets.token_hex(12), "goal": "EARLIER_OK", "extra": "synthetic"})
+        self.assertFalse(self.calls.exists())
+
+    def test_private_wire_rejects_empty_identifier_before_sdk(self):
+        self._private_wire([], {"id": "", "goal": "EARLIER_OK"})
+        self.assertFalse(self.calls.exists())
+
+    def test_visual_wire_rejects_replayed_id_before_second_image_call(self):
+        png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        turn = {"id": secrets.token_hex(12), "goal": "EARLIER_OK", "png": png}
+        self._private_wire([turn], turn, visual=True)
+        self.assertEqual(self.calls.read_text().splitlines(), ["EARLIER_OK"])
+
     def test_wrong_id_unknown_category_and_extra_diagnostics_are_not_forwarded(self):
         self.dir.joinpath("pet.ts").write_text("""
 import {createInterface} from 'node:readline'
@@ -159,6 +222,32 @@ for await (const line of createInterface({input:process.stdin})) {
                 self.assertNotIn("认证未通过",state["detail"])
                 self.assertNotIn(self.key,json.dumps(state))
         self.assertEqual(len(self.spawned),3)
+
+    def test_ambiguous_suggestion_envelopes_are_not_published(self):
+        self.dir.joinpath("pet.ts").write_text("""
+import {createInterface} from 'node:readline'
+for await (const line of createInterface({input:process.stdin})) {
+  const {id,goal}=JSON.parse(line)
+  const reply={id,kind:'suggestion',text:'synthetic reply'}
+  if (goal==='EXTRA_SUGGESTION') reply.extra='foreign diagnostic'
+  if (goal==='DUPLICATE_ID') {
+    console.log(JSON.stringify(reply).replace('{', '{"id":"retired",'))
+  } else {
+    console.log(JSON.stringify(reply))
+  }
+}
+""")
+        with patch.object(dsh.subprocess, "Popen", side_effect=self.spawn):
+            for goal in ("EXTRA_SUGGESTION", "DUPLICATE_ID"):
+                with self.subTest(goal=goal):
+                    self.request("DSH " + goal)
+                    state = self.settle()
+                    self.assertEqual(state["phase"], "error")
+                    self.assertNotIn("synthetic reply", state["detail"])
+                    self.assertNotIn("foreign diagnostic", state["detail"])
+                    self.assertIsNone(self.core.dsh._process)
+            self.request("DSH GOOD")
+            self.assertIn("synthetic reply", self.settle()["detail"])
 
     def test_revoke_suppresses_even_a_later_structured_failure(self):
         with patch.object(dsh.subprocess,"Popen",side_effect=self.spawn):

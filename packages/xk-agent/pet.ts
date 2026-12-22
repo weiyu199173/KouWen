@@ -11,15 +11,34 @@ input.once('close', () => stop.abort())
 const visual = process.env.XK_DSH_SURFACE === 'visual'
 const apiKey = process.env.DEEPSEEK_API_KEY ?? ''
 const testPort = process.env.XK_FIXTURE_PORT
+// Adapted from Freefall SeenCommands.swift (67d375713405aab12cea4bc5eadab121d822af71,
+// MIT, Copyright (c) 2026 Freefall contributors; see docs/licenses/Freefall-MIT.txt).
+// A complete private request, unlike a streaming delta, can be admitted only
+// once in this worker. Do not forget old ids and reopen replay permission:
+// retire the worker when its fixed bound is reached. A new explicit Host
+// request may open a new worker; no answer or action is replayed on failure.
+const MAX_REQUESTS = 4096
+const seen = new Set<string>()
 try {
   await withSession({signal:stop.signal, apiKey, freshTurns:visual,
     testPort:testPort === undefined ? undefined : Number(testPort)}, async ask => {
     for await (const line of lines) {
-      const {id, goal, png} = JSON.parse(line)
-      if (typeof id !== 'string' || typeof goal !== 'string' || [...goal].length > (visual ? 32000 : 2000))
+      const turn = JSON.parse(line)
+      if (!turn || typeof turn !== 'object' || Array.isArray(turn)) throw new Error('Invalid turn')
+      const expected = visual ? ['id', 'goal', 'png'] : ['id', 'goal']
+      if (Object.keys(turn).length !== expected.length || !expected.every(key => Object.hasOwn(turn, key)))
         throw new Error('Invalid turn')
-      if (visual ? (typeof png !== 'string' || !png.startsWith('iVBORw0KGgo') || png.length > 8000000)
-          : png !== undefined) throw new Error('Invalid channel')
+      const {id, goal, png} = turn
+      // Both the text Host and the isolated visual model issue 12 random bytes
+      // encoded as lowercase hex. This is a request id, not an execution permit.
+      if (typeof id !== 'string' || !/^[0-9a-f]{24}$/.test(id) ||
+          typeof goal !== 'string' || !goal.trim() || [...goal].length > (visual ? 32000 : 2000))
+        throw new Error('Invalid turn')
+      if (visual && (typeof png !== 'string' || !png.startsWith('iVBORw0KGgo') || png.length > 8000000))
+        throw new Error('Invalid channel')
+      stop.signal.throwIfAborted()
+      if (seen.has(id) || seen.size >= MAX_REQUESTS) throw new Error('Retired request')
+      seen.add(id)
       const deadline = setTimeout(() => stop.abort(), 60000)
       try {
         const reply = await ask(goal, visual ? Buffer.from(png, "base64") : undefined)
