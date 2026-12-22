@@ -1,0 +1,1963 @@
+{
+  "format": "KouWen fusion research increment",
+  "schemaVersion": 1,
+  "mainBase": "59171e67ee520556d9580c814b2a7ec160fe3738",
+  "parentInventory": "2c5cb9d8e7e2ac833f0aa27c55aacb7da5ed48d8",
+  "officialPin": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+  "status": "source-level handoff only, not installed, copied, activated or passed acceptance",
+  "counts": {
+    "distinctFileRecords": 86,
+    "officialFileRecords": 32,
+    "externalFileRecords": 54,
+    "externalRepos": 34,
+    "goalCoverage": 36
+  },
+  "constraints": [
+    "CORE、原视觉、TASKS 编号/优先级和 R7 验收不变",
+    "DSH 唯一运行时，宿主负责委托/作用域/权限/外部效果",
+    "候选锁版不等同加载；不直接复制整体插件、模型或第二套 UI",
+    "纯视觉不读取 AX/UIA；同一桌面、不做隐藏桌面",
+    "受限/不明许可证或模型权重保持 hold；第三方许可及 NOTICE 独立处理",
+    "原始档案只读；无发布、真实输入、模型请求、下载或安装"
+  ],
+  "records": [
+    {
+      "id": "D2-001",
+      "block": "B4",
+      "name": "@deepseek-ai/dsh-agent-team",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/team/agent-team/src/task-board.ts",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/team/agent-team/src/task-board.ts",
+      "license": "MIT",
+      "version": "0.3.0-rc.4",
+      "locked": true,
+      "goals": [
+        "4.2",
+        "4.3",
+        "4.6"
+      ],
+      "take": "同一 Team Lead 日志、expectedRevision 比对、owner/lead 授权、pending claim CAS",
+      "boundary": "团队 completed 是成员状态，不证明外部效果；不扩大模型对子任务权限",
+      "disposition": "host adapter candidate",
+      "blockIds": [
+        "B4"
+      ],
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "id": "D2-002",
+      "block": "B4",
+      "name": "@deepseek-ai/dsh-agent-team",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/team/agent-team/src/journal.ts",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/team/agent-team/src/journal.ts",
+      "license": "MIT",
+      "version": "0.3.0-rc.4",
+      "locked": true,
+      "goals": [
+        "4.3",
+        "4.6"
+      ],
+      "take": "串行日志事务与任务投影",
+      "boundary": "作用域、外部动作账本及父子停稳由宿主复核",
+      "disposition": "host adapter candidate",
+      "blockIds": [
+        "B4"
+      ],
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "id": "D2-003",
+      "block": "B1",
+      "name": "@deepseek-ai/dsh-action-cards",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/interaction/action-cards/src/projection.ts",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/interaction/action-cards/src/projection.ts",
+      "license": "MIT",
+      "version": "0.3.0-rc.4",
+      "locked": true,
+      "goals": [
+        "1.7",
+        "2.2",
+        "4.7"
+      ],
+      "take": "proposal/decision 结构分离，继承事件不生成新卡，子会话不发用户卡",
+      "boundary": "保持原气泡设计，模型提议不是许可；明确授权后宿主执行",
+      "disposition": "host adapter candidate",
+      "blockIds": [
+        "B1"
+      ],
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "id": "D2-004",
+      "block": "B6",
+      "name": "@deepseek-ai/dsh-atomic-write",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/util/atomic-write/src/index.ts",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/util/atomic-write/src/index.ts",
+      "license": "MIT",
+      "version": "0.3.0-rc.4",
+      "locked": true,
+      "goals": [
+        "1.6",
+        "7.5",
+        "7.6"
+      ],
+      "take": "独占临时文件、限制权限、原子替换、锁接管重读与 ESRCH 复核",
+      "boundary": "不做 fsync，PID 非代际；不可作为用户效果账本或输入租约",
+      "disposition": "host adapter candidate",
+      "blockIds": [
+        "B6"
+      ],
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "id": "D2-005",
+      "block": "B1",
+      "name": "@deepseek-ai/dsh-authorization",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/credentials/authorization/src/index.ts",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/credentials/authorization/src/index.ts",
+      "license": "MIT",
+      "version": "0.3.0-rc.4",
+      "locked": true,
+      "goals": [
+        "1.7",
+        "4.1",
+        "7.4"
+      ],
+      "take": "发起 surface 绑定交互、取消/错误分流、存储成功后才 authorized",
+      "boundary": "不复制凭据、不将模型消息当签入或动作许可、不扩 UI",
+      "disposition": "host adapter candidate",
+      "blockIds": [
+        "B1"
+      ],
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "id": "D2-006",
+      "block": "B4",
+      "name": "@deepseek-ai/dsh-fs-observation-policy",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/fs/fs-observation-policy/src/index.ts",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/fs/fs-observation-policy/src/index.ts",
+      "license": "MIT",
+      "version": "0.3.0-rc.4",
+      "locked": true,
+      "goals": [
+        "4.1",
+        "4.2"
+      ],
+      "take": "按实际 session owner 和 targetKey 记录存在/缺失，版本 CAS 写与编辑",
+      "boundary": "未接插件时 provider 无条件 mutation；未见可 createIfAbsent 并非授权；恢复须重读",
+      "disposition": "host adapter candidate",
+      "blockIds": [
+        "B4"
+      ],
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "id": "D2-007",
+      "block": "B4",
+      "name": "@deepseek-ai/dsh-file-reference-local",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/context/file-reference-local/src/search.ts",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/context/file-reference-local/src/search.ts",
+      "license": "MIT",
+      "version": "0.3.0-rc.4",
+      "locked": true,
+      "goals": [
+        "4.1",
+        "5.3"
+      ],
+      "take": "工作区搜索有界、目录符号链接不跟随、取消与结果排名",
+      "boundary": "不可全机扫描或跨项目，索引路径/内容权限另审",
+      "disposition": "host adapter candidate",
+      "blockIds": [
+        "B4"
+      ],
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "id": "D2-008",
+      "block": "B1",
+      "name": "@deepseek-ai/dsh-output-retention",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/util/output-retention/src/index.ts",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/util/output-retention/src/index.ts",
+      "license": "MIT",
+      "version": "0.3.0-rc.4",
+      "locked": true,
+      "goals": [
+        "3.4",
+        "4.1",
+        "5.3"
+      ],
+      "take": "保留 head/tail 字节窗口、注明省略数、UTF-8 及代理对不截坏",
+      "boundary": "输出截断不是存储删除，不能藏掉未决或实际失败",
+      "disposition": "host adapter candidate",
+      "blockIds": [
+        "B1"
+      ],
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "id": "D2-009",
+      "block": "B1",
+      "name": "@deepseek-ai/dsh-permission-presets",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/interaction/permission-presets/src/index.ts",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/interaction/permission-presets/src/index.ts",
+      "license": "MIT",
+      "version": "0.3.0-rc.4",
+      "locked": true,
+      "goals": [
+        "1.7",
+        "3.7",
+        "4.1"
+      ],
+      "take": "权限选择与沙盒/审批独立执行、custom/auto 与当前会话状态",
+      "boundary": "不要照搬其放行配置；撤权、每动作范围和最终守卫仍由 host",
+      "disposition": "host adapter candidate",
+      "blockIds": [
+        "B1"
+      ],
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "id": "D2-010",
+      "block": "B4",
+      "name": "@deepseek-ai/dsh-scope",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/core/scope/src/store.ts",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/core/scope/src/store.ts",
+      "license": "MIT",
+      "version": "0.3.0-rc.4",
+      "locked": true,
+      "goals": [
+        "1.7",
+        "4.3",
+        "4.7"
+      ],
+      "take": "作用域继承、近层覆盖、销毁清除所有属注册贡献",
+      "boundary": "注册可见性不是最终动作授权；MCP 新 scope 单独校验",
+      "disposition": "host adapter candidate",
+      "blockIds": [
+        "B4"
+      ],
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "id": "D2-011",
+      "block": "B4",
+      "name": "@deepseek-ai/dsh-session-auto-resume",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/experimental/session-auto-resume/src/domain.ts",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/experimental/session-auto-resume/src/domain.ts",
+      "license": "MIT",
+      "version": "0.3.0-rc.4",
+      "locked": true,
+      "goals": [
+        "1.6",
+        "4.6"
+      ],
+      "take": "运行回合恢复标记、崩溃识别、恢复记录",
+      "boundary": "仅参考；其自动续写普通会话不满足叩问安全要求，不挂载；真实动作不得自动续跑",
+      "disposition": "reference-only/no activation",
+      "blockIds": [
+        "B4"
+      ],
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "id": "D2-012",
+      "block": "B5",
+      "name": "@deepseek-ai/dsh-session-format-v3-to-v4",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/session/session-format-v3-to-v4/src/migration.ts",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/session/session-format-v3-to-v4/src/migration.ts",
+      "license": "MIT",
+      "version": "0.3.0-rc.4",
+      "locked": true,
+      "goals": [
+        "5.5",
+        "7.5",
+        "7.6"
+      ],
+      "take": "旧数据分代转换、引用重映射、拒绝不符源，保留原代",
+      "boundary": "不迁移旧权限和已忘内容；不把会话迁移当设备效果恢复",
+      "disposition": "host adapter candidate",
+      "blockIds": [
+        "B5"
+      ],
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "id": "D2-013",
+      "block": "B5",
+      "name": "@deepseek-ai/dsh-session-turn-outline",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/session/session-turn-outline/src/projection.ts",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/session/session-turn-outline/src/projection.ts",
+      "license": "MIT",
+      "version": "0.3.0-rc.4",
+      "locked": true,
+      "goals": [
+        "2.6",
+        "5.2",
+        "5.7"
+      ],
+      "take": "仅已结束回合显示答复摘要、按序列定位、排除注入上下文和工具结果",
+      "boundary": "不是任务成功证明；原气泡只投影核实效果及未知",
+      "disposition": "host adapter candidate",
+      "blockIds": [
+        "B5"
+      ],
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "id": "D2-014",
+      "block": "B1",
+      "name": "@deepseek-ai/dsh-timeout",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/util/timeout/src/index.ts",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/util/timeout/src/index.ts",
+      "license": "MIT",
+      "version": "0.3.0-rc.4",
+      "locked": true,
+      "goals": [
+        "1.6",
+        "3.8",
+        "4.6"
+      ],
+      "take": "clampTimeout、deadline、idleWatchdog 区分超时及上游取消、有限流读取",
+      "boundary": "signal 是请求不是停稳证明；还需进程树、原生按键与租约核验",
+      "disposition": "host adapter candidate",
+      "blockIds": [
+        "B1"
+      ],
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "id": "D2-015",
+      "block": "B5",
+      "name": "@deepseek-ai/dsh-message-quotes",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/session/message-quotes/src/client/quote-text.ts",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/session/message-quotes/src/client/quote-text.ts",
+      "license": "MIT",
+      "version": "0.3.0-rc.4",
+      "locked": true,
+      "goals": [
+        "5.3",
+        "5.7"
+      ],
+      "take": "纯文本引用边界解析",
+      "boundary": "引用可追踪不代表来源权威，保持原 UI，不复制 Web 组件",
+      "disposition": "host adapter candidate",
+      "blockIds": [
+        "B5"
+      ],
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "id": "D2-016",
+      "block": "B5",
+      "name": "@deepseek-ai/dsh-session-format",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/session/session-format/src/chain.ts",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/session/session-format/src/chain.ts",
+      "license": "MIT",
+      "version": "0.3.0-rc.4",
+      "locked": true,
+      "goals": [
+        "7.5",
+        "7.6"
+      ],
+      "take": "迁移链必须唯一连续，拒绝重复/缺失版本",
+      "boundary": "只转换 DSH session，不恢复 KouWen 权限或数据",
+      "disposition": "reference / developer QA only",
+      "blockIds": [
+        "B5"
+      ],
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "id": "D2-017",
+      "block": "B6",
+      "name": "@deepseek-ai/dsh-session-snapshot",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/test-support/session-snapshot/src/normalize.ts",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/test-support/session-snapshot/src/normalize.ts",
+      "license": "MIT package declaration",
+      "version": "rc.4 source only",
+      "locked": false,
+      "goals": [
+        "1.8",
+        "7.7"
+      ],
+      "take": "固定合成日志归一化比对",
+      "boundary": "归一化消除部分顺序和时间；原始顺序/效果另验",
+      "disposition": "reference / developer QA only",
+      "blockIds": [
+        "B6"
+      ],
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "id": "D2-018",
+      "block": "B6",
+      "name": "@deepseek-ai/dsh-session-snapshot",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/test-support/session-snapshot/src/session-files.ts",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/test-support/session-snapshot/src/session-files.ts",
+      "license": "MIT package declaration",
+      "version": "rc.4 source only",
+      "locked": false,
+      "goals": [
+        "1.8",
+        "7.7"
+      ],
+      "take": "合成会话文件、版本与父子清单",
+      "boundary": "不能替代真实验收或记录真实私人内容",
+      "disposition": "reference / developer QA only",
+      "blockIds": [
+        "B6"
+      ],
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/subprocess/subprocess-local/src/managed-owner.ts",
+      "anchor": "#L6-L30",
+      "license": "MIT",
+      "goals": [
+        "1.6"
+      ],
+      "take": "signal、整范围 waitForExit 与直接进程 outcome 分开",
+      "boundary": "观测失败不可报空或停稳",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/subprocess/subprocess-local/src/managed-owner.ts#L6-L30",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-019",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/subprocess/win32-process/src/process.ts",
+      "anchor": "#L414-L517",
+      "license": "MIT",
+      "goals": [
+        "1.6",
+        "7.2"
+      ],
+      "take": "挂起、加入 Job、恢复，回滚失败分支",
+      "boundary": "L345 BREAKAWAY_OK 不能保证后代全归属",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/subprocess/win32-process/src/process.ts#L414-L517",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-020",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/subprocess/subprocess-local/src/spawn-runner.ts",
+      "anchor": "#L246-L293",
+      "license": "MIT",
+      "goals": [
+        "1.6"
+      ],
+      "take": "IPC 断开释放 Job、启动竞争前后重查是否停",
+      "boundary": "通信活着不代表原宿主健康",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/subprocess/subprocess-local/src/spawn-runner.ts#L246-L293",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-021",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/subprocess/subprocess-local/src/windows-job.ts",
+      "anchor": "#L162-L186",
+      "license": "MIT",
+      "goals": [
+        "1.6"
+      ],
+      "take": "runner 结束与范围为空两项证据拼合",
+      "boundary": "基础设施失败，不当键鼠已释放",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/subprocess/subprocess-local/src/windows-job.ts#L162-L186",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-022",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/subprocess/subprocess-local/src/linux-scope.ts",
+      "anchor": "#L393-L536",
+      "license": "MIT",
+      "goals": [
+        "1.6"
+      ],
+      "take": "瞬态用户 systemd scope 实际整范围检查",
+      "boundary": "状态不可解释则失败，不降级为强保证",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/subprocess/subprocess-local/src/linux-scope.ts#L393-L536",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-023",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B4",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/subagent/subagent/src/manager.ts",
+      "anchor": "#L257-L286",
+      "license": "MIT",
+      "goals": [
+        "1.6",
+        "4.3"
+      ],
+      "take": "先关闭整树准入，等待准备中的创建完成或回滚再销毁",
+      "boundary": "单次 interrupt 不代表整树停止",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/subagent/subagent/src/manager.ts#L257-L286",
+      "blockIds": [
+        "B4"
+      ],
+      "id": "D2-024",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B4",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/subagent/subagent/src/archive-admission.ts",
+      "anchor": "",
+      "license": "MIT",
+      "goals": [
+        "4.3",
+        "4.6"
+      ],
+      "take": "归档祖先阻断后续步骤、断回调",
+      "boundary": "不当人机许可或持久效果仲裁",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/subagent/subagent/src/archive-admission.ts",
+      "blockIds": [
+        "B4"
+      ],
+      "id": "D2-025",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B6",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/subprocess/subprocess-local/tests/native-windows.spec.ts",
+      "anchor": "#L155-L213",
+      "license": "MIT",
+      "goals": [
+        "1.8"
+      ],
+      "take": "直接子退出，普通继承孙辈未停的独立反例",
+      "boundary": "测试来源非 KouWen 已通过",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/subprocess/subprocess-local/tests/native-windows.spec.ts#L155-L213",
+      "blockIds": [
+        "B6"
+      ],
+      "id": "D2-026",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B6",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/subprocess/subprocess-local/tests/native-containment.spec.ts",
+      "anchor": "#L150-L196",
+      "license": "MIT",
+      "goals": [
+        "1.8"
+      ],
+      "take": "自建子另建会话的独立用例",
+      "boundary": "测试来源非 KouWen 已通过",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/subprocess/subprocess-local/tests/native-containment.spec.ts#L150-L196",
+      "blockIds": [
+        "B6"
+      ],
+      "id": "D2-027",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "python/cpython",
+      "sha": "715add85b11b91022003c201dbc0f91b05de106d",
+      "path": "Lib/multiprocessing/spawn.py",
+      "anchor": "#L98-L135",
+      "license": "PSF-2.0 plus historical root terms",
+      "goals": [
+        "1.6"
+      ],
+      "take": "具体父句柄或 POSIX pipe sentinel",
+      "boundary": "限 multiprocessing 孩子；EOF 不测挂死，不复制 stdlib",
+      "source": "https://github.com/python/cpython/blob/715add85b11b91022003c201dbc0f91b05de106d/Lib/multiprocessing/spawn.py#L98-L135",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-028",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "tox-dev/filelock",
+      "sha": "4e5a605b47f55961a300ce40893a63a351187f63",
+      "path": "src/filelock/_native/_windows.py",
+      "anchor": "#L52-L109",
+      "license": "MIT",
+      "goals": [
+        "1.6"
+      ],
+      "take": "非阻塞排它锁与成功释放",
+      "boundary": "不静默退化软锁，锁不是授权",
+      "source": "https://github.com/tox-dev/filelock/blob/4e5a605b47f55961a300ce40893a63a351187f63/src/filelock/_native/_windows.py#L52-L109",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-029",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "tox-dev/filelock",
+      "sha": "4e5a605b47f55961a300ce40893a63a351187f63",
+      "path": "src/filelock/_native/_unix.py",
+      "anchor": "",
+      "license": "MIT",
+      "goals": [
+        "1.6"
+      ],
+      "take": "Unix 排它锁机制对照",
+      "boundary": "不等于输入锁或任务授权",
+      "source": "https://github.com/tox-dev/filelock/blob/4e5a605b47f55961a300ce40893a63a351187f63/src/filelock/_native/_unix.py",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-030",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "tox-dev/filelock",
+      "sha": "4e5a605b47f55961a300ce40893a63a351187f63",
+      "path": "src/filelock/_identity/_process.py",
+      "anchor": "#L25-L52",
+      "license": "MIT",
+      "goals": [
+        "1.6"
+      ],
+      "take": "进程出生证据、无法证实时拒绝认定旧主消失",
+      "boundary": "无稳定 token 不接管",
+      "source": "https://github.com/tox-dev/filelock/blob/4e5a605b47f55961a300ce40893a63a351187f63/src/filelock/_identity/_process.py#L25-L52",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-031",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "libuv/libuv",
+      "sha": "40cb258b5cdb14975cfb97b821213a7b05b6bf62",
+      "path": "src/unix/process.c",
+      "anchor": "#L1287-L1307",
+      "license": "MIT (Joyent)",
+      "goals": [
+        "1.6",
+        "1.8"
+      ],
+      "take": "kqueue 子退一次性事件，注册前退出 ESRCH 经 waitpid 处理",
+      "boundary": "不观测整个后代或挂死",
+      "source": "https://github.com/libuv/libuv/blob/40cb258b5cdb14975cfb97b821213a7b05b6bf62/src/unix/process.c#L1287-L1307",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-032",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "golang/go",
+      "sha": "282cd3283846a96e860bb55599e9c001bf81d226",
+      "path": "src/os/pidfd_linux.go",
+      "anchor": "#L69-L140",
+      "license": "BSD-3-Clause",
+      "goals": [
+        "1.6"
+      ],
+      "take": "按进程句柄等待/信号避免 PID 复用竞态；原生进程描述符等待/信号",
+      "boundary": "Linux 一个进程，不加 Go 运行时；不导入 Go 运行时，不按 PID 盲杀",
+      "source": "https://github.com/golang/go/blob/282cd3283846a96e860bb55599e9c001bf81d226/src/os/pidfd_linux.go#L69-L140",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-033",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "microsoft/hcsshim",
+      "sha": "0004f18842477b9473514005ea727e3306746806",
+      "path": "internal/jobobject/iocp.go",
+      "anchor": "#L81-L105",
+      "license": "MIT",
+      "goals": [
+        "1.6",
+        "1.8"
+      ],
+      "take": "受管范围活跃进程归零通知",
+      "boundary": "非全部设备状态，不装容器运行时",
+      "source": "https://github.com/microsoft/hcsshim/blob/0004f18842477b9473514005ea727e3306746806/internal/jobobject/iocp.go#L81-L105",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-034",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "microsoft/hcsshim",
+      "sha": "0004f18842477b9473514005ea727e3306746806",
+      "path": "internal/jobobject/limits.go",
+      "anchor": "#L67-L75",
+      "license": "MIT",
+      "goals": [
+        "1.6",
+        "1.8"
+      ],
+      "take": "最后句柄关闭终止限制",
+      "boundary": "不当键鼠释放",
+      "source": "https://github.com/microsoft/hcsshim/blob/0004f18842477b9473514005ea727e3306746806/internal/jobobject/limits.go#L67-L75",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-035",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "enigo-rs/enigo",
+      "sha": "24beca2abfd89e2b2b291db90248e1a17e6f84c1",
+      "path": "src/win/win_impl.rs",
+      "anchor": "#L627-L645",
+      "license": "MIT",
+      "goals": [
+        "1.6",
+        "6.5"
+      ],
+      "take": "记录本实例按键/扫描码，正常析构释放",
+      "boundary": "无强杀保证、未覆盖鼠标；许可按实际文件检查",
+      "source": "https://github.com/enigo-rs/enigo/blob/24beca2abfd89e2b2b291db90248e1a17e6f84c1/src/win/win_impl.rs#L627-L645",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-036",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "enigo-rs/enigo",
+      "sha": "24beca2abfd89e2b2b291db90248e1a17e6f84c1",
+      "path": "src/macos/macos_impl.rs",
+      "anchor": "#L1315-L1346",
+      "license": "MIT",
+      "goals": [
+        "1.6",
+        "6.5"
+      ],
+      "take": "记录与释放本实例持有键",
+      "boundary": "无强杀保证不全局释放",
+      "source": "https://github.com/enigo-rs/enigo/blob/24beca2abfd89e2b2b291db90248e1a17e6f84c1/src/macos/macos_impl.rs#L1315-L1346",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-037",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "SunshineStream/Sunshine",
+      "sha": "93cf1bca8637a174084aaa37c15d9f86b8722a66",
+      "path": "src/input.cpp",
+      "anchor": "#L2355-L2391",
+      "license": "GPL-3.0",
+      "goals": [
+        "1.6",
+        "6.5"
+      ],
+      "take": "按对应 owner 及实际映射清鼠标/按键/重复键",
+      "boundary": "仅行为对照不复制 GPL，不做远端桌面或全局抬键",
+      "source": "https://github.com/SunshineStream/Sunshine/blob/93cf1bca8637a174084aaa37c15d9f86b8722a66/src/input.cpp#L2355-L2391",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-038",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "pytest-dev/execnet",
+      "sha": "0bdcb28c205ef8e67fb69670ff4033a0ab82f705",
+      "path": "src/execnet/multi.py",
+      "anchor": "#L345-L392",
+      "license": "MIT",
+      "goals": [
+        "1.6",
+        "1.8"
+      ],
+      "take": "优雅停/超时强停/有界等待，未收齐 false",
+      "boundary": "不引远程执行框架，false 非已释放",
+      "source": "https://github.com/pytest-dev/execnet/blob/0bdcb28c205ef8e67fb69670ff4033a0ab82f705/src/execnet/multi.py#L345-L392",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-039",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "golang/go",
+      "sha": "282cd3283846a96e860bb55599e9c001bf81d226",
+      "path": "src/syscall/exec_linux.go",
+      "anchor": "#L569-L586",
+      "license": "BSD-3-Clause",
+      "goals": [
+        "1.6"
+      ],
+      "take": "父死信号注册后比对父标识补窗口竞态",
+      "boundary": "信号对应创建线程，非跨平台整树/挂死保证",
+      "source": "https://github.com/golang/go/blob/282cd3283846a96e860bb55599e9c001bf81d226/src/syscall/exec_linux.go#L569-L586",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-040",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/computer-use/cua-windows/native/entry/SharedJob.cs",
+      "license": "MIT",
+      "goals": [
+        "1.6",
+        "6.3"
+      ],
+      "take": "Windows 最后一个持有句柄关闭时 OS 终止归属 Job",
+      "boundary": "不能证明全后代、键鼠释放或其它宿主归属",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/computer-use/cua-windows/native/entry/SharedJob.cs",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-041",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/computer-use/cua-windows/native/entry/SharedRuntime.cs",
+      "license": "MIT",
+      "goals": [
+        "1.6",
+        "6.3",
+        "6.5"
+      ],
+      "take": "connector 与共享服务寿命分别判定，管道 EOF 丢弃旧选择",
+      "boundary": "不杀其它宿主正在使用的共享服务",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/computer-use/cua-windows/native/entry/SharedRuntime.cs",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-042",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/computer-use/cua-macos/native/Sources/CuaNative/Runtime.swift",
+      "license": "MIT",
+      "goals": [
+        "1.6",
+        "6.4",
+        "6.5"
+      ],
+      "take": "CancellationLatch、forCleanup 允许有界独立清理",
+      "boundary": "强杀可截断清理，不虚报释放",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/computer-use/cua-macos/native/Sources/CuaNative/Runtime.swift",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-043",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B2",
+      "repo": "haoku123/dsh-voice",
+      "sha": "b153438a1238b3f81a95faccf4c0cfd981a04e2e",
+      "path": "src/tts-queue.ts",
+      "license": "MIT",
+      "goals": [
+        "1.7",
+        "3.3"
+      ],
+      "take": "会话 epoch 让已在路上旧 TTS 不播放",
+      "boundary": "不整接 Edge TTS 自动提交、云外发、页面 stop",
+      "source": "https://github.com/haoku123/dsh-voice/blob/b153438a1238b3f81a95faccf4c0cfd981a04e2e/src/tts-queue.ts",
+      "blockIds": [
+        "B2"
+      ],
+      "id": "D2-044",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B2",
+      "repo": "haoku123/dsh-voice",
+      "sha": "b153438a1238b3f81a95faccf4c0cfd981a04e2e",
+      "path": "src/aec.ts",
+      "license": "MIT",
+      "goals": [
+        "3.3"
+      ],
+      "take": "播放参考 NLMS 固定延迟的对照",
+      "boundary": "时钟和延迟盲点需另验",
+      "source": "https://github.com/haoku123/dsh-voice/blob/b153438a1238b3f81a95faccf4c0cfd981a04e2e/src/aec.ts",
+      "blockIds": [
+        "B2"
+      ],
+      "id": "D2-045",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B2",
+      "repo": "PortAudio/portaudio",
+      "sha": "628552cae0e9fefc3d035cc86ad93fa7574928cf",
+      "path": "include/portaudio.h",
+      "license": "MIT terms",
+      "goals": [
+        "2.3",
+        "3.3",
+        "3.4"
+      ],
+      "take": "ADC/DAC 首采样时间与流时钟",
+      "boundary": "回调到达时间不当真实播放时间",
+      "source": "https://github.com/PortAudio/portaudio/blob/628552cae0e9fefc3d035cc86ad93fa7574928cf/include/portaudio.h",
+      "blockIds": [
+        "B2"
+      ],
+      "id": "D2-046",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/computer-use/cua-windows/native/entry/DesktopExecutor.InputGap.cs",
+      "license": "MIT",
+      "goals": [
+        "1.6",
+        "6.5",
+        "6.6"
+      ],
+      "take": "等待人工核对释放 desktop slot，回复后重新准入",
+      "boundary": "不能把回复继承为旧许可，宿主再验",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/computer-use/cua-windows/native/entry/DesktopExecutor.InputGap.cs",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-047",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "deepseek-ai/deepseek-harness",
+      "sha": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+      "path": "packages/computer-use/cua-macos/native/Sources/CuaNative/PointerObstruction.swift",
+      "license": "MIT",
+      "goals": [
+        "6.2",
+        "6.5",
+        "6.6"
+      ],
+      "take": "落点实际收件窗口，同进程其它窗可能遮挡",
+      "boundary": "仅作本地安全见证，不向纯视觉模型传控件",
+      "source": "https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/packages/computer-use/cua-macos/native/Sources/CuaNative/PointerObstruction.swift",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-048",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "swiftlang/swift-subprocess",
+      "sha": "ce9539d90fc02d02964a3b6b063757b12e8b7c32",
+      "path": "Sources/Subprocess/Teardown.swift",
+      "license": "Apache-2.0 w Swift Runtime Library Exception",
+      "goals": [
+        "1.6"
+      ],
+      "take": "优雅退出有界时间、退出竞争、仅本归属进程组",
+      "boundary": "硬杀不保证释放，不引入第二运行时",
+      "source": "https://github.com/swiftlang/swift-subprocess/blob/ce9539d90fc02d02964a3b6b063757b12e8b7c32/Sources/Subprocess/Teardown.swift",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-049",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B6",
+      "repo": "swiftlang/swift-subprocess",
+      "sha": "ce9539d90fc02d02964a3b6b063757b12e8b7c32",
+      "path": "Tests/SubprocessTests/ProcessMonitoringTests.swift",
+      "license": "Apache-2.0 w Swift Runtime Library Exception",
+      "goals": [
+        "1.6",
+        "1.8"
+      ],
+      "take": "退出监测故障测试对照",
+      "boundary": "只用假设备和已归属子进程",
+      "source": "https://github.com/swiftlang/swift-subprocess/blob/ce9539d90fc02d02964a3b6b063757b12e8b7c32/Tests/SubprocessTests/ProcessMonitoringTests.swift",
+      "blockIds": [
+        "B6"
+      ],
+      "id": "D2-050",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "libuv/libuv",
+      "sha": "40cb258b5cdb14975cfb97b821213a7b05b6bf62",
+      "path": "src/win/process.c",
+      "license": "MIT",
+      "goals": [
+        "1.6"
+      ],
+      "take": "非 detached 子进程绑定 Job 失败、早退、句柄关闭路径",
+      "boundary": "独立故障对照，不另装 supervisor",
+      "source": "https://github.com/libuv/libuv/blob/40cb258b5cdb14975cfb97b821213a7b05b6bf62/src/win/process.c",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-051",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B2",
+      "repo": "webrtc-mirror/webrtc",
+      "sha": "3710345e71ad3a7c1f4ed4efef152fd4fc24869a",
+      "path": "api/audio/audio_processing.h",
+      "license": "BSD-3 root; deps separate",
+      "goals": [
+        "3.3"
+      ],
+      "take": "扬声器反向参考、采集流、stream_delay_ms",
+      "boundary": "作为单一 AEC 候选不串联，不默认引浏览器/网络",
+      "source": "https://github.com/webrtc-mirror/webrtc/blob/3710345e71ad3a7c1f4ed4efef152fd4fc24869a/api/audio/audio_processing.h",
+      "blockIds": [
+        "B2"
+      ],
+      "id": "D2-052",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B2",
+      "repo": "wiseman/py-webrtcvad",
+      "sha": "e283ca41df3a84b0e87fb1f5cb9b21580a286b09",
+      "path": "webrtcvad.py",
+      "license": "MIT wrapper; BSD bundled VAD",
+      "goals": [
+        "3.2",
+        "3.3"
+      ],
+      "take": "帧长/采样率校验、人声标记",
+      "boundary": "VAD 不是说话人认证或许可",
+      "source": "https://github.com/wiseman/py-webrtcvad/blob/e283ca41df3a84b0e87fb1f5cb9b21580a286b09/webrtcvad.py",
+      "blockIds": [
+        "B2"
+      ],
+      "id": "D2-053",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B2",
+      "repo": "ufal/whisper_streaming",
+      "sha": "6da90b44b7e50d79695e68166d2a2c7609c75abb",
+      "path": "whisper_online.py",
+      "license": "MIT",
+      "goals": [
+        "3.2",
+        "3.5"
+      ],
+      "take": "连续转写稳定前缀和待修订尾部",
+      "boundary": "不另引 ASR，不把稳定文本当授权",
+      "source": "https://github.com/ufal/whisper_streaming/blob/6da90b44b7e50d79695e68166d2a2c7609c75abb/whisper_online.py",
+      "blockIds": [
+        "B2"
+      ],
+      "id": "D2-054",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B2",
+      "repo": "microsoft/Windows-classic-samples",
+      "sha": "434f6002bdf9cf9829406c3ff2b33387982d6168",
+      "path": "Samples/DXGIDesktopDuplication/cpp/DuplicationManager.cpp",
+      "license": "MIT root and sample notices",
+      "goals": [
+        "3.4"
+      ],
+      "take": "变化/移动区域、鼠标位置、帧释放与等待超时",
+      "boundary": "单窗授权不能悄悄改用整屏",
+      "source": "https://github.com/microsoft/Windows-classic-samples/blob/434f6002bdf9cf9829406c3ff2b33387982d6168/Samples/DXGIDesktopDuplication/cpp/DuplicationManager.cpp",
+      "blockIds": [
+        "B2"
+      ],
+      "id": "D2-055",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "bilelmoussaoui/ashpd",
+      "sha": "0691f90d75c3718e61e3026e7815074e83508b86",
+      "path": "client/src/desktop/screencast.rs",
+      "license": "MIT client",
+      "goals": [
+        "2.2",
+        "6.2"
+      ],
+      "take": "可选流位置/合成器尺寸",
+      "boundary": "合成器坐标不等于像素，位置仅可能存在",
+      "source": "https://github.com/bilelmoussaoui/ashpd/blob/0691f90d75c3718e61e3026e7815074e83508b86/client/src/desktop/screencast.rs",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-056",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "bilelmoussaoui/ashpd",
+      "sha": "0691f90d75c3718e61e3026e7815074e83508b86",
+      "path": "client/src/desktop/session.rs",
+      "license": "MIT client",
+      "goals": [
+        "1.6",
+        "2.2",
+        "6.2"
+      ],
+      "take": "receive_closed 系统撤权事件",
+      "boundary": "撤权立即使授权和帧失效",
+      "source": "https://github.com/bilelmoussaoui/ashpd/blob/0691f90d75c3718e61e3026e7815074e83508b86/client/src/desktop/session.rs",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-057",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B2",
+      "repo": "CapSoftware/scap",
+      "sha": "c03f15a4631f40cd8d2e36807befb83b314cfeb7",
+      "path": "src/capturer/engine/mac/pixel_buffer.rs",
+      "license": "MIT",
+      "goals": [
+        "2.3",
+        "3.4"
+      ],
+      "take": "帧生产断开/失败退出短等待，保留不同 Y/UV 行跨度",
+      "boundary": "SystemTime 不当 P0 因果时钟",
+      "source": "https://github.com/CapSoftware/scap/blob/c03f15a4631f40cd8d2e36807befb83b314cfeb7/src/capturer/engine/mac/pixel_buffer.rs",
+      "blockIds": [
+        "B2"
+      ],
+      "id": "D2-058",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B2",
+      "repo": "CapSoftware/scap",
+      "sha": "c03f15a4631f40cd8d2e36807befb83b314cfeb7",
+      "path": "src/frame/video.rs",
+      "license": "MIT",
+      "goals": [
+        "2.3",
+        "3.4"
+      ],
+      "take": "帧尺度和格式",
+      "boundary": "收到图片不等于确定目标归属",
+      "source": "https://github.com/CapSoftware/scap/blob/c03f15a4631f40cd8d2e36807befb83b314cfeb7/src/frame/video.rs",
+      "blockIds": [
+        "B2"
+      ],
+      "id": "D2-059",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B2",
+      "repo": "mapbox/pixelmatch",
+      "sha": "40558aa7a835ce822771b564c88b644b455627df",
+      "path": "index.js",
+      "license": "ISC",
+      "goals": [
+        "2.5",
+        "3.4",
+        "5.7",
+        "7.7"
+      ],
+      "take": "同身份同几何帧变化掩码挑选重看候选；同平台同素材确定帧的像素差与人工核对",
+      "boundary": "动画变化不等于效果，无变化也可能有副作用；跨平台不混比，像素相同不等于交互成功",
+      "source": "https://github.com/mapbox/pixelmatch/blob/40558aa7a835ce822771b564c88b644b455627df/index.js",
+      "blockIds": [
+        "B2",
+        "B6"
+      ],
+      "id": "D2-060",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B5",
+      "repo": "AskTheWay/dsh-auto-memory",
+      "sha": "5e2e39a891c513d8b9511438b6e854f805ec80b8",
+      "path": "src/source-context.ts",
+      "license": "MIT",
+      "goals": [
+        "5.2",
+        "5.3"
+      ],
+      "take": "来源上下文：跨工作区/找不到/歧义拒绝认领",
+      "boundary": "只读宿主本项目证据，不接 cross-project",
+      "source": "https://github.com/AskTheWay/dsh-auto-memory/blob/5e2e39a891c513d8b9511438b6e854f805ec80b8/src/source-context.ts",
+      "blockIds": [
+        "B5"
+      ],
+      "id": "D2-061",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B5",
+      "repo": "AskTheWay/dsh-auto-memory",
+      "sha": "5e2e39a891c513d8b9511438b6e854f805ec80b8",
+      "path": "src/memory-history.ts",
+      "license": "MIT",
+      "goals": [
+        "5.4",
+        "5.5"
+      ],
+      "take": "双向版本链、冲突和缺口",
+      "boundary": "不保留第二权威，忘却须传播",
+      "source": "https://github.com/AskTheWay/dsh-auto-memory/blob/5e2e39a891c513d8b9511438b6e854f805ec80b8/src/memory-history.ts",
+      "blockIds": [
+        "B5"
+      ],
+      "id": "D2-062",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B5",
+      "repo": "AskTheWay/dsh-auto-memory",
+      "sha": "5e2e39a891c513d8b9511438b6e854f805ec80b8",
+      "path": "src/procedure.ts",
+      "license": "MIT",
+      "goals": [
+        "5.6"
+      ],
+      "take": "前提/步骤/验证/来源与特定版本复核",
+      "boundary": "不把旧授权或固定操作脚本自动复放",
+      "source": "https://github.com/AskTheWay/dsh-auto-memory/blob/5e2e39a891c513d8b9511438b6e854f805ec80b8/src/procedure.ts",
+      "blockIds": [
+        "B5"
+      ],
+      "id": "D2-063",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B5",
+      "repo": "drscrewdriver/dsh-prime-memory",
+      "sha": "85345f8ee53c17d9b4617fd52b806b73b1727783",
+      "path": "src/store/retire-journal.ts",
+      "license": "MIT",
+      "goals": [
+        "5.4",
+        "5.5",
+        "7.5"
+      ],
+      "take": "重建时应用已忘条目",
+      "boundary": "墓碑不等于物理擦除，不永久留原始日志",
+      "source": "https://github.com/drscrewdriver/dsh-prime-memory/blob/85345f8ee53c17d9b4617fd52b806b73b1727783/src/store/retire-journal.ts",
+      "blockIds": [
+        "B5"
+      ],
+      "id": "D2-064",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B5",
+      "repo": "drscrewdriver/dsh-prime-memory",
+      "sha": "85345f8ee53c17d9b4617fd52b806b73b1727783",
+      "path": "src/store/evidence-source.ts",
+      "license": "MIT",
+      "goals": [
+        "5.3",
+        "5.5"
+      ],
+      "take": "原始事件核来源",
+      "boundary": "检索摘要非证据，不接外部库",
+      "source": "https://github.com/drscrewdriver/dsh-prime-memory/blob/85345f8ee53c17d9b4617fd52b806b73b1727783/src/store/evidence-source.ts",
+      "blockIds": [
+        "B5"
+      ],
+      "id": "D2-065",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B5",
+      "repo": "MerZlin/dsh-pet-indesktop",
+      "sha": "34d810b1eadd98d00e7cb9b3b51428a45b5bf03e",
+      "path": "pet/agent_event_protocol.py",
+      "license": "MIT code",
+      "goals": [
+        "5.7"
+      ],
+      "take": "统一限制事件长度与分类",
+      "boundary": "不复制角色/UI，事件本身非授权",
+      "source": "https://github.com/MerZlin/dsh-pet-indesktop/blob/34d810b1eadd98d00e7cb9b3b51428a45b5bf03e/pet/agent_event_protocol.py",
+      "blockIds": [
+        "B5"
+      ],
+      "id": "D2-066",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B5",
+      "repo": "MerZlin/dsh-pet-indesktop",
+      "sha": "34d810b1eadd98d00e7cb9b3b51428a45b5bf03e",
+      "path": "pet/agent_event_normalizer.py",
+      "license": "MIT code",
+      "goals": [
+        "5.7"
+      ],
+      "take": "tool/lifecycle/approval/error 归一",
+      "boundary": "宿主核验效果才报告成功",
+      "source": "https://github.com/MerZlin/dsh-pet-indesktop/blob/34d810b1eadd98d00e7cb9b3b51428a45b5bf03e/pet/agent_event_normalizer.py",
+      "blockIds": [
+        "B5"
+      ],
+      "id": "D2-067",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B3",
+      "repo": "PC2005-cloud/dsh-pet",
+      "sha": "41adc398ee51c7cd966e01f8d97a906c7a363199",
+      "path": "dsh-pet/runtime/electron-helper/host-liveness.js",
+      "license": "MIT code",
+      "goals": [
+        "1.6",
+        "5.7"
+      ],
+      "take": "断管/消失的纯判定",
+      "boundary": "PID 存在非代际或输入租约，不移植 Electron",
+      "source": "https://github.com/PC2005-cloud/dsh-pet/blob/41adc398ee51c7cd966e01f8d97a906c7a363199/dsh-pet/runtime/electron-helper/host-liveness.js",
+      "blockIds": [
+        "B3"
+      ],
+      "id": "D2-068",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B5",
+      "repo": "jasen215/dsh-continual-harness",
+      "sha": "a4f8ad6e7690deb46f48d53ac638eec0915e735e",
+      "path": "src/score.ts",
+      "license": "MIT",
+      "goals": [
+        "5.6",
+        "7.7"
+      ],
+      "take": "版本配对比较",
+      "boundary": "失败/缺失配对单列，LLM 打分非 R7",
+      "source": "https://github.com/jasen215/dsh-continual-harness/blob/a4f8ad6e7690deb46f48d53ac638eec0915e735e/src/score.ts",
+      "blockIds": [
+        "B5"
+      ],
+      "id": "D2-069",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B6",
+      "repo": "jasen215/dsh-continual-harness",
+      "sha": "a4f8ad6e7690deb46f48d53ac638eec0915e735e",
+      "path": "src/rollback.ts",
+      "license": "MIT",
+      "goals": [
+        "7.6",
+        "7.7"
+      ],
+      "take": "变更逆序还原建议",
+      "boundary": "不自动回滚外部效果",
+      "source": "https://github.com/jasen215/dsh-continual-harness/blob/a4f8ad6e7690deb46f48d53ac638eec0915e735e/src/rollback.ts",
+      "blockIds": [
+        "B6"
+      ],
+      "id": "D2-070",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B5",
+      "repo": "robiteame/dsh-session-tree-extension",
+      "sha": "84cab8d7cbb0cfd2a106c9ab5428259ca2773ca9",
+      "path": "packages/extensions/pi-agent-session-tree/src/session-event-adapter.ts",
+      "license": "MIT",
+      "goals": [
+        "1.7",
+        "5.2"
+      ],
+      "take": "真实/合成事件只读投影",
+      "boundary": "不把 SDK session 当委托或权威账本",
+      "source": "https://github.com/robiteame/dsh-session-tree-extension/blob/84cab8d7cbb0cfd2a106c9ab5428259ca2773ca9/packages/extensions/pi-agent-session-tree/src/session-event-adapter.ts",
+      "blockIds": [
+        "B5"
+      ],
+      "id": "D2-071",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B5",
+      "repo": "robiteame/dsh-session-tree-extension",
+      "sha": "84cab8d7cbb0cfd2a106c9ab5428259ca2773ca9",
+      "path": "packages/extensions/pi-agent-session-tree/src/session-tree-marker.ts",
+      "license": "MIT",
+      "goals": [
+        "1.7",
+        "5.2"
+      ],
+      "take": "识别旧光标恢复伪事件",
+      "boundary": "不能复活旧权限、不允许整库只增不删",
+      "source": "https://github.com/robiteame/dsh-session-tree-extension/blob/84cab8d7cbb0cfd2a106c9ab5428259ca2773ca9/packages/extensions/pi-agent-session-tree/src/session-tree-marker.ts",
+      "blockIds": [
+        "B5"
+      ],
+      "id": "D2-072",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B5",
+      "repo": "Yuuyuko-uu/dsh-fish-memory",
+      "sha": "04e8389f11ec605d63752f7193ca92f8297a2a1e",
+      "path": "lib/store-merge.mjs",
+      "license": "custom Yuuyuko-uu plugin license 1.2",
+      "goals": [
+        "5.4",
+        "5.5"
+      ],
+      "take": "删除与迟到写竞态对照",
+      "boundary": "仅概念/隔离，不复制",
+      "source": "https://github.com/Yuuyuko-uu/dsh-fish-memory/blob/04e8389f11ec605d63752f7193ca92f8297a2a1e/lib/store-merge.mjs",
+      "blockIds": [
+        "B5"
+      ],
+      "id": "D2-073",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B6",
+      "repo": "pypa/installer",
+      "sha": "d8b9c446604811a3e3e3b2eec6d0223f51cd867a",
+      "path": "src/installer/sources.py",
+      "license": "MIT",
+      "goals": [
+        "7.1",
+        "7.2",
+        "7.3"
+      ],
+      "take": "离线 staging 前检查 wheel RECORD 路径、大小、摘要",
+      "boundary": "RECORD 非签名，外部锁定摘要；不安装用户环境",
+      "source": "https://github.com/pypa/installer/blob/d8b9c446604811a3e3e3b2eec6d0223f51cd867a/src/installer/sources.py",
+      "blockIds": [
+        "B6"
+      ],
+      "id": "D2-074",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B6",
+      "repo": "pypa/installer",
+      "sha": "d8b9c446604811a3e3e3b2eec6d0223f51cd867a",
+      "path": "src/installer/records.py",
+      "license": "MIT",
+      "goals": [
+        "7.1",
+        "7.2",
+        "7.3"
+      ],
+      "take": "RECORD 解析",
+      "boundary": "文件许可和签名外部验证",
+      "source": "https://github.com/pypa/installer/blob/d8b9c446604811a3e3e3b2eec6d0223f51cd867a/src/installer/records.py",
+      "blockIds": [
+        "B6"
+      ],
+      "id": "D2-075",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B6",
+      "repo": "adang1345/delvewheel",
+      "sha": "04d8541f6e656a8dfbfe6f4dedf29fdce904ef60",
+      "path": "delvewheel/_dll_utils.py",
+      "license": "MIT",
+      "goals": [
+        "7.1",
+        "7.2"
+      ],
+      "take": "PE DLL/架构依赖检查",
+      "boundary": "不自动重写或捆绑系统 DLL；动态依赖另核",
+      "source": "https://github.com/adang1345/delvewheel/blob/04d8541f6e656a8dfbfe6f4dedf29fdce904ef60/delvewheel/_dll_utils.py",
+      "blockIds": [
+        "B6"
+      ],
+      "id": "D2-076",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B6",
+      "repo": "adang1345/delvewheel",
+      "sha": "04d8541f6e656a8dfbfe6f4dedf29fdce904ef60",
+      "path": "delvewheel/_wheel_repair.py",
+      "license": "MIT",
+      "goals": [
+        "7.1",
+        "7.2"
+      ],
+      "take": "show 只读查看",
+      "boundary": "禁自动 repair 生产包",
+      "source": "https://github.com/adang1345/delvewheel/blob/04d8541f6e656a8dfbfe6f4dedf29fdce904ef60/delvewheel/_wheel_repair.py",
+      "blockIds": [
+        "B6"
+      ],
+      "id": "D2-077",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B6",
+      "repo": "matthew-brett/delocate",
+      "sha": "9aeae5734ea038a0147c0f0d34b917db6fce2a53",
+      "path": "delocate/libsana.py",
+      "license": "BSD-2-Clause",
+      "goals": [
+        "7.1",
+        "7.3"
+      ],
+      "take": "Mach-O 依赖树、动态路径",
+      "boundary": "轮子非完整 app，单独许可和签名",
+      "source": "https://github.com/matthew-brett/delocate/blob/9aeae5734ea038a0147c0f0d34b917db6fce2a53/delocate/libsana.py",
+      "blockIds": [
+        "B6"
+      ],
+      "id": "D2-078",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B6",
+      "repo": "matthew-brett/delocate",
+      "sha": "9aeae5734ea038a0147c0f0d34b917db6fce2a53",
+      "path": "delocate/delocating.py",
+      "license": "BSD-2-Clause",
+      "goals": [
+        "7.1",
+        "7.3"
+      ],
+      "take": "构建环境路径处理",
+      "boundary": "重写后必须重签，不适用原生权限签核",
+      "source": "https://github.com/matthew-brett/delocate/blob/9aeae5734ea038a0147c0f0d34b917db6fce2a53/delocate/delocating.py",
+      "blockIds": [
+        "B6"
+      ],
+      "id": "D2-079",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B6",
+      "repo": "simonw/sqlite-utils",
+      "sha": "ede1f8ff4d8b0c3de3559bebe92ee57c2d2bc564",
+      "path": "sqlite_utils/migrations.py",
+      "license": "Apache-2.0",
+      "goals": [
+        "5.5",
+        "7.5",
+        "7.6"
+      ],
+      "take": "虚构副本分析待执行迁移",
+      "boundary": "不逆转外部副作用，不任意加载生产迁移",
+      "source": "https://github.com/simonw/sqlite-utils/blob/ede1f8ff4d8b0c3de3559bebe92ee57c2d2bc564/sqlite_utils/migrations.py",
+      "blockIds": [
+        "B6"
+      ],
+      "id": "D2-080",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B6",
+      "repo": "simonw/sqlite-utils",
+      "sha": "ede1f8ff4d8b0c3de3559bebe92ee57c2d2bc564",
+      "path": "tests/test_migrations_dry_run.py",
+      "license": "Apache-2.0",
+      "goals": [
+        "5.5",
+        "7.5",
+        "7.6"
+      ],
+      "take": "迁移演练和拒绝无事务步骤",
+      "boundary": "独立数据恢复验证",
+      "source": "https://github.com/simonw/sqlite-utils/blob/ede1f8ff4d8b0c3de3559bebe92ee57c2d2bc564/tests/test_migrations_dry_run.py",
+      "blockIds": [
+        "B6"
+      ],
+      "id": "D2-081",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B6",
+      "repo": "sparkle-project/Sparkle",
+      "sha": "ffb97ede285cc0da9d5faf9c0ae4b4cfee2fa959",
+      "path": "Sparkle/SPUUpdater.h",
+      "license": "MIT primary, additional third-party notices",
+      "goals": [
+        "7.3",
+        "7.6"
+      ],
+      "take": "mac 显式检查更新/禁自动下载",
+      "boundary": "不替代公证、备份迁移；同一发行权威",
+      "source": "https://github.com/sparkle-project/Sparkle/blob/ffb97ede285cc0da9d5faf9c0ae4b4cfee2fa959/Sparkle/SPUUpdater.h",
+      "blockIds": [
+        "B6"
+      ],
+      "id": "D2-082",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B6",
+      "repo": "vslavik/winsparkle",
+      "sha": "cdec04dea81d8595a19c441de41826ffdb4618ad",
+      "path": "include/winsparkle.h",
+      "license": "MIT",
+      "goals": [
+        "7.2",
+        "7.6"
+      ],
+      "take": "Windows 更新验证和退出前回调",
+      "boundary": "关闭自动查装，非 Authenticode 或用户许可",
+      "source": "https://github.com/vslavik/winsparkle/blob/cdec04dea81d8595a19c441de41826ffdb4618ad/include/winsparkle.h",
+      "blockIds": [
+        "B6"
+      ],
+      "id": "D2-083",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B6",
+      "repo": "HypothesisWorks/hypothesis",
+      "sha": "4003edf239e77e9fd5d179fa009e241992173613",
+      "path": "hypothesis/src/hypothesis/stateful.py",
+      "license": "MPL-2.0 Python component",
+      "goals": [
+        "1.6",
+        "1.7",
+        "1.8",
+        "5.5",
+        "7.7"
+      ],
+      "take": "生成/缩小停止失联重启和删除恢复交错序列",
+      "boundary": "开发依赖，假时钟假设备，非 R7 证据",
+      "source": "https://github.com/HypothesisWorks/hypothesis/blob/4003edf239e77e9fd5d179fa009e241992173613/hypothesis/src/hypothesis/stateful.py",
+      "blockIds": [
+        "B6"
+      ],
+      "id": "D2-084",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B5",
+      "repo": "trungdong/prov",
+      "sha": "fedc6dc0797f21ce7b81523afa4e2babdccba15d",
+      "path": "src/prov/model/records.py",
+      "license": "MIT",
+      "goals": [
+        "5.2",
+        "5.3",
+        "5.4",
+        "5.5"
+      ],
+      "take": "来源边语义与可选脱敏导出",
+      "boundary": "不另建权威图库，不自动导出来源原文",
+      "source": "https://github.com/trungdong/prov/blob/fedc6dc0797f21ce7b81523afa4e2babdccba15d/src/prov/model/records.py",
+      "blockIds": [
+        "B5"
+      ],
+      "id": "D2-085",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    },
+    {
+      "block": "B5",
+      "repo": "RapidFuzz/RapidFuzz",
+      "sha": "41ff869f2ecc9c96b8d5e9234d85bd3046e4dce6",
+      "path": "src/rapidfuzz/process_py.py",
+      "license": "MIT",
+      "goals": [
+        "5.3",
+        "5.4"
+      ],
+      "take": "桶内近似重复候选排名",
+      "boundary": "不自动合并否定、版本、数字、人名",
+      "source": "https://github.com/RapidFuzz/RapidFuzz/blob/41ff869f2ecc9c96b8d5e9234d85bd3046e4dce6/src/rapidfuzz/process_py.py",
+      "blockIds": [
+        "B5"
+      ],
+      "id": "D2-086",
+      "stage": "candidate / not activated",
+      "evidence": "fixed source path inspected; licence noted, check full dependency and file-specific notice before actual reuse"
+    }
+  ],
+  "priorityGroups": {
+    "immediate": [
+      "D2-004",
+      "D2-011",
+      "D2-014",
+      "D2-019",
+      "D2-020",
+      "D2-021",
+      "D2-022",
+      "D2-023",
+      "D2-024",
+      "D2-028",
+      "D2-029",
+      "D2-030",
+      "D2-031",
+      "D2-032",
+      "D2-033",
+      "D2-034",
+      "D2-035",
+      "D2-036",
+      "D2-037",
+      "D2-038",
+      "D2-039",
+      "D2-040",
+      "D2-041",
+      "D2-042",
+      "D2-043",
+      "D2-047",
+      "D2-049",
+      "D2-050",
+      "D2-051",
+      "D2-057",
+      "D2-068",
+      "D2-084"
+    ],
+    "nextSafety": [
+      "D2-003",
+      "D2-005",
+      "D2-009",
+      "D2-010",
+      "D2-017",
+      "D2-018",
+      "D2-026",
+      "D2-027",
+      "D2-032",
+      "D2-034",
+      "D2-035",
+      "D2-039",
+      "D2-044",
+      "D2-050",
+      "D2-071",
+      "D2-072",
+      "D2-084"
+    ],
+    "later": [
+      "D2-001",
+      "D2-002",
+      "D2-006",
+      "D2-007",
+      "D2-008",
+      "D2-012",
+      "D2-013",
+      "D2-015",
+      "D2-016",
+      "D2-025",
+      "D2-045",
+      "D2-046",
+      "D2-048",
+      "D2-052",
+      "D2-053",
+      "D2-054",
+      "D2-055",
+      "D2-056",
+      "D2-058",
+      "D2-059",
+      "D2-060",
+      "D2-061",
+      "D2-062",
+      "D2-063",
+      "D2-064",
+      "D2-065",
+      "D2-066",
+      "D2-067",
+      "D2-069",
+      "D2-070",
+      "D2-073",
+      "D2-074",
+      "D2-075",
+      "D2-076",
+      "D2-077",
+      "D2-078",
+      "D2-079",
+      "D2-080",
+      "D2-081",
+      "D2-082",
+      "D2-083",
+      "D2-085",
+      "D2-086"
+    ]
+  },
+  "notices": [
+    "第一批 106 是官方包候选，第二批按具体文件，不把两轮记录加和当独立库数量或能力完成度。",
+    "本轮发现 DSH session-auto-resume（默认实验关闭）会要求继续旧回合；叩问只能借恢复标记、不能挂载自动续跑或恢复原许可。",
+    "Windows Job 存在 breakaway、进程退出不证明整树为空或键鼠已释放；Linux pidfd 单进程，不证明挂起或用户操作安全；失联时阻止新效果而不是猜测成功。",
+    "旧授权在迟到回复、截图、音频以及子任务创建中不能复活；只许可归属清理。",
+    "GPLv3、自定义鱼记忆许可仅行为/概念对照，不拷贝；其他许可证、运行时依赖、权重及资产逐项查验。"
+  ],
+  "verification": {
+    "sourcePathsFetched": 86,
+    "totalPaths": 86,
+    "externalKeysComparedWithFirstBatch": true,
+    "goalIdsCheckedAgainstFirstManifest": true,
+    "duplicatePathsCollapsed": true,
+    "productTests": "none; fusion line read-only review"
+  }
+}
