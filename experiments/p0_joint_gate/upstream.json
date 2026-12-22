@@ -1,0 +1,21 @@
+{
+  "repo": "deepseek-ai/deepseek-harness",
+  "commit": "22a53e17f6b4c38096bfa655da76c46f2f9887b3",
+  "license": "MIT (upstream files are read locally; none vendored)",
+  "blobs": {
+    "packages/llm/plugin-package-inventory-deepseek/src/index.ts": "3f08bd00cfb5b0c8292f934bca9e4239455a0e47",
+    "packages/session/session-log-deepseek/src/index.ts": "d47ed11d622b690c49ccb96c872a2ef3cc78ef6f",
+    "packages/compaction/compaction-image-offload/src/index.ts": "f6f68eaff50f365e641041868bfab425b4a9caaf",
+    "packages/compaction/compaction-image-offload/src/image-offload.ts": "cc8dbfeae0d18a546cece537bdfdf7d3c34fc146",
+    "packages/compaction/compaction-image-offload/src/project-message.ts": "17116ffbfe0e7d3cba866ad32c82495e1086e1c4",
+    "packages/llm/llm/src/content.ts": "f658fe43217bd5a5c701d5f4a0d56764b3f7eba1",
+    "packages/llm/llm-deepseek/src/request-extensions.ts": "c221d634cc5ef41082fa57a0182c58c03455c248",
+    "packages/llm/llm-deepseek/src/adapter.ts": "1be0083fbe6a6e1abd5dac41333f4a25afc61f52",
+    "packages/llm/llm-deepseek/src/files-api.ts": "3711bae7182d8bd796509e4395b9cd977cb6a8e4",
+    "packages/llm/llm-deepseek/src/host.ts": "dfbdf5ce014ecfe69bf768c18525ecbe6836306d",
+    "packages/bundle/sdk-minimal/cordis.patch.yml": "b70ed5856c2eab091918ad486a648fd542dcd7b9",
+    "packages/mcp/mcp-client/src/tool-loading.ts": "aedef46e94ba255ab662b27668675fa2dac06283",
+    "packages/mcp/mcp-client/README.md": "58c2857fabd15d0a7ae6cc838b5a5d50a26cf23d",
+    "LICENSE": "c1f7a78e89e4e4dc7b86664c3b3c76eb5eee1785"
+  }
+}
