@@ -1,0 +1,79 @@
+{
+  "schema": "kouwen-offline-intake-v1",
+  "referenceMain": "6d421c246c341f9dc9ce85ea16622c883e1b91d2",
+  "purpose": "Blank staging evidence worksheet; not a release bill of materials, license approval or signing result.",
+  "commonRequiredRoles": [
+    "application",
+    "original-asset",
+    "python-runtime",
+    "python-dependency",
+    "node-runtime",
+    "dsh-package",
+    "runtime-helper",
+    "license-notice"
+  ],
+  "platformRequiredRoles": {
+    "windows": [
+      "windows-shell",
+      "windows-native-library"
+    ],
+    "macos": [
+      "macos-shell",
+      "macos-native-binary"
+    ]
+  },
+  "optionalRoles": [
+    "model-weight",
+    "model-projector",
+    "optional-plugin",
+    "installer",
+    "update-metadata"
+  ],
+  "inventoryRowFields": [
+    "path",
+    "role",
+    "component",
+    "version",
+    "sourceRef",
+    "sourceURL",
+    "sha256",
+    "licenseExpression",
+    "licenseTextPath",
+    "noticePath",
+    "redistributionReview"
+  ],
+  "fieldNotes": {
+    "path": "Normalised artifact-relative filename; list each file. Source/runtime package labels alone are not an inventory.",
+    "sourceRef": "Immutable source/build reference; for a required OS-provided dependency omit it from bundled files and list it separately in systemPrerequisites.",
+    "licenseExpression": "Use checked SPDX expression or LicenseRef; declaration does not grant redistribution.",
+    "licenseTextPath": "Path to actual included license; reference must resolve in independent unpacked staging evidence.",
+    "noticePath": "Path to included notice/copyright; if the license carries all notices, its own path may be referenced.",
+    "sha256": "Measured staging byte digest (not an updater trust/signature proof).",
+    "redistributionReview": "Human-reviewed means separately documented rights for this component, target, assets and modifications. Never derived from a badge."
+  },
+  "collection": {
+    "windows": {
+      "rows": [],
+      "systemPrerequisites": [],
+      "platformEvidence": []
+    },
+    "macos": {
+      "rows": [],
+      "systemPrerequisites": [],
+      "platformEvidence": []
+    }
+  },
+  "independentNativeEvidence": [
+    "OS and architecture / native helper dependencies",
+    "clean install and portable launch without global runtimes",
+    "staged bytes match manifest plus signed package and OS trust receipts",
+    "generation switch under interrupted update, prior generation restarts",
+    "profile/schema compatibility, tombstone-preserving recovery, credentials stay separate",
+    "separate CORE R7 sign-off and explicit publication instruction"
+  ],
+  "reading": {
+    "W16": "https://github.com/FSFE/reuse-tool/blob/3dc7613625d82c67505bb846316808f84a84703e/src/reuse/report.py",
+    "W17": "https://github.com/ostreedev/ostree/blob/e98c62b35897510969b6d0317e4526a45807c91f/src/libostree/ostree-sysroot-deploy.c"
+  },
+  "releaseApproved": false
+}
