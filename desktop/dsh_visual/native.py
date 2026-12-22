@@ -152,8 +152,11 @@ class ForegroundScreen:
                 if gate is not None and (not admitted or not self._still_on(target)
                                          or ready(target, point) is not True or not self._still_on(target)
                                          or not 0 <= time.monotonic() - frame.captured < 30 or stopped()
-                                         or not ticket.owner_confirm() or not self._still_on(target)
-                                         or stopped() or not ticket.owner_current()):
+                                         or not ticket.owner_confirm()
+                                         or (ticket.requires_final_owner and ready(target, point) is not True)
+                                         or not self._still_on(target) or stopped()
+                                         or not 0 <= time.monotonic() - frame.captured < 30
+                                         or not ticket.owner_current()):
                     return False
                 try:
                     ticket.started = True

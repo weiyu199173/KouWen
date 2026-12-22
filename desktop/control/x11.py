@@ -115,6 +115,22 @@ class X11:
                 if failure is None:
                     failure = exc
 
+        def keys_idle():
+            keys = db.query_keymap()
+            return (type(keys) is list and len(keys) == 32
+                    and all(type(byte) is int and byte == 0 for byte in keys))
+
+        def terminal_ready(ticket):
+            if not ticket.owner_confirm():
+                return False
+            # A human may have pressed a key/button DURING the fresh local
+            # acknowledgement. Sample again after it, once, never re-arm it.
+            if ticket.requires_final_owner and (
+                    self.root.query_pointer().mask & ~(X.LockMask | X.Mod2Mask) or not keys_idle()):
+                return False
+            return (not stopped() and 0 <= time.monotonic()-frame.captured < 30
+                    and ticket.owner_current())
+
         gate = getattr(self, "effect_gate", None)
         fence = None
         moved = press_returned = False
@@ -128,17 +144,14 @@ class X11:
                          and not stopped() and 0 <= time.monotonic()-frame.captured < 30)
                 if ready:
                     # A pointer mask misses held ordinary keys. Discard the one-shot map.
-                    keys = db.query_keymap()
-                    ready = (type(keys) is list and len(keys) == 32
-                             and all(type(byte) is int and byte == 0 for byte in keys)
-                             and not stopped() and 0 <= time.monotonic()-frame.captured < 30)
+                    ready = keys_idle() and not stopped() and 0 <= time.monotonic()-frame.captured < 30
                 if ready and gate is not None:
                     scope = gate()
                     ready = scope.__enter__()
                     fence = scope  # keep the fence across unconditional device cleanup/sync
                     ready = ready and not stopped() and ticket.owner_current()
                     if ready and kind != "key":
-                        ready = ticket.owner_confirm() and not stopped() and ticket.owner_current()
+                        ready = terminal_ready(ticket)
                 if ready:
                     self.frame = None
                     if kind != "key":
@@ -148,7 +161,7 @@ class X11:
                     if not stopped():
                         db.set_error_handler(note_protocol_error)
                         watching_errors = True
-                        if not stopped() and ticket.owner_confirm() and not stopped() and ticket.owner_current():
+                        if not stopped() and terminal_ready(ticket):
                             # XTEST is queued. The fence spans the final sync too.
                             ticket.started = True
                             delivery_started = True

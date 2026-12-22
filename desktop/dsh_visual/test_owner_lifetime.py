@@ -262,6 +262,40 @@ finally:
         self.assertIsNone(delegation.latest(copy,"项目甲"))
         self.assertFalse(delegation.current(copy,self.target))
 
+    def test_human_takes_device_during_final_ack_native(self):
+        from unittest.mock import patch
+        actual=host_life.challenge
+        def answer(*args,**kwargs):
+            ok=actual(*args,**kwargs)
+            if kwargs.get('final') and ok:self.fx.io.ready.return_value=False
+            return ok
+        with patch.object(host_life,'challenge',side_effect=answer):
+            self.fx.launch()
+        self.fx.io.send.assert_not_called()
+        self.assertEqual(len(self.fx.requests),1)
+        self.assertNotEqual(self.fx.outcome(),"user_verified")
+
+    def test_human_takes_x11_key_or_pointer_during_final_ack(self):
+        from unittest.mock import patch
+        from desktop.dsh_visual.test_delegation import device
+        _,revoked,fence=visual_progress.begin_linked(self.app,self.target)
+        actual=host_life.challenge
+        for condition in ('key','pointer'):
+            with self.subTest(condition=condition):
+                x=device([0]*32);x.effect_gate=fence
+                def answer(*args,**kwargs):
+                    ok=actual(*args,**kwargs)
+                    if kwargs.get('final') and ok:
+                        if condition=='key':x.db.query_keymap.return_value=[1]*32
+                        else:x.root.query_pointer.return_value.mask=256
+                    return ok
+                with patch.object(host_life,'challenge',side_effect=answer):
+                    self.assertFalse(x.apply(x.frame,{"action":"key","key":"Tab"},revoked))
+                x.xtest.fake_input.assert_not_called()
+                x.db.ungrab_server.assert_called_once()
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT state FROM visual_input_receipt").fetchall(),[("not_sent",)]*2)
+
     @unittest.skipUnless(hasattr(signal,"SIGSTOP"),"requires process suspension")
     def test_owner_freezes_inside_last_native_ready_before_dispatch_cannot_post(self):
         def ready(*_):

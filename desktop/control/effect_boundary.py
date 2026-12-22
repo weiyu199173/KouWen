@@ -21,6 +21,10 @@ class DispatchReceipt:
         check = getattr(self.finish, "owner_current", None)
         return check is None or check() is True
 
+    @property
+    def requires_final_owner(self):
+        return callable(getattr(self.finish, "owner_confirm", None))
+
     def owner_confirm(self):
         check = getattr(self.finish, "owner_confirm", None)
         return check is None or check() is True
