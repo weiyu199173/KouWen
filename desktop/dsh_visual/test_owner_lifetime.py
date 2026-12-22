@@ -1,5 +1,6 @@
 """Real Host/CLI/process lifetimes. Synthetic goals, model and foreground device only."""
 from contextlib import closing
+import json
 import os
 from pathlib import Path
 import shutil
@@ -39,6 +40,19 @@ for line in sys.stdin:
         print('unlocked',flush=True)
     elif line.strip()=='close':
         h.begin_shutdown();print('closed',flush=True);break
+    elif line.strip()=='failed-stop':
+        from unittest.mock import patch
+        task=h._dsh_task
+        with patch('desktop.assistant.delegation._latch',side_effect=OSError('local store unavailable')):
+            assert not h.command(dict(kind='dsh_stop',taskId=task.task_id,revision=task.revision))
+        print('stop-unconfirmed',flush=True)
+    elif line.strip()=='listen':
+        assert h._bind_dsh_onset(lambda:True)
+        print('paused',flush=True)
+    elif line.strip()=='correct':
+        task=h._dsh_task
+        assert h.command(dict(kind='dsh_revise',taskId=task.task_id,revision=task.revision,text='新的虚构修订'))
+        print('corrected',flush=True)
     elif line.strip()=='new':
         assert h.command(dict(kind='text',text='DSH 新任务 新的虚构目标'))
         print('new',flush=True)
@@ -175,6 +189,72 @@ class OwnerLifetime(unittest.TestCase):
         self.assertTrue(self.lifecycle("new")=="new")
         self.assertTrue(retired())
 
+    def test_locally_stopped_owner_does_not_delegate_even_if_shared_stop_failed(self):
+        self.fx.open_review.side_effect=lambda *_a,**_kw: self.lifecycle('failed-stop')=='stop-unconfirmed'
+        self.fx.launch()
+        self.fx.io.send.assert_not_called()
+        self.assertNotEqual(self.fx.outcome(),"user_verified")
+        self.assertEqual(len(self.fx.requests),1)
+
+    def test_database_revision_cannot_make_original_host_answer_for_it(self):
+        # An independent app can retire an old version, never make its Host
+        # believe it accepted a replacement that only exists in the DB.
+        fresh=delegation.revise(self.app,self.target,'虚构的外部修订')
+        self.fx.task=fresh
+        self.assertNotEqual(self.fx.launch(),0)
+        self.fx.io.send.assert_not_called()
+        self.assertEqual(self.fx.requests,[])
+        self.assertFalse(delegation.responsive(self.app,fresh))
+
+    def test_paused_healthy_owner_survives_grace_for_an_explicit_same_task_correction(self):
+        self.assertEqual(self.lifecycle('listen'),'paused')
+        time.sleep(host_life.TTL_NS/1e9+.12)
+        self.assertTrue(self.scope())
+        self.assertFalse(delegation.responsive(self.app,self.target))
+        self.assertEqual(self.lifecycle('correct'),'corrected')
+        fresh=delegation.latest(self.app,'项目甲')
+        self.assertEqual((fresh.task_id,fresh.revision),(self.target.task_id,self.target.revision+1))
+        self.assertTrue(delegation.responsive(self.app,fresh))
+
+    def test_two_real_cli_processes_do_not_both_claim_one_revision(self):
+        # Exercise the same CLI. Only substitute unavailable display lease,
+        # pixels/driver, local human and remote model (fixtures.launch).
+        worker = """
+import json,sys
+from pathlib import Path
+from types import SimpleNamespace
+from desktop.dsh_visual.test_delegation import LinkedVisual
+from desktop.assistant import delegation
+from desktop.assistant.session import Assistant
+fx=LinkedVisual();fx.setUp()
+try:
+    fx.app=Assistant(Path(sys.argv[1])/'state.sqlite3')
+    fx.tmp=SimpleNamespace(name=sys.argv[1])
+    fx.task=delegation.latest(fx.app,'项目甲')
+    print('ready',flush=True)
+    assert sys.stdin.readline().strip()=='go'
+    rc=fx.launch()
+    print(json.dumps([rc,fx.io.send.call_count,len(fx.requests)]),flush=True)
+finally:
+    fx.doCleanups()
+"""
+        children=[]
+        try:
+            for _ in range(2):
+                children.append(subprocess.Popen([sys.executable,'-B','-c',worker,str(self.path.parent)],
+                                cwd=Path(__file__).resolve().parents[2],stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE,text=True))
+            for child in children:self.assertEqual(child.stdout.readline().strip(),'ready')
+            for child in children:child.stdin.write('go\n');child.stdin.flush()
+            results=[json.loads(child.stdout.readline()) for child in children]
+            self.assertEqual(sum(r[1] for r in results),1)
+            self.assertEqual(sum(r[2] for r in results),2)
+            self.assertEqual(sum(r[0]==0 for r in results),1)
+        finally:
+            for child in children:
+                if child.poll() is None:child.kill()
+                child.wait(timeout=5);child.stdin.close();child.stdout.close()
+
     def test_original_profile_identity_bound_even_if_database_is_copied(self):
         clone=self.path.parent/'fake.sqlite3'
         shutil.copyfile(self.path,clone);clone.chmod(0o600)
@@ -236,6 +316,13 @@ time.sleep(20)
 
     @unittest.skipUnless(shutil.which("node") and os.name=="posix","requires Node and POSIX pipe inheritance")
     def test_owner_process_eof_aborts_and_reaps_direct_node_even_if_sdk_cleanup_hangs(self):
+        self._node_eof("return await new Promise(()=>{})")
+
+    @unittest.skipUnless(shutil.which("node") and os.name=="posix","requires Node and POSIX pipe inheritance")
+    def test_owner_process_eof_bounds_cleanup_even_after_sdk_returns_with_open_handle(self):
+        self._node_eof("return await new Promise(resolve=>options.signal.addEventListener('abort',resolve,{once:true}))")
+
+    def _node_eof(self, response):
         # Test owns Node so it can observe true wait/reap; a distinct owner
         # process is the sole writer of Node's stdin. No socket or API calls.
         with tempfile.TemporaryDirectory() as directory:
@@ -246,11 +333,10 @@ time.sleep(20)
 import {writeFileSync} from 'node:fs'
 export class DshTurnFailure extends Error {}
 export async function withSession(options, run) {
-  const have = setInterval(()=>{},300)
-  await run(async()=>{writeFileSync('accepted','1'); return await new Promise(()=>{})})
-  clearInterval(have)
+  setInterval(()=>{},300)  // intentionally retained even if the SDK returns
+  await run(async()=>{writeFileSync('accepted','1'); RESPONSE})
 }
-""")
+""".replace('RESPONSE',response))
             r,w=os.pipe()
             p=subprocess.Popen([shutil.which("node"),str(path/"pet.ts")],cwd=path,stdin=r,
                                stdout=subprocess.PIPE,stderr=subprocess.PIPE)

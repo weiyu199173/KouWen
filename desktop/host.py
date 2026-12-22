@@ -745,9 +745,7 @@ class Host:
                 self._dictation_panel.revoke(closing=True)
             with self.lock:
                 if self._task_matches(self._dsh_task):
-                    owned_task = self._dsh_task
-                    delegation.close_owned(self.assistant, owned_task)
-                    self._dsh_stop_locked(owned_task)
+                    self._dsh_stop_locked(self._dsh_task)
                 self._closing = True
                 if self.dsh is not None:
                     self.dsh.reset()
@@ -1613,6 +1611,8 @@ class Host:
         if not self._task_matches(task):
             return False
         self._dsh_paused = True       # fail closed locally even when the external writer is busy
+        # A failed durable stop still removes this instance's independent input witness.
+        delegation.close_owned(self.assistant, task)
         self._dsh_speech = self._dsh_taken = None
         stopped = delegation.revoke(self.assistant, task)
         self._dsh_detach_locked()
@@ -1688,14 +1688,18 @@ class Host:
 
     def _dsh_liveness_probe(self):
         reference = weakref.ref(self)
-        def ready(task_id):
+        def ready(task_id, revision):
             host = reference()
             if host is None or not host.lock.acquire(blocking=False):
                 return False
             try:
                 task = host._dsh_task
-                return (not host._closing and task is not None and task.task_id == task_id
-                        and host._dsh_profile is host.assistant and task.project == host.dsh_project)
+                if not host._task_matches(task) or task.task_id != task_id:
+                    return False
+                # Healthy != authorized. A paused owner may wait for a human
+                # correction; never answer for it or for another revision.
+                return revision is None or (not host._dsh_paused and task.revision == revision
+                        and delegation.current(host.assistant, task))
             finally:
                 host.lock.release()
         return ready

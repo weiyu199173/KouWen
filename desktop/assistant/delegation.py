@@ -176,7 +176,7 @@ def start(app, project, text, *, source="text", expected_stamp=_UNSET, can_tick=
         raise
     previous_owner = getattr(app, "_dsh_live_creator", None)
     app._dsh_live_creator = owner
-    if previous_owner is not None and previous_owner.task_id == (old.task_id if old else None):
+    if previous_owner is not None:
         previous_owner.close()
     if old is not None:
         _discard_marker(old)
@@ -289,6 +289,9 @@ def revise(app, task, text, *, source="text"):
         revised = _from_row(_row(db), path, identity)
         if _marked(task, "stop"):
             raise ValueError("delegation stopped")
+    creator = getattr(app, "_dsh_live_creator", None)
+    if creator is not None and creator.task_id == task.task_id:
+        creator.revision = revision
     _discard_marker(task)
     return revised
 

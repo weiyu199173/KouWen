@@ -20,6 +20,7 @@ import weakref
 _connect = sqlite3.connect
 TTL_NS = 2_000_000_000
 PERIOD = .045
+RENEW_NS = 400_000_000
 CHALLENGE_SECONDS = .65
 _REQUEST = struct.Struct('!Q16s')
 _sleep = time.sleep  # bounded polling; unaffected by a UI animation callback
@@ -27,6 +28,8 @@ _STAMP = struct.Struct("!QQ")
 
 
 def _identity(st):
+    if st.st_ino <= 0 or st.st_dev < 0:
+        raise ValueError("file instance identity unavailable")
     return f"{st.st_dev:x}:{st.st_ino:x}"
 
 
@@ -46,6 +49,7 @@ class Owner:
     def __init__(self, profile, task_id, can_tick):
         self.profile, self.task_id, self.can_tick = profile, task_id, can_tick
         self.profile_id = _identity(profile.lstat())
+        self.revision = 1
         self.nonce, self.pid = secrets.token_hex(16), os.getpid()
         self.ended = threading.Event()
         self.guard = threading.Lock()
@@ -56,7 +60,12 @@ class Owner:
         try:
             for path in (lock_path, pulse_path):
                 fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
-                self.files.append((path, _identity(os.fstat(fd))))
+                try:
+                    identity = _identity(os.fstat(fd))
+                except BaseException:
+                    os.close(fd)
+                    raise
+                self.files.append((path, identity))
                 if path == pulse_path:
                     self.fd = fd
                 else:
@@ -93,42 +102,43 @@ class Owner:
         threading.Thread(target=self._pulse, name="kouwen-task-liveness", daemon=True).start()
 
     def _pulse(self):
+        answered = None
         try:
             while not self.ended.wait(PERIOD):
                 with self.guard:
                     now = time.monotonic_ns()
                     if (self.ended.is_set() or os.getpid() != self.pid or
-                            not 0 <= now-self.last < TTL_NS or not _regular(self.profile, self.profile_id)):
+                            not 0 <= now-self.last < TTL_NS):
                         break
-                    # Sample the question BEFORE probing the command lane. A
-                    # new question must never receive a cached pre-question
-                    # observation (e.g. Host freezes immediately after it).
+                    # Sample first. Only THEN can the original Host attest its
+                    # in-memory revision/stop state. The database cannot speak
+                    # for a frozen, paused or superseded command lane.
                     os.lseek(self.fd, _STAMP.size, os.SEEK_SET)
                     ask = os.read(self.fd, _REQUEST.size)
-                    # A live PID/background thread alone cannot renew a stuck
-                    # Host command lane. No network call, wait or model involved.
-                    if self.can_tick is not None and not self.can_tick(self.task_id):
+                    revision = _REQUEST.unpack(ask)[0] if len(ask) == _REQUEST.size else 0
+                    fresh = revision > 0 and ask != answered
+                    if not fresh and now-self.last < RENEW_NS:
                         continue
-                    with closing(_connect(self.profile.as_uri()+"?mode=ro", uri=True, timeout=0)) as db:
-                        try:
-                            row = db.execute("""SELECT h.task_id,h.nonce,d.revision,d.active
-                                FROM dsh_host_life h JOIN dsh_delegation d
-                                ON h.slot=d.slot AND d.task_id=h.task_id WHERE h.slot=1""").fetchone()
-                        except sqlite3.OperationalError:
-                            continue  # persistent unavailability expires, no retry after deadline
-                    if row is None or row[:2] != (self.task_id, self.nonce):
+                    if not _regular(self.profile, self.profile_id):
                         break
-                    # Scheduling or metadata lookup may itself have stalled.
+                    # Idle pulses NEVER read/lock the main profile: even a
+                    # short rollback-journal reader can spoil its zero-wait
+                    # stop/commit. A paused but responsive Host can heartbeat.
+                    if self.can_tick is not None and not self.can_tick(self.task_id, None):
+                        continue
                     now = time.monotonic_ns()
                     if not 0 <= now-self.last < TTL_NS:
                         break
-                    self._write(now)
-                    # One local mailbox, one fresh question per critical
-                    # boundary. A new revision or a stalled Host cannot answer.
-                    if len(ask) == _REQUEST.size and row[3] == 1 and _REQUEST.unpack(ask)[0] == row[2]:
+                    if now-self.last >= RENEW_NS:
+                        self._write(now)
+                    if fresh and revision == self.revision and (
+                            self.can_tick is None or self.can_tick(self.task_id, revision)):
+                        if self.ended.is_set() or not 0 <= time.monotonic_ns()-self.last < TTL_NS:
+                            break
                         os.lseek(self.fd, _STAMP.size + _REQUEST.size, os.SEEK_SET)
                         if os.write(self.fd, ask) != _REQUEST.size:
                             break
+                        answered = ask
         except (OSError, sqlite3.Error, ValueError):
             pass
         finally:
@@ -149,7 +159,7 @@ class Owner:
                     try:
                         if _regular(path, expected):
                             path.unlink()
-                    except OSError:
+                    except (OSError, ValueError):
                         pass
             self.files = []
             if self.finalizer is not None:

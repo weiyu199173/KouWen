@@ -10,11 +10,11 @@ const stop = new AbortController()
 // An owner's EOF is an immediate veto, not evidence that the SDK has
 // stopped. Bound this direct bridge's own cleanup when the SDK ignores
 // abort. No new request/answer is admitted; remote outcomes stay unknown.
-let eofDeadline: ReturnType<typeof setTimeout> | undefined
 input.once('close', () => {
   stop.abort()
-  eofDeadline = setTimeout(() => process.exit(1), 1500)
-  eofDeadline.unref()
+  // The SDK may return without releasing every handle. Healthy shutdown
+  // exits naturally; a still-live direct bridge retains this unref'ed fuse.
+  setTimeout(() => process.exit(1), 1500).unref()
 })
 const visual = process.env.XK_DSH_SURFACE === 'visual'
 const apiKey = process.env.DEEPSEEK_API_KEY ?? ''
@@ -79,6 +79,5 @@ try {
   if (!stop.signal.aborted) process.exitCode = 1
 } finally {
   input.close()
-  clearTimeout(eofDeadline)
   process.stdin.unref()
 }
