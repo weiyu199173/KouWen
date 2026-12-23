@@ -48,6 +48,14 @@
       return {label:'观察简报（只读）',chip:'观察简报'};
     return null;
   }
+  let showScopeBrief=false,renderingDshSnapshot=false;
+  function refreshScopeBrief(){
+    // Do not replace other receipts, prompts, history lookups or model text.
+    // The private brief is additive UI, never a new Host receipt or authority.
+    if(renderingDshSnapshot)return;
+    const brief=showScopeBrief&&window.XukongTaskReview?.scopeBrief?.(dshTask);
+    put('detail',brief?detail+'\n看屏简报：'+brief:detail);
+  }
   function stopProjection(s,p,id) {
     if(p==='stopping')return {label:'停止中，等待回执',chip:'停止中'};
     const r=s.receipt;
@@ -343,7 +351,9 @@
     const id=typeof s.taskId==='string'||Number.isSafeInteger(s.taskId)?s.taskId:null;
     // Missing or invalid authority never reuses the last displayed revision.
     dshTask=dshWitness(s.dshTask);
-    window.XukongTaskReview?.drawDshPreview?.(s.dshTask?.paused===false?dshTask:null,s.dshPreview,command);
+    renderingDshSnapshot=true;
+    try{window.XukongTaskReview?.drawDshPreview?.(s.dshTask?.paused===false?dshTask:null,s.dshPreview,command)}
+    finally{renderingDshSnapshot=false}
     mock=mockProjection(s,p,id);
     localReplyId=p==='thinking'&&id===null&&typeof s.localReplyId==='string'&&reviewID.test(s.localReplyId)?
       s.localReplyId:null;
@@ -395,7 +405,9 @@
     if(taskChanged||(p==='awaiting_approval'&&detail!==d))invalidateReviewPress();
     if(changed)notice('');
     phase=p;phaseLabel=label;taskId=id;detail=d;
-    document.body.dataset.phase=(observationResume||readOnly)?"idle":p; put("phase-name",label);put("detail",d);
+    showScopeBrief=!!dshTask&&s.dshTask.paused===false&&id===null&&s.receiptCurrent===false&&
+      (p==='idle'||p==='done'&&s.replySource==='dsh_text_reply');
+    document.body.dataset.phase=(observationResume||readOnly)?"idle":p; put("phase-name",label);refreshScopeBrief();
     const proof=s.receipt;
     const verified=p==='done'&&s.receiptCurrent===true&&proof?.status==='verified'&&
       typeof proof.taskId==='string'&&(id===null||proof.taskId===id);
@@ -950,7 +962,7 @@
       return true;
     };
   }
-  window.XukongPet=Object.freeze({render,notify,noteRequest,prepareOrderNumber,open:()=>panel(true),close:()=>panel(false)});
+  window.XukongPet=Object.freeze({render,notify,noteRequest,prepareOrderNumber,refreshScopeBrief,open:()=>panel(true),close:()=>panel(false)});
   render({phase:'idle'});
   window.dispatchEvent(new Event('xukong-pet-ready'));
 })();

@@ -93,6 +93,10 @@ class BrowserScope(unittest.TestCase):
                 self.assertEqual(receipts, [delayed_ack])
             elif miss_challenge:
                 expect(detail).to_contain_text("本机核对页失联，许可已停", timeout=6000)
+                for mode in ('local', 'send', 'input', 'grant', 'accept', 'decline'):
+                    expect(page.locator('#dsh-scope-' + mode)).to_be_hidden()
+                expect(page.locator('#dsh-preview-cancel')).to_be_visible()
+                expect(page.locator('#detail')).to_contain_text("核对页失联，本次许可已停")
                 self.assertEqual(receipts, [delayed_ack])
                 self.assertTrue(self.host._pet_preview.attempt.scope.stop.is_set())
             else:
@@ -210,6 +214,7 @@ class BrowserScope(unittest.TestCase):
             return
         if mode == "local":
             expect(get("#dsh-scope-image")).to_be_visible()
+            expect(get("#detail")).to_contain_text("看屏简报：已在本机取得一张画面，未外发、未输入。")
             self.assertEqual(self.api.seen, [])
             self.assertEqual(self.io.grab.call_count, 1)
         else:

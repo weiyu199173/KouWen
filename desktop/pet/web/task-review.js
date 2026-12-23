@@ -297,9 +297,32 @@
       });
     },afterConfirmedGesture?0:340);
   }
+  // Only the original private view may add a brief to its existing bubble.
+  // No frame, target, model prose, identifier, or permission leaves this view.
+  function scopeBrief(id){
+    const x=permission;
+    if(!owned()||view.status!=='scoped'||!same(id,bound)||!same(x,bound)||!x.scopeId||!scopeUntil||
+       performance.now()>=scopeUntil)return '';
+    if(x.uncertainInput===true||x.phase==='finished'&&x.outcome==='input_outcome_unknown')
+      return '此笔输入可能已执行；请先核实原窗口，不要重试。';
+    if(x.phase==='disconnected')return '核对页失联，本次许可已停；先核实已经提交的内容。';
+    if(x.phase==='unavailable')return '本次通道不可用，结果未核实。请先检查原窗口。';
+    if(x.phase==='local_viewed'&&x.mode==='local')return '已在本机取得一张画面，未外发、未输入。';
+    if(x.phase!=='finished')return '';
+    if(x.mode==='input'&&x.uncertainInput===false&&x.outcome==='user_verified')return '用户已另行核实本轮目标。';
+    if(x.outcome==='pending_previous_input')return '有先前输入尚未核实；请核对原窗口，不要重试。';
+    if(['readback_focus_changed','readback_geometry_changed','readback_focus_unbound','readback_target_changed',
+        'readback_scope_unbound','readback_unavailable'].includes(x.outcome))
+      return x.mode==='input'?'已提交输入，但新画面未能核实结果；请核对原窗口，不要重试。':
+        '回执与本次输入限制不一致，无法核实结果；请先核对原窗口。';
+    if(x.outcome==='stopped'||x.outcome==='interrupted')return '本轮已中止，目标未核实；先检查原窗口。';
+    if(x.outcome==='needs_user')return '本轮需要澄清，目标尚未核实。';
+    return '目标尚未核实。';
+  }
   function drawPermission(){
     const box=$('dsh-scope');if(!box)return;
     box.hidden=!owned();
+    window.XukongPet?.refreshScopeBrief?.();
     const x=permission;
     const proposalText=a=>{
       const names={click:'点击',key:'按键',type_text:'输入文本',scroll_up:'向上滚动',scroll_down:'向下滚动',wait:'等待',done:'核实目标是否完成',ask:'需要澄清'};
@@ -315,7 +338,7 @@
       else if(x.phase==='offered')what='尚未授权。核对后如同意，请在 3 秒内切回同一窗口；不自动激活窗口。';
       else if(x.phase==='accepted')what='本机已收到本次许可，不代表已看见、已发送或执行成功。';
       else if(x.phase==='step')what='以下是待核对的单步提议；不是操作回执。';
-      else if(x.phase==='finished')what='本轮已结束。结果：'+(x.outcome==='user_verified'?'用户另行核实本轮目标':x.outcome==='input_outcome_unknown'?'输入可能已交付，结果未知。先核对，不要重发':'未核实目标达成')+'。已发送或已提交的内容不会被撤回。';
+      else if(x.phase==='finished')what='本轮已结束。'+scopeBrief(bound)+'已发送或已提交的内容不会被撤回。';
       else if(x.phase==='local_viewed')what='已取得一张本机整屏；没有网络发送或输入。';
       else if(x.phase==='unavailable')what='本次通道不可用。若已发出数据或逐步核准过输入，结果可能未知；先核实，不要重发或重试。';
       else if(x.phase==='disconnected')what='本机核对页失联，许可已停。已发送的不能撤回，输入结果不明时先核实，不要重试。';
@@ -341,7 +364,7 @@
       const b=$('dsh-scope-'+action);if(!b)continue;
       const selecting=Object.hasOwn(scopes,action);
       const allowed=Array.isArray(view?.scopeModes)&&view.scopeModes.includes(action);
-      b.hidden=box.hidden||x?.phase==='lost'||(selecting&&!allowed)||(selecting?!!x&&['accepted','step','observation','finished'].includes(x.phase):
+      b.hidden=box.hidden||['lost','disconnected'].includes(x?.phase)||(selecting&&!allowed)||(selecting?!!x&&['accepted','step','observation','finished'].includes(x.phase):
                        action==='grant'?x?.phase!=='offered':x?.phase!=='step'||!x?.actionId);
       b.disabled=permissionBusy;
       if(action==='accept'&&x?.action)b.textContent=x.action.action==='done'?'我另行核实本轮目标达成':'仅允许这一步，随后切回原窗口';
@@ -397,5 +420,5 @@
   }
   window.addEventListener?.('pagehide',leaveDshPreview);
   document.addEventListener?.('visibilitychange',()=>{if(document.hidden)leaveDshPreview()});
-  window.XukongTaskReview = Object.freeze({draw,drawVision,hasVisionOffer,withdrawVision,drawDshPreview,leaveDshPreview});
+  window.XukongTaskReview = Object.freeze({draw,drawVision,hasVisionOffer,withdrawVision,drawDshPreview,leaveDshPreview,scopeBrief});
 })();

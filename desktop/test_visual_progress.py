@@ -301,6 +301,8 @@ print(case.query())
         self.assertIn("已看到新画面有变化，结果未核实", seen["model", 2])
         self.assertIn("需要用户澄清", self.query())
         for snapshot in seen.values():
+            self.assertIn("原看屏终端按 Ctrl+C", snapshot)
+            self.assertNotIn("从小黑洞发起", snapshot)
             self.assertIn("尚无结束回执", snapshot)
             self.assertIn("不能确认任务仍在运行", snapshot)
             self.assertNotIn("用户对照画面核实", snapshot)

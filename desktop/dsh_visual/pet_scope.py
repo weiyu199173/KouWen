@@ -10,6 +10,7 @@ import threading
 import time
 
 from .native import ForegroundScreen, Surface
+from .reference_evidence import Bounds, ReferenceWindow
 
 
 class Platform:
@@ -75,6 +76,7 @@ class BoundScreen:
     """Never grab a replacement target to determine whether it has changed."""
     requires_target_scope=True
     def __init__(self,screen,bound,live,input_enabled,present,owner,uncertain):
+        self.references=None  # in-process only; never included in scope reads or model calls
         self.owner=owner
         self.uncertain=uncertain
         self.present=present
@@ -86,12 +88,19 @@ class BoundScreen:
     @effect_gate.setter
     def effect_gate(self,value):self.raw.effect_gate=value
     def current(self):
-        return self.live() and target(self.raw)==self.bound and self.live()
+        ok=self.live() and target(self.raw)==self.bound and self.live()
+        if not ok and self.references is not None:self.references.close()
+        return ok
     def capture(self):
         if not self.present() or not self.owner() or not self.current():raise PermissionError('scope changed')
         # Bind the actual pre-grab Surface, not just the preceding sample.
+        before=time.monotonic_ns()
         self.raw.frame=self.raw._capture(active=self.current,expected=self.bound)
+        after=time.monotonic_ns()
         if self.raw.frame is None or not self.current():raise PermissionError('scope changed')
+        if self.references is not None:
+            self.references.frame(self.references.origin,Bounds(before,after),
+                                  (self.raw.frame.width,self.raw.frame.height))
         return self.raw.frame
     def review_target_is_current(self,frame):
         return self.current() and self.raw.review_target_is_current(frame) and self.live()
@@ -143,10 +152,14 @@ class Scope:
     request_id:str|None=None
     observed:threading.Event=field(default_factory=threading.Event,repr=False)
 
+    references:ReferenceWindow|None=field(default=None,repr=False)
+
     def clear_media(self):
         self.image=self.action=self.action_proof=None
     def retire(self):
         self.stop.set()
+        if self.references is not None:
+            self.references.close();self.references=None
         self.answer.set();self.observed.set();self.request_id=None
         self.clear_media()
 
@@ -341,7 +354,24 @@ def operate(lane,h,a,s):
                     model=s.destination.model(stop,bound,owner_check)
                     model._page_witness=present
                     return model
-                yield screen,make_model
+                # Only inside the original granted runner/source. No provider,
+                # screenshot, audio/pointer subscription or current-frame refresh.
+                def readable():
+                    with h.lock:return live_locked(lane,h,a,s)
+                refs=ReferenceWindow(a.task,s.surface,live=readable)
+                with h.lock:
+                    # Do not add a second database/permission gate to the
+                    # original operation just to attach optional metadata.
+                    if not s.stop.is_set() and not a.stop.is_set() and a.scope is s:
+                        screen.references=s.references=refs
+                    else:
+                        refs.close()
+                try:
+                    yield screen,make_model
+                finally:
+                    with h.lock:
+                        refs.close()
+                        if s.references is refs:s.references=None
         stop=Stop();stop.revoked=lambda:not active()
         if s.mode=='local':
             # A local-only observation must not consume the model/side-effect claim

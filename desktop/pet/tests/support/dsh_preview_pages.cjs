@@ -76,6 +76,8 @@ async function page(){
      await until(()=>!a.get('dsh-scope-accept').hidden);click(a,'dsh-scope-accept');
    }
    await until(()=>/已取得一张本机整屏|本轮已结束/.test(a.get('dsh-scope-detail').textContent));
+   assert.match(a.get('detail').textContent,/看屏简报：/);
+   assert(!b.get('detail').textContent.includes('看屏简报：'));
    assert.equal(b.posts.length,0);assert(!JSON.stringify(b.states).includes('data:image/png'));
    assert.equal(a.posts.filter(x=>x.body.kind==='dsh_scope_grant').length,1);
   }
@@ -106,6 +108,7 @@ async function page(){
   }
   click(a,'dsh-preview-cancel');
   await until(()=>stage(a)==='cancelled');
+  assert(!a.get('detail').textContent.includes('看屏简报：'));
   a.release();await sleep(40);
   assert.equal(stage(a),'cancelled');
   assert.equal(a.posts.filter(q=>q.body.kind==='dsh_preview_cancel').length,1);
