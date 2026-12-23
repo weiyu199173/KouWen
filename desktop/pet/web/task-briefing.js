@@ -85,28 +85,40 @@
     const keyOf=f=>JSON.stringify([generation,f.kind,f.taskId,f.revision]);
     const laneOf=f=>JSON.stringify([f.kind,f.taskId]);
     const active=r=>r&&!r.closed;
+    const waiting=()=>[...records.values()].filter(r=>active(r)&&!visible.includes(r.key));
+    function displayRates(){
+      const out=new Map();
+      const shown=visible.filter(k=>active(records.get(k)));
+      for(const k of shown)if(!records.get(k).fixed)out.set(k,held?0:1);
+      // Pressure does not remove a card or change its elapsed progress.
+      // Only the oldest displayed temporary card runs faster. The initial
+      // eight-second budget remains the same; 1/2/3+ waiting cards produce
+      // 2/3/4x pace, respectively. Fixed cards never enter this clock.
+      const backlog=waiting().length;
+      if(!held&&shown.length===3&&backlog>0&&out.size)
+        out.set(out.keys().next().value,1+Math.min(3,backlog));
+      return out;
+    }
     function advance(now){
       if(!Number.isFinite(now)||now<0)throw new TypeError('invalid monotonic time');
       if(tick===null){tick=now;return;}
       const elapsed=Math.max(0,now-tick);tick=Math.max(tick,now);
-      if(!held)for(const k of visible){
+      // Charge the just-ended interval only to cards that were actually
+      // admitted to the display, with the rate then in force. A new arrival,
+      // hold or dismissal changes subsequent intervals, not past progress.
+      // If a tick arrives late, queued cards are not retroactively displayed
+      // or aged; their clock starts when fill admits them at this tick.
+      for(const [k,rate] of displayRates()){
         const r=records.get(k);
-        if(active(r)&&!r.fixed){
-          r.left-=elapsed;
-          if(r.left<=0)r.closed=true;
-        }
+        r.left=Math.max(0,r.left-elapsed*rate);
+        if(r.left===0)r.closed=true;
       }
     }
     function fill(){
       visible=visible.filter(k=>active(records.get(k)));
-      const waiting=()=>[...records.values()].filter(r=>active(r)&&!visible.includes(r.key));
-      // Fixed messages may displace transient ones, but never dismiss one
-      // another. A displaced transient preserves its remaining display time.
-      while(visible.length===3&&waiting().some(r=>r.fixed)){
-        const i=visible.findIndex(k=>!records.get(k).fixed);
-        if(i<0)break;visible.splice(i,1);
-        const r=waiting().find(r=>r.fixed);visible.push(r.key);
-      }
+      // Fixed events have first claim on a genuinely empty position. They
+      // cannot force a temporary card off the display before its own exit.
+      // All three fixed: no clock advances a slot, so wait for explicit X.
       while(visible.length<3){
         const q=waiting(), r=q.find(r=>r.fixed)||q[0];
         if(!r)break;visible.push(r.key);
@@ -140,16 +152,16 @@
         r={...fact,key:k,ordinal:++ordinal,closed:false,left:ttl};
         records.set(k,r);
       }else if(r.status!==fact.status){
-        // Same state repeated by polling is silent. A new truthful state
-        // updates the existing card, or reopens a dismissed card once.
-        // A fixed card remains fixed while visible/waiting, even if a
-        // later report changes from waiting approval to ordinary progress.
-        const pinned=!r.closed&&r.fixed;
-        Object.assign(r,fact,{fixed:pinned||fact.fixed,closed:false,left:ttl});
+        // A changed progress message replaces the same card but does not
+        // restart its animation or revive an expired/dismissed temporary
+        // message. A genuinely new fixed event still deserves notification.
+        // An already-open fixed card stays pinned through ordinary progress.
+        const pinned=!r.closed&&r.fixed, closed=r.closed&&!fact.fixed;
+        Object.assign(r,fact,{fixed:pinned||fact.fixed,closed});
       }
       fill();return true;
     }
-    function card(r){
+    function card(r,rates){
       if(!r)return null;
       const current=r.key===currentKey;
       const historical=current||
@@ -161,6 +173,8 @@
       return Object.freeze({
         key:r.key,kind:r.kind,taskId:r.taskId,revision:r.revision,ordinal:r.ordinal,
         remainingMs:r.fixed?null:Math.max(0,r.left),
+        progress:r.fixed?0:Math.max(0,Math.min(1,1-r.left/ttl)),
+        rate:rates.get(r.key)||0,
         status:historical?r.status:'stale',title:r.title,
         summary:historical?(current?r.summary:'曾观察：'+r.summary):'该任务已不在本页当前状态中；需重新核对，旧授权不再作为依据。',
         fixed:r.fixed,current
@@ -170,13 +184,13 @@
       advance(now);
       if(typeof options.hold==='boolean')held=options.hold;
       fill();
-      const items=[...records.values()];
+      const items=[...records.values()], rates=displayRates();
       // Current item first; historical cards are not available task details.
       const rows=items.sort((a,b)=>Number(b.key===currentKey)-Number(a.key===currentKey));
       return Object.freeze({
-        visible:Object.freeze(visible.map(k=>card(records.get(k)))),
+        visible:Object.freeze(visible.map(k=>card(records.get(k),rates))),
         queued:items.filter(r=>active(r)&&!visible.includes(r.key)).length,
-        records:Object.freeze(rows.map(card))
+        records:Object.freeze(rows.map(r=>card(r,rates)))
       });
     }
     function dismiss(key,now=performance.now()){
@@ -199,7 +213,7 @@
       // Do not allow a stale later poll to resurrect this exact revision.
       fill();return true;
     }
-    function select(key){return card(records.get(key));}
+    function select(key){return card(records.get(key),displayRates());}
     // Sequence high-water is intentionally retained across reset. The
     // bridge must keep its read sequence increasing, including reconnect.
     return Object.freeze({ingest,view,dismiss,select,confirmDshRevoked,reset:clear});
