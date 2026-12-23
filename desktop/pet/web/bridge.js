@@ -377,6 +377,11 @@
             if(payload.kind==='dsh_preview_prepare')result=receipt.previewOffer??null;
             if(payload.kind==='text'&&typeof receipt.reviewTaskId==='string'&&/^[a-f0-9]{24}$/.test(receipt.reviewTaskId))
               result={reviewTaskId:receipt.reviewTaskId};
+            if(payload.kind==='text'&&receipt.dshDisplay==='not_connected')result={dshDisplay:'not_connected'};
+            else if(payload.kind==='text'&&/^[a-f0-9]{32}$/.test(receipt.dshDisplay?.taskId)&&
+              Number.isSafeInteger(receipt.dshDisplay.revision)&&receipt.dshDisplay.revision>0)
+              result={dshDisplay:{taskId:receipt.dshDisplay.taskId,revision:receipt.dshDisplay.revision}};
+
           }
           else{
             const s=receipt.snooze;

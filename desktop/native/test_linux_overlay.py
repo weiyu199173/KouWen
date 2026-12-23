@@ -1,0 +1,50 @@
+"""Pure window contracts & local Host HTTP. No display, device or model."""
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+import unittest
+from unittest.mock import patch
+from urllib.request import Request, urlopen
+
+from desktop.assistant import Assistant
+from desktop.host import Host, make_server
+from desktop.native.linux_overlay import prepare_startup
+from desktop.native.macos_overlay import hits, validated_layout
+from desktop.native.x11_pet_shape import spans
+
+
+class WindowBoundary(unittest.TestCase):
+    def test_shape_matches_original_rounded_targets_at_one_and_two_scale(self):
+        # Empty outside the three permitted controls, including an orb corner.
+        areas=[(20,20,80,80,30),(5,84,96,120,9)]
+        for scale in (1,2):
+            rects=spans(areas,scale)
+            def inside(x,y):
+                return any(l<=x<l+w and t<=y<t+h for l,t,w,h in rects)
+            for y in range(0,122*scale):
+                for x in range(0,98*scale):
+                    self.assertEqual(inside(x,y),hits((x+.5)/scale,(y+.5)/scale,areas),(x,y))
+        self.assertEqual(spans((),1),[])
+        for bad in (0,-1,5,1.5):
+            with self.assertRaises(ValueError):spans(areas,bad)
+        self.assertIsNone(validated_layout('{"w":100,"h":100,"scale":2,"areas":[]}'))
+
+    def test_no_x_server_no_fake_web_fallback(self):
+        with patch.dict(os.environ,{},clear=True),patch('sys.platform','linux'):
+            with self.assertRaisesRegex(RuntimeError,'XWayland'):prepare_startup()
+
+    def test_normal_offline_host_has_an_honest_receipt(self):
+        with TemporaryDirectory() as t:
+            host=Host(Assistant(Path(t)/'synthetic.sqlite3'))
+            with make_server(host) as server:
+                worker=Thread(target=server.serve_forever,daemon=True);worker.start()
+                try:
+                    req=Request(server.origin+'/api/command',method='POST',data=json.dumps(
+                        {'kind':'text','text':'DSH 虚构测试板','dshDisplay':{'taskId':'b'*32,'revision':8}}
+                    ).encode(),headers={'Origin':server.origin,'X-Xukong-Key':server.token,'Content-Type':'application/json'})
+                    with urlopen(req,timeout=5) as res:self.assertEqual(json.load(res),{'ok':True,'dshDisplay':'not_connected'})
+                    self.assertIsNone(host._dsh_task);self.assertEqual(host.snapshot()['phase'],'error')
+                    self.assertIn('没有连接',host.snapshot()['detail'])
+                finally:host.begin_shutdown();server.shutdown();worker.join(2)

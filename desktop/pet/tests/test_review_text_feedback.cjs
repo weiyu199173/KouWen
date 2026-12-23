@@ -570,3 +570,28 @@ test('new DSH voice provenance is sent only for explicitly trusted, unedited dra
     assert.deepEqual(f.posted[1].data,{kind:'text',text,...(trusted?{voiceDraftId:id}:{})});
   }
 });
+
+test('IME is never submitted before confirmation, with a visible reason',async()=>{
+  const f=fixture();await done(); f.input('虚构');
+  f.$('message').listeners.compositionstart({isTrusted:true});
+  f.submit();assert.equal(f.posted.length,0);assert.match(f.feedback(),/先确认输入法/);
+});
+
+test('accepted DSH text hints only at the same current, ready task and revision',async()=>{
+  const id='1'.repeat(32), base={phase:'done',taskId:null};
+  const current=(taskId,revision,status='ready')=>({...base,
+    dshTask:{taskId,revision,paused:false},dshPreview:{taskId,revision,status}});
+  const f=fixture(undefined,base);await done();
+  f.input('DSH 虚构测试板');f.submit();f.posted[0].resolve(200,{ok:true,dshDisplay:{taskId:id,revision:1}});await done();
+  assert.doesNotMatch(f.feedback(),/下一步/);
+  f.render(current(id,2));assert.doesNotMatch(f.feedback(),/下一步/);
+  f.render(current(id,1));assert.match(f.feedback(),/下一步点上方「核对看屏委托」/);
+  f.render(current(id,1,'cancelled'));assert.doesNotMatch(f.feedback(),/下一步/);
+  assert.equal(f.posted.length,1);
+});
+
+test('offline Host acknowledgement states nothing was sent to a model',async()=>{
+  const f=fixture(undefined,{phase:'idle',taskId:null});await done();
+  f.input('DSH 虚构测试板');f.submit();f.posted[0].resolve(200,{ok:true,dshDisplay:'not_connected'});await done();
+  assert.match(f.feedback(),/没有发送给模型/);assert.equal(f.$('message').value,'');assert.equal(f.posted.length,1);
+});

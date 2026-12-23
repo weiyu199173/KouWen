@@ -162,12 +162,13 @@ class _LocalReply:
 class _TextSubmission(dict):
     """One HTTP text submission; review focus metadata is not a request field."""
 
-    __slots__ = ("review_task_id", "blocked_by_review_task_id")
+    __slots__ = ("review_task_id", "blocked_by_review_task_id", "dsh_display")
 
     def __init__(self, data):
         super().__init__(data)
         self.review_task_id = None
         self.blocked_by_review_task_id = None
+        self.dsh_display = None
 
 
 def _draft_submission_count(receipt):
@@ -1710,9 +1711,13 @@ class Host:
                 host.lock.release()
         return ready
 
-    def _ask_dsh_locked(self, prompt, note=None, *, revise=None, source="text", fresh=False, task_goal=None):
+    def _ask_dsh_locked(self, prompt, note=None, *, revise=None, source="text", fresh=False, task_goal=None, submission=None):
         gateway = self.dsh
         profile = self.assistant
+        if gateway is None and type(submission) is _TextSubmission:
+            submission.dsh_display = "not_connected"
+            self.phase, self.detail = "error", "当前桌宠没有连接 DSH 模型。本次文字未发送给模型。"
+            return True
         if gateway is None or not isinstance(profile, Assistant) or not prompt.strip():
             self.phase, self.detail = "error", "需要开启 --dsh 并在 DSH 后输入文字。本次未发送。"
             return True
@@ -1771,6 +1776,10 @@ class Host:
             if previous is not None:
                 self._reset_dsh_task(previous)
         self._dsh_task, self._dsh_profile, self._dsh_paused = task, profile, False
+        if type(submission) is _TextSubmission:
+            # Public display identity only, not a capability. Bind to this
+            # command under Host.lock; never attach a later snapshot's task.
+            submission.dsh_display = dict(taskId=task.task_id, revision=task.revision)
         self._dsh_speech = self._dsh_taken = self._dsh_completed = None
         owner = (profile, profile.path, self.dsh_project, stamp)
         turn = self._local_reply = _LocalReply(dsh=True)
@@ -2199,7 +2208,8 @@ class Host:
                     return False
                 fresh = prompt.startswith("新任务 ")
                 return self._ask_dsh_locked(prompt[4:].strip() if fresh else prompt,
-                                            source="voice" if voice_source else "text", fresh=fresh or voice_source)
+                                            source="voice" if voice_source else "text", fresh=fresh or voice_source,
+                                            submission=payload)
             addressed = HERMES_TEXT.fullmatch(s.strip())
             if addressed is not None:
                 prompt = addressed[1]
@@ -2561,6 +2571,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(500, {"error": "请求未确认，请检查当前状态。"})
         receipt = {"ok": ok}
         if type(command) is _TextSubmission:
+            if ok and command.dsh_display is not None:
+                receipt["dshDisplay"] = command.dsh_display
             if ok and command.review_task_id is not None:
                 receipt["reviewTaskId"] = command.review_task_id
             if not ok and command.blocked_by_review_task_id is not None:

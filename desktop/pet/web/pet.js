@@ -17,6 +17,15 @@
   const dshWitness=value=>value&&typeof value.taskId==='string'&&/^[a-f0-9]{32}$/.test(value.taskId)&&
     Number.isSafeInteger(value.revision)&&value.revision>0?Object.freeze({taskId:value.taskId,revision:value.revision}):null;
   const sameDsh=(a,b)=>Boolean(a&&b&&a.taskId===b.taskId&&a.revision===b.revision);
+  let acceptedDsh=null, readyDsh=null;
+  const receivedText='本机助手已确认接收。执行结果以状态回执为准。';
+  const readyText='本机已收到；下一步点上方「核对看屏委托」。尚未授权或执行。';
+  function showAcceptedDsh(){
+    const field=$('composer-status');
+    if(!field||!acceptedDsh)return;
+    if(sameDsh(acceptedDsh,readyDsh)&&field.textContent===receivedText)field.textContent=readyText;
+    else if(!sameDsh(acceptedDsh,readyDsh)&&field.textContent===readyText)field.textContent=receivedText;
+  }
   let draftTransfer=null, retiredDraftId=null, draftOfferRevision=0, draftPress=null;
   // A Stop press retires approval for that review in this page, not in Host.
   let approvalStopId=null;
@@ -351,6 +360,8 @@
     const id=typeof s.taskId==='string'||Number.isSafeInteger(s.taskId)?s.taskId:null;
     // Missing or invalid authority never reuses the last displayed revision.
     dshTask=dshWitness(s.dshTask);
+    readyDsh=s.dshTask?.paused===false&&s.dshPreview?.status==='ready'&&sameDsh(dshTask,s.dshPreview)?dshTask:null;
+    showAcceptedDsh();
     renderingDshSnapshot=true;
     try{window.XukongTaskReview?.drawDshPreview?.(s.dshTask?.paused===false?dshTask:null,s.dshPreview,command)}
     finally{renderingDshSnapshot=false}
@@ -491,6 +502,7 @@
     const input=$('message'), raw=input.value, text=raw.trim();
     if(composing||imeEnter){composerStatus('请先确认输入法候选字，再点发送。本次文字没有提交。');return;}
     if(!text||textAttempt||input.readOnly||mockAttempt?.kind==='external_request')return;
+    acceptedDsh=null;
     invalidateDraftTransfer();
     // Only the user's explicit correction or their exact, confirmed bound
     // listening draft can name a revision. Never repurpose a stale composer
@@ -534,7 +546,9 @@
               focusLocalApproval();
             }else approvalFocus=null;
           }
-          composerStatus('本机助手已确认接收。执行结果以状态回执为准。');
+          acceptedDsh=dshWitness(receipt?.dshDisplay);
+          composerStatus(receipt?.dshDisplay==='not_connected'?'已收到文字，但本机未连接 DSH 模型。没有发送给模型。':receivedText);
+          showAcceptedDsh();
         }else{
           if(approvalFocus?.attempt===attempt)approvalFocus=null;
           composerStatus('先前提交的文字已确认接收，保留当前编辑。');
@@ -632,6 +646,8 @@
     }else notice(press.enabled?'已申请打开本机麦克风。':'已请求关闭麦克风。');
   }
   function composerEdited() {
+    if(acceptedDsh&&$('composer-status').textContent===readyText)composerStatus('');
+    acceptedDsh=null;
     composerRevision++;approvalFocus=null;invalidateDraftTransfer();invalidateReviewHint();
     composerVoice=null;
     if(!composerInput.value){composerDsh=composerDraftDsh=null;composerDshBound=false;}
