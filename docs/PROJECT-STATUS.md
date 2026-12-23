@@ -4,7 +4,9 @@
 
 ## 当前恢复卡（2026-12-24 UTC+08，优先读）
 
-**恢复基线：** 本轮锁公开 main `25ad5d1b8419ce8c64c2caf96f8c96b1a06c0b44`（负责人已批准合入 Linux 原生文字及真实进度流）。先核当前最新 main；本轮独立 `feature/native-dsh-team-briefings` 代码候选 [b453cdc](https://github.com/weiyu199173/KouWen/commit/b453cdc76208a76ed8cf201076430f50eb677ce6)，整合前后均以冻结证据辨认能力，不回退旧 UI。正式阶段状态不变，2.2仍红。
+**恢复基线：** 本轮锁公开 main `a1b2f3faf594769fe80ff298db1c1892ce9aaee9`（Linux 原生文字、真实进度流及官方 Team 严格本机回环接线记录）。在此基线上仅无损挑入 2.3 同源本地语音草稿隔离候选；先核当前最新 main；本轮独立 `feature/native-dsh-team-briefings` 代码候选 [b453cdc](https://github.com/weiyu199173/KouWen/commit/b453cdc76208a76ed8cf201076430f50eb677ce6)，整合前后均以冻结证据辨认能力，不回退旧 UI。正式阶段状态不变，2.2仍红。
+
+- **2.3 同一声源真实本地 ASR 草稿（隔离准备）：** 独立冻结 [321d793](https://github.com/weiyu199173/KouWen/commit/321d7935667a85aaef7c19e0aa2c0592fd932e50) 和档案 [1cd8e1f](https://github.com/weiyu199173/KouWen/commit/1cd8e1facfa3abf82f0e8b87fc8680284b6b4869)；实际锁版 Sherpa、固定两段公开音源通过原 Capture 采集帧/ADC、Utterances、PointTurn 产生同 scope/utterance 私有草稿，未经原 owner 明确核对无读图判词；错身份/缺帧/新起声/Stop/改口/撤回拒绝。云端19/19、原路径联合76/76；无损挑入当前 main 基线后同一组合再跑76/76（28.9s）。原真实模型CPU离线识别但硬件为既有脚本替身；无真人麦、实屏、真实API或新生产入口。原 DSH bundle 云ASR优先，不能直接挂；见[锁包、公开资产哈希、许可、测量、恢复和限制](experiments/PREP-2.3-TIMED-POINT-SPEECH-20261224.md)。下一目标原生明确选择的本机听写及可撤回生命周期，再单独获准实机音源；原默认权限与2.2红、2.3黄、R7不变。
 
 - **原生 Team 子任务进度（4.3 并行限定接线）：** 以锁版官方 Team/子会话投影 [bd128f3](https://github.com/weiyu199173/KouWen/tree/bd128f334778cf4d1a6edb64f3485cf6736e4ebc) 的真实回环为来源，在原 Host 私有管道、同一委托/修订/轮和原小黑洞共享简报/详情内接入官方实际子会话、独立账本修订、owner 与依赖；普通 `--native --dsh` 仍只原文字路径。演练启用仅明确虚构目标一轮，严格本机接收，无真实 key、费用、媒体或系统输入。云原 Host+真实锁 SDK 三场正常、失败、撤回分别 14/13/8 次虚构接收；实际两子会话、失败保留未完整核实、取消两真实在途连接，无重复启动、直接子[0]。原始83份真实源快照及伪造末态/owner/子生命周期反例阻断。独立 Ubuntu GNOME/XWayland 原生实际唯一实体发送：14回环POST、2真SDK子会话、19实际简报节点、≤3共同流、三固定终态、父行1、同身份双子任务详情、verified=false、实际X不增收件/余2固定、直接子[0]与自有窗映射0；实际 UI 20项通过。中间依赖解除太快未在实机观察阻塞，C的实际官方事件单独为证；成熟度和下一步见[专项证据](experiments/PREP-NATIVE-DSH-TEAM-HOST-20261224.md)。明确未启正式 Team/子工具/完整历史，不能以原文字完成或根会话idle推断整树完成。
 
