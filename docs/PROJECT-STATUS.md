@@ -401,3 +401,11 @@ python3 -B -m unittest discover -s site -p 'test*.py'
 - 下步从此分支对照最新 main，分别查 VisualModel.admit / permit_http 的 50ms 校验与页面批准后的失联或回执撤回，仅记录脱敏阶段和耗时。不要因等待失败放宽校验、重发输入或改验收。完成后继续前节的双平台验证。回退先停会话，再逆序反向提交本分支，不重放输入。
 
 本轮浏览器诊断提交 e3be0d4。
+
+<a id="scope-merge-check"></a>
+### 2.2 短读冲突修复合入复核，未验收
+
+基线 70165e3456490c64104d98002f5e4317f977a9f5，分支 agent/dev-82cd70af13/scope-contention，代码 8df9984、诊断 e3be0d4，历史失败见 d3ef12c。按负责人条件复核，仅合入本阶段修复及测试记录。默认权限仍关闭，未发布。
+
+- 在同一代码版本上依次独立运行 python3 -B -m unittest -v desktop.qa.check_scope_browser（9/9，74.643 秒）、python3 -B scripts/verify_p0_joint.py（371 项中 368 通过，真实语音两项、私有 X11 一项未验）、相同 Chromium 整组（9/9，76.005 秒）。未调整时限或断言。合成画面、本机接收及模拟输入，未验正式服务与真实设备。
+- 这两轮没有复现上节的间歇失败。下一步仍需在负载下区分批准前停止与批准后撤回，核对发送前时限与页面回执，不自动重发、不放宽门槛。双平台验证按上文 scope-resume 执行。回滚时先停会话，再反向提交本次合并并保留第一父提交。
