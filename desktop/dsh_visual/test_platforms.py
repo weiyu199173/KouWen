@@ -1,20 +1,42 @@
 """Protocol tests only. No desktop, permission, focus or ABI claims."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from contextlib import contextmanager
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from . import macos, windows
 from .native import Surface
+from .windows_release import WindowsReleaseFence
 from .__main__ import main
+
+
+def fixture_windows(case,root=None):
+    if root is None:
+        tmp=TemporaryDirectory();case.addCleanup(tmp.cleanup)
+        root=Path(tmp.name)/".xukong-blackhole"
+    win=windows.Windows.__new__(windows.Windows)
+    win.api=Mock()
+    win._release_fence=WindowsReleaseFence(root)
+    return win
+
+
+@contextmanager
+def admitted_windows(case,win,action):
+    with win.input_guard() as owned:
+        case.assertTrue(owned)
+        with win.native_reservation(action) as reserved:
+            case.assertTrue(reserved)
+            yield
 
 
 class PlatformContract(TestCase):
     target = Surface(45, 1000, 500, 1, 22)
 
     def test_windows_serializes_pointer_and_releases_partial(self):
-        win = windows.Windows.__new__(windows.Windows)
-        win.api = Mock()
+        win=fixture_windows(self)
         win.api.SendInput.side_effect = [2, 1]
-        with self.assertRaises(RuntimeError):
+        with admitted_windows(self,win,"click"), self.assertRaises(RuntimeError):
             win.send(self.target, (999, 499), None)
         batch, recovery = win.api.SendInput.call_args_list
         self.assertEqual([v.data.mouse.flags for v in batch.args[1]], [0x8001, 2, 4])
@@ -22,8 +44,7 @@ class PlatformContract(TestCase):
         self.assertEqual(batch.args[1][0].data.mouse.dx, 65503)
 
     def test_windows_foreground_and_modifier_veto(self):
-        win = windows.Windows.__new__(windows.Windows)
-        win.api = Mock()
+        win=fixture_windows(self)
         win.api.GetAsyncKeyState.return_value = 0
         win.api.GetAncestor.return_value = 89
         self.assertFalse(win.ready(self.target, (10, 20)))

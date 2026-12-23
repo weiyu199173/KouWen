@@ -10,6 +10,7 @@ from PIL import Image
 from desktop.control.loop import InputOutcomeUnknown, run
 from . import macos, windows
 from .native import ForegroundScreen, Surface
+from .test_platforms import fixture_windows,admitted_windows
 
 
 class ScrollContract(TestCase):
@@ -126,10 +127,11 @@ class NativeWheelCalls(TestCase):
 
     def test_windows_batch_is_one_move_and_one_signed_vertical_notch(self):
         for sign in (-1, 1):
-            win = windows.Windows.__new__(windows.Windows)
-            win.api = Mock()
+            win=fixture_windows(self)
+            kind="scroll_up" if sign==1 else "scroll_down"
             win.api.SendInput.return_value = 2
-            win.scroll(self.target, (999, 499), sign)
+            with admitted_windows(self,win,kind):
+                win.scroll(self.target, (999, 499), sign)
             args = win.api.SendInput.call_args.args
             self.assertEqual((args[0], args[2]), (2, c.sizeof(windows.Input)))
             move, tick = (v.data.mouse for v in args[1])
@@ -139,13 +141,12 @@ class NativeWheelCalls(TestCase):
             for count in (0, 1):
                 win.api.reset_mock()
                 win.api.SendInput.return_value = count
-                with self.assertRaises(RuntimeError):
+                with admitted_windows(self,win,kind), self.assertRaises(RuntimeError):
                     win.scroll(self.target, (999, 499), sign)
                 win.api.SendInput.assert_called_once()  # no blind wheel retry
 
     def test_windows_ready_refuses_wrong_window_modifiers_or_clipped_pointer(self):
-        win = windows.Windows.__new__(windows.Windows)
-        win.api = Mock()
+        win=fixture_windows(self)
         def clip(rect):
             rect = c.cast(rect, c.POINTER(windows.w.RECT)).contents
             rect.left, rect.top, rect.right, rect.bottom = (5, 10, 70, 80)

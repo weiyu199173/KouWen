@@ -114,6 +114,17 @@ class ForegroundScreen:
             return None
 
     def apply(self, frame, choice, stopped):
+        if getattr(self.backend,"requires_native_release_guard",False) is True:
+            # Existing per-desktop lease remains; additionally serialize
+            # in-process physical admission through recapture and cleanup.
+            with self.backend.input_guard() as allowed:
+                if allowed is not True:
+                    self.close()
+                    return False
+                return self._apply(frame,choice,stopped)
+        return self._apply(frame,choice,stopped)
+
+    def _apply(self, frame, choice, stopped):
         if stopped() or not self.review_target_is_current(frame):
             return False
         self.frame = None  # consume the permit even when subsequent checks fail
@@ -138,37 +149,45 @@ class ForegroundScreen:
                     return False  # An unavailable wheel is never replaced by a click or a key.
         else:
             return False
-        try:
-            check = self._capture(previous=frame, active=lambda: not stopped())
-        except Exception:
-            return False  # No input attempted; unreadable or unstable target.
-        if (check is None or not frame.matches(check) or self.surface != target or stopped()
-                or ready(target, point) is not True or not self._still_on(target)
-                or not 0 <= time.monotonic() - frame.captured < 30 or stopped()):
-            return False
-        gate = getattr(self, "effect_gate", None)
-        with DispatchReceipt(gate) as ticket:
-            if not ticket.reserved:
+        reservation=(self.backend.native_reservation(action)
+                     if getattr(self.backend,"requires_native_release_guard",False) is True else nullcontext(True))
+        # Write the durable physical-release guard BEFORE the original fresh
+        # pixel recapture, short owner acknowledgement and writer transaction.
+        # The local fsync must not stale a previously captured fresh frame or
+        # extend any original duration.
+        with reservation as held:
+            if held is not True or stopped():return False
+            try:
+                check = self._capture(previous=frame, active=lambda: not stopped())
+            except Exception:
+                return False  # No input attempted; unreadable or unstable target.
+            if (check is None or not frame.matches(check) or self.surface != target or stopped()
+                    or ready(target, point) is not True or not self._still_on(target)
+                    or not 0 <= time.monotonic() - frame.captured < 30 or stopped()):
                 return False
-            with (gate() if gate is not None else nullcontext(True)) as admitted:
-                if gate is not None and (not admitted or not self._still_on(target)
-                                         or ready(target, point) is not True or not self._still_on(target)
-                                         or not 0 <= time.monotonic() - frame.captured < 30 or stopped()
-                                         or not ticket.owner_confirm()
-                                         or (ticket.requires_final_owner and ready(target, point) is not True)
-                                         or not self._still_on(target) or stopped()
-                                         or not 0 <= time.monotonic() - frame.captured < 30
-                                         or not ticket.owner_current()):
+            gate = getattr(self, "effect_gate", None)
+            with DispatchReceipt(gate) as ticket:
+                if not ticket.reserved:
                     return False
-                try:
-                    ticket.started = True
-                    if wheel is not None:
-                        scroll(target, point, wheel)
-                    else:
-                        self.backend.send(target, point, choice.get("key"))
-                    ticket.completed = True
-                except Exception as exc:
-                    raise InputOutcomeUnknown("Cannot establish delivery") from exc
+                with (gate() if gate is not None else nullcontext(True)) as admitted:
+                    if gate is not None and (not admitted or not self._still_on(target)
+                                             or ready(target, point) is not True or not self._still_on(target)
+                                             or not 0 <= time.monotonic() - frame.captured < 30 or stopped()
+                                             or not ticket.owner_confirm()
+                                             or (ticket.requires_final_owner and ready(target, point) is not True)
+                                             or not self._still_on(target) or stopped()
+                                             or not 0 <= time.monotonic() - frame.captured < 30
+                                             or not ticket.owner_current()):
+                        return False
+                    try:
+                        ticket.started = True
+                        if wheel is not None:
+                            scroll(target, point, wheel)
+                        else:
+                            self.backend.send(target, point, choice.get("key"))
+                        ticket.completed = True
+                    except Exception as exc:
+                        raise InputOutcomeUnknown("Cannot establish delivery") from exc
         return True
 
     def close(self):

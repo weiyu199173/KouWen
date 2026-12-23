@@ -3,6 +3,7 @@ import ctypes as c
 from ctypes import wintypes as w
 
 from .native import Surface
+from .windows_release import windows_release_fence
 
 KEYS = dict(Tab=9, Left=37, Up=38, Right=39, Down=40, space=32, Escape=27, BackSpace=8)
 
@@ -26,7 +27,10 @@ class Input(c.Structure):
 
 
 class Windows:
+    requires_native_release_guard = True
+
     def __init__(self):
+        self._release_fence=windows_release_fence()
         self.api = u = c.WinDLL("user32", use_last_error=True)
         for name, result, args in [
             ("GetForegroundWindow", w.HWND, []), ("WindowFromPoint", w.HWND, [w.POINT]),
@@ -91,7 +95,17 @@ class Windows:
             raise RuntimeError("Screen geometry changed")
         return image
 
+    def input_guard(self):
+        return self._release_fence.guard()
+
+    def native_reservation(self,action):
+        return self._release_fence.reserve(action)
+
+    def native_cleanup_status(self):
+        return self._release_fence.status()
+
     def ready(self, target, point):
+        if not self._release_fence.available():return False
         u = self.api
         if any(u.GetAsyncKeyState(k) & 0x8000 for k in range(1, 255)):
             return False
@@ -115,9 +129,13 @@ class Windows:
             raise ValueError("Invalid wheel direction")
         move = self._move(target, point)
         tick = Input(0, Data(mouse=Mouse(0, 0, (wheel * 120) & 0xffffffff, 0x0800)))
-        if self.api.SendInput(2, (Input * 2)(move, tick), c.sizeof(Input)) != 2:
-            # No key/button to release. If only the move was accepted, don't send the wheel again.
-            raise RuntimeError("Partial wheel SendInput")
+        attempt=self._release_fence.begin_dispatch("scroll_up" if wheel==1 else "scroll_down")
+        try:
+            sent=self.api.SendInput(2,(Input*2)(move,tick),c.sizeof(Input))
+            if type(sent) is not int or sent!=2:
+                # No key/button to release. Never retry an effect.
+                raise RuntimeError("Partial wheel SendInput")
+        finally:self._release_fence.end_dispatch(attempt)
 
     @staticmethod
     def _move(target, point):
@@ -135,9 +153,28 @@ class Windows:
             events = [self._move(target, point),
                       Input(0, Data(mouse=Mouse(0, 0, 0, 2))),
                       Input(0, Data(mouse=Mouse(0, 0, 0, 4)))]
-        n = len(events)
-        sent = self.api.SendInput(n, (Input*n)(*events), c.sizeof(Input))
-        if sent != n:
-            if sent == n-1:
-                self.api.SendInput(1, c.pointer(events[-1]), c.sizeof(Input))
+        n=len(events)
+        attempt=self._release_fence.begin_dispatch("key" if point is None else "click")
+        try:
+            # Marker was durably reserved BEFORE final owner confirmation.
+            # It survives native exceptions/crash/unknown cleanup.
+            sent=self.api.SendInput(n,(Input*n)(*events),c.sizeof(Input))
+            if type(sent) is not int or not 0<=sent<=n:
+                # Unknown prefix: cannot establish ownership of a DOWN.
+                # Do not blindly send UP or release a user's held key.
+                raise RuntimeError("Unknown SendInput prefix")
+            if sent==n:
+                self._release_fence.cleanup_enqueued(attempt)
+                return
+            if sent<n-1:
+                # Exact prefix did not reach this batch's DOWN (move only, or 0).
+                self._release_fence.cleanup_enqueued(attempt)
+            else:
+                # The exact accepted prefix included this task's DOWN but
+                # not UP. Submit its already-built UP *once*, same backend.
+                released=self.api.SendInput(1,c.pointer(events[-1]),c.sizeof(Input))
+                if type(released) is int and released==1:
+                    self._release_fence.cleanup_enqueued(attempt)
+            # Input outcome remains unknown even if local UP insertion succeeded.
             raise RuntimeError("Partial SendInput")
+        finally:self._release_fence.end_dispatch(attempt)
