@@ -8,7 +8,7 @@
 
 ### 固定接收方与费用
 
-锁版官方 SDK [0.3.0-rc.4 锁定源码](https://github.com/deepseek-ai/deepseek-harness/tree/22a53e17f6b4c38096bfa655da76c46f2f9887b3) 实际源码：`dsh-sdk-client/src/types.ts`, `src/api.ts` 支持初始化 maxTokens/effort，`dsh-llm-deepseek/src/serialize.ts` 序列化 `max_tokens`。仅此 Linux 原生文字模式通过私有进程配置传 `maxTokens:1024`、reasoning off（思考模型配置为 disabled），而不是把所有旧生产模型默认改掉；同版真实回环验证该请求限制。限制输出 token **不是硬费用、输入 token 或远端消费总预算**。正式固定供方 DeepSeek：`POST https://api.deepseek.com/anthropic/v1/messages`，官方域名配置还可能请求 `GET https://api.deepseek.com/models`（模型目录，同服务凭据，有后台刷新机制；回环非官方 origin 不触发）。实际 SDK 普通用户/会话标识头仍可能发送；本机 Host taskId/revision/路径不作为提示发送。该通道没有 Files/图像、语音或执行授权；配置默认关闭的其他插件不等于运行时操作系统沙箱，更不等于真实服务留存全部可控。真实接收、费用、模型判断质量、真实目录流量均未验；用户有意在知情条件下配置/发送后才可能发生真实服务请求。本轮不用真实 key，不向实际域名发测试请求。关窗/撤回后本机禁止迟到答复、不会自动重试，已送达的文字无法撤回，云端是否处理/保存仍需核对。DSH 本机临时会话正常退出清理；强杀/锁竞争可能残留。委托首次写入本机目标，正常撤销清除正文保留身份，异常退出未作数据清除保证。
+锁版官方 SDK [0.3.0-rc.4 锁定源码](https://github.com/deepseek-ai/deepseek-harness/tree/22a53e17f6b4c38096bfa655da76c46f2f9887b3) 实际源码：`dsh-sdk-client/src/types.ts`, `src/api.ts` 支持初始化 maxTokens/effort，`dsh-llm-deepseek/src/serialize.ts` 序列化 `max_tokens`。仅此 Linux 原生文字模式通过私有进程配置传 `maxTokens:1024`、reasoning off（思考模型配置为 disabled），而不是把所有旧生产模型默认改掉；同版真实回环验证该请求限制。限制输出 token **不是硬费用、输入 token 或远端消费总预算**。正式固定供方 DeepSeek：`POST https://api.deepseek.com/anthropic/v1/messages`，官方域名配置还可能请求 `GET https://api.deepseek.com/models`（模型目录，同服务凭据，有后台刷新机制；回环非官方 origin 不触发）。实际 SDK 普通用户/会话标识头仍可能发送；本机 Host taskId/revision/路径不作为提示发送。该通道没有 Files/图像、语音或执行授权；配置默认关闭的其他插件不等于运行时操作系统沙箱，更不等于真实服务留存全部可控。早期隔离轮未用真实密钥、未向实际域名发请求；后续仅一次真实文字回执见下节，费用、模型判断质量、真实目录流量/HTTP次数仍未观测。用户有意在知情条件下配置/发送后才发生真实服务请求。关窗/撤回后本机禁止迟到答复、不会自动重试，已送达的文字无法撤回，云端是否处理/保存仍需核对。DSH 本机临时会话正常退出清理；强杀/锁竞争可能残留。委托首次写入本机目标，正常撤销清除正文保留身份，异常退出未作数据清除保证。
 
 ## 实际入口（独立候选）
 
@@ -28,7 +28,7 @@
 `DSH 为虚构的蓝色小球乘纸船写一句短标题，只回复标题，不操作电脑`。
 预期真正锁版 SDK 到 **仅本机合成 HTTP** 收件器，返回 `蓝球乘纸舟（本机虚构回环答复，非真实模型）`。测试仅允许一条准确文字请求，收件器拒别的路径、重复、其它正文、图片/工具；不保存原始请求或使用用户真实账号、档案或 key，输出计数仅用于复核。跑过其它输入会安全拒绝、不自动重发。期限10–120秒，有独立定时撤销/关窗；退出应统计1请求、1接收、0拒绝、1直接子进程正常退出0。直接子进程观察并非证明全部远端后代或物理资源。QA 的假 key 没有正式 CLI 入口，原生真实入口显式拒绝把保留的 `offline-fixture` 当云密钥。测试只注入真实 DshGateway 的 fixture_port，仍调用原 Host.main 和原 native runner；不搭另一个前端、Agent或权限。
 
-**后续真实服务仅在单项接收方、可能留存和费用经本人明确批准后**，用户自行安全配置 DEEPSEEK_API_KEY 环境（不要打印/提交）及已核绝对 Node 根目录 `XUKONG_DSH_NODE_ROOT`，保持独立私有档案。运行 `/usr/bin/python3 -B -m desktop.host --native --dsh --profile /path/to/new-private-profile`，用本人明确 DSH 前缀输入一条虚构、短目标。不带 --dsh 则离线，不自动转发普通文字；退出/「结束 DSH 会话」结束本机等待/显示。无真实键、图、麦或权限测试不能开启那些能力。上述命令说明是后续配置步骤，不表示已经获得真实云费用许可或实际运行成功。
+**后续真实服务仅在单项接收方、可能留存和费用经本人明确批准后**，用户自行安全配置 DEEPSEEK_API_KEY 环境（不要打印/提交）及已核绝对 Node 根目录 `XUKONG_DSH_NODE_ROOT`，保持独立私有档案。运行 `/usr/bin/python3 -B -m desktop.host --native --dsh --profile /path/to/new-private-profile`，用本人明确 DSH 前缀输入一条虚构、短目标。不带 --dsh 则离线，不自动转发普通文字；退出/「结束 DSH 会话」结束本机等待/显示。无真实键、图、麦或权限测试不能开启那些能力。上述命令说明并不自动授予新的费用/数据发送许可；已获准完成的一次真实单项与具体限制仅见下节。
 
 ## 本轮组合证据和剩余
 
@@ -36,9 +36,9 @@
 - `python3 -B -m unittest -v desktop.native.test_linux_dsh_text` **5/5**：原 Linux Host.main、真正 authenticated HTTP、仅本机假接收器及锁版SDK，实际两轮相同task/revision，第三轮已收后停令/迟答丢弃，旧修订控制409、0追加；三条实际 Messages，各 max_tokens1024、thinking disabled、tools为空、0 Files、0图片、Host task ID不入提示。其它接收器、scope/preview、麦克风和执行命令拒绝，默认离线无 worker，保留的假key不能直连正式端，原选项拒绝无扩权。独立真实 native runner 的替身接缝测试也由同一 QA.run 真 HTTP+SDK 收到唯一虚构请求，回执和直接退出0真实通过；图形 runner 仅替换为测试调用者，云无真实窗口，不冒称用户电脑实测。
 - `node --test desktop/pet/tests/test_pet_split.cjs desktop/pet/tests/test_task_briefing.cjs desktop/pet/tests/test_review_text_feedback.cjs` **92/92**，旧简报寿命/队列/读回、错任务/拒绝/超时等门保持；新增真实模式/本地回环披露、无视觉核对卡、同任务固定非执行回复/详情及X零发送。首个新UI测试直接在短输入打开时要求桌面泡存在，实际按已确认产品逻辑详情/短框打开时暂停并隐藏队列；改成实际收起后检查，原首次90/91保留为测试前置错误，并未修改保护门。
 
-- 原受影响集实际 `python3 -B -m unittest -v desktop.assistant.test_dsh desktop.assistant.test_dsh_feedback desktop.test_dsh_delegation_host desktop.dsh_visual.test_pet_handoff desktop.dsh_visual.test_authorization_boundaries` **71/71**。真实锁版 SDK、文本身份、撤回、准备/视觉权限、原入口故障反例保留。原整个桌宠 `node --test desktop/pet/tests/test_*.cjs` **205/205**；`cd packages/xk-agent && npm test` **10/10**（含 tsc、原图像/文字回环、撤销、预算）。集合重叠不相加，未做真实真机/真云测试。
+- 原受影响集实际 `python3 -B -m unittest -v desktop.assistant.test_dsh desktop.assistant.test_dsh_feedback desktop.test_dsh_delegation_host desktop.dsh_visual.test_pet_handoff desktop.dsh_visual.test_authorization_boundaries` **71/71**。真实锁版 SDK、文本身份、撤回、准备/视觉权限、原入口故障反例保留。原整个桌宠 `node --test desktop/pet/tests/test_*.cjs` **205/205**；`cd packages/xk-agent && npm test` **10/10**（含 tsc、原图像/文字回环、撤销、预算）。集合重叠不相加；这一轮云回归未做真机/真云测试。
 
-当时尚需 B 实机；核心原窗→本机锁 SDK 回环后经下节限定实测，X/右键退出此次仍未验。真实模型、目录服务和费用、实体麦克风/屏幕输入、纯Wayland/Win/mac、2.2/2.3/2.6、R7 都未验。本轮独立分支，未改 CORE、TASKS 里程碑状态、原视觉资产或发布；回退不采用独立分支，保留正常原生离线壳与用户档案，不重放旧请求。下一步仅明确授权下的真实文本单项/随后独立语音来源适配，仍守 2.2 前置门。
+当时尚需 B 实机；核心原窗→本机锁 SDK 回环后经下节限定实测，X/右键退出此次仍未验。当时真实模型、目录服务和费用、实体麦克风/屏幕输入、纯Wayland/Win/mac、2.2/2.3/2.6、R7 都未验。本轮独立分支，未改 CORE、TASKS 里程碑状态、原视觉资产或发布；回退不采用独立分支，保留正常原生离线壳与用户档案，不重放旧请求。下一步仅明确授权下的真实文本单项/随后独立语音来源适配，仍守 2.2 前置门。
 
 ### 独审补齐私有 SDK 入口的假密钥拒绝
 
@@ -52,8 +52,17 @@
 - 一次实际原球点开快捷控件→键盘按钮→原生键盘焦点命中短输入框，真实鼠标/键盘（不是网页JS代按）输入完整33字符虚构指令，真实发送。原短框显示「蓝球乘纸舟（本机虚构回环答复，非真实模型）」；原详情同一委托可核对（current，verified=false，preview=false）。收起原短框可见真实固定简报本窗1/修订1，明确非真实模型或操作；实际再点击该泡能读到同一文字答复。真实本机 UI 与真实锁 SDK 的**合成接收器**闭环通过，不是实际云端理解质量证据。
 - 实际 QA 接收器仅1请求/1接受/0拒绝、精确单文字、tools空、Files0；实际直接子进程退出码[0]、`normal_direct_reap=true`、`native_returned=true`、QA整体退出0，专属窗口销毁。真实云/API、真实模型、媒体/麦克风、真实采屏、系统输入执行器均0。本机替身当次明确显示，任务文字与实际执行区分、没有私有看屏核对票。
 - 最后再次关详情尝试中，独立 XTEST 守卫无法确认点击仍命中本次自有窗，保护性未点（这不是已执行且失败）；此轮最后的固定简报 X/右键退出**未实机核验**，真实退场由专属窗口销毁完成，不写作右键成功。没有因这个测量阻碍反复弹窗，不抹首次实测记录。
-- 之后冻结 [40cc7f7](https://github.com/weiyu199173/KouWen/commit/40cc7f7490d638feec4757c636308df53de5c303) tree `42ab0a650d13424dd8ad21a0d8d636cc68877f9a`：仅 SDK 私有保留假密钥无回环时在初始化前拒绝（3文件含单测和文档），原 QA/Host/UI/真实锁包不改。此前 eeb 真窗仅按 eeb 签证，40cc 合法回环同接线云端定向真实 SDK 核对5/5、原 SDK 11/11，无错误，私有初始化反例0启动/出站；C 对 eeb 另独跑受影响 JS43/43、伪造父进程配置被白名单剔除/真实锁版回环、1024/disabled、0工具。集合有重叠不相加。B 在同一固定40cc代码追加本机**离线前置反例**1/1（不映射窗口）：独立测试进程 seccomp 禁 socket/socketpair/connect 等及 io_uring，先核 IPv4/IPv6/Unix socket 均 EPERM。首轮测试 runner 默认隔离的 IPC spawn 被过滤，断言未执行；不解除网络过滤，仅改 `--test-isolation=none` 执行相同命名测试，6ms 通过，两种保留假 key 均在 SDK 初始化前拒绝，mkdtemp/use 未调用。此为本机离线防误用证据，非另一轮真窗。仍不宣称真云接通。
+- 之后冻结 [40cc7f7](https://github.com/weiyu199173/KouWen/commit/40cc7f7490d638feec4757c636308df53de5c303) tree `42ab0a650d13424dd8ad21a0d8d636cc68877f9a`：仅 SDK 私有保留假密钥无回环时在初始化前拒绝（3文件含单测和文档），原 QA/Host/UI/真实锁包不改。此前 eeb 真窗仅按 eeb 签证，40cc 合法回环同接线云端定向真实 SDK 核对5/5、原 SDK 11/11，无错误，私有初始化反例0启动/出站；C 对 eeb 另独跑受影响 JS43/43、伪造父进程配置被白名单剔除/真实锁版回环、1024/disabled、0工具。集合有重叠不相加。B 在同一固定40cc代码追加本机**离线前置反例**1/1（不映射窗口）：独立测试进程 seccomp 禁 socket/socketpair/connect 等及 io_uring，先核 IPv4/IPv6/Unix socket 均 EPERM。首轮测试 runner 默认隔离的 IPC spawn 被过滤，断言未执行；不解除网络过滤，仅改 `--test-isolation=none` 执行相同命名测试，6ms 通过，两种保留假 key 均在 SDK 初始化前拒绝，mkdtemp/use 未调用。此为本机离线防误用证据，非另一轮真窗。此反例本身不宣称真云接通。
 
-### 唯一后续真实文字单项（需要本次知情明确批准）
+## 真实 DeepSeek 文字单项（2026-12-24）
 
-真实服务拟在相同原生入口独立新档案，仅一轮上述虚构短标题，真实固定 DeepSeek 接收方可能有模型目录同源 `GET https://api.deepseek.com/models` 和 `POST https://api.deepseek.com/anthropic/v1/messages`，无图片/设备许可；输出请求最多1024 token（不是总费用限额），对话可能计费及被服务留存，已送达内容不能撤回。只由用户本人在本地终端安全输入 DEEPSEEK_API_KEY（不要把密钥发到聊天或命令历史）并配置已核 Node 绝对根目录，批准后才启动 `/usr/bin/python3 -B -m desktop.host --native --dsh --profile /path/to/new-private-profile`；可以由 shell 安全读入值，例如 `read -rs DEEPSEEK_API_KEY; export DEEPSEEK_API_KEY`，退出后 `unset DEEPSEEK_API_KEY`。预期只有真实文字建议、不等于系统操作或目标完成；关闭会话后核对己有直接进程、无新请求，真实服务可能仍保留已收到内容。不自行开启真实服务、麦克风、屏幕、输入、其它供应商或长期开通。阶段2.2仍红，2.3/2.6、Win/mac/纯Wayland、R7均未签；其他已认可的交互与独立接管光效属于各自证据，不能混合证明本轮功能。
+**当前结论：真实服务的一次应用文字回执实际成功；人可见的任务与简报反馈未通过。** 产品代码仍为 [40cc7f7](https://github.com/weiyu199173/KouWen/commit/40cc7f7490d638feec4757c636308df53de5c303)，实机使用其文档节点 [195af55](https://github.com/weiyu199173/KouWen/commit/195af556dc15790adbb0e71ae4120afee6090b28)、独立临时项目与档案、同台 Ubuntu GNOME/XWayland、已核 Node 24.22.3 与原锁 SDK/CLI 0.3.0-rc.4。非默认生产权限、非模型图像/操作验收；本次只更新公开证据，不含测试专用私有辅助代码和私人内容。
+
+1. **首轮实际未发送。** 负责人明确同意单轮虚构文字后，在本机由本人通过掩码输入提供密钥。确认后报告界面无响应，原桥在保存会话凭据后清除 URL fragment，而辅助几何检查硬性要求原 fragment，未能取得有效控件位置；未猜坐标、未重复发送。期限结束实际 `gate_claimed=false`、应用受理0、直接 SDK 子进程[]、原生正常返回，整体2。没有提交本轮真实文本；HTTP/费用未观测，不虚报成功。不把 GTK 母进程同步等待认定为唯一根因。
+2. **定向修复、无密钥实际复核。** 辅助程序只在同一自有原生 WebView/本机精确 origin 与根路径、同一 XID 上允许原桥清 fragment，异源、错会话和迟到变位仍拒；本机确认即清空隐藏密码栏，明确显示已接收、准备启动、不会自动发送；父进程继续运行 GLib 事件循环并有界轮询/回收子进程。云端合成同源/异源、迟回、一次提交、取消、期限清理正反例通过，实际 GLib 监督无关短时子进程独立事件19次/退出0。实机无真实凭据验证同一 GTK 对话框确认、反馈与实际销毁（1.75秒、35次心跳、mapped0）；首轮独立测试驱动自身 Path NameError 发生于子启动前，修其驱动后只续后半，不重复弹密码窗。原桥清 fragment 后获得有效自有控件，实际原球、键盘、短输入点击/键入、真实 SDK 向严格127.0.0.1虚构收件器实测1请求/1接受/0拒，直接子[0]；父循环240次50ms心跳，窗口销毁、整体0。独立网络 namespace 因 EPERM 未建立：本次仅应用级回环约束，非 OS 断网证明。以上均非真实服务发送。
+3. **第二次独立同意后的真实单项。** 2026-12-24 04:00 UTC+08 负责人明确再次同意同一限定测试。本机本人自行通过掩码输入提供密钥，确认可见、原桥清 fragment 后仅观测自有控件。实际鼠标点球、键盘、输入框自然获得原生焦点，物理键盘提交一条合成用户轮、一次主动 Send；应用不自动重发，未开展第二轮。实际 `gate_claimed=true`、`admitted_turns=1`、`current_text_reply_at_close=true`：真实原 Host 同时核对 `dshTextOnly=true`、接收方 `deepseek`、`replySource=dsh_text_reply`、`phase=done`、没有已核实操作回执、没有视觉预览。原生正常返回、直接子进程[0]、`normal_direct_reap=true`、整体0；真实图片、麦克风、屏幕和系统执行均0。单独临时运行环境清理，未读取或归档密钥、剪贴板、原诊断或实际答复正文。
+4. **用户亲眼反馈不足。** 本人随后反馈没有看到气泡浮现，不清楚任务是什么或情况如何。真实文字当前回执不能证明用户看见短框/简报，也不是执行核实；该单项人机反馈未通过。此前隔离原生固定简报可见证据保留，不得迁移成此次真实测试可见。暂未确证短框、状态投影或关窗哪个环节导致实际观感；下一轮严格本机 SDK 回环按同一真实原生发送流程先复现，再定向修任务/状态、等待/完成简报可见性及点击详情，保持固定卡和手动 X/无重复执行。
+
+**许可和剩余边界。** 真实固定 DeepSeek `deepseek-flash`；按冻结 SDK 的配置，可能有同源 `GET https://api.deepseek.com/models` 与 `POST https://api.deepseek.com/anthropic/v1/messages`，本次未逐跳观察实际 HTTP/POST 总数、usage 或账单。1024 输出 token 请求限制及 reasoning off 在锁版真实回环已证，真实发送使用同冻结配置，并非硬费用、总 token 或留存上限。应用的一轮不保证 SDK 所有异常分支只有一笔 HTTP。已经收到的内容不能本机撤回；临时清理不证明远端删除、无 swap 残余或整树进程均停稳。任何下一轮真实请求、长期启用或其他数据/设备均另需明确许可。不重复验证已通过的真实文字回执来修界面。默认普通原窗离线；不采用候选即可回退到原 main 的原生离线壳，不重放旧请求、不开其它运行时或权限。
+
+2.2仍红，2.3真人语音/指针/画面、2.4真实多模态理解、2.6真实操作/独立核验回到简报、2.7/2.8闭环、Win/mac/纯Wayland与R7均未验收；不修改 CORE、原角色、主线与阶段目标。
