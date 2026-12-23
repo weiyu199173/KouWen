@@ -16,8 +16,8 @@ from desktop.native import macos_overlay, qa_platform, windows_overlay
 
 
 class LauncherStartupTest(unittest.TestCase):
-    @unittest.skipUnless(sys.platform.startswith("linux"), "actual unsupported-platform CLI")
-    def test_real_unsupported_native_cli_has_no_app_side_effects(self):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "actual unsupported Linux capability flags")
+    def test_real_unsupported_native_capabilities_has_no_app_side_effects(self):
         with tempfile.TemporaryDirectory() as temp:
             profile = Path(temp) / "new-profile"
             args = ["--native", "--profile", str(profile), "--managed-model", str(profile/"model"),
@@ -27,7 +27,7 @@ class LauncherStartupTest(unittest.TestCase):
             result = subprocess.run([sys.executable, "-B", "-m", "desktop.host", *args],
                                     cwd=root, text=True, capture_output=True, timeout=15)
             self.assertEqual(result.returncode, 2, result)
-            self.assertIn("原生浮窗开发入口仅提供 macOS 与 Windows 适配。", result.stderr)
+            self.assertIn("Linux 原生浮球本版仅支持本机界面", result.stderr)
             self.assertEqual(result.stdout, "")
             self.assertFalse(profile.exists())
             # Execute the same argparse/entry point, fail the process if any
@@ -44,7 +44,7 @@ runpy.run_module("desktop.host", run_name="__main__", alter_sys=True)
             audited = subprocess.run([sys.executable, "-B", "-c", script, *args],
                                      cwd=root, text=True, capture_output=True, timeout=15)
             self.assertEqual(audited.returncode, 2, audited)
-            self.assertIn("原生浮窗开发入口仅提供 macOS 与 Windows 适配。", audited.stderr)
+            self.assertIn("Linux 原生浮球本版仅支持本机界面", audited.stderr)
             self.assertEqual(audited.stdout, "")
             self.assertFalse(profile.exists())
 

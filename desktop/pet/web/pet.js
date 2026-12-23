@@ -489,7 +489,8 @@
   $('composer').onsubmit=e=>{
     e.preventDefault();
     const input=$('message'), raw=input.value, text=raw.trim();
-    if(!text||textAttempt||composing||imeEnter||input.readOnly||mockAttempt?.kind==='external_request')return;
+    if(composing||imeEnter){composerStatus('请先确认输入法候选字，再点发送。本次文字没有提交。');return;}
+    if(!text||textAttempt||input.readOnly||mockAttempt?.kind==='external_request')return;
     invalidateDraftTransfer();
     // Only the user's explicit correction or their exact, confirmed bound
     // listening draft can name a revision. Never repurpose a stale composer

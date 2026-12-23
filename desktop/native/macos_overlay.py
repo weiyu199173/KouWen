@@ -165,9 +165,7 @@ class InAppReminderHint:
             self._when,self._value=None,None
 
 
-SCRIPT = r"""
-(() => {
-  'use strict';
+LAYOUT_BODY = r"""
   const rects = ['summon','panel','reminder'];
   let scheduled = false, old = '';
   function layout() {
@@ -202,6 +200,9 @@ SCRIPT = r"""
   new MutationObserver(sched).observe(document.body,{attributes:true,childList:true,subtree:true});
   sched();
 
+"""
+
+SCRIPT = "(() => {\n  'use strict';\n" + LAYOUT_BODY + r"""
   function wrap() {
     const original = window.XukongPet;
     if (!original || window.__xukongMacPointer) return;

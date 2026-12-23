@@ -55,7 +55,7 @@ class FixtureBoard:
                 Bounds(start,time.monotonic_ns()))
 
 
-def run(self_check):
+def run(self_check, *, native_runner=None):
     stop=threading.Event()
     counts={'existing_board_renders':0,'borrowed_images':0,'real_screen_open':0,'device_input_lease':0}
     board=FixtureBoard()
@@ -130,6 +130,9 @@ def run(self_check):
                         f.chmod(0o600)
                         subprocess.run(['node',str(Path(__file__).resolve().parents[1]/'pet/tests/support/dsh_preview_pages.cjs'),str(f)],
                                        check=True,timeout=22,stdout=subprocess.DEVNULL)
+                    elif native_runner is not None:
+                        print('原生浮球 · 仅本机虚构演练。点击小黑洞输入「DSH 虚构测试板」；请勿输入私人内容。',flush=True)
+                        native_runner(server)
                     else:
                         print('仅本机合成演练：桌面、指针和麦克风全部为程序生成。请勿提交私人内容。',flush=True)
                         print('只在自己的浏览器打开以下临时链接，不要分享：',server.origin+'/#'+server.token,flush=True)
@@ -150,8 +153,21 @@ def main():
     mode=p.add_mutually_exclusive_group(required=True)
     mode.add_argument('--serve',action='store_true',help='explicitly serve a transient synthetic original-pet exercise for up to 120s')
     mode.add_argument('--self-check',action='store_true',help='exercise the same private pet and local HTTP with a controlled DOM')
+    mode.add_argument('--native',action='store_true',help='Linux 原生浮球中的隔离演练（不是实际声源、指针、模型或屏幕）')
     args=p.parse_args()
-    try:run(args.self_check)
+    runner=None
+    if args.native:
+        from desktop.native.linux_overlay import prepare_startup
+        try:
+            ready=prepare_startup()
+        except RuntimeError as exc:p.error(str(exc))
+        def runner(server):
+            from gi.repository import GLib, Gtk
+            timer=GLib.timeout_add_seconds(120,lambda:(Gtk.main_quit(),False)[1])
+            try:return ready(server)
+            finally:
+                if GLib.MainContext.default().find_source_by_id(timer):GLib.source_remove(timer)
+    try:run(args.self_check,native_runner=runner)
     except KeyboardInterrupt:print('已关闭本机演练。')
 
 if __name__=='__main__':main()

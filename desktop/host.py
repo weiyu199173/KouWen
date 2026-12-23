@@ -2597,8 +2597,10 @@ def _prepare_native():
         from desktop.native.macos_overlay import prepare_startup
     elif sys.platform == "win32":
         from desktop.native.windows_overlay import prepare_startup
+    elif sys.platform == "linux":
+        from desktop.native.linux_overlay import prepare_startup
     else:
-        raise RuntimeError("原生浮窗开发入口仅提供 macOS 与 Windows 适配。")
+        raise RuntimeError("此系统没有已接入的原生桌宠。")
     return prepare_startup()
 
 
@@ -2669,6 +2671,12 @@ def main(*, scope_access=None):
     ui.add_argument("--native", action="store_true", help="试运行平台原生浮窗；不开外部浏览器")
     p.add_argument("--print-local-url", action="store_true", help="仅供受控验收：向标准输出打印本地会话链接")
     a = p.parse_args()
+    # Linux v1 is a local desktop surface only; adding a shell must not open
+    # the native device qualification route, a model or a microphone.
+    if sys.platform == "linux" and a.native and (scope_access is not None or a.dsh or a.hermes or
+            a.timeline or a.voice_model_dir or a.wake_model_dir or a.managed_engine or a.managed_model or
+            a.local_endpoint or a.local_model or a.monitor_stop or a.vision_pixel_review):
+        p.error("Linux 原生浮球本版仅支持本机界面；未启用麦克风、屏幕、系统输入或模型连接。")
     if scope_access is not None:
         from desktop.dsh_visual.pet_scope import ScopeAccess
         if (type(scope_access) is not ScopeAccess or not a.native or not a.dsh
