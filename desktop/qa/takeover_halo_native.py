@@ -36,7 +36,8 @@ function paint(now){
   const w=innerWidth,h=innerHeight, key=w+':'+h+':'+reduced;
   if(w>=360&&h>=220&&w<=8192&&h<=8192&&(!reduced&&now-last>=1000/24||dirty||key!==previous)){
     try{
-      frame.innerHTML=XukongTakeoverHaloDemo.renderFrame(w,h,now/1000,phase,reduced);
+      // Draw our own pure raster materials, never a captured background.
+      XukongTakeoverHaloDemo.paintFrame(frame,w,h,now/1000,phase,reduced,devicePixelRatio);
       last=now;previous=key;dirty=false;
       if(!sampleStart){sampleStart=now;frames=0}
       frames++;
@@ -72,8 +73,8 @@ refresh();
             "base-uri 'none'; form-action 'none'\">"
             "<title>叩问 · 效果演示 / 未接管</title>"
             "<style>html,body,#demo{margin:0;width:100%;height:100%;background:transparent;"
-            "overflow:hidden;pointer-events:none}svg{display:block;width:100%;height:100%}</style>"
-            "<body><div id='demo'></div><script>" + source + "\n" + script + "</script></body></html>")
+            "overflow:hidden;pointer-events:none}canvas{display:block;width:100%;height:100%}</style>"
+            "<body><canvas id='demo' role='img' aria-label='接管效果演示，未接管'></canvas><script>" + source + "\n" + script + "</script></body></html>")
 
 
 def own_empty_shape_probe(shape, xid):
@@ -195,7 +196,7 @@ def run(seconds, phase, reduced):
             elif value == "render-failed":
                 fail("程序生成效果未能显示。")
             elif rendered and len(value) <= 100 and view.get_uri() == "about:blank":
-                # This counts generated SVG updates, not compositor refresh
+                # This counts generated material updates, not compositor refresh
                 # and never actual screen pixels or captured content.
                 try:
                     row = json.loads(value)
@@ -258,7 +259,7 @@ def run(seconds, phase, reduced):
             window.destroy()
         shape.close()
     if generation_samples:
-        print(json.dumps({"generated_svg_updates_per_second": generation_samples,
+        print(json.dumps({"generated_material_updates_per_second": generation_samples,
                           "not_compositor_fps": True}, ensure_ascii=False), flush=True)
     if failures:
         raise RuntimeError(failures[0])
