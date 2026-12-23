@@ -270,6 +270,10 @@ class Host:
         self._dsh_text_only = dsh_text_only
         self._native_text_serial = 0
         self._native_text_brief = None
+        self._native_team_brief = None
+        self._dsh_team_fixture = getattr(dsh, "is_team_fixture", None) is True
+        if self._dsh_team_fixture and (not dsh_text_only or getattr(dsh,"is_loopback_fixture",None) is not True):
+            raise ValueError("Team fixture requires isolated native text Host")
         self._dsh_text_receiver = ("local_fixture" if getattr(dsh,"is_loopback_fixture",None) is True else "deepseek") if dsh_text_only else None
         if vision_provider is not None and type(vision_provider) is not VisionProvider:
             raise TypeError("vision_provider requires trusted application configuration")
@@ -904,6 +908,7 @@ class Host:
             sampled_task = self._dsh_task
             sampled_selection = self._visual_selection
             sampled_text_brief = self._native_text_brief
+            sampled_team_brief = self._native_team_brief
             dsh_view = self._dsh_view if source in ("dsh_text_reply", "dsh_text_failed", "dsh_checkpoint") else None
             observation = (self._published_observation
                            if source in ("observation_summary", "observation_resume") else None)
@@ -966,6 +971,8 @@ class Host:
             # execution receipt. There is no preview/permission offer.
             state["dshTextOnly"] = True
             state["dshTextReceiver"] = self._dsh_text_receiver
+            if self._dsh_team_fixture:
+                state["dshTeamMode"] = True
         if self.hermes is not None:
             state["hermesEnabled"] = True
         if history_owner is not None:
@@ -1074,6 +1081,15 @@ class Host:
                                             "turn": serial, "status": status,
                                             "events": [{"sequence": i+1, "stage": stage}
                                                        for i,stage in enumerate(events)]}
+                    if (self._dsh_team_fixture and sampled_team_brief is not None
+                            and self._native_team_brief is sampled_team_brief
+                            and sampled_team_brief[0] is task_now and sampled_team_brief[1] is text_turn
+                            and sampled_team_brief[2] == serial
+                            and sampled_team_brief[3] is not None):
+                        # The pipe already normalized this private observation.
+                        # Publish an isolated copy only of the same current Host turn.
+                        from copy import deepcopy
+                        state["dshTeamTurn"] = deepcopy(sampled_team_brief[3])
             result = self._project_vision_review(state)
             # A local mute can finish after sampling but before publication.
             # Draft identity alone cannot detect a partial-only stop/reopen.
@@ -1663,6 +1679,7 @@ class Host:
 
     def _dsh_detach_locked(self):
         self._native_text_brief = None
+        self._native_team_brief = None
         pending = self._local_reply
         if pending is not None and pending.dsh:
             pending.revoked = True
@@ -1733,6 +1750,8 @@ class Host:
                 return False  # a delayed scope must not replace another lane's display or Stop
             if kind == "dsh_stop":
                 return self._dsh_stop_locked(task)
+            if self._dsh_team_fixture:
+                return False  # this isolated runner admits one fixed fictional root only
             text = payload["text"]
             if type(text) is not str or not text.strip() or len(text) > 2000:
                 return False
@@ -1839,9 +1858,15 @@ class Host:
         if self._dsh_text_only:
             self._native_text_serial += 1
             self._native_text_brief = (task, turn, self._native_text_serial, ["accepted"])
+            if self._dsh_team_fixture:
+                # Visible partial projection and a held terminal; a tree
+                # terminal alone never bypasses the existing final-reply gate.
+                self._native_team_brief = [task, turn, self._native_text_serial, None, None]
             if type(submission) is _TextSubmission:
                 submission.dsh_text_turn = self._native_text_serial
         self.phase, self.detail = "thinking", "正在等待 DSH 文字建议，可撤回本轮显示。"
+
+        serial = self._native_text_serial
 
         def current():
             return (not self._closing and not turn.revoked and self._local_reply is turn
@@ -1869,12 +1894,27 @@ class Host:
                     return
                 brief[3].append(stage)
 
+        def team_progress(observation):
+            with self.lock:
+                brief = self._native_team_brief
+                if (not self._dsh_team_fixture or brief is None or brief[0] is not task or brief[1] is not turn
+                        or observation["turn"] != brief[2] or not current() or not turn.send_admitted
+                        or not dsh_project.matches(*owner[1:])):
+                    return
+                if observation["status"] == "observing":
+                    brief[3] = observation
+                else:
+                    brief[4] = observation
+
         def ask():
             failure = None
             try:
+                options = {"on_progress":progress} if self._dsh_text_only else {}
+                if self._dsh_team_fixture:
+                    options.update(team_turn=serial, on_team_progress=team_progress)
                 answer = gateway.ask(owner, turn.id, model_text, admit, task_id=task.task_id, revision=task.revision,
                                      current=lambda: current() and dsh_project.matches(*owner[1:]),
-                                     **({"on_progress":progress} if self._dsh_text_only else {}))
+                                     **options)
             except DshTurnFailure as error:
                 failure, answer = _DSH_FAILURE_DETAILS.get(error.category), None
             except Exception:
@@ -1883,6 +1923,16 @@ class Host:
                 if self._local_reply is not turn:
                     return
                 valid = current() and dsh_project.matches(*owner[1:])
+                if valid and self._dsh_team_fixture:
+                    brief = self._native_team_brief
+                    terminal = brief[4] if brief is not None and brief[1] is turn else None
+                    if answer and (terminal is None or terminal["status"] != "fixture-complete"):
+                        # Never promote root reply / idle to whole-team success.
+                        answer = None
+                        failure = "本机团队整树结果未完整核实。"
+                    if terminal is not None and ((answer and terminal["status"] == "fixture-complete")
+                                                or (not answer and terminal["status"] == "incomplete")):
+                        brief[3] = terminal
                 self._local_reply = None
                 if not valid or not answer:
                     gateway.reset()
@@ -1983,6 +2033,15 @@ class Host:
         return ""
 
     def command(self, payload):
+        if any(key in payload for key in ("dshTeamMode","dshTeamTurn","team_turn","on_team_progress")):
+            return False
+        if self._dsh_team_fixture and payload.get("kind")=="text":
+            raw = payload.get("text")
+            text = re.fullmatch(r"(?ai:dsh)(?:\s(.*))?", raw.strip(), re.DOTALL) if isinstance(raw,str) else None
+            if text is not None:
+                check = getattr(self.dsh,"can_accept_team_goal",None)
+                if not callable(check) or not check((text[1] or "").strip()):
+                    return False
         # A text field is either ordinary typed input or a specifically
         # claimed initial DSH voice draft. A scoped correction/stop has
         # its own exact envelope; never reinterpret its metadata as a new
@@ -2211,6 +2270,7 @@ class Host:
             # Only an accepted new turn changes the presentation context.
             # Keep the prior receipt addressable for the completed task.
             self._native_text_brief = None
+            self._native_team_brief = None
             self._receipt_current = False
             prior_progress = (self._displayed_visual_progress
                               if self._reply_source == "visual_progress" and

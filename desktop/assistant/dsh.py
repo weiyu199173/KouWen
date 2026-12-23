@@ -70,7 +70,11 @@ class DshTurnFailure(Exception):
 
 
 class DshGateway:
-    def __init__(self, key, *, fixture_port=None, runtime_root=None, native_text_only=False):
+    def __init__(self, key, *, fixture_port=None, runtime_root=None, native_text_only=False,
+                 team_fixture=False):
+        if type(team_fixture) is not bool or team_fixture and (
+                native_text_only is not True or key != "offline-fixture" or fixture_port is not None):
+            raise ValueError("Invalid isolated Team fixture")
         if type(native_text_only) is not bool:
             raise ValueError("Invalid native text-only configuration")
         self._native_text_only = native_text_only
@@ -78,9 +82,10 @@ class DshGateway:
             raise ValueError("启用 --dsh 需要设置 DEEPSEEK_API_KEY。")
         if fixture_port is not None and key != "offline-fixture":
             raise ValueError("回环测试只允许假密钥。")
-        if native_text_only and key.strip()=="offline-fixture" and fixture_port is None:
+        if native_text_only and key.strip()=="offline-fixture" and fixture_port is None and not team_fixture:
             raise ValueError("原生 DSH 回环假密钥只能用于独立本机测试，不发送到真实服务。")
-        self.is_loopback_fixture = fixture_port is not None
+        self.is_team_fixture = team_fixture
+        self.is_loopback_fixture = fixture_port is not None or team_fixture
         self._node = _selected_node(runtime_root) if runtime_root is not None else None
         self._env = {k: os.environ[k] for k in
                      ("PATH", "SystemRoot", "TEMP", "TMP", "TMPDIR") if k in os.environ}
@@ -99,6 +104,10 @@ class DshGateway:
         self._active = self._scope = self._ticket = None
 
     def _start(self):
+        if self.is_team_fixture:
+            # The ordinary bundled provider is NEVER a Team fallback. Only
+            # the explicit test launcher supplies a bounded loopback worker.
+            raise RuntimeError("Isolated Team worker required")
         node = self._node if self._node is not None else shutil.which("node")
         if not node:
             raise RuntimeError("Node.js unavailable")
@@ -170,13 +179,22 @@ class DshGateway:
                 self._reset_locked()
 
     def ask(self, owner, request_id, text, admit, *, task_id=None, revision=None, current=None,
-            on_progress=None):
+            on_progress=None, team_turn=None, on_team_progress=None):
         return self._exchange(owner, request_id, {"goal": text}, admit,
-                              task_id=task_id, revision=revision, current=current, on_progress=on_progress)
+                              task_id=task_id, revision=revision, current=current, on_progress=on_progress,
+                              team_turn=team_turn, on_team_progress=on_team_progress)
 
     def _exchange(self, owner, request_id, content, admit, *, timeout=65,
-                  task_id=None, revision=None, current=None, before_write=None, on_progress=None):
+                  task_id=None, revision=None, current=None, before_write=None, on_progress=None,
+                  team_turn=None, on_team_progress=None):
         scope = _task_scope(task_id, revision)
+        team = self.is_team_fixture
+        if team:
+            if (scope is None or type(team_turn) is not int or not 0<team_turn<2**53
+                    or not callable(on_team_progress)):
+                raise ValueError("Exact isolated Team turn required")
+        elif team_turn is not None or on_team_progress is not None:
+            raise ValueError("Team unavailable in ordinary text")
         if scope is not None and not callable(current):
             raise ValueError("Scoped turn requires a local currentness check")
         if on_progress is not None and (not self._native_text_only or scope is None or not callable(on_progress)):
@@ -189,6 +207,8 @@ class DshGateway:
         # This metadata stays in the local envelope. The worker never adds it
         # to the prompt or treats it as a model/tool/input permission.
         metadata = {"taskId": task_id, "revision": revision} if scope is not None else {}
+        if team:
+            metadata["turn"] = team_turn
         wire = json.dumps({"id": request_id, **metadata, **content}, ensure_ascii=False).encode() + b"\n"
         ticket = object()
         drain_deadline = time.monotonic() + 2.25
@@ -276,6 +296,8 @@ class DshGateway:
                         pass
             report("handoff")
             last_seq = last_rank = 0
+            last_team = None
+            team_frames = 0
             stages = {"sdk_received": 1, "model_step": 2, "text_formed": 3}
             while True:
                 line = process.stdout.readline(262145)
@@ -289,8 +311,31 @@ class DshGateway:
                     raise ValueError("Mismatched delegation response")
                 if self._native_text_only and time.monotonic() >= deadline:
                     raise RuntimeError("Expired")
+                if team and (type(reply.get("turn")) is not int or reply["turn"] != team_turn):
+                    raise ValueError("Mismatched Team turn")
+                if reply.get("kind") == "team_progress":
+                    if not team or set(reply) != {"id","kind","team",*metadata} or team_frames >= 64:
+                        raise ValueError("Invalid Team observation envelope")
+                    from .team_observation import normalize_team, advances_team
+                    observation = normalize_team(reply["team"], task_id, revision, team_turn)
+                    if observation is None or not advances_team(last_team, observation):
+                        raise ValueError("Invalid Team observation")
+                    if current() is not True:
+                        raise RuntimeError("Retired")
+                    with self._guard:
+                        if self._ticket is not ticket:
+                            raise RuntimeError("Retired")
+                    team_frames += 1
+                    if observation != last_team:
+                        last_team = observation
+                        # Same gateway admission and currentness, no browser
+                        # metadata or producer prose crosses this callback.
+                        on_team_progress(observation)
+                    continue
                 if reply.get("kind") != "progress":
                     break
+                if team:
+                    raise ValueError("Ordinary progress cannot impersonate Team")
                 stage, sequence = reply.get("stage"), reply.get("sequence")
                 if (not self._native_text_only or scope is None or
                         set(reply) != {"id","kind","stage","sequence",*metadata} or
@@ -305,6 +350,13 @@ class DshGateway:
                         raise RuntimeError("Retired")
                 last_seq, last_rank = sequence, stages[stage]
                 report(stage)
+            if team:
+                if reply.get("kind") == "team_failure":
+                    if set(reply) != {"id","kind",*metadata}:
+                        raise ValueError("Invalid Team failure")
+                    raise RuntimeError("Incomplete Team result")
+                if last_team is None or last_team["status"] != "fixture-complete":
+                    raise ValueError("Unconfirmed whole-team result")
             category = reply.get("category")
             failed = (reply.get("kind") == "turn_failure"
                       and set(reply) == {"id", "kind", "category", *metadata}

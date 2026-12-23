@@ -1,0 +1,32 @@
+# Isolated QA only. Layer after the existing desktop restrictions.
+# This is NOT used by cli.ts/pet.ts and never permits a real provider or device.
+- insert:
+    - id: qa-subagent
+      name: '@deepseek-ai/dsh-subagent'
+      config:
+        maxActiveSubagents: 2
+        maxDepth: 1
+    - id: qa-subagent-spawn
+      name: '@deepseek-ai/dsh-subagent-spawn-in-process'
+      config:
+        providerName: spawn
+    - id: qa-tool-subagent
+      name: '@deepseek-ai/dsh-tool-subagent'
+      config:
+        provider: spawn
+        toolName: subagent
+        modelSelection: false
+        modelDiscovery: false
+        maxDepth: 1
+        agentOptions:
+          provider: deepseek-official
+          model: deepseek-flash
+          reasoningEffort: 'off'
+          maxTokens: 512
+    - id: qa-agent-team
+      name: '@deepseek-ai/dsh-agent-team'
+      config:
+        defaultEnabled: true
+        maxTasks: 2
+    - id: qa-tool-agent-team
+      name: '@deepseek-ai/dsh-tool-agent-team'
