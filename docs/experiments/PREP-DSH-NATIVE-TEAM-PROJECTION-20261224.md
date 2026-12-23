@@ -21,3 +21,10 @@
 - 失败：13 POST，B领办后实际合成HTTP503，官方B child_failed、A任务真实登记完成，整树等待虽结束但父最终未核实，15简报末条root_incomplete固定；无root_complete。原SDK五项内部工具白名单、512/off、depth1、并发2/task2/本机20请求硬限、非正式API/无真实key，JS级loopback guard（非OS权限/金额硬限）不变。
 - 真实事件逐项流过投影，反例：错误prompt receipt/错误Host身份/较早或重复官方事件/其他session/停止后迟到/仅root idle、treeWait false/外部原文和Session ID均不能扩权或成为正常正文。首次发现归并 revision 字段误用后已经修正再跑通。
 - 云执行环境随后重连清除临时未提交副本；此小提交根据本轮已经执行的源变更和锁定父树重新存档，代码合同/三场逻辑相同，重建树的重新执行尚待下面一提交核实，不能把先前测试称为这次重建树的验证。请先复用该稳定 schema 并保留此恢复事实。回退不采用本独立分支，不接任何真实环境。
+
+
+## 只读原宠适配小提交
+
+`toBriefingView(snapshot, expectedOwner)` 返回原 brief fact 字段 `kind:'dsh',taskId,revision,turn,eventSeq,status,title,summary,fixed`，以及可选 childId 或 teamTaskId/teamTaskRevision；外部负责原组件队列、连续上升、最多3条及 X。一个 `taskRow` 对应当前父委托，`detail` 是两个真实子/Team任务、ownerId、blockedBy、revision和ready。取消/不全 details.observedOnly=true，历史工作状态不是仍活。此层用固定标签重建标题/摘要，不采信 wire title/summary 或多余正文；拒绝错Host修订/轮次、真实接收方假冒本机、无效revision/重复seq和固定类别窜改。未把阶段历史通知当新子任务。历史事件若仅有TeamTask id/revision，不能从最新 owner 反推旧事件当时的owner；任务详情展示最新可核对归属。
+
+重连前在同一云端，真实SDK正常场从30或31个观察快照实际映射为17有序brief facts/1父任务行/2实际子与task；错scope/source、重复/伪造标题及fixed的专门断言全部过。重连后恢复此mapper逻辑，另用纯V8确定性反例（模拟通知，仅测试合同，并非SDK实证）检查17 facts/一行两子两task，wrong scope、无tree wait拒、隐私marker不泄露、终态重放拒以及收件前本地撤回仍可固定显示。新远端树需要再执行正常、--stop、--fail三个含mapper入口，未声明云重建后 SDK 实测。生产尚未接此适配。

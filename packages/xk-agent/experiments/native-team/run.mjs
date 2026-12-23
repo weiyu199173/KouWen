@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DeepSeekHarness } from '@deepseek-ai/dsh-sdk-client'
-import { createTreeProjection } from './tree-projection.mjs'
+import { createTreeProjection, toBriefingView } from './tree-projection.mjs'
 const dir=fileURLToPath(new URL('.',import.meta.url))
 const rootDir=join(dir,'../..')
 const allowedTools=['subagent','team_task_create','team_task_get','team_task_list','team_task_update'].sort()
@@ -174,6 +174,23 @@ try{
   assert.ok(views.some(v=>v.teamTasks.some(t=>t.teamTaskId==='task-2'&&t.blockedBy[0]==='task-1'&&t.ready===false)))
   assert.ok(views.some(v=>v.teamTasks.some(t=>t.teamTaskId==='task-2'&&t.teamTaskRevision===2&&t.blockedBy.length===0&&t.ready===true)))
   const state=projection.snapshot()
+  const briefView=toBriefingView(state,owner);assert.ok(briefView)
+  assert.equal(briefView.taskRow.teamTasks,2);assert.equal(briefView.taskRow.children,2)
+  assert.equal(briefView.facts.length,state.events.length)
+  assert.equal(briefView.detail.observedOnly,stop||fail)
+  assert.ok(views.every(v=>toBriefingView(v,owner)!==null))
+  assert.equal(toBriefingView(state,{...owner,revision:2}),null)
+  assert.equal(toBriefingView(state,{...owner,turn:2}),null)
+  assert.equal(toBriefingView({...state,source:'deepseek'},owner),null)
+  const forged=structuredClone(state);forged.events[0].title='QA_PRIVATE_SPOOF'
+  assert.doesNotMatch(JSON.stringify(toBriefingView(forged,owner)),/QA_PRIVATE_SPOOF/)
+  forged.events[0].fixed=true;assert.equal(toBriefingView(forged,owner),null)
+  const invalid=structuredClone(state);invalid.teamTasks[0].teamTaskRevision=0
+  assert.equal(toBriefingView(invalid,owner),null)
+  const repeated=structuredClone(state);repeated.events[1].sequence=1
+  assert.equal(toBriefingView(repeated,owner),null)
+  const rawLabel=JSON.stringify(briefView)
+  assert.ok(!rawLabel.includes(root.id)&&!rawLabel.includes(receipt))
   assert.deepEqual(state.events.map(e=>e.sequence),state.events.map((_,i)=>i+1))
   assert.ok(views.some(v=>v.children.some(c=>c.state==='created')))
   assert.ok(views.some(v=>v.children.every(c=>c.state==='working')&&v.children.length===2))
@@ -190,7 +207,7 @@ try{
   assert.notEqual(projection.snapshot().events[0].title,state.events[0].title)
   console.log(JSON.stringify({mode:stop?'cancel':fail?'failure':'complete',syntheticRequests:total,actualChildren:childIds.length,
     realTeamEvents:snapshots.map(t=>({task:t.id,revision:t.revision,status:t.status,owner:t.ownerId?children.get(t.ownerId):null})),
-    childStreamsClosed:removed,rootTreeWait:rpcCompleted,rootReview:done,toolErrors,projection:projection.snapshot(),tools:allowedTools,visibleSnapshots:views.length}))
+    childStreamsClosed:removed,rootTreeWait:rpcCompleted,rootReview:done,toolErrors,projection:projection.snapshot(),tools:allowedTools,visibleSnapshots:views.length,briefFacts:briefView.facts.length,parentRows:1,details:briefView.detail}))
 }catch(e){
   // All inputs in this fixture are synthetic. Print only bounded own failure,
   // not the SDK stderr or response bodies.

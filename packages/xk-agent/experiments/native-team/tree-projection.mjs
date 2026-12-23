@@ -162,3 +162,76 @@ export function createTreeProjection({rootSessionId:root,owner}){
   }
   return {bindReceipt,accept,snapshot,finish,fail,withdraw}
 }
+
+/** Presentation-side validator/mapper for one CURRENT authenticated Host
+ * read, expectedOwner supplied independently by the local Host. Returns
+ * facts matching the original common-flow projectFacts shape. Callers
+ * still apply its deduplication, queue and 3-card geometry. One parent row,
+ * real child/task detail; no extra task record per notification.
+ * The isolated fixture source is the only recognized source here. */
+export function toBriefingView(s,expectedOwner){
+  if(!s||s.schema!==1||s.source!=='dsh_local_fixture'||!same(s,expectedOwner)||
+    !['observing','fixture-complete','incomplete','withdrawn-locally'].includes(s.status)||
+    s.projectionIncomplete!==false||!Array.isArray(s.children)||s.children.length>2||
+    !Array.isArray(s.teamTasks)||s.teamTasks.length>2||!Array.isArray(s.events)||s.events.length>maxEvents)return null
+  const owner={taskId:s.taskId,revision:s.revision,turn:s.turn}
+  const children=new Map(),tasks=new Map()
+  for(const c of s.children){
+    if(!c||!/^child-[12]$/.test(c.id)||children.has(c.id)||
+      !['created','working','settled','failed'].includes(c.state))return null
+    children.set(c.id,{id:c.id,title:'子智能体 '+c.id.slice(6),state:c.state})
+  }
+  for(const t of s.teamTasks){
+    if(!t||!teamId(t.teamTaskId)||tasks.has(t.teamTaskId)||!positive(t.teamTaskRevision)||
+      !statuses.has(t.status)||!Array.isArray(t.blockedBy)||t.blockedBy.length>2||
+      new Set(t.blockedBy).size!==t.blockedBy.length||t.blockedBy.some(x=>!teamId(x)||x===t.teamTaskId)||
+      (t.ownerId!=='lead'&&t.ownerId!==null&&!children.has(t.ownerId))||
+      (t.status==='completed'||t.status==='in_progress')&&t.ownerId===null)return null
+    tasks.set(t.teamTaskId,{teamTaskId:t.teamTaskId,teamTaskRevision:t.teamTaskRevision,status:t.status,
+      ownerId:t.ownerId,blockedBy:[...t.blockedBy],title:'子任务 '+t.teamTaskId.slice(5)})
+  }
+  const walk=(id,seen=new Set())=>tasks.has(id)&&!seen.has(id)&&
+    tasks.get(id).blockedBy.every(dep=>walk(dep,new Set([...seen,id])))
+  if([...tasks.keys()].some(id=>!walk(id)))return null
+  for(const t of tasks.values())t.ready=t.status==='pending'&&t.blockedBy.every(id=>tasks.get(id).status==='completed')
+  for(const c of children.values())c.taskIds=[...tasks.values()].filter(t=>t.ownerId===c.id).map(t=>t.teamTaskId)
+  const stagesByTask=new Map(),stagesByChild=new Map(),facts=[]
+  let terminal=null,rootStarted=false,rootReview=false
+  for(const [i,e] of s.events.entries()){
+    if(!e||e.sequence!==i+1||!Object.hasOwn(notes,e.stage)||terminal!==null)return null
+    const [caption,summary,fixed]=notes[e.stage]
+    if(e.fixed!==fixed)return null
+    let label='',subject={}
+    if(e.stage.startsWith('child_')){
+      const c=children.get(e.childId),prior=stagesByChild.get(e.childId)
+      if(!c||e.teamTaskId!==undefined||e.teamTaskRevision!==undefined||
+        (e.stage==='child_created'?prior!==undefined:e.stage==='child_working'?prior!=='child_created':
+         !['child_created','child_working'].includes(prior)))return null
+      stagesByChild.set(e.childId,e.stage);label=c.title;subject={childId:e.childId}
+    }else if(e.stage.startsWith('task_')){
+      const t=tasks.get(e.teamTaskId),prior=stagesByTask.get(e.teamTaskId)??0
+      if(!t||e.childId!==undefined||!positive(e.teamTaskRevision)||e.teamTaskRevision<=prior||
+        e.teamTaskRevision>t.teamTaskRevision||prior===0&&(e.stage!=='task_pending'||e.teamTaskRevision!==1))return null
+      stagesByTask.set(e.teamTaskId,e.teamTaskRevision);label=t.title
+      subject={teamTaskId:e.teamTaskId,teamTaskRevision:e.teamTaskRevision}
+    }else{
+      if(e.childId!==undefined||e.teamTaskId!==undefined||e.teamTaskRevision!==undefined)return null
+      if(e.stage==='root_received'&&i!==0||i===0&&!['root_received','root_withdrawn'].includes(e.stage))return null
+      if(e.stage==='root_step'){if(rootStarted)return null;rootStarted=true}
+      if(e.stage==='root_review'){if(rootReview)return null;rootReview=true}
+      if(['root_complete','root_incomplete','root_withdrawn'].includes(e.stage))terminal=e.stage
+    }
+    // Reconstruct caption from approved generic labels and enums, not
+    // serialized title/summary or any extra field.
+    facts.push({kind:'dsh',...owner,eventSeq:e.sequence,status:'team-'+e.stage,
+      title:label?caption+' · '+label:caption,summary,fixed,...subject})
+  }
+  if(s.status==='observing'?terminal!==null:terminal!=={'fixture-complete':'root_complete',
+      incomplete:'root_incomplete','withdrawn-locally':'root_withdrawn'}[s.status])return null
+  if(s.status==='fixture-complete'&&(children.size!==2||tasks.size!==2||
+    [...children.values()].some(c=>c.state!=='settled')||[...tasks.values()].some(t=>t.status!=='completed')))return null
+  const observedOnly=s.status==='withdrawn-locally'||s.status==='incomplete'
+  return {facts,taskRow:{...owner,title:'本机 DSH 团队演练',status:s.status,children:children.size,teamTasks:tasks.size,
+    detailAvailable:true},detail:{...owner,observedOnly,
+      children:[...children.values()],teamTasks:[...tasks.values()]}}
+}
