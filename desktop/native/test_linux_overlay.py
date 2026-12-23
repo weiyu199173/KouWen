@@ -31,6 +31,19 @@ class WindowBoundary(unittest.TestCase):
             with self.assertRaises(ValueError):spans(areas,bad)
         self.assertIsNone(validated_layout('{"w":100,"h":100,"scale":2,"areas":[]}'))
 
+    def test_visible_control_regions_keep_gaps_and_bound(self):
+        orb=(260,430,358,526,48)
+        buttons=[(10+i*54,445,59+i*54,493,12) for i in range(4)]
+        cards=[(50,40+i*58,260,90+i*58,14) for i in range(3)]
+        rects=[orb,*buttons,*cards]
+        w,h,areas=validated_layout(json.dumps(dict(w=388,h=540,scale=1,areas=rects)))
+        self.assertEqual((w,h,len(areas)),(388,540,8))
+        self.assertTrue(hits(32,470,areas))
+        self.assertFalse(hits(61,470,areas))  # actual inter-button gap
+        self.assertFalse(hits(100,94,areas))  # actual inter-card gap
+        self.assertFalse(hits(7,250,areas))  # no full dock rectangle
+        self.assertIsNone(validated_layout(json.dumps(dict(w=388,h=540,scale=1,areas=rects+[orb]*3))))
+
     def test_script_guard_is_exact_and_precedes_any_listener(self):
         import subprocess
         script=scoped_script('http://127.0.0.1:47832')

@@ -19,7 +19,7 @@
   const sameDsh=(a,b)=>Boolean(a&&b&&a.taskId===b.taskId&&a.revision===b.revision);
   let acceptedDsh=null, readyDsh=null;
   const receivedText='本机助手已确认接收。执行结果以状态回执为准。';
-  const readyText='本机已收到；下一步点上方「核对看屏委托」。尚未授权或执行。';
+  const readyText='本机已收到；请打开详情，核对看屏委托。尚未授权或执行。';
   function showAcceptedDsh(){
     const field=$('composer-status');
     if(!field||!acceptedDsh)return;
@@ -42,7 +42,131 @@
   function put(id,value) {if ($(id).textContent!==value) $(id).textContent=value}
   function short(s, n) {return typeof s==='string' ? s.slice(0,n) : ''}
   let noticeOwner=null;
-  function notice(s, owner=null) {noticeOwner=owner;put('notice',s)}
+  // The real document exposes the split controls. Older embedders without
+  // those controls keep their read-only/presentation contract.
+  const split=!!document.querySelector?.('#pet-shortcuts');
+  let petView='detail', shortcuts=false, dshPaused=false, stopVisible=false;
+  let appearanceReturn='detail';
+  const briefModel=split?window.XukongTaskBriefing?.create({ttl:8000}):null;
+  let briefSignature='', listSignature='', queuedBriefs=0, shownTask=null, observationSequence=0;
+  function syncShortcuts(){
+    if(!split)return;
+    $('pet-keyboard').hidden=!shortcuts;
+    $('pet-keyboard').setAttribute('aria-expanded',String(petView==='keyboard'&&!$('panel').hidden));
+    $('voice').hidden=!shortcuts&&!voiceActive&&!dockVoice;
+    $('pet-tasks').hidden=!shortcuts&&!queuedBriefs&&!stopVisible;
+    $('stop').hidden=!stopVisible;
+    put('pet-task-count',queuedBriefs?('任务 '+queuedBriefs):'任务');
+    if($('summon').setAttribute)$('summon').setAttribute('aria-expanded',String(shortcuts||!$('panel').hidden));
+    $('voice-card').hidden=!$('panel').hidden||(!$('voice-card-text').textContent);
+  }
+  function paintVoiceCard(){
+    if(!split)return;
+    const voiceText=$('voice-status').hidden?'':$('voice-status').textContent;
+    put('voice-card-text',voiceText||$('notice').textContent);
+    syncShortcuts();
+  }
+  function showMode(mode,focus=true){
+    if(!split){panel(true,focus);return;}
+    if(mode==='settings'&&['awaiting_approval','stopping'].includes(phase)){mode='detail';}
+    const old=petView;
+    if(old!==mode){
+      invalidateDraftTransfer();invalidateReviewHint();invalidateReviewPress();invalidateMonitorPress();
+      if(old==='detail'&&!$('panel').hidden)window.XukongTaskReview?.leaveDshPreview?.();
+    }
+    if(mode!=='settings'&&!$('appearance-settings').hidden)setAppearanceOpen(false,false);
+    petView=mode;$('panel').dataset.petView=mode;
+    $('task-list-view').hidden=mode!=='tasks';
+    if(mode==='tasks'){
+      $('task-history-detail').hidden=true;
+      $('task-history-detail').textContent='';
+    }
+    if(mode==='settings'){
+      appearanceReturn=old==='settings'?'detail':old;
+      setAppearanceOpen(true,focus);
+    }
+    shortcuts=true;
+    panel(true,false);
+    paintBriefs();
+    if(focus&&mode==='keyboard')$('message').focus();
+    else if(focus&&mode==='detail')focusReadout();
+    else if(focus&&mode==='tasks')$('task-list-title').focus?.({preventScroll:true});
+    else if(focus&&mode==='settings')$('appearance-title').focus({preventScroll:true});
+    if(mode!=='keyboard')$('panel-scroll').scrollTop=0;
+  }
+  function inspectCard(key){
+    const card=briefModel?.select(key);
+    if(!card)return;
+    if(card.current){showMode('detail');return;}
+    showMode('tasks');
+    $('task-history-detail').hidden=false;
+    put('task-history-detail',card.title+'：'+card.summary+'。这是本窗口先前观察到的状态；当前没有可核对的完整记录，不会打开继任任务。');
+  }
+  function paintBriefs(){
+    if(!briefModel)return;
+    const parent=$('task-briefs'),hold=!$('panel').hidden||parent.matches(':hover, :focus-within');
+    const v=briefModel.view(performance.now(),{hold});
+    queuedBriefs=v.queued;
+    parent.hidden=!$('panel').hidden||v.visible.length===0;
+    const sig=JSON.stringify(v.visible);
+    if(sig!==briefSignature){
+      briefSignature=sig;
+      const rows=v.visible.map(c=>{
+        const item=document.createElement('article');item.className='pet-brief';item.dataset.fixed=String(c.fixed);
+        item.dataset.briefKey=c.key;
+        const main=document.createElement('button');main.type='button';main.className='pet-brief-main';
+        const title=document.createElement('strong');title.className='pet-brief-title';title.textContent=c.title;
+        const summary=document.createElement('span');summary.className='pet-brief-summary';summary.textContent=c.summary;
+        main.append(title,summary);main.onclick=e=>{if(e.isTrusted)inspectCard(c.key)};
+        const close=document.createElement('button');close.type='button';close.className='pet-brief-x';
+        close.textContent='×';close.setAttribute('aria-label','关闭简报，不取消任务');
+        close.onclick=e=>{if(e.isTrusted){briefModel.dismiss(c.key,performance.now());paintBriefs()}};
+        item.append(main,close);return item;
+      });
+      parent.replaceChildren(...rows);
+    }
+    const listSig=JSON.stringify(v.records);
+    if(listSig!==listSignature){
+      listSignature=listSig;
+      $('observed-task-list').replaceChildren(...v.records.map(c=>{
+        const row=document.createElement('button');row.type='button';
+        row.textContent=c.title+' · '+c.summary+(c.current?'（当前）':'（本窗先前状态）');
+        row.onclick=e=>{if(e.isTrusted)inspectCard(c.key)};return row;
+      }));
+    }
+    put('task-list-hint',v.records.length?'本窗已观察 '+v.records.length+' 项，'+queuedBriefs+' 条待显示；不是完整跨会话任务历史。':
+      '当前还没有可核对的任务；完整任务历史尚未接入。');
+    $('task-list-current').hidden=!shownTask;
+    syncShortcuts();
+  }
+  function hostObservation(snapshot){
+    if(!briefModel)return;
+    shownTask=Boolean(snapshot.dshTask||snapshot.taskId||
+      (snapshot.receiptCurrent===true&&snapshot.receipt?.taskId));
+    briefModel.ingest(snapshot,{scope:'this-window',sequence:++observationSequence},performance.now());
+    paintBriefs();
+  }
+  function forgetObservation(){
+    if(briefModel)briefModel.reset();
+    shownTask=false;
+    if(split){$('task-history-detail').hidden=true;put('task-history-detail','');paintBriefs();}
+  }
+  if(split){
+    $('pet-keyboard').onclick=e=>{if(e.isTrusted){
+      if(petView==='keyboard'&&!$('panel').hidden)panel(false,true);
+      else showMode('keyboard');
+    }};
+    $('pet-tasks').onclick=e=>{if(e.isTrusted){
+      if(petView==='tasks'&&!$('panel').hidden)panel(false,true);
+      else showMode('tasks');
+    }};
+    $('keyboard-close').onclick=e=>{if(e.isTrusted)panel(false,true)};
+    $('keyboard-detail').onclick=e=>{if(e.isTrusted)showMode('detail')};
+    $('task-list-current').onclick=e=>{if(e.isTrusted&&shownTask)showMode('detail')};
+    const briefTick=()=>{paintBriefs();setTimeout(briefTick,250)};
+    if(briefModel)setTimeout(briefTick,250);
+  }
+  function notice(s, owner=null) {noticeOwner=owner;put('notice',s);if(split)paintVoiceCard()}
   function readOnlyQuery(s,p,id) {
     if (id!==null||s.receiptCurrent!==false||!short(s.detail,4000).trim()) return null;
     if (s.replySource==='visual_progress'&&(p==='done'||p==='error'))
@@ -136,7 +260,7 @@
     put('small-label',pending?'关麦待确认':(info?.chip||taskChip));
     const step=pending?'关麦待确认':info?.chip;
     const shortcut=info?.canMute&&!pending?'，聚焦浮球时可按 Esc 关麦':'';
-    const help=step?(step+'，打开对话'+shortcut):phaseLabel+'，'+(show?'打开':'收起')+'对话';
+    const help=step?(step+'，打开快捷控制'+shortcut):phaseLabel+'，'+(split?'展开或收起快捷控制':(show?'打开':'收起')+'对话');
     $('summon').setAttribute('aria-label','虚空叩问：'+help);
   }
   function dockVoiceProjection(s) {
@@ -160,10 +284,11 @@
     if(!show)window.XukongTaskReview?.leaveDshPreview?.();
     $('summon').setAttribute('aria-expanded',String(show));
     drawDockVoice();
+    if(split){if(!show){petView='detail';$('panel').dataset.petView='detail';$('task-list-view').hidden=true;}paintBriefs();paintVoiceCard();}
     if(!focus)return;
     if(!show) $('summon').focus();
     else if(phase==='awaiting_approval'||phase==='stopping')focusReadout();
-    else $('message').focus();
+    else if(!split||petView==='keyboard')$('message').focus();else focusReadout();
   }
   function focusReadout() {
     if(!$('panel').hidden) $('phase-line').focus();
@@ -238,6 +363,11 @@
     put('stop-wide',title);
     put('stop-tight',localReplyDraining?'等待':waiting?'等回执':localReplyId?'撤回':'停止');
     $('stop').setAttribute('aria-label',title);
+    if(split){
+      stopVisible=!$('stop').hidden&&(!$('stop').disabled||waiting)&&
+        (taskId!==null||!dshPaused||waiting);
+      syncShortcuts();
+    }
     mockElements();
   }
   let micChoice=null, micPending=null, micConfigured=null, micUnavailableHint='', showMicUnavailable=false;
@@ -359,7 +489,7 @@
     window.XukongTaskReview?.drawVision?.(s.visionReview,command);
     const id=typeof s.taskId==='string'||Number.isSafeInteger(s.taskId)?s.taskId:null;
     // Missing or invalid authority never reuses the last displayed revision.
-    dshTask=dshWitness(s.dshTask);
+    dshTask=dshWitness(s.dshTask);dshPaused=s.dshTask?.paused===true;
     readyDsh=s.dshTask?.paused===false&&s.dshPreview?.status==='ready'&&sameDsh(dshTask,s.dshPreview)?dshTask:null;
     showAcceptedDsh();
     renderingDshSnapshot=true;
@@ -430,7 +560,13 @@
     $('appearance-open').hidden=['awaiting_approval','stopping'].includes(p);
     taskChip=p==='idle'?'虚空叩问':(readOnly?.chip||projected?.chip||label);
     target=Number.isFinite(s.x)&&Number.isFinite(s.y)?{x:s.x,y:s.y}:null;place();buttons();
-    if(changed&&p==='awaiting_approval')panel(true);else panel(!$('panel').hidden);
+    if(split){
+      put('keyboard-receipt',p==='idle'?'':short(label+'：'+d,130));
+      $('keyboard-detail').hidden=p==='idle'&&!dshTask;
+      if(changed&&p==='awaiting_approval'&&!$('panel').hidden)showMode('detail',false);
+      else panel(!$('panel').hidden);
+      paintVoiceCard();
+    }else if(changed&&p==='awaiting_approval')panel(true);else panel(!$('panel').hidden);
     // Only our own unchanged, acknowledged composer submission may take
     // focus from the composer. A focused Stop can hand off to the status
     // when it is disabled; a background stop must not interrupt editing.
@@ -476,7 +612,13 @@
   $('external-confirm').onclick=e=>{if(e.isTrusted)mockCommand('external_confirm',mock.proposal?.requestId)};
   $('external-decline').onclick=e=>{if(e.isTrusted)mockCommand('external_decline',mock.proposal?.requestId)};
   $('external-cancel').onclick=e=>{if(e.isTrusted)mockCommand('external_cancel',mock.active?.requestId)};
-  $('summon').onclick=()=>panel($('panel').hidden,true);
+  $('summon').onclick=e=>{
+    if(!split){panel($('panel').hidden,true);return;}
+    if(!e?.isTrusted)return;
+    if(!$('panel').hidden){panel(false);shortcuts=false;}
+    else shortcuts=!shortcuts;
+    syncShortcuts();
+  };
   $('close-panel').onclick=()=>panel(false,true);
   $('snooze-reminder').onclick=snooze;
   $('snooze-reminder').addEventListener('keydown',e=>{
@@ -610,7 +752,7 @@
     if(micConfigured===false){
       showMicUnavailable=true;
       $('voice-feedback').hidden=$('voice-status').hidden=false;
-      put('voice-status',micUnavailableHint);
+      put('voice-status',micUnavailableHint);if(split)paintVoiceCard();
       return;
     }
     // With no known configuration there is no revision to bind to. The
@@ -675,7 +817,7 @@
     approvalFocus=null;invalidateDraftTransfer();invalidateReviewHint();invalidateReviewPress();
     window.dispatchEvent(new Event('xukong-pet-focus-lost'));
   }
-  window.addEventListener('blur',endFocusLease);
+  window.addEventListener('blur',()=>{endFocusLease();if(split&&$('panel').hidden){shortcuts=false;syncShortcuts();}});
   window.addEventListener('pagehide',endFocusLease);
   document.addEventListener('visibilitychange',()=>{if(document.hidden)endFocusLease()});
   const draftButton=$('use-voice-draft');
@@ -755,6 +897,7 @@
       composerDraftDsh=attempt.dshTask;
       composerDsh=attempt.dshTask||dshTask;composerDshBound=true;
       composerRevision++;
+      if(split){petView='keyboard';$('panel').dataset.petView='keyboard';syncShortcuts();}
       input.focus();
       if(noticeOwner===waitingNotice)notice(attempt.dshTask?'已填入本次 DSH 改口听写；核对后手动发送才会修订。':'已填入待核对听写，请核对后手动发送。');
     };
@@ -858,7 +1001,7 @@
     !document.hidden&&document.hasFocus()&&document.activeElement===$('summon')&&dockVoice?.canMute&&
     micChoice?.enabled===false&&micChoice.captureRevision===dockVoice.revision){
     e.preventDefault();requestVoiceCapture()
-  }else if(!$('appearance-settings').hidden){e.preventDefault();setAppearanceOpen(false,true)}else if(!$('panel').hidden){e.preventDefault();panel(false,true)}}});
+  }else if(!$('appearance-settings').hidden){e.preventDefault();setAppearanceOpen(false,true)}else if(!$('panel').hidden){e.preventDefault();panel(false,true)}else if(split&&shortcuts){e.preventDefault();shortcuts=false;syncShortcuts()}}});
   // Window-local visuals only. No Host calls; no hidden clipboard/window access.
   const defaults=Object.freeze({translucency:85,intensity:100,reduce:false,follow:true});
   const prefKey='xukong-appearance-v1';
@@ -923,6 +1066,12 @@
     if(show)oldScroll=scroll.scrollTop;
     settings.hidden=!show;
     content.hidden=show;
+    if(split){
+      if(show){if(petView!=='settings')appearanceReturn=petView;petView='settings';}
+      else if(petView==='settings')petView=appearanceReturn==='settings'?'detail':appearanceReturn;
+      $('panel').dataset.petView=petView;
+      $('task-list-view').hidden=petView!=='tasks';
+    }
     $('appearance-open').setAttribute('aria-expanded',String(show));
     $('appearance-open').querySelector('span').textContent=show?'返回':'设置';
     scroll.scrollTop=show?0:oldScroll;
@@ -979,7 +1128,11 @@
       return true;
     };
   }
-  window.XukongPet=Object.freeze({render,notify,noteRequest,prepareOrderNumber,refreshScopeBrief,open:()=>panel(true),close:()=>panel(false)});
+  window.XukongPet=Object.freeze({render,notify,noteRequest,prepareOrderNumber,refreshScopeBrief,
+    observeHost:hostObservation, forgetObservation,
+    open:()=>split?showMode('detail',false):panel(true),
+    openTasks:()=>showMode('tasks'),openSettings:()=>showMode('settings'),
+    close:()=>panel(false)});
   render({phase:'idle'});
   window.dispatchEvent(new Event('xukong-pet-ready'));
 })();

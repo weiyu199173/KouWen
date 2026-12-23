@@ -1,0 +1,62 @@
+/* Shell-only reflow of the original role, glass and controls. No replacement art. */
+#pet-shortcuts{display:flex;align-items:center;gap:5px;pointer-events:none;align-self:center}
+#pet-shortcuts button,.pet-mini-glass,.pet-brief{
+ color:var(--glass-ink,#27232a);border:1px solid rgba(255,255,255,.72);border-radius:14px;
+ background:linear-gradient(143deg,rgba(255,255,255,.29),transparent 68%),rgb(253 251 249);
+ box-shadow:inset 0 1px 1px #fff9,0 3px 12px #211a2d22;
+ -webkit-backdrop-filter:blur(12px) saturate(1.18);backdrop-filter:blur(12px) saturate(1.18);
+ pointer-events:auto
+}
+#pet-shortcuts button{width:49px;min-width:0;height:48px;min-height:0;padding:3px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;font-size:10px;line-height:1.2}
+#pet-shortcuts svg{display:block;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round}
+#pet-shortcuts #voice-wide,#pet-shortcuts #stop-wide{display:none}
+#pet-shortcuts .tight-control{display:block;font-size:10px}
+#pet-shortcuts #voice[aria-pressed=true]{border:1px solid #81b9ac;color:#38695c}
+#pet-shortcuts #stop{color:#8c4d42;border-color:#bd998e}
+#pet-shortcuts #voice[aria-pressed=mixed]{border-color:#bb9a6b}
+#pet-shortcuts button:disabled{opacity:.64}
+.dockline{align-items:center;gap:6px}
+#task-briefs{width:min(286px,100%);display:flex;flex-direction:column;align-items:flex-end;gap:5px;pointer-events:none}
+.pet-brief{display:flex;width:100%;max-width:100%;min-width:0;min-height:47px;align-items:stretch;overflow:hidden}
+.pet-brief-main{flex:1;text-align:left;min-width:0;min-height:38px;padding:6px 8px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:1px}
+.pet-brief-title{font-size:12px;font-weight:650;line-height:1.25}
+.pet-brief-summary{font-size:11px;line-height:1.2;color:inherit;opacity:.82;text-overflow:ellipsis;white-space:nowrap;max-width:100%;overflow:hidden}
+.pet-brief-x{width:36px;min-width:36px;padding:0;font-size:20px;min-height:0}
+.pet-brief[data-fixed=true]{border-color:#d7b57bad}
+.pet-brief button:hover,#pet-shortcuts button:hover{background:rgba(255,255,255,.2)}
+#task-briefs[hidden]{display:none!important}
+@media(prefers-reduced-motion:no-preference){
+ body:not([data-appearance-reduce=true]) .pet-brief{animation:brief-arrival .18s ease-out}
+ @keyframes brief-arrival{from{opacity:.25}to{opacity:1}}
+}
+#voice-card{max-width:min(286px,100%);padding:7px 10px;font-size:12px;line-height:1.35}
+#voice-card-text{margin:0;overflow-wrap:anywhere}
+#panel[data-pet-view=keyboard]{width:286px}
+#panel[data-pet-view=keyboard] #panel-scroll{padding:8px 10px 7px}
+#panel[data-pet-view=keyboard] header{display:none}
+#panel[data-pet-view=keyboard] #conversation-view > :not(#composer):not(#keyboard-receipt):not(#keyboard-detail):not(#keyboard-close):not(#voice-draft){display:none!important}
+#panel[data-pet-view=keyboard] #panel-scroll > :not(#conversation-view):not(#notice){display:none!important}
+#panel[data-pet-view=keyboard] #composer label{font-size:11px;margin:0}
+#panel[data-pet-view=keyboard] #panel-controls,#panel[data-pet-view=settings] #panel-controls,#panel[data-pet-view=tasks] #panel-controls{display:none!important}
+#panel[data-pet-view=keyboard] #keyboard-receipt{font-size:11px;margin:4px 0;line-height:1.35;color:var(--glass-secondary);overflow-wrap:anywhere}
+#panel[data-pet-view=keyboard] #keyboard-detail{min-height:32px;padding:0 8px;font-size:12px;border:1px solid #d7b57b;border-radius:10px}
+#panel:not([data-pet-view=keyboard]) :is(#composer,#keyboard-receipt,#keyboard-detail,#keyboard-close){display:none!important}
+#panel[data-pet-view=tasks] #conversation-view{display:none!important}
+#panel-controls:not(:has(button:not([hidden]))){display:none!important}
+#task-list-view{font-size:13px;color:var(--glass-ink)}
+#task-list-view h2{font-size:16px;margin:4px 0}
+#task-list-hint,#task-history-detail{font-size:12px;color:var(--glass-secondary);overflow-wrap:anywhere}
+#observed-task-list{display:grid;gap:6px}
+#observed-task-list button,#task-list-current{border:1px solid #fff8;border-radius:12px;min-height:40px;text-align:left;padding:5px 9px;background:var(--inner-glass);white-space:normal;overflow-wrap:anywhere}
+html[data-glass-scene=night] :is(#pet-shortcuts button,.pet-mini-glass,.pet-brief){color:#fff7e8;background:rgb(15 18 30);border-color:#eee0d85c}
+@media(prefers-reduced-transparency:reduce){#pet-shortcuts button,.pet-mini-glass,.pet-brief{background:#f8f7f5;backdrop-filter:none;-webkit-backdrop-filter:none}}
+@media(forced-colors:active){#pet-shortcuts button,.pet-mini-glass,.pet-brief{background:Canvas;color:CanvasText;border-color:CanvasText;box-shadow:none;backdrop-filter:none}}
+@media(max-height:350px){.pet-brief-main{padding:3px 6px}.pet-brief{min-height:33px} .pet-brief-summary{display:none}}
+@media(max-width:330px){#pet-shortcuts{gap:3px} #pet-shortcuts button{width:39px}}
+
+#panel[data-pet-view=keyboard] #composer label{padding-right:37px}
+#keyboard-close{position:absolute;right:10px;top:2px;min-height:26px;min-width:30px;color:var(--glass-ink);font-size:19px;padding:0}
+
+@supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){#pet-shortcuts button,.pet-mini-glass,.pet-brief{background-color:rgb(253 251 249 / var(--pearl-opacity,.32))}html[data-glass-scene=night] :is(#pet-shortcuts button,.pet-mini-glass,.pet-brief){background-color:rgb(15 18 30 / var(--pearl-opacity,.78))}}
+@media(prefers-reduced-transparency:reduce){#pet-shortcuts button,.pet-mini-glass,.pet-brief{background:rgb(253 251 249)}html[data-glass-scene=night] :is(#pet-shortcuts button,.pet-mini-glass,.pet-brief){background:rgb(15 18 30)}}
+@media(forced-colors:active){#pet-shortcuts button,.pet-mini-glass,.pet-brief,html[data-glass-scene=night] :is(#pet-shortcuts button,.pet-mini-glass,.pet-brief){background:Canvas;color:CanvasText}}

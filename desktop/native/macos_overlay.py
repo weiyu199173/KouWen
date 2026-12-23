@@ -45,7 +45,7 @@ def validated_layout(message):
         return None
     w, h, scale, areas = (d[k] for k in ("w", "h", "scale", "areas"))
     if not (number(w) and number(h) and w >= 1 and h >= 1 and number(scale)
-            and scale == 1 and isinstance(areas, list) and len(areas) <= 3):
+            and scale == 1 and isinstance(areas, list) and len(areas) <= 10):
         return None
     out = []
     for b in areas:
@@ -166,20 +166,23 @@ class InAppReminderHint:
 
 
 LAYOUT_BODY = r"""
-  const rects = ['summon','panel','reminder'];
+  const rects = ['summon','panel','reminder','pet-keyboard','voice','pet-tasks','stop'];
+  // Three separate visible brief cards. No rectangle for the transparent
+  // dock or gaps between adjacent buttons/cards.
+  const briefNodes=()=>Array.from(document.querySelectorAll('#task-briefs > .pet-brief')).slice(0,3);
   let scheduled = false, old = '';
   function layout() {
     scheduled = false;
     const w = innerWidth, h = innerHeight;
-    const areas = rects.flatMap(id => {
-      const node = document.getElementById(id);
-      if (!node || node.hidden) return [];
+    const nodes=rects.map(id=>document.getElementById(id)).concat(briefNodes());
+    const areas = nodes.flatMap(node => {
+      if (!node || node.hidden || node.closest('[hidden]')) return [];
       const b = node.getBoundingClientRect();
       const l = Math.max(0, b.left), t = Math.max(0, b.top);
       const r = Math.min(w, b.right), end = Math.min(h, b.bottom);
       if (r <= l || end <= t) return [];
       const u = Math.min(r-l,end-t)/2;
-      const radius = id==='summon' ? u : Math.min(u,20);
+      const radius = node.id==='summon' ? u : Math.min(u, ['panel','reminder'].includes(node.id)?20:14);
       return [[l,t,r,end,radius]];
     });
     const row = JSON.stringify({w,h,scale:visualViewport?.scale ?? 1,areas});
@@ -314,10 +317,21 @@ def _run(server, *, A, F, W, objc):
             controller.show(True)
             controller.window.makeKeyWindow()
             controller.window.makeFirstResponder_(controller.web)
-            controller.web.evaluateJavaScript_completionHandler_(
-                "(()=>{const b=document.getElementById('summon');"
-                "if(b?.getAttribute('aria-expanded')==='false')b.click();else document.getElementById('message')?.focus();})()",
-                None)
+            controller.web.evaluateJavaScript_completionHandler_("window.XukongPet?.open?.()",None)
+
+        @objc.IBAction
+        def tasksPet_(self, _):
+            if controller.loaded:
+                controller.show(True)
+                controller.window.makeKeyWindow()
+                controller.web.evaluateJavaScript_completionHandler_("window.XukongPet?.openTasks?.()",None)
+
+        @objc.IBAction
+        def settingsPet_(self, _):
+            if controller.loaded:
+                controller.show(True)
+                controller.window.makeKeyWindow()
+                controller.web.evaluateJavaScript_completionHandler_("window.XukongPet?.openSettings?.()",None)
 
         @objc.IBAction
         def togglePet_(self, _):
@@ -365,6 +379,10 @@ def _run(server, *, A, F, W, objc):
             self.menu.setAutoenablesItems_(False)
             self.open_item = self.item("打开对话","openPet:", "")
             self.open_item.setEnabled_(False)
+            self.tasks_item=self.item("任务", "tasksPet:", "")
+            self.settings_item=self.item("外观设置", "settingsPet:", "")
+            self.tasks_item.setEnabled_(False)
+            self.settings_item.setEnabled_(False)
             # This opens the same in-app reminder panel by user request only.
             self.reminder_item = self.item("应用内提醒（界面暂不可用）","openPet:", "")
             self.reminder_item.setEnabled_(False)
@@ -482,6 +500,8 @@ def _run(server, *, A, F, W, objc):
                 self.last_mouse = ignore
 
         def sync_menu(self):
+            self.tasks_item.setEnabled_(self.loaded)
+            self.settings_item.setEnabled_(self.loaded)
             view = reminder_menu_state(self.mic_hot,self.reminder_due,self.loaded)
             if view != self.menu_view:
                 title,label,enabled = view

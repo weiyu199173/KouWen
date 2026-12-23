@@ -180,8 +180,18 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         orb_press=None
     presses.connect('pressed',on_press);presses.connect('released',on_release)
     presses.connect('stopped',cancel_press);presses.connect('cancel',cancel_press)
+    def show_local_view(js):
+        if local_page(view.get_uri(),server.origin):
+            view.run_javascript(js,None,None,None)
     def context_menu(_view,_menu,event,_hit):
-        menu=Gtk.Menu();item=Gtk.MenuItem(label='退出虚空叩问')
+        menu=Gtk.Menu()
+        for title,js in [('任务','window.XukongPet?.openTasks?.()'),
+                         ('外观设置','window.XukongPet?.openSettings?.()'),
+                         ('详细对话','window.XukongPet?.open?.()')]:
+            item=Gtk.MenuItem(label=title)
+            item.connect('activate',lambda *_args, code=js:show_local_view(code));menu.append(item)
+        menu.append(Gtk.SeparatorMenuItem())
+        item=Gtk.MenuItem(label='退出虚空叩问')
         item.connect('activate',lambda *_:window.destroy());menu.append(item);menu.show_all()
         menu.attach_to_widget(window,None);menu.popup_at_pointer(event)
         return True

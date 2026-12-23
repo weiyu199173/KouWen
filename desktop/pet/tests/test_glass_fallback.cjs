@@ -48,9 +48,11 @@ test('the opaque base uses existing warm text and supports the existing dark pal
   }
 });
 
-test('the genuine task Stop remains in its fixed accessible strip, not in scrollable content or affected by the fallback',()=>{
+test('the genuine task Stop is now the single independent dock control, not in scrollable content or affected by the fallback',()=>{
   const base=read('pet.css'), html=read('index.html');
-  assert.match(html,/<div id="panel-scroll">[\s\S]*id="notice"[^>]*><\/p>\s*<\/div>\s*<div class="actions" id="panel-controls">[\s\S]*?<button id="stop"[^>]*aria-label="停止任务"/);
+  assert.match(html,/<div id="pet-shortcuts"[^>]*>[\s\S]*?<button id="stop"[^>]*aria-label="停止任务"/);
+  assert.equal((html.match(/id="stop"/g)||[]).length,1);
+  assert.match(read('pet-interaction.css'),/#pet-shortcuts\s*\{[^}]*pointer-events:none/);
   assert.match(norm(ruleBody(base,'#panel-controls')),/^flex:none;display:grid;/);
   assert.match(base,/#panel-scroll\s*\{[^}]*min-height:0;overflow:auto/);
   assert.match(base,/@media\(max-height:350px\),\(max-width:330px\)\s*\{/);

@@ -309,7 +309,7 @@ def _run(server, *, qt):
             if ok and self.isVisible(): self.reveal()
         def reveal(self):
             # UI-only, triggered by clicking the pet/tray. Never approves a task.
-            self.page.runJavaScript("if (document.querySelector('#panel')?.hidden) document.querySelector('#summon')?.click()")
+            self.page.runJavaScript("if (document.querySelector('#panel')?.hidden) window.XukongPet?.open?.()")
         def open(self):
             if not self.ok and not self.loading:
                 self.err.hide(); self.view.show()

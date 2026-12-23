@@ -583,10 +583,10 @@ test('accepted DSH text hints only at the same current, ready task and revision'
     dshTask:{taskId,revision,paused:false},dshPreview:{taskId,revision,status}});
   const f=fixture(undefined,base);await done();
   f.input('DSH 虚构测试板');f.submit();f.posted[0].resolve(200,{ok:true,dshDisplay:{taskId:id,revision:1}});await done();
-  assert.doesNotMatch(f.feedback(),/下一步/);
-  f.render(current(id,2));assert.doesNotMatch(f.feedback(),/下一步/);
-  f.render(current(id,1));assert.match(f.feedback(),/下一步点上方「核对看屏委托」/);
-  f.render(current(id,1,'cancelled'));assert.doesNotMatch(f.feedback(),/下一步/);
+  assert.doesNotMatch(f.feedback(),/请打开详情，核对看屏委托/);
+  f.render(current(id,2));assert.doesNotMatch(f.feedback(),/请打开详情，核对看屏委托/);
+  f.render(current(id,1));assert.match(f.feedback(),/请打开详情，核对看屏委托/);
+  f.render(current(id,1,'cancelled'));assert.doesNotMatch(f.feedback(),/请打开详情，核对看屏委托/);
   assert.equal(f.posted.length,1);
 });
 

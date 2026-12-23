@@ -319,6 +319,7 @@
   }
   const drawError = detail => {
     bindHistory(null);
+    window.XukongPet.forgetObservation?.();
     prior = null;visibleTaskId=null;
     drawOrderScope(null);hideOrderPreview();hideCopiedDraft();
     window.XukongPet.render({phase:'error',detail});
@@ -351,6 +352,7 @@
       const line = JSON.stringify(petState);
       if (line !== prior) {
         window.XukongPet.render(petState);
+        window.XukongPet.observeHost?.(petState);
         prior = line;
       }
     } catch (_) {
