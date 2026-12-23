@@ -177,8 +177,20 @@ class MutedStatusStrip:
         return False
 
     def close(self):
+        if self._closed:return False
         self._closed=True
         return self._clear()
+
+    def surface_lost(self, *, unexpected=True):
+        """An actual native destroy means no later query of the dead XID."""
+        if self._closed:return False
+        self._closed=True
+        self._ready=self._pending=self._pressed=None
+        self._regions=()
+        if unexpected:
+            try:self._notify("strip_surface_lost")
+            except Exception:pass
+        return True
 
     def refresh(self):
         if self._closed:return False

@@ -120,6 +120,19 @@ class Notice(unittest.TestCase):
         self.assertFalse(f.strip.release(20,17,button=1,event_time=20,native_event=True))
         self.assertEqual(f.actions,[])
 
+    def test_destroy_or_permanent_close_never_uses_dead_native_shape(self):
+        f=Fixture();f.muted();f.strip.refresh();f.ack()
+        def dead(*_):self.fail("late access to destroyed strip")
+        self.assertFalse(f.strip.close())
+        f.strip._set=f.strip._verify=f.strip._paint=dead
+        self.assertFalse(f.strip.close());self.assertFalse(f.strip.refresh())
+        self.assertFalse(f.click()[1])
+        g=Fixture();g.muted();g.strip.refresh();g.ack()
+        g.strip._set=g.strip._verify=g.strip._paint=dead
+        self.assertTrue(g.strip.surface_lost())
+        self.assertFalse(g.strip.close());self.assertTrue("strip_surface_lost" in g.failures)
+        self.assertFalse(g.click()[1])
+
     def test_native_gtk_label_recipe_no_cairo_or_web_and_exact_resume_allocation(self):
         from types import SimpleNamespace
         class Widget:
