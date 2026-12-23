@@ -28,3 +28,23 @@
 `toBriefingView(snapshot, expectedOwner)` 返回原 brief fact 字段 `kind:'dsh',taskId,revision,turn,eventSeq,status,title,summary,fixed`，以及可选 childId 或 teamTaskId/teamTaskRevision；外部负责原组件队列、连续上升、最多3条及 X。一个 `taskRow` 对应当前父委托，`detail` 是两个真实子/Team任务、ownerId、blockedBy、revision和ready。取消/不全 details.observedOnly=true，历史工作状态不是仍活。此层用固定标签重建标题/摘要，不采信 wire title/summary 或多余正文；拒绝错Host修订/轮次、真实接收方假冒本机、无效revision/重复seq和固定类别窜改。未把阶段历史通知当新子任务。历史事件若仅有TeamTask id/revision，不能从最新 owner 反推旧事件当时的owner；任务详情展示最新可核对归属。
 
 重连前在同一云端，真实SDK正常场从30或31个观察快照实际映射为17有序brief facts/1父任务行/2实际子与task；错scope/source、重复/伪造标题及fixed的专门断言全部过。重连后恢复此mapper逻辑，另用纯V8确定性反例（模拟通知，仅测试合同，并非SDK实证）检查17 facts/一行两子两task，wrong scope、无tree wait拒、隐私marker不泄露、终态重放拒以及收件前本地撤回仍可固定显示。新远端树需要再执行正常、--stop、--fail三个含mapper入口，未声明云重建后 SDK 实测。生产尚未接此适配。
+
+## 已完成重连后的精确冻结树复验
+
+云端恢复后重新 clone 到独立 QA 目录，核 `bd128f334778cf4d1a6edb64f3485cf6736e4ebc` / tree `0fa1434d6bd212b5b85dae65b28051cb387fb071`，工作树干净。Node v24.24.0，实际 `npm ci --ignore-scripts --prefer-offline --no-audit --no-fund --fetch-retries=1 --fetch-timeout=25000` 安装 667 个锁定公开包；package-lock.json SHA256 `9cb0797e7d7cada8a00c20fa135ad9502af15824def99119478d5a66a714c1ab`，不改锁包。随后实际执行：
+```sh
+cd packages/xk-agent
+node --check experiments/native-team/tree-projection.mjs
+node --check experiments/native-team/run.mjs
+timeout --signal=TERM 35s node experiments/native-team/run.mjs
+timeout --signal=TERM 35s node experiments/native-team/run.mjs --stop
+timeout --signal=TERM 35s node experiments/native-team/run.mjs --fail
+```
+
+| 场景 | 精确冻结树实际结果 |
+|---|---|
+| 完成 | exit 0；14次本机虚构 POST，2实际官方子，7真 DAG 变更，31个实时脱敏快照→17个 brief facts、1父任务行、2实际child/2 task详情，A rev3/B rev4 completed，官方 session/wait=true 且真实父虚构摘要。B 初始 blockedBy A、ready=false、解除后 ready=true 再领办；未实测主动 claim 阻塞项被拒。ACTIVATION_LIMIT_REACHED 与 TEAM_TASK_STALE_REVISION 真拒。 |
+| 取消 | exit 0；8次本机虚构 POST，两个子都已 claim，2个待响应的真实 loopback HTTP 流于 SDK.close 后实际关闭，5真 DAG 变更、19个实时快照→12 facts、1父任务行、detail.observedOnly=true，A rev2/B rev3 in_progress 只为先前状态，rootTreeWait=false、rootReview=false。 |
+| 子失败 | exit 0；13次本机虚构 POST、实际B收到503，6真 DAG 变更、30个实时快照→15 facts、1父任务行、detail.observedOnly=true。A settled/完成、B failed/in_progress、整树等待成功返回但 rootReview=false，最终 root_incomplete 固定，未报父成功。 |
+
+三场均执行原 mapper 所有负例（错Host修订/turn、假source、非法Team revision、重复sequence、伪造title重建/fixed拒绝、错误prompt receipt、错会话、无整树wait、旧事件/私密字段不投影），根/子Session ID、receipt、原文、工具参数和保留虚构key均未进入可见数据。复测后 HEAD/tree 与基线一致、工作树干净。此前云重连导致新树验证待定的事项已解除。此提交只补证据，生产不改；不扩大真实模型/设备/输入权限，不签4.3/4.4，原生宠 UI 的实际呈现仍由后续独立候选验证。
