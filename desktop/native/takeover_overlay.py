@@ -362,8 +362,7 @@ def open_authorized_takeover(*,read_state,read_workarea,dispatch,on_unavailable)
                 if self.shape is not None:self.shape.close()
             # Unexpected native teardown (including window manager) invalidates
             # the visual/gesture witness; task owner decides policy.
-            if self.gate is not None and not self.gate._closed and not self._intentional_hide:
-                self.gate._closed=True;self.gate.cancel_press()
-                self.notify("native_surface_lost")
+            if self.gate is not None:
+                self.gate.surface_lost(unexpected=not self._intentional_hide)
     try:return Surface()
     except Exception:return None

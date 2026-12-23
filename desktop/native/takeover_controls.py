@@ -189,6 +189,9 @@ class TakeoverControls:
         try:self._paint(None)
         except Exception:reason=reason or "paint_unavailable"
         if had_projection or reason or self._closed:
+            # This top popup is one-use. A subsequent actual task needs a new
+            # native owner/XID. Late callbacks must not query closed XDisplay.
+            self._closed=True
             # Even if ShapeInput failed, an own native window must be hidden.
             try:self._hide()
             except Exception:reason=reason or "hide_unconfirmed"
@@ -200,8 +203,20 @@ class TakeoverControls:
 
     def close(self):
         """Permanent surface-owner exit/revocation; never a request to reopen."""
+        if self._closed:return False
         self._closed=True
         return self._clear()
+
+    def surface_lost(self, *, unexpected=True):
+        """Native destroy notification: no requests against the now-dead XID."""
+        if self._closed:return False
+        self._closed=True
+        self._ready=self._pending=self._retained_stop=self._pressed=None
+        self._areas=()
+        if unexpected:
+            try:self._unavailable("native_surface_lost")
+            except Exception:pass
+        return True
 
     def refresh(self,width,height,scale=1):
         """Call on main loop with actual native allocation, never page geometry."""

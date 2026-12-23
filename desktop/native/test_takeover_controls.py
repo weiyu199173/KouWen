@@ -133,6 +133,20 @@ class Controls(unittest.TestCase):
         self.assertFalse(f.click("microphone")[1])
         self.assertNotIn("private details",repr(f.loss))
 
+    def test_destroy_or_repeated_close_never_queries_dead_native_shape(self):
+        f=Fixture();f.live();f.refresh();f.ack()
+        self.assertFalse(f.gate.close())
+        def dead(*_):self.fail("late access to destroyed own surface")
+        f.gate._set=f.gate._verify=f.gate._paint=dead
+        self.assertFalse(f.gate.close());self.assertFalse(f.refresh())
+        self.assertFalse(f.gate.rendered(1,*f.geometry))
+        self.assertFalse(f.click("stop")[1])
+        g=Fixture();g.live();g.refresh();g.ack()
+        g.gate._set=g.gate._verify=g.gate._paint=dead
+        self.assertTrue(g.gate.surface_lost())
+        self.assertFalse(g.gate.close());self.assertIn("native_surface_lost",g.loss)
+        self.assertFalse(g.click("stop")[1])
+
     def test_primary_release_same_visible_rectangle_and_native_event_required(self):
         f=Fixture();f.live();f.refresh();f.ack()
         m=layout(*f.geometry).microphone;x,y=(m[0]+m[2])/2,(m[1]+m[3])/2
