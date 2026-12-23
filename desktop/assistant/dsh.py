@@ -169,15 +169,18 @@ class DshGateway:
             if self._ticket is ticket:
                 self._reset_locked()
 
-    def ask(self, owner, request_id, text, admit, *, task_id=None, revision=None, current=None):
+    def ask(self, owner, request_id, text, admit, *, task_id=None, revision=None, current=None,
+            on_progress=None):
         return self._exchange(owner, request_id, {"goal": text}, admit,
-                              task_id=task_id, revision=revision, current=current)
+                              task_id=task_id, revision=revision, current=current, on_progress=on_progress)
 
     def _exchange(self, owner, request_id, content, admit, *, timeout=65,
-                  task_id=None, revision=None, current=None, before_write=None):
+                  task_id=None, revision=None, current=None, before_write=None, on_progress=None):
         scope = _task_scope(task_id, revision)
         if scope is not None and not callable(current):
             raise ValueError("Scoped turn requires a local currentness check")
+        if on_progress is not None and (not self._native_text_only or scope is None or not callable(on_progress)):
+            raise ValueError("Progress only for the exact native text channel")
         if (set(content) not in ({"goal"}, {"goal", "png"}) or
                 self._native_text_only and set(content)!={"goal"}):
             raise ValueError("Invalid private payload")
@@ -245,6 +248,7 @@ class DshGateway:
             with self._guard:
                 if self._waiting is waiter:
                     self._waiting = None
+        deadline = time.monotonic()+timeout
         timer = threading.Timer(timeout, self._reset_ticket, args=(ticket,))
         timer.daemon = True
         timer.start()
@@ -262,15 +266,45 @@ class DshGateway:
             # Don't block local cancellation on IPC or try to replay an uncertain send.
             process.stdin.write(wire)
             process.stdin.flush()
-            line = process.stdout.readline(262145)
-            if not line.endswith(b"\n") or len(line) > 262144:
-                raise ValueError("Incomplete response")
-            reply = json.loads(line, object_pairs_hook=_unique_reply_fields)
-            if not isinstance(reply, dict) or reply.get("id") != request_id:
-                raise ValueError("Invalid response")
-            if scope is not None and (reply.get("taskId") != task_id
-                                      or type(reply.get("revision")) is not int or reply["revision"] != revision):
-                raise ValueError("Mismatched delegation response")
+            def report(stage):
+                # A local pipe flush is not evidence of remote receipt.
+                # The observer cannot authorize, replay or hold _guard.
+                if on_progress is not None:
+                    try:
+                        on_progress(stage)
+                    except Exception:
+                        pass
+            report("handoff")
+            last_seq = last_rank = 0
+            stages = {"sdk_received": 1, "model_step": 2, "text_formed": 3}
+            while True:
+                line = process.stdout.readline(262145)
+                if not line.endswith(b"\n") or len(line) > 262144:
+                    raise ValueError("Incomplete response")
+                reply = json.loads(line, object_pairs_hook=_unique_reply_fields)
+                if not isinstance(reply, dict) or reply.get("id") != request_id:
+                    raise ValueError("Invalid response")
+                if scope is not None and (reply.get("taskId") != task_id
+                                          or type(reply.get("revision")) is not int or reply["revision"] != revision):
+                    raise ValueError("Mismatched delegation response")
+                if self._native_text_only and time.monotonic() >= deadline:
+                    raise RuntimeError("Expired")
+                if reply.get("kind") != "progress":
+                    break
+                stage, sequence = reply.get("stage"), reply.get("sequence")
+                if (not self._native_text_only or scope is None or
+                        set(reply) != {"id","kind","stage","sequence",*metadata} or
+                        type(stage) is not str or stage not in stages or type(sequence) is not int or
+                        sequence != last_seq+1 or not last_rank < stages[stage] <= 3 or
+                        (last_rank == 0 and stages[stage] != 1)):
+                    raise ValueError("Invalid native progress")
+                if current() is not True:
+                    raise RuntimeError("Retired")
+                with self._guard:
+                    if self._ticket is not ticket:
+                        raise RuntimeError("Retired")
+                last_seq, last_rank = sequence, stages[stage]
+                report(stage)
             category = reply.get("category")
             failed = (reply.get("kind") == "turn_failure"
                       and set(reply) == {"id", "kind", "category", *metadata}

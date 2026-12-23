@@ -1,4 +1,4 @@
-import { DeepSeekHarness, type DeepSeekHarnessOptions, type RunResult } from '@deepseek-ai/dsh-sdk-client'
+import { DeepSeekHarness, type DeepSeekHarnessOptions, type RunResult, type HarnessNotification } from '@deepseek-ai/dsh-sdk-client'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -15,7 +15,36 @@ type Request = {
 }
 
 type SessionOptions = Omit<Request, 'goal' | 'png'> & { freshTurns?: boolean }
-type Ask = (goal: string, png?: Buffer) => Promise<{kind:'suggestion', text:string}>
+export type TextProgress = 'sdk_received' | 'model_step' | 'text_formed'
+type Ask = (goal: string, png?: Buffer, onProgress?: (stage: TextProgress) => void) => Promise<{kind:'suggestion', text:string}>
+
+// The locked official SDK observes durable root-session events beginning at
+// this input's matched inbox receipt. It does not expose individual public
+// text deltas. Never read the assistant-stream, reasoning, usage, tools,
+// diagnostic fields, session id, or answer text into a progress envelope.
+export function textProgressObserver(sessionId:string, signal:AbortSignal, emit:(stage:TextProgress)=>void) {
+  let lastSeq=-1, lastRank=0
+  return (notification:HarnessNotification) => {
+    try {
+      if (signal.aborted || notification.method!=='session.event' || notification.params.sessionId!==sessionId) return
+      const event=notification.params.event as {type?:unknown,seq?:unknown,data?:{
+        interrupted?:unknown,message?:{content?:unknown}}} | undefined
+      if (!event || typeof event.seq!=='number' || !Number.isSafeInteger(event.seq) || event.seq<=lastSeq) return
+      lastSeq=event.seq
+      let stage:TextProgress|undefined, rank=0
+      if (event.type==='agent/inbox/spliced') {stage='sdk_received';rank=1}
+      else if (event.type==='step/start') {stage='model_step';rank=2}
+      else if (event.type==='assistant/message' && (event.data?.interrupted===undefined||event.data.interrupted===false) &&
+        Array.isArray(event.data?.message?.content) && event.data.message.content.some(block=>
+          block && block.type==='text' && typeof block.text==='string' && block.text.trim())) {
+        stage='text_formed';rank=3
+      }
+      if (!stage || rank<=lastRank || (lastRank===0 && rank!==1)) return
+      lastRank=rank
+      emit(stage)
+    } catch { /* An optional presentation observer never rejects/retries a model turn. */ }
+  }
+}
 type FailureCategory = 'credentials' | 'quota' | 'rate_limited' | 'connection'
 
 export class DshTurnFailure extends Error {
@@ -88,7 +117,7 @@ export async function withSession<T>({signal, apiKey, testPort, relayPort, fresh
     const session = harness.session()
     let busy = false
     let failed = false
-    const value = await use(async (goal, png) => {
+    const value = await use(async (goal, png, onProgress) => {
       signal.throwIfAborted()
       if (busy || failed || closing || !goal.trim() || nativeTextOnly && png !== undefined)
         throw new Error('Invalid or inactive turn')
@@ -98,7 +127,7 @@ export async function withSession<T>({signal, apiKey, testPort, relayPort, fresh
         const result = await turn.run([
           {type: 'text', text: '用户目标\n' + goal},
           ...png ? [{type: 'image' as const, mimeType: 'image/png' as const, data: png.toString('base64')}] : [],
-        ])
+        ], nativeTextOnly && onProgress ? {onNotification:textProgressObserver(turn.id,signal,onProgress)} : undefined)
         signal.throwIfAborted()
         const category = terminalFailure(result, turn.id)
         if (category) throw new DshTurnFailure(category)

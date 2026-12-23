@@ -364,3 +364,36 @@ for await (const line of createInterface({input:process.stdin})) {
             self.assertIn("未显示本轮回复",state["detail"])
             self.assertEqual(self.calls.read_text().splitlines(),["CANCEL_AUTH"])
             self.assertEqual(len(self.spawned),1)
+
+    def test_native_progress_pipe_rejects_wrong_scope_sequence_extra_and_reasoning(self):
+        self.dir.joinpath("pet.ts").write_text("""
+import {createInterface} from 'node:readline'
+for await (const line of createInterface({input:process.stdin})) {
+  const {id,goal,taskId,revision}=JSON.parse(line)
+  const progress={id,taskId,revision,kind:'progress',stage:'sdk_received',sequence:1}
+  if(goal==='WRONG_SCOPE') progress.taskId='b'.repeat(32)
+  if(goal==='WRONG_ID') progress.id='c'.repeat(24)
+  if(goal==='WRONG_SEQ') progress.sequence=2
+  if(goal==='PRIVATE_TEXT') progress.text='synthetic private words'
+  if(goal==='REASONING') progress.stage='hidden_reasoning'
+  if(goal==='WRONG_ORDER') progress.stage='model_step'
+  console.log(JSON.stringify(progress))
+  if(goal==='DUPLICATE') console.log(JSON.stringify(progress))
+  console.log(JSON.stringify({id,taskId,revision,kind:'suggestion',text:'synthetic reply'}))
+}
+""")
+        with patch.object(dsh.subprocess,"Popen",side_effect=self.spawn):
+            for goal in ("WRONG_SCOPE","WRONG_ID","WRONG_SEQ","PRIVATE_TEXT","REASONING","WRONG_ORDER","DUPLICATE"):
+                with self.subTest(goal=goal):
+                    gateway=dsh.DshGateway(self.key,native_text_only=True)
+                    observed=[]
+                    try:
+                        with self.assertRaises(ValueError):
+                            gateway.ask("synthetic",secrets.token_hex(12),goal,lambda:True,
+                                task_id="a"*32,revision=1,current=lambda:True,on_progress=observed.append)
+                        self.assertEqual(observed,["handoff","sdk_received"] if goal=="DUPLICATE" else ["handoff"])
+                        self.assertIsNone(gateway._process)
+                    finally:
+                        gateway.reset()
+                        self.spawned[-1].wait(timeout=5)
+            self.assertEqual(len(self.spawned),7) # no automatic replay or extra worker

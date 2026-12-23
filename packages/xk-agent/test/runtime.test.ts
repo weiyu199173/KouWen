@@ -7,7 +7,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
-import { propose, withSession } from '../agent.ts'
+import { propose, withSession, textProgressObserver, type TextProgress } from '../agent.ts'
 
 const apiKey = 'offline-fixture'
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
@@ -224,4 +224,45 @@ test('over-budget synthetic image fails before upload/messages, not a successful
   assert.deepEqual(routes,['messages']);routes.length=0
   await assert.rejects(bounded({...options(),png}))
   assert.deepEqual(routes,[]) // no Files upload, no Messages dispatch or text-only retry
+})
+
+test('public text progress enum ignores descendants, duplicates, interrupted and reasoning-only messages; observer cannot reject turn',()=>{
+  const ctrl=new AbortController(), observed:TextProgress[]=[]
+  const progress=textProgressObserver('root',ctrl.signal,stage=>{observed.push(stage);throw Error('fixture observer error')})
+  const notify=(type:string,seq:number,data:unknown={},sessionId='root')=>
+    progress({method:'session.event',params:{sessionId,event:{type,seq,data}}})
+  notify('step/start',1) // no inbox proof
+  notify('agent/inbox/spliced',2,{},'child')
+  notify('agent/inbox/spliced',3)
+  notify('step/start',4)
+  notify('step/start',4)
+  notify('assistant/message',5,{interrupted:true,message:{content:[{type:'text',text:'not shown'}]}})
+  notify('assistant/message',6,{message:{content:[{type:'reasoning',text:'no private reasoning'}]}})
+  notify('assistant/message',7,{message:{content:[{type:'text',text:'public answer'}]}})
+  ctrl.abort();notify('assistant/message',8,{message:{content:[{type:'text',text:'late'}]}})
+  assert.deepEqual(observed,['sdk_received','model_step','text_formed'])
+})
+
+test('real locked SDK native text reports actual durable stages without text or extra HTTP',async t=>{
+  const stages:TextProgress[]=[]
+  let requests=0, beforeReply:TextProgress[]=[]
+  const server=createServer(async(req,res)=>{
+    for await (const _ of req) { /* fixture only, body not recorded */ }
+    requests++
+    assert.equal(req.url,'/v1/messages')
+    // A real delayed local receiver supplies no synthetic application progress.
+    // The official SDK queue and step events should arrive before its response.
+    await new Promise(resolve=>setTimeout(resolve,250))
+    beforeReply=[...stages]
+    sendSuggestion(res)
+  })
+  server.listen(0,'127.0.0.1');await once(server,'listening')
+  t.after(()=>{server.close();server.closeAllConnections()})
+  const a=server.address();assert.ok(a&&typeof a!=='string')
+  const reply=await withSession({nativeTextOnly:true,apiKey,testPort:a.port,signal:AbortSignal.timeout(20000)},
+    ask=>ask('虚构文字进展',undefined,stage=>stages.push(stage)))
+  assert.deepEqual(beforeReply,['sdk_received','model_step'])
+  assert.deepEqual(stages,['sdk_received','model_step','text_formed'])
+  assert.equal(requests,1)
+  assert.deepEqual(reply,{kind:'suggestion',text:'建议等待'})
 })

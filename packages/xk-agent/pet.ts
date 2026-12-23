@@ -77,7 +77,12 @@ async function runAdmitted() {
       const {id, goal, png, metadata} = turn
       const deadline = setTimeout(() => stop.abort(), 60000)
       try {
-        const reply = await ask(goal, visual ? Buffer.from(png, "base64") : undefined)
+        let sequence=0
+        const reply = await ask(goal, visual ? Buffer.from(png, "base64") : undefined,
+          nativeTextOnly && Object.hasOwn(metadata,'taskId') ? stage=>{
+            if (!stop.signal.aborted)
+              process.stdout.write(JSON.stringify({id,...metadata,kind:'progress',stage,sequence:++sequence})+'\n')
+          } : undefined)
         stop.signal.throwIfAborted()
         process.stdout.write(JSON.stringify({id, ...metadata, ...reply}) + '\n')
       } catch (error) {

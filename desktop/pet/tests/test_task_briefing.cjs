@@ -465,3 +465,27 @@ test('native text-only mode never requires or creates a screen preview to displa
   h.feed({phase:'done',taskId:null,dshTask:other,dshTextOnly:true,receiptCurrent:true,replySource:'dsh_text_reply'});
   assert.ok(!h.view().records.some(r=>r.taskId===other.taskId&&r.status==='text-reply'));
 });
+
+test('native progress rejects malformed or older events and does not multiply task list',()=>{
+  const h=harness(),t={taskId:id(9),revision:1,paused:false};
+  const state=(events,turn=1,status='waiting')=>({phase:status==='waiting'?'thinking':'done',taskId:null,dshTask:t,
+    dshTextOnly:true,receiptCurrent:false,replySource:status==='waiting'?null:'dsh_text_reply',
+    dshTextTurn:{taskId:t.taskId,revision:1,turn,status,events:events.map((stage,i)=>({sequence:i+1,stage}))}});
+  h.feed(state(['accepted','handoff','sdk_received']));
+  assert.equal(h.view().visible.length,3);assert.equal(h.view().records.length,1);
+  assert.ok(h.view().visible.every(c=>!c.fixed));
+  const keys=h.view().visible.map(c=>c.key);
+  h.feed(state(['accepted','handoff','sdk_received']));assert.deepEqual(h.view().visible.map(c=>c.key),keys);
+  h.feed(state(['accepted','model_step'])); // shorter/conflicting prefix
+  assert.equal(h.view().visible.length,3);
+  h.feed(state(['accepted','handoff','sdk_received','reply'],1,'reply'));
+  assert.equal(h.view().records.length,1);
+  assert.equal(h.view().records[0].status,'text-reply');
+  h.feed(state(['accepted','handoff','sdk_received'],1));assert.equal(h.view().records[0].status,'text-reply');
+  h.feed(state(['accepted'],2));assert.equal(h.view().records.length,1);
+  assert.equal(h.view().records[0].turn,2);
+  h.feed(state(['accepted','handoff','sdk_received','reply'],1,'reply'));
+  assert.equal(h.view().records[0].turn,2);
+  h.feed(state(['accepted','hidden_reasoning'],3));
+  assert.equal(h.view().records.length,1);assert.equal(h.view().records[0].turn,2);
+});

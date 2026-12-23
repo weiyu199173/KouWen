@@ -41,6 +41,30 @@
       r.taskKind==='editor_draft'&&(r.evidence==='native-editor-readback'||
         r.app==='X11OwnedDraft'&&r.evidence==='owned-x11-pixel-readback'));
   }
+  // Ordered observed milestones, never a progress percentage or a task tree.
+  const textStages=Object.freeze({
+    accepted:['text-accepted','DSH 本机已接收',['本机已接收文字委托；尚不证明已发送。',false]],
+    handoff:['text-handoff','DSH 本机已交接',['本机已写入 DSH 私有管道；不是远端收件证明。',false]],
+    sdk_received:['text-enqueued','DSH 已接收本机请求',['官方 DSH 已记录本次队列收件；不表示模型服务已收到。',false]],
+    model_step:['text-wait','DSH 模型步骤已开始',['SDK 开始本轮模型步骤，等待文字答复；不表示远端已收到。',false]],
+    text_formed:['text-formed','DSH 已形成文字答复',['SDK 已形成公开文字，等待本机核对完整回执。',false]],
+    reply:['text-reply','DSH 文字答复已返回',['文字答复已返回；不是工具或电脑操作回执。',true]],
+    failed:['text-failed','DSH 文字未返回',['未取得完整文字答复，可能已发送；请先查看详情，不要重复发送。',true]]
+  });
+  const textRank=stage=>['accepted','handoff','sdk_received','model_step','text_formed','reply','failed'].indexOf(stage);
+  function progressEvents(p){
+    if(!Object.hasOwn(p,'events'))return undefined; // prior text-only producer
+    if(!Array.isArray(p.events)||p.events.length<1||p.events.length>6)return null;
+    let rank=-1;const out=[];
+    for(const [i,event] of p.events.entries()){
+      if(!event||Object.keys(event).length!==2||event.sequence!==i+1||!known(textStages,event.stage))return null;
+      const next=textRank(event.stage);
+      if(next<=rank||i===0&&next!==0||rank>=5)return null;
+      rank=next;out.push({sequence:event.sequence,stage:event.stage});
+    }
+    const last=out.at(-1).stage;
+    return (p.status==='waiting'&&rank<=4||p.status===last&&rank>=5)?out:null;
+  }
   // The exact native Host records an accepted text turn; generic thinking,
   // error or ordinary chat must never update an unrelated older DSH card.
   function textFact(s) {
@@ -52,7 +76,11 @@
     if((p.status==='waiting'&&s.phase==='thinking'&&s.replySource==null)||
        (p.status==='reply'&&s.phase==='done'&&s.replySource==='dsh_text_reply')||
        (p.status==='failed'&&s.phase==='error'&&s.replySource==='dsh_text_failed'))
-      return {taskId:t.taskId,revision:t.revision,turn:p.turn,status:p.status};
+      {
+        const events=progressEvents(p);
+        return events===null?null:{taskId:t.taskId,revision:t.revision,turn:p.turn,status:p.status,
+          ...(events?{events}:{})};
+      }
     return null;
   }
   function project(s) {
@@ -71,7 +99,7 @@
         if(!f)return null; // do not replace a text receipt with generic chat
         const fixture=s.dshTextReceiver==='local_fixture';
         const labels={
-          waiting:['text-wait','DSH 等待文字答复',[fixture?'本机已接收测试文字，等待本机回环答复。':'本机已接收任务，正在等待 DSH 文字答复；不代表服务已收到。',true]],
+          waiting:['text-wait','DSH 等待文字答复',[fixture?'本机已接收测试文字，等待本机回环答复。':'本机已接收任务，正在等待 DSH 文字答复；不代表服务已收到。',false]],
           reply:['text-reply','DSH 文字答复已返回',[fixture?'本机虚构回环文字答复已返回；不是实际模型或电脑操作回执。':'文字答复已返回；不是工具或电脑操作回执。',true]],
           failed:['text-failed','DSH 文字未返回',['未取得完整文字答复，可能已发送；请先查看详情，不要重复发送。',true]]
         };
@@ -103,19 +131,48 @@
     const title=known(operations,r.taskKind)?(r.taskKind==='editor_draft'&&r.app==='X11OwnedDraft'?operations.owned_x11_draft:operations[r.taskKind]):'本机操作';
     return make('local',r.taskId,null,status,title,finalLocal[status]);
   }
+  function projectFacts(snapshot){
+    const f=textFact(snapshot);
+    if(f?.events){
+      const fixture=snapshot.dshTextReceiver==='local_fixture';
+      return f.events.map(event=>{
+        const [status,title,data]=textStages[event.stage];
+        const label=fixture?'本机测试 · '+title:title;
+        return {...make('dsh',f.taskId,f.revision,status,label,
+          event.stage==='reply'&&fixture?
+            ['本机虚构回环文字答复已返回；不是实际模型或电脑操作回执。',true]:data),
+          turn:f.turn,eventSeq:event.sequence};
+      });
+    }
+    const fact=project(snapshot);
+    return fact?[fact]:[];
+  }
   function create({ttl=8000,manualAdmission=false}={}){
     if(!Number.isFinite(ttl)||ttl<=0||typeof manualAdmission!=='boolean')throw new TypeError('invalid briefing options');
-    const records=new Map(), retired=new Set();
-    let scope=null, highest=0, currentKey=null, lineage=null, revision=null;
+    const records=new Map(), retired=new Set(), revokedRevisions=new Set(), taskOrdinals=new Map();
+    const streamHeads=new Map(), highestTurns=new Map();
+    let scope=null, highest=0, currentKey=null, currentGroup=null, lineage=null, revision=null;
     let visible=[], tick=null, held=false, generation=0, ordinal=0;
     function clear(){
-      generation++;ordinal=0;records.clear();retired.clear();visible=[];currentKey=lineage=revision=null;scope=null;held=false;
+      generation++;ordinal=0;records.clear();retired.clear();revokedRevisions.clear();
+      taskOrdinals.clear();streamHeads.clear();highestTurns.clear();visible=[];
+      currentKey=currentGroup=lineage=revision=null;scope=null;held=false;
     }
-    const keyOf=f=>JSON.stringify([generation,f.kind,f.taskId,f.revision]);
     const laneOf=f=>JSON.stringify([f.kind,f.taskId]);
+    const identityOf=f=>JSON.stringify([generation,f.kind,f.taskId,f.revision]);
+    const groupOf=f=>f.eventSeq===undefined?null:JSON.stringify([identityOf(f),f.turn]);
+    const keyOf=f=>f.eventSeq===undefined?identityOf(f):JSON.stringify([groupOf(f),f.eventSeq]);
+    const isCurrent=r=>r&&(r.key===currentKey||currentGroup!==null&&groupOf(r)===currentGroup);
     const active=r=>r&&!r.closed;
     const waiting=()=>[...records.values()].filter(r=>active(r)&&!visible.includes(r.key));
-    const nextWaiting=()=>{const q=waiting();return q.find(r=>r.fixed)||q[0];};
+    const nextWaiting=()=>{
+      const q=waiting(), fixed=q.find(r=>r.fixed);
+      // A new terminal native text event should follow its own already
+      // observed milestones, not leap over them or claim completed early.
+      return fixed&&groupOf(fixed)!==null?
+        q.find(r=>groupOf(r)===groupOf(fixed)&&r.eventSeq<fixed.eventSeq)||fixed:
+        fixed||q[0];
+    };
     function displayRates(){
       const out=new Map();
       const shown=visible.filter(k=>active(records.get(k)));
@@ -164,23 +221,45 @@
       advance(now);
       highest=meta.sequence;
       if(scope!==meta.scope){clear();scope=meta.scope;}
-      const fact=project(snapshot);
-      if(!fact){currentKey=null;fill();return true;}
+      const facts=projectFacts(snapshot), fact=facts.at(-1);
+      if(!fact){currentKey=currentGroup=null;fill();return true;}
       const lane=laneOf(fact);
       // Do not let a previously superseded task or lower revision reappear
       // even if a later transport response carries that old identity.
-      if(retired.has(lane)||lane===lineage&&revision!==null&&fact.revision<revision){
-        currentKey=null;fill();return true;
+      if(retired.has(lane)||revokedRevisions.has(identityOf(fact))||
+        lane===lineage&&revision!==null&&fact.revision<revision){
+        currentKey=currentGroup=null;fill();return true;
+      }
+      const group=groupOf(fact);
+      if(group!==null){
+        // Cumulative exact-turn events are immutable. A late shorter prefix,
+        // different event for an existing sequence or earlier turn cannot
+        // resurrect progress or falsely relabel another task.
+        if(fact.turn<(highestTurns.get(identityOf(fact))||0)||
+           fact.eventSeq<(streamHeads.get(group)||0)||
+           facts.some(item=>records.has(keyOf(item))&&records.get(keyOf(item)).status!==item.status)){
+          currentKey=currentGroup=null;fill();return true;
+        }
+        highestTurns.set(identityOf(fact),fact.turn);streamHeads.set(group,fact.eventSeq);
       }
       if(lineage!==null&&lineage!==lane)retired.add(lineage);
       lineage=lane;revision=fact.revision;
-      const k=keyOf(fact);currentKey=k;
+      const k=keyOf(fact);currentKey=k;currentGroup=group;
+      if(group!==null){
+        let order=taskOrdinals.get(identityOf(fact));
+        if(!order){order=++ordinal;taskOrdinals.set(identityOf(fact),order);}
+        for(const item of facts){
+          const key=keyOf(item);
+          if(!records.has(key))records.set(key,{...item,key,ordinal:order,closed:false,left:ttl});
+        }
+        fill();return true;
+      }
       let r=records.get(k);
       // A terminal local receipt and an exact paused DSH revision cannot
       // become active merely because a stale sampled state arrives late.
       if(r&&(r.kind==='local'&&Object.hasOwn(finalLocal,r.status)&&Object.hasOwn(activeLocal,fact.status)||
              r.kind==='dsh'&&(['paused','revoked'].includes(r.status)&&fact.status!==r.status))){
-        currentKey=null;fill();return true;
+        currentKey=currentGroup=null;fill();return true;
       }
       if(!r){
         r={...fact,key:k,ordinal:++ordinal,closed:false,left:ttl};
@@ -208,8 +287,8 @@
     }
     function card(r,rates){
       if(!r)return null;
-      const current=r.key===currentKey;
-      const historical=current||
+      const current=isCurrent(r);
+      const historical=current||r.eventSeq!==undefined||
         (r.kind==='local'&&Object.hasOwn(finalLocal,r.status)||
          r.kind==='dsh'&&['text-reply','text-failed','previewed','expired','cancelled','unavailable','paused','revoked'].includes(r.status));
       // These are observations within this page, not task ledger rows.
@@ -218,11 +297,12 @@
       return Object.freeze({
         key:r.key,kind:r.kind,taskId:r.taskId,revision:r.revision,ordinal:r.ordinal,
         ...(r.turn!==undefined?{turn:r.turn}:{}),
+        ...(r.eventSeq!==undefined?{eventSeq:r.eventSeq}:{}),
         remainingMs:r.fixed?null:Math.max(0,r.left),
         progress:r.fixed?0:Math.max(0,Math.min(1,1-r.left/ttl)),
         rate:rates.get(r.key)||0,
         status:historical?r.status:'stale',title:historical||r.turn===undefined?r.title:'DSH 状态待核对',
-        summary:historical?(current?r.summary:'曾观察：'+r.summary):'该任务已不在本页当前状态中；需重新核对，旧授权不再作为依据。',
+        summary:historical?(current?(r.eventSeq!==undefined&&r.key!==currentKey?'先前阶段：'+r.summary:r.summary):'曾观察：'+r.summary):'该任务已不在本页当前状态中；需重新核对，旧授权不再作为依据。',
         fixed:r.fixed,current
       });
     }
@@ -232,7 +312,16 @@
       fill();
       const items=[...records.values()], rates=displayRates();
       // Current item first; historical cards are not available task details.
-      const rows=items.sort((a,b)=>Number(b.key===currentKey)-Number(a.key===currentKey));
+      // One task/revision observation in the list, not one fake task per
+      // progress event. The original cards still have independent lifetimes
+      // and keys, and may open the same exact current task's detail.
+      const grouped=new Map();
+      for(const r of items){
+        const id=identityOf(r), key=taskOrdinals.has(id)?id:r.key;
+        const prior=grouped.get(key);
+        if(!prior||isCurrent(r)||!isCurrent(prior))grouped.set(key,r);
+      }
+      const rows=[...grouped.values()].sort((a,b)=>Number(isCurrent(b))-Number(isCurrent(a)));
       return Object.freeze({
         visible:Object.freeze(visible.map(k=>card(records.get(k),rates))),
         queued:items.filter(r=>active(r)&&!visible.includes(r.key)).length,
@@ -254,6 +343,16 @@
       const r=records.get(key);
       if(!r||r.kind!=='dsh'||!owner||r.taskId!==owner.taskId||r.revision!==owner.revision||
          r.status==='revoked')return false;
+      if(groupOf(r)!==null){
+        const group=groupOf(r), seq=(streamHeads.get(group)||r.eventSeq)+1;
+        const event={...r,eventSeq:seq,status:'revoked',title:'DSH 委托已撤销',
+          summary:'本机已撤销此委托；先前送达的请求或操作仍需核对。',fixed:true,closed:false,left:ttl};
+        event.key=keyOf(event);
+        if(records.has(event.key))return false;
+        records.set(event.key,event);revokedRevisions.add(identityOf(r));
+        if(currentGroup===group)currentKey=currentGroup=null;
+        fill();return true;
+      }
       r.status='revoked';r.summary='本机已撤销此委托；先前送达的请求或操作仍需核对。';
       if(r.turn!==undefined)r.title='DSH 委托已撤销';
       r.fixed=true;r.closed=false;r.left=ttl;

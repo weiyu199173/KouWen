@@ -1061,7 +1061,7 @@ class Host:
                     and task_now is sampled_text_brief[0] and task_state == "active"
                     and not self._dsh_paused and "dshTask" in state and not state.get("replyRefreshPending")
                     and self.phase == phase and self._reply_source == source):
-                _, text_turn, serial = sampled_text_brief
+                _, text_turn, serial, events = sampled_text_brief
                 status = ("waiting" if phase == "thinking" and pending is text_turn
                           and self._local_reply is text_turn and not text_turn.revoked else
                           "reply" if phase == "done" and source == "dsh_text_reply"
@@ -1071,7 +1071,9 @@ class Host:
                 if status:
                     state["dshTextTurn"] = {"taskId": task_now.task_id,
                                             "revision": task_now.revision,
-                                            "turn": serial, "status": status}
+                                            "turn": serial, "status": status,
+                                            "events": [{"sequence": i+1, "stage": stage}
+                                                       for i,stage in enumerate(events)]}
             result = self._project_vision_review(state)
             # A local mute can finish after sampling but before publication.
             # Draft identity alone cannot detect a partial-only stop/reopen.
@@ -1836,7 +1838,7 @@ class Host:
         turn = self._local_reply = _LocalReply(dsh=True)
         if self._dsh_text_only:
             self._native_text_serial += 1
-            self._native_text_brief = (task, turn, self._native_text_serial)
+            self._native_text_brief = (task, turn, self._native_text_serial, ["accepted"])
             if type(submission) is _TextSubmission:
                 submission.dsh_text_turn = self._native_text_serial
         self.phase, self.detail = "thinking", "正在等待 DSH 文字建议，可撤回本轮显示。"
@@ -1855,11 +1857,24 @@ class Host:
                 turn.send_admitted = True
                 return True
 
+        def progress(stage):
+            # The progress list is local display evidence only, bounded and
+            # ordered. No raw provider data or thought text crosses the pipe.
+            rank = {"accepted": 0, "handoff": 1, "sdk_received": 2, "model_step": 3, "text_formed": 4}
+            with self.lock:
+                brief = self._native_text_brief
+                if (brief is None or brief[0] is not task or brief[1] is not turn or
+                        not current() or not turn.send_admitted or not dsh_project.matches(*owner[1:]) or
+                        stage not in rank or rank[stage] <= rank.get(brief[3][-1], 99)):
+                    return
+                brief[3].append(stage)
+
         def ask():
             failure = None
             try:
                 answer = gateway.ask(owner, turn.id, model_text, admit, task_id=task.task_id, revision=task.revision,
-                                     current=lambda: current() and dsh_project.matches(*owner[1:]))
+                                     current=lambda: current() and dsh_project.matches(*owner[1:]),
+                                     **({"on_progress":progress} if self._dsh_text_only else {}))
             except DshTurnFailure as error:
                 failure, answer = _DSH_FAILURE_DETAILS.get(error.category), None
             except Exception:
@@ -1879,12 +1894,16 @@ class Host:
                 elif not answer:
                     if self._dsh_text_only:
                         self._reply_source, self._dsh_view = "dsh_text_failed", owner
+                        if self._native_text_brief and self._native_text_brief[1] is turn:
+                            self._native_text_brief[3].append("failed")
                     self.phase, self.detail = "error", (
                         failure + " 本应用没有自动重试。" if failure else
                         "DSH 未返回完整建议，原因未能确认。请检查运行环境或模型配置。本应用没有自动重试。")
                 else:
                     self._dsh_completed, self._dsh_view = task, owner
                     self._reply_source = "dsh_text_reply"
+                    if self._dsh_text_only and self._native_text_brief and self._native_text_brief[1] is turn:
+                        self._native_text_brief[3].append("reply")
                     prefix = ("本机 DSH 对话进程已重启，未接续之前的对话。\n" if getattr(gateway, "restarted", False) is True else "")
                     self.phase, self.detail = "done", prefix + "DSH 文字建议 · " + answer
 

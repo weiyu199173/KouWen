@@ -170,7 +170,11 @@ class LinuxNativeText(TestCase):
                 witness=ack["dshDisplay"]
                 self.assertEqual(witness, {k:state["dshTask"][k] for k in ("taskId","revision")})
                 self.assertEqual(ack["dshTextTurn"],i+1)
-                self.assertEqual(state["dshTextTurn"],{**witness,"turn":i+1,"status":"reply"})
+                text_turn=state["dshTextTurn"]
+                self.assertEqual({k:v for k,v in text_turn.items() if k!="events"},{**witness,"turn":i+1,"status":"reply"})
+                self.assertEqual(text_turn["events"],[
+                    {"sequence":n,"stage":stage} for n,stage in enumerate(
+                        ("accepted","handoff","sdk_received","model_step","text_formed","reply"),1)])
                 if i==0:first=witness
                 else:self.assertEqual(witness,first)
                 self.assertEqual(len(api.calls),i+1)
@@ -202,7 +206,14 @@ class LinuxNativeText(TestCase):
             ack=self.request(server,"text",text="DSH 虚构等待然后停止")
             self.assertTrue(api.pending.wait(12))
             witness=ack["dshDisplay"]
-            self.assertEqual(self.request(server)["dshTextTurn"],{**witness,"turn":3,"status":"waiting"})
+            end=time.monotonic()+3
+            while True:
+                text_turn=self.request(server)["dshTextTurn"]
+                if text_turn["events"][-1]["stage"]=="model_step" or time.monotonic()>=end:break
+                time.sleep(.025)
+            self.assertEqual({k:v for k,v in text_turn.items() if k!="events"},{**witness,"turn":3,"status":"waiting"})
+            self.assertEqual(text_turn["events"], [{"sequence":n,"stage":stage} for n,stage in enumerate(
+                ("accepted","handoff","sdk_received","model_step"),1)])
             workers.append(chosen[0]._process)
             self.request(server,"dsh_stop",**witness)
             api.release.set()
@@ -238,7 +249,10 @@ class LinuxNativeText(TestCase):
             failed=self.finish(server)
             self.assertEqual(failed["phase"],"error")
             self.assertEqual(failed["replySource"],"dsh_text_failed")
-            self.assertEqual(failed["dshTextTurn"],{**ack["dshDisplay"],"turn":ack["dshTextTurn"],"status":"failed"})
+            text_turn=failed["dshTextTurn"]
+            self.assertEqual({k:v for k,v in text_turn.items() if k!="events"},{**ack["dshDisplay"],"turn":ack["dshTextTurn"],"status":"failed"})
+            self.assertEqual([event["stage"] for event in text_turn["events"]],
+                             ["accepted","handoff","sdk_received","model_step","failed"])
             self.assertIn("没有自动重试",failed["detail"])
             self.assertEqual(api.routes,[("POST","/v1/messages")])
             self.request(server,"text",text="你能做什么")

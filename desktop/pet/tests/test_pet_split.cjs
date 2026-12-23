@@ -317,20 +317,21 @@ test('unchanged own native short input accepted then exact observed turn closes,
   const row=$('task-briefs').children[0],title=row.children[0].children[0];
   assert.match(title.textContent,/等待文字答复.*虚构蓝球/);
   assert.equal($('stop').hidden,false);
-  f.step(60000);assert.equal($('task-briefs').children[0],row); // waiting remains readable
+  assert.equal(row.dataset.fixed,'false');
+  f.step(9000);assert.equal($('task-briefs').children.length,0); // ordinary waiting is temporary
+  assert.equal($('stop').hidden,false);assert.equal($('pet-tasks').hidden,false);
   // Host publication may fence an in-flight wait sample during completion.
   f.observe({...nativeState('waiting'),phase:'idle',dshTextTurn:undefined,replyRefreshPending:true});
-  assert.doesNotMatch(title.textContent,/虚构蓝球/); // absent fact -> no private label
   f.observe(nativeState('reply'));
-  assert.equal($('task-briefs').children[0],row);
-  assert.equal(row.dataset.fixed,'true');
-  assert.match(title.textContent,/文字答复已返回.*虚构蓝球/);
-  assert.match(row.children[0].children[1].textContent,/不是实际模型或电脑操作/);
-  row.children[0].onclick({isTrusted:true});
+  const completed=$('task-briefs').children[0];
+  assert.ok(completed);assert.equal(completed.dataset.fixed,'true');
+  assert.match(completed.children[0].children[0].textContent,/文字答复已返回.*虚构蓝球/);
+  assert.match(completed.children[0].children[1].textContent,/不是实际模型或电脑操作/);
+  completed.children[0].onclick({isTrusted:true});
   assert.equal($('panel').dataset.detailOwner,'current');
   assert.equal($('detail').textContent,'合成文字答复');
   assert.equal($('detail').dataset.verifiedResult,'false');
-  row.children[1].onclick({isTrusted:true});assert.equal(f.commands.length,1);
+  completed.children[1].onclick({isTrusted:true});assert.equal(f.commands.length,1);
 });
 test('exact snapshot may arrive before ack; same revision wrong turn or unrelated source cannot close or claim reply',()=>{
   const f=fixture(),{$}=f,cmd=nativeSubmit(f);
@@ -375,4 +376,70 @@ test('late native ack never closes edited/newly reopened/other pane, timeout or 
     if(action==='timeout')assert.match($('composer-status').textContent,/不要重复发送/);
     assert.equal(f.commands.length,1);
   }
+});
+
+function streamState(stages,turn=1,task=nativeTask){
+  const last=stages.at(-1), state=nativeState(['reply','failed'].includes(last)?last:'waiting',turn,task);
+  state.dshTextTurn.events=stages.map((stage,i)=>({sequence:i+1,stage}));
+  return state;
+}
+test('real native cumulative milestones create distinct travelling nodes, terminal enters in order; one real task list and Stop',()=>{
+  const f=fixture(),{$}=f,cmd=nativeSubmit(f);
+  cmd.hostAck('accepted',turnAck());
+  const stages=['accepted'];
+  f.observe(streamState(stages));
+  assert.equal($('panel').hidden,true);
+  const parent=$('task-briefs'), first=parent.children[0];
+  assert.equal(first.dataset.fixed,'false');
+  assert.match(first.children[0].children[0].textContent,/本机已接收.*虚构蓝球/);
+  assert.equal($('stop').hidden,false);assert.equal($('pet-tasks').hidden,false);
+  stages.push('handoff','sdk_received');
+  f.observe(streamState(stages));
+  f.step(2700);
+  const second=parent.children[1];assert.ok(second);assert.notEqual(second,first);
+  assert.match(second.children[0].children[0].textContent,/本机已交接/);
+  assert.ok(parent.children.includes(first));spaced(parent.children);
+  stages.push('model_step');f.observe(streamState(stages));
+  f.step(2700);
+  const third=parent.children[2];assert.ok(third);assert.match(third.children[0].children[0].textContent,/已接收本机请求/);
+  assert.ok(parent.children.includes(first));spaced(parent.children);
+  const before=parent.children.slice();f.observe(streamState(stages));
+  assert.deepEqual(parent.children,before);assert.equal($('observed-task-list').children.length,1);
+  stages.push('text_formed','reply');
+  f.observe(streamState(stages));
+  const seen=new Set(parent.children.map(c=>c.dataset.briefKey));
+  for(let i=0;i<100;i++){
+    f.step(300);spaced(parent.children);
+    for(const c of parent.children)seen.add(c.dataset.briefKey);
+  }
+  assert.equal(seen.size,6);
+  assert.equal(parent.children.length,1);
+  const terminal=parent.children[0];
+  assert.equal(terminal.dataset.fixed,'true');
+  assert.match(terminal.children[0].children[0].textContent,/文字答复已返回.*虚构蓝球/);
+  assert.match(terminal.children[0].children[1].textContent,/非真实模型|不是实际模型/);
+  assert.equal($('observed-task-list').children.length,1);
+  terminal.children[0].onclick({isTrusted:true});
+  assert.equal($('panel').dataset.detailOwner,'current');
+  assert.equal($('detail').textContent,'合成文字答复');
+  terminal.children[1].onclick({isTrusted:true});
+  assert.equal(f.commands.length,1);
+});
+test('waiting milestones fade, but task panel still has current model step and stop; exact accepted stop creates separate fixed event',()=>{
+  const f=fixture(),{$}=f,cmd=nativeSubmit(f);
+  f.observe(streamState(['accepted','handoff','sdk_received','model_step']));
+  cmd.hostAck('accepted',turnAck());
+  for(let i=0;i<100;i++)f.step(300);
+  assert.equal($('task-briefs').children.length,0);
+  assert.equal($('pet-tasks').hidden,false);assert.equal($('stop').hidden,false);
+  assert.equal($('observed-task-list').children.length,1);
+  assert.match($('observed-task-list').children[0].textContent,/模型步骤已开始/);
+  f.click('stop');assert.equal(f.commands.length,2);
+  assert.equal(f.commands[1].detail.kind,'dsh_stop');
+  f.observe({...nativeMode,phase:'done',detail:'已撤回'});
+  f.commands[1].hostAck('accepted');
+  const stopped=$('task-briefs').children[0];assert.ok(stopped);
+  assert.equal(stopped.dataset.fixed,'true');assert.match(stopped.children[0].children[0].textContent,/委托已撤销/);
+  f.observe(streamState(['accepted','handoff','sdk_received','model_step']));
+  assert.equal($('task-briefs').children.length,1);assert.equal(f.commands.length,2);
 });
