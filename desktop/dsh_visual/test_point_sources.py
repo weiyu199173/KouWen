@@ -45,7 +45,7 @@ class PointHost(unittest.TestCase):
         stamp=time.monotonic_ns();s=self.board.surface
         out=io.BytesIO();Image.new('RGB',(s.width,s.height),color).save(out,'PNG')
         return Frame(out.getvalue(),s.width,s.height,s.focus,stamp/1e9,target_scope=s.witness()),Bounds(stamp,stamp)
-    def source_samples(self,missing=False):
+    def source_samples(self,missing=False,disposition='read_only_reference'):
         self.wait(lambda:self.board.port is not None)
         turn=self.board.port
         raws=[];workers=[]
@@ -68,6 +68,11 @@ class PointHost(unittest.TestCase):
             self.driver.time=t+.03
             self.driver.feed((b'\x00\x04' if 3<=i<=11 else b'\x00\x00')*480,adc=t)
             self.cap.read_timed(self.scope,0)
+        # The fixture speaker has a scripted explicit disposition. Actual
+        # speech cannot receive this affirmative classification from VAD.
+        self.assertIsNone(turn.result())  # no trusted disposition, despite audio and visible board
+        self.assertFalse(turn.feed.resolve_utterance(object(),turn.utterance,'read_only_reference'))
+        if disposition is not None:self.assertTrue(turn.feed.resolve_utterance(self.scope,turn.utterance,disposition))
         for th in workers:th.join(3)
         self.assertEqual(raws,[True,True])
         return turn
@@ -141,3 +146,10 @@ class PointHost(unittest.TestCase):
         self.assertFalse(helper.is_alive())
         self.assertEqual(errors,[])
         self.platform.open.assert_not_called();self.platform.screen_lease.assert_not_called()
+
+    def test_ambiguous_utterance_does_not_turn_voice_activity_into_pointing(self):
+        token=self.begin();turn=self.source_samples(disposition='control_or_ambiguous')
+        self.assertFalse(turn.feed.resolve_utterance(self.scope,turn.utterance,'read_only_reference'))
+        self.wait(lambda:self.host._pet_preview.attempt.scope.phase=='point_missing')
+        self.assertIsNone(self.call('dsh_scope_read',scopeId=token)['permissionScope']['image'])
+        self.platform.open.assert_not_called()

@@ -97,6 +97,13 @@ class PointFeed:
         self.used=False;self.capture_id=next(_capture_ids)
     def matches(self,app,task):
         return (self.app is app and self.task is task and self.board.alive and self.capture.point_scope_is_live(self.scope))
+    def resolve_utterance(self,scope,utterance,disposition):
+        # Called only by the owner of the separately approved local voice
+        # pipeline AFTER its control/Stop/correction routing. Never from HTTP
+        # or a model. An undecoded voice, VAD alone or early reply cannot opt in.
+        p=self.board.port
+        return (p is not None and p.feed is self and
+                p.resolve(scope,utterance,disposition))
     def begin(self,app,task,live,present):
         if self.used or not self.matches(app,task) or not live():return None
         self.used=True
@@ -112,7 +119,7 @@ class PointTurn:
         self.window=ReferenceWindow(feed.task,feed.board.surface,live=live)
         self.clock=ClockMap();self.lock=RLock();self.done=Event()
         self.images={};self.closed=False;self.first=self.last=None
-        self.voiced=0;self.quiet=0;self.ended=False;self.utterance=None
+        self.voiced=0;self.quiet=0;self.ended=False;self.utterance=None;self.verdict=None
     def available(self):
         return (not self.closed and self.live() and
                 self.feed.matches(self.feed.app,self.feed.task))
@@ -146,6 +153,17 @@ class PointTurn:
                         not self.window.speech(self.window.origin,self.feed.capture_id,self.utterance,first,last)):
                         self.done.set()
                     else:self._check()
+    def resolve(self,scope,utterance,disposition):
+        if (scope is not self.feed.scope or type(utterance) is not int or
+            disposition not in ('read_only_reference','control_or_ambiguous') or not self.available()):return False
+        with self.lock:
+            if self.closed or utterance!=self.utterance:return False
+            if disposition=='control_or_ambiguous':
+                self.verdict='refused';self.done.set();return True
+            if not self.ended or self.verdict is not None:return False
+            self.verdict='read_only_reference'
+            self._check()
+            return True
     def pointer(self,board,span,x,y):
         return (board is self.feed.board and self.available() and
                 self.window.pointer(self.window.origin,span,x,y))
@@ -174,14 +192,14 @@ class PointTurn:
             self._check()
             return True
     def _check(self):
-        if self.ended and self.window.view(self.window.origin,self.feed.capture_id,self.utterance).current is not None:
+        if self.ended and self.verdict=='read_only_reference' and self.window.view(self.window.origin,self.feed.capture_id,self.utterance).current is not None:
             self.done.set()
     def result(self):
         # No task success, new screen read, device action, or model call.
         if not self.available():return None
         v=self.window.view(self.window.origin,self.feed.capture_id,self.utterance)
         with self.lock:
-            if self.closed or v.status!='associated' or len(v.candidates)!=1:return None
+            if self.closed or self.verdict!='read_only_reference' or v.status!='associated' or len(v.candidates)!=1:return None
             first=self.images.get(v.candidates[0]);second=self.images.get(v.current)
             if first is None or second is None:return None
             span,old=first;_,new=second
