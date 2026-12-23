@@ -147,9 +147,10 @@ class LocalVoiceRootGate:
             # This dedicated route consumes every text request: only the
             # user's exact taken draft, edited/confirmed to the fixed goal,
             # may open ONE local delegation. It cannot fall through to DSH.
-            if (set(payload)!={'kind','text'} or type(payload.get('text')) is not str
+            if (set(payload)!={'kind','text','voiceDraftId'} or type(payload.get('text')) is not str
                     or payload['text'].strip() not in (self.goal,'DSH '+self.goal)
                     or self._taken is None or self._offered is not self._taken
+                    or type(payload['voiceDraftId']) is not str or payload['voiceDraftId']!=self._taken['id']
                     or h._voice_draft is not None or self._birth is not None
                     or not self._review_current()):return False
             # Before the DB write, consume the local draft. Never retry an

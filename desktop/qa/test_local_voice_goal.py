@@ -99,7 +99,9 @@ class LocalGoal(unittest.TestCase):
         return self.gate.command(dict(kind='take_voice_draft',draftId=d['id']))
 
     def confirm(self,goal=GOAL):
-        return self.gate.command(_TextSubmission(dict(kind='text',text=goal)))
+        p=dict(kind='text',text=goal)
+        if self.gate._taken is not None:p['voiceDraftId']=self.gate._taken['id']
+        return self.gate.command(_TextSubmission(p))
 
     def test_original_actual_dictation_ends_before_one_local_root(self):
         self.open()
@@ -111,6 +113,9 @@ class LocalGoal(unittest.TestCase):
         self.assertFalse(self.confirm())
         self.assertFalse(self.take(dict(id='wrong')))
         self.assertTrue(self.take(d))
+        # Typed or stale page submit never inherits a real taken draft.
+        self.assertFalse(self.gate.command(_TextSubmission(dict(kind="text",text=GOAL))))
+        self.assertFalse(self.gate.command(_TextSubmission(dict(kind="text",text=GOAL,voiceDraftId="wrong"))))
         self.assertFalse(self.confirm('其他目标'))
         self.assertEqual(self.binds,[])
         self.assertTrue(self.confirm('DSH '+GOAL))
