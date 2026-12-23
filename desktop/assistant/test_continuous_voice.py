@@ -51,7 +51,7 @@ class ContinuousHost(unittest.TestCase):
         def allows(m,k,text,t):
             return (m,k,text) in {('control','task','虚构任务甲'),('control','revise','换成虚构目标乙'),('chat','chat','这是普通问句')}
         def current(source,ordinal):
-            return self.live and source is self.source and ordinal==self.latest
+            return self.live and source is self.source and (ordinal is None or ordinal==self.latest)
         def stop():
             self.stops+=1;self.live=False
         session=ContinuousFixtureSession(self.h,mode=mode,authorized=True,decide=decide,allows=allows,
@@ -63,6 +63,7 @@ class ContinuousHost(unittest.TestCase):
         self.assertFalse(self.h.command(dict(kind='voice_capture',enabled=True,captureRevision=0)))
         self.assertTrue(self.h.command(dict(kind='voice_capture',enabled=True,captureRevision=1)))
         self.assertEqual(len(self.starts),1)
+        self.assertFalse(session.on_open(object(),self.starts[0]))
         self.assertTrue(session.on_open(self.source,self.starts[0]))
         self.assertFalse(session.on_open(object(),self.starts[0]))
         self.assertTrue(session.capture_view()['active'])
@@ -204,7 +205,7 @@ class ContinuousHost(unittest.TestCase):
                                       else '{"kind":"revise","message":"错误","scope":"everything"}')
         session=ContinuousFixtureSession(self.h,mode='control',authorized=True,decide=None,
             allows=lambda m,k,t,p:m=='control' and k=='interpret',
-            source_current=lambda s,u:s is self.source and u==self.latest and self.live,
+            source_current=lambda s,u:s is self.source and (u is None or u==self.latest) and self.live,
             start_source=lambda deadline:self.starts.append(deadline) or True,
             stop_source=lambda:setattr(self,'live',False),release_known=lambda:True)
         self.addCleanup(lambda:(session.withdraw(),session.join(3)))
@@ -320,3 +321,39 @@ class ContinuousHost(unittest.TestCase):
         self.assertEqual(driver.device.names().count('close'),1)
         self.assertEqual(len(self.server.calls),2)
         self.assertTrue(all(ok is True for kind,ok in source_events if kind!='retire'))
+
+    def test_exit_between_host_request_and_source_token_never_opens(self):
+        from desktop.voice.continuous import ContinuousSpeechSource
+        from desktop.voice.test_continuous import Driver
+        driver=Driver(self)
+        source_ref=[];entered,resume=Event(),Event();outcomes=[];observed=[]
+        def start(deadline):
+            entered.set()
+            if not resume.wait(2):raise AssertionError('fixture release missing')
+            return source_ref[0].start(authorized=True,seconds=30,deadline=deadline)
+        session=ContinuousFixtureSession(self.h,mode='control',authorized=True,decide=None,
+            allows=lambda *_:True,source_current=lambda s,u:source_ref[0].current(s,u),
+            start_source=start,stop_source=lambda:source_ref[0].stop(),
+            release_known=lambda:source_ref[0].release_known,join_source=lambda timeout:source_ref[0].join(timeout))
+        def opened(source,deadline):
+            observed.append('open')
+            return session.on_open(source,deadline)
+        source=ContinuousSpeechSource(decode=lambda _: 'fixture',on_open=opened,on_onset=session.on_onset,
+            on_final=session.on_final,on_retire=session.on_retire,on_incomplete=session.on_incomplete)
+        source_ref.append(source)
+        self.addCleanup(lambda:(resume.set(),session.withdraw(),session.join(2),source.join(2)))
+        t=Thread(target=lambda:outcomes.append(self.h.command(dict(kind='voice_capture',enabled=True,captureRevision=1))))
+        t.start()
+        try:
+            self.assertTrue(entered.wait(1))
+            self.assertTrue(self.h.command(dict(kind='voice_capture',enabled=False,captureRevision=session.capture_view()['captureRevision'])))
+            self.assertFalse(session.view()['controlAuthorized'])
+            resume.set();t.join(2)
+            self.assertEqual(outcomes,[False])
+            self.assertTrue(session.shutdown_confirmed(2))
+            self.assertEqual(driver.device.names(),[])
+            self.assertEqual(observed,[])
+            self.assertFalse(session.on_open(object(),time.monotonic()+1))
+            self.assertEqual(len(self.server.calls),0)
+        finally:
+            resume.set();t.join(2)

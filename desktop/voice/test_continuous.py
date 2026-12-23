@@ -233,4 +233,33 @@ class VoiceSource(unittest.TestCase):
         s.stop();self.assertTrue(s.join(1));self.assertTrue(s.release_known)
 
 
+    def test_pre_token_withdrawal_permanently_refuses_later_start(self):
+        d,s,e=self.make()
+        self.assertTrue(s.stop())
+        self.assertEqual(s.reason,'withdrawn')
+        self.assertTrue(s.release_known)  # known never opened
+        self.assertIsNone(s.start(authorized=True))
+        self.assertFalse(s.stop())
+        self.assertTrue(s.join(1))
+        self.assertEqual(d.device.names(),[])
+        self.assertEqual(e,[])
+
+    def test_stop_during_first_actual_open_closes_once_without_late_on_open(self):
+        d,s,e=self.make()
+        entered,resume=threading.Event(),threading.Event()
+        def hook():
+            entered.set()
+            if not resume.wait(2):raise AssertionError('fixture release missing')
+        d.device.start_hook=hook
+        token=s.start(authorized=True)
+        self.assertIsNotNone(token);self.assertTrue(entered.wait(1))
+        self.assertTrue(s.stop())
+        self.assertFalse(s.current(token));resume.set()
+        self.assertTrue(s.join(2));self.assertTrue(s.release_known)
+        self.assertEqual(d.device.names().count('open'),1)
+        self.assertEqual(d.device.names().count('close'),1)
+        self.assertFalse(any(x[0]=='open' for x in e))
+        self.assertIsNone(s.start(authorized=True))
+
+
 if __name__=="__main__":unittest.main()

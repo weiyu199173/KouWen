@@ -39,3 +39,10 @@ PYTHONPATH="<固定离线ASR依赖>:$PWD" XK_POINT_ASR_MODEL="<固定公开模�
 ```
 
 8/8（含上述实际联合真锁SDK/本机ASR，合成声源和模型回执）。原受影响Capture/连续声源/听写/真实公开ASR声DSH修订/原Host反馈及原生overlay联合96/96，原UI 65/65（测试集合不相加）。待B独立复核；证据未宣称真人/真实KWS/真实云语义/电脑执行。限额30s仅本轮原非监督Capture准备，不是产品最终待命期限。正式真实入口仍默认不监听、未有设备/外发/输入新许可。
+
+
+## 冻结后的安全定向修复
+
+联合首冻 948dbe736beec68fa10ce22a67cad01637cd418d / tree 6a109e38ab018afe99b5306be23e7ce3fdca94f7 已经通过原联合96/96、原UI65/65、B独立相关16/16。自审发现具体启动竞态：Host已受理一次麦请求后、源尚未mint token前，撤回调用原C.stop会因无token返回；旧start随后仍可能打开设备才在on_open被拒。不是该次真人故障的推断。最小修：原source同一条件锁内，预token stop也不可撤销地置取消与结束、start见取消即拒；无token表示确知未打开，仍不生成虚假声事件。已reserve后原Capture.start仍用原取消开关；Host调用start前再核本机撤回，异步实际on_open复核真实当前source identity。没有持Host锁等待麦驱动。三确定性专项：预token撤后旧start/query/open全0；实际fake driver首次open已进入、stop并释放后只close1且无迟到on_open；Host accepted flag与旧start屏障之间撤回成功，后续0开源/0收件、错旧source on_open拒。相关源+同Host真公开ASR/SDK回环19/19，保留首冻不宣称当时已修。
+
+07:07用户正式新增临时静音/恢复与真实任务全程高亮目标。当前候选仍是受限文字意图+实际本机SDK，不把普通文字建议当真实操控状态，也不打开真实屏/输入或伪高亮；待后续用真实已获准任务生命周期、原scope/readback连接屏缘/顶部状态。临时静音只撤声源/未接纳旧末稿、保留已核准任务与授权；恢复需本人显式操作、同有效许可、新源代际且旧源实际释放，不自动续期。顶部Stop独立随时否决当前实际任务，完成/Stop后回待命（若静音仍保持关麦直到显式恢复）；球面板彻底关闭仍同时撤本次授权。已有合成特效预览不当实际操控证据。

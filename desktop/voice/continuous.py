@@ -136,7 +136,9 @@ class ContinuousSpeechSource:
         end=min(now+seconds,deadline) if deadline is not None else now+seconds
         if end<=now:return None
         with self._cond:
-            if self._token is not None:return None
+            # A withdrawal can win before this one-use source has minted
+            # its token. Never open after that earlier local veto.
+            if self._token is not None or self._cancel.is_set() or self._reason is not None:return None
             token=self._token=object()
             self._deadline=end
             self._decoder=threading.Thread(target=self._decode_loop, name="kw-local-speech-final", daemon=True)
@@ -183,14 +185,16 @@ class ContinuousSpeechSource:
         if reason not in _REASONS:reason="withdrawn"
         with self._cond:
             token=self._token
-            if token is None or self._reason is not None:return False
+            if self._reason is not None:return False
             self._reason=reason
             self._cancel.set()
             self._epoch+=1
             self._latest=None
             self._pending=None
             capture=self._capture
+            if token is None:self._release_known=True  # known never opened
             self._cond.notify_all()
+        if token is None:return True
         if capture is not None:capture.request_stop()
         with self._signals:
             try:self._retire(token,reason)

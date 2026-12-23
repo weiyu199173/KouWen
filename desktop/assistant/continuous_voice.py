@@ -132,6 +132,11 @@ class ContinuousFixtureSession:
                 deadline=self._request_until;self._status='starting'
             elif not self._requested:return False
         if not enabled:return self.withdraw()
+        # Do not hold the Host lock or our state lock across device startup.
+        # The trusted one-use source latches even a pre-token stop, closing
+        # the race between this recheck and calling its asynchronous start.
+        with self._lock:
+            if self._retired:return False
         try:started=self._start_source(deadline)
         except Exception:started=False
         if started is None or started is False:
@@ -142,6 +147,9 @@ class ContinuousFixtureSession:
         now=self._clock()
         if (source is None or type(deadline) not in (float,int) or not isfinite(deadline)
                 or not now<deadline):return False
+        # The asynchronous on_open may race start's return. Recheck the
+        # actual bound source itself rather than trust an old foreign token.
+        if self._source_current(source,None) is not True:return False
         with self._lock:
             if (not self._requested or self._request_until is None or deadline>self._request_until
                     or self._source is not None or self._retired or not self._selected()):return False
