@@ -8,30 +8,34 @@ from pathlib import Path
 from threading import current_thread, main_thread
 import ctypes as C
 import json
+import math
 import os
 import signal
 import sys
 import time
 
 from desktop.native.x11_pet_shape import InputShape, bind
+from desktop.qa.takeover_demo_clock import stage_at, validate_window
 
 
 _PHASES = ("acting", "listening", "paused", "waiting")
 
 
-def html(source, phase, reduce):
+def html(source, phase, reduce, fixture=False):
     """Only the shipped renderer and a closed demo enum can enter the page."""
-    if phase not in _PHASES or type(reduce) is not bool or "</script" in source.lower():
+    if phase not in _PHASES or type(reduce) is not bool or type(fixture) is not bool or "</script" in source.lower():
         raise ValueError("Invalid demonstration source")
     script = """
-const phase = PHASE, forceReduced = REDUCE;
+let phase = PHASE;
+const forceReduced = REDUCE, sharedFixture = FIXTURE;
+let playing=!sharedFixture, reportedPhase='';
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const frame = document.getElementById('demo');
 let scheduled=0, last=-1000, previous='', ready=false, dirty=true;
 let sampleStart=0, frames=0;
 function paint(now){
   scheduled=0;
-  if(document.hidden)return;
+  if(document.hidden||!playing)return;
   const reduced=forceReduced||motion.matches;
   const w=innerWidth,h=innerHeight, key=w+':'+h+':'+reduced;
   if(w>=360&&h>=220&&w<=8192&&h<=8192&&(!reduced&&now-last>=1000/24||dirty||key!==previous)){
@@ -44,6 +48,10 @@ function paint(now){
       if(now-sampleStart>=1000){
         webkit.messageHandlers.haloReady.postMessage(JSON.stringify({frames,ms:Math.round(now-sampleStart)}));
         sampleStart=now;frames=0;
+      }
+      if(sharedFixture&&reportedPhase!==phase){
+        reportedPhase=phase;
+        webkit.messageHandlers.haloReady.postMessage(JSON.stringify({demoPhase:phase}));
       }
       if(!ready){
         ready=true;
@@ -58,6 +66,13 @@ function paint(now){
 }
 function schedule(){if(!scheduled&&!document.hidden)scheduled=requestAnimationFrame(paint)}
 function refresh(){dirty=true;schedule()}
+// Synthetic page-only projection; no Host, actions or permissions.
+if(sharedFixture){
+  Object.defineProperty(window,'setDemoFixtureStage',{value:value=>{
+    if(!['listening','acting','waiting','paused'].includes(value))return;
+    phase=value;playing=true;refresh();
+  },writable:false,configurable:false});
+}
 addEventListener('resize',refresh);
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden){if(scheduled)cancelAnimationFrame(scheduled);scheduled=0;sampleStart=0;frames=0}
@@ -65,7 +80,7 @@ document.addEventListener('visibilitychange',()=>{
 });
 motion.addEventListener?.('change',refresh);
 refresh();
-""".replace("PHASE", json.dumps(phase)).replace("REDUCE", "true" if reduce else "false")
+""".replace("PHASE", json.dumps(phase)).replace("REDUCE", "true" if reduce else "false").replace("FIXTURE", "true" if fixture else "false")
     return ("<!doctype html><html lang='zh-CN'><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width,initial-scale=1'>"
             "<meta http-equiv='Content-Security-Policy' content=\"default-src 'none'; "
@@ -94,7 +109,9 @@ def own_empty_shape_probe(shape, xid):
     return empty
 
 
-def run(seconds, phase, reduced):
+def run(seconds, phase, reduced, fixture_start_at=None):
+    fixture = fixture_start_at is not None
+    shared_deadline = validate_window(fixture_start_at, seconds, time.monotonic()) if fixture else None
     if current_thread() is not main_thread() or sys.platform != "linux" or not os.environ.get("DISPLAY"):
         raise RuntimeError("需要已登录的 Linux X11 / XWayland 图形桌面。不会改用浏览器。")
     try:
@@ -122,7 +139,7 @@ def run(seconds, phase, reduced):
     area = monitor.get_workarea()
     if not (640 <= area.width <= 8192 and 360 <= area.height <= 8192):
         raise RuntimeError("显示器可用区不适合此次效果演示。")
-    content = html(Path(__file__).with_name("takeover_halo.js").read_text(encoding="utf-8"), phase, reduced)
+    content = html(Path(__file__).with_name("takeover_halo.js").read_text(encoding="utf-8"), phase, reduced, fixture)
     shape = InputShape(display.get_name())
     window = None
     timers = []
@@ -188,19 +205,33 @@ def run(seconds, phase, reduced):
             return close()
 
         rendered = False
+        loaded = False
+        requested_stage = None
+        reported_stage = None
+        requested_at = 0.0
+
+        def on_load(_view, event):
+            nonlocal loaded
+            loaded = event == Web.LoadEvent.FINISHED and view.get_uri() == "about:blank"
+        view.connect("load-changed", on_load)
+
         def ready(_mgr, result):
-            nonlocal rendered
+            nonlocal rendered, reported_stage
             value = result.get_js_value().to_string()
             if value == "synthetic-frame-rendered" and view.get_uri() == "about:blank":
                 rendered = True
             elif value == "render-failed":
                 fail("程序生成效果未能显示。")
-            elif rendered and len(value) <= 100 and view.get_uri() == "about:blank":
+            elif len(value) <= 100 and view.get_uri() == "about:blank":
                 # This counts generated material updates, not compositor refresh
                 # and never actual screen pixels or captured content.
                 try:
                     row = json.loads(value)
-                    if (set(row) == {"frames", "ms"} and type(row["frames"]) is int
+                    if (fixture and set(row) == {"demoPhase"} and row["demoPhase"] == requested_stage
+                            and row["demoPhase"] in _PHASES):
+                        reported_stage = row["demoPhase"]
+                        print(json.dumps({"synthetic_halo_phase_rendered": reported_stage}, ensure_ascii=False), flush=True)
+                    if (rendered and set(row) == {"frames", "ms"} and type(row["frames"]) is int
                             and type(row["ms"]) is int and 1 <= row["frames"] <= 250
                             and 1000 <= row["ms"] <= 2000):
                         generation_samples.append(round(row["frames"]*1000/row["ms"], 1))
@@ -223,10 +254,16 @@ def run(seconds, phase, reduced):
         if not empty_input() or native.get_visual().get_depth() != 32:
             raise RuntimeError("演示窗未能核实原生透明或空输入区域，不显示。")
         started = time.monotonic()
+        deadline = shared_deadline if fixture else started + seconds
+        if deadline <= started:
+            raise RuntimeError("合成演示时间已过，不显示。")
         verified = False
 
         def check():
-            nonlocal verified
+            nonlocal verified, requested_stage, requested_at
+            now = time.monotonic()
+            if now >= deadline:
+                return close()
             if window.is_active() or view.has_focus() or not empty_input():
                 return fail("演示窗口获焦或失去空输入区域，已关闭。")
             width, height = window.get_size()
@@ -234,17 +271,27 @@ def run(seconds, phase, reduced):
             exact = (abs(width-area.width) <= 2 and abs(height-area.height) <= 2
                      and abs(x-area.x) <= 2 and abs(y-area.y) <= 2)
             above = bool(native.get_state() & Gdk.WindowState.ABOVE)
+            if fixture:
+                stage = stage_at(fixture_start_at, seconds, now)
+                if stage is None:
+                    # The pre-start window stays entirely clear and unclickable.
+                    return True
+                if loaded and requested_stage != stage:
+                    requested_stage, requested_at = stage, now
+                    view.run_javascript("window.setDemoFixtureStage?.(" + json.dumps(stage) + ")",None,None,None)
+                if requested_stage != reported_stage and now-requested_at > 1.25:
+                    return fail("合成同步阶段未显示，已关闭。")
             if rendered and exact and above:
                 if not verified:
                     print("本机原生演示就绪：未接管，未读取屏幕，无输入命中区。", flush=True)
                     verified = True
                 return True
-            if verified or time.monotonic()-started >= min(8, seconds-1):
+            if verified or now-max(started, fixture_start_at if fixture else started) >= min(8, seconds-1):
                 return fail("未能核实演示显示器范围、置顶或程序生成画面，已关闭。")
             return True
 
         timers.append(GLib.timeout_add(150, check))
-        timers.append(GLib.timeout_add(int(seconds*1000), close))
+        timers.append(GLib.timeout_add(max(1,math.ceil((deadline-time.monotonic())*1000)), close))
         timers.extend(GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, n, close)
                       for n in (signal.SIGINT, signal.SIGTERM))
         print("仅本机效果演示，未接管。完全鼠标穿透，到期自动关闭；也可在启动终端按 Ctrl+C。", flush=True)
@@ -271,12 +318,13 @@ def main():
     parser.add_argument("--seconds", type=int, default=18, help="演示持续 5–45 秒，无法无限期启用")
     parser.add_argument("--demo-phase", choices=_PHASES, default="acting",
                         help="仅预览不同文字状态，所有画面始终标记未接管")
+    parser.add_argument("--fixture-start-at",type=float,help="仅供隔离双窗演练：本机共用单调时钟起点")
     parser.add_argument("--reduce-motion", action="store_true", help="只显示静态光场")
     args = parser.parse_args()
     if not 5 <= args.seconds <= 45:
         parser.error("--seconds 必须在 5–45 之间")
     try:
-        run(args.seconds, args.demo_phase, args.reduce_motion)
+        run(args.seconds, args.demo_phase, args.reduce_motion, args.fixture_start_at)
     except (RuntimeError, OSError, ValueError) as exc:
         parser.exit(2, str(exc) + "\n")
 
