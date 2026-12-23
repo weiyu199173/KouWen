@@ -102,6 +102,7 @@
   const briefNodes=new Map();
   let briefFrame=null;
   let detailCardKey=null, detailEvidence=null, teamDetailSignature='';
+  let persistedHistory=null,historySelected=null;
   const teamRootNames={'awaiting-receipt':'待本机收件','received':'已收本机请求','working':'主智能体工作中',
     reviewing:'主智能体汇总中','settled':'本机演练已汇总','unconfirmed':'整树结果未核实','withdrawn-locally':'本机已撤回'};
   const childStates={created:'官方子会话已创建；尚不证明工作',working:'模型步骤进行中',
@@ -205,6 +206,7 @@
     petView=mode;$('panel').dataset.petView=mode;
     $('task-list-view').hidden=mode!=='tasks';
     if(mode==='tasks'){
+      historySelected=null;
       $('task-history-detail').hidden=true;
       $('task-history-detail').textContent='';
     }
@@ -223,10 +225,24 @@
   }
   const briefTitle=c=>c.title+(c.current&&sameTextTurn(c,nativeTextSummary)&&nativeTextSummary.summary?
     ' · '+nativeTextSummary.summary:'')+' · 本窗 '+c.ordinal+(c.revision===null?'':' / 修订 '+c.revision);
+  const sameHistoryRecord=(a,b)=>a?.kind==='dsh'&&a.taskId===b.taskId&&a.revision===b.revision&&a.turn===b.turn;
+  function paintHistoryDetail(){
+    if(!historySelected)return;
+    const row=persistedHistory?.records.find(r=>r.key===historySelected);
+    if(!row){historySelected=null;$('task-history-detail').hidden=true;put('task-history-detail','');return;}
+    $('task-history-detail').hidden=false;
+    put('task-history-detail',window.XukongTaskBriefing.historyDetail(row));
+  }
+  function inspectHistory(key){
+    if(!persistedHistory?.records.some(r=>r.key===key))return;
+    showMode('tasks');historySelected=key;paintHistoryDetail();
+  }
   function inspectCard(key){
     const card=briefModel?.select(key);
     if(!card)return;
     if(card.current){showMode('detail',false);detailCardKey=card.key;paintBoundDetail();focusReadout();return;}
+    const persisted=persistedHistory?.records.find(r=>sameHistoryRecord(card,r));
+    if(persisted){inspectHistory(persisted.key);return;}
     showMode('tasks');
     $('task-history-detail').hidden=false;
     put('task-history-detail',briefTitle(card)+'：'+card.summary+'。这是本窗口先前观察到的状态；当前没有可核对的完整记录，不会打开继任任务。');
@@ -348,18 +364,30 @@
     queuedBriefs=v.queued;
     if(parent.hidden!==hidden)parent.hidden=hidden;
     const stableCards=cards=>cards.map(({remainingMs,progress,rate,...c})=>c);
-    const listSig=JSON.stringify(stableCards(v.records));
+    const historyRows=(persistedHistory?.records||[]).filter(r=>!v.records.some(c=>c.current&&sameHistoryRecord(c,r)));
+    const currentRows=v.records.filter(c=>!historyRows.some(r=>sameHistoryRecord(c,r)));
+    const listSig=JSON.stringify([stableCards(currentRows),historyRows,persistedHistory?.scope]);
     if(listSig!==listSignature){
       listSignature=listSig;structural=true;
-      $('observed-task-list').replaceChildren(...v.records.map(c=>{
+      const rows=currentRows.map(c=>{
         const row=document.createElement('button');row.type='button';
         row.textContent=(c.team?'DSH 本机团队委托 · ':'')+briefTitle(c)+' · '+c.summary+(c.current?'（当前）':'（本窗先前状态）');
         row.onclick=e=>{if(e.isTrusted)inspectCard(c.key)};return row;
-      }));
+      });
+      for(const r of historyRows){
+        const row=document.createElement('button');row.type='button';
+        row.textContent=window.XukongTaskBriefing.historyTitle(r)+' · '+window.XukongTaskBriefing.historyStatus(r)+'（本机历史）';
+        row.onclick=e=>{if(e.isTrusted)inspectHistory(r.key)};rows.push(row);
+      }
+      $('observed-task-list').replaceChildren(...rows);
     }
     if(!frameOnly||structural){
-      put('task-list-hint',v.records.length?'本窗已观察 '+v.records.length+' 项，'+queuedBriefs+' 条待显示；不是完整跨会话任务历史。':
-        '当前还没有可核对的任务；完整任务历史尚未接入。');
+      put('task-list-hint',persistedHistory?
+        '本机历史 '+historyRows.length+' 项；本窗 '+currentRows.length+' 项，'+queuedBriefs+' 条待显示。'+
+          (persistedHistory.hasMore?'尚有更早本机记录未显示。':'')+'历史不会自动续办。':
+        v.records.length?'本窗已观察 '+v.records.length+' 项，'+queuedBriefs+' 条待显示；本机历史暂不可核对。':
+        '当前还没有可核对的任务；本机历史暂不可核对。');
+      paintHistoryDetail();
       $('task-list-current').hidden=!shownTask;
       paintBoundDetail();syncShortcuts();
     }
@@ -370,6 +398,9 @@
   }
   function hostObservation(snapshot){
     if(!briefModel)return;
+    const nextHistory=window.XukongTaskBriefing.historyFact(snapshot.dshTaskHistory);
+    if(historySelected&&persistedHistory?.scope!==nextHistory?.scope){historySelected=null;$('task-history-detail').hidden=true;put('task-history-detail','');}
+    persistedHistory=nextHistory;
     shownTask=Boolean(snapshot.dshTask||snapshot.taskId||
       (snapshot.receiptCurrent===true&&snapshot.receipt?.taskId));
     const fact=window.XukongTaskBriefing.textFact(snapshot);
@@ -392,6 +423,7 @@
     shownTask=false;
     detailEvidence=null;
     nativeTextFact=nativeTextSummary=pendingTextBrief=null;
+    persistedHistory=historySelected=null;
     if(split){$('task-history-detail').hidden=true;put('task-history-detail','');paintBriefs();}
   }
   if(split){

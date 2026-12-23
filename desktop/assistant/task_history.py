@@ -224,5 +224,5 @@ def list_recent(app,project,*,limit=_LIMIT):
                     or normalized and status in ("observing","withdrawn") and normalized["status"]!="observing"):return None
                 records.append(dict(ordinal=ordinal,taskId=task_id,revision=revision,turn=turn,kind=kind,receiver=receiver,
                     status=status,events=parsed,team=normalized,observedAt=observed_at))
-        return {"schema":1,"records":records,"hasMore":len(rows)>limit}
+        return {"schema":1,"records":records,"hasMore":len(rows)>limit,"_epoch":epoch}
     except (OSError,ValueError,TypeError,sqlite3.Error):return None

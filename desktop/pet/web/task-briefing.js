@@ -501,7 +501,79 @@
     // bridge must keep its read sequence increasing, including reconnect.
     return Object.freeze({ingest,view,admit,dismiss,select,confirmDshRevoked,reset:clear});
   }
-  const api=Object.freeze({create,textFact,teamFact});
+  // Persisted records describe real prior observations only. They never
+  // enter projectFacts(), the live brief queue, or any action/Stop route.
+  const historyStates=new Set(['observing','reply','failed','withdrawn']);
+  const historyTextLabels={accepted:'本机接收',handoff:'本机私管交接',sdk_received:'官方SDK本机收件',
+    model_step:'模型步骤开始',text_formed:'公开文字形成',reply:'曾收到完整文字回执',failed:'未取得完整文字回执'};
+  const historyRootNames={received:'收件',working:'模型步骤',reviewing:'汇总',settled:'文字已汇总',
+    unconfirmed:'未完整核实','withdrawn-locally':'本机撤回'};
+  const historyChildNames={created:'已创建',working:'先前见工作中',settled:'子运行已返回',failed:'未正常结束'};
+  const historyTaskNames={pending:'待办',in_progress:'先前见已领办',completed:'官方账本登记完成（非外部效果核验）',deleted:'已移除'};
+  const keyOf=(scope,r)=>[scope,r.taskId,r.revision,r.turn].join(':');
+  function historyFact(h){
+    if(!h||h.schema!==1||!isId(h.scope,ID32)||typeof h.hasMore!=='boolean'||!Array.isArray(h.records)||h.records.length>20)return null;
+    const records=[],seen=new Set(),ordinals=new Set();let last=Infinity;
+    for(const r of h.records){
+      if(!r||!isRevision(r.ordinal)||r.ordinal>=last||ordinals.has(r.ordinal)||!isId(r.taskId,ID32)||
+        !isRevision(r.revision)||!isRevision(r.turn)||!['text','team'].includes(r.kind)||
+        !['local_fixture','deepseek'].includes(r.receiver)||!historyStates.has(r.status)||
+        !Number.isSafeInteger(r.observedAt)||r.observedAt<0||!Array.isArray(r.events)||r.events.length<1||r.events.length>6)return null;
+      let rank=-1;
+      for(const [i,stage] of r.events.entries()){
+        const n=textRank(stage);
+        if(n<0||n<=rank||i===0&&n!==0||rank>=5||r.kind==='team'&&['sdk_received','model_step','text_formed'].includes(stage))return null;
+        rank=n;
+      }
+      const status=r.events.at(-1)==='reply'?'reply':r.events.at(-1)==='failed'?'failed':'observing';
+      if(r.status==='withdrawn'?status!=='observing':status!==r.status)return null;
+      const key=keyOf(h.scope,r);if(seen.has(key))return null;
+      let team=null;
+      if(r.team!==null){
+        if(r.kind!=='team')return null;
+        // Schema adapter only, never a live Host snapshot or approval:
+        // validate the actual last observed historical turn with the exact
+        // existing Team schema, then expose only an explicitly historical copy.
+        team=teamFact({dshTextOnly:true,dshTeamMode:true,dshTextReceiver:r.receiver,
+          taskId:null,receiptCurrent:false,dshTask:{taskId:r.taskId,revision:r.revision,paused:false},
+          phase:status==='reply'?'done':status==='failed'?'error':'thinking',
+          replySource:status==='reply'?'dsh_text_reply':status==='failed'?'dsh_text_failed':null,
+          dshTextTurn:{taskId:r.taskId,revision:r.revision,turn:r.turn,status:status==='observing'?'waiting':status,
+                       events:r.events.map((stage,i)=>({sequence:i+1,stage}))},dshTeamTurn:r.team});
+        if(!team)return null;
+        team={...team,observedOnly:true};
+      }
+      if(r.kind==='team'&&status==='reply'&&!team)return null;
+      records.push({key,ordinal:r.ordinal,taskId:r.taskId,revision:r.revision,turn:r.turn,kind:r.kind,
+        receiver:r.receiver,status:r.status,events:[...r.events],team,observedAt:r.observedAt});
+      last=r.ordinal;seen.add(key);ordinals.add(r.ordinal);
+    }
+    return {scope:h.scope,records,hasMore:h.hasMore};
+  }
+  function historyTitle(r){
+    return (r.receiver==='local_fixture'?'本机虚构':'DSH')+(r.kind==='team'?' 团队':' 文字')+
+      '记录 '+r.ordinal+' / 修订 '+r.revision+' / 轮 '+r.turn;
+  }
+  function historyStatus(r){
+    if(r.status==='observing')return '先前观察到进行中；当前结果未知，未自动恢复或重发。';
+    if(r.status==='withdrawn')return '本机曾撤回；已送达内容仍需核对。';
+    if(r.status==='failed')return '未取得完整结果；可能已发送，不要自动重试。';
+    return r.kind==='team'?'团队文字汇总曾返回；非外部效果核验。':'文字答复曾返回；非电脑操作回执。';
+  }
+  function historyDetail(r){
+    const lines=[historyTitle(r),historyStatus(r),'先前真实本机记录；不会开启继任任务、恢复执行或发出授权。',
+      '观察时间：'+new Date(r.observedAt*1000).toLocaleString(),'本机阶段：'+r.events.map(e=>historyTextLabels[e]).join(' → ')];
+    if(r.team){
+      lines.push('官方 Team 最后所见：'+(historyRootNames[r.team.rootState]||'未核实'));
+      for(const c of r.team.children)lines.push(childName(c.id)+'：'+historyChildNames[c.state]+
+        '；任务：'+(c.taskIds.map(taskName).join('、')||'无已观察领办'));
+      for(const t of r.team.teamTasks)lines.push(taskName(t.teamTaskId)+' / 修订 '+t.teamTaskRevision+'：'+historyTaskNames[t.status]+
+        '；归属：'+(t.ownerId===null?'暂无领办':t.ownerId==='lead'?'主智能体':childName(t.ownerId))+
+        '；依赖：'+(t.blockedBy.map(taskName).join('、')||'无已登记依赖'));
+    }
+    return lines.join('\n');
+  }
+  const api=Object.freeze({create,textFact,teamFact,historyFact,historyTitle,historyStatus,historyDetail});
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.XukongTaskBriefing=api;
 })(globalThis);
