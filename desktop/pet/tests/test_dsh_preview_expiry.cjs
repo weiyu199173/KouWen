@@ -4,7 +4,8 @@ const script=fs.readFileSync(require('node:path').join(__dirname,'../web/task-re
 for(const mode of ['timer','suspended tab click'])test('private ticket expires with unchanged public offered snapshot / '+mode,()=>{
  let now=1,fire;
  const win={},els=new Map(),el=id=>{if(!els.has(id))els.set(id,{hidden:false});return els.get(id)};
- const doc={getElementById:el,hasFocus:()=>true,hidden:false};
+ el('panel').dataset={petView:'detail',detailOwner:'current'};el('appearance-settings').hidden=true;
+  const doc={getElementById:el,hasFocus:()=>true,hidden:false};
  vm.runInNewContext(script,{window:win,document:doc,performance:{now:()=>now},
    setTimeout:fn=>(fire=fn,1),clearTimeout:()=>{},Object});
  const id={taskId:'a'.repeat(32),revision:1},posts=[];

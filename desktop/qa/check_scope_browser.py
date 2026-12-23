@@ -152,8 +152,10 @@ class BrowserScope(unittest.TestCase):
         page.goto(origin + "/#" + self.server.token)
         get = page.locator
         get("#summon").click()
+        get("#pet-keyboard").click()
         get("#message").fill("DSH 虚构任务核对")
         get("#send").click()
+        get("#keyboard-detail").click()
         get("#dsh-preview-prepare").click()
         get("#dsh-preview-start").click()
         if mode is None:
@@ -321,8 +323,9 @@ class NativeSessionBrowser(unittest.TestCase):
                 page.goto(server.origin + '/#' + server.token)
                 get = page.locator
                 get('#summon').click()
+                get('#pet-keyboard').click()
                 get('#message').fill('DSH 虚构窗口')
-                for name in ('send','dsh-preview-prepare','dsh-preview-start','dsh-scope-input'):
+                for name in ('send','keyboard-detail','dsh-preview-prepare','dsh-preview-start','dsh-scope-input'):
                     get('#' + name).click()
                 expect(get('#dsh-scope-detail')).to_contain_text('隔离验收-合成图及模拟输入')
                 get('#dsh-scope-grant').click()

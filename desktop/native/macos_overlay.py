@@ -41,11 +41,16 @@ def validated_layout(message):
         d = json.loads(message)
     except ValueError:
         return None
-    if not isinstance(d, dict) or set(d) != {"w", "h", "scale", "areas"}:
+    if not isinstance(d, dict) or set(d) not in ({"w", "h", "scale", "areas"},
+                                               {"w", "h", "scale", "areas", "focus"}):
         return None
     w, h, scale, areas = (d[k] for k in ("w", "h", "scale", "areas"))
     if not (number(w) and number(h) and w >= 1 and h >= 1 and number(scale)
             and scale == 1 and isinstance(areas, list) and len(areas) <= 10):
+        return None
+    focus=d.get("focus",[])
+    if (not isinstance(focus,list) or len(focus)>2 or
+            any(type(i) is not int or not 0<=i<len(areas) for i in focus) or len(set(focus))!=len(focus)):
         return None
     out = []
     for b in areas:
@@ -170,12 +175,12 @@ LAYOUT_BODY = r"""
   // Three separate visible brief cards. No rectangle for the transparent
   // dock or gaps between adjacent buttons/cards.
   const briefNodes=()=>Array.from(document.querySelectorAll('#task-briefs > .pet-brief')).slice(0,3);
-  let scheduled = false, old = '';
+  let scheduled = false, old = '', movingUntil=0;
   function layout() {
     scheduled = false;
     const w = innerWidth, h = innerHeight;
     const nodes=rects.map(id=>document.getElementById(id)).concat(briefNodes());
-    const areas = nodes.flatMap(node => {
+    const entries = nodes.flatMap(node => {
       if (!node || node.hidden || node.closest('[hidden]')) return [];
       const b = node.getBoundingClientRect();
       const l = Math.max(0, b.left), t = Math.max(0, b.top);
@@ -183,15 +188,27 @@ LAYOUT_BODY = r"""
       if (r <= l || end <= t) return [];
       const u = Math.min(r-l,end-t)/2;
       const radius = node.id==='summon' ? u : Math.min(u, ['panel','reminder'].includes(node.id)?20:14);
-      return [[l,t,r,end,radius]];
+      return [{area:[l,t,r,end,radius],focus:['panel','pet-keyboard'].includes(node.id)}];
     });
-    const row = JSON.stringify({w,h,scale:visualViewport?.scale ?? 1,areas});
+    const areas=entries.map(e=>e.area);
+    const focus=entries.flatMap((e,i)=>e.focus?[i]:[]);
+    const row = JSON.stringify({w,h,scale:visualViewport?.scale ?? 1,areas,focus});
     if (row !== old) {
       window.webkit.messageHandlers.xukongOverlayLayout.postMessage(row);
       old = row;
     }
+    if(performance.now()<movingUntil)sched();
   }
   function sched() { if (!scheduled) {scheduled = true; requestAnimationFrame(layout);} }
+  // Re-read each short transform transition, not just its DOM attribute.
+  // XShape follows the actual moving card; the gaps remain transparent.
+  addEventListener('transitionrun',e=>{
+    if(e.propertyName==='transform'&&e.target?.classList?.contains('pet-brief')){
+      movingUntil=performance.now()+350;sched();
+    }
+  },true);
+  addEventListener('transitionend',sched,true);
+  addEventListener('transitioncancel',sched,true);
   addEventListener('resize',sched);
   addEventListener('xukong-overlay-reflow',()=>{old='';sched()});
   visualViewport?.addEventListener('resize',sched);

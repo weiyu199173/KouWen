@@ -294,12 +294,13 @@
     if(historyButton)historyButton.hidden=!scope;
   }
   if(historyButton&&historyText&&historyPanel){
-    const open=()=>!document.hidden&&!document.getElementById('panel').hidden&&historyPanel.open;
+    const open=()=>{const panel=document.getElementById('panel'),mode=panel.dataset?.petView;
+      return !document.hidden&&!panel.hidden&&(!mode||mode==='detail')&&panel.dataset?.detailOwner!=='stale'&&historyPanel.open};
     historyPanel.addEventListener('toggle',()=>{if(!open())clearHistory()});
     document.addEventListener('visibilitychange',()=>{if(document.hidden)clearHistory()});
     window.addEventListener('pagehide',()=>bindHistory(null));
     if(typeof MutationObserver!=='undefined')new MutationObserver(clearHistory)
-      .observe(document.getElementById('panel'),{attributes:true,attributeFilter:['hidden']});
+      .observe(document.getElementById('panel'),{attributes:true,attributeFilter:['hidden','data-pet-view','data-detail-owner']});
     window.addEventListener('xukong-pet-focus-lost',clearHistory);
     historyButton.onclick=async event=>{
       if(!event.isTrusted||!historyScope||!open())return;

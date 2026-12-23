@@ -78,9 +78,9 @@
     if(!Number.isFinite(ttl)||ttl<=0)throw new TypeError('invalid briefing duration');
     const records=new Map(), retired=new Set();
     let scope=null, highest=0, currentKey=null, lineage=null, revision=null;
-    let visible=[], tick=null, held=false, generation=0;
+    let visible=[], tick=null, held=false, generation=0, ordinal=0;
     function clear(){
-      generation++;records.clear();retired.clear();visible=[];currentKey=lineage=revision=null;scope=null;held=false;
+      generation++;ordinal=0;records.clear();retired.clear();visible=[];currentKey=lineage=revision=null;scope=null;held=false;
     }
     const keyOf=f=>JSON.stringify([generation,f.kind,f.taskId,f.revision]);
     const laneOf=f=>JSON.stringify([f.kind,f.taskId]);
@@ -133,11 +133,11 @@
       // A terminal local receipt and an exact paused DSH revision cannot
       // become active merely because a stale sampled state arrives late.
       if(r&&(r.kind==='local'&&Object.hasOwn(finalLocal,r.status)&&Object.hasOwn(activeLocal,fact.status)||
-             r.kind==='dsh'&&r.status==='paused'&&fact.status!=='paused')){
+             r.kind==='dsh'&&(['paused','revoked'].includes(r.status)&&fact.status!==r.status))){
         currentKey=null;fill();return true;
       }
       if(!r){
-        r={...fact,key:k,closed:false,left:ttl};
+        r={...fact,key:k,ordinal:++ordinal,closed:false,left:ttl};
         records.set(k,r);
       }else if(r.status!==fact.status){
         // Same state repeated by polling is silent. A new truthful state
@@ -154,12 +154,13 @@
       const current=r.key===currentKey;
       const historical=current||
         (r.kind==='local'&&Object.hasOwn(finalLocal,r.status)||
-         r.kind==='dsh'&&['text-reply','previewed','expired','cancelled','unavailable','paused'].includes(r.status));
+         r.kind==='dsh'&&['text-reply','previewed','expired','cancelled','unavailable','paused','revoked'].includes(r.status));
       // These are observations within this page, not task ledger rows.
       // No authorization/review ticket, original text or project content is
       // retained. An old pending hint must not look like current authority.
       return Object.freeze({
-        key:r.key,kind:r.kind,taskId:r.taskId,revision:r.revision,
+        key:r.key,kind:r.kind,taskId:r.taskId,revision:r.revision,ordinal:r.ordinal,
+        remainingMs:r.fixed?null:Math.max(0,r.left),
         status:historical?r.status:'stale',title:r.title,
         summary:historical?(current?r.summary:'曾观察：'+r.summary):'该任务已不在本页当前状态中；需重新核对，旧授权不再作为依据。',
         fixed:r.fixed,current
@@ -184,10 +185,24 @@
       if(changed)r.closed=true;
       fill();return changed;
     }
+    // Only the exact in-time successful acknowledgement of this page's own
+    // dsh_stop request may call this. It is display evidence, not a new
+    // permission, input receipt, or assertion that prior effects were undone.
+    function confirmDshRevoked(key,owner,now=performance.now()){
+      advance(now);
+      const r=records.get(key);
+      if(!r||r.kind!=='dsh'||!owner||r.taskId!==owner.taskId||r.revision!==owner.revision||
+         r.status==='revoked')return false;
+      r.status='revoked';r.summary='本机已撤销此委托；先前送达的请求或操作仍需核对。';
+      r.fixed=true;r.closed=false;r.left=ttl;
+      if(currentKey===key)currentKey=null;
+      // Do not allow a stale later poll to resurrect this exact revision.
+      fill();return true;
+    }
     function select(key){return card(records.get(key));}
     // Sequence high-water is intentionally retained across reset. The
     // bridge must keep its read sequence increasing, including reconnect.
-    return Object.freeze({ingest,view,dismiss,select,reset:clear});
+    return Object.freeze({ingest,view,dismiss,select,confirmDshRevoked,reset:clear});
   }
   const api=Object.freeze({create});
   if(typeof module==='object'&&module.exports)module.exports=api;

@@ -43,6 +43,10 @@ class WindowBoundary(unittest.TestCase):
         self.assertFalse(hits(100,94,areas))  # actual inter-card gap
         self.assertFalse(hits(7,250,areas))  # no full dock rectangle
         self.assertIsNone(validated_layout(json.dumps(dict(w=388,h=540,scale=1,areas=rects+[orb]*3))))
+        row=dict(w=388,h=540,scale=1,areas=rects,focus=[1,2])
+        self.assertIsNotNone(validated_layout(json.dumps(row)))
+        for malformed in ([False],[8],[1,1],[1,2,3]):
+            self.assertIsNone(validated_layout(json.dumps(row|{'focus':malformed})))
 
     def test_script_guard_is_exact_and_precedes_any_listener(self):
         import subprocess

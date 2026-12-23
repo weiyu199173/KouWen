@@ -6,6 +6,7 @@ function owner(mode='input'){
   let now=1, tick=0, onRead;
   const timers=new Map(), els=new Map(), posts=[];
   const el=id=>{if(!els.has(id))els.set(id,{hidden:false});return els.get(id)};
+  el('panel').dataset={petView:'detail',detailOwner:'current'};el('appearance-settings').hidden=true;
   const doc={getElementById:el,hasFocus:()=>true,hidden:false},win={};
   vm.runInNewContext(script,{window:win,document:doc,performance:{now:()=>now},
     setTimeout:(fn,ms)=>{timers.set(++tick,{fn,ms});return tick},clearTimeout:i=>timers.delete(i)});
@@ -62,5 +63,16 @@ test('late private read cannot restore a withdrawn or changed view',()=>{
   for(const leave of [v=>v.api.leaveDshPreview(), v=>v.draw('ready',{...v.id,revision:2})]){
     const v=owner();leave(v);const n=v.posts.length;
     v.finish('finished','user_verified');assert.equal(v.brief(),'');assert.equal(v.posts.length,n);
+  }
+});
+
+test('private late scope read cannot answer while another panel hides the genuine review',()=>{
+  for(const hide of [v=>{v.el('panel').dataset.petView='settings';v.el('appearance-settings').hidden=false},
+                     v=>{v.el('panel').dataset.petView='tasks'},
+                     v=>{v.el('panel').dataset.detailOwner='stale'}]){
+    const v=owner();hide(v);const count=v.posts.length;
+    v.finish('finished','user_verified',{presenceId:'f'.repeat(32)});
+    assert.equal(v.brief(),'');
+    assert.equal(v.posts.length,count);
   }
 });

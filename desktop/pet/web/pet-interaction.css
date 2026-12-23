@@ -16,8 +16,9 @@
 #pet-shortcuts #voice[aria-pressed=mixed]{border-color:#bb9a6b}
 #pet-shortcuts button:disabled{opacity:.64}
 .dockline{align-items:center;gap:6px}
-#task-briefs{width:min(286px,100%);display:flex;flex-direction:column;align-items:flex-end;gap:5px;pointer-events:none}
-.pet-brief{display:flex;width:100%;max-width:100%;min-width:0;min-height:47px;align-items:stretch;overflow:hidden}
+#task-briefs{width:min(286px,100%);display:flex;flex-direction:column;align-items:flex-end;gap:10px;pointer-events:none}
+.pet-brief{display:flex;width:100%;max-width:100%;min-width:0;min-height:47px;align-items:stretch;overflow:hidden;
+ transform:translateY(var(--brief-rise,0px));opacity:var(--brief-opacity,1)}
 .pet-brief-main{flex:1;text-align:left;min-width:0;min-height:38px;padding:6px 8px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:1px}
 .pet-brief-title{font-size:12px;font-weight:650;line-height:1.25}
 .pet-brief-summary{font-size:11px;line-height:1.2;color:inherit;opacity:.82;text-overflow:ellipsis;white-space:nowrap;max-width:100%;overflow:hidden}
@@ -26,7 +27,7 @@
 .pet-brief button:hover,#pet-shortcuts button:hover{background:rgba(255,255,255,.2)}
 #task-briefs[hidden]{display:none!important}
 @media(prefers-reduced-motion:no-preference){
- body:not([data-appearance-reduce=true]) .pet-brief{animation:brief-arrival .18s ease-out}
+ body:not([data-appearance-reduce=true]) .pet-brief{animation:brief-arrival .18s ease-out;transition:transform .23s linear,opacity .23s linear}
  @keyframes brief-arrival{from{opacity:.25}to{opacity:1}}
 }
 #voice-card{max-width:min(286px,100%);padding:7px 10px;font-size:12px;line-height:1.35}
@@ -60,3 +61,17 @@ html[data-glass-scene=night] :is(#pet-shortcuts button,.pet-mini-glass,.pet-brie
 @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){#pet-shortcuts button,.pet-mini-glass,.pet-brief{background-color:rgb(253 251 249 / var(--pearl-opacity,.32))}html[data-glass-scene=night] :is(#pet-shortcuts button,.pet-mini-glass,.pet-brief){background-color:rgb(15 18 30 / var(--pearl-opacity,.78))}}
 @media(prefers-reduced-transparency:reduce){#pet-shortcuts button,.pet-mini-glass,.pet-brief{background:rgb(253 251 249)}html[data-glass-scene=night] :is(#pet-shortcuts button,.pet-mini-glass,.pet-brief){background:rgb(15 18 30)}}
 @media(forced-colors:active){#pet-shortcuts button,.pet-mini-glass,.pet-brief,html[data-glass-scene=night] :is(#pet-shortcuts button,.pet-mini-glass,.pet-brief){background:Canvas;color:CanvasText}}
+
+/* The independent mic/stop notice must fit beside a compact or settings view. */
+#voice-card:not([hidden]) + #panel{max-height:calc(100vh - 190px)}
+@media(max-height:350px){#voice-card:not([hidden]) + #panel{max-height:calc(100vh - 125px)}}
+
+/* A card identifies only its own task. Never show unrelated general replies
+   or present another task's approval under a stale card's identity. */
+#task-bound-summary{font-size:13px;color:var(--glass-ink);overflow-wrap:anywhere;white-space:pre-wrap;padding:7px 9px;margin:4px 0;border:1px solid #d7b57bad;border-radius:10px}
+#panel[data-detail-owner=dsh-summary] #conversation-view > :not(#dsh-preview){display:none!important}
+#panel[data-detail-owner=dsh-summary] #panel-controls,#panel[data-detail-owner=dsh-summary] #panel-scroll > :not(header):not(#conversation-view):not(#task-bound-summary){display:none!important}
+#panel[data-detail-owner=stale] #conversation-view,#panel[data-detail-owner=stale] #panel-controls,#panel[data-detail-owner=stale] #panel-scroll > :not(header):not(#task-bound-summary){display:none!important}
+
+@media(prefers-reduced-motion:reduce){.pet-brief{transform:none!important}}
+body[data-appearance-reduce=true] .pet-brief{transform:none!important;transition:none!important}

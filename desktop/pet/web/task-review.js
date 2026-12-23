@@ -175,7 +175,12 @@
     if(expireUnused())renderPreview();else armExpiry();
   }
   const same=(a,b)=>a&&b&&a.taskId===b.taskId&&a.revision===b.revision;
-  const visible=()=>!document.hidden&&!$('panel')?.hidden&&document.hasFocus();
+  const reviewPane=()=>{
+    const panel=$('panel'),mode=panel?.dataset?.petView;
+    return !panel?.hidden&&(!mode||mode==='detail')&&panel?.dataset?.detailOwner!=='stale'&&
+      $('appearance-settings')?.hidden!==false;
+  };
+  const visible=()=>!document.hidden&&reviewPane()&&document.hasFocus();
   function leaveDshPreview(){
     clearPermission();pressed=null;pending=null;
     const old=local;local=null;armExpiry();
@@ -246,7 +251,7 @@
   const scopes={point:'只在本机核对已许可的测试窗、语音时间和窗内指针；不点击，不发送',local:'只在本机看一张，不发送、不输入',send:'发送至列出的接收方；只指示，禁止系统输入',
                 input:'允许发送；每笔系统输入仍需在这里单独核对，拒绝即不投递'};
   const owned=()=>!!(view?.scopeAvailable===true&&local?.used&&bound&&same(bound,local.id)&&['awaiting_permissions','scoped'].includes(view?.status)&&
-                        !document.hidden&&!$('panel')?.hidden);
+                        !document.hidden&&reviewPane());
   function expirePermission(){
     if(!permission||!scopeUntil||performance.now()<scopeUntil)return false;
     const old=permission;clearPermission();

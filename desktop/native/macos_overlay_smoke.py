@@ -36,9 +36,12 @@ if __name__ == "__main__":
             w,h,areas=validated_layout(tab.evaluate("window.layouts.at(-1)"))
             assert (w,h,len(areas))==(376,494,1)
             assert not hits(20,20,areas) and hits(315,430,areas)
-            tab.get_by_role("button",name="小黑洞：待命，打开对话").click()
-            tab.wait_for_function("window.layouts.length===2")
-            assert len(validated_layout(tab.evaluate("window.layouts.at(-1)"))[2])==2
+            tab.locator("#summon").click()
+            tab.wait_for_function("JSON.parse(window.layouts.at(-1)).areas.length===4")
+            assert tab.locator("#panel").is_hidden()
+            tab.locator("#pet-keyboard").click()
+            tab.wait_for_function("JSON.parse(window.layouts.at(-1)).areas.length===5")
+            assert tab.locator("#panel").get_attribute("data-pet-view")=="keyboard"
             tab.evaluate("""() => XukongPet.render({phase:'acting',taskId:'one',x:30,y:40})""")
             assert tab.locator("#agent-pointer").is_hidden()
             tab.evaluate("""() => __xukongMacPointer({taskId:'wrong',x:31,y:41})""")
