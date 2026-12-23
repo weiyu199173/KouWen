@@ -391,3 +391,21 @@ python3 -B -m unittest discover -s site -p 'test*.py'
 1. 下次按 START-HERE.md 锁定最新 origin/main 后另开分支。先跑 `python3 -B -m unittest -v desktop.qa.check_scope_browser.BrowserScope.test_one_approved_step desktop.qa.check_scope_browser.NativeSessionBrowser.test_native_session_uses_identity_only`，再跑 `python3 -B -m unittest -v desktop.qa.check_scope_browser`。最后整组 7/9。第一例等待单步拒绝按钮时仍隐藏，第二例页面结束但模拟 Tab 为 0 次，预期 1 次。第二例曾单跑通过。另一次跟踪在 visual_progress._begin 提交时见 SQLite OperationalError，未证实同因。先对照单跑与并行回归，记录授权阶段、前台检查、存活应答和档案占用，不记录画面或凭据。不得放宽停止条件、降低断言或自动重试输入。
 2. 隔离结果。python3 -B -m unittest 后接 desktop.dsh_visual.test_scope_access desktop.dsh_visual.test_pet_scope desktop.dsh_visual.test_pet_handoff desktop.dsh_visual.test_scope_relay 当时 40/40，新增 test_scope_access.Provisioning 单跑 2/2。python3 -B scripts/verify_p0_joint.py 共 369，366 通过，真实语音两项和私有 X11 一项未验。node --test desktop/pet/tests/*.cjs 154/154，python3 -B desktop/qa/source_check.py 39/39，packages/xk-agent 中 npm test 10/10。固定服务测试替换连接，仅走本机。
 3. 修复后按上一节在单屏 Windows 11 和 macOS 复测身份，再运行 `python3 -B -m desktop.qa.native_scope_session`。使用虚构窗口和目标，按原页提示三秒内切回，分新任务检查本地、发送、逐步确认与切错窗口撤回。仅取真实窗口身份，合成图、本机收件器和模拟输入计数不能替代真实设备与服务验收。Linux 未验原生窗口。真实权限与费用仍需明确授权。回退先停会话，再反向提交本次合并（保留第一父提交），不重放未知输入。
+
+### 2.2 分支复核，短读取冲突已复现，浏览器仍未通过
+
+基线 70165e3456490c64104d98002f5e4317f977a9f5，分支 agent/dev-82cd70af13/scope-contention。8df9984 修复已持写锁的关联任务启动及进行中状态提交遇到短读取就失败的问题。旧代码运行新增 test_short_reader_at_linked_checkpoint_commit 报 database is locked。现在只在上述元数据提交给读者 20ms 收尾，长期占用仍回滚。未改写锁获取、停止、授权、输入、终态、画面或模型时限。未验真实系统和服务。
+
+- 原两项在改前单独运行 2/2。修后与 Chromium 并行时 P0 四模块失败（visual_progress、delegation、owner_lifetime、joint_admission），浏览器 7/9。第二轮前半与 P0 重叠，原两项通过，拒绝和发送失败。完全分开执行 python3 -B scripts/verify_p0_joint.py 共 371，368 通过，真实语音两项和私有 X11 未验。
+- 独跑 python3 -B -m unittest -v desktop.qa.check_scope_browser 为 6/9。关闭、拒绝和原生模拟均在单步提议前 finished/stopped，一张合成图，零模拟输入。前两项本机请求数为零，原生当时未取请求数。同命令前加 taskset -c 0,1 为 8/9，原生模拟批准后预览取消，未出现本轮结束，输入次数未核实。不能由成功轮次推断已修复。另一次临时计时中拒绝与批准均通过，live 检查曾耗时 66ms，尚未证明具体超时位置。
+- 下步从此分支对照最新 main，分别查 VisualModel.admit / permit_http 的 50ms 校验与页面批准后的失联或回执撤回，仅记录脱敏阶段和耗时。不要因等待失败放宽校验、重发输入或改验收。完成后继续前节的双平台验证。回退先停会话，再逆序反向提交本分支，不重放输入。
+
+本轮浏览器诊断提交 e3be0d4。
+
+<a id="scope-merge-check"></a>
+### 2.2 短读冲突修复合入复核，未验收
+
+基线 70165e3456490c64104d98002f5e4317f977a9f5，分支 agent/dev-82cd70af13/scope-contention，代码 8df9984、诊断 e3be0d4，历史失败见 d3ef12c。按负责人条件复核，仅合入本阶段修复及测试记录。默认权限仍关闭，未发布。
+
+- 在同一代码版本上依次独立运行 python3 -B -m unittest -v desktop.qa.check_scope_browser（9/9，74.643 秒）、python3 -B scripts/verify_p0_joint.py（371 项中 368 通过，真实语音两项、私有 X11 一项未验）、相同 Chromium 整组（9/9，76.005 秒）。未调整时限或断言。合成画面、本机接收及模拟输入，未验正式服务与真实设备。
+- 这两轮没有复现上节的间歇失败。下一步仍需在负载下区分批准前停止与批准后撤回，核对发送前时限与页面回执，不自动重发、不放宽门槛。双平台验证按上文 scope-resume 执行。回滚时先停会话，再反向提交本次合并并保留第一父提交。

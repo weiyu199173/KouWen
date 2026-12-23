@@ -229,6 +229,56 @@ class LinkedVisual(unittest.TestCase):
         self.assertEqual(self.io.grab.call_count, first_grabs)
         self.io.send.assert_not_called()
 
+    def test_short_reader_at_linked_checkpoint_commit(self):
+        import threading
+        connect = sqlite3.connect
+
+        def with_reader(operation):
+            with closing(connect(self.app.path, check_same_thread=False)) as reader:
+                reader.execute("BEGIN")
+                reader.execute("SELECT count(*) FROM sqlite_master").fetchone()
+                release = threading.Timer(.003, reader.rollback)
+
+                def traced(*args, **kwargs):
+                    db = connect(*args, **kwargs)
+                    if "mode=rw" in str(args[0]):
+                        checkpoint = False
+
+                        def observe(sql):
+                            nonlocal checkpoint
+                            if "visual_checkpoint" in sql and sql.startswith(("INSERT", "UPDATE")):
+                                checkpoint = True
+                            if checkpoint and sql == "COMMIT":
+                                release.start()
+
+                        db.set_trace_callback(observe)
+                    return db
+
+                try:
+                    with patch.object(sqlite3, "connect", traced):
+                        result = operation()
+                    self.assertIsNotNone(release.ident)
+                    return result
+                finally:
+                    if release.ident is not None:
+                        release.join()
+
+        record, retired, _ = with_reader(lambda: visual_progress.begin_linked(self.app, self.task))
+        self.assertTrue(with_reader(lambda: record("waiting_model", live=True)))
+        self.assertFalse(retired())
+        self.io.send.assert_not_called()
+
+    def test_persistent_reader_rolls_back_linked_start(self):
+        with closing(sqlite3.connect(self.app.path)) as reader:
+            reader.execute("BEGIN")
+            reader.execute("SELECT count(*) FROM sqlite_master").fetchone()
+            with self.assertRaises(sqlite3.OperationalError) as error:
+                visual_progress.begin_linked(self.app, self.task)
+            self.assertEqual(error.exception.sqlite_errorcode, sqlite3.SQLITE_BUSY)
+            self.assertFalse(visual_progress.claimed_in(reader, self.task))
+        self.io.grab.assert_not_called()
+        self.io.send.assert_not_called()
+
     def test_own_terminal_receipt_is_not_an_active_effect_gate(self):
         record, retired, gate = visual_progress.begin_linked(self.app, self.task)
         self.assertTrue(record("stopped"))

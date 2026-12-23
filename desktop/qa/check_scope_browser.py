@@ -1,9 +1,27 @@
 """Optional real Chromium test. Synthetic display, temporary profile and loopback SDK only."""
+from contextlib import contextmanager
 import shutil
 import unittest
 
 from playwright.sync_api import sync_playwright, expect
 from desktop.dsh_visual import test_pet_scope
+
+
+@contextmanager
+def step_diagnostics(host, counters):
+    """Emit only lifecycle state and synthetic counts on a failed assertion."""
+    try:
+        yield
+    except Exception as error:
+        with host.lock:
+            attempt = host._pet_preview.attempt
+            scope = getattr(attempt, 'scope', None)
+            phase = getattr(scope, 'phase', None)
+            outcome = getattr(scope, 'outcome', None)
+            pending = getattr(scope, 'request_id', None) is not None
+        error.add_note(f"phase={phase} outcome={outcome} presence_pending={pending} "
+                       f"frames,requests,steps={counters()}")
+        raise
 
 
 class BrowserScope(unittest.TestCase):
@@ -84,7 +102,9 @@ class BrowserScope(unittest.TestCase):
         else:
             if mode == "input":
                 decline = get("#dsh-scope-decline")
-                expect(decline).to_be_visible(timeout=12000)
+                with step_diagnostics(self.host, lambda: (self.io.grab.call_count, len(self.api.seen),
+                                                         self.io.send.call_count)):
+                    expect(decline).to_be_visible(timeout=12000)
                 self.io.send.assert_not_called()
                 if decision == "close":
                     attempt = self.host._pet_preview.attempt
@@ -153,7 +173,9 @@ class NativeSessionBrowser(unittest.TestCase):
                     get('#' + name).click()
                 expect(get('#dsh-scope-detail')).to_contain_text('隔离验收-合成图及模拟输入')
                 get('#dsh-scope-grant').click()
-                get('#dsh-scope-accept').click()
+                with step_diagnostics(server.core, lambda: (counts['synthetic_frames'], 'n/a',
+                                                            counts['simulated_steps'])):
+                    get('#dsh-scope-accept').click()
                 expect(get('#dsh-scope-detail')).to_contain_text('本轮已结束', timeout=14000)
                 browser.close()
 
