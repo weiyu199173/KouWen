@@ -38,8 +38,22 @@
 
 - 原受影响集实际 `python3 -B -m unittest -v desktop.assistant.test_dsh desktop.assistant.test_dsh_feedback desktop.test_dsh_delegation_host desktop.dsh_visual.test_pet_handoff desktop.dsh_visual.test_authorization_boundaries` **71/71**。真实锁版 SDK、文本身份、撤回、准备/视觉权限、原入口故障反例保留。原整个桌宠 `node --test desktop/pet/tests/test_*.cjs` **205/205**；`cd packages/xk-agent && npm test` **10/10**（含 tsc、原图像/文字回环、撤销、预算）。集合重叠不相加，未做真实真机/真云测试。
 
-尚需 B 真实 Ubuntu GNOME/XWayland 窗口按此 QA 入口验点击、中文组字、短框、查看详情/固定泡/X、原退出及唯一本机真实 SDK 回环。真实模型、目录服务和费用、实体麦克风/屏幕输入、纯Wayland/Win/mac、2.2/2.3/2.6、R7 都未验。本轮独立分支，未改 CORE、TASKS 里程碑状态、原视觉资产或发布；回退不采用独立分支，保留正常原生离线壳与用户档案，不重放旧请求。下一步仅明确授权下的真实文本单项/随后独立语音来源适配，仍守 2.2 前置门。
+当时尚需 B 实机；核心原窗→本机锁 SDK 回环后经下节限定实测，X/右键退出此次仍未验。真实模型、目录服务和费用、实体麦克风/屏幕输入、纯Wayland/Win/mac、2.2/2.3/2.6、R7 都未验。本轮独立分支，未改 CORE、TASKS 里程碑状态、原视觉资产或发布；回退不采用独立分支，保留正常原生离线壳与用户档案，不重放旧请求。下一步仅明确授权下的真实文本单项/随后独立语音来源适配，仍守 2.2 前置门。
 
 ### 独审补齐私有 SDK 入口的假密钥拒绝
 
 首版 [eeb8754](https://github.com/weiyu199173/KouWen/commit/eeb8754f1250e3cb496a61448f2f3ac20264c10f) 已在正式 Linux native Host 拒绝保留假密钥直连；C 独审发现手工直接启动私有 Node bridge 并配置 native-text-only 时，若假密钥没有配本机端口，仍可能试图初始化正式 SDK。此次仅在 `withSession` 创建临时 SDK 目录/启动 Harness 前同样拒绝；保留旧入口配置，合法假密钥+已核回环端仍可用。新 SDK 单测先实际阻断 named mkdtemp 初始化原语，即使防线回退也不能启动 Harness 或外网；保留假密钥和前后空格两反例均按预期拒绝、创建 SDK 临时目录/调用/出站为0。重新运行锁版 SDK **11/11**（原10＋此反例）和 native text/QA **5/5**，单轮真SDK假收件/直接子退出0。无需重测无增量的角色或 UI，不改变本机真实窗口与真实外部服务尚未验收的状态。
+
+
+## 独立实机 B 核心通过（固定初版，不误写成后续防御差异实测）
+
+真实代码 [eeb8754](https://github.com/weiyu199173/KouWen/commit/eeb8754f1250e3cb496a61448f2f3ac20264c10f)、Git tree `c484055cf36fc25cc2f61f5b9ae49c21981aaf02`。同一 Ubuntu GNOME Wayland/XWayland 真正原生小黑洞；在本机独立临时工作树下载并核官方 Node x64 SHA、Node 24.22.3/npm 11.19.1，仅安装原锁667包，lock SHA未改；`node cli.ts --check-install` 实际 `failed=[]`、`dshStarted=false`。没有全局安装，没有读取用户密钥或旧档案。
+
+- 一次实际原球点开快捷控件→键盘按钮→原生键盘焦点命中短输入框，真实鼠标/键盘（不是网页JS代按）输入完整33字符虚构指令，真实发送。原短框显示「蓝球乘纸舟（本机虚构回环答复，非真实模型）」；原详情同一委托可核对（current，verified=false，preview=false）。收起原短框可见真实固定简报本窗1/修订1，明确非真实模型或操作；实际再点击该泡能读到同一文字答复。真实本机 UI 与真实锁 SDK 的**合成接收器**闭环通过，不是实际云端理解质量证据。
+- 实际 QA 接收器仅1请求/1接受/0拒绝、精确单文字、tools空、Files0；实际直接子进程退出码[0]、`normal_direct_reap=true`、`native_returned=true`、QA整体退出0，专属窗口销毁。真实云/API、真实模型、媒体/麦克风、真实采屏、系统输入执行器均0。本机替身当次明确显示，任务文字与实际执行区分、没有私有看屏核对票。
+- 最后再次关详情尝试中，独立 XTEST 守卫无法确认点击仍命中本次自有窗，保护性未点（这不是已执行且失败）；此轮最后的固定简报 X/右键退出**未实机核验**，真实退场由专属窗口销毁完成，不写作右键成功。没有因这个测量阻碍反复弹窗，不抹首次实测记录。
+- 之后冻结 [40cc7f7](https://github.com/weiyu199173/KouWen/commit/40cc7f7490d638feec4757c636308df53de5c303) tree `42ab0a650d13424dd8ad21a0d8d636cc68877f9a`：仅 SDK 私有保留假密钥无回环时在初始化前拒绝（3文件含单测和文档），原 QA/Host/UI/真实锁包不改。此前 eeb 真窗仅按 eeb 签证，40cc 合法回环同接线云端定向真实 SDK 核对5/5、原 SDK 11/11，无错误，私有初始化反例0启动/出站；C 对 eeb 另独跑受影响 JS43/43、伪造父进程配置被白名单剔除/真实锁版回环、1024/disabled、0工具。集合有重叠不相加。B 在同一固定40cc代码追加本机**离线前置反例**1/1（不映射窗口）：独立测试进程 seccomp 禁 socket/socketpair/connect 等及 io_uring，先核 IPv4/IPv6/Unix socket 均 EPERM。首轮测试 runner 默认隔离的 IPC spawn 被过滤，断言未执行；不解除网络过滤，仅改 `--test-isolation=none` 执行相同命名测试，6ms 通过，两种保留假 key 均在 SDK 初始化前拒绝，mkdtemp/use 未调用。此为本机离线防误用证据，非另一轮真窗。仍不宣称真云接通。
+
+### 唯一后续真实文字单项（需要本次知情明确批准）
+
+真实服务拟在相同原生入口独立新档案，仅一轮上述虚构短标题，真实固定 DeepSeek 接收方可能有模型目录同源 `GET https://api.deepseek.com/models` 和 `POST https://api.deepseek.com/anthropic/v1/messages`，无图片/设备许可；输出请求最多1024 token（不是总费用限额），对话可能计费及被服务留存，已送达内容不能撤回。只由用户本人在本地终端安全输入 DEEPSEEK_API_KEY（不要把密钥发到聊天或命令历史）并配置已核 Node 绝对根目录，批准后才启动 `/usr/bin/python3 -B -m desktop.host --native --dsh --profile /path/to/new-private-profile`；可以由 shell 安全读入值，例如 `read -rs DEEPSEEK_API_KEY; export DEEPSEEK_API_KEY`，退出后 `unset DEEPSEEK_API_KEY`。预期只有真实文字建议、不等于系统操作或目标完成；关闭会话后核对己有直接进程、无新请求，真实服务可能仍保留已收到内容。不自行开启真实服务、麦克风、屏幕、输入、其它供应商或长期开通。阶段2.2仍红，2.3/2.6、Win/mac/纯Wayland、R7均未签；其他已认可的交互与独立接管光效属于各自证据，不能混合证明本轮功能。

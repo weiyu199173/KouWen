@@ -4,7 +4,9 @@
 
 ## 当前恢复卡（2026-12-24 UTC+08，优先读）
 
-**恢复基线：** 负责人批准桌宠候选后，另行要求先完整归档和更新现行文档。未合入时分别核对公开 main `f61cfad316ee71e98f4850c1db708baf362ff86c` 与 `feature/native-pet-brief-stream` 负责人最后确认的完整提交；本次仅说明一致性增量，不改生产树、CORE 或阶段状态。新会话若 main 已有明确授权合入，则以最新 main 的实证恢复卡为准，不回退旧 UI。
+**恢复基线：** 本轮锁公开 main `ffcf7673f8e3d947909bd202d001bc9332bacf96`（已确认原 Linux 浮球/共同气泡流及历史全库快照），独立候选 `feature/linux-native-dsh-text-channel` 最终代码 [40cc7f7](https://github.com/weiyu199173/KouWen/commit/40cc7f7490d638feec4757c636308df53de5c303)。本轮候选没有合入 main；新会话先核最新 main 与已批准候选，若负责人自行合入独立接管视觉 QA，按实际最新树区分其合成证据，不回退旧 UI、不推断真实接管。CORE 与阶段状态不变。
+
+- **本轮 Linux 原生 DSH 仅文字（回环/真实窗，未验真云）：** [冻结接线 eeb8754](https://github.com/weiyu199173/KouWen/commit/eeb8754f1250e3cb496a61448f2f3ac20264c10f) 真原球→主动点键盘→真实输入完整虚构中文33字符→同一原 Host/锁版SDK→本机唯一虚构 HTTP 接收→原短框文字答复/当前详情/固定本窗1修订1简报→点泡同一答复。接收1/接受1/拒0、无 Files/工具/屏幕/麦/真实模型/执行、直接子[0]且整体0。末次关详情的自有窗归属守卫未确认而拒点，X/右键退出此轮未测，专属窗实际销毁。最终 [40cc7f7](https://github.com/weiyu199173/KouWen/commit/40cc7f7490d638feec4757c636308df53de5c303) 仅防私有 SDK 保留假 key 无回环就初始化，原真窗行为/锁包未变；SDK11/11、本次5/5、原受影响71/71、全UI205/205；B 同机严格禁 IPv4/IPv6/Unix socket 的新前置反例1/1（首隔离IPC受阻，改同过滤下的进程内执行后通过，不开窗）。证据、原生配置/同壳本机演练命令、失败/未测见 [专项留档](experiments/PREP-LINUX-NATIVE-DSH-TEXT-20261224.md)。普通启动离线；候选显式仅文字 mode 与 scope_access=None、拒看屏/语音/输入及其它Agent，不能推导真实云已接通。下一项仅本人明确接收/可能留存/费用批准后，独立档案一轮虚构目标、DeepSeek 同域目录GET与Messages、1024输出限制（非硬费用），key只在本地由本人提供不发聊天；后续真实声源等继续按 TASKS，不跨2.2。
 
 - **当前桌宠实现（负责人 2026-12-24 02:11 UTC+08 批准合入）：** [冻结获准候选 426c9d2](https://github.com/weiyu199173/KouWen/commit/426c9d2d39703c8a5d49c0c648dca103ada580b8)；生产代码 [04dbd1c](https://github.com/weiyu199173/KouWen/commit/04dbd1c2fd0c8ede76500845b48df06f882cf534)。使用 [原生浮球当前入口](../desktop/native/linux-overlay.md)、[确认后的交互契约](PET-INTERACTION-ALIGNMENT-20261224.md)。原19素材及外观风格保留，闲置仅原球、快捷控件/短输入/简报/详情/设置分离，最多三个气泡在**同一连续轨道**紧随上升，满三加速最老临时卡，固定卡手动X。本人02:09确认“气泡没问题了”。[共同流实机、首帧未证及QA记录](../desktop/native/linux-overlay.md#0157-负责人补充同一连续气泡流)；Node212/212、点击域15/15。完整历史、多任务、完整设置、真实模型/麦/屏/系统输入仍未验；不改变阶段断点。
 
