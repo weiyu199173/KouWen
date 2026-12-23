@@ -34,6 +34,19 @@ PUBLIC_SHA = "668bf8df51a10027b84d5d8816a1ce11ae93545538dc05cfe2aa6811d399c250"
 QUIET, LOUD = bytes(960), b"\x00\x04"*480
 
 
+class WitnessedMessages(Messages):
+    """Know that the real old loopback handler completed its attempted reply."""
+    def do_POST(self):
+        with self.server.call_order:
+            self.server.started += 1
+            index=self.server.started-1
+        try:
+            super().do_POST()
+        finally:
+            if index<len(self.server.finished):
+                self.server.finished[index].set()
+
+
 class ObservedLocalGateway(DshGateway):
     """Observe the real gateway's private request identity, not a replacement."""
     def __init__(self, port):
@@ -73,9 +86,10 @@ class VoiceTurn(unittest.TestCase):
         verifier=LocalASR(self.model)
         self.expected=verifier.decode_pcm16(segment)
         self.assertTrue(self.expected)
-        self.api=self.server(ThreadingHTTPServer(("127.0.0.1",0),Messages))
+        self.api=self.server(ThreadingHTTPServer(("127.0.0.1",0),WitnessedMessages))
         self.api.calls,self.api.hold=[],False
         self.api.pending,self.api.release=Event(),Event()
+        self.api.call_order,self.api.started,self.api.finished=Lock(),0,[Event(),Event()]
         self.api.answer=lambda body:("合成新轮建议" if "当前有效目标" in json.dumps(body,ensure_ascii=False)
                                      else "合成旧轮建议")
         self.gateway=ObservedLocalGateway(self.api.server_port)
@@ -240,6 +254,7 @@ class VoiceTurn(unittest.TestCase):
         # Release the actual previously blocked response only after the
         # correction settled. It must not replace the new visible state.
         self.api.release.set()
+        self.assertTrue(self.api.finished[0].wait(3))
         self.request("dsh_revise",expected=409,**confirm)
         self.request("dsh_stop",expected=409,**old)
         self.assertIn("合成新轮建议",current["detail"])
