@@ -7,6 +7,7 @@ import subprocess
 import unittest
 
 from desktop.qa.takeover_halo_native import html
+from desktop.qa.takeover_demo_clock import stage_at, validate_window
 
 
 class DemoDocument(unittest.TestCase):
@@ -17,12 +18,32 @@ class DemoDocument(unittest.TestCase):
         self.assertIn("效果演示 / 未接管", doc)
         self.assertIn("pointer-events:none", doc)
         self.assertIn("paintFrame(frame", doc)
-        self.assertIn('const phase = "acting", forceReduced = false', doc)
+        self.assertIn('let phase = "acting"', doc)
+        self.assertIn('sharedFixture = false', doc)
+        shared = html("/* local renderer */", "acting", False, True)
+        self.assertIn('sharedFixture = true', shared)
+        self.assertIn('playing=!sharedFixture',shared)
+        self.assertIn('if(document.hidden||!playing)return',shared)
+        self.assertIn("['listening','acting','waiting','paused'].includes(value)", shared)
         self.assertNotIn("getDisplayMedia", doc)
         self.assertNotIn("getUserMedia", doc)
         for source, phase, reduced in (("</SCRIPT>", "acting", False), ("", "real", False), ("", "acting", 1)):
             with self.assertRaises(ValueError):
                 html(source, phase, reduced)
+        with self.assertRaises(ValueError):
+            html("", "acting", False, 1)
+
+    def test_common_clock_has_exact_fail_closed_boundaries(self):
+        for elapsed,phase in [(-.01,None),(0,"listening"),(2.99,"listening"),(3,"acting"),
+                              (11,"waiting"),(14,"paused"),(16,"acting"),(17.99,"acting"),(18,None),(22,None)]:
+            self.assertEqual(stage_at(100,18,100+elapsed),phase)
+        for elapsed,phase in [(0,"listening"),(6,"acting"),(22,"waiting"),(28,"paused"),(32,"acting"),(36,None)]:
+            self.assertEqual(stage_at(100,36,100+elapsed),phase)
+        self.assertEqual(validate_window(105,18,100),123)
+        for inputs in [(109,18,100),(82,18,100),(float("inf"),18,100),
+                       (float("nan"),18,100),(100,46,100),(100,True,100),(100,18,-1)]:
+            with self.assertRaises(ValueError):
+                validate_window(*inputs)
 
 
 @unittest.skipUnless(shutil.which("node") and all(ctypes.util.find_library(n)
