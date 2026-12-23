@@ -634,3 +634,26 @@ test('isolated continuous standby orb attention and microphone close are distinc
   assert.equal(f.commands[1].detail.enabled,false);
   assert.equal(f.commands[1].detail.captureRevision,2);
 });
+
+test('local recognition only displays actual Host caption; no extra take/send or control buttons',()=>{
+  const f=fixture(),{$}=f;
+  const voice={available:true,active:true,stage:'wake',captureRevision:2,hint:'本次本机待命'};
+  const state={phase:'idle',voice,dshTask:null,continuousVoice:{scope:'local_recognition',mode:'chat',evidence:'ordered_pcm',
+    status:'standby',remainingSeconds:20,listening:true,awake:false,kwsReady:false,requested:true}};
+  f.observe(state);
+  assert.match($('voice-card-text').textContent,/本地连续语音识别\/待命验证/);
+  assert.match($('voice-card-text').textContent,/未配置唤醒模型/);
+  f.click('summon');
+  assert.equal($('pet-keyboard').hidden,true);
+  assert.equal($('pet-tasks').hidden,true);
+  assert.equal(f.commands.length,1);assert.equal(f.commands[0].detail.kind,'voice_attention');
+  f.observe({...state,voice:{...voice,stage:'instruction'},continuousVoice:{...state.continuousVoice,
+     awake:true,status:'local_text',transcript:'公开样音实际转写',remainingSeconds:17}});
+  assert.match($('voice-card-text').textContent,/本机转写（未发送）：公开样音实际转写/);
+  assert.equal($('voice-draft').hidden,true);
+  assert.equal(f.commands.length,1);
+  f.observe({...state,voice:{...voice,active:false,stage:'off',captureRevision:3},continuousVoice:{...state.continuousVoice,
+    listening:false,awake:false,status:'withdrawn',transcript:null,remainingSeconds:0}});
+  assert.doesNotMatch($('voice-card-text').textContent,/公开样音实际转写/);
+  assert.equal($('voice').disabled,true);
+});

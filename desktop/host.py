@@ -2122,7 +2122,7 @@ class Host:
                     self._continuous_voice.request_capture(payload["enabled"],payload["captureRevision"]))
             if payload.get("kind")=="voice_attention":
                 return (set(payload)=={"kind","captureRevision"} and self._continuous_voice.attend(payload["captureRevision"]))
-            if payload.get("kind") in ("text","dsh_revise"):return False
+            if self._continuous_voice.local_only or payload.get("kind") in ("text","dsh_revise"):return False
         if any(key in payload for key in ("dshTeamMode","dshTeamTurn","team_turn","on_team_progress","dshTaskHistory")):
             return False
         if set(payload)=={"kind","text"} and self._queue_command_text(payload)=="清除 DSH 任务记录":
@@ -2788,6 +2788,13 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, TimeoutError, RecursionError):
             return self.reply(400, {"error": "无法读取请求"})
         try:
+            continuous=getattr(self.server.core,"_continuous_voice",None)
+            if (self.path=="/api/command" and continuous is not None and continuous.local_only
+                    and command.get("kind") not in ("voice_capture","voice_attention")):
+                # Special-case HTTP routes otherwise bypass Host.command
+                # (history, reminders, scope). This local caption preview
+                # permits only its two explicit original microphone controls.
+                return self.reply(409,{"ok":False})
             if self.path == "/api/dictation":
                 result = self.server.core.dictation_command(command, self.headers.get("X-Xukong-Dictation"))
                 if result is None:
