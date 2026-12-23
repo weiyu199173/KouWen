@@ -23,6 +23,8 @@ class Platform:
     owned_window_only = False
     point_then_input = False
     point_source_owner = None  # provisioned by trusted dedicated fixture, never HTTP
+    point_source_factory = None  # receives the exact accepted local point scope
+    point_source_run = None  # trusted existing owner collection; returns a quiesce callback
     def open(self):
         if sys.platform not in ('win32','darwin'):
             raise PermissionError('single physical display and owner generation unproved')
@@ -51,7 +53,8 @@ class ScopeAccess:
             raise ValueError('a configured recipient is required')
         if (self.platform.point_then_input and
                 (self.platform.owned_window_only is not True or self.modes != frozenset({'point','input'})
-                 or type(self.platform.destination) is not LoopbackReceiver)):
+                 or type(self.platform.destination) is not LoopbackReceiver
+                 or not callable(self.platform.point_source_factory) or not callable(self.platform.point_source_run))):
             raise ValueError('dedicated local point then input fixture required')
 
 
@@ -263,6 +266,7 @@ def scope_command(lane,h,p):
         if kind=='dsh_scope_prepare':
             mode=p['mode']
             if type(mode) is not str or mode not in lane.modes or a.status not in ('awaiting_permissions','scoped') or not delegation.allow_followup(a.app,t):return None
+            if mode=='point' and lane._platform.point_then_input is True and not point_opt:return None
             if s and s.used and s.phase not in ('local_viewed','point_shown','point_missing','point_review_declined','unavailable','expired'):return None
             plat=lane._platform
             reviewed=None
@@ -285,17 +289,18 @@ def scope_command(lane,h,p):
             s=a.scope=Scope(mode,plat,None if mode=='point' else plat.destination,deadline)
             s.reviewed_surface=reviewed;s.reviewed_source=source_witness
             if mode=='point':
-                s.point_feed=plat.point_slot.feed;s.point_review_opt_in=point_opt
+                s.point_feed=None if plat.point_then_input is True else plat.point_slot.feed
+                s.point_review_opt_in=point_opt
             def selected():
                 try:
-                    if mode=='point':
+                    if mode=='point' and not plat.point_then_input:
                         f=s.point_feed
                         with h.lock:
                             if f is not None and f is plat.point_slot.feed and f.matches(a.app,t) and not f.used and live_locked(lane,h,a,s):
                                 s.surface=f.board.surface;s.phase='offered'
                             else:s.phase='point_missing'
                         return
-                    if mode!='local' and s.destination is None:raise PermissionError('remote not commissioned')
+                    if mode not in ('local','point') and s.destination is None:raise PermissionError('remote not commissioned')
                     if s.stop.wait(plat.focus_delay) or not live(lane,h,a,s):return
                     if s.reviewed_source is not None:
                         owner,witness=s.reviewed_source
@@ -409,10 +414,22 @@ def _final_local_reference(a,s):
             and proof.origin is not None and f.board.alive and f.board.surface==s.surface)
 
 
+def _point_live(a,s):
+    p=s.provider
+    if p.point_slot is None:return False
+    if (p.point_then_input is True and s.point_feed is None and
+            callable(p.point_source_factory) and s.point_review_opt_in):
+        # Only identity selection and new explicit point grant may reach this
+        # pre-source stage. Never treat this as a live microphone or frame.
+        return s.phase in ('selecting','offered','accepted')
+    return (s.point_feed is not None and s.point_feed is p.point_slot.feed and
+            (s.point_feed.matches(a.app,a.task) or _final_local_reference(a,s)))
+
+
 def live_locked(lane,h,a,s):
     return (s.mode in lane.modes and lane.attempt is a and lane._platform is s.provider and a.scope is s and not a.stop.is_set() and not s.stop.is_set()
             and a.selection is h._visual_selection and a.app is h.assistant and lane.matches(h,a.task)
-            and (s.mode=='local' or s.mode=='point' and s.provider.point_slot is not None and s.point_feed is s.provider.point_slot.feed and s.point_feed is not None and (s.point_feed.matches(a.app,a.task) or _final_local_reference(a,s)) or s.destination is not None and s.provider.destination is s.destination)
+            and (s.mode=='local' or s.mode=='point' and _point_live(a,s) or s.destination is not None and s.provider.destination is s.destination)
             and (not s.used or time.monotonic()<s.page_until)
             and time.monotonic()<(s.active_until if s.used else s.deadline))
 
@@ -453,9 +470,11 @@ def operate(lane,h,a,s):
         return answer
     try:
         if s.mode=='point':
-            # No screen.open/lease, mic.start/read, model construction or input.
-            # This explicit local purpose does not change ordinary speech onset.
+            # Ordinary point uses only independently commissioned sources. In
+            # the isolated explicit QA ceiling this grant is separately
+            # labeled as a new local mic start, never a background request.
             if not present() or not active() or not delegation.responsive(a.app,a.task):return
+            owner=None;quiesce=None;released=False;turn=None
             def current():
                 # No host lock while an observer holds its data lock. The original
                 # private gate checks full Host/SQLite ownership again on result.
@@ -463,12 +482,29 @@ def operate(lane,h,a,s):
                         not a.stop.is_set() and h.assistant is a.app and h._dsh_task is a.task and
                         h._visual_selection is a.selection and a.scope is s and
                         s.provider.point_slot is not None and s.provider.point_slot.feed is s.point_feed and time.monotonic()<min(s.page_until,s.active_until))
-            turn=s.point_feed.begin(a.app,a.task,current,present)
-            if not turn:raise PermissionError('point source unavailable')
+            if s.provider.point_then_input is True:
+                owner=s.provider.point_source_factory(a,s,current)
+                if owner is None:raise PermissionError('dedicated local source unavailable')
+                try:
+                    with h.lock:
+                        if (not live_locked(lane,h,a,s) or not owner.feed.matches(a.app,a.task)
+                                or owner.feed.board.surface!=s.surface):
+                            raise PermissionError('local source changed during explicit start')
+                        s.provider.point_slot.install(owner.feed)
+                        s.provider.point_source_owner=owner;s.point_feed=owner.feed
+                except Exception:
+                    owner.close()
+                    raise
             try:
+                turn=s.point_feed.begin(a.app,a.task,current,present)
+                if not turn:raise PermissionError('point source unavailable')
                 with h.lock:
                     if not live_locked(lane,h,a,s):return
                     s.point=turn
+                if owner is not None:
+                    if owner.attach() is not True:raise PermissionError('local pointer source unavailable')
+                    quiesce=s.provider.point_source_run(owner,current)
+                    if not callable(quiesce):raise PermissionError('dedicated source runner unavailable')
                 end=time.monotonic()+8
                 while current() and time.monotonic()<end and not turn.done.wait(.05):pass
                 if not s.point_review_opt_in:
@@ -518,6 +554,8 @@ def operate(lane,h,a,s):
                         owner=s.provider.point_source_owner
                         if owner is None or owner.feed is not s.point_feed:
                             raise PermissionError('missing dedicated source owner')
+                        if quiesce is None or quiesce() is not True:raise PermissionError('source collection not settled')
+                        quiesce=None
                         witness=owner.source_witness()
                         if witness is None:raise PermissionError('missing source witness')
                         with h.lock:
@@ -526,8 +564,9 @@ def operate(lane,h,a,s):
                             # Release actual capture before any new scope.
                             # No pending input consent can be accepted here.
                             s.phase='point_handoff_closing'
-                        if owner.finish(witness) is not True:
+                        if owner.finish(witness,confirmation=receipt) is not True:
                             raise PermissionError('capture release unconfirmed')
+                        released=True
                         with h.lock:
                             if not live_locked(lane,h,a,s):return
                             s.reviewed_source=(owner,witness)
@@ -537,7 +576,9 @@ def operate(lane,h,a,s):
                             s.image='data:image/png;base64,'+base64.b64encode(image).decode('ascii') if image else None
                             s.phase='point_shown' if image else 'point_review_declined' if outcome=='declined' else 'point_missing'
             finally:
-                turn.close()
+                if quiesce is not None:quiesce()
+                if owner is not None and not released:owner.close()
+                if turn is not None:turn.close()
                 with h.lock:
                     if s.point is turn:s.point=None
                     s.point_review=None;s.point_review_card=None;s.point_review_choice=None

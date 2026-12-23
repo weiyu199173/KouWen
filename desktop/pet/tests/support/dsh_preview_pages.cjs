@@ -4,7 +4,7 @@
 const vm=require('node:vm'),FS=require('node:fs'),assert=require('node:assert/strict');
 const {webcrypto}=require('node:crypto'), file=process.argv[2],opts=JSON.parse(FS.readFileSync(file));
 const base=new URL(opts.origin);assert.equal(base.hostname,'127.0.0.1');
-const sleep=ms=>new Promise(r=>setTimeout(r,ms)),until=async fn=>{for(let n=0;n<120;n++){if(await fn())return;await sleep(30)}throw Error('timed out')};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms)),until=async fn=>{for(let n=0;n<(opts.mode?.startsWith('scope-owned-')?320:120);n++){if(await fn())return;await sleep(30)}throw Error('timed out')};
 async function page(){
  const posts=[],states=[],faults=[],events=[],storage=new Map();let doc,closed=false,releaseStart=null;const pageListeners=new Map(),elements=new Map(),timers=new Set(),win={};
  const make=(id,attrs={})=>({id,attrs,dataset:{},value:'',textContent:'',disabled:false,hidden:false,valueAsNumber:0,type:attrs.type||'',
@@ -67,7 +67,8 @@ async function page(){
   }
   if(opts.mode?.startsWith('scope-')){
    const revokeAtStep=opts.mode==='scope-input-revoke';
-   const pair=opts.mode==='scope-point-pair';
+   const ownedFlow=opts.mode?.startsWith('scope-owned-');
+   const pair=opts.mode==='scope-point-pair'||ownedFlow;
    const mode=revokeAtStep?'input':pair?'point':opts.mode.slice(6);assert(b.get('dsh-scope').hidden);
    await until(()=>!a.get('dsh-scope').hidden);
    assert(a.get('dsh-scope-grant').hidden);assert(a.get('dsh-scope-accept').hidden);
@@ -104,6 +105,34 @@ async function page(){
      assert.equal(choice.status,200);assert.equal(choice.body.selection.length,2);
      assert.deepEqual(choice.body.selection.map(r=>r.role),['speaking','current']);
      assert(!JSON.stringify(choice.body).includes('data:image/png'));
+     if(ownedFlow){
+       assert(!a.get('dsh-scope-input').hidden);
+       click(a,'dsh-scope-input');await until(()=>!a.get('dsh-scope-grant').hidden);
+       const requested=a.posts.find(q=>q.body.kind==='dsh_scope_prepare'&&q.body.mode==='input');
+       assert.equal(requested.status,200);assert.equal(requested.body.referenceScopeId,choice.body.scopeId);
+       assert.match(a.get('dsh-scope-detail').textContent,/专属虚构自有测试窗口/);
+       assert.match(a.get('dsh-scope-detail').textContent,/先前本机指认两图不外发/);
+       click(a,'dsh-scope-grant');await until(()=>!a.get('dsh-scope-accept').hidden);
+       assert.match(a.get('dsh-scope-detail').textContent,/单步提议/);
+       if(opts.mode==='scope-owned-stop'){
+         click(a,'dsh-preview-cancel');await until(()=>stage(a)==='cancelled');
+         await sleep(1700);assert.equal(a.posts.filter(q=>q.body.kind==='dsh_scope_step').length,0);
+         assert.equal(b.posts.length,0);
+         console.log('two pages: confirmed original pair, independent input scope cancelled before actual step');
+         return;
+       }
+       click(a,'dsh-scope-accept');
+       await until(()=>!a.get('dsh-scope-accept').hidden&&/另行核实本轮目标/.test(a.get('dsh-scope-accept').textContent));
+       click(a,'dsh-scope-accept');
+       await until(()=>a.states.at(-1)?.dshPreview?.visualTerminal==='user_verified'&&/用户已另行核实/.test(a.get('detail').textContent));
+       assert.equal(a.posts.filter(q=>q.body.kind==='dsh_scope_step'&&q.status===200).length,2);
+       const final=a.states.at(-1).dshPreview;
+       const initial=a.posts.find(q=>q.body.kind==='dsh_preview_start').body;
+       assert.equal(final.taskId,initial.taskId);assert.equal(final.revision,initial.revision);
+       assert(!JSON.stringify(b.states).includes('data:image/png'));assert.equal(b.posts.length,0);
+       console.log('two pages: exact same visual task, actual pair confirmation, separate input and readback confirmation');
+       return;
+     }
    }else await until(()=>(mode==='point'?/左图：说话时/:/已取得一张本机整屏|本轮已结束/).test(a.get('dsh-scope-detail').textContent));
    if(mode==='point'){assert(!a.get('dsh-scope-image').hidden);assert.match(a.get('dsh-scope-image').src,/^data:image\/png/);assert(a.get('dsh-scope-accept').hidden)}
    assert.match(a.get('detail').textContent,/看屏简报：/);

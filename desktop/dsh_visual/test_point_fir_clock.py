@@ -54,7 +54,7 @@ class AudioClock(unittest.TestCase):
         self.feed=PointFeed(self.app,self.task,board,self.capture,self.scope)
         self.turn=self.feed.begin(self.app,self.task,lambda:True,lambda:True)
         self.assertIsNotNone(self.turn)
-        self.reader=PointSpeechReader(self.turn,asr)
+        self.reader=PointSpeechReader(self.turn,asr,source_current=lambda:True)
         self.addCleanup(self.reader.cancel)
         self.frames=[]
         original=self.capture.read_timed

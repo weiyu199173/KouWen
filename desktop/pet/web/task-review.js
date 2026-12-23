@@ -395,8 +395,9 @@
         point_review_pending:'正在核对你的选择，尚未确认。',point_handoff_closing:'正在结束本次指认声音采样，尚未允许输入。',point_review_declined:'本机双图已拒绝，未发送、未操作。',
         point_shown:x.pointReviewOutcome==='confirmed_local_only'?'两幅图已本机确认；没有外发或操作。可另行明确核对输入范围。':'左图：说话时（红圈是记录到的窗内指针候选位置）；右图：后续当前观察。未操作。',
         point_missing:'我没有足够资料确认你指的地方。本轮已停，请重新准备并核对同一测试窗和许可后再指。',unavailable:'来源不可用，请重新核对。'};
-      msg='本次目标：'+(x.goal||'')+'。只核对指定测试窗口；仅使用已另行许可的专用声音采样时段、窗内指针和既有测试画面。'+
-          '本机最多暂存四张缩略图，许可最长15秒，退出清除；不开麦、不另抓屏、不外发、不点击。'+(note[x.phase]||'请等待当前核对。');
+      msg='本次目标：'+(x.goal||'')+'。只核对指定测试窗口；'+
+          (x.pointThenInput===true?'本次明确选择后才开启专用本地麦克风、采集本次自有测试窗和窗内指针；先结束原听写，15秒内收尾，不外发、不输入。':
+            '仅使用已另行许可的专用声音采样时段、窗内指针和既有测试画面。本机最多暂存四张缩略图，许可最长15秒，退出清除；不开麦、不另抓屏、不外发、不点击。')+(note[x.phase]||'请等待当前核对。');
     }
     const detail=$('dsh-scope-detail');if(detail)detail.textContent=box.hidden?'':msg;
     const img=$('dsh-scope-image');
@@ -415,6 +416,7 @@
                        (selecting?!!x&&['accepted','step','observation','finished','point_review','point_review_pending','point_handoff_closing'].includes(x.phase):
                        action==='grant'?x?.phase!=='offered':x?.phase!=='step'||!x?.actionId);
       b.disabled=permissionBusy;
+      if(action==='grant')b.textContent=x?.mode==='point'&&x.pointThenInput===true?'启动本次本机指认麦克风':'仅同意上述本次范围';
       if(action==='accept'&&x?.action)b.textContent=x.action.action==='done'?'我另行核实本轮目标达成':'仅允许这一步，随后切回原窗口';
       const arm=e=>{pressed=e.isTrusted&&visible()&&!b.hidden&&!b.disabled&&owned()?
         {id:bound,action,scope:x?.scopeId,step:x?.actionId,epoch:permissionEpoch}:null};

@@ -51,7 +51,7 @@ class PointVoice(unittest.TestCase):
             decoder = patch.object(asr, "decode_pcm16", return_value=text)
             self.decode = decoder.start()
             self.addCleanup(decoder.stop)
-        self.reader = PointSpeechReader(self.turn, asr)
+        self.reader = PointSpeechReader(self.turn, asr, source_current=lambda:self.present)
         self.addCleanup(self.reader.cancel)
         self.frame_number = 0
 
@@ -74,7 +74,7 @@ class PointVoice(unittest.TestCase):
     def test_exact_original_utterance_once_no_automatic_verdict(self):
         self.open()
         with self.assertRaises(ValueError):
-            PointSpeechReader(self.turn, LocalASR("/fixture-no-model"))
+            PointSpeechReader(self.turn, LocalASR("/fixture-no-model"), source_current=lambda:self.present)
         draft = self.speech()
         self.assertEqual((draft.capture_id, draft.utterance), (self.feed.capture_id, self.turn.utterance))
         self.assertIs(draft.origin, self.turn.window.origin)
@@ -92,6 +92,15 @@ class PointVoice(unittest.TestCase):
         self.assertFalse(self.turn.available())
         self.assertFalse(self.capture.point_scope_is_live(self.scope))
         self.assertNotIn("close", self.driver.names())  # owner independently gets hardware receipt
+
+    def test_pcm_and_draft_never_wait_for_private_page_challenge(self):
+        self.open()
+        with patch.object(self.turn,"present",side_effect=AssertionError("audio cannot request private page presence")) as challenge:
+            draft=self.speech()
+            self.assertIsNone(self.turn.verdict)
+            self.assertTrue(self.reader.resolve(draft,"read_only_reference",owner_current=lambda:True))
+            challenge.assert_not_called()
+        self.assertEqual(self.turn.verdict,"read_only_reference")
 
     def test_same_fields_or_ordinary_route_cannot_recreate_draft(self):
         self.open()

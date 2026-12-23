@@ -97,3 +97,61 @@ tree `d909311d5bfa00084d5329e33a4270183ab227e4`。复用独立点源时钟
 本机点证据申请另范围、独立 scopeId/截止/原自有窗见证，不复用旧点许可。
 未来源 owner 组件完成后才实证其 Capture 确实释放、同一原 Host
 的后续独立监督点击/读回实际接通，与仅本机两图角色核对区别。
+
+## 第二接线步：实际锁 SDK + 公有样音 ASR 的同一 Host 纵切
+
+源 owner 精确摘入 C 独立 `1ad9bcaf5c9310a496948c2ca3d816b4b4881a87`,
+tree 52370a849927bff5f749f5dad23fc9c6ab3d5f12；独立专项6/6。
+专属 QA ceiling 仅 `point/input`、固定 LoopbackReceiver 和自有目标；
+实际原私页 opt-in 准备只取身份；显式独立 grant 按钮“启动本次本机指认麦克风”
+才在新鲜私页挑战/归属内呼叫受信 owner factory。旧 VoiceController 须先确认
+释放；本实验用公开固定样音和明确模拟 48k 驱动，不会打开真实麦。
+非专属普通 point 仍仅既有已准入源，生产 CLI 不改变。实际点核对后原
+LocalPairConfirmation、原时限、exact 原 scope/task+rev 和 C SourceWitness，
+source worker 停止且 Capture 确实释放，旧 point scope 不再采、不可继承输入。
+用户另点 input 才核原 referenceScopeId、真实当前 generation，另同意，
+原 run_linked 依旧等待逐次确认；只发当前测试窗帧/新画面，不发送两幅已核对
+历史/当前配对图、不拼接绕单图；旧点证据只证明指认素材。
+同一原 Host 已核实的任务终态进入原固定简报，未核实/可能已投递分别提示，
+不以普通模型答复当实际操作或沿用旧其他任务。
+
+`desktop.qa.one_delegation_local` 单次运行：
+```sh
+# 从项目目录，锁SDK依赖与公开ASR模型（文档原sha256）已经安装。
+# 云无可信 Xvfb 监听能力时，只跑明确替身的目标/指针/输入路径。
+PYTHONPATH=<已验证本地ASR依赖> python3 -B -m desktop.qa.one_delegation_local \\
+  --cloud-contract --public-model <已验证公开模型目录>
+# 第一级实际私有 Xvfb（仅已认证原 xvfb-run 守卫、无用户共享DISPLAY）：
+xvfb-run -a -s '-screen 0 1024x768x24 -nolisten tcp' python3 -B -m \\
+  desktop.qa.one_delegation_local --private-xvfb --public-model <同目录>
+```
+独立验收可附 `--stop-before-step`，禁止失败后自动重发。两端实际
+SDK/HTTP收件计数由原专属收件器；公有样音来自已锁公开 WAV，
+实际本地ASR（不代表真人发话或理解意图），原两页 JS/HTTP 模拟DOM
+真实路由与权限动作（不代表用户实体点击）。初始 DSH 目标在测试由固定
+虚构文字一次明确提交，第二公有样音提供源时段；如何用本人首段真实语音
+形成草稿并确认目标仍需实际用户授权开麦和可靠真实原生界面。
+
+云实际正常 1/1：真ASR非空、241帧48k→16k Capture、2点、2本地图；
+真麦未开，模拟窗口6抓/1次模拟输入、模型收件前后独立解码2张 marker
+不同，新scope同task/rev且不同私有票，旧scope结束后同一原页两次明确step
+（click、目标另行核实）；真实锁SDK合计1文字Messages + 2Files/2Messages、
+拒0，输入账本唯一 submitted、原Host真实固定结果 user_verified。
+Stop 1/1：实际ASR253帧、2点/2本地图、实际source关闭，
+原Host自有模拟目标3抓（点2+首幅当前图），1文字Messages+1Files/1Messages →
+收到明确本机撤回，phase保留此前step但attempt=cancelled，后续新增输入0、
+无第二张外发、不生成已核实终态，无真实API或设备。终态在原脚本的同一
+task/rev/当前预览状态，原气泡物理可见仍需独验。
+首轮运行 fixture context manager 拼写错误，未进入 Host；第二轮实际ASR
+已返回但两点/未获frame（pointer worker持续持视觉锁），零输入、1文字Messages
+本地接收后安全退役；加有界10ms片间释放原锁，第三正常及唯一Stop反例成功；
+不把失败算通过。不再循环云拟合。
+
+当前云目标、指针及输入为明确替身，**无实际私有 Xvfb 设备证据**。
+B 云已证 Xvfb 临时包与库可用但监听socket被当前环境阻拦；
+有界下一步在获准的真实Linux私有 Xvfb 使用同一命令，
+真自有目标XComposite、真XTEST一次click与新画面、真实SDK回环；不在
+用户复用DISPLAY上启动XTEST。实际用户的原生浮球与目标在同一真实桌面时，
+用户点击私页可能使目标失焦，旧源/帧立即作废，不自动抢回焦点；
+本首个原生共享桌面端点仍待独立证明，不能用本机定向事件或私有 Xvfb 代签
+用户日常桌面体验。真人麦、真实视觉服务、新作用权限及2.7仍未签。
