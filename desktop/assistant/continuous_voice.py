@@ -48,14 +48,15 @@ class ContinuousFixtureSession:
                  release_known=lambda:None,standby_source=lambda source:True,attend_source=lambda source:False,
                  evidence="timed",local_only=False,kws_ready=True,ordered_scope_current=None,
                  direct_local_listen=False,diagnostic_view=None,idle_seconds=None,idle_standby_source=None,
-                 capture_seconds=_CAPTURE_SECONDS,local_acoustic_attention=False,clock=time.monotonic):
+                 capture_seconds=_CAPTURE_SECONDS,local_acoustic_attention=False,weather_fixture=False,clock=time.monotonic):
         from desktop.host import Host
+        if type(weather_fixture) is not bool:raise ValueError('invalid forecast mode')
         if (not isinstance(host,Host) or authorized is not True or mode not in _MODES
                 or evidence not in ('timed','ordered_pcm') or evidence=='ordered_pcm' and mode!='chat'
                 or type(local_only) is not bool or type(kws_ready) is not bool
                 or type(direct_local_listen) is not bool
                 or type(local_acoustic_attention) is not bool
-                or local_acoustic_attention and (not local_only or not kws_ready
+                or local_acoustic_attention and (not (local_only or weather_fixture) or not kws_ready
                     or direct_local_listen or idle_seconds is None or evidence!='ordered_pcm')
                 or direct_local_listen and (not local_only or kws_ready)
                 or diagnostic_view is not None and (not local_only or not callable(diagnostic_view))
@@ -65,7 +66,7 @@ class ContinuousFixtureSession:
                 or idle_seconds is None and idle_standby_source is not None
                 or type(capture_seconds) not in (int,float) or not isfinite(capture_seconds)
                 or not 0<capture_seconds<=_CAPTURE_SECONDS and not
-                   (local_only and kws_ready and idle_seconds is not None
+                   ((local_only or weather_fixture) and kws_ready and idle_seconds is not None
                     and _CAPTURE_SECONDS<capture_seconds<=LOCAL_WAKE_PREVIEW_LIMIT)
                 or (evidence=='ordered_pcm')!=(callable(ordered_scope_current))
                 or host._pet_preview._platform is not None
@@ -73,6 +74,11 @@ class ContinuousFixtureSession:
                 or any(not callable(f) for f in (allows,source_current,start_source,stop_source,join_source,release_known,standby_source,attend_source,clock))):
             raise ValueError('explicit distinct continuous local mode required')
         g=host.dsh
+        if weather_fixture and (local_only or mode!='chat' or evidence!='ordered_pcm' or
+                type(g) is not DshGateway or not g.is_weather_fixture or decide is not None):
+            raise ValueError('explicit weather-only fixture requires the exact local gateway')
+        if type(g) is DshGateway and g.is_weather_fixture is not weather_fixture:
+            raise ValueError('weather fixture must be explicitly selected')
         if local_only:
             if (mode!='chat' or evidence!='ordered_pcm' or g is not None or host._dsh_text_only
                     or any(value is not None for value in (host.hermes,host.timeline,host.executor,host.draft_executor,
@@ -84,6 +90,7 @@ class ContinuousFixtureSession:
                 or host._dsh_text_only is not True):
             raise ValueError('explicit continuous loopback-only mode required')
         self.local_only,self.evidence,self._kws_ready=local_only,evidence,kws_ready
+        self.weather_fixture=weather_fixture
         self._direct_local_listen=direct_local_listen;self._diagnostic_view=diagnostic_view
         self._capture_seconds=capture_seconds
         self._idle_seconds,self._idle_standby_source=idle_seconds,idle_standby_source
@@ -100,6 +107,7 @@ class ContinuousFixtureSession:
         self._control_authorized=mode=='control';self._control_revision=1
         self._lock=Lock();self._wake=Event()
         self._source=self._turn=self._task=None
+        self._completed_weather=None
         self._deadline=None;self._grant_until=clock()+_PREP_SECONDS;self._ordinal=0;self._start=None
         self._source_stopped=False
         self._requested=False;self._awake=False;self._capture_revision=1;self._request_until=None
@@ -110,7 +118,7 @@ class ContinuousFixtureSession:
             if host._closing or host._continuous_voice is not None or host._dsh_task is not None or host._local_reply is not None:
                 raise ValueError('one fresh original Host session required')
             host._continuous_voice=self
-            if self.local_only:host._pet_preview.enabled=False
+            if self.local_only or self.weather_fixture:host._pet_preview.enabled=False
         self._worker=Thread(target=self._run,name='kw-continuous-host',daemon=True)
         self._worker.start()
 
@@ -139,7 +147,7 @@ class ContinuousFixtureSession:
             remaining=0 if self._deadline is None or self._retired else max(0,int(self._deadline-self._clock()+.999))
             turn=self._turn
             local_text=self._local_text if self.local_only else None
-            result=dict(mode=self.mode,status=self._status,remainingSeconds=remaining,scope='local_recognition' if self.local_only else 'local_fixture',
+            result=dict(mode=self.mode,status=self._status,remainingSeconds=remaining,scope='local_recognition' if self.local_only else 'weather_fixture' if self.weather_fixture else 'local_fixture',
                         evidence=self.evidence,kwsReady=self._kws_ready,transcript=None,
                         localFinals=self._local_finals if self.local_only else 0,sourceOpened=self._source is not None,
                         listening=self._source is not None and not self._retired and remaining>0,
@@ -240,7 +248,7 @@ class ContinuousFixtureSession:
                 self._ordered_scope=start.scope
             elif self._start is not None and start<=self._start:return False
             if self._turn is not None:self._turn.veto.set()
-            self._local_text=None;self._idle_due=None
+            self._local_text=None;self._idle_due=None;self._completed_weather=None
             self._turn=_Turn(source,ordinal,start)
             self._ordinal,self._start=ordinal,start
             self._status='speech_onset' if self._awake else 'standby';self._wake.set()
@@ -409,6 +417,36 @@ class ContinuousFixtureSession:
             else:self.withdraw()  # local veto already set, uncertain source cannot resume
         return committed
 
+    def weather_completed(self,task):
+        """Only the original accepted factual final reply calls this signal."""
+        with self._lock:
+            if (not self.weather_fixture or self._task is not task or self._retired
+                    or self.host._dsh_task is not task or not self._awake):return
+            self._completed_weather=(task,self._turn);self._wake.set()
+
+    def _weather_standby(self):
+        with self._lock:
+            ended=self._completed_weather
+            if ended is None or not self.weather_fixture:return False
+            source=self._source
+        committed=False
+        def confirm():
+            nonlocal committed
+            with self._lock:
+                task,turn=ended
+                if (self._completed_weather is not ended or self._task is not task
+                        or self._turn is not turn or self.host._dsh_task is not task
+                        or not self._valid_locked(source) or not self._awake):return False
+                self._completed_weather=None;self._awake=False;self._status='standby'
+                self._idle_due=None
+                if turn is not None:turn.veto.set()
+                committed=True
+                return True
+        try:accepted=self._idle_standby_source(source,confirm) is True
+        except Exception:accepted=False
+        if committed and not accepted:self.withdraw()
+        return committed
+
     def _set(self,turn,status):
         with self._lock:
             if self._turn is turn and not self._retired:self._status=status
@@ -476,7 +514,11 @@ class ContinuousFixtureSession:
         with h.lock:
             if (not self._live(turn) or h._dsh_task is not self._task
                     or not h._speech_current_locked(turn.witness)):return
-            try:allowed=kind!='clarify' and self._allows(self.mode,kind,text,self._task) is True
+            try:
+                allowed=kind!='clarify' and self._allows(self.mode,kind,text,self._task) is True
+                if allowed and self.weather_fixture:
+                    from desktop.assistant.weather_fixture import forecast_intent
+                    allowed=forecast_intent(text,revised=self._task is not None) is not None
             except Exception:allowed=False
             if not allowed:
                 h.phase,h.detail='done','本机已收到完整语段，但意图或本会话范围不足；未交给模型、未操作。'
@@ -509,7 +551,7 @@ class ContinuousFixtureSession:
                     # Even a discarded/incomplete utterance's onset pauses
                     # the previous active delegation; no automatic resume.
                     pause=self._awake and turn is not None and not turn.paused
-                if self._idle_return():continue
+                if self._weather_standby() or self._idle_return():continue
                 if pause:
                     if not self.local_only and not self._pause(turn):
                         with self._lock:

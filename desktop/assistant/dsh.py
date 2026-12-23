@@ -72,10 +72,17 @@ class DshTurnFailure(Exception):
 
 class DshGateway:
     def __init__(self, key, *, fixture_port=None, runtime_root=None, native_text_only=False,
-                 team_fixture=False, team_consent=None):
+                 team_fixture=False, team_consent=None, weather_fixture=None):
         if type(team_fixture) is not bool or team_fixture and (
                 native_text_only is not True or key != "offline-fixture" or fixture_port is not None):
             raise ValueError("Invalid isolated Team fixture")
+        if weather_fixture is not None:
+            from .weather_fixture import WeatherFixtureAccess
+            if (type(weather_fixture) is not WeatherFixtureAccess or team_fixture or team_consent is not None
+                    or key!="offline-fixture" or fixture_port is None or native_text_only is not True):
+                raise ValueError("Weather requires the explicit no-real-model loopback capability")
+        self._weather_fixture=weather_fixture
+        self.is_weather_fixture=weather_fixture is not None
         from .team_consent import TeamCloudConsent
         if team_consent is not None and (type(team_consent) is not TeamCloudConsent or team_fixture
                 or fixture_port is not None or native_text_only is not True or not key
@@ -127,7 +134,10 @@ class DshGateway:
             if resource.getrlimit(resource.RLIMIT_CORE)!=(0,0):
                 raise RuntimeError("Team core dump guard unavailable")
         entry = _AGENT_PACKAGE / ("team-worker.mjs" if self._team_consent else "pet.ts")
-        return subprocess.Popen([node, str(entry)], cwd=entry.parent, env=self._env,
+        env=self._env
+        if self._weather_fixture is not None:
+            env={**env,"XK_DSH_WEATHER_FIXTURE":json.dumps(self._weather_fixture.launch_config())}
+        return subprocess.Popen([node, str(entry)], cwd=entry.parent, env=env,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL,
                                 start_new_session=self.is_team_mode and os.name=="posix",
@@ -184,6 +194,7 @@ class DshGateway:
         threading.Thread(target=drain, name="xk-dsh-close", daemon=True).start()
 
     def reset(self, request_id=None):
+        if self._weather_fixture is not None:self._weather_fixture.revoke(request_id=request_id)
         with self._guard:
             if self._waiting is not None and (request_id is None or self._waiting[1] == request_id):
                 self._waiting = None
@@ -195,6 +206,7 @@ class DshGateway:
         scope = _task_scope(task_id, revision)
         if scope is None:
             raise ValueError("Missing delegation identity")
+        if self._weather_fixture is not None:self._weather_fixture.revoke(scope)
         with self._guard:
             if self._waiting is not None and self._waiting[0] == scope:
                 self._waiting = None
@@ -215,6 +227,18 @@ class DshGateway:
                 not callable(current) or current() is not True or
                 not self._team_consent.bind(text,task_id,revision,team_turn)):
             raise ValueError("本轮团队确认不匹配或已失效。")
+        if self._weather_fixture is not None:
+            access=self._weather_fixture
+            ticket=access.bind(text,_task_scope(task_id,revision),current,request_id)
+            try:
+                self._exchange(owner,request_id,{"goal":text},
+                    lambda:admit() is True and access.admit(ticket) is True,
+                    task_id=task_id,revision=revision,current=current,on_progress=on_progress)
+                # The ordinary complete DSH result was required above but
+                # is not itself evidence of weather facts or their value.
+                return access.complete(ticket)
+            finally:
+                access.finish(ticket)
         return self._exchange(owner, request_id, {"goal": text}, admit,
                               task_id=task_id, revision=revision, current=current, on_progress=on_progress,
                               team_turn=team_turn, on_team_progress=on_team_progress)

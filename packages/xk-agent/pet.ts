@@ -20,6 +20,7 @@ const apiKey = process.env.DEEPSEEK_API_KEY ?? ''
 const testPort = process.env.XK_FIXTURE_PORT
 const relayPort = process.env.XK_DSH_BOUND_RELAY_PORT
 const nativeTextOnly = process.env.XK_DSH_NATIVE_TEXT_ONLY === '1'
+const weatherFixture = process.env.XK_DSH_WEATHER_FIXTURE
 // Adapted from Freefall SeenCommands.swift (67d375713405aab12cea4bc5eadab121d822af71,
 // MIT, Copyright (c) 2026 Freefall contributors; see docs/licenses/Freefall-MIT.txt).
 // A complete private request, unlike a streaming delta, can be admitted only
@@ -72,7 +73,8 @@ async function runAdmitted() {
   stop.signal.throwIfAborted()
   await withSession({signal:stop.signal, apiKey, freshTurns:visual, nativeTextOnly,
     relayPort:relayPort === undefined ? undefined : Number(relayPort),
-    testPort:testPort === undefined ? undefined : Number(testPort)}, async ask => {
+    testPort:testPort === undefined ? undefined : Number(testPort),
+    weather:weatherFixture===undefined?undefined:JSON.parse(weatherFixture)}, async ask => {
     while (!stop.signal.aborted) {
       const {id, goal, png, metadata} = turn
       const deadline = setTimeout(() => stop.abort(), 60000)
