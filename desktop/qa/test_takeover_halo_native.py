@@ -16,6 +16,7 @@ class DemoDocument(unittest.TestCase):
         self.assertIn("connect-src 'none'", doc)
         self.assertIn("效果演示 / 未接管", doc)
         self.assertIn("pointer-events:none", doc)
+        self.assertIn("paintFrame(frame", doc)
         self.assertIn('const phase = "acting", forceReduced = false', doc)
         self.assertNotIn("getDisplayMedia", doc)
         self.assertNotIn("getUserMedia", doc)
@@ -73,14 +74,14 @@ class SyntheticPixels(unittest.TestCase):
                 import sys
                 alpha_lane = 3 if sys.byteorder == "little" else 0
                 alpha = [raw[y*row_size+alpha_lane:y*row_size+w*4+alpha_lane:4] for y in range(h)]
-                # 24-px edge strip plus one antialias margin; top central
-                # badge is 334 x 60, with two-pixel stroke/AA allowance.
-                blank = [a for y in range(26, h-26) for x, a in enumerate(alpha[y][26:w-26], 26)
-                         if not (311 <= x <= 649 and y <= 70)]
+                # 29-px edge strip plus two-pixel AA allowance; top central
+                # material plate is 360 x 76, with two-pixel allowance.
+                blank = [a for y in range(31, h-31) for x, a in enumerate(alpha[y][31:w-31], 31)
+                         if not (298 <= x <= 662 and y <= 86)]
                 self.assertTrue(blank)
                 self.assertEqual(max(blank), 0)
                 self.assertGreater(max(alpha[30][324:636]), 220)
-                self.assertGreater(max(alpha[h//2][:24]), 0)
+                self.assertGreater(max(alpha[h//2][:29]), 0)
                 if previous is not None:
                     self.assertNotEqual(raw, previous)
                 previous = raw
