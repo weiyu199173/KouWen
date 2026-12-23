@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const {geometry,materials,renderFrame,PHASES}=require('./takeover_halo.js');
+const {geometry,materials,renderFrame,PHASES,flowPlan,armAt,waveAt,edgeDistance,FLOW_RATE}=require('./takeover_halo.js');
 test('only bounded edge strips and a small chamfered plate are allocated, never a desktop pixel buffer',()=>{
   for(const [w,h] of [[360,220],[960,540],[1920,1080],[3840,2160]]){
     const g=geometry(w,h);
@@ -55,7 +55,7 @@ test('local material changes over time, never depends on screen data; reduced mo
 test('iconless recessed well has continuous graphite interior and luminous particles stay on its inside edges',()=>{
   for(const time of [0,1.1,2.8,7.1]){
     const m=materials(1120,630,time),p=m.plate.pixels;
-    for(let y=14;y<m.plate.height-14;y++)for(let x=32;x<m.plate.width-32;x++){
+    for(let y=14;y<m.plate.height-14;y++)for(let x=58;x<m.plate.width-58;x++){
       const i=(y*m.plate.width+x)*4;
       assert.ok(Math.max(p[i],p[i+1],p[i+2])<100,'no small bright orb/ring or icon in well');
       assert.ok(p[i+3]>220,'text well has a readable dark interior');
@@ -75,6 +75,74 @@ test('iconless recessed well has continuous graphite interior and luminous parti
       ratios.sort((a,b)=>a-b);assert.ok(ratios[Math.floor(ratios.length/2)]>.83,'pale original-pet gold, not orange-red');
     }
   }
+});
+test('one continuous arm carries flow from bottom around both corners, through the top shoulder into the recessed well',()=>{
+  for(const [w,h] of [[360,220],[1120,630],[1920,1080]]){
+    const g=geometry(w,h),field=flowPlan(g,2.8);
+    assert.equal(field.arms.length,2);
+    assert.equal(field.particles.length,12);
+    assert.ok(FLOW_RATE>=1.5&&FLOW_RATE<=2);
+    for(const arm of field.arms){
+      assert.ok(arm.feeder<arm.mouth&&arm.mouth<arm.sink);
+      const source=armAt(arm,0),mouth=armAt(arm,arm.mouth),sink=armAt(arm,arm.sink);
+      const gate=arm.side<0?g.badge.x:g.badge.x+g.badge.width;
+      assert.ok(Math.abs(source.x-w/2)<=1&&source.y>h-g.edge);
+      assert.ok(Math.abs(mouth.x-gate)<=1&&mouth.y<g.edge);
+      assert.ok(sink.x>g.badge.x&&sink.x<g.badge.x+g.badge.width&&sink.y<g.badge.height);
+      // Visit every segment at a fixed physical distance. No teleport or
+      // gap across corners or the part of the path inside the dark well.
+      let prev=source;
+      for(let s=1;s<=arm.sink;s++){
+        const p=armAt(arm,s);
+        assert.ok(Math.hypot(p.x-prev.x,p.y-prev.y)<=1.001);
+        assert.ok(Math.min(p.x,w-p.x,p.y,h-p.y)<=g.edge||(
+          p.x>=g.badge.x&&p.x<=g.badge.x+g.badge.width&&p.y<=g.badge.height));
+        prev=p;
+      }
+      const gateIn=armAt(arm,arm.mouth+3);
+      assert.ok(gateIn.y>=mouth.y);
+      assert.ok(arm.side<0?gateIn.x>=mouth.x:gateIn.x<=mouth.x);
+    }
+    for(let i=0;i<4;i++)assert.equal(edgeDistance(g,i,1),edgeDistance(g,(i+1)%4,0));
+    // Exact same moving wave at a section of the arm, after its physical
+    // travel distance; no independent clock for lip/edge.
+    assert.ok(Math.abs(waveAt(235,3)-waveAt(235+63*2,5))<.001);
+  }
+});
+test('visible carriers cross both actual mouths on the same path, with no jump or lit recycling',()=>{
+  const g=geometry(1120,630),crossed=new Set();let last=flowPlan(g,0).particles;
+  for(let i=1;i<=18*60;i++){
+    const current=flowPlan(g,i/60).particles;
+    current.forEach((p,j)=>{
+      const old=last[j];
+      assert.equal(p.arm.side,old.arm.side);
+      if(p.s>=old.s){
+        assert.ok(Math.hypot(p.point.x-old.point.x,p.point.y-old.point.y)<4);
+        if(old.s<p.arm.mouth&&p.s>=p.arm.mouth){
+          assert.ok(p.alpha>.45&&old.alpha>.45,'the same visible carrier reaches into the aperture');
+          crossed.add(p.arm.side);
+        }
+      }else{
+        assert.ok(p.alpha<.10&&old.alpha<.10,'source/sink recycling never lights a teleport');
+      }
+    });
+    last=current;
+  }
+  assert.deepEqual([...crossed].sort(),[-1,1]);
+});
+test('inlet shoulder and recessed interior really animate in the generated raster without bright icon or text overlap',()=>{
+  const a=materials(1120,630,2.8),b=materials(1120,630,3.5);
+  const changed=(ta,tb,x1,x2,y1,y2)=>{
+    let delta=0;for(let y=y1;y<y2;y++)for(let x=x1;x<x2;x++){
+      const i=(y*ta.width+x)*4;
+      for(let c=0;c<4;c++)delta+=Math.abs(ta.pixels[i+c]-tb.pixels[i+c]);
+    }return delta;
+  };
+  const topA=a.edges[0].texture,topB=b.edges[0].texture;
+  const gate=Math.floor(a.badge.x*topA.width/a.w);
+  assert.ok(changed(topA,topB,gate-35,gate,0,a.edge)>1000);
+  assert.ok(changed(a.plate,b.plate,4,52,8,70)>1000);
+  assert.ok(changed(a.plate,b.plate,a.plate.width-52,a.plate.width-4,8,70)>1000);
 });
 test('native Canvas receives only four generated strips, one plate and two centered clear labels',()=>{
   const calls=[], texts=[], make=()=>{const c={width:0,height:0};c.ownerDocument={createElement:()=>make()};
