@@ -80,6 +80,7 @@ OWNED_X11_DRAFT_PREFIX = "在自有 X11 测试窗写草稿"
 OWNED_X11_DRAFT = re.compile(re.escape(OWNED_X11_DRAFT_PREFIX) + r"[：:]([0-9]{4,12})")
 
 FIRST_USE = "我在。输入「你能做什么」，看看现在能用哪些功能。"
+DSH_TEAM_CLOUD_TEXT=("本轮 DSH 官方团队仅文字已在本机确认确切目标与可计费范围。发送同一目标一次，最多20次模型流、每次512输出token；不是费用硬上限。不看屏、不录音、不操作电脑。")
 DSH_NATIVE_TEXT = ("已开启 DSH 仅文字通道。发送「DSH 问题」才将文字及本次 DSH 对话上下文交给 DeepSeek，"
                    "模型列表查询可能联网，对话可能计费及由服务留存。每次文字请求限定最多1024个输出 token（不是费用硬上限）。"
                    "答复以实际文字回执为准；不看屏、不录音、不操作电脑。")
@@ -272,8 +273,9 @@ class Host:
         self._native_text_brief = None
         self._native_team_brief = None
         self._dsh_team_fixture = getattr(dsh, "is_team_fixture", None) is True
-        if self._dsh_team_fixture and (not dsh_text_only or getattr(dsh,"is_loopback_fixture",None) is not True):
-            raise ValueError("Team fixture requires isolated native text Host")
+        self._dsh_team_mode = getattr(dsh,"is_team_mode",None) is True
+        if self._dsh_team_mode and not dsh_text_only or self._dsh_team_fixture and getattr(dsh,"is_loopback_fixture",None) is not True:
+            raise ValueError("Team requires explicit native text Host")
         self._dsh_text_receiver = ("local_fixture" if getattr(dsh,"is_loopback_fixture",None) is True else "deepseek") if dsh_text_only else None
         if vision_provider is not None and type(vision_provider) is not VisionProvider:
             raise TypeError("vision_provider requires trusted application configuration")
@@ -312,7 +314,7 @@ class Host:
         self.cancel = threading.Event()
         self.task = None
         self.detail = (DSH_NATIVE_FIXTURE_TEXT if self._dsh_text_receiver=="local_fixture" else
-                       DSH_NATIVE_TEXT if self._dsh_text_only else FIRST_USE)
+                       DSH_TEAM_CLOUD_TEXT if self._dsh_team_mode else DSH_NATIVE_TEXT if self._dsh_text_only else FIRST_USE)
         self.phase = "idle"
         self._native_target = None
         self._native_seq = 0
@@ -971,7 +973,7 @@ class Host:
             # execution receipt. There is no preview/permission offer.
             state["dshTextOnly"] = True
             state["dshTextReceiver"] = self._dsh_text_receiver
-            if self._dsh_team_fixture:
+            if self._dsh_team_mode:
                 state["dshTeamMode"] = True
         if self.hermes is not None:
             state["hermesEnabled"] = True
@@ -1081,7 +1083,7 @@ class Host:
                                             "turn": serial, "status": status,
                                             "events": [{"sequence": i+1, "stage": stage}
                                                        for i,stage in enumerate(events)]}
-                    if (self._dsh_team_fixture and sampled_team_brief is not None
+                    if (self._dsh_team_mode and sampled_team_brief is not None
                             and self._native_team_brief is sampled_team_brief
                             and sampled_team_brief[0] is task_now and sampled_team_brief[1] is text_turn
                             and sampled_team_brief[2] == serial
@@ -1606,7 +1608,8 @@ class Host:
             name = "Hermes 文字会话替身" if type(self._external_mock) is HermesTextFixture else "模拟服务"
             lines.append(f"本机{name}仅供联调。用「预览模拟请求」再确认，不会连接真实外部模型。")
         elif self._dsh_text_only:
-            lines.append(DSH_NATIVE_FIXTURE_TEXT if self._dsh_text_receiver=="local_fixture" else DSH_NATIVE_TEXT)
+            lines.append(DSH_NATIVE_FIXTURE_TEXT if self._dsh_text_receiver=="local_fixture" else
+                         DSH_TEAM_CLOUD_TEXT if self._dsh_team_mode else DSH_NATIVE_TEXT)
         else:
             lines.append("真实外部模型未接入。")
         return "\n".join(lines)
@@ -1750,7 +1753,7 @@ class Host:
                 return False  # a delayed scope must not replace another lane's display or Stop
             if kind == "dsh_stop":
                 return self._dsh_stop_locked(task)
-            if self._dsh_team_fixture:
+            if self._dsh_team_mode:
                 return False  # this isolated runner admits one fixed fictional root only
             text = payload["text"]
             if type(text) is not str or not text.strip() or len(text) > 2000:
@@ -1858,7 +1861,7 @@ class Host:
         if self._dsh_text_only:
             self._native_text_serial += 1
             self._native_text_brief = (task, turn, self._native_text_serial, ["accepted"])
-            if self._dsh_team_fixture:
+            if self._dsh_team_mode:
                 # Visible partial projection and a held terminal; a tree
                 # terminal alone never bypasses the existing final-reply gate.
                 self._native_team_brief = [task, turn, self._native_text_serial, None, None]
@@ -1897,7 +1900,7 @@ class Host:
         def team_progress(observation):
             with self.lock:
                 brief = self._native_team_brief
-                if (not self._dsh_team_fixture or brief is None or brief[0] is not task or brief[1] is not turn
+                if (not self._dsh_team_mode or brief is None or brief[0] is not task or brief[1] is not turn
                         or observation["turn"] != brief[2] or not current() or not turn.send_admitted
                         or not dsh_project.matches(*owner[1:])):
                     return
@@ -1910,7 +1913,7 @@ class Host:
             failure = None
             try:
                 options = {"on_progress":progress} if self._dsh_text_only else {}
-                if self._dsh_team_fixture:
+                if self._dsh_team_mode:
                     options.update(team_turn=serial, on_team_progress=team_progress)
                 answer = gateway.ask(owner, turn.id, model_text, admit, task_id=task.task_id, revision=task.revision,
                                      current=lambda: current() and dsh_project.matches(*owner[1:]),
@@ -1923,14 +1926,14 @@ class Host:
                 if self._local_reply is not turn:
                     return
                 valid = current() and dsh_project.matches(*owner[1:])
-                if valid and self._dsh_team_fixture:
+                if valid and self._dsh_team_mode:
                     brief = self._native_team_brief
                     terminal = brief[4] if brief is not None and brief[1] is turn else None
-                    if answer and (terminal is None or terminal["status"] != "fixture-complete"):
+                    if answer and (terminal is None or terminal["status"] != gateway.team_complete_status):
                         # Never promote root reply / idle to whole-team success.
                         answer = None
                         failure = "本机团队整树结果未完整核实。"
-                    if terminal is not None and ((answer and terminal["status"] == "fixture-complete")
+                    if terminal is not None and ((answer and terminal["status"] == gateway.team_complete_status)
                                                 or (not answer and terminal["status"] == "incomplete")):
                         brief[3] = terminal
                 self._local_reply = None
@@ -2035,7 +2038,7 @@ class Host:
     def command(self, payload):
         if any(key in payload for key in ("dshTeamMode","dshTeamTurn","team_turn","on_team_progress")):
             return False
-        if self._dsh_team_fixture and payload.get("kind")=="text":
+        if self._dsh_team_mode and payload.get("kind")=="text":
             raw = payload.get("text")
             text = re.fullmatch(r"(?ai:dsh)(?:\s(.*))?", raw.strip(), re.DOTALL) if isinstance(raw,str) else None
             if text is not None:
@@ -2804,6 +2807,7 @@ def main(*, scope_access=None):
     p.add_argument("--dsh-project", help="本机项目进度名，只有 DSH 续办 才发送已存备注")
     agent = p.add_mutually_exclusive_group()
     agent.add_argument("--dsh", action="store_true", help="仅 DSH 前缀文字及其会话上下文发送至 DeepSeek，可能产生费用")
+    p.add_argument("--dsh-team",action="store_true",help="本机明确单轮文字团队云端授权；还须在私有终端确认确切目标及费用。默认关闭。")
     agent.add_argument("--hermes", action="store_true", help="显式前缀转发到本机 Hermes，服务可调用模型和工具并记录请求")
     p.add_argument("--plan-preview-fixture", action="store_true", help="仅为内置虚构订单生成本机只读规划示例")
     p.add_argument("--monitor-stop", action="store_true",
@@ -2831,6 +2835,9 @@ def main(*, scope_access=None):
             a.timeline or a.voice_model_dir or a.wake_model_dir or a.managed_engine or a.managed_model or
             a.local_endpoint or a.local_model or a.monitor_stop or a.vision_pixel_review):
         p.error("Linux 原生浮球仅支持本机界面与显式 --dsh 文字；未启用麦克风、屏幕、系统输入或其他模型。")
+    if a.dsh_team and (not linux_native or not a.dsh or a.dsh_project is not None
+            or scope_access is not None or a.print_local_url or a.voice_model_dir or a.wake_model_dir or a.timeline):
+        p.error("团队仅限显式原生 DSH 单次文字授权，不接受续办、麦屏、视觉或其他模式。")
     if scope_access is not None:
         from desktop.dsh_visual.pet_scope import ScopeAccess
         if (type(scope_access) is not ScopeAccess or not a.native or not a.dsh
@@ -2892,9 +2899,17 @@ def main(*, scope_access=None):
             import os
             from desktop.assistant.dsh import DshGateway
             try:
+                extra={}
+                if a.dsh_team:
+                    from desktop.assistant.team_consent import TeamCloudConsent,disable_team_core_dumps
+                    key=os.environ.get("DEEPSEEK_API_KEY")
+                    if not key or not key.strip() or key.strip()=="offline-fixture":
+                        raise ValueError("未配置真实团队凭据，未联网。")
+                    extra["team_consent"]=TeamCloudConsent.from_terminal()
+                    disable_team_core_dumps()
                 dsh = DshGateway(os.environ.get("DEEPSEEK_API_KEY"),
                                  runtime_root=os.environ.get("XUKONG_DSH_NODE_ROOT"),
-                                 native_text_only=linux_native)
+                                 native_text_only=linux_native,**extra)
             except ValueError as exc:
                 p.error(str(exc))
             stack.callback(dsh.reset)

@@ -4,6 +4,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import threading
 import time
@@ -71,10 +72,19 @@ class DshTurnFailure(Exception):
 
 class DshGateway:
     def __init__(self, key, *, fixture_port=None, runtime_root=None, native_text_only=False,
-                 team_fixture=False):
+                 team_fixture=False, team_consent=None):
         if type(team_fixture) is not bool or team_fixture and (
                 native_text_only is not True or key != "offline-fixture" or fixture_port is not None):
             raise ValueError("Invalid isolated Team fixture")
+        from .team_consent import TeamCloudConsent
+        if team_consent is not None and (type(team_consent) is not TeamCloudConsent or team_fixture
+                or fixture_port is not None or native_text_only is not True or not key
+                or key.strip()=="offline-fixture"):
+            raise ValueError("真实团队仅限本机明确本轮目标及费用授权。")
+        self._team_consent=team_consent
+        self.is_team_mode=team_fixture or team_consent is not None
+        self.team_source="deepseek_team" if team_consent is not None else "dsh_local_fixture"
+        self.team_complete_status="team-complete" if team_consent is not None else "fixture-complete"
         if type(native_text_only) is not bool:
             raise ValueError("Invalid native text-only configuration")
         self._native_text_only = native_text_only
@@ -92,6 +102,7 @@ class DshGateway:
         self._env["DEEPSEEK_API_KEY"] = key
         if fixture_port is not None:
             self._env["XK_FIXTURE_PORT"] = str(fixture_port)
+        if team_consent is not None:self._env["XK_DSH_TEAM_CLOUD_APPROVED"]="1"
         if native_text_only:
             # Trusted launch configuration only, not inherited from a page,
             # user text, model reply or the surrounding environment.
@@ -111,10 +122,15 @@ class DshGateway:
         node = self._node if self._node is not None else shutil.which("node")
         if not node:
             raise RuntimeError("Node.js unavailable")
-        entry = _AGENT_PACKAGE / "pet.ts"
+        if self._team_consent is not None:
+            import resource
+            if resource.getrlimit(resource.RLIMIT_CORE)!=(0,0):
+                raise RuntimeError("Team core dump guard unavailable")
+        entry = _AGENT_PACKAGE / ("team-worker.mjs" if self._team_consent else "pet.ts")
         return subprocess.Popen([node, str(entry)], cwd=entry.parent, env=self._env,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL,
+                                start_new_session=self.is_team_mode and os.name=="posix",
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
     def _reset_locked(self):
@@ -140,7 +156,19 @@ class DshGateway:
                 try:
                     result = process.wait(timeout=1.0)
                 except subprocess.TimeoutExpired:
-                    process.kill()
+                    # The official Team worker and SDK subprocess share an
+                    # independently started Linux process group. Only kill
+                    # that witnessed self-owned live group, never another
+                    # launch or an arbitrary process. Ordinary paths unchanged.
+                    group_killed=False
+                    if self.is_team_mode and os.name=="posix" and process.poll() is None:
+                        try:
+                            if os.getpgid(process.pid)==process.pid:
+                                os.killpg(process.pid,signal.SIGKILL)
+                                group_killed=True
+                        except (ProcessLookupError,PermissionError):
+                            pass
+                    if not group_killed and process.poll() is None:process.kill()
                     result = process.wait(timeout=1.0)
                 if type(result) is int:
                     with self._guard:
@@ -178,8 +206,15 @@ class DshGateway:
             if self._ticket is ticket:
                 self._reset_locked()
 
+    def can_accept_team_goal(self,text):
+        return self._team_consent is not None and self._team_consent.can_accept(text)
+
     def ask(self, owner, request_id, text, admit, *, task_id=None, revision=None, current=None,
             on_progress=None, team_turn=None, on_team_progress=None):
+        if self._team_consent is not None and (
+                not callable(current) or current() is not True or
+                not self._team_consent.bind(text,task_id,revision,team_turn)):
+            raise ValueError("本轮团队确认不匹配或已失效。")
         return self._exchange(owner, request_id, {"goal": text}, admit,
                               task_id=task_id, revision=revision, current=current, on_progress=on_progress,
                               team_turn=team_turn, on_team_progress=on_team_progress)
@@ -188,7 +223,10 @@ class DshGateway:
                   task_id=None, revision=None, current=None, before_write=None, on_progress=None,
                   team_turn=None, on_team_progress=None):
         scope = _task_scope(task_id, revision)
-        team = self.is_team_fixture
+        if self._team_consent is not None and (set(content)!={"goal"} or
+                not self._team_consent.allow_payload(content["goal"],task_id,revision,team_turn)):
+            raise ValueError("本轮团队确认不匹配或已失效。")
+        team = self.is_team_mode
         if team:
             if (scope is None or type(team_turn) is not int or not 0<team_turn<2**53
                     or not callable(on_team_progress)):
@@ -246,6 +284,9 @@ class DshGateway:
                                 self._waiting = waiter
                                 spawn_reserved = True
                                 continue
+                            if self._team_consent is not None and not self._team_consent.allow_payload(
+                                    content["goal"],task_id,revision,team_turn):
+                                raise RuntimeError("Team consent expired")
                             self._process = self._start()
                             self._owner, self._scope = owner, scope
                         process = self._process
@@ -282,6 +323,9 @@ class DshGateway:
                     raise RuntimeError("Retired")
             if before_write is not None and before_write() is not True:
                 raise RuntimeError("Target permission expired")
+            if self._team_consent is not None and not self._team_consent.allow_payload(
+                    content["goal"],task_id,revision,team_turn,consume=True):
+                raise RuntimeError("Team consent expired")
             # After this boundary the bytes might already have reached the provider.
             # Don't block local cancellation on IPC or try to replay an uncertain send.
             process.stdin.write(wire)
@@ -317,7 +361,7 @@ class DshGateway:
                     if not team or set(reply) != {"id","kind","team",*metadata} or team_frames >= 64:
                         raise ValueError("Invalid Team observation envelope")
                     from .team_observation import normalize_team, advances_team
-                    observation = normalize_team(reply["team"], task_id, revision, team_turn)
+                    observation = normalize_team(reply["team"], task_id, revision, team_turn, source=self.team_source)
                     if observation is None or not advances_team(last_team, observation):
                         raise ValueError("Invalid Team observation")
                     if current() is not True:
@@ -355,7 +399,7 @@ class DshGateway:
                     if set(reply) != {"id","kind",*metadata}:
                         raise ValueError("Invalid Team failure")
                     raise RuntimeError("Incomplete Team result")
-                if last_team is None or last_team["status"] != "fixture-complete":
+                if last_team is None or last_team["status"] != self.team_complete_status:
                     raise ValueError("Unconfirmed whole-team result")
             category = reply.get("category")
             failed = (reply.get("kind") == "turn_failure"

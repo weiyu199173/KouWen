@@ -537,3 +537,18 @@ test('Team static final rows without child/task events, wrong owner, and fake ch
     f.observe(bad);assert.equal($('team-detail').hidden,true);
   }
 });
+
+test('official cloud Team mode requires its distinct trusted source and never labels a real reply as fixture',()=>{
+  const f=fixture(),{$}=f;
+  const state=teamState(true);
+  state.dshTextReceiver='deepseek';
+  // A local fixture cannot masquerade as a real provider result.
+  f.observe(state);f.api.open();assert.equal($('team-detail').hidden,true);
+  const actual=JSON.parse(JSON.stringify(state));
+  actual.dshTeamTurn.source='deepseek_team';actual.dshTeamTurn.status='team-complete';
+  f.observe(actual);
+  assert.equal($('team-detail').hidden,false);
+  assert.match($('team-root-state').textContent,/DeepSeek 文字.*团队文字已汇总/);
+  assert.doesNotMatch($('team-root-state').textContent,/虚构收件器/);
+  assert.equal($('detail').dataset.verifiedResult,'false');
+});

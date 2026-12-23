@@ -1,0 +1,32 @@
+# Explicit bounded Team profile only, layered after ordinary desktop restrictions.
+# It adds internal task and subprocess-free child tools, not device or file tools.
+- insert:
+    - id: team-subagent
+      name: '@deepseek-ai/dsh-subagent'
+      config:
+        maxActiveSubagents: 2
+        maxDepth: 1
+    - id: team-subagent-spawn
+      name: '@deepseek-ai/dsh-subagent-spawn-in-process'
+      config:
+        providerName: spawn
+    - id: team-tool-subagent
+      name: '@deepseek-ai/dsh-tool-subagent'
+      config:
+        provider: spawn
+        toolName: subagent
+        modelSelection: false
+        modelDiscovery: false
+        maxDepth: 1
+        agentOptions:
+          provider: deepseek-official
+          model: deepseek-flash
+          reasoningEffort: 'off'
+          maxTokens: 512
+    - id: team-agent-team
+      name: '@deepseek-ai/dsh-agent-team'
+      config:
+        defaultEnabled: true
+        maxTasks: 2
+    - id: team-tool-agent-team
+      name: '@deepseek-ai/dsh-tool-agent-team'

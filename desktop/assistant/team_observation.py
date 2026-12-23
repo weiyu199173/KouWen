@@ -6,7 +6,7 @@ Only finite fixed enum/identity fields reach Host; drop producer prose.
 """
 import re
 
-STATES = {"observing", "fixture-complete", "incomplete", "withdrawn-locally"}
+STATES = {"observing", "fixture-complete", "team-complete", "incomplete", "withdrawn-locally"}
 ROOT_STATES = {"awaiting-receipt", "received", "working", "reviewing", "settled",
                "unconfirmed", "withdrawn-locally"}
 CHILD_STATES = {"created", "working", "settled", "failed"}
@@ -17,6 +17,7 @@ STAGES = {"root_received", "root_step", "child_created", "child_working", "child
 FIXED = {"child_failed", "task_completed", "task_deleted", "root_complete",
          "root_incomplete", "root_withdrawn"}
 TERMINAL = {"fixture-complete": ("settled", "root_complete"),
+            "team-complete": ("settled", "root_complete"),
             "incomplete": ("unconfirmed", "root_incomplete"),
             "withdrawn-locally": ("withdrawn-locally", "root_withdrawn")}
 MAX_EVENTS = 48
@@ -43,7 +44,7 @@ def _enum_list(value, choices):
             and all(_known(item, choices) for item in value) and len(set(value)) == len(value))
 
 
-def normalize_team(raw, task_id, revision, turn):
+def normalize_team(raw, task_id, revision, turn, *, source="dsh_local_fixture"):
     """Return a prose-free private observation or None. Caller owns identity."""
     try:
         if not (_id(task_id, r"[a-f0-9]{32}") and _positive(revision) and _positive(turn)):
@@ -51,7 +52,7 @@ def normalize_team(raw, task_id, revision, turn):
         if (not _shape(raw, ("schema", "source", "taskId", "revision", "turn", "status", "root",
                              "children", "teamTasks", "events", "projectionIncomplete"))
                 or type(raw["schema"]) is not int or raw["schema"] != 1
-                or raw["source"] != "dsh_local_fixture" or raw["projectionIncomplete"] is not False
+                or source not in {"dsh_local_fixture","deepseek_team"} or raw["source"] != source or raw["projectionIncomplete"] is not False
                 or raw["taskId"] != task_id or type(raw["revision"]) is not int or raw["revision"] != revision
                 or type(raw["turn"]) is not int or raw["turn"] != turn or not _known(raw["status"], STATES)):
             return None
@@ -154,6 +155,8 @@ def normalize_team(raw, task_id, revision, turn):
                 or any(task_history.get(key)!=t["status"] for key,t in tasks.items())):
             return None
         status = raw["status"]
+        if status=="fixture-complete" and source!="dsh_local_fixture" or status=="team-complete" and source!="deepseek_team":
+            return None
         terminal = TERMINAL.get(status)
         if terminal is not None:
             if (root["state"], events[-1]["stage"]) != terminal:
@@ -163,11 +166,12 @@ def normalize_team(raw, task_id, revision, turn):
             return None
         if status == "observing" and root["state"] != ("reviewing" if root_review else "working" if root_step else "received"):
             return None
-        if status == "fixture-complete" and (not root_step or not root_review or len(children) != 2 or len(tasks) != 2
+        if status in {"fixture-complete","team-complete"} and (not root_step or not root_review
+                or (len(children)!=2 or len(tasks)!=2 if source=="dsh_local_fixture" else not children or not tasks)
                 or not all(c["state"] == "settled" for c in children.values())
                 or not all(t["status"] == "completed" for t in tasks.values())):
             return None
-        return {"schema":1,"source":"dsh_local_fixture","taskId":task_id,"revision":revision,"turn":turn,
+        return {"schema":1,"source":source,"taskId":task_id,"revision":revision,"turn":turn,
                 "status":status,"root":{"id":"lead","state":root["state"]},
                 "children":list(children.values()),"teamTasks":list(tasks.values()),
                 "events":events,"projectionIncomplete":False}

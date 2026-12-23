@@ -154,20 +154,22 @@
   const rootStates=new Set(['awaiting-receipt','received','working','reviewing','settled','unconfirmed','withdrawn-locally']);
   const childStates=new Set(['created','working','settled','failed']);
   const taskStates=new Set(['pending','in_progress','completed','deleted']);
-  const teamTerminal=Object.freeze({'fixture-complete':['settled','root_complete'],
+  const teamTerminal=Object.freeze({'fixture-complete':['settled','root_complete'],'team-complete':['settled','root_complete'],
     incomplete:['unconfirmed','root_incomplete'],'withdrawn-locally':['withdrawn-locally','root_withdrawn']});
   const taskName=id=>'子任务 '+id.slice(5);
   const childName=id=>'子智能体 '+id.slice(6);
   function teamFact(s){
-    if(s?.dshTeamMode!==true||s.dshTextReceiver!=='local_fixture')return null;
+    if(s?.dshTeamMode!==true||!['local_fixture','deepseek'].includes(s.dshTextReceiver))return null;
+    const fixture=s.dshTextReceiver==='local_fixture',source=fixture?'dsh_local_fixture':'deepseek_team';
+    const complete=fixture?'fixture-complete':'team-complete';
     const f=textFact(s),t=s.dshTeamTurn;
-    if(!f||!t||t.schema!==1||t.source!=='dsh_local_fixture'||t.projectionIncomplete!==false||
+    if(!f||!t||t.schema!==1||t.source!==source||t.projectionIncomplete!==false||
        t.taskId!==f.taskId||t.revision!==f.revision||t.turn!==f.turn||
-       !['observing','fixture-complete','incomplete','withdrawn-locally'].includes(t.status)||
+       !['observing',complete,'incomplete','withdrawn-locally'].includes(t.status)||
        !t.root||t.root.id!=='lead'||!rootStates.has(t.root.state)||
        !Array.isArray(t.children)||t.children.length>2||!Array.isArray(t.teamTasks)||t.teamTasks.length>2||
        !Array.isArray(t.events)||!t.events.length||t.events.length>48)return null;
-    if(t.status==='fixture-complete'?f.status!=='reply':t.status==='incomplete'?f.status!=='failed':
+    if(t.status===complete?f.status!=='reply':t.status==='incomplete'?f.status!=='failed':
        t.status==='withdrawn-locally'?f.status!=='failed':!['waiting','failed'].includes(f.status))return null;
     const children=new Map(),tasks=new Map();
     for(const c of t.children){
@@ -226,21 +228,27 @@
     if([...children.values()].some(c=>childStage[childEvents.get(c.id)]!==c.state)||
        [...tasks.values()].some(row=>taskEvents.get(row.teamTaskId)!==row.status))return null;
     if(t.status==='observing'&&t.root.state!==(rootReview?'reviewing':rootStep?'working':'received'))return null;
-    if(t.status==='fixture-complete'&&(!rootStep||!rootReview||children.size!==2||tasks.size!==2||
+    if(t.status===complete&&(!rootStep||!rootReview||(fixture?(children.size!==2||tasks.size!==2):(!children.size||!tasks.size))||
       [...children.values()].some(c=>c.state!=='settled')||[...tasks.values()].some(row=>row.status!=='completed')))return null;
-    return {taskId:f.taskId,revision:f.revision,turn:f.turn,status:t.status,rootState:t.root.state,
+    return {taskId:f.taskId,revision:f.revision,turn:f.turn,status:t.status,source,rootState:t.root.state,
       children:[...children.values()],teamTasks:[...tasks.values()],events,
       observedOnly:['incomplete','withdrawn-locally'].includes(t.status)||f.status==='failed'};
   }
   function teamFacts(snapshot,f){
+    const fixture=snapshot.dshTextReceiver==='local_fixture';
     const prior=(f.events||[]).filter(e=>['accepted','handoff'].includes(e.stage)).map(e=>{
       const [status,title,data]=textStages[e.stage];
-      return {...make('dsh',f.taskId,f.revision,status,'团队测试 · '+title,data),turn:f.turn,
+      return {...make('dsh',f.taskId,f.revision,status,(fixture?'团队测试 · ':'团队文字 · ')+title,data),turn:f.turn,
         eventSeq:e.stage==='accepted'?1:2,team:true};
     });
     const t=teamFact(snapshot),events=t?.events||[];
     const facts=events.map(e=>{
-      const [title,summary,fixed]=teamNotes[e.stage];
+      let [title,summary,fixed]=teamNotes[e.stage];
+      if(!fixture){
+        if(e.stage==='root_step')summary='官方 SDK 开始模型步骤；不等于模型服务已收件。';
+        if(e.stage==='root_complete'){title='主智能体已汇总团队文字结果';summary='官方整树返回与主智能体文字汇总已核对，非外部效果或电脑操作回执。';}
+        if(e.stage==='root_incomplete'){title='团队文字结果未完整核实';summary='没有完整成功依据，不要重复发送。';}
+      }
       const name=e.childId?childName(e.childId):e.teamTaskId?taskName(e.teamTaskId):'';
       return {...make('dsh',f.taskId,f.revision,'team-'+e.stage,name?title+' · '+name:title,[summary,fixed]),
         turn:f.turn,eventSeq:2+e.sequence,team:true,
@@ -257,7 +265,7 @@
   }
   function projectFacts(snapshot){
     const f=textFact(snapshot);
-    if(snapshot?.dshTeamMode===true&&snapshot.dshTextReceiver==='local_fixture'&&f)return teamFacts(snapshot,f);
+    if(snapshot?.dshTeamMode===true&&['local_fixture','deepseek'].includes(snapshot.dshTextReceiver)&&f)return teamFacts(snapshot,f);
     if(f?.events){
       const fixture=snapshot.dshTextReceiver==='local_fixture';
       return f.events.map(event=>{

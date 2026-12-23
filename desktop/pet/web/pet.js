@@ -55,22 +55,24 @@
   const fixtureReceipt='本机已收到测试文字；等待本机回环答复，不是真实模型。';
   const teamNotice='DSH 官方 Team 本机虚构演练；仅测试内部任务与子会话，不连真实模型、不开屏麦或系统输入。';
   const teamReceipt='本机已收到团队测试委托；等待实际官方 DSH 本机事件，不是真实模型或系统操作。';
+  const teamCloudNotice='团队仅文字：本机已明确确认同一目标与 DeepSeek 费用；仅一次发送，最多20模型流/每次512输出 token，非金额上限。无设备权限。';
+  const teamCloudReceipt='本机已收到本轮授权团队文字委托；等待实际 SDK 状态，不表示远端收件。';
   function textOnlyMode(enabled,receiver,teamMode){
-    const fixture=enabled&&receiver==='local_fixture',team=fixture&&teamMode===true;
+    const fixture=enabled&&receiver==='local_fixture',team=enabled&&['local_fixture','deepseek'].includes(receiver)&&teamMode===true;
     if(enabled===nativeDshTextOnly&&fixture===nativeDshFixture&&team===nativeDshTeam)return;
     nativeDshTextOnly=enabled;nativeDshFixture=fixture;nativeDshTeam=team;
-    const note=team?teamNotice:fixture?fixtureNotice:textOnlyNotice;
-    $('message').setAttribute('placeholder',enabled?(team?'DSH 本机团队虚构演练':fixture?'DSH 本机虚构测试文字':'DSH 文字（发送至 DeepSeek）'):'想让我帮你做什么？');
+    const note=team?(fixture?teamNotice:teamCloudNotice):fixture?fixtureNotice:textOnlyNotice;
+    $('message').setAttribute('placeholder',enabled?(team?(fixture?'DSH 本机团队虚构演练':'DSH 本轮已授权团队目标'):fixture?'DSH 本机虚构测试文字':'DSH 文字（发送至 DeepSeek）'):'想让我帮你做什么？');
     $('message').setAttribute('title',enabled?note:'');
     const field=$('composer-status');
-    if(enabled&&(!field.textContent||[textOnlyNotice,fixtureNotice,teamNotice].includes(field.textContent)))put('composer-status',note);
-    else if(!enabled&&[textOnlyNotice,fixtureNotice,teamNotice].includes(field.textContent))put('composer-status','');
+    if(enabled&&(!field.textContent||[textOnlyNotice,fixtureNotice,teamNotice,teamCloudNotice].includes(field.textContent)))put('composer-status',note);
+    else if(!enabled&&[textOnlyNotice,fixtureNotice,teamNotice,teamCloudNotice].includes(field.textContent))put('composer-status','');
   }
   function showAcceptedDsh(){
     const field=$('composer-status');
     if(!field||!acceptedDsh)return;
     if(nativeDshTextOnly&&sameDsh(acceptedDsh,dshTask)&&[receivedText,readyText].includes(field.textContent))
-      field.textContent=nativeDshTeam?teamReceipt:nativeDshFixture?fixtureReceipt:textOnlyReceipt;
+      field.textContent=nativeDshTeam?(nativeDshFixture?teamReceipt:teamCloudReceipt):nativeDshFixture?fixtureReceipt:textOnlyReceipt;
     else if(!nativeDshTextOnly&&sameDsh(acceptedDsh,readyDsh)&&field.textContent===receivedText)field.textContent=readyText;
     else if(!sameDsh(acceptedDsh,readyDsh)&&field.textContent===readyText)field.textContent=receivedText;
   }
@@ -118,7 +120,8 @@
       teamDetailSignature='';return;
     }
     panel.hidden=false;if(teamDetailSignature===signature)return;teamDetailSignature=signature;
-    put('team-root-state','仅本机虚构收件器 · '+teamRootNames[team.rootState]+
+    put('team-root-state',(team.source==='dsh_local_fixture'?'仅本机虚构收件器 · ':'本轮 DeepSeek 文字 · ')+
+      (team.source==='deepseek_team'&&team.rootState==='settled'?'团队文字已汇总':teamRootNames[team.rootState])+
       (team.observedOnly?'；下列是先前观察，不能证明仍工作或已停止。':'；官方任务/子会话状态不是电脑操作回执。'));
     let focused='';
     if(card?.childId&&team.children.some(c=>c.id===card.childId))focused='本条简报：'+teamAgent(card.childId);

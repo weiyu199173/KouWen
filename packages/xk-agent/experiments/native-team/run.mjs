@@ -7,7 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { DeepSeekHarness } from '@deepseek-ai/dsh-sdk-client'
+import { prepareTeamSession,runTeamRoot } from '../../team-session.mjs'
 import { createTreeProjection, toBriefingView } from './tree-projection.mjs'
 const dir=fileURLToPath(new URL('.',import.meta.url))
 const rootDir=join(dir,'../..')
@@ -17,16 +17,18 @@ export const TEAM_GOAL='虚构两项文字校验，仅本机团队演练'
 // Same official locked runtime, one fixed fictional goal. Standalone
 // checks and the original Host's isolated private worker share this code.
 export async function runTeamFixture({owner,goal=TEAM_GOAL,mode='complete',signal,onSnapshot=()=>{},onHeld=()=>{}}){
-if(goal!==TEAM_GOAL||!['complete','stop','failure','hold'].includes(mode)||
+if(goal!==TEAM_GOAL||!['complete','stop','failure','hold','budget','generic'].includes(mode)||
    !owner||!/^[a-f0-9]{32}$/.test(owner.taskId)||!Number.isSafeInteger(owner.revision)||owner.revision<1||
    !Number.isSafeInteger(owner.turn)||owner.turn<1||typeof onSnapshot!=='function'||typeof onHeld!=='function')
   throw Error('Invalid isolated Team fixture')
 signal?.throwIfAborted()
-const stop=mode==='stop'||mode==='hold',fail=mode==='failure'
+const stop=mode==='stop'||mode==='hold',fail=mode==='failure',streamBudget=mode==='budget'?8:20
 const home=await mkdtemp(join(tmpdir(),'kouwen-team-fixture-'))
-let harness, root, projection, subscription, listen, receipt, rpcCompleted=false, closing
+let session,harness, root, projection, subscription, listen, receipt, rpcCompleted=false, closing
+const admissionEvidence=()=>session.admissionEvidence()
+const publicBudget=({grantId,...counts})=>counts
 let observerFailed=false
-const closeHarness=()=>harness?(closing??=harness.close()):Promise.resolve()
+const closeHarness=()=>session?(closing??=session.close()):Promise.resolve()
 const cancel=()=>{
   projection?.withdraw(owner)
   void closeHarness().catch(()=>{})
@@ -61,6 +63,7 @@ const server=createServer(async(req,res)=>{
   try{
     assert.equal(req.method,'POST');assert.equal(req.url,'/v1/messages')
     if(++total>maxRequests)throw Error('fixture request bound exceeded')
+    const admission=await admissionEvidence();assert.ok(total<=admission.streams)
     const chunks=[];let size=0
     for await(const c of req){size+=c.length;assert.ok(size<262144);chunks.push(c)}
     const body=JSON.parse(Buffer.concat(chunks).toString())
@@ -92,7 +95,13 @@ const server=createServer(async(req,res)=>{
     if(n===1){
       if(stop)return send(res,[claim(k,k==='A'?1:2,'claim')])
       const until=Date.now()+2500
-      while((requests.get(root.id)??0)<4&&Date.now()<until)await sleep(20)
+      const capacityObserved=()=>events.some(n=>n.method==='session.event'&&n.params.sessionId===root.id&&
+        n.params.event.type==='tool/result'&&n.params.event.data.error?.code==='ACTIVATION_LIMIT_REACHED')
+      // Delay until the actual official capacity result, not merely the
+      // request that will later propose a third child. This is an observation
+      // barrier in the synthetic receiver, not a production scheduler.
+      while(!capacityObserved()&&Date.now()<until)await sleep(20)
+      assert.equal(capacityObserved(),true,'official active-capacity result required')
       return send(res,[claim(k,k==='A'?99:2,'claim')]) // A stale CAS must produce no durable mutation.
     }
     if(stop&&n===2){held.add(res);return}
@@ -107,18 +116,23 @@ try{
   server.listen(0,'127.0.0.1');await once(server,'listening')
   const port=server.address().port
   signal?.throwIfAborted()
-  harness=new DeepSeekHarness({profile:'sdk-minimal',patches:[join(rootDir,'desktop.patch.yml'),join(dir,'team-fixture.patch.yml')],
-    cwd:home,processCwd:home,dshHome:home,env:{HOME:home,USERPROFILE:home,TMPDIR:home,TEMP:home,TMP:home,PATH:process.env.PATH,
-      DEEPSEEK_API_KEY:'offline-fixture',DEEPSEEK_BASE_URL:`http://127.0.0.1:${port}`,
-      XK_TEAM_TEST_PORT:String(port),NODE_OPTIONS:'--import='+pathToFileURL(join(dir,'loopback-guard.mjs')).href,
-      DSH_SYSTEM_PROMPT:'仅合成测试，本机内部任务管理，禁止系统操作。'},
-    model:'deepseek-flash',reasoningEffort:'off',maxTokens:512,approvalRequests:true,requestTimeoutMs:12000})
-  harness.client.start()
-  harness.client.onRequest(async()=>({outcome:'rejected'}))
-  root=harness.session()
-  await harness.start()
+  session=await prepareTeamSession({home,owner,source:'dsh_local_fixture',apiKey:'offline-fixture',
+    fixturePort:port,consent:'fictional',streamBudget})
+  harness=session.harness;root=session.root;projection=session.projection
+  if(mode==='generic'){
+    const ctl=signal?null:new AbortController()
+    const result=await runTeamRoot(session,{goal,signal:signal??ctl.signal,onEvent:e=>events.push(e),
+      onSnapshot:v=>{assert.ok(toBriefingView(v,owner));views.push(v);onSnapshot(v)}})
+    assert.deepEqual(errors,[])
+    assert.equal(result.answer,'QA_PARENT_REVIEW_COMPLETE')
+    assert.equal(result.projection.status,'fixture-complete')
+    assert.equal(result.admission.streams,total)
+    assert.equal(result.admission.childStarts,2);assert.equal(result.admission.childSettled,2)
+    return {mode:'complete',syntheticRequests:total,actualChildren:children.size,childStreamsClosed:removed,
+      rootTreeWait:result.rootTreeWait,rootReview:done,projection:result.projection,admission:result.admission,answer:result.answer}
+  }
+  await session.start()
   signal?.throwIfAborted()
-  projection=createTreeProjection({rootSessionId:root.id,owner})
   subscription=harness.client.subscribeSessionTree(root.id)
   // The subscription queues the root's input receipt even if it arrived
   // before the RPC returned. Only this receipt may establish the lane.
@@ -163,8 +177,21 @@ try{
     rpcCompleted=true
     await sleep(20)
     signal?.throwIfAborted()
+    const evidence=await admissionEvidence()
+    if(mode==='budget'){
+      assert.equal(evidence.streams,streamBudget);assert.equal(total,streamBudget)
+      assert.ok(evidence.deniedStreams>0);assert.equal(done,false)
+      assert.equal(observerFailed,false);assert.deepEqual(errors,[])
+      assert.equal(projection.fail({owner,rootSessionId:root.id,treeWait:rpcCompleted}),true)
+      const partial=projection.snapshot();assert.ok(toBriefingView(partial,owner))
+      assert.equal(partial.events.some(e=>e.stage==='root_complete'),false)
+      onSnapshot(partial)
+      return {mode:'budget',syntheticRequests:total,actualChildren:children.size,admission:publicBudget(evidence),
+        childStreamsClosed:removed,rootTreeWait:rpcCompleted,rootReview:done,projection:partial,answer:null}
+    }
     assert.equal(done,!fail,'root synthesized success only after both child outputs returned')
   }
+  const budgetProof=await admissionEvidence();assert.equal(budgetProof.streams,total);assert.equal(budgetProof.deniedStreams,0);assert.equal(budgetProof.childStarts,2)
   assert.equal(observerFailed,false)
   assert.deepEqual(errors,[])
   assert.equal(peakChildren,2)
@@ -245,7 +272,7 @@ try{
     ?'QA_PARENT_REVIEW_COMPLETE':null // only after verified actual root assistant message
   return {mode:stop?'cancel':fail?'failure':'complete',syntheticRequests:total,actualChildren:childIds.length,
     realTeamEvents:snapshots.map(t=>({task:t.id,revision:t.revision,status:t.status,owner:t.ownerId?children.get(t.ownerId):null})),
-    childStreamsClosed:removed,rootTreeWait:rpcCompleted,rootReview:done,toolErrors,projection:projection.snapshot(),tools:allowedTools,visibleSnapshots:views.length,briefFacts:briefView.facts.length,parentRows:1,details:briefView.detail,answer}
+    childStreamsClosed:removed,rootTreeWait:rpcCompleted,rootReview:done,toolErrors,projection:projection.snapshot(),tools:allowedTools,visibleSnapshots:views.length,briefFacts:briefView.facts.length,parentRows:1,details:briefView.detail,admission:publicBudget(budgetProof),answer}
 }catch(e){
   if(!signal?.aborted)throw e
   // Early actual withdrawal is permitted, but it is not evidence that
@@ -263,10 +290,10 @@ try{
 }
 // Preserve the standalone original QA scenarios as explicit CLI-only entry.
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  const args=process.argv.slice(2),stop=args.includes('--stop'),fail=args.includes('--fail')
-  if(stop&&fail||args.some(x=>!['--stop','--fail'].includes(x)))throw Error('QA only; no external configuration')
+  const args=process.argv.slice(2),stop=args.includes('--stop'),fail=args.includes('--fail'),budget=args.includes('--budget'),generic=args.includes('--generic')
+  if(args.length>1||args.some(x=>!['--stop','--fail','--budget','--generic'].includes(x)))throw Error('QA only; no external configuration')
   try{
-    const result=await runTeamFixture({owner:{taskId:'a'.repeat(32),revision:1,turn:1},mode:stop?'stop':fail?'failure':'complete'})
+    const result=await runTeamFixture({owner:{taskId:'a'.repeat(32),revision:1,turn:1},mode:stop?'stop':fail?'failure':budget?'budget':generic?'generic':'complete'})
     console.log(JSON.stringify(result))
   }catch(e){console.error('QA not accepted:',e?.name??'unknown');process.exitCode=1}
 }
