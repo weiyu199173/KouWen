@@ -9,7 +9,7 @@
 - 单use Capture/source：当前任务Stop的实际任务事务由Host终止，源 `standby(token)` 同授权回本地待命、废除旧语段，保持采集。用户再次明确07:07：真正受权操控时小球处于已唤醒、高亮直到任务认定结束（无声并非自动待机）；任务Stop不等于撤总会话。**临时静音**只关闭当前声源（可明确 `stop('temporary_mute')`，真release另核实），不能自动停止已经准入的独立任务或撤其操控授权；但旧pending语段/ASR/context/新的声学指令立即失效。恢复由Host本人点击在仍有效原授权deadline、真实释放后构建全新Capture/source/token/epoch，不能复活旧source、不能续期或偷偷改scope；仍实际执行的任务可通过明确点击恢复attention，不造虚假声学wake。若用户总会话撤权/关闭原生入口/拒权/过期，停止相关采集与执行。原Stop独立可用。这里仅源生命周期及两个接口，不是原顶部按钮、任务操作状态与真实恢复UI的交付证明。已明确预启动stop latch，关麦先于异步start也不能迟到开流。
 - 正式Siri持久开放是以后明示范围与实际平台验证；本工程仍保留原<=30s capture上限，而不是伪称已支持无限待命/长任务实际全双工。长期正式源不能自动盲开，关闭真实释放未知禁止恢复。
 
-110项联合回归真通过，包括原连续、原VAD/stop/唤醒词/时钟/采集/听写与7项新序列/静音/竞态正反例。公开0.wav实际锁版LocalASR，44.1k PortAudio替身、不提供ADC（stream.time=0、callback ADC缺失），仅显式低权限源和真实安静、原实际FIR及本地识别得到的末稿逐字等原16k直接ASR，标记仅OrderedSpeechMark。未启动真人设备/真实服务、无系统输入或图。另序列启动前已撤、拒伪scope、不能上/下切换、错序/原status/count/driver格式/历史、真实帧不足拒、临时mute真实关闭此来源并旧token无效。不可据此测本人实际PCM或生产语义完整/真人KWS、视觉、动作或跨设备平台。A/B独立Host原宠、订阅、真实当前任务/授权语义和控制边界验收仍待；本分支只源代码。
+111项联合回归真通过，包括原连续、原VAD/stop/唤醒词/时钟/采集/听写与8项新序列/静音/竞态正反例。公开0.wav实际锁版LocalASR，44.1k PortAudio替身、不提供ADC（stream.time=0、callback ADC缺失），仅显式低权限源和真实安静、原实际FIR及本地识别得到的末稿逐字等原16k直接ASR，标记仅OrderedSpeechMark。未启动真人设备/真实服务、无系统输入或图。另序列启动前已撤、拒伪scope、无法上下切换（包括read_lock争用时已选择模式）、错序/原status/count/driver格式/历史、真实帧不足拒、临时mute真实关闭此来源并旧token无效。不可据此测本人实际PCM或生产语义完整/真人KWS、视觉、动作或跨设备平台。A/B独立Host原宠、订阅、真实当前任务/授权语义和控制边界验收仍待；本分支只源代码。
 
 ```sh
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=<已核验ASR依赖> XK_POINT_ASR_MODEL=<已核验公开模型> python -m unittest desktop.voice.test_continuous desktop.voice.test_mic desktop.voice.test_mic_clock desktop.voice.test_dictation desktop.voice.test_wake desktop.voice.test_kws_policy desktop.voice.test_controller

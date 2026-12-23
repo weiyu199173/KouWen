@@ -268,6 +268,24 @@ class Scope(unittest.TestCase):
                     with self.assertRaises(mic.MicrophoneUnavailable):c.arm_sequence(local_text_only=True)
                 finally:c.close()
 
+    def test_contended_mode_attempt_also_latches_without_later_fallback(self):
+        for mode in ("timed","ordered"):
+            with self.subTest(mode=mode):
+                self.p=PortAudio(44100);c=self.open()
+                try:
+                    c._read_lock.acquire()
+                    try:
+                        with self.assertRaises(mic.MicError):
+                            if mode=="timed":c.arm_timed()
+                            else:c.arm_sequence(local_text_only=True)
+                    finally:c._read_lock.release()
+                    if mode=="timed":
+                        with self.assertRaises(mic.MicrophoneUnavailable):c.arm_sequence(local_text_only=True)
+                    else:
+                        with self.assertRaises(mic.MicrophoneUnavailable):c.arm_timed()
+                        with self.assertRaises(mic.MicrophoneUnavailable):c.read_chunk(0)
+                finally:c.close()
+
     def test_ordered_seq_gap_or_status_or_wrong_format_withdraw(self):
         for fault in ("drop","count","status","format","history"):
             with self.subTest(fault=fault):

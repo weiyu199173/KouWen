@@ -164,6 +164,7 @@ class Capture:
         self._cond = threading.Condition()
         self._close_lock = threading.Lock()
         self._read_lock = threading.Lock()
+        self._mode_attempt_lock = threading.Lock()
         self._queue = deque()
         self._callback_sequence = 0
         self._legacy_read_seen = False
@@ -349,10 +350,15 @@ class Capture:
         Once armed, close this capture to end the scope; do not switch
         back to passive reading or re-arm on top of a failed scope.
         """
+        # Even an unsuccessful/contended timed *attempt* excludes later
+        # ordered admission on this same device handle. Never auto-fallback.
+        with self._mode_attempt_lock:
+            if self._sequence_attempted:
+                raise MicrophoneUnavailable("不能从本机纯文字录音切换到定时录音。")
+            self._timed_attempted=True
         if not self._read_lock.acquire(blocking=False):
             raise MicError("录音组件只接受一个读取者。")
         try:
-            self._timed_attempted=True
             self._ensure_live()
             if self._timed_scope is not None or self._sequence_attempted:
                 raise MicError("已启用专用录音，请先关闭此录音。")
@@ -397,14 +403,16 @@ class Capture:
         """
         if local_text_only is not True:
             raise MicrophoneUnavailable("本机纯文字语音模式需要明确选择。")
+        with self._mode_attempt_lock:
+            if self._timed_attempted or self._sequence_attempted:
+                raise MicrophoneUnavailable("不能从其他录音模式切换到本机纯文字语音。")
+            self._sequence_attempted=True
         if not self._read_lock.acquire(blocking=False):
             raise MicError("录音组件只接受一个读取者。")
         try:
             self._ensure_live()
-            if (self._timed_attempted or self._sequence_attempted
-                    or self._legacy_read_seen or self._follow_after is not None):
+            if self._legacy_read_seen or self._follow_after is not None:
                 raise MicrophoneUnavailable("不能从其他录音模式切换到本机纯文字语音。")
-            self._sequence_attempted=True
             try:rate=self._stream.samplerate
             except (AttributeError,OSError,RuntimeError):
                 raise MicrophoneUnavailable("本机纯文字录音格式无法核验。") from None
