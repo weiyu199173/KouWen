@@ -1,6 +1,6 @@
 'use strict';
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const {geometry,materials,renderFrame,PHASES,flowPlan,armAt,waveAt,edgeDistance,FLOW_RATE}=require('./takeover_halo.js');
+const {geometry,materials,renderFrame,paintFrame,prepareFrame,cacheStats,PHASES,flowPlan,armAt,waveAt,edgeDistance,FLOW_RATE}=require('./takeover_halo.js');
 test('only bounded edge strips and a small chamfered plate are allocated, never a desktop pixel buffer',()=>{
   for(const [w,h] of [[360,220],[960,540],[1920,1080],[3840,2160]]){
     const g=geometry(w,h);
@@ -15,6 +15,9 @@ test('only bounded edge strips and a small chamfered plate are allocated, never 
       assert.equal(e.texture.pixels.length,e.texture.height*e.texture.width*4);
     }
     assert.equal(m.plate.width,g.badge.width);assert.equal(m.plate.height,g.badge.height);
+    assert.equal(m.bank.textures.length,8);
+    assert.ok(m.bank.textures.reduce((n,t)=>n+t.pixels.length,0)<960000,'bounded whole cached raster bank');
+    assert.ok(cacheStats().banks<=2);
   }
 });
 test('only locally generated embedded textures are used for static proof and every phase denies real takeover',()=>{
@@ -22,8 +25,9 @@ test('only locally generated embedded textures are used for static proof and eve
     const svg=renderFrame(960,540,3,phase,false);
     assert.ok(svg.includes(label));assert.match(svg,/效果演示 · 未接管/);
     assert.equal((svg.match(/<text text-anchor="middle" x="480"/g)||[]).length,2);
-    assert.equal((svg.match(/xlink:href="data:image\/png;base64,/g)||[]).length,5);
-    assert.doesNotMatch(svg,/<rect\b|<foreignObject\b|<script\b|backdrop-filter|href="https?:|href="file:/);
+    assert.equal((svg.match(/xlink:href="data:image\/png;base64,/g)||[]).length,8);
+    assert.doesNotMatch(svg.split('</defs>')[1],/<rect\b/,'all rects are non-painting clip geometry');
+    assert.doesNotMatch(svg,/<foreignObject\b|<script\b|backdrop-filter|href="https?:|href="file:/);
   }
 });
 test('actual generated material has transparent quiet areas and non-uniform bright local caustics',()=>{
@@ -48,8 +52,10 @@ test('actual generated material has transparent quiet areas and non-uniform brig
 });
 test('local material changes over time, never depends on screen data; reduced motion is deterministic',()=>{
   const a=materials(960,540,1),b=materials(960,540,2);
-  assert.notDeepEqual(a.edges[0].texture.pixels,b.edges[0].texture.pixels);
-  assert.notDeepEqual(a.plate.pixels,b.plate.pixels);
+  assert.equal(a.bank,b.bank,'reuse exact source bank instead of regenerating a frame');
+  assert.notDeepEqual(a.edges[0].segments,b.edges[0].segments);
+  assert.notDeepEqual(a.swirls,b.swirls);
+  assert.notDeepEqual(a.marks,b.marks);
   assert.deepEqual(materials(960,540,1,'acting',true),materials(960,540,120,'acting',true));
 });
 test('iconless recessed well has continuous graphite interior and luminous particles stay on its inside edges',()=>{
@@ -130,33 +136,52 @@ test('visible carriers cross both actual mouths on the same path, with no jump o
   }
   assert.deepEqual([...crossed].sort(),[-1,1]);
 });
-test('inlet shoulder and recessed interior really animate in the generated raster without bright icon or text overlap',()=>{
-  const a=materials(1120,630,2.8),b=materials(1120,630,3.5);
-  const changed=(ta,tb,x1,x2,y1,y2)=>{
-    let delta=0;for(let y=y1;y<y2;y++)for(let x=x1;x<x2;x++){
-      const i=(y*ta.width+x)*4;
-      for(let c=0;c<4;c++)delta+=Math.abs(ta.pixels[i+c]-tb.pixels[i+c]);
-    }return delta;
-  };
-  const topA=a.edges[0].texture,topB=b.edges[0].texture;
-  const gate=Math.floor(a.badge.x*topA.width/a.w);
-  assert.ok(changed(topA,topB,gate-35,gate,0,a.edge)>1000);
-  assert.ok(changed(a.plate,b.plate,4,52,8,70)>1000);
-  assert.ok(changed(a.plate,b.plate,a.plate.width-52,a.plate.width-4,8,70)>1000);
+test('cache transforms have actual per-frame travel, whole-well rotation and stroke continuity without icon',()=>{
+  const a=materials(1120,630,2.8),b=materials(1120,630,2.8+1/60),c=materials(1120,630,3.5);
+  assert.equal(a.bank,b.bank);assert.equal(a.bank,c.bank);
+  for(let i=0;i<4;i++){
+    const dir=a.edges[i].segments[0],next=b.edges[i].segments[0];
+    const distance=Math.abs(next.shift-dir.shift),wrapped=Math.min(distance,a.edges[i].length-distance);
+    assert.ok(wrapped>.1&&wrapped<5,'subpixel motion each display frame');
+  }
+  for(const [i,spin] of a.swirls.entries()){
+    const angle=Math.abs(b.swirls[i].angle-spin.angle);
+    assert.ok(angle>.2&&angle<2,'continuous optical rotation each display frame');
+    assert.ok(Math.abs(c.swirls[i].angle-spin.angle)>12,'visible whole-well change over less than a second');
+  }
+  assert.notDeepEqual(a.marks.strokes,b.marks.strokes);
+  const svg=renderFrame(1120,630,2.8),later=renderFrame(1120,630,3.5);
+  assert.equal(svg.split('</defs>')[0],later.split('</defs>')[0],'same fixed cached bitmaps and clips');
+  assert.notEqual(svg.split('</defs>')[1],later.split('</defs>')[1],'same source layers physically transform');
 });
-test('native Canvas receives only four generated strips, one plate and two centered clear labels',()=>{
-  const calls=[], texts=[], make=()=>{const c={width:0,height:0};c.ownerDocument={createElement:()=>make()};
-    const ctx={setTransform(){},clearRect(){calls.push('clear')},putImageData(){calls.push('texture')},save(){},restore(){},
-      translate(){},rotate(){},drawImage(){calls.push('paint')},fillText(label,x){texts.push({label,x,align:this.textAlign})}};
+test('native uses one cache upload, only clipped compositing each frame, stable text and bounded dirty regions',()=>{
+  const calls=[],texts=[],make=()=>{const c={width:0,height:0};c.ownerDocument={createElement:()=>make()};
+    const ctx={setTransform(){},clearRect(...r){calls.push(['clear',...r])},putImageData(){calls.push(['texture'])},
+      save(){},restore(){},translate(){},rotate(){},scale(){},beginPath(){},rect(){},clip(){},moveTo(){},lineTo(){},closePath(){},arc(){},stroke(){},fill(){},
+      drawImage(){calls.push(['paint'])},fillText(label,x){texts.push({label,x,align:this.textAlign})}};
     c.getContext=()=>ctx;return c;};
   const old=global.ImageData;global.ImageData=class{constructor(p,w,h){assert.equal(p.length,w*h*4)}};
   try{
-    const canvas=make();
-    require('./takeover_halo.js').paintFrame(canvas,960,540,2,'acting',false,1);
-    assert.equal(calls.filter(x=>x==='clear').length,1);
-    assert.equal(calls.filter(x=>x==='texture').length,5);
-    assert.equal(calls.filter(x=>x==='paint').length,5);
-    assert.deepEqual(texts,[{label:'叩问接管',x:480,align:'center'},{label:'效果演示 · 未接管',x:480,align:'center'}]);
+    const canvas=make(),stat=cacheStats();
+    prepareFrame(canvas,1440,872,1);
+    assert.equal(calls.filter(x=>x[0]==='texture').length,8);
+    assert.equal(canvas.width,0,'prewarm is not a visible draw');
+    const prepared=cacheStats();
+    assert.ok(prepared.bankBuilds-stat.bankBuilds<=1);
+    paintFrame(canvas,1440,872,2,'acting',false,1);
+    assert.equal(calls.filter(x=>x[0]==='texture').length,8);
+    assert.deepEqual(calls.filter(x=>x[0]==='clear'),[['clear',0,0,1440,872]]);
+    assert.deepEqual(texts,[{label:'叩问接管',x:720,align:'center'},{label:'效果演示 · 未接管',x:720,align:'center'}]);
+    calls.length=0;texts.length=0;
+    for(let i=1;i<=60;i++)paintFrame(canvas,1440,872,2+i/60,'acting',false,1);
+    assert.equal(calls.filter(x=>x[0]==='texture').length,0,'zero RGBA upload after geometry preparation');
+    assert.equal(cacheStats().bankBuilds,prepared.bankBuilds,'zero repeated CPU shader generation');
+    assert.ok(calls.filter(x=>x[0]==='paint').length<=60*68);
+    const rects=calls.filter(x=>x[0]==='clear');
+    assert.equal(rects.length,60*5);
+    assert.ok(rects.every(([,x,y,w,h])=>w<330||h<80),'clear only actual narrow dirty regions');
+    assert.ok(texts.every((o,i)=>o.x===720&&o.align==='center'&&o.label===(i%2?'效果演示 · 未接管':'叩问接管')));
+    calls.length=0;prepareFrame(canvas,960,540,1);assert.equal(calls.filter(x=>x[0]==='texture').length,8,'size change rebuilds bounded cache');
   }finally{global.ImageData=old}
 });
 test('unknown phase/bad geometry is rejected before drawing',()=>{
