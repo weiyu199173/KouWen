@@ -351,3 +351,102 @@ test('fixed transition exactly at old temporary expiry is not lost even with a w
   v=one.view(1000);
   assert.equal(v.visible[0].key,key);assert.equal(v.visible[0].fixed,true);assert.equal(v.records.length,1);
 });
+
+test('manual display admission: pending is not visible and ages only after a safe shared birthplace is used',()=>{
+  const m=create({ttl:8000,manualAdmission:true}), scope='page', heightGap=56, distance=168;
+  for(let n=1;n<=3;n++)m.ingest(dsh(n,'ready'),{scope,sequence:n},0);
+  let v=m.view(0);
+  assert.equal(v.visible.length,0);assert.equal(v.queued,3);
+  assert.equal(v.next.taskId,id(1));assert.equal(v.next.progress,0);assert.equal(v.next.rate,0);
+  function admitIfSpace(ms){
+    const before=m.view(ms);
+    const can=before.visible.length<3&&before.next&&
+      before.visible.every(c=>c.fixed||distance*c.progress>=heightGap);
+    if(can)assert.equal(m.admit(before.next.key,ms),true);
+    return m.view(ms);
+  }
+  v=admitIfSpace(0);assert.equal(v.visible.length,1);
+  const first=v.visible[0].key;
+  assert.equal(v.visible[0].progress,0);assert.equal(v.queued,2);
+  v=admitIfSpace(2600);assert.equal(v.visible.length,1);
+  v=admitIfSpace(2667);assert.equal(v.visible.length,2);
+  assert.equal(v.visible[0].key,first);assert.ok(v.visible[0].progress<1);
+  assert.equal(v.visible[1].progress,0);assert.equal(v.visible[1].remainingMs,8000);
+  assert.ok(distance*v.visible[0].progress>=heightGap);
+  v=admitIfSpace(5334);assert.equal(v.visible.length,3);
+  for(let i=1;i<3;i++)assert.ok(distance*(v.visible[i-1].progress-v.visible[i].progress)>=heightGap);
+  assert.equal(v.visible[2].progress,0);
+});
+test('manual admission waits for exact next, held view, capacity, reset and does not duplicate',()=>{
+  const m=create({ttl:1000,manualAdmission:true}), meta=sequence=>({scope:'page',sequence});
+  m.ingest(dsh(1,'ready'),meta(1),0);
+  const oldNext=m.view(0).next;
+  m.ingest(dsh(2,'awaiting_permissions'),meta(2),1000);
+  let v=m.view(1000);
+  assert.equal(v.visible.length,0);assert.equal(v.next.taskId,id(2));
+  assert.equal(v.records.find(c=>c.taskId===id(1)).remainingMs,1000);
+  assert.equal(m.admit(oldNext.key,1000),false); // fixed priority overtook old candidate
+  m.view(1000,{hold:true});
+  assert.equal(m.admit(v.next.key,1000),false);
+  v=m.view(10000,{hold:false});const fixed=v.next;
+  assert.equal(m.admit(fixed.key,10000),true);
+  assert.equal(m.admit(fixed.key,10000),false);
+  v=m.view(10000);assert.equal(v.next.key,oldNext.key);
+  assert.equal(m.admit(oldNext.key,10000),true);
+  m.ingest(dsh(3,'ready'),meta(3),10000);
+  assert.equal(m.admit(m.view(10000).next.key,10000),true);
+  m.ingest(dsh(4,'ready'),meta(4),10000);
+  const pending=m.view(10000).next;
+  assert.equal(m.admit(pending.key,10000),false);
+  assert.equal(m.view(10000).visible.length,3);
+  assert.equal(m.dismiss(fixed.key,10000),true);
+  // X only vacates; it cannot itself spend a new visual birth.
+  v=m.view(10000);assert.equal(v.visible.length,2);assert.equal(v.queued,1);
+  assert.equal(m.admit(pending.key,10000),true);
+  assert.equal(m.view(10000).visible[2].progress,0);
+  m.reset();
+  assert.equal(m.admit(pending.key,10000),false);
+  assert.equal(m.view(10000).records.length,0);
+});
+test('manual pressure accelerates only oldest displayed temporary and expired removal waits for actual new birth',()=>{
+  const m=create({ttl:1000,manualAdmission:true}), meta=sequence=>({scope:'page',sequence});
+  for(let n=1;n<=4;n++){
+    m.ingest(dsh(n,'ready'),meta(n),0);
+    if(n<=3)assert.equal(m.admit(m.view(0).next.key,0),true);
+  }
+  let v=m.view(0),old=v.visible[0],pending=v.next;
+  assert.equal(v.visible.length,3);assert.equal(v.queued,1);
+  assert.deepEqual(v.visible.map(c=>c.rate),[2,1,1]);
+  v=m.view(499);assert.equal(v.visible[0].key,old.key);
+  assert.equal(v.next.remainingMs,1000);
+  v=m.view(500);assert.equal(v.visible.length,2);assert.equal(v.queued,1);
+  assert.equal(v.next.key,pending.key);assert.equal(v.next.progress,0);
+  // Visual gate is still closed for another 250ms. Do not age candidate.
+  v=m.view(750);assert.equal(v.visible.length,2);
+  assert.equal(v.next.progress,0);assert.equal(v.next.remainingMs,1000);
+  assert.equal(m.admit(pending.key,750),true);
+  v=m.view(750);assert.equal(v.visible.length,3);
+  assert.equal(v.visible[2].key,pending.key);assert.equal(v.visible[2].progress,0);
+  assert.equal(m.select(old.key).progress,1);assert.equal(v.records.length,4);
+});
+test('manual fixed conversion keeps already admitted node identity or waits if not yet born',()=>{
+  const m=create({ttl:1000,manualAdmission:true}), meta=sequence=>({scope:'page',sequence});
+  m.ingest(dsh(1,'ready'),meta(1),0);const first=m.view(0).next;
+  m.admit(first.key,0);m.view(900);
+  m.ingest(dsh(1,'awaiting_permissions'),meta(2),900);
+  let v=m.view(99999);
+  assert.equal(v.visible[0].key,first.key);assert.equal(v.visible[0].fixed,true);
+  assert.equal(v.visible[0].rate,0);
+  m.ingest(dsh(2,'ready'),meta(3),99999);const waiting=m.view(99999).next;
+  m.ingest(dsh(2,'awaiting_permissions'),meta(4),100000);
+  v=m.view(100000);
+  assert.equal(v.next.key,waiting.key);assert.equal(v.next.fixed,true);assert.equal(v.visible.length,1);
+  assert.equal(m.admit(v.next.key,100000),true);
+  assert.equal(m.view(100000).visible.length,2);
+});
+test('manual false default is compatible and cannot force another admission',()=>{
+  const m=create({ttl:1000});
+  m.ingest(dsh(1,'ready'),{scope:'page',sequence:1},0);
+  const v=m.view(0);assert.equal(v.visible.length,1);assert.equal(v.next,null);
+  assert.equal(m.admit(v.visible[0].key,0),false);
+});
