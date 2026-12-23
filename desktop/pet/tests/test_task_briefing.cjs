@@ -65,8 +65,12 @@ test('fixed card updates to expired/cancelled, X does not become acceptance',()=
   assert.equal(h.view().visible.length,0);
   assert.equal(h.m.select(k).status,'expired');
   h.feed(dsh(1,'offered'));
-  assert.equal(h.view().visible[0].status,'offered');
-  assert.equal(h.view().visible[0].fixed,false);
+  assert.equal(h.view().visible.length,0); // ordinary progress cannot reopen a dismissed card
+  assert.equal(h.m.select(k).status,'offered');
+  // A different genuine fixed event still deserves notice.
+  h.feed(dsh(1,'awaiting_permissions'));
+  assert.equal(h.view().visible[0].status,'awaiting_permissions');
+  assert.equal(h.view().visible[0].fixed,true);
 });
 test('automatic timer pauses on hold; repeat status never extends or reopens',()=>{
   const h=harness(1000);
@@ -81,21 +85,31 @@ test('automatic timer pauses on hold; repeat status never extends or reopens',()
   assert.equal(h.view().visible.length,0);
   assert.equal(h.view().records.length,1);
   h.feed(dsh(1,'offered'));
-  assert.equal(h.view().visible[0].status,'offered');
+  assert.equal(h.view().visible.length,0);
+  assert.equal(h.view().records[0].status,'offered');
 });
-test('fixed priority can displace automatic without forgetting the latter',()=>{
+test('fixed waits until accelerated oldest temporary naturally exits',()=>{
   const h=harness(1000);
   h.feed(dsh(1,'ready'));h.feed(dsh(2,'ready'));h.feed(dsh(3,'ready'));
-  h.step(600);
+  let v=h.step(600);
+  const [a,b,c]=v.visible.map(x=>x.key), oldProgress=v.visible[0].progress;
   h.feed(dsh(4,'awaiting_permissions'));
-  let v=h.view();
-  assert.equal(v.visible.length,3);assert.equal(v.queued,1);
-  assert.ok(v.visible.some(c=>c.fixed));
-  h.step(400);
   v=h.view();
-  assert.equal(v.visible.length,2);assert.equal(v.queued,0);
-  assert.ok(v.visible.some(c=>c.taskId===id(1)));
-  assert.equal(h.step(400).visible.length,1);
+  assert.deepEqual(v.visible.map(x=>x.key),[a,b,c]);
+  assert.equal(v.queued,1);
+  assert.equal(v.visible[0].progress,oldProgress); // pressure never teleports a card
+  assert.deepEqual(v.visible.map(x=>x.rate),[2,1,1]);
+  v=h.step(199);
+  assert.equal(v.visible.length,3);
+  assert.equal(v.visible[0].key,a);
+  assert.ok(v.visible[0].progress>.99);
+  assert.equal(v.queued,1);
+  v=h.step(1);
+  assert.deepEqual(v.visible.map(x=>x.key).slice(0,2),[b,c]);
+  assert.equal(v.visible[2].taskId,id(4));assert.equal(v.visible[2].fixed,true);
+  assert.equal(v.queued,0);assert.equal(v.records.length,4);
+  assert.equal(h.m.select(a).progress,1);
+  assert.equal(h.step(200).visible.length,1);
 });
 test('identity change and missing state retire stale pending hints without dropping fixed cards',()=>{
   const h=harness();
@@ -211,4 +225,129 @@ test('malformed public identity and coercible statuses fail closed',()=>{
   assert.equal(h.view().records.length,1);
   h.feed({...receipt(2),dshTask:{taskId:'not-valid',revision:1,paused:false}});
   assert.equal(h.view().records.length,1);
+});
+
+test('from appearance continuous progress, two further arrivals raise only oldest pace 2/3/4 without jumps',()=>{
+  const h=harness();
+  for(let n=1;n<=3;n++)h.feed(dsh(n,'ready'));
+  let v=h.view(), first=v.visible[0].key;
+  assert.deepEqual(v.visible.map(c=>c.progress),[0,0,0]);
+  v=h.step(800);
+  assert.ok(Math.abs(v.visible[0].progress-.1)<1e-9);
+  assert.deepEqual(v.visible.map(c=>c.rate),[1,1,1]);
+  h.feed(dsh(4,'ready'));
+  v=h.view();assert.equal(v.queued,1);assert.equal(v.visible[0].key,first);
+  assert.ok(Math.abs(v.visible[0].progress-.1)<1e-9);
+  assert.deepEqual(v.visible.map(c=>c.rate),[2,1,1]);
+  v=h.step(400);
+  assert.ok(Math.abs(v.visible[0].progress-.2)<1e-9);
+  h.feed(dsh(5,'ready'));
+  v=h.view();assert.equal(v.queued,2);assert.equal(v.visible[0].rate,3);
+  assert.ok(Math.abs(v.visible[0].progress-.2)<1e-9);
+  h.feed(dsh(6,'ready'));
+  h.feed(dsh(7,'ready'));
+  v=h.view();assert.equal(v.queued,4);assert.equal(v.visible[0].rate,4);
+  assert.ok(Math.abs(v.visible[0].progress-.2)<1e-9);
+  v=h.step(1000);
+  assert.ok(Math.abs(v.visible[0].progress-.7)<1e-9);
+  assert.ok(Math.abs(v.visible[1].progress-.275)<1e-9);
+  assert.equal(v.visible[0].key,first);
+});
+test('a same-key update neither ages queued item nor restarts visible animation or pressure',()=>{
+  const h=harness(1000);
+  for(let n=1;n<=4;n++)h.feed(dsh(n,'ready'));
+  let v=h.step(120);
+  const waiting=v.records.find(c=>c.taskId===id(4));
+  assert.equal(waiting.progress,0);assert.equal(waiting.remainingMs,1000);assert.equal(waiting.rate,0);
+  const position=v.visible[0].progress;
+  h.feed(dsh(4,'offered'));h.feed(dsh(4,'offered'));
+  v=h.view();
+  assert.equal(v.queued,1);assert.equal(v.visible[0].progress,position);assert.equal(v.visible[0].rate,2);
+  assert.equal(h.m.select(waiting.key).progress,0);
+  // In a separate single-card page, even a changed status cannot restart elapsed time.
+  const k=harness(1000);k.feed(dsh(11,'ready'));const key=k.view().visible[0].key;
+  const start=k.step(300).visible[0].progress;
+  k.feed(dsh(11,'offered'));
+  assert.equal(k.view().visible[0].key,key);assert.equal(k.view().visible[0].progress,start);
+  assert.equal(k.step(700).visible.length,0);
+  k.feed(dsh(11,'starting'));assert.equal(k.view().visible.length,0);
+  k.feed(dsh(11,'awaiting_permissions'));
+  assert.equal(k.view().visible[0].key,key);assert.equal(k.view().visible[0].fixed,true);
+});
+test('held pressure does not consume lifetime; new entrants start at zero after actual admission',()=>{
+  const h=harness(1000);
+  for(let n=1;n<=3;n++)h.feed(dsh(n,'ready'));
+  h.step(300,{hold:true});
+  h.feed(dsh(4,'ready'));h.feed(dsh(5,'awaiting_permissions'));
+  let v=h.step(100000);
+  assert.equal(v.visible.length,3);assert.equal(v.queued,2);
+  assert.ok(v.visible.every(c=>Math.abs(c.progress-.3)<1e-9&&c.rate===0));
+  v=h.view({hold:false});assert.deepEqual(v.visible.map(c=>c.rate),[3,1,1]);
+  v=h.step(234);assert.equal(v.visible.length,3);
+  assert.equal(v.visible[2].taskId,id(5));assert.equal(v.visible[2].progress,0);assert.equal(v.visible[2].rate,0);
+  assert.equal(v.queued,1);
+  assert.equal(v.visible[0].rate,2);
+  v=h.step(300);assert.equal(v.visible.length,3);assert.equal(v.queued,0);
+  const incoming=v.visible.find(c=>c.taskId===id(4));
+  assert.equal(incoming.progress,0);assert.equal(incoming.remainingMs,1000);
+});
+test('three fixed survive any pressure and queued temporary is not retroactively aged',()=>{
+  const h=harness(1000);
+  for(let n=1;n<=3;n++)h.feed(dsh(n,'awaiting_permissions'));
+  h.feed(dsh(4,'ready'));h.feed(dsh(5,'ready'));
+  let v=h.step(50000);
+  assert.equal(v.visible.length,3);assert.equal(v.queued,2);assert.equal(v.records.length,5);
+  assert.ok(v.visible.every(c=>c.fixed&&c.rate===0&&c.progress===0));
+  const old=v.visible[0].key;assert.equal(h.dismiss(old),true);
+  v=h.view();assert.equal(v.visible.length,3);assert.equal(v.queued,1);
+  const added=v.visible[2];assert.equal(added.taskId,id(4));assert.equal(added.progress,0);assert.equal(added.remainingMs,1000);
+  // A long delayed tick cannot age the next card before its display admission.
+  v=h.step(99999);
+  assert.equal(v.visible.length,3);assert.equal(v.queued,0);
+  assert.equal(v.visible[2].taskId,id(5));assert.equal(v.visible[2].progress,0);
+  assert.equal(h.m.select(old).fixed,true);assert.equal(v.records.length,5);
+});
+test('temporary to fixed preserves identity, stops its clock and can queue without pressure eviction',()=>{
+  const h=harness(1000);
+  h.feed(dsh(1,'ready'));h.step(950);
+  const old=h.view().visible[0];
+  h.feed(dsh(1,'awaiting_permissions'));
+  let v=h.step(999999);
+  assert.equal(v.visible[0].key,old.key);assert.equal(v.visible[0].fixed,true);
+  assert.equal(v.visible[0].remainingMs,null);assert.equal(v.visible[0].rate,0);assert.equal(v.visible[0].progress,0);
+  assert.equal(v.records.length,1);
+});
+test('accepted stop makes only original fixed observation; pressure, X and reset do not create a result',()=>{
+  const h=harness(1000);
+  h.feed(dsh(1,'ready',3));const original=h.view().visible[0];
+  h.feed(dsh(2,'ready'));h.feed(dsh(3,'ready'));h.feed(dsh(4,'ready'));
+  assert.equal(h.m.confirmDshRevoked(original.key,{taskId:id(2),revision:3},0),false);
+  assert.equal(h.m.confirmDshRevoked(original.key,{taskId:id(1),revision:4},0),false);
+  assert.equal(h.m.confirmDshRevoked(original.key,{taskId:id(1),revision:3},0),true);
+  assert.equal(h.m.select(original.key).fixed,true);assert.equal(h.m.select(original.key).status,'revoked');
+  assert.match(h.m.select(original.key).summary,/仍需核对/);
+  assert.equal(h.m.select(original.key).rate,0);assert.equal(h.m.select(original.key).current,false);
+  const v=h.step(8000);assert.ok(v.visible.some(c=>c.key===original.key));
+  assert.equal(h.dismiss(original.key),true);
+  assert.equal(h.m.confirmDshRevoked(original.key,{taskId:id(1),revision:3},8000),false);
+  h.m.reset();assert.equal(h.m.confirmDshRevoked(original.key,{taskId:id(1),revision:3},8000),false);
+});
+
+test('fixed transition exactly at old temporary expiry is not lost even with a waiting card',()=>{
+  const m=create({ttl:1000}), meta=sequence=>({scope:'page',sequence});
+  m.ingest(dsh(1,'ready'),meta(1),0);m.ingest(dsh(2,'ready'),meta(2),0);
+  m.ingest(dsh(3,'ready'),meta(3),0);m.ingest(dsh(4,'ready'),meta(4),0);
+  const old=m.view(0).visible[2];
+  // At t=1000 the displayed temporary cards expire; a queued task changes
+  // to fixed in the same callback. Its real notification must still appear.
+  m.ingest(dsh(4,'awaiting_permissions'),meta(5),1000);
+  let v=m.view(1000);
+  assert.ok(v.visible.some(c=>c.taskId===id(4)&&c.fixed));
+  assert.equal(v.records.length,4);assert.equal(m.select(old.key).progress,1);
+  // Exact expiry with unchanged current task identity in a separate page.
+  const one=create({ttl:1000});
+  one.ingest(dsh(11,'ready'),meta(1),0);const key=one.view(0).visible[0].key;
+  one.ingest(dsh(11,'awaiting_permissions'),meta(2),1000);
+  v=one.view(1000);
+  assert.equal(v.visible[0].key,key);assert.equal(v.visible[0].fixed,true);assert.equal(v.records.length,1);
 });
