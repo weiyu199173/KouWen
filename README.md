@@ -223,7 +223,7 @@ flowchart TD
 | 06 · 待整体验收 | 同一桌面双鼠标协作：用户与助手真实完成各自工作，核对焦点、误操作及干扰 |
 | 07 · 待整体验收 | 旗舰软件交付与签核：逐平台复现构建、安装便携、升级恢复及 CORE R7 |
 
-各阶段八项目标；实际编号、开工顺序和状态只由 [TASKS](TASKS.md) 维护，证据由 [PROJECT-STATUS](docs/PROJECT-STATUS.md) 索引。融合线搜集的碎片和隔离预拼模块不计作通过。
+各阶段八项目标；实际编号、开工顺序和状态只由 [TASKS](TASKS.md) 维护，证据由 [PROJECT-STATUS](docs/PROJECT-STATUS.md) 索引。融合线搜集的碎片和隔离预拼模块不计作通过。07:16 后续复用与优化见 [NOCA 固定源码评估](docs/NOCA-REUSE-ASSESSMENT-20261224.md) 和 [最新桌宠交互契约](docs/PET-INTERACTION-ALIGNMENT-20261224.md)：真实操作高亮与临时静音、独立状态条仍待接线与实机验收。
 
 不以模型自评、测试数量或预录脚本代替真实体验；冻结实现后，必须在第二个陌生界面验证原理可迁移。
 
