@@ -634,3 +634,65 @@ test('isolated continuous standby orb attention and microphone close are distinc
   assert.equal(f.commands[1].detail.enabled,false);
   assert.equal(f.commands[1].detail.captureRevision,2);
 });
+
+test('local recognition only displays actual Host caption; no extra take/send or control buttons',()=>{
+  const f=fixture(),{$}=f;
+  const voice={available:true,active:true,stage:'wake',captureRevision:2,hint:'本次本机待命'};
+  const state={phase:'idle',voice,dshTask:null,continuousVoice:{scope:'local_recognition',mode:'chat',evidence:'ordered_pcm',
+    status:'standby',remainingSeconds:20,listening:true,awake:false,kwsReady:false,requested:true}};
+  f.observe(state);
+  assert.equal($('voice-card-text').textContent,'');
+  assert.equal($('voice-card').hidden,true);
+  assert.match($('small-label').textContent,/待唤醒/);
+  f.click('summon');
+  assert.equal($('pet-keyboard').hidden,true);
+  assert.equal($('pet-tasks').hidden,true);
+  assert.equal(f.commands.length,1);assert.equal(f.commands[0].detail.kind,'voice_attention');
+  f.observe({...state,voice:{...voice,stage:'instruction'},continuousVoice:{...state.continuousVoice,
+     awake:true,status:'local_text',transcript:'公开样音实际转写',remainingSeconds:17}});
+  assert.equal($('voice-card-text').textContent,'公开样音实际转写');
+  assert.equal($('voice-draft').hidden,true);
+  assert.equal(f.commands.length,1);
+  f.observe({...state,voice:{...voice,active:false,stage:'off',captureRevision:3},continuousVoice:{...state.continuousVoice,
+    listening:false,awake:false,status:'withdrawn',transcript:null,remainingSeconds:0}});
+  assert.doesNotMatch($('voice-card-text').textContent,/公开样音实际转写/);
+  assert.equal($('voice').disabled,true);
+});
+
+
+test('direct local recognition accepts one mic gesture; actual quiet/ASR/expiry labels without second wake',()=>{
+  const f=fixture(),{$}=f;
+  const d={validFrames:0,voicedFrames:0,quietFrames:0,decodeStarted:0,decodeAccepted:0,segments:0,
+    maxConsecutiveQuiet:0,onsets:0,incompleteCount:0,gatePending:true,readerStage:'not_open'};
+  const c={scope:'local_recognition',mode:'chat',evidence:'ordered_pcm',status:'waiting_mic',
+    remainingSeconds:0,listening:false,awake:false,kwsReady:false,sourceOpened:false,localFinals:0,directLocalListen:true,localDiagnostic:d};
+  const v={available:true,active:false,stage:'off',captureRevision:1,hint:'未开麦'};
+  const show=(voice,continuousVoice)=>f.observe({phase:'idle',voice,dshTask:null,continuousVoice});
+  show(v,c);f.click('summon');f.click('voice');
+  assert.equal(f.commands.length,1);assert.equal(f.commands[0].detail.kind,'voice_capture');
+  assert.equal(f.commands[0].detail.enabled,true);
+  const open={...c,sourceOpened:true,listening:true,awake:true,status:'listening',remainingSeconds:28};
+  const active={...v,active:true,stage:'instruction',captureRevision:2};
+  show(active,open);
+  assert.match($('small-label').textContent,/麦已开·等音帧/);
+  show(active,{...open,localDiagnostic:{...d,validFrames:21,voicedFrames:21,readerStage:'waiting_quiet'}});
+  assert.match($('small-label').textContent,/麦已开·等安静/);
+  assert.equal($('voice-card-text').textContent,'');
+  assert.equal($('voice-card').hidden,true);
+  const ready={...d,validFrames:51,voicedFrames:21,quietFrames:30,gatePending:false,maxConsecutiveQuiet:30,readerStage:'ready'};
+  show(active,{...open,localDiagnostic:ready});
+  assert.match($('small-label').textContent,/正在聆听/);
+  assert.equal($('voice-card-text').textContent,'');
+  f.click('summon');assert.equal(f.commands.length,1);
+  show(active,{...open,status:'speech_onset',localDiagnostic:{...ready,segments:1,decodeStarted:1,decodeActive:true}});
+  assert.match($('small-label').textContent,/本机识别中/);
+  show(active,{...open,status:'local_text',localFinals:1,transcript:'公开样音',localDiagnostic:{...ready,segments:1,decodeStarted:1,decodeAccepted:1}});
+  assert.equal($('voice-card-text').textContent,'公开样音');
+  assert.equal($('voice-card').hidden,false);
+  assert.match($('small-label').textContent,/识别完成/);
+  show({...active,active:false,stage:'off',captureRevision:3},{...open,status:'source_retired',listening:false,awake:false,remainingSeconds:0,localDiagnostic:{...ready,retireReason:'expired'}});
+  assert.match($('small-label').textContent,/本次已结束/);
+  assert.equal($('voice-card-text').textContent,'');
+  assert.doesNotMatch($('voice-card-text').textContent,/公开样音/);
+  assert.equal(f.commands.length,1);
+});

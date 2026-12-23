@@ -13,20 +13,55 @@
   let phaseLabel=phases.idle[0];
   let phase='idle', detail=phases.idle[1], taskId=null, decisionSent=false, target=null, reminderKey=null, reminderRef=null, snoozeAttempt=null, voiceActive=false, voiceDraft=null;
   let localReplyId=null, localReplyDraining=false, hermesDraining=false;
-  let continuousCue='',continuousStandby=false;
+  let continuousCue='',continuousStandby=false,localRecognition=false,localCaption='';
+  function localRecognitionStage(row){
+    if(row?.scope!=='local_recognition'||row.mode!=='chat'||row.evidence!=='ordered_pcm')return null;
+    const d=row.localDiagnostic, count=n=>Number.isSafeInteger(n)&&n>=0&&n<100000;
+    if(!d||!['validFrames','voicedFrames','quietFrames','decodeStarted','decodeAccepted','segments','maxConsecutiveQuiet','onsets','incompleteCount'].every(k=>count(d[k]))||
+       typeof d.gatePending!=='boolean')return null;
+    const rejected={short:'本句太短',too_long:'本句过长',empty:'未识别到文字',invalid_text:'文字结果未通过核验',decode_failed:'本机识别失败',no_wake:'未核实唤醒'};
+    let chip='未开麦', guide='本机连续识别：请本人开麦一次。';
+    if(row.sourceOpened===true&&row.listening!==true){
+      const endings={capture_failed:'本机录音或读取未通过核验。',frame_stall:'没有继续收到有效音帧。',release_unknown:'麦克风释放未核实。',decoder_backlog:'本机识别积压，已停止。',callback_rejected:'本机语段归属未通过核验。',callback_failed:'本机语段处理失败。',expired:'本次测试时间已到。',withdrawn:'本次已关闭。'};
+      chip='本次已结束';guide=(endings[d.retireReason]||'本机识别测试已结束。')+(row.localFinals>0?'':' 未取得完整语句。');
+    }else if(row.status==='starting'){
+      chip='正在开麦';guide='正在打开本机麦克风。';
+    }else if(row.sourceOpened===true&&row.awake!==true){
+      chip='本机待命';guide=row.kwsReady?'待命：请说本地唤醒词。':'等待本机注意力。';
+    }else if(row.sourceOpened===true){
+      if(d.validFrames===0){chip='麦已开·等音帧';guide='麦克风已打开，等待有效音帧。';}
+      else if(d.gatePending){chip='麦已开·等安静';guide='麦克风已打开，请先保持约1秒安静，等待可说话。';}
+      else if(row.status==='local_text'){chip='识别完成';guide='本机识别完成，可继续说下一句。';}
+      else if(d.decodeActive===true&&row.status!=='incomplete'){chip='本机识别中';guide='已收到完整片段，正在本机识别。';}
+      else if(row.status==='incomplete'){chip='本句未完成';guide=(rejected[d.incompleteReason]||'本句未完成')+'；可继续说。';}
+      else if(d.readerStage==='speech'||d.readerStage==='waiting_tail'){chip='正在聆听';guide='已收到有声片段，等待说完及短暂停顿。';}
+      else{chip='正在聆听';guide='现在可以说话。说完停顿约1秒。';}
+    }else if(['withdrawn','source_retired','expired','unconfirmed','owner_changed'].includes(row.status)){
+      chip='本次未完成';guide='本机麦克风未确认打开或本次已撤回。';
+    }
+    // Content-free aggregates remain in the diagnostic snapshot/exit receipt;
+    // ordinary speech bubbles never display them.
+    return {chip,guide};
+  }
   function continuousProjection(row){
-    if(row?.scope!=='local_fixture'||!['chat','control'].includes(row.mode)||
+    if(!['local_fixture','local_recognition'].includes(row?.scope)||!['chat','control'].includes(row.mode)||
        !Number.isSafeInteger(row.remainingSeconds)||row.remainingSeconds<0||row.remainingSeconds>180)return '';
     const cues={waiting_mic:'尚未授权开启待命',starting:'正在准备本机麦克风',standby:'本机待命，说「你好，叩问」或「叩问，帮我」，也可点球接续',
-      listening:'已唤醒，可接续自然语句',speech_onset:'新起声，先阻断旧委托',speech_paused:'旧委托已暂停，等待完整语句',
+      listening:'已唤醒，可接续自然语句',speech_onset:'新起声，先阻断旧委托',speech_paused:'旧委托已暂停，等待完整语句',local_text:'本机识别已完成，仍可接续下一句',
       delegated_text:'本机已绑定文字模型轮次，未执行电脑操作',proposal:'收到DSH语音意图候选，未执行或授权',reply:'收到DSH语音文字答复，未执行电脑操作',clarify:'意图或范围不足，未继续',
       incomplete:'本句不完整，旧委托不自动恢复',pause_unconfirmed:'旧委托暂停未核实，未继续',
       stopped:'已提交本机停止，旧已送达内容仍需核对',stop_unconfirmed:'未确认停止，已阻断新动作',
       withdrawn:'本次语音操控已关闭并撤回本次权限',source_retired:'本次声源已退役',owner_changed:'本机归属已变，待命结束',
       expired:'本次待命期限已到',unconfirmed:'待命或任务未核实'};
     if(!Object.hasOwn(cues,row.status))return '';
-    return (row.mode==='chat'?'本机语音对话演练':'本机语音操控演练')+' · 不启真实模型或操作 · '+cues[row.status]+
-      (row.remainingSeconds?'（'+row.remainingSeconds+'秒）':'');
+    const local=row.scope==='local_recognition'&&row.mode==='chat'&&row.evidence==='ordered_pcm';
+    const localCues={speech_onset:'听取本机语句，等待完整结束',speech_paused:'正在等待完整本地语句',
+      incomplete:'本句未完成或无有效文字，仍可继续说',withdrawn:'本次本地识别已停止，未发模型'};
+    const guide=row.status==='standby'&&row.kwsReady===false?'未配置唤醒模型；点球一次备用注意力':
+      (local&&Object.hasOwn(localCues,row.status)?localCues[row.status]:cues[row.status]);
+    const state=local?localRecognitionStage(row):null;
+    return (local?'本地连续语音识别/待命验证':row.mode==='chat'?'本机语音对话演练':'本机语音操控演练')+
+      ' · 不启真实模型或操作 · '+(state?state.guide:guide)+(row.remainingSeconds?'（'+row.remainingSeconds+'秒）':'');
   }
   let dshTask=null, composerDsh=null, composerDshBound=false, composerVoice=null, composerDraftDsh=null, dshStopPress=null;
   const dshWitness=value=>value&&typeof value.taskId==='string'&&/^[a-f0-9]{32}$/.test(value.taskId)&&
@@ -193,10 +228,10 @@
   }
   function syncShortcuts(){
     if(!split)return;
-    $('pet-keyboard').hidden=!shortcuts;
+    $('pet-keyboard').hidden=!shortcuts||localRecognition;
     $('pet-keyboard').setAttribute('aria-expanded',String(petView==='keyboard'&&!$('panel').hidden));
     $('voice').hidden=!shortcuts&&!voiceActive&&!dockVoice;
-    $('pet-tasks').hidden=!shortcuts&&!queuedBriefs&&!stopVisible;
+    $('pet-tasks').hidden=localRecognition||!shortcuts&&!queuedBriefs&&!stopVisible;
     $('stop').hidden=!stopVisible;
     put('pet-task-count',queuedBriefs?('任务 '+queuedBriefs):'任务');
     if($('summon').setAttribute)$('summon').setAttribute('aria-expanded',String(shortcuts||!$('panel').hidden));
@@ -205,7 +240,7 @@
   function paintVoiceCard(){
     if(!split)return;
     const voiceText=$('voice-status').hidden?'':$('voice-status').textContent;
-    put('voice-card-text',[continuousCue,voiceText||$('notice').textContent].filter(Boolean).join(' '));
+    put('voice-card-text',localRecognition?localCaption:[continuousCue,voiceText||$('notice').textContent].filter(Boolean).join(' '));
     syncShortcuts();
   }
   function showMode(mode,focus=true){
@@ -435,7 +470,7 @@
     paintBriefs();
   }
   function forgetObservation(){
-    continuousCue='';continuousStandby=false;
+    continuousCue='';continuousStandby=false;localRecognition=false;localCaption='';
     if(briefModel)briefModel.reset();
     shownTask=false;
     detailEvidence=null;
@@ -570,6 +605,8 @@
     if(dockMuteRevision!==null&&revision>dockMuteRevision)dockMuteRevision=null;
     if(v.active===false&&v.stage==='releasing')return {chip:'关麦中',revision};
     if(v.active===true&&v.stage==='release_unknown')return {chip:'关麦待核实',revision};
+    const local=localRecognitionStage(s.continuousVoice);
+    if(local)return {chip:local.chip,revision,canMute:v.active===true};
     if(v.active!==true)return null;
     const chip=v.stage==='instruction'?(v.prompt==='speak'?'请说指令':v.prompt==='possible'?'可能已唤醒':null):
       v.stage==='decoding'?'识别中':v.stage==='wake'?(s.voiceDraft?.id?'听写待核对':'待唤醒'):null;
@@ -728,7 +765,10 @@
   function render(s) {
     if(!s||typeof s!=='object')return false;
     continuousCue=continuousProjection(s.continuousVoice);
-    continuousStandby=Boolean(continuousCue&&s.continuousVoice?.listening===true&&s.continuousVoice?.awake===false);
+    continuousStandby=Boolean(continuousCue&&s.continuousVoice?.listening===true&&s.continuousVoice?.awake===false&&s.continuousVoice?.directLocalListen!==true);
+    localRecognition=Boolean(continuousCue&&s.continuousVoice?.scope==='local_recognition'&&s.continuousVoice?.mode==='chat');
+    localCaption=localRecognition&&s.continuousVoice?.status==='local_text'&&s.continuousVoice?.listening===true&&
+      typeof s.continuousVoice?.transcript==='string'?short(s.continuousVoice.transcript,320):'';
     observeDetailEvidence(s);
     dockVoice=dockVoiceProjection(s);
     if(Object.hasOwn(s,'reminder'))drawReminder(s.reminder,s.reminderSnoozeAvailable);
@@ -782,6 +822,10 @@
       micChoice=micConfigured&&Number.isSafeInteger(revision)&&revision>=0&&direction!==null?
         {enabled:direction,captureRevision:revision}:null;
       $('voice').disabled=blocked||(micConfigured&&!micChoice);
+      if(localRecognition&&s.continuousVoice?.requested===true&&!s.continuousVoice?.listening&&confirmedInactive&&stage==='off'){
+        micChoice=null;$('voice').disabled=true;
+        put('voice-wide','本次本地识别已关闭');put('voice-tight','已关闭');
+      }
       $('voice').setAttribute('aria-label',label);
       $('voice').setAttribute('aria-pressed',blocked?'mixed':String(voiceActive));
     }

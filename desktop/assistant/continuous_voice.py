@@ -16,6 +16,8 @@ from desktop.assistant.dsh import DshGateway
 from desktop.assistant.voice_intent import VoiceIntent
 from desktop.voice.controller import STOPS
 from desktop.voice.kws_policy import WakeDecision
+from desktop.voice.continuous import OrderedSpeechMark
+from desktop.voice.mic import SequenceScope
 from desktop.voice.wake import WAKE_PHRASES
 
 _PREP_SECONDS=180.
@@ -28,7 +30,7 @@ _INTENTS=frozenset(('chat','task','revise','clarify'))
 class _Turn:
     source:object=field(repr=False)
     ordinal:int
-    start:float
+    start:float | OrderedSpeechMark
     veto:Event=field(default_factory=Event,repr=False)
     final:tuple|None=field(default=None,repr=False)
     paused:bool=False
@@ -43,16 +45,36 @@ class ContinuousFixtureSession:
     a slower original Host pause or classifier does not block the reader.
     """
     def __init__(self,host,*,mode,authorized,decide,allows,source_current,start_source,stop_source=lambda:None,join_source=lambda timeout:True,
-                 release_known=lambda:None,standby_source=lambda source:True,attend_source=lambda source:False,clock=time.monotonic):
+                 release_known=lambda:None,standby_source=lambda source:True,attend_source=lambda source:False,
+                 evidence="timed",local_only=False,kws_ready=True,ordered_scope_current=None,
+                 direct_local_listen=False,diagnostic_view=None,clock=time.monotonic):
         from desktop.host import Host
-        g=host.dsh if isinstance(host,Host) else None
-        if (authorized is not True or mode not in _MODES or type(g) is not DshGateway
-                or g.is_loopback_fixture is not True or g.is_team_mode or g._native_text_only is not True
-                or not g._env.get('XK_FIXTURE_PORT','').isdigit()
-                or host._dsh_text_only is not True or host._pet_preview._platform is not None
+        if (not isinstance(host,Host) or authorized is not True or mode not in _MODES
+                or evidence not in ('timed','ordered_pcm') or evidence=='ordered_pcm' and mode!='chat'
+                or type(local_only) is not bool or type(kws_ready) is not bool
+                or type(direct_local_listen) is not bool
+                or direct_local_listen and (not local_only or kws_ready)
+                or diagnostic_view is not None and (not local_only or not callable(diagnostic_view))
+                or (evidence=='ordered_pcm')!=(callable(ordered_scope_current))
+                or host._pet_preview._platform is not None
                 or (decide is not None and not callable(decide))
                 or any(not callable(f) for f in (allows,source_current,start_source,stop_source,join_source,release_known,standby_source,attend_source,clock))):
+            raise ValueError('explicit distinct continuous local mode required')
+        g=host.dsh
+        if local_only:
+            if (mode!='chat' or evidence!='ordered_pcm' or g is not None or host._dsh_text_only
+                    or any(value is not None for value in (host.hermes,host.timeline,host.executor,host.draft_executor,
+                         host._external_mock,host._vision,host._dictation_panel,host._owned_x11_draft_executor,
+                         host.assistant.local_model,host.assistant.external_model))):
+                raise ValueError('local-only recognition cannot offer any model or device action')
+        elif (type(g) is not DshGateway or g.is_loopback_fixture is not True or g.is_team_mode
+                or g._native_text_only is not True or not g._env.get('XK_FIXTURE_PORT','').isdigit()
+                or host._dsh_text_only is not True):
             raise ValueError('explicit continuous loopback-only mode required')
+        self.local_only,self.evidence,self._kws_ready=local_only,evidence,kws_ready
+        self._direct_local_listen=direct_local_listen;self._diagnostic_view=diagnostic_view
+        self._ordered_scope=None;self._ordered_scope_current=ordered_scope_current
+        self._local_text=None;self._local_finals=0
         self.host,self.mode,self._decide,self._allows=host,mode,decide,allows
         self._source_current,self._start_source,self._stop_source,self._clock=source_current,start_source,stop_source,clock
         self._join_source,self._release_known=join_source,release_known
@@ -70,6 +92,7 @@ class ContinuousFixtureSession:
             if host._closing or host._continuous_voice is not None or host._dsh_task is not None or host._local_reply is not None:
                 raise ValueError('one fresh original Host session required')
             host._continuous_voice=self
+            if self.local_only:host._pet_preview.enabled=False
         self._worker=Thread(target=self._run,name='kw-continuous-host',daemon=True)
         self._worker.start()
 
@@ -96,10 +119,26 @@ class ContinuousFixtureSession:
     def view(self):
         with self._lock:
             remaining=0 if self._deadline is None or self._retired else max(0,int(self._deadline-self._clock()+.999))
-            return dict(mode=self.mode,status=self._status,remainingSeconds=remaining,scope='local_fixture',
+            turn=self._turn
+            local_text=self._local_text if self.local_only else None
+            result=dict(mode=self.mode,status=self._status,remainingSeconds=remaining,scope='local_recognition' if self.local_only else 'local_fixture',
+                        evidence=self.evidence,kwsReady=self._kws_ready,transcript=None,
+                        localFinals=self._local_finals if self.local_only else 0,sourceOpened=self._source is not None,
                         listening=self._source is not None and not self._retired and remaining>0,
                         awake=self._awake and not self._retired,requested=self._requested,
-                        controlAuthorized=self._control_authorized,controlRevision=self._control_revision)
+                        controlAuthorized=self._control_authorized,controlRevision=self._control_revision,
+                        directLocalListen=self._direct_local_listen)
+        # No stale local caption from another actual source/utterance. Never
+        # hold our own lock across source liveness checks.
+        if local_text is not None and turn is not None and self._live(turn):
+            with self._lock:
+                if self._valid_locked(turn.source,turn) and self._local_text is local_text:
+                    result['transcript']=local_text
+        # Only the explicit local QA supplies this aggregate read-only source
+        # witness. Nothing from the diagnostic source changes permissions.
+        if self._diagnostic_view is not None:
+            result['localDiagnostic']=self._diagnostic_view()
+        return result
 
     def capture_view(self):
         with self._lock:
@@ -107,18 +146,18 @@ class ContinuousFixtureSession:
             revision=self._capture_revision
         if retired and requested:
             if self._release_known() is not True:
-                return dict(available=True,active=True,stage='release_unknown',hint='语音操控已撤回，麦克风释放未核实。',captureRevision=revision)
-            stage,active,hint='off',False,'本次语音操控已关闭，语音权限已撤回；其他独立委托不受影响。'
+                return dict(available=True,active=True,stage='release_unknown',hint='本次本地监听已撤回，麦克风释放未核实。' if self.local_only else '语音操控已撤回，麦克风释放未核实。',captureRevision=revision)
+            stage,active,hint='off',False,'本次本地识别已关闭；没有发送模型。' if self.local_only else '本次语音操控已关闭，语音权限已撤回；其他独立委托不受影响。'
         elif retired:
             stage,active,hint='expired',False,'本次待命许可已结束，不自动开启麦克风。'
         elif not requested:
-            stage,active,hint='off',False,'本机未监听。请明确开启本次持续唤醒演练；无真实模型或电脑操作。'
+            stage,active,hint='off',False,'本机未监听。请明确开启本次本地连续识别；不会发送模型或操作电脑。' if self.local_only else '本机未监听。请明确开启本次持续唤醒演练；无真实模型或电脑操作。'
         elif not opened:
             stage,active,hint='starting',True,'正在打开本机演练麦克风。'
         elif awake:
-            stage,active,hint='instruction',True,'本次已唤醒，可继续说，不必逐句点击。仍无真实电脑操作。'
+            stage,active,hint='instruction',True,('本次已明确开启聆听，仅本地连续识别，不调用模型。' if self._direct_local_listen else '本次已唤醒，可连续说多句，仅本地识别，不调用模型。') if self.local_only else '本次已唤醒，可继续说，不必逐句点击。仍无真实电脑操作。'
         else:
-            stage,active,hint='wake',True,'本机待命：可说「你好，叩问」或「叩问，帮我」；未唤醒不发送。'
+            stage,active,hint='wake',True,'本机待命：可说「你好，叩问」或「叩问，帮我」；未唤醒不发送。' if self._kws_ready else '本次未配置本地唤醒模型，请点球一次备用唤醒；不采用虚假或文字猜测唤醒。'
         return dict(available=True,active=active,stage=stage,hint=hint,captureRevision=revision)
 
     def request_capture(self,enabled,revision):
@@ -155,15 +194,33 @@ class ContinuousFixtureSession:
                     or self._source is not None or self._retired or not self._selected()):return False
             self._source,self._deadline=source,deadline
             self._status='standby';self._wake.set()
-            return True
+            revision=self._capture_revision
+        # QA-only: the already accepted explicit mic gesture starts a local
+        # recognition test. It is not an acoustic wake or a new grant.
+        # No Host/session lock is held across the source attention operation.
+        if self._direct_local_listen:return self.attend(revision)
+        return True
+
+    @staticmethod
+    def _ordered_mark(mark):
+        return (type(mark) is OrderedSpeechMark and type(mark.scope) is SequenceScope
+                and type(mark.sequence) is int and type(mark.scope.floor) is int
+                and mark.scope.floor<mark.sequence<2**53)
 
     def on_onset(self,source,ordinal,start):
-        if (type(ordinal) is not int or not 0<ordinal<2**53 or type(start) not in (int,float)
-                or not isfinite(start) or start<0):return False
+        if type(ordinal) is not int or not 0<ordinal<2**53:return False
+        if self.evidence=='timed':
+            if type(start) not in (int,float) or not isfinite(start) or start<0:return False
+        elif not self._ordered_mark(start) or self._ordered_scope_current(source,start.scope) is not True:return False
         with self._lock:
-            if (not self._valid_locked(source) or ordinal<=self._ordinal
-                    or self._start is not None and start<=self._start):return False
+            if not self._valid_locked(source) or ordinal<=self._ordinal:return False
+            if self.evidence=='ordered_pcm':
+                if (self._ordered_scope is not None and start.scope is not self._ordered_scope
+                        or self._start is not None and start.sequence<=self._start.sequence):return False
+                self._ordered_scope=start.scope
+            elif self._start is not None and start<=self._start:return False
             if self._turn is not None:self._turn.veto.set()
+            self._local_text=None
             self._turn=_Turn(source,ordinal,start)
             self._ordinal,self._start=ordinal,start
             self._status='speech_onset' if self._awake else 'standby';self._wake.set()
@@ -176,14 +233,20 @@ class ContinuousFixtureSession:
 
     def _matching_final(self,source,ordinal,start,end):
         turn=self._turn
-        return (turn is not None and self._valid_locked(source,turn) and type(ordinal) is int and turn.ordinal==ordinal
-                and type(start) in (int,float) and type(end) in (int,float)
-                and isfinite(start) and isfinite(end) and 0<=start<=turn.start<end
-                and turn.start-start<=.25 and turn.final is None and not turn.consumed)
+        if (turn is None or not self._valid_locked(source,turn) or type(ordinal) is not int
+                or turn.ordinal!=ordinal or turn.final is not None or turn.consumed):return False
+        if self.evidence=='ordered_pcm':
+            return (self.mode=='chat' and self._ordered_mark(start) and self._ordered_mark(end)
+                    and start.scope is end.scope is turn.start.scope is self._ordered_scope
+                    and start.sequence<=turn.start.sequence<end.sequence
+                    and turn.start.sequence-start.sequence<=6)
+        return (type(start) in (int,float) and type(end) in (int,float)
+                and isfinite(start) and isfinite(end) and 0<=start<=turn.start<end and turn.start-start<=.25)
 
     def on_wake(self,source,ordinal,start,end,decision):
         # Wake is only attention. It can neither authorize scope nor promote
         # chat to control. Only the existing exact local fusion agreement.
+        if self.evidence=='ordered_pcm' and (not self._ordered_mark(start) or self._ordered_scope_current(source,start.scope) is not True):return False
         if (type(decision) is not WakeDecision or decision.source!='agreement' or decision.phrase not in WAKE_PHRASES
                 or decision.command is not None and not self._text_ok(decision.command)):return False
         with self._lock:
@@ -198,6 +261,7 @@ class ContinuousFixtureSession:
 
     def on_final(self,source,ordinal,start,end,text):
         if not self._text_ok(text):return False
+        if self.evidence=='ordered_pcm' and (not self._ordered_mark(start) or self._ordered_scope_current(source,start.scope) is not True):return False
         with self._lock:
             # Raw standby text is never kept or submitted; the trusted
             # acoustic owner supplies only on_wake for an agreement.
@@ -223,6 +287,7 @@ class ContinuousFixtureSession:
 
     def _retire_locked(self,status):
         self._retired=True;self._status=status;self._capture_revision+=1
+        self._local_text=None
         # Owner's latest explicit choice: close microphone and revoke this
         # voice-control grant together. A task Stop alone does NOT do this.
         self._control_authorized=False;self._control_revision+=1
@@ -305,6 +370,21 @@ class ContinuousFixtureSession:
     def _process(self,turn):
         if not self._live(turn):return
         _,text=turn.final
+        if self.local_only:
+            # This branch NEVER touches DSH, SQLite task/dialogue writes or
+            # external services. A latest local caption only, cleared at the
+            # next onset, exit, loss or deadline. It is not an AI response.
+            if text.rstrip('。！!，,').strip() in STOPS:
+                with self._lock:
+                    if not self._valid_locked(turn.source,turn):return
+                    self._awake=False;self._local_text=None;self._status='standby'
+                    source=self._source
+                if self._standby_source(source) is not True:self.withdraw()
+                return
+            with self._lock:
+                if self._valid_locked(turn.source,turn):
+                    self._local_text=text;self._local_finals+=1;self._status='local_text'
+            return
         # Only the existing exact, full, locally decoded stop grammar.
         # Negation, quotation and partials do not become a stop command.
         if text.rstrip('。！!，,').strip() in STOPS:
@@ -366,7 +446,7 @@ class ContinuousFixtureSession:
                     # the previous active delegation; no automatic resume.
                     pause=self._awake and turn is not None and not turn.paused
                 if pause:
-                    if not self._pause(turn):
+                    if not self.local_only and not self._pause(turn):
                         with self._lock:
                             if self._turn is turn:
                                 turn.consumed=True;turn.paused=True;self._status='pause_unconfirmed'
