@@ -4,7 +4,6 @@ Only assigned public sample audio or synthetic PCM. Never touch a real device
 or network model. Native signal hooks are exercised without a real display.
 """
 from contextlib import ExitStack, closing, redirect_stderr
-import hashlib
 from http.client import HTTPConnection
 import io
 import json
@@ -12,21 +11,20 @@ import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
-from threading import Event, Lock
+from threading import Event, Lock, Thread
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
-import wave
 
 from desktop import host
 from desktop.native.linux_overlay import bind_voice_lifecycle
 from desktop.voice import mic, local_asr
-from desktop.voice.controller import SILENT_END, FOLLOW_SILENT_END, Utterances
+from desktop.voice.controller import SILENT_END, Utterances
 from desktop.voice.test_controller import wait
 from desktop.voice.test_mic import PortAudio
 
 LOUD, QUIET = b"\x00\x04"*480, bytes(960)
-PUBLIC_SAMPLE = "668bf8df51a10027b84d5d8816a1ce11ae93545538dc05cfe2aa6811d399c250"
 
 
 class Signals:
@@ -232,16 +230,15 @@ class NativeVoice(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("XK_POINT_ASR_MODEL"),"fixed public ASR assets not provided")
     def test_real_public_final_through_native_cli_draft_never_sent(self):
+        from desktop.qa.native_local_voice_loopback import PublicAudioDriver,public_frames,source_loop
         root=Path(os.environ["XK_POINT_ASR_MODEL"])
-        path=root/"test_wavs"/"0.wav"
-        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(),PUBLIC_SAMPLE)
-        with wave.open(str(path)) as f:
-            self.assertEqual((f.getframerate(),f.getnchannels(),f.getsampwidth()),(16000,1,2))
-            pcm=f.readframes(f.getnframes())
-        frames=[pcm[i:i+960].ljust(960,b"\0") for i in range(0,len(pcm),960)]+[QUIET]*FOLLOW_SILENT_END
+        frames=public_frames(root)  # launcher itself verifies the pinned sample and format
+        self.driver=PublicAudioDriver()
         segments=Utterances(followup=True)
         expected_pcm=[s for c in frames if (s:=segments.feed(c)) is not None]
         self.assertEqual(len(expected_pcm),1)
+        evidence={"partialObserved":False,"draftObserved":False,"taskObserved":False,"fixtureError":False}
+        stopped=Event()
         def runner(server):
             voice=server.core.voice
             # Scripted wake is explicitly only a fixture; all actual draft
@@ -256,24 +253,29 @@ class NativeVoice(unittest.TestCase):
             voice._decode=local_final
             self.assertEqual(self.driver.names(),[])
             self.assertIsNone(self.state(server)["voiceDraft"])
-            self.toggle(server,True)
-            self.await_stage(server,"wake")
-            self.feed(server,[LOUD]*20+[QUIET]*SILENT_END,28)
-            self.await_stage(server,"instruction")
-            self.feed(server,frames[:100],31)
-            wait(lambda:bool(voice.view().get("partial")))
-            self.assertIsNone(self.state(server)["voiceDraft"])
-            self.feed(server,frames[100:],34)
-            wait(lambda:bool(server.core._voice_draft))
-            draft=self.state(server)["voiceDraft"]
-            self.assertEqual(draft["text"],decode(expected_pcm[0]))
-            self.assertTrue(draft["text"])
-            self.assertIsNone(self.state(server)["taskId"])
-            self.request(server,"take_voice_draft",draftId=draft["id"])
-            self.assertIsNone(self.state(server)["voiceDraft"])
-            self.request(server,"take_voice_draft",draftId=draft["id"],expected=409)
-            self.assertIsNone(self.state(server)["taskId"])
-            self.toggle(server,False)
-            self.await_stage(server,"off")
-            self.assertTrue(self.driver.closed)
+            source=Thread(target=source_loop,args=(server.core,self.driver,frames,stopped,evidence))
+            source.start()
+            try:
+                self.toggle(server,True)
+                deadline=time.monotonic()+15
+                while not evidence["draftObserved"] and not evidence["fixtureError"] and time.monotonic()<deadline:
+                    time.sleep(.03)
+                self.assertFalse(evidence["fixtureError"])
+                self.assertTrue(evidence["partialObserved"])
+                self.assertTrue(evidence["draftObserved"])
+                draft=self.state(server)["voiceDraft"]
+                self.assertEqual(draft["text"],decode(expected_pcm[0]))
+                self.assertTrue(draft["text"])
+                self.assertIsNone(self.state(server)["taskId"])
+                self.request(server,"take_voice_draft",draftId=draft["id"])
+                self.assertIsNone(self.state(server)["voiceDraft"])
+                self.request(server,"take_voice_draft",draftId=draft["id"],expected=409)
+                self.assertIsNone(self.state(server)["taskId"])
+                self.toggle(server,False)
+                self.await_stage(server,"off")
+                self.assertTrue(self.driver.closed)
+            finally:
+                stopped.set();source.join(2)
+                self.assertFalse(source.is_alive())
+            self.assertFalse(evidence["taskObserved"])
         self.launch(runner,model_dir=root,extra=["--voice-partials"])
