@@ -31,23 +31,39 @@ const forceReduced = REDUCE, sharedFixture = FIXTURE;
 let playing=!sharedFixture, reportedPhase='';
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const frame = document.getElementById('demo');
-let scheduled=0, last=-1000, previous='', ready=false, dirty=true;
-let sampleStart=0, frames=0;
+let scheduled=0, prepared='', previous='', ready=false, dirty=true;
+let sampleStart=null, frames=0, maxPaintMs=0, totalPaintMs=0;
 function paint(now){
   scheduled=0;
-  if(document.hidden||!playing)return;
+  if(document.hidden)return;
   const reduced=forceReduced||motion.matches;
-  const w=innerWidth,h=innerHeight, key=w+':'+h+':'+reduced;
-  if(w>=360&&h>=220&&w<=8192&&h<=8192&&(!reduced&&now-last>=1000/24||dirty||key!==previous)){
+  const w=innerWidth,h=innerHeight,dpr=devicePixelRatio, geometry=w+':'+h+':'+dpr;
+  const key=geometry+':'+reduced;
+  if(w>=360&&h>=220&&w<=8192&&h<=8192){
     try{
-      // Draw our own pure raster materials, never a captured background.
-      XukongTakeoverHaloDemo.paintFrame(frame,w,h,now/1000,phase,reduced,devicePixelRatio);
-      last=now;previous=key;dirty=false;
-      if(!sampleStart){sampleStart=now;frames=0}
-      frames++;
-      if(now-sampleStart>=1000){
-        webkit.messageHandlers.haloReady.postMessage(JSON.stringify({frames,ms:Math.round(now-sampleStart)}));
-        sampleStart=now;frames=0;
+      // Prepare immutable generated materials once, even in the clear
+      // pre-start interval. Do not reveal a phase before the shared clock.
+      if(prepared!==geometry){
+        XukongTakeoverHaloDemo.prepareFrame?.(frame,w,h,dpr);
+        prepared=geometry;
+      }
+      if(!playing)return;
+      // RAF follows display scheduling: one update per callback, no old
+      // 24 Hz gate (which skipped additional frames on a 60 Hz desktop).
+      // Reduced motion still paints only when the material/state changes.
+      if(reduced&&!dirty&&key===previous)return;
+      const begun=performance.now();
+      XukongTakeoverHaloDemo.paintFrame(frame,w,h,now/1000,phase,reduced,dpr);
+      const spent=performance.now()-begun;
+      previous=key;dirty=false;
+      if(sampleStart===null){sampleStart=now;frames=0}
+      else{
+        frames++;totalPaintMs+=spent;maxPaintMs=Math.max(maxPaintMs,spent);
+      }
+      if(now-sampleStart>=1000&&frames){
+        webkit.messageHandlers.haloReady.postMessage(JSON.stringify({frames,ms:Math.round(now-sampleStart),
+          meanPaintMs:Math.round(totalPaintMs/frames*10)/10,maxPaintMs:Math.round(maxPaintMs*10)/10}));
+        sampleStart=now;frames=0;totalPaintMs=0;maxPaintMs=0;
       }
       if(sharedFixture&&reportedPhase!==phase){
         reportedPhase=phase;
@@ -75,7 +91,7 @@ if(sharedFixture){
 }
 addEventListener('resize',refresh);
 document.addEventListener('visibilitychange',()=>{
-  if(document.hidden){if(scheduled)cancelAnimationFrame(scheduled);scheduled=0;sampleStart=0;frames=0}
+  if(document.hidden){if(scheduled)cancelAnimationFrame(scheduled);scheduled=0;sampleStart=null;frames=0;totalPaintMs=0;maxPaintMs=0}
   else refresh();
 });
 motion.addEventListener?.('change',refresh);
@@ -109,11 +125,102 @@ def own_empty_shape_probe(shape, xid):
     return empty
 
 
+class XWindowAttributes(C.Structure):
+    # Xlib ABI, only used to query the XID created by this process.
+    _fields_ = [(n, C.c_int) for n in ("x","y","width","height","border_width","depth")] + [
+        ("visual",C.c_void_p),("root",C.c_ulong),("window_class",C.c_int),
+        ("bit_gravity",C.c_int),("win_gravity",C.c_int),("backing_store",C.c_int),
+        ("backing_planes",C.c_ulong),("backing_pixel",C.c_ulong),("save_under",C.c_int),
+        ("colormap",C.c_ulong),("map_installed",C.c_int),("map_state",C.c_int),
+        ("all_event_masks",C.c_long),("your_event_mask",C.c_long),
+        ("do_not_propagate_mask",C.c_long),("override_redirect",C.c_int),("screen",C.c_void_p)]
+
+
+def own_popup_probe(shape, xid):
+    xlib=C.CDLL("libX11.so.6")
+    query=bind(xlib,"XGetWindowAttributes",C.c_int,[C.c_void_p,C.c_ulong,C.POINTER(XWindowAttributes)])
+    def popup():
+        a=XWindowAttributes()
+        return bool(query(shape.display,xid,C.byref(a)) and a.depth==32 and a.override_redirect==1)
+    return popup
+
+
+class UnlockedSession:
+    """Short preview only: stop on lock, service change or connection loss.
+
+    GNOME's compositor retains its own secure layers and can hide the top
+    window group. A D-Bus active signal is a secondary stop condition, not
+    proof of instantaneous or system-wide secure layer ordering.
+    """
+    def __init__(self, proxy, flags, fail):
+        self.proxy,self.flags,self.fail=proxy,flags,fail
+        self.owner=proxy.get_name_owner()
+        self.connection=proxy.get_connection()
+        self.stopped=False
+        self.handles=[]
+        if not self.owner or self.connection.is_closed():
+            raise RuntimeError("无法核实当前 GNOME 解锁会话，不显示。")
+        try:
+            self.handles.append((proxy,proxy.connect("g-signal",self._signal)))
+            self.handles.append((proxy,proxy.connect("notify::g-name-owner",self._owner_changed)))
+            self.handles.append((self.connection,self.connection.connect("closed",self._closed)))
+            self.verify()
+        except Exception:
+            self.close()
+            raise
+
+    def live(self):
+        try:
+            return (not self.stopped and self.proxy.get_name_owner()==self.owner
+                    and not self.connection.is_closed())
+        except Exception:
+            return False
+
+    def verify(self):
+        # No activation, no lock/unlock calls or desktop settings.
+        if not self.live():
+            raise RuntimeError("解锁会话见证已失效，不显示。")
+        try:
+            active=self.proxy.call_sync("GetActive",None,self.flags,500,None).unpack()
+        except Exception as exc:
+            raise RuntimeError("无法核实当前 GNOME 解锁状态，不显示。") from exc
+        if active!=(False,) or type(active[0]) is not bool or not self.live():
+            raise RuntimeError("当前桌面已锁定或解锁会话不确定，不显示。")
+
+    def _stop(self):
+        if not self.stopped:
+            self.stopped=True
+            self.fail("GNOME 解锁会话已结束或不可核实，演示已关闭。")
+
+    def _signal(self,_proxy,sender,name,parameters):
+        if name=="ActiveChanged":
+            try:value=parameters.unpack()
+            except Exception:value=None
+            if sender!=self.owner or value!=(False,) or type(value[0]) is not bool:
+                self._stop()
+
+    def _owner_changed(self,*_):
+        if not self.live():self._stop()
+
+    def _closed(self,*_):
+        self._stop()
+
+    def close(self):
+        for obj,handle in self.handles:
+            obj.disconnect(handle)
+        self.handles.clear()
+
+
+def gnome_xwayland_session():
+    return (os.environ.get("XDG_SESSION_TYPE","").lower()=="wayland"
+            and "gnome" in os.environ.get("XDG_CURRENT_DESKTOP","").lower().split(":"))
+
+
 def run(seconds, phase, reduced, fixture_start_at=None):
     fixture = fixture_start_at is not None
     shared_deadline = validate_window(fixture_start_at, seconds, time.monotonic()) if fixture else None
-    if current_thread() is not main_thread() or sys.platform != "linux" or not os.environ.get("DISPLAY"):
-        raise RuntimeError("需要已登录的 Linux X11 / XWayland 图形桌面。不会改用浏览器。")
+    if current_thread() is not main_thread() or sys.platform != "linux" or not os.environ.get("DISPLAY") or not gnome_xwayland_session():
+        raise RuntimeError("此短时上层演示仅限已登录的 GNOME Wayland/XWayland 桌面；其他桌面不冒充。")
     try:
         import gi
         # Process-local backend selection, not a session or system change.
@@ -122,7 +229,7 @@ def run(seconds, phase, reduced, fixture_start_at=None):
             gi.require_version(name, version)
         from gi.repository import Gdk
         Gdk.set_allowed_backends("x11")
-        from gi.repository import GdkX11, GLib, Gtk, WebKit2 as Web
+        from gi.repository import GdkX11, Gio, GLib, Gtk, WebKit2 as Web
     except (ImportError, ValueError) as exc:
         raise RuntimeError("需要系统 Python 的 GTK3、WebKitGTK 4.1、GdkX11。") from exc
     ok = Gtk.init_check(None)
@@ -130,8 +237,7 @@ def run(seconds, phase, reduced, fixture_start_at=None):
         raise RuntimeError("无法连接原生桌面。")
     display, screen = Gdk.Display.get_default(), Gdk.Screen.get_default()
     if not (isinstance(display, GdkX11.X11Display) and display.supports_input_shapes()
-            and screen.get_rgba_visual() and screen.is_composited()
-            and screen.supports_net_wm_hint(Gdk.Atom.intern("_NET_WM_STATE_ABOVE", False))):
+            and screen.get_rgba_visual() and screen.is_composited()):
         raise RuntimeError("此合成器无法提供可核对的透明、置顶以及完全输入穿透。")
     monitor = display.get_primary_monitor() or display.get_monitor(0)
     # Only read geometric metadata for one current display. Never pixels,
@@ -145,20 +251,26 @@ def run(seconds, phase, reduced, fixture_start_at=None):
     timers = []
     failures = []
     generation_samples = []
+    paint_samples = []
+    session = None
     try:
-        window = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+        # This is a short-lived, non-interactive notification surface, NOT a
+        # replacement for the user's window manager or a regular app window.
+        # Mutter 46 places X11 override-redirect popups above managed apps.
+        # Never repeatedly raise, activate, reparent, or manipulate other XIDs.
+        window = Gtk.Window(type=Gtk.WindowType.POPUP)
         window.set_title("叩问接管 · 效果演示 / 未接管")
         window.set_name("kouwen-halo-demo")
         window.set_decorated(False)
         window.set_resizable(False)
         window.set_app_paintable(True)
         window.set_visual(screen.get_rgba_visual())
-        window.set_keep_above(True)
-        window.set_type_hint(Gdk.WindowTypeHint.UTILITY)
+        window.set_type_hint(Gdk.WindowTypeHint.NOTIFICATION)
         window.set_skip_taskbar_hint(True)
         window.set_skip_pager_hint(True)
         window.set_accept_focus(False)
         window.set_focus_on_map(False)
+        window.set_size_request(area.width, area.height)
         window.set_default_size(area.width, area.height)
         window.move(area.x, area.y)
         css = Gtk.CssProvider()
@@ -222,7 +334,7 @@ def run(seconds, phase, reduced, fixture_start_at=None):
                 rendered = True
             elif value == "render-failed":
                 fail("程序生成效果未能显示。")
-            elif len(value) <= 100 and view.get_uri() == "about:blank":
+            elif len(value) <= 160 and view.get_uri() == "about:blank":
                 # This counts generated material updates, not compositor refresh
                 # and never actual screen pixels or captured content.
                 try:
@@ -231,10 +343,13 @@ def run(seconds, phase, reduced, fixture_start_at=None):
                             and row["demoPhase"] in _PHASES):
                         reported_stage = row["demoPhase"]
                         print(json.dumps({"synthetic_halo_phase_rendered": reported_stage}, ensure_ascii=False), flush=True)
-                    if (rendered and set(row) == {"frames", "ms"} and type(row["frames"]) is int
-                            and type(row["ms"]) is int and 1 <= row["frames"] <= 250
-                            and 1000 <= row["ms"] <= 2000):
-                        generation_samples.append(round(row["frames"]*1000/row["ms"], 1))
+                    if (rendered and set(row) == {"frames","ms","meanPaintMs","maxPaintMs"}
+                            and type(row["frames"]) is int and type(row["ms"]) is int
+                            and 1 <= row["frames"] <= 500 and 1000 <= row["ms"] <= 2000
+                            and all(type(row[n]) in (int,float) and math.isfinite(row[n]) and 0<=row[n]<=2000
+                                    for n in ("meanPaintMs","maxPaintMs"))):
+                        generation_samples.append(round(row["frames"]*1000/row["ms"],1))
+                        paint_samples.append([row["meanPaintMs"],row["maxPaintMs"]])
                 except (ValueError, TypeError):
                     pass
         mgr.connect("script-message-received::haloReady", ready)
@@ -251,8 +366,19 @@ def run(seconds, phase, reduced, fixture_start_at=None):
         # set a nonempty region, listen globally, raise focus, or send input.
         shape.set(xid)
         empty_input = own_empty_shape_probe(shape, xid)
-        if not empty_input() or native.get_visual().get_depth() != 32:
-            raise RuntimeError("演示窗未能核实原生透明或空输入区域，不显示。")
+        popup = own_popup_probe(shape,xid)
+        if not empty_input() or not popup() or native.get_visual().get_depth()!=32:
+            raise RuntimeError("演示窗未能核实原生透明、短弹层或空输入区域，不显示。")
+        # Read-only lock guard, installed before mapping. No auto-start of a
+        # missing service and no requests to unlock a device or bypass Shell.
+        try:
+            proxy=Gio.DBusProxy.new_for_bus_sync(Gio.BusType.SESSION,
+                Gio.DBusProxyFlags.DO_NOT_AUTO_START | Gio.DBusProxyFlags.DO_NOT_LOAD_PROPERTIES,
+                None,"org.gnome.ScreenSaver","/org/gnome/ScreenSaver","org.gnome.ScreenSaver",None)
+            session=UnlockedSession(proxy,Gio.DBusCallFlags.NO_AUTO_START,fail)
+        except Exception as exc:
+            raise RuntimeError("无法建立 GNOME 解锁会话见证，不显示短弹层。") from exc
+        print(json.dumps({"synthetic_halo_own_xid":xid,"override_redirect":True,"empty_input":True}),flush=True)
         started = time.monotonic()
         deadline = shared_deadline if fixture else started + seconds
         if deadline <= started:
@@ -264,13 +390,12 @@ def run(seconds, phase, reduced, fixture_start_at=None):
             now = time.monotonic()
             if now >= deadline:
                 return close()
-            if window.is_active() or view.has_focus() or not empty_input():
-                return fail("演示窗口获焦或失去空输入区域，已关闭。")
+            if not session.live() or window.is_active() or view.has_focus() or not empty_input() or not popup():
+                return fail("演示窗口获焦、失去短弹层/空输入区域或会话见证，已关闭。")
             width, height = window.get_size()
             x, y = window.get_position()
             exact = (abs(width-area.width) <= 2 and abs(height-area.height) <= 2
                      and abs(x-area.x) <= 2 and abs(y-area.y) <= 2)
-            above = bool(native.get_state() & Gdk.WindowState.ABOVE)
             if fixture:
                 stage = stage_at(fixture_start_at, seconds, now)
                 if stage is None:
@@ -281,9 +406,9 @@ def run(seconds, phase, reduced, fixture_start_at=None):
                     view.run_javascript("window.setDemoFixtureStage?.(" + json.dumps(stage) + ")",None,None,None)
                 if requested_stage != reported_stage and now-requested_at > 1.25:
                     return fail("合成同步阶段未显示，已关闭。")
-            if rendered and exact and above:
+            if rendered and exact and native.is_viewable():
                 if not verified:
-                    print("本机原生演示就绪：未接管，未读取屏幕，无输入命中区。", flush=True)
+                    print("本机原生短弹层就绪：未接管，未读取屏幕，无输入命中区。实际层序以独立验证为准。", flush=True)
                     verified = True
                 return True
             if verified or now-max(started, fixture_start_at if fixture else started) >= min(8, seconds-1):
@@ -295,6 +420,7 @@ def run(seconds, phase, reduced, fixture_start_at=None):
         timers.extend(GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, n, close)
                       for n in (signal.SIGINT, signal.SIGTERM))
         print("仅本机效果演示，未接管。完全鼠标穿透，到期自动关闭；也可在启动终端按 Ctrl+C。", flush=True)
+        session.verify()
         window.show_all()
         view.load_html(content, None)
         Gtk.main()
@@ -302,12 +428,15 @@ def run(seconds, phase, reduced, fixture_start_at=None):
         for timer in timers:
             if GLib.MainContext.default().find_source_by_id(timer):
                 GLib.source_remove(timer)
+        if session is not None:
+            session.close()
         if window is not None:
             window.destroy()
         shape.close()
     if generation_samples:
-        print(json.dumps({"generated_material_updates_per_second": generation_samples,
-                          "not_compositor_fps": True}, ensure_ascii=False), flush=True)
+        print(json.dumps({"generated_material_updates_per_second":generation_samples,
+                          "generated_paint_mean_max_ms":paint_samples,
+                          "not_compositor_fps":True},ensure_ascii=False),flush=True)
     if failures:
         raise RuntimeError(failures[0])
     print("演示已关闭：无屏幕、语音或输入执行会话。", flush=True)
