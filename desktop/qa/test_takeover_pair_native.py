@@ -12,8 +12,8 @@ import sys
 import unittest
 
 from desktop.qa.takeover_demo_clock import stage_at
-from desktop.qa.takeover_pair_native import (DURATION,build_pet,child_commands,
-    child_environment,supervise,synthetic_pet_state,terminate_pair)
+from desktop.qa.takeover_pair_native import (DURATION,NORMAL_EXIT_GRACE,await_normal_exit,build_pet,
+    child_commands,child_environment,supervise,synthetic_pet_state,terminate_pair)
 from desktop.host import make_server
 
 
@@ -88,6 +88,57 @@ class FixturePair(unittest.TestCase):
         self.assertFalse(supervise([Child(None),Child(1)],118,clock=lambda:now[0],sleep=sleep))
         self.assertEqual(now[0],100.)
         self.assertTrue(supervise([Child(None),Child(None)],100.2,clock=lambda:now[0],sleep=sleep))
+
+    def test_near_deadline_clean_exit_allows_peer_teardown_without_signal(self):
+        # Deterministically recreate the first real Linux failure: one child
+        # exits just before the deadline; the peer is tearing down normally
+        # after its own visual window ended. No early SIGTERM/SIGKILL.
+        now=[117.7]
+        def sleep(n):now[0]+=n
+        class Child:
+            def __init__(self,exits_at):self.exits_at=exits_at
+            def poll(self):return 0 if now[0]>=self.exits_at else None
+            def wait(self,timeout):
+                assert self.poll()==0
+                return 0
+        children=[Child(117.85),Child(118.55)]
+        self.assertTrue(supervise(children,118.,clock=lambda:now[0],sleep=sleep))
+        self.assertAlmostEqual(now[0],118.)
+        self.assertIsNone(children[1].poll())
+        self.assertIsNone(stage_at(100.,DURATION,now[0]))
+        self.assertEqual(await_normal_exit(children,118.,clock=lambda:now[0],sleep=sleep),"normal_exit")
+        self.assertLess(now[0],118.+NORMAL_EXIT_GRACE)
+        self.assertTrue(all(p.poll()==0 for p in children))
+        with patch("desktop.qa.takeover_pair_native.os.killpg") as kill:
+            terminate_pair(children)
+            kill.assert_not_called()
+
+    def test_normal_exit_grace_expires_at_fixed_limit_without_extending_stage(self):
+        now=[118.]
+        def sleep(n):now[0]+=n
+        class Child:
+            def __init__(self,code):self.code=code
+            def poll(self):return self.code
+        children=[Child(0),Child(None)]
+        self.assertEqual(await_normal_exit(children,118.,clock=lambda:now[0],sleep=sleep),"cleanup_timeout")
+        self.assertAlmostEqual(now[0],118.+NORMAL_EXIT_GRACE)
+        self.assertIsNone(stage_at(100.,DURATION,now[0]))
+
+    def test_failed_grace_child_does_not_wait_until_timeout(self):
+        class Child:
+            def __init__(self,code):self.code=code
+            def poll(self):return self.code
+        with patch("desktop.qa.takeover_pair_native.time.sleep") as wait:
+            self.assertEqual(await_normal_exit([Child(None),Child(2)],118.,clock=lambda:118.,sleep=wait),"child_failed")
+            wait.assert_not_called()
+
+    def test_clean_but_early_child_still_stops_peer(self):
+        class Child:
+            def __init__(self,code):self.code=code
+            def poll(self):return self.code
+        with patch("desktop.qa.takeover_pair_native.time.sleep") as wait:
+            self.assertFalse(supervise([Child(0),Child(None)],118.,clock=lambda:117.,sleep=wait))
+            wait.assert_not_called()
 
     @unittest.skipUnless(sys.platform=="linux","Linux process-group fixture only")
     def test_bounded_cleanup_of_two_owned_benign_children(self):

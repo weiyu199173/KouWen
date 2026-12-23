@@ -24,6 +24,7 @@ from desktop.qa.takeover_demo_clock import stage_at, validate_window
 
 DURATION=18
 PREPARE_SECONDS=5
+NORMAL_EXIT_GRACE=1.5  # only process teardown, never a new visual phase
 # Existing pet body phases, not a new action/task protocol.
 PET_PHASE={None:"idle", "listening":"listening", "acting":"acting",
            "waiting":"awaiting_approval", "paused":"paused"}
@@ -132,11 +133,30 @@ def supervise(children, deadline, *, clock=time.monotonic, sleep=time.sleep):
     """If either child closes unexpectedly, stop the paired demonstration."""
     while clock()<deadline:
         statuses=[p.poll() for p in children]
-        if any(code is not None for code in statuses):
-            # A child's own near-simultaneous clean deadline exit is normal.
-            return clock()>=deadline-.3 and all(code in (None,0) for code in statuses)
+        if any(code not in (None,0) for code in statuses):
+            return False
+        if 0 in statuses and clock()<deadline-.3:
+            return False
+        # A clean near-deadline exit from one child is not a reason to
+        # interrupt the peer's independent timer. Wait until the original
+        # shared deadline, then reap the two processes without signalling.
         sleep(min(.08,max(0,deadline-clock())))
     return True
+
+
+def await_normal_exit(children, deadline, *, clock=time.monotonic, sleep=time.sleep):
+    """Bounded process teardown only; children's own visual timers are unchanged."""
+    limit=deadline+NORMAL_EXIT_GRACE
+    while True:
+        statuses=[p.poll() for p in children]
+        if any(code not in (None,0) for code in statuses):
+            return "child_failed"
+        if all(code==0 for code in statuses):
+            return "normal_exit"
+        remaining=limit-clock()
+        if remaining<=0:
+            return "cleanup_timeout"
+        sleep(min(.08,remaining))
 
 
 class PairStopped(Exception):
@@ -157,21 +177,26 @@ def run_pair(*, reduced=False):
             deadline=start+DURATION
             print("配对视觉演示（未接管）· 原小黑洞 + 程序生成透明屏缘，共用一份18秒合成时间轴。"
                   " 无真实麦克风、采屏、模型或系统输入。关闭任一窗或 Ctrl+C 可共同退出。",flush=True)
-            ok=False
+            reached_deadline=False
+            reason="startup_failed"
             try:
                 for cmd in child_commands(start,DURATION,scratch,reduced=reduced):
                     children.append(subprocess.Popen(cmd,env=child_environment(),start_new_session=True))
-                ok=supervise(children,deadline)
+                reached_deadline=supervise(children,deadline)
+                reason=await_normal_exit(children,deadline) if reached_deadline else "early_child_exit"
             except (KeyboardInterrupt,PairStopped):
+                reason="interrupted"
                 print("配对演示收到退出请求。",flush=True)
             finally:
+                # Already-reaped children are not signalled. Only early
+                # failure/interruption or a teardown overrun needs force.
                 terminate_pair(children)
             statuses=[p.returncode for p in children]
             closed=len(children)==2 and all(code is not None for code in statuses)
-            clean=ok and closed and all(code==0 for code in statuses)
+            clean=reached_deadline and reason=="normal_exit" and closed and all(code==0 for code in statuses)
             print(json.dumps({"paired":True,"synthetic":True,"both_closed":closed,
-                              "reached_deadline":ok,"clean_exit":clean,"child_exit_codes":statuses,
-                              "real_media_or_input":0},ensure_ascii=False),flush=True)
+                              "reached_deadline":reached_deadline,"clean_exit":clean,"child_exit_codes":statuses,
+                              "exit_reason":reason,"real_media_or_input":0},ensure_ascii=False),flush=True)
             return 0 if clean else 2
     finally:
         signal.signal(signal.SIGTERM,original)
