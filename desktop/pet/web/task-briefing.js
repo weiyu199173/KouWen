@@ -1,0 +1,195 @@
+/* Content-free, read-only briefing projection for one trusted local pet page.
+ * No DOM, storage, transport, task command, permission, or model side effect.
+ * Only ingest an ordered, successful /api/state read from the existing Host.
+ */
+(function(root){
+  'use strict';
+  const ID32=/^[a-f0-9]{32}$/, ID24=/^[a-f0-9]{24}$/;
+  const isId=(v,re)=>typeof v==='string'&&re.test(v);
+  const isRevision=v=>Number.isSafeInteger(v)&&v>0;
+  const known=(table,value)=>typeof value==='string'&&Object.hasOwn(table,value);
+  const operations=Object.freeze({calculator:'本机计算任务',editor_draft:'本机草稿任务',owned_x11_draft:'自有测试窗草稿'});
+  const activeLocal=Object.freeze({
+    awaiting_approval:['等待核对；尚未启动本机操作（可能仅供预览）。',true],
+    acting:['正在执行；最终结果尚未核实。',false],
+    stopping:['已请求停止；仍需核实停止结果。',false]
+  });
+  const preview=Object.freeze({
+    ready:['本机委托可核对；尚未授权读屏或输入。',false],
+    offered:['本机核对请求已准备；尚未授权。',false],
+    starting:['正在连接本机委托；尚未核实结果。',false],
+    awaiting_permissions:['等待核对权限；尚未授权读屏、发送或输入。',true],
+    scoped:['本次范围已核对；是否读取、发送或操作仍需核实。',false],
+    previewed:['只读预览已返回；不是电脑操作回执。',true],
+    expired:['本机核对已过期；原授权不得复用。',true],
+    cancelled:['本机预览已取消；已发出的内容或输入结果仍需核实。',true],
+    unavailable:['未取得本机预览；结果未经核实。',true]
+  });
+  const finalLocal=Object.freeze({
+    verified:['本机操作已独立核实；不代表保存或外发。',true],
+    stopped:['已核实本机停止；此前可能已有操作。',true],
+    'not-started':['本机操作未启动。',true],
+    unavailable:['未获得本机操作结果。',true],
+    unknown:['本机操作结果未知；请先核对，不要重试。',true]
+  });
+  const make=(kind,taskId,revision,status,title,[summary,fixed])=>({
+    kind,taskId,revision,status,title,summary,fixed
+  });
+  function verifiedReceipt(r) {
+    return r.status==='verified'&&(
+      r.taskKind==='calculator'&&r.evidence==='native-calculator-display'||
+      r.taskKind==='editor_draft'&&(r.evidence==='native-editor-readback'||
+        r.app==='X11OwnedDraft'&&r.evidence==='owned-x11-pixel-readback'));
+  }
+  function project(s) {
+    if(!s||typeof s!=='object'||s.replyRefreshPending===true)return null;
+    // A local phase (including ordinary help/chat "done") cannot complete a
+    // DSH delegation. Only the task's own validated public projection counts.
+    const t=s.dshTask, p=s.dshPreview;
+    if(t&&isId(t.taskId,ID32)&&isRevision(t.revision)&&typeof t.paused==='boolean'){
+      const card=(status,data)=>make('dsh',t.taskId,t.revision,status,'本机 DSH 委托',data);
+      if(t.paused)return card('paused',['本机已暂停此委托；先前送达的内容或执行结果仍需核实。',true]);
+      if(p&&p.taskId===t.taskId&&p.revision===t.revision&&known(preview,p.status)){
+        if(p.status==='ready'&&s.replySource==='dsh_text_reply'&&s.phase==='done')
+          return card('text-reply',['文字答复已返回；不是工具或电脑操作回执。',true]);
+        return card(p.status,preview[p.status]);
+      }
+      return card('unconfirmed',['本机委托已关联；当前执行状态未核实。',false]);
+    }
+    if(t!==null&&t!==undefined)return null; // malformed DSH identity cannot relabel another lane.
+    const v=s.taskReview;
+    if(v?.schema!==1)return null;
+    if(isId(s.taskId,ID24)&&known(activeLocal,v.local)&&s.phase===v.local&&known(operations,v.operation)&&v.receipt==='none')
+      return make('local',s.taskId,null,v.local,operations[v.operation],activeLocal[v.local]);
+    const r=s.receipt;
+    // A retained readback can outlive the operation it described. Never
+    // attribute an old result to the currently displayed unrelated task.
+    if(s.receiptCurrent!==true||v.local!=='none'||!r||!isId(r.taskId,ID24)||
+       (s.taskId!==null&&s.taskId!==r.taskId)||
+       !known(finalLocal,v.receipt))return null;
+    let status=v.receipt;
+    if(status==='verified'&&!verifiedReceipt(r)||
+       status==='stopped'&&(r.status!=='stopped'||r.stopConfirmed!==true)||
+       ['not-started','unavailable'].includes(status)&&r.status!==status)status='unknown';
+    const title=known(operations,r.taskKind)?(r.taskKind==='editor_draft'&&r.app==='X11OwnedDraft'?operations.owned_x11_draft:operations[r.taskKind]):'本机操作';
+    return make('local',r.taskId,null,status,title,finalLocal[status]);
+  }
+  function create({ttl=8000}={}){
+    if(!Number.isFinite(ttl)||ttl<=0)throw new TypeError('invalid briefing duration');
+    const records=new Map(), retired=new Set();
+    let scope=null, highest=0, currentKey=null, lineage=null, revision=null;
+    let visible=[], tick=null, held=false, generation=0;
+    function clear(){
+      generation++;records.clear();retired.clear();visible=[];currentKey=lineage=revision=null;scope=null;held=false;
+    }
+    const keyOf=f=>JSON.stringify([generation,f.kind,f.taskId,f.revision]);
+    const laneOf=f=>JSON.stringify([f.kind,f.taskId]);
+    const active=r=>r&&!r.closed;
+    function advance(now){
+      if(!Number.isFinite(now)||now<0)throw new TypeError('invalid monotonic time');
+      if(tick===null){tick=now;return;}
+      const elapsed=Math.max(0,now-tick);tick=Math.max(tick,now);
+      if(!held)for(const k of visible){
+        const r=records.get(k);
+        if(active(r)&&!r.fixed){
+          r.left-=elapsed;
+          if(r.left<=0)r.closed=true;
+        }
+      }
+    }
+    function fill(){
+      visible=visible.filter(k=>active(records.get(k)));
+      const waiting=()=>[...records.values()].filter(r=>active(r)&&!visible.includes(r.key));
+      // Fixed messages may displace transient ones, but never dismiss one
+      // another. A displaced transient preserves its remaining display time.
+      while(visible.length===3&&waiting().some(r=>r.fixed)){
+        const i=visible.findIndex(k=>!records.get(k).fixed);
+        if(i<0)break;visible.splice(i,1);
+        const r=waiting().find(r=>r.fixed);visible.push(r.key);
+      }
+      while(visible.length<3){
+        const q=waiting(), r=q.find(r=>r.fixed)||q[0];
+        if(!r)break;visible.push(r.key);
+      }
+    }
+    function ingest(snapshot,meta,now=performance.now()){
+      if(!meta||typeof meta.scope!=='string'||!meta.scope||meta.scope.length>128||
+         !Number.isSafeInteger(meta.sequence)||meta.sequence<=highest)return false;
+      advance(now);
+      highest=meta.sequence;
+      if(scope!==meta.scope){clear();scope=meta.scope;}
+      const fact=project(snapshot);
+      if(!fact){currentKey=null;fill();return true;}
+      const lane=laneOf(fact);
+      // Do not let a previously superseded task or lower revision reappear
+      // even if a later transport response carries that old identity.
+      if(retired.has(lane)||lane===lineage&&revision!==null&&fact.revision<revision){
+        currentKey=null;fill();return true;
+      }
+      if(lineage!==null&&lineage!==lane)retired.add(lineage);
+      lineage=lane;revision=fact.revision;
+      const k=keyOf(fact);currentKey=k;
+      let r=records.get(k);
+      // A terminal local receipt and an exact paused DSH revision cannot
+      // become active merely because a stale sampled state arrives late.
+      if(r&&(r.kind==='local'&&Object.hasOwn(finalLocal,r.status)&&Object.hasOwn(activeLocal,fact.status)||
+             r.kind==='dsh'&&r.status==='paused'&&fact.status!=='paused')){
+        currentKey=null;fill();return true;
+      }
+      if(!r){
+        r={...fact,key:k,closed:false,left:ttl};
+        records.set(k,r);
+      }else if(r.status!==fact.status){
+        // Same state repeated by polling is silent. A new truthful state
+        // updates the existing card, or reopens a dismissed card once.
+        // A fixed card remains fixed while visible/waiting, even if a
+        // later report changes from waiting approval to ordinary progress.
+        const pinned=!r.closed&&r.fixed;
+        Object.assign(r,fact,{fixed:pinned||fact.fixed,closed:false,left:ttl});
+      }
+      fill();return true;
+    }
+    function card(r){
+      if(!r)return null;
+      const current=r.key===currentKey;
+      const historical=current||
+        (r.kind==='local'&&Object.hasOwn(finalLocal,r.status)||
+         r.kind==='dsh'&&['text-reply','previewed','expired','cancelled','unavailable','paused'].includes(r.status));
+      // These are observations within this page, not task ledger rows.
+      // No authorization/review ticket, original text or project content is
+      // retained. An old pending hint must not look like current authority.
+      return Object.freeze({
+        key:r.key,kind:r.kind,taskId:r.taskId,revision:r.revision,
+        status:historical?r.status:'stale',title:r.title,
+        summary:historical?(current?r.summary:'曾观察：'+r.summary):'该任务已不在本页当前状态中；需重新核对，旧授权不再作为依据。',
+        fixed:r.fixed,current
+      });
+    }
+    function view(now=performance.now(), options={}){
+      advance(now);
+      if(typeof options.hold==='boolean')held=options.hold;
+      fill();
+      const items=[...records.values()];
+      // Current item first; historical cards are not available task details.
+      const rows=items.sort((a,b)=>Number(b.key===currentKey)-Number(a.key===currentKey));
+      return Object.freeze({
+        visible:Object.freeze(visible.map(k=>card(records.get(k)))),
+        queued:items.filter(r=>active(r)&&!visible.includes(r.key)).length,
+        records:Object.freeze(rows.map(card))
+      });
+    }
+    function dismiss(key,now=performance.now()){
+      advance(now);const r=records.get(key);
+      const changed=active(r)===true;
+      if(changed)r.closed=true;
+      fill();return changed;
+    }
+    function select(key){return card(records.get(key));}
+    // Sequence high-water is intentionally retained across reset. The
+    // bridge must keep its read sequence increasing, including reconnect.
+    return Object.freeze({ingest,view,dismiss,select,reset:clear});
+  }
+  const api=Object.freeze({create});
+  if(typeof module==='object'&&module.exports)module.exports=api;
+  else root.XukongTaskBriefing=api;
+})(globalThis);
