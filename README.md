@@ -92,7 +92,7 @@
 
 ## 开发状态
 
-**当前断点：阶段 1 已完成限定隔离工程验收；2.1 本机发起已通过限定工程验收，唯一下一项 2.2（核对屏幕、接收方、任务范围与监督输入许可）。** 进度始终以 [七阶段 × 八目标](TASKS.md) 为准；区分已有组件、隔离工程验收、真实整链验收和正式发布。阶段进度不是旗舰版完成百分比。
+**当前断点：阶段 1 与 2.1 各自限定工程通过；2.2 授权的原生准入仍待验收；2.3 / 2.6 有部分无扩权接线。** 本轮已确认的 Linux 原生浮球与轻量共同气泡流可见体验见 [实测记录](desktop/native/linux-overlay.md)，不等于真实模型、语音或操作闭环。之前的大面板/独立槽位仅历史证据。 进度始终以 [七阶段 × 八目标](TASKS.md) 为准；区分已有组件、隔离工程验收、真实整链验收和正式发布。阶段进度不是旗舰版完成百分比。
 
 | 模块 | 当前可以验证的进展 | 仍需完成 |
 | --- | --- | --- |
@@ -131,8 +131,10 @@ Windows 11 与 macOS 是同等优先的正式目标，各自验收、可分别�
 ```bash
 git clone https://github.com/weiyu199173/KouWen.git
 cd KouWen
-python3 -m desktop.host
+python3 -m desktop.host --native
 ```
+
+Linux 原生浮球当前在 Ubuntu GNOME/Wayland 的 XWayland 普通应用窗上实测，需要系统 Python 的 GTK3 / WebKitGTK 4.1 / XShape；普通网页 `python3 -m desktop.host` 仅是另一种预览，并非桌面浮球。详见[Linux 原生入口与边界](desktop/native/linux-overlay.md)。macOS 原生条件见[平台说明](desktop/native/README.md)。
 
 </details>
 <details>
@@ -146,7 +148,7 @@ py -3.12 -m desktop.host
 
 </details>
 
-启动后可在小黑洞面板里尝试以下虚构内容。
+启动后单击小黑洞展开快捷按钮，点键盘才出现短输入框；简报仅显示状态，点开详情查看对应内容。以下为普通本机虚构内容/隔离实验，未接入的真实能力不会自动启用。
 
 | 你可以试试 | 预期看到 |
 | --- | --- |
