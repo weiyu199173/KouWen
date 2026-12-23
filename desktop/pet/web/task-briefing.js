@@ -191,9 +191,12 @@
     for(const row of tasks.values())if(new Set(row.blockedBy).size!==row.blockedBy.length||
       !acyclic(row.teamTaskId)||row.ready!==(row.status==='pending'&&row.blockedBy.every(id=>tasks.get(id)?.status==='completed')))return null;
     let terminal=null,rootStep=false,rootReview=false;
-    const revs=new Map(),childEvents=new Map(),events=[];
+    const revs=new Map(),taskEvents=new Map(),childEvents=new Map(),events=[];
+    const taskStage={task_pending:'pending',task_working:'in_progress',task_completed:'completed',task_deleted:'deleted'};
+    const childStage={child_created:'created',child_working:'working',child_settled:'settled',child_failed:'failed'};
     for(const [i,e] of t.events.entries()){
-      if(!e||e.sequence!==i+1||!known(teamNotes,e.stage)||terminal!==null)return null;
+      if(!e||e.sequence!==i+1||!known(teamNotes,e.stage)||terminal!==null||
+         i===0&&e.stage!=='root_received')return null;
       const item={sequence:i+1,stage:e.stage};
       if(e.stage.startsWith('child_')){
         const prior=childEvents.get(e.childId);
@@ -205,19 +208,25 @@
         const row=tasks.get(e.teamTaskId),prior=revs.get(e.teamTaskId)||0;
         if(!row||e.childId!==undefined||!isRevision(e.teamTaskRevision)||e.teamTaskRevision<=prior||
           e.teamTaskRevision>row.teamTaskRevision||prior===0&&(e.stage!=='task_pending'||e.teamTaskRevision!==1))return null;
+        const state=taskEvents.get(e.teamTaskId);
+        if(state==='deleted'||e.stage==='task_working'&&state!=='pending'||e.stage==='task_completed'&&state!=='in_progress')return null;
+        taskEvents.set(e.teamTaskId,taskStage[e.stage]||state);
         item.teamTaskId=e.teamTaskId;item.teamTaskRevision=e.teamTaskRevision;revs.set(e.teamTaskId,e.teamTaskRevision);
       }else{
         if(e.childId!==undefined||e.teamTaskId!==undefined||e.teamTaskRevision!==undefined||
           (e.stage==='root_received'&&i!==0)||(i===0&&e.stage!=='root_received'))return null;
         if(e.stage==='root_step'){if(rootStep)return null;rootStep=true;}
-        if(e.stage==='root_review'){if(rootReview)return null;rootReview=true;}
+        if(e.stage==='root_review'){if(rootReview||!rootStep)return null;rootReview=true;}
         if(['root_complete','root_incomplete','root_withdrawn'].includes(e.stage))terminal=e.stage;
       }
       events.push(item);
     }
     if(t.status==='observing'?terminal!==null||['settled','unconfirmed','withdrawn-locally'].includes(t.root.state):
       terminal!==teamTerminal[t.status][1]||t.root.state!==teamTerminal[t.status][0])return null;
-    if(t.status==='fixture-complete'&&(children.size!==2||tasks.size!==2||
+    if([...children.values()].some(c=>childStage[childEvents.get(c.id)]!==c.state)||
+       [...tasks.values()].some(row=>taskEvents.get(row.teamTaskId)!==row.status))return null;
+    if(t.status==='observing'&&t.root.state!==(rootReview?'reviewing':rootStep?'working':'received'))return null;
+    if(t.status==='fixture-complete'&&(!rootStep||!rootReview||children.size!==2||tasks.size!==2||
       [...children.values()].some(c=>c.state!=='settled')||[...tasks.values()].some(row=>row.status!=='completed')))return null;
     return {taskId:f.taskId,revision:f.revision,turn:f.turn,status:t.status,rootState:t.root.state,
       children:[...children.values()],teamTasks:[...tasks.values()],events,

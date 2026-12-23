@@ -75,12 +75,14 @@ def normalize_team(raw, task_id, revision, turn):
                     or not _id(t["teamTaskId"], r"task-[1-9][0-9]{0,5}") or t["teamTaskId"] in tasks
                     or not _positive(t["teamTaskRevision"]) or not _known(t["status"], TASK_STATES)
                     or t["ownerId"] is not None and not _known(t["ownerId"], {"lead", *children})
+                    or t["status"] in {"in_progress","completed"} and t["ownerId"] is None
                     or type(t["ready"]) is not bool):
                 return None
             tasks[t["teamTaskId"]] = {k:t[k] for k in ("teamTaskId", "teamTaskRevision", "status",
                                                         "ownerId", "blockedBy", "ready")}
         for c in children.values():
-            if not _enum_list(c["taskIds"], tasks):
+            if (not _enum_list(c["taskIds"], tasks) or
+                    c["taskIds"] != [key for key,t in tasks.items() if t["ownerId"]==c["id"]]):
                 return None
             c["taskIds"] = list(c["taskIds"])
         for task, t in tasks.items():
@@ -91,7 +93,12 @@ def normalize_team(raw, task_id, revision, turn):
                                           and all(tasks[d]["status"] == "completed" for d in deps))):
                 return None
             t["blockedBy"] = list(deps)
-        events, task_revisions = [], {}
+        events, task_revisions, task_history, child_history = [], {}, {}, {}
+        root_step = root_review = False
+        child_stage={"child_created":"created","child_working":"working",
+                     "child_settled":"settled","child_failed":"failed"}
+        task_stage={"task_pending":"pending","task_working":"in_progress",
+                    "task_completed":"completed","task_deleted":"deleted"}
         for n, event in enumerate(events_raw, 1):
             if not _shape(event, ("sequence", "stage"), ("title", "summary", "fixed", "childId",
                                                          "teamTaskId", "teamTaskRevision")):
@@ -104,20 +111,47 @@ def normalize_team(raw, task_id, revision, turn):
             if stage.startswith("child_"):
                 if not _known(event.get("childId"), children) or "teamTaskId" in event or "teamTaskRevision" in event:
                     return None
-                item["childId"] = event["childId"]
+                ident=event["childId"]
+                prior=child_history.get(ident)
+                if (stage=="child_created" and prior is not None or
+                    stage=="child_working" and prior!="created" or
+                    stage in {"child_settled","child_failed"} and prior not in {"created","working"}):
+                    return None
+                child_history[ident]=child_stage[stage]
+                item["childId"] = ident
             elif stage.startswith("task_"):
                 t, rev = event.get("teamTaskId"), event.get("teamTaskRevision")
                 if (not _known(t, tasks) or not _positive(rev) or rev > tasks[t]["teamTaskRevision"]
                         or rev <= task_revisions.get(t, 0) or "childId" in event):
                     return None
+                prior=task_history.get(t)
+                if (prior is None and (stage!="task_pending" or rev!=1) or prior=="deleted" or
+                        stage=="task_working" and prior!="pending" or
+                        stage=="task_completed" and prior!="in_progress"):
+                    return None
+                task_history[t]=task_stage.get(stage,prior)
                 task_revisions[t] = rev
                 item.update(teamTaskId=t, teamTaskRevision=rev)
-            elif any(key in event for key in ("childId", "teamTaskId", "teamTaskRevision")):
-                return None
+            else:
+                if any(key in event for key in ("childId", "teamTaskId", "teamTaskRevision")):
+                    return None
+                if stage=="root_received" and n!=1:
+                    return None
+                if stage=="root_step":
+                    if root_step:return None
+                    root_step=True
+                if stage=="root_review":
+                    if root_review or not root_step:return None
+                    root_review=True
             if stage in {"root_complete", "root_incomplete", "root_withdrawn"} and n != len(events_raw):
                 return None
             events.append(item)
         if not events or events[0]["stage"] != "root_received":
+            return None
+        # Static terminal rows do not constitute a real tree observation:
+        # every visible node / task must have its actual ordered lifecycle.
+        if (any(child_history.get(key)!=c["state"] for key,c in children.items())
+                or any(task_history.get(key)!=t["status"] for key,t in tasks.items())):
             return None
         status = raw["status"]
         terminal = TERMINAL.get(status)
@@ -127,7 +161,9 @@ def normalize_team(raw, task_id, revision, turn):
         elif root["state"] in {"settled", "unconfirmed", "withdrawn-locally"} or events[-1]["stage"] in {
                 "root_complete", "root_incomplete", "root_withdrawn"}:
             return None
-        if status == "fixture-complete" and (len(children) != 2 or len(tasks) != 2
+        if status == "observing" and root["state"] != ("reviewing" if root_review else "working" if root_step else "received"):
+            return None
+        if status == "fixture-complete" and (not root_step or not root_review or len(children) != 2 or len(tasks) != 2
                 or not all(c["state"] == "settled" for c in children.values())
                 or not all(t["status"] == "completed" for t in tasks.values())):
             return None

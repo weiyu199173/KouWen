@@ -523,3 +523,17 @@ test('team detail refuses wrong scope, false completion and ordinary text, never
   assert.ok(!$('task-briefs').children.some(c=>c.children[0].children[0].textContent.includes('已汇总本次演练')));
   f.observe(nativeState('reply'));assert.equal($('team-detail').hidden,true);
 });
+
+test('Team static final rows without child/task events, wrong owner, and fake child lifecycle are rejected',()=>{
+  const f=fixture(),{$}=f;
+  const trueEnd=teamState(true);
+  f.observe(trueEnd);f.api.open();assert.equal($('team-detail').hidden,false);
+  for(const mutate of [
+    v=>v.events=[{sequence:1,stage:'root_received'},{sequence:2,stage:'root_complete'}],
+    v=>v.events=v.events.slice(1).map((e,i)=>({...e,sequence:i+1})),
+    v=>v.children[0].taskIds=['task-2'],v=>v.teamTasks[0].ownerId=null,
+    v=>v.children[1].state='working',v=>v.teamTasks[1].status='in_progress']){
+    const bad=JSON.parse(JSON.stringify(trueEnd));mutate(bad.dshTeamTurn);
+    f.observe(bad);assert.equal($('team-detail').hidden,true);
+  }
+});
