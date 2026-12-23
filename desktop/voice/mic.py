@@ -49,6 +49,25 @@ class TimedFrame:
     pcm: bytes = field(repr=False)
 
 
+
+@dataclass(frozen=True, slots=True, eq=False)
+class SequenceScope:
+    """One explicitly admitted local text/chat capture, never a timed scope."""
+    capture_key: object = field(repr=False)
+    floor: int
+    input_rate: int
+
+
+@dataclass(frozen=True, slots=True)
+class SequenceFrame:
+    """Callback acceptance order only, NOT a physical timestamp or ADC proof."""
+    scope: SequenceScope
+    sequence: int
+    support_first: int
+    support_last: int
+    pcm: bytes = field(repr=False)
+
+
 def _adc_seconds(value):
     if type(value) not in (int, float):
         return None
@@ -145,7 +164,17 @@ class Capture:
         self._cond = threading.Condition()
         self._close_lock = threading.Lock()
         self._read_lock = threading.Lock()
+        self._mode_attempt_lock = threading.Lock()
         self._queue = deque()
+        self._callback_sequence = 0
+        self._legacy_read_seen = False
+        self._timed_attempted = self._sequence_attempted = False
+        self._sequence_scope = None
+        self._sequence_previous = None
+        self._sequence_rows = None
+        self._sequence_history = None
+        self._sequence_shape = None
+        self._sequence_fault = False
         self._stamp_frames = False
         self.frame_observed_ns = None
         self._follow_after = None
@@ -258,7 +287,8 @@ class Capture:
                         current = _adc_seconds(getattr(_time, "currentTime", None))
                         if current is not None and 0 <= current - adc <= 1:
                             stamp = arrival - round((current - adc) * 1e9)
-                    self._queue.append((adc, bytes(data), stamp))
+                    self._callback_sequence += 1
+                    self._queue.append((adc, bytes(data), stamp, self._callback_sequence))
                 self._cond.notify()
             finally:
                 self._cond.release()
@@ -284,8 +314,8 @@ class Capture:
             raise MicError("录音组件只接受一个读取者。")
         try:
             self._ensure_live()
-            if self._timed_scope is not None:
-                raise MicError("已启用带采集时间的专用录音，请先关闭此录音。")
+            if self._timed_scope is not None or self._sequence_attempted:
+                raise MicError("已启用专用录音，请先关闭此录音。")
             self._follow_after = self._record_clock(error="无法核验录音时间，未接收后续指令。")
             with self._cond:
                 self._ensure_live()
@@ -320,12 +350,18 @@ class Capture:
         Once armed, close this capture to end the scope; do not switch
         back to passive reading or re-arm on top of a failed scope.
         """
+        # Even an unsuccessful/contended timed *attempt* excludes later
+        # ordered admission on this same device handle. Never auto-fallback.
+        with self._mode_attempt_lock:
+            if self._sequence_attempted:
+                raise MicrophoneUnavailable("不能从本机纯文字录音切换到定时录音。")
+            self._timed_attempted=True
         if not self._read_lock.acquire(blocking=False):
             raise MicError("录音组件只接受一个读取者。")
         try:
             self._ensure_live()
-            if self._timed_scope is not None:
-                raise MicError("已启用带采集时间的专用录音，请先关闭此录音。")
+            if self._timed_scope is not None or self._sequence_attempted:
+                raise MicError("已启用专用录音，请先关闭此录音。")
             unavailable = ("此指认录音流不支持已核验的 16 或 48 kHz 采集时间。"
                            if pointing is True else
                            "此录音流不支持可核验的 16、44.1 或 48 kHz 采集时间。")
@@ -356,6 +392,99 @@ class Capture:
                 self._timed_scope = TimedScope(self._capture_key, floor, self._conversion.rate)
             return self._timed_scope
         finally:
+            self._read_lock.release()
+
+    def arm_sequence(self, *, local_text_only=False):
+        """Explicit low-authority callback order for local speech text/chat only.
+
+        New fresh capture only. No ADC time claims, alternate device/format,
+        point observer, legacy/timed switching, or scope upgrade. Consent
+        precedes Capture.start; floor is accepted callback order, not ADC.
+        """
+        if local_text_only is not True:
+            raise MicrophoneUnavailable("本机纯文字语音模式需要明确选择。")
+        with self._mode_attempt_lock:
+            if self._timed_attempted or self._sequence_attempted:
+                raise MicrophoneUnavailable("不能从其他录音模式切换到本机纯文字语音。")
+            self._sequence_attempted=True
+        if not self._read_lock.acquire(blocking=False):
+            raise MicError("录音组件只接受一个读取者。")
+        try:
+            self._ensure_live()
+            if self._legacy_read_seen or self._follow_after is not None:
+                raise MicrophoneUnavailable("不能从其他录音模式切换到本机纯文字语音。")
+            try:rate=self._stream.samplerate
+            except (AttributeError,OSError,RuntimeError):
+                raise MicrophoneUnavailable("本机纯文字录音格式无法核验。") from None
+            shape=self._conversion.timed_support_shape()
+            if shape is None or type(rate) not in (int,float) or rate!=self._conversion.rate:
+                raise MicrophoneUnavailable("本机纯文字录音格式无法核验。")
+            self._conversion.clear()
+            with self._cond:
+                self._ensure_live()
+                # Explicit boundary: discard startup backlog once. No
+                # assertion that driver samples began at this callback floor.
+                self._queue.clear()
+                self._sequence_shape=shape
+                self._sequence_rows=self._conversion.rows
+                self._sequence_history=tuple(self._conversion.history)
+                self._sequence_scope=SequenceScope(self._capture_key,self._callback_sequence,self._conversion.rate)
+                return self._sequence_scope
+        finally:self._read_lock.release()
+
+    def sequence_scope_is_live(self,scope):
+        return (type(scope) is SequenceScope and scope is self._sequence_scope
+                and not self._sequence_fault and self._fault is None and not self._ended())
+
+    def read_sequence(self, scope, timeout=.20):
+        """Strict received callback sequence; no missing audio becomes silence."""
+        if type(timeout) not in (int,float) or not 0<=timeout<=1:
+            raise ValueError("invalid microphone read timeout")
+        if not self._read_lock.acquire(blocking=False):
+            raise MicError("录音组件只接受一个读取者。")
+        try:
+            self._ensure_live()
+            if not self.sequence_scope_is_live(scope):
+                raise MicrophoneUnavailable("本机纯文字录音范围不可用。")
+            def fail():
+                self._sequence_fault=True
+                self._queue.clear()
+                raise MicrophoneUnavailable("本机纯文字录音格式或帧序已变化，已拒绝本次录音。")
+            try:
+                rate=self._stream.samplerate
+                conv=self._conversion
+                valid=(type(rate) in (int,float) and rate==scope.input_rate
+                       and conv.rate==scope.input_rate and conv.frames==scope.input_rate*BLOCK_MS//1000
+                       and conv.rows is self._sequence_rows
+                       and tuple(conv.history)==self._sequence_history)
+            except Exception:valid=False
+            remaining_until=time.monotonic()+timeout
+            with self._cond:
+                if not valid:fail()
+                while True:
+                    self._ensure_live()
+                    if self._queue:
+                        _,raw,_,sequence=self._queue.popleft()
+                        expected=(scope.floor if self._sequence_previous is None else self._sequence_previous)+1
+                        if (type(sequence) is not int or sequence!=expected
+                                or len(raw)!=scope.input_rate*BLOCK_MS//1000*2):fail()
+                        break
+                    remaining=remaining_until-time.monotonic()
+                    if remaining<=0:return None
+                    self._cond.wait(min(.05,remaining))
+            first=(self._sequence_previous if self._sequence_shape[0] and self._sequence_previous is not None
+                   else sequence)
+            try:pcm=self._conversion.convert(raw)
+            except Exception:
+                with self._cond:fail()
+            self._ensure_live()
+            self._sequence_previous=sequence
+            self._sequence_history=tuple(self._conversion.history)
+            return SequenceFrame(scope,sequence,first,sequence,pcm)
+        finally:
+            if self._ended() or self._fault is not None or self._sequence_fault:
+                self._conversion.clear()
+                self._sequence_history=None
             self._read_lock.release()
 
     def timed_scope_is_live(self, scope):
@@ -468,8 +597,10 @@ class Capture:
             raise MicError("录音组件只接受一个读取者。")
         try:
             self._ensure_live()
-            if scope is not self._timed_scope or (scope is not None and self._timed_fault):
+            if (self._sequence_attempted or scope is not self._timed_scope
+                    or (scope is not None and self._timed_fault)):
                 raise MicrophoneUnavailable("录音时间范围不可用；请检查当前录音。")
+            if scope is None:self._legacy_read_seen=True
             if scope is not None:
                 # Verify the armed converter and stream format outside the
                 # callback condition lock; never change rate or FIR mid-scope.
@@ -493,7 +624,7 @@ class Capture:
                 while True:
                     self._ensure_live()
                     while self._queue:
-                        adc, raw, stamp = self._queue.popleft()
+                        adc, raw, stamp, _ = self._queue.popleft()
                         if scope is not None:
                             bounds = self._timed_bounds(adc, raw, scope)
                             if bounds is not None:
@@ -552,7 +683,7 @@ class Capture:
             if self._conversion is not None and self._read_lock.acquire(blocking=False):
                 try:
                     self._conversion.clear()
-                    self._timed_history = None
+                    self._timed_history = self._sequence_history = None
                 finally: self._read_lock.release()
             if self._owns_slot:
                 self._owns_slot=False

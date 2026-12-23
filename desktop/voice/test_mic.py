@@ -222,6 +222,90 @@ class Scope(unittest.TestCase):
                     self.assertEqual(c.read_chunk(0),bytes(960))
                 finally: c.close()
 
+    def test_ordered_sequence_is_never_timed_or_legacy_and_scope_cannot_be_forged(self):
+        self.p=PortAudio(44100);c=self.open()
+        self.p.time=0
+        self.p.feed(b"\x41\x55"*1323,adc=None) # startup backlog
+        with self.assertRaises(mic.MicrophoneUnavailable):c.arm_sequence()
+        scope=c.arm_sequence(local_text_only=True)
+        self.assertIs(type(scope),mic.SequenceScope)
+        self.assertEqual(scope.floor,1)
+        with self.assertRaises(mic.MicError):c.arm_timed()
+        with self.assertRaises(mic.MicError):c.arm_followup()
+        with self.assertRaises(mic.MicrophoneUnavailable):c.read_chunk(0)
+        with self.assertRaises(mic.MicrophoneUnavailable):c.read_timed(scope,0)
+        with self.assertRaises(mic.MicrophoneUnavailable):c.seal_timed(scope)
+        self.assertFalse(c.point_scope_is_live(scope));self.assertFalse(c.timed_scope_is_live(scope))
+        forged=mic.SequenceScope(scope.capture_key,scope.floor,scope.input_rate)
+        with self.assertRaises(mic.MicrophoneUnavailable):c.read_sequence(forged,0)
+        self.assertFalse(c.sequence_scope_is_live(forged))
+        self.assertIsNone(c.read_sequence(scope,0))
+        self.p.feed(adc=None);a=c.read_sequence(scope,0)
+        self.assertIs(type(a),mic.SequenceFrame);self.assertEqual(a.pcm,bytes(960))
+        self.assertEqual((a.sequence,a.support_first,a.support_last),(2,2,2))
+        self.p.feed(adc=-5);b=c.read_sequence(scope,0)
+        self.assertEqual((b.sequence,b.support_first,b.support_last),(3,2,3))
+        self.assertFalse(hasattr(a,"start_s"))
+        c.close();self.assertFalse(c.sequence_scope_is_live(scope))
+
+    def test_no_automatic_ordered_fallback_after_timed_or_legacy_attempt(self):
+        for prior in ("timed_failed","timed","legacy","followup","ordered_failed"):
+            with self.subTest(prior=prior):
+                self.p=PortAudio(44100);c=self.open()
+                try:
+                    if prior=="timed_failed":
+                        self.p.time=0
+                        with self.assertRaises(mic.MicrophoneUnavailable):c.arm_timed()
+                    elif prior=="timed":c.arm_timed()
+                    elif prior=="legacy":c.read_chunk(0)
+                    elif prior=="followup":c.arm_followup()
+                    else:
+                        self.p.samplerate=48000
+                        with self.assertRaises(mic.MicrophoneUnavailable):c.arm_sequence(local_text_only=True)
+                        self.p.samplerate=44100
+                        with self.assertRaises(mic.MicError):c.arm_timed()
+                        with self.assertRaises(mic.MicrophoneUnavailable):c.read_chunk(0)
+                    with self.assertRaises(mic.MicrophoneUnavailable):c.arm_sequence(local_text_only=True)
+                finally:c.close()
+
+    def test_contended_mode_attempt_also_latches_without_later_fallback(self):
+        for mode in ("timed","ordered"):
+            with self.subTest(mode=mode):
+                self.p=PortAudio(44100);c=self.open()
+                try:
+                    c._read_lock.acquire()
+                    try:
+                        with self.assertRaises(mic.MicError):
+                            if mode=="timed":c.arm_timed()
+                            else:c.arm_sequence(local_text_only=True)
+                    finally:c._read_lock.release()
+                    if mode=="timed":
+                        with self.assertRaises(mic.MicrophoneUnavailable):c.arm_sequence(local_text_only=True)
+                    else:
+                        with self.assertRaises(mic.MicrophoneUnavailable):c.arm_timed()
+                        with self.assertRaises(mic.MicrophoneUnavailable):c.read_chunk(0)
+                finally:c.close()
+
+    def test_ordered_seq_gap_or_status_or_wrong_format_withdraw(self):
+        for fault in ("drop","count","status","format","history"):
+            with self.subTest(fault=fault):
+                self.p=PortAudio(44100);c=self.open();scope=c.arm_sequence(local_text_only=True)
+                try:
+                    self.p.feed(adc=None);self.assertIsNotNone(c.read_sequence(scope,0))
+                    if fault=="drop":
+                        self.p.feed(adc=None);c._queue.popleft();self.p.feed(adc=None)
+                    elif fault in ("count","status"):
+                        with self.assertRaises(Abort):
+                            self.p.feed(frames=1322 if fault=="count" else 1323,status=fault=="status")
+                    else:
+                        if fault=="format":self.p.samplerate=48000
+                        else:c._conversion.history.pop()
+                        self.p.feed(adc=None)
+                    with self.assertRaises(mic.MicError):c.read_sequence(scope,0)
+                    self.assertFalse(c.sequence_scope_is_live(scope))
+                    self.assertIsNone(c._sequence_history)
+                finally:c.close()
+
     def test_44100_rational_support_no_old_history_and_no_point_upgrade(self):
         self.p=PortAudio(44100);c=self.open()
         loud=(array("h",[24000])*1323).tobytes()
