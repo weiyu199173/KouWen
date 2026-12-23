@@ -105,6 +105,16 @@ class VisualProjectIsolation(unittest.TestCase):
             return schema, [db.execute("SELECT * FROM " + table).fetchall() for table in
                             ("visual_checkpoint", "visual_delegation", "dsh_visual_veto")]
 
+    def test_no_terminal_receipt_does_not_assume_a_linked_cli(self):
+        vp.begin_linked(self.app, self.task)
+        detail = self.query(self.host("alpha"))
+        self.assertIn("尚无结束回执", detail)
+        self.assertIn("不能确认任务仍在运行", detail)
+        self.assertIn("若从小黑洞发起", detail)
+        self.assertIn("若从终端发起", detail)
+        self.assertIn("Ctrl+C", detail)
+        self.assert_hidden(self.host("beta"))
+
     def test_cli_receipt_owner_survives_save_replace_forget_and_reopen(self):
         record, retired, gate = self.cli_receipt()
         alpha, beta, default = self.host("alpha"), self.host("beta"), self.host(None)

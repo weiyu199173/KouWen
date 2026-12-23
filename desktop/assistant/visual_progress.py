@@ -491,9 +491,13 @@ def read(app, path, stamp=None, *, project=None):
             raise ValueError("invalid visual delegation receipt")
         label = f"（DSH 委托 {task_id[:8]} · 修订 {revision}）"
     if outcome in _LIVE:
+        # A linked record can come from either the pet or the CLI. It
+        # records the delegation, not which UI is still open.
+        stop_help = ("若从小黑洞发起，请在原核对页撤回本次许可；若从终端发起，请回原终端按 Ctrl+C。"
+                     if linked is not None else "如需停止，请回原看屏终端按 Ctrl+C。")
         return (f"本机第 {serial} 次已记录的看屏任务{label}：尚无结束回执。"
                 f"最后记录：{_LIVE[outcome]}这条记录不能确认任务仍在运行。"
-                "如需停止，请回原看屏终端按 Ctrl+C。此处只查询，不操作电脑。" + facts)
+                + stop_help + "此处只查询，不操作电脑。" + facts)
     if outcome not in _TERMINAL:
         raise ValueError("unknown visual receipt")
     saved = ("\n你录入的下一项（未执行、未核实）：" + item) if item is not None else ""
