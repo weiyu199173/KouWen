@@ -38,6 +38,16 @@ SCRIPT = "(() => { 'use strict';\n" + LAYOUT_BODY + r"""
 })();"""
 
 
+def scoped_script(origin):
+    # WebKitGTK's extension-style URL patterns do not reliably match an
+    # explicit ephemeral port. Use the real top document's origin (port
+    # included) before attaching even an observer or a pointer listener.
+    if not local_origin(origin):
+        raise ValueError('not the current loopback Host')
+    return ("if(window===window.top && location.origin===" + json.dumps(origin) +
+            " && location.pathname==='/' && !location.search) {\n" + SCRIPT + "\n}")
+
+
 def prepare_startup():
     if sys.platform != 'linux' or current_thread() is not main_thread():
         raise RuntimeError('Linux 原生浮球须在 Linux 主线程启动。')
@@ -137,8 +147,8 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                         round(max(work.y,min(work.y+work.height-height,wy+y-py))))
     for handler,callback in [('xukongOverlayLayout',layout),('xukongPetMove',move)]:
         mgr.connect('script-message-received::'+handler,callback);mgr.register_script_message_handler(handler)
-    mgr.add_script(Web.UserScript.new(SCRIPT,Web.UserContentInjectedFrames.TOP_FRAME,
-        Web.UserScriptInjectionTime.END,[server.origin+'/*'],None))
+    mgr.add_script(Web.UserScript.new(scoped_script(server.origin),Web.UserContentInjectedFrames.TOP_FRAME,
+        Web.UserScriptInjectionTime.END,['http://127.0.0.1/*'],None))
     def context_menu(_view,_menu,event,_hit):
         menu=Gtk.Menu();item=Gtk.MenuItem(label='退出虚空叩问')
         item.connect('activate',lambda *_:window.destroy());menu.append(item);menu.show_all()
@@ -156,7 +166,9 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         # than claiming set_keep_above() or an ordinary rectangular webview is enough.
         above=bool(native.get_state() & Gdk.WindowState.ABOVE)
         if layout_ready and above:return False
-        return True if time.monotonic()-since<12 else fail('未核实置顶状态或浮球点击区域，已关闭。')
+        if time.monotonic()-since<12:return True
+        if not above:return fail('窗口管理器未确认置顶，已关闭。')
+        return fail('原界面未提供有效的浮球点击区域，已关闭。')
     timer=GLib.timeout_add(150,check)
     signals=[GLib.unix_signal_add(GLib.PRIORITY_DEFAULT,n,lambda:(window.destroy(),False)[1])
              for n in (signal.SIGINT,signal.SIGTERM)]

@@ -10,7 +10,7 @@ from urllib.request import Request, urlopen
 
 from desktop.assistant import Assistant
 from desktop.host import Host, make_server
-from desktop.native.linux_overlay import prepare_startup
+from desktop.native.linux_overlay import prepare_startup, scoped_script
 from desktop.native.macos_overlay import hits, validated_layout
 from desktop.native.x11_pet_shape import spans
 
@@ -30,6 +30,21 @@ class WindowBoundary(unittest.TestCase):
         for bad in (0,-1,5,1.5):
             with self.assertRaises(ValueError):spans(areas,bad)
         self.assertIsNone(validated_layout('{"w":100,"h":100,"scale":2,"areas":[]}'))
+
+    def test_script_guard_is_exact_and_precedes_any_listener(self):
+        import subprocess
+        script=scoped_script('http://127.0.0.1:47832')
+        for origin,path,query,frame,count in [
+                ('http://127.0.0.1:47832','/','',True,1),
+                ('http://127.0.0.1:47833','/','',True,0),
+                ('http://127.0.0.1:47832','/nested','',True,0),
+                ('http://127.0.0.1:47832','/','?x',True,0),
+                ('http://127.0.0.1:47832','/','',False,0)]:
+            # Stop at the very first installed listener; never need real media.
+            pre="let n=0;const window={};window.top=" + ("window" if frame else "{}") + ";const location=" + json.dumps(
+                dict(origin=origin,pathname=path,search=query)) + ";function addEventListener(){n++;throw 42;}"
+            subprocess.run(['node','-e',pre+"try{"+script+"}catch(e){if(e!==42)throw e;}if(n!=="+str(count)+")process.exit(2)"],check=True)
+        with self.assertRaises(ValueError):scoped_script('https://not-this-host.invalid')
 
     def test_no_x_server_no_fake_web_fallback(self):
         with patch.dict(os.environ,{},clear=True),patch('sys.platform','linux'):
