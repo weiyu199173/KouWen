@@ -158,7 +158,7 @@ def _latched(marker):
     return True
 
 
-def _owned_update(app, path, sql, parameters, *, guard=None, on_busy=None, after=None):
+def _owned_update(app, path, sql, parameters, *, guard=None, on_busy=None, after=None, linked_live=False):
     """Apply one bounded status update to the opened profile, or none."""
     if not app._profile_file_current(path):
         return False
@@ -178,6 +178,10 @@ def _owned_update(app, path, sql, parameters, *, guard=None, on_busy=None, after
         if not app._profile_file_current(path) or (guard is not None and not guard(db)):
             db.rollback()  # Returning from 'with db' alone would commit the pending UPDATE.
             return False
+        if linked_live:
+            # We already own the writer. Let a brief snapshot reader finish
+            # before COMMIT, never retry the operation or wait for a writer.
+            db.execute("PRAGMA busy_timeout=20")
     return changed == 1 and app._profile_file_current(path)
 
 
@@ -256,6 +260,8 @@ def _begin(app, *, dsh, task=None):
         serial = db.execute("SELECT serial FROM visual_checkpoint WHERE slot=1").fetchone()[0]
         _bind_view(db, serial, nonce, link)
         db.execute("INSERT OR REPLACE INTO visual_input_writer VALUES(1,?)", (nonce,))
+        if task is not None:
+            db.execute("PRAGMA busy_timeout=20")  # linked metadata commit only
         if not app._profile_file_current(path):
             raise ValueError("profile changed")  # roll back checkpoint, claim and view together
 
@@ -359,7 +365,8 @@ def _begin(app, *, dsh, task=None):
             db.execute("UPDATE visual_input_receipt SET goal_verified=1 WHERE run=?", (nonce,))
             db.execute("DELETE FROM visual_input_hold WHERE run=?", (nonce,))
         ok = _owned_update(app, path, sql, (outcome, nonce, *_LIVE), guard=recordable,
-                           after=verified_goal if outcome == "user_verified" else None)
+                           after=verified_goal if outcome == "user_verified" else None,
+                           linked_live=task is not None and live)
         if not ok and task is not None and not live:
             # An input may already have crossed the local commit gate. Never turn
             # stale success into a verified outcome; only retire our own old nonce.
