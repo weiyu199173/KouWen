@@ -15,11 +15,19 @@ import unicodedata
 from .controller import FOLLOW_SILENT_END, MAX_FRAMES, MIN_VOICED, SILENT_END, voiced_pcm
 from .kws_policy import decide_wake
 from .local_asr import MAX_TEXT_CHARS
-from .mic import Capture, MicrophoneSessionExpired, MicrophoneTeardownError, SESSION_LIMIT, TimedFrame
+from .mic import (Capture, MicrophoneSessionExpired, MicrophoneTeardownError, SESSION_LIMIT,
+                  TimedFrame, SequenceFrame, SequenceScope)
 
 _FRAME_STALL = 1.0  # no fabricated silence or endless invisible failure
-_REASONS = frozenset(("withdrawn", "expired", "capture_failed", "release_unknown",
+_REASONS = frozenset(("withdrawn", "temporary_mute", "expired", "capture_failed", "release_unknown",
                        "decoder_backlog", "frame_stall", "callback_rejected", "callback_failed"))
+
+
+@dataclass(frozen=True, slots=True)
+class OrderedSpeechMark:
+    """Callback-frame index in one exact *untimed* local-text scope, not seconds."""
+    scope: SequenceScope = field(repr=False)
+    sequence: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,8 +35,8 @@ class _Final:
     ordinal: int
     epoch: int
     standby: bool
-    start: float
-    end: float
+    start: float | OrderedSpeechMark
+    end: float | OrderedSpeechMark
     pcm: bytes = field(repr=False)
 
 
@@ -93,8 +101,10 @@ class ContinuousSpeechSource:
     """
     def __init__(self, *, decode, on_open, on_onset, on_final, on_retire,
                  on_incomplete=None, detect_wake=None, on_wake=None,
-                 start_capture=Capture.start, clock=time.monotonic):
-        if (not all(callable(f) for f in (decode,on_open,on_onset,on_final,on_retire,start_capture,clock))
+                 start_capture=Capture.start, clock=time.monotonic, read_mode="timed", chat_only=False):
+        if (type(read_mode) is not str or read_mode not in ("timed","ordered_pcm")
+                or read_mode=="ordered_pcm" and chat_only is not True
+                or not all(callable(f) for f in (decode,on_open,on_onset,on_final,on_retire,start_capture,clock))
                 or on_incomplete is not None and not callable(on_incomplete)
                 or (detect_wake is not None and (not callable(detect_wake) or not callable(on_wake)))
                 or (detect_wake is None and on_wake is not None)):
@@ -102,6 +112,7 @@ class ContinuousSpeechSource:
         self._decode,self._open,self._onset,self._final,self._retire = decode,on_open,on_onset,on_final,on_retire
         self._incomplete,self._detect_wake,self._wake = on_incomplete,detect_wake,on_wake
         self._start_capture,self._clock = start_capture,clock
+        self._read_mode=read_mode
         self._cond=threading.Condition(threading.RLock())
         self._signals=threading.RLock()
         self._cancel=threading.Event()
@@ -116,8 +127,12 @@ class ContinuousSpeechSource:
         self._latest=None
         self._sealed=False
         self._awake=False
-        self._reset_quiet=False
+        self._reset_quiet=read_mode=="ordered_pcm"
         self._pending=None
+
+    @property
+    def read_mode(self):
+        return self._read_mode
 
     @property
     def release_known(self):
@@ -136,7 +151,7 @@ class ContinuousSpeechSource:
         end=min(now+seconds,deadline) if deadline is not None else now+seconds
         if end<=now:return None
         with self._cond:
-            if self._token is not None:return None
+            if self._token is not None or self._reason is not None or self._cancel.is_set():return None
             token=self._token=object()
             self._deadline=end
             self._decoder=threading.Thread(target=self._decode_loop, name="kw-local-speech-final", daemon=True)
@@ -148,7 +163,9 @@ class ContinuousSpeechSource:
     def _current_locked(self, source, ordinal=None, epoch=None):
         return (source is self._token and source is not None and not self._cancel.is_set()
                 and self._deadline is not None and self._clock()<self._deadline
-                and self._capture is not None and self._capture.timed_scope_is_live(self._scope)
+                and self._capture is not None
+                and (self._capture.sequence_scope_is_live(self._scope) if self._read_mode=="ordered_pcm"
+                     else self._capture.timed_scope_is_live(self._scope))
                 and (ordinal is None or type(ordinal) is int and self._latest==ordinal)
                 and (epoch is None or self._epoch==epoch))
 
@@ -161,7 +178,7 @@ class ContinuousSpeechSource:
         with self._signals:
             with self._cond:
                 if not self._current_locked(source):return False
-                self._reset_quiet=self._latest is not None and not self._sealed
+                self._reset_quiet=self._reset_quiet or (self._latest is not None and not self._sealed)
                 self._epoch+=1
                 self._latest=None
                 self._sealed=False
@@ -183,9 +200,15 @@ class ContinuousSpeechSource:
         if reason not in _REASONS:reason="withdrawn"
         with self._cond:
             token=self._token
-            if token is None or self._reason is not None:return False
+            if self._reason is not None:return False
             self._reason=reason
             self._cancel.set()
+            if token is None:
+                # A Stop/mute can race with the still-unstarted authorized
+                # source. Latch permanently; no device call or fake receipt.
+                self._release_known=True  # demonstrably never started
+                self._cond.notify_all()
+                return True
             self._epoch+=1
             self._latest=None
             self._pending=None
@@ -239,7 +262,8 @@ class ContinuousSpeechSource:
             with self._cond:
                 self._capture=capture
             if self._cancel.is_set():return
-            scope=capture.arm_timed(pointing=False)
+            ordered=self._read_mode=="ordered_pcm"
+            scope=capture.arm_sequence(local_text_only=True) if ordered else capture.arm_timed(pointing=False)
             with self._cond:
                 self._scope=scope
             if not self._signal(self._open,self._token,self._deadline):return
@@ -247,7 +271,8 @@ class ContinuousSpeechSource:
             while not self._cancel.is_set():
                 if self._clock()>=self._deadline:
                     self.stop("expired");break
-                frame=capture.read_timed(scope,timeout=.05)
+                frame=(capture.read_sequence(scope,timeout=.05) if ordered
+                       else capture.read_timed(scope,timeout=.05))
                 if self._cancel.is_set():break
                 now=self._clock()
                 if now>=self._deadline:
@@ -256,7 +281,7 @@ class ContinuousSpeechSource:
                     if now-last_frame>=_FRAME_STALL:
                         self.stop("frame_stall");break
                     continue  # no synthetic quiet
-                if type(frame) is not TimedFrame or frame.scope is not scope:
+                if type(frame) is not (SequenceFrame if ordered else TimedFrame) or frame.scope is not scope:
                     self.stop("capture_failed");break
                 last_frame=now
                 loud=voiced_pcm(frame.pcm)
@@ -282,7 +307,8 @@ class ContinuousSpeechSource:
                         else:onset=None
                         ordinal=segment.ordinal
                     if onset is not None:
-                        if not self._signal(self._onset,self._token,onset,frame.support_start_s,
+                        begin=(OrderedSpeechMark(scope,frame.support_first) if ordered else frame.support_start_s)
+                        if not self._signal(self._onset,self._token,onset,begin,
                                             ordinal=onset,epoch=epoch):
                             # An explicit attention reset can supersede this onset.
                             continue
@@ -295,8 +321,9 @@ class ContinuousSpeechSource:
                         self._sealed=kind=="short"
                     else:
                         self._sealed=True
-                        job=_Final(ordinal,epoch,not self._awake,frames[0].support_start_s,
-                                   frames[-1].support_end_s,b"".join(f.pcm for f in frames))
+                        begin=(OrderedSpeechMark(scope,frames[0].support_first) if ordered else frames[0].support_start_s)
+                        end=(OrderedSpeechMark(scope,frames[-1].support_last+1) if ordered else frames[-1].support_end_s)
+                        job=_Final(ordinal,epoch,not self._awake,begin,end,b"".join(f.pcm for f in frames))
                         overloaded=self._pending is not None
                         if not overloaded:
                             self._pending=job

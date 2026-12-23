@@ -12,21 +12,22 @@ from unittest.mock import patch
 import wave
 
 from . import mic
-from .continuous import ContinuousSpeechSource
+from .continuous import ContinuousSpeechSource,OrderedSpeechMark
 from .controller import FOLLOW_SILENT_END
 from .kws_policy import AcousticWake
 from .test_mic import PortAudio
 
 
 class Driver:
-    def __init__(self, case, rate=16000):
+    def __init__(self, case, rate=16000, ordered=False):
         self.device=PortAudio(rate)
         self.q=queue.Queue()
         self.index=0
         self.native_frames=rate*30//1000
         self.opened=threading.Event()
         self.case=case
-        real=mic.Capture.read_timed
+        method="read_sequence" if ordered else "read_timed"
+        real=getattr(mic.Capture,method)
         def read(capture,scope,timeout=.2):
             try:raw,adc=self.q.get(timeout=.01)
             except queue.Empty:return real(capture,scope,timeout=0)
@@ -34,7 +35,7 @@ class Driver:
             self.index+=1
             return real(capture,scope,timeout=0)
         case.enterContext(patch.object(mic.importlib,"import_module",return_value=self.device))
-        case.enterContext(patch.object(mic.Capture,"read_timed",read))
+        case.enterContext(patch.object(mic.Capture,method,read))
         self.scheduled=0
 
     def push(self,raw,*,gap=0,missing=False):
@@ -60,7 +61,7 @@ def wait(predicate, seconds=2):
 
 class VoiceSource(unittest.TestCase):
     def make(self,rate=16000,decode=None,kws=None,**overrides):
-        driver=Driver(self,rate)
+        driver=Driver(self,rate,ordered=overrides.get("read_mode")=="ordered_pcm")
         events=[]
         def mark(kind):
             return lambda *args: events.append((kind,*args)) or True
@@ -204,6 +205,57 @@ class VoiceSource(unittest.TestCase):
         self.assertFalse(any(x[0]=="wake" for x in e))
         s.stop();self.assertTrue(s.join(1));self.assertTrue(s.release_known)
 
+    def test_stop_before_start_latches_both_modes_and_no_device_attempt(self):
+        # Authorize then withdraw before worker start; a stale click cannot open.
+        for mode in ("timed","ordered_pcm"):
+            with self.subTest(mode=mode):
+                d,s,e=self.make(read_mode=mode,chat_only=mode=="ordered_pcm")
+                self.assertTrue(s.stop("temporary_mute"))
+                self.assertIsNone(s.start(authorized=True))
+                self.assertTrue(s.join(1))
+                self.assertTrue(s.release_known)
+                self.assertEqual(d.device.names(),[])
+                self.assertEqual(e,[])
+
+    def test_temporary_mute_closes_this_capture_and_never_reuses_token(self):
+        d,s,e=self.make(read_mode="ordered_pcm",chat_only=True)
+        token=self.start(s,e);self.assertTrue(s.attend(token))
+        self.assertTrue(s.stop("temporary_mute"))
+        self.assertFalse(s.current(token))
+        self.assertTrue(s.join(1));self.assertTrue(s.release_known)
+        self.assertEqual([x[-1] for x in e if x[0]=="retire"],["temporary_mute"])
+        self.assertIsNone(s.start(authorized=True))
+        self.assertFalse(s.attend(token));self.assertFalse(s.standby(token))
+        self.assertEqual(d.device.names().count("close"),1)
+
+    def test_explicit_ordered_chat_non_numeric_marks_no_timed_fallback(self):
+        with self.assertRaises(TypeError):
+            ContinuousSpeechSource(decode=lambda p:"",on_open=lambda *x:True,on_onset=lambda *x:True,
+                 on_final=lambda *x:True,on_retire=lambda *x:True,read_mode="ordered_pcm")
+        d,s,e=self.make(rate=44100,read_mode="ordered_pcm",chat_only=True)
+        d.device.time=0 # strict timed scope cannot accept this clock
+        token=self.start(s,e);self.assertTrue(s.attend(token))
+        # Before a genuine quiet boundary, a loud startup fragment receives
+        # no onset/final. Missing ADC is deliberately *not* used as time.
+        for _ in range(8):d.push(d.frame(2500),missing=True)
+        self.assertTrue(wait(lambda:d.index==d.scheduled))
+        self.assertFalse(any(x[0] in ("onset","final") for x in e))
+        for _ in range(FOLLOW_SILENT_END+3):d.push(d.frame(0),missing=True)
+        for _ in range(10):d.push(d.frame(2700),missing=True)
+        for _ in range(FOLLOW_SILENT_END+3):d.push(d.frame(0),missing=True)
+        self.assertTrue(wait(lambda:any(x[0]=="final" for x in e)))
+        onset=next(x for x in e if x[0]=="onset")
+        final=next(x for x in e if x[0]=="final")
+        self.assertTrue(all(type(x) is OrderedSpeechMark for x in (onset[3],final[3],final[4])))
+        self.assertIs(onset[3].scope,final[3].scope)
+        self.assertIs(final[3].scope,final[4].scope)
+        self.assertIs(type(final[3].scope),mic.SequenceScope)
+        self.assertTrue(final[3].sequence<=onset[3].sequence<final[4].sequence)
+        self.assertLessEqual(onset[3].sequence-final[3].sequence,6)
+        self.assertTrue(s.current(token,1));self.assertTrue(s.standby(token))
+        self.assertFalse(s.current(token,1));self.assertFalse(d.device.closed)
+        s.stop();self.assertTrue(s.join(1));self.assertTrue(s.release_known)
+
     @unittest.skipUnless(os.environ.get("XK_POINT_ASR_MODEL"),"fixed public local ASR optional")
     def test_actual_offline_public_sample_at_44100_click_attention(self):
         from .local_asr import LocalASR
@@ -230,6 +282,38 @@ class VoiceSource(unittest.TestCase):
         self.assertTrue(expected)
         self.assertEqual([x[-1] for x in e if x[0]=="final"],[expected])
         self.assertFalse(d.device.closed) # continuous session, not one-shot
+        s.stop();self.assertTrue(s.join(1));self.assertTrue(s.release_known)
+
+
+    @unittest.skipUnless(os.environ.get("XK_POINT_ASR_MODEL"),"fixed public local ASR optional")
+    def test_actual_public_asr_explicit_ordered_mode_with_no_adc(self):
+        from .local_asr import LocalASR
+        model=Path(os.environ["XK_POINT_ASR_MODEL"]);p=model/"test_wavs"/"0.wav"
+        self.assertEqual(hashlib.sha256(p.read_bytes()).hexdigest(),
+            "668bf8df51a10027b84d5d8816a1ce11ae93545538dc05cfe2aa6811d399c250")
+        with wave.open(str(p)) as f:
+            self.assertEqual((f.getframerate(),f.getnchannels(),f.getsampwidth()),(16000,1,2))
+            raw=f.readframes(f.getnframes())
+        src=array("h");src.frombytes(raw)
+        if sys.byteorder!="little":src.byteswap()
+        native=array("h")
+        for i in range(len(src)*44100//16000):
+            j,r=divmod(i*16000,44100)
+            native.append(round((src[j]*(44100-r)+src[min(j+1,len(src)-1)]*r)/44100))
+        asr=LocalASR(model);asr.validate()
+        expected=asr.decode_pcm16(raw)
+        d,s,e=self.make(rate=44100,decode=asr.decode_pcm16,read_mode="ordered_pcm",chat_only=True)
+        d.device.time=0
+        token=self.start(s,e);self.assertTrue(s.attend(token))
+        pcm=native.tobytes();size=1323*2
+        for _ in range(FOLLOW_SILENT_END):d.push(bytes(size),missing=True)
+        for i in range(0,len(pcm),size):d.push(pcm[i:i+size].ljust(size,b"\0"),missing=True)
+        for _ in range(FOLLOW_SILENT_END+6):d.push(bytes(size),missing=True)
+        self.assertTrue(wait(lambda:any(x[0]=="final" for x in e),4))
+        finals=[x for x in e if x[0]=="final"]
+        self.assertEqual([x[-1] for x in finals],[expected]);self.assertTrue(expected)
+        self.assertIs(type(finals[0][4]),OrderedSpeechMark)
+        self.assertFalse(d.device.closed)
         s.stop();self.assertTrue(s.join(1));self.assertTrue(s.release_known)
 
 
