@@ -120,6 +120,21 @@ class Notice(unittest.TestCase):
         self.assertFalse(f.strip.release(20,17,button=1,event_time=20,native_event=True))
         self.assertEqual(f.actions,[])
 
+    def test_nonboolean_resume_receipt_unknown_never_reissues_literal_false_can_retry(self):
+        for value in (None,1,{"accepted":True},object()):
+            with self.subTest(receipt_type=type(value).__name__):
+                f=Fixture();old=f.muted();f.strip.refresh();f.ack();calls=[]
+                f.strip._dispatch=lambda req:calls.append(req) or value
+                self.assertEqual(f.click(),(True,False))
+                self.assertEqual(f.areas,());self.assertIn("strip_resume_unknown",f.failures)
+                self.assertFalse(f.click(stamp=90)[1]);self.assertEqual(len(calls),1)
+                f.state=old;self.assertFalse(f.strip.refresh());self.assertEqual(f.areas,())
+        f=Fixture();f.muted();f.strip.refresh();f.ack();calls=[]
+        f.strip._dispatch=lambda req:calls.append(req) or False
+        self.assertEqual(f.click(),(True,False))
+        self.assertEqual(f.click(stamp=90),(True,False))
+        self.assertEqual(len(calls),2);self.assertEqual(f.failures,[])
+
     def test_destroy_or_permanent_close_never_uses_dead_native_shape(self):
         f=Fixture();f.muted();f.strip.refresh();f.ack()
         def dead(*_):self.fail("late access to destroyed strip")

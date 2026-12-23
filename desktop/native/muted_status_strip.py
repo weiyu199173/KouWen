@@ -262,10 +262,13 @@ class MutedStatusStrip:
         p,stamp=old
         if ((event_time-stamp)&0xffffffff)>2000 or self._action_at(x,y) is not p:return False
         self._requested.add(p.state.serial)
-        try:accepted=self._dispatch(ResumeMicrophone(p.state)) is True
-        except Exception:return self._clear("strip_resume_unknown")
-        if not accepted:self._requested.discard(p.state.serial)
-        return accepted
+        try:receipt=self._dispatch(ResumeMicrophone(p.state))
+        except Exception:receipt=None
+        if receipt is True:return True
+        if receipt is False:
+            self._requested.discard(p.state.serial)  # explicit denial only
+            return False
+        return self._clear("strip_resume_unknown")
 
 
 def _valid_presentation(shown,expected_layout):
