@@ -374,11 +374,13 @@ class Capture:
             fail()
         return adc, raw_end, start, end
 
-    def seal_timed(self, scope):
+    def seal_timed(self, scope, *, require_empty=False):
         """Deny additional frames and discard backlog after a proven terminal read.
 
         Readiness is checked against the exact timed scope under the same
         read/queue locks. Call close() for the separate hardware receipt.
+        A pointing handoff may additionally refuse *any* unread callback
+        between the owner's last quiet drain and this atomic seal.
         """
         if not self._read_lock.acquire(blocking=False):
             raise MicError("录音组件只接受一个读取者。")
@@ -386,7 +388,8 @@ class Capture:
             with self._cond:
                 self._ensure_live()
                 if (type(scope) is not TimedScope or scope is not self._timed_scope
-                        or self._timed_fault or self._timed_previous is None):
+                        or self._timed_fault or self._timed_previous is None
+                        or (require_empty is True and self._queue)):
                     raise MicrophoneUnavailable("录音时间范围不可用；未采纳本次录音。")
                 self._local.set()
                 self._queue.clear()

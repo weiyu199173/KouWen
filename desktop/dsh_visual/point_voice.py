@@ -37,14 +37,21 @@ class PointSpeechReader:
     owner handles those commands and closes the hardware separately.
     """
 
-    def __init__(self, turn, asr):
-        if type(turn) is not PointTurn or type(asr) is not LocalASR or not turn.available():
+    def __init__(self, turn, asr, *, source_current):
+        # A real Host's turn.present() performs an independent private page
+        # challenge (up to 1.25 seconds). It belongs to image acceptance and
+        # Host final review, NEVER to each 30ms audio frame. The trusted
+        # local owner supplies its nonblocking same-source/consent predicate;
+        # the existing turn.live and capture/task identity remain independent.
+        if (type(turn) is not PointTurn or type(asr) is not LocalASR
+                or not callable(source_current) or not turn.available()):
             raise ValueError("existing point turn and local recognizer required")
         with turn.lock:
             if turn.closed or turn.utterance is not None or hasattr(turn, "_speech_reader"):
                 raise ValueError("point speech reader must own the unstarted turn")
             turn._speech_reader = object()
         self._turn, self._asr = turn, asr
+        self._source_current = source_current
         self._feed = turn.feed
         self._app, self._task, self._board = turn.feed.app, turn.feed.task, turn.feed.board
         self._capture, self._scope = turn.feed.capture, turn.feed.scope
@@ -74,7 +81,7 @@ class PointSpeechReader:
                     and feed.capture is self._capture and feed.scope is self._scope and feed.capture_id == self._capture_id
                     and task.task_id == self._origin.task_id
                     and task.revision == self._origin.revision
-                    and source_current and turn.present() is True)
+                    and source_current and self._source_current() is True)
         except Exception:
             return False
 
@@ -107,6 +114,10 @@ class PointSpeechReader:
         self._retire()
         if self._operation.acquire(blocking=False):
             self._release()
+
+    def retired(self):
+        """Only a local veto bit, never a hardware-release receipt."""
+        return self._cancelled.is_set()
 
     def _read(self, timeout):
         if not self._current():

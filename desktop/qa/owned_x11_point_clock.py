@@ -169,6 +169,32 @@ class OwnedX11Pointer:
                 self.close()
                 return False
 
+    def finish_collection(self):
+        """Normal end of the *point observation* only; never a new grant.
+
+        Caller seals an explicitly confirmed local pair while the original
+        turn is still live. Preserve our actual own-window incarnation for
+        a separately authorized fresh observation/input; no pointer capture
+        or readback from this old connection after closure.
+        """
+        with self.window.lock:
+            try:
+                if self.ticket is not None or not self._current():
+                    raise ValueError("point source not quiescent")
+                self._sync()
+                self._drain()
+                d,self.d=self.d,None  # do not retry an uncertain close
+                self.window.close_display(d)
+                self.closed=True
+                return True
+            except Exception:
+                # On earlier validation failure also close the still-open
+                # separate event connection. No continuity on any failure.
+                try:self.close()
+                except Exception:pass
+                self.board.retire()
+                return False
+
     def close(self):
         with self.window.lock:
             if self.closed:return
