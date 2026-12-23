@@ -4,7 +4,9 @@
 
 ## 当前恢复卡（2026-12-24 UTC+08，优先读）
 
-**恢复基线：** 本轮锁公开 main `a1b2f3faf594769fe80ff298db1c1892ce9aaee9`（Linux 原生文字、真实进度流及官方 Team 严格本机回环接线记录）。在此基线上仅无损挑入 2.3 同源本地语音草稿隔离候选；先核当前最新 main；本轮独立 `feature/native-dsh-team-briefings` 代码候选 [b453cdc](https://github.com/weiyu199173/KouWen/commit/b453cdc76208a76ed8cf201076430f50eb677ce6)，整合前后均以冻结证据辨认能力，不回退旧 UI。正式阶段状态不变，2.2仍红。
+**恢复基线：** 本轮锁公开 main `5a661a793e9db8c56ac1add9012c5be28fbc85d1`（Linux 原生文字、真实进度流、官方 Team 严格本机回环、2.3 同源本地语音草稿隔离证据）。在此基线上只新增2.5私有自有虚构窗实证与记录；先核当前最新 main；本轮独立 `feature/native-dsh-team-briefings` 代码候选 [b453cdc](https://github.com/weiyu199173/KouWen/commit/b453cdc76208a76ed8cf201076430f50eb677ce6)，整合前后均以冻结证据辨认能力，不回退旧 UI。正式阶段状态不变，2.2仍红。
+
+- **2.5 私有自有虚构窗真实输入与独立读回（隔离实证）：** 在原归属、逐步批准与独立读回安全门内，用仅自有虚构窗的独立 Xvfb、真实 XComposite 和 XTEST，分别验证真实颜色变化前后图、FocusOut后即使返回也退休、无变化未核实且不重发（3/3）；再经原Host、实际锁SDK严格本机虚构回环接收方单独解码前后图，真实两次 Files/两次 Messages、一按一放及一个 submitted 收据，1/1（首轮QA等待旧action失败另保留）。云纯合同6/6，云端X服务器权限拒绝不计真机。原设备与生产入口不扩大，无用户正常桌面、真实模型或真外部程序；2.2红、2.5黄不变。见[专项证据、回退和未测](experiments/PREP-OWNED-WINDOW-READBACK-20261224.md)。
 
 - **2.3 同一声源真实本地 ASR 草稿（隔离准备）：** 独立冻结 [321d793](https://github.com/weiyu199173/KouWen/commit/321d7935667a85aaef7c19e0aa2c0592fd932e50) 和档案 [1cd8e1f](https://github.com/weiyu199173/KouWen/commit/1cd8e1facfa3abf82f0e8b87fc8680284b6b4869)；实际锁版 Sherpa、固定两段公开音源通过原 Capture 采集帧/ADC、Utterances、PointTurn 产生同 scope/utterance 私有草稿，未经原 owner 明确核对无读图判词；错身份/缺帧/新起声/Stop/改口/撤回拒绝。云端19/19、原路径联合76/76；无损挑入当前 main 基线后同一组合再跑76/76（28.9s）。原真实模型CPU离线识别但硬件为既有脚本替身；无真人麦、实屏、真实API或新生产入口。原 DSH bundle 云ASR优先，不能直接挂；见[锁包、公开资产哈希、许可、测量、恢复和限制](experiments/PREP-2.3-TIMED-POINT-SPEECH-20261224.md)。下一目标原生明确选择的本机听写及可撤回生命周期，再单独获准实机音源；原默认权限与2.2红、2.3黄、R7不变。
 
