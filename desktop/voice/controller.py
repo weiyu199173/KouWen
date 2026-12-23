@@ -75,6 +75,16 @@ class _DraftPermit:
         return self.check()
 
 
+def voiced_pcm(chunk):
+    """The same 30ms energy decision used by the existing local VAD."""
+    if not isinstance(chunk,bytes) or len(chunk)!=FRAME_SAMPLES*2:
+        raise ValueError("麦克风块格式无效。")
+    a=array("h")
+    a.frombytes(chunk)
+    if sys.byteorder!="little":a.byteswap()
+    return sum(v*v for v in a)>=len(a)*LEVEL*LEVEL
+
+
 class Utterances:
     """30 ms PCM16 frames. Oversized input is discarded through the next silence."""
     def __init__(self, *, followup=False):
@@ -85,13 +95,7 @@ class Utterances:
         self.discard = False
 
     def feed(self, chunk):
-        if not isinstance(chunk, bytes) or len(chunk) != FRAME_SAMPLES * 2:
-            raise ValueError("麦克风块格式无效。")
-        a = array("h")
-        a.frombytes(chunk)
-        if sys.byteorder != "little":
-            a.byteswap()
-        loud = sum(v*v for v in a) >= len(a)*LEVEL*LEVEL
+        loud=voiced_pcm(chunk)
         if not self.frames and not self.discard:
             if not loud:
                 self.pre.append(chunk)

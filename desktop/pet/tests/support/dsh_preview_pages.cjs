@@ -68,14 +68,15 @@ async function page(){
    assert(a.get('dsh-scope-grant').hidden);assert(a.get('dsh-scope-accept').hidden);
    click(a,'dsh-scope-'+mode);
    await until(()=>!a.get('dsh-scope-grant').hidden);
-   assert.match(a.get('dsh-scope-detail').textContent,/整个已绑定显示器/);
+   assert.match(a.get('dsh-scope-detail').textContent,mode==='point'?/只核对指定测试窗口/:/整个已绑定显示器/);
    assert.match(a.get('dsh-scope-detail').textContent,/用户合成的清单/);
-   if(mode!=='local')assert.match(a.get('dsh-scope-detail').textContent,/127.0.0.1.*v1\/files.*v1\/messages/);
+   if(mode!=='local'&&mode!=='point')assert.match(a.get('dsh-scope-detail').textContent,/127.0.0.1.*v1\/files.*v1\/messages/);
    click(a,'dsh-scope-grant');
    if(mode==='input'){
      await until(()=>!a.get('dsh-scope-accept').hidden);click(a,'dsh-scope-accept');
    }
-   await until(()=>/已取得一张本机整屏|本轮已结束/.test(a.get('dsh-scope-detail').textContent));
+   await until(()=>(mode==='point'?/左图：说话时/:/已取得一张本机整屏|本轮已结束/).test(a.get('dsh-scope-detail').textContent));
+   if(mode==='point'){assert(!a.get('dsh-scope-image').hidden);assert.match(a.get('dsh-scope-image').src,/^data:image\/png/);assert(a.get('dsh-scope-accept').hidden)}
    assert.match(a.get('detail').textContent,/看屏简报：/);
    assert(!b.get('detail').textContent.includes('看屏简报：'));
    assert.equal(b.posts.length,0);assert(!JSON.stringify(b.states).includes('data:image/png'));
