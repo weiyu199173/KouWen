@@ -443,3 +443,83 @@ test('waiting milestones fade, but task panel still has current model step and s
   f.observe(streamState(['accepted','handoff','sdk_received','model_step']));
   assert.equal($('task-briefs').children.length,1);assert.equal(f.commands.length,2);
 });
+
+// Contract-only synthetic snapshots: the actual locked SDK / Host fixture is
+// tested separately. No model/network/OS action is initiated by these nodes.
+function teamState(terminal=false){
+  const state={...nativeState(terminal?'reply':'waiting'),dshTextReceiver:'local_fixture',dshTeamMode:true};
+  state.dshTextTurn.events=[{sequence:1,stage:'accepted'},{sequence:2,stage:'handoff'},
+    ...(terminal?[{sequence:3,stage:'reply'}]:[])];
+  const taskId=nativeTask.taskId,revision=nativeTask.revision,turn=1;
+  const tasks=[{teamTaskId:'task-1',teamTaskRevision:terminal?3:2,status:terminal?'completed':'in_progress',
+    ownerId:'child-1',blockedBy:[],ready:false},{teamTaskId:'task-2',teamTaskRevision:terminal?3:1,
+    status:terminal?'completed':'pending',ownerId:terminal?'child-2':null,blockedBy:['task-1'],ready:false}];
+  const list=[
+    {stage:'root_received'},{stage:'root_step'},
+    {stage:'task_pending',teamTaskId:'task-1',teamTaskRevision:1},
+    {stage:'task_pending',teamTaskId:'task-2',teamTaskRevision:1},
+    {stage:'child_created',childId:'child-1'},{stage:'child_created',childId:'child-2'},
+    {stage:'child_working',childId:'child-1'},{stage:'child_working',childId:'child-2'},
+    {stage:'task_working',teamTaskId:'task-1',teamTaskRevision:2},
+    ...(terminal?[{stage:'task_completed',teamTaskId:'task-1',teamTaskRevision:3},{stage:'child_settled',childId:'child-1'},
+      {stage:'task_working',teamTaskId:'task-2',teamTaskRevision:2},
+      {stage:'task_completed',teamTaskId:'task-2',teamTaskRevision:3},{stage:'child_settled',childId:'child-2'},
+      {stage:'root_review'},{stage:'root_complete'}]:[])];
+  state.dshTeamTurn={schema:1,source:'dsh_local_fixture',taskId,revision,turn,projectionIncomplete:false,
+    status:terminal?'fixture-complete':'observing',root:{id:'lead',state:terminal?'settled':'working'},
+    children:[{id:'child-1',state:terminal?'settled':'working',taskIds:['task-1']},
+      {id:'child-2',state:terminal?'settled':'working',taskIds:terminal?['task-2']:[]}],
+    teamTasks:tasks,events:list.map((e,i)=>({sequence:i+1,...e}))};
+  return state;
+}
+test('same native root team events share the original stream and one task row: actual IDs, deps, child state, terminal and X',()=>{
+  const f=fixture(),{$}=f,cmd=nativeSubmit(f);
+  const active=teamState();
+  f.observe(active);cmd.hostAck('accepted',turnAck());
+  assert.equal($('panel').hidden,true);
+  assert.equal($('task-briefs').children[0].dataset.fixed,'false');
+  assert.equal($('observed-task-list').children.length,1);
+  assert.equal($('stop').hidden,false);
+  f.api.open();
+  assert.equal($('team-detail').hidden,false);
+  assert.equal($('team-child-list').children.length,2);
+  assert.match($('team-child-list').children[0].textContent,/子智能体 1.*模型步骤进行中/);
+  assert.equal($('team-task-list').children.length,2);
+  assert.match($('team-task-list').children[1].textContent,/子任务 2.*依赖：子任务 1.*未满足/);
+  assert.doesNotMatch($('team-root-state').textContent,/已汇总/);
+  f.api.close();
+  const parent=$('task-briefs'),seen=new Set(parent.children.map(c=>c.dataset.briefKey));
+  for(let i=0;i<22;i++){f.step(300);spaced(parent.children);for(const c of parent.children)seen.add(c.dataset.briefKey);}
+  const complete=teamState(true);f.observe(complete);
+  for(let i=0;i<220;i++){f.step(300);spaced(parent.children);for(const c of parent.children)seen.add(c.dataset.briefKey);}
+  assert.equal(seen.size,18); // two actual Host milestones + sixteen team events
+  assert.equal(parent.children.length,3);
+  assert.ok(parent.children.every(c=>c.dataset.fixed==='true'));
+  assert.equal($('observed-task-list').children.length,1);
+  const terminal=parent.children.find(c=>c.children[0].children[0].textContent.includes('已汇总本次演练'));
+  assert.ok(terminal);
+  terminal.children[0].onclick({isTrusted:true});
+  assert.equal($('team-detail').hidden,false);assert.match($('team-root-state').textContent,/已汇总/);
+  assert.match($('team-task-list').children[1].textContent,/修订 3.*完成.*归属：子智能体 2/);
+  assert.equal($('detail').dataset.verifiedResult,'false');
+  assert.equal(f.commands.length,1);
+  f.api.close();terminal.children[1].onclick({isTrusted:true});
+  assert.equal(parent.children.length,2);assert.equal(f.commands.length,1);
+});
+test('team detail refuses wrong scope, false completion and ordinary text, never uses producer prose',()=>{
+  const f=fixture(),{$}=f;
+  const active=teamState();
+  active.dshTeamTurn.root.title='synthetic private title';
+  active.dshTeamTurn.teamTasks[0].title='synthetic private task';
+  active.dshTeamTurn.events[0].summary='synthetic private event';
+  f.observe(active);f.api.open();
+  assert.equal($('team-detail').hidden,false);
+  assert.doesNotMatch($('team-root-state').textContent,/private/);
+  assert.doesNotMatch($('team-task-list').children[0].textContent,/private/);
+  f.observe({...active,dshTeamTurn:{...active.dshTeamTurn,turn:9}});
+  assert.equal($('team-detail').hidden,true);
+  const falseDone=teamState(true);falseDone.dshTeamTurn.children[1].state='working';
+  f.observe(falseDone);assert.equal($('team-detail').hidden,true);
+  assert.ok(!$('task-briefs').children.some(c=>c.children[0].children[0].textContent.includes('已汇总本次演练')));
+  f.observe(nativeState('reply'));assert.equal($('team-detail').hidden,true);
+});

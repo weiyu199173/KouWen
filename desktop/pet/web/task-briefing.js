@@ -131,8 +131,124 @@
     const title=known(operations,r.taskKind)?(r.taskKind==='editor_draft'&&r.app==='X11OwnedDraft'?operations.owned_x11_draft:operations[r.taskKind]):'本机操作';
     return make('local',r.taskId,null,status,title,finalLocal[status]);
   }
+  // Team source is explicitly the bounded local fixture, never inferred
+  // from an ordinary text reply or a model's own claims. Prose is rebuilt
+  // from the enum and locally assigned child / actual Team task identifiers.
+  const teamNotes=Object.freeze({
+    root_received:['主智能体已收到本机请求','官方 DSH 已记录本机队列收件，不代表远端收件。',false],
+    root_step:['主智能体开始模型步骤','本机合成团队工作，未证明云端收件。',false],
+    child_created:['子智能体已创建','官方子会话已建立，未证明开始工作。',false],
+    child_working:['子智能体正在工作','官方子会话开始模型步骤，非电脑操作。',false],
+    child_settled:['子智能体运行已结束','子运行已返回，主智能体仍需核对。',false],
+    child_failed:['子智能体未正常结束','相关任务结果未核实。',true],
+    task_pending:['子任务已登记','官方 Team 账本记录待办；依赖未满足不得领办。',false],
+    task_update:['子任务安排已更新','官方账本更新归属或依赖。',false],
+    task_working:['子任务已领办','官方账本报告进行中，非外部效果核验。',false],
+    task_completed:['子任务已登记完成','官方账本标记完成，待父级核对；非电脑操作回执。',true],
+    task_deleted:['子任务已从 Team 移除','官方账本记录删除，不代表已完成。',true],
+    root_review:['主智能体开始汇总','等待父级最终答复和实际整树结束。',false],
+    root_complete:['主智能体已汇总本次演练','本机虚构团队、账本、整树等待均已核对；非真实模型或电脑操作。',true],
+    root_incomplete:['团队演练结果未完整核实','没有完整成功依据，不要把未完任务标为完成。',true],
+    root_withdrawn:['本机已撤回团队委托','旧结果已阻断，已送达内容和外部结果仍需核实。',true]
+  });
+  const rootStates=new Set(['awaiting-receipt','received','working','reviewing','settled','unconfirmed','withdrawn-locally']);
+  const childStates=new Set(['created','working','settled','failed']);
+  const taskStates=new Set(['pending','in_progress','completed','deleted']);
+  const teamTerminal=Object.freeze({'fixture-complete':['settled','root_complete'],
+    incomplete:['unconfirmed','root_incomplete'],'withdrawn-locally':['withdrawn-locally','root_withdrawn']});
+  const taskName=id=>'子任务 '+id.slice(5);
+  const childName=id=>'子智能体 '+id.slice(6);
+  function teamFact(s){
+    if(s?.dshTeamMode!==true||s.dshTextReceiver!=='local_fixture')return null;
+    const f=textFact(s),t=s.dshTeamTurn;
+    if(!f||!t||t.schema!==1||t.source!=='dsh_local_fixture'||t.projectionIncomplete!==false||
+       t.taskId!==f.taskId||t.revision!==f.revision||t.turn!==f.turn||
+       !['observing','fixture-complete','incomplete','withdrawn-locally'].includes(t.status)||
+       !t.root||t.root.id!=='lead'||!rootStates.has(t.root.state)||
+       !Array.isArray(t.children)||t.children.length>2||!Array.isArray(t.teamTasks)||t.teamTasks.length>2||
+       !Array.isArray(t.events)||!t.events.length||t.events.length>48)return null;
+    if(t.status==='fixture-complete'?f.status!=='reply':t.status==='incomplete'?f.status!=='failed':
+       t.status==='withdrawn-locally'?f.status!=='failed':!['waiting','failed'].includes(f.status))return null;
+    const children=new Map(),tasks=new Map();
+    for(const c of t.children){
+      if(!c||!isId(c.id,/^child-[12]$/)||children.has(c.id)||!childStates.has(c.state)||
+        !Array.isArray(c.taskIds)||c.taskIds.length>2)return null;
+      children.set(c.id,{id:c.id,state:c.state,taskIds:[...c.taskIds]});
+    }
+    for(const row of t.teamTasks){
+      if(!row||!isId(row.teamTaskId,/^task-[1-9][0-9]{0,5}$/)||tasks.has(row.teamTaskId)||
+         !isRevision(row.teamTaskRevision)||!taskStates.has(row.status)||
+         !(row.ownerId===null||row.ownerId==='lead'||children.has(row.ownerId))||
+         (['in_progress','completed'].includes(row.status)&&row.ownerId===null)||
+         !Array.isArray(row.blockedBy)||row.blockedBy.length>2||typeof row.ready!=='boolean')return null;
+      tasks.set(row.teamTaskId,{teamTaskId:row.teamTaskId,teamTaskRevision:row.teamTaskRevision,status:row.status,
+        ownerId:row.ownerId,blockedBy:[...row.blockedBy],ready:row.ready});
+    }
+    for(const c of children.values())if(new Set(c.taskIds).size!==c.taskIds.length||
+      c.taskIds.some(id=>!tasks.has(id))||c.taskIds.join('|')!==[...tasks.values()].filter(row=>row.ownerId===c.id).map(row=>row.teamTaskId).join('|'))return null;
+    const acyclic=(id,seen=new Set())=>tasks.has(id)&&!seen.has(id)&&
+      tasks.get(id).blockedBy.every(dep=>acyclic(dep,new Set([...seen,id])));
+    for(const row of tasks.values())if(new Set(row.blockedBy).size!==row.blockedBy.length||
+      !acyclic(row.teamTaskId)||row.ready!==(row.status==='pending'&&row.blockedBy.every(id=>tasks.get(id)?.status==='completed')))return null;
+    let terminal=null,rootStep=false,rootReview=false;
+    const revs=new Map(),childEvents=new Map(),events=[];
+    for(const [i,e] of t.events.entries()){
+      if(!e||e.sequence!==i+1||!known(teamNotes,e.stage)||terminal!==null)return null;
+      const item={sequence:i+1,stage:e.stage};
+      if(e.stage.startsWith('child_')){
+        const prior=childEvents.get(e.childId);
+        if(!children.has(e.childId)||e.teamTaskId!==undefined||e.teamTaskRevision!==undefined||
+          (e.stage==='child_created'?prior!==undefined:e.stage==='child_working'?prior!=='child_created':
+           !['child_created','child_working'].includes(prior)))return null;
+        item.childId=e.childId;childEvents.set(e.childId,e.stage);
+      }else if(e.stage.startsWith('task_')){
+        const row=tasks.get(e.teamTaskId),prior=revs.get(e.teamTaskId)||0;
+        if(!row||e.childId!==undefined||!isRevision(e.teamTaskRevision)||e.teamTaskRevision<=prior||
+          e.teamTaskRevision>row.teamTaskRevision||prior===0&&(e.stage!=='task_pending'||e.teamTaskRevision!==1))return null;
+        item.teamTaskId=e.teamTaskId;item.teamTaskRevision=e.teamTaskRevision;revs.set(e.teamTaskId,e.teamTaskRevision);
+      }else{
+        if(e.childId!==undefined||e.teamTaskId!==undefined||e.teamTaskRevision!==undefined||
+          (e.stage==='root_received'&&i!==0)||(i===0&&e.stage!=='root_received'))return null;
+        if(e.stage==='root_step'){if(rootStep)return null;rootStep=true;}
+        if(e.stage==='root_review'){if(rootReview)return null;rootReview=true;}
+        if(['root_complete','root_incomplete','root_withdrawn'].includes(e.stage))terminal=e.stage;
+      }
+      events.push(item);
+    }
+    if(t.status==='observing'?terminal!==null||['settled','unconfirmed','withdrawn-locally'].includes(t.root.state):
+      terminal!==teamTerminal[t.status][1]||t.root.state!==teamTerminal[t.status][0])return null;
+    if(t.status==='fixture-complete'&&(children.size!==2||tasks.size!==2||
+      [...children.values()].some(c=>c.state!=='settled')||[...tasks.values()].some(row=>row.status!=='completed')))return null;
+    return {taskId:f.taskId,revision:f.revision,turn:f.turn,status:t.status,rootState:t.root.state,
+      children:[...children.values()],teamTasks:[...tasks.values()],events,
+      observedOnly:['incomplete','withdrawn-locally'].includes(t.status)||f.status==='failed'};
+  }
+  function teamFacts(snapshot,f){
+    const prior=(f.events||[]).filter(e=>['accepted','handoff'].includes(e.stage)).map(e=>{
+      const [status,title,data]=textStages[e.stage];
+      return {...make('dsh',f.taskId,f.revision,status,'团队测试 · '+title,data),turn:f.turn,
+        eventSeq:e.stage==='accepted'?1:2,team:true};
+    });
+    const t=teamFact(snapshot),events=t?.events||[];
+    const facts=events.map(e=>{
+      const [title,summary,fixed]=teamNotes[e.stage];
+      const name=e.childId?childName(e.childId):e.teamTaskId?taskName(e.teamTaskId):'';
+      return {...make('dsh',f.taskId,f.revision,'team-'+e.stage,name?title+' · '+name:title,[summary,fixed]),
+        turn:f.turn,eventSeq:2+e.sequence,team:true,
+        ...(e.childId?{childId:e.childId}:e.teamTaskId?{teamTaskId:e.teamTaskId,teamTaskRevision:e.teamTaskRevision}:{})};
+    });
+    // A local transport failure may leave real earlier Team observations
+    // but no valid tree terminal. Report the actual Host failure, not a
+    // fabricated official root event or remote cancellation guarantee.
+    if(f.status==='failed'&&(!t||t.status==='observing'))
+      facts.push({...make('dsh',f.taskId,f.revision,'team-host-failed','本机团队结果未核实',
+        ['未取得完整本机团队回执；先前已送达内容可能仍需核对，不要重试。',true]),
+        turn:f.turn,eventSeq:3+events.length,team:true});
+    return [...prior,...facts];
+  }
   function projectFacts(snapshot){
     const f=textFact(snapshot);
+    if(snapshot?.dshTeamMode===true&&snapshot.dshTextReceiver==='local_fixture'&&f)return teamFacts(snapshot,f);
     if(f?.events){
       const fixture=snapshot.dshTextReceiver==='local_fixture';
       return f.events.map(event=>{
@@ -298,6 +414,8 @@
         key:r.key,kind:r.kind,taskId:r.taskId,revision:r.revision,ordinal:r.ordinal,
         ...(r.turn!==undefined?{turn:r.turn}:{}),
         ...(r.eventSeq!==undefined?{eventSeq:r.eventSeq}:{}),
+        ...(r.team===true?{team:true,...(r.childId?{childId:r.childId}:r.teamTaskId?
+          {teamTaskId:r.teamTaskId,teamTaskRevision:r.teamTaskRevision}:{})}:{}),
         remainingMs:r.fixed?null:Math.max(0,r.left),
         progress:r.fixed?0:Math.max(0,Math.min(1,1-r.left/ttl)),
         rate:rates.get(r.key)||0,
@@ -345,8 +463,9 @@
          r.status==='revoked')return false;
       if(groupOf(r)!==null){
         const group=groupOf(r), seq=(streamHeads.get(group)||r.eventSeq)+1;
-        const event={...r,eventSeq:seq,status:'revoked',title:'DSH 委托已撤销',
+        const event={...r,eventSeq:seq,status:'revoked',title:r.team?'本机已撤回团队委托':'DSH 委托已撤销',
           summary:'本机已撤销此委托；先前送达的请求或操作仍需核对。',fixed:true,closed:false,left:ttl};
+        delete event.childId;delete event.teamTaskId;delete event.teamTaskRevision;
         event.key=keyOf(event);
         if(records.has(event.key))return false;
         records.set(event.key,event);revokedRevisions.add(identityOf(r));
@@ -365,7 +484,7 @@
     // bridge must keep its read sequence increasing, including reconnect.
     return Object.freeze({ingest,view,admit,dismiss,select,confirmDshRevoked,reset:clear});
   }
-  const api=Object.freeze({create,textFact});
+  const api=Object.freeze({create,textFact,teamFact});
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.XukongTaskBriefing=api;
 })(globalThis);

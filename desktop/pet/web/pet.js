@@ -17,7 +17,7 @@
   const dshWitness=value=>value&&typeof value.taskId==='string'&&/^[a-f0-9]{32}$/.test(value.taskId)&&
     Number.isSafeInteger(value.revision)&&value.revision>0?Object.freeze({taskId:value.taskId,revision:value.revision}):null;
   const sameDsh=(a,b)=>Boolean(a&&b&&a.taskId===b.taskId&&a.revision===b.revision);
-  let acceptedDsh=null, readyDsh=null, nativeDshTextOnly=false, nativeDshFixture=false;
+  let acceptedDsh=null, readyDsh=null, nativeDshTextOnly=false, nativeDshFixture=false, nativeDshTeam=false;
   let nativeTextFact=null, nativeTextSummary=null, pendingTextBrief=null, nativeTextHigh=0;
   const sameTextTurn=(a,b)=>sameDsh(a,b)&&Number.isSafeInteger(a.turn)&&a.turn===b.turn;
   function localTextSummary(text){
@@ -53,22 +53,24 @@
   const fixtureNotice='本机虚构 DSH 回环，只发测试文字；未接真实模型或计费、不执行电脑操作。';
   const textOnlyReceipt='本机已收到 DSH 文字；仅等待文字建议，不会操作电脑。';
   const fixtureReceipt='本机已收到测试文字；等待本机回环答复，不是真实模型。';
-  function textOnlyMode(enabled,receiver){
-    const fixture=enabled&&receiver==='local_fixture';
-    if(enabled===nativeDshTextOnly&&fixture===nativeDshFixture)return;
-    nativeDshTextOnly=enabled;nativeDshFixture=fixture;
-    const note=fixture?fixtureNotice:textOnlyNotice;
-    $('message').setAttribute('placeholder',enabled?(fixture?'DSH 本机虚构测试文字':'DSH 文字（发送至 DeepSeek）'):'想让我帮你做什么？');
+  const teamNotice='DSH 官方 Team 本机虚构演练；仅测试内部任务与子会话，不连真实模型、不开屏麦或系统输入。';
+  const teamReceipt='本机已收到团队测试委托；等待实际官方 DSH 本机事件，不是真实模型或系统操作。';
+  function textOnlyMode(enabled,receiver,teamMode){
+    const fixture=enabled&&receiver==='local_fixture',team=fixture&&teamMode===true;
+    if(enabled===nativeDshTextOnly&&fixture===nativeDshFixture&&team===nativeDshTeam)return;
+    nativeDshTextOnly=enabled;nativeDshFixture=fixture;nativeDshTeam=team;
+    const note=team?teamNotice:fixture?fixtureNotice:textOnlyNotice;
+    $('message').setAttribute('placeholder',enabled?(team?'DSH 本机团队虚构演练':fixture?'DSH 本机虚构测试文字':'DSH 文字（发送至 DeepSeek）'):'想让我帮你做什么？');
     $('message').setAttribute('title',enabled?note:'');
     const field=$('composer-status');
-    if(enabled&&(!field.textContent||[textOnlyNotice,fixtureNotice].includes(field.textContent)))put('composer-status',note);
-    else if(!enabled&&[textOnlyNotice,fixtureNotice].includes(field.textContent))put('composer-status','');
+    if(enabled&&(!field.textContent||[textOnlyNotice,fixtureNotice,teamNotice].includes(field.textContent)))put('composer-status',note);
+    else if(!enabled&&[textOnlyNotice,fixtureNotice,teamNotice].includes(field.textContent))put('composer-status','');
   }
   function showAcceptedDsh(){
     const field=$('composer-status');
     if(!field||!acceptedDsh)return;
     if(nativeDshTextOnly&&sameDsh(acceptedDsh,dshTask)&&[receivedText,readyText].includes(field.textContent))
-      field.textContent=nativeDshFixture?fixtureReceipt:textOnlyReceipt;
+      field.textContent=nativeDshTeam?teamReceipt:nativeDshFixture?fixtureReceipt:textOnlyReceipt;
     else if(!nativeDshTextOnly&&sameDsh(acceptedDsh,readyDsh)&&field.textContent===receivedText)field.textContent=readyText;
     else if(!sameDsh(acceptedDsh,readyDsh)&&field.textContent===readyText)field.textContent=receivedText;
   }
@@ -97,7 +99,44 @@
   let listSignature='', queuedBriefs=0, shownTask=null, observationSequence=0;
   const briefNodes=new Map();
   let briefFrame=null;
-  let detailCardKey=null, detailEvidence=null;
+  let detailCardKey=null, detailEvidence=null, teamDetailSignature='';
+  const teamRootNames={'awaiting-receipt':'待本机收件','received':'已收本机请求','working':'主智能体工作中',
+    reviewing:'主智能体汇总中','settled':'本机演练已汇总','unconfirmed':'整树结果未核实','withdrawn-locally':'本机已撤回'};
+  const childStates={created:'官方子会话已创建；尚不证明工作',working:'模型步骤进行中',
+    settled:'子运行已返回，非电脑操作回执',failed:'子运行未正常结束'};
+  const teamTaskStates={pending:'待办',in_progress:'已领办 · 进行中',completed:'官方账本登记完成（非外部效果核验）',deleted:'已移除'};
+  const teamAgent=id=>id===null?'暂无领办':id==='lead'?'主智能体':'子智能体 '+id.slice(6);
+  const teamTask=id=>'子任务 '+id.slice(5);
+  function paintTeamDetail(team,card){
+    const panel=$('team-detail');
+    if(!panel)return;
+    const signature=team?JSON.stringify([team,card?.childId||null,card?.teamTaskId||null,card?.teamTaskRevision||null]):'';
+    if(!team){
+      panel.hidden=true;
+      if(teamDetailSignature){$('team-child-list').replaceChildren();$('team-task-list').replaceChildren();
+        put('team-root-state','');put('team-event-scope','');$('team-event-scope').hidden=true;}
+      teamDetailSignature='';return;
+    }
+    panel.hidden=false;if(teamDetailSignature===signature)return;teamDetailSignature=signature;
+    put('team-root-state','仅本机虚构收件器 · '+teamRootNames[team.rootState]+
+      (team.observedOnly?'；下列是先前观察，不能证明仍工作或已停止。':'；官方任务/子会话状态不是电脑操作回执。'));
+    let focused='';
+    if(card?.childId&&team.children.some(c=>c.id===card.childId))focused='本条简报：'+teamAgent(card.childId);
+    if(card?.teamTaskId){
+      const row=team.teamTasks.find(t=>t.teamTaskId===card.teamTaskId);
+      if(row)focused='本条简报：'+teamTask(row.teamTaskId)+' / 所见修订 '+card.teamTaskRevision+
+        '；当前账本修订 '+row.teamTaskRevision+'。';
+    }
+    $('team-event-scope').hidden=!focused;put('team-event-scope',focused);
+    const row=text=>{const el=document.createElement('p');el.textContent=text;return el;};
+    const childRows=team.children.map(c=>row(teamAgent(c.id)+' · '+childStates[c.state]+
+      (c.taskIds.length?'；当前任务：'+c.taskIds.map(teamTask).join('、'):'；当前未见领办任务')));
+    $('team-child-list').replaceChildren(...(childRows.length?childRows:[row('尚未观察到实际子会话')]));
+    const taskRows=team.teamTasks.map(t=>row(teamTask(t.teamTaskId)+' / 修订 '+t.teamTaskRevision+' · '+teamTaskStates[t.status]+
+      '；归属：'+teamAgent(t.ownerId)+'；依赖：'+(t.blockedBy.length?t.blockedBy.map(teamTask).join('、'):'无已登记依赖')+
+      (t.status==='pending'?(t.ready?'；依赖已满足':'；依赖未满足'):'')));
+    $('team-task-list').replaceChildren(...(taskRows.length?taskRows:[row('尚未观察到真实 Team 账本任务')]));
+  }
   function paintBoundDetail(){
     if(!split)return;
     const card=detailCardKey&&briefModel?.select(detailCardKey), proof=detailEvidence;
@@ -108,7 +147,8 @@
         '本机记录当前不可核对，不会显示另一项任务的正文。';
       if(card?.current&&proof){
         if(card.kind==='dsh'&&sameDsh(card,proof.dsh)){
-          owner=proof.dshText&&(!nativeDshTextOnly||sameTextTurn(card,proof.textTurn))?'current':'dsh-summary';
+          owner=proof.dshText&&(!nativeDshTextOnly||sameTextTurn(card,proof.textTurn))&&
+            (!card.team||card.eventSeq<=2||proof.team||card.status==='team-host-failed')?'current':'dsh-summary';
           if(owner==='dsh-summary')text=briefTitle(card)+'：'+card.summary+'。下方只显示本次委托核对；对应完整对话当前不可核对。';
         }else if(card.kind==='local'&&card.taskId===proof.local)owner='current';
       }
@@ -118,6 +158,7 @@
     if(leftReview)window.XukongTaskReview?.leaveDshPreview?.();
     $('task-bound-summary').hidden=owner==='current';
     put('task-bound-summary',owner==='current'?'':text);
+    paintTeamDetail(owner==='current'&&proof?.team&&(!card||card.team&&sameTextTurn(card,proof.team))?proof.team:null,card);
   }
   function observeDetailEvidence(s){
     if(!split)return;
@@ -127,7 +168,8 @@
       !!dsh&&s.replySource==='dsh_text_reply'&&s.phase==='done'&&s.receiptCurrent===false;
     const local=typeof s.taskId==='string'?s.taskId:
       s.receiptCurrent===true&&typeof s.receipt?.taskId==='string'?s.receipt.taskId:null;
-    detailEvidence={dsh,dshText,local,textTurn};
+    const team=window.XukongTaskBriefing?.teamFact(s);
+    detailEvidence={dsh,dshText,local,textTurn,team};
     paintBoundDetail();
   }
   function syncShortcuts(){
@@ -308,7 +350,7 @@
       listSignature=listSig;structural=true;
       $('observed-task-list').replaceChildren(...v.records.map(c=>{
         const row=document.createElement('button');row.type='button';
-        row.textContent=briefTitle(c)+' · '+c.summary+(c.current?'（当前）':'（本窗先前状态）');
+        row.textContent=(c.team?'DSH 本机团队委托 · ':'')+briefTitle(c)+' · '+c.summary+(c.current?'（当前）':'（本窗先前状态）');
         row.onclick=e=>{if(e.isTrusted)inspectCard(c.key)};return row;
       }));
     }
@@ -704,7 +746,7 @@
     const id=typeof s.taskId==='string'||Number.isSafeInteger(s.taskId)?s.taskId:null;
     // Missing or invalid authority never reuses the last displayed revision.
     dshTask=dshWitness(s.dshTask);
-    textOnlyMode(s.dshTextOnly===true,s.dshTextReceiver);
+    textOnlyMode(s.dshTextOnly===true,s.dshTextReceiver,s.dshTeamMode);
     readyDsh=!nativeDshTextOnly&&s.dshTask?.paused===false&&s.dshPreview?.status==='ready'&&sameDsh(dshTask,s.dshPreview)?dshTask:null;
     showAcceptedDsh();
     renderingDshSnapshot=true;

@@ -81,3 +81,8 @@ html[data-glass-scene=night] :is(#pet-shortcuts button,.pet-mini-glass,.pet-brie
 
 @media(prefers-reduced-motion:reduce){.pet-brief{transition:none!important}}
 body[data-appearance-reduce=true] .pet-brief{transition:none!important}
+
+/* Bounded read-only official Team fixture detail in the existing panel. */
+#team-detail{font-size:12px;color:var(--glass-ink);border-top:1px solid #d7b57b80;padding:8px 0;overflow-wrap:anywhere}
+#team-detail h3,#team-detail h4{margin:6px 0;font-weight:600} #team-detail p{margin:4px 0;white-space:pre-wrap}
+#team-child-list,#team-task-list{display:grid;gap:4px} #team-child-list p,#team-task-list p{padding:5px 7px;border:1px solid #d7b57b55;border-radius:8px}
