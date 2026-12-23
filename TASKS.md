@@ -17,6 +17,8 @@
 
 负责人于 2026-12-22 认可七阶段、每阶段八小目标的结构。编号是唯一里程碑/开工进度口径，基准为 [main 6cc9d94](https://github.com/weiyu199173/KouWen/tree/6cc9d94cf9c6e51a43b57413efe89e3757116069)（当时实证代码 [9461c88](https://github.com/weiyu199173/KouWen/commit/9461c884551599af139321b7397444cc68bbb5cf)；历史重心复审冻结代码 [873be86](https://github.com/weiyu199173/KouWen/commit/873be865171ee400abba7a6591ac4154713a8a91)）。**CORE 是唯一产品契约；本页 TASKS 是唯一开工优先级及里程碑；[PROJECT-STATUS](docs/PROJECT-STATUS.md) 是唯一当前证据索引。** [本轮开发细节对齐](docs/DEVELOPMENT-ALIGNMENT-20261222.md) 保留选项、补问与开源候选。七阶段重分是原开发路线的可视化、可验收细化，不改变原 CORE、R7 门槛、视觉、优先级或安全边界。
 
+**07:22 互动式推进要求：** 每一项用户可见最小切片须在获准的真实原生小黑球按用户交互实际验证，再推进关联能力；合成测试和安全底座只能作为工程证据。07:23本人新无Key有序连续识别预览已实际开流、无时钟arm拒，但30秒0完整语段/无转写，用户未见点球后聆听；外发/输入0且已释放。先修真实入口有无反馈及本地完整语段识别，不再让用户盲目重复点击或执行真实API，其他模块照常并行。具体未验状态看 PROJECT-STATUS。
+
 **公开开发库：** 仅在 KouWen 开发；原 xukong-kouwen 只作存档。每次开工依 [START-HERE](START-HERE.md) 锁定最新 main、对照 [CORE](CORE.md)、[ARCHITECTURE](ARCHITECTURE.md)、[MODEL-FIRST](docs/MODEL-FIRST.md) 与实际代码。此前融合记录 [FREEFALL-FUSION](docs/FREEFALL-FUSION.md)、[NOCA 复用评估](docs/NOCA-REUSE-ASSESSMENT-20261224.md)、历史 [FLAGSHIP-AUDIT](docs/FLAGSHIP-AUDIT.md) 和 [原历史任务编号](https://github.com/weiyu199173/xukong-kouwen/blob/efd0f851c32d6f54c476ee3bdd0014336f018eb7/TASKS.md) 只供复现。不得从历史计划或演示推断能力。
 
 ## 七阶段总览与报告规则

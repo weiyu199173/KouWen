@@ -1,5 +1,7 @@
 # macOS 原生桌宠宿主（工程验证）
 
+> 最新真实操控状态、顶部临时静音/停止与固定小状态条见 [交互契约](../../docs/PET-INTERACTION-ALIGNMENT-20261224.md)。当前平台未验证对应真实操控/窗口层级、麦克风释放、恢复和结束回待命，不能沿用 Linux 合成/预览认定交付；按 [当前任务](../../TASKS.md) 与 NOCA 平台适配对照窄片复用。
+
 保留同一小黑洞页面和同一个任务源：AppKit 非激活置顶透明面板 + WKWebView，不另写角色。目录入口 `desktop.native.macos_overlay.run(server)` 需从 Python 主线程调用；进程内已有局域回环 HTTP 服务，`server.origin`、`server.token` 沿用现有接口。宿主仅接受精确本机根页面，使用非持久会话，UI 交互经同一任务控制器。正常退出不签发额外权限。
 
 本轮源码共用[独立快捷、同轨气泡与详情界面](../../docs/PET-INTERACTION-ALIGNMENT-20261224.md)，适配点击域/菜单；尚未在 macOS 实机复测。下文原托管浮窗、计算器关联等为候选工程或历史检验边界，不是目前正式能力。Linux 原生实证不能替代。

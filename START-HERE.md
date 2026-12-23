@@ -25,8 +25,8 @@ git show FETCH_HEAD:START-HERE.md
 |---|---|
 | 产品要给用户什么体验，什么必须保留 | [CORE.md](CORE.md) 是需求依据。读对应题目和 R7 首发条件 |
 | 此刻先做什么 | [TASKS.md](TASKS.md) 的七阶段 × 八目标唯一编号表、当前断点与验收细则。用户本次明确范围优先。未指定可选题，不用等待派单 |
-| 负责人确认的最新交互与历史取舍 | [2026-12-24 桌宠交互重新对齐](docs/PET-INTERACTION-ALIGNMENT-20261224.md) 与 [原生浮球使用/实证](desktop/native/linux-overlay.md)，旧集成大面板及独立槽位已被取代。早期[开发细节对齐与开源调查](docs/DEVELOPMENT-ALIGNMENT-20261222.md)仍供历史技术取舍；CORE/TASKS 决定当前契约与开工。 |
-| 融合线档案与阶段 2 已确认分工 | [四批候选总目录](https://github.com/weiyu199173/KouWen/tree/91d1be2b058455ec1786399fc3b1403c6b259822/experiments/puzzle-assembly)、[历史六岗分工](docs/STAGE2-TEAM-PROPOSAL-20261223.md)、[负责人认可的阶段2重心复审](docs/STAGE2-REALIGNMENT-20261223.md)。当前三岗和开工边界以 TASKS 为准；候选和隔离预拼不计验收。 |
+| 负责人确认的最新交互与历史取舍 | [2026-12-24 桌宠交互重新对齐](docs/PET-INTERACTION-ALIGNMENT-20261224.md) 与 [原生浮球使用/实证](desktop/native/linux-overlay.md)，旧集成大面板及独立槽位已被取代；12-24 07:07–07:12 确认的本地待命、操控全任务生命周期、顶部静音/停止与独立状态条，以 CORE R2 与交互契约为准，未实现部分看 TASKS。早期[开发细节对齐与开源调查](docs/DEVELOPMENT-ALIGNMENT-20261222.md)仍供历史技术取舍；CORE/TASKS 决定当前契约与开工。 |
+| 融合线档案与阶段 2 已确认分工 | [四批候选总目录](https://github.com/weiyu199173/KouWen/tree/91d1be2b058455ec1786399fc3b1403c6b259822/experiments/puzzle-assembly)、[NVIDIA NOCA 复用评估](docs/NOCA-REUSE-ASSESSMENT-20261224.md)、[历史六岗分工](docs/STAGE2-TEAM-PROPOSAL-20261223.md)、[负责人认可的阶段2重心复审](docs/STAGE2-REALIGNMENT-20261223.md)。当前三岗和开工边界以 TASKS 为准；候选和隔离预拼不计验收。 |
 | 到底完成了什么 | [主线实证状态](docs/PROJECT-STATUS.md)：先读页首当前恢复卡，再核对锁定代码、实际入口、验证级别、失败与剩余问题。比对当前基线与最新 main 差异（下方历史卡不是开工点）；[早期审计](docs/FLAGSHIP-AUDIT.md)是历史证据 |
 | 目标怎么实现 | [架构](ARCHITECTURE.md)、[DSH](docs/DSH.md)。设计不能证明功能已上线 |
 | 该找哪份文件、旧资料是什么 | [仓库索引](docs/REPOSITORY-MAP.md)，旧路线、专用演示与迁移前版本只作对照；获准清理的历史原路径与恢复方法见 [A 组清理记录](docs/CLEANUP-20261222.md) |
@@ -69,3 +69,5 @@ git show FETCH_HEAD:START-HERE.md
 - 提交前对比正常与失败场景。真正的闭环需现场证据。分别写清模拟、真实服务、真实设备、未测。报告用户能亲眼看到的变化。测试数量和模型自评不能替代验收。
 - 每个可恢复节点做小提交，分支提交说明记录“基线与任务 / 做了什么和原因 / 接到哪里 / 复测命令与结果 / 失败或未测 / 回滚 / 下一步”。无提交时列出工作树文件，不声称其他机器能看到。交接不依赖聊天历史。
 - 主控合入改变阶段、缺口或验收结果的工作时，同步更新 TASKS.md 的当前小目标编号/状态、优先级/门槛与 PROJECT-STATUS.md 的受影响事实，写明证据提交、失败/未测、剩余风险、下一任务和回滚。保持索引只指向同一处，不把计划复制到多份 README。只有负责人确认才改变 CORE.md 的产品边界。工具入口只引用本页，避免维护多份计划。
+
+**交互式开发复核（负责人 2026-12-24 07:22）：** 每一项用户可见能力的最小可用切片先走真实原生入口、取得本人可理解的状态及实际反馈，再接下一段；仅代码/合成回归不能证明使用体验。失败区分真实设备、模型、GUI、夹具、未测范围，先定点修复，限制同类重复尝试。无本人许可不启麦、不发真实 API 或非约定数据；已完成组件仍可合入隔离工程证据，不涂正式阶段。更新所有受影响的入口/规则/许可/交互说明，固定历史证据不重写。

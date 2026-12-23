@@ -2,6 +2,8 @@
 
 此索引解决“代码在哪里、哪些资料仍可作为开发依据”。它不定义新需求，也不复制开发计划。以 [START-HERE](../START-HERE.md) 开始；[CORE](../CORE.md) 决定产品要求，[PROJECT-STATUS](PROJECT-STATUS.md) 是主线实证状态，[TASKS](../TASKS.md) 是七阶段 × 八小目标唯一编号、当前优先级和验收。文件路径为仓库相对路径。原 [xukong-kouwen](https://github.com/weiyu199173/xukong-kouwen) 为只读存档，禁止在其中进行新的开发。
 
+**07:24 全库文档交叉复核：** 以 b72473e（102 份已跟踪 Markdown 含中文旧兼容页）为基线，复查启动/贡献/模型优先/许可、桌面/声源/原生/任务与 QA 当前入口、历史阶段计划和固定实验。现行入口统一跳转 CORE/TASKS/PROJECT-STATUS、交互与 NOCA 评估；历史实验/USB兼容/官网快照不重写其证据。未来每个小步按用户要求在真实可见入口验证后更新受影响说明。
+
 ## 1. 分清四类文件
 
 | 类别 | 最常用文件 | 使用方法 |
@@ -41,7 +43,7 @@
 |---|---|
 | 现行实证、任务、架构 | [PROJECT-STATUS](PROJECT-STATUS.md)、[TASKS](../TASKS.md)、[CORE](../CORE.md)、[START-HERE](../START-HERE.md)、[ARCHITECTURE](../ARCHITECTURE.md) 与第 1 节规则 |
 | 负责人开发细节与外部候选 | [DEVELOPMENT-ALIGNMENT-20261222](DEVELOPMENT-ALIGNMENT-20261222.md)：13 题与三组补问、候选固定源码、许可与边界。不是新 CORE、TASKS 或完成证据；每轮先按 START-HERE 检查最新主线。 |
-| 双线融合、隔离预拼与已确认的六岗分工 | [固定四批候选索引](https://github.com/weiyu199173/KouWen/tree/91d1be2b058455ec1786399fc3b1403c6b259822/experiments/puzzle-assembly)、[感知预拼](https://github.com/weiyu199173/KouWen/commit/bd566c1c212126fefdc9e13253b529a15ca61c04)、[记忆与交付预拼](https://github.com/weiyu199173/KouWen/commit/754b91462010c48a3bd12996b3d99443eb48c79b)、[阶段 2 已确认分工](STAGE2-TEAM-PROPOSAL-20261223.md)。独立分支的候选/合成契约不是已接主线；六岗分工已经负责人确认。 |
+| 双线融合、隔离预拼与历史六岗分工 | [固定四批候选索引](https://github.com/weiyu199173/KouWen/tree/91d1be2b058455ec1786399fc3b1403c6b259822/experiments/puzzle-assembly)、[感知预拼](https://github.com/weiyu199173/KouWen/commit/bd566c1c212126fefdc9e13253b529a15ca61c04)、[记忆与交付预拼](https://github.com/weiyu199173/KouWen/commit/754b91462010c48a3bd12996b3d99443eb48c79b)、[阶段 2 已确认分工](STAGE2-TEAM-PROPOSAL-20261223.md)。独立分支的候选/合成契约不是已接主线；六岗是当时确认的历史安排，当前三名原生子智能体及优先级以 TASKS 为准。 |
 | 固定证据与迁移 | [FLAGSHIP-AUDIT](FLAGSHIP-AUDIT.md)、[DSH-CHECKPOINT](DSH-CHECKPOINT.md)、[KOUWEN-MIGRATION](KOUWEN-MIGRATION.md)、[FREEFALL-FUSION](FREEFALL-FUSION.md)：保留实际来源、当前 probe 及失败反例。早期报告以冻结原文索引 |
 | 保留的旧入口 | [CORE-STATUS](CORE-STATUS.md)、[CORE-ROADMAP](CORE-ROADMAP.md)、[BLACKHOLE-ACCEPTANCE-DELIVERY](BLACKHOLE-ACCEPTANCE-DELIVERY.md)、[BLACKHOLE-DESKTOP-REQUIREMENTS](BLACKHOLE-DESKTOP-REQUIREMENTS.md)、[HERMES-ASSISTANT-VALIDATION](HERMES-ASSISTANT-VALIDATION.md)、[LEGACY-USB-PREVIEW](LEGACY-USB-PREVIEW.md) 已缩为历史导航，原文不丢。 |
 | 旧路线、G/M 号报告与评测结果 | [逐文件清单](CLEANUP-20261222.md) 或冻结的 [docs 历史树](https://github.com/weiyu199173/KouWen/tree/54e2aece3c264460c35c49fd105273a4bf97a04c/docs)、[历史评测输出](https://github.com/weiyu199173/KouWen/tree/54e2aece3c264460c35c49fd105273a4bf97a04c/eval/results)。这些不是新任务或当前入口。 |

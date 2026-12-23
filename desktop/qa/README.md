@@ -1,5 +1,7 @@
 # 桌面版基础源码检查
 
+> 交互式开发须把真实原生可见切片的通过/失败与这里的源码检查、合成 PCM、模型回环分开记录。按 [现在的目标与实际断点](../../TASKS.md) 及 [原宠实际反馈](../../docs/PROJECT-STATUS.md)，用户本人操作发现未能识别或者状态没显示则保留失败，不得以模拟成功覆盖。
+
 **现行首发以 CORE/TASKS 为准：Windows 11、macOS 同等优先，Linux 持续支持。** [历史 Linux 跨窗写入与重启读回验收](https://github.com/weiyu199173/KouWen/blob/54e2aece3c264460c35c49fd105273a4bf97a04c/docs/LINUX-FIRST.md)仅用作固定专项复现；Ubuntu GNOME/XWayland 原生浮球 UI 及虚构简报、指认的限定实测见 [Linux 原生入口与实证](../native/linux-overlay.md)；不扩大任何真实设备范围。实际新路径与验收参见[主线实证状态](../../docs/PROJECT-STATUS.md)及[当前任务](../../TASKS.md)。
 
 从仓库根目录用 CPython 3.12 运行：

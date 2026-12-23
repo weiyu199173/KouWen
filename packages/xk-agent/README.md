@@ -1,5 +1,7 @@
 # 虚空叩问主 Agent · 桌宠多轮文字与独立单轮图文
 
+> 普通 DSH 启动和此处 CLI 仍以文字/独立图文的明确权限为界，不因 Host 已有 [受控连续语音接缝](../../docs/experiments/PREP-NATIVE-CONTINUOUS-VOICE-HOST-20261224.md) 开启麦克风、真实视觉或输入。语音全任务生命周期与临时静音/停止按 [CORE R2](../../CORE.md#r2--实时感知和操作)，不另引 NOCA agent 或开第二模型分类服务。
+
 Node.js 24.22.3 或满足 package.json 引擎范围的版本。在本目录运行：
 
 ```sh

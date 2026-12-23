@@ -1,5 +1,7 @@
 # 虚空叩问：原生桌面验收
 
+> 原生目标交互更新见 [CORE R2](../../CORE.md#r2--实时感知和操作) 和 [交互契约](../../docs/PET-INTERACTION-ALIGNMENT-20261224.md)：实际操控持续高亮/顶部左临时静音恢复和右 Stop，结束回待命，小固定状态条与球位置独立。真实窗口层级、点击穿透、麦释放、任务继续/停止/撤权、系统安全界面优先逐平台实测；当前是目标，不称已接真实控制。
+
 现行产品与平台验收只按 [CORE](../../CORE.md) 和 [TASKS](../../TASKS.md)；[旧首版规格](../../docs/BLACKHOLE-DESKTOP-REQUIREMENTS.md)仅历史对照。本页是原生窗口源码验证；现有 `desktop.host --native` 不接默认原生计算器或编辑器执行器。进程证据不能代替窗口实测，HTML 样张、模拟或交叉编译也不能代替真机。
 
 - 源码启动入口：`python -m desktop.host --native`，使用同一个助手档案及网页版的拟人小黑洞素材。工程依赖见 [requirements.txt](requirements.txt)，Windows/macOS 工程依赖建议在普通用户的独立 Python 环境准备；Linux 使用已有系统 Python GTK3/WebKitGTK 4.1/XShape，见[当前入口](linux-overlay.md)。这不是签名安装包。

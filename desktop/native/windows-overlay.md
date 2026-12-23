@@ -1,5 +1,7 @@
 # Windows 原生小黑洞 · 工程接入
 
+> 最新真实操控状态、顶部临时静音/停止与固定小状态条见 [交互契约](../../docs/PET-INTERACTION-ALIGNMENT-20261224.md)。当前平台未验证对应真实操控/窗口层级、麦克风释放、恢复和结束回待命，不能沿用 Linux 合成/预览认定交付；按 [当前任务](../../TASKS.md) 与 NOCA 平台适配对照窄片复用。
+
 宿主启动现有本机 HTTP 服务后，在主线程调用 `desktop.native.windows_overlay.run(server)`。配置依赖见 `desktop/native/requirements.txt`；Windows 计算器的 UIA 依赖另见 `desktop/execution/requirements-native.txt`。用户打开的是现有同一套对话、确认、提醒界面，不是另一个会话或外部浏览器。关闭对话窗口只收起，不退出；右键小黑洞或系统托盘菜单可直接叫停/退出。托盘是独立于 WebEngine 和模型的停止入口，仍要等执行器确认；不会把“发出了停止”当成“已停止”。
 
 共享的[轻量桌宠界面](../../docs/PET-INTERACTION-ALIGNMENT-20261224.md)已由源码接线，但 Windows 本轮未复测真实窗口/焦点/权限；旧计算器是历史专用对照，非当前 Host 默认能力。Linux 原生证据不能代替本平台。

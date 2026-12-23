@@ -1,5 +1,7 @@
 # 观察时间轴 · 工程复核
 
+> 本页旧观察、草稿、重复唤醒和各自停止操作的步骤属于只读时间轴/独立试指工程入口，不是正式持续语音操作。当前跨模态证据和用户操作状态按 [CORE R2](../CORE.md#r2--实时感知和操作) 及 [PROJECT-STATUS](../docs/PROJECT-STATUS.md) 核对；未获真实范围不采集、输入或外发。
+
 [历史整屏观察和监督操作对照](https://github.com/weiyu199173/KouWen/blob/54e2aece3c264460c35c49fd105273a4bf97a04c/docs/SUPERVISED-HERMES.md)。选整屏后可在同一显示器内切换应用。整屏监督模式同时开麦，本页不会执行计算器指令，请全程在场。以下单窗口用例继续适用。
 
 [历史 G01、G03、G04 进展与复现](https://github.com/weiyu199173/KouWen/blob/54e2aece3c264460c35c49fd105273a4bf97a04c/docs/POINTING-I.md)。开启临时转写时，首份非空部分稿会撤下旧试指高亮。受控浏览器指向和本地交付撤权仍为独立实验。

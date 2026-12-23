@@ -1,5 +1,7 @@
 # Freefall 提取与 DSH 融合记录
 
+> 本页保留独立 Freefall 融合证据。2026-12-24 实际评估的 [NVIDIA NOCA](NOCA-REUSE-ASSESSMENT-20261224.md) 同样按窄片缺口加入融合线；两者各固定原版本和许可，不把来源评估、预拼或旧模型运行时直接当已实现功能。
+
 ## 边界与基线
 
 - KouWen 基线：`8177682c1a06b52df408f05aa280922cfac941c1`，仅在公开 KouWen 开发。原 xukong-kouwen 只读。
