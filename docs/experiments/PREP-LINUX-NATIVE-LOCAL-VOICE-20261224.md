@@ -105,3 +105,37 @@ scriptedCloses=1,realMic=false`；若确实点击领取 `draftTakes=1`。
 下一步：独立实机原宠公开音源验收、同原VoiceController/PointSpeechReader 的实际
 owner/原 task/revision/语音-指针时钟接线；真实麦只在授权明确的自有音源环境测试，
 真语音直接DSH和设备不得因本轮早开放。
+
+## 独立真窗公开音源实机复验（2026-12-24）
+
+冻结候选 [eb1ed306](https://github.com/weiyu199173/KouWen/commit/eb1ed306d12a0de68043c0fc1abd0a1d8e7fe5da)
+tree `af8c996123826673668855201046bf60df41117e`；独立 B 岗在实际 Ubuntu
+GNOME/Wayland 经 XWayland 的原宠自有窗口测试。原 Git 代理未取到新公开提交，
+以已公开 b453cdc → 候选的精确 binary patch 单独临时工作树复原
+（SHA-256 `c547e7724c0f3712496dcb6316efecd86d384ff2a2b9a1b36c48f9dd8db4d915`，
+云和本机实际 Git tree 均等于 af8c996），不改本人正式工作区。
+资产与锁版本哈希核验独立通过，无窗 self-check 同样全真，无真实麦或全局安装。
+
+- 第一轮独立 GUI QA 在原DOM/状态尚未初始化即查询，读 null/TypeError；
+  本轮没有原按钮点击、实际脚本开麦或ASR、任务、真人麦，独立原窗关闭。
+  此项失败记录保留；不能凭失败归因候选语音路径，因为原入口尚未触发。
+  经主控批准仅修 QA 等待原状态明确 configured/ready 的时序，同一冻结代码树
+  **唯一一次**定向复验。
+- 实际原生点击原球、独立麦按钮。初始 configured/off 未采音；原窗真实看见
+  「公开音源演练（未使用真实麦克风）」、待唤醒、「请说指令」、
+  「临时转写（未发送）」（自有窗口 XComposite 非透明像素见证）、识别中、
+  待核对最终听写草稿。唤醒仍是明确替身，公开0.wav确实走本机锁版CPU识别。
+- 实际点击键盘短框、原「填入听写」；领取一次、填入文本与固定公开识别结果完全相等
+  （不保存/公布正文），没有点击发送、没有真实任务。真实右键原生 Gtk 菜单点击
+  「关闭本机语音」，原麦按钮实际恢复 `aria-pressed=false` /「开启本机语音」。
+- 该轮原 launcher 最终脱敏回执：`scriptedWake=1`、`actualOfflineDecodes=1`、
+  `partialObserved=true`、`draftObserved=true`、`draftTakes=1`、
+  `taskObserved=false`、`fixtureError=false`、`scriptedOpens=1`、
+  `scriptedCloses=1`、`realMic=false`；自有窗口映射0、原运行进程0。
+  这是真实桌面交互、原Host和真实离线识别（公开音源替身）的限定验收。
+- 非真人麦克风、真唤醒识别、真实录音权限、连续真实语音、实际发
+  送/模型/任务、全屏接管、所有平台或 R7 验收；真窗装载/renderer crash
+  切断仍只测过云信号回调，未在用户桌面制造崩溃。首轮失败和局部实证均不更改
+  2.2 红、2.3 黄、生产默认关闭及实际真实服务/设备另获准问题。主控可据此
+  整合代码，下一步按同一 DSH 委托/修订/轮的原真实本机回环继续，保持普通
+  原生 voice 与 DSH/Team 独立权限门。
