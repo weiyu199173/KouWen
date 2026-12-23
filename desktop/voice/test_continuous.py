@@ -109,6 +109,17 @@ class VoiceSource(unittest.TestCase):
         self.assertEqual((d.device.names().count("open"),d.device.names().count("close")),(1,1))
         self.assertFalse(s.current(token));self.assertFalse(s.attend(token))
 
+    def test_acoustic_followup_still_rejected_by_strict_control_source(self):
+        d,s,e=self.make(decode=lambda pcm:"你好口问，打开虚构应用",
+                        kws=lambda pcm:AcousticWake("你好叩问",.1,.6,1.0))
+        token=self.start(s,e)
+        d.utterance()
+        self.assertTrue(wait(lambda:any(x[0]=="incomplete" for x in e)))
+        self.assertEqual([x[-1] for x in e if x[0]=="incomplete"],["no_wake"])
+        self.assertFalse(any(x[0] in ("wake","final") for x in e))
+        self.assertTrue(s.current(token));s.stop()
+        self.assertTrue(s.join(1))
+
     def test_wake_agreement_same_sentence_tail_then_natural_followup(self):
         texts=iter(["不要说你好叩问","你好，叩问，帮我写标题","继续缩短一点","叩问，帮我"])
         seen=[]

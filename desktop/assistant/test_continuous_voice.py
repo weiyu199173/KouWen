@@ -43,7 +43,7 @@ class ContinuousHost(unittest.TestCase):
             time.sleep(.02)
         self.fail('original continuous fixture did not settle')
 
-    def make(self,mode='control'):
+    def make(self,mode='control',**options):
         def decide(m,text,task):
             # This explicitly synthetic label is NOT natural-language
             # understanding or provider authorization.
@@ -56,7 +56,7 @@ class ContinuousHost(unittest.TestCase):
             self.stops+=1;self.live=False
         session=ContinuousFixtureSession(self.h,mode=mode,authorized=True,decide=decide,allows=allows,
             source_current=current,start_source=lambda deadline:self.starts.append(deadline) or True,stop_source=stop,release_known=lambda:True,standby_source=lambda src:self.standbys.append(src) or True,
-            attend_source=lambda src:self.attended.append(src) or True)
+            attend_source=lambda src:self.attended.append(src) or True,**options)
         self.addCleanup(lambda:(session.withdraw(),session.join(3)))
         self.assertFalse(session.capture_view()['active'])
         self.assertFalse(session.on_open(self.source,time.monotonic()+20))
@@ -92,6 +92,49 @@ class ContinuousHost(unittest.TestCase):
         self.assertEqual([e['stage'] for e in state['dshTextTurn']['events']],
                          ['accepted','handoff','sdk_received','model_step','text_formed','reply'])
         return self.h._dsh_task
+
+    def test_idle_bare_wake_same_source_two_cycles_and_never_ends_admitted_task(self):
+        offset=[0.]
+        def clock():return time.monotonic()+offset[0]
+        def idle(source,confirm):
+            if not confirm():return False
+            self.standbys.append(source);return True
+        s=self.make(idle_seconds=5.,idle_standby_source=idle,clock=clock)
+        self.wake(s,1)
+        self.assertEqual(s.view()['acousticWakes'],1)
+        self.assertIsNone(self.h._dsh_task)
+        offset[0]+=6
+        self.wait(lambda:s.view()['idleReturns']==1)
+        self.assertFalse(s.view()['awake']);self.assertTrue(s.view()['listening'])
+        self.assertTrue(s.view()['controlAuthorized'])
+        self.assertEqual(len(self.starts),1);self.assertEqual(self.stops,0)
+        self.assertFalse(s.on_final(self.source,1,1.9,2.8,'迟到的正文'))
+        self.wake(s,2,'虚构任务甲')
+        task=self.completed(1)
+        self.assertEqual(s.view()['acousticWakes'],2)
+        offset[0]+=6
+        time.sleep(.15)
+        self.assertTrue(s.view()['awake']);self.assertIs(self.h._dsh_task,task)
+        self.assertEqual(s.view()['idleReturns'],1)
+        self.assertEqual(len(self.server.calls),1)
+
+    def test_idle_cas_loses_to_new_real_onset_and_does_not_retire_source(self):
+        offset=[0.]
+        waiting,release=Event(),Event()
+        def idle(source,confirm):
+            waiting.set();release.wait(3)
+            return confirm()
+        s=self.make(idle_seconds=5.,idle_standby_source=idle,clock=lambda:time.monotonic()+offset[0])
+        self.addCleanup(release.set)
+        self.wake(s,1)
+        offset[0]+=6
+        self.assertTrue(waiting.wait(3))
+        self.speak(s,2,'虚构任务甲')
+        release.set()
+        task=self.completed(1)
+        self.assertIs(self.h._dsh_task,task)
+        self.assertEqual(s.view()['idleReturns'],0)
+        self.assertTrue(s.view()['awake']);self.assertEqual(self.stops,0)
 
     def test_two_auto_utterances_same_root_then_exact_local_stop(self):
         session=self.make()
@@ -174,6 +217,10 @@ class ContinuousHost(unittest.TestCase):
         self.assertFalse(session.on_final(self.source,1,1.9,2.8,'虚构任务甲'))
         weak=decide_wake('你好叩问，虚构任务甲',None,require_acoustic=False)
         self.assertFalse(session.on_wake(self.source,1,1.9,2.8,weak))
+        acoustic_only=decide_wake('你好口问，打开虚构应用',AcousticWake('你好叩问',.1,.6,1.0))
+        self.assertEqual(acoustic_only.source,'acoustic_followup')
+        self.assertIsNone(acoustic_only.command)
+        self.assertFalse(session.on_wake(self.source,1,1.9,2.8,acoustic_only))
         self.assertTrue(session.on_incomplete(self.source,1,'standby'))
         self.assertEqual(self.server.calls,[])
         self.wake(session,2)  # no tail, no model call
