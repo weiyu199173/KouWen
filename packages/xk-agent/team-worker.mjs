@@ -4,6 +4,7 @@ import { createInterface } from 'node:readline'
 import { mkdtemp,rm,statfs } from 'node:fs/promises'
 import { join } from 'node:path'
 import { prepareTeamSession,runTeamRoot } from './team-session.mjs'
+import { publishTeamReply } from './team-reply.mjs'
 const apiKey=process.env.DEEPSEEK_API_KEY
 if(process.argv.length!==2||process.env.XK_DSH_NATIVE_TEXT_ONLY!=='1'||
    process.env.XK_DSH_TEAM_CLOUD_APPROVED!=='1'||!apiKey?.trim()||apiKey.trim()==='offline-fixture'||
@@ -32,9 +33,9 @@ try{
     const session=await prepareTeamSession({home,owner,source:'deepseek_team',apiKey,consent:'exact-local-goal-and-cost'})
     const say=frame=>{if(!stop.signal.aborted)process.stdout.write(JSON.stringify({...metadata,...frame})+'\n')}
     const result=await runTeamRoot(session,{goal:t.goal,signal:stop.signal,onSnapshot:team=>say({kind:'team_progress',team})})
-    if(result.answer&&result.projection.status==='team-complete'&&!result.answer.includes(apiKey.trim()))
-      say({kind:'suggestion',text:result.answer})
-    else say({kind:'team_failure'})
+    await publishTeamReply(result,apiKey,async()=>{
+      await rm(home,{recursive:true,force:true,maxRetries:3});home=undefined
+    },say)
   }
 }catch{
   if(metadata&&!stop.signal.aborted)process.stdout.write(JSON.stringify({...metadata,kind:'team_failure'})+'\n')
