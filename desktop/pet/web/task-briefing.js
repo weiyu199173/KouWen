@@ -41,6 +41,20 @@
       r.taskKind==='editor_draft'&&(r.evidence==='native-editor-readback'||
         r.app==='X11OwnedDraft'&&r.evidence==='owned-x11-pixel-readback'));
   }
+  // The exact native Host records an accepted text turn; generic thinking,
+  // error or ordinary chat must never update an unrelated older DSH card.
+  function textFact(s) {
+    const t=s?.dshTask,p=s?.dshTextTurn;
+    if(s?.dshTextOnly!==true||s.replyRefreshPending===true||s.dshPreview!=null||
+       s.taskId!==null||s.receiptCurrent!==false||!t||t.paused!==false||
+       !isId(t.taskId,ID32)||!isRevision(t.revision)||!p||p.taskId!==t.taskId||
+       p.revision!==t.revision||!isRevision(p.turn))return null;
+    if((p.status==='waiting'&&s.phase==='thinking'&&s.replySource==null)||
+       (p.status==='reply'&&s.phase==='done'&&s.replySource==='dsh_text_reply')||
+       (p.status==='failed'&&s.phase==='error'&&s.replySource==='dsh_text_failed'))
+      return {taskId:t.taskId,revision:t.revision,turn:p.turn,status:p.status};
+    return null;
+  }
   function project(s) {
     if(!s||typeof s!=='object'||s.replyRefreshPending===true)return null;
     // A local phase (including ordinary help/chat "done") cannot complete a
@@ -53,11 +67,16 @@
       // preview projection. Its same-task text reply is still a text reply,
       // never inferred from generic done, a model claim, or preview metadata.
       if(s.dshTextOnly===true){
-        if(p==null&&s.taskId===null&&s.receiptCurrent===false&&s.replySource==='dsh_text_reply'&&s.phase==='done')
-          return card('text-reply',[s.dshTextReceiver==='local_fixture'?'本机虚构回环文字答复已返回；不是实际模型或电脑操作回执。':'文字答复已返回；不是工具或电脑操作回执。',true]);
-        if(p==null&&s.taskId===null&&s.phase==='thinking')
-          return card('text-wait',['正在等待 DSH 文字建议；不授权电脑操作。',false]);
-        return card('unconfirmed',['本机仅文字委托；当前答复未核实。',false]);
+        const f=textFact(s);
+        if(!f)return null; // do not replace a text receipt with generic chat
+        const fixture=s.dshTextReceiver==='local_fixture';
+        const labels={
+          waiting:['text-wait','DSH 等待文字答复',[fixture?'本机已接收测试文字，等待本机回环答复。':'本机已接收任务，正在等待 DSH 文字答复；不代表服务已收到。',true]],
+          reply:['text-reply','DSH 文字答复已返回',[fixture?'本机虚构回环文字答复已返回；不是实际模型或电脑操作回执。':'文字答复已返回；不是工具或电脑操作回执。',true]],
+          failed:['text-failed','DSH 文字未返回',['未取得完整文字答复，可能已发送；请先查看详情，不要重复发送。',true]]
+        };
+        const [status,title,description]=labels[f.status];
+        return {...make('dsh',t.taskId,t.revision,status,title,description),turn:f.turn};
       }
       if(p&&p.taskId===t.taskId&&p.revision===t.revision&&known(preview,p.status)){
         if(p.status==='ready'&&s.replySource==='dsh_text_reply'&&s.phase==='done')
@@ -166,7 +185,9 @@
       if(!r){
         r={...fact,key:k,ordinal:++ordinal,closed:false,left:ttl};
         records.set(k,r);
-      }else if(r.status!==fact.status){
+      }else if((fact.turn??0)<(r.turn??0)&&fact.turn!==undefined){
+        currentKey=null;fill();return true; // delayed older turn on same revision
+      }else if(r.status!==fact.status||r.turn!==fact.turn){
         // A changed progress message replaces the same card but does not
         // restart its animation or revive an expired/dismissed temporary
         // message. A genuinely new fixed event still deserves notification.
@@ -190,16 +211,17 @@
       const current=r.key===currentKey;
       const historical=current||
         (r.kind==='local'&&Object.hasOwn(finalLocal,r.status)||
-         r.kind==='dsh'&&['text-reply','previewed','expired','cancelled','unavailable','paused','revoked'].includes(r.status));
+         r.kind==='dsh'&&['text-reply','text-failed','previewed','expired','cancelled','unavailable','paused','revoked'].includes(r.status));
       // These are observations within this page, not task ledger rows.
       // No authorization/review ticket, original text or project content is
       // retained. An old pending hint must not look like current authority.
       return Object.freeze({
         key:r.key,kind:r.kind,taskId:r.taskId,revision:r.revision,ordinal:r.ordinal,
+        ...(r.turn!==undefined?{turn:r.turn}:{}),
         remainingMs:r.fixed?null:Math.max(0,r.left),
         progress:r.fixed?0:Math.max(0,Math.min(1,1-r.left/ttl)),
         rate:rates.get(r.key)||0,
-        status:historical?r.status:'stale',title:r.title,
+        status:historical?r.status:'stale',title:historical||r.turn===undefined?r.title:'DSH 状态待核对',
         summary:historical?(current?r.summary:'曾观察：'+r.summary):'该任务已不在本页当前状态中；需重新核对，旧授权不再作为依据。',
         fixed:r.fixed,current
       });
@@ -233,6 +255,7 @@
       if(!r||r.kind!=='dsh'||!owner||r.taskId!==owner.taskId||r.revision!==owner.revision||
          r.status==='revoked')return false;
       r.status='revoked';r.summary='本机已撤销此委托；先前送达的请求或操作仍需核对。';
+      if(r.turn!==undefined)r.title='DSH 委托已撤销';
       r.fixed=true;r.closed=false;r.left=ttl;
       if(currentKey===key)currentKey=null;
       // Do not allow a stale later poll to resurrect this exact revision.
@@ -243,7 +266,7 @@
     // bridge must keep its read sequence increasing, including reconnect.
     return Object.freeze({ingest,view,admit,dismiss,select,confirmDshRevoked,reset:clear});
   }
-  const api=Object.freeze({create});
+  const api=Object.freeze({create,textFact});
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.XukongTaskBriefing=api;
 })(globalThis);

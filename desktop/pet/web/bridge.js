@@ -383,7 +383,8 @@
             if(payload.kind==='text'&&receipt.dshDisplay==='not_connected')result={dshDisplay:'not_connected'};
             else if(payload.kind==='text'&&/^[a-f0-9]{32}$/.test(receipt.dshDisplay?.taskId)&&
               Number.isSafeInteger(receipt.dshDisplay.revision)&&receipt.dshDisplay.revision>0)
-              result={dshDisplay:{taskId:receipt.dshDisplay.taskId,revision:receipt.dshDisplay.revision}};
+              result={dshDisplay:{taskId:receipt.dshDisplay.taskId,revision:receipt.dshDisplay.revision},
+                      ...(Number.isSafeInteger(receipt.dshTextTurn)&&receipt.dshTextTurn>0?{dshTextTurn:receipt.dshTextTurn}:{})};
 
           }
           else{

@@ -18,6 +18,35 @@
     Number.isSafeInteger(value.revision)&&value.revision>0?Object.freeze({taskId:value.taskId,revision:value.revision}):null;
   const sameDsh=(a,b)=>Boolean(a&&b&&a.taskId===b.taskId&&a.revision===b.revision);
   let acceptedDsh=null, readyDsh=null, nativeDshTextOnly=false, nativeDshFixture=false;
+  let nativeTextFact=null, nativeTextSummary=null, pendingTextBrief=null, nativeTextHigh=0;
+  const sameTextTurn=(a,b)=>sameDsh(a,b)&&Number.isSafeInteger(a.turn)&&a.turn===b.turn;
+  function localTextSummary(text){
+    // A current-window label, never task history, a model-generated title,
+    // a new network request or storage. Conceal recognizably sensitive text
+    // rather than putting possible credentials/links into a floating notice.
+    const goal=text.replace(/^DSH\s+(?:新任务\s+|改口\s+)?/iu,'').trim();
+    if(!goal||/[\x00-\x1f\x7f]|(?:密码|口令|密钥|令牌|验证码|私钥|凭据|password|secret|bearer|api[ _-]?key|token|https?:|@|\b(?:sk|pk|ghp|gho|xox[baprs])-|[A-Za-z0-9_-]{16,}|\d{8,})/iu.test(goal))
+      return '';
+    const chars=Array.from(goal.replace(/\s+/gu,' '));
+    return chars.slice(0,20).join('')+(chars.length>20?'…':'');
+  }
+  function revealTextBrief(){
+    const pending=pendingTextBrief;
+    if(!pending)return;
+    if(performance.now()>=pending.expires||composerRevision!==pending.revision||
+       composerLife!==pending.life||document.hidden||composing||textAttempt||$('message').value||
+       $('panel').hidden||petView!=='keyboard'||!nativeDshTextOnly||
+       nativeTextHigh>pending.owner.turn){
+      pendingTextBrief=null;return;
+    }
+    if(!sameTextTurn(pending.owner,nativeTextFact))return;
+    pendingTextBrief=null;
+    nativeTextSummary={...pending.owner,summary:pending.summary};
+    listSignature='';
+    // Only this unchanged, acknowledged short-input view closes. Do not
+    // focus the orb, open a panel, or turn text into permission/operation.
+    shortcuts=false;panel(false,false);
+  }
   const receivedText='本机助手已确认接收。执行结果以状态回执为准。';
   const readyText='本机已收到；请打开详情，核对看屏委托。尚未授权或执行。';
   const textOnlyNotice='DSH 前缀才发送文字和当前 DSH 对话给 DeepSeek，可能计费及留存。不看屏、不录音、不操作电脑。';
@@ -79,7 +108,7 @@
         '本机记录当前不可核对，不会显示另一项任务的正文。';
       if(card?.current&&proof){
         if(card.kind==='dsh'&&sameDsh(card,proof.dsh)){
-          owner=proof.dshText?'current':'dsh-summary';
+          owner=proof.dshText&&(!nativeDshTextOnly||sameTextTurn(card,proof.textTurn))?'current':'dsh-summary';
           if(owner==='dsh-summary')text=briefTitle(card)+'：'+card.summary+'。下方只显示本次委托核对；对应完整对话当前不可核对。';
         }else if(card.kind==='local'&&card.taskId===proof.local)owner='current';
       }
@@ -93,10 +122,12 @@
   function observeDetailEvidence(s){
     if(!split)return;
     const dsh=dshWitness(s.dshTask);
-    const dshText=!!dsh&&s.replySource==='dsh_text_reply'&&s.phase==='done'&&s.receiptCurrent===false;
+    const textTurn=window.XukongTaskBriefing?.textFact(s);
+    const dshText=s.dshTextOnly===true?!!textTurn:
+      !!dsh&&s.replySource==='dsh_text_reply'&&s.phase==='done'&&s.receiptCurrent===false;
     const local=typeof s.taskId==='string'?s.taskId:
       s.receiptCurrent===true&&typeof s.receipt?.taskId==='string'?s.receipt.taskId:null;
-    detailEvidence={dsh,dshText,local};
+    detailEvidence={dsh,dshText,local,textTurn};
     paintBoundDetail();
   }
   function syncShortcuts(){
@@ -145,7 +176,8 @@
     else if(focus&&mode==='settings')$('appearance-title').focus({preventScroll:true});
     if(mode!=='keyboard')$('panel-scroll').scrollTop=0;
   }
-  const briefTitle=c=>c.title+' · 本窗 '+c.ordinal+(c.revision===null?'':' / 修订 '+c.revision);
+  const briefTitle=c=>c.title+(c.current&&sameTextTurn(c,nativeTextSummary)&&nativeTextSummary.summary?
+    ' · '+nativeTextSummary.summary:'')+' · 本窗 '+c.ordinal+(c.revision===null?'':' / 修订 '+c.revision);
   function inspectCard(key){
     const card=briefModel?.select(key);
     if(!card)return;
@@ -295,13 +327,21 @@
     if(!briefModel)return;
     shownTask=Boolean(snapshot.dshTask||snapshot.taskId||
       (snapshot.receiptCurrent===true&&snapshot.receipt?.taskId));
+    const fact=window.XukongTaskBriefing.textFact(snapshot);
+    nativeTextFact=fact&&fact.turn>=nativeTextHigh?fact:null;
+    if(nativeTextFact)nativeTextHigh=nativeTextFact.turn;
+    if(nativeTextSummary&&!sameTextTurn(nativeTextSummary,nativeTextFact)){
+      nativeTextSummary=null;listSignature='';
+    }
     briefModel.ingest(snapshot,{scope:'this-window',sequence:++observationSequence},performance.now());
+    revealTextBrief();
     paintBriefs();
   }
   function forgetObservation(){
     if(briefModel)briefModel.reset();
     shownTask=false;
     detailEvidence=null;
+    nativeTextFact=nativeTextSummary=pendingTextBrief=null;
     if(split){$('task-history-detail').hidden=true;put('task-history-detail','');paintBriefs();}
   }
   if(split){
@@ -836,7 +876,10 @@
     }else if(voiceProof?.dshVoiceSource&&/^DSH\s+/iu.test(text))payload.voiceDraftId=voiceProof.id;
     const approvalAtSubmit=e.isTrusted&&!document.hidden&&document.hasFocus()&&!$('panel').hidden&&
       phase==='awaiting_approval'&&!decisionSent&&typeof taskId==='string'&&reviewID.test(taskId)?taskId:null;
-    const attempt=textAttempt={raw,revision:composerRevision,approvalAtSubmit,reviewContext};
+    pendingTextBrief=null;
+    const attempt=textAttempt={raw,revision:composerRevision,approvalAtSubmit,reviewContext,
+      life:composerLife,nativeBrief:split&&nativeDshTextOnly&&kind==='text'&&/^DSH\s+/iu.test(text)&&
+        e.isTrusted&&petView==='keyboard'&&!$('panel').hidden};
     approvalFocus=e.isTrusted&&!document.hidden&&document.hasFocus()&&document.activeElement===input&&!taskId&&
       !['awaiting_approval','acting','stopping','thinking'].includes(phase)?
       {attempt,revision:composerRevision,reviewTaskId:null,expires:performance.now()+3500}:null;
@@ -864,6 +907,11 @@
           acceptedDsh=dshWitness(receipt?.dshDisplay);
           composerStatus(receipt?.dshDisplay==='not_connected'?'已收到文字，但本机未连接 DSH 模型。没有发送给模型。':receivedText);
           showAcceptedDsh();
+          if(attempt.nativeBrief&&acceptedDsh&&Number.isSafeInteger(receipt?.dshTextTurn)&&receipt.dshTextTurn>0){
+            pendingTextBrief={owner:{...acceptedDsh,turn:receipt.dshTextTurn},life:attempt.life,
+              revision:composerRevision,summary:localTextSummary(attempt.raw),expires:performance.now()+4000};
+            revealTextBrief();
+          }
         }else{
           if(approvalFocus?.attempt===attempt)approvalFocus=null;
           composerStatus('先前提交的文字已确认接收，保留当前编辑。');

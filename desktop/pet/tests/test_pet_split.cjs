@@ -256,9 +256,9 @@ test('explicit native DSH text mode discloses receiver and projects only the sam
   assert.match($('message').getAttribute('placeholder'),/DeepSeek/);
   assert.deepEqual(previewArg,[null,null]);
   f.observe({phase:'thinking',taskId:null,dshTextOnly:true,receiptCurrent:false,detail:'waiting',
-    dshTask:{taskId,revision,paused:false}});
+    dshTask:{taskId,revision,paused:false},dshTextTurn:{taskId,revision,turn:1,status:'waiting'}});
   f.observe({phase:'done',taskId:null,receiptCurrent:false,dshTextOnly:true,replySource:'dsh_text_reply',
-    detail:'DSH 文字建议 · 虚构标题',dshTask:{taskId,revision,paused:false}});
+    detail:'DSH 文字建议 · 虚构标题',dshTask:{taskId,revision,paused:false},dshTextTurn:{taskId,revision,turn:1,status:'reply'}});
   assert.equal($('phase-name').textContent,'文字回复');
   assert.equal($('detail').dataset.verifiedResult,'false');
   assert.match($('keyboard-receipt').textContent,/虚构标题/);
@@ -283,9 +283,93 @@ test('native local SDK fixture is labelled fictional and never as a real DeepSee
   assert.match($('composer-status').textContent,/本机虚构.*未接真实模型/);
   assert.match($('message').getAttribute('placeholder'),/本机虚构/);
   f.observe({phase:'done',taskId:null,dshTextOnly:true,dshTextReceiver:'local_fixture',receiptCurrent:false,
-    dshTask:{taskId,revision,paused:false},replySource:'dsh_text_reply',detail:'本机虚构回环答复，非真实模型'});
+    dshTask:{taskId,revision,paused:false},dshTextTurn:{taskId,revision,turn:1,status:'reply'},replySource:'dsh_text_reply',detail:'本机虚构回环答复，非真实模型'});
   f.click('keyboard-close');
   const card=$('task-briefs').children[0];assert.ok(card);
   assert.match(card.children[0].children[1].textContent,/不是实际模型/);
   assert.equal(f.commands.length,0);
+});
+
+const nativeMode={phase:'idle',taskId:null,dshTextOnly:true,dshTextReceiver:'local_fixture',receiptCurrent:false};
+const nativeTask={taskId:'e'.repeat(32),revision:1,paused:false};
+function nativeState(status,turn=1,task=nativeTask){
+  return {...nativeMode,phase:status==='waiting'?'thinking':status==='reply'?'done':'error',
+    replySource:status==='waiting'?null:status==='reply'?'dsh_text_reply':'dsh_text_failed',
+    detail:status==='waiting'?'本机等待真实回环':status==='reply'?'合成文字答复':'本机未收到完整答复',
+    localReplyId:status==='waiting'?'a'.repeat(24):null,dshTask:task,
+    dshTextTurn:{taskId:task.taskId,revision:task.revision,turn,status}};
+}
+function nativeSubmit(f,text='DSH 给虚构蓝球写一段标题'){
+  f.observe(nativeMode);f.click('summon');f.click('pet-keyboard');
+  f.$('message').value=text;f.$('message').listeners.input();
+  f.$('composer').onsubmit({preventDefault(){},isTrusted:true});
+  assert.equal(f.commands.length,1);
+  return f.commands[0];
+}
+const turnAck=(turn=1,task=nativeTask)=>({dshDisplay:{taskId:task.taskId,revision:task.revision},dshTextTurn:turn});
+test('unchanged own native short input accepted then exact observed turn closes, shows named waiting and fixed reply without action',()=>{
+  const f=fixture(),{$}=f,cmd=nativeSubmit(f);
+  cmd.hostAck('accepted',turnAck());
+  assert.equal($('panel').hidden,false); // no matching readback yet
+  f.observe(nativeState('waiting'));
+  assert.equal($('panel').hidden,true);
+  assert.equal($('task-briefs').hidden,false);
+  const row=$('task-briefs').children[0],title=row.children[0].children[0];
+  assert.match(title.textContent,/等待文字答复.*虚构蓝球/);
+  assert.equal($('stop').hidden,false);
+  f.step(60000);assert.equal($('task-briefs').children[0],row); // waiting remains readable
+  f.observe(nativeState('reply'));
+  assert.equal($('task-briefs').children[0],row);
+  assert.equal(row.dataset.fixed,'true');
+  assert.match(title.textContent,/文字答复已返回.*虚构蓝球/);
+  assert.match(row.children[0].children[1].textContent,/不是实际模型或电脑操作/);
+  row.children[0].onclick({isTrusted:true});
+  assert.equal($('panel').dataset.detailOwner,'current');
+  assert.equal($('detail').textContent,'合成文字答复');
+  assert.equal($('detail').dataset.verifiedResult,'false');
+  row.children[1].onclick({isTrusted:true});assert.equal(f.commands.length,1);
+});
+test('exact snapshot may arrive before ack; same revision wrong turn or unrelated source cannot close or claim reply',()=>{
+  const f=fixture(),{$}=f,cmd=nativeSubmit(f);
+  f.observe(nativeState('waiting',1));
+  assert.equal($('panel').hidden,false);
+  cmd.hostAck('accepted',turnAck(2));
+  assert.equal($('panel').hidden,false);
+  f.observe({...nativeState('reply',2),replySource:'local_chat'});
+  assert.equal($('panel').hidden,false);
+  f.observe(nativeState('reply',2));
+  assert.equal($('panel').hidden,true);
+  assert.match($('task-briefs').children[0].children[0].children[0].textContent,/文字答复已返回/);
+  assert.equal(f.commands.length,1);
+});
+test('native failure fixed on exact turn, detail readable; sensitive summary suppressed; ordinary help never becomes own DSH result',()=>{
+  const f=fixture(),{$}=f,cmd=nativeSubmit(f,'DSH 假设 API key is SAMPLE_PRIVATE_VALUE');
+  f.observe(nativeState('waiting'));cmd.hostAck('accepted',turnAck());
+  f.observe(nativeState('failed'));
+  const row=$('task-briefs').children[0];
+  assert.equal(row.dataset.fixed,'true');
+  assert.match(row.children[0].children[0].textContent,/DSH 文字未返回/);
+  assert.doesNotMatch(row.children[0].children[0].textContent,/SAMPLE_PRIVATE_VALUE/);
+  assert.match(row.children[0].children[1].textContent,/不要重复发送/);
+  row.children[0].onclick({isTrusted:true});
+  assert.equal($('panel').dataset.detailOwner,'current');
+  assert.equal($('detail').textContent,'本机未收到完整答复');
+  f.observe({...nativeState('reply',2),replySource:'local_chat',detail:'普通帮助',dshTextTurn:undefined});
+  assert.notEqual($('panel').dataset.detailOwner,'current');
+  assert.equal(f.commands.length,1);
+});
+test('late native ack never closes edited/newly reopened/other pane, timeout or newer task; no automatic retry',()=>{
+  for(const action of ['edit','reopen','tasks','timeout','newer']){
+    const f=fixture(),{$}=f,cmd=nativeSubmit(f);
+    if(action==='edit'){$('message').value='新的本地编辑';$('message').listeners.input();}
+    if(action==='reopen'){f.click('keyboard-close');f.click('pet-keyboard');}
+    if(action==='tasks')f.api.openTasks();
+    if(action==='newer')f.observe(nativeState('waiting',2,{...nativeTask,taskId:'f'.repeat(32)}));
+    cmd.hostAck(action==='timeout'?'timeout':'accepted',turnAck());
+    f.observe(nativeState('waiting',action==='newer'?2:1,action==='newer'?{...nativeTask,taskId:'f'.repeat(32)}:nativeTask));
+    assert.equal($('panel').hidden,false,action);
+    if(action==='edit')assert.equal($('message').value,'新的本地编辑');
+    if(action==='timeout')assert.match($('composer-status').textContent,/不要重复发送/);
+    assert.equal(f.commands.length,1);
+  }
 });

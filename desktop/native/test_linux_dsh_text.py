@@ -26,6 +26,10 @@ from desktop.assistant.test_dsh import Messages, SDK
 class Receiver(Messages):
     def do_POST(self):
         self.server.routes.append(("POST", self.path))
+        if getattr(self.server,"failed",False):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_error(503)
+            return
         super().do_POST()
 
     def do_GET(self):
@@ -165,6 +169,8 @@ class LinuxNativeText(TestCase):
                 self.assertNotIn("dshPreview",state)
                 witness=ack["dshDisplay"]
                 self.assertEqual(witness, {k:state["dshTask"][k] for k in ("taskId","revision")})
+                self.assertEqual(ack["dshTextTurn"],i+1)
+                self.assertEqual(state["dshTextTurn"],{**witness,"turn":i+1,"status":"reply"})
                 if i==0:first=witness
                 else:self.assertEqual(witness,first)
                 self.assertEqual(len(api.calls),i+1)
@@ -196,6 +202,7 @@ class LinuxNativeText(TestCase):
             ack=self.request(server,"text",text="DSH 虚构等待然后停止")
             self.assertTrue(api.pending.wait(12))
             witness=ack["dshDisplay"]
+            self.assertEqual(self.request(server)["dshTextTurn"],{**witness,"turn":3,"status":"waiting"})
             workers.append(chosen[0]._process)
             self.request(server,"dsh_stop",**witness)
             api.release.set()
@@ -203,6 +210,7 @@ class LinuxNativeText(TestCase):
             while time.monotonic()<end and core._local_reply is not None:time.sleep(.05)
             state=self.finish(server)
             self.assertNotEqual(state["replySource"],"dsh_text_reply")
+            self.assertNotIn("dshTextTurn",state)
             self.assertNotIn("撤回后的迟到虚构答复",state["detail"])
             self.assertFalse(state["receiptCurrent"])
             self.assertNotIn("dshPreview",state)
@@ -215,6 +223,30 @@ class LinuxNativeText(TestCase):
             self.assertIsNotNone(proc)
             proc.wait(timeout=5)
         self.assertEqual(api.routes,[("POST","/v1/messages")]*3)
+
+    @skipUnless(SDK.is_dir() and shutil.which("node"),"install locked xk-agent SDK")
+    def test_native_exact_failed_turn_and_unrelated_local_help_are_distinct(self):
+        api=self.enterContext(ThreadingHTTPServer(("127.0.0.1",0),Receiver))
+        api.routes=[];api.failed=True
+        thread=Thread(target=api.serve_forever,args=(.02,),daemon=True)
+        thread.start()
+        self.addCleanup(lambda:(api.shutdown(),thread.join(2)))
+        def factory(key,**kwargs):
+            return DshGateway(key,fixture_port=api.server_port,**kwargs)
+        def runner(server):
+            ack=self.request(server,"text",text="DSH 虚构失败任务")
+            failed=self.finish(server)
+            self.assertEqual(failed["phase"],"error")
+            self.assertEqual(failed["replySource"],"dsh_text_failed")
+            self.assertEqual(failed["dshTextTurn"],{**ack["dshDisplay"],"turn":ack["dshTextTurn"],"status":"failed"})
+            self.assertIn("没有自动重试",failed["detail"])
+            self.assertEqual(api.routes,[("POST","/v1/messages")])
+            self.request(server,"text",text="你能做什么")
+            ordinary=self.finish(server)
+            self.assertNotIn("dshTextTurn",ordinary)
+            self.assertNotEqual(ordinary["replySource"],"dsh_text_failed")
+            self.assertEqual(api.routes,[("POST","/v1/messages")])
+        self.launch(runner,enabled=True,factory=factory)
 
     @skipUnless(SDK.is_dir() and shutil.which("node"),"install locked xk-agent SDK")
     def test_exact_one_turn_qa_launch_uses_disclosed_local_receiver(self):

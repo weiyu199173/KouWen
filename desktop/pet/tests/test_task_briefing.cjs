@@ -454,10 +454,10 @@ test('manual false default is compatible and cannot force another admission',()=
 test('native text-only mode never requires or creates a screen preview to display exact DSH text receipt',()=>{
   const h=harness(),t={taskId:id(5),revision:1,paused:false};
   h.feed({phase:'done',taskId:null,dshTask:t,dshTextOnly:true,receiptCurrent:false,replySource:'local_chat'});
-  assert.equal(h.view().visible[0].status,'unconfirmed');
-  h.feed({phase:'thinking',taskId:null,dshTask:t,dshTextOnly:true,receiptCurrent:false});
+  assert.equal(h.view().visible.length,0);
+  h.feed({phase:'thinking',taskId:null,dshTask:t,dshTextOnly:true,receiptCurrent:false,dshTextTurn:{taskId:t.taskId,revision:1,turn:1,status:'waiting'}});
   assert.equal(h.view().visible[0].status,'text-wait');
-  h.feed({phase:'done',taskId:null,dshTask:t,dshTextOnly:true,receiptCurrent:false,replySource:'dsh_text_reply'});
+  h.feed({phase:'done',taskId:null,dshTask:t,dshTextOnly:true,receiptCurrent:false,replySource:'dsh_text_reply',dshTextTurn:{taskId:t.taskId,revision:1,turn:1,status:'reply'}});
   assert.equal(h.view().visible[0].status,'text-reply');
   assert.equal(h.view().visible[0].fixed,true);
   assert.match(h.view().visible[0].summary,/不是工具或电脑操作回执/);

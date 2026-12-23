@@ -169,13 +169,14 @@ class _LocalReply:
 class _TextSubmission(dict):
     """One HTTP text submission; review focus metadata is not a request field."""
 
-    __slots__ = ("review_task_id", "blocked_by_review_task_id", "dsh_display")
+    __slots__ = ("review_task_id", "blocked_by_review_task_id", "dsh_display", "dsh_text_turn")
 
     def __init__(self, data):
         super().__init__(data)
         self.review_task_id = None
         self.blocked_by_review_task_id = None
         self.dsh_display = None
+        self.dsh_text_turn = None  # non-authority, only exact accepted native text submission
 
 
 def _draft_submission_count(receipt):
@@ -267,6 +268,8 @@ class Host:
                 or native_fixture_preview or getattr(assistant,"local_model",None) is not None):
             raise ValueError("DSH text-only entry cannot provide other receivers or device capabilities")
         self._dsh_text_only = dsh_text_only
+        self._native_text_serial = 0
+        self._native_text_brief = None
         self._dsh_text_receiver = ("local_fixture" if getattr(dsh,"is_loopback_fixture",None) is True else "deepseek") if dsh_text_only else None
         if vision_provider is not None and type(vision_provider) is not VisionProvider:
             raise TypeError("vision_provider requires trusted application configuration")
@@ -900,7 +903,8 @@ class Host:
             phase, detail, source = self.phase, self.detail, self._reply_source
             sampled_task = self._dsh_task
             sampled_selection = self._visual_selection
-            dsh_view = self._dsh_view if source in ("dsh_text_reply", "dsh_checkpoint") else None
+            sampled_text_brief = self._native_text_brief
+            dsh_view = self._dsh_view if source in ("dsh_text_reply", "dsh_text_failed", "dsh_checkpoint") else None
             observation = (self._published_observation
                            if source in ("observation_summary", "observation_resume") else None)
             result_view = self._published_result if source == "local_result_query" else None
@@ -1034,8 +1038,9 @@ class Host:
             if dsh_view is not None:
                 profile, path, project, stamp = dsh_view
                 same = self._dsh_view is dsh_view and self._reply_source == source
-                if (not same or (source == "dsh_text_reply" and
-                                 (task_state != "active" or self._dsh_paused or self._dsh_completed is not task_now))
+                if (not same or (source in ("dsh_text_reply", "dsh_text_failed") and
+                                 (task_state != "active" or self._dsh_paused or
+                                  (source == "dsh_text_reply" and self._dsh_completed is not task_now)))
                         or self._closing or self.assistant is not profile or not profile._profile_file_current(path)
                         or project != self.dsh_project or not dsh_project.matches(path, project, stamp)):
                     message = "档案或当前回复已变更，本次建议未显示。"
@@ -1049,6 +1054,24 @@ class Host:
                     if native:
                         denied["dueReminderOccurrences"] = ()
                     return denied
+            # Display evidence only. No goal/prompt/history or authorization
+            # in this field, and no generic phase may claim a DSH text turn.
+            if (self._dsh_text_only and sampled_text_brief is not None
+                    and self._native_text_brief is sampled_text_brief
+                    and task_now is sampled_text_brief[0] and task_state == "active"
+                    and not self._dsh_paused and "dshTask" in state and not state.get("replyRefreshPending")
+                    and self.phase == phase and self._reply_source == source):
+                _, text_turn, serial = sampled_text_brief
+                status = ("waiting" if phase == "thinking" and pending is text_turn
+                          and self._local_reply is text_turn and not text_turn.revoked else
+                          "reply" if phase == "done" and source == "dsh_text_reply"
+                          and dsh_view is not None and self._dsh_completed is task_now else
+                          "failed" if phase == "error" and source == "dsh_text_failed"
+                          and dsh_view is not None and self._local_reply is None else None)
+                if status:
+                    state["dshTextTurn"] = {"taskId": task_now.task_id,
+                                            "revision": task_now.revision,
+                                            "turn": serial, "status": status}
             result = self._project_vision_review(state)
             # A local mute can finish after sampling but before publication.
             # Draft identity alone cannot detect a partial-only stop/reopen.
@@ -1637,6 +1660,7 @@ class Host:
                 and task.project == self.dsh_project and not self._closing)
 
     def _dsh_detach_locked(self):
+        self._native_text_brief = None
         pending = self._local_reply
         if pending is not None and pending.dsh:
             pending.revoked = True
@@ -1810,6 +1834,11 @@ class Host:
         self._dsh_speech = self._dsh_taken = self._dsh_completed = None
         owner = (profile, profile.path, self.dsh_project, stamp)
         turn = self._local_reply = _LocalReply(dsh=True)
+        if self._dsh_text_only:
+            self._native_text_serial += 1
+            self._native_text_brief = (task, turn, self._native_text_serial)
+            if type(submission) is _TextSubmission:
+                submission.dsh_text_turn = self._native_text_serial
         self.phase, self.detail = "thinking", "正在等待 DSH 文字建议，可撤回本轮显示。"
 
         def current():
@@ -1848,6 +1877,8 @@ class Host:
                     self._reply_source = "local_chat_cancelled"
                     self.phase, self.detail = "done", "未显示本轮回复。已送达的文字无法撤回，请核对任务状态。"
                 elif not answer:
+                    if self._dsh_text_only:
+                        self._reply_source, self._dsh_view = "dsh_text_failed", owner
                     self.phase, self.detail = "error", (
                         failure + " 本应用没有自动重试。" if failure else
                         "DSH 未返回完整建议，原因未能确认。请检查运行环境或模型配置。本应用没有自动重试。")
@@ -2160,6 +2191,7 @@ class Host:
                 return False
             # Only an accepted new turn changes the presentation context.
             # Keep the prior receipt addressable for the completed task.
+            self._native_text_brief = None
             self._receipt_current = False
             prior_progress = (self._displayed_visual_progress
                               if self._reply_source == "visual_progress" and
@@ -2600,6 +2632,8 @@ class Handler(BaseHTTPRequestHandler):
         if type(command) is _TextSubmission:
             if ok and command.dsh_display is not None:
                 receipt["dshDisplay"] = command.dsh_display
+                if command.dsh_text_turn is not None:
+                    receipt["dshTextTurn"] = command.dsh_text_turn
             if ok and command.review_task_id is not None:
                 receipt["reviewTaskId"] = command.review_task_id
             if not ok and command.blocked_by_review_task_id is not None:
