@@ -2,11 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer, type ServerResponse } from 'node:http'
 import { once } from 'node:events'
-import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import fsPromises, { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { composeEntries, loadOverlayPatches } from '@deepseek-ai/dsh-app-boot'
-import { propose } from '../agent.ts'
+import { propose, withSession } from '../agent.ts'
 
 const apiKey = 'offline-fixture'
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
@@ -30,6 +31,30 @@ test('no credential forwarding to fixtures or processing revoked turns', async (
   const request = {goal: 'hello', apiKey, testPort: 1, signal: AbortSignal.abort()}
   await assert.rejects(propose(request), {name: 'AbortError'})
   await assert.rejects(propose({...request, apiKey: 'other', signal: new AbortController().signal}), /Invalid fixture/)
+})
+
+test('native text fixture key without its loopback receiver is denied before any SDK setup', async t => {
+  // Even if this check regresses, forbid the first SDK setup primitive.
+  // The test cannot create a harness, spawn it or contact a real endpoint.
+  const blocker = t.mock.method(fsPromises, 'mkdtemp', async () => {
+    throw new Error('test forbids any SDK setup')
+  })
+  syncBuiltinESMExports()
+  try {
+    // Prove the linked named builtin export is also blocked.
+    await assert.rejects(mkdtemp('never-created'), /test forbids any SDK setup/)
+    blocker.mock.resetCalls()
+    let used = false
+    for (const key of [apiKey, ' offline-fixture ']) {
+      await assert.rejects(withSession({apiKey:key,nativeTextOnly:true,signal:new AbortController().signal},
+        async () => { used=true }), /Native text fixture requires a loopback receiver/)
+    }
+    assert.equal(blocker.mock.callCount(),0)
+    assert.equal(used,false)
+  } finally {
+    blocker.mock.restore()
+    syncBuiltinESMExports()
+  }
 })
 
 for (const mode of ['complete', 'stop', 'truncate']) {

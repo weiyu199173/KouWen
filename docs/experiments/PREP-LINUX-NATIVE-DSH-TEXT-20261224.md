@@ -39,3 +39,7 @@
 - 原受影响集实际 `python3 -B -m unittest -v desktop.assistant.test_dsh desktop.assistant.test_dsh_feedback desktop.test_dsh_delegation_host desktop.dsh_visual.test_pet_handoff desktop.dsh_visual.test_authorization_boundaries` **71/71**。真实锁版 SDK、文本身份、撤回、准备/视觉权限、原入口故障反例保留。原整个桌宠 `node --test desktop/pet/tests/test_*.cjs` **205/205**；`cd packages/xk-agent && npm test` **10/10**（含 tsc、原图像/文字回环、撤销、预算）。集合重叠不相加，未做真实真机/真云测试。
 
 尚需 B 真实 Ubuntu GNOME/XWayland 窗口按此 QA 入口验点击、中文组字、短框、查看详情/固定泡/X、原退出及唯一本机真实 SDK 回环。真实模型、目录服务和费用、实体麦克风/屏幕输入、纯Wayland/Win/mac、2.2/2.3/2.6、R7 都未验。本轮独立分支，未改 CORE、TASKS 里程碑状态、原视觉资产或发布；回退不采用独立分支，保留正常原生离线壳与用户档案，不重放旧请求。下一步仅明确授权下的真实文本单项/随后独立语音来源适配，仍守 2.2 前置门。
+
+### 独审补齐私有 SDK 入口的假密钥拒绝
+
+首版 [eeb8754](https://github.com/weiyu199173/KouWen/commit/eeb8754f1250e3cb496a61448f2f3ac20264c10f) 已在正式 Linux native Host 拒绝保留假密钥直连；C 独审发现手工直接启动私有 Node bridge 并配置 native-text-only 时，若假密钥没有配本机端口，仍可能试图初始化正式 SDK。此次仅在 `withSession` 创建临时 SDK 目录/启动 Harness 前同样拒绝；保留旧入口配置，合法假密钥+已核回环端仍可用。新 SDK 单测先实际阻断 named mkdtemp 初始化原语，即使防线回退也不能启动 Harness 或外网；保留假密钥和前后空格两反例均按预期拒绝、创建 SDK 临时目录/调用/出站为0。重新运行锁版 SDK **11/11**（原10＋此反例）和 native text/QA **5/5**，单轮真SDK假收件/直接子退出0。无需重测无增量的角色或 UI，不改变本机真实窗口与真实外部服务尚未验收的状态。

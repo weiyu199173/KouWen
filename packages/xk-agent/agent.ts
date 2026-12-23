@@ -52,6 +52,8 @@ export async function withSession<T>({signal, apiKey, testPort, relayPort, fresh
   signal.throwIfAborted()
   if (!apiKey.trim()) throw new Error('Missing credential')
   if (nativeTextOnly && (freshTurns || relayPort !== undefined)) throw new Error('Invalid native text channel')
+  if (nativeTextOnly && apiKey.trim() === 'offline-fixture' && testPort === undefined)
+    throw new Error('Native text fixture requires a loopback receiver')
   if (testPort !== undefined && (!Number.isInteger(testPort) || testPort < 1 || testPort > 65535 || apiKey !== 'offline-fixture'))
     throw new Error('Invalid fixture configuration')
   if (relayPort !== undefined && (!freshTurns || testPort !== undefined || !Number.isInteger(relayPort)
