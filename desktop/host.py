@@ -1674,11 +1674,6 @@ class Host:
                     return True
                 return self._ask_dsh_locked(dsh_project.resume_prompt(note[1], text), note, task_goal=text, source=source)
             note = dsh_project.checkpoint(path, project, action, text)
-            if action==dsh_project.DELETE:
-                self._task_history_ticket=None
-                self._task_history_view=None
-                self._task_history_clear_serial+=1
-                self._task_history_probe=True
         except (sqlite3.Error, OSError, ValueError):
             self.phase, self.detail = "error", "请核对档案状态和输入。进度及续办目标各限 800 字。未发送。"
             return True

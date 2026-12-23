@@ -119,16 +119,20 @@ class TaskHistoryTest(TestCase):
             db.execute("UPDATE observed_dsh_turn SET status='reply',text_events='[\"accepted\"]' WHERE turn=3")
         self.assertIsNone(task_history.list_recent(self.app,None))
 
-    def test_named_project_delete_progress_purges_only_that_journal_and_invalidates_view(self):
+    def test_named_progress_delete_preserves_history_until_explicit_project_forget(self):
         a=self.task("one");first=task_history.begin(self.app,a,1,kind="text",receiver="local_fixture")
         self.assertTrue(task_history.append(self.app,first,["accepted","reply"]))
         b=self.task("two");second=task_history.begin(self.app,b,2,kind="text",receiver="local_fixture")
         self.assertTrue(task_history.append(self.app,second,["accepted","reply"]))
         dsh_project.checkpoint(self.app.path,"one",dsh_project.SAVE,"fictional note")
         self.assertEqual(len(task_history.list_recent(self.app,"one")["records"]),1)
-        # Explicit named forget clears both the saved note and observations.
+        # Existing named progress delete removes only the saved note. Explicit
+        # history forget is different and uses the opened profile authority.
         dsh_project.checkpoint(self.app.path,"one",dsh_project.DELETE)
         self.assertIsNone(dsh_project.checkpoint(self.app.path,"one",dsh_project.VIEW))
+        self.assertEqual(len(task_history.list_recent(self.app,"one")["records"]),1)
+        self.assertTrue(task_history.view_current(self.app,"one",first.epoch))
+        self.assertTrue(task_history.forget(self.app,"one"))
         self.assertFalse(task_history.view_current(self.app,"one",first.epoch))
         self.assertEqual(task_history.list_recent(self.app,"one")["records"],[])
         self.assertEqual(len(task_history.list_recent(self.app,"two")["records"]),1)
