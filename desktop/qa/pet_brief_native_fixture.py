@@ -31,6 +31,16 @@ class SyntheticBriefHost(Host):
             if elapsed>=2:
                 t={'taskId':'a'*32,'revision':1,'paused':False}
                 s.update(dshTask=t, dshPreview={'taskId':t['taskId'],'revision':1,'status':'ready'})
+        elif self.mode=='pressure':
+            # Separate synthetic states spaced far enough apart for the real
+            # Host polling path. A fixed card among live transients is never
+            # displaced; later fourth/fifth states apply queue pressure.
+            if elapsed>=5:
+                index=min(4,int((elapsed-5)//.9))
+                task_id=str(index+1)*32
+                t={'taskId':task_id,'revision':1,'paused':index in (1,4)}
+                s.update(dshTask=t,dshPreview={'taskId':task_id,'revision':1,
+                         'status':'cancelled' if t['paused'] else 'ready'})
         elif elapsed>=2:
             # Four separate fixed synthetic states, newest remains current.
             index=min(3,int((elapsed-2)//2))
@@ -53,7 +63,7 @@ class ReadOnlyFixtureHandler(Handler):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--mode',choices=('fixed','transient'),default='fixed')
+    p.add_argument('--mode',choices=('fixed','transient','pressure'),default='fixed')
     args=p.parse_args()
     runner=prepare_startup()
     with TemporaryDirectory(prefix='kouwen-native-brief-fixture-') as tmp:

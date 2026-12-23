@@ -16,19 +16,25 @@
 #pet-shortcuts #voice[aria-pressed=mixed]{border-color:#bb9a6b}
 #pet-shortcuts button:disabled{opacity:.64}
 .dockline{align-items:center;gap:6px}
-#task-briefs{width:min(286px,100%);display:flex;flex-direction:column;align-items:flex-end;gap:10px;pointer-events:none}
-.pet-brief{display:flex;width:100%;max-width:100%;min-width:0;min-height:47px;align-items:stretch;overflow:hidden;
- transform:translateY(var(--brief-rise,0px));opacity:var(--brief-opacity,1)}
+/* Three stable, transparent lanes. A replacement enters the actual lane
+   vacated by an expired/dismissed card; occupants of other lanes never jump.
+   A card's travel fits inside its lane and leaves at least 4px clearance. */
+#task-briefs{--brief-height:50px;--brief-stride:90px;--brief-distance:-36px;
+ width:min(286px,100%);height:calc(3 * var(--brief-stride));position:relative;flex:none;pointer-events:none}
+.pet-brief{display:flex;position:absolute;bottom:calc(var(--brief-slot,0) * var(--brief-stride));right:0;
+ width:100%;max-width:100%;min-width:0;height:var(--brief-height);align-items:stretch;overflow:hidden;
+ transform:translateY(calc(var(--brief-progress,0) * var(--brief-distance)));opacity:var(--brief-opacity,1)}
 .pet-brief-main{flex:1;text-align:left;min-width:0;min-height:38px;padding:6px 8px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:1px}
-.pet-brief-title{font-size:12px;font-weight:650;line-height:1.25}
+.pet-brief-title{font-size:12px;font-weight:650;line-height:1.25;text-overflow:ellipsis;white-space:nowrap;max-width:100%;overflow:hidden}
 .pet-brief-summary{font-size:11px;line-height:1.2;color:inherit;opacity:.82;text-overflow:ellipsis;white-space:nowrap;max-width:100%;overflow:hidden}
 .pet-brief-x{width:36px;min-width:36px;padding:0;font-size:20px;min-height:0}
 .pet-brief[data-fixed=true]{border-color:#d7b57bad}
 .pet-brief button:hover,#pet-shortcuts button:hover{background:rgba(255,255,255,.2)}
 #task-briefs[hidden]{display:none!important}
 @media(prefers-reduced-motion:no-preference){
- body:not([data-appearance-reduce=true]) .pet-brief{animation:brief-arrival .18s ease-out;transition:transform .23s linear,opacity .23s linear}
- @keyframes brief-arrival{from{opacity:.25}to{opacity:1}}
+ /* Only a true transition to a permanent result can restore the clear
+    fixed appearance. Ordinary frame-to-frame progress is not retweened. */
+ body:not([data-appearance-reduce=true]) .pet-brief[data-settling=true]{transition:transform .23s ease-out,opacity .23s ease-out}
 }
 #voice-card{max-width:min(286px,100%);padding:7px 10px;font-size:12px;line-height:1.35}
 #voice-card-text{margin:0;overflow-wrap:anywhere}
@@ -52,7 +58,7 @@
 html[data-glass-scene=night] :is(#pet-shortcuts button,.pet-mini-glass,.pet-brief){color:#fff7e8;background:rgb(15 18 30);border-color:#eee0d85c}
 @media(prefers-reduced-transparency:reduce){#pet-shortcuts button,.pet-mini-glass,.pet-brief{background:#f8f7f5;backdrop-filter:none;-webkit-backdrop-filter:none}}
 @media(forced-colors:active){#pet-shortcuts button,.pet-mini-glass,.pet-brief{background:Canvas;color:CanvasText;border-color:CanvasText;box-shadow:none;backdrop-filter:none}}
-@media(max-height:350px){.pet-brief-main{padding:3px 6px}.pet-brief{min-height:33px} .pet-brief-summary{display:none}}
+@media(max-height:350px){#task-briefs{--brief-height:33px;--brief-stride:56px;--brief-distance:-19px}.pet-brief-main{padding:3px 6px;min-height:0}.pet-brief-summary{display:none}}
 @media(max-width:330px){#pet-shortcuts{gap:3px} #pet-shortcuts button{width:39px}}
 
 #panel[data-pet-view=keyboard] #composer label{padding-right:37px}

@@ -48,7 +48,9 @@
   let petView='detail', shortcuts=false, stopVisible=false;
   let appearanceReturn='detail';
   const briefModel=split?window.XukongTaskBriefing?.create({ttl:8000}):null;
-  let briefSignature='', listSignature='', queuedBriefs=0, shownTask=null, observationSequence=0;
+  let listSignature='', queuedBriefs=0, shownTask=null, observationSequence=0;
+  const briefNodes=new Map();
+  let briefFrame=null;
   let detailCardKey=null, detailEvidence=null;
   function paintBoundDetail(){
     if(!split)return;
@@ -135,54 +137,83 @@
     $('task-history-detail').hidden=false;
     put('task-history-detail',briefTitle(card)+'：'+card.summary+'。这是本窗口先前观察到的状态；当前没有可核对的完整记录，不会打开继任任务。');
   }
-  function paintBriefs(){
+  function paintBriefs(frameOnly=false){
     if(!briefModel)return;
-    const parent=$('task-briefs'),hold=!$('panel').hidden||parent.matches(':hover, :focus-within');
+    const parent=$('task-briefs'),hold=document.hidden||!$('panel').hidden||parent.matches(':hover, :focus-within');
     const v=briefModel.view(performance.now(),{hold});
+    const hidden=!$('panel').hidden||v.visible.length===0;
+    let structural=queuedBriefs!==v.queued||parent.hidden!==hidden;
     queuedBriefs=v.queued;
-    parent.hidden=!$('panel').hidden||v.visible.length===0;
-    const stableCards=cards=>cards.map(({remainingMs,...c})=>c);
-    const sig=JSON.stringify(stableCards(v.visible));
-    if(sig!==briefSignature){
-      briefSignature=sig;
-      const rows=v.visible.map(c=>{
-        const item=document.createElement('article');item.className='pet-brief';item.dataset.fixed=String(c.fixed);
-        item.dataset.briefKey=c.key;
+    if(parent.hidden!==hidden)parent.hidden=hidden;
+
+    // Keep each live card and its physical lane until *that* card expires or
+    // X dismisses it. Vacate before allocating; no departing copies, no
+    // layout jumping/re-mounting already visible cards when pressure arrives.
+    const live=new Set(v.visible.map(c=>c.key));
+    for(const [key,row] of briefNodes){
+      if(!live.has(key)){parent.removeChild(row.item);briefNodes.delete(key);structural=true;}
+    }
+    const occupied=new Set([...briefNodes.values()].map(r=>r.slot));
+    for(const c of v.visible){
+      let row=briefNodes.get(c.key);
+      if(!row){
+        const slot=[0,1,2].find(i=>!occupied.has(i));
+        if(slot===undefined)continue; // independently bound even if projection is invalid
+        occupied.add(slot);
+        const key=c.key, item=document.createElement('article');
+        item.className='pet-brief';item.dataset.briefKey=key;
+        item.dataset.fixed=String(c.fixed);
+        item.style.setProperty('--brief-slot',String(slot));
         const main=document.createElement('button');main.type='button';main.className='pet-brief-main';
-        const title=document.createElement('strong');title.className='pet-brief-title';title.textContent=briefTitle(c);
-        const summary=document.createElement('span');summary.className='pet-brief-summary';summary.textContent=c.summary;
-        main.append(title,summary);main.onclick=e=>{if(e.isTrusted)inspectCard(c.key)};
+        const title=document.createElement('strong');title.className='pet-brief-title';
+        const summary=document.createElement('span');summary.className='pet-brief-summary';
+        main.append(title,summary);
+        main.onclick=e=>{if(e.isTrusted)inspectCard(key)};
         const close=document.createElement('button');close.type='button';close.className='pet-brief-x';
         close.textContent='×';close.setAttribute('aria-label','关闭简报，不取消任务');
-        close.onclick=e=>{if(e.isTrusted){briefModel.dismiss(c.key,performance.now());paintBriefs()}};
-        item.append(main,close);return item;
-      });
-      parent.replaceChildren(...rows);
+        close.onclick=e=>{if(e.isTrusted){briefModel.dismiss(key,performance.now());paintBriefs()}};
+        item.append(main,close);parent.append(item);
+        row={item,title,summary,slot};briefNodes.set(key,row);structural=true;
+      }
+      if(row.item.dataset.fixed!==String(c.fixed)){
+        // A real terminal/approval event converts a transient to fixed. It
+        // must remain legible: ease the existing node back, never auto-dismiss.
+        if(c.fixed)row.item.dataset.settling='true';
+        row.item.dataset.fixed=String(c.fixed);structural=true;
+      }
+      const label=briefTitle(c);
+      if(row.title.textContent!==label){row.title.textContent=label;structural=true;}
+      if(row.summary.textContent!==c.summary){row.summary.textContent=c.summary;structural=true;}
+      // The state model's actual monotonic progress drives the entire visible
+      // lifetime, including pressure acceleration. No CSS restart on arrival.
+      const progress=c.fixed?0:Math.max(0,Math.min(1,c.progress));
+      const offset=progress.toFixed(4), alpha=(1-.96*progress).toFixed(3);
+      if(row.item.style.getPropertyValue('--brief-progress')!==offset)row.item.style.setProperty('--brief-progress',offset);
+      if(row.item.style.getPropertyValue('--brief-opacity')!==alpha)row.item.style.setProperty('--brief-opacity',alpha);
     }
-    // Animate the currently visible transient card itself; never append a
-    // separate departing copy beyond the three-card limit. Freeze while the
-    // viewer holds it, with the pure projection's remaining time authoritative.
-    for(let i=0;i<v.visible.length;i++){
-      const c=v.visible[i],node=parent.children[i];
-      if(!node)continue;
-      const end=c.fixed?0:Math.max(0,Math.min(1,1-c.remainingMs/1000));
-      const rise=(-8*end).toFixed(2)+'px',alpha=(1-.91*end).toFixed(3);
-      if(node.style.getPropertyValue('--brief-rise')!==rise)node.style.setProperty('--brief-rise',rise);
-      if(node.style.getPropertyValue('--brief-opacity')!==alpha)node.style.setProperty('--brief-opacity',alpha);
-    }
+    const stableCards=cards=>cards.map(({remainingMs,progress,rate,...c})=>c);
     const listSig=JSON.stringify(stableCards(v.records));
     if(listSig!==listSignature){
-      listSignature=listSig;
+      listSignature=listSig;structural=true;
       $('observed-task-list').replaceChildren(...v.records.map(c=>{
         const row=document.createElement('button');row.type='button';
         row.textContent=briefTitle(c)+' · '+c.summary+(c.current?'（当前）':'（本窗先前状态）');
         row.onclick=e=>{if(e.isTrusted)inspectCard(c.key)};return row;
       }));
     }
-    put('task-list-hint',v.records.length?'本窗已观察 '+v.records.length+' 项，'+queuedBriefs+' 条待显示；不是完整跨会话任务历史。':
-      '当前还没有可核对的任务；完整任务历史尚未接入。');
-    $('task-list-current').hidden=!shownTask;
-    paintBoundDetail();syncShortcuts();
+    if(!frameOnly||structural){
+      put('task-list-hint',v.records.length?'本窗已观察 '+v.records.length+' 项，'+queuedBriefs+' 条待显示；不是完整跨会话任务历史。':
+        '当前还没有可核对的任务；完整任务历史尚未接入。');
+      $('task-list-current').hidden=!shownTask;
+      paintBoundDetail();syncShortcuts();
+    }
+    // Only live, visible transients need animation frames. Actual display
+    // progress is paused while reading/hidden; when visible again it resumes
+    // from the same monotonic budget, not from a fresh CSS timer.
+    const animate=!hidden&&!document.hidden&&v.visible.some(c=>!c.fixed);
+    if(animate&&briefFrame===null)
+      briefFrame=requestAnimationFrame(()=>{briefFrame=null;paintBriefs(true)});
+    else if(!animate&&briefFrame!==null){cancelAnimationFrame(briefFrame);briefFrame=null;}
   }
   function hostObservation(snapshot){
     if(!briefModel)return;
@@ -213,8 +244,13 @@
     }
     $('keyboard-detail').onclick=e=>{if(e.isTrusted)showCurrent()};
     $('task-list-current').onclick=e=>{if(e.isTrusted&&shownTask)showCurrent()};
-    const briefTick=()=>{paintBriefs();setTimeout(briefTick,250)};
-    if(briefModel)setTimeout(briefTick,250);
+    if(briefModel){
+      document.addEventListener('visibilitychange',()=>paintBriefs());
+      // These update hold at the actual boundary, even while a frame is
+      // suspended. A held card is never restarted/replaced.
+      for(const event of ['pointerenter','pointerleave','focusin','focusout'])
+        $('task-briefs').addEventListener(event,()=>paintBriefs());
+    }
   }
   function notice(s, owner=null) {noticeOwner=owner;put('notice',s);if(split)paintVoiceCard()}
   function readOnlyQuery(s,p,id) {

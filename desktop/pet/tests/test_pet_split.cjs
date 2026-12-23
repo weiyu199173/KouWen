@@ -14,9 +14,9 @@ function fixture(){
       style:{items:{},getPropertyValue(k){return this.items[k]||''},setProperty(k,v){this.items[k]=v}},
       get valueAsNumber(){return Number(this.value)},contains(el){return el===this},
       addEventListener(k,fn){this.listeners[k]=fn},querySelectorAll(){return []},
-      querySelector(){return {textContent:''}},matches(){return false},
+      querySelector(){return {textContent:''}},held:false,matches(){return this.held},
       setAttribute(k,v){at[k]=String(v)},getAttribute(k){return at[k]},focus(){doc.activeElement=this},scrollIntoView(){},
-      append(...items){this.children.push(...items)},replaceChildren(...items){this.children=items}};
+      append(...items){this.children.push(...items)},removeChild(item){this.children.splice(this.children.indexOf(item),1)},replaceChildren(...items){this.children=items}};
   };
   for(const m of read('index.html').matchAll(/<([A-Za-z][\w.-]*)\b([^>]*?\sid="([^"]+)"[^>]*)>/g))
     els.set(m[3],node(m[3],m[2]));
@@ -30,12 +30,12 @@ function fixture(){
     CSS:{supports:()=>true},matchMedia:()=>({matches:false,addEventListener(){}}),sessionStorage:{getItem:k=>vault.get(k),setItem:(k,v)=>vault.set(k,v)},
     MutationObserver:class{observe(){}},Event:class{constructor(type){this.type=type}},
     CustomEvent:class{constructor(type,o){this.type=type;this.detail=o.detail}},
-    setTimeout:fn=>{tick=fn;return 1},clearTimeout(){}});
+    setTimeout:fn=>{tick=fn;return 1},clearTimeout(){},requestAnimationFrame:fn=>{tick=fn;return 1},cancelAnimationFrame(){tick=null}});
   vm.runInContext(read('task-briefing.js'),context);
   window.XukongTaskBriefing=context.XukongTaskBriefing;
   vm.runInContext(read('pet.js'),context);
   const api=window.XukongPet, click=id=>$(id).onclick({isTrusted:true,detail:0});
-  return {$,api,click,commands,window,observe:s=>{api.render(s);api.observeHost(s)},step:ms=>{now+=ms;tick?.()}};
+  return {$,api,click,commands,window,observe:s=>{api.render(s);api.observeHost(s)},step:ms=>{now+=ms;const fn=tick;tick=null;fn?.()}};
 }
 test('idle only the existing summon; actual split controls, keyboard, back and settings do not post',()=>{
   const f=fixture(),{$}=f;
@@ -136,15 +136,63 @@ test('rejected/unknown or an accepted acknowledgement after observation resets c
   assert.equal(f.$('task-briefs').children.length,0);
 });
 
-test('transient exit changes visual offset and opacity in place before TTL, fixed stays at rest',()=>{
+test('transient moves and fades continuously from initial lifetime, on exactly the same DOM node',()=>{
   const f=fixture(),taskId='3'.repeat(32),revision=1;
   f.observe({phase:'idle',dshTask:{taskId,revision,paused:false},dshPreview:{taskId,revision,status:'ready'}});
   const parent=f.$('task-briefs'),card=parent.children[0];
-  f.step(7400);
-  assert.equal(parent.children.length,1);assert.equal(parent.children[0],card);
-  assert.ok(parseFloat(card.style.getPropertyValue('--brief-rise'))<0);
-  assert.ok(parseFloat(card.style.getPropertyValue('--brief-opacity'))<1);
+  const progress=()=>Number(card.style.getPropertyValue('--brief-progress'));
+  const opacity=()=>Number(card.style.getPropertyValue('--brief-opacity'));
+  assert.equal(progress(),0);assert.equal(opacity(),1);
+  f.step(1000);assert.equal(progress(),.125);assert.ok(opacity()<1);
+  const a=opacity();
+  f.step(3000);assert.equal(progress(),.5);assert.ok(opacity()<a);
+  f.step(3400);assert.equal(progress(),.925);
+  assert.equal(parent.children[0],card);
   f.step(650);assert.equal(parent.children.length,0);assert.equal(f.commands.length,0);
+});
+test('pressure accelerates the oldest temporary card without replacing any live node, fixed does not move',()=>{
+  const f=fixture(), parent=f.$('task-briefs');
+  const add=(n,fixed=false)=>{
+    const taskId=String(n).repeat(32),revision=1;
+    f.observe({phase:'idle',taskId:null,dshTask:{taskId,revision,paused:fixed},
+      dshPreview:{taskId,revision,status:fixed?'cancelled':'ready'}});
+  };
+  const progress=c=>Number(c.style.getPropertyValue('--brief-progress'));
+  const opacity=c=>Number(c.style.getPropertyValue('--brief-opacity'));
+  const slot=c=>c.style.getPropertyValue('--brief-slot');
+  add(1);f.step(1000);add(2,true);f.step(1000);add(3);f.step(1000);
+  const [first,fixed,third]=parent.children;
+  const firstProgress=progress(first),thirdProgress=progress(third);
+  assert.equal(firstProgress,.375);assert.equal(thirdProgress,.125);
+  const s=[slot(first),slot(fixed),slot(third)];
+  add(4);add(5,true); // 2 waiting: 3× first only; neither creates a fourth node.
+  assert.equal(parent.children.length,3);assert.deepEqual(parent.children,[first,fixed,third]);
+  assert.equal(progress(first),firstProgress);assert.equal(progress(third),thirdProgress);
+  f.step(500);assert.equal(progress(first),.5625);assert.equal(progress(third),.1875);
+  assert.equal(progress(fixed),0);assert.equal(opacity(fixed),1);
+  f.step(1000);assert.equal(parent.children.length,3);
+  assert.ok(parent.children.includes(first)); // still in its remaining lifetime
+  f.step(200);assert.equal(parent.children.length,3);
+  assert.ok(!parent.children.includes(first));
+  assert.ok(parent.children.includes(fixed)&&parent.children.includes(third));
+  assert.equal(slot(fixed),s[1]);assert.equal(slot(third),s[2]);
+  const replacement=parent.children.find(c=>c!==fixed&&c!==third);
+  assert.equal(slot(replacement),s[0]);assert.equal(replacement.dataset.fixed,'true');
+  assert.equal(progress(replacement),0);assert.equal(opacity(replacement),1);
+  assert.equal(f.commands.length,0);
+});
+test('reading or hiding the panel pauses time without flashing a different node',()=>{
+  const f=fixture(),parent=f.$('task-briefs'),taskId='4'.repeat(32),revision=1;
+  f.observe({phase:'idle',dshTask:{taskId,revision,paused:false},dshPreview:{taskId,revision,status:'ready'}});
+  const card=parent.children[0],progress=()=>Number(card.style.getPropertyValue('--brief-progress'));
+  f.step(1200);const before=progress();
+  parent.held=true;parent.listeners.pointerenter();
+  f.step(20000);assert.equal(progress(),before);assert.equal(parent.children[0],card);
+  parent.held=false;parent.listeners.pointerleave();f.step(1200);
+  assert.equal(progress(),.3);assert.equal(parent.children[0],card);
+  f.api.open();assert.equal(parent.hidden,true);f.step(10000);
+  f.api.close();assert.equal(progress(),.3);assert.equal(parent.children[0],card);
+  f.step(500);assert.ok(progress()>.3);assert.equal(f.commands.length,0);
 });
 test('opening settings through header and native menu both leave existing private preview once',()=>{
   const f=fixture();f.api.open();
