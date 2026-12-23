@@ -8,7 +8,7 @@ import { writeFileSync } from 'node:fs'
 import { runTeamFixture, TEAM_GOAL } from './run.mjs'
 
 const [mode, report, ...extra]=process.argv.slice(2)
-if(extra.length||!['complete','failure','hold'].includes(mode)||!isAbsolute(report||'')||
+if(extra.length||!['complete','failure','hold','budget'].includes(mode)||!isAbsolute(report||'')||
    process.env.DEEPSEEK_API_KEY!=='offline-fixture'||process.env.XK_DSH_NATIVE_TEXT_ONLY!=='1'||
    process.env.XK_DSH_SURFACE||process.env.XK_DSH_BOUND_RELAY_PORT)
   throw Error('Invalid isolated Team bridge')
@@ -41,7 +41,9 @@ try{
     // diagnostics or retries. Report is a disposable exclusive QA file.
     const stats={mode:result.mode,syntheticRequests:result.syntheticRequests,actualChildren:result.actualChildren,
       childStreamsClosed:result.childStreamsClosed,rootTreeWait:result.rootTreeWait,
-      rootReview:result.rootReview,status:result.projection?.status??null}
+      rootReview:result.rootReview,status:result.projection?.status??null,
+      modelStreams:result.admission?.streams??null,deniedStreams:result.admission?.deniedStreams??null,
+      childStarts:result.admission?.childStarts??null}
     await writeFile(report,JSON.stringify(stats),{mode:0o600,flag:'wx'})
     if(result.answer&&result.projection?.status==='fixture-complete')say({kind:'suggestion',text:result.answer})
     else say({kind:'team_failure'})

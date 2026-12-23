@@ -25,7 +25,7 @@ GOAL="虚构两项文字校验，仅本机团队演练"
 
 class TeamFixtureGateway(dsh.DshGateway):
     def __init__(self,key,*,runtime_root,native_text_only,mode,report):
-        if key!="offline-fixture" or native_text_only is not True or mode not in ("complete","failure","hold"):
+        if key!="offline-fixture" or native_text_only is not True or mode not in ("complete","failure","hold","budget"):
             raise ValueError("Invalid native Team fixture")
         super().__init__(key,runtime_root=runtime_root,native_text_only=True,team_fixture=True)
         self.report_path=Path(report)
@@ -56,7 +56,7 @@ class TeamFixtureGateway(dsh.DshGateway):
 
 def run(node_root,*,seconds=120,mode="complete"):
     if (sys.platform!="linux" or not 10<=seconds<=180 or not Path(node_root).is_absolute()
-            or mode not in ("complete","failure","hold")):
+            or mode not in ("complete","failure","hold","budget")):
         raise ValueError("限定 Linux 原生 Team 本机演练")
     # Never inherit a provider, secret, model config or device activation.
     keep={"DISPLAY","WAYLAND_DISPLAY","XAUTHORITY","HOME","PATH","XDG_RUNTIME_DIR",
@@ -102,12 +102,13 @@ def run(node_root,*,seconds=120,mode="complete"):
                 if report.stat().st_size>1024:raise ValueError
                 evidence=json.loads(report.read_text(encoding="utf-8"))
                 if (type(evidence) is not dict or set(evidence)!={"mode","syntheticRequests","actualChildren","childStreamsClosed",
-                                                                 "rootTreeWait","rootReview","status"}
+                                                                 "rootTreeWait","rootReview","status","modelStreams","deniedStreams","childStarts"}
                         or type(evidence["syntheticRequests"]) is not int or not 0<=evidence["syntheticRequests"]<=20
                         or type(evidence["actualChildren"]) is not int or not 0<=evidence["actualChildren"]<=2
                         or type(evidence["childStreamsClosed"]) is not int or not 0<=evidence["childStreamsClosed"]<=2
                         or type(evidence["rootTreeWait"]) is not bool or type(evidence["rootReview"]) is not bool
-                        or evidence["mode"] not in ("complete","failure","cancel")
+                        or not all(type(evidence[k]) is int and 0<=evidence[k]<=maxn for k,maxn in (("modelStreams",20),("deniedStreams",64),("childStarts",2)))
+                        or evidence["mode"] not in ("complete","failure","cancel","budget")
                         or evidence["status"] not in ("fixture-complete","incomplete","withdrawn-locally",None)):
                     raise ValueError
             except (OSError,ValueError,TypeError):
@@ -118,10 +119,12 @@ def run(node_root,*,seconds=120,mode="complete"):
                    "team":evidence,"real_model":0,"real_media":0,"input_executor":0}
             print(json.dumps(stats,ensure_ascii=False),flush=True)
         expected={"complete":("fixture-complete",True,True),"failure":("incomplete",True,False),
-                  "hold":("withdrawn-locally",False,False)}[mode]
+                  "hold":("withdrawn-locally",False,False),"budget":("incomplete",True,False)}[mode]
         good=(evidence is not None and evidence["actualChildren"]==2 and evidence["syntheticRequests"]>1
               and (evidence["status"],evidence["rootTreeWait"],evidence["rootReview"])==expected
-              and (mode!="hold" or evidence["childStreamsClosed"]==2))
+              and evidence["modelStreams"]==evidence["syntheticRequests"] and evidence["childStarts"]==2
+              and (mode!="hold" or evidence["childStreamsClosed"]==2)
+              and (evidence["deniedStreams"]>0 and evidence["syntheticRequests"]==8 if mode=="budget" else evidence["deniedStreams"]==0))
         return 0 if native_returned and stats["one_user_turn"] and codes==[0] and clean and good else 2
 
 
@@ -129,7 +132,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--node-root",type=Path,required=True)
     parser.add_argument("--seconds",type=int,default=120)
-    parser.add_argument("--scenario",choices=["complete","failure","hold"],default="complete")
+    parser.add_argument("--scenario",choices=["complete","failure","hold","budget"],default="complete")
     args=parser.parse_args()
     return run(args.node_root,seconds=args.seconds,mode=args.scenario)
 

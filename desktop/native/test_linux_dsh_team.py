@@ -84,7 +84,7 @@ class TeamNative(TestCase):
                     if mode=="complete":
                         self.assertTrue(all(row["status"]=="completed" for row in t["teamTasks"]))
                         self.assertTrue(all(row["state"]=="settled" for row in t["children"]))
-                    else:
+                    elif mode=="failure":
                         self.assertEqual(sum(row["status"]=="completed" for row in t["teamTasks"]),1)
                         self.assertEqual(sum(row["state"]=="failed" for row in t["children"]),1)
                     break
@@ -113,3 +113,7 @@ class TeamNative(TestCase):
     @skipUnless(SDK.is_dir() and shutil.which("node"),"install pinned SDK")
     def test_actual_official_two_child_team_original_host_stops_held_children(self):
         self.run_scenario("hold")
+
+    @skipUnless(SDK.is_dir() and shutil.which("node"),"install pinned SDK")
+    def test_actual_official_tree_budget_denial_stays_incomplete(self):
+        self.run_scenario("budget")

@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -17,13 +18,21 @@ export const TEAM_GOAL='虚构两项文字校验，仅本机团队演练'
 // Same official locked runtime, one fixed fictional goal. Standalone
 // checks and the original Host's isolated private worker share this code.
 export async function runTeamFixture({owner,goal=TEAM_GOAL,mode='complete',signal,onSnapshot=()=>{},onHeld=()=>{}}){
-if(goal!==TEAM_GOAL||!['complete','stop','failure','hold'].includes(mode)||
+if(goal!==TEAM_GOAL||!['complete','stop','failure','hold','budget'].includes(mode)||
    !owner||!/^[a-f0-9]{32}$/.test(owner.taskId)||!Number.isSafeInteger(owner.revision)||owner.revision<1||
    !Number.isSafeInteger(owner.turn)||owner.turn<1||typeof onSnapshot!=='function'||typeof onHeld!=='function')
   throw Error('Invalid isolated Team fixture')
 signal?.throwIfAborted()
-const stop=mode==='stop'||mode==='hold',fail=mode==='failure'
+const stop=mode==='stop'||mode==='hold',fail=mode==='failure',streamBudget=mode==='budget'?8:20
 const home=await mkdtemp(join(tmpdir(),'kouwen-team-fixture-'))
+const grant={source:'dsh_local_fixture',grantId:randomUUID(),owner:{...owner},
+  rootSessionId:'session-'+randomUUID().replaceAll('-',''),maxStreams:streamBudget,maxSessions:3,
+  maxSpawnAttempts:3,maxTaskCreates:2,maxToolCalls:64,durationMs:30000,maxBytesPerStream:262144}
+const evidenceFile=join(home,'admission.json'), admissionPatch=join(home,'team-admission.patch.yml')
+await writeFile(admissionPatch,JSON.stringify([{insert:[{id:'kouwen-team-admission',
+  name:pathToFileURL(join(rootDir,'team-admission.mjs')).href,config:{grant,evidenceFile}}]}]),{mode:0o600})
+const admissionEvidence=async()=>JSON.parse(await readFile(evidenceFile,'utf8'))
+const publicBudget=({grantId,...counts})=>counts
 let harness, root, projection, subscription, listen, receipt, rpcCompleted=false, closing
 let observerFailed=false
 const closeHarness=()=>harness?(closing??=harness.close()):Promise.resolve()
@@ -61,6 +70,7 @@ const server=createServer(async(req,res)=>{
   try{
     assert.equal(req.method,'POST');assert.equal(req.url,'/v1/messages')
     if(++total>maxRequests)throw Error('fixture request bound exceeded')
+    const admission=await admissionEvidence();assert.equal(admission.grantId,grant.grantId);assert.ok(total<=admission.streams)
     const chunks=[];let size=0
     for await(const c of req){size+=c.length;assert.ok(size<262144);chunks.push(c)}
     const body=JSON.parse(Buffer.concat(chunks).toString())
@@ -92,7 +102,13 @@ const server=createServer(async(req,res)=>{
     if(n===1){
       if(stop)return send(res,[claim(k,k==='A'?1:2,'claim')])
       const until=Date.now()+2500
-      while((requests.get(root.id)??0)<4&&Date.now()<until)await sleep(20)
+      const capacityObserved=()=>events.some(n=>n.method==='session.event'&&n.params.sessionId===root.id&&
+        n.params.event.type==='tool/result'&&n.params.event.data.error?.code==='ACTIVATION_LIMIT_REACHED')
+      // Delay until the actual official capacity result, not merely the
+      // request that will later propose a third child. This is an observation
+      // barrier in the synthetic receiver, not a production scheduler.
+      while(!capacityObserved()&&Date.now()<until)await sleep(20)
+      assert.equal(capacityObserved(),true,'official active-capacity result required')
       return send(res,[claim(k,k==='A'?99:2,'claim')]) // A stale CAS must produce no durable mutation.
     }
     if(stop&&n===2){held.add(res);return}
@@ -107,7 +123,7 @@ try{
   server.listen(0,'127.0.0.1');await once(server,'listening')
   const port=server.address().port
   signal?.throwIfAborted()
-  harness=new DeepSeekHarness({profile:'sdk-minimal',patches:[join(rootDir,'desktop.patch.yml'),join(dir,'team-fixture.patch.yml')],
+  harness=new DeepSeekHarness({profile:'sdk-minimal',patches:[join(rootDir,'desktop.patch.yml'),join(dir,'team-fixture.patch.yml'),admissionPatch],
     cwd:home,processCwd:home,dshHome:home,env:{HOME:home,USERPROFILE:home,TMPDIR:home,TEMP:home,TMP:home,PATH:process.env.PATH,
       DEEPSEEK_API_KEY:'offline-fixture',DEEPSEEK_BASE_URL:`http://127.0.0.1:${port}`,
       XK_TEAM_TEST_PORT:String(port),NODE_OPTIONS:'--import='+pathToFileURL(join(dir,'loopback-guard.mjs')).href,
@@ -115,8 +131,9 @@ try{
     model:'deepseek-flash',reasoningEffort:'off',maxTokens:512,approvalRequests:true,requestTimeoutMs:12000})
   harness.client.start()
   harness.client.onRequest(async()=>({outcome:'rejected'}))
-  root=harness.session()
+  root=harness.session(grant.rootSessionId)
   await harness.start()
+  const ready=await admissionEvidence();assert.equal(ready.grantId,grant.grantId);assert.equal(ready.streams,0);assert.equal(ready.toolCalls,0)
   signal?.throwIfAborted()
   projection=createTreeProjection({rootSessionId:root.id,owner})
   subscription=harness.client.subscribeSessionTree(root.id)
@@ -163,8 +180,21 @@ try{
     rpcCompleted=true
     await sleep(20)
     signal?.throwIfAborted()
+    const evidence=await admissionEvidence()
+    if(mode==='budget'){
+      assert.equal(evidence.streams,streamBudget);assert.equal(total,streamBudget)
+      assert.ok(evidence.deniedStreams>0);assert.equal(done,false)
+      assert.equal(observerFailed,false);assert.deepEqual(errors,[])
+      assert.equal(projection.fail({owner,rootSessionId:root.id,treeWait:rpcCompleted}),true)
+      const partial=projection.snapshot();assert.ok(toBriefingView(partial,owner))
+      assert.equal(partial.events.some(e=>e.stage==='root_complete'),false)
+      onSnapshot(partial)
+      return {mode:'budget',syntheticRequests:total,actualChildren:children.size,admission:publicBudget(evidence),
+        childStreamsClosed:removed,rootTreeWait:rpcCompleted,rootReview:done,projection:partial,answer:null}
+    }
     assert.equal(done,!fail,'root synthesized success only after both child outputs returned')
   }
+  const budgetProof=await admissionEvidence();assert.equal(budgetProof.streams,total);assert.equal(budgetProof.deniedStreams,0);assert.equal(budgetProof.childStarts,2)
   assert.equal(observerFailed,false)
   assert.deepEqual(errors,[])
   assert.equal(peakChildren,2)
@@ -245,7 +275,7 @@ try{
     ?'QA_PARENT_REVIEW_COMPLETE':null // only after verified actual root assistant message
   return {mode:stop?'cancel':fail?'failure':'complete',syntheticRequests:total,actualChildren:childIds.length,
     realTeamEvents:snapshots.map(t=>({task:t.id,revision:t.revision,status:t.status,owner:t.ownerId?children.get(t.ownerId):null})),
-    childStreamsClosed:removed,rootTreeWait:rpcCompleted,rootReview:done,toolErrors,projection:projection.snapshot(),tools:allowedTools,visibleSnapshots:views.length,briefFacts:briefView.facts.length,parentRows:1,details:briefView.detail,answer}
+    childStreamsClosed:removed,rootTreeWait:rpcCompleted,rootReview:done,toolErrors,projection:projection.snapshot(),tools:allowedTools,visibleSnapshots:views.length,briefFacts:briefView.facts.length,parentRows:1,details:briefView.detail,admission:publicBudget(budgetProof),answer}
 }catch(e){
   if(!signal?.aborted)throw e
   // Early actual withdrawal is permitted, but it is not evidence that
@@ -263,10 +293,10 @@ try{
 }
 // Preserve the standalone original QA scenarios as explicit CLI-only entry.
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  const args=process.argv.slice(2),stop=args.includes('--stop'),fail=args.includes('--fail')
-  if(stop&&fail||args.some(x=>!['--stop','--fail'].includes(x)))throw Error('QA only; no external configuration')
+  const args=process.argv.slice(2),stop=args.includes('--stop'),fail=args.includes('--fail'),budget=args.includes('--budget')
+  if(args.length>1||args.some(x=>!['--stop','--fail','--budget'].includes(x)))throw Error('QA only; no external configuration')
   try{
-    const result=await runTeamFixture({owner:{taskId:'a'.repeat(32),revision:1,turn:1},mode:stop?'stop':fail?'failure':'complete'})
+    const result=await runTeamFixture({owner:{taskId:'a'.repeat(32),revision:1,turn:1},mode:stop?'stop':fail?'failure':budget?'budget':'complete'})
     console.log(JSON.stringify(result))
   }catch(e){console.error('QA not accepted:',e?.name??'unknown');process.exitCode=1}
 }
