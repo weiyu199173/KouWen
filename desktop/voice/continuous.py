@@ -1,0 +1,385 @@
+"""One explicitly opened, clock-attested local speech source.
+
+Capture has one reader. A separate bounded worker decodes *complete* utterances.
+No network, device control, semantic command parsing, recording, or authority
+is provided here. A Host must still check current(source, ordinal) and its
+own exact scope/turn at use. Signals are trusted in-process, never HTTP tokens.
+"""
+from collections import deque
+from dataclasses import dataclass, field
+import math
+import threading
+import time
+import unicodedata
+
+from .controller import FOLLOW_SILENT_END, MAX_FRAMES, MIN_VOICED, SILENT_END, voiced_pcm
+from .kws_policy import decide_wake
+from .local_asr import MAX_TEXT_CHARS
+from .mic import Capture, MicrophoneSessionExpired, MicrophoneTeardownError, SESSION_LIMIT, TimedFrame
+
+_FRAME_STALL = 1.0  # no fabricated silence or endless invisible failure
+_REASONS = frozenset(("withdrawn", "expired", "capture_failed", "release_unknown",
+                       "decoder_backlog", "frame_stall", "callback_rejected", "callback_failed"))
+
+
+@dataclass(frozen=True, slots=True)
+class _Final:
+    ordinal: int
+    epoch: int
+    standby: bool
+    start: float
+    end: float
+    pcm: bytes = field(repr=False)
+
+
+class _Utterance:
+    """Existing followup gate and pre/terminal PCM, with original frame support."""
+    def __init__(self):
+        self.pre = deque(maxlen=5)
+        self.frames = []
+        self.voiced = self.quiet = 0
+        self.discard = False
+        self.ordinal = None
+
+    def clear(self):
+        self.pre.clear()
+        self.frames.clear()
+        self.voiced = self.quiet = 0
+        self.discard = False
+        self.ordinal = None
+
+    def feed(self, frame, loud):
+        if not self.frames and not self.discard:
+            if not loud:
+                self.pre.append(frame)
+                return None
+            self.frames.extend(self.pre)
+            self.pre.clear()
+        self.quiet = 0 if loud else self.quiet + 1
+        if self.discard:
+            if self.quiet >= FOLLOW_SILENT_END:
+                self.clear()
+            return None
+        self.frames.append(frame)
+        self.voiced += int(loud)
+        # As in the original whole-final gate, do not include unbounded
+        # settling silence. An interior pause counts again if speech resumes.
+        size = len(self.frames) - max(0, self.quiet-SILENT_END)
+        if size > MAX_FRAMES:
+            self.frames.clear()
+            self.voiced = 0
+            self.discard = True
+            return ("too_long", None)
+        if self.quiet < FOLLOW_SILENT_END:
+            return None
+        frames = self.frames[:size]
+        result = ("final", frames) if self.voiced >= MIN_VOICED else ("short", None)
+        self.clear()
+        return result
+
+
+class ContinuousSpeechSource:
+    """One-use capture plus at most one queued and one running final.
+
+    start is an explicit user-authorized trusted call, not an auto-wake grant.
+    Optional acoustic KWS runs locally before decoding standby speech; if
+    configured, only the original exact acoustic+text agreement awakens it.
+    Without it a source remains in standby until trusted click attention;
+    no acoustic/ASR-only or network fallback.
+    A callback must not access devices or perform I/O on open/onset/incomplete/
+    wake/retire. Return literally True to accept those signals except retire.
+    on_final runs on the worker without the source state lock; recheck current
+    and your own scope under the Host transaction before consuming a final.
+    """
+    def __init__(self, *, decode, on_open, on_onset, on_final, on_retire,
+                 on_incomplete=None, detect_wake=None, on_wake=None,
+                 start_capture=Capture.start, clock=time.monotonic):
+        if (not all(callable(f) for f in (decode,on_open,on_onset,on_final,on_retire,start_capture,clock))
+                or on_incomplete is not None and not callable(on_incomplete)
+                or (detect_wake is not None and (not callable(detect_wake) or not callable(on_wake)))
+                or (detect_wake is None and on_wake is not None)):
+            raise TypeError("trusted speech source callbacks required")
+        self._decode,self._open,self._onset,self._final,self._retire = decode,on_open,on_onset,on_final,on_retire
+        self._incomplete,self._detect_wake,self._wake = on_incomplete,detect_wake,on_wake
+        self._start_capture,self._clock = start_capture,clock
+        self._cond=threading.Condition(threading.RLock())
+        self._signals=threading.RLock()
+        self._cancel=threading.Event()
+        self._token=None
+        self._deadline=None
+        self._capture=self._scope=None
+        self._reader=self._decoder=None
+        self._reason=None
+        self._release_known=None
+        self._epoch=0
+        self._ordinal=0
+        self._latest=None
+        self._sealed=False
+        self._awake=False
+        self._reset_quiet=False
+        self._pending=None
+
+    @property
+    def release_known(self):
+        with self._cond:return self._release_known
+
+    @property
+    def reason(self):
+        with self._cond:return self._reason
+
+    def start(self, *, authorized, seconds=SESSION_LIMIT, deadline=None):
+        if (authorized is not True or type(seconds) not in (int,float)
+                or not math.isfinite(seconds) or not 0<seconds<=SESSION_LIMIT
+                or deadline is not None and (type(deadline) not in (int,float) or not math.isfinite(deadline))):
+            return None
+        now=self._clock()
+        end=min(now+seconds,deadline) if deadline is not None else now+seconds
+        if end<=now:return None
+        with self._cond:
+            if self._token is not None:return None
+            token=self._token=object()
+            self._deadline=end
+            self._decoder=threading.Thread(target=self._decode_loop, name="kw-local-speech-final", daemon=True)
+            self._reader=threading.Thread(target=self._read_loop,args=(seconds,),name="kw-local-speech-reader",daemon=True)
+            self._decoder.start()
+            self._reader.start()
+            return token
+
+    def _current_locked(self, source, ordinal=None, epoch=None):
+        return (source is self._token and source is not None and not self._cancel.is_set()
+                and self._deadline is not None and self._clock()<self._deadline
+                and self._capture is not None and self._capture.timed_scope_is_live(self._scope)
+                and (ordinal is None or type(ordinal) is int and self._latest==ordinal)
+                and (epoch is None or self._epoch==epoch))
+
+    def current(self, source, utterance=None):
+        """Instant source/ordinal freshness only; no input or outside grant."""
+        with self._cond:return self._current_locked(source,utterance)
+
+    def _attention(self, source, awake):
+        # No trusted callback while holding the condition / reader state.
+        with self._signals:
+            with self._cond:
+                if not self._current_locked(source):return False
+                self._reset_quiet=self._latest is not None and not self._sealed
+                self._epoch+=1
+                self._latest=None
+                self._sealed=False
+                self._pending=None  # explicit task stop/click attention supersedes earlier utterance
+                self._awake=awake
+                self._cond.notify_all()
+                return True
+
+    def standby(self, source):
+        """Explicit current task Stop goes back to local wake, not mic close."""
+        return self._attention(source, False)
+
+    def attend(self, source):
+        """Trusted explicit click attention; never synthesizes an acoustic hit."""
+        return self._attention(source, True)
+
+    def stop(self, reason="withdrawn"):
+        """Immediate local veto. A separate join/release_known proves teardown."""
+        if reason not in _REASONS:reason="withdrawn"
+        with self._cond:
+            token=self._token
+            if token is None or self._reason is not None:return False
+            self._reason=reason
+            self._cancel.set()
+            self._epoch+=1
+            self._latest=None
+            self._pending=None
+            capture=self._capture
+            self._cond.notify_all()
+        if capture is not None:capture.request_stop()
+        with self._signals:
+            try:self._retire(token,reason)
+            except Exception:pass  # veto is already established; never reveal exception details
+        return True
+
+    def join(self, timeout=1.0):
+        if type(timeout) not in (int,float) or not math.isfinite(timeout) or timeout<0:return False
+        end=time.monotonic()+timeout
+        for thread in (self._reader,self._decoder):
+            if thread is not None:
+                if thread is threading.current_thread():return False
+                thread.join(max(0,end-time.monotonic()))
+        return not any(t is not None and t.is_alive() for t in (self._reader,self._decoder))
+
+    def _signal(self, fn, *args, ordinal=None, epoch=None):
+        with self._signals:
+            with self._cond:
+                if not self._current_locked(self._token,ordinal,epoch):return False
+            try:accepted=fn(*args) is True
+            except Exception:
+                self.stop("callback_failed")
+                return False
+            if not accepted:
+                # A fresh denied observation is not a new authority; retire.
+                with self._cond:live=self._current_locked(self._token,ordinal,epoch)
+                if live:self.stop("callback_rejected")
+            return accepted
+
+    def _no_final(self, ordinal, epoch, reason):
+        if self._incomplete is not None:
+            self._signal(self._incomplete,self._token,ordinal,reason,ordinal=ordinal,epoch=epoch)
+
+    def _read_loop(self, seconds):
+        capture=None
+        closed=True
+        segment=_Utterance()
+        epoch=-1
+        quiet_gate=0
+        reset=False
+        try:
+            capture=self._start_capture(authorized=True,cancelled=self._cancel,seconds=seconds,
+                                        request_deadline=self._deadline)
+            if type(capture) is not Capture:raise TypeError("audited source required")
+            closed=False
+            with self._cond:
+                self._capture=capture
+            if self._cancel.is_set():return
+            scope=capture.arm_timed(pointing=False)
+            with self._cond:
+                self._scope=scope
+            if not self._signal(self._open,self._token,self._deadline):return
+            last_frame=self._clock()
+            while not self._cancel.is_set():
+                if self._clock()>=self._deadline:
+                    self.stop("expired");break
+                frame=capture.read_timed(scope,timeout=.05)
+                if self._cancel.is_set():break
+                now=self._clock()
+                if now>=self._deadline:
+                    self.stop("expired");break
+                if frame is None:
+                    if now-last_frame>=_FRAME_STALL:
+                        self.stop("frame_stall");break
+                    continue  # no synthetic quiet
+                if type(frame) is not TimedFrame or frame.scope is not scope:
+                    self.stop("capture_failed");break
+                last_frame=now
+                loud=voiced_pcm(frame.pcm)
+                with self._signals:
+                    with self._cond:
+                        if not self._current_locked(self._token):break
+                        if epoch!=self._epoch:
+                            segment.clear()
+                            epoch=self._epoch
+                            reset=self._reset_quiet
+                            quiet_gate=0
+                        if reset:
+                            quiet_gate=0 if loud else quiet_gate+1
+                            if quiet_gate>=FOLLOW_SILENT_END:
+                                reset=False
+                                self._reset_quiet=False
+                            continue
+                        if loud and segment.ordinal is None and not segment.discard:
+                            self._ordinal+=1
+                            segment.ordinal=self._latest=self._ordinal
+                            self._sealed=False
+                            onset=segment.ordinal
+                        else:onset=None
+                        ordinal=segment.ordinal
+                    if onset is not None:
+                        if not self._signal(self._onset,self._token,onset,frame.support_start_s,
+                                            ordinal=onset,epoch=epoch):
+                            # An explicit attention reset can supersede this onset.
+                            continue
+                result=segment.feed(frame,loud)
+                if result is None:continue
+                kind,frames=result
+                with self._cond:
+                    if not self._current_locked(self._token,ordinal,epoch):continue
+                    if kind!="final":
+                        self._sealed=kind=="short"
+                    else:
+                        self._sealed=True
+                        job=_Final(ordinal,epoch,not self._awake,frames[0].support_start_s,
+                                   frames[-1].support_end_s,b"".join(f.pcm for f in frames))
+                        overloaded=self._pending is not None
+                        if not overloaded:
+                            self._pending=job
+                            self._cond.notify_all()
+                        job=None
+                if kind!="final":
+                    self._no_final(ordinal,epoch,kind)
+                elif overloaded:
+                    self.stop("decoder_backlog");break
+                del frames
+        except MicrophoneSessionExpired:
+            self.stop("expired")
+        except MicrophoneTeardownError:
+            closed=False
+            self.stop("release_unknown")
+        except Exception:
+            self.stop("capture_failed")
+        finally:
+            segment.clear()
+            self.stop(self._reason or "capture_failed")
+            if type(capture) is Capture:
+                try:capture.close();closed=True
+                except Exception:closed=False
+            with self._cond:
+                self._capture=self._scope=None
+                self._release_known=closed
+                self._cond.notify_all()
+
+    def _decode_loop(self):
+        while True:
+            with self._cond:
+                while not self._cancel.is_set() and self._pending is None:self._cond.wait(.05)
+                if self._cancel.is_set():return
+                job,self._pending=self._pending,None
+                if not self._current_locked(self._token,job.ordinal,job.epoch):
+                    job=None
+                    continue
+            try:
+                # Minimize local standby decoding: no transcript of non-wake
+                # sounds gets into Host/UI or external services.
+                acoustic = self._detect_wake(job.pcm) if job.standby and self._detect_wake is not None else None
+                if job.standby and acoustic is None:
+                    self._no_final(job.ordinal,job.epoch,"no_wake")
+                    continue
+                with self._cond:
+                    if not self._current_locked(self._token,job.ordinal,job.epoch):continue
+                text=self._decode(job.pcm)
+                if (type(text) is not str or len(text)>MAX_TEXT_CHARS
+                        or any(unicodedata.category(c).startswith("C") for c in text)):
+                    self._no_final(job.ordinal,job.epoch,"invalid_text")
+                    continue
+                text=text.strip()
+                if not text:
+                    self._no_final(job.ordinal,job.epoch,"empty")
+                    continue
+                if job.standby:
+                    decision=decide_wake(text,acoustic,require_acoustic=True)
+                    if decision is None or decision.source!="agreement":
+                        self._no_final(job.ordinal,job.epoch,"no_wake")
+                        continue
+                    # A reset or new onset cannot revive a stale wake.
+                    with self._signals:
+                        with self._cond:
+                            if not self._current_locked(self._token,job.ordinal,job.epoch):continue
+                            self._awake=True
+                        self._signal(self._wake,self._token,job.ordinal,job.start,job.end,decision,
+                                     ordinal=job.ordinal,epoch=job.epoch)
+                else:
+                    with self._cond:
+                        if not self._current_locked(self._token,job.ordinal,job.epoch):continue
+                    # Host can queue a trusted final; never keep reader/state
+                    # locks across that callback or a slower Host transaction.
+                    try:accepted=self._final(self._token,job.ordinal,job.start,job.end,text) is True
+                    except Exception:
+                        self.stop("callback_failed")
+                        return
+                    if not accepted:
+                        with self._cond:live=self._current_locked(self._token,job.ordinal,job.epoch)
+                        if live:self.stop("callback_rejected")
+            except Exception:
+                # An isolated local ASR/KWS error cannot turn into a partial or
+                # external fallback. Preserve the original onset veto.
+                self._no_final(job.ordinal,job.epoch,"decode_failed")
+            finally:
+                # No local PCM/text/hypothesis references retained between jobs.
+                job=text=acoustic=decision=None
