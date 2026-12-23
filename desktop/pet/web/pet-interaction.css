@@ -16,14 +16,14 @@
 #pet-shortcuts #voice[aria-pressed=mixed]{border-color:#bb9a6b}
 #pet-shortcuts button:disabled{opacity:.64}
 .dockline{align-items:center;gap:6px}
-/* Three stable, transparent lanes. A replacement enters the actual lane
-   vacated by an expired/dismissed card; occupants of other lanes never jump.
-   A card's travel fits inside its lane and leaves at least 4px clearance. */
-#task-briefs{--brief-height:50px;--brief-stride:90px;--brief-distance:-36px;
- width:min(286px,100%);height:calc(3 * var(--brief-stride));position:relative;flex:none;pointer-events:none}
-.pet-brief{display:flex;position:absolute;bottom:calc(var(--brief-slot,0) * var(--brief-stride));right:0;
+/* One shared upward stream from the pet. Lower fixed parking positions
+   occupy this same column without moving; the next real birth is clear of
+   them and of the actual trailing card. Only visible cards receive input. */
+#task-briefs{--brief-height:50px;width:min(286px,100%);height:340px;
+ position:relative;flex:none;pointer-events:none}
+.pet-brief{display:flex;position:absolute;bottom:0;right:0;
  width:100%;max-width:100%;min-width:0;height:var(--brief-height);align-items:stretch;overflow:hidden;
- transform:translateY(calc(var(--brief-progress,0) * var(--brief-distance)));opacity:var(--brief-opacity,1)}
+ transform:translateY(var(--brief-y,0px));opacity:var(--brief-opacity,1)}
 .pet-brief-main{flex:1;text-align:left;min-width:0;min-height:38px;padding:6px 8px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:1px}
 .pet-brief-title{font-size:12px;font-weight:650;line-height:1.25;text-overflow:ellipsis;white-space:nowrap;max-width:100%;overflow:hidden}
 .pet-brief-summary{font-size:11px;line-height:1.2;color:inherit;opacity:.82;text-overflow:ellipsis;white-space:nowrap;max-width:100%;overflow:hidden}
@@ -34,7 +34,7 @@
 @media(prefers-reduced-motion:no-preference){
  /* Only a true transition to a permanent result can restore the clear
     fixed appearance. Ordinary frame-to-frame progress is not retweened. */
- body:not([data-appearance-reduce=true]) .pet-brief[data-settling=true]{transition:transform .23s ease-out,opacity .23s ease-out}
+ body:not([data-appearance-reduce=true]) .pet-brief[data-settling=true]{transition:opacity .23s ease-out}
 }
 #voice-card{max-width:min(286px,100%);padding:7px 10px;font-size:12px;line-height:1.35}
 #voice-card-text{margin:0;overflow-wrap:anywhere}
@@ -58,7 +58,7 @@
 html[data-glass-scene=night] :is(#pet-shortcuts button,.pet-mini-glass,.pet-brief){color:#fff7e8;background:rgb(15 18 30);border-color:#eee0d85c}
 @media(prefers-reduced-transparency:reduce){#pet-shortcuts button,.pet-mini-glass,.pet-brief{background:#f8f7f5;backdrop-filter:none;-webkit-backdrop-filter:none}}
 @media(forced-colors:active){#pet-shortcuts button,.pet-mini-glass,.pet-brief{background:Canvas;color:CanvasText;border-color:CanvasText;box-shadow:none;backdrop-filter:none}}
-@media(max-height:350px){#task-briefs{--brief-height:33px;--brief-stride:56px;--brief-distance:-19px}.pet-brief-main{padding:3px 6px;min-height:0}.pet-brief-summary{display:none}}
+@media(max-height:350px){#task-briefs{--brief-height:33px;height:228px}.pet-brief-main{padding:3px 6px;min-height:0}.pet-brief-summary{display:none}}
 @media(max-width:330px){#pet-shortcuts{gap:3px} #pet-shortcuts button{width:39px}}
 
 #panel[data-pet-view=keyboard] #composer label{padding-right:37px}
@@ -79,5 +79,5 @@ html[data-glass-scene=night] :is(#pet-shortcuts button,.pet-mini-glass,.pet-brie
 #panel[data-detail-owner=dsh-summary] #panel-controls,#panel[data-detail-owner=dsh-summary] #panel-scroll > :not(header):not(#conversation-view):not(#task-bound-summary){display:none!important}
 #panel[data-detail-owner=stale] #conversation-view,#panel[data-detail-owner=stale] #panel-controls,#panel[data-detail-owner=stale] #panel-scroll > :not(header):not(#task-bound-summary){display:none!important}
 
-@media(prefers-reduced-motion:reduce){.pet-brief{transform:none!important}}
-body[data-appearance-reduce=true] .pet-brief{transform:none!important;transition:none!important}
+@media(prefers-reduced-motion:reduce){.pet-brief{transition:none!important}}
+body[data-appearance-reduce=true] .pet-brief{transition:none!important}

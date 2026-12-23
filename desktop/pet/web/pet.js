@@ -47,7 +47,7 @@
   const split=!!document.querySelector?.('#pet-shortcuts');
   let petView='detail', shortcuts=false, stopVisible=false;
   let appearanceReturn='detail';
-  const briefModel=split?window.XukongTaskBriefing?.create({ttl:8000}):null;
+  const briefModel=split?window.XukongTaskBriefing?.create({ttl:8000,manualAdmission:true}):null;
   let listSignature='', queuedBriefs=0, shownTask=null, observationSequence=0;
   const briefNodes=new Map();
   let briefFrame=null;
@@ -137,60 +137,122 @@
     $('task-history-detail').hidden=false;
     put('task-history-detail',briefTitle(card)+'：'+card.summary+'。这是本窗口先前观察到的状态；当前没有可核对的完整记录，不会打开继任任务。');
   }
+  // Physical layout in the same vertical column. Fixed observations park
+  // in a lower region; transient cards start at the nearest clear origin
+  // above that region and follow one continuous route. No independent
+  // temporary slots. Metrics match the responsive original shell CSS.
+  const briefMetrics=()=>innerHeight<=350?
+    {h:33,gap:6,step:39,distance:117,max:195}:
+    {h:50,gap:8,step:58,distance:174,max:290};
+  const reducedBriefMotion=()=>document.body.dataset.appearanceReduce==='true'||
+    matchMedia('(prefers-reduced-motion: reduce)').matches;
   function paintBriefs(frameOnly=false){
     if(!briefModel)return;
-    const parent=$('task-briefs'),hold=document.hidden||!$('panel').hidden||parent.matches(':hover, :focus-within');
-    const v=briefModel.view(performance.now(),{hold});
+    const parent=$('task-briefs'),now=performance.now();
+    const hold=document.hidden||!$('panel').hidden||parent.matches(':hover, :focus-within');
+    const m=briefMetrics(),reduced=reducedBriefMotion();
+    let v=briefModel.view(now,{hold}),structural=false;
+    const planned=new Map();
+    function reconcile(cards){
+      const live=new Set(cards.map(c=>c.key));
+      for(const [key,row] of briefNodes){
+        if(!live.has(key)){parent.removeChild(row.item);briefNodes.delete(key);structural=true;}
+      }
+      for(const c of cards){
+        let row=briefNodes.get(c.key);
+        if(!row){
+          // A row only becomes visible after a real local geometry admission.
+          // The state module does not age items still waiting at the origin.
+          const birth=planned.get(c.key);
+          if(birth===undefined)continue;
+          const key=c.key,item=document.createElement('article');
+          item.className='pet-brief';item.dataset.briefKey=key;item.dataset.fixed=String(c.fixed);
+          const main=document.createElement('button');main.type='button';main.className='pet-brief-main';
+          const title=document.createElement('strong');title.className='pet-brief-title';
+          const summary=document.createElement('span');summary.className='pet-brief-summary';
+          main.append(title,summary);
+          main.onclick=e=>{if(e.isTrusted)inspectCard(key)};
+          const close=document.createElement('button');close.type='button';close.className='pet-brief-x';
+          close.textContent='×';close.setAttribute('aria-label','关闭简报，不取消任务');
+          close.onclick=e=>{if(e.isTrusted){briefModel.dismiss(key,performance.now());paintBriefs()}};
+          item.append(main,close);parent.append(item);
+          row={item,title,summary,rise:birth,origin:birth,progress:c.progress,fixed:c.fixed};
+          briefNodes.set(key,row);structural=true;
+        }
+        if(row.fixed!==c.fixed){
+          // The same node is now a real fixed observation. Preserve its
+          // actual position and restore legibility; it becomes an obstacle
+          // rather than jumping back through another card to the origin.
+          if(c.fixed)row.item.dataset.settling='true';
+          row.fixed=c.fixed;row.item.dataset.fixed=String(c.fixed);
+          row.progress=c.progress;structural=true;
+        }
+        const label=briefTitle(c);
+        if(row.title.textContent!==label){row.title.textContent=label;structural=true;}
+        if(row.summary.textContent!==c.summary){row.summary.textContent=c.summary;structural=true;}
+      }
+      // Front to back on the single track. A faster front can only increase
+      // separation. If a real temporary-to-fixed result becomes stationary,
+      // the following cards never pass through it. No catch-up jump after
+      // reduced motion/hold; integrate only the newly elapsed progress.
+      const ordered=cards.map(c=>({c,row:briefNodes.get(c.key)})).filter(x=>x.row)
+        .sort((a,b)=>b.row.rise-a.row.rise);
+      let front=Infinity;
+      for(const {c,row} of ordered){
+        const delta=c.fixed||reduced?0:Math.max(0,c.progress-row.progress);
+        if(!c.fixed){
+          const ceiling=Math.min(row.origin+m.distance,front-m.step);
+          row.rise=Math.max(row.rise,Math.min(row.rise+delta*m.distance,ceiling));
+        }
+        row.progress=c.progress;front=row.rise;
+        const move=(-row.rise).toFixed(2)+'px',alpha=(c.fixed?1:1-.96*c.progress).toFixed(3);
+        if(row.item.style.getPropertyValue('--brief-y')!==move)row.item.style.setProperty('--brief-y',move);
+        if(row.item.style.getPropertyValue('--brief-opacity')!==alpha)row.item.style.setProperty('--brief-opacity',alpha);
+      }
+    }
+    function birthPosition(card){
+      const rows=[...briefNodes.values()];
+      const disjoint=y=>rows.every(r=>Math.abs(r.rise-y)>=m.step-.00001);
+      if(card.fixed){
+        // Fill the genuine lower vacant parking position, never a hole in
+        // the moving stream. A fixed card cannot cut in front of a flyer.
+        const lowestFlow=Math.min(Infinity,...rows.filter(r=>!r.fixed).map(r=>r.rise));
+        for(const y of [0,m.step,2*m.step]){
+          if(y+m.step<=lowestFlow+.00001&&disjoint(y))return y;
+        }
+        return null;
+      }
+      // When only transients exist, all are born at exactly zero; a parked
+      // fixed region reserves the lower space and changes only NEW births.
+      const origin=Math.max(0,...rows.filter(r=>r.fixed).map(r=>r.rise+m.step));
+      if(origin+m.distance>m.max+.00001)return null;
+      if(reduced){
+        // Accessibility mode is intentionally stationary ordered positions
+        // rather than moving cards stacked at one common point.
+        for(const y of [origin,origin+m.step,origin+2*m.step]){
+          if(y<=m.max&&disjoint(y))return y;
+        }
+        return null;
+      }
+      const tail=Math.min(Infinity,...rows.filter(r=>!r.fixed).map(r=>r.rise));
+      return tail>=origin+m.step-.00001&&disjoint(origin)?origin:null;
+    }
+    reconcile(v.visible);
+    // No fourth node, including departure. The model verifies the exact next
+    // ticket again. A later card is not held for a whole preceding lifetime:
+    // as soon as the actual moving geometry clears the birthplace it enters.
+    while(!hold&&v.next&&v.visible.length<3){
+      const birth=birthPosition(v.next);
+      if(birth===null)break;
+      const key=v.next.key;
+      planned.set(key,birth);
+      if(!briefModel.admit(key,now)){planned.delete(key);break;}
+      v=briefModel.view(now,{hold});reconcile(v.visible);
+    }
     const hidden=!$('panel').hidden||v.visible.length===0;
-    let structural=queuedBriefs!==v.queued||parent.hidden!==hidden;
+    structural=structural||queuedBriefs!==v.queued||parent.hidden!==hidden;
     queuedBriefs=v.queued;
     if(parent.hidden!==hidden)parent.hidden=hidden;
-
-    // Keep each live card and its physical lane until *that* card expires or
-    // X dismisses it. Vacate before allocating; no departing copies, no
-    // layout jumping/re-mounting already visible cards when pressure arrives.
-    const live=new Set(v.visible.map(c=>c.key));
-    for(const [key,row] of briefNodes){
-      if(!live.has(key)){parent.removeChild(row.item);briefNodes.delete(key);structural=true;}
-    }
-    const occupied=new Set([...briefNodes.values()].map(r=>r.slot));
-    for(const c of v.visible){
-      let row=briefNodes.get(c.key);
-      if(!row){
-        const slot=[0,1,2].find(i=>!occupied.has(i));
-        if(slot===undefined)continue; // independently bound even if projection is invalid
-        occupied.add(slot);
-        const key=c.key, item=document.createElement('article');
-        item.className='pet-brief';item.dataset.briefKey=key;
-        item.dataset.fixed=String(c.fixed);
-        item.style.setProperty('--brief-slot',String(slot));
-        const main=document.createElement('button');main.type='button';main.className='pet-brief-main';
-        const title=document.createElement('strong');title.className='pet-brief-title';
-        const summary=document.createElement('span');summary.className='pet-brief-summary';
-        main.append(title,summary);
-        main.onclick=e=>{if(e.isTrusted)inspectCard(key)};
-        const close=document.createElement('button');close.type='button';close.className='pet-brief-x';
-        close.textContent='×';close.setAttribute('aria-label','关闭简报，不取消任务');
-        close.onclick=e=>{if(e.isTrusted){briefModel.dismiss(key,performance.now());paintBriefs()}};
-        item.append(main,close);parent.append(item);
-        row={item,title,summary,slot};briefNodes.set(key,row);structural=true;
-      }
-      if(row.item.dataset.fixed!==String(c.fixed)){
-        // A real terminal/approval event converts a transient to fixed. It
-        // must remain legible: ease the existing node back, never auto-dismiss.
-        if(c.fixed)row.item.dataset.settling='true';
-        row.item.dataset.fixed=String(c.fixed);structural=true;
-      }
-      const label=briefTitle(c);
-      if(row.title.textContent!==label){row.title.textContent=label;structural=true;}
-      if(row.summary.textContent!==c.summary){row.summary.textContent=c.summary;structural=true;}
-      // The state model's actual monotonic progress drives the entire visible
-      // lifetime, including pressure acceleration. No CSS restart on arrival.
-      const progress=c.fixed?0:Math.max(0,Math.min(1,c.progress));
-      const offset=progress.toFixed(4), alpha=(1-.96*progress).toFixed(3);
-      if(row.item.style.getPropertyValue('--brief-progress')!==offset)row.item.style.setProperty('--brief-progress',offset);
-      if(row.item.style.getPropertyValue('--brief-opacity')!==alpha)row.item.style.setProperty('--brief-opacity',alpha);
-    }
     const stableCards=cards=>cards.map(({remainingMs,progress,rate,...c})=>c);
     const listSig=JSON.stringify(stableCards(v.records));
     if(listSig!==listSignature){
@@ -207,9 +269,6 @@
       $('task-list-current').hidden=!shownTask;
       paintBoundDetail();syncShortcuts();
     }
-    // Only live, visible transients need animation frames. Actual display
-    // progress is paused while reading/hidden; when visible again it resumes
-    // from the same monotonic budget, not from a fresh CSS timer.
     const animate=!hidden&&!document.hidden&&v.visible.some(c=>!c.fixed);
     if(animate&&briefFrame===null)
       briefFrame=requestAnimationFrame(()=>{briefFrame=null;paintBriefs(true)});

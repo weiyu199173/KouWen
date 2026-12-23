@@ -35,7 +35,7 @@ function fixture(){
   window.XukongTaskBriefing=context.XukongTaskBriefing;
   vm.runInContext(read('pet.js'),context);
   const api=window.XukongPet, click=id=>$(id).onclick({isTrusted:true,detail:0});
-  return {$,api,click,commands,window,observe:s=>{api.render(s);api.observeHost(s)},step:ms=>{now+=ms;const fn=tick;tick=null;fn?.()}};
+  return {$,api,click,commands,window,doc,observe:s=>{api.render(s);api.observeHost(s)},step:ms=>{now+=ms;const fn=tick;tick=null;fn?.()}};
 }
 test('idle only the existing summon; actual split controls, keyboard, back and settings do not post',()=>{
   const f=fixture(),{$}=f;
@@ -136,63 +136,90 @@ test('rejected/unknown or an accepted acknowledgement after observation resets c
   assert.equal(f.$('task-briefs').children.length,0);
 });
 
-test('transient moves and fades continuously from initial lifetime, on exactly the same DOM node',()=>{
-  const f=fixture(),taskId='3'.repeat(32),revision=1;
-  f.observe({phase:'idle',dshTask:{taskId,revision,paused:false},dshPreview:{taskId,revision,status:'ready'}});
-  const parent=f.$('task-briefs'),card=parent.children[0];
-  const progress=()=>Number(card.style.getPropertyValue('--brief-progress'));
-  const opacity=()=>Number(card.style.getPropertyValue('--brief-opacity'));
-  assert.equal(progress(),0);assert.equal(opacity(),1);
-  f.step(1000);assert.equal(progress(),.125);assert.ok(opacity()<1);
-  const a=opacity();
-  f.step(3000);assert.equal(progress(),.5);assert.ok(opacity()<a);
-  f.step(3400);assert.equal(progress(),.925);
+const rise=card=>Math.max(0,-Number.parseFloat(card.style.getPropertyValue('--brief-y')));
+const opacity=card=>Number(card.style.getPropertyValue('--brief-opacity'));
+const fact=(n,fixed=false)=>{const taskId=String(n).repeat(32),revision=1;return {
+  phase:'idle',taskId:null,dshTask:{taskId,revision,paused:fixed},
+  dshPreview:{taskId,revision,status:fixed?'cancelled':'ready'}
+}};
+const near=(actual,expected,eps=.03)=>assert.ok(Math.abs(actual-expected)<=eps,`${actual} != ${expected}`);
+function spaced(cards,step=58){
+  const order=cards.map(rise).sort((a,b)=>a-b);
+  assert.ok(cards.length<=3);for(let i=1;i<order.length;i++)assert.ok(order[i]-order[i-1]>=step-.03,order);
+}
+test('transient continuously ascends and fades on one live node throughout its life',()=>{
+  const f=fixture();f.observe(fact(1));const parent=f.$('task-briefs'),card=parent.children[0];
+  near(rise(card),0);assert.equal(opacity(card),1);
+  f.step(1000);near(rise(card),21.75);assert.ok(opacity(card)<1);
+  const a=opacity(card);
+  f.step(3000);near(rise(card),87);assert.ok(opacity(card)<a);
+  f.step(3400);near(rise(card),160.95);
   assert.equal(parent.children[0],card);
   f.step(650);assert.equal(parent.children.length,0);assert.equal(f.commands.length,0);
 });
-test('pressure accelerates the oldest temporary card without replacing any live node, fixed does not move',()=>{
-  const f=fixture(), parent=f.$('task-briefs');
-  const add=(n,fixed=false)=>{
-    const taskId=String(n).repeat(32),revision=1;
-    f.observe({phase:'idle',taskId:null,dshTask:{taskId,revision,paused:fixed},
-      dshPreview:{taskId,revision,status:fixed?'cancelled':'ready'}});
-  };
-  const progress=c=>Number(c.style.getPropertyValue('--brief-progress'));
-  const opacity=c=>Number(c.style.getPropertyValue('--brief-opacity'));
-  const slot=c=>c.style.getPropertyValue('--brief-slot');
-  add(1);f.step(1000);add(2,true);f.step(1000);add(3);f.step(1000);
-  const [first,fixed,third]=parent.children;
-  const firstProgress=progress(first),thirdProgress=progress(third);
-  assert.equal(firstProgress,.375);assert.equal(thirdProgress,.125);
-  const s=[slot(first),slot(fixed),slot(third)];
-  add(4);add(5,true); // 2 waiting: 3× first only; neither creates a fourth node.
-  assert.equal(parent.children.length,3);assert.deepEqual(parent.children,[first,fixed,third]);
-  assert.equal(progress(first),firstProgress);assert.equal(progress(third),thirdProgress);
-  f.step(500);assert.equal(progress(first),.5625);assert.equal(progress(third),.1875);
-  assert.equal(progress(fixed),0);assert.equal(opacity(fixed),1);
-  f.step(1000);assert.equal(parent.children.length,3);
-  assert.ok(parent.children.includes(first)); // still in its remaining lifetime
-  f.step(200);assert.equal(parent.children.length,3);
-  assert.ok(!parent.children.includes(first));
-  assert.ok(parent.children.includes(fixed)&&parent.children.includes(third));
-  assert.equal(slot(fixed),s[1]);assert.equal(slot(third),s[2]);
-  const replacement=parent.children.find(c=>c!==fixed&&c!==third);
-  assert.equal(slot(replacement),s[0]);assert.equal(replacement.dataset.fixed,'true');
-  assert.equal(progress(replacement),0);assert.equal(opacity(replacement),1);
+test('actual births share the near-pet origin; second and third follow before first exits; full pressure never jumps',()=>{
+  const f=fixture(),parent=f.$('task-briefs');
+  f.observe(fact(1));const first=parent.children[0];
+  f.step(700);f.observe(fact(2));f.step(700);f.observe(fact(3));
+  assert.equal(parent.children.length,1);near(rise(first),30.45);
+  f.step(1200);assert.equal(parent.children.length,1);near(rise(first),56.55);
+  f.step(100);assert.equal(parent.children.length,2);
+  const second=parent.children[1];near(rise(second),0);near(rise(first),58.725);
+  f.observe(fact(4));f.observe(fact(5));
+  const before=rise(first);assert.equal(parent.children[0],first);
+  assert.equal(parent.children[1],second);near(rise(first),before);near(rise(second),0);
+  f.step(2700);assert.equal(parent.children.length,3);
+  const third=parent.children[2];near(rise(third),0);
+  assert.ok(parent.children.includes(first));assert.ok(rise(first)>116);spaced(parent.children);
+  const prior=[rise(first),rise(second),rise(third)];
+  f.step(500);
+  near(rise(first)-prior[0],32.625);near(rise(second)-prior[1],10.875);near(rise(third)-prior[2],10.875);
+  spaced(parent.children);assert.deepEqual(parent.children,[first,second,third]);
+  f.step(800);assert.ok(!parent.children.includes(first));assert.equal(parent.children.length,2);
+  assert.ok(parent.children.includes(second)&&parent.children.includes(third));
+  f.step(1400);assert.ok(parent.children.length<=3);spaced(parent.children);
+  const replacement=parent.children.find(c=>c!==second&&c!==third);
+  assert.ok(replacement,'fourth must enter while the older second/third still exist');
+  near(rise(replacement),0);assert.equal(f.commands.length,0);
+});
+test('a lower fixed parking card stays stationary; later real temporary births clear it before following',()=>{
+  const f=fixture(),parent=f.$('task-briefs');
+  f.observe(fact(1,true));const fixed=parent.children[0];near(rise(fixed),0);
+  f.observe(fact(2));const first=parent.children[1];near(rise(first),58);
+  f.observe(fact(3));assert.equal(parent.children.length,2);
+  f.step(2700);assert.equal(parent.children.length,3);
+  const second=parent.children[2];near(rise(second),58);spaced(parent.children);
+  near(rise(fixed),0);assert.equal(opacity(fixed),1);
+  f.step(1200);assert.equal(parent.children[0],fixed);near(rise(fixed),0);assert.equal(opacity(fixed),1);
+  spaced(parent.children);assert.equal(f.commands.length,0);
+});
+test('a late exact stop fixes the original moving card in place; a following card cannot pass through it',()=>{
+  const f=fixture(),parent=f.$('task-briefs');
+  f.observe(fact(1));const a=parent.children[0];f.click('stop');const stop=f.commands[0];
+  f.observe(fact(2));f.step(2700);const b=parent.children[1];
+  f.step(1000);const position=rise(a);assert.ok(position>58);const original=rise(b);
+  stop.hostAck('accepted');
+  near(rise(a),position);assert.equal(a.dataset.fixed,'true');assert.equal(opacity(a),1);
+  f.observe(fact(3));f.step(1200);
+  near(rise(a),position);assert.ok(rise(b)<=position-58+.03);
+  assert.ok(rise(b)>=original);spaced(parent.children);
+  assert.equal(parent.children[0],a);assert.equal(f.commands.length,1);
+});
+test('reduced motion admits stationary separated cards and only fades them',()=>{
+  const f=fixture(),parent=f.$('task-briefs');f.doc.body.dataset.appearanceReduce='true';
+  for(let i=1;i<=3;i++)f.observe(fact(i));
+  assert.equal(parent.children.length,3);const before=parent.children.map(rise);assert.deepEqual(before,[0,58,116]);spaced(parent.children);
+  f.step(1200);assert.deepEqual(parent.children.map(rise),before);assert.ok(parent.children.every(c=>opacity(c)<1));
   assert.equal(f.commands.length,0);
 });
 test('reading or hiding the panel pauses time without flashing a different node',()=>{
-  const f=fixture(),parent=f.$('task-briefs'),taskId='4'.repeat(32),revision=1;
-  f.observe({phase:'idle',dshTask:{taskId,revision,paused:false},dshPreview:{taskId,revision,status:'ready'}});
-  const card=parent.children[0],progress=()=>Number(card.style.getPropertyValue('--brief-progress'));
-  f.step(1200);const before=progress();
-  parent.held=true;parent.listeners.pointerenter();
-  f.step(20000);assert.equal(progress(),before);assert.equal(parent.children[0],card);
-  parent.held=false;parent.listeners.pointerleave();f.step(1200);
-  assert.equal(progress(),.3);assert.equal(parent.children[0],card);
+  const f=fixture(),parent=f.$('task-briefs');f.observe(fact(1));const card=parent.children[0];
+  f.step(1200);const before=rise(card);
+  parent.held=true;parent.listeners.pointerenter();f.step(20000);near(rise(card),before);assert.equal(parent.children[0],card);
+  parent.held=false;parent.listeners.pointerleave();f.step(1200);near(rise(card),52.2);assert.equal(parent.children[0],card);
   f.api.open();assert.equal(parent.hidden,true);f.step(10000);
-  f.api.close();assert.equal(progress(),.3);assert.equal(parent.children[0],card);
-  f.step(500);assert.ok(progress()>.3);assert.equal(f.commands.length,0);
+  f.api.close();near(rise(card),52.2);assert.equal(parent.children[0],card);
+  f.step(500);assert.ok(rise(card)>52.2);assert.equal(f.commands.length,0);
 });
 test('opening settings through header and native menu both leave existing private preview once',()=>{
   const f=fixture();f.api.open();
