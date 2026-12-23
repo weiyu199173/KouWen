@@ -242,3 +242,50 @@ test('reduced motion permits an actual high static gap above an in-place fixed c
   assert.ok(rise(b)<=290);near(rise(a),anchor);spaced(parent.children);
   assert.equal(f.commands.length,1);
 });
+
+test('explicit native DSH text mode discloses receiver and projects only the same text reply without a screen offer',()=>{
+  const f=fixture(),{$}=f;
+  const taskId='e'.repeat(32),revision=1;
+  let previewArg;
+  f.window.XukongTaskReview={
+    draw(){},drawDshPreview(task,preview){previewArg=[task,preview]},scopeBrief(){throw Error('text only must not query scope')}
+  };
+  f.observe({phase:'idle',taskId:null,dshTextOnly:true,receiptCurrent:false,detail:'DSH 仅文字通道'});
+  f.click('summon');f.click('pet-keyboard');
+  assert.match($('composer-status').textContent,/DeepSeek.*计费.*不看屏/);
+  assert.match($('message').getAttribute('placeholder'),/DeepSeek/);
+  assert.deepEqual(previewArg,[null,null]);
+  f.observe({phase:'thinking',taskId:null,dshTextOnly:true,receiptCurrent:false,detail:'waiting',
+    dshTask:{taskId,revision,paused:false}});
+  f.observe({phase:'done',taskId:null,receiptCurrent:false,dshTextOnly:true,replySource:'dsh_text_reply',
+    detail:'DSH 文字建议 · 虚构标题',dshTask:{taskId,revision,paused:false}});
+  assert.equal($('phase-name').textContent,'文字回复');
+  assert.equal($('detail').dataset.verifiedResult,'false');
+  assert.match($('keyboard-receipt').textContent,/虚构标题/);
+  f.click('keyboard-close');
+  const card=$('task-briefs').children[0];
+  assert.ok(card);
+  card.children[0].onclick({isTrusted:true});
+  assert.equal($('panel').dataset.petView,'detail');
+  assert.equal($('task-bound-summary').hidden,true);
+  assert.match($('detail').textContent,/虚构标题/);
+  assert.deepEqual(previewArg,[null,null]);
+  // Closing a brief/reading detail never authorizes or replays the DSH request.
+  card.children[1].onclick({isTrusted:true});
+  assert.equal(f.commands.length,0);
+});
+
+test('native local SDK fixture is labelled fictional and never as a real DeepSeek destination',()=>{
+  const f=fixture(),{$}=f;
+  const taskId='d'.repeat(32),revision=1;
+  f.observe({phase:'idle',taskId:null,dshTextOnly:true,dshTextReceiver:'local_fixture',receiptCurrent:false});
+  f.click('summon');f.click('pet-keyboard');
+  assert.match($('composer-status').textContent,/本机虚构.*未接真实模型/);
+  assert.match($('message').getAttribute('placeholder'),/本机虚构/);
+  f.observe({phase:'done',taskId:null,dshTextOnly:true,dshTextReceiver:'local_fixture',receiptCurrent:false,
+    dshTask:{taskId,revision,paused:false},replySource:'dsh_text_reply',detail:'本机虚构回环答复，非真实模型'});
+  f.click('keyboard-close');
+  const card=$('task-briefs').children[0];assert.ok(card);
+  assert.match(card.children[0].children[1].textContent,/不是实际模型/);
+  assert.equal(f.commands.length,0);
+});

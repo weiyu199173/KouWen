@@ -1,4 +1,4 @@
-import { DeepSeekHarness, type RunResult } from '@deepseek-ai/dsh-sdk-client'
+import { DeepSeekHarness, type DeepSeekHarnessOptions, type RunResult } from '@deepseek-ai/dsh-sdk-client'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,6 +11,7 @@ type Request = {
   // Only the integration test overrides the official service.
   testPort?: number
   relayPort?: number
+  nativeTextOnly?: boolean
 }
 
 type SessionOptions = Omit<Request, 'goal' | 'png'> & { freshTurns?: boolean }
@@ -46,10 +47,11 @@ function terminalFailure(result: RunResult, sessionId: string): FailureCategory 
 }
 
 // One private DSH process and session per owner. Never resume a cancelled turn.
-export async function withSession<T>({signal, apiKey, testPort, relayPort, freshTurns}: SessionOptions,
+export async function withSession<T>({signal, apiKey, testPort, relayPort, freshTurns, nativeTextOnly}: SessionOptions,
                                      use: (ask: Ask) => Promise<T>): Promise<T> {
   signal.throwIfAborted()
   if (!apiKey.trim()) throw new Error('Missing credential')
+  if (nativeTextOnly && (freshTurns || relayPort !== undefined)) throw new Error('Invalid native text channel')
   if (testPort !== undefined && (!Number.isInteger(testPort) || testPort < 1 || testPort > 65535 || apiKey !== 'offline-fixture'))
     throw new Error('Invalid fixture configuration')
   if (relayPort !== undefined && (!freshTurns || testPort !== undefined || !Number.isInteger(relayPort)
@@ -68,6 +70,10 @@ export async function withSession<T>({signal, apiKey, testPort, relayPort, fresh
     profile: 'sdk-minimal', patches: [join(import.meta.dirname, 'desktop.patch.yml')],
     cwd: home, processCwd: home, dshHome: home, env, model: 'deepseek-flash',
     approvalRequests: true,
+    // The original text/visual entrypoints retain existing defaults. Only
+    // the deliberately enabled native text channel receives this per-turn
+    // model output ceiling; this is not a monetary billing cap.
+    ...(nativeTextOnly ? {maxTokens:1024, reasoningEffort:'off' as DeepSeekHarnessOptions['reasoningEffort']} : {}),
   })
   let closing: Promise<void> | undefined
   const close = () => closing ??= harness.close()
@@ -82,7 +88,8 @@ export async function withSession<T>({signal, apiKey, testPort, relayPort, fresh
     let failed = false
     const value = await use(async (goal, png) => {
       signal.throwIfAborted()
-      if (busy || failed || closing || !goal.trim()) throw new Error('Invalid or inactive turn')
+      if (busy || failed || closing || !goal.trim() || nativeTextOnly && png !== undefined)
+        throw new Error('Invalid or inactive turn')
       busy = true
       try {
         const turn = freshTurns ? harness.session() : session

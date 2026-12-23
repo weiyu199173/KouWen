@@ -13,7 +13,7 @@ npm test
 
 安装上述依赖后回到仓库根目录。执行 `python3 -m unittest -v desktop.assistant.test_dsh` 进行无密钥测试，确认回环测试没有跳过。它通过 Host HTTP 接口、Python 网关与真实 DSH 验证追问、重置、撤回和档案切换。全部验收本地运行，无需 GitHub Actions。
 
-使用真实服务时，在环境中设置 DEEPSEEK_API_KEY，运行 `python3 -m desktop.host --dsh`。支持的原生平台可加 `--native`。这会允许主动发送的 DSH 文字和当前 DSH 会话上下文传给 DeepSeek，可能收费。与旧 `--hermes` 互斥。默认不开启。
+使用真实服务时，在环境中设置 DEEPSEEK_API_KEY，运行 `python3 -m desktop.host --dsh`。支持的原生平台可加 `--native`。Linux 显式原生入口新增的范围仅文字，固定 DeepSeek、每请求输出上限1024 token（非硬费用上限），不提供看屏/麦克风/输入/其他模型能力；官方模型目录也可能联网。主动发送的 DSH 文字和当前 DSH 会话上下文可能收费及由服务留存。与旧 `--hermes` 互斥，默认不开启。Linux 原生单项真实服务仍须本人知情明确批准，先走[真实 SDK 本机虚构回环与接线证据](../../docs/experiments/PREP-LINUX-NATIVE-DSH-TEXT-20261224.md)，不得用假密钥直接连正式服务。
 
 已单独准备并核验 Node 时，可设置 `XUKONG_DSH_NODE_ROOT` 为其解压目录的绝对路径（Linux/macOS 用目录内的 `bin/node`，Windows 用 `node.exe`）；在应用原有 `packages/xk-agent` 目录装好锁定依赖。启动只检查本机文件和 DSH 依赖版本，不探测网络、不运行 Node 来鉴别版本。显式配置不完整时不会改用系统 Node；未设置时保留原开发启动方式。该选项不代表已验证原生安装包。
 

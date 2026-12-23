@@ -26,7 +26,10 @@ class Attempt:
 
 
 class PetPreview:
-    def __init__(self, access=None):
+    def __init__(self, access=None, *, enabled=True):
+        if type(enabled) is not bool or not enabled and access is not None:
+            raise ValueError('invalid preview configuration')
+        self.enabled=enabled
         self.attempt=None
         # No native rollout until the original window and device pass review.
         self._platform = None
@@ -74,7 +77,7 @@ class PetPreview:
         return a
 
     def view(self,h,t):
-        if not self.matches(h,t):return None
+        if not self.enabled or not self.matches(h,t):return None
         a=self.current(h,t)
         view = dict(taskId=t.task_id, revision=t.revision, status=a.status if a else 'ready')
         if a and a.can_review_again() and delegation.allow_followup(h.assistant, t):
@@ -85,6 +88,7 @@ class PetPreview:
         return view
 
     def command(self,h,p):
+        if not self.enabled:return None
         kind=p.get('kind')
         if type(kind) is str and kind in SCOPE_KINDS:
             if self._platform is None:

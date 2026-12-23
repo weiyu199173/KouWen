@@ -17,13 +17,30 @@
   const dshWitness=value=>value&&typeof value.taskId==='string'&&/^[a-f0-9]{32}$/.test(value.taskId)&&
     Number.isSafeInteger(value.revision)&&value.revision>0?Object.freeze({taskId:value.taskId,revision:value.revision}):null;
   const sameDsh=(a,b)=>Boolean(a&&b&&a.taskId===b.taskId&&a.revision===b.revision);
-  let acceptedDsh=null, readyDsh=null;
+  let acceptedDsh=null, readyDsh=null, nativeDshTextOnly=false, nativeDshFixture=false;
   const receivedText='本机助手已确认接收。执行结果以状态回执为准。';
   const readyText='本机已收到；请打开详情，核对看屏委托。尚未授权或执行。';
+  const textOnlyNotice='DSH 前缀才发送文字和当前 DSH 对话给 DeepSeek，可能计费及留存。不看屏、不录音、不操作电脑。';
+  const fixtureNotice='本机虚构 DSH 回环，只发测试文字；未接真实模型或计费、不执行电脑操作。';
+  const textOnlyReceipt='本机已收到 DSH 文字；仅等待文字建议，不会操作电脑。';
+  const fixtureReceipt='本机已收到测试文字；等待本机回环答复，不是真实模型。';
+  function textOnlyMode(enabled,receiver){
+    const fixture=enabled&&receiver==='local_fixture';
+    if(enabled===nativeDshTextOnly&&fixture===nativeDshFixture)return;
+    nativeDshTextOnly=enabled;nativeDshFixture=fixture;
+    const note=fixture?fixtureNotice:textOnlyNotice;
+    $('message').setAttribute('placeholder',enabled?(fixture?'DSH 本机虚构测试文字':'DSH 文字（发送至 DeepSeek）'):'想让我帮你做什么？');
+    $('message').setAttribute('title',enabled?note:'');
+    const field=$('composer-status');
+    if(enabled&&(!field.textContent||[textOnlyNotice,fixtureNotice].includes(field.textContent)))put('composer-status',note);
+    else if(!enabled&&[textOnlyNotice,fixtureNotice].includes(field.textContent))put('composer-status','');
+  }
   function showAcceptedDsh(){
     const field=$('composer-status');
     if(!field||!acceptedDsh)return;
-    if(sameDsh(acceptedDsh,readyDsh)&&field.textContent===receivedText)field.textContent=readyText;
+    if(nativeDshTextOnly&&sameDsh(acceptedDsh,dshTask)&&[receivedText,readyText].includes(field.textContent))
+      field.textContent=nativeDshFixture?fixtureReceipt:textOnlyReceipt;
+    else if(!nativeDshTextOnly&&sameDsh(acceptedDsh,readyDsh)&&field.textContent===receivedText)field.textContent=readyText;
     else if(!sameDsh(acceptedDsh,readyDsh)&&field.textContent===readyText)field.textContent=receivedText;
   }
   let draftTransfer=null, retiredDraftId=null, draftOfferRevision=0, draftPress=null;
@@ -642,10 +659,12 @@
     const id=typeof s.taskId==='string'||Number.isSafeInteger(s.taskId)?s.taskId:null;
     // Missing or invalid authority never reuses the last displayed revision.
     dshTask=dshWitness(s.dshTask);
-    readyDsh=s.dshTask?.paused===false&&s.dshPreview?.status==='ready'&&sameDsh(dshTask,s.dshPreview)?dshTask:null;
+    textOnlyMode(s.dshTextOnly===true,s.dshTextReceiver);
+    readyDsh=!nativeDshTextOnly&&s.dshTask?.paused===false&&s.dshPreview?.status==='ready'&&sameDsh(dshTask,s.dshPreview)?dshTask:null;
     showAcceptedDsh();
     renderingDshSnapshot=true;
-    try{window.XukongTaskReview?.drawDshPreview?.(s.dshTask?.paused===false?dshTask:null,s.dshPreview,command)}
+    try{window.XukongTaskReview?.drawDshPreview?.(!nativeDshTextOnly&&s.dshTask?.paused===false?dshTask:null,
+      nativeDshTextOnly?null:s.dshPreview,command)}
     finally{renderingDshSnapshot=false}
     mock=mockProjection(s,p,id);
     localReplyId=p==='thinking'&&id===null&&typeof s.localReplyId==='string'&&reviewID.test(s.localReplyId)?
@@ -698,7 +717,7 @@
     if(taskChanged||(p==='awaiting_approval'&&detail!==d))invalidateReviewPress();
     if(changed)notice('');
     phase=p;phaseLabel=label;taskId=id;detail=d;
-    showScopeBrief=!!dshTask&&s.dshTask.paused===false&&id===null&&s.receiptCurrent===false&&
+    showScopeBrief=!nativeDshTextOnly&&!!dshTask&&s.dshTask.paused===false&&id===null&&s.receiptCurrent===false&&
       (p==='idle'||p==='done'&&s.replySource==='dsh_text_reply');
     document.body.dataset.phase=(observationResume||readOnly)?"idle":p; put("phase-name",label);refreshScopeBrief();
     const proof=s.receipt;

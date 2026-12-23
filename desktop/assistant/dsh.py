@@ -70,17 +70,27 @@ class DshTurnFailure(Exception):
 
 
 class DshGateway:
-    def __init__(self, key, *, fixture_port=None, runtime_root=None):
+    def __init__(self, key, *, fixture_port=None, runtime_root=None, native_text_only=False):
+        if type(native_text_only) is not bool:
+            raise ValueError("Invalid native text-only configuration")
+        self._native_text_only = native_text_only
         if not key or not key.strip():
             raise ValueError("启用 --dsh 需要设置 DEEPSEEK_API_KEY。")
         if fixture_port is not None and key != "offline-fixture":
             raise ValueError("回环测试只允许假密钥。")
+        if native_text_only and key.strip()=="offline-fixture" and fixture_port is None:
+            raise ValueError("原生 DSH 回环假密钥只能用于独立本机测试，不发送到真实服务。")
+        self.is_loopback_fixture = fixture_port is not None
         self._node = _selected_node(runtime_root) if runtime_root is not None else None
         self._env = {k: os.environ[k] for k in
                      ("PATH", "SystemRoot", "TEMP", "TMP", "TMPDIR") if k in os.environ}
         self._env["DEEPSEEK_API_KEY"] = key
         if fixture_port is not None:
             self._env["XK_FIXTURE_PORT"] = str(fixture_port)
+        if native_text_only:
+            # Trusted launch configuration only, not inherited from a page,
+            # user text, model reply or the surrounding environment.
+            self._env["XK_DSH_NATIVE_TEXT_ONLY"] = "1"
         self._guard = threading.Lock()
         self._process = None
         self._draining = {}
@@ -168,7 +178,8 @@ class DshGateway:
         scope = _task_scope(task_id, revision)
         if scope is not None and not callable(current):
             raise ValueError("Scoped turn requires a local currentness check")
-        if set(content) not in ({"goal"}, {"goal", "png"}):
+        if (set(content) not in ({"goal"}, {"goal", "png"}) or
+                self._native_text_only and set(content)!={"goal"}):
             raise ValueError("Invalid private payload")
         if current is not None and current() is not True:
             raise RuntimeError("Retired")

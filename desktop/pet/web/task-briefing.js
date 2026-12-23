@@ -49,6 +49,16 @@
     if(t&&isId(t.taskId,ID32)&&isRevision(t.revision)&&typeof t.paused==='boolean'){
       const card=(status,data)=>make('dsh',t.taskId,t.revision,status,'本机 DSH 委托',data);
       if(t.paused)return card('paused',['本机已暂停此委托；先前送达的内容或执行结果仍需核实。',true]);
+      // Linux's explicitly enabled text-only mode intentionally has no
+      // preview projection. Its same-task text reply is still a text reply,
+      // never inferred from generic done, a model claim, or preview metadata.
+      if(s.dshTextOnly===true){
+        if(p==null&&s.taskId===null&&s.receiptCurrent===false&&s.replySource==='dsh_text_reply'&&s.phase==='done')
+          return card('text-reply',[s.dshTextReceiver==='local_fixture'?'本机虚构回环文字答复已返回；不是实际模型或电脑操作回执。':'文字答复已返回；不是工具或电脑操作回执。',true]);
+        if(p==null&&s.taskId===null&&s.phase==='thinking')
+          return card('text-wait',['正在等待 DSH 文字建议；不授权电脑操作。',false]);
+        return card('unconfirmed',['本机仅文字委托；当前答复未核实。',false]);
+      }
       if(p&&p.taskId===t.taskId&&p.revision===t.revision&&known(preview,p.status)){
         if(p.status==='ready'&&s.replySource==='dsh_text_reply'&&s.phase==='done')
           return card('text-reply',['文字答复已返回；不是工具或电脑操作回执。',true]);

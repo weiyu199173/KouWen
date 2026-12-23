@@ -19,6 +19,7 @@ const visual = process.env.XK_DSH_SURFACE === 'visual'
 const apiKey = process.env.DEEPSEEK_API_KEY ?? ''
 const testPort = process.env.XK_FIXTURE_PORT
 const relayPort = process.env.XK_DSH_BOUND_RELAY_PORT
+const nativeTextOnly = process.env.XK_DSH_NATIVE_TEXT_ONLY === '1'
 // Adapted from Freefall SeenCommands.swift (67d375713405aab12cea4bc5eadab121d822af71,
 // MIT, Copyright (c) 2026 Freefall contributors; see docs/licenses/Freefall-MIT.txt).
 // A complete private request, unlike a streaming delta, can be admitted only
@@ -62,13 +63,14 @@ function turnFrom(line: string) {
   return {id, goal, png, metadata}
 }
 async function runAdmitted() {
+  if (nativeTextOnly && (visual || relayPort !== undefined)) throw new Error('Invalid native text channel')
   const first = await lines.next()
   if (first.done) return
   let turn = turnFrom(first.value)
   stop.signal.throwIfAborted()
   const { DshTurnFailure, withSession } = await import('./agent.ts')
   stop.signal.throwIfAborted()
-  await withSession({signal:stop.signal, apiKey, freshTurns:visual,
+  await withSession({signal:stop.signal, apiKey, freshTurns:visual, nativeTextOnly,
     relayPort:relayPort === undefined ? undefined : Number(relayPort),
     testPort:testPort === undefined ? undefined : Number(testPort)}, async ask => {
     while (!stop.signal.aborted) {

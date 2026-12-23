@@ -80,6 +80,11 @@ OWNED_X11_DRAFT_PREFIX = "在自有 X11 测试窗写草稿"
 OWNED_X11_DRAFT = re.compile(re.escape(OWNED_X11_DRAFT_PREFIX) + r"[：:]([0-9]{4,12})")
 
 FIRST_USE = "我在。输入「你能做什么」，看看现在能用哪些功能。"
+DSH_NATIVE_TEXT = ("已开启 DSH 仅文字通道。发送「DSH 问题」才将文字及本次 DSH 对话上下文交给 DeepSeek，"
+                   "模型列表查询可能联网，对话可能计费及由服务留存。每次文字请求限定最多1024个输出 token（不是费用硬上限）。"
+                   "答复以实际文字回执为准；不看屏、不录音、不操作电脑。")
+DSH_NATIVE_FIXTURE_TEXT = ("DSH 仅文字通道：本机虚构 SDK 回环，不是真实模型，不发送到 DeepSeek 或计费；"
+                           "仅使用虚构测试文字。每次请求限定1024个输出 token；不看屏、不录音、不操作电脑。")
 VOICE_NOT_CONFIGURED = "本机语音未配置，麦克风未开启。你可以直接用文字输入。"
 _QUEUE_CALC = re.compile(r"(紧急)?排队\s*((?:计算|算).{1,64})")
 HELP_COMMANDS = frozenset(("你能做什么","我能做什么","功能说明"))
@@ -252,7 +257,17 @@ class Host:
     def __init__(self, assistant, executor=None, *, draft_executor=None, enable_draft=False,
                  external_mock=None, dictation_fixture=None, timeline=False, plan_fixture=None, native_fixture_preview=False,
                  hermes=None, dsh=None, dsh_project_name=None, monitor_stop=False, owned_x11_draft_executor=None, vision_provider=None,
-                 scope_access=None):
+                 scope_access=None, dsh_text_only=False):
+        if type(dsh_text_only) is not bool:
+            raise ValueError("invalid DSH text-only configuration")
+        if dsh_text_only and (dsh is None or scope_access is not None or hermes is not None
+                or timeline or monitor_stop or vision_provider is not None or executor is not None
+                or draft_executor is not None or enable_draft or owned_x11_draft_executor is not None
+                or dictation_fixture is not None or external_mock is not None or plan_fixture is not None
+                or native_fixture_preview or getattr(assistant,"local_model",None) is not None):
+            raise ValueError("DSH text-only entry cannot provide other receivers or device capabilities")
+        self._dsh_text_only = dsh_text_only
+        self._dsh_text_receiver = ("local_fixture" if getattr(dsh,"is_loopback_fixture",None) is True else "deepseek") if dsh_text_only else None
         if vision_provider is not None and type(vision_provider) is not VisionProvider:
             raise TypeError("vision_provider requires trusted application configuration")
         self._monitor_stop_enabled = monitor_stop is True and sys.platform == "linux"
@@ -264,7 +279,7 @@ class Host:
         from desktop.assistant.pet_preview import PetPreview
         if scope_access is not None and dsh is None:
             raise ValueError('supervised review requires DSH')
-        self._pet_preview = PetPreview(scope_access)
+        self._pet_preview = PetPreview(scope_access, enabled=not dsh_text_only)
         # Never adopt a persisted row on restart. Only an explicit send opens a task.
         self._dsh_task = self._dsh_profile = self._dsh_speech = self._dsh_taken = None
         self._draft_dsh_witness = self._dsh_completed = None
@@ -289,7 +304,8 @@ class Host:
                               if timeline and callable(plan_fixture) else None)
         self.cancel = threading.Event()
         self.task = None
-        self.detail = FIRST_USE
+        self.detail = (DSH_NATIVE_FIXTURE_TEXT if self._dsh_text_receiver=="local_fixture" else
+                       DSH_NATIVE_TEXT if self._dsh_text_only else FIRST_USE)
         self.phase = "idle"
         self._native_target = None
         self._native_seq = 0
@@ -529,6 +545,8 @@ class Host:
                             self._reply_source = "mock_external"
 
     def configure_voice(self, model_dir, wake_dir=None, *, partials=False):
+        if self._dsh_text_only:
+            raise RuntimeError("DSH 仅文字会话不能启用语音设备。")
         if self._dictation_panel is not None:
             raise RuntimeError("Synthetic one-shot fixture cannot coexist with real voice configuration.")
         from desktop.voice.controller import VoiceController
@@ -939,6 +957,11 @@ class Host:
         state = {"phase": phase, "detail": detail, "taskId": tid, "receipt": receipt,
                  "receiptCurrent": receipt_current, "reminder": due[0] if due else None,
                  "taskReview": task_review}
+        if self._dsh_text_only:
+            # This is configured scope, not a provider connection or an
+            # execution receipt. There is no preview/permission offer.
+            state["dshTextOnly"] = True
+            state["dshTextReceiver"] = self._dsh_text_receiver
         if self.hermes is not None:
             state["hermesEnabled"] = True
         if history_owner is not None:
@@ -1541,6 +1564,8 @@ class Host:
         if self._external_consent.mode is TextMode.MOCK:
             name = "Hermes 文字会话替身" if type(self._external_mock) is HermesTextFixture else "模拟服务"
             lines.append(f"本机{name}仅供联调。用「预览模拟请求」再确认，不会连接真实外部模型。")
+        elif self._dsh_text_only:
+            lines.append(DSH_NATIVE_FIXTURE_TEXT if self._dsh_text_receiver=="local_fixture" else DSH_NATIVE_TEXT)
         else:
             lines.append("真实外部模型未接入。")
         return "\n".join(lines)
@@ -2685,12 +2710,14 @@ def main(*, scope_access=None):
     ui.add_argument("--native", action="store_true", help="试运行平台原生浮窗；不开外部浏览器")
     p.add_argument("--print-local-url", action="store_true", help="仅供受控验收：向标准输出打印本地会话链接")
     a = p.parse_args()
-    # Linux v1 is a local desktop surface only; adding a shell must not open
-    # the native device qualification route, a model or a microphone.
-    if sys.platform == "linux" and a.native and (scope_access is not None or a.dsh or a.hermes or
+    # Linux default remains offline. Only explicit --dsh opts this existing
+    # native Host into the fixed text receiver; every device/visual grant
+    # and other model/agent remains unavailable in this entry.
+    linux_native = sys.platform == "linux" and a.native
+    if linux_native and (scope_access is not None or a.hermes or
             a.timeline or a.voice_model_dir or a.wake_model_dir or a.managed_engine or a.managed_model or
             a.local_endpoint or a.local_model or a.monitor_stop or a.vision_pixel_review):
-        p.error("Linux 原生浮球本版仅支持本机界面；未启用麦克风、屏幕、系统输入或模型连接。")
+        p.error("Linux 原生浮球仅支持本机界面与显式 --dsh 文字；未启用麦克风、屏幕、系统输入或其他模型。")
     if scope_access is not None:
         from desktop.dsh_visual.pet_scope import ScopeAccess
         if (type(scope_access) is not ScopeAccess or not a.native or not a.dsh
@@ -2753,7 +2780,8 @@ def main(*, scope_access=None):
             from desktop.assistant.dsh import DshGateway
             try:
                 dsh = DshGateway(os.environ.get("DEEPSEEK_API_KEY"),
-                                 runtime_root=os.environ.get("XUKONG_DSH_NODE_ROOT"))
+                                 runtime_root=os.environ.get("XUKONG_DSH_NODE_ROOT"),
+                                 native_text_only=linux_native)
             except ValueError as exc:
                 p.error(str(exc))
             stack.callback(dsh.reset)
@@ -2770,7 +2798,7 @@ def main(*, scope_access=None):
                       "没有自动改动已有档案或权限。请先核对档案设置。\n")
         core = Host(assistant, monitor_stop=a.monitor_stop, hermes=gateway, dsh=dsh, dsh_project_name=a.dsh_project,
                     vision_provider=vision_provider, scope_access=scope_access,
-                    timeline=a.timeline, plan_fixture=canned_stream if a.plan_preview_fixture else None)
+                    dsh_text_only=linux_native and a.dsh, timeline=a.timeline, plan_fixture=canned_stream if a.plan_preview_fixture else None)
         if a.voice_model_dir:
             core.configure_voice(a.voice_model_dir, a.wake_model_dir, partials=a.voice_partials)
             stack.callback(core.mute_voice)
