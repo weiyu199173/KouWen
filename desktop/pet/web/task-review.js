@@ -276,7 +276,7 @@
     drawPermission();
     if(owner)send('dsh_preview_cancel',{...owner.id,offerId:owner.token},()=>{});
   }
-  function pollScope(){
+  function pollScope(afterConfirmedGesture=false){
     if(permissionTimer!==null)clearTimeout(permissionTimer);
     if(!owned()||!permission?.scopeId||permissionBusy||expirePermission())return;
     const epoch=permissionEpoch,owner=local,old=permission;
@@ -295,7 +295,7 @@
         drawPermission();
         if(permission&&!['finished','local_viewed','unavailable','cancelled','expired','disconnected'].includes(permission.phase))pollScope();
       });
-    },340);
+    },afterConfirmedGesture?0:340);
   }
   function drawPermission(){
     const box=$('dsh-scope');if(!box)return;
@@ -372,7 +372,12 @@
             }
             receiveScope(offer,started);
           }else if(permission){permission={...permission,phase:'waiting',actionId:null,action:null,image:null}}
-          drawPermission();pollScope();
+          drawPermission();
+          // The Host may already be waiting on this private page. Once we
+          // have the real grant/step receipt, service its first read without
+          // another polling interval. Never answer while the receipt is
+          // pending or lost; all later reads retain their regular cadence.
+          pollScope(!selecting);
         });
       };
     }

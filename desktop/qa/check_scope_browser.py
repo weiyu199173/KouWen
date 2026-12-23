@@ -1,6 +1,7 @@
 """Optional real Chromium test. Synthetic display, temporary profile and loopback SDK only."""
 from contextlib import contextmanager
 import shutil
+import time
 import unittest
 
 from playwright.sync_api import sync_playwright, expect
@@ -20,7 +21,7 @@ def step_diagnostics(host, counters):
             outcome = getattr(scope, 'outcome', None)
             pending = getattr(scope, 'request_id', None) is not None
         error.add_note(f"phase={phase} outcome={outcome} presence_pending={pending} "
-                       f"frames,requests,steps={counters()}")
+                       f"synthetic_counts={counters()}")
         raise
 
 
@@ -33,7 +34,12 @@ class BrowserScope(unittest.TestCase):
             self.modes = frozenset({'local'})
         test_pet_scope.PetScope.setUp(self)
 
-    def run_scope(self, mode, decision="decline"):
+    def counters(self):
+        paths = [p for p, _ in self.api.seen]
+        return (self.io.grab.call_count, paths.count('/v1/files'),
+                paths.count('/v1/messages'), self.io.send.call_count)
+
+    def run_scope(self, mode, decision="decline", *, delayed_ack=None, miss_challenge=False):
         chrome = shutil.which("chromium")
         self.assertIsNotNone(chrome)
         driver = self.enterContext(sync_playwright())
@@ -94,7 +100,40 @@ class BrowserScope(unittest.TestCase):
             self.io.send.assert_not_called()
             self.assertEqual(self.api.seen, [])
             return
+        if delayed_ack:
+            # Delay only delivery to the private page. The real Host must have
+            # accepted the gesture and issued its own question. Do not invent
+            # an acceptance, answer a presence request or replace the clock.
+            receipts = []
+            def delay_command(route):
+                kind = route.request.post_data_json['kind']
+                if kind != delayed_ack:
+                    route.continue_()
+                    return
+                response = route.fetch()
+                self.assertEqual(response.status, 200)
+                self.assertTrue(response.json()['ok'])
+                receipts.append(kind)
+                scope = self.host._pet_preview.attempt.scope
+                until = time.monotonic() + 2
+                while time.monotonic() < until and scope.request_id is None:
+                    time.sleep(.005)
+                self.assertIsNotNone(scope.request_id)
+                before = self.counters()
+                # Less than 1.25s unless deliberately testing actual expiry.
+                # The old unconditional extra 340ms turns a valid ACK into a loss.
+                time.sleep(1.4 if miss_challenge else 1.)
+                self.assertEqual(self.counters(), before)
+                route.fulfill(response=response)
+            page.route(origin + '/api/command', delay_command)
         grant.click()
+        if miss_challenge:
+            expect(detail).to_contain_text("本机核对页失联，许可已停", timeout=6000)
+            self.assertEqual(receipts, [delayed_ack])
+            self.io.grab.assert_not_called()
+            self.assertEqual(self.api.seen, [])
+            self.io.send.assert_not_called()
+            return
         if mode == "local":
             expect(get("#dsh-scope-image")).to_be_visible()
             self.assertEqual(self.api.seen, [])
@@ -102,8 +141,7 @@ class BrowserScope(unittest.TestCase):
         else:
             if mode == "input":
                 decline = get("#dsh-scope-decline")
-                with step_diagnostics(self.host, lambda: (self.io.grab.call_count, len(self.api.seen),
-                                                         self.io.send.call_count)):
+                with step_diagnostics(self.host, self.counters):
                     expect(decline).to_be_visible(timeout=12000)
                 self.io.send.assert_not_called()
                 if decision == "close":
@@ -114,12 +152,25 @@ class BrowserScope(unittest.TestCase):
                     self.assertEqual(len(self.api.seen), 2)
                     return
                 get("#dsh-scope-" + decision).click()
-            expect(detail).to_contain_text("本轮已结束", timeout=12000)
+            with step_diagnostics(self.host, self.counters):
+                expect(detail).to_contain_text("本轮已结束", timeout=12000)
             self.assertEqual([p for p, _ in self.api.seen], ["/v1/files", "/v1/messages"])
         get("#dsh-preview-cancel").click()
         expect(get("#dsh-scope-image")).to_be_hidden()
         expect(get("#dsh-preview-detail")).to_contain_text("已取消")
         self.assertEqual(self.io.send.call_count, int(decision == "accept"))
+
+        if delayed_ack:
+            self.assertEqual(receipts, [delayed_ack])
+
+    def test_delayed_confirmed_grant(self):
+        self.run_scope('send', delayed_ack='dsh_scope_grant')
+
+    def test_delayed_confirmed_step(self):
+        self.run_scope('input', 'accept', delayed_ack='dsh_scope_step')
+
+    def test_late_grant_cannot_revive_page(self):
+        self.run_scope('send', delayed_ack='dsh_scope_grant', miss_challenge=True)
 
     def test_uncommissioned(self):
         self.run_scope(None)
