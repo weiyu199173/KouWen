@@ -318,6 +318,9 @@ test('unchanged own native short input accepted then exact observed turn closes,
   assert.match(title.textContent,/等待文字答复.*虚构蓝球/);
   assert.equal($('stop').hidden,false);
   f.step(60000);assert.equal($('task-briefs').children[0],row); // waiting remains readable
+  // Host publication may fence an in-flight wait sample during completion.
+  f.observe({...nativeState('waiting'),phase:'idle',dshTextTurn:undefined,replyRefreshPending:true});
+  assert.doesNotMatch(title.textContent,/虚构蓝球/); // absent fact -> no private label
   f.observe(nativeState('reply'));
   assert.equal($('task-briefs').children[0],row);
   assert.equal(row.dataset.fixed,'true');

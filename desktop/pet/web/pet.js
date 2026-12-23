@@ -330,7 +330,12 @@
     const fact=window.XukongTaskBriefing.textFact(snapshot);
     nativeTextFact=fact&&fact.turn>=nativeTextHigh?fact:null;
     if(nativeTextFact)nativeTextHigh=nativeTextFact.turn;
-    if(nativeTextSummary&&!sameTextTurn(nativeTextSummary,nativeTextFact)){
+    // A real Host read racing publication may intentionally return an
+    // empty refresh fact for this exact identity. Keep the private label
+    // out of view, but let the *same turn* restore it on the next good read.
+    const refreshingSame=snapshot.replyRefreshPending===true&&
+      sameDsh(nativeTextSummary,dshWitness(snapshot.dshTask));
+    if(nativeTextSummary&&!sameTextTurn(nativeTextSummary,nativeTextFact)&&!refreshingSame){
       nativeTextSummary=null;listSignature='';
     }
     briefModel.ingest(snapshot,{scope:'this-window',sequence:++observationSequence},performance.now());
