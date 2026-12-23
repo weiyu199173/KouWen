@@ -101,16 +101,26 @@ class ContentFree(unittest.TestCase):
         diag.observe(QUIET)
         self.assertEqual(data,diag.snapshot())
 
-    def test_44100_arm_refusal_distinct_from_recognition_failure(self):
-        data,out,calls,script=self.run_case([HEAD]*20+[QUIET]*FOLLOW_SILENT_END,rate=44100)
+    def test_96000_arm_refusal_distinct_from_recognition_failure(self):
+        data,out,calls,script=self.run_case([HEAD]*20+[QUIET]*FOLLOW_SILENT_END,rate=96000)
         self.assertEqual(data['result'],'timed_arm_rejected')
-        self.assertEqual(data['configured_rate'],44100)
+        self.assertEqual(data['configured_rate'],96000)
         self.assertIsNone(data['timed_rate'])
         self.assertEqual(data['valid_frames'],0)
         self.assertEqual(data['signal'],'no_valid_pcm')
         self.assertTrue(data['release_known'])
         self.assertEqual(script.device.names().count('open'),1)
         self.assertEqual(out,[]);self.assertEqual(calls,[])
+
+    def test_44100_native_declared_timed_and_actual_draft(self):
+        data,out,calls,script=self.run_case([HEAD]*20+[QUIET]*FOLLOW_SILENT_END,rate=44100)
+        self.assertEqual(data['result'],'draft_ready')
+        self.assertEqual((data['configured_rate'],data['timed_rate']),(44100,44100))
+        self.assertGreater(data['valid_frames'],0)
+        self.assertTrue(data['release_known'])
+        self.assertEqual(script.device.names().count('open'),1)
+        self.assertEqual(script.device.names().count('close'),1)
+        self.assertEqual(len(out),1);self.assertEqual(len(calls),1)
 
     def test_adc_missing_still_rejects_and_never_describes_audio(self):
         def inject(s):

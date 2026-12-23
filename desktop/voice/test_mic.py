@@ -212,7 +212,7 @@ class Scope(unittest.TestCase):
         self.assertIs(other.read_timed(replacement,0).scope,replacement)
 
     def test_unaudited_or_mismatched_rate_declines_timed_without_changing_legacy(self):
-        for configured,reported in ((44100,44100),(96000,96000),(16000,48000),(48000,16000),(16000,None)):
+        for configured,reported in ((96000,96000),(16000,48000),(48000,16000),(16000,None)):
             with self.subTest(configured=configured,reported=reported):
                 self.p=PortAudio(configured);c=self.open()
                 try:
@@ -221,6 +221,83 @@ class Scope(unittest.TestCase):
                     self.p.feed()
                     self.assertEqual(c.read_chunk(0),bytes(960))
                 finally: c.close()
+
+    def test_44100_rational_support_no_old_history_and_no_point_upgrade(self):
+        self.p=PortAudio(44100);c=self.open()
+        loud=(array("h",[24000])*1323).tobytes()
+        self.p.feed(loud);c.read_chunk(0)
+        self.assertEqual(set(c._conversion.history),{24000})
+        with self.assertRaises(mic.MicrophoneUnavailable): c.arm_timed(pointing=True)
+        scope=c.arm_timed()
+        self.assertFalse(c.point_scope_is_live(scope))
+        self.assertEqual((scope.input_rate, c._conversion.timed_support_shape()),(44100,(30,1321)))
+        self.assertEqual(c._conversion.rows[479][0],1320)
+        self.p.feed(loud,adc=29.99)
+        raw=(array("h",[0])*1321+array("h",[30000,-30000])).tobytes()
+        self.p.feed(raw,adc=30.01)
+        a=c.read_timed(scope,0)
+        self.assertEqual(a.pcm,bytes(960))
+        self.assertEqual(a.support_start_s,a.start_s)
+        self.assertAlmostEqual(a.support_end_s,30.01+1321/44100,places=11)
+        self.assertLess(a.support_end_s,a.end_s)
+        # Driver timestamps have existing sub-microsecond rounding tolerance.
+        self.p.feed(adc=30.04+4e-7)
+        b=c.read_timed(scope,0)
+        self.assertNotEqual(b.pcm[:24],bytes(24))
+        self.assertEqual(b.pcm[24:],bytes(936))
+        self.assertAlmostEqual(b.support_start_s,30.01+1293/44100,places=11)
+        self.assertGreater(b.start_s-30/44100-b.support_start_s,3e-7)
+        self.assertAlmostEqual(b.support_end_s,b.start_s+1321/44100,places=11)
+        self.assertEqual((a.end_s,b.start_s),(30.01+.03,30.04+4e-7))
+        c.seal_timed(scope);self.assertIsNone(c._timed_history)
+
+    def test_44100_bad_adc_history_rate_or_shape_refuses_without_another_frame(self):
+        for fault in ("no_adc","gap","overlap","old","drift","history","rate","rows"):
+            with self.subTest(fault=fault):
+                self.p=PortAudio(44100);c=self.open();scope=c.arm_timed()
+                try:
+                    self.p.feed(adc=30.011);self.assertIsNotNone(c.read_timed(scope,0))
+                    adc={"no_adc":None,"gap":30.041+1/44100,
+                         "overlap":30.041-1/44100,"old":29.995,
+                         "drift":30.041+2e-6}.get(fault,30.041)
+                    if fault=="history": c._conversion.history.pop()
+                    if fault=="rate": self.p.samplerate=48000
+                    if fault=="rows": c._conversion.rows=tuple(list(c._conversion.rows))
+                    self.p.feed(adc=adc)
+                    with self.assertRaises(mic.MicrophoneUnavailable): c.read_timed(scope,0)
+                    self.assertFalse(c.timed_scope_is_live(scope))
+                    self.assertEqual(c._conversion.history,[0]*30)
+                    self.assertIsNone(c._timed_history)
+                    with self.assertRaises(mic.MicrophoneUnavailable): c.read_timed(scope,0)
+                finally:c.close()
+
+    def test_44100_wrong_phase_or_index_is_not_an_audited_converter(self):
+        for fault in ("phase","index","frame_count"):
+            with self.subTest(fault=fault):
+                self.p=PortAudio(44100);c=self.open()
+                try:
+                    conv=c._conversion;rows=list(conv.rows);index,taps=rows[1]
+                    if fault=="phase":rows[1]=(index,rows[0][1]) # same length, wrong rational phase
+                    elif fault=="index":rows[1]=(index+1,taps)
+                    else:conv.frames-=1
+                    conv.rows=tuple(rows)
+                    self.assertIsNone(conv.timed_support_shape())
+                    with self.assertRaises(mic.MicrophoneUnavailable):c.arm_timed()
+                finally:c.close()
+
+    def test_44100_bad_callback_sample_count_does_not_start_or_continue_timed(self):
+        self.p=PortAudio(44100);c=self.open();scope=c.arm_timed()
+        self.p.feed(adc=30.012);self.assertIsNotNone(c.read_timed(scope,0))
+        with self.assertRaises(Abort):self.p.feed(frames=1322,adc=30.042)
+        with self.assertRaises(mic.MicrophoneOverflow):c.read_timed(scope,0)
+        self.assertFalse(c.timed_scope_is_live(scope))
+
+    def test_44100_rational_filter_rejects_10khz_alias(self):
+        conv=mic.Conversion(44100)
+        raw=array("h",[round(18000*math.sin(2*math.pi*10000*i/44100)) for i in range(1323)])
+        conv.convert(raw.tobytes());out=array("h");out.frombytes(conv.convert(raw.tobytes()))
+        if mic.sys.byteorder!="little":out.byteswap()
+        self.assertLess((sum(x*x for x in out)/len(out))**.5,500)
 
     def test_48k_arm_clears_legacy_fir_history_and_discards_overlapping_loud_block(self):
         self.p=PortAudio(48000)

@@ -1,5 +1,10 @@
 """Controller + real Capture over scripted fake PortAudio; no real mic/ASR."""
 from pathlib import Path
+from array import array
+import hashlib
+import os
+import sys
+import wave
 import tempfile
 import threading
 import unittest
@@ -54,9 +59,9 @@ class Script:
     def clock(self):
         return self.elapsed_ms/1000
     def push(self, frame, adc):
-        assert len(frame)==mic.BYTES_PER_CHUNK
-        if self.device.rate != mic.RATE:
+        if len(frame)==mic.BYTES_PER_CHUNK and self.device.rate != mic.RATE:
             frame = frame[:2] * self.device.cfg["blocksize"]
+        assert len(frame)==self.device.cfg["blocksize"]*2
         return self.device.feed(frame, adc=adc)
     def cleanup(self):
         if self.owned is not None and not self.device.closed:
@@ -126,8 +131,50 @@ class Dictation(unittest.TestCase):
         self.assertNotIn(OLD, decoded[0][1])
         self.assertEqual(len(decoded[0][1]), (6+19)*mic.BYTES_PER_CHUNK)
 
+    def test_plain_44100_native_rate_draft_after_close(self):
+        s=Script(self,[HEAD]*6+[QUIET]*FOLLOW_SILENT_END,rate=44100)
+        ctl, decoded, drafts, stops, wakes=self.make(s,"请整理记录。")
+        self.run_once(ctl)
+        self.assertEqual((drafts,stops,wakes),(["请整理记录。"],[],[]))
+        self.assertEqual(len(decoded),1);self.assertNotIn(OLD,decoded[0][1])
+        self.assertEqual(s.device.cfg["samplerate"],44100)
+        self.assertEqual(s.device.names().count("close"),1)
+
+    @unittest.skipUnless(os.environ.get("XK_POINT_ASR_MODEL"),"fixed public local ASR assets optional")
+    def test_actual_offline_asr_public_44100_native_sample(self):
+        from .local_asr import LocalASR
+        model=Path(os.environ["XK_POINT_ASR_MODEL"]);p=model/"test_wavs"/"0.wav"
+        self.assertEqual(p.stat().st_size,179646)
+        self.assertEqual(hashlib.sha256(p.read_bytes()).hexdigest(),
+                         "668bf8df51a10027b84d5d8816a1ce11ae93545538dc05cfe2aa6811d399c250")
+        with wave.open(str(p)) as f:
+            self.assertEqual((f.getframerate(),f.getnchannels(),f.getsampwidth()),(16000,1,2))
+            raw=f.readframes(f.getnframes())
+        # Recreate a *public fixture* at the actual default device's native rate.
+        # This test-side linear interpolation is not the production converter.
+        src=array("h");src.frombytes(raw)
+        if sys.byteorder!="little":src.byteswap()
+        native=array("h")
+        for i in range(len(src)*44100//16000):
+            j,rem=divmod(i*16000,44100)
+            native.append(round((src[j]*(44100-rem)+src[min(j+1,len(src)-1)]*rem)/44100))
+        pcm=native.tobytes() # PortAudio native int16 byte order
+        size=1323*2
+        blocks=[pcm[i:i+size].ljust(size,b"\0") for i in range(0,len(pcm),size)]
+        blocks += [bytes(size)]*(FOLLOW_SILENT_END+6)
+        s=Script(self,blocks,rate=44100)
+        asr=LocalASR(model);asr.validate()
+        ctl,decoded,drafts,stops,wakes=self.make(s,asr.decode_pcm16)
+        self.run_once(ctl)
+        self.assertEqual((stops,wakes),([],[]))
+        self.assertEqual(len(decoded),1);self.assertEqual(len(drafts),1)
+        direct=asr.decode_pcm16(raw)
+        self.assertEqual(drafts,[direct]) # exact actual recognized text, no mocked answer
+        self.assertTrue(direct);self.assertEqual(s.device.names().count("close"),1)
+        self.assertEqual(ctl.view()["stage"],"off")
+
     def test_unsupported_native_rate_never_falls_back_to_untrusted_pcm(self):
-        s=Script(self,[HEAD]*6+[QUIET]*FOLLOW_SILENT_END, rate=44100)
+        s=Script(self,[HEAD]*6+[QUIET]*FOLLOW_SILENT_END, rate=96000)
         ctl, decoded, drafts, stops, wakes=self.make(s,"停止")
         self.run_once(ctl)
         self.assertEqual(s.index,0)

@@ -55,7 +55,7 @@ class DictationDiagnostics:
     def timed_rate(self,rate):
         # Only the original successful arm_timed result reaches this method.
         with self._lock:
-            if type(rate) is int and rate in (16000,48000):self._timed_rate=rate
+            if type(rate) is int and rate in (16000,44100,48000):self._timed_rate=rate
 
     def missing_poll(self):
         with self._lock:

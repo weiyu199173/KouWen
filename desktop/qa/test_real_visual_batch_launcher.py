@@ -68,7 +68,7 @@ class PrivateLauncherTest(unittest.TestCase):
         self.assertEqual(stage_of(d),'draft_ready')
         d['draft_taken']=True;self.assertEqual(stage_of(d),'draft_taken')
         d['root_confirmed']=True;self.assertEqual(stage_of(d),'goal_confirmed')
-        self.assertIn('未取得完整回执',result_text(None))
+        self.assertIn('未取得完整本机诊断回执',result_text(None))
 
 
 class RehearsalEntryTest(unittest.TestCase):

@@ -74,34 +74,45 @@ class Conversion:
         if rate != RATE:
             # Windowed sinc low-pass before downsampling. Use the same block
             # phase each 30 ms; adjacent blocks share their filter history.
-            fc = 6900.0 / rate
             rings = {}
             rows = []
             for i in range(SAMPLES):
                 index, remainder = divmod(i * self.frames, SAMPLES)
                 if remainder not in rings:
-                    frac = remainder / SAMPLES
-                    filt = []
-                    for k in range(_FIR_HISTORY + 1):
-                        x = k - _FIR_HISTORY // 2 + frac
-                        sinc = 2 * fc if x == 0 else math.sin(2 * math.pi * fc * x) / (math.pi * x)
-                        coeff = sinc * (.54 - .46 * math.cos(2 * math.pi * k / _FIR_HISTORY))
-                        filt.append(coeff)
-                    total = sum(filt)
-                    rings[remainder] = tuple(c / total for c in filt)
+                    rings[remainder] = self._phase_taps(remainder)
                 rows.append((index, rings[remainder]))
             self.rows = tuple(rows)
+    def _phase_taps(self, remainder):
+        fc = 6900.0 / self.rate
+        frac = remainder / SAMPLES
+        filt = []
+        for k in range(_FIR_HISTORY + 1):
+            x = k - _FIR_HISTORY // 2 + frac
+            sinc = 2 * fc if x == 0 else math.sin(2 * math.pi * fc * x) / (math.pi * x)
+            filt.append(sinc * (.54 - .46 * math.cos(2 * math.pi * k / _FIR_HISTORY)))
+        total = sum(filt)
+        return tuple(c / total for c in filt)
+
     def timed_support_shape(self):
-        """Lookback and exclusive input sample index for audited modes only."""
-        if self.rate == RATE and self.rows is None:
+        """Audited rational phases and exclusive input index of the last output."""
+        if self.rate == RATE and self.frames == SAMPLES and self.rows is None:
             return 0, self.frames
-        if (self.rate == 48000 and self.frames == 1440 and self.rows is not None
-                and len(self.rows) == SAMPLES
-                and all(index == 3*i and len(taps) == _FIR_HISTORY+1
-                        for i,(index,taps) in enumerate(self.rows))):
-            # At output i the newest input index is 3*i; taps look back 30.
-            return _FIR_HISTORY, self.rows[-1][0]+1
-        return None
+        if (self.rate not in (44100, 48000)
+                or self.frames != self.rate * BLOCK_MS // 1000
+                or type(self.rows) is not tuple or len(self.rows) != SAMPLES):
+            return None
+        # For 44.1 kHz there are 1323 input samples and 480 outputs per
+        # exact 30ms block, with periodic rational phases (not a float
+        # resample clock). Verify the actual index *and* coefficient phase
+        # of each row, including index 1320 at i=479. 48 kHz has index 1437.
+        phases = {}
+        for i, row in enumerate(self.rows):
+            index, remainder = divmod(i * self.frames, SAMPLES)
+            if remainder not in phases:
+                phases[remainder] = self._phase_taps(remainder)
+            if row != (index, phases[remainder]):
+                return None
+        return _FIR_HISTORY, self.rows[-1][0] + 1
 
     def convert(self, raw):
         if self.rows is None and sys.byteorder == "little": return raw
@@ -144,6 +155,8 @@ class Capture:
         self._timed_scope = None
         self._timed_shape = None
         self._timed_previous = None
+        self._timed_rows = None
+        self._timed_history = None
         self._timed_fault = False
         self._stream = None
         self._release_unknown = False
@@ -298,7 +311,9 @@ class Capture:
         return stamp
 
     def arm_timed(self, *, pointing=False):
-        """Arm one exclusive audited 16/48 kHz scope on an already opened capture.
+        """Arm one exclusive audited 16/44.1/48 kHz scope on an opened capture.
+
+        Point-only admission is still limited to its previously audited 16/48 kHz.
 
         The floor uses the same PortAudio clock as inputBufferAdcTime.
         This never requests permissions or opens/reconfigures a device.
@@ -311,13 +326,16 @@ class Capture:
             self._ensure_live()
             if self._timed_scope is not None:
                 raise MicError("已启用带采集时间的专用录音，请先关闭此录音。")
-            unavailable = "此录音流不支持可核验的 16 或 48 kHz 采集时间。"
+            unavailable = ("此指认录音流不支持已核验的 16 或 48 kHz 采集时间。"
+                           if pointing is True else
+                           "此录音流不支持可核验的 16、44.1 或 48 kHz 采集时间。")
             try:
                 rate = self._stream.samplerate
             except (AttributeError, OSError, RuntimeError):
                 raise MicrophoneUnavailable(unavailable) from None
             shape = self._conversion.timed_support_shape()
-            if shape is None or type(rate) not in (int, float) or rate != self._conversion.rate:
+            if (shape is None or type(rate) not in (int, float) or rate != self._conversion.rate
+                    or (pointing is True and rate == 44100)):
                 raise MicrophoneUnavailable(unavailable)
             floor = self._record_clock()
             if math.ulp(floor) > _ADC_EPS / 2:
@@ -333,6 +351,8 @@ class Capture:
                 )
                 self._point_only = pointing is True
                 self._timed_shape = shape
+                self._timed_rows = self._conversion.rows  # tuple of immutable rows/taps
+                self._timed_history = tuple(self._conversion.history)
                 self._timed_scope = TimedScope(self._capture_key, floor, self._conversion.rate)
             return self._timed_scope
         finally:
@@ -355,7 +375,9 @@ class Capture:
             if prior is not None:
                 fail()  # after fresh capture starts, an older block breaks ordering
             return None  # startup backlog, including any overlap of the floor
-        frames = len(raw)//2  # callback verified native block size
+        frames = len(raw)//2
+        if len(raw) != 2 * frames or frames != scope.input_rate * BLOCK_MS // 1000:
+            fail()  # independently of callback size check
         duration = frames / scope.input_rate
         if ((prior is None and adc - scope.floor_s > duration + _ADC_EPS)
                 or (prior is not None and abs(adc-prior[1]) > _ADC_EPS)):
@@ -394,6 +416,7 @@ class Capture:
                 self._local.set()
                 self._queue.clear()
                 self._conversion.clear()
+                self._timed_history = None
                 self._cond.notify_all()
         finally:
             self._read_lock.release()
@@ -450,6 +473,24 @@ class Capture:
             self._ensure_live()
             if scope is not self._timed_scope or (scope is not None and self._timed_fault):
                 raise MicrophoneUnavailable("录音时间范围不可用；请检查当前录音。")
+            if scope is not None:
+                # Verify the armed converter and stream format outside the
+                # callback condition lock; never change rate or FIR mid-scope.
+                try:
+                    rate = self._stream.samplerate
+                    conversion = self._conversion
+                    valid = (type(rate) in (int, float) and rate == scope.input_rate
+                             and conversion.rate == scope.input_rate
+                             and conversion.frames == scope.input_rate * BLOCK_MS // 1000
+                             and conversion.rows is self._timed_rows
+                             and tuple(conversion.history) == self._timed_history)
+                except Exception:
+                    valid = False
+                if not valid:
+                    self._timed_fault = True
+                    with self._cond:
+                        self._queue.clear()
+                    raise MicrophoneUnavailable("录音格式或重采样历史已变化，已拒绝这次录音。")
             remaining_until = time.monotonic()+timeout
             with self._cond:
                 while True:
@@ -480,9 +521,12 @@ class Capture:
                 self.frame_observed_ns = stamp
                 return pcm
             self._timed_previous = bounds[:2]  # commit raw provenance only with its converted history
+            self._timed_history = tuple(self._conversion.history)
             return TimedFrame(scope, *bounds, pcm)
         finally:
-            if self._ended() or self._fault is not None or self._timed_fault: self._conversion.clear()
+            if self._ended() or self._fault is not None or self._timed_fault:
+                self._conversion.clear()
+                self._timed_history = None
             self._read_lock.release()
 
     def request_stop(self):
@@ -509,7 +553,9 @@ class Capture:
                     raise MicrophoneTeardownError(_RELEASE_UNKNOWN) from None
                 self._stream=None
             if self._conversion is not None and self._read_lock.acquire(blocking=False):
-                try: self._conversion.clear()
+                try:
+                    self._conversion.clear()
+                    self._timed_history = None
                 finally: self._read_lock.release()
             if self._owns_slot:
                 self._owns_slot=False
