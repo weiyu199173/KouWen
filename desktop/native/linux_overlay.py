@@ -7,7 +7,7 @@ import sys
 import time
 from threading import current_thread, main_thread
 
-from .macos_overlay import KEY, LAYOUT_BODY, local_origin, local_page, validated_layout
+from .macos_overlay import KEY, LAYOUT_BODY, hits, local_origin, local_page, validated_layout
 from .x11_pet_shape import InputShape
 
 # A left click is still the original summon control. Only a deliberate drag of
@@ -117,18 +117,19 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     view.connect('permission-request',lambda v,request:(request.deny(),True)[1])
     view.connect('run-file-chooser',lambda v,r:(r.cancel(),True)[1])
     context.connect('download-started',lambda ctx,d:d.cancel())
-    shape=InputShape(disp.get_name());xid=None;drag=None;layout_ready=False;failure=[]
+    shape=InputShape(disp.get_name());xid=None;drag=None;layout_ready=False;regions=();failure=[]
     def fail(reason):
         if not failure:failure.append(reason)
         window.destroy()
         return False
     def layout(manager,result):
-        nonlocal layout_ready
+        nonlocal layout_ready, regions
         if not xid or not local_page(view.get_uri(),server.origin):return
         data=validated_layout(result.get_js_value().to_string())
         a=view.get_allocation()
         valid=data is not None and abs(a.width-data[0])<=1 and abs(a.height-data[1])<=1
-        shape.set(xid,data[2] if valid else (),view.get_scale_factor())
+        regions=data[2] if valid else ()
+        shape.set(xid,regions,view.get_scale_factor())
         layout_ready=bool(valid and data[2])
     def move(manager,result):
         nonlocal drag
@@ -149,6 +150,36 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         mgr.connect('script-message-received::'+handler,callback);mgr.register_script_message_handler(handler)
     mgr.add_script(Web.UserScript.new(scoped_script(server.origin),Web.UserContentInjectedFrames.TOP_FRAME,
         Web.UserScriptInjectionTime.END,['http://127.0.0.1/*'],None))
+    # A mapped transparent utility window must not take the user's keyboard.
+    # Mutter/XWayland may also decline implicit focus on a normal click. Use
+    # an actual local GTK primary-button event with its WM user timestamp;
+    # never activate on a timer, JS message, mere motion, or global key grab.
+    presses=Gtk.GestureMultiPress.new(view);presses.set_button(1)
+    presses.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    orb_press=None
+    def focus_on_event(gesture):
+        ev=gesture.get_last_event(gesture.get_current_sequence())
+        if ev is not None and ev.get_time():
+            window.present_with_time(ev.get_time())
+            view.grab_focus()
+    def on_press(gesture,count,x,y):
+        nonlocal orb_press
+        orb_press=None
+        if not regions:return
+        if hits(x,y,regions[:1]):
+            orb_press=(x,y)
+        elif hits(x,y,regions[1:]):
+            focus_on_event(gesture)
+    def on_release(gesture,count,x,y):
+        nonlocal orb_press
+        old=orb_press;orb_press=None
+        if old and math.hypot(x-old[0],y-old[1])<7 and hits(x,y,regions[:1]):
+            focus_on_event(gesture)
+    def cancel_press(*_):
+        nonlocal orb_press
+        orb_press=None
+    presses.connect('pressed',on_press);presses.connect('released',on_release)
+    presses.connect('stopped',cancel_press);presses.connect('cancel',cancel_press)
     def context_menu(_view,_menu,event,_hit):
         menu=Gtk.Menu();item=Gtk.MenuItem(label='退出虚空叩问')
         item.connect('activate',lambda *_:window.destroy());menu.append(item);menu.show_all()
