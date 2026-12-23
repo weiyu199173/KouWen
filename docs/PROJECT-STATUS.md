@@ -4,7 +4,7 @@
 
 ## 当前恢复卡（2026-12-23 UTC+08，优先读）
 
-- 本轮最新证据代码：main [873be865171ee400abba7a6591ac4154713a8a91](https://github.com/weiyu199173/KouWen/commit/873be865171ee400abba7a6591ac4154713a8a91)。恢复时仍须重查最新 origin/main；不要从下方历史基线开工。
+- 本轮基线 [6af1a12](https://github.com/weiyu199173/KouWen/commit/6af1a123d5786d1dffcf5edb5cb94ca00c0758df)；[冻结的 2.3/2.6 无扩权整合代码](https://github.com/weiyu199173/KouWen/commit/46dbb8b5f52f116cf0b2df09a9a155d6fd3931e8)与[联合复核及未通过记录](#bounded-stage2-prep)。[Linux 普通网页预览](#linux-wayland-pet-preview)只证明网页可加载。恢复时仍须核对最新 origin/main 是否含此候选，不从历史基线开工。
 - **验收断点：阶段 2 · 2.2 红色，真实权限默认关闭。** 1.1–1.8、2.1 各自限定工程通过；2.2 原界面、Host、锁版 DSH、合成画面/回环/模拟输入已覆盖授权正反例。具体 [2.2 续接证据](#scope-ack-scheduling)：原页17/17、桌宠154/154、P0 368/371（3未测，零失败模块）、独审7/7，集合重叠不相加。最新修复解决一类有效回执误停，不解释所有历史失败。
 - **当前可体验 vs 未测：** 原小黑洞已可发起关联任务，普通启动尚无实屏/外发/输入许可；Win/mac 原生身份、前台、关闭/撤回分别未验，真实模型、物理输入、真人整链均未验，Linux 私有原生授权通道未接通，不能以模拟替代。原存档与官网不改动。
 - **负责人认可开发重心纠偏。** 按 [TASKS](../TASKS.md) 两线推进：原生 2.2 证据，同时准备 2.3 同任务语音/指针/候选帧关联及 2.6 同气泡反馈（独立分支、合成/只读、无扩权；实际副作用不跨前置门）。详见 [2026-12-23 复审留档](STAGE2-REALIGNMENT-20261223.md)，本页不是第二开工计划。
@@ -441,3 +441,18 @@ python3 -B -m unittest discover -s site -p 'test*.py'
 - **入口和条件：** 系统 Python 3.12.3，以新建、仅本次使用的空白实验档案运行 `python3 -B -m desktop.host --no-browser --profile <临时私有目录>`。不加 `--dsh`、`--timeline`、`--native` 或语音开关；没有安装项目依赖或改系统设置。默认 Host 只监听本机回环，验收程序只向本机请求，不打开个人浏览器档案，不记录会话地址、令牌、画面或输入内容。
 - **实际观测：** 首页、`pet.js`、`bridge.js`、`pet.css`、`layered-orb.js`、一张盘面和一张脸部 WebP 均返回 HTTP 200。经本机会话凭证读取 `/api/state` 得到 `idle`，未显示 DSH 看屏预览；`/timeline` 返回 404。随后用该机临时 WebKitGTK 4.1、独立临时存储、仅本机连接加载原网页。第一次离屏渲染因该离屏后端不能创建 OpenGL 上下文而失败；仅对下一次测试进程使用软件渲染并保留浏览器沙箱后，页面标题是「虚空叩问」，小黑球元素、召唤按钮和四份样式表已加载，页面已请求本机状态，授权区保持隐藏。两个进程间没有沿用许可或个人档案。
 - **边界与下一步：** 一次网页离屏渲染不是肉眼视觉签核，也没有测试点击、持续动画流畅度、Linux 原生浮窗、桌面抓屏、对外模型请求、麦克风或系统键鼠。普通预览不产生这些权限；真机 Linux 不是 Windows 11/macOS 的前台身份、撤回或 R7 证据。后续如做可见体验，仍先用普通网页与虚构档案分别观察显示、交互；需要采集、发送或输入时另行明确范围。实测结束后测试 Host 退出、临时档案和离屏测试目录清理，工作树干净。回退此文档提交不影响代码或授权。
+
+
+<a id="bounded-stage2-prep"></a>
+### 2.3 / 2.6 有界联合复核（无扩权准备，非阶段签核）
+
+基于 [6af1a12](https://github.com/weiyu199173/KouWen/commit/6af1a123d5786d1dffcf5edb5cb94ca00c0758df) 在独立分支整合 [Linux 网页证据 39de578](#linux-wayland-pet-preview)、[2.3 关联证据 39e173e](STAGE2-3-REFERENCE-HANDOFF.md)和 [2.6 私页简报证据 ec091e8](experiments/PREP-2.6-PRIVATE-RESULTS-20261223.md)。[冻结整合提交 46dbb8b](https://github.com/weiyu199173/KouWen/commit/46dbb8b5f52f116cf0b2df09a9a155d6fd3931e8)保留三个来源的提交历史，代码树 `c643e00472e04c441b2199da821e496f45efe37b`。验收断点不动：**2.2 红；2.3、2.6 只做准备，不记为通过。**
+
+- **两条线一起跑时验证了什么：** 原网页在显式本地只读批准后，宿主取得一张**合成画面**。被动观察器只记这一帧的时序，没有语音或指针就不填造；原授权私页的气泡说明在本机取得一张画面，未外发、未输入。另一条原界面正例只在单独允许该步后模拟投递一次。没有把轨迹、帧序号、模型猜测或界面上的字变成授权或独立结果证明。普通启动不注入该权限。Linux 实机只验证了普通网页离屏渲染。
+- **云端联合复跑（顺序，不制造负载）：** 锁版 DSH 与临时虚构档案、本机 HTTP、模拟输入；Chromium 156.0.8078.129。以下是互有重叠的不同测试组，既不相加，也不换算项目百分比。
+  1. `python3 -B -m unittest -v desktop.qa.check_reference_browser.PassiveReferenceBrowser.test_only_explicit_local_capture_yields_an_ephemeral_frame_reference desktop.qa.check_scope_browser.BrowserScope.test_one_approved_step`：2/2，12.242 秒。
+  2. `python3 -B -m unittest -v desktop.dsh_visual.test_reference_evidence desktop.dsh_visual.test_pet_scope.PetScope.test_input_grant_is_not_step_approval_and_refusal_never_returns_input`：8/8，13.287 秒。
+  3. `node --test desktop/pet/tests/test_dsh_scope_brief.cjs`：14/14。原范围/修订必须匹配，未知不当成功，撤回不能靠迟到回执复活，矛盾的只发送回执不得写成已输入。
+  4. `python3 -B scripts/verify_p0_joint.py`：372 项，369 通过，3 未验（两项真实语音模型及私有 X11），零失败模块。
+- **不能被绿测覆盖的原始记录：** 2.3 首版联合 65/65，最终代码同组选集 **64/65**。上面第 2 条所列的正常拒绝用例此前在等到单步提议前就停止：抓图 1、Files 0、Messages 0、模拟输入 0。基线和候选在相同条件下交替分别 4/4 正常，本次单跑也正常；原因未定位，不算已修好，不用补跑抵销原失败。当前没有观察到越权发送、撤回后追加或重复输入。2.6 首版的矛盾只发送文案、浏览器初次缺二进制等先前差异保留在相应[分支记录](experiments/PREP-2.6-PRIVATE-RESULTS-20261223.md)；Linux 离屏 OpenGL 首次失败也保留在[本机记录](#linux-wayland-pet-preview)。
+- **下一步与停止线：** 优先在可用的 Windows 11 或 macOS 隔离原生窗口核查身份、焦点及撤回，逐个平台记。2.3 接真实声源/真人指针前须能证明同一来源、委托和时钟；2.6 接 2.5 独立读回后才可报告真实结果。保持默认关闭。当前正常路径可复现地误停才定点排查；若发现未经许可、错目标、撤回后新增、重复投递或未知误报成功，则立即阻断受影响入口。未做新随机加压、真实抓屏/模型/费用/系统输入或发布。回退未合候选只需不采纳；如将来合入后确需退回，先停会话、保留未决记录，按第一父反向提交，不重放动作。
