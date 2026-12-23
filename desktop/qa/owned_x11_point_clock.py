@@ -10,7 +10,7 @@ from time import monotonic_ns
 from desktop.dsh_visual.point_sources import BoardSource
 from desktop.dsh_visual.reference_evidence import Bounds
 from desktop.dsh_visual.source_ticks import SourceTick32
-from .owned_xvfb_window import Window, _bind
+from .owned_xvfb_window import Window, _Event as _WindowEvent, _bind
 
 I,P,L,U=C.c_int,C.c_void_p,C.c_ulong,C.c_uint
 _COMMON=[("type",I),("serial",L),("send_event",I),("display",P),("window",L)]
@@ -46,6 +46,11 @@ class OwnedX11Pointer:
         self._motions=[]
         if type(window) is not Window or type(board) is not BoardSource or not board.owns(window):
             raise ValueError("exact owned window board required")
+        # Use the existing Window binding's XEvent storage. ctypes pointer
+        # types are nominal even when two unions have identical C ABI.
+        if (C.sizeof(_Event)!=C.sizeof(_WindowEvent)
+                or C.alignment(_Event)!=C.alignment(_WindowEvent)):
+            raise ValueError("native event ABI mismatch")
         with window.lock:
             self.witness=window.sample()
             if (board.surface!=self.witness.surface or board.port is None or not board.port.available()
@@ -86,8 +91,9 @@ class OwnedX11Pointer:
         # No unbounded event drain; stale/ambiguous bursts retire the source.
         for _ in range(16):
             if not w.pending(self.d):break
-            e=_Event()
-            w.next(self.d,C.byref(e))
+            raw=_WindowEvent()
+            w.next(self.d,C.byref(raw))
+            e=_Event.from_buffer_copy(raw)
             if e.type==28 and probe:
                 p=e.property
                 if (p.window!=w.target or p.atom!=self.atom or p.send_event or

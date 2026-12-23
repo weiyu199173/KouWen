@@ -1,4 +1,5 @@
 """Strict sampled source-clock bounds, no real window/device."""
+import ctypes as C
 import time
 from threading import RLock
 import unittest
@@ -54,6 +55,15 @@ class TickContract(unittest.TestCase):
         self.assertTrue(self.clock.mark(330,self.span(230)))
         self.assertIsNone(self.clock.inside(250))
         with self.assertRaises(ValueError):SourceTick32(self.board,object())
+
+    def test_reader_uses_existing_native_event_storage_abi(self):
+        from desktop.qa.owned_x11_point_clock import _Event as PointerEvent
+        from desktop.qa.owned_xvfb_window import _Event as WindowEvent
+        self.assertEqual(C.sizeof(PointerEvent),C.sizeof(WindowEvent))
+        self.assertEqual(C.alignment(PointerEvent),C.alignment(WindowEvent))
+        raw=WindowEvent()
+        raw.type=28
+        self.assertEqual(PointerEvent.from_buffer_copy(raw).property.type,28)
 
     def test_foreign_or_unverified_fixture_refuses_before_any_pointer_connection(self):
         with self.assertRaises(ValueError):OwnedX11Pointer(object(),self.board)
