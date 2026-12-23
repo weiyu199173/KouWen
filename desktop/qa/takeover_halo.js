@@ -31,21 +31,6 @@
     return {w,h,edge,badge:{x:Math.round((w-width)/2),y:0,width,height,cut:16}};
   }
   const layer=(w,h)=>({width:w,height:h,pixels:new Uint8ClampedArray(w*h*4)});
-  function over(p,i,r,g,b,a){
-    a=clamp(a);if(a<.001)return;
-    const before=p[i+3]/255,keep=before*(1-a),next=a+keep;
-    p[i]=(r*a+p[i]*keep)/next;p[i+1]=(g*a+p[i+1]*keep)/next;
-    p[i+2]=(b*a+p[i+2]*keep)/next;p[i+3]=next*255;
-  }
-  function splat(l,x,y,rx,ry,r,g,b,a,mask){
-    for(let iy=Math.max(0,Math.floor(y-3*ry));iy<=Math.min(l.height-1,Math.ceil(y+3*ry));iy++){
-      const fy=bell(iy+.5-y,ry);
-      for(let ix=Math.max(0,Math.floor(x-3*rx));ix<=Math.min(l.width-1,Math.ceil(x+3*rx));ix++){
-        if(mask&&!mask(ix+.5,iy+.5))continue;
-        over(l.pixels,(iy*l.width+ix)*4,r,g,b,a*fy*bell(ix+.5-x,rx));
-      }
-    }
-  }
 
   // One synthetic gravity field: both arms run from the bottom midpoint,
   // round a corner, up the corresponding side and through the top inlet
@@ -81,7 +66,8 @@
     const span=gate-feedX;
     curve(feedX,d,feedX+span*.49,d,gate-span*.16,entryY-5,gate,entryY,28);
     const mouth=length;
-    curve(gate,entryY,gate+28,entryY+3,gate+44,endY-26,gate+34,endY,24);
+    curve(gate,entryY,gate+26,entryY+4,gate+42,endY-28,gate+32,endY-12,24);
+    curve(gate+32,endY-12,gate+36,endY+1,gate+59,endY+1,gate+76,endY,18);
     const sink=length;
     return {side,points,lengths,feeder,mouth,sink};
   }
@@ -96,8 +82,8 @@
   // inlet; reflections are localized and never flash the entire border.
   const waveAt=(s,t)=>clamp(.80*bell(circ(fract((s-63*t)/176),0),.105)+
     .32*bell(circ(fract((s-63*t)/176),.32),.17));
-  function flowPlan(g,time){
-    const t=time*FLOW_RATE,arms=[makeArm(g,-1),makeArm(g,1)],particles=[];
+  function flowPlan(g,time,preparedArms){
+    const t=time*FLOW_RATE,arms=preparedArms||[makeArm(g,-1),makeArm(g,1)],particles=[];
     for(const arm of arms){
       for(let i=0;i<6;i++){
         // A real continuous path distance and smoothly differentiated local
@@ -124,61 +110,6 @@
     if(i===2)return Math.abs(u-.5)*g.w;
     return g.w/2+u*g.h;
   }
-  function stampScene(g,edges,plate,p,r,color,a){
-    if(a<.001)return;
-    // Convert the same screen point into the closest of the four generated
-    // strips, never a screen read. At the well boundary also draw the same
-    // point into its own texture so it crosses the opaque lip continuously.
-    const ds=[p.y,g.w-p.x,g.h-p.y,p.x];
-    let i=0;for(let j=1;j<4;j++)if(ds[j]<ds[i])i=j;
-    if(ds[i]<g.edge+r*3){
-      const e=edges[i],along=[p.x,p.y,g.w-p.x,g.h-p.y][i];
-      splat(e.texture,along*e.texture.width/e.length,ds[i],
-        Math.max(.65,r*e.texture.width/e.length),r,...color,a);
-    }
-    const lx=p.x-g.badge.x,ly=p.y-g.badge.y,b=g.badge;
-    if(lx>=-r*3&&lx<=b.width+r*3&&ly>=-r*3&&ly<=b.height+r*3){
-      const rim=(x,y)=>plateDistance(x,y,b.width,b.height,b.cut)[0]>.5&&(x<56||x>b.width-56);
-      splat(plate,lx,ly,r,r,...color,a,rim);
-    }
-  }
-  function paintTidalFlow(g,edges,plate,field){
-    for(const arm of field.arms){
-      // The two inlet trails are slices of the same arms used for all
-      // perimeter particles, including the visible segment INSIDE the well.
-      // A travelling compression wave brightens the curved flow and then
-      // dies into the dark seam instead of lighting a separate frame.
-      const n=Math.max(18,Math.ceil((arm.sink-arm.feeder)/3));
-      for(let i=0;i<=n;i++){
-        const s=mix(arm.feeder,arm.sink,i/n),p=armAt(arm,s),q=i/n;
-        const envelope=sstep(0,.15,q)*(1-sstep(.94,1,q)),pulse=waveAt(s,field.t);
-        // Extra localized draw at the actual inlet, not a whole-plate glow.
-        // The pulse travels across this curve even while its bright shoulder
-        // is being compressed into the recessed darker side seam.
-        const compression=bell(s-arm.mouth,34);
-        const a=envelope*(.035+.18*pulse+.22*compression*pulse);
-        const hot=envelope*(.032+.23*pulse+.21*compression*pulse);
-        stampScene(g,edges,plate,p,4.0,[22,24,26],a*.68);
-        stampScene(g,edges,plate,p,3.2,[236,201,150],a);
-        stampScene(g,edges,plate,p,1.14,[255,244,221],hot);
-      }
-    }
-    for(const a of field.particles){
-      // The ember trail is sampled *backwards on its actual path*, so it
-      // bends around corners and through the notch with the particle.
-      if(a.dark){
-        stampScene(g,edges,plate,a.point,1.6,[13,15,18],.57*a.alpha);
-        continue;
-      }
-      for(let k=5;k>=1;k--){
-        const p=armAt(a.arm,Math.max(a.start,a.s-a.stretch*k/5));
-        stampScene(g,edges,plate,p,1.25+.10*k,[231,190,136],a.alpha*(.12-.014*k));
-      }
-      stampScene(g,edges,plate,a.point,3.0,[236,201,150],a.alpha*.26);
-      stampScene(g,edges,plate,a.point,.93,[255,245,216],a.alpha*.88);
-    }
-  }
-
   // One depth field for each side, with asymmetric travelling tidal knots.
   // Paired shadow and caustic highlights describe the curvature of an
   // invented translucent material rather than attempting backdrop capture.
@@ -321,47 +252,267 @@ function plateDistance(x,y,w,h,cut){
     // Only the two shared arm paths add moving inlet trails and particles.
     return l;
   }
-  function materials(w,h,time=0,phase='acting',reduced=false){
+
+  // High quality textures are generated ONCE per geometry, rather than
+  // performing the old per-frame nested noise, distance and caustic loops.
+  // Each texture is bounded and periodic near its seam so subpixel scrolling
+  // never jumps. The only per-frame work is a few clipped bitmap transforms
+  // and sparse vector traces from the shared synthetic flow field.
+  function periodic(tex){
+    const {width:w,height:h,pixels:p}=tex,copy=p.slice(),margin=Math.max(6,Math.round(w*.088));
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const weight=sstep(0,margin,Math.min(x+.5,w-x-.5));
+      if(weight===1)continue;
+      const i=(y*w+x)*4,j=(y*w+(x+Math.floor(w/2))%w)*4;
+      const a=copy[i+3]*weight,b=copy[j+3]*(1-weight),alpha=a+b;
+      p[i+3]=alpha;
+      for(let c=0;c<3;c++)p[i+c]=alpha>0?(copy[i+c]*a+copy[j+c]*b)/alpha:0;
+    }
+    return tex;
+  }
+  // Stretched optical field for the whole well face, NOT a badge icon.
+  // It has material-depth dark troughs and broad reflected graphite/gold
+  // swirls; two cached layers rotate continuously on the same scene clock.
+  // Nothing is a capture/backdrop. Shape clips them to the recessed opening,
+  // and drawing beneath the text keeps the title stable and legible.
+  function swirlTexture(seed){
+    const side=192,l=layer(side,side),p=l.pixels;
+    for(let y=0;y<side;y++)for(let x=0;x<side;x++){
+      const dx=(x+.5-side*.5)/(side*.5),dy=(y+.5-side*.5)/(side*.5);
+      const r=Math.hypot(dx,dy),a=Math.atan2(dy,dx),n=noise(dx*8+17*seed,dy*7+8);
+      const bend=a*2+r*(6.8+seed*.38)+(n-.5)*.72;
+      const sweep=Math.sin(bend),farside=.47+.53*Math.cos(a+seed);
+      const body=1-sstep(.84,1.0,r),near=.54+.46*sstep(.13,.72,r);
+      const broad=bell(sweep,.42)*(.35+.64*farside)*near;
+      const spine=bell(sweep-.27,.16)*(.38+.52*n)*near;
+      const shadow=bell(Math.sin(bend+1.04),.55)*(.45+.55*n);
+      const lit=clamp((.50*broad+.23*spine)*body,0,.58);
+      const dark=clamp(.38*shadow*body,0,.6),alpha=lit+dark*(1-lit);
+      if(alpha<.003)continue;
+      const gold=.21+.48*spine;
+      const i=(y*side+x)*4,keep=dark*(1-lit);
+      p[i]=(lit*mix(117,207,gold)+keep*10)/alpha;
+      p[i+1]=(lit*mix(123,182,gold)+keep*13)/alpha;
+      p[i+2]=(lit*mix(130,142,gold)+keep*16)/alpha;
+      p[i+3]=alpha*255;
+    }
+    return l;
+  }
+
+  // A tiny cached, volumetric, asymmetric caustic knot. The centre is a
+  // pale champagne-white peak, broad gold penumbra and long fading tail.
+  // Transformed along actual shared-arm tangents; not flat light bars.
+  function glowTexture(){
+    const w=96,h=32,l=layer(w,h),p=l.pixels;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+      const u=(x+.5)/w,v=(y+.5-h*.5)/(h*.5),n=noise(u*13+32,v*7+5);
+      const tail=bell(u-.63,.27)*bell(v,.40)*(.5+.5*n);
+      const halo=bell(u-.70,.20)*bell(v,.25);
+      const hot=bell(u-.78,.125)*bell(v+.055*Math.sin(u*13),.105);
+      const fall=sstep(0,.12,u)*(1-sstep(.91,1,u))*(1-sstep(.78,1,Math.abs(v)));
+      const a=clamp((.29*tail+.42*halo+.81*hot)*fall),peak=clamp(hot);
+      const i=(y*w+x)*4;p[i]=236+19*peak;p[i+1]=198+49*peak;p[i+2]=148+82*peak;p[i+3]=255*a;
+    }
+    return l;
+  }
+
+  const banks=new Map();
+  let bankBuilds=0;
+  function materialBank(g){
+    const key=g.w+'x'+g.h;
+    if(banks.has(key)){const old=banks.get(key);banks.delete(key);banks.set(key,old);return old}
+    const arms=[makeArm(g,-1),makeArm(g,1)],field=flowPlan(g,1.15,arms);
+    const edges=[
+      {x:0,y:0,angle:0,length:g.w,texture:periodic(edgeTexture(g.w,g.edge,1.7,.31,null,g,0))},
+      {x:g.w,y:0,angle:90,length:g.h,texture:periodic(edgeTexture(g.h,g.edge,2.6,1.17,null,g,1))},
+      {x:g.w,y:g.h,angle:180,length:g.w,texture:periodic(edgeTexture(g.w,g.edge,3.9,2.13,null,g,2))},
+      {x:0,y:g.h,angle:270,length:g.h,texture:periodic(edgeTexture(g.h,g.edge,.86,3.05,null,g,3))}
+    ];
+    const plate=badgeTexture(g.badge,0,field),swirls=[swirlTexture(.36),swirlTexture(1.13)];
+    const textures=[...edges.map(e=>e.texture),plate,...swirls,glowTexture()];
+    const result={key,edges,plate,swirls,textures,arms};
+    banks.set(key,result);bankBuilds++;
+    if(banks.size>2)banks.delete(banks.keys().next().value);
+    return result;
+  }
+  function trace(arm,from,to,n){
+    const start=clamp(from,0,arm.sink),end=clamp(to,0,arm.sink),points=[];
+    for(let k=0;k<=n;k++)points.push(armAt(arm,mix(start,end,k/n)));
+    return points;
+  }
+  function flowMarks(field){
+    const strokes=[],dots=[],sprites=[];
+    const stroke=(points,width,color,alpha)=>{
+      if(alpha>.003)strokes.push({points,width,color,alpha});
+    };
+    function knot(arm,at,width,height,alpha){
+      if(alpha<.003)return;
+      const p=armAt(arm,at),first=armAt(arm,at-2),last=armAt(arm,at+2);
+      const angle=Math.atan2(last.y-first.y,last.x-first.x)*180/Math.PI;
+      sprites.push({point:p,angle,width,height,alpha});
+    }
+    for(const arm of field.arms){
+      const path=trace(arm,arm.feeder,arm.sink,30);
+      stroke(path,8,'#50493f',.10);
+      stroke(path,2.6,'#caa872',.07);
+      // The same crest distance continues past the shoulder and rotates
+      // under the dark well's face; no isolated glow around a border box.
+      const front=fract(field.t*63/176)*176;
+      let at=front+Math.floor((arm.feeder-front)/176)*176;
+      for(;at<arm.sink+46;at+=176){
+        if(at+44<arm.feeder)continue;
+        const q=clamp((at-arm.feeder)/(arm.sink-arm.feeder));
+        const alpha=sstep(0,.13,q)*(1-sstep(.94,1,q));
+        if(alpha<=.002)continue;
+        const crush=bell(at-arm.mouth,42);
+        // Three softly overlapping cached knots, curved on the same
+        // path, with asymmetric smooth ends instead of outlined dashes.
+        for(let k=-1;k<=1;k++){
+          const s=at+k*12;
+          if(s<arm.feeder||s>arm.sink)continue;
+          knot(arm,s,(k===0?34:28)+12*crush,9+3*crush,alpha*(k===0?.95:.53));
+        }
+      }
+    }
+    for(const a of field.particles){
+      if(a.dark){dots.push({point:a.point,r:1.5,color:'#101317',alpha:a.alpha*.65});continue}
+      const tail=trace(a.arm,Math.max(a.start,a.s-a.stretch),a.s,6);
+      stroke(tail,2.5,'#d5aa72',a.alpha*.12);
+      knot(a.arm,a.s,Math.max(15,a.stretch*.95),5,a.alpha*.86);
+      dots.push({point:a.point,r:2.3,color:'#e5ce9e',alpha:a.alpha*.29});
+      dots.push({point:a.point,r:.95,color:'#fff1d6',alpha:a.alpha*.90});
+    }
+    return {strokes,dots,sprites};
+  }
+  function badgePolygon(b){
+    // Same aperture profile as plateDistance, sampled at side/corner
+    // boundaries. It never creates a rectangular backing outside the well.
+    const left=[];
+    for(let y=0;y<=b.height;y+=2){
+      const flare=16*sstep(0,b.height*.45,y);
+      const x=Math.max(flare,b.cut+16-(b.height-y));
+      left.push(P(b.x+x,b.y+y));
+    }
+    const right=left.slice().reverse().map(p=>P(2*b.x+b.width-p.x,p.y));
+    return left.concat(right).reverse();
+  }
+  function validateFrame(time,phase,reduced){
     if(typeof phase!=='string'||!Object.hasOwn(PHASES,phase)||typeof reduced!=='boolean'||
        !Number.isFinite(time)||time<0)throw new TypeError('invalid demo frame');
-    const g=geometry(w,h),field=flowPlan(g,reduced?0:time%100000),t=field.t;
-    const edges=[
-      {x:0,y:0,angle:0,length:w,texture:edgeTexture(w,g.edge,t,.31,g.badge,g,0)},
-      {x:w,y:0,angle:90,length:h,texture:edgeTexture(h,g.edge,t,1.17,null,g,1)},
-      {x:w,y:h,angle:180,length:w,texture:edgeTexture(w,g.edge,t,2.13,null,g,2)},
-      {x:0,y:h,angle:270,length:h,texture:edgeTexture(h,g.edge,t,3.05,null,g,3)}
-    ];
-    const plate=badgeTexture(g.badge,t,field);
-    paintTidalFlow(g,edges,plate,field);
-    return {...g,edges,plate,phase};
   }
-  // Reusable Canvas buffers for the native WebKit path. Only the four
-  // generated edge strips and badge are painted; there is no backdrop.
+  function scene(w,h,time=0,phase='acting',reduced=false,bank=null){
+    validateFrame(time,phase,reduced);
+    const g=geometry(w,h),b=bank||materialBank(g);
+    const field=flowPlan(g,reduced?0:time%100000,b.arms),t=field.t;
+    const specs=b.edges.map((e,i)=>{
+      const base=(35+5*i)*t+14*Math.sin(t*.68+.8*i),pace=1.02+.035*Math.sin(t*.94+i);
+      // Two top half-flows converge into the well. The join is beneath its
+      // open mouth; sides/bottom have continuous wrap and different velocities.
+      const segment=(from,to,dir)=>({from,to,shift:fract(dir*base/e.length)*e.length,
+        echo:fract(dir*(base*.73+e.length*.26)/e.length)*e.length,pace});
+      const segments=i===0?[segment(0,e.length/2,1),segment(e.length/2,e.length,-1)]:
+        [segment(0,e.length,i===1?-1:1)];
+      return {...e,index:i,segments};
+    });
+    const link=(waveAt(field.arms[0].mouth,t)+waveAt(field.arms[1].mouth,t))/2;
+    const swirls=[
+      {texture:5,angle:35+t*27,alpha:.86+.06*link,sx:1.22,sy:1.15,dx:8*Math.sin(t*.78),dy:3*Math.cos(t*.88)},
+      {texture:6,angle:-24-t*18,alpha:.42+.10*link,sx:1.54,sy:1.06,dx:-10*Math.sin(t*.59),dy:4*Math.sin(t*.73)}
+    ];
+    return {...g,edges:specs,plate:b.plate,phase,bank:b,field,swirls,marks:flowMarks(field),polygon:badgePolygon(g.badge)};
+  }
+  const materials=scene;
   const surfaces=new WeakMap();
+  function prepareFrame(canvas,w,h,dpr=1){
+    // The visible surface is not touched. The paired launcher can warm the
+    // synthetic source textures before its common monotonic start.
+    const g=geometry(w,h),key=w+'x'+h,old=surfaces.get(canvas);
+    if(old&&old.bank.key===key)return old.bank.textures.length;
+    const bank=materialBank(g),pool=bank.textures.map(tex=>{
+      const c=canvas.ownerDocument.createElement('canvas');c.width=tex.width;c.height=tex.height;
+      const ctx=c.getContext('2d');if(!ctx)throw Error('texture Canvas unavailable');
+      ctx.putImageData(new ImageData(tex.pixels,tex.width,tex.height),0,0);return c
+    });
+    surfaces.set(canvas,{bank,pool,last:null});
+    return pool.length;
+  }
+  const pointPath=(ctx,points,close=false)=>{
+    ctx.beginPath();points.forEach((p,i)=>(i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)));
+    if(close)ctx.closePath();
+  };
+  function addPolygon(ctx,points){
+    points.forEach((p,i)=>(i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y)));ctx.closePath();
+  }
+  function regionRect(g){
+    return [[0,0,g.w,g.edge],[0,g.h-g.edge,g.w,g.edge],[0,0,g.edge,g.h],
+      [g.w-g.edge,0,g.edge,g.h]];
+  }
   function paintFrame(canvas,w,h,time,phase='acting',reduced=false,dpr=1){
-    const m=materials(w,h,time,phase,reduced), scale=clamp(dpr||1,1,2);
-    const iw=Math.round(w*scale),ih=Math.round(h*scale);
+    validateFrame(time,phase,reduced);
+    prepareFrame(canvas,w,h,dpr);
+    const state=surfaces.get(canvas),m=scene(w,h,time,phase,reduced,state.bank),scale=clamp(dpr||1,1,2);
+    const iw=Math.round(w*scale),ih=Math.round(h*scale),ctx=canvas.getContext('2d',{alpha:true});
+    if(!ctx)throw Error('alpha Canvas unavailable');
     if(canvas.width!==iw)canvas.width=iw;if(canvas.height!==ih)canvas.height=ih;
-    const ctx=canvas.getContext('2d',{alpha:true});
-    if(!ctx)throw new Error('alpha Canvas unavailable');
-    ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,iw,ih);ctx.setTransform(scale,0,0,scale,0,0);
-    let pool=surfaces.get(canvas);
-    if(!pool){pool=Array.from({length:5},()=>canvas.ownerDocument.createElement('canvas'));surfaces.set(canvas,pool);}
-    function drawMaterial(tex,x,y,angle,dw,dh,i){
-      const c=pool[i];if(c.width!==tex.width)c.width=tex.width;if(c.height!==tex.height)c.height=tex.height;
-      const tctx=c.getContext('2d');tctx.putImageData(new ImageData(tex.pixels,tex.width,tex.height),0,0);
-      ctx.save();ctx.translate(x,y);ctx.rotate(angle*Math.PI/180);
-      ctx.imageSmoothingEnabled=true;ctx.drawImage(c,0,0,dw,dh);ctx.restore();
+    ctx.setTransform(scale,0,0,scale,0,0);ctx.globalAlpha=1;ctx.imageSmoothingEnabled=true;
+    const key=w+'x'+h+'@'+scale;
+    if(state.last!==key){ctx.clearRect(0,0,w,h);state.last=key}
+    else{
+      // Clear only the old/new dirty edge and well area; the untouched
+      // central region remains truly transparent without a full raster copy.
+      for(const [x,y,ww,hh] of regionRect(m))ctx.clearRect(x-2,y-2,ww+4,hh+4);
+      const b=m.badge;ctx.clearRect(b.x-2,b.y-2,b.width+4,b.height+4);
     }
-    m.edges.forEach((e,i)=>drawMaterial(e.texture,e.x,e.y,e.angle,e.length,m.edge,i));
-    drawMaterial(m.plate,m.badge.x,m.badge.y,0,m.badge.width,m.badge.height,4);
-    const tx=m.badge.x+m.badge.width/2;
-    ctx.textBaseline='alphabetic';ctx.textAlign='center';ctx.fillStyle='#fff1db';
+    for(const e of m.edges){
+      ctx.save();ctx.translate(e.x,e.y);ctx.rotate(e.angle*Math.PI/180);
+      for(const seg of e.segments){
+        ctx.save();ctx.beginPath();ctx.rect(seg.from,0,seg.to-seg.from,m.edge);ctx.clip();
+        ctx.globalAlpha=.94;
+        const buf=state.pool[e.index],dd=m.edge;
+        ctx.drawImage(buf,seg.shift-e.length,0,e.length,dd);ctx.drawImage(buf,seg.shift,0,e.length,dd);
+        ctx.globalAlpha=.18;
+        // The second, smaller-depth reflection moves at a distinct speed.
+        ctx.drawImage(buf,seg.echo-e.length,0,e.length,dd*.67*seg.pace);
+        ctx.drawImage(buf,seg.echo,0,e.length,dd*.67*seg.pace);
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+    const b=m.badge;
+    ctx.globalAlpha=1;ctx.drawImage(state.pool[4],b.x,b.y,b.width,b.height);
+    // Entire well has visibly turning subsurface light and shadow, clipped
+    // inside the carved notch. No independent sphere or logo is drawn.
+    ctx.save();pointPath(ctx,m.polygon,true);ctx.clip();
+    for(const spin of m.swirls){
+      ctx.save();ctx.globalAlpha=spin.alpha;ctx.translate(b.x+b.width/2+spin.dx,b.y+b.height/2+spin.dy);
+      ctx.scale(b.width*.5*spin.sx,b.height*.5*spin.sy);ctx.rotate(spin.angle*Math.PI/180);
+      ctx.drawImage(state.pool[spin.texture],-1,-1,2,2);ctx.restore();
+    }
+    ctx.restore();
+    // Use the same paths and clips as offline proof. All marks are limited
+    // to the four narrow strips or the carved notch, never the screen centre.
+    ctx.save();ctx.globalAlpha=1;ctx.beginPath();
+    for(const r of regionRect(m))ctx.rect(...r);
+    addPolygon(ctx,m.polygon);ctx.clip();
+    ctx.lineCap='round';ctx.lineJoin='round';
+    for(const a of m.marks.strokes){
+      pointPath(ctx,a.points);ctx.globalAlpha=a.alpha;ctx.strokeStyle=a.color;ctx.lineWidth=a.width;ctx.stroke();
+    }
+    for(const a of m.marks.sprites){
+      ctx.save();ctx.translate(a.point.x,a.point.y);ctx.rotate(a.angle*Math.PI/180);ctx.globalAlpha=a.alpha;
+      ctx.drawImage(state.pool[7],-a.width*.66,-a.height/2,a.width,a.height);ctx.restore();
+    }
+    for(const a of m.marks.dots){
+      ctx.beginPath();ctx.arc(a.point.x,a.point.y,a.r,0,2*Math.PI);ctx.globalAlpha=a.alpha;ctx.fillStyle=a.color;ctx.fill();
+    }
+    ctx.restore();
+    const tx=b.x+b.width/2;
+    ctx.globalAlpha=1;ctx.textBaseline='alphabetic';ctx.textAlign='center';ctx.fillStyle='#fff1db';
     ctx.font='700 20px "Noto Sans CJK SC","Microsoft YaHei",sans-serif';
-    ctx.fillText(PHASES[phase],tx,m.badge.y+33);
+    ctx.fillText(PHASES[phase],tx,b.y+33);
     ctx.fillStyle='#ecd6ac';
     ctx.font='600 12px "Noto Sans CJK SC","Microsoft YaHei",sans-serif';
-    ctx.fillText('效果演示 · 未接管',tx,m.badge.y+55);
+    ctx.fillText('效果演示 · 未接管',tx,b.y+55);
   }
 
   // Reproducible offline keyframes: wrap the *same* procedurally generated
@@ -397,17 +548,45 @@ function plateDistance(x,y,w,h,cut){
     let v='';for(let i=0;i<bytes.length;i+=8192)v+=String.fromCharCode(...bytes.subarray(i,i+8192));
     return btoa(v);
   }
+
   function renderFrame(w,h,time=0,phase='acting',reduced=false){
-    const m=materials(w,h,time,phase,reduced), img=(tex,ww,hh)=>'<image width="'+ww+'" height="'+hh+'" preserveAspectRatio="none" xlink:href="data:image/png;base64,'+b64(png(tex))+'"/>';
-    let s='<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 '+w+' '+h+'" width="'+w+'" height="'+h+'" role="img" aria-label="接管视觉效果演示，未授权、未接管">';
-    for(const e of m.edges)s+='<g transform="translate('+e.x+' '+e.y+') rotate('+e.angle+')">'+img(e.texture,e.length,m.edge)+'</g>';
-    const b=m.badge,tx=b.x+b.width/2;
-    s+='<g transform="translate('+b.x+' '+b.y+')">'+img(m.plate,b.width,b.height)+'</g>';
+    const m=scene(w,h,time,phase,reduced),b=m.badge;
+    const f=n=>Number(n.toFixed(4));
+    const pts=points=>points.map(p=>f(p.x)+','+f(p.y)).join(' ');
+    const rect=(x,y,ww,hh)=>'<rect x="'+f(x)+'" y="'+f(y)+'" width="'+f(ww)+'" height="'+f(hh)+'"/>';
+    const use=(i,x,y,ww,hh,opacity=1)=>'<use xlink:href="#tex'+i+'" opacity="'+f(opacity)+'" transform="translate('+f(x)+' '+f(y)+') scale('+f(ww)+' '+f(hh)+')"/>';
+    let s='<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 '+w+' '+h+'" width="'+w+'" height="'+h+'" role="img" aria-label="接管视觉效果演示，未授权、未接管"><defs>';
+    m.bank.textures.forEach((tex,i)=>{s+='<image id="tex'+i+'" width="1" height="1" preserveAspectRatio="none" xlink:href="data:image/png;base64,'+b64(png(tex))+'"/>'});
+    const poly='<polygon points="'+pts(m.polygon)+'"/>';
+    s+='<clipPath id="wellclip">'+poly+'</clipPath><clipPath id="allclip">'+regionRect(m).map(r=>rect(...r)).join('')+poly+'</clipPath>';
+    for(const e of m.edges)e.segments.forEach((seg,j)=>{s+='<clipPath id="s'+e.index+'-'+j+'">'+rect(seg.from,0,seg.to-seg.from,m.edge)+'</clipPath>'});
+    s+='</defs>';
+    for(const e of m.edges){
+      s+='<g transform="translate('+e.x+' '+e.y+') rotate('+e.angle+')">';
+      e.segments.forEach((seg,j)=>{
+        s+='<g clip-path="url(#s'+e.index+'-'+j+')">';
+        s+=use(e.index,seg.shift-e.length,0,e.length,m.edge,.94)+use(e.index,seg.shift,0,e.length,m.edge,.94);
+        s+=use(e.index,seg.echo-e.length,0,e.length,m.edge*.67*seg.pace,.18)+use(e.index,seg.echo,0,e.length,m.edge*.67*seg.pace,.18);
+        s+='</g>';
+      });s+='</g>';
+    }
+    s+=use(4,b.x,b.y,b.width,b.height);
+    s+='<g clip-path="url(#wellclip)">';
+    for(const spin of m.swirls){
+      s+='<g opacity="'+f(spin.alpha)+'" transform="translate('+f(b.x+b.width/2+spin.dx)+' '+f(b.y+b.height/2+spin.dy)+') scale('+f(b.width*.5*spin.sx)+' '+f(b.height*.5*spin.sy)+') rotate('+f(spin.angle)+')">'+use(spin.texture,-1,-1,2,2)+'</g>';
+    }
+    s+='</g><g clip-path="url(#allclip)" fill="none" stroke-linejoin="round" stroke-linecap="round">';
+    for(const a of m.marks.strokes)s+='<polyline points="'+pts(a.points)+'" stroke="'+a.color+'" stroke-width="'+f(a.width)+'" opacity="'+f(a.alpha)+'"/>';
+    for(const a of m.marks.sprites)s+='<g transform="translate('+f(a.point.x)+' '+f(a.point.y)+') rotate('+f(a.angle)+')">'+use(7,-a.width*.66,-a.height/2,a.width,a.height,a.alpha)+'</g>';
+    for(const a of m.marks.dots)s+='<circle cx="'+f(a.point.x)+'" cy="'+f(a.point.y)+'" r="'+f(a.r)+'" fill="'+a.color+'" opacity="'+f(a.alpha)+'"/>';
+    s+='</g>';
+    const tx=b.x+b.width/2;
     s+='<text text-anchor="middle" x="'+tx+'" y="'+(b.y+33)+'" font-family="Noto Sans CJK SC,Microsoft YaHei,sans-serif" font-size="20" font-weight="700" fill="#fff1db">'+PHASES[phase]+'</text>';
     s+='<text text-anchor="middle" x="'+tx+'" y="'+(b.y+55)+'" font-family="Noto Sans CJK SC,Microsoft YaHei,sans-serif" font-size="12" font-weight="600" fill="#ecd6ac">效果演示 · 未接管</text>';
     return s+'</svg>';
   }
-  const api=Object.freeze({geometry,materials,renderFrame,paintFrame,PHASES,flowPlan,armAt,waveAt,edgeDistance,FLOW_RATE});
+  const cacheStats=()=>({banks:banks.size,bankBuilds});
+  const api=Object.freeze({geometry,materials,scene,prepareFrame,renderFrame,paintFrame,PHASES,flowPlan,armAt,waveAt,edgeDistance,FLOW_RATE,cacheStats});
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.XukongTakeoverHaloDemo=api;
 })(globalThis);
