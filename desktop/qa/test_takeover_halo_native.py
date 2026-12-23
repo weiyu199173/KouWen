@@ -75,12 +75,12 @@ class SyntheticPixels(unittest.TestCase):
                 alpha_lane = 3 if sys.byteorder == "little" else 0
                 alpha = [raw[y*row_size+alpha_lane:y*row_size+w*4+alpha_lane:4] for y in range(h)]
                 # 29-px edge strip plus two-pixel AA allowance; top central
-                # material plate is 360 x 76, with two-pixel allowance.
+                # material plate is 286 x 76, with two-pixel allowance.
                 blank = [a for y in range(31, h-31) for x, a in enumerate(alpha[y][31:w-31], 31)
-                         if not (298 <= x <= 662 and y <= 86)]
+                         if not (335 <= x <= 625 and y <= 78)]
                 self.assertTrue(blank)
                 self.assertEqual(max(blank), 0)
-                self.assertGreater(max(alpha[30][324:636]), 220)
+                self.assertGreater(max(alpha[30][360:600]), 220)
                 self.assertGreater(max(alpha[h//2][:29]), 0)
                 if previous is not None:
                     self.assertNotEqual(raw, previous)
