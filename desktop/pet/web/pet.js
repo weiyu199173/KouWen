@@ -13,6 +13,21 @@
   let phaseLabel=phases.idle[0];
   let phase='idle', detail=phases.idle[1], taskId=null, decisionSent=false, target=null, reminderKey=null, reminderRef=null, snoozeAttempt=null, voiceActive=false, voiceDraft=null;
   let localReplyId=null, localReplyDraining=false, hermesDraining=false;
+  let continuousCue='',continuousStandby=false;
+  function continuousProjection(row){
+    if(row?.scope!=='local_fixture'||!['chat','control'].includes(row.mode)||
+       !Number.isSafeInteger(row.remainingSeconds)||row.remainingSeconds<0||row.remainingSeconds>180)return '';
+    const cues={waiting_mic:'尚未授权开启待命',starting:'正在准备本机麦克风',standby:'本机待命，说「你好，叩问」或「叩问，帮我」，也可点球接续',
+      listening:'已唤醒，可接续自然语句',speech_onset:'新起声，先阻断旧委托',speech_paused:'旧委托已暂停，等待完整语句',
+      delegated_text:'本机已绑定文字模型轮次，未执行电脑操作',clarify:'意图或范围不足，未继续',
+      incomplete:'本句不完整，旧委托不自动恢复',pause_unconfirmed:'旧委托暂停未核实，未继续',
+      stopped:'已提交本机停止，旧已送达内容仍需核对',stop_unconfirmed:'未确认停止，已阻断新动作',
+      withdrawn:'本次语音操控已关闭并撤回本次权限',source_retired:'本次声源已退役',owner_changed:'本机归属已变，待命结束',
+      expired:'本次待命期限已到',unconfirmed:'待命或任务未核实'};
+    if(!Object.hasOwn(cues,row.status))return '';
+    return (row.mode==='chat'?'本机语音对话演练':'本机语音操控演练')+' · 不启真实模型或操作 · '+cues[row.status]+
+      (row.remainingSeconds?'（'+row.remainingSeconds+'秒）':'');
+  }
   let dshTask=null, composerDsh=null, composerDshBound=false, composerVoice=null, composerDraftDsh=null, dshStopPress=null;
   const dshWitness=value=>value&&typeof value.taskId==='string'&&/^[a-f0-9]{32}$/.test(value.taskId)&&
     Number.isSafeInteger(value.revision)&&value.revision>0?Object.freeze({taskId:value.taskId,revision:value.revision}):null;
@@ -190,7 +205,7 @@
   function paintVoiceCard(){
     if(!split)return;
     const voiceText=$('voice-status').hidden?'':$('voice-status').textContent;
-    put('voice-card-text',voiceText||$('notice').textContent);
+    put('voice-card-text',[continuousCue,voiceText||$('notice').textContent].filter(Boolean).join(' '));
     syncShortcuts();
   }
   function showMode(mode,focus=true){
@@ -420,6 +435,7 @@
     paintBriefs();
   }
   function forgetObservation(){
+    continuousCue='';continuousStandby=false;
     if(briefModel)briefModel.reset();
     shownTask=false;
     detailEvidence=null;
@@ -711,6 +727,8 @@
   }
   function render(s) {
     if(!s||typeof s!=='object')return false;
+    continuousCue=continuousProjection(s.continuousVoice);
+    continuousStandby=Boolean(continuousCue&&s.continuousVoice?.listening===true&&s.continuousVoice?.awake===false);
     observeDetailEvidence(s);
     dockVoice=dockVoiceProjection(s);
     if(Object.hasOwn(s,'reminder'))drawReminder(s.reminder,s.reminderSnoozeAvailable);
@@ -912,7 +930,11 @@
     if(!split){panel($('panel').hidden,true);return;}
     if(!e?.isTrusted)return;
     if(!$('panel').hidden){panel(false);shortcuts=false;}
-    else shortcuts=!shortcuts;
+    else {
+      if(continuousStandby&&micChoice?.enabled===false)
+        command('voice_attention',{captureRevision:micChoice.captureRevision});
+      shortcuts=!shortcuts;
+    }
     syncShortcuts();
   };
   $('close-panel').onclick=()=>panel(false,true);

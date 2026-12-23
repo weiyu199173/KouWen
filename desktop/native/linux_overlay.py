@@ -87,8 +87,9 @@ def bind_voice_lifecycle(core, window, view, load_started):
     owner's capture/draft. An ordinary collapse or focus change is not an
     unmap and does not silently reopen or extend listening.
     """
-    if getattr(core,"voice",None) is None:
-        return None
+    continuous=getattr(core,"_continuous_voice",None)
+    if getattr(core,"voice",None) is None and continuous is None:return None
+    first_load=True
 
     def mute(*_):
         core.mute_voice()  # request only; the original controller reports release
@@ -98,7 +99,14 @@ def bind_voice_lifecycle(core, window, view, load_started):
         return False  # allow the original GTK/WebKit failure cleanup
 
     def loading(_view, event):
+        nonlocal first_load
         if event == load_started:
+            # A trusted isolated continuous fixture has not opened anything
+            # on its first document load. All later loads revoke it, and a
+            # first load with a requested capture revokes as usual.
+            if first_load and continuous is not None and not continuous.view()['requested']:
+                first_load=False;return
+            first_load=False
             mute()
 
     window.connect('unmap-event', lost)

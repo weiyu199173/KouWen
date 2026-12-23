@@ -1,0 +1,368 @@
+"""One explicitly provisioned continuous voice session on the original Host.
+
+This is offline-fixture integration, not a general microphone, computer or
+model grant. The trusted Capture owner observes the speech. The fixture
+intent verdict supplies no words, action or permission. No browser-facing
+source identity, second runtime, real provider or visual execution.
+"""
+from dataclasses import dataclass,field
+from math import isfinite
+from threading import Event,Lock,Thread
+import time
+import unicodedata
+
+from desktop.assistant import Assistant
+from desktop.assistant.dsh import DshGateway
+from desktop.voice.controller import STOPS
+from desktop.voice.kws_policy import WakeDecision
+from desktop.voice.wake import WAKE_PHRASES
+
+_PREP_SECONDS=180.
+_CAPTURE_SECONDS=30.  # preserve original non-supervised Capture ceiling
+_MODES=frozenset(('chat','control'))
+_INTENTS=frozenset(('chat','task','revise','clarify'))
+
+
+@dataclass(eq=False,slots=True)
+class _Turn:
+    source:object=field(repr=False)
+    ordinal:int
+    start:float
+    veto:Event=field(default_factory=Event,repr=False)
+    final:tuple|None=field(default=None,repr=False)
+    paused:bool=False
+    consumed:bool=False
+    witness:object=field(default=None,repr=False)
+
+
+class ContinuousFixtureSession:
+    """Explicit distinct chat/control mode in the original local test Host.
+
+    Onset/retire only set a local instant veto and signal one bounded worker;
+    a slower original Host pause or classifier does not block the reader.
+    """
+    def __init__(self,host,*,mode,authorized,decide,allows,source_current,start_source,stop_source=lambda:None,join_source=lambda timeout:True,
+                 release_known=lambda:None,standby_source=lambda source:True,attend_source=lambda source:False,clock=time.monotonic):
+        from desktop.host import Host
+        g=host.dsh if isinstance(host,Host) else None
+        if (authorized is not True or mode not in _MODES or type(g) is not DshGateway
+                or g.is_loopback_fixture is not True or g.is_team_mode or g._native_text_only is not True
+                or not g._env.get('XK_FIXTURE_PORT','').isdigit()
+                or host._dsh_text_only is not True or host._pet_preview._platform is not None
+                or any(not callable(f) for f in (decide,allows,source_current,start_source,stop_source,join_source,release_known,standby_source,attend_source,clock))):
+            raise ValueError('explicit continuous loopback-only mode required')
+        self.host,self.mode,self._decide,self._allows=host,mode,decide,allows
+        self._source_current,self._start_source,self._stop_source,self._clock=source_current,start_source,stop_source,clock
+        self._join_source,self._release_known=join_source,release_known
+        self._standby_source,self._attend_source=standby_source,attend_source
+        self._control_authorized=mode=='control';self._control_revision=1
+        self._lock=Lock();self._wake=Event()
+        self._source=self._turn=self._task=None
+        self._deadline=None;self._grant_until=clock()+_PREP_SECONDS;self._ordinal=0;self._start=None
+        self._source_stopped=False
+        self._requested=False;self._awake=False;self._capture_revision=1;self._request_until=None
+        self._status='waiting_mic';self._retired=False
+        self._app=host.assistant;self._project=host.dsh_project;self._selection=host._visual_selection
+        if not isinstance(self._app,Assistant):raise ValueError('current isolated profile required')
+        with host.lock:
+            if host._closing or host._continuous_voice is not None or host._dsh_task is not None or host._local_reply is not None:
+                raise ValueError('one fresh original Host session required')
+            host._continuous_voice=self
+        self._worker=Thread(target=self._run,name='kw-continuous-host',daemon=True)
+        self._worker.start()
+
+    def _selected(self):
+        h=self.host
+        return (not h._closing and h._continuous_voice is self and h.assistant is self._app
+                and h.dsh_project==self._project and h._visual_selection is self._selection)
+
+    def _valid_locked(self,source,turn=None):
+        return (not self._retired and self._source is source and source is not None
+                and self._deadline is not None and self._clock()<self._deadline
+                and self._selected() and (turn is None or self._turn is turn and not turn.veto.is_set()))
+
+    def _local_live(self,turn):
+        with self._lock:return self._valid_locked(turn.source,turn)
+
+    def _live(self,turn):
+        # No source lock under our lock; on_onset may be on the reader.
+        with self._lock:
+            if not self._valid_locked(turn.source,turn):return False
+        if self._source_current(turn.source,turn.ordinal) is not True:return False
+        with self._lock:return self._valid_locked(turn.source,turn)
+
+    def view(self):
+        with self._lock:
+            remaining=0 if self._deadline is None or self._retired else max(0,int(self._deadline-self._clock()+.999))
+            return dict(mode=self.mode,status=self._status,remainingSeconds=remaining,scope='local_fixture',
+                        listening=self._source is not None and not self._retired and remaining>0,
+                        awake=self._awake and not self._retired,requested=self._requested,
+                        controlAuthorized=self._control_authorized,controlRevision=self._control_revision)
+
+    def capture_view(self):
+        with self._lock:
+            requested,retired,awake,opened=self._requested,self._retired,self._awake,self._source is not None
+            revision=self._capture_revision
+        if retired and requested:
+            if self._release_known() is not True:
+                return dict(available=True,active=True,stage='release_unknown',hint='语音操控已撤回，麦克风释放未核实。',captureRevision=revision)
+            stage,active,hint='off',False,'本次语音操控已关闭，语音权限已撤回；其他独立委托不受影响。'
+        elif retired:
+            stage,active,hint='expired',False,'本次待命许可已结束，不自动开启麦克风。'
+        elif not requested:
+            stage,active,hint='off',False,'本机未监听。请明确开启本次持续唤醒演练；无真实模型或电脑操作。'
+        elif not opened:
+            stage,active,hint='starting',True,'正在打开本机演练麦克风。'
+        elif awake:
+            stage,active,hint='instruction',True,'本次已唤醒，可继续说，不必逐句点击。仍无真实电脑操作。'
+        else:
+            stage,active,hint='wake',True,'本机待命：可说「你好，叩问」或「叩问，帮我」；未唤醒不发送。'
+        return dict(available=True,active=active,stage=stage,hint=hint,captureRevision=revision)
+
+    def request_capture(self,enabled,revision):
+        if type(enabled) is not bool or type(revision) is not int:return False
+        with self._lock:
+            if self._retired or not self._selected() or revision!=self._capture_revision:return False
+            if enabled:
+                if self._requested or self._clock()>=self._grant_until:return False
+                self._requested=True;self._capture_revision+=1
+                self._request_until=min(self._grant_until,self._clock()+_CAPTURE_SECONDS)
+                deadline=self._request_until;self._status='starting'
+            elif not self._requested:return False
+        if not enabled:return self.withdraw()
+        try:started=self._start_source(deadline)
+        except Exception:started=False
+        if started is None or started is False:
+            self.withdraw();return False
+        return True
+
+    def on_open(self,source,deadline):
+        now=self._clock()
+        if (source is None or type(deadline) not in (float,int) or not isfinite(deadline)
+                or not now<deadline):return False
+        with self._lock:
+            if (not self._requested or self._request_until is None or deadline>self._request_until
+                    or self._source is not None or self._retired or not self._selected()):return False
+            self._source,self._deadline=source,deadline
+            self._status='standby';self._wake.set()
+            return True
+
+    def on_onset(self,source,ordinal,start):
+        if (type(ordinal) is not int or not 0<ordinal<2**53 or type(start) not in (int,float)
+                or not isfinite(start) or start<0):return False
+        with self._lock:
+            if (not self._valid_locked(source) or ordinal<=self._ordinal
+                    or self._start is not None and start<=self._start):return False
+            if self._turn is not None:self._turn.veto.set()
+            self._turn=_Turn(source,ordinal,start)
+            self._ordinal,self._start=ordinal,start
+            self._status='speech_onset' if self._awake else 'standby';self._wake.set()
+            return True
+
+    @staticmethod
+    def _text_ok(text):
+        return (type(text) is str and 0<len(text.strip())<=2000 and
+                not any(unicodedata.category(c) in ('Cc','Cf','Cs','Zl','Zp') for c in text))
+
+    def _matching_final(self,source,ordinal,start,end):
+        turn=self._turn
+        return (turn is not None and self._valid_locked(source,turn) and type(ordinal) is int and turn.ordinal==ordinal
+                and type(start) in (int,float) and type(end) in (int,float)
+                and isfinite(start) and isfinite(end) and 0<=start<=turn.start<end
+                and turn.start-start<=.25 and turn.final is None and not turn.consumed)
+
+    def on_wake(self,source,ordinal,start,end,decision):
+        # Wake is only attention. It can neither authorize scope nor promote
+        # chat to control. Only the existing exact local fusion agreement.
+        if (type(decision) is not WakeDecision or decision.source!='agreement' or decision.phrase not in WAKE_PHRASES
+                or decision.command is not None and not self._text_ok(decision.command)):return False
+        with self._lock:
+            if self._awake or not self._matching_final(source,ordinal,start,end):return False
+            self._awake=True;self._status='listening'
+            turn=self._turn
+            if decision.command is None:
+                turn.consumed=True;turn.paused=True
+            else:turn.final=(end,decision.command.strip())
+            self._wake.set()
+            return True
+
+    def on_final(self,source,ordinal,start,end,text):
+        if not self._text_ok(text):return False
+        with self._lock:
+            # Raw standby text is never kept or submitted; the trusted
+            # acoustic owner supplies only on_wake for an agreement.
+            if not self._awake or not self._matching_final(source,ordinal,start,end):return False
+            self._turn.final=(end,text.strip());self._wake.set()
+            return True
+
+    def on_incomplete(self,source,ordinal,reason):
+        # Incomplete utterances may leave the old task paused, never resume it.
+        with self._lock:
+            turn=self._turn
+            if (turn is None or not self._valid_locked(source,turn) or turn.ordinal!=ordinal
+                    or turn.final is not None or turn.consumed):return False
+            turn.consumed=True;self._status='incomplete' if self._awake else 'standby'
+            self._wake.set()
+            return True
+
+    def on_retire(self,source,reason):
+        with self._lock:
+            if self._retired or self._source is not None and self._source is not source:return False
+            self._retire_locked('source_retired')
+            return True
+
+    def _retire_locked(self,status):
+        self._retired=True;self._status=status;self._capture_revision+=1
+        # Owner's latest explicit choice: close microphone and revoke this
+        # voice-control grant together. A task Stop alone does NOT do this.
+        self._control_authorized=False;self._control_revision+=1
+        if self._turn is not None:self._turn.veto.set()
+        self._wake.set()
+
+    def withdraw(self):
+        with self._lock:
+            if self._retired:return False
+            self._retire_locked('withdrawn')
+        self._stop_once()
+        return True
+
+    def _stop_once(self):
+        with self._lock:
+            if self._source_stopped:return
+            self._source_stopped=True
+        self._stop_source()
+
+    def join(self,timeout=3):
+        self._worker.join(timeout)
+        return not self._worker.is_alive()
+
+    def shutdown_confirmed(self,timeout=1.):
+        self.withdraw()
+        start=self._clock()
+        if not self.join(timeout):return False
+        if not self._requested:return True
+        return (self._join_source(max(0,timeout-(self._clock()-start))) is True
+                and self._release_known() is True)
+
+    def task_stopped(self,task,confirmed):
+        # Called by the original Host only for its exact stopped task.
+        # Preserve microphone standby and the independent control grant.
+        with self._lock:
+            if self._task is not task:return
+            if self._turn is not None:self._turn.veto.set()
+            if confirmed:self._task=None
+            self._awake=False
+            if not self._retired:self._status='stopped' if confirmed else 'stop_unconfirmed'
+            source=self._source if not self._retired else None
+        if source is not None and self._standby_source(source) is not True:
+            self.withdraw()  # failed source transition, not a new permission
+
+    def attend(self,revision):
+        """Trusted explicit backup click; wakes attention, grants nothing."""
+        if type(revision) is not int:return False
+        with self._lock:
+            source=self._source
+            if (self._awake or revision!=self._capture_revision or not self._valid_locked(source)):return False
+        if self._attend_source(source) is not True:return False
+        with self._lock:
+            if not self._valid_locked(source) or revision!=self._capture_revision:return False
+            if self._turn is not None:self._turn.veto.set();self._turn.consumed=True;self._turn.paused=True
+            self._awake=True;self._status='listening'
+            return True
+
+    def _set(self,turn,status):
+        with self._lock:
+            if self._turn is turn and not self._retired:self._status=status
+
+    def _pause(self,turn):
+        h=self.host
+        with h.lock:
+            if not self._local_live(turn) or h._dsh_task is not self._task:return False
+            # An already witnessed actual onset is a veto even if its
+            # following final is incomplete. This never submits or grants.
+            turn.witness=h._bind_dsh_onset(lambda:self._local_live(turn))
+            return turn.witness is not None
+
+    def _stop_owned(self):
+        h=self.host
+        with h.lock:
+            if self._task is not None and h._dsh_task is self._task and h._task_matches(self._task):
+                ok=h._dsh_stop_locked(self._task)
+                if ok:self._task=None
+                return ok
+            return self._task is None
+
+    def _process(self,turn):
+        if not self._live(turn):return
+        _,text=turn.final
+        # Only the existing exact, full, locally decoded stop grammar.
+        # Negation, quotation and partials do not become a stop command.
+        if text.rstrip('。！!，,').strip() in STOPS:
+            h=self.host
+            with h.lock:
+                if not self._live(turn) or h._dsh_task is not self._task:return
+                self._set(turn,'stopped' if self._stop_owned() else 'stop_unconfirmed')
+            return
+        try:kind=self._decide(self.mode,text,self._task)
+        except Exception:kind='clarify'
+        if type(kind) is not str or kind not in _INTENTS:kind='clarify'
+        if self.mode=='chat' and kind!='chat':kind='clarify'
+        if self.mode=='control' and kind=='chat':kind='clarify'
+        if kind=='revise' and self._task is None:kind='clarify'
+        if kind=='task' and self._task is not None:kind='clarify'  # one foreground demo
+        if self.mode=='control' and not self._control_authorized:kind='clarify'
+        h=self.host
+        with h.lock:
+            if (not self._live(turn) or h._dsh_task is not self._task
+                    or not h._speech_current_locked(turn.witness)):return
+            try:allowed=kind!='clarify' and self._allows(self.mode,kind,text,self._task) is True
+            except Exception:allowed=False
+            if not allowed:
+                h.phase,h.detail='done','本机已收到完整语段，但意图或本会话范围不足；未交给模型、未操作。'
+                self._set(turn,'clarify')
+                return
+            previous=self._task
+            # Original DSH task/revision/SDK/progress/receipt. The injected
+            # verdict supplies no text: the full recognized sentence is used.
+            success=h._ask_dsh_locked(text,revise=previous if kind in ('revise','chat') and previous else None,
+                source='voice',fresh=True,voice_current=lambda:self._live(turn))
+            if success and h._dsh_task is not None and h._dsh_profile is self._app:
+                self._task=h._dsh_task
+                self._set(turn,'delegated_text')
+            else:self._set(turn,'unconfirmed')
+
+    def _run(self):
+        try:
+            while True:
+                self._wake.wait(.05);self._wake.clear()
+                with self._lock:
+                    if self._retired:break
+                    if not self._selected() or self._clock()>=(self._request_until if self._request_until is not None else self._grant_until):
+                        self._retire_locked('expired' if self._selected() else 'owner_changed');break
+                    turn=self._turn
+                    # Even a discarded/incomplete utterance's onset pauses
+                    # the previous active delegation; no automatic resume.
+                    pause=self._awake and turn is not None and not turn.paused
+                if pause:
+                    if not self._pause(turn):
+                        with self._lock:
+                            if self._turn is turn:
+                                turn.consumed=True;turn.paused=True;self._status='pause_unconfirmed'
+                        continue
+                    with self._lock:
+                        if self._turn is turn:
+                            turn.paused=True
+                            if not turn.consumed:self._status='speech_paused'
+                with self._lock:
+                    turn=self._turn
+                    if (turn is None or not turn.paused or turn.consumed or turn.final is None or
+                            not self._valid_locked(turn.source,turn)):continue
+                    turn.consumed=True
+                try:self._process(turn)
+                finally:
+                    with self._lock:turn.final=None
+        finally:
+            with self._lock:
+                if not self._retired:self._retire_locked('unconfirmed')
+            try:self._stop_once()
+            finally:self._stop_owned()  # only this voice session's exact task

@@ -620,3 +620,17 @@ test('same current exact turn is one row, clicking X or historical detail cannot
   assert.equal(f.commands.length,0);
   assert.equal($('observed-task-list').children.length,3);
 });
+
+test('isolated continuous standby orb attention and microphone close are distinct from task Stop',()=>{
+  const f=fixture(),{$}=f;
+  f.observe({phase:'idle',dshTask:null,voice:{available:true,active:true,stage:'wake',captureRevision:2,hint:'本机待命'},
+    continuousVoice:{scope:'local_fixture',mode:'control',status:'standby',remainingSeconds:20,listening:true,awake:false,controlAuthorized:true,controlRevision:1}});
+  assert.match($('voice-card-text').textContent,/本机语音操控演练/);
+  f.click('summon');
+  assert.equal(f.commands.length,1);assert.equal(f.commands[0].detail.kind,'voice_attention');
+  assert.equal(f.commands[0].detail.captureRevision,2);
+  f.click('voice');
+  assert.equal(f.commands.length,2);assert.equal(f.commands[1].detail.kind,'voice_capture');
+  assert.equal(f.commands[1].detail.enabled,false);
+  assert.equal(f.commands[1].detail.captureRevision,2);
+});

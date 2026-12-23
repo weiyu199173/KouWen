@@ -297,6 +297,7 @@ class Host:
         self._dsh_task = self._dsh_profile = self._dsh_speech = self._dsh_taken = None
         self._draft_dsh_witness = self._dsh_completed = None
         self._dsh_paused = False
+        self._continuous_voice = None  # trusted isolated continuous fixture only
         self._dsh_view = None
         self.hermes = hermes
         # Request evidence lives only in this Host. Never promote a transport
@@ -658,6 +659,7 @@ class Host:
             return False
 
     def mute_voice(self):
+        if self._continuous_voice is not None:self._continuous_voice.withdraw()
         with self._voice_ctl:
             if self._dictation_panel is not None:
                 self._dictation_panel.revoke()
@@ -739,6 +741,8 @@ class Host:
         if (pending is None or pending.revoked or self.phase != "thinking"
                 or type(reply_id) is not str or reply_id != pending.id):
             return False
+        if pending.dsh and self._continuous_voice is not None and self._task_matches(self._dsh_task):
+            return self._dsh_stop_locked(self._dsh_task)
         pending.revoked = True
         self.phase = "stopping"
         if pending.dsh:
@@ -800,7 +804,8 @@ class Host:
             voice_worker = self.mute_voice()
         # Opted into only after the native runner has returned.
         # Neither Host nor voice-control locks may be held while the worker drains.
-        if wait_for_voice and voice is not None and not _voice_shutdown_confirmed(voice, voice_worker):
+        if wait_for_voice and ((voice is not None and not _voice_shutdown_confirmed(voice, voice_worker))
+                or (self._continuous_voice is not None and not self._continuous_voice.shutdown_confirmed())):
             if sys.stderr is not None:
                 try:
                     print(_VOICE_SHUTDOWN_UNKNOWN, file=sys.stderr)
@@ -1119,6 +1124,7 @@ class Host:
                         from copy import deepcopy
                         state["dshTeamTurn"] = deepcopy(sampled_team_brief[3])
             result = self._project_vision_review(state)
+            if self._continuous_voice is not None:result["continuousVoice"]=self._continuous_voice.view()
             # A local mute can finish after sampling but before publication.
             # Draft identity alone cannot detect a partial-only stop/reopen.
             if (self._voice_stop_epoch == voice_stop_epoch and self.voice is voice_owner
@@ -1129,6 +1135,7 @@ class Host:
                     result["voiceDraft"] = None
             elif self._voice_draft is None:
                 result["voiceDraft"] = None
+            if self._continuous_voice is not None:result["voice"]=self._continuous_voice.capture_view()
             return result
 
         if dialogue_view is not None:
@@ -1743,6 +1750,7 @@ class Host:
         self.phase = "done" if stopped else "error"
         self.detail = ("已撤销这项委托，已送达的请求或操作仍需核对。" if stopped else
                        "本机已阻断旧回复，但未能确认共享委托已撤销。请核对状态后再试。")
+        if self._continuous_voice is not None:self._continuous_voice.task_stopped(task,stopped)
         return stopped
 
     def _bind_dsh_onset(self, permit):
@@ -1827,9 +1835,12 @@ class Host:
                 host.lock.release()
         return ready
 
-    def _ask_dsh_locked(self, prompt, note=None, *, revise=None, source="text", fresh=False, task_goal=None, submission=None):
+    def _ask_dsh_locked(self, prompt, note=None, *, revise=None, source="text", fresh=False, task_goal=None, submission=None, voice_current=None):
         gateway = self.dsh
         profile = self.assistant
+        if voice_current is not None and (source!="voice" or self._continuous_voice is None
+                or not callable(voice_current) or voice_current() is not True):
+            return False
         if gateway is None and type(submission) is _TextSubmission:
             submission.dsh_display = "not_connected"
             self.phase, self.detail = "error", "当前桌宠没有连接 DSH 模型。本次文字未发送给模型。"
@@ -1916,6 +1927,7 @@ class Host:
 
         def current():
             return (not self._closing and not turn.revoked and self._local_reply is turn
+                    and (voice_current is None or voice_current() is True)
                     and self._task_matches(task) and not self._dsh_paused and delegation.current(profile, task)
                     and (not followup or delegation.allow_followup(profile, task)))
 
@@ -2083,6 +2095,15 @@ class Host:
         return ""
 
     def command(self, payload):
+        # Fixture speech is not an alternate typed command or page-issued
+        # generation. Explicit Stop/withdrawal retains its original route.
+        if self._continuous_voice is not None:
+            if payload.get("kind")=="voice_capture":
+                return (set(payload)=={"kind","enabled","captureRevision"} and
+                    self._continuous_voice.request_capture(payload["enabled"],payload["captureRevision"]))
+            if payload.get("kind")=="voice_attention":
+                return (set(payload)=={"kind","captureRevision"} and self._continuous_voice.attend(payload["captureRevision"]))
+            if payload.get("kind") in ("text","dsh_revise"):return False
         if any(key in payload for key in ("dshTeamMode","dshTeamTurn","team_turn","on_team_progress","dshTaskHistory")):
             return False
         if set(payload)=={"kind","text"} and self._queue_command_text(payload)=="清除 DSH 任务记录":
