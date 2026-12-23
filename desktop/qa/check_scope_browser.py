@@ -295,6 +295,12 @@ class BrowserScope(unittest.TestCase):
 
 class NativeSessionBrowser(unittest.TestCase):
     def test_native_session_uses_identity_only(self):
+        self._one_session(cancel=False)
+
+    def test_native_session_revoke_has_live_separate_receipts_and_no_new_effect(self):
+        self._one_session(cancel=True)
+
+    def _one_session(self, *, cancel):
         from contextlib import nullcontext
         from unittest.mock import Mock, patch
         from desktop.dsh_visual.native import ForegroundScreen, Surface
@@ -320,19 +326,35 @@ class NativeSessionBrowser(unittest.TestCase):
                     get('#' + name).click()
                 expect(get('#dsh-scope-detail')).to_contain_text('隔离验收-合成图及模拟输入')
                 get('#dsh-scope-grant').click()
-                with step_diagnostics(server.core, lambda: (counts['synthetic_frames'], 'n/a',
-                                                            counts['simulated_steps'])):
-                    get('#dsh-scope-accept').click()
-                expect(get('#dsh-scope-detail')).to_contain_text('本轮已结束', timeout=14000)
+                with step_diagnostics(server.core, counts.snapshot):
+                    expect(get('#dsh-scope-accept')).to_be_visible()
+                    self.assertEqual(counts.snapshot(), dict(synthetic_frames=1, files=1,
+                                     messages=1, other_posts=0, simulated_steps=0))
+                    if cancel:
+                        get('#dsh-preview-cancel').click()
+                        expect(get('#dsh-preview-detail')).to_contain_text('已取消')
+                        # Keep pet, SDK, collector and fixture receiver alive past the
+                        # 1.25 s challenge/340 ms poll; no extra actions from the observer.
+                        page.wait_for_timeout(2100)
+                    else:
+                        get('#dsh-scope-accept').click()
+                        expect(get('#dsh-scope-detail')).to_contain_text('本轮已结束', timeout=14000)
                 browser.close()
 
         with patch.object(Platform, 'open', side_effect=lambda platform: ForegroundScreen(device)), \
                 patch.object(Platform, 'screen_lease', side_effect=nullcontext), \
                 session() as (server, counts):
             serve_native(server, runner)
-        self.assertEqual(counts['simulated_steps'], 1)
-        self.assertEqual(counts['loopback_requests'], 2)
-        self.assertGreater(counts['synthetic_frames'], 0)
+        totals = counts.snapshot()
+        self.assertEqual((totals['files'], totals['messages'], totals['other_posts'],
+                          totals['simulated_steps']), (1, 1, 0, int(not cancel)))
+        if cancel:
+            mark = counts.report()['boundaries']['accepted_cancel']
+            self.assertGreaterEqual(mark['observed_after_ms'], 2000)
+            self.assertEqual(mark['before'], mark['after'])
+            self.assertEqual(mark['after'], mark['later'])
+            self.assertEqual(mark['later'], totals)
+        self.assertGreater(totals['synthetic_frames'], 0)
         device.grab.assert_not_called()
         device.send.assert_not_called()
 

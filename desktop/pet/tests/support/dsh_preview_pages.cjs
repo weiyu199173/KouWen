@@ -63,7 +63,8 @@ async function page(){
    }
   }
   if(opts.mode?.startsWith('scope-')){
-   const mode=opts.mode.slice(6);assert(b.get('dsh-scope').hidden);
+   const revokeAtStep=opts.mode==='scope-input-revoke';
+   const mode=revokeAtStep?'input':opts.mode.slice(6);assert(b.get('dsh-scope').hidden);
    await until(()=>!a.get('dsh-scope').hidden);
    assert(a.get('dsh-scope-grant').hidden);assert(a.get('dsh-scope-accept').hidden);
    click(a,'dsh-scope-'+mode);
@@ -73,7 +74,18 @@ async function page(){
    if(mode!=='local')assert.match(a.get('dsh-scope-detail').textContent,/127.0.0.1.*v1\/files.*v1\/messages/);
    click(a,'dsh-scope-grant');
    if(mode==='input'){
-     await until(()=>!a.get('dsh-scope-accept').hidden);click(a,'dsh-scope-accept');
+     await until(()=>!a.get('dsh-scope-accept').hidden);
+     if(revokeAtStep){
+       click(a,'dsh-preview-cancel');
+       await until(()=>stage(a)==='cancelled');
+       assert(!a.get('detail').textContent.includes('看屏简报：'));
+       await sleep(2100); // keep original polling pages and receiver alive
+       assert.equal(a.posts.filter(q=>q.body.kind==='dsh_preview_cancel'&&q.status===200).length,1);
+       assert.equal(a.posts.filter(q=>q.body.kind==='dsh_scope_step').length,0);
+       assert.equal(b.posts.length,0);
+       console.log('two pages: received cancellation before step');return;
+     }
+     click(a,'dsh-scope-accept');
    }
    await until(()=>/已取得一张本机整屏|本轮已结束/.test(a.get('dsh-scope-detail').textContent));
    assert.match(a.get('detail').textContent,/看屏简报：/);
