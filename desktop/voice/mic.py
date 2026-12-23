@@ -139,6 +139,8 @@ class Capture:
         self.frame_observed_ns = None
         self._follow_after = None
         self._capture_key = object()
+        self._point_only=False
+        self._point_observer=None
         self._timed_scope = None
         self._timed_shape = None
         self._timed_previous = None
@@ -295,7 +297,7 @@ class Capture:
             raise MicrophoneUnavailable(error)
         return stamp
 
-    def arm_timed(self):
+    def arm_timed(self, *, pointing=False):
         """Arm one exclusive audited 16/48 kHz scope on an already opened capture.
 
         The floor uses the same PortAudio clock as inputBufferAdcTime.
@@ -329,6 +331,7 @@ class Capture:
                 self._queue = deque(
                     item for item in self._queue if item[0] is None or item[0] > floor
                 )
+                self._point_only = pointing is True
                 self._timed_shape = shape
                 self._timed_scope = TimedScope(self._capture_key, floor, self._conversion.rate)
             return self._timed_scope
@@ -404,11 +407,36 @@ class Capture:
         """Return exact PCM16 frame, None if no frame arrives yet, or explicit error."""
         return self._read(timeout)
 
+    def point_scope_is_live(self,scope):
+        return self._point_only and self.timed_scope_is_live(scope)
+    def observe_point(self,scope,observer):
+        if not self.point_scope_is_live(scope) or self._point_observer is not None:return False
+        self._point_observer=observer
+        return True
+    def forget_point(self,observer):
+        if self._point_observer is observer:self._point_observer=None
+    def _point_anchor(self,observer,scope):
+        # Bound a stream-clock read between host samples; never use callback
+        # arrival as the timestamp of recorded audio.
+        lo=time.monotonic_ns();v=self._record_clock();hi=time.monotonic_ns()
+        observer.anchor(scope,v,lo,hi)
     def read_timed(self, scope, timeout=.20):
         """Return PCM with ADC provenance from this exact armed capture, or None."""
         if type(scope) is not TimedScope:
             raise MicrophoneUnavailable("录音时间范围尚未启用。")
-        return self._read(timeout, scope)
+        observer=self._point_observer if self.point_scope_is_live(scope) else None
+        if observer:
+            try:self._point_anchor(observer,scope)
+            except Exception:observer.close();observer=None
+        frame=self._read(timeout, scope)
+        if observer and observer is self._point_observer:
+            try:
+                self._point_anchor(observer,scope)
+                if frame is not None:
+                    from .controller import voiced_pcm
+                    observer.audio(scope,frame,voiced_pcm(frame.pcm))
+            except Exception:observer.close()
+        return frame
 
     def _read(self, timeout, scope=None):
         if type(timeout) not in (int,float) or not 0 <= timeout <= 1:

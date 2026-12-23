@@ -243,7 +243,7 @@
     ++permissionEpoch;permission=null;permissionBusy=false;if(permissionTimer!==null)clearTimeout(permissionTimer);permissionTimer=null;
     const img=$('dsh-scope-image');if(img){img.removeAttribute?.('src');img.hidden=true}
   }
-  const scopes={local:'只在本机看一张，不发送、不输入',send:'发送至列出的接收方；只指示，禁止系统输入',
+  const scopes={point:'只在本机核对已许可的测试窗、语音时间和窗内指针；不点击，不发送',local:'只在本机看一张，不发送、不输入',send:'发送至列出的接收方；只指示，禁止系统输入',
                 input:'允许发送；每笔系统输入仍需在这里单独核对，拒绝即不投递'};
   const owned=()=>!!(view?.scopeAvailable===true&&local?.used&&bound&&same(bound,local.id)&&['awaiting_permissions','scoped'].includes(view?.status)&&
                         !document.hidden&&!$('panel')?.hidden);
@@ -293,7 +293,7 @@
         }
         else {lostScope();return}
         drawPermission();
-        if(permission&&!['finished','local_viewed','unavailable','cancelled','expired','disconnected'].includes(permission.phase))pollScope();
+        if(permission&&!['finished','local_viewed','point_missing','unavailable','cancelled','expired','disconnected'].includes(permission.phase))pollScope();
       });
     },afterConfirmedGesture?0:340);
   }
@@ -307,6 +307,8 @@
       return '此笔输入可能已执行；请先核实原窗口，不要重试。';
     if(x.phase==='disconnected')return '核对页失联，本次许可已停；先核实已经提交的内容。';
     if(x.phase==='unavailable')return '本次通道不可用，结果未核实。请先检查原窗口。';
+    if(x.phase==='point_shown'&&x.mode==='point')return '已对照说话时与当前测试窗；未外发、未点击。';
+    if(x.phase==='point_missing'&&x.mode==='point')return '指认证据不足，本轮已停；请重新核对来源和许可后再指，未执行操作。';
     if(x.phase==='local_viewed'&&x.mode==='local')return '已在本机取得一张画面，未外发、未输入。';
     if(x.phase!=='finished')return '';
     if(x.mode==='input'&&x.uncertainInput===false&&x.outcome==='user_verified')return '用户已另行核实本轮目标。';
@@ -355,12 +357,19 @@
         (x.uncertainInput===true?' 此笔输入可能已执行，最终回执不确定；先在原目标核实，不要重试。':'')+
         (x.action?' 模型提议（不是授权）：'+proposalText(x.action):'');
     }
+    if(x?.mode==='point'&&!['expired','disconnected','cancelled','lost'].includes(x.phase)){
+      const note={selecting:'只核对现有来源。',offered:'本次专用于指认，不是改口；确认后请指向测试窗并说“这个”。',
+        accepted:'请指给我看。',point_shown:'左图：说话时（红圈是记录到的窗内指针候选位置）；右图：后续当前观察。未操作。',
+        point_missing:'我没有足够资料确认你指的地方。本轮已停，请重新准备并核对同一测试窗和许可后再指。',unavailable:'来源不可用，请重新核对。'};
+      msg='本次目标：'+(x.goal||'')+'。只核对指定测试窗口；仅使用已另行许可的专用声音采样时段、窗内指针和既有测试画面。'+
+          '本机最多暂存四张缩略图，许可最长15秒，退出清除；不开麦、不另抓屏、不外发、不点击。'+(note[x.phase]||'请等待当前核对。');
+    }
     const detail=$('dsh-scope-detail');if(detail)detail.textContent=box.hidden?'':msg;
     const img=$('dsh-scope-image');
-    if(img){if(!box.hidden&&typeof x?.image==='string'&&/^data:image\/png;base64,[A-Za-z0-9+/=]{1,360000}$/.test(x.image)){
+    if(img){img.alt=x?.mode==='point'?'左：说话时，红圈为窗内指针；右：当前观察':'本次已获准的整屏缩略图（仅本窗）';if(!box.hidden&&typeof x?.image==='string'&&/^data:image\/png;base64,[A-Za-z0-9+/=]{1,360000}$/.test(x.image)){
       img.src=x.image;img.hidden=false;
     }else{img.removeAttribute?.('src');img.hidden=true}}
-    for(const action of ['local','send','input','grant','accept','decline']){
+    for(const action of ['point','local','send','input','grant','accept','decline']){
       const b=$('dsh-scope-'+action);if(!b)continue;
       const selecting=Object.hasOwn(scopes,action);
       const allowed=Array.isArray(view?.scopeModes)&&view.scopeModes.includes(action);

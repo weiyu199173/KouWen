@@ -18,6 +18,7 @@ class Platform:
     # environment, old grant, or model. External rollout has a separate gate.
     focus_delay = 3.
     destination = None
+    point_slot = None  # explicitly commissioned, already active local sources only
     def open(self):
         if sys.platform not in ('win32','darwin'):
             raise PermissionError('single physical display and owner generation unproved')
@@ -36,10 +37,13 @@ class ScopeAccess:
 
     def __post_init__(self):
         from .scope_relay import LoopbackReceiver, DeepSeekReceiver
+        from .point_sources import PointSlot
         if (type(self.platform) is not Platform or type(self.modes) is not frozenset
-                or not self.modes or not self.modes <= {'local', 'send', 'input'}):
+                or not self.modes or not self.modes <= {'local', 'point', 'send', 'input'}):
             raise ValueError('invalid supervised modes')
-        if self.modes - {'local'} and type(self.platform.destination) not in (LoopbackReceiver, DeepSeekReceiver):
+        if 'point' in self.modes and type(self.platform.point_slot) is not PointSlot:
+            raise ValueError('dedicated existing point sources required')
+        if self.modes - {'local','point'} and type(self.platform.destination) not in (LoopbackReceiver, DeepSeekReceiver):
             raise ValueError('a configured recipient is required')
 
 
@@ -152,12 +156,16 @@ class Scope:
     request_id:str|None=None
     observed:threading.Event=field(default_factory=threading.Event,repr=False)
 
+    point:object=field(default=None,repr=False)
+    point_feed:object=field(default=None,repr=False)
     references:ReferenceWindow|None=field(default=None,repr=False)
 
     def clear_media(self):
         self.image=self.action=self.action_proof=None
     def retire(self):
         self.stop.set()
+        if self.point is not None:
+            self.point.close();self.point=None
         if self.references is not None:
             self.references.close();self.references=None
         self.answer.set();self.observed.set();self.request_id=None
@@ -169,10 +177,10 @@ class Scope:
         # The 2.1 proof, grant and per-step proof have distinct functions.
         result=dict(taskId=a.task.task_id,revision=a.task.revision,mode=self.mode,
             goal=a.task.goal,originalGoal=a.task.original_goal,project=a.task.project,
-            phase=self.phase,presenceId=self.request_id,remainingMs=max(0,int(((min(self.active_until,self.action_until) if self.phase=='step' else self.active_until if self.used else self.deadline)-time.monotonic())*1000)),scopeId=self.token,offerSeconds=30,activeSeconds=90,
-            recipient=dest.label if dest is not None and self.mode!='local' else None,
-            routePaths=list(dest.paths) if dest is not None and self.mode!='local' else [],
-            target=(f'显示器 {surface.display}（{surface.width}×{surface.height}），前台窗口 {surface.focus}'
+            phase=self.phase,presenceId=self.request_id,remainingMs=max(0,int(((min(self.active_until,self.action_until) if self.phase=='step' else self.active_until if self.used else self.deadline)-time.monotonic())*1000)),scopeId=self.token,offerSeconds=30,activeSeconds=15 if self.mode=='point' else 90,
+            recipient=dest.label if dest is not None and self.mode not in ('local','point') else None,
+            routePaths=list(dest.paths) if dest is not None and self.mode not in ('local','point') else [],
+            target=(f'本次自有测试窗口（{surface.width}×{surface.height}）' if self.mode=='point' and surface else f'显示器 {surface.display}（{surface.width}×{surface.height}），前台窗口 {surface.focus}'
                     if surface else None),image=self.image,outcome=self.outcome,
             action=self.action,actionId=self.action_proof,uncertainInput=self.uncertain_input)
         return result
@@ -214,7 +222,7 @@ def scope_command(lane,h,p):
         if kind=='dsh_scope_prepare':
             mode=p['mode']
             if type(mode) is not str or mode not in lane.modes or a.status not in ('awaiting_permissions','scoped') or not delegation.allow_followup(a.app,t):return None
-            if s and s.used and s.phase not in ('local_viewed','unavailable','expired'):return None
+            if s and s.used and s.phase not in ('local_viewed','point_shown','point_missing','unavailable','expired'):return None
             if s:s.retire()
             plat=lane._platform
             # Mode changes cannot renew an unapproved 2.1 offer.
@@ -223,9 +231,17 @@ def scope_command(lane,h,p):
                 deadline = min(deadline, a.deadline)
             if time.monotonic() >= deadline:
                 return None
-            s=a.scope=Scope(mode,plat,plat.destination,deadline)
+            s=a.scope=Scope(mode,plat,None if mode=='point' else plat.destination,deadline)
+            if mode=='point':s.point_feed=plat.point_slot.feed
             def selected():
                 try:
+                    if mode=='point':
+                        f=s.point_feed
+                        with h.lock:
+                            if f is not None and f is plat.point_slot.feed and f.matches(a.app,t) and not f.used and live_locked(lane,h,a,s):
+                                s.surface=f.board.surface;s.phase='offered'
+                            else:s.phase='point_missing'
+                        return
                     if mode!='local' and s.destination is None:raise PermissionError('remote not commissioned')
                     if s.stop.wait(plat.focus_delay) or not live(lane,h,a,s):return
                     with closing(plat.open()) as raw:
@@ -243,17 +259,20 @@ def scope_command(lane,h,p):
                         if remaining<=0:
                             s.retire();s.phase='expired';return
                         if (s.used and time.monotonic()>=s.page_until and
-                                (s.phase in ('accepted','step','observation') or s.uncertain_input)):
+                                (s.phase in ('accepted','step','observation','point_shown') or s.uncertain_input)):
                             s.retire();s.phase='disconnected';return
                     s.stop.wait(min(remaining,.25))
             launch(expire)
             launch(selected)
             return {'permissionScope':s.detail(a)}
         if s is None:return None
-        if s.provider is not lane._platform or (s.mode!='local' and s.provider.destination is not s.destination):
+        if s.provider is not lane._platform or (s.mode not in ('local','point') and s.provider.destination is not s.destination):
             s.retire();s.phase='cancelled'
-        if s.used and (s.phase in ('accepted','step','observation') or s.uncertain_input) and time.monotonic()>=s.page_until:
+        if s.used and (s.phase in ('accepted','step','observation','point_shown') or s.uncertain_input) and time.monotonic()>=s.page_until:
             s.retire();s.phase='disconnected'
+        if s.mode=='point' and s.used and not live_locked(lane,h,a,s):
+            s.retire()
+            if s.phase not in ('expired','disconnected','cancelled'):s.phase='point_missing'
         if kind=='dsh_scope_read':
             if 'scopeId' not in p:
                 # A local association may observe completion but cannot recover
@@ -286,7 +305,7 @@ def scope_command(lane,h,p):
             s.retire()
             s.phase = 'expired'
             return None
-        a.status='scoped';s.used=True;s.phase='accepted';s.active_until=now+90;s.page_until=now+1.5
+        a.status='scoped';s.used=True;s.phase='accepted';s.active_until=now+(15 if s.mode=='point' else 90);s.page_until=now+1.5
         launch(lambda:operate(lane,h,a,s))
         return {}
 
@@ -298,7 +317,7 @@ def launch(fn):
 def live_locked(lane,h,a,s):
     return (s.mode in lane.modes and lane.attempt is a and lane._platform is s.provider and a.scope is s and not a.stop.is_set() and not s.stop.is_set()
             and a.selection is h._visual_selection and a.app is h.assistant and lane.matches(h,a.task)
-            and (s.mode=='local' or s.destination is not None and s.provider.destination is s.destination)
+            and (s.mode=='local' or s.mode=='point' and s.provider.point_slot is not None and s.point_feed is s.provider.point_slot.feed and s.point_feed is not None and s.point_feed.matches(a.app,a.task) or s.destination is not None and s.provider.destination is s.destination)
             and (not s.used or time.monotonic()<s.page_until)
             and time.monotonic()<(s.active_until if s.used else s.deadline))
 
@@ -338,6 +357,36 @@ def operate(lane,h,a,s):
                 s.request_id=None;s.retire();s.phase='disconnected'
         return answer
     try:
+        if s.mode=='point':
+            # No screen.open/lease, mic.start/read, model construction or input.
+            # This explicit local purpose does not change ordinary speech onset.
+            if not present() or not active() or not delegation.responsive(a.app,a.task):return
+            def current():
+                # No host lock while an observer holds its data lock. The original
+                # private gate checks full Host/SQLite ownership again on result.
+                return (not h._closing and not h._dsh_paused and not s.stop.is_set() and
+                        not a.stop.is_set() and h.assistant is a.app and h._dsh_task is a.task and
+                        h._visual_selection is a.selection and a.scope is s and
+                        s.provider.point_slot is not None and s.provider.point_slot.feed is s.point_feed and time.monotonic()<min(s.page_until,s.active_until))
+            turn=s.point_feed.begin(a.app,a.task,current,present)
+            if not turn:raise PermissionError('point source unavailable')
+            try:
+                with h.lock:
+                    if not live_locked(lane,h,a,s):return
+                    s.point=turn
+                end=time.monotonic()+8
+                while current() and time.monotonic()<end and not turn.done.wait(.05):pass
+                if not active() or not present() or not active():return
+                image=turn.result()
+                with h.lock:
+                    if live_locked(lane,h,a,s):
+                        s.image='data:image/png;base64,'+base64.b64encode(image).decode('ascii') if image else None
+                        s.phase='point_shown' if image else 'point_missing'
+            finally:
+                turn.close()
+                with h.lock:
+                    if s.point is turn:s.point=None
+            return
         if s.stop.wait(s.provider.focus_delay) or not active() or not delegation.responsive(a.app,a.task) or not active():
             raise PermissionError('owner lost')
         @contextmanager
