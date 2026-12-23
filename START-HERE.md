@@ -25,7 +25,7 @@ git show FETCH_HEAD:START-HERE.md
 |---|---|
 | 产品要给用户什么体验，什么必须保留 | [CORE.md](CORE.md) 是需求依据。读对应题目和 R7 首发条件 |
 | 此刻先做什么 | [TASKS.md](TASKS.md) 的七阶段 × 八目标唯一编号表、当前断点与验收细则。用户本次明确范围优先。未指定可选题，不用等待派单 |
-| 负责人最新确认的实现细节、开源复用及不做边界 | [开发细节对齐与开源调查归档](docs/DEVELOPMENT-ALIGNMENT-20261222.md)（13 题与三组补问；不是新产品契约或第二计划） |
+| 负责人确认的最新交互与历史取舍 | [2026-12-24 桌宠交互重新对齐](docs/PET-INTERACTION-ALIGNMENT-20261224.md) 与 [原生浮球使用/实证](desktop/native/linux-overlay.md)，旧集成大面板及独立槽位已被取代。早期[开发细节对齐与开源调查](docs/DEVELOPMENT-ALIGNMENT-20261222.md)仍供历史技术取舍；CORE/TASKS 决定当前契约与开工。 |
 | 融合线档案与阶段 2 已确认分工 | [四批候选总目录](https://github.com/weiyu199173/KouWen/tree/91d1be2b058455ec1786399fc3b1403c6b259822/experiments/puzzle-assembly)、[历史六岗分工](docs/STAGE2-TEAM-PROPOSAL-20261223.md)、[负责人认可的阶段2重心复审](docs/STAGE2-REALIGNMENT-20261223.md)。当前三岗和开工边界以 TASKS 为准；候选和隔离预拼不计验收。 |
 | 到底完成了什么 | [主线实证状态](docs/PROJECT-STATUS.md)：先读页首当前恢复卡，再核对锁定代码、实际入口、验证级别、失败与剩余问题。比对当前基线与最新 main 差异（下方历史卡不是开工点）；[早期审计](docs/FLAGSHIP-AUDIT.md)是历史证据 |
 | 目标怎么实现 | [架构](ARCHITECTURE.md)、[DSH](docs/DSH.md)。设计不能证明功能已上线 |
