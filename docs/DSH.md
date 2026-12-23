@@ -6,16 +6,16 @@
 
 ## 保留完整视觉与交互
 
-**沿用现有 UI、UX、VI 和全部视觉效果。** DSH 仅提供底层运行能力。保持小黑洞形象、分层素材、表情、光影、浮球、助手鼠标、气泡、窗口、菜单、面板、排版、颜色、透明度、动效节奏、声音反馈与交互习惯。保留官网和 README 的视觉编排。禁止以框架迁移、简化依赖或平台差异为由自行重绘、替换成 DSH 默认客户端、裁剪状态或静默降级。设计变更须由负责人单独确认。
+**沿用现有 UI、UX、VI 和全部视觉效果。** DSH 仅提供底层运行能力。保持小黑洞形象、分层素材、表情、光影、浮球、助手鼠标、气泡、窗口、菜单、面板、排版、颜色、透明度、动效节奏、声音反馈与交互习惯。保留官网和 README 的视觉编排。禁止以框架迁移、简化依赖或平台差异为由自行重绘、替换成 DSH 默认客户端、裁剪状态或静默降级。设计变更须由负责人单独确认。2026-12-24 经负责人确认的轻量快捷入口、独立面板和同轨气泡已纳入 CORE R5，见[交互对齐](PET-INTERACTION-ALIGNMENT-20261224.md)；这不是任意其他视觉变更的授权。
 
 | 复核对象 | 迁移基线与验收 |
 | --- | --- |
 | 角色和动效 | `desktop/pet/web/{black-hole,layered-orb}.js`、disk/face/wave 素材。对照待命、聆听、思考、授权、执行、停止、完成和失败的连续录屏，检查表情、过渡、节奏和位置 |
-| 浮球、气泡和面板 | `desktop/pet/web/index.html`、pet.js、pet.css、pearl-components.css、visual-refresh.css、window-glass.css、timeline.*。对照短长中文、换行、键盘焦点、拖动、贴边、遮挡、透明与已有降级效果 |
-| 原生外壳 | `desktop/native/{windows,macos}_overlay.py`。核对托盘、菜单、置顶、点击穿透、不抢焦点、多屏缩放、休眠唤醒、停止与真实鼠标接管。Electron 只可作兼容试验，现有外壳继续使用 |
+| 浮球、气泡和面板 | `desktop/pet/web/index.html`、pet.js、task-briefing.js、task-review.js、pet.css、pet-interaction.css、pearl-components.css、visual-refresh.css、window-glass.css、timeline.*。对照短长中文、换行、键盘焦点、拖动、贴边、遮挡、透明与已有降级效果 |
+| 原生外壳 | `desktop/native/{windows,macos,linux}_overlay.py`。核对各自托盘/菜单与真实窗口的置顶、点击穿透、不抢焦点、多屏缩放、休眠唤醒、停止与真实鼠标接管。Linux 本轮仅证 Ubuntu GNOME/XWayland 普通浮球、独立输入与合成简报；不证明其他桌面或 Win/mac 权限准入。Electron 只可作兼容试验，现有外壳继续使用 |
 | 其他界面和品牌 | `web/`、`site/`、README 的图文层级、素材和布局保持。能力说明可据实更新 |
 
-优先通过事件适配接现有界面。纯底层提交运行 `git diff --exit-code 6e226eb -- desktop/pet/web desktop/native site web` 核对本轮基线，后续提交用其合入前的主线作为比较点。涉及呈现或宿主的提交附同系统、同窗口尺寸、同缩放、同状态的前后截图与录屏，列出交互差异。Windows 11、macOS 和 Linux 分别记录，未验证的平台保持原入口。静态文件一致或逻辑测试通过不能代替实机体验验收。
+优先通过事件适配接现有界面。纯底层提交运行 `git diff --exit-code 6e226eb -- desktop/pet/web desktop/native site web` 核对本轮基线，后续提交用其合入前的主线作为比较点。涉及呈现或宿主的提交在获准的独立虚构测试窗口中附同系统、同窗口尺寸、同缩放、同状态的前后视觉/交互证据，列出差异；不记录无关个人桌面、真实隐私或未经许可的画面。Windows 11、macOS 和 Linux 分别记录，未验证的平台保持原入口。静态文件一致或逻辑测试通过不能代替实机体验验收。
 
 ## 运行时与所有权
 
@@ -28,7 +28,9 @@
 
 ## 第一批代码和上游维护
 
-[主 Agent](../packages/xk-agent/README.md) 使用官方 TypeScript SDK 与同版 CLI。SDK 在本机启动 DSH 子进程，加载 sdk-minimal 和随包配置。独立 CLI 支持单轮图文建议。桌宠 --dsh 通过本地 stdio 复用同一会话，显式前缀仅发送文字。已用回环模型验证多轮、断开和档案边界。后续已接入显式项目进度续办与独立视觉监督实验。桌宠能查看和停止指定看屏任务。`7286498` 已将经人工确认的听写、文字与显式关联视觉同委托修订接通；仍是本机替身/回环，桌宠直接启动视觉、全双工语音、实际指代、经核实简报和原生真机验收待完成。当前复审发现的 P0 见[主线实证状态](PROJECT-STATUS.md)及[TASKS](../TASKS.md)。历史实验复现见[开发交接](DSH-CHECKPOINT.md)。
+以下首批代码记录是固定历史依据，不是本轮开工点。当前阶段、限定接线、真实设备缺口以 [现行任务](../TASKS.md) 和 [实证恢复卡](PROJECT-STATUS.md) 为准。
+
+[主 Agent](../packages/xk-agent/README.md) 使用官方 TypeScript SDK 与同版 CLI。SDK 在本机启动 DSH 子进程，加载 sdk-minimal 和随包配置。独立 CLI 支持单轮图文建议。桌宠 --dsh 通过本地 stdio 复用同一会话，显式前缀仅发送文字。已用回环模型验证多轮、断开和档案边界。后续已接入显式项目进度续办与独立视觉监督实验。桌宠能查看和停止指定看屏任务。`7286498` 已将经人工确认的听写、文字与显式关联视觉同委托修订接通；仍是本机替身/回环，桌宠直接启动视觉、全双工语音、实际指代、经核实简报和原生真机验收待完成。当轮 P0 与后续限定准入、未验环节见[主线实证状态](PROJECT-STATUS.md)及[TASKS](../TASKS.md)。历史实验复现见[开发交接](DSH-CHECKPOINT.md)。
 
 以 [DSH 源码](https://github.com/deepseek-ai/deepseek-harness/tree/9e7a0955611d0ce6ad198b8b750cbb90ee1d120b) 的 packages/sdk/client、packages/bundle/sdk-minimal、packages/computer-use 为起点。依次检查官方稳定模块、实验模块、社区实现与必要的自研适配。优先使用配置和插件接口，产品体验受阻且适配不足时可修改底层。集中维护补丁，记录原始版本、接口差异、合并成本、回归、回滚与可撤销条件，不直接修改安装缓存。记录候选版本、许可证、进程、联网、数据保存及维护成本。第三方插件未经审查不自动安装。
 

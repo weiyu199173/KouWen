@@ -1,10 +1,11 @@
 # 虚空叩问原生桌面验收矩阵
 
-当前只开放原生加载前置检查和源码进程冒烟。最新[产品契约](../../CORE.md)要求通用看屏操作；`desktop.host --native` 的默认 Host 没有接入原生计算器执行器。**批准被接收不代表执行：计算器预览批准后可返回 HTTP 200，最终回执是 `unavailable`、提交次数 0、没有结果。** 这不是目标机或依赖安装问题，不恢复旧专项执行路径。旧冒烟不替代[现行多应用验收](../../TASKS.md)。
+本页的旧 Windows/macOS 目标机工具仍只开放原生加载前置检查和源码进程冒烟；另有[Linux 原生浮球/合成简报限定实证](linux-overlay.md)，不替这些目标机工具、真实设备准入或 R7。最新[产品契约](../../CORE.md)要求通用看屏操作；`desktop.host --native` 的默认 Host 没有接入原生计算器执行器。**批准被接收不代表执行：计算器预览批准后可返回 HTTP 200，最终回执是 `unavailable`、提交次数 0、没有结果。** 这不是目标机或依赖安装问题，不恢复旧专项执行路径。旧冒烟不替代[现行多应用验收](../../TASKS.md)。
 
 | 验收目标 | 可以采用的证据 | 当前状态 |
 |---|---|---|
 | 云端 Linux x64 | 验收工具纯逻辑单测，旧工程浏览器闭环资料 | 不做也不计入任何 Win/Mac 验收 |
+| 单台 Ubuntu GNOME / XWayland | 实际普通窗口的原球、拖动、透明穿透、焦点、短输入、只读合成指认和同轨气泡 | 当前限定候选 UI 实证，首帧和静态组合等未测见 linux-overlay；真实屏/麦/模型/系统输入及 R7 未验 |
 | Windows 10 x64：1809/17763 与 22H2/19045，各测 Home、家庭中文版、家庭单语言版和 Pro | 真实客户端、普通权限、系统计算器包、原生浮窗 | 原生待测，Server 2022 不能替代 |
 | Windows 10 x64：1809 之前 | 单独评估旧版原生 UI、启动器与观察器，不能用现有 Qt、现代客户端或转为网页来证明 | 尚无可验收的原生路径 |
 | Windows 11 Home/Pro x64 | 客户端版本实测；分别核对权限、停止 | 原生待测，不替 Win10 |
@@ -29,7 +30,7 @@ python -m desktop.smoke.native --shell-only --confirm-interactive --output evide
 
 - `--preflight` 先查系统、架构、客户端和普通用户图形会话，再调用正式入口的原生依赖加载检查，不运行返回的窗口启动函数。0 只表示前置检查通过；1 是原生加载准备失败；2 是目标平台或参数不符合。依赖能加载不等于窗口可见。
 - `--shell-only` 只观察实际子进程的鉴权回环空闲状态和应用正常退出；只有这两步都得到证据，才报告 `shell-process-pass`。框、浮球或浏览器是否出现，须由操作员另行核对，机器报告不作判断。它不观测辅助功能、设备输入、应用操作、独立读回、设备释放或安装包。失败时正常关闭测试浮窗；验收器不会强杀来伪造停止。
-- Linux 会拒绝这两个目标机检查，不创建证据文件。Linux 开发可运行 `python -m unittest desktop.native.launcher_startup_test desktop.smoke.native_test -v`；纯模拟及 Linux 的拒绝测试均不是 Windows/macOS 实机结果。
+- Linux 会拒绝这两个 Win/mac 目标机检查，不创建证据文件；Linux 自身的原生浮球入口和证据见 [linux-overlay](linux-overlay.md)。Linux 开发可运行 `python -m unittest desktop.native.launcher_startup_test desktop.smoke.native_test -v`；纯模拟及 Linux 的拒绝测试均不是 Windows/macOS 实机结果。
 
 ## 历史计算器验收：当前代码未接通
 

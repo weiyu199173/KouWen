@@ -123,7 +123,7 @@ Windows 11 与 macOS 是同等优先的正式目标，各自验收、可分别�
 
 ### 02 / 从源码体验桌宠
 
-需要 Git 和 **Python 3.12+**（Windows 示例使用 Python 3.12 与 `py` 启动器）。以下默认桌宠预览不需要下载模型，也无需开启麦克风或共享屏幕。建议 `--profile` 指向仓库外专用实验档案；不要传入真实用户档案做故障测试。
+需要 Git 和 **Python 3.12+**（Windows 示例使用 Python 3.12 与 `py` 启动器）。以下默认桌宠预览不需要下载模型，也无需开启麦克风或共享屏幕。建议 `--profile` 指向仓库外专用实验档案；不要传入真实用户档案做故障测试。 下列示例的 `/path/to/new-qa-profile` 需替换成仓库外的新目录。
 
 <details open>
 <summary><strong>macOS / Linux</strong></summary>
@@ -131,7 +131,10 @@ Windows 11 与 macOS 是同等优先的正式目标，各自验收、可分别�
 ```bash
 git clone https://github.com/weiyu199173/KouWen.git
 cd KouWen
-python3 -m desktop.host --native
+# macOS：按原生平台说明准备依赖
+python3 -m desktop.host --native --profile /path/to/new-qa-profile
+# Linux：改用系统 Python 的这条命令，不同时启动两个窗口
+# /usr/bin/python3 -B -m desktop.host --native --profile /path/to/new-qa-profile
 ```
 
 Linux 原生浮球当前在 Ubuntu GNOME/Wayland 的 XWayland 普通应用窗上实测，需要系统 Python 的 GTK3 / WebKitGTK 4.1 / XShape；普通网页 `python3 -m desktop.host` 仅是另一种预览，并非桌面浮球。详见[Linux 原生入口与边界](desktop/native/linux-overlay.md)。macOS 原生条件见[平台说明](desktop/native/README.md)。

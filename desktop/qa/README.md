@@ -1,6 +1,6 @@
 # 桌面版基础源码检查
 
-**现行首发以 CORE/TASKS 为准：Windows 11、macOS 同等优先，Linux 持续支持。** [历史 Linux 跨窗写入与重启读回验收](https://github.com/weiyu199173/KouWen/blob/54e2aece3c264460c35c49fd105273a4bf97a04c/docs/LINUX-FIRST.md)仅用作固定专项复现；实际新路径与验收参见[主线实证状态](../../docs/PROJECT-STATUS.md)及[当前任务](../../TASKS.md)。
+**现行首发以 CORE/TASKS 为准：Windows 11、macOS 同等优先，Linux 持续支持。** [历史 Linux 跨窗写入与重启读回验收](https://github.com/weiyu199173/KouWen/blob/54e2aece3c264460c35c49fd105273a4bf97a04c/docs/LINUX-FIRST.md)仅用作固定专项复现；Ubuntu GNOME/XWayland 原生浮球 UI 及虚构简报、指认的限定实测见 [Linux 原生入口与实证](../native/linux-overlay.md)；不扩大任何真实设备范围。实际新路径与验收参见[主线实证状态](../../docs/PROJECT-STATUS.md)及[当前任务](../../TASKS.md)。
 
 从仓库根目录用 CPython 3.12 运行：
 
@@ -10,7 +10,7 @@ python -I -B desktop/qa/source_check.py
 
 无需安装 Qt、语音依赖或模型。检查源码是否能编译、Host 声明的资源是否齐全且非空、帮助入口能否打开，以及启动前检查、停止状态、托盘提醒和唤醒文本规则。不会连接真实麦克风和外部模型，也不会执行真实桌面操作。旧 Go/USB 工作流不覆盖这里。此入口不触发 GitHub Actions 或发布、不生成安装包。
 
-通过这组检查不代表中文声学唤醒、连续指令、安装、桌面互动或跨应用读回通过。Windows 10 和 macOS 14 仍按[原生验收表](../native/qa-matrix.md)另测。
+通过这组检查不代表中文声学唤醒、连续指令、安装、桌面互动或跨应用读回通过。Windows 11、macOS 及历史 Windows 10 兼容对照仍按[原生验收表](../native/qa-matrix.md)另测。
 
 ## Linux：只读浏览器选择回归
 

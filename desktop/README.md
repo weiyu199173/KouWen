@@ -4,13 +4,17 @@
 
 纯视觉对照见[真实模型看屏决策与读回](../docs/MODEL-FIRST.md)。Host 已移除附近事件专用录入、Mousepad 自动化和对应启动参数。现有监看账本和用户文件不变。隔离环境中的固定步骤只作回归，不能证明通用能力。
 
-[主线实证状态](../docs/PROJECT-STATUS.md)列出实际入口、风险与缺口。先处理[TASKS](../TASKS.md) 的 P0，再贯通同一任务。Hermes 仅供迁移对照。
+[主线实证状态](../docs/PROJECT-STATUS.md)列出实际入口、风险与缺口。先核对[TASKS](../TASKS.md) 当前断点、已冻结证据与剩余门禁，再贯通同一任务。Hermes 仅供迁移对照。
 
 本目录是首版的**工程集成**，不是可发布的首版。历史验收参考见 [首版规格](../docs/BLACKHOLE-DESKTOP-REQUIREMENTS.md)。
 
 [旗舰 Beta 屏幕观察试跑](SCREEN-WATCH.md)可在指定区域读取固定格式播报，按时段生成供桌宠查询的候选简报。
 
 开发优先级见[当前计划](../TASKS.md)，文件与旧试验见[仓库索引](../docs/REPOSITORY-MAP.md)。启用 [--timeline](TIMELINE.md) 后可选择单窗口、整屏观察或[历史整屏监督对照](https://github.com/weiyu199173/KouWen/blob/54e2aece3c264460c35c49fd105273a4bf97a04c/docs/SUPERVISED-HERMES.md)。普通聊天、真实外部服务与系统操作分开验收。
+
+## 当前原生浮球工程入口
+
+原生 Linux 源码浮球与浏览器预览是不同入口。最新已确认交互是闲置仅原球、快捷/短输入/简报/任务详情/外观分离、最多三泡同轨，见[交互契约](../docs/PET-INTERACTION-ALIGNMENT-20261224.md)。Ubuntu GNOME 会话的 XWayland 普通窗已限定实测；该入口只开放本机界面与文字能力，不开真实麦克风、屏幕、模型、外发或系统输入。Windows 11/macOS 目标机原生许可仍需分别验收。
 
 ## 迁移前工程能力记录（历史对照）
 
@@ -28,12 +32,14 @@
 
 ```sh
 python3 -m desktop.host
-# 在目标系统安装原生依赖后才测试这个入口
-python3 -m desktop.host --native
+# 原生工作需获准的图形会话和专用空档案
+# Linux：使用可加载 GTK3 / WebKitGTK 4.1 / XShape 的系统 Python
+/usr/bin/python3 -B -m desktop.host --native --profile /path/to/new-qa-profile
+# Windows/macOS：按 native/README.md 准备并核对目标平台依赖
 python3 -m unittest desktop.test_host desktop.execution.test_calculator
 ```
 
-如需工程环境的本地模型：
+仅作独立工程模型对照，非当前 Linux 原生入口（Linux --native 明确拒绝模型参数）；已有可信资产且获准时才运行：
 
 ```sh
 python3 -m desktop.host --managed-engine /path/to/llama-server --managed-model /path/to/model.gguf

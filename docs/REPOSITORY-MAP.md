@@ -6,14 +6,16 @@
 
 | 类别 | 最常用文件 | 使用方法 |
 |---|---|---|
-| 规范与入口 | [START-HERE](../START-HERE.md)、[CORE](../CORE.md)、[AGENTS](../AGENTS.md)、[CONTRIBUTING](../CONTRIBUTING.md)、[ARCHITECTURE](../ARCHITECTURE.md)、[DSH](DSH.md)、[MODEL-FIRST](MODEL-FIRST.md) | 当前规则和目标设计；架构是目标，不是运行能力证明。`CLAUDE.md`、`GEMINI.md` 等工具适配入口只引导到 START-HERE，不另写计划。 |
+| 规范与入口 | [START-HERE](../START-HERE.md)、[CORE](../CORE.md)、[AGENTS](../AGENTS.md)、[CONTRIBUTING](../CONTRIBUTING.md)、[ARCHITECTURE](../ARCHITECTURE.md)、[DSH](DSH.md)、[MODEL-FIRST](MODEL-FIRST.md)、[桌宠交互对齐](PET-INTERACTION-ALIGNMENT-20261224.md) | 当前规则和目标设计；架构是目标，不是运行能力证明。`CLAUDE.md`、`GEMINI.md` 等工具适配入口只引导到 START-HERE，不另写计划。 |
 | 当前证据与待做 | [PROJECT-STATUS](PROJECT-STATUS.md)、[TASKS](../TASKS.md)、[README](../README.md) | 查看锁定代码基线、目前实现、通过/失败/未测与七阶段 × 八目标的当前编号。README 面向使用者的展示不是另一份进度裁决。每次开发结束更新受影响项，不复制整页到其他文件。 |
 | 主线增量与固定历史证据 | [KOUWEN-MIGRATION](KOUWEN-MIGRATION.md)、[FREEFALL-FUSION](FREEFALL-FUSION.md)、[FLAGSHIP-AUDIT](FLAGSHIP-AUDIT.md)、[DSH-CHECKPOINT](DSH-CHECKPOINT.md) | 依提交与命令复现。前三个融合接点、旧基线、历史反例都保留；历史“下一步”只记录当时判断，不凌驾最新 TASKS。 |
 | 历史、试验、兼容与素材 | 下列目录/专题；[THIRD-PARTY](THIRD-PARTY.md)、[BINARY-NOTICES](BINARY-NOTICES.txt)、[LICENSE](../LICENSE) | 查来源、测试、构件、历史 UI 或许可证。不是首发要求。不可直接删除用户数据、已有测试、素材和旧证据；保留路径与 Git 链接，待证明所有依赖、迁移与授权后再决定实际退出运行入口。 |
 
 ## 2. 源码与测试的物理分区
 
-复审代码基线 `72864982003bdaa9c146e884a8183ad494ad661d` 共 715 个受控文件（之后添加/修改文档不改变代码基线）。A 组完成后为 606 个受控文件（冻结文档基线 717 − 112 + 1 清理记录）；实际删除是历史材料，未退运行时。以下分区不是说每个文件都已接通；识别实现应从实际调用者、配置及测试反追。
+合入前分支冻结、快照校验与未合实验分区见 [当前实证恢复卡](PROJECT-STATUS.md#合入前仓库快照与分支清点2026-12-24)；不以分支名称或日期推断已合。官网 gh-pages 是部署快照，不参与生产代码合并；独立语音接管视觉 preview 只作候选说明。
+
+历史复审代码基线 `72864982003bdaa9c146e884a8183ad494ad661d` 当时共 715 个受控文件；A 组清理当时为 606 个受控文件（冻结文档基线 717 − 112 + 1 清理记录）。这些是历史清理计数，不是当前分支文件数；实际删除是历史材料，未退运行时。以下分区不是说每个文件都已接通；识别实现应从实际调用者、配置及测试反追。
 
 | 目录 / 文件 | 责任、历史边界及入口 |
 |---|---|
@@ -21,7 +23,7 @@
 | [`desktop/host.py`](../desktop/host.py)、[`desktop/assistant/`](../desktop/assistant/) | 本地桌宠宿主、语音/字入口、授权边界、委托/项目/进度、DSH stdio，以及显式 SQLite 笔记提醒和旧服务对照。有真实调用链和历史兼容路径。`delegation.py` / `dsh.py` / `visual_progress.py` / `dsh_project.py` 是阶段 1 关键接点。`hermes_gateway.py` 等只作迁移对照，不作为旗舰新能力。 |
 | [`desktop/voice/`](../desktop/voice/)、[`desktop/timeline.py`](../desktop/timeline.py)、[`desktop/grounding/`](../desktop/grounding/) | 本地录音、唤醒、听写、候选和时间证据；通用时序/几何可以复用。内置订单、固定业务样例只用于合成测试，不构建产品业务路由。 |
 | [`desktop/dsh_visual/`](../desktop/dsh_visual/)、[`desktop/control/`](../desktop/control/) | DSH 看屏模型建议、监督 CLI、通用原生 Win/mac/X11 驱动与读回、执行前校验；旧独立图文接口/X11 运行路径是对照，不代替统一 DSH 入口。不能从可选 `--allow-input` 推断已有后台控制，平台验收分别记账。 |
-| [`desktop/pet/`](../desktop/pet/)、[`desktop/native/`](../desktop/native/) | 原角色、绘制/动画、样式、窗口外壳及交互投影；保持设计。真实状态从宿主事件映射，逻辑与原生视觉测试分开，旧 QA fixture 不代表目标系统实测。 |
+| [`desktop/pet/`](../desktop/pet/)、[`desktop/native/`](../desktop/native/) | 原角色、绘制/动画、样式、窗口外壳及交互投影；保持原角色及已确认交互。现行快捷/同轨简报投影见 `pet-interaction.css`、`task-briefing.js`、[Linux 入口](../desktop/native/linux-overlay.md)，明确隔离的 `desktop/qa/pet_brief_native_fixture.py` 只读虚构事件。真实状态从宿主事件映射，逻辑与原生视觉测试分开；夹具不代表真实多任务、设备/模型或其它平台验收。 |
 | [`desktop/scheduler/`](../desktop/scheduler/)、[`desktop/execution/`](../desktop/execution/)、`desktop/screen_watch.py`/`observation_*.py` | 旧调度、只读监看、回执/权限/队列与专用执行器实验；复用一般机制并保留历史回归。计算器、业务固定流程与监看样例不能替代模型决策或多任务真正接线。 |
 | [`desktop/qa/`](../desktop/qa/)、[`desktop/smoke/`](../desktop/smoke/)、`desktop/**/test_*` / `*_test.py`、[`eval/`](../eval/)、[`experiments/`](../experiments/) | 评分器、合成屏幕、独立验证、故障注入、历史样本/实验；测试答案留在评分器，不可接进规划提示、业务规则或生产驱动。注明模拟、真实服务与真机。 |
 | [`integrations/hermes/`](../integrations/hermes/) | 早期 Hermes 专业插件/网关迁移参考，静态邪月分析不能宣称 DSH 内置完整能力；未来按 CORE 使用 DSH，不扩展独立旧运行时。 |
