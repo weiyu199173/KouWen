@@ -198,3 +198,125 @@ class ContinuousHost(unittest.TestCase):
         self.assertTrue(self.h.command(dict(kind='voice_capture',enabled=False,captureRevision=session.capture_view()['captureRevision'])))
         self.assertTrue(session.join());self.assertFalse(session.view()['controlAuthorized'])
         self.assertEqual(self.stops,1)
+
+    def test_same_locked_turn_structured_candidate_and_bad_format_not_action(self):
+        self.server.answer=lambda _:('{"kind":"task","message":"虚构意图建议"}' if len(self.server.calls)==1
+                                      else '{"kind":"revise","message":"错误","scope":"everything"}')
+        session=ContinuousFixtureSession(self.h,mode='control',authorized=True,decide=None,
+            allows=lambda m,k,t,p:m=='control' and k=='interpret',
+            source_current=lambda s,u:s is self.source and u==self.latest and self.live,
+            start_source=lambda deadline:self.starts.append(deadline) or True,
+            stop_source=lambda:setattr(self,'live',False),release_known=lambda:True)
+        self.addCleanup(lambda:(session.withdraw(),session.join(3)))
+        self.assertTrue(self.h.command(dict(kind='voice_capture',enabled=True,captureRevision=1)))
+        self.assertTrue(session.on_open(self.source,self.starts[0]))
+        self.wake(session,1,'虚构任务甲')
+        first=self.completed(1)
+        self.assertEqual(session.view()['status'],'proposal')
+        self.assertIn('未执行、未授予电脑权限',self.h.snapshot()['detail'])
+        self.assertIn('xukong.voice.intent.v1',json.dumps(self.server.calls[0],ensure_ascii=False))
+        self.speak(session,2,'换成虚构目标乙')
+        self.wait(lambda:len(self.server.calls)==2 and self.h.snapshot().get('replySource')=='dsh_text_failed')
+        second=self.h._dsh_task
+        self.assertEqual(second.task_id,first.task_id);self.assertEqual(second.revision,first.revision+1)
+        self.assertEqual(second.goal,'换成虚构目标乙') # model cannot rewrite user goal
+        self.assertEqual(session.view()['status'],'clarify')
+        self.assertIn('没有执行',self.h.snapshot()['detail'])
+        self.assertNotIn('everything',self.h.snapshot()['detail'])
+        self.assertIsNone(self.h._pet_preview._platform)
+        self.assertEqual(len(self.server.calls),2)
+
+    @unittest.skipUnless(__import__('os').environ.get('XK_POINT_ASR_MODEL'),'fixed public offline ASR asset optional')
+    def test_actual_single_continuous_capture_public_asr_same_sdk_twice(self):
+        """Real source + timed 44.1 scripted driver + real public ASR, real SDK
+        127. Wake acoustic result and intent responses explicitly synthetic.
+        No real mic, KWS fixture evidence not actual user/wake proof.
+        """
+        from array import array
+        import hashlib
+        import os
+        import sys
+        import wave
+        from desktop.voice.continuous import ContinuousSpeechSource
+        from desktop.voice.test_continuous import Driver
+        from desktop.voice.local_asr import LocalASR
+        from desktop.voice.controller import FOLLOW_SILENT_END
+        model=Path(os.environ['XK_POINT_ASR_MODEL'])
+        p=model/'test_wavs'/'0.wav'
+        self.assertEqual(hashlib.sha256(p.read_bytes()).hexdigest(),
+            '668bf8df51a10027b84d5d8816a1ce11ae93545538dc05cfe2aa6811d399c250')
+        with wave.open(str(p)) as f:
+            self.assertEqual((f.getframerate(),f.getnchannels(),f.getsampwidth()),(16000,1,2))
+            raw=f.readframes(f.getnframes())
+        original=array('h');original.frombytes(raw)
+        if sys.byteorder!='little':original.byteswap()
+        native=array('h')
+        for i in range(len(original)*44100//16000):
+            j,r=divmod(i*16000,44100)
+            native.append(round((original[j]*(44100-r)+original[min(j+1,len(original)-1)]*r)/44100))
+        pcm=native.tobytes();step=1323*2
+        asr=LocalASR(model);asr.validate();expected=asr.decode_pcm16(raw)
+        self.assertTrue(expected)
+        driver=Driver(self,rate=44100);sources=[];source_events=[];decoded=[]
+        self.server.answer=lambda _:('{"kind":"task","message":"虚构候选"}' if len(self.server.calls)==1
+                                     else '{"kind":"revise","message":"虚构修改候选"}')
+        # Explicit isolated setup: the mock acoustic hit is not a generated
+        # natural-language wake. All subsequent public-file ASR is actual.
+        def decode(audio):
+            if not decoded:
+                decoded.append('fixture_wake')
+                return '你好，叩问'
+            text=asr.decode_pcm16(audio);decoded.append(text);return text
+        session=ContinuousFixtureSession(self.h,mode='control',authorized=True,decide=None,
+            allows=lambda m,k,t,p:m=='control' and k=='interpret',
+            source_current=lambda s,u:sources[0].current(s,u),
+            start_source=lambda deadline:sources[0].start(authorized=True,seconds=30,deadline=deadline),
+            stop_source=lambda:sources[0].stop(),join_source=lambda timeout:sources[0].join(timeout),
+            release_known=lambda:sources[0].release_known,
+            standby_source=lambda token:sources[0].standby(token),attend_source=lambda token:sources[0].attend(token))
+        def event(kind,fn):
+            def call(*args):
+                result=fn(*args);source_events.append((kind,result));return result
+            return call
+        source=ContinuousSpeechSource(decode=decode,detect_wake=lambda _:AcousticWake('你好叩问',.14,.75,.93),
+            on_open=event('open',session.on_open),on_onset=event('onset',session.on_onset),
+            on_wake=event('wake',session.on_wake),on_final=event('final',session.on_final),
+            on_incomplete=event('incomplete',session.on_incomplete),on_retire=event('retire',session.on_retire))
+        sources.append(source)
+        def close():
+            session.withdraw();session.join(3);source.stop();source.join(3)
+        self.addCleanup(close)
+        def wait_live(fn,seconds=8):
+            end=time.monotonic()+seconds
+            while time.monotonic()<end:
+                if fn():return
+                driver.push(bytes(step));time.sleep(.025)
+            self.fail('combined source + original Host not settled: '+str(session.view()['status']))
+        self.assertEqual(driver.device.names(),[])
+        self.assertTrue(self.h.command(dict(kind='voice_capture',enabled=True,captureRevision=1)))
+        wait_live(lambda:session.view()['status']=='standby')
+        driver.utterance(2500,voiced=10,quiet=FOLLOW_SILENT_END+6)
+        wait_live(lambda:session.view()['awake'])
+        self.assertEqual(len(self.server.calls),0) # wake only
+        for n in (1,2):
+            for i in range(0,len(pcm),step):driver.push(pcm[i:i+step].ljust(step,b"\0"))
+            for _ in range(FOLLOW_SILENT_END+6):driver.push(bytes(step))
+            wait_live(lambda:len(self.server.calls)==n and session.view()['status']=='proposal',10)
+            task=self.h._dsh_task
+            if n==1:first=task
+            else:
+                self.assertEqual(task.task_id,first.task_id);self.assertEqual(task.revision,first.revision+1)
+        self.assertEqual(decoded,['fixture_wake',expected,expected])
+        self.assertEqual(len(self.server.calls),2)
+        self.assertEqual(driver.device.names().count('open'),1)
+        self.assertFalse(driver.device.closed)
+        self.assertTrue(self.h.command(dict(kind='dsh_stop',taskId=task.task_id,revision=task.revision)))
+        self.assertTrue(session.view()['controlAuthorized'])
+        self.assertEqual(session.capture_view()['stage'],'wake')
+        self.assertFalse(driver.device.closed)
+        self.assertTrue(self.h.command(dict(kind='voice_capture',enabled=False,captureRevision=session.capture_view()['captureRevision'])))
+        self.assertTrue(session.shutdown_confirmed(3))
+        self.assertFalse(session.view()['controlAuthorized'])
+        self.assertEqual(driver.device.names().count('close'),1)
+        self.assertEqual(len(self.server.calls),2)
+        self.assertTrue(all(ok is True for kind,ok in source_events if kind!='retire'))

@@ -19,7 +19,7 @@
        !Number.isSafeInteger(row.remainingSeconds)||row.remainingSeconds<0||row.remainingSeconds>180)return '';
     const cues={waiting_mic:'尚未授权开启待命',starting:'正在准备本机麦克风',standby:'本机待命，说「你好，叩问」或「叩问，帮我」，也可点球接续',
       listening:'已唤醒，可接续自然语句',speech_onset:'新起声，先阻断旧委托',speech_paused:'旧委托已暂停，等待完整语句',
-      delegated_text:'本机已绑定文字模型轮次，未执行电脑操作',clarify:'意图或范围不足，未继续',
+      delegated_text:'本机已绑定文字模型轮次，未执行电脑操作',proposal:'收到DSH语音意图候选，未执行或授权',reply:'收到DSH语音文字答复，未执行电脑操作',clarify:'意图或范围不足，未继续',
       incomplete:'本句不完整，旧委托不自动恢复',pause_unconfirmed:'旧委托暂停未核实，未继续',
       stopped:'已提交本机停止，旧已送达内容仍需核对',stop_unconfirmed:'未确认停止，已阻断新动作',
       withdrawn:'本次语音操控已关闭并撤回本次权限',source_retired:'本次声源已退役',owner_changed:'本机归属已变，待命结束',

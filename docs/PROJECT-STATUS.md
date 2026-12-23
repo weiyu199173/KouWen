@@ -4,7 +4,9 @@
 
 ## 当前恢复卡（2026-12-24 UTC+08，优先读）
 
-**恢复基线：** 本轮锁公开 main `e50d4c3604675b63a63ab28a6bfd69b4986ad5ca`（原生文字/Team明确准入、语音同委托回环、双图及自有窗读回隔离证据）。本轮集成持久历史、官方Schedule、私有实际指源时钟和双图私页准备；先核当前最新 main；本轮独立 `feature/native-dsh-team-briefings` 代码候选 [b453cdc](https://github.com/weiyu199173/KouWen/commit/b453cdc76208a76ed8cf201076430f50eb677ce6)，整合前后均以冻结证据辨认能力，不回退旧 UI。正式阶段状态不变，2.2仍红。
+**此前集成恢复基线：** 公开 main `e50d4c3604675b63a63ab28a6bfd69b4986ad5ca`（原生文字/Team明确准入、语音同委托回环、双图及自有窗读回隔离证据）。本轮集成持久历史、官方Schedule、私有实际指源时钟和双图私页准备；先核当前最新 main；本轮独立 `feature/native-dsh-team-briefings` 代码候选 [b453cdc](https://github.com/weiyu199173/KouWen/commit/b453cdc76208a76ed8cf201076430f50eb677ce6)，整合前后均以冻结证据辨认能力，不回退旧 UI。正式阶段状态不变，2.2仍红。
+
+- **当前独立持续语音联合候选，基线 main `248de740868ece5dda063f0e3c5f9c26d7cc2d19`：** 上轮明确独立的实际视觉批次未完成、全部API/输入0；本人随后两次无Key实际诊断仍44100 timed-arm拒、0有效帧、实际release已核，未定位第二层真实时钟/驱动差异，不重复真人试错或降低门。05:50联合目标仍在，06:55最终指定本地明确一次待命许可/姓名唤醒同句接续、停止任务保留待命与许可、关麦同时撤本次操控许可。冻结 [Host第一接缝740a123](https://github.com/weiyu199173/KouWen/commit/740a123fdc186a297b611d0f34055c73bad8e507)、[C实际连续源b30dfa7](https://github.com/weiyu199173/KouWen/commit/b30dfa7507f06dce4f31f2695308e4436da57e35) 与 [44.1时钟数学8452e06](https://github.com/weiyu199173/KouWen/commit/8452e060de496f21f9a91d0ed263ae6c3c638b51) 原样衔接。实际原单Capture脚本44.1 ADC→真实公开本机ASR两完整末稿→同原Host/实际锁SDK127各1 Messages（无另加分类调用）→严格结构化判词为候选、同一taskId/revision+1；错/旧源与结构越界拒绝、原Stop维持同源待命、关麦撤此次权限及真fake driver关闭。唤醒和模型回执为明确替身，不证明真实KWS、本人麦、真实模型意图/权限/输入或视觉/读回闭环。普通文本对话不要求虚构结构化格式。[完整证据/未测与回退](experiments/PREP-NATIVE-CONTINUOUS-VOICE-HOST-20261224.md)。下一步严格源的真实接口拒因与普通只读聊天有序帧分级独立准备；不将一次诊断变产品，不受真实计费/设备未签绕过，2.2 红及各编号不变。
 
 - **开发重心切换（负责人 05:50 同意）：** 当前独立能力收尾后，下一主线优先实际Linux原小黑球同一次委托：真实短语音草稿和明确范围、同源／原窗画面、通用模型决定、实际目标动作、新画面独立核验、原任务气泡（同task/revision/turn，不重建身份）。先受控自有测试窗+原锁SDK本机回环形成实际纵向，再具体批准真实视觉API批次；真人麦明确开启、图像/接收方/费用独立许可，始终保留stop/改口、未核实、原视觉、前置门。原始库只读，阶段状态不变。具体开工只看TASKS。
 

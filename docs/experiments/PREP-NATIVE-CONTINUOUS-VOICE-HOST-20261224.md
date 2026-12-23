@@ -23,6 +23,19 @@
 
 原UI `node --test desktop/pet/tests/test_pet_split.cjs` 31/31：专属可见状态、备用注意力原可信点球只发当前capture rev、本次麦按钮明确关闭、原任务Stop不受干扰。非专属普通原宠、共享流/团队/历史行为保留；未测试真人视觉观感或持续声源组合。
 
-## 下一步与退回
+## 第一Host接缝冻结时的下一步与退回
 
-C独立声源将复用原唯一Capture/审定ADC区间和本地完整ASR，分独立有界读/识别worker；唤醒前本地KWS/ASR，未吻合不递交Host原文，完整同句末稿及实际起声以同代际/序号/时间范围交本契约。源停止、Task Stop回standby、备用attend各有独立真实回执，不自动重开。然后真实**合成输入设备**连锁ASR/源→本Host→真实锁SDK回环/原泡评估；不以这次事件路径胜利代替该联合实证，实际用户麦克风和外发另获准。原操控的独立受信屏幕/输入scope及前后证据随后按2.2/2.7接，不能凭唤醒或文字模式越权。若C实际声源接不通，单独保留本Host接缝并关闭该受限入口。回到main无需更改用户配置/权限/任何实际外部状态。
+当时C独立声源拟复用原唯一Capture/审定ADC区间和本地完整ASR，分独立有界读/识别worker；唤醒前本地KWS/ASR，未吻合不递交Host原文，完整同句末稿及实际起声以同代际/序号/时间范围交本契约。源停止、Task Stop回standby、备用attend各有独立真实回执，不自动重开。然后真实**合成输入设备**连锁ASR/源→本Host→真实锁SDK回环/原泡评估；不以这次事件路径胜利代替该联合实证，实际用户麦克风和外发另获准。原操控的独立受信屏幕/输入scope及前后证据随后按2.2/2.7接，不能凭唤醒或文字模式越权。若C实际声源接不通，单独保留本Host接缝并关闭该受限入口。回到main无需更改用户配置/权限/任何实际外部状态。
+
+
+## 联合连续源、一次DSH理解判词（后续）
+
+精确集成 C `8452e060de496f21f9a91d0ed263ae6c3c638b51` 审定44.1数学（真实设备仍未验）和 `b30dfa7507f06dce4f31f2695308e4436da57e35` 的原唯一 Capture 连续源。实际联合公开样音锁ASR+脚本44100 PortAudio/ADC源，先以明确合成wake hit和首句（不宣称真实KWS），再原Source单读取/完整末句及异步ASR两个真正公开0.wav本地转写，均与固定16k真转写相同。一个明确起始授权和实际open一次，原同一Host使用已锁DSH SDK严格127回环 **恰好2 Messages**、每个完整后续句仅一轮，no extra classifier。原Host从完全相同voice taskId新revision，发给原SDK的只读理解提示允许 task/revise/clarify/reply/stop_candidate 等**候选**，实际合成模型返回严格解析；普通语音纯文字答复仍可用原普通格式，不强制JSON。恶意/错误额外scope、工具或坐标字段、重复key、误宣布另一根、格式错误拒且本机澄清/no execution。模型仅公开候选描述，不覆写用户原目标，不提权/执行。任务Stop后同一真实替身Capture本地待命仍打开、授权保留；关麦即本次操控授权撤回、已确认实际fake driver close一次，续开拒。真实本人44.1修正后再测仍timed_arm_rejected（0帧/0模型/输入），没有凭本台普通合成测试签真实设备。普通只读对话若无可核验ADC，只可能经另一显式有序源准入，不是自动降低动作/指认门。
+
+测试入口：
+
+```sh
+PYTHONPATH="<固定离线ASR依赖>:$PWD" XK_POINT_ASR_MODEL="<固定公开模型>" python -B -m unittest desktop.assistant.test_voice_intent desktop.assistant.test_continuous_voice -v
+```
+
+8/8（含上述实际联合真锁SDK/本机ASR，合成声源和模型回执）。原受影响Capture/连续声源/听写/真实公开ASR声DSH修订/原Host反馈及原生overlay联合96/96，原UI 65/65（测试集合不相加）。待B独立复核；证据未宣称真人/真实KWS/真实云语义/电脑执行。限额30s仅本轮原非监督Capture准备，不是产品最终待命期限。正式真实入口仍默认不监听、未有设备/外发/输入新许可。

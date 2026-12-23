@@ -1835,12 +1835,21 @@ class Host:
                 host.lock.release()
         return ready
 
-    def _ask_dsh_locked(self, prompt, note=None, *, revise=None, source="text", fresh=False, task_goal=None, submission=None, voice_current=None):
+    def _ask_dsh_locked(self, prompt, note=None, *, revise=None, source="text", fresh=False, task_goal=None, submission=None, voice_current=None, voice_intent=None, on_voice_intent=None):
         gateway = self.dsh
         profile = self.assistant
         if voice_current is not None and (source!="voice" or self._continuous_voice is None
                 or not callable(voice_current) or voice_current() is not True):
             return False
+        # Only the internal isolated continuous owner may supply this
+        # optional one-turn structured formatting. Normal chat stays plain.
+        if voice_intent is not None:
+            from desktop.assistant.voice_intent import VoiceIntent
+            if (voice_current is None or type(voice_intent) is not VoiceIntent or not callable(on_voice_intent)
+                    or voice_intent.text!=prompt or voice_intent.prior_goal!=(revise.goal if revise is not None else None)
+                    or voice_intent.original_goal!=(revise.original_goal if revise is not None else None)
+                    or voice_intent.prompt() is None):return False
+        elif on_voice_intent is not None:return False
         if gateway is None and type(submission) is _TextSubmission:
             submission.dsh_display = "not_connected"
             self.phase, self.detail = "error", "当前桌宠没有连接 DSH 模型。本次文字未发送给模型。"
@@ -1876,6 +1885,7 @@ class Host:
                 self.phase = "error"
                 self.detail = "原目标和改口合计过长，未发送。请缩短改口，或明确开始新任务。"
                 return False
+        if voice_intent is not None:model_text=voice_intent.prompt()
         previous = self._dsh_task
         followup = (not fresh and revise is None and source == "text" and note is None
                     and self._task_matches(previous) and self._dsh_completed is previous and not self._dsh_paused
@@ -1993,6 +2003,15 @@ class Host:
                     if terminal is not None and ((answer and terminal["status"] == gateway.team_complete_status)
                                                 or (not answer and terminal["status"] == "incomplete")):
                         brief[3] = terminal
+                if valid and answer and voice_intent is not None:
+                    observation=voice_intent.parse(answer)
+                    if observation is None:
+                        failure,answer="模型意图格式无法核对，请明确本次目标；没有执行。",None
+                        on_voice_intent("clarify")
+                    else:
+                        status,answer=observation
+                        on_voice_intent(status)
+                    valid=current() and dsh_project.matches(*owner[1:])
                 self._local_reply = None
                 if not valid or not answer:
                     gateway.reset()

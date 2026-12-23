@@ -13,6 +13,7 @@ import unicodedata
 
 from desktop.assistant import Assistant
 from desktop.assistant.dsh import DshGateway
+from desktop.assistant.voice_intent import VoiceIntent
 from desktop.voice.controller import STOPS
 from desktop.voice.kws_policy import WakeDecision
 from desktop.voice.wake import WAKE_PHRASES
@@ -49,7 +50,8 @@ class ContinuousFixtureSession:
                 or g.is_loopback_fixture is not True or g.is_team_mode or g._native_text_only is not True
                 or not g._env.get('XK_FIXTURE_PORT','').isdigit()
                 or host._dsh_text_only is not True or host._pet_preview._platform is not None
-                or any(not callable(f) for f in (decide,allows,source_current,start_source,stop_source,join_source,release_known,standby_source,attend_source,clock))):
+                or (decide is not None and not callable(decide))
+                or any(not callable(f) for f in (allows,source_current,start_source,stop_source,join_source,release_known,standby_source,attend_source,clock))):
             raise ValueError('explicit continuous loopback-only mode required')
         self.host,self.mode,self._decide,self._allows=host,mode,decide,allows
         self._source_current,self._start_source,self._stop_source,self._clock=source_current,start_source,stop_source,clock
@@ -303,9 +305,16 @@ class ContinuousFixtureSession:
                 if not self._live(turn) or h._dsh_task is not self._task:return
                 self._set(turn,'stopped' if self._stop_owned() else 'stop_unconfirmed')
             return
-        try:kind=self._decide(self.mode,text,self._task)
-        except Exception:kind='clarify'
-        if type(kind) is not str or kind not in _INTENTS:kind='clarify'
+        # No standalone classification call. In the same original DSH
+        # text turn ask for a strict voice intent response. An optional
+        # trusted fixture verdict remains useful only for deterministic
+        # source/owner tests. Ordinary chat still accepts ordinary text.
+        structured=self._decide is None and self.mode=='control'
+        if self._decide is None:kind='interpret' if structured else 'chat'
+        else:
+            try:kind=self._decide(self.mode,text,self._task)
+            except Exception:kind='clarify'
+            if type(kind) is not str or kind not in _INTENTS:kind='clarify'
         if self.mode=='chat' and kind!='chat':kind='clarify'
         if self.mode=='control' and kind=='chat':kind='clarify'
         if kind=='revise' and self._task is None:kind='clarify'
@@ -322,10 +331,15 @@ class ContinuousFixtureSession:
                 self._set(turn,'clarify')
                 return
             previous=self._task
+            intent=VoiceIntent(text,previous.goal if previous is not None else None,previous.original_goal if previous is not None else None) if structured else None
+            if intent is not None and intent.prompt() is None:
+                h.phase,h.detail='done','本轮语音与原目标超出可核对范围。未发送，请说得更简短。'
+                self._set(turn,'clarify');return
             # Original DSH task/revision/SDK/progress/receipt. The injected
             # verdict supplies no text: the full recognized sentence is used.
-            success=h._ask_dsh_locked(text,revise=previous if kind in ('revise','chat') and previous else None,
-                source='voice',fresh=True,voice_current=lambda:self._live(turn))
+            success=h._ask_dsh_locked(text,revise=previous if kind in ('revise','chat','interpret') and previous else None,
+                source='voice',fresh=True,voice_current=lambda:self._live(turn),voice_intent=intent,
+                on_voice_intent=(lambda status:self._set(turn,status)) if intent is not None else None)
             if success and h._dsh_task is not None and h._dsh_profile is self._app:
                 self._task=h._dsh_task
                 self._set(turn,'delegated_text')
