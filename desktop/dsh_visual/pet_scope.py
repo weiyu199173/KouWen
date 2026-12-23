@@ -356,12 +356,16 @@ def operate(lane,h,a,s):
                     return model
                 # Only inside the original granted runner/source. No provider,
                 # screenshot, audio/pointer subscription or current-frame refresh.
+                def readable():
+                    with h.lock:return live_locked(lane,h,a,s)
+                refs=ReferenceWindow(a.task,s.surface,live=readable)
                 with h.lock:
-                    if not live_locked(lane,h,a,s):raise PermissionError
-                    def readable():
-                        with h.lock:return live_locked(lane,h,a,s)
-                    refs=ReferenceWindow(a.task,s.surface,live=readable)
-                    screen.references=s.references=refs
+                    # Do not add a second database/permission gate to the
+                    # original operation just to attach optional metadata.
+                    if not s.stop.is_set() and not a.stop.is_set() and a.scope is s:
+                        screen.references=s.references=refs
+                    else:
+                        refs.close()
                 try:
                     yield screen,make_model
                 finally:
