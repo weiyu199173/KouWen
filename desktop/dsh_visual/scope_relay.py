@@ -169,12 +169,21 @@ class VisualRelay:
             src={'type':'base64','media_type':'image/png','data':base64.b64encode(self.clean_data).decode('ascii')}
         # Don't forward SDK's environment/session headers, filename, ID text, arbitrary system content or options.
         # This is an explicitly limited experimental projection, not a transparent production transport.
-        return dump({'model':'deepseek-flash','stream':True,'max_tokens':1024,'system':SYSTEM,
+        return dump({'model':'deepseek-flash','stream':True,'max_tokens':1024,'thinking':{'type':'disabled'},'system':SYSTEM,
                    'messages':[{'role':'user','content':[goal,{'type':'image','source':src}]}]})
 
     def upstream(self, path):
         need(path in BOTH)
         return HTTPConnection('127.0.0.1', self.dest.port, timeout=2), path, self.key
+
+    def wire_attempt(self,path):
+        return True
+
+    def wire_reply(self,path,status,payload):
+        return True
+
+    def wire_failed(self):
+        pass
 
     def handle(self,h):
         locked=False;conn=None
@@ -207,6 +216,9 @@ class VisualRelay:
             hdr={'Content-Type':ct,'x-api-key':key,'anthropic-version':'2023-06-01'}
             if path==FILES or self.upload_state=='reference':hdr['anthropic-beta']='files-api-2025-04-14'
             if path==MESSAGES:hdr['Accept']='text/event-stream'
+            # Last-hop attempt accounting; does not replace the immediately
+            # preceding original task/target/write check.
+            need(self.wire_attempt(path) is True)
             conn.request('POST',route,body=body,headers=hdr)
             res=conn.getresponse()
             payload=res.read(REPLY_LIMIT+1);need(len(payload)<=REPLY_LIMIT)
@@ -234,8 +246,10 @@ class VisualRelay:
                 need(status==200 and res.getheader('Content-Type','').split(';')[0]=='text/event-stream')
                 ct='text/event-stream'
             self.check('reply',path)
+            need(self.wire_reply(path,status,payload) is True)
             h.send_response(status);h.send_header('Content-Type',ct);h.send_header('Content-Length',str(len(payload)));h.end_headers();h.wfile.write(payload)
         except (HTTPException,OSError,ValueError,TypeError,KeyError,RuntimeError,IndexError,UnicodeError,OverflowError):
+            self.wire_failed()
             try:h.fail()
             except OSError:pass
         finally:
@@ -262,7 +276,13 @@ class _Receiver:
             def allowed(stage,evidence):
                 return (not stop.is_set() and (stage!='write' or
                     getattr(model,'_page_witness',lambda:False)() is True and permit() is True))
-            with self.relay(fixed, allowed) as relay:
+            batch=getattr(self,'batch',None)
+            if batch is not None:
+                token=batch.begin_turn(bound,frame)
+                need(token is not None)
+                relay_cm=self.relay(fixed,allowed,token=token)
+            else:relay_cm=self.relay(fixed,allowed)
+            with relay_cm as relay:
                 model._env['DEEPSEEK_API_KEY']=relay.secret
                 model._env['XK_DSH_BOUND_RELAY_PORT']=str(relay.port)
                 try:return DshGateway._exchange(model,*args,**kwargs)
@@ -291,10 +311,39 @@ class LoopbackReceiver(_Receiver):
 
 class _DeepSeekRelay(VisualRelay):
     """Fixed TLS origin. No URL overrides, proxy discovery or redirects."""
-    def __init__(self, destination, allowed, receiver):
+    def __init__(self, destination, allowed, receiver,token=None):
         need(type(receiver) is DeepSeekReceiver and destination.port == 443)
         self._init_turn(destination, allowed)
         self.receiver = receiver
+        self.token=token
+        need((receiver.batch is None)==(token is None))
+
+    def wire_attempt(self,path):
+        return self.receiver.batch is None or self.receiver.batch.wire_attempt(self.token,path)
+
+    def wire_reply(self,path,status,payload):
+        batch=self.receiver.batch
+        if batch is None:return True
+        # Never convey the caller's credential through a malicious reflected
+        # successful response. Chunked assistant text is checked jointly too.
+        if self.receiver.api_key.encode('ascii') in payload:return False
+        if path==MESSAGES:
+            words=[]
+            for line in payload.splitlines():
+                if not line.startswith(b'data: '):continue
+                item=line[6:].strip()
+                if item==b'[DONE]':continue
+                try:event=decode(item)
+                except Exception:return False
+                delta=event.get('delta',{}) if type(event) is dict else {}
+                block=event.get('content_block',{}) if type(event) is dict else {}
+                for value in (delta,block):
+                    if type(value) is dict and type(value.get('text')) is str:words.append(value['text'])
+            if self.receiver.api_key in ''.join(words):return False
+        return batch.wire_reply(self.token,path,status)
+
+    def wire_failed(self):
+        if self.receiver.batch is not None:self.receiver.batch.revoke()
 
     def upstream(self, path):
         need(path in BOTH)
@@ -310,12 +359,16 @@ class DeepSeekReceiver(_Receiver):
     Credentials stay outside the SDK process and the review projection.
     """
     api_key: str = field(repr=False)
+    batch:object=field(default=None,repr=False)
     port = 443
     label = 'DeepSeek https://api.deepseek.com（deepseek-flash，每次最多 1024 输出 token）'
     paths = ('/anthropic' + FILES, '/anthropic' + MESSAGES)
 
     def __post_init__(self):
         need(type(self.api_key) is str and re.fullmatch(r'[!-~]{1,512}', self.api_key) is not None)
+        if self.batch is not None:
+            from .visual_batch import VisualBatch
+            need(type(self.batch) is VisualBatch and self.api_key!='offline-fixture')
 
-    def relay(self, destination, allowed):
-        return _DeepSeekRelay(destination, allowed, self)
+    def relay(self, destination, allowed,*,token=None):
+        return _DeepSeekRelay(destination, allowed, self,token)

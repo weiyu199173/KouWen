@@ -89,6 +89,7 @@ class PetPreview:
             view['scopeAvailable'] = True
             view['scopeModes'] = sorted(self.modes)
             if self._platform.point_then_input is True:view['pointThenInput']=True
+            if self._platform.real_batch_only is True:view['realBatchOnly']=True
         return view
 
     def command(self,h,p):

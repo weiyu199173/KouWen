@@ -14,6 +14,9 @@
   let phase='idle', detail=phases.idle[1], taskId=null, decisionSent=false, target=null, reminderKey=null, reminderRef=null, snoozeAttempt=null, voiceActive=false, voiceDraft=null;
   let localReplyId=null, localReplyDraining=false, hermesDraining=false;
   let dshTask=null, composerDsh=null, composerDshBound=false, composerVoice=null, composerDraftDsh=null, dshStopPress=null;
+  // Dedicated local one-shot speech-root mode only. A taken draft ID
+  // survives manual edits in this SAME composer, never another page or panel.
+  let localVoiceGoal=null,localVoiceProof=null;
   const dshWitness=value=>value&&typeof value.taskId==='string'&&/^[a-f0-9]{32}$/.test(value.taskId)&&
     Number.isSafeInteger(value.revision)&&value.revision>0?Object.freeze({taskId:value.taskId,revision:value.revision}):null;
   const sameDsh=(a,b)=>Boolean(a&&b&&a.taskId===b.taskId&&a.revision===b.revision);
@@ -199,6 +202,7 @@
     detailCardKey=null;paintBoundDetail();
     const old=petView;
     if(old!==mode){
+      if(old==='keyboard')localVoiceProof=null;
       invalidateDraftTransfer();invalidateReviewHint();invalidateReviewPress();invalidateMonitorPress();
       if(old==='detail'&&mode!=='settings'&&!$('panel').hidden)window.XukongTaskReview?.leaveDshPreview?.();
     }
@@ -420,6 +424,7 @@
     paintBriefs();
   }
   function forgetObservation(){
+    localVoiceProof=localVoiceGoal=null;
     if(briefModel)briefModel.reset();
     shownTask=false;
     detailEvidence=null;
@@ -534,6 +539,9 @@
     voiceDraft=next;
   }
   function drawDraft() {
+    const fix=$('local-voice-fix-goal');
+    if(fix)fix.hidden=!(localVoiceGoal&&localVoiceProof&&localVoiceProof.goal===localVoiceGoal&&
+                         performance.now()<localVoiceProof.until&&!$('panel').hidden&&petView==='keyboard');
     $('voice-draft').hidden=!voiceDraft;
     put('voice-draft-text',voiceDraft?'听写：'+short(voiceDraft.text,2000):'');
     $('use-voice-draft').disabled=!voiceDraft||Boolean(draftTransfer)||Boolean(textAttempt);
@@ -552,6 +560,14 @@
     const v=s.voice, revision=v?.captureRevision;
     if(v?.available!==true||!Number.isSafeInteger(revision)||revision<=0)return null;
     if(dockMuteRevision!==null&&revision>dockMuteRevision)dockMuteRevision=null;
+    if(s.localVoiceRoot===true){
+      if(v.stage==='dictation_starting'&&v.active===true)return {chip:'开麦中',revision,canMute:true};
+      if(v.stage==='dictation'&&v.active===true)return {chip:'请说一句',revision,canMute:true};
+      if(v.stage==='dictation_finishing')return {chip:'关麦中',revision};
+      if(v.stage==='dictation_decoding')return {chip:'本机识别中',revision,canMute:true};
+      if(v.stage==='dictation_release_unknown')return {chip:'关麦待核实',revision};
+      if(s.voiceDraft?.id)return {chip:'听写待核对',revision};
+    }
     if(v.active===false&&v.stage==='releasing')return {chip:'关麦中',revision};
     if(v.active===true&&v.stage==='release_unknown')return {chip:'关麦待核实',revision};
     if(v.active!==true)return null;
@@ -563,7 +579,7 @@
     if($('panel').hidden===show){
       invalidateDraftTransfer();invalidateReviewHint();invalidateReviewPress();invalidateMonitorPress();
     }
-    if(!show)approvalFocus=null;
+    if(!show){approvalFocus=null;localVoiceProof=null;}
     if(!show&&!$('appearance-settings').hidden)setAppearanceOpen(false,false);
     $('panel').hidden=!show;
     if(!show)window.XukongTaskReview?.leaveDshPreview?.();
@@ -711,6 +727,9 @@
   }
   function render(s) {
     if(!s||typeof s!=='object')return false;
+    const nextLocalGoal=s.localVoiceRoot===true&&typeof s.localVoiceGoal==='string'&&s.localVoiceGoal.length>0&&s.localVoiceGoal.length<=320?s.localVoiceGoal:null;
+    if(!nextLocalGoal||nextLocalGoal!==localVoiceGoal||s.dshTask!=null||s.voice?.releaseUnknown===true) localVoiceProof=null;
+    localVoiceGoal=nextLocalGoal;
     observeDetailEvidence(s);
     dockVoice=dockVoiceProjection(s);
     if(Object.hasOwn(s,'reminder'))drawReminder(s.reminder,s.reminderSnoozeAvailable);
@@ -735,7 +754,8 @@
       if(!unavailable)showMicUnavailable=false;
       micUnavailableHint=unavailable?(hint||'本机麦克风未配置，未开启。'):'';
       const showVoiceHint=showMicUnavailable||(s.voice?.available===true&&Boolean(hint)&&
-        (confirmedClosed||confirmedExpired||['starting','wake','instruction','decoding','releasing','release_unknown','error'].includes(stage)));
+        (confirmedClosed||confirmedExpired||['starting','wake','instruction','decoding','releasing','release_unknown','error'].includes(stage)||
+         localVoiceGoal!==null&&(['dictation_starting','dictation','dictation_finishing','dictation_decoding','dictation_release_unknown'].includes(stage)||s.localVoiceStarted===true)));
       // The provisional text is never copied to the composer or the draft card.
       const partial=active&&stage==='instruction'&&micPending?.enabled!==false&&
         typeof s.voice?.partial==='string'?s.voice.partial:'';
@@ -747,20 +767,24 @@
       $('voice-feedback').hidden=$('voice-status').hidden=!showVoiceHint;
       if(showVoiceHint&&confirmedClosed&&$('notice').textContent==='已请求关闭麦克风。')
         notice('');
-      const live=active&&['wake','instruction','decoding'].includes(stage);
+      const explicitDictation=localVoiceGoal!==null;
+      const live=active&&(['wake','instruction','decoding'].includes(stage)||explicitDictation&&stage==='dictation');
       const unknown=['release_unknown','dictation_release_unknown'].includes(stage);
-      const blocked=unknown||stage==='releasing';
+      const blocked=unknown||stage==='releasing'||explicitDictation&&stage==='dictation_finishing';
+      const spent=explicitDictation&&s.localVoiceStarted===true&&confirmedInactive;
       const [wide,tight,label]=unavailable?['麦克风未配置','未配置','麦克风未配置']:
         unknown?['麦克风关闭未确认','待核实','麦克风关闭未确认']:
         blocked?['正在关闭麦克风','关麦中','正在关闭麦克风']:
+        spent?['本次已关麦，请核对听写','麦已关','本次听写结束']:
+        explicitDictation&&stage==='dictation_decoding'?['本机识别中 · 可取消','识别中','取消本次识别']:
         live?['麦克风已开 · 静音','麦已开','语音静音']:
         active?['正在开启麦克风 · 取消','开麦中','取消开启本机语音']:
         ['开启本机语音','开麦','开启本机语音'];
       put('voice-wide',wide);
       put('voice-tight',tight);
       micConfigured=s.voice?.available===true?true:unavailable?false:null;
-      const direction=confirmedExpired||['off','error'].includes(stage)?true:
-        ['starting','wake','instruction','decoding'].includes(stage)?false:null;
+      const direction=spent?null:confirmedExpired||['off','error'].includes(stage)?true:
+        ['starting','wake','instruction','decoding'].includes(stage)||explicitDictation&&['dictation_starting','dictation','dictation_decoding'].includes(stage)?false:null;
       micChoice=micConfigured&&Number.isSafeInteger(revision)&&revision>=0&&direction!==null?
         {enabled:direction,captureRevision:revision}:null;
       $('voice').disabled=blocked||(micConfigured&&!micChoice);
@@ -935,11 +959,28 @@
     reviewContext={};
     if(reviewHint)composerStatus(rejectedText);
   }
+  if($('local-voice-fix-goal'))$('local-voice-fix-goal').onclick=e=>{
+    if(!e.isTrusted||document.hidden||!document.hasFocus()||$('panel').hidden||petView!=='keyboard'||
+       !localVoiceProof||localVoiceProof.goal!==localVoiceGoal||performance.now()>=localVoiceProof.until)return;
+    // User explicitly edits; preserve the fact this field began as an
+    // actual taken draft. Do not change recognition history or submit.
+    $('message').value=localVoiceGoal;composerEdited();composerStatus('已按本次固定目标修正草稿；请本人核对后发送。');
+    $('message').focus();
+  };
   $('composer').onsubmit=e=>{
     e.preventDefault();
     const input=$('message'), raw=input.value, text=raw.trim();
     if(composing||imeEnter){composerStatus('请先确认输入法候选字，再点发送。本次文字没有提交。');return;}
     if(!text||textAttempt||input.readOnly||mockAttempt?.kind==='external_request')return;
+    if(localVoiceGoal!==null){
+      if(!e.isTrusted||document.hidden||!document.hasFocus()||$('panel').hidden||petView!=='keyboard'||
+         !localVoiceProof||localVoiceProof.goal!==localVoiceGoal||performance.now()>=localVoiceProof.until){
+        composerStatus('请亲自开启本机听写并领取本次声音草稿；当前没有可确认的本窗稿件。');return;
+      }
+      if(text!==localVoiceGoal&&text!=='DSH '+localVoiceGoal){
+        composerStatus('请核对并亲自修正为本次固定目标：'+localVoiceGoal);return;
+      }
+    }
     acceptedDsh=null;
     invalidateDraftTransfer();
     // Only the user's explicit correction or their exact, confirmed bound
@@ -950,7 +991,10 @@
     const boundVoice=voiceProof?.dshTask;
     const witness=boundVoice||composerDraftDsh||composerDsh;
     let kind='text', payload={text};
-    if(boundVoice||composerDraftDsh||explicit){
+    if(localVoiceGoal!==null){
+      payload.voiceDraftId=localVoiceProof.id;
+      localVoiceProof=null; // unknown/rejected delivery never reuses this local proof
+    }else if(boundVoice||composerDraftDsh||explicit){
       if(!witness||!sameDsh(witness,dshTask)){
         composerStatus('这条委托已变化，未发送改口。请核对当前任务后重新编辑。');return;
       }
@@ -988,7 +1032,7 @@
             }else approvalFocus=null;
           }
           acceptedDsh=dshWitness(receipt?.dshDisplay);
-          composerStatus(receipt?.dshDisplay==='not_connected'?'已收到文字，但本机未连接 DSH 模型。没有发送给模型。':receivedText);
+          composerStatus(localVoiceGoal!==null&&acceptedDsh?'本人核对的本机目标已建立；尚未发图，请核对本次范围。':receipt?.dshDisplay==='not_connected'?'已收到文字，但本机未连接 DSH 模型。没有发送给模型。':receivedText);
           showAcceptedDsh();
           if(attempt.nativeBrief&&acceptedDsh&&Number.isSafeInteger(receipt?.dshTextTurn)&&receipt.dshTextTurn>0){
             pendingTextBrief={owner:{...acceptedDsh,turn:receipt.dshTextTurn},life:attempt.life,
@@ -1117,6 +1161,7 @@
   });
   composerInput.addEventListener('blur',()=>{composing=false;imeEnter=false;approvalFocus=null});
   function endFocusLease(){
+    localVoiceProof=null;
     invalidateMonitorPress();
     approvalFocus=null;invalidateDraftTransfer();invalidateReviewHint();invalidateReviewPress();
     window.dispatchEvent(new Event('xukong-pet-focus-lost'));
@@ -1171,7 +1216,7 @@
       notice('这条听写不能原样放入输入框，未填入。');return;
     }
     const waitingNotice={};
-    const attempt=draftTransfer={id:d.id,text:d.text,dshTask:dshWitness(d.dshTask),dshVoiceSource:d.dshVoiceSource===true,valid:true};
+    const attempt=draftTransfer={id:d.id,text:d.text,dshTask:dshWitness(d.dshTask),dshVoiceSource:d.dshVoiceSource===true,localVoiceGoal,valid:true};
     drawDraft();
     const settled=outcome=>{
       if(draftTransfer!==attempt)return;
@@ -1202,7 +1247,10 @@
       composerDsh=attempt.dshTask||dshTask;composerDshBound=true;
       composerRevision++;
       if(split)showMode('keyboard',false);
+      if(attempt.localVoiceGoal!==null&&attempt.localVoiceGoal===localVoiceGoal)
+        localVoiceProof={id:attempt.id,goal:localVoiceGoal,until:performance.now()+90000};
       input.focus();
+      if(localVoiceProof){composerStatus('请亲自核对或修正为：'+localVoiceGoal);drawDraft();}
       if(noticeOwner===waitingNotice)notice(attempt.dshTask?'已填入本次 DSH 改口听写；核对后手动发送才会修订。':'已填入待核对听写，请核对后手动发送。');
     };
     if(command('take_voice_draft',{draftId:d.id},settled)){

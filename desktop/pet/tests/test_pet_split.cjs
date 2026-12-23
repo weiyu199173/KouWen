@@ -620,3 +620,26 @@ test('same current exact turn is one row, clicking X or historical detail cannot
   assert.equal(f.commands.length,0);
   assert.equal($('observed-task-list').children.length,3);
 });
+
+test('dedicated local voice root retains only taken draft in same composer, explicit correction and close veto',()=>{
+  const goal='点击虚构按钮并核对';
+  const state={phase:'idle',detail:'本机专属声源',dshTask:null,localVoiceRoot:true,localVoiceGoal:goal,
+    localVoiceStarted:true,voice:{available:true,active:false,stage:'off',captureRevision:3,hint:'已生成听写草稿，请核对后发送。'},
+    voiceDraft:{id:'a'.repeat(24),text:'听写识别的实际文字'}};
+  for(const cancel of [false,true]){
+    const f=fixture(),{$}=f;f.observe(state);f.api.open();
+    f.click('use-voice-draft');assert.equal(f.commands.at(-1).detail.kind,'take_voice_draft');
+    f.commands.at(-1).hostAck('accepted');
+    assert.equal($('message').value,state.voiceDraft.text);
+    assert.equal($('local-voice-fix-goal').hidden,false);
+    f.click('local-voice-fix-goal');
+    assert.equal($('message').value,goal);
+    assert.equal(f.commands.length,1,'local correction is NOT submission');
+    if(cancel){f.click('keyboard-close');f.click('pet-keyboard');}
+    $('composer').onsubmit({isTrusted:true,preventDefault(){}});
+    assert.equal(f.commands.length,cancel?1:2);
+    if(!cancel){const cmd=f.commands.at(-1).detail;assert.equal(cmd.kind,'text');assert.equal(cmd.voiceDraftId,state.voiceDraft.id);assert.equal(cmd.text,goal);}
+  }
+  const f=fixture();f.observe({...state,voiceDraft:null});f.click('pet-keyboard');f.$('message').value=goal;
+  f.$('composer').onsubmit({isTrusted:true,preventDefault(){}});assert.equal(f.commands.length,0,'bare typed target cannot start dedicated voice root');
+});

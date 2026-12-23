@@ -108,6 +108,9 @@ class AccessTests(TestCase):
                 self.assertEqual(len(self.api.calls), int(status in (200, 404)))
                 if self.api.calls:
                     self.assertNotIn(key, str(self.api.calls))
+                    self.assertEqual(self.api.calls[0]['max_tokens'],1024)
+                    self.assertEqual(self.api.calls[0]['thinking'],{'type':'disabled'})
+                    self.assertEqual(self.api.calls[0].get('tools',[]),[])
                     source = self.api.calls[0]['messages'][0]['content'][-1]['source']
                     self.assertEqual(source['type'], 'file' if status == 200 else 'base64')
             for call in tls.call_args_list:

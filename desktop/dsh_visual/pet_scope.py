@@ -22,6 +22,7 @@ class Platform:
     # Only a trusted dedicated self-owned-window QA owner may set these.
     owned_window_only = False
     point_then_input = False
+    real_batch_only = False  # explicit local voice-confirmed owned QA only
     point_source_owner = None  # provisioned by trusted dedicated fixture, never HTTP
     point_source_factory = None  # receives the exact accepted local point scope
     point_source_run = None  # trusted existing owner collection; returns a quiesce callback
@@ -51,6 +52,14 @@ class ScopeAccess:
             raise ValueError('dedicated existing point sources required')
         if self.modes - {'local','point'} and type(self.platform.destination) not in (LoopbackReceiver, DeepSeekReceiver):
             raise ValueError('a configured recipient is required')
+        if self.platform.real_batch_only:
+            from .visual_batch import VisualBatch
+            if (self.platform.owned_window_only is not True or self.platform.point_then_input
+                    or self.modes!=frozenset({'input'}) or type(self.platform.destination) is not DeepSeekReceiver
+                    or type(self.platform.destination.batch) is not VisualBatch):
+                raise ValueError('exact local voice-confirmed real visual batch required')
+        elif type(self.platform.destination) is DeepSeekReceiver and self.platform.destination.batch is not None:
+            raise ValueError('bounded real batch requires its dedicated owned window')
         if (self.platform.point_then_input and
                 (self.platform.owned_window_only is not True or self.modes != frozenset({'point','input'})
                  or type(self.platform.destination) is not LoopbackReceiver
@@ -90,7 +99,8 @@ def review_target(screen, active):
 class BoundScreen:
     """Never grab a replacement target to determine whether it has changed."""
     requires_target_scope=True
-    def __init__(self,screen,bound,live,input_enabled,present,owner,uncertain):
+    def __init__(self,screen,bound,live,input_enabled,present,owner,uncertain,*,batch=None,scope=None):
+        self.batch,self.scope=batch,scope
         self.references=None  # in-process only; never included in scope reads or model calls
         self.owner=owner
         self.uncertain=uncertain
@@ -133,7 +143,11 @@ class BoundScreen:
         if not self.input_enabled or not self.present() or not self.current():return False
         from desktop.control.loop import InputOutcomeUnknown
         try:
-            return self.raw.apply(frame,choice,lambda:stopped() or not self.live())
+            if self.batch is not None and not self.batch.reserve_input(self.scope,frame,choice):return False
+            applied=self.raw.apply(frame,choice,lambda:stopped() or not self.live())
+            if applied and self.batch is not None and not self.batch.input_submitted(self.scope):
+                self.uncertain();raise InputOutcomeUnknown('real batch receipt retired')
+            return applied
         except (InputOutcomeUnknown,sqlite3.Error):
             # A receipt commit can fail after the OS boundary. Keep the written
             # intent in the P0 ledger; no reissue, no blocking retry, no invented
@@ -193,6 +207,8 @@ class Scope:
         self.point_review_signal.set()
     def retire(self):
         self.stop.set()
+        batch=getattr(self.destination,'batch',None)
+        if batch is not None:batch.revoke(self)
         if self.point is not None:
             self.point.close();self.point=None
         if self.references is not None:
@@ -214,6 +230,7 @@ class Scope:
             action=self.action,actionId=self.action_proof,uncertainInput=self.uncertain_input)
         if self.provider.owned_window_only is True:result['ownedWindowOnly']=True
         if self.provider.point_then_input is True:result['pointThenInput']=True
+        if self.provider.real_batch_only is True:result['realBatchOnly']=True
         if self.mode=='point':
             result['pointReviewOptIn']=self.point_review_opt_in
             result['pointReviewOutcome']=self.point_review_outcome
@@ -392,6 +409,9 @@ def scope_command(lane,h,p):
             s.retire()
             s.phase = 'expired'
             return None
+        if s.provider.real_batch_only is True:
+            batch=getattr(s.destination,'batch',None)
+            if batch is None or not batch.bind(a,s):return None
         a.status='scoped';s.used=True;s.phase='accepted';s.active_until=now+(15 if s.mode=='point' else 90);s.page_until=now+1.5
         launch(lambda:operate(lane,h,a,s))
         return {}
@@ -598,7 +618,8 @@ def operate(lane,h,a,s):
                         s.uncertain_input=True
                         if lane.attempt is a and a.scope is s:a.visual_terminal='unknown'
                 screen=BoundScreen(raw,s.surface,active,s.mode=='input',present,
-                                   lambda:delegation.responsive(a.app,a.task),uncertain)
+                                   lambda:delegation.responsive(a.app,a.task),uncertain,
+                                   batch=getattr(s.destination,'batch',None),scope=s)
                 if not screen.current():raise PermissionError('original foreground required')
                 def make_model(stop,bound,owner_check):
                     if not active():raise PermissionError
@@ -642,6 +663,9 @@ def operate(lane,h,a,s):
             with h.lock:
                 if not live_locked(lane,h,a,s):return False
                 s.image=png;s.action=dict(choice) if choice is not None else None
+                batch=getattr(s.destination,'batch',None)
+                if batch is not None and not batch.proposal_allowed(s,frame,choice):
+                    s.action=None;s.phase='observation';return False
                 # Read-only suggestions, ask and uncertain outcomes can never
                 # mint an input or completion permission.
                 if s.mode!='input' or not can_input or not choice or choice['action']=='ask':
@@ -666,3 +690,6 @@ def operate(lane,h,a,s):
                 s.phase='finished'
     except Exception:
         unavailable(h,a,s)
+    finally:
+        batch=getattr(s.destination,'batch',None)
+        if batch is not None:batch.revoke(s)

@@ -369,7 +369,7 @@
     }else if(x?.phase==='expired'){msg='本次核对或许可已过期，已隐藏画面，不能确认或继续。已发出的内容不能撤回。'+(x.uncertainInput===true?'此笔输入可能已执行，先核实，不要重试。':'')}else if(x){
       const target=x.target||'尚未取得前台范围';let what='';
       if(x.phase==='selecting')what='只核对窗口身份，请切到目标，再返回此处；尚未读取或发送。';
-      else if(x.phase==='offered')what='尚未授权。核对后如同意，请在 3 秒内切回同一窗口；不自动激活窗口。';
+      else if(x.phase==='offered')what=x.realBatchOnly===true?'尚未授权。本次目标是独立私有自有测试窗口，无需切换你的桌面窗口；核对后才可同意。':'尚未授权。核对后如同意，请在 3 秒内切回同一窗口；不自动激活窗口。';
       else if(x.phase==='accepted')what='本机已收到本次许可，不代表已看见、已发送或执行成功。';
       else if(x.phase==='step')what='以下是待核对的单步提议；不是操作回执。';
       else if(x.phase==='finished')what='本轮已结束。'+scopeBrief(bound)+'已发送或已提交的内容不会被撤回。';
@@ -380,11 +380,12 @@
       else what='本次已停止或等待本机核对，未确认结果。';
       msg='项目：'+(x.project??'默认项目')+' · 委托 '+x.taskId+' · 修订 '+x.revision+'。本次目标：'+x.goal+'。'+
         (x.originalGoal!==x.goal?'同时作为上下文的原目标：'+x.originalGoal+'。':'')+
-        (x.ownedWindowOnly===true?'范围：仅本次专属虚构自有测试窗口，不是用户桌面。':'范围：整个已绑定显示器，可能含其他窗口和通知，不是只发单窗；若只允许指定窗口或区域，不要批准。')+target+'。'+scopes[x.mode]+'。'+
+        (x.ownedWindowOnly===true?'范围：仅本次专属虚构自有测试窗口，不是用户桌面。':'范围：整个已绑定显示器，可能含其他窗口和通知，不是只发单窗；若只允许指定窗口或区域，不要批准。')+target+'。'+(x.realBatchOnly===true?'仅本轮一笔点击仍需逐步核对；核实需另一明确手势':scopes[x.mode])+'。'+
         (x.mode==='local'?'无接收方，不调用模型，不产生模型费用。':
          (x.recipient?'接收方 '+x.recipient+'；本次同时允许 '+(x.routePaths||[]).join('、')+
            '。Files 可先上传（原 SDK 请求 7 天后过期，不保证届时删除）；Messages 可引用文件或在同一服务内联同图。':'正式云通道已关闭。原 SDK 的 DeepSeek 接口包括 api.deepseek.com/models（凭据查询模型列表）、/anthropic/v1/files 与 /anthropic/v1/messages；本次不准向其发出请求。')+
-          (x.ownedWindowOnly===true?'范围包括测试窗口当前图、后续独立新图、目标及本轮动作历史；先前本机指认两图不外发。':'范围包括整屏图、目标及本轮动作历史、服务识别字段；正式服务可能留存及计费，不能保证删除、免费或撤回。'))+
+          (x.realBatchOnly===true?'仅当前目标测试窗操作前/后两幅必要图与本轮明确目标及动作历史；真人原音不外发。最多2次图片上传尝试和2次模型判断，各1024输出token，关闭思考，不重试；可能计费和留存，非金额硬上限。':
+          x.ownedWindowOnly===true?'范围包括测试窗口当前图、后续独立新图、目标及本轮动作历史；先前本机指认两图不外发。':'范围包括整屏图、目标及本轮动作历史、服务识别字段；正式服务可能留存及计费，不能保证删除、免费或撤回。'))+
         '核对票最长 30 秒；确认后最多 90 秒，不续期。原核对页须保持可见，不必一直聚焦；关页或失联即停止新增操作。'+what+
         (x.uncertainInput===true?' 此笔输入可能已执行，最终回执不确定；先在原目标核实，不要重试。':'')+
         (x.action?' 模型提议（不是授权）：'+proposalText(x.action):'');
@@ -417,7 +418,8 @@
                        action==='grant'?x?.phase!=='offered':x?.phase!=='step'||!x?.actionId);
       b.disabled=permissionBusy;
       if(action==='grant')b.textContent=x?.mode==='point'&&x.pointThenInput===true?'启动本次本机指认麦克风':'仅同意上述本次范围';
-      if(action==='accept'&&x?.action)b.textContent=x.action.action==='done'?'我另行核实本轮目标达成':'仅允许这一步，随后切回原窗口';
+      if(action==='input')b.textContent=view?.realBatchOnly===true?'核对专属测试窗发送及逐步输入':'核对整屏发送及逐步输入';
+      if(action==='accept'&&x?.action)b.textContent=x.action.action==='done'?'我另行核实本轮目标达成':x.realBatchOnly===true?'仅允许此测试窗这一步':'仅允许这一步，随后切回原窗口';
       const arm=e=>{pressed=e.isTrusted&&visible()&&!b.hidden&&!b.disabled&&owned()?
         {id:bound,action,scope:x?.scopeId,step:x?.actionId,epoch:permissionEpoch}:null};
       b.onpointerdown=e=>{if(e.button===0&&e.isPrimary!==false)arm(e)};
