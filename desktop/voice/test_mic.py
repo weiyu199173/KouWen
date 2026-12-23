@@ -222,6 +222,49 @@ class Scope(unittest.TestCase):
                     self.assertEqual(c.read_chunk(0),bytes(960))
                 finally: c.close()
 
+    def test_timed_arm_closed_labels_capture_fault_rate_and_commit_without_new_probe(self):
+        for failure in ("busy","old","rate_error","rate_mismatch","shape","initial_fault","commit_fault","point_rate"):
+            with self.subTest(failure=failure):
+                self.p=PortAudio(44100);c=self.open()
+                try:
+                    if failure=="busy":c._read_lock.acquire()
+                    elif failure=="old":c.arm_timed()
+                    elif failure=="rate_error":self.p.samplerate=None
+                    elif failure=="rate_mismatch":self.p.samplerate=48000
+                    elif failure=="shape":c._conversion.frames-=1
+                    elif failure=="initial_fault":c._fault=(mic.MicrophoneOverflow,"private driver details")
+                    elif failure=="commit_fault":
+                        with patch.object(c._conversion,"clear",side_effect=lambda:setattr(c,"_fault",(mic.MicrophoneOverflow,"private"))):
+                            with self.assertRaises(mic.MicrophoneOverflow):c.arm_timed()
+                    if failure!="commit_fault":
+                        with self.assertRaises(mic.MicError):c.arm_timed(pointing=failure=="point_rate")
+                    obs=c.timed_arm_observation()
+                    expected={"busy":("read_slot","reader_busy"),"old":("precheck","already_armed"),
+                        "rate_error":("format","rate_invalid"),"rate_mismatch":("format","rate_mismatch"),
+                        "shape":("format","converter_shape"),"initial_fault":("precheck","capture_fault"),
+                        "commit_fault":("queue_commit","capture_fault"),"point_rate":("format","point_rate")}
+                    self.assertEqual((obs["arm_phase"],obs["arm_reason"]),expected[failure])
+                    self.assertFalse(any("private" in v for v in obs.values()))
+                    self.assertTrue(all(v in mic.ARM_FIELDS[k] for k,v in obs.items()))
+                    self.assertEqual(self.p.names().count("query"),1)
+                    if failure=="busy":c._read_lock.release()
+                finally:c.close()
+
+    def test_timed_arm_clock_and_rate_property_read_exception_are_safe_labels(self):
+        from unittest.mock import PropertyMock
+        for attr,phase,reason in (("samplerate","format","rate_read_error"),
+                                  ("time","clock","clock_read_error")):
+            with self.subTest(attr=attr):
+                self.p=PortAudio(44100);c=self.open()
+                try:
+                    with patch.object(PortAudio,attr,new_callable=PropertyMock,create=True,
+                                      side_effect=OSError("private driver path")):
+                        with self.assertRaises(mic.MicrophoneUnavailable):c.arm_timed()
+                    obs=c.timed_arm_observation()
+                    self.assertEqual((obs["arm_phase"],obs["arm_reason"]),(phase,reason))
+                    self.assertNotIn("private driver path",repr(obs))
+                finally:c.close()
+
     def test_44100_rational_support_no_old_history_and_no_point_upgrade(self):
         self.p=PortAudio(44100);c=self.open()
         loud=(array("h",[24000])*1323).tobytes()

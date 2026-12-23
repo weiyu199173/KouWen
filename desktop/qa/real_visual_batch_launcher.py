@@ -27,6 +27,7 @@ from types import SimpleNamespace
 
 from desktop.dsh_visual.visual_batch import GOAL
 from desktop.voice.dictation_diagnostics import _PHASES as QUALITY_PHASES, _RESULTS as QUALITY_RESULTS
+from desktop.voice.mic import ARM_FIELDS
 
 MAX_STATUS=8192
 PREP_SECONDS=180.
@@ -86,6 +87,15 @@ QUALITY_TEXT={'driver_unavailable':'录音组件不可用','device_open_failed':
     'asr_failed':'本机识别失败','asr_empty':'本机识别无有效文字','draft_refused':'草稿交接拒绝',
     'draft_publish_failed':'草稿交接未核实','draft_ready':'已生成实际本机草稿','withdrawn':'听写已撤回',
     'unexpected_failure':'本机听写未定位异常'}
+ARM_REASON_TEXT={"reader_busy":"已有录音读取者","closed":"采集已撤回", "expired":"采集已过期",
+    "capture_fault":"开始后录音源已报告故障","already_armed":"录音已绑定其他时间范围",
+    "rate_read_error":"设备实际采样率读取失败","converter_shape":"本机转换格式未在已审范围",
+    "rate_invalid":"设备报告采样率无效","rate_mismatch":"设备报告率与配置率不一致",
+    "point_rate":"指定采集格式尚未获指认验收",
+    "clock_read_error":"设备流时钟读取失败","clock_invalid":"设备流时钟无效",
+    "clock_precision":"设备流时钟精度不足","unexpected":"采集设界时发生未定位异常"}
+CLOCK_TEXT={"read_error":"读取异常","invalid_type":"类型无效","nonfinite":"非有限值",
+    "zero":"返回零","negative":"返回负值","coarse":"精度不足"}
 SIGNALS=frozenset(('no_valid_pcm','below_voice_gate','brief_above_gate','above_gate_without_pause','mixed_levels'))
 
 
@@ -105,6 +115,10 @@ def safe_quality(q):
     for k,maxval in fields.items():
         v=q.get(k)
         if v is not None and (type(v) is not int or not 0<=v<=maxval):return None
+        result[k]=v
+    for k,allowed in ARM_FIELDS.items():
+        v=q.get(k)
+        if v is not None and (type(v) is not str or v not in allowed):return None
         result[k]=v
     for k in ('release_known','low_variation','truncated'):
         v=q.get(k)
@@ -138,6 +152,9 @@ def result_text(result):
     elif not d['root_confirmed']:text+='草稿已领取，任务尚未确认。'
     q=d['quality']
     if q['result'] in QUALITY_TEXT:text+=' 本机听写状态：'+QUALITY_TEXT[q['result']]+'。'
+    if q.get('arm_reason') in ARM_REASON_TEXT:
+        text+=' 定时准入实际拒绝：'+ARM_REASON_TEXT[q['arm_reason']]+'。'
+        if q.get('clock_state') in CLOCK_TEXT:text+=' 流时钟分类：'+CLOCK_TEXT[q['clock_state']]+'。'
     if q['signal']=='above_gate_without_pause':
         text+=' 录音能量持续高于原判定，未积累足够尾部静音；不等于已查明噪声或设备原因。'
     elif q['signal']=='below_voice_gate' and q['valid_frames']:

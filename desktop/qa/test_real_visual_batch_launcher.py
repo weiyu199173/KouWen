@@ -57,6 +57,19 @@ class PrivateLauncherTest(unittest.TestCase):
 
 
 
+    def test_arm_reason_pipe_whitelist_rejects_untrusted_raw_clock_and_device_value(self):
+        from desktop.qa.real_visual_batch_launcher import safe_quality
+        q=DictationDiagnostics().snapshot()
+        q.update(source_backend="portaudio",clock_domain="portaudio_stream_adc",arm_mode="voice",
+                 arm_phase="clock",arm_reason="clock_invalid",reported_rate_class="rate_44100",clock_state="zero",
+                 privateActualClock=123456.789,deviceName="never-output-device")
+        observed=safe_quality(q)
+        self.assertEqual(observed["clock_state"],"zero")
+        self.assertNotIn("never-output-device",repr(observed));self.assertNotIn("123456.789",repr(observed))
+        for field in ("arm_mode","arm_reason","clock_state","reported_rate_class","source_backend","clock_domain","arm_phase"):
+            self.assertIsNone(safe_quality({**q,field:"never-output-device"}))
+            self.assertIsNone(safe_quality({**q,field:{"value":"secret"}}))
+
     def test_data_free_first_failure_and_success_stages(self):
         d={**{k:False for k in DIAG_BOOLS},'source_rate':None,'voice_stage':'off','rejection':None}
         self.assertEqual(stage_of(d),'waiting_mic')

@@ -367,7 +367,10 @@ class VoiceController:
                     return
             diagnostic_phase = "arming"
             self._diagnose("phase", diagnostic_phase)
-            scope = capture.arm_timed()
+            try:scope = capture.arm_timed()
+            finally:
+                try:self._diagnose("arm_observation",capture.timed_arm_observation())
+                except Exception:pass  # observer/getter cannot change the original arm outcome
             self._diagnose("timed_rate", scope.input_rate)
             with self._lock:
                 if not self._dictation_live(event, pressed_at):

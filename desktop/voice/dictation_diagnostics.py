@@ -8,6 +8,7 @@ from array import array
 from math import isqrt
 import sys
 from threading import Lock
+from .mic import ARM_FIELDS
 
 _FRAME_SAMPLES=480
 _MAX_FRAMES=400  # existing 12-second ceiling, diagnostic counter ceiling only
@@ -30,6 +31,7 @@ class DictationDiagnostics:
         self._result=None
         self._level=self._min_voiced=self._tail=None
         self._configured_rate=self._timed_rate=self._released=None
+        self._arm={k:None for k in ARM_FIELDS}
         self._frames=self._polls=self._voiced=self._high=self._quiet=self._max_high=self._max_quiet=0
         self._squares=self._samples=self._clips=self._dc_abs=self._peak=0
         self._rms_min=self._rms_max=None
@@ -56,6 +58,17 @@ class DictationDiagnostics:
         # Only the original successful arm_timed result reaches this method.
         with self._lock:
             if type(rate) is int and rate in (16000,44100,48000):self._timed_rate=rate
+
+    def arm_observation(self,value):
+        # Exact fixed labels from Capture, independent of its actual value or errors.
+        if type(value) is not dict:return
+        known={}
+        for key,allowed in ARM_FIELDS.items():
+            v=value.get(key)
+            if type(v) is not str or v not in allowed:return
+            known[key]=v
+        with self._lock:
+            if self._result is None and self._level is not None:self._arm=known
 
     def missing_poll(self):
         with self._lock:
@@ -110,7 +123,7 @@ class DictationDiagnostics:
             elif self._tail is not None and loud*100>=85*n and self._max_quiet<self._tail:
                 signal='above_gate_without_pause'
             else:signal='mixed_levels'
-            return dict(schema=1,phase=self._phase,result=self._result,configured_rate=self._configured_rate,
+            return dict(**self._arm,schema=1,phase=self._phase,result=self._result,configured_rate=self._configured_rate,
                 timed_rate=self._timed_rate,release_known=self._released,valid_frames=n,empty_polls=self._polls,
                 voiced_frames=loud,quiet_frames=n-loud,max_consecutive_quiet=self._max_quiet,
                 final_consecutive_quiet=self._quiet,max_consecutive_voiced=self._max_high,

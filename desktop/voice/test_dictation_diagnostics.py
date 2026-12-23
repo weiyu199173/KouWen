@@ -122,6 +122,40 @@ class ContentFree(unittest.TestCase):
         self.assertEqual(script.device.names().count('close'),1)
         self.assertEqual(len(out),1);self.assertEqual(len(calls),1)
 
+    def test_arm_observation_exact_format_and_clock_failure_categories(self):
+        for floor,expected in ((0,"zero"),(-1,"negative"),(float("nan"),"nonfinite"),
+                               ("private-clock-name","invalid_type"),(2.0**40,"coarse")):
+            with self.subTest(floor_category=expected):
+                with self.subTest():
+                    def inject(s):s.after_open=lambda _:setattr(s.device,"time",floor)
+                    # Each run owns one fixture. No valid PCM should be read.
+                    data,out,calls,_=self.run_case([HEAD]*20,rate=44100,script_hook=inject)
+                    self.assertEqual((data["result"],data["arm_phase"]),("timed_arm_rejected","clock"))
+                    self.assertEqual(data["reported_rate_class"],"rate_44100")
+                    self.assertEqual(data["clock_state"],expected)
+                    self.assertEqual(data["arm_reason"],"clock_precision" if expected=="coarse" else "clock_invalid")
+                    self.assertEqual(data["valid_frames"],0)
+                    self.assertEqual((out,calls),([],[]))
+                    self.assertTrue(data["release_known"])
+                    self.assertNotIn("private-clock-name",repr(data))
+
+    def test_actual_44100_success_marks_only_floor_numeric(self):
+        data,out,calls,_=self.run_case([HEAD]*20+[QUIET]*FOLLOW_SILENT_END,rate=44100)
+        self.assertEqual((data["arm_mode"],data["arm_phase"],data["arm_reason"]),("voice","armed","ok"))
+        self.assertEqual((data["source_backend"],data["clock_domain"]),("portaudio","portaudio_stream_adc"))
+        self.assertEqual(data["clock_state"],"floor_numeric")
+        self.assertEqual(data["reported_rate_class"],"rate_44100")
+        self.assertEqual(len(out),1)
+
+    def test_arm_diagnostic_getter_failure_cannot_change_original_outcome(self):
+        with patch.object(mic.Capture,"timed_arm_observation",side_effect=RuntimeError("private diagnostic failure")):
+            data,out,calls,_=self.run_case([HEAD]*20+[QUIET]*FOLLOW_SILENT_END,rate=44100)
+        self.assertEqual(data["result"],"draft_ready")
+        self.assertIsNone(data["arm_reason"])
+        self.assertEqual((data["timed_rate"],len(out),len(calls)),(44100,1,1))
+        self.assertTrue(data["release_known"])
+        self.assertNotIn("private diagnostic failure",repr(data))
+
     def test_adc_missing_still_rejects_and_never_describes_audio(self):
         def inject(s):
             s.before_read=lambda i:s.push(HEAD,None) if i==1 else None

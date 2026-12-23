@@ -24,6 +24,40 @@ _ADC_EPS = 1e-6
 _FIR_HISTORY = 30
 _RELEASE_UNKNOWN = "尚未确认系统已释放麦克风。"
 
+# Closed, content-free diagnostic vocabulary; no raw device or clock values.
+ARM_FIELDS = {
+    "source_backend": frozenset(("portaudio",)),
+    "clock_domain": frozenset(("portaudio_stream_adc",)),
+    "arm_mode": frozenset(("voice", "point")),
+    "arm_phase": frozenset(("read_slot", "precheck", "format", "clock", "queue_commit", "armed")),
+    "arm_reason": frozenset(("reader_busy", "closed", "expired", "capture_fault", "already_armed",
+        "rate_read_error", "converter_shape", "rate_invalid", "rate_mismatch", "point_rate",
+        "clock_read_error", "clock_invalid", "clock_precision", "unexpected", "ok")),
+    "reported_rate_class": frozenset(("unobserved","read_error","invalid","rate_16000","rate_44100","rate_48000","other")),
+    "clock_state": frozenset(("unobserved","read_error","invalid_type","nonfinite","zero","negative","coarse","floor_numeric")),
+}
+
+
+def _reported_rate_class(value):
+    if type(value) not in (int,float):
+        return "invalid"
+    try:
+        if not math.isfinite(value) or value<=0:return "invalid"
+    except OverflowError:return "invalid"
+    return {16000:"rate_16000",44100:"rate_44100",48000:"rate_48000"}.get(value,"other")
+
+
+def _stream_clock_state(value):
+    if type(value) not in (int,float):return "invalid_type"
+    try:
+        number=float(value)
+    except OverflowError:return "nonfinite"
+    if not math.isfinite(number):return "nonfinite"
+    if number==0:return "zero"
+    if number<0:return "negative"
+    return "coarse" if math.ulp(number)>_ADC_EPS/2 else "floor_numeric"
+
+
 class MicError(RuntimeError): pass
 class MicrophoneClosed(MicError): pass
 class MicrophoneSessionExpired(MicrophoneClosed): pass
@@ -153,6 +187,7 @@ class Capture:
         self._point_only=False
         self._point_observer=None
         self._timed_scope = None
+        self._timed_arm_observation = None
         self._timed_shape = None
         self._timed_previous = None
         self._timed_rows = None
@@ -310,6 +345,11 @@ class Capture:
             raise MicrophoneUnavailable(error)
         return stamp
 
+    def timed_arm_observation(self):
+        """Latest actual attempt's fixed labels; never query a second time."""
+        value=self._timed_arm_observation
+        return dict(value) if value is not None else None
+
     def arm_timed(self, *, pointing=False):
         """Arm one exclusive audited 16/44.1/48 kHz scope on an opened capture.
 
@@ -320,42 +360,86 @@ class Capture:
         Once armed, close this capture to end the scope; do not switch
         back to passive reading or re-arm on top of a failed scope.
         """
+        obs=dict(source_backend="portaudio",clock_domain="portaudio_stream_adc",
+                 arm_mode="point" if pointing is True else "voice",arm_phase="read_slot",
+                 arm_reason="unexpected",reported_rate_class="unobserved",clock_state="unobserved")
         if not self._read_lock.acquire(blocking=False):
+            obs["arm_reason"]="reader_busy"
+            self._timed_arm_observation=obs
             raise MicError("录音组件只接受一个读取者。")
+
+        def live():
+            # Preserve original errors/priority and never include their text.
+            try:self._ensure_live()
+            except MicrophoneSessionExpired:
+                obs["arm_reason"]="expired";raise
+            except MicrophoneClosed:
+                obs["arm_reason"]="closed";raise
+            except MicError:
+                obs["arm_reason"]="capture_fault";raise
+
         try:
-            self._ensure_live()
+            obs["arm_phase"]="precheck"
+            live()
             if self._timed_scope is not None:
+                obs["arm_reason"]="already_armed"
                 raise MicError("已启用带采集时间的专用录音，请先关闭此录音。")
+            obs["arm_phase"]="format"
             unavailable = ("此指认录音流不支持已核验的 16 或 48 kHz 采集时间。"
                            if pointing is True else
                            "此录音流不支持可核验的 16、44.1 或 48 kHz 采集时间。")
             try:
                 rate = self._stream.samplerate
             except (AttributeError, OSError, RuntimeError):
+                obs.update(reported_rate_class="read_error",arm_reason="rate_read_error")
                 raise MicrophoneUnavailable(unavailable) from None
+            obs["reported_rate_class"]=_reported_rate_class(rate)
             shape = self._conversion.timed_support_shape()
-            if (shape is None or type(rate) not in (int, float) or rate != self._conversion.rate
-                    or (pointing is True and rate == 44100)):
+            if shape is None:
+                obs["arm_reason"]="converter_shape"
                 raise MicrophoneUnavailable(unavailable)
-            floor = self._record_clock()
-            if math.ulp(floor) > _ADC_EPS / 2:
+            if type(rate) not in (int, float):
+                obs["arm_reason"]="rate_invalid"
+                raise MicrophoneUnavailable(unavailable)
+            if rate != self._conversion.rate:
+                obs["arm_reason"]=("rate_invalid" if obs["reported_rate_class"]=="invalid" else "rate_mismatch")
+                raise MicrophoneUnavailable(unavailable)
+            if pointing is True and rate == 44100:
+                obs["arm_reason"]="point_rate"
+                raise MicrophoneUnavailable(unavailable)
+            obs["arm_phase"]="clock"
+            # Read the *same* stream clock once, at the original floor read;
+            # never use callback arrival, host clock, or a second probe.
+            try:
+                raw_floor=self._stream.time
+            except (AttributeError, OSError, RuntimeError) as exc:
+                obs.update(clock_state="read_error",arm_reason="clock_read_error")
+                raise MicrophoneUnavailable("无法核验本机录音时钟。") from exc
+            obs["clock_state"]=_stream_clock_state(raw_floor)
+            floor=_adc_seconds(raw_floor)
+            if floor is None:
+                obs["arm_reason"]="clock_invalid"
+                raise MicrophoneUnavailable("无法核验本机录音时钟。")
+            if math.ulp(floor)>_ADC_EPS/2:
+                obs["arm_reason"]="clock_precision"
                 raise MicrophoneUnavailable("本机录音时钟精度不足，无法核验采集时间。")
             self._conversion.clear()
+            obs["arm_phase"]="queue_commit"
             with self._cond:
-                self._ensure_live()
+                live()
                 # Free old queue slots before another callback. Never use
                 # callback arrival, queue order alone, or a missing timestamp
                 # to decide whether a frame was captured before the floor.
-                self._queue = deque(
-                    item for item in self._queue if item[0] is None or item[0] > floor
-                )
-                self._point_only = pointing is True
-                self._timed_shape = shape
-                self._timed_rows = self._conversion.rows  # tuple of immutable rows/taps
-                self._timed_history = tuple(self._conversion.history)
-                self._timed_scope = TimedScope(self._capture_key, floor, self._conversion.rate)
+                self._queue=deque(item for item in self._queue if item[0] is None or item[0]>floor)
+                self._point_only=pointing is True
+                self._timed_shape=shape
+                self._timed_rows=self._conversion.rows
+                self._timed_history=tuple(self._conversion.history)
+                self._timed_scope=TimedScope(self._capture_key,floor,self._conversion.rate)
+            obs.update(arm_phase="armed",arm_reason="ok")
             return self._timed_scope
         finally:
+            self._timed_arm_observation=obs
             self._read_lock.release()
 
     def timed_scope_is_live(self, scope):
