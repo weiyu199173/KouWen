@@ -133,6 +133,21 @@ class Controls(unittest.TestCase):
         self.assertFalse(f.click("microphone")[1])
         self.assertNotIn("private details",repr(f.loss))
 
+    def test_unknown_nonboolean_receipts_do_not_enable_reissue_but_literal_false_does(self):
+        for value in (None,1,{"accepted":True},object()):
+            with self.subTest(receipt_type=type(value).__name__):
+                f=Fixture();f.live();f.refresh();f.ack()
+                calls=[]
+                f.gate._dispatch=lambda req:calls.append(req) or value
+                self.assertEqual(f.click("microphone"),(True,False))
+                self.assertEqual(f.areas,());self.assertIn("dispatch_unknown",f.loss)
+                self.assertFalse(f.click("microphone",90)[1]);self.assertEqual(len(calls),1)
+        f=Fixture();f.live();f.refresh();f.ack();calls=[]
+        f.gate._dispatch=lambda req:calls.append(req) or False
+        self.assertEqual(f.click("microphone"),(True,False))
+        self.assertEqual(f.click("microphone",90),(True,False))
+        self.assertEqual(len(calls),2);self.assertEqual(f.loss,[])
+
     def test_destroy_or_repeated_close_never_queries_dead_native_shape(self):
         f=Fixture();f.live();f.refresh();f.ack()
         self.assertFalse(f.gate.close())

@@ -333,13 +333,16 @@ class TakeoverControls:
         key=(p.state.serial,action)
         if key in self._used:return False
         self._used.add(key)
-        try:accepted=self._dispatch(TakeoverAction(p.state,action)) is True
+        try:receipt=self._dispatch(TakeoverAction(p.state,action))
         except Exception:
-            # Unknown effect: no second request in the same version.
-            self._clear("dispatch_unknown")
+            receipt=None
+        if receipt is True:return True
+        if receipt is False:
+            self._used.discard(key)  # explicit denial, not an unknown outcome
             return False
-        if not accepted:self._used.discard(key)
-        return accepted
+        # Missing or non-boolean response is as uncertain as an exception:
+        # close this presentation and never issue the same-version intent again.
+        return self._clear("dispatch_unknown")
 
 
 def _row_coverage(rows):
