@@ -2827,16 +2827,19 @@ def main(*, scope_access=None):
     ui.add_argument("--native", action="store_true", help="试运行平台原生浮窗；不开外部浏览器")
     p.add_argument("--print-local-url", action="store_true", help="仅供受控验收：向标准输出打印本地会话链接")
     a = p.parse_args()
-    # Linux default remains offline. Only explicit --dsh opts this existing
-    # native Host into the fixed text receiver; every device/visual grant
-    # and other model/agent remains unavailable in this entry.
+    # Linux default remains offline. Explicit local draft audio and the
+    # existing fixed DSH text/Team channels are deliberately separate ceilings.
+    # Even the local model directory never opens a microphone by itself;
+    # the original versioned, explicit voice_capture request is still needed.
     linux_native = sys.platform == "linux" and a.native
+    linux_local_voice = linux_native and a.voice_model_dir is not None
     if linux_native and (scope_access is not None or a.hermes or
-            a.timeline or a.voice_model_dir or a.wake_model_dir or a.managed_engine or a.managed_model or
-            a.local_endpoint or a.local_model or a.monitor_stop or a.vision_pixel_review):
-        p.error("Linux 原生浮球仅支持本机界面与显式 --dsh 文字；未启用麦克风、屏幕、系统输入或其他模型。")
+            a.timeline or a.managed_engine or a.managed_model or a.local_endpoint or
+            a.local_model or a.monitor_stop or a.vision_pixel_review or
+            (linux_local_voice and (a.dsh or a.dsh_team or a.dsh_project is not None or a.print_local_url))):
+        p.error("Linux 原生浮球仅支持本机界面、独立本机听写或显式 DSH 文字；听写不可与 DSH/Team、其他模型、监督或会话链接导出同开。")
     if a.dsh_team and (not linux_native or not a.dsh or a.dsh_project is not None
-            or scope_access is not None or a.print_local_url or a.voice_model_dir or a.wake_model_dir or a.timeline):
+            or scope_access is not None or a.print_local_url or a.voice_model_dir or a.wake_model_dir or a.voice_partials or a.timeline):
         p.error("团队仅限显式原生 DSH 单次文字授权，不接受续办、麦屏、视觉或其他模式。")
     if scope_access is not None:
         from desktop.dsh_visual.pet_scope import ScopeAccess
