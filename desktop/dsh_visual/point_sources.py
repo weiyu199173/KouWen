@@ -120,6 +120,7 @@ class PointTurn:
         self.clock=ClockMap();self.lock=RLock();self.done=Event()
         self.images={};self.closed=False;self.first=self.last=None
         self.voiced=0;self.quiet=0;self.ended=False;self.utterance=None;self.verdict=None
+        self._pair_review=None;self._pair_review_issued=False
     def available(self):
         return (not self.closed and self.live() and
                 self.feed.matches(self.feed.app,self.feed.task))
@@ -127,9 +128,11 @@ class PointTurn:
         with self.lock:
             self.closed=True;self.done.set()
             self.window.close();self.images.clear();self.clock.marks.clear()
+            review=self._pair_review;self._pair_review=None
             self.first=self.last=None
             if self.feed.board.port is self:self.feed.board.port=None
             self.feed.capture.forget_point(self)
+        if review is not None:review.close()
     def anchor(self,scope,value,lo,hi):
         if scope is self.feed.scope and self.available():
             with self.lock:
@@ -189,13 +192,18 @@ class PointTurn:
             if self.closed or not self.window.frame(self.window.origin,span,(frame.width,frame.height)):return False
             if len(self.images)>=4:self.images.pop(next(iter(self.images)))
             self.images[self.window.ordinal]=(span,clean)
+            review=self._pair_review;self._pair_review=None
             self._check()
-            return True
+        # A separately arriving newer frame invalidates any reviewed pair
+        # without waiting for a page poll. No review starts another capture.
+        if review is not None:review.close()
+        return True
     def _check(self):
         if self.ended and self.verdict=='read_only_reference' and self.window.view(self.window.origin,self.feed.capture_id,self.utterance).current is not None:
             self.done.set()
-    def result(self):
-        # No task success, new screen read, device action, or model call.
+    def _point_pair(self):
+        # Shared LOCAL selection. No new acquisition, bytes from HTTP or model
+        # choice. Return the exact two already-rendered thumbnails with roles.
         if not self.available():return None
         v=self.window.view(self.window.origin,self.feed.capture_id,self.utterance)
         with self.lock:
@@ -213,7 +221,33 @@ class PointTurn:
             # Draw the bounded observed pointer on THEN only. Never derive an action.
             old=old.copy();x,y=xy[-1];x=x*old.width//w;y=y*old.height//h
             ImageDraw.Draw(old).ellipse((x-4,y-4,x+4,y+4),outline='#d4371e',width=2)
-            sheet=Image.new('RGB',(old.width+new.width+2,max(old.height,new.height)),'white')
-            sheet.paste(old);sheet.paste(new,(old.width+2,0))
-            out=io.BytesIO();sheet.save(out,'PNG')
-            return out.getvalue()
+            new=new.copy()
+        # A newer capture or changed source must not leave a stale pair.
+        if not self.available() or self.window.view(self.window.origin,self.feed.capture_id,self.utterance)!=v:return None
+        return v,old,new
+
+    def result(self):
+        # Original local composite is unchanged; neither task success nor grant.
+        pair=self._point_pair()
+        if pair is None:return None
+        _,old,new=pair
+        sheet=Image.new('RGB',(old.width+new.width+2,max(old.height,new.height)),'white')
+        sheet.paste(old);sheet.paste(new,(old.width+2,0))
+        out=io.BytesIO();sheet.save(out,'PNG')
+        return out.getvalue()
+
+    def begin_pair_review(self,task,page,deadline,owns):
+        # Trusted original private Host may create ONE local review while this
+        # SAME point scope is live. No production new mode/transport connected.
+        # The caller supplies its existing scope deadline and ownership challenge.
+        from .point_pair_review import PointPairReview
+        with self.lock:
+            if self.closed or self._pair_review_issued:return None
+            self._pair_review_issued=True
+        try:review=PointPairReview(self,task,page,deadline,owns)
+        except (ValueError,PermissionError):return None
+        with self.lock:
+            if self.closed or self.window.ordinal!=review.current_ordinal:
+                review.close();return None
+            self._pair_review=review
+        return review
