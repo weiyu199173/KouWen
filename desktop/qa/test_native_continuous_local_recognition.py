@@ -28,7 +28,7 @@ from desktop.voice.test_continuous import Driver
 
 @unittest.skipUnless(os.environ.get('XK_POINT_ASR_MODEL'),'fixed public local model optional')
 class Preview(unittest.TestCase):
-    def test_real_ordered_preview_factory_two_public_finals_no_adc_or_model(self):
+    def test_real_direct_preview_one_mic_gesture_two_public_finals_no_adc_or_model(self):
         model=Path(os.environ['XK_POINT_ASR_MODEL'])
         sample=model/'test_wavs'/'0.wav'
         self.assertEqual(hashlib.sha256(sample.read_bytes()).hexdigest(),
@@ -48,7 +48,7 @@ class Preview(unittest.TestCase):
         driver=Driver(self,rate=44100,ordered=True);driver.device.time=0
         profile=Path(self.enterContext(TemporaryDirectory()))/'fictional.sqlite3'
         core=Host(Assistant(profile));self.addCleanup(core.begin_shutdown)
-        session,source=prepare_local_session(core,asr)
+        session,source=prepare_local_session(core,asr,direct_local_listen=True)
         server=self.enterContext(make_server(core))
         http=Thread(target=server.serve_forever,args=(.01,),daemon=True);http.start()
         self.addCleanup(lambda:(server.shutdown(),http.join(2)))
@@ -74,18 +74,27 @@ class Preview(unittest.TestCase):
         self.assertIsNone(core.dsh)
         self.assertFalse(core._pet_preview.enabled)
         self.assertEqual(request('voice_capture',enabled=True,captureRevision=1)[0],200)
-        await_state(lambda s:s['status']=='standby')
-        for _ in range(FOLLOW_SILENT_END+8):driver.push(bytes(step),missing=True)
-        # No KWS configured, even actual prior audible samples must not
-        # become a fake automatic wake/transcript.
-        for _ in range(8):driver.push(driver.frame(2500),missing=True)
-        for _ in range(FOLLOW_SILENT_END+8):driver.push(bytes(step),missing=True)
+        # No second orb/wake command at all. Still require a real quiet
+        # boundary before this already authorized local test listens.
+        end=time.monotonic()+3
+        while not state()['awake'] and time.monotonic()<end:time.sleep(.01)
+        self.assertTrue(state()['sourceOpened'])
+        self.assertTrue(state()['directLocalListen'])
+        self.assertTrue(state()['awake'])
+        self.assertTrue(state()['localDiagnostic']['gatePending'])
+        self.assertEqual(state()['localDiagnostic']['attentionAccepted'],1)
+        for _ in range(12):driver.push(driver.frame(2500),missing=True)
         until=time.monotonic()+3
         while driver.index<driver.scheduled and time.monotonic()<until:time.sleep(.01)
         self.assertEqual(state()['localFinals'],0)
+        self.assertTrue(state()['localDiagnostic']['gatePending'])
+        self.assertGreater(state()['localDiagnostic']['voicedFrames'],0)
+        self.assertEqual(state()['localDiagnostic']['onsets'],0)
         self.assertIsNone(state()['transcript'])
+        await_state(lambda s:not s['localDiagnostic']['gatePending'])
+        self.assertGreaterEqual(state()['localDiagnostic']['maxConsecutiveQuiet'],FOLLOW_SILENT_END)
+        self.assertEqual(state()['localDiagnostic']['quietGatePasses'],1)
         rev=core.snapshot()['voice']['captureRevision']
-        self.assertEqual(request('voice_attention',captureRevision=rev)[0],200)
         self.assertEqual(request('voice_attention',captureRevision=rev)[0],409)
         # The trusted actual source boundary, not just an opaque token,
         # must own every ordered mark.
@@ -96,6 +105,17 @@ class Preview(unittest.TestCase):
             for i in range(0,len(pcm),step):driver.push(pcm[i:i+step].ljust(step,b"\0"),missing=True)
             for _ in range(FOLLOW_SILENT_END+8):driver.push(bytes(step),missing=True)
             await_state(lambda s:s['localFinals']==n and s['transcript']==expected,8)
+        await_state(lambda s:s['localDiagnostic']['decodeAccepted']==2)
+        diagnostic=state()['localDiagnostic']
+        self.assertGreater(diagnostic['validFrames'],0)
+        self.assertGreater(diagnostic['voicedFrames'],0)
+        self.assertGreater(diagnostic['quietFrames'],0)
+        self.assertEqual(diagnostic['onsets'],2)
+        self.assertEqual(diagnostic['segments'],2)
+        self.assertEqual(diagnostic['decodeStarted'],2)
+        self.assertEqual(diagnostic['decodeAccepted'],2)
+        self.assertEqual(diagnostic['validFrames'],diagnostic['voicedFrames']+diagnostic['quietFrames'])
+        self.assertNotIn(expected,json.dumps(diagnostic,ensure_ascii=False))
         self.assertFalse(state()['controlAuthorized'])
         self.assertEqual(state()['evidence'],'ordered_pcm')
         for kind,fields in [('text',{'text':'DSH 不能发给模型'}),

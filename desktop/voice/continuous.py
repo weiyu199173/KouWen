@@ -101,9 +101,10 @@ class ContinuousSpeechSource:
     """
     def __init__(self, *, decode, on_open, on_onset, on_final, on_retire,
                  on_incomplete=None, detect_wake=None, on_wake=None,
-                 start_capture=Capture.start, clock=time.monotonic, read_mode="timed", chat_only=False):
+                 start_capture=Capture.start, clock=time.monotonic, read_mode="timed", chat_only=False, diagnostics=False):
         if (type(read_mode) is not str or read_mode not in ("timed","ordered_pcm")
                 or read_mode=="ordered_pcm" and chat_only is not True
+                or type(diagnostics) is not bool or diagnostics and read_mode!="ordered_pcm"
                 or not all(callable(f) for f in (decode,on_open,on_onset,on_final,on_retire,start_capture,clock))
                 or on_incomplete is not None and not callable(on_incomplete)
                 or (detect_wake is not None and (not callable(detect_wake) or not callable(on_wake)))
@@ -129,6 +130,17 @@ class ContinuousSpeechSource:
         self._awake=False
         self._reset_quiet=read_mode=="ordered_pcm"
         self._pending=None
+        # Optional local recognition aggregates only. No PCM, ASR text,
+        # acoustic identifiers or timestamps are recorded here.
+        self._diagnostic=(dict(validFrames=0,voicedFrames=0,quietFrames=0,
+            consecutiveQuiet=0,maxConsecutiveQuiet=0,quietGatePasses=0,
+            gatePending=True,attentionAccepted=0,onsets=0,segments=0,
+            decodeStarted=0,decodeAccepted=0,decodeActive=False,incompleteCount=0,
+            incompleteReason=None,readerStage="not_open",retireReason=None) if diagnostics else None)
+
+    def diagnostic_view(self):
+        with self._cond:
+            return None if self._diagnostic is None else dict(self._diagnostic)
 
     @property
     def read_mode(self):
@@ -190,6 +202,10 @@ class ContinuousSpeechSource:
                 self._sealed=False
                 self._pending=None  # explicit task stop/click attention supersedes earlier utterance
                 self._awake=awake
+                if self._diagnostic is not None:
+                    self._diagnostic["attentionAccepted"]+=int(awake)
+                    self._diagnostic["gatePending"]=self._reset_quiet
+                    self._diagnostic["readerStage"]="waiting_quiet" if self._reset_quiet else "ready"
                 self._cond.notify_all()
                 return True
 
@@ -208,6 +224,7 @@ class ContinuousSpeechSource:
             token=self._token
             if self._reason is not None:return False
             self._reason=reason
+            if self._diagnostic is not None:self._diagnostic["retireReason"]=reason
             self._cancel.set()
             if token is None:
                 # A Stop/mute can race with the still-unstarted authorized
@@ -250,6 +267,10 @@ class ContinuousSpeechSource:
             return accepted
 
     def _no_final(self, ordinal, epoch, reason):
+        with self._cond:
+            if self._diagnostic is not None:
+                self._diagnostic["incompleteCount"]+=1
+                self._diagnostic["incompleteReason"]=reason
         if self._incomplete is not None:
             self._signal(self._incomplete,self._token,ordinal,reason,ordinal=ordinal,epoch=epoch)
 
@@ -272,6 +293,7 @@ class ContinuousSpeechSource:
             scope=capture.arm_sequence(local_text_only=True) if ordered else capture.arm_timed(pointing=False)
             with self._cond:
                 self._scope=scope
+                if self._diagnostic is not None:self._diagnostic["readerStage"]="waiting_quiet"
             if not self._signal(self._open,self._token,self._deadline):return
             last_frame=self._clock()
             while not self._cancel.is_set():
@@ -294,24 +316,41 @@ class ContinuousSpeechSource:
                 with self._signals:
                     with self._cond:
                         if not self._current_locked(self._token):break
+                        d=self._diagnostic
+                        if d is not None:
+                            d["validFrames"]+=1
+                            d["voicedFrames"]+=int(loud)
+                            d["quietFrames"]+=int(not loud)
+                            d["consecutiveQuiet"]=0 if loud else d["consecutiveQuiet"]+1
+                            d["maxConsecutiveQuiet"]=max(d["maxConsecutiveQuiet"],d["consecutiveQuiet"])
                         if epoch!=self._epoch:
                             segment.clear()
                             epoch=self._epoch
                             reset=self._reset_quiet
                             quiet_gate=0
                         if reset:
+                            if d is not None:d["readerStage"]="waiting_quiet"
                             quiet_gate=0 if loud else quiet_gate+1
                             if quiet_gate>=FOLLOW_SILENT_END:
                                 reset=False
                                 self._reset_quiet=False
+                                if d is not None:
+                                    d["gatePending"]=False
+                                    d["quietGatePasses"]+=1
+                                    d["readerStage"]="ready"
                             continue
                         if loud and segment.ordinal is None and not segment.discard:
                             self._ordinal+=1
                             segment.ordinal=self._latest=self._ordinal
                             self._sealed=False
                             onset=segment.ordinal
+                            if d is not None:d["onsets"]+=1
                         else:onset=None
                         ordinal=segment.ordinal
+                        if d is not None:
+                            d["readerStage"]=("discarding" if segment.discard else
+                                "speech" if ordinal is not None and loud else
+                                "waiting_tail" if ordinal is not None else "ready")
                     if onset is not None:
                         begin=(OrderedSpeechMark(scope,frame.support_first) if ordered else frame.support_start_s)
                         if not self._signal(self._onset,self._token,onset,begin,
@@ -326,6 +365,7 @@ class ContinuousSpeechSource:
                     if kind!="final":
                         self._sealed=kind=="short"
                     else:
+                        if self._diagnostic is not None:self._diagnostic["segments"]+=1
                         self._sealed=True
                         begin=(OrderedSpeechMark(scope,frames[0].support_first) if ordered else frames[0].support_start_s)
                         end=(OrderedSpeechMark(scope,frames[-1].support_last+1) if ordered else frames[-1].support_end_s)
@@ -376,6 +416,10 @@ class ContinuousSpeechSource:
                     continue
                 with self._cond:
                     if not self._current_locked(self._token,job.ordinal,job.epoch):continue
+                with self._cond:
+                    if self._diagnostic is not None:
+                        self._diagnostic["decodeStarted"]+=1
+                        self._diagnostic["decodeActive"]=True
                 text=self._decode(job.pcm)
                 if (type(text) is not str or len(text)>MAX_TEXT_CHARS
                         or any(unicodedata.category(c).startswith("C") for c in text)):
@@ -406,7 +450,10 @@ class ContinuousSpeechSource:
                     except Exception:
                         self.stop("callback_failed")
                         return
-                    if not accepted:
+                    if accepted:
+                        with self._cond:
+                            if self._diagnostic is not None:self._diagnostic["decodeAccepted"]+=1
+                    else:
                         with self._cond:live=self._current_locked(self._token,job.ordinal,job.epoch)
                         if live:self.stop("callback_rejected")
             except Exception:
@@ -415,4 +462,6 @@ class ContinuousSpeechSource:
                 self._no_final(job.ordinal,job.epoch,"decode_failed")
             finally:
                 # No local PCM/text/hypothesis references retained between jobs.
+                with self._cond:
+                    if self._diagnostic is not None:self._diagnostic["decodeActive"]=False
                 job=text=acoustic=decision=None

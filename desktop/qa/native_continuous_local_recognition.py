@@ -3,7 +3,8 @@
 No model, credential, real DSH, screen scope, system action, file output or
 speech transcript persistence. Honest labels: local recognition only, not
 AI conversation or computer control. The person starts the native mic once;
-optional actual verified local KWS, otherwise click the orb once as attention.
+optional actual verified local KWS; without it, the explicit mic gesture
+is direct attention for this QA-only local recognition.
 """
 import argparse
 import json
@@ -22,7 +23,7 @@ from desktop.voice.local_asr import LocalASR
 from desktop.voice.local_kws import LocalKWS
 
 
-def prepare_local_session(core,asr,kws=None):
+def prepare_local_session(core,asr,kws=None,*,direct_local_listen=False):
     """One actual ASR/Capture source, starts ONLY via native voice_capture."""
     if type(asr) is not LocalASR or kws is not None and type(kws) is not LocalKWS:
         raise ValueError('verified local recognition resources required')
@@ -31,6 +32,8 @@ def prepare_local_session(core,asr,kws=None):
     sources=[]
     session=ContinuousFixtureSession(core,authorized=True,mode='chat',evidence='ordered_pcm',
         local_only=True,kws_ready=kws is not None,decide=None,allows=lambda *_:False,
+        direct_local_listen=direct_local_listen,
+        diagnostic_view=lambda:sources[0].diagnostic_view() if sources else None,
         source_current=lambda token,u:sources[0].current(token,u) if sources else False,
         ordered_scope_current=lambda token,scope:sources[0].ordered_scope_current(token,scope) if sources else False,
         start_source=lambda until:sources[0].start(authorized=True,seconds=30,deadline=until) if sources else None,
@@ -39,7 +42,7 @@ def prepare_local_session(core,asr,kws=None):
         release_known=lambda:sources[0].release_known if sources else None,
         standby_source=lambda token:sources[0].standby(token) if sources else False,
         attend_source=lambda token:sources[0].attend(token) if sources else False)
-    src=ContinuousSpeechSource(decode=asr.decode_pcm16,read_mode='ordered_pcm',chat_only=True,
+    src=ContinuousSpeechSource(decode=asr.decode_pcm16,read_mode='ordered_pcm',chat_only=True,diagnostics=True,
         detect_wake=None if kws is None else kws.find_pcm16,
         on_wake=None if kws is None else session.on_wake,on_open=session.on_open,on_onset=session.on_onset,
         on_final=session.on_final,on_incomplete=session.on_incomplete,on_retire=session.on_retire)
@@ -76,9 +79,9 @@ def main():
         from gi.repository import GLib,Gtk
         with TemporaryDirectory(prefix='kw-local-recognition-',dir=root) as folder:
             core=Host(Assistant(Path(folder)/'state.sqlite3'))
-            session,src=prepare_local_session(core,asr,kws)
+            session,src=prepare_local_session(core,asr,kws,direct_local_listen=kws is None)
             print('原生小黑球本地连续识别验证（没有AI答复、发图或操作）。请本人先点麦克风开启一次。'+
-                  ('说本地唤醒词。' if kws is not None else '本次没有唤醒模型，待命后请本人点球一次备用唤醒。')+
+                  ('说本地唤醒词。' if kws is not None else '本次没有唤醒模型；明确开麦后直接进入本地识别测试，不用再次点球。等待提示可说话后开始。')+
                   '随后可连续说多句，无需领取或发送；本次实际监听最多30秒。',flush=True)
             returned=False
             def run(server):
@@ -109,7 +112,7 @@ def main():
                     source_opened=state['sourceOpened'],local_complete_utterances=state['localFinals'],
                     local_capture_joined=joined,release_known=src.release_known,
                     evidence="ordered_pcm",source_reason=src.reason if src.reason in _REASONS else None,
-                    live_model=0,screen=0,input=0,transcript_persistence=0)
+                    local_diagnostic=src.diagnostic_view(),live_model=0,screen=0,input=0,transcript_persistence=0)
                 print(json.dumps(result,ensure_ascii=False,sort_keys=True),flush=True)
         return 0 if returned and joined and result['local_complete_utterances']>=2 else 2
     except Exception:

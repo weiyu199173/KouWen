@@ -46,11 +46,15 @@ class ContinuousFixtureSession:
     """
     def __init__(self,host,*,mode,authorized,decide,allows,source_current,start_source,stop_source=lambda:None,join_source=lambda timeout:True,
                  release_known=lambda:None,standby_source=lambda source:True,attend_source=lambda source:False,
-                 evidence="timed",local_only=False,kws_ready=True,ordered_scope_current=None,clock=time.monotonic):
+                 evidence="timed",local_only=False,kws_ready=True,ordered_scope_current=None,
+                 direct_local_listen=False,diagnostic_view=None,clock=time.monotonic):
         from desktop.host import Host
         if (not isinstance(host,Host) or authorized is not True or mode not in _MODES
                 or evidence not in ('timed','ordered_pcm') or evidence=='ordered_pcm' and mode!='chat'
                 or type(local_only) is not bool or type(kws_ready) is not bool
+                or type(direct_local_listen) is not bool
+                or direct_local_listen and (not local_only or kws_ready)
+                or diagnostic_view is not None and (not local_only or not callable(diagnostic_view))
                 or (evidence=='ordered_pcm')!=(callable(ordered_scope_current))
                 or host._pet_preview._platform is not None
                 or (decide is not None and not callable(decide))
@@ -68,6 +72,7 @@ class ContinuousFixtureSession:
                 or host._dsh_text_only is not True):
             raise ValueError('explicit continuous loopback-only mode required')
         self.local_only,self.evidence,self._kws_ready=local_only,evidence,kws_ready
+        self._direct_local_listen=direct_local_listen;self._diagnostic_view=diagnostic_view
         self._ordered_scope=None;self._ordered_scope_current=ordered_scope_current
         self._local_text=None;self._local_finals=0
         self.host,self.mode,self._decide,self._allows=host,mode,decide,allows
@@ -121,13 +126,18 @@ class ContinuousFixtureSession:
                         localFinals=self._local_finals if self.local_only else 0,sourceOpened=self._source is not None,
                         listening=self._source is not None and not self._retired and remaining>0,
                         awake=self._awake and not self._retired,requested=self._requested,
-                        controlAuthorized=self._control_authorized,controlRevision=self._control_revision)
+                        controlAuthorized=self._control_authorized,controlRevision=self._control_revision,
+                        directLocalListen=self._direct_local_listen)
         # No stale local caption from another actual source/utterance. Never
         # hold our own lock across source liveness checks.
         if local_text is not None and turn is not None and self._live(turn):
             with self._lock:
                 if self._valid_locked(turn.source,turn) and self._local_text is local_text:
                     result['transcript']=local_text
+        # Only the explicit local QA supplies this aggregate read-only source
+        # witness. Nothing from the diagnostic source changes permissions.
+        if self._diagnostic_view is not None:
+            result['localDiagnostic']=self._diagnostic_view()
         return result
 
     def capture_view(self):
@@ -145,7 +155,7 @@ class ContinuousFixtureSession:
         elif not opened:
             stage,active,hint='starting',True,'正在打开本机演练麦克风。'
         elif awake:
-            stage,active,hint='instruction',True,'本次已唤醒，可连续说多句，仅本地识别，不调用模型。' if self.local_only else '本次已唤醒，可继续说，不必逐句点击。仍无真实电脑操作。'
+            stage,active,hint='instruction',True,('本次已明确开启聆听，仅本地连续识别，不调用模型。' if self._direct_local_listen else '本次已唤醒，可连续说多句，仅本地识别，不调用模型。') if self.local_only else '本次已唤醒，可继续说，不必逐句点击。仍无真实电脑操作。'
         else:
             stage,active,hint='wake',True,'本机待命：可说「你好，叩问」或「叩问，帮我」；未唤醒不发送。' if self._kws_ready else '本次未配置本地唤醒模型，请点球一次备用唤醒；不采用虚假或文字猜测唤醒。'
         return dict(available=True,active=active,stage=stage,hint=hint,captureRevision=revision)
@@ -184,7 +194,12 @@ class ContinuousFixtureSession:
                     or self._source is not None or self._retired or not self._selected()):return False
             self._source,self._deadline=source,deadline
             self._status='standby';self._wake.set()
-            return True
+            revision=self._capture_revision
+        # QA-only: the already accepted explicit mic gesture starts a local
+        # recognition test. It is not an acoustic wake or a new grant.
+        # No Host/session lock is held across the source attention operation.
+        if self._direct_local_listen:return self.attend(revision)
+        return True
 
     @staticmethod
     def _ordered_mark(mark):
