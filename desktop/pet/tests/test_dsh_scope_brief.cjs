@@ -39,6 +39,7 @@ for(const [mode,phase,outcome,extra,pattern] of [
   ['input','finished','input_outcome_unknown',{},/可能已执行.*不要重试/],
   ['input','finished','pending_previous_input',{},/先前输入.*不要重试/],
   ['input','finished','readback_target_changed',{},/已提交输入.*未能核实.*不要重试/],
+  ['send','finished','readback_target_changed',{},/回执与本次输入限制不一致，无法核实/],
   ['input','finished','stopped',{},/中止.*未核实/],
   ['input','finished','needs_user',{},/需要澄清/],
   ['input','unavailable',null,{},/不可用.*未核实/],

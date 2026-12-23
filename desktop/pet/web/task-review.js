@@ -313,7 +313,8 @@
     if(x.outcome==='pending_previous_input')return '有先前输入尚未核实；请核对原窗口，不要重试。';
     if(['readback_focus_changed','readback_geometry_changed','readback_focus_unbound','readback_target_changed',
         'readback_scope_unbound','readback_unavailable'].includes(x.outcome))
-      return '已提交输入，但新画面未能核实结果；请核对原窗口，不要重试。';
+      return x.mode==='input'?'已提交输入，但新画面未能核实结果；请核对原窗口，不要重试。':
+        '回执与本次输入限制不一致，无法核实结果；请先核对原窗口。';
     if(x.outcome==='stopped'||x.outcome==='interrupted')return '本轮已中止，目标未核实；先检查原窗口。';
     if(x.outcome==='needs_user')return '本轮需要澄清，目标尚未核实。';
     return '目标尚未核实。';
