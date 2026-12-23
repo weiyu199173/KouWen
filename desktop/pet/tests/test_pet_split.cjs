@@ -552,3 +552,71 @@ test('official cloud Team mode requires its distinct trusted source and never la
   assert.doesNotMatch($('team-root-state').textContent,/虚构收件器/);
   assert.equal($('detail').dataset.verifiedResult,'false');
 });
+
+function observedHistory(scope='7'.repeat(32)){
+  const prior=teamState(true).dshTeamTurn;
+  const previous='c'.repeat(32);
+  prior.taskId=previous;prior.turn=2;
+  return {schema:1,scope,hasMore:true,records:[
+    {ordinal:2,taskId:previous,revision:prior.revision,turn:2,kind:'team',receiver:'local_fixture',
+      status:'reply',events:['accepted','handoff','reply'],team:prior,observedAt:1700000000},
+    {ordinal:1,taskId:'b'.repeat(32),revision:1,turn:1,kind:'text',receiver:'deepseek',
+      status:'observing',events:['accepted','handoff'],team:null,observedAt:1700000000}
+  ]};
+}
+test('reopened original task list reads persisted distinct parent records; prior observing is unknown and cannot start/stop',()=>{
+  const f=fixture(),{$}=f;
+  f.observe({phase:'idle',taskId:null,receiptCurrent:false,dshTask:null,dshTaskHistory:observedHistory()});
+  f.api.openTasks();
+  assert.equal($('observed-task-list').children.length,2);
+  assert.match($('task-list-hint').textContent,/尚有更早/);
+  const row=$('observed-task-list').children[1];
+  assert.match(row.textContent,/先前观察到进行中.*当前结果未知/);
+  row.onclick({isTrusted:true});
+  assert.equal($('panel').dataset.petView,'tasks');
+  assert.match($('task-history-detail').textContent,/未自动恢复或重发/);
+  assert.match($('task-history-detail').textContent,/不会开启继任任务/);
+  assert.equal(f.commands.length,0);
+  $('observed-task-list').children[0].onclick({isTrusted:true});
+  assert.match($('task-history-detail').textContent,/子智能体 1.*子运行已返回/);
+  assert.match($('task-history-detail').textContent,/子任务 2 \/ 修订 3.*登记完成/);
+  assert.equal(f.commands.length,0);
+});
+test('invalid or different scope history retires selected details instead of displaying successor',()=>{
+  const f=fixture(),{$}=f;
+  const idle={phase:'idle',taskId:null,receiptCurrent:false,dshTask:null};
+  f.observe({...idle,dshTaskHistory:observedHistory()});
+  f.api.openTasks();$('observed-task-list').children[0].onclick({isTrusted:true});
+  assert.equal($('task-history-detail').hidden,false);
+  const next=observedHistory('8'.repeat(32));next.records=[];
+  f.observe({...idle,dshTaskHistory:next});
+  assert.equal($('task-history-detail').hidden,true);
+  assert.equal($('task-history-detail').textContent,'');
+  assert.equal($('observed-task-list').children.length,0);
+  const damaged=observedHistory();damaged.records[0].team.taskId='d'.repeat(32);
+  f.observe({...idle,dshTaskHistory:damaged});
+  assert.equal($('observed-task-list').children.length,0);
+  f.observe({...idle,dshTaskHistory:observedHistory()});
+  assert.equal($('observed-task-list').children.length,2);
+  f.api.forgetObservation();
+  assert.equal($('observed-task-list').children.length,0);
+  assert.equal(f.commands.length,0);
+});
+test('same current exact turn is one row, clicking X or historical detail cannot delete history or Stop',()=>{
+  const f=fixture(),{$}=f;
+  const current=nativeState('reply'),history=observedHistory();
+  current.dshTextTurn.events=[{sequence:1,stage:'accepted'},{sequence:2,stage:'handoff'},{sequence:3,stage:'reply'}];
+  history.records.unshift({ordinal:3,taskId:current.dshTask.taskId,revision:current.dshTask.revision,turn:current.dshTextTurn.turn,
+    kind:'text',receiver:'deepseek',status:'reply',events:['accepted','handoff','reply'],team:null,observedAt:1700000000});
+  f.observe({...current,dshTaskHistory:history});
+  // Let actual temporary stages naturally depart so the fixed result is displayed.
+  for(let i=0;i<40;i++)f.step(300);
+  const fixed=$('task-briefs').children.find(x=>x.dataset.fixed==='true');
+  assert.ok(fixed);fixed.children[1].onclick({isTrusted:true});
+  f.api.openTasks();
+  assert.equal($('observed-task-list').children.length,3);
+  $('observed-task-list').children[1].onclick({isTrusted:true});
+  assert.match($('task-history-detail').textContent,/本机虚构|先前真实本机记录/);
+  assert.equal(f.commands.length,0);
+  assert.equal($('observed-task-list').children.length,3);
+});

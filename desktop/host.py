@@ -20,7 +20,7 @@ import webbrowser
 import weakref
 
 from desktop.assistant import Assistant, ChatEndpoint
-from desktop.assistant import delegation, dsh_project, visual_progress
+from desktop.assistant import delegation, dsh_project, visual_progress, task_history
 
 from desktop.assistant.dsh import DshTurnFailure
 from desktop.assistant.hermes_gateway import (
@@ -272,6 +272,10 @@ class Host:
         self._native_text_serial = 0
         self._native_text_brief = None
         self._native_team_brief = None
+        self._task_history_ticket = None
+        self._task_history_view = None
+        self._task_history_clear_serial = 0
+        self._task_history_probe = True
         self._dsh_team_fixture = getattr(dsh, "is_team_fixture", None) is True
         self._dsh_team_mode = getattr(dsh,"is_team_mode",None) is True
         if self._dsh_team_mode and not dsh_text_only or self._dsh_team_fixture and getattr(dsh,"is_loopback_fixture",None) is not True:
@@ -385,6 +389,10 @@ class Host:
                 self._dsh_project = project
 
     def _retire_dsh_owner_locked(self):
+        self._task_history_ticket=None
+        self._task_history_view=None
+        self._task_history_clear_serial+=1
+        self._task_history_probe=True
         # A -> B -> A is still a new selection. An outstanding query/edit
         # cannot adopt it even if the profile, project and run number match.
         self._visual_selection = object()
@@ -911,6 +919,8 @@ class Host:
             sampled_selection = self._visual_selection
             sampled_text_brief = self._native_text_brief
             sampled_team_brief = self._native_team_brief
+            history_project, history_serial = self.dsh_project, self._task_history_clear_serial
+            history_probe=self._dsh_text_only or self._task_history_probe
             dsh_view = self._dsh_view if source in ("dsh_text_reply", "dsh_text_failed", "dsh_checkpoint") else None
             observation = (self._published_observation
                            if source in ("observation_summary", "observation_resume") else None)
@@ -945,6 +955,9 @@ class Host:
                     and self.task.owned_x11_scope is not None):
                 task_review["operation"] = "owned_x11_draft"
             snooze_available = not self._closing and callable(getattr(self.assistant,"snooze_due_reminder",None))
+        # Read-only prior observations, never reopen a retired delegation or
+        # start a provider. Keep disk reads outside the Host lock.
+        observed_history=task_history.list_recent(assistant,history_project) if history_probe and isinstance(assistant,Assistant) else None
         if result_view is not None or dialogue_view is not None:
             due = []  # Sample reminders with the guarded read below.
         elif (redacted_result or progress_view is not None) and isinstance(assistant, Assistant):
@@ -1011,6 +1024,19 @@ class Host:
         voice_projection = self._snapshot_voice_pair(voice_owner, draft, publication)
 
         def publish_locked():
+            if (observed_history is not None and assistant is self.assistant and not self._closing
+                    and history_project==self.dsh_project and history_serial==self._task_history_clear_serial
+                    and task_history.view_current(assistant,history_project,observed_history["_epoch"])):
+                # This random display scope is not the internal epoch or a
+                # permission. A cleared/changed profile cannot revive old UI details.
+                key=(assistant,history_project,observed_history["_epoch"],history_serial)
+                if self._task_history_view is None or self._task_history_view[0]!=key:
+                    self._task_history_view=(key,secrets.token_hex(16))
+                self._task_history_probe=observed_history["_epoch"] is not None
+                state["dshTaskHistory"]={k:v for k,v in observed_history.items() if k!="_epoch"}
+                state["dshTaskHistory"]["scope"]=self._task_history_view[1]
+            else:
+                self._task_history_view=None
             if source in ("visual_progress_edit", "visual_progress_stop") and (
                     self._closing or self._visual_selection is not sampled_selection
                     or self._reply_source != source or self.detail is not detail):
@@ -1648,6 +1674,11 @@ class Host:
                     return True
                 return self._ask_dsh_locked(dsh_project.resume_prompt(note[1], text), note, task_goal=text, source=source)
             note = dsh_project.checkpoint(path, project, action, text)
+            if action==dsh_project.DELETE:
+                self._task_history_ticket=None
+                self._task_history_view=None
+                self._task_history_clear_serial+=1
+                self._task_history_probe=True
         except (sqlite3.Error, OSError, ValueError):
             self.phase, self.detail = "error", "请核对档案状态和输入。进度及续办目标各限 800 字。未发送。"
             return True
@@ -1680,9 +1711,22 @@ class Host:
         return (task is not None and self._dsh_task is task and self._dsh_profile is self.assistant
                 and task.project == self.dsh_project and not self._closing)
 
+    def _persist_task_history_locked(self):
+        # A failed SQLite observation write is not a reason to grant, retry,
+        # or delay a model/task. The exact real current turn remains authority.
+        ticket=self._task_history_ticket
+        brief=self._native_text_brief
+        if (ticket is None or brief is None or brief[0] is not ticket.task
+                or brief[2]!=ticket.turn or self.assistant is not self._dsh_profile):
+            return
+        tree=self._native_team_brief
+        team=tree[3] if tree is not None and tree[0] is ticket.task and tree[2]==ticket.turn else None
+        task_history.append(self.assistant,ticket,brief[3],team)
+
     def _dsh_detach_locked(self):
         self._native_text_brief = None
         self._native_team_brief = None
+        self._task_history_ticket = None
         pending = self._local_reply
         if pending is not None and pending.dsh:
             pending.revoked = True
@@ -1695,6 +1739,8 @@ class Host:
         self._dsh_paused = True       # fail closed locally even when the external writer is busy
         self._dsh_speech = self._dsh_taken = None
         stopped = delegation.revoke(self.assistant, task)
+        if stopped and self._task_history_ticket is not None and self._task_history_ticket.task is task:
+            task_history.stopped(self.assistant,self._task_history_ticket)
         self._dsh_detach_locked()
         self._reset_dsh_task(task)
         if stopped:
@@ -1865,6 +1911,8 @@ class Host:
                 # Visible partial projection and a held terminal; a tree
                 # terminal alone never bypasses the existing final-reply gate.
                 self._native_team_brief = [task, turn, self._native_text_serial, None, None]
+            self._task_history_ticket=task_history.begin(profile,task,self._native_text_serial,
+                kind="team" if self._dsh_team_mode else "text",receiver=self._dsh_text_receiver)
             if type(submission) is _TextSubmission:
                 submission.dsh_text_turn = self._native_text_serial
         self.phase, self.detail = "thinking", "正在等待 DSH 文字建议，可撤回本轮显示。"
@@ -1896,6 +1944,7 @@ class Host:
                         stage not in rank or rank[stage] <= rank.get(brief[3][-1], 99)):
                     return
                 brief[3].append(stage)
+                self._persist_task_history_locked()
 
         def team_progress(observation):
             with self.lock:
@@ -1906,6 +1955,7 @@ class Host:
                     return
                 if observation["status"] == "observing":
                     brief[3] = observation
+                    self._persist_task_history_locked()
                 else:
                     brief[4] = observation
 
@@ -1949,6 +1999,7 @@ class Host:
                         self._reply_source, self._dsh_view = "dsh_text_failed", owner
                         if self._native_text_brief and self._native_text_brief[1] is turn:
                             self._native_text_brief[3].append("failed")
+                            self._persist_task_history_locked()
                     self.phase, self.detail = "error", (
                         failure + " 本应用没有自动重试。" if failure else
                         "DSH 未返回完整建议，原因未能确认。请检查运行环境或模型配置。本应用没有自动重试。")
@@ -1957,6 +2008,7 @@ class Host:
                     self._reply_source = "dsh_text_reply"
                     if self._dsh_text_only and self._native_text_brief and self._native_text_brief[1] is turn:
                         self._native_text_brief[3].append("reply")
+                        self._persist_task_history_locked()
                     prefix = ("本机 DSH 对话进程已重启，未接续之前的对话。\n" if getattr(gateway, "restarted", False) is True else "")
                     self.phase, self.detail = "done", prefix + "DSH 文字建议 · " + answer
 
@@ -2036,8 +2088,22 @@ class Host:
         return ""
 
     def command(self, payload):
-        if any(key in payload for key in ("dshTeamMode","dshTeamTurn","team_turn","on_team_progress")):
+        if any(key in payload for key in ("dshTeamMode","dshTeamTurn","team_turn","on_team_progress","dshTaskHistory")):
             return False
+        if set(payload)=={"kind","text"} and self._queue_command_text(payload)=="清除 DSH 任务记录":
+            # Explicit local history deletion. It neither stops the current
+            # task nor sends a model turn; old tickets cannot repopulate history.
+            with self.lock:
+                if self._closing or not isinstance(self.assistant,Assistant) or not task_history.forget(self.assistant,self.dsh_project):
+                    return False
+                self._task_history_ticket=None
+                self._task_history_view=None
+                self._task_history_clear_serial+=1
+                self._task_history_probe=True
+                if self.task is None and self._local_reply is None:
+                    self.phase,self.detail="done","已清除当前档案、当前项目的本机任务观察记录，未发送请求。"
+                    self._reply_source="local_history_cleared"
+                return True
         if self._dsh_team_mode and payload.get("kind")=="text":
             raw = payload.get("text")
             text = re.fullmatch(r"(?ai:dsh)(?:\s(.*))?", raw.strip(), re.DOTALL) if isinstance(raw,str) else None
@@ -2274,6 +2340,8 @@ class Host:
             # Keep the prior receipt addressable for the completed task.
             self._native_text_brief = None
             self._native_team_brief = None
+            self._task_history_ticket = None
+            self._task_history_view = None
             self._receipt_current = False
             prior_progress = (self._displayed_visual_progress
                               if self._reply_source == "visual_progress" and

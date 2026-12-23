@@ -32,11 +32,17 @@ def checkpoint(path, project, action, text=""):
             db.execute("INSERT OR REPLACE INTO dsh_handoff VALUES(?,?,?)",
                        (project, secrets.token_hex(16), text))
             return
+        if action == DELETE:
+            # A user's explicit project forget clears observed task progress
+            # in the same private DB transaction, even without a saved note.
+            db.execute("BEGIN IMMEDIATE")
+            from .task_history import forget_in
+            forget_in(db,project)
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dsh_handoff'").fetchone():
+                db.execute("DELETE FROM dsh_handoff WHERE project=?", (project,))
+            return
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dsh_handoff'").fetchone():
             return None
-        if action == DELETE:
-            db.execute("DELETE FROM dsh_handoff WHERE project=?", (project,))
-            return
         if action != VIEW:
             raise ValueError("Invalid action")
         return db.execute("SELECT revision,body FROM dsh_handoff WHERE project=?", (project,)).fetchone()
