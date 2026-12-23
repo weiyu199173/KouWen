@@ -13,7 +13,7 @@
 
 - Windows 原生候选依赖 Qt 6.8。其[官方支持配置](https://doc.qt.io/qt-6.8/windows.html)从 Windows 10 1809 x64 起；早于 1809 的 Windows 10 不在这个依赖的官方范围内。记录这个缺口，不把候选依赖的最低要求写成已经达成的产品兼容结论。
 - macOS 采用 AppKit / WKWebView；坐标空间需要与 AX 运行时核对。每个必验版本/架构要单独记录，不能用 macOS 15 代替 14，也不能用 Windows Server 代替 Win10 客户端。
-- Linux 可运行契约、权限与本机网页联调；不能出具原生 GUI 资格报告。
+- Linux 源码浮球：见 [Linux 原生浮球](linux-overlay.md)。X11/XWayland 透明窗口与 Linux 看屏、输入和 R7 平台验收分别记录。
 
 ## 专用 QA 机器：先锁定正确的源码环境
 
