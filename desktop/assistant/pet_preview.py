@@ -5,7 +5,7 @@ import threading
 import time
 from desktop.assistant import delegation
 
-SCOPE_KINDS=frozenset('dsh_scope_'+s for s in ('prepare','read','grant','step','discard','presence'))
+SCOPE_KINDS=frozenset('dsh_scope_'+s for s in ('prepare','read','grant','step','discard','presence','pair_decide'))
 
 
 @dataclass(eq=False)
@@ -20,6 +20,7 @@ class Attempt:
     started: bool=False
     scope: object=None
     local_only: bool=False
+    visual_terminal: str|None=None  # sanitized proven same-attempt terminal, never a permission
 
     def can_review_again(self):
         return self.local_only and (self.scope is None or not self.scope.used) and self.status in ('expired', 'cancelled')
@@ -80,11 +81,14 @@ class PetPreview:
         if not self.enabled or not self.matches(h,t):return None
         a=self.current(h,t)
         view = dict(taskId=t.task_id, revision=t.revision, status=a.status if a else 'ready')
+        if a and a.visual_terminal in ('user_verified','unknown','unverified'):
+            view['visualTerminal']=a.visual_terminal
         if a and a.can_review_again() and delegation.allow_followup(h.assistant, t):
             view['canReviewAgain'] = True
         if self._platform is not None:
             view['scopeAvailable'] = True
             view['scopeModes'] = sorted(self.modes)
+            if self._platform.point_then_input is True:view['pointThenInput']=True
         return view
 
     def command(self,h,p):

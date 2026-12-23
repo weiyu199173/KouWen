@@ -107,6 +107,11 @@
         return {...make('dsh',t.taskId,t.revision,status,title,description),turn:f.turn};
       }
       if(p&&p.taskId===t.taskId&&p.revision===t.revision&&known(preview,p.status)){
+        const visualTerminal={user_verified:['用户已另行核实本轮目标达成；不代表其他任务完成。',true],
+          unknown:['输入可能已发生；结果未核实，请先检查原窗口，不要重试。',true],
+          unverified:['本轮未核实目标达成；若曾投递，请先核对原窗口，不要重试。',true]};
+        if(['scoped','cancelled'].includes(p.status)&&known(visualTerminal,p.visualTerminal))
+          return card('visual-'+p.visualTerminal,visualTerminal[p.visualTerminal]);
         if(p.status==='ready'&&s.replySource==='dsh_text_reply'&&s.phase==='done')
           return card('text-reply',['文字答复已返回；不是工具或电脑操作回执。',true]);
         return card(p.status,preview[p.status]);

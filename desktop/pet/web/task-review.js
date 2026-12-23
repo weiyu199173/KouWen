@@ -243,7 +243,9 @@
   // The owner view alone can read the short private grant. Shared polling
   // carries no scope, picture, suggestion or reusable permission.
   let permission=null,permissionEpoch=0,permissionTimer=null,permissionBusy=false,scopeTimer=null,scopeUntil=0,expiryKey=null;
+  let pairReview=null;
   function clearPermission(){
+    pairReview?.clear();
     if(scopeTimer!==null)clearTimeout(scopeTimer);scopeTimer=null;scopeUntil=0;expiryKey=null;
     ++permissionEpoch;permission=null;permissionBusy=false;if(permissionTimer!==null)clearTimeout(permissionTimer);permissionTimer=null;
     const img=$('dsh-scope-image');if(img){img.removeAttribute?.('src');img.hidden=true}
@@ -326,6 +328,31 @@
     if(x.outcome==='needs_user')return '本轮需要澄清，目标尚未核实。';
     return '目标尚未核实。';
   }
+  function renderPairReview(){
+    if(!pairReview&&window.XukongPointPairReview){
+      const nodes={root:$('dsh-point-pair'),notice:$('dsh-point-pair-notice'),
+        confirm:$('dsh-point-pair-confirm'),decline:$('dsh-point-pair-decline'),
+        images:['speaking','current'].map(role=>({img:$('dsh-point-pair-'+role),label:$('dsh-point-pair-'+role+'-label')}))};
+      if(nodes.root&&nodes.notice&&nodes.confirm&&nodes.decline&&nodes.images.every(n=>n.img&&n.label)){
+        pairReview=window.XukongPointPairReview.attach(nodes,()=>({
+          active:!!scopeUntil&&performance.now()<scopeUntil,visible:visible(),owned:owned(),
+          owner:local,epoch:permissionEpoch,busy:permissionBusy,scope:permission,bound}), (choice,owner,priorEpoch)=>{
+          if(!owned()||permissionBusy||local!==owner||permissionEpoch!==priorEpoch||expirePermission())return;
+          const epoch=++permissionEpoch;
+          if(permissionTimer!==null)clearTimeout(permissionTimer);permissionBusy=true;
+          permission={...permission,phase:'point_review_pending',image:null,pointReview:null};
+          drawPermission();
+          send('dsh_scope_pair_decide',{...owner.id,offerId:owner.token,...choice},ack=>{
+            if(!owned()||local!==owner||epoch!==permissionEpoch)return;
+            permissionBusy=false;
+            if(ack!=='accepted'){lostScope();return}
+            drawPermission();pollScope(true);
+          });
+        });
+      }
+    }
+    pairReview?.render();
+  }
   function drawPermission(){
     const box=$('dsh-scope');if(!box)return;
     box.hidden=!owned();
@@ -346,39 +373,46 @@
       else if(x.phase==='accepted')what='本机已收到本次许可，不代表已看见、已发送或执行成功。';
       else if(x.phase==='step')what='以下是待核对的单步提议；不是操作回执。';
       else if(x.phase==='finished')what='本轮已结束。'+scopeBrief(bound)+'已发送或已提交的内容不会被撤回。';
-      else if(x.phase==='local_viewed')what='已取得一张本机整屏；没有网络发送或输入。';
+      else if(x.phase==='local_viewed')what=x.ownedWindowOnly?'已取得一张本机自有测试窗；没有网络发送或输入。':'已取得一张本机整屏；没有网络发送或输入。';
       else if(x.phase==='unavailable')what='本次通道不可用。若已发出数据或逐步核准过输入，结果可能未知；先核实，不要重发或重试。';
       else if(x.phase==='disconnected')what='本机核对页失联，许可已停。已发送的不能撤回，输入结果不明时先核实，不要重试。';
       else if(x.phase==='expired')what='许可已过期，不能继续，已发送的请求不能撤回。';
       else what='本次已停止或等待本机核对，未确认结果。';
       msg='项目：'+(x.project??'默认项目')+' · 委托 '+x.taskId+' · 修订 '+x.revision+'。本次目标：'+x.goal+'。'+
         (x.originalGoal!==x.goal?'同时作为上下文的原目标：'+x.originalGoal+'。':'')+
-        '范围：整个已绑定显示器，可能含其他窗口和通知，不是只发单窗；若只允许指定窗口或区域，不要批准。'+target+'。'+scopes[x.mode]+'。'+
+        (x.ownedWindowOnly===true?'范围：仅本次专属虚构自有测试窗口，不是用户桌面。':'范围：整个已绑定显示器，可能含其他窗口和通知，不是只发单窗；若只允许指定窗口或区域，不要批准。')+target+'。'+scopes[x.mode]+'。'+
         (x.mode==='local'?'无接收方，不调用模型，不产生模型费用。':
          (x.recipient?'接收方 '+x.recipient+'；本次同时允许 '+(x.routePaths||[]).join('、')+
            '。Files 可先上传（原 SDK 请求 7 天后过期，不保证届时删除）；Messages 可引用文件或在同一服务内联同图。':'正式云通道已关闭。原 SDK 的 DeepSeek 接口包括 api.deepseek.com/models（凭据查询模型列表）、/anthropic/v1/files 与 /anthropic/v1/messages；本次不准向其发出请求。')+
-          '范围包括整屏图、目标及本轮动作历史、服务识别字段；正式服务可能留存及计费，不能保证删除、免费或撤回。')+
+          (x.ownedWindowOnly===true?'范围包括测试窗口当前图、后续独立新图、目标及本轮动作历史；先前本机指认两图不外发。':'范围包括整屏图、目标及本轮动作历史、服务识别字段；正式服务可能留存及计费，不能保证删除、免费或撤回。'))+
         '核对票最长 30 秒；确认后最多 90 秒，不续期。原核对页须保持可见，不必一直聚焦；关页或失联即停止新增操作。'+what+
         (x.uncertainInput===true?' 此笔输入可能已执行，最终回执不确定；先在原目标核实，不要重试。':'')+
         (x.action?' 模型提议（不是授权）：'+proposalText(x.action):'');
     }
     if(x?.mode==='point'&&!['expired','disconnected','cancelled','lost'].includes(x.phase)){
       const note={selecting:'只核对现有来源。',offered:'本次专用于指认，不是改口；确认后请指向测试窗并说“这个”。',
-        accepted:'请指给我看。',point_shown:'左图：说话时（红圈是记录到的窗内指针候选位置）；右图：后续当前观察。未操作。',
+        accepted:'请指给我看。',point_review:'请确认两图的角色和来源。仅本机核对。',
+        point_review_pending:'正在核对你的选择，尚未确认。',point_handoff_closing:'正在结束本次指认声音采样，尚未允许输入。',point_review_declined:'本机双图已拒绝，未发送、未操作。',
+        point_shown:x.pointReviewOutcome==='confirmed_local_only'?'两幅图已本机确认；没有外发或操作。可另行明确核对输入范围。':'左图：说话时（红圈是记录到的窗内指针候选位置）；右图：后续当前观察。未操作。',
         point_missing:'我没有足够资料确认你指的地方。本轮已停，请重新准备并核对同一测试窗和许可后再指。',unavailable:'来源不可用，请重新核对。'};
       msg='本次目标：'+(x.goal||'')+'。只核对指定测试窗口；仅使用已另行许可的专用声音采样时段、窗内指针和既有测试画面。'+
           '本机最多暂存四张缩略图，许可最长15秒，退出清除；不开麦、不另抓屏、不外发、不点击。'+(note[x.phase]||'请等待当前核对。');
     }
     const detail=$('dsh-scope-detail');if(detail)detail.textContent=box.hidden?'':msg;
     const img=$('dsh-scope-image');
-    if(img){img.alt=x?.mode==='point'?'左：说话时，红圈为窗内指针；右：当前观察':'本次已获准的整屏缩略图（仅本窗）';if(!box.hidden&&typeof x?.image==='string'&&/^data:image\/png;base64,[A-Za-z0-9+/=]{1,360000}$/.test(x.image)){
+    if(img){img.alt=x?.mode==='point'?'左：说话时，红圈为窗内指针；右：当前观察':x?.ownedWindowOnly===true?'本次自有测试窗缩略图（仅本窗）':'本次已获准的整屏缩略图（仅本窗）';if(!box.hidden&&typeof x?.image==='string'&&/^data:image\/png;base64,[A-Za-z0-9+/=]{1,360000}$/.test(x.image)){
       img.src=x.image;img.hidden=false;
     }else{img.removeAttribute?.('src');img.hidden=true}}
-    for(const action of ['point','local','send','input','grant','accept','decline']){
+    for(const action of ['point','point-pair-optin','local','send','input','grant','accept','decline']){
       const b=$('dsh-scope-'+action);if(!b)continue;
-      const selecting=Object.hasOwn(scopes,action);
-      const allowed=Array.isArray(view?.scopeModes)&&view.scopeModes.includes(action);
-      b.hidden=box.hidden||['lost','disconnected'].includes(x?.phase)||(selecting&&!allowed)||(selecting?!!x&&['accepted','step','observation','finished'].includes(x.phase):
+      const mode=action==='point-pair-optin'?'point':action;
+      const selecting=Object.hasOwn(scopes,mode);
+      const allowed=Array.isArray(view?.scopeModes)&&view.scopeModes.includes(mode);
+      const handoffRequired=view?.pointThenInput===true;
+      const referenceReady=x?.mode==='point'&&x.phase==='point_shown'&&x.pointReviewOutcome==='confirmed_local_only'&&!!x.scopeId;
+      b.hidden=box.hidden||['lost','disconnected'].includes(x?.phase)||(selecting&&!allowed)||
+                       (handoffRequired&&(action==='point'||action==='input'&&!referenceReady))||
+                       (selecting?!!x&&['accepted','step','observation','finished','point_review','point_review_pending','point_handoff_closing'].includes(x.phase):
                        action==='grant'?x?.phase!=='offered':x?.phase!=='step'||!x?.actionId);
       b.disabled=permissionBusy;
       if(action==='accept'&&x?.action)b.textContent=x.action.action==='done'?'我另行核实本轮目标达成':'仅允许这一步，随后切回原窗口';
@@ -397,14 +431,15 @@
         const kind=selecting?'prepare':action==='grant'?'grant':'step';
         if(selecting){if(scopeTimer!==null)clearTimeout(scopeTimer);scopeTimer=null;scopeUntil=0;expiryKey=null;permission=null}
         drawPermission();
-        const p={...owner.id,offerId:owner.token,...(selecting?{mode:action}:kind==='grant'?{scopeId:x.scopeId}:
+        const p={...owner.id,offerId:owner.token,...(selecting?{mode,...(action==='point-pair-optin'?{pointReviewOptIn:true}:{}),
+                    ...(action==='input'&&handoffRequired?{referenceScopeId:x.scopeId}:{})}:kind==='grant'?{scopeId:x.scopeId}:
                       {scopeId:x.scopeId,actionId:x.actionId,accept:action==='accept'})};
         send('dsh_scope_'+kind,p,(ack,offer)=>{
           if(!owned()||local!==owner||epoch!==permissionEpoch)return;
           permissionBusy=false;
           if(ack!=='accepted'){lostScope();return}
           if(selecting){
-            if(!same(offer,bound)||offer.mode!==action||typeof offer.scopeId!=='string'||!/^[a-f0-9]{32}$/.test(offer.scopeId)){
+            if(!same(offer,bound)||offer.mode!==mode||typeof offer.scopeId!=='string'||!/^[a-f0-9]{32}$/.test(offer.scopeId)){
               lostScope();return
             }
             receiveScope(offer,started);
@@ -418,6 +453,7 @@
         });
       };
     }
+    renderPairReview();
   }
   function drawDshPreview(id,state,command){
     const next=id&&same(id,state)&&Object.hasOwn(stages,state.status)?id:null;

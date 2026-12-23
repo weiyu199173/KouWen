@@ -489,3 +489,25 @@ test('native progress rejects malformed or older events and does not multiply ta
   h.feed(state(['accepted','hidden_reasoning'],3));
   assert.equal(h.view().records.length,1);assert.equal(h.view().records[0].turn,2);
 });
+
+test('exact original visual terminal survives UI-only dismissal of scope; no inherited success',()=>{
+  const h=harness();
+  const visual=(n,status,visualTerminal,revision=1)=>dsh(n,status,revision,{
+    dshPreview:{taskId:id(n),revision,status,visualTerminal}
+  });
+  h.feed(visual(1,'scoped','user_verified'));
+  const fixed=h.view().records[0];
+  assert.equal(fixed.status,'visual-user_verified');
+  assert.equal(fixed.fixed,true);
+  assert.match(fixed.summary,/另行核实本轮目标/);
+  h.feed(visual(1,'cancelled','user_verified'));
+  assert.equal(h.m.select(fixed.key).status,'visual-user_verified');
+  h.feed(visual(2,'ready','user_verified'));
+  assert.equal(h.view().records.find(c=>c.taskId===id(2)).status,'ready');
+  h.feed(visual(2,'scoped','unknown'));
+  const unknown=h.view().records.find(c=>c.taskId===id(2));
+  assert.equal(unknown.status,'visual-unknown');assert.equal(unknown.fixed,true);
+  assert.match(unknown.summary,/可能已发生.*不要重试/);
+  h.feed({...visual(2,'scoped','user_verified'),dshTask:{taskId:id(3),revision:1,paused:false}});
+  assert.notEqual(h.view().records.find(c=>c.taskId===id(3))?.status,'visual-user_verified');
+});

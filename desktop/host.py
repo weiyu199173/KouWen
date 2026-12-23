@@ -55,6 +55,7 @@ WEB = Path(__file__).parent / "pet" / "web"
 ASSETS = {"/": ("index.html", "text/html"), "/pet.css": ("pet.css", "text/css"),
           "/pet.js": ("pet.js", "text/javascript"), "/bridge.js": ("bridge.js", "text/javascript"),
           "/task-review.js": ("task-review.js", "text/javascript"),
+          "/point-pair-review.js": ("point-pair-review.js", "text/javascript"),
           "/task-briefing.js": ("task-briefing.js", "text/javascript"),
           "/pet-interaction.css": ("pet-interaction.css", "text/css"),
           "/visual-refresh.css": ("visual-refresh.css", "text/css"),

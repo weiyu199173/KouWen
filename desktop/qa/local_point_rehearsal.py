@@ -55,7 +55,7 @@ class FixtureBoard:
                 Bounds(start,time.monotonic_ns()))
 
 
-def run(self_check, *, native_runner=None):
+def run(self_check, *, native_runner=None, pair=False):
     stop=threading.Event()
     counts={'existing_board_renders':0,'borrowed_images':0,'real_screen_open':0,'device_input_lease':0}
     board=FixtureBoard()
@@ -126,7 +126,7 @@ def run(self_check, *, native_runner=None):
                 try:
                     if self_check:
                         f=Path(tmp)/'pet-local-session.json'
-                        f.write_text(json.dumps(dict(expected='awaiting_permissions',origin=server.origin,key=server.token,mode='scope-point')))
+                        f.write_text(json.dumps(dict(expected='awaiting_permissions',origin=server.origin,key=server.token,mode='scope-point-pair' if pair else 'scope-point')))
                         f.chmod(0o600)
                         subprocess.run(['node',str(Path(__file__).resolve().parents[1]/'pet/tests/support/dsh_preview_pages.cjs'),str(f)],
                                        check=True,timeout=22,stdout=subprocess.DEVNULL)
@@ -152,6 +152,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     mode=p.add_mutually_exclusive_group(required=True)
     mode.add_argument('--serve',action='store_true',help='explicitly serve a transient synthetic original-pet exercise for up to 120s')
+    mode.add_argument('--pair-self-check',action='store_true',help='actual original private page and local pair ACK/confirmation via isolated synthetic sources')
     mode.add_argument('--self-check',action='store_true',help='exercise the same private pet and local HTTP with a controlled DOM')
     mode.add_argument('--native',action='store_true',help='Linux 原生浮球中的隔离演练（不是实际声源、指针、模型或屏幕）')
     args=p.parse_args()
@@ -167,7 +168,7 @@ def main():
             try:return ready(server)
             finally:
                 if GLib.MainContext.default().find_source_by_id(timer):GLib.source_remove(timer)
-    try:run(args.self_check,native_runner=runner)
+    try:run(args.self_check or args.pair_self_check,native_runner=runner,pair=args.pair_self_check)
     except KeyboardInterrupt:print('已关闭本机演练。')
 
 if __name__=='__main__':main()
