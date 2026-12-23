@@ -12,6 +12,7 @@ import time
 from desktop.assistant import Assistant,delegation,dsh_project
 from desktop.host import Host,_TextSubmission
 from desktop.voice.controller import VoiceController,DICTATION_SECONDS
+from desktop.voice.dictation_diagnostics import DictationDiagnostics
 from desktop.voice.local_asr import LocalASR
 from desktop.voice.mic import Capture
 
@@ -54,16 +55,36 @@ class LocalVoiceRootGate:
         self._capture=None
         self._rec_deadline=self._review_deadline=None
         self._offered=self._taken=self._birth=None
+        # Historical, data-free milestones survive cancellation/cleanup.
+        self._mic_requested=False
+        self._draft_generated=False
+        self._draft_taken=False
+        self._root_confirmed=False
+        self._rejection=None
 
         def forbidden(_):
             # There is NO ambient listening or alternate microphone path here.
             raise PermissionError("only explicitly opened one-shot dictation")
 
+        self.quality=DictationDiagnostics()
         self.voice=VoiceController(forbidden,asr.decode_pcm16,None,None,
-            start_dictation_capture=self._open,deliver_dictation=self._offer)
+            start_dictation_capture=self._open,deliver_dictation=self._offer,dictation_diagnostics=self.quality)
         with host.lock:
             if not self._idle() or host.voice is not None:raise ValueError("initial Host changed")
             host.voice=self.voice
+
+    def diagnosis(self):
+        """Fixed local milestones only: no identifiers, utterance or errors."""
+        with self._guard:
+            v=self.voice.view()
+            capture=self._capture
+            rate=getattr(getattr(capture,'_conversion',None),'rate',None)
+            return dict(mic_requested=self._mic_requested,mic_started=self._started,capture_opened=capture is not None,
+                source_rate=rate if type(rate) is int and 16000<=rate<=96000 else None,
+                timed_armed=getattr(capture,'_timed_scope',None) is not None,
+                draft_generated=self._draft_generated,draft_taken=self._draft_taken,
+                root_confirmed=self._root_confirmed,voice_stage=v['stage'],
+                rejection=self._rejection,quality=self.quality.snapshot())
 
     def _same_host(self):
         h=self.host
@@ -125,6 +146,8 @@ class LocalVoiceRootGate:
             self.host._voice_draft=draft
             self.host._draft_dsh_witness=self.host._dsh_taken=self.host._voice_draft_publication=None
             self._offered=draft
+            self._draft_generated=True
+            self._rejection=None
             self._review_deadline=time.monotonic()+self.REVIEW_SECONDS
             return True
 
@@ -152,7 +175,9 @@ class LocalVoiceRootGate:
                     or self._taken is None or self._offered is not self._taken
                     or type(payload['voiceDraftId']) is not str or payload['voiceDraftId']!=self._taken['id']
                     or h._voice_draft is not None or self._birth is not None
-                    or not self._review_current()):return False
+                    or not self._review_current()):
+                self._rejection='confirm_refused'
+                return False
             # Before the DB write, consume the local draft. Never retry an
             # unknown start or a failed bind. No ASR text is retained here.
             self._offered=self._taken=None
@@ -170,10 +195,13 @@ class LocalVoiceRootGate:
                     raise PermissionError("local root not accepted by dedicated batch")
                 if type(payload) is _TextSubmission:
                     payload.dsh_display=dict(taskId=task.task_id,revision=task.revision)
+                self._root_confirmed=True
+                self._rejection=None
                 h.phase,h.detail="done","本机听写已由你核对，虚构任务已建立。尚未调用模型、发送图像或操作；请另行核对本次范围。"
                 return True
             except Exception:
                 self._birth=None
+                self._rejection='birth_refused'
                 self._cancelled.set()
                 if task is not None:
                     # A local failed bind must never leave an authorized root.
@@ -197,9 +225,15 @@ class LocalVoiceRootGate:
                 draft=self._offered
                 if (set(payload)!={'kind','draftId'} or draft is None or self._taken is not None
                         or self.host._voice_draft is not draft or payload['draftId']!=draft['id']
-                        or not self._review_current()):return False
-                if self.host.take_voice_draft(draft['id']) is not True:return False
+                        or not self._review_current()):
+                    self._rejection='take_refused'
+                    return False
+                if self.host.take_voice_draft(draft['id']) is not True:
+                    self._rejection='take_refused'
+                    return False
                 self._taken=draft
+                self._draft_taken=True
+                self._rejection=None
                 return True
         if kind=='voice_capture':
             if (set(payload)!={'kind','enabled','captureRevision'}
@@ -212,12 +246,17 @@ class LocalVoiceRootGate:
                     self.cancel()
                 return True
             with self._guard,self.host.lock:
+                self._mic_requested=True
                 if (self._started or not self._idle() or self.host.voice is not self.voice
-                        or self.voice.view()['captureRevision']!=payload['captureRevision']):return False
+                        or self.voice.view()['captureRevision']!=payload['captureRevision']):
+                    self._rejection='mic_refused'
+                    return False
                 self._started=True
                 self._rec_deadline=time.monotonic()+DICTATION_SECONDS
                 if self.voice.start_dictation() is not True:
+                    self._rejection='mic_refused'
                     self._cancelled.set();return False
+                self._rejection=None
                 return True
         return None
 

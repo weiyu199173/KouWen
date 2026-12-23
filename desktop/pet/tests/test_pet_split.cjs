@@ -643,3 +643,44 @@ test('dedicated local voice root retains only taken draft in same composer, expl
   const f=fixture();f.observe({...state,voiceDraft:null});f.click('pet-keyboard');f.$('message').value=goal;
   f.$('composer').onsubmit({isTrusted:true,preventDefault(){}});assert.equal(f.commands.length,0,'bare typed target cannot start dedicated voice root');
 });
+
+test('dedicated guide reveals actual released draft from collapsed orb without automatic take or send',()=>{
+  const f=fixture(),{$}=f;
+  const goal='点击虚构按钮并核对',state={phase:'idle',dshTask:null,localVoiceRoot:true,localVoiceGoal:goal,
+    localVoiceStarted:true,voice:{available:true,active:false,stage:'off',captureRevision:3,hint:'已生成听写草稿'},
+    localVoiceGuide:{stage:'waiting_mic',remainingSeconds:148,rehearsal:true},voiceDraft:null};
+  f.observe(state);assert.equal($('panel').hidden,true);
+  assert.match($('voice-card-text').textContent,/无Key/);
+  assert.match($('voice-card-text').textContent,/148 秒/);
+  const draft={id:'b'.repeat(24),text:'实际听写的虚构文字'};
+  f.observe({...state,voiceDraft:draft,localVoiceGuide:{stage:'draft_ready',remainingSeconds:130,rehearsal:true}});
+  assert.equal($('panel').hidden,false);assert.equal($('panel').dataset.petView,'keyboard');
+  assert.equal($('voice-draft').hidden,false);
+  assert.match($('local-voice-guide').textContent,/填入听写/);
+  assert.notEqual(f.doc.activeElement,$('message'));
+  assert.equal(f.commands.length,0);
+  f.click('keyboard-close');
+  f.observe({...state,voiceDraft:draft,localVoiceGuide:{stage:'draft_ready',remainingSeconds:129,rehearsal:true}});
+  assert.equal($('panel').hidden,true,'no auto reopening the same draft');
+  f.click('pet-keyboard');f.click('use-voice-draft');f.commands.at(-1).hostAck('accepted');
+  f.click('local-voice-fix-goal');
+  assert.equal(f.commands.length,1);
+  $('composer').onsubmit({isTrusted:true,preventDefault(){}});
+  assert.equal(f.commands.length,2);
+  assert.equal(f.commands.at(-1).detail.voiceDraftId,draft.id);
+  f.commands.at(-1).hostAck('accepted',{dshDisplay:{taskId:'a'.repeat(32),revision:1}});
+  assert.equal($('panel').dataset.petView,'keyboard','no visual detail activation in local rehearsal');
+});
+
+test('same dedicated real local root ACK shows original detail but sends no approval',()=>{
+  const f=fixture(),{$}=f,goal='点击虚构按钮';
+  const state={phase:'idle',dshTask:null,localVoiceRoot:true,localVoiceGoal:goal,
+    localVoiceStarted:true,voice:{available:true,active:false,stage:'off',captureRevision:3,hint:'草稿'},
+    localVoiceGuide:{stage:'draft_ready',remainingSeconds:100,rehearsal:false},
+    voiceDraft:{id:'c'.repeat(24),text:'真实听写'}};
+  f.observe(state);f.click('use-voice-draft');f.commands.at(-1).hostAck('accepted');
+  f.click('local-voice-fix-goal');$('composer').onsubmit({isTrusted:true,preventDefault(){}});
+  f.commands.at(-1).hostAck('accepted',{dshDisplay:{taskId:'d'.repeat(32),revision:1}});
+  assert.equal($('panel').dataset.petView,'detail');
+  assert.equal(f.commands.length,2);
+});

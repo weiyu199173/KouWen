@@ -41,7 +41,7 @@
 #panel[data-pet-view=keyboard]{width:286px}
 #panel[data-pet-view=keyboard] #panel-scroll{padding:8px 10px 7px}
 #panel[data-pet-view=keyboard] header{display:none}
-#panel[data-pet-view=keyboard] #conversation-view > :not(#composer):not(#keyboard-receipt):not(#keyboard-detail):not(#keyboard-close):not(#voice-draft){display:none!important}
+#panel[data-pet-view=keyboard] #conversation-view > :not(#composer):not(#keyboard-receipt):not(#keyboard-detail):not(#keyboard-close):not(#voice-draft):not(#local-voice-guide){display:none!important}
 #panel[data-pet-view=keyboard] #panel-scroll > :not(#conversation-view):not(#notice){display:none!important}
 #panel[data-pet-view=keyboard] #composer label{font-size:11px;margin:0}
 #panel[data-pet-view=keyboard] #panel-controls,#panel[data-pet-view=settings] #panel-controls,#panel[data-pet-view=tasks] #panel-controls{display:none!important}
@@ -94,3 +94,5 @@ body[data-appearance-reduce=true] .pet-brief{transition:none!important}
 #dsh-point-pair-images figure{min-width:0;margin:0}
 #dsh-point-pair-images figcaption{margin:0 0 4px;font-size:11px}
 #dsh-point-pair-images img:not([hidden]){display:block;width:100%;max-width:240px;height:auto;object-fit:contain}
+
+#local-voice-guide{font-size:11px;line-height:1.4;margin:4px 0;color:inherit;overflow-wrap:anywhere}

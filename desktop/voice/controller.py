@@ -17,6 +17,7 @@ from .weak_wake_review import WeakWakeReview
 from .mic import MicrophoneDriverUnavailable, MicrophoneUnavailable
 from .local_asr import ASRError
 from .local_kws import KWSError
+from .dictation_diagnostics import DictationDiagnostics
 
 FRAME_SAMPLES = 480
 MIN_VOICED = 4
@@ -130,7 +131,10 @@ class VoiceController:
     def __init__(self, start_capture, decode, deliver, stop_task, *, detect_wake=None, clock=time.monotonic,
                  engineering_review=None, start_dictation_capture=None, deliver_dictation=None,
                  deliver_passive=None, withdraw_passive=None, bind_passive_stop=None, timeline=None, preview_factory=None,
-                 bind_dsh_onset=None):
+                 bind_dsh_onset=None, dictation_diagnostics=None):
+        if dictation_diagnostics is not None and type(dictation_diagnostics) is not DictationDiagnostics:
+            raise TypeError("expected optional local content-free diagnostics")
+        self._dictation_diagnostics = dictation_diagnostics
         self._preview_factory = preview_factory
         self._partial = ""
         self._instruction_prompt = None
@@ -300,6 +304,12 @@ class VoiceController:
                 self._stage, self._hint = "releasing", "已停用语音指令，正在等待麦克风关闭。"
             return self._thread
 
+    def _diagnose(self, method, *args, **kwargs):
+        # Optional aggregate observation, never an authority or decision.
+        if self._dictation_diagnostics is not None:
+            try:getattr(self._dictation_diagnostics, method)(*args, **kwargs)
+            except Exception:pass  # no diagnostic fault may alter original dictation
+
     def start_dictation(self):
         """A visible trusted local press; open one fresh review-only capture.
 
@@ -320,12 +330,14 @@ class VoiceController:
             self._control_revision += 1
             event = self._signal = threading.Event()
             self._stage, self._hint = "dictation_starting", "正在打开本次听写的本机麦克风。"
+            self._diagnose("begin", level=LEVEL, min_voiced=MIN_VOICED, tail_frames=FOLLOW_SILENT_END)
             self._thread = threading.Thread(target=self._run_dictation, args=(event, now), daemon=True,
                                             name="xukong-one-local-dictation")
             try:
                 self._thread.start()
             except RuntimeError:
                 self._stage, self._hint = "error", "未能启动本次听写。"
+                self._diagnose("finish", "device_open_failed", release_known=None)
                 return False
             return True
 
@@ -339,6 +351,8 @@ class VoiceController:
         close_attempted = False
         closed = True
         stage, hint = "off", "本次听写超时，未生成草稿。"
+        diagnostic_phase, diagnostic_result = "opening", "deadline"
+        self._diagnose("phase", diagnostic_phase)
         try:
             if not self._dictation_live(event, pressed_at):
                 return
@@ -346,39 +360,54 @@ class VoiceController:
             if type(candidate) is not Capture:
                 raise TypeError("听写要求本机带时间凭证的录音。")
             capture, closed = candidate, False
+            self._diagnose("configured_rate", getattr(capture._conversion,"rate",None))
             with self._lock:
                 self._capture = capture
                 if not self._dictation_live(event, pressed_at):
                     return
+            diagnostic_phase = "arming"
+            self._diagnose("phase", diagnostic_phase)
             scope = capture.arm_timed()
+            self._diagnose("timed_rate", scope.input_rate)
             with self._lock:
                 if not self._dictation_live(event, pressed_at):
                     return
                 self._stage, self._hint = "dictation", "请说一句话。只生成待核对的文字，不会执行或发送。"
+            diagnostic_phase = "listening"
+            self._diagnose("phase", diagnostic_phase)
             buffer = Utterances(followup=True)
             while self._dictation_live(event, pressed_at):
                 frame = capture.read_timed(scope, timeout=.05)
                 if not self._dictation_live(event, pressed_at):
                     return  # a late frame cannot complete the turn
                 if frame is None:
+                    self._diagnose("missing_poll")
                     continue  # a missing frame cannot supply terminal silence
                 if not frame.end_s - scope.floor_s < DICTATION_SECONDS:
+                    diagnostic_result = "timed_window_expired"
                     return
+                self._diagnose("observe", frame.pcm)
                 if not buffer.frames and not frame.end_s - scope.floor_s < DICTATION_ONSET_S:
+                    diagnostic_result = "no_onset"
                     hint = "没有在本次听写窗口内听到开头，未生成草稿。"
                     return
                 pcm = buffer.feed(frame.pcm)
                 if buffer.discard:
+                    diagnostic_result = "utterance_limit"
                     hint = "本次听写过长，已丢弃整句，未生成部分草稿。"
                     return
                 if pcm:
                     break
             else:
                 return
+            diagnostic_phase = "sealing"
+            self._diagnose("phase", diagnostic_phase)
             capture.seal_timed(scope)
             with self._lock:
                 if self._dictation_live(event, pressed_at):
                     self._stage, self._hint = "dictation_finishing", "听写录音已结束，正在释放麦克风。"
+            diagnostic_phase = "releasing"
+            self._diagnose("phase", diagnostic_phase)
             close_attempted = True
             capture.close()  # no decoder use until the exact capture has closed
             closed = True
@@ -387,6 +416,8 @@ class VoiceController:
                 if not self._dictation_live(event, pressed_at):
                     return
                 self._stage, self._hint = "dictation_decoding", "麦克风已关闭，正在本机转成文字。"
+            diagnostic_phase = "decoding"
+            self._diagnose("phase", diagnostic_phase)
             spoken = self._decode(pcm)
             del pcm
             if (type(spoken) is not str or len(spoken) > 2000
@@ -394,16 +425,29 @@ class VoiceController:
                 spoken = ""
             if not self._dictation_live(event, pressed_at):
                 return
+            diagnostic_phase = "publishing"
+            self._diagnose("phase", diagnostic_phase)
+            diagnostic_result = "asr_empty" if not spoken.strip() else "draft_refused"
             try:
                 if spoken.strip() and self._publish_dictation(spoken.strip(), event, pressed_at):
+                    diagnostic_result = "draft_ready"
                     hint = "已生成听写草稿，请核对后发送。"
                 elif self._dictation_live(event, pressed_at):
                     hint = "没有生成听写草稿，请再试一次。"
             except Exception:
+                diagnostic_result = "draft_publish_failed"
                 stage, hint = "error", "听写草稿交接未确认，请查看草稿区；不会自动发送。"
         except MicrophoneTeardownError:
+            diagnostic_result = "release_unknown"
             closed = False
-        except Exception:
+        except Exception as error:
+            if isinstance(error, MicrophoneDriverUnavailable):diagnostic_result = "driver_unavailable"
+            elif isinstance(error, MicrophoneSessionExpired):diagnostic_result = "deadline"
+            else:
+                diagnostic_result = {"opening":"device_open_failed", "arming":"timed_arm_rejected",
+                    "listening":"timed_frame_rejected", "sealing":"seal_rejected",
+                    "releasing":"release_unknown", "decoding":"asr_failed",
+                    "publishing":"draft_publish_failed"}.get(diagnostic_phase,"unexpected_failure")
             stage, hint = "error", "本次听写的录音无法核验，或本机识别未完成，未生成草稿。"
         finally:
             if capture is not None and not close_attempted:
@@ -421,6 +465,9 @@ class VoiceController:
                     self._capture = None
                     self._stage = "off" if event.is_set() else stage
                     self._hint = "麦克风已关闭。" if event.is_set() else hint
+            if not closed:diagnostic_result = "release_unknown"
+            elif event.is_set():diagnostic_result = "withdrawn"
+            self._diagnose("finish", diagnostic_result, release_known=closed if capture is not None else None)
 
     def _publish_dictation(self, text, event, pressed_at):
         # Never hold the controller lock while calling the trusted sink. It

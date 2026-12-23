@@ -16,7 +16,42 @@
   let dshTask=null, composerDsh=null, composerDshBound=false, composerVoice=null, composerDraftDsh=null, dshStopPress=null;
   // Dedicated local one-shot speech-root mode only. A taken draft ID
   // survives manual edits in this SAME composer, never another page or panel.
-  let localVoiceGoal=null,localVoiceProof=null;
+  let localVoiceGoal=null,localVoiceProof=null,localGuide='',localRehearsal=false,localDraftSeen=null;
+  const localStages=Object.freeze({
+    waiting_mic:'请点小球展开快捷按钮，再亲自点麦克风。短说「点击按钮」，不要一次念完整目标。',
+    mic_starting:'正在打开本机麦克风，请等待。',listening:'请短说「点击按钮」，说完保持安静，不必再点麦克风。',
+    closing_mic:'正在关麦，请等待本机核实释放。',recognizing:'已结束录音，正在本机识别文字。',
+    voice_failed:'未能生成可确认的草稿。请查看麦克风状态和录音条件；本次不会自动重开或发送。',
+    draft_ready:'听写草稿已就绪。请点「填入听写」，再核对文字。',
+    draft_taken:'已领取草稿。可点「按本次固定目标修正草稿」，核对后亲自点发送（仅本机）。',
+    goal_confirmed:'本机目标已建立，尚未发图。请打开详情核对看屏委托。',
+    scope_review:'请核对专属测试窗和本次范围；未得到同意不会发送。',
+    model_wait:'等待本次视觉回执；可以停止。',step_review:'请核对所示目标，仅允许本人确认的这一步。',
+    final_review:'请核对新画面，只有你另行确认目标达成才算完成。',
+    verification_unknown:'本次结果未核实。不要重复发送或操作。',verified:'本轮目标已经你另行核实。'});
+  function drawLocalGuide(s) {
+    const el=$('local-voice-guide');if(!el)return;
+    const g=s.localVoiceGuide;
+    localRehearsal=localVoiceGoal!==null&&g?.rehearsal===true;
+    localGuide=localVoiceGoal!==null&&Object.hasOwn(localStages,g?.stage)&&
+      Number.isSafeInteger(g.remainingSeconds)&&g.remainingSeconds>=0&&g.remainingSeconds<=180?
+      (localRehearsal?'本机预演 · 无Key/模型/操作':'本次专属测试')+' · 剩余 '+g.remainingSeconds+' 秒。'+
+      (localRehearsal&&g.stage==='goal_confirmed'?'本机目标已建立；预演结束，未授权视觉或输入。':localStages[g.stage]):
+      '';
+    if(localGuide&&g.stage==='voice_failed'){
+      if(g.captureOpened===false)localGuide+=' 未确认打开录音。';
+      else if(g.timedArmed===false){localGuide+=' 未取得采样时钟。';if(Number.isSafeInteger(g.sourceRate)&&g.sourceRate>=16000&&g.sourceRate<=96000)localGuide+=' 本次请求 '+g.sourceRate+' Hz。';}
+      else if(g.timedArmed===true)localGuide+=' 已取得采样时钟，但没有完整可核对的草稿。';
+      const why={device_open_failed:'未能打开本机录音。',driver_unavailable:'本机录音组件不可用。',
+        timed_arm_rejected:'采样时钟核验拒绝。',timed_frame_rejected:'采样帧核验拒绝。',
+        no_onset:'原起声窗口内未达到语音判定。',utterance_limit:'整句超过本次听写限制。',
+        deadline:'原听写截止前未完成。',asr_empty:'识别没有有效文字。',asr_failed:'本机识别失败。',
+        release_unknown:'无法确认麦克风释放。',draft_refused:'本机草稿交接被拒绝。'};
+      if(Object.hasOwn(why,g.quality?.result))localGuide+=' '+why[g.quality.result];
+      if(g.quality?.signal==='above_gate_without_pause')localGuide+=' 录音能量持续高于原判断，未积累足够尾部静音；原因未定。';
+    }
+    el.hidden=!localGuide;if(el.textContent!==localGuide)put('local-voice-guide',localGuide);
+  }
   const dshWitness=value=>value&&typeof value.taskId==='string'&&/^[a-f0-9]{32}$/.test(value.taskId)&&
     Number.isSafeInteger(value.revision)&&value.revision>0?Object.freeze({taskId:value.taskId,revision:value.revision}):null;
   const sameDsh=(a,b)=>Boolean(a&&b&&a.taskId===b.taskId&&a.revision===b.revision);
@@ -188,12 +223,12 @@
     $('stop').hidden=!stopVisible;
     put('pet-task-count',queuedBriefs?('任务 '+queuedBriefs):'任务');
     if($('summon').setAttribute)$('summon').setAttribute('aria-expanded',String(shortcuts||!$('panel').hidden));
-    $('voice-card').hidden=(!$('panel').hidden&&petView==='detail')||(!$('voice-card-text').textContent);
+    $('voice-card').hidden=(!$('panel').hidden&&(petView==='detail'||Boolean(localGuide)))||(!$('voice-card-text').textContent);
   }
   function paintVoiceCard(){
     if(!split)return;
     const voiceText=$('voice-status').hidden?'':$('voice-status').textContent;
-    put('voice-card-text',voiceText||$('notice').textContent);
+    put('voice-card-text',[localGuide,voiceText||$('notice').textContent].filter(Boolean).join(' '));
     syncShortcuts();
   }
   function showMode(mode,focus=true){
@@ -424,7 +459,8 @@
     paintBriefs();
   }
   function forgetObservation(){
-    localVoiceProof=localVoiceGoal=null;
+    localVoiceProof=localVoiceGoal=null;localGuide='';localDraftSeen=null;localRehearsal=false;
+    if($('local-voice-guide')){$('local-voice-guide').hidden=true;put('local-voice-guide','');}
     if(briefModel)briefModel.reset();
     shownTask=false;
     detailEvidence=null;
@@ -730,6 +766,8 @@
     const nextLocalGoal=s.localVoiceRoot===true&&typeof s.localVoiceGoal==='string'&&s.localVoiceGoal.length>0&&s.localVoiceGoal.length<=320?s.localVoiceGoal:null;
     if(!nextLocalGoal||nextLocalGoal!==localVoiceGoal||s.dshTask!=null||s.voice?.releaseUnknown===true) localVoiceProof=null;
     localVoiceGoal=nextLocalGoal;
+    drawLocalGuide(s);
+    if(!localVoiceGoal)localDraftSeen=null;
     observeDetailEvidence(s);
     dockVoice=dockVoiceProjection(s);
     if(Object.hasOwn(s,'reminder'))drawReminder(s.reminder,s.reminderSnoozeAvailable);
@@ -796,6 +834,14 @@
       if(draftTransfer&&d&&(d.id!==draftTransfer.id||d.text!==draftTransfer.text))invalidateDraftTransfer();
       updateDraft(d&&typeof d.id==='string'&&d.id!==retiredDraftId&&typeof d.text==='string'?d:null);
       drawDraft();
+      // Only the dedicated one-shot local test, and only its first actual
+      // released draft: reveal the existing short editor, without taking
+      // focus, taking the draft, submitting it or approving any scope.
+      if(split&&localVoiceGoal!==null&&voiceDraft&&s.voice?.active===false&&s.voice?.stage==='off'&&
+         voiceDraft.id!==localDraftSeen){
+        localDraftSeen=voiceDraft.id;
+        if($('panel').hidden&&$('message').value==='')showMode('keyboard',false);
+      }
     }
     if(s.phase==='error'&&!Object.hasOwn(s,'voiceDraft'))invalidateDraftTransfer();
     if(!Object.hasOwn(s,'phase'))return false;
@@ -880,7 +926,7 @@
     target=Number.isFinite(s.x)&&Number.isFinite(s.y)?{x:s.x,y:s.y}:null;place();buttons();
     if(split){
       put('keyboard-receipt',p==='idle'?'':short(label+'：'+d,130));
-      $('keyboard-detail').hidden=p==='idle'&&!dshTask;
+      $('keyboard-detail').hidden=localRehearsal||p==='idle'&&!dshTask;
       // Only the original exact text-submission focus proof can move the
       // user's keyboard editor to local approval detail. A background
       // task never steals focus or exposes a successor's private approval.
@@ -1005,7 +1051,7 @@
       phase==='awaiting_approval'&&!decisionSent&&typeof taskId==='string'&&reviewID.test(taskId)?taskId:null;
     pendingTextBrief=null;
     const attempt=textAttempt={raw,revision:composerRevision,approvalAtSubmit,reviewContext,
-      life:composerLife,nativeBrief:split&&nativeDshTextOnly&&kind==='text'&&/^DSH\s+/iu.test(text)&&
+      life:composerLife,localGoal:localVoiceGoal,nativeBrief:split&&nativeDshTextOnly&&kind==='text'&&/^DSH\s+/iu.test(text)&&
         e.isTrusted&&petView==='keyboard'&&!$('panel').hidden};
     approvalFocus=e.isTrusted&&!document.hidden&&document.hasFocus()&&document.activeElement===input&&!taskId&&
       !['awaiting_approval','acting','stopping','thinking'].includes(phase)?
@@ -1032,8 +1078,15 @@
             }else approvalFocus=null;
           }
           acceptedDsh=dshWitness(receipt?.dshDisplay);
-          composerStatus(localVoiceGoal!==null&&acceptedDsh?'本人核对的本机目标已建立；尚未发图，请核对本次范围。':receipt?.dshDisplay==='not_connected'?'已收到文字，但本机未连接 DSH 模型。没有发送给模型。':receivedText);
+          composerStatus(localVoiceGoal!==null&&acceptedDsh?(localRehearsal?'本机预演目标已建立；无Key、无发图或操作。':'本人核对的本机目标已建立；尚未发图，请核对本次范围。'):receipt?.dshDisplay==='not_connected'?'已收到文字，但本机未连接 DSH 模型。没有发送给模型。':receivedText);
           showAcceptedDsh();
+          // Exact acknowledged local-only QA submission: bring the existing
+          // review into view, no new approval or command and no focus steal.
+          if(attempt.localGoal!==null&&attempt.localGoal===localVoiceGoal&&acceptedDsh&&
+             composerLife===attempt.life&&!$('panel').hidden&&petView==='keyboard'&&
+             !document.hidden&&document.hasFocus()&&!localRehearsal){
+            showMode('detail',false);
+          }
           if(attempt.nativeBrief&&acceptedDsh&&Number.isSafeInteger(receipt?.dshTextTurn)&&receipt.dshTextTurn>0){
             pendingTextBrief={owner:{...acceptedDsh,turn:receipt.dshTextTurn},life:attempt.life,
               revision:composerRevision,summary:localTextSummary(attempt.raw),expires:performance.now()+4000};
@@ -1048,7 +1101,7 @@
           reviewContext===attempt.reviewContext&&phase==='awaiting_approval'&&taskId===attempt.approvalAtSubmit&&
           !decisionSent&&!document.hidden&&document.hasFocus()&&!$('panel').hidden&&
           composerRevision===attempt.revision&&input.value===attempt.raw;
-        composerStatus(taskStillPending?'先撤回当前待确认任务，再发送已保留的文字。':rejectedText,Boolean(taskStillPending));
+        composerStatus(attempt.localGoal!==null?'本次听写目标确认未获接受，未继续。请查看本次测试状态，不重复发送。':taskStillPending?'先撤回当前待确认任务，再发送已保留的文字。':rejectedText,Boolean(taskStillPending));
       }else if(outcome==='timeout'){
         composerStatus('确认超时，可能已送达。请先查看状态，不要重复发送。');
       }else{
