@@ -74,8 +74,8 @@
     const title=known(operations,r.taskKind)?(r.taskKind==='editor_draft'&&r.app==='X11OwnedDraft'?operations.owned_x11_draft:operations[r.taskKind]):'本机操作';
     return make('local',r.taskId,null,status,title,finalLocal[status]);
   }
-  function create({ttl=8000}={}){
-    if(!Number.isFinite(ttl)||ttl<=0)throw new TypeError('invalid briefing duration');
+  function create({ttl=8000,manualAdmission=false}={}){
+    if(!Number.isFinite(ttl)||ttl<=0||typeof manualAdmission!=='boolean')throw new TypeError('invalid briefing options');
     const records=new Map(), retired=new Set();
     let scope=null, highest=0, currentKey=null, lineage=null, revision=null;
     let visible=[], tick=null, held=false, generation=0, ordinal=0;
@@ -86,6 +86,7 @@
     const laneOf=f=>JSON.stringify([f.kind,f.taskId]);
     const active=r=>r&&!r.closed;
     const waiting=()=>[...records.values()].filter(r=>active(r)&&!visible.includes(r.key));
+    const nextWaiting=()=>{const q=waiting();return q.find(r=>r.fixed)||q[0];};
     function displayRates(){
       const out=new Map();
       const shown=visible.filter(k=>active(records.get(k)));
@@ -116,11 +117,15 @@
     }
     function fill(){
       visible=visible.filter(k=>active(records.get(k)));
+      // A shared visual flow may temporarily have count capacity but no
+      // collision-free birthplace. It alone decides actual display admission.
+      // Queued records keep a full budget and do not move or fade in advance.
+      if(manualAdmission)return;
       // Fixed events have first claim on a genuinely empty position. They
       // cannot force a temporary card off the display before its own exit.
       // All three fixed: no clock advances a slot, so wait for explicit X.
       while(visible.length<3){
-        const q=waiting(), r=q.find(r=>r.fixed)||q[0];
+        const r=nextWaiting();
         if(!r)break;visible.push(r.key);
       }
     }
@@ -161,6 +166,15 @@
       }
       fill();return true;
     }
+    // The presentation layer has checked the shared birthplace. This is
+    // display admission ONLY: not a task/permission/approval acknowledgement.
+    function admit(key,now=performance.now()){
+      if(!manualAdmission)return false;
+      advance(now);fill();
+      const next=nextWaiting();
+      if(held||visible.length>=3||!next||next.key!==key)return false;
+      visible.push(key);return true;
+    }
     function card(r,rates){
       if(!r)return null;
       const current=r.key===currentKey;
@@ -190,6 +204,7 @@
       return Object.freeze({
         visible:Object.freeze(visible.map(k=>card(records.get(k),rates))),
         queued:items.filter(r=>active(r)&&!visible.includes(r.key)).length,
+        next:manualAdmission?card(nextWaiting(),rates):null,
         records:Object.freeze(rows.map(r=>card(r,rates)))
       });
     }
@@ -216,7 +231,7 @@
     function select(key){return card(records.get(key),displayRates());}
     // Sequence high-water is intentionally retained across reset. The
     // bridge must keep its read sequence increasing, including reconnect.
-    return Object.freeze({ingest,view,dismiss,select,confirmDshRevoked,reset:clear});
+    return Object.freeze({ingest,view,admit,dismiss,select,confirmDshRevoked,reset:clear});
   }
   const api=Object.freeze({create});
   if(typeof module==='object'&&module.exports)module.exports=api;
