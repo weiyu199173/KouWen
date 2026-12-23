@@ -79,6 +79,35 @@ def prepare_startup():
     return lambda server: _run(server,Gdk,GLib,Gtk,Web,disp,screen)
 
 
+def bind_voice_lifecycle(core, window, view, load_started):
+    """Native-only revoke hooks; never a browser permission or audio opener.
+
+    Return a GTK-native mute action when the original voice owner is present.
+    A window unmap, document load/failure or renderer exit invalidates that
+    owner's capture/draft. An ordinary collapse or focus change is not an
+    unmap and does not silently reopen or extend listening.
+    """
+    if getattr(core,"voice",None) is None:
+        return None
+
+    def mute(*_):
+        core.mute_voice()  # request only; the original controller reports release
+
+    def lost(*_):
+        mute()
+        return False  # allow the original GTK/WebKit failure cleanup
+
+    def loading(_view, event):
+        if event == load_started:
+            mute()
+
+    window.connect('unmap-event', lost)
+    view.connect('load-changed', loading)
+    view.connect('load-failed', lost)
+    view.connect('web-process-terminated', lost)
+    return mute
+
+
 def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     if not local_origin(server.origin) or not KEY.fullmatch(server.token):
         raise RuntimeError('本机桌宠会话无效。')
@@ -117,6 +146,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     view.connect('permission-request',lambda v,request:(request.deny(),True)[1])
     view.connect('run-file-chooser',lambda v,r:(r.cancel(),True)[1])
     context.connect('download-started',lambda ctx,d:d.cancel())
+    mute_voice=bind_voice_lifecycle(getattr(server,"core",None),window,view,Web.LoadEvent.STARTED)
     shape=InputShape(disp.get_name());xid=None;drag=None;layout_ready=False;regions=();focus_regions=();failure=[]
     def fail(reason):
         if not failure:failure.append(reason)
@@ -179,11 +209,22 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             item=Gtk.MenuItem(label=title)
             item.connect('activate',lambda *_args, code=js:show_local_view(code));menu.append(item)
         menu.append(Gtk.SeparatorMenuItem())
+        if mute_voice is not None:
+            item=Gtk.MenuItem(label='关闭本机语音')
+            item.connect('activate',mute_voice);menu.append(item)
         item=Gtk.MenuItem(label='退出虚空叩问')
         item.connect('activate',lambda *_:window.destroy());menu.append(item);menu.show_all()
         menu.attach_to_widget(window,None);menu.popup_at_pointer(event)
         return True
     view.connect('context-menu',context_menu)
+    if mute_voice is not None:
+        # A genuine right press in this own GTK window opens its native
+        # menu directly; the revoke action does not need a JS/HTTP receipt.
+        def native_context(_view,event):
+            if event.button==3:
+                return context_menu(_view,None,event,None)
+            return False
+        view.connect('button-press-event',native_context)
     view.connect('web-process-terminated',lambda *_:fail('桌宠界面进程已退出，请手动重新打开。'))
     window.connect('destroy',lambda *_: Gtk.main_quit() if Gtk.main_level() else None)
     window.add(view);window.realize();native=window.get_window()

@@ -1,2 +1,3 @@
-# Native engineering candidates; bundled PortAudio on Windows/macOS.
-sounddevice==0.5.6; sys_platform == "win32" or sys_platform == "darwin"
+# Optional native voice engineering only. Windows/macOS wheels bundle
+# PortAudio; Linux requires a separately installed system PortAudio library.
+sounddevice==0.5.6; sys_platform == "win32" or sys_platform == "darwin" or sys_platform == "linux"
