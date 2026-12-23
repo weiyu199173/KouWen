@@ -3,6 +3,7 @@ import base64
 from hashlib import sha256
 import io
 import time
+from threading import Event,Thread
 from types import SimpleNamespace
 import unittest
 
@@ -147,3 +148,50 @@ class LocalReview(unittest.TestCase):
         self.prepare(missing=True)
         self.assertIsNone(self.review)
         self.assertIsNone(self.turn.result())
+
+    def test_exact_two_fresh_challenges_and_no_blocking_in_projection(self):
+        self.prepare()
+        visits=[]
+        def presence():
+            visits.append(True)
+            return self.present
+        self.turn.present=presence
+        v=self.valid()
+        self.assertTrue(self.review.projection_live())
+        self.assertEqual(len(visits),1)
+        self.assertEqual(self.valid(),v)
+        self.assertEqual(len(visits),1)
+        self.assertTrue(self.review.decide(self.task,self.page,v['reviewId'],'confirm_both',self.selection(v)))
+        self.assertFalse(self.review.projection_live())
+        self.assertIsNotNone(self.review.confirmation(self.task,self.page))
+        self.assertEqual(self.valid()["status"],"confirmed_local_only")
+        self.assertEqual(len(visits),2)
+
+    def test_pending_choice_is_one_shot_and_source_loss_cannot_revive_it(self):
+        self.prepare()
+        v=self.valid();entered,release=Event(),Event()
+        replies=[]
+        def presence():
+            entered.set();release.wait(1.)
+            return True
+        self.turn.present=presence
+        worker=Thread(target=lambda:replies.append(self.review.decide(
+            self.task,self.page,v['reviewId'],'confirm_both',self.selection(v))))
+        worker.start()
+        try:
+            self.assertTrue(entered.wait(1.))
+            self.assertFalse(self.review.projection_live())
+            self.assertFalse(self.review.decide(self.task,self.page,v['reviewId'],'confirm_both',self.selection(v)))
+            self.turn.close()
+        finally:
+            release.set();worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(replies,[False])
+        self.assertIsNone(self.review.confirmation(self.task,self.page))
+
+    def test_reject_does_not_wait_on_another_confirmation(self):
+        self.prepare();v=self.valid()
+        def forbidden():raise AssertionError('reject must not ask permission')
+        self.turn.present=forbidden
+        self.assertTrue(self.review.decide(self.task,self.page,v['reviewId'],'reject'))
+        self.assertFalse(self.review.projection_live())

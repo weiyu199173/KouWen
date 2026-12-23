@@ -73,6 +73,7 @@ class PointPairReview:
         self.lock=RLock()
         self._status='offered'
         self._issued=False
+        self._publishing=False
         self._proof=secrets.token_hex(16)
         self._images=self._sample()
         if self._images is None:
@@ -87,10 +88,29 @@ class PointPairReview:
             return (self.clock()<self.deadline and self.turn.feed.task is self.task and
                     self.task.task_id==self.task_id and self.task.revision==self.revision and
                     self.turn.window.origin is self.origin and self.turn.available() and
-                    self.turn.present() is True and self.owns(self.turn,self.task,self.page) is True and
+                    self.owns(self.turn,self.task,self.page) is True and
                     self.turn.available() and self.clock()<self.deadline)
         except Exception:
             return False
+
+    def _challenge(self):
+        # Only the original point worker calls this; it must be outside
+        # h.lock and the polling HTTP handler so the page can answer.
+        if self._live():
+            try:
+                if self.turn.present() is True and self._live():return True
+            except Exception:pass
+        self.close()
+        return False
+
+    def projection_live(self):
+        """Cheap lock-only veto for a previously prepared private DTO.
+        No source callbacks, waits or authority. Host must STILL check its
+        exact original task/scope/page and own expiry when reading the DTO.
+        """
+        with self.lock:
+            return (self._status=='offered' and self._images is not None and
+                    self._issued and self.clock()<self.deadline)
 
     def _sample(self):
         if not self._live():return None
@@ -105,7 +125,7 @@ class PointPairReview:
     def _verify(self,task,page):
         if task is not self.task or page is not self.page:return False
         with self.lock:
-            if self._status not in ('offered','confirmed_local_only'):return False
+            if self._status not in ('offered','deciding','confirmed_local_only'):return False
         images=self._sample()
         if images is None or tuple(p.witness() for p in images)!=self._witness:
             self.close();return False
@@ -115,13 +135,21 @@ class PointPairReview:
 
     def close(self):
         with self.lock:
-            self._status='retired';self._images=None;self._proof=None;self._issued=False;self._witness=None
+            self._status='retired';self._images=None;self._proof=None;self._issued=False;self._witness=None;self._publishing=False
 
     def view(self,task,page):
+        # The worker prepares a card before publishing it; HTTP polls read
+        # that card, never invoke this challenge-waiting helper themselves.
         if not self._verify(task,page):return None
         with self.lock:
-            if self._status not in ('offered','confirmed_local_only') or self.clock()>=self.deadline:
-                self.close();return None
+            if self._status not in ('offered','confirmed_local_only') or self._publishing:return None
+            fresh=self._status=='offered' and not self._issued
+            if fresh:self._publishing=True
+        if fresh and (not self._challenge() or not self._verify(task,page)):
+            self.close();return None
+        with self.lock:
+            self._publishing=False
+            if self._status not in ('offered','confirmed_local_only') or self.clock()>=self.deadline:return None
             self._issued=self._status=='offered'
             card=dict(taskId=self.task_id,revision=self.revision,status=self._status,
                       reviewId=self._proof,notice=LOCAL_ONLY,
@@ -149,10 +177,17 @@ class PointPairReview:
                 type(row[1]) is int and type(row[2]) is str for row in selection))
             if type(choice) is not str or choice!='confirm_both' or not strict or selection!=self._witness:
                 self.close();return False
-            self._status='confirmed_local_only';self._proof=None;self._issued=False
-        # Recheck original source/owner AFTER the local decision as well.
-        if not self._verify(task,page):return False
-        return True
+            # Consume the choice before the one blocking fresh challenge.
+            # Concurrent/replayed choices and read projections cannot use it.
+            self._status='deciding';self._proof=None;self._issued=False
+        if not self._challenge() or not self._verify(task,page):return False
+        with self.lock:
+            if self._status!='deciding' or self.clock()>=self.deadline:
+                self.close();return False
+            self._status='confirmed_local_only'
+        # Pure exact-source validation after the local decision; no more
+        # fresh challenge or any authority to send.
+        return self._verify(task,page)
 
     def confirmation(self,task,page):
         if not self._verify(task,page):return None

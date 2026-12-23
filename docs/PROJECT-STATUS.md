@@ -4,7 +4,17 @@
 
 ## 当前恢复卡（2026-12-24 UTC+08，优先读）
 
-**恢复基线：** 本轮锁公开 main `487bfc8f914f78b1126972de94c1e65d42e63f4d`（官方 Team 明确准入工程、2.4双图及此前2.3/2.5证据）。本轮集成独立原生本机语音草稿与真实原Host/SDK同修订回环，保留 Team/语音明确互斥；先核当前最新 main；本轮独立 `feature/native-dsh-team-briefings` 代码候选 [b453cdc](https://github.com/weiyu199173/KouWen/commit/b453cdc76208a76ed8cf201076430f50eb677ce6)，整合前后均以冻结证据辨认能力，不回退旧 UI。正式阶段状态不变，2.2仍红。
+**恢复基线：** 本轮锁公开 main `e50d4c3604675b63a63ab28a6bfd69b4986ad5ca`（原生文字/Team明确准入、语音同委托回环、双图及自有窗读回隔离证据）。本轮集成持久历史、官方Schedule、私有实际指源时钟和双图私页准备；先核当前最新 main；本轮独立 `feature/native-dsh-team-briefings` 代码候选 [b453cdc](https://github.com/weiyu199173/KouWen/commit/b453cdc76208a76ed8cf201076430f50eb677ce6)，整合前后均以冻结证据辨认能力，不回退旧 UI。正式阶段状态不变，2.2仍红。
+
+- **开发重心切换（负责人 05:50 同意）：** 当前独立能力收尾后，下一主线优先实际Linux原小黑球同一次委托：真实短语音草稿和明确范围、同源／原窗画面、通用模型决定、实际目标动作、新画面独立核验、原任务气泡（同task/revision/turn，不重建身份）。先受控自有测试窗+原锁SDK本机回环形成实际纵向，再具体批准真实视觉API批次；真人麦明确开启、图像/接收方/费用独立许可，始终保留stop/改口、未核实、原视觉、前置门。原始库只读，阶段状态不变。具体开工只看TASKS。
+
+- **4.6 持久观察账本（冻结 [4d55eee](https://github.com/weiyu199173/KouWen/commit/4d55eeef5dce26cef543124331e08aac5db06457)）：** 原Host实际本机文字多根与官方Team末态，关闭后同档新离线Host恢复观察、0自动新收件；在途清除明确仅当前项目，迟到不复活，既有删除进度命令仍只删原备注，25/25定向。独立实际原宠恢复三条真实虚构历史、无当前任务/Stop/旧泡，首次权限拒后只改专属虚构档案600，唯一真窗XTEST命中守卫拒、未点击，退出2/窗0/账本逐行不变，物理详情未验。见[证据](experiments/PREP-DSH-OBSERVED-TASK-HISTORY-20261224.md)。不称自动恢复执行或真实多任务验收。
+
+- **4.5 官方Schedule隔离（[223442d](https://github.com/weiyu199173/KouWen/commit/223442d9eb488f3ddab197e791ca6382ba6a00ed)）：** 真实锁SDK三次启动、两个本机虚构POST，持久调度/旧CAS拒/暂停与删除、错过合并及durable inbox提前收件已证；非执行成功/真实费用保证。生产默认未挂调度自动发模，见[专项](experiments/PREP-DSH-OFFICIAL-SCHEDULE-20261224.md)。完整纵向优先，暂不扩大调度接线。
+
+- **2.3 自窗实际指源时钟（[8dd250d](https://github.com/weiyu199173/KouWen/commit/8dd250d717635bee6a21958c9e7255d934d3ca15)）：** 实际用户Linux私有Xvfb自有窗2/2、首测2项fail-closed后只修ABI；真实MotionNotify时钟探针、XComposite像素、48k FIR和公开PCM真实ASR同语段/同源关联，焦点离开不复活；无真人麦、共享桌面/鼠标、真实API或自动指认判词。见[实证](experiments/PREP-2.3-NATIVE-POINT-SOURCE-CLOCK-20261224.md)。
+
+- **2.4 额外双图私页预备（组件）：** 既有批准范围和期限内只一次展卡fresh challenge、一次确认fresh challenge，独立浏览器本机摘要和角色校验（9专项）、本地review12专项；隐藏原详情控件、尚未接Host/HTML脚本命令路由。实际用户机Offscreen WebKit secure context/WebCrypto/两PNG解码试验通过，无映射用户窗、提交0。见[异步契约](experiments/PREP-2.4-POINT-PRIVATE-ENTRY-CONTRACT-20261224.md)。不改变外发批准，不增加权限。不将合并后的所有组合声明为已重跑；各冻结证据按上述基线复现，下一纵向回归验证合并树。
 
 - **2.4 原指认两幅图本机独立核对（组件）：** 共用原本机 composite 选图及指针历史，保留原像素；生成两张逐角色、ordinal、摘要的已清洗预览，同原task/page/point scope、实际期限≤15秒、一次明确选择/拒绝。新帧、原源关闭、错身份、失联、过期即撤回清图。9专项/最终原Host定向11/11通过，原27组26通过1缺公开模型目录跳过；未开真实设备或外发，未接原 Host/私页 UI。确认仅本机核对，不是发送、模型或操作许可；见[专项证据](experiments/PREP-2.4-LOCAL-PAIR-REVIEW-20261224.md)。下一步异步原私页接线，不延长、重用旧scope。
 

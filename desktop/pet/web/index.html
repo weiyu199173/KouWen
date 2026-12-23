@@ -66,11 +66,21 @@
    <div id="dsh-scope" hidden>
      <p>另选本次权限。选择后请在 3 秒内切到目标窗口，只核对前台身份，不读取像素；再回这里检查。</p>
      <button type="button" id="dsh-scope-point" hidden>指给你看，只核对测试窗，不点击</button>
+     <button type="button" id="dsh-scope-point-pair-optin" hidden>指给你看 · 双图本机核对</button>
      <button type="button" id="dsh-scope-local">只在本机看一张整屏</button>
      <button type="button" id="dsh-scope-send">核对整屏发送（只指示）</button>
      <button type="button" id="dsh-scope-input">核对整屏发送及逐步输入</button>
      <p id="dsh-scope-detail" role="status" aria-live="polite"></p>
      <img id="dsh-scope-image" alt="本次已获准的整屏缩略图（仅本窗）" hidden>
+     <div id="dsh-point-pair" hidden aria-label="本机双图核对">
+       <p id="dsh-point-pair-notice" role="status"></p>
+       <div id="dsh-point-pair-images">
+         <figure><figcaption id="dsh-point-pair-speaking-label"></figcaption><img id="dsh-point-pair-speaking" alt="" hidden></figure>
+         <figure><figcaption id="dsh-point-pair-current-label"></figcaption><img id="dsh-point-pair-current" alt="" hidden></figure>
+       </div>
+       <button type="button" id="dsh-point-pair-confirm" disabled>本机确认这两幅图</button>
+       <button type="button" id="dsh-point-pair-decline" disabled>不确认</button>
+     </div>
      <button type="button" id="dsh-scope-grant" hidden>仅同意上述本次范围</button>
      <button type="button" id="dsh-scope-accept" hidden>仅同意所示这一步</button>
      <button type="button" id="dsh-scope-decline" hidden>拒绝这一步</button>
