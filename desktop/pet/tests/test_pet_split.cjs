@@ -228,3 +228,17 @@ test('opening settings through header and native menu both leave existing privat
   f.click('appearance-done');f.api.openSettings();assert.equal(leaves,2);
   assert.equal(f.commands.length,0);
 });
+
+test('reduced motion permits an actual high static gap above an in-place fixed card, and normal resume cannot leave the track',()=>{
+  const f=fixture(),parent=f.$('task-briefs');
+  f.observe(fact(1));const a=parent.children[0];f.step(7800);
+  f.click('stop');f.commands[0].hostAck('accepted');
+  const anchor=rise(a);assert.ok(anchor>116);assert.equal(a.dataset.fixed,'true');
+  f.doc.body.dataset.appearanceReduce='true';f.observe(fact(2));
+  assert.equal(parent.children.length,2);const b=parent.children[1];
+  near(rise(b),anchor+58);assert.ok(rise(b)+174>290);
+  f.step(1000);near(rise(b),anchor+58);
+  f.doc.body.dataset.appearanceReduce='false';f.step(4000);
+  assert.ok(rise(b)<=290);near(rise(a),anchor);spaced(parent.children);
+  assert.equal(f.commands.length,1);
+});

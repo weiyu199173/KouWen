@@ -201,7 +201,7 @@
       for(const {c,row} of ordered){
         const delta=c.fixed||reduced?0:Math.max(0,c.progress-row.progress);
         if(!c.fixed){
-          const ceiling=Math.min(row.origin+m.distance,front-m.step);
+          const ceiling=Math.min(m.max,row.origin+m.distance,front-m.step);
           row.rise=Math.max(row.rise,Math.min(row.rise+delta*m.distance,ceiling));
         }
         row.progress=c.progress;front=row.rise;
@@ -225,7 +225,7 @@
       // When only transients exist, all are born at exactly zero; a parked
       // fixed region reserves the lower space and changes only NEW births.
       const origin=Math.max(0,...rows.filter(r=>r.fixed).map(r=>r.rise+m.step));
-      if(origin+m.distance>m.max+.00001)return null;
+      if(!reduced&&origin+m.distance>m.max+.00001)return null;
       if(reduced){
         // Accessibility mode is intentionally stationary ordered positions
         // rather than moving cards stacked at one common point.
