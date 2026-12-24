@@ -12,6 +12,8 @@
 
 **早期集成恢复基线（历史，不是当前开工提交）：** 公开 main `e50d4c3604675b63a63ab28a6bfd69b4986ad5ca`（原生文字/Team明确准入、语音同委托回环、双图及自有窗读回隔离证据）。本轮集成持久历史、官方Schedule、私有实际指源时钟和双图私页准备；先核当前最新 main；本轮独立 `feature/native-dsh-team-briefings` 代码候选 [b453cdc](https://github.com/weiyu199173/KouWen/commit/b453cdc76208a76ed8cf201076430f50eb677ce6)，整合前后均以冻结证据辨认能力，不回退旧 UI。正式阶段状态不变，2.2仍红。
 
+- **12-25 00:11 真人自由语音3ffa首验未进入模型阶段：** 本人12-24 22:43明确批准此前单次范围；服务额度恢复后本机精确3ffa659/tree8e1e88ac二次校验，公开ASR/KWS/locked_runtime/private_tmpfs四项true，0设备/API。原native本机掩码Gtk授权对话框已进入dialog.run，等待约5分钟未收到确认；主控取消，进程exit130在key_dialog阶段，尚未创建真实中继/开启麦或发送任何API。未读Key、原音、私人数据；未证本人看到窗口或真实唤醒。该实际批次已结束（0请求也不自动重试），下一次本人在场明确确认同范围后才重开。原候选冻结不换，2.2红/2.3黄。
+
 - **12:43 原明确记忆并发一致性（[ee6a726](https://github.com/weiyu199173/KouWen/commit/ee6a726a16586d404f47fcaea905f1ac4a8a4353)）：** 两真实虚构SQLite连接旧1/5，显式新增note未进epoch致旧在途本机答仍进recent；新实际成功INSERT及旧epoch条件UPDATE同事务，ABORT/IGNORE全回滚，旧未发布回复stale不写、既有已提交recent不动，另档不串。原43/43、B独立5/5（首只读setup失败另留）。不加自动提炼、来源/锁定/推断/项目层未交付，普通notes仍profile级、DSH handoff独立project。[专项](experiments/PREP-EXPLICIT-MEMORY-FACT-EPOCH-20261224.md)，真实数据/模型/设备0，原3ffa和阶段不变。
 
 - **12:34 同一真实受限配置三择工具设计（仅档）：** [A源码研究](experiments/PREP-NATURAL-DSH-EXCLUSIVE-TOOL-CHOICE-20261224.md)与[B独立合同](experiments/PREP-BOUNDED-DSH-SINGLE-TOOL-CHOICE-INDEPENDENT-20261224.md)确认不能直接叠原Search/Scope插件，官方锁dsh-tools实际包hash核，默认并行、raw JSON重复键/开放schema/result observer异常吞需独立sticky拒绝；SDK-client下载超时/云锁依赖无，未组合运行时或验收，原ACK exact raw shape未证。下一需完整锁SDK自有127实际验证，三择direct/Search/未授权scope单一工具槽、2M1S每轮与3轮6M3S总不增，无真call/输入；原3ffa与有限多根候选不换。
