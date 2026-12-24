@@ -16,7 +16,7 @@ from .controller import FOLLOW_SILENT_END, MAX_FRAMES, MIN_VOICED, SILENT_END, v
 from .kws_policy import decide_wake
 from .local_asr import MAX_TEXT_CHARS
 from .mic import (Capture, MicrophoneSessionExpired, MicrophoneTeardownError, SESSION_LIMIT, LOCAL_WAKE_PREVIEW_LIMIT,
-                  TimedFrame, SequenceFrame, SequenceScope)
+                  TimedFrame, SequenceFrame, SequenceScope, MicError, CAPTURE_FAILURE_KINDS)
 
 _FRAME_STALL = 1.0  # no fabricated silence or endless invisible failure
 _REASONS = frozenset(("withdrawn", "temporary_mute", "expired", "capture_failed", "release_unknown",
@@ -140,7 +140,7 @@ class ContinuousSpeechSource:
             consecutiveQuiet=0,maxConsecutiveQuiet=0,quietGatePasses=0,
             gatePending=True,attentionAccepted=0,onsets=0,segments=0,
             decodeStarted=0,decodeAccepted=0,decodeActive=False,incompleteCount=0,
-            incompleteReason=None,readerStage="not_open",retireReason=None) if diagnostics else None)
+            incompleteReason=None,readerStage="not_open",retireReason=None,captureFailureKind=None) if diagnostics else None)
 
     def diagnostic_view(self):
         with self._cond:
@@ -299,6 +299,12 @@ class ContinuousSpeechSource:
         epoch=-1
         quiet_gate=0
         reset=False
+        failure_kind=None
+        def observed_capture_failure():
+            try:
+                kind=capture.failure_observation() if type(capture) is Capture else None
+                return kind if type(kind) is str and kind in CAPTURE_FAILURE_KINDS else None
+            except Exception:return None
         try:
             args=dict(authorized=True,cancelled=self._cancel,seconds=seconds,request_deadline=self._deadline)
             if self._local_wake_preview:args["local_ordered_wake"]=True
@@ -313,7 +319,9 @@ class ContinuousSpeechSource:
             with self._cond:
                 self._scope=scope
                 if self._diagnostic is not None:self._diagnostic["readerStage"]="waiting_quiet"
-            if not self._signal(self._open,self._token,self._deadline):return
+            if not self._signal(self._open,self._token,self._deadline):
+                failure_kind=observed_capture_failure()
+                return
             last_frame=self._clock()
             while not self._cancel.is_set():
                 if self._clock()>=self._deadline:
@@ -329,12 +337,15 @@ class ContinuousSpeechSource:
                         self.stop("frame_stall");break
                     continue  # no synthetic quiet
                 if type(frame) is not (SequenceFrame if ordered else TimedFrame) or frame.scope is not scope:
+                    failure_kind="reader_frame_contract"
                     self.stop("capture_failed");break
                 last_frame=now
                 loud=voiced_pcm(frame.pcm)
                 with self._signals:
                     with self._cond:
-                        if not self._current_locked(self._token):break
+                        if not self._current_locked(self._token):
+                            failure_kind=observed_capture_failure()
+                            break
                         d=self._diagnostic
                         if d is not None:
                             d["validFrames"]+=1
@@ -404,11 +415,20 @@ class ContinuousSpeechSource:
         except MicrophoneTeardownError:
             closed=False
             self.stop("release_unknown")
-        except Exception:
+        except Exception as exc:
+            # Only a fixed tag of the actually raised original MicError.
+            # Untagged failures stay unknown; never parse messages/paths.
+            if isinstance(exc,MicError):
+                try:
+                    kind=getattr(exc,"capture_failure_kind",None)
+                    if type(kind) is str and kind in CAPTURE_FAILURE_KINDS:failure_kind=kind
+                except Exception:pass
             self.stop("capture_failed")
         finally:
             segment.clear()
             self.stop(self._reason or "capture_failed")
+            if self._diagnostic is not None and self.reason=="capture_failed":
+                with self._cond:self._diagnostic["captureFailureKind"]=failure_kind or "unknown"
             if type(capture) is Capture:
                 try:capture.close();closed=True
                 except Exception:closed=False
