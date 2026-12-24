@@ -301,8 +301,19 @@
     else if(focus&&mode==='settings')$('appearance-title').focus({preventScroll:true});
     if(mode!=='keyboard')$('panel-scroll').scrollTop=0;
   }
-  const briefTitle=c=>c.title+(c.current&&sameTextTurn(c,nativeTextSummary)&&nativeTextSummary.summary?
-    ' · '+nativeTextSummary.summary:'')+' · 本窗 '+c.ordinal+(c.revision===null?'':' / 修订 '+c.revision);
+  const briefGoal=c=>c.current&&sameTextTurn(c,nativeTextSummary)?nativeTextSummary.summary:'';
+  const briefTitle=c=>c.title+(briefGoal(c)?' · '+briefGoal(c):'')+' · 本窗 '+c.ordinal+(c.revision===null?'':' / 修订 '+c.revision);
+  const bubbleTitle=c=>c.status.startsWith('natural-')?
+    c.title+(briefGoal(c)?'：'+briefGoal(c):''):briefTitle(c);
+  function bubbleSummary(c){
+    // These few literal characters are ephemeral current detail text. They
+    // do not become a persistent or old brief record, task history, or a
+    // claim of an externally verified outcome.
+    const preview=briefGoal(c)&&nativeTextSummary?.natural===true?nativeTextSummary.preview:'';
+    if(preview&&c.status==='natural-text')return preview;
+    if(preview&&c.status==='natural-search')return (c.title.startsWith('本机测试')?'本机虚构整理，结论待核对：':'整理，结论待核对：')+preview;
+    return c.summary;
+  }
   const sameHistoryRecord=(a,b)=>a?.kind==='dsh'&&a.taskId===b.taskId&&a.revision===b.revision&&a.turn===b.turn&&
     (a.teamSource??null)===(b.kind==='team'?b.teamSource||(b.receiver==='local_fixture'?'dsh_local_fixture':'deepseek_team'):null);
   const shownHistory=()=>historyPage||persistedHistory;
@@ -415,9 +426,9 @@
           row.fixed=c.fixed;row.item.dataset.fixed=String(c.fixed);
           row.progress=c.progress;structural=true;
         }
-        const label=briefTitle(c);
+        const label=bubbleTitle(c),summary=bubbleSummary(c);
         if(row.title.textContent!==label){row.title.textContent=label;structural=true;}
-        if(row.summary.textContent!==c.summary){row.summary.textContent=c.summary;structural=true;}
+        if(row.summary.textContent!==summary){row.summary.textContent=summary;structural=true;}
       }
       // Front to back on the single track. A faster front can only increase
       // separation. If a real temporary-to-fixed result becomes stationary,
@@ -555,14 +566,15 @@
     if(nativeTextSummary&&!sameTextTurn(nativeTextSummary,nativeTextFact)&&!refreshingSame){
       nativeTextSummary=null;listSignature='';
     }
-    const natural=snapshot.dshNaturalTurn;
-    if(natural&&sameTextTurn(natural,nativeTextFact)&&typeof natural.summary==='string'){
-      const label=localTextSummary(natural.summary);
-      if(label&&(!sameTextTurn(natural,nativeTextSummary)||nativeTextSummary.summary!==label)){
-        nativeTextSummary={taskId:natural.taskId,revision:natural.revision,turn:natural.turn,summary:label};
+    const natural=window.XukongTaskBriefing?.naturalTextFact?.(snapshot,nativeTextFact);
+    if(natural){
+      const label=window.XukongTaskBriefing.safeNaturalNoticeText(natural.summary)?localTextSummary(natural.summary):'';
+      const preview=label?window.XukongTaskBriefing.naturalResultPreview(snapshot,nativeTextFact):'';
+      if(label&&(!sameTextTurn(natural,nativeTextSummary)||nativeTextSummary.summary!==label||nativeTextSummary.preview!==preview)){
+        nativeTextSummary={taskId:natural.taskId,revision:natural.revision,turn:natural.turn,summary:label,natural:true,preview};
         listSignature='';
-      }
-    }
+      }else if(!label&&nativeTextSummary?.natural===true){nativeTextSummary=null;listSignature='';}
+    }else if(nativeTextSummary?.natural===true){nativeTextSummary=null;listSignature='';}
     briefModel.ingest(snapshot,{scope:'this-window',sequence:++observationSequence},performance.now());
     revealTextBrief();
     paintBriefs();

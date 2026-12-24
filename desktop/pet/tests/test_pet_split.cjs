@@ -729,7 +729,7 @@ test('natural speech uses original task stream, caption only actual words, revis
   const voice={available:true,active:true,stage:'instruction',captureRevision:2,hint:'已开启本机语音'};
   const d={validFrames:94,voicedFrames:34,quietFrames:60,decodeStarted:1,decodeAccepted:1,segments:1,
     maxConsecutiveQuiet:30,onsets:1,incompleteCount:0,gatePending:false,readerStage:'ready'};
-  const c={scope:'native_dsh_fixture',mode:'chat',evidence:'ordered_pcm',status:'delegated_text',
+  const c={scope:'native_dsh_fixture',mode:'chat',evidence:'ordered_pcm',controlAuthorized:false,status:'delegated_text',
     remainingSeconds:69,listening:true,awake:true,kwsReady:true,sourceOpened:true,localFinals:1,requested:true,localDiagnostic:d};
   const stages=['accepted','handoff','sdk_received','model_step'];
   const a={...streamState(stages),voice,continuousVoice:{...c,transcript:'一下中国第一科人造卫星发射年份'},
@@ -767,7 +767,7 @@ test('exhausted natural voice session preserves current completed task and shows
   const voice={available:true,active:true,stage:'instruction',captureRevision:2,hint:'本机语音'};
   const d={validFrames:94,voicedFrames:34,quietFrames:60,decodeStarted:1,decodeAccepted:1,segments:1,
     maxConsecutiveQuiet:30,onsets:1,incompleteCount:0,gatePending:false,readerStage:'ready'};
-  const c={scope:'native_dsh_fixture',mode:'chat',evidence:'ordered_pcm',status:'batch_exhausted',
+  const c={scope:'native_dsh_fixture',mode:'chat',evidence:'ordered_pcm',controlAuthorized:false,status:'batch_exhausted',
     remainingSeconds:69,listening:true,awake:true,kwsReady:true,sourceOpened:true,localFinals:4,
     requested:true,localDiagnostic:d,transcript:'我刚说的话'};
   const stages=['accepted','handoff','sdk_received','model_step','text_formed','reply'];
@@ -858,4 +858,143 @@ test('legacy missing cursor and malformed empty token pages never enable read; f
   assert.equal(f.commands.length,1);
   old[0].children[1].onclick({isTrusted:true});
   assert.equal(f.commands.length,1);assert.equal($('task-briefs').children.length,2);
+});
+
+// User-facing natural summaries use the original exact Host source,
+// not generic model wording or an arbitrary new execution claim.
+const naturalScopeFixture=(stages,kind,task=nativeTask,turn=1,real=true,detail='')=>{
+  const s=streamState(stages,turn,task);
+  const terminal=['reply','failed'].includes(stages.at(-1));
+  return {...s,dshTextReceiver:real?'deepseek':'local_fixture',detail,
+    continuousVoice:{scope:real?'native_dsh':'native_dsh_fixture',mode:'chat',evidence:'ordered_pcm',controlAuthorized:false,
+      status:terminal?'standby':'delegated_text',requested:true,sourceOpened:true,listening:true,awake:!terminal,
+      remainingSeconds:60,kwsReady:true,transcript:terminal?null:'本人自然口述'},
+    dshNaturalTurn:{taskId:task.taskId,revision:task.revision,turn,summary:'本人自然目标',resultKind:kind}};
+};
+const directDetail=text=>'DSH 文字建议 · 本轮仅 DSH 文字答复或计划，未取得公开查询回执，未操作电脑。\n'+text;
+const searchDetail=(text,real=true)=>'DSH 文字建议 · DSH 模型整理（来源内容和结论仍需核对）：\n'+text+
+  '\n'+(real?'DeepSeek Search API 已返回本轮公开来源':'本机合成 Search API 来源（并非实际互联网查询）')+
+  '；实际查询：已获准公开查询。\n• 虚构来源 — https://example.org/source\n  真实格式的来源摘要';
+const bubbleText=card=>[card.children[0].children[0].textContent,card.children[0].children[1].textContent].join(' ');
+test('natural work shows one same node through all internal milestones and one genuine fixed answer with short actual text',()=>{
+  const f=fixture(),{$}=f;
+  const internal=['accepted','handoff','sdk_received','model_step','text_formed'];
+  f.observe(naturalScopeFixture(internal.slice(0,1),'waiting'));
+  const first=$('task-briefs').children[0];assert.ok(first);
+  for(let n=2;n<=internal.length;n++){
+    f.observe(naturalScopeFixture(internal.slice(0,n),'waiting'));f.step(40);
+    assert.deepEqual($('task-briefs').children,[first]);
+    assert.match(bubbleText(first),/正在处理：本人自然目标/);
+    assert.doesNotMatch(bubbleText(first),/SDK|模型步骤|已交接|本窗|修订/);
+  }
+  assert.equal($('voice-card-text').textContent,'本人自然口述');
+  const result='把周末安排成上午阅读，下午散步，晚上简单整理笔记。';
+  const complete=naturalScopeFixture([...internal,'reply'],'text',nativeTask,1,true,directDetail(result));
+  f.observe(complete);
+  for(let i=0;i<35;i++)f.step(300);
+  const fixed=$('task-briefs').children.filter(x=>x.dataset.fixed==='true');
+  assert.equal(fixed.length,1);assert.equal($('task-briefs').children.length,1);
+  assert.match(bubbleText(fixed[0]),/文字答复已返回：本人自然目标/);
+  assert.match(bubbleText(fixed[0]),/把周末安排成上午阅读/);
+  assert.doesNotMatch(bubbleText(fixed[0]),/SDK|模型步骤|本窗|修订/);
+  fixed[0].children[0].onclick({isTrusted:true});
+  assert.equal($('detail').textContent,complete.detail);
+  assert.equal($('detail').dataset.verifiedResult,'false');
+  f.click('close-panel');fixed[0].children[1].onclick({isTrusted:true});
+  assert.equal($('task-briefs').children.length,0);
+  assert.equal(f.commands.length,0);
+});
+test('first observed natural terminal does not replay unobserved internal progress; Search excerpt strips witnessed public links only',()=>{
+  const f=fixture(),{$}=f;
+  const stages=['accepted','handoff','sdk_received','model_step','text_formed','reply'];
+  const detail=searchDetail('公开报道中的时间是1970年。[公开来源](https://example.org/source)');
+  f.observe(naturalScopeFixture(stages,'search',nativeTask,1,true,detail));
+  const cards=$('task-briefs').children;
+  assert.equal(cards.length,1);assert.equal(cards[0].dataset.fixed,'true');
+  assert.match(bubbleText(cards[0]),/已取得公开来源：本人自然目标/);
+  assert.match(bubbleText(cards[0]),/结论待核对：公开报道中的时间是1970年/);
+  assert.doesNotMatch(bubbleText(cards[0]),/https?:|SDK|请求|本窗|修订/);
+  cards[0].children[0].onclick({isTrusted:true});
+  assert.equal($('detail').textContent,detail);
+  assert.equal(f.commands.length,0);
+});
+test('fixed natural failures and unverified Search are meaningful not success; privacy preview and old root never leak successor text',()=>{
+  const f=fixture(),{$}=f;
+  const stages=['accepted','handoff','sdk_received','model_step','text_formed','reply'];
+  const first=naturalScopeFixture(stages,'text',nativeTask,1,true,directDetail('这是当前第一份真实格式的合成文字。'));
+  f.observe(first);const old=$('task-briefs').children[0];
+  assert.match(bubbleText(old),/当前第一份/);
+  const secondTask={taskId:'f'.repeat(32),revision:1,paused:false};
+  const second=naturalScopeFixture(stages,'search',secondTask,2,true,searchDetail('当前答案引用一个不同地址 https://example.org/unwitnessed'));
+  f.observe(second);
+  assert.doesNotMatch(bubbleText(old),/当前第一份|一个不同地址/);
+  const newer=$('task-briefs').children[1];assert.ok(newer);
+  assert.match(bubbleText(newer),/已取得公开来源.*结论仍需核对/);
+  assert.doesNotMatch(bubbleText(newer),/不同地址|https?:/);
+  old.children[0].onclick({isTrusted:true});
+  assert.equal($('panel').dataset.petView,'tasks');
+  assert.doesNotMatch($('task-history-detail').textContent,/当前答案/);
+  f.click('close-panel');
+  const thirdTask={taskId:'a'.repeat(32),revision:1,paused:false};
+  const failure=naturalScopeFixture(['accepted','handoff','failed'],'failed',thirdTask,3,true,'本次未取得完整答复。');
+  f.observe(failure);const third=$('task-briefs').children[2];assert.ok(third);
+  assert.match(bubbleText(third),/本次未取得答复.*可能已经发送/);
+  assert.doesNotMatch(bubbleText(third),/已完成|SDK|模型步骤/);
+  // Three real fixed facts stay fixed. Fourth waits; one X alone releases
+  // exactly one slot, not a command or old task resurrection.
+  const fourthTask={taskId:'b'.repeat(32),revision:1,paused:false};
+  const unverified=naturalScopeFixture(stages,'unverified',fourthTask,4,true,searchDetail('不得采用的未经核实的说法。'));
+  f.observe(unverified);assert.equal($('task-briefs').children.length,3);
+  assert.deepEqual($('task-briefs').children,[old,newer,third]);
+  old.children[1].onclick({isTrusted:true});
+  const fourth=$('task-briefs').children.find(x=>x!==newer&&x!==third);assert.ok(fourth);
+  assert.match(bubbleText(fourth),/查询结论未核实/);
+  assert.doesNotMatch(bubbleText(fourth),/不得采用的未经核实的说法/);
+  f.observe(first);assert.doesNotMatch(bubbleText(fourth),/当前第一份/);
+  assert.equal(f.commands.length,0);
+});
+test('current private-looking, malformed or contradictory result is generic or absent, never a raw excerpt or a real operation claim',()=>{
+  const f=fixture(),{$}=f;
+  const stages=['accepted','reply'];
+  const normal=naturalScopeFixture(stages,'text',nativeTask,1,true,directDetail('请勿展示密码：fictional-password'));
+  f.observe(normal);
+  assert.equal($('task-briefs').children.length,1);
+  assert.doesNotMatch(bubbleText($('task-briefs').children[0]),/密码|fictional-password/);
+  const fake=fixture();
+  fake.observe({...normal,dshNaturalTurn:{...normal.dshNaturalTurn,turn:2}});
+  assert.equal(fake.$('task-briefs').children.length,0);
+  fake.observe({...normal,dshTextReceiver:'local_fixture'});
+  assert.equal(fake.$('task-briefs').children.length,0);
+  fake.observe({...normal,dshNaturalTeamFixture:true});
+  assert.equal(fake.$('task-briefs').children.length,0);
+  fake.observe(naturalScopeFixture(stages,'text',nativeTask,1,false,'无正常原包装的任意文字'));
+  assert.match(bubbleText(fake.$('task-briefs').children[0]),/本机测试.*文字答复已返回.*本机虚构/);
+  assert.doesNotMatch(bubbleText(fake.$('task-briefs').children[0]),/任意文字/);
+  assert.equal(fake.commands.length,0);
+});
+
+// The original Host's abbreviation is not a full privacy filter. Refuse
+// the visible half of a path/URI and leave the user's actual goal in detail.
+test('natural floating goal and final excerpt reject visible local paths, non-HTTP URLs and truncated addresses',()=>{
+  for(const goal of ['整理 /Users/虚构/记录','请查看很长的目录 /Us…','浏览 ft:…','查看 www.example.org','身份证相关内容','虚构路径 C:\\记录','打开 /tmp/展示','地址 \\u202e隐藏']){
+    const f=fixture(),{$}=f;
+    const s=naturalScopeFixture(['accepted'],'waiting');
+    s.dshNaturalTurn.summary=goal.replace('\\u202e','\u202e');
+    f.observe(s);const card=$('task-briefs').children[0];assert.ok(card);
+    assert.match(bubbleText(card),/正在处理/);
+    assert.doesNotMatch(bubbleText(card),/Users|\/Us|ft:|www|身份证|C:|\/tmp|隐藏/);
+  }
+  for(const answer of ['请参考 ftp://example.org/pub','请查看 ssh://sample.invalid/path','访问 www.example.org',
+    '整理 /Users/虚构/记录','请看 ~/.config/example','使用 C:/fictional/profile','参考文件…/Us…']){
+    const f=fixture(),{$}=f;
+    f.observe(naturalScopeFixture(['accepted','reply'],'text',nativeTask,1,true,directDetail(answer)));
+    const card=$('task-briefs').children[0];assert.ok(card);
+    assert.match(bubbleText(card),/文字答复已返回/);
+    assert.doesNotMatch(bubbleText(card),/ftp:|ssh:|www|Users|~\/|C:|\/Us/);
+  }
+  const f=fixture(),normal=naturalScopeFixture(['accepted','reply'],'text',nativeTask,1,true,directDetail('安排上午阅读，下午散步。'));
+  f.observe(normal);assert.match(bubbleText(f.$('task-briefs').children[0]),/安排上午阅读/);
+  const contradictory=fixture();delete normal.continuousVoice;
+  contradictory.observe(normal);assert.equal(contradictory.$('task-briefs').children.length,0);
+  assert.equal(f.commands.length+contradictory.commands.length,0);
 });

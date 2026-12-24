@@ -306,7 +306,121 @@
         turn:f.turn,eventSeq:3+events.length,team:true,teamSource:source});
     return [...prior,...facts];
   }
+  function declaredNaturalSource(s) {
+    return ['native_dsh','native_dsh_fixture'].includes(s?.continuousVoice?.scope);
+  }
+  function expectedNaturalSource(s){
+    const v=s?.continuousVoice, fixture=v?.scope==='native_dsh_fixture';
+    return declaredNaturalSource(s)&&s.dshTextOnly===true&&
+      s.dshTextReceiver===(fixture?'local_fixture':'deepseek')&&s.dshTeamMode!==true&&s.dshPreview==null&&
+      !['dshNaturalTeamFixture','dshTeamTurn','dshNaturalScopeRequestFixture','dshScopeRequest'].some(k=>Object.hasOwn(s,k))&&
+      v.mode==='chat'&&v.evidence==='ordered_pcm'&&v.controlAuthorized===false;
+  }
+  function naturalTextFact(s,f=textFact(s)){
+    const n=s?.dshNaturalTurn,actual=textFact(s);
+    if(!expectedNaturalSource(s)||!f?.events||!actual?.events||f.taskId!==actual.taskId||
+       f.revision!==actual.revision||f.turn!==actual.turn||f.status!==actual.status||
+       !n||Object.keys(n).length!==5||
+       n.taskId!==actual.taskId||n.revision!==actual.revision||n.turn!==actual.turn||typeof n.summary!=='string'||
+       (actual.status==='reply'?!['text','search','unverified'].includes(n.resultKind):n.resultKind!==actual.status))return null;
+    return {...actual,resultKind:n.resultKind,summary:n.summary,fixture:s.dshTextReceiver==='local_fixture'};
+  }
+  // A natural-language task gives one quiet "working" observation, then
+  // only its genuinely observed end result. Pipeline handoff/model stages
+  // still exist in the original exact text fact and history; they are not
+  // user-visible work actions and must not multiply the floating notices.
+  function naturalFacts(s,f){
+    if(!expectedNaturalSource(s))return [];
+    if(!f){
+      const fact=project(s);
+      return fact?.status==='paused'?[fact]:[]; // existing actual interruption
+    }
+    const n=naturalTextFact(s,f);
+    if(!n)return [];
+    const fixture=n.fixture,prefix=fixture?'本机测试 · ':'';
+    const result={
+      waiting:['natural-working','正在处理',['已接收完整目标，等待结果。',false]],
+      text:['natural-text','文字答复已返回',[fixture?'本机虚构文字答复，查看详情。':'文字答案已返回，查看详情。',true]],
+      search:['natural-search','已取得公开来源',[fixture?'实际本机虚构 Search 回执；不是互联网实际事实。':'公开来源已返回；结论仍需核对，查看详情。',true]],
+      unverified:['natural-unverified','查询结论未核实',['已有来源，结论未核对；请查看详情。',true]],
+      failed:['natural-failed','本次未取得答复',['未取得完整答复，可能已经发送；先核对详情。',true]]
+    }[n.resultKind];
+    const event=f.status==='waiting'?f.events[0]:f.events.at(-1);
+    const [status,title,description]=result;
+    return [{...make('dsh',f.taskId,f.revision,status,prefix+title,description),turn:f.turn,eventSeq:event.sequence}];
+  }
+  // Defence for the natural short goal (already abbreviated by the Host)
+  // and for a literal reply excerpt. Even an obviously truncated path or
+  // URI prefix must stay in full detail, not in an ambient floating notice.
+  // This is intentionally a conservative local display rule, not intent
+  // classification, permission, or a guarantee of all possible privacy.
+  function safeNaturalNoticeText(raw){
+    if(typeof raw!=='string'||!raw.trim()||
+       /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/u.test(raw))
+      return false;
+    if(/(?:密码|口令|密钥|令牌|验证码|私钥|凭据|身份证|银行卡|password|secret|bearer|api[ _-]?key|token|https?:|file:|@|\b(?:sk|pk|ghp|gho|xox[baprs])-|[A-Za-z0-9_-]{16,}|\d{8,})/iu.test(raw))return false;
+    // Full URI schemes, recognizable address prefixes, and truncated
+    // address punctuation are not needed to describe the task in a bubble.
+    if(/(?:\b[A-Za-z][A-Za-z0-9+.-]{0,23}:\/\/|\b(?:ftp|sftp|ssh|smb|mailto|tel|data|webdav|vscode|chrome|edge|app|rdp):|\b[A-Za-z][A-Za-z0-9+.-]{0,23}:\/{0,1}(?=…$)|\bwww(?:\.|(?=…?$)))/iu.test(raw))return false;
+    if(/(?:\/(?:Users|home|tmp|etc|var|private|root|opt|Volumes|workspace|mnt|run|proc|sys|dev)(?:[\/\\]|(?=…?$))|[A-Za-z]:[\/\\]|~[\/\\]|\.\.?[\/\\]|\\\\[^\s]+|(?:^|[\s(（"'：:])\/[^\/\s，。！？)]+|\/[A-Za-z0-9._-]{1,20}…$)/iu.test(raw))return false;
+    return true;
+  }
+  // Only literal short original model text in a current *accepted* natural
+  // result; no summary model, inferred action, stored history or raw source
+  // body. Recognizably private or malformed text is left in full detail.
+  function naturalResultPreview(s,f=textFact(s)){
+    const n=naturalTextFact(s,f);
+    if(!n||n.status!=='reply'||!['text','search'].includes(n.resultKind)||
+       typeof s.detail!=='string'||s.detail.length>16000)return '';
+    let raw=s.detail;
+    const restart='本机 DSH 对话进程已重启，未接续之前的对话。\n';
+    if(raw.startsWith(restart))raw=raw.slice(restart.length);
+    const host='DSH 文字建议 · ';
+    if(!raw.startsWith(host))return '';
+    raw=raw.slice(host.length);
+    const direct='本轮仅 DSH 文字答复或计划，未取得公开查询回执，未操作电脑。\n';
+    const search='DSH 模型整理（来源内容和结论仍需核对）：\n';
+    if(n.resultKind==='text'){
+      if(!raw.startsWith(direct))return '';
+      raw=raw.slice(direct.length);
+    }else{
+      if(!raw.startsWith(search))return '';
+      const label=n.fixture?'本机合成 Search API 来源（并非实际互联网查询）':'DeepSeek Search API 已返回本轮公开来源';
+      const mark='\n'+label+'；实际查询：',end=raw.lastIndexOf(mark);
+      if(end<search.length)return '';
+      const sources=raw.slice(end+mark.length).split('\n').slice(1).filter(x=>x.startsWith('• '));
+      if(!sources.length||sources.length>3)return '';
+      const urls=new Set();
+      for(const line of sources){
+        const url=line.slice(line.lastIndexOf(' — ')+3);
+        if(!line.includes(' — ')||!/^https?:\/\/[^\s)\]<>，。！？]+$/u.test(url)||urls.has(url))return '';
+        urls.add(url);
+      }
+      raw=raw.slice(search.length,end);
+      // The real Access has independently compared the answer's citations
+      // to these actual sources. Only remove exact links from that receipt;
+      // do not retain arbitrary URL/credential text as a short result.
+      let unknown=false,matched=false;
+      raw=raw.replace(/\[([^\]\r\n]{1,200})\]\((https?:\/\/[^\s)\]<>，。！？]+)\)/gu,
+        (all,title,url)=>urls.has(url)?(matched=true,title):(unknown=true,all));
+      raw=raw.replace(/https?:\/\/[^\s)\]<>，。！？]+/gu,url=>urls.has(url)?(matched=true,''):(unknown=true,url));
+      if(unknown||!matched)return '';
+    }
+    if(!safeNaturalNoticeText(raw))return '';
+    const result=raw.replace(/\s+/gu,' ').trim();
+    const chars=Array.from(result);
+    return chars.slice(0,28).join('')+(chars.length>28?'…':'');
+  }
+
   function projectFacts(snapshot){
+    if(snapshot&&Object.hasOwn(snapshot,'dshNaturalTurn')&&!declaredNaturalSource(snapshot)){
+      // A contradictory natural marker is not a legacy generic text turn.
+      const actual=project(snapshot);
+      return actual?.kind==='local'?[actual]:[];
+    }
+    if(declaredNaturalSource(snapshot)&&(snapshot.dshTextTurn||Object.hasOwn(snapshot,'dshNaturalTurn')||
+       snapshot.dshTask&&snapshot.taskId===null&&snapshot.receiptCurrent===false))
+      return naturalFacts(snapshot,textFact(snapshot));
     if(snapshot&&Object.hasOwn(snapshot,'dshNaturalTeamFixture')&&expectedTeamSource(snapshot)!==voiceTeamSource)return [];
     const f=textFact(snapshot);
     let request=null;
@@ -325,16 +439,6 @@
         let label=fixture?'本机测试 · '+title:title;
         let desc=event.stage==='reply'&&fixture?
             ['本机虚构回环文字答复已返回；不是实际模型或电脑操作回执。',true]:data;
-        const n=snapshot.dshNaturalTurn;
-        if(n&&n.taskId===f.taskId&&n.revision===f.revision&&n.turn===f.turn&&f.status==='reply'&&event.stage==='reply'){
-          if(n.resultKind==='search'){
-            label=fixture?'本机测试 · 已取得公开来源':'DSH 已取得公开来源';
-            desc=[fixture?'实际本机虚构 Search 回执；不是互联网实际事实。':'本轮 Search API 已返回来源，详情可核对；不是电脑操作回执。',true];
-          }else if(n.resultKind==='unverified'){
-            label='DSH 查询结论未核实';
-            desc=['已有来源但模型结论未核对；请查看实际来源。没有执行电脑操作。',true];
-          }
-        }
         if(event.stage==='reply'&&request?.need){
           const target=request.need==='observe'?'看屏':'电脑操作';
           return {...make('dsh',f.taskId,f.revision,'text-scope-'+request.need,
@@ -671,7 +775,7 @@
     }
     return lines.join('\n');
   }
-  const api=Object.freeze({create,textFact,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
+  const api=Object.freeze({create,textFact,naturalTextFact,naturalResultPreview,safeNaturalNoticeText,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.XukongTaskBriefing=api;
 })(globalThis);
