@@ -1,7 +1,8 @@
-"""One explicit owned fake Team capability; never a real model/voice grant.
+"""Owned fake-only two-revision receiver capabilities; never a real grant.
 
 Two exact private revisions of one root. Each reserves at most ten model
-streams, one child and one ledger task before starting a worker. The two
+streams for Team or two for scope-request only. Team separately reserves one
+child and one ledger task before starting a worker. The two
 independent owned loopback receivers consume actual request permits without
 refund; SDK admission is a second independent gate. No user-facing entry.
 """
@@ -39,11 +40,12 @@ class _Grant:
     attempts:int=0
 
 
-class NaturalTeamFixtureAccess:
+class _OwnedTwoRevisionFixture:
+    _stream_budget=0
     def __init__(self,receivers,*,deadline):
         if (type(receivers) is not tuple or len(receivers)!=2
                 or type(deadline) not in (float,int) or not 0<deadline-time.monotonic()<=180):
-            raise ValueError('exact owned two-revision Team fixture required')
+            raise ValueError('exact owned two-revision fake fixture required')
         slots=[]
         for receiver in receivers:
             if type(receiver) is not ThreadingHTTPServer:
@@ -75,7 +77,7 @@ class NaturalTeamFixtureAccess:
                 or not re.fullmatch(r'[0-9a-f]{32}',scope[0]) or type(scope[1]) is not int or not 1<=scope[1]<2**53
                 or type(turn) is not int or not 1<=turn<2**53 or type(request_id) is not str
                 or not re.fullmatch(r'[0-9a-f]{24}',request_id) or not callable(current) or current() is not True):
-            raise ValueError('exact current private voice-Team scope required')
+            raise ValueError('exact current private fake voice scope required')
         with self._lock:
             previous=self._active
             if (self._closed or time.monotonic()>=self._deadline or len(self._grants)>=2
@@ -83,7 +85,7 @@ class NaturalTeamFixtureAccess:
                     or previous is not None and (not previous.retired or scope[0]!=previous.scope[0]
                         or scope[1]!=previous.scope[1]+1 or turn<=previous.scope[2]
                         or request_id==previous.scope[3])):
-                raise ValueError('outside this one-root bounded Team fixture')
+                raise ValueError('outside this one-root bounded fake fixture')
             receiver,sock,port=self._slots[len(self._grants)]
             if not _owned(receiver,sock,port):raise ValueError('owned receiver retired')
             t=_Grant((*scope,turn,request_id),current,receiver,sock,port)
@@ -95,12 +97,12 @@ class NaturalTeamFixtureAccess:
         # currentness recheck OUTSIDE that lock. No callback under the gate.
         t=getattr(self._local,'ticket',None)
         with self._lock:
-            if t is None or not self._current_locked(t,False):raise ValueError('retired Team grant')
-            return dict(fixturePort=t.port,streamBudget=10)
+            if t is None or not self._current_locked(t,False):raise ValueError('retired fake grant')
+            return dict(fixturePort=t.port,streamBudget=self._stream_budget)
 
     def launch_config(self):
         t=getattr(self._local,'ticket',None)
-        if t is None or not self._current(t,False):raise ValueError('retired Team grant')
+        if t is None or not self._current(t,False):raise ValueError('retired fake grant')
         return self._launch_config_after_current_check()
 
     def admit(self,t):
@@ -120,7 +122,7 @@ class NaturalTeamFixtureAccess:
             if t is None or receiver is not t.receiver or not self._current_locked(t):return False
         if not self._current(t):return False
         with self._lock:
-            if receiver is not t.receiver or not self._current_locked(t) or t.attempts>=10:return False
+            if receiver is not t.receiver or not self._current_locked(t) or t.attempts>=self._stream_budget:return False
             t.attempts+=1
         return self._current(t)
 
@@ -143,7 +145,22 @@ class NaturalTeamFixtureAccess:
     def has_turn_budget(self):
         with self._lock:return not self._closed and time.monotonic()<self._deadline and len(self._grants)<2
 
+    def _report_locked(self):
+        return {'boundTurns':len(self._grants),'reservedStreams':self._stream_budget*len(self._grants),
+                'received':sum(t.attempts for t in self._grants)}
+
+
+class NaturalTeamFixtureAccess(_OwnedTwoRevisionFixture):
+    _stream_budget=10
+
     def report(self):
-        with self._lock:return {'boundTurns':len(self._grants),'reservedStreams':10*len(self._grants),
-            'reservedChildren':len(self._grants),'reservedTasks':len(self._grants),
-            'received':sum(t.attempts for t in self._grants)}
+        with self._lock:
+            return {**self._report_locked(),'reservedChildren':len(self._grants),'reservedTasks':len(self._grants)}
+
+
+class NaturalScopeRequestFixtureAccess(_OwnedTwoRevisionFixture):
+    """Separate metadata-only fixture. No Team child/task or device capability."""
+    _stream_budget=2
+
+    def report(self):
+        with self._lock:return self._report_locked()

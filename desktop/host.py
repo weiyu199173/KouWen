@@ -279,7 +279,8 @@ class Host:
                 or native_fixture_preview or getattr(assistant,"local_model",None) is not None):
             raise ValueError("DSH text-only entry cannot provide other receivers or device capabilities")
         self._dsh_scope_request_fixture=type(dsh) is DshGateway and dsh.is_scope_request_fixture
-        if self._dsh_scope_request_fixture and (dsh_text_only or scope_access is not None or hermes is not None
+        self._dsh_natural_scope_request_fixture=type(dsh) is DshGateway and dsh.is_natural_scope_request_fixture
+        if self._dsh_scope_request_fixture and (dsh_text_only!=self._dsh_natural_scope_request_fixture or scope_access is not None or hermes is not None
                 or timeline or monitor_stop or vision_provider is not None or executor is not None
                 or draft_executor is not None or enable_draft or owned_x11_draft_executor is not None
                 or dictation_fixture is not None or external_mock is not None or plan_fixture is not None
@@ -1018,6 +1019,8 @@ class Host:
                 state["dshTeamMode"] = True
             if self._dsh_natural_team_fixture:
                 state["dshNaturalTeamFixture"] = True
+            if self._dsh_natural_scope_request_fixture:
+                state["dshNaturalScopeRequestFixture"] = True
         if self.hermes is not None:
             state["hermesEnabled"] = True
         if history_owner is not None:
@@ -1164,6 +1167,12 @@ class Host:
                         # Publish an isolated copy only of the same current Host turn.
                         from copy import deepcopy
                         state["dshTeamTurn"] = deepcopy(sampled_team_brief[3])
+            if self._dsh_natural_scope_request_fixture and "dshScopeRequest" in state:
+                proposal_view=state["dshScopeRequest"]
+                text_view=state.get("dshTextTurn")
+                if (text_view is None or text_view["status"]!="reply"
+                        or any(proposal_view[k]!=text_view[k] for k in ("taskId","revision","turn"))):
+                    state.pop("dshScopeRequest")
             result = self._project_vision_review(state)
             if self._continuous_voice is not None:result["continuousVoice"]=self._continuous_voice.view()
             # A local mute can finish after sampling but before publication.
@@ -1858,7 +1867,7 @@ class Host:
             if not self._dsh_lane_visible_locked():
                 return False  # a delayed scope must not replace another lane's display or Stop
             if kind == "dsh_stop":
-                if self._dsh_natural_team_fixture and (self._continuous_voice is None or self._continuous_voice._task is not task):
+                if (self._dsh_natural_team_fixture or self._dsh_natural_scope_request_fixture) and (self._continuous_voice is None or self._continuous_voice._task is not task):
                     return False  # this narrow fake voice lane cannot stop a neighboring task
                 return self._dsh_stop_locked(task)
             if self._dsh_team_mode:
@@ -1897,9 +1906,13 @@ class Host:
     def _ask_dsh_locked(self, prompt, note=None, *, revise=None, source="text", fresh=False, task_goal=None, submission=None, voice_current=None, voice_intent=None, on_voice_intent=None,natural_successor=None):
         gateway = self.dsh
         profile = self.assistant
-        if self._dsh_scope_request_fixture and (source!='text' or note is not None or voice_current is not None
+        if self._dsh_scope_request_fixture and not self._dsh_natural_scope_request_fixture and (source!='text' or note is not None or voice_current is not None
                 or voice_intent is not None or natural_successor is not None):
             return False  # proposal-only fixture cannot receive device or control-voice routes
+        if self._dsh_natural_scope_request_fixture and (voice_current is None or source!='voice'
+                or self._continuous_voice is None or not self._continuous_voice.natural_scope_request
+                or natural_successor is not None or voice_intent is not None or note is not None or not fresh):
+            return False
         if self._dsh_natural_team_fixture and (voice_current is None or source!='voice'
                 or self._continuous_voice is None or not self._continuous_voice.natural_team
                 or natural_successor is not None or voice_intent is not None or not fresh):
@@ -1971,7 +1984,7 @@ class Host:
                     previous if followup else delegation.start(profile, self.dsh_project, task_goal or prompt,
                                                                source=source, expected_stamp=stamp,
                                                                can_tick=self._dsh_liveness_probe(),
-                                                               **({"expected_predecessor":previous} if natural_successor is not None or self._dsh_natural_team_fixture else {})))
+                                                               **({"expected_predecessor":previous} if natural_successor is not None or self._dsh_natural_team_fixture or self._dsh_natural_scope_request_fixture else {})))
         except (OSError, ValueError, sqlite3.Error):
             if self._task_matches(previous):
                 self._dsh_paused = True
@@ -1998,6 +2011,8 @@ class Host:
         proposal_serial=self._dsh_scope_serial
         if self._dsh_text_only:
             self._native_text_serial += 1
+            if self._dsh_natural_scope_request_fixture:
+                proposal_serial=self._dsh_scope_serial=self._native_text_serial
             self._native_text_brief = (task, turn, self._native_text_serial, ["accepted"])
             if self._dsh_team_mode:
                 # Visible partial projection and a held terminal; a tree
@@ -2064,6 +2079,7 @@ class Host:
                 if self._dsh_team_mode:
                     options.update(team_turn=serial, on_team_progress=team_progress)
                 if natural_successor is not None:options["natural_successor"]=natural_successor
+                if self._dsh_natural_scope_request_fixture:options["scope_request_turn"]=serial
                 answer = gateway.ask(owner, turn.id, model_text, admit, task_id=task.task_id, revision=task.revision,
                                      current=lambda: current() and dsh_project.matches(*owner[1:]),
                                      **options)
@@ -2211,7 +2227,7 @@ class Host:
     def command(self, payload):
         # Fixture speech is not an alternate typed command or page-issued
         # generation. Explicit Stop/withdrawal retains its original route.
-        if self._dsh_natural_team_fixture and self._continuous_voice is None:return False
+        if (self._dsh_natural_team_fixture or self._dsh_natural_scope_request_fixture) and self._continuous_voice is None:return False
         if self._continuous_voice is not None:
             if payload.get("kind")=="voice_capture":
                 return (set(payload)=={"kind","enabled","captureRevision"} and
@@ -2220,7 +2236,7 @@ class Host:
                 return (set(payload)=={"kind","captureRevision"} and self._continuous_voice.attend(payload["captureRevision"]))
             if (self._continuous_voice.local_only or payload.get("kind") in ("text","dsh_revise")
                     or self._continuous_voice.natural_voice and payload.get("kind")!="dsh_stop"):return False
-        if any(key in payload for key in ("dshTeamMode","dshTeamTurn","team_turn","on_team_progress","dshTaskHistory","scopeRequest","dshScopeRequest")):
+        if any(key in payload for key in ("dshTeamMode","dshTeamTurn","team_turn","on_team_progress","dshTaskHistory","scopeRequest","dshScopeRequest","dshNaturalScopeRequestFixture")):
             return False
         if set(payload)=={"kind","text"} and self._queue_command_text(payload)=="清除 DSH 任务记录":
             # Explicit local history deletion. It neither stops the current
@@ -2886,7 +2902,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {"error": "无法读取请求"})
         try:
             continuous=getattr(self.server.core,"_continuous_voice",None)
-            if (self.path=="/api/command" and getattr(self.server.core,"_dsh_natural_team_fixture",False) and continuous is None):
+            if (self.path=="/api/command" and (getattr(self.server.core,"_dsh_natural_team_fixture",False)
+                    or getattr(self.server.core,"_dsh_natural_scope_request_fixture",False)) and continuous is None):
                 return self.reply(409,{"ok":False})
             if (self.path=="/api/command" and continuous is not None and
                     (continuous.local_only or continuous.natural_voice)

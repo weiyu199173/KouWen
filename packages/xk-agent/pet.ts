@@ -23,6 +23,8 @@ const nativeTextOnly = process.env.XK_DSH_NATIVE_TEXT_ONLY === '1'
 const publicSearch = process.env.XK_DSH_PUBLIC_SEARCH
 const scopeRequestFlag=process.env.XK_DSH_SCOPE_REQUEST_FIXTURE
 const scopeRequestFixture=scopeRequestFlag==='1'?true:undefined
+const scopeProgressFlag=process.env.XK_DSH_SCOPE_REQUEST_PROGRESS
+const scopeRequestProgress=scopeProgressFlag==='1'
 // Adapted from Freefall SeenCommands.swift (67d375713405aab12cea4bc5eadab121d822af71,
 // MIT, Copyright (c) 2026 Freefall contributors; see docs/licenses/Freefall-MIT.txt).
 // A complete private request, unlike a streaming delta, can be admitted only
@@ -70,6 +72,8 @@ async function runAdmitted() {
   if (nativeTextOnly && (visual || relayPort !== undefined)) throw new Error('Invalid native text channel')
   if(scopeRequestFlag!==undefined&&(!scopeRequestFixture||nativeTextOnly||visual||relayPort!==undefined||publicSearch!==undefined||apiKey!=='offline-fixture'||testPort===undefined))
     throw new Error('Invalid isolated desktop scope request channel')
+  if(scopeProgressFlag!==undefined&&(!scopeRequestProgress||!scopeRequestFixture))
+    throw new Error('Invalid isolated voice scope request progress')
   const first = await lines.next()
   if (first.done) return
   let turn = turnFrom(first.value)
@@ -87,7 +91,7 @@ async function runAdmitted() {
       try {
         let sequence=0
         const reply = await ask(goal, visual ? Buffer.from(png, "base64") : undefined,
-          nativeTextOnly && Object.hasOwn(metadata,'taskId') ? stage=>{
+          (nativeTextOnly||scopeRequestProgress) && Object.hasOwn(metadata,'taskId') ? stage=>{
             if (!stop.signal.aborted)
               process.stdout.write(JSON.stringify({id,...metadata,kind:'progress',stage,sequence:++sequence})+'\n')
           } : undefined)
