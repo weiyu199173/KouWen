@@ -14,6 +14,38 @@ from desktop.assistant.ordinary_audio_consent import OrdinaryAudioApproval
 from desktop.assistant.ordinary_asr_official import OfficialAsrAccess,OrdinaryAudioTranscript
 
 
+_TIMING_MARKS=("proof_taken","proof_bound","prefix_taken","prefix_returned","prefix_caption",
+               "final_taken","final_returned","host_handoff","host_accepted","failure","exit")
+_READER_STAGES=frozenset(("not_open","waiting_quiet","ready","speech","waiting_tail","discarding"))
+_DIRECT_RETIRE_KINDS=frozenset(("new_onset_after_prefix","new_onset_after_final",
+    "incomplete_after_prefix","source_changed","source_unknown","frame_invalid",
+    "sequence_changed","expired","withdrawn","backpressure"))
+_DIRECT_FLAGS=("directPrefixPublished","directFinalPublished","directPrefixTaken",
+               "directFinalTaken","ordinaryCaptureBound")
+
+
+def _ordinary_source_diagnostic(source):
+    """One content-free bounded source observation, never raw driver text."""
+    from desktop.qa.native_continuous_dsh import (
+        _SOURCE_COUNTS,_INCOMPLETE_REASONS,_observed_count,_observed_reason)
+    from desktop.voice.continuous import _REASONS
+    from desktop.voice.mic import CAPTURE_FAILURE_KINDS
+    try:raw=source.diagnostic_view()
+    except Exception:raw=None
+    if type(raw) is not dict:raw={}
+    result={name:_observed_count(raw.get(name)) for name in _SOURCE_COUNTS}
+    result["incompleteReason"]=_observed_reason(raw.get("incompleteReason"),_INCOMPLETE_REASONS)
+    result["retireReason"]=_observed_reason(raw.get("retireReason"),_REASONS)
+    result["captureFailureKind"]=_observed_reason(raw.get("captureFailureKind"),CAPTURE_FAILURE_KINDS)
+    result["readerStage"]=_observed_reason(raw.get("readerStage"),_READER_STAGES)
+    result["directLaneRetireKind"]=_observed_reason(raw.get("directLaneRetireKind"),_DIRECT_RETIRE_KINDS)
+    for name in _DIRECT_FLAGS:
+        result[name]=raw.get(name) if type(raw.get(name)) is bool else None
+    elapsed=raw.get("sourceElapsedMs")
+    result["sourceElapsedMs"]=elapsed if type(elapsed) is int and 0<=elapsed<=180000 else None
+    return result
+
+
 class OrdinaryAudioWorker:
     """One source consumer. Never an independent task runtime or decoder."""
     def __init__(self,session,source,approval,owner):
@@ -33,17 +65,43 @@ class OrdinaryAudioWorker:
         self._session,self._source,self._approval,self._owner=session,source,approval,owner
         self._lock=Lock();self._stop=Event();self._done=Event();self._worker=None
         self._access=None;self._proof_bound=False;self._handed=False;self._failure=None
+        self._started_at=None;self._times={name:None for name in _TIMING_MARKS}
+        self._stage="not_started";self._failure_stage=None;self._failure_source=None
+        self._exit_reason=None
 
     def start(self):
         with self._lock:
             if self._stop.is_set() or self._worker is not None:return False
+            self._started_at=time.monotonic();self._stage="waiting_proof"
             self._worker=Thread(target=self._run,name="kw-direct-ordinary-audio-owner",daemon=True)
             self._worker.start()
             return True
 
-    def _fail(self,kind):
+    def _mark(self,stage,timing=None):
+        # Relative to this worker's actual explicit start, not an absolute
+        # timestamp nor a guess at when the person began to speak. Write each
+        # timing at most once even if source/receipt retirement races cleanup.
+        now=time.monotonic()
         with self._lock:
-            if self._failure is None:self._failure=kind
+            self._stage=stage
+            if timing in self._times and self._times[timing] is None and self._started_at is not None:
+                elapsed=int((now-self._started_at)*1000)
+                if 0<=elapsed<=180000:self._times[timing]=elapsed
+
+    def _fail(self,kind):
+        # Snapshot the source's original failure facts BEFORE outer scope
+        # revoke/Host withdrawal can change the visible status. No speech,
+        # waveform, identifier, remote exception or actual absolute time.
+        now=time.monotonic()
+        self._approval.veto(self._owner)  # instant local block before diagnostic lock
+        observation=_ordinary_source_diagnostic(self._source)
+        with self._lock:
+            if self._failure is None:
+                self._failure=kind;self._failure_stage=self._stage
+                self._failure_source=observation
+                if self._started_at is not None:
+                    elapsed=int((now-self._started_at)*1000)
+                    if 0<=elapsed<=180000:self._times["failure"]=elapsed
         self._approval.revoke(self._owner)
         self._session.withdraw()
 
@@ -56,6 +114,7 @@ class OrdinaryAudioWorker:
                     proof=self._source.take_ordinary_audio_proof(owner)
                     if proof is None:
                         self._stop.wait(.02);continue
+                    self._mark("binding_source","proof_taken")
                     grant=a.bind_capture(owner,proof)
                     if grant is None:
                         self._fail("direct_source_unconfirmed");return
@@ -64,19 +123,25 @@ class OrdinaryAudioWorker:
                     # can make the fixed ASR transport's sole POST attempt.
                     access=OfficialAsrAccess(a,owner,grant)
                     with self._lock:self._access=access;self._proof_bound=True
+                    self._mark("waiting_snapshot","proof_bound")
                 if not a.current(owner,grant):
                     self._fail("audio_scope_retired");return
                 snapshot=self._source.take_ordinary_audio_snapshot(owner,proof)
                 if snapshot is None:
                     self._stop.wait(.02);continue
+                self._mark("checking_final" if snapshot.complete else "checking_prefix",
+                           "final_taken" if snapshot.complete else "prefix_taken")
                 if not a.snapshot_current(owner,grant,snapshot):
                     # An optional provisional snapshot can legitimately be
                     # superseded before a request by the actual final. We
                     # never send that old data or infer a complete endpoint.
                     if snapshot.complete:
                         self._fail("complete_source_unconfirmed");return
-                    continue
+                    self._mark("waiting_after_prefix");continue
+                self._mark("sending_final" if snapshot.complete else "sending_prefix")
                 interim=access.send_snapshot(owner,snapshot)
+                self._mark("final_returned" if snapshot.complete else "prefix_returned",
+                           "final_returned" if snapshot.complete else "prefix_returned")
                 if access.report()["retired"]:
                     self._fail("asr_unconfirmed");return
                 if interim is not None:
@@ -85,15 +150,19 @@ class OrdinaryAudioWorker:
                     if access.caption_current(owner,interim):
                         # A final/source onset may supersede an interim
                         # between the checks. Rejection is not a task.
-                        self._session._on_ordinary_direct_partial(access,interim,grant)
-                if not snapshot.complete:continue
+                        if self._session._on_ordinary_direct_partial(access,interim,grant) is True:
+                            self._mark("prefix_caption","prefix_caption")
+                if not snapshot.complete:
+                    self._mark("waiting_after_prefix");continue
                 receipt=access.take_final(owner)
                 if (type(receipt) is not OrdinaryAudioTranscript or receipt.final is not True
                         or not access.candidate_current(owner,receipt)):
                     self._fail("complete_transcript_unconfirmed");return
+                self._mark("host_handoff","host_handoff")
                 if self._session._on_ordinary_direct_final(access,receipt,grant) is not True:
                     self._fail("host_acceptance_unconfirmed");return
                 with self._lock:self._handed=True
+                self._mark("host_accepted","host_accepted")
                 # The original Host task has its own life. Do not revoke
                 # its voice receipt merely because this one ASR worker has
                 # finished. User close or true source/expiry still vetoes.
@@ -102,7 +171,15 @@ class OrdinaryAudioWorker:
                 a.revoke(owner) # expiry must also release transport/key
         except Exception:
             self._fail("audio_worker_unconfirmed")
-        finally:self._done.set()
+        finally:
+            now=time.monotonic()
+            with self._lock:
+                self._exit_reason=("host_handed" if self._handed else "failure" if self._failure is not None
+                                   else "owner_stopped" if self._stop.is_set() else "approval_not_current")
+                if self._started_at is not None:
+                    elapsed=int((now-self._started_at)*1000)
+                    if 0<=elapsed<=180000:self._times["exit"]=elapsed
+            self._done.set()
 
     def stop(self,timeout=3.):
         self._stop.set();self._approval.veto(self._owner)
@@ -115,8 +192,12 @@ class OrdinaryAudioWorker:
         with self._lock:
             access=self._access;bound=self._proof_bound;handed=self._handed
             failed=self._failure;worker=self._worker
+            stage,failure_stage,exit_reason=self._stage,self._failure_stage,self._exit_reason
+            failure_source=self._failure_source;times=dict(self._times)
         return {"source_proof_bound":bound,"asr_created":access is not None,
                 "complete_handed_to_original_host":handed,"audio_worker_failure":failed,
+                "worker_stage":stage,"failure_stage":failure_stage,"worker_exit_reason":exit_reason,
+                "worker_stage_elapsed_ms":times,"source_at_first_failure":failure_source,
                 "audio_worker_exited":worker is None or self._done.is_set() and not worker.is_alive(),
                 "asr":None if access is None else access.report()}
 
@@ -128,6 +209,7 @@ def _summary(access,session,source,worker,*,returned,joined,groups_reaped,worker
     return dict(native_returned=returned,source_opened=state["sourceOpened"],source_joined=joined,
         release_known=source.release_known,worker_groups_inactive=groups_reaped,
         audio_worker_joined=worker_joined,audio=audio,
+        local_source_diagnostic=_ordinary_source_diagnostic(source),
         raw_audio_post_attempts=0 if report is None else report["postAttempts"],
         host_accepted_turns=state["naturalAcceptedTurns"],host_accepted_replies=state["naturalReplies"],
         host_failed_replies=state["naturalFailures"],real_model_wire=access.report(),

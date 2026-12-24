@@ -131,4 +131,12 @@ class OrdinaryCloudPipeline(unittest.TestCase):
         summary=_summary(access,session,source,worker,returned=True,joined=joined,groups_reaped=groups,worker_joined=worker_joined)
         self.assertTrue(_success(summary),summary)
         self.assertEqual(summary["raw_audio_post_attempts"],2)
+        times=summary["audio"]["worker_stage_elapsed_ms"]
+        observed=[times[k] for k in ("proof_taken","proof_bound","prefix_taken","prefix_returned",
+                    "prefix_caption","final_taken","final_returned","host_handoff","host_accepted","exit")]
+        self.assertTrue(all(type(v) is int and 0<=v<=180000 for v in observed))
+        self.assertEqual(observed,sorted(observed));self.assertIsNone(times["failure"])
+        self.assertEqual(summary["audio"]["worker_exit_reason"],"host_handed")
+        self.assertGreater(summary["local_source_diagnostic"]["validFrames"],0)
+        self.assertEqual(summary["local_source_diagnostic"]["segments"],1)
         self.assertNotIn(SYNTHETIC,repr(summary))

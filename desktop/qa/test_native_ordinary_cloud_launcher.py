@@ -74,6 +74,27 @@ class OrdinaryLauncher(unittest.TestCase):
         # early shutdown callback. The independent Capture remains capped.
         self.assertFalse(timers[0][1]());self.assertEqual(quit_called,[True])
 
+    def test_fixed_diagnostics_do_not_emit_unapproved_source_fields(self):
+        raw=dict(validFrames=123,voicedFrames=50,quietFrames=73,onsets=1,segments=0,
+                 incompleteReason="too_long",retireReason="withdrawn",readerStage="discarding",
+                 directLaneRetireKind="incomplete_after_prefix",directPrefixPublished=True,
+                 directPrefixTaken=True,directFinalPublished=False,directFinalTaken=False,
+                 ordinaryCaptureBound=False,sourceElapsedMs=7981,
+                 maxConsecutiveQuiet=True,decodeStarted=-1,decodeAccepted=2**40,
+                 captureFailureKind="synthetic unknown secret",extra="secret text",
+                 raw_audio=b"private",absoluteTime=1234567890)
+        result=launcher._ordinary_source_diagnostic(SimpleNamespace(diagnostic_view=lambda:raw))
+        self.assertEqual(result["validFrames"],123);self.assertEqual(result["incompleteReason"],"too_long")
+        self.assertEqual(result["directLaneRetireKind"],"incomplete_after_prefix")
+        self.assertEqual(result["sourceElapsedMs"],7981)
+        self.assertTrue(result["directPrefixPublished"]);self.assertFalse(result["directFinalTaken"])
+        for key in ("maxConsecutiveQuiet","decodeStarted","decodeAccepted","captureFailureKind"):
+            self.assertIsNone(result[key])
+        for key in ("extra","raw_audio","absoluteTime"):self.assertNotIn(key,result)
+        self.assertNotIn("secret",repr(result))
+        unknown=launcher._ordinary_source_diagnostic(SimpleNamespace(diagnostic_view=lambda:None))
+        self.assertTrue(all(v is None for v in unknown.values()))
+
     def test_success_needs_actual_complete_reply_and_every_known_local_release(self):
         r=dict(native_returned=True,source_opened=True,source_joined=True,release_known=True,
                worker_groups_inactive=True,audio_worker_joined=True,host_accepted_turns=1,

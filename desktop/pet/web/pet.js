@@ -29,7 +29,24 @@
     if(directOrdinaryMark(row)){
       if(!directOrdinaryMode(row))return null;
       if(row.status==='starting')return {chip:'正在开麦',guide:'正在打开本次直开麦克风。'};
-      if(row.sourceOpened===true&&row.listening!==true)return {chip:'本次已结束',guide:'本次直开已结束。'};
+      if(row.sourceOpened===true&&row.listening!==true){
+        // Source stop is not a complete task. Only the original Host's
+        // exact accepted/reply counts may label an actual answer.
+        if(row.naturalAcceptedTurns===1&&row.naturalReplies===1)
+          return {chip:'本次已答复',guide:'本次文字答复已收到，语音已结束。'};
+        if(row.naturalAcceptedTurns===0&&row.localFinals===0){
+          const d=row.localDiagnostic;
+          if(d?.directLaneRetireKind==='incomplete_after_prefix'&&d.incompleteReason==='too_long')
+            return {chip:'本句过长·未提交',guide:'本次语段超过试验上限，未提交完整委托。'};
+          if(['new_onset_after_prefix','new_onset_after_final'].includes(d?.directLaneRetireKind))
+            return {chip:'语音分段·未提交',guide:'旧语段在本次识别完成前被新起声替换，未提交完整委托。'};
+          if(d?.retireReason==='expired')return {chip:'时间已到·未提交',guide:'本次试验收音期限已到，未提交完整委托。'};
+          if(['capture_failed','frame_stall'].includes(d?.retireReason))
+            return {chip:'采音中断·未提交',guide:'本次未能继续核实收音，未提交完整委托。'};
+          return {chip:'本次未完成',guide:'本次语音已结束，未提交完整委托；具体原因未核实。'};
+        }
+        return {chip:'本次语音已结束',guide:'委托结果以原任务详情为准，语音结束不表示任务完成。'};
+      }
       if(row.sourceOpened===true&&row.awake!==true)return {chip:'本次已停止',guide:'不再提交新语段。'};
       if(row.sourceOpened===true){
         if(!directOrdinaryReady(row))return {chip:'麦已开·待就绪',guide:'请保持安静，等待声源就绪。'};
