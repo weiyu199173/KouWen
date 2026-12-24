@@ -179,7 +179,7 @@ class ContinuousFixtureSession:
                         directLocalListen=self._direct_local_listen,acousticWakes=self._acoustic_wakes,idleReturns=self._idle_returns,
                         acousticFollowups=self._weak_wakes,targetWakes=self._target_wakes,
                         targetIdleReturns=self._target_idle_returns,naturalReplies=self._natural_replies,naturalFailures=self._natural_failures)
-            if self._real_multi:result['naturalAcceptedTurns']=self._natural_accepted
+            if self.natural_dsh:result['naturalAcceptedTurns']=self._natural_accepted
             if self.natural_team:result.update(teamBatchExhausted=not self._bounded_available(),teamRejectedTurns=self._bounded_rejections)
             if self.natural_scope_request:result.update(scopeRequestBatchExhausted=not self._bounded_available(),scopeRequestRejectedTurns=self._bounded_rejections)
         # No stale local caption from another actual source/utterance. Never
@@ -537,9 +537,9 @@ class ContinuousFixtureSession:
             if self._turn is turn and not self._retired:self._status=status
 
     def _natural_available(self):
-        # A real multi-root batch spends accepted complete Host turns even
-        # if a new onset retires their worker before any relay binding.
-        return ((not self._real_multi or self._natural_accepted<self.host.dsh._natural_access.max_turns)
+        # Every bounded natural batch spends accepted complete Host turns
+        # even if the worker cannot claim or enter the relay.
+        return (self._natural_accepted<self.host.dsh._natural_access.max_turns
                 and self.host.dsh._natural_access.has_turn_budget())
 
     def _bounded_available(self):
@@ -555,6 +555,12 @@ class ContinuousFixtureSession:
                 # Exhausted/closed batch has no new worker authority. A new
                 # utterance still may be local Stop; don't rewrite a completed
                 # receipt merely to reject another model turn.
+                return True
+            if (self.natural_dsh and not self.natural_new_roots
+                    and not self._natural_available() and h._local_reply is None):
+                # No active worker remains: a fourth sentence cannot replace
+                # an already settled notification or create a new revision.
+                # Its exact local Stop grammar is still processed below.
                 return True
             if self.natural_new_roots:
                 with self._lock:
@@ -637,6 +643,13 @@ class ContinuousFixtureSession:
         with h.lock:
             if not self._live(turn) or h._dsh_task is not self._task:return
             fresh_root=turn.successor is not None
+            if self.natural_dsh and not self._natural_available():
+                # Active earlier work already received its onset veto; a
+                # settled root or empty local attention stays undisturbed.
+                if turn.witness is not None and h._speech_current_locked(turn.witness):
+                    h.phase,h.detail='done','本次 DSH 语音批次额度已到；旧执行已阻断，新语句未发送。'
+                self._set(turn,'batch_exhausted')
+                return
             if self._bounded_fixture and not self._bounded_available():
                 with self._lock:
                     if not self._valid_locked(turn.source,turn):return
@@ -657,11 +670,6 @@ class ContinuousFixtureSession:
                 h.phase,h.detail='done','本机已收到完整语段，但意图或本会话范围不足；未交给模型、未操作。'
                 self._set(turn,'clarify')
                 return
-            if self.natural_new_roots and not self._natural_available():
-                if not fresh_root:
-                    h.phase,h.detail='done','本次 DSH 语音批次额度已到；旧执行已阻断，新语句未发送。'
-                self._set(turn,'batch_exhausted')
-                return
             previous=self._task
             intent=VoiceIntent(text,previous.goal if previous is not None else None,previous.original_goal if previous is not None else None) if structured else None
             if intent is not None and intent.prompt() is None:
@@ -677,7 +685,7 @@ class ContinuousFixtureSession:
                     and (not fresh_root or h._dsh_task is not previous and h._dsh_task.revision==1
                          and (previous is None or previous.task_id!=h._dsh_task.task_id))):
                 self._task=h._dsh_task
-                if self._real_multi and self._task is not previous:
+                if self.natural_dsh and self._task is not previous:
                     with self._lock:self._natural_accepted+=1
                 if self._bounded_fixture:
                     with self._lock:self._bounded_turns+=1;self._bounded_terminal=None
@@ -704,7 +712,7 @@ class ContinuousFixtureSession:
                         with self._lock:
                             if self._turn is turn:
                                 turn.consumed=True;turn.paused=True
-                                if self.natural_new_roots and not self._natural_available():
+                                if self.natural_dsh and not self._natural_available():
                                     turn.final=None;self._local_text=None;self._status='batch_exhausted'
                                     self._arm_idle_locked()
                                 else:self._status='pause_unconfirmed'

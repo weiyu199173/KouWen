@@ -259,7 +259,11 @@ class HostContract(unittest.TestCase):
             self.assertEqual((self.h._dsh_task.task_id,self.h._dsh_task.revision),(root,i))
         self.speak('不应接受的第四轮')
         self.wait(lambda:self.session.view()['status']=='batch_exhausted')
-        self.assertEqual(calls,[1,2,3]);self.assertEqual(self.access.report()['bound_turns'],0)
+        # Host acceptance now consumes before the private worker starts;
+        # these three consumed tickets never enter the pipe or actual wire.
+        self.assertEqual(calls,[1,2,3]);self.assertEqual(self.access.report()['bound_turns'],3)
+        self.assertEqual(self.access.report()['messages_attempted'],0)
+        self.assertEqual(self.access.report()['search_attempted'],0)
         self.assertEqual(self.h._dsh_task.revision,3)
         self.assertEqual(self.session.view()['naturalAcceptedTurns'],3)
 
@@ -347,7 +351,11 @@ class HostContract(unittest.TestCase):
             self.assertIsNone(self.session._next_root)
             self.assertFalse(self.session.attend(self.session.capture_view()['captureRevision']))
             self.assertTrue(self.session.join(3))
-        self.assertEqual(self.access.report()['bound_turns'],0)
+        # The original Host accepted one complete utterance before the
+        # unresolved Stop. Its local binding remains consumed, never sent.
+        self.assertEqual(self.access.report()['bound_turns'],1)
+        self.assertEqual(self.access.report()['messages_attempted'],0)
+        self.assertEqual(self.access.report()['search_attempted'],0)
 
     def test_real_gateway_independent_revoke_vetoes_private_progress_and_reply(self):
         def exchange(owner,request_id,content,admit,*,current,on_progress,**kw):

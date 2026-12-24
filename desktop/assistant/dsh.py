@@ -334,8 +334,11 @@ class DshGateway:
         return self._team_consent is not None and self._team_consent.can_accept(text)
 
     def ask(self, owner, request_id, text, admit, *, task_id=None, revision=None, current=None,
-            on_progress=None, team_turn=None, on_team_progress=None,natural_successor=None,scope_request_turn=None):
+            on_progress=None, team_turn=None, on_team_progress=None,natural_successor=None,scope_request_turn=None,
+            natural_ticket=None):
         if natural_successor is not None and self._natural_access is None:raise ValueError("No natural successor capability")
+        if natural_ticket is not None and (self._natural_access is None or natural_successor is not None):
+            raise ValueError("No exact reserved natural-language turn")
         if self._team_consent is not None and (
                 not callable(current) or current() is not True or
                 not self._team_consent.bind(text,task_id,revision,team_turn)):
@@ -387,22 +390,27 @@ class DshGateway:
             finally:access.finish(ticket)
         if self._natural_access is not None:
             access=self._natural_access
-            ticket=access.bind(text,_task_scope(task_id,revision),request_id,current,successor=natural_successor)
+            scope=_task_scope(task_id,revision)
+            if natural_ticket is None:
+                ticket=access.bind(text,scope,request_id,current,successor=natural_successor)
+            else:
+                ticket=natural_ticket
+                if not access.claim_worker(ticket,text,scope,request_id,current):
+                    # A stale or duplicate worker must not retire somebody
+                    # else's active claim or consume a new local binding.
+                    raise ValueError("Retired or nonmatching local natural-language turn")
             try:
-                if access.confirmed_new_roots:
-                    def progress(stage):
-                        if on_progress is not None and access._current(ticket):on_progress(stage)
-                    answer=self._exchange(owner,request_id,{"goal":text},
-                        lambda:admit() is True and access.admit(ticket) is True,
-                        task_id=task_id,revision=revision,current=lambda:access._current(ticket,False),
-                        on_progress=progress if on_progress is not None else None)
-                    if not access._current(ticket):
-                        self.reset_task(task_id,revision)
-                        raise RuntimeError("Retired live multi-root turn")
-                else:
-                    answer=self._exchange(owner,request_id,{"goal":text},
-                        lambda:admit() is True and access.admit(ticket) is True,
-                        task_id=task_id,revision=revision,current=current,on_progress=on_progress)
+                # Both natural modes use the same independent capability
+                # veto as well as the exact Host/source witness.
+                def progress(stage):
+                    if on_progress is not None and access._current(ticket):on_progress(stage)
+                answer=self._exchange(owner,request_id,{"goal":text},
+                    lambda:admit() is True and access.admit(ticket) is True,
+                    task_id=task_id,revision=revision,current=lambda:access._current(ticket,False),
+                    on_progress=progress if on_progress is not None else None)
+                if not access._current(ticket):
+                    self.reset_task(task_id,revision)
+                    raise RuntimeError("Retired natural-language turn")
                 return access.complete(ticket,answer)
             finally:access.finish(ticket)
         return self._exchange(owner, request_id, {"goal": text}, admit,

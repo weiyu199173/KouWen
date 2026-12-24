@@ -1970,11 +1970,13 @@ class Host:
     def _ask_dsh_locked(self, prompt, note=None, *, revise=None, source="text", fresh=False, task_goal=None, submission=None, voice_current=None, voice_intent=None, on_voice_intent=None,natural_successor=None):
         gateway = self.dsh
         profile = self.assistant
-        live_multi=(gateway._natural_access if type(gateway) is DshGateway and gateway.is_natural_dsh
-                    and gateway._natural_access.confirmed_new_roots else None)
-        if live_multi is not None and (source!='voice' or not fresh or voice_current is None
-                or self._continuous_voice is None or not self._continuous_voice._real_multi
-                or voice_intent is not None or note is not None):return False
+        natural_access=(gateway._natural_access if type(gateway) is DshGateway and gateway.is_natural_dsh else None)
+        live_multi=natural_access if natural_access is not None and natural_access.confirmed_new_roots else None
+        if natural_access is not None and (source!='voice' or not fresh or voice_current is None
+                or self._continuous_voice is None or not self._continuous_voice.natural_dsh
+                or live_multi is not None and not self._continuous_voice._real_multi
+                or voice_intent is not None or note is not None
+                or not natural_access.has_turn_budget()):return False
         if self._dsh_scope_request_fixture and not self._dsh_natural_scope_request_fixture and (source!='text' or note is not None or voice_current is not None
                 or voice_intent is not None or natural_successor is not None):
             return False  # proposal-only fixture cannot receive device or control-voice routes
@@ -2098,12 +2100,30 @@ class Host:
 
         serial = self._native_text_serial
 
-        def current():
+        def owner_current(*,live_voice=True):
             return (not self._closing and not turn.revoked and self._local_reply is turn
-                    and (voice_current is None or voice_current() is True)
+                    and (not live_voice or voice_current is None or voice_current() is True)
                     and (not self._dsh_scope_request_fixture or proposal_selection is self._visual_selection)
                     and self._task_matches(task) and not self._dsh_paused and delegation.current(profile, task)
                     and (not followup or delegation.allow_followup(profile, task)))
+
+        def current():return owner_current()
+        def wire_current():return current() and dsh_project.matches(*owner[1:])
+
+        natural_ticket=None
+        if natural_access is not None:
+            # This complete utterance has already passed the original voice
+            # gate and committed its exact local delegation. Count it here,
+            # before the private ask thread can be delayed or superseded.
+            # A new speech onset can still immediately veto wire_current;
+            # it cannot refund or erase an accepted binding. No worker TLS,
+            # model admission or provider call happens under this Host lock.
+            try:
+                natural_ticket=natural_access.reserve_local(model_text,(task.task_id,task.revision),turn.id,
+                    wire_current,accepted=lambda:owner_current(live_voice=False) and dsh_project.matches(*owner[1:]),
+                    successor=natural_successor)
+            except Exception:
+                pass  # As with an unavailable worker, this local task gets a fixed uncompleted result if still current.
 
         def admit():
             with self.lock:
@@ -2122,7 +2142,7 @@ class Host:
                 brief = self._native_text_brief
                 if (brief is None or brief[0] is not task or brief[1] is not turn or
                         not current() or not turn.send_admitted or not dsh_project.matches(*owner[1:]) or
-                        live_multi is not None and not live_multi.observation_current((task.task_id,task.revision),turn.id) or
+                        natural_access is not None and not natural_access.observation_current((task.task_id,task.revision),turn.id) or
                         stage not in rank or rank[stage] <= rank.get(brief[3][-1], 99)):
                     return
                 brief[3].append(stage)
@@ -2148,11 +2168,13 @@ class Host:
                 options = {"on_progress":progress} if self._dsh_text_only else {}
                 if self._dsh_team_mode:
                     options.update(team_turn=serial, on_team_progress=team_progress)
-                if natural_successor is not None:options["natural_successor"]=natural_successor
+                if natural_access is not None:
+                    if natural_ticket is None:raise ValueError("Local natural-language binding unavailable")
+                    options["natural_ticket"]=natural_ticket
+                elif natural_successor is not None:options["natural_successor"]=natural_successor
                 if self._dsh_natural_scope_request_fixture:options["scope_request_turn"]=serial
                 answer = gateway.ask(owner, turn.id, model_text, admit, task_id=task.task_id, revision=task.revision,
-                                     current=lambda: current() and dsh_project.matches(*owner[1:]),
-                                     **options)
+                                     current=wire_current, **options)
                 if self._dsh_scope_request_fixture:
                     if (type(answer) is not DesktopScopeSuggestion or answer.request_id!=turn.id
                             or answer.task_id!=task.task_id or type(answer.revision) is not int or answer.revision!=task.revision
@@ -2168,8 +2190,8 @@ class Host:
                 if self._local_reply is not turn:
                     return
                 valid = current() and dsh_project.matches(*owner[1:])
-                if valid and answer and live_multi is not None:
-                    valid=live_multi.observation_current((task.task_id,task.revision),turn.id,terminal=True)
+                if valid and answer and natural_access is not None:
+                    valid=natural_access.observation_current((task.task_id,task.revision),turn.id,terminal=True)
                 if valid and self._dsh_team_mode:
                     brief = self._native_team_brief
                     terminal = brief[4] if brief is not None and brief[1] is turn else None

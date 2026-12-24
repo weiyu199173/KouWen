@@ -74,6 +74,7 @@ class _Grant:
     current:object=field(repr=False)
     bound_ordinal:int
     root_first_ordinal:int
+    worker_claimed:bool=False
     admitted:bool=False
     retired:bool=False
     completed:bool=False
@@ -118,17 +119,13 @@ class NaturalDshAccess:
         self._relay.__enter__();return self
 
     def __exit__(self,*exc):
-        if self.confirmed_new_roots:
-            # Closing the batch and its active send ticket is one local
-            # transaction. A concurrent old-root seal cannot mint a successor
-            # during potentially delayed relay shutdown.
-            with self._lock:
-                self._closed=True
-                if self._active is not None:self._active.retired=self._active.revoked=True
-                self._successor=None
-        else:
-            self.revoke()
-            with self._lock:self._closed=True
+        # Retirement and closing are one local transaction in both modes.
+        # Neither a concurrent Host reservation nor an old-root seal may
+        # mint a ticket during potentially delayed relay shutdown.
+        with self._lock:
+            self._closed=True
+            if self._active is not None:self._active.retired=self._active.revoked=True
+            self._successor=None
         self._relay.__exit__(*exc)
 
     def report(self):
@@ -190,8 +187,17 @@ class NaturalDshAccess:
             self._successor=object()  # replace any older wake/session proof
             return self._successor
 
-    def bind(self,text,scope,request_id,current,*,successor=None):
-        if (not callable(current) or current() is not True or type(scope) is not tuple or len(scope)!=2
+    def reserve_local(self,text,scope,request_id,current,*,accepted,successor=None):
+        """Consume an exact accepted local turn, not a worker or send permit.
+
+        The trusted original Host invokes this under its acceptance lock,
+        after the same delegation is committed. A later speech veto cannot
+        refund a locally accepted turn. Check acceptance before taking the
+        capability lock; the separate current witness is used before any
+        worker claim/admission, never as a reason to revive retired work.
+        """
+        if (not callable(current) or not callable(accepted) or accepted() is not True
+                or type(scope) is not tuple or len(scope)!=2
             or type(scope[0]) is not str or not re.fullmatch(r'[a-f0-9]{32}',scope[0])
             or type(scope[1]) is not int or not 1<=scope[1]<2**53
             or type(request_id) is not str or not re.fullmatch(r'[a-f0-9]{24}',request_id) or self.port is None):
@@ -220,18 +226,41 @@ class NaturalDshAccess:
                      ordinal,ordinal-scope[1]+1,root_epoch=self._root_epoch)
             self._roots.add(scope[0])
             self._seen_requests.add(request_id)
-            self._bindings+=1;self._last=scope;self._active=t;self._local.ticket=t;self._outcome=None
+            self._bindings+=1;self._last=scope;self._active=t;self._outcome=None
             return t
+
+    def claim_worker(self,t,text,scope,request_id,current):
+        """One exact opaque local ticket may be adopted by its worker only."""
+        if (type(t) is not _Grant or type(scope) is not tuple or len(scope)!=2
+                or t.scope!=(*scope,request_id) or t.goal!=text or t.current is not current
+                or not self._current(t,False)):
+            return False
+        with self._lock:
+            prior=getattr(self._local,'ticket',None)
+            if (not self._current_local(t,False) or t.worker_claimed
+                    or prior is not None and not prior.retired):
+                return False
+            t.worker_claimed=True
+            self._local.ticket=t
+            return True
+
+    def bind(self,text,scope,request_id,current,*,successor=None):
+        """Legacy private worker entry: consume and claim on this thread."""
+        t=self.reserve_local(text,scope,request_id,current,accepted=current,successor=successor)
+        if not self.claim_worker(t,text,scope,request_id,current):
+            self.finish(t)
+            raise ValueError('retired natural-language grant')
+        return t
 
     def launch_config(self):
         t=getattr(self._local,'ticket',None)
         with self._lock:
-            if t is None or not self._current_local(t,False) or self.port is None:
+            if t is None or not t.worker_claimed or not self._current_local(t,False) or self.port is None:
                 raise ValueError('retired natural-language grant')
             return dict(searchPort=self.port,token=t.token,searchAllowed=self.search_allowed)
 
     def admit(self,t):
-        if not self._current(t,False):return False
+        if type(t) is not _Grant or getattr(self._local,'ticket',None) is not t or not self._current(t,False):return False
         with self._lock:
             if not self._current_local(t,False) or t.admitted:return False
             t.admitted=True
@@ -274,7 +303,7 @@ class NaturalDshAccess:
         """
         with self._lock:
             t=self._active
-            return bool(self.confirmed_new_roots and t is not None and t.scope==(*scope,request_id)
+            return bool(t is not None and t.scope==(*scope,request_id)
                         and not self._closed and not t.revoked and t.admitted
                         and time.monotonic()<self._deadline
                         and (t.completed if terminal else not t.retired and not t.completed))
