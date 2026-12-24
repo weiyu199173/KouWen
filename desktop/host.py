@@ -1906,6 +1906,11 @@ class Host:
     def _ask_dsh_locked(self, prompt, note=None, *, revise=None, source="text", fresh=False, task_goal=None, submission=None, voice_current=None, voice_intent=None, on_voice_intent=None,natural_successor=None):
         gateway = self.dsh
         profile = self.assistant
+        live_multi=(gateway._natural_access if type(gateway) is DshGateway and gateway.is_natural_dsh
+                    and gateway._natural_access.confirmed_new_roots else None)
+        if live_multi is not None and (source!='voice' or not fresh or voice_current is None
+                or self._continuous_voice is None or not self._continuous_voice._real_multi
+                or voice_intent is not None or note is not None):return False
         if self._dsh_scope_request_fixture and not self._dsh_natural_scope_request_fixture and (source!='text' or note is not None or voice_current is not None
                 or voice_intent is not None or natural_successor is not None):
             return False  # proposal-only fixture cannot receive device or control-voice routes
@@ -2053,6 +2058,7 @@ class Host:
                 brief = self._native_text_brief
                 if (brief is None or brief[0] is not task or brief[1] is not turn or
                         not current() or not turn.send_admitted or not dsh_project.matches(*owner[1:]) or
+                        live_multi is not None and not live_multi.observation_current((task.task_id,task.revision),turn.id) or
                         stage not in rank or rank[stage] <= rank.get(brief[3][-1], 99)):
                     return
                 brief[3].append(stage)
@@ -2098,6 +2104,8 @@ class Host:
                 if self._local_reply is not turn:
                     return
                 valid = current() and dsh_project.matches(*owner[1:])
+                if valid and answer and live_multi is not None:
+                    valid=live_multi.observation_current((task.task_id,task.revision),turn.id,terminal=True)
                 if valid and self._dsh_team_mode:
                     brief = self._native_team_brief
                     terminal = brief[4] if brief is not None and brief[1] is turn else None
