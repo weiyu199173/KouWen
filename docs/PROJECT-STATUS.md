@@ -6,6 +6,8 @@
 
 **此前集成恢复基线：** 公开 main `e50d4c3604675b63a63ab28a6bfd69b4986ad5ca`（原生文字/Team明确准入、语音同委托回环、双图及自有窗读回隔离证据）。本轮集成持久历史、官方Schedule、私有实际指源时钟和双图私页准备；先核当前最新 main；本轮独立 `feature/native-dsh-team-briefings` 代码候选 [b453cdc](https://github.com/weiyu199173/KouWen/commit/b453cdc76208a76ed8cf201076430f50eb677ce6)，整合前后均以冻结证据辨认能力，不回退旧 UI。正式阶段状态不变，2.2仍红。
 
+- **11:49 Linux Portal本机协议/FD所有权契约（[9928397](https://github.com/weiyu199173/KouWen/commit/99283970399d8ca071680728d33e9cddc362d9a4)）：** 实际系统Gio Variant/UnixFDList无传输11/11，唯一window+明确serial/一次scope、错sender/path/token/迟到/取消/额外FD均本机退休，实际匿名pipe/socketpair FD关闭/EBADF验证、未执行FD读。私有DBus daemon socket EPERM未绕，**真实bus/Portal/受限PipeWire registry/owner/帧均未验**；旧46.2缺serial拒，未来独立restricted registry唯一serial必要，绝不node-only或Surface伪owner。不新增实际调用层/CLI/设备/许可，见[专项](experiments/PREP-LINUX-PORTAL-LOCAL-PROTOCOL-20261224.md)。
+
 - **11:48 父风险事实→原已有Attempt单向收窄（[2028e90](https://github.com/weiyu199173/KouWen/commit/2028e90a7b825676670aefccc80a551e2cedf68d)）：** 当前native同事实只绑定已原started/exact voice Attempt、无Scope、原较早期限；一旦撤父先Event再旧attempt setter，原配置/profile失配及时永久减法、继任不误撤，仍独立原私页/Step/效果核验。首8/9真实profile短路红修后31/31，最终新12/12（原22同生产源码），主控静审；未另跑B定向。不存在生产调用/真实父授权或Linux ScopeAccess支持，不借事实获权限。见[专项](experiments/PREP-NATIVE-PARENT-RISK-ATTEMPT-VETO-20261224.md)，3ffa不变。
 
 - **11:48 Linux真实单窗口源复用研究（非平台验收）：** [固定源码审查](experiments/PREP-LINUX-SINGLE-WINDOW-PORTAL-SOURCE-20261224.md) 确认Freefall MIT已有Window Portal/PipeWire restricted FD与serial能力；GNOME46.2公开响应无真实PID/可信窗口owner或serial，较新可给serial；Mutter区域mapping与RemoteDesktop虚拟全局device不能当单窗定向输入。原Linux Platform.open拒、旧X11非ForegroundScreen且全根裁切不复用。只读独立用户select窗口/session+唯一stream与受限FD是新候选，原Surface真实owner、真实帧时钟、原Step/输入/读回依旧独立，不能填虚构身份。B继续实际无连接Variant/FD小合同，真实私有D-Bus被环境拒、未触系统bus/实际设备。正式R7与2.x不变。
