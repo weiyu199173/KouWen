@@ -9,7 +9,7 @@
 ```
 env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS -u XAUTHORITY -u XK_POINT_ASR_MODEL PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest desktop.assistant.test_ordinary_asr_wire desktop.qa.test_ordinary_source_wire -v
 ```
-**13/13 9.194s**（11私有TLS+2原Capture→真实选段WAV→私有ASR→原Host）；0skip。真实私有CA/证书校验、fixed path/canonical唯一file/伪key/MIME/CL+TE/重复header/8KiB/UTF8/hidden sentinel decoded拒、redirect/错误不重试、精准握手后current、auto_open=0、绝对截止与 held body关麦本机清退；不声称远端实际释放或费用。原Host43/44.1k使用脚本PCM，无实体麦。额外1/1 .379s使用同实际TLS test helper、patch真实socket查验，官方公网0；输出 `{numericAddressLookups:1,numericLoopbackConnects:1,forbiddenCredentialConnects:0,actualProvider:false}`，仅127.0.0.1 数字参数（不保证底层系统任何DNS行为的全局隔离），伪非fixture credential不触connect。整体exit0、0skip。
+**13/13 9.194s**（11私有TLS+2原Capture→真实选段WAV→私有ASR→原Host）；0skip。真实私有CA/证书校验、fixed path/canonical唯一file/伪key/MIME/CL+TE/重复header/8KiB/UTF8/hidden sentinel decoded拒、redirect/错误不重试、精准握手后current、auto_open=0、绝对截止与 held body关麦本机清退；不声称远端实际释放或费用。原Host 44.1k使用脚本PCM，无实体麦。额外1/1 .379s使用同实际TLS test helper、patch真实socket查验，官方公网0；输出 `{numericAddressLookups:1,numericLoopbackConnects:1,forbiddenCredentialConnects:0,actualProvider:false}`，仅127.0.0.1 数字参数（不保证底层系统任何DNS行为的全局隔离），伪非fixture credential不触connect。整体exit0、0skip。
 
 额外复现精确脚本（对应树 `PYTHONDONTWRITEBYTECODE=1 python3 -B -`，与原模块共用专用测试证书，不使用实际Key）：
 ```python
@@ -73,3 +73,51 @@ assert.equal(v.attrs['aria-pressed'],'mixed','unconfirmed microphone glyph must 
 assert.equal(v.attrs['aria-label'],'麦克风状态未确认');
 ```
 保旧红，修后真实原DOM替身继续原2和新精确负例。未经用户/真设备验证，不声称所见实际桌面最终样式。
+
+
+## A 最终 watcher 闭锁专项（独立两定向通过）
+
+A 初次代码的远端精确历史父：`75b265493a22f6da6e55fccb0d016206eb4d080c/tree9438bc1dcb9d2b21a8ab0858d38f6bc701933fbc`，与上述实际本机977bad646同树。A 自己的确定性 held watcher 测试实际红（0.937483468s 的脚本内执行时间；B 未独立重跑该旧红）：
+```json
+{"first_status":200,"first_drained":false,"first_live":true,"successor_status":200,"actual_owned_receiver_calls":2,"actual_external":0}
+```
+既不能确认旧 watcher 清退，又产生后续真实自有TLS请求，故不签初绿为最终通过。
+
+最终本机 clean immutable `8a08343e2bc39da9d7bcc9df9638899ff62ad0c8/tree3ed55da8b7e3c9e5e2da3ce966da0992b150190a`；公开精确 `370ee93e622896218a6f8ddbaa4ed7d429b38ae4`。独立逐5远端 blob 核验一致：
+
+| 路径（desktop/assistant 除最后一行）| SHA |
+|---|---|
+| ordinary_asr.py | 0fff8210946c0be0f008bf8e243c395155691b62 |
+| ordinary_asr_wire.py | be1350ec3117fd52ba22f89fdf9ce50005fbb0a3 |
+| ordinary_source_fixture.py | 0d762785927029ba9c5b7ace4b0d4b01834f33da |
+| test_ordinary_asr_wire.py | d68e60d61fccd996c9b086d0f1de56f053f9a65d |
+| desktop/qa/test_ordinary_source_wire.py | fdf0c619e21b61ccfa3bbf929e491daa2299884c |
+
+实际独立复验命令（同隔离公开代码环境，0设备/外部API）：
+```sh
+env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS -u XAUTHORITY -u XK_POINT_ASR_MODEL PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest -v \
+  desktop.assistant.test_ordinary_asr_wire.LoopbackASRWire.test_unknown_watcher_exit_denies_response_and_successor \
+  desktop.qa.test_ordinary_source_wire.OrdinarySourceWire.test_actual_original_capture_close_stops_held_tls_body_no_delivery
+```
+**最终2/2，0.975s，exit0，无skip**。修后仍活着的 watcher 或未知 socket 关闭证据均拒回执、旧transport不可逆关闭、不派下次；晚 watcher 退出也不复活。真实软件关麦时正在持有本机TLS响应body，旧候选不送原Host。该守卫只证明本机请求与清退，不能证明外部服务取消、未计费、物理采样开始时间或真实模型。A 全部48/48为其实际独立矩阵；此处初版13+1与终版2不累计为一份同树矩阵。
+
+## C 最终同一麦按钮图标及ARIA（独立原2 + 原红复验）
+
+最终本机 clean immutable `fe99d3edd7483d3f3ca196eefdcec46d57ab6326/tree759e1198ad3e60cc982ddcd989f9a490e718a17d`，公开精确 `cd2c31733fdc32558966e451ec3e44bb63683b1b`（初版公开 `ec126ba9b8e26b0c59e32462667eaf9da3cff1f1`，保留上述红）。终版远端六blob逐一读回确证：
+
+| 路径 | SHA |
+|---|---|
+| desktop/pet/web/index.html | b46b1ec2bbd12964fedad3ac0cca516d81ae1059 |
+| desktop/pet/web/pet-interaction.css | 8ced91af9b591aa839424f300ae10a2926d75c42 |
+| desktop/pet/web/pet.js | d456c3b9860d1d2c2690a32be5800670d913a8d4 |
+| desktop/pet/tests/test_pet_split.cjs | a76ff334dc59f53fb1f9812a8a301267adc9a1f6 |
+| desktop/pet/tests/check_compact_controls.py | 22a4e9bc9d14c7f12b75e6c478c635be32dcd26a |
+| docs/experiments/PREP-NATIVE-MIC-ICON-20261225.md | 346b8d5d4c7ac4f2e5a006a8f13860502141cbbd |
+
+终版在同洁净树重跑原Node两测试：**2/2 pass、0.398738139s、0skip**。原真实JS/DOM替身见证：单一原按钮、hidden/aria-hidden原两文字、SVG非独立焦点/不吃点击；原49×48 CSS；无配套可信pointerdown的点击零命令，有对应pointerdown才发原voice_capture和原revision，pending/旧poll不谎报active，known starting取消标签保留，待关麦与unknown用mixed，disconnect恢复旧可访问标签/title/pressed/图标状态及原焦点，未知不再发新命令。原顶部操作控件、授权/命令/Host未改变。原compact fixture仅补原真实captureRevision（1/2）；非生产能力变化。
+
+上文独立malformed captureRevision=0脚本**原断言不改再跑1/1 exit0**，结果从矛盾的pressed=true/语音静音变为：
+```json
+{"glyph":"unknown","ariaPressed":"mixed","ariaLabel":"麦克风状态未确认","title":"麦克风状态未确认","commands":0}
+```
+两原定向加原独立红复验为终版3/3，C自己的广矩阵132/132另计。实际静态CSS有 `[hidden]{display:none!important}`，保留原文字节点兼容旧代码而隐藏视觉和可访问树；动态title/ARIA明示状态，不从glyph/ACK取得许可。只原DOM替身和CSS/代码事实，没有启动真实桌宠、WebKit/窗口/物理点击、麦克风、屏幕或外部服务，不宣称真实视觉和触感完成；最终仍需本人实际见证。A/C生产路径没有在本证据分支改写，主线合并及真实用户许可由主控另行处理。
