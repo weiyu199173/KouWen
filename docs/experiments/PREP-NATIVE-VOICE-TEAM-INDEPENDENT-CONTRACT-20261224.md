@@ -20,3 +20,11 @@ node --test packages/xk-agent/team-voice-independent.test.mjs \
 - 每轮 root 与实际子会话共享最多10流/1子/1任务/32内生工具调用，未知会话、工具、媒体、错误模型/额度、额外子会话、结束子重入或关闭后均否；消费不退。
 
 独立 Node 通知测试不能证明实际官方 SDK 事件顺序、真实 worker group 清退、实际接收器计数或跨轮保留额度。完整复验另需：由原 Host 和原锁 SDK 向自有 loopback 模型替身实际提交任意自然合成目标，0子直答和实际内部 Team 工具自主选择（替身不等同真实模型判断），同根第二轮改口、旧 child 仍在途的 Stop/晚回复、两轮共享保守预留20且第三句零请求、原 SQLite 历史及旧 source 回归、原共享最多3气泡与真实任务详情对应。真实 3ffa 首验候选仍不启新 Team；本测试不是真人听写、实际桌面、安全沙箱或真实模型/API/费用验收。
+
+## 第一次精确候选独审（保留失败）
+
+2026-12-24：实际云 Node 24.24.0，生产来源 `24df2e1419cdf25d6743cbb290f14c255a065ea9`；本地只取公开精确 blob（projection `0e74e393784ef408f33e83c6c5447723760b4caf`、admission `30bfb4d11d33d095c5f46984c9be79e772f71e3a`）；原 reply/三个旧测试文件沿父版本。无 SDK 依赖安装或真实模型/设备调用。
+
+- 首轮 22 项 21 过 1 失败。独立负例 helper 错把「无实际 step 的出文字」强要求 `accept=true`，而候选正确立即拒绝。仅更正这个测试输入 helper，保留最终必须 `finish=false` 的断言；同实际源码 22/22。
+- 继续独立查真正新 seq/lifecycle，增加五条可重放反例（测试冻结 `3f44ca54a8332ba7663c04ea9574400be4b8949c`，测试 blob `eb928129f3bd4e92bd39c931316a82e6193a60ce`）。同源码联合 27 项 22 过 **5 个真正的失败**：direct ready 后新 interrupted root message；1/1 review 后新 interrupted root message；error turn/end 被随后另一个 completed 覆盖；已 settled 子在父 review 前发新 step；root 已 completed 后又发新文本和 end。五条实际 `finish=true`，应为 false。未签该候选。
+- 修复要求只针对该新 source，已归属本轮的矛盾新生命周期永久 incomplete；保留旧序号、外来或非事实通知忽略规则。官方根等待子唤回时可能提前出现暂态 completed，不能把暂态视最终，也不能一概拒其后正常步骤；只有真正 direct/review 后 completed 才收口。新 source 终态不受晚来的不一致工作/错误重新定义。等待精确修后重新执行独立27项，不动原真实首验候选。
