@@ -515,3 +515,47 @@ test('manual permanent-rail escape is an exact already observed fixed event, nev
   assert.match(v.visible[1].summary,/先前阶段/);
   assert.equal(v.records[0].key,end.key);assert.equal(v.records[0].status,'text-reply');
 });
+
+// Natural result text is a short literal display-only projection.
+const {naturalResultPreview,naturalTextFact}=require('../web/task-briefing.js');
+test('natural preview binds exact source/turn and strips only actual source citations; no hidden query, raw source body or arbitrary URL',()=>{
+  const taskId=id(201),p={taskId,revision:1,turn:2,status:'reply',events:[{sequence:1,stage:'accepted'},{sequence:2,stage:'reply'}]};
+  const s={phase:'done',dshTextOnly:true,dshTextReceiver:'deepseek',taskId:null,receiptCurrent:false,replySource:'dsh_text_reply',
+    dshTask:{taskId,revision:1,paused:false},dshTextTurn:p,
+    continuousVoice:{scope:'native_dsh',mode:'chat',evidence:'ordered_pcm',controlAuthorized:false},
+    dshNaturalTurn:{taskId,revision:1,turn:2,resultKind:'search',summary:'待核公开资料'}};
+  const suffix='\nDeepSeek Search API 已返回本轮公开来源；实际查询：不应放到泡中的查询。\n• 标题 — https://example.org/exact\n  不应展示的来源正文';
+  const prefix='DSH 文字建议 · DSH 模型整理（来源内容和结论仍需核对）：\n';
+  const actual={...s,detail:prefix+'据所列公开来源，时间为1970年。[资料](https://example.org/exact)'+suffix};
+  assert.ok(naturalTextFact(actual));
+  assert.equal(naturalResultPreview(actual),'据所列公开来源，时间为1970年。资料');
+  for(const wrong of [
+    {...actual,dshNaturalTurn:{...actual.dshNaturalTurn,turn:3}},
+    {...actual,dshNaturalTurn:{...actual.dshNaturalTurn,resultKind:'unverified'}},
+    {...actual,detail:prefix+'没有真正引用的答案'+suffix},
+    {...actual,detail:prefix+'资料 https://example.org/other'+suffix},
+    {...actual,detail:prefix+'密码：不可显示 https://example.org/exact'+suffix},
+    {...actual,dshTextReceiver:'local_fixture'},
+    {...actual,continuousVoice:{...actual.continuousVoice,controlAuthorized:true}},
+    {...actual,dshNaturalScopeRequestFixture:true}
+  ])assert.equal(naturalResultPreview(wrong),'');
+  const direct={...s,dshNaturalTurn:{...s.dshNaturalTurn,resultKind:'text'},
+    detail:'DSH 文字建议 · 本轮仅 DSH 文字答复或计划，未取得公开查询回执，未操作电脑。\n'+('简短原文。'.repeat(12))};
+  const result=naturalResultPreview(direct);
+  assert.equal(Array.from(result).length,29);
+  assert.equal(result,Array.from('简短原文。'.repeat(12)).slice(0,28).join('')+'…');
+});
+
+test('natural projection does not hide an independent exact local operation, nor trust a supplied old text fact',()=>{
+  const h=harness();
+  const localReceipt={...receipt(77),continuousVoice:{scope:'native_dsh',mode:'chat',evidence:'ordered_pcm',controlAuthorized:false}};
+  h.feed(localReceipt);
+  assert.equal(h.view().visible.length,1);
+  assert.equal(h.view().visible[0].status,'verified');
+  const taskId=id(203),p={taskId,revision:1,turn:2,status:'reply',events:[{sequence:1,stage:'accepted'},{sequence:2,stage:'reply'}]};
+  const invalid={phase:'done',dshTextOnly:true,dshTextReceiver:'deepseek',taskId:null,receiptCurrent:false,replySource:'dsh_text_reply',
+    dshTask:{taskId,revision:1,paused:false},dshTextTurn:{...p,turn:3},
+    continuousVoice:{scope:'native_dsh',mode:'chat',evidence:'ordered_pcm',controlAuthorized:false},
+    dshNaturalTurn:{taskId,revision:1,turn:2,resultKind:'text',summary:'原目标'}};
+  assert.equal(naturalTextFact(invalid,p),null);
+});
