@@ -334,12 +334,21 @@
     const waiting=()=>[...records.values()].filter(r=>active(r)&&!visible.includes(r.key));
     const nextWaiting=()=>{
       const q=waiting(), fixed=q.find(r=>r.fixed);
-      // A new terminal native text event should follow its own already
-      // observed milestones, not leap over them or claim completed early.
+      // Normally a new fixed event follows its already observed milestones.
+      // A stationary geometric blockade can require the narrow, explicit
+      // display-only blockedFixed admission below; it never invents either.
       return fixed&&groupOf(fixed)!==null?
         q.find(r=>groupOf(r)===groupOf(fixed)&&r.eventSeq<fixed.eventSeq)||fixed:
         fixed||q[0];
     };
+    function blockedFixedCandidate(){
+      if(!manualAdmission)return null;
+      const next=nextWaiting(),fixed=waiting().find(r=>r.fixed);
+      // Only an already received earliest fixed event behind its OWN
+      // earlier temporary, never another task/turn or a synthetic event.
+      return next&&!next.fixed&&fixed&&groupOf(fixed)!==null&&
+        groupOf(next)===groupOf(fixed)&&next.eventSeq<fixed.eventSeq?fixed:null;
+    }
     function displayRates(){
       const out=new Map();
       const shown=visible.filter(k=>active(records.get(k)));
@@ -455,6 +464,17 @@
       if(held||visible.length>=3||!next||next.key!==key)return false;
       visible.push(key);return true;
     }
+    function admitBlockedFixed(key,now=performance.now()){
+      // Original renderer alone checks the permanent fixed-region geometry
+      // and a physically safe fixed parking slot. This grants display only;
+      // queued earlier milestones retain their exact original observations
+      // and unspent lifetimes, and can later appear as earlier stages.
+      if(!manualAdmission)return false;
+      advance(now);fill();
+      const fixed=blockedFixedCandidate();
+      if(held||visible.length>=3||!fixed||fixed.key!==key)return false;
+      visible.push(key);return true;
+    }
     function card(r,rates){
       if(!r)return null;
       const current=isCurrent(r);
@@ -498,6 +518,7 @@
         visible:Object.freeze(visible.map(k=>card(records.get(k),rates))),
         queued:items.filter(r=>active(r)&&!visible.includes(r.key)).length,
         next:manualAdmission?card(nextWaiting(),rates):null,
+        blockedFixed:manualAdmission?card(blockedFixedCandidate(),rates):null,
         records:Object.freeze(rows.map(r=>card(r,rates)))
       });
     }
@@ -536,7 +557,7 @@
     function select(key){return card(records.get(key),displayRates());}
     // Sequence high-water is intentionally retained across reset. The
     // bridge must keep its read sequence increasing, including reconnect.
-    return Object.freeze({ingest,view,admit,dismiss,select,confirmDshRevoked,reset:clear});
+    return Object.freeze({ingest,view,admit,admitBlockedFixed,dismiss,select,confirmDshRevoked,reset:clear});
   }
   // Persisted records describe real prior observations only. They never
   // enter projectFacts(), the live brief queue, or any action/Stop route.
