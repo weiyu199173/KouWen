@@ -92,6 +92,8 @@
 
 ## 开发状态
 
+**已确认的旗舰语音方向（尚未交付）：** 普通模式优先支持单 DeepSeek Key 的云端转写、视觉理解与 DSH 委托；Live 模式支持独立可选的原生实时音视频服务。两者共享同一小黑洞、任务、记忆和权限，默认不发送音视频，不把分段语音识别称为原生实时流。实际上线、实时延迟和端到端操作仍待验证。
+
 **当前断点：阶段 1 与 2.1 各自限定工程通过；2.2 授权的原生准入仍待验收；2.3 / 2.6 有部分无扩权接线。** 2.3 已通过[固定公开音源真实本机识别与原生草稿实测](docs/experiments/PREP-LINUX-NATIVE-LOCAL-VOICE-20261224.md)、[明确手动确认后的同DSH修订本机回环](docs/experiments/PREP-2.3-VOICE-DSH-SAME-TURN-20261224.md)。本机听写与DSH/Team独立配置、默认关麦；[一次开麦连续本地识别的本人实测](docs/experiments/PREP-NATIVE-LOCAL-RECOGNITION-DIRECT-DIAGNOSTICS-20261224.md) 机端3完整回执、1短段未完成、实际释放且外发/输入0，本人确认看到字幕，未给准确率评分；真正KWS与自动语音任务执行仍待验。普通语音气泡仅显示其实际转写，聚合统计留诊断回执。 本轮已确认的 Linux 原生浮球与轻量共同气泡流可见体验见 [实测记录](desktop/native/linux-overlay.md)，不等于真实模型、语音或操作闭环。之前的大面板/独立槽位仅历史证据。 进度始终以 [七阶段 × 八目标](TASKS.md) 为准；区分已有组件、隔离工程验收、真实整链验收和正式发布。阶段进度不是旗舰版完成百分比。
 
 本轮新增的受限工程成果见[原语音→DSH 自主范围请求](docs/experiments/PREP-NATIVE-VOICE-DESKTOP-SCOPE-PROPOSAL-20261224.md)、[原 Team 历史与共享气泡](docs/experiments/PREP-NATIVE-VOICE-TEAM-HISTORY-UI-20261224.md)、[原风险确认界面只读演练](docs/experiments/PREP-NATIVE-RISK-CARD-READONLY-QA-20261224.md)和[Linux 单窗口来源研究](docs/experiments/PREP-LINUX-SINGLE-WINDOW-PORTAL-SOURCE-20261224.md)。真实 Linux 窗口归属、实际授权及键鼠执行仍待验，不把受控 SDK、无窗或 XRes/Portal 连接观测当旗舰交付。
