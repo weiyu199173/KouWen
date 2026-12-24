@@ -34,8 +34,16 @@ export function apply(ctx,config){
     try {
       valid=req.signal?.aborted===false&&req.sessionId===config.rootSessionId&&req.provider==='deepseek-official'&&
         req.model==='deepseek-flash'&&req.maxTokens===1024&&req.reasoningEffort==='off'&&req.purpose===undefined&&
-        Array.isArray(req.tools)&&(req.tools.length===0||config.searchAllowed&&req.tools.length===1&&req.tools[0]?.name===TOOL)&&
-        Array.isArray(req.messages)&&req.messages.every(m=>Array.isArray(m?.content)&&m.content.every(knownBlock))&&
+        // Locked rc.4's original agent omits the tools property when its
+        // registry is empty. Only the explicitly NO-search profile may
+        // interpret genuine absence as zero tools. Do not treat own
+        // undefined/null, inherited properties, or any nonempty list as zero.
+        (config.searchAllowed
+          ? Array.isArray(req.tools)&&(req.tools.length===0||req.tools.length===1&&req.tools[0]?.name===TOOL)
+          : !('tools' in req)&&req.tools===undefined||
+            Object.hasOwn(req,'tools')&&Array.isArray(req.tools)&&req.tools.length===0)&&
+        Array.isArray(req.messages)&&req.messages.every(m=>Array.isArray(m?.content)&&m.content.every(
+          config.searchAllowed?knownBlock:b=>b?.type==='text'&&typeof b.text==='string'))&&
         Buffer.byteLength(JSON.stringify({messages:req.messages,tools:req.tools,toolHistory:req.toolHistory}))<=65536&&
         streams<2&&(streams===0||tools===1)
     }catch{/* malformed local request is never admitted */}
