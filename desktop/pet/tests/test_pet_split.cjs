@@ -1403,3 +1403,88 @@ test('separate long direct profile shows actual 60s readiness but not listening 
   assert.equal(f.$('small-label').textContent,'任务进行中');
   assert.equal(f.commands.length,0);
 });
+
+test('actual Host stage evidence shows a separate SDK timeline only in exact opened detail',()=>{
+  const f=fixture(),{$}=f;
+  const a=naturalScopeFixture(['accepted','handoff'],'waiting',nativeTask,1,true,'不应复制到SDK观察的正文');
+  f.observe(a);
+  const timeline=$('dsh-sdk-observation'),rows=$('dsh-sdk-observation-events');
+  assert.equal(timeline.hidden,true);
+  f.api.openTasks();f.click('task-list-current');
+  assert.equal(timeline.hidden,false);
+  assert.match($('dsh-sdk-observation-scope').textContent,/已配置的官方 DSH SDK 入口.*本机任务修订 1.*本机轮次 1.*非 SDK 原始事件编号/);
+  assert.deepEqual(rows.children.map(n=>n.textContent),[
+    '本机已接纳委托：叩问本机记录任务；尚不是 SDK 收件。',
+    '本机已交接：已写入原 DSH 私有管道；不是模型服务收件。'
+  ]);
+  assert.match($('dsh-sdk-observation-limit').textContent,/未观察到：官方 SDK 收件、模型步骤、公开文字/);
+  assert.doesNotMatch(rows.children.map(n=>n.textContent).join(' '),/不应复制|模型步骤已开始|密码/);
+  timeline.open=true;
+  const b=naturalScopeFixture(['accepted','handoff','sdk_received','model_step'],'waiting');
+  f.observe(b);
+  assert.equal(timeline.open,true);assert.equal(rows.children.length,4);
+  assert.match(rows.children[2].textContent,/官方 SDK 已收件/);
+  assert.match(rows.children[3].textContent,/实际 SDK 步骤.*不证明外部请求已送达/);
+  assert.match($('dsh-sdk-observation-limit').textContent,/当前未观察到：公开文字/);
+  const saved=rows.children.slice();f.observe(b);assert.deepEqual(rows.children,saved);
+  const terminal=naturalScopeFixture(['accepted','handoff','sdk_received','model_step','failed'],'failed');
+  f.observe(terminal);
+  assert.match($('dsh-sdk-observation-title').textContent,/未取得完整答复/);
+  assert.match(rows.children.at(-1).textContent,/不自动重试/);
+  assert.doesNotMatch(rows.children.map(n=>n.textContent).join(' '),/本机核对答复已返回/);
+  for(const card of $('task-briefs').children)
+    assert.doesNotMatch(bubbleText(card),/官方 SDK 已收件|私有管道|SDK 原始事件编号/);
+  assert.equal(f.commands.length,0);
+  f.api.openTasks();assert.equal(timeline.hidden,true);assert.equal(rows.children.length,0);
+  f.api.openSettings();assert.equal(timeline.hidden,true);
+});
+
+test('SDK observation rejects stale mismatched, regressive, invalid or disconnected facts without inventing stages',()=>{
+  const f=fixture(),{$}=f;
+  const s=naturalScopeFixture(['accepted','handoff','sdk_received','model_step','text_formed','reply'],'text',nativeTask,1,false,directDetail('合成结果'));
+  f.observe(s);f.api.openTasks();f.click('task-list-current');
+  const panel=$('dsh-sdk-observation'),rows=$('dsh-sdk-observation-events');
+  assert.equal(panel.hidden,false);
+  assert.match($('dsh-sdk-observation-scope').textContent,/本机虚构回环/);
+  assert.match(rows.children[4].textContent,/公开文字/);
+  assert.match(rows.children[5].textContent,/真实本轮文字结果/);
+  f.observe({...s,dshTextReceiver:'deepseek'});assert.equal(panel.hidden,true);
+  f.observe(s);assert.equal(panel.hidden,false);
+  // Exact earlier same-turn stage or late prior revision cannot replace a
+  // fixed real terminal observation with an apparently current timeline.
+  f.observe(naturalScopeFixture(['accepted','handoff'],'waiting',nativeTask,1,false));
+  assert.equal(panel.hidden,true);assert.equal(rows.children.length,0);
+  f.observe(s);assert.equal(panel.hidden,false);
+  f.observe({...s,replyRefreshPending:true});assert.equal(panel.hidden,true);
+  f.observe(s);assert.equal(panel.hidden,false);
+  const task={taskId:'f'.repeat(32),revision:1,paused:false};
+  const newer=naturalScopeFixture(['accepted'],'waiting',task,2,false);
+  f.observe(newer);assert.equal(panel.hidden,true); // original selected old detail stays scoped
+  f.api.openTasks();f.click('task-list-current');assert.equal(panel.hidden,false);
+  assert.match($('dsh-sdk-observation-scope').textContent,/本机轮次 2/);
+  f.observe(s);assert.equal(panel.hidden,true);
+  f.observe(newer);assert.equal(panel.hidden,false);
+  f.observe({...newer,dshTextTurn:{...newer.dshTextTurn,events:[{sequence:1,stage:'accepted',secret:'MUST-NOT-SHOW'}]}});
+  assert.equal(panel.hidden,true);assert.equal(rows.children.length,0);
+  f.observe({...newer,dshTextReceiver:'unknown'});assert.equal(panel.hidden,true);
+  f.observe(newer);assert.equal(panel.hidden,false);
+  f.api.forgetObservation();assert.equal(panel.hidden,true);assert.equal(rows.children.length,0);
+  assert.equal($('dsh-sdk-observation-scope').textContent,'');
+  assert.equal(f.commands.length,0);
+});
+
+test('exact local Stop immediately hides SDK observer, late same-task snapshot does not revive it',()=>{
+  const f=fixture(),{$}=f,s=naturalScopeFixture(['accepted','handoff','sdk_received','model_step'],'waiting');
+  f.observe(s);f.api.openTasks();f.click('task-list-current');
+  const p=$('dsh-sdk-observation');assert.equal(p.hidden,false);
+  f.click('stop');assert.equal(f.commands.length,1);assert.equal(f.commands[0].detail.kind,'dsh_stop');
+  assert.equal(p.hidden,true);
+  f.observe(s);assert.equal(p.hidden,true); // an early poll or unconfirmed Stop is not live evidence
+  f.commands[0].hostAck('accepted');
+  f.observe(s);assert.equal(p.hidden,true);
+  const next={...nativeTask,revision:2};
+  const b=naturalScopeFixture(['accepted'],'waiting',next,2);
+  f.observe(b);f.api.openTasks();f.click('task-list-current');
+  assert.equal(p.hidden,false);assert.match($('dsh-sdk-observation-scope').textContent,/修订 2/);
+  assert.equal(f.commands.length,1);
+});
