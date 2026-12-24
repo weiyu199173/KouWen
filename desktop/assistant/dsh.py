@@ -72,7 +72,7 @@ class DshTurnFailure(Exception):
 
 class DshGateway:
     def __init__(self, key, *, fixture_port=None, runtime_root=None, native_text_only=False,
-                 team_fixture=False, team_consent=None, natural_access=None):
+                 team_fixture=False, team_consent=None, natural_access=None,natural_team_access=None):
         if type(team_fixture) is not bool or team_fixture and (
                 native_text_only is not True or key != "offline-fixture" or fixture_port is not None):
             raise ValueError("Invalid isolated Team fixture")
@@ -82,9 +82,18 @@ class DshGateway:
                     or key!="offline-fixture" or fixture_port is None or native_text_only is not True
                     or natural_access.port!=fixture_port):
                 raise ValueError("Natural DSH requires its exact private bounded relay")
+        if natural_team_access is not None:
+            from .natural_team_fixture import NaturalTeamFixtureAccess
+            if (type(natural_team_access) is not NaturalTeamFixtureAccess or natural_access is not None
+                    or team_fixture or team_consent is not None or fixture_port is not None
+                    or key!="offline-fixture" or native_text_only is not True):
+                raise ValueError("Only explicit owned natural Team fixture allowed")
         self._natural_access=natural_access
+        self._natural_team_access=natural_team_access
+        self.is_natural_team_fixture=natural_team_access is not None
         self.is_natural_dsh=natural_access is not None
-        if self.is_natural_dsh and not (os.name=="posix" and hasattr(os,"WNOWAIT") and Path("/proc/self/stat").is_file()):
+        self._bounded_group=self.is_natural_dsh or self.is_natural_team_fixture
+        if self._bounded_group and not (os.name=="posix" and hasattr(os,"WNOWAIT") and Path("/proc/self/stat").is_file()):
             raise ValueError("Natural DSH needs independently observed Linux worker groups")
         from .team_consent import TeamCloudConsent
         if team_consent is not None and (type(team_consent) is not TeamCloudConsent or team_fixture
@@ -92,8 +101,8 @@ class DshGateway:
                 or key.strip()=="offline-fixture"):
             raise ValueError("真实团队仅限本机明确本轮目标及费用授权。")
         self._team_consent=team_consent
-        self.is_team_mode=team_fixture or team_consent is not None
-        self.team_source="deepseek_team" if team_consent is not None else "dsh_local_fixture"
+        self.is_team_mode=team_fixture or self.is_natural_team_fixture or team_consent is not None
+        self.team_source="deepseek_team" if team_consent is not None else "dsh_voice_team_fixture" if self.is_natural_team_fixture else "dsh_local_fixture"
         self.team_complete_status="team-complete" if team_consent is not None else "fixture-complete"
         if type(native_text_only) is not bool:
             raise ValueError("Invalid native text-only configuration")
@@ -102,10 +111,10 @@ class DshGateway:
             raise ValueError("启用 --dsh 需要设置 DEEPSEEK_API_KEY。")
         if fixture_port is not None and key != "offline-fixture":
             raise ValueError("回环测试只允许假密钥。")
-        if native_text_only and key.strip()=="offline-fixture" and fixture_port is None and not team_fixture:
+        if native_text_only and key.strip()=="offline-fixture" and fixture_port is None and not team_fixture and not self.is_natural_team_fixture:
             raise ValueError("原生 DSH 回环假密钥只能用于独立本机测试，不发送到真实服务。")
-        self.is_team_fixture = team_fixture
-        self.is_loopback_fixture = (fixture_port is not None or team_fixture) and not (natural_access is not None and natural_access.real)
+        self.is_team_fixture = team_fixture or self.is_natural_team_fixture
+        self.is_loopback_fixture = (fixture_port is not None or self.is_team_fixture) and not (natural_access is not None and natural_access.real)
         self._node = _selected_node(runtime_root) if runtime_root is not None else None
         self._env = {k: os.environ[k] for k in
                      ("PATH", "SystemRoot", "TEMP", "TMP", "TMPDIR") if k in os.environ}
@@ -125,7 +134,7 @@ class DshGateway:
         self._active = self._scope = self._ticket = None
 
     def _start(self):
-        if self.is_team_fixture:
+        if self.is_team_fixture and not self.is_natural_team_fixture:
             # The ordinary bundled provider is NEVER a Team fallback. Only
             # the explicit test launcher supplies a bounded loopback worker.
             raise RuntimeError("Isolated Team worker required")
@@ -138,6 +147,9 @@ class DshGateway:
                 raise RuntimeError("Team core dump guard unavailable")
         entry = _AGENT_PACKAGE / ("team-worker.mjs" if self._team_consent else "pet.ts")
         env=self._env
+        if self.is_natural_team_fixture:
+            entry=_AGENT_PACKAGE/"experiments/native-team/voice-worker.mjs"
+            env={**env,"XK_DSH_VOICE_TEAM_FIXTURE":json.dumps(self._natural_team_access._launch_config_after_current_check())}
         if self._natural_access is not None:
             env={**env,"XK_DSH_PUBLIC_SEARCH":json.dumps(self._natural_access.launch_config())}
         return subprocess.Popen([node, str(entry)], cwd=entry.parent, env=env,
@@ -188,7 +200,7 @@ class DshGateway:
         return False
 
     def natural_shutdown_confirmed(self,timeout=3.):
-        if not self.is_natural_dsh:return False
+        if not self._bounded_group:return False
         with self._guard:events=tuple(self._draining.values())
         until=time.monotonic()+timeout
         for event in events:
@@ -215,7 +227,7 @@ class DshGateway:
         def drain():
             threading.Thread(target=close_pipe, args=(process.stdin,), daemon=True).start()
             try:
-                if self.is_natural_dsh:
+                if self._bounded_group:
                     if self._drain_natural(process):
                         with self._guard:self._draining.pop(process,None)
                     return
@@ -251,6 +263,7 @@ class DshGateway:
 
     def reset(self, request_id=None):
         if self._natural_access is not None:self._natural_access.revoke(request_id=request_id)
+        if self._natural_team_access is not None:self._natural_team_access.revoke(request_id=request_id)
         with self._guard:
             if self._waiting is not None and (request_id is None or self._waiting[1] == request_id):
                 self._waiting = None
@@ -263,6 +276,7 @@ class DshGateway:
         if scope is None:
             raise ValueError("Missing delegation identity")
         if self._natural_access is not None:self._natural_access.revoke(scope)
+        if self._natural_team_access is not None:self._natural_team_access.revoke(scope)
         with self._guard:
             if self._waiting is not None and self._waiting[0] == scope:
                 self._waiting = None
@@ -272,6 +286,8 @@ class DshGateway:
     def _reset_ticket(self, ticket):
         with self._guard:
             if self._ticket is ticket:
+                if self._natural_team_access is not None and self._active is not None:
+                    self._natural_team_access.revoke(request_id=self._active)
                 self._reset_locked()
 
     def can_accept_team_goal(self,text):
@@ -284,6 +300,18 @@ class DshGateway:
                 not callable(current) or current() is not True or
                 not self._team_consent.bind(text,task_id,revision,team_turn)):
             raise ValueError("本轮团队确认不匹配或已失效。")
+        if self._natural_team_access is not None:
+            if (type(text) is not str or not text.strip() or len(text)>2000 or "\x00" in text
+                    or not callable(on_team_progress)):
+                raise ValueError("Exact complete fake voice-Team turn required")
+            access=self._natural_team_access
+            ticket=access.bind(_task_scope(task_id,revision),request_id,team_turn,current)
+            try:
+                return self._exchange(owner,request_id,{"goal":text},
+                    lambda:admit() is True and access.admit(ticket) is True,
+                    task_id=task_id,revision=revision,current=current,on_progress=on_progress,
+                    team_turn=team_turn,on_team_progress=on_team_progress)
+            finally:access.finish(ticket)
         if self._natural_access is not None:
             access=self._natural_access
             ticket=access.bind(text,_task_scope(task_id,revision),request_id,current,successor=natural_successor)
@@ -348,12 +376,12 @@ class DshGateway:
                     if self._owner != owner or self._scope != scope:
                         self._reset_locked()
                     elif self._process is not None and (
-                            self._natural_leader_exited(self._process) if self.is_natural_dsh
+                            self._natural_leader_exited(self._process) if self._bounded_group
                             else self._process.poll() is not None):
                         self._reset_locked()
                         restarted = True
                     for old in tuple(self._draining):
-                        if not self.is_natural_dsh and type(old.poll()) is int:  # positively observed direct child exit
+                        if not self._bounded_group and type(old.poll()) is int:  # positively observed direct child exit
                             self._draining.pop(old, None)
                     if not self._draining:
                         if self._process is None:
@@ -381,7 +409,7 @@ class DshGateway:
                 if left <= 0 or not stopped.wait(left):
                     raise RuntimeError("Previous worker exit unconfirmed")
                 with self._guard:
-                    if any(event is stopped and (self.is_natural_dsh or type(old.poll()) is not int)
+                    if any(event is stopped and (self._bounded_group or type(old.poll()) is not int)
                            for old,event in self._draining.items()):
                         raise RuntimeError("Previous worker exit unconfirmed")
                 # The one authoritative admit/current check below still occurs
