@@ -52,3 +52,8 @@
     python3 -B -m unittest desktop.assistant.test_natural_relay_binding_gap -v
 
 原Host测试需要一次性虚构临时档案，若环境拒不可改成通过。此实际复验不修改main或3ffa，主控独立审核合并。用户后续真人调用需要新的明确许可及实际完成验收。
+
+
+## 主控整合树复验与main读回
+
+主控独立候选 `bfb3af3319dd075a3a104cb42d4166a52052dd88` / tree `e48b1d9fffcf89f30bccea65d90ce11eaa5c6466` 基于 `058afcae559ea925036756862ca33ff4f7926da5`；A精确三生产/测试blob、B精确三独立脚本与档案组合，B云独立detached checkout HEAD/tree精确、clean。实际运行原A联合命令38/38 PASS（1.695s）、B三独立脚本原样无flag全exit0（0.803s；原同根3、多根2及额外bound/legacy/迟到上下文）。均合成软件，0真实服务/设备/用户内容，不另叠重复测试计数；同树非force更新main（二次读取确认）。正式2.2/2.3仍不签、真人首验历史不改。
