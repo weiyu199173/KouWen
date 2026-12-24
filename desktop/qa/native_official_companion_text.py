@@ -34,7 +34,7 @@ def _image(path):
 def submit_fixed_text(core,gateway):
     # Same trusted ordinary Host.command path as keyboard text, fixed one
     # generic fictional goal only. Never reads user's official UI/profile.
-    accepted=core.command(dict(kind="text",text="DSH 用一句话解释潮汐")) is True
+    accepted=core.command(dict(kind="text",text="DSH 用一句话解释事件视界")) is True
     deadline=time.monotonic()+90
     terminal=False;reply=False
     if accepted:
@@ -55,7 +55,7 @@ def main():
     p.add_argument("--official-dsh-home",required=True,type=Path)
     p.add_argument("--confirmed-one-official-text-preview",action="store_true")
     p.add_argument("--existing-official-app-normally-exited",action="store_true")
-    p.add_argument("--submit-once",action="store_true",help="Send only the fixed fictional one-line tides question through the original Host, once")
+    p.add_argument("--submit-once",action="store_true",help="Send only the fixed fictional one-line event-horizon question through the original Host, once")
     args=p.parse_args()
     if (sys.platform!="linux" or not args.confirmed_one_official_text_preview or
             not args.existing_official_app_normally_exited or not _image(args.appimage)):return 2

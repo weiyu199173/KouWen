@@ -22,7 +22,13 @@ _DIAGNOSTIC_STAGES=(
     "follow_identity","session_publish","route_recheck","prompt_dispatch","prompt_receipt",
     "observe_events","terminal_idle","answer_publish")
 _DIAGNOSTIC_FIELDS=("stage","terminal","promptInvoked","promptAccepted","preparedRequests",
-                    "llmStreams","preparedWire","ownedPostAttempts","fenceIntact")
+                    "llmStreams","preparedWire","ownedPostAttempts","fenceIntact","requestGate","streamGate")
+_REQUEST_GATES=("not_reached","scope_denied","original_prepare","original_failed","scope_retired","provider_denied",
+                "model_denied","reasoning_denied","route_denied","admitted")
+_STREAM_GATES=("not_reached","scope_denied","identity_denied","provider_denied","model_denied","token_denied",
+               "reasoning_denied","purpose_denied","signal_denied","tools_denied","system_denied","media_denied",
+               "tool_history_denied","messages_denied","goal_denied","message_size_denied","wire_fence_denied",
+               "route_or_current_denied","admitted")
 
 def checked_diagnostic(receipt,previous=None):
     # Already authenticated exact task channel. Never treat these local
@@ -32,6 +38,8 @@ def checked_diagnostic(receipt,previous=None):
     d={k:receipt[k] for k in _DIAGNOSTIC_FIELDS}
     if d["stage"] not in _DIAGNOSTIC_STAGES or any(type(d[k]) is not bool for k in ("terminal","promptInvoked","promptAccepted","fenceIntact")):
         raise ValueError("Unknown diagnostic shape")
+    if d["requestGate"] not in _REQUEST_GATES or d["streamGate"] not in _STREAM_GATES:
+        raise ValueError("Unknown gate reason")
     counts=[d[k] for k in ("preparedRequests","llmStreams","preparedWire","ownedPostAttempts")]
     if any(type(x) is not int or x not in (0,1) for x in counts) or counts!=sorted(counts,reverse=True):
         raise ValueError("Unknown diagnostic counts")

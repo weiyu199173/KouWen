@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {grant,goal,addLease,live,streamAllowed,actualText,retire,leaseFor,PROVIDER,MODEL,PERSONA,MAX_TOKENS} from '../contract.mjs'
+import {grant,goal,addLease,live,streamAllowed,streamDenial,actualText,retire,leaseFor,PROVIDER,MODEL,PERSONA,MAX_TOKENS} from '../contract.mjs'
 import {apply as requestFence} from '../request-fence.mjs'
 import {routeChecker} from '../index.mjs'
 const nonce='1'.repeat(64), taskId='2'.repeat(32), requestId='3'.repeat(24),text='一个虚构文字任务'
@@ -22,6 +22,12 @@ test('current exact user goal, bounded grant and no hidden fields',()=>{
 test('zero tools, one text request, no previous context',()=>{
   const a=l(4);a.ready=a.accepted=true;a.prepared=1
   assert.equal(streamAllowed(a,request(a)),true)
+  // Actual official 0.4-alpha.1 zero-tool snapshot is not an array.
+  assert.equal(streamAllowed(a,{...request(a),toolHistory:{tools:[],updates:[]}}),true)
+  for(const history of [{tools:[{}],updates:[]},{tools:[],updates:[{}]},
+    {tools:[],updates:[],extra:[]},{tools:[]},{updates:[]},Object.create({tools:[],updates:[]}),
+    {tools:[],updates:Object.assign([],{extraneous:true})}])
+    assert.equal(streamDenial(a,{...request(a),toolHistory:history}),'tool_history_denied')
   for(const changes of [{tools:[{name:'read'}]},{tools:undefined},{toolHistory:[{}]},
     {messages:[...request(a).messages,{role:'user',content:[{type:'text',text:'extra'}]}]},
     {messages:[{role:'system',content:[{type:'text',text:'runtime context'}]},...request(a).messages]},
@@ -34,6 +40,7 @@ test('preset reserves once before await and clamps without changing official sel
   const ev={agent:{session:{id:a.id}},signal:{aborted:false}}
   const base={provider:PROVIDER,model:MODEL,reasoningEffort:'off',maxTokens:8192}
   assert.equal((await requestHook(ev,async()=>base)).maxTokens,1024)
+  assert.equal(a.requestGate,'admitted')
   await assert.rejects(()=>requestHook(ev,async()=>base))
   assert.throws(()=>addLease(a.id,grant(raw()),text,async()=>true))
   retire(a);assert.equal(live(a),false)
@@ -53,4 +60,11 @@ test('official API-key route metadata only, never resolve credentials',async()=>
   assert.equal(await routeChecker(ctx)(),true)
   ctx.deepseekAuth.routeKind=()=> 'account'
   assert.equal(await routeChecker(ctx)(),false)
+})
+
+test('official request denial reports fixed reason before LLM hook without model data',async()=>{
+  const a=l(7);a.accepted=true;let hook
+  requestFence({on:(name,fn)=>{if(name==='agent/request')hook=fn}})
+  await assert.rejects(()=>hook({agent:{session:{id:a.id}},signal:{aborted:false}},async()=>({provider:'synthetic-private-other'})))
+  assert.equal(a.prepared,1);assert.equal(a.requestGate,'provider_denied');assert.equal(a.streamGate,'not_reached')
 })

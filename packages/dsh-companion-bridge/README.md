@@ -9,13 +9,16 @@ python3 -B packages/dsh-companion-bridge/pack_local.py /absolute/private/output
 ```
 单独官方本地安装器可通过 Plugins → Add plugin 选择绝对本地 tgz，或者在原官方 App 完全正常退出、选择已经初始化的同一 profile 后用官方打包 CLI: `dsh plugin --profile desktop add /absolute/package.tgz --offline --ignore-scripts`。不改/读现用户凭据；安装或无配对加载不等于真实闭环。真实运行必须审完当前版本。
 
-## 原生单次文字 preview.3
+## 原生单次文字 preview.4
 ```
 python3 -B -m desktop.qa.native_official_companion_text --appimage /absolute/verified/AppImage --official-dsh-home /absolute/owner-selected-existing-dsh-home --confirmed-one-official-text-preview --existing-official-app-normally-exited
 ```
-启动同一官 App（原用户正式 profile）与原本地黑球。桥仅在具该启动器一次随机配对时工作；无配对 App 正常原功能不改。原小球键盘输入 `DSH 你的明确文字目标`；若本人明确要求自动验收，可另加 `--submit-once`（只提交固定通用文字“用一句话解释潮汐”，执行同一原Host入口，完成后仍保留球与官App）；单次，不自动重试、不开麦/屏/文件/键鼠/工具、模型 deepseek-flash, reasoning off, max 1024。实际官方提供者使用已配置 API-key 服务，启动器和插件均不读取/提取/复制 Key。官方正常元数据请求（如模型列表）、安装匿名 ID/真实 session ID 与必要 provider headers 不等同第二模型 Messages；不宣称无额外网络。模型费用以官方实际账单为准。
+启动同一官 App（原用户正式 profile）与原本地黑球。桥仅在具该启动器一次随机配对时工作；无配对 App 正常原功能不改。原小球键盘输入 `DSH 你的明确文字目标`；若本人明确要求自动验收，可另加 `--submit-once`（只提交固定通用文字“用一句话解释事件视界”，执行同一原Host入口，完成后仍保留球与官App）；单次，不自动重试、不开麦/屏/文件/键鼠/工具、模型 deepseek-flash, reasoning off, max 1024。实际官方提供者使用已配置 API-key 服务，启动器和插件均不读取/提取/复制 Key。官方正常元数据请求（如模型列表）、安装匿名 ID/真实 session ID 与必要 provider headers 不等同第二模型 Messages；不宣称无额外网络。模型费用以官方实际账单为准。
 
 原 Host 确切 owner/project/task/rev/request 当前且 admit 前不传目标。私有随机一次目录、每启动 HMAC exact grant & ready，actual official spawned peer UID/PGID/SID 核验，不接受无配对 arbitrary same-UID grant。非 OS 防恶意同UID/可信插件。专属 preset、一次准备、实际官方 scoped extension/Headers 及最终 fetch 的精确目的地址、固定 serialized body/单纯文字、必要 header 名，唯一 POST，拒附加已知记录/文件/工具；证据为官方包源码位置与纯替身测试，未独立确认此新门在实际安装后的官 runtime 成功。普通官方任务走原本 AsyncIterable/Fetch，官方配置全局不改。未知或本机撤回后不自动重发；已发远端不能保证撤回，不能宽泛 cancel(sessionId)误停其他用户回合。请通过原官方工作台核对/停止。一次本机 typed preview，非语音或桌面操作旗舰闭环。
 
 ## Preview.3 修复与诊断
 真实alpha1公开 SessionController.resolveAgent 是有效receiver，原 core registry 无此公开方法。新固定检查点仅报 localDiagnostic 枚举、terminal、promptInvoked/promptAccepted、0/1准备/LLM stream/wire/POST 尝试及fenceIntact，sessionFrameReceived仅bool。不会暴露ID、正文、Key、地址、路径或原始异常。它是本地受控观察，不是计费回执；未见诊断或未知作用绝不自动重发。
+
+## Preview.4 兼容官实际零工具历史
+实际alpha1 agent-loop总提供 toolHistory={tools:[],updates:[]}，只增加此原字段精确双空数组形状，非空/额外keys/继承形状仍拒。使用官现成Chat preset同专属optional-working-directory-context required:false，persona includeRuntimeContext:false即可压掉本地工作目录上下文，不将路径交模型。最终wire零工具、确切目的地和内容、单次预算均不改。requestGate/streamGate只报固定枚举从未到达/原prepare/准入原因，不读或输出原错误值。

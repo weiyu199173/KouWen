@@ -28,7 +28,7 @@ test('actual fetch wrapper admits only one scoped exact body; unrelated calls un
   const mk=n=>{
     const l=addLease('session-'+String(n).repeat(32),grant(raw()),text,async()=>true),c=new AbortController()
     l.ready=l.accepted=true;l.prepared=1;l.signal=c.signal
-    return {l,c,req:{sessionId:l.id,provider:PROVIDER,model:MODEL,maxTokens:1024,reasoningEffort:'off',signal:c.signal,
+    return {l,c,req:{sessionId:l.id,provider:PROVIDER,model:MODEL,maxTokens:1024,reasoningEffort:'off',signal:c.signal,toolHistory:{tools:[],updates:[]},
     messages:[{role:'user',content:[{type:'text',text}]}]}}
   }
   async function invoke(n,change,allowed){
@@ -109,11 +109,11 @@ test('bounded checkpoint has no text, keys or IDs; false receipt not false exter
   const l={goal:'private text',secret:'fixture',id:'private-id',prepared:0,streamed:0,wirePrepared:0,posts:0}
   assert.deepEqual(diagnosticFacts('agent_resolve',true,false,false,l,true),
     {kind:'diagnostic',stage:'agent_resolve',terminal:true,promptInvoked:false,promptAccepted:false,
-     preparedRequests:0,llmStreams:0,preparedWire:0,ownedPostAttempts:0,fenceIntact:true})
-  const uncertain={...l,prepared:1,streamed:1,wirePrepared:1,posts:1}
+     preparedRequests:0,llmStreams:0,preparedWire:0,ownedPostAttempts:0,fenceIntact:true,requestGate:'not_reached',streamGate:'not_reached'})
+  const uncertain={...l,prepared:1,streamed:1,wirePrepared:1,posts:1,requestGate:'admitted',streamGate:'admitted'}
   assert.deepEqual(diagnosticFacts('prompt_receipt',true,true,false,uncertain,true),
     {kind:'diagnostic',stage:'prompt_receipt',terminal:true,promptInvoked:true,promptAccepted:false,
-     preparedRequests:1,llmStreams:1,preparedWire:1,ownedPostAttempts:1,fenceIntact:true})
+     preparedRequests:1,llmStreams:1,preparedWire:1,ownedPostAttempts:1,fenceIntact:true,requestGate:'admitted',streamGate:'admitted'})
   assert.throws(()=>diagnosticFacts('untrusted extra text',true,false,false,l,true))
   assert.throws(()=>diagnosticFacts('agent_resolve',true,false,false,uncertain,true))
 })

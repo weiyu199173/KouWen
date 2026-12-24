@@ -7,6 +7,13 @@
         name: '叩问 · 明示文字委托'
         order: 90
         plugins:
+          # Actual official Chat preset already makes the directory
+          # RuntimeContext optional; includeRuntimeContext:false suppresses
+          # it here without changing any other official preset or workspace.
+          - id: optional-working-directory-context
+            name: '@deepseek-ai/dsh-working-directory-context'
+            config:
+              required: false
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:

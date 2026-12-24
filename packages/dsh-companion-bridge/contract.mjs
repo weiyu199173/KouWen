@@ -45,27 +45,54 @@ export function addLease(id,g,text,checkRoute){
   if(typeof id!=='string'||!/^session-[a-f0-9]{32}$/.test(id)||leases.has(id)||!g||typeof checkRoute!=='function')throw Error('KOUWEN_SCOPE_DENIED')
   const l={id,grant:g,goal:text,checkRoute,deadline:performance.now()+Math.max(0,g.expiresAtMs-Date.now()),
     revoked:false,terminal:false,ready:false,accepted:false,prepared:0,streamed:0,
-    turn:null,matched:false,foreign:false,wirePrepared:0,posts:0,signal:null}
+    turn:null,matched:false,foreign:false,wirePrepared:0,posts:0,signal:null,
+    requestGate:'not_reached',streamGate:'not_reached'}
   leases.set(id,l)
   return l
 }
 const noTools=req=>!('tools' in req)&&req.tools===undefined||
   own(req,'tools')&&Array.isArray(req.tools)&&req.tools.length===0
 const textOnly=(blocks,text)=>Array.isArray(blocks)&&blocks.length===1&&blocks[0]?.type==='text'&&blocks[0].text===text
-export function streamAllowed(l,req){
-  if(!live(l)||!l.ready||!l.accepted||l.prepared!==1||l.streamed!==0||!req||
-    req.sessionId!==l.id||req.provider!==PROVIDER||req.model!==MODEL||req.maxTokens!==MAX_TOKENS||
-    req.reasoningEffort!=='off'||req.purpose!==undefined||req.signal?.aborted!==false||!noTools(req)||
-    (req.system!==undefined&&req.system!==PERSONA)||req.images!==undefined||req.attachments!==undefined||
-    !(req.toolHistory===undefined||Array.isArray(req.toolHistory)&&req.toolHistory.length===0)||!Array.isArray(req.messages))return false
+const emptyArray=x=>Array.isArray(x)&&x.length===0&&Reflect.ownKeys(x).length===1
+// Locked official alpha1 session.toolHistory() returns the exact snapshot
+// { tools:[], updates:[] } even for the dedicated tool-free preset.
+export function emptyToolHistory(history){
+  return history===undefined||Array.isArray(history)&&history.length===0||
+    (history!==null&&typeof history==='object'&&Object.getPrototypeOf(history)===Object.prototype&&
+     Reflect.ownKeys(history).length===2&&exact(history,['tools','updates'])&&
+     emptyArray(history.tools)&&emptyArray(history.updates))
+}
+export const REQUEST_GATE_CODES=Object.freeze(['not_reached','scope_denied','original_prepare','original_failed',
+  'scope_retired','provider_denied','model_denied','reasoning_denied','route_denied','admitted'])
+export const STREAM_GATE_CODES=Object.freeze(['not_reached','scope_denied','identity_denied','provider_denied',
+  'model_denied','token_denied','reasoning_denied','purpose_denied','signal_denied','tools_denied',
+  'system_denied','media_denied','tool_history_denied','messages_denied','goal_denied','message_size_denied',
+  'wire_fence_denied','route_or_current_denied','admitted'])
+export function streamDenial(l,req){
+  if(!live(l)||!l.ready||!l.accepted||l.prepared!==1||l.streamed!==0||!req)return 'scope_denied'
+  if(req.sessionId!==l.id)return 'identity_denied'
+  if(req.provider!==PROVIDER)return 'provider_denied'
+  if(req.model!==MODEL)return 'model_denied'
+  if(req.maxTokens!==MAX_TOKENS)return 'token_denied'
+  if(req.reasoningEffort!=='off')return 'reasoning_denied'
+  if(req.purpose!==undefined)return 'purpose_denied'
+  if(req.signal?.aborted!==false)return 'signal_denied'
+  if(!noTools(req))return 'tools_denied'
+  if(req.system!==undefined&&req.system!==PERSONA)return 'system_denied'
+  if(req.images!==undefined||req.attachments!==undefined)return 'media_denied'
+  if(!emptyToolHistory(req.toolHistory))return 'tool_history_denied'
+  if(!Array.isArray(req.messages))return 'messages_denied'
   let users=0
   for(const m of req.messages){
     if(m?.role==='user'&&textOnly(m.content,l.goal)){users++;continue}
     if(m?.role==='system'&&textOnly(m.content,PERSONA))continue
-    return false
+    return m?.role==='user'?'goal_denied':m?.role==='system'?'system_denied':'messages_denied'
   }
-  return users===1&&Buffer.byteLength(JSON.stringify(req.messages))<=MAX_GOAL_BYTES+4096
+  if(users!==1)return 'messages_denied'
+  if(Buffer.byteLength(JSON.stringify(req.messages))>MAX_GOAL_BYTES+4096)return 'message_size_denied'
+  return null
 }
+export function streamAllowed(l,req){return streamDenial(l,req)===null}
 export function actualText(message){
   if(message?.role!=='assistant'||message.source?.kind!=='model'||message.source.provider!==PROVIDER||
     message.source.model!==MODEL||!Array.isArray(message.content)||message.content.length===0||

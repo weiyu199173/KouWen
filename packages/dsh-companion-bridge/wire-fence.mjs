@@ -1,5 +1,5 @@
 import {AsyncLocalStorage} from 'node:async_hooks'
-import {leaseFor,live,streamAllowed,exact,PERSONA,MODEL,MAX_TOKENS} from './contract.mjs'
+import {leaseFor,live,streamDenial,exact,PERSONA,MODEL,MAX_TOKENS} from './contract.mjs'
 
 // Verified alpha1 provider builds these exact Messages fields before calling
 // its extension registry, then fetch(messagesURL, { redirect:'error', ... }).
@@ -89,9 +89,14 @@ export function installWireFence(ctx,endpoint){
     if(!intact())throw Error('KOUWEN_WIRE_UNAVAILABLE')
   }catch(error){dispose();throw error}
   async function* dispatch(l,req,next){
-    if(!intact()||!streamAllowed(l,req))throw Error('KOUWEN_STREAM_DENIED')
-    l.streamed=1
-    if(!await l.checkRoute()||!valid(l)||!intact()||req.signal.aborted)throw Error('KOUWEN_STREAM_DENIED')
+    const deny=code=>{l.streamGate=code;throw Error('KOUWEN_STREAM_DENIED')}
+    if(!intact())deny('wire_fence_denied')
+    const reason=streamDenial(l,req)
+    if(reason!==null)deny(reason)
+    l.streamed=1;l.streamGate='admitted'
+    let route=false
+    try{route=await l.checkRoute()}catch(error){l.streamGate='route_or_current_denied';throw error}
+    if(!route||!valid(l)||!intact()||req.signal.aborted)deny('route_or_current_denied')
     const source=await scope.run(l,()=>next())
     const iterator=scope.run(l,()=>source[Symbol.asyncIterator]())
     try{

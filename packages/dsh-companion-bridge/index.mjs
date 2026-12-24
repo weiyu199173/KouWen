@@ -6,7 +6,7 @@ import {createConnection} from 'node:net'
 import {networkInterfaces} from 'node:os'
 import {randomUUID} from 'node:crypto'
 import {once} from 'node:events'
-import {signedGrant,readyProof,goal,leaseFor,addLease,live,retire,settle,streamAllowed,actualText,exact,PROVIDER,MODEL,PRESET} from './contract.mjs'
+import {signedGrant,readyProof,goal,leaseFor,addLease,live,retire,settle,streamAllowed,actualText,exact,PROVIDER,MODEL,PRESET,REQUEST_GATE_CODES,STREAM_GATE_CODES} from './contract.mjs'
 import {installWireFence} from './wire-fence.mjs'
 
 export const name='kouwen-companion-bridge'
@@ -28,8 +28,10 @@ export function diagnosticFacts(stage,terminal,promptInvoked,promptAccepted,leas
   if(![preparedRequests,llmStreams,preparedWire,ownedPostAttempts].every(x=>x===0||x===1)||
      ownedPostAttempts>preparedWire||preparedWire>llmStreams||llmStreams>preparedRequests||
      !promptInvoked&&(preparedRequests||llmStreams||preparedWire||ownedPostAttempts))throw Error('KOUWEN_DIAGNOSTIC_DENIED')
+  const requestGate=lease?.requestGate??'not_reached',streamGate=lease?.streamGate??'not_reached'
+  if(!REQUEST_GATE_CODES.includes(requestGate)||!STREAM_GATE_CODES.includes(streamGate))throw Error('KOUWEN_DIAGNOSTIC_DENIED')
   return {kind:'diagnostic',stage,terminal,promptInvoked,promptAccepted,
-    preparedRequests,llmStreams,preparedWire,ownedPostAttempts,fenceIntact}
+    preparedRequests,llmStreams,preparedWire,ownedPostAttempts,fenceIntact,requestGate,streamGate}
 }
 const privateDir=p=>{try{const s=lstatSync(p);return realpathSync(p)===p&&s.isDirectory()&&!s.isSymbolicLink()&&s.uid===process.getuid()&&(s.mode&0o777)===0o700}catch{return false}}
 const socketOwned=p=>{try{const s=lstatSync(p);return s.isSocket()&&s.uid===process.getuid()&&(s.mode&0o777)===0o600}catch{return false}}
