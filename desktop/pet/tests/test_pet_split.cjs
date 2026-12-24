@@ -49,7 +49,7 @@ function fixture(size={}){
   window.XukongTaskBriefing=context.XukongTaskBriefing;
   vm.runInContext(read('pet.js'),context);
   const api=window.XukongPet, click=id=>$(id).onclick({isTrusted:true,detail:0});
-  return {$,api,click,commands,window,doc,observe:s=>{api.render(s);api.observeHost(s)},
+  return {$,api,click,commands,window,doc,storedAppearance:()=>vault.get('xukong-appearance-v1'),observe:s=>{api.render(s);api.observeHost(s)},
     resize:(w,h)=>{viewport.w=context.innerWidth=w;viewport.h=context.innerHeight=h;events.get('resize')?.()},
     step:ms=>{now+=ms;const fn=tick;tick=null;fn?.()}};
 }
@@ -1760,4 +1760,32 @@ test('real short editor has neutral placeholder, disabled empty send and clears 
   assert.match(html,/class="send-up" d="M9 14V4m-4 4 4-4 4 4"/);
   assert.match(css,/#send\{[^}]*display:grid;place-items:center;[^}]*background:transparent!important;border:0/);
   assert.match(css,/#send:disabled\{color:#706d71/);
+});
+
+test('official cosmetic cache updates only existing appearance and never sends commands or writes local prefs',()=>{
+  const f=fixture(),{$}=f,body=f.doc.body
+  const appearance={translucency:80,intensity:125,reduce:true,follow:false};
+  f.observe({phase:'idle',officialAppearance:appearance});
+  assert.equal(body.dataset.appearanceIntensity,'125');
+  assert.equal(body.dataset.appearanceReduce,'true');
+  assert.equal(body.dataset.appearanceFollow,'false');
+  assert.equal(body.style.getPropertyValue('--pearl-opacity'),String(.94-.87*80/100));
+  assert.equal($('appearance-intensity').disabled,true);
+  assert.equal($('appearance-reset').disabled,true);
+  assert.equal(f.storedAppearance(),undefined);
+  f.api.openSettings();f.click('appearance-reset');
+  assert.equal(body.dataset.appearanceIntensity,'125');
+  f.observe({phase:'idle',officialAppearance:{...appearance,intensity:999,mic:true}});
+  assert.equal(body.dataset.appearanceIntensity,'125');
+  assert.equal($('appearance-reset').disabled,false);
+  f.observe({phase:'idle'});
+  assert.equal(body.dataset.appearanceIntensity,'125');
+  assert.equal(f.commands.length,0);
+  assert.equal(f.storedAppearance(),undefined);
+  const newer={translucency:35,intensity:80,reduce:false,follow:true};
+  f.observe({phase:'idle',officialAppearance:newer});
+  assert.equal(body.dataset.appearanceIntensity,'80');
+  assert.equal(body.dataset.appearanceReduce,'false');
+  assert.equal(body.dataset.appearanceFollow,'true');
+  assert.equal(f.commands.length,0);
 });

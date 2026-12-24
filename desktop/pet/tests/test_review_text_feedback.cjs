@@ -14,7 +14,7 @@ const A=result.taskId, B='b'.repeat(24), typed='你能做什么';
 const specific='先撤回当前待确认任务，再发送已保留的文字。';
 const generic='本次文字未接收，已保留输入。';
 const done=()=>new Promise(resolve=>setImmediate(resolve));
-function fixture(pet=source,initial) {
+function fixture(pet=source,initial,withBriefing=false) {
   const els=new Map(), dispatch=[], focused=[];
   let doc;
   function node(id, attrs='') {
@@ -24,7 +24,8 @@ function fixture(pet=source,initial) {
       style:{items:{},getPropertyValue(k){return this.items[k]??''},setProperty(k,v){this.items[k]=v}},
       get valueAsNumber(){return Number(this.value)}, contains(node){return node===doc.activeElement},
       listeners:{}, addEventListener(k,handler){this.listeners[k]=handler},
-      querySelectorAll(){return []},querySelector(){return {textContent:''}},
+      querySelectorAll(){return []},querySelector(){return {textContent:''}},matches(){return false},children:[],
+      append(...items){this.children.push(...items)},removeChild(item){this.children.splice(this.children.indexOf(item),1)},replaceChildren(...items){this.children=items},
       setAttribute(k,v){this.attrs[k]=String(v)},getAttribute(k){return this.attrs[k]},
       focus(){doc.activeElement=this;focused.push(id)},scrollIntoView(){}};
   }
@@ -33,6 +34,7 @@ function fixture(pet=source,initial) {
   const keys=new Map();
   doc={getElementById:$,body:node('body'),activeElement:null,hidden:false,hasFocus(){return true},
     addEventListener(name,callback){keys.set(name,callback)}};
+  if(withBriefing)doc.querySelector=sel=>sel==='#pet-shortcuts'?$('pet-shortcuts'):null;
 
   const posted=[], reads=[], memory=new Map(), listeners=new Map();
   let clock=100, latestRead=null, heldRead=null;
@@ -62,6 +64,7 @@ function fixture(pet=source,initial) {
     }
   });
   vm.runInContext(taskReview,ctx);
+  if(withBriefing){vm.runInContext(fs.readFileSync(path.join(web,'task-briefing.js'),'utf8'),ctx);w.XukongTaskBriefing=ctx.XukongTaskBriefing;}
   vm.runInContext(pet,ctx);vm.runInContext(bridge,ctx);
   return {$,w,posted,reads,doc,keys,setClock:v=>{clock=v},proof:v=>{latestRead=v},
     holdProof:()=>{
@@ -594,4 +597,27 @@ test('offline Host acknowledgement states nothing was sent to a model',async()=>
   const f=fixture(undefined,{phase:'idle',taskId:null});await done();
   f.input('DSH 虚构测试板');f.submit();f.posted[0].resolve(200,{ok:true,dshDisplay:'not_connected'});await done();
   assert.match(f.feedback(),/没有发送给模型/);assert.equal(f.$('message').value,'');assert.equal(f.posted.length,1);
+});
+
+
+test('original paired workbench button receives its exact Host acknowledgement without task or retry',async()=>{
+  const state={phase:'idle',taskId:null,dshTextOnly:true,dshTextReceiver:'deepseek',receiptCurrent:false,officialWorkbench:{available:true}};
+  const f=fixture(source,state,true);await done();
+  f.$('summon').onclick({isTrusted:true});
+  f.$('pet-tasks').onclick({isTrusted:false});assert.equal(f.posted.length,0);
+  f.$('pet-tasks').onclick({isTrusted:true});
+  assert.deepEqual(f.posted.map(x=>x.data),[{kind:'official_workbench_focus'}]);
+  f.posted[0].resolve(409,{ok:false});await done();
+  assert.equal(f.$('notice').textContent,'未确认打开工作台，请手动切换。');
+  assert.equal(f.posted.length,1);
+  // A fresh actual user click is permitted; accepted says launcher receipt
+  // only, not that a window is visible or a new task was submitted.
+  const g=fixture(source,state,true);await done();
+  g.$('summon').onclick({isTrusted:true});g.$('pet-tasks').onclick({isTrusted:true});
+  g.posted[0].resolve(200,{ok:true});await done();
+  assert.equal(g.posted.length,1);
+  assert.doesNotMatch(g.$('notice').textContent,/未确认打开工作台/);
+  const h=fixture(source,{...state,officialWorkbench:{available:false}},true);await done();
+  h.$('summon').onclick({isTrusted:true});h.$('pet-tasks').onclick({isTrusted:true});
+  assert.equal(h.posted.length,0);
 });
