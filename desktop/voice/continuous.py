@@ -143,6 +143,8 @@ class ContinuousSpeechSource:
         self._ordinary_attended=False
         self._ordinary_proof=self._ordinary_lane=None
         self._ordinary_proof_taken=False
+        self._ordinary_started_at=None
+        self._ordinary_elapsed_ms=None
         self._cond=threading.Condition(threading.RLock())
         self._signals=threading.RLock()
         self._cancel=threading.Event()
@@ -180,6 +182,10 @@ class ContinuousSpeechSource:
             result=dict(self._diagnostic)
             if self._ordinary_approval is not None:
                 proof=self._ordinary_proof
+                result["sourceElapsedMs"]=self._ordinary_elapsed_ms
+                result.update(self._ordinary_lane._diagnostic_locked() if self._ordinary_lane is not None else
+                    dict(directLaneRetireKind=None,directPrefixPublished=False,directFinalPublished=False,
+                         directPrefixTaken=False,directFinalTaken=False))
                 result["ordinaryCaptureBound"]=bool(
                     self._ordinary_proof_taken and self._ordinary_proof_live_locked(proof)
                     and self._ordinary_lane._reason is None
@@ -214,6 +220,7 @@ class ContinuousSpeechSource:
                 return None
             token=self._token=object()
             self._deadline=end
+            if self._ordinary_approval is not None:self._ordinary_started_at=now
             if self._ordinary_approval is None:
                 self._decoder=threading.Thread(target=self._decode_loop, name="kw-local-speech-final", daemon=True)
             self._reader=threading.Thread(target=self._read_loop,args=(seconds,),name="kw-local-speech-reader",daemon=True)
@@ -427,6 +434,15 @@ class ContinuousSpeechSource:
             token=self._token
             if self._reason is not None:return False
             self._reason=reason
+            if self._ordinary_started_at is not None:
+                # Aggregate elapsed duration from the actual one-use source
+                # start, capped at its original maximum. Do not publish any
+                # absolute clock or pretend this is physical sample time.
+                try:
+                    elapsed=self._clock()-self._ordinary_started_at
+                    if math.isfinite(elapsed) and elapsed>=0:
+                        self._ordinary_elapsed_ms=min(int(SESSION_LIMIT*1000),int(elapsed*1000))
+                except Exception:pass
             if self._diagnostic is not None:self._diagnostic["retireReason"]=reason
             self._cancel.set()
             if token is None:

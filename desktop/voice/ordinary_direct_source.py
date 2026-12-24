@@ -28,6 +28,36 @@ class _DirectAudioLane(OrderedAudioFixture):
         self._proof=proof
         self._seen=proof.quiet_floor
         self._completed=False
+        self._direct_retire_kind=None
+        self._prefix_taken=False
+        self._final_taken=False
+
+    def _retire_locked(self,reason):
+        return self._retire_direct_locked(reason,reason)
+
+    def _retire_direct_locked(self,kind,reason):
+        # Preserve the *first* lane reason even if worker/source teardown
+        # subsequently reports withdrawn. Only fixed internal tags, never
+        # exception messages, source identities or sample/ticket contents.
+        if self._reason is not None:return False
+        kinds={"new_onset_after_prefix","new_onset_after_final","incomplete_after_prefix",
+               "source_changed","source_unknown","frame_invalid","sequence_changed",
+               "expired","withdrawn","backpressure"}
+        self._direct_retire_kind=kind if type(kind) is str and kind in kinds else "source_unknown"
+        return super()._retire_locked(reason)
+
+    def take_snapshot(self,owner):
+        with self._source._cond:
+            snapshot=super().take_snapshot(owner)
+            if snapshot is not None:
+                if snapshot.complete:self._final_taken=True
+                else:self._prefix_taken=True
+            return snapshot
+
+    def _diagnostic_locked(self):
+        return dict(directLaneRetireKind=self._direct_retire_kind,
+                    directPrefixPublished=self._prefix_issued,directFinalPublished=self._completed,
+                    directPrefixTaken=self._prefix_taken,directFinalTaken=self._final_taken)
 
     def _live_locked(self):
         if self._reason is not None:return False
@@ -43,12 +73,13 @@ class _DirectAudioLane(OrderedAudioFixture):
         # from a different ordinal cannot become a second upstream request.
         if (self._snapshot_ordinal is not None and self._snapshot_ordinal!=ordinal
                 and (self._prefix_issued or self._completed)):
-            self._retire_locked("source_changed");return
+            self._retire_direct_locked("new_onset_after_final" if self._completed else
+                                       "new_onset_after_prefix","source_changed");return
         super()._advance_snapshot_locked(ordinal)
 
     def _invalidate_snapshot_locked(self,ordinal):
         if self._snapshot_ordinal==ordinal and self._prefix_issued:
-            self._retire_locked("source_changed");return
+            self._retire_direct_locked("incomplete_after_prefix","source_changed");return
         super()._invalidate_snapshot_locked(ordinal)
 
     def _snapshot_bounds_locked(self,ordinal,complete,first,last,count,max_frames):

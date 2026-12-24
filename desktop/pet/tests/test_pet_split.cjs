@@ -1353,3 +1353,33 @@ test('direct ordinary source readiness and provisional caption are not wake or a
     assert.equal(f.$('voice-card-text').textContent,'');
   }
 });
+
+test('direct ordinary retirement exposes only verified failure reasons, never a completed task',()=>{
+  const f=fixture(),base=attentionSnapshot(true,'native_dsh'),r={...base.continuousVoice,
+    directOrdinaryAudio:true,kwsReady:false,awake:false,listening:false,status:'source_retired',
+    remainingSeconds:0,naturalAcceptedTurns:0,naturalReplies:0};
+  const v={...base.voice,active:false,stage:'off',captureRevision:3};
+  const diag={...r.localDiagnostic,ordinaryCaptureBound:false,retireReason:'withdrawn'};
+  const observe=(d,patch={})=>f.observe({...base,voice:v,continuousVoice:{...r,...patch,localDiagnostic:{...diag,...d}}});
+  for(const [d,expected] of [
+    [{directLaneRetireKind:'incomplete_after_prefix',incompleteReason:'too_long'},'本句过长·未提交'],
+    [{directLaneRetireKind:'new_onset_after_final'},'语音分段·未提交'],
+    [{directLaneRetireKind:'new_onset_after_prefix'},'语音分段·未提交'],
+    [{retireReason:'expired'},'时间已到·未提交'],
+    [{retireReason:'capture_failed',captureFailureKind:'unknown'},'采音中断·未提交'],
+    [{directLaneRetireKind:'private content not a reason'},'本次未完成'],
+    [{directLaneRetireKind:'incomplete_after_prefix',incompleteReason:'unknown'},'本次未完成']
+  ]){
+    observe(d,{transcript:'不应留存的旧字幕',transcriptKind:'partial'});
+    assert.equal(f.$('small-label').textContent,expected);
+    assert.equal(f.doc.body.dataset.voiceAttention,'');
+    assert.equal(f.$('voice-card-text').textContent,'');
+  }
+  observe({directLaneRetireKind:'new_onset_after_final'},{naturalAcceptedTurns:1,localFinals:1});
+  assert.equal(f.$('small-label').textContent,'本次语音已结束');
+  observe({},{naturalAcceptedTurns:1,naturalReplies:1,localFinals:1});
+  assert.equal(f.$('small-label').textContent,'本次已答复');
+  observe({},{naturalAcceptedTurns:undefined});
+  assert.equal(f.$('small-label').textContent,'本次语音已结束');
+  assert.equal(f.commands.length,0);
+});
