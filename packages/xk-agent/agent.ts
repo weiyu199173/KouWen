@@ -179,7 +179,7 @@ export async function withSession<T>({signal, apiKey, testPort, relayPort, fresh
         const result = await turn.run([
           {type: 'text', text: '用户目标\n' + goal},
           ...png ? [{type: 'image' as const, mimeType: 'image/png' as const, data: png.toString('base64')}] : [],
-        ], nativeTextOnly && onProgress ? {onNotification:textProgressObserver(turn.id,signal,onProgress)} : undefined)
+        ], (nativeTextOnly||scopeRequestFixture) && onProgress ? {onNotification:textProgressObserver(turn.id,signal,onProgress)} : undefined)
         signal.throwIfAborted()
         const category = terminalFailure(result, turn.id)
         if (category) throw new DshTurnFailure(category)
