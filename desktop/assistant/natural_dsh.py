@@ -135,6 +135,32 @@ class NaturalDshAccess:
             return {**wire,"bound_turns":self._bindings,"completed_text":self._outcomes["text"],
                     "completed_source_receipts":self._outcomes["search"],"unverified_source_receipts":self._outcomes["unverified"]}
 
+    def budget_observation(self, scope, request_id, *, terminal):
+        """Display-only fact for the exact current original Host text ticket.
+
+        Unlike a live send, a normally completed ticket remains observable.
+        Revoked/closed/unknown tickets are NOT a zero-counter observation.
+        A waiting ticket uses the original source/Host current predicate.
+        The aggregate includes already-accounted earlier turns of this same
+        batch; it does not attach their replies or costs to the current task.
+        """
+        def exact(t):
+            return (t is not None and self._active is t and t.scope==(*scope,request_id)
+                    and not self._closed and not t.revoked and time.monotonic()<self._deadline
+                    and (t.completed and t.admitted if terminal else not t.retired and not t.completed))
+        if type(terminal) is not bool:return None
+        with self._lock:
+            t=self._active
+            if not exact(t):return None
+        if not terminal and not self._current(t,False):return None
+        # Only lock-bounded metadata reads; never call Host/source while
+        # holding the capability or relay lock.
+        with self._lock:
+            if not exact(t):return None
+            wire=self._relay.budget_observation(search_allowed=self.search_allowed)
+            if wire is None:return None
+            return {**wire,"maxTurns":self.max_turns,"boundTurns":self._bindings}
+
     def _record_outcome(self,t,kind):
         with self._lock:
             if not self._current_local(t) or t.completed:raise ValueError('retired DSH reply')

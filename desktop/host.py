@@ -1222,6 +1222,15 @@ class Host:
                         if kind in ("text","search","unverified","waiting","failed"):
                             state["dshNaturalTurn"]={"taskId":task_now.task_id,"revision":task_now.revision,
                                 "turn":serial,"summary":local_task_label(task_now.goal),"resultKind":kind}
+                            if status in ("waiting","reply"):
+                                # Failure, stale scope and pre-bind remain
+                                # unknown, not zero. Do not persist this
+                                # current batch fact or expose its ticket.
+                                budget=self._continuous_voice.natural_budget_observation(
+                                    task_now,text_turn.id,terminal=status=="reply")
+                                if budget is not None:
+                                    state["dshNaturalBudget"]={"taskId":task_now.task_id,
+                                        "revision":task_now.revision,"turn":serial,**budget}
                     if (self._dsh_team_mode and sampled_team_brief is not None
                             and self._native_team_brief is sampled_team_brief
                             and sampled_team_brief[0] is task_now and sampled_team_brief[1] is text_turn

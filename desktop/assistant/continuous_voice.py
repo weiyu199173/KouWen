@@ -194,6 +194,24 @@ class ContinuousFixtureSession:
             result['localDiagnostic']=self._diagnostic_view()
         return result
 
+    def natural_budget_observation(self, task, request_id, *, terminal):
+        # Called only from the original Host's exact current text-turn
+        # publication. Do not observe a peer, a different scope or a closed
+        # microphone session; no new permission or task is established.
+        if not self.natural_dsh:return None
+        def exact():
+            return (self._task is task and self.host._dsh_task is task
+                    and self._valid_locked(self._source))
+        with self._lock:
+            if not exact():return None
+            access=self.host.dsh._natural_access
+        fact=access.budget_observation((task.task_id,task.revision),request_id,terminal=terminal)
+        if fact is None:return None
+        with self._lock:
+            if not exact() or self.host.dsh._natural_access is not access:return None
+            if self._real_multi:fact["acceptedTurns"]=self._natural_accepted
+            return fact
+
     def capture_view(self):
         with self._lock:
             requested,retired,awake,opened=self._requested,self._retired,self._awake,self._source is not None
