@@ -25,6 +25,8 @@
 
 **本轮通用自然语音 → 原 DSH 准备（07:55确认目标，正式验收不变）：** [3ffa6594](https://github.com/weiyu199173/KouWen/commit/3ffa6594834a3d03839eb7a76a20faacca7cafad) 原 Host、锁版官方 DSH 与同原生宠，真实公开合成 KWS/ASR、真实 SDK/官方可选 Search 通过本机自有 TLS 回环；模型替身先创作直答、后动态搜索及同根改口，原事件/原三泡和详情验证；两类旧回执（Search在途、末Messages在途）被拒，Stop本地待命。本次独立测试入口仅明示一根最多三完整轮，真实模型/公共Search另行具体批准（6M/3S实际尝试、无系统输入/屏/其他工具）；Stop后结束本批外部任务准入，正式跨根继续另验：已增[f1f3701 隔离多根接缝](docs/experiments/PREP-NATIVE-VOICE-NEXT-ROOT-20261224.md)，仅合成可信声源+本机真实SDK/替身TLS，旧首验一根不变。本人醒后自由出题、实际喊名、真实模型理解和完成/改口回执可见验收；不预设类别，既有天气挂件仅回归。见[完整证据与未测](docs/experiments/PREP-NATIVE-NATURAL-DSH-20261224.md)。
 
+**09:16 并行窄片收尾：** 自选Team最小官方producer仅fake-only，真实锁SDK自有回环直答1POST与1子1任务7POST均过，独立28/28六红转绿；[专项](docs/experiments/PREP-NATIVE-VOICE-TEAM-PRODUCER-20261224.md)。下一步按恢复档接原同Host/同根修订及共享预算和UI，绝不强制子任务。原Scope/语音source独立寿命的22/22受控联验[专项](docs/experiments/PREP-CONTROL-PARENT-SOURCE-LIFECYCLE-20261224.md)只测试，仍缺真正父许可与真实声源控制owner。本轮真实首验3ffa不变，实际权限及7×8均无扩大。
+
 **08:55 交互首验准备与并行回收：** [精确3ffa本机资源+原锁SDK本机回环](docs/experiments/PREP-NATIVE-NATURAL-DSH-LOCAL-RUNTIME-20261224.md) 已就绪；本人醒后另批真实服务并亲自开启麦，自由出题；无预设业务脚本。云断连前自然语音联官方Team的新增工作未冻结，已保存[恢复档案](docs/experiments/PREP-NATIVE-VOICE-TEAM-RECOVERY-20261224.md)，不阻塞首验；后续仅假服务小切片逐步冻结。NOCA延迟重绘[独立观察QA](docs/experiments/PREP-NOCA-OWNED-REPAINT-READBACK-20261224.md)仅内存实测有价值，Xvfb未运行，须先验真实私有窗后再评估生产变化。不扩大权限或正式验收，2.2红及2.3黄不变。
 
 **实态提醒组件工程准备：** 复用用户认可的旧35ab V5原材质，已形成顶部左静音/恢复、右停止、独立小状态条及同原Scope实际claim的投影守卫（[03e9c0e](https://github.com/weiyu199173/KouWen/commit/03e9c0e16ebb44c1fdc50c0e3f104a73381b2806)）。独立负例修复后38/38组件及原78/78回归、原材质11/11；真实父grant/实际声源静音复启/实际屏幕工作区/真实dispatch与本机原生窗口尚未接，不能将accepted/文字任务等同实际操作。下一轮与原任务真实授权/Stop/按键读回联验前不默认显示、不升阶段。[专项](docs/experiments/PREP-NATIVE-TAKEOVER-SCOPE-PROJECTION-20261224.md)。

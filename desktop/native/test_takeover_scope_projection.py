@@ -3,10 +3,11 @@
 All backing devices and future parent-owner facts are explicit fixture
 substitutes. No window, API, mic, synthetic OS input or production activation.
 """
-from contextlib import nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import sqlite3
 import time
 import unittest
@@ -14,11 +15,14 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 from desktop.assistant import Assistant, visual_progress
+from desktop.assistant.continuous_voice import ContinuousFixtureSession
 from desktop.dsh_visual.native import ForegroundScreen, Surface
 from desktop.dsh_visual.pet_scope import ScopeAccess, Platform, BoundScreen, live
 from desktop.dsh_visual.scope_relay import DeepSeekReceiver, LoopbackReceiver
 from desktop.host import Host
 from desktop.test_dsh_delegation_flow import Gateway
+from desktop.voice.continuous import ContinuousSpeechSource
+from desktop.voice.test_continuous import Driver
 from .takeover_scope_projection import ControlParentView, TakeoverScopeProjection
 from .takeover_controls import TakeoverAction
 from .muted_status_strip import ResumeMicrophone, can_resume
@@ -291,6 +295,165 @@ class ActualLocalScope(unittest.TestCase):
             self.assertIsNotNone(self.adapter().read_state())
             reserve.assert_not_called()
         self.assertEqual(visual_progress.witness(self.app,self.app.path,project=self.task.project),stamp)
+
+    @contextmanager
+    def controlled_mic(self,deadline):
+        # Real Capture/timed source serviced entirely by existing scripted
+        # PortAudio. Its current token is NOT the visual owner witness or
+        # a parent control grant. Scope's visual backend is separately fake.
+        with ExitStack() as patches:
+            driver=Driver(SimpleNamespace(enterContext=patches.enter_context),rate=16000)
+            events=[]
+            def mark(kind):
+                return lambda *args:events.append((kind,*args)) or True
+            source=ContinuousSpeechSource(decode=lambda _:self.fail("silent fixture must not decode"),
+                on_open=mark("open"),on_onset=mark("onset"),on_final=mark("final"),on_retire=mark("retire"))
+            try:
+                token=source.start(authorized=True,seconds=30,deadline=deadline)
+                self.assertIsNotNone(token)
+                self.wait(lambda:any(e[0]=="open" for e in events))
+                self.assertTrue(source.current(token))
+                self.assertEqual([(e[1],e[2]) for e in events if e[0]=="open"],[(token,deadline)])
+                self.assertTrue(source.attend(token))
+                yield driver,source,token,events
+            finally:
+                source.stop()
+                self.assertTrue(source.join(2))
+
+    def silence(self,driver,events):
+        for _ in range(12):driver.push(driver.frame(0))
+        self.wait(lambda:driver.index==driver.scheduled)
+        self.assertFalse(any(e[0] in ("onset","final") for e in events))
+
+    def mute_fixture(self,p,driver,source,token,events,state):
+        # Explicit replacement for the *missing future real control owner*.
+        # Only the original speech source is retired; its real local close
+        # receipt is checked before positively labelling the fixture muted.
+        self.assertTrue(p.validates(TakeoverAction(state,"temporary_mute")))
+        self.change_parent(microphone="muting",release_known=None)
+        muting=p.read_state()
+        self.assertIsNotNone(muting)
+        self.assertTrue(p.validates(TakeoverAction(muting,"stop_operation")))
+        self.assertFalse(p.validates(TakeoverAction(muting,"resume_microphone")))
+        self.assertTrue(source.stop("temporary_mute"))
+        self.assertFalse(source.current(token))
+        retiring=p.read_state()
+        self.assertIsNotNone(retiring)
+        self.assertTrue(p.validates(TakeoverAction(retiring,"stop_operation")))
+        self.assertFalse(p.validates(TakeoverAction(retiring,"resume_microphone")))
+        self.assertTrue(source.join(2))
+        self.assertIs(source.release_known,True)
+        self.assertEqual([e[-1] for e in events if e[0]=="retire"],["temporary_mute"])
+        self.assertEqual(driver.device.names().count("close"),1)
+        self.assertIsNone(source.start(authorized=True,deadline=self.parent.deadline))
+        self.change_parent(microphone="muted",release_known=True)
+        muted=p.read_state()
+        self.assertIsNotNone(muted)
+        self.assertIs(muted.session,state.session)
+        self.assertIs(muted.task,state.task)
+        self.assertEqual((muted.revision,muted.turn,muted.deadline),(state.revision,state.turn,state.deadline))
+        self.assertFalse(self.withdrawn())  # actual same linked SQLite claim still running
+        self.assertTrue(p.validates(TakeoverAction(muted,"stop_operation")))
+        self.assertTrue(p.validates(TakeoverAction(muted,"resume_microphone")))
+        self.assertFalse(p.validates(TakeoverAction(state,"temporary_mute")))
+        return muted
+
+    def test_explicit_fake_mic_lifecycle_retains_actual_claim_then_full_close_revokes(self):
+        deadline=min(self.parent.deadline,self.scope.active_until,time.monotonic()+10.)
+        self.change_parent(deadline=deadline)
+        with self.controlled_mic(deadline) as (d1,s1,t1,e1):
+            self.change_parent(capture_epoch=t1,microphone="recording",release_known=False)
+            # A test microphone, even its actual valid timed scope, confers
+            # no parent grant or projection before the real linked claim.
+            with self.assertRaises(PermissionError):self.adapter()
+            self.claim()
+            self.assertTrue(self.record("waiting_model",live=True))
+            p=self.adapter();first=p.read_state()
+            self.assertIsNotNone(first)
+            self.silence(d1,e1)
+            self.assertTrue(s1.current(t1))
+            self.assertFalse(d1.device.closed)
+            silent=p.read_state()
+            self.assertIsNotNone(silent)
+            self.assertEqual(silent.serial,first.serial)  # silence does not age out this operation
+            muted=self.mute_fixture(p,d1,s1,t1,e1,silent)
+        self.assertTrue(p.validates(TakeoverAction(muted,"resume_microphone")))
+        self.change_parent(microphone="resuming",release_known=None)
+        self.assertIsNotNone(p.read_state())
+        self.assertFalse(p.validates(TakeoverAction(muted,"resume_microphone")))
+        # Explicit fixture gesture, distinct source, original parent deadline.
+        with self.controlled_mic(deadline) as (d2,s2,t2,e2):
+            self.assertIsNot(t2,t1)
+            self.assertFalse(s1.current(t1))
+            self.change_parent(capture_epoch=t2,microphone="recording",release_known=False)
+            resumed=p.read_state()
+            self.assertIsNotNone(resumed)
+            self.assertIs(resumed.session,first.session)
+            self.assertIs(resumed.task,self.task)
+            self.assertEqual(resumed.turn,first.turn)
+            self.assertEqual(resumed.deadline,deadline)
+            self.assertGreater(resumed.serial,muted.serial)
+            self.assertTrue(p.validates(TakeoverAction(resumed,"temporary_mute")))
+            self.assertFalse(p.validates(TakeoverAction(muted,"resume_microphone")))
+            self.assertTrue(s2.current(t2))
+            # Full closure is a separate explicit fixture parent withdrawal,
+            # not the left temporary-mute action. Existing original task Stop
+            # then revokes only the actual bound task; no new grant is made.
+            self.change_parent(authorized=False,microphone="muting",release_known=None)
+            self.assertIsNone(p.read_state())
+            self.assertFalse(p.validates(TakeoverAction(resumed,"temporary_mute")))
+            self.assertTrue(s2.stop("withdrawn"))
+            with self.h.lock:self.assertTrue(self.h._dsh_stop_locked(self.task))
+            self.assertTrue(self.withdrawn())
+            self.assertTrue(s2.join(2));self.assertIs(s2.release_known,True)
+            self.change_parent(microphone="muted",release_known=True)
+            self.assertIsNone(p.read_notice())
+            self.assertEqual(d2.device.names().count("close"),1)
+
+    def test_explicit_exact_stop_while_actual_fake_mic_muted_preserves_parent_no_auto_resume(self):
+        deadline=min(self.parent.deadline,self.scope.active_until,time.monotonic()+10.)
+        self.change_parent(deadline=deadline)
+        with self.controlled_mic(deadline) as (driver,source,token,events):
+            self.change_parent(capture_epoch=token,microphone="recording",release_known=False)
+            self.claim()
+            self.assertTrue(self.record("waiting_model",live=True))
+            p=self.adapter()
+            muted=self.mute_fixture(p,driver,source,token,events,p.read_state())
+            with self.h.lock:
+                self.assertFalse(self.h._dsh_stop_locked(replace(self.task)))  # equal is not exact
+            self.assertIsNotNone(p.read_state())
+            self.assertTrue(p.validates(TakeoverAction(muted,"stop_operation")))
+            with self.h.lock:self.assertTrue(self.h._dsh_stop_locked(self.task))
+            self.assertTrue(self.withdrawn())
+            self.assertIsNone(p.read_state())
+            self.assertFalse(p.validates(TakeoverAction(muted,"resume_microphone")))
+            # Simulate only the original runner's actual terminal ledger
+            # callback, not a successful effect, and separate visual close.
+            self.record("stopped")
+            stamp=visual_progress.witness(self.app,self.app.path,project=self.task.project)
+            self.assertIn(stamp.view.outcome,("stopped","interrupted"))
+            self.change_parent(operation_active=False,end_confirmed=True,ended_task=self.task)
+            self.assertIs(self.parent.authorized,True)
+            self.assertFalse(p.finish())  # visual source still has not closed
+            self.open=False;self.closed=True
+            self.assertTrue(p.finish())
+            notice=p.read_notice()
+            self.assertIsNotNone(notice)
+            self.assertTrue(can_resume(notice))
+            self.assertTrue(p.validates(ResumeMicrophone(notice)))
+            # Viewing the strip and validating a request have no device effect.
+            self.assertFalse(source.current(token))
+            self.assertEqual(driver.device.names().count("open"),1)
+            self.assertEqual(driver.device.names().count("close"),1)
+
+    def test_original_continuous_session_still_refuses_visual_scope_host(self):
+        start=Mock(side_effect=AssertionError("must not open source"))
+        self.assertIsNotNone(self.h._pet_preview._platform)
+        with self.assertRaisesRegex(ValueError,"explicit distinct continuous local mode required"):
+            ContinuousFixtureSession(self.h,mode="control",authorized=True,decide=None,
+                allows=lambda *a:True,source_current=lambda *a:True,start_source=start)
+        self.assertIsNone(self.h._continuous_voice)
+        start.assert_not_called()
 
     def test_projection_retire_no_scope_or_device_action(self):
         self.claim();p=self.adapter()

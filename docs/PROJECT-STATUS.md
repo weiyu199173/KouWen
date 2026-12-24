@@ -6,6 +6,10 @@
 
 **此前集成恢复基线：** 公开 main `e50d4c3604675b63a63ab28a6bfd69b4986ad5ca`（原生文字/Team明确准入、语音同委托回环、双图及自有窗读回隔离证据）。本轮集成持久历史、官方Schedule、私有实际指源时钟和双图私页准备；先核当前最新 main；本轮独立 `feature/native-dsh-team-briefings` 代码候选 [b453cdc](https://github.com/weiyu199173/KouWen/commit/b453cdc76208a76ed8cf201076430f50eb677ce6)，整合前后均以冻结证据辨认能力，不回退旧 UI。正式阶段状态不变，2.2仍红。
 
+- **09:16 官方 Team 自选协作最小生产接缝（只准隔离fake源，4.3未签）：** [锁SDK候选 ed89c77](https://github.com/weiyu199173/KouWen/commit/ed89c77d6403e4fd948d6ecd2e364a30994c8e70)，[专项](experiments/PREP-NATIVE-VOICE-TEAM-PRODUCER-20261224.md) 以本机自有127实际锁SDK验证 2/2：直接答1 POST、0子0任务且不伪造review；模型替身自主选官方Team 7 POST、实际1子1账本任务领取完成、父审阅/整树wait后终态。B [独立28/28](experiments/PREP-NATIVE-VOICE-TEAM-INDEPENDENT-CONTRACT-20261224.md)，保留6条原反例及修复，旧12不退化。仅新source受限10 stream、1子1任务、32内部工具调用；跨轮20共享额、同一原Host/语音/旧回执和界面尚未接，不扩大真3ffa、无真实模型或外设。下一步远端小步接原Host同根并独审，不强制协作。
+
+- **09:16 原真实Scope与语音源寿命交叉专项（仅测试 [52c9ed9](https://github.com/weiyu199173/KouWen/commit/52c9ed9f046b37e931ddc8397fed58dd98dd6f1a)）：** 原Host/SQLite claim及真正原Capture软件、PortAudio与父授权事实明示替身，静音、真实source软件释放和新epoch、同根有效期、exact Stop保留父待命、全关撤回，22/22。原带ScopeAccess的ContinuousFixtureSession仍拒；未创建真实父grant、未启实际设备/窗口/API。本轮仅测试与[专项](experiments/PREP-CONTROL-PARENT-SOURCE-LIFECYCLE-20261224.md)，不改变原准入。下一步单一真实owner、source epoch/原Scope事务的可信接入须独立开发与实证。
+
 - **08:55 本机自由出题首验待本人醒后确认：** [3ffa659 本机资源与实际SDK回环档案](experiments/PREP-NATIVE-NATURAL-DSH-LOCAL-RUNTIME-20261224.md) 证明精确冻结代码的本机ASR/KWS资源、锁runtime、私有临时空间与官方SDK接缝已就绪；本机自有TLS计数2 Messages、1 Search、1来源回执，正常清理。没有真实麦、屏幕、外部服务、输入或个人语音。首验仍为一根至多3完整轮的独立冻结代码，非本轮新组件；仅待本人另批真实范围及亲自启麦、自由出题，未签2.2/2.3。
 
 - **08:55 可选官方 Team 恢复档案（4.3，未冻结实现）：** [c9dbdc9](experiments/PREP-NATIVE-VOICE-TEAM-RECOVERY-20261224.md) 保存官方SDK真实子树/同根语音修订设计和云断连前有限观察；旧版基线12 Node、78 JS及一个未冻结子流在途改口正例，新增代码树、Stop、直接答、第三轮拒和独审未保全。后续分小提交恢复仅假服务切片，不能声称新增语音Team已经交付或启用，首验3ffa不扩大权限。
