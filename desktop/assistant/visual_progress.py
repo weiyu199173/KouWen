@@ -76,6 +76,16 @@ class _Stamp:
     requested: int | None = None
 
 
+@dataclass(frozen=True, slots=True, eq=False, repr=False)
+class _LinkedClaimIdentity:
+    """Identity from an already committed claim; not a current grant."""
+    app: object
+    task: object
+    run: str
+    serial: int
+    link: tuple
+
+
 def _valid_link(link):
     task_id, revision, project = link
     return (type(task_id) is str and re.fullmatch(r"[0-9a-f]{32}", task_id) is not None
@@ -333,6 +343,15 @@ def _begin(app, *, dsh, task=None):
     effect_gate.reserve = reserve
 
     if task is not None:
+        claim_identity = _LinkedClaimIdentity(app, task, nonce, serial, link)
+
+        def linked_identity(expected_app, expected_task):
+            # No additional journal transaction. This is the exact identity
+            # returned by the existing committed begin, never a live proof.
+            return claim_identity if expected_app is app and expected_task is task else None
+
+        effect_gate.linked_identity = linked_identity
+
         def matches_linked_stamp(expected_app, expected_task, stamp, *, active):
             """Fresh read-only proof from this exact linked fence, never reserve.
 
