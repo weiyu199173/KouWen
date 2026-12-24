@@ -45,6 +45,34 @@ def stream(query=None, *, text="合成模型答复", tool="web_search", stop=Non
     return b"".join(("event: "+e["type"]+"\ndata: "+json.dumps(e,ensure_ascii=False)+"\n\n").encode() for e in items)
 
 
+def split_secret(secret, *, tool=False, two_blocks=False):
+    first=ev("message_start",message={"id":"msg_fixture","model":"deepseek-flash"})
+    mid=len(secret)//2
+    chunks=(secret[:mid],secret[mid:])
+    events=[first]
+    if tool:
+        # The entire credential is not present in any event or raw SSE frame,
+        # but a decoder would reconstruct it as the model's tool argument.
+        events.append(ev("content_block_start",index=0,
+                         content_block={"type":"tool_use","name":"web_search","id":"toolu_split","input":{}}))
+        for partial in ('{"queries":["'+chunks[0],chunks[1]+'"]}'):
+            events.append(ev("content_block_delta",index=0,
+                             delta={"type":"input_json_delta","partial_json":partial}))
+        events.append(ev("content_block_stop",index=0))
+    elif two_blocks:
+        for i,part in enumerate(chunks):
+            events.extend([ev("content_block_start",index=i,content_block={"type":"text","text":""}),
+                           ev("content_block_delta",index=i,delta={"type":"text_delta","text":part}),
+                           ev("content_block_stop",index=i)])
+    else:
+        events.append(ev("content_block_start",index=0,content_block={"type":"text","text":""}))
+        for part in chunks:
+            events.append(ev("content_block_delta",index=0,delta={"type":"text_delta","text":part}))
+        events.append(ev("content_block_stop",index=0))
+    events += [ev("message_delta",delta={"stop_reason":"tool_use" if tool else "end_turn"}),ev("message_stop")]
+    return b"".join(("event: "+e["type"]+"\ndata: "+json.dumps(e)+"\n\n").encode() for e in events)
+
+
 def wire_body(goal, *, grant=True, assistant=None, result=None):
     msg=[{"role":"user","content":[{"type":"text","text":"用户目标\n"+goal}]}]
     if assistant is not None:
@@ -70,6 +98,8 @@ class Upstream(BaseHTTPRequestHandler):
                 body=stream(srv.query,tool=srv.tool)
             else:
                 body=stream(text="合成答复",stop=srv.model_stop)
+            if srv.override_model is not None:
+                body=srv.override_model
             ct="text/event-stream"
         elif self.path==SEARCH_PATH:
             assert self.headers.get("Authorization")=="Bearer "+KEY
@@ -103,7 +133,7 @@ class ActualWire(unittest.TestCase):
         self.srv=ThreadingHTTPServer(("127.0.0.1",0),Upstream)
         self.srv.socket=self.server_context.wrap_socket(self.srv.socket,server_side=True)
         self.srv.received=[];self.srv.bad=0;self.srv.query=QUERY;self.srv.sources=[MOON]
-        self.srv.tool="web_search";self.srv.model_stop=None;self.srv.status=200;self.srv.hold_model=False
+        self.srv.tool="web_search";self.srv.model_stop=None;self.srv.override_model=None;self.srv.status=200;self.srv.hold_model=False
         self.srv.waiting=Event();self.srv.release=Event()
         upstream=Thread(target=self.srv.serve_forever,kwargs={"poll_interval":.02},daemon=True);upstream.start()
         self.addCleanup(lambda:(self.srv.release.set(),self.srv.shutdown(),self.srv.server_close(),upstream.join(1)))
@@ -266,6 +296,35 @@ class ActualWire(unittest.TestCase):
             self.assertIsNone(self.relay.receipt(self.current.scope))
         self.assertEqual(self.relay.report()["search_attempted"],3)
         self.assertEqual(self.relay.report()["search_validated"],0)
+
+    def test_split_secret_never_reaches_sdk_over_actual_tls(self):
+        for rev,mode in enumerate(("text","tool","blocks"),1):
+            self.set_turn(rev,"公开目标")
+            secret=KEY if mode!="tool" else self.current.token
+            self.srv.override_model=split_secret(secret,tool=mode=="tool",two_blocks=mode=="blocks")
+            self.assertNotIn(secret.encode(),self.srv.override_model)
+            status,body=self.request(MODEL_PATH,wire_body(self.current.goal))
+            self.assertEqual(status,403)
+            self.assertNotIn(secret.encode(),body)
+            self.assertEqual(body,b"")
+        self.assertEqual(self.relay.report()["messages_attempted"],3)
+        self.assertEqual(self.relay.report()["messages_validated"],0)
+        self.assertEqual(self.relay.report()["search_attempted"],0)
+
+    def test_unknown_provider_fields_are_not_forwarded(self):
+        self.srv.query=None
+        raw=stream(text="实际合成公开回话")
+        raw=raw.replace(b'"model": "deepseek-flash"', b'"model": "deepseek-flash", "opaque": "PRIVATE-METADATA", "usage": {"input_tokens": 7, "hidden": "PRIVATE-METADATA"}')
+        raw=raw.replace(b'"stop_reason": "end_turn"', b'"stop_reason": "end_turn", "opaque": "PRIVATE-METADATA"')
+        self.srv.override_model=raw
+        status,body=self.request(MODEL_PATH,wire_body(GOAL))
+        self.assertEqual(status,200)
+        self.assertNotIn(b"PRIVATE-METADATA",body)
+        self.assertNotIn(b"opaque",body)
+        self.assertNotIn(b"hidden",body)
+        self.assertIn(b'"input_tokens":7',body)
+        self.assertIn("实际合成公开回话".encode(),body)
+        self.assertEqual(_message(body,False)[0],[{"type":"text","text":"实际合成公开回话"}])
 
     def test_cross_root_denied(self):
         self.srv.query=None;self.assertEqual(self.request(MODEL_PATH,wire_body(GOAL))[0],200)

@@ -218,6 +218,46 @@ def _contains(value, secrets):
     return False
 
 
+def _usage(value):
+    # Preserve only the locked SDK's known actual token-accounting fields.
+    # Missing usage remains missing; never infer cost/usage from the text.
+    _need(type(value) is dict)
+    known = ("input_tokens","output_tokens","cache_read_input_tokens",
+             "cache_creation_input_tokens")
+    result={}
+    for name in known:
+        if name in value:
+            number=value[name]
+            _need(type(number) is int and 0<=number<=9007199254740991)
+            result[name]=number
+    return result
+
+
+def _safe_sse(events, blocks, stop):
+    # Do not relay any unknown provider fields, unparsed data or secret
+    # metadata to the SDK. Reframe the actually validated public blocks;
+    # original delta timing is intentionally not represented by this buffer.
+    start=events[0]["message"]
+    out=[{"type":"message_start","message":{"model":_MODEL,
+        "usage":_usage(start.get("usage",{}))}}]
+    for index, block in enumerate(blocks):
+        kind=block["type"]
+        if kind=="text":
+            initial={"type":"text","text":""}
+            delta={"type":"text_delta","text":block["text"]}
+        else:
+            initial={"type":"tool_use","id":block["id"],"name":_TOOL,"input":{}}
+            delta={"type":"input_json_delta","partial_json":_dump(block["input"]).decode("utf-8")}
+        out.extend([{"type":"content_block_start","index":index,"content_block":initial},
+                    {"type":"content_block_delta","index":index,"delta":delta},
+                    {"type":"content_block_stop","index":index}])
+    ending={"type":"message_delta","delta":{"stop_reason":stop}}
+    if "usage" in events[-2]:
+        ending["usage"]=_usage(events[-2]["usage"])
+    out.extend([ending,{"type":"message_stop"}])
+    return b"".join(b"event: "+e["type"].encode("ascii")+b"\ndata: "+_dump(e)+b"\n\n" for e in out)
+
+
 def _message(body, second, secrets=()):
     events = _events(body)
     _need(not _contains(events, secrets))
@@ -274,11 +314,17 @@ def _message(body, second, secrets=()):
         cursor += 1
         _need(index <= 8)
     _need(bool(blocks))
+    # A provider can split a secret across multiple SSE deltas, or across
+    # public text blocks. The SDK will concatenate them. Verify the actually
+    # reconstructed text and tool arguments too, before releasing raw SSE.
+    assembled="".join(b["text"] if b["type"]=="text" else b["input"]["queries"][0]
+                      for b in blocks)
+    _need(not _contains(blocks,secrets) and not _contains(assembled,secrets))
     if selected is not None:
         _need(not second and stop == "tool_use")
     else:
         _need(stop == "end_turn" and any(b.get("text", "").strip() for b in blocks))
-    return blocks, selected
+    return blocks, selected, _safe_sse(events,blocks,stop)
 
 
 def _search_body(raw, turn):
@@ -495,7 +541,7 @@ class PublicSearchRelay:
             body,ct=self._upstream(path,send,ctx,turn)
             self._wire_live(ctx,turn)
             if path==MODEL_PATH:
-                blocks,selected=_message(body,second,(self._key,ctx.token))
+                blocks,selected,body=_message(body,second,(self._key,ctx.token))
                 if selected is not None:
                     _need(turn.search_allowed and _active(ctx.query_allowed,selected[1]))
                     turn.first,turn.tool_id,turn.query=blocks,*selected
