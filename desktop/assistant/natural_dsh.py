@@ -1,0 +1,209 @@
+"""One explicit continuous natural-language DSH batch, optional public search.
+
+No business intent classifier, fixed phrases, cities, model answers, or system
+actions. The local gate binds the *same* accepted Host utterance/task revision.
+Actual model/Search credentials and shared transport budgets belong solely to
+PublicSearchRelay.
+"""
+from dataclasses import dataclass,field
+import json
+import re
+import secrets
+import threading
+import time
+from urllib.parse import urlsplit
+from .public_search_wire import PublicSearchContext,PublicSearchRelay,LocalSearchTLS
+
+
+def query_allowed(value):
+    """Only the Search tool has a public-content boundary.
+
+    The user's ordinary complete model utterance is not subjected to this
+    tool-only policy or to any weather/business grammar. Obvious private
+    tokens/identifiers/local endpoints are not forwarded to Search.
+    """
+    if type(value) is not str or not value.strip() or len(value)>240 or any(ord(c)<32 or ord(c)==127 for c in value):
+        return False
+    if re.search(r'(?:密码|口令|密钥|验证码|令牌|私钥|api[ _-]?key|bearer|token|password|secret)\s*[:=：]\s*\S{4,}',value,re.I):
+        return False
+    if re.search(r'[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}|\b(?:sk|pk|ghp|gho|xox[baprs])-[A-Za-z0-9_-]+|\d{11,}|(?:file://|localhost|127\.0\.0\.1|/home/|/Users/|[A-Za-z]:\\)|(?:我的|本机|公司内部)(?:邮箱|账号|文件|密码|聊天|联系人|记录|密钥)',value,re.I):
+        return False
+    for url in re.findall(r'https?://[^\s，。！？]+',value,re.I):
+        try:
+            p=urlsplit(url)
+            if p.username or p.password or p.query or p.fragment:return False
+        except ValueError:return False
+    return True
+
+
+def local_task_label(goal):
+    """Ephemeral current own-task title, with no recognizable private token."""
+    if type(goal) is not str or not goal.strip():return ""
+    if re.search(r'[\x00-\x1f\x7f]|(?:密码|口令|密钥|令牌|验证码|私钥|凭据|password|secret|bearer|api[ _-]?key|token|https?:|@|[A-Za-z0-9_-]{16,}|\d{8,})',goal,re.I):
+        return ""
+    value=" ".join(goal.split())
+    return value[:20]+("…" if len(value)>20 else "")
+
+
+def _unique(pairs):
+    result={}
+    for k,v in pairs:
+        if k in result:raise ValueError('duplicate local goal key')
+        result[k]=v
+    return result
+
+
+def _valid_goal(value, revised):
+    # Content category is intentionally unrestricted. Exact shape and the
+    # existing bounded complete ASR submission are all the Host needs.
+    def complete(s):
+        return type(s) is str and 0<len(s.strip())<=2000 and not any(ord(c)<32 or ord(c)==127 for c in s)
+    if not complete(value):return False
+    if not revised:return True
+    try:
+        x=json.loads(value,object_pairs_hook=_unique)
+        return type(x) is dict and set(x)=={'原始目标（仅供理解，不再执行）','当前有效目标'} and all(complete(v) for v in x.values())
+    except (ValueError,TypeError,RecursionError):return False
+
+
+@dataclass(eq=False,slots=True)
+class _Grant:
+    scope:tuple
+    token:str=field(repr=False)
+    goal:str=field(repr=False)
+    current:object=field(repr=False)
+    admitted:bool=False
+    retired:bool=False
+    completed:bool=False
+
+
+class NaturalDshAccess:
+    """A trusted one-time capability, not a CLI/global or browser grant.
+
+    Fixture requires an owned TLS endpoint and the reserved fake upstream
+    key. A real batch requires an independently confirmed exact model/search
+    scope and a key in the caller's private memory, never the SDK environment.
+    """
+    def __init__(self,api_key,*,deadline,fixture=None,confirmed=False,search_allowed=False,max_turns=3):
+        if type(search_allowed) is not bool or type(max_turns) is not int or not 1<=max_turns<=3:
+            raise ValueError('invalid bounded DSH capability')
+        if fixture is not None and type(fixture) is not LocalSearchTLS:raise ValueError('exact TLS fixture required')
+        self.real=fixture is None
+        self.search_allowed=search_allowed
+        self.max_turns=max_turns
+        self._deadline=deadline
+        self._lock=threading.Lock();self._local=threading.local()
+        self._active=None;self._last=None;self._bindings=0;self._closed=False;self._outcome=None
+        self._outcomes={"text":0,"search":0,"unverified":0}
+        self._relay=PublicSearchRelay(api_key,self.context,confirmed=confirmed,deadline=deadline,
+                                      fixture=fixture,max_turns=max_turns)
+
+    @property
+    def port(self):
+        return self._relay.port
+
+    def __enter__(self):
+        self._relay.__enter__();return self
+
+    def __exit__(self,*exc):
+        self.revoke()
+        with self._lock:self._closed=True
+        self._relay.__exit__(*exc)
+
+    def report(self):
+        wire=self._relay.report()
+        with self._lock:
+            return {**wire,"bound_turns":self._bindings,"completed_text":self._outcomes["text"],
+                    "completed_source_receipts":self._outcomes["search"],"unverified_source_receipts":self._outcomes["unverified"]}
+
+    def _record_outcome(self,t,kind):
+        with self._lock:
+            if not self._current_local(t) or t.completed:raise ValueError('retired DSH reply')
+            t.completed=True;self._outcome=(t.scope[:2],kind);self._outcomes[kind]+=1
+
+    def _current_local(self,t,admitted=True):
+        return (not self._closed and self._active is t and not t.retired and time.monotonic()<self._deadline
+                and (not admitted or t.admitted))
+
+    def _current(self,t,admitted=True):
+        with self._lock:
+            if not self._current_local(t,admitted):return False
+        try:live=t.current() is True
+        except Exception:live=False
+        with self._lock:return live and self._current_local(t,admitted)
+
+    def context(self,token):
+        with self._lock:
+            t=self._active
+            if t is None or not self._current_local(t) or not isinstance(token,str) or not secrets.compare_digest(t.token,token):
+                return None
+        if not self._current(t):return None
+        return PublicSearchContext(t.scope,t.token,t.goal,lambda:self._current(t),query_allowed,search_allowed=self.search_allowed)
+
+    def bind(self,text,scope,request_id,current):
+        if (not callable(current) or current() is not True or type(scope) is not tuple or len(scope)!=2
+            or type(request_id) is not str or not re.fullmatch(r'[a-f0-9]{24}',request_id) or self.port is None):
+            raise ValueError('exact current natural-language turn required')
+        with self._lock:
+            old=self._last
+            if self._closed or time.monotonic()>=self._deadline or self._bindings>=self.max_turns or (
+                old is None and scope[1]!=1) or (old is not None and (scope[0]!=old[0] or scope[1]!=old[1]+1)):
+                raise ValueError('outside this explicitly bounded DSH batch')
+            if self._active is not None and not self._active.retired:raise ValueError('prior voice revision not retired')
+            if not _valid_goal(text,old is not None):raise ValueError('unconfirmed complete natural-language turn')
+            t=_Grant((*scope,request_id),'kw-search-'+secrets.token_urlsafe(36),text,current)
+            self._bindings+=1;self._last=scope;self._active=t;self._local.ticket=t;self._outcome=None
+            return t
+
+    def launch_config(self):
+        t=getattr(self._local,'ticket',None)
+        with self._lock:
+            if t is None or not self._current_local(t,False) or self.port is None:
+                raise ValueError('retired natural-language grant')
+            return dict(searchPort=self.port,token=t.token,searchAllowed=self.search_allowed)
+
+    def admit(self,t):
+        if not self._current(t,False):return False
+        with self._lock:
+            if not self._current_local(t,False) or t.admitted:return False
+            t.admitted=True
+            return True
+
+    def complete(self,t,answer):
+        if not self._current(t) or type(answer) is not str or not answer.strip():
+            raise ValueError('retired or incomplete DSH reply')
+        receipt=self._relay.receipt(t.scope)
+        if not self._current(t):raise ValueError('retired DSH reply')
+        if receipt is None:
+            self._record_outcome(t,"text")
+            # Natural creative/explanatory/planning answers need no query.
+            # A textual claim by itself never proves any external effect.
+            return ("本轮仅 DSH 文字答复或计划，未取得公开查询回执，未操作电脑。\n"+answer)
+        urls={s['url'] for s in receipt['sources']}
+        cited=set(re.findall(r'https?://[^\s)\]<>，。！？]+',answer))
+        matched=bool(cited) and cited<=urls
+        self._record_outcome(t,'search' if matched else 'unverified')
+        lines=[]
+        for s in receipt['sources']:
+            lines.append("• "+s.get("title",s["url"])+" — "+s["url"]+
+                ("\n  "+s["summary"] if s.get("summary") else "\n  "+s["snippet"] if s.get("snippet") else "")+
+                (" ("+s["publishedAt"]+")" if s.get("publishedAt") else ""))
+        label=("DeepSeek Search API 已返回本轮公开来源" if self.real else "本机合成 Search API 来源（并非实际互联网查询）")
+        text=(("DSH 模型整理（来源内容和结论仍需核对）：\n"+answer) if matched else
+            "DSH 未给出与本轮实际来源一致的可核对引文；不采用未经核实的结论。")
+        return text+"\n"+label+"；实际查询："+receipt["query"]+"。\n"+"\n".join(lines)
+
+    def outcome(self,scope):
+        with self._lock:
+            return self._outcome[1] if self._outcome is not None and self._outcome[0]==scope else None
+
+    def revoke(self,scope=None,*,request_id=None):
+        with self._lock:
+            t=self._active
+            if (t is not None and (scope is None or t.scope[:2]==scope)
+                    and (request_id is None or t.scope[2]==request_id)):
+                t.retired=True
+
+    def finish(self,t):
+        with self._lock:t.retired=True
+        if getattr(self._local,'ticket',None) is t:self._local.ticket=None

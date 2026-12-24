@@ -48,24 +48,25 @@ class ContinuousFixtureSession:
                  release_known=lambda:None,standby_source=lambda source:True,attend_source=lambda source:False,
                  evidence="timed",local_only=False,kws_ready=True,ordered_scope_current=None,
                  direct_local_listen=False,diagnostic_view=None,idle_seconds=None,idle_standby_source=None,
-                 capture_seconds=_CAPTURE_SECONDS,local_acoustic_attention=False,clock=time.monotonic):
+                 capture_seconds=_CAPTURE_SECONDS,local_acoustic_attention=False,natural_dsh=False,clock=time.monotonic):
         from desktop.host import Host
+        if type(natural_dsh) is not bool:raise ValueError('invalid natural DSH mode')
         if (not isinstance(host,Host) or authorized is not True or mode not in _MODES
                 or evidence not in ('timed','ordered_pcm') or evidence=='ordered_pcm' and mode!='chat'
                 or type(local_only) is not bool or type(kws_ready) is not bool
                 or type(direct_local_listen) is not bool
                 or type(local_acoustic_attention) is not bool
-                or local_acoustic_attention and (not local_only or not kws_ready
+                or local_acoustic_attention and (not (local_only or natural_dsh) or not kws_ready
                     or direct_local_listen or idle_seconds is None or evidence!='ordered_pcm')
                 or direct_local_listen and (not local_only or kws_ready)
-                or diagnostic_view is not None and (not local_only or not callable(diagnostic_view))
+                or diagnostic_view is not None and (not (local_only or natural_dsh) or not callable(diagnostic_view))
                 or idle_seconds is not None and (type(idle_seconds) not in (int,float) or not isfinite(idle_seconds)
                     or not 1<=idle_seconds<=30 or not kws_ready or direct_local_listen
                     or not callable(idle_standby_source))
                 or idle_seconds is None and idle_standby_source is not None
                 or type(capture_seconds) not in (int,float) or not isfinite(capture_seconds)
                 or not 0<capture_seconds<=_CAPTURE_SECONDS and not
-                   (local_only and kws_ready and idle_seconds is not None
+                   ((local_only or natural_dsh) and kws_ready and idle_seconds is not None
                     and _CAPTURE_SECONDS<capture_seconds<=LOCAL_WAKE_PREVIEW_LIMIT)
                 or (evidence=='ordered_pcm')!=(callable(ordered_scope_current))
                 or host._pet_preview._platform is not None
@@ -73,17 +74,24 @@ class ContinuousFixtureSession:
                 or any(not callable(f) for f in (allows,source_current,start_source,stop_source,join_source,release_known,standby_source,attend_source,clock))):
             raise ValueError('explicit distinct continuous local mode required')
         g=host.dsh
+        if natural_dsh and (local_only or mode!='chat' or evidence!='ordered_pcm' or
+                type(g) is not DshGateway or not g.is_natural_dsh or decide is not None
+                or idle_seconds is None or not g._native_text_only):
+            raise ValueError('exact bounded natural-language DSH gateway required')
+        if type(g) is DshGateway and g.is_natural_dsh is not natural_dsh:
+            raise ValueError('natural DSH capability must be explicitly selected')
         if local_only:
             if (mode!='chat' or evidence!='ordered_pcm' or g is not None or host._dsh_text_only
                     or any(value is not None for value in (host.hermes,host.timeline,host.executor,host.draft_executor,
                          host._external_mock,host._vision,host._dictation_panel,host._owned_x11_draft_executor,
                          host.assistant.local_model,host.assistant.external_model))):
                 raise ValueError('local-only recognition cannot offer any model or device action')
-        elif (type(g) is not DshGateway or g.is_loopback_fixture is not True or g.is_team_mode
+        elif (type(g) is not DshGateway or not natural_dsh and g.is_loopback_fixture is not True or g.is_team_mode
                 or g._native_text_only is not True or not g._env.get('XK_FIXTURE_PORT','').isdigit()
                 or host._dsh_text_only is not True):
             raise ValueError('explicit continuous loopback-only mode required')
         self.local_only,self.evidence,self._kws_ready=local_only,evidence,kws_ready
+        self.natural_dsh=natural_dsh
         self._direct_local_listen=direct_local_listen;self._diagnostic_view=diagnostic_view
         self._capture_seconds=capture_seconds
         self._idle_seconds,self._idle_standby_source=idle_seconds,idle_standby_source
@@ -100,6 +108,7 @@ class ContinuousFixtureSession:
         self._control_authorized=mode=='control';self._control_revision=1
         self._lock=Lock();self._wake=Event()
         self._source=self._turn=self._task=None
+        self._completed_natural=None;self._natural_replies=0;self._natural_failures=0
         self._deadline=None;self._grant_until=clock()+_PREP_SECONDS;self._ordinal=0;self._start=None
         self._source_stopped=False
         self._requested=False;self._awake=False;self._capture_revision=1;self._request_until=None
@@ -110,7 +119,7 @@ class ContinuousFixtureSession:
             if host._closing or host._continuous_voice is not None or host._dsh_task is not None or host._local_reply is not None:
                 raise ValueError('one fresh original Host session required')
             host._continuous_voice=self
-            if self.local_only:host._pet_preview.enabled=False
+            if self.local_only or self.natural_dsh:host._pet_preview.enabled=False
         self._worker=Thread(target=self._run,name='kw-continuous-host',daemon=True)
         self._worker.start()
 
@@ -138,16 +147,16 @@ class ContinuousFixtureSession:
         with self._lock:
             remaining=0 if self._deadline is None or self._retired else max(0,int(self._deadline-self._clock()+.999))
             turn=self._turn
-            local_text=self._local_text if self.local_only else None
-            result=dict(mode=self.mode,status=self._status,remainingSeconds=remaining,scope='local_recognition' if self.local_only else 'local_fixture',
+            local_text=self._local_text if self.local_only or self.natural_dsh else None
+            result=dict(mode=self.mode,status=self._status,remainingSeconds=remaining,scope='local_recognition' if self.local_only else ('native_dsh' if self.host.dsh._natural_access.real else 'native_dsh_fixture') if self.natural_dsh else 'local_fixture',
                         evidence=self.evidence,kwsReady=self._kws_ready,transcript=None,
-                        localFinals=self._local_finals if self.local_only else 0,sourceOpened=self._source is not None,
+                        localFinals=self._local_finals if self.local_only or self.natural_dsh else 0,sourceOpened=self._source is not None,
                         listening=self._source is not None and not self._retired and remaining>0,
                         awake=self._awake and not self._retired,requested=self._requested,
                         controlAuthorized=self._control_authorized,controlRevision=self._control_revision,
                         directLocalListen=self._direct_local_listen,acousticWakes=self._acoustic_wakes,idleReturns=self._idle_returns,
                         acousticFollowups=self._weak_wakes,targetWakes=self._target_wakes,
-                        targetIdleReturns=self._target_idle_returns)
+                        targetIdleReturns=self._target_idle_returns,naturalReplies=self._natural_replies,naturalFailures=self._natural_failures)
         # No stale local caption from another actual source/utterance. Never
         # hold our own lock across source liveness checks.
         if local_text is not None and turn is not None and self._live(turn):
@@ -240,7 +249,7 @@ class ContinuousFixtureSession:
                 self._ordered_scope=start.scope
             elif self._start is not None and start<=self._start:return False
             if self._turn is not None:self._turn.veto.set()
-            self._local_text=None;self._idle_due=None
+            self._local_text=None;self._idle_due=None;self._completed_natural=None
             self._turn=_Turn(source,ordinal,start)
             self._ordinal,self._start=ordinal,start
             self._status='speech_onset' if self._awake else 'standby';self._wake.set()
@@ -279,7 +288,9 @@ class ContinuousFixtureSession:
             turn=self._turn
             if decision.command is None:
                 turn.consumed=True;turn.paused=True;self._arm_idle_locked()
-            else:turn.final=(end,decision.command.strip())
+            else:
+                turn.final=(end,decision.command.strip())
+                if self.natural_dsh:self._local_text=turn.final[1];self._local_finals+=1
             self._wake.set()
             return True
 
@@ -290,7 +301,9 @@ class ContinuousFixtureSession:
             # Raw standby text is never kept or submitted; the trusted
             # acoustic owner supplies only on_wake for an agreement.
             if not self._awake or not self._matching_final(source,ordinal,start,end):return False
-            self._turn.final=(end,text.strip());self._wake.set()
+            self._turn.final=(end,text.strip())
+            if self.natural_dsh:self._local_text=self._turn.final[1];self._local_finals+=1
+            self._wake.set()
             return True
 
     def on_incomplete(self,source,ordinal,reason):
@@ -409,6 +422,37 @@ class ContinuousFixtureSession:
             else:self.withdraw()  # local veto already set, uncertain source cannot resume
         return committed
 
+    def natural_completed(self,task,answered):
+        """Accepted terminal text result, not proof of an external effect."""
+        with self._lock:
+            if (type(answered) is not bool or not self.natural_dsh or self._task is not task or self._retired
+                    or self.host._dsh_task is not task or not self._awake):return
+            self._natural_replies+=int(answered);self._natural_failures+=int(not answered)
+            self._completed_natural=(task,self._turn);self._wake.set()
+
+    def _natural_standby(self):
+        with self._lock:
+            ended=self._completed_natural
+            if ended is None or not self.natural_dsh:return False
+            source=self._source
+        committed=False
+        def confirm():
+            nonlocal committed
+            with self._lock:
+                task,turn=ended
+                if (self._completed_natural is not ended or self._task is not task
+                        or self._turn is not turn or self.host._dsh_task is not task
+                        or not self._valid_locked(source) or not self._awake):return False
+                self._completed_natural=None;self._awake=False;self._status='standby'
+                self._idle_due=None;self._local_text=None
+                if turn is not None:turn.veto.set()
+                committed=True
+                return True
+        try:accepted=self._idle_standby_source(source,confirm) is True
+        except Exception:accepted=False
+        if committed and not accepted:self.withdraw()
+        return committed
+
     def _set(self,turn,status):
         with self._lock:
             if self._turn is turn and not self._retired:self._status=status
@@ -509,7 +553,7 @@ class ContinuousFixtureSession:
                     # Even a discarded/incomplete utterance's onset pauses
                     # the previous active delegation; no automatic resume.
                     pause=self._awake and turn is not None and not turn.paused
-                if self._idle_return():continue
+                if self._natural_standby() or self._idle_return():continue
                 if pause:
                     if not self.local_only and not self._pause(turn):
                         with self._lock:

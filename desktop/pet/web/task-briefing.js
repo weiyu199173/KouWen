@@ -270,10 +270,20 @@
       const fixture=snapshot.dshTextReceiver==='local_fixture';
       return f.events.map(event=>{
         const [status,title,data]=textStages[event.stage];
-        const label=fixture?'本机测试 · '+title:title;
-        return {...make('dsh',f.taskId,f.revision,status,label,
-          event.stage==='reply'&&fixture?
-            ['本机虚构回环文字答复已返回；不是实际模型或电脑操作回执。',true]:data),
+        let label=fixture?'本机测试 · '+title:title;
+        let desc=event.stage==='reply'&&fixture?
+            ['本机虚构回环文字答复已返回；不是实际模型或电脑操作回执。',true]:data;
+        const n=snapshot.dshNaturalTurn;
+        if(n&&n.taskId===f.taskId&&n.revision===f.revision&&n.turn===f.turn&&f.status==='reply'&&event.stage==='reply'){
+          if(n.resultKind==='search'){
+            label=fixture?'本机测试 · 已取得公开来源':'DSH 已取得公开来源';
+            desc=[fixture?'实际本机虚构 Search 回执；不是互联网实际事实。':'本轮 Search API 已返回来源，详情可核对；不是电脑操作回执。',true];
+          }else if(n.resultKind==='unverified'){
+            label='DSH 查询结论未核实';
+            desc=['已有来源但模型结论未核对；请查看实际来源。没有执行电脑操作。',true];
+          }
+        }
+        return {...make('dsh',f.taskId,f.revision,status,label,desc),
           turn:f.turn,eventSeq:event.sequence};
       });
     }

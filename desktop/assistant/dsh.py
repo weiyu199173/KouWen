@@ -72,10 +72,20 @@ class DshTurnFailure(Exception):
 
 class DshGateway:
     def __init__(self, key, *, fixture_port=None, runtime_root=None, native_text_only=False,
-                 team_fixture=False, team_consent=None):
+                 team_fixture=False, team_consent=None, natural_access=None):
         if type(team_fixture) is not bool or team_fixture and (
                 native_text_only is not True or key != "offline-fixture" or fixture_port is not None):
             raise ValueError("Invalid isolated Team fixture")
+        if natural_access is not None:
+            from .natural_dsh import NaturalDshAccess
+            if (type(natural_access) is not NaturalDshAccess or team_fixture or team_consent is not None
+                    or key!="offline-fixture" or fixture_port is None or native_text_only is not True
+                    or natural_access.port!=fixture_port):
+                raise ValueError("Natural DSH requires its exact private bounded relay")
+        self._natural_access=natural_access
+        self.is_natural_dsh=natural_access is not None
+        if self.is_natural_dsh and not (os.name=="posix" and hasattr(os,"WNOWAIT") and Path("/proc/self/stat").is_file()):
+            raise ValueError("Natural DSH needs independently observed Linux worker groups")
         from .team_consent import TeamCloudConsent
         if team_consent is not None and (type(team_consent) is not TeamCloudConsent or team_fixture
                 or fixture_port is not None or native_text_only is not True or not key
@@ -95,7 +105,7 @@ class DshGateway:
         if native_text_only and key.strip()=="offline-fixture" and fixture_port is None and not team_fixture:
             raise ValueError("原生 DSH 回环假密钥只能用于独立本机测试，不发送到真实服务。")
         self.is_team_fixture = team_fixture
-        self.is_loopback_fixture = fixture_port is not None or team_fixture
+        self.is_loopback_fixture = (fixture_port is not None or team_fixture) and not (natural_access is not None and natural_access.real)
         self._node = _selected_node(runtime_root) if runtime_root is not None else None
         self._env = {k: os.environ[k] for k in
                      ("PATH", "SystemRoot", "TEMP", "TMP", "TMPDIR") if k in os.environ}
@@ -127,11 +137,63 @@ class DshGateway:
             if resource.getrlimit(resource.RLIMIT_CORE)!=(0,0):
                 raise RuntimeError("Team core dump guard unavailable")
         entry = _AGENT_PACKAGE / ("team-worker.mjs" if self._team_consent else "pet.ts")
-        return subprocess.Popen([node, str(entry)], cwd=entry.parent, env=self._env,
+        env=self._env
+        if self._natural_access is not None:
+            env={**env,"XK_DSH_PUBLIC_SEARCH":json.dumps(self._natural_access.launch_config())}
+        return subprocess.Popen([node, str(entry)], cwd=entry.parent, env=env,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL,
-                                start_new_session=self.is_team_mode and os.name=="posix",
+                                start_new_session=(self.is_team_mode or self.is_natural_dsh) and os.name=="posix",
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+    @staticmethod
+    def _natural_leader_exited(process):
+        # Do not reap the private group leader until the whole inherited
+        # process group is observed inactive. Its retained PID prevents
+        # unrelated process-group ID reuse during our cleanup.
+        return os.waitid(os.P_PID,process.pid,os.WEXITED|os.WNOHANG|os.WNOWAIT) is not None
+
+    @staticmethod
+    def _natural_group_live(pid):
+        # Only inspect the process identity/state fields, never cmdline,
+        # environment, open files or contents. The locked SDK inherits this
+        # exact new session/group; unobserved cleanup is not a successful exit.
+        for proc in Path("/proc").iterdir():
+            if not proc.name.isdecimal():continue
+            try:
+                if proc.stat().st_uid!=os.getuid():continue
+                fields=(proc/"stat").read_bytes().rsplit(b")",1)[1].split()
+            except (FileNotFoundError,ProcessLookupError):continue
+            if len(fields)<4:raise RuntimeError("Worker group observation incomplete")
+            if int(fields[3])==pid and fields[0] not in (b"Z",b"X"):
+                return True
+        return False
+
+    def _drain_natural(self,process):
+        deadline=time.monotonic()+1.
+        while time.monotonic()<deadline and not self._natural_leader_exited(process):
+            time.sleep(.02)
+        # An exited-but-unreaped leader still reserves the original identity.
+        # Check it is our own fresh session before any signal. No signal after
+        # reaping it, and no fallback to an arbitrary/reused numeric PGID.
+        if os.getpgid(process.pid)!=process.pid or os.getsid(process.pid)!=process.pid:
+            return False
+        if self._natural_group_live(process.pid):
+            os.killpg(process.pid,signal.SIGKILL)
+        deadline=time.monotonic()+1.
+        while time.monotonic()<deadline:
+            if self._natural_leader_exited(process) and not self._natural_group_live(process.pid):
+                return type(process.wait(timeout=.05)) is int
+            time.sleep(.02)
+        return False
+
+    def natural_shutdown_confirmed(self,timeout=3.):
+        if not self.is_natural_dsh:return False
+        with self._guard:events=tuple(self._draining.values())
+        until=time.monotonic()+timeout
+        for event in events:
+            if not event.wait(max(0.,until-time.monotonic())):return False
+        with self._guard:return self._process is None and not self._draining and self._waiting is None
 
     def _reset_locked(self):
         process = self._process
@@ -153,6 +215,10 @@ class DshGateway:
         def drain():
             threading.Thread(target=close_pipe, args=(process.stdin,), daemon=True).start()
             try:
+                if self.is_natural_dsh:
+                    if self._drain_natural(process):
+                        with self._guard:self._draining.pop(process,None)
+                    return
                 try:
                     result = process.wait(timeout=1.0)
                 except subprocess.TimeoutExpired:
@@ -173,17 +239,18 @@ class DshGateway:
                 if type(result) is int:
                     with self._guard:
                         self._draining.pop(process, None)
-            except (OSError, ValueError, subprocess.TimeoutExpired):
-                pass  # unobserved exit retains its gate (later poll may settle)
+            except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
+                pass  # unobserved exit retains its gate
             finally:
                 finished.set()
-            # Buffered readers or inherited pipe writers might still be stuck.
-            # This cannot hold the Host lock or turn a request into a retry.
-            close_pipe(process.stdout)
+                # Buffered readers or inherited pipe writers might still be stuck.
+                # This cannot hold the Host lock or turn a request into a retry.
+                close_pipe(process.stdout)
 
         threading.Thread(target=drain, name="xk-dsh-close", daemon=True).start()
 
     def reset(self, request_id=None):
+        if self._natural_access is not None:self._natural_access.revoke(request_id=request_id)
         with self._guard:
             if self._waiting is not None and (request_id is None or self._waiting[1] == request_id):
                 self._waiting = None
@@ -195,6 +262,7 @@ class DshGateway:
         scope = _task_scope(task_id, revision)
         if scope is None:
             raise ValueError("Missing delegation identity")
+        if self._natural_access is not None:self._natural_access.revoke(scope)
         with self._guard:
             if self._waiting is not None and self._waiting[0] == scope:
                 self._waiting = None
@@ -215,6 +283,15 @@ class DshGateway:
                 not callable(current) or current() is not True or
                 not self._team_consent.bind(text,task_id,revision,team_turn)):
             raise ValueError("本轮团队确认不匹配或已失效。")
+        if self._natural_access is not None:
+            access=self._natural_access
+            ticket=access.bind(text,_task_scope(task_id,revision),request_id,current)
+            try:
+                answer=self._exchange(owner,request_id,{"goal":text},
+                    lambda:admit() is True and access.admit(ticket) is True,
+                    task_id=task_id,revision=revision,current=current,on_progress=on_progress)
+                return access.complete(ticket,answer)
+            finally:access.finish(ticket)
         return self._exchange(owner, request_id, {"goal": text}, admit,
                               task_id=task_id, revision=revision, current=current, on_progress=on_progress,
                               team_turn=team_turn, on_team_progress=on_team_progress)
@@ -269,11 +346,13 @@ class DshGateway:
                         raise RuntimeError("Busy")
                     if self._owner != owner or self._scope != scope:
                         self._reset_locked()
-                    elif self._process is not None and self._process.poll() is not None:
+                    elif self._process is not None and (
+                            self._natural_leader_exited(self._process) if self.is_natural_dsh
+                            else self._process.poll() is not None):
                         self._reset_locked()
                         restarted = True
                     for old in tuple(self._draining):
-                        if type(old.poll()) is int:  # positively observed direct child exit
+                        if not self.is_natural_dsh and type(old.poll()) is int:  # positively observed direct child exit
                             self._draining.pop(old, None)
                     if not self._draining:
                         if self._process is None:
@@ -301,7 +380,8 @@ class DshGateway:
                 if left <= 0 or not stopped.wait(left):
                     raise RuntimeError("Previous worker exit unconfirmed")
                 with self._guard:
-                    if any(event is stopped and type(old.poll()) is not int for old,event in self._draining.items()):
+                    if any(event is stopped and (self.is_natural_dsh or type(old.poll()) is not int)
+                           for old,event in self._draining.items()):
                         raise RuntimeError("Previous worker exit unconfirmed")
                 # The one authoritative admit/current check below still occurs
                 # immediately before the first pipe write. Spawn alone sends nothing.
