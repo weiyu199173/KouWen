@@ -14,13 +14,15 @@
   let phase='idle', detail=phases.idle[1], taskId=null, decisionSent=false, target=null, reminderKey=null, reminderRef=null, snoozeAttempt=null, voiceActive=false, voiceDraft=null;
   let localReplyId=null, localReplyDraining=false, hermesDraining=false;
   let continuousCue='',continuousStandby=false,localRecognition=false,naturalRecognition=false,localCaption='';
-  function localRecognitionStage(row,voiceTeam=false){
-    if(row?.scope==='native_dsh_team_fixture'){
-      if(!voiceTeam||row.mode!=='chat'||row.evidence!=='ordered_pcm')return null;
+  function localRecognitionStage(row,voiceTeam=false,voiceScope=false){
+    if(['native_dsh_team_fixture','native_dsh_scope_request_fixture'].includes(row?.scope)){
+      const allowed=row.scope==='native_dsh_team_fixture'?voiceTeam:voiceScope;
+      const exhausted=row.scope==='native_dsh_team_fixture'?row.teamBatchExhausted:row.scopeRequestBatchExhausted;
+      if(!allowed||row.mode!=='chat'||row.evidence!=='ordered_pcm')return null;
       if(row.sourceOpened===true&&row.listening!==true)return {chip:'本次已结束',guide:'本机语音测试已结束。'};
       if(row.status==='starting')return {chip:'正在开麦',guide:'正在准备本机语音测试源。'};
       if(row.sourceOpened===true&&row.listening===true){
-        if(!row.awake)return row.teamBatchExhausted===true?{chip:'本批额度已到',guide:'保留本机待命，不再发送 DSH。'}:{chip:'本机待命',guide:'等待本地唤醒。'};
+        if(!row.awake)return exhausted===true?{chip:'本批额度已到',guide:'保留本机待命，不再发送 DSH。'}:{chip:'本机待命',guide:'等待本地唤醒。'};
         return row.status==='delegated_text'?{chip:'任务进行中',guide:'同一 DSH 委托正在处理；仍可改口。'}:
           row.status==='batch_exhausted'?{chip:'本批额度已到',guide:'新语句未提交。'}:{chip:'正在聆听',guide:'可接续本机自然语句。'};
       }
@@ -56,9 +58,10 @@
     // ordinary speech bubbles never display them.
     return {chip,guide};
   }
-  function continuousProjection(row,voiceTeam=false){
+  function continuousProjection(row,voiceTeam=false,voiceScope=false){
     if(row?.scope==='native_dsh_team_fixture'&&(!voiceTeam||row.mode!=='chat'||row.evidence!=='ordered_pcm'))return '';
-    if(!['local_fixture','local_recognition','native_dsh','native_dsh_fixture','native_dsh_team_fixture'].includes(row?.scope)||!['chat','control'].includes(row.mode)||
+    if(row?.scope==='native_dsh_scope_request_fixture'&&(!voiceScope||row.mode!=='chat'||row.evidence!=='ordered_pcm'))return '';
+    if(!['local_fixture','local_recognition','native_dsh','native_dsh_fixture','native_dsh_team_fixture','native_dsh_scope_request_fixture'].includes(row?.scope)||!['chat','control'].includes(row.mode)||
        !Number.isSafeInteger(row.remainingSeconds)||row.remainingSeconds<0||row.remainingSeconds>180)return '';
     const cues={waiting_mic:'尚未授权开启待命',starting:'正在准备本机麦克风',standby:'本机待命，说「你好，叩问」或「叩问，帮我」，也可点球接续',
       listening:'已唤醒，可接续自然语句',speech_onset:'新起声，先阻断旧委托',speech_paused:'旧委托已暂停，等待完整语句',local_text:'本机识别已完成，仍可接续下一句',
@@ -74,7 +77,7 @@
     const guide=row.status==='standby'&&row.kwsReady===false?'未配置唤醒模型；点球一次备用注意力':
       (local&&Object.hasOwn(localCues,row.status)?localCues[row.status]:cues[row.status]);
     const state=local?localRecognitionStage(row):null;
-    return (local?'本地连续语音识别/待命验证':row.scope==='native_dsh'?'原生 DSH 语音委托':['native_dsh_fixture','native_dsh_team_fixture'].includes(row.scope)?'原生 DSH 本机回环':row.mode==='chat'?'本机语音对话演练':'本机语音操控演练')+
+    return (local?'本地连续语音识别/待命验证':row.scope==='native_dsh'?'原生 DSH 语音委托':['native_dsh_fixture','native_dsh_team_fixture','native_dsh_scope_request_fixture'].includes(row.scope)?'原生 DSH 本机回环':row.mode==='chat'?'本机语音对话演练':'本机语音操控演练')+
       (row.scope==='native_dsh'?' · 仅已授权的文字与公开信息工具，无电脑操作 · ':' · 不启真实模型或操作 · ')+(state?state.guide:guide)+(row.remainingSeconds?'（'+row.remainingSeconds+'秒）':'');
   }
   let dshTask=null, composerDsh=null, composerDshBound=false, composerVoice=null, composerDraftDsh=null, dshStopPress=null;
@@ -221,6 +224,8 @@
       if(card?.current&&proof){
         if(card.kind==='dsh'&&sameDsh(card,proof.dsh)){
           owner=proof.dshText&&(!nativeDshTextOnly||sameTextTurn(card,proof.textTurn))&&
+            (!proof.scopeFixture||!['text-reply','text-scope-observe','text-scope-operate'].includes(card.status)||
+              card.status===(proof.scopeNeed?'text-scope-'+proof.scopeNeed:'text-reply'))&&
             (!card.team||card.teamSource===proof.teamSource&&(card.eventSeq<=2||proof.team||card.status==='team-host-failed'))?'current':'dsh-summary';
           if(owner==='dsh-summary')text=briefTitle(card)+'：'+card.summary+'。下方只显示本次委托核对；对应完整对话当前不可核对。';
         }else if(card.kind==='local'&&card.taskId===proof.local)owner='current';
@@ -239,11 +244,13 @@
     const textTurn=window.XukongTaskBriefing?.textFact(s);
     const team=window.XukongTaskBriefing?.teamFact(s);
     const unconfirmedVoiceReply=Object.hasOwn(s,'dshNaturalTeamFixture')&&textTurn?.status==='reply'&&!team;
-    const dshText=s.dshTextOnly===true?!!textTurn&&!unconfirmedVoiceReply:
+    const scopeFixture=Object.hasOwn(s,'dshNaturalScopeRequestFixture');
+    const scopeRequest=scopeFixture?window.XukongTaskBriefing?.scopeRequestFact?.(s):null;
+    const dshText=s.dshTextOnly===true?!!textTurn&&!unconfirmedVoiceReply&&(!scopeFixture||!!scopeRequest):
       !!dsh&&s.replySource==='dsh_text_reply'&&s.phase==='done'&&s.receiptCurrent===false;
     const local=typeof s.taskId==='string'?s.taskId:
       s.receiptCurrent===true&&typeof s.receipt?.taskId==='string'?s.receipt.taskId:null;
-    detailEvidence={dsh,dshText,local,textTurn,team,teamSource:window.XukongTaskBriefing?.expectedTeamSource?.(s)};
+    detailEvidence={dsh,dshText,local,textTurn,team,scopeFixture,scopeNeed:scopeRequest?.need,teamSource:window.XukongTaskBriefing?.expectedTeamSource?.(s)};
     paintBoundDetail();
   }
   function syncShortcuts(){
@@ -648,7 +655,7 @@
     if(dockMuteRevision!==null&&revision>dockMuteRevision)dockMuteRevision=null;
     if(v.active===false&&v.stage==='releasing')return {chip:'关麦中',revision};
     if(v.active===true&&v.stage==='release_unknown')return {chip:'关麦待核实',revision};
-    const local=localRecognitionStage(s.continuousVoice,window.XukongTaskBriefing?.expectedTeamSource?.(s)==='dsh_voice_team_fixture');
+    const local=localRecognitionStage(s.continuousVoice,window.XukongTaskBriefing?.expectedTeamSource?.(s)==='dsh_voice_team_fixture',window.XukongTaskBriefing?.expectedScopeRequestSource?.(s)===true);
     if(local)return {chip:local.chip,revision,canMute:v.active===true};
     if(v.active!==true)return null;
     const chip=v.stage==='instruction'?(v.prompt==='speak'?'请说指令':v.prompt==='possible'?'可能已唤醒':null):
@@ -808,10 +815,12 @@
   function render(s) {
     if(!s||typeof s!=='object')return false;
     const voiceTeam=window.XukongTaskBriefing?.expectedTeamSource?.(s)==='dsh_voice_team_fixture';
-    continuousCue=continuousProjection(s.continuousVoice,voiceTeam);
+    const voiceScope=window.XukongTaskBriefing?.expectedScopeRequestSource?.(s)===true;
+    const scopeFixture=Object.hasOwn(s,'dshNaturalScopeRequestFixture');
+    continuousCue=continuousProjection(s.continuousVoice,voiceTeam,voiceScope);
     continuousStandby=Boolean(continuousCue&&s.continuousVoice?.listening===true&&s.continuousVoice?.awake===false&&s.continuousVoice?.directLocalListen!==true);
     localRecognition=Boolean(continuousCue&&s.continuousVoice?.scope==='local_recognition'&&s.continuousVoice?.mode==='chat');
-    naturalRecognition=Boolean(continuousCue&&['native_dsh','native_dsh_fixture','native_dsh_team_fixture'].includes(s.continuousVoice?.scope)&&s.continuousVoice?.mode==='chat');
+    naturalRecognition=Boolean(continuousCue&&['native_dsh','native_dsh_fixture','native_dsh_team_fixture','native_dsh_scope_request_fixture'].includes(s.continuousVoice?.scope)&&s.continuousVoice?.mode==='chat');
     localCaption=(localRecognition&&s.continuousVoice?.status==='local_text'||naturalRecognition&&s.continuousVoice?.awake===true)&&s.continuousVoice?.listening===true&&
       typeof s.continuousVoice?.transcript==='string'?short(s.continuousVoice.transcript,320):'';
     observeDetailEvidence(s);
@@ -889,7 +898,7 @@
     const id=typeof s.taskId==='string'||Number.isSafeInteger(s.taskId)?s.taskId:null;
     // Missing or invalid authority never reuses the last displayed revision.
     dshTask=dshWitness(s.dshTask);
-    textOnlyMode(s.dshTextOnly===true,s.dshTextReceiver,s.dshTeamMode,voiceTeam);
+    textOnlyMode(s.dshTextOnly===true||scopeFixture,s.dshTextReceiver,s.dshTeamMode,voiceTeam);
     readyDsh=!nativeDshTextOnly&&s.dshTask?.paused===false&&s.dshPreview?.status==='ready'&&sameDsh(dshTask,s.dshPreview)?dshTask:null;
     showAcceptedDsh();
     renderingDshSnapshot=true;
@@ -922,11 +931,13 @@
       s.receiptCurrent!==true&&Boolean(short(s.detail,4000).trim());
     const unconfirmedVoiceTeamReply=Object.hasOwn(s,'dshNaturalTeamFixture')&&s.replySource==='dsh_text_reply'&&
       !window.XukongTaskBriefing?.teamFact(s);
-    const localReply=!unconfirmedVoiceTeamReply&&p==='done'&&id===null&&(s.replySource==='local_chat'||s.replySource==='dsh_text_reply')&&
+    const scopeRequest=voiceScope?window.XukongTaskBriefing?.scopeRequestFact?.(s):null;
+    const unconfirmedScopeReply=scopeFixture&&s.replySource==='dsh_text_reply'&&!scopeRequest;
+    const localReply=!unconfirmedVoiceTeamReply&&!unconfirmedScopeReply&&p==='done' &&id===null&&(s.replySource==='local_chat'||s.replySource==='dsh_text_reply')&&
       s.receiptCurrent!==true&&Boolean(short(s.detail,4000).trim());
     const observationResume=p==='done'&&id===null&&s.receiptCurrent===false&&
       s.replySource==='observation_resume'&&Boolean(short(s.detail,4000).trim());
-    const projected=unconfirmedVoiceTeamReply?{label:'本机结果未核实',ignoreDetail:true,fallback:'未取得同一轮有效 DSH 回执，请先核对。'}:
+    const projected=unconfirmedVoiceTeamReply||unconfirmedScopeReply?{label:'本机结果未核实',ignoreDetail:true,fallback:'未取得同一轮有效 DSH 回执，请先核对。'}:
       observationResume?{label:'观察续办（只读）',chip:'观察续办'}:
       mock.terminal?{label:mock.terminal,chip:'已取消'}:
       mock.reply?{label:'已收到模拟答复',chip:'模拟答复'}:
@@ -937,7 +948,7 @@
       replyWithdrawn?{label:'文字回复已撤回',chip:'已撤回'}:
       hermesWithdrawn?{label:'已撤回本地显示',chip:'已撤回'}:
       hermesTextReply?{label:'Hermes 文本答复（非操作回执）',chip:'Hermes 答复'}:
-      localReply?{label:'文字回复'}:stopProjection(s,p,id);
+      localReply?{label:scopeRequest?.need?'范围待核对 · 尚未获准':'文字回复'}:stopProjection(s,p,id);
     const readOnly=readOnlyQuery(s,p,id);
     drawMonitorStop(s,p,id);
     const label=readOnly?.label||(projected?projected.label:phases[p][0]);
