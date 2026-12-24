@@ -63,7 +63,8 @@ class PointHost(unittest.TestCase):
             # An independent reader samples stream.time even when waiting for
             # input. This first probe brackets the oldest ADC support.
             t=30+.002+i*.03
-            self.driver.time=t-.0001;self.cap.read_timed(self.scope,0)
+            # A native clock cannot retreat behind the last block-end probe.
+            self.driver.time=t-.0001 if i==0 else t+.001;self.cap.read_timed(self.scope,0)
             time.sleep(.03)
             self.driver.time=t+.03
             self.driver.feed((b'\x00\x04' if 3<=i<=11 else b'\x00\x00')*480,adc=t)
