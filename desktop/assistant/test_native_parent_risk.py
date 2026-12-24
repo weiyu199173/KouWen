@@ -149,6 +149,28 @@ class ParentRiskConfirmationTests(unittest.TestCase):
         self.assertIsNone(self.slot.read_current(self.native,fact))
         self.assertTrue(self.slot.withdrawn)
 
+    def test_original_profile_file_incarnation_replacement_or_symlink_retires_fact(self):
+        path=self.app.path
+        prior=self.dir/"prior-fictional.sqlite3"
+        replacement=self.dir/"replacement-fictional.sqlite3"
+        # An entirely separate fictional profile, not a user's data.
+        Assistant(replacement)
+        for change in ("replacement","symlink"):
+            with self.subTest(change=change):
+                slot=self.new_slot()
+                fact=self.confirm(slot)
+                path.rename(prior)
+                try:
+                    if change=="replacement":replacement.rename(path)
+                    else:path.symlink_to(prior)
+                    self.assertIsNone(slot.read_current(self.native,fact))
+                    self.assertTrue(slot.withdrawn)
+                finally:
+                    if change=="replacement":path.rename(replacement)
+                    else:path.unlink()
+                    prior.rename(path)
+                self.assertIsNone(slot.read_current(self.native,fact))
+
     def test_actual_receiver_replace_even_equal_and_capability_narrow(self):
         for mutation in ("equal_receiver","ceiling"):
             with self.subTest(mutation=mutation):

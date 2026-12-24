@@ -14,7 +14,7 @@ from time import monotonic
 import unicodedata
 import weakref
 
-from desktop.assistant import Assistant
+from desktop.assistant import Assistant,delegation
 from desktop.assistant.pet_preview import PetPreview
 from desktop.dsh_visual.pet_scope import Platform
 from desktop.dsh_visual.scope_relay import DeepSeekReceiver, LoopbackReceiver
@@ -86,6 +86,7 @@ class ConfirmedRiskFact(_MemoryOnly):
 class _HostScope:
     # Do not retain a retired platform/receiver profile or its credentials.
     refs:tuple
+    profile_identity:tuple
     selection:object
     project:str|None
     modes:frozenset
@@ -95,6 +96,7 @@ class _HostScope:
     def same(self,other):
         return (type(other) is _HostScope and
                 all(a() is not None and a() is b() for a,b in zip(self.refs,other.refs)) and
+                self.profile_identity==other.profile_identity and
                 self.selection is other.selection and self.project==other.project and
                 self.modes==other.modes and self.label==other.label and self.paths==other.paths)
 
@@ -111,8 +113,9 @@ def _host_scope(host):
         return None
     receiver=platform.destination
     if type(receiver) not in (LoopbackReceiver,DeepSeekReceiver):return None
+    profile_identity=delegation._scope(host.assistant)  # original path/file incarnation and symlink veto
     return _HostScope(tuple(weakref.ref(v) for v in (host.assistant,host.dsh,lane,platform,receiver)),
-                      host._visual_selection,host.dsh_project,lane.modes,receiver.label,receiver.paths)
+                      profile_identity,host._visual_selection,host.dsh_project,lane.modes,receiver.label,receiver.paths)
 
 
 class ParentRiskConfirmation:
