@@ -25,6 +25,7 @@ _TOKEN = re.compile(r"kw-search-[A-Za-z0-9_-]{40,64}", re.ASCII)
 _MAX_REQUEST = 64 * 1024
 _MAX_REPLY = 512 * 1024
 _MODEL = "deepseek-flash"
+_MAX_OUTPUT_TOKENS = 1024
 _TOOL_DEFINITION = {
     "name": _TOOL,
     "description": "Search the web for current information. Returns an optional summary answer and a list of source URLs.",
@@ -159,7 +160,7 @@ def _model_body(raw, turn):
     fields = {"model", "stream", "messages", "max_tokens", "thinking", "system"}
     _need(type(body) is dict and fields <= set(body) <= fields | {"tools"}
           and body["model"] == _MODEL and body["stream"] is True
-          and type(body["max_tokens"]) is int and body["max_tokens"] == 1024
+          and type(body["max_tokens"]) is int and body["max_tokens"] == _MAX_OUTPUT_TOKENS
           and body["thinking"] == {"type": "disabled"} and type(body["system"]) is str)
     if turn.search_allowed:
         _wire_tool(body.get("tools"))
@@ -179,7 +180,7 @@ def _model_body(raw, turn):
     else:
         _need(turn.models == 0 and turn.searches == 0)
     _need(body["messages"] == expected)
-    return _dump({"model": _MODEL, "stream": True, "max_tokens": 1024,
+    return _dump({"model": _MODEL, "stream": True, "max_tokens": _MAX_OUTPUT_TOKENS,
                   "thinking": {"type": "disabled"},
                   "system": _SYSTEM if turn.search_allowed else _TEXT_SYSTEM,
                   "tools": [_TOOL_DEFINITION] if turn.search_allowed else [], "messages": expected})
@@ -607,6 +608,22 @@ class PublicSearchRelay:
             with self._lock:turn.failed=True
             raise PublicSearchUnavailable("public_search_unavailable") from None
         finally:turn.lock.release()
+
+    def budget_observation(self, *, search_allowed):
+        """Same in-memory batch counters; no receipt content or transport.
+
+        These are local reservations and protocol validations, not remote
+        billing or evidence that the current task itself used a given count.
+        Do not change the original independent report/diagnostic contracts.
+        """
+        if type(search_allowed) is not bool:return None
+        with self._lock:
+            if self._closed.is_set() or self._clock()>=self._deadline:return None
+            return dict(model=_MODEL,maxOutputTokens=_MAX_OUTPUT_TOKENS,reasoning="off",
+                        service="real" if self._fixture is None else "fixture",
+                        maxMessages=2*self._max_turns,maxSearch=self._max_turns if search_allowed else 0,
+                        messagesAttempted=self._attempts[MODEL_PATH],messagesValidated=self._replies[MODEL_PATH],
+                        searchAttempted=self._attempts[SEARCH_PATH],searchValidated=self._replies[SEARCH_PATH])
 
     def receipt(self,scope):
         # Same current scope only. No stale recovered content/authority.

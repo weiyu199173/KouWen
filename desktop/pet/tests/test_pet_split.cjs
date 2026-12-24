@@ -998,3 +998,106 @@ test('natural floating goal and final excerpt reject visible local paths, non-HT
   contradictory.observe(normal);assert.equal(contradictory.$('task-briefs').children.length,0);
   assert.equal(f.commands.length+contradictory.commands.length,0);
 });
+
+// Current natural batch usage is detail-only: no automatic model calls,
+// no task-history mutation or usage label in the speech/status bubbles.
+function naturalBudgetState({real=false,task=nativeTask,turn=1,terminal=false,unknown=false}={}){
+  const identity={taskId:task.taskId,revision:task.revision,turn};
+  const s={...streamState(terminal?['accepted','handoff','model_step','reply']:['accepted'],turn,task),
+    dshTextReceiver:real?'deepseek':'local_fixture',
+    continuousVoice:{scope:real?'native_dsh':'native_dsh_fixture',mode:'chat',evidence:'ordered_pcm',controlAuthorized:false,
+      status:terminal?'standby':'delegated_text',requested:true,sourceOpened:true,listening:true,awake:!terminal,remainingSeconds:60,
+      transcript:terminal?null:'本人口述原文',naturalAcceptedTurns:1},
+    dshNaturalTurn:{...identity,resultKind:terminal?'text':'waiting',summary:'本机示例'}};
+  if(!unknown)s.dshNaturalBudget={...identity,service:real?'real':'fixture',model:'deepseek-flash',maxOutputTokens:1024,
+    reasoning:'off',maxTurns:3,boundTurns:1,acceptedTurns:1,maxMessages:6,maxSearch:3,
+    messagesAttempted:terminal?1:0,messagesValidated:terminal?1:0,searchAttempted:0,searchValidated:0};
+  return s;
+}
+test('natural usage shows actual local reservations and validations only in explicitly opened current detail',()=>{
+  const f=fixture(),{$}=f;
+  const s=naturalBudgetState();
+  f.observe(s);
+  assert.equal($('natural-budget-detail').hidden,true);
+  // Same original task detail, without another command or expanding the
+  // accordion in the bubble.
+  f.api.openTasks();f.click('task-list-current');
+  assert.equal($('panel').dataset.petView,'detail');
+  assert.equal($('natural-budget-detail').hidden,false);
+  assert.match($('natural-budget-config').textContent,/本机虚构回环配置.*deepseek-flash.*1024.*关闭/);
+  assert.match($('natural-budget-counts').textContent,/本批累计.*请求尝试 0\/6.*已验证回执 0.*公开搜索尝试 0\/3/);
+  assert.match($('natural-budget-counts').textContent,/已接纳完整委托 1\/3/);
+  assert.match($('natural-budget-counts').textContent,/不代表任务完成.*实际费用/);
+  assert.doesNotMatch($('voice-card-text').textContent,/模型|回执|额度/);
+  for(const card of $('task-briefs').children)assert.doesNotMatch(bubbleText(card),/已接纳完整委托|请求尝试|验证回执|deepseek-flash/);
+  const before=$('task-briefs').children.length;
+  const active={...s,dshNaturalBudget:{...s.dshNaturalBudget,messagesAttempted:1}};
+  f.observe(active);
+  assert.match($('natural-budget-counts').textContent,/模型请求尝试 1\/6， 本机已验证回执 0|模型请求尝试 1\/6，本机已验证回执 0/);
+  assert.equal($('task-briefs').children.length,before);
+  f.api.openTasks();assert.equal($('natural-budget-detail').hidden,true);
+  assert.equal($('natural-budget-counts').textContent,'');
+  f.api.openSettings();assert.equal($('natural-budget-detail').hidden,true);
+  assert.equal(f.commands.length,0);
+});
+test('natural detail never upgrades unknown, contradictory, old scope or unverified mode to a zero usage fact',()=>{
+  const f=fixture(),{$}=f;
+  const s=naturalBudgetState({real:true});
+  s.continuousVoice.naturalAcceptedTurns=2;s.dshNaturalBudget.acceptedTurns=2;
+  f.observe(s);f.api.openTasks();f.click('task-list-current');
+  assert.match($('natural-budget-config').textContent,/本次获准配置/);
+  assert.match($('natural-budget-counts').textContent,/已接纳完整委托 2\/3/);
+  const base=s.dshNaturalBudget;
+  for(const bad of [undefined,{...base,turn:2},{...base,service:'fixture'},{...base,messagesValidated:1},
+      {...base,messagesAttempted:7},{...base,boundTurns:0},{...base,token:'must-never-render'},
+      {...base,acceptedTurns:1}]){
+    const x={...s,dshNaturalBudget:bad};
+    f.observe(x);
+    assert.match($('natural-budget-config').textContent,/暂不可核对/);
+    assert.equal($('natural-budget-counts').textContent,'未核对不等于零次请求。');
+  }
+  f.observe({...s,continuousVoice:{...s.continuousVoice,listening:false}});
+  assert.equal($('natural-budget-detail').hidden,true);
+  assert.equal($('natural-budget-counts').textContent,'');
+  f.observe({...s,dshNaturalTeamFixture:true});assert.equal($('natural-budget-detail').hidden,true);
+  f.observe(s);assert.equal($('natural-budget-detail').hidden,false);
+  f.api.forgetObservation();assert.equal($('natural-budget-detail').hidden,true);
+  assert.equal($('natural-budget-config').textContent,'');
+  assert.equal(f.commands.length,0);
+});
+test('current natural budget follows exact new task detail, never a fixed old history or old scope',()=>{
+  const f=fixture(),{$}=f;
+  const a=naturalBudgetState({terminal:true});f.observe(a);
+  for(let i=0;i<100;i++)f.step(300);
+  const old=$('task-briefs').children.find(x=>x.dataset.fixed==='true');assert.ok(old);
+  old.children[0].onclick({isTrusted:true});
+  assert.match($('natural-budget-counts').textContent,/模型请求尝试 1\/6/);
+  f.click('close-panel');
+  const task={taskId:'f'.repeat(32),revision:1,paused:false};
+  const b=naturalBudgetState({task,turn:2,terminal:true});b.dshNaturalBudget={...b.dshNaturalBudget,
+    boundTurns:2,acceptedTurns:2,messagesAttempted:3,messagesValidated:3,searchAttempted:1,searchValidated:1};
+  b.continuousVoice.naturalAcceptedTurns=2;
+  f.observe(b);
+  old.children[0].onclick({isTrusted:true});
+  assert.equal($('panel').dataset.petView,'tasks');assert.equal($('natural-budget-detail').hidden,true);
+  f.click('task-list-current');assert.match($('natural-budget-counts').textContent,/模型请求尝试 3\/6/);
+  f.observe({...b,dshNaturalBudget:a.dshNaturalBudget});
+  assert.match($('natural-budget-config').textContent,/暂不可核对/);
+  assert.equal(f.commands.length,0);
+});
+test('natural fixture and disabled Search use unified actual accepted budget and reject mismatched accepted counts',()=>{
+  const f=fixture(),{$}=f,s=naturalBudgetState();
+  s.continuousVoice.naturalAcceptedTurns=2;s.dshNaturalBudget.acceptedTurns=2;
+  s.dshNaturalBudget.maxSearch=0;
+  f.observe(s);f.api.openTasks();f.click('task-list-current');
+  assert.match($('natural-budget-counts').textContent,/已接纳完整委托 2\/3.*未获准公开搜索/);
+  const valid=s.dshNaturalBudget;
+  for(const invalid of [{...valid,acceptedTurns:1},{...valid,searchAttempted:1},
+    {...valid,boundTurns:3},{...valid,service:'real'}]){
+    f.observe({...s,dshNaturalBudget:invalid});
+    assert.match($('natural-budget-config').textContent,/暂不可核对/);
+  }
+  f.observe({...s,continuousVoice:{...s.continuousVoice,scope:'native_dsh_fixture',mode:'control'}});
+  assert.equal($('natural-budget-detail').hidden,true);
+  assert.equal(f.commands.length,0);
+});

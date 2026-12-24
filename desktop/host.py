@@ -1228,6 +1228,14 @@ class Host:
                         if kind in ("text","search","unverified","waiting","failed"):
                             state["dshNaturalTurn"]={"taskId":task_now.task_id,"revision":task_now.revision,
                                 "turn":serial,"summary":local_task_label(task_now.goal),"resultKind":kind}
+                            if status in ("waiting","reply"):
+                                # Current detail only, never persisted or
+                                # attached to an independently revoked turn.
+                                budget=self._continuous_voice.natural_budget_observation(
+                                    task_now,text_turn.id,terminal=status=="reply")
+                                if budget is not None:
+                                    state["dshNaturalBudget"]={"taskId":task_now.task_id,
+                                        "revision":task_now.revision,"turn":serial,**budget}
                     if (self._dsh_team_mode and sampled_team_brief is not None
                             and self._native_team_brief is sampled_team_brief
                             and sampled_team_brief[0] is task_now and sampled_team_brief[1] is text_turn
@@ -1244,7 +1252,15 @@ class Host:
                         or any(proposal_view[k]!=text_view[k] for k in ("taskId","revision","turn"))):
                     state.pop("dshScopeRequest")
             result = self._project_vision_review(state)
-            if self._continuous_voice is not None:result["continuousVoice"]=self._continuous_voice.view()
+            if self._continuous_voice is not None:
+                result["continuousVoice"]=self._continuous_voice.view()
+                budget=result.get("dshNaturalBudget")
+                if budget is not None and (result["continuousVoice"].get("listening") is not True
+                        or result["continuousVoice"].get("naturalAcceptedTurns")!=budget["acceptedTurns"]):
+                    # The source can close while snapshotting; suppress an
+                    # already sampled meter instead of pairing it with the
+                    # later retired voice projection.
+                    result.pop("dshNaturalBudget")
             # A local mute can finish after sampling but before publication.
             # Draft identity alone cannot detect a partial-only stop/reopen.
             if (self._voice_stop_epoch == voice_stop_epoch and self.voice is voice_owner

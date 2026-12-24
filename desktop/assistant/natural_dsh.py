@@ -321,6 +321,32 @@ class NaturalDshAccess:
                         and time.monotonic()<self._deadline
                         and (t.completed if terminal else not t.retired and not t.completed))
 
+    def budget_observation(self, scope, request_id, *, terminal):
+        """Display-only fact for the exact current original Host text ticket.
+
+        A normally completed ticket remains observable. An already committed
+        reservation may be read before the worker claims it, but no claim,
+        send or permission is established here. Revoked/closed/unknown
+        tickets are NOT a zero-counter observation. The aggregate includes
+        accounted earlier turns of this batch, not their reply/cost content.
+        """
+        if type(terminal) is not bool or type(scope) is not tuple or len(scope)!=2:return None
+        def exact(t):
+            return (t is not None and self._active is t and t.scope==(*scope,request_id)
+                    and not self._closed and not t.revoked and time.monotonic()<self._deadline
+                    and (t.completed and t.admitted if terminal else not t.retired and not t.completed))
+        with self._lock:
+            t=self._active
+            if not exact(t):return None
+        if not terminal and not self._current(t,False):return None
+        # Keep callbacks outside both locks; this is the original relay's
+        # content-free metadata only, not an authorization operation.
+        with self._lock:
+            if not exact(t):return None
+            wire=self._relay.budget_observation(search_allowed=self.search_allowed)
+            if wire is None:return None
+            return {**wire,"maxTurns":self.max_turns,"boundTurns":self._bindings}
+
     def revoke(self,scope=None,*,request_id=None):
         with self._lock:
             t=self._active
