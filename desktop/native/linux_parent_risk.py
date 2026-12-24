@@ -439,6 +439,14 @@ class LinuxParentRiskPresentation:
         return (self._shown and self._dialog_alive and self._fact is None and
                 self._read_owner() is self._owner)
 
+    def presentation_retired_known(self):
+        """Same actual Gtk dialog's software destruction, not physical release."""
+        if current_thread() is not self._thread:return False
+        try:
+            return _retired_dialog(self._dialog_alive,self._dialog.get_mapped(),
+                                   self._dialog.get_realized(),self._dialog.get_window())
+        except Exception:return False
+
     def withdraw(self):
         # Immediate veto only, no physical stop/release or grant, no GTK I/O.
         self._retired.set()

@@ -14,7 +14,8 @@ from unittest.mock import patch
 from desktop.assistant import Assistant
 from desktop.host import Handler,Host,make_server
 from desktop.qa.native_risk_card import main
-from desktop.qa.native_risk_card_support import ReadOnlyRiskHandler,make_readonly_risk_server
+from desktop.qa.native_risk_card_support import ReadOnlyRiskHandler,make_readonly_risk_server,_confirmed_risk_fact
+from desktop.native.linux_parent_risk import _retired_dialog
 
 
 class NativeRiskCardReadOnlyTests(unittest.TestCase):
@@ -120,6 +121,15 @@ class NativeRiskCardReadOnlyTests(unittest.TestCase):
         self.assertFalse(qa.matches(server))
         self.assertTrue(qa.observation()["qa_closed"])
         self.assertFalse(qa.observation()["inert_fact_observed"])
+
+    def test_non_fact_result_and_unknown_dialog_retirement_are_not_success(self):
+        for value in (None,False,True,1,"confirmed",{"confirmed":True},object()):
+            self.assertFalse(_confirmed_risk_fact(value))
+        # Pure condition only, not a simulated native owner or actual dialog.
+        self.assertTrue(_retired_dialog(False,False,False,None))
+        for unknown in ((True,False,False,None),(None,False,False,None),(False,None,False,None),
+                        (False,False,True,None),(False,False,False,object()),(0,0,0,None)):
+            self.assertFalse(_retired_dialog(*unknown))
 
     def test_existing_profile_never_reused(self):
         root=Path(self.enterContext(TemporaryDirectory()))

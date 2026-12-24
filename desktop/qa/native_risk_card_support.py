@@ -9,6 +9,7 @@ import os
 import stat
 
 from desktop.assistant import Assistant,delegation
+from desktop.assistant.native_parent_risk import ConfirmedRiskFact
 from desktop.dsh_visual.pet_scope import Platform,ScopeAccess
 from desktop.dsh_visual.scope_relay import LoopbackReceiver
 from desktop.host import Handler,Host,make_server
@@ -16,6 +17,10 @@ from desktop.host import Handler,Host,make_server
 PREVIEW_SECONDS=180  # bounded QA window only; not a product parent deadline
 QA_DURATIONS=(60,120)  # explicitly chosen on the QA card, no default
 QA_CONFIRM_SECONDS=40.
+
+
+def _confirmed_risk_fact(value):
+    return type(value) is ConfirmedRiskFact
 
 
 class _Denials:
@@ -136,6 +141,9 @@ class RiskCardQA:
             return True
         except Exception:
             self._outcome="unavailable"
+            # A constructor that failed before returning cannot attest
+            # that a partially created actual native dialog retired.
+            if self._presenter is None:self._cleanup_known=False
             self._retire_presenter()
             self._exit_on_unknown()
             return False
@@ -152,6 +160,10 @@ class RiskCardQA:
     def _retire_presenter(self):
         presenter,self._presenter=self._presenter,None
         if presenter is None:return
+        from desktop.native.linux_parent_risk import LinuxParentRiskPresentation
+        if type(presenter) is not LinuxParentRiskPresentation:
+            self._cleanup_known=False
+            return
         try:
             # Permanent veto first; even cleanup failure cannot retain a fact.
             presenter.withdraw()
@@ -162,7 +174,11 @@ class RiskCardQA:
             # original owner still destroys its own dialog/window at exit.
             self._cleanup_known=False
             return
-        try:presenter.close()
+        try:
+            presenter.close()
+            # close() returning, or an own-window destruction request, is
+            # NOT a known GTK software exit. Check the actual dialog proof.
+            if presenter.presentation_retired_known() is not True:self._cleanup_known=False
         except Exception:self._cleanup_known=False
         if self._fact_observed and not self._fact_vetoed:self._cleanup_known=False
 
@@ -171,7 +187,12 @@ class RiskCardQA:
         if p is None or not self.matches(self._server,self._window,self._view):
             self._timer=None;self._outcome="unavailable";self._retire_presenter();self._exit_on_unknown();return False
         try:
-            if p.read_fact() is not None:
+            from desktop.native.linux_parent_risk import LinuxParentRiskPresentation
+            if type(p) is not LinuxParentRiskPresentation:raise TypeError("invalid risk presentation owner")
+            fact=p.read_fact()  # original same-owner exact slot read
+            if fact is not None and not _confirmed_risk_fact(fact):
+                raise ValueError("invalid inert risk confirmation response")
+            if _confirmed_risk_fact(fact):
                 # No raw fact goes to the Host, renderer, disk or other caller.
                 self._fact_observed=True
                 self._timer=None
@@ -182,6 +203,7 @@ class RiskCardQA:
             if p.presentation_pending():return True
             self._timer=None;self._outcome="dismissed_without_fact"
             self._retire_presenter()
+            if not self._cleanup_known:self._outcome="dismissal_cleanup_unknown"
             self._exit_on_unknown()
             return False
         except Exception:
@@ -194,6 +216,8 @@ class RiskCardQA:
         self._closed=True
         if self._outcome=="presenting":self._outcome="closed_without_fact"
         self._retire_presenter()
+        if not self._cleanup_known and self._outcome=="closed_without_fact":
+            self._outcome="close_cleanup_unknown"
         serial,self._timer=self._timer,None
         if serial is not None:
             if current_thread() is not self._thread:
