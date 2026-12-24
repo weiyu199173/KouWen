@@ -99,13 +99,21 @@ class MemoryFactEpochTests(unittest.TestCase):
 
     def test_fact_and_epoch_advance_are_atomic_on_sqlite_failure(self):
         before=self.state()
-        with self.app._db() as db:
-            # Explicit synthetic failure of the existing epoch-write slot.
-            db.executescript("""CREATE TRIGGER reject_epoch_fixture BEFORE UPDATE ON chat_epoch
-                BEGIN SELECT RAISE(ABORT,'synthetic epoch update refused'); END;""")
-        with self.assertRaises(sqlite3.IntegrityError):
-            self.writer.handle("记住：不能部分提交的虚构事实")
-        self.assertEqual(self.state(),before)
+        # Explicit synthetic failure of the existing epoch-write slot:
+        # both a normal SQL failure and a silent zero-row update must roll
+        # back the note, never leave a newly changed fact on the old epoch.
+        for clause in ("RAISE(ABORT,'synthetic epoch update refused')", "RAISE(IGNORE)"):
+            with self.subTest(clause=clause):
+                with self.app._db() as db:
+                    db.executescript("CREATE TRIGGER reject_epoch_fixture BEFORE UPDATE ON chat_epoch "
+                                     f"BEGIN SELECT {clause}; END;")
+                try:
+                    with self.assertRaises(sqlite3.IntegrityError):
+                        self.writer.handle("记住：不能部分提交的虚构事实")
+                    self.assertEqual(self.state(),before)
+                finally:
+                    with self.app._db() as db:
+                        db.execute("DROP TRIGGER reject_epoch_fixture")
 
     def test_new_explicit_note_advances_epoch_once_and_noop_keeps_recent(self):
         self.app.handle("已提交对话")

@@ -74,8 +74,8 @@ def _memory_list_reply(rows):
 
 
 def _memory_list_version(epoch, rows):
-    # In-memory only. Epoch catches restored text; rows catch insertions
-    # (the existing remember command does not increment the chat epoch).
+    # In-memory only. Epoch catches restored text; rows independently catch
+    # insertions or changes not accompanied by an epoch update.
     payload=json.dumps(rows,ensure_ascii=True,separators=(",",":")).encode("ascii")
     return epoch,sha256(payload).digest()
 
@@ -484,6 +484,12 @@ class Assistant:
                 if db.execute("SELECT count(*) FROM notes").fetchone()[0]>=64:
                     return _reply("invalid","已满 64 条记忆，请先忘掉不用的条目。")
                 cur=db.execute("INSERT INTO notes(body) VALUES(?)",(body,))
+                # A new explicit user fact changes the reference context too.
+                # Fence in-flight local replies in this same writer transaction,
+                # without erasing already committed dialogue or re-sending.
+                if db.execute("UPDATE chat_epoch SET epoch=epoch+1 WHERE k=1 AND epoch=?",
+                              (epoch,)).rowcount != 1:
+                    raise sqlite3.IntegrityError("memory context revision did not advance")
                 return _reply("memory",f"已记住：{body}",id=cur.lastrowid)
             m=_MEMORY_DELETE.fullmatch(cmd)
             if m:

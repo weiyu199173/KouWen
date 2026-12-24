@@ -102,7 +102,7 @@ class TrustedMemoryListTests(unittest.TestCase):
             self.assertEqual(work.result(timeout=10)["kind"], "stale")
         self.assertEqual(self.rows(), [(2, BETA), (3, GAMMA)])
 
-    def test_same_text_aba_and_insertion_without_epoch_movement_are_detected(self):
+    def test_same_text_aba_and_both_insertion_paths_are_detected(self):
         window = MemoryListReview(self.app)
         edit = window.propose(window.open().ticket, "删除记忆1")
         self.app.handle("把第1条记忆改成：新的主题")
@@ -112,6 +112,16 @@ class TrustedMemoryListTests(unittest.TestCase):
         next_edit = window.propose(shown.ticket, "删除记忆2")
         self.app.handle("记住：虚构插入条目")
         self.assertEqual(window.confirm(next_edit, confirmed=True)["kind"], "stale")
+        self.assertEqual(self.rows()[:2], [(1, ALPHA), (2, BETA)])
+        # Retain the independent rows-digest defense: an out-of-band change
+        # in this disposable SQLite fixture deliberately has no epoch update.
+        # Ordinary explicit remember now advances the epoch as well.
+        stale = window.propose(window.open().ticket, "删除记忆2")
+        with self.app._db() as db:
+            epoch = db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()
+            db.execute("INSERT INTO notes(body) VALUES(?)", ("虚构外部插入条目",))
+            self.assertEqual(db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone(), epoch)
+        self.assertEqual(window.confirm(stale, confirmed=True)["kind"], "stale")
         self.assertEqual(self.rows()[:2], [(1, ALPHA), (2, BETA)])
 
     def test_other_profile_new_session_newer_review_and_unconfirmed_proposal_cannot_mutate(self):
