@@ -16,6 +16,43 @@ SHA=("08016a7678625a02b691cdc0ca8a6835b361a744697c986bdde653df98bd58f9cd8533865"
      "b4ff2e5ccb0e28ee382f6682b3a5e688eef1ee8ec85480476f014e0")
 
 class CompanionHost(Host):
+    def __init__(self,*args,plain_keyboard=False,**kwargs):
+        if type(plain_keyboard) is not bool or plain_keyboard and kwargs.get("dsh_text_only") is not True:
+            raise ValueError("Invalid one-text preview")
+        self._plain_keyboard=plain_keyboard
+        super().__init__(*args,**kwargs)
+
+    def snapshot(self,*,native=False):
+        value=super().snapshot(native=native)
+        if self._plain_keyboard:
+            # Remaining local admission only, not a provider-ready claim.
+            value["officialTextPreview"]={"available":self.dsh.can_accept() is True}
+        return value
+
+    def command(self,payload):
+        if not self._plain_keyboard or not isinstance(payload,dict) or payload.get("kind")!="text":
+            return super().command(payload)
+        # The explicitly selected original native text preview accepts one
+        # arbitrary typed goal, not a local command, tool, or voice draft.
+        # Preserve the original HTTP _TextSubmission object (and its actual
+        # receipt slots); the private prefix is only the existing fresh-task
+        # dispatcher, stripped by Host before the actual model sees the text.
+        if set(payload)!={"kind","text"} or type(payload.get("text")) is not str:return False
+        raw=payload["text"];text=raw.strip()
+        prefix="DSH 新任务 "
+        if not text or len(prefix+text)>2000 or "\x00" in text:return False
+        try:
+            if len(text.encode("utf-8"))>8000:return False
+        except UnicodeError:return False
+        with self.lock:
+            # Reject exhausted/unknown single-shot attempts before the old
+            # Host command can clear its previous genuine reply or history.
+            # Same original Host lock serializes two local text submissions.
+            if self._closing or self.dsh.can_accept() is not True:return False
+            payload["text"]=prefix+text
+            try:return super().command(payload)
+            finally:payload["text"]=raw
+
     def _ask_dsh_locked(self,prompt,note=None,**kw):
         # Only the original user's plain typed, new task, once. An exhausted
         # batch does not overwrite the current receipt or create new DSH work.
@@ -90,7 +127,8 @@ def main():
     gateway=OfficialDesktopLink(root,secret,process)
     try:
         with tempfile.TemporaryDirectory(prefix="kw-native-paired-text-") as local:
-            core=CompanionHost(Assistant(Path(local)/"state.sqlite3"),dsh=gateway,dsh_text_only=True)
+            core=CompanionHost(Assistant(Path(local)/"state.sqlite3"),dsh=gateway,dsh_text_only=True,
+                               plain_keyboard=not args.submit_once)
             with make_server(core) as server:
                 if args.submit_once:
                     # Native UI is still the original app. No synthetic

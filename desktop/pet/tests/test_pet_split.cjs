@@ -1761,3 +1761,29 @@ test('real short editor has neutral placeholder, disabled empty send and clears 
   assert.match(css,/#send\{[^}]*display:grid;place-items:center;[^}]*background:transparent!important;border:0/);
   assert.match(css,/#send:disabled\{color:#706d71/);
 });
+
+test('explicit one official native text preview submits arbitrary user text once and keeps real result visible',()=>{
+  const f=fixture(),{$}=f,mode={...nativeMode,dshTextReceiver:'deepseek',officialTextPreview:{available:true}};
+  f.observe(mode);f.click('summon');f.click('pet-keyboard');
+  const goal='一个完全虚构的普通问题';
+  $('message').value=goal;$('message').listeners.input();
+  assert.equal($('send').disabled,false);assert.equal($('message').attrs.placeholder,'输入内容');
+  $('composer').onsubmit({preventDefault(){},isTrusted:true});
+  assert.equal(f.commands.length,1);assert.deepEqual({...f.commands[0].detail},{kind:'text',text:goal});
+  f.commands[0].hostAck('accepted',turnAck());
+  const stages=['accepted','handoff','sdk_received','model_step'];
+  f.observe({...plainOfficialState(stages),officialTextPreview:{available:false}});
+  assert.equal($('panel').hidden,true);
+  f.observe({...plainOfficialState([...stages,'text_formed','reply'],'合成的最终答复。'),officialTextPreview:{available:false}});
+  for(let i=0;i<15&&!$('task-briefs').children.some(c=>c.dataset.fixed==='true');i++)f.step(800);
+  const reply=$('task-briefs').children.find(c=>c.dataset.fixed==='true');assert.ok(reply);
+  assert.equal(reply.children[0].children[1].textContent,'合成的最终答复。');
+  f.click('summon');f.click('pet-keyboard');
+  $('message').value='另一个虚构文字';$('message').listeners.input();
+  assert.equal($('send').disabled,true);
+  assert.equal($('message').attrs.placeholder,'本轮试验已使用');
+  $('composer').onsubmit({preventDefault(){},isTrusted:true});
+  // Reordered stale poll cannot revive the consumed local allowance.
+  f.observe({...plainOfficialState([...stages,'text_formed','reply'],'合成的最终答复。'),officialTextPreview:{available:true}});
+  assert.equal($('send').disabled,true);assert.equal(f.commands.length,1);
+});

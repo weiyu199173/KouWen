@@ -110,6 +110,9 @@ class OfficialDesktopLink:
             return (pid>0 and pid!=leader and uid==os.getuid() and not DshGateway._natural_leader_exited(self.process)
                     and os.getpgid(leader)==os.getsid(leader)==leader and os.getpgid(pid)==os.getsid(pid)==leader)
         except (OSError,RuntimeError,ValueError):return False
+    def can_accept(self):
+        """Local unused one-shot grant; never evidence of provider readiness."""
+        with self._lock:return not self.used and not self._cancel.is_set()
     def reserve(self):
         with self._lock:
             if self.used or self._cancel.is_set():return False
