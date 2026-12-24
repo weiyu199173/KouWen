@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {grant,signGrant,signedGrant,readyProof,addLease,retire,PROVIDER,MODEL,PERSONA} from '../contract.mjs'
 import {installWireFence} from '../wire-fence.mjs'
-import {waitOwnIdle,apply} from '../index.mjs'
+import {waitOwnIdle,apply,diagnosticFacts} from '../index.mjs'
 const text='synthetic goal', secret='a'.repeat(64)
 const raw=()=>({nonce:'1'.repeat(64),taskId:'2'.repeat(32),requestId:'3'.repeat(24),revision:1,expiresAtMs:Date.now()+30000,
   goalHash:createHash('sha256').update(text).digest('hex'),provider:PROVIDER,model:MODEL,maxTokens:1024,reasoningEffort:'off'})
@@ -103,4 +103,17 @@ test('normal official launch without pairing has zero hooks, timers or service a
     const inaccessible=new Proxy({},{get(){assert.fail('Unpaired launch must not read Context')}})
     assert.equal(apply(inaccessible,{}),undefined)
   }finally{for(const k of names){if(saved[k]===undefined)delete process.env[k];else process.env[k]=saved[k]}}
+})
+
+test('bounded checkpoint has no text, keys or IDs; false receipt not false external effect',()=>{
+  const l={goal:'private text',secret:'fixture',id:'private-id',prepared:0,streamed:0,wirePrepared:0,posts:0}
+  assert.deepEqual(diagnosticFacts('agent_resolve',true,false,false,l,true),
+    {kind:'diagnostic',stage:'agent_resolve',terminal:true,promptInvoked:false,promptAccepted:false,
+     preparedRequests:0,llmStreams:0,preparedWire:0,ownedPostAttempts:0,fenceIntact:true})
+  const uncertain={...l,prepared:1,streamed:1,wirePrepared:1,posts:1}
+  assert.deepEqual(diagnosticFacts('prompt_receipt',true,true,false,uncertain,true),
+    {kind:'diagnostic',stage:'prompt_receipt',terminal:true,promptInvoked:true,promptAccepted:false,
+     preparedRequests:1,llmStreams:1,preparedWire:1,ownedPostAttempts:1,fenceIntact:true})
+  assert.throws(()=>diagnosticFacts('untrusted extra text',true,false,false,l,true))
+  assert.throws(()=>diagnosticFacts('agent_resolve',true,false,false,uncertain,true))
 })

@@ -1,5 +1,5 @@
 // MIT. Official DSH owns the Agent, provider, credentials and workbench.
-// Disabled on install; enabling only arms the private local rendezvous.
+// Loaded without side effects unless exact per-launch pairing is present.
 import {openSync,closeSync,readSync,fstatSync,lstatSync,realpathSync,readdirSync,constants} from 'node:fs'
 import {join,isAbsolute} from 'node:path'
 import {createConnection} from 'node:net'
@@ -12,6 +12,25 @@ import {installWireFence} from './wire-fence.mjs'
 export const name='kouwen-companion-bridge'
 export const inject=['appReady','sessionController','workspaceRegistry','agents','llm','tools','deepseekAuth','deepseekLlmApiExtensions']
 const REAL_URL='https://api.deepseek.com/anthropic/v1/messages'
+export const DIAGNOSTIC_STAGES=Object.freeze([
+  'goal_decode','workspace_validate','workspace_create','workspace_identity',
+  'session_create','created_session_id','created_workspace_membership','created_preset',
+  'agent_resolve','agent_identity','model_select','session_list','follow_open',
+  'follow_identity','session_publish','route_recheck','prompt_dispatch','prompt_receipt',
+  'observe_events','terminal_idle','answer_publish'])
+export function diagnosticFacts(stage,terminal,promptInvoked,promptAccepted,lease,fenceIntact){
+  if(!DIAGNOSTIC_STAGES.includes(stage)||typeof terminal!=='boolean'||
+     typeof promptInvoked!=='boolean'||typeof promptAccepted!=='boolean'||
+     typeof fenceIntact!=='boolean'||promptAccepted&&!promptInvoked)throw Error('KOUWEN_DIAGNOSTIC_DENIED')
+  const count=k=>lease===null?0:lease[k]
+  const preparedRequests=count('prepared'),llmStreams=count('streamed'),
+    preparedWire=count('wirePrepared'),ownedPostAttempts=count('posts')
+  if(![preparedRequests,llmStreams,preparedWire,ownedPostAttempts].every(x=>x===0||x===1)||
+     ownedPostAttempts>preparedWire||preparedWire>llmStreams||llmStreams>preparedRequests||
+     !promptInvoked&&(preparedRequests||llmStreams||preparedWire||ownedPostAttempts))throw Error('KOUWEN_DIAGNOSTIC_DENIED')
+  return {kind:'diagnostic',stage,terminal,promptInvoked,promptAccepted,
+    preparedRequests,llmStreams,preparedWire,ownedPostAttempts,fenceIntact}
+}
 const privateDir=p=>{try{const s=lstatSync(p);return realpathSync(p)===p&&s.isDirectory()&&!s.isSymbolicLink()&&s.uid===process.getuid()&&(s.mode&0o777)===0o700}catch{return false}}
 const socketOwned=p=>{try{const s=lstatSync(p);return s.isSocket()&&s.uid===process.getuid()&&(s.mode&0o777)===0o600}catch{return false}}
 function readArm(root,secret){
@@ -137,7 +156,7 @@ export function apply(ctx,config={}){
   async function run(g,path){
     const controller=new AbortController()
     const timeout=setTimeout(()=>{retire(active?.lease);controller.abort()},Math.max(1,g.expiresAtMs-Date.now()))
-    let socket=null,l=null,iterator=null,completed=false
+    let socket=null,l=null,iterator=null,completed=false,stage="goal_decode",promptInvoked=false,promptAccepted=false
     active={controller,lease:null}
     const send=fields=>{
       if(!socket||socket.destroyed)return false
@@ -145,6 +164,13 @@ export function apply(ctx,config={}){
       return b.length<=24576&&socket.write(b)===true
     }
     const guard=()=>{if(!l||!live(l)||controller.signal.aborted)throw Error('KOUWEN_RETIRED')}
+    const record=(next,terminal=false)=>{
+      stage=next
+      return send(diagnosticFacts(stage,terminal,promptInvoked,promptAccepted,l,fence.intact()))
+    }
+    const checkpoint=next=>{
+      if(!record(next))throw Error('KOUWEN_CHANNEL_DENIED')
+    }
     try{
       if(!await checkRoute()||controller.signal.aborted)throw Error('KOUWEN_ROUTE_DENIED')
       socket=createConnection({path})
@@ -153,35 +179,60 @@ export function apply(ctx,config={}){
       await once(socket,'connect',{signal:controller.signal})
       const read=readOne(socket,controller.signal)
       if(!send({kind:'ready',nonce:g.nonce,proof:readyProof(secret,g),protocol:'kouwen-text-v2'}))throw Error('KOUWEN_CHANNEL_DENIED')
+      // The ready proof stays the first private envelope; after the exact
+      // text is read, subsequent diagnostic envelopes contain enum/counts only.
       const text=goal(g,await read)
       if(stopped||text===null||controller.signal.aborted)throw Error('KOUWEN_GOAL_DENIED')
       socket.on('data',()=>{retire(l);controller.abort()})
+      checkpoint('workspace_validate')
       if(!privateDir(workspace)||readdirSync(workspace).length!==0)throw Error('KOUWEN_WORKSPACE_DENIED')
       const id='session-'+randomUUID().replaceAll('-','')
       l=addLease(id,g,text,checkRoute);l.signal=controller.signal;active.lease=l
       guard()
+      checkpoint('workspace_create')
       const w=await ctx.workspaceRegistry.create(workspace);guard()
+      checkpoint('workspace_identity')
+      if(!w||typeof w.id!=='string'||!w.id)throw Error('KOUWEN_WORKSPACE_DENIED')
+      checkpoint('session_create')
       const created=await ctx.sessionController.create({workspaceId:w.id,sessionId:id,agentPreset:PRESET});guard()
-      if(created.sessionId!==id||!w.sessionIds.includes(id)||created.agentPreset!==PRESET)throw Error('KOUWEN_SESSION_DENIED')
+      checkpoint('created_session_id')
+      if(created?.sessionId!==id)throw Error('KOUWEN_SESSION_DENIED')
+      checkpoint('created_workspace_membership')
+      if(!Array.isArray(w.sessionIds)||!w.sessionIds.includes(id))throw Error('KOUWEN_SESSION_DENIED')
+      checkpoint('created_preset')
+      if(created.agentPreset!==PRESET)throw Error('KOUWEN_SESSION_DENIED')
       // Official selectModel also saves a global default. Select through the
       // exact actual live Agent without changing unrelated user preferences.
-      const found=await ctx.agents.resolveAgent(id);guard()
+      checkpoint('agent_resolve')
+      // Verified actual alpha1 public controller receiver (not core AgentRegistry).
+      const found=await ctx.sessionController.resolveAgent(id);guard()
+      checkpoint('agent_identity')
       if(!found?.agent||found.agent.session.id!==id)throw Error('KOUWEN_SESSION_DENIED')
+      checkpoint('model_select')
       found.agent.model.select({provider:PROVIDER,model:MODEL,reasoningEffort:'off'})
+      checkpoint('session_list')
       const listed=await ctx.sessionController.list({},controller.signal);guard()
       if(listed.items.filter(x=>x.sessionId===id).length!==1)throw Error('KOUWEN_SESSION_DENIED')
+      checkpoint('follow_open')
       iterator=ctx.sessionController.follow({address:{kind:'session',sessionId:id},activate:false},controller.signal)[Symbol.asyncIterator]()
       const opening=await iterator.next();guard()
+      checkpoint('follow_identity')
       if(opening.done||opening.value?.type!=='snapshot'||opening.value.header?.id!==id||
           !Number.isSafeInteger(opening.value.cursor))throw Error('KOUWEN_SESSION_DENIED')
       l.ready=true
+      checkpoint('session_publish')
       if(!send({kind:'session',sessionId:id}))throw Error('KOUWEN_CHANNEL_DENIED')
+      checkpoint('route_recheck')
       guard();if(!await checkRoute())throw Error('KOUWEN_ROUTE_DENIED')
-      guard();l.accepted=true
+      checkpoint('prompt_dispatch')
+      guard();l.accepted=true;promptInvoked=true
       const receipt=await ctx.sessionController.prompt({requestId:g.requestId,sessionId:id,mode:'queue',
         content:[{type:'text',text}]},controller.signal)
-      if(receipt?.accepted!==true)throw Error('KOUWEN_PROMPT_DENIED')
+      promptAccepted=receipt?.accepted===true
+      checkpoint('prompt_receipt')
+      if(!promptAccepted)throw Error('KOUWEN_PROMPT_DENIED')
       guard()
+      checkpoint('observe_events')
       if(!send({kind:'progress',sessionId:id,stage:'input_accepted'}))throw Error('KOUWEN_CHANNEL_DENIED')
       let last=opening.value.cursor,answer=null,step=false
       for(let i=0;i<256;i++){
@@ -212,9 +263,11 @@ export function apply(ctx,config={}){
         }else if(e.type==='turn/end'&&d?.turn===l.turn){
           if(!l.matched||!step||answer===null||l.prepared!==1||l.streamed!==1||l.posts!==1||l.wirePrepared!==1||d.reason?.kind!=='completed')
             throw Error('KOUWEN_TERMINAL_DENIED')
+          checkpoint('terminal_idle')
           guard();settle(l)
           const known=await waitOwnIdle(ctx.sessionController,id,controller.signal)
           if(controller.signal.aborted)throw Error('KOUWEN_RETIRED')
+          checkpoint('answer_publish')
           if(!send({kind:'answer',sessionId:id,text:answer,actualTerminal:true,queueIdleKnown:known,modelPosts:l.posts}))
             throw Error('KOUWEN_CHANNEL_DENIED')
           completed=true
@@ -225,6 +278,7 @@ export function apply(ctx,config={}){
       throw Error('KOUWEN_TERMINAL_DENIED')
     }catch{
       retire(l);controller.abort();unknown=true
+      try{record(stage,true)}catch{}
       send({kind:'unconfirmed',sessionId:l?.id??null,actualTerminal:false})
       await cancelOwn(l)
     }finally{

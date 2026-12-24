@@ -15,6 +15,35 @@ _ID=re.compile(r"session-[0-9a-f]{32}\Z")
 _TASK=re.compile(r"[a-f0-9]{32}\Z")
 _REQUEST=re.compile(r"[a-f0-9]{24}\Z")
 _HEX64=re.compile(r"[a-f0-9]{64}\Z")
+_DIAGNOSTIC_STAGES=(
+    "goal_decode","workspace_validate","workspace_create","workspace_identity",
+    "session_create","created_session_id","created_workspace_membership","created_preset",
+    "agent_resolve","agent_identity","model_select","session_list","follow_open",
+    "follow_identity","session_publish","route_recheck","prompt_dispatch","prompt_receipt",
+    "observe_events","terminal_idle","answer_publish")
+_DIAGNOSTIC_FIELDS=("stage","terminal","promptInvoked","promptAccepted","preparedRequests",
+                    "llmStreams","preparedWire","ownedPostAttempts","fenceIntact")
+
+def checked_diagnostic(receipt,previous=None):
+    # Already authenticated exact task channel. Never treat these local
+    # counters as the official provider's billing/request receipt.
+    if set(receipt)!=set(_DIAGNOSTIC_FIELDS)|{"kind","taskId","revision","requestId"} or receipt.get("kind")!="diagnostic":
+        raise ValueError("Unknown diagnostic fields")
+    d={k:receipt[k] for k in _DIAGNOSTIC_FIELDS}
+    if d["stage"] not in _DIAGNOSTIC_STAGES or any(type(d[k]) is not bool for k in ("terminal","promptInvoked","promptAccepted","fenceIntact")):
+        raise ValueError("Unknown diagnostic shape")
+    counts=[d[k] for k in ("preparedRequests","llmStreams","preparedWire","ownedPostAttempts")]
+    if any(type(x) is not int or x not in (0,1) for x in counts) or counts!=sorted(counts,reverse=True):
+        raise ValueError("Unknown diagnostic counts")
+    if not d["promptInvoked"] and (d["promptAccepted"] or any(counts)):
+        raise ValueError("Uninvoked prompt contradiction")
+    if previous is not None:
+        if previous["terminal"] or _DIAGNOSTIC_STAGES.index(d["stage"])<_DIAGNOSTIC_STAGES.index(previous["stage"]):
+            raise ValueError("Reordered diagnostic")
+        if any(previous[k]>d[k] for k in ("promptInvoked","promptAccepted","preparedRequests","llmStreams","preparedWire","ownedPostAttempts")):
+            raise ValueError("Diagnostic count regressed")
+    return d
+
 
 
 def _json(value):return json.dumps(value,ensure_ascii=False,separators=(",",":")).encode("utf-8")
@@ -64,7 +93,7 @@ class OfficialDesktopLink:
         if not _kept_dir(self.root) or not _HEX64.fullmatch(secret):raise ValueError("Invalid private pairing")
         self.is_loopback_fixture=fixture is True
         self._lock=threading.Lock();self._cancel=threading.Event();self._listener=self._peer=None
-        self._scope=None;self.used=False;self.session_id=None;self.model_posts=0
+        self._scope=None;self.used=False;self.session_id=None;self.model_posts=0;self.diagnostic=None
     def _same_peer(self,peer):
         from .dsh import DshGateway
         try:
@@ -142,6 +171,9 @@ class OfficialDesktopLink:
                 if any(r.get(k)!=v for k,v in (("taskId",task_id),("revision",revision),("requestId",request_id))):
                     raise ValueError("Wrong companion task receipt")
                 kind=r.get("kind");sid=r.get("sessionId")
+                if kind=="diagnostic":
+                    self.diagnostic=checked_diagnostic(r,self.diagnostic)
+                    continue
                 common={"taskId","revision","requestId","kind","sessionId"}
                 if kind=="session" and session is None and set(r)==common and isinstance(sid,str) and _ID.fullmatch(sid):
                     session=sid;self.session_id=sid;continue

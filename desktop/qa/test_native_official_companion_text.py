@@ -2,7 +2,7 @@ from pathlib import Path
 import tempfile,time,unittest,json,subprocess,hashlib,contextlib,io
 from desktop.assistant import Assistant
 from desktop.qa.native_official_companion_text import CompanionHost,submit_fixed_text
-from desktop.assistant.official_desktop_link import _mac,_FIELDS
+from desktop.assistant.official_desktop_link import _mac,_FIELDS,checked_diagnostic
 class Gateway:
   is_loopback_fixture=True;is_team_fixture=False;is_team_mode=False;restarted=False
   def __init__(self):self.used=False;self.calls=0;self.stopped=False
@@ -17,6 +17,22 @@ class Gateway:
     for phase in ('handoff','sdk_received','model_step','text_formed'):on_progress(phase)
     return 'synthetic exact official receipt'
 class CompanionTextTest(unittest.TestCase):
+    def test_diagnostics_reject_content_and_regressed_receipts(self):
+        r=dict(kind="diagnostic",taskId="synthetic",revision=1,requestId="synthetic",
+               stage="created_preset",terminal=False,promptInvoked=False,promptAccepted=False,
+               preparedRequests=0,llmStreams=0,preparedWire=0,ownedPostAttempts=0,fenceIntact=True)
+        d=checked_diagnostic(r)
+        self.assertEqual(d["stage"],"created_preset");self.assertNotIn("taskId",d)
+        with self.assertRaises(ValueError):checked_diagnostic({**r,"private":"reject"},d)
+        with self.assertRaises(ValueError):checked_diagnostic({**r,"stage":"workspace_validate"},d)
+        with self.assertRaises(ValueError):checked_diagnostic({**r,"ownedPostAttempts":1},d)
+        attempted={**r,"stage":"prompt_receipt","terminal":True,"promptInvoked":True,
+                   "preparedRequests":1,"llmStreams":1,"preparedWire":1,"ownedPostAttempts":1}
+        last=checked_diagnostic(attempted,d)
+        self.assertEqual(last["ownedPostAttempts"],1);self.assertFalse(last["promptAccepted"])
+        with self.assertRaises(ValueError):checked_diagnostic(attempted,last)
+
+
     def test_python_grant_matches_node_exact(self):
         secret='a'*64; text='合成完整文字'
         g=dict(nonce='1'*64,expiresAtMs=int(time.time()*1000)+30000,taskId='2'*32,revision=1,requestId='3'*24,
@@ -31,7 +47,7 @@ class CompanionTextTest(unittest.TestCase):
         class FixedGateway(Gateway):
             model_posts=0;session_id=None
             def ask(self,owner,request_id,text,admit,*,task_id,revision,current,on_progress):
-                if text!="用一句话解释引力透镜" or not current() or not admit():raise RuntimeError()
+                if text!="用一句话解释潮汐" or not current() or not admit():raise RuntimeError()
                 self.calls+=1;self.model_posts=1;self.session_id="synthetic-session"
                 return "synthetic answer"
         with tempfile.TemporaryDirectory() as t:

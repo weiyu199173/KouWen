@@ -5,3 +5,10 @@
 - c32322ac6732bc53ea4ef212716937d40bf85d0b / tree bdc22fb4ecab2ff42653320bdb58e0d09f4067db，preview.1 七文件本地 tgz 9946B SHA256 8e03d9b0b1558ba5f0f39a66fd426db38ffac42148708d5be0732fca5aa0f278，A/B 独立纯测5/5；本人机真实官方 bundled CLI 版本准确，独立新空白无Key profile 先由实际官 App 初始化，随后实际 `dsh plugin --profile desktop add <absolute tgz> --offline --ignore-scripts`，外层 only-lo bwrap，exit0。实际安装 dependency、selected bundle、exact manifest 三项 true。
 - 该隔离 profile 冷启动22s有界、实际 exit124，固定 log host_start_failure=false、sandbox_fallback=false、plugin_error_observed=false。只证明未见这些启动错误，不宣称活动授权 preset 或模型调用通过；bridge 默认禁用。用户正式 profile 未触碰。
 - 之前独立合成官方 Desktop 同原Host任务一次（fbd8，1/1 36.002s，真实官方 session/turn、替身M1、原Host回执1、0真实API/设备），非本地正式插件安装后真实API闭环。此前 f92握手失败保留。用户要求后续不反复弹新的临时窗口，正式验证直接使用本人已登录官 App 与同一现有 profile。
+
+## Preview.2 本人正式一次真实文字（未闭环）
+f1fa326248819b61bf2c26180eed4956527fffcb，实际正式 profile 同官方安装器离线安装 exit0，dependency/selected/manifest true，原官 App 正常完全退出后以同原profile配对启动；root实际固定一次原Host文字。本人机汇总 accepted=true/hostTerminal=true/hostReply=false/sameOfficialTask=false/modelPosts=0（仅Host明确完成回执计数，不能证明实际POST0），实际本地stages accepted,handoff,failed；同一次配对grant已消费。本人肉眼未见新任务，不能据此断言未创建session或未发生POST。旧请求不重发，两原窗口保留。
+
+实际官0.4-alpha1实物ASAR header integrity逐文件核：api-session-controller SHA256 21f09ea0038ae70ae6b148c9c26b112b66a4ed41a4a297f9748289f96874d936，L3858–3860 公共 controller.resolveAgent(sessionId)→内部 agents.resolveAgent，L171/183 实际返回agent/error形态；core-agent SHA256 db13e92994f14c64909089daca2339f52bd515684773d300d9a4b922ea76bcc1，不提供原错误 receiver ctx.agents.resolveAgent。create实际L752–764 await workspace.attachSession 后返回sessionId/agentPreset；workspace真实 live getter L88–90。Preview.3只修已证receiver并增加固定无内容checkpoints：从goal、workspace校验/create/identity、session create/identity/membership/preset、resolve/select/list/follow、第二route、prompt调入/receipt、事件、terminal/answer，local counts含是否实际进入prompt及scope POST尝试，不输出正文、Key、ID、路径、原报错。现无法确定旧请求究竟最先失败在哪一步，禁止把receiver修正冒称为本次已知唯一根因或真实重试成功。
+
+后续 Preview.3 的 --submit-once 固定为经本人本轮授权的另一无关虚构新文字（潮汐），不是对旧透镜未知请求重发。正常自由 typed 入口不改，仍只接受一条、1 Messages 1024/off、零工具/原音/屏幕/输入；两窗口按本人要求保留。
