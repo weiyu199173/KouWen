@@ -54,3 +54,12 @@ with TemporaryDirectory() as td:
 仍未实测真实原生界面、本人身份、真实设备、真实用户档案迁移或完整备份/恢复/导出，未新增实际外部模型或来源认定/可信度推理。该侧表只供未来原UI经确认的本地来源查看使用；不改变已有普通记忆输出、不自动外发。当前语义不是全部历史修订、物理用户认证、用户锁/项目分层/自动提炼/真实来源界面，正式 5.x/R4/R7 状态不变。主控可在精确复核后合窄片；回滚不删除已有用户数据、不反向重放旧动作。
 
 **原清除/迁移路径静审：** 锁树生产 `notes` 的INSERT/UPDATE/DELETE及两读取均在原session.py；清除对话/忘掉上次结果只清recent/results/epoch，Host「清除 DSH 任务记录」属于独立账本，不触notes，当前没有实际清空全部notes或记忆/档案导入、导出、备份、恢复的产品入口。旧两列SQL与实际旧Assistant交替小库验证通过，不等于完整数据升级/恢复。还未验证真实旧快照重现已删数据、派生索引清退或整库备份/导出与恢复规则，后续必须独立核验；不为本片启动真实迁移、恢复或删资料。既有「查看记忆」本机文字路径仍原样，后续来源可见性仅通过原入口、安全只读快照另切片办理。
+
+## 独立红例与最终精确收窄（历史原51保留）
+
+独立在原 `f5fc0cec01e38bf80164cb010705302a977db9f4` / tree `8a9f3eb2641ea9cd22ea92ce00ef75694d60a98f` 的51项又通过（1.272s），但另新增实际SQLite旧客户端别名反例：`UPDATE OF id,body` 不匹配 INTEGER PRIMARY KEY 的 `rowid` / `_rowid_` / `oid` 旧写法，故两个已有编号中先1→11、再2→1后，原另编号的已知创建时刻与观察修订可能错误继承给新正文。独立三个别名子例均真实红（1 test / 3 failed subcases，0.034s；后半跨ID REPLACE断言当时未到达）。独立冻结 [789fcde](https://github.com/weiyu199173/KouWen/commit/789fcde83fe2ec7dc2a60313dcfca1d0c59b480f) / [test_explicit_note_aliases_independent.py](https://github.com/weiyu199173/KouWen/blob/789fcde83fe2ec7dc2a60313dcfca1d0c59b480f/desktop/assistant/test_explicit_note_aliases_independent.py) blob `3ecb0ba91229858ddfb8c1a2c588120004e93015`。融合线用同一原 `_ensure_note_meta` 另实际SQLite `:memory:` 符合红例（1→101、2→1后旧meta仍1与2，当前编号1是原2正文却拿到原1创建1000）。二者都完全虚构。
+
+修 `abf14f1808d08e8f0e98d428017c6a987a3b9faf` / tree `cdcde9e78a1843c03c9fa8bc2b5402c7ca309fbb`，唯一生产变化是原trigger声明 `AFTER UPDATE OF id,body ON notes` → `AFTER UPDATE ON notes`，保留 `WHEN OLD.id IS NOT NEW.id OR OLD.body IS NOT NEW.body` 与同一失效清理/事务/源时间，不因同值UPDATE无故废旧。新production blob `656bb00cda51f3140f1127db3b8a93526245511e`、新增别名ABA专项test blob `962745002acf6ac1a705307c9a8f72b67d5dedec`，未触其他生产或用户数据。先前候选未合并或发给用户作为真实迁移，无已部署本片需改trigger；所有旧f5fc只用临时虚构库。故没有另行升级覆盖真实trigger的操作。
+
+- 同一联合命令在修后精确隔离checkout **52/52 PASS（1.263s，无skip）**，包含原43、先8、另新1的三别名ABA完整反例（先变ID、另记录复用旧ID，再明确更正必须created_at=NULL/观察revision1）；`git diff --check` 无输出、干净树。新代码没有削弱任何原断言或新增迁移权限。
+- 独立复验同一旧红冻结test **1/1 PASS（0.030s，三别名及之前未到达的旧 UPDATE OR REPLACE 跨ID清理全部实际通过）**，独立另运行本候选新增别名专项 **1/1 PASS（0.022s）**。旧51与原三个红保留，重叠项不相加。唯一生产diff由独立核为通用AFTER UPDATE而WHEN及余门不变。未用真实用户档案、设备或外部服务，不再扩大修改。
