@@ -116,8 +116,17 @@ class NaturalDshAccess:
         self._relay.__enter__();return self
 
     def __exit__(self,*exc):
-        self.revoke()
-        with self._lock:self._closed=True
+        if self.confirmed_new_roots:
+            # Closing the batch and its active send ticket is one local
+            # transaction. A concurrent old-root seal cannot mint a successor
+            # during potentially delayed relay shutdown.
+            with self._lock:
+                self._closed=True
+                if self._active is not None:self._active.retired=self._active.revoked=True
+                self._successor=None
+        else:
+            self.revoke()
+            with self._lock:self._closed=True
         self._relay.__exit__(*exc)
 
     def report(self):
