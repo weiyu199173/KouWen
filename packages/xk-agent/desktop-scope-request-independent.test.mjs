@@ -107,7 +107,7 @@ test('durable actual request metadata rejects extra raw fields duplicate keys un
 })
 const contradictions=[
  ['missing matched initial root receipt',r=>{r.events[0]=event(1,'session/idle')}],
- ['nonmonotonic or duplicated root sequence',r=>{r.events[3].seq=r.events[2].seq}],
+ ['nonmonotonic or duplicated root sequence',r=>{r.events[1].seq=r.events[0].seq}],
  ['earlier error terminal superseded by completed',r=>{r.events.splice(5,0,ending(5,'error'));r.events=r.events.map((e,i)=>({...e,seq:i+1}))}],
  ['fresh root work after real completed terminal',r=>{r.events.push(event(8,'step/start'),final(9),ending(10))}],
  ['finalResponse differs from final actual public text',r=>{r.finalResponse='different unverified reply'}],
