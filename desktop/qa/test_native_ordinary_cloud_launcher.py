@@ -2,6 +2,8 @@
 import io
 import json
 import time
+import sys
+from types import ModuleType
 from types import SimpleNamespace
 import unittest
 from contextlib import redirect_stdout,redirect_stderr
@@ -35,6 +37,27 @@ class OrdinaryLauncher(unittest.TestCase):
               patch.object(launcher,"_run_preview",side_effect=AssertionError("must not launch")),
               redirect_stdout(io.StringIO())):
             self.assertEqual(launcher.main(["--confirmed-ordinary-raw-audio-preview"]),2)
+
+    def test_original_native_backend_prepared_before_gi_import_or_risk_dialog(self):
+        order=[]
+        class Repository(ModuleType):
+            def __getattr__(self,name):
+                if name in ("Gtk","GLib"):
+                    order.append("import_"+name)
+                    if "prepare_native" not in order:raise RuntimeError("must prepare Gtk3/X11 first")
+                    return object()
+                raise AttributeError(name)
+        def prepare():
+            order.append("prepare_native");return object()
+        def cancel(_):
+            order.append("risk_cancel");return None
+        gi=ModuleType("gi");gi.__path__=[]
+        with (patch.dict(sys.modules,{"gi":gi,"gi.repository":Repository("gi.repository")}),
+              patch("desktop.host._prepare_native",side_effect=prepare),
+              patch("desktop.assistant.ordinary_audio_consent.present_native_audio_approval",side_effect=cancel),
+              redirect_stdout(io.StringIO())):
+            self.assertEqual(launcher._run_preview(None,"/synthetic"),2)
+        self.assertEqual(order,["prepare_native","import_Gtk","import_GLib","risk_cancel"])
 
     def test_only_absolute_display_timer_no_source_retire_early_close_or_restart(self):
         timers=[];removed=[];quit_called=[]

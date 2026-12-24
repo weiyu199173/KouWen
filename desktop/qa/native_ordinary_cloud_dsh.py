@@ -168,9 +168,12 @@ def _run_preview(node_root,root):
     from desktop.assistant.ordinary_audio_consent import present_native_audio_approval
     from desktop.host import Host,make_server,serve_native,_prepare_native
     from desktop.qa.native_ordinary_direct_audio import prepare_direct_audio_session
-    from gi.repository import Gtk,GLib
 
+    # The original native runner selects Linux GDK backend and pins Gtk3,
+    # Gdk3/WebKit2 BEFORE GI loads Gtk. Importing first may load Gtk4 and
+    # make the otherwise valid native entry fail before confirmation.
     runner=_prepare_native()
+    from gi.repository import Gtk,GLib
     owner=object()
     approval=present_native_audio_approval(owner)
     if type(approval) is not OrdinaryAudioApproval or approval.real is not True or not approval.is_current(owner):
