@@ -28,3 +28,5 @@ node --test packages/xk-agent/team-voice-independent.test.mjs \
 - 首轮 22 项 21 过 1 失败。独立负例 helper 错把「无实际 step 的出文字」强要求 `accept=true`，而候选正确立即拒绝。仅更正这个测试输入 helper，保留最终必须 `finish=false` 的断言；同实际源码 22/22。
 - 继续独立查真正新 seq/lifecycle，增加五条可重放反例（测试冻结 `3f44ca54a8332ba7663c04ea9574400be4b8949c`，测试 blob `eb928129f3bd4e92bd39c931316a82e6193a60ce`）。同源码联合 27 项 22 过 **5 个真正的失败**：direct ready 后新 interrupted root message；1/1 review 后新 interrupted root message；error turn/end 被随后另一个 completed 覆盖；已 settled 子在父 review 前发新 step；root 已 completed 后又发新文本和 end。五条实际 `finish=true`，应为 false。未签该候选。
 - 修复要求只针对该新 source，已归属本轮的矛盾新生命周期永久 incomplete；保留旧序号、外来或非事实通知忽略规则。官方根等待子唤回时可能提前出现暂态 completed，不能把暂态视最终，也不能一概拒其后正常步骤；只有真正 direct/review 后 completed 才收口。新 source 终态不受晚来的不一致工作/错误重新定义。等待精确修后重新执行独立27项，不动原真实首验候选。
+
+随后同一个精确 admission blob 定向实际调用 `settleChild({parentSessionId:root})`：缺失 child id/runId，记录仍返回 true，childStarts=0、childSettled=1、closed=false。这是原有 Map 缺键与 undefined 相等在新 source 中的复用问题，不是设备/真实子会话。新增第16条独立合同要求缺少已登记 exact child/run 不能形成完成计数且门关闭（测试冻结 edaee30a992e4666d7798b094cfb14b83eb72f0f，blob ac55cfe10d77c5759062bfa7605f6c6420c4ac77）。原负例全部保留；联合应为16独立+12旧，等待修订精确冻结后执行。
