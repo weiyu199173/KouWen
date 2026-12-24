@@ -413,8 +413,15 @@ class ContinuousFixtureSession:
             self._completed_natural=None
             self._awake=False;self._idle_due=None
             if not self._retired:self._status='stopped' if confirmed else 'stop_unconfirmed'
+            if self._real_multi and not confirmed and not self._retired:
+                self._retire_locked('stop_unconfirmed')
             source=self._source if not self._retired else None
         if self._real_multi:
+            if not confirmed:
+                # An unconfirmed shared stop cannot open a new root OR
+                # restart the old one merely because audio can go to standby.
+                self._stop_once()
+                return
             try:ready=source is not None and self._standby_source(source) is True
             except Exception:ready=False
             if not ready:
