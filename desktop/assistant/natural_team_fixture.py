@@ -59,7 +59,7 @@ class NaturalTeamFixtureAccess:
         self._lock=Lock();self._local=local();self._grants=[];self._active=None;self._closed=False
 
     def _current_locked(self,t,admitted=True):
-        return (not self._closed and self._active is t and not t.retired
+        return (not self._closed and type(t) is _Grant and self._active is t and not t.retired
                 and time.monotonic()<self._deadline and _owned(t.receiver,t.sock,t.port)
                 and (not admitted or t.admitted))
 
