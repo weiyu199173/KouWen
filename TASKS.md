@@ -25,6 +25,8 @@
 
 **本轮通用自然语音 → 原 DSH 准备（07:55确认目标，正式验收不变）：** [3ffa6594](https://github.com/weiyu199173/KouWen/commit/3ffa6594834a3d03839eb7a76a20faacca7cafad) 原 Host、锁版官方 DSH 与同原生宠，真实公开合成 KWS/ASR、真实 SDK/官方可选 Search 通过本机自有 TLS 回环；模型替身先创作直答、后动态搜索及同根改口，原事件/原三泡和详情验证；两类旧回执（Search在途、末Messages在途）被拒，Stop本地待命。本次独立测试入口仅明示一根最多三完整轮，真实模型/公共Search另行具体批准（6M/3S实际尝试、无系统输入/屏/其他工具）；Stop后结束本批外部任务准入，正式跨根继续另验：已增[f1f3701 隔离多根接缝](docs/experiments/PREP-NATIVE-VOICE-NEXT-ROOT-20261224.md)，仅合成可信声源+本机真实SDK/替身TLS，旧首验一根不变。本人醒后自由出题、实际喊名、真实模型理解和完成/改口回执可见验收；不预设类别，既有天气挂件仅回归。见[完整证据与未测](docs/experiments/PREP-NATIVE-NATURAL-DSH-20261224.md)。
 
+**2026-12-25 05:38 负责人正式确定官方 Desktop 底座及即时推进顺序：** 原完整官方 Desktop + 受信插件连接 + Freefall 成熟部件，保正式唯一 DSH/runtime 与原小黑洞；不把临时 GTK 展示或已验 Web/SDK 当正式桌面。当前优先真正可用的官方原版桌面：保 rc4 已有真人语音及同会话官方 runtime 实证为冻结基线。Linux 本机实际官方固定 AppImage 地址 HEAD 404，官网无 Linux 安装链接；随后实际查得官方 develop/nightly feed 已公开 0.4.0-alpha.1 Linux x64 AppImage，stable feed仍404。优先独立核该官方预览包身份、SHA512、资源、实际启动/退出及同版本插件接口；暂停重复构建，绝不将alpha接口、依赖或结果混入旧rc4（未获准不装用户机）。随后同一官方 Desktop profile 受信插件接原 Host 的一条完整合成委托、原唯一 returned sessionId、真实官方工作台列表/对话及旧 Stop 负例；通过后仅在另获准具体服务/设备/费用范围时作真人验证，沿2.2–2.7完成真实看屏/操作/读回。SDK 真人成功路径仅过渡与回退，官方 Web 同任务合成证据不重复造 GUI。详见[正式底座与安装准入](docs/experiments/PREP-OFFICIAL-DESKTOP-BASE-DECISION-20261225.md)。
+
 **2026-12-25 05:21 负责人认可主体复用方案：** 官方完整DSH主控/工作台+官方CUA优先+Freefall成熟能力受限接入，究竟现成桌宠哪些可用逐源码与平台核。先打通同一官方任务会话及原声/真实动作/读回，减少重复实现，不改变56目标或权限验收。
 
 **2026-12-25 05:08 官方生态边界：** 工作台优先原官方完整产品，最多后续皮肤适配；保官方全功能、插件/扩展、子智能体、会话与官方升级能力，不重做、裁剪或私有分叉工作台。真实工具权限仍原明确许可，不默认扩大。

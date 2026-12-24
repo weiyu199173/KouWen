@@ -4,6 +4,8 @@
 
 ## 当前恢复卡（2026-12-24 UTC+08，优先读）
 
+**12-25 05:38 最新正式架构及实际断点：** 本人确认完整官方 DSH **桌面应用** 为正式底座，原生态、官方升级及插件保持完整，只通过受信官方 Host/Client 插件和成熟 Freefall 部件关联同一原叩问委托，不自研工作台、不增加第二 Agent。原官方完整 Web runtime 联接原 Host 的精确 [37047c98](https://github.com/weiyu199173/KouWen/tree/37047c980696b7159172ad28b13e581647c9082a) 已在本人机同锁合成实际2/2/23.898s（正例真官方会话/原Host回一，held Stop旧回拒，实际假模型1/1与1/0、原relay均0、源/组已知清退）；[实证档](https://github.com/weiyu199173/KouWen/blob/1dae11f03df984e0fd6a24340abc50a37b1e938b/docs/experiments/PREP-ORIGINAL-HOST-OFFICIAL-WEB-JOINT-20261225.md)。无真实 GUI、外发/API、用户语段或设备。临时[同进程官方页面独立载体验证候选](https://github.com/weiyu199173/KouWen/tree/68ed04908b9a1ca4a74b85ea36a92f25bd8d9901)纯合同8/8、实际 GUI 未验，非正式桌面壳，本轮不重复临时视觉测试。Linux 官网未列官方 AppImage；本机实际官方固定 CDN URL HTTP HEAD 404。随后C实际官方Linux develop/nightly feed HTTP200（stable 404），公布独立 0.4.0-alpha.1 Linux x64 AppImage、约411MB及SHA512；官方产物本体/运行尚未核实。保 rc4 旧真人/软件证据，不将新alpha依赖混入；暂停重复构建，优先核官预览包及实际原版 Desktop 启动，再按同版本插件验证同会话。详情见[正式 Desktop 准入](experiments/PREP-OFFICIAL-DESKTOP-BASE-DECISION-20261225.md)。此前本人04:58普通云ASR→SDK真实文字答复成功保回退；2.2/2.3及R7不变。
+
 **最新方向（12-25 03:08，本人确认，非交付）：** 双模式共享同一DSH、任务、记忆及原黑金交互。先推进普通 DeepSeek 单Key 云端分段/最终ASR与模型任务闭环，Live 原生实时音视频接口并行准备、具体提供商待选。Freefall 普通模式能用 DeepSeek（官方[README](https://github.com/walidboulanouar/freefall#providers)）；其 Live 是另一条协议，不能把累计音频重复POST当作真实流。此前本地真识别速度、源故障和完整任务结果仍未验；优先做不触设备/外发的统一接缝及限额，后按明确范围真人验收；原三次实际试验历史及2.2红、2.3黄不改。
 
 - **03:10 普通模式先行：** 本人再次明确优先打通普通模式云端路线。独立[外部三路线核对](experiments/PREP-CLOUD-REALTIME-PERCEPTION-CHOICE-20261225.md)及[Freefall 实际 CLI 与桌面 ASR 区别、单Key有限累计暂稿](experiments/PREP-DEEPSEEK-BOUNDED-PARTIAL-ASR-FREEFALL-20261225.md)固定归档；普通模式先验证有限整段final、可选一次累计暂稿、原DSH同Host、严格范围、预算及真实返回。Live 由负责人03:10明确延期至下一版本；本版不扩实现，只保通用接口及研究档，普通模式验收不降格；未发真实API/音画。
