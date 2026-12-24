@@ -1,8 +1,8 @@
 """Original retained-segment mechanics, separate direct-audio proof.
 
-Only the original ContinuousSpeechSource's explicit fake-only direct mode can
+Only the original ContinuousSpeechSource's explicitly scoped direct mode can
 make this lane. The old awake fixture and its tickets mint no such proof.
-Neither a receipt nor callback order proves physical ADC or real permission.
+A native real grant remains independently required; callback order is not ADC.
 """
 from .ordered_audio_fixture import OrderedAudioFixture
 from desktop.assistant.ordinary_audio_consent import DirectAudioSnapshot
