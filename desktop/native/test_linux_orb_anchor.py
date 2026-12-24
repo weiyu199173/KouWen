@@ -3,7 +3,7 @@ import json
 import unittest
 from types import SimpleNamespace
 from desktop.native.linux_overlay import (ANCHOR_MARGIN,ANCHOR_STYLE,SCRIPT,orb_frame,align_frame,
-                                         validated_linux_layout,initial_monitor)
+                                         validated_linux_layout,initial_monitor,allocated_orb_frame,measured_orb_frame)
 from desktop.native.x11_pet_shape import spans
 from desktop.native.macos_overlay import hits
 
@@ -88,5 +88,95 @@ class OrbAnchor(unittest.TestCase):
         self.assertIs(initial_monitor(disp,screen),good);self.assertEqual(calls,[(-20,50)])
         self.assertIs(initial_monitor(disp,object()),primary)
 
+
+    def test_actual_gnome_nonresizable_allocated_540_reproduces_and_fixes_reported_startup(self):
+        work=(0,28,1440,872);center=(720,464);orb=(98,96)
+        # Actual reported old candidate and viewport. The native WM retained
+        # 388x540; changing only its requested size to 492 never succeeded.
+        former=orb_frame(work,center,orb)
+        self.assertEqual((former.x,former.y,former.width,former.height,former.horizontal,former.vertical),
+                         (389,28,388,492,'right','bottom'))
+        old_local=(282,436,380,532)
+        self.assertEqual((former.x+(old_local[0]+old_local[2])/2,former.y+(old_local[1]+old_local[3])/2),
+                         (720,512))
+        fixed=allocated_orb_frame(work,center,orb,(388,540))
+        self.assertEqual((fixed.x,fixed.y,fixed.width,fixed.height,fixed.margin_x,fixed.margin_y,fixed.rail),
+                         (389,28,388,540,8,56,340))
+        # Bottom margin moves the *orb*, not the carrier or the user's other
+        # windows. The actual CSS center has to be measured again; an old
+        # box cannot masquerade as a centered one.
+        self.assertIsNone(measured_orb_frame(work,center,old_local,fixed))
+        new_local=(282,388,380,484)
+        self.assertEqual(measured_orb_frame(work,center,new_local,fixed),fixed)
+
+    def test_fixed_allocated_carrier_can_follow_centers_and_corners_without_offscreen_window(self):
+        orb=(98,96);aw,ah=388,540
+        for work in [(0,28,1440,872),(-1600,-320,1600,900),(0,0,1024,620)]:
+            l,t,w,h=work
+            for x in [l-100,l+50,l+w/4,l+w/2,l+3*w/4,l+w-50,l+w+100]:
+                for y in [t-100,t+50,t+h/4,t+h/2,t+3*h/4,t+h-50,t+h+100]:
+                    f=allocated_orb_frame(work,(x,y),orb,(aw,ah));self.assertIsNotNone(f)
+                    ow,oh=orb;mx,my=f.margin_x,f.margin_y
+                    ql=mx if f.horizontal=='left' else aw-mx-ow
+                    qt=my if f.vertical=='top' else ah-my-oh
+                    self.assertEqual((f.width,f.height),(aw,ah))
+                    self.assertGreaterEqual(f.x,l);self.assertLessEqual(f.x+aw,l+w)
+                    self.assertGreaterEqual(f.y,t);self.assertLessEqual(f.y+ah,t+h)
+                    self.assertGreaterEqual(ql,7.5);self.assertLessEqual(ql+ow,aw-7.5)
+                    self.assertGreaterEqual(qt,7.5);self.assertLessEqual(qt+oh,ah-7.5)
+                    self.assertAlmostEqual(f.x+ql+ow/2,f.center_x)
+                    self.assertAlmostEqual(f.y+qt+oh/2,f.center_y)
+                    self.assertEqual(measured_orb_frame(work,(x,y),(ql,qt,ql+ow,qt+oh),f),f)
+                    self.assertLessEqual(f.rail,ah-my-oh-8)
+        self.assertIsNone(allocated_orb_frame((0,0,300,500),(150,250),orb,(388,540)))
+
+    def test_synchronous_hidden_layout_and_exact_dynamic_margin_contract(self):
+        self.assertIn("window.__kwNativeReport=()=>{old='';layout();}",SCRIPT)
+        self.assertIn("window.__kwNativeReport();",SCRIPT)
+        self.assertIn("document.body.dataset.kwRail=String(rail)",SCRIPT)
+        self.assertIn("xukong-native-anchor-reflow",SCRIPT)
+        self.assertIn("var(--kw-anchor-y,8px)",ANCHOR_STYLE)
+        self.assertIn("var(--kw-anchor-x,8px)",ANCHOR_STYLE)
+        self.assertNotIn('background:',ANCHOR_STYLE)
+
+    def test_actual_injected_script_reports_while_raf_is_throttled_and_moves_the_inner_anchor(self):
+        # Use the exact injected document script with a tiny synthetic DOM.
+        # rAF deliberately never runs: startup and placement must still report.
+        import subprocess
+        pre=r'''
+const posted=[], props={right:'14px',bottom:'10px'};
+const dock={style:{setProperty(k,v){props[k]=v}}};
+const orb={id:'summon',hidden:false,closest:()=>null,dataset:{},
+  addEventListener(){},getBoundingClientRect(){
+    const r=props.right==='auto'?null:Number.parseFloat(props.right);
+    const b=props.bottom==='auto'?null:Number.parseFloat(props.bottom);
+    const left=r===null?Number.parseFloat(props.left):388-r-98;
+    const top=b===null?Number.parseFloat(props.top):540-b-96;
+    return {left,top,right:left+98,bottom:top+96};
+  }};
+globalThis.window=globalThis;globalThis.innerWidth=388;globalThis.innerHeight=540;
+globalThis.visualViewport={scale:1,addEventListener(){}};
+globalThis.document={getElementById(id){return id==='summon'?orb:id==='dock'?dock:null;},
+  querySelectorAll(){return []},body:{dataset:{},style:{setProperty(){}}}};
+globalThis.addEventListener=()=>{};globalThis.dispatchEvent=()=>{};
+globalThis.requestAnimationFrame=()=>1;globalThis.ResizeObserver=class{observe(){}};
+globalThis.MutationObserver=class{observe(){}};
+globalThis.webkit={messageHandlers:{xukongOverlayLayout:{postMessage(s){posted.push(s)}},
+  xukongPetMove:{postMessage(){throw Error('Unexpected drag')}}}};
+'''
+        post=r'''
+if(posted.length!==1)throw Error('No initial synchronous layout');
+window.__kwNativeAnchor(1,'right','bottom',8,56,340);
+if(posted.length!==2||document.body.dataset.kwRail!=='340')throw Error('No anchor synchronous layout');
+window.__kwNativeAnchor(1,'left','top',8,8,340);
+if(posted.length!==2)throw Error('Stale native anchor was reapplied');
+console.log(JSON.stringify(posted.map(JSON.parse)));
+'''
+        output=subprocess.run(['node','-e',pre+SCRIPT+post],check=True,capture_output=True,text=True,timeout=5)
+        old,new=json.loads(output.stdout)
+        self.assertEqual(old['orb'],[276,434,374,530])
+        self.assertEqual(new['orb'],[282,388,380,484])
+        self.assertIsNotNone(validated_linux_layout(json.dumps(new),1))
+        self.assertIsNone(validated_linux_layout(json.dumps(old),1))
 
 if __name__=='__main__':unittest.main()
