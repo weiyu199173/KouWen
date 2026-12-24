@@ -4,7 +4,8 @@
 const vm=require('node:vm'), fs=require('node:fs'), path=require('node:path');
 const assert=require('node:assert/strict'), test=require('node:test');
 const web=path.join(__dirname,'../web'), read=name=>fs.readFileSync(path.join(web,name),'utf8');
-function fixture(){
+function fixture(size={}){
+  const viewport={w:size.width??388,h:size.height??540};
   const els=new Map(), commands=[], events=new Map(), vault=new Map();
   let doc, now=100, tick;
   const node=(id,attrs='')=>{
@@ -12,6 +13,19 @@ function fixture(){
     return {id,attrs:at,hidden:/\s+hidden(?:\s|>|$)/.test(attrs),textContent:'',value:at.value||'',type:at.type||'',
       min:at.min||'',max:at.max||'',dataset:{},checked:false,disabled:false,children:[],listeners:{},
       style:{items:{},getPropertyValue(k){return this.items[k]||''},setProperty(k,v){this.items[k]=v}},
+      // Explicit layout-double for the inert native DOM measurement: use
+      // differently sized boxes, not a claim of actual browser metrics.
+      getBoundingClientRect(){
+        if(this.className==='pet-brief'&&this.dataset.contentOnly==='true'){
+          const summary=this.children[0]?.children.find(c=>c.className==='pet-brief-summary')?.textContent||'';
+          const compact=viewport.h<=350,scale=compact?20:22,
+            lines=compact?viewport.h<=253?1:2:viewport.h>=446?4:viewport.h>=380?3:2;
+          const room=Math.min(280,viewport.w-(compact?12:28))-43;
+          const n=Math.max(1,Math.floor(room/(compact?14:15)));
+          return {height:Math.min(lines,Math.max(1,Math.ceil(Array.from(summary).length/n)))*scale+(compact?16:18)};
+        }
+        return {height:0};
+      },
       get valueAsNumber(){return Number(this.value)},contains(el){return el===this},
       addEventListener(k,fn){this.listeners[k]=fn},querySelectorAll(){return []},
       querySelector(){return {textContent:''}},held:false,matches(){return this.held},
@@ -26,7 +40,7 @@ function fixture(){
   const window={addEventListener(k,fn){events.set(k,fn)},dispatchEvent(e){
     if(e.type==='xukong-command'){commands.push(e);return false}
     events.get(e.type)?.(e);return true}};
-  const context=vm.createContext({document:doc,window,performance:{now:()=>now},innerWidth:388,innerHeight:540,
+  const context=vm.createContext({document:doc,window,performance:{now:()=>now},innerWidth:viewport.w,innerHeight:viewport.h,
     CSS:{supports:()=>true},matchMedia:()=>({matches:false,addEventListener(){}}),sessionStorage:{getItem:k=>vault.get(k),setItem:(k,v)=>vault.set(k,v)},
     MutationObserver:class{observe(){}},Event:class{constructor(type){this.type=type}},
     CustomEvent:class{constructor(type,o){this.type=type;this.detail=o.detail}},
@@ -35,7 +49,9 @@ function fixture(){
   window.XukongTaskBriefing=context.XukongTaskBriefing;
   vm.runInContext(read('pet.js'),context);
   const api=window.XukongPet, click=id=>$(id).onclick({isTrusted:true,detail:0});
-  return {$,api,click,commands,window,doc,observe:s=>{api.render(s);api.observeHost(s)},step:ms=>{now+=ms;const fn=tick;tick=null;fn?.()}};
+  return {$,api,click,commands,window,doc,observe:s=>{api.render(s);api.observeHost(s)},
+    resize:(w,h)=>{viewport.w=context.innerWidth=w;viewport.h=context.innerHeight=h;events.get('resize')?.()},
+    step:ms=>{now+=ms;const fn=tick;tick=null;fn?.()}};
 }
 test('idle only the existing summon; actual split controls, keyboard, back and settings do not post',()=>{
   const f=fixture(),{$}=f;
@@ -1620,7 +1636,7 @@ test('real content bubble is exact-current only; private result and stale receip
 test('content-only bubble styles retain same track, wrap body and shrink only visible X',()=>{
   const css=read('pet-interaction.css');
   assert.match(css,/\.pet-brief\[data-content-only=true\] \.pet-brief-title\{display:none\}/);
-  assert.match(css,/data-content-only=true\] \.pet-brief-summary\{[\s\S]*?-webkit-line-clamp:3/);
+  assert.match(css,/data-content-only=true\] \.pet-brief-summary\{[\s\S]*?-webkit-line-clamp:4/);
   assert.match(css,/data-content-only=true\] \.pet-brief-x\{width:24px/);
   assert.match(css,/#task-briefs\{--brief-height:50px/);
 });
@@ -1642,8 +1658,8 @@ test('compact real controls keep original accessible targets and single native t
   const css=read('pet-interaction.css');
   assert.match(css,/plain-real-text=true\] #pet-shortcuts button:not\(\[hidden\]\)\{\s*width:32px;height:32px/);
   assert.match(css,/plain-real-text=true\] #pet-shortcuts button > span\{display:none!important\}/);
-  assert.match(css,/plain-real-text=true\] #panel\[data-pet-view=keyboard\] \.input-line\{\s*height:34px/);
-  assert.match(css,/plain-real-text=true\] #panel\[data-pet-view=keyboard\] #send\{\s*width:24px;height:24px/);
+  assert.match(css,/plain-real-text=true\] #panel\[data-pet-view=keyboard\] \.input-line\{\s*height:36px/);
+  assert.match(css,/plain-real-text=true\] #panel\[data-pet-view=keyboard\] #send\{\s*width:26px;height:26px/);
 });
 test('official workbench focus only exact advertised capability and trusted click, no task payload',()=>{
   const f=fixture(),{$}=f,mode={...nativeMode,dshTextReceiver:'deepseek'};
@@ -1664,6 +1680,9 @@ test('explicit read-only actual-result replay is visibly disclosed and never ena
   f.observe({...s,officialReplyVisualReplay:true});
   assert.equal(f.doc.body.dataset.officialReplyVisualReplay,'true');
   assert.equal(f.$('small-label').textContent,'本轮结果预览');
+  for(const id of ['pet-keyboard','voice','pet-tasks'])assert.equal(f.$(id).hidden,true,id);
+  f.click('summon');for(const id of ['pet-keyboard','voice','pet-tasks'])assert.equal(f.$(id).hidden,false,id);
+  f.click('summon');for(const id of ['pet-keyboard','voice','pet-tasks'])assert.equal(f.$(id).hidden,true,id);
   f.click('summon');f.click('pet-tasks');assert.equal(f.commands.length,0);
 });
 
@@ -1678,11 +1697,67 @@ test('plain real material uses original pearl relief, alpha tint and dark ink wi
   assert.match(shell,/background-color:rgb\(var\(--content-glass-palette\) \/ var\(--content-glass-tint\)\)/);
   assert.match(shell,/box-shadow:var\(--content-glass-relief\)/);
   assert.match(shell,/#pet-shortcuts button:not\(\[hidden\]\)\{[^}]*border-radius:50%/);
-  assert.match(css,/data-content-only=true\] \.pet-brief-summary\{[^}]*line-height:16px;font-size:14px/);
+  assert.match(css,/data-content-only=true\] \.pet-brief-summary\{[^}]*line-height:22px;font-size:15px/);
   assert.match(shell,/#panel\[data-pet-view=keyboard\]::before,[\s\S]*?::after\{display:none\}/);
   assert.match(shell,/#panel\[data-pet-view=keyboard\] #composer \.input-line/);
   assert.match(shell,/\[data-plain-real-text=true\]\[data-official-reply-visual-replay=true\] #pet-shortcuts #stop\{display:none!important\}/);
   assert.equal(shell.split('\n').filter(line=>/#stop\{[^}]*display:none/.test(line)).length,1);
   assert.match(shell,/@media\(prefers-reduced-transparency:reduce\)/);
   assert.match(shell,/@media\(forced-colors:active\)/);
+});
+
+test('content cards reserve actual differing heights with one track, three fixed max and safe viewport reflow',()=>{
+  const f=fixture(),parent=f.$('task-briefs'),terminal=['accepted','handoff','sdk_received','model_step','text_formed','reply'];
+  const short='短答复。',long='这是虚构的材料测试，用来核对实际轨道中长句的文字排版与空间，并检查不同高度的气泡不会彼此遮挡。';
+  for(let n=1;n<=4;n++){
+    f.observe(plainOfficialState(terminal,n%2?long:short,n,{...nativeTask,taskId:String(n).repeat(32)}));
+  }
+  assert.equal(parent.dataset.variableCards,'true');
+  assert.equal(parent.children.length,3);assert.equal(f.doc.body.children.length,0,'size probe removed synchronously');
+  function fit(rail,gap){
+    const items=parent.children.slice().sort((a,b)=>rise(a)-rise(b));
+    for(let j=0;j<items.length;j++){
+      const h=items[j].getBoundingClientRect().height;
+      assert.ok(rise(items[j])+h<=rail+.03);
+      if(j)assert.ok(rise(items[j])-rise(items[j-1])>=items[j-1].getBoundingClientRect().height+gap-.03);
+    }
+  }
+  // Older exact results may become the shorter honest historical label.
+  fit(340,8);const last=parent.children.at(-1);
+  assert.equal(last.dataset.fixed,'true');f.step(20000);assert.ok(parent.children.includes(last));
+  f.resize(260,340);fit(228,6);
+  parent.children[0].children[1].onclick({isTrusted:true});
+  assert.equal(parent.children.length,3);fit(228,6);assert.equal(f.commands.length,0);
+  const css=read('pet-interaction.css');
+  assert.match(css,/#task-briefs\[data-variable-cards=true\]\{[^}]*width:min\(286px,calc\(100vw - 28px\)\)/);
+  assert.match(css,/\.pet-brief\[data-content-only=true\]\{[^}]*width:max-content;max-width:min\(280px,calc\(100vw - 28px\)\);height:auto/);
+  assert.match(css,/data-content-only=true\] \.pet-brief-x\{[^}]*position:absolute;right:3px;top:3px/);
+});
+test('current long literal result follows any older temporary card, fits the rail and does not get cut to a label',()=>{
+  const f=fixture(),p=f.$('task-briefs'),working=['accepted','handoff','sdk_received','model_step'];
+  const long='虚构的较长答复是一段用于测试中文字排版的句子，应该在真实原生气泡空间内完全可读，而且不能重叠其他通知。';
+  f.observe(plainOfficialState(working));f.step(1600);
+  f.observe(plainOfficialState([...working,'text_formed','reply'],long));
+  for(let i=0;i<15&&!p.children.some(c=>c.dataset.fixed==='true');i++)f.step(400);
+  const result=p.children.find(c=>c.dataset.fixed==='true');assert.ok(result);
+  assert.equal(result.children[0].children[1].textContent,long);
+  assert.ok(result.getBoundingClientRect().height>=84);
+  const rows=p.children.slice().sort((a,b)=>rise(a)-rise(b));
+  for(let j=1;j<rows.length;j++)assert.ok(rise(rows[j])-rise(rows[j-1])>=rows[j-1].getBoundingClientRect().height+8-.03);
+  assert.equal(f.commands.length,0);
+});
+test('real short editor has neutral placeholder, disabled empty send and clears only an old optional mic hint',()=>{
+  const f=fixture(),{$}=f,mode={...nativeMode,dshTextReceiver:'deepseek',voice:{available:false,active:false,stage:'off',hint:'本机语音未配置，麦克风未开启。'}};
+  f.observe(mode);f.click('summon');f.click('voice');assert.equal($('voice-card').hidden,false);
+  f.click('pet-keyboard');assert.equal($('voice-card').hidden,true);
+  assert.equal($('message').attrs.placeholder,'输入内容');assert.equal($('send').disabled,true);
+  $('message').value='  ';$('message').listeners.input();assert.equal($('send').disabled,true);
+  $('message').value='虚构文字';$('message').listeners.input();assert.equal($('send').disabled,false);
+  f.observe(mode);assert.equal($('voice-card').hidden,true);
+  f.click('voice');assert.equal($('voice-card').hidden,false,'explicit mic click remains visible inside editor');
+  assert.equal(f.commands.length,0);
+  const html=read('index.html'),css=read('pet-interaction.css');
+  assert.match(html,/class="send-up" d="M9 14V4m-4 4 4-4 4 4"/);
+  assert.match(css,/#send\{[^}]*display:grid;place-items:center;[^}]*background:transparent!important;border:0/);
+  assert.match(css,/#send:disabled\{color:#706d71/);
 });

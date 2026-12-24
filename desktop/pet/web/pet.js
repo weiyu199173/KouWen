@@ -184,10 +184,11 @@
   function textOnlyMode(enabled,receiver,teamMode,voiceTeam=false){
     const fixture=enabled&&receiver==='local_fixture',team=enabled&&['local_fixture','deepseek'].includes(receiver)&&teamMode===true;
     voiceTeam=voiceTeam&&team&&fixture;
+    $('message').setAttribute('placeholder',plainRealMode&&enabled&&receiver==='deepseek'&&!team?'输入内容':
+      enabled?(voiceTeam?'DSH 本机语音虚构演练':team?(fixture?'DSH 本机团队虚构演练':'DSH 本轮已授权团队目标'):fixture?'DSH 本机虚构测试文字':'DSH 文字（发送至 DeepSeek）'):'想让我帮你做什么？');
     if(enabled===nativeDshTextOnly&&fixture===nativeDshFixture&&team===nativeDshTeam&&voiceTeam===nativeDshVoiceTeam)return;
     nativeDshTextOnly=enabled;nativeDshFixture=fixture;nativeDshTeam=team;nativeDshVoiceTeam=voiceTeam;
     const note=voiceTeam?voiceTeamNotice:team?(fixture?teamNotice:teamCloudNotice):fixture?fixtureNotice:textOnlyNotice;
-    $('message').setAttribute('placeholder',enabled?(voiceTeam?'DSH 本机语音虚构演练':team?(fixture?'DSH 本机团队虚构演练':'DSH 本轮已授权团队目标'):fixture?'DSH 本机虚构测试文字':'DSH 文字（发送至 DeepSeek）'):'想让我帮你做什么？');
     $('message').setAttribute('title',enabled?note:'');
     const field=$('composer-status');
     if(enabled&&(!field.textContent||[textOnlyNotice,fixtureNotice,teamNotice,teamCloudNotice,voiceTeamNotice].includes(field.textContent)))put('composer-status',note);
@@ -419,7 +420,9 @@
     $('pet-keyboard').hidden=!shortcuts||localRecognition||naturalRecognition;
     $('pet-keyboard').setAttribute('aria-expanded',String(petView==='keyboard'&&!$('panel').hidden));
     $('voice').hidden=!shortcuts&&!voiceActive&&!dockVoice;
-    $('pet-tasks').hidden=localRecognition||!shortcuts&&!queuedBriefs&&!stopVisible;
+    // Ordinary official workbench is a user-opened shortcut, not the old
+    // persistently exposed task-list/count. Safety Stop remains independent.
+    $('pet-tasks').hidden=localRecognition||(plainRealMode?!shortcuts:!shortcuts&&!queuedBriefs&&!stopVisible);
     $('stop').hidden=!stopVisible;
     const tasks=$('pet-tasks');
     const taskName=plainRealMode?(officialWorkbenchAvailable?'打开官方工作台':'工作台（请手动切换）'):'任务面板';
@@ -450,6 +453,13 @@
     if(mode==='settings'&&['awaiting_approval','stopping'].includes(phase)){mode='detail';}
     detailCardKey=null;paintBoundDetail();
     const old=petView;
+    // Opening the text-only editor dismisses only a previous optional
+    // "mic not configured" hint. A fresh mic click still shows it, and
+    // no real active / closing / unknown microphone warning is hidden.
+    if(plainRealMode&&mode==='keyboard'&&micConfigured===false&&showMicUnavailable&&
+       $('voice-status').textContent===micUnavailableHint){
+      showMicUnavailable=false;put('voice-status','');$('voice-feedback').hidden=$('voice-status').hidden=true;
+    }
     if(old!==mode){
       if(old==='tasks')clearHistoryPage();
       invalidateDraftTransfer();invalidateReviewHint();invalidateReviewPress();invalidateMonitorPress();
@@ -565,8 +575,32 @@
   // above that region and follow one continuous route. No independent
   // temporary slots. Metrics match the responsive original shell CSS.
   const briefMetrics=()=>innerHeight<=350?
-    {h:33,gap:6,step:39,distance:117,max:195}:
-    {h:50,gap:8,step:58,distance:174,max:290};
+    {h:33,gap:6,step:39,distance:117,max:195,
+      rail:Math.min(228,Math.max(132,innerHeight-68)),cap:innerHeight<=253?36:56}:
+    {h:50,gap:8,step:58,distance:174,max:290,
+      rail:Math.min(340,innerHeight-112),cap:innerHeight>=446?106:innerHeight>=380?84:62};
+  // Measure only the current bounded display string. The inert probe is
+  // outside #task-briefs (the native hit-shape query), never a fourth
+  // visible card, and is removed synchronously. No history or receipt.
+  let nextBriefMeasure=null;
+  function plainBriefHeight(card,summary,m){
+    if(!card.plainText)return m.h;
+    const stamp=innerWidth+':'+innerHeight;
+    if(nextBriefMeasure?.key===card.key&&nextBriefMeasure.summary===summary&&nextBriefMeasure.stamp===stamp)
+      return nextBriefMeasure.h;
+    const probe=document.createElement('article'),main=document.createElement('div'),body=document.createElement('span');
+    probe.className='pet-brief';probe.dataset.contentOnly='true';probe.setAttribute('aria-hidden','true');
+    probe.style.setProperty('visibility','hidden');probe.style.setProperty('pointer-events','none');
+    main.className='pet-brief-main';body.className='pet-brief-summary';body.textContent=summary;
+    main.append(body);probe.append(main);document.body.append(probe);
+    let h=m.cap;
+    try{
+      const actual=probe.getBoundingClientRect?.().height;
+      if(Number.isFinite(actual)&&actual>0&&actual<=m.cap+.5)h=Math.ceil(actual);
+    }finally{document.body.removeChild(probe);}
+    nextBriefMeasure={key:card.key,summary,stamp,h};
+    return h;
+  }
   const reducedBriefMotion=()=>document.body.dataset.appearanceReduce==='true'||
     matchMedia('(prefers-reduced-motion: reduce)').matches;
   function paintBriefs(frameOnly=false){
@@ -575,7 +609,29 @@
     const hold=document.hidden||!$('panel').hidden||parent.matches(':hover, :focus-within');
     const m=briefMetrics(),reduced=reducedBriefMotion();
     let v=briefModel.view(now,{hold}),structural=false;
-    const planned=new Map();
+    const variable=plainRealMode||v.visible.some(c=>c.plainText)||v.next?.plainText===true||
+      v.blockedFixed?.plainText===true;
+    if(parent.dataset.variableCards!==String(variable))parent.dataset.variableCards=String(variable);
+    const planned=new Map(), stamp=innerWidth+':'+innerHeight;
+    const tall=c=>variable?plainBriefHeight(c,bubbleSummary(c),m):m.h;
+    const topLimit=h=>variable?m.rail-h:m.max;
+    const extent=r=>(variable?r.h:m.h)+m.gap;
+    const travel=(y,h)=>variable?Math.max(0,Math.min(m.distance,topLimit(h)-y)):m.distance;
+    // Refit only when content/viewport changes (not per frame). Existing
+    // fixed cards stay at their position unless an actual size change
+    // would otherwise create overlap or clip a card at the rail edge.
+    function fitRows(){
+      if(!variable)return;
+      const rows=[...briefNodes.values()].sort((a,b)=>a.rise-b.rise);
+      let floor=0;
+      for(const r of rows){r.rise=Math.max(r.rise,floor);floor=r.rise+extent(r);}
+      let front=m.rail+m.gap;
+      for(const r of rows.slice().reverse()){
+        const limit=front-extent(r);
+        if(r.rise>limit){r.rise=Math.max(0,limit);r.origin=Math.min(r.origin,r.rise);}
+        front=r.rise;
+      }
+    }
     function reconcile(cards){
       const live=new Set(cards.map(c=>c.key));
       for(const [key,row] of briefNodes){
@@ -602,7 +658,7 @@
           close.textContent='×';close.setAttribute('aria-label','关闭简报，不取消任务');
           close.onclick=e=>{if(e.isTrusted){briefModel.dismiss(key,performance.now());paintBriefs()}};
           item.append(main,close);parent.append(item);
-          row={item,title,summary,rise:birth,origin:birth,progress:c.progress,fixed:c.fixed};
+          row={item,title,summary,rise:birth,origin:birth,progress:c.progress,fixed:c.fixed,h:tall(c),stamp};
           briefNodes.set(key,row);structural=true;
         }
         if(row.fixed!==c.fixed){
@@ -615,8 +671,11 @@
         }
         const label=c.plainText?'':bubbleTitle(c),summary=bubbleSummary(c);
         if(row.title.textContent!==label){row.title.textContent=label;structural=true;}
-        if(row.summary.textContent!==summary){row.summary.textContent=summary;structural=true;}
+        if(row.summary.textContent!==summary||row.stamp!==stamp){
+          row.summary.textContent=summary;row.h=tall(c);row.stamp=stamp;structural=true;
+        }
       }
+      if(structural)fitRows();
       // Front to back on the single track. A faster front can only increase
       // separation. If a real temporary-to-fixed result becomes stationary,
       // the following cards never pass through it. No catch-up jump after
@@ -627,8 +686,9 @@
       for(const {c,row} of ordered){
         const delta=c.fixed||reduced?0:Math.max(0,c.progress-row.progress);
         if(!c.fixed){
-          const ceiling=Math.min(m.max,row.origin+m.distance,front-m.step);
-          row.rise=Math.max(row.rise,Math.min(row.rise+delta*m.distance,ceiling));
+          const distance=travel(row.origin,row.h);
+          const ceiling=Math.min(topLimit(row.h),row.origin+distance,front-extent(row));
+          row.rise=Math.max(row.rise,Math.min(row.rise+delta*distance,ceiling));
         }
         row.progress=c.progress;front=row.rise;
         const move=(-row.rise).toFixed(2)+'px',alpha=(c.fixed?1:1-.96*c.progress).toFixed(3);
@@ -637,31 +697,34 @@
       }
     }
     function birthPosition(card){
-      const rows=[...briefNodes.values()];
-      const disjoint=y=>rows.every(r=>Math.abs(r.rise-y)>=m.step-.00001);
+      const rows=[...briefNodes.values()], h=tall(card);
+      const step=h+m.gap;
+      const disjoint=y=>y<=topLimit(h)+.00001&&rows.every(r=>
+        y+step<=r.rise+.00001||y>=r.rise+extent(r)-.00001);
+      const parking=variable?[0,...rows.map(r=>r.rise+extent(r))].sort((a,b)=>a-b):[0,m.step,2*m.step];
       if(card.fixed){
         // Fill the genuine lower vacant parking position, never a hole in
         // the moving stream. A fixed card cannot cut in front of a flyer.
         const lowestFlow=Math.min(Infinity,...rows.filter(r=>!r.fixed).map(r=>r.rise));
-        for(const y of [0,m.step,2*m.step]){
-          if(y+m.step<=lowestFlow+.00001&&disjoint(y))return y;
+        for(const y of parking){
+          if(y+step<=lowestFlow+.00001&&disjoint(y))return y;
         }
         return null;
       }
       // When only transients exist, all are born at exactly zero; a parked
       // fixed region reserves the lower space and changes only NEW births.
-      const origin=Math.max(0,...rows.filter(r=>r.fixed).map(r=>r.rise+m.step));
-      if(!reduced&&origin+m.distance>m.max+.00001)return null;
+      const origin=Math.max(0,...rows.filter(r=>r.fixed).map(r=>r.rise+extent(r)));
+      if(!reduced&&(variable?travel(origin,h)<m.gap:origin+m.distance>m.max+.00001))return null;
       if(reduced){
         // Accessibility mode is intentionally stationary ordered positions
         // rather than moving cards stacked at one common point.
-        for(const y of [origin,origin+m.step,origin+2*m.step]){
-          if(y<=m.max&&disjoint(y))return y;
+        for(const y of variable?[origin,...parking.filter(y=>y>=origin)]:[origin,origin+m.step,origin+2*m.step]){
+          if(disjoint(y))return y;
         }
         return null;
       }
       const tail=Math.min(Infinity,...rows.filter(r=>!r.fixed).map(r=>r.rise));
-      return tail>=origin+m.step-.00001&&disjoint(origin)?origin:null;
+      return tail>=origin+step-.00001&&disjoint(origin)?origin:null;
     }
     reconcile(v.visible);
     // No fourth node, including departure. The model verifies the exact next
@@ -676,8 +739,8 @@
         // actual vacant lower fixed position may show the already-observed
         // later fixed event of this exact turn. Earlier milestones stay in
         // the queue at their original lifetime, never silently evicted.
-        const origin=Math.max(0,...[...briefNodes.values()].filter(r=>r.fixed).map(r=>r.rise+m.step));
-        if(origin+m.distance>m.max+.00001){
+        const origin=Math.max(0,...[...briefNodes.values()].filter(r=>r.fixed).map(r=>r.rise+extent(r)));
+        if(variable?travel(origin,tall(candidate))<m.gap:origin+m.distance>m.max+.00001){
           const parking=birthPosition(v.blockedFixed);
           if(parking!==null){candidate=v.blockedFixed;birth=parking;blocked=true;}
         }
@@ -689,6 +752,7 @@
       if(!admitted){planned.delete(key);break;}
       v=briefModel.view(now,{hold});reconcile(v.visible);
     }
+    if(!v.next)nextBriefMeasure=null;
     const hidden=!$('panel').hidden||v.visible.length===0;
     structural=structural||queuedBriefs!==v.queued||parent.hidden!==hidden;
     queuedBriefs=v.queued;
@@ -736,6 +800,7 @@
   }
   function hostObservation(snapshot){
     if(!briefModel)return;
+    nextBriefMeasure=null;
     const nextHistory=window.XukongTaskBriefing.historyFact(snapshot.dshTaskHistory);
     if(persistedHistory?.scope!==nextHistory?.scope||!nextHistory)
       clearHistoryPage(!persistedHistory&&!historyPage&&!historyRequest?historyNote:'');
@@ -883,7 +948,8 @@
     const {enabled,busy,proposal,active,reply}=mock;
     $('external-tools').hidden=!enabled;
     $('message').readOnly=Boolean(proposal||active);
-    $('send').disabled=Boolean(proposal||active||textAttempt||mockAttempt?.kind==='external_request');
+    $('send').disabled=Boolean(proposal||active||textAttempt||mockAttempt?.kind==='external_request'||
+      plainRealMode&&!$('message').value.trim());
     $('external-approval').hidden=!proposal;
     $('external-active').hidden=!active;
     $('external-busy').hidden=!busy;
@@ -1443,6 +1509,7 @@
       if(outcome==='accepted'){
         if(composerRevision===attempt.revision&&input.value===attempt.raw){
           input.value='';
+          if(plainRealMode)mockElements();
           composerVoice=composerDsh=composerDraftDsh=null;
           composerDshBound=false;
           composerRevision++;
@@ -1569,6 +1636,7 @@
     composerVoice=null;
     if(!composerInput.value){composerDsh=composerDraftDsh=null;composerDshBound=false;}
     else if(!composerDshBound){composerDsh=dshTask;composerDshBound=true;}
+    if(plainRealMode)mockElements();
   }
   const composerInput=$('message');
   // Chromium emits beforeinput(insertLineBreak) for Enter even when
@@ -1900,7 +1968,7 @@
   for(const m of [systemMotion,systemContrast,systemTransparency])m.addEventListener?.('change',()=>applyAppearance());
   new MutationObserver(()=>applyAppearance()).observe($('summon'),{attributes:true,attributeFilter:['data-orb-ready']});
   applyAppearance();
-  window.addEventListener('resize',place);
+  window.addEventListener('resize',()=>{place();paintBriefs();});
   function prepareOrderNumber(candidateId) {
     if(typeof candidateId!=='string'||!/^(A-017|B-025|C-031|D-048|E-052|F-063)$/.test(candidateId))return null;
     const input=$('message'), life=composerLife, revision=composerRevision;
