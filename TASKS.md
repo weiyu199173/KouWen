@@ -25,6 +25,8 @@
 
 **本轮通用自然语音 → 原 DSH 准备（07:55确认目标，正式验收不变）：** [3ffa6594](https://github.com/weiyu199173/KouWen/commit/3ffa6594834a3d03839eb7a76a20faacca7cafad) 原 Host、锁版官方 DSH 与同原生宠，真实公开合成 KWS/ASR、真实 SDK/官方可选 Search 通过本机自有 TLS 回环；模型替身先创作直答、后动态搜索及同根改口，原事件/原三泡和详情验证；两类旧回执（Search在途、末Messages在途）被拒，Stop本地待命。本次独立测试入口仅明示一根最多三完整轮，真实模型/公共Search另行具体批准（6M/3S实际尝试、无系统输入/屏/其他工具）；Stop后结束本批外部任务准入，正式跨根继续另验：已增[f1f3701 隔离多根接缝](docs/experiments/PREP-NATIVE-VOICE-NEXT-ROOT-20261224.md)，仅合成可信声源+本机真实SDK/替身TLS，旧首验一根不变。本人醒后自由出题、实际喊名、真实模型理解和完成/改口回执可见验收；不预设类别，既有天气挂件仅回归。见[完整证据与未测](docs/experiments/PREP-NATIVE-NATURAL-DSH-20261224.md)。
 
+**10:22 父风险确认事实契约：** [专项](docs/experiments/PREP-NATIVE-PARENT-RISK-CONFIRMATION-20261224.md)仅内部explicit一次不可复用、原Host/profile/owner/风险呈现/所选期限；档案替换红修12/12及独审13/13。无真实入口，不能把事实当授权；下一实际原可信native本人风险确认及原source start前绑票，真实Scope/器件许可仍独立，不扩大3ffa或正式验收。
+
 **09:57 原linked source软件寿命见证：** [专项](docs/experiments/PREP-ORIGINAL-LINKED-SOURCE-LIFETIME-20261224.md) 5+85=90受控，原真实claim+Scope/BoundScreen生命周期可区分context尚持有/closing/closed/unknown，不用终态冒充源释放。额外cancel补例未验，真实父风险授权仍无对应可信源，必须原明确本人授权、真实start前绑定、原私页与独立核验整链另接，未开放真实设备或阶段。
 
 **09:55 可选Team原历史/同轨气泡受控合链：** [原Host/SQLite/原JS模拟DOM](docs/experiments/PREP-NATIVE-VOICE-TEAM-HISTORY-UI-20261224.md) 已锁SDK 1+7 POST确切同根，旧历史独立source兼容，新两修订真实树。独立11/11；已修手动X空槽因高位固定致终态永久卡住，不淘汰旧fixed，峰3、X0命令。阶段仍未验真人/真实桌面，3ffa首验不变，下一步优先真实本人自由出题；真实视觉/输入须独立授权与原Scope、真实source等剩余接缝。
