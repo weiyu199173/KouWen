@@ -207,7 +207,7 @@ class RiskCardQA:
             self._exit_on_unknown()
             return False
         except Exception:
-            self._timer=None;self._outcome="unavailable";self._retire_presenter();return False
+            self._timer=None;self._outcome="unavailable";self._retire_presenter();self._exit_on_unknown();return False
 
     def close(self):
         # Called by original native owner finally (and QA runner as backup).
