@@ -26,3 +26,25 @@ node --test desktop/pet/tests/test_native_voice_team_history_briefs_independent.
 ```
 
 先用精确冻结生产代码跑上述不依赖 SDK 的最小组，保留失败而不修改验收阈值。合成原 DOM 与合成净化历史不是实际原生窗口、真人语音、真实模型或实际费用；A实际原Host新source快照另行核对。云环境本阶段再度 offline，尚无实际运行结论，不为此重新搭667锁包。
+
+## 第一次精确候选独审及真实 DOM 几何反例
+
+生产候选 `a60d55ddd25f2a3b07ee4f835d9cc945924fa4df`（tree `778b6f62471729ba831e6ff575047213b6acb55c`）。独立临时 archive 原精确 Git 树，逐 blob 核：
+- task_history.py `b5debdd78b6a0095dce3b9076ba72c1b10780d20`
+- host.py `f2492b2f706f311f9aec58ba4aae9ed67ffec6ea`
+- task-briefing.js `b3ed5f28ee6478fcdbbdf6793b06942d6886c884`
+- pet.js `4e969a8b74a482547aa0492855e9e44a0b3d17dc`
+- 独立Python `a75126ef4636a0c8f04d221e27519ec758e3b3c1`、Node `71e4b328552a3b572520f95a9109555bd2909853`（原冻结测试未改）。
+
+实际云 Python 3.12.16 / Node 24.24.0，不装SDK、不真实API或设备。SQLite **4/4**（0.021s）通过；Node **6/7**（177ms），唯一真实原 split-DOM 逻辑 red：
+`original pet DOM opens correct historical and current details; X only dismisses a notice`
+在明确 X 一个旧 fixed 后，54秒模拟时钟仍 `assert(current&&currentRoot)` 失败。其他纯投影、源/终态负例、最多3状态和0/0原DOM详情均通过。保留原失败，不把 10/11 当全部通过。
+
+一次定向诊断同生产源码：原旧task、第1轮旧root、第2轮新task三个fixed。明确 X 旧task 后，已真实移除；再推进54秒，原测试DOM只存在以下2个节点：
+- 旧 root rev1，fixed Y=-58px
+- 新 task-complete rev2，fixed Y=-116px
+- 原任务列表提示3条待显示；新root未可见；派发命令0。
+
+这不是要求第四条气泡同时出现。所需旧root+新task+新root合计恰3；原共轨 birth 要从最高fixed+58=174起，174+distance174>max290，非固定前序无法生入，终态仍受原顺序门阻塞并永久排队。用户已认可不能为显示新终态而自动淘汰旧fixed。
+
+另唯一获准双X对照：再明确 X 剩余旧root rev1，推进54秒，实际只剩新task-complete rev2 fixed Y=-116；队列仍3、新root仍不可见、派发命令0。由此不是旧固定全满而是固定区低位空洞几何死锁。主控指示主线窄修原共享队列；不能靠擅自关闭当前或旧提示、降≤3/真实顺序、提前终态伪造来绕过。正式独立 Node 测试保留原断言及精确 blob，待修后对原11组复验；不动用户原生窗口。 
