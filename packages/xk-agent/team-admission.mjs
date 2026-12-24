@@ -28,14 +28,15 @@ const knownBlock=(b)=>{
 const validTools=tools=>Array.isArray(tools)&&tools.length===allowed.size&&
   new Set(tools.map(t=>t?.name)).size===allowed.size&&tools.every(t=>allowed.has(t?.name))
 export function createTeamAdmission(grant,{clock=()=>performance.now(),publish=()=>{}}={}){
+  const voiceFixture=grant?.source==='dsh_voice_team_fixture'
   if(!ownKeys(grant,['source','receiver','consent','grantId','owner','rootSessionId','maxStreams','maxSessions','maxSpawnAttempts','maxTaskCreates',
     'maxToolCalls','durationMs','maxBytesPerStream'])||
-    !((grant.source==='dsh_local_fixture'&&grant.receiver==='loopback'&&grant.consent==='fictional')||
+    !(((grant.source==='dsh_local_fixture'||voiceFixture)&&grant.receiver==='loopback'&&grant.consent==='fictional')||
       (grant.source==='deepseek_team'&&grant.receiver==='https://api.deepseek.com/anthropic'&&grant.consent==='exact-local-goal-and-cost'&&grant.maxSpawnAttempts===2))||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(grant.grantId)||
     !sameOwner(grant.owner)||!/^session-[a-f0-9]{32}$/.test(grant.rootSessionId)||
-    !bounded(grant.maxStreams,1,20)||grant.maxSessions!==3||
-    !bounded(grant.maxSpawnAttempts,1,3)||grant.maxTaskCreates!==2||
-    !bounded(grant.maxToolCalls,1,64)||!bounded(grant.durationMs,1000,60000)||
+    !bounded(grant.maxStreams,1,voiceFixture?10:20)||grant.maxSessions!==(voiceFixture?2:3)||
+    !(voiceFixture?grant.maxSpawnAttempts===1:bounded(grant.maxSpawnAttempts,1,3))||grant.maxTaskCreates!==(voiceFixture?1:2)||
+    !bounded(grant.maxToolCalls,1,voiceFixture?32:64)||!bounded(grant.durationMs,1000,60000)||
     !bounded(grant.maxBytesPerStream,4096,262144)||typeof clock!=='function'||typeof publish!=='function')
     throw Error('Invalid local Team capability')
   const limit=Object.freeze({...grant,owner:Object.freeze({...grant.owner})})
