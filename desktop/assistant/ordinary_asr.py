@@ -105,7 +105,8 @@ def _decode(response,frames):
             or not 1<=len(v["request_id"])<=128 or not v["request_id"].isascii()
             or not all(c.isalnum() or c in "_-" for c in v["request_id"])
             or type(v["duration_ms"]) is not int or v["duration_ms"]!=frames*30
-            or not _text(v["text"])):return None,"protocol_invalid"
+            or not _text(v["text"])
+            or any("offline-fixture-asr" in v[key] for key in ("request_id","text"))):return None,"protocol_invalid"
     return (v["request_id"],v["text"]),None
 
 
@@ -148,6 +149,13 @@ class MemoryAsrHTTP:
             self._closed=True;return True
 
 
+def owned_asr_transport(transport):
+    # Deliberately exact classes, not arbitrary injected network adapters.
+    # Lazy import avoids a module cycle around the shared canonical builder.
+    from .ordinary_asr_wire import LoopbackAsrHTTP
+    return type(transport) in (MemoryAsrHTTP,LoopbackAsrHTTP)
+
+
 class OrdinaryASRFixture:
     """Single bounded ordinary ASR batch. All audio remains in this process.
 
@@ -162,7 +170,7 @@ class OrdinaryASRFixture:
                  max_attempts=4,max_upload_frames=MAX_UPLOAD_FRAMES,
                  max_rounded_seconds=MAX_ROUNDED_SECONDS,preview=False):
         now=time.monotonic()
-        if (type(transport) is not MemoryAsrHTTP or any(x is None for x in (owner,source,epoch))
+        if (not owned_asr_transport(transport) or any(x is None for x in (owner,source,epoch))
                 or not all(callable(f) for f in (current,activity_current,snapshot_current,retire_ingress))
                 or type(deadline) not in (int,float) or not math.isfinite(deadline)
                 or not now<deadline<=now+MAX_SECONDS or type(preview) is not bool
@@ -341,7 +349,13 @@ class OrdinaryASRFixture:
             # Source, epoch and exact immutable receipt checked again after
             # reservation, before the only possible observation at receiver.
             if not self._snapshot_live(snapshot):return None
-            try:response=self._transport.post(self._lease,request)
+            try:
+                if type(self._transport) is MemoryAsrHTTP:
+                    response=self._transport.post(self._lease,request)
+                else:
+                    response=self._transport.post(self._lease,request,
+                        before_send=lambda:self._snapshot_live(snapshot),receipt_current=self._ready,
+                        deadline=self._deadline)
             except Exception:self._fail("unknown_io");return None
             if response is None:self._fail("unknown_io");return None
             if not self._ready():return None

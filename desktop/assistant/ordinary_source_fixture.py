@@ -12,7 +12,7 @@ from desktop.voice.continuous import ContinuousSpeechSource,OrderedSpeechMark
 from desktop.voice.ordered_audio_fixture import UtteranceSnapshot
 from .continuous_voice import ContinuousFixtureSession
 from .dsh import DshGateway
-from .ordinary_asr import BatchSnapshot,MemoryAsrHTTP,OrdinaryASRFixture,FRAME_BYTES
+from .ordinary_asr import BatchSnapshot,OrdinaryASRFixture,FRAME_BYTES,owned_asr_transport
 
 
 class OrdinarySourceFixture:
@@ -25,7 +25,7 @@ class OrdinarySourceFixture:
     def __init__(self,source,token,session,transport,*,fixture_only=False,deadline,preview=False):
         if (fixture_only is not True or type(source) is not ContinuousSpeechSource
                 or type(session) is not ContinuousFixtureSession
-                or type(transport) is not MemoryAsrHTTP or source.read_mode!="ordered_pcm"
+                or not owned_asr_transport(transport) or source.read_mode!="ordered_pcm"
                 or session.evidence!="ordered_pcm" or session.mode!="chat"
                 or session.natural_dsh is not True or session.local_only is not False
                 or type(preview) is not bool or source._clock is not time.monotonic
