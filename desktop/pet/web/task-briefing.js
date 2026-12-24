@@ -605,6 +605,8 @@
   const keyOf=(scope,r)=>[scope,r.taskId,r.revision,r.turn].join(':');
   function historyFact(h){
     if(!h||h.schema!==1||!isId(h.scope,ID32)||typeof h.hasMore!=='boolean'||!Array.isArray(h.records)||h.records.length>20)return null;
+    const cursor=Object.hasOwn(h,'cursor')?h.cursor:undefined;
+    if(Object.hasOwn(h,'cursor')&&(!h.hasMore||!h.records.length||!isId(cursor,ID32)))return null;
     const records=[],seen=new Set(),ordinals=new Set();let last=Infinity;
     for(const r of h.records){
       if(!r||!isRevision(r.ordinal)||r.ordinal>=last||ordinals.has(r.ordinal)||!isId(r.taskId,ID32)||
@@ -642,7 +644,7 @@
         receiver:r.receiver,status:r.status,events:[...r.events],team,observedAt:r.observedAt,...(voice?{teamSource:voiceTeamSource}:{})});
       last=r.ordinal;seen.add(key);ordinals.add(r.ordinal);
     }
-    return {scope:h.scope,records,hasMore:h.hasMore};
+    return {scope:h.scope,records,hasMore:h.hasMore,...(cursor===undefined?{}:{cursor})};
   }
   const historicalTeam=r=>r.kind==='team'&&(r.teamSource!==voiceTeamSource||!!(r.team?.children.length||r.team?.teamTasks.length));
   function historyTitle(r){

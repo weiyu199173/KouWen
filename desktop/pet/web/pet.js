@@ -171,7 +171,7 @@
   const briefNodes=new Map();
   let briefFrame=null;
   let detailCardKey=null, detailEvidence=null, teamDetailSignature='';
-  let persistedHistory=null,historySelected=null;
+  let persistedHistory=null,historySelected=null,historyPage=null,historyRequest=null,historyNote='';
   const teamRootNames={'awaiting-receipt':'待本机收件','received':'已收本机请求','working':'主智能体工作中',
     reviewing:'主智能体汇总中','settled':'本机演练已汇总','unconfirmed':'整树结果未核实','withdrawn-locally':'本机已撤回'};
   const childStates={created:'官方子会话已创建；尚不证明工作',working:'模型步骤进行中',
@@ -276,6 +276,7 @@
     detailCardKey=null;paintBoundDetail();
     const old=petView;
     if(old!==mode){
+      if(old==='tasks')clearHistoryPage();
       invalidateDraftTransfer();invalidateReviewHint();invalidateReviewPress();invalidateMonitorPress();
       if(old==='detail'&&mode!=='settings'&&!$('panel').hidden)window.XukongTaskReview?.leaveDshPreview?.();
     }
@@ -304,23 +305,62 @@
     ' · '+nativeTextSummary.summary:'')+' · 本窗 '+c.ordinal+(c.revision===null?'':' / 修订 '+c.revision);
   const sameHistoryRecord=(a,b)=>a?.kind==='dsh'&&a.taskId===b.taskId&&a.revision===b.revision&&a.turn===b.turn&&
     (a.teamSource??null)===(b.kind==='team'?b.teamSource||(b.receiver==='local_fixture'?'dsh_local_fixture':'deepseek_team'):null);
+  const shownHistory=()=>historyPage||persistedHistory;
+  const historyPaneOpen=()=>split&&petView==='tasks'&&!$('panel').hidden&&!document.hidden;
+  function clearHistoryPage(note=''){
+    const changed=historyPage!==null||historyRequest!==null||historySelected!==null||historyNote!==note;
+    historyPage=historyRequest=historySelected=null;historyNote=note;
+    if(changed&&split){
+      listSignature='';$('task-history-detail').hidden=true;put('task-history-detail','');
+    }
+  }
+  function olderHistory(){
+    const current=shownHistory(),button=$('task-history-more');
+    if(!historyPaneOpen()||!document.hasFocus()||historyRequest||!current?.cursor||!current.hasMore||
+       current.scope!==persistedHistory?.scope||!current.records.length||!button||button.disabled)return;
+    const request=historyRequest={scope:current.scope,cursor:current.cursor,anchor:current.records.at(-1).ordinal};
+    historySelected=null;historyNote='正在核对更早本机记录。';$('task-history-detail').hidden=true;put('task-history-detail','');paintBriefs();
+    const finish=(outcome,result)=>{
+      if(historyRequest!==request)return true;
+      if(!historyPaneOpen()||!document.hasFocus()||persistedHistory?.scope!==request.scope){
+        clearHistoryPage();paintBriefs();return true;
+      }
+      const page=outcome==='accepted'?window.XukongTaskBriefing.historyFact(result):null;
+      const valid=!!(page&&page.scope===request.scope&&page.records.length&&page.records[0].ordinal<request.anchor&&
+                    (!page.hasMore||page.cursor));
+      if(!valid){
+        // No kept stale page or stale selected detail on any failed read.
+        persistedHistory=null;
+        clearHistoryPage('更早记录暂不可核对；请核对最近记录后重新选择。');
+      }else{
+        historyRequest=null;historyPage=page;historySelected=null;historyNote='';
+        listSignature='';
+      }
+      paintBriefs();
+      if(button.hidden&&document.activeElement===button)$('task-list-title').focus?.({preventScroll:true});
+      return valid;
+    };
+    if(!command('dsh_history_page',{scope:request.scope,cursor:request.cursor},finish))finish('unknown',null);
+  }
   function paintHistoryDetail(){
     if(!historySelected)return;
-    const row=persistedHistory?.records.find(r=>r.key===historySelected);
+    const row=shownHistory()?.records.find(r=>r.key===historySelected);
     if(!row){historySelected=null;$('task-history-detail').hidden=true;put('task-history-detail','');return;}
     $('task-history-detail').hidden=false;
     put('task-history-detail',window.XukongTaskBriefing.historyDetail(row));
   }
   function inspectHistory(key){
-    if(!persistedHistory?.records.some(r=>r.key===key))return;
+    if(!shownHistory()?.records.some(r=>r.key===key))return;
     showMode('tasks');historySelected=key;paintHistoryDetail();
   }
   function inspectCard(key){
     const card=briefModel?.select(key);
     if(!card)return;
     if(card.current){showMode('detail',false);detailCardKey=card.key;paintBoundDetail();focusReadout();return;}
-    const persisted=persistedHistory?.records.find(r=>sameHistoryRecord(card,r));
+    const persisted=shownHistory()?.records.find(r=>sameHistoryRecord(card,r));
     if(persisted){inspectHistory(persisted.key);return;}
+    const latest=persistedHistory?.records.find(r=>sameHistoryRecord(card,r));
+    if(latest){clearHistoryPage();inspectHistory(latest.key);return;}
     showMode('tasks');
     $('task-history-detail').hidden=false;
     put('task-history-detail',briefTitle(card)+'：'+card.summary+'。这是本窗口先前观察到的状态；当前没有可核对的完整记录，不会打开继任任务。');
@@ -456,10 +496,11 @@
     queuedBriefs=v.queued;
     if(parent.hidden!==hidden)parent.hidden=hidden;
     const stableCards=cards=>cards.map(({remainingMs,progress,rate,...c})=>c);
-    const historyRows=(persistedHistory?.records||[]).filter(r=>!v.records.some(c=>c.current&&sameHistoryRecord(c,r)));
+    const history=shownHistory();
+    const historyRows=(history?.records||[]).filter(r=>!v.records.some(c=>c.current&&sameHistoryRecord(c,r)));
     const currentRows=v.records.filter(c=>!historyRows.some(r=>sameHistoryRecord(c,r))&&
       (!persistedHistory||c.kind!=='dsh'||c.current));
-    const listSig=JSON.stringify([stableCards(currentRows),historyRows,persistedHistory?.scope]);
+    const listSig=JSON.stringify([stableCards(currentRows),historyRows,history?.scope]);
     if(listSig!==listSignature){
       listSignature=listSig;structural=true;
       const rows=currentRows.map(c=>{
@@ -475,11 +516,17 @@
       $('observed-task-list').replaceChildren(...rows);
     }
     if(!frameOnly||structural){
-      put('task-list-hint',persistedHistory?
-        '本机历史 '+historyRows.length+' 项；本窗 '+currentRows.length+' 项，'+queuedBriefs+' 条待显示。'+
-          (persistedHistory.hasMore?'尚有更早本机记录未显示。':'')+'历史不会自动续办。':
+      put('task-list-hint',(history?
+        (historyPage?'本机历史（更早一页） ':'本机历史（最近） ')+historyRows.length+' 项；本窗 '+currentRows.length+' 项，'+queuedBriefs+' 条待显示。'+
+          (history.hasMore?'尚有更早本机记录未显示。':'')+'历史不会自动续办。':
         v.records.length?'本窗已观察 '+v.records.length+' 项，'+queuedBriefs+' 条待显示；本机历史暂不可核对。':
-        '当前还没有可核对的任务；本机历史暂不可核对。');
+        '当前还没有可核对的任务；本机历史暂不可核对。')+(historyNote?' '+historyNote:''));
+      const pages=$('task-history-pages'),more=$('task-history-more'),recent=$('task-history-recent');
+      if(pages&&more&&recent){
+        more.hidden=!history?.cursor;more.disabled=Boolean(historyRequest);
+        recent.hidden=!historyPage&&!historyRequest;
+        pages.hidden=more.hidden&&recent.hidden;
+      }
       paintHistoryDetail();
       $('task-list-current').hidden=!shownTask;
       paintBoundDetail();syncShortcuts();
@@ -492,7 +539,8 @@
   function hostObservation(snapshot){
     if(!briefModel)return;
     const nextHistory=window.XukongTaskBriefing.historyFact(snapshot.dshTaskHistory);
-    if(historySelected&&persistedHistory?.scope!==nextHistory?.scope){historySelected=null;$('task-history-detail').hidden=true;put('task-history-detail','');}
+    if(persistedHistory?.scope!==nextHistory?.scope||!nextHistory)
+      clearHistoryPage(!persistedHistory&&!historyPage&&!historyRequest?historyNote:'');
     persistedHistory=nextHistory;
     shownTask=Boolean(snapshot.dshTask||snapshot.taskId||
       (snapshot.receiptCurrent===true&&snapshot.receipt?.taskId));
@@ -525,7 +573,7 @@
     shownTask=false;
     detailEvidence=null;
     nativeTextFact=nativeTextSummary=pendingTextBrief=null;
-    persistedHistory=historySelected=null;
+    persistedHistory=null;clearHistoryPage();
     if(split){$('task-history-detail').hidden=true;put('task-history-detail','');paintBriefs();}
   }
   if(split){
@@ -544,6 +592,14 @@
     }
     $('keyboard-detail').onclick=e=>{if(e.isTrusted)showCurrent()};
     $('task-list-current').onclick=e=>{if(e.isTrusted&&shownTask)showCurrent()};
+    const more=$('task-history-more'),recent=$('task-history-recent');
+    if(more)more.onclick=e=>{if(e.isTrusted)olderHistory()};
+    if(recent)recent.onclick=e=>{if(e.isTrusted&&historyPaneOpen()){
+      clearHistoryPage();paintBriefs();$('task-list-title').focus?.({preventScroll:true});
+    }};
+    document.addEventListener('visibilitychange',()=>{if(document.hidden){clearHistoryPage();paintBriefs();}});
+    window.addEventListener('pagehide',()=>{clearHistoryPage();paintBriefs();});
+    window.addEventListener('xukong-pet-focus-lost',()=>{clearHistoryPage();paintBriefs();});
     if(briefModel){
       document.addEventListener('visibilitychange',()=>paintBriefs());
       // These update hold at the actual boundary, even while a frame is
@@ -666,7 +722,7 @@
     if($('panel').hidden===show){
       invalidateDraftTransfer();invalidateReviewHint();invalidateReviewPress();invalidateMonitorPress();
     }
-    if(!show)approvalFocus=null;
+    if(!show){approvalFocus=null;if(split&&(petView==='tasks'||historyPage||historyRequest))clearHistoryPage();}
     if(!show&&!$('appearance-settings').hidden)setAppearanceOpen(false,false);
     $('panel').hidden=!show;
     if(!show)window.XukongTaskReview?.leaveDshPreview?.();
@@ -1502,7 +1558,7 @@
     settings.hidden=!show;
     content.hidden=show;
     if(split){
-      if(show){detailCardKey=null;paintBoundDetail();if(petView!=='settings')appearanceReturn=petView;petView='settings';}
+      if(show){if(petView==='tasks')clearHistoryPage();detailCardKey=null;paintBoundDetail();if(petView!=='settings')appearanceReturn=petView;petView='settings';}
       else if(petView==='settings')petView=appearanceReturn==='settings'?'detail':appearanceReturn;
       $('panel').dataset.petView=petView;
       $('task-list-view').hidden=petView!=='tasks';

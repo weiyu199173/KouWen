@@ -100,7 +100,7 @@
 | --- | --- | --- |
 | 小黑洞桌宠 | 原始角色、文字交互、本机状态、气泡与同修订的本机看屏预览发起 | 明确真实屏幕/接收方/输入许可，真实核实反馈与状态统一 |
 | 语音与观察 | 本地语音草稿、一次明确开麦的原生连续本地识别单项、受邀语音起声暂停及确认修订、只读观察试验 | 连续全双工、外部目标与指代证据融合 |
-| DSH 主 Agent | 显式多轮文字、项目续办、同委托修订关联视觉；原生[官方 Team 本机回环](docs/experiments/PREP-NATIVE-DSH-TEAM-HOST-20261224.md)与[单轮正式准入工程接缝](docs/experiments/PREP-NATIVE-TEAM-EXPLICIT-GATE-20261224.md)（默认关闭），[本机任务历史](docs/experiments/PREP-DSH-OBSERVED-TASK-HISTORY-20261224.md) 可记录脱敏实际委托进展与跨重启观察 | 真实视觉和设备授权、真实 Team 服务与费用/停止验收、模型路由与获准工具 |
+| DSH 主 Agent | 显式多轮文字、项目续办、同委托修订关联视觉；原生[官方 Team 本机回环](docs/experiments/PREP-NATIVE-DSH-TEAM-HOST-20261224.md)与[单轮正式准入工程接缝](docs/experiments/PREP-NATIVE-TEAM-EXPLICIT-GATE-20261224.md)（默认关闭），[本机任务历史](docs/experiments/PREP-DSH-OBSERVED-TASK-HISTORY-20261224.md) 可记录脱敏实际委托进展与跨重启观察；[原面板只读分页](docs/experiments/PREP-LOCAL-DSH-HISTORY-PAGINATION-20261224.md) 可逐页查已有本机观察（原SQLite/HTTP及模拟DOM回归，未验原生GUI，不恢复执行） | 真实视觉和设备授权、真实 Team 服务与费用/停止验收、模型路由与获准工具 |
 | 视觉键鼠 | 现有监督入口归属与安全回归，[私有虚构窗](docs/experiments/PREP-OWNED-WINDOW-READBACK-20261224.md) 实测原Host、官方SDK本机回环、实际X11点击与新画面读回 | 真实陌生界面、平台实际输入与独立读回、实时接管及双鼠标 |
 | 本地记忆 | 明确记忆、提醒、最近核实结果与项目进度 | 人格连续、来源、纠正删除、经验学习与恢复 |
 | 软件交付 | 源码工程预览与独立平台构件 | 干净系统安装/便携、签名、更新迁移及回滚 |

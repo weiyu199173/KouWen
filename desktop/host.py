@@ -294,6 +294,7 @@ class Host:
         self._native_team_brief = None
         self._task_history_ticket = None
         self._task_history_view = None
+        self._task_history_latest_cursor = self._task_history_older_cursor = self._task_history_page_pending = None
         self._task_history_clear_serial = 0
         self._task_history_probe = True
         self._dsh_team_fixture = getattr(dsh, "is_team_fixture", None) is True
@@ -410,9 +411,13 @@ class Host:
                 self._retire_dsh_owner_locked()
                 self._dsh_project = project
 
+    def _reset_task_history_view_locked(self):
+        self._task_history_view=None
+        self._task_history_latest_cursor=self._task_history_older_cursor=self._task_history_page_pending=None
+
     def _retire_dsh_owner_locked(self):
         self._task_history_ticket=None
-        self._task_history_view=None
+        self._reset_task_history_view_locked()
         self._task_history_clear_serial+=1
         self._task_history_probe=True
         # A -> B -> A is still a new selection. An outstanding query/edit
@@ -939,6 +944,65 @@ class Host:
             raise ValueError("observation profile changed")
         return with_current_observation_view(path, project, run, identity, project_view)
 
+    def _history_public_locked(self,page,*,latest):
+        """Bounded display continuation, not a permission or raw DB identity."""
+        view=self._task_history_view
+        result={k:page[k] for k in ("schema","records","hasMore")}
+        result["scope"]=view[1]
+        if page["hasMore"] and page["_before"] is not None and self._history_read_allowed_locked():
+            anchor=page["_before"]
+            prior=self._task_history_latest_cursor if latest else None
+            # Keep the latest token stable while the same page remains
+            # displayed by polling. Once consumed, mint a different token.
+            slot=prior if prior is not None and prior[0] is view and prior[1]==anchor else (view,anchor,secrets.token_hex(16))
+            result["cursor"]=slot[2]
+        else:slot=None
+        if latest:self._task_history_latest_cursor=slot
+        else:self._task_history_older_cursor=slot
+        return result
+
+    def _history_read_allowed_locked(self):
+        continuous=self._continuous_voice
+        return (not self._closing and isinstance(self.assistant,Assistant)
+                and not (continuous is not None and continuous.local_only)
+                and not ((self._dsh_natural_team_fixture or self._dsh_natural_scope_request_fixture) and continuous is None))
+
+    def task_history_page(self,payload):
+        """Explicit, one-use, read-only older page of the current observed project."""
+        if (type(payload) is not dict or set(payload)!={"kind","scope","cursor"}
+                or payload["kind"]!="dsh_history_page"
+                or any(type(payload[k]) is not str or re.fullmatch(r"[0-9a-f]{32}",payload[k]) is None for k in ("scope","cursor"))):
+            return None
+        with self.lock:
+            view=self._task_history_view
+            if view is None or view[1]!=payload["scope"] or self._task_history_page_pending is not None:return None
+            assistant,project,epoch,serial=view[0]
+            if (not self._history_read_allowed_locked() or assistant is not self.assistant or project!=self.dsh_project
+                    or serial!=self._task_history_clear_serial or epoch is None):
+                self._reset_task_history_view_locked()
+                return None
+            latest=self._task_history_latest_cursor;older=self._task_history_older_cursor
+            slot=next((s for s in (latest,older) if s is not None and s[0] is view and s[2]==payload["cursor"]),None)
+            if slot is None:return None
+            pending=object();self._task_history_page_pending=pending
+            if slot is latest:self._task_history_latest_cursor=None
+            self._task_history_older_cursor=None
+        try:page=task_history.list_before(assistant,project,epoch=epoch,before=slot[1])
+        except Exception:page=None
+        with self.lock:
+            if self._task_history_page_pending is not pending:return None
+            self._task_history_page_pending=None
+            if (page is None or not self._history_read_allowed_locked() or self._task_history_view is not view
+                    or assistant is not self.assistant or project!=self.dsh_project
+                    or serial!=self._task_history_clear_serial or page["_epoch"]!=epoch
+                    or not task_history.view_current(assistant,project,epoch)):
+                # Once a real read has lost this exact view, an externally
+                # restored old inode/epoch must not revive its display tickets.
+                # Never retire a successor's independently published view.
+                if self._task_history_view is view:self._reset_task_history_view_locked()
+                return None
+            return self._history_public_locked(page,latest=False)
+
     def snapshot(self, *, native=False):
         with self.lock:
             assistant=self.assistant
@@ -1064,12 +1128,12 @@ class Host:
                 # permission. A cleared/changed profile cannot revive old UI details.
                 key=(assistant,history_project,observed_history["_epoch"],history_serial)
                 if self._task_history_view is None or self._task_history_view[0]!=key:
+                    self._reset_task_history_view_locked()
                     self._task_history_view=(key,secrets.token_hex(16))
                 self._task_history_probe=observed_history["_epoch"] is not None
-                state["dshTaskHistory"]={k:v for k,v in observed_history.items() if k!="_epoch"}
-                state["dshTaskHistory"]["scope"]=self._task_history_view[1]
+                state["dshTaskHistory"]=self._history_public_locked(observed_history,latest=True)
             else:
-                self._task_history_view=None
+                self._reset_task_history_view_locked()
             if source in ("visual_progress_edit", "visual_progress_stop") and (
                     self._closing or self._visual_selection is not sampled_selection
                     or self._reply_source != source or self.detail is not detail):
@@ -2253,7 +2317,7 @@ class Host:
                 if self._closing or not isinstance(self.assistant,Assistant) or not task_history.forget(self.assistant,self.dsh_project):
                     return False
                 self._task_history_ticket=None
-                self._task_history_view=None
+                self._reset_task_history_view_locked()
                 self._task_history_clear_serial+=1
                 self._task_history_probe=True
                 if self.task is None and self._local_reply is None:
@@ -2497,7 +2561,7 @@ class Host:
             self._native_text_brief = None
             self._native_team_brief = None
             self._task_history_ticket = None
-            self._task_history_view = None
+            self._reset_task_history_view_locked()
             self._receipt_current = False
             prior_progress = (self._displayed_visual_progress
                               if self._reply_source == "visual_progress" and
@@ -2879,7 +2943,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.reply(404, {"error": "不可访问"})
 
     def do_POST(self):
-        if (self.path not in ("/api/command", "/api/dictation", "/api/order-demo", "/api/order-preview") or not self.right_host() or not self.authorized()
+        if (self.path not in ("/api/command", "/api/dictation", "/api/order-demo", "/api/order-preview", "/api/task-history") or not self.right_host() or not self.authorized()
                 or self.headers.get("Origin") != self.server.origin):
             return self.reply(404, {"error": "不可访问"})
         if self.path in ("/api/order-demo", "/api/order-preview") and self.server.core.timeline is None:
@@ -2895,6 +2959,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError()
             self.connection.settimeout(3)
             data = self.rfile.read(n)
+            if self.path == "/api/task-history" and (len(data)!=n or len(self.headers.get_all("Content-Length",[]))!=1
+                    or self.headers.get("Transfer-Encoding") is not None):
+                raise ValueError()
             if self.path == "/api/order-demo":
                 result = match_demo(json.loads(data, object_pairs_hook=_unique_json_command))
                 return self.reply(200, result)
@@ -2909,6 +2976,9 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, TimeoutError, RecursionError):
             return self.reply(400, {"error": "无法读取请求"})
         try:
+            if self.path=="/api/task-history":
+                history=self.server.core.task_history_page(command)
+                return self.reply(200,{"ok":True,"history":history}) if history is not None else self.reply(409,{"ok":False})
             continuous=getattr(self.server.core,"_continuous_voice",None)
             if (self.path=="/api/command" and (getattr(self.server.core,"_dsh_natural_team_fixture",False)
                     or getattr(self.server.core,"_dsh_natural_scope_request_fixture",False)) and continuous is None):
