@@ -3,7 +3,6 @@ import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { validPublicSearch } from './public-search-admission.mjs'
-import { confirmedScopeRequest } from './desktop-scope-request.mjs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -192,6 +191,7 @@ export async function withSession<T>({signal, apiKey, testPort, relayPort, fresh
             throw new Error('Unconfirmed bounded DSH result')
         }
         if(scopeRequestFixture){
+          const {confirmedScopeRequest}=await import('./desktop-scope-request.mjs')
           const proposal=confirmedScopeRequest(result,turn.id,JSON.parse(await readFile(requestEvidence,'utf8')))
           if(proposal===null)throw new Error('Unconfirmed desktop request result')
           return {kind:'suggestion',text:result.finalResponse,...(proposal.need===null?{}:{scopeRequest:proposal.need as 'observe'|'operate'})}
