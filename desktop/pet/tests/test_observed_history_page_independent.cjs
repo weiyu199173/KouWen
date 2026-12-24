@@ -81,7 +81,8 @@ test('one exact explicit page POST and fresh state proof; local return and fixed
   assert.equal(f.$('task-history-recent').hidden,false);
   f.historical()[0].onclick({isTrusted:true});
   assert.equal(f.$('task-history-detail').hidden,false);
-  assert.match(f.$('task-history-detail').textContent,/未自动恢复或重发/);
+  assert.match(f.$('task-history-detail').textContent,/文字答复曾返回；非电脑操作回执/);
+  assert.match(f.$('task-history-detail').textContent,/不会开启继任任务、恢复执行或发出授权/);
   f.observe(state(latest())); // ordinary latest poll must not overwrite the older page
   assert.equal(f.historical().length,5);
   f.click('task-history-recent');
