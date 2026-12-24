@@ -25,6 +25,8 @@
 
 **本轮通用自然语音 → 原 DSH 准备（07:55确认目标，正式验收不变）：** [3ffa6594](https://github.com/weiyu199173/KouWen/commit/3ffa6594834a3d03839eb7a76a20faacca7cafad) 原 Host、锁版官方 DSH 与同原生宠，真实公开合成 KWS/ASR、真实 SDK/官方可选 Search 通过本机自有 TLS 回环；模型替身先创作直答、后动态搜索及同根改口，原事件/原三泡和详情验证；两类旧回执（Search在途、末Messages在途）被拒，Stop本地待命。本次独立测试入口仅明示一根最多三完整轮，真实模型/公共Search另行具体批准（6M/3S实际尝试、无系统输入/屏/其他工具）；Stop后结束本批外部任务准入，正式跨根继续另验：已增[f1f3701 隔离多根接缝](docs/experiments/PREP-NATIVE-VOICE-NEXT-ROOT-20261224.md)，仅合成可信声源+本机真实SDK/替身TLS，旧首验一根不变。本人醒后自由出题、实际喊名、真实模型理解和完成/改口回执可见验收；不预设类别，既有天气挂件仅回归。见[完整证据与未测](docs/experiments/PREP-NATIVE-NATURAL-DSH-20261224.md)。
 
+**实态提醒组件工程准备：** 复用用户认可的旧35ab V5原材质，已形成顶部左静音/恢复、右停止、独立小状态条及同原Scope实际claim的投影守卫（[03e9c0e](https://github.com/weiyu199173/KouWen/commit/03e9c0e16ebb44c1fdc50c0e3f104a73381b2806)）。独立负例修复后38/38组件及原78/78回归、原材质11/11；真实父grant/实际声源静音复启/实际屏幕工作区/真实dispatch与本机原生窗口尚未接，不能将accepted/文字任务等同实际操作。下一轮与原任务真实授权/Stop/按键读回联验前不默认显示、不升阶段。[专项](docs/experiments/PREP-NATIVE-TAKEOVER-SCOPE-PROJECTION-20261224.md)。
+
 **公开开发库：** 仅在 KouWen 开发；原 xukong-kouwen 只作存档。每次开工依 [START-HERE](START-HERE.md) 锁定最新 main、对照 [CORE](CORE.md)、[ARCHITECTURE](ARCHITECTURE.md)、[MODEL-FIRST](docs/MODEL-FIRST.md) 与实际代码。此前融合记录 [FREEFALL-FUSION](docs/FREEFALL-FUSION.md)、[NOCA 复用评估](docs/NOCA-REUSE-ASSESSMENT-20261224.md)、历史 [FLAGSHIP-AUDIT](docs/FLAGSHIP-AUDIT.md) 和 [原历史任务编号](https://github.com/weiyu199173/xukong-kouwen/blob/efd0f851c32d6f54c476ee3bdd0014336f018eb7/TASKS.md) 只供复现。不得从历史计划或演示推断能力。
 
 ## 七阶段总览与报告规则

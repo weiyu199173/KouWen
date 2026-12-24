@@ -332,6 +332,35 @@ def _begin(app, *, dsh, task=None):
         return finish
     effect_gate.reserve = reserve
 
+    if task is not None:
+        def matches_linked_stamp(expected_app, expected_task, stamp, *, active):
+            """Fresh read-only proof from this exact linked fence, never reserve.
+
+            A presentation snapshot is not admission. Recheck the original
+            nonce/serial/owner, live stop veto and complete observed checkpoint
+            in one bounded read. Terminal matching is for retirement only,
+            not an active task or successful effect.
+            """
+            if (expected_app is not app or expected_task is not task
+                    or type(active) is not bool or type(stamp) is not _Stamp
+                    or stamp.project != task.project or stamp.view is None
+                    or stamp.view.run != nonce or stamp.view.serial != serial
+                    or stamp.view.link != link):
+                return False
+            try:
+                with _read_tx(app, path) as (db, identity):
+                    if _stamp_in(db, identity, task.project, stamp.requested) != stamp:
+                        return False
+                    if not (running(db) if active else owned(db) and stamp.view.outcome in _TERMINAL):
+                        return False
+                # A concurrent linked stop may latch while a SQLite writer
+                # owns the slot. The read-only proof must see this veto too.
+                return (app._profile_file_current(path)
+                        and (not active or not _latched(marker) and not delegation._marked(task)))
+            except (OSError, ValueError, sqlite3.Error):
+                return False
+        effect_gate.matches_linked_stamp = matches_linked_stamp
+
     def revoked():
         # A backup restored at the same path may retain the same run nonce.
         if not app._profile_file_current(path):
