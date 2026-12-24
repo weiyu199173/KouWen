@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
 import { validPublicSearch } from './public-search-admission.mjs'
+import { confirmedScopeRequest } from './desktop-scope-request.mjs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -16,11 +17,12 @@ type Request = {
   relayPort?: number
   nativeTextOnly?: boolean
   publicSearch?: {searchPort:number,token:string,searchAllowed:boolean}
+  scopeRequestFixture?: true  // exact in-process fake receiver opt-in only
 }
 
 type SessionOptions = Omit<Request, 'goal' | 'png'> & { freshTurns?: boolean }
 export type TextProgress = 'sdk_received' | 'model_step' | 'text_formed'
-type Ask = (goal: string, png?: Buffer, onProgress?: (stage: TextProgress) => void) => Promise<{kind:'suggestion', text:string}>
+type Ask = (goal: string, png?: Buffer, onProgress?: (stage: TextProgress) => void) => Promise<{kind:'suggestion', text:string,scopeRequest?:'observe'|'operate'}>
 
 // The locked official SDK observes durable root-session events beginning at
 // this input's matched inbox receipt. It does not expose individual public
@@ -80,7 +82,7 @@ function terminalFailure(result: RunResult, sessionId: string): FailureCategory 
 }
 
 // One private DSH process and session per owner. Never resume a cancelled turn.
-export async function withSession<T>({signal, apiKey, testPort, relayPort, freshTurns, nativeTextOnly, publicSearch}: SessionOptions,
+export async function withSession<T>({signal, apiKey, testPort, relayPort, freshTurns, nativeTextOnly, publicSearch, scopeRequestFixture}: SessionOptions,
                                      use: (ask: Ask) => Promise<T>): Promise<T> {
   signal.throwIfAborted()
   if (!apiKey.trim()) throw new Error('Missing credential')
@@ -95,6 +97,9 @@ export async function withSession<T>({signal, apiKey, testPort, relayPort, fresh
   if (publicSearch!==undefined && (!nativeTextOnly || freshTurns || relayPort!==undefined ||
       testPort===undefined || apiKey!=='offline-fixture' || !validPublicSearch(publicSearch)))
     throw new Error('Public search requires a distinct private relay')
+  if(scopeRequestFixture!==undefined&&(scopeRequestFixture!==true||apiKey!=='offline-fixture'||testPort===undefined||
+      nativeTextOnly||freshTurns||relayPort!==undefined||publicSearch!==undefined))
+    throw new Error('Desktop scope request requires the isolated fake text fixture')
   const home = await mkdtemp(join(tmpdir(), 'xk-agent-'))
   const env: NodeJS.ProcessEnv = {
     HOME: home, USERPROFILE: home, PATH: process.env.PATH,
@@ -107,6 +112,18 @@ export async function withSession<T>({signal, apiKey, testPort, relayPort, fresh
   const patches=[join(import.meta.dirname, 'desktop.patch.yml')]
   const publicRoot=publicSearch?'session-'+randomUUID().replaceAll('-',''):undefined
   const publicEvidence=join(home,'public-admission.json')
+  const requestRoot=scopeRequestFixture?'session-'+randomUUID().replaceAll('-',''):undefined
+  const requestEvidence=join(home,'desktop-request-admission.json')
+  if(scopeRequestFixture){
+    const patch=join(home,'desktop-request.patch.yml')
+    await writeFile(patch,JSON.stringify([{insert:[{id:'kouwen-desktop-request',
+      name:pathToFileURL(join(import.meta.dirname,'desktop-scope-request.mjs')).href,
+      config:{rootSessionId:requestRoot,evidenceFile:requestEvidence}}]}]),{mode:0o600})
+    patches.push(patch)
+    Object.assign(env,{DSH_SYSTEM_PROMPT:'你是虚空叩问主智能体。理解完整自然文字委托，自主文字答复、规划或澄清。若确需看屏或可能需要电脑操作，仅用 request_desktop_scope 提出本人核对范围的请求；它不授予权限、不读取图像、不执行。无需电脑时直接答复，不得假称完成电脑操作。',
+      XK_TEAM_TEST_PORT:String(testPort),
+      NODE_OPTIONS:'--import='+pathToFileURL(join(import.meta.dirname,'experiments/native-team/loopback-guard.mjs')).href})
+  }
   if(publicSearch){
     const patch=join(home,'public-search.patch.yml')
     const insert=[
@@ -133,7 +150,7 @@ export async function withSession<T>({signal, apiKey, testPort, relayPort, fresh
     // The original text/visual entrypoints retain existing defaults. Only
     // the deliberately enabled native text channel receives this per-turn
     // model output ceiling; this is not a monetary billing cap.
-    ...(nativeTextOnly ? {maxTokens:1024, reasoningEffort:'off' as DeepSeekHarnessOptions['reasoningEffort']} : {}),
+    ...(nativeTextOnly||scopeRequestFixture ? {maxTokens:scopeRequestFixture?512:1024, reasoningEffort:'off' as DeepSeekHarnessOptions['reasoningEffort']} : {}),
   })
   let closing: Promise<void> | undefined
   const close = () => closing ??= harness.close()
@@ -143,8 +160,8 @@ export async function withSession<T>({signal, apiKey, testPort, relayPort, fresh
     signal.addEventListener('abort', cancel, { once: true })
     harness.client.start()
     harness.client.onRequest(async () => ({outcome: 'rejected'}))
-    const session = harness.session(publicRoot)
-    let publicUsed=false
+    const session = harness.session(publicRoot??requestRoot)
+    let publicUsed=false,requestUsed=false
     let busy = false
     let failed = false
     const value = await use(async (goal, png, onProgress) => {
@@ -153,6 +170,10 @@ export async function withSession<T>({signal, apiKey, testPort, relayPort, fresh
         throw new Error('Invalid or inactive turn')
       if(publicSearch&&publicUsed)throw new Error('Retired public-query turn')
       if(publicSearch)publicUsed=true
+      if(scopeRequestFixture){
+        if(requestUsed||png!==undefined)throw new Error('Retired desktop scope request turn')
+        requestUsed=true
+      }
       busy = true
       try {
         const turn = freshTurns ? harness.session() : session
@@ -169,6 +190,11 @@ export async function withSession<T>({signal, apiKey, testPort, relayPort, fresh
           const p=JSON.parse(await readFile(publicEvidence,'utf8'))
           if(p.denied!==0||!((p.tools===0&&p.streams===1)||(p.tools===1&&p.streams===2&&publicSearch.searchAllowed)))
             throw new Error('Unconfirmed bounded DSH result')
+        }
+        if(scopeRequestFixture){
+          const proposal=confirmedScopeRequest(result,turn.id,JSON.parse(await readFile(requestEvidence,'utf8')))
+          if(proposal===null)throw new Error('Unconfirmed desktop request result')
+          return {kind:'suggestion',text:result.finalResponse,...(proposal.need===null?{}:{scopeRequest:proposal.need as 'observe'|'operate'})}
         }
         return {kind:'suggestion', text:result.finalResponse}
       } catch (error) {
