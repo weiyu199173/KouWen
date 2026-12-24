@@ -55,8 +55,10 @@ class TeamReceiver(BaseHTTPRequestHandler):
             # Scenario controls the synthetic MODEL, not the gateway or user
             # wording. Official Team task/subagent services really run below.
             if sid==s.root:
-                if s.mode=='direct':
-                    assert n==1;blocks=[text('本机虚构直接答复')]
+                if s.mode in ('direct','hold_direct'):
+                    assert n==1
+                    if s.mode=='hold_direct':s.held.set();s.release.wait(15)
+                    blocks=[text('本机虚构直接答复')]
                 elif n==1:blocks=[use('team_task_create',dict(subject='合成内部核对',description='文字核对',write_scopes=[]))]
                 elif n==2:blocks=[use('subagent',dict(name='reviewer',description='合成文字审阅',prompt='GATEWAY_CHILD 仅本机合成文字核对。'))]
                 elif 'GATEWAY_CHILD_DONE' in summary:blocks=[text('GATEWAY_ROOT_REVIEW_COMPLETE')]
@@ -186,6 +188,29 @@ class GatewayVoiceTeam(unittest.TestCase):
         self.g.reset_task(ROOT,1)
         self.assertEqual(self.g._scope,(ROOT,2))
         self.close()
+
+    def test_independent_capability_close_vetoes_actual_late_pipe_despite_live_caller(self):
+        self.setup_fixture(('hold_direct','direct'))
+        answers=[];errors=[]
+        def old():
+            try:answers.append(self.ask(1,'完整虚构直接文字目标'))
+            except Exception as e:errors.append(type(e).__name__)
+        thread=Thread(target=old,daemon=True);thread.start()
+        self.addCleanup(lambda:(self.servers[0].release.set(),thread.join(3)))
+        first,second=self.servers
+        self.wait(first.held.is_set)
+        self.assertTrue(self.live[1])
+        # Independent capability withdrawal wins even if no external witness
+        # has seen it yet. The already-received reply is allowed to be late.
+        self.access.close()
+        first.release.set();thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(answers,[]);self.assertTrue(errors);self.assertTrue(self.live[1])
+        self.assertFalse(any(v['status']=='fixture-complete' for v in self.views[1]))
+        self.assertTrue(self.g.natural_shutdown_confirmed())
+        self.assertEqual(len(first.calls),1);self.assertEqual(len(second.calls),0)
+        self.assertEqual(self.access.report()['received'],1)
+        with self.assertRaises(ValueError):self.ask(2,'关闭后不能继续')
 
 
 class UnknownGroupFence(unittest.TestCase):
