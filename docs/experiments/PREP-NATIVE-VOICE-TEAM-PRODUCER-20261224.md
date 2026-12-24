@@ -22,4 +22,19 @@
 
 另独审实际复用旧 admission 的缺id/runId settleChild 反例：24df2 新source 可错误得到 childStarts=0 / childSettled=1 且未关闭；本片仅对新source要求非空id/runId和已真实登记child，旧source同类历史缺口记录而不扩大本轮改动。
 
-本轮所有检查均只合成数据，无真实模型/设备；云此前两次重置丢失临时worktree的事实已记录在恢复档。上述代码和反例先远端保全，再一次锁依赖定向复验；没有新的产品/阶段签核。
+本轮所有检查均只合成数据，无真实模型/设备；云此前两次重置丢失临时worktree的事实已记录在恢复档。上述代码和反例已经先远端保全，再完成一次锁依赖定向复验，结果如下；没有新的产品/阶段签核。
+
+## 最终精确生产源检查点与实际测试（只producer/admission）
+
+代码冻结 **ed89c77d6403e4fd948d6ecd2e364a30994c8e70 / tree 6a67e7104d4d0314ec801fb4908f5625ea882787**。所有生产差异仍仅三份原锁 SDK 接缝文件：
+- team-projection.mjs blob `32c0072e666b9068dccdbec09ac5b764a0969bb3`
+- team-admission.mjs blob `cb4b54b0b79fb5c4fa48be70ac0fa030a5f386bc`
+- team-session.mjs blob `d5afac86c051377717dff46df283a647cbda1680`
+
+d1636a61 新source锁已真实完成的终态；非completed/interrupted root永久否决、settled/failed child真正新step否决；f33f0724 新source缺注册child或非空runId拒结算；ed89c77 再将实际官方admission childStarts/Settled/spawnAttempts/taskCreates与观察树精确核对、deniedTools需0。旧source要求不修改。独审用精确上述三个blob，独立测试冻结 `edaee30a992e4666d7798b094cfb14b83eb72f0f` 的16新组及旧12：**28/28，0跳过**，上面五条生产者错误及缺child标识边界共六个实际负例均转绿。原先错误的测试helper和六条红结果保留在独立测试档，不覆盖为首次全绿。
+
+此次从公开精确分支恢复独立云checkout，只安装一次原 `npm ci --ignore-scripts --no-audit --no-fund` 667锁包；Node24.24.0，lock SHA256 `9cb0797e7d7cada8a00c20fa135ad9502af15824def99119478d5a66a714c1ab` 未变。实际运行 `node --test packages/xk-agent/experiments/native-team/voice-producer.test.mjs` 两个真实官方锁SDK + 自有127合成模型SSE fixture，**2/2（1.606s）**：
+- 自然解释完整目标，模型替身在同一个Team-capable SDK profile选择直接答复：**1次实际本机 POST，0子、0任务**，实际root receipt -> step -> complete，未伪造 root_review；真实 SDK 公共文字、实际 root turn/end 与整树 wait、admission 计数全部核对。
+- 另一完整自然规划目标，模型替身选择官方 Team 工具：**7次实际本机 POST，1真实官方子会话，1真实账本任务**。真实任务 pending rev1 -> claim/in_progress rev2 -> completed rev3，真实子owner一致，实际child settle先于父review，实际最终父公开文字/turn/end/整树wait；原官方admission计数=实际收件，未出现denied stream；source-specific Node mapper实时及最终均通过，不能用旧2/2 fixture source伪认。
+
+这是锁SDK工具执行及实际事件/核验工程证据，不是真模型自主理解、真人语音、原Host/原浮球UI/历史集成、同根修改两轮累计20流/Stop实际联动的验收；仅组件fake source允许，未调用真实模型或麦/屏/输入。父级下一工作必须消费此精确冻结模块而非重造Team；先另小步冻结同一原Host的私管/连续源/预算，原真实单根3ffa仍不改。
