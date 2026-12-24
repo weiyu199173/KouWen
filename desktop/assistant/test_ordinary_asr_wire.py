@@ -7,7 +7,7 @@ import ssl
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from threading import Event,Thread
+from threading import Event,Thread,current_thread
 import time
 import unittest
 from unittest.mock import patch
@@ -214,6 +214,28 @@ class LoopbackASRWire(unittest.TestCase):
         _,r=self.direct(w)
         self.assertEqual(r.status,200)
         self.assertEqual(_decode(r,40),(None,"protocol_invalid"))
+
+    def test_unknown_watcher_exit_denies_response_and_successor(self):
+        entered,release=Event(),Event()
+        def respond(h,n):
+            if not entered.wait(1):raise TimeoutError
+            response(h,n)
+        w=self.server(respond);owner=object();main=current_thread()
+        self.assertTrue(w.reserve(owner));self.assertTrue(w.open(owner))
+        self.addCleanup(release.set)
+        def current():
+            if current_thread() is not main:
+                entered.set();release.wait(3)
+            return True
+        first=w.post(owner,_request(audio(40)),before_send=lambda:True,receipt_current=current,
+                     deadline=time.monotonic()+4)
+        self.assertTrue(entered.is_set())
+        self.assertIsNone(first);self.assertFalse(w.report()["drained"]);self.assertFalse(w.current(owner))
+        successor=w.post(owner,_request(audio(40)),before_send=lambda:True,receipt_current=lambda:True,
+                         deadline=time.monotonic()+4)
+        self.assertIsNone(successor)
+        self.assertEqual((w.report()["connectionAttempts"],w.report()["postAttempts"],self.srv.calls),(1,1,1))
+        release.set()
 
     def test_actual_certificate_rejected_before_payload(self):
         w=self.server()

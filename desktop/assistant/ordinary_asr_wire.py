@@ -64,7 +64,7 @@ class LoopbackAsrHTTP:
         if not self._listener_current():raise ValueError("live owned TLS listener required")
         self._owner=None;self._lock=Lock()
         self._opened=False;self._closed=False;self._connection=None;self._socket=None
-        self._connections=self._posts=0;self._watchers=0
+        self._connections=self._posts=0;self._watchers=0;self._release_unknown=False
 
     def _listener_current(self):
         try:return (self._server.socket is self._listener and isinstance(self._listener,ssl.SSLSocket)
@@ -151,7 +151,8 @@ class LoopbackAsrHTTP:
             conn.auto_open=0
             with self._lock:
                 if (self._owner is not lease or not self._opened or self._closed or self._connection is not None
-                        or not self._listener_current() or self._connections>=MAX_ATTEMPTS):return None
+                        or not self._listener_current() or self._connections>=MAX_ATTEMPTS
+                        or self._watchers!=0):return None
                 self._connection=conn;self._connections+=1
             timer=Timer(max(0,deadline-time.monotonic()),self._expire_connection,args=(conn,))
             timer.daemon=True;timer.start()
@@ -227,10 +228,23 @@ class LoopbackAsrHTTP:
             if timer is not None:timer.cancel()
             self._shutdown(conn,sock)
             if watch is not None:watch.join(.2)
+            # Do not accept a response or open a successor if the exact
+            # local source watcher/socket exit remains unknown. A trusted
+            # callback may be held on another lock; never force/retry it.
+            uncertain=False
             with self._lock:
-                if self._connection is conn:self._connection=self._socket=None
+                if self._connection is conn:
+                    self._connection=self._socket=None
+                    try:sock_unknown=sock is not None and sock.fileno()>=0
+                    except (OSError,ValueError):sock_unknown=True
+                    self._release_unknown|=sock_unknown
+                    uncertain=(self._release_unknown or self._watchers!=0
+                               or watch is not None and watch.is_alive())
+                    if uncertain:self._closed=True
+            if uncertain:return None
 
     def report(self):
         with self._lock:
             return {"ownedLoopback":True,"connectionAttempts":self._connections,
-                    "postAttempts":self._posts,"drained":self._connection is None and self._watchers==0}
+                    "postAttempts":self._posts,"drained":self._connection is None and self._watchers==0
+                                                       and not self._release_unknown}
