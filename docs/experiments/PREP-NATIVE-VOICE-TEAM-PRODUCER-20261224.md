@@ -20,4 +20,6 @@
 
 待修的严格约束：仅新source，已归属根的非completed turn/end / interrupted 必须永久incomplete；实际直接/审阅最终正文之后发现真正同根完成回执，锁定final terminal，不能随后接新相关model step/assistant/terminal/子或任务活动；已settled/failed的子新step/start永久不完整。旧seq重复、不属于本根/无关SDK事件仍只忽略。真实Team在child还未结束/根还未形成最终正文前可能有暂态completed，这是SDK等待子唤起的局部终态，不得当作整树结束或禁掉之后正常活动；最终必须真实公开正文、实际整树wait和其后正确完成。不能为了测试而放宽旧source、伪造无子团队review、或让模型自述当子任务完成证据。
 
+另独审实际复用旧 admission 的缺id/runId settleChild 反例：24df2 新source 可错误得到 childStarts=0 / childSettled=1 且未关闭；本片仅对新source要求非空id/runId和已真实登记child，旧source同类历史缺口记录而不扩大本轮改动。
+
 本轮所有检查均只合成数据，无真实模型/设备；云此前两次重置丢失临时worktree的事实已记录在恢复档。上述代码和反例先远端保全，再一次锁依赖定向复验；没有新的产品/阶段签核。
