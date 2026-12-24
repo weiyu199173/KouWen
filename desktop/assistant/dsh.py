@@ -389,9 +389,20 @@ class DshGateway:
             access=self._natural_access
             ticket=access.bind(text,_task_scope(task_id,revision),request_id,current,successor=natural_successor)
             try:
-                answer=self._exchange(owner,request_id,{"goal":text},
-                    lambda:admit() is True and access.admit(ticket) is True,
-                    task_id=task_id,revision=revision,current=current,on_progress=on_progress)
+                if access.confirmed_new_roots:
+                    def progress(stage):
+                        if on_progress is not None and access._current(ticket):on_progress(stage)
+                    answer=self._exchange(owner,request_id,{"goal":text},
+                        lambda:admit() is True and access.admit(ticket) is True,
+                        task_id=task_id,revision=revision,current=lambda:access._current(ticket,False),
+                        on_progress=progress if on_progress is not None else None)
+                    if not access._current(ticket):
+                        self.reset_task(task_id,revision)
+                        raise RuntimeError("Retired live multi-root turn")
+                else:
+                    answer=self._exchange(owner,request_id,{"goal":text},
+                        lambda:admit() is True and access.admit(ticket) is True,
+                        task_id=task_id,revision=revision,current=current,on_progress=on_progress)
                 return access.complete(ticket,answer)
             finally:access.finish(ticket)
         return self._exchange(owner, request_id, {"goal": text}, admit,

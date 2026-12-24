@@ -70,11 +70,11 @@ class PlatformContract(TestCase):
         self.assertFalse(mac.ready(self.target, None))
         q.CGPreflightPostEventAccess.return_value = True
         q.CGEventSourceButtonState.return_value = q.CGEventSourceKeyState.return_value = False
-        q.kCGWindowBounds, q.kCGWindowNumber = "rect", "id"
+        q.kCGWindowBounds, q.kCGWindowNumber, q.kCGWindowOwnerPID = "rect", "id", "pid"
         rect = dict(X=0, Y=0, Width=1000, Height=500)
-        mac.windows = lambda: [dict(rect=rect, id=46), dict(rect=rect, id=45)]
+        mac.windows = lambda: [dict(rect=rect, id=46, pid=self.target.owner), dict(rect=rect, id=45, pid=self.target.owner)]
         self.assertFalse(mac.ready(self.target, (10, 20)))
-        mac.windows = lambda: [dict(rect=rect, id=45)]
+        mac.windows = lambda: [dict(rect=rect, id=45, pid=self.target.owner)]
         self.assertTrue(mac.ready(self.target, (10, 20)))
 
     @patch("desktop.dsh_visual.__main__.open_screen")

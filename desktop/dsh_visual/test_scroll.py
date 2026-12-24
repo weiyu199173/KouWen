@@ -185,17 +185,17 @@ class NativeWheelCalls(TestCase):
     def test_mac_wheel_requires_supported_api_permission_and_uncovered_point(self):
         mac = macos.Mac.__new__(macos.Mac)
         mac.q = q = Mock()
-        q.kCGWindowBounds, q.kCGWindowNumber = "rect", "id"
+        q.kCGWindowBounds, q.kCGWindowNumber, q.kCGWindowOwnerPID = "rect", "id", "pid"
         rect = dict(X=0, Y=0, Width=1000, Height=500)
-        mac.windows = lambda: [dict(rect=rect, id=45)]
+        mac.windows = lambda: [dict(rect=rect, id=45, pid=self.target.owner)]
         q.CGEventSourceButtonState.return_value = q.CGEventSourceKeyState.return_value = False
         q.CGPreflightPostEventAccess.return_value = False
         self.assertFalse(mac.ready_scroll(self.target, (50, 50)))
         q.CGPreflightPostEventAccess.return_value = True
         self.assertTrue(mac.ready_scroll(self.target, (50, 50)))
-        mac.windows = lambda: [dict(rect=rect, id=46), dict(rect=rect, id=45)]
+        mac.windows = lambda: [dict(rect=rect, id=46, pid=self.target.owner), dict(rect=rect, id=45, pid=self.target.owner)]
         self.assertFalse(mac.ready_scroll(self.target, (50, 50)))
-        mac.windows = lambda: [dict(rect=rect, id=45)]
+        mac.windows = lambda: [dict(rect=rect, id=45, pid=self.target.owner)]
         q.CGEventCreateScrollWheelEvent2 = None
         self.assertFalse(mac.ready_scroll(self.target, (50, 50)))
         q.CGEventPost.assert_not_called()

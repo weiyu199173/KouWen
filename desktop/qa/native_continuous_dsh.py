@@ -40,25 +40,34 @@ def prepare_natural_session(core,asr,kws,*,idle_seconds=5.):
     return session,src
 
 
-def _key_dialog(Gtk):
+def _key_dialog(Gtk,*,multi_roots=False):
     """A person supplies this session's credential in a masked native dialog."""
     dialog=Gtk.Dialog(title='叩问 · 本次真实语音委托',flags=Gtk.DialogFlags.MODAL)
     dialog.add_button('取消',Gtk.ResponseType.CANCEL)
     dialog.add_button('同意本次范围并开始',Gtk.ResponseType.OK)
+    scope=('本批可跨新的委托：整个批次最多3个已接受的完整用户轮（包括新委托、改口及已接受后撤回）；不按新委托重新计数。'
+           if multi_roots else '本批仅同一委托最多3个完整用户轮（包括改口）。')
+    stop=('停止当前任务后返回本地待命，只有再次真实唤醒且有剩余额度才接纳新委托。'
+          if multi_roots else '停止任务后本批不再接纳新委托。')
     label=Gtk.Label(label='本次仅将本人明确唤醒后完整语音转写交给 DeepSeek；模型可自主回答、规划或选择已获准的一次公开网页搜索。\n'
-        '本批仅同一委托最多3个完整用户轮（包括改口）、6次 Messages 尝试、3次 Search 尝试，每次模型输出请求上限1024、关闭推理。可能计费，并非金额保证。\n'
+        +scope+' 6次 Messages 尝试、3次 Search 尝试，每次模型输出请求上限1024、关闭推理。可能计费，并非金额保证。\n'
         '口述转写、模型生成的搜索词及查询来源可由官方 DeepSeek 处理、保留，按平台政策可能去标识后用于训练或评估。不要口述密码、个人隐私或他人秘密；本机筛选不保证识别所有敏感内容。\n'
-        '不上传原音、不读屏或文件、不操作电脑、不访问任意URL、不自动重试。停止任务后本批不再接纳新委托；关麦立即撤销本次语音和相关任务。\n'
+        '不上传原音、不读屏或文件、不操作电脑、不访问任意URL、不自动重试。'+stop+'关麦立即撤销本次语音和相关任务。\n'
+        +('本次总批最多150秒，实际本机麦最多90秒，不跨重启；旧已送达的请求无法保证撤销。\n' if multi_roots else '')+
         '仅在你已明确同意这次真实API测试时，输入本机密钥。密钥只在本次本机中继内存使用。')
     label.set_line_wrap(True);label.set_max_width_chars(64);label.set_xalign(0)
     area=dialog.get_content_area();area.set_spacing(12);area.set_border_width(14);area.pack_start(label,True,True,0)
+    selected=None
+    if multi_roots:
+        selected=Gtk.CheckButton(label='本人另行同意：同一有限批次可跨新委托，所有额度共享。')
+        selected.set_active(False);area.pack_start(selected,False,False,0)
     entry=Gtk.Entry();entry.set_visibility(False);entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
     entry.set_placeholder_text('DeepSeek API Key（仅本机）');area.pack_start(entry,False,False,0)
     dialog.set_default_response(Gtk.ResponseType.CANCEL)
     dialog.show_all();entry.grab_focus()
     value=None
     try:
-        if dialog.run()==Gtk.ResponseType.OK:
+        if dialog.run()==Gtk.ResponseType.OK and (selected is None or selected.get_active() is True):
             value=entry.get_text().strip()
             # Do not expose a credential in an exception, validation message
             # or stdout. Actual validity is never probed before a real turn.
@@ -100,10 +109,13 @@ def main():
     p.add_argument('--model-dir',type=Path,required=True)
     p.add_argument('--wake-model-dir',type=Path,required=True)
     p.add_argument('--node-root',type=Path)
-    p.add_argument('--check-assets',action='store_true',help='no window, key, microphone or API')
-    p.add_argument('--confirmed-live-preview',action='store_true',help='only after explicit approval for this single bounded real batch')
+    selection=p.add_mutually_exclusive_group(required=True)
+    selection.add_argument('--check-assets',action='store_true',help='no window, key, microphone or API')
+    selection.add_argument('--confirmed-live-preview',action='store_true',help='only after explicit approval for this single-root bounded real batch')
+    selection.add_argument('--confirmed-live-multi-root-preview',action='store_true',
+                           help='separate new approval required; all roots share the existing batch limits')
     a=p.parse_args()
-    if sys.platform!='linux' or a.check_assets==a.confirmed_live_preview:return 2
+    if sys.platform!='linux':return 2
     key=None
     try:
         root=memory_root()
@@ -116,7 +128,7 @@ def main():
         runner=_prepare_native()
         from gi.repository import Gtk,GLib
         # User alone supplies the actual secret after the explicit scope.
-        key=_key_dialog(Gtk)
+        key=_key_dialog(Gtk,multi_roots=a.confirmed_live_multi_root_preview) if a.confirmed_live_multi_root_preview else _key_dialog(Gtk)
         if key is None:
             print('未确认本次批次或没有有效本机密钥。未启麦、未调用 API。',flush=True)
             return 2
@@ -126,7 +138,8 @@ def main():
             for k in old_temp:os.environ[k]=folder
             try:
                 with NaturalDshAccess(key,deadline=time.monotonic()+150,confirmed=True,
-                                      search_allowed=True,max_turns=3) as access:
+                                      search_allowed=True,max_turns=3,allow_new_roots=a.confirmed_live_multi_root_preview,
+                                      confirmed_new_roots=a.confirmed_live_multi_root_preview) as access:
                     key=None  # Only the bounded private Python relay retains the key.
                     gateway=DshGateway('offline-fixture',fixture_port=access.port,
                         runtime_root=a.node_root,native_text_only=True,natural_access=access)
@@ -163,6 +176,7 @@ def main():
                             acoustic_wakes=state['acousticWakes'],idle_returns=state['idleReturns'],
                             host_accepted_replies=state['naturalReplies'],host_failed_replies=state['naturalFailures'],
                             real_model_search_wire=access.report(),raw_audio_sent=0,screen=0,input=0)
+                        if a.confirmed_live_multi_root_preview:summary['host_accepted_turns']=state['naturalAcceptedTurns']
                         print(json.dumps(summary,ensure_ascii=False,sort_keys=True),flush=True)
                 return 0 if returned and joined and groups_reaped and summary["host_accepted_replies"]>=1 else 2
             finally:

@@ -1,0 +1,37 @@
+# macOS 原视觉指针单次命中归属补片（2.2 / 2.5，工程证据）
+
+## 基线与裁决
+
+锁定公开开发 main `3dfbb3c0a395773975ad454e60cc1ab07cfa43f2` / tree `07cebf1848a850f5f7cb32a80d19f0e045140603`，阅读 START-HERE、CORE R1/R2/R7、AGENTS、ARCHITECTURE、TASKS、PROJECT-STATUS、Freefall/NOCA 融合档案及实际平台代码。只对 `desktop/dsh_visual/macos.py` 的现有指针预检收窄，不新增平台、运行时、视觉源、AX 访问、权限申请或真实动作。2.2 红、2.5 黄、3.6 黄及 Windows 11 / macOS 各自 R7 全项待验原样；不改3ffa真实首验候选、桌宠材质、现有用户设备或授权入口。
+
+## 已核固定上游，可取与暂不可取
+
+- Apple 公开 CoreGraphics 文档：[kCGWindowOwnerPID](https://developer.apple.com/documentation/coregraphics/kcgwindowownerpid) 为 CFNumber 表示的整数进程归属；[kCGWindowNumber](https://developer.apple.com/documentation/coregraphics/kcgwindownumber) 为当前用户会话内窗口标识；[CGWindowListCopyWindowInfo](https://developer.apple.com/documentation/coregraphics/cgwindowlistcopywindowinfo%28_%3A_%3A%29?language=objc) 给当前 WindowServer 信息，非 GUI 会话可能不可用。**没有证据表明真实当前会话把同一 ID 并发分给两个进程**，本次故意提供互相矛盾的合成记录以验证软件安全契约，不冒称观察到真实 ID 跨进程复用。
+- 固定 Freefall `67d375713405aab12cea4bc5eadab121d822af71`（[MIT](https://github.com/walidboulanouar/freefall/blob/67d375713405aab12cea4bc5eadab121d822af71/LICENSE)）：[EventPoster.swift:57–71](https://github.com/walidboulanouar/freefall/blob/67d375713405aab12cea4bc5eadab121d822af71/app/Sources/FreefallClient/EventPoster.swift#L57-L71) 检查同一记录的 owner PID；[Capture.swift:102–171](https://github.com/walidboulanouar/freefall/blob/67d375713405aab12cea4bc5eadab121d822af71/app/Sources/FreefallClient/Capture.swift#L102-L171) 显式应用捕获与整屏分开，目标未取得时不降级到整屏，绑定进程实例。[ProcessIdentity+Darwin.swift](https://github.com/walidboulanouar/freefall/blob/67d375713405aab12cea4bc5eadab121d822af71/app/Sources/FreefallClient/ProcessIdentity%2BDarwin.swift) 用 macOS startSec/startUsec；原 KouWen 已有 NSRunningApplication.launchDate，无法取得即拒，未将上游 sysctl 结构或二进制复制进来。Freefall 的同应用窗口 fallback、后台 postToPid、绕开系统实际命中、事件抑制调整**不复用**。
+- 固定 NVIDIA/NOCA `0807956d52a0da2664259973ceb5d1e9122dd00f`（[Apache-2.0](https://github.com/NVIDIA/NOCA/blob/0807956d52a0da2664259973ceb5d1e9122dd00f/controllers/LICENSE)、[NOTICE](https://github.com/NVIDIA/NOCA/blob/0807956d52a0da2664259973ceb5d1e9122dd00f/controllers/NOTICE)）：[macos/native.py:747–789](https://github.com/NVIDIA/NOCA/blob/0807956d52a0da2664259973ceb5d1e9122dd00f/controllers/computer_controller/platforms/macos/native.py#L747-L789) 预检重核窗口号、PID、进程代次、可见、实际点的前后层序；[macos-visual-adapter.md](https://github.com/NVIDIA/NOCA/blob/0807956d52a0da2664259973ceb5d1e9122dd00f/controllers/computer_controller/docs/macos-visual-adapter.md) 明确逻辑坐标、捕获像素、窗口边界/偏移、权限及键盘聚焦证明相互独立。仅取当次命中同归属思想与独立复验方法；不复制任何上游文件，不启其控制器、全桌面运行时或安全系统窗遮挡例外。自有代码原 MIT 不变。
+- PyObjC 上游固定源码 `a14f4b9bbf2ebc7841d1af6bc91eb19fd14a837f` 的 [_pythonify.py](https://github.com/ronaldoussoren/pyobjc/blob/a14f4b9bbf2ebc7841d1af6bc91eb19fd14a837f/pyobjc-core/Lib/objc/_pythonify.py) 中 OC_PythonLong 继承 int；不能用 `type(v) is int` 错拒合法数值包装。本补片仅接原已用 PyObjC CFNumber 的严格整数（含 int 子类），拒绝 bool/float/string/空及非整数，`operator.index` 归为整数；没有复制其代码、升级/安装依赖。该上游源码只能说明包装契约，实际 macOS/PyObjC ABI 待设备验证。
+
+## 真正缺口与最小修正
+
+原 `Mac.surface()` 已核单主屏、前台应用 PID、launchDate、顶层窗口编号；`ForegroundScreen.capture/apply` 前后及最后确认原 `Surface`、任务/帧/当前性、像素、停止、效果账本、读回时间和独立新画面保持不变。原 `Mac.ready(target,point)` 已检查原授权/全局按下状态/自前至后的屏幕点命中，却**只核 first hit 的窗口编号**；若当次命中记录缺失、畸形或与其他表面采样的 owner 矛盾，旧路径仍接受相等号。外围分开的表面采样不能替这个当次命中填写 owner；两个时刻的快照也不是原子系统锁。
+
+改后仅在同一个、实际先命中的 CoreGraphics 条目严格同时比较 CGWindowNumber 与 kCGWindowOwnerPID，等于本轮原 `Surface.focus/owner` 才允许。未知、错误整数类型或不符直接 veto（当次命中缺失或畸形不跳过寻找下层匹配）；保持现有点几何扫描、不忽略覆盖物、不替换为后台投递、未更改 `point is None` 的键盘路径或原 wheel 单步/no retry。前后读取的完整 Surface 代次/当前性门仍保留；这里只证当次 metadata 自洽，不证同一进程内窗口句柄生命周期、真实像素/焦点原子性、权限、独立语义核实或物理输入释放。
+
+## 软件旧红 → 新绿（确切云 checkout，无实际 macOS API、设备、用户机或外部模型）
+
+旧测试冻结 `ad515069f6c6c3f5044552d08979076935123e7d` / tree `29bf79670ef20fba826fa3ced7e288475586ed1b`，仅新 `desktop/dsh_visual/test_macos_pointer_owner.py` blob `576ad6ccabc9b98cf62cd2e2e34bdb6815bc87d1`；原 Mac blob `cbc234306fda6371a37be3090dc579a0a55f5ac6` 原样。
+- `python3 -B -m unittest desktop.dsh_visual.test_macos_pointer_owner -v` 在原代码 **3组0通过，11个子断言FAIL和1个KeyError**（0.130s）。实际共享 `ForegroundScreen.apply` 保持前后 `Surface` 同样本并给当次 synthetic first hit 错owner：click 返回真且执行 CGEventPost 替身2次，两个 wheel 方向各返回真且替身1次。实际原 Python 执行器经真实代码接缝，但所有 OS 调用均替身。这是矛盾身份守卫的真实软件反例，不是实体设备错点证据。
+- 修正 `12e389fbee9130a52544f3e5d2fe94f12c36cf1d` / tree `ee06026654382872a8be2e54a3d849a4f918cbc4`，三变化 blob：`desktop/dsh_visual/macos.py` `899d5d232fabfd73dded6da4694c4fd1c0865d6e`；`desktop/dsh_visual/test_platforms.py` `4030681f4b2aa4edd627f14a7467c1996358de86`；`desktop/dsh_visual/test_scroll.py` `2df8feba5b578e04f433ff7be7dce318f6973979`。两个原platform/scroll测试仅令 synthetic Quartz 记录提供必需的 owner 款项；没有删除、减弱旧测试。新增三组正反例覆盖同窗/同owner、整数包装、非整数/缺字段/bool、第一命中错owner及下层正确记录、非覆盖项、原完整apply/veto/旧票消耗。
+- 精确云 `python3 -B -m unittest desktop.dsh_visual.test_macos_pointer_owner desktop.dsh_visual.test_platforms desktop.dsh_visual.test_scroll desktop.dsh_visual.test_native_scope desktop.dsh_visual.test_target_scope -q` 首次只读权限38项无错、4项既有 Windows 替身 TemporaryDirectory 环境错误（No usable temporary directory）；只对独立公开 checkout 临时写文件权限获准一次，**原样42/42 PASS**（0.366s，无 skip）。`git diff --check ad515069f6c6c3f5044552d08979076935123e7d HEAD` 无输出，工作树干净。没有改测试来掩盖环境问题。
+- 额外同一实际共享执行方法（Mock 针对 OS 函数）验证同 owner 普通整数、整数子类替身均 click/scroll± 通过，替身 CGEventPost 2/1/1；同编号错owner 全部拒、0次替身 post。新 permit 不产生第二输入，误输入/focus/模型/current预检仍由原链路管理。实际Quartz/SCK/AppKit/AX、真实屏幕/键鼠/麦克风/模型、用户本机均零。
+
+- 独立复核对照终版四blob一致；云只读新三组3/3（0.172s）通过（与联合组重复不相加）。静审确认同一首bbox记录 owner+ID、正确整数包装、不跳到后面匹配、真实共享输入门替身0。独立复核未运行实际macOS、WindowServer或ABI，也不声称原bbox等于OS真正点击路由。
+
+## 独立未来实际平台瓶颈（本片不做）
+
+1. **限定单窗捕获与坐标。** 原 `Mac.grab` 使用 display filter + one-shot `SCScreenshotManager`，仅原显式整屏许可。NOCA [native.py:401–445](https://github.com/NVIDIA/NOCA/blob/0807956d52a0da2664259973ceb5d1e9122dd00f/controllers/computer_controller/platforms/macos/native.py#L401-L445) 已有 [Apple 官方 single-window filter](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/init%28desktopindependentwindow%3A%29)；但单窗的内容与当前可见整屏的实际遮挡可能不同，像素局部原点/尺寸与当前整屏 `Surface` 不同。不直接把它替换进原整屏输入。后续先在实际 Mac 独立获准的**自有虚构窗**采集局部，校验同一 SCK 窗和 owningApplication/实际 AppKit 或系统进程代次、真实窗口全 frame/transform、前后焦点、几何变化、失效/销毁和捕获时限；在其外的合成明显标记**不能出现在任何已采图**。不得整屏截后裁或缺单窗回退整屏。只在与现有精确scope和坐标相接且实际受控测过之后才可另议真实输入范围。
+2. **键盘聚焦不是前置层序。** 当前 `Mac.ready(point=None)` 没有精确键盘焦点窗口见证，仍有原前后前台采样不等于原子焦点的限制。NOCA [native.py:801–829](https://github.com/NVIDIA/NOCA/blob/0807956d52a0da2664259973ceb5d1e9122dd00f/controllers/computer_controller/platforms/macos/native.py#L801-L829) / 同一文档使用 [公开 AXFocusedWindow](https://developer.apple.com/documentation/applicationservices/kaxfocusedwindowattribute) 加 exact AXWindowNumber，只作权限/焦点元数据；未证每个 app 都公开后者，不当私有API保证、不能以 AX 标题/按钮/树决定视觉操作。本片不启新 AX/权限查询；将来须分开实际 TCC Screen Recording、Accessibility、Quartz posting 的本人授权、自有双文档焦点变化/模态窗/系统窗反例，仅可核可靠 scope，不采用不确定焦点作为成功。
+3. **输入释放与未知。** [Apple CGEventPost](https://developer.apple.com/documentation/coregraphics/cgevent/post%28tap%3A%29?language=objc) 原 API 是 void；现 Mac.send 已 try/finally 尝试原 UP，但被强停或未知投递时不等于接受、物理释放证据。不能照搬 Windows SendInput 已接受前缀计数，不能用相同事件的 void返回/睡眠/查询当前按键=抬起来清掉跨进程未知；不得盲补用户实际键。未来仅经自有测试窗/实际系统授权单独证明 native event source owner、必要的单次释放、Stop 先本地 veto、崩溃/未知后禁止重发与独立新帧。若实际系统缺该证据保守不通过，不启输入；不把本轮指针归属修正当成实际释放机制。
+4. 原有 [check_native_scope](../../desktop/qa/check_native_scope.py) 可由本人在授权虚构单屏 Mac 先做 same/changed 的只读身份实测（不截图、不发键）；再另行同意后核原现有 scope_session 与实际新图/效果、时间及撤权。此次不接用户机器、不启权限、不复制其屏幕。不以Linux替身演练替代macOS正式验收。
+
+回退只撤本片一个 Mac.ready 条件、两份原fixture必需metadata、新增安全回归和本档；由主控审核合入。已实际发送/未知的任何旧输入或授权状态不能借代码回退而重放。若准备 Mac 设备实测，须另行本人明确授权、仅隔离虚构场景，先严格原范围。
