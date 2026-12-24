@@ -94,6 +94,19 @@ def _check_runtime(node_root):
             raise ValueError('locked DSH packages missing')
 
 
+def _termination_summary(access,session,src,*,returned,joined,groups_reaped):
+    # The existing end-of-QA aggregate, with a bounded content-free
+    # diagnostic projection. Not a renderer/HTTP or persistent log route.
+    state=session.view()
+    return dict(native_returned=returned,source_opened=state['sourceOpened'],source_joined=joined,
+        release_known=src.release_known,worker_groups_inactive=groups_reaped,complete_local_utterances=state['localFinals'],
+        acoustic_wakes=state['acousticWakes'],idle_returns=state['idleReturns'],
+        host_accepted_replies=state['naturalReplies'],host_failed_replies=state['naturalFailures'],
+        real_model_search_wire=access.report(),raw_audio_sent=0,screen=0,input=0,
+        host_accepted_turns=state['naturalAcceptedTurns'],
+        termination_diagnostics=access.termination_diagnostics())
+
+
 def main():
     # No startup path ever opens actual recording or sends a model request.
     # Only a fresh explicit operator-approved invocation and native confirmation
@@ -170,13 +183,8 @@ def main():
                         core.begin_shutdown(wait_for_voice=True)
                         joined=session.shutdown_confirmed(3)
                         groups_reaped=gateway.natural_shutdown_confirmed(3)
-                        state=session.view()
-                        summary=dict(native_returned=returned,source_opened=state['sourceOpened'],source_joined=joined,
-                            release_known=src.release_known,worker_groups_inactive=groups_reaped,complete_local_utterances=state['localFinals'],
-                            acoustic_wakes=state['acousticWakes'],idle_returns=state['idleReturns'],
-                            host_accepted_replies=state['naturalReplies'],host_failed_replies=state['naturalFailures'],
-                            real_model_search_wire=access.report(),raw_audio_sent=0,screen=0,input=0)
-                        if a.confirmed_live_multi_root_preview:summary['host_accepted_turns']=state['naturalAcceptedTurns']
+                        summary=_termination_summary(access,session,src,returned=returned,
+                                                      joined=joined,groups_reaped=groups_reaped)
                         print(json.dumps(summary,ensure_ascii=False,sort_keys=True),flush=True)
                 return 0 if returned and joined and groups_reaped and summary["host_accepted_replies"]>=1 else 2
             finally:

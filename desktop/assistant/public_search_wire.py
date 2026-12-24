@@ -136,6 +136,10 @@ class _Turn:
     rendered: str | None = field(default=None, repr=False)
     final: bool = False
     failed: bool = False
+    models_validated: int = 0
+    searches_validated: int = 0
+    first_result: str = "not_observed"
+    failure_stage: str = "none"
 
 
 def _wire_tool(raw):
@@ -579,6 +583,7 @@ class PublicSearchRelay:
         if turn.final:
             turn.lock.release()
             raise PublicSearchUnavailable("public_search_unavailable")
+        stage="request_or_current_rejected"
         try:
             self._wire_live(ctx,turn)
             if path==MODEL_PATH:
@@ -587,8 +592,11 @@ class PublicSearchRelay:
                 send,count=_search_body(raw,turn)
                 _need(_active(ctx.query_allowed,turn.query))
             _need(not _contains(_json(send), (self._key, ctx.token)))
+            stage="admission_rejected"
             self._reserve(ctx,turn,path)
+            stage="upstream_unverified"
             body,ct=self._upstream(path,send,ctx,turn)
+            stage="response_or_current_rejected"
             self._wire_live(ctx,turn)
             if path==MODEL_PATH:
                 blocks,selected,body=_message(body,second,(self._key,ctx.token))
@@ -600,11 +608,24 @@ class PublicSearchRelay:
             else:
                 body,turn.sources,turn.rendered=_sources(body,count)
                 _need(not _contains(_json(body),(self._key,ctx.token)))
-            with self._lock:self._replies[path]+=1
+            with self._lock:
+                self._replies[path]+=1
+                # Same validated boundary as the established aggregate, not
+                # an inference from request shape or an untrusted SSE field.
+                if path==MODEL_PATH:
+                    turn.models_validated+=1
+                    if not second:turn.first_result="tool_use" if selected is not None else "direct"
+                else:turn.searches_validated+=1
+            stage="validated_late_rejected"
             self._wire_live(ctx,turn)
             return body,ct,ctx,turn
-        except Exception:
-            with self._lock:turn.failed=True
+        except Exception as error:
+            with self._lock:
+                # A later rejected duplicate must not erase the first
+                # terminal observation (e.g. a typed upstream timeout).
+                if not turn.failed:
+                    turn.failure_stage="timeout_observed" if isinstance(error,TimeoutError) else stage
+                turn.failed=True
             raise PublicSearchUnavailable("public_search_unavailable") from None
         finally:turn.lock.release()
 
@@ -628,6 +649,18 @@ class PublicSearchRelay:
         with self._lock:
             return {"messages_attempted":self._attempts[MODEL_PATH],"search_attempted":self._attempts[SEARCH_PATH],
                     "messages_validated":self._replies[MODEL_PATH],"search_validated":self._replies[SEARCH_PATH]}
+
+    def termination_observations(self):
+        # Only internally established accepted binding ordinals; no raw
+        # provider fields, private scope, token, query, data or time.
+        with self._lock:
+            return {t.bound_ordinal:dict(messages_attempted=t.models,messages_validated=t.models_validated,
+                        search_attempted=t.searches,search_validated=t.searches_validated,
+                        first_result=t.first_result,
+                        final_model_validated=(t.first_result=="direct" and t.models_validated==1
+                                               or t.first_result=="tool_use" and t.models_validated==2),
+                        failure_stage=t.failure_stage)
+                    for t in self._turns if t.bound_ordinal is not None}
 
     def __enter__(self):
         _need(self._server is None and not self._closed.is_set() and self._clock()<self._deadline)
