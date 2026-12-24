@@ -75,6 +75,7 @@ class _Grant:
     admitted:bool=False
     retired:bool=False
     completed:bool=False
+    revoked:bool=False
     root_epoch:int=1
 
 
@@ -85,22 +86,27 @@ class NaturalDshAccess:
     key. A real batch requires an independently confirmed exact model/search
     scope and a key in the caller's private memory, never the SDK environment.
     """
-    def __init__(self,api_key,*,deadline,fixture=None,confirmed=False,search_allowed=False,max_turns=3,allow_new_roots=False):
+    def __init__(self,api_key,*,deadline,fixture=None,confirmed=False,search_allowed=False,max_turns=3,allow_new_roots=False,confirmed_new_roots=False):
         if (type(search_allowed) is not bool or type(max_turns) is not int or not 1<=max_turns<=3
-                or type(allow_new_roots) is not bool or allow_new_roots and fixture is None):
+                or type(allow_new_roots) is not bool or type(confirmed_new_roots) is not bool
+                or confirmed_new_roots is not (fixture is None and allow_new_roots)
+                or confirmed_new_roots and confirmed is not True):
             raise ValueError('invalid bounded DSH capability')
         if fixture is not None and type(fixture) is not LocalSearchTLS:raise ValueError('exact TLS fixture required')
         self.real=fixture is None
         self.search_allowed=search_allowed
         self.max_turns=max_turns
         self.allow_new_roots=allow_new_roots
+        self.confirmed_new_roots=confirmed_new_roots
+        self._seen_requests=set()
         self._deadline=deadline
         self._lock=threading.Lock();self._local=threading.local()
         self._active=None;self._last=None;self._bindings=0;self._closed=False;self._outcome=None
         self._outcomes={"text":0,"search":0,"unverified":0}
         self._root_epoch=1;self._roots=set();self._sealed=False;self._successor=None
         self._relay=PublicSearchRelay(api_key,self.context,confirmed=confirmed,deadline=deadline,
-                                      fixture=fixture,max_turns=max_turns,allow_new_roots=allow_new_roots)
+                                      fixture=fixture,max_turns=max_turns,allow_new_roots=allow_new_roots,
+                                      confirmed_new_roots=confirmed_new_roots)
 
     @property
     def port(self):
@@ -184,6 +190,7 @@ class NaturalDshAccess:
             next_root=(self.allow_new_roots and self._sealed and self._successor is not None
                        and successor is self._successor and scope[1]==1 and scope[0] not in self._roots)
             if (self._closed or time.monotonic()>=self._deadline or self._bindings>=self.max_turns
+                    or self.confirmed_new_roots and request_id in self._seen_requests
                     or not (initial or same_root and not self._sealed and successor is None or next_root)):
                 raise ValueError('outside this explicitly bounded DSH batch')
             if self._active is not None and not self._active.retired:raise ValueError('prior voice revision not retired')
@@ -193,6 +200,7 @@ class NaturalDshAccess:
                 if old is not None:self._root_epoch+=1
             t=_Grant((*scope,request_id),'kw-search-'+secrets.token_urlsafe(36),text,current,root_epoch=self._root_epoch)
             self._roots.add(scope[0])
+            if self.confirmed_new_roots:self._seen_requests.add(request_id)
             self._bindings+=1;self._last=scope;self._active=t;self._local.ticket=t;self._outcome=None
             return t
 
@@ -238,12 +246,26 @@ class NaturalDshAccess:
         with self._lock:
             return self._outcome[1] if self._outcome is not None and self._outcome[0]==scope else None
 
+    def observation_current(self,scope,request_id,*,terminal=False):
+        """Local acceptance gate under the original Host lock.
+
+        A normal worker finish retires the send ticket but may leave one
+        completed terminal observation. Independent revoke/close never does.
+        No Host/source callback is called while the capability lock is held.
+        """
+        with self._lock:
+            t=self._active
+            return bool(self.confirmed_new_roots and t is not None and t.scope==(*scope,request_id)
+                        and not self._closed and not t.revoked and t.admitted
+                        and time.monotonic()<self._deadline
+                        and (t.completed if terminal else not t.retired and not t.completed))
+
     def revoke(self,scope=None,*,request_id=None):
         with self._lock:
             t=self._active
             if (t is not None and (scope is None or t.scope[:2]==scope)
                     and (request_id is None or t.scope[2]==request_id)):
-                t.retired=True
+                t.retired=True;t.revoked=True
 
     def finish(self,t):
         with self._lock:t.retired=True
