@@ -4,13 +4,15 @@
 
 ## 当前恢复卡（2026-12-24 UTC+08，优先读）
 
-**本次接续先看这一段（12-25 01:10，组合基线 main 2f4baab；恢复时仍须查最新 main）：** 需求与正式阶段不变。阶段1及2.1仅限定工程通过，2.2仍红，2.3黄；真人语音→真实模型→实际电脑操作→独立核验→同一气泡未通过。已取得本人可见的三完整段本地连续转写（07:31/07:32），实际自由自然语音→原DSH真实首验仍独立冻结 3ffa659（本机公开资产/锁SDK回环已准备，不预设题目、只在本人另明确实测范围并亲启麦后真实发请求）。
+**本次接续先看这一段（12-25 01:17，main 7b81427；恢复时仍须查最新 main）：** 需求与正式阶段不变。阶段1及2.1仅限定工程通过，2.2仍红，2.3黄；真人语音→真实模型→实际电脑操作→独立核验→同一气泡未通过。已取得本人可见的三完整段本地连续转写（07:31/07:32），实际自由自然语音→原DSH真实首验在独立冻结 3ffa659 上已由本人开麦：真实本地声学唤醒1、完整语段3、官方 Messages 尝试2/验证1、Search尝试1/验证1，但主线同任务接受最终答复0，**未通过**；原声未外发、源释放已知。不得自动重试。
 - **同一任务受控已合链：** 真实锁SDK+合成声源/模型替身的自主直答、可选公开Search、可选Team官方子会话、可选未获准视觉范围请求、同根改口、旧回执/Stop、原任务历史/三泡。不同工具候选尚未成为同一真实服务的三择开放入口。有限真实多根额外候选已准备但未实测实际服务，3ffa首验单根不变。
 - **实际控制仍缺的门：** 本人真实原生父风险确认、真实受信声源/帧指认时钟、原Scope实际单窗/owner/input准入和独立实际读回。风险卡准备只有无授权只读QA；Linux真Scope原入口仍拒，Portal/XRes只源协议与身份合同；macOS/Windows仅局部软件安全修订。不能让请求、模型正文、内存Fact、软件资源关闭或局部图像替代实际权限或结果。
-- **下次实际优先：** 00:11前批授权窗未由本人确认、已关闭，0启麦/API；不自动重试。本人在场重新明确当次范围后，按原3ffa做本人自由出题、首次/二次真实唤醒、同根改口/反馈；不要因为本机旧候选早于main就替换其已审代码，不调用未批准的Team/屏/鼠标。后续风险卡明确0权限演练与严格时钟单次诊断各自另验。此下逐项冻结记录供技术复现，开工仍只以 TASKS 当前优先级为准。
+- **下次实际优先：** 先复核01:17真人3ffa实际回执与用户看到的失败表现，只使用公开源码与非敏感聚合定位；严禁从本轮请求数推断实际话题/成功/费用。定向软件复现改口、迟回执、完整终态和搜索后答复的真实缺口；无新本次许可不得再次发真实API/启麦，不换候选或调用未批准Team/屏/鼠标。后续风险卡明确0权限演练与严格时钟单次诊断仍各自另验。此下逐项冻结记录供技术复现，开工仍只以 TASKS 当前优先级为准。
 
 
 **早期集成恢复基线（历史，不是当前开工提交）：** 公开 main `e50d4c3604675b63a63ab28a6bfd69b4986ad5ca`（原生文字/Team明确准入、语音同委托回环、双图及自有窗读回隔离证据）。本轮集成持久历史、官方Schedule、私有实际指源时钟和双图私页准备；先核当前最新 main；本轮独立 `feature/native-dsh-team-briefings` 代码候选 [b453cdc](https://github.com/weiyu199173/KouWen/commit/b453cdc76208a76ed8cf201076430f50eb677ce6)，整合前后均以冻结证据辨认能力，不回退旧 UI。正式阶段状态不变，2.2仍红。
+
+- **12-25 01:17 真正自由真人语音/官方DSH首次实际 wire，最终答复未闭合（[3ffa659](https://github.com/weiyu199173/KouWen/tree/3ffa6594834a3d03839eb7a76a20faacca7cafad)/tree8e1e88ac）:** 本人01:13明确重新批准仅官方deepseek-flash/公开Search的单次范围、3完整发言/6M3S/150s、1024/off，不读屏、文件或输入；本人实际确认掩码窗口/开麦，资源复核四项true。本机进程exit2、原native_returned=true，固定脱敏汇总：acoustic_wakes=1、complete_local_utterances=3、idle_returns=0，bound_turns=3、Messages attempted=2/validated=1、Search attempted=1/validated=1、completed_text=0、completed_source_receipts=0、unverified_source_receipts=0、host_accepted_replies=0、host_failed_replies=0。source_opened/joined/release_known/worker_groups_inactive均true，raw_audio_sent/screen/input=0。证实真实本地声源/唤醒/识别与官方wire实际尝试、但无可核最终答复；未证双唤醒回待命/具体改口/搜索内容/失败原因/真实账单或费用，用户主观反馈另待。仅聚合记录；不读/存密钥、原音、转写、任务内容或私人屏幕，不静默重试。该批已结束。下一定向分析原3ffa原Host/SDK/relay终态及真实改口、取消、预算/超时边界，隔离回归后另获真实测试批准，不修改冻结历史。不签2.2/2.3/R7。
 
 - **12-25 01:10 原任务面板本机观察账本只读分页：** [A精确受测 a3b8d303](https://github.com/weiyu199173/KouWen/tree/a3b8d303a4cc5c6d664a80c9c85d93bbc11e50c7)/tree0ba9079、[A最终档](experiments/PREP-LOCAL-DSH-HISTORY-PAGINATION-20261224.md) 与 [B独立档](experiments/PREP-OBSERVED-TASK-HISTORY-PAGE-INDEPENDENT-CONTRACT-20261224.md)；每页≤20，“更早记录/返回最近”，原SQLite只读keyset+当前profile/project/epoch/单次opaque游标，实际45条20/20/5、新增不移位、真实私有HTTP、A→B→A/forget/坏页/换inode旧票拒。A实际17/17、原JS模拟DOM74/74，B独立5/5+3/3（初2/3仅文案断言差异，固定泡、失焦/关窗/晚回执与0新增执行保持），不合计成新能力。只浏览已保存观察，不恢复任务、不读原对话、无数据迁移、无新增许可/模型/实际设备；真实原生GUI现场未验，4.6仍黄、2.2红/2.3黄。B对精确组合 [af18e70/tree d710f54](https://github.com/weiyu199173/KouWen/tree/af18e70e476006d870a7e14621955fb9891a9f31) 实际Python27/27（A17+B5+旧epoch5）及Node77/77（A74+B3），0skip；同树非强制合main已读回。回退仅逆向此代码/文档，不删用户档案。
 
