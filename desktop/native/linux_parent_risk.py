@@ -46,6 +46,12 @@ def _within(inner,outer):
             inner[0]+inner[2]<=outer[0]+outer[2] and inner[1]+inner[3]<=outer[1]+outer[3])
 
 
+def _retired_dialog(alive,mapped,realized,window):
+    # Exact software destruction/retirement only, never an input or device
+    # release receipt. Unknown values cannot publish a confirmation fact.
+    return alive is False and mapped is False and realized is False and window is None
+
+
 @dataclass(frozen=True,slots=True,eq=False,repr=False)
 class _Pointer:
     window:object
@@ -113,12 +119,12 @@ class LinuxParentRiskPresentation:
         self._confirm_seconds=confirm_seconds
         self._thread=current_thread()
         self._retired=Event()
-        self._closed=self._shown=self._dialog_alive=False
+        self._closed=self._shown=self._dialog_alive=self._closing_dialog=False
         self._connections=[]
         self._timer=None
         self._slot=self._offer=self._fact=self._selected=self._pressed=None
         self._terms=self._deadline_text=""
-        self._native,self._display,self._monitor,self._geometry,self._work,self._scale=self._native_scope()
+        self._native,self._view_native,self._display,self._monitor,self._geometry,self._work,self._scale=self._native_scope()
         label=f"当前小球所在单显示器工作区（{self._work[2]}×{self._work[3]}，缩放 {self._scale}）"
         self._owner=NativeRiskOwner(self._native,object(),self._monitor,label)
         try:self._build()
@@ -132,9 +138,10 @@ class LinuxParentRiskPresentation:
         if (server is None or server.core is not self._host or server.origin!=self._origin or
                 not w.get_mapped() or not v.get_mapped() or v.get_toplevel() is not w or
                 not local_page(v.get_uri(),self._origin)):raise PermissionError("original pet not current")
-        native,display=w.get_window(),w.get_display()
+        native,view_native,display=w.get_window(),v.get_window(),w.get_display()
         if (not isinstance(native,self.GdkX11.X11Window) or native.get_xid()<=1 or
                 not isinstance(display,self.GdkX11.X11Display) or native.get_display() is not display or
+                not isinstance(view_native,self.Gdk.Window) or view_native.get_display() is not display or
                 display.get_n_monitors()!=1):
             raise PermissionError("native workarea not proved")
         monitor=display.get_monitor_at_window(native)
@@ -144,13 +151,14 @@ class LinuxParentRiskPresentation:
         scale=monitor.get_scale_factor()
         if not _within(work,geometry) or type(scale) is not int or scale<=0:
             raise PermissionError("native workarea not proved")
-        return native,display,monitor,geometry,work,scale
+        return native,view_native,display,monitor,geometry,work,scale
 
     def _read_owner(self):
         if current_thread() is not self._thread or self._retired.is_set():return None
         try:
-            n,d,m,g,w,s=self._native_scope()
-            if n is self._native and d is self._display and m is self._monitor and (g,w,s)==(self._geometry,self._work,self._scale):
+            n,v,d,m,g,w,s=self._native_scope()
+            if (n is self._native and v is self._view_native and d is self._display and m is self._monitor and
+                    (g,w,s)==(self._geometry,self._work,self._scale)):
                 return self._owner
         except Exception:pass
         self.withdraw()
@@ -203,8 +211,8 @@ class LinuxParentRiskPresentation:
         self._confirm.connect("button-release-event",self._release)
         self._confirm.connect("leave-notify-event",self._clear_press)
         self._confirm.connect("grab-broken-event",self._clear_press)
-        dialog.connect("response",self._dialog_cancel)
-        dialog.connect("focus-out-event",self._dialog_cancel)
+        dialog.connect("response",self._lost)
+        dialog.connect("focus-out-event",self._dialog_focus_out)
         dialog.connect("unmap",self._dialog_unmapped)
         dialog.connect("destroy",self._dialog_destroyed)
         # Keep observing the original owner after a normal confirmed dialog
@@ -213,6 +221,8 @@ class LinuxParentRiskPresentation:
             (self._pet,"unmap",self._lost),(self._pet,"destroy",self._lost),
             (self._pet,"unrealize",self._lost),(self._pet,"screen-changed",self._lost),
             (self._pet,"configure-event",self._check_owner),
+            (self._view,"unmap",self._lost),(self._view,"unrealize",self._lost),
+            (self._view,"destroy",self._lost),(self._view,"hierarchy-changed",self._lost),
             (self._view,"load-changed",self._loading),(self._view,"load-failed",self._lost),
             (self._view,"web-process-terminated",self._lost),
             (self._display,"monitor-added",self._lost),(self._display,"monitor-removed",self._lost),
@@ -344,10 +354,22 @@ class LinuxParentRiskPresentation:
         if fact is None:
             self.close()
             return True
-        self._fact=fact
-        self._confirm.set_sensitive(False)
-        self._remove_timer()
-        self._dialog.destroy()  # intentional dismissal AFTER fact; not a parent Stop
+        # The fact remains a private unpublished candidate until the exact
+        # intentional dialog destruction finishes. A failed/unknown disable,
+        # timer removal, GTK close, or simultaneous owner veto must withdraw.
+        try:
+            self._confirm.set_sensitive(False)
+            self._remove_timer()
+            self._closing_dialog=True
+            try:self._dialog.destroy()
+            finally:self._closing_dialog=False
+            if (not _retired_dialog(self._dialog_alive,self._dialog.get_mapped(),
+                                     self._dialog.get_realized(),self._dialog.get_window()) or
+                    self._retired.is_set() or self._slot.read_current(self._owner,fact) is not fact):
+                raise PermissionError("risk dialog retirement unproved")
+            self._fact=fact
+        except Exception:
+            self.close()
         return True
 
     def _clear_press(self,*_):
@@ -361,18 +383,22 @@ class LinuxParentRiskPresentation:
     def _loading(self,_view,event):
         if event==self.Web.LoadEvent.STARTED:self.close()
 
-    def _dialog_cancel(self,*_):
-        # A focus change AFTER successful intentional dialog dismissal is
-        # not loss of the original parent window. Before confirmation, veto.
-        if self._fact is None:self.close()
+    def _dialog_focus_out(self,*_):
+        # Only own synchronous destroy() permits focus/unmap signals from
+        # that closing dialog. Cancel/response and original owner loss veto
+        # even within the intentional destruction call.
+        if not self._closing_dialog:self.close()
         return False
 
     def _dialog_unmapped(self,*_):
-        if self._fact is None:self.close()
+        if not self._closing_dialog:self.close()
 
-    def _dialog_destroyed(self,*_):
+    def _dialog_destroyed(self,widget):
+        if widget is not self._dialog:
+            self.close()
+            return
         self._dialog_alive=False
-        if self._fact is None:self.close()
+        if not self._closing_dialog:self.close()
 
     def _lost(self,*_):
         self.close()

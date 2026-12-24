@@ -3,7 +3,7 @@ import os
 from types import SimpleNamespace
 import unittest
 
-from desktop.native.linux_parent_risk import _duration_choices,_duration_label,_event_pointer,_Pointer,_rect,_within
+from desktop.native.linux_parent_risk import _duration_choices,_duration_label,_event_pointer,_Pointer,_rect,_within,_retired_dialog
 
 
 class LinuxNativeRiskContractTests(unittest.TestCase):
@@ -36,6 +36,13 @@ class LinuxNativeRiskContractTests(unittest.TestCase):
         self.assertTrue(mark(2).following(mark(0xffffffff)))
         for wrong in (mark(12),mark(11),mark(5013),mark(13,w=object()),mark(13,m=object()),mark(13,s=object())):
             self.assertFalse(wrong.following(mark()))
+
+    def test_exact_known_intentional_dialog_retirement_only(self):
+        self.assertTrue(_retired_dialog(False,False,False,None))
+        for unknown in ((True,False,False,None),(None,False,False,None),(False,True,False,None),
+                        (False,None,False,None),(False,False,True,None),(False,False,None,None),
+                        (False,False,False,object()),(0,0,0,None)):
+            self.assertFalse(_retired_dialog(*unknown))
 
     def test_headless_gdk_event_without_actual_window_is_never_pointer_identity(self):
         if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
