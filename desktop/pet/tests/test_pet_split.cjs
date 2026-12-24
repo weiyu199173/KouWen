@@ -35,7 +35,7 @@ function fixture(){
   window.XukongTaskBriefing=context.XukongTaskBriefing;
   vm.runInContext(read('pet.js'),context);
   const api=window.XukongPet, click=id=>$(id).onclick({isTrusted:true,detail:0});
-  return {$,api,click,commands,window,doc,observe:s=>{api.render(s);api.observeHost(s)},step:ms=>{now+=ms;const fn=tick;tick=null;fn?.()}};
+  return {$,api,click,commands,window,doc,storedAppearance:()=>vault.get('xukong-appearance-v1'),observe:s=>{api.render(s);api.observeHost(s)},step:ms=>{now+=ms;const fn=tick;tick=null;fn?.()}};
 }
 test('idle only the existing summon; actual split controls, keyboard, back and settings do not post',()=>{
   const f=fixture(),{$}=f;
@@ -1685,4 +1685,32 @@ test('plain real material uses original pearl relief, alpha tint and dark ink wi
   assert.equal(shell.split('\n').filter(line=>/#stop\{[^}]*display:none/.test(line)).length,1);
   assert.match(shell,/@media\(prefers-reduced-transparency:reduce\)/);
   assert.match(shell,/@media\(forced-colors:active\)/);
+});
+
+test('official cosmetic cache updates only existing appearance and never sends commands or writes local prefs',()=>{
+  const f=fixture(),{$}=f,body=f.doc.body
+  const appearance={translucency:80,intensity:125,reduce:true,follow:false};
+  f.observe({phase:'idle',officialAppearance:appearance});
+  assert.equal(body.dataset.appearanceIntensity,'125');
+  assert.equal(body.dataset.appearanceReduce,'true');
+  assert.equal(body.dataset.appearanceFollow,'false');
+  assert.equal(body.style.getPropertyValue('--pearl-opacity'),String(.94-.87*80/100));
+  assert.equal($('appearance-intensity').disabled,true);
+  assert.equal($('appearance-reset').disabled,true);
+  assert.equal(f.storedAppearance(),undefined);
+  f.api.openSettings();f.click('appearance-reset');
+  assert.equal(body.dataset.appearanceIntensity,'125');
+  f.observe({phase:'idle',officialAppearance:{...appearance,intensity:999,mic:true}});
+  assert.equal(body.dataset.appearanceIntensity,'125');
+  assert.equal($('appearance-reset').disabled,false);
+  f.observe({phase:'idle'});
+  assert.equal(body.dataset.appearanceIntensity,'125');
+  assert.equal(f.commands.length,0);
+  assert.equal(f.storedAppearance(),undefined);
+  const newer={translucency:35,intensity:80,reduce:false,follow:true};
+  f.observe({phase:'idle',officialAppearance:newer});
+  assert.equal(body.dataset.appearanceIntensity,'80');
+  assert.equal(body.dataset.appearanceReduce,'false');
+  assert.equal(body.dataset.appearanceFollow,'true');
+  assert.equal(f.commands.length,0);
 });

@@ -484,7 +484,7 @@
       });
       return;
     }
-    if(scopedTextStop||['take_voice_draft','text','snooze_due_reminder','voice_capture','stop_monitor','dsh_revise','dsh_stop','dsh_preview_prepare','dsh_preview_start','dsh_preview_cancel','dsh_scope_prepare','dsh_scope_read','dsh_scope_grant','dsh_scope_step','dsh_scope_discard','dsh_scope_presence'].includes(kind)){
+    if(scopedTextStop||['take_voice_draft','text','official_workbench_focus','snooze_due_reminder','voice_capture','stop_monitor','dsh_revise','dsh_stop','dsh_preview_prepare','dsh_preview_start','dsh_preview_cancel','dsh_scope_prepare','dsh_scope_read','dsh_scope_grant','dsh_scope_step','dsh_scope_discard','dsh_scope_presence'].includes(kind)){
       if(typeof e.hostAck==='function')sendAcknowledged(e.detail,e.hostAck);
       return;
     }
