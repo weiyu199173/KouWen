@@ -392,9 +392,49 @@
   function hide() { canvas.hidden=true; delete summon.dataset.orbReady; }
   function canDraw(){return !failed && !lost && !pageAway && !document.hidden && visible && !contrast.matches &&
     document.body.dataset.positioned!=='true' && summon.isConnected;}
+  // The ordinary approved plate renderer supplies the visible pixels.
+  // Reuse the exact appearance/proximity policy without running an unseen
+  // second shader. Only the explicitly marked optics surface may use GL.
+  function poseAt(now){
+    const taskPhase=document.body.dataset.phase;
+    const attention=['idle','done','listening'].includes(taskPhase)?document.body.dataset.voiceAttention:'';
+    let phase=phases.indexOf(attention==='listening'?'listening':attention==='standby'?'idle':taskPhase);
+    if(phase<0)phase=0;
+    if(phase!==lastPhase){lastPhase=phase;phaseStart=now;}
+    const speaking=document.body.dataset.speechPose==='live' && (phase===0||phase===7);
+    const look=attention==='standby'&&!speaking?'calm':appearance({phase:phases[phase],started:phaseStart,now,
+      nearFor:now-nearStart,closeness,speaking,reduced:reduced(),tabHidden:document.hidden});
+    if(summon.dataset.visualPose!==look)summon.dataset.visualPose=look;
+    return {phase,look,attention,speaking};
+  }
+  function poseOnly(now){
+    const {phase,look,attention,speaking}=poseAt(now);
+    if(!canvas.hidden)canvas.hidden=true;
+    if(summon.dataset.orbReady!==undefined)delete summon.dataset.orbReady;
+    // Between meaningful boundaries the look does not change. Do not wake
+    // the ordinary main thread repeatedly for a pose that is already known.
+    if(reduced())return;
+    let next=Infinity;
+    if(phase===7&&!speaking&&look==='happy')next=phaseStart+820;
+    if(phase===0&&!speaking&&attention!=='standby'){
+      const nearFor=now-nearStart;
+      if(closeness>.73&&nearFor<120)next=nearStart+120;
+      else if(closeness>.60&&nearFor<570)next=nearStart+570;
+      else if(closeness===0&&look==='calm')next=phaseStart+43000;
+    }
+    if(Number.isFinite(next)&&next>now)timer=setTimeout(()=>{
+      timer=0;if(canDraw())raf=requestAnimationFrame(render);
+    },next-now);
+  }
+  function wakePose(){
+    if(opticsStage||!canDraw())return;
+    if(timer){clearTimeout(timer);timer=0;}
+    if(!raf)raf=requestAnimationFrame(render);
+  }
   function render(now){
     raf=0;
     if(!canDraw())return;
+    if(!opticsStage){poseOnly(now);return;}
     try {
       if (!gpu) prepare();
       // Use the original SVG's CSS layout box: animated transforms must never
@@ -405,12 +445,6 @@
       const d=Math.min(window.devicePixelRatio||1,2,(opticsStage?1120:384)/Math.max(w,h));
       const W=Math.max(1,Math.round(w*d)),H=Math.max(1,Math.round(h*d));
       if(canvas.width!==W || canvas.height!==H){canvas.width=W;canvas.height=H;}
-      const taskPhase=document.body.dataset.phase;
-      // Attention only colors the portrait on a neutral task phase. The
-      // genuine task's phase and protected expressions remain independent.
-      const attention=['idle','done','listening'].includes(taskPhase)?document.body.dataset.voiceAttention:'';
-      let phase=phases.indexOf(attention==='listening'?'listening':attention==='standby'?'idle':taskPhase);
-      if(phase<0) phase=0;
       const dt=last?Math.min(Math.max(now-last,0),115):18;
       if(!reduced() && last) accumulated+=dt/1000;
       last=now;
@@ -418,13 +452,9 @@
         const ease=1-Math.exp(-dt/100);
         followX+=(goalX-followX)*ease;followY+=(goalY-followY)*ease;
       }
-      if(phase!==lastPhase){lastPhase=phase;phaseStart=now;}
-      const speaking=document.body.dataset.speechPose==='live' && (phase===0||phase===7);
+      const {phase,look}=poseAt(now);
       const preview=opticsStage&&['wink','sleep'].includes(canvas.dataset.previewPose);
-      const look=attention==='standby'&&!speaking?'calm':appearance({phase:phases[phase],started:phaseStart,now,
-        nearFor:now-nearStart,closeness,speaking,reduced:reduced(),tabHidden:document.hidden});
       const next=preview?(canvas.dataset.previewPose==='wink'?11:10):FACE[look];
-      if(summon.dataset.visualPose!==look)summon.dataset.visualPose=look;
       if(next!==lastPose){oldPose=lastPose<0?next:lastPose;lastPose=next;poseStart=accumulated;}
       const joint=reduced()?1:Math.min(1,(accumulated-poseStart)/.20);
       const blend=joint*joint*(3-2*joint);
@@ -461,18 +491,19 @@
   // The local preview opt-in tracks only motion events inside this document.
   // In the app window this can receive only events delivered by its own surface.
   document.addEventListener('pointermove',event=>{
-    if(event.pointerType!=='mouse'||!canDraw()||reduced()||!follows()){neutral();return;}
-    const box=canvas.getBoundingClientRect();
+    if(event.pointerType!=='mouse'||!canDraw()||reduced()||!follows()){neutral();wakePose();return;}
+    const plate=document.getElementById('reference-canvas');
+    const box=(opticsStage?canvas:plate&&!plate.hidden?plate:summon).getBoundingClientRect();
     const f=opticsStage?.59:1;
     const near=proximity({x:event.clientX,y:event.clientY,left:box.left+(1-f)*box.width/2,
       top:box.top+(1-f)*box.height/2,width:box.width*f,height:box.height*f});
-    if(!near.strength){if(aim)neutral();return;}
+    if(!near.strength){if(aim){neutral();wakePose();}return;}
     if(!aim||near.strength>.60&&closeness<=.60)nearStart=performance.now();
     aim=true;closeness=near.strength;
-    goalX=near.x;goalY=near.y;
+    goalX=near.x;goalY=near.y;wakePose();
   },{passive:true});
-  document.documentElement.addEventListener('pointerleave',neutral,{passive:true});
-  window.addEventListener('blur',neutral);
+  document.documentElement.addEventListener('pointerleave',()=>{neutral();wakePose();},{passive:true});
+  window.addEventListener('blur',()=>{neutral();wakePose();});
   document.addEventListener('visibilitychange',update);
   if(opticsStage)new MutationObserver(update).observe(canvas,{attributes:true,attributeFilter:['data-refraction','data-backdrop','data-preview-pose']});
   window.addEventListener('pagehide',()=>{pageAway=true;stop();});

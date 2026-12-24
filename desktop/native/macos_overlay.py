@@ -217,7 +217,16 @@ LAYOUT_BODY = r"""
     const node = document.getElementById(id);
     if (node) watch.observe(node);
   }
-  new MutationObserver(sched).observe(document.body,{attributes:true,childList:true,subtree:true});
+  // High-frequency portrait diagnostics never change an interaction box.
+  // Ignore only these fields on the exact summon element. All visibility,
+  // structure, style, geometry and true phase/pose changes still schedule.
+  const portraitMetrics=new Set(['data-scene-position','data-orbit-angle','data-orbit-offset',
+    'data-eye-track','data-eye-vector','data-eye-open','data-eye-gaze',
+    'data-orbit-thickness','data-orbit-alpha','data-orbit-diameter']);
+  const portrait=document.getElementById('summon');
+  new MutationObserver(records=>{
+    if(records.some(r=>r.type!=='attributes'||r.target!==portrait||!portraitMetrics.has(r.attributeName)))sched();
+  }).observe(document.body,{attributes:true,childList:true,subtree:true});
   sched();
 
 """

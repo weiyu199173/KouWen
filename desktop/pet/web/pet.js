@@ -1912,7 +1912,9 @@
       document.body.style.setProperty('--pearl-opacity',alpha);
     const noGlass=systemTransparency.matches||systemContrast.matches||
        !CSS.supports('backdrop-filter','blur(1px)')&&!CSS.supports('-webkit-backdrop-filter','blur(1px)');
-    const cap=systemContrast.matches||!$('blackhole-canvas')||$('summon').dataset.orbReady!=='true';
+    const plate=$('reference-canvas');
+    const referenceReady=plate&&!plate.hidden&&Boolean($('summon').dataset.referencePose);
+    const cap=systemContrast.matches||!(referenceReady||$('summon').dataset.orbReady==='true');
     $('appearance-translucency').value=String(preferences.translucency);
     $('appearance-translucency').disabled=noGlass||officialAppearanceActive;
     $('appearance-translucency-value').value=preferences.translucency+'%';
@@ -1995,7 +1997,7 @@
     };
   }
   for(const m of [systemMotion,systemContrast,systemTransparency])m.addEventListener?.('change',()=>applyAppearance());
-  new MutationObserver(()=>applyAppearance()).observe($('summon'),{attributes:true,attributeFilter:['data-orb-ready']});
+  new MutationObserver(()=>applyAppearance()).observe($('summon'),{attributes:true,attributeFilter:['data-orb-ready','data-reference-pose']});
   applyAppearance();
   window.addEventListener('resize',()=>{place();paintBriefs();});
   function prepareOrderNumber(candidateId) {

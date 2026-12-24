@@ -342,9 +342,19 @@ function referenceEffect(ctx,shape,rig,front,neutral){
 }
 
 let voiceAttention='',attentionStart=0;
-let bank, raf=0, shown='', active='', start=0, changed=0, tuckUntil=0, observedDrag="", dragBegan=0, gazeX=0,gazeY=0,gazeWantX=0,gazeWantY=0,reviewStart=0,reviewSeen='', bounce=-1, errorStart=-1;
+let bank, raf=0, idleTimer=0, pageAway=false, shown='', active='', start=0, changed=0, tuckUntil=0, observedDrag="", dragBegan=0, gazeX=0,gazeY=0,gazeWantX=0,gazeWantY=0,reviewStart=0,reviewSeen='', bounce=-1, errorStart=-1;
+const setOrbData=(key,value)=>{if(orb.dataset[key]!==value)orb.dataset[key]=value;};
+function cancelPaint(){
+ if(idleTimer)clearTimeout(idleTimer);
+ if(raf)cancelAnimationFrame(raf);
+ idleTimer=raf=0;
+}
+function requestPaint(){
+ if(!pageAway&&!document.hidden&&!raf)raf=requestAnimationFrame(paint);
+}
 function paint(t){
  raf=0;
+ if(pageAway||document.hidden)return;
  const requested='', prior=orb.dataset.visualPose, picked=null;
  const taskPhase=document.body.dataset.phase;
  const attention=['idle','done','listening'].includes(taskPhase)?document.body.dataset.voiceAttention:'';
@@ -373,7 +383,7 @@ function paint(t){
   errorStage?t-errorStart-680:t-start;
  const rig=slot?sceneRig(slot,sceneMS,!motion):null;
  if(orb.dataset.reviewResolved!==(slot?.[0]||''))orb.dataset.reviewResolved=slot?.[0]||'';
- if(rig)orb.dataset.scenePosition=rig.p.toFixed(3);
+ if(rig)setOrbData('scenePosition',rig.p.toFixed(3));
  if(active!==action){active=action;start=t;}
  if(shown!==key){shown=key;changed=t;}
  const elapsed=t-start;
@@ -392,20 +402,20 @@ function paint(t){
  const glow=Number(document.body.dataset.appearanceIntensity||100)/100;
  const [baseDegrees,offsetX,offsetY,length,depth,bodyTilt]=orbitPlane(action,elapsed,!motion);
  const degrees=rig?.angle??baseDegrees;
- orb.dataset.orbitAngle=degrees.toFixed(1);
- orb.dataset.orbitOffset=offsetY.toFixed(1);
+ setOrbData('orbitAngle',degrees.toFixed(1));
+ setOrbData('orbitOffset',offsetY.toFixed(1));
  // Replace the source face on a single blink beat, never blend double eyes.
  const tween=t-changed;
  const follows=document.body.dataset.appearanceFollow!=='false' && motion &&
   ['calm','close','shy','listening'].includes(key);
  gazeX+=( (follows?gazeWantX:0)-gazeX)*.21;gazeY+=( (follows?gazeWantY:0)-gazeY)*.21;
   const eye=slot?sceneEyes(slot[0],rig.p,gazeX,gazeY,!motion):eyesFor(key,tween,t,gazeX,gazeY,!motion);
- orb.dataset.eyeTrack=slot?.[0]||key;
- orb.dataset.eyeVector=eye.map(v=>v.toFixed(3)).join(',');
+ setOrbData('eyeTrack',slot?.[0]||key);
+ setOrbData('eyeVector',eye.map(v=>v.toFixed(3)).join(','));
  const faceIndex=bodyIdx;
  const face=faceArt(body[faceIndex],faceIndex,eye);
- orb.dataset.eyeOpen=eye.slice(0,2).map(x=>x.toFixed(2)).join(',');
- orb.dataset.eyeGaze=eye.slice(2,4).map(x=>x.toFixed(1)).join(',');
+ setOrbData('eyeOpen',eye.slice(0,2).map(x=>x.toFixed(2)).join(','));
+ setOrbData('eyeGaze',eye.slice(2,4).map(x=>x.toFixed(1)).join(','));
  if(orb.dataset.referenceAction!==action)orb.dataset.referenceAction=action;
  const phase=Math.min(...eye.slice(0,2))<.58?'blink':'settled';
  if(orb.dataset.referenceFace!==phase)orb.dataset.referenceFace=phase;
@@ -419,9 +429,9 @@ function paint(t){
  const pw=344*ringW*length*radius*(rig?.scale??1);
  const ph=pw*third.height/third.width*(action==='busy'||action==='return'||action==='snap'?depth*1.27:depth);
  const opacity=Math.min(1,amp*ringGlow*(rig?.alpha??materialAlpha)*(Number.isFinite(glow)?glow:1)*attentionAlpha);
- orb.dataset.orbitThickness=width.toFixed(3);
- orb.dataset.orbitAlpha=opacity.toFixed(3);
- orb.dataset.orbitDiameter=pw.toFixed(2);
+ setOrbData('orbitThickness',width.toFixed(3));
+ setOrbData('orbitAlpha',opacity.toFixed(3));
+ setOrbData('orbitDiameter',pw.toFixed(2));
  function ringDraw(front){
    ctx.save();ctx.globalAlpha=opacity;ctx.translate(offsetX,offsetY+bodyY*.45);ctx.rotate(degrees*Math.PI/180);
    ctx.beginPath();
@@ -437,10 +447,21 @@ function paint(t){
  ctx.save();ctx.translate(0,rig?.y??bodyY);ctx.rotate(bodyTilt*Math.PI/180);ctx.scale(stretchX*(rig?.stretch??1),stretchY*(rig?.squeeze??1));
  ctx.drawImage(face,-105,-105,210,210);ctx.restore();
  ringDraw(true);referenceEffect(ctx,third,rig,true,!motion);ctx.restore();
- target.hidden=false;orb.dataset.referencePose=key;
- if(motion&&!document.hidden&&(key!=='sleep'||(picked?t-reviewStart:t-start)<700)) raf=requestAnimationFrame(paint);
+ if(target.hidden)target.hidden=false;
+ setOrbData('referencePose',key);
+ if(motion&&!document.hidden&&(key!=='sleep'||(picked?t-reviewStart:t-start)<700)){
+   // Keep the approved pixels and wall-clock curves. Only settled calm
+   // standby uses fewer actual wakeups; interaction and voice stay full-rate.
+   const quiet=(taskPhase==='idle'||attention==='standby')&&action==='calm'&&!dragging&&!clickStage&&elapsed>=700;
+   if(quiet)idleTimer=setTimeout(()=>{idleTimer=0;requestPaint();},40);
+   else requestPaint();
+ }
 }
-function wake(){if(!raf)raf=requestAnimationFrame(paint)}
+function wake(){
+ if(pageAway||document.hidden){cancelPaint();return;}
+ if(idleTimer){clearTimeout(idleTimer);idleTimer=0;}
+ requestPaint();
+}
 const sized=imageRef=>{const out=canv(imageRef.naturalWidth,imageRef.naturalHeight);out.getContext('2d').drawImage(imageRef,0,0);return out};
 const family=(stub,indices)=>Promise.all(indices.map(i=>image(stub+'-'+i+'.webp').then(sized)));
 const order=[0,1,2,3,4,5,6,7,8];
@@ -451,6 +472,8 @@ for(const [node,attrs] of [[orb,['data-visual-pose','data-drag']],[document.body
  new MutationObserver(wake).observe(node,{attributes:true,attributeFilter:attrs});
 for(const m of [media,contrast])m.addEventListener('change',wake);
 document.addEventListener('visibilitychange',wake);
+window.addEventListener('pagehide',()=>{pageAway=true;cancelPaint();});
+window.addEventListener('pageshow',()=>{pageAway=false;wake();});
  orb.addEventListener('click',e=>{
    if(!e.isTrusted||e.defaultPrevented||document.body.dataset.positioned==='true')return;
    if(document.body.dataset.phase==='idle'&&!orb.dataset.reviewAction){
