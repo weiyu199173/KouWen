@@ -237,12 +237,13 @@
     if(!split)return;
     const dsh=dshWitness(s.dshTask);
     const textTurn=window.XukongTaskBriefing?.textFact(s);
-    const dshText=s.dshTextOnly===true?!!textTurn:
+    const team=window.XukongTaskBriefing?.teamFact(s);
+    const unconfirmedVoiceReply=Object.hasOwn(s,'dshNaturalTeamFixture')&&textTurn?.status==='reply'&&!team;
+    const dshText=s.dshTextOnly===true?!!textTurn&&!unconfirmedVoiceReply:
       !!dsh&&s.replySource==='dsh_text_reply'&&s.phase==='done'&&s.receiptCurrent===false;
     const local=typeof s.taskId==='string'?s.taskId:
       s.receiptCurrent===true&&typeof s.receipt?.taskId==='string'?s.receipt.taskId:null;
-    const team=window.XukongTaskBriefing?.teamFact(s);
-    detailEvidence={dsh,dshText,local,textTurn,team,teamSource:window.XukongTaskBriefing?.expectedTeamSource(s)};
+    detailEvidence={dsh,dshText,local,textTurn,team,teamSource:window.XukongTaskBriefing?.expectedTeamSource?.(s)};
     paintBoundDetail();
   }
   function syncShortcuts(){
@@ -633,7 +634,7 @@
     if(dockMuteRevision!==null&&revision>dockMuteRevision)dockMuteRevision=null;
     if(v.active===false&&v.stage==='releasing')return {chip:'关麦中',revision};
     if(v.active===true&&v.stage==='release_unknown')return {chip:'关麦待核实',revision};
-    const local=localRecognitionStage(s.continuousVoice,window.XukongTaskBriefing?.expectedTeamSource(s)==='dsh_voice_team_fixture');
+    const local=localRecognitionStage(s.continuousVoice,window.XukongTaskBriefing?.expectedTeamSource?.(s)==='dsh_voice_team_fixture');
     if(local)return {chip:local.chip,revision,canMute:v.active===true};
     if(v.active!==true)return null;
     const chip=v.stage==='instruction'?(v.prompt==='speak'?'请说指令':v.prompt==='possible'?'可能已唤醒':null):
@@ -792,7 +793,7 @@
   }
   function render(s) {
     if(!s||typeof s!=='object')return false;
-    const voiceTeam=window.XukongTaskBriefing?.expectedTeamSource(s)==='dsh_voice_team_fixture';
+    const voiceTeam=window.XukongTaskBriefing?.expectedTeamSource?.(s)==='dsh_voice_team_fixture';
     continuousCue=continuousProjection(s.continuousVoice,voiceTeam);
     continuousStandby=Boolean(continuousCue&&s.continuousVoice?.listening===true&&s.continuousVoice?.awake===false&&s.continuousVoice?.directLocalListen!==true);
     localRecognition=Boolean(continuousCue&&s.continuousVoice?.scope==='local_recognition'&&s.continuousVoice?.mode==='chat');
@@ -905,11 +906,14 @@
       s.receiptCurrent!==true&&Boolean(short(s.detail,4000).trim());
     const localRejection=p==='done'&&id===null&&s.replySource==='local_validation_rejection'&&
       s.receiptCurrent!==true&&Boolean(short(s.detail,4000).trim());
-    const localReply=p==='done'&&id===null&&(s.replySource==='local_chat'||s.replySource==='dsh_text_reply')&&
+    const unconfirmedVoiceTeamReply=Object.hasOwn(s,'dshNaturalTeamFixture')&&s.replySource==='dsh_text_reply'&&
+      !window.XukongTaskBriefing?.teamFact(s);
+    const localReply=!unconfirmedVoiceTeamReply&&p==='done'&&id===null&&(s.replySource==='local_chat'||s.replySource==='dsh_text_reply')&&
       s.receiptCurrent!==true&&Boolean(short(s.detail,4000).trim());
     const observationResume=p==='done'&&id===null&&s.receiptCurrent===false&&
       s.replySource==='observation_resume'&&Boolean(short(s.detail,4000).trim());
-    const projected=observationResume?{label:'观察续办（只读）',chip:'观察续办'}:
+    const projected=unconfirmedVoiceTeamReply?{label:'本机结果未核实',ignoreDetail:true,fallback:'未取得同一轮有效 DSH 回执，请先核对。'}:
+      observationResume?{label:'观察续办（只读）',chip:'观察续办'}:
       mock.terminal?{label:mock.terminal,chip:'已取消'}:
       mock.reply?{label:'已收到模拟答复',chip:'模拟答复'}:
       clarification?{label:'需要补充',chip:'待补充'}:
