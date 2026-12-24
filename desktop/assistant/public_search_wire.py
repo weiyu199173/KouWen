@@ -102,6 +102,7 @@ class PublicSearchContext:
     current: object = field(repr=False)
     query_allowed: object = field(repr=False)
     search_allowed: bool = False
+    root_epoch: int = 1  # trusted local owner only; not a request parameter
 
 
 @dataclass(frozen=True)
@@ -117,6 +118,7 @@ class _Turn:
     token: str = field(repr=False)
     goal: str = field(repr=False)
     search_allowed: bool
+    root_epoch: int = 1
     lock: Lock = field(default_factory=Lock, repr=False)
     models: int = 0
     searches: int = 0
@@ -410,10 +412,11 @@ class PublicSearchRelay:
     in this owner; passed to neither SDK nor local HTTP responses. The fixture
     route can reach only explicitly provisioned localhost TLS with a fake key.
     """
-    def __init__(self, api_key, context, *, confirmed=False, deadline, fixture=None, max_turns=3, clock=time.monotonic):
+    def __init__(self, api_key, context, *, confirmed=False, deadline, fixture=None, max_turns=3, allow_new_roots=False, clock=time.monotonic):
         _need(type(api_key) is str and bool(re.fullmatch(r"[!-~]{1,512}", api_key))
               and callable(context) and callable(clock) and type(deadline) in (float, int)
-              and 0 < deadline-clock() <= 180 and type(max_turns) is int and 1 <= max_turns <= 3)
+              and 0 < deadline-clock() <= 180 and type(max_turns) is int and 1 <= max_turns <= 3
+              and type(allow_new_roots) is bool and (not allow_new_roots or fixture is not None))
         if fixture is None:
             _need(confirmed is True and api_key != "offline-fixture-upstream")
         else:
@@ -423,6 +426,7 @@ class PublicSearchRelay:
                   and fixture.context.verify_mode == ssl.CERT_REQUIRED)
         self._key,self._context,self._deadline,self._fixture,self._clock = api_key,context,deadline,fixture,clock
         self._max_turns=max_turns
+        self._allow_new_roots=allow_new_roots
         self._lock=Lock(); self._closed=Event(); self._turns=[]; self._attempts={MODEL_PATH:0,SEARCH_PATH:0}
         self._replies={MODEL_PATH:0,SEARCH_PATH:0}
         self._server=self._worker=None; self.port=None
@@ -437,7 +441,9 @@ class PublicSearchRelay:
               and type(ctx.scope[2]) is str and bool(ctx.scope[2])
               and type(ctx.goal) is str and 0<len(ctx.goal)<=4096
               and self._key not in ctx.goal and ctx.token not in ctx.goal and self._clock()<self._deadline
-              and type(ctx.search_allowed) is bool and callable(ctx.query_allowed) and _active(ctx.current))
+              and type(ctx.search_allowed) is bool and callable(ctx.query_allowed) and _active(ctx.current)
+              and type(ctx.root_epoch) is int and 1<=ctx.root_epoch<=self._max_turns
+              and (self._allow_new_roots or ctx.root_epoch==1))
         return ctx
 
     def _turn(self, ctx):
@@ -445,12 +451,15 @@ class PublicSearchRelay:
             if self._turns:
                 prior=self._turns[-1]
                 if prior.scope==ctx.scope:
-                    _need(compare_digest(prior.token,ctx.token) and prior.goal==ctx.goal and prior.search_allowed==ctx.search_allowed)
+                    _need(compare_digest(prior.token,ctx.token) and prior.goal==ctx.goal and prior.search_allowed==ctx.search_allowed and prior.root_epoch==ctx.root_epoch)
                     return prior
-                _need(len(self._turns)<self._max_turns and ctx.scope[0]==prior.scope[0]
-                      and ctx.scope[1]==prior.scope[1]+1 and ctx.scope[2]!=prior.scope[2]
-                      and ctx.token!=prior.token)
-            turn=_Turn(ctx.scope,ctx.token,ctx.goal,ctx.search_allowed)
+                same_root=(ctx.scope[0]==prior.scope[0] and ctx.root_epoch==prior.root_epoch
+                           and ctx.scope[1]==prior.scope[1]+1)
+                successor=(self._allow_new_roots and ctx.root_epoch>prior.root_epoch
+                           and ctx.scope[1]==1 and all(t.scope[0]!=ctx.scope[0] for t in self._turns))
+                _need(len(self._turns)<self._max_turns and (same_root or successor)
+                      and all(t.scope[2]!=ctx.scope[2] and t.token!=ctx.token for t in self._turns))
+            turn=_Turn(ctx.scope,ctx.token,ctx.goal,ctx.search_allowed,ctx.root_epoch)
             self._turns.append(turn)
             return turn
 
@@ -565,7 +574,7 @@ class PublicSearchRelay:
                 turn=self._turns[-1]
                 if turn.scope!=scope or not turn.final or not turn.sources:return None
             ctx=self._context_for(turn.token)
-            _need(ctx.scope==turn.scope and ctx.goal==turn.goal and ctx.search_allowed==turn.search_allowed)
+            _need(ctx.scope==turn.scope and ctx.goal==turn.goal and ctx.search_allowed==turn.search_allowed and ctx.root_epoch==turn.root_epoch)
             self._wire_live(ctx,turn)
             sources=[{("publishedAt" if key=="date" else key):value
                       for key,value in item.items() if value not in (None,"")} for item in turn.sources]

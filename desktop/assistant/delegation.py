@@ -158,7 +158,7 @@ def _project_stamp(db, project):
     return row[0] if row else None
 
 
-def start(app, project, text, *, source="text", expected_stamp=_UNSET, can_tick=None):
+def start(app, project, text, *, source="text", expected_stamp=_UNSET, can_tick=None,expected_predecessor=_UNSET):
     """Explicit new goal retires the prior foreground delegation atomically."""
     _validate(project, text, source)
     path, _ = _scope(app)
@@ -166,6 +166,12 @@ def start(app, project, text, *, source="text", expected_stamp=_UNSET, can_tick=
     try:
         with _db(app, write=True) as (db, path, identity):
             old = _from_row(_row(db), path, identity, paused=True)
+            # Explicit natural successor may only retire its exact completed
+            # predecessor (or a genuinely empty stopped slot). Catch a
+            # different Host's replacement in this SAME write transaction.
+            if expected_predecessor is not _UNSET and (old!=expected_predecessor or (
+                    old is not None and (_marked(old) or not host_life.valid(db,path,old.task_id)))):
+                raise ValueError("delegation predecessor changed")
             stamp = _project_stamp(db, project)
             if expected_stamp is not _UNSET and stamp != expected_stamp:
                 raise ValueError("project checkpoint changed")

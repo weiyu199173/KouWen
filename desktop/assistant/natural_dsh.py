@@ -75,6 +75,7 @@ class _Grant:
     admitted:bool=False
     retired:bool=False
     completed:bool=False
+    root_epoch:int=1
 
 
 class NaturalDshAccess:
@@ -84,19 +85,22 @@ class NaturalDshAccess:
     key. A real batch requires an independently confirmed exact model/search
     scope and a key in the caller's private memory, never the SDK environment.
     """
-    def __init__(self,api_key,*,deadline,fixture=None,confirmed=False,search_allowed=False,max_turns=3):
-        if type(search_allowed) is not bool or type(max_turns) is not int or not 1<=max_turns<=3:
+    def __init__(self,api_key,*,deadline,fixture=None,confirmed=False,search_allowed=False,max_turns=3,allow_new_roots=False):
+        if (type(search_allowed) is not bool or type(max_turns) is not int or not 1<=max_turns<=3
+                or type(allow_new_roots) is not bool or allow_new_roots and fixture is None):
             raise ValueError('invalid bounded DSH capability')
         if fixture is not None and type(fixture) is not LocalSearchTLS:raise ValueError('exact TLS fixture required')
         self.real=fixture is None
         self.search_allowed=search_allowed
         self.max_turns=max_turns
+        self.allow_new_roots=allow_new_roots
         self._deadline=deadline
         self._lock=threading.Lock();self._local=threading.local()
         self._active=None;self._last=None;self._bindings=0;self._closed=False;self._outcome=None
         self._outcomes={"text":0,"search":0,"unverified":0}
+        self._root_epoch=1;self._roots=set();self._sealed=False;self._successor=None
         self._relay=PublicSearchRelay(api_key,self.context,confirmed=confirmed,deadline=deadline,
-                                      fixture=fixture,max_turns=max_turns)
+                                      fixture=fixture,max_turns=max_turns,allow_new_roots=allow_new_roots)
 
     @property
     def port(self):
@@ -138,20 +142,57 @@ class NaturalDshAccess:
             if t is None or not self._current_local(t) or not isinstance(token,str) or not secrets.compare_digest(t.token,token):
                 return None
         if not self._current(t):return None
-        return PublicSearchContext(t.scope,t.token,t.goal,lambda:self._current(t),query_allowed,search_allowed=self.search_allowed)
+        return PublicSearchContext(t.scope,t.token,t.goal,lambda:self._current(t),query_allowed,search_allowed=self.search_allowed,root_epoch=t.root_epoch)
 
-    def bind(self,text,scope,request_id,current):
+    def has_turn_budget(self):
+        with self._lock:
+            return not self._closed and time.monotonic()<self._deadline and self._bindings<self.max_turns
+
+    def seal_root(self,scope):
+        """One opaque successor proof after the original Host's exact ended root.
+
+        Only the trusted continuous owner calls this after accepted terminal +
+        actual standby, or confirmed local Stop. No page/model can mint it.
+        It closes same-root admission; it does not prove remote cancellation
+        or reset either the model/search budget or local binding budget.
+        """
+        if (not self.allow_new_roots or type(scope) is not tuple or len(scope)!=2
+                or type(scope[0]) is not str or not re.fullmatch(r'[0-9a-f]{32}',scope[0])
+                or type(scope[1]) is not int or scope[1]<1):return None
+        with self._lock:
+            if (self._closed or time.monotonic()>=self._deadline or self._bindings>=self.max_turns
+                    or self._active is not None and not self._active.retired):return None
+            if self._last is not None and (self._last[0]!=scope[0] or self._last[1]>scope[1]):
+                # A locally created successor may have been stopped before
+                # binding any model turn. Only the prior still-sealed root
+                # can remain the predecessor of the next actual admission.
+                if not self._sealed or self._successor is None or scope[0] in self._roots:return None
+            self._sealed=True
+            self._successor=object()  # replace any older wake/session proof
+            return self._successor
+
+    def bind(self,text,scope,request_id,current,*,successor=None):
         if (not callable(current) or current() is not True or type(scope) is not tuple or len(scope)!=2
+            or type(scope[0]) is not str or not re.fullmatch(r'[a-f0-9]{32}',scope[0])
+            or type(scope[1]) is not int or not 1<=scope[1]<2**53
             or type(request_id) is not str or not re.fullmatch(r'[a-f0-9]{24}',request_id) or self.port is None):
             raise ValueError('exact current natural-language turn required')
         with self._lock:
             old=self._last
-            if self._closed or time.monotonic()>=self._deadline or self._bindings>=self.max_turns or (
-                old is None and scope[1]!=1) or (old is not None and (scope[0]!=old[0] or scope[1]!=old[1]+1)):
+            same_root=old is not None and scope[0]==old[0] and scope[1]==old[1]+1
+            initial=old is None and scope[1]==1 and not self._sealed and successor is None
+            next_root=(self.allow_new_roots and self._sealed and self._successor is not None
+                       and successor is self._successor and scope[1]==1 and scope[0] not in self._roots)
+            if (self._closed or time.monotonic()>=self._deadline or self._bindings>=self.max_turns
+                    or not (initial or same_root and not self._sealed and successor is None or next_root)):
                 raise ValueError('outside this explicitly bounded DSH batch')
             if self._active is not None and not self._active.retired:raise ValueError('prior voice revision not retired')
-            if not _valid_goal(text,old is not None):raise ValueError('unconfirmed complete natural-language turn')
-            t=_Grant((*scope,request_id),'kw-search-'+secrets.token_urlsafe(36),text,current)
+            if not _valid_goal(text,same_root):raise ValueError('unconfirmed complete natural-language turn')
+            if next_root:
+                self._sealed=False;self._successor=None
+                if old is not None:self._root_epoch+=1
+            t=_Grant((*scope,request_id),'kw-search-'+secrets.token_urlsafe(36),text,current,root_epoch=self._root_epoch)
+            self._roots.add(scope[0])
             self._bindings+=1;self._last=scope;self._active=t;self._local.ticket=t;self._outcome=None
             return t
 

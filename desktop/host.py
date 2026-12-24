@@ -1783,6 +1783,19 @@ class Host:
                     "已在本机阻断旧委托，未确认共享状态。可核对草稿后重新确认目标。")
             return witness
 
+    def _natural_predecessor_locked(self, session, task):
+        """Fresh voice-root handoff is not correction/pause of a finished task."""
+        if (self._continuous_voice is not session or not session.natural_dsh
+                or not session.natural_new_roots or self._closing or self._local_reply is not None
+                or self.task is not None or not self._dsh_lane_visible_locked()
+                or self._dsh_task is not task or not isinstance(self.assistant, Assistant)
+                or not self.assistant._profile_file_current(self.assistant.path)):return False
+        if task is None:return True  # confirmed Stop already detached it
+        return (self._task_matches(task) and not self._dsh_paused and delegation.current(self.assistant,task)
+                and self._native_text_brief is not None and self._native_text_brief[0] is task
+                and ((self.phase=="done" and self._reply_source=="dsh_text_reply" and self._dsh_completed is task)
+                     or (self.phase=="error" and self._reply_source=="dsh_text_failed")))
+
     def _speech_current_locked(self, witness):
         if (witness is None or witness is not self._dsh_speech or witness.profile is not self.assistant
                 or witness.project != self.dsh_project or witness.task is not self._dsh_task
@@ -1842,12 +1855,16 @@ class Host:
                 host.lock.release()
         return ready
 
-    def _ask_dsh_locked(self, prompt, note=None, *, revise=None, source="text", fresh=False, task_goal=None, submission=None, voice_current=None, voice_intent=None, on_voice_intent=None):
+    def _ask_dsh_locked(self, prompt, note=None, *, revise=None, source="text", fresh=False, task_goal=None, submission=None, voice_current=None, voice_intent=None, on_voice_intent=None,natural_successor=None):
         gateway = self.dsh
         profile = self.assistant
         if voice_current is not None and (source!="voice" or self._continuous_voice is None
                 or not callable(voice_current) or voice_current() is not True):
             return False
+        if natural_successor is not None and (voice_current is None or not fresh or revise is not None
+                or self._continuous_voice is None or not self._natural_predecessor_locked(
+                    self._continuous_voice,self._dsh_task)):
+            return False  # no text/browser/unknown-owner bypass to a successor
         # Only the internal isolated continuous owner may supply this
         # optional one-turn structured formatting. Normal chat stays plain.
         if voice_intent is not None:
@@ -1897,7 +1914,8 @@ class Host:
         followup = (not fresh and revise is None and source == "text" and note is None
                     and self._task_matches(previous) and self._dsh_completed is previous and not self._dsh_paused
                     and delegation.allow_followup(profile, previous))
-        if previous is not None and revise is None and not followup and self._task_matches(previous):
+        if (previous is not None and revise is None and not followup and self._task_matches(previous)
+                and natural_successor is None):
             # A new explicit foreground task supersedes the old one even when
             # the database later refuses the replacement write.
             self._dsh_paused = True
@@ -1906,7 +1924,8 @@ class Host:
             task = (delegation.revise(profile, revise, prompt, source=source) if revise is not None else
                     previous if followup else delegation.start(profile, self.dsh_project, task_goal or prompt,
                                                                source=source, expected_stamp=stamp,
-                                                               can_tick=self._dsh_liveness_probe()))
+                                                               can_tick=self._dsh_liveness_probe(),
+                                                               **({"expected_predecessor":previous} if natural_successor is not None else {})))
         except (OSError, ValueError, sqlite3.Error):
             if self._task_matches(previous):
                 self._dsh_paused = True
@@ -1989,6 +2008,7 @@ class Host:
                 options = {"on_progress":progress} if self._dsh_text_only else {}
                 if self._dsh_team_mode:
                     options.update(team_turn=serial, on_team_progress=team_progress)
+                if natural_successor is not None:options["natural_successor"]=natural_successor
                 answer = gateway.ask(owner, turn.id, model_text, admit, task_id=task.task_id, revision=task.revision,
                                      current=lambda: current() and dsh_project.matches(*owner[1:]),
                                      **options)
