@@ -21,6 +21,8 @@ const testPort = process.env.XK_FIXTURE_PORT
 const relayPort = process.env.XK_DSH_BOUND_RELAY_PORT
 const nativeTextOnly = process.env.XK_DSH_NATIVE_TEXT_ONLY === '1'
 const publicSearch = process.env.XK_DSH_PUBLIC_SEARCH
+const scopeRequestFlag=process.env.XK_DSH_SCOPE_REQUEST_FIXTURE
+const scopeRequestFixture=scopeRequestFlag==='1'?true:undefined
 // Adapted from Freefall SeenCommands.swift (67d375713405aab12cea4bc5eadab121d822af71,
 // MIT, Copyright (c) 2026 Freefall contributors; see docs/licenses/Freefall-MIT.txt).
 // A complete private request, unlike a streaming delta, can be admitted only
@@ -39,6 +41,7 @@ function turnFrom(line: string) {
   if (!turn || typeof turn !== 'object' || Array.isArray(turn)) throw new Error('Invalid turn')
   const expected = visual ? ['id', 'goal', 'png'] : ['id', 'goal']
   const scoped = Object.hasOwn(turn, 'taskId') || Object.hasOwn(turn, 'revision')
+  if(scopeRequestFixture&&!scoped)throw new Error('Desktop request requires exact Host identity')
   if (scoped) expected.push('taskId', 'revision')
   if (Object.keys(turn).length !== expected.length || !expected.every(key => Object.hasOwn(turn, key)))
     throw new Error('Invalid turn')
@@ -65,13 +68,16 @@ function turnFrom(line: string) {
 }
 async function runAdmitted() {
   if (nativeTextOnly && (visual || relayPort !== undefined)) throw new Error('Invalid native text channel')
+  if(scopeRequestFlag!==undefined&&(!scopeRequestFixture||nativeTextOnly||visual||relayPort!==undefined||publicSearch!==undefined||apiKey!=='offline-fixture'||testPort===undefined))
+    throw new Error('Invalid isolated desktop scope request channel')
   const first = await lines.next()
   if (first.done) return
   let turn = turnFrom(first.value)
   stop.signal.throwIfAborted()
   const { DshTurnFailure, withSession } = await import('./agent.ts')
   stop.signal.throwIfAborted()
-  await withSession({signal:stop.signal, apiKey, freshTurns:visual, nativeTextOnly,
+  let finalizedRequest:object|undefined
+  await withSession({signal:stop.signal, apiKey, freshTurns:visual, nativeTextOnly,scopeRequestFixture,
     relayPort:relayPort === undefined ? undefined : Number(relayPort),
     testPort:testPort === undefined ? undefined : Number(testPort),
     publicSearch:publicSearch===undefined?undefined:JSON.parse(publicSearch)}, async ask => {
@@ -86,6 +92,7 @@ async function runAdmitted() {
               process.stdout.write(JSON.stringify({id,...metadata,kind:'progress',stage,sequence:++sequence})+'\n')
           } : undefined)
         stop.signal.throwIfAborted()
+        if(scopeRequestFixture){finalizedRequest={id,...metadata,...reply};break}
         process.stdout.write(JSON.stringify({id, ...metadata, ...reply}) + '\n')
       } catch (error) {
         if (stop.signal.aborted || !(error instanceof DshTurnFailure)) throw error
@@ -99,6 +106,12 @@ async function runAdmitted() {
       turn = turnFrom(next.value)
     }
   })
+  // In this once-only profile, a successful private receipt is held until
+  // the actual SDK session has closed. The original ordinary path is unchanged.
+  if(finalizedRequest!==undefined){
+    stop.signal.throwIfAborted()
+    process.stdout.write(JSON.stringify(finalizedRequest)+'\n')
+  }
 }
 try {
   await runAdmitted()
