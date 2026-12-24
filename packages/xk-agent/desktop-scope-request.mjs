@@ -99,7 +99,7 @@ export function confirmedScopeRequest(result,root,evidence){
   const user=rd?.inserted?.[0]
   const oneUser=m=>m?.role==='user'&&m.source?.kind==='user'&&typeof m.id==='string'&&m.id.length>0&&
     Array.isArray(m.content)&&m.content.length===1&&m.content[0]?.type==='text'&&typeof m.content[0].text==='string'&&m.content[0].text.trim()
-  if(inbox.length!==2||receipt!==result.events[0]||rd.target!=='next-turn'||rd.start!==0||
+  if(inbox.length!==2||receipt!==result.events[0]||rd?.target!=='next-turn'||rd.start!==0||
     rd.removedCount!==undefined||rd.outcome!==undefined||!Array.isArray(rd.inserted)||rd.inserted.length!==1||!oneUser(user)||
     cd?.target!=='next-turn'||cd.start!==0||cd.removedCount!==1||cd.outcome!==undefined||
     !Array.isArray(cd.inserted)||cd.inserted.length!==0)return null
