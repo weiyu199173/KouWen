@@ -102,14 +102,25 @@ class ContinuousSpeechSource:
     """
     def __init__(self, *, decode, on_open, on_onset, on_final, on_retire,
                  on_incomplete=None, detect_wake=None, on_wake=None,
-                 start_capture=Capture.start, clock=time.monotonic, read_mode="timed", chat_only=False, diagnostics=False, local_wake_preview=False):
+                 start_capture=Capture.start, clock=time.monotonic, read_mode="timed", chat_only=False, diagnostics=False, local_wake_preview=False,ordinary_audio=None):
+        approval=owner=None
+        if ordinary_audio is not None:
+            from desktop.assistant.ordinary_audio_consent import OrdinaryAudioApproval
+            if (type(ordinary_audio) is not tuple or len(ordinary_audio)!=2
+                    or type(ordinary_audio[0]) is not OrdinaryAudioApproval or type(ordinary_audio[1]) is not object
+                    or ordinary_audio[0].real is not False or ordinary_audio[0].is_current(ordinary_audio[1]) is not True
+                    or read_mode!="ordered_pcm" or chat_only is not True or local_wake_preview is not False
+                    or decode is not None or detect_wake is not None or on_wake is not None or clock is not time.monotonic):
+                raise ValueError("explicit fake-only direct source required")
+            approval,owner=ordinary_audio
         if (type(read_mode) is not str or read_mode not in ("timed","ordered_pcm")
                 or read_mode=="ordered_pcm" and chat_only is not True
                 or type(diagnostics) is not bool or diagnostics and read_mode!="ordered_pcm"
                 or type(local_wake_preview) is not bool
                 or local_wake_preview and (read_mode!="ordered_pcm" or chat_only is not True
                                             or detect_wake is None or on_wake is None)
-                or not all(callable(f) for f in (decode,on_open,on_onset,on_final,on_retire,start_capture,clock))
+                or (approval is None and not callable(decode))
+                or not all(callable(f) for f in (on_open,on_onset,on_final,on_retire,start_capture,clock))
                 or on_incomplete is not None and not callable(on_incomplete)
                 or (detect_wake is not None and (not callable(detect_wake) or not callable(on_wake)))
                 or (detect_wake is None and on_wake is not None)):
@@ -119,6 +130,10 @@ class ContinuousSpeechSource:
         self._start_capture,self._clock = start_capture,clock
         self._read_mode=read_mode
         self._local_wake_preview=local_wake_preview
+        self._ordinary_approval,self._ordinary_owner=approval,owner
+        self._ordinary_attended=False
+        self._ordinary_proof=self._ordinary_lane=None
+        self._ordinary_proof_taken=False
         self._cond=threading.Condition(threading.RLock())
         self._signals=threading.RLock()
         self._cancel=threading.Event()
@@ -173,20 +188,26 @@ class ContinuousSpeechSource:
             return None
         now=self._clock()
         end=min(now+seconds,deadline) if deadline is not None else now+seconds
+        if self._ordinary_approval is not None:end=min(end,self._ordinary_approval.deadline)
         if end<=now:return None
         with self._cond:
             if self._token is not None or self._reason is not None or self._cancel.is_set():return None
+            if self._ordinary_approval is not None and (not self._ordinary_current()
+                    or self._ordinary_approval.reserve_source(self._ordinary_owner,self) is not True):
+                return None
             token=self._token=object()
             self._deadline=end
-            self._decoder=threading.Thread(target=self._decode_loop, name="kw-local-speech-final", daemon=True)
+            if self._ordinary_approval is None:
+                self._decoder=threading.Thread(target=self._decode_loop, name="kw-local-speech-final", daemon=True)
             self._reader=threading.Thread(target=self._read_loop,args=(seconds,),name="kw-local-speech-reader",daemon=True)
-            self._decoder.start()
+            if self._decoder is not None:self._decoder.start()
             self._reader.start()
             return token
 
     def _current_locked(self, source, ordinal=None, epoch=None):
         return (source is self._token and source is not None and not self._cancel.is_set()
                 and self._deadline is not None and self._clock()<self._deadline
+                and (self._ordinary_approval is None or self._ordinary_current())
                 and self._capture is not None
                 and (self._capture.sequence_scope_is_live(self._scope) if self._read_mode=="ordered_pcm"
                      else self._capture.timed_scope_is_live(self._scope))
@@ -202,6 +223,67 @@ class ContinuousSpeechSource:
         with self._cond:
             return (self._read_mode=='ordered_pcm' and type(scope) is SequenceScope
                     and scope is self._scope and self._current_locked(source))
+
+    def _ordinary_current(self):
+        try:return (self._ordinary_approval.real is False
+                    and self._ordinary_approval.is_current(self._ordinary_owner) is True)
+        except Exception:return False
+
+    def _ordinary_quiet_ready_locked(self,frame):
+        from desktop.assistant.ordinary_audio_consent import DirectAudioSourceProof
+        from .ordinary_direct_source import _DirectAudioLane
+        if (self._ordinary_approval is None or self._ordinary_proof is not None or not self._ordinary_attended
+                or not self._awake or self._reset_quiet or self._latest is not None or self._pending is not None
+                or self._decoder is not None or type(frame) is not SequenceFrame or frame.scope is not self._scope
+                or not self._current_locked(self._token)):
+            return False
+        proof=DirectAudioSourceProof(self._ordinary_approval,self._ordinary_owner,self,self._token,
+                                    self._scope,self._epoch,frame.sequence,self._deadline)
+        self._ordinary_proof=proof
+        self._ordinary_lane=_DirectAudioLane(self,proof)
+        return True
+
+    def _ordinary_proof_live_locked(self,proof):
+        # Local-only witness, no approval.current() recursion; does not
+        # call any sender or claim real ADC. Read under original condition.
+        return (self._ordinary_approval is not None and self._ordinary_lane is not None
+                and proof is self._ordinary_proof and proof is not None and proof.source is self and proof.approval is self._ordinary_approval
+                and proof.owner is self._ordinary_owner and proof.scope is self._scope
+                and proof.epoch==self._epoch and self._awake and not self._reset_quiet
+                and self._current_locked(proof.token,epoch=proof.epoch))
+
+    def take_ordinary_audio_proof(self,owner):
+        with self._cond:
+            proof=self._ordinary_proof
+            if (owner is not self._ordinary_owner or self._ordinary_proof_taken
+                    or not self._ordinary_proof_live_locked(proof) or self._ordinary_lane._reason is not None):
+                return None
+            self._ordinary_proof_taken=True
+            return proof
+
+    def ordinary_audio_proof_current(self,proof):
+        with self._cond:
+            return (self._ordinary_proof_taken and self._ordinary_proof_live_locked(proof)
+                    and self._ordinary_lane._reason is None)
+
+    def take_ordinary_audio_snapshot(self,owner,proof):
+        with self._cond:
+            if (owner is not self._ordinary_owner or not self.ordinary_audio_proof_current(proof)
+                    or not self._ordinary_approval.capture_is_bound(owner,proof)):
+                return None
+            return self._ordinary_lane.take_snapshot(owner)
+
+    def ordinary_audio_snapshot_current(self,proof,snapshot):
+        with self._cond:
+            return (self.ordinary_audio_proof_current(proof)
+                    and self._ordinary_approval.capture_is_bound(self._ordinary_owner,proof)
+                    and self._ordinary_lane.snapshot_current(self._ordinary_owner,snapshot))
+
+    def _selected_audio_lane(self):
+        return self._ordinary_lane if self._ordinary_approval is not None else self._fixture_audio
+
+    def _retire_ordinary_audio_locked(self):
+        if self._ordinary_lane is not None:self._ordinary_lane._retire_locked("source_changed")
 
     def _retire_fixture_audio_locked(self):
         if self._fixture_audio is not None:
@@ -239,7 +321,7 @@ class ContinuousSpeechSource:
         A real sender must independently prove an allowed physical boundary
         and external authorization; this method cannot be used for that.
         """
-        if (fixture_only is not True or self._read_mode!="ordered_pcm"
+        if (self._ordinary_approval is not None or fixture_only is not True or self._read_mode!="ordered_pcm"
                 or type(owner) is not object or owner is source
                 or type(deadline) not in (int,float) or not math.isfinite(deadline)):
             return None
@@ -280,6 +362,10 @@ class ContinuousSpeechSource:
             if guard is not None and guard() is not True:return False
             with self._cond:
                 if not self._current_locked(source):return False
+                if self._ordinary_approval is not None:
+                    if awake and self._ordinary_attended:return False
+                    if awake:self._ordinary_attended=True
+                    else:self._retire_ordinary_audio_locked()
                 self._reset_quiet=self._reset_quiet or (self._latest is not None and not self._sealed)
                 self._retire_fixture_audio_locked()
                 self._fixture_attention_confirmed=awake # accepted original attention, not outgoing grant
@@ -327,15 +413,20 @@ class ContinuousSpeechSource:
                 # A Stop/mute can race with the still-unstarted authorized
                 # source. Latch permanently; no device call or fake receipt.
                 self._release_known=True  # demonstrably never started
-                self._cond.notify_all()
-                return True
-            self._retire_fixture_audio_locked()
-            self._fixture_attention_confirmed=False
-            self._epoch+=1
-            self._latest=None
-            self._pending=None
-            capture=self._capture
+                capture=None
+            else:
+                self._retire_fixture_audio_locked()
+                self._retire_ordinary_audio_locked()
+                self._fixture_attention_confirmed=False
+                self._epoch+=1
+                self._latest=None
+                self._pending=None
+                capture=self._capture
             self._cond.notify_all()
+        # The source veto already took effect. Approval can retire its
+        # private transport, but never call that callback under this lock.
+        if self._ordinary_approval is not None:self._ordinary_approval.revoke(self._ordinary_owner)
+        if token is None:return True
         if capture is not None:capture.request_stop()
         with self._signals:
             try:self._retire(token,reason)
@@ -388,6 +479,9 @@ class ContinuousSpeechSource:
             except Exception:return None
         try:
             args=dict(authorized=True,cancelled=self._cancel,seconds=seconds,request_deadline=self._deadline)
+            if self._ordinary_approval is not None:
+                from .ordinary_direct_source import _DirectCaptureCancel
+                args["cancelled"]=_DirectCaptureCancel(self._cancel,self._ordinary_approval,self._ordinary_owner)
             if self._local_wake_preview:args["local_ordered_wake"]=True
             capture=self._start_capture(**args)
             if type(capture) is not Capture:raise TypeError("audited source required")
@@ -403,8 +497,12 @@ class ContinuousSpeechSource:
             if not self._signal(self._open,self._token,self._deadline):
                 failure_kind=observed_capture_failure()
                 return
+            if self._ordinary_approval is not None and not self._awake:
+                self.stop("callback_rejected");return
             last_frame=self._clock()
             while not self._cancel.is_set():
+                if self._ordinary_approval is not None and not self._ordinary_current():
+                    self.stop("withdrawn");break
                 if self._clock()>=self._deadline:
                     self.stop("expired");break
                 frame=(capture.read_sequence(scope,timeout=.05) if ordered
@@ -449,13 +547,17 @@ class ContinuousSpeechSource:
                                     d["gatePending"]=False
                                     d["quietGatePasses"]+=1
                                     d["readerStage"]="ready"
+                                if self._ordinary_approval is not None and not self._ordinary_quiet_ready_locked(frame):
+                                    raise MicError("explicit direct source boundary unavailable")
                             continue
+                        if self._ordinary_approval is not None and not self._awake:
+                            segment.clear();continue
                         if loud and segment.ordinal is None and not segment.discard:
                             self._ordinal+=1
                             segment.ordinal=self._latest=self._ordinal
                             self._sealed=False
-                            if self._fixture_audio is not None:
-                                self._fixture_audio._advance_snapshot_locked(segment.ordinal)
+                            lane=self._selected_audio_lane()
+                            if lane is not None:lane._advance_snapshot_locked(segment.ordinal)
                             onset=segment.ordinal
                             if d is not None:d["onsets"]+=1
                         else:onset=None
@@ -473,20 +575,21 @@ class ContinuousSpeechSource:
                     # Only the exact already-open fake lane. No network,
                     # decoder work, receiver callback or waiting in reader.
                     with self._cond:
-                        if self._fixture_audio is not None:
-                            try:self._fixture_audio._offer_locked(frame,ordinal)
-                            except Exception:self._fixture_audio._retire_locked("source_unknown")
+                        lane=self._selected_audio_lane()
+                        if lane is not None:
+                            try:lane._offer_locked(frame,ordinal)
+                            except Exception:lane._retire_locked("source_unknown")
                 result=segment.feed(frame,loud)
                 if result is None:
                     # Optional once-per-utterance prefix uses the actual
                     # original candidate minus the same potential tail trim.
                     # Build bytes only when all exact retained bounds qualify.
                     if (ordinal is not None and segment.voiced>=MIN_VOICED
-                            and self._fixture_snapshot_epoch==epoch):
+                            and (self._ordinary_approval is not None or self._fixture_snapshot_epoch==epoch)):
                         count=len(segment.frames)-max(0,segment.quiet-SILENT_END)
                         if count>=MIN_FIXTURE_PREFIX_FRAMES:
                             with self._cond:
-                                lane=self._fixture_audio
+                                lane=self._selected_audio_lane()
                                 if lane is not None and self._current_locked(self._token,ordinal,epoch):
                                     try:
                                         first,last=segment.frames[0],segment.frames[count-1]
@@ -502,18 +605,18 @@ class ContinuousSpeechSource:
                     if not self._current_locked(self._token,ordinal,epoch):continue
                     if kind!="final":
                         self._sealed=kind=="short"
-                        if self._fixture_audio is not None:
-                            self._fixture_audio._invalidate_snapshot_locked(ordinal)
+                        lane=self._selected_audio_lane()
+                        if lane is not None:lane._invalidate_snapshot_locked(ordinal)
                     else:
                         if self._diagnostic is not None:self._diagnostic["segments"]+=1
                         self._sealed=True
                         begin=(OrderedSpeechMark(scope,frames[0].support_first) if ordered else frames[0].support_start_s)
                         end=(OrderedSpeechMark(scope,frames[-1].support_last+1) if ordered else frames[-1].support_end_s)
                         job=_Final(ordinal,epoch,not self._awake,begin,end,b"".join(f.pcm for f in frames))
-                        if self._fixture_snapshot_epoch==epoch and self._awake:
+                        if (self._ordinary_approval is not None or self._fixture_snapshot_epoch==epoch) and self._awake:
                             # Explicit fake-only route *instead of* local final
                             # decode. If it failed, no fallback/duplicate turn.
-                            lane=self._fixture_audio
+                            lane=self._selected_audio_lane()
                             accepted=False
                             if lane is not None:
                                 try:accepted=lane._publish_snapshot_locked(ordinal,True,frames[0],frames[-1],
