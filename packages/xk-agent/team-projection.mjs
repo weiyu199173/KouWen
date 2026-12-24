@@ -38,7 +38,7 @@ export function createTreeProjection({rootSessionId:root,owner,source="dsh_local
   const nodes=new Map([[root,{ordinal:0,key:'lead',state:'awaiting-receipt',last:-1}]])
   const tasks=new Map(), briefEvents=[]
   let receipt=null,received=false,live=true,overall='observing',reviewing=false,directTextReady=false
-  let rootTextSeq=-1,rootTerminalSeq=-1,lastChildSettlement=0,rootTerminalObserved=0,rootTextObserved=-1
+  let rootTextSeq=-1,rootTerminalSeq=-1,lastChildSettlement=0,rootTerminalObserved=0,rootTextObserved=-1,voiceTerminalSealed=false
   let incomplete=false
   const rootRow=nodes.get(root)
   const rejectVoice=()=>{if(voice)incomplete=true;return false}
@@ -135,9 +135,22 @@ export function createTreeProjection({rootSessionId:root,owner,source="dsh_local
     if(msg.method!=='session.event')return false
     const row=nodes.get(p.sessionId),e=p.event
     if(!row||!e||!n(e.seq)||e.seq<=row.last||!str(e.type))return false
+    if(voice&&p.sessionId===root){
+      // The per-root SDK may finish an interim step while a child is still
+      // active. But after final public text + its completed root terminal,
+      // later related durable work is contradictory, never another finish.
+      if(voiceTerminalSealed&&['team/task','step/start','assistant/message','turn/end'].includes(e.type)){
+        row.last=e.seq;return rejectVoice()
+      }
+      if(e.type==='assistant/message'&&e.data?.interrupted===true){
+        row.last=e.seq;return rejectVoice()
+      }
+    }
     if(p.sessionId===root&&e.type==='team/task')return updateTask(row,e)
     if(e.type==='step/start'){
-      if(voice&&(reviewing||directTextReady))return rejectVoice()
+      if(voice&&(reviewing||directTextReady||row.ordinal&&['settled','failed'].includes(row.state))){
+        row.last=e.seq;return rejectVoice()
+      }
       if(row.ordinal&&row.state==='created'){
         row.last=e.seq;row.state='working';emit('child_working',{childId:row.key});return true
       }
@@ -174,6 +187,12 @@ export function createTreeProjection({rootSessionId:root,owner,source="dsh_local
     }
     if(p.sessionId===root&&e.type==='turn/end'){
       row.last=e.seq;rootTerminalSeq=e.data?.reason?.kind==='completed'?e.seq:-1
+      if(voice){
+        if(rootTerminalSeq<0)return rejectVoice()
+        // Only this completed event *after* actual final direct/review text
+        // is the final root terminal of the selected natural fixture.
+        if((directTextReady||reviewing)&&rootTerminalSeq>rootTextSeq)voiceTerminalSealed=true
+      }
       rootTerminalObserved=briefEvents.length
       return true
     }
@@ -190,7 +209,7 @@ export function createTreeProjection({rootSessionId:root,owner,source="dsh_local
   }
   function finish(proof){
     if(!live||!received||!same(scope,proof?.owner)||proof.rootSessionId!==root||(voice&&emptyVoiceTree()?!directTextReady||reviewing:!reviewing)||
-       proof.treeWait!==true||proof.rootReply!==true||!allFinished()||incomplete||
+       proof.treeWait!==true||proof.rootReply!==true||!allFinished()||incomplete||voice&&!voiceTerminalSealed||
        rootTextSeq<0||rootTerminalSeq<=rootTextSeq||rootTextObserved<lastChildSettlement||rootTerminalObserved<lastChildSettlement)return false
     if(!emit('root_complete'))return false
     rootRow.state='settled';overall=source==='deepseek_team'?'team-complete':'fixture-complete';live=false;return true
