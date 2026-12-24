@@ -948,6 +948,20 @@
       if(command('stop_monitor',{offerId},settled))notice('正在提交这项监看的停止请求。');
     };
   }
+  let micGlyph={state:'unknown',title:'麦克风状态未确认',label:'麦克风状态未确认',pressed:'mixed'};
+  function paintMicGlyph(state,title,label=title,pressed='mixed') {
+    // Pure appearance and accessible status, never an admission witness.
+    // Preserve original action labels in proven states, but do not tell
+    // assistive technology that an unproven/pending microphone is on/off.
+    if(state==='unknown')label=title;
+    if(state==='unknown'||state==='pending')pressed='mixed';
+    const button=$('voice');
+    button.dataset.micState=state;
+    button.setAttribute('title',title);
+    button.setAttribute('aria-label',label);
+    button.setAttribute('aria-pressed',pressed);
+    micGlyph={state,title,label,pressed};
+  }
   function render(s) {
     if(!s||typeof s!=='object')return false;
     const voiceTeam=window.XukongTaskBriefing?.expectedTeamSource?.(s)==='dsh_voice_team_fixture';
@@ -966,8 +980,7 @@
       micChoice=null; micConfigured=null; micUnavailableHint=''; showMicUnavailable=false; $('voice').disabled=true;
       put('voice-wide','麦克风状态未确认');
       put('voice-tight','待核实');
-      $('voice').setAttribute('aria-label','麦克风状态未确认');
-      $('voice').setAttribute('aria-pressed','mixed');
+      paintMicGlyph('unknown','麦克风状态未确认');
       put('voice-status','');
       $('voice-feedback').hidden=$('voice-status').hidden=true;
     }
@@ -1012,12 +1025,21 @@
       micChoice=micConfigured&&Number.isSafeInteger(revision)&&revision>=0&&direction!==null?
         {enabled:direction,captureRevision:revision}:null;
       $('voice').disabled=blocked||(micConfigured&&!micChoice);
-      if((localRecognition||naturalRecognition)&&s.continuousVoice?.requested===true&&!s.continuousVoice?.listening&&confirmedInactive&&stage==='off'){
+      const sessionEnded=(localRecognition||naturalRecognition)&&s.continuousVoice?.requested===true&&!s.continuousVoice?.listening&&confirmedInactive&&stage==='off';
+      if(sessionEnded){
         micChoice=null;$('voice').disabled=true;
         put('voice-wide','本次本地识别已关闭');put('voice-tight','已关闭');
       }
-      $('voice').setAttribute('aria-label',label);
-      $('voice').setAttribute('aria-pressed',blocked?'mixed':String(voiceActive));
+      const knownRevision=Number.isSafeInteger(revision)&&revision>=0;
+      const opening=knownRevision&&micPending?.enabled===true&&revision<=micPending.captureRevision;
+      const closing=knownRevision&&dockMuteRevision!==null&&revision<=dockMuteRevision;
+      const glyph=unavailable?'unavailable':unknown?'unknown':
+        opening||closing||stage==='releasing'||stage==='starting'&&micConfigured===true?'pending':
+        live&&micConfigured===true&&knownRevision&&revision>0?'on':
+        s.voice?.active===false&&micConfigured===true&&knownRevision&&['off','expired','error'].includes(stage)?'off':'unknown';
+      const visualTitle=sessionEnded?'本次本地识别已关闭':glyph==='unknown'&&!unknown?'麦克风状态未确认':
+        glyph==='pending'&&closing?'关麦待确认':glyph==='pending'&&opening?'正在申请开启麦克风':wide;
+      paintMicGlyph(glyph,visualTitle,glyph==='pending'&&(opening||closing)?visualTitle:label,blocked?'mixed':String(voiceActive));
     }
     if(Object.hasOwn(s,'voiceDraft')){
       const d=s.voiceDraft;
@@ -1336,6 +1358,8 @@
     if(before&&!(before.enabled&&!micChoice.enabled&&micChoice.captureRevision>before.captureRevision))return;
     invalidateDraftTransfer();
     const press=micPending=Object.freeze({...micChoice});
+    const oldGlyph=micGlyph;
+    paintMicGlyph('pending',press.enabled?'正在申请开启麦克风':'关麦待确认');
     if(!press.enabled) {
       dockMuteRevision=press.captureRevision;
       put('voice-status','正在请求关麦。');
@@ -1344,12 +1368,13 @@
     const settle=outcome=>{
       if(micPending!==press)return;
       micPending=null;
-      if(outcome!=='accepted'){micChoice=null; $('voice').disabled=true;}
+      if(outcome!=='accepted'){micChoice=null; $('voice').disabled=true;paintMicGlyph('unknown','麦克风状态未确认');}
       if(outcome==='rejected')notice('麦克风状态已变化；未执行旧请求。正在刷新状态，不会自动重试。');
       else if(outcome!=='accepted')notice('暂未确认本次操作；正在刷新状态，不会自动重试。');
     };
     if(!command('voice_capture',press,settle)){
       micPending=before; dockMuteRevision=previousMute; drawDockVoice();
+      paintMicGlyph(oldGlyph.state,oldGlyph.title,oldGlyph.label,oldGlyph.pressed);
     }else notice(press.enabled?'已申请打开本机麦克风。':'已请求关闭麦克风。');
   }
   function composerEdited() {
