@@ -423,9 +423,45 @@
       settle(timedOut&&!rejectedInTime?'timeout':outcome,timedOut?null:result);
     }
   }
+  async function readTaskHistoryPage(payload,settle){
+    // A separate explicit read route, not a generic command/permission/data
+    // transfer. Reconfirm the exact currently displayed history scope.
+    const id=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x);
+    if(!payload||Object.keys(payload).length!==3||payload.kind!=='dsh_history_page'||!id(payload.scope)||!id(payload.cursor)){
+      settle('rejected',null);return;
+    }
+    const abort=new AbortController(),ends=performance.now()+3000,epoch=pollEpoch;
+    const timer=setTimeout(()=>abort.abort(),3000);
+    let outcome='unknown',page=null;
+    try{
+      const reply=await fetch('/api/task-history',{method:'POST',headers,body:JSON.stringify(payload),signal:abort.signal,cache:'no-store'});
+      if(reply.status===200||reply.status===409){
+        const result=await reply.json();
+        if(reply.status===200&&result?.ok===true&&result.history?.scope===payload.scope){
+          const proof=await fetch('/api/state',{headers,signal:abort.signal,cache:'no-store'});
+          const current=proof.ok?await proof.json():null;
+          if(!abort.signal.aborted&&performance.now()<ends&&epoch===pollEpoch&&current?.dshTaskHistory?.scope===payload.scope){
+            outcome='accepted';page=result.history;
+          }else outcome='scope_changed';
+        }else if(reply.status===409&&result?.ok===false)outcome='rejected';
+      }
+    }catch{/* explicit read failed; no automatic retry */}
+    finally{
+      clearTimeout(timer);
+      if(abort.signal.aborted||performance.now()>=ends){outcome='timeout';page=null;}
+      const applied=settle(outcome,page);
+      // Also re-read latest after a structurally invalid or out-of-order page
+      // rejected by the actual panel, even if its HTTP/scope receipt was valid.
+      if(outcome!=='accepted'||applied===false)requireFreshState();
+    }
+  }
   window.addEventListener('xukong-command', e => {
     e.preventDefault();
     const kind=e.detail?.kind;
+    if(kind==='dsh_history_page'){
+      if(typeof e.hostAck==='function')void readTaskHistoryPage(e.detail,e.hostAck);
+      return;
+    }
     const scopedTextStop=kind==='stop'&&Object.hasOwn(e.detail,'localReplyId');
     const taskScoped=!scopedTextStop&&(kind==='stop'||kind==='deny')&&e.detail.taskId!=null;
     if(taskScoped){

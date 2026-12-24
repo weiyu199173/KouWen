@@ -975,11 +975,12 @@ class Host:
             return None
         with self.lock:
             view=self._task_history_view
-            if (not self._history_read_allowed_locked() or view is None or view[1]!=payload["scope"]
-                    or self._task_history_page_pending is not None):return None
+            if view is None or view[1]!=payload["scope"] or self._task_history_page_pending is not None:return None
             assistant,project,epoch,serial=view[0]
-            if (assistant is not self.assistant or project!=self.dsh_project
-                    or serial!=self._task_history_clear_serial or epoch is None):return None
+            if (not self._history_read_allowed_locked() or assistant is not self.assistant or project!=self.dsh_project
+                    or serial!=self._task_history_clear_serial or epoch is None):
+                self._reset_task_history_view_locked()
+                return None
             latest=self._task_history_latest_cursor;older=self._task_history_older_cursor
             slot=next((s for s in (latest,older) if s is not None and s[0] is view and s[2]==payload["cursor"]),None)
             if slot is None:return None
@@ -995,6 +996,10 @@ class Host:
                     or assistant is not self.assistant or project!=self.dsh_project
                     or serial!=self._task_history_clear_serial or page["_epoch"]!=epoch
                     or not task_history.view_current(assistant,project,epoch)):
+                # Once a real read has lost this exact view, an externally
+                # restored old inode/epoch must not revive its display tickets.
+                # Never retire a successor's independently published view.
+                if self._task_history_view is view:self._reset_task_history_view_locked()
                 return None
             return self._history_public_locked(page,latest=False)
 

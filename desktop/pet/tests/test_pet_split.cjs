@@ -778,3 +778,84 @@ test('exhausted natural voice session preserves current completed task and shows
   assert.equal($('pet-tasks').hidden,false);
   assert.equal(f.commands.length,0);
 });
+
+function pageHistory(top,bottom,scope='a'.repeat(32),cursor){
+  const records=[];
+  for(let n=top;n>=bottom;n--)records.push({
+    ordinal:n,taskId:n.toString(16).padStart(32,'0'),revision:1,turn:1,kind:'text',receiver:'deepseek',
+    status:'reply',events:['accepted','reply'],team:null,observedAt:1700000000+n});
+  return {schema:1,scope,records,hasMore:bottom>1,...(cursor===undefined?{}:{cursor})};
+}
+test('explicit older history pages replace only the bounded historical list; new latest poll and return latest preserve original evidence',()=>{
+  const f=fixture(),{$}=f,scope='a'.repeat(32),latest=pageHistory(45,26,scope,'b'.repeat(32));
+  f.observe({phase:'idle',dshTaskHistory:latest});
+  $('task-history-more').onclick({isTrusted:true});assert.equal(f.commands.length,0); // closed panel
+  f.api.openTasks();
+  assert.equal($('observed-task-list').children.length,20);
+  $('task-history-more').onclick({isTrusted:false});assert.equal(f.commands.length,0);
+  f.click('task-history-more');f.click('task-history-more');assert.equal(f.commands.length,1);
+  const first=f.commands[0];assert.equal(first.detail.kind,'dsh_history_page');
+  assert.equal(first.detail.scope,scope);assert.equal(first.detail.cursor,'b'.repeat(32));
+  assert.equal(first.hostAck('accepted',pageHistory(25,6,scope,'c'.repeat(32))),true);
+  assert.equal($('observed-task-list').children.length,20);
+  assert.match($('observed-task-list').children[0].textContent,/记录 25/);
+  $('observed-task-list').children[19].onclick({isTrusted:true});
+  assert.match($('task-history-detail').textContent,/记录 6.*修订 1/);
+  f.observe({phase:'idle',dshTaskHistory:pageHistory(46,27,scope,'d'.repeat(32))});
+  assert.match($('observed-task-list').children[0].textContent,/记录 25/);
+  assert.match($('task-history-detail').textContent,/记录 6/);
+  f.click('task-history-more');assert.equal(f.commands.length,2);
+  const second=f.commands[1];assert.equal(second.detail.cursor,'c'.repeat(32));
+  assert.equal(second.hostAck('accepted',pageHistory(5,1,scope)),true);
+  assert.equal($('observed-task-list').children.length,5);
+  assert.equal($('task-history-more').hidden,true);
+  $('observed-task-list').children[4].onclick({isTrusted:true});
+  assert.match($('task-history-detail').textContent,/记录 1.*不会开启继任任务/s);
+  f.click('task-history-recent');
+  assert.equal($('task-history-detail').hidden,true);
+  assert.equal($('observed-task-list').children.length,20);
+  assert.match($('observed-task-list').children[0].textContent,/记录 46/);
+  assert.equal(f.commands.length,2);
+});
+test('history late replies after scope change, pane close, focus loss and malformed boundaries cannot populate earlier details',()=>{
+  const f=fixture(),{$}=f,a='a'.repeat(32),b='b'.repeat(32),more='c'.repeat(32);
+  const put=(scope)=>f.observe({phase:'idle',dshTaskHistory:pageHistory(45,26,scope,more)});
+  put(a);f.api.openTasks();f.click('task-history-more');
+  const stale=f.commands.at(-1);
+  put(b);stale.hostAck('accepted',pageHistory(25,6,a,'d'.repeat(32)));
+  assert.match($('observed-task-list').children[0].textContent,/记录 45/);
+  f.click('task-history-more');const hidden=f.commands.at(-1);
+  f.api.close();f.api.openTasks();hidden.hostAck('accepted',pageHistory(25,6,b,'d'.repeat(32)));
+  assert.match($('observed-task-list').children[0].textContent,/记录 45/);
+  f.click('task-history-more');const blurred=f.commands.at(-1);
+  f.doc.hasFocus=()=>false;
+  blurred.hostAck('accepted',pageHistory(25,6,b,'d'.repeat(32)));
+  f.doc.hasFocus=()=>true;
+  assert.match($('observed-task-list').children[0].textContent,/记录 45/);
+  f.click('task-history-more');const corrupt=f.commands.at(-1);
+  assert.equal(corrupt.hostAck('accepted',pageHistory(26,7,b,'d'.repeat(32))),false);
+  assert.equal($('observed-task-list').children.length,0);
+  assert.equal($('task-history-detail').hidden,true);
+  assert.match($('task-list-hint').textContent,/暂不可核对/);
+  put(b);assert.match($('observed-task-list').children[0].textContent,/记录 45/);
+  assert.equal(f.commands.length,4);
+});
+test('legacy missing cursor and malformed empty token pages never enable read; fixed three-card track unaffected by explicit older view',()=>{
+  const f=fixture(),{$}=f,scope='a'.repeat(32);
+  for(let n=1;n<=3;n++)f.observe(fact(n,true));
+  const old=[...$('task-briefs').children];assert.equal(old.length,3);
+  f.observe({phase:'idle',dshTaskHistory:pageHistory(45,26,scope)});
+  f.api.openTasks();assert.equal($('task-history-more').hidden,true);
+  f.click('task-history-more');assert.equal(f.commands.length,0);
+  f.observe({phase:'idle',dshTaskHistory:{schema:1,scope,records:[],hasMore:true,cursor:'b'.repeat(32)}});
+  assert.equal($('task-history-more').hidden,true);
+  f.observe({phase:'idle',dshTaskHistory:pageHistory(45,26,scope,'b'.repeat(32))});
+  f.click('task-history-more');
+  f.commands.at(-1).hostAck('accepted',pageHistory(25,6,scope,'c'.repeat(32)));
+  assert.deepEqual($('task-briefs').children,old);
+  f.api.close();
+  assert.deepEqual($('task-briefs').children,old);
+  assert.equal(f.commands.length,1);
+  old[0].children[1].onclick({isTrusted:true});
+  assert.equal(f.commands.length,1);assert.equal($('task-briefs').children.length,2);
+});
