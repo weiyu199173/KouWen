@@ -96,8 +96,12 @@ export async function runTeamRoot(session,{goal,signal,onSnapshot=()=>{},onEvent
       await pause(10)
     signal.throwIfAborted()
     const budget=await session.admissionEvidence()
+    const observed=projection.snapshot()
+    const matchingVoiceCounts=source!=='dsh_voice_team_fixture'||(budget.deniedTools===0&&
+      budget.childStarts===observed.children.length&&budget.childSettled===observed.children.length&&
+      budget.spawnAttempts===observed.children.length&&budget.taskCreates===observed.teamTasks.length)
     let answer=null
-    if(!observerFailed&&budget.deniedStreams===0&&budget.closed===false&&rootText&&rootText.length<=16000&&terminalSeq>textSeq&&
+    if(!observerFailed&&matchingVoiceCounts&&budget.deniedStreams===0&&budget.closed===false&&rootText&&rootText.length<=16000&&terminalSeq>textSeq&&
       !rootText.includes(process.env.DEEPSEEK_API_KEY?.trim()||'\u0000')&&
       projection.finish({owner,rootSessionId:root.id,treeWait:true,rootReply:true}))answer=rootText
     else projection.fail({owner,rootSessionId:root.id,treeWait:true})
