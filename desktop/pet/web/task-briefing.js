@@ -83,6 +83,25 @@
       }
     return null;
   }
+  // The model's text is never the capability request. Only a separately
+  // validated current native text-turn and explicit fake Host source may
+  // project its actual once-only SDK tool metadata.
+  function expectedScopeRequestSource(s){
+    const v=s?.continuousVoice;
+    return s?.dshNaturalScopeRequestFixture===true&&s.dshTextOnly===true&&
+      s.dshTextReceiver==='local_fixture'&&s.dshTeamMode!==true&&
+      !Object.hasOwn(s,'dshNaturalTeamFixture')&&s.dshPreview==null&&
+      v?.scope==='native_dsh_scope_request_fixture'&&v.mode==='chat'&&v.evidence==='ordered_pcm'&&v.controlAuthorized===false;
+  }
+  function scopeRequestFact(s,f=textFact(s)){
+    if(!expectedScopeRequestSource(s)||!f)return null;
+    if(!Object.hasOwn(s,'dshScopeRequest'))return {need:null};
+    const p=s.dshScopeRequest;
+    if(!p||Object.keys(p).length!==5||f.status!=='reply'||!f.events||
+       p.taskId!==f.taskId||p.revision!==f.revision||p.turn!==f.turn||
+       p.status!=='requested_not_authorized'||!['observe','operate'].includes(p.need))return null;
+    return {need:p.need};
+  }
   function project(s) {
     if(!s||typeof s!=='object'||s.replyRefreshPending===true)return null;
     // A local phase (including ordinary help/chat "done") cannot complete a
@@ -289,6 +308,14 @@
   function projectFacts(snapshot){
     if(snapshot&&Object.hasOwn(snapshot,'dshNaturalTeamFixture')&&expectedTeamSource(snapshot)!==voiceTeamSource)return [];
     const f=textFact(snapshot);
+    let request=null;
+    if(snapshot&&Object.hasOwn(snapshot,'dshNaturalScopeRequestFixture')){
+      if(!expectedScopeRequestSource(snapshot))return [];
+      if(f||Object.hasOwn(snapshot,'dshScopeRequest')){
+        request=scopeRequestFact(snapshot,f);
+        if(!request)return [];
+      }
+    }
     if(snapshot?.dshTeamMode===true&&['local_fixture','deepseek'].includes(snapshot.dshTextReceiver)&&f)return teamFacts(snapshot,f);
     if(f?.events){
       const fixture=snapshot.dshTextReceiver==='local_fixture';
@@ -306,6 +333,12 @@
             label='DSH 查询结论未核实';
             desc=['已有来源但模型结论未核对；请查看实际来源。没有执行电脑操作。',true];
           }
+        }
+        if(event.stage==='reply'&&request?.need){
+          const target=request.need==='observe'?'看屏':'电脑操作';
+          return {...make('dsh',f.taskId,f.revision,'text-scope-'+request.need,
+            '本机测试 · 请求核对'+target+'范围',
+            ['尚未获准；未读屏、未执行。仅有 DSH 范围核对请求。',true]),turn:f.turn,eventSeq:event.sequence};
         }
         return {...make('dsh',f.taskId,f.revision,status,label,desc),
           turn:f.turn,eventSeq:event.sequence};
@@ -635,7 +668,7 @@
     }
     return lines.join('\n');
   }
-  const api=Object.freeze({create,textFact,teamFact,expectedTeamSource,historyFact,historyTitle,historyStatus,historyDetail});
+  const api=Object.freeze({create,textFact,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.XukongTaskBriefing=api;
 })(globalThis);
