@@ -7,6 +7,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import sqlite3
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -220,6 +221,76 @@ class ActualLocalScope(unittest.TestCase):
         self.change_parent(deadline=deadline-3)
         self.assertIsNone(p.read_state())
         self.assertFalse(p.validates(TakeoverAction(state,"stop_operation")))
+
+    def test_durable_stop_veto_hides_before_scope_worker_notices(self):
+        self.claim();p=self.adapter();state=p.read_state()
+        self.assertTrue(visual_progress.request_stop(self.app,state.turn,project=self.task.project))
+        self.assertTrue(self.withdrawn())
+        self.assertFalse(self.scope.stop.is_set())  # actual worker has not yet consumed the veto
+        self.assertIsNone(p.read_state())
+        self.assertFalse(p.validates(TakeoverAction(state,"stop_operation")))
+
+    def test_busy_writer_stop_marker_hides_before_worker_notices(self):
+        self.claim();p=self.adapter();state=p.read_state()
+        with sqlite3.connect(self.app.path,timeout=0) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            self.assertTrue(visual_progress.request_stop(self.app,state.turn,project=self.task.project))
+            self.assertTrue(self.withdrawn())
+            self.assertIsNone(p.read_state())
+        self.assertFalse(p.validates(TakeoverAction(state,"stop_operation")))
+
+    def test_terminal_committed_after_witness_cannot_emit_old_active_view(self):
+        self.claim();p=self.adapter();state=p.read_state()
+        original=visual_progress.witness
+        def stale(*a,**kw):
+            stamp=original(*a,**kw)
+            self.assertTrue(self.record("needs_user"))
+            return stamp
+        with patch.object(visual_progress,"witness",side_effect=stale):
+            self.assertIsNone(p.read_state())
+        self.assertIsNone(p.read_state())
+        self.assertFalse(p.validates(TakeoverAction(state,"stop_operation")))
+
+    def test_contradictory_source_close_and_unknown_are_not_operation_end(self):
+        self.claim();p=self.adapter();state=p.read_state()
+        self.change_parent(operation_active=False,end_confirmed=True,ended_task=self.task,
+                           microphone="muted",release_known=True)
+        self.assertTrue(self.record("needs_user"))
+        self.assertEqual(self.call("dsh_scope_discard",scopeId=self.scope_id),{})
+        self.closed=True
+        self.assertTrue(self.open)  # source still reported current
+        self.assertFalse(p.finish())
+        self.assertIsNone(p.read_notice())
+        self.open=None  # unknown is not a negative witness
+        self.assertFalse(p.finish())
+        self.open=False
+        self.assertTrue(p.finish())
+        notice=p.read_notice();self.assertIsNotNone(notice)
+        self.open=True  # contradictory owner after actual finish also retires old strip
+        self.assertIsNone(p.read_notice())
+        self.open=False
+        self.assertFalse(p.validates(ResumeMicrophone(notice)))
+
+    def test_linked_fence_read_proof_binds_exact_task_run_and_has_no_reserve(self):
+        self.claim()
+        actual=self.screen.effect_gate
+        stamp=visual_progress.witness(self.app,self.app.path,project=self.task.project)
+        # The bound proof cannot be borrowed by an equal-looking copy or
+        # a stale nonce/serial; no permission is conferred by it.
+        self.assertFalse(actual.matches_linked_stamp(self.app,replace(self.task),stamp,active=True))
+        self.assertFalse(actual.matches_linked_stamp(self.app,self.task,
+            replace(stamp,view=replace(stamp.view,serial=stamp.view.serial+1)),active=True))
+        self.assertFalse(actual.matches_linked_stamp(self.app,self.task,
+            replace(stamp,view=replace(stamp.view,run="1"*32)),active=True))
+        def unrelated_gate():raise AssertionError("must not acquire a write fence")
+        unrelated_gate.reserve=lambda: self.fail("must not reserve")
+        self.screen.effect_gate=unrelated_gate
+        with self.assertRaises(PermissionError):self.adapter()
+        self.screen.effect_gate=actual
+        with patch.object(actual,"reserve",side_effect=AssertionError("must not reserve")) as reserve:
+            self.assertIsNotNone(self.adapter().read_state())
+            reserve.assert_not_called()
+        self.assertEqual(visual_progress.witness(self.app,self.app.path,project=self.task.project),stamp)
 
     def test_projection_retire_no_scope_or_device_action(self):
         self.claim();p=self.adapter()

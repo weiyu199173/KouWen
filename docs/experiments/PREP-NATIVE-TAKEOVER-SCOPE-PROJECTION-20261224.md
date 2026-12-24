@@ -28,3 +28,16 @@ finish() 仅在原 exact claim 已实际终态、原 Scope 已结束/退休、�
 ## 接续
 
 主线统一接真实语音控制 parent lease、独立静音释放/新声源 epoch 与 actual Scope workarea owner 后，由原 linked runner 在实际 claim 成功后给到此 adapter；native popup/strip owner 仍需按2b48提供真实 workarea/安全层/真实 gesture 与真实 owner dispatch。在原同一委托的实际输入/读回/终态与原气泡证明后获本人视觉及交互验收，不在任何普通 chat greeting、QA or text task 上自动显示。回滚此独立适配只移除三新文件，原10个组件独立保存，可按其旧证据单独恢复。未合 main、未改已批准视觉、未发布。
+
+
+## 独立复核修订（旧 df028 分支快进，不改历史）
+
+原冻结 df02801853719ff98898fac8114852bf8497ba2a/tree d12a33aa293d1c32eef251ed6a6a85a1cf3d0d4d 的 11 项新专项原通过，但独立复核 B 的三条实际原 SQLite 反例均重现未通过：原编号 Stop 已更新 veto 而 Scope worker 尚未消费时仍投影 active；原 witness 取到 live 后、返回前实际终态已提交仍投影 active；同源 current/closed 都报真时允许 finish。该旧树不得作为接管状态安全证据。
+
+本次新增原 visual_progress._begin 的唯一窄接缝：只有真实 linked effect_gate 闭包才提供 matches_linked_stamp(app,task,stamp,active=...)，严格本次原 app/task 对象、run nonce/serial/linked project、已读取 stamp 的完整 metadata/receipts，再用原 running/selected/owned 和只读 timeout=0 事务核对。它没有 reserve/effect 调用、无写事务/新权限/实际输入、没有改变原运行/Stop/终态发布路径。active 检查同时复用原 durable veto、原忙写时 stop marker 与 delegation veto；原 claim 在读取后若改变或已退休即拒绝，不把外部 callback 或历史 checkpoint 作为许可。终态只证明 exact 原账本记录，非用户目标已验证。投影的初始及最终呈现均重新核该同 fence 的实际只读见证；结束与独立状态条也持续核原终态以及 same original source。source_current/source_closed 必须分别为 active 的 (True,False) 或 retirement 的 (False,True)；未知、非布尔、异常或矛盾不得用于关闭确认、恢复或继续高亮。
+
+最终专项命令如上 **38/38 Python**（16项原真实 Host/Input Scope/SQLite 生命周期 +22旧控件），新5项覆盖上述三反例、忙写 Stop marker、错原 task/nonce/serial 与伪 fence 无 reserve 读证据，并额外验证 finish 后矛盾源报告旧条不复活。原 visual-progress/project-isolation/continuation/scoped-stop/linked-delegation 回归 **78/78**：
+
+    python -B -m unittest desktop.test_visual_progress desktop.test_visual_project_isolation desktop.test_visual_continuation desktop.test_host_scoped_stop desktop.dsh_visual.test_delegation -v
+
+未改 renderer 或美术代码、不重复其旧 11/11 Node 测试。真实设备、API、正式父 grant / native owner / 声源 epoch / 实际操控窗口仍全未接、未验。这里仅是每次投影当下的重新核查，不是返回后可复用的活动租约或一个永远不会竞争的 GUI 原子时刻。普通合法进度和 receipt 在两次读间改变也会保守拒旧视图；旧 top/strip 不复活，主线真实联动必须以重新创建受信同 owner view 的方式保持可见性，不因用户体验需要而恢复旧点击。原小球 Stop 独立。回退仅撤销此次四份文件的修订可还原历史 df028（其红例尚在，不推荐作为接管判据）；旧10个视觉组件与原 normal Host 权限均未受影响。

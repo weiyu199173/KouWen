@@ -99,7 +99,8 @@ class TakeoverScopeProjection:
                 or type(attempt.task) is not delegation.Delegation or attempt.task.source!="voice"
                 or type(scope.destination) is not DeepSeekReceiver
                 or type(scope.surface) is not Surface or screen.bound!=scope.surface
-                or not callable(screen.effect_gate) or not callable(getattr(screen.effect_gate,"reserve",None))):
+                or not callable(screen.effect_gate) or not callable(getattr(screen.effect_gate,"reserve",None))
+                or not callable(getattr(screen.effect_gate,"matches_linked_stamp",None))):
             raise PermissionError("not an actual bound input source")
         scope.surface.witness()
         self._host,self._lane,self._attempt,self._scope,self._screen=host,lane,attempt,scope,screen
@@ -143,6 +144,17 @@ class TakeoverScopeProjection:
             return None
         return stamp
 
+    def _matches_claim(self,stamp,*,active):
+        # Re-read through the actual begin_linked fence bound to this exact
+        # app/task/nonce/serial; do not reserve, acquire a write lock, or use
+        # a previously returned visual_progress.witness as a current lease.
+        return self._fence.matches_linked_stamp(self._app,self._task,stamp,active=active) is True
+
+    def _source_matches(self,*,active):
+        # A failed/unknown source-current check is not proof of closure;
+        # positive but contradictory owner reports cannot show a view.
+        return (self._source_current() is active and self._source_closed() is (not active))
+
     def _host_active(self):
         h,a,s,lane=self._host,self._attempt,self._scope,self._lane
         if not h.lock.acquire(blocking=False):return False
@@ -172,13 +184,14 @@ class TakeoverScopeProjection:
             p=self._parent()
             if (p is None or p.operation_active is not True or p.end_confirmed
                     or p.stop_allowed is not True or p.ended_task is not None
-                    or not self._host_active() or not _bool(self._source_current)):return None
+                    or not self._host_active() or not self._source_matches(active=True)):return None
             claim=self._claim()
             if claim is None or claim.view.outcome not in visual_progress._LIVE:return None
-            if not self._host_active() or not _bool(self._source_current):return None
+            if not self._host_active() or not self._source_matches(active=True):return None
             p2=self._parent()
             if p2 is None or p2.owner is not p.owner or p2.display_owner is not p.display_owner or _signature(p2)!=_signature(p):
                 return None
+            if not self._matches_claim(claim,active=True):return None
             return p2,claim
         except Exception:return None
 
@@ -217,7 +230,8 @@ class TakeoverScopeProjection:
         last=self._parent()
         if (serial is None or self._retired or self._ended
                 or last is None or _signature(last)!=_signature(p)
-                or not self._host_active() or not _bool(self._source_current)):
+                or not self._host_active() or not _bool(lambda:self._source_matches(active=True))
+                or not _bool(lambda:self._matches_claim(claim,active=True))):
             self._top_retired=True
             return None
         value=TakeoverState(p.owner,self._task,p.display_owner,self._task.revision,self._turn,
@@ -247,7 +261,12 @@ class TakeoverScopeProjection:
             if (p is None or p.operation_active is not False or p.end_confirmed is not True
                     or p.ended_task is not self._task or claim is None
                     or claim.view.outcome not in visual_progress._TERMINAL
-                    or not self._terminal_scope() or not _bool(self._source_closed) or not self._same_host_after_end()):return False
+                    or not self._terminal_scope() or not self._source_matches(active=False)
+                    or not self._same_host_after_end()):return False
+            last=self._parent()
+            if (last is None or _signature(last)!=_signature(p) or not self._terminal_scope()
+                    or not self._source_matches(active=False) or not self._same_host_after_end()
+                    or not self._matches_claim(claim,active=False)):return False
             self._ended=True
             return True
         except Exception:return False
@@ -255,14 +274,22 @@ class TakeoverScopeProjection:
     def read_notice(self):
         if self._retired or not self._ended or self._strip_retired:return None
         p=self._parent()
+        claim=None
+        try:claim=self._claim()
+        except Exception:pass
         if (p is None or p.operation_active is not False or p.end_confirmed is not True
-                or p.ended_task is not self._task or not self._terminal_scope() or not _bool(self._source_closed)
+                or p.ended_task is not self._task or claim is None
+                or claim.view.outcome not in visual_progress._TERMINAL
+                or not self._terminal_scope() or not _bool(lambda:self._source_matches(active=False))
                 or not self._same_host_after_end()):
             self._strip_retired=True
             return None
         serial=self._advance(p,"strip",p.microphone,p.deadline)
         last=self._parent()
-        if serial is None or self._retired or last is None or _signature(last)!=_signature(p) or not self._same_host_after_end():
+        if (serial is None or self._retired or last is None or _signature(last)!=_signature(p)
+                or not self._terminal_scope() or not _bool(lambda:self._source_matches(active=False))
+                or not self._same_host_after_end()
+                or not _bool(lambda:self._matches_claim(claim,active=False))):
             self._strip_retired=True
             return None
         value=MutedNotice(p.owner,p.display_owner,self._task,serial,p.deadline,True,False,
