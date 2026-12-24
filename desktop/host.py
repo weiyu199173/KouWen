@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 45704)
+Total output lines: 3181
+
 """Local integration entry point. Browser-hosted engineering build, not installer."""
 import argparse
 from contextlib import ExitStack, contextmanager
@@ -279,7 +282,8 @@ class Host:
                 or native_fixture_preview or getattr(assistant,"local_model",None) is not None):
             raise ValueError("DSH text-only entry cannot provide other receivers or device capabilities")
         self._dsh_scope_request_fixture=type(dsh) is DshGateway and dsh.is_scope_request_fixture
-        if self._dsh_scope_request_fixture and (dsh_text_only or scope_access is not None or hermes is not None
+        self._dsh_natural_scope_request_fixture=type(dsh) is DshGateway and dsh.is_natural_scope_request_fixture
+        if self._dsh_scope_request_fixture and (dsh_text_only!=self._dsh_natural_scope_request_fixture or scope_access is not None or hermes is not None
                 or timeline or monitor_stop or vision_provider is not None or executor is not None
                 or draft_executor is not None or enable_draft or owned_x11_draft_executor is not None
                 or dictation_fixture is not None or external_mock is not None or plan_fixture is not None
@@ -1018,6 +1022,8 @@ class Host:
                 state["dshTeamMode"] = True
             if self._dsh_natural_team_fixture:
                 state["dshNaturalTeamFixture"] = True
+            if self._dsh_natural_scope_request_fixture:
+                state["dshNaturalScopeRequestFixture"] = True
         if self.hermes is not None:
             state["hermesEnabled"] = True
         if history_owner is not None:
@@ -1164,6 +1170,12 @@ class Host:
                         # Publish an isolated copy only of the same current Host turn.
                         from copy import deepcopy
                         state["dshTeamTurn"] = deepcopy(sampled_team_brief[3])
+            if self._dsh_natural_scope_request_fixture and "dshScopeRequest" in state:
+                proposal_view=state["dshScopeRequest"]
+                text_view=state.get("dshTextTurn")
+                if (text_view is None or text_view["status"]!="reply"
+                        or any(proposal_view[k]!=text_view[k] for k in ("taskId","revision","turn"))):
+                    state.pop("dshScopeRequest")
             result = self._project_vision_review(state)
             if self._continuous_voice is not None:result["continuousVoice"]=self._continuous_voice.view()
             # A local mute can finish after sampling but before publication.
@@ -1641,43 +1653,7 @@ class Host:
                     return
             try:
                 r=profile._recent_dialogue_reply(path)
-                stamp=r.get("_recent_view")
-                phase,detail=("done" if r["kind"]=="dialogue_history" else "error"),r["text"]
-            except Exception:
-                phase,detail,stamp="error","无法读取已保存的本机对话。",None
-            with self.lock:
-                if self._closing:
-                    return
-                if self.assistant is not profile or profile.path != path:
-                    phase,detail="error",changed
-                self.phase,self.detail=phase,detail
-                if phase == "done" and stamp is not None:
-                    self._published_recent_dialogue=(profile,path,stamp)
-
-        threading.Thread(target=read,daemon=True,name="xukong-recent-dialogue-read").start()
-        return True
-
-    def _capabilities_locked(self):
-        """Local help from current settings, not model/probe results or data."""
-        lines = [
-            f"本机文字：试「{RECENT_DIALOGUE_COMMAND}」「查看提醒」「记住：星图在第二章」或「明早九点提醒我核对星图」。",
-            "看屏任务可选仅保存状态。用「查看看屏进度」查看，之后可按提示明确填写下一项或忘掉本条。",
-            "本版未接入语音播报；助手回复与操作回执显示为文字。",
-            "当前桌宠没有原生计算器执行入口。Linux 通用看屏操作请运行 python3 -m desktop --help。",
-            ("语音工程入口已配置。明确开启语音后才会尝试打开麦克风；普通听写先核对再发送。"
-             if self.voice is not None else VOICE_NOT_CONFIGURED),
-            ("已配置本机对话；能否回答以本次模型响应为准。"
-             if self.assistant.local_model is not None else "未配置自由对话模型；查看最近对话、记忆和提醒不需要模型。"),
-        ]
-        lines.append("可用「排队算 3+4」「紧急排队算 5+6」「查看计算队列」「审阅下一项计算」或「清空计算队列」。排队不等于批准。")
-        if self.hermes is not None:
-            lines.append("用「Hermes 问题」发送本条文字到已配置的智能体，或用「邪月 问题」请求版本分析。服务可能使用外部模型、工具并保存记录。")
-        if self.timeline is not None:
-            lines.append("时间轴可用「选择窗口」或整屏共享。旧计算指令只作预览，通用看屏操作请运行 python3 -m desktop --help。")
-        if self.enable_draft:
-            lines.append("未保存草稿入口已开启。写入系统编辑器仍需本次授权和平台支持。")
-        if self._owned_x11_draft_executor is not None:
-            lines.append("已启用自有 X11 测试窗：试「在自有 X11 测试窗写草稿：1234」。仍需确认，不保存。")
+         …704 tokens truncated…")
         if self._external_consent.mode is TextMode.MOCK:
             name = "Hermes 文字会话替身" if type(self._external_mock) is HermesTextFixture else "模拟服务"
             lines.append(f"本机{name}仅供联调。用「预览模拟请求」再确认，不会连接真实外部模型。")
@@ -1858,7 +1834,7 @@ class Host:
             if not self._dsh_lane_visible_locked():
                 return False  # a delayed scope must not replace another lane's display or Stop
             if kind == "dsh_stop":
-                if self._dsh_natural_team_fixture and (self._continuous_voice is None or self._continuous_voice._task is not task):
+                if (self._dsh_natural_team_fixture or self._dsh_natural_scope_request_fixture) and (self._continuous_voice is None or self._continuous_voice._task is not task):
                     return False  # this narrow fake voice lane cannot stop a neighboring task
                 return self._dsh_stop_locked(task)
             if self._dsh_team_mode:
@@ -1897,9 +1873,13 @@ class Host:
     def _ask_dsh_locked(self, prompt, note=None, *, revise=None, source="text", fresh=False, task_goal=None, submission=None, voice_current=None, voice_intent=None, on_voice_intent=None,natural_successor=None):
         gateway = self.dsh
         profile = self.assistant
-        if self._dsh_scope_request_fixture and (source!='text' or note is not None or voice_current is not None
+        if self._dsh_scope_request_fixture and not self._dsh_natural_scope_request_fixture and (source!='text' or note is not None or voice_current is not None
                 or voice_intent is not None or natural_successor is not None):
             return False  # proposal-only fixture cannot receive device or control-voice routes
+        if self._dsh_natural_scope_request_fixture and (voice_current is None or source!='voice'
+                or self._continuous_voice is None or not self._continuous_voice.natural_scope_request
+                or natural_successor is not None or voice_intent is not None or note is not None or not fresh):
+            return False
         if self._dsh_natural_team_fixture and (voice_current is None or source!='voice'
                 or self._continuous_voice is None or not self._continuous_voice.natural_team
                 or natural_successor is not None or voice_intent is not None or not fresh):
@@ -1971,7 +1951,7 @@ class Host:
                     previous if followup else delegation.start(profile, self.dsh_project, task_goal or prompt,
                                                                source=source, expected_stamp=stamp,
                                                                can_tick=self._dsh_liveness_probe(),
-                                                               **({"expected_predecessor":previous} if natural_successor is not None or self._dsh_natural_team_fixture else {})))
+                                                               **({"expected_predecessor":previous} if natural_successor is not None or self._dsh_natural_team_fixture or self._dsh_natural_scope_request_fixture else {})))
         except (OSError, ValueError, sqlite3.Error):
             if self._task_matches(previous):
                 self._dsh_paused = True
@@ -1998,6 +1978,8 @@ class Host:
         proposal_serial=self._dsh_scope_serial
         if self._dsh_text_only:
             self._native_text_serial += 1
+            if self._dsh_natural_scope_request_fixture:
+                proposal_serial=self._dsh_scope_serial=self._native_text_serial
             self._native_text_brief = (task, turn, self._native_text_serial, ["accepted"])
             if self._dsh_team_mode:
                 # Visible partial projection and a held terminal; a tree
@@ -2064,6 +2046,7 @@ class Host:
                 if self._dsh_team_mode:
                     options.update(team_turn=serial, on_team_progress=team_progress)
                 if natural_successor is not None:options["natural_successor"]=natural_successor
+                if self._dsh_natural_scope_request_fixture:options["scope_request_turn"]=serial
                 answer = gateway.ask(owner, turn.id, model_text, admit, task_id=task.task_id, revision=task.revision,
                                      current=lambda: current() and dsh_project.matches(*owner[1:]),
                                      **options)
@@ -2211,7 +2194,7 @@ class Host:
     def command(self, payload):
         # Fixture speech is not an alternate typed command or page-issued
         # generation. Explicit Stop/withdrawal retains its original route.
-        if self._dsh_natural_team_fixture and self._continuous_voice is None:return False
+        if (self._dsh_natural_team_fixture or self._dsh_natural_scope_request_fixture) and self._continuous_voice is None:return False
         if self._continuous_voice is not None:
             if payload.get("kind")=="voice_capture":
                 return (set(payload)=={"kind","enabled","captureRevision"} and
@@ -2220,7 +2203,7 @@ class Host:
                 return (set(payload)=={"kind","captureRevision"} and self._continuous_voice.attend(payload["captureRevision"]))
             if (self._continuous_voice.local_only or payload.get("kind") in ("text","dsh_revise")
                     or self._continuous_voice.natural_voice and payload.get("kind")!="dsh_stop"):return False
-        if any(key in payload for key in ("dshTeamMode","dshTeamTurn","team_turn","on_team_progress","dshTaskHistory","scopeRequest","dshScopeRequest")):
+        if any(key in payload for key in ("dshTeamMode","dshTeamTurn","team_turn","on_team_progress","dshTaskHistory","scopeRequest","dshScopeRequest","dshNaturalScopeRequestFixture")):
             return False
         if set(payload)=={"kind","text"} and self._queue_command_text(payload)=="清除 DSH 任务记录":
             # Explicit local history deletion. It neither stops the current
@@ -2886,7 +2869,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {"error": "无法读取请求"})
         try:
             continuous=getattr(self.server.core,"_continuous_voice",None)
-            if (self.path=="/api/command" and getattr(self.server.core,"_dsh_natural_team_fixture",False) and continuous is None):
+            if (self.path=="/api/command" and (getattr(self.server.core,"_dsh_natural_team_fixture",False)
+                    or getattr(self.server.core,"_dsh_natural_scope_request_fixture",False)) and continuous is None):
                 return self.reply(409,{"ok":False})
             if (self.path=="/api/command" and continuous is not None and
                     (continuous.local_only or continuous.natural_voice)
