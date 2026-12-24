@@ -103,6 +103,11 @@ class PublicSearchContext:
     query_allowed: object = field(repr=False)
     search_allowed: bool = False
     root_epoch: int = 1  # trusted local owner only; not a request parameter
+    # Optional evidence supplied ONLY by the existing NaturalDshAccess
+    # local binder. A legacy trusted callback without it keeps strict
+    # consecutive relay registration. Neither field is accepted from HTTP.
+    bound_ordinal: int | None = None
+    root_first_ordinal: int | None = None
 
 
 @dataclass(frozen=True)
@@ -119,6 +124,8 @@ class _Turn:
     goal: str = field(repr=False)
     search_allowed: bool
     root_epoch: int = 1
+    bound_ordinal: int | None = None
+    root_first_ordinal: int | None = None
     lock: Lock = field(default_factory=Lock, repr=False)
     models: int = 0
     searches: int = 0
@@ -432,6 +439,21 @@ class PublicSearchRelay:
         self._replies={MODEL_PATH:0,SEARCH_PATH:0}
         self._server=self._worker=None; self.port=None
 
+    def _binding_position(self,ctx):
+        ordinal,first=ctx.bound_ordinal,ctx.root_first_ordinal
+        if ordinal is None and first is None:return False
+        _need(type(ordinal) is int and type(first) is int
+              and 1<=first<=ordinal<=self._max_turns
+              and ctx.scope[1]==ordinal-first+1
+              and 1<=ctx.root_epoch<=first
+              and (ctx.root_epoch==1)==(first==1))
+        return True
+
+    @staticmethod
+    def _same_binding(prior,ctx):
+        return (prior.bound_ordinal==ctx.bound_ordinal and
+                prior.root_first_ordinal==ctx.root_first_ordinal)
+
     def _context_for(self, token):
         _need(type(token) is str and _TOKEN.fullmatch(token) is not None and not self._closed.is_set())
         ctx=self._context(token)
@@ -445,22 +467,40 @@ class PublicSearchRelay:
               and type(ctx.search_allowed) is bool and callable(ctx.query_allowed) and _active(ctx.current)
               and type(ctx.root_epoch) is int and 1<=ctx.root_epoch<=self._max_turns
               and (self._allow_new_roots or ctx.root_epoch==1))
+        self._binding_position(ctx)
         return ctx
 
     def _turn(self, ctx):
+        # A capability may consume a legitimate revision without ever
+        # making a wire attempt (onset/Stop before writing the pipe).
+        # Never equate this relay's observed adjacency with the binder's
+        # actual sequence. Only its checked internal bounded positions
+        # may bridge such a gap; legacy callbacks remain consecutive.
+        bound=self._binding_position(ctx)
         with self._lock:
             if self._turns:
                 prior=self._turns[-1]
+                _need(bound==(prior.bound_ordinal is not None))
                 if prior.scope==ctx.scope:
-                    _need(compare_digest(prior.token,ctx.token) and prior.goal==ctx.goal and prior.search_allowed==ctx.search_allowed and prior.root_epoch==ctx.root_epoch)
+                    _need(compare_digest(prior.token,ctx.token) and prior.goal==ctx.goal and prior.search_allowed==ctx.search_allowed
+                          and prior.root_epoch==ctx.root_epoch and self._same_binding(prior,ctx))
                     return prior
-                same_root=(ctx.scope[0]==prior.scope[0] and ctx.root_epoch==prior.root_epoch
-                           and ctx.scope[1]==prior.scope[1]+1)
-                successor=(self._allow_new_roots and ctx.root_epoch>prior.root_epoch
-                           and ctx.scope[1]==1 and all(t.scope[0]!=ctx.scope[0] for t in self._turns))
+                if bound:
+                    distance=ctx.bound_ordinal-prior.bound_ordinal
+                    same_position=(distance>0 and ctx.root_first_ordinal==prior.root_first_ordinal
+                                   and ctx.scope[1]-prior.scope[1]==distance)
+                    new_position=(distance>0 and ctx.root_first_ordinal>prior.bound_ordinal
+                                  and ctx.root_first_ordinal-prior.bound_ordinal>=ctx.root_epoch-prior.root_epoch)
+                else:
+                    same_position=ctx.scope[1]==prior.scope[1]+1
+                    new_position=ctx.scope[1]==1
+                same_root=(ctx.scope[0]==prior.scope[0] and ctx.root_epoch==prior.root_epoch and same_position)
+                successor=(self._allow_new_roots and ctx.root_epoch>prior.root_epoch and new_position
+                           and all(t.scope[0]!=ctx.scope[0] for t in self._turns))
                 _need(len(self._turns)<self._max_turns and (same_root or successor)
                       and all(t.scope[2]!=ctx.scope[2] and t.token!=ctx.token for t in self._turns))
-            turn=_Turn(ctx.scope,ctx.token,ctx.goal,ctx.search_allowed,ctx.root_epoch)
+            turn=_Turn(ctx.scope,ctx.token,ctx.goal,ctx.search_allowed,ctx.root_epoch,
+                       ctx.bound_ordinal,ctx.root_first_ordinal)
             self._turns.append(turn)
             return turn
 
@@ -575,7 +615,8 @@ class PublicSearchRelay:
                 turn=self._turns[-1]
                 if turn.scope!=scope or not turn.final or not turn.sources:return None
             ctx=self._context_for(turn.token)
-            _need(ctx.scope==turn.scope and ctx.goal==turn.goal and ctx.search_allowed==turn.search_allowed and ctx.root_epoch==turn.root_epoch)
+            _need(ctx.scope==turn.scope and ctx.goal==turn.goal and ctx.search_allowed==turn.search_allowed
+                  and ctx.root_epoch==turn.root_epoch and self._same_binding(turn,ctx))
             self._wire_live(ctx,turn)
             sources=[{("publishedAt" if key=="date" else key):value
                       for key,value in item.items() if value not in (None,"")} for item in turn.sources]
