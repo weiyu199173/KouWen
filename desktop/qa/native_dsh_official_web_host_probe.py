@@ -69,6 +69,7 @@ class ModelReceiver(BaseHTTPRequestHandler):
 
 class OriginalSourceWeb(NativeDirectAudio):
     node=None;cli=None
+    print_entry_url=False
 
     def prepare(self,*,hold):
         # Original actual synthetic Capture, quiet gate, fake ordinary ASR
@@ -124,7 +125,7 @@ class OriginalSourceWeb(NativeDirectAudio):
             {"id":name,"disabled":True} for name in ("session-title-llm","session-log-deepseek",
              "plugin-package-inventory-deepseek","llm-retry","session-telemetry-otel","desktop-product-telemetry","product-analytics")
         ]+[
-            {"id":"web-runtime","config":{"surfaceContext":False,"printUrl":False,"openBrowser":False}},
+            {"id":"web-runtime","config":{"surfaceContext":False,"printUrl":self.print_entry_url,"openBrowser":False}},
             {"id":"llm-deepseek","config":{"baseURL":origin,"apiKeyEnv":"DEEPSEEK_API_KEY","maxTokens":1024,"reasoningEffort":"off"}},
             {"insert":[{"id":"kouwen-official-web-host-bridge-proof","name":plugin.as_uri(),
                 "config":{"root":str(self.root),"workspace":str(self.root/"workspace"),"reportFile":str(self.report_file)}}]}]
@@ -145,9 +146,9 @@ class OriginalSourceWeb(NativeDirectAudio):
                 "XK_WEB_HOST_IN":str(child_in),"XK_WEB_HOST_OUT":str(child_out),
                 "NODE_OPTIONS":"--import="+guard.as_uri(),"DSH_TELEMETRY_DISABLED":"1",
                 "DSH_TELEMETRY_MODE":"DISABLED","DSH_PERMISSION_MODE":"read-only"}
-            proc=subprocess.Popen([self.node,str(self.cli),"--profile","web","--patch",str(patchfile),
+            proc=self._launch_web_process([self.node,str(self.cli),"--profile","web","--patch",str(patchfile),
                 "--no-open","--host","127.0.0.1","--port","0"],cwd=self.root/"workspace",env=env,
-                stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                 pass_fds=(child_in,child_out),start_new_session=True)
             os.close(child_in);child_in=-1;os.close(child_out);child_out=-1
             proc.stdin=os.fdopen(parent_write,"wb");parent_write=-1
@@ -160,6 +161,10 @@ class OriginalSourceWeb(NativeDirectAudio):
         finally:
             for fd in (child_in,parent_write,parent_read,child_out):
                 if fd>=0:os.close(fd)
+
+    def _launch_web_process(self,args,**kw):
+        # Existing unattended proof never emits or captures owner credentials.
+        return subprocess.Popen(args,stdout=subprocess.DEVNULL,**kw)
 
     def _submit_complete_source(self):
         self.open() # real original quiet gate from scripted PortAudio, no actual mic
@@ -226,8 +231,7 @@ class OriginalSourceWeb(NativeDirectAudio):
         self.assertEqual(self.access.report()["messages_attempted"],0)
         self.assertEqual(self.srv.model_calls,[]) # the old relay is NOT the Web fixture wire
 
-    def test_original_source_host_one_official_web_session(self):
-        self.prepare(hold=False);self._submit_complete_source()
+    def _completed_proof(self):
         self.assertTrue(self._wait_source(lambda:self.session.view()["naturalReplies"]==1),
                         self.access.termination_diagnostics())
         view=self.session.view();state=self.h.snapshot();p=self._proof()
@@ -241,6 +245,11 @@ class OriginalSourceWeb(NativeDirectAudio):
         self.assertEqual((self.model.attempts,self.model.validated,self.model.rejected),(1,1,0))
         self.assertTrue(_unauthenticated_rejected(p["origin"]))
         self.assertEqual(self.access.report()["completed_text"],1)
+        return p
+
+    def test_original_source_host_one_official_web_session(self):
+        self.prepare(hold=False);self._submit_complete_source()
+        self._completed_proof()
         self._close_known()
         print(json.dumps(dict(case="same_official_web_session",completeSource=True,hostAccepted=1,
             hostReply=1,sameTaskAndRequest=True,officialListed=True,actualFollowTerminal=True,
