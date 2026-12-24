@@ -11,9 +11,25 @@
 #pet-shortcuts svg{display:block;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.55;stroke-linecap:round;stroke-linejoin:round}
 #pet-shortcuts #voice-wide,#pet-shortcuts #stop-wide{display:none}
 #pet-shortcuts .tight-control{display:block;font-size:10px}
-#pet-shortcuts #voice[aria-pressed=true]{border:1px solid #81b9ac;color:#38695c}
+/* The existing microphone button retains its hit/focus rectangle. Only
+   its visible label becomes a quiet, stateful black/champagne icon. */
+#pet-shortcuts #voice{gap:0;color:#3e3733;
+ background:linear-gradient(145deg,#fffdfa,#f4efe6);border-color:#d4c9b9}
+#pet-shortcuts #voice .glass-glyph{width:25px;height:25px;padding:0;
+ margin:0;color:inherit;background:none;border:0;border-radius:0;box-shadow:none;pointer-events:none}
+#pet-shortcuts #voice .mic-off-slash{display:none;stroke-width:1.8}
+#pet-shortcuts #voice:is([data-mic-state=off],[data-mic-state=unavailable]) .mic-off-slash{display:block}
+#pet-shortcuts #voice[data-mic-state=on]{color:#805821;border-color:#c29a55;
+ background:linear-gradient(145deg,#fff8e8,#f4e4c3)}
+#pet-shortcuts #voice:is([data-mic-state=pending],[data-mic-state=unknown]){
+ color:#927b59;border-color:#bca480}
+#pet-shortcuts #voice:is([data-mic-state=pending],[data-mic-state=unknown]) .mic-shape{stroke-dasharray:2.2 1.5}
+@media(forced-colors:active){
+ #pet-shortcuts #voice[data-mic-state]{background:ButtonFace;color:ButtonText;border-color:ButtonText;box-shadow:none}
+ #pet-shortcuts #voice[data-mic-state=on]{border-color:Highlight}
+ #pet-shortcuts #voice[data-mic-state]:disabled{color:GrayText;border-color:GrayText;opacity:1}
+}
 #pet-shortcuts #stop{color:#8c4d42;border-color:#bd998e}
-#pet-shortcuts #voice[aria-pressed=mixed]{border-color:#bb9a6b}
 #pet-shortcuts button:disabled{opacity:.64}
 .dockline{align-items:center;gap:6px}
 /* One shared upward stream from the pet. Lower fixed parking positions
