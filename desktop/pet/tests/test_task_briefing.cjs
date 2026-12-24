@@ -495,7 +495,7 @@ test('manual permanent-rail escape is an exact already observed fixed event, nev
   const s={phase:'done',taskId:null,receiptCurrent:false,dshTextOnly:true,replySource:'dsh_text_reply',
     dshTask:t,dshTextTurn:{taskId:t.taskId,revision:1,turn:1,status:'reply',
       events:['accepted','handoff','sdk_received','reply'].map((stage,i)=>({sequence:i+1,stage}))}};
-  m.ingest(s,meta(1),0);
+  m.ingest(s,{scope:'page',sequence:1},0);
   let v=m.view(0),early=v.next,end=v.blockedFixed;
   assert.equal(early.status,'text-accepted');assert.equal(end.status,'text-reply');
   assert.equal(v.visible.length,0);assert.equal(v.queued,4);
