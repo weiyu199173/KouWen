@@ -91,16 +91,33 @@ export function confirmedScopeRequest(result,root,evidence){
     if(!event||!Number.isSafeInteger(event.seq)||event.seq<=prior)return null
     prior=event.seq
   }
-  if(result.events[0]?.type!=='agent/inbox/spliced'||
-    result.events.filter(e=>e.type==='agent/inbox/spliced').length!==1)return null
-  const terminals=result.events.filter(e=>e.type==='turn/end')
-  if(terminals.length!==1)return null
+  // rc4 inbox.claim drains the one user receipt before step/start. This
+  // legitimate empty deletion is NOT another receipt. Permit exactly that
+  // own next-turn claim, not new insertion, canceled input, or old work.
+  const inbox=result.events.filter(e=>e.type==='agent/inbox/spliced')
+  const receipt=inbox[0],claim=inbox[1],rd=receipt?.data,cd=claim?.data
+  const user=rd?.inserted?.[0]
+  const oneUser=m=>m?.role==='user'&&m.source?.kind==='user'&&typeof m.id==='string'&&m.id.length>0&&
+    Array.isArray(m.content)&&m.content.length===1&&m.content[0]?.type==='text'&&typeof m.content[0].text==='string'&&m.content[0].text.trim()
+  if(inbox.length!==2||receipt!==result.events[0]||rd.target!=='next-turn'||rd.start!==0||
+    rd.removedCount!==undefined||rd.outcome!==undefined||!Array.isArray(rd.inserted)||rd.inserted.length!==1||!oneUser(user)||
+    cd?.target!=='next-turn'||cd.start!==0||cd.removedCount!==1||cd.outcome!==undefined||
+    !Array.isArray(cd.inserted)||cd.inserted.length!==0)return null
+  const starts=result.events.filter(e=>e.type==='turn/start'),terminals=result.events.filter(e=>e.type==='turn/end')
+  const steps=result.events.filter(e=>e.type==='step/start'),stepEnds=result.events.filter(e=>e.type==='step/end')
+  const users=result.events.filter(e=>e.type==='user/message')
+  if(starts.length!==1||terminals.length!==1||steps.length!==evidence.streams||stepEnds.length!==steps.length||!steps.length||
+    users.length!==1||!oneUser(users[0].data)||users[0].data.id!==user.id||users[0].data.content[0].text!==user.content[0].text||
+    !(receipt.seq<starts[0].seq&&starts[0].seq<claim.seq&&claim.seq<steps[0].seq&&steps[0].seq<users[0].seq))return null
+  const turn=starts[0].data?.turn
+  if(!Number.isSafeInteger(turn)||turn<0||result.events.some(e=>
+    ['turn/start','step/start','step/end','assistant/message','tool/call','tool/result','turn/end'].includes(e.type)&&e.data?.turn!==turn))return null
   const terminal=terminals[0]
   const final=result.events.findLast(e=>e.type==='assistant/message')
   if(result.events.some(e=>e.seq>terminal.seq&&['turn/start','step/start','assistant/message','tool/call','tool/result'].includes(e.type)))return null
   const content=final?.data?.message?.content
   if(terminal?.data?.reason?.kind!=='completed'||!Number.isSafeInteger(terminal.seq)||
-    !Number.isSafeInteger(final?.seq)||final.seq>=terminal.seq||final.data?.interrupted===true||
+    !Number.isSafeInteger(final?.seq)||final.seq>=terminal.seq||users[0].seq>=final.seq||stepEnds.at(-1).seq<=final.seq||stepEnds.at(-1).seq>=terminal.seq||final.data?.interrupted===true||
     !Array.isArray(content)||!content.length||!content.every(b=>b?.type==='text'&&typeof b.text==='string')||
     !content.some(b=>b.text.trim())||content.map(b=>b.text).join('')!==result.finalResponse)return null
   const calls=result.events.filter(e=>e.type==='tool/call'),results=result.events.filter(e=>e.type==='tool/result')
