@@ -9,4 +9,48 @@
 - 不更改原公开读取字符串、模型上下文、用户语法、权限、自动提炼/推断/置信度、人格、UI或项目层；无外部模型／真实用户数据。已有notes普通档案级、DSH项目进度另层。沿[上轮MIT候选](PREP-EXPLICIT-MEMORY-FACT-EPOCH-20261224.md) dsh-reflection / memory-tracks 的来源分层思路，直接复用原SQLite/epoch而不加入新运行时或复制第三方代码。
 - 测试真实临时虚构旧两列表、新明确写/更正/legacy未知、墙钟真正采样与回拨、旧client语法及replace/删除、DDL与元数据/epoch失败回滚、另profile隔离、普通回复不写入元数据；再原43联合回归。真实用户目录、API、设备、主控测试候选3ffa、原库与main不碰。真实GUI、正式来源可见性/锁定/迁移备份均待验；回退代码保留元数据表及失效trigger，旧读写兼容，不自动删除真实记录。
 
-初始仅合同 checkpoint，尚未实际运行。
+
+
+## 冻结实际实现与定向实证
+
+独立代码 `f5fc0cec01e38bf80164cb010705302a977db9f4` / tree `8a9f3eb2641ea9cd22ea92ce00ef75694d60a98f`，生产仅 `desktop/assistant/session.py` blob `73194a620ff8101ceb680fc4aa98a8d313b10149`；新增 `desktop/assistant/test_explicit_note_metadata.py` blob `adfa07ab0ead9e34333828c635db74fe6d0cd039`。原notes id/body、原读取/指令/普通上下文及DSH/视觉均不改。原成功body精确新增或更新后才进入lazy侧表和真实本地time_ns取样；事务进行中的UTC毫秒样本，不是服务端或commit完成时刻。旧已有明确元数据的当次实际更正读取先前可证创建及观察修订，在原UPDATE后重新记录当前元数据；未证先前来源仍NULL创建及revision1。原已存在的明确新note epoch条件UPDATE守卫抽成小函数并复用于同一路径更正/删除，若epoch更新未达1或元数据未达确切本次记录则异常、同事务整体rollback。删除只核正文与side metadata确无此编号，不创建新metadata。既有旧先前reply stale、已提交recent新保存时仍保留、更正/删除原清近期语义不变。
+
+- Linux云隔离公开checkout精确源码，`PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest desktop.assistant.test_explicit_note_metadata desktop.assistant.test_memory_fact_epoch desktop.assistant.test_memory_commands desktop.assistant.test_memory_edit desktop.assistant.test_memory_list_review_fixture desktop.assistant.test_delete_question_guard desktop.assistant.test_session desktop.test_local_reply_stop -q`：**51/51 PASS（1.199s，无skip，旧43＋新增8）**；`git diff --check 2f4baabbd208fc2d24087895d437e28a41b1ab8e HEAD` 通过/工作树干净。旧43包含两真实SQLite连接的epoch/迟到/更正删除及原Host虚构本机Loopback Stop等，用于回归而非真实模型。新8实际临时SQLite（旧schema、原Assistant.handle真实语法、跨profile、受控时钟/实际时钟、真实并发、原SQLite故障）覆盖：旧读/重复/无效不创表、不回填；本机时刻不是用户传的提醒now；实际更正的稀疏来源及创建未知；墙钟回拨保持实际采样/观察revision；旧两列UPDATE/DELETE/同id REPLACE/不同冲突id的INSERT OR REPLACE及UPDATE OR REPLACE清obsolete与orphan元数据；ABORT/IGNORE的metadata insert/delete与epoch update拒绝，原body/元数据/epoch不半成；未知本机钟/首次epoch失败回滚side表及触发器；另一档案与普通model替身聊天无新增本档note/provenance；两个真实连接并发更新同一已知编号后观察修订3/epoch3/创建时刻不变。不连接任何真实用户库、设备、真实API或模型。
+- 额外真实旧版代码兼容软件实证：从同checkout `git show 2f4baabbd208fc2d24087895d437e28a41b1ab8e:desktop/assistant/session.py` 取得精确旧Python源码（未安装其他运行时），同一全新临时虚构档案上加载其实际Assistant类与新助手轮流执行。旧保存→新打开验证无side表→新更正旧条目/新记住→原旧Assistant重新打开并执行旧更正、删除另一条、旧新增→当前Assistant再打开，原notes仅预期两条且metadata为空→重新明确更正一条，创建仍NULL/观察修订1。一次实际通过（0.236s）；六项聚合均true：`locked_old_code_downgrade_reopen, legacy_no_backfill, old_edit_delete_insert, stale_meta_absent, reobserve_unknown_creation, original_notes_shape`。只读公开源码与临时虚构SQLite，无真实数据、真实界面、服务或设备。
+
+可复现旧版额外验证最短路径（从候选仓库根目录，须新私有临时虚构目录）：
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from subprocess import check_output
+from types import ModuleType
+from desktop.assistant.session import Assistant
+old=ModuleType("desktop.assistant._qa_legacy_session")
+old.__package__="desktop.assistant"
+exec(compile(check_output(["git","show","2f4baabbd208fc2d24087895d437e28a41b1ab8e:desktop/assistant/session.py"]), "locked-legacy-session","exec"),old.__dict__)
+with TemporaryDirectory() as td:
+    path=Path(td)/"fiction.sqlite"
+    old.Assistant(path).handle("记住：虚构旧事实")
+    current=Assistant(path)
+    with current._db() as db:
+        assert db.execute("SELECT 1 FROM sqlite_master WHERE name='note_explicit_meta'").fetchone() is None
+    current.handle("把第1条记忆改成：虚构新版本更正")
+    current.handle("记住：虚构已知来源")
+    reopened=old.Assistant(path)
+    assert reopened.handle("把第1条记忆改成：旧版本再更正")["kind"]=="memory"
+    assert reopened.handle("删除记忆2")["kind"]=="forgotten"
+    assert reopened.handle("记住：旧版本新增")["kind"]=="memory"
+    newest=Assistant(path)
+    with newest._db() as db:
+        assert db.execute("SELECT id,body FROM notes ORDER BY id").fetchall()==[(1,"旧版本再更正"),(3,"旧版本新增")]
+        assert not db.execute("SELECT 1 FROM note_explicit_meta").fetchall()
+    newest.handle("把第1条记忆改成：当前再次更正")
+    with newest._db() as db:
+        assert db.execute("SELECT note_id,created_at_ms,last_source,recorded_revision FROM note_explicit_meta").fetchall()==[(1,None,"explicit_local_correction",1)]
+        assert [r[1] for r in db.execute("PRAGMA table_info(notes)")]==["id","body"]
+```
+
+仍未实测真实原生界面、本人身份、真实设备、真实用户档案迁移或完整备份/恢复/导出，未新增实际外部模型或来源认定/可信度推理。该侧表只供未来原UI经确认的本地来源查看使用；不改变已有普通记忆输出、不自动外发。当前语义不是全部历史修订、物理用户认证、用户锁/项目分层/自动提炼/真实来源界面，正式 5.x/R4/R7 状态不变。主控可在精确复核后合窄片；回滚不删除已有用户数据、不反向重放旧动作。
+
+**原清除/迁移路径静审：** 锁树生产 `notes` 的INSERT/UPDATE/DELETE及两读取均在原session.py；清除对话/忘掉上次结果只清recent/results/epoch，Host「清除 DSH 任务记录」属于独立账本，不触notes，当前没有实际清空全部notes或记忆/档案导入、导出、备份、恢复的产品入口。旧两列SQL与实际旧Assistant交替小库验证通过，不等于完整数据升级/恢复。还未验证真实旧快照重现已删数据、派生索引清退或整库备份/导出与恢复规则，后续必须独立核验；不为本片启动真实迁移、恢复或删资料。既有「查看记忆」本机文字路径仍原样，后续来源可见性仅通过原入口、安全只读快照另切片办理。
