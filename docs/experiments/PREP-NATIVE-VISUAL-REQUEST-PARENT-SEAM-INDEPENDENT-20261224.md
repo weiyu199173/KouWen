@@ -25,3 +25,25 @@ C：原可信 native 现场风险确认事实，未来由真实 native 本人交
 5. 既有有效父权内：旧 source epoch 撤而任务仍在，不自动结束；release 未知时禁止启下一源，旧 resume/老 ASR/旧画面或晚输入回执不能恢复权限。exact task Stop 不误撤父权/其他任务；彻底关闭父许可立即先撤相关尝试/源，再做独立 release/效果核对，不能虚报撤回已送达内容。
 
 本文件只是方向/可复现实证口径。待 A/C 精确源码冻结，优先原模型工具实际本机 SDK 回环、小型原 Host/父事实反例；如果缺真实 native 要求则明确未验，不构造另一个 fake owner 冒充本人或要求用户重复真试。前期 SDK/语音/历史/三泡已经有证据，不重复整套。当前云 offline，不为静审重装依赖。
+
+## 两个已冻结独立组件：原失败与修后实证
+
+### C：内部父风险事实，不是本人真实许可
+
+原 `25ec5893489d5eef39b67301d13ab651ad68e612`（native_parent_risk.py blob `c92a0223529d2a9c85f0bb9a6a40a46b8c946323`）。主体 exact owner/creator-thread/displayed offer、取消、deadline、event veto、配置与接收方边界静审正确，但原档案身份缺口真实复现：复用 C 原 test-only native owner 与实际临时 Host/SQLite，复制虚构SQLite到同目录另文件再原路径 os.replace，原 Assistant 对象保持但 `_profile_file_current` 从 true→false。旧 risk fact 仍被 read_current 返回、withdrawn=false；真实设备打开/lease/model构建均0。没有把此红误称已实际赋权。独立可复跑测试 `desktop/assistant/test_native_parent_risk_profile_independent.py`（blob `863ee46b107b95bee3995ff407b25a7acb0419c0`），直接复用既有合成 fixture，不创建另一个模拟 owner。
+
+修订 `bed7a3a9c476780edfd8db1de2beaebb0e2aa433`，原 path/dev/inode 与 `delegation._scope` 每次检查并保守否决。生产 blob `cacc37c137b871d3bea5b79b37a7a014340ab044`、原专项 blob `0f4e51924e50ae2422ea42cffb86b9dd15ee5aad`。独立从精确 Git archive 执行原12 + B替换反例，**13/13 通过 0.112s，0 fail/skip**。原反例确认已撤回且不能重开旧事实；原项目、receiver、owner、thread、display/offer、时限、停止与关父分离仍通过。真实 native 风险确认界面/真正用户/父权/设备尚未接，不用合成回执充当人本人。
+
+### A：官方模型工具 proposal-only 的独立元数据门
+
+精确原 gate `5908dd9fe34357235dc0caccf4ef09ce6d5696b8` / blob `98e000006129f634c0330d300f76fe0b3df46229`。独立 `packages/xk-agent/desktop-scope-request-independent.test.mjs`（冻结 `7c2830c8515bf16de291b0630121007dd23004eb`，blob `a034639acac72d64a5a5af3dd8e048f9fe82b998`），实际原/修后纯 Node 24.24.0 使用已有锁 SDK 依赖只读，无网络/模型/设备。
+
+原 **5/11**，六项真实反例（合成 exact事件形状，不是实际SDK伪造的记录）均错误返回 {need:'observe'}：
+1. 无首根matched receipt。
+2. root初始receipt/step之间序号重号。
+3. 先前error终态被随后completed覆盖。
+4. 已completed后另新step/public message/end。
+5. finalResponse不等实际最终公开text。
+6. 终态后新的根inbox。
+
+修订 `eae93b481314071cffdc5458cf8bda0c16e1417d` blob `db876aed50cc189f86c4467ab30df064474cbbec` 借用锁rc4 Activity.record 确认的实际同根 wire order/首receipt/最终 last assistant text，真实独立同合同 **11/11 通过 243.875ms，0 fail/skip**。合法直接文字自述返回 {need:null}；真实exact一次工具成功且两stream才返回only need；额外权限/坐标/URL/ID、错误root/definition/root call/token、abort、重复/未settled/错ACK、坏原始JSON重复key、错误toolCallId、未知不完整终态均拒。无关后置idle不创造/破坏已证结果。此仅纯 gate/terminal 验证；A实际锁SDK合成服务测试另存，不混入本11。尚须独立核原 Host 同root/rev/turn/私管 request 及旧 Stop/late/no actual parent 时绝不起 Scope/Attempt/device，不声称已真实操作或授权。
