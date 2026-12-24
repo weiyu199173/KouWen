@@ -90,11 +90,12 @@
     const v=s?.continuousVoice;
     return s?.dshNaturalScopeRequestFixture===true&&s.dshTextOnly===true&&
       s.dshTextReceiver==='local_fixture'&&s.dshTeamMode!==true&&
-      !Object.hasOwn(s,'dshNaturalTeamFixture')&&s.dshPreview==null&&
+      !Object.hasOwn(s,'dshNaturalTeamFixture')&&!Object.hasOwn(s,'dshNaturalTurn')&&
+      !Object.hasOwn(s,'dshTeamTurn')&&s.dshPreview==null&&
       v?.scope==='native_dsh_scope_request_fixture'&&v.mode==='chat'&&v.evidence==='ordered_pcm'&&v.controlAuthorized===false;
   }
   function scopeRequestFact(s,f=textFact(s)){
-    if(!expectedScopeRequestSource(s)||!f)return null;
+    if(!expectedScopeRequestSource(s)||!f?.events)return null;
     if(!Object.hasOwn(s,'dshScopeRequest'))return {need:null};
     const p=s.dshScopeRequest;
     if(!p||Object.keys(p).length!==5||f.status!=='reply'||!f.events||
