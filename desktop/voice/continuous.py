@@ -138,6 +138,8 @@ class ContinuousSpeechSource:
         self._fixture_audio_bound_epoch=None
         self._fixture_snapshot_epoch=None
         self._fixture_attention_confirmed=False
+        self._fixture_attention_anchor=None
+        self._fixture_local_decode_active=False
         self._reset_quiet=read_mode=="ordered_pcm"
         self._pending=None
         # Optional local recognition aggregates only. No PCM, ASR text,
@@ -218,6 +220,16 @@ class ContinuousSpeechSource:
         """
         return self._open_fixture_audio(source,owner,deadline,fixture_only=fixture_only,snapshots=True)
 
+    def _fixture_snapshot_start_locked(self):
+        # An exclusive fake-ordinary route begins before the first awake
+        # utterance, not during/after a local final that may still arrive.
+        # Strong wake anchor is its accepted standby ordinal; explicit
+        # attention clears latest. A prior awake local worker/callback may
+        # outlive that new epoch, and must actually finish before binding.
+        return (self._latest==self._fixture_attention_anchor
+                and not self._fixture_local_decode_active
+                and (self._pending is None or self._pending.standby))
+
     def _open_fixture_audio(self,source,owner,deadline,*,fixture_only,snapshots):
         """Internal owned fake receiver only; no external data/tool permission.
 
@@ -235,7 +247,8 @@ class ContinuousSpeechSource:
             with self._cond:
                 if (not self._current_locked(source) or not self._awake
                         or not self._fixture_attention_confirmed or self._reset_quiet
-                        or self._fixture_audio_bound_epoch==self._epoch):
+                        or self._fixture_audio_bound_epoch==self._epoch
+                        or snapshots and not self._fixture_snapshot_start_locked()):
                     return None
                 capture,scope,epoch=self._capture,self._scope,self._epoch
                 end=min(deadline,self._deadline)
@@ -249,7 +262,8 @@ class ContinuousSpeechSource:
                 if (not self._current_locked(source,epoch=epoch) or self._capture is not capture
                         or self._scope is not scope or not self._awake or self._reset_quiet
                         or not self._fixture_attention_confirmed or end<=self._clock()
-                        or self._fixture_audio_bound_epoch==epoch):
+                        or self._fixture_audio_bound_epoch==epoch
+                        or snapshots and not self._fixture_snapshot_start_locked()):
                     return None
                 lane=OrderedAudioFixture(self,source,owner,scope,epoch,floor,end,snapshots=snapshots)
                 self._fixture_audio=lane
@@ -269,6 +283,7 @@ class ContinuousSpeechSource:
                 self._reset_quiet=self._reset_quiet or (self._latest is not None and not self._sealed)
                 self._retire_fixture_audio_locked()
                 self._fixture_attention_confirmed=awake # accepted original attention, not outgoing grant
+                self._fixture_attention_anchor=None
                 self._epoch+=1
                 self._latest=None
                 self._sealed=False
@@ -553,6 +568,7 @@ class ContinuousSpeechSource:
                 if not self._current_locked(self._token,job.ordinal,job.epoch):
                     job=None
                     continue
+                if not job.standby:self._fixture_local_decode_active=True
             try:
                 # Minimize local standby decoding: no transcript of non-wake
                 # sounds gets into Host/UI or external services.
@@ -597,6 +613,7 @@ class ContinuousSpeechSource:
                                 # Weak acoustic attention must not open even a
                                 # fake outbound audio lane or guess a tail.
                                 self._fixture_attention_confirmed=decision.source=="agreement"
+                                self._fixture_attention_anchor=job.ordinal if self._fixture_attention_confirmed else None
                 else:
                     with self._cond:
                         if not self._current_locked(self._token,job.ordinal,job.epoch):continue
@@ -619,5 +636,6 @@ class ContinuousSpeechSource:
             finally:
                 # No local PCM/text/hypothesis references retained between jobs.
                 with self._cond:
+                    if not job.standby:self._fixture_local_decode_active=False
                     if self._diagnostic is not None:self._diagnostic["decodeActive"]=False
                 job=text=acoustic=decision=None

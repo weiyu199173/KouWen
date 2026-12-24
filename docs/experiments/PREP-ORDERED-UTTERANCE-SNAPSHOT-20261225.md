@@ -21,3 +21,9 @@ env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS PYTHONDONTWRITEBYT
 ```
 
 最终5项的第5项亦可用 `desktop.voice.test_ordered_utterance_fixture.UtteranceFixtureTests.test_only_strong_actual_standby_signal_opens_snapshot_and_no_awake_decode` 单跑。送任何真实端点均不属于本候选。
+
+### 终版窄收紧：不与旧的在途本机指令共存
+
+前版 `677741f5bb589622cc3e9d25aea7eec85e5f8531` 的独立新5/5通过，但B进一步实证：本机awake旧完整段的decoder被held时，前版允许绑定独占snapshot；解除held后原旧local on_final实际一次（非同一ordinal重复快照，但不能声称独占换模式安全）。原反例与代码保留在独立档 [3ba6be3](https://github.com/weiyu199173/KouWen/blob/3ba6be3fb1a2c33c0ba809acb60b743ed8e96244/docs/experiments/PREP-ORDINARY-ASR-SNAPSHOT-INDEPENDENT-20261225.md)。C独立增加更强反例：实际旧decode held，显式attention先切新epoch，旧前版仍允许snapshot开启；原实际单项FAIL .037s，调用收到lane而非None。
+
+终版仅 `continuous.py` 和本实验测试/档变化（原lane, Capture, API不变）：snapshot绑定前后两次都要求当前原已接受强wake的standby ordinal（显式手动attention的anchor为None），即首次awake起声之前；待处理非standby本地job和从真实本地awake decode开始至finally（包含实际on_final回调）的active witness均未退则仍拒，即使人为切新epoch。standby候选的原KWS/本地判词不误挡，无新采集或语义授权。旧半句开始后现在更早拒绑定；另测首次新epoch下实际前导已有此前录音回调则完整快照仍拒、无剪头冒充和无本地fallback。真正已退休旧段后才能明确新epoch绑定。终版原C联合13/13（新6 snapshot+旧7帧，2.397s、exit0），包括上述C held+新epoch旧红转绿、同原三率PCM、强wake/真实原VAD和撤回。非本人麦、非真实服务；B旧同epoch独立定向复证另行记录。

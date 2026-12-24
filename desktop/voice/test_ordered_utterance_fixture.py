@@ -1,5 +1,6 @@
 """Actual original VAD, Capture and continuous source; fake PortAudio/decoders only."""
 from dataclasses import replace
+import threading
 import unittest
 
 from .continuous import ContinuousSpeechSource,OrderedSpeechMark
@@ -94,22 +95,65 @@ class UtteranceFixtureTests(unittest.TestCase):
         d,s,t,decodes,finals,_=self.make()
         self.frames(d,[3200]*5)
         self.assertTrue(wait(lambda:s.diagnostic_view()["onsets"]==1))
-        owner,lane=self.bind(s,t)
+        # Before any attempt to present a whole snapshot, the real existing
+        # awake onset itself rules out a switch to fixture mode.
+        self.assertIsNone(s.open_fixture_utterances(t,object(),s._deadline,fixture_only=True))
         self.frames(d,[3200]*35+[0]*(FOLLOW_SILENT_END+2))
+        self.assertTrue(wait(lambda:len(finals)==1 and not s.diagnostic_view()["decodeActive"]))
+        self.assertEqual(len(decodes),1)
+        # Explicit new attention; the original pre-roll can nevertheless
+        # contain earlier received quiet blocks if binding is delayed.
+        self.assertTrue(s.attend(t))
+        self.frames(d,[0]*7)
+        self.assertTrue(wait(lambda:d.index==d.scheduled))
+        owner,lane=self.bind(s,t)
+        self.frames(d,[3200]*40+[0]*(FOLLOW_SILENT_END+2))
         self.assertTrue(wait(lambda:lane.reason=="frame_invalid"))
         self.assertIsNone(lane.take_snapshot(owner))
-        self.assertEqual(decodes,[]);self.assertEqual(finals,[])
+        self.assertEqual(len(decodes),1);self.assertEqual(len(finals),1)
         self.assertIsNone(s.open_fixture_utterances(t,object(),s._deadline,fixture_only=True))
         self.assertTrue(s.current(t))
-        # New explicit epoch is needed, never resurrected on old lane/token.
+        # A fresh explicit epoch and wholly new pre-roll can be consumed.
         self.assertTrue(s.standby(t));self.assertTrue(s.attend(t))
-        self.frames(d,[0]*(FOLLOW_SILENT_END+2))
         self.assertTrue(wait(lambda:not s.diagnostic_view()["gatePending"]))
         new_owner,new_lane=self.bind(s,t)
-        self.frames(d,[0]*6+[3400]*12+[0]*(FOLLOW_SILENT_END+2))
+        self.frames(d,[0]*7+[3400]*12+[0]*(FOLLOW_SILENT_END+2))
         final=self.receipt(new_lane,new_owner)
         self.assertTrue(final.complete);self.assertNotEqual(final.epoch,lane._epoch)
-        self.assertEqual(decodes,[]);self.assertEqual(finals,[])
+        self.assertEqual(len(decodes),1);self.assertEqual(len(finals),1)
+
+    def test_inflight_old_local_decode_cannot_switch_even_after_new_attention_epoch(self):
+        d=Driver(self,ordered=True);opened=[];decodes=[];finals=[]
+        started,release,returned=threading.Event(),threading.Event(),threading.Event()
+        def held(pcm):
+            decodes.append(len(pcm));started.set()
+            try:
+                release.wait(2)
+                return "旧本机完整语段"
+            finally:returned.set()
+        source=ContinuousSpeechSource(decode=held,
+            on_open=lambda *_:opened.append(True) or True,on_onset=lambda *_:True,
+            on_final=lambda *a:finals.append(a) or True,on_retire=lambda *_:None,
+            read_mode="ordered_pcm",chat_only=True,diagnostics=True)
+        self.addCleanup(lambda:(release.set(),source.stop(),source.join(2)))
+        token=source.start(authorized=True)
+        self.assertTrue(wait(lambda:bool(opened)))
+        self.assertTrue(source.attend(token))
+        self.frames(d,[0]*FOLLOW_SILENT_END)
+        self.assertTrue(wait(lambda:not source.diagnostic_view()["gatePending"]))
+        d.utterance(voiced=10);self.assertTrue(started.wait(1))
+        self.assertTrue(source.attend(token)) # explicit new epoch, old decoder still held
+        # Original mode could open here despite old worker still running.
+        lane=source.open_fixture_utterances(token,object(),source._deadline,fixture_only=True)
+        release.set();self.assertTrue(returned.wait(1))
+        self.assertTrue(wait(lambda:not source.diagnostic_view()["decodeActive"]))
+        self.assertIsNone(lane,"must not bind while prior local decode/callback may still run")
+        self.assertEqual(finals,[]) # prior epoch has actually retired
+        new_owner,new_lane=self.bind(source,token)
+        self.frames(d,[0]*7+[3500]*12+[0]*(FOLLOW_SILENT_END+2))
+        final=self.receipt(new_lane,new_owner)
+        self.assertTrue(final.complete);self.assertEqual(len(decodes),1)
+        self.assertEqual(finals,[])
 
     def test_only_strong_actual_standby_signal_opens_snapshot_and_no_awake_decode(self):
         d=Driver(self,ordered=True);opened=[];wakes=[];decodes=[];finals=[]
