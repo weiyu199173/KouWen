@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 import sqlite3
 import unittest
+from unittest.mock import patch
 
 from .session import Assistant
 from .test_session import Capture
@@ -53,7 +54,8 @@ class MemoryFactEpochTests(unittest.TestCase):
         before = self.state()
         fact = "项目代号是新月港"
         def insert():
-            self.assertEqual(self.writer.handle("记住："+fact)["kind"], "memory")
+            with patch("desktop.assistant.session.time_ns",return_value=1760000000000000000):
+                self.assertEqual(self.writer.handle("记住："+fact)["kind"], "memory")
         reply = self.held_reply_while(insert)
         self.assertNotIn(fact, str(self.provider.messages[0]))
         # A model answer from before the user saved a newer fact must not
@@ -62,7 +64,8 @@ class MemoryFactEpochTests(unittest.TestCase):
         self.assertEqual(self.state(), ([(1,fact)],before[1],before[2]+1))
         self.assertEqual(self.cloud.messages,[])
         reopened = Assistant(self.path,local_model=Capture())
-        self.assertEqual(reopened.handle("查看记忆")["text"], "1. "+fact)
+        self.assertEqual(reopened.handle("查看记忆")["text"],
+            "1. 来源：明确本机保存 · 本机记录：2025-10-09 08:53:20.000 UTC · 观察修订：1 · 首次保存：同最近记录\n   内容："+fact)
         self.assertEqual(reopened.handle("现在重新查询项目代号")["kind"],"chat")
         context=str(reopened.local_model.messages[-1])
         self.assertIn(fact,context)

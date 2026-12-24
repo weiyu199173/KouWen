@@ -66,17 +66,73 @@ def _recent_dialogue_rows(db):
         ORDER BY recent.id DESC LIMIT 4""").fetchall()
 
 
+def _memory_view_meta(created, last, source, revision):
+    # Read only the fixed schema's observed explicit operation facts. Never
+    # infer provenance from a legacy note or display an unknown source label.
+    def stamp(value):
+        return type(value) is int and 0 < value <= _MAX_SQLITE_INT
+    if (not stamp(last) or not stamp(revision) or
+            (created is not None and not stamp(created)) or
+            type(source) is not str or
+            source not in ("explicit_local_save","explicit_local_correction")):
+        return None
+    if source == "explicit_local_save" and (created != last or revision != 1):
+        return None
+    if source == "explicit_local_correction" and created is not None and revision < 2:
+        return None
+    return created,last,source,revision
+
+
 def _memory_list_rows(db):
-    return db.execute("SELECT id,body FROM notes ORDER BY id").fetchall()
+    # Every caller owns one read snapshot or the original writer transaction.
+    # The side table is lazy. An old profile must remain readable without DDL;
+    # the table-presence read and LEFT JOIN must use the same DB snapshot.
+    if _note_meta_exists(db):
+        rows = db.execute("""SELECT notes.id,notes.body,m.created_at_ms,m.last_at_ms,
+                                   m.last_source,m.recorded_revision
+                              FROM notes LEFT JOIN note_explicit_meta AS m ON m.note_id=notes.id
+                             ORDER BY notes.id""").fetchall()
+        return [(i,body,_memory_view_meta(*meta)) for i,body,*meta in rows]
+    return [(i,body,None) for i,body in db.execute("SELECT id,body FROM notes ORDER BY id")]
+
+
+def _memory_view_time(ms):
+    if ms is None:
+        return "未知"
+    try:
+        # Avoid a floating-point timestamp or OS local-zone conversion.
+        value=datetime(1970,1,1,tzinfo=timezone.utc)+timedelta(milliseconds=ms)
+        return value.isoformat(sep=" ",timespec="milliseconds").removesuffix("+00:00")+" UTC"
+    except (OverflowError, ValueError):
+        return "未知"  # Stored wall-clock sample is not representable here.
 
 
 def _memory_list_reply(rows):
-    return _reply("memory_list","\n".join(f"{i}. {v}" for i,v in rows) or "没有你让我记住的事。")
+    lines=[]
+    for i,body,meta in rows:
+        if meta is None:
+            facts="来源、时间、观察修订、首次保存：未知"
+        else:
+            created,last,source,revision=meta
+            label="明确本机保存" if source == "explicit_local_save" else "明确本机更正"
+            sampled=_memory_view_time(last)
+            first=_memory_view_time(created)
+            if source == "explicit_local_save" and sampled != "未知":
+                first="同最近记录"
+            facts=f"来源：{label} · 本机记录：{sampled} · 观察修订：{revision} · 首次保存：{first}"
+        # Separate fixed metadata from the note's untrusted content. Prefix
+        # all body lines, preserving its text (including line separators)
+        # rather than treating arbitrary note text as another record header.
+        content="".join(("   内容：" if n == 0 else "   │ ")+value
+                        for n,value in enumerate(str(body).splitlines(keepends=True)))
+        lines.append(f"{i}. {facts}\n{content}")
+    return _reply("memory_list","\n".join(lines) or "没有你让我记住的事。")
 
 
 def _memory_list_version(epoch, rows):
     # In-memory only. Epoch catches restored text; rows independently catch
-    # insertions or changes not accompanied by an epoch update.
+    # insertions or changes not accompanied by an epoch update, including
+    # loss of displayed provenance after a legacy writer restores a body.
     payload=json.dumps(rows,ensure_ascii=True,separators=(",",":")).encode("ascii")
     return epoch,sha256(payload).digest()
 
@@ -521,8 +577,9 @@ class Assistant:
             r.pop("_recent_view",None)
             return r
         with self._db() as db:
-            # A single SELECT sees committed data without reserving the writer slot.
+            # One consistent read snapshot without reserving the writer slot.
             if cmd in ("你记得什么","查看记忆","列出记忆","我的记忆"):
+                db.execute("BEGIN")
                 return _memory_list_reply(_memory_list_rows(db))
             if cmd in ("查看提醒","列出提醒","我的提醒"):
                 rows=db.execute("SELECT id,at,body FROM reminders ORDER BY at,id").fetchall()

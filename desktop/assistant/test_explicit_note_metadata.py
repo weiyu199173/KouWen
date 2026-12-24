@@ -57,7 +57,7 @@ class ExplicitNoteMetadataTests(TestCase):
         app=self.legacy()
         before=self.state(app)
         self.assertEqual(before, ([(1,"虚构旧事实")],[("user","虚构旧对话")],7,None))
-        self.assertEqual(app.handle("查看记忆")["text"],"1. 虚构旧事实")
+        self.assertEqual(app.handle("查看记忆")["text"],"1. 来源、时间、观察修订、首次保存：未知\n   内容：虚构旧事实")
         for cmd in ("记住：虚构旧事实","记住：","把第1条记忆改成：虚构旧事实","删除记忆9"):
             app.handle(cmd)
         self.assertEqual(self.state(app),before)
@@ -78,7 +78,8 @@ class ExplicitNoteMetadataTests(TestCase):
         with patch(CLOCK,return_value=1760000000456000000):
             app.handle("把第1条记忆改成：第二次更正")
         self.assertEqual(self.state(app)[3],[(1,None,1760000000456,CORRECT,2)])
-        self.assertEqual(Assistant(self.path).handle("查看记忆")["text"],"1. 第二次更正")
+        self.assertEqual(Assistant(self.path).handle("查看记忆")["text"],
+            "1. 来源：明确本机更正 · 本机记录：2025-10-09 08:53:20.456 UTC · 观察修订：2 · 首次保存：未知\n   内容：第二次更正")
 
     def test_local_time_not_caller_reminder_clock_and_backward_sample_not_faked(self):
         app=Assistant(self.path)

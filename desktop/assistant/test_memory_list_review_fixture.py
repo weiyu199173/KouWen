@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
+from unittest.mock import patch
 
 from .memory_list_review_fixture import MemoryListReview
 from .session import Assistant
@@ -56,8 +57,9 @@ class TrustedMemoryListTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name) / "state.db"
         self.app = Assistant(self.path, local_model=Capture())
-        for text in (ALPHA, BETA, GAMMA):
-            self.app.handle("记住：" + text)
+        with patch("desktop.assistant.session.time_ns",return_value=1760000000000000000):
+            for text in (ALPHA, BETA, GAMMA):
+                self.app.handle("记住：" + text)
 
     def rows(self):
         with self.app._db() as db:
@@ -76,7 +78,7 @@ class TrustedMemoryListTests(unittest.TestCase):
         self.assertIn("重新查看", rejected["text"])
         self.assertEqual(self.rows(), [(2, BETA), (3, GAMMA)])
         rechecked = one.open()
-        self.assertTrue(rechecked.text.startswith("2. " + BETA))
+        self.assertTrue(rechecked.text.startswith("2. 来源：明确本机保存 · 本机记录：2025-10-09 08:53:20.000 UTC · 观察修订：1 · 首次保存：同最近记录\n   内容：" + BETA))
         self.assertEqual(one.confirm(one.propose(rechecked.ticket, "把第 2 条记忆改成：欧泊改为蓝色标牌"),
                                      confirmed=True)["kind"], "memory")
         self.assertEqual(self.rows(), [(2, "欧泊改为蓝色标牌"), (3, GAMMA)])
@@ -129,8 +131,9 @@ class TrustedMemoryListTests(unittest.TestCase):
         view = one.open()
         proposal = one.propose(view.ticket, "删除记忆1")
         another_store = Assistant(self.path.with_name("second.db"))
-        for text in (ALPHA, BETA, GAMMA):
-            another_store.handle("记住：" + text)
+        with patch("desktop.assistant.session.time_ns",return_value=1760000000000000000):
+            for text in (ALPHA, BETA, GAMMA):
+                another_store.handle("记住：" + text)
         other = MemoryListReview(another_store)
         other.open()
         reopened = MemoryListReview(Assistant(self.path))
