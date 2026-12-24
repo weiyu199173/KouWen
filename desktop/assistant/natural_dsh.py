@@ -72,6 +72,8 @@ class _Grant:
     token:str=field(repr=False)
     goal:str=field(repr=False)
     current:object=field(repr=False)
+    bound_ordinal:int
+    root_first_ordinal:int
     admitted:bool=False
     retired:bool=False
     completed:bool=False
@@ -157,7 +159,9 @@ class NaturalDshAccess:
             if t is None or not self._current_local(t) or not isinstance(token,str) or not secrets.compare_digest(t.token,token):
                 return None
         if not self._current(t):return None
-        return PublicSearchContext(t.scope,t.token,t.goal,lambda:self._current(t),query_allowed,search_allowed=self.search_allowed,root_epoch=t.root_epoch)
+        return PublicSearchContext(t.scope,t.token,t.goal,lambda:self._current(t),query_allowed,
+            search_allowed=self.search_allowed,root_epoch=t.root_epoch,
+            bound_ordinal=t.bound_ordinal,root_first_ordinal=t.root_first_ordinal)
 
     def has_turn_budget(self):
         with self._lock:
@@ -199,7 +203,7 @@ class NaturalDshAccess:
             next_root=(self.allow_new_roots and self._sealed and self._successor is not None
                        and successor is self._successor and scope[1]==1 and scope[0] not in self._roots)
             if (self._closed or time.monotonic()>=self._deadline or self._bindings>=self.max_turns
-                    or self.confirmed_new_roots and request_id in self._seen_requests
+                    or request_id in self._seen_requests
                     or not (initial or same_root and not self._sealed and successor is None or next_root)):
                 raise ValueError('outside this explicitly bounded DSH batch')
             if self._active is not None and not self._active.retired:raise ValueError('prior voice revision not retired')
@@ -207,9 +211,15 @@ class NaturalDshAccess:
             if next_root:
                 self._sealed=False;self._successor=None
                 if old is not None:self._root_epoch+=1
-            t=_Grant((*scope,request_id),'kw-search-'+secrets.token_urlsafe(36),text,current,root_epoch=self._root_epoch)
+            # Internal, already-consumed local binding position. The original
+            # sequential-revision / successor checks above, not the SDK or
+            # model, establish the first binding of this exact root. A turn
+            # withdrawn before entering the relay still spends this ordinal.
+            ordinal=self._bindings+1
+            t=_Grant((*scope,request_id),'kw-search-'+secrets.token_urlsafe(36),text,current,
+                     ordinal,ordinal-scope[1]+1,root_epoch=self._root_epoch)
             self._roots.add(scope[0])
-            if self.confirmed_new_roots:self._seen_requests.add(request_id)
+            self._seen_requests.add(request_id)
             self._bindings+=1;self._last=scope;self._active=t;self._local.ticket=t;self._outcome=None
             return t
 
