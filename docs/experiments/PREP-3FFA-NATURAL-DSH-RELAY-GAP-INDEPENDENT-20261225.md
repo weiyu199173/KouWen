@@ -32,3 +32,23 @@
 最低后续诊断仅本机内存最多三条按绑定序号的固定枚举：bound/admit/pipe handoff/relay登记、逐轮M/S保守attempt与validated、首M tool_selected/direct_final、Search已验证/末M未进入或已验证、SDK完整终态/失败/未知、Host当前结果/失败或已撤回丢弃；原Source/Stop/改口/deadline/worker清退理由。区分当前性、间隙、preflight/schema/tool/预算、connect/TLS/socket超时、HTTP状态类、SSE完整形态/结束限制、已核但下一层拒；不可确认unknown，不把wrapper403伪成官方失败原因。SDK原已有credentials/quota/rate_limited/connection固定分类（agent.ts:63–80）；不采原exception文本。零转写/正文/query/URL/Key/header/SDK ID或绝对时间、用户路径，零新API、无自动重试。若需要时限仅相对粗桶。后续用自有假endpoint/原SDK（已可用才用）的第一M/S后末M在途、模拟固定传输/SSE失败与已消费无wire间隙区分。真接入、用户界面可读性与真人完整闭环仍单独验，三泡/固定X与独立详情不得被静默改成自动续办或权限。
 
 本次仅真实软件复现、独立测试和只读分析；没有正式2.2/2.3或R7验收，真实3ffa不变。
+
+
+## 精确修后实际独审
+
+远端 **[9bda7bcf12f348eff9c415f126018fa867da1c1a](https://github.com/weiyu199173/KouWen/tree/9bda7bcf12f348eff9c415f126018fa867da1c1a)**，tree **ede2e532a95f97202c33ed6b3719a2700230b0ef** 与开发者本机受测087c0fc完全一致。三个变更blob逐一核对：natural_dsh.py **70692693cc3b413969c343efde824517eca5898e**、public_search_wire.py **68c614f06ac210b208c275ba9741870230710670**、test_natural_relay_binding_gap.py **85e72ef29079aa1d964855a4bd4b7eb984f4d3a2**。原两冻测试不改，当前cap在原合法bind内增加内部bound ordinal/root-first ordinal，对exact本机context核算术/根代际、相对前序明示序号，真正中间绑定的gap可桥接；等价既有context、旧/伪/重复request/ordinal、legacy无证据仍要求原连续观测，原attempt限额及deadline不改。生产唯一构造relay为NaturalDshAccess；HTTP/SDK/model没有新的序号参数。信任边界仅可信本机callback，不声称任意同进程有权替换callback的恶意代码无法伪造。原真实单根候选3ffa文件未改，不自动重试。
+
+实际独立同一云精确树：
+- 原两冻结测试 **3+2场全过，0.443s，exit 0**，删除仅用于旧缺陷的观察flag（不改断言）：同根middle-bind-no-wire后第三仍准、relay恰2条；原first-bind-no-wire与正常连续仍准；多根B rev1跳空后B rev2仍准、relay2条。所有均3已绑定不退款、第四拒、旧ticket拒、multi缺或伪successor拒、旧ctx reserve拒，M/S尝试0。
+- 实际原Host/原cap/原relay的新测试模块 desktop.assistant.test_natural_relay_binding_gap **8/8，0.222s，exit 0**。真实软件合成原ordered source、明确替身私管/HTTPS，无真实SDK；三修订中间已bind未wire，最后原Host生效回复、原同task/rev、旧回执拒、两次合格替身M（M2/validated2）、Search0、第四无新请求。其他项实际核legacy、wrong/缺序号与根代际、旧捕获context、请求身份、前置registration不代表attempt；此为源/Host/relay合成闭环，不计作真人/模型/实际任务理解。
+- 额外独立定向 [9d0cc0d9](https://github.com/weiyu199173/KouWen/blob/9d0cc0d960371413878187386eb56078c7b4a232/desktop/assistant/test_natural_relay_gap_boundaries_independent.py)（blob **db63fffaa1d5642bafbcd8cda40ff05effd2bd8d**）实际0.458s exit0：捕获旧ctx在新ctx注册前晚到不能reserve、也不阻新当前；模型raw payload额外bound_ordinal拒（0attempt），同身份错误复用3种ordinal/root-first/epoch拒，无证legacy同根跳步及切换证据模式拒，3已bound/M0/S0。socket与HTTPS连接明确替身拒绝。
+- A 对相同树的原38/38（新8+相关旧30）另存；独立不重复旧30或相加为真实能力。无实际模型/费用/麦/屏/设备，未访问真人正文或密钥。补丁只解决**已合法bind而未入relay**的间隙，不等于所有真人问题已修；另一个“Host已接收修订而工作器还未进入cap.bind即撤回”的邻接边界另定点验证，不混作本次真人bound=3原因。后续终止诊断待独立实现及验证（只固定枚举、逐轮限定，不记录内容）。
+
+在精确生产候选checkout，复现命令（两个原独立文件及额外文件从各自公开证据提交导出，PYTHONPATH指向候选根，不改变生产源码）：
+
+    PYTHONPATH=. python3 -B 路径/test_natural_bound_relay_gap_independent.py
+    PYTHONPATH=. python3 -B 路径/test_natural_multiroot_relay_gap_independent.py
+    PYTHONPATH=. python3 -B 路径/test_natural_relay_gap_boundaries_independent.py
+    python3 -B -m unittest desktop.assistant.test_natural_relay_binding_gap -v
+
+原Host测试需要一次性虚构临时档案，若环境拒不可改成通过。此实际复验不修改main或3ffa，主控独立审核合并。用户后续真人调用需要新的明确许可及实际完成验收。
