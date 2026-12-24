@@ -83,13 +83,26 @@ export function confirmedScopeRequest(result,root,evidence){
     typeof result.finalResponse!=='string'||!result.finalResponse.trim()||!Array.isArray(result.events)||
     !keys(evidence,['schema','streams','toolAttempts','executed','settled','denied','need'])||
     evidence.schema!==1||evidence.denied!==0)return null
-  const terminal=result.events.findLast(e=>e.type==='turn/end')
+  // Lock rc4 Activity.record starts at the matching inbox receipt and
+  // returns this root's events in wire order. No later successful frame may
+  // override a prior failed/interrupted terminal in this single-use session.
+  let prior=-1
+  for(const event of result.events){
+    if(!event||!Number.isSafeInteger(event.seq)||event.seq<=prior)return null
+    prior=event.seq
+  }
+  if(result.events[0]?.type!=='agent/inbox/spliced'||
+    result.events.filter(e=>e.type==='agent/inbox/spliced').length!==1)return null
+  const terminals=result.events.filter(e=>e.type==='turn/end')
+  if(terminals.length!==1)return null
+  const terminal=terminals[0]
   const final=result.events.findLast(e=>e.type==='assistant/message')
+  if(result.events.some(e=>e.seq>terminal.seq&&['turn/start','step/start','assistant/message','tool/call','tool/result'].includes(e.type)))return null
   const content=final?.data?.message?.content
   if(terminal?.data?.reason?.kind!=='completed'||!Number.isSafeInteger(terminal.seq)||
     !Number.isSafeInteger(final?.seq)||final.seq>=terminal.seq||final.data?.interrupted===true||
     !Array.isArray(content)||!content.length||!content.every(b=>b?.type==='text'&&typeof b.text==='string')||
-    !content.some(b=>b.text.trim()))return null
+    !content.some(b=>b.text.trim())||content.map(b=>b.text).join('')!==result.finalResponse)return null
   const calls=result.events.filter(e=>e.type==='tool/call'),results=result.events.filter(e=>e.type==='tool/result')
   if(evidence.streams===1&&evidence.toolAttempts===0&&evidence.executed===false&&evidence.settled===false&&
     evidence.need===null&&calls.length===0&&results.length===0)return Object.freeze({need:null})
