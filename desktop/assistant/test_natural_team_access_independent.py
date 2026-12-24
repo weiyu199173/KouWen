@@ -147,6 +147,10 @@ class IndependentTeamCapability(unittest.TestCase):
         self.assertTrue(self.access.admit(ticket))
         live[0] = False
         self.assertFalse(self.access.attempt(a))
+        self.access.close()
+        self.assertFalse(self.access.has_turn_budget())
+        with self.assertRaises(ValueError):
+            self.bind(2, REQ2, 2)
         self.counters(1, 0)
 
     def test_revoke_in_flight_current_check_cannot_admit_late_wire(self):
@@ -155,10 +159,13 @@ class IndependentTeamCapability(unittest.TestCase):
         unblock = threading.Event()
         revoked = threading.Event()
         block = [False]
+        checks = [0]
         def current():
             if block[0]:
-                checking.set()
-                unblock.wait(2)
+                checks[0] += 1
+                if checks[0] == 2:  # post-reservation currentness recheck
+                    checking.set()
+                    unblock.wait(2)
             return True
         ticket = self.bind(current=current)
         self.assertTrue(self.access.admit(ticket))
@@ -173,7 +180,7 @@ class IndependentTeamCapability(unittest.TestCase):
             observer.start(); observer.join(1)
             self.assertEqual(len(seen), 1, "report must not hold caller callback under lock")
             before_revoke = seen[0]
-            self.assertIn(before_revoke, (0, 1))
+            self.assertEqual(before_revoke, 1)
             def revoke():
                 self.access.revoke((ROOT, 1), request_id=REQ1)
                 revoked.set()
@@ -185,8 +192,7 @@ class IndependentTeamCapability(unittest.TestCase):
             attempt.join(2)
         self.assertEqual(sent, [False])
         after = self.access.report()["received"]
-        self.assertGreaterEqual(after, before_revoke)  # never refund reserved attempt
-        self.assertLessEqual(after, 1)
+        self.assertEqual(after, 1)  # no refund after exact reservation
         self.counters(1, after)
 
     def test_closed_receiver_has_no_owned_launch_configuration(self):
