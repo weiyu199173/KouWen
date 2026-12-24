@@ -64,7 +64,7 @@ test('new direct 0/0 is genuine public root answer, never fictional child work o
   assert.equal(x.start(),false)
 })
 test('direct needs actual step and uninterrupted pure public text, later completed turn and tree wait',()=>{
-  const skipped=lane(source,{step:false});publicEnd(skipped);assert.equal(skipped.finish(),false)
+  const skipped=lane(source,{step:false});skipped.r('assistant/message',reply);skipped.r('turn/end',done);assert.equal(skipped.finish(),false)
   for(const payload of [
     {message:{content:[{type:'tool-call',name:'subagent',arguments:'{}'}]},interrupted:false},
     {message:{content:[...reply.message.content,{type:'tool-call',name:'subagent',arguments:'{}'}]},interrupted:false},
@@ -195,3 +195,29 @@ test('an unapproved second child or unexpected envelope fails closed',()=>{
   assert.equal(g.admitStream(req(root)),false)
   assert.equal(g.snapshot().closed,true)
 })
+
+/* Additional direct contradictions actually reproduced against 24df2e1.
+ * These are distinct new sequence numbers/lifecycles, not stale duplicates or
+ * unrelated SDK notifications. All five originally reached false completion. */
+for(const [description,prepare] of [
+  ['an interrupted new root message after direct text',x=>{
+    x.r('assistant/message',reply);x.r('assistant/message',{...reply,interrupted:true});x.r('turn/end',done)
+  }],
+  ['an interrupted new root message after child review',x=>{
+    collaborative(x);x.r('assistant/message',reply);x.r('assistant/message',{...reply,interrupted:true});x.r('turn/end',done)
+  }],
+  ['an errored terminal followed by another completed terminal',x=>{
+    x.r('assistant/message',reply);x.r('turn/end',{reason:{kind:'error'}});x.r('turn/end',done)
+  }],
+  ['a settled child starting new work before parent review',x=>{
+    collaborative(x);x.ev(child,'step/start');publicEnd(x)
+  }],
+  ['new root public text and end after a completed terminal',x=>{
+    publicEnd(x);x.r('assistant/message',reply);x.r('turn/end',done)
+  }]
+]){
+  test('contradictory current lifecycle is not complete: '+description,()=>{
+    const x=lane();prepare(x);assert.equal(x.finish(),false)
+    assert(!stages(x.p).includes('root_complete'))
+  })
+}
