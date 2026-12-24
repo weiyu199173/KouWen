@@ -972,3 +972,29 @@ test('current private-looking, malformed or contradictory result is generic or a
   assert.doesNotMatch(bubbleText(fake.$('task-briefs').children[0]),/任意文字/);
   assert.equal(fake.commands.length,0);
 });
+
+// The original Host's abbreviation is not a full privacy filter. Refuse
+// the visible half of a path/URI and leave the user's actual goal in detail.
+test('natural floating goal and final excerpt reject visible local paths, non-HTTP URLs and truncated addresses',()=>{
+  for(const goal of ['整理 /Users/虚构/记录','请查看很长的目录 /Us…','浏览 ft:…','查看 www.example.org','身份证相关内容','虚构路径 C:\\记录','打开 /tmp/展示','地址 \\u202e隐藏']){
+    const f=fixture(),{$}=f;
+    const s=naturalScopeFixture(['accepted'],'waiting');
+    s.dshNaturalTurn.summary=goal.replace('\\u202e','\u202e');
+    f.observe(s);const card=$('task-briefs').children[0];assert.ok(card);
+    assert.match(bubbleText(card),/正在处理/);
+    assert.doesNotMatch(bubbleText(card),/Users|\/Us|ft:|www|身份证|C:|\/tmp|隐藏/);
+  }
+  for(const answer of ['请参考 ftp://example.org/pub','请查看 ssh://sample.invalid/path','访问 www.example.org',
+    '整理 /Users/虚构/记录','请看 ~/.config/example','使用 C:/fictional/profile','参考文件…/Us…']){
+    const f=fixture(),{$}=f;
+    f.observe(naturalScopeFixture(['accepted','reply'],'text',nativeTask,1,true,directDetail(answer)));
+    const card=$('task-briefs').children[0];assert.ok(card);
+    assert.match(bubbleText(card),/文字答复已返回/);
+    assert.doesNotMatch(bubbleText(card),/ftp:|ssh:|www|Users|~\/|C:|\/Us/);
+  }
+  const f=fixture(),normal=naturalScopeFixture(['accepted','reply'],'text',nativeTask,1,true,directDetail('安排上午阅读，下午散步。'));
+  f.observe(normal);assert.match(bubbleText(f.$('task-briefs').children[0]),/安排上午阅读/);
+  const contradictory=fixture();delete normal.continuousVoice;
+  contradictory.observe(normal);assert.equal(contradictory.$('task-briefs').children.length,0);
+  assert.equal(f.commands.length+contradictory.commands.length,0);
+});

@@ -349,6 +349,22 @@
     const [status,title,description]=result;
     return [{...make('dsh',f.taskId,f.revision,status,prefix+title,description),turn:f.turn,eventSeq:event.sequence}];
   }
+  // Defence for the natural short goal (already abbreviated by the Host)
+  // and for a literal reply excerpt. Even an obviously truncated path or
+  // URI prefix must stay in full detail, not in an ambient floating notice.
+  // This is intentionally a conservative local display rule, not intent
+  // classification, permission, or a guarantee of all possible privacy.
+  function safeNaturalNoticeText(raw){
+    if(typeof raw!=='string'||!raw.trim()||
+       /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/u.test(raw))
+      return false;
+    if(/(?:密码|口令|密钥|令牌|验证码|私钥|凭据|身份证|银行卡|password|secret|bearer|api[ _-]?key|token|https?:|file:|@|\b(?:sk|pk|ghp|gho|xox[baprs])-|[A-Za-z0-9_-]{16,}|\d{8,})/iu.test(raw))return false;
+    // Full URI schemes, recognizable address prefixes, and truncated
+    // address punctuation are not needed to describe the task in a bubble.
+    if(/(?:\b[A-Za-z][A-Za-z0-9+.-]{0,23}:\/\/|\b(?:ftp|sftp|ssh|smb|mailto|tel|data|webdav|vscode|chrome|edge|app|rdp):|\b[A-Za-z][A-Za-z0-9+.-]{0,23}:\/{0,1}(?=…$)|\bwww(?:\.|(?=…?$)))/iu.test(raw))return false;
+    if(/(?:\/(?:Users|home|tmp|etc|var|private|root|opt|Volumes|workspace|mnt|run|proc|sys|dev)(?:[\/\\]|(?=…?$))|[A-Za-z]:[\/\\]|~[\/\\]|\.\.?[\/\\]|\\\\[^\s]+|(?:^|[\s(（"'：:])\/[^\/\s，。！？)]+|\/[A-Za-z0-9._-]{1,20}…$)/iu.test(raw))return false;
+    return true;
+  }
   // Only literal short original model text in a current *accepted* natural
   // result; no summary model, inferred action, stored history or raw source
   // body. Recognizably private or malformed text is left in full detail.
@@ -390,14 +406,18 @@
       raw=raw.replace(/https?:\/\/[^\s)\]<>，。！？]+/gu,url=>urls.has(url)?(matched=true,''):(unknown=true,url));
       if(unknown||!matched)return '';
     }
-    if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/u.test(raw))return '';
+    if(!safeNaturalNoticeText(raw))return '';
     const result=raw.replace(/\s+/gu,' ').trim();
-    if(!result||/(?:密码|口令|密钥|令牌|验证码|私钥|凭据|身份证|银行卡|password|secret|bearer|api[ _-]?key|token|https?:|file:|@|\b(?:sk|pk|ghp|gho|xox[baprs])-|[A-Za-z0-9_-]{16,}|\d{8,}|\/home\/|\/Users\/|[A-Za-z]:\\)/iu.test(result))return '';
     const chars=Array.from(result);
     return chars.slice(0,28).join('')+(chars.length>28?'…':'');
   }
 
   function projectFacts(snapshot){
+    if(snapshot&&Object.hasOwn(snapshot,'dshNaturalTurn')&&!declaredNaturalSource(snapshot)){
+      // A contradictory natural marker is not a legacy generic text turn.
+      const actual=project(snapshot);
+      return actual?.kind==='local'?[actual]:[];
+    }
     if(declaredNaturalSource(snapshot)&&(snapshot.dshTextTurn||Object.hasOwn(snapshot,'dshNaturalTurn')||
        snapshot.dshTask&&snapshot.taskId===null&&snapshot.receiptCurrent===false))
       return naturalFacts(snapshot,textFact(snapshot));
@@ -755,7 +775,7 @@
     }
     return lines.join('\n');
   }
-  const api=Object.freeze({create,textFact,naturalTextFact,naturalResultPreview,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
+  const api=Object.freeze({create,textFact,naturalTextFact,naturalResultPreview,safeNaturalNoticeText,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.XukongTaskBriefing=api;
 })(globalThis);

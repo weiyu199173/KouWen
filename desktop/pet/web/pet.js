@@ -568,7 +568,7 @@
     }
     const natural=window.XukongTaskBriefing?.naturalTextFact?.(snapshot,nativeTextFact);
     if(natural){
-      const label=localTextSummary(natural.summary);
+      const label=window.XukongTaskBriefing.safeNaturalNoticeText(natural.summary)?localTextSummary(natural.summary):'';
       const preview=label?window.XukongTaskBriefing.naturalResultPreview(snapshot,nativeTextFact):'';
       if(label&&(!sameTextTurn(natural,nativeTextSummary)||nativeTextSummary.summary!==label||nativeTextSummary.preview!==preview)){
         nativeTextSummary={taskId:natural.taskId,revision:natural.revision,turn:natural.turn,summary:label,natural:true,preview};
