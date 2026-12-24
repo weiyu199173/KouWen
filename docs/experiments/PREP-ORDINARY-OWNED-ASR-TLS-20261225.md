@@ -32,4 +32,6 @@ A首8 wire，实际正常Content-Length在服务端close/EOF后又settimeout误�
 - 原44.1k软件Capture/FIR/VAD：同原source exact snapshot → 真实私有TLS prefix和完整WAV，实际两POST/两received原bytes，只有一个原DSH task rev1/1私有TLS模型替身 validated；0新增原电脑权限、0真实SDK/真实服务。
 - 原16k软件Capture的原关麦命令时，真实私有ASR response body仍held，1.2s内源release及socket worker退出，ASR attempt1 validated0、DSH bound0、0fake model POST，不等该owned receiver release。非真人延迟或实际外部网络保证。
 
+B 对最终370ee93e五blob逐一核；最终窄2/2（未知watcher拒后继及原Capture关麦held body实际退出），只重新验证受影响两项，不重复旧13+1。A旧watcher真红脚本实际0.937s。
+
 原用户机、真实声学/ADC物理剪切、实际Key/API/费用、真实模型SDK、图像/系统输入/接管均未验。真实 ASR 仍完全禁用，下一步是独立本人新范围与真实轻量源准入，不能仅换成真实URL。
