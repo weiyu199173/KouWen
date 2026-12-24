@@ -244,7 +244,8 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                 current=Gtk.get_current_event()
                 target=Gtk.get_event_widget(current) if current is not None else None
                 return (risk_qa is not None and local_page(view.get_uri(),server.origin) and
-                    current is not None and event.get_event_type()==Gdk.EventType.BUTTON_PRESS and
+                    isinstance(event,(Gdk.Event,Gdk.EventButton)) and isinstance(current,(Gdk.Event,Gdk.EventButton)) and
+                    event.get_event_type()==Gdk.EventType.BUTTON_PRESS and
                     current.get_event_type()==event.get_event_type() and event.send_event==0 and
                     current.send_event==0 and event.get_button()==current.get_button()==(True,3) and
                     event.get_time()>0 and current.get_time()==event.get_time() and
@@ -253,8 +254,13 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                     (target is view or target is not None and target.is_ancestor(view)))
             except Exception:return False
         def native_context(_view,event):
+            # Gdk.Event union and Gdk.EventButton have different Python
+            # representations; use the checked get_button() path for QA,
+            # never the union's .button member as a numeric prerequisite.
+            if risk_qa is not None and qa_right_press(event):
+                return context_menu(_view,None,event,None,qa_menu=True)
             if event.button==3:
-                return context_menu(_view,None,event,None,qa_menu=risk_qa is not None and qa_right_press(event))
+                return context_menu(_view,None,event,None)
             return False
         view.connect('button-press-event',native_context)
     view.connect('web-process-terminated',lambda *_:fail('桌宠界面进程已退出，请手动重新打开。'))
