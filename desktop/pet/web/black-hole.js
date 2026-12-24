@@ -405,7 +405,11 @@
       const d=Math.min(window.devicePixelRatio||1,2,(opticsStage?1120:384)/Math.max(w,h));
       const W=Math.max(1,Math.round(w*d)),H=Math.max(1,Math.round(h*d));
       if(canvas.width!==W || canvas.height!==H){canvas.width=W;canvas.height=H;}
-      let phase=phases.indexOf(document.body.dataset.phase);
+      const taskPhase=document.body.dataset.phase;
+      // Attention only colors the portrait on a neutral task phase. The
+      // genuine task's phase and protected expressions remain independent.
+      const attention=['idle','done','listening'].includes(taskPhase)?document.body.dataset.voiceAttention:'';
+      let phase=phases.indexOf(attention==='listening'?'listening':attention==='standby'?'idle':taskPhase);
       if(phase<0) phase=0;
       const dt=last?Math.min(Math.max(now-last,0),115):18;
       if(!reduced() && last) accumulated+=dt/1000;
@@ -417,7 +421,7 @@
       if(phase!==lastPhase){lastPhase=phase;phaseStart=now;}
       const speaking=document.body.dataset.speechPose==='live' && (phase===0||phase===7);
       const preview=opticsStage&&['wink','sleep'].includes(canvas.dataset.previewPose);
-      const look=appearance({phase:phases[phase],started:phaseStart,now,
+      const look=attention==='standby'&&!speaking?'calm':appearance({phase:phases[phase],started:phaseStart,now,
         nearFor:now-nearStart,closeness,speaking,reduced:reduced(),tabHidden:document.hidden});
       const next=preview?(canvas.dataset.previewPose==='wink'?11:10):FACE[look];
       if(summon.dataset.visualPose!==look)summon.dataset.visualPose=look;
@@ -474,7 +478,7 @@
   window.addEventListener('pagehide',()=>{pageAway=true;stop();});
   window.addEventListener('pageshow',()=>{pageAway=false;update();});
   window.addEventListener('resize',update,{passive:true});
-  new MutationObserver(update).observe(document.body,{attributes:true,attributeFilter:['data-phase','data-positioned','data-speech-pose','data-appearance-reduce','data-appearance-follow','data-appearance-intensity']});
+  new MutationObserver(update).observe(document.body,{attributes:true,attributeFilter:['data-phase','data-voice-attention','data-positioned','data-speech-pose','data-appearance-reduce','data-appearance-follow','data-appearance-intensity']});
   if(window.ResizeObserver){const rz=new ResizeObserver(update);rz.observe(summon);if(fallback)rz.observe(fallback);}
   if(window.IntersectionObserver)new IntersectionObserver(records=>{
     visible=records[records.length-1].isIntersecting;update();
