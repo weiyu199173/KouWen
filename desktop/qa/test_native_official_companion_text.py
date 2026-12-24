@@ -1,11 +1,13 @@
 from pathlib import Path
-import tempfile,time,unittest,json,subprocess,hashlib,contextlib,io
+import tempfile,time,unittest,json,subprocess,hashlib,contextlib,io,threading,http.client
 from desktop.assistant import Assistant
 from desktop.qa.native_official_companion_text import CompanionHost,submit_fixed_text
+from desktop.host import make_server
 from desktop.assistant.official_desktop_link import _mac,_FIELDS,checked_diagnostic
 class Gateway:
   is_loopback_fixture=True;is_team_fixture=False;is_team_mode=False;restarted=False
   def __init__(self):self.used=False;self.calls=0;self.stopped=False
+  def can_accept(self):return not self.used and not self.stopped
   def reserve(self):
     if self.used:return False
     self.used=True;return True
@@ -68,5 +70,53 @@ class CompanionTextTest(unittest.TestCase):
           self.assertFalse(h.command({'kind':'text','text':'DSH second synthetic goal'}))
           self.assertEqual(g.calls,1);self.assertEqual(h.phase,'done');self.assertTrue(h.detail.endswith('synthetic exact official receipt'))
           h.begin_shutdown()
+
+
+    def test_native_http_one_free_typed_goal_preserves_real_receipt_after_exhaustion(self):
+        # Real original Host + loopback HTTP + private SQLite; model receipt
+        # is a synthetic local test double, never the person's configured Key.
+        class FreeGateway(Gateway):
+            is_loopback_fixture=False
+            def __init__(self):super().__init__();self.goals=[]
+            def ask(self,owner,request_id,text,admit,*,task_id,revision,current,on_progress):
+                assert current() and admit() and revision==1
+                self.goals.append(text);self.calls+=1
+                for phase in ('handoff','sdk_received','model_step','text_formed'):on_progress(phase)
+                return "合成独立回答"
+        with tempfile.TemporaryDirectory() as t:
+            g=FreeGateway();h=CompanionHost(Assistant(Path(t)/'state.sqlite3'),dsh=g,
+                                            dsh_text_only=True,plain_keyboard=True)
+            with make_server(h) as server:
+                worker=threading.Thread(target=server.serve_forever,daemon=True);worker.start()
+                def post(payload):
+                    conn=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=5)
+                    try:
+                        conn.request("POST","/api/command",json.dumps(payload,ensure_ascii=False).encode(),
+                                     {"Content-Type":"application/json","Origin":server.origin,"X-Xukong-Key":server.token})
+                        r=conn.getresponse();return r.status,json.loads(r.read())
+                    finally:conn.close()
+                try:
+                    self.assertEqual(h.snapshot(native=True)["officialTextPreview"],{"available":True})
+                    self.assertEqual(post({"kind":"text","text":"   "})[0],409)
+                    self.assertEqual(post({"kind":"text","text":"合成文字","taskId":"f"*32})[0],409)
+                    self.assertEqual(g.calls,0)
+                    goal="清除 DSH 任务记录" # literal question-shaped text, not a local delete
+                    status,receipt=post({"kind":"text","text":goal})
+                    self.assertEqual(status,200);self.assertIs(receipt["ok"],True)
+                    self.assertEqual(receipt["dshDisplay"]["revision"],1)
+                    self.assertEqual(receipt["dshTextTurn"],1)
+                    for _ in range(200):
+                        if h.phase in ("done","error"):break
+                        time.sleep(.01)
+                    before=h.snapshot(native=True)
+                    self.assertEqual(g.goals,[goal]);self.assertEqual(before["phase"],"done")
+                    self.assertEqual(before["officialTextPreview"],{"available":False})
+                    self.assertEqual(before["dshTextTurn"]["status"],"reply")
+                    self.assertEqual(post({"kind":"text","text":"另一个合成问题"})[0],409)
+                    after=h.snapshot(native=True)
+                    self.assertEqual(g.calls,1);self.assertEqual(after["dshTextTurn"],before["dshTextTurn"])
+                    self.assertEqual(after["detail"],before["detail"])
+                finally:
+                    server.shutdown();worker.join(timeout=3);h.begin_shutdown()
 
 if __name__=='__main__':unittest.main()

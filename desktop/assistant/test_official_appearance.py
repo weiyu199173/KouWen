@@ -1,5 +1,5 @@
 """Real Node publication and real Python read of synthetic local visual files."""
-import json,os,subprocess,tempfile,unittest
+import json,os,subprocess,tempfile,time,unittest
 from pathlib import Path
 from unittest.mock import patch
 from desktop.assistant import Assistant
@@ -114,3 +114,47 @@ class OfficialAppearanceTest(unittest.TestCase):
                 self.assertFalse(state["officialWorkbench"]["available"])
                 self.assertNotIn("officialAppearance",host.snapshot())
                 self.assertEqual(read.call_count,1)
+
+
+    def test_one_host_keeps_cosmetic_and_focus_independent_of_single_text_admission(self):
+        # Same actual link/Host instance; only the simulated model answer and
+        # canonical launcher are replaced. The real one-shot reserve remains.
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);data=root/"data";data.mkdir()
+            pair=root/"pair";pair.mkdir(mode=0o700)
+            link=OfficialDesktopLink(pair,"d"*64,object())
+            host=native.CompanionHost(Assistant(root/"profile.sqlite3"),dsh=link,dsh_text_only=True,
+                                      canonical_workbench=True,appearance_data_root=data,plain_keyboard=True)
+            self.assertTrue(self.publish(data,VALUE))
+            goals=[]
+            def synthetic_answer(owner,request_id,text,admit,*,task_id,revision,current,on_progress):
+                self.assertTrue(current() and admit());self.assertEqual(revision,1)
+                goals.append(text)
+                for phase in ("handoff","sdk_received","model_step","text_formed"):on_progress(phase)
+                return "合成的同一官方结果"
+            try:
+                with patch.object(native,"_canonical_workbench_available",return_value=True), \
+                     patch.object(native,"_open_canonical_workbench",return_value=True) as launcher, \
+                     patch.object(link,"ask",side_effect=synthetic_answer):
+                    initial=host.snapshot()
+                    self.assertEqual(initial["officialAppearance"],VALUE)
+                    self.assertEqual(initial["officialWorkbench"],{"available":True})
+                    self.assertEqual(initial["officialTextPreview"],{"available":True})
+                    self.assertTrue(host.command({"kind":"official_workbench_focus"}))
+                    self.assertTrue(link.can_accept());self.assertEqual(goals,[])
+                    goal="一条完全虚构的自然语言"
+                    self.assertTrue(host.command({"kind":"text","text":goal}))
+                    for _ in range(200):
+                        if host.phase in ("done","error"):break
+                        time.sleep(.01)
+                    after=host.snapshot()
+                    self.assertEqual(after["phase"],"done");self.assertEqual(goals,[goal])
+                    self.assertEqual(after["officialTextPreview"],{"available":False})
+                    self.assertEqual(after["officialAppearance"],VALUE)
+                    self.assertEqual(after["officialWorkbench"],{"available":True})
+                    self.assertFalse(host.command({"kind":"text","text":"禁止第二条"}))
+                    self.assertTrue(host.command({"kind":"official_workbench_focus"}))
+                    self.assertEqual(launcher.call_count,2)
+                    self.assertEqual(goals,[goal]);self.assertEqual(link.model_posts,0)
+                    self.assertEqual(host.snapshot()["dshTextTurn"],after["dshTextTurn"])
+            finally:host.begin_shutdown()

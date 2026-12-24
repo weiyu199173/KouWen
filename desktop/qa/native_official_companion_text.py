@@ -55,7 +55,10 @@ def _open_canonical_workbench():
 
 
 class CompanionHost(Host):
-    def __init__(self,*args,canonical_workbench=False,appearance_data_root=None,**kwargs):
+    def __init__(self,*args,canonical_workbench=False,appearance_data_root=None,plain_keyboard=False,**kwargs):
+        if type(plain_keyboard) is not bool or plain_keyboard and kwargs.get("dsh_text_only") is not True:
+            raise ValueError("Invalid one-text preview")
+        self._plain_keyboard=plain_keyboard
         super().__init__(*args,**kwargs)
         self._canonical_workbench=(canonical_workbench is True and type(self.dsh) is OfficialDesktopLink
                                   and self.dsh.is_loopback_fixture is False)
@@ -78,6 +81,9 @@ class CompanionHost(Host):
             if (appearance is not None and not self._closing and self._canonical_workbench
                     and root is self._appearance_data_root):
                 state["officialAppearance"]=appearance
+            if self._plain_keyboard:
+                # Remaining local admission only, not a provider-ready claim.
+                state["officialTextPreview"]={"available":not self._closing and self.dsh.can_accept() is True}
         return state
 
     def command(self,payload):
@@ -93,7 +99,28 @@ class CompanionHost(Host):
                 return _open_canonical_workbench()
             finally:
                 with self.lock:self._workbench_pending=False
-        return super().command(payload)
+        if not self._plain_keyboard or not isinstance(payload,dict) or payload.get("kind")!="text":
+            return super().command(payload)
+        # The explicitly selected original native text preview accepts one
+        # arbitrary typed goal, not a local command, tool, or voice draft.
+        # Preserve the original HTTP _TextSubmission object (and its actual
+        # receipt slots); the private prefix is only the existing fresh-task
+        # dispatcher, stripped by Host before the actual model sees the text.
+        if set(payload)!={"kind","text"} or type(payload.get("text")) is not str:return False
+        raw=payload["text"];text=raw.strip()
+        prefix="DSH 新任务 "
+        if not text or len(prefix+text)>2000 or "\x00" in text:return False
+        try:
+            if len(text.encode("utf-8"))>8000:return False
+        except UnicodeError:return False
+        with self.lock:
+            # Reject exhausted/unknown single-shot attempts before the old
+            # Host command can clear its previous genuine reply or history.
+            # Same original Host lock serializes two local text submissions.
+            if self._closing or self.dsh.can_accept() is not True:return False
+            payload["text"]=prefix+text
+            try:return super().command(payload)
+            finally:payload["text"]=raw
 
     def _ask_dsh_locked(self,prompt,note=None,**kw):
         # Only the original user's plain typed, new task, once. An exhausted
@@ -169,7 +196,8 @@ def main():
     gateway=OfficialDesktopLink(root,secret,process)
     try:
         with tempfile.TemporaryDirectory(prefix="kw-native-paired-text-") as local:
-            core=CompanionHost(Assistant(Path(local)/"state.sqlite3"),dsh=gateway,dsh_text_only=True,canonical_workbench=True,appearance_data_root=data)
+            core=CompanionHost(Assistant(Path(local)/"state.sqlite3"),dsh=gateway,dsh_text_only=True,
+                               canonical_workbench=True,appearance_data_root=data,plain_keyboard=not args.submit_once)
             with make_server(core) as server:
                 if args.submit_once:
                     # Native UI is still the original app. No synthetic

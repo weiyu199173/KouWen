@@ -184,12 +184,16 @@
   function textOnlyMode(enabled,receiver,teamMode,voiceTeam=false){
     const fixture=enabled&&receiver==='local_fixture',team=enabled&&['local_fixture','deepseek'].includes(receiver)&&teamMode===true;
     voiceTeam=voiceTeam&&team&&fixture;
-    $('message').setAttribute('placeholder',plainRealMode&&enabled&&receiver==='deepseek'&&!team?'输入内容':
+    $('message').setAttribute('placeholder',plainRealMode&&enabled&&receiver==='deepseek'&&!team?
+      officialTextPreview===false?'本轮试验已使用':'输入内容':
       enabled?(voiceTeam?'DSH 本机语音虚构演练':team?(fixture?'DSH 本机团队虚构演练':'DSH 本轮已授权团队目标'):fixture?'DSH 本机虚构测试文字':'DSH 文字（发送至 DeepSeek）'):'想让我帮你做什么？');
+    const note=officialTextPreview!==null&&plainRealMode?
+      '本轮仅可直接提交一条文字给已登录的官方 DSH，最多1024输出 token（不是费用硬上限）；不录音、不看屏、不操作电脑。':
+      voiceTeam?voiceTeamNotice:team?(fixture?teamNotice:teamCloudNotice):fixture?fixtureNotice:textOnlyNotice;
+    $('message').setAttribute('title',enabled?note:'');
+    $('message').setAttribute('maxlength',String(officialTextPreview!==null?1992:2000));
     if(enabled===nativeDshTextOnly&&fixture===nativeDshFixture&&team===nativeDshTeam&&voiceTeam===nativeDshVoiceTeam)return;
     nativeDshTextOnly=enabled;nativeDshFixture=fixture;nativeDshTeam=team;nativeDshVoiceTeam=voiceTeam;
-    const note=voiceTeam?voiceTeamNotice:team?(fixture?teamNotice:teamCloudNotice):fixture?fixtureNotice:textOnlyNotice;
-    $('message').setAttribute('title',enabled?note:'');
     const field=$('composer-status');
     if(enabled&&(!field.textContent||[textOnlyNotice,fixtureNotice,teamNotice,teamCloudNotice,voiceTeamNotice].includes(field.textContent)))put('composer-status',note);
     else if(!enabled&&[textOnlyNotice,fixtureNotice,teamNotice,teamCloudNotice,voiceTeamNotice].includes(field.textContent))put('composer-status','');
@@ -222,7 +226,7 @@
   // those controls keep their read-only/presentation contract.
   const split=!!document.querySelector?.('#pet-shortcuts');
   let petView='detail', shortcuts=false, stopVisible=false;
-  let plainRealMode=false, plainTextView=null, officialWorkbenchAvailable=false;
+  let plainRealMode=false, plainTextView=null, officialWorkbenchAvailable=false, officialTextPreview=null;
   let appearanceReturn='detail';
   const briefModel=split?window.XukongTaskBriefing?.create({ttl:8000,manualAdmission:true}):null;
   let listSignature='', queuedBriefs=0, shownTask=null, observationSequence=0;
@@ -949,7 +953,7 @@
     $('external-tools').hidden=!enabled;
     $('message').readOnly=Boolean(proposal||active);
     $('send').disabled=Boolean(proposal||active||textAttempt||mockAttempt?.kind==='external_request'||
-      plainRealMode&&!$('message').value.trim());
+      plainRealMode&&(!$('message').value.trim()||officialTextPreview===false));
     $('external-approval').hidden=!proposal;
     $('external-active').hidden=!active;
     $('external-busy').hidden=!busy;
@@ -1290,6 +1294,12 @@
     const p=typeof s.phase==='string' && Object.hasOwn(aliases,s.phase)?aliases[s.phase]:s.phase;
     if(typeof p!=='string'||!Object.hasOwn(phases,p)){dockVoice=null;drawDockVoice();return false;}
     plainRealMode=window.XukongTaskBriefing?.plainRealText?.(s)===true;
+    const preview=s.officialTextPreview;
+    // This fact exposes only the explicit native launch's remaining
+    // one-text allowance, not service readiness or an automatic action.
+    const previewFact=plainRealMode&&s.officialReplyVisualReplay!==true&&preview!==null&&typeof preview==='object'&&
+      Object.keys(preview).length===1&&Object.hasOwn(preview,'available')&&typeof preview.available==='boolean'?preview.available:null;
+    officialTextPreview=plainRealMode&&officialTextPreview===false?false:previewFact;
     const workbench=s.officialWorkbench;
     officialWorkbenchAvailable=plainRealMode&&workbench!==null&&typeof workbench==='object'&&
       Object.keys(workbench).length===1&&Object.hasOwn(workbench,'available')&&workbench.available===true;
@@ -1474,14 +1484,14 @@
     e.preventDefault();
     const input=$('message'), raw=input.value, text=raw.trim();
     if(composing||imeEnter){composerStatus('请先确认输入法候选字，再点发送。本次文字没有提交。');return;}
-    if(!text||textAttempt||input.readOnly||mockAttempt?.kind==='external_request')return;
+    if(!text||textAttempt||input.readOnly||mockAttempt?.kind==='external_request'||officialTextPreview===false)return;
     acceptedDsh=null;
     invalidateDraftTransfer();
     // Only the user's explicit correction or their exact, confirmed bound
     // listening draft can name a revision. Never repurpose a stale composer
     // for a newly displayed delegation; the Host independently validates it.
     const voiceProof=composerVoice&&composerVoice.text===raw?composerVoice:null;
-    const explicit=text.match(/^DSH\s+改口\s+(.+)$/isu);
+    const explicit=officialTextPreview===true?null:text.match(/^DSH\s+改口\s+(.+)$/isu);
     const boundVoice=voiceProof?.dshTask;
     const witness=boundVoice||composerDraftDsh||composerDsh;
     let kind='text', payload={text};
@@ -1496,7 +1506,8 @@
       phase==='awaiting_approval'&&!decisionSent&&typeof taskId==='string'&&reviewID.test(taskId)?taskId:null;
     pendingTextBrief=null;
     const attempt=textAttempt={raw,revision:composerRevision,approvalAtSubmit,reviewContext,
-      life:composerLife,nativeBrief:split&&nativeDshTextOnly&&kind==='text'&&/^DSH\s+/iu.test(text)&&
+      life:composerLife,nativeBrief:split&&nativeDshTextOnly&&kind==='text'&&
+        (officialTextPreview===true||/^DSH\s+/iu.test(text))&&
         e.isTrusted&&petView==='keyboard'&&!$('panel').hidden};
     approvalFocus=e.isTrusted&&!document.hidden&&document.hasFocus()&&document.activeElement===input&&!taskId&&
       !['awaiting_approval','acting','stopping','thinking'].includes(phase)?
