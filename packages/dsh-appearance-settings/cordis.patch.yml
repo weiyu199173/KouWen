@@ -1,0 +1,5 @@
+# Independent official Settings preference entry, no model or device authority.
+- insert:
+    - id: kouwen-appearance
+      name: '@kouwen/dsh-appearance-settings'
+      config: {}
