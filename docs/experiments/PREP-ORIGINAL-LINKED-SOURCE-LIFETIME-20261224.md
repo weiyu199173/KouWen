@@ -19,3 +19,35 @@ f781 的 Host.configure_voice 与 voice_capture 带 original captureRevision：�
 - 所有 metadata 严格内部、只读、非持久化、无真实高亮入口。事实不是活跃lease，始终复用原实际 current/claim/权限，不能凭被保存的旧快照授权/恢复或复用新source。
 
 第一checkpoint仅本文，下一提交实际原Host私页grant、原run_linked真实SQLite claim但显式mock screen/model不调用、原资源上下文正常/拒/异常及退出先后测试。无真实用户屏/麦/输入/API，不签验收。
+
+## 精确测试证据与恢复点
+
+- 代码冻结 `c017512de98080c1326a72f97c2ebabbe31c719b` / tree `9ec2e90c55d4a4ea5ebb2598fc869ad47de3f5cb`（父 90ae6b54）。实际独立云运行 `python -B -m unittest desktop.dsh_visual.test_linked_source_lifetime -v`，5/5通过（7.513 s）：原Host真实私页prepare/grant/watch、原run_linked/真实SQLite claim/fence、原输入Scope/BoundScreen对象及实际screen_lease/open/closing软件上下文。独立夹具持住退出Event，证实账本 `needs_user` 先于原source context释放；source依次claimed(false)→closing(None)→closed(true)。正常raw退出但外租约仍持有时不报closed；原close异常即使被外层吞掉、原外lease退出异常、原body异常均unknown。错/copy/successor的原exact task、scope、screen及fence核验拒；原local观察不产input claim见证。原模型决策、grab/send、实际API全0。
+- 既有真实软件关卡回归85/85（19.132 s）：
+  ```sh
+  python -B -m unittest desktop.test_visual_progress desktop.dsh_visual.test_delegation desktop.dsh_visual.test_scope_lifetime_veto desktop.native.test_takeover_scope_projection desktop.native.test_fixture_control_parent_owner desktop.dsh_visual.test_pet_scope.PetScope.test_local_reads_original_frame_no_network_no_model_claim_no_input desktop.dsh_visual.test_pet_scope.PetScope.test_lost_page_after_grant_never_opens_capture_or_sends desktop.dsh_visual.test_point_sources.PointHost.test_original_host_dedicated_adc_and_known_board_return_local_before_after -q
+  ```
+  合计已证5+85=90；本文提交不修改任何受测代码。
+- 补原私页cancel与真实源释放的专项未完成：第一次选择器误写类名 `LinkedSourceLifetime`，未运行；改为实际 `LinkedSourceLifetimeTests` 后执行至真实 `dsh_preview_cancel` 已成功、Scope.stop=true、原源仍claimed；body返回及lease进入退出时源为closing；解除lease后`completed()`的第一个等待（源为closed/unknown）完成，但第二个等待夹具错误地要求退休Scope.phase变终态。原 `PetPreview.command` 的精确cancel实际是Scope.retire()并标**Attempt.status=cancelled**，退休Scope.phase可保留accepted且不再发布。只纠正测试断言（不动生产），末次重跑云连接恢复超时45秒，没有结果；不纳入上述90项，不因未知重启或触用户机器。后续在原测试类里追加以下未验反例即可（直接基于已验代码，不更改旧 `completed()`）：
+  ```python
+  def test_original_private_cancel_is_not_source_close(self):
+      self.arrange()
+      self.assert_claim()
+      self.assertEqual(self.call("dsh_preview_cancel"), {})
+      self.assertEqual(self.attempt.status, "cancelled")
+      self.assertTrue(self.scope.stop.is_set())
+      self.assertEqual(self.view().phase, "claimed")
+      self.assertIs(self.view().context_closed, False)
+      self.closing()
+      self.allow_lease.set()
+      self.wait(lambda: self.view() is not None and
+                       self.view().phase in ("closed", "unknown"))
+      self.assertEqual(self.view().phase, "closed")
+      self.assertIs(self.view().context_closed, True)
+      self.assertTrue(self.scope.stop.is_set())
+      self.model.decide_observed.assert_not_called()
+      self.io.send.assert_not_called()
+      self.io.grab.assert_not_called()
+      self.assertEqual(self.api.seen, [])
+  ```
+- 恢复/保守回退：可仅去掉原这两个生产文件的只读见证增量及新增专项，不回退其他主线；后续真owner需将原父风险确认事实、同源start前票、仍真实的工作区/窗口归属、原Scope及当前linked stamp共同重核，现场验实际设备释放、顶栏显示/停止/临时静音/恢复。此证据不是父许可、不是源仍为当前前台、不是实际硬件释放，也没有证明操作效果或独立读回任务完成；不创建新授权/额外设备、默认入口/界面/3ffa/V5均不改，不签阶段验收。
