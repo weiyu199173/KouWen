@@ -66,7 +66,8 @@ export function createTeamAdmission(grant,{clock=()=>performance.now(),publish=(
     children.set(info.id,info.runId);send();return true
   }
   function settleChild(info){
-    if(!info||info.parentSessionId!==root||children.get(info.id)!==info.runId||ended.has(info.id)){
+    if(!info||info.parentSessionId!==root||children.get(info.id)!==info.runId||ended.has(info.id)||
+       voiceFixture&&(!string(info.id)||!string(info.runId)||!children.has(info.id))){
       close();return false
     }
     ended.add(info.id);send();return true
