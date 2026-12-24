@@ -1547,3 +1547,122 @@ test('normal released direct task keeps exact original SDK and model receipt det
   assert.equal($('dsh-sdk-observation').hidden,true);
   assert.equal(f.commands.length,1);
 });
+
+// Actual paired Desktop has the existing ordinary real text receiver,
+// exact original Host turn, no natural/team or preview mode. These rows
+// are synthetic DOM proof, not a provider or a physical visual acceptance.
+function plainOfficialState(events,answer='事件视界是连光也无法从内部逃脱的边界。',turn=1,task=nativeTask){
+  const s=streamState(events,turn,task);
+  s.dshTextReceiver='deepseek';
+  s.detail=events.at(-1)==='reply'?'DSH 文字建议 · '+answer:
+    events.at(-1)==='failed'?'DSH 未返回完整建议。':'正在等待 DSH 文字建议，可撤回本轮显示。';
+  return s;
+}
+test('real ordinary typed completion displays literal answer and tiny X without legacy detail',()=>{
+  const f=fixture(),{$}=f,parent=$('task-briefs');
+  f.observe(plainOfficialState(['accepted','handoff','sdk_received','model_step']));
+  assert.equal($('panel').hidden,true);assert.equal(parent.children.length,1);
+  const first=parent.children[0];
+  assert.equal(first.dataset.contentOnly,'true');assert.equal(first.dataset.fixed,'false');
+  assert.equal(first.children[0].children[0].textContent,'');
+  assert.equal(first.children[0].children[1].textContent,'正在处理你的问题…');
+  f.observe(plainOfficialState(['accepted','handoff','sdk_received','model_step','text_formed','reply']));
+  for(let i=0;i<15&&!parent.children.some(c=>c.dataset.fixed==='true');i++)f.step(800);
+  const completed=parent.children.find(c=>c.dataset.fixed==='true');assert.ok(completed);
+  assert.ok(parent.children.length<=3);
+  assert.equal(completed.children[0].children[0].textContent,'');
+  assert.equal(completed.children[0].children[1].textContent,'事件视界是连光也无法从内部逃脱的边界。');
+  assert.equal(completed.children[0].onclick,undefined);
+  assert.equal(completed.children[1].textContent,'×');
+  assert.equal($('dsh-sdk-observation').hidden,true);
+  assert.equal($('panel').hidden,true);
+  f.api.open();assert.equal($('panel').hidden,true);
+  f.click('summon');f.click('pet-tasks');assert.equal($('panel').hidden,true);
+  assert.equal($('pet-task-count').textContent,'工作台');
+  assert.equal(f.commands.length,0);
+  f.api.openSettings();assert.equal($('panel').dataset.petView,'settings');
+  f.click('appearance-done');assert.equal($('panel').hidden,true);
+  f.click('pet-keyboard');assert.equal($('panel').dataset.petView,'keyboard');
+  assert.equal($('keyboard-detail').hidden,true);assert.equal($('keyboard-close').hidden,true);
+  f.click('pet-keyboard');assert.equal($('panel').hidden,true);
+  completed.children[1].onclick({isTrusted:true});
+  assert.ok(!parent.children.includes(completed));assert.equal(f.commands.length,0);
+  // Dismissal can never be interpreted as a task command or a replay request.
+  f.observe(plainOfficialState(['accepted','handoff','sdk_received','model_step','text_formed','reply']));
+  assert.ok(!parent.children.some(c=>c.dataset.fixed==='true'));assert.equal(f.commands.length,0);
+});
+test('real final after first poll is one fixed content bubble, without source wrapper or technical panel',()=>{
+  const f=fixture(),{$}=f,parent=$('task-briefs');
+  f.observe(plainOfficialState(['accepted','handoff','sdk_received','model_step','text_formed','reply'],
+    '**事件视界**是不可返回的边界。'));
+  assert.equal(parent.children.length,1);
+  assert.equal(parent.children[0].dataset.fixed,'true');
+  assert.equal(parent.children[0].children[0].children[1].textContent,'事件视界是不可返回的边界。');
+  assert.equal($('panel').hidden,true);assert.equal(f.commands.length,0);
+  assert.doesNotMatch(bubbleText(parent.children[0]),/DSH|核对|建议|SDK/);
+  f.step(20000);assert.equal(parent.children.length,1);
+});
+test('real content bubble is exact-current only; private result and stale receipt never leak',()=>{
+  const f=fixture(),{$}=f,parent=$('task-briefs');
+  f.observe(plainOfficialState(['accepted','reply'],'密码 fictional-password'));
+  assert.equal(parent.children.length,1);
+  assert.equal(parent.children[0].children[0].children[1].textContent,'答复已完成。');
+  assert.doesNotMatch(bubbleText(parent.children[0]),/密码|fictional/);
+  const other=fixture(),s=plainOfficialState(['accepted','reply'],'合成答复从此显示。');
+  s.dshTextTurn={...s.dshTextTurn,taskId:'f'.repeat(32)};
+  other.observe(s);assert.equal(other.$('task-briefs').children.length,0);
+  const exact=plainOfficialState(['accepted','reply'],'真实形状的合成答复。');
+  other.observe(exact);assert.match(bubbleText(other.$('task-briefs').children[0]),/合成答复/);
+  other.observe({...exact,replyRefreshPending:true,detail:'私有另一个旧结果'});
+  assert.doesNotMatch(bubbleText(other.$('task-briefs').children[0]),/合成答复|私有另一个/);
+  assert.equal(f.commands.length+other.commands.length,0);
+});
+test('content-only bubble styles retain same track, wrap body and shrink only visible X',()=>{
+  const css=read('pet-interaction.css');
+  assert.match(css,/\.pet-brief\[data-content-only=true\] \.pet-brief-title\{display:none\}/);
+  assert.match(css,/data-content-only=true\] \.pet-brief-summary\{[\s\S]*?-webkit-line-clamp:3/);
+  assert.match(css,/data-content-only=true\] \.pet-brief-x\{width:24px/);
+  assert.match(css,/#task-briefs\{--brief-height:50px/);
+});
+
+test('compact real controls keep original accessible targets and single native typed submission',()=>{
+  const f=fixture(),{$}=f;
+  const mode={...nativeMode,dshTextReceiver:'deepseek'};
+  f.observe(mode);f.click('summon');assert.equal(f.doc.body.dataset.plainRealText,'true');
+  assert.equal($('pet-keyboard').hidden,false);assert.equal($('voice').hidden,false);assert.equal($('pet-tasks').hidden,false);
+  assert.equal($('pet-keyboard').getAttribute('aria-label'),'键盘输入');
+  assert.match($('pet-tasks').getAttribute('aria-label'),/工作台/);
+  f.click('pet-keyboard');assert.equal($('panel').dataset.petView,'keyboard');
+  assert.equal($('keyboard-detail').hidden,true);assert.equal($('keyboard-close').hidden,true);
+  $('message').value='DSH 合成短文字';
+  $('message').listeners.input();
+  $('composer').onsubmit({preventDefault(){},isTrusted:true});
+  assert.equal(f.commands.length,1);
+  assert.equal(f.commands[0].detail.kind,'text');assert.equal(f.commands[0].detail.text,'DSH 合成短文字');
+  const css=read('pet-interaction.css');
+  assert.match(css,/plain-real-text=true\] #pet-shortcuts button:not\(\[hidden\]\)\{\s*width:32px;height:32px/);
+  assert.match(css,/plain-real-text=true\] #pet-shortcuts button > span\{display:none!important\}/);
+  assert.match(css,/plain-real-text=true\] #panel\[data-pet-view=keyboard\] \.input-line\{\s*height:34px/);
+  assert.match(css,/plain-real-text=true\] #panel\[data-pet-view=keyboard\] #send\{\s*width:24px;height:24px/);
+});
+test('official workbench focus only exact advertised capability and trusted click, no task payload',()=>{
+  const f=fixture(),{$}=f,mode={...nativeMode,dshTextReceiver:'deepseek'};
+  for(const forged of [{available:true,extra:true},{available:'yes'},null]){
+    f.observe({...mode,officialWorkbench:forged});f.click('summon');f.click('pet-tasks');
+    assert.equal(f.commands.length,0);
+  }
+  f.observe({...mode,officialWorkbench:{available:true}});
+  $('pet-tasks').onclick({isTrusted:false});assert.equal(f.commands.length,0);
+  $('pet-tasks').onclick({isTrusted:true});
+  assert.equal(f.commands.length,1);
+  assert.equal(f.commands[0].detail.kind,'official_workbench_focus');
+  assert.deepEqual(Object.keys(f.commands[0].detail),['kind']);
+  assert.equal($('panel').hidden,true);
+});
+test('explicit read-only actual-result replay is visibly disclosed and never enables workbench command',()=>{
+  const f=fixture(),s=plainOfficialState(['accepted','handoff','sdk_received','model_step','text_formed','reply']);
+  f.observe({...s,officialReplyVisualReplay:true});
+  assert.equal(f.doc.body.dataset.officialReplyVisualReplay,'true');
+  assert.equal(f.$('small-label').textContent,'本轮结果预览');
+  f.click('summon');f.click('pet-tasks');assert.equal(f.commands.length,0);
+});

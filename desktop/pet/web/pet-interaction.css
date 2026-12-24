@@ -129,3 +129,82 @@ body[data-appearance-reduce=true] .pet-brief{transition:none!important}
 #dsh-point-pair-images figure{min-width:0;margin:0}
 #dsh-point-pair-images figcaption{margin:0 0 4px;font-size:11px}
 #dsh-point-pair-images img:not([hidden]){display:block;width:100%;max-width:240px;height:auto;object-fit:contain}
+
+
+/* Real typed official reply: one literal short dialogue, no title/debug
+   chrome. Original shared fixed-height rising track and max-three remain. */
+.pet-brief[data-content-only=true] .pet-brief-main{padding:3px 6px 3px 8px;gap:0;min-height:0}
+.pet-brief[data-content-only=true] .pet-brief-title{display:none}
+.pet-brief[data-content-only=true] .pet-brief-summary{
+ display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;
+ white-space:normal;overflow-wrap:anywhere;line-height:1.2;font-size:12px;opacity:1}
+.pet-brief[data-content-only=true] .pet-brief-x{width:24px;min-width:24px;flex:0 0 24px;font-size:13px;padding:0;color:inherit;background:transparent;border:0;box-shadow:none}
+@media(max-height:350px){
+ .pet-brief[data-content-only=true] .pet-brief-main{padding:2px 5px}
+ .pet-brief[data-content-only=true] .pet-brief-summary{-webkit-line-clamp:2;font-size:11px}
+}
+
+
+/* Plain real text: original control targets in one quiet black-gold dock.
+   Labels remain in the DOM for accessible names; only captions are hidden. */
+body[data-plain-real-text=true] #pet-shortcuts{gap:4px}
+body[data-plain-real-text=true] #pet-shortcuts button:not([hidden]){
+ width:32px;height:32px;min-width:32px;min-height:32px;padding:4px;gap:0;
+ color:#e7ce99;background:#171410;border:1px solid #aa8f5e;border-radius:10px;
+ box-shadow:none
+}
+body[data-plain-real-text=true] #pet-shortcuts button > span{display:none!important}
+body[data-plain-real-text=true] #pet-shortcuts button svg,
+body[data-plain-real-text=true] #pet-shortcuts #voice .glass-glyph{
+ width:16px;height:16px;margin:0;padding:0;stroke-width:1.55;color:inherit
+}
+body[data-plain-real-text=true] #pet-shortcuts #voice[data-mic-state=on]{
+ color:#ffe1a3;background:#302417;border-color:#d8ac66
+}
+body[data-plain-real-text=true] #pet-shortcuts #stop{color:#eaba83;border-color:#b7805c}
+body[data-plain-real-text=true] #pet-shortcuts button:focus-visible{outline:2px solid #efd49d;outline-offset:1px}
+body[data-plain-real-text=true][data-official-reply-visual-replay=false] #small-label{display:none}
+
+/* Single line, not a small copy of the old conversation panel. The
+   original form, Enter/IME handling, accessible label, live status and
+   exact submission transport are unchanged. Click the keyboard icon or
+   Escape to close. Actual exceptional notices are still readable outside. */
+body[data-plain-real-text=true] #panel[data-pet-view=keyboard]{
+ width:min(286px,100%);max-height:none;background:transparent!important;
+ border:0!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important
+}
+body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #panel-scroll{padding:0;overflow:hidden}
+body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer{padding:0;margin:0}
+body[data-plain-real-text=true] #panel[data-pet-view=keyboard] :is(#composer label,#composer-status,#keyboard-receipt,#notice){
+ position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;margin:0;padding:0
+}
+body[data-plain-real-text=true] #panel[data-pet-view=keyboard] .input-line{
+ height:34px;min-height:34px;padding:0 3px 0 0;align-items:center;
+ background:#171410;border:1px solid #aa8f5e;border-radius:17px;box-shadow:none
+}
+body[data-plain-real-text=true] #panel[data-pet-view=keyboard] .input-line:focus-within{border-color:#efd49d}
+body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #message{
+ height:30px;min-height:0;min-width:0;flex:1;padding:0 8px;border:0;
+ background:transparent;color:#f6e3b9;font-size:13px;line-height:1.1
+}
+body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #message::placeholder{color:#c5ad7e}
+body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #send{
+ width:24px;height:24px;min-width:24px;min-height:24px;padding:0;margin:0;
+ color:#e7ce99;background:transparent;border:1px solid #aa8f5e;border-radius:50%;box-shadow:none
+}
+body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #send svg{width:15px;height:15px;stroke-width:1.55}
+body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #send:focus-visible{outline:2px solid #efd49d;outline-offset:1px}
+@media(forced-colors:active){
+ body[data-plain-real-text=true] #pet-shortcuts button:not([hidden]),
+ body[data-plain-real-text=true] #panel[data-pet-view=keyboard] :is(.input-line,#send){background:ButtonFace;color:ButtonText;border-color:ButtonText}
+ body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #message{color:CanvasText}
+ body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #message::placeholder{color:GrayText}
+}
+
+body[data-plain-real-text=true] .pet-brief[data-content-only=true]{
+ color:#f6e3b9;background:#171410;border-color:#aa8f5e;box-shadow:none;
+}
+body[data-plain-real-text=true] .pet-brief[data-content-only=true][data-fixed=true]{border-color:#cba46d}
+@media(forced-colors:active){
+ body[data-plain-real-text=true] .pet-brief[data-content-only=true]{color:CanvasText;background:Canvas;border-color:CanvasText}
+}

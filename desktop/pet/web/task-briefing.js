@@ -412,6 +412,52 @@
     return chars.slice(0,28).join('')+(chars.length>28?'…':'');
   }
 
+  // Current real ordinary text (including the paired official Desktop).
+  // No extra Host marker is needed: the existing current Host already
+  // declares its actual receiver, typed-only mode and contradictory modes.
+  function plainRealText(s){
+    return s?.dshTextOnly===true&&s.dshTextReceiver==='deepseek'&&
+      s.dshTeamMode!==true&&s.dshPreview==null&&s.continuousVoice==null&&
+      !['dshNaturalTurn','dshNaturalTeamFixture','dshTeamTurn','dshNaturalScopeRequestFixture','dshScopeRequest'].some(k=>Object.hasOwn(s,k));
+  }
+  function plainRealReplyText(s,f=textFact(s)){
+    const actual=textFact(s),prefix='DSH 文字建议 · ';
+    if(!plainRealText(s)||!actual?.events||!f?.events||actual.status!=='reply'||
+       f.taskId!==actual.taskId||f.revision!==actual.revision||f.turn!==actual.turn||f.status!=='reply'||
+       typeof s.detail!=='string'||s.detail.length>16384)return '';
+    const restart='本机 DSH 对话进程已重启，未接续之前的对话。\n';
+    const body=s.detail.startsWith(restart)?s.detail.slice(restart.length):s.detail;
+    return body.startsWith(prefix)?body.slice(prefix.length).trim():'';
+  }
+  function plainRealResultPreview(s,f=textFact(s)){
+    const raw=plainRealReplyText(s,f);
+    if(!safeNaturalNoticeText(raw))return '';
+    // Literal, bounded current-window text only. Remove superficial bold
+    // markup so this is a conversational bubble, not a rendered document.
+    const body=raw.replace(/\*\*([^*\r\n]{1,120})\*\*/gu,'$1').replace(/\s+/gu,' ').trim();
+    const chars=Array.from(body);
+    return chars.slice(0,64).join('')+(chars.length>64?'…':'');
+  }
+  function plainRealFacts(s,f){
+    if(!plainRealText(s))return [];
+    if(!f?.events){
+      const actual=project(s);
+      return actual?.status==='paused'?[{...actual,plainText:true}]:[];
+    }
+    // One genuine accepted task hint, then only a genuinely observed
+    // terminal text result. Preserve the earlier actual lifetime if it
+    // was already displayed; do not replay six technical milestones.
+    const labels={
+      waiting:['text-wait','正在处理',['正在处理你的问题…',false]],
+      reply:['text-reply','答复已完成',['答复已完成。',true]],
+      failed:['text-failed','未取得答复',['这次没有取得完整答复，可能已发送。',true]]
+    };
+    const [status,title,description]=labels[f.status];
+    const event=f.status==='waiting'?f.events[0]:f.events.at(-1);
+    return [{...make('dsh',f.taskId,f.revision,status,title,description),
+      turn:f.turn,eventSeq:event.sequence,plainText:true}];
+  }
+
   function projectFacts(snapshot){
     if(snapshot&&Object.hasOwn(snapshot,'dshNaturalTurn')&&!declaredNaturalSource(snapshot)){
       // A contradictory natural marker is not a legacy generic text turn.
@@ -423,6 +469,7 @@
       return naturalFacts(snapshot,textFact(snapshot));
     if(snapshot&&Object.hasOwn(snapshot,'dshNaturalTeamFixture')&&expectedTeamSource(snapshot)!==voiceTeamSource)return [];
     const f=textFact(snapshot);
+    if(plainRealText(snapshot))return plainRealFacts(snapshot,f);
     let request=null;
     if(snapshot&&Object.hasOwn(snapshot,'dshNaturalScopeRequestFixture')){
       if(!expectedScopeRequestSource(snapshot))return [];
@@ -626,6 +673,7 @@
         key:r.key,kind:r.kind,taskId:r.taskId,revision:r.revision,ordinal:r.ordinal,
         ...(r.turn!==undefined?{turn:r.turn}:{}),
         ...(r.eventSeq!==undefined?{eventSeq:r.eventSeq}:{}),
+        ...(r.plainText===true?{plainText:true}:{}),
         ...(r.team===true?{team:true,teamSource:r.teamSource,...(r.childId?{childId:r.childId}:r.teamTaskId?
           {teamTaskId:r.teamTaskId,teamTaskRevision:r.teamTaskRevision}:{})}:{}),
         remainingMs:r.fixed?null:Math.max(0,r.left),
@@ -775,7 +823,7 @@
     }
     return lines.join('\n');
   }
-  const api=Object.freeze({create,textFact,naturalTextFact,naturalResultPreview,safeNaturalNoticeText,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
+  const api=Object.freeze({create,textFact,plainRealText,plainRealReplyText,plainRealResultPreview,naturalTextFact,naturalResultPreview,safeNaturalNoticeText,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.XukongTaskBriefing=api;
 })(globalThis);

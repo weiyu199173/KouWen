@@ -221,6 +221,7 @@
   // those controls keep their read-only/presentation contract.
   const split=!!document.querySelector?.('#pet-shortcuts');
   let petView='detail', shortcuts=false, stopVisible=false;
+  let plainRealMode=false, plainTextView=null, officialWorkbenchAvailable=false;
   let appearanceReturn='detail';
   const briefModel=split?window.XukongTaskBriefing?.create({ttl:8000,manualAdmission:true}):null;
   let listSignature='', queuedBriefs=0, shownTask=null, observationSequence=0;
@@ -385,7 +386,7 @@
     $('task-bound-summary').hidden=owner==='current';
     put('task-bound-summary',owner==='current'?'':text);
     paintTeamDetail(owner==='current'&&proof?.team&&(!card||card.team&&card.teamSource===proof.team.source&&sameTextTurn(card,proof.team))?proof.team:null,card);
-    paintSdkProgress(owner==='current'&&petView==='detail'&&!$('panel').hidden&&proof?.sdkObservation&&!sameDsh(proof.sdkObservation,sdkDetailStopVeto)&&
+    paintSdkProgress(!plainRealMode&&owner==='current'&&petView==='detail'&&!$('panel').hidden&&proof?.sdkObservation&&!sameDsh(proof.sdkObservation,sdkDetailStopVeto)&&
       (!card||sameTextTurn(card,proof.sdkObservation))?proof.sdkObservation:null);
     const meter=$('natural-budget-detail');
     if(meter){
@@ -420,7 +421,10 @@
     $('voice').hidden=!shortcuts&&!voiceActive&&!dockVoice;
     $('pet-tasks').hidden=localRecognition||!shortcuts&&!queuedBriefs&&!stopVisible;
     $('stop').hidden=!stopVisible;
-    put('pet-task-count',queuedBriefs?('任务 '+queuedBriefs):'任务');
+    const tasks=$('pet-tasks');
+    const taskName=plainRealMode?(officialWorkbenchAvailable?'打开官方工作台':'工作台（请手动切换）'):'任务面板';
+    tasks.setAttribute('aria-label',taskName);tasks.setAttribute('title',taskName);
+    put('pet-task-count',plainRealMode?'工作台':(queuedBriefs?('任务 '+queuedBriefs):'任务'));
     if($('summon').setAttribute)$('summon').setAttribute('aria-expanded',String(shortcuts||!$('panel').hidden));
     $('voice-card').hidden=(!$('panel').hidden&&petView==='detail')||(!$('voice-card-text').textContent);
   }
@@ -437,6 +441,12 @@
   }
   function showMode(mode,focus=true){
     if(!split){panel(true,focus);return;}
+    if(plainRealMode&&(mode==='tasks'||mode==='detail')){
+      // No verified official navigation transport is enabled in this build.
+      // Never replace that missing action with our old technical task window.
+      if(!$('panel').hidden&&(petView==='tasks'||petView==='detail'))panel(false,false);
+      notice('请手动切换到官方工作台查看会话。');return;
+    }
     if(mode==='settings'&&['awaiting_approval','stopping'].includes(phase)){mode='detail';}
     detailCardKey=null;paintBoundDetail();
     const old=petView;
@@ -471,6 +481,14 @@
   const bubbleTitle=c=>c.status.startsWith('natural-')?
     c.title+(briefGoal(c)?'：'+briefGoal(c):''):briefTitle(c);
   function bubbleSummary(c){
+    if(c.plainText){
+      if(c.status==='text-reply')return c.current&&sameTextTurn(c,plainTextView)?
+        plainTextView.preview||'答复已完成。':'答复已完成。';
+      if(c.status==='text-failed')return '这次没有取得完整答复，可能已发送。';
+      if(c.status==='paused'||c.status==='revoked')return '已结束本次等待，已发送的请求可能仍在处理。';
+      if(c.status==='text-wait'&&sameTextTurn(c,plainTextView)&&plainTextView.status!=='waiting')return '已收到你的问题。';
+      return '正在处理你的问题…';
+    }
     // These few literal characters are ephemeral current detail text. They
     // do not become a persistent or old brief record, task history, or a
     // claim of an externally verified outcome.
@@ -532,6 +550,7 @@
   function inspectCard(key){
     const card=briefModel?.select(key);
     if(!card)return;
+    if(card.plainText){notice('请手动切换到官方工作台查看会话。');return;}
     if(card.current){showMode('detail',false);detailCardKey=card.key;paintBoundDetail();focusReadout();return;}
     const persisted=shownHistory()?.records.find(r=>sameHistoryRecord(card,r));
     if(persisted){inspectHistory(persisted.key);return;}
@@ -571,11 +590,14 @@
           if(birth===undefined)continue;
           const key=c.key,item=document.createElement('article');
           item.className='pet-brief';item.dataset.briefKey=key;item.dataset.fixed=String(c.fixed);
-          const main=document.createElement('button');main.type='button';main.className='pet-brief-main';
+          item.dataset.contentOnly=String(c.plainText===true);
+          const main=document.createElement(c.plainText?'div':'button');
+          if(!c.plainText)main.type='button';
+          main.className='pet-brief-main';
           const title=document.createElement('strong');title.className='pet-brief-title';
           const summary=document.createElement('span');summary.className='pet-brief-summary';
           main.append(title,summary);
-          main.onclick=e=>{if(e.isTrusted)inspectCard(key)};
+          if(!c.plainText)main.onclick=e=>{if(e.isTrusted)inspectCard(key)};
           const close=document.createElement('button');close.type='button';close.className='pet-brief-x';
           close.textContent='×';close.setAttribute('aria-label','关闭简报，不取消任务');
           close.onclick=e=>{if(e.isTrusted){briefModel.dismiss(key,performance.now());paintBriefs()}};
@@ -591,7 +613,7 @@
           row.fixed=c.fixed;row.item.dataset.fixed=String(c.fixed);
           row.progress=c.progress;structural=true;
         }
-        const label=bubbleTitle(c),summary=bubbleSummary(c);
+        const label=c.plainText?'':bubbleTitle(c),summary=bubbleSummary(c);
         if(row.title.textContent!==label){row.title.textContent=label;structural=true;}
         if(row.summary.textContent!==summary){row.summary.textContent=summary;structural=true;}
       }
@@ -723,6 +745,10 @@
     const fact=window.XukongTaskBriefing.textFact(snapshot);
     nativeTextFact=fact&&fact.turn>=nativeTextHigh?fact:null;
     if(nativeTextFact)nativeTextHigh=nativeTextFact.turn;
+    if(window.XukongTaskBriefing?.plainRealText?.(snapshot)&&nativeTextFact?.events){
+      plainTextView={taskId:nativeTextFact.taskId,revision:nativeTextFact.revision,turn:nativeTextFact.turn,
+        status:nativeTextFact.status,preview:window.XukongTaskBriefing.plainRealResultPreview(snapshot,nativeTextFact)};
+    }else plainTextView=null;
     // A real Host read racing publication may intentionally return an
     // empty refresh fact for this exact identity. Keep the private label
     // out of view, but let the *same turn* restore it on the next good read.
@@ -752,7 +778,7 @@
     if(briefModel)briefModel.reset();
     shownTask=false;
     detailEvidence=null;
-    nativeTextFact=nativeTextSummary=pendingTextBrief=null;
+    nativeTextFact=nativeTextSummary=pendingTextBrief=null;plainTextView=null;officialWorkbenchAvailable=false;
     persistedHistory=null;clearHistoryPage();
     if(split){$('task-history-detail').hidden=true;put('task-history-detail','');paintBriefs();}
   }
@@ -762,6 +788,16 @@
       else showMode('keyboard');
     }};
     $('pet-tasks').onclick=e=>{if(e.isTrusted){
+      if(plainRealMode){
+        if(officialWorkbenchAvailable&&!document.hidden&&document.hasFocus()){
+          // Explicit user control, only after the actual Host advertises
+          // this narrow capability; no target, task or provider in payload.
+          command('official_workbench_focus',{},outcome=>{
+            if(outcome!=='accepted')notice('未确认打开工作台，请手动切换。');
+          });
+        }else notice('请手动切换到官方工作台查看会话。');
+        return;
+      }
       if(petView==='tasks'&&!$('panel').hidden)panel(false,true);
       else showMode('tasks');
     }};
@@ -1186,7 +1222,14 @@
     if(!Object.hasOwn(s,'phase')){dockVoice=null;drawDockVoice();return false;}
     const p=typeof s.phase==='string' && Object.hasOwn(aliases,s.phase)?aliases[s.phase]:s.phase;
     if(typeof p!=='string'||!Object.hasOwn(phases,p)){dockVoice=null;drawDockVoice();return false;}
-    window.XukongTaskReview?.draw(s.taskReview);
+    plainRealMode=window.XukongTaskBriefing?.plainRealText?.(s)===true;
+    const workbench=s.officialWorkbench;
+    officialWorkbenchAvailable=plainRealMode&&workbench!==null&&typeof workbench==='object'&&
+      Object.keys(workbench).length===1&&Object.hasOwn(workbench,'available')&&workbench.available===true;
+    document.body.dataset.plainRealText=String(plainRealMode);
+    document.body.dataset.officialReplyVisualReplay=String(s.officialReplyVisualReplay===true&&plainRealMode);
+    if(plainRealMode&&!$('panel').hidden&&(petView==='tasks'||petView==='detail'))panel(false,false);
+    window.XukongTaskReview?.draw(plainRealMode?null:s.taskReview);
     window.XukongTaskReview?.drawVision?.(s.visionReview,command);
     const id=typeof s.taskId==='string'||Number.isSafeInteger(s.taskId)?s.taskId:null;
     // Missing or invalid authority never reuses the last displayed revision.
@@ -1245,7 +1288,8 @@
     const readOnly=readOnlyQuery(s,p,id);
     drawMonitorStop(s,p,id);
     const label=readOnly?.label||(projected?projected.label:phases[p][0]);
-    const d=(projected?.ignoreDetail?'':short(s.detail,4000).trim())||projected?.fallback||phases[p][1];
+    const plainReply=plainRealMode?window.XukongTaskBriefing.plainRealReplyText(s):'';
+    const d=(projected?.ignoreDetail?'':plainReply||short(s.detail,4000).trim())||projected?.fallback||phases[p][1];
     const taskChanged=phase!==p||taskId!==id;
     const focused=document.hasFocus()?document.activeElement:null;
     const focusWasInside=$('panel').contains(focused);
@@ -1266,11 +1310,13 @@
     if(['awaiting_approval','stopping'].includes(p)&&!$('appearance-settings').hidden)
       setAppearanceOpen(false,false);
     $('appearance-open').hidden=['awaiting_approval','stopping'].includes(p);
-    taskChip=p==='idle'?'虚空叩问':(readOnly?.chip||projected?.chip||label);
+    taskChip=s.officialReplyVisualReplay===true&&plainRealMode?'本轮结果预览':p==='idle'||plainRealMode?'虚空叩问':(readOnly?.chip||projected?.chip||label);
     target=Number.isFinite(s.x)&&Number.isFinite(s.y)?{x:s.x,y:s.y}:null;place();buttons();
     if(split){
-      put('keyboard-receipt',p==='idle'?'':short(label+'：'+d,130));
-      $('keyboard-detail').hidden=p==='idle'&&!dshTask;
+      put('keyboard-receipt',plainRealMode?(p==='thinking'?'正在处理你的问题…':p==='done'?'答复已完成。':p==='error'?'这次没有取得完整答复。':''):
+        p==='idle'?'':short(label+'：'+d,130));
+      $('keyboard-detail').hidden=plainRealMode||(p==='idle'&&!dshTask);
+      $('keyboard-close').hidden=plainRealMode;
       // Only the original exact text-submission focus proof can move the
       // user's keyboard editor to local approval detail. A background
       // task never steals focus or exposes a successor's private approval.
@@ -1348,7 +1394,11 @@
     drawReminder(null,false);
   };
   function updateComposerButtons() {mockElements();drawDraft()}
-  function composerStatus(text, specific=false) {reviewHint=specific;put('composer-status',text)}
+  function composerStatus(text, specific=false) {
+    reviewHint=specific;put('composer-status',text);
+    if(plainRealMode&&text&&(specific||/^(?:请先|先撤回|未|确认超时|已收到文字，但)/u.test(text)))
+      notice(text);
+  }
   function invalidateReviewHint() {
     reviewContext={};
     if(reviewHint)composerStatus(rejectedText);
@@ -1816,10 +1866,13 @@
     else if(focus)$('appearance-open').focus({preventScroll:true});
   }
   $('appearance-open').onclick=e=>{
-    if(e.isTrusted&&!$('appearance-open').hidden&&!$('panel').hidden)
-      setAppearanceOpen($('appearance-settings').hidden);
+    if(e.isTrusted&&!$('appearance-open').hidden&&!$('panel').hidden){
+      const show=$('appearance-settings').hidden;
+      setAppearanceOpen(show);
+      if(!show&&plainRealMode&&petView==='detail')panel(false,true);
+    }
   };
-  $('appearance-done').onclick=e=>{if(e.isTrusted)setAppearanceOpen(false)};
+  $('appearance-done').onclick=e=>{if(e.isTrusted){setAppearanceOpen(false);if(plainRealMode&&petView==='detail')panel(false,true);}};
   $('appearance-reset').onclick=e=>{
     if(!e.isTrusted)return;
     preferences={...defaults};applyAppearance(true);put('appearance-status','已恢复默认外观。');
