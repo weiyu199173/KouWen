@@ -48,3 +48,18 @@ node --test desktop/pet/tests/test_native_voice_team_history_briefs_independent.
 这不是要求第四条气泡同时出现。所需旧root+新task+新root合计恰3；原共轨 birth 要从最高fixed+58=174起，174+distance174>max290，非固定前序无法生入，终态仍受原顺序门阻塞并永久排队。用户已认可不能为显示新终态而自动淘汰旧fixed。
 
 另唯一获准双X对照：再明确 X 剩余旧root rev1，推进54秒，实际只剩新task-complete rev2 fixed Y=-116；队列仍3、新root仍不可见、派发命令0。由此不是旧固定全满而是固定区低位空洞几何死锁。主控指示主线窄修原共享队列；不能靠擅自关闭当前或旧提示、降≤3/真实顺序、提前终态伪造来绕过。正式独立 Node 测试保留原断言及精确 blob，待修后对原11组复验；不动用户原生窗口。 
+
+## 最窄共享队列修复后的精确独立复验
+
+最终受测 `d4d39446e5527b76325ccaf7d02ceacec7ef346d`（tree `9b391bba` 开头）。精确公开 compare 只修改原共享 briefing/projector、renderer 和其原专项测试，原 SQLite 与 Host 仍为上述 b5debdd7/f2492b2f。新 production blob：
+- task-briefing.js `f9ea2d2647aedf18b6e79bc816f8054e729d228d`
+- pet.js `6452f4be6c0969794d266a2f92e18783ee0dfdba`
+
+独立从新精确 Git archive 复验原冻结测试（Python a75126ef、Node 71e4b328，不改验收阈值）**11/11 PASS**（SQLite4/4 0.022s；Node7/7 186.8ms；0 fail/skip），原唯一 X 真红正常通过。另在同一原真实 split-DOM 测试的局部诊断加保留节点/坐标/queue/0commands 显式断言，定向 **1/1 PASS**（71.1ms）；已将原断言与加强断言一起冻结 `7e5ca0cd1959fbb9cbd5e953117493ddc2df1442`，增强 blob `b4831369ae2affb5d8237fdff9dd8a41609b8975` 与实际定向执行文件逐字相同。
+
+同一根两修订在实际原DOM中的固定简报：
+- 用户 X 前：旧 task rev1 Y=0、旧 root rev1 Y=-58、新 task rev2 Y=-116；3 fixed、3 waiting、0命令。
+- 只手动 X 最早旧 task 后：旧 root Y=-58、新 task Y=-116 **原 DOM 节点及位置完全不变**，真正可用的低位 Y=0 显示本轮 root rev2 完成；3 fixed、2 waiting、0命令。未显示的两个前序仍在队列，不丢失、未假装过去或提前完成。
+- 点击旧固定进入原正确历史 rev1/turn1，点击新固定进入 exact rev2/turn2 详情与官方 task-1 所见/当前账本修订3；X不取消任务、不执行或发命令，原2修订记录仍在。无第四条、无自动关闭固定、无改变常规临时动效。
+
+本修复极窄：仅既有待显示前序临时的原 full route 被当前固定区永久几何阻断，且本 same-group 实际固定终态有真实安全空槽，才允许该真实固定递补；不排除/清除前序临时，不扩任意工作源/模型权限。旧普通文字、旧 strict 2/2/real 历史与新0/0普通措辞、1/1确证均通过原独立合同。A 的同码实际锁 SDK → 原Host/SQLite → 原pet脚本 test-DOM 另有原线证据，B这11+1不混加。仍不是原生物理GUI、真人声学、真实模型/费用或正式Team上线验收。
