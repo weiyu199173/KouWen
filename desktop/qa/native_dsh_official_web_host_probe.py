@@ -69,6 +69,7 @@ class ModelReceiver(BaseHTTPRequestHandler):
 
 class OriginalSourceWeb(NativeDirectAudio):
     node=None;cli=None
+    fixture_root_parent="/dev/shm"
 
     def prepare(self,*,hold):
         # Original actual synthetic Capture, quiet gate, fake ordinary ASR
@@ -77,7 +78,7 @@ class OriginalSourceWeb(NativeDirectAudio):
         self.assertIs(type(self.h.dsh),DshGateway)
         self.assertFalse(self.access.real)
         self.assertEqual(self.access.max_turns,1)
-        self.root=Path(self.enterContext(TemporaryDirectory(prefix="kw-host-web-proof-",dir="/dev/shm")))
+        self.root=Path(self.enterContext(TemporaryDirectory(prefix="kw-host-web-proof-",dir=self.fixture_root_parent)))
         for name in ("home","dsh-home","workspace","cache","config","data"):
             (self.root/name).mkdir(mode=0o700)
         self.report_file=self.root/"host-proof.json"
@@ -226,8 +227,7 @@ class OriginalSourceWeb(NativeDirectAudio):
         self.assertEqual(self.access.report()["messages_attempted"],0)
         self.assertEqual(self.srv.model_calls,[]) # the old relay is NOT the Web fixture wire
 
-    def test_original_source_host_one_official_web_session(self):
-        self.prepare(hold=False);self._submit_complete_source()
+    def _completed_proof(self):
         self.assertTrue(self._wait_source(lambda:self.session.view()["naturalReplies"]==1),
                         self.access.termination_diagnostics())
         view=self.session.view();state=self.h.snapshot();p=self._proof()
@@ -241,6 +241,11 @@ class OriginalSourceWeb(NativeDirectAudio):
         self.assertEqual((self.model.attempts,self.model.validated,self.model.rejected),(1,1,0))
         self.assertTrue(_unauthenticated_rejected(p["origin"]))
         self.assertEqual(self.access.report()["completed_text"],1)
+        return p
+
+    def test_original_source_host_one_official_web_session(self):
+        self.prepare(hold=False);self._submit_complete_source()
+        self._completed_proof()
         self._close_known()
         print(json.dumps(dict(case="same_official_web_session",completeSource=True,hostAccepted=1,
             hostReply=1,sameTaskAndRequest=True,officialListed=True,actualFollowTerminal=True,
