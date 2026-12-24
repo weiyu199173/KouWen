@@ -423,11 +423,25 @@
     // ticket again. A later card is not held for a whole preceding lifetime:
     // as soon as the actual moving geometry clears the birthplace it enters.
     while(!hold&&v.next&&v.visible.length<3){
-      const birth=birthPosition(v.next);
+      let candidate=v.next,birth=birthPosition(candidate),blocked=false;
+      if(birth===null&&!candidate.fixed&&v.blockedFixed&&!reduced){
+        // Only a permanently obstructed full trajectory, not an ordinary
+        // transient collision: the existing fixed cards do not disappear or
+        // move, so waiting cannot make this birthplace traversable. An
+        // actual vacant lower fixed position may show the already-observed
+        // later fixed event of this exact turn. Earlier milestones stay in
+        // the queue at their original lifetime, never silently evicted.
+        const origin=Math.max(0,...[...briefNodes.values()].filter(r=>r.fixed).map(r=>r.rise+m.step));
+        if(origin+m.distance>m.max+.00001){
+          const parking=birthPosition(v.blockedFixed);
+          if(parking!==null){candidate=v.blockedFixed;birth=parking;blocked=true;}
+        }
+      }
       if(birth===null)break;
-      const key=v.next.key;
+      const key=candidate.key;
       planned.set(key,birth);
-      if(!briefModel.admit(key,now)){planned.delete(key);break;}
+      const admitted=blocked?briefModel.admitBlockedFixed(key,now):briefModel.admit(key,now);
+      if(!admitted){planned.delete(key);break;}
       v=briefModel.view(now,{hold});reconcile(v.visible);
     }
     const hidden=!$('panel').hidden||v.visible.length===0;
