@@ -55,6 +55,7 @@ class FixtureControlParentOwner:
         self._authorized=True
         self._mute_requested=False
         self._resume_ticket=None
+        self._resume_kind=None
         self._stop_confirmed=False
         self._version=0;self._last=None
         stamp=self._claim()
@@ -163,6 +164,7 @@ class FixtureControlParentOwner:
                             and request.action=="resume_microphone")):
                 return None
             self._resume_ticket=object()
+            self._resume_kind="strip" if type(request) is ResumeMicrophone else "top"
             return self._resume_ticket  # request only; NEVER starts a source
 
     def accept_resume(self,ticket,source,token):
@@ -171,8 +173,17 @@ class FixtureControlParentOwner:
                     or not self._released() or source is self._source or token is self._token
                     or self._operation() is None or not self._mock_source_current(source,token)):
                 return False
+            # Revalidate the exact requesting presentation lifetime too. An
+            # original retired top/strip does not revive on leave-and-return
+            # or become the other presentation after operation completion.
+            if self._resume_kind=="top":current=self.projection.read_state()
+            elif self._resume_kind=="strip":current=self.projection.read_notice()
+            else:return False
+            if (current is None or current.microphone!="resuming" or current.release_known is not True
+                    or not self._released() or not self._mock_source_current(source,token)):
+                return False
             self._source,self._token=source,token
-            self._resume_ticket=None;self._mute_requested=False
+            self._resume_ticket=self._resume_kind=None;self._mute_requested=False
             return True
 
     def _stop_exact(self):
@@ -192,7 +203,7 @@ class FixtureControlParentOwner:
             if (type(request) is not TakeoverAction or request.action!="stop_operation"
                     or not self.projection.validates(request)):
                 return False
-            self._resume_ticket=None  # pending source admission never survives Stop
+            self._resume_ticket=self._resume_kind=None  # pending source admission never survives Stop
             stopped=self._stop_exact()
             if stopped and not self._mute_requested:
                 if self._source.standby(self._token) is not True:
@@ -206,9 +217,12 @@ class FixtureControlParentOwner:
         """
         with self._lock:
             if not self._authorized:return False
-            self._authorized=False;self._resume_ticket=None
-            self._source.stop("withdrawn")
-            return self._stop_exact()
+            self._authorized=False;self._resume_ticket=self._resume_kind=None
+            # Do not put an admitted operation's existing Stop behind a
+            # speech driver/callback that may stall. Release remains a
+            # separate, explicitly unconfirmed-until-proven lifecycle.
+            try:return self._stop_exact()
+            finally:self._source.stop("withdrawn")
 
     def consume_retired(self,source,token):
         """Explicit fixture worker checkpoint, never source's sync I/O callback."""

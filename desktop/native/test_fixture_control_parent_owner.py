@@ -91,7 +91,12 @@ class FixtureParentOwnerContract(unittest.TestCase):
             self.assertGreater(state.serial,muted.serial)
             self.assertEqual(state.microphone,"recording")
             self.assertIsNone(c.begin_resume(request))
-            self.assertTrue(c.withdraw_parent())
+            original_stop=s2.stop
+            def stop_after_task_veto(reason="withdrawn"):
+                self.assertTrue(self.withdrawn())
+                return original_stop(reason)
+            with patch.object(s2,"stop",side_effect=stop_after_task_veto):
+                self.assertTrue(c.withdraw_parent())
             self.assertFalse(c.withdraw_parent())
             self.assertTrue(s2.join(2))
             self.assertIs(s2.release_known,True)
@@ -99,6 +104,24 @@ class FixtureParentOwnerContract(unittest.TestCase):
             self.assertIsNone(c.projection.read_state())
             self.assertIsNone(c.projection.read_notice())
             self.assertFalse(c.accept_resume(ticket,s2,t2))
+
+    def test_observed_visual_loss_rejects_old_pending_resume_even_after_return(self):
+        deadline=min(self.scope.active_until,time.monotonic()+10.)
+        with self.controlled_mic(deadline) as (d1,s1,t1,e1):
+            self.actual_claim()
+            c=self.owner(s1,t1,deadline)
+            muted=self.mute(c,s1,t1)
+            ticket=c.begin_resume(TakeoverAction(muted,"resume_microphone"))
+            self.assertIsNotNone(ticket)
+            self.open=False  # old visual owner has lost its current witness
+            self.assertIsNone(c.projection.read_state())
+            self.open=True
+            self.assertIsNone(c.projection.read_state())  # old native binding permanently retired
+        with self.controlled_mic(deadline) as (d2,s2,t2,e2):
+            # A test source is explicitly opened by this test and cleaned by
+            # its context. The old owner must not adopt it using its old ticket.
+            self.assertFalse(c.accept_resume(ticket,s2,t2))
+            self.assertTrue(c.withdraw_parent())
 
     def test_actual_scripted_release_failure_blocks_resume_not_exact_stop(self):
         deadline=min(self.scope.active_until,time.monotonic()+10.)
