@@ -17,3 +17,11 @@
 - 原版官方 [Desktop源码说明](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.3.0-rc.4/apps/desktop/README.md)与独立锁包审查：桌面为 Electron 原生壳+完整 Web 客户端，Desktop profile独立官方Host私有连接、原官方资源；已存在官方应用/Host和插件管理、真实SessionController。原 `dsh://open` 聚焦已运行应用，不等价于指定会话；正式通过受信插件（安装、版本、能力明示批准）用实际 `ctx.sessionController.create/prompt/follow`、客户端 `ctx.uiWorkspace.openSession` 真 returned id，球只发有界当前cap/任务事件，绝不获取owner cookie。官方cancel仅请求取消当前turn/保队列，不能替代原撤权/清退。用户直接官方工作台功能保留，叩问委托逐session约束provider、工具、预算与动作。
 
 下一验收：独立官预览包版本/完整性核对、真实原版完整Desktop启动与正常退出→原球/原Host合成完整目标通过最小受信插件进入同实际会话→官方真实UI列表、对话、原回执及旧Stop否决→另获本人明示服务/数据/设备范围批准后真人同委托闭环。原CORE 56项/R7、2.2/2.3、Live延期与原视觉均不降。
+
+## 05:43 开源与实际官包补证
+
+负责人确认叩问为开源项目：先实现独立 MIT DSH 插件，使用官方公开扩展接口，避免长期维护 DSH fork 或替代官方更新机制。通用成熟能力将来经独立复现、安全/兼容审查后可考虑官方 PR（不是本轮提交外部PR或授权变更官方仓库）。产品自身能力及个性角色仍由叩问维护。
+
+C实际从前述官方develop地址只下载一次 AppImage，60.62s，411320769 bytes，SHA512 hex `08016a7678625a02b691cdc0ca8a6835b361a744697c986bdde653df98bd58f9cd8533865b4ff2e5ccb0e28ee382f6682b3a5e688eef1ee8ec85480476f014e0` 与官方公开feed完全匹配；HEAD develop/nightly 均200，无重定向、同长度/ETag。此为官方0.4.0-alpha.1 Linux x64预览包来源与传输完整性，不是已实际启动、OS签名或正式稳定下载，也未涉及用户机安装。后续仅隔离检查包内确切版本与官方profile，再做同版本合成插件联调。
+
+实际同版本官方源码 [desktop-host](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-alpha.1/apps/desktop-host/src/index.ts) e38d10c84a0e01672371b20ed9d50c6990a06208：通过Electron IPC接受私密启动凭据，从官方安装runtime及外部desktop profile运行原Host；[profile.ts](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.4.0-alpha.1/packages/boot/app-boot/src/profile.ts) 11cc5d711a233d5211eb796e5c5ddcaca2967331：保留现有 `cordis.patch.yml` 并在原官方 bundle 后加载。独立插件首验按新版本实际包，不修改原版壳或复用私人凭据；云端有真实rc4源码checkout但未安装依赖、未构建，重构建已暂停。
