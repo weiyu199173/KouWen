@@ -12,3 +12,54 @@
 - 保留旧历史/真假 Team 归一、文字默认、延迟观察、排版与原任务状态；新增纯原SQLite多页、原Host及私有HTTP明确scope/one-shot、原JS模拟DOM的验收，不需求 SDK 锁包、真实GUI、麦和API。若唯一恢复失联则保全精确已做代码及未验范围。
 
 设计冻结，后续填写实际候选/回归/独立证据。
+
+
+## 实现与精确实际软件证据
+
+独立最终受测源码 `a3b8d303a4cc5c6d664a80c9c85d93bbc11e50c7`，tree `0ba9079ecd0c7ab66467cfeb00bad117d59c1f04`，逐字同本机受测 commit `22a5bf8e66f0df28260c2b486c170523fd477062`。原基线后四提交（设计、两源码、最终UI/测试），仅以下九源码/测试及本档，未合 main。额度/云中断前实际测试已完成且 branch ref 非强制更新；恢复后以原 GitHub create_tree 精确 hash 和逐 blob 回读确认，不重新冒充新运行。第一次构造远端树漏了 task-briefing.js 未换行的最后一行，精确 tree 校验拒绝、没有创建错误提交或更新 ref；只修传输尾行并得到完全相同树，保留可核源。 
+
+| 原路径 | 精确受测/远端 blob |
+|---|---|
+| desktop/assistant/task_history.py | f4a638a7e26979a2371e7677980c9d485ae50c2f |
+| desktop/assistant/test_task_history_pagination.py | 52c087161097f4c07020de6b115750711cff8cb8 |
+| desktop/host.py | be0ca4addef07a4dd950073b121875bc198e711f |
+| desktop/pet/tests/test_pet_split.cjs | a6dabe9b5e19fb1a78661be974bc68d60e319e53 |
+| desktop/pet/web/bridge.js | ee92fcbb822ca6248400323dce8e3fea494e0772 |
+| desktop/pet/web/index.html | 20c37c0c7b1bda9a8637d49ab21970f0208ec3cf |
+| desktop/pet/web/pet-interaction.css | 29b6ea4b100518de37bc7455f37ef5044adf677b |
+| desktop/pet/web/pet.js | f8f92f3e83fea80302cccbc5d903874ba706726b |
+| desktop/pet/web/task-briefing.js | f0f2109e5873181e32ac816062bafd220cd8df5c |
+
+恢复后主控最新 main `2f4baabbd208fc2d24087895d437e28a41b1ab8e`（真实 3ffa 首验仅到确认窗、未同意，零模型/设备；不重新启动）；从73dea到它六提交、六路径与本候选九源码/测试零交集。不能用本档覆写 main 其他记录，主控仍需审核实际合并树。源码保存及实际回归无新SDK或软件包安装、不碰真实档案/用户机/语音/屏幕/输入/API。
+
+### 实现边界
+
+- 原观察表不迁移、不增加字段/新表或任何原始内容。原每页最多20条与如实 hasMore，内部读取真实 ordinal 作严格 keyset，页内 local_no 安全整数且递减；第二及以后页由前一页 **实际内部锚** 改变，精确 SQL scope+epoch，读前锚真实存在且归属、读后在同 profile/current epoch 重核；异常行整页拒绝，不跳过。新增历史是**既有 DSH 观察账本全部可保存部分逐页可读**，不是已丢弃或未记录的完整历史，不包含完整对话/模型原文、旧外部效果或恢复执行。历史已“观察到进行中”仍未知；不恢复工作。
+- 实际原 Host 只保存最新链、上一显式页后续两个 opaque 一次游标及一个 pending；原最新轮询不自动翻页。相同 view/锚反复 poll token 稳定，消耗后不能复用旧 token；并发拒。新行在头部只改变最新展示，上一显式页的锚和 continuation 不移位。页读前后均校验 exact 原 assistant/project/epoch/clear_serial/view identity，旧期失效不复活。B 静审指出早期后端54e1f91570b19247a362e224df56ae8ec27788e6在独立页失败后仅消耗本 cursor、另一未用 latest 可能仍存，最终 Host 限定仅同一真实失败 view 立即整组退役（从不退继任）。
+
+- 私有 POST 只读 route 需要现会话 key、同本机 Origin/Host、确切数据字段、合理完整 JSON；拒整数/任意 SQL project/limit/offset/path、旧key与普通 command。现独立风险QA原“拒全部POST”类仍拒，包括此新增路；local-only识别的 explicit route 也拒，不绕过普通command权限。没有实际 model/provider/agent 入口，不给出设备或操作权限、Attempt、Stop、执行许可。Host 未观察到一页时不会虚构 continuation。同scope未消费的另一槽在离开本窗后仍可能有限存在 Host（客户端无权转发其他Project/epoch，退出窗不是新的 server 配置事件）；UI 清掉离开页/read identity，重新浏览只显示当前最新页且必须显式点击，如新最新链继续服务器会替换另一槽。这不是授权令牌，不应当作新操作准入。
+- 原 bridge 真受信点击发一次局部只读 POST，再同会话新 GET /api/state scope proof，旧scope或超时、不完整/反向页/非法游标拒并清 page/detail、只让普通最新轮询刷新（不自动再次“更早”POST）。原DOM 一页替换≤20；在任务 pane 中静止展示旧页不会被新 poll 尾随覆盖，点最近回当前最近列表。focus/visibility/关闭/转详情或设置/pane切换及 forgetObservation 清选择/pending/旧页；晚回复还必须同一对象、pane可见且实际 hasFocus。现原窗口 blur→endFocusLease→xukong-pet-focus-lost；重新聚焦没有独立自动旧页加载路径。真实桌面平台何时派发 GTK/WebKit focus 及鼠标/键盘/UI实际感受仍要本人在获准原小黑洞中看；本次只有真实原JS模拟DOM，不能把 test events 说成物理焦点。
+- 原 3 槽共轨/current/Stop、X 只dismiss，旧导入格式/Team真源及假源独立归一保持；这只是查阅界面添两普通按钮同原材质和相同核心状态，不靠历史读取获得恢复执行/能力批准。
+
+### 上次实际回归（精确上述源码/测试，合成档案）
+
+1. Python 3.12.16，原出机已存在环境，不需 Node SDK 依赖。真实临时 SQLite、原 Host、实际本机私有 127 HTTP（该 HTTP 不是实际模型外发）。执行
+```sh
+env -u DISPLAY -u WAYLAND_DISPLAY -u XAUTHORITY python3 -B -m unittest \
+  desktop.assistant.test_task_history_pagination \
+  desktop.assistant.test_task_history \
+  desktop.assistant.test_native_voice_team_history_independent -v
+```
+**17/17，1.952s，0 skip**（5新+12旧）。新本机虚构账本45条 alpha+3条 beta（穿插写入），真实三页 20/20/5，无重复/跳过；显式页之间新增alpha第46条使最新46…27而原续页仍5…1，局部编号不泄全库主键，真实读前后 SQLite 全文件字节完全相等。无其他项目、原始goal、路径或内部epoch/anchor；原phase/detail/task/local reply及 preview attempt 不变。旧/重复 cursor、并发同cursor、非法字段、A→B→A在途、另一个写入方forget、损坏 older 行及之前未用 latest、真实LocalOnly模式和风险QA阻断；旧读取失败使新scope，不恢复晚回复。实际HTTP：wrong X-Xukong-Key/Origin/GET都拒，通用 /api/command 及额外project拒，合法专用POST返回25…6第二页，重复拒；原ReadOnlyRiskHandler全POST拒，无 provider/设备调用。
+2. 原 Node 实际脚本与显式模拟DOM，不开浏览器窗口/用户GUI：执行
+```sh
+node --test desktop/pet/tests/test_pet_split.cjs \
+  desktop/pet/tests/test_task_briefing.cjs \
+  desktop/pet/tests/test_native_voice_team_history_briefs_independent.cjs
+```
+**74/74，2.208s，0 skip**（3新+71原）。实际原HTML任务 pane/JS model：只本人按钮显示/触发，隐藏pane和非受信 click零 read；第一旧页即替换≤20，普通新 poll 不抢当前历史页，最后一页五条、详情正确、点击最近回更新最新（没有额外命令）；scope变化、关窗/重开、焦点丢失、早页越界拒，旧内容清；旧 hasMore无合法cursor/空页非法cursor不启按钮；三固定原节点与坐标不改，X只关闭不发命令。旧本机/真人receiver、Team/语音readonly状态、移植过的三泡真实规则原测试完整。同前次初始旧 JS71/71、旧 SQLite12/12 一致。
+3. 早期编辑脚本曾有 Python 字符串引号语法错误，在实际写源码前停；当时仅运行原旧 JS71/71，不计 paging 已过。修正编辑后实际原新JS与两组旧测试合计74/74。未改断言降低标准。额外原生为实际用户本机窗口未核、真正 GTK/WebKit 焦点/手动分页体感、真正旧档案巨大/损坏用户体验仍未验；不声称正式4.6已签（真实抢占/恢复/长期任务/跨重启执行不在此片）。
+
+### 实际使用/回退
+
+未来主控先审核最新 main 合并树与原生产权限，真实本人许可下正常原生小黑洞：右键菜单/原任务入口打开任务记录，已有超过20观察时见“更早记录”，当前页最多20，反复可到没有更早；任意先前条目的来源、修订、观察时间、既有阶段/团队末所见在原历史详情；“返回最近”不发任何新任务或恢复执行。当前只允许本地浏览，无任何操作权限。已清理记录不能通过旧 cursor 找回。若读取不可核对，回最近有效scope后由本人再选择，不自动重试。现无真人/真机验收，不改已冻结3ffa。回退仅逆向独立源码/测试/文档提交，原观察数据库模式未改、不能删除或迁移用户档案来“回滚”，原历史最近20投影仍可读。
