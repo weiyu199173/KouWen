@@ -15,7 +15,73 @@ SIZE=411320769
 SHA=("08016a7678625a02b691cdc0ca8a6835b361a744697c986bdde653df98bd58f9cd8533865"
      "b4ff2e5ccb0e28ee382f6682b3a5e688eef1ee8ec85480476f014e0")
 
+# Only the owner's already-registered canonical Desktop launcher. This
+# opens/focuses (or normally cold-starts) that single official application,
+# never a session, task, model request, URL or arbitrary command.
+_WORKBENCH_ARGV=("/usr/bin/gtk-launch","deepseek-harness-kouwen")
+_WORKBENCH_ENV=("PATH","HOME","USERPROFILE","SHELL","LANG","LANGUAGE","LC_ALL",
+    "XDG_RUNTIME_DIR","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","XDG_STATE_HOME",
+    "XDG_CURRENT_DESKTOP","XDG_SESSION_TYPE","WAYLAND_DISPLAY","DISPLAY","XAUTHORITY","DBUS_SESSION_BUS_ADDRESS")
+
+
+def _canonical_workbench_available():
+    try:
+        item=Path.home()/".local/share/applications/deepseek-harness-kouwen.desktop"
+        state=item.lstat()
+        return (sys.platform=="linux" and os.access(_WORKBENCH_ARGV[0],os.X_OK)
+                and stat.S_ISREG(state.st_mode) and state.st_uid==os.getuid()
+                and not state.st_mode&0o022)
+    except (OSError,ValueError):
+        return False
+
+
+def _open_canonical_workbench():
+    if not _canonical_workbench_available():
+        return False
+    # The existing .desktop wrapper owns the approved profile. Do not pass
+    # any model key, companion secret, target or arbitrary environment option.
+    env={k:os.environ[k] for k in _WORKBENCH_ENV if k in os.environ}
+    # The application profile has private XDG data; the canonical launcher
+    # was registered in the ordinary application-menu data location. The
+    # fixed wrapper—not this pet—selects the same official private profile.
+    env["XDG_DATA_HOME"]=str(Path.home()/".local/share")
+    try:
+        subprocess.run(list(_WORKBENCH_ARGV),env=env,stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=4)
+        return True # launcher accepted; not proof of an actually visible window
+    except (OSError,subprocess.SubprocessError):
+        return False
+
+
 class CompanionHost(Host):
+    def __init__(self,*args,canonical_workbench=False,**kwargs):
+        super().__init__(*args,**kwargs)
+        self._canonical_workbench=(canonical_workbench is True and type(self.dsh) is OfficialDesktopLink
+                                  and self.dsh.is_loopback_fixture is False)
+        self._workbench_pending=False
+
+    def snapshot(self,*,native=False):
+        state=super().snapshot(native=native)
+        with self.lock:
+            state["officialWorkbench"]={"available":self._canonical_workbench and not self._closing
+                and not self._workbench_pending and _canonical_workbench_available()}
+        return state
+
+    def command(self,payload):
+        if type(payload) is dict and payload.get("kind")=="official_workbench_focus":
+            # No arbitrary argv/session/paths accepted. This has no access to
+            # the model channel or its spent task slot.
+            with self.lock:
+                if (set(payload)!={"kind"} or not self._canonical_workbench or self._closing
+                        or self._workbench_pending or not _canonical_workbench_available()):
+                    return False
+                self._workbench_pending=True
+            try:
+                return _open_canonical_workbench()
+            finally:
+                with self.lock:self._workbench_pending=False
+        return super().command(payload)
+
     def _ask_dsh_locked(self,prompt,note=None,**kw):
         # Only the original user's plain typed, new task, once. An exhausted
         # batch does not overwrite the current receipt or create new DSH work.
@@ -90,7 +156,7 @@ def main():
     gateway=OfficialDesktopLink(root,secret,process)
     try:
         with tempfile.TemporaryDirectory(prefix="kw-native-paired-text-") as local:
-            core=CompanionHost(Assistant(Path(local)/"state.sqlite3"),dsh=gateway,dsh_text_only=True)
+            core=CompanionHost(Assistant(Path(local)/"state.sqlite3"),dsh=gateway,dsh_text_only=True,canonical_workbench=True)
             with make_server(core) as server:
                 if args.submit_once:
                     # Native UI is still the original app. No synthetic
