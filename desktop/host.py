@@ -22,7 +22,7 @@ import weakref
 from desktop.assistant import Assistant, ChatEndpoint
 from desktop.assistant import delegation, dsh_project, visual_progress, task_history
 
-from desktop.assistant.dsh import DshTurnFailure
+from desktop.assistant.dsh import DshGateway,DshTurnFailure
 from desktop.assistant.hermes_gateway import (
     HERMES_LOOPBACK_PORT, HermesAccessRejected, HermesConnectionRefused, HermesGateway,
 )
@@ -278,6 +278,7 @@ class Host:
         self._task_history_probe = True
         self._dsh_team_fixture = getattr(dsh, "is_team_fixture", None) is True
         self._dsh_team_mode = getattr(dsh,"is_team_mode",None) is True
+        self._dsh_natural_team_fixture = type(dsh) is DshGateway and dsh.is_natural_team_fixture
         if self._dsh_team_mode and not dsh_text_only or self._dsh_team_fixture and getattr(dsh,"is_loopback_fixture",None) is not True:
             raise ValueError("Team requires explicit native text Host")
         self._dsh_text_receiver = ("local_fixture" if getattr(dsh,"is_loopback_fixture",None) is True else "deepseek") if dsh_text_only else None
@@ -993,6 +994,8 @@ class Host:
             state["dshTextReceiver"] = self._dsh_text_receiver
             if self._dsh_team_mode:
                 state["dshTeamMode"] = True
+            if self._dsh_natural_team_fixture:
+                state["dshNaturalTeamFixture"] = True
         if self.hermes is not None:
             state["hermesEnabled"] = True
         if history_owner is not None:
@@ -1821,6 +1824,8 @@ class Host:
             if not self._dsh_lane_visible_locked():
                 return False  # a delayed scope must not replace another lane's display or Stop
             if kind == "dsh_stop":
+                if self._dsh_natural_team_fixture and (self._continuous_voice is None or self._continuous_voice._task is not task):
+                    return False  # this narrow fake voice lane cannot stop a neighboring task
                 return self._dsh_stop_locked(task)
             if self._dsh_team_mode:
                 return False  # this isolated runner admits one fixed fictional root only
@@ -1858,6 +1863,10 @@ class Host:
     def _ask_dsh_locked(self, prompt, note=None, *, revise=None, source="text", fresh=False, task_goal=None, submission=None, voice_current=None, voice_intent=None, on_voice_intent=None,natural_successor=None):
         gateway = self.dsh
         profile = self.assistant
+        if self._dsh_natural_team_fixture and (voice_current is None or source!='voice'
+                or self._continuous_voice is None or not self._continuous_voice.natural_team
+                or natural_successor is not None or voice_intent is not None or not fresh):
+            return False  # exact trusted voice owner only; no ordinary typed/preview route
         if voice_current is not None and (source!="voice" or self._continuous_voice is None
                 or not callable(voice_current) or voice_current() is not True):
             return False
@@ -1925,7 +1934,7 @@ class Host:
                     previous if followup else delegation.start(profile, self.dsh_project, task_goal or prompt,
                                                                source=source, expected_stamp=stamp,
                                                                can_tick=self._dsh_liveness_probe(),
-                                                               **({"expected_predecessor":previous} if natural_successor is not None else {})))
+                                                               **({"expected_predecessor":previous} if natural_successor is not None or self._dsh_natural_team_fixture else {})))
         except (OSError, ValueError, sqlite3.Error):
             if self._task_matches(previous):
                 self._dsh_paused = True
@@ -1953,8 +1962,12 @@ class Host:
                 # Visible partial projection and a held terminal; a tree
                 # terminal alone never bypasses the existing final-reply gate.
                 self._native_team_brief = [task, turn, self._native_text_serial, None, None]
-            self._task_history_ticket=task_history.begin(profile,task,self._native_text_serial,
-                kind="team" if self._dsh_team_mode else "text",receiver=self._dsh_text_receiver)
+            # This explicit live-only QA source is not the existing strict
+            # two-child history source. Keep all prior journals intact until
+            # its independent history/UI contract is implemented and tested.
+            if not self._dsh_natural_team_fixture:
+                self._task_history_ticket=task_history.begin(profile,task,self._native_text_serial,
+                    kind="team" if self._dsh_team_mode else "text",receiver=self._dsh_text_receiver)
             if type(submission) is _TextSubmission:
                 submission.dsh_text_turn = self._native_text_serial
         self.phase, self.detail = "thinking", "正在等待 DSH 文字建议，可撤回本轮显示。"
@@ -2064,7 +2077,7 @@ class Host:
                         self._persist_task_history_locked()
                     prefix = ("本机 DSH 对话进程已重启，未接续之前的对话。\n" if getattr(gateway, "restarted", False) is True else "")
                     self.phase, self.detail = "done", prefix + "DSH 文字建议 · " + answer
-                if valid and self._continuous_voice is not None and self._continuous_voice.natural_dsh:
+                if valid and self._continuous_voice is not None and self._continuous_voice.natural_voice:
                     self._continuous_voice.natural_completed(task,bool(answer))
 
         threading.Thread(target=ask, name="xk-dsh", daemon=True).start()
@@ -2145,6 +2158,7 @@ class Host:
     def command(self, payload):
         # Fixture speech is not an alternate typed command or page-issued
         # generation. Explicit Stop/withdrawal retains its original route.
+        if self._dsh_natural_team_fixture and self._continuous_voice is None:return False
         if self._continuous_voice is not None:
             if payload.get("kind")=="voice_capture":
                 return (set(payload)=={"kind","enabled","captureRevision"} and
@@ -2152,7 +2166,7 @@ class Host:
             if payload.get("kind")=="voice_attention":
                 return (set(payload)=={"kind","captureRevision"} and self._continuous_voice.attend(payload["captureRevision"]))
             if (self._continuous_voice.local_only or payload.get("kind") in ("text","dsh_revise")
-                    or self._continuous_voice.natural_dsh and payload.get("kind")!="dsh_stop"):return False
+                    or self._continuous_voice.natural_voice and payload.get("kind")!="dsh_stop"):return False
         if any(key in payload for key in ("dshTeamMode","dshTeamTurn","team_turn","on_team_progress","dshTaskHistory")):
             return False
         if set(payload)=={"kind","text"} and self._queue_command_text(payload)=="清除 DSH 任务记录":
@@ -2819,10 +2833,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {"error": "无法读取请求"})
         try:
             continuous=getattr(self.server.core,"_continuous_voice",None)
+            if (self.path=="/api/command" and getattr(self.server.core,"_dsh_natural_team_fixture",False) and continuous is None):
+                return self.reply(409,{"ok":False})
             if (self.path=="/api/command" and continuous is not None and
-                    (continuous.local_only or continuous.natural_dsh)
+                    (continuous.local_only or continuous.natural_voice)
                     and command.get("kind") not in (("voice_capture","voice_attention","dsh_stop")
-                       if continuous.natural_dsh else ("voice_capture","voice_attention"))):
+                       if continuous.natural_voice else ("voice_capture","voice_attention"))):
                 # Special-case HTTP routes otherwise bypass Host.command
                 # (history, reminders, scope). This local caption preview
                 # permits only its two explicit original microphone controls.
