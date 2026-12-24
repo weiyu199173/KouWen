@@ -9,6 +9,7 @@ import sqlite3
 import sys
 import threading
 import time
+import weakref
 
 from .native import ForegroundScreen, Surface
 from .reference_evidence import Bounds, ReferenceWindow
@@ -132,6 +133,59 @@ class BoundScreen:
             raise
 
 
+@dataclass(frozen=True, slots=True, eq=False, repr=False)
+class LinkedSourceObservation:
+    """Software context lifetime only. Not foreground, grant or effect proof.
+
+    The weak references avoid retaining a retired source and its frame data.
+    Future actual owners still need fresh native ownership, linked claim and
+    permission witnesses for any active projection or action.
+    """
+    claim: object
+    scope_ref: object
+    screen_ref: object
+    fence: object
+    phase: str
+
+    @property
+    def context_closed(self):
+        if self.phase=="closed":return True
+        if self.phase=="claimed":return False
+        return None
+
+
+class _LinkedSourceLifetime:
+    """Single original runner writes; read-only immutable snapshots."""
+    __slots__=("_claim","_scope","_screen","_fence","_phase")
+
+    def __init__(self,scope,screen,fence,claim):
+        self._claim=claim
+        self._scope=weakref.ref(scope)
+        self._screen=weakref.ref(screen)
+        self._fence=fence
+        self._phase="claimed"
+
+    def begin_exit(self):
+        if self._phase=="claimed":self._phase="closing"
+
+    def finish_exit(self,normal):
+        if self._phase=="closing":self._phase="closed" if normal is True else "unknown"
+
+    def view(self,scope,app,task,screen=None):
+        try:
+            original=self._screen()
+            if (self._scope() is not scope or scope._linked_source is not self or
+                    self._claim.app is not app or self._claim.task is not task or
+                    screen is not None and original is not screen or
+                    original is not None and original.effect_gate is not self._fence or
+                    self._fence.linked_identity(app,task) is not self._claim):
+                return None
+            phase=self._phase
+            if phase=="claimed" and original is None:return None
+            return LinkedSourceObservation(self._claim,self._scope,self._screen,self._fence,phase)
+        except Exception:return None
+
+
 @dataclass(eq=False)
 class Scope:
     mode:str
@@ -163,6 +217,12 @@ class Scope:
     # Optional in-process veto only, copied from an already-bound Attempt.
     # It cannot replace private grants and is never writable by a page.
     scope_veto_until:float|None=field(default=None,repr=False)
+    _linked_source:_LinkedSourceLifetime|None=field(default=None,repr=False)
+
+    def linked_source_view(self,app,task,*,screen=None):
+        """Internal only; never included in permissionScope or page state."""
+        lifetime=self._linked_source
+        return lifetime.view(self,app,task,screen) if type(lifetime) is _LinkedSourceLifetime else None
 
     def clear_media(self):
         self.image=self.action=self.action_proof=None
@@ -366,7 +426,7 @@ def unavailable(h,a,s):
 
 
 def operate(lane,h,a,s):
-    from desktop.assistant import delegation
+    from desktop.assistant import delegation, visual_progress
     from .__main__ import Stop
     from .linked import run_linked
     active=lambda:live(lane,h,a,s)
@@ -417,38 +477,79 @@ def operate(lane,h,a,s):
             return
         if s.stop.wait(s.provider.focus_delay) or not active() or not delegation.responsive(a.app,a.task) or not active():
             raise PermissionError('owner lost')
+        candidate_screen=linked_lifetime=None
+
+        def claim_attached():
+            # Original linked startup occurs only AFTER begin_linked commits.
+            # Metadata never creates an authority, extra database gate or
+            # another source. This single worker attaches only to its own
+            # original input scope; failure leaves the evidence unavailable.
+            nonlocal linked_lifetime
+            try:
+                screen=candidate_screen
+                if (s.mode!='input' or not s.used or a.scope is not s or s._linked_source is not None
+                        or type(screen) is not BoundScreen or screen.input_enabled is not True
+                        or screen.bound!=s.surface):
+                    return
+                fence=screen.effect_gate
+                identity=getattr(fence,'linked_identity',None)
+                claim=identity(a.app,a.task) if callable(identity) else None
+                if (type(claim) is not visual_progress._LinkedClaimIdentity
+                        or claim.app is not a.app or claim.task is not a.task
+                        or claim.link!=(a.task.task_id,a.task.revision,a.task.project)):
+                    return
+                linked_lifetime=_LinkedSourceLifetime(s,screen,fence,claim)
+                s._linked_source=linked_lifetime
+            except Exception:
+                return
+
         @contextmanager
         def source():
+            nonlocal candidate_screen
+            body_returned=inner_returned=normal=False
             if not present() or not active():raise PermissionError
-            with s.provider.screen_lease(),closing(s.provider.open()) as raw:
-                def uncertain():
-                    with h.lock:s.uncertain_input=True
-                screen=BoundScreen(raw,s.surface,active,s.mode=='input',present,
-                                   lambda:delegation.responsive(a.app,a.task),uncertain)
-                if not screen.current():raise PermissionError('original foreground required')
-                def make_model(stop,bound,owner_check):
-                    if not active():raise PermissionError
-                    model=s.destination.model(stop,bound,owner_check)
-                    model._page_witness=present
-                    return model
-                # Only inside the original granted runner/source. No provider,
-                # screenshot, audio/pointer subscription or current-frame refresh.
-                def readable():
-                    with h.lock:return live_locked(lane,h,a,s)
-                refs=ReferenceWindow(a.task,s.surface,live=readable)
-                with h.lock:
-                    # Do not add a second database/permission gate to the
-                    # original operation just to attach optional metadata.
-                    if not s.stop.is_set() and not a.stop.is_set() and a.scope is s:
-                        screen.references=s.references=refs
-                    else:
-                        refs.close()
-                try:
-                    yield screen,make_model
-                finally:
-                    with h.lock:
-                        refs.close()
-                        if s.references is refs:s.references=None
+            try:
+                # Two flags, not a terminal checkpoint: an outer lease may
+                # suppress a failing body/inner close. That is still unknown.
+                with s.provider.screen_lease():
+                    with closing(s.provider.open()) as raw:
+                        def uncertain():
+                            with h.lock:s.uncertain_input=True
+                        screen=BoundScreen(raw,s.surface,active,s.mode=='input',present,
+                                           lambda:delegation.responsive(a.app,a.task),uncertain)
+                        candidate_screen=screen
+                        if not screen.current():raise PermissionError('original foreground required')
+                        def make_model(stop,bound,owner_check):
+                            if not active():raise PermissionError
+                            model=s.destination.model(stop,bound,owner_check)
+                            model._page_witness=present
+                            return model
+                        # Only inside the original granted runner/source. No provider,
+                        # screenshot, audio/pointer subscription or current-frame refresh.
+                        def readable():
+                            with h.lock:return live_locked(lane,h,a,s)
+                        refs=ReferenceWindow(a.task,s.surface,live=readable)
+                        with h.lock:
+                            # Do not add a second database/permission gate to the
+                            # original operation just to attach optional metadata.
+                            if not s.stop.is_set() and not a.stop.is_set() and a.scope is s:
+                                screen.references=s.references=refs
+                            else:
+                                refs.close()
+                        try:
+                            yield screen,make_model
+                            body_returned=True
+                        finally:
+                            if linked_lifetime is not None:linked_lifetime.begin_exit()
+                            with h.lock:
+                                refs.close()
+                                if s.references is refs:s.references=None
+
+                    inner_returned=body_returned
+                normal=inner_returned
+            finally:
+                candidate_screen=None
+                if linked_lifetime is not None:linked_lifetime.finish_exit(normal)
         stop=Stop();stop.revoked=lambda:not active()
         if s.mode=='local':
             # A local-only observation must not consume the model/side-effect claim
@@ -482,7 +583,8 @@ def operate(lane,h,a,s):
                 if accepted:s.phase='accepted'
             # Never activate/focus a target. Allow the user to switch back.
             return accepted and not s.stop.wait(s.provider.focus_delay) and active()
-        status=run_linked(a.app,a.task,stop,source,steps=2,allow_input=s.mode=='input',private_review=review)
+        status=run_linked(a.app,a.task,stop,source,steps=2,allow_input=s.mode=='input',private_review=review,
+                          startup=claim_attached if s.mode=='input' else None)
         with h.lock:
             if live_locked(lane,h,a,s):
                 s.outcome=status
