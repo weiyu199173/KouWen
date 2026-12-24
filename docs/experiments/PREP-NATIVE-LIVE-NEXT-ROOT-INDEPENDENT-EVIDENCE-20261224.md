@@ -60,3 +60,27 @@ with patch('socket.socket', side_effect=AssertionError('no sockets')), \
 另静审 `ContinuousFixtureSession.task_stopped` 的明确失败态：real_multi 当 confirmed=False 但 source.standby 返回True时，旧_task仍在且_source未退，_next_root=None，后续新wake可能进入普通same-root revision路径。实际原Host共享撤销CAS未核不能称新wire已出现；但这一未知Stop语义应明确fail-closed，不应仅靠新根proof缺失去防旧root复用。已交A最窄定向；未在只读环境伪造另一个Host来宣称实际结果。
 
 未换首次单根入口、未修改main、未连接用户机/真实服务/设备，仍未签收真实跨根用户许可。
+
+
+## 两个红例修订后的最终独立核验
+
+A最终本机冻结 **510fb13d6312deb4de9e971562e613222a1f202a / tree df14df0c1c10ad47814772c311c73b97354721e0**，其公开候选 **[0855550859add15054752190d524566218567bc1](https://github.com/weiyu199173/KouWen/tree/0855550859add15054752190d524566218567bc1)** 七变更文件逐blob回读同实际本机。新增三blob：
+- continuous_voice.py `b6a17c6fef57a309d6457719ba54df8997fcbdbe`
+- natural_dsh.py `cabac1df8608e0f1341fc7a6c06d90be92169e5e`
+- test_native_live_multi_root.py `71ab7cdddf41246a1fee8f600f3afe7e1794121b`
+
+其它四路径 gateway 5ac85bc01e612f8e6590d6702fb5cf0d97da1266、wire ffc319a4078b052b35b582627f7331a3d1a26846、Host 56856dbaac81c8deefea8384e1fec65f89e5c3b4、launcher ca54bd3a77895989a1c44c8f6b09e3c929411da1 与首测相同。
+
+- A将上两反例保存，修后实际新 **13/13**，包括原Host+受信合成源的未知Stop场，mock官方Transport，非真实锁SDK/真实用户。
+- 独立最终仅新增关闭反例定向：
+```
+env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS python3 -B -m unittest \
+ desktop.qa.test_native_live_multi_root.Contract.test_close_latches_before_another_root_can_be_sealed_or_admitted -v
+```
+在先验证510fb13d精确HEAD后 **1/1 PASS 0.012秒**。修后真实multi-root模式进入关闭时，同一短锁设置 _closed、active ticket retired/revoked，清successor，随后锁外等待relay清退；按同一受控延迟清退测试，旧root不能seal，新bind拒，旧token不可用。旧single/fixture模式原语义不改。保留首轮中间继任admit真实本地红，不称其已外发。
+- 修后未知Stop静审：real_multi confirmed=False 同session锁调用 _retire_locked('stop_unconfirmed')，清 proof/源 epoch；锁外 _stop_once 后直接退出，**即使 standby 本来可返回True也不能从旧root继续或创建新root**。confirmed Stop原真实standby成功后才封旧根的语义不变。A已经实际合成原Host/SQLite测试；独立前次Host setUp被环境拒，未重复或伪造Host。
+- 另按原真实DshGateway对象做过两个**无Host/无SQLite**的局部软件验证（共享代码从首轮到最终此两路径不变，执行时没有单独记录HEAD，不冒充最终整树重新联测）：模拟旧draining group未知、Event已结束，实际Gateway报 Previous worker exit unconfirmed，未调用 spawn/admit，0wire而第二binding保守消耗；另一独立cap.revoke，外current仍True时真实Gateway的新current gate拒绝，Mock旧进度和最终响应均未交还，HTTPS调用0。这两项不代替真实进程组或原Host联测。
+
+## 签收边界
+
+仅同一有限真实模式的本地合同及合成替身实证获独立小步审核；最终两修对上述闭锁反例均有对应证据。真实多根API、真实ASR/KWS、实际用户首轮的新确认仍没有发生；不扩大旧3ffa单根首验。用户只有另行明确同意新模式并亲自勾选新范围、输入掩码Key和开启麦，才可由主控安排真实测试。第一批总量不变、后续真实操作授权仍独立。没有重跑旧锁SDK全套，没有真设备/真实外联/用户数据。
