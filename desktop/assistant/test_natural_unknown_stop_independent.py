@@ -137,3 +137,4 @@ class SingleStopIndependent(TestCase):
             self.assertFalse(self.session.view()['listening'])
 
 if __name__=='__main__':main()
+
