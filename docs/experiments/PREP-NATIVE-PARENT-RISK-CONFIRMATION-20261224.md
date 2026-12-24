@@ -23,3 +23,16 @@
 4. 真native物理手势、真正工作区owner/真实接收方、实际父范围校验与Capture start绑定、原task/Scope/veto、未知效果/释放、原V5高亮/状态条接线都待实际原生互动验证。无真实受信surface入口，不能从本片产生实际grant；只有下一阶段在受信原小球确切用户同意后才可实现/测试。
 
 第一次冻结本文，后续只增加原受信Host实际绑定条件、一次风险确认事实内存槽和无设备专项。没有真实UI、API或输入启动，不改变任何已有权限门，不新增第二宿主／执行能力，不签正式验收。
+
+## 已冻结代码、实证、限制与恢复
+
+- 25ec5893489d5eef39b67301d13ab651ad68e612/tree8484d6d32293b9c278d0af1278ceb4456b2a95fa 实现 `desktop/assistant/native_parent_risk.py` 与 `desktop/assistant/test_native_parent_risk.py`，只新增两个文件。原Host/Handler/桌宠/语音/Scope/DSH/视觉一行未改，默认未实例化、无任何HTTP/CLI/设备/执行入口。拒无input配置、仅文字/既有continuous fixture或dictation专属入口；初版只内存弱引用核原Host配置/Assistant对象、project/selection、gateway、preview/platform、recipient/modes；不复制密钥、媒体或正文，risk owner/offer/fact不支持pickle。原生creator thread对象、exact owner generation、工作区、当前真实呈现回调与一次exact offer匹配（不是用户传来的Boolean或旧票），明确有限cap；撤回Event可跨线程立即设置、不等待Host锁，永久否决。read_current只读此事实，非原子授权、非操作/资源清退证明。真正native呈现完整风险和本人确认回调是缺失的可信前提，测试替身绝非本人或真实工作区证明。
+- 首次实际云精确checkout 25ec：`python -B -m unittest desktop.assistant.test_native_parent_risk -v` 11/11（0.062s）。真实普通Host不认识父确认HTTP kind、未配置普通麦无法开启；本人手势只由测试替身模拟；确切虚构Host原Stop经原委托实际本机撤销后，此**独立确认事实**不因此变成真实执行许可或自动复活源。仅该Stop用原本机Gateway替身完成一条虚构文字提交，真实模型/SDK/发件/设备为0。旧原权限/投影/委托流程：
+  ```sh
+  python -B -m unittest desktop.assistant.test_external_text_policy desktop.dsh_visual.test_scope_lifetime_veto desktop.native.test_takeover_scope_projection desktop.test_dsh_delegation_flow -q
+  ```
+  51/51（7.360s）。
+- 独立审查实际首版反例：同一个虚构Assistant对象的SQLite复制并替换原路径，原 `_profile_file_current` 已返回False，但旧确认事实仍可读，确属缺口。只在内部快照中复用原 `delegation._scope(app)` 的真实打开档案路径/dev+inode及symlink veto，保存原身份并在每次确认/读取重核，未知或变更永久撤回；**不新造档案身份，不读数据库正文，不新增授权**。新精确代码 `bed7a3a9c476780edfd8db1de2beaebb0e2aa433` / tree `04f3bc83351991bf4756c544dd009d58fe0f25c2`，两blob `cacc37c137b871d3bea5b79b37a7a014340ab044` 与 `0f4e51924e50ae2422ea42cffb86b9dd15ee5aad`。实际云精确checkout 再跑同专项 12/12（0.104s，新增实际虚构文件替换/同inode symlink两反例，恢复旧文件后事实仍不可复活）。旧51原实现未改，未重跑大套。 
+- 独立复核同精确bed7a3a代码/原测试两blob逐字读回，原12+独立原样同路径SQLite替换反例 **13/13通过（0.112s）**；独立测试blob 863ee46b…（独审另行保存）；原档案替换导致旧事实永久withdraw，不扩动作范围，不重复51旧回归。
+- 全部实验仅工程软件条件，真实设备/真实API/用户电脑均0。当前真实本人父风险确认仍无生产native入口、无已真实授权的工作区/期限、无父source start/原Scope/veto实际接线。恢复时先核上述具体入口与用户需求：本人主动同意的真实native风险卡（非任意HTTP字段）、实际选定工作区/接收方/风险范围/产品期限政策；关闭先撤parent并绑定原exact Attempt/Scope和实际Capture预token撤回，临时mute/Stop仅按原分层；新capture必须真实确认旧源释放且父期限仍有效。真正接管、高亮、鼠标/键盘、屏幕和真实API不得凭本文或确认事实启用。 
+- 回退：只撤新增 `desktop/assistant/native_parent_risk.py`、其专项、本文索引，不触真实语音、DSH、V5、旧Scope cap或linked source；原默认入口不变，不签任何阶段验收。
