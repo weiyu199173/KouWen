@@ -108,7 +108,23 @@ class PetPreview:
             a.status='cancelled'
 
     @staticmethod
+    def _observe_parent_veto(a):
+        # Original Host lock required for retiring scope/media. The local
+        # setter itself never waits for this cleanup. Check even before a
+        # failed delegation/file witness could hide an observed config loss.
+        if a is None or a.parent_veto_check is None or a.parent_veto_current():
+            return True
+        if a.scope:a.scope.retire()
+        a.status='cancelled'
+        return False
+
+    @staticmethod
     def matches(h,t):
+        lane=h._pet_preview
+        a=lane.attempt
+        if (a is not None and a.task is t and h._dsh_task is t
+                and not lane._observe_parent_veto(a)):
+            return False
         return (h._task_matches(t) and not h._dsh_paused and h._local_reply is None
                 and h._dsh_lane_visible_locked() and delegation.current(h.assistant,t))
 
@@ -120,10 +136,7 @@ class PetPreview:
             if a.scope:a.scope.retire()
             self.attempt=None
             return None
-        if a.parent_veto_check is not None and not a.parent_veto_current():
-            if a.scope:a.scope.retire()
-            a.status='cancelled'
-            return a
+        if not self._observe_parent_veto(a):return a
         if (a.local_only and a.status in ('starting', 'awaiting_permissions')
                 and time.monotonic() >= a.deadline):
             if a.scope:
@@ -137,6 +150,8 @@ class PetPreview:
         return a
 
     def view(self,h,t):
+        a=self.attempt
+        if a is not None and a.task is t and not self._observe_parent_veto(a):return None
         if not self.enabled or not self.matches(h,t):return None
         a=self.current(h,t)
         view = dict(taskId=t.task_id, revision=t.revision, status=a.status if a else 'ready')
@@ -148,6 +163,13 @@ class PetPreview:
         return view
 
     def command(self,h,p):
+        a=self.attempt
+        if a is not None and a.parent_veto_check is not None:
+            # Before the existing disabled/platform/SQLite early exits:
+            # a real observed incompatible configuration must not revive
+            # this bound attempt if the configuration is later restored.
+            with h.lock:
+                if self.attempt is a:self._observe_parent_veto(a)
         if not self.enabled:return None
         kind=p.get('kind')
         if type(kind) is str and kind in SCOPE_KINDS:
