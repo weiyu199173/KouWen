@@ -66,3 +66,23 @@ main(verbosity=2)
 ```
 
 修后保相同负例期望、真实旧onset与prefix/full正例、原packet span/absolute deadline定点回归。不能把模型替身/原软件内存桥当实际用户端可用性，也不能因为新旧源修复开启真ASR。
+
+## 联合撤回修后实际独立结论（最终精确远端）
+
+A最终 `2d6cf0aa11e2bbcfca1e3f407d61537cf5218535` / tree `865e9b04fbc78efa952be2b4a22ec00be72a2342`，云本机同树 `9aaf68db0eff12f3eda8b0988d2e6a133df32b93` clean。8关键生产/测试blob逐个从远端精确commit读回匹配本机：continuous_voice.py f3d410567865c2d3a8e61f5fe31b33adfc4a943c、ordinary_source_fixture.py 67dcad76126f155651d61875670e2c47b7ec457f、test_ordinary_source_fixture.py 8298c53f517ad43b6d2afaf74f0836e7c64ca434；ordinary_asr.py 2798abb24b136589523249b771a8a830b536b2c1、test_ordinary_asr.py 375c5ede7856823acf2aa2c63b20a8757df11082；C continuous.py 93a3e5bf6890389c82c86c6777001c41e55a9c23、test_ordered_utterance_fixture.py 63a2d0fecae4ae98712a18d8bd1ae7f759b06d06、ordered_audio_fixture.py b64e8498bb914d83130d7266287c8610504607d9。
+
+- **原独立撤回红同一脚本正向断言不改**，仅将导入 test class 改成module alias，避免 unittest 额外自动发现。实际1/1 .705s：`knownFixtureRevoke=[True],deliveredAfterRevocation=[False],fakeModelCalls=0,boundTurns=0,realDevice=False,realProvider=False`。同一个candidate_check已真/暂停、原bridge已实际retired且ingress known、再释放的同步点；非改时序“测试通过”。
+- 实际6/6 2.212s，完整shell exit0、0skip，定向命令（均在上述精确树）：
+```
+env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS -u XAUTHORITY -u XK_POINT_ASR_MODEL PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest \\
+ desktop.qa.test_ordinary_source_fixture.NativeOrdinarySource.test_original_fir_snapshot_prefix_final_exact_wav_to_same_host \\
+ desktop.qa.test_ordinary_source_fixture.NativeOrdinarySource.test_new_real_onset_vetoes_held_old_complete_reply \\
+ desktop.qa.test_ordinary_source_fixture.NativeOrdinarySource.test_revoke_after_local_final_queued_before_original_task_admission \\
+ desktop.qa.test_ordinary_source_fixture.NativeOrdinarySource.test_original_capture_withdrawal_before_receipt_delivery \\
+ desktop.assistant.test_ordinary_asr.OrdinaryFixtureTest.test_exact_packet_range_matches_actual_pcm \\
+ desktop.assistant.test_ordinary_asr.OrdinaryFixtureTest.test_expiry_observed_while_checking_actual_snapshot -v
+```
+  实际原44.1k/FIR成段1prefix+1final两个精确WAV，暂稿/未交付final零DSH、唯一明确原Host task最终1个本机假模型收件；另实际16k新onset使旧持有请求仅计attempt/validated且不发布，新目标独一次；两完成正例0 Search/Scope/实际设备。已局部队列accepted但真正Host mutex阻admission时发撤回，原回执实际失效，0 bound/0 fake Model；从原Host关麦实际释放source，迟到收件拒。异常PCM包范围及trusted callback期间到期均0假wire。
+- 最终源码确切：原 `ContinuousFixtureSession.on_final` 共用 `_accept_final`，只新增内部 `_on_ordinary_fixture_final` 且私管loopback/natural fake-only/ordered/current/no platform/绝对期限；`_Turn.fixture_veto/fixture_deadline` 绑定原turn内存事实，原 `_valid_locked/_live/voice_current` 三段沿用、先set再清本地ASR/lane。普通原来源/真实服务默认路径无该额外字段，已入队但撤回的fixture turn在真正admission前被识别为incomplete而不冒结果。原C epoch fence仍 byte-exact。范围检查直接核PCM帧数=packet span，慢的可信见证后复核绝对deadline；不是拿FIR support mark作pcm长度，也不把普通callback ordering当物理ADC时钟。
+
+**本轮独立7/7，C上一轮定向3/3；不将重跑叠加进A全矩阵（A报告57项47过10现有SDK资源skip）或C旧5/7。** 以上是完整原软件受控纵切而非真实云服务、真实物理麦、真实模型/SDK、跨设备、真实低延迟或费用验证。原有真API/屏幕/操作权限未开启；将真实服务的连接/HTTP未知、计费、物理pre-wake、实际可见性与取消后的真实外部效果证据留下一轮另行签核。不能将fake请求attempt/validated等同真实供应商计费或实际远端已清退；若已经实际提交外部业务的未知回执不能自动重试。此独立绿仅支持当前受控fixture合入评审。
