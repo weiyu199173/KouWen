@@ -1824,6 +1824,8 @@ class Host:
             if not self._dsh_lane_visible_locked():
                 return False  # a delayed scope must not replace another lane's display or Stop
             if kind == "dsh_stop":
+                if self._dsh_natural_team_fixture and (self._continuous_voice is None or self._continuous_voice._task is not task):
+                    return False  # this narrow fake voice lane cannot stop a neighboring task
                 return self._dsh_stop_locked(task)
             if self._dsh_team_mode:
                 return False  # this isolated runner admits one fixed fictional root only
@@ -1932,7 +1934,7 @@ class Host:
                     previous if followup else delegation.start(profile, self.dsh_project, task_goal or prompt,
                                                                source=source, expected_stamp=stamp,
                                                                can_tick=self._dsh_liveness_probe(),
-                                                               **({"expected_predecessor":previous} if natural_successor is not None else {})))
+                                                               **({"expected_predecessor":previous} if natural_successor is not None or self._dsh_natural_team_fixture else {})))
         except (OSError, ValueError, sqlite3.Error):
             if self._task_matches(previous):
                 self._dsh_paused = True
@@ -2831,7 +2833,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {"error": "无法读取请求"})
         try:
             continuous=getattr(self.server.core,"_continuous_voice",None)
-            if (self.path=="/api/command" and self.server.core._dsh_natural_team_fixture and continuous is None):
+            if (self.path=="/api/command" and getattr(self.server.core,"_dsh_natural_team_fixture",False) and continuous is None):
                 return self.reply(409,{"ok":False})
             if (self.path=="/api/command" and continuous is not None and
                     (continuous.local_only or continuous.natural_voice)
