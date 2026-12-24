@@ -16,3 +16,16 @@ f1fa326248819b61bf2c26180eed4956527fffcb，实际正式 profile 同官方安装�
 ## Preview.3 本人正式第二独立文字（未闭环、未重发旧目标）
 c285c740c303ff0c276f019b3cf3aae05435895c，本人机同正式profile官方CLI离线安装exit0，manifest exact，先前正常退出、原官App+球再次保留。新潮汐任务实际 oneFixedTextAccepted=true,hostTerminal=true,hostReply=false,sessionFrameReceived=true。真实承接到原SDK/prompt accepted并实际model_step，原Host固定stages accepted/handoff/sdk_received/model_step/failed。固定localDiagnostic stage observe_events terminal=true promptInvoked=true promptAccepted=true preparedRequests=1 llmStreams=0 preparedWire=0 ownedPostAttempts=0 fenceIntact=true。本任务守卫内最终Messages尝试0，不将其当作官计费0或全部网络0；不重发旧两次任务。
 本人机只读实官alpha1已证dsh-agent-loop实际L1116–1123 always toolHistory:session.toolHistory()，dsh-session-store SHA256 2b8945fa340e3b22fe29b2c28d9786affc3d1a2cfef283b4affa6ca627f2e2c6 L1178–1185 snapshot，L576–600 snapshot返回 {tools,updates}，L615–618空态对象{tools:[],updates:[]}。旧纯测试确实拒其合法空对象（B独立反例），故若到hook必拒、但旧诊断不能断言最早失败唯一原因。Preview.4只新增该精确官零工具对象形状、原官Chat同preset optional-working-directory-context required:false（complete/persona不抑required；压掉本机路径，不放宽最终request body），新增固定requestGate/streamGate理由、无原值/错误输出；模型/预算/stop/同身份/最终wire不放宽。可另独立固定事件视界测试，但前两次结果不重发，仍由主控决定实际本人已授权调用。无真实API产品复验于此候选尚未执行。
+
+## Preview.4 真人正式官 Desktop + 原小球真实文字/API 首次同会话闭环成功
+
+2026-12-25，精确公开提交 **e62246ff1b487f907fe9843bd2616395261877d0**，tree **435e4ab2c201af34e559e003169221b63e986621**。本地构建的 preview.4 tgz 14597B，SHA256 029a6429a3d7a184988d6683f57add720ac1d486632a6169ce6569832b39f827；A Node 12/12、Python 4/4，B 独立 Node 12/12、定向 Python 2/2 与同包 hash，实际官包接口/serializer 静核。本人机本次是**已登录原正式官方 Linux Desktop 0.4.0-alpha.1（实物build 30555dc7f7cc1e0e88573621ef7839e155cd7deb）**，不是合成Web/临时GUI、不是另一套DSH。本人已明确授权本轮真实普通文字API，不要求重复确认；当前新固定虚构事件视界目标，与前两次独立目标不同，不重发结果未知的透镜或未闭环的潮汐。
+
+- 原官App先正常退出，同原正式profile使用原官方CLI离线升级，exit0，target manifest/selection精确认；不读取现有Key/个人历史。随后同原官App和原生小球配对启动，实际原Host固定普通typed提交。
+- 本人机固定汇总：oneFixedTextAccepted=true、hostTerminal=true、hostReply=true、sameOfficialTask=true、sessionFrameReceived=true、modelPosts=1。
+- localDiagnostic: stage=answer_publish，terminal=false（该固定checkpoint在实际终帧之前，不否定已核实际terminal），promptInvoked=true、promptAccepted=true、preparedRequests=1、llmStreams=1、preparedWire=1、ownedPostAttempts=1、fenceIntact=true、requestGate=admitted、streamGate=scope_denied。后者是最后固定拒因观察，不能由其推断额外请求的来源或实际送达；同期已核真实合规 modelPosts=1 和完整真实终态。
+- 原Host实际临时SQLite固定阶段：accepted → handoff → sdk_received → model_step → text_formed → reply；最终状态 reply。上述为聚合真实同任务/同官方会话权威证据。
+- 实际 screen=0,input=0,voice=0。official_app_launchers=1、paired_native_ball_hosts=1，结束后两个窗口按本人要求保持运行、一次配对任务额度已耗，不自动再发。
+- 主控未读取模型正文、用户密钥或实际账单用量；官配置可能有正常必要元数据请求，不把一个实际模型Messages尝试/真实终态当作全部网络恰好一次或费用数额。已请本人查看原官工作台/固定气泡，尚无进一步本人肉眼确认的内容细节。
+
+此处首证的是**同已配置完整官Desktop运行时的原小球文字真实闭环**，不是此前真人语音SDK闭环替代、不是Live/实际桌面接管/核验/多轮或CORE R7全验收。Preview.2/3两次失败及其限制保留，不以后见成功把旧未知作用改写为未发生。接下来优先在保原安全准入下简化正常官能力调用，而非把本次严限一次模型的测试档固化为产品默认。
