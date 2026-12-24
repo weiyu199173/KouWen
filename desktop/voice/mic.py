@@ -17,6 +17,7 @@ SAMPLES = RATE * BLOCK_MS // 1000
 BYTES_PER_CHUNK = SAMPLES * 2
 MAX_QUEUE = 16  # 480 ms
 SESSION_LIMIT = 30.0
+LOCAL_WAKE_PREVIEW_LIMIT = 90.0  # explicitly authorized local ordered-only wake QA
 SUPERVISED_LIMIT = 300.0
 # Numerical tolerance for ADC boundary comparisons only; never snap/rewrite
 # a timestamp. 1 us is far less than one 48 kHz input sample (~20.8 us).
@@ -153,13 +154,14 @@ class Conversion:
         self.history = [0] * _FIR_HISTORY
 
 class Capture:
-    """A single device, a single reader, one 30-second session at most."""
+    """A single device/reader, bounded explicit session. No automatic renewal."""
     _active = threading.Lock()
 
     def __init__(self, cancelled, seconds):
         self._external = cancelled
         self._local = threading.Event()
         self._seconds = seconds
+        self._ordered_wake_only = False
         self._deadline = float("inf")
         self._cond = threading.Condition()
         self._close_lock = threading.Lock()
@@ -209,12 +211,15 @@ class Capture:
 
     @classmethod
     def start(cls, *, authorized=False, cancelled=None, seconds=SESSION_LIMIT, stamp_frames=False,
-              request_deadline=None):
+              request_deadline=None, local_ordered_wake=False):
         """Open after consent; an absolute monotonic deadline can only shorten capture."""
         if authorized is not True:
             raise MicrophoneUnavailable("请先主动开启本次麦克风输入。")
         supervised = getattr(cancelled, "supervision", None) is not None and request_deadline is not None
-        limit = SUPERVISED_LIMIT if supervised else SESSION_LIMIT
+        if type(local_ordered_wake) is not bool or (local_ordered_wake and
+                (supervised or stamp_frames is not False or cancelled is None or request_deadline is None)):
+            raise ValueError("local ordered wake preview requires a distinct bounded capture")
+        limit = LOCAL_WAKE_PREVIEW_LIMIT if local_ordered_wake else SUPERVISED_LIMIT if supervised else SESSION_LIMIT
         if type(seconds) not in (int, float) or not 0 < seconds <= limit:
             raise ValueError("invalid microphone session limit")
         if cancelled is not None and not hasattr(cancelled, "is_set"):
@@ -229,6 +234,7 @@ class Capture:
         if not cls._active.acquire(blocking=False):
             raise MicrophoneUnavailable("已有麦克风会话；上一会话需要先结束。")
         capture = cls(cancelled, seconds)
+        capture._ordered_wake_only=local_ordered_wake
         if request_deadline is not None:
             capture._deadline = request_deadline
         capture._stamp_frames = stamp_frames
@@ -310,6 +316,7 @@ class Capture:
 
     def arm_followup(self):
         """Start a fresh turn at the stream clock, discarding driver backlog."""
+        if self._ordered_wake_only:raise MicrophoneUnavailable("本地唤醒预览仅允许有序文字录音。")
         if not self._read_lock.acquire(blocking=False):
             raise MicError("录音组件只接受一个读取者。")
         try:
@@ -352,6 +359,7 @@ class Capture:
         """
         # Even an unsuccessful/contended timed *attempt* excludes later
         # ordered admission on this same device handle. Never auto-fallback.
+        if self._ordered_wake_only:raise MicrophoneUnavailable("本地唤醒预览不能取得设备时钟或指认范围。")
         with self._mode_attempt_lock:
             if self._sequence_attempted:
                 raise MicrophoneUnavailable("不能从本机纯文字录音切换到定时录音。")
@@ -553,10 +561,12 @@ class Capture:
         This is a freshness observation, not a device lease. Do not hold
         the callback condition while the recognition worker does this check.
         """
+        if self._ordered_wake_only:raise MicrophoneUnavailable("本地唤醒预览仅允许有序文字录音。")
         self._ensure_live()
 
     def read_chunk(self, timeout=.20):
         """Return exact PCM16 frame, None if no frame arrives yet, or explicit error."""
+        if self._ordered_wake_only:raise MicrophoneUnavailable("本地唤醒预览仅允许有序文字录音。")
         return self._read(timeout)
 
     def point_scope_is_live(self,scope):

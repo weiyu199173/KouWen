@@ -17,7 +17,7 @@ from desktop.assistant.voice_intent import VoiceIntent
 from desktop.voice.controller import STOPS
 from desktop.voice.kws_policy import WakeDecision
 from desktop.voice.continuous import OrderedSpeechMark
-from desktop.voice.mic import SequenceScope
+from desktop.voice.mic import SequenceScope, LOCAL_WAKE_PREVIEW_LIMIT
 from desktop.voice.wake import WAKE_PHRASES
 
 _PREP_SECONDS=180.
@@ -47,32 +47,58 @@ class ContinuousFixtureSession:
     def __init__(self,host,*,mode,authorized,decide,allows,source_current,start_source,stop_source=lambda:None,join_source=lambda timeout:True,
                  release_known=lambda:None,standby_source=lambda source:True,attend_source=lambda source:False,
                  evidence="timed",local_only=False,kws_ready=True,ordered_scope_current=None,
-                 direct_local_listen=False,diagnostic_view=None,clock=time.monotonic):
+                 direct_local_listen=False,diagnostic_view=None,idle_seconds=None,idle_standby_source=None,
+                 capture_seconds=_CAPTURE_SECONDS,local_acoustic_attention=False,natural_dsh=False,clock=time.monotonic):
         from desktop.host import Host
+        if type(natural_dsh) is not bool:raise ValueError('invalid natural DSH mode')
         if (not isinstance(host,Host) or authorized is not True or mode not in _MODES
                 or evidence not in ('timed','ordered_pcm') or evidence=='ordered_pcm' and mode!='chat'
                 or type(local_only) is not bool or type(kws_ready) is not bool
                 or type(direct_local_listen) is not bool
+                or type(local_acoustic_attention) is not bool
+                or local_acoustic_attention and (not (local_only or natural_dsh) or not kws_ready
+                    or direct_local_listen or idle_seconds is None or evidence!='ordered_pcm')
                 or direct_local_listen and (not local_only or kws_ready)
-                or diagnostic_view is not None and (not local_only or not callable(diagnostic_view))
+                or diagnostic_view is not None and (not (local_only or natural_dsh) or not callable(diagnostic_view))
+                or idle_seconds is not None and (type(idle_seconds) not in (int,float) or not isfinite(idle_seconds)
+                    or not 1<=idle_seconds<=30 or not kws_ready or direct_local_listen
+                    or not callable(idle_standby_source))
+                or idle_seconds is None and idle_standby_source is not None
+                or type(capture_seconds) not in (int,float) or not isfinite(capture_seconds)
+                or not 0<capture_seconds<=_CAPTURE_SECONDS and not
+                   ((local_only or natural_dsh) and kws_ready and idle_seconds is not None
+                    and _CAPTURE_SECONDS<capture_seconds<=LOCAL_WAKE_PREVIEW_LIMIT)
                 or (evidence=='ordered_pcm')!=(callable(ordered_scope_current))
                 or host._pet_preview._platform is not None
                 or (decide is not None and not callable(decide))
                 or any(not callable(f) for f in (allows,source_current,start_source,stop_source,join_source,release_known,standby_source,attend_source,clock))):
             raise ValueError('explicit distinct continuous local mode required')
         g=host.dsh
+        if natural_dsh and (local_only or mode!='chat' or evidence!='ordered_pcm' or
+                type(g) is not DshGateway or not g.is_natural_dsh or decide is not None
+                or idle_seconds is None or not g._native_text_only):
+            raise ValueError('exact bounded natural-language DSH gateway required')
+        if type(g) is DshGateway and g.is_natural_dsh is not natural_dsh:
+            raise ValueError('natural DSH capability must be explicitly selected')
         if local_only:
             if (mode!='chat' or evidence!='ordered_pcm' or g is not None or host._dsh_text_only
                     or any(value is not None for value in (host.hermes,host.timeline,host.executor,host.draft_executor,
                          host._external_mock,host._vision,host._dictation_panel,host._owned_x11_draft_executor,
                          host.assistant.local_model,host.assistant.external_model))):
                 raise ValueError('local-only recognition cannot offer any model or device action')
-        elif (type(g) is not DshGateway or g.is_loopback_fixture is not True or g.is_team_mode
+        elif (type(g) is not DshGateway or not natural_dsh and g.is_loopback_fixture is not True or g.is_team_mode
                 or g._native_text_only is not True or not g._env.get('XK_FIXTURE_PORT','').isdigit()
                 or host._dsh_text_only is not True):
             raise ValueError('explicit continuous loopback-only mode required')
         self.local_only,self.evidence,self._kws_ready=local_only,evidence,kws_ready
+        self.natural_dsh=natural_dsh
         self._direct_local_listen=direct_local_listen;self._diagnostic_view=diagnostic_view
+        self._capture_seconds=capture_seconds
+        self._idle_seconds,self._idle_standby_source=idle_seconds,idle_standby_source
+        self._idle_due=None;self._acoustic_wakes=0;self._idle_returns=0
+        self._local_acoustic_attention=local_acoustic_attention
+        self._weak_wakes=0;self._target_wakes=0;self._target_idle_returns=0
+        self._last_wake_phrase=None;self._last_wake_kind=None
         self._ordered_scope=None;self._ordered_scope_current=ordered_scope_current
         self._local_text=None;self._local_finals=0
         self.host,self.mode,self._decide,self._allows=host,mode,decide,allows
@@ -82,6 +108,7 @@ class ContinuousFixtureSession:
         self._control_authorized=mode=='control';self._control_revision=1
         self._lock=Lock();self._wake=Event()
         self._source=self._turn=self._task=None
+        self._completed_natural=None;self._natural_replies=0;self._natural_failures=0
         self._deadline=None;self._grant_until=clock()+_PREP_SECONDS;self._ordinal=0;self._start=None
         self._source_stopped=False
         self._requested=False;self._awake=False;self._capture_revision=1;self._request_until=None
@@ -92,7 +119,7 @@ class ContinuousFixtureSession:
             if host._closing or host._continuous_voice is not None or host._dsh_task is not None or host._local_reply is not None:
                 raise ValueError('one fresh original Host session required')
             host._continuous_voice=self
-            if self.local_only:host._pet_preview.enabled=False
+            if self.local_only or self.natural_dsh:host._pet_preview.enabled=False
         self._worker=Thread(target=self._run,name='kw-continuous-host',daemon=True)
         self._worker.start()
 
@@ -120,14 +147,16 @@ class ContinuousFixtureSession:
         with self._lock:
             remaining=0 if self._deadline is None or self._retired else max(0,int(self._deadline-self._clock()+.999))
             turn=self._turn
-            local_text=self._local_text if self.local_only else None
-            result=dict(mode=self.mode,status=self._status,remainingSeconds=remaining,scope='local_recognition' if self.local_only else 'local_fixture',
+            local_text=self._local_text if self.local_only or self.natural_dsh else None
+            result=dict(mode=self.mode,status=self._status,remainingSeconds=remaining,scope='local_recognition' if self.local_only else ('native_dsh' if self.host.dsh._natural_access.real else 'native_dsh_fixture') if self.natural_dsh else 'local_fixture',
                         evidence=self.evidence,kwsReady=self._kws_ready,transcript=None,
-                        localFinals=self._local_finals if self.local_only else 0,sourceOpened=self._source is not None,
+                        localFinals=self._local_finals if self.local_only or self.natural_dsh else 0,sourceOpened=self._source is not None,
                         listening=self._source is not None and not self._retired and remaining>0,
                         awake=self._awake and not self._retired,requested=self._requested,
                         controlAuthorized=self._control_authorized,controlRevision=self._control_revision,
-                        directLocalListen=self._direct_local_listen)
+                        directLocalListen=self._direct_local_listen,acousticWakes=self._acoustic_wakes,idleReturns=self._idle_returns,
+                        acousticFollowups=self._weak_wakes,targetWakes=self._target_wakes,
+                        targetIdleReturns=self._target_idle_returns,naturalReplies=self._natural_replies,naturalFailures=self._natural_failures)
         # No stale local caption from another actual source/utterance. Never
         # hold our own lock across source liveness checks.
         if local_text is not None and turn is not None and self._live(turn):
@@ -167,7 +196,7 @@ class ContinuousFixtureSession:
             if enabled:
                 if self._requested or self._clock()>=self._grant_until:return False
                 self._requested=True;self._capture_revision+=1
-                self._request_until=min(self._grant_until,self._clock()+_CAPTURE_SECONDS)
+                self._request_until=min(self._grant_until,self._clock()+self._capture_seconds)
                 deadline=self._request_until;self._status='starting'
             elif not self._requested:return False
         if not enabled:return self.withdraw()
@@ -220,7 +249,7 @@ class ContinuousFixtureSession:
                 self._ordered_scope=start.scope
             elif self._start is not None and start<=self._start:return False
             if self._turn is not None:self._turn.veto.set()
-            self._local_text=None
+            self._local_text=None;self._idle_due=None;self._completed_natural=None
             self._turn=_Turn(source,ordinal,start)
             self._ordinal,self._start=ordinal,start
             self._status='speech_onset' if self._awake else 'standby';self._wake.set()
@@ -247,15 +276,21 @@ class ContinuousFixtureSession:
         # Wake is only attention. It can neither authorize scope nor promote
         # chat to control. Only the existing exact local fusion agreement.
         if self.evidence=='ordered_pcm' and (not self._ordered_mark(start) or self._ordered_scope_current(source,start.scope) is not True):return False
-        if (type(decision) is not WakeDecision or decision.source!='agreement' or decision.phrase not in WAKE_PHRASES
+        if type(decision) is not WakeDecision:return False
+        weak=self._local_acoustic_attention and decision.source=='acoustic_followup' and decision.command is None
+        if (decision.source!='agreement' and not weak or decision.phrase not in WAKE_PHRASES
                 or decision.command is not None and not self._text_ok(decision.command)):return False
         with self._lock:
             if self._awake or not self._matching_final(source,ordinal,start,end):return False
-            self._awake=True;self._status='listening'
+            self._awake=True;self._status='listening';self._acoustic_wakes+=1
+            self._weak_wakes+=int(weak);self._target_wakes+=int(decision.phrase=='你好叩问')
+            self._last_wake_phrase,self._last_wake_kind=decision.phrase,decision.source
             turn=self._turn
             if decision.command is None:
-                turn.consumed=True;turn.paused=True
-            else:turn.final=(end,decision.command.strip())
+                turn.consumed=True;turn.paused=True;self._arm_idle_locked()
+            else:
+                turn.final=(end,decision.command.strip())
+                if self.natural_dsh:self._local_text=turn.final[1];self._local_finals+=1
             self._wake.set()
             return True
 
@@ -266,7 +301,9 @@ class ContinuousFixtureSession:
             # Raw standby text is never kept or submitted; the trusted
             # acoustic owner supplies only on_wake for an agreement.
             if not self._awake or not self._matching_final(source,ordinal,start,end):return False
-            self._turn.final=(end,text.strip());self._wake.set()
+            self._turn.final=(end,text.strip())
+            if self.natural_dsh:self._local_text=self._turn.final[1];self._local_finals+=1
+            self._wake.set()
             return True
 
     def on_incomplete(self,source,ordinal,reason):
@@ -276,7 +313,7 @@ class ContinuousFixtureSession:
             if (turn is None or not self._valid_locked(source,turn) or turn.ordinal!=ordinal
                     or turn.final is not None or turn.consumed):return False
             turn.consumed=True;self._status='incomplete' if self._awake else 'standby'
-            self._wake.set()
+            self._arm_idle_locked();self._wake.set()
             return True
 
     def on_retire(self,source,reason):
@@ -287,7 +324,7 @@ class ContinuousFixtureSession:
 
     def _retire_locked(self,status):
         self._retired=True;self._status=status;self._capture_revision+=1
-        self._local_text=None
+        self._local_text=None;self._idle_due=None
         # Owner's latest explicit choice: close microphone and revoke this
         # voice-control grant together. A task Stop alone does NOT do this.
         self._control_authorized=False;self._control_revision+=1
@@ -326,7 +363,7 @@ class ContinuousFixtureSession:
             if self._task is not task:return
             if self._turn is not None:self._turn.veto.set()
             if confirmed:self._task=None
-            self._awake=False
+            self._awake=False;self._idle_due=None
             if not self._retired:self._status='stopped' if confirmed else 'stop_unconfirmed'
             source=self._source if not self._retired else None
         if source is not None and self._standby_source(source) is not True:
@@ -342,8 +379,79 @@ class ContinuousFixtureSession:
         with self._lock:
             if not self._valid_locked(source) or revision!=self._capture_revision:return False
             if self._turn is not None:self._turn.veto.set();self._turn.consumed=True;self._turn.paused=True
-            self._awake=True;self._status='listening'
+            self._awake=True;self._status='listening';self._last_wake_phrase=self._last_wake_kind=None;self._arm_idle_locked()
             return True
+
+    def _arm_idle_locked(self):
+        # No speech silence ends an accepted task. This idle timer is solely
+        # the otherwise unoccupied attention window after wake/complete speech.
+        self._idle_due=(min(self._deadline,self._clock()+self._idle_seconds)
+                        if self._idle_seconds is not None and self._awake and not self._retired
+                        and self._deadline is not None and self._task is None
+                        and self.host._dsh_task is None else None)
+
+    def _idle_ready_locked(self):
+        t=self._turn
+        return (self._idle_due is not None and self._clock()>=self._idle_due
+                and self._awake and self._task is None and self.host._dsh_task is None
+                and self._valid_locked(self._source)
+                and (t is None or t.consumed and t.final is None and t.paused))
+
+    def _idle_return(self):
+        with self._lock:
+            if not self._idle_ready_locked():return False
+            source,due,turn,phrase=self._source,self._idle_due,self._turn,self._last_wake_phrase
+        committed=False
+        def confirm():
+            nonlocal committed
+            # Called under the source signal gate, not its reader condition.
+            # A real onset or newer wake changes the exact witness first.
+            with self._lock:
+                if (self._source is not source or self._idle_due!=due
+                        or self._turn is not turn or not self._idle_ready_locked()):return False
+                if turn is not None:turn.veto.set()
+                self._awake=False;self._local_text=None;self._idle_due=None
+                self._status='standby';committed=True
+                return True
+        try:accepted=self._idle_standby_source(source,confirm) is True
+        except Exception:accepted=False
+        if committed:
+            if accepted:
+                with self._lock:
+                    self._idle_returns+=1;self._target_idle_returns+=int(phrase=='你好叩问')
+            else:self.withdraw()  # local veto already set, uncertain source cannot resume
+        return committed
+
+    def natural_completed(self,task,answered):
+        """Accepted terminal text result, not proof of an external effect."""
+        with self._lock:
+            if (type(answered) is not bool or not self.natural_dsh or self._task is not task or self._retired
+                    or self.host._dsh_task is not task or not self._awake):return
+            self._natural_replies+=int(answered);self._natural_failures+=int(not answered)
+            self._completed_natural=(task,self._turn);self._wake.set()
+
+    def _natural_standby(self):
+        with self._lock:
+            ended=self._completed_natural
+            if ended is None or not self.natural_dsh:return False
+            source=self._source
+        committed=False
+        def confirm():
+            nonlocal committed
+            with self._lock:
+                task,turn=ended
+                if (self._completed_natural is not ended or self._task is not task
+                        or self._turn is not turn or self.host._dsh_task is not task
+                        or not self._valid_locked(source) or not self._awake):return False
+                self._completed_natural=None;self._awake=False;self._status='standby'
+                self._idle_due=None;self._local_text=None
+                if turn is not None:turn.veto.set()
+                committed=True
+                return True
+        try:accepted=self._idle_standby_source(source,confirm) is True
+        except Exception:accepted=False
+        if committed and not accepted:self.withdraw()
+        return committed
 
     def _set(self,turn,status):
         with self._lock:
@@ -377,7 +485,7 @@ class ContinuousFixtureSession:
             if text.rstrip('。！!，,').strip() in STOPS:
                 with self._lock:
                     if not self._valid_locked(turn.source,turn):return
-                    self._awake=False;self._local_text=None;self._status='standby'
+                    self._awake=False;self._local_text=None;self._idle_due=None;self._status='standby'
                     source=self._source
                 if self._standby_source(source) is not True:self.withdraw()
                 return
@@ -445,6 +553,7 @@ class ContinuousFixtureSession:
                     # Even a discarded/incomplete utterance's onset pauses
                     # the previous active delegation; no automatic resume.
                     pause=self._awake and turn is not None and not turn.paused
+                if self._natural_standby() or self._idle_return():continue
                 if pause:
                     if not self.local_only and not self._pause(turn):
                         with self._lock:
@@ -462,7 +571,9 @@ class ContinuousFixtureSession:
                     turn.consumed=True
                 try:self._process(turn)
                 finally:
-                    with self._lock:turn.final=None
+                    with self._lock:
+                        turn.final=None
+                        if self._turn is turn:self._arm_idle_locked()
         finally:
             with self._lock:
                 if not self._retired:self._retire_locked('unconfirmed')

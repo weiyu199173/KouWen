@@ -21,6 +21,7 @@ from desktop.host import Host,make_server,serve_native,_prepare_native
 from desktop.voice.continuous import ContinuousSpeechSource,_REASONS
 from desktop.voice.local_asr import LocalASR
 from desktop.voice.local_kws import LocalKWS
+from desktop.voice.mic import LOCAL_WAKE_PREVIEW_LIMIT, SESSION_LIMIT
 
 
 def prepare_local_session(core,asr,kws=None,*,direct_local_listen=False):
@@ -30,19 +31,24 @@ def prepare_local_session(core,asr,kws=None,*,direct_local_listen=False):
     asr.validate()
     if kws is not None:kws.validate()
     sources=[]
+    wake_preview=kws is not None
+    seconds=LOCAL_WAKE_PREVIEW_LIMIT if wake_preview else SESSION_LIMIT
     session=ContinuousFixtureSession(core,authorized=True,mode='chat',evidence='ordered_pcm',
         local_only=True,kws_ready=kws is not None,decide=None,allows=lambda *_:False,
         direct_local_listen=direct_local_listen,
+        capture_seconds=seconds,idle_seconds=5. if wake_preview else None,local_acoustic_attention=wake_preview,
+        idle_standby_source=(lambda token,guard:sources[0].standby_if(token,guard)) if wake_preview else None,
         diagnostic_view=lambda:sources[0].diagnostic_view() if sources else None,
         source_current=lambda token,u:sources[0].current(token,u) if sources else False,
         ordered_scope_current=lambda token,scope:sources[0].ordered_scope_current(token,scope) if sources else False,
-        start_source=lambda until:sources[0].start(authorized=True,seconds=30,deadline=until) if sources else None,
+        start_source=lambda until:sources[0].start(authorized=True,seconds=seconds,deadline=until) if sources else None,
         stop_source=lambda:sources[0].stop() if sources else False,
         join_source=lambda timeout:sources[0].join(timeout) if sources else True,
         release_known=lambda:sources[0].release_known if sources else None,
         standby_source=lambda token:sources[0].standby(token) if sources else False,
         attend_source=lambda token:sources[0].attend(token) if sources else False)
     src=ContinuousSpeechSource(decode=asr.decode_pcm16,read_mode='ordered_pcm',chat_only=True,diagnostics=True,
+        local_wake_preview=wake_preview,
         detect_wake=None if kws is None else kws.find_pcm16,
         on_wake=None if kws is None else session.on_wake,on_open=session.on_open,on_onset=session.on_onset,
         on_final=session.on_final,on_incomplete=session.on_incomplete,on_retire=session.on_retire)
@@ -81,11 +87,11 @@ def main():
             core=Host(Assistant(Path(folder)/'state.sqlite3'))
             session,src=prepare_local_session(core,asr,kws,direct_local_listen=kws is None)
             print('原生小黑球本地连续识别验证（没有AI答复、发图或操作）。请本人先点麦克风开启一次。'+
-                  ('说本地唤醒词。' if kws is not None else '本次没有唤醒模型；明确开麦后直接进入本地识别测试，不用再次点球。等待提示可说话后开始。')+
-                  '随后可连续说多句，无需领取或发送；本次实际监听最多30秒。',flush=True)
+                  ('本次真实本地唤醒验证最多90秒，先安静约1秒待命，说「你好，叩问」后不接指令，等待约6秒回待命，再说同样唤醒词。无需再点击。声学命中而文本不一致只可唤醒注意力，不采纳同句指令。' if kws is not None
+                   else '本次没有唤醒模型；明确开麦后直接进入本地识别测试，不用再次点球。等待提示可说话后开始，随后可连续说多句，无需领取或发送；本次实际监听最多30秒。'),flush=True)
             returned=False
             def run(server):
-                end=GLib.timeout_add_seconds(215,lambda:(Gtk.main_quit(),False)[1])
+                end=GLib.timeout_add_seconds(275 if kws is not None else 215,lambda:(Gtk.main_quit(),False)[1])
                 finished_at=[None]
                 def close_after_result():
                     current=session.view()
@@ -110,11 +116,17 @@ def main():
                 # raw audio, user paths, URLs, credentials, error text.
                 result=dict(native_returned=returned,kws_verified=kws is not None,
                     source_opened=state['sourceOpened'],local_complete_utterances=state['localFinals'],
+                    acoustic_wakes=state['acousticWakes'],idle_returns=state['idleReturns'],
+                    acoustic_followups=state['acousticFollowups'],target_kouwen_wakes=state['targetWakes'],
+                    target_kouwen_idle_returns=state['targetIdleReturns'],
                     local_capture_joined=joined,release_known=src.release_known,
                     evidence="ordered_pcm",source_reason=src.reason if src.reason in _REASONS else None,
                     local_diagnostic=src.diagnostic_view(),live_model=0,screen=0,input=0,transcript_persistence=0)
                 print(json.dumps(result,ensure_ascii=False,sort_keys=True),flush=True)
-        return 0 if returned and joined and result['local_complete_utterances']>=2 else 2
+        verified=(result['target_kouwen_wakes']>=2 and result['target_kouwen_idle_returns']>=1
+                  and result['local_diagnostic']['attentionAccepted']==0
+                  if kws is not None else result['local_complete_utterances']>=2)
+        return 0 if returned and joined and verified else 2
     except Exception:
         print('本地连续识别未完成。没有切换录音模式、模型或电脑操作。',flush=True);return 2
 

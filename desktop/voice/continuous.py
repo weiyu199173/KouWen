@@ -15,7 +15,7 @@ import unicodedata
 from .controller import FOLLOW_SILENT_END, MAX_FRAMES, MIN_VOICED, SILENT_END, voiced_pcm
 from .kws_policy import decide_wake
 from .local_asr import MAX_TEXT_CHARS
-from .mic import (Capture, MicrophoneSessionExpired, MicrophoneTeardownError, SESSION_LIMIT,
+from .mic import (Capture, MicrophoneSessionExpired, MicrophoneTeardownError, SESSION_LIMIT, LOCAL_WAKE_PREVIEW_LIMIT,
                   TimedFrame, SequenceFrame, SequenceScope)
 
 _FRAME_STALL = 1.0  # no fabricated silence or endless invisible failure
@@ -101,10 +101,13 @@ class ContinuousSpeechSource:
     """
     def __init__(self, *, decode, on_open, on_onset, on_final, on_retire,
                  on_incomplete=None, detect_wake=None, on_wake=None,
-                 start_capture=Capture.start, clock=time.monotonic, read_mode="timed", chat_only=False, diagnostics=False):
+                 start_capture=Capture.start, clock=time.monotonic, read_mode="timed", chat_only=False, diagnostics=False, local_wake_preview=False):
         if (type(read_mode) is not str or read_mode not in ("timed","ordered_pcm")
                 or read_mode=="ordered_pcm" and chat_only is not True
                 or type(diagnostics) is not bool or diagnostics and read_mode!="ordered_pcm"
+                or type(local_wake_preview) is not bool
+                or local_wake_preview and (read_mode!="ordered_pcm" or chat_only is not True
+                                            or detect_wake is None or on_wake is None)
                 or not all(callable(f) for f in (decode,on_open,on_onset,on_final,on_retire,start_capture,clock))
                 or on_incomplete is not None and not callable(on_incomplete)
                 or (detect_wake is not None and (not callable(detect_wake) or not callable(on_wake)))
@@ -114,6 +117,7 @@ class ContinuousSpeechSource:
         self._incomplete,self._detect_wake,self._wake = on_incomplete,detect_wake,on_wake
         self._start_capture,self._clock = start_capture,clock
         self._read_mode=read_mode
+        self._local_wake_preview=local_wake_preview
         self._cond=threading.Condition(threading.RLock())
         self._signals=threading.RLock()
         self._cancel=threading.Event()
@@ -156,7 +160,7 @@ class ContinuousSpeechSource:
 
     def start(self, *, authorized, seconds=SESSION_LIMIT, deadline=None):
         if (authorized is not True or type(seconds) not in (int,float)
-                or not math.isfinite(seconds) or not 0<seconds<=SESSION_LIMIT
+                or not math.isfinite(seconds) or not 0<seconds<=(LOCAL_WAKE_PREVIEW_LIMIT if self._local_wake_preview else SESSION_LIMIT)
                 or deadline is not None and (type(deadline) not in (int,float) or not math.isfinite(deadline))):
             return None
         now=self._clock()
@@ -191,9 +195,13 @@ class ContinuousSpeechSource:
             return (self._read_mode=='ordered_pcm' and type(scope) is SequenceScope
                     and scope is self._scope and self._current_locked(source))
 
-    def _attention(self, source, awake):
-        # No trusted callback while holding the condition / reader state.
+    def _attention(self, source, awake, guard=None):
+        # Serialize an idle deadline CAS against onset and wake signals, but
+        # never hold the reader condition while invoking the trusted Host.
         with self._signals:
+            with self._cond:
+                if not self._current_locked(source):return False
+            if guard is not None and guard() is not True:return False
             with self._cond:
                 if not self._current_locked(source):return False
                 self._reset_quiet=self._reset_quiet or (self._latest is not None and not self._sealed)
@@ -212,6 +220,16 @@ class ContinuousSpeechSource:
     def standby(self, source):
         """Explicit current task Stop goes back to local wake, not mic close."""
         return self._attention(source, False)
+
+    def standby_if(self,source,guard):
+        """Atomically return a still-idle source to standby; no new capture.
+
+        The Host predicate must check its no-task/utterance deadline and
+        commit its local veto in a short lock. A concurrent genuine onset
+        or newer wake wins by changing that exact predicate's witness.
+        """
+        if not callable(guard):return False
+        return self._attention(source,False,guard)
 
     def attend(self, source):
         """Trusted explicit click attention; never synthesizes an acoustic hit."""
@@ -282,8 +300,9 @@ class ContinuousSpeechSource:
         quiet_gate=0
         reset=False
         try:
-            capture=self._start_capture(authorized=True,cancelled=self._cancel,seconds=seconds,
-                                        request_deadline=self._deadline)
+            args=dict(authorized=True,cancelled=self._cancel,seconds=seconds,request_deadline=self._deadline)
+            if self._local_wake_preview:args["local_ordered_wake"]=True
+            capture=self._start_capture(**args)
             if type(capture) is not Capture:raise TypeError("audited source required")
             closed=False
             with self._cond:
@@ -426,12 +445,17 @@ class ContinuousSpeechSource:
                     self._no_final(job.ordinal,job.epoch,"invalid_text")
                     continue
                 text=text.strip()
-                if not text:
+                if not text and not (self._local_wake_preview and job.standby):
                     self._no_final(job.ordinal,job.epoch,"empty")
                     continue
                 if job.standby:
                     decision=decide_wake(text,acoustic,require_acoustic=True)
-                    if decision is None or decision.source!="agreement":
+                    # Only this distinct bounded no-model/ordered local QA
+                    # may use the existing thresholded acoustic followup as
+                    # attention; never take mismatched text or a guessed tail.
+                    weak=(self._local_wake_preview and decision is not None
+                          and decision.source=="acoustic_followup" and decision.command is None)
+                    if decision is None or decision.source!="agreement" and not weak:
                         self._no_final(job.ordinal,job.epoch,"no_wake")
                         continue
                     # A reset or new onset cannot revive a stale wake.

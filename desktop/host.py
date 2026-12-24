@@ -1114,6 +1114,13 @@ class Host:
                                             "turn": serial, "status": status,
                                             "events": [{"sequence": i+1, "stage": stage}
                                                        for i,stage in enumerate(events)]}
+                    if self._continuous_voice is not None and self._continuous_voice.natural_dsh:
+                        from desktop.assistant.natural_dsh import local_task_label
+                        kind=(self.dsh._natural_access.outcome((task_now.task_id,task_now.revision))
+                              if status=="reply" else status)
+                        if kind in ("text","search","unverified","waiting","failed"):
+                            state["dshNaturalTurn"]={"taskId":task_now.task_id,"revision":task_now.revision,
+                                "turn":serial,"summary":local_task_label(task_now.goal),"resultKind":kind}
                     if (self._dsh_team_mode and sampled_team_brief is not None
                             and self._native_team_brief is sampled_team_brief
                             and sampled_team_brief[0] is task_now and sampled_team_brief[1] is text_turn
@@ -2037,6 +2044,8 @@ class Host:
                         self._persist_task_history_locked()
                     prefix = ("本机 DSH 对话进程已重启，未接续之前的对话。\n" if getattr(gateway, "restarted", False) is True else "")
                     self.phase, self.detail = "done", prefix + "DSH 文字建议 · " + answer
+                if valid and self._continuous_voice is not None and self._continuous_voice.natural_dsh:
+                    self._continuous_voice.natural_completed(task,bool(answer))
 
         threading.Thread(target=ask, name="xk-dsh", daemon=True).start()
         return True
@@ -2122,7 +2131,8 @@ class Host:
                     self._continuous_voice.request_capture(payload["enabled"],payload["captureRevision"]))
             if payload.get("kind")=="voice_attention":
                 return (set(payload)=={"kind","captureRevision"} and self._continuous_voice.attend(payload["captureRevision"]))
-            if self._continuous_voice.local_only or payload.get("kind") in ("text","dsh_revise"):return False
+            if (self._continuous_voice.local_only or payload.get("kind") in ("text","dsh_revise")
+                    or self._continuous_voice.natural_dsh and payload.get("kind")!="dsh_stop"):return False
         if any(key in payload for key in ("dshTeamMode","dshTeamTurn","team_turn","on_team_progress","dshTaskHistory")):
             return False
         if set(payload)=={"kind","text"} and self._queue_command_text(payload)=="清除 DSH 任务记录":
@@ -2789,8 +2799,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(400, {"error": "无法读取请求"})
         try:
             continuous=getattr(self.server.core,"_continuous_voice",None)
-            if (self.path=="/api/command" and continuous is not None and continuous.local_only
-                    and command.get("kind") not in ("voice_capture","voice_attention")):
+            if (self.path=="/api/command" and continuous is not None and
+                    (continuous.local_only or continuous.natural_dsh)
+                    and command.get("kind") not in (("voice_capture","voice_attention","dsh_stop")
+                       if continuous.natural_dsh else ("voice_capture","voice_attention"))):
                 # Special-case HTTP routes otherwise bypass Host.command
                 # (history, reminders, scope). This local caption preview
                 # permits only its two explicit original microphone controls.

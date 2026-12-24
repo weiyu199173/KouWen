@@ -73,6 +73,25 @@ class Scope(unittest.TestCase):
                 with patch.object(mic.importlib,"import_module",return_value=self.p), self.assertRaises(mic.MicrophoneClosed):
                     mic.Capture.start(authorized=True,cancelled=e)
                 self.assertEqual(self.p.names(),need)
+    def test_explicit_90s_local_wake_capture_cannot_become_timed_point_or_legacy(self):
+        now=time.monotonic()
+        with patch.object(mic.importlib,"import_module") as loader:
+            for kwargs in (dict(seconds=90),dict(seconds=91,local_ordered_wake=True,cancelled=threading.Event(),request_deadline=now+90),
+                           dict(seconds=90,local_ordered_wake=True,stamp_frames=True,cancelled=threading.Event(),request_deadline=now+90),
+                           dict(seconds=90,local_ordered_wake=True)):
+                with self.assertRaises(ValueError):mic.Capture.start(authorized=True,**kwargs)
+            loader.assert_not_called()
+        c=self.open(seconds=90,local_ordered_wake=True,cancelled=threading.Event(),request_deadline=now+90)
+        for other in (c.arm_timed,lambda:c.arm_timed(pointing=True),c.arm_followup,c.check_passive_current,lambda:c.read_chunk(0)):
+            with self.assertRaises(mic.MicrophoneUnavailable):other()
+        scope=c.arm_sequence(local_text_only=True)
+        self.p.feed(data=bytes(960),adc=None)
+        self.assertIs(type(c.read_sequence(scope,0)),mic.SequenceFrame)
+        self.assertGreater(c._deadline-now,80)
+        self.assertFalse(c.point_scope_is_live(scope))
+        self.assertEqual(self.p.names().count("open"),1)
+        c.close();self.assertEqual(self.p.names().count("close"),1)
+
     def test_pinned_default_only_and_exact_frame(self):
         c=self.open()
         self.assertEqual(self.p.cfg["device"],7)

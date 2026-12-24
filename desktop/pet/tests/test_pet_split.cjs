@@ -696,3 +696,68 @@ test('direct local recognition accepts one mic gesture; actual quiet/ASR/expiry 
   assert.doesNotMatch($('voice-card-text').textContent,/公开样音/);
   assert.equal(f.commands.length,1);
 });
+
+
+test('local wake-cycle original chip returns from listening to same-session standby without a command or transcript',()=>{
+  const f=fixture(),{$}=f;
+  const d={validFrames:0,voicedFrames:0,quietFrames:0,decodeStarted:0,decodeAccepted:0,segments:0,
+    maxConsecutiveQuiet:0,onsets:0,incompleteCount:0,gatePending:true,readerStage:'waiting_quiet'};
+  const c={scope:'local_recognition',mode:'chat',evidence:'ordered_pcm',status:'waiting_mic',
+    remainingSeconds:0,listening:false,awake:false,kwsReady:true,sourceOpened:false,localFinals:0,
+    directLocalListen:false,localDiagnostic:d,acousticWakes:0,idleReturns:0};
+  const v={available:true,active:false,stage:'off',captureRevision:1,hint:'未开麦'};
+  const show=(voice,continuousVoice)=>f.observe({phase:'idle',voice,dshTask:null,continuousVoice});
+  show(v,c);f.click('summon');f.click('voice');
+  assert.equal(f.commands.length,1);assert.equal(f.commands[0].detail.kind,'voice_capture');
+  const active={...v,active:true,stage:'wake',captureRevision:2};
+  const standby={...c,sourceOpened:true,listening:true,status:'standby',remainingSeconds:89};
+  show(active,standby);assert.match($('small-label').textContent,/待命·等安静/);
+  const ready={...d,validFrames:30,quietFrames:30,maxConsecutiveQuiet:30,gatePending:false,readerStage:'ready'};
+  show(active,{...standby,localDiagnostic:ready});assert.match($('small-label').textContent,/本机待命/);
+  const awake={...standby,status:'listening',awake:true,localDiagnostic:ready,acousticWakes:1};
+  show({...active,stage:'instruction'},awake);assert.match($('small-label').textContent,/正在聆听/);
+  assert.equal($('voice-card-text').textContent,'');assert.equal($('voice-card').hidden,true);
+  show(active,{...standby,localDiagnostic:ready,acousticWakes:1,idleReturns:1,remainingSeconds:82});
+  assert.match($('small-label').textContent,/本机待命/);
+  show({...active,stage:'instruction'},{...awake,acousticWakes:2,idleReturns:1,remainingSeconds:79});
+  assert.match($('small-label').textContent,/正在聆听/);
+  assert.equal($('voice-card-text').textContent,'');assert.equal(f.commands.length,1);
+});
+
+test('natural speech uses original task stream, caption only actual words, revised source reply not stale old turn',()=>{
+  const f=fixture(),{$}=f;
+  const voice={available:true,active:true,stage:'instruction',captureRevision:2,hint:'已开启本机语音'};
+  const d={validFrames:94,voicedFrames:34,quietFrames:60,decodeStarted:1,decodeAccepted:1,segments:1,
+    maxConsecutiveQuiet:30,onsets:1,incompleteCount:0,gatePending:false,readerStage:'ready'};
+  const c={scope:'native_dsh_fixture',mode:'chat',evidence:'ordered_pcm',status:'delegated_text',
+    remainingSeconds:69,listening:true,awake:true,kwsReady:true,sourceOpened:true,localFinals:1,requested:true,localDiagnostic:d};
+  const stages=['accepted','handoff','sdk_received','model_step'];
+  const a={...streamState(stages),voice,continuousVoice:{...c,transcript:'一下中国第一科人造卫星发射年份'},
+    dshNaturalTurn:{taskId:nativeTask.taskId,revision:1,turn:1,summary:'一下中国第一科人造卫星发射年份',resultKind:'waiting'}};
+  f.observe(a);
+  assert.match($('small-label').textContent,/任务进行中/);
+  assert.equal($('voice-card-text').textContent,a.continuousVoice.transcript);
+  assert.equal($('stop').hidden,false);assert.equal($('pet-tasks').hidden,false);
+  assert.equal($('pet-keyboard').hidden,true);
+  assert.match($('task-briefs').children[0].children[0].children[0].textContent,/人造卫星/);
+  const revised={...nativeTask,revision:2};
+  const b={...streamState(stages,2,revised),voice,continuousVoice:{...c,transcript:'改城中国首次载人航天发射年份'},
+    dshNaturalTurn:{taskId:nativeTask.taskId,revision:2,turn:2,summary:'改城中国首次载人航天发射年份',resultKind:'waiting'}};
+  f.observe(b);
+  assert.equal($('voice-card-text').textContent,b.continuousVoice.transcript);
+  const terminal=[...stages,'text_formed','reply'];
+  f.observe({...a,...streamState(terminal),dshNaturalTurn:{...a.dshNaturalTurn,resultKind:'search'}});
+  f.observe({...b,...streamState(terminal,2,revised),
+    continuousVoice:{...b.continuousVoice,awake:false,status:'standby',transcript:null},
+    dshNaturalTurn:{...b.dshNaturalTurn,resultKind:'search'},detail:'仅本机虚构载人航天来源'});
+  for(let i=0;i<100;i++)f.step(300);
+  const cards=$('task-briefs').children.filter(x=>x.dataset.fixed==='true');
+  assert.equal(cards.length,1);assert.equal(cards[0].dataset.fixed,'true');
+  assert.match(cards[0].children[0].children[0].textContent,/已取得公开来源.*载人航天/);
+  assert.match(cards[0].children[0].children[1].textContent,/不是互联网实际事实/);
+  assert.equal($('voice-card-text').textContent,'');
+  cards[0].children[0].onclick({isTrusted:true});
+  assert.equal($('detail').textContent,'仅本机虚构载人航天来源');
+  assert.equal($('detail').dataset.verifiedResult,'false');
+  assert.equal(f.commands.length,0);
+});
