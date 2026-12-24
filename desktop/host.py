@@ -22,7 +22,7 @@ import weakref
 from desktop.assistant import Assistant, ChatEndpoint
 from desktop.assistant import delegation, dsh_project, visual_progress, task_history
 
-from desktop.assistant.dsh import DshTurnFailure
+from desktop.assistant.dsh import DshGateway,DshTurnFailure
 from desktop.assistant.hermes_gateway import (
     HERMES_LOOPBACK_PORT, HermesAccessRejected, HermesConnectionRefused, HermesGateway,
 )
