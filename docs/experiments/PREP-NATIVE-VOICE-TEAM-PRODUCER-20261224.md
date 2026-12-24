@@ -31,7 +31,7 @@
 - team-admission.mjs blob `cb4b54b0b79fb5c4fa48be70ac0fa030a5f386bc`
 - team-session.mjs blob `d5afac86c051377717dff46df283a647cbda1680`
 
-d1636a61 新source锁已真实完成的终态；非completed/interrupted root永久否决、settled/failed child真正新step否决；f33f0724 新source缺注册child或非空runId拒结算；ed89c77 再将实际官方admission childStarts/Settled/spawnAttempts/taskCreates与观察树精确核对、deniedTools需0。旧source要求不修改。独审用精确上述三个blob，独立测试冻结 `edaee30a992e4666d7798b094cfb14b83eb72f0f` 的16新组及旧12：**28/28，0跳过**，上面五条生产者错误及缺child标识边界共六个实际负例均转绿。原先错误的测试helper和六条红结果保留在独立测试档，不覆盖为首次全绿。
+d1636a61 新source锁已真实完成的终态；非completed/interrupted root永久否决、settled/failed child真正新step否决；f33f0724 新source缺注册child或非空runId拒结算；ed89c77 再将实际官方admission childStarts/Settled/spawnAttempts/taskCreates与观察树精确核对、deniedTools需0。旧source要求不修改。独审用精确上述三个blob，独立测试冻结 `edaee30a992e4666d7798b094cfb14b83eb72f0f` 的16新组及旧12：**28/28，0跳过**，上面五条生产者错误及缺child标识边界共六个实际负例均转绿。原先错误的测试helper和六条红结果保留在[独立测试档 f72a5692](https://github.com/weiyu199173/KouWen/blob/f72a5692f42a94b79c6f8cf3b8d31762e7c58878/docs/experiments/PREP-NATIVE-VOICE-TEAM-INDEPENDENT-CONTRACT-20261224.md)，测试blob ac55cfe10d77c5759062bfa7605f6c6420c4ac77，不覆盖为首次全绿。
 
 此次从公开精确分支恢复独立云checkout，只安装一次原 `npm ci --ignore-scripts --no-audit --no-fund` 667锁包；Node24.24.0，lock SHA256 `9cb0797e7d7cada8a00c20fa135ad9502af15824def99119478d5a66a714c1ab` 未变。实际运行 `node --test packages/xk-agent/experiments/native-team/voice-producer.test.mjs` 两个真实官方锁SDK + 自有127合成模型SSE fixture，**2/2（1.606s）**：
 - 自然解释完整目标，模型替身在同一个Team-capable SDK profile选择直接答复：**1次实际本机 POST，0子、0任务**，实际root receipt -> step -> complete，未伪造 root_review；真实 SDK 公共文字、实际 root turn/end 与整树 wait、admission 计数全部核对。
