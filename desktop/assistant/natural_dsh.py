@@ -118,14 +118,19 @@ class NaturalDshAccess:
     def __enter__(self):
         self._relay.__enter__();return self
 
-    def __exit__(self,*exc):
-        # Retirement and closing are one local transaction in both modes.
-        # Neither a concurrent Host reservation nor an old-root seal may
-        # mint a ticket during potentially delayed relay shutdown.
+    def retire_batch(self):
+        """Immediately veto all remaining authority of this exact batch."""
+        # Pure local retirement: no callbacks or waiting for the relay.
         with self._lock:
             self._closed=True
             if self._active is not None:self._active.retired=self._active.revoked=True
             self._successor=None
+
+    def __exit__(self,*exc):
+        # Retirement and closing are one local transaction in both modes.
+        # Neither a concurrent Host reservation nor an old-root seal may
+        # mint a ticket during potentially delayed relay shutdown.
+        self.retire_batch()
         self._relay.__exit__(*exc)
 
     def report(self):

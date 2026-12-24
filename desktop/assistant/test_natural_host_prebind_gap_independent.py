@@ -178,6 +178,76 @@ class HostPreBindGap(TestCase):
         self.assertEqual((self.access.report()["bound_turns"],self.access.report()["messages_attempted"]),(2,1))
         self.assertEqual(len(wire_calls),1)
 
+    def run_stop_contract(self,multi,confirmed,shutdown=False):
+        from desktop.assistant import delegation
+        self.setup_host(multi)
+        entered,release=Event(),Event();self.addCleanup(release.set)
+        asks=[];workers=[]
+        def no_wire(*args,**kw):
+            asks.append(kw["revision"]);workers.append(current_thread());entered.set()
+            self.assertTrue(release.wait(5))
+            raise RuntimeError("虚构晚工作器")
+        self.enterContext(patch.object(self.g,"ask",side_effect=no_wire))
+        self.wake("虚构需停止的完整委托");self.wait(entered.is_set)
+        self.wait(lambda:self.session.view()["naturalAcceptedTurns"]==1)
+        task=self.h._dsh_task;ticket=self.access._active
+        self.assertEqual(self.access.report()["bound_turns"],1)
+        original=delegation.revoke;revokes=[]
+        def shared(app,same):
+            revokes.append(same)
+            return original(app,same) if confirmed or len(revokes)>1 else False
+        payload=dict(kind="dsh_stop",taskId=task.task_id,revision=task.revision)
+        with patch.object(delegation,"revoke",side_effect=shared):
+            self.assertEqual(self.h.command(payload),confirmed)
+            if confirmed:
+                self.assertTrue(self.session.view()["listening"])
+                self.assertFalse(self.session.view()["awake"])
+                self.assertTrue(self.live)
+                self.assertIsNone(self.h._dsh_task)
+            else:
+                self.assertTrue(self.session.shutdown_confirmed(3))
+                self.assertFalse(self.session.view()["listening"])
+                self.assertFalse(self.access.has_turn_budget())
+                self.assertIs(self.h._dsh_task,task)
+                self.assertEqual(self.h.snapshot()["phase"],"error")
+                self.assertIn("未能确认",self.h.snapshot()["detail"])
+                n,start,onset,end=self.marks()
+                self.assertFalse(self.session.on_onset(self.source,n,onset))
+                self.assertFalse(self.session.attend(self.session.capture_view()["captureRevision"]))
+            release.set()
+            for worker in workers:worker.join(3);self.assertFalse(worker.is_alive())
+            self.assertEqual(asks,[1])
+            self.assertIsNone(self.access.context(ticket.token))
+            self.assertEqual(self.access.report()["messages_attempted"],0)
+            self.assertEqual(self.access.report()["search_attempted"],0)
+            # Cleanup after the unknown source has really joined must not
+            # convert a single refused shared revoke into automatic success.
+            self.assertEqual(revokes,[task])
+            if not confirmed:
+                self.assertIs(self.h._dsh_task,task)
+                self.assertEqual(self.h.snapshot()["phase"],"error")
+                if shutdown:
+                    # Whole Host teardown must not rewrite the already
+                    # unknown shared Stop as success merely to close locally.
+                    self.h.begin_shutdown(wait_for_voice=True)
+                    self.assertEqual(revokes,[task])
+                    self.assertIs(self.h._dsh_task,task)
+                    self.assertEqual(self.h.snapshot()["phase"],"error")
+                    self.assertIn("未能确认",self.h.snapshot()["detail"])
+                else:
+                    # A genuinely separate, exact explicit user's Stop is
+                    # not teardown replay; the existing Host route may recheck.
+                    self.assertTrue(self.h.command(payload))
+                    self.assertEqual(revokes,[task,task])
+                    self.assertIsNone(self.h._dsh_task)
+                self.assertFalse(self.session.view()["listening"])
+
+    def test_single_root_confirmed_stop_preserves_local_standby(self):self.run_stop_contract(False,True)
+    def test_single_root_unknown_stop_retires_source_without_automatic_second_revoke(self):self.run_stop_contract(False,False)
+    def test_multi_root_unknown_stop_retires_source_without_automatic_second_revoke(self):self.run_stop_contract(True,False)
+    def test_single_unknown_stop_not_retried_by_whole_host_shutdown(self):self.run_stop_contract(False,False,shutdown=True)
+    def test_multi_unknown_stop_not_retried_by_whole_host_shutdown(self):self.run_stop_contract(True,False,shutdown=True)
+
     def test_single_root_independent_close_after_worker_complete_not_published(self):
         self.setup_host(False)
         def exchange(owner,request_id,content,admit,*,current,on_progress,revision,**kw):

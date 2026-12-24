@@ -112,6 +112,7 @@ class ContinuousFixtureSession:
         self._bounded_turns=0;self._bounded_terminal=None;self._bounded_rejections=0
         self.natural_new_roots=natural_dsh and g._natural_access.allow_new_roots
         self._real_multi=natural_dsh and g._natural_access.confirmed_new_roots
+        self._natural_access=g._natural_access if natural_dsh else None
         self._natural_accepted=0
         self._next_root=self._new_root_wake=None
         self._direct_local_listen=direct_local_listen;self._diagnostic_view=diagnostic_view
@@ -413,15 +414,23 @@ class ContinuousFixtureSession:
             self._completed_natural=None
             self._awake=False;self._idle_due=None
             if not self._retired:self._status='stopped' if confirmed else 'stop_unconfirmed'
-            if self._real_multi and not confirmed and not self._retired:
-                self._retire_locked('stop_unconfirmed')
+            if self.natural_dsh and not confirmed:
+                # The original Host has not confirmed this exact task's
+                # shared Stop. Do not let another wake/correction resurrect
+                # its unknown effects, in either single- or multi-root mode.
+                # The captured capability's synchronous veto does no I/O.
+                if not self._retired:self._retire_locked('stop_unconfirmed')
+                self._natural_access.retire_batch()
+                # The Host deliberately retains the exact unknown-stop
+                # task/error and explicit Stop control. This source is no
+                # longer its execution owner and must not auto-retry the
+                # same shared revoke from _run's teardown.
+                self._task=None
             source=self._source if not self._retired else None
+        if self.natural_dsh and not confirmed:
+            self._stop_once()
+            return
         if self._real_multi:
-            if not confirmed:
-                # An unconfirmed shared stop cannot open a new root OR
-                # restart the old one merely because audio can go to standby.
-                self._stop_once()
-                return
             try:ready=source is not None and self._standby_source(source) is True
             except Exception:ready=False
             if not ready:

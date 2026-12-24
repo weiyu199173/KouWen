@@ -318,6 +318,7 @@ class Host:
         # Never adopt a persisted row on restart. Only an explicit send opens a task.
         self._dsh_task = self._dsh_profile = self._dsh_speech = self._dsh_taken = None
         self._draft_dsh_witness = self._dsh_completed = None
+        self._dsh_unknown_stop = None  # exact natural task; no automatic Stop replay
         self._dsh_paused = False
         self._continuous_voice = None  # trusted isolated continuous fixture only
         self._dsh_view = None
@@ -431,7 +432,8 @@ class Host:
         task = self._dsh_task
         if self._task_matches(task):
             self._dsh_paused = True
-            delegation.revoke(self.assistant, task)
+            if self._dsh_unknown_stop is not task:
+                delegation.revoke(self.assistant, task)
             self._reset_dsh_task(task)
             # Keep an in-flight request object only to drain its local receipt;
             # its current/admission callbacks already fail after this switch.
@@ -439,6 +441,7 @@ class Host:
                 self._reply_source = self._dsh_view = None
                 self.phase, self.detail = "done", "档案或项目已更换，未接续旧委托。"
         self._dsh_task = self._dsh_profile = self._dsh_completed = None
+        self._dsh_unknown_stop = None
         self._dsh_speech = self._dsh_taken = None
 
     def _vision_context_active_locked(self):
@@ -820,7 +823,10 @@ class Host:
             if self._dictation_panel is not None:
                 self._dictation_panel.revoke(closing=True)
             with self.lock:
-                if self._task_matches(self._dsh_task):
+                # Local group/source teardown remains mandatory, but the
+                # exact already-unknown natural Stop is not a new user
+                # instruction to retry the shared revocation.
+                if self._task_matches(self._dsh_task) and self._dsh_unknown_stop is not self._dsh_task:
                     self._dsh_stop_locked(self._dsh_task)
                 self._closing = True
                 if self.dsh is not None:
@@ -1858,6 +1864,11 @@ class Host:
         self._dsh_paused = True       # fail closed locally even when the external writer is busy
         self._dsh_speech = self._dsh_taken = None
         stopped = delegation.revoke(self.assistant, task)
+        if stopped and self._dsh_unknown_stop is task:
+            self._dsh_unknown_stop = None
+        elif (not stopped and self._continuous_voice is not None
+              and self._continuous_voice.natural_dsh and self._continuous_voice._task is task):
+            self._dsh_unknown_stop = task
         if stopped and self._task_history_ticket is not None and self._task_history_ticket.task is task:
             task_history.stopped(self.assistant,self._task_history_ticket)
         self._dsh_detach_locked()
@@ -2069,6 +2080,7 @@ class Host:
             if previous is not None:
                 self._reset_dsh_task(previous)
         self._dsh_task, self._dsh_profile, self._dsh_paused = task, profile, False
+        self._dsh_unknown_stop = None
         if type(submission) is _TextSubmission:
             # Public display identity only, not a capability. Bind to this
             # command under Host.lock; never attach a later snapshot's task.
