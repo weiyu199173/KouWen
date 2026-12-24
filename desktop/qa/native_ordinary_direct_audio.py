@@ -1,9 +1,9 @@
-"""No-caller, fake-only direct audio factory on the original Host/Capture.
+"""Explicit fresh direct audio factory on the original Host/Capture.
 
-No microphone is opened by preparation, no local ASR or KWS is constructed,
-no real receiver or old voice/text authorization can select this path.
-The original native mic command owns the one capture request. A separate
-trusted worker may take exact source proof and source-selected snapshots.
+No microphone is opened by preparation, no local ASR or KWS is constructed.
+A real path requires a separate actual native approval and its unique DSH
+access. The original native mic command owns the one capture request.
+A trusted worker may take exact source proof and source-selected snapshots.
 """
 from desktop.assistant.continuous_voice import ContinuousFixtureSession
 from desktop.assistant.ordinary_audio_consent import OrdinaryAudioApproval
@@ -13,13 +13,15 @@ from desktop.voice.mic import SESSION_LIMIT
 
 
 def prepare_direct_audio_session(core,approval,owner):
-    if (type(approval) is not OrdinaryAudioApproval or approval.real is not False
+    if (type(approval) is not OrdinaryAudioApproval or type(approval.real) is not bool
             or type(owner) is not object or approval.is_current(owner) is not True
-            or type(core.dsh) is not DshGateway or core.dsh.is_loopback_fixture is not True
-            or core.dsh._native_text_only is not True or core.dsh._natural_access.real is not False
+            or type(core.dsh) is not DshGateway or core.dsh.is_loopback_fixture is not (not approval.real)
+            or core.dsh._native_text_only is not True or core.dsh._natural_access.real is not approval.real
             or core.dsh._natural_access.max_turns!=1 or core.dsh._natural_access.search_allowed
-            or core.dsh._natural_access.allow_new_roots or core._pet_preview._platform is not None):
-        raise ValueError("owned fake-only one-turn direct session required")
+            or core.dsh._natural_access.allow_new_roots or core._pet_preview._platform is not None
+            or approval.real and (not approval.native_current(owner)
+                    or not approval.dsh_current(owner,core.dsh._natural_access))):
+        raise ValueError("exact scoped one-turn direct session required")
     sources=[]
     session=ContinuousFixtureSession(core,authorized=True,mode='chat',evidence='ordered_pcm',
         natural_dsh=True,kws_ready=False,ordinary_audio=(approval,owner),decide=None,
@@ -36,7 +38,8 @@ def prepare_direct_audio_session(core,approval,owner):
         attend_source=lambda token:sources[0].attend(token) if sources else False)
     try:
         src=ContinuousSpeechSource(decode=None,read_mode='ordered_pcm',chat_only=True,diagnostics=True,
-            ordinary_audio=(approval,owner),on_open=session.on_open,on_onset=session.on_onset,
+            ordinary_audio=(approval,owner,core.dsh._natural_access) if approval.real else (approval,owner),
+            on_open=session.on_open,on_onset=session.on_onset,
             on_final=session.on_final,on_incomplete=session.on_incomplete,on_retire=session.on_retire)
     except Exception:
         approval.revoke(owner);session.withdraw();session.join(2);raise

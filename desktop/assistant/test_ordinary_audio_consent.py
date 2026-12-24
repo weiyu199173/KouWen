@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from .ordinary_audio_consent import (
     OrdinaryAudioApproval,DirectAudioSourceProof,DirectAudioSnapshot,
-    fixture_approval,_present,_FIXTURE_MINT,_FIXTURE_KEY,RISK_TEXT,
+    fixture_approval,_present,_FIXTURE_MINT,_FIXTURE_KEY,_NATIVE_MINT,RISK_TEXT,
 )
 from desktop.voice.continuous import ContinuousSpeechSource,OrderedSpeechMark
 from desktop.voice.mic import SequenceScope
@@ -123,6 +123,30 @@ class DirectConsent(unittest.TestCase):
         self.assertFalse(a.snapshot_current(owner,g,f))
         self.assertFalse(a.current(owner,g))
         self.assertTrue(a.revoke(owner));self.assertFalse(a.capture_is_bound(owner,p))
+
+    def test_exact_new_native_approval_constructs_and_binds_only_its_original_dsh_cap(self):
+        from .natural_dsh import NaturalDshAccess
+        owner=object();fixture=fixture_approval(owner)
+        self.assertFalse(fixture.native_current(owner));self.assertIsNone(fixture.make_dsh_access(owner))
+        # Synthetic native-shaped receipt, no actual person/Key/API. The
+        # real-config original capability is constructed only; never enter
+        # or request any external model or Search in this test.
+        key="synthetic-native-scope-not-real-credential"
+        a=OrdinaryAudioApproval(_NATIVE_MINT,owner,key,prefix_allowed=False)
+        self.assertTrue(a.native_current(owner))
+        self.assertIsNone(a.make_dsh_access(object()))
+        access=a.make_dsh_access(owner);self.assertIs(type(access),NaturalDshAccess)
+        self.assertIsNone(a.make_dsh_access(owner));self.assertTrue(a.bind_dsh_access(owner,access))
+        self.assertTrue(a.dsh_current(owner,access));self.assertFalse(a.dsh_current(object(),access))
+        other=NaturalDshAccess(key,deadline=a.deadline,confirmed=True,search_allowed=False,max_turns=1)
+        self.addCleanup(other.retire_batch)
+        self.assertFalse(a.bind_dsh_access(owner,other))
+        self.assertTrue(access.real);self.assertFalse(access.search_allowed)
+        self.assertEqual((access.max_turns,access.allow_new_roots),(1,False))
+        self.assertEqual(a.take_key(owner,"asr"),key);self.assertIsNone(a._key)
+        self.assertEqual(access.report()["messages_attempted"],0)
+        self.assertTrue(a.veto(owner));self.assertFalse(a.dsh_current(owner,access))
+        a.revoke(owner);self.assertTrue(access._closed)
 
     def test_direct_expiry_cannot_be_renewed_or_reissue_key(self):
         owner=object();a=fixture_approval(owner)

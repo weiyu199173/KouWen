@@ -14,7 +14,51 @@
   let phase='idle', detail=phases.idle[1], taskId=null, decisionSent=false, target=null, reminderKey=null, reminderRef=null, snoozeAttempt=null, voiceActive=false, voiceDraft=null;
   let localReplyId=null, localReplyDraining=false, hermesDraining=false;
   let continuousCue='',continuousStandby=false,localRecognition=false,naturalRecognition=false,localCaption='';
+  // The explicit ordinary cloud preview is not KWS standby. Its own
+  // source proof must really be bound after the original quiet gate.
+  const directOrdinaryMark=row=>Boolean(row&&(Object.hasOwn(row,'directOrdinaryAudio')||Object.hasOwn(row,'directOrdinaryAudioFixture')));
+  const directOrdinaryMode=row=>Boolean(row&&row.mode==='chat'&&row.evidence==='ordered_pcm'&&
+    row.kwsReady===false&&row.controlAuthorized===false&&
+    (row.scope==='native_dsh'&&row.directOrdinaryAudio===true&&!Object.hasOwn(row,'directOrdinaryAudioFixture')||
+     row.scope==='native_dsh_fixture'&&row.directOrdinaryAudioFixture===true&&!Object.hasOwn(row,'directOrdinaryAudio')));
+  const directOrdinaryReady=row=>directOrdinaryMode(row)&&row.requested===true&&row.sourceOpened===true&&
+    row.awake===true&&row.listening===true&&row.localDiagnostic?.ordinaryCaptureBound===true&&
+    row.localDiagnostic.gatePending===false&&row.localDiagnostic.retireReason==null&&
+    Number.isSafeInteger(row.remainingSeconds)&&row.remainingSeconds>0&&row.remainingSeconds<=30;
   function localRecognitionStage(row,voiceTeam=false,voiceScope=false){
+    if(directOrdinaryMark(row)){
+      if(!directOrdinaryMode(row))return null;
+      if(row.status==='starting')return {chip:'正在开麦',guide:'正在打开本次直开麦克风。'};
+      if(row.sourceOpened===true&&row.listening!==true){
+        // Source stop is not a complete task. Only the original Host's
+        // exact accepted/reply counts may label an actual answer.
+        if(row.naturalAcceptedTurns===1&&row.naturalReplies===1)
+          return {chip:'本次已答复',guide:'本次文字答复已收到，语音已结束。'};
+        if(row.naturalAcceptedTurns===0&&row.localFinals===0){
+          const d=row.localDiagnostic;
+          if(d?.directLaneRetireKind==='incomplete_after_prefix'&&d.incompleteReason==='too_long')
+            return {chip:'本句过长·未提交',guide:'本次语段超过试验上限，未提交完整委托。'};
+          if(['new_onset_after_prefix','new_onset_after_final'].includes(d?.directLaneRetireKind))
+            return {chip:'语音分段·未提交',guide:'旧语段在本次识别完成前被新起声替换，未提交完整委托。'};
+          if(d?.retireReason==='expired')return {chip:'时间已到·未提交',guide:'本次试验收音期限已到，未提交完整委托。'};
+          if(['capture_failed','frame_stall'].includes(d?.retireReason))
+            return {chip:'采音中断·未提交',guide:'本次未能继续核实收音，未提交完整委托。'};
+          return {chip:'本次未完成',guide:'本次语音已结束，未提交完整委托；具体原因未核实。'};
+        }
+        return {chip:'本次语音已结束',guide:'委托结果以原任务详情为准，语音结束不表示任务完成。'};
+      }
+      if(row.sourceOpened===true&&row.awake!==true)return {chip:'本次已停止',guide:'不再提交新语段。'};
+      if(row.sourceOpened===true){
+        if(!directOrdinaryReady(row))return {chip:'麦已开·待就绪',guide:'请保持安静，等待声源就绪。'};
+        if(row.status==='delegated_text')return {chip:'任务进行中',guide:'本次完整语句已绑定原DSH。'};
+        if(row.status==='reply')return {chip:'本次已答复',guide:'本次直开仅允许一项文字委托。'};
+        if(row.transcriptKind==='partial'&&typeof row.transcript==='string')return {chip:'临时转写',guide:'临时文字，尚未提交委托。'};
+        if(row.status==='incomplete')return {chip:'本句未完成',guide:'未提交文字委托。'};
+        if(row.status==='batch_exhausted')return {chip:'本批额度已到',guide:'不再提交新语段。'};
+        return {chip:'正在聆听',guide:'现在可以说一句话，说完停顿约1秒。'};
+      }
+      return {chip:'未开麦',guide:'请本人开启本次已确认的直开听写。'};
+    }
     if(['native_dsh_team_fixture','native_dsh_scope_request_fixture'].includes(row?.scope)){
       const allowed=row.scope==='native_dsh_team_fixture'?voiceTeam:voiceScope;
       const exhausted=row.scope==='native_dsh_team_fixture'?row.teamBatchExhausted:row.scopeRequestBatchExhausted;
@@ -59,6 +103,11 @@
     return {chip,guide};
   }
   function continuousProjection(row,voiceTeam=false,voiceScope=false){
+    if(directOrdinaryMark(row)){
+      if(!directOrdinaryMode(row))return '';
+      const state=localRecognitionStage(row);
+      return (row.scope==='native_dsh'?'本次普通云端直开':'本机虚构直开演练')+' · 仅本次批准的音频与文字，无电脑操作 · '+state.guide;
+    }
     if(row?.scope==='native_dsh_team_fixture'&&(!voiceTeam||row.mode!=='chat'||row.evidence!=='ordered_pcm'))return '';
     if(row?.scope==='native_dsh_scope_request_fixture'&&(!voiceScope||row.mode!=='chat'||row.evidence!=='ordered_pcm'))return '';
     if(!['local_fixture','local_recognition','native_dsh','native_dsh_fixture','native_dsh_team_fixture','native_dsh_scope_request_fixture'].includes(row?.scope)||!['chat','control'].includes(row.mode)||
@@ -762,6 +811,7 @@
        !d||typeof d.gatePending!=='boolean'||!Number.isSafeInteger(d.validFrames)||d.validFrames<0||
        d.retireReason!=null||s.receiptCurrent===true||s.replyRefreshPending===true)
       return {attention:'',caption:false};
+    if(directOrdinaryMark(r)&&!directOrdinaryReady(r))return {attention:'',caption:false};
     if(r.awake===false&&v.stage==='wake'&&['standby','stopped'].includes(r.status))
       return {attention:'standby',caption:false};
     if(r.awake!==true||v.stage!=='instruction'||d.gatePending||d.validFrames===0)
@@ -780,7 +830,7 @@
     // Avoid restarting the original animation on every Host poll.
     if(document.body.dataset.voiceAttention!==attention)document.body.dataset.voiceAttention=attention;
     const step=pending?'关麦待确认':attention?dockVoice?.chip:info?.chip;
-    put('small-label',attention==='listening'&&step==='正在聆听'?'我在·正在聆听':(step||taskChip));
+    put('small-label',attention==='listening'&&step==='正在聆听'&&!dockVoice?.direct?'我在·正在聆听':(step||taskChip));
     const shortcut=info?.canMute&&!pending?'，聚焦浮球时可按 Esc 关麦':'';
     const help=step?(step+'，打开快捷控制'+shortcut):phaseLabel+'，'+(split?'展开或收起快捷控制':(show?'打开':'收起')+'对话');
     $('summon').setAttribute('aria-label','虚空叩问：'+help);
@@ -791,8 +841,10 @@
     if(dockMuteRevision!==null&&revision>dockMuteRevision)dockMuteRevision=null;
     if(v.active===false&&v.stage==='releasing')return {chip:'关麦中',revision};
     if(v.active===true&&v.stage==='release_unknown')return {chip:'关麦待核实',revision};
+    if(directOrdinaryMark(s.continuousVoice)&&(!directOrdinaryMode(s.continuousVoice)||s.dshTextOnly!==true||
+        s.dshTextReceiver!==(s.continuousVoice.scope==='native_dsh'?'deepseek':'local_fixture')))return null;
     const local=localRecognitionStage(s.continuousVoice,window.XukongTaskBriefing?.expectedTeamSource?.(s)==='dsh_voice_team_fixture',window.XukongTaskBriefing?.expectedScopeRequestSource?.(s)===true);
-    if(local)return {chip:local.chip,revision,canMute:v.active===true,...continuousAttention(s)};
+    if(local)return {chip:local.chip,revision,canMute:v.active===true,direct:directOrdinaryMode(s.continuousVoice),...continuousAttention(s)};
     if(v.active!==true)return null;
     const chip=v.stage==='instruction'?(v.prompt==='speak'?'请说指令':v.prompt==='possible'?'可能已唤醒':null):
       v.stage==='decoding'?'识别中':v.stage==='wake'?(s.voiceDraft?.id?'听写待核对':'待唤醒'):null;
@@ -968,11 +1020,13 @@
     const voiceScope=window.XukongTaskBriefing?.expectedScopeRequestSource?.(s)===true;
     const scopeFixture=Object.hasOwn(s,'dshNaturalScopeRequestFixture');
     continuousCue=continuousProjection(s.continuousVoice,voiceTeam,voiceScope);
-    continuousStandby=Boolean(continuousCue&&s.continuousVoice?.listening===true&&s.continuousVoice?.awake===false&&s.continuousVoice?.directLocalListen!==true);
+    continuousStandby=Boolean(continuousCue&&s.continuousVoice?.listening===true&&s.continuousVoice?.awake===false&&s.continuousVoice?.directLocalListen!==true&&!directOrdinaryMark(s.continuousVoice));
     localRecognition=Boolean(continuousCue&&s.continuousVoice?.scope==='local_recognition'&&s.continuousVoice?.mode==='chat');
     naturalRecognition=Boolean(continuousCue&&['native_dsh','native_dsh_fixture','native_dsh_team_fixture','native_dsh_scope_request_fixture'].includes(s.continuousVoice?.scope)&&s.continuousVoice?.mode==='chat');
     localCaption=(localRecognition&&s.continuousVoice?.status==='local_text'||naturalRecognition&&s.continuousVoice?.awake===true)&&s.continuousVoice?.listening===true&&
       typeof s.continuousVoice?.transcript==='string'?short(s.continuousVoice.transcript,320):'';
+    if(directOrdinaryMark(s.continuousVoice)&&(!directOrdinaryReady(s.continuousVoice)||
+        !['partial','final'].includes(s.continuousVoice.transcriptKind)||!continuousAttention(s).caption))localCaption='';
     observeDetailEvidence(s);
     dockVoice=dockVoiceProjection(s);
     if(Object.hasOwn(s,'reminder'))drawReminder(s.reminder,s.reminderSnoozeAvailable);

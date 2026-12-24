@@ -54,6 +54,8 @@ class OfficialSkeleton(unittest.TestCase):
         self.owner=object()
         self.a=(OrdinaryAudioApproval(_NATIVE_MINT,self.owner,SYNTHETIC,prefix_allowed=preview)
                 if real else fixture_approval(self.owner,prefix_allowed=preview))
+        self.dsh=self.a.make_dsh_access(self.owner) if real else None
+        if self.dsh is not None:self.addCleanup(self.dsh.retire_batch)
         self.source,self.proof,self.current_proof,self.current_snapshot=synthetic_source(self,self.a,self.owner)
         self.assertTrue(self.a.reserve_source(self.owner,self.source))
         self.grant=self.a.bind_capture(self.owner,self.proof);self.assertIsNotNone(self.grant)
@@ -88,11 +90,18 @@ class OfficialSkeleton(unittest.TestCase):
         with self.assertRaises(ValueError):OfficialAsrAccess(self.a,self.owner,None)
         self.assertEqual(self.plans,[]);self.assertEqual(self.srv.calls,0)
 
+    def test_unbound_or_retired_original_dsh_cap_refuses_real_asr(self):
+        self.prepare(real=True)
+        self.dsh.retire_batch()
+        with self.assertRaises(ValueError):self.access()
+        self.assertEqual(self.plans,[]);self.assertEqual(self.srv.calls,0)
+
     def test_fixed_official_plan_same_key_exact_snapshot_one_candidate(self):
         self.prepare(preview=True)
         a=self.access()
         self.assertEqual(self.plans,[])
-        self.assertEqual(self.a.take_key(self.owner,"dsh"),SYNTHETIC)
+        self.assertTrue(self.a.dsh_current(self.owner,self.dsh))
+        self.assertIsNone(self.a.take_key(self.owner,"dsh"))
         self.assertIsNone(self.a.take_key(self.owner,"asr"))
         self.assertIsNone(a.post(object(),_request(audio(40)),before_send=lambda:True,
                                 receipt_current=lambda:True,deadline=time.monotonic()+5))
@@ -123,6 +132,7 @@ class OfficialSkeleton(unittest.TestCase):
         before=a.report()
         self.assertEqual((before["attempts"],before["postAttempts"],self.srv.calls),(1,0,0))
         self.assertFalse(before["retired"]);self.assertTrue(before["drained"])
+        self.assertEqual(before["skippedPrefixBeforePost"],1)
         self.assertIsNone(a.send_snapshot(self.owner,final));candidate=a.take_final(self.owner)
         self.assertIsNotNone(candidate);self.assertTrue(candidate.final)
         self.assertEqual((a.report()["attempts"],a.report()["validated"],a.report()["postAttempts"]),(2,1,1))
@@ -141,6 +151,7 @@ class OfficialSkeleton(unittest.TestCase):
         self.assertTrue(a.report()["retired"])
         self.assertIsNone(a.send_snapshot(self.owner,final));self.assertIsNone(a.take_final(self.owner))
         self.assertEqual((a.report()["attempts"],a.report()["postAttempts"],self.srv.calls),(1,1,1))
+        self.assertEqual((a.report()["lastHttpStatus"],a.report()["failureReason"]),(503,"provider_rejected"))
 
     def test_short_veto_then_full_revoke_retires_idle_credential(self):
         self.prepare();a=self.access()
