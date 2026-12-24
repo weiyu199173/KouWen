@@ -213,6 +213,30 @@
       (t.status==='pending'?(t.ready?'；依赖已满足':'；依赖未满足'):'')));
     $('team-task-list').replaceChildren(...(taskRows.length?taskRows:[row('尚未观察到真实 Team 账本任务')]));
   }
+  function naturalBudgetDetail(s,f){
+    const n=window.XukongTaskBriefing?.naturalTextFact?.(s,f),v=s?.continuousVoice,b=s?.dshNaturalBudget;
+    if(!n||v.requested!==true||v.sourceOpened!==true||v.listening!==true||
+       !Number.isSafeInteger(v.remainingSeconds)||v.remainingSeconds<=0||n.turn<nativeTextHigh)return null;
+    const unknown={...f,config:'本次模型配置与请求额度暂不可核对。',counts:'未核对不等于零次请求。'};
+    const fields=['taskId','revision','turn','model','maxOutputTokens','reasoning','service','maxTurns','boundTurns','acceptedTurns',
+      'maxMessages','maxSearch','messagesAttempted','messagesValidated','searchAttempted','searchValidated'];
+    const bounded=(x,max)=>Number.isSafeInteger(x)&&x>=0&&x<=max;
+    if(!b||!sameTextTurn(b,n)||Object.keys(b).length!==fields.length||
+       !fields.every(k=>Object.hasOwn(b,k))||b.service!==(n.fixture?'fixture':'real')||
+       b.model!=='deepseek-flash'||b.maxOutputTokens!==1024||b.reasoning!=='off'||
+       !bounded(b.maxTurns,3)||b.maxTurns<1||!bounded(b.boundTurns,b.maxTurns)||b.boundTurns<1||
+       !bounded(b.acceptedTurns,b.maxTurns)||b.acceptedTurns<b.boundTurns||v.naturalAcceptedTurns!==b.acceptedTurns||
+       b.maxMessages!==2*b.maxTurns||![0,b.maxTurns].includes(b.maxSearch)||
+       !bounded(b.messagesAttempted,Math.min(b.maxMessages,2*b.boundTurns))||
+       !bounded(b.messagesValidated,b.messagesAttempted)||!bounded(b.searchAttempted,Math.min(b.maxSearch,b.boundTurns))||
+       !bounded(b.searchValidated,b.searchAttempted))return unknown;
+    return {...f,config:(n.fixture?'本机虚构回环配置（不接真实模型或计费）：':'本次获准配置：')+
+      b.model+' · 每次最多 '+b.maxOutputTokens+' 输出 token · 深度思考关闭',
+      counts:'本批累计（非该任务单独耗费）：已接纳完整委托 '+b.acceptedTurns+'/'+b.maxTurns+'；'+
+      '已绑定模型轮次 '+b.boundTurns+'/'+b.maxTurns+'；模型请求尝试 '+b.messagesAttempted+'/'+b.maxMessages+
+      '，本机已验证回执 '+b.messagesValidated+'；'+(b.maxSearch?'公开搜索尝试 '+b.searchAttempted+'/'+b.maxSearch+
+      '，本机已验证回执 '+b.searchValidated:'未获准公开搜索')+'。尝试可能未送达；回执不代表任务完成、外部效果或实际费用。'};
+  }
   function paintBoundDetail(){
     if(!split)return;
     const card=detailCardKey&&briefModel?.select(detailCardKey), proof=detailEvidence;
@@ -237,6 +261,14 @@
     $('task-bound-summary').hidden=owner==='current';
     put('task-bound-summary',owner==='current'?'':text);
     paintTeamDetail(owner==='current'&&proof?.team&&(!card||card.team&&card.teamSource===proof.team.source&&sameTextTurn(card,proof.team))?proof.team:null,card);
+    const meter=$('natural-budget-detail');
+    if(meter){
+      const budget=owner==='current'&&petView==='detail'&&!$('panel').hidden&&proof?.budget&&
+        (!card||sameTextTurn(card,proof.budget))?proof.budget:null;
+      meter.hidden=!budget;
+      put('natural-budget-config',budget?budget.config:'');
+      put('natural-budget-counts',budget?budget.counts:'');
+    }
   }
   function observeDetailEvidence(s){
     if(!split)return;
@@ -250,7 +282,8 @@
       !!dsh&&s.replySource==='dsh_text_reply'&&s.phase==='done'&&s.receiptCurrent===false;
     const local=typeof s.taskId==='string'?s.taskId:
       s.receiptCurrent===true&&typeof s.receipt?.taskId==='string'?s.receipt.taskId:null;
-    detailEvidence={dsh,dshText,local,textTurn,team,scopeFixture,scopeNeed:scopeRequest?.need,teamSource:window.XukongTaskBriefing?.expectedTeamSource?.(s)};
+    const budget=dshText?naturalBudgetDetail(s,textTurn):null;
+    detailEvidence={dsh,dshText,local,textTurn,team,budget,scopeFixture,scopeNeed:scopeRequest?.need,teamSource:window.XukongTaskBriefing?.expectedTeamSource?.(s)};
     paintBoundDetail();
   }
   function syncShortcuts(){

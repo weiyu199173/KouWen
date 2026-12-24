@@ -13,7 +13,8 @@ from unittest.mock import patch
 from . import test_natural_host_prebind_gap_independent as host_fixture
 from . import test_public_search_wire as wire_fixture
 from .public_search_wire import MODEL_PATH,SEARCH_PATH,_sources
-from desktop.qa.native_continuous_dsh import _termination_summary
+from desktop.qa.native_continuous_dsh import _termination_summary,_local_source_diagnostic
+from desktop.voice import test_continuous as voice_fixture
 
 
 class HostDiagnostics(TestCase):
@@ -33,6 +34,48 @@ class HostDiagnostics(TestCase):
         self.assertEqual(result["host_accepted_turns"],0)
         self.assertEqual(result["termination_diagnostics"]["slots"],[])
         self.assertEqual(result["real_model_search_wire"]["messages_attempted"],0)
+
+    def test_summary_only_fixed_source_and_wake_aggregates(self):
+        self.setup_host(False)
+        self.wake();self.wait(lambda:self.session.view()["idleReturns"]==1)
+        state=self.session.view()
+        reads=[]
+        def diagnostic():
+            reads.append(True)
+            return dict(validFrames=17,voicedFrames=4,quietFrames=13,maxConsecutiveQuiet=9,
+                        quietGatePasses=1,onsets=2,segments=1,decodeStarted=1,decodeAccepted=0,
+                        incompleteCount=1,incompleteReason="no_wake",retireReason="expired",
+                        pcm=b"fictional recording",text="fictional transcript",key="fictional key",
+                        path="/fictional/user",timestamp=12345678,unknown="raw error")
+        src=SimpleNamespace(release_known=True,diagnostic_view=diagnostic)
+        result=_termination_summary(self.access,self.session,src,returned=True,joined=True,groups_reaped=True)
+        self.assertEqual(len(reads),1)
+        self.assertEqual(result["local_diagnostic"],dict(validFrames=17,voicedFrames=4,quietFrames=13,
+            maxConsecutiveQuiet=9,quietGatePasses=1,onsets=2,segments=1,decodeStarted=1,decodeAccepted=0,
+            incompleteCount=1,incompleteReason="no_wake",retireReason="expired"))
+        self.assertEqual((result["acoustic_followups"],result["target_kouwen_wakes"],
+                          result["target_kouwen_idle_returns"]),
+                         (state["acousticFollowups"],state["targetWakes"],state["targetIdleReturns"]))
+        self.assertEqual(result["termination_diagnostics"]["slots"],[])
+        self.assertEqual(result["real_model_search_wire"]["messages_attempted"],0)
+        self.assertNotIn("fictional",json.dumps(result))
+        # Preserve actual zero; invalid, absent or unobserved is null.
+        broken=dict(validFrames=-1,voicedFrames=True,quietFrames=0,maxConsecutiveQuiet=2**80,
+                    quietGatePasses="0",onsets=0.0,segments=0,
+                    incompleteReason="expired",retireReason="short")
+        defective=SimpleNamespace(release_known=True,diagnostic_view=lambda:broken)
+        state.pop("acousticFollowups");state["targetWakes"]=True;state["targetIdleReturns"]=-1
+        second=_termination_summary(self.access,SimpleNamespace(view=lambda:state),defective,
+                                     returned=True,joined=True,groups_reaped=True)
+        self.assertEqual(second["local_diagnostic"],dict(validFrames=None,voicedFrames=None,quietFrames=0,
+            maxConsecutiveQuiet=None,quietGatePasses=None,onsets=None,segments=0,decodeStarted=None,
+            decodeAccepted=None,incompleteCount=None,incompleteReason=None,retireReason=None))
+        for name in ("acoustic_followups","target_kouwen_wakes","target_kouwen_idle_returns"):
+            self.assertIsNone(second[name])
+        def failure():raise ValueError("fictional private error")
+        missing=_local_source_diagnostic(SimpleNamespace(diagnostic_view=failure))
+        self.assertTrue(all(value is None for value in missing.values()))
+        self.assertEqual(missing,_local_source_diagnostic(SimpleNamespace(diagnostic_view=lambda:None)))
 
     def test_original_host_gap_and_only_current_result_summary(self):
         self.run_gap(False)
@@ -83,6 +126,34 @@ class HostDiagnostics(TestCase):
         self.assertEqual(slot["worker_completion"],"text")
         self.assertEqual(slot["host_result"],"discarded")
         self.assertIsNone(slot["wire"])
+
+
+class LocalSourceDiagnostics(TestCase):
+    make=voice_fixture.VoiceSource.make
+    start=voice_fixture.VoiceSource.start
+
+    def test_actual_ordered_source_uses_existing_scripted_portaudio_counts(self):
+        d,src,events=self.make(read_mode="ordered_pcm",chat_only=True,diagnostics=True)
+        token=self.start(src,events)
+        self.assertTrue(src.attend(token))
+        for _ in range(voice_fixture.FOLLOW_SILENT_END+4):d.push(d.frame(0),missing=True)
+        self.assertTrue(voice_fixture.wait(lambda:src.diagnostic_view()["quietGatePasses"]>=1))
+        d.utterance(voiced=10,quiet=voice_fixture.FOLLOW_SILENT_END+4)
+        self.assertTrue(voice_fixture.wait(lambda:src.diagnostic_view()["decodeAccepted"]==1))
+        d.utterance(voiced=1,quiet=voice_fixture.FOLLOW_SILENT_END+4)
+        self.assertTrue(voice_fixture.wait(lambda:src.diagnostic_view()["incompleteReason"]=="short"))
+        src.stop("expired");self.assertTrue(src.join(2));self.assertTrue(src.release_known)
+        before=src.diagnostic_view()
+        actual=_local_source_diagnostic(src)
+        self.assertEqual(set(actual),{"validFrames","voicedFrames","quietFrames","maxConsecutiveQuiet",
+            "quietGatePasses","onsets","segments","decodeStarted","decodeAccepted","incompleteCount",
+            "incompleteReason","retireReason"})
+        self.assertEqual(actual,{name:before[name] for name in actual})
+        self.assertEqual(actual["validFrames"],actual["voicedFrames"]+actual["quietFrames"])
+        self.assertGreater(actual["validFrames"],0);self.assertGreaterEqual(actual["quietGatePasses"],1)
+        self.assertEqual((actual["segments"],actual["decodeStarted"],actual["decodeAccepted"]),(1,1,1))
+        self.assertEqual((actual["incompleteCount"],actual["incompleteReason"],actual["retireReason"]),(1,"short","expired"))
+        self.assertEqual((d.device.names().count("open"),d.device.names().count("close")),(1,1))
 
 
 @skipUnless(shutil.which("openssl"),"owned local TLS fixture requires OpenSSL")

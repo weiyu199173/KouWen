@@ -138,7 +138,7 @@
 | 4.1 | ⚪ | 统一获准文件、网页、API、MCP、编程和视觉工具调用 | G1；当前 DSH 配置禁用高影响工具。 |
 | 4.2 | 🟡 | 自主规划复杂目标、连续执行、独立核验与失败纠错 | CORE R1/R3；已有监督循环，不是自主真任务。 |
 | 4.3 | ⚪ | DSH 原生子智能体创建、分工、消息、复核、父子取消 | G2；[原生Team同Host/原宠回环](docs/experiments/PREP-NATIVE-DSH-TEAM-HOST-20261224.md)，以及[真实Team明确准入工程接缝](docs/experiments/PREP-NATIVE-TEAM-EXPLICIT-GATE-20261224.md) 已实现官方树级调用预算、原Host同轮确切目标/费用批准、真实子进程停止门，默认关闭；严格本机回环通过限定证据，真实API、费用/远端停止、生产完整任务树验收未做，不签 4.3。新增[同一原自然语音的可选Team→原历史/UI](docs/experiments/PREP-NATIVE-VOICE-TEAM-HISTORY-UI-20261224.md)，真正锁SDK与替身模型、合成声源/DOM直接答或官方子任务同根修订受控已验，未开放真实Team服务/费用或真人操作。后续并行4.5/4.6任务持久观察与恢复。 |
-| 4.4 | ⚪ | 多模型动态路由、推理档位、预算与授权内故障切换 | G1/G2，Q4。 |
+| 4.4 | ⚪ | 多模型动态路由、推理档位、预算与授权内故障切换 | G1/G2，Q4；[当前自然任务的只读模型配置/批次累计计数详情](docs/experiments/PREP-REBASED-CURRENT-NATURAL-DSH-BUDGET-DETAIL-20261225.md)已受控实际软件回归，明确替身/未知、非真实费用或任务完成；尚未验真实模型动态路由/故障切换。 |
 | 4.5 | 🟡 | 即时、定时、周期、监测、条件触发统一任务调度 | G2；[官方锁SDK Schedule本机隔离](docs/experiments/PREP-DSH-OFFICIAL-SCHEDULE-20261224.md) 已验证真实持久、重启错过合并/CAS/取消、inbox收件≠执行；未开放生产自动调用或跨重启真实委托。 |
 | 4.6 | 🟡 | 前后台任务抢占、恢复、主动检查与跨重启约定 | G2；[原Host持久观察账本](docs/experiments/PREP-DSH-OBSERVED-TASK-HISTORY-20261224.md) 实际锁SDK多根与Team末态跨重启，旧观察未知不续办，明确仅当前项目清记录不复活；实机原宠离线读三条，点击归属守卫拒未验详情。[原面板只读分页](docs/experiments/PREP-LOCAL-DSH-HISTORY-PAGINATION-20261224.md) 已有实际 SQLite/私有HTTP 原17/17及模拟DOM74/74、独审5/5及3/3；每页20、更早/最近、一次游标按当前项目隔离，仅已观察账本，不恢复执行；原生GUI及真实任务抢占、恢复与跨重启执行仍待。 |
 | 4.7 | ⚪ | 插件发现、审核、安装、自测、通用技能扩展及开发接口 | G5/Q5；必要核心插件须交付，扩展及邪月按 CORE 保留非独立首发阻塞。 |

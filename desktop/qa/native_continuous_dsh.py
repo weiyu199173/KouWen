@@ -6,7 +6,7 @@ Ordinary complete goals are not routed through a hardcoded intent classifier.
 """
 from desktop.assistant.continuous_voice import ContinuousFixtureSession
 from desktop.assistant.dsh import DshGateway
-from desktop.voice.continuous import ContinuousSpeechSource
+from desktop.voice.continuous import ContinuousSpeechSource,_REASONS
 from desktop.voice.local_asr import LocalASR
 from desktop.voice.local_kws import LocalKWS
 from desktop.voice.mic import LOCAL_WAKE_PREVIEW_LIMIT
@@ -94,6 +94,33 @@ def _check_runtime(node_root):
             raise ValueError('locked DSH packages missing')
 
 
+_SOURCE_COUNTS=("validFrames","voicedFrames","quietFrames","maxConsecutiveQuiet",
+                "quietGatePasses","onsets","segments","decodeStarted","decodeAccepted","incompleteCount")
+# Actual _Utterance.feed / _no_final reasons, separate from source retirement.
+_INCOMPLETE_REASONS=frozenset(("short","too_long","no_wake","invalid_text","empty","decode_failed"))
+
+
+def _observed_count(value):
+    return value if type(value) is int and 0<=value<2**31 else None
+
+
+def _observed_reason(value,allowed):
+    return value if type(value) is str and value in allowed else None
+
+
+def _local_source_diagnostic(src):
+    # Read the already maintained aggregate once; no additional capture,
+    # decoder, event observer or raw source data. Default to unknown, never
+    # infer zero or relay unexpected fields / exception text.
+    try:raw=src.diagnostic_view()
+    except Exception:raw=None
+    if type(raw) is not dict:raw={}
+    result={name:_observed_count(raw.get(name)) for name in _SOURCE_COUNTS}
+    result["incompleteReason"]=_observed_reason(raw.get("incompleteReason"),_INCOMPLETE_REASONS)
+    result["retireReason"]=_observed_reason(raw.get("retireReason"),_REASONS)
+    return result
+
+
 def _termination_summary(access,session,src,*,returned,joined,groups_reaped):
     # The existing end-of-QA aggregate, with a bounded content-free
     # diagnostic projection. Not a renderer/HTTP or persistent log route.
@@ -101,6 +128,10 @@ def _termination_summary(access,session,src,*,returned,joined,groups_reaped):
     return dict(native_returned=returned,source_opened=state['sourceOpened'],source_joined=joined,
         release_known=src.release_known,worker_groups_inactive=groups_reaped,complete_local_utterances=state['localFinals'],
         acoustic_wakes=state['acousticWakes'],idle_returns=state['idleReturns'],
+        acoustic_followups=_observed_count(state.get('acousticFollowups')),
+        target_kouwen_wakes=_observed_count(state.get('targetWakes')),
+        target_kouwen_idle_returns=_observed_count(state.get('targetIdleReturns')),
+        local_diagnostic=_local_source_diagnostic(src),
         host_accepted_replies=state['naturalReplies'],host_failed_replies=state['naturalFailures'],
         real_model_search_wire=access.report(),raw_audio_sent=0,screen=0,input=0,
         host_accepted_turns=state['naturalAcceptedTurns'],
