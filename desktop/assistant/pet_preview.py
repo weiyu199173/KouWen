@@ -22,9 +22,24 @@ class Attempt:
     scope: object=None
     local_only: bool=False
     scope_veto_until: float|None=field(default=None,repr=False)
+    parent_veto_check: object=field(default=None,repr=False)
 
     def can_review_again(self):
-        return self.local_only and (self.scope is None or not self.scope.used) and self.status in ('expired', 'cancelled')
+        # A specifically parent-bound attempt cannot escape its one-way
+        # veto by recreating an offer for this very same task revision.
+        return (self.parent_veto_check is None and self.local_only
+                and (self.scope is None or not self.scope.used) and self.status in ('expired', 'cancelled'))
+
+    def parent_veto_current(self):
+        # Check only the trusted, in-process additional veto witness. This
+        # is NEVER permission, nor a reason to resume a retired attempt.
+        check=self.parent_veto_check
+        if check is None:return True
+        if self.stop.is_set():return False
+        try:ok=check() is True
+        except Exception:ok=False
+        if not ok:self.stop.set()
+        return ok and not self.stop.is_set()
 
 
 class PetPreview:
@@ -46,7 +61,7 @@ class PetPreview:
         # Tests supply only in-memory screen and model through the same runner.
         self._fixture_source=None
 
-    def bind_scope_veto(self,h,task,deadline):
+    def bind_scope_veto(self,h,task,deadline,*,parent_current=None):
         """Narrow one exact voice attempt; never provide a permission.
 
         Trusted in-process owner only, before any Scope exists. The returned
@@ -57,7 +72,7 @@ class PetPreview:
             valid=type(deadline) in (int,float) and math.isfinite(deadline)
         except OverflowError:
             return None
-        if not valid:return None
+        if not valid or parent_current is not None and not callable(parent_current):return None
         with h.lock:
             a=self.attempt
             if (h._pet_preview is not self or not self.enabled or self._platform is None
@@ -65,7 +80,8 @@ class PetPreview:
                     or a is None or a.task is not task or a.app is not h.assistant
                     or a.selection is not h._visual_selection or a.status!="awaiting_permissions"
                     or a.started is not True or a.local_only is not True or a.scope is not None
-                    or a.scope_veto_until is not None or a.stop.is_set() or not self.matches(h,task)):
+                    or a.scope_veto_until is not None or a.parent_veto_check is not None
+                    or a.stop.is_set() or not self.matches(h,task)):
                 return None
             # Check the original offer and external cap *after* the original
             # exact delegation witness. Neither can be prolonged here.
@@ -76,7 +92,12 @@ class PetPreview:
             except OverflowError:
                 return None
             if not current or a.stop.is_set():return None
+            if parent_current is not None:
+                try:live=parent_current() is True
+                except Exception:live=False
+                if not live or a.stop.is_set() or time.monotonic()>=min(a.deadline,deadline):return None
             a.scope_veto_until=deadline
+            a.parent_veto_check=parent_current
             return a.stop.set
 
     def retire(self, task):
@@ -87,7 +108,23 @@ class PetPreview:
             a.status='cancelled'
 
     @staticmethod
+    def _observe_parent_veto(a):
+        # Original Host lock required for retiring scope/media. The local
+        # setter itself never waits for this cleanup. Check even before a
+        # failed delegation/file witness could hide an observed config loss.
+        if a is None or a.parent_veto_check is None or a.parent_veto_current():
+            return True
+        if a.scope:a.scope.retire()
+        a.status='cancelled'
+        return False
+
+    @staticmethod
     def matches(h,t):
+        lane=h._pet_preview
+        a=lane.attempt
+        if (a is not None and a.task is t and h._dsh_task is t
+                and not lane._observe_parent_veto(a)):
+            return False
         return (h._task_matches(t) and not h._dsh_paused and h._local_reply is None
                 and h._dsh_lane_visible_locked() and delegation.current(h.assistant,t))
 
@@ -99,6 +136,7 @@ class PetPreview:
             if a.scope:a.scope.retire()
             self.attempt=None
             return None
+        if not self._observe_parent_veto(a):return a
         if (a.local_only and a.status in ('starting', 'awaiting_permissions')
                 and time.monotonic() >= a.deadline):
             if a.scope:
@@ -112,6 +150,8 @@ class PetPreview:
         return a
 
     def view(self,h,t):
+        a=self.attempt
+        if a is not None and a.task is t and not self._observe_parent_veto(a):return None
         if not self.enabled or not self.matches(h,t):return None
         a=self.current(h,t)
         view = dict(taskId=t.task_id, revision=t.revision, status=a.status if a else 'ready')
@@ -123,6 +163,13 @@ class PetPreview:
         return view
 
     def command(self,h,p):
+        a=self.attempt
+        if a is not None and a.parent_veto_check is not None:
+            # Before the existing disabled/platform/SQLite early exits:
+            # a real observed incompatible configuration must not revive
+            # this bound attempt if the configuration is later restored.
+            with h.lock:
+                if self.attempt is a:self._observe_parent_veto(a)
         if not self.enabled:return None
         kind=p.get('kind')
         if type(kind) is str and kind in SCOPE_KINDS:

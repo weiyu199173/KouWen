@@ -1,6 +1,7 @@
 """Inert, native-owner-only parent risk *confirmation facts*.
 
-No production caller, renderer bridge, capture/Scope/DSH grant or worker. The
+No production caller, renderer bridge, capture/Scope/DSH grant or worker
+startup. The optional existing-attempt binding is only an additional veto. The
 future real native adapter must supply the actual native owner/workarea and
 call confirm_from_native_gesture ONLY from the genuine, visible local risk
 dialog's user-confirm callback. Python objects, test callbacks, an HTTP token,
@@ -102,7 +103,11 @@ class _HostScope:
 
 
 def _host_scope(host):
-    """Under the original Host lock; configuration ceiling, not consent."""
+    """Config witness under the Host lock, or a lock-free mismatch veto only.
+
+    A lock-free read may be inconsistent and may only retire; the original
+    guarded Host/task/target transactions remain the authority. No GTK I/O.
+    """
     lane=host._pet_preview
     platform=lane._platform if type(lane) is PetPreview else None
     if (host._closing or host._dsh_text_only or host._continuous_voice is not None or
@@ -128,7 +133,7 @@ class ParentRiskConfirmation:
     independently prove permissions and perform actual scoped cancellation;
     this record by itself does none of those things.
     """
-    __slots__=("_host","_owner","_read_owner","_read_displayed","_thread","_veto","_binding","_offer","_fact")
+    __slots__=("_host","_owner","_read_owner","_read_displayed","_thread","_veto","_binding","_offer","_fact","_attempt_veto","__weakref__")
 
     def __init__(self,host,owner,*,read_owner,read_displayed):
         from desktop.host import Host
@@ -140,7 +145,7 @@ class ParentRiskConfirmation:
         self._read_owner,self._read_displayed=read_owner,read_displayed
         self._thread=current_thread()
         self._veto=Event()
-        self._binding=self._offer=self._fact=None
+        self._binding=self._offer=self._fact=self._attempt_veto=None
 
     @property
     def withdrawn(self):
@@ -149,6 +154,11 @@ class ParentRiskConfirmation:
     def withdraw(self):
         # A veto request only, NOT a task-stop or physical-release receipt.
         self._veto.set()
+        # Only the exact original Attempt's Event.set. Never acquire a Host,
+        # GTK or device lock here. A concurrent binder rechecks this latch
+        # after publication, including a withdrawal before a setter exists.
+        setter=self._attempt_veto
+        if setter is not None:setter()
 
     def _native_thread(self,owner):
         return owner is self._owner and current_thread() is self._thread and not self.withdrawn
@@ -215,3 +225,72 @@ class ParentRiskConfirmation:
         if (not self._native_thread(owner) or type(fact) is not ConfirmedRiskFact or fact is not self._fact or
                 not self._binding_current(fact.offer.cap_until)):return None
         return None if self.withdrawn else fact
+
+    def bind_attempt_veto(self,owner,fact,task):
+        """Narrow an already explicit original voice Attempt, once.
+
+        A software confirmation fact is NOT a parent execution grant. In
+        particular the native Linux gesture lacks physical identity proof.
+        No caller may turn this result into permission to start an Attempt,
+        Scope, device, model, source or Step. Future actual owners have to
+        independently establish those original permissions.
+        """
+        if (self._attempt_veto is not None or type(task) is not delegation.Delegation
+                or type(fact) is not ConfirmedRiskFact or self.read_current(owner,fact) is not fact):
+            return False
+        host=self._host()
+        if host is None:return False
+        with host.lock:
+            try:valid=(not self.withdrawn and self._binding.same(_host_scope(host))
+                       and monotonic()<fact.offer.cap_until)
+            except Exception:valid=False
+            if not valid:
+                self.withdraw()
+                return False
+            lane=host._pet_preview
+            attempt=lane.attempt
+            if (attempt is None or attempt.task is not task or task.source!="voice"
+                    or self._attempt_veto is not None or type(attempt.stop) is not Event):
+                return False
+            # Do not keep a retired native window/dialog/receiver alive via
+            # the original worker. Only weak references, immutable config
+            # witness and the native slot's one-way latch cross this boundary.
+            slot_ref,host_ref,attempt_ref=weakref.ref(self),self._host,weakref.ref(attempt)
+            binding=self._binding
+            deadline=fact.offer.cap_until
+            def parent_current():
+                slot,h,a=slot_ref(),host_ref(),attempt_ref()
+                if slot is None or h is None or a is None or slot.withdrawn:return False
+                # Lock-free veto check, no native callback or Host lock
+                # acquired in the worker (Point has such a fast path).
+                # Original full Host/delegation/target/presence/Step gates
+                # still run. A config/profile failure permanently vetoes.
+                try:configured=monotonic()<deadline and binding.same(_host_scope(h))
+                except Exception:configured=False
+                if not configured:
+                    slot.withdraw()
+                    return False
+                # A task Stop/retirement is not withdrawal of the separate
+                # parent fact. Only this captured attempt is ever vetoed.
+                return (not slot.withdrawn and not a.stop.is_set()
+                        and h._pet_preview.attempt is a and h._dsh_task is a.task
+                        and h.assistant is a.app and h._visual_selection is a.selection)
+            old_stop=attempt.stop
+            setter=lane.bind_scope_veto(host,task,deadline,parent_current=parent_current)
+            if setter is None:return False
+            if (getattr(setter,"__self__",None) is not old_stop
+                    or getattr(setter,"__func__",None) is not Event.set):
+                old_stop.set()
+                return False
+            # Publish under the original Host lock before a separate Scope
+            # transaction can observe this attachment. Withdrawal itself
+            # sets the parent Event first, then only this old Event.set.
+            self._attempt_veto=old_stop.set
+            if self.withdrawn or not attempt.parent_veto_current():
+                setter()
+                return False
+        # Recheck owner on the same native thread, never from the worker.
+        if self.read_current(owner,fact) is not fact:
+            self.withdraw()
+            return False
+        return not attempt.stop.is_set() and not self.withdrawn

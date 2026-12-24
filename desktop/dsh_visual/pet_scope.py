@@ -217,6 +217,7 @@ class Scope:
     # Optional in-process veto only, copied from an already-bound Attempt.
     # It cannot replace private grants and is never writable by a page.
     scope_veto_until:float|None=field(default=None,repr=False)
+    parent_veto_check:object=field(default=None,repr=False)
     _linked_source:_LinkedSourceLifetime|None=field(default=None,repr=False)
 
     def linked_source_view(self,app,task,*,screen=None):
@@ -256,7 +257,8 @@ def proof(left,right):
 
 def _scope_veto_matches(a,s=None):
     limit=a.scope_veto_until
-    if s is not None and (type(s.scope_veto_until) is not type(limit) or s.scope_veto_until!=limit):
+    if s is not None and (type(s.scope_veto_until) is not type(limit) or s.scope_veto_until!=limit
+                          or s.parent_veto_check is not a.parent_veto_check):
         return False
     if limit is None:return True
     try:return type(limit) in (int,float) and math.isfinite(limit)
@@ -264,7 +266,7 @@ def _scope_veto_matches(a,s=None):
 
 
 def _scope_veto_current(a,s=None,*,now=None):
-    return (_scope_veto_matches(a,s) and (a.scope_veto_until is None
+    return (_scope_veto_matches(a,s) and a.parent_veto_current() and (a.scope_veto_until is None
             or (time.monotonic() if now is None else now)<a.scope_veto_until))
 
 
@@ -279,8 +281,9 @@ def scope_command(lane,h,p):
         # Never hold up cancellation while SQLite is finishing a write.
         with h.lock:
             pending = lane.attempt
-            if pending is None or pending.stop.is_set() or not proof(pending.proof, p['offerId']):
+            if pending is None or not proof(pending.proof, p['offerId']):
                 return None
+            if not lane._observe_parent_veto(pending) or pending.stop.is_set():return None
             pending_scope = pending.scope
             if pending_scope is None:
                 return None
@@ -314,7 +317,7 @@ def scope_command(lane,h,p):
             if time.monotonic()>=deadline or a.stop.is_set() or not _scope_veto_current(a,s):
                 return None
             s=a.scope=Scope(mode,plat,None if mode=='point' else plat.destination,deadline,
-                            scope_veto_until=a.scope_veto_until)
+                            scope_veto_until=a.scope_veto_until,parent_veto_check=a.parent_veto_check)
             if mode=='point':s.point_feed=plat.point_slot.feed
             def selected():
                 try:
@@ -401,7 +404,7 @@ def launch(fn):
 
 
 def live_locked(lane,h,a,s):
-    return (s.mode in lane.modes and lane.attempt is a and lane._platform is s.provider and a.scope is s and not a.stop.is_set() and not s.stop.is_set()
+    return (a.parent_veto_current() and s.mode in lane.modes and lane.attempt is a and lane._platform is s.provider and a.scope is s and not a.stop.is_set() and not s.stop.is_set()
             and a.selection is h._visual_selection and a.app is h.assistant and lane.matches(h,a.task)
             and (s.mode=='local' or s.mode=='point' and s.provider.point_slot is not None and s.point_feed is s.provider.point_slot.feed and s.point_feed is not None and s.point_feed.matches(a.app,a.task) or s.destination is not None and s.provider.destination is s.destination)
             and (not s.used or time.monotonic()<s.page_until)
