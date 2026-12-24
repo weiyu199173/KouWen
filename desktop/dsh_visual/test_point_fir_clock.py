@@ -66,7 +66,8 @@ class AudioClock(unittest.TestCase):
 
     def audio_frame(self,i,pcm):
         adc=30+.002+i*.03
-        self.driver.time=adc-.0001
+        # Preserve a genuinely monotonic source clock in this scripted flow.
+        self.driver.time=adc-.0001 if i==0 else adc+.001
         self.assertIsNone(self.reader.step(0))
         self.driver.time=adc+.03
         # Deterministic fixture expansion of public 16k source to a scripted

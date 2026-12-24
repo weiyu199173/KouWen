@@ -25,6 +25,8 @@
 
 **本轮通用自然语音 → 原 DSH 准备（07:55确认目标，正式验收不变）：** [3ffa6594](https://github.com/weiyu199173/KouWen/commit/3ffa6594834a3d03839eb7a76a20faacca7cafad) 原 Host、锁版官方 DSH 与同原生宠，真实公开合成 KWS/ASR、真实 SDK/官方可选 Search 通过本机自有 TLS 回环；模型替身先创作直答、后动态搜索及同根改口，原事件/原三泡和详情验证；两类旧回执（Search在途、末Messages在途）被拒，Stop本地待命。本次独立测试入口仅明示一根最多三完整轮，真实模型/公共Search另行具体批准（6M/3S实际尝试、无系统输入/屏/其他工具）；Stop后结束本批外部任务准入，正式跨根继续另验：已增[f1f3701 隔离多根接缝](docs/experiments/PREP-NATIVE-VOICE-NEXT-ROOT-20261224.md)，仅合成可信声源+本机真实SDK/替身TLS，旧首验一根不变。本人醒后自由出题、实际喊名、真实模型理解和完成/改口回执可见验收；不预设类别，既有天气挂件仅回归。见[完整证据与未测](docs/experiments/PREP-NATIVE-NATURAL-DSH-20261224.md)。
 
+**11:34 严格指认时钟软件收窄：** [专项](docs/experiments/PREP-2.3-STRICT-POINT-CLOCK-BOUNDS-20261224.md) 等值单探针不能假定零宽、实际软件时钟回退永久退PointTurn，原120ms与指认16/48、普通有序ASR不变；新增8/8、旧92/96（4公开资产/Xvfb skip）、B精确旧两红新10/10。不是解决真人44.1 timed_arm拒因，下一本人明确同意仅做一次原固定拒因诊断；不盲降级/改默认采样率，3ffa自由任务首验不变。
+
 **10:57 原持续语音自主范围请求受控合链：** [专项](docs/experiments/PREP-NATIVE-VOICE-DESKTOP-SCOPE-PROPOSAL-20261224.md)同原自然完整语句→真实锁SDK fake-only direct1/observe2，独立held改口[2,2]；同task/rev/turn/气泡明确尚未获准, 无自动Scope/Attempt/设备/真实provider。旧回执/Stop/第三拒、原JS50/50与B3矛盾修后3/3，实际模拟DOM峰3、X0命令。下一步优先真实3ffa及真正父授权和原视觉/源/独立读回联验，避免再扩假能力或改正式阶段。
 
 **10:38 原Linux GTK风险卡适配准备：** [专项](docs/experiments/PREP-LINUX-NATIVE-RISK-PRESENTATION-20261224.md)仅休眠内部适配，原native真实对象/明确可见选择、exact事件对、旧view撤回、实际dialog关闭证明后才事实，系统无窗5/5；云真实窗未验，XTEST非物理认证，不得当真实本人授权或开设备。下一真实场须本人在场、原风险窗口禁止叩问自身输入、实际范围独立核、真实source/Scope接线；保3ffa和正式阶段。

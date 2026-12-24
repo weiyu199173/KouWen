@@ -59,7 +59,8 @@ class PointVoice(unittest.TestCase):
         t = 30 + .002 + self.frame_number * .03
         self.frame_number += 1
         if consume:
-            self.driver.time = t - .0001
+            # The next pre-read is still after the previous block-end probe.
+            self.driver.time = t - .0001 if self.frame_number == 1 else t + .001
             self.reader.step(0)  # bound source time independently before receipt
         self.driver.time = t + .03
         self.driver.feed(pcm, adc=t if adc else None)

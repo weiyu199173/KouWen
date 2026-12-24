@@ -102,7 +102,8 @@ def run(self_check, *, native_runner=None):
                             if board.source.observed(board,f,b):counts['borrowed_images']+=1
                         th=threading.Thread(target=deliver);th.start();writers.append(th)
                     at=30+.002+i*.03
-                    audio.time=at-.0001;cap.read_timed(segment,0)
+                    # The old fixture retreated 100us at the next pre-read.
+                    audio.time=at-.0001 if i==0 else at+.001;cap.read_timed(segment,0)
                     stop.wait(.03)
                     audio.time=at+.03
                     audio.feed((b'\x00\x04' if 3<=i<=12 else b'\x00\x00')*480,adc=at)
