@@ -29,6 +29,8 @@ env -u DISPLAY -u WAYLAND_DISPLAY -u XAUTHORITY -u XK_POINT_ASR_MODEL PYTHONDONT
 4. 原 Host 既有mutex阻住任务受理，先已排队的完整fixture final再Event撤回，exact原turn gate不放行、0bound/0wire；首此新测试等状态超时，实际无wire，但发现旧worker会留下无效queued caption，修仅该fake receipt失效消费为incomplete，再过。
 5. 实际原Capture退出并验证release，旧receipt不可delivery，0bound/0wire。
 
+B 最终精确同树独立7/7：原冻结红脚本原样保持同一真实停点，1/1 .705s，known revoke→delivery False/0fake M/0bound；原实际两正、新已排队撤回、原关麦撤收件、range/截止 6/6 2.212s，exit0。独立只能证明同一真实本机软件/替身。
+
 以上只验证脚本驱动和合成PCM的数据/归属/撤回逻辑，非真人声学质量、实时字幕延迟、真实DeepSeek/API/SDK、屏幕操作或接管。过往中立适配仍fake-only；此普通方案不实现Live，也不声称普通ASR原生streaming。每次中央累计 WAV 请求有独立ceil预算，最多3活动/4尝试/980帧29.4s上传量/32逐请求进位秒（前缀最多一次，留本段最终额度）；具体真实费用、上传许可、跨wake批次预算与真实duration tolerance另验，不能重启fixture增加真实预算。
  
 ## 真实下一步的必要条件
