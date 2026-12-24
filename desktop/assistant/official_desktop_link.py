@@ -90,6 +90,16 @@ class _Lines:
         raise RuntimeError("Companion scope expired")
 
 
+@dataclass(frozen=True, repr=False)
+class _OfficialSessionReceipt:
+    """Exact, process-local correspondence, never a renderer permission."""
+    owner: object
+    task_id: str
+    revision: int
+    request_id: str
+    session_id: str
+
+
 class OfficialDesktopLink:
     """Interface expected by the original Host's text-only delegation lane."""
     is_loopback_fixture=False
@@ -102,6 +112,7 @@ class OfficialDesktopLink:
         self.is_loopback_fixture=fixture is True
         self._lock=threading.Lock();self._cancel=threading.Event();self._listener=self._peer=None
         self._scope=None;self.used=False;self.session_id=None;self.model_posts=0;self.diagnostic=None
+        self._navigation_receipt=None
     def _same_peer(self,peer):
         from .dsh import DshGateway
         try:
@@ -115,9 +126,15 @@ class OfficialDesktopLink:
             if self.used or self._cancel.is_set():return False
             self.used=True;return True
     def reset(self):
-        # Revoke this local channel, NOT the running official Desktop or other
-        # user sessions. No network or shared process signal.
+        self._release_channel(keep_navigation=False)
+
+    def _release_channel(self, *, keep_navigation):
+        # Normal exact completion may retain its read-only identity in memory.
+        # Stop, failure, unknown release and the owner's close still revoke it.
+        # No model grant or shared official process signal survives cleanup.
         with self._lock:
+            if not keep_navigation:
+                self._navigation_receipt=None
             self._cancel.set();targets=(self._listener,self._peer);self._listener=self._peer=None
         for target in targets:
             if target is not None:
@@ -125,6 +142,26 @@ class OfficialDesktopLink:
                 except OSError:pass
                 try:target.close()
                 except OSError:pass
+    def _read_navigation_receipt(self, task_id, revision, request_id):
+        # Only trusted local code may consult this fact. Scope/current project,
+        # explicit native click and official Desktop peer are separate gates.
+        # Neither a displayed session ID nor this receipt is model authority.
+        from .dsh import DshGateway
+        with self._lock:
+            receipt=self._navigation_receipt
+            if (receipt is None or type(task_id) is not str or type(revision) is not int
+                    or type(request_id) is not str or self._scope!=(task_id,revision)
+                    or (receipt.task_id,receipt.revision,receipt.request_id)!=(task_id,revision,request_id)):
+                return None
+            try:
+                if DshGateway._natural_leader_exited(self.process):
+                    self._navigation_receipt=None
+                    return None
+            except (OSError,RuntimeError,ValueError):
+                self._navigation_receipt=None
+                return None
+            return receipt
+
     def reset_task(self,task_id,revision):
         with self._lock:matches=self._scope==(task_id,revision)
         if matches:self.reset()
@@ -144,6 +181,7 @@ class OfficialDesktopLink:
              "maxTokens":_LIMIT,"reasoningEffort":"off"}
         arm["mac"]=_mac(self.secret,["kouwen-grant-v2",*(arm[k] for k in _FIELDS)])
         listener=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+        completed=False
         try:
             with self._lock:
                 if self._cancel.is_set():raise RuntimeError("Retired")
@@ -187,14 +225,20 @@ class OfficialDesktopLink:
                     session=sid;self.session_id=sid;continue
                 if session is None or sid!=session:raise ValueError("Wrong official session receipt")
                 if kind=="progress" and set(r)==common|{"stage"}:
-                    if r["stage"]=="input_accepted" and stage==0:stage=1;on_progress("sdk_received");continue
+                    if r["stage"]=="input_accepted" and stage==0:
+                        with self._lock:
+                            if self._cancel.is_set():raise RuntimeError("Retired")
+                            self._navigation_receipt=_OfficialSessionReceipt(owner,task_id,revision,request_id,session)
+                        stage=1;on_progress("sdk_received");continue
                     if r["stage"]=="model_step" and stage==1:stage=2;on_progress("model_step");continue
                 if (kind=="answer" and set(r)==common|{"text","actualTerminal","queueIdleKnown","modelPosts"}
                     and r["actualTerminal"] is True and r["queueIdleKnown"] is True and type(r["modelPosts"]) is int and r["modelPosts"]==1
                     and stage==2 and type(r["text"]) is str and r["text"].strip() and len(r["text"].encode())<=16384 and valid()):
                     self.model_posts=1;on_progress("text_formed")
-                    if valid():return r["text"]
+                    if valid():
+                        completed=True
+                        return r["text"]
                 raise RuntimeError("Unconfirmed official companion result")
             raise RuntimeError("Retired")
         finally:
-            self.reset()
+            self._release_channel(keep_navigation=completed)
