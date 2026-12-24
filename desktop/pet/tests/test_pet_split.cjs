@@ -1666,3 +1666,23 @@ test('explicit read-only actual-result replay is visibly disclosed and never ena
   assert.equal(f.$('small-label').textContent,'本轮结果预览');
   f.click('summon');f.click('pet-tasks');assert.equal(f.commands.length,0);
 });
+
+test('plain real material uses original pearl relief, alpha tint and dark ink with small glass beads',()=>{
+  const css=read('pet-interaction.css'),start=css.indexOf('/* Reference 19 / 16 / 17:');
+  assert.ok(start>=0);
+  const shell=css.slice(start);
+  assert.doesNotMatch(shell,/#171410|#302417|#f6e3b9|#e7ce99/);
+  assert.match(shell,/--content-glass-ink:#29262b/);
+  assert.match(shell,/--content-glass-tint:clamp\(\.42,var\(--pearl-opacity,\.32\),\.94\)/);
+  assert.match(shell,/background-image:var\(--pearl-glass\)/);
+  assert.match(shell,/background-color:rgb\(var\(--content-glass-palette\) \/ var\(--content-glass-tint\)\)/);
+  assert.match(shell,/box-shadow:var\(--content-glass-relief\)/);
+  assert.match(shell,/#pet-shortcuts button:not\(\[hidden\]\)\{[^}]*border-radius:50%/);
+  assert.match(css,/data-content-only=true\] \.pet-brief-summary\{[^}]*line-height:16px;font-size:14px/);
+  assert.match(shell,/#panel\[data-pet-view=keyboard\]::before,[\s\S]*?::after\{display:none\}/);
+  assert.match(shell,/#panel\[data-pet-view=keyboard\] #composer \.input-line/);
+  assert.match(shell,/\[data-plain-real-text=true\]\[data-official-reply-visual-replay=true\] #pet-shortcuts #stop\{display:none!important\}/);
+  assert.equal(shell.split('\n').filter(line=>/#stop\{[^}]*display:none/.test(line)).length,1);
+  assert.match(shell,/@media\(prefers-reduced-transparency:reduce\)/);
+  assert.match(shell,/@media\(forced-colors:active\)/);
+});
