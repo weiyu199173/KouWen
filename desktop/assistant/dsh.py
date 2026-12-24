@@ -278,14 +278,15 @@ class DshGateway:
         return self._team_consent is not None and self._team_consent.can_accept(text)
 
     def ask(self, owner, request_id, text, admit, *, task_id=None, revision=None, current=None,
-            on_progress=None, team_turn=None, on_team_progress=None):
+            on_progress=None, team_turn=None, on_team_progress=None,natural_successor=None):
+        if natural_successor is not None and self._natural_access is None:raise ValueError("No natural successor capability")
         if self._team_consent is not None and (
                 not callable(current) or current() is not True or
                 not self._team_consent.bind(text,task_id,revision,team_turn)):
             raise ValueError("本轮团队确认不匹配或已失效。")
         if self._natural_access is not None:
             access=self._natural_access
-            ticket=access.bind(text,_task_scope(task_id,revision),request_id,current)
+            ticket=access.bind(text,_task_scope(task_id,revision),request_id,current,successor=natural_successor)
             try:
                 answer=self._exchange(owner,request_id,{"goal":text},
                     lambda:admit() is True and access.admit(ticket) is True,

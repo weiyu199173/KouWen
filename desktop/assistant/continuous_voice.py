@@ -36,6 +36,7 @@ class _Turn:
     paused:bool=False
     consumed:bool=False
     witness:object=field(default=None,repr=False)
+    successor:object=field(default=None,repr=False)
 
 
 class ContinuousFixtureSession:
@@ -92,6 +93,8 @@ class ContinuousFixtureSession:
             raise ValueError('explicit continuous loopback-only mode required')
         self.local_only,self.evidence,self._kws_ready=local_only,evidence,kws_ready
         self.natural_dsh=natural_dsh
+        self.natural_new_roots=natural_dsh and g._natural_access.allow_new_roots
+        self._next_root=self._new_root_wake=None
         self._direct_local_listen=direct_local_listen;self._diagnostic_view=diagnostic_view
         self._capture_seconds=capture_seconds
         self._idle_seconds,self._idle_standby_source=idle_seconds,idle_standby_source
@@ -285,6 +288,10 @@ class ContinuousFixtureSession:
             self._awake=True;self._status='listening';self._acoustic_wakes+=1
             self._weak_wakes+=int(weak);self._target_wakes+=int(decision.phrase=='你好叩问')
             self._last_wake_phrase,self._last_wake_kind=decision.phrase,decision.source
+            # Only this fresh acoustic decision (not a timer, click, late
+            # callback or prior awake conversation) can open a new root.
+            if self.natural_new_roots and self._next_root is not None:
+                self._new_root_wake=self._next_root
             turn=self._turn
             if decision.command is None:
                 turn.consumed=True;turn.paused=True;self._arm_idle_locked()
@@ -325,6 +332,7 @@ class ContinuousFixtureSession:
     def _retire_locked(self,status):
         self._retired=True;self._status=status;self._capture_revision+=1
         self._local_text=None;self._idle_due=None
+        self._next_root=self._new_root_wake=None
         # Owner's latest explicit choice: close microphone and revoke this
         # voice-control grant together. A task Stop alone does NOT do this.
         self._control_authorized=False;self._control_revision+=1
@@ -362,7 +370,14 @@ class ContinuousFixtureSession:
         with self._lock:
             if self._task is not task:return
             if self._turn is not None:self._turn.veto.set()
-            if confirmed:self._task=None
+            if confirmed:
+                self._task=None
+                if self.natural_new_roots and not self._retired:
+                    proof=self.host.dsh._natural_access.seal_root((task.task_id,task.revision))
+                    self._next_root=(task,proof)
+                    self._new_root_wake=None
+            elif self.natural_new_roots:self._next_root=self._new_root_wake=None
+            self._completed_natural=None
             self._awake=False;self._idle_due=None
             if not self._retired:self._status='stopped' if confirmed else 'stop_unconfirmed'
             source=self._source if not self._retired else None
@@ -374,7 +389,8 @@ class ContinuousFixtureSession:
         if type(revision) is not int:return False
         with self._lock:
             source=self._source
-            if (self._awake or revision!=self._capture_revision or not self._valid_locked(source)):return False
+            if (self._awake or revision!=self._capture_revision or not self._valid_locked(source)
+                    or self.natural_new_roots and self._next_root is not None):return False
         if self._attend_source(source) is not True:return False
         with self._lock:
             if not self._valid_locked(source) or revision!=self._capture_revision:return False
@@ -382,18 +398,22 @@ class ContinuousFixtureSession:
             self._awake=True;self._status='listening';self._last_wake_phrase=self._last_wake_kind=None;self._arm_idle_locked()
             return True
 
+    def _unoccupied_attention_locked(self):
+        if self._task is None:return self.host._dsh_task is None
+        return (self.natural_new_roots and self._next_root is not None
+                and self._next_root[0] is self._task and self.host._dsh_task is self._task)
+
     def _arm_idle_locked(self):
         # No speech silence ends an accepted task. This idle timer is solely
         # the otherwise unoccupied attention window after wake/complete speech.
         self._idle_due=(min(self._deadline,self._clock()+self._idle_seconds)
                         if self._idle_seconds is not None and self._awake and not self._retired
-                        and self._deadline is not None and self._task is None
-                        and self.host._dsh_task is None else None)
+                        and self._deadline is not None and self._unoccupied_attention_locked() else None)
 
     def _idle_ready_locked(self):
         t=self._turn
         return (self._idle_due is not None and self._clock()>=self._idle_due
-                and self._awake and self._task is None and self.host._dsh_task is None
+                and self._awake and self._unoccupied_attention_locked()
                 and self._valid_locked(self._source)
                 and (t is None or t.consumed and t.final is None and t.paused))
 
@@ -411,6 +431,7 @@ class ContinuousFixtureSession:
                         or self._turn is not turn or not self._idle_ready_locked()):return False
                 if turn is not None:turn.veto.set()
                 self._awake=False;self._local_text=None;self._idle_due=None
+                self._new_root_wake=None
                 self._status='standby';committed=True
                 return True
         try:accepted=self._idle_standby_source(source,confirm) is True
@@ -445,6 +466,9 @@ class ContinuousFixtureSession:
                         or not self._valid_locked(source) or not self._awake):return False
                 self._completed_natural=None;self._awake=False;self._status='standby'
                 self._idle_due=None;self._local_text=None
+                if self.natural_new_roots:
+                    proof=self.host.dsh._natural_access.seal_root((task.task_id,task.revision))
+                    self._next_root=(task,proof);self._new_root_wake=None
                 if turn is not None:turn.veto.set()
                 committed=True
                 return True
@@ -461,6 +485,17 @@ class ContinuousFixtureSession:
         h=self.host
         with h.lock:
             if not self._local_live(turn) or h._dsh_task is not self._task:return False
+            if self.natural_new_roots:
+                with self._lock:
+                    next_root=self._next_root;wake=self._new_root_wake
+                if next_root is not None:
+                    # A genuinely ended root stays in history; never pause a
+                    # completed result to manufacture a correction.
+                    if (wake is not next_root or wake[1] is None
+                            or not h._natural_predecessor_locked(self,self._task)):
+                        return False
+                    turn.successor=wake[1]
+                    return True
             # An already witnessed actual onset is a veto even if its
             # following final is incomplete. This never submits or grants.
             turn.witness=h._bind_dsh_onset(lambda:self._local_live(turn))
@@ -497,9 +532,18 @@ class ContinuousFixtureSession:
         # Negation, quotation and partials do not become a stop command.
         if text.rstrip('。！!，,').strip() in STOPS:
             h=self.host
+            attention_only=False
             with h.lock:
                 if not self._live(turn) or h._dsh_task is not self._task:return
-                self._set(turn,'stopped' if self._stop_owned() else 'stop_unconfirmed')
+                with self._lock:
+                    if self.natural_new_roots and self._next_root is not None:
+                        # The previous result is already settled. A local
+                        # Stop with only attention open must not rewrite it.
+                        self._awake=False;self._idle_due=None;self._local_text=None
+                        self._new_root_wake=None;self._status='standby'
+                        turn.veto.set();source=self._source;attention_only=True
+                if not attention_only:self._set(turn,'stopped' if self._stop_owned() else 'stop_unconfirmed')
+            if attention_only and self._standby_source(source) is not True:self.withdraw()
             return
         # No standalone classification call. In the same original DSH
         # text turn ask for a strict voice intent response. An optional
@@ -518,13 +562,24 @@ class ContinuousFixtureSession:
         if self.mode=='control' and not self._control_authorized:kind='clarify'
         h=self.host
         with h.lock:
-            if (not self._live(turn) or h._dsh_task is not self._task
-                    or not h._speech_current_locked(turn.witness)):return
+            if not self._live(turn) or h._dsh_task is not self._task:return
+            fresh_root=turn.successor is not None
+            if fresh_root:
+                with self._lock:
+                    exact=(self.natural_new_roots and self._new_root_wake is self._next_root
+                           and self._next_root is not None and self._next_root[1] is turn.successor)
+                if not exact or not h._natural_predecessor_locked(self,self._task):return
+            elif not h._speech_current_locked(turn.witness):return
             try:allowed=kind!='clarify' and self._allows(self.mode,kind,text,self._task) is True
             except Exception:allowed=False
             if not allowed:
                 h.phase,h.detail='done','本机已收到完整语段，但意图或本会话范围不足；未交给模型、未操作。'
                 self._set(turn,'clarify')
+                return
+            if self.natural_new_roots and not h.dsh._natural_access.has_turn_budget():
+                if not fresh_root:
+                    h.phase,h.detail='done','本次 DSH 语音批次额度已到；旧执行已阻断，新语句未发送。'
+                self._set(turn,'batch_exhausted')
                 return
             previous=self._task
             intent=VoiceIntent(text,previous.goal if previous is not None else None,previous.original_goal if previous is not None else None) if structured else None
@@ -533,11 +588,16 @@ class ContinuousFixtureSession:
                 self._set(turn,'clarify');return
             # Original DSH task/revision/SDK/progress/receipt. The injected
             # verdict supplies no text: the full recognized sentence is used.
-            success=h._ask_dsh_locked(text,revise=previous if kind in ('revise','chat','interpret') and previous else None,
+            success=h._ask_dsh_locked(text,revise=previous if not fresh_root and kind in ('revise','chat','interpret') and previous else None,
                 source='voice',fresh=True,voice_current=lambda:self._live(turn),voice_intent=intent,
-                on_voice_intent=(lambda status:self._set(turn,status)) if intent is not None else None)
-            if success and h._dsh_task is not None and h._dsh_profile is self._app:
+                on_voice_intent=(lambda status:self._set(turn,status)) if intent is not None else None,
+                natural_successor=turn.successor)
+            if (success and h._dsh_task is not None and h._dsh_profile is self._app
+                    and (not fresh_root or h._dsh_task is not previous and h._dsh_task.revision==1
+                         and (previous is None or previous.task_id!=h._dsh_task.task_id))):
                 self._task=h._dsh_task
+                if fresh_root:
+                    with self._lock:self._next_root=self._new_root_wake=None
                 self._set(turn,'delegated_text')
             else:self._set(turn,'unconfirmed')
 
@@ -558,7 +618,11 @@ class ContinuousFixtureSession:
                     if not self.local_only and not self._pause(turn):
                         with self._lock:
                             if self._turn is turn:
-                                turn.consumed=True;turn.paused=True;self._status='pause_unconfirmed'
+                                turn.consumed=True;turn.paused=True
+                                if self.natural_new_roots and not self.host.dsh._natural_access.has_turn_budget():
+                                    turn.final=None;self._local_text=None;self._status='batch_exhausted'
+                                    self._arm_idle_locked()
+                                else:self._status='pause_unconfirmed'
                         continue
                     with self._lock:
                         if self._turn is turn:

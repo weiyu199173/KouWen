@@ -761,3 +761,20 @@ test('natural speech uses original task stream, caption only actual words, revis
   assert.equal($('detail').dataset.verifiedResult,'false');
   assert.equal(f.commands.length,0);
 });
+
+test('exhausted natural voice session preserves current completed task and shows a content-free limit chip',()=>{
+  const f=fixture(),{$}=f;
+  const voice={available:true,active:true,stage:'instruction',captureRevision:2,hint:'本机语音'};
+  const d={validFrames:94,voicedFrames:34,quietFrames:60,decodeStarted:1,decodeAccepted:1,segments:1,
+    maxConsecutiveQuiet:30,onsets:1,incompleteCount:0,gatePending:false,readerStage:'ready'};
+  const c={scope:'native_dsh_fixture',mode:'chat',evidence:'ordered_pcm',status:'batch_exhausted',
+    remainingSeconds:69,listening:true,awake:true,kwsReady:true,sourceOpened:true,localFinals:4,
+    requested:true,localDiagnostic:d,transcript:'我刚说的话'};
+  const stages=['accepted','handoff','sdk_received','model_step','text_formed','reply'];
+  f.observe({...streamState(stages),voice,continuousVoice:c,
+    dshNaturalTurn:{taskId:nativeTask.taskId,revision:1,turn:1,summary:'旧完整任务',resultKind:'text'}});
+  assert.match($('small-label').textContent,/本批额度已到/);
+  assert.equal($('voice-card-text').textContent,'我刚说的话');
+  assert.equal($('pet-tasks').hidden,false);
+  assert.equal(f.commands.length,0);
+});

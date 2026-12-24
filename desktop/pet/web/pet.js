@@ -29,7 +29,8 @@
     }else if(row.sourceOpened===true&&row.awake!==true){
       chip=d.gatePending?'待命·等安静':'本机待命';guide=row.kwsReady?'待命：请说本地唤醒词。':'等待本机注意力。';
     }else if(row.sourceOpened===true){
-      if(d.validFrames===0){chip='麦已开·等音帧';guide='麦克风已打开，等待有效音帧。';}
+      if(row.status==='batch_exhausted'){chip='本批额度已到';guide='本次仍保留本机待命，不再发送 DSH。';}
+      else if(d.validFrames===0){chip='麦已开·等音帧';guide='麦克风已打开，等待有效音帧。';}
       else if(d.gatePending){chip='麦已开·等安静';guide='麦克风已打开，请先保持约1秒安静，等待可说话。';}
       else if(row.status==='local_text'){chip='识别完成';guide='本机识别完成，可继续说下一句。';}
       else if(row.status==='delegated_text'||row.status==='proposal'){chip='任务进行中';guide='同一 DSH 委托正在处理；仍可改口。';}
@@ -50,7 +51,7 @@
     const cues={waiting_mic:'尚未授权开启待命',starting:'正在准备本机麦克风',standby:'本机待命，说「你好，叩问」或「叩问，帮我」，也可点球接续',
       listening:'已唤醒，可接续自然语句',speech_onset:'新起声，先阻断旧委托',speech_paused:'旧委托已暂停，等待完整语句',local_text:'本机识别已完成，仍可接续下一句',
       delegated_text:'本机已绑定文字模型轮次，未执行电脑操作',proposal:'收到DSH语音意图候选，未执行或授权',reply:'收到DSH语音文字答复，未执行电脑操作',clarify:'意图或范围不足，未继续',
-      incomplete:'本句不完整，旧委托不自动恢复',pause_unconfirmed:'旧委托暂停未核实，未继续',
+      batch_exhausted:'本次 DSH 语音额度已到，未提交新语句',incomplete:'本句不完整，旧委托不自动恢复',pause_unconfirmed:'旧委托暂停未核实，未继续',
       stopped:'已提交本机停止，旧已送达内容仍需核对',stop_unconfirmed:'未确认停止，已阻断新动作',
       withdrawn:'本次语音操控已关闭并撤回本次权限',source_retired:'本次声源已退役',owner_changed:'本机归属已变，待命结束',
       expired:'本次待命期限已到',unconfirmed:'待命或任务未核实'};
