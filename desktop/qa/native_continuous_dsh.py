@@ -9,7 +9,7 @@ from desktop.assistant.dsh import DshGateway
 from desktop.voice.continuous import ContinuousSpeechSource,_REASONS
 from desktop.voice.local_asr import LocalASR
 from desktop.voice.local_kws import LocalKWS
-from desktop.voice.mic import LOCAL_WAKE_PREVIEW_LIMIT
+from desktop.voice.mic import LOCAL_WAKE_PREVIEW_LIMIT,CAPTURE_FAILURE_KINDS
 
 
 def prepare_natural_session(core,asr,kws,*,idle_seconds=5.):
@@ -118,6 +118,8 @@ def _local_source_diagnostic(src):
     result={name:_observed_count(raw.get(name)) for name in _SOURCE_COUNTS}
     result["incompleteReason"]=_observed_reason(raw.get("incompleteReason"),_INCOMPLETE_REASONS)
     result["retireReason"]=_observed_reason(raw.get("retireReason"),_REASONS)
+    result["captureFailureKind"]=(_observed_reason(raw.get("captureFailureKind"),CAPTURE_FAILURE_KINDS)
+                                  if result["retireReason"]=="capture_failed" else None)
     return result
 
 

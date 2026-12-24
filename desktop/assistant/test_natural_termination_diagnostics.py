@@ -44,7 +44,7 @@ class HostDiagnostics(TestCase):
             reads.append(True)
             return dict(validFrames=17,voicedFrames=4,quietFrames=13,maxConsecutiveQuiet=9,
                         quietGatePasses=1,onsets=2,segments=1,decodeStarted=1,decodeAccepted=0,
-                        incompleteCount=1,incompleteReason="no_wake",retireReason="expired",
+                        incompleteCount=1,incompleteReason="no_wake",retireReason="expired",captureFailureKind="callback_input_overflow",
                         pcm=b"fictional recording",text="fictional transcript",key="fictional key",
                         path="/fictional/user",timestamp=12345678,unknown="raw error")
         src=SimpleNamespace(release_known=True,diagnostic_view=diagnostic)
@@ -52,7 +52,7 @@ class HostDiagnostics(TestCase):
         self.assertEqual(len(reads),1)
         self.assertEqual(result["local_diagnostic"],dict(validFrames=17,voicedFrames=4,quietFrames=13,
             maxConsecutiveQuiet=9,quietGatePasses=1,onsets=2,segments=1,decodeStarted=1,decodeAccepted=0,
-            incompleteCount=1,incompleteReason="no_wake",retireReason="expired"))
+            incompleteCount=1,incompleteReason="no_wake",retireReason="expired",captureFailureKind=None))
         self.assertEqual((result["acoustic_followups"],result["target_kouwen_wakes"],
                           result["target_kouwen_idle_returns"]),
                          (state["acousticFollowups"],state["targetWakes"],state["targetIdleReturns"]))
@@ -62,14 +62,14 @@ class HostDiagnostics(TestCase):
         # Preserve actual zero; invalid, absent or unobserved is null.
         broken=dict(validFrames=-1,voicedFrames=True,quietFrames=0,maxConsecutiveQuiet=2**80,
                     quietGatePasses="0",onsets=0.0,segments=0,
-                    incompleteReason="expired",retireReason="short")
+                    incompleteReason="expired",retireReason="short",captureFailureKind="/fictional/path")
         defective=SimpleNamespace(release_known=True,diagnostic_view=lambda:broken)
         state.pop("acousticFollowups");state["targetWakes"]=True;state["targetIdleReturns"]=-1
         second=_termination_summary(self.access,SimpleNamespace(view=lambda:state),defective,
                                      returned=True,joined=True,groups_reaped=True)
         self.assertEqual(second["local_diagnostic"],dict(validFrames=None,voicedFrames=None,quietFrames=0,
             maxConsecutiveQuiet=None,quietGatePasses=None,onsets=None,segments=0,decodeStarted=None,
-            decodeAccepted=None,incompleteCount=None,incompleteReason=None,retireReason=None))
+            decodeAccepted=None,incompleteCount=None,incompleteReason=None,retireReason=None,captureFailureKind=None))
         for name in ("acoustic_followups","target_kouwen_wakes","target_kouwen_idle_returns"):
             self.assertIsNone(second[name])
         def failure():raise ValueError("fictional private error")
@@ -147,7 +147,7 @@ class LocalSourceDiagnostics(TestCase):
         actual=_local_source_diagnostic(src)
         self.assertEqual(set(actual),{"validFrames","voicedFrames","quietFrames","maxConsecutiveQuiet",
             "quietGatePasses","onsets","segments","decodeStarted","decodeAccepted","incompleteCount",
-            "incompleteReason","retireReason"})
+            "incompleteReason","retireReason","captureFailureKind"})
         self.assertEqual(actual,{name:before[name] for name in actual})
         self.assertEqual(actual["validFrames"],actual["voicedFrames"]+actual["quietFrames"])
         self.assertGreater(actual["validFrames"],0);self.assertGreaterEqual(actual["quietGatePasses"],1)

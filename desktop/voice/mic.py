@@ -33,6 +33,29 @@ class MicrophoneUnavailable(MicError): pass
 class MicrophoneDriverUnavailable(MicrophoneUnavailable): pass
 class MicrophoneTeardownError(MicError): pass
 
+# Local content-free observations only. Never infer ADC or a particular
+# driver condition from an exception's text, and never change admission.
+CAPTURE_FAILURE_KINDS=frozenset(("callback_reader_busy","callback_input_overflow","callback_status",
+    "callback_frame_count","callback_byte_count","callback_queue_full","driver_finished",
+    "sequence_format_or_history","sequence_order","sequence_byte_count","sequence_conversion",
+    "reader_frame_contract","unknown"))
+
+def _tag_capture_error(error,kind):
+    error.capture_failure_kind=kind
+    return error
+
+def _callback_rejection(status,frames,data,expected,queued):
+    # Preserve the original short-circuit validation order. Only a positive
+    # PortAudio input-overflow flag supports that specific diagnosis.
+    if status:
+        try:overflow=getattr(status,"input_overflow",None) is True
+        except Exception:overflow=False
+        return "callback_input_overflow" if overflow else "callback_status"
+    if frames != expected:return "callback_frame_count"
+    if len(data) != expected*2:return "callback_byte_count"
+    if len(queued)>=MAX_QUEUE:return "callback_queue_full"
+    return None
+
 @dataclass(frozen=True, slots=True, eq=False)
 class TimedScope:
     capture_key: object = field(repr=False)
@@ -177,6 +200,7 @@ class Capture:
         self._sequence_history = None
         self._sequence_shape = None
         self._sequence_fault = False
+        self._sequence_failure_kind = None
         self._stamp_frames = False
         self.frame_observed_ns = None
         self._follow_after = None
@@ -204,8 +228,11 @@ class Capture:
     def _ensure_live(self):
         if self._stop_requested():
             raise MicrophoneClosed("麦克风输入已停止。")
-        if self._fault is not None:
-            raise self._fault[0](self._fault[1])
+        fault=self._fault
+        if fault is not None:
+            error=fault[0](fault[1])
+            if len(fault)==3:error=_tag_capture_error(error,fault[2])
+            raise error
         if time.monotonic() >= self._deadline:
             raise MicrophoneSessionExpired("本次麦克风会话已到时限。")
 
@@ -272,13 +299,13 @@ class Capture:
                 raise sd.CallbackAbort
             # Do not block PortAudio's callback on a contended reader/UI lock.
             if not self._cond.acquire(blocking=False):
-                self._fault = (MicrophoneOverflow,"录音处理来不及，本次语音未采纳。")
+                self._fault = (MicrophoneOverflow,"录音处理来不及，本次语音未采纳。","callback_reader_busy")
                 raise sd.CallbackAbort
             try:
                 if self._ended(): reduce = True
-                elif status or frames != expected or len(data) != expected*2 or len(self._queue)>=MAX_QUEUE:
+                elif (rejection:=_callback_rejection(status,frames,data,expected,self._queue)) is not None:
                     self._queue.clear()
-                    self._fault=(MicrophoneOverflow,"录音帧不完整，本次语音未采纳。")
+                    self._fault=(MicrophoneOverflow,"录音帧不完整，本次语音未采纳。",rejection)
                     reduce=True
                 else:
                     # Timestamp belongs to the first captured sample, not
@@ -302,7 +329,7 @@ class Capture:
         def finished():
             with self._cond:
                 if not self._ended() and self._fault is None:
-                    self._fault = (MicrophoneUnavailable,"本机已断开麦克风，本次语音未采纳。")
+                    self._fault = (MicrophoneUnavailable,"本机已断开麦克风，本次语音未采纳。","driver_finished")
                 self._queue.clear()
                 self._cond.notify_all()
         self._stream = sd.RawInputStream(device=dev,samplerate=rate,channels=1,dtype="int16",
@@ -444,6 +471,20 @@ class Capture:
         return (type(scope) is SequenceScope and scope is self._sequence_scope
                 and not self._sequence_fault and self._fault is None and not self._ended())
 
+    def failure_observation(self):
+        """Known capture fault when a reader lost currentness without an exception.
+
+        No device/clock calls. Multiple contradictory fault paths don't
+        justify choosing one. This read never provides ongoing authority.
+        """
+        fault=self._fault
+        callback=fault[2] if type(fault) is tuple and len(fault)==3 else None
+        sequence=self._sequence_failure_kind
+        if fault is not None and callback is None:return None
+        if callback is not None and sequence is not None and callback!=sequence:return None
+        kind=callback if callback is not None else sequence
+        return kind if type(kind) is str and kind in CAPTURE_FAILURE_KINDS else None
+
     def read_sequence(self, scope, timeout=.20):
         """Strict received callback sequence; no missing audio becomes silence."""
         if type(timeout) not in (int,float) or not 0<=timeout<=1:
@@ -454,10 +495,11 @@ class Capture:
             self._ensure_live()
             if not self.sequence_scope_is_live(scope):
                 raise MicrophoneUnavailable("本机纯文字录音范围不可用。")
-            def fail():
+            def fail(kind):
                 self._sequence_fault=True
+                self._sequence_failure_kind=kind
                 self._queue.clear()
-                raise MicrophoneUnavailable("本机纯文字录音格式或帧序已变化，已拒绝本次录音。")
+                raise _tag_capture_error(MicrophoneUnavailable("本机纯文字录音格式或帧序已变化，已拒绝本次录音。"),kind)
             try:
                 rate=self._stream.samplerate
                 conv=self._conversion
@@ -468,14 +510,14 @@ class Capture:
             except Exception:valid=False
             remaining_until=time.monotonic()+timeout
             with self._cond:
-                if not valid:fail()
+                if not valid:fail("sequence_format_or_history")
                 while True:
                     self._ensure_live()
                     if self._queue:
                         _,raw,_,sequence=self._queue.popleft()
                         expected=(scope.floor if self._sequence_previous is None else self._sequence_previous)+1
-                        if (type(sequence) is not int or sequence!=expected
-                                or len(raw)!=scope.input_rate*BLOCK_MS//1000*2):fail()
+                        if type(sequence) is not int or sequence!=expected:fail("sequence_order")
+                        if len(raw)!=scope.input_rate*BLOCK_MS//1000*2:fail("sequence_byte_count")
                         break
                     remaining=remaining_until-time.monotonic()
                     if remaining<=0:return None
@@ -484,7 +526,7 @@ class Capture:
                    else sequence)
             try:pcm=self._conversion.convert(raw)
             except Exception:
-                with self._cond:fail()
+                with self._cond:fail("sequence_conversion")
             self._ensure_live()
             self._sequence_previous=sequence
             self._sequence_history=tuple(self._conversion.history)
