@@ -63,3 +63,26 @@ with TemporaryDirectory() as td:
 
 - 同一联合命令在修后精确隔离checkout **52/52 PASS（1.263s，无skip）**，包含原43、先8、另新1的三别名ABA完整反例（先变ID、另记录复用旧ID，再明确更正必须created_at=NULL/观察revision1）；`git diff --check` 无输出、干净树。新代码没有削弱任何原断言或新增迁移权限。
 - 独立复验同一旧红冻结test **1/1 PASS（0.030s，三别名及之前未到达的旧 UPDATE OR REPLACE 跨ID清理全部实际通过）**，独立另运行本候选新增别名专项 **1/1 PASS（0.022s）**。旧51与原三个红保留，重叠项不相加。唯一生产diff由独立核为通用AFTER UPDATE而WHEN及余门不变。未用真实用户档案、设备或外部服务，不再扩大修改。
+
+## 与实际已合入分页基线联合回归（2026-12-25）
+
+主控独立组合 `integration/explicit-memory-source-20261225` 精确 `ec91dfc270018bd4a5dd62139535b965222cce93` / tree `607684c55ffaa7310d8292eca453747059545782`，正常非force快进main并读回同提交。冻结父主线 `61b7f6d7bf4d8cedd16a03f9d80a30a00dba1f971`（包含实际已合分页和真人失败档），本片最终3 blob与独立alias及原分页准确源码未变。C在云另一临时公开worktree实际按该精确树（非旧分支）执行：
+
+```sh
+env -u DISPLAY -u WAYLAND_DISPLAY -u XAUTHORITY -u DBUS_SESSION_BUS_ADDRESS \
+  PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest \
+  desktop.assistant.test_explicit_note_metadata \
+  desktop.assistant.test_memory_fact_epoch \
+  desktop.assistant.test_memory_commands \
+  desktop.assistant.test_memory_edit \
+  desktop.assistant.test_memory_list_review_fixture \
+  desktop.assistant.test_delete_question_guard \
+  desktop.assistant.test_session desktop.test_local_reply_stop \
+  desktop.assistant.test_explicit_note_aliases_independent \
+  desktop.assistant.test_task_history_pagination \
+  desktop.assistant.test_task_history \
+  desktop.assistant.test_native_voice_team_history_independent \
+  desktop.assistant.test_task_history_page_independent -q
+```
+
+**75/75 PASS，2.823s，0 skip，exit0，git diff --check通过，工作树干净**。原记忆43＋新增9=52，B独立三个SQLite rowid别名及旧REPLACE的1项，分页原17＋独立5=22（原分页合并27中另5是本次52内的memory epoch，避免重复计数）。这是组合精确树的联合回归，不与前轮测试累加；真实SQLite/原Host自有127 HTTP，均临时虚构内容，未读写真实用户档案，未启动实际GUI、设备、API或模型，不改变3ffa、R4/R7阶段验收。后续原「查看记忆」来源可见性另片，原4000字符详情显示限制及完整64条页面、锁定、完整所有权/备份恢复等仍非验收。
