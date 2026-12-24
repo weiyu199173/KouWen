@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 import ssl
 from tempfile import TemporaryDirectory
-from threading import Event
+from threading import Event,Thread
 import time
 from types import SimpleNamespace
 import unittest
@@ -148,6 +148,27 @@ class Contract(unittest.TestCase):
         self.assertFalse(a.observation_current((ROOTS[1],1),REQS[1],terminal=True))
         self.assertEqual(a.report()['bound_turns'],2)
         self.https.assert_not_called()
+
+    def test_close_latches_before_another_root_can_be_sealed_or_admitted(self):
+        a=explicit();t=a.bind('旧目标',(ROOTS[0],1),REQS[0],lambda:True)
+        self.assertTrue(a.admit(t))
+        entered,release=Event(),Event()
+        old_revoke=a.revoke
+        def pause_revoke(*args,**kw):
+            old_revoke(*args,**kw);entered.set();release.wait(3)
+        def pause_relay(*args):
+            entered.set();release.wait(3)
+        with patch.object(a,'revoke',side_effect=pause_revoke),patch.object(a._relay,'__exit__',side_effect=pause_relay):
+            thread=Thread(target=a.__exit__,args=(None,None,None),daemon=True);thread.start()
+            try:
+                self.assertTrue(entered.wait(2))
+                proof=a.seal_root((ROOTS[0],1))
+                self.assertIsNone(proof)
+                with self.assertRaises(ValueError):
+                    a.bind('关闭中不可接纳',(ROOTS[1],1),REQS[1],lambda:True,successor=proof)
+            finally:release.set();thread.join(3)
+        self.assertFalse(thread.is_alive());self.assertIsNone(a.context(t.token))
+        self.assertEqual(a.report()['bound_turns'],1);self.https.assert_not_called()
 
     def test_unknown_real_mode_transport_spends_attempt_and_never_retries(self):
         a=explicit();t=a.bind('完整公开话题',(ROOTS[0],1),REQS[0],lambda:True)
@@ -310,6 +331,23 @@ class HostContract(unittest.TestCase):
         self.assertTrue(self.session.shutdown_confirmed(3))
         self.assertIsNone(self.session._next_root);self.assertIsNone(self.session._new_root_wake)
         self.assertEqual((self.opened,self.closed),(1,1))
+
+    def test_unconfirmed_stop_even_with_standby_true_retires_source_and_rejects_followup(self):
+        held=Event();self.addCleanup(held.set)
+        def before_bind(*a,**kw):
+            held.wait(5);raise RuntimeError('synthetic cancelled')
+        self.enterContext(patch.object(self.g,'ask',side_effect=before_bind))
+        self.wake('完整任务');self.wait(lambda:self.session.view()['naturalAcceptedTurns']==1)
+        task=self.h._dsh_task
+        from desktop.assistant import delegation
+        with patch.object(delegation,'revoke',return_value=False):
+            self.assertFalse(self.h.command(dict(kind='dsh_stop',taskId=task.task_id,revision=task.revision)))
+            self.assertFalse(self.session.view()['listening'])
+            self.assertEqual((self.opened,self.closed),(1,1))
+            self.assertIsNone(self.session._next_root)
+            self.assertFalse(self.session.attend(self.session.capture_view()['captureRevision']))
+            self.assertTrue(self.session.join(3))
+        self.assertEqual(self.access.report()['bound_turns'],0)
 
     def test_real_gateway_independent_revoke_vetoes_private_progress_and_reply(self):
         def exchange(owner,request_id,content,admit,*,current,on_progress,**kw):
