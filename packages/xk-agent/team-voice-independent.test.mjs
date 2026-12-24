@@ -221,3 +221,10 @@ for(const [description,prepare] of [
     assert(!stages(x.p).includes('root_complete'))
   })
 }
+
+test('an end event without a registered exact child and run cannot invent a settled child',()=>{
+  const g=gate()
+  assert.equal(g.settleChild({parentSessionId:root}),false)
+  assert.equal(g.snapshot().childStarts,0);assert.equal(g.snapshot().childSettled,0)
+  assert.equal(g.snapshot().closed,true)
+})
