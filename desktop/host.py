@@ -22,7 +22,7 @@ import weakref
 from desktop.assistant import Assistant, ChatEndpoint
 from desktop.assistant import delegation, dsh_project, visual_progress, task_history
 
-from desktop.assistant.dsh import DshGateway,DshTurnFailure
+from desktop.assistant.dsh import DesktopScopeSuggestion,DshGateway,DshTurnFailure
 from desktop.assistant.hermes_gateway import (
     HERMES_LOOPBACK_PORT, HermesAccessRejected, HermesConnectionRefused, HermesGateway,
 )
@@ -167,6 +167,16 @@ class _LocalReply:
     history_profile: tuple | None = None
 
 
+@dataclass(frozen=True,slots=True)
+class _DesktopScopeProposal:
+    task: object
+    profile: object
+    selection: object
+    turn: _LocalReply
+    serial: int
+    need: str
+
+
 class _TextSubmission(dict):
     """One HTTP text submission; review focus metadata is not a request field."""
 
@@ -268,6 +278,15 @@ class Host:
                 or dictation_fixture is not None or external_mock is not None or plan_fixture is not None
                 or native_fixture_preview or getattr(assistant,"local_model",None) is not None):
             raise ValueError("DSH text-only entry cannot provide other receivers or device capabilities")
+        self._dsh_scope_request_fixture=type(dsh) is DshGateway and dsh.is_scope_request_fixture
+        if self._dsh_scope_request_fixture and (dsh_text_only or scope_access is not None or hermes is not None
+                or timeline or monitor_stop or vision_provider is not None or executor is not None
+                or draft_executor is not None or enable_draft or owned_x11_draft_executor is not None
+                or dictation_fixture is not None or external_mock is not None or plan_fixture is not None
+                or native_fixture_preview or getattr(assistant,'local_model',None) is not None
+                or getattr(assistant,'external_model',None) is not None):
+            raise ValueError('Desktop scope-request fixture is metadata only, with no other models or device capabilities')
+        self._dsh_scope_proposal=None;self._dsh_scope_serial=0
         self._dsh_text_only = dsh_text_only
         self._native_text_serial = 0
         self._native_text_brief = None
@@ -398,6 +417,7 @@ class Host:
         # A -> B -> A is still a new selection. An outstanding query/edit
         # cannot adopt it even if the profile, project and run number match.
         self._visual_selection = object()
+        self._dsh_scope_proposal=None
         self._published_visual_progress = self._displayed_visual_progress = None
         if self._reply_source in ("visual_progress", "visual_progress_edit", "visual_progress_stop"):
             self._reply_source = None
@@ -564,8 +584,8 @@ class Host:
                             self._reply_source = "mock_external"
 
     def configure_voice(self, model_dir, wake_dir=None, *, partials=False):
-        if self._dsh_text_only:
-            raise RuntimeError("DSH 仅文字会话不能启用语音设备。")
+        if self._dsh_text_only or self._dsh_scope_request_fixture:
+            raise RuntimeError("DSH 仅文字或范围请求演练不能启用语音设备。")
         if self._dictation_panel is not None:
             raise RuntimeError("Synthetic one-shot fixture cannot coexist with real voice configuration.")
         from desktop.voice.controller import VoiceController
@@ -1064,6 +1084,15 @@ class Host:
                                     "paused": self._dsh_paused or task_state == "paused"}
                 preview=self._pet_preview.view(self,task_now)
                 if preview:state["dshPreview"]=preview
+                proposal=self._dsh_scope_proposal
+                if (self._dsh_scope_request_fixture and proposal is not None and proposal.task is task_now
+                        and proposal.profile is self.assistant and proposal.selection is self._visual_selection
+                        and proposal.serial==self._dsh_scope_serial and proposal.turn.send_admitted
+                        and not proposal.turn.revoked and task_state=="active" and not self._dsh_paused
+                        and self._local_reply is None and self._dsh_completed is task_now
+                        and phase=="done" and source=="dsh_text_reply"):
+                    state["dshScopeRequest"]={"taskId":task_now.task_id,"revision":task_now.revision,
+                        "turn":proposal.serial,"need":proposal.need,"status":"requested_not_authorized"}
             if pending is not None and pending.dsh and (
                     self._closing or self._local_reply is not pending
                     or pending.revoked != local_reply_draining):
@@ -1736,6 +1765,7 @@ class Host:
         task_history.append(self.assistant,ticket,brief[3],team)
 
     def _dsh_detach_locked(self):
+        self._dsh_scope_proposal=None
         self._native_text_brief = None
         self._native_team_brief = None
         self._task_history_ticket = None
@@ -1863,6 +1893,9 @@ class Host:
     def _ask_dsh_locked(self, prompt, note=None, *, revise=None, source="text", fresh=False, task_goal=None, submission=None, voice_current=None, voice_intent=None, on_voice_intent=None,natural_successor=None):
         gateway = self.dsh
         profile = self.assistant
+        if self._dsh_scope_request_fixture and (source!='text' or note is not None or voice_current is not None
+                or voice_intent is not None or natural_successor is not None):
+            return False  # proposal-only fixture cannot receive device or control-voice routes
         if self._dsh_natural_team_fixture and (voice_current is None or source!='voice'
                 or self._continuous_voice is None or not self._continuous_voice.natural_team
                 or natural_successor is not None or voice_intent is not None or not fresh):
@@ -1955,6 +1988,10 @@ class Host:
         self._dsh_speech = self._dsh_taken = self._dsh_completed = None
         owner = (profile, profile.path, self.dsh_project, stamp)
         turn = self._local_reply = _LocalReply(dsh=True)
+        self._dsh_scope_proposal=None
+        proposal_selection=self._visual_selection
+        if self._dsh_scope_request_fixture:self._dsh_scope_serial+=1
+        proposal_serial=self._dsh_scope_serial
         if self._dsh_text_only:
             self._native_text_serial += 1
             self._native_text_brief = (task, turn, self._native_text_serial, ["accepted"])
@@ -1976,6 +2013,7 @@ class Host:
         def current():
             return (not self._closing and not turn.revoked and self._local_reply is turn
                     and (voice_current is None or voice_current() is True)
+                    and (not self._dsh_scope_request_fixture or proposal_selection is self._visual_selection)
                     and self._task_matches(task) and not self._dsh_paused and delegation.current(profile, task)
                     and (not followup or delegation.allow_followup(profile, task)))
 
@@ -2016,6 +2054,7 @@ class Host:
 
         def ask():
             failure = None
+            requested_need=None
             try:
                 options = {"on_progress":progress} if self._dsh_text_only else {}
                 if self._dsh_team_mode:
@@ -2024,6 +2063,13 @@ class Host:
                 answer = gateway.ask(owner, turn.id, model_text, admit, task_id=task.task_id, revision=task.revision,
                                      current=lambda: current() and dsh_project.matches(*owner[1:]),
                                      **options)
+                if self._dsh_scope_request_fixture:
+                    if (type(answer) is not DesktopScopeSuggestion or answer.request_id!=turn.id
+                            or answer.task_id!=task.task_id or answer.revision!=task.revision
+                            or answer.need is not None and answer.need not in ('observe','operate')
+                            or type(answer.text) is not str or not answer.text.strip()):
+                        answer=None
+                    else:requested_need,answer=answer.need,answer.text
             except DshTurnFailure as error:
                 failure, answer = _DSH_FAILURE_DETAILS.get(error.category), None
             except Exception:
@@ -2076,6 +2122,10 @@ class Host:
                         self._persist_task_history_locked()
                     prefix = ("本机 DSH 对话进程已重启，未接续之前的对话。\n" if getattr(gateway, "restarted", False) is True else "")
                     self.phase, self.detail = "done", prefix + "DSH 文字建议 · " + answer
+                    if self._dsh_scope_request_fixture and requested_need is not None and turn.send_admitted:
+                        self._dsh_scope_proposal=_DesktopScopeProposal(task,profile,proposal_selection,turn,proposal_serial,requested_need)
+                        label='看屏' if requested_need=='observe' else '电脑操作'
+                        self.detail='DSH 本机演练提出核对'+label+'范围的请求；尚未授权、读屏或执行。\n'+self.detail
                 if valid and self._continuous_voice is not None and self._continuous_voice.natural_voice:
                     self._continuous_voice.natural_completed(task,bool(answer))
 
@@ -2166,7 +2216,7 @@ class Host:
                 return (set(payload)=={"kind","captureRevision"} and self._continuous_voice.attend(payload["captureRevision"]))
             if (self._continuous_voice.local_only or payload.get("kind") in ("text","dsh_revise")
                     or self._continuous_voice.natural_voice and payload.get("kind")!="dsh_stop"):return False
-        if any(key in payload for key in ("dshTeamMode","dshTeamTurn","team_turn","on_team_progress","dshTaskHistory")):
+        if any(key in payload for key in ("dshTeamMode","dshTeamTurn","team_turn","on_team_progress","dshTaskHistory","scopeRequest","dshScopeRequest")):
             return False
         if set(payload)=={"kind","text"} and self._queue_command_text(payload)=="清除 DSH 任务记录":
             # Explicit local history deletion. It neither stops the current
