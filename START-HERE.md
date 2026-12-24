@@ -25,7 +25,7 @@ git show FETCH_HEAD:START-HERE.md
 |---|---|
 | 产品要给用户什么体验，什么必须保留 | [CORE.md](CORE.md) 是需求依据。读对应题目和 R7 首发条件 |
 | 此刻先做什么 | [TASKS.md](TASKS.md) 的七阶段 × 八目标唯一编号表、当前断点与验收细则。用户本次明确范围优先。未指定可选题，不用等待派单 |
-| 负责人确认的最新交互与历史取舍 | [2026-12-24 桌宠交互重新对齐](docs/PET-INTERACTION-ALIGNMENT-20261224.md) 与 [原生浮球使用/实证](desktop/native/linux-overlay.md)，旧集成大面板及独立槽位已被取代；12-24 07:07–07:12 确认的本地待命、操控全任务生命周期、顶部静音/停止与独立状态条，以 CORE R2 与交互契约为准，未实现部分看 TASKS。早期[开发细节对齐与开源调查](docs/DEVELOPMENT-ALIGNMENT-20261222.md)仍供历史技术取舍；CORE/TASKS 决定当前契约与开工。 |
+| 负责人确认的最新交互与历史取舍 | [2026-12-24 桌宠交互重新对齐](docs/PET-INTERACTION-ALIGNMENT-20261224.md) 与 [原生浮球使用/实证](desktop/native/linux-overlay.md)，旧集成大面板及独立槽位已被取代；12-25 06:48–07:03 最新本人方向与[独立视觉候选](docs/experiments/PREP-NATIVE-OFFICIAL-CONTENT-BUBBLES-20261225.md)：气泡只内容与X、原小球不再另做任务详情，官工作台统一；紧凑无字图标/单输入；官设置拟叩问order21尚未接通，原设置先保。真实同本人正式官Desktop文字闭环已证但本同步仍独立分支，main合入另批。12-24 07:07–07:12 确认的本地待命、操控全任务生命周期、顶部静音/停止与独立状态条，以 CORE R2 与交互契约为准，未实现部分看 TASKS。早期[开发细节对齐与开源调查](docs/DEVELOPMENT-ALIGNMENT-20261222.md)仍供历史技术取舍；CORE/TASKS 决定当前契约与开工。 |
 | 融合线档案与阶段 2 已确认分工 | [四批候选总目录](https://github.com/weiyu199173/KouWen/tree/91d1be2b058455ec1786399fc3b1403c6b259822/experiments/puzzle-assembly)、[NVIDIA NOCA 复用评估](docs/NOCA-REUSE-ASSESSMENT-20261224.md)、[历史六岗分工](docs/STAGE2-TEAM-PROPOSAL-20261223.md)、[负责人认可的阶段2重心复审](docs/STAGE2-REALIGNMENT-20261223.md)。当前三岗和开工边界以 TASKS 为准；候选和隔离预拼不计验收。 |
 | 到底完成了什么 | [主线实证状态](docs/PROJECT-STATUS.md)：先读页首当前恢复卡，再核对锁定代码、实际入口、验证级别、失败与剩余问题。比对当前基线与最新 main 差异（下方历史卡不是开工点）；[早期审计](docs/FLAGSHIP-AUDIT.md)是历史证据 |
 | 目标怎么实现 | [架构](ARCHITECTURE.md)、[DSH](docs/DSH.md)。设计不能证明功能已上线 |
