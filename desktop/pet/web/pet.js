@@ -34,6 +34,11 @@
         // exact accepted/reply counts may label an actual answer.
         if(row.naturalAcceptedTurns===1&&row.naturalReplies===1)
           return {chip:'本次已答复',guide:'本次文字答复已收到，语音已结束。'};
+        if(row.ordinaryTaskCaptureRelease==='known'&&row.naturalAcceptedTurns===1&&
+           row.naturalReplies===0&&row.naturalFailures===0&&row.status==='delegated_text')
+          return {chip:'麦已关·任务处理中',guide:'本次完整语段已交原DSH，麦克风已确认释放；Stop撤回本次文字任务。'};
+        if(row.ordinaryTaskCaptureRelease==='pending'&&row.naturalAcceptedTurns===1&&row.status==='delegated_text')
+          return {chip:'关麦待核实',guide:'正在确认麦克风释放，尚未发送本次DSH请求。'};
         if(row.naturalAcceptedTurns===0&&row.localFinals===0){
           const d=row.localDiagnostic;
           if(d?.directLaneRetireKind==='incomplete_after_prefix'&&d.incompleteReason==='too_long')
@@ -222,6 +227,7 @@
   const briefNodes=new Map();
   let briefFrame=null;
   let detailCardKey=null, detailEvidence=null, teamDetailSignature='';
+  let sdkDetailSeen=null,sdkDetailStopVeto=null,sdkDetailIdentity='',sdkDetailSignature='';
   let persistedHistory=null,historySelected=null,historyPage=null,historyRequest=null,historyNote='';
   const teamRootNames={'awaiting-receipt':'待本机收件','received':'已收本机请求','working':'主智能体工作中',
     reviewing:'主智能体汇总中','settled':'本机演练已汇总','unconfirmed':'整树结果未核实','withdrawn-locally':'本机已撤回'};
@@ -264,10 +270,77 @@
       (t.status==='pending'?(t.ready?'；依赖已满足':'；依赖未满足'):'')));
     $('team-task-list').replaceChildren(...(taskRows.length?taskRows:[row('尚未观察到真实 Team 账本任务')]));
   }
+  // Reuse the exact current Host observation, itself fed by the one
+  // official SDK input's matched durable inbox receipt. Host sequence
+  // is local display order, NOT the native Session's raw event number.
+  const sdkObservedNames=Object.freeze({
+    accepted:['本机已接纳委托','叩问本机记录任务；尚不是 SDK 收件。'],
+    handoff:['本机已交接','已写入原 DSH 私有管道；不是模型服务收件。'],
+    sdk_received:['官方 SDK 已收件','同一输入的官方会话队列事件；不是远端收件。'],
+    model_step:['官方 SDK 开始模型步骤','已见实际 SDK 步骤；不证明外部请求已送达。'],
+    text_formed:['官方 SDK 形成公开文字','等待叩问核对完整回执。'],
+    reply:['本机核对答复已返回','真实本轮文字结果；不证明外部操作。'],
+    failed:['本轮未取得完整答复','已知本机未得到完整结果；不自动重试。']
+  });
+  function sdkProgressDetail(s,f){
+    const receiver=s?.dshTextReceiver;
+    if(!f?.events||!['deepseek','local_fixture'].includes(receiver)||f.turn<nativeTextHigh||sameDsh(f,sdkDetailStopVeto))return null;
+    // Ignore a late or contradictory snapshot of the same local turn.
+    // Missing evidence disappears; do not cache old progress as live.
+    if(sdkDetailSeen){
+      if(f.turn<sdkDetailSeen.turn||f.turn===sdkDetailSeen.turn&&
+         (!sameTextTurn(f,sdkDetailSeen)||receiver!==sdkDetailSeen.receiver||
+          f.events.length<sdkDetailSeen.events.length||sdkDetailSeen.events.some((e,i)=>f.events[i]?.stage!==e.stage)))return null;
+    }
+    const fact={taskId:f.taskId,revision:f.revision,turn:f.turn,status:f.status,receiver,
+      events:f.events.map(e=>({sequence:e.sequence,stage:e.stage}))};
+    sdkDetailSeen=fact;
+    return fact;
+  }
+  function paintSdkProgress(proof){
+    const panel=$('dsh-sdk-observation');
+    if(!panel)return;
+    const identity=proof?JSON.stringify([proof.taskId,proof.revision,proof.turn,proof.receiver]):'';
+    if(sdkDetailIdentity!==identity){panel.open=false;sdkDetailIdentity=identity;}
+    const signature=proof?JSON.stringify([identity,proof.status,proof.events]):'';
+    panel.hidden=!proof;
+    if(signature===sdkDetailSignature)return;
+    sdkDetailSignature=signature;
+    const rows=$('dsh-sdk-observation-events');
+    if(!proof){
+      put('dsh-sdk-observation-title','DSH 实际进度');put('dsh-sdk-observation-scope','');
+      put('dsh-sdk-observation-limit','');rows.replaceChildren();return;
+    }
+    const names=proof.events.map(e=>e.stage);
+    const last=sdkObservedNames[names.at(-1)][0];
+    put('dsh-sdk-observation-title','DSH 实际进度 · '+last);
+    put('dsh-sdk-observation-scope',(proof.receiver==='local_fixture'?'本机虚构回环 · ':'已配置的官方 DSH SDK 入口 · ')+
+      '本机任务修订 '+proof.revision+'，本机轮次 '+proof.turn+'。以下为实际已观察阶段（非 SDK 原始事件编号）。');
+    rows.replaceChildren(...proof.events.map(e=>{
+      const row=document.createElement('li'),[label,detail]=sdkObservedNames[e.stage];
+      row.textContent=label+'：'+detail;return row;
+    }));
+    const absent=[];
+    if(!names.includes('sdk_received'))absent.push('官方 SDK 收件');
+    if(!names.includes('model_step'))absent.push('模型步骤');
+    if(!names.includes('text_formed'))absent.push('公开文字');
+    put('dsh-sdk-observation-limit',(absent.length?'当前未观察到：'+absent.join('、')+'。':'')+
+      '未观察不代表该事件在远端未发生；模型尝试、验证回执以另列可信计数为准。实际子智能体仅在原团队详情中显示。');
+  }
   function naturalBudgetDetail(s,f){
     const n=window.XukongTaskBriefing?.naturalTextFact?.(s,f),v=s?.continuousVoice,b=s?.dshNaturalBudget;
-    if(!n||v.requested!==true||v.sourceOpened!==true||v.listening!==true||
-       !Number.isSafeInteger(v.remainingSeconds)||v.remainingSeconds<=0||n.turn<nativeTextHigh)return null;
+    const liveCapture=v?.listening===true&&Number.isSafeInteger(v.remainingSeconds)&&v.remainingSeconds>0;
+    const d=v?.localDiagnostic, mic=s?.voice;
+    // A positively released *long direct* source can still own exactly its
+    // already accepted DSH text task. Don't present that as microphone
+    // listening or broaden old/unknown voice scopes. Original exact usage
+    // proof below still binds the same current task and ordinal.
+    const releasedDirect=n&&!n.fixture&&directOrdinaryMode(v)&&v.directOrdinaryAudio===true&&v.ordinaryTaskCaptureRelease==='known'&&
+      v.naturalAcceptedTurns===1&&['delegated_text','reply'].includes(v.status)&&v.listening===false&&v.awake===false&&v.remainingSeconds===0&&
+      d?.directProfile==='long'&&d.retireReason==='complete_released'&&d.directLaneRetireKind==='normal_release'&&
+      d.directFinalPublished===true&&d.directFinalTaken===true&&d.ordinaryCaptureBound===false&&
+      mic?.available===true&&mic.active===false&&mic.stage==='off'&&positiveInteger(mic.captureRevision);
+    if(!n||v.requested!==true||v.sourceOpened!==true||!(liveCapture||releasedDirect)||n.turn<nativeTextHigh||sameDsh(n,sdkDetailStopVeto))return null;
     const unknown={...f,config:'本次模型配置与请求额度暂不可核对。',counts:'未核对不等于零次请求。'};
     const fields=['taskId','revision','turn','model','maxOutputTokens','reasoning','service','maxTurns','boundTurns','acceptedTurns',
       'maxMessages','maxSearch','messagesAttempted','messagesValidated','searchAttempted','searchValidated'];
@@ -312,9 +385,11 @@
     $('task-bound-summary').hidden=owner==='current';
     put('task-bound-summary',owner==='current'?'':text);
     paintTeamDetail(owner==='current'&&proof?.team&&(!card||card.team&&card.teamSource===proof.team.source&&sameTextTurn(card,proof.team))?proof.team:null,card);
+    paintSdkProgress(owner==='current'&&petView==='detail'&&!$('panel').hidden&&proof?.sdkObservation&&!sameDsh(proof.sdkObservation,sdkDetailStopVeto)&&
+      (!card||sameTextTurn(card,proof.sdkObservation))?proof.sdkObservation:null);
     const meter=$('natural-budget-detail');
     if(meter){
-      const budget=owner==='current'&&petView==='detail'&&!$('panel').hidden&&proof?.budget&&
+      const budget=owner==='current'&&petView==='detail'&&!$('panel').hidden&&proof?.budget&&!sameDsh(proof.budget,sdkDetailStopVeto)&&
         (!card||sameTextTurn(card,proof.budget))?proof.budget:null;
       meter.hidden=!budget;
       put('natural-budget-config',budget?budget.config:'');
@@ -334,7 +409,8 @@
     const local=typeof s.taskId==='string'?s.taskId:
       s.receiptCurrent===true&&typeof s.receipt?.taskId==='string'?s.receipt.taskId:null;
     const budget=dshText?naturalBudgetDetail(s,textTurn):null;
-    detailEvidence={dsh,dshText,local,textTurn,team,budget,scopeFixture,scopeNeed:scopeRequest?.need,teamSource:window.XukongTaskBriefing?.expectedTeamSource?.(s)};
+    const sdkObservation=dshText?sdkProgressDetail(s,textTurn):null;
+    detailEvidence={dsh,dshText,local,textTurn,team,budget,sdkObservation,scopeFixture,scopeNeed:scopeRequest?.need,teamSource:window.XukongTaskBriefing?.expectedTeamSource?.(s)};
     paintBoundDetail();
   }
   function syncShortcuts(){
@@ -669,6 +745,7 @@
     paintBriefs();
   }
   function forgetObservation(){
+    sdkDetailSeen=sdkDetailStopVeto=null;paintSdkProgress(null);
     continuousCue='';continuousStandby=false;localRecognition=false;naturalRecognition=false;localCaption='';
     dockVoice=null;drawDockVoice();
     if(split){$('voice-card').dataset.localCaption='false';put('voice-card-text','');$('voice-card').hidden=true;}
@@ -1578,7 +1655,13 @@
         if(outcome==='accepted'&&card&&briefModel.confirmDshRevoked(card.key,owner,performance.now()))paintBriefs();
         if(!sameDsh(owner,dshTask))return;
         notice(outcome==='accepted'?'已申请停止本次 DSH 委托，已投递结果仍需核实。':'停止回执未确认，请查看当前委托状态。');
-      }))notice('正在提交本次委托停止请求。');
+      })){
+        // Local display veto only. While this exact Stop awaits durable
+        // confirmation, never present a late pre-Stop SDK stage as live.
+        // The original Stop control/uncertain outcome is unchanged.
+        sdkDetailStopVeto=owner;paintSdkProgress(null);paintBoundDetail();
+        notice('正在提交本次委托停止请求。');
+      }
       return;
     }
     if(taskId===null&&!localReplyId&&window.XukongTaskReview?.withdrawVision?.())return;
