@@ -26,3 +26,27 @@
 4. **原DOM**：真实原JS harness的局部只读fetch替身，手动更多仅一次限定route，打开旧页及历史详情按真实归属；用户离开/回最近或scope改变/清空后迟到响应不可复活旧选项；没有隐式SDK/provider/通用命令、授权、Stop，X与固定3泡规则保持。真实当前同task/rev/turn与先前历史不混、不自动继续。若普通poll并发新增任务，由exact锚或显式失效处理；不拼接多页造成异常。
 
 具体route、cursor形态与页替换策略以A冻结的实际实现为准，本合同只强调最小安全和可达性而不抢改Host/UI文件。当前云可能只读；若暂时不能创建本机虚构SQLite，留下具体环境失败、静审与已冻实现，不重复旧SDK测试或连接用户机。
+
+
+## 12-25 额度恢复后的精确独立实测
+
+远端 main **2f4baabbd208fc2d24087895d437e28a41b1ab8e**，对比实际相同；依当前 START-HERE/CORE/TASKS/PROJECT-STATUS/AGENTS 重新接续，4.6 仅本机已观察任务历史的可达切片，不改变正式阶段验收或首轮 3ffa。开发者 A 已冻结 [a3b8d303a4cc5c6d664a80c9c85d93bbc11e50c7](https://github.com/weiyu199173/KouWen/tree/a3b8d303a4cc5c6d664a80c9c85d93bbc11e50c7)，本机受测树 **0ba9079ecd0c7ab66467cfeb00bad117d59c1f04**，与此前 A 本机 22a5bf8 完全同树。恢复唯一云连接、前一次临时工作树已丢，正常审批从公开仓新建临时 clone，实际 HEAD/tree 同远端，无修改产品或安装 SDK。证据测试独立分支 [696694da](https://github.com/weiyu199173/KouWen/tree/696694da9d0e71e46a09c3f750659a38228000cb)，Python blob **34984e80affef6b82b0bfe42b33676d2b6f2f180**；JS 最终断言更精确版 [1acb4865](https://github.com/weiyu199173/KouWen/commit/1acb4865d8652d7d2ea88c18e27d285b88975424)，blob **ef8cebeb6204d854b5792fe3edb359510d7f6e52**。A开发源文件未改。
+
+### 实际发现与回归
+
+- 初版后端 **54e1f915** 静审时发现真实边界：`task_history_page` 看到旧profile inode失配、损坏页或epoch失效时若只消耗本次slot、没有清除同view另一个未消耗cursor，原文件恢复可能复活已观察失效的旧view。A采取最窄修复，仅仍持有该pending及exact view时的失败永久退休整个view及两个cursor，不伤及独立继任。最终 Host blob **be0ca4addef07a4dd950073b121875bc198e711f**；task_history **f4a638a7e26979a2371e7677980c9d485ae50c2f**。
+- **独立五项实际 SQLite/原 Host 5/5，0.590 s，exit 0。** 用真实原 `delegation.start`、`task_history.begin/append` 造虚构资料，不直接伪造历史正例。原来先在B写3条，再在A写45条，分别20、20、5，区分内部全局PK与对外本地编号；每页有界且一用，不发目标正文，不产生新的执行/授权，DB真实行及epoch和原委托保持。新增较近行后旧latest cursor拒，新keyset26条顺序完整；read期间A→B→A迟回执拒且不误清新view，外部forget旧游标拒、B的3条仍在；故意损坏仅专用虚构旧页，整页拒而非跳过，消失anchor拒；实际更换虚构profile inode再恢复原文件，观测过失配后原latest和older两槽均退，fresh view id改变且可再显式读。执行值与静审一致。
+- **独立实际原HTML、pet.js、task-briefing.js、bridge.js 在VM受控DOM/HTTP fixture 3/3，225.040 ms，exit 0。** 初次2/3，唯一失败项 `one exact explicit page POST and fresh state proof; local return and fixed bubbles do not invoke commands` 的断言期待“未自动恢复或重发”，实际文本型历史详情有更精确安全说明“文字答复曾返回；非电脑操作回执”及“不会开启继任任务、恢复执行或发出授权”。只修该夹具断言为两句精确匹配；其他行为/计数/属性断言不变。一次尝试将 stdin 误用于 `node --test ... -` 报找不到 `-`，0项执行；用原 `node -` 方式实际复验上述最终3/3。每次真实脚本只送1个专用 `/api/task-history` POST，做新 `/api/state` 证明，非通用 command；显式看更早5条，普通最新poll不覆盖、返回最近20纯本地、详情对应、3个已有固定泡原节点保留。proof scope不同、坏返回、关窗后重开、失焦、无cursor的旧schema均不呈现迟到旧页。浏览期间不操作/授权/重发，X/实时气泡基础规则仍沿原模块。本测试的HTTP是受控替身、非真实桌面浏览器；A已在同生产源码真实本机私有 HTTP route验证鉴权/QA全POST拒。
+- 实际第一轮 Python 命令 `PYTHONDONTWRITEBYTECODE=1 python3 -B -v - < 测试源码` 返回0，但 `-v` 成为Python导入verbose、非unittest，长导入日志被截断。根据主控要求，原文件未变、同树仅以 `python3 -B - -v` 重新取简明5/5摘要如上，不将两次统计相加。
+- A原同树软件17/17 Python（含真实私有HTTP、原历史和旧source回归）、74/74 Node，由其专项另记；B独立5/5与3/3为独立合同，不与A重叠测试累加产品能力。历史页严格原同Host/display scope/epoch/任务身份；所有结果仍是先前本机观察，非执行确认或访问原用户档案。没有真实SDK、真实API、真实用户资料/电脑、麦克风、屏幕、系统输入、实际原生GUI、权限或发布。不会触发任务重新执行或恢复许可。当前候选仅本机历史分页，不宣称4.6整项或2.x通过。
+
+### 复现
+
+在精确公开候选 a3b8d303 的独立云checkout，Python 3.12.16、Node v24.24.0。将独立branch上两个测试文件从上面精确提交导出（不要换候选的同名文件或放进实际用户档案）。在候选根目录按原样运行：
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 python3 -B - -v < test_task_history_page_independent.py
+XUKONG_HISTORY_WEB="$PWD/desktop/pet/web" node - < test_observed_history_page_independent.cjs
+```
+
+两测试文件的fixture只用虚构temporary SQLite和受控DOM；不要求 Node SDK 或真实设备。若云只读且临时目录被拒，不能以setUp失败计为产品执行，应明确环境阻塞。
