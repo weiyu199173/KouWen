@@ -584,8 +584,10 @@ class Host:
                             self._reply_source = "mock_external"
 
     def configure_voice(self, model_dir, wake_dir=None, *, partials=False):
-        if self._dsh_text_only or self._dsh_scope_request_fixture:
-            raise RuntimeError("DSH 仅文字或范围请求演练不能启用语音设备。")
+        if self._dsh_scope_request_fixture:
+            raise RuntimeError("本机范围请求演练不能启用真实语音设备。")
+        if self._dsh_text_only:
+            raise RuntimeError("DSH 仅文字会话不能启用语音设备。")
         if self._dictation_panel is not None:
             raise RuntimeError("Synthetic one-shot fixture cannot coexist with real voice configuration.")
         from desktop.voice.controller import VoiceController
@@ -1731,6 +1733,8 @@ class Host:
         return True
 
     def _reset_dsh_task(self, task):
+        if self._dsh_scope_proposal is not None and self._dsh_scope_proposal.task is task:
+            self._dsh_scope_proposal=None
         self._pet_preview.retire(task)
         # Production Gateway compares its live worker scope under its guard.
         # A delayed local receipt must not close a worker for a successor.
@@ -2065,8 +2069,8 @@ class Host:
                                      **options)
                 if self._dsh_scope_request_fixture:
                     if (type(answer) is not DesktopScopeSuggestion or answer.request_id!=turn.id
-                            or answer.task_id!=task.task_id or answer.revision!=task.revision
-                            or answer.need is not None and answer.need not in ('observe','operate')
+                            or answer.task_id!=task.task_id or type(answer.revision) is not int or answer.revision!=task.revision
+                            or answer.need is not None and (type(answer.need) is not str or answer.need not in ('observe','operate'))
                             or type(answer.text) is not str or not answer.text.strip()):
                         answer=None
                     else:requested_need,answer=answer.need,answer.text
