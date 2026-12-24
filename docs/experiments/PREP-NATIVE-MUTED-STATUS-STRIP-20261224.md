@@ -1,0 +1,10 @@
+# 07:12 独立角落静音状态条：候选组件
+
+规范以当前main b72473ef58e54236ea37b16f6b52139aaaf352ef 文档决定，生产代码基线6c1f939；本分支接原顶部控件独立候选7dcdcf20b759941d024d37f0add84c9db1e167fe，不覆盖主线文档。不是接管高亮的一部分、更不是新宠物或新输入法。用户同意任务结束仍静音的必要提示可像输入法小排固定在角落，正常待命尽量隐藏，不随小球拖动，不自动开麦。实际操控期间仍原顶部控件与真实操作高亮，单句停止或无声不决定整个任务退休。
+
+- MutedNotice 必须由可信原Host提供实际 parent_authorized/有效期限、稳定opaque parent owner/display、当前 task_ended/operation_active/真实ended_task 和单调状态serial、真实声源状态/release_known，不能由HTTP、文案、普通聊天、计时器或旧通知伪造。仅任务已实际结束且麦处临时静音/处理中/释放未知（或Host确定必要未知提醒，非正常待命）且同有效parent授权才显示；已有真实操作进行中、普通录音、正常待命、总撤权/期限失效隐藏。实际释放未知不能显示已确认静音/允许恢复。
+- 独立小窗逻辑236×34、当前授权显示器workarea右下12px内边距，固定不接收原球位置、系统输入法位置或全局鼠标/键盘信息。暗石墨与浅香槟字，正常只有「语音已静音」及小「恢复麦克风」；释放/静音/恢复处理中显示实态，只在确认前源实际释放及同次授权仍有效时可恢复。无全屏边缘提示、无复制任务Stop（任务已结束）、无关任务和其他应用不受影响。实际窗口未来应是原普通受管理Gtk utility/status窗，不用override_redirect/强制置顶、永不抢焦点、不覆盖或修改系统IME、锁屏或权限窗；系统IME及安全层真实层序仍独立验证。非授权显示器/未知几何不得猜主屏。当前只widget与可信事件/几何组件，**没有实际启动窗口或操作电脑**。
+- MutedStatusStrip 是真实父状态投影与唯一恢复命中小区：先置本机自身InputShape空、等待实际原生映射/布局与安全证据；其他区域透传。点击由现有独立native gesture绑定，仅原widget真实primary press/release同确切状态，旧parent/版次/显示器/任务、错形状或未知回执拒。ResumeMicrophone 请求携 exact opaque parent snapshot，由A实际Host事务再次核验、旧声源已确认释放、开启新Capture/新epoch、不续旧期限；请求成功不是系统麦实际已开。绝不自动恢复或重开。如果父授权过期、退出/关闭总会话、实际任务重新开始原高亮、锁屏或布局失效，立即撤下；保留原小球处理授权/状态的入口。
+- 原离屏 Cairo/Pango 样式试验：云系统已有PyGObject、Pango1.56.3与pycairo1.27，实际PangoCairo.create_layout(ctx) 抛出 GI 缺 foreign Context 转换器（7个纯状态专项通过，真实离屏1失败）。不装全局包、不手动低层转指针、不再编造显示结果。改选原生 Gtk.Label/EventBox/Fixed 小布局与局部CSS，避免此依赖、无新WebKit或GUI材料；不创建实际桌面窗口，不接设备。StripWidget.native_allocated 验明同已映射的标签/实际分配/确切恢复rect，仅表示配置/布局证据，不代表显示器像素或最终层序。未知实际窗口位置、遮挡、无焦、与输入法/安全窗关系不可宣称通过。
+
+验证命令 PYTHONDONTWRITEBYTECODE=1 python -m unittest desktop.native.test_muted_status_strip desktop.native.test_takeover_controls ：**22/22**（独立小条10项、顶部Gate12项），用原受控Host/ShapeInput/GTK.Label替身。按正常隐藏、任务结束静音、同workarea固定、只有按钮区域有效、实际释放未知/普通提示拒绝恢复、父授权或任务变化/锁屏/过期、旧事件和未知调用（含缺失/非法非布尔回执）不重试、GTK控件未获焦/配置文本及实际分配前拒绝、原生窗销毁/重复关闭晚回调不再查询已销毁句柄全部通过。没有真实麦、用户机、图像、API/设备动作；实际原生窗口显示、系统TOP/IME安全关系、相应Host真正任务终态和新声源恢复尚未验。下一步A按实际授权会话绑定，B独立实机/平台，不提前计正式3.2等阶段。回退只撤此新组件，不影响原顶部或宠物、原系统输入法和主线。
