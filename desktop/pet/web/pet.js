@@ -34,6 +34,11 @@
         // exact accepted/reply counts may label an actual answer.
         if(row.naturalAcceptedTurns===1&&row.naturalReplies===1)
           return {chip:'本次已答复',guide:'本次文字答复已收到，语音已结束。'};
+        if(row.ordinaryTaskCaptureRelease==='known'&&row.naturalAcceptedTurns===1&&
+           row.naturalReplies===0&&row.naturalFailures===0&&row.status==='delegated_text')
+          return {chip:'麦已关·任务处理中',guide:'本次完整语段已交原DSH，麦克风已确认释放；Stop撤回本次文字任务。'};
+        if(row.ordinaryTaskCaptureRelease==='pending'&&row.naturalAcceptedTurns===1&&row.status==='delegated_text')
+          return {chip:'关麦待核实',guide:'正在确认麦克风释放，尚未发送本次DSH请求。'};
         if(row.naturalAcceptedTurns===0&&row.localFinals===0){
           const d=row.localDiagnostic;
           if(d?.directLaneRetireKind==='incomplete_after_prefix'&&d.incompleteReason==='too_long')

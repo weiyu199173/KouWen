@@ -2154,6 +2154,14 @@ class Host:
             except Exception:
                 pass  # As with an unavailable worker, this local task gets a fixed uncompleted result if still current.
 
+        # Only the new explicit long direct session can detach its actual
+        # already-selected audio after the original local delegation and
+        # natural ticket are bound. No model/driver work under Host.lock.
+        ordinary_session=self._continuous_voice if natural_access is not None else None
+        ordinary_release=bool(ordinary_session is not None and ordinary_session._ordinary_task_release_mode())
+        ordinary_handoff=(ordinary_session._bind_ordinary_task_capture(task,turn,natural_ticket)
+                          if ordinary_release and natural_ticket is not None else None)
+
         def admit():
             with self.lock:
                 if not current() or turn.send_admitted:
@@ -2195,6 +2203,16 @@ class Host:
             diagnostic_failure="none"
             requested_need=None
             try:
+                if ordinary_release:
+                    # This worker may start before the session publishes its
+                    # accepted task under our Host lock. Let that exact
+                    # transaction finish, then wait for verified release
+                    # outside every Host/voice lock.
+                    with self.lock:pass
+                    if (ordinary_handoff is None
+                            or not ordinary_session._await_ordinary_task_capture_release(ordinary_handoff)):
+                        ordinary_session.withdraw()
+                        raise ValueError("Direct audio release unconfirmed")
                 options = {"on_progress":progress} if self._dsh_text_only else {}
                 if self._dsh_team_mode:
                     options.update(team_turn=serial, on_team_progress=team_progress)

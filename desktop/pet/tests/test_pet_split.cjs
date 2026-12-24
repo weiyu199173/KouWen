@@ -1403,3 +1403,23 @@ test('separate long direct profile shows actual 60s readiness but not listening 
   assert.equal(f.$('small-label').textContent,'任务进行中');
   assert.equal(f.commands.length,0);
 });
+
+test('known direct capture release keeps only original task waiting and mic disabled',()=>{
+  const f=fixture(),base=attentionSnapshot(true,'native_dsh'),r={...base.continuousVoice,
+    directOrdinaryAudio:true,kwsReady:false,remainingSeconds:0,awake:false,listening:false,
+    status:'delegated_text',localFinals:1,naturalAcceptedTurns:1,naturalReplies:0,naturalFailures:0};
+  const d={...r.localDiagnostic,directProfile:'long',ordinaryCaptureBound:false,directFinalPublished:true};
+  f.observe({...base,voice:{...base.voice,active:false,stage:'releasing'},
+    continuousVoice:{...r,ordinaryTaskCaptureRelease:'pending',localDiagnostic:d}});
+  assert.equal(f.doc.body.dataset.voiceAttention,'');
+  assert.match(f.$('small-label').textContent,/关麦/);
+  f.observe({...base,voice:{...base.voice,active:false,stage:'off'},
+    continuousVoice:{...r,ordinaryTaskCaptureRelease:'known',localDiagnostic:d}});
+  assert.equal(f.doc.body.dataset.voiceAttention,'');
+  assert.equal(f.$('small-label').textContent,'麦已关·任务处理中');
+  assert.equal(f.$('voice').disabled,true);
+  f.observe({...base,voice:{...base.voice,active:false,stage:'off'},
+    continuousVoice:{...r,ordinaryTaskCaptureRelease:'known',naturalReplies:1,localDiagnostic:d}});
+  assert.equal(f.$('small-label').textContent,'本次已答复');
+  assert.equal(f.commands.length,0);
+});

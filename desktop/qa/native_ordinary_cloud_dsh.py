@@ -16,10 +16,10 @@ from desktop.assistant.ordinary_asr_official import OfficialAsrAccess,OrdinaryAu
 
 _TIMING_MARKS=("proof_taken","proof_bound","prefix_taken","prefix_returned","prefix_caption",
                "final_taken","final_returned","host_handoff","host_accepted","failure","exit")
-_READER_STAGES=frozenset(("not_open","waiting_quiet","ready","speech","waiting_tail","discarding","direct_sealed"))
+_READER_STAGES=frozenset(("not_open","waiting_quiet","ready","speech","waiting_tail","discarding","direct_sealed","closed_after_final"))
 _DIRECT_RETIRE_KINDS=frozenset(("new_onset_after_prefix","new_onset_after_final",
     "incomplete_after_prefix","source_changed","source_unknown","frame_invalid",
-    "sequence_changed","expired","withdrawn","backpressure"))
+    "sequence_changed","expired","withdrawn","backpressure","normal_release"))
 _DIRECT_FLAGS=("directPrefixPublished","directFinalPublished","directPrefixTaken",
                "directFinalTaken","ordinaryCaptureBound")
 
@@ -35,7 +35,7 @@ def _ordinary_source_diagnostic(source):
     if type(raw) is not dict:raw={}
     result={name:_observed_count(raw.get(name)) for name in _SOURCE_COUNTS}
     result["incompleteReason"]=_observed_reason(raw.get("incompleteReason"),_INCOMPLETE_REASONS)
-    result["retireReason"]=_observed_reason(raw.get("retireReason"),_REASONS)
+    result["retireReason"]=_observed_reason(raw.get("retireReason"),_REASONS|{"complete_released"})
     result["captureFailureKind"]=_observed_reason(raw.get("captureFailureKind"),CAPTURE_FAILURE_KINDS)
     result["readerStage"]=_observed_reason(raw.get("readerStage"),_READER_STAGES)
     result["directLaneRetireKind"]=_observed_reason(raw.get("directLaneRetireKind"),_DIRECT_RETIRE_KINDS)

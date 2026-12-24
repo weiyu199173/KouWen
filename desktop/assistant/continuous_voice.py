@@ -41,6 +41,23 @@ class _Turn:
     fixture_deadline:float|None=field(default=None,repr=False)
 
 
+@dataclass(eq=False,slots=True)
+class _DirectTaskCaptureHandoff:
+    # Original local delegation and private request only. Created after
+    # the actual natural reserve succeeds, never from a renderer or model.
+    session:object=field(repr=False)
+    voice_turn:_Turn=field(repr=False)
+    task:object=field(repr=False)
+    request:object=field(repr=False)
+    ticket:object=field(repr=False)
+    grant:object=field(repr=False)
+    snapshot:object=field(repr=False)
+    access:object=field(repr=False)
+    deadline:float
+    ready:bool=False
+    terminal:bool=False
+
+
 class ContinuousFixtureSession:
     """Explicit distinct chat/control mode in the original local test Host.
 
@@ -150,6 +167,8 @@ class ContinuousFixtureSession:
         self._ordinary_audio,self._ordinary_owner=audio_approval,audio_owner
         self._ordinary_real=audio_real
         self._ordinary_partial=None
+        self._ordinary_pending_final=None
+        self._ordinary_handoff=None
         self._ordinary_feedback_origin=self._ordinary_feedback_ms=self._ordinary_feedback_kind=None
         self._capture_seconds=capture_seconds
         self._idle_seconds,self._idle_standby_source=idle_seconds,idle_standby_source
@@ -194,7 +213,92 @@ class ContinuousFixtureSession:
                      and a.dsh_current(owner,self._natural_access)
                      and self.host.dsh._natural_access is self._natural_access))
 
+    def _ordinary_task_release_mode(self):
+        return bool(self._ordinary_real and self._ordinary_audio is not None
+                    and self._ordinary_audio.profile=="long")
+
+    def _ordinary_handoff_current_locked(self,fact,*,ready=False):
+        a=self._ordinary_audio
+        return (type(fact) is _DirectTaskCaptureHandoff and self._ordinary_handoff is fact
+                and fact.session is self and self._ordinary_task_release_mode()
+                and not self._retired and self._selected() and self._ordinary_current_locked()
+                and fact.deadline==a.deadline and self._clock()<fact.deadline
+                and self._natural_access._active is fact.ticket
+                and self._turn is fact.voice_turn and not fact.voice_turn.veto.is_set()
+                and fact.voice_turn.fixture_veto is a._veto and not a._veto.is_set()
+                and fact.task is self.host._dsh_task
+                and (self._task is fact.task or self._task is None and not fact.ready)
+                and (self.host._local_reply is fact.request
+                     or fact.terminal and self.host._local_reply is None)
+                and not fact.request.revoked and (not ready or fact.ready))
+
+    def _bind_ordinary_task_capture(self,task,request,ticket):
+        """Only the original Host's accepted local reserve can arm closure.
+
+        Called under Host.lock; short local state checks only. Source
+        request outside the session lock does not join or touch devices.
+        """
+        from .natural_dsh import _Grant
+        from .ordinary_audio_consent import OrdinaryCaptureGrant
+        from .ordinary_asr_official import OfficialAsrAccess,OrdinaryAudioTranscript
+        with self._lock:
+            t=self._turn;a,owner=self._ordinary_audio,self._ordinary_owner
+            pending=self._ordinary_pending_final
+            if (not self._ordinary_task_release_mode() or self._ordinary_handoff is not None
+                    or t is None or not t.consumed or t.final is None or pending is None
+                    or not self._valid_locked(t.source,t) or self._task is not None
+                    or self.host._dsh_task is not task or self.host._local_reply is not request
+                    or request.revoked or type(ticket) is not _Grant
+                    or ticket.scope!=(task.task_id,task.revision,request.id)
+                    or self._natural_access._active is not ticket):
+                return None
+            access,receipt,grant=pending
+            if (type(access) is not OfficialAsrAccess or type(receipt) is not OrdinaryAudioTranscript
+                    or type(grant) is not OrdinaryCaptureGrant or access._grant is not grant
+                    or access._approval is not a or access._audio_owner is not owner or access._delivered is not receipt
+                    or grant.proof.approval is not a or grant.proof.owner is not owner
+                    or receipt.final is not True or receipt.snapshot.proof is not grant.proof
+                    or receipt.snapshot.ordinal!=t.ordinal or receipt.text.strip()!=t.final[1]
+                    or not a.capture_is_bound(owner,grant.proof)):
+                return None
+            fact=_DirectTaskCaptureHandoff(self,t,task,request,ticket,grant,receipt.snapshot,access,a.deadline)
+            self._ordinary_handoff=fact
+            self._ordinary_pending_final=None
+            self._ordinary_partial=None
+        if grant.proof.source.arm_ordinary_task_release(fact) is not True:
+            with self._lock:
+                if not self._retired:self._retire_locked("unconfirmed")
+            return None
+        return fact
+
+    def _await_ordinary_task_capture_release(self,fact):
+        """Original ask worker, before claim/admission/model I/O."""
+        with self._lock:
+            if not self._ordinary_handoff_current_locked(fact):return False
+            grant,access=fact.grant,fact.access
+        source=grant.proof.source
+        try:
+            released=(self._join_source(3) is True and source.ordinary_task_released(fact) is True
+                      and self._release_known() is True)
+            # Clear the independent ASR key/raw snapshots, never revoke the
+            # parent DSH capability on normal and positively known closure.
+            drained=(released and access._retire_transport() is True and access.report()["drained"] is True)
+        except Exception:drained=False
+        if drained:
+            with self._lock:
+                if self._ordinary_handoff_current_locked(fact) and self._task is fact.task:
+                    fact.ready=True;fact.snapshot=fact.access=None
+                    self._awake=False;self._local_text=None
+                    self._wake.set()
+                    return True
+        self.withdraw()
+        return False
+
     def _valid_locked(self,source,turn=None):
+        fact=self._ordinary_handoff
+        if fact is not None:
+            return (source is fact.voice_turn.source and (turn is None or turn is fact.voice_turn)
+                    and self._ordinary_handoff_current_locked(fact,ready=True))
         return (not self._retired and self._source is source and source is not None
                 and (self._ordinary_audio is None or self._ordinary_current_locked())
                 and self._deadline is not None and self._clock()<self._deadline
@@ -209,12 +313,17 @@ class ContinuousFixtureSession:
         # No source lock under our lock; on_onset may be on the reader.
         with self._lock:
             if not self._valid_locked(turn.source,turn):return False
+            if self._ordinary_handoff is not None:
+                # Exact task-owned liveness only after actual known source
+                # release. Neither this nor future tickets mint audio scope.
+                return self.host._local_reply is self._ordinary_handoff.request
         if self._source_current(turn.source,turn.ordinal) is not True:return False
         with self._lock:return self._valid_locked(turn.source,turn)
 
     def view(self):
         with self._lock:
-            remaining=0 if self._deadline is None or self._retired else max(0,int(self._deadline-self._clock()+.999))
+            handoff=self._ordinary_handoff
+            remaining=0 if self._deadline is None or self._retired or handoff is not None else max(0,int(self._deadline-self._clock()+.999))
             turn=self._turn
             local_text=self._local_text if self.local_only or self.natural_voice else None
             direct_partial=self._ordinary_partial
@@ -222,7 +331,7 @@ class ContinuousFixtureSession:
                         evidence=self.evidence,kwsReady=self._kws_ready,transcript=None,
                         localFinals=self._local_finals if self.local_only or self.natural_voice else 0,sourceOpened=self._source is not None,
                         listening=self._source is not None and not self._retired and remaining>0,
-                        awake=self._awake and not self._retired,requested=self._requested,
+                        awake=self._awake and not self._retired and handoff is None,requested=self._requested,
                         controlAuthorized=self._control_authorized,controlRevision=self._control_revision,
                         directLocalListen=self._direct_local_listen,acousticWakes=self._acoustic_wakes,idleReturns=self._idle_returns,
                         acousticFollowups=self._weak_wakes,targetWakes=self._target_wakes,
@@ -232,6 +341,7 @@ class ContinuousFixtureSession:
                 result['directOrdinaryAudio' if self._ordinary_real else 'directOrdinaryAudioFixture']=True
                 result["ordinaryTaskFeedbackElapsedMs"]=self._ordinary_feedback_ms
                 result["ordinaryTaskFeedbackKind"]=self._ordinary_feedback_kind
+                if handoff is not None:result["ordinaryTaskCaptureRelease"]="known" if handoff.ready else "pending"
             if self.natural_team:result.update(teamBatchExhausted=not self._bounded_available(),teamRejectedTurns=self._bounded_rejections)
             if self.natural_scope_request:result.update(scopeRequestBatchExhausted=not self._bounded_available(),scopeRequestRejectedTurns=self._bounded_rejections)
         # No stale local caption from another actual source/utterance. Never
@@ -279,6 +389,11 @@ class ContinuousFixtureSession:
         with self._lock:
             requested,retired,awake,opened=self._requested,self._retired,self._awake,self._source is not None
             revision=self._capture_revision
+            handoff=self._ordinary_handoff
+        if handoff is not None and not retired:
+            if handoff.ready:
+                return dict(available=True,active=False,stage='off',hint='本次完整语段已核对，麦克风已释放；同一DSH文字任务仍可等待，Stop撤回。',captureRevision=revision)
+            return dict(available=True,active=False,stage='releasing',hint='正在确认本次麦克风释放；尚未开始DSH请求。',captureRevision=revision)
         if retired and requested:
             if self._release_known() is not True:
                 return dict(available=True,active=True,stage='release_unknown',hint='本次本地监听已撤回，麦克风释放未核实。' if self.local_only else '语音操控已撤回，麦克风释放未核实。',captureRevision=revision)
@@ -372,7 +487,7 @@ class ContinuousFixtureSession:
                 self._ordered_scope=start.scope
             elif self._start is not None and start<=self._start:return False
             if self._turn is not None:self._turn.veto.set()
-            self._local_text=None;self._ordinary_partial=None;self._idle_due=None;self._completed_natural=None
+            self._local_text=None;self._ordinary_partial=None;self._ordinary_pending_final=None;self._idle_due=None;self._completed_natural=None
             self._turn=_Turn(source,ordinal,start)
             self._ordinal,self._start=ordinal,start
             self._status='speech_onset' if self._awake else 'standby';self._wake.set()
@@ -473,7 +588,8 @@ class ContinuousFixtureSession:
         # an arbitrary final text through this new ordinary source mode.
         return self._accept_final(proof.token,snap.ordinal,snap.start,snap.end,receipt.text,
                                   fixture_veto=self._ordinary_audio._veto,
-                                  fixture_deadline=grant.deadline,direct_grant=grant)
+                                  fixture_deadline=grant.deadline,direct_grant=grant,
+                                  official_final=(access,receipt,grant))
 
     def _on_ordinary_fixture_final(self,source,ordinal,start,end,text,*,veto,deadline):
         """Private owned ASR receipt fence; cannot select a real DSH receiver.
@@ -489,7 +605,7 @@ class ContinuousFixtureSession:
                 or not isfinite(deadline) or self._clock is not time.monotonic):return False
         return self._accept_final(source,ordinal,start,end,text,fixture_veto=veto,fixture_deadline=deadline)
 
-    def _accept_final(self,source,ordinal,start,end,text,*,fixture_veto=None,fixture_deadline=None,direct_grant=None):
+    def _accept_final(self,source,ordinal,start,end,text,*,fixture_veto=None,fixture_deadline=None,direct_grant=None,official_final=None):
         if self._ordinary_audio is not None and (fixture_veto is None or self._ordinary_real and direct_grant is None):return False
         if not self._text_ok(text):return False
         if self.evidence=='ordered_pcm' and (not self._ordered_mark(start) or self._ordered_scope_current(source,start.scope) is not True):return False
@@ -515,6 +631,17 @@ class ContinuousFixtureSession:
                             or not a.capture_is_bound(owner,direct_grant.proof)):
                         return False
                 elif self._natural_access.real is not False or self._ordinary_real:return False
+                if self._ordinary_task_release_mode():
+                    from .ordinary_asr_official import OfficialAsrAccess,OrdinaryAudioTranscript
+                    if (type(official_final) is not tuple or len(official_final)!=3
+                            or type(official_final[0]) is not OfficialAsrAccess or type(official_final[1]) is not OrdinaryAudioTranscript
+                            or official_final[2] is not direct_grant or official_final[0]._grant is not direct_grant
+                            or official_final[0]._approval is not a or official_final[0]._audio_owner is not owner
+                            or official_final[0]._delivered is not official_final[1]
+                            or official_final[1].final is not True or official_final[1].text!=text
+                            or official_final[1].snapshot.proof is not direct_grant.proof
+                            or official_final[1].snapshot.ordinal!=ordinal):return False
+                    self._ordinary_pending_final=official_final
                 # Attach BEFORE publication. A concurrent local retirement
                 # between this check and publication is still visible to
                 # _valid_locked, _live, and the original Host wire gate.
@@ -548,7 +675,9 @@ class ContinuousFixtureSession:
         # Only the approval's local Event/key veto while this lock is held.
         # Actual transport retirement is outside in original source.stop().
         if self._ordinary_audio is not None:self._ordinary_audio.veto(self._ordinary_owner)
-        self._local_text=None;self._ordinary_partial=None;self._idle_due=None
+        self._local_text=None;self._ordinary_partial=None;self._ordinary_pending_final=None;self._idle_due=None
+        if self._ordinary_handoff is not None:
+            self._ordinary_handoff.snapshot=self._ordinary_handoff.access=None
         self._next_root=self._new_root_wake=None
         if self._bounded_fixture:self._bounded_access.close()
         # Owner's latest explicit choice: close microphone and revoke this
@@ -712,7 +841,15 @@ class ContinuousFixtureSession:
         """Accepted terminal text result, not proof of an external effect."""
         with self._lock:
             if (type(answered) is not bool or not self.natural_voice or self._task is not task or self._retired
-                    or self.host._dsh_task is not task or not self._awake):return
+                    or self.host._dsh_task is not task):return
+            fact=self._ordinary_handoff
+            if fact is not None:
+                if (not fact.ready or fact.task is not task or fact.terminal or self._turn is not fact.voice_turn
+                        or fact.voice_turn.veto.is_set() or fact.request.revoked or not self._ordinary_current_locked()
+                        or self._clock()>=fact.deadline):return
+                fact.terminal=True
+                self._status="reply" if answered else "unconfirmed"
+            elif not self._awake:return
             self._natural_replies+=int(answered);self._natural_failures+=int(not answered)
             if self._ordinary_feedback_origin is not None and self._ordinary_feedback_ms is None:
                 elapsed=int((self._clock()-self._ordinary_feedback_origin)*1000)
@@ -725,7 +862,7 @@ class ContinuousFixtureSession:
     def _natural_standby(self):
         with self._lock:
             ended=self._completed_natural
-            if ended is None or not self.natural_voice:return False
+            if ended is None or not self.natural_voice or self._ordinary_handoff is not None:return False
             source=self._source
         committed=False
         def confirm():
@@ -799,6 +936,11 @@ class ContinuousFixtureSession:
         h=self.host
         with h.lock:
             if self._task is not None and h._dsh_task is self._task and h._task_matches(self._task):
+                fact=self._ordinary_handoff
+                if (fact is not None and fact.terminal and fact.task is self._task
+                        and h._local_reply is None and (h._dsh_completed is self._task
+                            or h._reply_source=="dsh_text_failed")):
+                    return True  # clean settled text receipt, not a running task
                 ok=h._dsh_stop_locked(self._task)
                 if ok:self._task=None
                 return ok
@@ -916,7 +1058,10 @@ class ContinuousFixtureSession:
                 self._wake.wait(.05);self._wake.clear()
                 with self._lock:
                     if self._retired:break
-                    if not self._selected() or self._clock()>=(self._request_until if self._request_until is not None else self._grant_until):
+                    fact=self._ordinary_handoff
+                    limit=fact.deadline if fact is not None else self._request_until if self._request_until is not None else self._grant_until
+                    if (not self._selected() or self._clock()>=limit
+                            or fact is not None and not self._ordinary_current_locked()):
                         self._retire_locked('expired' if self._selected() else 'owner_changed');break
                     turn=self._turn
                     # Even a discarded/incomplete utterance's onset pauses
