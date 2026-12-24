@@ -6,14 +6,15 @@ import {createConnection} from 'node:net'
 import {networkInterfaces} from 'node:os'
 import {randomUUID} from 'node:crypto'
 import {once} from 'node:events'
-import {grant,goal,leaseFor,addLease,live,retire,settle,streamAllowed,actualText,exact,PROVIDER,MODEL,PRESET} from './contract.mjs'
+import {signedGrant,readyProof,goal,leaseFor,addLease,live,retire,settle,streamAllowed,actualText,exact,PROVIDER,MODEL,PRESET} from './contract.mjs'
+import {installWireFence} from './wire-fence.mjs'
 
 export const name='kouwen-companion-bridge'
-export const inject=['appReady','sessionController','workspaceRegistry','agents','llm','tools','deepseekAuth']
+export const inject=['appReady','sessionController','workspaceRegistry','agents','llm','tools','deepseekAuth','deepseekLlmApiExtensions']
 const REAL_URL='https://api.deepseek.com/anthropic/v1/messages'
 const privateDir=p=>{try{const s=lstatSync(p);return realpathSync(p)===p&&s.isDirectory()&&!s.isSymbolicLink()&&s.uid===process.getuid()&&(s.mode&0o777)===0o700}catch{return false}}
 const socketOwned=p=>{try{const s=lstatSync(p);return s.isSocket()&&s.uid===process.getuid()&&(s.mode&0o777)===0o600}catch{return false}}
-function readArm(root){
+function readArm(root,secret){
   let fd
   try{
     fd=openSync(join(root,'grant.json'),constants.O_RDONLY|constants.O_NOFOLLOW)
@@ -23,7 +24,7 @@ function readArm(root){
     if(n!==s.size||n>2048)return null
     const text=buffer.subarray(0,n).toString('utf8').trim()
     const parsed=JSON.parse(text)
-    return JSON.stringify(parsed)===text?grant(parsed):null
+    return JSON.stringify(parsed)===text?signedGrant(parsed,secret):null
   }catch{return null}finally{if(fd!==undefined)closeSync(fd)}
 }
 function consume(root,g){
@@ -68,8 +69,18 @@ function readOne(socket,signal){
     if(signal.aborted)fail()
   })
 }
-const idle=state=>state?.running===false&&Array.isArray(state.queue)&&state.queue.length===0&&
+const idle=state=>state?.active===true&&state.running===false&&Array.isArray(state.queue)&&state.queue.length===0&&
   Array.isArray(state.pendingInput)&&state.pendingInput.length===0
+export async function waitOwnIdle(controller,sessionId,signal){
+  // Actual app emits durable turn/end before its outer loop becomes idle.
+  // Observe only the exact active session; an inactive/null queue is unknown.
+  const stop=AbortSignal.any([signal,AbortSignal.timeout(2500)])
+  while(!stop.aborted){
+    try{if(idle(await controller.state({sessionId},stop))&&!stop.aborted)return true}catch{return false}
+    await new Promise(resolve=>setTimeout(resolve,50))
+  }
+  return false
+}
 
 export function apply(ctx,config={}){
   if(process.platform!=='linux'||typeof process.getuid!=='function')return
@@ -80,20 +91,25 @@ export function apply(ctx,config={}){
   const runtime=process.env.XDG_RUNTIME_DIR
   const data=process.env.XDG_DATA_HOME||(process.env.HOME?join(process.env.HOME,'.local','share'):null)
   if(typeof runtime!=='string'||!isAbsolute(runtime)||typeof data!=='string'||!isAbsolute(data))return
-  const root=join(runtime,'kouwen-dsh'),workspace=join(data,'kouwen','desktop-text-workspace')
-  const checkRoute=routeChecker(ctx,fixtureOrigin)
-  let timer=null,active=null,stopped=false,unknown=false
+  const pairId=process.env.DSH_KOUWEN_PAIR_ID,secret=process.env.DSH_KOUWEN_PAIR_SECRET
+  // An explicitly launched original native Host and its once-selected
+  // official Desktop share this per-launch capability. Neither is a Key.
+  // Default normal app launches have no capability and never poll a grant.
+  if(!(/^[a-f0-9]{32}$/.test(pairId??''))||!(/^[a-f0-9]{64}$/.test(secret??'')))return
+  delete process.env.DSH_KOUWEN_PAIR_SECRET
+  const root=join(runtime,'kouwen-dsh-'+pairId),workspace=join(data,'kouwen','desktop-text-workspace')
+  let fence
+  try{fence=installWireFence(ctx,fixtureOrigin?fixtureOrigin+'/v1/messages':REAL_URL)}catch{return}
+  const route=routeChecker(ctx,fixtureOrigin)
+  const checkRoute=async()=>fence.intact()&&await route()&&fence.intact()
+  let timer=null,active=null,stopped=false,unknown=false,spent=false
   const revoke=()=>{if(active){retire(active.lease);active.controller.abort()}}
   // Non-secret change observation is not an atomic HTTP/destination proof.
   for(const event of ['loader/volatile-update','llm/adapters-updated','credentials/reference-updated','credentials/record-updated'])
     ctx.on(event,()=>revoke(),{global:true})
-  ctx.on('llm/stream',async(req,next)=>{
+  ctx.on('llm/stream',(req,next)=>{
     const l=leaseFor(req?.sessionId)
-    if(!l)return next() // other official sessions stay fully functional
-    if(!streamAllowed(l,req))throw Error('KOUWEN_STREAM_DENIED')
-    l.streamed=1
-    if(!await checkRoute()||!live(l)||req.signal.aborted)throw Error('KOUWEN_STREAM_DENIED')
-    return next()
+    return l?fence.dispatch(l,req,next):next()
   },{global:true,prepend:true})
   ctx.on('tools/pre-execute',(exec,next)=>leaseFor(exec?.agent?.session?.id)?
     {kind:'deny',reason:'KOUWEN_TEXT_ONLY'}:next(),{global:true,prepend:true})
@@ -136,13 +152,13 @@ export function apply(ctx,config={}){
       socket.once('close',()=>{retire(l);controller.abort()})
       await once(socket,'connect',{signal:controller.signal})
       const read=readOne(socket,controller.signal)
-      if(!send({kind:'ready',nonce:g.nonce,protocol:'kouwen-text-v1'}))throw Error('KOUWEN_CHANNEL_DENIED')
+      if(!send({kind:'ready',nonce:g.nonce,proof:readyProof(secret,g),protocol:'kouwen-text-v2'}))throw Error('KOUWEN_CHANNEL_DENIED')
       const text=goal(g,await read)
       if(stopped||text===null||controller.signal.aborted)throw Error('KOUWEN_GOAL_DENIED')
       socket.on('data',()=>{retire(l);controller.abort()})
       if(!privateDir(workspace)||readdirSync(workspace).length!==0)throw Error('KOUWEN_WORKSPACE_DENIED')
       const id='session-'+randomUUID().replaceAll('-','')
-      l=addLease(id,g,text,checkRoute);active.lease=l
+      l=addLease(id,g,text,checkRoute);l.signal=controller.signal;active.lease=l
       guard()
       const w=await ctx.workspaceRegistry.create(workspace);guard()
       const created=await ctx.sessionController.create({workspaceId:w.id,sessionId:id,agentPreset:PRESET});guard()
@@ -194,13 +210,12 @@ export function apply(ctx,config={}){
           answer=actualText(d.message)
           if(answer===null)throw Error('KOUWEN_ANSWER_DENIED')
         }else if(e.type==='turn/end'&&d?.turn===l.turn){
-          if(!l.matched||!step||answer===null||l.prepared!==1||l.streamed!==1||d.reason?.kind!=='completed')
+          if(!l.matched||!step||answer===null||l.prepared!==1||l.streamed!==1||l.posts!==1||l.wirePrepared!==1||d.reason?.kind!=='completed')
             throw Error('KOUWEN_TERMINAL_DENIED')
           guard();settle(l)
-          let known=false
-          try{known=idle(await ctx.sessionController.state({sessionId:id},AbortSignal.timeout(1500)))}catch{}
+          const known=await waitOwnIdle(ctx.sessionController,id,controller.signal)
           if(controller.signal.aborted)throw Error('KOUWEN_RETIRED')
-          if(!send({kind:'answer',sessionId:id,text:answer,actualTerminal:true,queueIdleKnown:known}))
+          if(!send({kind:'answer',sessionId:id,text:answer,actualTerminal:true,queueIdleKnown:known,modelPosts:l.posts}))
             throw Error('KOUWEN_CHANNEL_DENIED')
           completed=true
           if(!known)unknown=true
@@ -224,15 +239,15 @@ export function apply(ctx,config={}){
     }
   }
   function poll(){
-    if(stopped||unknown||active||!privateDir(root))return
+    if(stopped||unknown||spent||active||!privateDir(root))return
     const path=join(root,'bridge.sock')
     if(!socketOwned(path))return
-    const g=readArm(root)
-    if(g&&consume(root,g))void run(g,path)
+    const g=readArm(root,secret)
+    if(g&&consume(root,g)){spent=true;void run(g,path)}
   }
   const cancelReady=ctx.appReady.onReady(()=>{
     if(stopped||timer!==null)return
     timer=setInterval(poll,500);poll()
   })
-  ctx.effect(()=>()=>{stopped=true;if(timer!==null)clearInterval(timer);revoke();cancelReady?.()})
+  ctx.effect(()=>()=>{stopped=true;if(timer!==null)clearInterval(timer);revoke();cancelReady?.();fence.dispose()})
 }

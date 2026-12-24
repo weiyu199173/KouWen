@@ -1,21 +1,18 @@
-# KouWen · 官方 DSH 桌面连接插件
+# 叩问 · 官方 DSH 连接（Linux，0.4.0-alpha.1）
+独立 MIT 官方插件预览。原版 DSH 工作台、账号凭据、会话、原官方功能及更新不变；不创建第二 Agent runtime，也不使用任何 owner Cookie。已安装 bridge 无配对即返回，不装 hook、定时器或 socket，旁路 preset 未授权不发模型。仅本人明确同意、原官方 App 已正常完全退出、使用同一已配置官方 profile 的可信原生小球启动器，才启用本次一次性连接。
 
-MIT 独立预览组件，仅针对实际官包 0.4.0-alpha.1。官方完整 Desktop、工作台、会话、凭据及其他插件仍由官方 DSH 所有。本包不是第二 Agent、另一工作台、模型服务或安装器；无依赖/安装脚本，不读 API Key 或 owner cookie。
+## 本地测试和打包
+```
+node --test packages/dsh-companion-bridge/test/*.mjs
+python3 -B -m unittest desktop.qa.test_native_official_companion_text
+python3 -B packages/dsh-companion-bridge/pack_local.py /absolute/private/output
+```
+单独官方本地安装器可通过 Plugins → Add plugin 选择绝对本地 tgz，或者在原官方 App 完全正常退出、选择已经初始化的同一 profile 后用官方打包 CLI: `dsh plugin --profile desktop add /absolute/package.tgz --offline --ignore-scripts`。不改/读现用户凭据；安装或无配对加载不等于真实闭环。真实运行必须审完当前版本。
 
-安装时连接行 disabled，只有专属官方文字 preset 的配置注册。用户在官方 Plugins → Add plugin 选择核验的绝对本地 tarball；无需 npm 发布，不编辑用户主配置。正式原版已在本人机正常安装/登录；本包仍须实际安装/所选任务同会话验证，未批准前不在正常个人档案启用。
+## 原生单次文字 preview.2
+```
+python3 -B -m desktop.qa.native_official_companion_text --appimage /absolute/verified/AppImage --official-dsh-home /absolute/owner-selected-existing-dsh-home --confirmed-one-official-text-preview --existing-official-app-normally-exited
+```
+启动同一官 App（原用户正式 profile）与原本地黑球。桥仅在具该启动器一次随机配对时工作；无配对 App 正常原功能不改。原小球键盘输入 `DSH 你的明确文字目标`；若本人明确要求自动验收，可另加 `--submit-once`（只提交固定通用文字“用一句话解释引力透镜”，执行同一原Host入口，完成后仍保留球与官App）；单次，不自动重试、不开麦/屏/文件/键鼠/工具、模型 deepseek-flash, reasoning off, max 1024。实际官方提供者使用已配置 API-key 服务，启动器和插件均不读取/提取/复制 Key。官方正常元数据请求（如模型列表）、安装匿名 ID/真实 session ID 与必要 provider headers 不等同第二模型 Messages；不宣称无额外网络。模型费用以官方实际账单为准。
 
-## 一次明确文字任务
-
-启用连接行只允许检查本机 XDG_RUNTIME_DIR/kouwen-dsh 的 0700 私有目录。必须由独立可信原 Host 在实际用户选择任务并通过权限后，提供同目录 grant.json（0600、普通文件、非链接）及0600 Unix socket bridge.sock。grant.json 是紧凑 JSON（与 JSON.stringify 等价，无重复字段），包含 nonce(64 hex)、expiresAtMs(≤90秒)、taskId(32 hex)、revision=1、requestId(24 hex)、goalHash(SHA256 UTF8)、provider=deepseek-official、model=deepseek-flash、maxTokens=1024、reasoningEffort=off。socket 首帧是插件 ready；原 Host 只回一次紧凑 JSON kind=goal、nonce/taskId/revision/requestId/goal，且必须真实核自己的官方插件对端以及当前用户授权。固定空工作目录是 XDG_DATA_HOME（缺则 HOME/.local/share）下 kouwen/desktop-text-workspace（0700，用户授权由原 Host 创建）。插件不读工作区文件。
-
-独占marker先耗nonce，不自动重连、重试或退款。原官方 API-key Provider 内部使用用户已配置的 credential service。读取的是非secret路由/配置存在状态而不是 Key；变更观察、精确官方目的地、专属preset零工具、单请求/单stream、仅授权用户文字，不能宣称实际HTTP事务原子绑定已经通过。其他官方会话和用户模型默认设置不改。
-
-实际官方会话create/follow及durable user/rpcId、真实模型公开文字、完整turn/end返回实际sessionId和任务进度；不造进度。未知态本地否决/禁止续任，尽力移除exact仍在队列的项，不用缺turn CAS的宽泛cancel()取消可能已发生的用户另一个回合；已发模型可能继续，须在官方可见任务核对/Stop。原真人SDK成功回退保留，正式逐任务Stop、真人权限、实际provider收据仍待联合验证。此private same-UID连接不是抵抗恶意同UID进程的OS沙箱。
-
-## 本地预览包及测试
-
-从仓库目录执行：
-    node --test packages/dsh-companion-bridge/test/contract.test.mjs
-    python3 -B packages/dsh-companion-bridge/pack_local.py /absolute/private/output
-
-得到本地可安装tgz和精确SHA256。先在全新隔离官方Desktop安装/检查禁用状态，绝不打开用户真实profile。可明确配置fixtureOrigin为同only-lo的自有数字127模型、真实环境fake Key offline-fixture，仅在外层实际网络隔离中使用；不是正式路由。不发布、不使用实际设备或服务。本包需要可信原Host的用户许可接线，未提供真实NativeHost安装/启用动作。
+原 Host 确切 owner/project/task/rev/request 当前且 admit 前不传目标。私有随机一次目录、每启动 HMAC exact grant & ready，actual official spawned peer UID/PGID/SID 核验，不接受无配对 arbitrary same-UID grant。非 OS 防恶意同UID/可信插件。专属 preset、一次准备、实际官方 scoped extension/Headers 及最终 fetch 的精确目的地址、固定 serialized body/单纯文字、必要 header 名，唯一 POST，拒附加已知记录/文件/工具；证据为官方包源码位置与纯替身测试，未独立确认此新门在实际安装后的官 runtime 成功。普通官方任务走原本 AsyncIterable/Fetch，官方配置全局不改。未知或本机撤回后不自动重发；已发远端不能保证撤回，不能宽泛 cancel(sessionId)误停其他用户回合。请通过原官方工作台核对/停止。一次本机 typed preview，非语音或桌面操作旗舰闭环。

@@ -1,4 +1,4 @@
-import {createHash,timingSafeEqual} from 'node:crypto'
+import {createHash,createHmac,timingSafeEqual} from 'node:crypto'
 
 export const PROVIDER='deepseek-official', MODEL='deepseek-flash', MAX_TOKENS=1024
 export const PRESET='kouwen-native-text'
@@ -21,6 +21,18 @@ export function grant(raw,now=Date.now()){
     raw.provider!==PROVIDER||raw.model!==MODEL||raw.maxTokens!==MAX_TOKENS||raw.reasoningEffort!=='off')return null
   return Object.freeze({...raw})
 }
+const grantFields=['nonce','expiresAtMs','taskId','revision','requestId','goalHash','provider','model','maxTokens','reasoningEffort']
+function mac(secret,values){
+  if(!hex(secret,64))return null
+  return createHmac('sha256',Buffer.from(secret,'hex')).update(JSON.stringify(values)).digest('hex')
+}
+export function signGrant(secret,g){return mac(secret,['kouwen-grant-v2',...grantFields.map(k=>g[k])])}
+export function signedGrant(raw,secret,now=Date.now()){
+  if(!exact(raw,[...grantFields,'mac']))return null
+  const {mac:signature,...plain}=raw,g=grant(plain,now)
+  return g&&equalHex(signature,signGrant(secret,g),64)?g:null
+}
+export function readyProof(secret,g){return mac(secret,['kouwen-ready-v2',g.nonce,g.taskId,g.revision,g.requestId])}
 export function goal(g,raw){
   if(!exact(raw,['kind','nonce','taskId','revision','requestId','goal'])||raw.kind!=='goal'||
      !equalHex(raw.nonce,g.nonce,64)||raw.taskId!==g.taskId||raw.revision!==g.revision||
@@ -33,7 +45,7 @@ export function addLease(id,g,text,checkRoute){
   if(typeof id!=='string'||!/^session-[a-f0-9]{32}$/.test(id)||leases.has(id)||!g||typeof checkRoute!=='function')throw Error('KOUWEN_SCOPE_DENIED')
   const l={id,grant:g,goal:text,checkRoute,deadline:performance.now()+Math.max(0,g.expiresAtMs-Date.now()),
     revoked:false,terminal:false,ready:false,accepted:false,prepared:0,streamed:0,
-    turn:null,matched:false,foreign:false}
+    turn:null,matched:false,foreign:false,wirePrepared:0,posts:0,signal:null}
   leases.set(id,l)
   return l
 }
@@ -44,7 +56,7 @@ export function streamAllowed(l,req){
   if(!live(l)||!l.ready||!l.accepted||l.prepared!==1||l.streamed!==0||!req||
     req.sessionId!==l.id||req.provider!==PROVIDER||req.model!==MODEL||req.maxTokens!==MAX_TOKENS||
     req.reasoningEffort!=='off'||req.purpose!==undefined||req.signal?.aborted!==false||!noTools(req)||
-    req.system!==undefined||req.images!==undefined||req.attachments!==undefined||
+    (req.system!==undefined&&req.system!==PERSONA)||req.images!==undefined||req.attachments!==undefined||
     !(req.toolHistory===undefined||Array.isArray(req.toolHistory)&&req.toolHistory.length===0)||!Array.isArray(req.messages))return false
   let users=0
   for(const m of req.messages){
