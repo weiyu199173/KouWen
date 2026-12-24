@@ -47,3 +47,26 @@ C：原可信 native 现场风险确认事实，未来由真实 native 本人交
 6. 终态后新的根inbox。
 
 修订 `eae93b481314071cffdc5458cf8bda0c16e1417d` blob `db876aed50cc189f86c4467ab30df064474cbbec` 借用锁rc4 Activity.record 确认的实际同根 wire order/首receipt/最终 last assistant text，真实独立同合同 **11/11 通过 243.875ms，0 fail/skip**。合法直接文字自述返回 {need:null}；真实exact一次工具成功且两stream才返回only need；额外权限/坐标/URL/ID、错误root/definition/root call/token、abort、重复/未settled/错ACK、坏原始JSON重复key、错误toolCallId、未知不完整终态均拒。无关后置idle不创造/破坏已证结果。此仅纯 gate/terminal 验证；A实际锁SDK合成服务测试另存，不混入本11。尚须独立核原 Host 同root/rev/turn/私管 request 及旧 Stop/late/no actual parent 时绝不起 Scope/Attempt/device，不声称已真实操作或授权。
+
+### rc4 实际 claim 语义复验：不把合成 11/11 当 SDK 正例
+
+A 在上一版纯合同之后实际 rc4 三个合法场景仍失败（Unconfirmed desktop request result；未知/非法两场继续拒）。原因经实际 SDK 事件形状定位：实际一个根首先写入唯一 next-turn user receipt，`turn/start` 后 inbox.claim 正常删除该 receipt（`start:0,removedCount:1,inserted:[]`，无 outcome），不是第二个新插入。随后首 step 中实际 `user/message` 对应同 receipt 的 role/source/id/text，真实同 turn 及各 step/terminal。这里不得把原始合成合同少事件形状当真实 SDK 依据。
+
+最终精确候选 [cf748d57ff5aa204efe1b3c9ad08efd12314ad15](https://github.com/weiyu199173/KouWen/tree/cf748d57ff5aa204efe1b3c9ad08efd12314ad15)，tree `aa2cd9b3a79a7ca60cdea0d837d5e90dff4e2023`，gate blob `39564121f79ccac09b2bcb08019de83f1b9e7e49`。独立合同只更新合成事件形状、保留原六红，并追加伪 next-turn claim（错 target/start/count/insert/outcome、缺失/额外/晚 claim）、外来或重复用户插入、错 role/source/id/content/实际 user/message、错同根 turn、claim/首 step/user 顺序和最后 step/end 时序。新 test blob `724ee15fe859fa1f43a1744b80731f705008a95d`（[冻结 5a4eb5d6](https://github.com/weiyu199173/KouWen/blob/5a4eb5d68c97dec652d1935e297998f959eff589/packages/xk-agent/desktop-scope-request-independent.test.mjs)）。实际独立 Node **14/14 pass 362.262ms，0 fail/skip**；合法一轮直接自述 no tool only {need:null}、两 step 真实请求形状分别 observe/operate，原六反例仍拒。只读复用锁依赖，不是真实 SDK 通信。A 在该精确 gate 上另证实际锁 SDK 5/5（direct 1POST，observe/operate各2，非法/未知各1拒）及原 Host 两场2/2（[1,2]实际 direct→改口，另 [2,2] 已送旧工具/末回执在途→新同根 revision，旧 Stop 拒）；这些不是本独立14项，不重复算作 B 的实测。
+
+### B 原 Host / private HTTP / 实际锁 SDK 最小独立复验
+
+同一精确 cf748d57，实际取 Git archive、确认生产 `desktop/host.py=1c346519f4cfcfe1f5a33a877637ecd6ec44671a`、`desktop/assistant/dsh.py=7ce8b880bbb2cf00a638395db1b99684111f672b`、上面 gate blob 及 A 原真实 receiver 测试 `cb4317bb7b6fed2587ea2146455a01588f1db6a3`。从只读现锁包运行独立 [test_dsh_desktop_scope_request_independent.py](https://github.com/weiyu199173/KouWen/blob/fcfd5f92a6cace9882944cb2698a3ccc16f3ed30/desktop/qa/test_dsh_desktop_scope_request_independent.py)，blob `70d450c59afb10fe60a8c8062da572be5723cf35`。实际 **1/1 pass 4.461s**，两个独立根实际合成收件 `operate 2 + hold_observe 2=4 Messages`；receiver错误0。复用原 A Receiver 和原 Host，不造另一个 runtime。
+
+1. 首根完整真实 SDK 调用、返回及实际组清退后，原 Host private snapshot 仅同 taskId/revision1/turn1/need=operate/status=requested_not_authorized；原 Attempt 未建、平台无、modes 空、scope 不可用、原预览 ready。未知 key/Origin 404，伪 proposal 字段、错 revision/未知 offer、原 scope 种类全部 409；没有新请求。
+2. 仅测试内明确合成私页 HTTP 操作才能产生原 metadata-only Attempt：prepare→offer→start→awaiting_permissions（真原 linked runner，provide=None），Scope 仍 None，原 platform 未配置，无 receipt/device/output/额外 Messages；原重复 start 拒，真实 scope prepare 仍拒。**HTTP 局部认证及本测试发出的命令不证明真实人类手势，不是父权、不是真实私页 grant。** 原 GUI 实际点击未验。
+3. 实际项目选择 A→B→A 使原任务与 Attempt/offer 退休，原 Attempt stop 标记/取消，旧记录不复活，原提案消失；原旧 private prepare/start/Stop 都 409，无额外 Messages。
+4. 第二根新文本实际 SDK 工具已运行、第二 Messages 模拟最后公开文字在途；尚无 proposal/current Attempt。旧根 Stop 拒，当前根明确 Stop 生效，实际 own group 确认回收，放行旧收件也无新 proposal/preview/Scope，已停止任务的 prepare 仍拒。没有自动重复请求。实际 `Platform.open`、`open_screen` 监测0调用，原 input lease/actual capture/Files/true API/provider/mic 都无入口。
+
+复跑命令（独立 test 文件置于精确候选公开树中，现锁包按原仓库安装/验证；只使用本机 fake receiver）：
+```sh
+node --test packages/xk-agent/desktop-scope-request-independent.test.mjs
+python -B -m unittest desktop.qa.test_dsh_desktop_scope_request_independent.IndependentScopeProposalHost.test_private_manual_review_then_project_retirement_and_held_stop -v
+```
+
+**仍未验/未授权**：实际语音→真实外部模型→自主 scope 请求，真实 native 风险确认者/安全父授权挂接，实际设备/真实用户输入/读回、真实语音控件与高亮、实际跨父权限的全链撤权，两陌生界面与正式阶段验收。C exact bed7a3a 的 13/13 独证含上述原档案身份替换，仍只是内部事实，不会因 A 真 SDK 合成工具请求而成实际授权。3ffa 既有本人首验保持原范围，无真实服务、用户电脑或设备在本轮被使用。
