@@ -25,6 +25,8 @@
 
 **本轮通用自然语音 → 原 DSH 准备（07:55确认目标，正式验收不变）：** [3ffa6594](https://github.com/weiyu199173/KouWen/commit/3ffa6594834a3d03839eb7a76a20faacca7cafad) 原 Host、锁版官方 DSH 与同原生宠，真实公开合成 KWS/ASR、真实 SDK/官方可选 Search 通过本机自有 TLS 回环；模型替身先创作直答、后动态搜索及同根改口，原事件/原三泡和详情验证；两类旧回执（Search在途、末Messages在途）被拒，Stop本地待命。本次独立测试入口仅明示一根最多三完整轮，真实模型/公共Search另行具体批准（6M/3S实际尝试、无系统输入/屏/其他工具）；Stop后结束本批外部任务准入，正式跨根继续另验：已增[f1f3701 隔离多根接缝](docs/experiments/PREP-NATIVE-VOICE-NEXT-ROOT-20261224.md)，仅合成可信声源+本机真实SDK/替身TLS，旧首验一根不变。本人醒后自由出题、实际喊名、真实模型理解和完成/改口回执可见验收；不预设类别，既有天气挂件仅回归。见[完整证据与未测](docs/experiments/PREP-NATIVE-NATURAL-DSH-20261224.md)。
 
+**12:43 5.4 原明确记忆并发缺口：** [专项](docs/experiments/PREP-EXPLICIT-MEMORY-FACT-EPOCH-20261224.md)新明确事实原SQLite同事务推进epoch，阻止未发布旧本机回复进入recent，既有历史保留；43/43、独审5/5。尚无完整来源/锁定/推断或项目分层，不向实际用户档案自动写数据、不签5.4；2.2/3ffa真实首验仍优先。
+
 **12:34 统一工具槽与macOS单窗几何：** [三择工具设计](docs/experiments/PREP-NATURAL-DSH-EXCLUSIVE-TOOL-CHOICE-20261224.md)仅源码/协议合同，锁SDK缺、真实ACK未证不实施；总预算不增、scope请求不上设备。 [Mac局部几何](docs/experiments/PREP-MACOS-WINDOW-LOCAL-GEOMETRY-20261224.md)纯已供metadata，13/13、B6/6，不产Frame/全局输入/真实current或权限；实际单窗及真人语音仍待验。3ffa和既有真实有限多根候选皆独立，当前优先本人首验，不新增假路径。
 
 **12:25 后续真实多根语音候选、macOS指针归属收窄：** [多根准备](docs/experiments/PREP-NATIVE-VOICE-LIVE-MULTI-ROOT-20261224.md)仅另行本人明确勾选的有限真实候选；实际mock13/13、原57中43过14锁SDK缺，B关批红修1/1，未知Stop退源，全局3已接受轮6M3S不退。**原3ffa仍先验真实单根**，未发真实API。[macOS归属](docs/experiments/PREP-MACOS-POINTER-HIT-OWNER-20261224.md)实际软件42/42、独审3/3，指针命中同条ID/PID错拒；真Mac/精确键盘/实际单窗与输入未验，正式阶段不变。

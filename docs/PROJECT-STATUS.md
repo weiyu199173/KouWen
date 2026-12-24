@@ -12,6 +12,8 @@
 
 **早期集成恢复基线（历史，不是当前开工提交）：** 公开 main `e50d4c3604675b63a63ab28a6bfd69b4986ad5ca`（原生文字/Team明确准入、语音同委托回环、双图及自有窗读回隔离证据）。本轮集成持久历史、官方Schedule、私有实际指源时钟和双图私页准备；先核当前最新 main；本轮独立 `feature/native-dsh-team-briefings` 代码候选 [b453cdc](https://github.com/weiyu199173/KouWen/commit/b453cdc76208a76ed8cf201076430f50eb677ce6)，整合前后均以冻结证据辨认能力，不回退旧 UI。正式阶段状态不变，2.2仍红。
 
+- **12:43 原明确记忆并发一致性（[ee6a726](https://github.com/weiyu199173/KouWen/commit/ee6a726a16586d404f47fcaea905f1ac4a8a4353)）：** 两真实虚构SQLite连接旧1/5，显式新增note未进epoch致旧在途本机答仍进recent；新实际成功INSERT及旧epoch条件UPDATE同事务，ABORT/IGNORE全回滚，旧未发布回复stale不写、既有已提交recent不动，另档不串。原43/43、B独立5/5（首只读setup失败另留）。不加自动提炼、来源/锁定/推断/项目层未交付，普通notes仍profile级、DSH handoff独立project。[专项](experiments/PREP-EXPLICIT-MEMORY-FACT-EPOCH-20261224.md)，真实数据/模型/设备0，原3ffa和阶段不变。
+
 - **12:34 同一真实受限配置三择工具设计（仅档）：** [A源码研究](experiments/PREP-NATURAL-DSH-EXCLUSIVE-TOOL-CHOICE-20261224.md)与[B独立合同](experiments/PREP-BOUNDED-DSH-SINGLE-TOOL-CHOICE-INDEPENDENT-20261224.md)确认不能直接叠原Search/Scope插件，官方锁dsh-tools实际包hash核，默认并行、raw JSON重复键/开放schema/result observer异常吞需独立sticky拒绝；SDK-client下载超时/云锁依赖无，未组合运行时或验收，原ACK exact raw shape未证。下一需完整锁SDK自有127实际验证，三择direct/Search/未授权scope单一工具槽、2M1S每轮与3轮6M3S总不增，无真call/输入；原3ffa与有限多根候选不换。
 
 - **12:34 macOS单窗局部几何纯数学契约（[380a275](https://github.com/weiyu199173/KouWen/commit/380a27586b112bcacfe70d7b7e70102d98c2f0da)）：** 原ReferenceWindow Origin/Surface与严格前后已供元数据、同owner/唯一候选/局部rect/scale/测得尺寸与16M，仅得局部逻辑/像素关系；无Frame/全局坐标/实际采集/输入或授权，刻意不查原Host current，历史仍一致可得数学值，未来必须独立真正单窗批准，不能用整屏Scope读遮挡像素。新人为元数据6+原软件7=13/13，初3临时环境错误留档，B6/6。见[专项](experiments/PREP-MACOS-WINDOW-LOCAL-GEOMETRY-20261224.md)与[独审](experiments/PREP-MACOS-WINDOW-LOCAL-GEOMETRY-INDEPENDENT-20261224.md)。未证实机SCK/真实ABI/driver/权限，0实际设备与API。
