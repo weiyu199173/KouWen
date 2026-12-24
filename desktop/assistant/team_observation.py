@@ -52,7 +52,7 @@ def normalize_team(raw, task_id, revision, turn, *, source="dsh_local_fixture"):
         if (not _shape(raw, ("schema", "source", "taskId", "revision", "turn", "status", "root",
                              "children", "teamTasks", "events", "projectionIncomplete"))
                 or type(raw["schema"]) is not int or raw["schema"] != 1
-                or source not in {"dsh_local_fixture","deepseek_team"} or raw["source"] != source or raw["projectionIncomplete"] is not False
+                or source not in {"dsh_local_fixture","deepseek_team","dsh_voice_team_fixture"} or raw["source"] != source or raw["projectionIncomplete"] is not False
                 or raw["taskId"] != task_id or type(raw["revision"]) is not int or raw["revision"] != revision
                 or type(raw["turn"]) is not int or raw["turn"] != turn or not _known(raw["status"], STATES)):
             return None
@@ -60,14 +60,15 @@ def normalize_team(raw, task_id, revision, turn, *, source="dsh_local_fixture"):
         if not (_shape(root, ("id", "state"), ("title",)) and root["id"] == "lead"
                 and _known(root["state"], ROOT_STATES)):
             return None
+        voice=source=="dsh_voice_team_fixture"
         children_raw, tasks_raw, events_raw = raw["children"], raw["teamTasks"], raw["events"]
         if any(type(value) is not list or len(value) > limit for value, limit in
-               ((children_raw, 2), (tasks_raw, 2), (events_raw, MAX_EVENTS))):
+               ((children_raw, 1 if voice else 2), (tasks_raw, 1 if voice else 2), (events_raw, MAX_EVENTS))):
             return None
         children, tasks = {}, {}
         for c in children_raw:
             if (not _shape(c, ("id", "state", "taskIds"), ("title",))
-                    or not _id(c["id"], r"child-[12]") or c["id"] in children
+                    or not _id(c["id"], r"child-1" if voice else r"child-[12]") or c["id"] in children
                     or not _known(c["state"], CHILD_STATES)):
                 return None
             children[c["id"]] = {k:c[k] for k in ("id", "state", "taskIds")}
@@ -76,7 +77,7 @@ def normalize_team(raw, task_id, revision, turn, *, source="dsh_local_fixture"):
                     or not _id(t["teamTaskId"], r"task-[1-9][0-9]{0,5}") or t["teamTaskId"] in tasks
                     or not _positive(t["teamTaskRevision"]) or not _known(t["status"], TASK_STATES)
                     or t["ownerId"] is not None and not _known(t["ownerId"], {"lead", *children})
-                    or t["status"] in {"in_progress","completed"} and t["ownerId"] is None
+                    or t["status"] in {"in_progress","completed"} and (t["ownerId"] is None or voice and t["ownerId"]!="child-1")
                     or type(t["ready"]) is not bool):
                 return None
             tasks[t["teamTaskId"]] = {k:t[k] for k in ("teamTaskId", "teamTaskRevision", "status",
@@ -109,6 +110,7 @@ def normalize_team(raw, task_id, revision, turn, *, source="dsh_local_fixture"):
                     or "fixed" in event and (type(event["fixed"]) is not bool or event["fixed"] != (stage in FIXED))):
                 return None
             item = {"sequence": n, "stage": stage}
+            if voice and root_review and stage.startswith(("child_","task_")):return None
             if stage.startswith("child_"):
                 if not _known(event.get("childId"), children) or "teamTaskId" in event or "teamTaskRevision" in event:
                     return None
@@ -116,19 +118,23 @@ def normalize_team(raw, task_id, revision, turn, *, source="dsh_local_fixture"):
                 prior=child_history.get(ident)
                 if (stage=="child_created" and prior is not None or
                     stage=="child_working" and prior!="created" or
-                    stage in {"child_settled","child_failed"} and prior not in {"created","working"}):
+                    stage in {"child_settled","child_failed"} and prior not in {"created","working"} or
+                    voice and stage=="child_settled" and prior!="working"):
                     return None
                 child_history[ident]=child_stage[stage]
                 item["childId"] = ident
             elif stage.startswith("task_"):
                 t, rev = event.get("teamTaskId"), event.get("teamTaskRevision")
                 if (not _known(t, tasks) or not _positive(rev) or rev > tasks[t]["teamTaskRevision"]
-                        or rev <= task_revisions.get(t, 0) or "childId" in event):
+                        or rev <= task_revisions.get(t, 0) or "childId" in event
+                        or voice and rev!=task_revisions.get(t,0)+1):
                     return None
                 prior=task_history.get(t)
                 if (prior is None and (stage!="task_pending" or rev!=1) or prior=="deleted" or
                         stage=="task_working" and prior!="pending" or
-                        stage=="task_completed" and prior!="in_progress"):
+                        stage=="task_completed" and prior!="in_progress" or
+                        voice and (stage=="task_pending" and prior is not None or
+                                   stage=="task_deleted" and prior not in {"pending","in_progress"})):
                     return None
                 task_history[t]=task_stage.get(stage,prior)
                 task_revisions[t] = rev
@@ -142,7 +148,8 @@ def normalize_team(raw, task_id, revision, turn, *, source="dsh_local_fixture"):
                     if root_step:return None
                     root_step=True
                 if stage=="root_review":
-                    if root_review or not root_step:return None
+                    if (root_review or not root_step or voice and (len(children)!=1 or len(tasks)!=1
+                            or list(child_history.values())!=["settled"] or list(task_history.values())!=["completed"])):return None
                     root_review=True
             if stage in {"root_complete", "root_incomplete", "root_withdrawn"} and n != len(events_raw):
                 return None
@@ -152,10 +159,10 @@ def normalize_team(raw, task_id, revision, turn, *, source="dsh_local_fixture"):
         # Static terminal rows do not constitute a real tree observation:
         # every visible node / task must have its actual ordered lifecycle.
         if (any(child_history.get(key)!=c["state"] for key,c in children.items())
-                or any(task_history.get(key)!=t["status"] for key,t in tasks.items())):
+                or any(task_history.get(key)!=t["status"] or voice and task_revisions.get(key)!=t["teamTaskRevision"] for key,t in tasks.items())):
             return None
         status = raw["status"]
-        if status=="fixture-complete" and source!="dsh_local_fixture" or status=="team-complete" and source!="deepseek_team":
+        if status=="fixture-complete" and source not in {"dsh_local_fixture","dsh_voice_team_fixture"} or status=="team-complete" and source!="deepseek_team":
             return None
         terminal = TERMINAL.get(status)
         if terminal is not None:
@@ -166,8 +173,11 @@ def normalize_team(raw, task_id, revision, turn, *, source="dsh_local_fixture"):
             return None
         if status == "observing" and root["state"] != ("reviewing" if root_review else "working" if root_step else "received"):
             return None
-        if status in {"fixture-complete","team-complete"} and (not root_step or not root_review
-                or (len(children)!=2 or len(tasks)!=2 if source=="dsh_local_fixture" else not children or not tasks)
+        voice_shape=(len(children)==0 and len(tasks)==0 and not root_review or
+                     len(children)==1 and len(tasks)==1 and root_review)
+        if status in {"fixture-complete","team-complete"} and (not root_step
+                or (not voice_shape if voice else not root_review or
+                    (len(children)!=2 or len(tasks)!=2 if source=="dsh_local_fixture" else not children or not tasks))
                 or not all(c["state"] == "settled" for c in children.values())
                 or not all(t["status"] == "completed" for t in tasks.values())):
             return None
