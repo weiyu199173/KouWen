@@ -40,3 +40,5 @@ echo "请给出下一步建议" | node cli.ts --send-goal
 在本目录运行 `node cli.ts --check-install`。无需密钥或标准输入，不启动 DSH、不调用模型。它核对 Agent、桌宠文字桥和配置文件是否在包内，以及 DSH CLI、SDK 两个直接依赖的版本和入口文件是否与本包清单、锁文件相符。缺项列在 JSON 的 `failed` 中，退出码为 1；全部找到返回 0。缺少依赖时按本页开头的锁定安装步骤补齐，离线安装需要完整缓存。
 
 这不是运行验收：它不验证文件内容、传递依赖、原生库、模型或目标机安装包，也不会启用桌面控制。单独复验这项诊断可运行 `node --test test/install.test.mjs`，无需安装依赖。
+
+本轮 [原 DSH 任意完整自然话语/可选官方 Search 回环](../../docs/experiments/PREP-NATIVE-NATURAL-DSH-20261224.md) 的独立 explicit profile 仅在一次明示授权下挂原锁版官方 dsh-web、dsh-tool-web、dsh-web-deepseek-api；模型可不调用工具直接回复，不按固定目标或天气脚本路由。不改变普通 DSH/Team 默认，禁止未获准工具、文件、图、Fetch 和系统动作；模型/搜索真实API另批，固定6M/3S非硬费用。不把锁SDK的本机替身回执当真实模型自主能力或外部事实。
