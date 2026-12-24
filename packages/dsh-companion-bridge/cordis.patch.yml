@@ -1,0 +1,25 @@
+# Register the dedicated text-only official preset; this sends nothing.
+- insert:
+    - id: kouwen-native-text-preset
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: kouwen-native-text
+        name: '叩问 · 明示文字委托'
+        order: 90
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: '你是虚空叩问。直接回答本人本次明确文字目标；没有看到、执行或独立核验的事情不得声称完成。'
+              complete: true
+              includeRuntimeContext: false
+          - id: tool-registry-native
+            name: '@deepseek-ai/dsh-tool-registry-native'
+            config:
+              allow: []
+          - id: kouwen-request-fence
+            name: '@kouwen/dsh-companion-bridge/request-fence'
+    - id: kouwen-companion-bridge
+      name: '@kouwen/dsh-companion-bridge'
+      disabled: true
+      config: {}

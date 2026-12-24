@@ -1,0 +1,238 @@
+// MIT. Official DSH owns the Agent, provider, credentials and workbench.
+// Disabled on install; enabling only arms the private local rendezvous.
+import {openSync,closeSync,readSync,fstatSync,lstatSync,realpathSync,readdirSync,constants} from 'node:fs'
+import {join,isAbsolute} from 'node:path'
+import {createConnection} from 'node:net'
+import {networkInterfaces} from 'node:os'
+import {randomUUID} from 'node:crypto'
+import {once} from 'node:events'
+import {grant,goal,leaseFor,addLease,live,retire,settle,streamAllowed,actualText,exact,PROVIDER,MODEL,PRESET} from './contract.mjs'
+
+export const name='kouwen-companion-bridge'
+export const inject=['appReady','sessionController','workspaceRegistry','agents','llm','tools','deepseekAuth']
+const REAL_URL='https://api.deepseek.com/anthropic/v1/messages'
+const privateDir=p=>{try{const s=lstatSync(p);return realpathSync(p)===p&&s.isDirectory()&&!s.isSymbolicLink()&&s.uid===process.getuid()&&(s.mode&0o777)===0o700}catch{return false}}
+const socketOwned=p=>{try{const s=lstatSync(p);return s.isSocket()&&s.uid===process.getuid()&&(s.mode&0o777)===0o600}catch{return false}}
+function readArm(root){
+  let fd
+  try{
+    fd=openSync(join(root,'grant.json'),constants.O_RDONLY|constants.O_NOFOLLOW)
+    const s=fstatSync(fd)
+    if(!s.isFile()||s.uid!==process.getuid()||s.nlink!==1||(s.mode&0o777)!==0o600||s.size>2048)return null
+    const buffer=Buffer.alloc(2049),n=readSync(fd,buffer,0,buffer.length,0)
+    if(n!==s.size||n>2048)return null
+    const text=buffer.subarray(0,n).toString('utf8').trim()
+    const parsed=JSON.parse(text)
+    return JSON.stringify(parsed)===text?grant(parsed):null
+  }catch{return null}finally{if(fd!==undefined)closeSync(fd)}
+}
+function consume(root,g){
+  try{const fd=openSync(join(root,'used-'+g.nonce),constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);closeSync(fd);return true}catch{return false}
+}
+function onlyLoopback(){
+  const all=networkInterfaces()
+  return Object.keys(all).length===1&&Object.values(all).flat().every(x=>x.internal===true)
+}
+export function routeChecker(ctx,fixtureOrigin){
+  const destination=fixtureOrigin?fixtureOrigin+'/v1/messages':REAL_URL
+  return async()=>{
+    try{
+      if(ctx.deepseekAuth.routeKind(PROVIDER)!=='api-key')return false
+      const candidates=ctx.deepseekAuth.candidates({consumer:name,accepts:['api-key'],billing:'api-key',destination:{url:destination}})
+      // Metadata/status only. Never call resolve(), authorize() or export Key.
+      return Array.isArray(candidates)&&candidates.length===1&&candidates[0].kind==='api-key'&&
+        candidates[0].endpoint===destination&&!('unresolved' in candidates[0])&&await candidates[0].configured()===true
+    }catch{return false}
+  }
+}
+function readOne(socket,signal){
+  return new Promise((resolve,reject)=>{
+    let bytes=Buffer.alloc(0)
+    const clear=()=>{socket.off('data',onData);socket.off('close',closed);signal.removeEventListener('abort',closed)}
+    const fail=()=>{clear();reject(Error('KOUWEN_PRIVATE_INPUT_DENIED'))}
+    const closed=()=>fail()
+    const onData=chunk=>{
+      if(bytes.length+chunk.length>16384)return fail()
+      bytes=Buffer.concat([bytes,chunk])
+      const end=bytes.indexOf(10)
+      if(end<0)return
+      if(end!==bytes.length-1)return fail()
+      clear()
+      try{
+        const text=bytes.subarray(0,end).toString('utf8'),parsed=JSON.parse(text)
+        if(JSON.stringify(parsed)!==text)throw Error('KOUWEN_PRIVATE_INPUT_DENIED')
+        resolve(parsed)
+      }catch{reject(Error('KOUWEN_PRIVATE_INPUT_DENIED'))}
+    }
+    socket.on('data',onData);socket.once('close',closed);signal.addEventListener('abort',closed,{once:true})
+    if(signal.aborted)fail()
+  })
+}
+const idle=state=>state?.running===false&&Array.isArray(state.queue)&&state.queue.length===0&&
+  Array.isArray(state.pendingInput)&&state.pendingInput.length===0
+
+export function apply(ctx,config={}){
+  if(process.platform!=='linux'||typeof process.getuid!=='function')return
+  if(!exact(config,[])&&!exact(config,['fixtureOrigin']))return
+  const fixtureOrigin=config.fixtureOrigin
+  if(fixtureOrigin!==undefined&&(!(typeof fixtureOrigin==='string'&&/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/.test(fixtureOrigin))||
+      Number(fixtureOrigin.split(':').at(-1))>65535||process.env.DEEPSEEK_API_KEY!=='offline-fixture'||!onlyLoopback()))return
+  const runtime=process.env.XDG_RUNTIME_DIR
+  const data=process.env.XDG_DATA_HOME||(process.env.HOME?join(process.env.HOME,'.local','share'):null)
+  if(typeof runtime!=='string'||!isAbsolute(runtime)||typeof data!=='string'||!isAbsolute(data))return
+  const root=join(runtime,'kouwen-dsh'),workspace=join(data,'kouwen','desktop-text-workspace')
+  const checkRoute=routeChecker(ctx,fixtureOrigin)
+  let timer=null,active=null,stopped=false,unknown=false
+  const revoke=()=>{if(active){retire(active.lease);active.controller.abort()}}
+  // Non-secret change observation is not an atomic HTTP/destination proof.
+  for(const event of ['loader/volatile-update','llm/adapters-updated','credentials/reference-updated','credentials/record-updated'])
+    ctx.on(event,()=>revoke(),{global:true})
+  ctx.on('llm/stream',async(req,next)=>{
+    const l=leaseFor(req?.sessionId)
+    if(!l)return next() // other official sessions stay fully functional
+    if(!streamAllowed(l,req))throw Error('KOUWEN_STREAM_DENIED')
+    l.streamed=1
+    if(!await checkRoute()||!live(l)||req.signal.aborted)throw Error('KOUWEN_STREAM_DENIED')
+    return next()
+  },{global:true,prepend:true})
+  ctx.on('tools/pre-execute',(exec,next)=>leaseFor(exec?.agent?.session?.id)?
+    {kind:'deny',reason:'KOUWEN_TEXT_ONLY'}:next(),{global:true,prepend:true})
+  ctx.on('agent/request-finish',(event,next)=>leaseFor(event?.agent?.session?.id)?undefined:next(),{global:true,prepend:true})
+
+  async function cancelOwn(l){
+    if(!l?.accepted||l.terminal)return false
+    try{
+      const state=await ctx.sessionController.state({sessionId:l.id},AbortSignal.timeout(2500))
+      if(!Array.isArray(state?.queue))return false
+      const matches=state.queue.filter(x=>x.rpcId===l.grant.requestId)
+      if(matches.length===1&&typeof matches[0].id==='string')
+        await ctx.sessionController.updateQueue({sessionId:l.id,itemId:matches[0].id,action:{kind:'remove'}})
+      else if(matches.length!==0)return false
+      // Public cancel(sessionId) has no exact active-turn CAS. A manually
+      // entered official prompt could succeed the old turn between checks;
+      // this preview never issues that broad cancel in a persistent app.
+      // Original local veto is immediate; one already-sent service request
+      // may still finish. Ask the user to stop the visible official task if
+      // necessary. A queue-remove receipt is not a confirmed remote stop.
+      return false
+    }catch{return false}
+  }
+
+  async function run(g,path){
+    const controller=new AbortController()
+    const timeout=setTimeout(()=>{retire(active?.lease);controller.abort()},Math.max(1,g.expiresAtMs-Date.now()))
+    let socket=null,l=null,iterator=null,completed=false
+    active={controller,lease:null}
+    const send=fields=>{
+      if(!socket||socket.destroyed)return false
+      const b=Buffer.from(JSON.stringify({taskId:g.taskId,revision:g.revision,requestId:g.requestId,...fields})+'\n')
+      return b.length<=24576&&socket.write(b)===true
+    }
+    const guard=()=>{if(!l||!live(l)||controller.signal.aborted)throw Error('KOUWEN_RETIRED')}
+    try{
+      if(!await checkRoute()||controller.signal.aborted)throw Error('KOUWEN_ROUTE_DENIED')
+      socket=createConnection({path})
+      socket.on('error',()=>{retire(l);controller.abort()})
+      socket.once('close',()=>{retire(l);controller.abort()})
+      await once(socket,'connect',{signal:controller.signal})
+      const read=readOne(socket,controller.signal)
+      if(!send({kind:'ready',nonce:g.nonce,protocol:'kouwen-text-v1'}))throw Error('KOUWEN_CHANNEL_DENIED')
+      const text=goal(g,await read)
+      if(stopped||text===null||controller.signal.aborted)throw Error('KOUWEN_GOAL_DENIED')
+      socket.on('data',()=>{retire(l);controller.abort()})
+      if(!privateDir(workspace)||readdirSync(workspace).length!==0)throw Error('KOUWEN_WORKSPACE_DENIED')
+      const id='session-'+randomUUID().replaceAll('-','')
+      l=addLease(id,g,text,checkRoute);active.lease=l
+      guard()
+      const w=await ctx.workspaceRegistry.create(workspace);guard()
+      const created=await ctx.sessionController.create({workspaceId:w.id,sessionId:id,agentPreset:PRESET});guard()
+      if(created.sessionId!==id||!w.sessionIds.includes(id)||created.agentPreset!==PRESET)throw Error('KOUWEN_SESSION_DENIED')
+      // Official selectModel also saves a global default. Select through the
+      // exact actual live Agent without changing unrelated user preferences.
+      const found=await ctx.agents.resolveAgent(id);guard()
+      if(!found?.agent||found.agent.session.id!==id)throw Error('KOUWEN_SESSION_DENIED')
+      found.agent.model.select({provider:PROVIDER,model:MODEL,reasoningEffort:'off'})
+      const listed=await ctx.sessionController.list({},controller.signal);guard()
+      if(listed.items.filter(x=>x.sessionId===id).length!==1)throw Error('KOUWEN_SESSION_DENIED')
+      iterator=ctx.sessionController.follow({address:{kind:'session',sessionId:id},activate:false},controller.signal)[Symbol.asyncIterator]()
+      const opening=await iterator.next();guard()
+      if(opening.done||opening.value?.type!=='snapshot'||opening.value.header?.id!==id||
+          !Number.isSafeInteger(opening.value.cursor))throw Error('KOUWEN_SESSION_DENIED')
+      l.ready=true
+      if(!send({kind:'session',sessionId:id}))throw Error('KOUWEN_CHANNEL_DENIED')
+      guard();if(!await checkRoute())throw Error('KOUWEN_ROUTE_DENIED')
+      guard();l.accepted=true
+      const receipt=await ctx.sessionController.prompt({requestId:g.requestId,sessionId:id,mode:'queue',
+        content:[{type:'text',text}]},controller.signal)
+      if(receipt?.accepted!==true)throw Error('KOUWEN_PROMPT_DENIED')
+      guard()
+      if(!send({kind:'progress',sessionId:id,stage:'input_accepted'}))throw Error('KOUWEN_CHANNEL_DENIED')
+      let last=opening.value.cursor,answer=null,step=false
+      for(let i=0;i<256;i++){
+        const item=await iterator.next();guard();if(item.done)break
+        if(item.value?.type==='assistant-stream')continue
+        const e=item.value?.type==='event'?item.value.event:null
+        if(!e||!Number.isSafeInteger(e.seq)||e.seq<=last)throw Error('KOUWEN_EVENT_DENIED')
+        last=e.seq;const d=e.data
+        if(e.type==='turn/start'){
+          if(l.turn!==null||d?.turn===undefined){l.foreign=true;throw Error('KOUWEN_TURN_DENIED')}
+          l.turn=d.turn
+        }else if(e.type==='user/message'){
+          if(l.matched||d?.source?.kind!=='user'||d.source.rpcId!==g.requestId||
+            !Array.isArray(d.content)||d.content.length!==1||d.content[0]?.type!=='text'||d.content[0].text!==text){
+            l.foreign=true;throw Error('KOUWEN_INPUT_DENIED')
+          }
+          l.matched=true
+        }else if(e.type==='step/start'&&l.turn!==null){
+          if(step)throw Error('KOUWEN_SECOND_STEP_DENIED')
+          step=true
+          if(!send({kind:'progress',sessionId:id,stage:'model_step'}))throw Error('KOUWEN_CHANNEL_DENIED')
+        }else if(e.type==='llm/retry'||e.type==='llm/retry-started'){
+          throw Error('KOUWEN_RETRY_DENIED')
+        }else if(e.type==='assistant/message'&&d?.turn===l.turn){
+          if(!l.matched||!step||answer!==null||d.interrupted===true)throw Error('KOUWEN_ANSWER_DENIED')
+          answer=actualText(d.message)
+          if(answer===null)throw Error('KOUWEN_ANSWER_DENIED')
+        }else if(e.type==='turn/end'&&d?.turn===l.turn){
+          if(!l.matched||!step||answer===null||l.prepared!==1||l.streamed!==1||d.reason?.kind!=='completed')
+            throw Error('KOUWEN_TERMINAL_DENIED')
+          guard();settle(l)
+          let known=false
+          try{known=idle(await ctx.sessionController.state({sessionId:id},AbortSignal.timeout(1500)))}catch{}
+          if(controller.signal.aborted)throw Error('KOUWEN_RETIRED')
+          if(!send({kind:'answer',sessionId:id,text:answer,actualTerminal:true,queueIdleKnown:known}))
+            throw Error('KOUWEN_CHANNEL_DENIED')
+          completed=true
+          if(!known)unknown=true
+          return
+        }
+      }
+      throw Error('KOUWEN_TERMINAL_DENIED')
+    }catch{
+      retire(l);controller.abort();unknown=true
+      send({kind:'unconfirmed',sessionId:l?.id??null,actualTerminal:false})
+      await cancelOwn(l)
+    }finally{
+      if(!completed)retire(l)
+      clearTimeout(timeout)
+      try{await iterator?.return?.()}catch{}
+      if(socket&&!socket.destroyed){
+        const done=once(socket,'finish',{signal:AbortSignal.timeout(1000)}).catch(()=>{})
+        socket.end();await done;socket.destroy()
+      }
+      active=null
+    }
+  }
+  function poll(){
+    if(stopped||unknown||active||!privateDir(root))return
+    const path=join(root,'bridge.sock')
+    if(!socketOwned(path))return
+    const g=readArm(root)
+    if(g&&consume(root,g))void run(g,path)
+  }
+  const cancelReady=ctx.appReady.onReady(()=>{
+    if(stopped||timer!==null)return
+    timer=setInterval(poll,500);poll()
+  })
+  ctx.effect(()=>()=>{stopped=true;if(timer!==null)clearInterval(timer);revoke();cancelReady?.()})
+}

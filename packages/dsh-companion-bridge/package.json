@@ -1,0 +1,15 @@
+{
+  "name": "@kouwen/dsh-companion-bridge",
+  "version": "0.1.0-preview.1",
+  "description": "Explicit, text-only KouWen companion connection to the official DeepSeek Harness Desktop",
+  "type": "module",
+  "license": "MIT",
+  "engines": { "dsh": "0.4.0-alpha.1" },
+  "exports": {
+    ".": "./index.mjs",
+    "./request-fence": "./request-fence.mjs",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "files": ["index.mjs", "contract.mjs", "request-fence.mjs", "cordis.patch.yml", "README.md", "LICENSE"],
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml", "platforms": ["linux"] } }
+}
