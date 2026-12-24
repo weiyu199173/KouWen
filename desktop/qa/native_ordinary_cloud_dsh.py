@@ -147,6 +147,17 @@ def _success(summary):
             and wire["completed_text"]==1)
 
 
+def _run_window(runner,server,deadline,Gtk,GLib):
+    # The independently authorized source still retires after at most 30s.
+    # Keep only the original readback UI available for the full 150s batch
+    # or until the person closes it. No restarted mic/ASR/task or renewal.
+    end=GLib.timeout_add(max(1,int((deadline-time.monotonic())*1000)),
+                        lambda:(Gtk.main_quit(),False)[1])
+    try:return runner(server)
+    finally:
+        if GLib.MainContext.default().find_source_by_id(end):GLib.source_remove(end)
+
+
 def _run_preview(node_root,root):
     # Import real native controls only for the explicitly chosen new flag.
     import json,os
@@ -193,22 +204,7 @@ def _run_preview(node_root,root):
                     print("本次音频与文字范围已确认，正在打开原小黑球，麦克风仍关闭，等待本人点击。",flush=True)
                     returned=False
                     def run(server):
-                        # Independent UI expiry for this native QA; current
-                        # source/ASR/DSH already have their own fixed gates.
-                        end=GLib.timeout_add(max(1,int((approval.deadline-time.monotonic())*1000)),
-                                            lambda:(Gtk.main_quit(),False)[1])
-                        finished=[None]
-                        def health():
-                            state=session.view()
-                            if state["status"] in ("source_retired","expired","withdrawn","owner_changed","unconfirmed"):
-                                if finished[0] is None:finished[0]=time.monotonic()
-                                elif time.monotonic()-finished[0]>=8:Gtk.main_quit();return False
-                            return True
-                        timer=GLib.timeout_add(200,health)
-                        try:return runner(server)
-                        finally:
-                            for item in (end,timer):
-                                if GLib.MainContext.default().find_source_by_id(item):GLib.source_remove(item)
+                        return _run_window(runner,server,approval.deadline,Gtk,GLib)
                     try:
                         if not worker.start():return 2
                         with make_server(core) as server:serve_native(server,run)
