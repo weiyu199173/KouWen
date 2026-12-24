@@ -68,7 +68,7 @@ class _DirectAudioLane(OrderedAudioFixture):
         if self._reason is not None:return False
         kinds={"new_onset_after_prefix","new_onset_after_final","incomplete_after_prefix",
                "source_changed","source_unknown","frame_invalid","sequence_changed",
-               "expired","withdrawn","backpressure"}
+               "expired","withdrawn","backpressure","normal_release"}
         self._direct_retire_kind=kind if type(kind) is str and kind in kinds else "source_unknown"
         return super()._retire_locked(reason)
 

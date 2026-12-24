@@ -167,6 +167,8 @@ class ContinuousSpeechSource:
         self._ordinary_quiet_end=direct_quiet
         self._ordinary_prefix_frames=direct_prefix
         self._ordinary_capture_started=False
+        self._ordinary_task_close=None
+        self._ordinary_task_closed=None
         self._ordinary_attended=False
         self._ordinary_proof=self._ordinary_lane=None
         self._ordinary_proof_taken=False
@@ -243,7 +245,7 @@ class ContinuousSpeechSource:
 
     @property
     def reason(self):
-        with self._cond:return self._reason
+        with self._cond:return self._reason or ("complete_released" if self._ordinary_task_closed is not None else None)
 
     def start(self, *, authorized, seconds=SESSION_LIMIT, deadline=None):
         if (authorized is not True or type(seconds) not in (int,float)
@@ -350,6 +352,85 @@ class ContinuousSpeechSource:
             return (self.ordinary_audio_proof_current(proof)
                     and self._ordinary_approval.capture_is_bound(self._ordinary_owner,proof)
                     and self._ordinary_lane.snapshot_current(self._ordinary_owner,snapshot))
+
+    def arm_ordinary_task_release(self,fact):
+        """Exact actual accepted original task asks the reader to close.
+
+        Only a complete actual source-selected and already-taken snapshot.
+        This never extends a capture, opens a device or generates authority.
+        Request is short and memory only; driver closure stays reader-owned.
+        """
+        from desktop.assistant.continuous_voice import _DirectTaskCaptureHandoff,ContinuousFixtureSession
+        from desktop.assistant.ordinary_audio_consent import OrdinaryCaptureGrant,DirectAudioSnapshot
+        from desktop.assistant.ordinary_asr_official import OfficialAsrAccess,OrdinaryAudioTranscript
+        from desktop.assistant.natural_dsh import _Grant
+        if type(fact) is not _DirectTaskCaptureHandoff or type(fact.session) is not ContinuousFixtureSession:return False
+        with self._cond:
+            s=fact.session;a,owner=self._ordinary_approval,self._ordinary_owner
+            grant,snapshot,access=fact.grant,fact.snapshot,fact.access
+            if (self._ordinary_profile!="long" or not self._ordinary_real or self._ordinary_task_close is not None
+                    or s._ordinary_handoff is not fact or s._ordinary_audio is not a or s._ordinary_owner is not owner
+                    or s.host._dsh_task is not fact.task or s.host._local_reply is not fact.request
+                    or fact.request.revoked or type(fact.ticket) is not _Grant or self._ordinary_dsh._active is not fact.ticket
+                    or fact.ticket.scope!=(fact.task.task_id,fact.task.revision,fact.request.id)
+                    or fact.voice_turn.veto.is_set() or fact.voice_turn.fixture_veto is not a._veto
+                    or type(grant) is not OrdinaryCaptureGrant or type(snapshot) is not DirectAudioSnapshot
+                    or type(access) is not OfficialAsrAccess or access._grant is not grant
+                    or access._approval is not a or access._audio_owner is not owner
+                    or type(access._delivered) is not OrdinaryAudioTranscript or access._delivered.snapshot is not snapshot
+                    or access._delivered.final is not True
+                    or grant.proof.source is not self or grant.proof is not self._ordinary_proof
+                    or snapshot.proof is not grant.proof or snapshot.complete is not True
+                    or snapshot.ordinal!=fact.voice_turn.ordinal or fact.voice_turn.source is not self._token
+                    or fact.deadline!=a.deadline or not self._ordinary_current()
+                    or not self.ordinary_audio_snapshot_current(grant.proof,snapshot)):
+                return False
+            self._ordinary_task_close=fact
+            self._cond.notify_all()
+            return True
+
+    def ordinary_task_released(self,fact):
+        with self._cond:
+            return (fact is not None and self._ordinary_task_closed is fact
+                    and self._release_known is True and self._capture is None and self._scope is None
+                    and self._reason is None and not self._cancel.is_set() and self._ordinary_current())
+
+    def _finish_ordinary_task_capture(self,capture):
+        """Reader only. A known normal close never sets the parent veto."""
+        with self._cond:
+            fact=self._ordinary_task_close
+            if (fact is None or self._reason is not None or self._cancel.is_set()
+                    or type(capture) is not Capture or capture is not self._capture):
+                return None
+        # Do not reinterpret a true device/sequence fault or unknown
+        # release as normal completion. Expiry of a sealed, already-accepted
+        # source itself is allowed; no authority is inferred from that.
+        healthy=(capture._fault is None and capture._sequence_fault is False
+                 and capture._release_unknown is False)
+        try:capture.close();closed=True
+        except Exception:closed=False
+        healthy=healthy and capture._fault is None and capture._sequence_fault is False and not capture._release_unknown
+        with self._cond:
+            self._capture=self._scope=None
+            self._release_known=closed
+            if (closed and healthy and self._ordinary_task_close is fact and self._reason is None
+                    and not self._cancel.is_set() and self._ordinary_current()):
+                self._ordinary_lane._retire_direct_locked("normal_release","withdrawn")
+                self._pending=None;self._ordinary_task_closed=fact
+                try:self._ordinary_elapsed_ms=self._direct_elapsed_ms(self._clock())
+                except Exception:pass
+                if self._diagnostic is not None:
+                    self._diagnostic["retireReason"]="complete_released"
+                    self._diagnostic["readerStage"]="closed_after_final"
+                self._cond.notify_all()
+                return closed
+            self._cond.notify_all()
+        self.stop("release_unknown" if not closed else "capture_failed")
+        if closed and self._diagnostic is not None and self.reason=="capture_failed":
+            try:kind=capture.failure_observation()
+            except Exception:kind=None
+            with self._cond:self._diagnostic["captureFailureKind"]=kind if type(kind) is str and kind in CAPTURE_FAILURE_KINDS else "unknown"
+        return closed
 
     def _selected_audio_lane(self):
         return self._ordinary_lane if self._ordinary_approval is not None else self._fixture_audio
@@ -479,13 +560,14 @@ class ContinuousSpeechSource:
             token=self._token
             if self._reason is not None:return False
             self._reason=reason
-            if self._ordinary_started_at is not None:
+            if self._ordinary_started_at is not None and self._ordinary_task_closed is None:
                 # Aggregate elapsed duration from the actual one-use source
                 # start, capped at its original maximum. Do not publish any
                 # absolute clock or pretend this is physical sample time.
                 try:self._ordinary_elapsed_ms=self._direct_elapsed_ms(self._clock())
                 except Exception:pass
-            if self._diagnostic is not None:self._diagnostic["retireReason"]=reason
+            if self._diagnostic is not None and self._ordinary_task_closed is None:
+                self._diagnostic["retireReason"]=reason
             self._cancel.set()
             if token is None:
                 # A Stop/mute can race with the still-unstarted authorized
@@ -582,13 +664,14 @@ class ContinuousSpeechSource:
                 self.stop("callback_rejected");return
             last_frame=self._clock()
             while not self._cancel.is_set():
+                if self._ordinary_task_close is not None:break
                 if self._ordinary_approval is not None and not self._ordinary_current():
                     self.stop("withdrawn");break
                 if self._clock()>=self._deadline:
                     self.stop("expired");break
                 frame=(capture.read_sequence(scope,timeout=.05) if ordered
                        else capture.read_timed(scope,timeout=.05))
-                if self._cancel.is_set():break
+                if self._cancel.is_set() or self._ordinary_task_close is not None:break
                 now=self._clock()
                 if now>=self._deadline:
                     self.stop("expired");break
@@ -734,7 +817,7 @@ class ContinuousSpeechSource:
                     self.stop("decoder_backlog");break
                 del frames
         except MicrophoneSessionExpired:
-            self.stop("expired")
+            if self._ordinary_task_close is None:self.stop("expired")
         except MicrophoneTeardownError:
             closed=False
             self.stop("release_unknown")
@@ -749,16 +832,18 @@ class ContinuousSpeechSource:
             self.stop("capture_failed")
         finally:
             segment.clear()
-            self.stop(self._reason or "capture_failed")
-            if self._diagnostic is not None and self.reason=="capture_failed":
-                with self._cond:self._diagnostic["captureFailureKind"]=failure_kind or "unknown"
-            if type(capture) is Capture:
-                try:capture.close();closed=True
-                except Exception:closed=False
-            with self._cond:
-                self._capture=self._scope=None
-                self._release_known=closed
-                self._cond.notify_all()
+            normal=self._finish_ordinary_task_capture(capture)
+            if normal is None:
+                self.stop(self._reason or "capture_failed")
+                if self._diagnostic is not None and self.reason=="capture_failed":
+                    with self._cond:self._diagnostic["captureFailureKind"]=failure_kind or "unknown"
+                if type(capture) is Capture:
+                    try:capture.close();closed=True
+                    except Exception:closed=False
+                with self._cond:
+                    self._capture=self._scope=None
+                    self._release_known=closed
+                    self._cond.notify_all()
 
     def _decode_loop(self):
         while True:

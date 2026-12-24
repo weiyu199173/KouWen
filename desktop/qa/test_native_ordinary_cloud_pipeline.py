@@ -136,10 +136,15 @@ class OrdinaryCloudPipeline(unittest.TestCase):
             d=source.diagnostic_view()
             self.assertEqual((d["onsets"],d["segments"]),(1,1))
             self.assertEqual(d["hardFinalQuietFrames"],50)
-            # Hard-final boundary is honest and later sound cannot mint a
-            # new source ordinal, cancel an accepted task, or send more PCM.
+            # The new same-task handoff physically stopped the actual
+            # synthetic stream before the first model request; later frames
+            # are not read at all (the old test expected discarded reads).
+            self.assertTrue(source.join(1));self.assertIs(source.release_known,True)
+            self.assertEqual(source.reason,"complete_released")
+            self.assertFalse(session.view()["listening"])
+            before=driver.index
             for _ in range(10):driver.push(driver.frame(3600))
-            self.assertTrue(wait(lambda:driver.index==driver.scheduled))
+            self.assertTrue(source.join(1));self.assertEqual(driver.index,before)
             self.assertEqual(source.diagnostic_view()["onsets"],1)
             self.assertEqual(access.report()["bound_turns"],1)
         self.assertEqual(self.srv.model_calls,["用户目标\n写一个日落短剧"])

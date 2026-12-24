@@ -1255,12 +1255,17 @@ class Host:
             if self._continuous_voice is not None:
                 result["continuousVoice"]=self._continuous_voice.view()
                 budget=result.get("dshNaturalBudget")
-                if budget is not None and (result["continuousVoice"].get("listening") is not True
-                        or result["continuousVoice"].get("naturalAcceptedTurns")!=budget["acceptedTurns"]):
-                    # The source can close while snapshotting; suppress an
-                    # already sampled meter instead of pairing it with the
-                    # later retired voice projection.
-                    result.pop("dshNaturalBudget")
+                if budget is not None:
+                    voice_view=result["continuousVoice"]
+                    released=(voice_view.get("listening") is False
+                              and self._continuous_voice.ordinary_released_budget_current(
+                                  task_now,text_turn.id,voice_view))
+                    if ((voice_view.get("listening") is not True and not released)
+                            or voice_view.get("naturalAcceptedTurns")!=budget["acceptedTurns"]):
+                        # Source can close while snapshotting. An ordinary
+                        # revoked or unknown source suppresses the old meter;
+                        # only an exact known normal-release task retains it.
+                        result.pop("dshNaturalBudget")
             # A local mute can finish after sampling but before publication.
             # Draft identity alone cannot detect a partial-only stop/reopen.
             if (self._voice_stop_epoch == voice_stop_epoch and self.voice is voice_owner
@@ -2154,6 +2159,14 @@ class Host:
             except Exception:
                 pass  # As with an unavailable worker, this local task gets a fixed uncompleted result if still current.
 
+        # Only the new explicit long direct session can detach its actual
+        # already-selected audio after the original local delegation and
+        # natural ticket are bound. No model/driver work under Host.lock.
+        ordinary_session=self._continuous_voice if natural_access is not None else None
+        ordinary_release=bool(ordinary_session is not None and ordinary_session._ordinary_task_release_mode())
+        ordinary_handoff=(ordinary_session._bind_ordinary_task_capture(task,turn,natural_ticket)
+                          if ordinary_release and natural_ticket is not None else None)
+
         def admit():
             with self.lock:
                 if not current() or turn.send_admitted:
@@ -2195,6 +2208,16 @@ class Host:
             diagnostic_failure="none"
             requested_need=None
             try:
+                if ordinary_release:
+                    # This worker may start before the session publishes its
+                    # accepted task under our Host lock. Let that exact
+                    # transaction finish, then wait for verified release
+                    # outside every Host/voice lock.
+                    with self.lock:pass
+                    if (ordinary_handoff is None
+                            or not ordinary_session._await_ordinary_task_capture_release(ordinary_handoff)):
+                        ordinary_session.withdraw()
+                        raise ValueError("Direct audio release unconfirmed")
                 options = {"on_progress":progress} if self._dsh_text_only else {}
                 if self._dsh_team_mode:
                     options.update(team_turn=serial, on_team_progress=team_progress)
