@@ -281,8 +281,9 @@ def scope_command(lane,h,p):
         # Never hold up cancellation while SQLite is finishing a write.
         with h.lock:
             pending = lane.attempt
-            if pending is None or pending.stop.is_set() or not proof(pending.proof, p['offerId']):
+            if pending is None or not proof(pending.proof, p['offerId']):
                 return None
+            if not lane._observe_parent_veto(pending) or pending.stop.is_set():return None
             pending_scope = pending.scope
             if pending_scope is None:
                 return None
@@ -403,7 +404,7 @@ def launch(fn):
 
 
 def live_locked(lane,h,a,s):
-    return (s.mode in lane.modes and lane.attempt is a and lane._platform is s.provider and a.scope is s and not a.stop.is_set() and not s.stop.is_set()
+    return (a.parent_veto_current() and s.mode in lane.modes and lane.attempt is a and lane._platform is s.provider and a.scope is s and not a.stop.is_set() and not s.stop.is_set()
             and a.selection is h._visual_selection and a.app is h.assistant and lane.matches(h,a.task)
             and (s.mode=='local' or s.mode=='point' and s.provider.point_slot is not None and s.point_feed is s.provider.point_slot.feed and s.point_feed is not None and s.point_feed.matches(a.app,a.task) or s.destination is not None and s.provider.destination is s.destination)
             and (not s.used or time.monotonic()<s.page_until)
