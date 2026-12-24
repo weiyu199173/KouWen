@@ -1097,6 +1097,7 @@
   }
   function render(s) {
     if(!s||typeof s!=='object')return false;
+    syncOfficialAppearance(s.officialAppearance);
     const voiceTeam=window.XukongTaskBriefing?.expectedTeamSource?.(s)==='dsh_voice_team_fixture';
     const voiceScope=window.XukongTaskBriefing?.expectedScopeRequestSource?.(s)===true;
     const scopeFixture=Object.hasOwn(s,'dshNaturalScopeRequestFixture');
@@ -1745,7 +1746,7 @@
   const systemContrast=matchMedia('(forced-colors: active)');
   const systemTransparency=matchMedia('(prefers-reduced-transparency: reduce)');
   let oldScroll=0;
-  let preferences={...defaults};
+  let preferences={...defaults},officialAppearanceActive=false;
   const numberIn=(x,lo,hi,f)=>Number.isSafeInteger(x)&&x>=lo&&x<=hi?x:f;
   try {
     const s=JSON.parse(sessionStorage.getItem(prefKey));
@@ -1755,6 +1756,22 @@
       reduce:s.reduce===true,follow:s.follow!==false
     };
   } catch (_) { /* prefer live visual state to unavailable storage */ }
+  function syncOfficialAppearance(value) {
+    // Only visual values received from the paired Host's exact local cache.
+    // No permission, capture, task or control state is affected.
+    const keys=['translucency','intensity','reduce','follow'];
+    const valid=value&&typeof value==='object'&&!Array.isArray(value)&&Object.keys(value).length===4&&
+      keys.every(k=>Object.hasOwn(value,k))&&Number.isSafeInteger(value.translucency)&&value.translucency>=0&&value.translucency<=100&&
+      Number.isSafeInteger(value.intensity)&&value.intensity>=35&&value.intensity<=145&&
+      typeof value.reduce==='boolean'&&typeof value.follow==='boolean';
+    const hadOfficial=officialAppearanceActive;
+    officialAppearanceActive=Boolean(valid);
+    if(valid){
+      const changed=keys.some(k=>preferences[k]!==value[k]);
+      if(changed)preferences=Object.fromEntries(keys.map(k=>[k,value[k]]));
+      if(changed||!hadOfficial){applyAppearance();put('appearance-status','外观偏好由官方叩问设置管理。');}
+    }else if(hadOfficial){applyAppearance();put('appearance-status','官方外观未同步，保留当前外观。');}
+  }
   function applyAppearance(save=false) {
     const reduce=systemMotion.matches||preferences.reduce;
     for(const [key,value] of [['appearanceReduce',preferences.reduce],['appearanceFollow',preferences.follow],
@@ -1768,10 +1785,10 @@
        !CSS.supports('backdrop-filter','blur(1px)')&&!CSS.supports('-webkit-backdrop-filter','blur(1px)');
     const cap=systemContrast.matches||!$('blackhole-canvas')||$('summon').dataset.orbReady!=='true';
     $('appearance-translucency').value=String(preferences.translucency);
-    $('appearance-translucency').disabled=noGlass;
+    $('appearance-translucency').disabled=noGlass||officialAppearanceActive;
     $('appearance-translucency-value').value=preferences.translucency+'%';
     $('appearance-intensity').value=String(preferences.intensity);
-    $('appearance-intensity').disabled=cap;
+    $('appearance-intensity').disabled=cap||officialAppearanceActive;
     $('appearance-intensity-value').value=preferences.intensity+'%';
     for(const id of ['translucency','intensity']){
       const el=$('appearance-'+id);
@@ -1780,9 +1797,10 @@
       if(el.style.getPropertyValue('--range-fill')!==fill)el.style.setProperty('--range-fill',fill);
     }
     $('appearance-motion').checked=reduce;
-    $('appearance-motion').disabled=systemMotion.matches;
+    $('appearance-motion').disabled=systemMotion.matches||officialAppearanceActive;
     $('appearance-follow').checked=preferences.follow&&!reduce&&!cap;
-    $('appearance-follow').disabled=reduce||cap;
+    $('appearance-follow').disabled=reduce||cap||officialAppearanceActive;
+    $('appearance-reset').disabled=officialAppearanceActive;
     $('appearance-translucency-status').hidden=!noGlass;
     put('appearance-translucency-status','当前显示模式使用不透明背景。');
     $('appearance-intensity-status').hidden=!cap;
@@ -1821,13 +1839,13 @@
   };
   $('appearance-done').onclick=e=>{if(e.isTrusted)setAppearanceOpen(false)};
   $('appearance-reset').onclick=e=>{
-    if(!e.isTrusted)return;
+    if(!e.isTrusted||officialAppearanceActive)return;
     preferences={...defaults};applyAppearance(true);put('appearance-status','已恢复默认外观。');
   };
   for(const id of ['translucency','intensity','motion','follow']){
     const node=$('appearance-'+id);
     node.addEventListener(node.type==='range'?'input':'change',e=>{
-      if(!e.isTrusted||node.disabled||$('appearance-settings').hidden)return;
+      if(!e.isTrusted||node.disabled||officialAppearanceActive||$('appearance-settings').hidden)return;
       if(id==='motion')preferences.reduce=node.checked;
       else if(id==='follow')preferences.follow=node.checked;
       else preferences[id]=numberIn(node.valueAsNumber,+node.min,+node.max,defaults[id]);

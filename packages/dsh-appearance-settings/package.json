@@ -1,6 +1,6 @@
 {
   "name": "@kouwen/dsh-appearance-settings",
-  "version": "0.1.0-preview.1",
+  "version": "0.1.0-preview.2",
   "description": "KouWen appearance preferences in the official Harness Settings page",
   "type": "module",
   "license": "MIT",
@@ -10,7 +10,7 @@
     "./client": "./client.js",
     "./cordis.patch.yml": "./cordis.patch.yml"
   },
-  "files": ["index.mjs", "appearance.mjs", "client.js", "cordis.patch.yml", "README.md", "LICENSE"],
+  "files": ["index.mjs", "appearance.mjs", "appearance-file.mjs", "client.js", "cordis.patch.yml", "README.md", "LICENSE"],
   "peerDependencies": { "@deepseek-ai/schemastery": "3.20.2-alpha.3" },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml", "platforms": ["linux"] },

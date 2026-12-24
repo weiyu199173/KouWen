@@ -81,7 +81,7 @@ window.__ModuleLoader__.load({
           h(Button,{variant:"outline",disabled:!enabled||stale,onClick:e=>{if(e.nativeEvent?.isTrusted)void save(true)}},"恢复默认"),
           draft!==null&&h(Button,{disabled:busy,onClick:e=>{if(e.nativeEvent?.isTrusted)setDraft(null)}},"放弃修改")),
         h("p",{role:"status",style:descriptionStyle},stale?"设置已变化，请放弃旧修改并核对最新值。":notice||(!accepted?"正在读取正式设置。":"")),
-        h("p",{style:descriptionStyle},"此页只保存外观偏好。浮球实时同步尚待接入。"),
+        h("p",{style:descriptionStyle},"此页只保存外观偏好。浮球通过本机视觉设置同步；保存不代表已确认窗口变化。"),
         group("voice","语音交互",row("voice","语音设置","待原语音能力接入；此页不会开启麦克风。",null,true)),
         group("takeover","电脑操控",row("takeover","操控设置","待原独立操控授权接入；此页不会授予或启动任何操控权限。",null,true))
       )
