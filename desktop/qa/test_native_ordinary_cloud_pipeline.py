@@ -67,12 +67,12 @@ class PipelineReceiver(BaseHTTPRequestHandler):
 
 @unittest.skipUnless(shutil.which("openssl"),"owned TLS receiver requires openssl")
 class OrdinaryCloudPipeline(unittest.TestCase):
-    def test_actual_original_direct_source_to_exact_real_shaped_host_and_bounded_close(self):
+    def exercise(self,profile):
         from desktop.qa.native_ordinary_direct_audio import prepare_direct_audio_session
         # Actual native risk decision is NOT made in this test. The private
         # synthetic shape is necessary to exercise real-only branches with
         # the outgoing socket factory already redirected to the local TLS.
-        owner=object();approval=OrdinaryAudioApproval(_NATIVE_MINT,owner,SYNTHETIC,prefix_allowed=True)
+        owner=object();approval=OrdinaryAudioApproval(_NATIVE_MINT,owner,SYNTHETIC,prefix_allowed=True,profile=profile)
         self.addCleanup(approval.revoke,owner)
         with patch.object(owned,"ASRReceiver",PipelineReceiver):
             owned.LoopbackASRWire.server(self)
@@ -108,17 +108,40 @@ class OrdinaryCloudPipeline(unittest.TestCase):
         self.assertTrue(wait(lambda:worker.report()["source_proof_bound"]))
         self.assertEqual(self.srv.calls,0);self.assertEqual(access.report()["bound_turns"],0)
         for _ in range(7):driver.push(driver.frame(0))
-        for i in range(39):driver.push(driver.frame(3300+i))
+        for i in range(160 if profile=="long" else 39):driver.push(driver.frame(3300+i))
         self.assertTrue(wait(lambda:session.view().get("transcript")=="写一个"))
         self.assertEqual(len(self.srv.received),1);self.assertEqual(self.srv.model_calls,[])
         self.assertEqual(access.report()["bound_turns"],0)
-        for _ in range(FOLLOW_SILENT_END+4):driver.push(driver.frame(0))
+        if profile=="long":
+            # Actual original FIR/VAD, not a guessed raw-frame timestamp.
+            # A normal >0.9s pause stays one utterance under the explicit
+            # long profile's 50 physically *received quiet frames*.
+            for _ in range(39):driver.push(driver.frame(0))
+            self.assertTrue(wait(lambda:source.diagnostic_view()["consecutiveQuiet"]>=31))
+            d=source.diagnostic_view()
+            self.assertLess(d["consecutiveQuiet"],50);self.assertEqual((d["onsets"],d["segments"]),(1,0))
+            self.assertEqual(self.srv.model_calls,[]);self.assertEqual(access.report()["bound_turns"],0)
+            for i in range(199):driver.push(driver.frame(3900-i))
+        for _ in range((50 if profile=="long" else FOLLOW_SILENT_END)+5):driver.push(driver.frame(0))
         self.assertTrue(wait(lambda:session.view()["naturalReplies"]==1,5),worker.report())
         self.assertEqual(session.view()["naturalAcceptedTurns"],1)
         self.assertEqual(h._dsh_task.goal,"写一个日落短剧")
         self.assertEqual(h.snapshot()["replySource"],"dsh_text_reply")
         self.assertEqual(len(self.srv.received),2)
         self.assertTrue(self.srv.received[1].startswith(self.srv.received[0]))
+        if profile=="long":
+            self.assertEqual(len(self.srv.received[0]),34*960)
+            self.assertGreater(len(self.srv.received[1]),245*960)
+            self.assertLessEqual(len(self.srv.received[1]),666*960)
+            d=source.diagnostic_view()
+            self.assertEqual((d["onsets"],d["segments"]),(1,1))
+            self.assertEqual(d["hardFinalQuietFrames"],50)
+            # Hard-final boundary is honest and later sound cannot mint a
+            # new source ordinal, cancel an accepted task, or send more PCM.
+            for _ in range(10):driver.push(driver.frame(3600))
+            self.assertTrue(wait(lambda:driver.index==driver.scheduled))
+            self.assertEqual(source.diagnostic_view()["onsets"],1)
+            self.assertEqual(access.report()["bound_turns"],1)
         self.assertEqual(self.srv.model_calls,["用户目标\n写一个日落短剧"])
         self.assertEqual(self.srv.rejected,0)
         self.assertEqual(plans,[("api.deepseek.com",443)]*3)
@@ -139,4 +162,18 @@ class OrdinaryCloudPipeline(unittest.TestCase):
         self.assertEqual(summary["audio"]["worker_exit_reason"],"host_handed")
         self.assertGreater(summary["local_source_diagnostic"]["validFrames"],0)
         self.assertEqual(summary["local_source_diagnostic"]["segments"],1)
+        self.assertEqual(summary["host_feedback_kind"],"reply")
+        self.assertGreaterEqual(summary["host_feedback_elapsed_ms"],times["host_handoff"])
+        if profile=="long":
+            self.assertEqual(summary["audio"]["profile"],"long")
+            self.assertEqual(summary["audio"]["capture_seconds"],60)
+            self.assertLessEqual(summary["audio"]["asr"]["roundedUploadSeconds"],22)
+            self.assertEqual(summary["local_source_diagnostic"]["hardFinalQuietFrames"],50)
+
         self.assertNotIn(SYNTHETIC,repr(summary))
+
+    def test_actual_original_direct_source_to_exact_real_shaped_host_and_bounded_close(self):
+        self.exercise("short")
+
+    def test_long_natural_sentence_across_pause_auto_final_and_original_dsh_feedback(self):
+        self.exercise("long")

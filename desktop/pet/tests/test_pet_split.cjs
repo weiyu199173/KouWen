@@ -1383,3 +1383,23 @@ test('direct ordinary retirement exposes only verified failure reasons, never a 
   assert.equal(f.$('small-label').textContent,'本次语音已结束');
   assert.equal(f.commands.length,0);
 });
+
+test('separate long direct profile shows actual 60s readiness but not listening after hard seal',()=>{
+  const f=fixture(),base=attentionSnapshot(true,'native_dsh'),r={...base.continuousVoice,
+    directOrdinaryAudio:true,kwsReady:false,remainingSeconds:53};
+  const diag={...r.localDiagnostic,ordinaryCaptureBound:true,directProfile:'long',directFinalPublished:false};
+  const show=(d,patch={})=>f.observe({...base,continuousVoice:{...r,...patch,localDiagnostic:{...diag,...d}}});
+  show({directProfile:'short'});
+  assert.equal(f.doc.body.dataset.voiceAttention,'');
+  assert.match(f.$('small-label').textContent,/待就绪/);
+  show({});
+  assert.equal(f.doc.body.dataset.voiceAttention,'listening');
+  assert.equal(f.$('small-label').textContent,'正在聆听');
+  show({directFinalPublished:true},{status:'speech_onset'});
+  assert.equal(f.doc.body.dataset.voiceAttention,'');
+  assert.equal(f.$('small-label').textContent,'语音已收·处理中');
+  show({directFinalPublished:true},{status:'delegated_text',transcriptKind:'final',transcript:'本次唯一完整稿'});
+  assert.equal(f.$('voice-card-text').textContent,'本次唯一完整稿');
+  assert.equal(f.$('small-label').textContent,'任务进行中');
+  assert.equal(f.commands.length,0);
+});

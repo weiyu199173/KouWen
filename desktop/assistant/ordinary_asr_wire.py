@@ -15,7 +15,7 @@ from threading import Event,Lock,Thread,Timer
 import time
 
 from .ordinary_asr import (
-    FixtureRequest,FixtureResponse,PATH,MAX_BODY,MAX_RESPONSE,FRAME_BYTES,
+    FixtureRequest,FixtureResponse,PATH,MAX_RESPONSE,FRAME_BYTES,
     MAX_SEGMENT_FRAMES,MAX_ATTEMPTS,MAX_SECONDS,_PREFIX,_SUFFIX,_request,
 )
 
@@ -31,13 +31,15 @@ def _verified(context):
     return (type(context) is ssl.SSLContext and context.check_hostname is True
             and context.verify_mode==ssl.CERT_REQUIRED)
 
-def _canonical(request):
+def _canonical(request,max_frames=MAX_SEGMENT_FRAMES):
+    if type(max_frames) is not int or not 1<=max_frames<=666:return False
+    max_body=max_frames*FRAME_BYTES+44+len(_PREFIX)+len(_SUFFIX)
     if (type(request) is not FixtureRequest or request.method!="POST" or request.path!=PATH
-            or type(request.body) is not bytes or not 0<len(request.body)<=MAX_BODY
+            or type(request.body) is not bytes or not 0<len(request.body)<=max_body
             or not request.body.startswith(_PREFIX) or not request.body.endswith(_SUFFIX)):
         return False
     pcm=request.body[len(_PREFIX)+44:-len(_SUFFIX)]
-    if not 0<len(pcm)<=MAX_SEGMENT_FRAMES*FRAME_BYTES or len(pcm)%FRAME_BYTES:return False
+    if not 0<len(pcm)<=max_frames*FRAME_BYTES or len(pcm)%FRAME_BYTES:return False
     try:return request==_request(pcm)
     except ValueError:return False
 
@@ -69,6 +71,11 @@ class LoopbackAsrHTTP:
         self._opened=False;self._closed=False;self._connection=None;self._socket=None
         self._connections=self._posts=0;self._watchers=0;self._release_unknown=False
         self._pre_send_denials=0
+
+    def _request_frame_limit(self):
+        # The ordinary private fixture remains at the original short cap.
+        # Only the separate exact official approval may select its long cap.
+        return MAX_SEGMENT_FRAMES
 
     def _connection_for(self,deadline):
         if not _verified(self._context):raise ValueError("owned TLS context changed")
@@ -164,7 +171,8 @@ class LoopbackAsrHTTP:
 
     def post(self,lease,request,*,before_send,receipt_current,deadline):
         if (type(deadline) not in (float,int) or not math.isfinite(deadline)
-                or not time.monotonic()<deadline<=time.monotonic()+MAX_SECONDS or not _canonical(request)):
+                or not time.monotonic()<deadline<=time.monotonic()+MAX_SECONDS
+                or not _canonical(request,self._request_frame_limit())):
             return None
         if not self._check(lease,before_send,deadline):
             self._record_pre_send_denial(lease,receipt_current,deadline);return None

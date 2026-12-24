@@ -9,7 +9,7 @@ from desktop.assistant.continuous_voice import ContinuousFixtureSession
 from desktop.assistant.ordinary_audio_consent import OrdinaryAudioApproval
 from desktop.assistant.dsh import DshGateway
 from desktop.voice.continuous import ContinuousSpeechSource
-from desktop.voice.mic import SESSION_LIMIT
+from desktop.voice.mic import SESSION_LIMIT, ORDINARY_LONG_CAPTURE_LIMIT
 
 
 def prepare_direct_audio_session(core,approval,owner):
@@ -22,15 +22,18 @@ def prepare_direct_audio_session(core,approval,owner):
             or approval.real and (not approval.native_current(owner)
                     or not approval.dsh_current(owner,core.dsh._natural_access))):
         raise ValueError("exact scoped one-turn direct session required")
+    seconds=approval.capture_seconds
+    if (approval.profile,seconds) not in (("short",SESSION_LIMIT),("long",ORDINARY_LONG_CAPTURE_LIMIT)):
+        raise ValueError("exact direct capture profile required")
     sources=[]
     session=ContinuousFixtureSession(core,authorized=True,mode='chat',evidence='ordered_pcm',
         natural_dsh=True,kws_ready=False,ordinary_audio=(approval,owner),decide=None,
         allows=lambda mode,kind,text,task:mode=='chat' and kind=='chat',
-        capture_seconds=SESSION_LIMIT,
+        capture_seconds=seconds,
         diagnostic_view=lambda:sources[0].diagnostic_view() if sources else None,
         source_current=lambda token,u:sources[0].current(token,u) if sources else False,
         ordered_scope_current=lambda token,scope:sources[0].ordered_scope_current(token,scope) if sources else False,
-        start_source=lambda until:sources[0].start(authorized=True,seconds=SESSION_LIMIT,deadline=until) if sources else None,
+        start_source=lambda until:sources[0].start(authorized=True,seconds=seconds,deadline=until) if sources else None,
         stop_source=lambda:sources[0].stop() if sources else False,
         join_source=lambda timeout:sources[0].join(timeout) if sources else True,
         release_known=lambda:sources[0].release_known if sources else None,

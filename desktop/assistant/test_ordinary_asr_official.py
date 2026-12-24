@@ -50,10 +50,10 @@ class OfficialReceiver(BaseHTTPRequestHandler):
 
 @unittest.skipUnless(shutil.which("openssl"),"owned TLS fixture requires openssl")
 class OfficialSkeleton(unittest.TestCase):
-    def prepare(self,*,preview=False,real=True,respond=None):
+    def prepare(self,*,preview=False,real=True,respond=None,profile="short"):
         self.owner=object()
-        self.a=(OrdinaryAudioApproval(_NATIVE_MINT,self.owner,SYNTHETIC,prefix_allowed=preview)
-                if real else fixture_approval(self.owner,prefix_allowed=preview))
+        self.a=(OrdinaryAudioApproval(_NATIVE_MINT,self.owner,SYNTHETIC,prefix_allowed=preview,profile=profile)
+                if real else fixture_approval(self.owner,prefix_allowed=preview,profile=profile))
         self.dsh=self.a.make_dsh_access(self.owner) if real else None
         if self.dsh is not None:self.addCleanup(self.dsh.retire_batch)
         self.source,self.proof,self.current_proof,self.current_snapshot=synthetic_source(self,self.a,self.owner)
@@ -170,6 +170,25 @@ class OfficialSkeleton(unittest.TestCase):
         f=fake_snapshot(self.proof);self.current_snapshot[0]=f
         self.assertIsNone(a.send_snapshot(self.owner,f));self.assertEqual(self.plans,[])
         self.assertEqual(self.srv.calls,0)
+
+    def test_actual_long_profile_wire_exact_666_final_and_34_prefix_cap(self):
+        self.prepare(preview=True,profile="long");a=self.access()
+        p=fake_snapshot(self.proof,34,complete=False);self.current_snapshot[0]=p
+        c=a.send_snapshot(self.owner,p);self.assertTrue(a.caption_current(self.owner,c))
+        f=fake_snapshot(self.proof,666);self.current_snapshot[0]=f
+        self.assertIsNone(a.send_snapshot(self.owner,f));candidate=a.take_final(self.owner)
+        self.assertTrue(candidate.final);self.assertTrue(a.candidate_current(self.owner,candidate))
+        self.assertEqual(self.srv.received,[p.pcm,f.pcm])
+        self.assertEqual((a.report()["attempts"],a.report()["validated"],a.report()["uploadFrames"],
+                          a.report()["roundedUploadSeconds"],a.report()["postAttempts"]),(2,2,700,22,2))
+        self.assertIsNone(a.take_final(self.owner));self.assertIsNone(a.send_snapshot(self.owner,f))
+
+    def test_oversized_old_short_or_long_snapshot_never_connects(self):
+        for profile,n in (("short",666),("long",667)):
+            self.prepare(profile=profile);a=self.access()
+            f=fake_snapshot(self.proof,n);self.current_snapshot[0]=f
+            self.assertIsNone(a.send_snapshot(self.owner,f))
+            self.assertEqual(self.plans,[]);self.assertEqual(self.srv.calls,0)
 
     def test_known_revocation_while_owned_response_held_no_candidate(self):
         self.prepare(respond=lambda h,n:local.response(h,n,partial=True));a=self.access()

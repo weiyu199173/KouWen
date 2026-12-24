@@ -68,6 +68,14 @@ class ContinuousFixtureSession:
             audio_real=audio_approval.real
             if audio_real and not audio_approval.native_current(audio_owner):
                 raise ValueError('native audio consent required')
+            # Only the separately chosen direct LONG native scope may have
+            # a longer local recording ceiling. A generic seconds setting,
+            # old short approval, or old local wake/ASR mode cannot acquire it.
+            if (audio_approval.profile not in ("short","long")
+                    or audio_approval.capture_seconds!=(60. if audio_approval.profile=="long" else 30.)
+                    or type(capture_seconds) not in (int,float) or not isfinite(capture_seconds)
+                    or not 0<capture_seconds<=audio_approval.capture_seconds):
+                raise ValueError('exact direct audio recording ceiling required')
         if (any(type(flag) is not bool for flag in (natural_dsh,natural_team,natural_scope_request))
                 or sum((natural_dsh,natural_team,natural_scope_request))>1):
             raise ValueError('invalid natural DSH mode')
@@ -87,8 +95,10 @@ class ContinuousFixtureSession:
                 or idle_seconds is None and idle_standby_source is not None
                 or type(capture_seconds) not in (int,float) or not isfinite(capture_seconds)
                 or not 0<capture_seconds<=_CAPTURE_SECONDS and not
-                   ((local_only or natural_voice) and kws_ready and idle_seconds is not None
+                   (((local_only or natural_voice) and kws_ready and idle_seconds is not None
                     and _CAPTURE_SECONDS<capture_seconds<=LOCAL_WAKE_PREVIEW_LIMIT)
+                    or (audio_approval is not None and audio_approval.profile=="long"
+                        and _CAPTURE_SECONDS<capture_seconds<=audio_approval.capture_seconds==60.))
                 or (evidence=='ordered_pcm')!=(callable(ordered_scope_current))
                 or host._pet_preview._platform is not None
                 or (decide is not None and not callable(decide))
@@ -140,6 +150,7 @@ class ContinuousFixtureSession:
         self._ordinary_audio,self._ordinary_owner=audio_approval,audio_owner
         self._ordinary_real=audio_real
         self._ordinary_partial=None
+        self._ordinary_feedback_origin=self._ordinary_feedback_ms=self._ordinary_feedback_kind=None
         self._capture_seconds=capture_seconds
         self._idle_seconds,self._idle_standby_source=idle_seconds,idle_standby_source
         self._idle_due=None;self._acoustic_wakes=0;self._idle_returns=0
@@ -219,6 +230,8 @@ class ContinuousFixtureSession:
             if self.natural_dsh:result['naturalAcceptedTurns']=self._natural_accepted
             if self._ordinary_audio is not None:
                 result['directOrdinaryAudio' if self._ordinary_real else 'directOrdinaryAudioFixture']=True
+                result["ordinaryTaskFeedbackElapsedMs"]=self._ordinary_feedback_ms
+                result["ordinaryTaskFeedbackKind"]=self._ordinary_feedback_kind
             if self.natural_team:result.update(teamBatchExhausted=not self._bounded_available(),teamRejectedTurns=self._bounded_rejections)
             if self.natural_scope_request:result.update(scopeRequestBatchExhausted=not self._bounded_available(),scopeRequestRejectedTurns=self._bounded_rejections)
         # No stale local caption from another actual source/utterance. Never
@@ -285,7 +298,10 @@ class ContinuousFixtureSession:
             if self._ordinary_real:
                 if not requested:hint='本机未监听。本人开启已确认本次普通云语音直开；无电脑操作。'
                 elif not opened:hint='正在打开本次普通云听写麦克风。'
-                elif awake:hint='本次直接云听写，须等待实际安静门和声源就绪；看到正在聆听再说一句。仅本次批准的音频和文字，无电脑操作。'
+                elif awake:
+                    hint=('本次长句云听写，看到正在聆听后自然说一句；1.5秒安静后自动结句，无需手动发送。仅本次批准的声音和文字，无电脑操作。'
+                          if self._ordinary_audio.profile=="long" else
+                          '本次直接云听写，须等待实际安静门和声源就绪；看到正在聆听再说一句。仅本次批准的音频和文字，无电脑操作。')
                 else:hint='本次直开委托已停止；不会自动提交新语段，请关闭麦克风。'
             else:
                 if not requested:hint='本机未监听。本人开启本次虚构普通云语音直开；无真实服务或电脑操作。'
@@ -683,12 +699,26 @@ class ContinuousFixtureSession:
             else:self.withdraw()  # local veto already set, uncertain source cannot resume
         return committed
 
+    def _ordinary_observe_feedback_from(self,approval,owner,origin):
+        """One content-free same-worker relative timing origin; no authority."""
+        if type(origin) not in (float,int) or not isfinite(origin):return False
+        with self._lock:
+            if (self._ordinary_audio is not approval or self._ordinary_owner is not owner
+                    or self._ordinary_feedback_origin is not None or self._retired or self._requested
+                    or not 0<=self._clock()-origin<=1):return False
+            self._ordinary_feedback_origin=origin;return True
+
     def natural_completed(self,task,answered):
         """Accepted terminal text result, not proof of an external effect."""
         with self._lock:
             if (type(answered) is not bool or not self.natural_voice or self._task is not task or self._retired
                     or self.host._dsh_task is not task or not self._awake):return
             self._natural_replies+=int(answered);self._natural_failures+=int(not answered)
+            if self._ordinary_feedback_origin is not None and self._ordinary_feedback_ms is None:
+                elapsed=int((self._clock()-self._ordinary_feedback_origin)*1000)
+                if 0<=elapsed<=180000:
+                    self._ordinary_feedback_ms=elapsed
+                    self._ordinary_feedback_kind="reply" if answered else "failure"
             if self._bounded_fixture:self._bounded_terminal=task
             self._completed_natural=(task,self._turn);self._wake.set()
 

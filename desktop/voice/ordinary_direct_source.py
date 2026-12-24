@@ -10,8 +10,34 @@ from desktop.assistant.ordinary_audio_consent import DirectAudioSnapshot
 
 class _DirectCaptureCancel:
     """Keep driver-facing cancellation nonblocking, including pre-start veto."""
-    def __init__(self,event,approval,owner):
+    def __init__(self,event,approval,owner,*,source=None,token=None,deadline=None):
         self._event,self._approval,self._owner=event,approval,owner
+        self._source,self._token,self._deadline=source,token,deadline
+
+    def _claim_long_capture(self,seconds,deadline):
+        # Only the actual original reserved source's own first reader
+        # thread can consume its exact long direct device opening. No
+        # arbitrary seconds/boolean, HTTP/UI, old local wake or driver
+        # permission can promote this. A later read remains Event-based.
+        from .continuous import ContinuousSpeechSource
+        from .mic import ORDINARY_LONG_CAPTURE_LIMIT
+        from desktop.assistant.ordinary_audio_consent import OrdinaryAudioApproval
+        import threading,time
+        s,a=self._source,self._approval
+        if type(s) is not ContinuousSpeechSource or type(a) is not OrdinaryAudioApproval:return False
+        with s._cond:
+            if (s._reader is not threading.current_thread() or s._ordinary_capture_started
+                    or s._capture is not None or s._ordinary_approval is not a or s._ordinary_owner is not self._owner
+                    or s._token is not self._token or self._token is None or s._cancel is not self._event
+                    or s._ordinary_profile!="long" or a.profile!="long" or a.capture_seconds!=ORDINARY_LONG_CAPTURE_LIMIT
+                    or a._source is not s or not s._ordinary_current()
+                    or type(seconds) not in (int,float) or not 0<seconds<=ORDINARY_LONG_CAPTURE_LIMIT
+                    or type(deadline) not in (int,float) or s._deadline!=deadline or self._deadline!=deadline
+                    or not time.monotonic()<deadline<=min(a.deadline,time.monotonic()+seconds)
+                    or self.is_set()):
+                return False
+            s._ordinary_capture_started=True
+            return True
 
     def is_set(self):
         return self._event.is_set() or self._approval.capture_cancelled(self._owner)
@@ -84,7 +110,10 @@ class _DirectAudioLane(OrderedAudioFixture):
 
     def _snapshot_bounds_locked(self,ordinal,complete,first,last,count,max_frames):
         if self._completed or not complete and not self._proof.approval.prefix_allowed:return False
-        return (super()._snapshot_bounds_locked(ordinal,complete,first,last,count,max_frames)
+        approval=self._proof.approval
+        if approval.profile=="long" and not complete and count!=approval.max_prefix_frames:return False
+        limit=min(max_frames,approval.max_segment_frames if complete else approval.max_prefix_frames)
+        return (super()._snapshot_bounds_locked(ordinal,complete,first,last,count,limit)
                 and self._reason is None and first.sequence>self._proof.quiet_floor
                 and first.support_first>=self._proof.quiet_floor)
 

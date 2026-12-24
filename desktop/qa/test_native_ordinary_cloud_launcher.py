@@ -38,6 +38,17 @@ class OrdinaryLauncher(unittest.TestCase):
               redirect_stdout(io.StringIO())):
             self.assertEqual(launcher.main(["--confirmed-ordinary-raw-audio-preview"]),2)
 
+    def test_long_is_a_distinct_explicit_native_choice_not_old_default(self):
+        with (patch("desktop.qa.native_continuous_local_recognition.memory_root",return_value="/synthetic"),
+              patch("desktop.qa.native_continuous_dsh._check_runtime"),patch("resource.setrlimit"),
+              patch.object(launcher,"_check_direct_gate"),patch.object(launcher,"_run_preview",return_value=2) as preview):
+            self.assertEqual(launcher.main(["--confirmed-ordinary-raw-audio-preview"]),2)
+            preview.assert_called_once_with(None,"/synthetic",profile="short");preview.reset_mock()
+            self.assertEqual(launcher.main(["--confirmed-ordinary-long-raw-audio-preview"]),2)
+            preview.assert_called_once_with(None,"/synthetic",profile="long")
+        with redirect_stderr(io.StringIO()),self.assertRaises(SystemExit):
+            launcher.main(["--confirmed-ordinary-raw-audio-preview","--confirmed-ordinary-long-raw-audio-preview"])
+
     def test_original_native_backend_prepared_before_gi_import_or_risk_dialog(self):
         order=[]
         class Repository(ModuleType):
@@ -49,7 +60,7 @@ class OrdinaryLauncher(unittest.TestCase):
                 raise AttributeError(name)
         def prepare():
             order.append("prepare_native");return object()
-        def cancel(_):
+        def cancel(_,**kw):
             order.append("risk_cancel");return None
         gi=ModuleType("gi");gi.__path__=[]
         with (patch.dict(sys.modules,{"gi":gi,"gi.repository":Repository("gi.repository")}),

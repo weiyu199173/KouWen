@@ -16,7 +16,7 @@ from desktop.assistant.ordinary_asr_official import OfficialAsrAccess,OrdinaryAu
 
 _TIMING_MARKS=("proof_taken","proof_bound","prefix_taken","prefix_returned","prefix_caption",
                "final_taken","final_returned","host_handoff","host_accepted","failure","exit")
-_READER_STAGES=frozenset(("not_open","waiting_quiet","ready","speech","waiting_tail","discarding"))
+_READER_STAGES=frozenset(("not_open","waiting_quiet","ready","speech","waiting_tail","discarding","direct_sealed"))
 _DIRECT_RETIRE_KINDS=frozenset(("new_onset_after_prefix","new_onset_after_final",
     "incomplete_after_prefix","source_changed","source_unknown","frame_invalid",
     "sequence_changed","expired","withdrawn","backpressure"))
@@ -41,8 +41,11 @@ def _ordinary_source_diagnostic(source):
     result["directLaneRetireKind"]=_observed_reason(raw.get("directLaneRetireKind"),_DIRECT_RETIRE_KINDS)
     for name in _DIRECT_FLAGS:
         result[name]=raw.get(name) if type(raw.get(name)) is bool else None
-    elapsed=raw.get("sourceElapsedMs")
-    result["sourceElapsedMs"]=elapsed if type(elapsed) is int and 0<=elapsed<=180000 else None
+    for name in ("sourceElapsedMs","lastVoicedElapsedMs","hardFinalPublishedElapsedMs"):
+        elapsed=raw.get(name)
+        result[name]=elapsed if type(elapsed) is int and 0<=elapsed<=180000 else None
+    result["hardFinalQuietFrames"]=_observed_count(raw.get("hardFinalQuietFrames"))
+    result["directProfile"]=_observed_reason(raw.get("directProfile"),frozenset(("short","long")))
     return result
 
 
@@ -73,6 +76,8 @@ class OrdinaryAudioWorker:
         with self._lock:
             if self._stop.is_set() or self._worker is not None:return False
             self._started_at=time.monotonic();self._stage="waiting_proof"
+            if self._session._ordinary_observe_feedback_from(self._approval,self._owner,self._started_at) is not True:
+                return False
             self._worker=Thread(target=self._run,name="kw-direct-ordinary-audio-owner",daemon=True)
             self._worker.start()
             return True
@@ -194,7 +199,10 @@ class OrdinaryAudioWorker:
             failed=self._failure;worker=self._worker
             stage,failure_stage,exit_reason=self._stage,self._failure_stage,self._exit_reason
             failure_source=self._failure_source;times=dict(self._times)
-        return {"source_proof_bound":bound,"asr_created":access is not None,
+        return {"profile":self._approval.profile,"max_segment_frames":self._approval.max_segment_frames,
+                "silence_frames":self._approval.silence_frames,"capture_seconds":self._approval.capture_seconds,
+                "max_rounded_audio_seconds":self._approval.max_rounded_seconds,
+                "source_proof_bound":bound,"asr_created":access is not None,
                 "complete_handed_to_original_host":handed,"audio_worker_failure":failed,
                 "worker_stage":stage,"failure_stage":failure_stage,"worker_exit_reason":exit_reason,
                 "worker_stage_elapsed_ms":times,"source_at_first_failure":failure_source,
@@ -212,6 +220,10 @@ def _summary(access,session,source,worker,*,returned,joined,groups_reaped,worker
         local_source_diagnostic=_ordinary_source_diagnostic(source),
         raw_audio_post_attempts=0 if report is None else report["postAttempts"],
         host_accepted_turns=state["naturalAcceptedTurns"],host_accepted_replies=state["naturalReplies"],
+        host_feedback_elapsed_ms=(state.get("ordinaryTaskFeedbackElapsedMs")
+            if type(state.get("ordinaryTaskFeedbackElapsedMs")) is int
+            and 0<=state["ordinaryTaskFeedbackElapsedMs"]<=180000 else None),
+        host_feedback_kind=(state.get("ordinaryTaskFeedbackKind") if state.get("ordinaryTaskFeedbackKind") in ("reply","failure") else None),
         host_failed_replies=state["naturalFailures"],real_model_wire=access.report(),
         termination_diagnostics=access.termination_diagnostics(),screen=0,input=0)
 
@@ -240,7 +252,7 @@ def _run_window(runner,server,deadline,Gtk,GLib):
         if GLib.MainContext.default().find_source_by_id(end):GLib.source_remove(end)
 
 
-def _run_preview(node_root,root):
+def _run_preview(node_root,root,*,profile="short"):
     # Import real native controls only for the explicitly chosen new flag.
     import json,os
     from pathlib import Path
@@ -257,8 +269,9 @@ def _run_preview(node_root,root):
     runner=_prepare_native()
     from gi.repository import Gtk,GLib
     owner=object()
-    approval=present_native_audio_approval(owner)
-    if type(approval) is not OrdinaryAudioApproval or approval.real is not True or not approval.is_current(owner):
+    approval=present_native_audio_approval(owner,profile=profile)
+    if (type(approval) is not OrdinaryAudioApproval or approval.real is not True
+            or approval.profile!=profile or not approval.is_current(owner)):
         print("未同意本次新声音范围或未输入有效本机密钥。未开麦、未调用 API。",flush=True)
         return 2
     try:
@@ -336,6 +349,8 @@ def main(argv=None):
     selection.add_argument("--check-assets",action="store_true",help="no window, key, microphone or API")
     selection.add_argument("--confirmed-ordinary-raw-audio-preview",action="store_true",
                            help="only after separate user's authorization of this new one-sentence raw-audio QA")
+    selection.add_argument("--confirmed-ordinary-long-raw-audio-preview",action="store_true",
+                           help="only after separate actual authorization of the longer direct audio scope")
     a=p.parse_args(argv)
     if sys.platform!="linux":return 2
     try:
@@ -345,7 +360,7 @@ def main(argv=None):
         if a.check_assets:
             print(json.dumps(dict(locked_runtime=True,private_tmpfs=True,direct_source_gate=True,local_asr=0,local_kws=0,
                                   window=0,mic=0,api=0,screen=0,input=0)));return 0
-        return _run_preview(a.node_root,root)
+        return _run_preview(a.node_root,root,profile="long" if a.confirmed_ordinary_long_raw_audio_preview else "short")
     except Exception:
         # No details from credentials, provider, local source or user data.
         print("本次普通云端语音测试未确认完成；没有自动重试。请核对本机状态与实际回执。",flush=True)

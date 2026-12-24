@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from .ordinary_audio_consent import (
     OrdinaryAudioApproval,DirectAudioSourceProof,DirectAudioSnapshot,
-    fixture_approval,_present,_FIXTURE_MINT,_FIXTURE_KEY,_NATIVE_MINT,RISK_TEXT,
+    fixture_approval,_present,_FIXTURE_MINT,_FIXTURE_KEY,_NATIVE_MINT,RISK_TEXT,LONG_RISK_TEXT,
 )
 from desktop.voice.continuous import ContinuousSpeechSource,OrderedSpeechMark
 from desktop.voice.mic import SequenceScope
@@ -147,6 +147,27 @@ class DirectConsent(unittest.TestCase):
         self.assertEqual(access.report()["messages_attempted"],0)
         self.assertTrue(a.veto(owner));self.assertFalse(a.dsh_current(owner,access))
         a.revoke(owner);self.assertTrue(access._closed)
+
+    def test_explicit_long_profile_preserves_short_limits_and_exact_prefix(self):
+        owner=object()
+        short=fixture_approval(owner,prefix_allowed=True)
+        self.assertEqual((short.profile,short.capture_seconds,short.max_segment_frames,short.silence_frames,
+                          short.max_prefix_frames,short.max_upload_frames,short.max_rounded_seconds),
+                         ("short",30,245,30,245,490,16))
+        ui=FakeGtk(accept=True,prefix=True)
+        long=_present(ui,owner,_FIXTURE_MINT,profile="long")
+        self.assertEqual((long.profile,long.capture_seconds,long.max_segment_frames,long.silence_frames,
+                          long.max_prefix_frames,long.max_upload_frames,long.max_rounded_seconds),
+                         ("long",60,666,50,34,700,22))
+        self.assertFalse(long.real)
+        self.assertIsNone(_present(FakeGtk(accept=False),owner,_FIXTURE_MINT,profile="long"))
+        for phrase in ("19.98秒","1.5秒","60秒","22秒","不需手动发送","麦克风仍可能在本机采音","后续声音不形成语段、不上传"):
+            self.assertIn(phrase,LONG_RISK_TEXT)
+        s,p,_,snap=synthetic_source(self,long,owner)
+        self.assertTrue(long.reserve_source(owner,s));g=long.bind_capture(owner,p);self.assertIsNotNone(g)
+        for n,complete,valid in ((34,False,True),(35,False,False),(666,True,True),(667,True,False)):
+            val=fake_snapshot(p,n,complete=complete);snap[0]=val
+            self.assertIs(long.snapshot_current(owner,g,val),valid)
 
     def test_direct_expiry_cannot_be_renewed_or_reissue_key(self):
         owner=object();a=fixture_approval(owner)

@@ -24,7 +24,7 @@
   const directOrdinaryReady=row=>directOrdinaryMode(row)&&row.requested===true&&row.sourceOpened===true&&
     row.awake===true&&row.listening===true&&row.localDiagnostic?.ordinaryCaptureBound===true&&
     row.localDiagnostic.gatePending===false&&row.localDiagnostic.retireReason==null&&
-    Number.isSafeInteger(row.remainingSeconds)&&row.remainingSeconds>0&&row.remainingSeconds<=30;
+    Number.isSafeInteger(row.remainingSeconds)&&row.remainingSeconds>0&&row.remainingSeconds<=(row.localDiagnostic.directProfile==='long'?60:30);
   function localRecognitionStage(row,voiceTeam=false,voiceScope=false){
     if(directOrdinaryMark(row)){
       if(!directOrdinaryMode(row))return null;
@@ -52,10 +52,12 @@
         if(!directOrdinaryReady(row))return {chip:'麦已开·待就绪',guide:'请保持安静，等待声源就绪。'};
         if(row.status==='delegated_text')return {chip:'任务进行中',guide:'本次完整语句已绑定原DSH。'};
         if(row.status==='reply')return {chip:'本次已答复',guide:'本次直开仅允许一项文字委托。'};
+        if(row.localDiagnostic.directProfile==='long'&&row.localDiagnostic.directFinalPublished===true)
+          return {chip:'语音已收·处理中',guide:'已收本次完整语段，等待云端识别与原委托；麦克风仍开启，后续声音不形成语段、不上传，关麦可撤回。'};
         if(row.transcriptKind==='partial'&&typeof row.transcript==='string')return {chip:'临时转写',guide:'临时文字，尚未提交委托。'};
         if(row.status==='incomplete')return {chip:'本句未完成',guide:'未提交文字委托。'};
         if(row.status==='batch_exhausted')return {chip:'本批额度已到',guide:'不再提交新语段。'};
-        return {chip:'正在聆听',guide:'现在可以说一句话，说完停顿约1秒。'};
+        return {chip:'正在聆听',guide:row.localDiagnostic.directProfile==='long'?'现在可以说一句自然语段，说完停顿约1.5秒。':'现在可以说一句话，说完停顿约1秒。'};
       }
       return {chip:'未开麦',guide:'请本人开启本次已确认的直开听写。'};
     }
@@ -812,6 +814,8 @@
        d.retireReason!=null||s.receiptCurrent===true||s.replyRefreshPending===true)
       return {attention:'',caption:false};
     if(directOrdinaryMark(r)&&!directOrdinaryReady(r))return {attention:'',caption:false};
+    if(directOrdinaryMode(r)&&d.directProfile==='long'&&d.directFinalPublished===true)
+      return {attention:'',caption:['speech_onset','speech_paused','delegated_text','reply','clarify'].includes(r.status)};
     if(r.awake===false&&v.stage==='wake'&&['standby','stopped'].includes(r.status))
       return {attention:'standby',caption:false};
     if(r.awake!==true||v.stage!=='instruction'||d.gatePending||d.validFrames===0)

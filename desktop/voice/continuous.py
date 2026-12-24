@@ -16,7 +16,7 @@ from .controller import FOLLOW_SILENT_END, MAX_FRAMES, MIN_VOICED, SILENT_END, v
 from .kws_policy import decide_wake
 from .local_asr import MAX_TEXT_CHARS
 from .ordered_audio_fixture import OrderedAudioFixture,MIN_FIXTURE_PREFIX_FRAMES
-from .mic import (Capture, MicrophoneSessionExpired, MicrophoneTeardownError, SESSION_LIMIT, LOCAL_WAKE_PREVIEW_LIMIT,
+from .mic import (ORDINARY_LONG_CAPTURE_LIMIT,Capture, MicrophoneSessionExpired, MicrophoneTeardownError, SESSION_LIMIT, LOCAL_WAKE_PREVIEW_LIMIT,
                   TimedFrame, SequenceFrame, SequenceScope, MicError, CAPTURE_FAILURE_KINDS)
 
 _FRAME_STALL = 1.0  # no fabricated silence or endless invisible failure
@@ -43,7 +43,10 @@ class _Final:
 
 class _Utterance:
     """Existing followup gate and pre/terminal PCM, with original frame support."""
-    def __init__(self):
+    def __init__(self, *, max_frames=MAX_FRAMES, quiet_end=FOLLOW_SILENT_END, trim_limit_tail=False):
+        self.max_frames=max_frames
+        self.quiet_end=quiet_end
+        self.trim_limit_tail=trim_limit_tail
         self.pre = deque(maxlen=5)
         self.frames = []
         self.voiced = self.quiet = 0
@@ -66,7 +69,7 @@ class _Utterance:
             self.pre.clear()
         self.quiet = 0 if loud else self.quiet + 1
         if self.discard:
-            if self.quiet >= FOLLOW_SILENT_END:
+            if self.quiet >= self.quiet_end:
                 self.clear()
             return None
         self.frames.append(frame)
@@ -74,13 +77,18 @@ class _Utterance:
         # As in the original whole-final gate, do not include unbounded
         # settling silence. An interior pause counts again if speech resumes.
         size = len(self.frames) - max(0, self.quiet-SILENT_END)
-        if size > MAX_FRAMES:
+        # The new long mode may use only part of its true terminal quiet
+        # at the upload cap. If speech resumes, every intervening frame
+        # again belongs to the same original retained segment.
+        effective_size=len(self.frames)-self.quiet if self.trim_limit_tail else size
+        if effective_size > self.max_frames:
             self.frames.clear()
             self.voiced = 0
             self.discard = True
             return ("too_long", None)
-        if self.quiet < FOLLOW_SILENT_END:
+        if self.quiet < self.quiet_end:
             return None
+        if self.trim_limit_tail:size=min(size,self.max_frames)
         frames = self.frames[:size]
         result = ("final", frames) if self.voiced >= MIN_VOICED else ("short", None)
         self.clear()
@@ -105,6 +113,11 @@ class ContinuousSpeechSource:
                  start_capture=Capture.start, clock=time.monotonic, read_mode="timed", chat_only=False, diagnostics=False, local_wake_preview=False,ordinary_audio=None):
         approval=owner=direct_dsh=None
         direct_real=False
+        direct_profile="short"
+        direct_seconds=SESSION_LIMIT
+        direct_frames=MAX_FRAMES
+        direct_quiet=FOLLOW_SILENT_END
+        direct_prefix=MAX_FRAMES
         if ordinary_audio is not None:
             from desktop.assistant.ordinary_audio_consent import OrdinaryAudioApproval
             if (type(ordinary_audio) is not tuple or len(ordinary_audio) not in (2,3)
@@ -114,6 +127,14 @@ class ContinuousSpeechSource:
                     or decode is not None or detect_wake is not None or on_wake is not None or clock is not time.monotonic):
                 raise ValueError("explicit direct source required")
             approval,owner=ordinary_audio[:2]
+            # Exact typed consent determines the sole new long profile.
+            # No user/renderer argument chooses endpoint parameters.
+            direct_profile=approval.profile
+            params=(approval.capture_seconds,approval.max_segment_frames,approval.silence_frames,approval.max_prefix_frames)
+            if (direct_profile=="long" and params==(ORDINARY_LONG_CAPTURE_LIMIT,666,50,34)):
+                direct_seconds,direct_frames,direct_quiet,direct_prefix=params
+            elif direct_profile!="short" or params!=(SESSION_LIMIT,MAX_FRAMES,FOLLOW_SILENT_END,MAX_FRAMES):
+                raise ValueError("exact direct audio profile required")
             direct_real=approval.real
             if direct_real:
                 if (len(ordinary_audio)!=3 or not approval.native_current(owner)
@@ -140,6 +161,12 @@ class ContinuousSpeechSource:
         self._local_wake_preview=local_wake_preview
         self._ordinary_approval,self._ordinary_owner=approval,owner
         self._ordinary_real,self._ordinary_dsh=direct_real,direct_dsh
+        self._ordinary_profile=direct_profile
+        self._ordinary_capture_seconds=direct_seconds
+        self._ordinary_max_frames=direct_frames
+        self._ordinary_quiet_end=direct_quiet
+        self._ordinary_prefix_frames=direct_prefix
+        self._ordinary_capture_started=False
         self._ordinary_attended=False
         self._ordinary_proof=self._ordinary_lane=None
         self._ordinary_proof_taken=False
@@ -176,6 +203,16 @@ class ContinuousSpeechSource:
             decodeStarted=0,decodeAccepted=0,decodeActive=False,incompleteCount=0,
             incompleteReason=None,readerStage="not_open",retireReason=None,captureFailureKind=None) if diagnostics else None)
 
+    def _direct_elapsed_ms(self,now):
+        # Diagnostic only. Use the already observed receipt clock, not a
+        # separate probe or a claim about physical sample/voice times.
+        try:
+            elapsed=now-self._ordinary_started_at
+            if math.isfinite(elapsed) and elapsed>=0:
+                return min(int(self._ordinary_capture_seconds*1000),int(elapsed*1000))
+        except Exception:pass
+        return None
+
     def diagnostic_view(self):
         with self._cond:
             if self._diagnostic is None:return None
@@ -183,6 +220,10 @@ class ContinuousSpeechSource:
             if self._ordinary_approval is not None:
                 proof=self._ordinary_proof
                 result["sourceElapsedMs"]=self._ordinary_elapsed_ms
+                result["directProfile"]=self._ordinary_profile
+                if self._ordinary_profile=="long":
+                    for key in ("lastVoicedElapsedMs","hardFinalPublishedElapsedMs","hardFinalQuietFrames"):
+                        result.setdefault(key,None)
                 result.update(self._ordinary_lane._diagnostic_locked() if self._ordinary_lane is not None else
                     dict(directLaneRetireKind=None,directPrefixPublished=False,directFinalPublished=False,
                          directPrefixTaken=False,directFinalTaken=False))
@@ -206,7 +247,8 @@ class ContinuousSpeechSource:
 
     def start(self, *, authorized, seconds=SESSION_LIMIT, deadline=None):
         if (authorized is not True or type(seconds) not in (int,float)
-                or not math.isfinite(seconds) or not 0<seconds<=(LOCAL_WAKE_PREVIEW_LIMIT if self._local_wake_preview else SESSION_LIMIT)
+                or not math.isfinite(seconds) or not 0<seconds<=(self._ordinary_capture_seconds if self._ordinary_approval is not None
+                         else LOCAL_WAKE_PREVIEW_LIMIT if self._local_wake_preview else SESSION_LIMIT)
                 or deadline is not None and (type(deadline) not in (int,float) or not math.isfinite(deadline))):
             return None
         now=self._clock()
@@ -252,6 +294,9 @@ class ContinuousSpeechSource:
         try:
             a,owner=self._ordinary_approval,self._ordinary_owner
             return (a.real is self._ordinary_real and a.is_current(owner) is True
+                    and a.profile==self._ordinary_profile and
+                    (a.capture_seconds,a.max_segment_frames,a.silence_frames,a.max_prefix_frames)==
+                    (self._ordinary_capture_seconds,self._ordinary_max_frames,self._ordinary_quiet_end,self._ordinary_prefix_frames)
                     and (not self._ordinary_real or a.native_current(owner) is True
                          and a.dsh_current(owner,self._ordinary_dsh) is True))
         except Exception:return False
@@ -438,10 +483,7 @@ class ContinuousSpeechSource:
                 # Aggregate elapsed duration from the actual one-use source
                 # start, capped at its original maximum. Do not publish any
                 # absolute clock or pretend this is physical sample time.
-                try:
-                    elapsed=self._clock()-self._ordinary_started_at
-                    if math.isfinite(elapsed) and elapsed>=0:
-                        self._ordinary_elapsed_ms=min(int(SESSION_LIMIT*1000),int(elapsed*1000))
+                try:self._ordinary_elapsed_ms=self._direct_elapsed_ms(self._clock())
                 except Exception:pass
             if self._diagnostic is not None:self._diagnostic["retireReason"]=reason
             self._cancel.set()
@@ -503,7 +545,9 @@ class ContinuousSpeechSource:
     def _read_loop(self, seconds):
         capture=None
         closed=True
-        segment=_Utterance()
+        long=self._ordinary_approval is not None and self._ordinary_profile=="long"
+        segment=_Utterance(max_frames=self._ordinary_max_frames,quiet_end=self._ordinary_quiet_end,
+                           trim_limit_tail=long) if long else _Utterance()
         epoch=-1
         quiet_gate=0
         reset=False
@@ -517,7 +561,8 @@ class ContinuousSpeechSource:
             args=dict(authorized=True,cancelled=self._cancel,seconds=seconds,request_deadline=self._deadline)
             if self._ordinary_approval is not None:
                 from .ordinary_direct_source import _DirectCaptureCancel
-                args["cancelled"]=_DirectCaptureCancel(self._cancel,self._ordinary_approval,self._ordinary_owner)
+                args["cancelled"]=_DirectCaptureCancel(self._cancel,self._ordinary_approval,self._ordinary_owner,
+                    source=self,token=self._token,deadline=self._deadline)
             if self._local_wake_preview:args["local_ordered_wake"]=True
             capture=self._start_capture(**args)
             if type(capture) is not Capture:raise TypeError("audited source required")
@@ -588,6 +633,18 @@ class ContinuousSpeechSource:
                             continue
                         if self._ordinary_approval is not None and not self._awake:
                             segment.clear();continue
+                        if long and self._ordinary_lane is not None and self._ordinary_lane._completed:
+                            # Hard-sealed single utterance. Read only to retain
+                            # device health/withdrawal; discard all later PCM,
+                            # no new ordinal/intent, no second ASR admission.
+                            # The exact selected final and its original proof
+                            # remain current until explicit veto/real fault.
+                            if d is not None:d["readerStage"]="direct_sealed"
+                            continue
+                        if long and d is not None and loud and not segment.discard:
+                            # Host receive elapsed only, never ADC or audio
+                            # content. Later sound after hard seal is excluded.
+                            d["lastVoicedElapsedMs"]=self._direct_elapsed_ms(now)
                         if loud and segment.ordinal is None and not segment.discard:
                             self._ordinal+=1
                             segment.ordinal=self._latest=self._ordinal
@@ -623,14 +680,15 @@ class ContinuousSpeechSource:
                     if (ordinal is not None and segment.voiced>=MIN_VOICED
                             and (self._ordinary_approval is not None or self._fixture_snapshot_epoch==epoch)):
                         count=len(segment.frames)-max(0,segment.quiet-SILENT_END)
-                        if count>=MIN_FIXTURE_PREFIX_FRAMES:
+                        if (count==self._ordinary_prefix_frames if long else count>=MIN_FIXTURE_PREFIX_FRAMES):
                             with self._cond:
                                 lane=self._selected_audio_lane()
                                 if lane is not None and self._current_locked(self._token,ordinal,epoch):
                                     try:
                                         first,last=segment.frames[0],segment.frames[count-1]
-                                        if lane._snapshot_bounds_locked(ordinal,False,first,last,count,MAX_FRAMES):
-                                            lane._publish_snapshot_locked(ordinal,False,first,last,count,MAX_FRAMES,
+                                        limit=self._ordinary_prefix_frames if long else MAX_FRAMES
+                                        if lane._snapshot_bounds_locked(ordinal,False,first,last,count,limit):
+                                            lane._publish_snapshot_locked(ordinal,False,first,last,count,limit,
                                                 OrderedSpeechMark(scope,first.support_first),
                                                 OrderedSpeechMark(scope,last.support_last+1),
                                                 b"".join(f.pcm for f in segment.frames[:count]))
@@ -656,9 +714,13 @@ class ContinuousSpeechSource:
                             accepted=False
                             if lane is not None:
                                 try:accepted=lane._publish_snapshot_locked(ordinal,True,frames[0],frames[-1],
-                                        len(frames),MAX_FRAMES,job.start,job.end,job.pcm)
+                                        len(frames),self._ordinary_max_frames if long else MAX_FRAMES,job.start,job.end,job.pcm)
                                 except Exception:lane._retire_locked("source_unknown")
                             if not accepted and lane is not None:lane._retire_locked("frame_invalid")
+                            if long and accepted and self._diagnostic is not None:
+                                self._diagnostic["hardFinalPublishedElapsedMs"]=self._direct_elapsed_ms(now)
+                                self._diagnostic["hardFinalQuietFrames"]=self._diagnostic["consecutiveQuiet"]
+                                self._diagnostic["readerStage"]="direct_sealed"
                             overloaded=False
                         else:
                             overloaded=self._pending is not None
