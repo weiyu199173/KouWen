@@ -11,6 +11,7 @@ import re
 import secrets
 import threading
 import time
+import unicodedata
 from urllib.parse import urlsplit
 from .public_search_wire import PublicSearchContext,PublicSearchRelay,LocalSearchTLS
 
@@ -40,6 +41,13 @@ def local_task_label(goal):
     """Ephemeral current own-task title, with no recognizable private token."""
     if type(goal) is not str or not goal.strip():return ""
     if re.search(r'[\x00-\x1f\x7f]|(?:密码|口令|密钥|令牌|验证码|私钥|凭据|password|secret|bearer|api[ _-]?key|token|https?:|@|[A-Za-z0-9_-]{16,}|\d{8,})',goal,re.I):
+        return ""
+    # Check the whole untruncated goal; the first 20 characters can split
+    # a recognizable private path or URI. This display filter neither
+    # modifies the goal nor admits/rejects it for the model.
+    if any(unicodedata.category(c) in ("Cc","Cf","Cs","Zl","Zp") for c in goal):
+        return ""
+    if re.search(r'(?:/(?:Users|home|root|tmp|etc|var|run|mnt|media|opt|private|Volumes|srv|workspace)/|~[/\\]|[A-Za-z]:[/\\]|\\\\|[A-Za-z][A-Za-z0-9+.-]*://|www\.|localhost|127\.0\.0\.1|身份证|银行卡)',goal,re.I):
         return ""
     value=" ".join(goal.split())
     return value[:20]+("…" if len(value)>20 else "")
