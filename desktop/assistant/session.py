@@ -11,6 +11,7 @@ import re
 import sqlite3
 import unicodedata
 from datetime import datetime, timedelta, timezone
+from time import time_ns
 
 def _now(now):
     t = now if now is not None else datetime.now().astimezone()
@@ -138,6 +139,79 @@ def _schedule(when, now, use_os_zone=False):
 
 _SNOOZE_SECONDS = 5 * 60
 _MAX_SQLITE_INT = (1 << 63) - 1
+
+
+# Only observed, explicit local note mutations carry provenance. Unknown
+# legacy rows remain without metadata. Keep notes(id,body) compatible with
+# old clients and never create the side schema merely by opening a profile.
+def _note_meta_exists(db):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='note_explicit_meta'").fetchone() is not None
+
+
+def _note_meta_row(db, note_id):
+    if not _note_meta_exists(db):
+        return None
+    return db.execute("""SELECT created_at_ms,last_at_ms,last_source,recorded_revision
+                         FROM note_explicit_meta WHERE note_id=?""",(note_id,)).fetchone()
+
+
+def _ensure_note_meta(db):
+    # Must be inside the original BEGIN IMMEDIATE. executescript would
+    # implicitly commit and break the one-note/metadata/epoch transaction.
+    db.execute("""CREATE TABLE IF NOT EXISTS note_explicit_meta(
+        note_id INTEGER PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE CHECK(note_id>0),
+        created_at_ms INTEGER CHECK(created_at_ms IS NULL OR
+            (typeof(created_at_ms)='integer' AND created_at_ms>0)),
+        last_at_ms INTEGER NOT NULL CHECK(typeof(last_at_ms)='integer' AND last_at_ms>0),
+        last_source TEXT NOT NULL CHECK(last_source IN ('explicit_local_save','explicit_local_correction')),
+        recorded_revision INTEGER NOT NULL CHECK(typeof(recorded_revision)='integer' AND recorded_revision>0),
+        CHECK(last_source!='explicit_local_save' OR
+            (created_at_ms IS NOT NULL AND last_at_ms=created_at_ms AND recorded_revision=1)),
+        CHECK(last_source!='explicit_local_correction' OR created_at_ms IS NULL OR recorded_revision>=2)
+        )""")
+    # Old writers know only notes(id,body). An unobserved edit or replacement
+    # retires provenance, not the note. REPLACE may implicitly delete a
+    # *different* UNIQUE-conflicting id without running DELETE triggers.
+    # The INSERT/UPDATE triggers therefore also remove orphan metadata.
+    db.execute("""CREATE TRIGGER IF NOT EXISTS note_explicit_meta_insert AFTER INSERT ON notes
+        BEGIN DELETE FROM note_explicit_meta WHERE note_id=NEW.id OR
+            NOT EXISTS (SELECT 1 FROM notes WHERE id=note_explicit_meta.note_id); END""")
+    db.execute("""CREATE TRIGGER IF NOT EXISTS note_explicit_meta_update AFTER UPDATE OF id,body ON notes
+        WHEN OLD.id IS NOT NEW.id OR OLD.body IS NOT NEW.body
+        BEGIN DELETE FROM note_explicit_meta WHERE note_id IN (OLD.id,NEW.id) OR
+            NOT EXISTS (SELECT 1 FROM notes WHERE id=note_explicit_meta.note_id); END""")
+    db.execute("""CREATE TRIGGER IF NOT EXISTS note_explicit_meta_delete AFTER DELETE ON notes
+        BEGIN DELETE FROM note_explicit_meta WHERE note_id=OLD.id; END""")
+
+
+def _record_note_meta(db, note_id, *, previous=None, correction=False):
+    # Sample the actual local UTC wall clock at this accepted mutation,
+    # never the caller's reminder "now", note text, file mtime or model.
+    _ensure_note_meta(db)
+    ns=time_ns()
+    if type(ns) is not int or not 0 < ns//1_000_000 <= _MAX_SQLITE_INT:
+        raise ValueError("memory operation time unavailable")
+    stamp=ns//1_000_000
+    if correction:
+        # A first observed legacy correction does not establish creation or
+        # total historical revision count. Preserve the unknown as NULL.
+        created,revision=(None,1) if previous is None else (previous[0],previous[3]+1)
+        source="explicit_local_correction"
+    else:
+        created,revision,source=stamp,1,"explicit_local_save"
+    row=(created,stamp,source,revision)
+    if (db.execute("""INSERT INTO note_explicit_meta
+        (note_id,created_at_ms,last_at_ms,last_source,recorded_revision) VALUES(?,?,?,?,?)""",
+        (note_id,*row)).rowcount != 1 or _note_meta_row(db,note_id)!=row):
+        raise sqlite3.IntegrityError("memory provenance did not record")
+
+
+def _advance_memory_epoch(db, epoch):
+    # Same reference-context fence used by the original explicit note
+    # insert. A silent zero-row update must roll back the mutation too.
+    if db.execute("UPDATE chat_epoch SET epoch=epoch+1 WHERE k=1 AND epoch=?",
+                  (epoch,)).rowcount != 1:
+        raise sqlite3.IntegrityError("memory context revision did not advance")
 
 
 class UnsafeProfileLink(ValueError):
@@ -484,21 +558,25 @@ class Assistant:
                 if db.execute("SELECT count(*) FROM notes").fetchone()[0]>=64:
                     return _reply("invalid","已满 64 条记忆，请先忘掉不用的条目。")
                 cur=db.execute("INSERT INTO notes(body) VALUES(?)",(body,))
-                # A new explicit user fact changes the reference context too.
-                # Fence in-flight local replies in this same writer transaction,
-                # without erasing already committed dialogue or re-sending.
-                if db.execute("UPDATE chat_epoch SET epoch=epoch+1 WHERE k=1 AND epoch=?",
-                              (epoch,)).rowcount != 1:
-                    raise sqlite3.IntegrityError("memory context revision did not advance")
+                if (cur.rowcount != 1 or
+                        db.execute("SELECT body FROM notes WHERE id=?",(cur.lastrowid,)).fetchone()!=(body,)):
+                    raise sqlite3.IntegrityError("explicit memory did not record")
+                _record_note_meta(db,cur.lastrowid)
+                # No old-context reply may publish after this new fact commits.
+                _advance_memory_epoch(db,epoch)
                 return _reply("memory",f"已记住：{body}",id=cur.lastrowid)
             m=_MEMORY_DELETE.fullmatch(cmd)
             if m:
                 if asked:
                     return _reply("clarify","如果确定要删除，请核对编号后去掉问号，例如「删除记忆1」。未删除任何记忆。")
-                gone=db.execute("DELETE FROM notes WHERE id=?",(int(m[1]),)).rowcount
+                rid=int(m[1])
+                gone=db.execute("DELETE FROM notes WHERE id=?",(rid,)).rowcount
                 if not gone:return _reply("forgotten","没有这个编号的记忆；最近对话未改变。")
+                if (db.execute("SELECT 1 FROM notes WHERE id=?",(rid,)).fetchone() is not None
+                        or _note_meta_row(db,rid) is not None):
+                    raise sqlite3.IntegrityError("memory deletion did not retire its record")
                 db.execute("DELETE FROM recent")
-                db.execute("UPDATE chat_epoch SET epoch=epoch+1 WHERE k=1")
+                _advance_memory_epoch(db,epoch)
                 return _reply("forgotten","已删除这条记忆。")
             m=_MEMORY_EDIT.fullmatch(cmd)
             if m:
@@ -520,13 +598,17 @@ class Assistant:
                     return _reply("invalid","已有另一条同样的记忆，未更正；如需合并请先删除其中一条。")
                 # Compare-and-set on the old body: a concurrent correction must
                 # not be overwritten by one that read an older value.
+                previous_meta=_note_meta_row(db,rid)
                 if not db.execute("UPDATE notes SET body=? WHERE id=? AND body=?",
                                   (body,rid,row[0])).rowcount:
                     return _reply("invalid","这条记忆在处理期间已改变，未更正；请用「查看记忆」核对。")
+                if db.execute("SELECT body FROM notes WHERE id=?",(rid,)).fetchone()!=(body,):
+                    raise sqlite3.IntegrityError("explicit memory correction did not record")
+                _record_note_meta(db,rid,previous=previous_meta,correction=True)
                 # The old text may already be quoted in recent dialogue; do not
                 # keep showing it after the user corrected it.
                 db.execute("DELETE FROM recent")
-                db.execute("UPDATE chat_epoch SET epoch=epoch+1 WHERE k=1")
+                _advance_memory_epoch(db,epoch)
                 return _reply("memory",f"已更正第 {rid} 条记忆：{body}",id=rid)
             if _MEMORY_UNCLEAR_EDIT.fullmatch(cmd):
                 return _reply("clarify","请用「查看记忆」核对编号，再输入例如「把第 1 条记忆改成：项目代号是星桥」。未更正任何记忆。")
