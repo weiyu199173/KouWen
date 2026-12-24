@@ -25,6 +25,8 @@
 
 **本轮通用自然语音 → 原 DSH 准备（07:55确认目标，正式验收不变）：** [3ffa6594](https://github.com/weiyu199173/KouWen/commit/3ffa6594834a3d03839eb7a76a20faacca7cafad) 原 Host、锁版官方 DSH 与同原生宠，真实公开合成 KWS/ASR、真实 SDK/官方可选 Search 通过本机自有 TLS 回环；模型替身先创作直答、后动态搜索及同根改口，原事件/原三泡和详情验证；两类旧回执（Search在途、末Messages在途）被拒，Stop本地待命。本次独立测试入口仅明示一根最多三完整轮，真实模型/公共Search另行具体批准（6M/3S实际尝试、无系统输入/屏/其他工具）；Stop后结束本批外部任务准入，正式跨根继续另验：已增[f1f3701 隔离多根接缝](docs/experiments/PREP-NATIVE-VOICE-NEXT-ROOT-20261224.md)，仅合成可信声源+本机真实SDK/替身TLS，旧首验一根不变。本人醒后自由出题、实际喊名、真实模型理解和完成/改口回执可见验收；不预设类别，既有天气挂件仅回归。见[完整证据与未测](docs/experiments/PREP-NATIVE-NATURAL-DSH-20261224.md)。
 
+**11:55 原native风险演练与Linux XRes/Portal准备：** [风险卡只读专项](docs/experiments/PREP-NATIVE-RISK-CARD-READONLY-QA-20261224.md)仅显式QA旗标＋原小球右键演练、HTTP/设备/模型一律拒，实际5/5，末两差异静审未跑，实际GTK待本人；原3ffa仍是第一真实自由语音测试。同时 [XRes连接元数据](docs/experiments/PREP-X11-SINGLE-WINDOW-XRES-METADATA-20261224.md) 实际锁库合成协议9/9，不是实际窗口owner或generation；[旧Portal代际限制](docs/experiments/PREP-LINUX-PORTAL-LEGACY-NODE-IDENTITY-20261224.md)确认仅当前stream serial不能反认旧选择。真实Linux两条实际源均须单独可信owner/生命周期/帧与授权门，输入未开放。
+
 **11:49 Linux Portal单窗口协议小合同：** [专项](docs/experiments/PREP-LINUX-PORTAL-LOCAL-PROTOCOL-20261224.md)真实Gio/UnixFDList但无连接11/11，窗口选择、唯一serial、FD清退本机合同；实际私有DBus被环境拒，尚无真实transport/Portal/PipeWire流、进程owner或输入。需要真实设备明确后才接实际只读源；不冒称Linux支持或启用新权限。
 
 **11:48 原父风险事实附着旧Attempt与Linux源复用：** [父veto专项](docs/experiments/PREP-NATIVE-PARENT-RISK-ATTEMPT-VETO-20261224.md)仅已有同task的单次只减权限，真红修后新12/12及原22，主控静审；无真实caller/父许可。[Linux单窗口源码评估](docs/experiments/PREP-LINUX-SINGLE-WINDOW-PORTAL-SOURCE-20261224.md) 发现Freefall/Portal/PipeWire单窗可复用，但stream不是可信进程owner，不能将RemoteDesktop当定向键鼠。下一小步独立只读有限FD/session/stream、原X11可信owner单窗评估，均不启设备/实际平台输入。实际GNOME版本未测，保持原未知/权限门与3ffa。

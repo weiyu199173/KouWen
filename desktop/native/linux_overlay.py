@@ -119,6 +119,11 @@ def bind_voice_lifecycle(core, window, view, load_started):
 def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     if not local_origin(server.origin) or not KEY.fullmatch(server.token):
         raise RuntimeError('本机桌宠会话无效。')
+    risk_qa=getattr(server,"_native_risk_card_qa",None)
+    if risk_qa is not None:
+        from desktop.qa.native_risk_card_support import RiskCardQA
+        if type(risk_qa) is not RiskCardQA or not risk_qa.matches(server):
+            raise RuntimeError("只读风险卡演练配置不可用。")
     window=Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
     window.set_title('虚空叩问');window.set_name('kouwen-pet-float')
     window.set_decorated(False);window.set_resizable(False);window.set_app_paintable(True)
@@ -155,6 +160,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     view.connect('run-file-chooser',lambda v,r:(r.cancel(),True)[1])
     context.connect('download-started',lambda ctx,d:d.cancel())
     mute_voice=bind_voice_lifecycle(getattr(server,"core",None),window,view,Web.LoadEvent.STARTED)
+    if risk_qa is not None:risk_qa.bind(server,window,view,GLib)
     shape=InputShape(disp.get_name());xid=None;drag=None;layout_ready=False;regions=();focus_regions=();failure=[]
     def fail(reason):
         if not failure:failure.append(reason)
@@ -209,13 +215,17 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     def show_local_view(js):
         if local_page(view.get_uri(),server.origin):
             view.run_javascript(js,None,None,None)
-    def context_menu(_view,_menu,event,_hit):
+    def context_menu(_view,_menu,event,_hit,qa_menu=False):
         menu=Gtk.Menu()
         for title,js in [('任务','window.XukongPet?.openTasks?.()'),
                          ('外观设置','window.XukongPet?.openSettings?.()'),
                          ('详细对话','window.XukongPet?.open?.()')]:
             item=Gtk.MenuItem(label=title)
             item.connect('activate',lambda *_args, code=js:show_local_view(code));menu.append(item)
+        if risk_qa is not None and qa_menu:
+            title,enabled=risk_qa.menu_state(server,window,view)
+            item=Gtk.MenuItem(label=title);item.set_sensitive(enabled)
+            item.connect('activate',lambda *_:risk_qa.present(server,window,view));menu.append(item)
         menu.append(Gtk.SeparatorMenuItem())
         if mute_voice is not None:
             item=Gtk.MenuItem(label='关闭本机语音')
@@ -225,10 +235,30 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         menu.attach_to_widget(window,None);menu.popup_at_pointer(event)
         return True
     view.connect('context-menu',context_menu)
-    if mute_voice is not None:
-        # A genuine right press in this own GTK window opens its native
-        # menu directly; the revoke action does not need a JS/HTTP receipt.
+    if mute_voice is not None or risk_qa is not None:
+        # Only the original own-window GTK right press can expose the QA
+        # menu item; WebKit's context-menu signal always uses qa_menu=False.
+        # A current native event is not proof of physical identity (XTEST).
+        def qa_right_press(event):
+            try:
+                current=Gtk.get_current_event()
+                target=Gtk.get_event_widget(current) if current is not None else None
+                return (risk_qa is not None and local_page(view.get_uri(),server.origin) and
+                    isinstance(event,(Gdk.Event,Gdk.EventButton)) and isinstance(current,(Gdk.Event,Gdk.EventButton)) and
+                    event.get_event_type()==Gdk.EventType.BUTTON_PRESS and
+                    current.get_event_type()==event.get_event_type() and event.send_event==0 and
+                    current.send_event==0 and event.get_button()==current.get_button()==(True,3) and
+                    event.get_time()>0 and current.get_time()==event.get_time() and
+                    event.get_window() is not None and current.get_window() is event.get_window() and
+                    event.get_source_device() is not None and current.get_source_device() is event.get_source_device() and
+                    (target is view or target is not None and target.is_ancestor(view)))
+            except Exception:return False
         def native_context(_view,event):
+            # Gdk.Event union and Gdk.EventButton have different Python
+            # representations; use the checked get_button() path for QA,
+            # never the union's .button member as a numeric prerequisite.
+            if risk_qa is not None and qa_right_press(event):
+                return context_menu(_view,None,event,None,qa_menu=True)
             if event.button==3:
                 return context_menu(_view,None,event,None)
             return False
@@ -254,6 +284,9 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     finally:
         for source in [timer,*signals]:
             if GLib.MainContext.default().find_source_by_id(source):GLib.source_remove(source)
-        shape.close();Gtk.StyleContext.remove_provider_for_screen(screen,css)
-        window.destroy()
+        try:
+            if risk_qa is not None:risk_qa.close()
+        finally:
+            shape.close();Gtk.StyleContext.remove_provider_for_screen(screen,css)
+            window.destroy()
     if failure:raise RuntimeError(failure[0])

@@ -100,7 +100,7 @@ class LinuxParentRiskPresentation:
     not a parent execution grant. The currently supported confirmation gesture
     is a primary press/release, never a programmatic clicked/response signal.
     """
-    def __init__(self,server,pet_window,web_view,*,duration_choices,confirm_seconds):
+    def __init__(self,server,pet_window,web_view,*,duration_choices,confirm_seconds,qa_preview=None):
         if sys.platform!="linux" or current_thread() is not main_thread():
             raise RuntimeError("original Linux native main thread required")
         import gi
@@ -111,6 +111,12 @@ class LinuxParentRiskPresentation:
         if (type(getattr(server,"core",None)) is not Host or not local_origin(server.origin) or
                 not isinstance(pet_window,Gtk.Window) or not isinstance(web_view,Web.WebView)):
             raise TypeError("actual original native Host/pet required")
+        if qa_preview is not None:
+            # QA wording can never hide a real provider/device permission.
+            from desktop.qa.native_risk_card_support import RiskCardQA
+            if type(qa_preview) is not RiskCardQA or not qa_preview.matches(server,pet_window,web_view):
+                raise TypeError("exact read-only native risk QA owner required")
+        self._qa_preview=qa_preview
         self.Gtk,self.Gdk,self.GdkX11,self.GLib,self.Web=Gtk,Gdk,GdkX11,GLib,Web
         self._host,self._origin=server.core,server.origin
         self._server=weakref.ref(server)
@@ -156,6 +162,8 @@ class LinuxParentRiskPresentation:
     def _read_owner(self):
         if current_thread() is not self._thread or self._retired.is_set():return None
         try:
+            if self._qa_preview is not None and not self._qa_preview.matches(self._server(),self._pet,self._view):
+                self.withdraw();return None
             n,v,d,m,g,w,s=self._native_scope()
             if (n is self._native and v is self._view_native and d is self._display and m is self._monitor and
                     (g,w,s)==(self._geometry,self._work,self._scale)):
@@ -169,7 +177,9 @@ class LinuxParentRiskPresentation:
 
     def _build(self):
         Gtk,Gdk=self.Gtk,self.Gdk
-        dialog=self._dialog=Gtk.Dialog(title="叩问 · 本次语音电脑操控风险确认",flags=Gtk.DialogFlags.MODAL)
+        title="叩问 · 本次语音电脑操控风险确认"
+        if self._qa_preview is not None:title="叩问 · 风险确认界面演练（不授权）"
+        dialog=self._dialog=Gtk.Dialog(title=title,flags=Gtk.DialogFlags.MODAL)
         self._dialog_alive=True
         dialog.set_transient_for(self._pet)
         dialog.set_destroy_with_parent(True)
@@ -183,7 +193,11 @@ class LinuxParentRiskPresentation:
             w.set_line_wrap(True);w.set_max_width_chars(50)
             content.pack_start(w,False,False,0)
             return w
-        label("请本人选定本次授权上限并核对范围。普通本地待命不授电脑操控权限。")
+        if self._qa_preview is not None:
+            label("界面演练：本次不会授予任何权限，不开麦、不看屏、不发模型、不操作电脑。"
+                  "请选择演练期限，确认或取消仅验证本机卡片。")
+        else:
+            label("请本人选定本次授权上限并核对范围。普通本地待命不授电脑操控权限。")
         # No combo popup/focus-induced selection and no clicked handler.
         # Duration itself needs a current local event pair; no default.
         choices=Gtk.Grid(column_spacing=6,row_spacing=4)
@@ -200,7 +214,7 @@ class LinuxParentRiskPresentation:
         content.pack_start(choices,False,False,0)
         self._details=label("尚未选择期限，未形成风险确认。")
         self._deadline=label("")
-        self._confirm=Gtk.Button(label="确认所示本次范围")
+        self._confirm=Gtk.Button(label="确认演练（不授权限）" if self._qa_preview is not None else "确认所示本次范围")
         self._confirm.set_sensitive(False)
         # Not a Dialog OK response, default widget, or clicked grant handler.
         dialog.get_action_area().pack_start(self._confirm,False,False,0)
@@ -419,6 +433,19 @@ class LinuxParentRiskPresentation:
 
     def read_fact(self):
         return self._slot.read_current(self._owner,self._fact) if self._read_owner() is self._owner and self._slot is not None else None
+
+    def presentation_pending(self):
+        """Read-only presentation liveness, not grant or physical-close proof."""
+        return (self._shown and self._dialog_alive and self._fact is None and
+                self._read_owner() is self._owner)
+
+    def presentation_retired_known(self):
+        """Same actual Gtk dialog's software destruction, not physical release."""
+        if current_thread() is not self._thread:return False
+        try:
+            return _retired_dialog(self._dialog_alive,self._dialog.get_mapped(),
+                                   self._dialog.get_realized(),self._dialog.get_window())
+        except Exception:return False
 
     def withdraw(self):
         # Immediate veto only, no physical stop/release or grant, no GTK I/O.
