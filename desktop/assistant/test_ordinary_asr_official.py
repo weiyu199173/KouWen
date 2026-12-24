@@ -111,6 +111,46 @@ class OfficialSkeleton(unittest.TestCase):
         self.assertTrue(a.report()["drained"])
         self.assertNotIn(SYNTHETIC,repr(a.report()))
 
+    def test_prefix_superseded_after_tls_before_post_keeps_exact_final_allowance(self):
+        self.prepare(preview=True);a=self.access()
+        prefix=fake_snapshot(self.proof,34,complete=False);final=fake_snapshot(self.proof,45)
+        self.current_snapshot[0]=prefix
+        original=OwnedHTTPSConnection.connect
+        def after_tls(conn):
+            original(conn);self.current_snapshot[0]=final
+        with patch.object(OwnedHTTPSConnection,"connect",after_tls):
+            self.assertIsNone(a.send_snapshot(self.owner,prefix))
+        before=a.report()
+        self.assertEqual((before["attempts"],before["postAttempts"],self.srv.calls),(1,0,0))
+        self.assertFalse(before["retired"]);self.assertTrue(before["drained"])
+        self.assertIsNone(a.send_snapshot(self.owner,final));candidate=a.take_final(self.owner)
+        self.assertIsNotNone(candidate);self.assertTrue(candidate.final)
+        self.assertEqual((a.report()["attempts"],a.report()["validated"],a.report()["postAttempts"]),(2,1,1))
+        self.assertEqual(self.srv.received,[final.pcm])
+
+    def test_prefix_actual_post_failure_cannot_be_disguised_as_local_supersession(self):
+        final_box=[]
+        def fail_after_post(h,n):
+            self.current_snapshot[0]=final_box[0]
+            local.response(h,n,status=503)
+        self.prepare(preview=True,respond=fail_after_post);a=self.access()
+        prefix=fake_snapshot(self.proof,34,complete=False)
+        final=fake_snapshot(self.proof,45);final_box.append(final)
+        self.current_snapshot[0]=prefix
+        self.assertIsNone(a.send_snapshot(self.owner,prefix))
+        self.assertTrue(a.report()["retired"])
+        self.assertIsNone(a.send_snapshot(self.owner,final));self.assertIsNone(a.take_final(self.owner))
+        self.assertEqual((a.report()["attempts"],a.report()["postAttempts"],self.srv.calls),(1,1,1))
+
+    def test_short_veto_then_full_revoke_retires_idle_credential(self):
+        self.prepare();a=self.access()
+        self.assertTrue(self.a.veto(self.owner))
+        self.assertFalse(self.a.is_current(self.owner))
+        self.assertIsNotNone(a._key) # local latch does not call transport under Host lock
+        self.assertFalse(self.a.revoke(self.owner)) # already vetoed, cleanup still runs
+        self.assertIsNone(a._key);self.assertTrue(a.report()["retired"])
+        self.assertEqual(self.plans,[])
+
     def test_source_approval_revocation_clears_idle_transport_without_request(self):
         self.prepare();a=self.access()
         self.assertEqual(a._key,SYNTHETIC)

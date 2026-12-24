@@ -134,12 +134,27 @@ class OfficialAsrAccess(LoopbackAsrHTTP):
             if invalid or not reserved and snapshot.complete:self.revoke(owner);return None
             if not reserved:return None
             if not self._snapshot_current(snapshot):
-                # Local candidate expired/changed after irreversible reserve;
-                # no actual send and no automatic retry.
+                # Optional prefix may be replaced by the actual final before
+                # send. Its reservation remains spent; no prefix retry.
+                if not snapshot.complete and self._current():return None
                 self.revoke(owner);return None
+            denied=self._no_post_denials();posts=super().report()["postAttempts"]
             response=super().post(self._lease,request,before_send=lambda:self._snapshot_current(snapshot),
                                   receipt_current=self._current,deadline=self._grant.deadline)
-            if response is None or not self._current():self.revoke(owner);return None
+            if response is None:
+                after=super().report()
+                if (not snapshot.complete and self._no_post_denials()==denied+1
+                        and after["postAttempts"]==posts and after["drained"] is True
+                        and super().current(self._lease) and self._current()
+                        and not self._snapshot_current(snapshot)):
+                    # Exact source superseded its provisional snapshot after
+                    # local reservation/possibly verified TLS, but before
+                    # the actual POST. Known local exit and no send only;
+                    # the same original final may still spend its reserved
+                    # allowance. Network/unknown outcomes still close.
+                    return None
+                self.revoke(owner);return None
+            if not self._current():self.revoke(owner);return None
             result,reason=_decode(response,n)
             if reason:self.revoke(owner);return None
             rid,text=result

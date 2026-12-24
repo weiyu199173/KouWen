@@ -24,13 +24,13 @@ _FIXTURE_MINT=object()
 # scope, not the older dialog which said no raw audio is uploaded.
 RISK_TEXT=("本次是普通云端语音直开麦测试，不是持续待命唤醒。麦克风默认关闭。"
     "只有你本人明确点开本次新录音源、通过初始安静门后，才选择完整语段（含有限前后音）发给官方 DeepSeek ASR。"
-    "设备驱动可能有初始缓冲；这里仅核本次新流的回调边界，不保证精确物理录音时刻。"
+    "设备驱动的初始缓冲可能含点击开麦以前采得的声音；这里只核本次新流的回调边界，不保证物理采样严格晚于点击。"
     "可选暂稿会重复上传一次累积 WAV，非原生流式；不选就只上传完整句。"
     "\n本批最多1个完整语段；若另选暂稿则最多2次 ASR 尝试、累计音频14.7秒/逐次进整秒最多16秒，"
     "否则最多1次、7.35秒/进整8秒。另原 DSH 至多1个完整自然委托，关闭公开搜索、"
     "每次模型输出请求上限1024、关闭推理。麦克风最多30秒，整批最多150秒，不自动续期或重试。"
     "\n原音及识别/模型文字由 DeepSeek 处理，按开放平台政策可能保留并去标识后用于训练/评估，"
-    "可能计费；上述额度不是总费用保证。请勿口述密码、隐私或他人秘密。"
+    "可能计费；上述额度不是总费用保证。请在没有他人谈话的环境使用，勿口述密码、隐私或他人秘密。"
     "不读屏/文件，不操作电脑，不开其他工具。关麦撤本次语音权限，已送达数据不能保证撤销或删除。"
     "\n本次使用同一 DeepSeek API Key，仅在本机掩码输入并交两个有界 Python 接口，"
     "不交给 Node/SDK/网页，不保存、不上传密钥到项目。")
@@ -210,6 +210,17 @@ class OrdinaryAudioApproval:
         if not _yes(getattr(grant.proof.source,"ordinary_audio_snapshot_current",None),grant.proof,snapshot):
             return False
         return self.current(owner,grant)
+
+    def veto(self,owner):
+        """Instant local latch/clear only; suitable under original Host lock.
+
+        Full revoke outside Host/source lock still drains the registered
+        ASR transport callback, even if this already set the Event.
+        """
+        with self._lock:
+            if owner is not self._owner:return False
+            changed=not self._veto.is_set()
+            self._veto.set();self._key=None;return changed
 
     def revoke(self,owner):
         # Synchronous local veto, no device/TLS/Host wait. Clearing references

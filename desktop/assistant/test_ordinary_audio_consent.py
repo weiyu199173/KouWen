@@ -89,8 +89,7 @@ class DirectConsent(unittest.TestCase):
                              (2,490,16) if prefix else (1,245,8))
             self.assertFalse(ui.entry.visible);self.assertEqual(ui.entry.value,"")
             self.assertTrue(ui.dialog.destroyed)
-        for required in ("原音","初始缓冲","不保证精确物理","不读屏","关闭公开搜索","不传"):
-            if required=="不传":continue
+        for required in ("原音","初始缓冲","不保证物理采样","不读屏","关闭公开搜索","点击开麦以前","没有他人谈话"):
             self.assertIn(required,RISK_TEXT)
 
     def test_owner_once_two_distinct_same_key_claims_and_revocation(self):
