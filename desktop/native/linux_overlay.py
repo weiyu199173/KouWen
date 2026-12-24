@@ -5,19 +5,158 @@ import os
 import signal
 import sys
 import time
+from dataclasses import dataclass
 from threading import current_thread, main_thread
 
 from .macos_overlay import KEY, LAYOUT_BODY, hits, local_origin, local_page, validated_layout
 from .x11_pet_shape import InputShape
 
-# A left click is still the original summon control. Only a deliberate drag of
-# that same orb moves our own window. No global mouse listener or key grabs.
-SCRIPT = "(() => { 'use strict';\n" + LAYOUT_BODY + r"""
+# Linux alone chooses how the bounded transparent carrier opens around the
+# *actual orb*. The work area and GTK pointer positions share logical units;
+# XShape scales only its own in-window hit regions, never these coordinates.
+@dataclass(frozen=True)
+class OrbFrame:
+    x:int
+    y:int
+    width:int
+    height:int
+    horizontal:str
+    vertical:str
+    center_x:float
+    center_y:float
+
+
+ANCHOR_MARGIN=8
+
+
+def _axis_anchor(low,extent,center,orb,max_size,min_size):
+    # Keep the complete orb inside the current monitor. On a genuinely
+    # undersized work area leave the last usable layout rather than clipping
+    # a control or asking the WM to put its transparent window off screen.
+    if extent<min_size or not 0<orb<=max_size-2*ANCHOR_MARGIN:
+        return None
+    high=low+extent
+    half=orb/2
+    center=max(low+ANCHOR_MARGIN+half,min(high-ANCHOR_MARGIN-half,center))
+    if center<low+extent/2:
+        start=max(low,round(center-half-ANCHOR_MARGIN))
+        size=min(max_size,high-start)
+        side='low'
+    else:
+        end=min(high,round(center+half+ANCHOR_MARGIN))
+        size=min(max_size,end-low)
+        start=end-size
+        side='high'
+    if size<min_size:
+        return None
+    return start,size,side,center
+
+
+def orb_frame(work,center,orb):
+    """Bounded carrier, full orb and inward opening on either monitor edge."""
+    try:
+        l,t,w,h=work;cx,cy=center;ow,oh=orb
+        values=(l,t,w,h,cx,cy,ow,oh)
+        if any(type(v) not in (int,float) or not math.isfinite(v) or abs(v)>65535 for v in values):return None
+        if any(type(v) is not int for v in (l,t,w,h)) or w<210 or h<200:return None
+        # The shortened native controls fit the supported responsive rail.
+        # On a thin monitor a move may be unavailable; never clip the orb.
+        x=_axis_anchor(l,w,cx,ow,388,min(306,w))
+        y=_axis_anchor(t,h,cy,oh,540,200)
+        if x is None or y is None:return None
+        return OrbFrame(x[0],y[0],x[1],y[1],
+            'left' if x[2]=='low' else 'right',
+            'top' if y[2]=='low' else 'bottom',x[3],y[3])
+    except (ValueError,TypeError):return None
+
+
+def work_tuple(work):
+    return work.x,work.y,work.width,work.height
+
+
+def initial_monitor(disp,screen):
+    # One native position observation on explicit application startup only,
+    # to choose the display the user is working on. No polling or recording.
+    try:
+        ps,x,y=disp.get_default_seat().get_pointer().get_position()
+        if ps==screen:
+            chosen=disp.get_monitor_at_point(x,y)
+            if chosen is not None:return chosen
+    except (AttributeError,TypeError,ValueError,RuntimeError):pass
+    return disp.get_primary_monitor() or disp.get_monitor(0)
+
+
+def align_frame(work,center,orb,frame):
+    """Correct measured responsive orb size without chasing viewport size."""
+    l,t,w,h=work;cx,cy=center;ow,oh=orb
+    cx=max(l+ANCHOR_MARGIN+ow/2,min(l+w-ANCHOR_MARGIN-ow/2,cx))
+    cy=max(t+ANCHOR_MARGIN+oh/2,min(t+h-ANCHOR_MARGIN-oh/2,cy))
+    x=round(cx-(ow/2+ANCHOR_MARGIN if frame.horizontal=='left' else frame.width-ow/2-ANCHOR_MARGIN))
+    y=round(cy-(oh/2+ANCHOR_MARGIN if frame.vertical=='top' else frame.height-oh/2-ANCHOR_MARGIN))
+    if x<l or y<t or x+frame.width>l+w or y+frame.height>t+h:return None
+    return OrbFrame(x,y,frame.width,frame.height,frame.horizontal,frame.vertical,cx,cy)
+
+
+def validated_linux_layout(message,placement):
+    """The first hit region is the complete orb, for this exact placement."""
+    try:
+        if not isinstance(message,str) or len(message)>2350:return None
+        obj=json.loads(message)
+        if (not isinstance(obj,dict) or type(obj.get('placement')) is not int
+                or obj.pop('placement')!=placement):return None
+        orb=obj.pop('orb',None)
+        data=validated_layout(json.dumps(obj))
+        if data is None or not isinstance(orb,list) or len(orb)!=4 or not data[2]:return None
+        if any(type(v) not in (int,float) or not math.isfinite(v) for v in orb):return None
+        l,t,r,b=orb
+        if tuple(orb)!=data[2][0][:4] or not(0<=l<r<=data[0] and 0<=t<b<=data[1]):return None
+        return data,tuple(obj.get('focus',[])),tuple(orb)
+    except (ValueError,TypeError,KeyError):return None
+
+
+# UserStyleSheet is the native host's own scoped geometry only. It does not
+# set any surface fill or broaden XShape. Existing pet artwork, controls,
+# text and the single brief trajectory remain in the original document.
+ANCHOR_STYLE=r"""
+body[data-kw-linux-anchor] #dock{max-width:calc(100% - 16px)!important}
+body[data-kw-linux-anchor][data-kw-x=left] #dock{left:8px!important;right:auto!important;align-items:flex-start!important}
+body[data-kw-linux-anchor][data-kw-x=right] #dock{right:8px!important;left:auto!important;align-items:flex-end!important}
+body[data-kw-linux-anchor][data-kw-y=top] #dock{top:8px!important;bottom:auto!important;flex-direction:column-reverse!important}
+body[data-kw-linux-anchor][data-kw-y=bottom] #dock{bottom:8px!important;top:auto!important;flex-direction:column!important}
+body[data-kw-linux-anchor][data-kw-x=left] .dockline{flex-direction:row-reverse!important}
+body[data-kw-linux-anchor][data-kw-x=right] .dockline{flex-direction:row!important}
+body[data-kw-linux-anchor][data-kw-x=left] #task-briefs .pet-brief{left:0!important;right:auto!important}
+body[data-kw-linux-anchor][data-kw-y=top] #task-briefs .pet-brief{top:0!important;bottom:auto!important;transform:translateY(calc(0px - var(--brief-y,0px)))!important}
+@media(max-height:350px){
+ body[data-kw-linux-anchor][data-kw-y=top] #dock:has(#reminder:not([hidden])) #panel{grid-row:2!important}
+ body[data-kw-linux-anchor][data-kw-y=top] #dock:has(#reminder:not([hidden])) :is(#reminder,.dockline){grid-row:1!important}
+ body[data-kw-linux-anchor][data-kw-x=left] #dock:has(#reminder:not([hidden])){grid-template-columns:auto minmax(0,1fr)!important}
+ body[data-kw-linux-anchor][data-kw-x=left] #dock:has(#reminder:not([hidden])) .dockline{grid-column:1!important}
+ body[data-kw-linux-anchor][data-kw-x=left] #dock:has(#reminder:not([hidden])) #reminder{grid-column:2!important}
+}
+"""
+_LAYOUT_ROW='const row = JSON.stringify({w,h,scale:visualViewport?.scale ?? 1,areas,focus});'
+assert LAYOUT_BODY.count(_LAYOUT_ROW)==1
+_LINUX_LAYOUT=LAYOUT_BODY.replace(_LAYOUT_ROW,r"""const q=document.getElementById('summon')?.getBoundingClientRect();
+    const row=JSON.stringify({w,h,scale:visualViewport?.scale ?? 1,areas,focus,placement,
+      orb:q?[q.left,q.top,q.right,q.bottom]:null});""")
+
+# A left click is still the original summon control. Only a deliberate drag
+# moves our own window. Native GDK pointer coordinates are sampled only on
+# that explicit drag to keep monitor geometry and HiDPI units consistent.
+SCRIPT = "(() => { 'use strict';\n let placement=0;\n" + _LINUX_LAYOUT + r"""
   const orb=document.getElementById('summon');
   if(!orb)return;
+  window.__kwNativeAnchor=(n,x,y)=>{
+    if(!Number.isSafeInteger(n)||n<=placement||!['left','right'].includes(x)||!['top','bottom'].includes(y))return;
+    placement=n;
+    document.body.dataset.kwLinuxAnchor='true';
+    document.body.dataset.kwX=x;document.body.dataset.kwY=y;
+    old='';sched();
+  };
   let p=null, suppress=false;
   const post=(op,e)=>webkit.messageHandlers.xukongPetMove.postMessage(
-    JSON.stringify([op,e.screenX,e.screenY]));
+    JSON.stringify([op,e.screenX,e.screenY,e.clientX,e.clientY]));
   orb.addEventListener('pointerdown',e=>{
     if(!e.isTrusted||!e.isPrimary||e.button!==0)return;
     p={id:e.pointerId,x:e.screenX,y:e.screenY,drag:false};
@@ -133,12 +272,15 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     css=Gtk.CssProvider()
     css.load_from_data(b'#kouwen-pet-float, #kouwen-pet-float decoration {background:transparent; box-shadow:none; border:none;}')
     Gtk.StyleContext.add_provider_for_screen(screen,css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-    monitor=disp.get_primary_monitor() or disp.get_monitor(0)
+    monitor=initial_monitor(disp,screen)
     work=monitor.get_workarea()
     width,height=min(388,work.width-16),min(540,work.height-16)
     if width<210 or height<200:raise RuntimeError('桌面工作区太小，无法显示原浮球和面板。')
     window.set_default_size(width,height)
-    window.move(work.x+work.width-width-8,work.y+work.height-height-8)
+    # The first actual orb rectangle establishes the centered placement.
+    # No lower-corner flash or rectangular hit region while it is pending.
+    window.set_opacity(0)
+    window.move(work.x+(work.width-width)//2,work.y+(work.height-height)//2)
     mgr=Web.UserContentManager();context=Web.WebContext.new_ephemeral()
     view=Web.WebView(web_context=context,user_content_manager=mgr)
     clear=Gdk.RGBA();clear.parse('rgba(0,0,0,0)');view.set_background_color(clear)
@@ -162,37 +304,98 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     mute_voice=bind_voice_lifecycle(getattr(server,"core",None),window,view,Web.LoadEvent.STARTED)
     if risk_qa is not None:risk_qa.bind(server,window,view,GLib)
     shape=InputShape(disp.get_name());xid=None;drag=None;layout_ready=False;regions=();focus_regions=();failure=[]
+    placement=0;expected=None;orb_box=None;desired_center=None;desired_work=work_tuple(work);revealed=False
     def fail(reason):
         if not failure:failure.append(reason)
         window.destroy()
         return False
+    def apply_frame(frame):
+        nonlocal placement,expected,layout_ready,regions,focus_regions
+        if expected==frame:return True
+        if expected is not None and (expected.width,expected.height,expected.horizontal,expected.vertical)==(
+                frame.width,frame.height,frame.horizontal,frame.vertical):
+            # Same local layout: the native input region translates with its
+            # own window. No asynchronous reflow or loss of the pointer grab.
+            expected=frame;window.move(frame.x,frame.y);return True
+        expected=frame;placement+=1;layout_ready=False;regions=focus_regions=()
+        shape.set(xid)  # old translated hit rectangles must never survive a reflow
+        window.resize(frame.width,frame.height)
+        window.move(frame.x,frame.y)
+        view.run_javascript('window.__kwNativeAnchor?.('+json.dumps(placement)+','+
+            json.dumps(frame.horizontal)+','+json.dumps(frame.vertical)+')',None,None,None)
+        return True
+    def recenter(box):
+        ow,oh=box[2]-box[0],box[3]-box[1]
+        frame=orb_frame(desired_work,desired_center,(ow,oh))
+        return frame
     def layout(manager,result):
-        nonlocal layout_ready, regions, focus_regions
+        nonlocal layout_ready,regions,focus_regions,orb_box,desired_center,desired_work
         if not xid or not local_page(view.get_uri(),server.origin):return
-        message=result.get_js_value().to_string();data=validated_layout(message)
-        a=view.get_allocation()
-        valid=data is not None and abs(a.width-data[0])<=1 and abs(a.height-data[1])<=1
-        regions=data[2] if valid else ()
-        focus_regions=tuple(regions[i] for i in json.loads(message).get('focus',[])) if valid else ()
-        shape.set(xid,regions,view.get_scale_factor())
-        layout_ready=bool(valid and data[2])
+        message=result.get_js_value().to_string()
+        try:
+            raw=json.loads(message)
+            # A late old orientation/resize is not authority over the current input shape.
+            if not isinstance(raw,dict) or raw.get('placement')!=placement:return
+        except (ValueError,TypeError):return
+        parsed=validated_linux_layout(message,placement);a=view.get_allocation()
+        if parsed is None or abs(a.width-parsed[0][0])>1 or abs(a.height-parsed[0][1])>1:
+            regions=focus_regions=();layout_ready=False;shape.set(xid);return
+        data,focus,box=parsed;orb_box=box
+        if desired_center is None:
+            l,t,w,h=desired_work;desired_center=(l+w/2,t+h/2)
+            target=recenter(box)
+            if target is None:return fail('当前工作区不足以安全居中显示浮球和快捷区域。')
+            apply_frame(target);return
+        if expected is not None:
+            # Responsive CSS may change the actual orb size across the compact
+            # threshold. Replan using that measured size, not a hardcoded ball.
+            ow,oh=box[2]-box[0],box[3]-box[1]
+            aligned=align_frame(desired_work,desired_center,(ow,oh),expected)
+            if aligned is not None and aligned!=expected:
+                apply_frame(aligned)
+            revised=recenter(box) if aligned is None else None
+            if revised is not None and revised!=expected:
+                # Avoid unbounded oscillation at a responsive size threshold;
+                # the current verified complete orb is preferable to a chase.
+                if (revised.horizontal,revised.vertical)==(expected.horizontal,expected.vertical) and                         ((revised.height<=350)==(expected.height<=350)):
+                    apply_frame(revised);return
+            if abs(data[0]-expected.width)>1 or abs(data[1]-expected.height)>1:return
+        regions=data[2];focus_regions=tuple(regions[i] for i in focus)
+        if revealed:shape.set(xid,regions,view.get_scale_factor())
+        layout_ready=True
     def move(manager,result):
-        nonlocal drag
-        if not xid or not layout_ready or not local_page(view.get_uri(),server.origin):return
+        nonlocal drag,desired_center,desired_work
+        if not xid or not local_page(view.get_uri(),server.origin):return
         try:
             s=result.get_js_value().to_string()
-            if len(s)>128:return
-            op,x,y=json.loads(s)
-            if not all(type(n) in (float,int) and math.isfinite(n) and abs(n)<=65535 for n in (x,y)):return
+            if len(s)>160:return
+            op,x,y,cx,cy=json.loads(s)
+            if not all(type(n) in (float,int) and math.isfinite(n) and abs(n)<=65535 for n in (x,y,cx,cy)):return
         except (TypeError,ValueError):return
         if op=='end':drag=None
-        elif op=='begin':drag=(*window.get_position(),x,y)
-        elif op=='move' and drag is not None:
-            wx,wy,px,py=drag
-            window.move(round(max(work.x,min(work.x+work.width-width, wx+x-px))),
-                        round(max(work.y,min(work.y+work.height-height,wy+y-py))))
+        elif op=='begin':
+            if not revealed or not layout_ready or orb_box is None or not hits(cx,cy,regions[:1]):return
+            l,t,r,b=orb_box;drag=((l+r)/2-cx,(t+b)/2-cy)
+        elif op=='move' and drag is not None and orb_box is not None:
+            try:
+                # Read only during this acknowledged own-orb drag. GDK and
+                # monitor workareas use the same logical desktop coordinates.
+                ptr=disp.get_default_seat().get_pointer();ptr_screen,px,py=ptr.get_position()
+                if ptr_screen!=screen:return
+                monitor_now=disp.get_monitor_at_point(px,py)
+                if monitor_now is None:return
+                candidate_work=work_tuple(monitor_now.get_workarea())
+                candidate_center=(px+drag[0],py+drag[1])
+                ow,oh=orb_box[2]-orb_box[0],orb_box[3]-orb_box[1]
+                candidate=orb_frame(candidate_work,candidate_center,(ow,oh))
+            except (AttributeError,TypeError,ValueError,RuntimeError):return
+            if candidate is not None:
+                desired_work,desired_center=candidate_work,candidate_center
+                apply_frame(candidate)
     for handler,callback in [('xukongOverlayLayout',layout),('xukongPetMove',move)]:
         mgr.connect('script-message-received::'+handler,callback);mgr.register_script_message_handler(handler)
+    mgr.add_style_sheet(Web.UserStyleSheet.new(ANCHOR_STYLE,Web.UserContentInjectedFrames.TOP_FRAME,
+        Web.UserStyleLevel.USER,['http://127.0.0.1/*'],None))
     mgr.add_script(Web.UserScript.new(scoped_script(server.origin),Web.UserContentInjectedFrames.TOP_FRAME,
         Web.UserScriptInjectionTime.END,['http://127.0.0.1/*'],None))
     # A mapped transparent utility window must not take the user's keyboard.
@@ -270,10 +473,18 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     window.show_all();view.load_uri(server.origin+'/#'+server.token)
     since=time.monotonic()
     def check():
+        nonlocal revealed
         # Wait for an actual WM state and bounded interaction regions, rather
         # than claiming set_keep_above() or an ordinary rectangular webview is enough.
         above=bool(native.get_state() & Gdk.WindowState.ABOVE)
-        if layout_ready and above:return False
+        if layout_ready and above and expected is not None:
+            x,y=window.get_position()
+            if abs(x-expected.x)<=2 and abs(y-expected.y)<=2 and orb_box is not None:
+                l,t,w,h=desired_work;ol,ot,or_,ob=orb_box
+                # Initial focus is still disabled; expose only the first
+                # actual centered orb with its own confirmed shaped region.
+                if abs(x+(ol+or_)/2-(l+w/2))<=2 and abs(y+(ot+ob)/2-(t+h/2))<=2:
+                    window.set_opacity(1);shape.set(xid,regions,view.get_scale_factor());revealed=True;return False
         if time.monotonic()-since<12:return True
         if not above:return fail('窗口管理器未确认置顶，已关闭。')
         return fail('原界面未提供有效的浮球点击区域，已关闭。')

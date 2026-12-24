@@ -8,3 +8,8 @@
 - 真实回归之后云环境offline，原本地归档命令CreateProcess无法创建、恢复超时；按实际已执行的原逐字小patch及原远端blob在connector重建本组合（不重连或访问用户机）。保留实际已执行测试结果，但最终远端重建的完整树尚未重新执行，不冒独立验签。
 - 官设置 preview.2 exact独立包8文件 SHA256 0c01067f6fbb9a08b121a2784e632fa8d30d34e32e6798d485cf4b6105a599ee 源不变。主控实际空白无Key/网络隔离profile官CLI安装成功，通用pnpm peer warning且profile无该peer物理文件。alpha公开tag e018ed8… app-boot/README.md blobdd10b814… L71/L137/L142 与 apps/cli/reference/README.md blob3eb319ce… L15 描述安装图先行、官方 ESM/CJS runtime resolution，无fallback物理链接；官方 L52 禁止 reserved desktop schema dump。主控另建独立无Key custom profile，用原实际官CLI本地包add成功、--dump-config-schema退出1但有效716278 bytes；根x-cordis.complete=false，**exact target id/name count1、status=schema、configRef present、target diagnostics0**，全局另有skillsUrls transform警告、无module missing。证明实际官custom resolver真实导入此插件且schema被投影，四字段存在于schema文本；直接dereference下的四字段完整映射还待核（主控初查不是直接properties）。官方 L62 collector never applies plugins；实际desktop apply/client可见/保存→同球仍未验，不因全局warning另装依赖，未读/输出私有schema。
 - B 独立拖动/中心几何另行精确摘入后再整体复验。本处不是用户真实普通文字/官设置同步/焦点已通过，也非语音或实际屏幕输入授权。
+
+## 最终拖动子片组合保全（无云恢复）
+
+- B独立 **94947245be894df960498dbf85631631640c46b6 / treea22d3d963eea0e4c28848c31b497a44bd8b8bcfa** 的三个blob原样摘入，当前1b319248与B父0ab468的原linux_overlay.py blob完全相同 f58edd14b2e9b39de85ca9ea4117545cdd3a0ec6，故无生产代码冲突；B原新测试/档均不改。实际B云断前独立10/10，源码/测试远端同样由当时执行记录重建，最终哈希在其独立档明示未复跑。
+- 云环境已断，按主控指令只connector保全这一最终组合，不重新启动云、不接用户设备。A/C合前真实12+6+155及后独立1，B独立10/10，不累加或冒称最终联合执行。主控可一次选最终冻结树进行本机实际官设置安装后真球、拖曳、工作台显式聚焦和本人一次文字（未有真实API准入不得提交）。不得自动提交，尚不宣称实际窗口成功。
