@@ -176,7 +176,7 @@ def _ensure_note_meta(db):
     db.execute("""CREATE TRIGGER IF NOT EXISTS note_explicit_meta_insert AFTER INSERT ON notes
         BEGIN DELETE FROM note_explicit_meta WHERE note_id=NEW.id OR
             NOT EXISTS (SELECT 1 FROM notes WHERE id=note_explicit_meta.note_id); END""")
-    db.execute("""CREATE TRIGGER IF NOT EXISTS note_explicit_meta_update AFTER UPDATE OF id,body ON notes
+    db.execute("""CREATE TRIGGER IF NOT EXISTS note_explicit_meta_update AFTER UPDATE ON notes
         WHEN OLD.id IS NOT NEW.id OR OLD.body IS NOT NEW.body
         BEGIN DELETE FROM note_explicit_meta WHERE note_id IN (OLD.id,NEW.id) OR
             NOT EXISTS (SELECT 1 FROM notes WHERE id=note_explicit_meta.note_id); END""")

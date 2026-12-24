@@ -116,6 +116,23 @@ class ExplicitNoteMetadataTests(TestCase):
         self.assertEqual(app.handle("删除记忆1")["kind"],"forgotten")
         self.assertEqual(self.state(app)[3],[])
 
+    def test_legacy_rowid_alias_changes_cannot_reuse_another_notes_provenance(self):
+        # INTEGER PRIMARY KEY is also rowid; UPDATE OF id alone is not
+        # sufficient for SQL written by older clients through those aliases.
+        for alias in ("rowid","_rowid_","oid"):
+            with self.subTest(alias=alias):
+                app=Assistant(self.path.with_name(alias+".sqlite3"))
+                app.handle("记住：虚构原编号1")
+                app.handle("记住：虚构原编号2")
+                with app._db() as db:
+                    db.execute(f"UPDATE notes SET {alias}=101 WHERE id=1")
+                    db.execute(f"UPDATE notes SET {alias}=1 WHERE id=2")
+                    self.assertEqual(self.meta(db),[])
+                self.assertEqual(self.state(app)[0],[(1,"虚构原编号2"),(101,"虚构原编号1")])
+                with patch(CLOCK,return_value=1760000000000000000):
+                    self.assertEqual(app.handle("把第1条记忆改成：虚构新更正")["kind"],"memory")
+                self.assertEqual(self.state(app)[3],[(1,None,1760000000000,CORRECT,1)])
+
     def test_failed_metadata_or_epoch_writes_rollback_both_note_and_metadata(self):
         app=Assistant(self.path)
         app.handle("记住：原本明确事实")
