@@ -21,6 +21,7 @@ import struct
 import subprocess
 import sys
 import time
+from threading import Lock, Thread
 from unittest import TestSuite, TextTestRunner
 
 from desktop.assistant.dsh import DshGateway, _AGENT_PACKAGE
@@ -109,6 +110,53 @@ class _SocketOutput:
         self.file.close()
 
 
+class _StartupObservation:
+    """Only fixed content-free native/loader symptoms; never log raw lines."""
+    _patterns={
+        "sandboxFailure":(b"no usable sandbox",b"running as root without --no-sandbox",b"failed to move to new namespace"),
+        "displayFailure":(b"missing x server",b"failed to connect to wayland display",b"failed to connect to wayland",b"failed to initialize wayland"),
+        "hostFailure":(b"desktop host failed",b"desktop host exited",b"failed to start the host"),
+        "pluginAdmissionRejected":(b"private synthetic desktop bridge required",b"unowned desktop local channel"),
+        "pluginLoadFailure":(b"cannot find module",b"cannot find package",b"failed to load plugin"),
+    }
+    _stages={"environment_rejected","waiting_pipe","ready","owned_pipe","session_created","follow_opened","prompt_accepted",
+             "matched_input","matched_answer","completed"}
+    def __init__(self):
+        self.lock=Lock();self.flags={k:False for k in self._patterns};self.threads=[]
+    def attach(self,stream):
+        def drain():
+            try:
+                while True:
+                    chunk=stream.readline(8193)
+                    if not chunk:break
+                    data=chunk.lower()
+                    with self.lock:
+                        for k,patterns in self._patterns.items():
+                            if any(p in data for p in patterns):self.flags[k]=True
+            except (OSError,ValueError):pass
+            finally:stream.close()
+        thread=Thread(target=drain,name="desktop-startup-fixed-observation",daemon=True)
+        self.threads.append(thread);thread.start()
+    def summary(self,path,process):
+        with self.lock:result=dict(self.flags)
+        result.update(pluginStage=None,pluginFailed=None,leaderExited=False)
+        if process is not None:
+            try:result["leaderExited"]=DshGateway._natural_leader_exited(process)
+            except (OSError,RuntimeError):pass
+        try:
+            if not path.is_symlink() and path.stat().st_size<=4096:
+                proof=json.loads(path.read_bytes())
+                if type(proof) is dict and proof.get("stage") in self._stages and type(proof.get("failed")) is bool:
+                    result.update(pluginStage=proof["stage"],pluginFailed=proof["failed"])
+                    if proof["stage"]=="environment_rejected":
+                        fields=("cwd","home","marker","fakeKey","modelOrigin","electronNode")
+                        checks=proof.get("checks")
+                        if type(checks) is dict and set(checks)==set(fields) and all(type(checks[k]) is bool for k in fields):
+                            result["environmentChecks"]={k:checks[k] for k in fields}
+        except (OSError,ValueError,TypeError):pass
+        return result
+
+
 class OriginalSourceDesktop(OriginalSourceWeb):
     fixture_root_parent="/tmp"
     image=None;image_identity=None;observe_seconds=0
@@ -117,8 +165,13 @@ class OriginalSourceDesktop(OriginalSourceWeb):
         self.prepare(hold=hold)
         self.desktop_process=None;self.desktop_peer=None;self.desktop_reader=None
         self.gateway_attached=False;self.desktop_origin=None
+        self.startup_observation=_StartupObservation()
         self.addCleanup(self._desktop_cleanup)
-        self._start_desktop()
+        try:self._start_desktop()
+        except Exception:
+            print(json.dumps(dict(desktopStartup=self.startup_observation.summary(self.report_file,self.desktop_process),
+                                  realProvider=0,device=0)),flush=True)
+            raise
 
     def _desktop_cleanup(self):
         # Any failure before the original gateway took ownership still has
@@ -178,16 +231,21 @@ class OriginalSourceDesktop(OriginalSourceWeb):
                  "XDG_STATE_HOME":str(dirs["state"]),"DEEPSEEK_API_KEY":"offline-fixture",
                  "DEEPSEEK_BASE_URL":origin,"DSH_TELEMETRY_MODE":"DISABLED","DSH_TELEMETRY_DISABLED":"1",
                  "DSH_PERMISSION_MODE":"read-only","APPIMAGE_EXTRACT_AND_RUN":"1",
-                 "XK_OFFICIAL_DESKTOP_BRIDGE_PROBE":BUILD}
+                 "DSH_XK_OFFICIAL_DESKTOP_BRIDGE_PROBE":BUILD}
             # Only the pre-approved, outer-isolated local display carrier.
             # No browser credentials, session bus, ambient model keys or
             # user's XDG config/home are inherited.
-            for key in ("XDG_RUNTIME_DIR","WAYLAND_DISPLAY","DISPLAY","XAUTHORITY","LANG","LC_ALL"):
+            self.assertTrue(bool(os.environ.get("XDG_RUNTIME_DIR") and os.environ.get("WAYLAND_DISPLAY")),
+                            "Explicit isolated Wayland carrier required")
+            for key in ("XDG_RUNTIME_DIR","WAYLAND_DISPLAY","LANG","LC_ALL"):
                 if key in os.environ:env[key]=os.environ[key]
-            self.desktop_process=subprocess.Popen([str(self.image)],cwd=dirs["workspace"],env=env,
-                stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+            env["XDG_SESSION_TYPE"]="wayland"
+            self.desktop_process=subprocess.Popen([str(self.image),"--ozone-platform=wayland"],cwd=dirs["workspace"],env=env,
+                stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                 close_fds=True,start_new_session=True)
             self.launched.append(self.desktop_process)
+            self.startup_observation.attach(self.desktop_process.stdout)
+            self.startup_observation.attach(self.desktop_process.stderr)
             peer,_=listener.accept()
             self.desktop_peer=peer
             self.assertTrue(_owned_peer(peer,self.desktop_process),"Desktop peer is not the owned process group")

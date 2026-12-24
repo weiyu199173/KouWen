@@ -28,16 +28,20 @@ export function apply(ctx,config){
       !isAbsolute(config.root)||resolve(config.root)!==config.root||
       config.workspace!==join(config.root,'workspace')||config.reportFile!==join(config.root,'host-proof.json')||
       config.socketPath!==join(config.root,'bridge.sock')||!(/^[a-f0-9]{64}$/.test(config.nonce))||
-      !validOrigin(config.modelOrigin)||process.cwd()!==profile||
-      process.env.DSH_HOME!==join(config.root,'dsh-home')||
-      process.env.XK_OFFICIAL_DESKTOP_BRIDGE_PROBE!=='30555dc7f7cc1e0e88573621ef7839e155cd7deb'||
-      process.env.DEEPSEEK_API_KEY!=='offline-fixture'||process.env.DEEPSEEK_BASE_URL!==config.modelOrigin||
-      process.env.ELECTRON_RUN_AS_NODE!=='1'||process.getuid?.()===undefined)
+      !validOrigin(config.modelOrigin)||process.getuid?.()===undefined)
     throw Error('Private synthetic Desktop bridge required')
   const rootStat=lstatSync(config.root),socketStat=lstatSync(config.socketPath)
   if(!rootStat.isDirectory()||rootStat.isSymbolicLink()||rootStat.uid!==process.getuid()||
       (rootStat.mode&0o777)!==0o700||!socketStat.isSocket()||socketStat.uid!==process.getuid()||
       (socketStat.mode&0o777)!==0o600)throw Error('Unowned Desktop local channel')
+  const checks={cwd:process.cwd()===profile,home:process.env.DSH_HOME===join(config.root,'dsh-home'),
+    marker:process.env.DSH_XK_OFFICIAL_DESKTOP_BRIDGE_PROBE==='30555dc7f7cc1e0e88573621ef7839e155cd7deb',
+    fakeKey:process.env.DEEPSEEK_API_KEY==='offline-fixture',modelOrigin:process.env.DEEPSEEK_BASE_URL===config.modelOrigin,
+    electronNode:process.env.ELECTRON_RUN_AS_NODE==='1'}
+  if(!Object.values(checks).every(x=>x===true)){
+    writeFileSync(config.reportFile,JSON.stringify({stage:'environment_rejected',failed:true,checks}),{flag:'wx',mode:0o600})
+    throw Error('Private synthetic Desktop bridge required')
+  }
   const lifetime=new AbortController()
   let socket=null,input=null
   let envelope=null,owned=null,started=false,terminal=false,accepted=false,streams=0,deniedStreams=0,deniedTools=0,seq=0
