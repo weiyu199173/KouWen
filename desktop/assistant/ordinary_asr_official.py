@@ -65,6 +65,11 @@ class OfficialAsrAccess(LoopbackAsrHTTP):
         # source proof checked outside that mutex by before/receipt_current.
         return self._approval.is_current(self._audio_owner)
 
+    def _request_frame_limit(self):
+        # This is the exact independently consented source cap, not a
+        # requester-selected packet field or a general wire expansion.
+        return self._approval.max_segment_frames
+
     def _connection_for(self,deadline):
         # No supplied host, port, path, proxy or context. Standard CA/host
         # verification. Connection is only made inside the inherited guarded
@@ -101,7 +106,7 @@ class OfficialAsrAccess(LoopbackAsrHTTP):
     def _fits(self,n,complete):
         # Optional prefix is allowed only if this one final's worst case
         # remains covered. Independent ASR and DSH budgets never exchanged.
-        reserve=0 if complete else MAX_SEGMENT_FRAMES
+        reserve=0 if complete else self._approval.max_segment_frames
         seconds=(n*30+999)//1000+(0 if complete else (reserve*30+999)//1000)
         return (self._attempts+(1 if complete else 2)<=self._approval.max_attempts
                 and self._frames+n+reserve<=self._approval.max_upload_frames

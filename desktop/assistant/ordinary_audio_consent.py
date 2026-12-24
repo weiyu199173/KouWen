@@ -16,6 +16,11 @@ from desktop.voice.mic import SequenceScope
 
 _BATCH_SECONDS=150.
 _CAPTURE_SECONDS=30.
+_LONG_CAPTURE_SECONDS=60.
+_LONG_SEGMENT_FRAMES=666 # 19.98s retained PCM, includes pre/tail/support
+_LONG_SILENCE_FRAMES=50  # 1.5s actual quiet frames before complete
+_LONG_PREFIX_FRAMES=34   # exactly 1.02s optional, rounds to 2 separately
+_PROFILES=frozenset(("short","long"))
 _FIXTURE_KEY="offline-fixture-direct-audio"
 _NATIVE_MINT=object()
 _FIXTURE_MINT=object()
@@ -34,6 +39,21 @@ RISK_TEXT=("本次是普通云端语音直开麦测试，不是持续待命唤�
     "不读屏/文件，不操作电脑，不开其他工具。关麦撤本次语音权限，已送达数据不能保证撤销或删除。"
     "\n本次使用同一 DeepSeek API Key，仅在本机掩码输入并交两个有界 Python 接口，"
     "不交给 Node/SDK/网页，不保存、不上传密钥到项目。")
+
+    
+LONG_RISK_TEXT=("本次是独立普通云端长句直开麦测试，不是持续待命唤醒，不沿用此前短句或只传文字的许可。"
+    "麦克风默认关闭，只有你本人点开本次新录音源、通过初始安静门后才自动聆听，不需手动发送。"
+    "设备驱动初始缓冲可能含点击开麦前采得的声音；只核本次新流回调，不保证物理采样严格晚于点击。"
+    "本句停顿不足1.5秒继续同一段，真实1.5秒安静后自动核对完整末稿。"
+    "\n单条保留音频最多19.98秒（含前后支持和中途停顿，不保证20秒纯发声）；"
+    "仅可选一次约1.02秒的累积暂稿（重复上传完整小WAV、不是原生流式），不选只发完整。"
+    "本批最多2次ASR尝试、累计21秒原音/逐次进整最多22秒；不选暂稿最多1次、19.98秒/20计量秒。"
+    "另交原DSH至多1个完整自然委托，关闭Search、输出请求上限1024、关推理。"
+    "实际本机开麦最多60秒，整批最多150秒，不续期、不接后续新语句、不自动重试。"
+    "\n原音和识别/模型文字由官方DeepSeek处理，按开放平台政策可能保留并去标识后用于训练/评估，可能计费，"
+    "不是总费用保证。请在没有他人谈话的环境使用，勿口述密码、隐私或他人秘密。"
+    "不读屏/文件，不操作电脑，不开其他工具。关麦撤本次语音许可，已送达数据不能保证撤销或删除。"
+    "\n本次使用同一DeepSeek API Key，仅本机掩码并交两个有界Python接口，不交Node/SDK/网页、不保存、不上传项目。")
 
 
 @dataclass(frozen=True,eq=False,slots=True)
@@ -85,13 +105,14 @@ class OrdinaryAudioApproval:
     ASR transport or reuse old text-only authorization. No authority follows
     from a bare bool, token, provider event, or ordinary renderer command.
     """
-    def __init__(self,mint,owner,key,*,prefix_allowed):
+    def __init__(self,mint,owner,key,*,prefix_allowed,profile="short"):
         if (mint is not _NATIVE_MINT and mint is not _FIXTURE_MINT or type(owner) is not object
                 or not _key_ok(key) or type(prefix_allowed) is not bool
+                or type(profile) is not str or profile not in _PROFILES
                 or mint is _FIXTURE_MINT and key!=_FIXTURE_KEY):
             raise ValueError("new explicit local audio offer required")
         self._mint=mint
-        self._owner=owner;self._key=key;self._prefix_allowed=prefix_allowed
+        self._owner=owner;self._key=key;self._prefix_allowed=prefix_allowed;self._profile=profile
         self._deadline=time.monotonic()+_BATCH_SECONDS
         self._lock=Lock();self._veto=Event();self._claimed=set()
         self._source=self._grant=None;self._asr_retire=None;self._dsh_access=None
@@ -101,11 +122,23 @@ class OrdinaryAudioApproval:
     @property
     def prefix_allowed(self):return self._prefix_allowed
     @property
+    def profile(self):return self._profile
+    @property
+    def capture_seconds(self):return _LONG_CAPTURE_SECONDS if self._profile=="long" else _CAPTURE_SECONDS
+    @property
+    def max_segment_frames(self):return _LONG_SEGMENT_FRAMES if self._profile=="long" else MAX_FRAMES
+    @property
+    def silence_frames(self):return _LONG_SILENCE_FRAMES if self._profile=="long" else 30
+    @property
+    def max_prefix_frames(self):return _LONG_PREFIX_FRAMES if self._profile=="long" else MAX_FRAMES
+    @property
     def max_attempts(self):return 2 if self._prefix_allowed else 1
     @property
-    def max_upload_frames(self):return self.max_attempts*MAX_FRAMES
+    def max_upload_frames(self):return self.max_segment_frames+(self.max_prefix_frames if self._prefix_allowed else 0)
     @property
-    def max_rounded_seconds(self):return self.max_attempts*((MAX_FRAMES*30+999)//1000)
+    def max_rounded_seconds(self):
+        return ((self.max_segment_frames*30+999)//1000
+                + ((self.max_prefix_frames*30+999)//1000 if self._prefix_allowed else 0))
     @property
     def deadline(self):return self._deadline
 
@@ -202,7 +235,7 @@ class OrdinaryAudioApproval:
                 or type(proof.epoch) is not int or not 0<=proof.epoch<2**53
                 or type(proof.quiet_floor) is not int or not proof.scope.floor<=proof.quiet_floor<2**53
                 or type(proof.deadline) not in (float,int) or not math.isfinite(proof.deadline)
-                or not time.monotonic()<proof.deadline<=min(self._deadline,time.monotonic()+_CAPTURE_SECONDS)):
+                or not time.monotonic()<proof.deadline<=min(self._deadline,time.monotonic()+self.capture_seconds)):
             return None
         with self._lock:
             if not self._current_locked(owner) or proof.source is not self._source or self._grant is not None:return None
@@ -236,7 +269,7 @@ class OrdinaryAudioApproval:
                 or type(snapshot.complete) is not bool
                 or type(snapshot.first_sequence) is not int or type(snapshot.last_sequence) is not int
                 or not grant.proof.quiet_floor<snapshot.first_sequence<=snapshot.last_sequence<2**53
-                or type(snapshot.pcm) is not bytes or not 0<len(snapshot.pcm)<=MAX_FRAMES*960
+                or type(snapshot.pcm) is not bytes or not 0<len(snapshot.pcm)<=self.max_segment_frames*960
                 or len(snapshot.pcm)!=(snapshot.last_sequence-snapshot.first_sequence+1)*960
                 or type(snapshot.start) is not OrderedSpeechMark or type(snapshot.end) is not OrderedSpeechMark
                 or snapshot.start.scope is not grant.proof.scope or snapshot.end.scope is not grant.proof.scope
@@ -244,7 +277,9 @@ class OrdinaryAudioApproval:
                 or not grant.proof.quiet_floor<=snapshot.start.sequence
                 or snapshot.start.sequence not in (snapshot.first_sequence-1,snapshot.first_sequence)
                 or snapshot.end.sequence!=snapshot.last_sequence+1
-                or not snapshot.complete and (not self._prefix_allowed or len(snapshot.pcm)<34*960)):
+                or not snapshot.complete and (not self._prefix_allowed or len(snapshot.pcm)<34*960
+                    or len(snapshot.pcm)>self.max_prefix_frames*960
+                    or self._profile=="long" and len(snapshot.pcm)!=_LONG_PREFIX_FRAMES*960)):
             return False
         if not _yes(getattr(grant.proof.source,"ordinary_audio_snapshot_current",None),grant.proof,snapshot):
             return False
@@ -276,20 +311,22 @@ class OrdinaryAudioApproval:
         return changed
 
 
-def fixture_approval(owner,*,prefix_allowed=False):
+def fixture_approval(owner,*,prefix_allowed=False,profile="short"):
     """Explicit software-only receipt; never valid for a real receiver."""
-    return OrdinaryAudioApproval(_FIXTURE_MINT,owner,_FIXTURE_KEY,prefix_allowed=prefix_allowed)
+    return OrdinaryAudioApproval(_FIXTURE_MINT,owner,_FIXTURE_KEY,prefix_allowed=prefix_allowed,profile=profile)
 
 
-def _present(Gtk,owner,mint):
+def _present(Gtk,owner,mint,*,profile="short"):
     """Reuse the original native masked-dialog pattern, independent new scope."""
-    if type(owner) is not object or mint is not _NATIVE_MINT and mint is not _FIXTURE_MINT:return None
-    dialog=Gtk.Dialog(title="叩问 · 本次普通云语音直开测试",flags=Gtk.DialogFlags.MODAL)
+    if (type(owner) is not object or mint is not _NATIVE_MINT and mint is not _FIXTURE_MINT
+            or type(profile) is not str or profile not in _PROFILES):return None
+    dialog=Gtk.Dialog(title="叩问 · 本次普通云语音长句测试" if profile=="long" else "叩问 · 本次普通云语音直开测试",flags=Gtk.DialogFlags.MODAL)
     dialog.add_button("取消",Gtk.ResponseType.CANCEL)
     dialog.add_button("同意本次新声音范围",Gtk.ResponseType.OK)
-    label=Gtk.Label(label=RISK_TEXT);label.set_line_wrap(True);label.set_max_width_chars(65);label.set_xalign(0)
+    label=Gtk.Label(label=LONG_RISK_TEXT if profile=="long" else RISK_TEXT);label.set_line_wrap(True);label.set_max_width_chars(65);label.set_xalign(0)
     area=dialog.get_content_area();area.set_spacing(12);area.set_border_width(14);area.pack_start(label,True,True,0)
-    accept=Gtk.CheckButton(label="本人另行同意本次新开麦后的音频发送范围（含设备初始缓冲说明）")
+    accept=Gtk.CheckButton(label=("本人另行同意本次长句19.98秒/1.5秒端点/最多60秒开麦/新声音范围（含初始缓冲）"
+                                  if profile=="long" else "本人另行同意本次新开麦后的音频发送范围（含设备初始缓冲说明）"))
     accept.set_active(False);area.pack_start(accept,False,False,0)
     prefix=Gtk.CheckButton(label="可选：同意另发送一次累积前缀暂稿（额外请求与音频时长）")
     prefix.set_active(False);area.pack_start(prefix,False,False,0)
@@ -302,16 +339,16 @@ def _present(Gtk,owner,mint):
         value=entry.get_text().strip()
         if not _key_ok(value):return None
         if mint is _FIXTURE_MINT and value!=_FIXTURE_KEY:return None
-        return OrdinaryAudioApproval(mint,owner,value,prefix_allowed=prefix.get_active() is True)
+        return OrdinaryAudioApproval(mint,owner,value,prefix_allowed=prefix.get_active() is True,profile=profile)
     finally:
         entry.set_text("");entry.hide();dialog.destroy()
 
 
-def present_native_audio_approval(owner):
+def present_native_audio_approval(owner,*,profile="short"):
     """Trusted explicit native launcher calls this, before any new source.
 
     No default listener/launcher calls this function yet. It neither opens a
     device nor probes/sends a credential.
     """
     from gi.repository import Gtk
-    return _present(Gtk,owner,_NATIVE_MINT)
+    return _present(Gtk,owner,_NATIVE_MINT,profile=profile)

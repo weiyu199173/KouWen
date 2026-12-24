@@ -68,6 +68,14 @@ class ContinuousFixtureSession:
             audio_real=audio_approval.real
             if audio_real and not audio_approval.native_current(audio_owner):
                 raise ValueError('native audio consent required')
+            # Only the separately chosen direct LONG native scope may have
+            # a longer local recording ceiling. A generic seconds setting,
+            # old short approval, or old local wake/ASR mode cannot acquire it.
+            if (audio_approval.profile not in ("short","long")
+                    or audio_approval.capture_seconds!=(60. if audio_approval.profile=="long" else 30.)
+                    or type(capture_seconds) not in (int,float) or not isfinite(capture_seconds)
+                    or not 0<capture_seconds<=audio_approval.capture_seconds):
+                raise ValueError('exact direct audio recording ceiling required')
         if (any(type(flag) is not bool for flag in (natural_dsh,natural_team,natural_scope_request))
                 or sum((natural_dsh,natural_team,natural_scope_request))>1):
             raise ValueError('invalid natural DSH mode')
@@ -87,8 +95,10 @@ class ContinuousFixtureSession:
                 or idle_seconds is None and idle_standby_source is not None
                 or type(capture_seconds) not in (int,float) or not isfinite(capture_seconds)
                 or not 0<capture_seconds<=_CAPTURE_SECONDS and not
-                   ((local_only or natural_voice) and kws_ready and idle_seconds is not None
+                   (((local_only or natural_voice) and kws_ready and idle_seconds is not None
                     and _CAPTURE_SECONDS<capture_seconds<=LOCAL_WAKE_PREVIEW_LIMIT)
+                    or (audio_approval is not None and audio_approval.profile=="long"
+                        and _CAPTURE_SECONDS<capture_seconds<=audio_approval.capture_seconds==60.))
                 or (evidence=='ordered_pcm')!=(callable(ordered_scope_current))
                 or host._pet_preview._platform is not None
                 or (decide is not None and not callable(decide))
@@ -285,7 +295,10 @@ class ContinuousFixtureSession:
             if self._ordinary_real:
                 if not requested:hint='本机未监听。本人开启已确认本次普通云语音直开；无电脑操作。'
                 elif not opened:hint='正在打开本次普通云听写麦克风。'
-                elif awake:hint='本次直接云听写，须等待实际安静门和声源就绪；看到正在聆听再说一句。仅本次批准的音频和文字，无电脑操作。'
+                elif awake:
+                    hint=('本次长句云听写，看到正在聆听后自然说一句；1.5秒安静后自动结句，无需手动发送。仅本次批准的声音和文字，无电脑操作。'
+                          if self._ordinary_audio.profile=="long" else
+                          '本次直接云听写，须等待实际安静门和声源就绪；看到正在聆听再说一句。仅本次批准的音频和文字，无电脑操作。')
                 else:hint='本次直开委托已停止；不会自动提交新语段，请关闭麦克风。'
             else:
                 if not requested:hint='本机未监听。本人开启本次虚构普通云语音直开；无真实服务或电脑操作。'
