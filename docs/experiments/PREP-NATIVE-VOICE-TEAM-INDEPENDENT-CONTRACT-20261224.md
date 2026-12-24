@@ -30,3 +30,15 @@ node --test packages/xk-agent/team-voice-independent.test.mjs \
 - 修复要求只针对该新 source，已归属本轮的矛盾新生命周期永久 incomplete；保留旧序号、外来或非事实通知忽略规则。官方根等待子唤回时可能提前出现暂态 completed，不能把暂态视最终，也不能一概拒其后正常步骤；只有真正 direct/review 后 completed 才收口。新 source 终态不受晚来的不一致工作/错误重新定义。等待精确修后重新执行独立27项，不动原真实首验候选。
 
 随后同一个精确 admission blob 定向实际调用 `settleChild({parentSessionId:root})`：缺失 child id/runId，记录仍返回 true，childStarts=0、childSettled=1、closed=false。这是原有 Map 缺键与 undefined 相等在新 source 中的复用问题，不是设备/真实子会话。新增第16条独立合同要求缺少已登记 exact child/run 不能形成完成计数且门关闭（测试冻结 edaee30a992e4666d7798b094cfb14b83eb72f0f，blob ac55cfe10d77c5759062bfa7605f6c6420c4ac77）。原负例全部保留；联合应为16独立+12旧，等待修订精确冻结后执行。
+
+## 修订候选独立复验
+
+最终候选 `ed89c77d6403e4fd948d6ecd2e364a30994c8e70`（tree `6a67e7104d4d0314ec801fb4908f5625ea882787`）。从公开精确 ref 取源码并逐字 Git blob 重算：
+- projection `32c0072e666b9068dccdbec09ac5b764a0969bb3`
+- admission `cb4b54b0b79fb5c4fa48be70ac0fa030a5f386bc`
+- session `d5afac86c051377717dff46df283a647cbda1680`
+- independent test `ac55cfe10d77c5759062bfa7605f6c6420c4ac77`
+
+实际云端 Node 24.24.0 联合原3组测试与独立组运行 **28/28 通过，0 fail、0 skip**（独立16＋原12，182.3ms）。五种真正新终态矛盾及 missing child identity 六项原反例全部通过，不改变测试验收。此次独立执行仅纯 Node producer/admission/reply contract；将 session 文件一并核 blob，未在本次纯 Node 命令导入其 SDK 或打开网络。A 的独立实际锁 SDK 两场合成127回环（0子0任务1次模型 POST；1真实子/1真实内部账本任务7次模型 POST）是另一证据，不混算入本次28项。
+
+在该最小 fake-only producer/admission 切片内未发现剩余独立阻塞。仍不能签正式 Team、跨轮总20预算、Host真实语音链、持久任务/UI、真人语音或实际模型/API/费用。此前未冻结恢复记录和真实首验 3ffa 均不改，实际 Team 服务仍需另行确认。
