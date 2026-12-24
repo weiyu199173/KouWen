@@ -16,6 +16,7 @@ class VoiceFixture:
 
     def view(self):
         return {"available": True, "active": True, "stage": self.stage,
+                "captureRevision": 1 if self.stage=="starting" else 2,
                 "hint": ("正在打开麦克风。" if self.stage=="starting" else
                          "本机麦克风已开启，等待唤醒词。" * 14)}
 

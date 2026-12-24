@@ -19,3 +19,9 @@ env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS NODE_NO_WARNINGS=1
 ```sh
 node --test --test-name-pattern='native shortcut microphone|microphone icon cannot' desktop/pet/tests/test_pet_split.cjs
 ```
+
+### 终版无障碍一致性
+
+前版 `ec126ba9b8e26b0c59e32462667eaf9da3cff1f1` 联合132通过、新2独立通过，但B进一步在实际原DOM用畸形 `active=true,stage=wake,captureRevision=0` 复得真实不一致（glyph unknown/title未知，而ARIA pressed=true、label语音静音）。旧版/独立红保留，不将其升为真实硬件开启。终版仅纯外观/accessibility projection：unknown统一真实未知标签及pressed=mixed（实际释放未知保原含义）；待开、待关、请求在途皆mixed，不告诉辅助技术实际已开或关闭，原正常开启/关闭的action label和可信按钮逻辑保持。真实Host starting仍可按原取消开启标签；本机连接失败时恢复前面已投影的完整图标/title/ARIA，焦点不动。旧Chromium虚构 `VoiceFixture` 仅补合法模拟captureRevision（starting1/wake2），原实机/实际浏览器未跑，未假造真设备。
+
+现终版增加同一新2中的ARIA红例及断桌面服务实际原命令/回滚断言。首新2通过；补回滚后重新实际完整原132/132，5.017s、exit0、0 skip（同上命令）。B独立原红复验另提供。不改变权限、真实录音、原查阅文字卡或设备，真实native/屏幕阅读器仍待本人测试。

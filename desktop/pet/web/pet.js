@@ -948,12 +948,19 @@
       if(command('stop_monitor',{offerId},settled))notice('正在提交这项监看的停止请求。');
     };
   }
-  function paintMicGlyph(state,title) {
-    // Pure appearance. Never infer a hardware state from a click, ACK or
-    // an unproven start/close; the existing command gates are unchanged.
+  let micGlyph={state:'unknown',title:'麦克风状态未确认',label:'麦克风状态未确认',pressed:'mixed'};
+  function paintMicGlyph(state,title,label=title,pressed='mixed') {
+    // Pure appearance and accessible status, never an admission witness.
+    // Preserve original action labels in proven states, but do not tell
+    // assistive technology that an unproven/pending microphone is on/off.
+    if(state==='unknown')label=title;
+    if(state==='unknown'||state==='pending')pressed='mixed';
     const button=$('voice');
     button.dataset.micState=state;
     button.setAttribute('title',title);
+    button.setAttribute('aria-label',label);
+    button.setAttribute('aria-pressed',pressed);
+    micGlyph={state,title,label,pressed};
   }
   function render(s) {
     if(!s||typeof s!=='object')return false;
@@ -973,8 +980,6 @@
       micChoice=null; micConfigured=null; micUnavailableHint=''; showMicUnavailable=false; $('voice').disabled=true;
       put('voice-wide','麦克风状态未确认');
       put('voice-tight','待核实');
-      $('voice').setAttribute('aria-label','麦克风状态未确认');
-      $('voice').setAttribute('aria-pressed','mixed');
       paintMicGlyph('unknown','麦克风状态未确认');
       put('voice-status','');
       $('voice-feedback').hidden=$('voice-status').hidden=true;
@@ -1025,8 +1030,6 @@
         micChoice=null;$('voice').disabled=true;
         put('voice-wide','本次本地识别已关闭');put('voice-tight','已关闭');
       }
-      $('voice').setAttribute('aria-label',label);
-      $('voice').setAttribute('aria-pressed',blocked?'mixed':String(voiceActive));
       const knownRevision=Number.isSafeInteger(revision)&&revision>=0;
       const opening=knownRevision&&micPending?.enabled===true&&revision<=micPending.captureRevision;
       const closing=knownRevision&&dockMuteRevision!==null&&revision<=dockMuteRevision;
@@ -1034,8 +1037,9 @@
         opening||closing||stage==='releasing'||stage==='starting'&&micConfigured===true?'pending':
         live&&micConfigured===true&&knownRevision&&revision>0?'on':
         s.voice?.active===false&&micConfigured===true&&knownRevision&&['off','expired','error'].includes(stage)?'off':'unknown';
-      paintMicGlyph(glyph,sessionEnded?'本次本地识别已关闭':glyph==='unknown'&&!unknown?'麦克风状态未确认':
-        glyph==='pending'&&closing?'关麦待确认':glyph==='pending'&&opening?'正在申请开启麦克风':wide);
+      const visualTitle=sessionEnded?'本次本地识别已关闭':glyph==='unknown'&&!unknown?'麦克风状态未确认':
+        glyph==='pending'&&closing?'关麦待确认':glyph==='pending'&&opening?'正在申请开启麦克风':wide;
+      paintMicGlyph(glyph,visualTitle,glyph==='pending'&&(opening||closing)?visualTitle:label,blocked?'mixed':String(voiceActive));
     }
     if(Object.hasOwn(s,'voiceDraft')){
       const d=s.voiceDraft;
@@ -1354,7 +1358,7 @@
     if(before&&!(before.enabled&&!micChoice.enabled&&micChoice.captureRevision>before.captureRevision))return;
     invalidateDraftTransfer();
     const press=micPending=Object.freeze({...micChoice});
-    const oldGlyph=micButton.dataset.micState, oldTitle=micButton.getAttribute?.('title');
+    const oldGlyph=micGlyph;
     paintMicGlyph('pending',press.enabled?'正在申请开启麦克风':'关麦待确认');
     if(!press.enabled) {
       dockMuteRevision=press.captureRevision;
@@ -1370,7 +1374,7 @@
     };
     if(!command('voice_capture',press,settle)){
       micPending=before; dockMuteRevision=previousMute; drawDockVoice();
-      paintMicGlyph(oldGlyph||'unknown',oldTitle||'麦克风状态未确认');
+      paintMicGlyph(oldGlyph.state,oldGlyph.title,oldGlyph.label,oldGlyph.pressed);
     }else notice(press.enabled?'已申请打开本机麦克风。':'已请求关闭麦克风。');
   }
   function composerEdited() {

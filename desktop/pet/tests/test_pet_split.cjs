@@ -98,10 +98,13 @@ test('native shortcut microphone is one icon-only original target with accessibl
   assert.deepEqual({...f.commands[0].detail},{kind:'voice_capture',enabled:true,captureRevision:1});
   assert.equal($('voice').dataset.micState,'pending');
   assert.match($('voice').attrs.title,/正在申请/);
+  assert.equal($('voice').attrs['aria-label'],'正在申请开启麦克风');
+  assert.equal($('voice').attrs['aria-pressed'],'mixed');
   f.commands[0].hostAck('accepted');
   f.observe({phase:'idle',voice:{...v,stage:'starting',active:true,captureRevision:2,hint:'正在开麦。'}});
   assert.equal($('voice').dataset.micState,'pending');
   assert.equal($('voice').attrs['aria-label'],'取消开启本机语音');
+  assert.equal($('voice').attrs['aria-pressed'],'mixed');
   const live={...v,active:true,stage:'wake',captureRevision:2,hint:'本机待命'};
   f.observe({phase:'idle',voice:live});
   assert.equal($('voice').dataset.micState,'on');
@@ -113,6 +116,8 @@ test('native shortcut microphone is one icon-only original target with accessibl
   assert.equal($('voice').dataset.micState,'pending');
   f.observe({phase:'idle',voice:live});
   assert.equal($('voice').dataset.micState,'pending','old live poll cannot repaint the pending close gold');
+  assert.equal($('voice').attrs['aria-label'],'关麦待确认');
+  assert.equal($('voice').attrs['aria-pressed'],'mixed');
   f.commands[1].hostAck('accepted');
   f.observe({phase:'idle',voice:{...live,active:false,stage:'releasing',captureRevision:3}});
   assert.equal($('voice').dataset.micState,'pending');assert.equal($('voice').disabled,true);
@@ -137,11 +142,15 @@ test('microphone icon cannot claim live on unknown, unavailable or unconfirmed r
   f.click('voice');assert.equal(f.commands.length,0);assert.match($('voice-card-text').textContent,/未配置/);
   show({available:true,active:true,stage:'wake',captureRevision:0});
   assert.equal($('voice').dataset.micState,'unknown');
+  assert.equal($('voice').attrs['aria-pressed'],'mixed');
+  assert.equal($('voice').attrs['aria-label'],'麦克风状态未确认');
   show({available:true,active:true,stage:'wake',captureRevision:2});
   assert.equal($('voice').dataset.micState,'on');
   f.click('voice');assert.equal(f.commands.length,1);
   f.commands[0].hostAck('unknown');
   assert.equal($('voice').dataset.micState,'unknown');
+  assert.equal($('voice').attrs['aria-pressed'],'mixed');
+  assert.equal($('voice').attrs['aria-label'],'麦克风状态未确认');
   assert.equal($('voice').disabled,true);
   f.click('voice');assert.equal(f.commands.length,1);
   f.observe({phase:'error'});
@@ -149,6 +158,18 @@ test('microphone icon cannot claim live on unknown, unavailable or unconfirmed r
   assert.equal($('voice').attrs['aria-label'],'麦克风状态未确认');
   assert.equal($('voice').attrs.title,'麦克风状态未确认');
   assert.equal($('voice').attrs['aria-pressed'],'mixed');
+  // A missing desktop service leaves the exact pre-click accessible
+  // presentation and focus, rather than asserting a pending acquisition.
+  const disconnected=fixture(),mic=disconnected.$('voice');
+  disconnected.observe({phase:'idle',voice:{available:true,active:false,stage:'off',captureRevision:7}});
+  disconnected.click('summon');mic.focus();
+  const before={glyph:mic.dataset.micState,title:mic.attrs.title,label:mic.attrs['aria-label'],pressed:mic.attrs['aria-pressed']};
+  const attempted=[];
+  disconnected.window.dispatchEvent=e=>{if(e.type==='xukong-command')attempted.push(e.detail);return true};
+  disconnected.click('voice');
+  assert.equal(attempted.length,1);assert.equal(attempted[0].captureRevision,7);
+  assert.deepEqual({glyph:mic.dataset.micState,title:mic.attrs.title,label:mic.attrs['aria-label'],pressed:mic.attrs['aria-pressed']},before);
+  assert.equal(disconnected.doc.activeElement,mic);
 });
 test('four fixed observations, max three cards, X replenishes without command; historical card cannot open successor details',()=>{
   const f=fixture(),{$}=f;
