@@ -3,6 +3,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 import base64
 import io
+import math
 import secrets
 import sqlite3
 import sys
@@ -159,6 +160,9 @@ class Scope:
     point:object=field(default=None,repr=False)
     point_feed:object=field(default=None,repr=False)
     references:ReferenceWindow|None=field(default=None,repr=False)
+    # Optional in-process veto only, copied from an already-bound Attempt.
+    # It cannot replace private grants and is never writable by a page.
+    scope_veto_until:float|None=field(default=None,repr=False)
 
     def clear_media(self):
         self.image=self.action=self.action_proof=None
@@ -190,6 +194,20 @@ def proof(left,right):
     return type(right) is str and len(right)==32 and right.isascii() and secrets.compare_digest(left,right)
 
 
+def _scope_veto_matches(a,s=None):
+    limit=a.scope_veto_until
+    if s is not None and (type(s.scope_veto_until) is not type(limit) or s.scope_veto_until!=limit):
+        return False
+    if limit is None:return True
+    try:return type(limit) in (int,float) and math.isfinite(limit)
+    except OverflowError:return False
+
+
+def _scope_veto_current(a,s=None,*,now=None):
+    return (_scope_veto_matches(a,s) and (a.scope_veto_until is None
+            or (time.monotonic() if now is None else now)<a.scope_veto_until))
+
+
 def scope_command(lane,h,p):
     from desktop.assistant import delegation
     kind=p['kind']
@@ -216,12 +234,15 @@ def scope_command(lane,h,p):
         s=a.scope
         if kind == 'dsh_scope_read' and (a is not pending or s is not pending_scope):
             return None
+        if s and not _scope_veto_matches(a,s):
+            s.retire();s.phase='cancelled'
         if s and s.phase not in ('cancelled','expired') and ((not s.used and time.monotonic()>=s.deadline) or
-                    (s.used and time.monotonic()>=s.active_until)):
+                    (s.used and time.monotonic()>=s.active_until) or not _scope_veto_current(a,s)):
             s.retire();s.phase='expired'
         if kind=='dsh_scope_prepare':
             mode=p['mode']
-            if type(mode) is not str or mode not in lane.modes or a.status not in ('awaiting_permissions','scoped') or not delegation.allow_followup(a.app,t):return None
+            if (type(mode) is not str or mode not in lane.modes or a.status not in ('awaiting_permissions','scoped')
+                    or not _scope_veto_current(a,s) or not delegation.allow_followup(a.app,t)):return None
             if s and s.used and s.phase not in ('local_viewed','point_shown','point_missing','unavailable','expired'):return None
             if s:s.retire()
             plat=lane._platform
@@ -229,9 +250,11 @@ def scope_command(lane,h,p):
             deadline = time.monotonic() + 30
             if a.status == 'awaiting_permissions':
                 deadline = min(deadline, a.deadline)
-            if time.monotonic() >= deadline:
+            if a.scope_veto_until is not None:deadline=min(deadline,a.scope_veto_until)
+            if time.monotonic()>=deadline or a.stop.is_set() or not _scope_veto_current(a,s):
                 return None
-            s=a.scope=Scope(mode,plat,None if mode=='point' else plat.destination,deadline)
+            s=a.scope=Scope(mode,plat,None if mode=='point' else plat.destination,deadline,
+                            scope_veto_until=a.scope_veto_until)
             if mode=='point':s.point_feed=plat.point_slot.feed
             def selected():
                 try:
@@ -301,11 +324,14 @@ def scope_command(lane,h,p):
                 or not delegation.allow_followup(a.app,t)):return None
         # A slow final ledger check cannot turn an expired offer into a grant.
         now = time.monotonic()
-        if now >= s.deadline:
-            s.retire()
-            s.phase = 'expired'
-            return None
-        a.status='scoped';s.used=True;s.phase='accepted';s.active_until=now+(15 if s.mode=='point' else 90);s.page_until=now+1.5
+        if a.stop.is_set() or s.stop.is_set() or not _scope_veto_matches(a,s):
+            s.retire();s.phase='cancelled';return None
+        if now>=s.deadline or not _scope_veto_current(a,s,now=now):
+            s.retire();s.phase='expired';return None
+        until=now+(15 if s.mode=='point' else 90)
+        if s.scope_veto_until is not None:until=min(until,s.scope_veto_until)
+        a.status='scoped';s.used=True;s.phase='accepted';s.active_until=until;s.page_until=now+1.5
+        if s.scope_veto_until is not None:s.page_until=min(s.page_until,until)
         launch(lambda:operate(lane,h,a,s))
         return {}
 
@@ -319,6 +345,7 @@ def live_locked(lane,h,a,s):
             and a.selection is h._visual_selection and a.app is h.assistant and lane.matches(h,a.task)
             and (s.mode=='local' or s.mode=='point' and s.provider.point_slot is not None and s.point_feed is s.provider.point_slot.feed and s.point_feed is not None and s.point_feed.matches(a.app,a.task) or s.destination is not None and s.provider.destination is s.destination)
             and (not s.used or time.monotonic()<s.page_until)
+            and _scope_veto_current(a,s) and not a.stop.is_set() and not s.stop.is_set()
             and time.monotonic()<(s.active_until if s.used else s.deadline))
 
 
@@ -367,7 +394,8 @@ def operate(lane,h,a,s):
                 return (not h._closing and not h._dsh_paused and not s.stop.is_set() and
                         not a.stop.is_set() and h.assistant is a.app and h._dsh_task is a.task and
                         h._visual_selection is a.selection and a.scope is s and
-                        s.provider.point_slot is not None and s.provider.point_slot.feed is s.point_feed and time.monotonic()<min(s.page_until,s.active_until))
+                        s.provider.point_slot is not None and s.provider.point_slot.feed is s.point_feed and
+                        _scope_veto_current(a,s) and time.monotonic()<min(s.page_until,s.active_until))
             turn=s.point_feed.begin(a.app,a.task,current,present)
             if not turn:raise PermissionError('point source unavailable')
             try:

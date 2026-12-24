@@ -1,5 +1,6 @@
 """One local start slot owned by the existing Host. No device/model defaults."""
 from dataclasses import dataclass, field
+import math
 import secrets
 import threading
 import time
@@ -20,6 +21,7 @@ class Attempt:
     started: bool=False
     scope: object=None
     local_only: bool=False
+    scope_veto_until: float|None=field(default=None,repr=False)
 
     def can_review_again(self):
         return self.local_only and (self.scope is None or not self.scope.used) and self.status in ('expired', 'cancelled')
@@ -43,6 +45,39 @@ class PetPreview:
         # Production never supplies real capture, SDK or input here (2.2).
         # Tests supply only in-memory screen and model through the same runner.
         self._fixture_source=None
+
+    def bind_scope_veto(self,h,task,deadline):
+        """Narrow one exact voice attempt; never provide a permission.
+
+        Trusted in-process owner only, before any Scope exists. The returned
+        one-way setter vetoes this existing Attempt, never a successor. It is
+        not a task Stop confirmation, capture/source permit, or new grant.
+        """
+        try:
+            valid=type(deadline) in (int,float) and math.isfinite(deadline)
+        except OverflowError:
+            return None
+        if not valid:return None
+        with h.lock:
+            a=self.attempt
+            if (h._pet_preview is not self or not self.enabled or self._platform is None
+                    or type(task) is not delegation.Delegation or task.source!="voice"
+                    or a is None or a.task is not task or a.app is not h.assistant
+                    or a.selection is not h._visual_selection or a.status!="awaiting_permissions"
+                    or a.started is not True or a.local_only is not True or a.scope is not None
+                    or a.scope_veto_until is not None or a.stop.is_set() or not self.matches(h,task)):
+                return None
+            # Check the original offer and external cap *after* the original
+            # exact delegation witness. Neither can be prolonged here.
+            now=time.monotonic()
+            try:
+                current=(type(a.deadline) in (int,float) and math.isfinite(a.deadline)
+                         and now<min(a.deadline,deadline))
+            except OverflowError:
+                return None
+            if not current or a.stop.is_set():return None
+            a.scope_veto_until=deadline
+            return a.stop.set
 
     def retire(self, task):
         a=self.attempt
