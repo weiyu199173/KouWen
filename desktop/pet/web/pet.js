@@ -14,7 +14,18 @@
   let phase='idle', detail=phases.idle[1], taskId=null, decisionSent=false, target=null, reminderKey=null, reminderRef=null, snoozeAttempt=null, voiceActive=false, voiceDraft=null;
   let localReplyId=null, localReplyDraining=false, hermesDraining=false;
   let continuousCue='',continuousStandby=false,localRecognition=false,naturalRecognition=false,localCaption='';
-  function localRecognitionStage(row){
+  function localRecognitionStage(row,voiceTeam=false){
+    if(row?.scope==='native_dsh_team_fixture'){
+      if(!voiceTeam||row.mode!=='chat'||row.evidence!=='ordered_pcm')return null;
+      if(row.sourceOpened===true&&row.listening!==true)return {chip:'本次已结束',guide:'本机语音测试已结束。'};
+      if(row.status==='starting')return {chip:'正在开麦',guide:'正在准备本机语音测试源。'};
+      if(row.sourceOpened===true&&row.listening===true){
+        if(!row.awake)return row.teamBatchExhausted===true?{chip:'本批额度已到',guide:'保留本机待命，不再发送 DSH。'}:{chip:'本机待命',guide:'等待本地唤醒。'};
+        return row.status==='delegated_text'?{chip:'任务进行中',guide:'同一 DSH 委托正在处理；仍可改口。'}:
+          row.status==='batch_exhausted'?{chip:'本批额度已到',guide:'新语句未提交。'}:{chip:'正在聆听',guide:'可接续本机自然语句。'};
+      }
+      return null;
+    }
     if(!['local_recognition','native_dsh','native_dsh_fixture'].includes(row?.scope)||row.mode!=='chat'||row.evidence!=='ordered_pcm')return null;
     const d=row.localDiagnostic, count=n=>Number.isSafeInteger(n)&&n>=0&&n<100000;
     if(!d||!['validFrames','voicedFrames','quietFrames','decodeStarted','decodeAccepted','segments','maxConsecutiveQuiet','onsets','incompleteCount'].every(k=>count(d[k]))||
@@ -45,8 +56,9 @@
     // ordinary speech bubbles never display them.
     return {chip,guide};
   }
-  function continuousProjection(row){
-    if(!['local_fixture','local_recognition','native_dsh','native_dsh_fixture'].includes(row?.scope)||!['chat','control'].includes(row.mode)||
+  function continuousProjection(row,voiceTeam=false){
+    if(row?.scope==='native_dsh_team_fixture'&&(!voiceTeam||row.mode!=='chat'||row.evidence!=='ordered_pcm'))return '';
+    if(!['local_fixture','local_recognition','native_dsh','native_dsh_fixture','native_dsh_team_fixture'].includes(row?.scope)||!['chat','control'].includes(row.mode)||
        !Number.isSafeInteger(row.remainingSeconds)||row.remainingSeconds<0||row.remainingSeconds>180)return '';
     const cues={waiting_mic:'尚未授权开启待命',starting:'正在准备本机麦克风',standby:'本机待命，说「你好，叩问」或「叩问，帮我」，也可点球接续',
       listening:'已唤醒，可接续自然语句',speech_onset:'新起声，先阻断旧委托',speech_paused:'旧委托已暂停，等待完整语句',local_text:'本机识别已完成，仍可接续下一句',
@@ -62,14 +74,14 @@
     const guide=row.status==='standby'&&row.kwsReady===false?'未配置唤醒模型；点球一次备用注意力':
       (local&&Object.hasOwn(localCues,row.status)?localCues[row.status]:cues[row.status]);
     const state=local?localRecognitionStage(row):null;
-    return (local?'本地连续语音识别/待命验证':row.scope==='native_dsh'?'原生 DSH 语音委托':row.scope==='native_dsh_fixture'?'原生 DSH 本机回环':row.mode==='chat'?'本机语音对话演练':'本机语音操控演练')+
+    return (local?'本地连续语音识别/待命验证':row.scope==='native_dsh'?'原生 DSH 语音委托':['native_dsh_fixture','native_dsh_team_fixture'].includes(row.scope)?'原生 DSH 本机回环':row.mode==='chat'?'本机语音对话演练':'本机语音操控演练')+
       (row.scope==='native_dsh'?' · 仅已授权的文字与公开信息工具，无电脑操作 · ':' · 不启真实模型或操作 · ')+(state?state.guide:guide)+(row.remainingSeconds?'（'+row.remainingSeconds+'秒）':'');
   }
   let dshTask=null, composerDsh=null, composerDshBound=false, composerVoice=null, composerDraftDsh=null, dshStopPress=null;
   const dshWitness=value=>value&&typeof value.taskId==='string'&&/^[a-f0-9]{32}$/.test(value.taskId)&&
     Number.isSafeInteger(value.revision)&&value.revision>0?Object.freeze({taskId:value.taskId,revision:value.revision}):null;
   const sameDsh=(a,b)=>Boolean(a&&b&&a.taskId===b.taskId&&a.revision===b.revision);
-  let acceptedDsh=null, readyDsh=null, nativeDshTextOnly=false, nativeDshFixture=false, nativeDshTeam=false;
+  let acceptedDsh=null, readyDsh=null, nativeDshTextOnly=false, nativeDshFixture=false, nativeDshTeam=false, nativeDshVoiceTeam=false;
   let nativeTextFact=null, nativeTextSummary=null, pendingTextBrief=null, nativeTextHigh=0;
   const sameTextTurn=(a,b)=>sameDsh(a,b)&&Number.isSafeInteger(a.turn)&&a.turn===b.turn;
   function localTextSummary(text){
@@ -109,16 +121,18 @@
   const teamReceipt='本机已收到团队测试委托；等待实际官方 DSH 本机事件，不是真实模型或系统操作。';
   const teamCloudNotice='团队仅文字：本机已明确确认同一目标与 DeepSeek 费用；仅一次发送，最多20模型流/每次512输出 token，非金额上限。无设备权限。';
   const teamCloudReceipt='本机已收到本轮授权团队文字委托；等待实际 SDK 状态，不表示远端收件。';
-  function textOnlyMode(enabled,receiver,teamMode){
+  const voiceTeamNotice='本机虚构语音回环；仅文字与获准官方内部任务/子会话，不连真实模型、无屏幕或电脑操作。';
+  function textOnlyMode(enabled,receiver,teamMode,voiceTeam=false){
     const fixture=enabled&&receiver==='local_fixture',team=enabled&&['local_fixture','deepseek'].includes(receiver)&&teamMode===true;
-    if(enabled===nativeDshTextOnly&&fixture===nativeDshFixture&&team===nativeDshTeam)return;
-    nativeDshTextOnly=enabled;nativeDshFixture=fixture;nativeDshTeam=team;
-    const note=team?(fixture?teamNotice:teamCloudNotice):fixture?fixtureNotice:textOnlyNotice;
-    $('message').setAttribute('placeholder',enabled?(team?(fixture?'DSH 本机团队虚构演练':'DSH 本轮已授权团队目标'):fixture?'DSH 本机虚构测试文字':'DSH 文字（发送至 DeepSeek）'):'想让我帮你做什么？');
+    voiceTeam=voiceTeam&&team&&fixture;
+    if(enabled===nativeDshTextOnly&&fixture===nativeDshFixture&&team===nativeDshTeam&&voiceTeam===nativeDshVoiceTeam)return;
+    nativeDshTextOnly=enabled;nativeDshFixture=fixture;nativeDshTeam=team;nativeDshVoiceTeam=voiceTeam;
+    const note=voiceTeam?voiceTeamNotice:team?(fixture?teamNotice:teamCloudNotice):fixture?fixtureNotice:textOnlyNotice;
+    $('message').setAttribute('placeholder',enabled?(voiceTeam?'DSH 本机语音虚构演练':team?(fixture?'DSH 本机团队虚构演练':'DSH 本轮已授权团队目标'):fixture?'DSH 本机虚构测试文字':'DSH 文字（发送至 DeepSeek）'):'想让我帮你做什么？');
     $('message').setAttribute('title',enabled?note:'');
     const field=$('composer-status');
-    if(enabled&&(!field.textContent||[textOnlyNotice,fixtureNotice,teamNotice,teamCloudNotice].includes(field.textContent)))put('composer-status',note);
-    else if(!enabled&&[textOnlyNotice,fixtureNotice,teamNotice,teamCloudNotice].includes(field.textContent))put('composer-status','');
+    if(enabled&&(!field.textContent||[textOnlyNotice,fixtureNotice,teamNotice,teamCloudNotice,voiceTeamNotice].includes(field.textContent)))put('composer-status',note);
+    else if(!enabled&&[textOnlyNotice,fixtureNotice,teamNotice,teamCloudNotice,voiceTeamNotice].includes(field.textContent))put('composer-status','');
   }
   function showAcceptedDsh(){
     const field=$('composer-status');
@@ -165,6 +179,9 @@
   function paintTeamDetail(team,card){
     const panel=$('team-detail');
     if(!panel)return;
+    // A voice root with no actual child/task is a plain DSH text turn,
+    // not a team detail with invented empty agent/task rows.
+    if(team?.source==='dsh_voice_team_fixture'&&!team.children.length&&!team.teamTasks.length)team=null;
     const signature=team?JSON.stringify([team,card?.childId||null,card?.teamTaskId||null,card?.teamTaskRevision||null]):'';
     if(!team){
       panel.hidden=true;
@@ -173,7 +190,7 @@
       teamDetailSignature='';return;
     }
     panel.hidden=false;if(teamDetailSignature===signature)return;teamDetailSignature=signature;
-    put('team-root-state',(team.source==='dsh_local_fixture'?'仅本机虚构收件器 · ':'本轮 DeepSeek 文字 · ')+
+    put('team-root-state',(team.source==='deepseek_team'?'本轮 DeepSeek 文字 · ':'仅本机虚构收件器 · ')+
       (team.source==='deepseek_team'&&team.rootState==='settled'?'团队文字已汇总':teamRootNames[team.rootState])+
       (team.observedOnly?'；下列是先前观察，不能证明仍工作或已停止。':'；官方任务/子会话状态不是电脑操作回执。'));
     let focused='';
@@ -204,7 +221,7 @@
       if(card?.current&&proof){
         if(card.kind==='dsh'&&sameDsh(card,proof.dsh)){
           owner=proof.dshText&&(!nativeDshTextOnly||sameTextTurn(card,proof.textTurn))&&
-            (!card.team||card.eventSeq<=2||proof.team||card.status==='team-host-failed')?'current':'dsh-summary';
+            (!card.team||card.teamSource===proof.teamSource&&(card.eventSeq<=2||proof.team||card.status==='team-host-failed'))?'current':'dsh-summary';
           if(owner==='dsh-summary')text=briefTitle(card)+'：'+card.summary+'。下方只显示本次委托核对；对应完整对话当前不可核对。';
         }else if(card.kind==='local'&&card.taskId===proof.local)owner='current';
       }
@@ -214,7 +231,7 @@
     if(leftReview)window.XukongTaskReview?.leaveDshPreview?.();
     $('task-bound-summary').hidden=owner==='current';
     put('task-bound-summary',owner==='current'?'':text);
-    paintTeamDetail(owner==='current'&&proof?.team&&(!card||card.team&&sameTextTurn(card,proof.team))?proof.team:null,card);
+    paintTeamDetail(owner==='current'&&proof?.team&&(!card||card.team&&card.teamSource===proof.team.source&&sameTextTurn(card,proof.team))?proof.team:null,card);
   }
   function observeDetailEvidence(s){
     if(!split)return;
@@ -225,7 +242,7 @@
     const local=typeof s.taskId==='string'?s.taskId:
       s.receiptCurrent===true&&typeof s.receipt?.taskId==='string'?s.receipt.taskId:null;
     const team=window.XukongTaskBriefing?.teamFact(s);
-    detailEvidence={dsh,dshText,local,textTurn,team};
+    detailEvidence={dsh,dshText,local,textTurn,team,teamSource:window.XukongTaskBriefing?.expectedTeamSource(s)};
     paintBoundDetail();
   }
   function syncShortcuts(){
@@ -277,7 +294,8 @@
   }
   const briefTitle=c=>c.title+(c.current&&sameTextTurn(c,nativeTextSummary)&&nativeTextSummary.summary?
     ' · '+nativeTextSummary.summary:'')+' · 本窗 '+c.ordinal+(c.revision===null?'':' / 修订 '+c.revision);
-  const sameHistoryRecord=(a,b)=>a?.kind==='dsh'&&a.taskId===b.taskId&&a.revision===b.revision&&a.turn===b.turn;
+  const sameHistoryRecord=(a,b)=>a?.kind==='dsh'&&a.taskId===b.taskId&&a.revision===b.revision&&a.turn===b.turn&&
+    (a.teamSource??null)===(b.kind==='team'?b.teamSource||(b.receiver==='local_fixture'?'dsh_local_fixture':'deepseek_team'):null);
   function paintHistoryDetail(){
     if(!historySelected)return;
     const row=persistedHistory?.records.find(r=>r.key===historySelected);
@@ -424,7 +442,7 @@
       listSignature=listSig;structural=true;
       const rows=currentRows.map(c=>{
         const row=document.createElement('button');row.type='button';
-        row.textContent=(c.team?'DSH 本机团队委托 · ':'')+briefTitle(c)+' · '+c.summary+(c.current?'（当前）':'（本窗先前状态）');
+        row.textContent=(c.team&&c.teamSource!=='dsh_voice_team_fixture'?'DSH 本机团队委托 · ':'')+briefTitle(c)+' · '+c.summary+(c.current?'（当前）':'（本窗先前状态）');
         row.onclick=e=>{if(e.isTrusted)inspectCard(c.key)};return row;
       });
       for(const r of historyRows){
@@ -615,7 +633,7 @@
     if(dockMuteRevision!==null&&revision>dockMuteRevision)dockMuteRevision=null;
     if(v.active===false&&v.stage==='releasing')return {chip:'关麦中',revision};
     if(v.active===true&&v.stage==='release_unknown')return {chip:'关麦待核实',revision};
-    const local=localRecognitionStage(s.continuousVoice);
+    const local=localRecognitionStage(s.continuousVoice,window.XukongTaskBriefing?.expectedTeamSource(s)==='dsh_voice_team_fixture');
     if(local)return {chip:local.chip,revision,canMute:v.active===true};
     if(v.active!==true)return null;
     const chip=v.stage==='instruction'?(v.prompt==='speak'?'请说指令':v.prompt==='possible'?'可能已唤醒':null):
@@ -774,10 +792,11 @@
   }
   function render(s) {
     if(!s||typeof s!=='object')return false;
-    continuousCue=continuousProjection(s.continuousVoice);
+    const voiceTeam=window.XukongTaskBriefing?.expectedTeamSource(s)==='dsh_voice_team_fixture';
+    continuousCue=continuousProjection(s.continuousVoice,voiceTeam);
     continuousStandby=Boolean(continuousCue&&s.continuousVoice?.listening===true&&s.continuousVoice?.awake===false&&s.continuousVoice?.directLocalListen!==true);
     localRecognition=Boolean(continuousCue&&s.continuousVoice?.scope==='local_recognition'&&s.continuousVoice?.mode==='chat');
-    naturalRecognition=Boolean(continuousCue&&['native_dsh','native_dsh_fixture'].includes(s.continuousVoice?.scope)&&s.continuousVoice?.mode==='chat');
+    naturalRecognition=Boolean(continuousCue&&['native_dsh','native_dsh_fixture','native_dsh_team_fixture'].includes(s.continuousVoice?.scope)&&s.continuousVoice?.mode==='chat');
     localCaption=(localRecognition&&s.continuousVoice?.status==='local_text'||naturalRecognition&&s.continuousVoice?.awake===true)&&s.continuousVoice?.listening===true&&
       typeof s.continuousVoice?.transcript==='string'?short(s.continuousVoice.transcript,320):'';
     observeDetailEvidence(s);
@@ -855,7 +874,7 @@
     const id=typeof s.taskId==='string'||Number.isSafeInteger(s.taskId)?s.taskId:null;
     // Missing or invalid authority never reuses the last displayed revision.
     dshTask=dshWitness(s.dshTask);
-    textOnlyMode(s.dshTextOnly===true,s.dshTextReceiver,s.dshTeamMode);
+    textOnlyMode(s.dshTextOnly===true,s.dshTextReceiver,s.dshTeamMode,voiceTeam);
     readyDsh=!nativeDshTextOnly&&s.dshTask?.paused===false&&s.dshPreview?.status==='ready'&&sameDsh(dshTask,s.dshPreview)?dshTask:null;
     showAcceptedDsh();
     renderingDshSnapshot=true;
