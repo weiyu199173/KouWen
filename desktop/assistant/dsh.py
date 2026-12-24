@@ -85,13 +85,22 @@ class DesktopScopeSuggestion:
 class DshGateway:
     def __init__(self, key, *, fixture_port=None, runtime_root=None, native_text_only=False,
                  team_fixture=False, team_consent=None, natural_access=None,natural_team_access=None,
-                 scope_request_fixture=False):
+                 scope_request_fixture=False, natural_scope_request_access=None):
         if type(scope_request_fixture) is not bool or scope_request_fixture and (
                 key!='offline-fixture' or type(fixture_port) is not int or not 0<fixture_port<65536
                 or native_text_only is not False or team_fixture or team_consent is not None
                 or natural_access is not None or natural_team_access is not None):
             raise ValueError('Only explicit local desktop scope-request fixture allowed')
-        self.is_scope_request_fixture=scope_request_fixture
+        if natural_scope_request_access is not None:
+            from .natural_team_fixture import NaturalScopeRequestFixtureAccess
+            if (type(natural_scope_request_access) is not NaturalScopeRequestFixtureAccess
+                    or scope_request_fixture or key!='offline-fixture' or fixture_port is not None
+                    or native_text_only is not True or team_fixture or team_consent is not None
+                    or natural_access is not None or natural_team_access is not None):
+                raise ValueError('Only owned fake continuous scope-request fixture allowed')
+        self._natural_scope_request_access=natural_scope_request_access
+        self.is_natural_scope_request_fixture=natural_scope_request_access is not None
+        self.is_scope_request_fixture=scope_request_fixture or self.is_natural_scope_request_fixture
         if type(team_fixture) is not bool or team_fixture and (
                 native_text_only is not True or key != "offline-fixture" or fixture_port is not None):
             raise ValueError("Invalid isolated Team fixture")
@@ -130,10 +139,10 @@ class DshGateway:
             raise ValueError("启用 --dsh 需要设置 DEEPSEEK_API_KEY。")
         if fixture_port is not None and key != "offline-fixture":
             raise ValueError("回环测试只允许假密钥。")
-        if native_text_only and key.strip()=="offline-fixture" and fixture_port is None and not team_fixture and not self.is_natural_team_fixture:
+        if native_text_only and key.strip()=="offline-fixture" and fixture_port is None and not team_fixture and not self.is_natural_team_fixture and not self.is_natural_scope_request_fixture:
             raise ValueError("原生 DSH 回环假密钥只能用于独立本机测试，不发送到真实服务。")
         self.is_team_fixture = team_fixture or self.is_natural_team_fixture
-        self.is_loopback_fixture = (fixture_port is not None or self.is_team_fixture) and not (natural_access is not None and natural_access.real)
+        self.is_loopback_fixture = (fixture_port is not None or self.is_team_fixture or self.is_natural_scope_request_fixture) and not (natural_access is not None and natural_access.real)
         self._node = _selected_node(runtime_root) if runtime_root is not None else None
         self._env = {k: os.environ[k] for k in
                      ("PATH", "SystemRoot", "TEMP", "TMP", "TMPDIR") if k in os.environ}
@@ -168,6 +177,12 @@ class DshGateway:
         env=self._env
         if self.is_scope_request_fixture:
             env={**env,"XK_DSH_SCOPE_REQUEST_FIXTURE":"1"}
+        if self.is_natural_scope_request_fixture:
+            # Retain the once-only scope-request SDK profile; native text
+            # display here adds only its bounded real progress observer.
+            env={**env,"XK_FIXTURE_PORT":str(self._natural_scope_request_access._launch_config_after_current_check()["fixturePort"]),
+                 "XK_DSH_SCOPE_REQUEST_PROGRESS":"1"}
+            env.pop("XK_DSH_NATIVE_TEXT_ONLY",None)
         if self.is_natural_team_fixture:
             entry=_AGENT_PACKAGE/"experiments/native-team/voice-worker.mjs"
             env={**env,"XK_DSH_VOICE_TEAM_FIXTURE":json.dumps(self._natural_team_access._launch_config_after_current_check())}
@@ -285,6 +300,7 @@ class DshGateway:
     def reset(self, request_id=None):
         if self._natural_access is not None:self._natural_access.revoke(request_id=request_id)
         if self._natural_team_access is not None:self._natural_team_access.revoke(request_id=request_id)
+        if self._natural_scope_request_access is not None:self._natural_scope_request_access.revoke(request_id=request_id)
         with self._guard:
             if self._waiting is not None and (request_id is None or self._waiting[1] == request_id):
                 self._waiting = None
@@ -298,6 +314,7 @@ class DshGateway:
             raise ValueError("Missing delegation identity")
         if self._natural_access is not None:self._natural_access.revoke(scope)
         if self._natural_team_access is not None:self._natural_team_access.revoke(scope)
+        if self._natural_scope_request_access is not None:self._natural_scope_request_access.revoke(scope)
         with self._guard:
             if self._waiting is not None and self._waiting[0] == scope:
                 self._waiting = None
@@ -309,18 +326,40 @@ class DshGateway:
             if self._ticket is ticket:
                 if self._natural_team_access is not None and self._active is not None:
                     self._natural_team_access.revoke(request_id=self._active)
+                if self._natural_scope_request_access is not None and self._active is not None:
+                    self._natural_scope_request_access.revoke(request_id=self._active)
                 self._reset_locked()
 
     def can_accept_team_goal(self,text):
         return self._team_consent is not None and self._team_consent.can_accept(text)
 
     def ask(self, owner, request_id, text, admit, *, task_id=None, revision=None, current=None,
-            on_progress=None, team_turn=None, on_team_progress=None,natural_successor=None):
+            on_progress=None, team_turn=None, on_team_progress=None,natural_successor=None,scope_request_turn=None):
         if natural_successor is not None and self._natural_access is None:raise ValueError("No natural successor capability")
         if self._team_consent is not None and (
                 not callable(current) or current() is not True or
                 not self._team_consent.bind(text,task_id,revision,team_turn)):
             raise ValueError("本轮团队确认不匹配或已失效。")
+        if self._natural_scope_request_access is not None:
+            if (type(text) is not str or not text.strip() or len(text)>2000 or "\x00" in text
+                    or not callable(current) or not callable(on_progress)
+                    or team_turn is not None or on_team_progress is not None):
+                raise ValueError("Exact complete fake voice scope request required")
+            access=self._natural_scope_request_access
+            ticket=access.bind(_task_scope(task_id,revision),request_id,scope_request_turn,current)
+            try:
+                def progress(stage):
+                    if access._current(ticket):on_progress(stage)
+                answer=self._exchange(owner,request_id,{"goal":text},
+                    lambda:admit() is True and access.admit(ticket) is True,
+                    task_id=task_id,revision=revision,current=lambda:access._current(ticket,False),
+                    on_progress=progress)
+                if not access._current(ticket):
+                    self.reset_task(task_id,revision)
+                    raise RuntimeError("Retired scope-request fixture")
+                return answer
+            finally:access.finish(ticket)
+        if scope_request_turn is not None:raise ValueError("No owned voice scope-request capability")
         if self._natural_team_access is not None:
             if (type(text) is not str or not text.strip() or len(text)>2000 or "\x00" in text
                     or not callable(on_team_progress)):
