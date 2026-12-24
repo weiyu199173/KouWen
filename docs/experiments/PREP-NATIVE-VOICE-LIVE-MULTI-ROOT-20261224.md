@@ -56,3 +56,5 @@
 - B 前版精确纯5/5，独立 Host 四个测试受只读临时目录限制、0进入产品，不计产品失败/不计通过；其另用原 DshGateway 对象做未知组和独立 cap revoke 两定向 mock 均过。最终三新 blob 精确、closing 实红转绿独立1/1（0.012s），unknown Stop 最终静审；与 A 新13/13分开。
 
 复现新测试（只合成/mock，禁止真实端）：`env -u DISPLAY -u WAYLAND_DISPLAY -u XAUTHORITY python3 -B -m unittest desktop.qa.test_native_live_multi_root -v`。本轮实际未运行锁SDK/ASR/KWS、真实 API 或真实 native 操作；旧真锁SDK跨根证据仍是此前 f1f3701/efbb 的假 TLS、可信合成源路径，不拿来充当前真实模式实测。所有实际服务、真人本地再次唤醒以及真实成本/留存、原生交互需本人醒后另行选择新批且闸口复核，仍保持之前 3ffa 单根首验，不合并而替代。本分支也不新增视觉/输入/外部文件能力。
+
+独立 B 最终档案（仅独立证据，不是主实现）[965d1166679bb097b78ef38ec39711a39aff8b88](https://github.com/weiyu199173/KouWen/blob/965d1166679bb097b78ef38ec39711a39aff8b88/docs/experiments/PREP-NATIVE-LIVE-NEXT-ROOT-INDEPENDENT-EVIDENCE-20261224.md)。最终源码 0855550 七路径由 B 独立逐 blob 回读一致。
