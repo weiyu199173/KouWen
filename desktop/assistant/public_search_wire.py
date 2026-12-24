@@ -412,11 +412,12 @@ class PublicSearchRelay:
     in this owner; passed to neither SDK nor local HTTP responses. The fixture
     route can reach only explicitly provisioned localhost TLS with a fake key.
     """
-    def __init__(self, api_key, context, *, confirmed=False, deadline, fixture=None, max_turns=3, allow_new_roots=False, clock=time.monotonic):
+    def __init__(self, api_key, context, *, confirmed=False, deadline, fixture=None, max_turns=3, allow_new_roots=False, confirmed_new_roots=False, clock=time.monotonic):
         _need(type(api_key) is str and bool(re.fullmatch(r"[!-~]{1,512}", api_key))
               and callable(context) and callable(clock) and type(deadline) in (float, int)
               and 0 < deadline-clock() <= 180 and type(max_turns) is int and 1 <= max_turns <= 3
-              and type(allow_new_roots) is bool and (not allow_new_roots or fixture is not None))
+              and type(allow_new_roots) is bool and type(confirmed_new_roots) is bool
+              and confirmed_new_roots is (fixture is None and allow_new_roots))
         if fixture is None:
             _need(confirmed is True and api_key != "offline-fixture-upstream")
         else:
