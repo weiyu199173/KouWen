@@ -32,17 +32,23 @@ function labelFor(row){return row.ordinal===0?'主智能体':'子智能体 '+row
  * rootSessionId and messageId remain private. Bind the true SDK prompt receipt
  * before interpreting the first selected inbox event. */
 export function createTreeProjection({rootSessionId:root,owner,source="dsh_local_fixture"}){
-  if(!str(root)||!own(owner)||!['dsh_local_fixture','deepseek_team'].includes(source))throw Error('invalid exact root scope')
+  const voice=source==='dsh_voice_team_fixture'
+  if(!str(root)||!own(owner)||!['dsh_local_fixture','deepseek_team','dsh_voice_team_fixture'].includes(source))throw Error('invalid exact root scope')
   const scope=Object.freeze({taskId:owner.taskId,revision:owner.revision,turn:owner.turn})
   const nodes=new Map([[root,{ordinal:0,key:'lead',state:'awaiting-receipt',last:-1}]])
   const tasks=new Map(), briefEvents=[]
-  let receipt=null,received=false,live=true,overall='observing',reviewing=false
+  let receipt=null,received=false,live=true,overall='observing',reviewing=false,directTextReady=false
   let rootTextSeq=-1,rootTerminalSeq=-1,lastChildSettlement=0,rootTerminalObserved=0,rootTextObserved=-1
   let incomplete=false
   const rootRow=nodes.get(root)
+  const rejectVoice=()=>{if(voice)incomplete=true;return false}
+  const emptyVoiceTree=()=>voice&&nodes.size===1&&tasks.size===0
   function emit(stage,subject={}){
     if(briefEvents.length>=maxEvents){incomplete=true;return false}
-    const [title,summary,fixed]=notes[stage]
+    let [title,summary,fixed]=notes[stage]
+    if(emptyVoiceTree()&&stage==='root_complete'){
+      title='本机文字答复已返回';summary='本机虚构模型直接答复；未创建子智能体或账本任务，非真实模型或电脑操作。'
+    }else if(voice&&stage==='root_review')summary='实际子会话与账本已返回，等待父级最终结果与整树结束。'
     const label=subject.childId?labelFor([...nodes.values()].find(r=>r.key===subject.childId)):
       subject.teamTaskId?'子任务 '+subject.teamTaskId.slice(5):''
     briefEvents.push(Object.freeze({sequence:briefEvents.length+1,stage,...subject,
@@ -53,32 +59,43 @@ export function createTreeProjection({rootSessionId:root,owner,source="dsh_local
     if(!live||receipt!==null||!str(messageId))return false
     receipt=messageId;return true
   }
-  const allFinished=()=> (source==='dsh_local_fixture'?nodes.size===3&&tasks.size===2:nodes.size>=2&&tasks.size>=1)&&
+  const allFinished=()=> (voice?(emptyVoiceTree()||nodes.size===2&&tasks.size===1):
+    source==='dsh_local_fixture'?nodes.size===3&&tasks.size===2:nodes.size>=2&&tasks.size>=1)&&
     [...nodes.values()].every(r=>r.ordinal===0||r.state==='settled')&&
-    [...tasks.values()].every(t=>t.status==='completed')
+    [...tasks.values()].every(t=>t.status==='completed'&&(!voice||t.ownerId==='child-1'))
   function updateTask(row,e){
+    if(voice&&(reviewing||directTextReady))return rejectVoice()
     const d=e.data,t=d?.task
     if(d?.version!==2||d.teamId!==root||!t||!teamId(t.id)||!positive(t.revision)||!statuses.has(t.status)||
       !Array.isArray(t.blockedBy)||t.blockedBy.length>2||new Set(t.blockedBy).size!==t.blockedBy.length||
       t.blockedBy.some(x=>!teamId(x)||!tasks.has(x)||x===t.id)||
       (t.ownerId!==undefined&&!nodes.has(t.ownerId))||
-      (t.status==='in_progress'||t.status==='completed')&&!nodes.has(t.ownerId))return false
+      (t.status==='in_progress'||t.status==='completed')&&!nodes.has(t.ownerId))return rejectVoice()
     const old=tasks.get(t.id)
-    if(old?t.revision!==old.teamTaskRevision+1:t.revision!==1||tasks.size>=2||t.status!=='pending')return false
+    if(old?t.revision!==old.teamTaskRevision+1:t.revision!==1||tasks.size>=(voice?1:2)||t.status!=='pending')return rejectVoice()
+    if(voice){
+      if(['in_progress','completed'].includes(t.status)&&nodes.get(t.ownerId)?.ordinal!==1)return rejectVoice()
+      if(old){
+        const transitions={pending:['pending','in_progress','deleted'],in_progress:['in_progress','completed','deleted'],
+          completed:['completed'],deleted:[]}
+        if(!transitions[old.status].includes(t.status))return rejectVoice()
+      }
+    }
     const walk=(id,seen=new Set())=>{
       if(id===t.id||seen.has(id))return false
       return (tasks.get(id)?.blockedBy??[]).every(dep=>walk(dep,new Set([...seen,id])))
     }
-    if(!t.blockedBy.every(dep=>walk(dep)))return false
+    if(!t.blockedBy.every(dep=>walk(dep)))return rejectVoice()
     const ownerId=t.ownerId===undefined?null:nodes.get(t.ownerId).key
     const next={teamTaskId:t.id,teamTaskRevision:t.revision,status:t.status,ownerId,
       blockedBy:[...t.blockedBy],title:'子任务 '+t.id.slice(5)}
     tasks.set(t.id,next);row.last=e.seq
     const changed=!old||old.status!==next.status
     const meaningful=changed||old.ownerId!==ownerId||JSON.stringify(old.blockedBy)!==JSON.stringify(next.blockedBy)
-    if(meaningful||source==="deepseek_team"){
+    if(meaningful||source==="deepseek_team"||voice){
       const stage=changed?{pending:'task_pending',in_progress:'task_working',completed:'task_completed',deleted:'task_deleted'}[t.status]:'task_update'
       emit(stage,{teamTaskId:t.id,teamTaskRevision:t.revision})
+      if(voice)lastChildSettlement=briefEvents.length
     }
     return true
   }
@@ -95,15 +112,21 @@ export function createTreeProjection({rootSessionId:root,owner,source="dsh_local
       received=true;rootRow.last=e.seq;rootRow.state='received';emit('root_received');return true
     }
     if(msg.method==='subagent.started'){
-      if(p.parentSessionId!==root||!str(p.childSessionId)||nodes.has(p.childSessionId)||nodes.size>=3)return false
+      if(p.parentSessionId!==root||nodes.has(p.childSessionId))return false
+      if(!str(p.childSessionId)||nodes.size>=(voice?2:3)||voice&&(reviewing||directTextReady))return rejectVoice()
       const ordinal=nodes.size,key='child-'+ordinal
       nodes.set(p.childSessionId,{ordinal,key,state:'created',last:-1})
       emit('child_created',{childId:key});return true
     }
     if(msg.method==='subagent.finished'){
       const row=nodes.get(p.childSessionId)
-      if(p.parentSessionId!==root||p.agentId!==p.childSessionId||p.provider!=='spawn'||
-         !row||row.ordinal===0||['settled','failed'].includes(row.state)||!['ok','error'].includes(p.status))return false
+      if(p.parentSessionId!==root)return false
+      if(p.agentId!==p.childSessionId||p.provider!=='spawn'||!row||row.ordinal===0||!['ok','error'].includes(p.status))return rejectVoice()
+      if(['settled','failed'].includes(row.state)){
+        if(voice&&(row.state==='settled')!==(p.status==='ok'))return rejectVoice()
+        return false
+      }
+      if(voice&&(reviewing||directTextReady||p.status==='ok'&&row.state!=='working'))return rejectVoice()
       row.state=p.status==='ok'?'settled':'failed'
       emit(row.state==='settled'?'child_settled':'child_failed',{childId:row.key})
       lastChildSettlement=briefEvents.length
@@ -114,13 +137,14 @@ export function createTreeProjection({rootSessionId:root,owner,source="dsh_local
     if(!row||!e||!n(e.seq)||e.seq<=row.last||!str(e.type))return false
     if(p.sessionId===root&&e.type==='team/task')return updateTask(row,e)
     if(e.type==='step/start'){
+      if(voice&&(reviewing||directTextReady))return rejectVoice()
       if(row.ordinal&&row.state==='created'){
         row.last=e.seq;row.state='working';emit('child_working',{childId:row.key});return true
       }
       if(row.ordinal===0){
         row.last=e.seq
         if(row.state==='received'){row.state='working';emit('root_step')}
-        if(allFinished()&&!reviewing){reviewing=true;row.state='reviewing';emit('root_review')}
+        if(!voice&&allFinished()&&!reviewing){reviewing=true;row.state='reviewing';emit('root_review')}
         return true
       }
     }
@@ -132,9 +156,19 @@ export function createTreeProjection({rootSessionId:root,owner,source="dsh_local
       // call. If child settlement became visible between step/start and
       // this public text, that real text is itself review evidence. Never
       // synthesize root review from wait/idle or a static terminal row.
-      if(Array.isArray(e.data?.message?.content)&&e.data.message.content.some(b=>b?.type==='text'&&typeof b.text==='string'&&b.text.trim())){
+      const blocks=e.data?.message?.content
+      const text=Array.isArray(blocks)&&blocks.some(b=>b?.type==='text'&&typeof b.text==='string'&&b.text.trim())
+      const pureText=text&&blocks.every(b=>b?.type==='text'&&typeof b.text==='string')
+      if(voice&&(directTextReady||reviewing)&&!pureText)return rejectVoice()
+      if(text&&(!voice||pureText)){
         rootTextSeq=e.seq;rootTextObserved=briefEvents.length
-        if(allFinished()&&!reviewing){reviewing=true;row.state='reviewing';emit('root_review')}
+        if(voice){
+          if(row.state==='received')return rejectVoice() // no real model step
+          // Zero entities is a DIRECT result, not a Team review. Only the
+          // actual final public message can establish it, not root idle/step.
+          if(emptyVoiceTree())directTextReady=true
+          else if(allFinished()&&!reviewing){reviewing=true;row.state='reviewing';emit('root_review')}
+        }else if(allFinished()&&!reviewing){reviewing=true;row.state='reviewing';emit('root_review')}
       }
       return true
     }
@@ -155,11 +189,11 @@ export function createTreeProjection({rootSessionId:root,owner,source="dsh_local
       events:briefEvents.map(e=>({...e})),projectionIncomplete:incomplete}
   }
   function finish(proof){
-    if(!live||!received||!same(scope,proof?.owner)||proof.rootSessionId!==root||!reviewing||
+    if(!live||!received||!same(scope,proof?.owner)||proof.rootSessionId!==root||(voice&&emptyVoiceTree()?!directTextReady||reviewing:!reviewing)||
        proof.treeWait!==true||proof.rootReply!==true||!allFinished()||incomplete||
        rootTextSeq<0||rootTerminalSeq<=rootTextSeq||rootTextObserved<lastChildSettlement||rootTerminalObserved<lastChildSettlement)return false
     if(!emit('root_complete'))return false
-    rootRow.state='settled';overall=source==='dsh_local_fixture'?'fixture-complete':'team-complete';live=false;return true
+    rootRow.state='settled';overall=source==='deepseek_team'?'team-complete':'fixture-complete';live=false;return true
   }
   function fail(proof){
     if(!live||!same(scope,proof?.owner)||proof.rootSessionId!==root||proof.treeWait!==true)return false
@@ -179,15 +213,17 @@ export function createTreeProjection({rootSessionId:root,owner,source="dsh_local
  * still apply its deduplication, queue and 3-card geometry. One parent row,
  * real child/task detail; no extra task record per notification.
  * The isolated fixture source is the only recognized source here. */
-export function toBriefingView(s,expectedOwner){
-  if(!s||s.schema!==1||s.source!=='dsh_local_fixture'||!same(s,expectedOwner)||
+export function toBriefingView(s,expectedOwner,expectedSource='dsh_local_fixture'){
+  const voice=expectedSource==='dsh_voice_team_fixture'
+  if(!['dsh_local_fixture','dsh_voice_team_fixture'].includes(expectedSource)||
+    !s||s.schema!==1||s.source!==expectedSource||!same(s,expectedOwner)||
     !['observing','fixture-complete','incomplete','withdrawn-locally'].includes(s.status)||
-    s.projectionIncomplete!==false||!Array.isArray(s.children)||s.children.length>2||
-    !Array.isArray(s.teamTasks)||s.teamTasks.length>2||!Array.isArray(s.events)||s.events.length>maxEvents)return null
+    s.projectionIncomplete!==false||!Array.isArray(s.children)||s.children.length>(voice?1:2)||
+    !Array.isArray(s.teamTasks)||s.teamTasks.length>(voice?1:2)||!Array.isArray(s.events)||s.events.length>maxEvents)return null
   const owner={taskId:s.taskId,revision:s.revision,turn:s.turn}
   const children=new Map(),tasks=new Map()
   for(const c of s.children){
-    if(!c||!/^child-[12]$/.test(c.id)||children.has(c.id)||
+    if(!c||!/^child-[12]$/.test(c.id)||voice&&c.id!=='child-1'||children.has(c.id)||
       !['created','working','settled','failed'].includes(c.state))return null
     children.set(c.id,{id:c.id,title:'子智能体 '+c.id.slice(6),state:c.state})
   }
@@ -196,7 +232,7 @@ export function toBriefingView(s,expectedOwner){
       !statuses.has(t.status)||!Array.isArray(t.blockedBy)||t.blockedBy.length>2||
       new Set(t.blockedBy).size!==t.blockedBy.length||t.blockedBy.some(x=>!teamId(x)||x===t.teamTaskId)||
       (t.ownerId!=='lead'&&t.ownerId!==null&&!children.has(t.ownerId))||
-      (t.status==='completed'||t.status==='in_progress')&&t.ownerId===null)return null
+      (t.status==='completed'||t.status==='in_progress')&&(t.ownerId===null||voice&&t.ownerId!=='child-1'))return null
     tasks.set(t.teamTaskId,{teamTaskId:t.teamTaskId,teamTaskRevision:t.teamTaskRevision,status:t.status,
       ownerId:t.ownerId,blockedBy:[...t.blockedBy],title:'子任务 '+t.teamTaskId.slice(5)})
   }
@@ -205,30 +241,49 @@ export function toBriefingView(s,expectedOwner){
   if([...tasks.keys()].some(id=>!walk(id)))return null
   for(const t of tasks.values())t.ready=t.status==='pending'&&t.blockedBy.every(id=>tasks.get(id).status==='completed')
   for(const c of children.values())c.taskIds=[...tasks.values()].filter(t=>t.ownerId===c.id).map(t=>t.teamTaskId)
-  const stagesByTask=new Map(),stagesByChild=new Map(),facts=[]
+  if(voice&&(s.children.some(c=>!Array.isArray(c.taskIds)||JSON.stringify(c.taskIds)!==JSON.stringify(children.get(c.id).taskIds))||
+      s.teamTasks.some(t=>t.ready!==tasks.get(t.teamTaskId).ready)))return null
+  const stagesByTask=new Map(),taskStates=new Map(),stagesByChild=new Map(),facts=[]
   let terminal=null,rootStarted=false,rootReview=false
   for(const [i,e] of s.events.entries()){
     if(!e||e.sequence!==i+1||!Object.hasOwn(notes,e.stage)||terminal!==null)return null
-    const [caption,summary,fixed]=notes[e.stage]
-    if(e.fixed!==fixed)return null
+    let [caption,summary,fixed]=notes[e.stage]
+    if(voice&&e.stage==='root_complete'&&!children.size&&!tasks.size){
+      caption='本机文字答复已返回';summary='本机虚构模型直接答复；未创建子智能体或账本任务，非真实模型或电脑操作。'
+    }else if(voice&&e.stage==='root_review')summary='实际子会话与账本已返回，等待父级最终结果与整树结束。'
+    if(e.fixed!==fixed||voice&&rootReview&&(e.stage.startsWith('child_')||e.stage.startsWith('task_')))return null
     let label='',subject={}
     if(e.stage.startsWith('child_')){
       const c=children.get(e.childId),prior=stagesByChild.get(e.childId)
       if(!c||e.teamTaskId!==undefined||e.teamTaskRevision!==undefined||
         (e.stage==='child_created'?prior!==undefined:e.stage==='child_working'?prior!=='child_created':
-         !['child_created','child_working'].includes(prior)))return null
+         !['child_created','child_working'].includes(prior))||voice&&e.stage==='child_settled'&&prior!=='child_working')return null
       stagesByChild.set(e.childId,e.stage);label=c.title;subject={childId:e.childId}
     }else if(e.stage.startsWith('task_')){
       const t=tasks.get(e.teamTaskId),prior=stagesByTask.get(e.teamTaskId)??0
       if(!t||e.childId!==undefined||!positive(e.teamTaskRevision)||e.teamTaskRevision<=prior||
         e.teamTaskRevision>t.teamTaskRevision||prior===0&&(e.stage!=='task_pending'||e.teamTaskRevision!==1))return null
+      if(voice){
+        const old=taskStates.get(e.teamTaskId)
+        if(e.teamTaskRevision!==prior+1||old==='deleted'||
+          e.stage==='task_pending'&&prior!==0||e.stage==='task_working'&&old!=='pending'||
+          e.stage==='task_completed'&&old!=='in_progress'||
+          e.stage==='task_deleted'&&!['pending','in_progress'].includes(old)||
+          e.stage==='task_update'&&!old)return null
+        const next={task_pending:'pending',task_working:'in_progress',task_completed:'completed',task_deleted:'deleted'}[e.stage]||old
+        taskStates.set(e.teamTaskId,next)
+      }
       stagesByTask.set(e.teamTaskId,e.teamTaskRevision);label=t.title
       subject={teamTaskId:e.teamTaskId,teamTaskRevision:e.teamTaskRevision}
     }else{
       if(e.childId!==undefined||e.teamTaskId!==undefined||e.teamTaskRevision!==undefined)return null
       if(e.stage==='root_received'&&i!==0||i===0&&!['root_received','root_withdrawn'].includes(e.stage))return null
       if(e.stage==='root_step'){if(rootStarted)return null;rootStarted=true}
-      if(e.stage==='root_review'){if(rootReview)return null;rootReview=true}
+      if(e.stage==='root_review'){
+        if(rootReview||voice&&(!rootStarted||children.size!==1||tasks.size!==1||
+          [...stagesByChild.values()][0]!=='child_settled'||[...taskStates.values()][0]!=='completed'))return null
+        rootReview=true
+      }
       if(['root_complete','root_incomplete','root_withdrawn'].includes(e.stage))terminal=e.stage
     }
     // Reconstruct caption from approved generic labels and enums, not
@@ -238,7 +293,17 @@ export function toBriefingView(s,expectedOwner){
   }
   if(s.status==='observing'?terminal!==null:terminal!=={'fixture-complete':'root_complete',
       incomplete:'root_incomplete','withdrawn-locally':'root_withdrawn'}[s.status])return null
-  if(s.status==='fixture-complete'&&(children.size!==2||tasks.size!==2||
+  if(voice){
+    const childState={child_created:'created',child_working:'working',child_settled:'settled',child_failed:'failed'}
+    if([...children.values()].some(c=>childState[stagesByChild.get(c.id)]!==c.state)||
+       [...tasks.values()].some(t=>taskStates.get(t.teamTaskId)!==t.status||stagesByTask.get(t.teamTaskId)!==t.teamTaskRevision))return null
+    const expectedRoot=s.status==='fixture-complete'?'settled':s.status==='incomplete'?'unconfirmed':
+      s.status==='withdrawn-locally'?'withdrawn-locally':rootReview?'reviewing':rootStarted?'working':s.events.length?'received':'awaiting-receipt'
+    if(s.root?.id!=='lead'||s.root.state!==expectedRoot)return null
+    if(s.status==='fixture-complete'&&(!rootStarted||!(children.size===0&&tasks.size===0&&!rootReview||
+        children.size===1&&tasks.size===1&&rootReview)))return null
+  }
+  if(s.status==='fixture-complete'&&((!voice&&(children.size!==2||tasks.size!==2))||
     [...children.values()].some(c=>c.state!=='settled')||[...tasks.values()].some(t=>t.status!=='completed')))return null
   const observedOnly=s.status==='withdrawn-locally'||s.status==='incomplete'
   return {facts,taskRow:{...owner,title:'本机 DSH 团队演练',status:s.status,children:children.size,teamTasks:tasks.size,
