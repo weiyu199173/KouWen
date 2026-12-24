@@ -111,6 +111,8 @@ class ContinuousFixtureSession:
         self._bounded_access=(g._natural_team_access if natural_team else g._natural_scope_request_access if natural_scope_request else None)
         self._bounded_turns=0;self._bounded_terminal=None;self._bounded_rejections=0
         self.natural_new_roots=natural_dsh and g._natural_access.allow_new_roots
+        self._real_multi=natural_dsh and g._natural_access.confirmed_new_roots
+        self._natural_accepted=0
         self._next_root=self._new_root_wake=None
         self._direct_local_listen=direct_local_listen;self._diagnostic_view=diagnostic_view
         self._capture_seconds=capture_seconds
@@ -177,6 +179,7 @@ class ContinuousFixtureSession:
                         directLocalListen=self._direct_local_listen,acousticWakes=self._acoustic_wakes,idleReturns=self._idle_returns,
                         acousticFollowups=self._weak_wakes,targetWakes=self._target_wakes,
                         targetIdleReturns=self._target_idle_returns,naturalReplies=self._natural_replies,naturalFailures=self._natural_failures)
+            if self._real_multi:result['naturalAcceptedTurns']=self._natural_accepted
             if self.natural_team:result.update(teamBatchExhausted=not self._bounded_available(),teamRejectedTurns=self._bounded_rejections)
             if self.natural_scope_request:result.update(scopeRequestBatchExhausted=not self._bounded_available(),scopeRequestRejectedTurns=self._bounded_rejections)
         # No stale local caption from another actual source/utterance. Never
@@ -203,8 +206,9 @@ class ContinuousFixtureSession:
             stage,active,hint='expired',False,'本次待命许可已结束，不自动开启麦克风。'
         elif not requested:
             stage,active,hint='off',False,'本机未监听。请明确开启本次本地连续识别；不会发送模型或操作电脑。' if self.local_only else '本机未监听。请明确开启本次持续唤醒演练；无真实模型或电脑操作。'
+            if self._real_multi:hint='本机未监听。本人开启本次有限授权后，可使用已获准的 DSH 文字与公开搜索服务；尚未发送，不操作电脑。'
         elif not opened:
-            stage,active,hint='starting',True,'正在打开本机演练麦克风。'
+            stage,active,hint='starting',True,'正在打开本机麦克风。' if self._real_multi else '正在打开本机演练麦克风。'
         elif awake:
             stage,active,hint='instruction',True,('本次已明确开启聆听，仅本地连续识别，不调用模型。' if self._direct_local_listen else '本次已唤醒，可连续说多句，仅本地识别，不调用模型。') if self.local_only else '本次已唤醒，可继续说，不必逐句点击。仍无真实电脑操作。'
         else:
@@ -385,6 +389,7 @@ class ContinuousFixtureSession:
                 and self._release_known() is True)
 
     def task_stopped(self,task,confirmed):
+        pending=False
         # Called by the original Host only for its exact stopped task.
         # Preserve microphone standby and the independent control grant.
         with self._lock:
@@ -396,15 +401,32 @@ class ContinuousFixtureSession:
                     self._bounded_terminal=None
                     self._bounded_access.close()  # one root; Stop preserves source only
                 if self.natural_new_roots and not self._retired:
-                    proof=self.host.dsh._natural_access.seal_root((task.task_id,task.revision))
-                    self._next_root=(task,proof)
-                    self._new_root_wake=None
+                    if self._real_multi:
+                        # No new-root proof until the existing source actually
+                        # confirms its standby transition.
+                        pending=True;self._next_root=self._new_root_wake=None
+                    else:
+                        proof=self.host.dsh._natural_access.seal_root((task.task_id,task.revision))
+                        self._next_root=(task,proof)
+                        self._new_root_wake=None
             elif self.natural_new_roots:self._next_root=self._new_root_wake=None
             self._completed_natural=None
             self._awake=False;self._idle_due=None
             if not self._retired:self._status='stopped' if confirmed else 'stop_unconfirmed'
             source=self._source if not self._retired else None
-        if source is not None and self._standby_source(source) is not True:
+        if self._real_multi:
+            try:ready=source is not None and self._standby_source(source) is True
+            except Exception:ready=False
+            if not ready:
+                self.withdraw()
+            elif pending:
+                with self._lock:
+                    exact=(not self._retired and self._source is source and self._task is None and not self._awake)
+                    if exact:
+                        proof=self.host.dsh._natural_access.seal_root((task.task_id,task.revision))
+                        self._next_root=(task,proof);self._new_root_wake=None
+                if not exact:self.withdraw()
+        elif source is not None and self._standby_source(source) is not True:
             self.withdraw()  # failed source transition, not a new permission
 
     def attend(self,revision):
@@ -506,6 +528,12 @@ class ContinuousFixtureSession:
     def _set(self,turn,status):
         with self._lock:
             if self._turn is turn and not self._retired:self._status=status
+
+    def _natural_available(self):
+        # A real multi-root batch spends accepted complete Host turns even
+        # if a new onset retires their worker before any relay binding.
+        return ((not self._real_multi or self._natural_accepted<self.host.dsh._natural_access.max_turns)
+                and self.host.dsh._natural_access.has_turn_budget())
 
     def _bounded_available(self):
         # This local fixture also spends accepted Host turns conservatively;
@@ -622,7 +650,7 @@ class ContinuousFixtureSession:
                 h.phase,h.detail='done','本机已收到完整语段，但意图或本会话范围不足；未交给模型、未操作。'
                 self._set(turn,'clarify')
                 return
-            if self.natural_new_roots and not h.dsh._natural_access.has_turn_budget():
+            if self.natural_new_roots and not self._natural_available():
                 if not fresh_root:
                     h.phase,h.detail='done','本次 DSH 语音批次额度已到；旧执行已阻断，新语句未发送。'
                 self._set(turn,'batch_exhausted')
@@ -642,6 +670,8 @@ class ContinuousFixtureSession:
                     and (not fresh_root or h._dsh_task is not previous and h._dsh_task.revision==1
                          and (previous is None or previous.task_id!=h._dsh_task.task_id))):
                 self._task=h._dsh_task
+                if self._real_multi and self._task is not previous:
+                    with self._lock:self._natural_accepted+=1
                 if self._bounded_fixture:
                     with self._lock:self._bounded_turns+=1;self._bounded_terminal=None
                 if fresh_root:
@@ -667,7 +697,7 @@ class ContinuousFixtureSession:
                         with self._lock:
                             if self._turn is turn:
                                 turn.consumed=True;turn.paused=True
-                                if self.natural_new_roots and not self.host.dsh._natural_access.has_turn_budget():
+                                if self.natural_new_roots and not self._natural_available():
                                     turn.final=None;self._local_text=None;self._status='batch_exhausted'
                                     self._arm_idle_locked()
                                 else:self._status='pause_unconfirmed'
