@@ -307,10 +307,23 @@ class DshGateway:
             access=self._natural_team_access
             ticket=access.bind(_task_scope(task_id,revision),request_id,team_turn,current)
             try:
-                return self._exchange(owner,request_id,{"goal":text},
+                def team_progress(observation):
+                    if not access._current(ticket):raise RuntimeError("Retired Team fixture")
+                    on_team_progress(observation)
+                def progress(stage):
+                    if on_progress is not None and access._current(ticket):on_progress(stage)
+                answer=self._exchange(owner,request_id,{"goal":text},
                     lambda:admit() is True and access.admit(ticket) is True,
-                    task_id=task_id,revision=revision,current=current,on_progress=on_progress,
-                    team_turn=team_turn,on_team_progress=on_team_progress)
+                    task_id=task_id,revision=revision,current=lambda:access._current(ticket,False),
+                    on_progress=progress if on_progress is not None else None,
+                    team_turn=team_turn,on_team_progress=team_progress)
+                if not access._current(ticket):
+                    # The exact scope only. A closing capability may veto the
+                    # last private pipe reply even if the caller's current
+                    # witness has not yet observed its independent revocation.
+                    self.reset_task(task_id,revision)
+                    raise RuntimeError("Retired Team fixture")
+                return answer
             finally:access.finish(ticket)
         if self._natural_access is not None:
             access=self._natural_access
