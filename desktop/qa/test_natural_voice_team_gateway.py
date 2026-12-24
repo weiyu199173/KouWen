@@ -238,3 +238,41 @@ class UnknownGroupFence(unittest.TestCase):
         finally:
             # Remove ONLY the synthetic test witness; no real process or signal.
             g._draining.pop(pending,None);g.reset();access.close()
+
+
+class VoicePrivateObservation(unittest.TestCase):
+    def test_source_and_lifecycle_exactly_distinguish_direct_and_team(self):
+        from copy import deepcopy
+        from desktop.assistant.team_observation import normalize_team
+        source='dsh_voice_team_fixture'
+        def check(raw):return normalize_team(raw,ROOT,1,1,source=source)
+        def events(items):
+            return [dict(sequence=i+1,stage=stage,**fields) for i,(stage,fields) in enumerate(items)]
+        direct=dict(schema=1,source=source,taskId=ROOT,revision=1,turn=1,status='fixture-complete',
+            root=dict(id='lead',state='settled'),children=[],teamTasks=[],projectionIncomplete=False,
+            events=events([('root_received',{}),('root_step',{}),('root_complete',{})]))
+        self.assertIsNotNone(check(direct))
+        # Existing strict local Team cannot claim ordinary zero-node final.
+        old={**direct,'source':'dsh_local_fixture'}
+        self.assertIsNone(normalize_team(old,ROOT,1,1))
+        fake=deepcopy(direct);fake['events']=events([('root_received',{}),('root_step',{}),('root_review',{}),('root_complete',{})])
+        self.assertIsNone(check(fake))
+        child=dict(childId='child-1')
+        task=lambda revision:dict(teamTaskId='task-1',teamTaskRevision=revision)
+        stages=[('root_received',{}),('root_step',{}),('task_pending',task(1)),
+                ('child_created',child),('child_working',child),('task_working',task(2)),
+                ('task_completed',task(3)),('child_settled',child),('root_review',{}),('root_complete',{})]
+        team=deepcopy(direct);team.update(children=[dict(id='child-1',state='settled',taskIds=['task-1'])],
+            teamTasks=[dict(teamTaskId='task-1',teamTaskRevision=3,status='completed',ownerId='child-1',blockedBy=[],ready=False)],
+            events=events(stages))
+        self.assertIsNotNone(check(team))
+        bad=deepcopy(team);bad['teamTasks'][0]['ownerId']='lead';bad['children'][0]['taskIds']=[]
+        self.assertIsNone(check(bad))
+        bad=deepcopy(team);bad['events']=events([(k,v) for k,v in stages if k!='child_working'])
+        self.assertIsNone(check(bad))
+        bad=deepcopy(team);bad['teamTasks'][0]['teamTaskRevision']=2
+        bad['events']=events([(k,task(2) if k=='task_completed' else v) for k,v in stages if k!='task_working'])
+        self.assertIsNone(check(bad))
+        bad=deepcopy(team);bad['teamTasks'][0]['teamTaskRevision']=4
+        bad['events']=events(stages[:-1]+[('task_update',task(4)),stages[-1]])
+        self.assertIsNone(check(bad))
