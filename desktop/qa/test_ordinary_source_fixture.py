@@ -171,3 +171,63 @@ class NativeOrdinarySource(unittest.TestCase):
         self.assertIsNone(b.run_one());self.assertEqual(received,[old.pcm,current.pcm])
         self.assertTrue(b.deliver_final());self.assert_reply()
         self.assertEqual((b.report()["attempts"],b.report()["validated"],b.report()["completeCandidates"]),(2,2,1))
+
+    def prepare_held_final(self):
+        received=[]
+        def receiver(request):
+            pcm=inspect(request);received.append(pcm)
+            return reply("owned",len(pcm)//960,"写一个日落短剧")
+        self.make(receiver,rate=16000);b=self.bind(False)
+        self.frames([0]*8+[3100]*12+[0]*(FOLLOW_SILENT_END+2))
+        self.assertTrue(wait(b.poll_snapshot));self.assertTrue(b._latest.receipt.complete)
+        self.assertIsNone(b.run_one());self.assertEqual(len(received),1)
+        self.assertEqual(self.access.report()["bound_turns"],0)
+        return b
+
+    def test_revoke_between_valid_candidate_and_original_host_accept(self):
+        b=self.prepare_held_final()
+        after_check,release=Event(),Event();results=[]
+        original=b._batch.candidate_current
+        def hold(owner,candidate):
+            accepted=original(owner,candidate)
+            after_check.set()
+            if not release.wait(3):raise TimeoutError
+            return accepted
+        self.enterContext(patch.object(b._batch,"candidate_current",side_effect=hold))
+        delivery=Thread(target=lambda:results.append(b.deliver_final()),daemon=True)
+        delivery.start();self.addCleanup(release.set);self.assertTrue(after_check.wait(1))
+        retire=Thread(target=b.revoke,daemon=True);retire.start()
+        self.assertTrue(wait(lambda:b.report()["retired"] and b.report()["ingressRetireKnown"] is True))
+        self.assertTrue(self.source.current(self.token,b._latest.receipt.ordinal))
+        release.set();delivery.join(3);retire.join(3)
+        self.assertFalse(delivery.is_alive());self.assertFalse(retire.is_alive())
+        self.assertEqual(results,[False])
+        self.assertIsNone(self.h._dsh_task);self.assertEqual(self.access.report()["bound_turns"],0)
+        self.assertEqual(self.srv.model_calls,[])
+        self.assertFalse(b.deliver_final())
+
+    def test_revoke_after_local_final_queued_before_original_task_admission(self):
+        b=self.prepare_held_final()
+        # Exact original worker blocked at its existing Host mutex, not at
+        # a fabricated DSH callback. The local accepted final is retained as
+        # a consumed receipt, but the same turn's guard prevents wire.
+        with self.h.lock:
+            self.assertTrue(b.deliver_final())
+            self.assertTrue(b.revoke())
+            with self.session._lock:
+                turn=self.session._turn
+                self.assertIsNotNone(turn.final)
+                self.assertFalse(self.session._valid_locked(self.token,turn))
+            self.assertIsNone(self.h._dsh_task)
+        # Original worker wakes/tries its own guard and never sends.
+        self.assertTrue(wait(lambda:self.session._turn.consumed or self.session.view()["status"]=="pause_unconfirmed"))
+        self.assertEqual(self.access.report()["bound_turns"],0)
+        self.assertEqual(self.srv.model_calls,[])
+        self.assertIsNone(self.h._dsh_task)
+
+    def test_original_capture_withdrawal_before_receipt_delivery(self):
+        b=self.prepare_held_final()
+        self.assertTrue(self.h.command(dict(kind="voice_capture",enabled=False,captureRevision=self.session.capture_view()["captureRevision"])))
+        self.assertTrue(self.session.shutdown_confirmed(3));self.assertTrue(self.source.release_known)
+        self.assertFalse(b.deliver_final());self.assertEqual(self.access.report()["bound_turns"],0)
+        self.assertEqual(self.srv.model_calls,[]);self.assertIsNone(self.h._dsh_task)

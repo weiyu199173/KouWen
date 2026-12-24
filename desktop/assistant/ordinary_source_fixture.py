@@ -5,7 +5,7 @@ real cloud admission. The source is already owned/awake and the existing
 natural-Dsh gateway must itself be a private loopback fixture. Neither a wake
 decision nor an ASR response is authority to send any actual user audio.
 """
-from threading import Lock
+from threading import Event,Lock
 import time
 
 from desktop.voice.continuous import ContinuousSpeechSource,OrderedSpeechMark
@@ -28,7 +28,8 @@ class OrdinarySourceFixture:
                 or type(transport) is not MemoryAsrHTTP or source.read_mode!="ordered_pcm"
                 or session.evidence!="ordered_pcm" or session.mode!="chat"
                 or session.natural_dsh is not True or session.local_only is not False
-                or type(preview) is not bool
+                or type(preview) is not bool or source._clock is not time.monotonic
+                or session._clock is not time.monotonic
                 or source._open!=session.on_open or source._onset!=session.on_onset
                 or source._wake!=session.on_wake or source._final!=session.on_final):
             raise ValueError("same original owned source and session fixture required")
@@ -38,22 +39,27 @@ class OrdinarySourceFixture:
                 or session._natural_access.real is not False or session.host._pet_preview._platform is not None):
             raise ValueError("no actual provider or desktop capability in this fixture")
         self._source,self._token,self._session=source,token,session
-        self._owner=object();self._epoch_key=object();self._guard=Lock()
+        self._owner=object();self._epoch_key=object();self._guard=Lock();self._final_veto=Event()
         self._activity=self._latest=self._batch=None
         if not self._session_current():raise ValueError("current awake original Host required")
         self._lane=source.open_fixture_utterances(token,self._owner,deadline,fixture_only=True)
         if self._lane is None:raise ValueError("actual source did not admit snapshot fixture")
         try:
             self._scope,self._epoch=self._lane._scope,self._lane._epoch
+            self._deadline=min(deadline,self._lane._deadline)
             self._batch=OrdinaryASRFixture(transport,owner=self._owner,source=token,epoch=self._epoch_key,
                 current=self._current,activity_current=self._activity_current,
-                snapshot_current=self._snapshot_current,retire_ingress=lambda:self._lane.retire(self._owner),
-                deadline=min(deadline,self._lane._deadline),preview=preview)
+                snapshot_current=self._snapshot_current,retire_ingress=self._retire_lane,
+                deadline=self._deadline,preview=preview)
             if not self._batch.start(self._owner,confirmed=True,awake=True):
                 raise ValueError("could not start current fixture")
         except Exception:
             self._lane.retire(self._owner)
             raise
+
+    def _retire_lane(self):
+        self._final_veto.set()
+        return self._lane.retire(self._owner)
 
     def _session_current(self,ordinal=None):
         s=self._session
@@ -65,7 +71,7 @@ class OrdinarySourceFixture:
                          and s._valid_locked(self._token,turn)))
 
     def _current(self,token,epoch):
-        return (token is self._token and epoch is self._epoch_key and self._lane.reason is None
+        return (not self._final_veto.is_set() and token is self._token and epoch is self._epoch_key and self._lane.reason is None
                 and self._source.ordered_scope_current(token,self._scope) and self._session_current())
 
     def _activity_current(self,activity):
@@ -119,11 +125,13 @@ class OrdinarySourceFixture:
             # Host repeats its own exact source/turn/selection/permit checks.
             # Any intervening onset or revoke makes the old receipt stale.
             r=item.receipt
-            return self._session.on_final(self._token,r.ordinal,r.start,r.end,candidate.text) is True
+            return self._session._on_ordinary_fixture_final(self._token,r.ordinal,r.start,r.end,candidate.text,
+                             veto=self._final_veto,deadline=self._deadline) is True
 
     def revoke(self):
         # The fixture does not close the caller's Capture or stop unrelated
         # task scopes. Original source/Host withdrawal still applies.
+        self._final_veto.set() # no Host/worker/transport lock before local veto
         result=self._batch.revoke(self._owner)
         with self._guard:self._latest=self._activity=None
         return result
