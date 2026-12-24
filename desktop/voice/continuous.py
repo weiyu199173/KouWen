@@ -103,16 +103,24 @@ class ContinuousSpeechSource:
     def __init__(self, *, decode, on_open, on_onset, on_final, on_retire,
                  on_incomplete=None, detect_wake=None, on_wake=None,
                  start_capture=Capture.start, clock=time.monotonic, read_mode="timed", chat_only=False, diagnostics=False, local_wake_preview=False,ordinary_audio=None):
-        approval=owner=None
+        approval=owner=direct_dsh=None
+        direct_real=False
         if ordinary_audio is not None:
             from desktop.assistant.ordinary_audio_consent import OrdinaryAudioApproval
-            if (type(ordinary_audio) is not tuple or len(ordinary_audio)!=2
+            if (type(ordinary_audio) is not tuple or len(ordinary_audio) not in (2,3)
                     or type(ordinary_audio[0]) is not OrdinaryAudioApproval or type(ordinary_audio[1]) is not object
-                    or ordinary_audio[0].real is not False or ordinary_audio[0].is_current(ordinary_audio[1]) is not True
+                    or type(ordinary_audio[0].real) is not bool or ordinary_audio[0].is_current(ordinary_audio[1]) is not True
                     or read_mode!="ordered_pcm" or chat_only is not True or local_wake_preview is not False
                     or decode is not None or detect_wake is not None or on_wake is not None or clock is not time.monotonic):
-                raise ValueError("explicit fake-only direct source required")
-            approval,owner=ordinary_audio
+                raise ValueError("explicit direct source required")
+            approval,owner=ordinary_audio[:2]
+            direct_real=approval.real
+            if direct_real:
+                if (len(ordinary_audio)!=3 or not approval.native_current(owner)
+                        or not approval.dsh_current(owner,ordinary_audio[2]) or start_capture!=Capture.start):
+                    raise ValueError("exact new native audio and bound DSH permission required")
+                direct_dsh=ordinary_audio[2]
+            elif len(ordinary_audio)!=2:raise ValueError("fake direct source cannot carry a real DSH grant")
         if (type(read_mode) is not str or read_mode not in ("timed","ordered_pcm")
                 or read_mode=="ordered_pcm" and chat_only is not True
                 or type(diagnostics) is not bool or diagnostics and read_mode!="ordered_pcm"
@@ -131,6 +139,7 @@ class ContinuousSpeechSource:
         self._read_mode=read_mode
         self._local_wake_preview=local_wake_preview
         self._ordinary_approval,self._ordinary_owner=approval,owner
+        self._ordinary_real,self._ordinary_dsh=direct_real,direct_dsh
         self._ordinary_attended=False
         self._ordinary_proof=self._ordinary_lane=None
         self._ordinary_proof_taken=False
@@ -167,7 +176,15 @@ class ContinuousSpeechSource:
 
     def diagnostic_view(self):
         with self._cond:
-            return None if self._diagnostic is None else dict(self._diagnostic)
+            if self._diagnostic is None:return None
+            result=dict(self._diagnostic)
+            if self._ordinary_approval is not None:
+                proof=self._ordinary_proof
+                result["ordinaryCaptureBound"]=bool(
+                    self._ordinary_proof_taken and self._ordinary_proof_live_locked(proof)
+                    and self._ordinary_lane._reason is None
+                    and self._ordinary_approval.capture_is_bound(self._ordinary_owner,proof))
+            return result
 
     @property
     def read_mode(self):
@@ -225,8 +242,11 @@ class ContinuousSpeechSource:
                     and scope is self._scope and self._current_locked(source))
 
     def _ordinary_current(self):
-        try:return (self._ordinary_approval.real is False
-                    and self._ordinary_approval.is_current(self._ordinary_owner) is True)
+        try:
+            a,owner=self._ordinary_approval,self._ordinary_owner
+            return (a.real is self._ordinary_real and a.is_current(owner) is True
+                    and (not self._ordinary_real or a.native_current(owner) is True
+                         and a.dsh_current(owner,self._ordinary_dsh) is True))
         except Exception:return False
 
     def _ordinary_quiet_ready_locked(self,frame):

@@ -1320,3 +1320,36 @@ test('confirmed natural task Stop retains actual awake-false source standby; unk
   assert.equal(f.doc.body.dataset.voiceAttention,'');
   assert.equal(f.commands.length,0);
 });
+
+test('direct ordinary source readiness and provisional caption are not wake or accepted task',()=>{
+  for(const scope of ['native_dsh','native_dsh_fixture']){
+    const f=fixture(),base=attentionSnapshot(true,scope),r={...base.continuousVoice,
+      ...(scope==='native_dsh'?{directOrdinaryAudio:true}:{directOrdinaryAudioFixture:true}),
+      remainingSeconds:25,kwsReady:false};
+    const view=(data,voice=base.voice)=>f.observe({...base,voice,continuousVoice:{...r,...data}});
+    const diag={...r.localDiagnostic,ordinaryCaptureBound:true};
+    view({localDiagnostic:{...diag,ordinaryCaptureBound:false},transcript:'旧临时文字',transcriptKind:'partial'});
+    assert.equal(f.doc.body.dataset.voiceAttention,'');
+    assert.match(f.$('small-label').textContent,/待就绪/);
+    assert.equal(f.$('voice-card-text').textContent,'');
+    view({localDiagnostic:diag});
+    assert.equal(f.doc.body.dataset.voiceAttention,'listening');
+    assert.equal(f.$('small-label').textContent,'正在聆听');
+    view({localDiagnostic:diag,status:'speech_onset',transcript:'虚构暂稿',transcriptKind:'partial'});
+    assert.equal(f.$('small-label').textContent,'临时转写');
+    assert.equal(f.$('voice-card-text').textContent,'虚构暂稿');
+    assert.equal(f.doc.body.dataset.phase,'idle');
+    assert.equal(f.commands.length,0);
+    view({localDiagnostic:diag,status:'speech_onset',transcript:'未知字幕'});
+    assert.equal(f.$('voice-card-text').textContent,'');
+    view({localDiagnostic:diag,status:'delegated_text',transcript:'虚构完整句',transcriptKind:'final',localFinals:1});
+    assert.equal(f.$('voice-card-text').textContent,'虚构完整句');
+    view({localDiagnostic:diag,status:'stopped',awake:false},{...base.voice,stage:'wake'});
+    assert.equal(f.doc.body.dataset.voiceAttention,'');
+    assert.equal(f.$('small-label').textContent,'本次已停止');
+    assert.equal(f.$('voice-card-text').textContent,'');
+    f.observe({...base,dshTextReceiver:'unknown',continuousVoice:{...r,localDiagnostic:diag,transcriptKind:'partial',transcript:'不应显示'}});
+    assert.equal(f.doc.body.dataset.voiceAttention,'');
+    assert.equal(f.$('voice-card-text').textContent,'');
+  }
+});

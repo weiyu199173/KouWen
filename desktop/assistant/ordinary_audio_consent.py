@@ -90,14 +90,14 @@ class OrdinaryAudioApproval:
                 or not _key_ok(key) or type(prefix_allowed) is not bool
                 or mint is _FIXTURE_MINT and key!=_FIXTURE_KEY):
             raise ValueError("new explicit local audio offer required")
-        self._real=mint is _NATIVE_MINT
+        self._mint=mint
         self._owner=owner;self._key=key;self._prefix_allowed=prefix_allowed
         self._deadline=time.monotonic()+_BATCH_SECONDS
         self._lock=Lock();self._veto=Event();self._claimed=set()
-        self._source=self._grant=None;self._asr_retire=None
+        self._source=self._grant=None;self._asr_retire=None;self._dsh_access=None
 
     @property
-    def real(self):return self._real
+    def real(self):return self._mint is _NATIVE_MINT
     @property
     def prefix_allowed(self):return self._prefix_allowed
     @property
@@ -123,6 +123,45 @@ class OrdinaryAudioApproval:
     def is_current(self,owner):
         # Batch-only observation, no inference of a current source or grant.
         with self._lock:return self._current_locked(owner)
+
+    def native_current(self,owner):
+        return self._mint is _NATIVE_MINT and self.is_current(owner)
+
+    def make_dsh_access(self,owner):
+        """Construct/bind the ORIGINAL single-turn, no-search real relay.
+
+        The same new native masked input is claimed here instead of reading
+        an existing relay's private Key or accepting a caller-selected cap.
+        No actual model call or audio capture is made by construction.
+        """
+        from .natural_dsh import NaturalDshAccess
+        if not self.native_current(owner):return None
+        key=self.take_key(owner,"dsh")
+        if key is None:return None
+        try:
+            access=NaturalDshAccess(key,deadline=self._deadline,confirmed=True,
+                                    search_allowed=False,max_turns=1,allow_new_roots=False)
+        except Exception:return None
+        finally:key=None
+        with self._lock:
+            if self._current_locked(owner) and self._dsh_access is None:
+                self._dsh_access=access;return access
+        access.retire_batch();return None
+
+    def dsh_current(self,owner,access):
+        from .natural_dsh import NaturalDshAccess
+        with self._lock:
+            return (self._mint is _NATIVE_MINT and self._current_locked(owner)
+                    and type(access) is NaturalDshAccess and access is self._dsh_access
+                    and access.real is True and access.search_allowed is False
+                    and access.max_turns==1 and access.allow_new_roots is False
+                    and access.confirmed_new_roots is False and access._deadline==self._deadline
+                    and not access._closed)
+
+    def bind_dsh_access(self,owner,access):
+        # make_dsh_access already atomically bound the exact new cap.
+        # Explicit caller check cannot bind any preexisting/different relay.
+        return self.dsh_current(owner,access)
 
     def take_key(self,owner,purpose):
         # Each bounded trusted Python adapter gets the same masked input
@@ -229,10 +268,11 @@ class OrdinaryAudioApproval:
             if owner is not self._owner:return False
             changed=not self._veto.is_set()
             self._veto.set();self._key=None
-            retire=self._asr_retire;self._asr_retire=None
+            retire=self._asr_retire;self._asr_retire=None;dsh=self._dsh_access
         # The only trusted callback is local credential/socket retirement;
         # never hold the approval lock across it or wait for a provider.
         if retire is not None:_yes(retire)
+        if dsh is not None:dsh.retire_batch()
         return changed
 
 
