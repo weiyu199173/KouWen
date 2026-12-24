@@ -37,6 +37,8 @@ class _Turn:
     consumed:bool=False
     witness:object=field(default=None,repr=False)
     successor:object=field(default=None,repr=False)
+    fixture_veto:Event|None=field(default=None,repr=False)
+    fixture_deadline:float|None=field(default=None,repr=False)
 
 
 class ContinuousFixtureSession:
@@ -154,7 +156,9 @@ class ContinuousFixtureSession:
     def _valid_locked(self,source,turn=None):
         return (not self._retired and self._source is source and source is not None
                 and self._deadline is not None and self._clock()<self._deadline
-                and self._selected() and (turn is None or self._turn is turn and not turn.veto.is_set()))
+                and self._selected() and (turn is None or self._turn is turn and not turn.veto.is_set()
+                    and (turn.fixture_veto is None or not turn.fixture_veto.is_set()
+                         and turn.fixture_deadline is not None and self._clock()<turn.fixture_deadline)))
 
     def _local_live(self,turn):
         with self._lock:return self._valid_locked(turn.source,turn)
@@ -345,12 +349,41 @@ class ContinuousFixtureSession:
             return True
 
     def on_final(self,source,ordinal,start,end,text):
+        return self._accept_final(source,ordinal,start,end,text)
+
+    def _on_ordinary_fixture_final(self,source,ordinal,start,end,text,*,veto,deadline):
+        """Private owned ASR receipt fence; cannot select a real DSH receiver.
+
+        The source/owner already checked its immutable native PCM receipt.
+        Carry its local veto into this exact original turn, not a separate
+        task. Its irrevocable Event is checked at the same session accept
+        transaction and by the original voice_current admission/response.
+        This method is never a command/HTTP/native launcher entry point.
+        """
+        if (self.natural_dsh is not True or self.local_only or self.evidence!='ordered_pcm'
+                or type(veto) is not Event or type(deadline) not in (float,int)
+                or not isfinite(deadline) or self._clock is not time.monotonic):return False
+        return self._accept_final(source,ordinal,start,end,text,fixture_veto=veto,fixture_deadline=deadline)
+
+    def _accept_final(self,source,ordinal,start,end,text,*,fixture_veto=None,fixture_deadline=None):
         if not self._text_ok(text):return False
         if self.evidence=='ordered_pcm' and (not self._ordered_mark(start) or self._ordered_scope_current(source,start.scope) is not True):return False
         with self._lock:
             # Raw standby text is never kept or submitted; the trusted
             # acoustic owner supplies only on_wake for an agreement.
             if not self._awake or not self._matching_final(source,ordinal,start,end):return False
+            if fixture_veto is not None:
+                g=self.host.dsh
+                if (type(g) is not DshGateway or not g.is_loopback_fixture or not g._native_text_only
+                        or g._natural_access is not self._natural_access or self._natural_access.real is not False
+                        or self.host._pet_preview._platform is not None
+                        or fixture_veto.is_set() or not self._clock()<fixture_deadline<=self._deadline):
+                    return False
+                # Attach BEFORE publication. A concurrent local retirement
+                # between this check and publication is still visible to
+                # _valid_locked, _live, and the original Host wire gate.
+                self._turn.fixture_veto=fixture_veto
+                self._turn.fixture_deadline=fixture_deadline
             self._turn.final=(end,text.strip())
             if self.natural_voice:self._local_text=self._turn.final[1];self._local_finals+=1
             self._wake.set()
@@ -751,6 +784,16 @@ class ContinuousFixtureSession:
                             if not turn.consumed:self._status='speech_paused'
                 with self._lock:
                     turn=self._turn
+                    if (turn is not None and turn.fixture_veto is not None and turn.paused
+                            and not turn.consumed and (turn.fixture_veto.is_set()
+                                or self._clock()>=turn.fixture_deadline)):
+                        # Already locally queued, but this private fixture
+                        # receipt was retired before original task admission.
+                        # Do not leave a phantom queued caption or fabricate
+                        # completion/idle for an actually active prior task.
+                        turn.final=None;turn.consumed=True;self._local_text=None
+                        self._status='incomplete';self._arm_idle_locked()
+                        continue
                     if (turn is None or not turn.paused or turn.consumed or turn.final is None or
                             not self._valid_locked(turn.source,turn)):continue
                     turn.consumed=True

@@ -471,6 +471,19 @@ class Capture:
         return (type(scope) is SequenceScope and scope is self._sequence_scope
                 and not self._sequence_fault and self._fault is None and not self._ended())
 
+    def sequence_boundary(self,scope):
+        """Snapshot only received callback order, no device clock or grant.
+
+        A busy/invalid source cannot establish a new fixture boundary.
+        This says nothing about driver-buffered physical capture time.
+        """
+        if not self._cond.acquire(blocking=False):return None
+        try:
+            n=self._callback_sequence
+            return n if (self.sequence_scope_is_live(scope) and type(n) is int
+                          and scope.floor<=n<2**53) else None
+        finally:self._cond.release()
+
     def failure_observation(self):
         """Known capture fault when a reader lost currentness without an exception.
 

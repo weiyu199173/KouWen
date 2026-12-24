@@ -15,6 +15,7 @@ import unicodedata
 from .controller import FOLLOW_SILENT_END, MAX_FRAMES, MIN_VOICED, SILENT_END, voiced_pcm
 from .kws_policy import decide_wake
 from .local_asr import MAX_TEXT_CHARS
+from .ordered_audio_fixture import OrderedAudioFixture,MIN_FIXTURE_PREFIX_FRAMES
 from .mic import (Capture, MicrophoneSessionExpired, MicrophoneTeardownError, SESSION_LIMIT, LOCAL_WAKE_PREVIEW_LIMIT,
                   TimedFrame, SequenceFrame, SequenceScope, MicError, CAPTURE_FAILURE_KINDS)
 
@@ -132,6 +133,13 @@ class ContinuousSpeechSource:
         self._latest=None
         self._sealed=False
         self._awake=False
+        # Dormant local-memory fixture tap, never a real audio send path.
+        self._fixture_audio=None
+        self._fixture_audio_bound_epoch=None
+        self._fixture_snapshot_epoch=None
+        self._fixture_attention_confirmed=False
+        self._fixture_attention_anchor=None
+        self._fixture_local_decode_active=False
         self._reset_quiet=read_mode=="ordered_pcm"
         self._pending=None
         # Optional local recognition aggregates only. No PCM, ASR text,
@@ -195,6 +203,74 @@ class ContinuousSpeechSource:
             return (self._read_mode=='ordered_pcm' and type(scope) is SequenceScope
                     and scope is self._scope and self._current_locked(source))
 
+    def _retire_fixture_audio_locked(self):
+        if self._fixture_audio is not None:
+            self._fixture_audio._retire_locked("source_changed")
+            self._fixture_audio=None
+
+    def open_fixture_audio(self,source,owner,deadline,*,fixture_only=False):
+        """Internal fake frame ingress, mutually exclusive with snapshots."""
+        return self._open_fixture_audio(source,owner,deadline,fixture_only=fixture_only,snapshots=False)
+
+    def open_fixture_utterances(self,source,owner,deadline,*,fixture_only=False):
+        """Internal fake original retained utterances; no local final duplicate.
+
+        The bound epoch cannot silently fall back to the local final decoder.
+        Standby recognizer and other unbound epochs retain their original path.
+        """
+        return self._open_fixture_audio(source,owner,deadline,fixture_only=fixture_only,snapshots=True)
+
+    def _fixture_snapshot_start_locked(self):
+        # An exclusive fake-ordinary route begins before the first awake
+        # utterance, not during/after a local final that may still arrive.
+        # Strong wake anchor is its accepted standby ordinal; explicit
+        # attention clears latest. A prior awake local worker/callback may
+        # outlive that new epoch, and must actually finish before binding.
+        return (self._latest==self._fixture_attention_anchor
+                and not self._fixture_local_decode_active
+                and (self._pending is None or self._pending.standby))
+
+    def _open_fixture_audio(self,source,owner,deadline,*,fixture_only,snapshots):
+        """Internal owned fake receiver only; no external data/tool permission.
+
+        Require an accepted strong local wake or original trusted manual
+        attention and the actual ordered scope. The one-use epoch boundary
+        excludes *previously received* samples, not physical driver backlog.
+        A real sender must independently prove an allowed physical boundary
+        and external authorization; this method cannot be used for that.
+        """
+        if (fixture_only is not True or self._read_mode!="ordered_pcm"
+                or type(owner) is not object or owner is source
+                or type(deadline) not in (int,float) or not math.isfinite(deadline)):
+            return None
+        with self._signals:
+            with self._cond:
+                if (not self._current_locked(source) or not self._awake
+                        or not self._fixture_attention_confirmed or self._reset_quiet
+                        or self._fixture_audio_bound_epoch==self._epoch
+                        or snapshots and not self._fixture_snapshot_start_locked()):
+                    return None
+                capture,scope,epoch=self._capture,self._scope,self._epoch
+                end=min(deadline,self._deadline)
+                if end<=self._clock():return None
+            # No device/time read; nonblocking original callback-order
+            # snapshot. Do not wait for reader callback locks.
+            try:floor=capture.sequence_boundary(scope)
+            except Exception:return None
+            if type(floor) is not int:return None
+            with self._cond:
+                if (not self._current_locked(source,epoch=epoch) or self._capture is not capture
+                        or self._scope is not scope or not self._awake or self._reset_quiet
+                        or not self._fixture_attention_confirmed or end<=self._clock()
+                        or self._fixture_audio_bound_epoch==epoch
+                        or snapshots and not self._fixture_snapshot_start_locked()):
+                    return None
+                lane=OrderedAudioFixture(self,source,owner,scope,epoch,floor,end,snapshots=snapshots)
+                self._fixture_audio=lane
+                self._fixture_audio_bound_epoch=epoch
+                if snapshots:self._fixture_snapshot_epoch=epoch
+                return lane
+
     def _attention(self, source, awake, guard=None):
         # Serialize an idle deadline CAS against onset and wake signals, but
         # never hold the reader condition while invoking the trusted Host.
@@ -205,6 +281,9 @@ class ContinuousSpeechSource:
             with self._cond:
                 if not self._current_locked(source):return False
                 self._reset_quiet=self._reset_quiet or (self._latest is not None and not self._sealed)
+                self._retire_fixture_audio_locked()
+                self._fixture_attention_confirmed=awake # accepted original attention, not outgoing grant
+                self._fixture_attention_anchor=None
                 self._epoch+=1
                 self._latest=None
                 self._sealed=False
@@ -250,6 +329,8 @@ class ContinuousSpeechSource:
                 self._release_known=True  # demonstrably never started
                 self._cond.notify_all()
                 return True
+            self._retire_fixture_audio_locked()
+            self._fixture_attention_confirmed=False
             self._epoch+=1
             self._latest=None
             self._pending=None
@@ -373,6 +454,8 @@ class ContinuousSpeechSource:
                             self._ordinal+=1
                             segment.ordinal=self._latest=self._ordinal
                             self._sealed=False
+                            if self._fixture_audio is not None:
+                                self._fixture_audio._advance_snapshot_locked(segment.ordinal)
                             onset=segment.ordinal
                             if d is not None:d["onsets"]+=1
                         else:onset=None
@@ -387,23 +470,62 @@ class ContinuousSpeechSource:
                                             ordinal=onset,epoch=epoch):
                             # An explicit attention reset can supersede this onset.
                             continue
+                    # Only the exact already-open fake lane. No network,
+                    # decoder work, receiver callback or waiting in reader.
+                    with self._cond:
+                        if self._fixture_audio is not None:
+                            try:self._fixture_audio._offer_locked(frame,ordinal)
+                            except Exception:self._fixture_audio._retire_locked("source_unknown")
                 result=segment.feed(frame,loud)
-                if result is None:continue
+                if result is None:
+                    # Optional once-per-utterance prefix uses the actual
+                    # original candidate minus the same potential tail trim.
+                    # Build bytes only when all exact retained bounds qualify.
+                    if (ordinal is not None and segment.voiced>=MIN_VOICED
+                            and self._fixture_snapshot_epoch==epoch):
+                        count=len(segment.frames)-max(0,segment.quiet-SILENT_END)
+                        if count>=MIN_FIXTURE_PREFIX_FRAMES:
+                            with self._cond:
+                                lane=self._fixture_audio
+                                if lane is not None and self._current_locked(self._token,ordinal,epoch):
+                                    try:
+                                        first,last=segment.frames[0],segment.frames[count-1]
+                                        if lane._snapshot_bounds_locked(ordinal,False,first,last,count,MAX_FRAMES):
+                                            lane._publish_snapshot_locked(ordinal,False,first,last,count,MAX_FRAMES,
+                                                OrderedSpeechMark(scope,first.support_first),
+                                                OrderedSpeechMark(scope,last.support_last+1),
+                                                b"".join(f.pcm for f in segment.frames[:count]))
+                                    except Exception:lane._retire_locked("source_unknown")
+                    continue
                 kind,frames=result
                 with self._cond:
                     if not self._current_locked(self._token,ordinal,epoch):continue
                     if kind!="final":
                         self._sealed=kind=="short"
+                        if self._fixture_audio is not None:
+                            self._fixture_audio._invalidate_snapshot_locked(ordinal)
                     else:
                         if self._diagnostic is not None:self._diagnostic["segments"]+=1
                         self._sealed=True
                         begin=(OrderedSpeechMark(scope,frames[0].support_first) if ordered else frames[0].support_start_s)
                         end=(OrderedSpeechMark(scope,frames[-1].support_last+1) if ordered else frames[-1].support_end_s)
                         job=_Final(ordinal,epoch,not self._awake,begin,end,b"".join(f.pcm for f in frames))
-                        overloaded=self._pending is not None
-                        if not overloaded:
-                            self._pending=job
-                            self._cond.notify_all()
+                        if self._fixture_snapshot_epoch==epoch and self._awake:
+                            # Explicit fake-only route *instead of* local final
+                            # decode. If it failed, no fallback/duplicate turn.
+                            lane=self._fixture_audio
+                            accepted=False
+                            if lane is not None:
+                                try:accepted=lane._publish_snapshot_locked(ordinal,True,frames[0],frames[-1],
+                                        len(frames),MAX_FRAMES,job.start,job.end,job.pcm)
+                                except Exception:lane._retire_locked("source_unknown")
+                            if not accepted and lane is not None:lane._retire_locked("frame_invalid")
+                            overloaded=False
+                        else:
+                            overloaded=self._pending is not None
+                            if not overloaded:
+                                self._pending=job
+                                self._cond.notify_all()
                         job=None
                 if kind!="final":
                     self._no_final(ordinal,epoch,kind)
@@ -446,6 +568,7 @@ class ContinuousSpeechSource:
                 if not self._current_locked(self._token,job.ordinal,job.epoch):
                     job=None
                     continue
+                if not job.standby:self._fixture_local_decode_active=True
             try:
                 # Minimize local standby decoding: no transcript of non-wake
                 # sounds gets into Host/UI or external services.
@@ -483,8 +606,14 @@ class ContinuousSpeechSource:
                         with self._cond:
                             if not self._current_locked(self._token,job.ordinal,job.epoch):continue
                             self._awake=True
-                        self._signal(self._wake,self._token,job.ordinal,job.start,job.end,decision,
-                                     ordinal=job.ordinal,epoch=job.epoch)
+                        accepted=self._signal(self._wake,self._token,job.ordinal,job.start,job.end,decision,
+                                              ordinal=job.ordinal,epoch=job.epoch)
+                        with self._cond:
+                            if accepted and self._awake and self._current_locked(self._token,job.ordinal,job.epoch):
+                                # Weak acoustic attention must not open even a
+                                # fake outbound audio lane or guess a tail.
+                                self._fixture_attention_confirmed=decision.source=="agreement"
+                                self._fixture_attention_anchor=job.ordinal if self._fixture_attention_confirmed else None
                 else:
                     with self._cond:
                         if not self._current_locked(self._token,job.ordinal,job.epoch):continue
@@ -507,5 +636,6 @@ class ContinuousSpeechSource:
             finally:
                 # No local PCM/text/hypothesis references retained between jobs.
                 with self._cond:
+                    if not job.standby:self._fixture_local_decode_active=False
                     if self._diagnostic is not None:self._diagnostic["decodeActive"]=False
                 job=text=acoustic=decision=None
