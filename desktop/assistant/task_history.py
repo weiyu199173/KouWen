@@ -213,26 +213,44 @@ def forget(app,project):
     except (OSError,ValueError,sqlite3.Error):return False
 
 
-def list_recent(app,project,*,limit=_LIMIT):
+def _list_page(app,project,*,limit,epoch_expected=None,before=None):
     """A truthful finite read; old observing records do not imply live work.
     A read failure must clear the projection rather than show stale cached rows.
     """
     if type(limit) is not int or not 1<=limit<=_LIMIT:return None
+    if before is not None and (type(before) is not int or not 0<before<2**63
+            or type(epoch_expected) is not str or len(epoch_expected)!=32
+            or any(c not in "0123456789abcdef" for c in epoch_expected)):return None
     try:
         scope=_scope(project)
         with delegation._db(app,projection=True) as (db,_,__):
             epoch=_epoch(db,scope)
+            if epoch is not None and (type(epoch) is not str or len(epoch)!=32
+                    or any(c not in "0123456789abcdef" for c in epoch)):return None
             # The expected source is a separate persisted field, never
             # inferred from the untrusted tree JSON. Before migration, the
             # old strict receiver contract needs no schema write to read.
             column="team_source" if _has_team_source(db) else "NULL"
-            rows=db.execute(f"""SELECT local_no,task_id,revision,turn,kind,receiver,status,text_events,team_state,observed_at,{column}
-                FROM observed_dsh_turn WHERE scope=? AND epoch=? ORDER BY ordinal DESC LIMIT ?""",
-                (scope,epoch,limit+1)).fetchall() if epoch is not None else []
-            records=[]
-            for ordinal,task_id,revision,turn,kind,receiver,status,events,tree,observed_at,team_source in rows[:limit]:
+            if before is not None:
+                if epoch!=epoch_expected:return None
+                anchor=db.execute("""SELECT local_no FROM observed_dsh_turn
+                    WHERE scope=? AND epoch=? AND ordinal=?""",(scope,epoch,before)).fetchone()
+                if anchor is None or type(anchor[0]) is not int or not 0<anchor[0]<2**53:return None
+                last_local=anchor[0]
+                rows=db.execute(f"""SELECT ordinal,local_no,task_id,revision,turn,kind,receiver,status,text_events,team_state,observed_at,{column}
+                    FROM observed_dsh_turn WHERE scope=? AND epoch=? AND ordinal<? ORDER BY ordinal DESC LIMIT ?""",
+                    (scope,epoch,before,limit+1)).fetchall()
+                if not rows:return None
+            else:
+                last_local=2**53
+                rows=db.execute(f"""SELECT ordinal,local_no,task_id,revision,turn,kind,receiver,status,text_events,team_state,observed_at,{column}
+                    FROM observed_dsh_turn WHERE scope=? AND epoch=? ORDER BY ordinal DESC LIMIT ?""",
+                    (scope,epoch,limit+1)).fetchall() if epoch is not None else []
+            records=[];last_pk=before if before is not None else 2**63
+            for pk,ordinal,task_id,revision,turn,kind,receiver,status,events,tree,observed_at,team_source in rows[:limit]:
                 parsed=json.loads(events)
-                if (type(ordinal) is not int or ordinal<=0 or not isinstance(task_id,str) or len(task_id)!=32
+                if (type(pk) is not int or not 0<pk<last_pk
+                        or type(ordinal) is not int or not 0<ordinal<last_local or not isinstance(task_id,str) or len(task_id)!=32
                         or any(c not in "0123456789abcdef" for c in task_id)
                         or type(revision) is not int or not 0<revision<2**53 or type(turn) is not int or not 0<turn<2**53
                         or kind not in _MODES or receiver not in _RECEIVERS or not _valid_events(parsed)
@@ -251,9 +269,25 @@ def list_recent(app,project,*,limit=_LIMIT):
                 record=dict(ordinal=ordinal,taskId=task_id,revision=revision,turn=turn,kind=kind,receiver=receiver,
                     status=status,events=parsed,team=normalized,observedAt=observed_at)
                 if team_source is not None:record["teamSource"]=team_source
-                records.append(record)
-        return {"schema":1,"records":records,"hasMore":len(rows)>limit,"_epoch":epoch}
+                records.append(record);last_pk=pk;last_local=ordinal
+        has_more=len(rows)>limit
+        # Raw SQLite ordinal is internal only; Host creates a scoped opaque
+        # one-use continuation. Never send the PK or use OFFSET.
+        return {"schema":1,"records":records,"hasMore":has_more,"_epoch":epoch,
+                "_before":last_pk if has_more else None}
     except (OSError,ValueError,TypeError,sqlite3.Error):return None
+
+
+def list_recent(app,project,*,limit=_LIMIT):
+    """Most recent observed turns; does not restore any task or permission."""
+    return _list_page(app,project,limit=limit)
+
+
+def list_before(app,project,*,epoch,before,limit=_LIMIT):
+    """Older exact-epoch page. before is a trusted internal SQLite PK,
+    never a browser-supplied number or a task/delegation identifier."""
+    if before is None:return None
+    return _list_page(app,project,limit=limit,epoch_expected=epoch,before=before)
 
 
 def view_current(app,project,epoch):
