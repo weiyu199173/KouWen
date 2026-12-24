@@ -20,6 +20,6 @@
 - 首完整接线 `a60d55ddd25f2a3b07ee4f835d9cc945924fa4df` tree `778b6f62471729ba831e6ff575047213b6acb55c`：旧 Python history 8/8，原 Node 两套 63/63，真实锁 SDK Host/私管/独立持有child改口与Stop 7/7 (9.459s，含独立文件导入的3个既有 gateway case)，实际直答1 POST/同根1子1任务7 POST。实际 Host 产生两修订历史，先前 strict local观察记录逐项不变；退出重开3历史，无活任务。将这两个**实际 Host/SQLite 快照**直接交原 pet.js/briefing.js 合成DOM fixture；三卡峰值、旧固定不逐、点旧历史不漏现新正文、现新子任务的 owner/revision 详情、X 后仍3历史且0命令。实际回执 `{"actualSnapshotReplay":true,"visiblePeak":3,"historyRows":3,"domCommands":0}`。首代码不代表已过全部；独立更强双固定场真红如上保留。
 - 几何微修后精确 d4d3944：原63+新显示合同合计 **64/64**，新合同验证普通不绕越、exact key、hold、前序完整 TTL、晚显先前阶段、当前结果不回退；真实 SDK 同一 direct→Team 1/1 定向复测 (3.028s)，实际仍 [1,7] / 20预留，实际快照 DOM 同上，未重跑无关大矩阵。
 
-独立复审初轮：Python 4/4（旧无列只读、迁移后 mixed rows、伪票/伪来源、真实voice origin 限定）与 Node 6/7；真红之几何分析已列上。最终同精确修复的独立 DOM 结果另见独立验收记录（定向复核中，不能预先宣称通过）。
+独立复审测试原冻结 `b5ea50730fd5f05e8399973f9d65197399d18dd6`，初轮 Python 4/4（旧无列只读、迁移后 mixed rows、伪票/伪来源、真实 voice origin 限定；旧 strict 2/2 与 real-source-shaped 历史均为合成装载，不代表真实服务）与 Node 6/7；真红之几何分析已列上。最终同精确 `d4d39446` 的原11项未改断言 **11/11**（SQLite 4/4 22ms、Node 7/7 187ms），另加强真红场 **1/1**：X前旧task Y0、旧root -58、新task -116，queue3/0commands；一次X旧task后旧root/newtask同实际DOM节点同Y不动，新root固定递补Y0，3fixed、queue2前序保留、0commands；详情绑定/X均通过。最终独立证据 `ec5e975356009fea3ca3d4d71e307e2ced3e2b41`，增强测试 `7e5ca0cd1959fbb9cbd5e953117493ddc2df1442`，原实际测试 blob `b4831369ae2affb5d8237fdff9dd8a41609b8975`。
 
 至此仍只是真实官方 SDK 本机合成回应 + 原 Host/SQLite + 原 JS **合成DOM** 的受控连接。声源、wake 判词、模型回应均替身；真实真人麦克风/实际 ASR/KWS 推理、真实 provider/费用、物理屏幕与输入、原生真实桌面互动、正式任务树授权及旗舰验收均未发生；不签 4.3 或 2.7、CORE R7。
