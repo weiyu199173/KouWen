@@ -195,6 +195,25 @@ class ContinuousFixtureSession:
             result['localDiagnostic']=self._diagnostic_view()
         return result
 
+    def natural_budget_observation(self, task, request_id, *, terminal):
+        # Only used by the same Host's exact current text-turn publication.
+        # No peer, different selection or closed source, and no new task.
+        if not self.natural_dsh:return None
+        def exact():
+            return (self._task is task and self.host._dsh_task is task
+                    and self._valid_locked(self._source))
+        with self._lock:
+            if not exact():return None
+            access=self.host.dsh._natural_access
+        fact=access.budget_observation((task.task_id,task.revision),request_id,terminal=terminal)
+        if fact is None:return None
+        with self._lock:
+            if not exact() or self.host.dsh._natural_access is not access:return None
+            # All natural modes now count accepted complete Host turns at
+            # commit, and reservations may still fail before any worker.
+            if not 1<=fact["boundTurns"]<=self._natural_accepted<=access.max_turns:return None
+            return {**fact,"acceptedTurns":self._natural_accepted}
+
     def capture_view(self):
         with self._lock:
             requested,retired,awake,opened=self._requested,self._retired,self._awake,self._source is not None
