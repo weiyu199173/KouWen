@@ -115,7 +115,8 @@ def begin(app,task,turn,*,kind,receiver,team_source=None):
     """Only a real current Host delegation has an observation ticket."""
     if (not isinstance(task,delegation.Delegation) or type(turn) is not int or not 0<turn<2**53
             or type(kind) is not str or kind not in _MODES or type(receiver) is not str or receiver not in _RECEIVERS
-            or not _source_allowed(kind,receiver,team_source)):
+            or not _source_allowed(kind,receiver,team_source)
+            or team_source is not None and task.source!="voice"):
         return None
     try:
         with delegation._db(app,write=True) as (db,_,__):
@@ -139,7 +140,8 @@ def append(app,ticket,events,team=None):
     The caller's ordinary task, stop, and model authority do not depend on it.
     """
     if (not isinstance(ticket,Observation) or not _valid_events(events)
-            or not _source_allowed(ticket.kind,ticket.receiver,ticket.team_source)):return False
+            or not _source_allowed(ticket.kind,ticket.receiver,ticket.team_source)
+            or ticket.team_source is not None and ticket.task.source!="voice"):return False
     if ticket.kind=="team" and any(e in ("sdk_received","model_step","text_formed") for e in events):return False
     status=_event_status(events)
     if team is not None:
@@ -177,7 +179,8 @@ def stopped(app,ticket):
     """Record a confirmed local revocation only. It is not an external stop
     receipt. A previous actual reply/terminal must remain historical evidence.
     """
-    if not isinstance(ticket,Observation) or not _source_allowed(ticket.kind,ticket.receiver,ticket.team_source):return False
+    if (not isinstance(ticket,Observation) or not _source_allowed(ticket.kind,ticket.receiver,ticket.team_source)
+            or ticket.team_source is not None and ticket.task.source!="voice"):return False
     try:
         with delegation._db(app,write=True) as (db,_,__):
             if not _same_profile(app,ticket) or _epoch(db,ticket.scope)!=ticket.epoch:return False
