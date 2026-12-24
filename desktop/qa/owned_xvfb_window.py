@@ -50,8 +50,11 @@ def _inside(rect, point):
 
 class Window:
     """Standalone QA process only; no inherited or caller-supplied native window."""
-    def __init__(self, *, unchanged=False):
+    def __init__(self, *, unchanged=False, observation_only=False):
         self.private = require_private_xvfb()  # before loading/connecting anything X11
+        if type(observation_only) is not bool:
+            raise ValueError('invalid observation fixture mode')
+        self.observation_only = observation_only
         self.lock = RLock()
         self.target = self.other = self.gc = self.d = None
         self.errors = []
@@ -62,7 +65,7 @@ class Window:
         self.generation = monotonic_ns()
         self.x = C.CDLL('libX11.so.6')
         self.co = C.CDLL('libXcomposite.so.1')
-        self.xt = C.CDLL('libXtst.so.6')
+        self.xt = None if observation_only else C.CDLL('libXtst.so.6')
         q = lambda name, ret, *args: _bind(self.x, name, ret, *args)
         if q('XInitThreads', I)() != 1:
             raise RuntimeError('Xlib thread initialization failed')
@@ -100,8 +103,9 @@ class Window:
         self.redirect = _bind(self.co, 'XCompositeRedirectWindow', None, P, L, I)
         self.named = _bind(self.co, 'XCompositeNameWindowPixmap', L, P, L)
         self.composite = _bind(self.co, 'XCompositeQueryExtension', I, P, C.POINTER(I), C.POINTER(I))
-        self.motion = _bind(self.xt, 'XTestFakeMotionEvent', I, P, I, I, I, L)
-        self.button = _bind(self.xt, 'XTestFakeButtonEvent', I, P, U, I, L)
+        if not observation_only:
+            self.motion = _bind(self.xt, 'XTestFakeMotionEvent', I, P, I, I, I, L)
+            self.button = _bind(self.xt, 'XTestFakeButtonEvent', I, P, U, I, L)
         self.callback = C.CFUNCTYPE(I, P, P)(lambda *_: self.errors.append(True) or 0)
         self.old_error = self.set_error(C.cast(self.callback, P))
         try:
@@ -221,6 +225,8 @@ class Window:
                 self._sync()
 
     def click(self, witness, point):
+        if self.observation_only:
+            raise PermissionError('observation-only fixture; no native input')
         with self.lock:
             if self.posts or self.sample() != witness or not (0 <= point[0] < WIDTH and 0 <= point[1] < HEIGHT):
                 raise PermissionError('retired or out-of-range click')
