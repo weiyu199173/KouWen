@@ -1,0 +1,106 @@
+/** Explicit owned local QA only: a model may ask a human to consider a
+ * desktop scope. This is metadata, NOT a device, input, media or task grant.
+ * It has no desktop/provider/Host callback or effect executor. */
+import {defineTool} from '@deepseek-ai/dsh-tools'
+import {writeFileSync,renameSync} from 'node:fs'
+import {randomUUID} from 'node:crypto'
+import {isAbsolute} from 'node:path'
+
+export const name='kouwen-desktop-scope-request'
+export const inject=['llm','tools']
+export const REQUEST_TOOL='request_desktop_scope'
+export const REQUEST_ACK='已记录本轮范围核对请求。没有授予权限、读取屏幕或执行输入；等待本人明确核对。'
+export const validNeed=v=>v==='observe'||v==='operate'
+const keys=(v,names)=>v&&typeof v==='object'&&!Array.isArray(v)&&
+  Object.keys(v).length===names.length&&names.every(k=>Object.hasOwn(v,k))
+const validArgs=v=>keys(v,['need'])&&validNeed(v.need)
+const validRoot=id=>typeof id==='string'&&/^session-[a-f0-9]{32}$/.test(id)
+const validCall=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,160}$/.test(id)
+const knownBlock=b=>b&&(
+  b.type==='text'&&typeof b.text==='string'||
+  b.type==='tool-call'&&b.name===REQUEST_TOOL&&typeof b.arguments==='string'||
+  (b.type==='tool-addition'||b.type==='tool-removal')&&b.toolName===REQUEST_TOOL)
+
+/** Gate uses actual immutable rc4 root/call/token/definition identities.
+ * Only the settled normalized official result plus complete root turn can
+ * become a private suggestion metadata field. No ordinary model prose. */
+export function createDesktopRequestGate(rootSessionId,definition,{publish=()=>{}}={}){
+  if(!validRoot(rootSessionId)||!definition||definition.name!==REQUEST_TOOL||typeof publish!=='function')
+    throw Error('Invalid desktop-request fixture gate')
+  let streams=0,toolAttempts=0,executed=false,settled=false,denied=0,need=null,reservation=null
+  const snapshot=()=>Object.freeze({schema:1,streams,toolAttempts,executed,settled,denied,need})
+  const report=()=>publish(snapshot())
+  const reject=()=>{denied++;report();return false}
+  const live=signal=>denied===0&&signal?.aborted===false
+  const exact=exec=>live(exec?.signal)&&exec?.agent?.session?.id===rootSessionId&&
+    exec.name===REQUEST_TOOL&&exec.definition===definition&&
+    validCall(exec.callId)&&exec.rootCallId===exec.callId&&typeof exec.token==='symbol'&&
+    exec.toolStep!==undefined&&exec.toolStep!==null&&exec.host===undefined&&exec.parent===undefined&&
+    validArgs(exec.arguments)
+  const reserved=exec=>exact(exec)&&reservation!==null&&exec.token===reservation.token&&
+    exec.callId===reservation.callId&&exec.arguments.need===reservation.need
+  function admitStream(req){
+    let ok=false
+    try{
+      ok=live(req.signal)&&req.sessionId===rootSessionId&&req.provider==='deepseek-official'&&
+        req.model==='deepseek-flash'&&req.maxTokens===512&&req.reasoningEffort==='off'&&req.purpose===undefined&&
+        Array.isArray(req.tools)&&(req.tools.length===1&&req.tools[0]?.name===REQUEST_TOOL||streams===1&&req.tools.length===0)&&
+        (req.toolHistory===undefined||Array.isArray(req.toolHistory.tools)&&req.toolHistory.tools.every(t=>t?.name===REQUEST_TOOL)&&
+          Array.isArray(req.toolHistory.updates)&&req.toolHistory.updates.every(u=>Array.isArray(u.additions)&&u.additions.every(t=>t?.name===REQUEST_TOOL)))&&
+        Array.isArray(req.messages)&&req.messages.every(m=>Array.isArray(m?.content)&&m.content.every(knownBlock))&&
+        Buffer.byteLength(JSON.stringify({messages:req.messages,tools:req.tools,toolHistory:req.toolHistory}))<=65536&&
+        (streams===0&&toolAttempts===0||streams===1&&settled&&toolAttempts===1)
+    }catch{/* never admit malformed local request */}
+    if(!ok)return reject()
+    streams++;report();return true
+  }
+  function admitTool(exec){
+    if(streams!==1||toolAttempts!==0||!exact(exec))return reject()
+    reservation=Object.freeze({token:exec.token,callId:exec.callId,need:exec.arguments.need})
+    toolAttempts++;report();return true
+  }
+  function execute(args,exec){
+    if(streams!==1||toolAttempts!==1||executed||!reserved(exec)||!validArgs(args)||args.need!==reservation.need){
+      reject();throw Error('Desktop scope request denied')
+    }
+    executed=true;report();return REQUEST_ACK
+  }
+  function settle(exec,result){
+    if(!reserved(exec)||!executed||settled||result?.isError!==false||result.value!==REQUEST_ACK||
+      !Array.isArray(result.content)||result.content.length!==1||result.content[0]?.type!=='text'||
+      result.content[0].text!==REQUEST_ACK||result.additionalContexts!==undefined)return reject()
+    settled=true;need=reservation.need;report();return true
+  }
+  return Object.freeze({snapshot,admitStream,admitTool,execute,settle})
+}
+
+export function apply(ctx,config){
+  if(!keys(config,['rootSessionId','evidenceFile'])||!validRoot(config.rootSessionId)||!isAbsolute(config.evidenceFile))
+    throw Error('Invalid local desktop proposal configuration')
+  let gate
+  const definition=defineTool({
+    name:REQUEST_TOOL,
+    description:'Request the human to consider a desktop scope only if the complete current goal needs it. Use observe for screen observation or operate for possible computer input. This tool does not authorize, capture, send, or execute anything. Do not use it for ordinary text answers or when the goal can be answered without a desktop. Do not replace the user goal.',
+    parameters:{need:{type:'string',required:true,enum:['observe','operate'],description:'Requested type, not an authorization or operation'}},
+    output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]},
+    async execute(args,exec){return gate.execute(args,exec)}
+  })
+  const publish=value=>{
+    const path=config.evidenceFile+'.'+randomUUID()
+    writeFileSync(path,JSON.stringify(value),{flag:'wx',mode:0o600})
+    renameSync(path,config.evidenceFile)
+  }
+  gate=createDesktopRequestGate(config.rootSessionId,definition,{publish})
+  ctx.tools.register(definition)
+  ctx.on('llm/stream',(req,next)=>{
+    if(!gate.admitStream(req))throw Error('KOUWEN_DESKTOP_REQUEST_STREAM_DENIED')
+    return next()
+  },{global:true})
+  ctx.on('tools/pre-execute',async(exec,next)=>{
+    if(!gate.admitTool(exec))return {kind:'deny',reason:'KOUWEN_DESKTOP_REQUEST_TOOL_DENIED'}
+    const decision=await next()
+    return exec.signal.aborted?{kind:'cancel'}:decision
+  },{global:true})
+  ctx.on('tools/result',(exec,result)=>{gate.settle(exec,result)},{global:true})
+  publish(gate.snapshot())
+}
