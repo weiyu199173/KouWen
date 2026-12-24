@@ -1,0 +1,44 @@
+"""No-caller, fake-only direct audio factory on the original Host/Capture.
+
+No microphone is opened by preparation, no local ASR or KWS is constructed,
+no real receiver or old voice/text authorization can select this path.
+The original native mic command owns the one capture request. A separate
+trusted worker may take exact source proof and source-selected snapshots.
+"""
+from desktop.assistant.continuous_voice import ContinuousFixtureSession
+from desktop.assistant.ordinary_audio_consent import OrdinaryAudioApproval
+from desktop.assistant.dsh import DshGateway
+from desktop.voice.continuous import ContinuousSpeechSource
+from desktop.voice.mic import SESSION_LIMIT
+
+
+def prepare_direct_audio_session(core,approval,owner):
+    if (type(approval) is not OrdinaryAudioApproval or approval.real is not False
+            or type(owner) is not object or approval.is_current(owner) is not True
+            or type(core.dsh) is not DshGateway or core.dsh.is_loopback_fixture is not True
+            or core.dsh._native_text_only is not True or core.dsh._natural_access.real is not False
+            or core.dsh._natural_access.max_turns!=1 or core.dsh._natural_access.search_allowed
+            or core.dsh._natural_access.allow_new_roots or core._pet_preview._platform is not None):
+        raise ValueError("owned fake-only one-turn direct session required")
+    sources=[]
+    session=ContinuousFixtureSession(core,authorized=True,mode='chat',evidence='ordered_pcm',
+        natural_dsh=True,kws_ready=False,ordinary_audio=(approval,owner),decide=None,
+        allows=lambda mode,kind,text,task:mode=='chat' and kind=='chat',
+        capture_seconds=SESSION_LIMIT,
+        diagnostic_view=lambda:sources[0].diagnostic_view() if sources else None,
+        source_current=lambda token,u:sources[0].current(token,u) if sources else False,
+        ordered_scope_current=lambda token,scope:sources[0].ordered_scope_current(token,scope) if sources else False,
+        start_source=lambda until:sources[0].start(authorized=True,seconds=SESSION_LIMIT,deadline=until) if sources else None,
+        stop_source=lambda:sources[0].stop() if sources else False,
+        join_source=lambda timeout:sources[0].join(timeout) if sources else True,
+        release_known=lambda:sources[0].release_known if sources else None,
+        standby_source=lambda token:sources[0].standby(token) if sources else False,
+        attend_source=lambda token:sources[0].attend(token) if sources else False)
+    try:
+        src=ContinuousSpeechSource(decode=None,read_mode='ordered_pcm',chat_only=True,diagnostics=True,
+            ordinary_audio=(approval,owner),on_open=session.on_open,on_onset=session.on_onset,
+            on_final=session.on_final,on_incomplete=session.on_incomplete,on_retire=session.on_retire)
+    except Exception:
+        approval.revoke(owner);session.withdraw();session.join(2);raise
+    sources.append(src)
+    return session,src

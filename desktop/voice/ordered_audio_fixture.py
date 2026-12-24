@@ -179,15 +179,20 @@ class OrderedAudioFixture:
         if complete and prior is not None and (prior.complete or prior.first_sequence!=first.sequence
                 or prior.last_sequence>last.sequence or not pcm.startswith(prior.pcm)):
             self._retire_locked("frame_invalid");return False
-        self._snapshot=UtteranceSnapshot(self._token,self._epoch,self._scope,ordinal,start,end,pcm,
-                                        complete,first.sequence,last.sequence)
+        self._snapshot=self._make_snapshot_locked(ordinal,start,end,pcm,complete,first.sequence,last.sequence)
         self._snapshot_taken=None
         if not complete:self._prefix_issued=True
         return True
 
+    def _make_snapshot_locked(self,ordinal,start,end,pcm,complete,first,last):
+        return UtteranceSnapshot(self._token,self._epoch,self._scope,ordinal,start,end,pcm,complete,first,last)
+
+    def _snapshot_exact_type(self,snapshot):
+        return type(snapshot) is UtteranceSnapshot
+
     def _snapshot_current_locked(self,snapshot):
         s=self._source
-        return (self._snapshots and type(snapshot) is UtteranceSnapshot
+        return (self._snapshots and self._snapshot_exact_type(snapshot)
                 and snapshot is self._snapshot and self._live_locked()
                 and s._current_locked(self._token,snapshot.ordinal,self._epoch)
                 and s._sealed is snapshot.complete)
