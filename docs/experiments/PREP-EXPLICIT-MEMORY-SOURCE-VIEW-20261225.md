@@ -45,3 +45,13 @@ env -u DISPLAY -u WAYLAND_DISPLAY -u XAUTHORITY -u DBUS_SESSION_BUS_ADDRESS \
 ```
 
 原受控fixture和真正Host软件闭合，不代表物理桌宠上完整64条来源/详情、正式记忆所有权/锁定/导出/备份恢复验收。已知通用`pet.js` 4000字符detail截断保持不变，未追加任何真实UI路线；下一独立审查确定现详情能否可靠完整显示长列表，同时不扩大通用或泄露其他来源的数据。不改主线、3ffa、真机、真人、原档或第三方运行时；独立复核/合并由主控。正式5.4、5.5、2.2/2.3和R7状态不改变。
+
+## 此后的长列表原渲染路径窄审（只读代码、虚构档案）
+
+静读实际主线 `058afcae559ea925036756862ca33ff4f7926da5` 的原 `desktop/pet/web/pet.js` blob `f8f92f3e83fea80302cccbc5d903874ba706726b`、原HTML `20c37c0c7b1bda9a8637d49ab21970f0208ec3cf`、原Host `be0ca4addef07a4dd950073b121875bc198e711f`、原受控DOM测试入口 `f2c8481eaaa194ce2542f169ded432b3760f8472`，均与此来源候选的原UI/Host代码一致。原Host普通memory_list作为普通本机`detail`且`replySource=None`，没有独立只读类型/来源标记。原 `pet.js` `short(s.detail,4000).trim()` 最终呈现，原`short`是JS字符串slice；此前已存正文上限每条400字、本机写最多64条，与通用4000显示不等。原短键盘回执130仍独立。
+
+**实际单项**：临时虚构档案通过本次候选原Assistant.handle实际64次明确保存，每条400字符（一律虚构汉字、唯一尾标），真实原查询返回30,582 UTF-16代码单元，末标在完整后端文本。将该真实文本作为`detail`、`phase=done, taskId=null, replySource=null, receiptCurrent=false`给现有 `desktop/pet/tests/test_review_text_feedback.cjs` 的原 `fixture().render()`（原HTML、pet.js、task-review.js、bridge.js，受控DOM）读取实际`#detail.textContent`。**实际exit0**，聚合 `storedNotes=64,assistantTextLength=30582,renderedDetailLength=4000,lastRowPresentBackend=true,lastRowPresentDOM=false,commandPosts=0,deviceOrApiCalls=0`。此项仅确认原软件截断，非真实屏/原生窗口/滚动或本机真实长表HTTP协议验收；原新6/93不因此改数。无实际用户档案，无真模型、设备或新UI。与已受测实际原Host四查询短文本证据分别保留。
+
+最小复现：用上述固定blob的 `test_review_text_feedback.cjs` 现成fixture（先执行其原helper、本次不执行内置测试主体），同候选原Assistant在新临时私有SQLite中用 `patch("desktop.assistant.session.time_ns",return_value=1760000000000000000)` 对64条 `"甲"*(400-len(marker))+marker` 调原 `handle("记住："+body)`，marker为 `f"虚构尾标{i:02d}"`。查询 `handle("查看记忆")["text"]`，不保存真实数据；将这条真实文本按上面的具体状态字段喂原fixture，等待其初始化结束，断言最终detail长度4000、当条末尾标不在DOM而后端存在、posted.length=0。此受控软件脚本没有更改生产文件。
+
+**只建议，未实施（需主控另定优先级和范围）**：原 `#panel-scroll` 已溢出滚动、`#detail` 已pre-wrap且自然换行；原Linux/macOS native几何只收panel实际边界，不需重画角色或新面板。若近期要填此真实可见性缺口，先由原Host在真实当前Assistant/同profile/path/file、同一次明确查询的原会话发布及快照守卫中发**专属本机只读 memory_list**事实（不是任何正文字符串或模型回复触发；无过期/另档伪造、非任务/权限/verified/自动读出）。只对此真实类型原详情按有效条数、实际支持的正文长度、UTF-16代码单元与缩进的明确容量整体呈现可滚动的文本；保持通用4000及短回执130不变，不自动出现大气泡/把内容写成实时状态/操作，未知或超界明示不完整而非静默裁掉。64×400在最坏多行/Unicode缩进下可能远大于普通30,582，必须从原语法和显示规则计算容量并测边界，不能任意提高通用上限。若长期所有权要覆盖旧档任意超限、长期大量记录、可查找筛选/导出或分页，则另设计；原任务历史分页只提供已有严格读scope/keyset/TTL经验，不能把任务账本当note、复用旧cursor授权或提前造新交互。实际原生滚动、辅助技术和低资源性能待真人确认；本片不改Host/Renderer/HTML/CSS、CORE/TASKS正式状态或权限。
