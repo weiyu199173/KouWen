@@ -38,6 +38,17 @@
 }
 #voice-card{max-width:min(286px,100%);padding:7px 10px;font-size:12px;line-height:1.35}
 #voice-card-text{margin:0;overflow-wrap:anywhere}
+/* Only the same-source live/local caption. It remains a noninteractive
+   status readout, never another task bubble or native hit rectangle. */
+#voice-card[data-local-caption=true]{width:max-content;max-width:min(324px,100%);padding:9px 13px;
+ font-size:16px;font-weight:550;line-height:1.42;pointer-events:none}
+#voice-card[data-local-caption=true] #voice-card-text{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden}
+#dock:has(#task-briefs:not([hidden])) #voice-card[data-local-caption=true] #voice-card-text{-webkit-line-clamp:2}
+@media(max-height:350px){
+ #voice-card[data-local-caption=true]{font-size:14px;padding:5px 9px}
+ #voice-card[data-local-caption=true] #voice-card-text{-webkit-line-clamp:3}
+ #dock:has(#task-briefs:not([hidden])) #voice-card[data-local-caption=true] #voice-card-text{-webkit-line-clamp:1}
+}
 #panel[data-pet-view=keyboard]{width:286px}
 #panel[data-pet-view=keyboard] #panel-scroll{padding:8px 10px 7px}
 #panel[data-pet-view=keyboard] header{display:none}
@@ -72,7 +83,9 @@ html[data-glass-scene=night] :is(#pet-shortcuts button,.pet-mini-glass,.pet-brie
 
 /* The independent mic/stop notice must fit beside a compact or settings view. */
 #voice-card:not([hidden]) + #panel{max-height:calc(100vh - 190px)}
-@media(max-height:350px){#voice-card:not([hidden]) + #panel{max-height:calc(100vh - 125px)}}
+#voice-card[data-local-caption=true]:not([hidden]) + #panel{max-height:calc(100vh - 248px)}
+@media(max-height:350px){#voice-card:not([hidden]) + #panel{max-height:calc(100vh - 125px)}
+ #voice-card[data-local-caption=true]:not([hidden]) + #panel{max-height:calc(100vh - 145px)}}
 
 /* A card identifies only its own task. Never show unrelated general replies
    or present another task's approval under a stale card's identity. */

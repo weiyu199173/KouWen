@@ -998,3 +998,92 @@ test('natural floating goal and final excerpt reject visible local paths, non-HT
   contradictory.observe(normal);assert.equal(contradictory.$('task-briefs').children.length,0);
   assert.equal(f.commands.length+contradictory.commands.length,0);
 });
+
+// The portrait's independent attention is a real local-source projection.
+// No new Host commands or extra task bubble; caption remains actual text.
+const attentionSnapshot=(awake=false,scope='local_recognition')=>{
+  const natural=scope!=='local_recognition';
+  return {phase:'idle',taskId:null,receiptCurrent:false,
+    ...(natural?{dshTextOnly:true,dshTextReceiver:scope==='native_dsh'?'deepseek':'local_fixture'}:{}),
+    voice:{available:true,active:true,stage:awake?'instruction':'wake',captureRevision:2},
+    continuousVoice:{scope,mode:'chat',evidence:'ordered_pcm',controlAuthorized:false,
+      requested:true,sourceOpened:true,listening:true,awake,remainingSeconds:58,kwsReady:true,
+      status:awake?'listening':'standby',localFinals:0,transcript:null,
+      localDiagnostic:{validFrames:40,voicedFrames:0,quietFrames:40,decodeStarted:0,decodeAccepted:0,
+        segments:0,maxConsecutiveQuiet:40,onsets:0,incompleteCount:0,gatePending:false,readerStage:'ready',retireReason:null}}};
+};
+test('voice attention is same idle task phase but distinct real standby and awake, stable across polls',()=>{
+  for(const scope of ['local_recognition','native_dsh','native_dsh_fixture']){
+    const f=fixture(),{$}=f,dataset=f.doc.body.dataset;let writes=0,value;
+    Object.defineProperty(dataset,'voiceAttention',{get:()=>value,set:v=>{value=v;writes++;}});
+    const sleep=attentionSnapshot(false,scope),awake=attentionSnapshot(true,scope);
+    f.observe(sleep);
+    assert.equal(dataset.phase,'idle');assert.equal(value,'standby');
+    assert.match($('small-label').textContent,/本机待命/);
+    f.observe(awake);assert.equal(dataset.phase,'idle');assert.equal(value,'listening');
+    assert.match($('small-label').textContent,/我在·正在聆听/);
+    const n=writes;for(let i=0;i<4;i++) f.observe(awake);
+    assert.equal(writes,n,'identical polls do not restart attention');
+    assert.equal($('voice-card').hidden,true);
+    const text='公开合成的完整语句，不添加采样计数';
+    f.observe({...awake,continuousVoice:{...awake.continuousVoice,status:'local_text',localFinals:1,transcript:text}});
+    assert.equal($('voice-card-text').textContent,text);
+    assert.equal($('voice-card').dataset.localCaption,'true');
+    assert.equal($('task-briefs').children.length,0);assert.equal(f.commands.length,0);
+    f.observe(sleep);
+    assert.equal(value,'standby');assert.equal($('voice-card').hidden,true);
+    assert.equal($('voice-card').dataset.localCaption,'false');
+    f.observe(awake);assert.equal(value,'listening');
+    f.api.forgetObservation();assert.equal(value,'');assert.equal($('voice-card').hidden,true);
+  }
+});
+test('voice attention fails dark for preparations, unknown release, different role, expiry and active task',()=>{
+  const f=fixture(),base=attentionSnapshot(true,'native_dsh'),v=base.voice,r=base.continuousVoice;
+  const cases=[
+    {...base,voice:{...v,stage:'starting'}},
+    {...base,voice:{...v,stage:'release_unknown'}},
+    {...base,voice:{...v,active:false,stage:'off'}},
+    {...base,voice:{...v,stage:'wake'}},
+    {...base,voice:{...v,captureRevision:0}},
+    {...base,continuousVoice:{...r,requested:false}},
+    {...base,continuousVoice:{...r,sourceOpened:false}},
+    {...base,continuousVoice:{...r,listening:false}},
+    {...base,continuousVoice:{...r,awake:false}},
+    {...base,continuousVoice:{...r,remainingSeconds:0}},
+    {...base,continuousVoice:{...r,controlAuthorized:true}},
+    {...base,continuousVoice:{...r,scope:'local_fixture',mode:'control'}},
+    {...base,continuousVoice:{...r,status:'source_retired'}},
+    {...base,continuousVoice:{...r,localDiagnostic:{...r.localDiagnostic,validFrames:0}}},
+    {...base,continuousVoice:{...r,localDiagnostic:{...r.localDiagnostic,gatePending:true}}},
+    {...base,continuousVoice:{...r,localDiagnostic:{...r.localDiagnostic,retireReason:'release_unknown'}}},
+    {...base,continuousVoice:null},
+    {...base,dshTextReceiver:'local_fixture'},
+    {...base,phase:'acting',taskId:'actual-operation'},
+    {...base,phase:'thinking'},
+    {...base,phase:'awaiting_approval'},
+    {...base,phase:'paused'},
+    {...base,phase:'stopping'},
+    {...base,phase:'error'},
+    {...base,receiptCurrent:true},
+    {...base,replyRefreshPending:true},
+  ];
+  for(const x of cases){
+    f.observe(base);assert.equal(f.doc.body.dataset.voiceAttention,'listening');
+    f.observe(x);assert.equal(f.doc.body.dataset.voiceAttention,'',JSON.stringify(x));
+  }
+  assert.equal(f.commands.length,0);
+});
+test('voice attention immediately darkens on exact user mute and old capture poll cannot brighten',()=>{
+  const f=fixture(),s=attentionSnapshot(true);
+  f.observe(s);assert.equal(f.doc.body.dataset.voiceAttention,'listening');
+  f.click('voice');assert.equal(f.commands.length,1);
+  assert.equal(f.commands[0].detail.kind,'voice_capture');
+  assert.equal(f.commands[0].detail.enabled,false);assert.equal(f.commands[0].detail.captureRevision,2);
+  assert.equal(f.doc.body.dataset.voiceAttention,'');
+  f.observe(s);assert.equal(f.doc.body.dataset.voiceAttention,'');
+  f.commands[0].hostAck('accepted');f.observe(s);
+  assert.equal(f.doc.body.dataset.voiceAttention,'');
+  f.observe({...s,voice:{...s.voice,active:false,stage:'off',captureRevision:3},
+    continuousVoice:{...s.continuousVoice,awake:false,listening:false,remainingSeconds:0,status:'withdrawn'}});
+  assert.equal(f.doc.body.dataset.voiceAttention,'');
+});

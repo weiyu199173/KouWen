@@ -267,7 +267,12 @@
   function paintVoiceCard(){
     if(!split)return;
     const voiceText=$('voice-status').hidden?'':$('voice-status').textContent;
-    put('voice-card-text',localRecognition||naturalRecognition?localCaption:[continuousCue,voiceText||$('notice').textContent].filter(Boolean).join(' '));
+    const muted=dockVoice&&dockMuteRevision!==null&&dockVoice.revision<=dockMuteRevision||micPending?.enabled===false;
+    const caption=localRecognition||naturalRecognition?muted?'':localCaption:null;
+    const enlarged=Boolean(caption&&dockVoice?.caption===true);
+    const card=$('voice-card');
+    if(card.dataset.localCaption!==String(enlarged))card.dataset.localCaption=String(enlarged);
+    put('voice-card-text',caption!==null?caption:[continuousCue,voiceText||$('notice').textContent].filter(Boolean).join(' '));
     syncShortcuts();
   }
   function showMode(mode,focus=true){
@@ -581,6 +586,8 @@
   }
   function forgetObservation(){
     continuousCue='';continuousStandby=false;localRecognition=false;naturalRecognition=false;localCaption='';
+    dockVoice=null;drawDockVoice();
+    if(split){$('voice-card').dataset.localCaption='false';put('voice-card-text','');$('voice-card').hidden=true;}
     if(briefModel)briefModel.reset();
     shownTask=false;
     detailEvidence=null;
@@ -707,12 +714,40 @@
     put('voice-draft-text',voiceDraft?'听写：'+short(voiceDraft.text,2000):'');
     $('use-voice-draft').disabled=!voiceDraft||Boolean(draftTransfer)||Boolean(textAttempt);
   }
+  // Local attention is a portrait/caption fact, not a task phase or a grant.
+  // Two projections of the same continuous Host owner must agree. A merely
+  // configured/starting/closing source, stale or contradictory view is dark.
+  function continuousAttention(s){
+    const v=s.voice,r=s.continuousVoice,d=r?.localDiagnostic;
+    const ownedScope=r?.scope==='local_recognition'?s.dshTextOnly!==true:
+      r?.scope==='native_dsh'?s.dshTextOnly===true&&s.dshTextReceiver==='deepseek':
+      r?.scope==='native_dsh_fixture'?s.dshTextOnly===true&&s.dshTextReceiver==='local_fixture':false;
+    if(!ownedScope||r.mode!=='chat'||r.evidence!=='ordered_pcm'||r.controlAuthorized!==false||
+       r.requested!==true||r.sourceOpened!==true||r.listening!==true||
+       !Number.isSafeInteger(r.remainingSeconds)||r.remainingSeconds<=0||r.remainingSeconds>180||
+       v?.available!==true||v.active!==true||!Number.isSafeInteger(v.captureRevision)||v.captureRevision<=0||
+       !d||typeof d.gatePending!=='boolean'||!Number.isSafeInteger(d.validFrames)||d.validFrames<0||
+       d.retireReason!=null||s.receiptCurrent===true||s.replyRefreshPending===true)
+      return {attention:'',caption:false};
+    if(r.awake===false&&v.stage==='wake'&&r.status==='standby')
+      return {attention:'standby',caption:false};
+    if(r.awake!==true||v.stage!=='instruction'||d.gatePending||d.validFrames===0)
+      return {attention:'',caption:false};
+    const listening=['listening','speech_onset','speech_paused','incomplete','local_text'].includes(r.status);
+    return {attention:listening?'listening':'',
+      caption:listening||['delegated_text','proposal','reply','clarify','batch_exhausted'].includes(r.status)};
+  }
   let taskChip='虚空叩问', dockVoice=null, dockMuteRevision=null;
   function drawDockVoice() {
     const show=$('panel').hidden, info=show&&(naturalRecognition||['idle','done','listening'].includes(phase))&&dockVoice;
     const pending=info&&dockMuteRevision!==null&&info.revision<=dockMuteRevision;
-    put('small-label',pending?'关麦待确认':(info?.chip||taskChip));
-    const step=pending?'关麦待确认':info?.chip;
+    const eligible=['idle','done','listening'].includes(phase)&&taskId===null;
+    const muted=dockVoice&&dockMuteRevision!==null&&dockVoice.revision<=dockMuteRevision||micPending?.enabled===false;
+    const attention=eligible&&!muted?dockVoice?.attention||'':'';
+    // Avoid restarting the original animation on every Host poll.
+    if(document.body.dataset.voiceAttention!==attention)document.body.dataset.voiceAttention=attention;
+    const step=pending?'关麦待确认':attention?dockVoice?.chip:info?.chip;
+    put('small-label',attention==='listening'&&step==='正在聆听'?'我在·正在聆听':(step||taskChip));
     const shortcut=info?.canMute&&!pending?'，聚焦浮球时可按 Esc 关麦':'';
     const help=step?(step+'，打开快捷控制'+shortcut):phaseLabel+'，'+(split?'展开或收起快捷控制':(show?'打开':'收起')+'对话');
     $('summon').setAttribute('aria-label','虚空叩问：'+help);
@@ -724,7 +759,7 @@
     if(v.active===false&&v.stage==='releasing')return {chip:'关麦中',revision};
     if(v.active===true&&v.stage==='release_unknown')return {chip:'关麦待核实',revision};
     const local=localRecognitionStage(s.continuousVoice,window.XukongTaskBriefing?.expectedTeamSource?.(s)==='dsh_voice_team_fixture',window.XukongTaskBriefing?.expectedScopeRequestSource?.(s)===true);
-    if(local)return {chip:local.chip,revision,canMute:v.active===true};
+    if(local)return {chip:local.chip,revision,canMute:v.active===true,...continuousAttention(s)};
     if(v.active!==true)return null;
     const chip=v.stage==='instruction'?(v.prompt==='speak'?'请说指令':v.prompt==='possible'?'可能已唤醒':null):
       v.stage==='decoding'?'识别中':v.stage==='wake'?(s.voiceDraft?.id?'听写待核对':'待唤醒'):null;
@@ -958,9 +993,9 @@
       drawDraft();
     }
     if(s.phase==='error'&&!Object.hasOwn(s,'voiceDraft'))invalidateDraftTransfer();
-    if(!Object.hasOwn(s,'phase'))return false;
+    if(!Object.hasOwn(s,'phase')){dockVoice=null;drawDockVoice();return false;}
     const p=typeof s.phase==='string' && Object.hasOwn(aliases,s.phase)?aliases[s.phase]:s.phase;
-    if(typeof p!=='string'||!Object.hasOwn(phases,p))return false;
+    if(typeof p!=='string'||!Object.hasOwn(phases,p)){dockVoice=null;drawDockVoice();return false;}
     window.XukongTaskReview?.draw(s.taskReview);
     window.XukongTaskReview?.drawVision?.(s.visionReview,command);
     const id=typeof s.taskId==='string'||Number.isSafeInteger(s.taskId)?s.taskId:null;

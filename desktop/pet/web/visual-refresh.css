@@ -396,6 +396,38 @@ body[data-positioned=true] #reference-canvas{visibility:hidden}
 }
 @media(forced-colors:active){#reference-canvas{display:none!important}}
 
+/* The original compact summon stays the only hit rectangle. A quiet
+   local standby and an awake caption are readable even without WebGL. */
+body:is([data-voice-attention=standby],[data-voice-attention=listening]) #small-label {
+ width:max-content;max-width:100%;padding:2px 6px;font-size:13px;font-weight:650;line-height:1.15;
+ letter-spacing:0;white-space:normal;overflow-wrap:anywhere;
+ color:#e9d5ae;background:#19171bef;border-color:#8d7654;
+}
+body[data-voice-attention=listening] #small-label {color:#fff1c6;background:#1e1a1a;border-color:#d4ae6b}
+body[data-voice-attention=standby] #blackhole-canvas {filter:brightness(.78)}
+body[data-voice-attention=standby] #summon .orb-fallback {filter:brightness(.78) drop-shadow(0 2px 4px #29162599)}
+@media(prefers-reduced-motion:no-preference) and (forced-colors:none){
+ body:not([data-appearance-reduce=true])[data-voice-attention=listening] #summon .orb-fallback .orbit {
+  animation:voice-gold-breath 1.9s ease-in-out infinite
+ }
+ @keyframes voice-gold-breath{0%,100%{filter:brightness(1.08)}50%{filter:brightness(1.28)}}
+}
+body[data-voice-attention=standby] #summon .orb-fallback .orbit {opacity:.52}
+body[data-voice-attention=listening] #summon .orb-fallback .orbit {opacity:1;filter:brightness(1.18)}
+@media(max-height:350px){
+ body:is([data-voice-attention=standby],[data-voice-attention=listening]) #small-label {
+  padding:1px 3px;font-size:11px
+ }
+}
+@media(forced-colors:active){
+ body:is([data-voice-attention=standby],[data-voice-attention=listening]) #small-label{
+  color:CanvasText;background:Canvas;border-color:CanvasText
+ }
+ body[data-voice-attention=standby] #blackhole-canvas,
+ body[data-voice-attention=standby] #summon .orb-fallback,
+ body[data-voice-attention=listening] #summon .orb-fallback .orbit {filter:none}
+}
+
 /* Reference states: different silhouettes, not a single generic toast.
    Thinking/playback cues are decorative; they do not sample audio or
    reinterpret any receipt, authorization, or reminder. */

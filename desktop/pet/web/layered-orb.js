@@ -164,6 +164,16 @@ function ringProfile(action,ms,reduced){
  return [w,o,r];
 }
 
+// The original gold disk, not a new status object or a sound meter.
+// The slow breathing standby has lower energy. The awake ring widens and
+// brightens smoothly, with two reserved static levels in reduced motion.
+function voiceRingMaterial(attention,ms,reduced){
+ const pulse=period=>reduced ? .5 :(1-Math.cos(ms/period*2*Math.PI))/2;
+ if(attention==='standby'){const q=pulse(5400);return [.92,.53+.15*q];}
+ if(attention==='listening'){const q=pulse(1900);return [1.12+.10*q,1.50+.28*q];}
+ return [1,1];
+}
+
 /* Local eye motion; samples the user's source face, draws no replacement
    lid, pupil, outline, or particle. Geometry outside the eye patches is unchanged. */
 const eyeBoxes=[
@@ -331,23 +341,26 @@ function referenceEffect(ctx,shape,rig,front,neutral){
  }
 }
 
+let voiceAttention='',attentionStart=0;
 let bank, raf=0, shown='', active='', start=0, changed=0, tuckUntil=0, observedDrag="", dragBegan=0, gazeX=0,gazeY=0,gazeWantX=0,gazeWantY=0,reviewStart=0,reviewSeen='', bounce=-1, errorStart=-1;
 function paint(t){
  raf=0;
  const requested='', prior=orb.dataset.visualPose, picked=null;
- const key=picked?picked[2]:prior, state=mode[key],motion=!(media.matches||document.body.dataset.appearanceReduce==='true');
+ const taskPhase=document.body.dataset.phase;
+ const attention=['idle','done','listening'].includes(taskPhase)?document.body.dataset.voiceAttention:'';
+ if(attention!==voiceAttention){voiceAttention=attention;attentionStart=t;}
+ const key=picked?picked[2]:attention==='standby'?'calm':attention==='listening'?'listening':prior, state=mode[key],motion=!(media.matches||document.body.dataset.appearanceReduce==='true');
  if(!bank||!state||contrast.matches||document.body.dataset.positioned==='true'){
    target.hidden=true;delete orb.dataset.referencePose;return;
  }
  const [bodyIdx,ringIdx,scale,amp]=state, [body, rings, variants]=bank;
  const drag=orb.dataset.drag||'';
  if(drag!==observedDrag){observedDrag=drag;dragBegan=t;}
- const moveAllowed=['calm','close','shy'].includes(key);
+ const moveAllowed=['calm','close','shy'].includes(key)||key==='listening'&&attention==='listening';
  const dragging=moveAllowed&&(drag==='dragging'||(['snap','return'].includes(drag)&&t-dragBegan<560));
  const action=moveAllowed&&t<tuckUntil?'tuck':dragging?drag:key;
  if(requested!==reviewSeen){reviewSeen=requested;reviewStart=t;}
  const receipt=document.querySelector('#detail')?.dataset.verifiedResult==='true';
- const taskPhase=document.body.dataset.phase;
  if(taskPhase==='error'&&errorStart<0)errorStart=t;
  else if(taskPhase!=='error')errorStart=-1;
  const sinceClick=bounce<0?Infinity:t-bounce;
@@ -398,12 +411,14 @@ function paint(t){
  if(orb.dataset.referenceFace!==phase)orb.dataset.referenceFace=phase;
  ctx.clearRect(0,0,S,H);
  ctx.save();ctx.translate(S/2+(rig?.xx??0),H*.46);ctx.scale(scale,scale);
- const [width,materialAlpha,radius]=ringProfile(action,elapsed,!motion);
+ const [baseWidth,materialAlpha,radius]=ringProfile(action,elapsed,!motion);
+ const [attentionWidth,attentionAlpha]=voiceRingMaterial(!dragging&&action===key?attention:'',t-attentionStart,!motion);
+ const width=baseWidth*attentionWidth;
  const sourceArt=(action==='busy'||action==='return'||action==='snap')?variants[10]:shape;
  const third=materialWidth(sourceArt,width);
  const pw=344*ringW*length*radius*(rig?.scale??1);
  const ph=pw*third.height/third.width*(action==='busy'||action==='return'||action==='snap'?depth*1.27:depth);
- const opacity=Math.min(1,amp*ringGlow*(rig?.alpha??materialAlpha)*(Number.isFinite(glow)?glow:1));
+ const opacity=Math.min(1,amp*ringGlow*(rig?.alpha??materialAlpha)*(Number.isFinite(glow)?glow:1)*attentionAlpha);
  orb.dataset.orbitThickness=width.toFixed(3);
  orb.dataset.orbitAlpha=opacity.toFixed(3);
  orb.dataset.orbitDiameter=pw.toFixed(2);
@@ -432,7 +447,7 @@ const order=[0,1,2,3,4,5,6,7,8];
 Promise.all([family('face',order),family('disk',order),family('wave',[10])]).then(([body,disc,extra])=>{
  bank=[body,disc,Array.from({length:12},()=>extra[0])];wake();
 }).catch(()=>{target.hidden=true});
-for(const [node,attrs] of [[orb,['data-visual-pose','data-drag']],[document.body,['data-appearance-intensity','data-positioned','data-appearance-reduce']]])
+for(const [node,attrs] of [[orb,['data-visual-pose','data-drag']],[document.body,['data-appearance-intensity','data-positioned','data-appearance-reduce','data-voice-attention','data-phase']]])
  new MutationObserver(wake).observe(node,{attributes:true,attributeFilter:attrs});
 for(const m of [media,contrast])m.addEventListener('change',wake);
 document.addEventListener('visibilitychange',wake);
