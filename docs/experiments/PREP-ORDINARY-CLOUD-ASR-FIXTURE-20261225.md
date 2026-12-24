@@ -5,7 +5,7 @@
 用户 03 时明确：低性能本机需要把感知交外部模型，先突破普通云端路线，Live 留下一版；DeepSeek/原 DSH 仍为唯一主控。此片不是新的 Agent、模型语义、语音操作授权，或已开通云服务。外部实际音频、账户/Key、费用、接收方与有效期限必须另经本人明确授权。原真实 3ffa/a55 等冻结批次不变。
 
 - DeepSeek 官方 [ASR guide](https://api-docs.deepseek.com/guides/asr/) / [API](https://api-docs.deepseek.com/api/asr/)：POST `/v1/tools/asr`，完整 multipart 文件 `file`，WAV/PCM 等输入规范，最大 8 MiB / 120 s，未提供流式 ASR。响应 request_id/text/duration_ms。所读文档说明每个请求时长向上取整秒；实际资费/真实 duration 容差与服务行为另验。不能把多次上传完整累积 WAV 称为流式。
-- Freefall 固定源码 [5b2430c audio/stt.py](https://github.com/0xdevnull/freefall/blob/5b2430cd1ff8417cf43e6cdbc0bb0ecd66b7436e/src/freefall/audio/stt.py) 的普通 DeepSeek 适配使用整 WAV multipart 请求；其累积 early transcript 与桌面 PTT 路径不是原生 WS token/audio stream。（以仓库固定 SHA 实际读取源码为准；如链接路径变化按 SHA 查原文件。）本片不抄其模型/调度器，不开 Live。
+- Freefall 固定源码 [5b2430c audio/stt.py](https://github.com/walidboulanouar/freefall/blob/5b2430cd1ff8417cf43e6cdbc0bb0ecd66b7436e/src/freefall/audio/stt.py) 的普通 DeepSeek 适配使用整 WAV multipart 请求；其累积 early transcript 与桌面 PTT 路径不是原生 WS token/audio stream。（以仓库固定 SHA 实际读取源码为准；如链接路径变化按 SHA 查原文件。）本片不抄其模型/调度器，不开 Live。
 - 原 `desktop/voice/controller.py MAX_FRAMES=245`（7.35 s），原 30 ms mono PCM16LE/16k；不扩大端点。C 的 ordered frame fixture 只证回调接收序，不证物理 ADC 时刻、FIR 前史或实际待命前缓存。原实时中立适配 12927b50203b2252115b68e22a229d0fcca16e87 只作为共用 Activity/Transcript 的受控证据。
 
 ## 精确代码冻结
