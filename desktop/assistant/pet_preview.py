@@ -70,8 +70,12 @@ class PetPreview:
             # Check the original offer and external cap *after* the original
             # exact delegation witness. Neither can be prolonged here.
             now=time.monotonic()
-            if (type(a.deadline) not in (int,float) or not math.isfinite(a.deadline)
-                    or not now<min(a.deadline,deadline) or a.stop.is_set()):return None
+            try:
+                current=(type(a.deadline) in (int,float) and math.isfinite(a.deadline)
+                         and now<min(a.deadline,deadline))
+            except OverflowError:
+                return None
+            if not current or a.stop.is_set():return None
             a.scope_veto_until=deadline
             return a.stop.set
 

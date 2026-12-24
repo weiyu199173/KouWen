@@ -147,6 +147,17 @@ class ExactScopeVeto(_VoiceAttempt,unittest.TestCase):
         self.assertLessEqual(s.active_until,after+90)
         self.assertIsNone(self.attempt.scope_veto_until)
 
+    def test_long_parent_cap_cannot_extend_original_offer_or_90_seconds(self):
+        deadline=time.monotonic()+180
+        self.assertTrue(callable(self.lane.bind_scope_veto(self.host,self.task,deadline)))
+        s,token=self.prepared("input")
+        self.assertLessEqual(s.deadline,self.attempt.deadline)
+        self.assertLess(s.deadline,deadline)
+        before,after=self.grant_without_runner(token)
+        self.assertLessEqual(before+90,s.active_until)
+        self.assertLessEqual(s.active_until,after+90)
+        self.assertLess(s.active_until,deadline)
+
     def test_changed_or_unknown_cap_never_discloses_old_private_scope(self):
         deadline=time.monotonic()+10
         self.assertTrue(callable(self.lane.bind_scope_veto(self.host,self.task,deadline)))

@@ -394,7 +394,8 @@ def operate(lane,h,a,s):
                 return (not h._closing and not h._dsh_paused and not s.stop.is_set() and
                         not a.stop.is_set() and h.assistant is a.app and h._dsh_task is a.task and
                         h._visual_selection is a.selection and a.scope is s and
-                        s.provider.point_slot is not None and s.provider.point_slot.feed is s.point_feed and time.monotonic()<min(s.page_until,s.active_until))
+                        s.provider.point_slot is not None and s.provider.point_slot.feed is s.point_feed and
+                        _scope_veto_current(a,s) and time.monotonic()<min(s.page_until,s.active_until))
             turn=s.point_feed.begin(a.app,a.task,current,present)
             if not turn:raise PermissionError('point source unavailable')
             try:
