@@ -62,9 +62,24 @@ class LoopbackAsrHTTP:
             raise ValueError("exact IPv4 loopback listener required")
         self._port,self._context=addr[1],context
         if not self._listener_current():raise ValueError("live owned TLS listener required")
+        self._init_wire()
+
+    def _init_wire(self):
         self._owner=None;self._lock=Lock()
         self._opened=False;self._closed=False;self._connection=None;self._socket=None
         self._connections=self._posts=0;self._watchers=0;self._release_unknown=False
+
+    def _connection_for(self,deadline):
+        if not _verified(self._context):raise ValueError("owned TLS context changed")
+        return HTTPSConnection("127.0.0.1",self._port,timeout=self._timeout(deadline),context=self._context)
+
+    def _request_headers(self,request):
+        headers=dict(request.headers)
+        headers.update({"Accept":"application/json","Accept-Encoding":"identity","Connection":"close"})
+        return headers
+
+    def _response_safe(self,data):
+        return _SENTINEL not in data
 
     def _listener_current(self):
         try:return (self._server.socket is self._listener and isinstance(self._listener,ssl.SSLSocket)
@@ -139,12 +154,12 @@ class LoopbackAsrHTTP:
     def post(self,lease,request,*,before_send,receipt_current,deadline):
         if (type(deadline) not in (float,int) or not math.isfinite(deadline)
                 or not time.monotonic()<deadline<=time.monotonic()+MAX_SECONDS or not _canonical(request)
-                or not _verified(self._context) or not self._check(lease,before_send,deadline)):
+                or not self._check(lease,before_send,deadline)):
             return None
         conn=None;sock=None;timer=None;watch=None;done=Event()
         try:
             # Numeric loopback only; no proxy support, no redirect handling.
-            conn=HTTPSConnection("127.0.0.1",self._port,timeout=self._timeout(deadline),context=self._context)
+            conn=self._connection_for(deadline)
             # http.client normally auto-connects on send if its socket was
             # closed. A revoke between POST reservation and request must
             # NEVER reopen/retry the just-retired connection.
@@ -173,8 +188,7 @@ class LoopbackAsrHTTP:
             # snapshot must still be current before the sole actual POST.
             if not self._check(lease,before_send,deadline):return None
             sock.settimeout(self._timeout(deadline))
-            headers=dict(request.headers)
-            headers.update({"Accept":"application/json","Accept-Encoding":"identity","Connection":"close"})
+            headers=self._request_headers(request)
             with self._lock:
                 if self._closed or self._connection is not conn:return None
                 self._posts+=1
@@ -218,7 +232,7 @@ class LoopbackAsrHTTP:
                     data.extend(chunk)
                     if len(data)>MAX_RESPONSE:return None
                 if (not self._check(lease,receipt_current,deadline) or not data
-                        or expected is not None and len(data)!=expected or _SENTINEL in data):return None
+                        or expected is not None and len(data)!=expected or not self._response_safe(data)):return None
                 return FixtureResponse(200,"application/json",bytes(data))
         except Exception:
             # No raw exception, TLS detail, headers or body in diagnostics.

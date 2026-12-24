@@ -1,0 +1,266 @@
+"""Explicit new ordinary-cloud direct-capture permission, never old text consent.
+
+Native owner only; no HTTP command, saved credential, external connection, or
+automatic microphone open. This receipt describes a special one-shot direct
+QA from the person's own fresh mic gesture, NOT a Siri-like standby/wake grant
+or a physical ADC proof. The original source must prove its own fresh
+capture/quiet-gate/actual retained segment. All proofs are local identities.
+"""
+from dataclasses import dataclass,field
+from threading import Event,Lock
+import math
+import time
+
+from desktop.voice.controller import MAX_FRAMES
+from desktop.voice.mic import SequenceScope
+
+_BATCH_SECONDS=150.
+_CAPTURE_SECONDS=30.
+_FIXTURE_KEY="offline-fixture-direct-audio"
+_NATIVE_MINT=object()
+_FIXTURE_MINT=object()
+
+# Keep these actual words in the native risk dialog; this is a NEW service
+# scope, not the older dialog which said no raw audio is uploaded.
+RISK_TEXT=("本次是普通云端语音直开麦测试，不是持续待命唤醒。麦克风默认关闭。"
+    "只有你本人明确点开本次新录音源、通过初始安静门后，才选择完整语段（含有限前后音）发给官方 DeepSeek ASR。"
+    "设备驱动可能有初始缓冲；这里仅核本次新流的回调边界，不保证精确物理录音时刻。"
+    "可选暂稿会重复上传一次累积 WAV，非原生流式；不选就只上传完整句。"
+    "\n本批最多1个完整语段；若另选暂稿则最多2次 ASR 尝试、累计音频14.7秒/逐次进整秒最多16秒，"
+    "否则最多1次、7.35秒/进整8秒。另原 DSH 至多1个完整自然委托，关闭公开搜索、"
+    "每次模型输出请求上限1024、关闭推理。麦克风最多30秒，整批最多150秒，不自动续期或重试。"
+    "\n原音及识别/模型文字由 DeepSeek 处理，按开放平台政策可能保留并去标识后用于训练/评估，"
+    "可能计费；上述额度不是总费用保证。请勿口述密码、隐私或他人秘密。"
+    "不读屏/文件，不操作电脑，不开其他工具。关麦撤本次语音权限，已送达数据不能保证撤销或删除。"
+    "\n本次使用同一 DeepSeek API Key，仅在本机掩码输入并交两个有界 Python 接口，"
+    "不交给 Node/SDK/网页，不保存、不上传密钥到项目。")
+
+
+@dataclass(frozen=True,eq=False,slots=True)
+class DirectAudioSourceProof:
+    """Created and retained ONLY by original fresh direct source at quiet gate."""
+    approval:object=field(repr=False)
+    owner:object=field(repr=False)
+    source:object=field(repr=False)
+    token:object=field(repr=False)
+    scope:SequenceScope=field(repr=False)
+    epoch:int
+    quiet_floor:int
+    deadline:float
+
+
+@dataclass(frozen=True,eq=False,slots=True)
+class DirectAudioSnapshot:
+    """Exact actual source-selected PCM (not old awake-frame concatenation)."""
+    proof:DirectAudioSourceProof=field(repr=False)
+    ordinal:int
+    start:object=field(repr=False)
+    end:object=field(repr=False)
+    pcm:bytes=field(repr=False)
+    complete:bool
+    first_sequence:int
+    last_sequence:int
+
+
+@dataclass(frozen=True,eq=False,slots=True)
+class OrdinaryCaptureGrant:
+    proof:DirectAudioSourceProof=field(repr=False)
+    deadline:float
+
+
+def _key_ok(key):
+    return (type(key) is str and 1<=len(key)<=512 and key.isascii()
+            and all(33<=ord(c)<=126 for c in key))
+
+
+def _yes(callback,*args):
+    try:return callback(*args) is True
+    except Exception:return False
+
+
+class OrdinaryAudioApproval:
+    """One native-confirmed scope; new source, one complete user turn.
+
+    A simulated approval is marked real=False and cannot make an official
+    ASR transport or reuse old text-only authorization. No authority follows
+    from a bare bool, token, provider event, or ordinary renderer command.
+    """
+    def __init__(self,mint,owner,key,*,prefix_allowed):
+        if (mint is not _NATIVE_MINT and mint is not _FIXTURE_MINT or type(owner) is not object
+                or not _key_ok(key) or type(prefix_allowed) is not bool
+                or mint is _FIXTURE_MINT and key!=_FIXTURE_KEY):
+            raise ValueError("new explicit local audio offer required")
+        self._real=mint is _NATIVE_MINT
+        self._owner=owner;self._key=key;self._prefix_allowed=prefix_allowed
+        self._deadline=time.monotonic()+_BATCH_SECONDS
+        self._lock=Lock();self._veto=Event();self._claimed=set()
+        self._source=self._grant=None;self._asr_retire=None
+
+    @property
+    def real(self):return self._real
+    @property
+    def prefix_allowed(self):return self._prefix_allowed
+    @property
+    def max_attempts(self):return 2 if self._prefix_allowed else 1
+    @property
+    def max_upload_frames(self):return self.max_attempts*MAX_FRAMES
+    @property
+    def max_rounded_seconds(self):return self.max_attempts*((MAX_FRAMES*30+999)//1000)
+    @property
+    def deadline(self):return self._deadline
+
+    def _current_locked(self,owner):
+        if owner is not self._owner or self._veto.is_set():return False
+        if time.monotonic()>=self._deadline:
+            self._veto.set();self._key=None;return False
+        return True
+
+    def capture_cancelled(self,owner):
+        # PortAudio callback/driver pre-open gate: lock-free local receipt
+        # observation only, no Host or source callback and no I/O.
+        return owner is not self._owner or self._veto.is_set() or time.monotonic()>=self._deadline
+
+    def is_current(self,owner):
+        # Batch-only observation, no inference of a current source or grant.
+        with self._lock:return self._current_locked(owner)
+
+    def take_key(self,owner,purpose):
+        # Each bounded trusted Python adapter gets the same masked input
+        # exactly once, not a credential extracted from an existing relay.
+        with self._lock:
+            if (not self._current_locked(owner) or type(purpose) is not str
+                    or purpose not in ("asr","dsh") or purpose in self._claimed or self._key is None):return None
+            key=self._key;self._claimed.add(purpose)
+            if len(self._claimed)==2:self._key=None
+            return key
+
+    def register_asr_retire(self,owner,callback):
+        """One local credential/socket retirement callback; no user/UI API."""
+        if not callable(callback):return False
+        with self._lock:
+            if (not self._current_locked(owner) or "asr" not in self._claimed
+                    or self._asr_retire is not None):return False
+            self._asr_retire=callback;return True
+
+    def reserve_source(self,owner,source):
+        """One fresh original source object, before its first device start."""
+        from desktop.voice.continuous import ContinuousSpeechSource
+        if (type(source) is not ContinuousSpeechSource or source.read_mode!="ordered_pcm"
+                or source._token is not None):return False
+        with self._lock:
+            if not self._current_locked(owner) or self._source is not None:return False
+            self._source=source;return True
+
+    def bind_capture(self,owner,proof):
+        """Only the ORIGINAL source's exact quiet-gated fresh proof can bind.
+
+        The callback-order floor is explicitly not a physical ADC boundary.
+        No UI/model may construct an outbound grant from a claimed ordinal.
+        """
+        if (type(proof) is not DirectAudioSourceProof or proof.approval is not self
+                or proof.owner is not owner or proof.token is None or type(proof.scope) is not SequenceScope
+                or type(proof.scope.floor) is not int or not 0<=proof.scope.floor<2**53
+                or type(proof.epoch) is not int or not 0<=proof.epoch<2**53
+                or type(proof.quiet_floor) is not int or not proof.scope.floor<=proof.quiet_floor<2**53
+                or type(proof.deadline) not in (float,int) or not math.isfinite(proof.deadline)
+                or not time.monotonic()<proof.deadline<=min(self._deadline,time.monotonic()+_CAPTURE_SECONDS)):
+            return None
+        with self._lock:
+            if not self._current_locked(owner) or proof.source is not self._source or self._grant is not None:return None
+        fn=getattr(proof.source,"ordinary_audio_proof_current",None)
+        if not _yes(fn,proof):return None
+        with self._lock:
+            if (not self._current_locked(owner) or proof.source is not self._source or self._grant is not None
+                    or time.monotonic()>=proof.deadline):return None
+            self._grant=OrdinaryCaptureGrant(proof,proof.deadline)
+            return self._grant
+
+    def capture_is_bound(self,owner,proof):
+        """Local fact only, for the source's own guard; no source callback."""
+        with self._lock:return (self._current_locked(owner) and self._grant is not None
+                                and self._grant.proof is proof and time.monotonic()<self._grant.deadline)
+
+    def current(self,owner,grant):
+        with self._lock:
+            if (not self._current_locked(owner) or type(grant) is not OrdinaryCaptureGrant
+                    or grant is not self._grant or time.monotonic()>=grant.deadline):return False
+            proof=grant.proof
+        if not _yes(getattr(proof.source,"ordinary_audio_proof_current",None),proof):return False
+        with self._lock:return (self._current_locked(owner) and self._grant is grant
+                                and time.monotonic()<grant.deadline)
+
+    def snapshot_current(self,owner,grant,snapshot):
+        from desktop.voice.continuous import OrderedSpeechMark
+        if not self.current(owner,grant):return False
+        if (type(snapshot) is not DirectAudioSnapshot or snapshot.proof is not grant.proof
+                or type(snapshot.ordinal) is not int or not 0<snapshot.ordinal<2**53
+                or type(snapshot.complete) is not bool
+                or type(snapshot.first_sequence) is not int or type(snapshot.last_sequence) is not int
+                or not grant.proof.quiet_floor<snapshot.first_sequence<=snapshot.last_sequence<2**53
+                or type(snapshot.pcm) is not bytes or not 0<len(snapshot.pcm)<=MAX_FRAMES*960
+                or len(snapshot.pcm)!=(snapshot.last_sequence-snapshot.first_sequence+1)*960
+                or type(snapshot.start) is not OrderedSpeechMark or type(snapshot.end) is not OrderedSpeechMark
+                or snapshot.start.scope is not grant.proof.scope or snapshot.end.scope is not grant.proof.scope
+                or not grant.proof.scope.floor<snapshot.start.sequence
+                or not grant.proof.quiet_floor<=snapshot.start.sequence
+                or snapshot.start.sequence not in (snapshot.first_sequence-1,snapshot.first_sequence)
+                or snapshot.end.sequence!=snapshot.last_sequence+1
+                or not snapshot.complete and (not self._prefix_allowed or len(snapshot.pcm)<34*960)):
+            return False
+        if not _yes(getattr(grant.proof.source,"ordinary_audio_snapshot_current",None),grant.proof,snapshot):
+            return False
+        return self.current(owner,grant)
+
+    def revoke(self,owner):
+        # Synchronous local veto, no device/TLS/Host wait. Clearing references
+        # is not a guarantee of Python string zeroization or remote deletion.
+        with self._lock:
+            if owner is not self._owner:return False
+            changed=not self._veto.is_set()
+            self._veto.set();self._key=None
+            retire=self._asr_retire;self._asr_retire=None
+        # The only trusted callback is local credential/socket retirement;
+        # never hold the approval lock across it or wait for a provider.
+        if retire is not None:_yes(retire)
+        return changed
+
+
+def fixture_approval(owner,*,prefix_allowed=False):
+    """Explicit software-only receipt; never valid for a real receiver."""
+    return OrdinaryAudioApproval(_FIXTURE_MINT,owner,_FIXTURE_KEY,prefix_allowed=prefix_allowed)
+
+
+def _present(Gtk,owner,mint):
+    """Reuse the original native masked-dialog pattern, independent new scope."""
+    if type(owner) is not object or mint is not _NATIVE_MINT and mint is not _FIXTURE_MINT:return None
+    dialog=Gtk.Dialog(title="叩问 · 本次普通云语音直开测试",flags=Gtk.DialogFlags.MODAL)
+    dialog.add_button("取消",Gtk.ResponseType.CANCEL)
+    dialog.add_button("同意本次新声音范围",Gtk.ResponseType.OK)
+    label=Gtk.Label(label=RISK_TEXT);label.set_line_wrap(True);label.set_max_width_chars(65);label.set_xalign(0)
+    area=dialog.get_content_area();area.set_spacing(12);area.set_border_width(14);area.pack_start(label,True,True,0)
+    accept=Gtk.CheckButton(label="本人另行同意本次新开麦后的音频发送范围（含设备初始缓冲说明）")
+    accept.set_active(False);area.pack_start(accept,False,False,0)
+    prefix=Gtk.CheckButton(label="可选：同意另发送一次累积前缀暂稿（额外请求与音频时长）")
+    prefix.set_active(False);area.pack_start(prefix,False,False,0)
+    entry=Gtk.Entry();entry.set_visibility(False);entry.set_input_purpose(Gtk.InputPurpose.PASSWORD)
+    entry.set_placeholder_text("DeepSeek API Key（仅本机）");area.pack_start(entry,False,False,0)
+    dialog.set_default_response(Gtk.ResponseType.CANCEL)
+    dialog.show_all();entry.grab_focus()
+    try:
+        if dialog.run()!=Gtk.ResponseType.OK or accept.get_active() is not True:return None
+        value=entry.get_text().strip()
+        if not _key_ok(value):return None
+        if mint is _FIXTURE_MINT and value!=_FIXTURE_KEY:return None
+        return OrdinaryAudioApproval(mint,owner,value,prefix_allowed=prefix.get_active() is True)
+    finally:
+        entry.set_text("");entry.hide();dialog.destroy()
+
+
+def present_native_audio_approval(owner):
+    """Trusted explicit native launcher calls this, before any new source.
+
+    No default listener/launcher calls this function yet. It neither opens a
+    device nor probes/sends a credential.
+    """
+    from gi.repository import Gtk
+    return _present(Gtk,owner,_NATIVE_MINT)
