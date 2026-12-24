@@ -19,3 +19,10 @@
 两个静审风险已交主线 C，等待精确候选修复：
 1. 原 pet unmap/unrealize/destroy 有signal，WebView仅导航/fail/terminated；WebView本身单独unmap→remap而pet仍mapped、URI/对象保持、两次之间未读fact，原 generation 可能恢复。应监听实际view生命周期（而非依赖采样）。
 2. 确认后先`self._fact=fact`再Gtk set_sensitive/remove_timer/destroy，未确认正常销毁；若任一GTK关闭故障，`read_fact`仍可读，而后续Cancel/FocusOut以fact非None忽略。应仅在真实 exact dialog退休后发布事实；故障/未知直接撤回。此为精确代码静审，不是实际GTK窗口或物理用户的实验失败。
+
+### C 精确修订与定向独证
+
+最终 [f6531bedc8f6304510d7642d01a837c4f0995c06](https://github.com/weiyu199173/KouWen/tree/f6531bedc8f6304510d7642d01a837c4f0995c06) / tree `c571a3e81792e783ff794f1b4c5905cc673c530f`，相应 code blob `3fd5b7967eb17add48c9a4f2d50136f2a0984352`、test blob `5b851acd6505e8355deb0e6323606219f255a6e5` 远端/实际云 checkout 三者一致。差异仅上述 lifecycle 门及新 pure test：
+- 原 WebView 的 Gdk window identity 纳入 owner readback，原view独立 unmap/unrealize/destroy/hierarchy-changed 即撤回，不允许原生命周期变化后晚读取自动复活。已有 pet/monitor/navigation信号均保留。
+- 真实型按钮确认的候选 fact 在同步 exact dialog.destroy 中未发布，只有匹配 exact widget 的 destroy signal 加字面 alive/mapped/realized=False、window=None、父槽仍 exact current 且未撤回才可发布。关闭中仅忽略自己正常focus-out/unmap；Cancel/response与原owner损失始终撤车。任何异常或未知关闭调用 close/withdraw，即使 GTK 自身清理异常，veto先置。未知整数0也不等许可。
+- 原四项独立 4/4 在旧精确 blob（保留真实首轮证据，未重复）；新定向 `test_exact_known_intentional_dialog_retirement_only` 1/1 PASS，无设备/Gtk窗口/direct pointer delivery；C在最终树另验5/5。本轮两静审风险闭锁。真实GTK/WebKit显示可用性、实际物理用户与安全输入隔离、真实grant消费仍未知；没有实际用户机或新生产授权入口。
