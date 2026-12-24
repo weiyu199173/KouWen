@@ -1962,12 +1962,11 @@ class Host:
                 # Visible partial projection and a held terminal; a tree
                 # terminal alone never bypasses the existing final-reply gate.
                 self._native_team_brief = [task, turn, self._native_text_serial, None, None]
-            # This explicit live-only QA source is not the existing strict
-            # two-child history source. Keep all prior journals intact until
-            # its independent history/UI contract is implemented and tested.
-            if not self._dsh_natural_team_fixture:
-                self._task_history_ticket=task_history.begin(profile,task,self._native_text_serial,
-                    kind="team" if self._dsh_team_mode else "text",receiver=self._dsh_text_receiver)
+            # Persist the new explicit fake source independently of the
+            # captured tree; other receivers retain the original contract.
+            self._task_history_ticket=task_history.begin(profile,task,self._native_text_serial,
+                kind="team" if self._dsh_team_mode else "text",receiver=self._dsh_text_receiver,
+                **({"team_source":"dsh_voice_team_fixture"} if self._dsh_natural_team_fixture else {}))
             if type(submission) is _TextSubmission:
                 submission.dsh_text_turn = self._native_text_serial
         self.phase, self.detail = "thinking", "正在等待 DSH 文字建议，可撤回本轮显示。"

@@ -4,6 +4,8 @@ Trusted ordered source events/wake decision and synthetic model responses only:
 no actual microphone, ASR/KWS inference, display, real provider or system action.
 """
 from pathlib import Path
+import json
+import subprocess
 from tempfile import TemporaryDirectory
 import shutil
 import time
@@ -106,7 +108,7 @@ class ContinuousVoiceTeam(unittest.TestCase):
         self.h.begin_shutdown()
         self.assertTrue(self.g.natural_shutdown_confirmed())
 
-    def test_direct_then_optional_team_same_root_turn_and_no_legacy_history_mutation(self):
+    def test_direct_then_optional_team_same_root_turn_and_mixed_history_dom(self):
         self.fixture(('direct','team'),history=True)
         n,start,onset,end=self.marks()
         self.assertTrue(self.session.on_onset(self.source,n,onset))
@@ -126,6 +128,7 @@ class ContinuousVoiceTeam(unittest.TestCase):
         self.assertEqual([e['stage'] for e in direct['events']],['root_received','root_step','root_complete'])
         self.assertEqual(len(self.servers[0].calls),1)
         self.assertIn(a.goal,self.servers[0].calls[0][2])
+        direct_state=self.h.snapshot()
         self.wake('改成按步骤安排周末阅读')
         b,team=self.terminal(2)
         self.assertEqual((b.task_id,b.revision,b.goal),(a.task_id,2,'改成按步骤安排周末阅读'))
@@ -136,6 +139,7 @@ class ContinuousVoiceTeam(unittest.TestCase):
                          ('completed','child-1',3))
         self.assertIn('root_review',[e['stage'] for e in team['events']])
         self.assertEqual(team['events'][-1]['stage'],'root_complete')
+        team_state=self.h.snapshot()
         self.assertIn(b.goal,self.servers[1].calls[0][2])
         self.assertIn(a.goal,self.servers[1].calls[0][2])
         self.assertEqual(self.access.report()['reservedStreams'],20)
@@ -149,12 +153,29 @@ class ContinuousVoiceTeam(unittest.TestCase):
         self.assertIs(self.h._dsh_task,b)
         self.assertEqual(self.h.snapshot()['dshTeamTurn'],team)
         self.assertEqual(self.h.snapshot()['replySource'],'dsh_text_reply')
-        self.assertEqual(task_history.list_recent(self.app,None),self.old_history)
-        self.assertEqual(self.h.snapshot()['dshTaskHistory']['records'],self.old_history['records'])
+        persisted=task_history.list_recent(self.app,None)
+        rows=persisted['records']
+        self.assertEqual(persisted['_epoch'],self.old_history['_epoch'])
+        self.assertEqual(rows[2:],self.old_history['records'])  # strict old source/facts byte-for-field unchanged
+        self.assertEqual([(r['taskId'],r['revision'],r['status'],r['teamSource']) for r in rows[:2]],
+                         [(b.task_id,2,'reply','dsh_voice_team_fixture'),(a.task_id,1,'reply','dsh_voice_team_fixture')])
+        self.assertEqual([r['team'] for r in rows[:2]],[team,direct])
+        self.assertEqual(self.h.snapshot()['dshTaskHistory']['records'],rows)
         self.assertEqual([s.errors for s in self.servers],[0,0])
-        print('FAKE_TEAM_HOST_DIRECT_AND_TEAM actual local model POSTs:',[len(s.calls) for s in self.servers],flush=True)
+        # Feed actual SDK/Host/SQLite snapshots directly to original shipped
+        # pet scripts using its existing synthetic DOM projection harness.
+        replay=Path(__file__).resolve().parents[1]/'pet/tests/replay_native_voice_team_host.cjs'
+        run=subprocess.run(['node',str(replay)],input=json.dumps([direct_state,team_state],ensure_ascii=False),
+                           text=True,capture_output=True,timeout=15)
+        self.assertEqual(run.returncode,0,run.stdout+run.stderr)
+        proof=json.loads(run.stdout)
+        self.assertEqual(proof,dict(actualSnapshotReplay=True,visiblePeak=3,historyRows=3,domCommands=0))
+        print('FAKE_TEAM_HOST_DIRECT_AND_TEAM actual local model POSTs:',[len(s.calls) for s in self.servers],proof,flush=True)
         self.close()
-        self.assertEqual(task_history.list_recent(self.app,None),self.old_history)
+        self.assertEqual(task_history.list_recent(self.app,None),persisted)
+        reopened=Assistant(self.path)
+        self.assertEqual(task_history.list_recent(reopened,None),persisted)
+        self.assertIsNone(delegation.latest(reopened,None))
 
     def test_first_voice_turn_cannot_replace_already_independent_profile_owner(self):
         self.fixture(('direct','team'))

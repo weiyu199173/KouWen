@@ -18,6 +18,7 @@ _STAGES=("accepted","handoff","sdk_received","model_step","text_formed","reply",
 _TERMINAL={"reply","failed","withdrawn"}
 _MODES={"text","team"}
 _RECEIVERS={"local_fixture","deepseek"}
+_VOICE_TEAM_SOURCE="dsh_voice_team_fixture"
 
 
 @dataclass(frozen=True,slots=True)
@@ -28,6 +29,7 @@ class Observation:
     epoch: str = field(repr=False)
     kind: str
     receiver: str
+    team_source: str | None = None  # only the separately admitted fake voice-Team source
 
 
 def _scope(project):
@@ -41,10 +43,19 @@ def _tables(db):
         ordinal INTEGER PRIMARY KEY AUTOINCREMENT, local_no INTEGER NOT NULL, scope TEXT NOT NULL, epoch TEXT NOT NULL,
         task_id TEXT NOT NULL, revision INTEGER NOT NULL, turn INTEGER NOT NULL,
         kind TEXT NOT NULL, receiver TEXT NOT NULL, status TEXT NOT NULL,
-        text_events TEXT NOT NULL, team_state TEXT, observed_at INTEGER NOT NULL,
+        text_events TEXT NOT NULL, team_state TEXT, observed_at INTEGER NOT NULL, team_source TEXT,
         UNIQUE(scope,epoch,task_id,revision,turn))""")
+    # Old strict local/real records remain NULL and retain their original
+    # independent receiver-to-source contract. Upgrade only in this trusted
+    # write transaction; read-only projections also handle pre-column files.
+    if not _has_team_source(db):
+        db.execute("ALTER TABLE observed_dsh_turn ADD COLUMN team_source TEXT")
     db.execute("""CREATE INDEX IF NOT EXISTS observed_dsh_by_scope
         ON observed_dsh_turn(scope,epoch,ordinal DESC)""")
+
+
+def _has_team_source(db):
+    return any(row[1]=="team_source" for row in db.execute("PRAGMA table_info(observed_dsh_turn)"))
 
 
 def _exists(db,table):
@@ -79,8 +90,13 @@ def _event_status(events):
     return events[-1] if events[-1] in {"reply","failed"} else "observing"
 
 
-def _source(receiver):
-    return "dsh_local_fixture" if receiver=="local_fixture" else "deepseek_team"
+def _source(receiver,team_source=None):
+    return team_source if team_source is not None else "dsh_local_fixture" if receiver=="local_fixture" else "deepseek_team"
+
+
+def _source_allowed(kind,receiver,team_source):
+    return team_source is None or (type(team_source) is str and team_source==_VOICE_TEAM_SOURCE
+                                    and kind=="team" and receiver=="local_fixture")
 
 
 def _same_profile(app,ticket):
@@ -91,27 +107,29 @@ def _same_profile(app,ticket):
 
 def _row(db,ticket):
     return db.execute("""SELECT status,text_events,team_state FROM observed_dsh_turn
-        WHERE scope=? AND epoch=? AND task_id=? AND revision=? AND turn=? AND kind=? AND receiver=?""",
-        (ticket.scope,ticket.epoch,ticket.task.task_id,ticket.task.revision,ticket.turn,ticket.kind,ticket.receiver)).fetchone()
+        WHERE scope=? AND epoch=? AND task_id=? AND revision=? AND turn=? AND kind=? AND receiver=? AND team_source IS ?""",
+        (ticket.scope,ticket.epoch,ticket.task.task_id,ticket.task.revision,ticket.turn,ticket.kind,ticket.receiver,ticket.team_source)).fetchone()
 
 
-def begin(app,task,turn,*,kind,receiver):
+def begin(app,task,turn,*,kind,receiver,team_source=None):
     """Only a real current Host delegation has an observation ticket."""
     if (not isinstance(task,delegation.Delegation) or type(turn) is not int or not 0<turn<2**53
-            or type(kind) is not str or kind not in _MODES or type(receiver) is not str or receiver not in _RECEIVERS):
+            or type(kind) is not str or kind not in _MODES or type(receiver) is not str or receiver not in _RECEIVERS
+            or not _source_allowed(kind,receiver,team_source)
+            or team_source is not None and task.source!="voice"):
         return None
     try:
         with delegation._db(app,write=True) as (db,_,__):
             if not delegation.current_in(app,db,task):return None
             _tables(db);scope=_scope(task.project);epoch=_epoch(db,scope,create=True)
-            ticket=Observation(task,turn,scope,epoch,kind,receiver)
+            ticket=Observation(task,turn,scope,epoch,kind,receiver,team_source)
             # Repeating the same begin never creates another task/turn.
             if _row(db,ticket) is not None:return None
             local_no=db.execute("SELECT COALESCE(MAX(local_no),0)+1 FROM observed_dsh_turn WHERE scope=? AND epoch=?",
                                 (scope,epoch)).fetchone()[0]
             db.execute("""INSERT INTO observed_dsh_turn(local_no,scope,epoch,task_id,revision,turn,kind,receiver,status,
-                text_events,team_state,observed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (local_no,scope,epoch,task.task_id,task.revision,turn,kind,receiver,"observing",'["accepted"]',None,int(time.time())))
+                text_events,team_state,observed_at,team_source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (local_no,scope,epoch,task.task_id,task.revision,turn,kind,receiver,"observing",'["accepted"]',None,int(time.time()),team_source))
         return ticket
     except (OSError,ValueError,sqlite3.Error):return None
 
@@ -121,12 +139,14 @@ def append(app,ticket,events,team=None):
     persisted state if the profile changed, SQLite is busy, or evidence stale.
     The caller's ordinary task, stop, and model authority do not depend on it.
     """
-    if not isinstance(ticket,Observation) or not _valid_events(events):return False
+    if (not isinstance(ticket,Observation) or not _valid_events(events)
+            or not _source_allowed(ticket.kind,ticket.receiver,ticket.team_source)
+            or ticket.team_source is not None and ticket.task.source!="voice"):return False
     if ticket.kind=="team" and any(e in ("sdk_received","model_step","text_formed") for e in events):return False
     status=_event_status(events)
     if team is not None:
         if ticket.kind!="team":return False
-        team=normalize_team(team,ticket.task.task_id,ticket.task.revision,ticket.turn,source=_source(ticket.receiver))
+        team=normalize_team(team,ticket.task.task_id,ticket.task.revision,ticket.turn,source=_source(ticket.receiver,ticket.team_source))
         if team is None:return False
         completed="fixture-complete" if ticket.receiver=="local_fixture" else "team-complete"
         if team["status"]==completed and status!="reply" or team["status"]=="incomplete" and status!="failed":
@@ -159,7 +179,8 @@ def stopped(app,ticket):
     """Record a confirmed local revocation only. It is not an external stop
     receipt. A previous actual reply/terminal must remain historical evidence.
     """
-    if not isinstance(ticket,Observation):return False
+    if (not isinstance(ticket,Observation) or not _source_allowed(ticket.kind,ticket.receiver,ticket.team_source)
+            or ticket.team_source is not None and ticket.task.source!="voice"):return False
     try:
         with delegation._db(app,write=True) as (db,_,__):
             if not _same_profile(app,ticket) or _epoch(db,ticket.scope)!=ticket.epoch:return False
@@ -201,29 +222,36 @@ def list_recent(app,project,*,limit=_LIMIT):
         scope=_scope(project)
         with delegation._db(app,projection=True) as (db,_,__):
             epoch=_epoch(db,scope)
-            rows=db.execute("""SELECT local_no,task_id,revision,turn,kind,receiver,status,text_events,team_state,observed_at
+            # The expected source is a separate persisted field, never
+            # inferred from the untrusted tree JSON. Before migration, the
+            # old strict receiver contract needs no schema write to read.
+            column="team_source" if _has_team_source(db) else "NULL"
+            rows=db.execute(f"""SELECT local_no,task_id,revision,turn,kind,receiver,status,text_events,team_state,observed_at,{column}
                 FROM observed_dsh_turn WHERE scope=? AND epoch=? ORDER BY ordinal DESC LIMIT ?""",
                 (scope,epoch,limit+1)).fetchall() if epoch is not None else []
             records=[]
-            for ordinal,task_id,revision,turn,kind,receiver,status,events,tree,observed_at in rows[:limit]:
+            for ordinal,task_id,revision,turn,kind,receiver,status,events,tree,observed_at,team_source in rows[:limit]:
                 parsed=json.loads(events)
                 if (type(ordinal) is not int or ordinal<=0 or not isinstance(task_id,str) or len(task_id)!=32
                         or any(c not in "0123456789abcdef" for c in task_id)
                         or type(revision) is not int or not 0<revision<2**53 or type(turn) is not int or not 0<turn<2**53
                         or kind not in _MODES or receiver not in _RECEIVERS or not _valid_events(parsed)
+                        or not _source_allowed(kind,receiver,team_source)
                         or status not in ("observing",*_TERMINAL) or type(observed_at) is not int or observed_at<0
                         or status!="withdrawn" and status!=_event_status(parsed)
                         or status=="withdrawn" and _event_status(parsed)!="observing"):
                     return None
-                normalized=normalize_team(json.loads(tree),task_id,revision,turn,source=_source(receiver)) if tree and kind=="team" else None
+                normalized=normalize_team(json.loads(tree),task_id,revision,turn,source=_source(receiver,team_source)) if tree and kind=="team" else None
                 if tree and normalized is None:return None
                 complete="fixture-complete" if receiver=="local_fixture" else "team-complete"
                 if kind=="team" and (status=="reply" and (not normalized or normalized["status"]!=complete)
                     or normalized and normalized["status"]==complete and status!="reply"
                     or normalized and normalized["status"]=="incomplete" and status!="failed"
                     or normalized and status in ("observing","withdrawn") and normalized["status"]!="observing"):return None
-                records.append(dict(ordinal=ordinal,taskId=task_id,revision=revision,turn=turn,kind=kind,receiver=receiver,
-                    status=status,events=parsed,team=normalized,observedAt=observed_at))
+                record=dict(ordinal=ordinal,taskId=task_id,revision=revision,turn=turn,kind=kind,receiver=receiver,
+                    status=status,events=parsed,team=normalized,observedAt=observed_at)
+                if team_source is not None:record["teamSource"]=team_source
+                records.append(record)
         return {"schema":1,"records":records,"hasMore":len(rows)>limit,"_epoch":epoch}
     except (OSError,ValueError,TypeError,sqlite3.Error):return None
 

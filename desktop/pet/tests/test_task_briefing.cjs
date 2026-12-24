@@ -489,3 +489,29 @@ test('native progress rejects malformed or older events and does not multiply ta
   h.feed(state(['accepted','hidden_reasoning'],3));
   assert.equal(h.view().records.length,1);assert.equal(h.view().records[0].turn,2);
 });
+
+test('manual permanent-rail escape is an exact already observed fixed event, never ages or drops its earlier milestones',()=>{
+  const m=create({ttl:1000,manualAdmission:true}), t={taskId:id(8),revision:1,paused:false};
+  const s={phase:'done',taskId:null,receiptCurrent:false,dshTextOnly:true,replySource:'dsh_text_reply',
+    dshTask:t,dshTextTurn:{taskId:t.taskId,revision:1,turn:1,status:'reply',
+      events:['accepted','handoff','sdk_received','reply'].map((stage,i)=>({sequence:i+1,stage}))}};
+  m.ingest(s,{scope:'page',sequence:1},0);
+  let v=m.view(0),early=v.next,end=v.blockedFixed;
+  assert.equal(early.status,'text-accepted');assert.equal(end.status,'text-reply');
+  assert.equal(v.visible.length,0);assert.equal(v.queued,4);
+  assert.equal(m.admit(end.key,0),false);  // normal admission remains in-order
+  assert.equal(m.admitBlockedFixed(early.key,0),false);
+  m.view(0,{hold:true});assert.equal(m.admitBlockedFixed(end.key,0),false);
+  m.view(5000,{hold:false}); // independently verified geometry is renderer-side
+  assert.equal(m.admitBlockedFixed(end.key,5000),true);
+  v=m.view(20000);
+  assert.deepEqual(v.visible.map(c=>c.key),[end.key]);
+  assert.equal(v.next.key,early.key);assert.equal(v.next.remainingMs,1000);
+  assert.equal(v.queued,3);assert.equal(v.blockedFixed,null);
+  assert.equal(v.records[0].key,end.key);assert.equal(v.records[0].status,'text-reply');
+  assert.equal(m.admit(early.key,20000),true);
+  v=m.view(20000);
+  assert.equal(v.visible[1].remainingMs,1000);
+  assert.match(v.visible[1].summary,/先前阶段/);
+  assert.equal(v.records[0].key,end.key);assert.equal(v.records[0].status,'text-reply');
+});
