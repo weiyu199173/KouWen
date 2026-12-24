@@ -50,3 +50,25 @@ XUKONG_HISTORY_WEB="$PWD/desktop/pet/web" node - < test_observed_history_page_in
 ```
 
 两测试文件的fixture只用虚构temporary SQLite和受控DOM；不要求 Node SDK 或真实设备。若云只读且临时目录被拒，不能以setUp失败计为产品执行，应明确环境阻塞。
+
+
+## 主控整合树的实际回归（12-25）
+
+主控发布待合入独立候选 [af18e70e476006d870a7e14621955fb9891a9f31](https://github.com/weiyu199173/KouWen/tree/af18e70e476006d870a7e14621955fb9891a9f31)，tree **d710f54dbea6f57181c433310bbd840ce7a06ec7**，从最新 main 2f4baab 整合A九程序/测试blob及A/B证据；原基线73dea6b到2f4baab的六路径与这九个代码/测试路径零交集。B 沿现有公开云checkout实际 fetch该branch并建立独立detached worktree，实际 HEAD/tree 精确且工作树干净，原 task_history/Host及独立 Python、JS blob均与上文相同。没有写 main 或重新装SDK。
+
+一次执行：
+
+```sh
+env -u DISPLAY -u WAYLAND_DISPLAY -u XAUTHORITY PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest \
+  desktop.assistant.test_task_history_pagination \
+  desktop.assistant.test_task_history \
+  desktop.assistant.test_native_voice_team_history_independent \
+  desktop.assistant.test_task_history_page_independent \
+  desktop.assistant.test_memory_fact_epoch -v
+node --test desktop/pet/tests/test_pet_split.cjs \
+  desktop/pet/tests/test_task_briefing.cjs \
+  desktop/pet/tests/test_native_voice_team_history_briefs_independent.cjs \
+  desktop/pet/tests/test_observed_history_page_independent.cjs
+```
+
+**Python 27/27，3.177s，exit 0，0 skip**（A 原17、B 独立5、已合入显式note epoch 5）。**Node 77/77，1264.820ms，exit 0，0 skip**（A 原74、B 独立3）。本次是实际精确完整整合树的重复回归，不与前次同测试累计为新的功能。Python 真实虚构SQLite及自有127 HTTP，Node 受控原JS/HTML fixture；包括已合记忆事务兼容、旧Team/当前task/risk QA、旧cursor/档案恢复/项目切换失效和三泡不回退。专用分页不启模型、执行、设备、权限或用户档案，不是真实原生GUI或正式阶段验收。实际合并权限与是否更新 main 仍由主控决定；本独立分支仅对此已测树记录证据。
