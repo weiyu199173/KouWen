@@ -160,7 +160,7 @@
   const childName=id=>'子智能体 '+id.slice(6);
   const voiceTeamSource='dsh_voice_team_fixture';
   function expectedTeamSource(s){
-    if(s?.dshTeamMode!==true||!['local_fixture','deepseek'].includes(s.dshTextReceiver))return null;
+    if(s?.dshTextOnly!==true||s.dshTeamMode!==true||!['local_fixture','deepseek'].includes(s.dshTextReceiver))return null;
     const fixture=s.dshTextReceiver==='local_fixture';
     if(Object.hasOwn(s,'dshNaturalTeamFixture'))
       return fixture&&s.dshNaturalTeamFixture===true?voiceTeamSource:null;
