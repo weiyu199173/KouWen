@@ -1,4 +1,5 @@
 """Private DSH worker. The pet channel sends explicit text only."""
+from dataclasses import dataclass
 import json
 import os
 import re
@@ -70,9 +71,27 @@ class DshTurnFailure(Exception):
         self.category = category
 
 
+@dataclass(frozen=True,slots=True)
+class DesktopScopeSuggestion:
+    # Trusted private pipe projection, not a device grant. Only the explicit
+    # fake fixture can return this type instead of an ordinary string.
+    text:str
+    need:str|None
+    task_id:str
+    revision:int
+    request_id:str
+
+
 class DshGateway:
     def __init__(self, key, *, fixture_port=None, runtime_root=None, native_text_only=False,
-                 team_fixture=False, team_consent=None, natural_access=None,natural_team_access=None):
+                 team_fixture=False, team_consent=None, natural_access=None,natural_team_access=None,
+                 scope_request_fixture=False):
+        if type(scope_request_fixture) is not bool or scope_request_fixture and (
+                key!='offline-fixture' or type(fixture_port) is not int or not 0<fixture_port<65536
+                or native_text_only is not False or team_fixture or team_consent is not None
+                or natural_access is not None or natural_team_access is not None):
+            raise ValueError('Only explicit local desktop scope-request fixture allowed')
+        self.is_scope_request_fixture=scope_request_fixture
         if type(team_fixture) is not bool or team_fixture and (
                 native_text_only is not True or key != "offline-fixture" or fixture_port is not None):
             raise ValueError("Invalid isolated Team fixture")
@@ -92,7 +111,7 @@ class DshGateway:
         self._natural_team_access=natural_team_access
         self.is_natural_team_fixture=natural_team_access is not None
         self.is_natural_dsh=natural_access is not None
-        self._bounded_group=self.is_natural_dsh or self.is_natural_team_fixture
+        self._bounded_group=self.is_natural_dsh or self.is_natural_team_fixture or self.is_scope_request_fixture
         if self._bounded_group and not (os.name=="posix" and hasattr(os,"WNOWAIT") and Path("/proc/self/stat").is_file()):
             raise ValueError("Natural DSH needs independently observed Linux worker groups")
         from .team_consent import TeamCloudConsent
@@ -147,6 +166,8 @@ class DshGateway:
                 raise RuntimeError("Team core dump guard unavailable")
         entry = _AGENT_PACKAGE / ("team-worker.mjs" if self._team_consent else "pet.ts")
         env=self._env
+        if self.is_scope_request_fixture:
+            env={**env,"XK_DSH_SCOPE_REQUEST_FIXTURE":"1"}
         if self.is_natural_team_fixture:
             entry=_AGENT_PACKAGE/"experiments/native-team/voice-worker.mjs"
             env={**env,"XK_DSH_VOICE_TEAM_FIXTURE":json.dumps(self._natural_team_access._launch_config_after_current_check())}
@@ -155,7 +176,7 @@ class DshGateway:
         return subprocess.Popen([node, str(entry)], cwd=entry.parent, env=env,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL,
-                                start_new_session=(self.is_team_mode or self.is_natural_dsh) and os.name=="posix",
+                                start_new_session=(self.is_team_mode or self._bounded_group) and os.name=="posix",
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
     @staticmethod
@@ -352,6 +373,8 @@ class DshGateway:
                 raise ValueError("Exact isolated Team turn required")
         elif team_turn is not None or on_team_progress is not None:
             raise ValueError("Team unavailable in ordinary text")
+        if self.is_scope_request_fixture and (scope is None or set(content)!={'goal'}):
+            raise ValueError('Desktop scope request requires exact text delegation')
         if scope is not None and not callable(current):
             raise ValueError("Scoped turn requires a local currentness check")
         if on_progress is not None and (not self._native_text_only or scope is None or not callable(on_progress)):
@@ -475,7 +498,7 @@ class DshGateway:
                 if scope is not None and (reply.get("taskId") != task_id
                                           or type(reply.get("revision")) is not int or reply["revision"] != revision):
                     raise ValueError("Mismatched delegation response")
-                if self._native_text_only and time.monotonic() >= deadline:
+                if (self._native_text_only or self.is_scope_request_fixture) and time.monotonic() >= deadline:
                     raise RuntimeError("Expired")
                 if team and (type(reply.get("turn")) is not int or reply["turn"] != team_turn):
                     raise ValueError("Mismatched Team turn")
@@ -527,7 +550,14 @@ class DshGateway:
             failed = (reply.get("kind") == "turn_failure"
                       and set(reply) == {"id", "kind", "category", *metadata}
                       and type(category) is str and category in _FAILURE_CATEGORIES)
-            if not failed and (set(reply) != {"id", "kind", "text", *metadata} or reply.get("kind") != "suggestion"
+            expected={"id","kind","text",*metadata}
+            need=None
+            if self.is_scope_request_fixture and "scopeRequest" in reply:
+                need=reply["scopeRequest"]
+                if type(need) is not str or need not in ("observe","operate"):
+                    raise ValueError("Invalid desktop scope request")
+                expected.add("scopeRequest")
+            if not failed and (set(reply) != expected or reply.get("kind") != "suggestion"
                                or not isinstance(reply.get("text"), str) or not reply["text"].strip()):
                 raise ValueError("Invalid suggestion")
             if current is not None and current() is not True:
@@ -539,6 +569,11 @@ class DshGateway:
                     raise DshTurnFailure(category)  # reset the matching failed worker below
                 self._active = self._ticket = None
                 self.restarted = restarted
+                if self.is_scope_request_fixture:self._reset_locked()
+            if self.is_scope_request_fixture:
+                if not self.natural_shutdown_confirmed() or current() is not True:
+                    raise RuntimeError("Desktop scope-request worker exit or currentness unconfirmed")
+                return DesktopScopeSuggestion(reply["text"],need,task_id,revision,request_id)
             return reply["text"]
         except Exception:
             self._reset_ticket(ticket)
