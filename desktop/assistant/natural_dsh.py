@@ -75,6 +75,19 @@ def _valid_goal(value, revised):
 
 
 @dataclass(eq=False,slots=True)
+class _Observation:
+    # Content-free, max three in-memory observation slots. Never a grant.
+    bound_ordinal:int|None=None
+    worker_claimed:bool=False
+    admitted:bool=False
+    worker_finished:bool=False
+    authority_revoked:bool=False
+    worker_completion:str="not_observed"
+    host_result:str="not_observed"
+    failure:str="none"
+
+
+@dataclass(eq=False,slots=True)
 class _Grant:
     scope:tuple
     token:str=field(repr=False)
@@ -88,6 +101,7 @@ class _Grant:
     completed:bool=False
     revoked:bool=False
     root_epoch:int=1
+    observation:_Observation|None=field(default=None,repr=False)
 
 
 class NaturalDshAccess:
@@ -114,6 +128,7 @@ class NaturalDshAccess:
         self._lock=threading.Lock();self._local=threading.local()
         self._active=None;self._last=None;self._bindings=0;self._closed=False;self._outcome=None
         self._outcomes={"text":0,"search":0,"unverified":0}
+        self._observations=[]
         self._root_epoch=1;self._roots=set();self._sealed=False;self._successor=None
         self._relay=PublicSearchRelay(api_key,self.context,confirmed=confirmed,deadline=deadline,
                                       fixture=fixture,max_turns=max_turns,allow_new_roots=allow_new_roots,
@@ -131,7 +146,9 @@ class NaturalDshAccess:
         # Pure local retirement: no callbacks or waiting for the relay.
         with self._lock:
             self._closed=True
-            if self._active is not None:self._active.retired=self._active.revoked=True
+            if self._active is not None:
+                self._active.retired=self._active.revoked=True
+                if self._active.observation is not None:self._active.observation.authority_revoked=True
             self._successor=None
 
     def __exit__(self,*exc):
@@ -147,10 +164,47 @@ class NaturalDshAccess:
             return {**wire,"bound_turns":self._bindings,"completed_text":self._outcomes["text"],
                     "completed_source_receipts":self._outcomes["search"],"unverified_source_receipts":self._outcomes["unverified"]}
 
+    def _note_host_accept(self):
+        """Called only at the original Host's already-committed acceptance."""
+        with self._lock:
+            if len(self._observations)>=3:return None
+            slot=_Observation()
+            self._observations.append(slot)
+            return slot
+
+    def _note_host_terminal(self,slot,result,failure="none"):
+        # Observational only. Reject unknown values rather than report them.
+        if (type(slot) is not _Observation or result not in ("accepted","failed","discarded")
+                or failure not in ("none","local_binding_unavailable","timeout_observed","unconfirmed",
+                                   "sdk_credentials","sdk_quota","sdk_rate_limited","sdk_connection")):return
+        with self._lock:
+            if slot in self._observations and slot.host_result=="not_observed":
+                slot.host_result=result
+                slot.failure=failure
+
+    def termination_diagnostics(self):
+        """Local QA snapshot only, no identifiers, callbacks, content or I/O.
+
+        No observation is an admission, delivery, remote-cancellation or
+        charge receipt. The two independently locked snapshots are not a
+        global transaction; an in-flight result may still be unobserved.
+        """
+        with self._lock:
+            closed=self._closed
+            slots=[dict(bound_ordinal=s.bound_ordinal,worker_claimed=s.worker_claimed,
+                        admitted=s.admitted,worker_finished=s.worker_finished,
+                        authority_revoked=s.authority_revoked,worker_completion=s.worker_completion,
+                        host_result=s.host_result,failure=s.failure) for s in self._observations]
+        wire=self._relay.termination_observations()
+        for slot in slots:
+            slot["wire"]=wire.get(slot["bound_ordinal"])
+        return dict(schema=1,batch_closed=closed,slots=slots)
+
     def _record_outcome(self,t,kind):
         with self._lock:
             if not self._current_local(t) or t.completed:raise ValueError('retired DSH reply')
             t.completed=True;self._outcome=(t.scope[:2],kind);self._outcomes[kind]+=1
+            if t.observation is not None:t.observation.worker_completion=kind
 
     def _current_local(self,t,admitted=True):
         return (not self._closed and self._active is t and not t.retired and time.monotonic()<self._deadline
@@ -200,7 +254,7 @@ class NaturalDshAccess:
             self._successor=object()  # replace any older wake/session proof
             return self._successor
 
-    def reserve_local(self,text,scope,request_id,current,*,accepted,successor=None):
+    def reserve_local(self,text,scope,request_id,current,*,accepted,successor=None,observation=None):
         """Consume an exact accepted local turn, not a worker or send permit.
 
         The trusted original Host invokes this under its acceptance lock,
@@ -237,6 +291,12 @@ class NaturalDshAccess:
             ordinal=self._bindings+1
             t=_Grant((*scope,request_id),'kw-search-'+secrets.token_urlsafe(36),text,current,
                      ordinal,ordinal-scope[1]+1,root_epoch=self._root_epoch)
+            # Do not condition authorization, consumption or worker identity
+            # on the optional diagnostic slot.
+            if (type(observation) is _Observation and observation in self._observations
+                    and observation.bound_ordinal is None):
+                observation.bound_ordinal=ordinal
+                t.observation=observation
             self._roots.add(scope[0])
             self._seen_requests.add(request_id)
             self._bindings+=1;self._last=scope;self._active=t;self._outcome=None
@@ -254,6 +314,7 @@ class NaturalDshAccess:
                     or prior is not None and not prior.retired):
                 return False
             t.worker_claimed=True
+            if t.observation is not None:t.observation.worker_claimed=True
             self._local.ticket=t
             return True
 
@@ -277,6 +338,7 @@ class NaturalDshAccess:
         with self._lock:
             if not self._current_local(t,False) or t.admitted:return False
             t.admitted=True
+            if t.observation is not None:t.observation.admitted=True
             return True
 
     def complete(self,t,answer):
@@ -327,7 +389,10 @@ class NaturalDshAccess:
             if (t is not None and (scope is None or t.scope[:2]==scope)
                     and (request_id is None or t.scope[2]==request_id)):
                 t.retired=True;t.revoked=True
+                if t.observation is not None:t.observation.authority_revoked=True
 
     def finish(self,t):
-        with self._lock:t.retired=True
+        with self._lock:
+            t.retired=True
+            if t.observation is not None:t.observation.worker_finished=True
         if getattr(self._local,'ticket',None) is t:self._local.ticket=None

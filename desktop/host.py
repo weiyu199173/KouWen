@@ -2122,8 +2122,9 @@ class Host:
         def current():return owner_current()
         def wire_current():return current() and dsh_project.matches(*owner[1:])
 
-        natural_ticket=None
+        natural_ticket=natural_observation=None
         if natural_access is not None:
+            natural_observation=natural_access._note_host_accept()
             # This complete utterance has already passed the original voice
             # gate and committed its exact local delegation. Count it here,
             # before the private ask thread can be delayed or superseded.
@@ -2133,7 +2134,7 @@ class Host:
             try:
                 natural_ticket=natural_access.reserve_local(model_text,(task.task_id,task.revision),turn.id,
                     wire_current,accepted=lambda:owner_current(live_voice=False) and dsh_project.matches(*owner[1:]),
-                    successor=natural_successor)
+                    successor=natural_successor,observation=natural_observation)
             except Exception:
                 pass  # As with an unavailable worker, this local task gets a fixed uncompleted result if still current.
 
@@ -2175,6 +2176,7 @@ class Host:
 
         def ask():
             failure = None
+            diagnostic_failure="none"
             requested_need=None
             try:
                 options = {"on_progress":progress} if self._dsh_text_only else {}
@@ -2196,10 +2198,19 @@ class Host:
                     else:requested_need,answer=answer.need,answer.text
             except DshTurnFailure as error:
                 failure, answer = _DSH_FAILURE_DETAILS.get(error.category), None
-            except Exception:
+                diagnostic_failure=("sdk_"+error.category if error.category in
+                                    ("credentials","quota","rate_limited","connection") else "unconfirmed")
+            except Exception as error:
                 answer = None
+                diagnostic_failure=("local_binding_unavailable" if natural_access is not None and natural_ticket is None
+                                    else "timeout_observed" if isinstance(error,TimeoutError) else "unconfirmed")
+            def observe(result):
+                if natural_access is not None:
+                    natural_access._note_host_terminal(natural_observation,result,
+                        "unconfirmed" if result=="failed" and diagnostic_failure=="none" else diagnostic_failure)
             with self.lock:
                 if self._local_reply is not turn:
+                    observe("discarded")
                     return
                 valid = current() and dsh_project.matches(*owner[1:])
                 if valid and answer and natural_access is not None:
@@ -2227,6 +2238,7 @@ class Host:
                 if not valid or not answer:
                     gateway.reset()
                 if self._closing:
+                    observe("discarded")
                     return
                 if not valid:
                     self._reply_source = "local_chat_cancelled"
@@ -2252,6 +2264,7 @@ class Host:
                         self._dsh_scope_proposal=_DesktopScopeProposal(task,profile,proposal_selection,turn,proposal_serial,requested_need)
                         label='看屏' if requested_need=='observe' else '电脑操作'
                         self.detail='DSH 本机演练提出核对'+label+'范围的请求；尚未授权、读屏或执行。\n'+self.detail
+                observe("discarded" if not valid else "accepted" if answer else "failed")
                 if valid and self._continuous_voice is not None and self._continuous_voice.natural_voice:
                     self._continuous_voice.natural_completed(task,bool(answer))
 
