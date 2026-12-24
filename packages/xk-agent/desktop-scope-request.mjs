@@ -74,6 +74,37 @@ export function createDesktopRequestGate(rootSessionId,definition,{publish=()=>{
   return Object.freeze({snapshot,admitStream,admitTool,execute,settle})
 }
 
+/** Exact durable root result guard from locked rc4 BatchSettlement:
+ * tool/call carries callId/name/arguments (raw JSON); tool/result carries the
+ * corresponding tool message. Only its fixed canonical success may promote
+ * this read-only request. No IDs, raw args or result prose are emitted. */
+export function confirmedScopeRequest(result,root,evidence){
+  if(!validRoot(root)||result?.sessionId!==root||result.finishReason!=='completed'||
+    typeof result.finalResponse!=='string'||!result.finalResponse.trim()||!Array.isArray(result.events)||
+    !keys(evidence,['schema','streams','toolAttempts','executed','settled','denied','need'])||
+    evidence.schema!==1||evidence.denied!==0)return null
+  const terminal=result.events.findLast(e=>e.type==='turn/end')
+  const final=result.events.findLast(e=>e.type==='assistant/message')
+  const content=final?.data?.message?.content
+  if(terminal?.data?.reason?.kind!=='completed'||!Number.isSafeInteger(terminal.seq)||
+    !Number.isSafeInteger(final?.seq)||final.seq>=terminal.seq||final.data?.interrupted===true||
+    !Array.isArray(content)||!content.length||!content.every(b=>b?.type==='text'&&typeof b.text==='string')||
+    !content.some(b=>b.text.trim()))return null
+  const calls=result.events.filter(e=>e.type==='tool/call'),results=result.events.filter(e=>e.type==='tool/result')
+  if(evidence.streams===1&&evidence.toolAttempts===0&&evidence.executed===false&&evidence.settled===false&&
+    evidence.need===null&&calls.length===0&&results.length===0)return Object.freeze({need:null})
+  if(evidence.streams!==2||evidence.toolAttempts!==1||evidence.executed!==true||evidence.settled!==true||
+    !validNeed(evidence.need)||calls.length!==1||results.length!==1)return null
+  const call=calls[0],returned=results[0],message=returned.data?.message
+  const args=typeof call.data?.arguments==='string'&&/^\s*\{\s*"need"\s*:\s*"(observe|operate)"\s*\}\s*$/.exec(call.data.arguments)
+  if(call.data?.name!==REQUEST_TOOL||!validCall(call.data.callId)||!args||args[1]!==evidence.need||
+    !Number.isSafeInteger(call.seq)||!Number.isSafeInteger(returned.seq)||call.seq>=returned.seq||returned.seq>=final.seq||
+    message?.role!=='tool'||message.toolCallId!==call.data.callId||message.isError!==false||
+    !Array.isArray(message.content)||message.content.length!==1||message.content[0]?.type!=='text'||message.content[0].text!==REQUEST_ACK)
+    return null
+  return Object.freeze({need:evidence.need})
+}
+
 export function apply(ctx,config){
   if(!keys(config,['rootSessionId','evidenceFile'])||!validRoot(config.rootSessionId)||!isAbsolute(config.evidenceFile))
     throw Error('Invalid local desktop proposal configuration')
