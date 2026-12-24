@@ -25,3 +25,18 @@
 - 直接将现有 ContinuousFixtureSession 接带 ScopeAccess 的 Host 应拒，不打开声源/真实设备/请求。此测试不假设现有 Session 已为正式控制而实现父 grant。
 
 首次远端 checkpoint：仅本文合同，以上交叉测试尚未执行、未签验收，真实父grant、实际设备、原生窗、高亮层序及用户体验仍未接/未验。下一提交仅测试/验证记录，不改生产代码；回退删除该独立准备文件即可。
+
+## 第二冻结：交叉专项实际执行记录
+
+首个远端合同 checkpoint 4059c95244d59c82998588574fb7283cd088565a / tree 7a837015d27177e15382c2ec8687dfc60d2808c6 已先保存。云端一轮连接成功，本地独立 checkout 锁该提交。第二提交只改 `desktop/native/test_takeover_scope_projection.py` 和本档案，未变更生产代码。
+
+实际运行3个新增专项首轮全部通过。最终22/22（19个原真实 Host/原 Scope/真实 SQLite claim 投影专项，含新增3；3个既有原 source 窄负例）：
+
+    python -B -m unittest desktop.native.test_takeover_scope_projection desktop.voice.test_continuous.VoiceSource.test_temporary_mute_closes_this_capture_and_never_reuses_token desktop.voice.test_continuous.VoiceSource.test_withdrawal_while_decoder_active_does_not_wait_or_adopt_late_final desktop.voice.test_continuous.VoiceSource.test_stop_before_start_latches_both_modes_and_no_device_attempt -v
+
+- 原条件下创建实际原 Host voice Delegation、真正私页 grant、原 input Scope 及 SQLite link/fence，视觉 worker 仍明确不启动。实际原 Capture/严格 timed 16k source 使用既有 scripted PortAudio，写入12静音帧；source current 真实本机代码为真、设备替身未关闭、无 onset/final，原同 claim 的内存投影序号不变化。有声源而无原 claim 时投影依旧拒绝，绝不把语音识别当真实授权。
+- 临时静音先改明确替身 parent 的 mic 状态，再实际原 source.stop("temporary_mute")：旧 source.current 立即 false，retire事件exact；在join/release前仍同原 active claim、Stop可用、Resume拒绝。原 source worker join + literal release_known True 后才把替身状态标 muted；每代替身设备实际 close 一次，原 task 对象/revision/turn/期限/原 claim 仍一致。显式验证 Resume 请求后第二个实际原 source 仅以同父原固定 deadline 启动，新 token 不等旧 token、旧 source 不能重开，旧按钮失效。关闭整个替身父授权时先隐藏旧投影，再调用原 source withdraw 和原 exact Host Stop，实际原 claim 被撤销；不产生可恢复状态条。
+- 第二条在实际旧 source 已静音并释放后请原 Host Stop：等值非同一 Delegation 对象拒绝，原 exact 当前对象真正撤销；旧 claim withdrawn，top退场。由原 runner ledger 回调产生 stopped/interrupted 非成功的终态；原视觉 source 替身明确尚未关闭时 finish 拒绝，确认其关闭且替身父仍授权后才投影 muted notice。验证 Resume 仅请求，旧 token 仍失效，设备替身 open/close 恰1/1，不自动开麦。
+- 现有带 ScopeAccess 的 Host 直接试建原 ContinuousFixtureSession(mode=control) 在原互斥 guard 拒绝，未挂 Host、source start 函数 0 调用。真实父 grant 不因这个测试诞生。
+
+此处 **ControlParentView 的事实来自明确的测试替身**，测试手动编排原 source 及 Host 现有方法，不是假装已有生产真实 parent coordinator；取证是内存 TakeoverState/MutedNotice、原 SQLite 及真实原本机语音代码，不是 native overlay、真人声、系统真实麦/窗口、实际操控或模型 API。原视觉 grab/send/DeepSeekReceiver.model 均明确断言0调用；现有 Host 假 Gateway 本机，不涉及实际服务。静音状态与任务分离已经有可复现实验依赖关系，下一步真正父许可、受信真实语音源 owner、真实 input Scope、actual action dispatch 与本机体验必须另实现并验证；普通 chat/native DSH 继续不能自动触发真实高亮。不得以此签2.2–2.7、改变原准入/产品验收。回退仅撤此次测试与说明两文件即可。
