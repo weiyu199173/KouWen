@@ -1,6 +1,7 @@
 """macOS 14+ ScreenCaptureKit display capture and foreground Quartz events."""
 import io
 import math
+import operator
 from threading import Event
 
 from .native import Surface
@@ -88,10 +89,21 @@ class Mac:
         if point is None:
             return True
         for window in self.windows():
-            b = window[q.kCGWindowBounds]
-            if (b["X"] <= point[0] < b["X"] + b["Width"]
-                    and b["Y"] <= point[1] < b["Y"] + b["Height"]):
-                return window[q.kCGWindowNumber] == target.focus
+            try:
+                b = window[q.kCGWindowBounds]
+                if (b["X"] <= point[0] < b["X"] + b["Width"]
+                        and b["Y"] <= point[1] < b["Y"] + b["Height"]):
+                    # Bind the actual first hit's owner as well as its window
+                    # number. Independent before/after Surface samples do not
+                    # supply a missing or contradictory owner for this hit.
+                    # PyObjC CFNumber wrappers can be int subclasses.
+                    focus, owner = window[q.kCGWindowNumber], window[q.kCGWindowOwnerPID]
+                    return (isinstance(focus, int) and not isinstance(focus, bool)
+                            and isinstance(owner, int) and not isinstance(owner, bool)
+                            and operator.index(focus) == target.focus
+                            and operator.index(owner) == target.owner)
+            except (KeyError, TypeError, ValueError, OverflowError):
+                return False  # Never skip a malformed candidate to find one behind it.
         return False
 
     def ready_scroll(self, target, point):
