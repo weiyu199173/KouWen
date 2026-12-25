@@ -106,7 +106,7 @@ class RevisionHostBinding:
             raise ValueError('fresh original isolated revision Host required')
         self.host,self.root,self.link=host,root_reservation,link
         self.pair=link.pair;self.owner=self.pair._owner;self.profile=host.assistant;self.project=host.dsh_project
-        self._task=self._turn=self._ticket=self._pending=self._current=None
+        self._task=self._turn=self._ticket=self._pending=self._current=self._committed_task=None
         self._onset_witness=None;self._ended=False
         with host.lock:
             if host._official_revision_voice is not None or host._dsh_task is not None or host._closing:raise ValueError('revision Host occupied')
@@ -126,11 +126,24 @@ class RevisionHostBinding:
                 and (r.request.revision==1 and self._task is None
                      or r.request.revision==2 and self._task is not None and self._task.revision==1
                         and h._speech_current_locked(self._onset_witness) and delegation.revision_pause_confirmed(self.profile,self._task)))
+    def note_local_commit(self,task,turn):
+        # Called only by the original Host immediately after its actual
+        # SQLite start/revise and exact local turn assignment. Capture may
+        # be withdrawn even at this instant. Retain only local ownership for
+        # unknown Stop; never infer an effective audio/task ticket here.
+        h=self.host
+        if (h._official_revision_voice is not self or h.assistant is not self.profile
+                or h._dsh_task is not task or h._local_reply is not turn
+                or task.task_id!=self.root.task_id or task.source!='voice'
+                or task.project!=self.project or task.revision not in (1,2)):
+            return False
+        self._committed_task=task
+        return True
     def bind_admitted(self,task,turn):
         h=self.host;r=self._pending
         if (not self._selected() or type(r) is not RevisionSpeechReceipt or task is not h._dsh_task or turn is not h._local_reply
-                or task.task_id!=self.root.task_id or task.revision!=r.request.revision or task.goal!=r.text or task.source!='voice'
-                or not delegation.current(self.profile,task)):return False
+                or self._committed_task is not task or task.task_id!=self.root.task_id or task.revision!=r.request.revision
+                or task.goal!=r.text or task.source!='voice' or not delegation.current(self.profile,task)):return False
         ticket=self.pair.accept_task(self.owner,r,turn.id,lambda actual:actual is r and self._selected() and h._dsh_task is task
             and h._local_reply is turn and not turn.revoked and delegation.current(self.profile,task))
         if ticket is None or not self.link.bind(ticket):return False
@@ -172,5 +185,6 @@ class RevisionHostBinding:
         self.close_local()
         h=self.host
         with h.lock:
-            if h._task_matches(self._task) and h._dsh_unknown_stop is not self._task:
-                h._dsh_stop_locked(self._task)
+            task=self._committed_task
+            if h._task_matches(task) and h._dsh_unknown_stop is not task:
+                h._dsh_stop_locked(task)

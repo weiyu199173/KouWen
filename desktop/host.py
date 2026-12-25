@@ -1897,7 +1897,7 @@ class Host:
         elif (not stopped and ((self._continuous_voice is not None
               and (self._continuous_voice.natural_dsh or self._continuous_voice.official_desktop_voice)
               and self._continuous_voice._task is task) or (self._official_revision_voice is not None
-              and self._official_revision_voice._task is task))):
+              and self._official_revision_voice._committed_task is task))):
             self._dsh_unknown_stop = task
         if stopped and self._task_history_ticket is not None and self._task_history_ticket.task is task:
             task_history.stopped(self.assistant,self._task_history_ticket)
@@ -1909,7 +1909,7 @@ class Host:
         self.detail = ("已撤销这项委托，已送达的请求或操作仍需核对。" if stopped else
                        "本机已阻断旧回复，但未能确认共享委托已撤销。请核对状态后再试。")
         if self._continuous_voice is not None:self._continuous_voice.task_stopped(task,stopped)
-        if self._official_revision_voice is not None and self._official_revision_voice._task is task:
+        if self._official_revision_voice is not None and self._official_revision_voice._committed_task is task:
             self._official_revision_voice.close_local()
         return stopped
 
@@ -1926,12 +1926,12 @@ class Host:
                     return None
                 self._dsh_paused = True
                 confirmed = delegation.pause(self.assistant, task)
-                if (confirmed and self._official_revision_voice is not None and self._official_revision_voice._task is task
-                        and self._task_history_ticket is not None and self._task_history_ticket.task is task):
-                    task_history.revision_paused(self.assistant,self._task_history_ticket)
+                revision_owned=(self._official_revision_voice is not None and self._official_revision_voice._task is task)
+                revision_observed=(not revision_owned or confirmed and self._task_history_ticket is not None
+                    and self._task_history_ticket.task is task and task_history.revision_paused(self.assistant,self._task_history_ticket))
                 self._dsh_detach_locked()
                 self._reset_dsh_task(task)  # local cancellation cannot retract an admitted turn
-                if not confirmed and delegation.state(self.assistant, task) != "paused":
+                if revision_owned and not revision_observed or not confirmed and delegation.state(self.assistant, task) != "paused":
                     self._dsh_speech = None
                     self.phase, self.detail = "error", "已停止采用本机旧回复，未确认共享任务已暂停。"
                     return None
@@ -2133,6 +2133,7 @@ class Host:
         self._dsh_speech = self._dsh_taken = self._dsh_completed = None
         owner = (profile, profile.path, self.dsh_project, stamp)
         turn = self._local_reply = _LocalReply(dsh=True)
+        revision_committed=revision_voice is None or revision_voice.note_local_commit(task,turn)
         self._dsh_scope_proposal=None
         proposal_selection=self._visual_selection
         if self._dsh_scope_request_fixture:self._dsh_scope_serial+=1
@@ -2154,7 +2155,7 @@ class Host:
             if type(submission) is _TextSubmission:
                 submission.dsh_text_turn = self._native_text_serial
         self.phase, self.detail = "thinking", "正在等待 DSH 文字建议，可撤回本轮显示。"
-        revision_bound=revision_voice is None or revision_voice.bind_admitted(task,turn)
+        revision_bound=revision_committed and (revision_voice is None or revision_voice.bind_admitted(task,turn))
         if not revision_bound:
             # The original SQLite acceptance exists, but its independently
             # verified audio/task binding did not. Record a local failure,
@@ -2176,8 +2177,16 @@ class Host:
                     and self._task_matches(task) and not self._dsh_paused and delegation.current(profile, task)
                     and (not followup or delegation.allow_followup(profile, task)))
 
-        def current():return owner_current()
-        def wire_current():return current() and dsh_project.matches(*owner[1:])
+        def current():
+            if revision_voice is None:return owner_current()
+            # The new paired worker polls this witness while actual source
+            # onset requests the original zero-wait SQLite pause. Serialize
+            # its own read with our original Host's write, not with provider
+            # work, and never weaken the SQLite/external unknown boundary.
+            with self.lock:return owner_current()
+        def wire_current():
+            if revision_voice is None:return current() and dsh_project.matches(*owner[1:])
+            with self.lock:return owner_current() and dsh_project.matches(*owner[1:])
 
         natural_ticket=natural_observation=None
         if natural_access is not None:
