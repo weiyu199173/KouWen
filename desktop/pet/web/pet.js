@@ -807,6 +807,42 @@
       briefFrame=requestAnimationFrame(()=>{briefFrame=null;paintBriefs(true)});
     else if(!animate&&briefFrame!==null){cancelAnimationFrame(briefFrame);briefFrame=null;}
   }
+  // Only an explicitly served Three experiment can import this local
+  // display reducer. Normal WebP loads no new module, and the renderer
+  // receives three fixed fields, never the task, transcript or authority.
+  const orbMotionEnabled=document.documentElement?.dataset?.orbPreview==='three'&&
+    document.documentElement.dataset.orbMotionDemo!=='true';
+  let orbMotion=null,orbMotionSnapshot=null,orbMotionSeeded=false,orbMotionStop=null,orbMotionLocalStop=null;
+  function publishOrbMotion(){
+    if(!orbMotionEnabled)return;
+    const s=orbMotionSnapshot;
+    const mute=micPending?.enabled===false||dockMuteRevision!==null&&Number.isSafeInteger(s?.voice?.captureRevision)&&
+      s.voice.captureRevision<=dockMuteRevision;
+    // For native local Stop, until a new actual observation the old
+    // action is no longer displayed as definitely active. No stop proof.
+    const localVeto=orbMotionLocalStop!==null&&s?.taskId===orbMotionLocalStop;
+    let f={mode:'uncertain',transition:0,completion:0};
+    // No connection/loading before the first real Host observation
+    // must not seed the reducer and turn old reopened history into a
+    // live completion pulse. Afterwards retain the monotone high-water.
+    if(orbMotion&&(s||orbMotionSeeded))try{
+      f=orbMotion.update(s,{connected:s!==null&&!localVeto,
+        attention:s?continuousAttention(s).attention:'',micMuted:Boolean(mute),stop:orbMotionStop});
+      if(s)orbMotionSeeded=true;
+    }catch{}
+    const data=document.body.dataset;
+    for(const [k,v] of Object.entries({orbMotion:f.mode,orbMotionTransition:String(f.transition),orbMotionCompletion:String(f.completion)}))
+      if(data[k]!==v)data[k]=v;
+  }
+  if(orbMotionEnabled){
+    // The original authenticated Host poll may resolve before this
+    // offline import. Retain only its one current in-process observation;
+    // a concurrent disconnect clears it before initialization.
+    import('/orb-motion-contract.mjs').then(m=>{
+      orbMotion=m.createOrbMotionProjection(window.XukongTaskBriefing);
+      publishOrbMotion();
+    }).catch(()=>publishOrbMotion());
+  }
   function hostObservation(snapshot){
     if(!briefModel)return;
     nextBriefMeasure=null;
@@ -844,8 +880,17 @@
     briefModel.ingest(snapshot,{scope:'this-window',sequence:++observationSequence},performance.now());
     revealTextBrief();
     paintBriefs();
+    if(orbMotionEnabled){
+      orbMotionSnapshot=snapshot;
+      // Actual new Host state governs native Stop; stale same acting
+      // row cannot overwrite the immediate local display veto.
+      if(orbMotionLocalStop!==null&&(snapshot.taskId!==orbMotionLocalStop||snapshot.phase!=='acting'))
+        orbMotionLocalStop=null;
+      publishOrbMotion();
+    }
   }
   function forgetObservation(){
+    if(orbMotionEnabled){orbMotionSnapshot=null;publishOrbMotion();}
     sdkDetailSeen=sdkDetailStopVeto=null;paintSdkProgress(null);
     continuousCue='';continuousStandby=false;localRecognition=false;naturalRecognition=false;localCaption='';
     dockVoice=null;drawDockVoice();
@@ -1624,7 +1669,7 @@
     if(!press.enabled) {
       dockMuteRevision=press.captureRevision;
       put('voice-status','正在请求关麦。');
-      drawDockVoice();
+      drawDockVoice();publishOrbMotion();
     }
     const settle=outcome=>{
       if(micPending!==press)return;
@@ -1634,7 +1679,7 @@
       else if(outcome!=='accepted')notice('暂未确认本次操作；正在刷新状态，不会自动重试。');
     };
     if(!command('voice_capture',press,settle)){
-      micPending=before; dockMuteRevision=previousMute; drawDockVoice();
+      micPending=before; dockMuteRevision=previousMute; drawDockVoice();publishOrbMotion();
       paintMicGlyph(oldGlyph.state,oldGlyph.title,oldGlyph.label,oldGlyph.pressed);
     }else notice(press.enabled?'已申请打开本机麦克风。':'已请求关闭麦克风。');
   }
@@ -1776,6 +1821,10 @@
       const owner=dshTask;
       const card=briefModel?.view(performance.now()).records.find(c=>c.current&&c.kind==='dsh'&&sameDsh(c,owner));
       if(command('dsh_stop',owner,outcome=>{
+        if(orbMotionEnabled&&(sameDsh(owner,orbMotionStop)||sameDsh(owner,dshTask))){
+          orbMotionStop={...owner,status:outcome==='accepted'?'local_revoked':'unknown'};
+          publishOrbMotion();
+        }
         // Host only accepts this exact id/revision after durable revoke. A
         // late accepted reply can label that original card, never a successor.
         // On disconnect/replaced page/reset the old card key is gone.
@@ -1787,6 +1836,10 @@
         // confirmation, never present a late pre-Stop SDK stage as live.
         // The original Stop control/uncertain outcome is unchanged.
         sdkDetailStopVeto=owner;paintSdkProgress(null);paintBoundDetail();
+        if(orbMotionEnabled){
+          if(!sameDsh(owner,orbMotionStop))orbMotionStop={...owner,status:'requested'};
+          publishOrbMotion();
+        }
         notice('正在提交本次委托停止请求。');
       }
       return;
@@ -1809,7 +1862,10 @@
         buttons();
       }
     }
-    if(command('stop',taskId===null?{}:{taskId}))notice('正在提交停止请求。');
+    if(command('stop',taskId===null?{}:{taskId})){
+      if(orbMotionEnabled&&taskId!==null){orbMotionLocalStop=taskId;publishOrbMotion();}
+      notice('正在提交停止请求。');
+    }
   }
   $('stop').onclick=stop;
   function invalidateReviewPress(){reviewView={}}
