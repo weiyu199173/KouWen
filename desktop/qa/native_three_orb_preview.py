@@ -88,6 +88,18 @@ def preview_controls(source):
     replace_one("officialTextPreview===false?'本轮试验已使用':'输入内容':","'输入内容':")
     replace_one("本轮仅可直接提交一条文字给已登录的官方 DSH，最多1024输出 token（不是费用硬上限）；不录音、不看屏、不操作电脑。",
                 "仅外观预览，发送未开启。")
+    # Same quickbar id and open projection as the real text/voice UI.
+    # This Host is read-only, so only an explicit original summon toggle
+    # can show its two visual entries; no active capture/Stop is invented.
+    replace_one("    $('pet-keyboard').hidden=!shortcuts||localRecognition||naturalRecognition;",
+                "    $('pet-keyboard').hidden=!shortcuts;")
+    replace_one("    $('voice').hidden=!shortcuts&&!voiceActive&&!dockVoice;",
+                "    $('voice').hidden=!shortcuts;const bar=$('pet-quickbar');"
+                "bar.hidden=!shortcuts;bar.dataset.open=String(shortcuts);"
+                "bar.setAttribute('aria-hidden',String(!shortcuts));")
+    replace_one("    $('stop').hidden=!stopVisible;",
+                "    $('stop').hidden=true;$('stop').disabled=true;")
+    replace_one("  $('stop').onclick=stop;","  $('stop').onclick=()=>{};")
     replace_one("    $('pet-tasks').hidden=localRecognition||(plainRealMode?!shortcuts:!shortcuts&&!queuedBriefs&&!stopVisible);",
                 "    $('pet-tasks').hidden=true;$('pet-tasks').disabled=true;")
     replace_one("    const taskName=plainRealMode?(officialWorkbenchAvailable?'打开官方工作台':'工作台（请手动切换）'):'任务面板';",
@@ -129,6 +141,13 @@ def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False):
         old='<svg class="orb-fallback" aria-hidden="true"'
         if html.count(old)!=1:raise ValueError("Unexpected original fallback")
         html=html.replace(old,'<svg class="orb-fallback" hidden aria-hidden="true"')
+    # Wrap the original two controls, keep their IDs and native hit/focus
+    # identity. No new task or Stop target belongs inside the capsule.
+    start='<button id="pet-keyboard"'
+    end='<button id="pet-tasks"'
+    if html.count(start)!=1 or html.count(end)!=1:raise ValueError("Unexpected original quickbar")
+    html=html.replace(start,'<div id="pet-quickbar" data-open="false" hidden aria-hidden="true">'+start,1)
+    html=html.replace(end,'</div>'+end,1)
     extra='<script defer src="/three-orb-glass-sample.js"></script>' if glass_sample else ''
     html=html.replace(marker,'<link rel="stylesheet" href="/three-orb-preview.css"><script defer src="/orb-preview-metrics.js"></script>'+loader+extra)
     html=html.replace('<html lang="zh-CN">',f'<html lang="zh-CN" data-orb-preview="{renderer}" data-orb-warm="{warmup}" data-orb-sample="{sample}">')

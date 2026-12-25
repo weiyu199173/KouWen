@@ -27,6 +27,7 @@ class ThreeNativePreviewTest(unittest.TestCase):
         self.assertIn(b'data-orb-preview="canvas2d"',a["/"][0])
         self.assertIn(b'src="layered-orb.js"',a["/"][0])
         self.assertIn(b'<svg class="orb-fallback" aria-hidden="true"',a["/"][0])
+        self.assertIn(b'<div id="pet-quickbar" data-open="false" hidden aria-hidden="true">',a["/"][0])
         self.assertNotIn(b'<svg class="orb-fallback" hidden',a["/"][0])
         self.assertEqual(a["/layered-orb.js"][0].count(b"__kwOrbPreviewMetrics?."),2)
         self.assertNotIn("/three-orb-glass-sample.js",a)
@@ -67,6 +68,31 @@ class ThreeNativePreviewTest(unittest.TestCase):
         # This is the native geometry contract on specified logical boxes,
         # not a claim that GTK has rendered/placed the revised UI.
 
+    def test_quickbar_uses_two_original_native_hit_targets_not_the_glass_wrap(self):
+        from desktop.native.linux_overlay import validated_linux_layout
+        from desktop.native.macos_overlay import hits, LAYOUT_BODY
+        self.assertIn("'pet-keyboard','voice','pet-tasks','stop'",LAYOUT_BODY)
+        self.assertNotIn("'pet-quickbar'",LAYOUT_BODY)
+        # Contract boxes at 62×28: one 1px border +2px horizontal
+        # padding each side, two existing 28×26px controls; there is
+        # no independently clickable outer capsule or idle rectangle.
+        orb=[200,390,378,532]
+        left=[108,448,136,474,13]
+        right=[136,448,164,474,13]
+        active=dict(w=388,h=540,scale=1,areas=[orb+[71],left,right],
+                    focus=[1],placement=1,orb=orb)
+        parsed=validated_linux_layout(json.dumps(active),1)
+        self.assertIsNotNone(parsed)
+        data,focus,_=parsed
+        self.assertEqual(focus,(1,))
+        self.assertTrue(hits(122,461,data[2]))
+        self.assertTrue(hits(150,461,data[2]))
+        self.assertFalse(hits(105,460,data[2])) # only decorative outer edge
+        self.assertFalse(hits(136,448,data[2])) # rounded control gap
+        self.assertFalse(hits(180,460,data[2])) # transparent carrier gap
+        idle=dict(active,areas=[orb+[71]],focus=[])
+        self.assertFalse(hits(122,461,validated_linux_layout(json.dumps(idle),1)[0][2]))
+
     def test_wrong_archive_is_never_loaded(self):
         with TemporaryDirectory() as t:
             p=Path(t)/"fake.tgz";p.write_bytes(b"synthetic")
@@ -81,6 +107,7 @@ class ThreeNativePreviewTest(unittest.TestCase):
         self.assertIn(b'src="/orb-preview-metrics.js"',a["/"][0])
         self.assertNotIn(b'src="/three-orb-preview.mjs"',a["/"][0])
         self.assertIn(b'<svg class="orb-fallback" hidden aria-hidden="true"',a["/"][0])
+        self.assertIn(b'<div id="pet-quickbar" data-open="false" hidden aria-hidden="true">',a["/"][0])
         self.assertNotIn(b'<svg class="orb-fallback" aria-hidden="true"',a["/"][0])
         self.assertIn(b"import('/three-orb-preview.mjs')",a["/orb-preview-metrics.js"][0])
         self.assertNotIn(b'src="layered-orb.js"',a["/"][0])

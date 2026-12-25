@@ -62,7 +62,15 @@ test('actual served visual preview has only mic and keyboard, no task target or 
   const f=fixture(),{$}=f;
   const s={phase:'idle',taskId:null,dshTextOnly:true,dshTextReceiver:'deepseek',receiptCurrent:false,
     officialTextPreview:{available:false},officialWorkbench:{available:false}};
-  f.observe(s);f.click('summon');
+  f.observe(s);
+  assert.equal($('pet-quickbar').hidden,true);
+  assert.equal($('pet-quickbar').dataset.open,'false');
+  assert.equal($('pet-keyboard').hidden,true);
+  assert.equal($('voice').hidden,true);
+  f.click('summon');
+  assert.equal($('pet-quickbar').hidden,false);
+  assert.equal($('pet-quickbar').dataset.open,'true');
+  assert.equal($('pet-quickbar').getAttribute('aria-hidden'),'false');
   assert.equal($('pet-keyboard').hidden,false);assert.equal($('voice').hidden,false);
   assert.equal($('pet-tasks').hidden,true);assert.equal($('pet-tasks').disabled,true);
   // Even an impossible direct callback cannot create a task action or notice.
@@ -76,13 +84,27 @@ test('actual served visual preview has only mic and keyboard, no task target or 
   assert.equal($('send').disabled,true);
   $('composer').onsubmit({preventDefault(){},isTrusted:true});
   f.observe(s);assert.equal($('pet-tasks').hidden,true);assert.equal(f.commands.length,0);
+  assert.equal($('pet-quickbar').dataset.open,'true');
+  f.click('summon');
+  assert.equal($('pet-quickbar').dataset.open,'false');
+  assert.equal($('pet-quickbar').hidden,true);
+  assert.equal($('pet-keyboard').hidden,true);assert.equal($('voice').hidden,true);
+  assert.equal(f.commands.length,0);
 });
-test('same scoped liquid surface token covers brief, notice, input and beads; no task hit style',()=>{
+test('same scoped liquid surface token covers brief, notice, input and the slim capsule; no task/Stop hit style',()=>{
   const css=read('three-orb-preview.css');
   assert.match(css,/--preview-fill:rgba\(251,248,244,\.60\)/);
   assert.match(css,/--preview-surface:var\(--preview-glass\),var\(--preview-fill\)/);
-  assert.match(css,/#pet-shortcuts[\s\S]*?#voice-card,\.pet-mini-glass,#task-briefs \.pet-brief[\s\S]*?#composer \.input-line\{[\s\S]*?background:var\(--preview-surface\)!important/);
-  assert.match(css,/#pet-tasks\{display:none!important;pointer-events:none!important\}/);
+  assert.match(css,/#pet-quickbar\[data-open=true\],[\s\S]*?#voice-card,\.pet-mini-glass,#task-briefs \.pet-brief[\s\S]*?#composer \.input-line\{[\s\S]*?background:var\(--preview-surface\)!important/);
+  assert.match(css,/#pet-quickbar\[data-open=true\]\{[\s\S]*?height:28px;width:62px;[\s\S]*?padding:0 2px;gap:0;[\s\S]*?pointer-events:none/);
+  assert.match(css,/#pet-quickbar button:not\(\[hidden\]\)\{[\s\S]*?width:28px;height:26px;[\s\S]*?background:transparent!important;box-shadow:none!important/);
+  assert.match(css,/#pet-quickbar button > span\{display:none!important\}/);
+  assert.match(css,/#pet-quickbar:not\(\[data-open=true\]\)/);
+  const page=read('index.html');
+  const quickbar=/<div id="pet-quickbar"[^>]*>([\s\S]*?)<\/div><button id="pet-tasks"/.exec(page);
+  assert.ok(quickbar);assert.deepEqual([...quickbar[1].matchAll(/<button id="([^"]+)"/g)].map(m=>m[1]),['pet-keyboard','voice']);
+  assert.doesNotMatch(fs.readFileSync(path.join(web,'index.html'),'utf8'),/id="pet-quickbar"/);
+  assert.match(css,/#pet-tasks,\s*html\[data-orb-preview\] #pet-shortcuts #stop\{display:none!important;pointer-events:none!important\}/);
   assert.match(css,/color:var\(--preview-ink\)!important/);
   assert.doesNotMatch(qa['/pet.js'],/请手动切换到官方工作台查看会话|本轮试验已使用/);
   assert.match(fs.readFileSync(path.join(web,'pet.js'),'utf8'),/请手动切换到官方工作台查看会话|本轮试验已使用/);

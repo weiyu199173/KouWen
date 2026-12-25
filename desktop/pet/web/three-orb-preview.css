@@ -22,11 +22,41 @@ html[data-orb-preview]{
 /* The user's new rule removes the workbench shortcut from the visual
    preview and its hit layout. The original compatibility node remains
    hidden for old code; no vacant slot or click target is exposed. */
-html[data-orb-preview] #pet-tasks{display:none!important;pointer-events:none!important}
+html[data-orb-preview] #pet-tasks,
+html[data-orb-preview] #pet-shortcuts #stop{display:none!important;pointer-events:none!important}
+/* Same real shortcut contract: the entire capsule is absent until the
+   summon toggle. Its fill is noninteractive; the two original native IDs
+   still provide the only individual hit/focus rectangles. */
+html[data-orb-preview] #pet-quickbar:not([data-open=true]),
+html[data-orb-preview] #pet-shortcuts:not(:has(#pet-quickbar[data-open=true])){display:none!important}
+html[data-orb-preview] body[data-plain-real-text=true] #pet-quickbar[data-open=true]{
+ display:flex;align-items:center;justify-content:center;
+ height:28px;width:62px;flex:none;padding:0 2px;gap:0;border-radius:14px;
+ pointer-events:none;
+}
+html[data-orb-preview] body[data-plain-real-text=true] #pet-quickbar button:not([hidden]){
+ width:28px;height:26px;min-width:28px;min-height:26px;flex:0 0 28px;
+ padding:0;gap:0;border:0!important;border-radius:9px;
+ background:transparent!important;box-shadow:none!important;
+ -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
+ color:var(--preview-ink)!important;pointer-events:auto;
+}
+html[data-orb-preview] body[data-plain-real-text=true] #pet-quickbar button:enabled:hover{
+ background:rgba(255,255,255,.21)!important;
+}
+html[data-orb-preview] body[data-plain-real-text=true] #pet-quickbar button:focus-visible{
+ outline:1px solid #ad875e;outline-offset:-2px;
+}
+html[data-orb-preview] #pet-quickbar button > span{display:none!important}
+html[data-orb-preview] body[data-plain-real-text=true] #pet-quickbar button svg,
+html[data-orb-preview] body[data-plain-real-text=true] #pet-quickbar #voice .glass-glyph{
+ width:16px;height:16px;stroke-width:1.55;
+}
+html[data-orb-preview] body[data-plain-real-text=true] #pet-quickbar #voice:disabled{opacity:.70}
 /* Voice/notice cards and the actual content-only brief use EXACTLY the
-   same surface as input and control beads. This also supersedes the
+   same surface as input and the compact shortcut capsule. This also supersedes the
    original dark-scene generic .pet-mini-glass paint. */
-html[data-orb-preview] #pet-shortcuts :is(button,#voice):not([hidden]),
+html[data-orb-preview] body[data-plain-real-text=true] #pet-quickbar[data-open=true],
 html[data-orb-preview] :is(#voice-card,.pet-mini-glass,#task-briefs .pet-brief),
 html[data-orb-preview] body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-line{
  color:var(--preview-ink)!important;
@@ -43,12 +73,8 @@ html[data-orb-preview] :is(#voice-card-text,.pet-brief-title,.pet-brief-summary,
  color:var(--preview-ink)!important;opacity:1;
  font-family:var(--preview-font);text-shadow:0 .35px .45px rgba(255,255,255,.20);
 }
-html[data-orb-preview] #pet-shortcuts button:not([hidden]):hover{
- border-top-color:rgba(255,255,255,.90)!important;
-}
 html[data-orb-preview] #pet-shortcuts #voice[data-mic-state=on],
 html[data-orb-preview] #panel[data-pet-view=keyboard] #send:not(:disabled){color:#8f6640}
-html[data-orb-preview] #pet-shortcuts #voice:disabled{opacity:1}
 html[data-orb-preview] body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #message{
  color:var(--preview-ink)!important;font-family:var(--preview-font);
 }
@@ -60,7 +86,7 @@ html[data-orb-preview] #panel[data-pet-view=keyboard] #send:disabled{color:#6258
  html[data-orb-preview]{--preview-surface:#f8f5f2}
 }
 @media(forced-colors:active){
- html[data-orb-preview] #pet-shortcuts :is(button,#voice):not([hidden]),
+ html[data-orb-preview] body[data-plain-real-text=true] #pet-quickbar[data-open=true],
  html[data-orb-preview] :is(#voice-card,.pet-mini-glass,#task-briefs .pet-brief),
  html[data-orb-preview] body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-line{
    background:Canvas!important;color:CanvasText!important;border-color:CanvasText!important;box-shadow:none!important;
@@ -68,6 +94,11 @@ html[data-orb-preview] #panel[data-pet-view=keyboard] #send:disabled{color:#6258
  html[data-orb-preview] :is(#voice-card-text,.pet-brief-title,.pet-brief-summary,#notice,#message,#message::placeholder){
    color:CanvasText!important;text-shadow:none;
  }
+ html[data-orb-preview] body[data-plain-real-text=true] #pet-quickbar button:not([hidden]){
+   background:transparent!important;color:CanvasText!important;
+   border:0!important;box-shadow:none!important;
+ }
+ html[data-orb-preview] body[data-plain-real-text=true] #pet-quickbar #voice:disabled{color:GrayText!important}
 }
 
 /* Native preview only: the complete visible orb fits the deliberately
