@@ -44,11 +44,11 @@ class HitProbe(unittest.TestCase):
 
     def test_actual_js_listener_own_document_orb_and_non_orb_pointless_payload(self):
         pre=r"""
-const docs={},orbs={},sent=[];
+const docs={},orbs={},sent=[],removed=[];globalThis.window=globalThis;globalThis.setTimeout=()=>1;globalThis.clearTimeout=()=>{};
 const child={},other={};
-const orb={contains:t=>t===child,addEventListener:(k,fn,opts)=>{if(!opts.passive)throw Error('not passive');orbs[k]=fn}};
+const orb={contains:t=>t===child,addEventListener:(k,fn,opts)=>{if(!opts.passive)throw Error('not passive');orbs[k]=fn},removeEventListener(k,fn,capture){if(orbs[k]===fn){delete orbs[k];removed.push(k)}}};
 globalThis.document={getElementById:id=>id==='summon'?orb:null,
- addEventListener:(k,fn,opts)=>{if(!opts.passive||!opts.capture)throw Error('not passive capture');docs[k]=fn}};
+ addEventListener:(k,fn,opts)=>{if(!opts.passive||!opts.capture)throw Error('not passive capture');docs[k]=fn},removeEventListener(k,fn,capture){if(docs[k]===fn){delete docs[k];removed.push(k)}}};
 globalThis.webkit={messageHandlers:{xukongOrbHitDiagnostic:{postMessage:s=>sent.push(JSON.parse(s))}}};
 """
         post=r"""
@@ -60,18 +60,28 @@ orbs.lostpointercapture(own);docs.pointerdown({isTrusted:false,target:orb});
 const expected=['web_orb_down','web_orb_up','web_orb_click','web_orb_click_bubble','web_other_down',
   'web_orb_enter','web_orb_leave','web_orb_lost','web_untrusted'];
 if(JSON.stringify(sent)!==JSON.stringify(expected))throw Error('unexpected diagnostic event');
+const late=docs.pointerdown;
+window.__kwStopOrbHitDiagnostic();
+window.__kwStopOrbHitDiagnostic();
+late(own); // an already captured callback must also do nothing
+if(Object.keys(docs).length||Object.keys(orbs).length||removed.length!==8||sent.length!==expected.length)
+ throw Error('diagnostic observers survived their own retirement');
+
 """
         subprocess.run(['node','-e',pre+WEB_SCRIPT+post],check=True,timeout=5)
 
     def test_native_passive_gtk_observer_does_not_subscribe_button_mask_or_consume(self):
-        calls={};masks=[]
-        widget=SimpleNamespace(add_events=lambda m:masks.append(m),connect=lambda s,fn:calls.setdefault(s,fn))
+        calls={};masks=[];disconnected=[]
+        def connect(s,fn):
+            calls[s]=fn;return len(calls)
+        widget=SimpleNamespace(add_events=lambda m:masks.append(m),connect=connect,disconnect=lambda handle:disconnected.append(handle))
         p=HitDiagnostics()
         gdk=SimpleNamespace(EventMask=SimpleNamespace(ENTER_NOTIFY_MASK=1,LEAVE_NOTIFY_MASK=2,
                                                        BUTTON_PRESS_MASK=4,BUTTON_RELEASE_MASK=8))
         p.bind_gtk(widget,'view',gdk);self.assertEqual(masks,[3])
         for fn in calls.values():self.assertFalse(fn(widget,object()))
         self.assertEqual(p.counts['gtk_view_down'],1);self.assertEqual(p.counts['gtk_view_leave'],1)
+        p.detach_gtk();p.detach_gtk();self.assertEqual(disconnected,[1,2,3,4])
 
     def test_actual_xshape_count_uses_only_owned_xid_and_frees_without_rect_content(self):
         calls=[]

@@ -27,23 +27,41 @@ WEB_SCRIPT=r"""
 (() => {
   const orb=document.getElementById('summon');
   if(!orb)return;
+  let active=true,timer=0;
+  const listeners=[];
   const send=kind=>{
+    if(!active)return;
     try{webkit.messageHandlers.xukongOrbHitDiagnostic.postMessage(JSON.stringify(kind))}catch{}
   };
   const trusted=(event,kind)=>{
+    if(!active)return;
     if(event.isTrusted)send(kind);else send('web_untrusted');
   };
+  function attach(node,name,fn,capture=false){
+    node.addEventListener(name,fn,{capture,passive:true});
+    listeners.push([node,name,fn,capture]);
+  }
+  function stop(){
+    if(!active)return;
+    active=false;
+    if(timer)clearTimeout(timer);
+    for(const [node,name,fn,capture] of listeners)node.removeEventListener(name,fn,capture);
+    listeners.length=0;
+  }
+  window.__kwStopOrbHitDiagnostic=stop;
+  timer=setTimeout(stop,90000); // independent local fail-safe
   for(const [name,kind] of [['pointerenter','enter'],['pointerleave','leave'],
     ['lostpointercapture','lost'],['pointercancel','cancel']]){
-    orb.addEventListener(name,e=>trusted(e,'web_orb_'+kind),{passive:true});
+    attach(orb,name,e=>trusted(e,'web_orb_'+kind));
   }
   for(const [name,kind] of [['pointerdown','down'],['pointerup','up'],['click','click']]){
     // Own document capture observes even a drag-click later suppressed
     // by the original summon listener; never consumes the event.
-    document.addEventListener(name,e=>trusted(e,(orb===e.target||orb.contains(e.target)?
-      'web_orb_':'web_other_')+kind),{capture:true,passive:true});
+    attach(document,name,e=>{
+      if(active)trusted(e,(orb===e.target||orb.contains(e.target)?'web_orb_':'web_other_')+kind);
+    },true);
   }
-  orb.addEventListener('click',e=>trusted(e,'web_orb_click_bubble'),{passive:true});
+  attach(orb,'click',e=>trusted(e,'web_orb_click_bubble'));
 })();
 """
 
@@ -54,7 +72,7 @@ class HitDiagnostics:
         self.redraw=redraw;self.clock=clock;self.start=clock()
         self.emit=emit or (lambda row:print(json.dumps(row,sort_keys=True,separators=(',',':')),flush=True))
         self.counts={name:0 for name in sorted(EVENTS)}
-        self.closed=False;self.last_signature=None;self.reported_regions=0;self.reported_scale=None;self.paint_at_shape=None
+        self.closed=False;self.gtk_connections=[];self.last_signature=None;self.reported_regions=0;self.reported_scale=None;self.paint_at_shape=None
     def active(self):
         return not self.closed and self.clock()-self.start<90
     def record(self,name):
@@ -92,7 +110,8 @@ class HitDiagnostics:
              'above':above if type(above) is bool else None}
         try:self.emit(row)
         except Exception:pass
-        if end:self.closed=True
+        if end:
+            self.closed=True;self.detach_gtk()
         return not end
     def bind_gtk(self,widget,owner,Gdk):
         if owner not in ('window','view'):return
@@ -108,4 +127,10 @@ class HitDiagnostics:
             kind=f'gtk_{owner}_{event}'
             def observed(*_args,name=kind):
                 self.record(name);return False
-            widget.connect(signal,observed)
+            handle=widget.connect(signal,observed)
+            if type(handle) is int and handle>0:self.gtk_connections.append((widget,handle))
+    def detach_gtk(self):
+        old=self.gtk_connections;self.gtk_connections=[]
+        for widget,handle in old:
+            try:widget.disconnect(handle)
+            except (RuntimeError,AttributeError,TypeError):pass

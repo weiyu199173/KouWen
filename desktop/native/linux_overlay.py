@@ -526,7 +526,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     if probe is not None:
         from .orb_hit_diagnostics import HitDiagnostics
         if type(probe) is not HitDiagnostics:probe=None
-    probe_timer=0;probe_frame_clock=None;probe_frame_handler=0
+    probe_timer=0;probe_frame_clock=None;probe_frame_handler=0;probe_stop_sent=False
     if probe is not None:
         probe.bind_gtk(window,'window',Gdk)
         probe.bind_gtk(view,'view',Gdk)
@@ -548,7 +548,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             except (RuntimeError,AttributeError):probe.record('own_redraw_unavailable')
 
     def report_hit(final=False):
-        nonlocal probe_frame_handler
+        nonlocal probe_frame_handler,probe_stop_sent
         if probe is None:return False
         rectangles=scale=above=None
         try:
@@ -561,10 +561,17 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         keep=probe.sample(rectangles=rectangles,scale=scale,above=above,
             revealed=revealed,layout_ready=layout_ready,pin_verified=pin_verified,
             waiting=position.waiting,retained=retained_orb,drag=drag is not None,final=final)
-        if not keep and probe_frame_clock is not None and probe_frame_handler:
-            try:probe_frame_clock.disconnect(probe_frame_handler)
-            except (RuntimeError,AttributeError):pass
-            probe_frame_handler=0
+        if not keep:
+            if probe_frame_clock is not None and probe_frame_handler:
+                try:probe_frame_clock.disconnect(probe_frame_handler)
+                except (RuntimeError,AttributeError):pass
+                probe_frame_handler=0
+            if not probe_stop_sent:
+                probe_stop_sent=True
+                try:
+                    if local_page(view.get_uri(),server.origin) and not native.is_destroyed():
+                        view.run_javascript('window.__kwStopOrbHitDiagnostic?.()',None,None,None)
+                except (RuntimeError,AttributeError,TypeError,NameError):pass
         return keep
 
     position=PlacementEpoch();orb_box=None;desired_center=None;desired_work=work_tuple(work);revealed=False
