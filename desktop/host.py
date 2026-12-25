@@ -165,6 +165,7 @@ class _LocalReply:
     hermes: bool = False
     send_admitted: bool = False
     history_profile: tuple | None = None
+    official_session: object = field(default=None,repr=False)
 
 
 @dataclass(frozen=True,slots=True)
@@ -1871,7 +1872,9 @@ class Host:
             return
         tree=self._native_team_brief
         team=tree[3] if tree is not None and tree[0] is ticket.task and tree[2]==ticket.turn else None
-        task_history.append(self.assistant,ticket,brief[3],team)
+        receipt=brief[1].official_session
+        if receipt is None:task_history.append(self.assistant,ticket,brief[3],team)
+        else:task_history.append(self.assistant,ticket,brief[3],team,official_session=receipt)
 
     def _dsh_detach_locked(self):
         self._dsh_scope_proposal=None
@@ -2130,9 +2133,13 @@ class Host:
                 self._native_team_brief = [task, turn, self._native_text_serial, None, None]
             # Persist the new explicit fake source independently of the
             # captured tree; other receivers retain the original contract.
+            from desktop.assistant.official_desktop_link import OfficialDesktopLink
             self._task_history_ticket=task_history.begin(profile,task,self._native_text_serial,
                 kind="team" if self._dsh_team_mode else "text",receiver=self._dsh_text_receiver,
-                **({"team_source":"dsh_voice_team_fixture"} if self._dsh_natural_team_fixture else {}))
+                **({"team_source":"dsh_voice_team_fixture"} if self._dsh_natural_team_fixture else {}),
+                **({"official_request_id":turn.id} if type(gateway) is OfficialDesktopLink else {}))
+            if type(gateway) is OfficialDesktopLink and self._task_history_ticket is not None:
+                gateway.bind_history_observation(owner,task,turn.id,self._task_history_ticket)
             if type(submission) is _TextSubmission:
                 submission.dsh_text_turn = self._native_text_serial
         self.phase, self.detail = "thinking", "正在等待 DSH 文字建议，可撤回本轮显示。"
@@ -2196,6 +2203,10 @@ class Host:
                         natural_access is not None and not natural_access.observation_current((task.task_id,task.revision),turn.id) or
                         stage not in rank or rank[stage] <= rank.get(brief[3][-1], 99)):
                     return
+                if stage=="sdk_received":
+                    from desktop.assistant.official_desktop_link import OfficialDesktopLink
+                    if type(gateway) is OfficialDesktopLink:
+                        turn.official_session=gateway.accepted_session(owner,task.task_id,task.revision,turn.id)
                 brief[3].append(stage)
                 self._persist_task_history_locked()
 

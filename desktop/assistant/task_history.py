@@ -2,10 +2,14 @@
 
 Same Assistant profile and exact committed foreground delegation/turn. This
 journal is not a task runner, permission, replay token or provider transcript.
-Persist only fixed enums, local IDs and the validated sanitized Team tree.
+Persist fixed enums, local IDs, sanitized Team tree, and a private opaque
+official Session association only for a verified accepted current prompt.
+The latter is not projected to the ordinary history DTO or a reopen permit.
 """
 from dataclasses import dataclass, field
+import hashlib
 import json
+import re
 import secrets
 import sqlite3
 import time
@@ -30,6 +34,7 @@ class Observation:
     kind: str
     receiver: str
     team_source: str | None = None  # only the separately admitted fake voice-Team source
+    official_request_stamp: str | None = field(default=None,repr=False)
 
 
 def _scope(project):
@@ -50,12 +55,28 @@ def _tables(db):
     # write transaction; read-only projections also handle pre-column files.
     if not _has_team_source(db):
         db.execute("ALTER TABLE observed_dsh_turn ADD COLUMN team_source TEXT")
+    # Existing rows remain NULL/unknown; no lookup by title or time.
+    columns=_columns(db)
+    for column in ("official_request_stamp","official_session_id"):
+        if column not in columns:
+            db.execute(f"ALTER TABLE observed_dsh_turn ADD COLUMN {column} TEXT")
+    db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS observed_dsh_official_request
+        ON observed_dsh_turn(scope,epoch,official_request_stamp) WHERE official_request_stamp IS NOT NULL""")
     db.execute("""CREATE INDEX IF NOT EXISTS observed_dsh_by_scope
         ON observed_dsh_turn(scope,epoch,ordinal DESC)""")
 
 
+def _columns(db):
+    return {row[1] for row in db.execute("PRAGMA table_info(observed_dsh_turn)")}
+
+
 def _has_team_source(db):
-    return any(row[1]=="team_source" for row in db.execute("PRAGMA table_info(observed_dsh_turn)"))
+    return "team_source" in _columns(db)
+
+
+def _request_stamp(request_id):
+    if type(request_id) is not str or re.fullmatch(r"[0-9a-f]{24}",request_id) is None:return None
+    return hashlib.sha256(("kouwen-official-history-v1:"+request_id).encode("ascii")).hexdigest()
 
 
 def _exists(db,table):
@@ -107,34 +128,51 @@ def _same_profile(app,ticket):
 
 def _row(db,ticket):
     return db.execute("""SELECT status,text_events,team_state FROM observed_dsh_turn
-        WHERE scope=? AND epoch=? AND task_id=? AND revision=? AND turn=? AND kind=? AND receiver=? AND team_source IS ?""",
-        (ticket.scope,ticket.epoch,ticket.task.task_id,ticket.task.revision,ticket.turn,ticket.kind,ticket.receiver,ticket.team_source)).fetchone()
+        WHERE scope=? AND epoch=? AND task_id=? AND revision=? AND turn=? AND kind=? AND receiver=? AND team_source IS ? AND official_request_stamp IS ?""",
+        (ticket.scope,ticket.epoch,ticket.task.task_id,ticket.task.revision,ticket.turn,ticket.kind,ticket.receiver,
+         ticket.team_source,ticket.official_request_stamp)).fetchone()
 
 
-def begin(app,task,turn,*,kind,receiver,team_source=None):
+def begin(app,task,turn,*,kind,receiver,team_source=None,official_request_id=None):
     """Only a real current Host delegation has an observation ticket."""
     if (not isinstance(task,delegation.Delegation) or type(turn) is not int or not 0<turn<2**53
             or type(kind) is not str or kind not in _MODES or type(receiver) is not str or receiver not in _RECEIVERS
             or not _source_allowed(kind,receiver,team_source)
             or team_source is not None and task.source!="voice"):
         return None
+    stamp=_request_stamp(official_request_id)
+    if official_request_id is not None and (stamp is None or kind!="text" or team_source is not None):return None
     try:
         with delegation._db(app,write=True) as (db,_,__):
             if not delegation.current_in(app,db,task):return None
             _tables(db);scope=_scope(task.project);epoch=_epoch(db,scope,create=True)
-            ticket=Observation(task,turn,scope,epoch,kind,receiver,team_source)
+            ticket=Observation(task,turn,scope,epoch,kind,receiver,team_source,stamp)
             # Repeating the same begin never creates another task/turn.
             if _row(db,ticket) is not None:return None
             local_no=db.execute("SELECT COALESCE(MAX(local_no),0)+1 FROM observed_dsh_turn WHERE scope=? AND epoch=?",
                                 (scope,epoch)).fetchone()[0]
             db.execute("""INSERT INTO observed_dsh_turn(local_no,scope,epoch,task_id,revision,turn,kind,receiver,status,
-                text_events,team_state,observed_at,team_source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (local_no,scope,epoch,task.task_id,task.revision,turn,kind,receiver,"observing",'["accepted"]',None,int(time.time()),team_source))
+                text_events,team_state,observed_at,team_source,official_request_stamp) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (local_no,scope,epoch,task.task_id,task.revision,turn,kind,receiver,"observing",'["accepted"]',None,int(time.time()),team_source,stamp))
         return ticket
     except (OSError,ValueError,sqlite3.Error):return None
 
 
-def append(app,ticket,events,team=None):
+def _session_id(app,ticket,events,receipt):
+    from .official_desktop_link import OfficialDesktopLink,_AcceptedOfficialSession
+    if (type(receipt) is not _AcceptedOfficialSession or type(receipt.link) is not OfficialDesktopLink
+            or not receipt.link.owns_accepted_session(receipt) or receipt.observation is not ticket or ticket.kind!="text"
+            or ticket.official_request_stamp is None or _request_stamp(receipt.request_id)!=ticket.official_request_stamp
+            or "sdk_received" not in events
+            or receipt.task_id!=ticket.task.task_id or receipt.revision!=ticket.task.revision
+            or receipt.owner[0] is not app or receipt.owner[1:]!=(ticket.task.profile_path,ticket.task.project,ticket.task.project_stamp)
+            or ticket.receiver!=("local_fixture" if receipt.fixture else "deepseek")
+            or type(receipt.session_id) is not str or re.fullmatch(r"session-[0-9a-f]{32}",receipt.session_id) is None):
+        return None
+    return receipt.session_id
+
+
+def append(app,ticket,events,team=None,*,official_session=None):
     """Write only immediately observed verified local state. Never advertise
     persisted state if the profile changed, SQLite is busy, or evidence stale.
     The caller's ordinary task, stop, and model authority do not depend on it.
@@ -166,6 +204,15 @@ def append(app,ticket,events,team=None):
             if oldstatus in _TERMINAL:
                 return oldstatus==status and prior==list(events) and previous==team
             if previous is not None and (team is None or not advances_team(previous,team)):return False
+            # No terminal backfill, no overwrite, no new external attempt.
+            # A failed/missing association doesn't lose legitimate progress.
+            sid=_session_id(app,ticket,events,official_session) if official_session is not None else None
+            if sid is not None:
+                db.execute("""UPDATE observed_dsh_turn SET official_session_id=?
+                    WHERE scope=? AND epoch=? AND task_id=? AND revision=? AND turn=?
+                        AND official_request_stamp=? AND official_session_id IS NULL AND status='observing'""",
+                    (sid,ticket.scope,ticket.epoch,ticket.task.task_id,ticket.task.revision,
+                     ticket.turn,ticket.official_request_stamp))
             if previous==team and prior==list(events):return True
             db.execute("""UPDATE observed_dsh_turn SET status=?,text_events=?,team_state=?,observed_at=?
                 WHERE scope=? AND epoch=? AND task_id=? AND revision=? AND turn=?""",
@@ -296,3 +343,42 @@ def view_current(app,project,epoch):
         with delegation._db(app) as (db,_,__):
             return _epoch(db,_scope(project))==epoch
     except (OSError,ValueError,sqlite3.Error):return False
+
+
+@dataclass(frozen=True,slots=True,repr=False)
+class OfficialSessionAssociation:
+    session_id: str
+    receiver: str
+    status: str
+
+
+def official_session_association(app,project,*,epoch,task_id,revision,turn):
+    """Private exact-epoch historical lookup, not a current official profile,
+    Session, navigation or resume authorization. Future user-requested
+    navigation must independently authenticate/observe the current official
+    runtime's existing Session; a local_fixture is not a real user's Session.
+    """
+    if (type(epoch) is not str or re.fullmatch(r"[0-9a-f]{32}",epoch) is None
+            or type(task_id) is not str or re.fullmatch(r"[0-9a-f]{32}",task_id) is None
+            or type(revision) is not int or not 0<revision<2**53 or type(turn) is not int or not 0<turn<2**53):
+        return None
+    try:
+        scope=_scope(project)
+        with delegation._db(app,projection=True) as (db,_,__):
+            if _epoch(db,scope)!=epoch or not {"official_request_stamp","official_session_id"}<=_columns(db):
+                return None
+            row=db.execute("""SELECT official_session_id,official_request_stamp,kind,receiver,status,text_events
+                FROM observed_dsh_turn WHERE scope=? AND epoch=? AND task_id=? AND revision=? AND turn=?""",
+                (scope,epoch,task_id,revision,turn)).fetchone()
+            if row is None:return None
+            sid,stamp,kind,receiver,status,events=row
+            parsed=json.loads(events)
+            if (type(sid) is not str or re.fullmatch(r"session-[0-9a-f]{32}",sid) is None
+                    or type(stamp) is not str or re.fullmatch(r"[0-9a-f]{64}",stamp) is None
+                    or kind!="text" or receiver not in _RECEIVERS or not _valid_events(parsed)
+                    or "sdk_received" not in parsed or status not in ("observing",*_TERMINAL)
+                    or (status=="withdrawn" and _event_status(parsed)!="observing")
+                    or (status!="withdrawn" and _event_status(parsed)!=status)):
+                return None
+            return OfficialSessionAssociation(sid,receiver,status)
+    except (OSError,ValueError,TypeError,sqlite3.Error):return None
