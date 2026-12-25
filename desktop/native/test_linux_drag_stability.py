@@ -155,20 +155,22 @@ class NativeDragStability(unittest.TestCase):
                 self.assertGreaterEqual(r.window.xy[1],28)
                 self.assertLessEqual(r.window.xy[0]+388,1440)
                 self.assertLessEqual(r.window.xy[1]+540,900)
-            before=r.center();old_xy=r.window.xy
+            before=r.center();old_xy=r.window.xy;release_anchor=r.view.anchors[-1][0]
             r.pointer('end',1,720,105)
             # Layout may now choose the other side for the future bubble
-            # rail, but must not pre-move the old orb.
+            # rail, but must not pre-move the old orb. A temporarily
+            # retained exact same-pin orb shape is NOT a placement ACK.
             self.assertEqual(r.window.xy,old_xy)
-            if not r.shape.rows[-1][1]:r.acknowledge()
+            if r.view.anchors[-1][0]!=release_anchor:r.acknowledge()
             self.assertEqual(r.center(),before)
             self.assertEqual(r.view.anchors[-1][2],'top')
             self.assertTrue(r.shape.rows[-1][1])
             # A stale previous gesture cannot end or move the successor.
             r.pointer('begin',2,*before)
             r.pointer('end',1,*before);r.pointer('move',1,720,500)
+            next_anchor=r.view.anchors[-1][0]
             r.pointer('move',2,720,130)
-            if not r.shape.rows[-1][1]:r.acknowledge()
+            if r.view.anchors[-1][0]!=next_anchor or not r.shape.rows[-1][1]:r.acknowledge()
             self.assertAlmostEqual(r.center()[1],130,delta=.51)
             r.pointer('end',2,720,130)
         Runner(scenario)

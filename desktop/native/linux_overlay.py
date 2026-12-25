@@ -518,6 +518,8 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     shape=InputShape(disp.get_name());xid=None;drag=None;layout_ready=False;regions=();focus_regions=();failure=[]
     position=PlacementEpoch();orb_box=None;desired_center=None;desired_work=work_tuple(work);revealed=False
     last_areas=();last_drag=0;settle=False;pin_verified=False
+    retained_orb=False;verified_scale=None
+    layout_probe=0;layout_probe_epoch=-1;layout_probe_attempts=0
     pending_move=None;motion_poll=0;motion_deadline=0.;advancing=False
     layout_frames=0;startup_stage='await_layout';last_probe=0.0;probes=0
     def fail(reason):
@@ -538,19 +540,74 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             if all(type(n) is int and abs(n)<=65535 for n in (x,y)):return (x,y)
         except (AttributeError,TypeError,ValueError,RuntimeError,NameError):pass
         return None
-    def apply_frame(frame):
-        nonlocal layout_ready,regions,focus_regions
-        action=position.request(frame)
-        if action=='waiting':return False
-        if action in ('same','move'):return True
-        layout_ready=False;regions=focus_regions=()
-        shape.set(xid)  # old hit rectangles must never survive a reflow
-        # A visible layout transaction never requests a native move. It
-        # pins the measured orb within the already confirmed carrier even
-        # if the dock flips; the original WebKit canvas/button stay alive.
+    def exact_same_pin(frame):
+        # The *same* old measured first region may remain interactive
+        # only if the own actual carrier, allocation, scale and exact
+        # local center are unchanged. A different pin or unknown size
+        # never inherits any old input shape.
+        if not revealed or not pin_verified or orb_box is None or not regions or frame is None:
+            return False
+        if (tuple(orb_box)!=regions[0][:4] or type(verified_scale) is not int or
+                not 1<=verified_scale<=4 or verified_scale!=view.get_scale_factor()):
+            return False
+        a=view.get_allocation()
+        if (a.width,a.height)!=(frame.width,frame.height) or actual_origin()!=(frame.x,frame.y):
+            return False
+        l,t,r,b=orb_box
+        return abs((l+r)/2-(frame.center_x-frame.x))<.001 and abs((t+b)/2-(frame.center_y-frame.y))<.001
+
+    def send_anchor(frame):
         view.run_javascript('window.__kwNativeAnchor?.('+','.join(json.dumps(v) for v in
             (position.number,frame.horizontal,frame.vertical,frame.margin_x,frame.margin_y,frame.rail,
              frame.center_x-frame.x,frame.center_y-frame.y))+')',None,None,None)
+
+    def schedule_layout_recovery():
+        nonlocal layout_probe,layout_probe_epoch,layout_probe_attempts
+        if not revealed:return # existing bounded startup probe owns startup
+        if layout_probe_epoch!=position.number:
+            layout_probe_epoch=position.number;layout_probe_attempts=0
+        if layout_probe or layout_probe_attempts>=6:return
+        def retry():
+            nonlocal layout_probe,layout_probe_epoch,layout_probe_attempts,retained_orb,drag,settle,regions,focus_regions
+            if not local_page(view.get_uri(),server.origin) or failure or (layout_ready and pin_verified and not position.waiting):
+                layout_probe=0;return False
+            if layout_probe_epoch!=position.number:
+                layout_probe_epoch=position.number;layout_probe_attempts=0
+            if layout_probe_attempts>=6:
+                # A renderer that never re-confirms cannot keep an old
+                # hit region or deferred gesture indefinitely.
+                if retained_orb:
+                    retained_orb=False;regions=focus_regions=();shape.set(xid)
+                drag=None;settle=False
+                layout_probe=0;return False
+            layout_probe_attempts+=1
+            if retained_orb and not exact_same_pin(position.frame):
+                retained_orb=False;regions=focus_regions=();shape.set(xid)
+                drag=None;settle=False
+            if position.waiting and position.frame is not None:
+                send_anchor(position.frame)
+            # Force the exact existing DOM report past its row dedup even
+            # if the first report was lost/rejected on a GTK resize.
+            view.run_javascript('window.__kwNativeReport?.()',None,None,None)
+            return True
+        layout_probe=GLib.timeout_add(90,retry)
+
+    def apply_frame(frame):
+        nonlocal layout_ready,regions,focus_regions,retained_orb
+        action=position.request(frame)
+        if action=='waiting':return False
+        if action in ('same','move'):return True
+        # Releasing a drag can flip the surrounding rail without changing
+        # the actual ball pin; retain ONLY that original first region.
+        # Never retain panel/button/bubble hits through a reflow.
+        retained_orb=layout_ready and pending_move is None and exact_same_pin(frame)
+        regions=regions[:1] if retained_orb else ()
+        layout_ready=False;focus_regions=()
+        shape.set(xid,regions,verified_scale) if retained_orb else shape.set(xid)
+        # A visible layout transaction never requests a native move. It
+        # pins the measured orb within the already confirmed carrier.
+        send_anchor(frame)
+        schedule_layout_recovery()
         return True
     def schedule_motion_check():
         nonlocal motion_poll,motion_deadline
@@ -603,7 +660,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             apply_frame(frame)
         finally:advancing=False
     def layout(manager,result):
-        nonlocal layout_ready,regions,focus_regions,orb_box,desired_center,desired_work,layout_frames,startup_stage,last_areas,pin_verified,drag,settle,pending_move
+        nonlocal layout_ready,regions,focus_regions,orb_box,desired_center,desired_work,layout_frames,startup_stage,last_areas,pin_verified,drag,settle,pending_move,retained_orb,verified_scale,layout_probe_attempts
         if not xid or not local_page(view.get_uri(),server.origin):return
         message=result.get_js_value().to_string()
         layout_frames=min(999,layout_frames+1)
@@ -614,8 +671,9 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         parsed=validated_linux_layout(message,position.number);a=view.get_allocation()
         if parsed is None or abs(a.width-parsed[0][0])>1 or abs(a.height-parsed[0][1])>1:
             startup_stage='invalid_layout' if parsed is None else 'allocation_mismatch'
-            regions=focus_regions=();layout_ready=False;shape.set(xid);return
-        data,focus,box=parsed;orb_box=box;last_areas=data[2]
+            retained_orb=False;regions=focus_regions=();layout_ready=False;pin_verified=False;shape.set(xid)
+            drag=None;settle=False;schedule_layout_recovery();return
+        data,focus,box=parsed;orb_box=box;last_areas=data[2];retained_orb=False
         was_waiting=position.waiting
         position.acknowledge(position.number)
         allocation=(a.width,a.height);ow,oh=box[2]-box[0],box[3]-box[1]
@@ -650,6 +708,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                     # Actual allocation can change across monitors. Never
                     # reuse a previous-sized region or pretend resize ACK.
                     layout_ready=False;pin_verified=False;regions=focus_regions=();shape.set(xid)
+                    drag=None;settle=False;schedule_layout_recovery()
                     if origin is None:return
                     if pending_move is not None:
                         if any(abs(a-b)>1 for a,b in zip(origin,pending_move)):return
@@ -666,8 +725,11 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                 elif origin is not None:position.frame=_observed_frame(origin,box,expected)
         startup_stage='layout_current' if pin_verified else 'pin_mismatch'
         regions=data[2];focus_regions=tuple(regions[i] for i in focus)
-        if revealed:shape.set(xid,regions,view.get_scale_factor())
+        verified_scale=view.get_scale_factor()
+        if revealed:shape.set(xid,regions,verified_scale)
         layout_ready=True
+        if pin_verified:layout_probe_attempts=0
+        else:schedule_layout_recovery()
         if revealed:advance_motion()
     def move(manager,result):
         nonlocal drag,desired_center,desired_work,last_drag,settle
@@ -680,8 +742,13 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             if not all(type(n) in (float,int) and math.isfinite(n) and abs(n)<=65535 for n in (x,y,cx,cy)):return
         except (TypeError,ValueError):return
         if op=='begin':
-            if (serial<=last_drag or not revealed or not layout_ready or not pin_verified or
-                    position.waiting or orb_box is None or not hits(cx,cy,regions[:1])):return
+            confirmed=layout_ready and pin_verified and not position.waiting
+            # Immediate second grab on a verified unchanged ball can be
+            # remembered during an exact same-pin reflow. advance_motion
+            # STILL waits for full current placement/layout confirmation.
+            stable_pending=retained_orb and position.waiting and exact_same_pin(position.frame)
+            if (serial<=last_drag or not revealed or not (confirmed or stable_pending) or
+                    orb_box is None or not hits(cx,cy,regions[:1])):return
             l,t,r,b=orb_box
             last_drag=serial;drag=(serial,(l+r)/2-cx,(t+b)/2-cy,False);settle=False
         elif drag is not None and serial==drag[0] and op=='end':
@@ -702,6 +769,10 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             drag=(*drag[:3],True)
             advance_motion()
     def configured(*_args):
+        nonlocal retained_orb,regions,focus_regions,drag,settle
+        if retained_orb and not exact_same_pin(position.frame):
+            retained_orb=False;regions=focus_regions=();shape.set(xid)
+            drag=None;settle=False;schedule_layout_recovery()
         if revealed:advance_motion()
         return False
     window.connect('configure-event',configured)
@@ -825,7 +896,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
              for n in (signal.SIGINT,signal.SIGTERM)]
     try:Gtk.main()
     finally:
-        for source in [timer,*signals,*([motion_poll] if motion_poll else [])]:
+        for source in [timer,*signals,*([motion_poll] if motion_poll else []),*([layout_probe] if layout_probe else [])]:
             if GLib.MainContext.default().find_source_by_id(source):GLib.source_remove(source)
         try:
             if risk_qa is not None:risk_qa.close()
