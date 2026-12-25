@@ -57,6 +57,21 @@ class InputShape:
         self.replace(self.display,xid,2,0,0,rects,len(rows),0,0) # ShapeInput, ShapeSet, Unsorted
         self.sync(self.display,0)
 
+    def input_rectangle_count(self, xid):
+        # Diagnostic only: query ShapeInput on our already-owned XID.
+        # The returned rectangle coordinates are never dereferenced.
+        if not self.display or type(xid) is not int or xid<=0:return None
+        try:
+            ext=C.CDLL('libXext.so.6');x=C.CDLL('libX11.so.6')
+            count,ordering=C.c_int(-1),C.c_int(0)
+            get=bind(ext,'XShapeGetRectangles',C.c_void_p,
+                     [C.c_void_p,C.c_ulong,C.c_int,C.POINTER(C.c_int),C.POINTER(C.c_int)])
+            free=bind(x,'XFree',C.c_int,[C.c_void_p])
+            ptr=get(self.display,xid,2,C.byref(count),C.byref(ordering))
+            if ptr:free(ptr)
+            return count.value if 0<=count.value<=65535 else None
+        except (OSError,AttributeError,TypeError,ValueError):return None
+
     def close(self):
         if self.display:
             self.close_display(self.display); self.display = None

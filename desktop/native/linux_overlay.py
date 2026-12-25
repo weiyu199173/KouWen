@@ -389,14 +389,18 @@ SCRIPT = "(() => { 'use strict';\n let placement=0;\n" + r"""
 })();"""
 
 
-def scoped_script(origin):
+def scoped_script(origin,hit_diagnostics=False):
     # WebKitGTK's extension-style URL patterns do not reliably match an
     # explicit ephemeral port. Use the real top document's origin (port
     # included) before attaching even an observer or a pointer listener.
     if not local_origin(origin):
         raise ValueError('not the current loopback Host')
+    body=SCRIPT
+    if hit_diagnostics:
+        from .orb_hit_diagnostics import WEB_SCRIPT
+        body+="\n"+WEB_SCRIPT
     return ("if(window===window.top && location.origin===" + json.dumps(origin) +
-            " && location.pathname==='/' && !location.search) {\n" + SCRIPT + "\n}")
+            " && location.pathname==='/' && !location.search) {\n" + body + "\n}")
 
 
 def prepare_startup():
@@ -516,6 +520,53 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     mute_voice=bind_voice_lifecycle(getattr(server,"core",None),window,view,Web.LoadEvent.STARTED)
     if risk_qa is not None:risk_qa.bind(server,window,view,GLib)
     shape=InputShape(disp.get_name());xid=None;drag=None;layout_ready=False;regions=();focus_regions=();failure=[]
+    # This object is only installed by the explicit, read-only native
+    # preview CLI; default/production servers have no diagnostic hook.
+    probe=getattr(server,'orb_hit_diagnostics',None)
+    if probe is not None:
+        from .orb_hit_diagnostics import HitDiagnostics
+        if type(probe) is not HitDiagnostics:probe=None
+    probe_timer=0;probe_frame_clock=None;probe_frame_handler=0
+    if probe is not None:
+        probe.bind_gtk(window,'window',Gdk)
+        probe.bind_gtk(view,'view',Gdk)
+
+    def note_hit(kind):
+        if probe is not None:probe.record(kind)
+
+    def set_shape(areas=(),scale=1):
+        shape.set(xid,areas,scale)
+        if probe is None or not probe.active():return
+        # Compare the exact XShape pixel raster, not changing DOM rows
+        # or stored screen points. Signature is private/ephemeral only.
+        from .x11_pet_shape import spans
+        signature=hash(tuple(tuple(row) for row in spans(areas,scale)))
+        if probe.shape_set(signature,len(areas),scale) and (revealed or bool(areas)):
+            try:
+                window.queue_draw() # exactly one own-window redraw, optional A/B
+                probe.record('own_redraw_requested')
+            except (RuntimeError,AttributeError):probe.record('own_redraw_unavailable')
+
+    def report_hit(final=False):
+        nonlocal probe_frame_handler
+        if probe is None:return False
+        rectangles=scale=above=None
+        try:
+            # Read only our own still-live native carrier, not root
+            # pointer position, contents, external XID or app identity.
+            if xid and local_page(view.get_uri(),server.origin) and not native.is_destroyed():
+                scale=view.get_scale_factor();above=bool(native.get_state()&Gdk.WindowState.ABOVE)
+                if probe.active() and not final:rectangles=shape.input_rectangle_count(xid)
+        except (AttributeError,RuntimeError,TypeError,ValueError,NameError):pass
+        keep=probe.sample(rectangles=rectangles,scale=scale,above=above,
+            revealed=revealed,layout_ready=layout_ready,pin_verified=pin_verified,
+            waiting=position.waiting,retained=retained_orb,drag=drag is not None,final=final)
+        if not keep and probe_frame_clock is not None and probe_frame_handler:
+            try:probe_frame_clock.disconnect(probe_frame_handler)
+            except (RuntimeError,AttributeError):pass
+            probe_frame_handler=0
+        return keep
+
     position=PlacementEpoch();orb_box=None;desired_center=None;desired_work=work_tuple(work);revealed=False
     last_areas=();last_drag=0;settle=False;pin_verified=False
     retained_orb=False;verified_scale=None
@@ -577,12 +628,12 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                 # A renderer that never re-confirms cannot keep an old
                 # hit region or deferred gesture indefinitely.
                 if retained_orb:
-                    retained_orb=False;regions=focus_regions=();shape.set(xid)
+                    retained_orb=False;regions=focus_regions=();set_shape()
                 drag=None;settle=False
                 layout_probe=0;return False
             layout_probe_attempts+=1
             if retained_orb and not exact_same_pin(position.frame):
-                retained_orb=False;regions=focus_regions=();shape.set(xid)
+                retained_orb=False;regions=focus_regions=();set_shape()
                 drag=None;settle=False
             if position.waiting and position.frame is not None:
                 send_anchor(position.frame)
@@ -603,7 +654,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         retained_orb=layout_ready and pending_move is None and exact_same_pin(frame)
         regions=regions[:1] if retained_orb else ()
         layout_ready=False;focus_regions=()
-        shape.set(xid,regions,verified_scale) if retained_orb else shape.set(xid)
+        set_shape(regions,verified_scale) if retained_orb else set_shape()
         # A visible layout transaction never requests a native move. It
         # pins the measured orb within the already confirmed carrier.
         send_anchor(frame)
@@ -666,12 +717,14 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         layout_frames=min(999,layout_frames+1)
         try:
             raw=json.loads(message)
-            if not isinstance(raw,dict) or raw.get('placement')!=position.number:return
-        except (ValueError,TypeError):return
+            if not isinstance(raw,dict) or raw.get('placement')!=position.number:
+                note_hit('layout_old');return
+        except (ValueError,TypeError):note_hit('layout_invalid');return
         parsed=validated_linux_layout(message,position.number);a=view.get_allocation()
         if parsed is None or abs(a.width-parsed[0][0])>1 or abs(a.height-parsed[0][1])>1:
             startup_stage='invalid_layout' if parsed is None else 'allocation_mismatch'
-            retained_orb=False;regions=focus_regions=();layout_ready=False;pin_verified=False;shape.set(xid)
+            note_hit('layout_invalid' if parsed is None else 'layout_size_mismatch')
+            retained_orb=False;regions=focus_regions=();layout_ready=False;pin_verified=False;set_shape()
             drag=None;settle=False;schedule_layout_recovery();return
         data,focus,box=parsed
         # A current report can race ahead of the configure/recovery
@@ -680,7 +733,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         # deferred gesture. A fresh valid region is not proof that a
         # gesture accepted against different coordinates remains valid.
         if retained_orb and (tuple(box)!=tuple(orb_box) or not exact_same_pin(position.frame)):
-            drag=None;settle=False;regions=focus_regions=();shape.set(xid)
+            drag=None;settle=False;regions=focus_regions=();set_shape()
         orb_box=box;last_areas=data[2];retained_orb=False
         was_waiting=position.waiting
         position.acknowledge(position.number)
@@ -715,7 +768,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                 if allocation!=(expected.width,expected.height):
                     # Actual allocation can change across monitors. Never
                     # reuse a previous-sized region or pretend resize ACK.
-                    layout_ready=False;pin_verified=False;regions=focus_regions=();shape.set(xid)
+                    layout_ready=False;pin_verified=False;regions=focus_regions=();set_shape()
                     drag=None;settle=False;schedule_layout_recovery()
                     if origin is None:return
                     if pending_move is not None:
@@ -732,63 +785,84 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                     drag=None;settle=False
                 elif origin is not None:position.frame=_observed_frame(origin,box,expected)
         startup_stage='layout_current' if pin_verified else 'pin_mismatch'
+        note_hit('layout_current' if pin_verified else 'layout_pin_mismatch')
         regions=data[2];focus_regions=tuple(regions[i] for i in focus)
         verified_scale=view.get_scale_factor()
-        if revealed:shape.set(xid,regions,verified_scale)
+        if revealed:set_shape(regions,verified_scale)
         layout_ready=True
         if pin_verified:layout_probe_attempts=0
         else:schedule_layout_recovery()
         if revealed:advance_motion()
     def move(manager,result):
         nonlocal drag,desired_center,desired_work,last_drag,settle
-        if not xid or not local_page(view.get_uri(),server.origin):return
+        if not xid or not local_page(view.get_uri(),server.origin):
+            note_hit('native_message_rejected');return
         try:
             s=result.get_js_value().to_string()
-            if len(s)>180:return
+            if len(s)>180:note_hit('native_message_rejected');return
             op,serial,x,y,cx,cy=json.loads(s)
-            if type(serial) is not int or not 0<serial<2**53:return
-            if not all(type(n) in (float,int) and math.isfinite(n) and abs(n)<=65535 for n in (x,y,cx,cy)):return
-        except (TypeError,ValueError):return
+            if type(serial) is not int or not 0<serial<2**53:note_hit('native_message_rejected');return
+            if not all(type(n) in (float,int) and math.isfinite(n) and abs(n)<=65535 for n in (x,y,cx,cy)):
+                note_hit('native_message_rejected');return
+        except (TypeError,ValueError):note_hit('native_message_rejected');return
         if op=='begin':
             confirmed=layout_ready and pin_verified and not position.waiting
             # Immediate second grab on a verified unchanged ball can be
             # remembered during an exact same-pin reflow. advance_motion
             # STILL waits for full current placement/layout confirmation.
             stable_pending=retained_orb and position.waiting and exact_same_pin(position.frame)
-            if (serial<=last_drag or not revealed or not (confirmed or stable_pending) or
-                    orb_box is None or not hits(cx,cy,regions[:1])):return
+            if serial<=last_drag:note_hit('native_begin_old_serial');return
+            if not revealed:note_hit('native_begin_not_revealed');return
+            if not (confirmed or stable_pending):
+                note_hit('native_begin_pin_unknown' if not pin_verified else
+                         'native_begin_waiting' if position.waiting else 'native_begin_layout_unknown');return
+            if orb_box is None or not hits(cx,cy,regions[:1]):note_hit('native_begin_outside_orb');return
             l,t,r,b=orb_box
             last_drag=serial;drag=(serial,(l+r)/2-cx,(t+b)/2-cy,False);settle=False
+            note_hit('native_begin_deferred' if stable_pending else 'native_begin_accepted')
         elif drag is not None and serial==drag[0] and op=='end':
+            note_hit('native_end_accepted')
             moved=drag[3];drag=None
             if moved:settle=True;advance_motion()
         elif op=='move' and drag is not None and serial==drag[0] and orb_box is not None:
             try:
                 ptr=disp.get_default_seat().get_pointer();ptr_screen,px,py=ptr.get_position()
-                if ptr_screen!=screen:return
+                if ptr_screen!=screen:note_hit('native_move_unavailable');return
                 monitor_now=disp.get_monitor_at_point(px,py)
-                if monitor_now is None:return
+                if monitor_now is None:note_hit('native_move_unavailable');return
                 candidate_work=work_tuple(monitor_now.get_workarea())
                 candidate_center=(px+drag[1],py+drag[2])
                 a=view.get_allocation()
-                if carrier_motion(candidate_work,candidate_center,orb_box,(a.width,a.height)) is None:return
-            except (AttributeError,TypeError,ValueError,RuntimeError):return
+                if carrier_motion(candidate_work,candidate_center,orb_box,(a.width,a.height)) is None:
+                    note_hit('native_move_unavailable');return
+            except (AttributeError,TypeError,ValueError,RuntimeError):note_hit('native_move_unavailable');return
             desired_work,desired_center=candidate_work,candidate_center
             drag=(*drag[:3],True)
+            note_hit('native_move_accepted')
             advance_motion()
+        elif op=='move':note_hit('native_move_no_gesture')
+        elif op=='end':note_hit('native_end_no_gesture')
+        else:note_hit('native_message_rejected')
     def configured(*_args):
         nonlocal retained_orb,regions,focus_regions,drag,settle
         if retained_orb and not exact_same_pin(position.frame):
-            retained_orb=False;regions=focus_regions=();shape.set(xid)
+            retained_orb=False;regions=focus_regions=();set_shape()
             drag=None;settle=False;schedule_layout_recovery()
         if revealed:advance_motion()
         return False
     window.connect('configure-event',configured)
     for handler,callback in [('xukongOverlayLayout',layout),('xukongPetMove',move)]:
         mgr.connect('script-message-received::'+handler,callback);mgr.register_script_message_handler(handler)
+    if probe is not None:
+        def hit_message(manager,result):
+            if local_page(view.get_uri(),server.origin) and probe.active():
+                try:probe.web_message(result.get_js_value().to_string())
+                except (RuntimeError,AttributeError,TypeError):pass
+        mgr.connect('script-message-received::xukongOrbHitDiagnostic',hit_message)
+        mgr.register_script_message_handler('xukongOrbHitDiagnostic')
     mgr.add_style_sheet(Web.UserStyleSheet.new(ANCHOR_STYLE,Web.UserContentInjectedFrames.TOP_FRAME,
         Web.UserStyleLevel.USER,['http://127.0.0.1/*'],None))
-    mgr.add_script(Web.UserScript.new(scoped_script(server.origin),Web.UserContentInjectedFrames.TOP_FRAME,
+    mgr.add_script(Web.UserScript.new(scoped_script(server.origin,probe is not None),Web.UserContentInjectedFrames.TOP_FRAME,
         Web.UserScriptInjectionTime.END,['http://127.0.0.1/*'],None))
     # A mapped transparent utility window must not take the user's keyboard.
     # Mutter/XWayland may also decline implicit focus on a normal click. Use
@@ -861,11 +935,17 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     view.connect('web-process-terminated',lambda *_:fail('桌宠界面进程已退出，请手动重新打开。'))
     window.connect('destroy',lambda *_: Gtk.main_quit() if Gtk.main_level() else None)
     window.add(view);window.realize();native=window.get_window()
-    disp.sync();xid=native.get_xid();shape.set(xid) # initially click-through, even while loading
+    if probe is not None:
+        try:
+            probe_frame_clock=native.get_frame_clock()
+            if probe_frame_clock is not None:
+                probe_frame_handler=probe_frame_clock.connect('after-paint',lambda *_:probe.record('own_after_paint'))
+        except (RuntimeError,AttributeError,TypeError):pass
+    disp.sync();xid=native.get_xid();set_shape() # initially click-through, even while loading
     window.show_all();view.load_uri(server.origin+'/#'+server.token)
     since=time.monotonic()
     def check():
-        nonlocal revealed,last_probe,probes
+        nonlocal revealed,last_probe,probes,probe_timer
         # Wait for an actual WM state and bounded interaction regions, rather
         # than claiming set_keep_above() or an ordinary rectangular webview is enough.
         above=bool(native.get_state() & Gdk.WindowState.ABOVE)
@@ -878,7 +958,9 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                 # Initial focus is still disabled; expose only the first
                 # actual centered orb with its own confirmed shaped region.
                 if abs(x+(ol+or_)/2-(l+w/2))<=2 and abs(y+(ot+ob)/2-(t+h/2))<=2:
-                    window.set_opacity(1);shape.set(xid,regions,view.get_scale_factor());revealed=True;return False
+                    window.set_opacity(1);set_shape(regions,view.get_scale_factor());revealed=True
+                    if probe is not None and report_hit():probe_timer=GLib.timeout_add(2000,report_hit)
+                    return False
         now=time.monotonic()
         if now-since<12:
             # Bounded local startup probes: never a model, audio, screenshot or
@@ -904,8 +986,9 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
              for n in (signal.SIGINT,signal.SIGTERM)]
     try:Gtk.main()
     finally:
-        for source in [timer,*signals,*([motion_poll] if motion_poll else []),*([layout_probe] if layout_probe else [])]:
+        for source in [timer,*signals,*([motion_poll] if motion_poll else []),*([layout_probe] if layout_probe else []),*([probe_timer] if probe_timer else [])]:
             if GLib.MainContext.default().find_source_by_id(source):GLib.source_remove(source)
+        if probe is not None:report_hit(final=True)
         try:
             if risk_qa is not None:risk_qa.close()
         finally:
