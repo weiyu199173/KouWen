@@ -144,15 +144,15 @@ class OrbAnchor(unittest.TestCase):
         # rAF deliberately never runs: startup and placement must still report.
         import subprocess
         pre=r'''
-const posted=[], props={right:'14px',bottom:'10px'};
+const posted=[], props={right:'14px',bottom:'10px'},shift=[0,0];
 const dock={style:{setProperty(k,v){props[k]=v}}};
-const orb={id:'summon',hidden:false,closest:()=>null,dataset:{},
+const orb={id:'summon',hidden:false,closest:()=>null,dataset:{},style:{setProperty(k,v){if(k==='transform'){const nums=v.match(/-?[0-9.]+/g).map(Number);shift[0]=nums[0];shift[1]=nums[1]}}},
   addEventListener(){},getBoundingClientRect(){
     const r=props.right==='auto'?null:Number.parseFloat(props.right);
     const b=props.bottom==='auto'?null:Number.parseFloat(props.bottom);
     const left=r===null?Number.parseFloat(props.left):388-r-98;
     const top=b===null?Number.parseFloat(props.top):540-b-96;
-    return {left,top,right:left+98,bottom:top+96};
+    return {left:left+shift[0],top:top+shift[1],right:left+98+shift[0],bottom:top+96+shift[1]};
   }};
 globalThis.window=globalThis;globalThis.innerWidth=388;globalThis.innerHeight=540;
 globalThis.visualViewport={scale:1,addEventListener(){}};
@@ -166,9 +166,9 @@ globalThis.webkit={messageHandlers:{xukongOverlayLayout:{postMessage(s){posted.p
 '''
         post=r'''
 if(posted.length!==1)throw Error('No initial synchronous layout');
-window.__kwNativeAnchor(1,'right','bottom',8,56,340);
+window.__kwNativeAnchor(1,'right','bottom',8,56,340,331,436);
 if(posted.length!==2||document.body.dataset.kwRail!=='340')throw Error('No anchor synchronous layout');
-window.__kwNativeAnchor(1,'left','top',8,8,340);
+window.__kwNativeAnchor(1,'left','top',8,8,340,60,60);
 if(posted.length!==2)throw Error('Stale native anchor was reapplied');
 console.log(JSON.stringify(posted.map(JSON.parse)));
 '''
