@@ -72,6 +72,31 @@ class InputShape:
             return count.value if 0<=count.value<=65535 else None
         except (OSError,AttributeError,TypeError,ValueError):return None
 
+    def own_region_rows(self, xid):
+        # Explicit scale-one GDK A/B verification only. The caller has already
+        # rechecked the same live own GdkWindow/XID; these private rectangles
+        # are compared in memory, never returned via a diagnostic or Host.
+        if not self.display or type(xid) is not int or xid<=0:
+            raise RuntimeError('own input shape unavailable')
+        ext=C.CDLL('libXext.so.6');x=C.CDLL('libX11.so.6')
+        count,ordering=C.c_int(-1),C.c_int(0)
+        get=bind(ext,'XShapeGetRectangles',C.POINTER(Rect),
+                 [C.c_void_p,C.c_ulong,C.c_int,C.POINTER(C.c_int),C.POINTER(C.c_int)])
+        free=bind(x,'XFree',C.c_int,[C.c_void_p])
+        ptr=get(self.display,xid,2,C.byref(count),C.byref(ordering))
+        try:
+            if not 0<=count.value<=65535 or (count.value and not ptr):
+                raise RuntimeError('own input shape unconfirmed')
+            rows=[]
+            for i in range(count.value):
+                r=ptr[i]
+                if not (0<=r.x<r.x+r.w<=4096 and 0<=r.y<r.y+r.h<=4096):
+                    raise RuntimeError('own input shape out of bounds')
+                rows.append((r.x,r.y,r.w,r.h))
+            return rows
+        finally:
+            if ptr:free(ptr)
+
     def close(self):
         if self.display:
             self.close_display(self.display); self.display = None

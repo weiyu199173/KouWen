@@ -259,18 +259,24 @@ def main():
     p.add_argument("--sample-seconds",type=int,default=0)
     p.add_argument("--hit-diagnostics",action="store_true",help="90-second own-window fixed count-only hit diagnostic; no screen or coordinates")
     p.add_argument("--hit-diagnostics-redraw",action="store_true",help="A/B one own queue_draw per changed input raster, diagnostic only")
+    p.add_argument("--hit-diagnostics-gdk-region",action="store_true",help="Separate scale-one GDK input-region A/B, no redraw or device operation")
     p.add_argument("--motion-demo",action="store_true",help="Explicit visual-only authored animation sequence; no tasks, source or operation")
     p.add_argument("--glass-sample",action="store_true",help="Show one clearly labeled local material sample, not a task")
     args=p.parse_args()
     if (not args.confirmed_read_only_orb_preview or
         (args.renderer=="three")!=(args.three_archive is not None) or
-        args.hit_diagnostics_redraw and not args.hit_diagnostics):return 2
+        args.hit_diagnostics_redraw and not args.hit_diagnostics or
+        args.hit_diagnostics_gdk_region and (not args.hit_diagnostics or args.hit_diagnostics_redraw)):return 2
     try:
         # Verify all bytes before native GUI startup. No network or real
         # profiles even when the explicit flag or upstream asset is invalid.
         assets=preview_assets(args.renderer,args.three_archive,args.warmup_seconds,args.sample_seconds,args.glass_sample,args.palette,args.optical_edge,args.motion_demo)
         runner=prepare_startup()
-    except (OSError,ValueError,RuntimeError,tarfile.TarError,KeyError):
+        gdk_trial=None
+        if args.hit_diagnostics_gdk_region:
+            from desktop.native.gdk_input_region_trial import prepare
+            gdk_trial=prepare()
+    except (OSError,ValueError,RuntimeError,tarfile.TarError,KeyError,ImportError,AttributeError):
         print("原生外观预览无法安全开启；未启设备或真实任务。",file=sys.stderr)
         return 2
     with TemporaryDirectory(prefix="kw-native-orb-visual-") as tmp:
@@ -282,6 +288,9 @@ def main():
             if args.hit_diagnostics:
                 from desktop.native.orb_hit_diagnostics import HitDiagnostics
                 server.orb_hit_diagnostics=HitDiagnostics(args.hit_diagnostics_redraw)
+                if gdk_trial is not None:
+                    gdk_trial.authorize(server);server._orb_hit_gdk_region=gdk_trial
+                    print('{"kind":"orb_hit_backend","backend":"gdk-region","scaleLimit":1}',flush=True)
             print("独立动画演示：仅程序化样态、无真实任务或语音，右键退出。" if args.motion_demo else
                   "独立原生外观预览：所有真实命令关闭，右键退出。",flush=True)
             serve_native(server,runner)

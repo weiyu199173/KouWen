@@ -474,6 +474,15 @@ def bind_voice_lifecycle(core, window, view, load_started):
 def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     if not local_origin(server.origin) or not KEY.fullmatch(server.token):
         raise RuntimeError('本机桌宠会话无效。')
+    gdk_trial=getattr(server,'_orb_hit_gdk_region',None)
+    if gdk_trial is not None:
+        from .gdk_input_region_trial import GdkRegionTrial
+        from .orb_hit_diagnostics import HitDiagnostics
+        probe_check=getattr(server,'orb_hit_diagnostics',None)
+        if (type(gdk_trial) is not GdkRegionTrial or gdk_trial.server is not server
+                or type(probe_check) is not HitDiagnostics or probe_check.redraw
+                or getattr(server,'_native_risk_card_qa',None) is not None):
+            raise RuntimeError('GDK 点击区域独立演练配置无效。')
     risk_qa=getattr(server,"_native_risk_card_qa",None)
     if risk_qa is not None:
         from desktop.qa.native_risk_card_support import RiskCardQA
@@ -535,8 +544,14 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         if probe is not None:probe.record(kind)
 
     def set_shape(areas=(),scale=1):
-        shape.set(xid,areas,scale)
-        if probe is None or not probe.active():return
+        if gdk_trial is None:shape.set(xid,areas,scale)
+        else:
+            if failure:return False
+            try:gdk_trial.set(areas,scale)
+            except (RuntimeError,AttributeError,TypeError,ValueError,OSError):
+                gdk_trial.retire()
+                return fail('GDK 点击区域未核实，已关闭独立预览；未切换后端。')
+        if probe is None or not probe.active():return True
         # Compare the exact XShape pixel raster, not changing DOM rows
         # or stored screen points. Signature is private/ephemeral only.
         from .x11_pet_shape import spans
@@ -546,6 +561,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                 window.queue_draw() # exactly one own-window redraw, optional A/B
                 probe.record('own_redraw_requested')
             except (RuntimeError,AttributeError):probe.record('own_redraw_unavailable')
+        return True
 
     def report_hit(final=False):
         nonlocal probe_frame_handler,probe_stop_sent
@@ -635,12 +651,14 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                 # A renderer that never re-confirms cannot keep an old
                 # hit region or deferred gesture indefinitely.
                 if retained_orb:
-                    retained_orb=False;regions=focus_regions=();set_shape()
+                    retained_orb=False;regions=focus_regions=()
+                    if not set_shape():return False
                 drag=None;settle=False
                 layout_probe=0;return False
             layout_probe_attempts+=1
             if retained_orb and not exact_same_pin(position.frame):
-                retained_orb=False;regions=focus_regions=();set_shape()
+                retained_orb=False;regions=focus_regions=()
+                if not set_shape():return False
                 drag=None;settle=False
             if position.waiting and position.frame is not None:
                 send_anchor(position.frame)
@@ -661,7 +679,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         retained_orb=layout_ready and pending_move is None and exact_same_pin(frame)
         regions=regions[:1] if retained_orb else ()
         layout_ready=False;focus_regions=()
-        set_shape(regions,verified_scale) if retained_orb else set_shape()
+        if not (set_shape(regions,verified_scale) if retained_orb else set_shape()):return False
         # A visible layout transaction never requests a native move. It
         # pins the measured orb within the already confirmed carrier.
         send_anchor(frame)
@@ -731,7 +749,8 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         if parsed is None or abs(a.width-parsed[0][0])>1 or abs(a.height-parsed[0][1])>1:
             startup_stage='invalid_layout' if parsed is None else 'allocation_mismatch'
             note_hit('layout_invalid' if parsed is None else 'layout_size_mismatch')
-            retained_orb=False;regions=focus_regions=();layout_ready=False;pin_verified=False;set_shape()
+            retained_orb=False;regions=focus_regions=();layout_ready=False;pin_verified=False
+            if not set_shape():return
             drag=None;settle=False;schedule_layout_recovery();return
         data,focus,box=parsed
         # A current report can race ahead of the configure/recovery
@@ -740,7 +759,8 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         # deferred gesture. A fresh valid region is not proof that a
         # gesture accepted against different coordinates remains valid.
         if retained_orb and (tuple(box)!=tuple(orb_box) or not exact_same_pin(position.frame)):
-            drag=None;settle=False;regions=focus_regions=();set_shape()
+            drag=None;settle=False;regions=focus_regions=()
+            if not set_shape():return
         orb_box=box;last_areas=data[2];retained_orb=False
         was_waiting=position.waiting
         position.acknowledge(position.number)
@@ -775,7 +795,8 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                 if allocation!=(expected.width,expected.height):
                     # Actual allocation can change across monitors. Never
                     # reuse a previous-sized region or pretend resize ACK.
-                    layout_ready=False;pin_verified=False;regions=focus_regions=();set_shape()
+                    layout_ready=False;pin_verified=False;regions=focus_regions=()
+                    if not set_shape():return
                     drag=None;settle=False;schedule_layout_recovery()
                     if origin is None:return
                     if pending_move is not None:
@@ -795,7 +816,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         note_hit('layout_current' if pin_verified else 'layout_pin_mismatch')
         regions=data[2];focus_regions=tuple(regions[i] for i in focus)
         verified_scale=view.get_scale_factor()
-        if revealed:set_shape(regions,verified_scale)
+        if revealed and not set_shape(regions,verified_scale):return
         layout_ready=True
         if pin_verified:layout_probe_attempts=0
         else:schedule_layout_recovery()
@@ -853,7 +874,8 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     def configured(*_args):
         nonlocal retained_orb,regions,focus_regions,drag,settle
         if retained_orb and not exact_same_pin(position.frame):
-            retained_orb=False;regions=focus_regions=();set_shape()
+            retained_orb=False;regions=focus_regions=()
+            if not set_shape():return False
             drag=None;settle=False;schedule_layout_recovery()
         if revealed:advance_motion()
         return False
@@ -948,8 +970,31 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             if probe_frame_clock is not None:
                 probe_frame_handler=probe_frame_clock.connect('after-paint',lambda *_:probe.record('own_after_paint'))
         except (RuntimeError,AttributeError,TypeError):pass
-    disp.sync();xid=native.get_xid();set_shape() # initially click-through, even while loading
+    disp.sync();xid=native.get_xid()
+    if gdk_trial is not None:
+        # Bind only the original own freshly realized top-level; no caller
+        # can supply a target XID. This mode is separate from redraw.
+        try:gdk_trial.bind(server,window,view,native,disp,xid,shape.own_region_rows)
+        except (RuntimeError,AttributeError,TypeError,ValueError,OSError):
+            fail('GDK 点击区域所属原生窗口未核实，已关闭独立预览。')
+        def scale_changed(*_):
+            if failure:return
+            # A scale change is outside this scale-one trial. Use the
+            # existing empty region + fail-closed path; never reuse a
+            # previous scale or switch to the direct Xext writer.
+            try:unit=gdk_trial.unit_scale(gdk_trial._owner_pointer())
+            except (RuntimeError,AttributeError,TypeError,ValueError,OSError):unit=False
+            if not unit:set_shape((),0)
+        window.connect('notify::scale-factor',scale_changed)
+        view.connect('notify::scale-factor',scale_changed)
+    if failure or not set_shape(): # initially click-through, even while loading
+        if gdk_trial is not None:gdk_trial.retire()
+        shape.close();Gtk.StyleContext.remove_provider_for_screen(screen,css)
+        if probe is not None:probe.detach_gtk()
+        window.destroy()
+        raise RuntimeError(failure[0])
     window.show_all();view.load_uri(server.origin+'/#'+server.token)
+
     since=time.monotonic()
     def check():
         nonlocal revealed,last_probe,probes,probe_timer
@@ -965,7 +1010,10 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                 # Initial focus is still disabled; expose only the first
                 # actual centered orb with its own confirmed shaped region.
                 if abs(x+(ol+or_)/2-(l+w/2))<=2 and abs(y+(ot+ob)/2-(t+h/2))<=2:
-                    window.set_opacity(1);set_shape(regions,view.get_scale_factor());revealed=True
+                    if gdk_trial is None:window.set_opacity(1)
+                    if not set_shape(regions,view.get_scale_factor()):return False
+                    if gdk_trial is not None:window.set_opacity(1)
+                    revealed=True
                     if probe is not None and report_hit():probe_timer=GLib.timeout_add(2000,report_hit)
                     return False
         now=time.monotonic()
@@ -999,6 +1047,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         try:
             if risk_qa is not None:risk_qa.close()
         finally:
+            if gdk_trial is not None:gdk_trial.retire()
             shape.close();Gtk.StyleContext.remove_provider_for_screen(screen,css)
             window.destroy()
     if failure:raise RuntimeError(failure[0])
