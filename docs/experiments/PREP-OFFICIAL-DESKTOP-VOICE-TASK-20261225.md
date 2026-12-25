@@ -72,3 +72,12 @@ node desktop/qa/official_voice_peer_fixture.mjs \
   <无peer图中companion/package.json>
 ```
 固定受控WAV及自有127一POST，不读真实音频，非真实官会话/业务任务。
+
+### 本人机完整私有 Unix 前置已验（2026-12-25，软件替身）
+
+主控在本人 Linux 真机按精确 04b0f9270c872eeb9b94bc83e704f0cf61e4c0be 执行上述 `OfficialVoiceUnixPair`。直接从该机器已有、此前 SHA512 核定的原官 0.4.0-alpha.1 AppImage 公开 ASAR 模块解包，三核心 actual lib SHA256 与上节逐一一致；未重新下载官整包、未访问个人配置/Key/会话。实际 **2/2，通过 4.598s**，补齐此前云 AF_UNIX 禁止导致的两项跳过：
+
+- 实际原 synthetic Capture/完整 VAD 源 → 真正私有 Unix pair（实际 SO_PEERCRED、原任务签名和归属）→ 原官 ASR 代码、自有 localhost 合成收件/转写 → 原 Host 实际 voice task、原 SQLite、known 源释放 → 同 pair 合成官 session/answer 回执。
+- 受控 ASR 撤回导致本地退源、无新原 Host/模型任务。不重试、不出现真实外部 ASR/Messages API 请求。
+
+测试时用户正常原官 App 保持运行，旧视觉只读样板独立；本人已在原官界面启用现成 Voice Input 及朗读（并非本次真人录音/朗读验收）。测试无需操作真麦、屏幕、指针/键盘或用户真实语料，个人官 profile 未安装新 Preview.6。**实际正式同官 session/controller、真实外部语音 ASR 与模型完整任务仍未验。** 下一步只在本人正常退出既有官App后，以该原配置官方离线安装器升级 Preview.6、只读 module preflight；任何真实原音须由本人新的明确范围许可并亲自开麦，保持原一条自由句、1 ASR/1文字委托边界。此实机软件证据不代表待命唤醒、改口、视操或 R7。
