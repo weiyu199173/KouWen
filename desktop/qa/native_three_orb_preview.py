@@ -73,6 +73,45 @@ class OrbVisualHost(Host):
     def command(self,payload):raise AssertionError("Read-only visual preview")
 
 
+def preview_controls(source):
+    """Exact, QA-only affordance changes. Production pet.js is untouched.
+
+    Original DOM compatibility ids remain but the absent workbench shortcut
+    is always hidden, disabled and out of the native hit regions. The
+    visual keyboard accepts local typing only, never a model submission.
+    """
+    def replace_one(before,after):
+        nonlocal source
+        if source.count(before)!=1:raise ValueError("Unexpected original preview controls")
+        source=source.replace(before,after,1)
+
+    replace_one("officialTextPreview===false?'本轮试验已使用':'输入内容':","'输入内容':")
+    replace_one("本轮仅可直接提交一条文字给已登录的官方 DSH，最多1024输出 token（不是费用硬上限）；不录音、不看屏、不操作电脑。",
+                "仅外观预览，发送未开启。")
+    replace_one("    $('pet-tasks').hidden=localRecognition||(plainRealMode?!shortcuts:!shortcuts&&!queuedBriefs&&!stopVisible);",
+                "    $('pet-tasks').hidden=true;$('pet-tasks').disabled=true;")
+    replace_one("    const taskName=plainRealMode?(officialWorkbenchAvailable?'打开官方工作台':'工作台（请手动切换）'):'任务面板';",
+                "    const taskName='';tasks.setAttribute('aria-hidden','true');")
+    replace_one("    put('pet-task-count',plainRealMode?'工作台':(queuedBriefs?('任务 '+queuedBriefs):'任务'));",
+                "    put('pet-task-count','');$('voice').disabled=true;")
+    start="    $('pet-tasks').onclick=e=>{if(e.isTrusted){"
+    end="    $('keyboard-close').onclick=e=>"
+    if source.count(start)!=1 or source.count(end)!=1:raise ValueError("Unexpected task shortcut")
+    i,j=source.index(start),source.index(end)
+    if j<=i:raise ValueError("Unexpected task shortcut")
+    source=source[:i]+"    $('pet-tasks').onclick=()=>{};\n"+source[j:]
+    # The old native context-menu may call openTasks/open() in the read-only
+    # visual study. Do not manufacture a manual-switch prompt for this.
+    replace_one("      notice('请手动切换到官方工作台查看会话。');return;","      return;")
+    replace_one("    if(card.plainText){notice('请手动切换到官方工作台查看会话。');return;}","    if(card.plainText)return;")
+    start="  micButton.onclick=e=>{"
+    end="  function requestVoiceCapture() {"
+    if source.count(start)!=1 or source.count(end)!=1:raise ValueError("Unexpected mic shortcut")
+    i,j=source.index(start),source.index(end)
+    if j<=i:raise ValueError("Unexpected mic shortcut")
+    source=source[:i]+"  micButton.onclick=()=>{};\n"+source[j:]
+    return source
+
 def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False):
     if renderer not in {"three","canvas2d"} or type(glass_sample) is not bool:raise ValueError("Unknown renderer")
     if (type(warmup) is not int or type(sample) is not int or
@@ -93,7 +132,8 @@ def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False):
     end=" setOrbData('referencePose',key);"
     if layer.count(stem)!=1 or layer.count(end)!=1:raise ValueError("Unexpected original layer")
     layer=layer.replace(stem,stem+"\n window.__kwOrbPreviewMetrics?.callback();").replace(end,end+"\n window.__kwOrbPreviewMetrics?.layerDraw();")
-    resources={"/":(html.encode(),"text/html"),"/layered-orb.js":(layer.encode(),"text/javascript")}
+    resources={"/":(html.encode(),"text/html"),"/layered-orb.js":(layer.encode(),"text/javascript"),
+               "/pet.js":(preview_controls((WEB/"pet.js").read_text()).encode(),"text/javascript")}
     for url,(name,kind) in PREVIEW_ASSETS.items():
         if name=="three-orb-glass-sample.js" and not glass_sample:continue
         if renderer=="canvas2d" and name.startswith("three-orb-") and name.endswith(".mjs"):continue

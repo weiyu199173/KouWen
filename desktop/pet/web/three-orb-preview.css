@@ -1,58 +1,71 @@
-/* Explicit reference study, not a replacement for the real workbench.
-   Original boxes, controls and flow untouched. Thin translucent pearl
-   skin, curved bright upper edge and restrained warm underside. */
+/* One thin, explicitly previewed pearl-glass surface on every small
+   accessory. No screenshot/backdrop capture, blur pass, or new hit box.
+   A luminous surface stays readable on both desktop tones. */
 html[data-orb-preview]{
  --preview-ink:#29242b;
+ --preview-secondary:#3d3740;
+ --preview-fill:rgba(251,248,244,.60);
  --preview-glass:
-   radial-gradient(ellipse at 20% -18%,rgba(255,255,255,.94) 0%,rgba(255,255,255,.35) 27%,transparent 57%),
-   linear-gradient(155deg,rgba(255,255,255,.70) 0%,rgba(255,252,247,.32) 24%,rgba(246,242,239,.10) 51%,rgba(228,207,183,.35) 100%);
+   radial-gradient(ellipse at 18% -22%,rgba(255,255,255,.57),rgba(255,255,255,.16) 31%,transparent 60%),
+   linear-gradient(157deg,rgba(255,255,255,.19) 0%,rgba(255,252,247,.06) 26%,rgba(246,242,239,.015) 54%,rgba(213,188,165,.16) 100%);
+ --preview-surface:var(--preview-glass),var(--preview-fill);
+ --preview-edge:rgba(255,253,248,.64);
+ --preview-warm-edge:rgba(179,145,117,.51);
  --preview-relief:
-   inset 0 0 0 .6px rgba(255,255,255,.78),
-   inset 0 1.2px 1.2px rgba(255,255,255,.95),
-   inset .2px -2px 3px rgba(171,133,103,.16),
-   0 1px 1px rgba(255,255,255,.35),
-   0 3px 9px rgba(36,26,25,.17);
+   inset 0 0 0 .65px rgba(255,255,255,.40),
+   inset 0 1px 1.35px rgba(255,255,255,.87),
+   inset .25px -2px 3px rgba(166,126,98,.16),
+   0 1px 1px rgba(255,255,255,.24),
+   0 3px 8px rgba(36,26,25,.16);
+ --preview-font:system-ui,"Noto Sans CJK SC","Microsoft YaHei",sans-serif;
 }
-html[data-orb-preview] body[data-plain-real-text=true] #pet-shortcuts :is(button,#voice):not([hidden]),
-html[data-orb-preview] body[data-plain-real-text=true] #task-briefs .pet-brief[data-content-only=true],
+/* The user's new rule removes the workbench shortcut from the visual
+   preview and its hit layout. The original compatibility node remains
+   hidden for old code; no vacant slot or click target is exposed. */
+html[data-orb-preview] #pet-tasks{display:none!important;pointer-events:none!important}
+/* Voice/notice cards and the actual content-only brief use EXACTLY the
+   same surface as input and control beads. This also supersedes the
+   original dark-scene generic .pet-mini-glass paint. */
+html[data-orb-preview] #pet-shortcuts :is(button,#voice):not([hidden]),
+html[data-orb-preview] :is(#voice-card,.pet-mini-glass,#task-briefs .pet-brief),
 html[data-orb-preview] body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-line{
- color:var(--preview-ink);font-family:system-ui,"Noto Sans CJK SC","Microsoft YaHei",sans-serif;
- background-color:rgba(250,247,243,.72);
- background-image:var(--preview-glass);
- border:1px solid rgba(255,252,247,.76);
- border-bottom-color:rgba(178,146,113,.52);
- box-shadow:var(--preview-relief);
- -webkit-backdrop-filter:none;backdrop-filter:none;
+ color:var(--preview-ink)!important;
+ font-family:var(--preview-font);
+ background:var(--preview-surface)!important;
+ border:1px solid var(--preview-edge)!important;
+ border-bottom-color:var(--preview-warm-edge)!important;
+ box-shadow:var(--preview-relief)!important;
+ -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
 }
-html[data-orb-preview] body[data-plain-real-text=true] #task-briefs .pet-brief[data-content-only=true] .pet-brief-summary{
- color:var(--preview-ink);opacity:1;font-family:system-ui,"Noto Sans CJK SC","Microsoft YaHei",sans-serif;
- text-shadow:0 .35px .45px rgba(255,255,255,.23);
+/* One ink on a sufficiently translucent pearl surface regardless of host
+   light/dark scene. Do not reapply the original night navy/white text. */
+html[data-orb-preview] :is(#voice-card-text,.pet-brief-title,.pet-brief-summary,#notice){
+ color:var(--preview-ink)!important;opacity:1;
+ font-family:var(--preview-font);text-shadow:0 .35px .45px rgba(255,255,255,.20);
 }
-html[data-orb-preview] body[data-plain-real-text=true] #pet-shortcuts :is(button,#voice):not([hidden]){
- background-color:rgba(248,244,239,.74);
+html[data-orb-preview] #pet-shortcuts button:not([hidden]):hover{
+ border-top-color:rgba(255,255,255,.90)!important;
 }
-html[data-orb-preview] body[data-plain-real-text=true] #pet-shortcuts :is(button,#voice):not([hidden]):hover{
- background-color:rgba(255,252,248,.84);
-}
-html[data-orb-preview] body[data-plain-real-text=true] #pet-shortcuts #voice[data-mic-state=on],
-html[data-orb-preview] body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #send:not(:disabled){color:#8f6640}
+html[data-orb-preview] #pet-shortcuts #voice[data-mic-state=on],
+html[data-orb-preview] #panel[data-pet-view=keyboard] #send:not(:disabled){color:#8f6640}
+html[data-orb-preview] #pet-shortcuts #voice:disabled{opacity:1}
 html[data-orb-preview] body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #message{
- color:var(--preview-ink);
+ color:var(--preview-ink)!important;font-family:var(--preview-font);
 }
 html[data-orb-preview] body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #message::placeholder{
- color:#625c5b;
+ color:var(--preview-secondary)!important;
 }
+html[data-orb-preview] #panel[data-pet-view=keyboard] #send:disabled{color:#62585d;opacity:.46;cursor:not-allowed}
 @media(prefers-reduced-transparency:reduce){
- html[data-orb-preview] body[data-plain-real-text=true] #pet-shortcuts :is(button,#voice):not([hidden]),
- html[data-orb-preview] body[data-plain-real-text=true] #task-briefs .pet-brief[data-content-only=true],
- html[data-orb-preview] body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-line{
-   background:#f8f5f2;
- }
+ html[data-orb-preview]{--preview-surface:#f8f5f2}
 }
 @media(forced-colors:active){
- html[data-orb-preview] body[data-plain-real-text=true] #pet-shortcuts :is(button,#voice):not([hidden]),
- html[data-orb-preview] body[data-plain-real-text=true] #task-briefs .pet-brief[data-content-only=true],
+ html[data-orb-preview] #pet-shortcuts :is(button,#voice):not([hidden]),
+ html[data-orb-preview] :is(#voice-card,.pet-mini-glass,#task-briefs .pet-brief),
  html[data-orb-preview] body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-line{
-   background:Canvas;color:CanvasText;border-color:CanvasText;box-shadow:none;
+   background:Canvas!important;color:CanvasText!important;border-color:CanvasText!important;box-shadow:none!important;
+ }
+ html[data-orb-preview] :is(#voice-card-text,.pet-brief-title,.pet-brief-summary,#notice,#message,#message::placeholder){
+   color:CanvasText!important;text-shadow:none;
  }
 }
