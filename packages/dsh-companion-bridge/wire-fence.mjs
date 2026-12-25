@@ -1,5 +1,5 @@
 import {AsyncLocalStorage} from 'node:async_hooks'
-import {leaseFor,live,streamDenial,exact,PERSONA,MODEL,MAX_TOKENS} from './contract.mjs'
+import {leaseFor,live,streamDenial,exact,PERSONA,MODEL,MAX_TOKENS,revisionChecks} from './contract.mjs'
 
 // Verified alpha1 provider builds these exact Messages fields before calling
 // its extension registry, then fetch(messagesURL, { redirect:'error', ... }).
@@ -12,7 +12,10 @@ export function wireBody(l,body){
     (body.tools!==undefined&&(!Array.isArray(body.tools)||body.tools.length!==0))||
     (body.stop_sequences!==undefined&&(!Array.isArray(body.stop_sequences)||body.stop_sequences.length!==0))||
     (body.temperature!==undefined&&(!Number.isFinite(body.temperature)||body.temperature<0||body.temperature>2))||
-    !Array.isArray(body.messages)||body.messages.length!==1)return false
+    !Array.isArray(body.messages))return false
+  const revision=revisionChecks(l)
+  if(revision)return revision.wireMatches(body)
+  if(body.messages.length!==1)return false
   const m=body.messages[0]
   return exact(m,['role','content'])&&m.role==='user'&&Array.isArray(m.content)&&m.content.length===1&&
     exact(m.content[0],['type','text'])&&m.content[0].type==='text'&&m.content[0].text===l.goal
@@ -93,6 +96,8 @@ export function installWireFence(ctx,endpoint){
     if(!intact())deny('wire_fence_denied')
     const reason=streamDenial(l,req)
     if(reason!==null)deny(reason)
+    const revision=revisionChecks(l)
+    if(revision&&!revision.claim(req))deny('messages_denied')
     l.streamed=1;l.streamGate='admitted'
     let route=false
     try{route=await l.checkRoute()}catch(error){l.streamGate='route_or_current_denied';throw error}

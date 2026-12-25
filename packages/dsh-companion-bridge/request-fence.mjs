@@ -1,4 +1,4 @@
-import {leaseFor,live,PROVIDER,MODEL,MAX_TOKENS} from './contract.mjs'
+import {leaseFor,live,PROVIDER,MODEL,MAX_TOKENS,revisionChecks} from './contract.mjs'
 export const name='kouwen-request-fence'
 export function apply(ctx){
   // Only the dedicated official AgentPreset, never the user's other modes.
@@ -6,6 +6,8 @@ export function apply(ctx){
     const l=leaseFor(event?.agent?.session?.id)
     const deny=code=>{if(l)l.requestGate=code;throw Error('KOUWEN_SCOPE_DENIED')}
     if(!live(l)||!l.accepted||l.prepared!==0||event.signal?.aborted!==false)deny('scope_denied')
+    const revision=revisionChecks(l)
+    if(revision&&!revision.prepared(event))deny('scope_denied')
     l.prepared=1;l.requestGate='original_prepare'
     let base
     try{base=await next()}catch(error){l.requestGate='original_failed';throw error}

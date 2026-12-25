@@ -6,6 +6,7 @@ export const PERSONA='你是虚空叩问。直接回答本人本次明确文字�
 export const MAX_GOAL_BYTES=8192, MAX_TEXT_BYTES=16384
 const MAX_GRANT_MS=90000
 const leases=new Map()
+const revisions=new WeakMap()
 const own=(v,k)=>Object.hasOwn(v,k)
 export const exact=(v,keys)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&
   Object.keys(v).length===keys.length&&keys.every(k=>own(v,k))
@@ -39,10 +40,10 @@ export function goal(g,raw){
      raw.requestId!==g.requestId||!validText(raw.goal,MAX_GOAL_BYTES))return null
   return equalHex(createHash('sha256').update(raw.goal,'utf8').digest('hex'),g.goalHash,64)?raw.goal:null
 }
-export function live(l){return !!l&&!l.revoked&&!l.terminal&&Date.now()<l.grant.expiresAtMs&&performance.now()<l.deadline}
+export function live(l){return !!l&&!l.revoked&&!l.terminal&&Date.now()<l.grant.expiresAtMs&&performance.now()<l.deadline&&(!revisionChecks(l)||revisionChecks(l).current()===true)}
 export function leaseFor(id){return typeof id==='string'?leases.get(id):undefined}
-export function addLease(id,g,text,checkRoute){
-  if(typeof id!=='string'||!/^session-[a-f0-9]{32}$/.test(id)||leases.has(id)||!g||typeof checkRoute!=='function')throw Error('KOUWEN_SCOPE_DENIED')
+function makeLease(id,g,text,checkRoute){
+  if(typeof id!=='string'||!/^session-[a-f0-9]{32}$/.test(id)||!g||typeof checkRoute!=='function')throw Error('KOUWEN_SCOPE_DENIED')
   const l={id,grant:g,goal:text,checkRoute,deadline:performance.now()+Math.max(0,g.expiresAtMs-Date.now()),
     revoked:false,terminal:false,ready:false,accepted:false,prepared:0,streamed:0,
     turn:null,matched:false,foreign:false,wirePrepared:0,posts:0,signal:null,
@@ -50,6 +51,22 @@ export function addLease(id,g,text,checkRoute){
   leases.set(id,l)
   return l
 }
+export function addLease(id,g,text,checkRoute){
+  if(leases.has(id))throw Error('KOUWEN_SCOPE_DENIED')
+  return makeLease(id,g,text,checkRoute)
+}
+// Separate internal two-turn capability. Only the revision runtime, after its
+// proven predecessor drain, may replace the exact revoked own lease. Ordinary
+// addLease still never replaces any session. Not exported through npm entry.
+export function addRevisionLease(id,g,text,checkRoute,previous,checks){
+  if(typeof checks?.current!=='function'||typeof checks?.clear!=='function'||typeof checks?.prepared!=='function'||typeof checks?.matches!=='function'||
+     typeof checks?.claim!=='function'||typeof checks?.wireMatches!=='function'||
+     (previous===null?leases.has(id):leases.get(id)!==previous||!previous.revoked||!revisions.has(previous)||
+       previous.grant.taskId!==g.taskId||previous.grant.revision!==1||g.revision!==2)||
+     (previous===null&&g.revision!==1))throw Error('KOUWEN_SCOPE_DENIED')
+  const l=makeLease(id,g,text,checkRoute);revisions.set(l,checks);return l
+}
+export function revisionChecks(l){return l&&revisions.get(l)}
 const noTools=req=>!('tools' in req)&&req.tools===undefined||
   own(req,'tools')&&Array.isArray(req.tools)&&req.tools.length===0
 const textOnly=(blocks,text)=>Array.isArray(blocks)&&blocks.length===1&&blocks[0]?.type==='text'&&blocks[0].text===text
@@ -82,6 +99,11 @@ export function streamDenial(l,req){
   if(req.images!==undefined||req.attachments!==undefined)return 'media_denied'
   if(!emptyToolHistory(req.toolHistory))return 'tool_history_denied'
   if(!Array.isArray(req.messages))return 'messages_denied'
+  const revision=revisionChecks(l)
+  if(revision){
+    if(Buffer.byteLength(JSON.stringify(req.messages))>MAX_GOAL_BYTES*2+MAX_TEXT_BYTES+4096)return 'message_size_denied'
+    return revision.matches(req)?null:'messages_denied'
+  }
   let users=0
   for(const m of req.messages){
     if(m?.role==='user'&&textOnly(m.content,l.goal)){users++;continue}
@@ -100,5 +122,5 @@ export function actualText(message){
   const t=message.content.map(x=>x.text).join('\n').trim()
   return validText(t,MAX_TEXT_BYTES)?t:null
 }
-export function retire(l){if(l){l.revoked=true;l.goal=null}}
-export function settle(l){l.terminal=true;l.goal=null}
+export function retire(l){if(l){l.revoked=true;l.goal=null;revisionChecks(l)?.clear()}}
+export function settle(l){l.terminal=true;l.goal=null;revisionChecks(l)?.clear()}
