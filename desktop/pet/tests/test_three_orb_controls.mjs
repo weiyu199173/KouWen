@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {classifyRenderer,localGpuClass,rasterBudget,frameBudget,readOrbMotion,motionFrameState,createOrbMotionAnimator,createOrbMotionDemo,localOrbHover} from '../web/three-orb-controls.mjs';
+import {classifyRenderer,localGpuClass,rasterBudget,frameBudget,readOrbMotion,motionFrameState,createOrbMotionAnimator,createOrbMotionDemo,localOrbHover,createQualityGuard} from '../web/three-orb-controls.mjs';
 import {orbVisualState,makeOrbScene} from '../web/three-orb-scene.mjs';
 test('fixed local hardware classification never identifies soft and unknown as hardware',()=>{
   assert.equal(classifyRenderer('ANGLE (Intel, Mesa Intel HD Graphics 6000)'), 'hardware');
@@ -197,13 +197,13 @@ test('actual exact offline Three scene geometry and depth ordering', {skip:!proc
 // Test the actual classic boot logic with exactly its import operation
 // replaced by a controllable in-memory promise. No browser, GPU or network
 // is implied by this loader ownership/first-paint lifecycle fixture.
-function bootFixture(kind,paired=false){
+function bootFixture(kind,paired=false,quality='balanced'){
   const src=readFileSync(new URL('../web/orb-preview-metrics.js',import.meta.url),'utf8');
   const call="import('/three-orb-preview.mjs')";
   assert.equal(src.split(call).length,2);
   let resolve,reject,loads=0,init=0,restore=null;
   const pending=new Promise((a,b)=>{resolve=a;reject=b});
-  const root={dataset:{orbPreview:kind,orbWarm:'0',orbSample:'0',...(paired?{orbRuntime:'paired',orbPalette:'warm',orbOpticalEdge:'true'}:{})}};
+  const root={dataset:{orbPreview:kind,orbWarm:'0',orbSample:'0',...(paired?{orbRuntime:'paired',orbPalette:'warm',orbOpticalEdge:'true',...(quality==='high'?{orbQuality:'high'}:{})}:{})}};
   const art={hidden:true,removeAttribute(name){assert.equal(name,'hidden');this.hidden=false}};
   const orb={dataset:{},querySelector:s=>s==='.orb-fallback'?art:null};
   const log=[],old={cloneNode(){log.push('clone');return {hidden:false}},replaceWith(node){assert.equal(node.hidden,true);log.push('replace')}};
@@ -240,14 +240,18 @@ test('explicit startup holds original art invisible until exclusive success or o
 
 
 test('opted-in actual paired renderer has no QA metric ticket and restores original geometry on fallback',async()=>{
-  const f=bootFixture('three',true);
+  const f=bootFixture('three',true,'high');
   assert.equal(f.art.hidden,true);assert.equal(f.root.dataset.orbPreview,'three');
   assert.equal(f.loads(),1);assert.deepEqual(f.log,[]);
   f.success();await Promise.resolve();await Promise.resolve();
   assert.equal(f.root.dataset.orbRuntime,'paired');assert.equal(f.initialized(),1);
+  assert.equal(f.window.XukongThreeOrbMetrics.snapshot().qualityEffective,'high');
+  f.window.__kwOrbPreviewMetrics.quality('balanced');f.window.__kwOrbPreviewMetrics.quality('high');
+  assert.equal(f.window.XukongThreeOrbMetrics.snapshot().qualityEffective,'balanced');
   assert.equal(f.art.hidden,true);assert.deepEqual(f.log,[]);
   f.restore();
   assert.equal(f.root.dataset.orbPreview,undefined);assert.equal(f.root.dataset.orbRuntime,undefined);
+  assert.equal(f.root.dataset.orbQuality,undefined);assert.equal(f.window.XukongThreeOrbMetrics.snapshot().qualityEffective,'unknown');
   assert.equal(f.art.hidden,false);
   assert.deepEqual(f.log,['clone','replace','/layered-orb.js']);
 });
@@ -379,4 +383,93 @@ test('mouse hover uses only trusted own coordinate event and visibly eases insid
   assert.match(src,/follows=\(\)=>document.body.dataset.appearanceFollow!=='false'/);
   assert.match(src,/hover:orb.dataset.drag==='dragging'\|\|!follows\(\)\?null:hover/);
   assert.doesNotMatch(src,/window.addEventListener\('pointermove'|document.addEventListener\('pointermove'/);
+});
+
+test('selected high budget is explicit, pixel bounded and never automatically upgrades',()=>{
+  assert.equal(frameBudget('standby',false,false,'high'),45);
+  assert.equal(frameBudget('active',false,false,'high'),1000/30);
+  assert.equal(frameBudget('active',true,true,'high'),0);
+  assert.deepEqual(rasterBudget(false,8,'high'),{width:330,height:261,pixelRatio:1.5});
+  assert.deepEqual(rasterBudget(true,NaN,'high'),{width:228,height:180,pixelRatio:1});
+  const q=createQualityGuard('high');
+  assert.equal(q.observe(0,45,true),'high');
+  assert.equal(q.observe(150,45,true),'high');
+  assert.equal(q.observe(195,45,true),'high');
+  q.reset(); q.observe(200,45,true);
+  for(let i=1;i<=5;i++)assert.equal(q.observe(200+i*150,45,true),'high');
+  assert.equal(q.observe(1100,45,true),'balanced');
+  q.reset();assert.equal(q.observe(2000,34,true),'balanced');
+  assert.equal(createQualityGuard().current(),'balanced');
+  assert.throws(()=>createQualityGuard('arbitrary'));
+});
+
+// Execute the actual renderer's scheduler/ownership logic, replacing
+// only import bindings, DOM and GL. This is not a GPU timing measurement.
+function schedulerFixture({quality='high',gpu='Intel fixture GPU',failResize=false}={}){
+  const src=readFileSync(new URL('../web/three-orb-preview.mjs',import.meta.url),'utf8');
+  const controls={localGpuClass,frameBudget,rasterBudget,readOrbMotion,motionFrameState,createOrbMotionDemo,localOrbHover,createQualityGuard};
+  const handlers=new Map(),timers=new Map(),frames=new Map(),log=[],sizes=[],metrics=[];
+  let serial=0,now=0,created=0,draws=0;
+  const on=(k,f)=>handlers.set(k,f);
+  const gl={NO_ERROR:0,getError:()=>0,isContextLost:()=>false,
+    getExtension(name){return name==='WEBGL_debug_renderer_info'?{UNMASKED_RENDERER_WEBGL:1}:name==='WEBGL_lose_context'?{loseContext(){log.push('lose')}}:null},
+    getParameter:()=>gpu};
+  const canvas={hidden:true,getContext(name){assert.equal(name,'webgl2');log.push('context');return gl},addEventListener:on};
+  const orb={dataset:{},addEventListener:on};
+  const root={dataset:{orbRuntime:'paired',orbQuality:quality,orbPalette:'warm',orbOpticalEdge:'true'}};
+  const body={dataset:{orbMotion:'standby',orbMotionTransition:'1',orbMotionCompletion:'0'}};
+  const document={hidden:false,documentElement:root,body,getElementById(id){return id==='summon'?orb:id==='reference-canvas'?canvas:null},
+    addEventListener:on};
+  const reduced={matches:false,addEventListener(){}},contrast={matches:false,addEventListener(){}};
+  class Renderer {
+    constructor(){created++;this.shadowMap={};log.push('create')}
+    setClearColor(){}
+    setPixelRatio(value){assert.equal(value,1)}
+    setSize(w,h){if(failResize)throw Error('synthetic allocation failure');sizes.push([w,h])}
+    render(){draws++}
+    dispose(){log.push('rendererDispose')}
+  }
+  const scope={controls,makeOrbScene(){return {scene:{},camera:{},update(){},dispose(){log.push('sceneDispose')}}},
+    loadThree:async()=>({WebGLRenderer:Renderer,SRGBColorSpace:'srgb'}),
+    document,window:{addEventListener:on},innerHeight:540,devicePixelRatio:1,matchMedia:q=>q.includes('reduced-motion')?reduced:contrast,
+    MutationObserver:class {observe(){}},performance:{now:()=>now},
+    requestAnimationFrame(f){const n=++serial;frames.set(n,f);return n},
+    cancelAnimationFrame(n){frames.delete(n)},setTimeout(f,delay){const n=++serial;timers.set(n,[now+delay,f]);return n},
+    clearTimeout(n){timers.delete(n)}};
+  const module=src.replace(/^import \{makeOrbScene\}.*\n/m,'')
+    .replace(/^import \{([^\n]+)\} from '\.\/three-orb-controls\.mjs';/m,'const {$1}=controls;')
+    .replace("import('/three-r180/three.module.min.js')","loadThree()")
+    .replace('export function initializeThreeOrbPreview','function initializeThreeOrbPreview');
+  assert.notEqual(module,src);assert.doesNotMatch(module,/^import /m);
+  vm.runInNewContext(module+'\nthis.initialize=initializeThreeOrbPreview;',scope);
+  scope.initialize({callback(){},threeDraw(){},quality(v){metrics.push(v)}},kind=>log.push('fallback:'+kind));
+  return {log,sizes,metrics,canvas,created:()=>created,draws:()=>draws,pending:()=>timers.size+frames.size,
+    ready:async()=>{await Promise.resolve();await Promise.resolve();await Promise.resolve()},
+    visibility(hidden){document.hidden=hidden;handlers.get('visibilitychange')()},
+    step(t){now=t;for(const [n,[due,f]] of [...timers])if(due<=t){timers.delete(n);f()}
+      for(const [n,f] of [...frames]){frames.delete(n);f(t)}
+      assert.ok(timers.size+frames.size<=1,'one timer or RAF only')},
+    lose(){handlers.get('webglcontextlost')({preventDefault(){}})}};
+}
+test('actual paired render loop demotes only sustained visible high gaps, without a second renderer',async()=>{
+  const f=schedulerFixture();await f.ready();f.step(0);
+  assert.deepEqual(f.sizes,[[330,261]]);assert.equal(f.created(),1);
+  // A suspension is not evidence of sustained slow rendering.
+  f.visibility(true);assert.equal(f.pending(),0);f.step(2000);assert.equal(f.draws(),1);
+  f.visibility(false);f.step(2000);
+  for(let i=1;i<=5;i++){f.step(2000+i*150);assert.deepEqual(f.sizes,[[330,261]]);}
+  f.step(2900);assert.deepEqual(f.sizes,[[330,261],[220,174]]);
+  assert.deepEqual(f.metrics,['balanced']);assert.equal(f.created(),1);
+  f.step(3000);f.visibility(true);f.step(5000);f.visibility(false);f.step(5000);
+  assert.equal(f.created(),1);assert.deepEqual(f.sizes,[[330,261],[220,174]]);
+  f.lose();assert.equal(f.pending(),0);
+  assert.deepEqual(f.log,['context','create','sceneDispose','rendererDispose','lose','fallback:unknown']);
+});
+test('high allocation failure and unverified hardware retire before the original renderer is restored',async()=>{
+  const allocation=schedulerFixture({failResize:true});await allocation.ready();allocation.step(0);
+  assert.equal(allocation.draws(),0);assert.equal(allocation.pending(),0);
+  assert.deepEqual(allocation.log,['context','create','sceneDispose','rendererDispose','lose','fallback:unknown']);
+  const soft=schedulerFixture({gpu:'llvmpipe (Intel)'});await soft.ready();soft.step(0);
+  assert.equal(soft.created(),0);assert.equal(soft.draws(),0);assert.equal(soft.pending(),0);
+  assert.deepEqual(soft.log,['context','lose','fallback:software']);
 });

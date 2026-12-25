@@ -45,3 +45,15 @@ KOUWEN_THREE_QA_ARCHIVE=/absolute/verified/three-0.180.0.tgz PYTHONDONTWRITEBYTE
 | 收尾 | 真实批准的输入/声音/任务与进程清退状态，确认无残留接管；区分未测、失败及实际成功 | 只处理已知自己的进程和队列，未知待核，不重发 |
 
 本卡仅作为待联合收敛的测试核对清单，不改变七阶段 56 项、CORE R7、既有验收状态，也非正式发布结论。
+
+## 后继两个片段合取后的联合回归
+
+在上述基线树保留独立证据的前提下，再取 [87c44f49](https://github.com/weiyu199173/KouWen/tree/87c44f49c507a8931ae24b12d61d3badeb7338c4) 私有本机选择器与 [4f48765f](https://github.com/weiyu199173/KouWen/tree/4f48765f2778da0737a6448a9f75578fdd0c43f9) 显式高画质片段。两线含其前序的唯一重叠路径为 `desktop/qa/native_official_companion_text.py`；采用两个精确增量，原 profile witness 与 renderer/quality 参数各自保留，合成 launcher blob `44ec8151a475d6dfdf4f39f1d141856d1984457c`，其余 22 路径全部和各最终上游 blob 一致。合成代码树（强化本测试与此卡之前）`3118ef27fa710eca010306a5f6ec030a150c7ab2`。默认资产、P7 包、原 native、权限、56 项状态不改。高质量仅配显式 Three+锁定归档，默认 balanced；连续自己的可见慢帧可单向降档，渲染失效先退役再回旧单一 painter，无新模型/QA POST/设备许可。私有 local resolver 无公开导航入口、具体官端仍须 live identity/existence/read scope 等证据，不将本机选择事实冒作官方导航。
+
+在此合成代码树曾实际运行 Python 26/26（6.817 s，历史12、resolver9、高档原Host4、前述联合1）及 Node定向13/13（0.459 s，原10+高档3），均无跳过。Python 命令为前述模块加 `desktop.assistant.test_official_desktop_navigation`；Node pattern 加 `selected high budget|actual paired render loop|high allocation failure`。没有重建官方包或安装 SDK。
+
+随后只强化同一新增联合测试，选择明确 high、真实 inert 自有测试进程/虚构官方目录 metadata，原 HMAC/JSONL、SQLite、同实际 HTTP 任务与 reducer 仍不变；实际 **1/1，三个子场景，2.228 s**。完成后 exact 当前 scope 可得到私有本机原 Session 候选，但即使输入合法 row 的新伪导航 command 仍拒绝（409）；原内部本机 forget 撤掉候选/历史，不改变已经发生的合法答复。Stop 后和忘记后的晚到接受均不可选择。没有访问真实官目录、后台应用、模型、录音、画面或输入，也没有实际打开官方 Session。此测试能证明组件间同一个原 Host 的软件绑定，不能证明真实官方导航、设备命中或长时图形性能。
+
+**原生命中的独立对照仍单列：** [2812f187](https://github.com/weiyu199173/KouWen/tree/2812f187a49bd071bba6570fa254e1d63599886b) 是含明确诊断门的独立软件候选，从未验真实设备；不合入本树，不覆盖正式 native。曾有旧原生形状软件修复但现场仍存在点击丢失，不能据单侧 GTK/DOM 事件或 shape 非空断言 compositor 路由。以后获得当次明确许可时，使用同一个 2812 精确树、同一只读预览档和窗口环境，两个明确阶段仅改变 `--hit-diagnostics-gdk-region`（共同 `--hit-diagnostics`；不加 redraw 或其他变量）。每阶段仅一个只读 renderer，另一阶段先关闭前一预览；本人亲自尝试窗口切换后的点击、第二次拖动、边缘及透明空区，验原放行形状不变、不自动提权、不抢焦点、不模拟输入。不观察他人窗口/内容、坐标或全局事件；只核本进程限时固定计数，实际漏点以人的反馈为证，不据成功到达事件冒全通过。失败、未知比例/原生区域更新失效或清退不明都退回旧明确候选；真机单变量证据另审，不让这一档自动成为正式默认。
+
+仍维持开发期间离开真实用户设备/真实服务，待完整批次冻结再由负责人协调共同验收；不得把候选选择当真实 API、麦、屏幕或输入许可。

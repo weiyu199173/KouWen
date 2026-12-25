@@ -1,11 +1,13 @@
-// Explicit preview-only renderer. Ordinary HTML never imports this module.
+// Explicit local renderer for read-only QA or paired P7. Ordinary HTML never imports this module.
 // If the verified hardware context cannot be used, release it before
 // starting the original WebP/Canvas renderer on a fresh canvas, not both.
 import {makeOrbScene} from './three-orb-scene.mjs';
-import {localGpuClass,frameBudget,rasterBudget,readOrbMotion,motionFrameState,createOrbMotionDemo,localOrbHover} from './three-orb-controls.mjs';
+import {localGpuClass,frameBudget,rasterBudget,readOrbMotion,motionFrameState,createOrbMotionDemo,localOrbHover,createQualityGuard} from './three-orb-controls.mjs';
 export function initializeThreeOrbPreview(metrics,restoreLayer){
 const orb=document.getElementById('summon');
 const canvas=document.getElementById('reference-canvas');
+const qualityGuard=createQualityGuard(document.documentElement.dataset.orbQuality==='high'?'high':'balanced');
+let quality=qualityGuard.current();
 const demoRequested=document.documentElement.dataset.orbMotionDemo==='true';
 const demoLabel=demoRequested?document.getElementById('orb-motion-demo-label'):null;
 const demo=demoLabel?createOrbMotionDemo():null;
@@ -20,7 +22,7 @@ const drawable=()=>!retired&&!document.hidden&&!pageAway&&!contrast.matches&&
 function stop(){
   if(timer)clearTimeout(timer);
   if(raf)cancelAnimationFrame(raf);
-  timer=raf=0;
+  timer=raf=0;qualityGuard.reset();
 }
 function release(){
   stop();
@@ -42,7 +44,7 @@ function schedule(immediate=false){
   if(raf||timer)return;
   const now=performance.now(),body=document.body.dataset,state=motionFrameState(demo?demoFact?.mode||'standby':readOrbMotion(body).mode);
   const active=orb.dataset.drag==='dragging'||follows()&&hover?.active===true||now<interactUntil;
-  const step=frameBudget(state,active,reduce());
+  const step=frameBudget(state,active,reduce(),quality);
   if(!immediate&&!step)return;
   const delay=immediate?Math.max(0,last+Math.max(16,step)-now):Math.max(0,last+step-now);
   if(delay<=1)raf=requestAnimationFrame(draw);
@@ -59,15 +61,21 @@ function draw(t){
   }
   const fact=demo?demoFact:readOrbMotion(body);
   const state=motionFrameState(fact.mode);
-  const {width,height,pixelRatio}=rasterBudget(innerHeight<=350,devicePixelRatio);
-  const size=width+':'+height+':'+pixelRatio;
-  if(size!==lastSize){renderer.setPixelRatio(pixelRatio);renderer.setSize(width,height,false);lastSize=size;}
+  const active=orb.dataset.drag==='dragging'||follows()&&hover?.active===true||t<interactUntil;
+  const budget=frameBudget(state,active,reduce(),quality);
+  const effective=qualityGuard.observe(t,budget,!reduce());
+  if(effective!==quality){quality=effective;metrics?.quality?.(quality);}
+  const {width,height,pixelRatio}=rasterBudget(innerHeight<=350,devicePixelRatio,quality);
+  const size=width+':'+height+':'+pixelRatio,resized=size!==lastSize;
   const input=Number(body.appearanceIntensity||100)/100;
   const intensity=Number.isFinite(input)?Math.min(1.45,Math.max(.35,input)):1;
   try{
+    // A larger allocation may itself fail. Retire the sole WebGL owner
+    // just as for a draw failure; do not leave the original orb blank.
+    if(resized){renderer.setPixelRatio(pixelRatio);renderer.setSize(width,height,false);lastSize=size;}
     scene.update({seconds:t/1000,state,motion:fact,hover:orb.dataset.drag==='dragging'||!follows()?null:hover,intensity,reduced:reduce(),ratio:pixelRatio});
     renderer.render(scene.scene,scene.camera);
-    if(gl.isContextLost()||(first&&gl.getError()!==gl.NO_ERROR))throw Error('render');
+    if(gl.isContextLost()||((first||resized)&&gl.getError()!==gl.NO_ERROR))throw Error('render');
   }catch{fallback('unknown');return;}
   last=t;first=false;canvas.hidden=false;
   // Original readiness/geometry/CSS and task look, never a new permission.

@@ -11,6 +11,7 @@ from pathlib import Path
 from desktop.assistant import Assistant
 from desktop.assistant.official_desktop_link import OfficialDesktopLink
 from desktop.assistant.official_appearance import read_official_appearance
+from desktop.assistant.official_desktop_navigation import capture_desktop_profile,_DesktopProfile
 from desktop.host import Host,make_server,serve_native,_prepare_native,_check_web_assets
 
 SIZE=411320769
@@ -56,7 +57,7 @@ def _open_canonical_workbench():
 
 
 class CompanionHost(Host):
-    def __init__(self,*args,canonical_workbench=False,appearance_data_root=None,plain_keyboard=False,**kwargs):
+    def __init__(self,*args,canonical_workbench=False,appearance_data_root=None,plain_keyboard=False,official_nav_profile=None,**kwargs):
         if type(plain_keyboard) is not bool or plain_keyboard and kwargs.get("dsh_text_only") is not True:
             raise ValueError("Invalid one-text preview")
         self._plain_keyboard=plain_keyboard
@@ -64,6 +65,12 @@ class CompanionHost(Host):
         self._canonical_workbench=(canonical_workbench is True and type(self.dsh) is OfficialDesktopLink
                                   and self.dsh.is_loopback_fixture is False)
         self._workbench_pending=False
+        # Only the actual paired launcher can provide its pre-launch selected
+        # profile metadata. No public route, availability or navigation yet.
+        self._official_nav_profile=(official_nav_profile if self._canonical_workbench
+            and type(official_nav_profile) is _DesktopProfile and official_nav_profile.current() else None)
+        self._official_nav_launch=((self.dsh,self.dsh.process,self._official_nav_profile)
+            if self._official_nav_profile is not None else None)
         # Only the actual paired launcher knows its official data root.
         # This is four cosmetic values, not a task or permission source.
         self._appearance_data_root=(appearance_data_root if self._canonical_workbench
@@ -190,8 +197,10 @@ def main():
     p.add_argument("--submit-once",action="store_true",help="Send only the fixed fictional one-line event-horizon question through the original Host, once")
     p.add_argument("--orb-renderer",choices=("webp","three"),default="webp",help="Explicit experimental visual-only Three renderer; default original WebP")
     p.add_argument("--three-archive",type=Path,help="Exact verified offline Three.js r180 npm archive, required only for opted-in renderer")
+    p.add_argument("--orb-quality",choices=("balanced","high"),help="Explicit local Three quality only; default balanced, high may demote on sustained slow draws")
     args=p.parse_args()
-    if (args.orb_renderer=="three")!=(args.three_archive is not None):return 2
+    if ((args.orb_renderer=="three")!=(args.three_archive is not None) or
+            args.orb_renderer!="three" and args.orb_quality is not None):return 2
     if (sys.platform!="linux" or args.confirmed_one_official_voice_preview and args.submit_once or
             not args.existing_official_app_normally_exited or not _image(args.appimage)):return 2
     three_plan=None
@@ -200,7 +209,7 @@ def main():
         # not after the owner has opened the microphone or entered a task.
         from desktop.pet.three_renderer import prepare_paired_three_assets
         import tarfile
-        try:three_plan=prepare_paired_three_assets(args.three_archive)
+        try:three_plan=prepare_paired_three_assets(args.three_archive,quality=args.orb_quality or "balanced")
         except (OSError,ValueError,RuntimeError,KeyError,tarfile.TarError):
             print("叩问Three外观未核实；未开启本次正式配对。",file=sys.stderr)
             return 2
@@ -231,6 +240,7 @@ def main():
         root.rmdir();return 2
     # The owner explicitly confirmed the previous normal app fully exited.
     # Launch the same trusted official AppImage and same existing Home, once.
+    nav_profile=capture_desktop_profile(dsh_home)
     process=subprocess.Popen([str(args.appimage),"--ozone-platform=wayland"],env=env,
                 stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
     gateway=OfficialDesktopLink(root,secret,process,voice_preview=args.confirmed_one_official_voice_preview)
@@ -238,7 +248,8 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix="kw-native-paired-voice-" if gateway.voice_preview else "kw-native-paired-text-") as local:
             core=CompanionHost(Assistant(Path(local)/"state.sqlite3"),dsh=gateway,dsh_text_only=True,
-                               canonical_workbench=True,appearance_data_root=data,plain_keyboard=not (args.submit_once or gateway.voice_preview))
+                               canonical_workbench=True,appearance_data_root=data,plain_keyboard=not (args.submit_once or gateway.voice_preview),
+                               official_nav_profile=nav_profile)
             if gateway.voice_preview:
                 # Same original official process, no additional window or
                 # microphone. A missing loaded row must fail before consent
