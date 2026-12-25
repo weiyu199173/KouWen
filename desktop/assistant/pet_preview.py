@@ -157,6 +157,12 @@ class PetPreview:
         view = dict(taskId=t.task_id, revision=t.revision, status=a.status if a else 'ready')
         if a and a.can_review_again() and delegation.allow_followup(h.assistant, t):
             view['canReviewAgain'] = True
+        if a and a.status=="scoped" and a.scope is not None and not h._dsh_text_only:
+            # The original input Scope already owns the exact claim and
+            # terminal action journal. This is display-only, not a grant.
+            from desktop.dsh_visual.pet_scope import linked_effect_brief
+            outcome=linked_effect_brief(self,h,a,a.scope)
+            if outcome is not None:view["actionReceipt"]=outcome
         if self._platform is not None:
             view['scopeAvailable'] = True
             view['scopeModes'] = sorted(self.modes)

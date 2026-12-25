@@ -500,6 +500,7 @@
   const bubbleTitle=c=>c.status.startsWith('natural-')?
     c.title+(briefGoal(c)?'：'+briefGoal(c):''):briefTitle(c);
   function bubbleSummary(c){
+    if(c.visualOutcome===true)return c.summary;
     if(c.plainText){
       if(c.status==='text-reply')return c.current&&sameTextTurn(c,plainTextView)?
         plainTextView.preview||'答复已完成。':'答复已完成。';
@@ -669,6 +670,17 @@
           item.append(main,close);parent.append(item);
           row={item,title,summary,rise:birth,origin:birth,progress:c.progress,fixed:c.fixed,h:tall(c),stamp};
           briefNodes.set(key,row);structural=true;
+        }
+        const contentOnly=String(c.plainText===true);
+        if(row.item.dataset.contentOnly!==contentOnly){
+          // A real action receipt can replace its original scope summary in
+          // the same slot. Keep the article and the exact X; retire the old
+          // details button when the current content-only result is shown.
+          const main=document.createElement(c.plainText?'div':'button');
+          if(!c.plainText){main.type='button';main.onclick=e=>{if(e.isTrusted)inspectCard(c.key)}}
+          main.className='pet-brief-main';main.append(row.title,row.summary);
+          const close=row.item.children[1];row.item.replaceChildren(main,close);
+          row.item.dataset.contentOnly=contentOnly;row.h=tall(c);structural=true;
         }
         if(row.fixed!==c.fixed){
           // The same node is now a real fixed observation. Preserve its
