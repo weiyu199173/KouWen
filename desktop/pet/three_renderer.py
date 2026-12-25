@@ -74,13 +74,15 @@ def paired_three_ready(plan):
             and type(plan.resources) is MappingProxyType and set(plan.resources)==_PAIRED_PATHS)
 
 
-def prepare_paired_three_assets(archive):
+def prepare_paired_three_assets(archive, *, quality="balanced"):
     """Prepared before the owner-authorized original P7 process starts.
 
     Use exactly the selected warm 8db renderer, not the read-only preview's
     fake state, disabled controls, mock commands, other palette or demos.
     The normal production HTML changes only the single renderer startup.
     """
+    if quality not in ("balanced","high"):
+        raise ValueError("Unknown local Three quality")
     vendor=verified_offline_modules(archive)
     html=(WEB/"index.html").read_text(encoding="utf-8")
     root='<html lang="zh-CN">'
@@ -89,7 +91,10 @@ def prepare_paired_three_assets(archive):
     if (html.count(root)!=1 or html.count(marker)!=1 or html.count(fallback)!=1
             or 'data-orb-preview=' in html or 'data-orb-motion-demo=' in html):
         raise ValueError("Unexpected original P7 renderer entry")
-    html=html.replace(root,'<html lang="zh-CN" data-orb-preview="three" data-orb-runtime="paired" data-orb-palette="warm" data-orb-optical-edge="true">',1)
+    # High is an explicit local launch choice; balanced retains its exact
+    # original markup and the ordinary WebP page remains untouched.
+    quality_attr=' data-orb-quality="high"' if quality=="high" else ''
+    html=html.replace(root,'<html lang="zh-CN" data-orb-preview="three" data-orb-runtime="paired" data-orb-palette="warm" data-orb-optical-edge="true"'+quality_attr+'>',1)
     html=html.replace(fallback,'<svg class="orb-fallback" hidden aria-hidden="true"',1)
     html=html.replace(marker,'<link rel="stylesheet" href="/three-orb-size.css"><script defer src="/orb-preview-metrics.js"></script>',1)
     resources={"/":(html.encode("utf-8"),"text/html")}

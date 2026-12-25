@@ -11,14 +11,37 @@ export function localGpuClass(gl){
     return ext?classifyRenderer(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)):'unknown';
   }catch{return 'unknown';}
 }
-export function frameBudget(state,interacting,reduced){
+export function frameBudget(state,interacting,reduced,quality='balanced'){
   if(reduced)return 0;
-  return interacting||state==='active'||state==='listening'?34:50;
+  const active=interacting||state==='active'||state==='listening';
+  return quality==='high'?(active?1000/30:45):(active?34:50);
 }
-export function rasterBudget(compact,dpr){
-  const width=compact?152:220,height=Math.round(width*300/380);
+export function rasterBudget(compact,dpr,quality='balanced'){
+  const base=compact?152:220,width=quality==='high'?Math.round(base*1.5):base,height=Math.round(width*300/380);
   const pixelRatio=Number.isFinite(dpr)?Math.min(1.5,Math.max(1,dpr)):1;
   return {width,height,pixelRatio};
+}
+// Explicit high-quality trial only. Sustained own visible draw gaps
+// trigger one in-place raster demotion; no GPU load/monitor presentation
+// claim, no extra renderer, timer, screen observation or upshift.
+export function createQualityGuard(requested='balanced'){
+  if(!['balanced','high'].includes(requested))throw Error('Unknown local quality');
+  let effective=requested,last=null,previousBudget=null,slow=0;
+  const reset=()=>{last=previousBudget=null;slow=0;};
+  function observe(now,budget,continuous){
+    if(effective!=='high'||!continuous||!Number.isFinite(now)||!Number.isFinite(budget)||budget<=0){
+      reset();return effective;
+    }
+    if(last!==null&&previousBudget===budget){
+      const elapsed=now-last;
+      // A single suspension/delayed frame is never enough. Six
+      // sustained slow intervals signal a poor own callback cadence.
+      slow=elapsed>=Math.max(100,2.5*budget)?slow+1:Math.max(0,slow-1);
+      if(slow>=6){effective='balanced';reset();return effective;}
+    }else slow=0;
+    last=now;previousBudget=budget;return effective;
+  }
+  return Object.freeze({current:()=>effective,observe,reset});
 }
 
 // Only these fixed local display facts leave the original authenticated

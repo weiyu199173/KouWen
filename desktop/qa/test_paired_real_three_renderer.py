@@ -30,13 +30,22 @@ class ActualPairedThree(unittest.TestCase):
     def test_invalid_renderer_or_archive_refuses_before_official_process(self):
         base=["preview","--appimage","/fiction.AppImage","--official-dsh-home","/fiction-profile",
               "--confirmed-one-official-text-preview","--existing-official-app-normally-exited"]
-        for args in (["--orb-renderer","three"],["--three-archive","/fiction.tgz"]):
+        for args in (["--orb-renderer","three"],["--three-archive","/fiction.tgz"],["--orb-quality","high"],["--orb-quality","balanced"]):
             with patch("sys.argv",base+args),patch.object(launcher,"_image",side_effect=AssertionError("must reject before image")),patch.object(launcher.subprocess,"Popen",side_effect=AssertionError("no real app")):
                 self.assertEqual(launcher.main(),2)
         with tempfile.TemporaryDirectory() as tmp:
             fake=Path(tmp)/"fake.tgz";fake.write_bytes(b"bad archive")
-            with patch("sys.argv",base+["--orb-renderer","three","--three-archive",str(fake)]),patch.object(launcher,"_image",return_value=True),patch.object(launcher.subprocess,"Popen",side_effect=AssertionError("no real app")),contextlib.redirect_stderr(io.StringIO()):
+            with patch("sys.argv",base+["--orb-renderer","three","--three-archive",str(fake),"--orb-quality","high"]),patch.object(launcher,"_image",return_value=True),patch.object(launcher.subprocess,"Popen",side_effect=AssertionError("no real app")),contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(launcher.main(),2)
+
+    def test_quality_launch_choice_is_forwarded_before_any_pair_or_app(self):
+        base=["preview","--appimage","/fiction.AppImage","--official-dsh-home","/fiction-profile-does-not-exist",
+              "--confirmed-one-official-text-preview","--existing-official-app-normally-exited",
+              "--orb-renderer","three","--three-archive","/fiction.tgz"]
+        for args,wanted in (([],"balanced"),(["--orb-quality","balanced"],"balanced"),(["--orb-quality","high"],"high")):
+            with self.subTest(wanted=wanted),patch("sys.argv",base+args),patch.object(launcher,"_image",return_value=True),patch.object(launcher.subprocess,"Popen",side_effect=AssertionError("no real app")),patch("desktop.pet.three_renderer.prepare_paired_three_assets",return_value=object()) as prepare:
+                self.assertEqual(launcher.main(),2) # fictional profile rejected
+                prepare.assert_called_once_with(Path("/fiction.tgz"),quality=wanted)
 
     @unittest.skipUnless(os.environ.get("KOUWEN_THREE_QA_ARCHIVE"),"Official local archive not supplied")
     def test_exact_runtime_assets_and_normal_host_gate(self):
@@ -54,6 +63,17 @@ class ActualPairedThree(unittest.TestCase):
                    .replace('<link rel="stylesheet" href="/three-orb-size.css"><script defer src="/orb-preview-metrics.js"></script>',
                             '<script defer src="layered-orb.js"></script>'))
         self.assertEqual(recovered,old)
+        archive=Path(os.environ["KOUWEN_THREE_QA_ARCHIVE"])
+        high=prepare_paired_three_assets(archive,quality="high")
+        self.assertEqual(set(high.resources),set(plan.resources))
+        for path in plan.resources:
+            if path!="/":self.assertEqual(high.resources[path],plan.resources[path],path)
+        self.assertEqual(high.resources["/"][0].decode(),
+            html.replace(' data-orb-optical-edge="true">',' data-orb-optical-edge="true" data-orb-quality="high">',1))
+        for disabled in ("data-orb-motion-demo","data-orb-warm","data-orb-sample","data-orb-surface"):
+            self.assertNotIn(disabled,high.resources["/"][0].decode())
+        self.assertNotIn('data-orb-quality',html)
+        with self.assertRaises(ValueError):prepare_paired_three_assets(archive,quality="arbitrary")
         self.assertNotIn("data-orb-motion-demo",html)
         self.assertNotIn("data-orb-warm",html)
         self.assertNotIn("data-orb-sample",html)
@@ -87,7 +107,7 @@ class ActualPairedThree(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("KOUWEN_THREE_QA_ARCHIVE"),"Official local archive not supplied")
     def test_actual_p7_host_progress_reply_and_stop_through_same_original_http(self):
-        plan=prepare_paired_three_assets(Path(os.environ["KOUWEN_THREE_QA_ARCHIVE"]))
+        plan=prepare_paired_three_assets(Path(os.environ["KOUWEN_THREE_QA_ARCHIVE"]),quality="high")
         for stop in (False,True):
             with self.subTest(stop=stop),tempfile.TemporaryDirectory() as tmp:
                 directory=Path(tmp);pair=directory/"pair";pair.mkdir(mode=0o700)
@@ -129,6 +149,7 @@ class ActualPairedThree(unittest.TestCase):
                         self.assertEqual(req("/bridge.js")[1],(WEB/"bridge.js").read_bytes())
                         self.assertEqual(req("/task-briefing.js")[1],(WEB/"task-briefing.js").read_bytes())
                         self.assertEqual(req("/")[1],plan.resources["/"][0])
+                        self.assertIn(b'data-orb-quality="high"',plan.resources["/"][0])
                         self.assertEqual(req("/three-r180/three.module.min.js")[0],200)
                         self.assertEqual(req("/three-orb-size.css",valid_host=False)[0],404)
                         self.assertEqual(req("/three-orb-preview.css")[0],404)

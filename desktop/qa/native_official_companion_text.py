@@ -190,8 +190,10 @@ def main():
     p.add_argument("--submit-once",action="store_true",help="Send only the fixed fictional one-line event-horizon question through the original Host, once")
     p.add_argument("--orb-renderer",choices=("webp","three"),default="webp",help="Explicit experimental visual-only Three renderer; default original WebP")
     p.add_argument("--three-archive",type=Path,help="Exact verified offline Three.js r180 npm archive, required only for opted-in renderer")
+    p.add_argument("--orb-quality",choices=("balanced","high"),help="Explicit local Three quality only; default balanced, high may demote on sustained slow draws")
     args=p.parse_args()
-    if (args.orb_renderer=="three")!=(args.three_archive is not None):return 2
+    if ((args.orb_renderer=="three")!=(args.three_archive is not None) or
+            args.orb_renderer!="three" and args.orb_quality is not None):return 2
     if (sys.platform!="linux" or args.confirmed_one_official_voice_preview and args.submit_once or
             not args.existing_official_app_normally_exited or not _image(args.appimage)):return 2
     three_plan=None
@@ -200,7 +202,7 @@ def main():
         # not after the owner has opened the microphone or entered a task.
         from desktop.pet.three_renderer import prepare_paired_three_assets
         import tarfile
-        try:three_plan=prepare_paired_three_assets(args.three_archive)
+        try:three_plan=prepare_paired_three_assets(args.three_archive,quality=args.orb_quality or "balanced")
         except (OSError,ValueError,RuntimeError,KeyError,tarfile.TarError):
             print("叩问Three外观未核实；未开启本次正式配对。",file=sys.stderr)
             return 2
