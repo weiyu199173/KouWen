@@ -269,10 +269,21 @@ class Host:
     def __init__(self, assistant, executor=None, *, draft_executor=None, enable_draft=False,
                  external_mock=None, dictation_fixture=None, timeline=False, plan_fixture=None, native_fixture_preview=False,
                  hermes=None, dsh=None, dsh_project_name=None, monitor_stop=False, owned_x11_draft_executor=None, vision_provider=None,
-                 scope_access=None, dsh_text_only=False):
+                 scope_access=None, dsh_text_only=False, dsh_paired_visual_fixture=False):
+        if type(dsh_paired_visual_fixture) is not bool:raise ValueError("invalid paired visual fixture")
+        if dsh_paired_visual_fixture:
+            from desktop.assistant.official_desktop_link import OfficialDesktopLink
+            from desktop.dsh_visual.pet_scope import ScopeAccess
+            from desktop.dsh_visual.scope_relay import LoopbackReceiver
+            if (sys.platform!="linux" or type(dsh) is not OfficialDesktopLink or dsh.is_loopback_fixture is not True
+                    or dsh.visual_fixture is not True or dsh_text_only is not True
+                    or type(scope_access) is not ScopeAccess or scope_access.modes!=frozenset({"input"})
+                    or type(scope_access.platform.destination) is not LoopbackReceiver):
+                raise ValueError("paired visual fixture requires exact original pair and private local scope")
+        self._dsh_paired_visual_fixture=dsh_paired_visual_fixture
         if type(dsh_text_only) is not bool:
             raise ValueError("invalid DSH text-only configuration")
-        if dsh_text_only and (dsh is None or scope_access is not None or hermes is not None
+        if dsh_text_only and (dsh is None or (scope_access is not None and not dsh_paired_visual_fixture) or hermes is not None
                 or timeline or monitor_stop or vision_provider is not None or executor is not None
                 or draft_executor is not None or enable_draft or owned_x11_draft_executor is not None
                 or dictation_fixture is not None or external_mock is not None or plan_fixture is not None
@@ -314,7 +325,7 @@ class Host:
         from desktop.assistant.pet_preview import PetPreview
         if scope_access is not None and dsh is None:
             raise ValueError('supervised review requires DSH')
-        self._pet_preview = PetPreview(scope_access, enabled=not dsh_text_only)
+        self._pet_preview = PetPreview(scope_access, enabled=not dsh_text_only or dsh_paired_visual_fixture, paired_fixture=dsh_paired_visual_fixture)
         # Never adopt a persisted row on restart. Only an explicit send opens a task.
         self._dsh_task = self._dsh_profile = self._dsh_speech = self._dsh_taken = None
         self._draft_dsh_witness = self._dsh_completed = None
@@ -773,7 +784,7 @@ class Host:
         if (pending is None or pending.revoked or self.phase != "thinking"
                 or type(reply_id) is not str or reply_id != pending.id):
             return False
-        if pending.dsh and self._continuous_voice is not None and self._task_matches(self._dsh_task):
+        if pending.dsh and (self._continuous_voice is not None or self._dsh_paired_visual_fixture) and self._task_matches(self._dsh_task):
             return self._dsh_stop_locked(self._dsh_task)
         pending.revoked = True
         self.phase = "stopping"
@@ -1892,9 +1903,11 @@ class Host:
         stopped = delegation.revoke(self.assistant, task)
         if stopped and self._dsh_unknown_stop is task:
             self._dsh_unknown_stop = None
-        elif (not stopped and self._continuous_voice is not None
+        elif (not stopped and ((self._continuous_voice is not None
               and (self._continuous_voice.natural_dsh or self._continuous_voice.official_desktop_voice)
-              and self._continuous_voice._task is task):
+              and self._continuous_voice._task is task)
+              or (self._dsh_paired_visual_fixture and self.dsh._visual_parent is not None
+                  and self.dsh._visual_parent.task is task))):
             self._dsh_unknown_stop = task
         if stopped and self._task_history_ticket is not None and self._task_history_ticket.task is task:
             task_history.stopped(self.assistant,self._task_history_ticket)
@@ -2008,6 +2021,10 @@ class Host:
     def _ask_dsh_locked(self, prompt, note=None, *, revise=None, source="text", fresh=False, task_goal=None, submission=None, voice_current=None, voice_intent=None, on_voice_intent=None,natural_successor=None):
         gateway = self.dsh
         profile = self.assistant
+        if self._dsh_paired_visual_fixture and (source!="text" or fresh is not True or revise is not None
+                or note is not None or voice_current is not None or voice_intent is not None
+                or natural_successor is not None):
+            return False
         natural_access=(gateway._natural_access if type(gateway) is DshGateway and gateway.is_natural_dsh else None)
         live_multi=natural_access if natural_access is not None and natural_access.confirmed_new_roots else None
         if natural_access is not None and (source!='voice' or not fresh or voice_current is None
@@ -2115,6 +2132,8 @@ class Host:
         self._dsh_speech = self._dsh_taken = self._dsh_completed = None
         owner = (profile, profile.path, self.dsh_project, stamp)
         turn = self._local_reply = _LocalReply(dsh=True)
+        if self._dsh_paired_visual_fixture:
+            gateway.bind_visual_host(self,task,turn,owner)
         self._dsh_scope_proposal=None
         proposal_selection=self._visual_selection
         if self._dsh_scope_request_fixture:self._dsh_scope_serial+=1

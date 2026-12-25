@@ -21,6 +21,7 @@ class Attempt:
     started: bool=False
     scope: object=None
     local_only: bool=False
+    pair: object=field(default=None,repr=False)
     scope_veto_until: float|None=field(default=None,repr=False)
     parent_veto_check: object=field(default=None,repr=False)
 
@@ -43,10 +44,12 @@ class Attempt:
 
 
 class PetPreview:
-    def __init__(self, access=None, *, enabled=True):
-        if type(enabled) is not bool or not enabled and access is not None:
+    def __init__(self, access=None, *, enabled=True, paired_fixture=False):
+        if (type(enabled) is not bool or type(paired_fixture) is not bool
+                or not enabled and access is not None or paired_fixture and (not enabled or access is None)):
             raise ValueError('invalid preview configuration')
         self.enabled=enabled
+        self.paired_fixture=paired_fixture
         self.attempt=None
         # No native rollout until the original window and device pass review.
         self._platform = None
@@ -125,6 +128,13 @@ class PetPreview:
         if (a is not None and a.task is t and h._dsh_task is t
                 and not lane._observe_parent_veto(a)):
             return False
+        if lane.paired_fixture:
+            pair=h.dsh.visual_for(h,t)
+            if pair is None or a is not None and (a.pair is not pair or pair.attempt is not a):
+                return False
+            return (h._dsh_paired_visual_fixture and h._task_matches(t) and not h._dsh_paused
+                    and h._dsh_lane_visible_locked() and delegation.current(h.assistant,t)
+                    and pair.for_host(h,t))
         return (h._task_matches(t) and not h._dsh_paused and h._local_reply is None
                 and h._dsh_lane_visible_locked() and delegation.current(h.assistant,t))
 
@@ -202,7 +212,15 @@ class PetPreview:
                 if a is not None and not a.can_review_again():return None
                 if not delegation.allow_followup(h.assistant,t):return None
                 if t.goal!=t.original_goal and len(t.goal)+len(t.original_goal)>2000:return None
-                a=self.attempt=Attempt(t,h.assistant,h._visual_selection,time.monotonic()+30)
+                a=Attempt(t,h.assistant,h._visual_selection,time.monotonic()+30)
+                if self.paired_fixture:
+                    pair=h.dsh.visual_for(h,t)
+                    if pair is None or not pair.bind_attempt(a):return None
+                    a.pair=pair
+                    a.scope_veto_until=pair.deadline
+                    a.parent_veto_check=pair.current
+                    a.deadline=min(a.deadline,pair.deadline)
+                self.attempt=a
                 return dict(previewOffer=dict(offerId=a.proof,taskId=t.task_id,revision=t.revision,
                                               project=t.project,goal=t.goal,originalGoal=t.original_goal))
             if (a is None or type(p['offerId']) is not str or len(p['offerId'])!=32

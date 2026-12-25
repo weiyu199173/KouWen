@@ -156,16 +156,33 @@ class LinkedSourceObservation:
 
 class _LinkedSourceLifetime:
     """Single original runner writes; read-only immutable snapshots."""
-    __slots__=("_claim","_scope","_screen","_fence","_phase")
+    __slots__=("_claim","_scope","_screen","_fence","_phase","_review","_runner","_step_taken")
 
-    def __init__(self,scope,screen,fence,claim):
+    def __init__(self,scope,screen,fence,claim,review):
         self._claim=claim
         self._scope=weakref.ref(scope)
         self._screen=weakref.ref(screen)
         self._fence=fence
         self._phase="claimed"
+        self._review=review
+        self._runner=threading.get_ident()
+        self._step_taken=False
+
+    def take_single_step(self,scope,app,task,screen):
+        """Original source thread only, once; returns the original private review.
+
+        This is neither a permission nor a backend factory. An ordinary
+        linked runner never calls it. The actual approved scope still owns input.
+        """
+        if (threading.get_ident()!=self._runner or self._step_taken or self._phase!="claimed"
+                or self.view(scope,app,task,screen) is None):
+            return None
+        self._step_taken=True
+        review,self._review=self._review,None
+        return review
 
     def begin_exit(self):
+        self._review=None
         if self._phase=="claimed":self._phase="closing"
 
     def finish_exit(self,normal):
@@ -395,6 +412,8 @@ def scope_command(lane,h,p):
         if s.scope_veto_until is not None:until=min(until,s.scope_veto_until)
         a.status='scoped';s.used=True;s.phase='accepted';s.active_until=until;s.page_until=now+1.5
         if s.scope_veto_until is not None:s.page_until=min(s.page_until,until)
+        if a.pair is not None and not a.pair.bind_scope(a,s):
+            s.retire();s.phase='cancelled';return None
         launch(lambda:operate(lane,h,a,s))
         return {}
 
@@ -501,7 +520,7 @@ def operate(lane,h,a,s):
                         or claim.app is not a.app or claim.task is not a.task
                         or claim.link!=(a.task.task_id,a.task.revision,a.task.project)):
                     return
-                linked_lifetime=_LinkedSourceLifetime(s,screen,fence,claim)
+                linked_lifetime=_LinkedSourceLifetime(s,screen,fence,claim,review)
                 s._linked_source=linked_lifetime
             except Exception:
                 return
@@ -566,11 +585,18 @@ def operate(lane,h,a,s):
                     if live_locked(lane,h,a,s):
                         s.image=png;s.phase='local_viewed'
             return
-        def review(frame,choice,can_input,**_):
-            if not active():return False
+        def review(frame,choice,can_input,*,step_current=None,**_):
+            # An additional original caller Stop is a veto only; it cannot
+            # grant, prolong or make a second copy of the original step proof.
+            def caller_current():
+                if step_current is None:return True
+                try:return step_current() is True
+                except Exception:return False
+            def eligible():return caller_current() and active() and caller_current()
+            if not eligible():return False
             png=shot(frame)
             with h.lock:
-                if not live_locked(lane,h,a,s):return False
+                if not live_locked(lane,h,a,s) or not caller_current():return False
                 s.image=png;s.action=dict(choice) if choice is not None else None
                 # Read-only suggestions, ask and uncertain outcomes can never
                 # mint an input or completion permission.
@@ -579,15 +605,19 @@ def operate(lane,h,a,s):
                     return False
                 s.action_proof=secrets.token_hex(16)
                 s.action_reply=None;s.action_until=frame.captured+25;s.answer.clear();s.phase='step'
-            while active() and time.monotonic()-frame.captured<25 and not s.answer.wait(.08):pass
+            while eligible() and time.monotonic()-frame.captured<25 and not s.answer.wait(.08):pass
             with h.lock:
-                accepted=s.action_reply is True and live_locked(lane,h,a,s)
+                accepted=s.action_reply is True and caller_current() and live_locked(lane,h,a,s) and caller_current()
                 s.action_proof=None;s.action_reply=None;s.clear_media()
                 if accepted:s.phase='accepted'
             # Never activate/focus a target. Allow the user to switch back.
-            return accepted and not s.stop.wait(s.provider.focus_delay) and active()
-        status=run_linked(a.app,a.task,stop,source,steps=2,allow_input=s.mode=='input',private_review=review,
-                          startup=claim_attached if s.mode=='input' else None)
+            return accepted and not s.stop.wait(s.provider.focus_delay) and eligible()
+        if a.pair is not None:
+            from .linked_step import run_pair_step
+            status=run_pair_step(lane,h,a,s,stop,source,claim_attached)
+        else:
+            status=run_linked(a.app,a.task,stop,source,steps=2,allow_input=s.mode=='input',private_review=review,
+                              startup=claim_attached if s.mode=='input' else None)
         with h.lock:
             if live_locked(lane,h,a,s):
                 s.outcome=status
@@ -595,3 +625,5 @@ def operate(lane,h,a,s):
                 s.phase='finished'
     except Exception:
         unavailable(h,a,s)
+    finally:
+        if a.pair is not None:a.pair.note_source_finished(a,s)

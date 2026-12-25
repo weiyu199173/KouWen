@@ -96,10 +96,14 @@ class OfficialDesktopLink:
     is_team_fixture=False
     is_team_mode=False
     restarted=False
-    def __init__(self,root,secret,process,*,fixture=False,voice_preview=False):
+    def __init__(self,root,secret,process,*,fixture=False,voice_preview=False,visual_fixture=False):
         self.root=Path(root);self.secret=secret;self.process=process
         if not _kept_dir(self.root) or not _HEX64.fullmatch(secret):raise ValueError("Invalid private pairing")
-        if type(voice_preview) is not bool:raise ValueError("Invalid companion voice mode")
+        if (type(voice_preview) is not bool or type(visual_fixture) is not bool
+                or visual_fixture and (fixture is not True or voice_preview)):
+            raise ValueError("Invalid companion preview mode")
+        self.visual_fixture=visual_fixture
+        self._visual_parent=self._visual_ticket=None
         self.is_loopback_fixture=fixture is True
         self.voice_preview=voice_preview
         self._lock=threading.Lock();self._cancel=threading.Event();self._listener=self._peer=None
@@ -107,6 +111,24 @@ class OfficialDesktopLink:
         self._voice_approval=self._voice_owner=None
         self._speech_listener=self._speech_peer=None;self._speech_used=False
         self._voice_receipt=self._voice_task_ticket=None
+    def bind_visual_host(self,host,task,turn,owner):
+        # Original accepted LocalReply before its ask worker starts. Binding
+        # is not a Scope grant, nor permission to construct an actual device.
+        from desktop.assistant.official_visual_pair import VisualParent
+        with self._lock:
+            if (not self.visual_fixture or self._cancel.is_set() or not self.used
+                    or self._scope is not None or self._visual_parent is not None
+                    or not host._dsh_paired_visual_fixture or host.dsh is not self
+                    or host._dsh_task is not task or host._local_reply is not turn
+                    or host.assistant is not owner[0] or task.revision!=1):
+                return False
+            self._visual_parent=VisualParent(host,task,turn,owner,host._visual_selection)
+            return True
+
+    def visual_for(self,host,task):
+        ticket=self._visual_ticket
+        return ticket if ticket is not None and ticket.for_host(host,task) else None
+
     def bind_voice_approval(self,approval,owner):
         from .ordinary_audio_consent import OrdinaryAudioApproval
         with self._lock:
@@ -185,6 +207,7 @@ class OfficialDesktopLink:
         # user sessions. No network or shared process signal.
         with self._lock:
             self._cancel.set();targets=(self._listener,self._peer,self._speech_listener,self._speech_peer)
+            if self._visual_ticket is not None:self._visual_ticket.close()
             self._listener=self._peer=self._speech_listener=self._speech_peer=None
             self._voice_receipt=None
         for target in targets:
@@ -196,7 +219,7 @@ class OfficialDesktopLink:
     def reset_task(self,task_id,revision):
         with self._lock:matches=self._scope==(task_id,revision)
         if matches:self.reset()
-    def ask(self,owner,request_id,text,admit,*,task_id=None,revision=None,current=None,on_progress=None,**other):
+    def _prepare_ask(self,owner,request_id,text,admit,*,task_id=None,revision=None,current=None,on_progress=None,**other):
         if (other or not callable(admit) or not callable(current) or not callable(on_progress)
                 or type(text) is not str or not 0<len(text)<=2000 or text.strip()!=text or "\x00" in text
                 or not _TASK.fullmatch(task_id or "") or not _REQUEST.fullmatch(request_id or "") or revision!=1):
@@ -207,6 +230,11 @@ class OfficialDesktopLink:
                 ticket=self._voice_task_ticket
                 if (ticket is None or ticket.scope!=(task_id,revision,request_id)
                         or ticket.goal_hash!=hashlib.sha256(text.encode()).hexdigest()):raise RuntimeError("No exact speech task grant")
+            if self.visual_fixture:
+                p=self._visual_parent
+                if (p is None or p.owner is not owner or p.task.task_id!=task_id
+                        or p.task.revision!=revision or p.turn.id!=request_id):
+                    raise RuntimeError("Missing exact visual fixture parent")
             self._scope=(task_id,revision)
         def valid():return not self._cancel.is_set() and current() is True
         if not valid():raise RuntimeError("Retired")
@@ -215,6 +243,10 @@ class OfficialDesktopLink:
              "requestId":request_id,"goalHash":hashlib.sha256(text.encode()).hexdigest(),"provider":_PROVIDER,"model":_MODEL,
              "maxTokens":_LIMIT,"reasoningEffort":"off"}
         arm["mac"]=_mac(self.secret,["kouwen-grant-v2",*(arm[k] for k in _FIELDS)])
+        return valid,nonce,deadline,arm
+    def ask(self,owner,request_id,text,admit,*,task_id=None,revision=None,current=None,on_progress=None,**other):
+        valid,nonce,deadline,arm=self._prepare_ask(owner,request_id,text,admit,task_id=task_id,
+            revision=revision,current=current,on_progress=on_progress,**other)
         listener=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
         try:
             with self._lock:
@@ -236,37 +268,73 @@ class OfficialDesktopLink:
                 if self._cancel.is_set():peer.close();raise RuntimeError("Retired")
                 self._peer=peer
             listener.close();peer.settimeout(.2)
-            if not self._same_peer(peer):raise RuntimeError("Foreign official peer")
-            lines=_Lines(peer,valid)
-            ready=lines.take(deadline)
-            expected={"kind":"ready","taskId":task_id,"revision":revision,"requestId":request_id,"nonce":nonce,
-                      "protocol":"kouwen-text-v2","proof":_mac(self.secret,["kouwen-ready-v2",nonce,task_id,revision,request_id])}
-            if set(ready)!=set(expected) or any(ready[k]!=expected[k] for k in expected):raise ValueError("Wrong companion ready")
-            if not self._same_peer(peer) or not valid() or admit() is not True or not valid():raise RuntimeError("Retired")
-            peer.sendall(_json(dict(kind="goal",nonce=nonce,taskId=task_id,revision=revision,requestId=request_id,goal=text))+b"\n")
-            on_progress("handoff")
-            session=None;stage=0
-            while valid():
-                r=lines.take(deadline)
-                if any(r.get(k)!=v for k,v in (("taskId",task_id),("revision",revision),("requestId",request_id))):
-                    raise ValueError("Wrong companion task receipt")
-                kind=r.get("kind");sid=r.get("sessionId")
-                if kind=="diagnostic":
-                    self.diagnostic=checked_diagnostic(r,self.diagnostic)
-                    continue
-                common={"taskId","revision","requestId","kind","sessionId"}
-                if kind=="session" and session is None and set(r)==common and isinstance(sid,str) and _ID.fullmatch(sid):
-                    session=sid;self.session_id=sid;continue
-                if session is None or sid!=session:raise ValueError("Wrong official session receipt")
-                if kind=="progress" and set(r)==common|{"stage"}:
-                    if r["stage"]=="input_accepted" and stage==0:stage=1;on_progress("sdk_received");continue
-                    if r["stage"]=="model_step" and stage==1:stage=2;on_progress("model_step");continue
-                if (kind=="answer" and set(r)==common|{"text","actualTerminal","queueIdleKnown","modelPosts"}
-                    and r["actualTerminal"] is True and r["queueIdleKnown"] is True and type(r["modelPosts"]) is int and r["modelPosts"]==1
-                    and stage==2 and type(r["text"]) is str and r["text"].strip() and len(r["text"].encode())<=16384 and valid()):
-                    self.model_posts=1;on_progress("text_formed")
-                    if valid():return r["text"]
-                raise RuntimeError("Unconfirmed official companion result")
-            raise RuntimeError("Retired")
+            return self._serve_peer(peer,valid,nonce,deadline,task_id,revision,request_id,text,
+                                    admit,on_progress,self._same_peer)
         finally:
-            self.reset()
+            self._finish_ask()
+
+    def _finish_ask(self):
+        # Only the ask worker uses this. Local Stop/reset itself always
+        # closes immediately and never awaits a Host/SQLite/device lock.
+        # Avoid racing our own text-failure projection with the scoped
+        # input receipt after revoking the actual pair. Unknown completion
+        # stays unknown; no retry or claim of physical release.
+        ticket=self._visual_ticket
+        self.reset()
+        if self.visual_fixture and ticket is not None and ticket.scope is not None:
+            ticket.source_worker_finished.wait(2.5)
+
+    def _serve_peer(self,peer,valid,nonce,deadline,task_id,revision,request_id,text,admit,on_progress,peer_current):
+        """Original post-connect handshake/receipt loop; private authenticated transport only."""
+        if not peer_current(peer):raise RuntimeError("Foreign official peer")
+        lines=_Lines(peer,valid)
+        ready=lines.take(deadline)
+        expected={"kind":"ready","taskId":task_id,"revision":revision,"requestId":request_id,"nonce":nonce,
+                  "protocol":"kouwen-text-v2","proof":_mac(self.secret,["kouwen-ready-v2",nonce,task_id,revision,request_id])}
+        if set(ready)!=set(expected) or any(ready[k]!=expected[k] for k in expected):raise ValueError("Wrong companion ready")
+        if not peer_current(peer) or not valid() or admit() is not True or not valid():raise RuntimeError("Retired")
+        peer.sendall(_json(dict(kind="goal",nonce=nonce,taskId=task_id,revision=revision,requestId=request_id,goal=text))+b"\n")
+        on_progress("handoff")
+        session=None;stage=0
+        while valid():
+            r=lines.take(deadline)
+            if any(r.get(k)!=v for k,v in (("taskId",task_id),("revision",revision),("requestId",request_id))):
+                raise ValueError("Wrong companion task receipt")
+            kind=r.get("kind");sid=r.get("sessionId")
+            if kind=="diagnostic":
+                self.diagnostic=checked_diagnostic(r,self.diagnostic)
+                continue
+            common={"taskId","revision","requestId","kind","sessionId"}
+            if kind=="session" and session is None and set(r)==common and isinstance(sid,str) and _ID.fullmatch(sid):
+                session=sid;self.session_id=sid;continue
+            if session is None or sid!=session:raise ValueError("Wrong official session receipt")
+            if kind=="progress" and set(r)==common|{"stage"}:
+                if r["stage"]=="input_accepted" and stage==0:stage=1;on_progress("sdk_received");continue
+                if r["stage"]=="model_step" and stage==1:
+                    stage=2;on_progress("model_step")
+                    if self.visual_fixture:
+                        from .official_visual_pair import ActiveVisualPair
+                        if not peer_current(peer) or not valid():raise RuntimeError("Retired visual parent")
+                        with self._lock:
+                            if self._cancel.is_set() or self._peer is not peer or self._visual_ticket is not None:
+                                raise RuntimeError("Retired visual peer")
+                            self._visual_ticket=ActiveVisualPair(self,self._visual_parent,peer,nonce,session,deadline)
+                    continue
+            if self.visual_fixture and kind in ("visual-status","visual-click","visual-cancel"):
+                ticket=self._visual_ticket
+                if stage!=2 or ticket is None or not peer_current(peer) or not valid():
+                    raise RuntimeError("No active visual pair")
+                ticket.receive(r)
+                continue
+            if self.visual_fixture and kind=="answer":
+                # No independent goal verifier / actual provider acceptance
+                # exists in this fixture. Never promote a text answer to
+                # verified computer work or add a model request.
+                raise RuntimeError("Visual fixture has no goal verification")
+            if (kind=="answer" and set(r)==common|{"text","actualTerminal","queueIdleKnown","modelPosts"}
+                and r["actualTerminal"] is True and r["queueIdleKnown"] is True and type(r["modelPosts"]) is int and r["modelPosts"]==1
+                and stage==2 and type(r["text"]) is str and r["text"].strip() and len(r["text"].encode())<=16384 and valid()):
+                self.model_posts=1;on_progress("text_formed")
+                if valid():return r["text"]
+            raise RuntimeError("Unconfirmed official companion result")
+        raise RuntimeError("Retired")
