@@ -193,16 +193,36 @@ const POINT_VERT = `
 uniform float scale;
 uniform float time;
 varying float dim;
+varying float moteVisibility;
 attribute float shade;
+attribute float infall;
 ${FLOW_PHASE}
 void main(){
   dim=shade;
   float radius=length(position.xy);
-  float a=time*orbitalRate(radius);
-  vec2 p=mat2(cos(a),sin(a),-sin(a),cos(a))*position.xy;
-    float inner=exp(-pow((radius-1.34)/.62,2.));
+  float a=time*orbitalRate(radius),height=position.z;
+  vec2 source=position.xy;
+  moteVisibility=1.;
+  // Reassign only five of the existing 72 motes. Uneven phase offsets
+  // mean usually zero or one falling speck, occasionally two. It enters
+  // at the existing outer disc radius, curves/accelerates inward then
+  // fades before disappearing into the depth-tested black silhouette.
+  // Off-cycle particles are fully transparent; no trail mesh/draw.
+  if(infall>0.){
+    float cycle=fract(time*.057+infall);
+    float q=clamp(cycle/.185,0.,1.);
+    float progress=q*(.28+.72*q);
+    float r=mix(radius,.88,progress);
+    source*=r/max(radius,.001);
+    radius=r;
+    a+=.85*q+1.85*q*q;
+    height*=1.-q;
+    moteVisibility=smoothstep(0.,.13,q)*(1.-smoothstep(.71,1.,q));
+  }
+  vec2 p=mat2(cos(a),sin(a),-sin(a),cos(a))*source;
+  float inner=exp(-pow((radius-1.34)/.62,2.));
   float bend=inner*(.36*smoothstep(.02,1.,p.y)-.22*smoothstep(.02,1.,-p.y));
-  gl_Position=projectionMatrix*modelViewMatrix*vec4(p,position.z+bend,1.0);
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(p,height+bend,1.0);
   gl_PointSize=scale*(.7+shade*1.65);
 }
 `;
@@ -210,10 +230,11 @@ const POINT_FRAG = `
 uniform float energy;
 uniform float paletteMode;
 varying float dim;
+varying float moteVisibility;
 void main(){float d=length(gl_PointCoord-.5)*2.;float f=1.-smoothstep(.2,1.,d);
   vec3 c=paletteMode>.5?mix(vec3(.009,.025,.06),vec3(.27,.69,1.),dim)
                         :mix(vec3(.04,.022,.004),vec3(.96,.72,.22),dim);
-  gl_FragColor=vec4(c,f*(.19+.58*dim)*energy);
+  gl_FragColor=vec4(c,f*(.19+.58*dim)*energy*moteVisibility);
   #include <colorspace_fragment>
 }`;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -274,15 +295,20 @@ export function makeOrbScene(THREE,palette='warm',opticalEdge=true){
   const disk=new THREE.Mesh(diskGeo,diskMat);diskGroup.add(disk);
   let seed=0x5a172d1;
   const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
-  const pos=[],shade=[];
+  const pos=[],shade=[],infall=[],offsets=[.04,.16,.36,.63,.84];
   for(let i=0;i<72;i++){
     const a=random()*Math.PI*2,r=1.29+random()*1.20;
-    pos.push(Math.cos(a)*r,Math.sin(a)*r,.003+(random()-.5)*.055);
-    shade.push(random());
+    const z=.003+(random()-.5)*.055,brightness=random();
+    const falling=i<offsets.length;
+    const start=falling?2.32+.14*brightness:r;
+    pos.push(Math.cos(a)*start,Math.sin(a)*start,falling?(i%2?-.19:.19):z);
+    shade.push(falling?.72+.24*brightness:brightness);
+    infall.push(falling?offsets[i]:0);
   }
   const moteGeo=new THREE.BufferGeometry();
   moteGeo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
   moteGeo.setAttribute('shade',new THREE.Float32BufferAttribute(shade,1));
+  moteGeo.setAttribute('infall',new THREE.Float32BufferAttribute(infall,1));
   const moteMat=new THREE.ShaderMaterial({vertexShader:POINT_VERT,fragmentShader:POINT_FRAG,
     uniforms:{scale:{value:1.35},energy:flowUniforms.energy,time:flowUniforms.time,paletteMode:flowUniforms.paletteMode},transparent:true,depthWrite:false,depthTest:true});
   const motes=new THREE.Points(moteGeo,moteMat);diskGroup.add(motes);

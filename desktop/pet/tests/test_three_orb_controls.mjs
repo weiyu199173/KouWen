@@ -56,6 +56,23 @@ test('actual exact offline Three scene geometry and depth ordering', {skip:!proc
   assert.equal(disc.material.depthTest,true);
   assert.equal(disc.material.depthWrite,false);
   assert.equal(motes.geometry.attributes.position.count,72);
+  const fall=Array.from(motes.geometry.attributes.infall.array);
+  assert.equal(fall.length,72);
+  assert.equal(fall.filter(x=>x>0).length,5);
+  assert.equal(new Set(fall.filter(x=>x>0)).size,5);
+  // Inward specks occupy the old single Points draw, outer radius
+  // stays in the original disc; at most two active in the cycle.
+  const points=motes.geometry.attributes.position.array;
+  for(let i=0;i<5;i++)assert.ok(Math.hypot(points[3*i],points[3*i+1])<=2.49);
+  for(let i=0;i<360;i++){
+    const active=fall.filter(x=>x>0&&(i/360+x)%1<.185);
+    assert.ok(active.length<=2);
+  }
+  assert.match(motes.material.vertexShader,/mix\(radius,\.88,progress\)/);
+  assert.match(motes.material.vertexShader,/q\*\(\.28\+\.72\*q\)/);
+  assert.match(motes.material.vertexShader,/moteVisibility=smoothstep/);
+  assert.match(motes.material.fragmentShader,/energy\*moteVisibility/);
+  assert.equal(motes.material.depthTest,true);
   assert.equal(s.scene.children.length,2);assert.equal(axis.children.length,2);assert.equal(diskGroup.children.length,2);
   // One common physical orientation, azimuth and temperature field.
   assert.equal(lens.parent,axis);assert.equal(diskGroup.parent,axis);
