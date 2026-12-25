@@ -143,6 +143,14 @@ DiscSample sampleAccretion(float r,float a){
     vec3 copper=mix(vec3(.20,.060,.009),vec3(.40,.155,.022),approach);
     color=mix(color,copper,clamp(.98*warmLane,0.,1.));
     alpha+=.39*warmLane*env*energy;
+    // Gentle self shading of the SAME luminous substance, not a
+    // desktop shadow: recess far-side layers and the innermost lip.
+    // Keep foreground highlights and alpha/geometry untouched.
+    float rear=smoothstep(.04,.95,sin(a));
+    float lip=exp(-pow((r-1.075)/.15,2.));
+    float groove=pow(1.-shear,3.)*belt;
+    float depth=1.-(.22*rear*(.55+.45*belt)+.11*lip+.07*groove);
+    color*=depth;
   }
   return DiscSample(color,clamp(alpha,0.,.99));
 }

@@ -106,6 +106,9 @@ test('actual exact offline Three scene geometry and depth ordering', {skip:!proc
   assert.match(disc.material.fragmentShader,/if\(!cold\)\{\s*float outer=smoothstep\(1\.66,1\.96,r\)/);
   assert.match(disc.material.fragmentShader,/warmLane=outer\*\(\.24\+\.76\*pow\(1\.-shear,2\.3\)\)/);
   assert.match(disc.material.fragmentShader,/color=mix\(color,copper/);
+  assert.match(disc.material.fragmentShader,/rear=smoothstep\(\.04,\.95,sin\(a\)\)/);
+  assert.match(disc.material.fragmentShader,/depth=1.-\(\.22\*rear/);
+  assert.match(disc.material.fragmentShader,/color\*=depth;/);
   assert.doesNotMatch(disc.material.fragmentShader,/sampler2D|texture\(/);
   assert.match(lens.material.fragmentShader,/sampleAccretion\(r\+\.052\*bend/);
   assert.equal(lens.material.transparent,true);
