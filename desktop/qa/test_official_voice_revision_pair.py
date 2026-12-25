@@ -19,8 +19,8 @@ from desktop.voice.test_continuous import Driver,wait
 
 
 class RevisionVoicePairFixture(unittest.TestCase):
-    def prepare(self,revision=True):
-        self.root=Path(self.enterContext(TemporaryDirectory(dir='/tmp')))
+    def prepare(self,revision=True,*,root=None,task_id=None,bind_capture=True):
+        self.root=root if root is not None else Path(self.enterContext(TemporaryDirectory(dir='/tmp')))
         self.driver=Driver(self,rate=44100,ordered=True);self.driver.device.time=0.
         self.owner=object();self.events=[]
         self.approval=revision_fixture_approval(self.owner) if revision else fixture_approval(self.owner,profile='long')
@@ -34,16 +34,17 @@ class RevisionVoicePairFixture(unittest.TestCase):
             ordinary_audio=(self.approval,self.owner))
         self.addCleanup(lambda:(self.source.stop(),self.source.join(3)))
         if revision:
-            self.pair=RevisionSpeechPair(self.root,'a'*64,SimpleNamespace(pid=-1),self.approval,self.owner,'b'*32,fixture_only=True)
+            self.pair=RevisionSpeechPair(self.root,'a'*64,SimpleNamespace(pid=-1),self.approval,self.owner,task_id or 'b'*32,fixture_only=True)
             self.addCleanup(self.pair.reset)
         self.assertEqual(self.driver.device.names(),[])
         self.assertIsNone(self.source.start(authorized=False))
         self.token=self.source.start(authorized=True,seconds=60.)
         self.assertIsNotNone(self.token);self.assertTrue(wait(lambda:self.source._awake))
         self.feed([0]*38)
-        self.proof=self.take(lambda:self.source.take_ordinary_audio_proof(self.owner))
-        self.grant=self.approval.bind_capture(self.owner,self.proof);self.assertIsNotNone(self.grant)
-        self.assertTrue(self.approval.current(self.owner,self.grant))
+        if bind_capture:
+            self.proof=self.take(lambda:self.source.take_ordinary_audio_proof(self.owner))
+            self.grant=self.approval.bind_capture(self.owner,self.proof);self.assertIsNotNone(self.grant)
+            self.assertTrue(self.approval.current(self.owner,self.grant))
     def feed(self,values):
         for v in values:self.driver.push(self.driver.frame(v),missing=True)
     def take(self,get,timeout=3):

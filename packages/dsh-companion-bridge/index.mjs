@@ -7,13 +7,14 @@ import {networkInterfaces} from 'node:os'
 import {randomUUID} from 'node:crypto'
 import {once} from 'node:events'
 import {signedGrant,readyProof,goal,leaseFor,addLease,live,retire,settle,streamAllowed,actualText,exact,PROVIDER,MODEL,PRESET,REQUEST_GATE_CODES,STREAM_GATE_CODES} from './contract.mjs'
+import {applyRevisionFixture} from './revision-official-plugin.mjs'
 import {installWireFence} from './wire-fence.mjs'
 import {readSpeechGrant,publishSpeechProviderStatus} from './speech-contract.mjs'
 import {runSpeechChannel} from './speech-bridge.mjs'
 import {loadOfficialSpeechServices,transcribeApprovedOfficialSpeech,transcribeOwnedSpeechFixture} from './speech-provider.mjs'
 
 export const name='kouwen-companion-bridge'
-export const inject=['appReady','sessionController','workspaceRegistry','agents','llm','tools','deepseekAuth','deepseekLlmApiExtensions']
+export const inject=['appReady','sessionController','workspaceRegistry','agents','llm','tools','deepseekAuth','deepseekLlmApiExtensions','typertGateway']
 const REAL_URL='https://api.deepseek.com/anthropic/v1/messages'
 export const DIAGNOSTIC_STAGES=Object.freeze([
   'goal_decode','workspace_validate','workspace_create','workspace_identity',
@@ -125,6 +126,13 @@ export function apply(ctx,config={}){
   // speech-before-task stage; old ordinary and unpaired apps are unchanged.
   const voicePreview=process.env.DSH_KOUWEN_VOICE_PREVIEW==='1'
   const root=join(runtime,'kouwen-dsh-'+pairId),workspace=join(data,'kouwen','desktop-text-workspace')
+  // Independent, isolated software-only activation. The installed normal
+  // P7 route cannot select this experiment, even with its old real pair.
+  if(process.env.DSH_KOUWEN_REVISION_FIXTURE==='1'){
+    if(fixtureOrigin===undefined||voicePreview)return
+    applyRevisionFixture(ctx,{root,workspace,secret,fixtureOrigin,route:routeChecker(ctx,fixtureOrigin)})
+    return
+  }
   let fence
   try{fence=installWireFence(ctx,fixtureOrigin?fixtureOrigin+'/v1/messages':REAL_URL)}catch{return}
   const route=routeChecker(ctx,fixtureOrigin)

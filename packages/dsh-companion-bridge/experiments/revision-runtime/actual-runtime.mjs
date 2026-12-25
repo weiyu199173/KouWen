@@ -29,6 +29,7 @@ const {installWireFence}=await import('../../wire-fence.mjs')
 const {leaseFor,PERSONA,PROVIDER,MODEL}=await import('../../contract.mjs')
 const {signSpeech,validateSpeechGrant,hashAudio,validSpeechAudio,speechGoalHash,speechFinalProof}=await import('../../speech-contract.mjs')
 const {revisionSpeechOffer,revisionTaskOffer,revisionOnsetOffer}=await import('../../revision-speech-contract.mjs')
+const {revisionOfficialSession}=await import('../../revision-official-session.mjs')
 const HASH=s=>createHash('sha256').update(s).digest('hex')
 const first='虚构语音目标甲',second='改为虚构语音目标乙',answer='虚构替身答复'
 const text=t=>[{type:'text',text:t}]
@@ -46,8 +47,9 @@ function wire(req){
   return {model:req.model,stream:true,messages,max_tokens:req.maxTokens,thinking:{type:'disabled'},system}
 }
 async function exercise(kind,pipe=null){
+ const firstRecord=pipe?await pipe.take():null
  const ctx=new Context(),sid='session-'+({held:'a',settled:'b',foreign:'c',tamper:'d',stop:'e',onset:'f',joined:'1'}[kind]).repeat(32)
- const owner={},taskId='b'.repeat(32),secret='a'.repeat(64),proofs=new Map()
+ const owner={},taskId=firstRecord?firstRecord.speech.taskId:'b'.repeat(32),secret='a'.repeat(64),proofs=new Map()
  let runtime,agent,held,posts=0,cancels=0,tools=0,streams=0,oldClosed=false,external=0
  let signalCurrent=true;const parent=new AbortController();const stopAt=performance.now()+(pipe?150000:10000)
  const events=[],sent=[],sockets=new Set();let releaseFirst
@@ -113,7 +115,7 @@ async function exercise(kind,pipe=null){
   ctx.on('tools/pre-execute',()=>{tools++;return {kind:'deny',reason:'fixture-no-tools'}},{global:true,prepend:true})
   ctx.on('session/event',(s,e)=>{if(s===session)events.push({type:e.type,turn:e.data?.turn,reason:e.data?.reason?.kind})})
   let onsetProof={}
-  runtime=attachRevisionRuntime({ctx:services,agent,taskId,owner,deadline:stopAt,signal:parent.signal,current:()=>signalCurrent,
+  if(!pipe)runtime=attachRevisionRuntime({ctx:services,agent,taskId,owner,deadline:stopAt,signal:parent.signal,current:()=>signalCurrent,
    checkRoute:async()=>true,fenceIntact:fence.intact,onsetCurrent:(p,s)=>p===onsetProof&&s.taskId===taskId&&s.revision===1&&s.sessionId===sid,
    finalCurrent:(p,s)=>proofs.has(p)&&JSON.stringify(proofs.get(p))===JSON.stringify(s)})
   // Two distinct locally selected synthetic PCM finals. Actual speech grant
@@ -136,26 +138,29 @@ async function exercise(kind,pipe=null){
    return t
   }
   if(pipe){
-   const record=await pipe.take();assert.equal(record.kind,'first')
+   const record=firstRecord;assert.equal(record.kind,'first')
    const raw=record.speech;assert.equal(raw.taskId,taskId)
-   const speech=revisionSpeechOffer(raw,secret,{batchId:raw.batchId,taskId,revision:1});assert.ok(speech)
-   const g=revisionTaskOffer(record.task,secret,speech,record.final);assert.ok(g)
-   const proof=Object.freeze({speech,final:record.final})
-   proofs.set(proof,{taskId,revision:1,requestId:g.requestId,goalHash:g.goalHash})
-   const a=runtime.accept(proof,g,record.final.text);assert.ok(a);assert.ok(await runtime.dispatch(a))
+   // Actual fixture ASR software ran in the separate owned process. The
+   // signed final is the only admitted text; the new production conductor
+   // verifies it. In the installed plugin, speechObserved must compare to
+   // that same runtime's runRevisionSpeechChannel observed final.
+   const observed=[]
+   const observe=r=>{
+    const g=r.speech?.speech;if(!g||typeof r.final?.text!=='string')throw Error('fixture final')
+    observed.push({nonce:g.nonce,ordinal:g.ordinal,final:r.final})
+   }
+   observe(record)
+   runtime=revisionOfficialSession({ctx:services,agent,taskId,batchId:raw.batchId,secret,deadline:stopAt,signal:parent.signal,
+    current:()=>signalCurrent,checkRoute:async()=>true,fenceIntact:fence.intact,speechObserved:(o,f)=>observed.some(x=>x.nonce===o.speech.nonce&&x.ordinal===o.speech.ordinal&&JSON.stringify(x.final)===JSON.stringify(f))})
+   const a=runtime.take(record);assert.ok(a);assert.ok(await runtime.dispatch(a))
    await within(firstPost);const oldResult=runtime.result(a)
-   pipe.emit({kind:'first-held',actualOfficial:true,posts:1,cancels:0,revision:1})
-   const onset=await pipe.take();assert.equal(onset.kind,'onset')
-   onsetProof=revisionOnsetOffer(onset.onset,secret,g,speech);assert.ok(onsetProof&&runtime.onset(onsetProof))
+   const hostMode=process.env.KOUWEN_JOINED_HOST==='1'
+   pipe.emit({kind:'first-held',actualOfficial:true,posts:1,cancels:0,revision:1,...hostMode?{sessionId:sid}: {}})
+   const onset=await pipe.take();assert.equal(onset.kind,'onset');assert.ok(runtime.onset(onset.onset))
    assert.equal(await oldResult,null);assert.equal(posts,1);assert.equal(cancels,0)
    pipe.emit({kind:'onset-accepted',oldVeto:true,posts:1,cancels:0})
-   const incoming=await pipe.take();assert.equal(incoming.kind,'second')
-   const speech2=revisionSpeechOffer(incoming.speech,secret,{batchId:speech.batchId,taskId,revision:2,epoch:onsetProof.epoch,
-    ordinal:onsetProof.ordinal,previousNonce:speech.speech.nonce,previousOrdinal:speech.speech.ordinal,previousRequestId:speech.speech.requestId})
-   assert.ok(speech2);const g2=revisionTaskOffer(incoming.task,secret,speech2,incoming.final);assert.ok(g2)
-   const proof2=Object.freeze({speech:speech2,final:incoming.final})
-   proofs.set(proof2,{taskId,revision:2,requestId:g2.requestId,goalHash:g2.goalHash})
-   const b=runtime.accept(proof2,g2,incoming.final.text);assert.ok(b);assert.ok(await within(runtime.dispatch(b)))
+   const incoming=await pipe.take();assert.equal(incoming.kind,'second');observe(incoming)
+   const b=runtime.take(incoming);assert.ok(b);assert.ok(await within(runtime.dispatch(b)))
    const done=await within(runtime.result(b));assert.ok(done&&done.sessionId===sid&&done.revision===2&&done.text===answer+2)
    assert.equal(await runtime.result(a),null);assert.equal(await runtime.result(b),null)
    assert.equal(posts,2);assert.equal(cancels,1);assert.equal(oldClosed,true);assert.equal(tools,0)
@@ -163,6 +168,7 @@ async function exercise(kind,pipe=null){
    if(held&&!held.writableEnded)held.end(JSON.stringify({text:'fixture late old'}))
    assert.equal(await runtime.result(a),null)
    assert.deepEqual(sent[1].messages,[{role:'user',content:[...text(record.final.text),...text(incoming.final.text)]}])
+   if(hostMode)pipe.emit({kind:'answer',sessionId:sid,result:done}) // private original Host fixture receipt, not a log
    return {kind:'done',actualOfficial:true,authenticatedVoiceFinals:2,sameOfficialSession:true,posts,cancels,streams,
      knownOldTerminal:true,latestPublished:true,oldLatePublished:false,terminalTurns:events.filter(e=>e.type==='turn/end').length,
      realProvider:0,device:0}

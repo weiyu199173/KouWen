@@ -1,6 +1,6 @@
 {
   "name": "@kouwen/dsh-companion-bridge",
-  "version": "0.1.0-preview.7",
+  "version": "0.1.0-preview.8",
   "description": "Explicit one-shot KouWen companion text and experimental separate direct voice link to official DeepSeek Harness Desktop",
   "type": "module",
   "license": "MIT",
@@ -22,7 +22,13 @@
     "speech-provider.mjs",
     "cordis.patch.yml",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "revision-contract.mjs",
+    "revision-runtime.mjs",
+    "revision-speech-contract.mjs",
+    "revision-speech-bridge.mjs",
+    "revision-official-session.mjs",
+    "revision-official-plugin.mjs"
   ],
   "dsh": {
     "bundle": {

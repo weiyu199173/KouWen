@@ -38,6 +38,8 @@ class RevisionSpeechReceipt:
     request:RevisionSpeechRequest=field(repr=False)
     text:str=field(repr=False)
     goal_hash:str=field(repr=False)
+    final_fields:tuple=field(repr=False)
+    def final(self):return dict(self.final_fields)
 
 @dataclass(frozen=True,eq=False,slots=True)
 class RevisionVoiceTicket:
@@ -65,8 +67,8 @@ class RevisionSpeechPair:
 
     A real paired OS peer must match the original _same_peer rule. The cloud
     may deny AF_UNIX; tests may call the exact protocol boundary explicitly,
-    not use a production transport fallback. Native real two-final consent
-    and original Host task transactions are a separate remaining connection.
+    not use a production transport fallback. Native real two-final consent is still separate; the original Host
+    transaction binding is the independent explicit fixture caller.
     """
     def __init__(self,root,secret,process,approval,owner,task_id,*,fixture_only):
         self.root=Path(root);self.secret=secret;self.process=process
@@ -151,7 +153,7 @@ class RevisionSpeechPair:
             self.reset();return None
         with self._lock:
             if self._pending is not r or not self._ready or self._receipt is not None or self._cancel.is_set():return None
-            receipt=RevisionSpeechReceipt(r,text,goal_hash);self._receipt=receipt;self._pending=None
+            receipt=RevisionSpeechReceipt(r,text,goal_hash,tuple(result.items()));self._receipt=receipt;self._pending=None
         if not self._source_current(r):self.reset();return None
         return receipt
 
@@ -184,6 +186,12 @@ class RevisionSpeechPair:
         if not p.source.bind_revision_task(owner,p,ticket):self.reset();return None
         if not self.task_current(ticket):self.reset();return None
         return ticket
+
+    def onset_current(self,owner,ticket):
+        if (owner is not self._owner or type(ticket) is not RevisionVoiceTicket or ticket is not self._first_task
+                or not ticket.veto.is_set() or not self._alive()):return False
+        p=ticket.receipt.request.snapshot.proof
+        return p.source.revision_onset_current(owner,p,ticket) is True
 
     def take_onset(self,owner,ticket):
         # The actual reader set old ticket.veto before calling its onset

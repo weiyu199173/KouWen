@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import sqlite3
+from threading import Lock
 from pathlib import Path
 
 from . import dsh_project, host_life
@@ -158,11 +159,42 @@ def _project_stamp(db, project):
     return row[0] if row else None
 
 
-def start(app, project, text, *, source="text", expected_stamp=_UNSET, can_tick=None,expected_predecessor=_UNSET):
+class _RevisionVoiceRoot:
+    """Internal one-use random identifier, NOT an accepted task or grant.
+
+    Only the explicit original paired revision Host reserves before ASR so
+    its source envelopes share the eventual SQLite identity. No DB write,
+    host owner, or task exists before the complete final is locally accepted.
+    """
+    def __init__(self,app,project):
+        self.app,self.project=app,project
+        self.path,self.identity=_scope(app)
+        self.task_id=secrets.token_hex(16)
+        self._lock=Lock();self._spent=False
+    def take(self,app,project):
+        with self._lock:
+            if self._spent or app is not self.app or project!=self.project or _scope(app)!=(self.path,self.identity):
+                raise ValueError("reserved revision root retired")
+            self._spent=True
+            return self.task_id
+
+
+def reserve_revision_voice_root(app,project):
+    # Trusted in-process only; no caller-specified task ID.
+    if project is not None:dsh_project.validate(project)
+    return _RevisionVoiceRoot(app,project)
+
+
+def start(app, project, text, *, source="text", expected_stamp=_UNSET, can_tick=None,expected_predecessor=_UNSET,_revision_root=None):
     """Explicit new goal retires the prior foreground delegation atomically."""
     _validate(project, text, source)
     path, _ = _scope(app)
-    owner = host_life.Owner(path, secrets.token_hex(16), can_tick)
+    if _revision_root is not None:
+        if type(_revision_root) is not _RevisionVoiceRoot or source!="voice" or expected_predecessor is not None:
+            raise ValueError("exact reserved new voice root required")
+        task_id=_revision_root.take(app,project)
+    else:task_id=secrets.token_hex(16)
+    owner = host_life.Owner(path, task_id, can_tick)
     try:
         with _db(app, write=True) as (db, path, identity):
             old = _from_row(_row(db), path, identity, paused=True)
@@ -312,6 +344,19 @@ def revise(app, task, text, *, source="text"):
         creator.revision = revision
     _discard_marker(task)
     return revised
+
+
+def revision_pause_confirmed(app,task):
+    # A marker or a failed local write alone does not certify the old
+    # original SQLite task is durably paused for the new same-root revision.
+    if not isinstance(task,Delegation):return False
+    try:
+        with _db(app) as (db,path,identity):
+            row=_row(db)
+            return (bool(row) and row[-1]==2 and _from_row(row,path,identity,paused=True)==task
+                    and _marked(task,"pause") and not _marked(task,"stop")
+                    and task.project_stamp==_project_stamp(db,task.project) and host_life.valid(db,path,task.task_id))
+    except (OSError,ValueError,sqlite3.Error):return False
 
 
 def pause(app, task):

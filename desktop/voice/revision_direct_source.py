@@ -38,10 +38,13 @@ class _RevisionAudioLane(_DirectAudioLane):
         self._latest_task=ticket
         return True
 
+    def onset_current_locked(self,ticket):
+        return (self._reason is None and self._first_task is ticket and ticket.veto.is_set()
+                and self._second_onset is not None and self._live_locked()
+                and self._source._current_locked(self._token,self._second_onset,self._epoch))
+
     def take_onset_locked(self,ticket):
-        if (self._reason is not None or self._first_task is not ticket or not ticket.veto.is_set()
-                or self._second_onset is None or self._onset_taken or not self._live_locked()
-                or not self._source._current_locked(self._token,self._second_onset,self._epoch)):
+        if self._onset_taken or not self.onset_current_locked(ticket):
             return None
         self._onset_taken=True
         return self._second_onset

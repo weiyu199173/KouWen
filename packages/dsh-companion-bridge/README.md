@@ -36,3 +36,38 @@ or permission. A missing service/module fails closed. Installed-runtime
 resolution and the new private Unix path must be verified with a
 synthetic/owned fixture before any real user speech trial. See
 `docs/experiments/PREP-OFFICIAL-DESKTOP-VOICE-TASK-20261225.md`.
+
+### Independent two-final software mode (preview.8; not a real voice mode)
+
+The normal installed text and single-final P7 voice branches are unchanged.
+The separately selected `DSH_KOUWEN_REVISION_FIXTURE=1` branch is accepted only
+with an explicitly configured numeric `127.0.0.1` fixture origin, the existing
+`offline-fixture` key marker, loopback-only network namespace, and the original
+private launch pairing. It is rejected for a normal provider/profile or the
+P7 voice flag. Do not set it on the user's official Desktop launch.
+
+This branch uses the selected official speech module, the actual same
+official SessionController, the original no-tool dedicated preset,
+and the original scoped final request fence. A complete first ASR receipt
+is insufficient to submit a task; the original Host must commit its real
+SQLite task. Actual new source onset invalidates the old local reply but
+does not submit a draft or independently cancel the official session.
+Only the complete second signed final plus the original SQLite revision
+can request the exact known old turn's drain and queue another prompt in
+the same Agent/session. The private persistent control socket verifies
+the original OS process-group peer and a nonce-bound proof. Disconnect,
+unknown write/terminal, foreign official input or expiry forbids retry.
+No alternate DSH runtime, workspace or credential is introduced.
+
+The explicit private software fixture with the real original Host/SQLite,
+actual official Agent/SessionController and actual official ASR module
+software has passed with a private pipe and owned HTTP receivers. This
+does **not** establish actual installed-Desktop dual-final activation,
+AF_UNIX transport, real microphone/provider use, continuous wake or
+unlimited conversational turns. No current user-facing launcher enables
+the dual-final fixture. A future isolated actual Desktop runner must
+construct `RevisionSpeechPair`, `RevisionSocketTransport`,
+`OfficialRevisionDesktopLink`, `RevisionHostBinding` and
+`RevisionVoiceWorker` in the original owner, pass only the exact fixture
+profile and pairing, then open the original synthetic source. Never use
+the user's production profile or credential for that software test.

@@ -372,6 +372,15 @@ class ContinuousSpeechSource:
                     and self._ordinary_approval.capture_is_bound(owner,proof)
                     and lane.bind_task_locked(ticket))
 
+    def revision_onset_current(self,owner,proof,ticket):
+        from .revision_direct_source import _RevisionAudioLane
+        with self._cond:
+            lane=self._ordinary_lane
+            return (type(lane) is _RevisionAudioLane and owner is self._ordinary_owner
+                    and self.ordinary_audio_proof_current(proof)
+                    and self._ordinary_approval.capture_is_bound(owner,proof)
+                    and lane.onset_current_locked(ticket))
+
     def take_revision_onset(self,owner,proof,ticket):
         from .revision_direct_source import _RevisionAudioLane
         with self._cond:

@@ -321,6 +321,7 @@ class Host:
         self._dsh_unknown_stop = None  # exact natural task; no automatic Stop replay
         self._dsh_paused = False
         self._continuous_voice = None  # trusted isolated continuous fixture only
+        self._official_revision_voice = None  # separate explicit paired software route
         self._dsh_view = None
         self.hermes = hermes
         # Request evidence lives only in this Host. Never promote a transport
@@ -691,6 +692,7 @@ class Host:
             return False
 
     def mute_voice(self):
+        if self._official_revision_voice is not None:self._official_revision_voice.withdraw()
         if self._continuous_voice is not None:self._continuous_voice.withdraw()
         with self._voice_ctl:
             if self._dictation_panel is not None:
@@ -773,7 +775,7 @@ class Host:
         if (pending is None or pending.revoked or self.phase != "thinking"
                 or type(reply_id) is not str or reply_id != pending.id):
             return False
-        if pending.dsh and self._continuous_voice is not None and self._task_matches(self._dsh_task):
+        if pending.dsh and (self._continuous_voice is not None or self._official_revision_voice is not None) and self._task_matches(self._dsh_task):
             return self._dsh_stop_locked(self._dsh_task)
         pending.revoked = True
         self.phase = "stopping"
@@ -1892,9 +1894,10 @@ class Host:
         stopped = delegation.revoke(self.assistant, task)
         if stopped and self._dsh_unknown_stop is task:
             self._dsh_unknown_stop = None
-        elif (not stopped and self._continuous_voice is not None
+        elif (not stopped and ((self._continuous_voice is not None
               and (self._continuous_voice.natural_dsh or self._continuous_voice.official_desktop_voice)
-              and self._continuous_voice._task is task):
+              and self._continuous_voice._task is task) or (self._official_revision_voice is not None
+              and self._official_revision_voice._task is task))):
             self._dsh_unknown_stop = task
         if stopped and self._task_history_ticket is not None and self._task_history_ticket.task is task:
             task_history.stopped(self.assistant,self._task_history_ticket)
@@ -1906,6 +1909,8 @@ class Host:
         self.detail = ("已撤销这项委托，已送达的请求或操作仍需核对。" if stopped else
                        "本机已阻断旧回复，但未能确认共享委托已撤销。请核对状态后再试。")
         if self._continuous_voice is not None:self._continuous_voice.task_stopped(task,stopped)
+        if self._official_revision_voice is not None and self._official_revision_voice._task is task:
+            self._official_revision_voice.close_local()
         return stopped
 
     def _bind_dsh_onset(self, permit):
@@ -1921,6 +1926,9 @@ class Host:
                     return None
                 self._dsh_paused = True
                 confirmed = delegation.pause(self.assistant, task)
+                if (confirmed and self._official_revision_voice is not None and self._official_revision_voice._task is task
+                        and self._task_history_ticket is not None and self._task_history_ticket.task is task):
+                    task_history.revision_paused(self.assistant,self._task_history_ticket)
                 self._dsh_detach_locked()
                 self._reset_dsh_task(task)  # local cancellation cannot retract an admitted turn
                 if not confirmed and delegation.state(self.assistant, task) != "paused":
@@ -2005,9 +2013,17 @@ class Host:
                 host.lock.release()
         return ready
 
-    def _ask_dsh_locked(self, prompt, note=None, *, revise=None, source="text", fresh=False, task_goal=None, submission=None, voice_current=None, voice_intent=None, on_voice_intent=None,natural_successor=None):
+    def _ask_dsh_locked(self, prompt, note=None, *, revise=None, source="text", fresh=False, task_goal=None, submission=None, voice_current=None, voice_intent=None, on_voice_intent=None,natural_successor=None,revision_voice=None):
         gateway = self.dsh
         profile = self.assistant
+        if revision_voice is not None:
+            from .assistant.official_revision_host import RevisionHostBinding
+            if (type(revision_voice) is not RevisionHostBinding or self._official_revision_voice is not revision_voice
+                    or self._continuous_voice is not None or source!="voice" or fresh is not True or note is not None
+                    or task_goal is not None or submission is not None or voice_intent is not None or on_voice_intent is not None
+                    or natural_successor is not None or not revision_voice.valid_admission(prompt,revise,voice_current)):
+                return False
+        elif self._official_revision_voice is not None:return False  # no ordinary/renderer lane can reuse the private pair
         natural_access=(gateway._natural_access if type(gateway) is DshGateway and gateway.is_natural_dsh else None)
         live_multi=natural_access if natural_access is not None and natural_access.confirmed_new_roots else None
         if natural_access is not None and (source!='voice' or not fresh or voice_current is None
@@ -2026,7 +2042,7 @@ class Host:
                 or self._continuous_voice is None or not self._continuous_voice.natural_team
                 or natural_successor is not None or voice_intent is not None or not fresh):
             return False  # exact trusted voice owner only; no ordinary typed/preview route
-        if voice_current is not None and (source!="voice" or self._continuous_voice is None
+        if voice_current is not None and (source!="voice" or self._continuous_voice is None and revision_voice is None
                 or not callable(voice_current) or voice_current() is not True):
             return False
         if natural_successor is not None and (voice_current is None or not fresh or revise is not None
@@ -2062,7 +2078,7 @@ class Host:
             gateway.reset()
             return True
         model_text = prompt
-        if revise is not None:
+        if revise is not None and revision_voice is None:
             # A fresh worker gets only the original goal and the explicitly confirmed
             # correction. Neither field is authorization or proof of completed work.
             model_text = json.dumps({"原始目标（仅供理解，不再执行）": revise.original_goal,
@@ -2093,7 +2109,9 @@ class Host:
                     previous if followup else delegation.start(profile, self.dsh_project, task_goal or prompt,
                                                                source=source, expected_stamp=stamp,
                                                                can_tick=self._dsh_liveness_probe(),
-                                                               **({"expected_predecessor":previous} if natural_successor is not None or self._dsh_natural_team_fixture or self._dsh_natural_scope_request_fixture else {})))
+                                                               **({"expected_predecessor":None,"_revision_root":revision_voice.root}
+                                                                  if revision_voice is not None else {"expected_predecessor":previous}
+                                                                  if natural_successor is not None or self._dsh_natural_team_fixture or self._dsh_natural_scope_request_fixture else {})))
         except (OSError, ValueError, sqlite3.Error):
             if self._task_matches(previous):
                 self._dsh_paused = True
@@ -2136,6 +2154,18 @@ class Host:
             if type(submission) is _TextSubmission:
                 submission.dsh_text_turn = self._native_text_serial
         self.phase, self.detail = "thinking", "正在等待 DSH 文字建议，可撤回本轮显示。"
+        revision_bound=revision_voice is None or revision_voice.bind_admitted(task,turn)
+        if not revision_bound:
+            # The original SQLite acceptance exists, but its independently
+            # verified audio/task binding did not. Record a local failure,
+            # never create an official prompt or automatically retry.
+            if self._native_text_brief is not None and self._native_text_brief[1] is turn:
+                self._native_text_brief[3].append("failed")
+                self._persist_task_history_locked()
+            turn.revoked=True;self._local_reply=None
+            self._reply_source,self._dsh_view="dsh_text_failed",owner
+            self.phase,self.detail="error","本机未确认完整改口的任务绑定；未发送，不自动重试。"
+            gateway.reset();return False
 
         serial = self._native_text_serial
 
@@ -2283,12 +2313,28 @@ class Host:
                         on_voice_intent(status)
                     valid=current() and dsh_project.matches(*owner[1:])
                 self._local_reply = None
+                revision_unknown=(revision_voice is not None and not valid and not revision_voice.expected_onset(task,turn)
+                    and revision_voice._task is task and not self._closing and self._task_matches(task) and turn.send_admitted)
                 if not valid or not answer:
-                    gateway.reset()
+                    # A real successor onset can veto the old worker before
+                    # its original Host pause worker acquires this lock.
+                    # Do not destroy the same paired session in that gap.
+                    if not (not valid and revision_voice is not None and revision_voice.expected_onset(task,turn)):
+                        gateway.reset()
                 if self._closing:
                     observe("discarded")
                     return
-                if not valid:
+                if revision_unknown:
+                    # The original local task was admitted, but no exact
+                    # current remote terminal is known. Persist local failed
+                    # observation without pretending the official effect was
+                    # stopped or replaying it. Keep the exact task identity.
+                    if self._native_text_brief and self._native_text_brief[1] is turn:
+                        self._native_text_brief[3].append("failed")
+                        self._persist_task_history_locked()
+                    self._reply_source,self._dsh_view="dsh_text_failed",owner
+                    self.phase,self.detail="error","本机已阻断旧回复，官方任务结果未确认；没有自动重试。"
+                elif not valid:
                     self._reply_source = "local_chat_cancelled"
                     self.phase, self.detail = "done", "未显示本轮回复。已送达的文字无法撤回，请核对任务状态。"
                 elif not answer:
@@ -2392,6 +2438,7 @@ class Host:
         return ""
 
     def command(self, payload):
+        if self._official_revision_voice is not None and payload.get("kind")!="dsh_stop":return False
         # Fixture speech is not an alternate typed command or page-issued
         # generation. Explicit Stop/withdrawal retains its original route.
         if (self._dsh_natural_team_fixture or self._dsh_natural_scope_request_fixture) and self._continuous_voice is None:return False

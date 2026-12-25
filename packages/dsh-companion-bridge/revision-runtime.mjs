@@ -222,5 +222,6 @@ export function attachRevisionRuntime({ctx,agent,taskId,owner,deadline,signal,cu
     }catch{poison()}
     return null
   }
-  return Object.freeze({accept,onset,dispatch,result,close,report:()=>gate.report()})
+  return Object.freeze({accept,onset,dispatch,result,close,report:()=>gate.report(),
+    progress:ticket=>{const r=row(ticket);return r&&usable()&&!r.retired?Object.freeze({promptAccepted:r.accepted===true,modelStep:r.claim!==null&&r.lease?.prepared===1}):null}})
 }

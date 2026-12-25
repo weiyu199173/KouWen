@@ -175,6 +175,31 @@ def append(app,ticket,events,team=None):
     except (OSError,ValueError,TypeError,sqlite3.Error):return False
 
 
+def revision_paused(app,ticket):
+    """A confirmed local old-revision veto, not a remote cancel receipt.
+    Preserve a previously completed reply; an observing row becomes
+    withdrawn only when the exact SQLite delegation really is paused.
+    """
+    if (not isinstance(ticket,Observation) or ticket.kind!="text" or ticket.task.source!="voice"
+            or ticket.team_source is not None):return False
+    try:
+        with delegation._db(app,write=True) as (db,path,identity):
+            if not _same_profile(app,ticket) or _epoch(db,ticket.scope)!=ticket.epoch:return False
+            t=ticket.task;row=delegation._row(db)
+            if (not row or row[-1]!=2 or delegation._from_row(row,path,identity,paused=True)!=t
+                    or not delegation._marked(t,"pause") or delegation._marked(t,"stop")
+                    or t.project_stamp!=delegation._project_stamp(db,t.project)
+                    or not delegation.host_life.valid(db,path,t.task_id)):return False
+            prior=_row(db,ticket)
+            if not prior:return False
+            if prior[0]!="observing":return prior[0] in _TERMINAL
+            db.execute("""UPDATE observed_dsh_turn SET status='withdrawn',observed_at=?
+                WHERE scope=? AND epoch=? AND task_id=? AND revision=? AND turn=? AND status='observing'""",
+                (int(time.time()),ticket.scope,ticket.epoch,t.task_id,t.revision,ticket.turn))
+        return True
+    except (OSError,ValueError,sqlite3.Error):return False
+
+
 def stopped(app,ticket):
     """Record a confirmed local revocation only. It is not an external stop
     receipt. A previous actual reply/terminal must remain historical evidence.

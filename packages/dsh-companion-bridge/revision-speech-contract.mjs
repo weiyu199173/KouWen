@@ -1,6 +1,6 @@
 // MIT. Separate private two-final speech/task envelope. Original P7
-// signedGrant and speech grant remain one-shot. This module is not loaded
-// by the installed plugin, and a signed envelope is not raw-audio consent.
+// signedGrant and speech grant remain one-shot. Only the explicit isolated dual-final mode uses this contract; a signed
+// envelope is not raw-audio consent.
 import {createHmac,timingSafeEqual} from 'node:crypto'
 import {exact,grant} from './contract.mjs'
 import {validateSpeechGrant,speechGoalHash,speechReady,speechFinalProof,validSpeechAudio} from './speech-contract.mjs'
