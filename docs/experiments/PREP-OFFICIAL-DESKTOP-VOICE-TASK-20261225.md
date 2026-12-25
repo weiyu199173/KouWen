@@ -81,3 +81,33 @@ node desktop/qa/official_voice_peer_fixture.mjs \
 - 受控 ASR 撤回导致本地退源、无新原 Host/模型任务。不重试、不出现真实外部 ASR/Messages API 请求。
 
 测试时用户正常原官 App 保持运行，旧视觉只读样板独立；本人已在原官界面启用现成 Voice Input 及朗读（并非本次真人录音/朗读验收）。测试无需操作真麦、屏幕、指针/键盘或用户真实语料，个人官 profile 未安装新 Preview.6。**实际正式同官 session/controller、真实外部语音 ASR 与模型完整任务仍未验。** 下一步只在本人正常退出既有官App后，以该原配置官方离线安装器升级 Preview.6、只读 module preflight；任何真实原音须由本人新的明确范围许可并亲自开麦，保持原一条自由句、1 ASR/1文字委托边界。此实机软件证据不代表待命唤醒、改口、视操或 R7。
+
+### Preview.7：原官 Loader 已装载模块，取消额外 Peer 安装（2026-12-25）
+
+实际本人已经启用原官 Voice Input/朗读、正常退出官App；同原官真实 profile 安装 exact Preview.6 离线 exit0，但实际只读 preflight exit2，companionManifest=true、peerResolved/officialProviderVersion/actualProviderCode/dynamicImport=false，0新语音/API/设备。随后按已核官方小包（23077B，SHA512 SRI aXhIsymzZSbojxEz27NgSjthiqj/BkH7K41Yrzq9VCIeTwXgxGn3aITMckUnKofcz3ska4W78OK3wux40VSInQ==、actual lib fdb34a77…）用同原官 CLI 离线 add exact provider，**实际 exit1 ERR_PNPM_NO_OFFLINE_META，停止**。未网络补依赖、手工 symlink、读Key或反复重试；主控已恢复本人原官正常启动。这是实际安装位置依赖缺口，并非官服务/本人原音故障。
+
+原官现成正式接缝为实际 `@deepseek-ai/cordis-plugin-loader@1.2.2-alpha.3`（public lib SHA256 fe8ee29a990bf89af0bafc64e37d3a3a25fc94ab6bfcb7837306071d0c59b508 同原实物）。官方公开 EntryTree.entries()/resolve(id) 与 Entry.moduleNamespace 返回已实际装载ESM namespace；精确原官方 Voice Input patch 的row id + package name 为 `speech-to-text-deepseek` / `@deepseek-ai/dsh-speech-to-text-deepseek`。Preview.7不再bare import、不需要补peer、不读或修改任何row config；仅取这个唯一原row及其活fiber/namespace、原SpeechToText和原auth service，核应用已加载的函数。原已核官完整lib SHA256 fdb34a77… 的 export apply 标准Function.toString 指纹 **d6e646f62f7abab6679f9df0ed1cca0ce0abbb54453ae26ae202982fbeb456d1（790 bytes）**，在实际公开Loader真加载后逐值吻合；函数指纹不冒完整模块hash，完整原官AppImage与lib已单独核。运行中同entry/fiber/namespace/service不再当前即拒；对应原loader partial-dispose事件即撤该scope，不新增全局ASR劫持、不读Key、不改变原普通官服务选择。仍调用原狭窄API-key exact endpoint及原官provider实现，同一Host、完整PCM、批准与receipt归属、任务/Stop原门不放宽。
+
+云旧缓存丢失后仅重取必要公开小包逐此前已知 SHA512 SRI。实际官 Loader 用原标准 `await ctx.plugin(Loader,...).await()` 完成已加载真实row（此前试错直接构造 cyclic、把await当属性未完成初始化，均为夹具错误，未进真实服务）。实际从真Cordis子plugin context（非root模拟对象）取已启模块，同真实原SpeechToText、真实normal deepseek-asr Provider保留；原语音scoped provider经owned127唯一ASR 1/validated1，缺row/实际卸载拒、对应实际dispose观察、原normal Provider未动，0真实API/设备。旧纯Node13/13 329.45ms，新增 ready 跨JS/Python 3/3 0.223s。旧真实UnixPair2/2已实机验（本片没有变更语音二进制channel或task envelope）。
+
+Preview.7 的配对启动新增可用性状态（非授权）: 同原官方 appReady 后，只有独立 voice flag 的 private pair 写 HMAC固定 ready 布尔，不读Key、历史、真实配置正文，不传PCM、不调用provider；原native等待至多45s，签名错误/缺失/过期或row不可用不出现原音授权/不创建麦源；true 后才现有本机原音许可窗口、用户亲自点麦，原真语音和原同官session仍待实机验收。false/unknown仅退出此次球语音预备，原官App留正常使用。状态 `officialVoiceProviderReady:true|false|null, rawAudioOpened:false, realProvider:0, device:0` 只描述本次配对预检未调用Provider/设备，不冒原独立官App所有网络观测。
+
+下一次主控在本人确认官正常退出后复用原profile、官方安装器的本地包升级，不再安装官ASR依赖：
+```
+python3 -B packages/dsh-companion-bridge/pack_local.py <新私有输出目录>
+# 先核 Preview.7 tar SHA256 b93630a94129ee617591aaf081201a339a6cdf598c404c0a31ad56de0377e7e6
+# 用已存在的原官方CLI/原DSH_HOME，离线本地 tar：
+dsh plugin --profile desktop add <绝对路径/kouwen-dsh-companion-bridge-0.1.0-preview.7.tgz> --offline --ignore-scripts
+python3 -m desktop.qa.native_official_companion_text \
+  --appimage <原已核官方AppImage> --official-dsh-home <同配置> \
+  --existing-official-app-normally-exited --confirmed-one-official-voice-preview
+```
+新版无peer，因此旧Preview.6 standalone peer preflight不再是准入；**一次同官方实际配对启动**的签名 readiness 才是新预检。若不真准原音，本人可以取消风险窗，仅得ready事实而没有开麦/真实模型。若准备真人试，仍明确一次原音范围、本人点麦，原1句/1ASR/1DSH、无屏/输入/后续连续唤醒、unknown不自动重试。不可把加载就绪或软件owned receipt冒真实同官session。
+
+云最小可复验实际官Loader：
+```
+node desktop/qa/official_voice_loader_fixture.mjs \
+  <已核公开官小包/node_modules（含cordis-plugin-loader exact1.2.2-alpha.3）> \
+  <candidate实际packages/dsh-companion-bridge绝对目录>
+python3 -B -m unittest desktop.qa.test_official_voice_provider_ready -v
+```

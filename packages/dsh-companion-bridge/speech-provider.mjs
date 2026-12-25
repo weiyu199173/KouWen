@@ -2,6 +2,7 @@
 // SpeechToText service. Not a second ASR client, Agent or credential store.
 // The original provider owns WAV validation, multipart, HTTP and response.
 // No entrypoint invokes this yet without the explicit companion speech lease.
+import {createHash} from 'node:crypto'
 const PROVIDER_ID='kouwen-approved-deepseek-asr'
 const ASR_URL='https://api.deepseek.com/v1/tools/asr'
 const MAX_FRAMES=666
@@ -20,21 +21,43 @@ function readCurrent(check,signal){
   signal.throwIfAborted()
   if(check()!==true)throw err()
 }
-// Resolve the *existing installed official provider* from this companion's
-// actual package location, not a second ASR or credential store. Importing
-// the module does not register, send, inspect credentials, or open a device.
-export async function loadOfficialSpeechProvider(){
-  const {apply}=await import('@deepseek-ai/dsh-speech-to-text-deepseek')
-  if(typeof apply!=='function')throw err()
-  return apply
-}
-export async function loadOfficialSpeechServices(ctx){
-  const speechToText=ctx.get('speechToText'),deepseekAuth=ctx.deepseekAuth
+// Use the official Loader's already-loaded module namespace. This is the
+// existing Voice Input row in the original Desktop Host, not a package
+// import from the companion's optional peer or a second runtime.
+const OFFICIAL_ROW='speech-to-text-deepseek'
+const OFFICIAL_PACKAGE='@deepseek-ai/dsh-speech-to-text-deepseek'
+// Exact public 0.4.0-alpha.1 shipped apply function source fingerprint;
+// the original complete AppImage and provider lib SHA were independently
+// verified. This fingerprint is not a whole-module source hash.
+const APPLY_HASH='d6e646f62f7abab6679f9df0ed1cca0ce0abbb54453ae26ae202982fbeb456d1'
+const raw=value=>value?.[Symbol.for('cordis.original')]??value
+function sameEntry(a,b){return raw(a)===raw(b)}
+export function loadOfficialSpeechServices(ctx){
+  const speechToText=ctx.get('speechToText'),deepseekAuth=ctx.get('deepseekAuth'),loader=ctx.get('loader')
   if(!speechToText||typeof speechToText.register!=='function'||typeof speechToText.resolve!=='function'||
      typeof speechToText.transcribe!=='function'||!deepseekAuth||typeof deepseekAuth.candidates!=='function'||
-     typeof deepseekAuth.routeKind!=='function')throw err()
-  const providerApply=await loadOfficialSpeechProvider()
-  return {speechToText,deepseekAuth,providerApply}
+     typeof deepseekAuth.routeKind!=='function'||!loader||typeof loader.entries!=='function'||
+     typeof loader.resolve!=='function')throw err()
+  // Read only fixed public plugin row identity, never any row config.
+  // EntryTree.entries includes nested official bundle subtrees.
+  const matches=[...loader.entries()].filter(e=>e.options?.id===OFFICIAL_ROW&&e.options?.name===OFFICIAL_PACKAGE)
+  if(matches.length!==1)throw err()
+  const entry=matches[0],fiber=entry.fiber,moduleNamespace=entry.moduleNamespace,id=entry.id
+  const providerApply=moduleNamespace?.apply
+  if(entry.disabled!==false||!fiber||typeof id!=='string'||Object.prototype.toString.call(moduleNamespace)!=='[object Module]'||
+     moduleNamespace.name!==OFFICIAL_ROW||typeof providerApply!=='function'||
+     createHash('sha256').update(Function.prototype.toString.call(providerApply)).digest('hex')!==APPLY_HASH)throw err()
+  const providerCurrent=()=>{
+    try{
+      const e=loader.resolve(id)
+      return sameEntry(e,entry)&&e.options?.id===OFFICIAL_ROW&&e.options?.name===OFFICIAL_PACKAGE&&
+        e.disabled===false&&e.fiber===fiber&&e.moduleNamespace===moduleNamespace&&
+        raw(ctx.get('speechToText'))===raw(speechToText)&&raw(ctx.get('deepseekAuth'))===raw(deepseekAuth)&&
+        raw(ctx.get('loader'))===raw(loader)
+    }catch{return false}
+  }
+  if(!providerCurrent())throw err()
+  return {speechToText,deepseekAuth,providerApply,providerCurrent,providerEntry:entry}
 }
 
 // Only the explicitly approved API-key route at this exact absolute URL.
@@ -74,12 +97,13 @@ function safeText(text){
     !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(text.trim())
 }
 async function transcribe(
-  {speechToText,deepseekAuth,providerApply},
-  {audio,frames,signal,current},endpoint
+  {speechToText,deepseekAuth,providerApply,providerCurrent},
+  {audio,frames,signal,current:sourceCurrent},endpoint
 ){
-  if(typeof current!=='function'||!(signal instanceof AbortSignal)||typeof providerApply!=='function'||
+  if(typeof sourceCurrent!=='function'||!(signal instanceof AbortSignal)||typeof providerApply!=='function'||
      !Buffer.isBuffer(audio)||!Number.isInteger(frames)||frames<1||frames>MAX_FRAMES||
      audio.byteLength!==44+frames*960)throw err()
+  const current=()=>sourceCurrent()===true&&(providerCurrent===undefined||providerCurrent()===true)
   readCurrent(current,signal)
   // Scope the published official plugin's original apply() to this one
   // registration. It captures a local view, not a mutation of deepseekAuth,

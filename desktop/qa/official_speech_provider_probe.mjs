@@ -28,6 +28,7 @@ async function verifiedModule(root,name){
   assert.equal(await realpath(p),p)
   const b=await readFile(p)
   if(EXPECTED[name])assert.equal(digest(b),EXPECTED[name])
+  if(name==='cordis-plugin-loader')assert.equal(digest(b),'fe8ee29a990bf89af0bafc64e37d3a3a25fc94ab6bfcb7837306071d0c59b508')
   return pathToFileURL(p).href
 }
 async function readWave(){
@@ -49,7 +50,7 @@ function attachment(req,wav,body){
     Buffer.from('--'+m[1]+'\r\nContent-Disposition: form-data; name="file"; filename="recording.wav"\r\nContent-Type: audio/wav\r\n\r\n'),
     wav,Buffer.from('\r\n--'+m[1]+'--\r\n')]))
 }
-export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,callerSignal=null,installedCompanion=null){
+export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,callerSignal=null,installedCompanion=null,loaderMode=false){
   assert.ok(isAbsolute(modules)&&await realpath(modules)===modules)
   assert.ok(['complete','withdraw','scoped_complete','scoped_withdraw','scoped_denied'].includes(mode))
   const scoped=mode.startsWith('scoped_'),withdraw=mode.endsWith('withdraw'),deniedMode=mode==='scoped_denied'
@@ -96,7 +97,7 @@ export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,ca
   }
   try{
     // Exact published JS matching the previously inspected actual AppImage.
-    const {Context}=await import(urls.cordis)
+    const {Context,Service}=await import(urls.cordis)
     const {default:SpeechToText}=await import(urls['dsh-experimental-speech-to-text'])
     const {apply}=await import(urls['dsh-speech-to-text-deepseek'])
     const ctx=new Context()
@@ -122,7 +123,7 @@ export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,ca
     server.listen(0,'127.0.0.1');await once(server,'listening')
     port=server.address().port
     endpoint='http://127.0.0.1:'+port+'/v1/tools/asr'
-    const billing=[]
+    const billing=[];let normalCalls=0
     const auth={
       // Explicitly owned fake auth service. No actual credentials or profile;
       // the scoped case proves the real provider asks the original auth
@@ -130,6 +131,11 @@ export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,ca
       routeKind(route){assert.equal(route,'deepseek-official');return 'api-key'},
       candidates(req){
         assert.equal(req.consumer,'speech-to-text-deepseek')
+        if(loaderMode&&req.accepts?.length===2){
+          assert.deepEqual(req.accepts,['account','api-key']);assert.deepEqual(req.destination,{path:'/v1/tools/asr'})
+          if(req.billing==='account')return []
+          return [{kind:'api-key',endpoint,configured:async()=>true,resolve:async()=>{normalCalls++;throw Error('normal provider not invoked')}}]
+        }
         assert.deepEqual(req.accepts,scoped?['api-key']:['account','api-key'])
         assert.deepEqual(req.destination,scoped?{url:endpoint}:{path:'/v1/tools/asr'})
         assert.ok((scoped?['api-key']:['account','api-key']).includes(req.billing));billing.push(req.billing)
@@ -143,14 +149,36 @@ export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,ca
     if(scoped){
       // Retain a normal official provider registration. The scoped helper
       // uses a distinct ID and must never touch this original selection.
-      let normalCalls=0
-      const normal={info:{id:'deepseek-asr',name:'normal',location:'cloud',languages:['auto']},
-        transcribe:async()=>{normalCalls++;throw Error('unrelated provider')}}
-      const removeNormal=speech.register(normal);dispose.push(removeNormal)
+      let normal,loader,id,services,installed
+      if(loaderMode){
+        assert.ok(installedCompanion)
+        installed=await import(pathToFileURL(join(installedCompanion,'speech-provider.mjs')).href)
+        class OwnedAuth extends Service {constructor(c){super(c,'deepseekAuth',true)} routeKind(...x){return auth.routeKind(...x)} candidates(...x){return auth.candidates(...x)}}
+        new OwnedAuth(ctx)
+        const {default:Loader}=await import(await verifiedModule(modules,'cordis-plugin-loader'))
+        await ctx.plugin(Loader,{baseUrl:pathToFileURL(join(modules,'owned-fixture.mjs')).href}).await()
+        loader=ctx.get('loader');await assert.rejects(async()=>installed.loadOfficialSpeechServices(ctx))
+        id=await loader.create({id:'speech-to-text-deepseek',name:'@deepseek-ai/dsh-speech-to-text-deepseek',config:{providerId:'deepseek-asr'}})
+        await loader.await()
+        normal=speech.resolve({providerId:'deepseek-asr',audio:wave,language:'auto'}).provider
+        // Call from a true Cordis plugin context (as the original companion
+        // does), not merely the root. Speech/loader are optional lookups.
+        let companionCtx
+        await ctx.plugin({inject:['deepseekAuth'],apply(c){companionCtx=c}}).await()
+        assert.ok(companionCtx)
+        services=installed.loadOfficialSpeechServices(companionCtx)
+        assert.equal(services.providerApply,apply);assert.equal(services.providerCurrent(),true)
+      }else{
+        normal={info:{id:'deepseek-asr',name:'normal',location:'cloud',languages:['auto']},
+          transcribe:async()=>{normalCalls++;throw Error('unrelated provider')}}
+        const removeNormal=speech.register(normal);dispose.push(removeNormal)
+      }
       try{
-        const installed=installedCompanion===null?null:await import(pathToFileURL(join(installedCompanion,'speech-provider.mjs')).href)
-        const services=installed===null?{speechToText:speech,deepseekAuth:auth,providerApply:apply}:
-          await installed.loadOfficialSpeechServices({get:key=>ctx.get(key),deepseekAuth:auth})
+        if(!loaderMode){
+          installed=installedCompanion===null?null:await import(pathToFileURL(join(installedCompanion,'speech-provider.mjs')).href)
+          services=installed===null?{speechToText:speech,deepseekAuth:auth,providerApply:apply}:
+            await installed.loadOfficialSpeechServices({get:key=>ctx.get(key),deepseekAuth:auth})
+        }
         // A real PNPM virtual store may load a different module instance
         // from the original official Host service. Preflight pins its code;
         // only register on the existing service, never create another.
@@ -165,6 +193,16 @@ export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,ca
       assert.equal(normalCalls,0)
       assert.equal(speech.resolve({providerId:'deepseek-asr',audio:wave,language:'auto'}).provider,normal)
       assert.throws(()=>speech.resolve({providerId:'kouwen-approved-deepseek-asr',audio:wave,language:'auto'}))
+      if(loaderMode){
+        let disposed=false
+        ctx.on('loader/partial-dispose',entry=>{
+          if(entry===services.providerEntry||!services.providerCurrent())disposed=true
+        },{global:true})
+        loader.remove(id);await loader.await()
+        assert.equal(disposed,true)
+        assert.equal(services.providerCurrent(),false)
+        assert.throws(()=>installed.loadOfficialSpeechServices(ctx))
+      }
       assert.ok(billing.length>0&&billing.every(b=>b==='api-key'))
       if(!withdraw&&!deniedMode)assert.equal(result,TRANSCRIPT)
       else assert.equal(settled,false)
@@ -188,7 +226,7 @@ export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,ca
     return {actualOfficialService:true,actualOfficialProvider:true,actualArtifactCodeMatches:true,
       apiKeyFixtureOnly:true,scopedProvider:scoped,wrongRouteDenied:deniedMode,frames,roundedSeconds:Math.ceil(frames*.03),ownedPosts:posts,ownedConnections:connections,
       validated,blocked,returned:settled,withdrawn:ctrl.signal.aborted,
-      transcript:settled?TRANSCRIPT:null,officialTaskSubmitted:0,realProvider:0,device:0}
+      transcript:settled?TRANSCRIPT:null,officialTaskSubmitted:0,realProvider:0,device:0,...(loaderMode?{actualLoadedOfficialRow:true,normalProviderUntouched:true,removedRowRejected:true}: {})}
   }finally{
     ctrl.abort()
     for(const finish of dispose.reverse())await finish?.()

@@ -1,7 +1,7 @@
 // MIT. One complete, already locally selected voice snapshot on the same
 // private launch pairing. A speech result does NOT create a DSH task.
 import {createHash,createHmac,timingSafeEqual} from 'node:crypto'
-import {openSync,closeSync,readSync,fstatSync,constants} from 'node:fs'
+import {openSync,closeSync,readSync,fstatSync,writeFileSync,renameSync,constants} from 'node:fs'
 import {join} from 'node:path'
 import {exact} from './contract.mjs'
 export const SPEECH_FIELDS=Object.freeze(['nonce','expiresAtMs','requestId','epoch','ordinal','frames','audioHash'])
@@ -35,4 +35,19 @@ export const speechGoalHash=text=>createHash('sha256').update(text,'utf8').diges
 export const speechFinalProof=(secret,g,goalHash)=>sign(secret,['kouwen-speech-final-v1',g.nonce,g.requestId,g.audioHash,goalHash])
 export function validSpeechAudio(g,audio){
   return Buffer.isBuffer(audio)&&audio.length===44+g.frames*960&&equal(hashAudio(audio),g.audioHash)
+}
+
+// Same private launch pair, availability only: NOT audio/task consent.
+export function speechProviderStatus(secret,ready){
+  if(typeof ready!=='boolean')throw Error('KOUWEN_SPEECH_DENIED')
+  const proof=sign(secret,['kouwen-speech-provider-status-v1',ready])
+  if(!proof)throw Error('KOUWEN_SPEECH_DENIED')
+  return {kind:'speech-provider-status',ready,proof}
+}
+export function publishSpeechProviderStatus(root,secret,ready){
+  const temporary=join(root,'speech-provider-status.tmp')
+  const fd=openSync(temporary,constants.O_CREAT|constants.O_EXCL|constants.O_WRONLY|constants.O_NOFOLLOW,0o600)
+  try{writeFileSync(fd,JSON.stringify(speechProviderStatus(secret,ready)))}
+  finally{closeSync(fd)}
+  renameSync(temporary,join(root,'speech-provider-status.json'))
 }

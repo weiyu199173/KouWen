@@ -8,7 +8,7 @@ import {randomUUID} from 'node:crypto'
 import {once} from 'node:events'
 import {signedGrant,readyProof,goal,leaseFor,addLease,live,retire,settle,streamAllowed,actualText,exact,PROVIDER,MODEL,PRESET,REQUEST_GATE_CODES,STREAM_GATE_CODES} from './contract.mjs'
 import {installWireFence} from './wire-fence.mjs'
-import {readSpeechGrant} from './speech-contract.mjs'
+import {readSpeechGrant,publishSpeechProviderStatus} from './speech-contract.mjs'
 import {runSpeechChannel} from './speech-bridge.mjs'
 import {loadOfficialSpeechServices,transcribeApprovedOfficialSpeech,transcribeOwnedSpeechFixture} from './speech-provider.mjs'
 
@@ -129,7 +129,7 @@ export function apply(ctx,config={}){
   try{fence=installWireFence(ctx,fixtureOrigin?fixtureOrigin+'/v1/messages':REAL_URL)}catch{return}
   const route=routeChecker(ctx,fixtureOrigin)
   const checkRoute=async()=>fence.intact()&&await route()&&fence.intact()
-  let timer=null,active=null,stopped=false,unknown=false,spent=false,speechSpent=false,speechHash=null
+  let timer=null,active=null,stopped=false,unknown=false,spent=false,speechSpent=false,speechHash=null,speechServices=null,speechReady=false
   const revoke=()=>{
     if(voicePreview&&speechSpent){speechHash=null;unknown=true}
     if(active){retire(active.lease);active.controller.abort()}
@@ -137,6 +137,9 @@ export function apply(ctx,config={}){
   // Non-secret change observation is not an atomic HTTP/destination proof.
   for(const event of ['loader/volatile-update','llm/adapters-updated','credentials/reference-updated','credentials/record-updated'])
     ctx.on(event,()=>revoke(),{global:true})
+  if(voicePreview)ctx.on('loader/partial-dispose',entry=>{
+    if(speechServices&&(entry===speechServices.providerEntry||!speechServices.providerCurrent()))revoke()
+  },{global:true})
   ctx.on('llm/stream',(req,next)=>{
     const l=leaseFor(req?.sessionId)
     return l?fence.dispatch(l,req,next):next()
@@ -309,7 +312,7 @@ export function apply(ctx,config={}){
     try{
       // Optional official registry/plugin, not a second Agent. Missing
       // registration or unavailable module closes this new voice attempt.
-      const services=await loadOfficialSpeechServices(ctx)
+      const services=loadOfficialSpeechServices(ctx);speechServices=services
       if(controller.signal.aborted||stopped)throw Error('KOUWEN_SPEECH_RETIRED')
       speechHash=await runSpeechChannel(g,secret,path,controller,scope=>fixtureOrigin?
         transcribeOwnedSpeechFixture(services,scope,fixtureOrigin):transcribeApprovedOfficialSpeech(services,scope))
@@ -319,7 +322,7 @@ export function apply(ctx,config={}){
   function poll(){
     if(stopped||unknown||spent||active||!privateDir(root))return
     if(voicePreview&&speechHash===null){
-      if(speechSpent)return
+      if(!speechReady||speechSpent)return
       const path=join(root,'speech.sock')
       if(!socketOwned(path))return
       const g=readSpeechGrant(root,secret)
@@ -332,11 +335,20 @@ export function apply(ctx,config={}){
     if(!g)return
     // A provider transcript cannot create a task on its own; wait for the
     // exact original Host task grant and bind it to that final speech hash.
-    if(voicePreview&&g.goalHash!==speechHash){unknown=true;return}
+    if(voicePreview&&(g.goalHash!==speechHash||!speechServices?.providerCurrent())){unknown=true;return}
     if(consume(root,g)){spent=true;void run(g,path)}
   }
   const cancelReady=ctx.appReady.onReady(()=>{
     if(stopped||timer!==null)return
+    if(voicePreview){
+      // Inform that the official voice module/service is already available.
+      // No grant, audio, provider invocation, credential lookup or task.
+      try{speechReady=loadOfficialSpeechServices(ctx).providerCurrent()}catch{speechReady=false}
+      try{
+        if(!privateDir(root))throw Error('KOUWEN_SPEECH_DENIED')
+        publishSpeechProviderStatus(root,secret,speechReady)
+      }catch{speechReady=false}
+    }
     timer=setInterval(poll,500);poll()
   })
   ctx.effect(()=>()=>{stopped=true;if(timer!==null)clearInterval(timer);revoke();cancelReady?.();fence.dispose()})

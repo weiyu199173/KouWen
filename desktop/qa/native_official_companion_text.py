@@ -213,6 +213,13 @@ def main():
             core=CompanionHost(Assistant(Path(local)/"state.sqlite3"),dsh=gateway,dsh_text_only=True,
                                canonical_workbench=True,appearance_data_root=data,plain_keyboard=not (args.submit_once or gateway.voice_preview))
             if gateway.voice_preview:
+                # Same original official process, no additional window or
+                # microphone. A missing loaded row must fail before consent
+                # and source creation, not after the user has spoken.
+                ready=gateway.wait_voice_provider()
+                print(json.dumps(dict(officialVoiceProviderReady=ready,rawAudioOpened=False,realProvider=0,device=0),
+                    separators=(",",":")),flush=True)
+                if ready is not True:return 2
                 from desktop.assistant.ordinary_audio_consent import present_native_desktop_audio_approval
                 from desktop.qa.native_ordinary_direct_audio import prepare_direct_audio_session
                 from desktop.qa.native_ordinary_cloud_dsh import OrdinaryAudioWorker
@@ -237,7 +244,7 @@ def main():
         # official app/profile/workspace. The official app stays available
         # for the user; no whole-process kill on a companion Stop.
         for path in root.iterdir():
-            if path.name in ("bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp") or path.name.startswith("used-"):
+            if path.name in ("bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp") or path.name.startswith("used-"):
                 if not path.is_dir():path.unlink(missing_ok=True)
         try:root.rmdir()
         except OSError:pass

@@ -121,6 +121,34 @@ class OfficialDesktopLink:
         # Actual text/ASR wire boundaries retain their own cancellation.
         return (self.voice_preview and self._voice_approval is approval and self._voice_owner is owner)
 
+    def wait_voice_provider(self,timeout=45.):
+        """Read only this paired launch's availability fact, never a grant."""
+        if not self.voice_preview or not _kept_dir(self.root):return None
+        deadline=time.monotonic()+min(45.,max(0.,timeout))
+        path=self.root/"speech-provider-status.json"
+        while not self._cancel.is_set() and time.monotonic()<deadline:
+            try:
+                fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            except FileNotFoundError:
+                self._cancel.wait(.10);continue
+            except OSError:return None
+            try:
+                s=os.fstat(fd)
+                if (not stat.S_ISREG(s.st_mode) or s.st_uid!=os.getuid() or s.st_nlink!=1
+                        or stat.S_IMODE(s.st_mode)!=0o600 or not 0<s.st_size<=512):return None
+                body=os.read(fd,513)
+                if len(body)!=s.st_size:return None
+                item=json.loads(body,object_pairs_hook=_pairs)
+                if (type(item) is not dict or set(item)!={"kind","ready","proof"}
+                        or item["kind"]!="speech-provider-status" or type(item["ready"]) is not bool
+                        or not isinstance(item["proof"],str)):return None
+                expected=_mac(self.secret,["kouwen-speech-provider-status-v1",item["ready"]])
+                if not hmac.compare_digest(item["proof"],expected) or self._cancel.is_set():return None
+                return item["ready"]
+            except (OSError,ValueError,TypeError):return None
+            finally:os.close(fd)
+        return None
+
     def _same_peer(self,peer):
         from .dsh import DshGateway
         try:
