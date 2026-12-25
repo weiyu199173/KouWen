@@ -2,10 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
+import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {classifyRenderer,localGpuClass,rasterBudget,frameBudget} from '../web/three-orb-controls.mjs';
 import {orbVisualState,makeOrbScene} from '../web/three-orb-scene.mjs';
+import {VERT,FRAG,GARGANTUA} from '../web/dsh-blackhole-mit/shaders.mjs';
+import {originalViewport,originalFrameInterval,originalUniforms} from '../web/dsh-blackhole-preview.mjs';
 test('fixed local hardware classification never identifies soft and unknown as hardware',()=>{
   assert.equal(classifyRenderer('ANGLE (Intel, Mesa Intel HD Graphics 6000)'), 'hardware');
   for(const v of ['Google SwiftShader','llvmpipe (LLVM Intel)','Microsoft Basic Render Driver','WARP','Mesa softpipe'])
@@ -29,7 +32,7 @@ test('ordinary page remains original renderer; explicit preview alone selects on
   const original=readFileSync(new URL('../web/index.html',import.meta.url),'utf8');
   const preview=readFileSync(new URL('../web/three-orb-preview.mjs',import.meta.url),'utf8');
   assert.match(original,/src="layered-orb.js"/);
-  assert.doesNotMatch(original,/three-orb-preview\.mjs|orb-preview-metrics/);
+  assert.doesNotMatch(original,/three-orb-preview\.mjs|dsh-blackhole-preview\.mjs|orb-preview-metrics/);
   assert.match(preview,/failIfMajorPerformanceCaveat:true/);
   assert.match(preview,/kind!=='hardware'/);
   const boot=readFileSync(new URL('../web/orb-preview-metrics.js',import.meta.url),'utf8');
@@ -103,8 +106,8 @@ test('actual exact offline Three scene geometry and depth ordering', {skip:!proc
 // is implied by this loader ownership/first-paint lifecycle fixture.
 function bootFixture(kind){
   const src=readFileSync(new URL('../web/orb-preview-metrics.js',import.meta.url),'utf8');
-  const call="import('/three-orb-preview.mjs')";
-  assert.equal(src.split(call).length,2);
+  const call="import('/three-orb-preview.mjs')",other="import('/dsh-blackhole-preview.mjs')";
+  assert.equal(src.split(call).length,2);assert.equal(src.split(other).length,2);
   let resolve,reject,loads=0,init=0,restore=null;
   const pending=new Promise((a,b)=>{resolve=a;reject=b});
   const root={dataset:{orbPreview:kind,orbWarm:'0',orbSample:'0'}};
@@ -114,10 +117,10 @@ function bootFixture(kind){
   const document={documentElement:root,getElementById:id=>id==='summon'?orb:id==='reference-canvas'?old:null,
     createElement(){return {}},head:{appendChild(s){log.push(s.src)}}};
   const window={};
-  vm.runInNewContext(src.replace(call,'loadThree()'),{window,document,location:{hash:''},performance:{now:()=>0},
-    loadThree:()=>{loads++;return pending},setTimeout(){throw Error('unexpected metrics timer')}});
+  vm.runInNewContext(src.replace(call,'loadThree()').replace(other,'loadOriginal()'),{window,document,location:{hash:''},performance:{now:()=>0},
+    loadThree:()=>{assert.equal(kind,'three');loads++;return pending},loadOriginal:()=>{assert.equal(kind,'dsh-blackhole');loads++;return pending},setTimeout(){throw Error('unexpected metrics timer')}});
   return {window,art,orb,log,loads:()=>loads,initialized:()=>init,
-    success(){resolve({initializeThreeOrbPreview(metrics,retire){init++;restore=retire;metrics.threeDraw()}})},
+    success(){const initialize=(metrics,retire)=>{init++;restore=retire;metrics.threeDraw()};resolve(kind==='three'?{initializeThreeOrbPreview:initialize}:{initializeOriginalBlackholePreview:initialize})},
     failure(){reject(Error('synthetic load failure'))},restore(){restore?.('unknown');restore?.('unknown')}};
 }
 test('explicit startup holds original art invisible until exclusive success or one fallback',async()=>{
@@ -140,4 +143,40 @@ test('explicit startup holds original art invisible until exclusive success or o
   assert.deepEqual(failed.log,['clone','replace','/layered-orb.js']);
   const ordinary=bootFixture('canvas2d');
   assert.equal(ordinary.loads(),0);assert.deepEqual(ordinary.log,[]);
+});
+
+
+test('the named upstream preview imports the exact unmodified original shader and fixed Gargantua parameters',()=>{
+  const lock=JSON.parse(readFileSync(new URL('../web/dsh-blackhole-mit/lock.json',import.meta.url),'utf8'));
+  const sha=x=>createHash('sha256').update(x).digest('hex');
+  assert.equal(lock.commit,'dbe2e5a08b071ad2d93060c023776583cd6eb4a1');
+  assert.equal(sha(VERT),'a0e75df6d536117a320413c71bf8613881595c2bf3ecb92c74f154a20e705063');
+  assert.equal(sha(FRAG),'721bfaac583a5307c09f9a5aec5dd93d8a34b5d3d8df3556e88bfc7eba7baed8');
+  assert.equal(sha(VERT),lock.vertexSha256);assert.equal(sha(FRAG),lock.fragmentSha256);
+  const lic=readFileSync(new URL('../web/dsh-blackhole-mit/LICENSE',import.meta.url),'utf8');
+  assert.match(lic,/Copyright \(c\) 2026 s13k/);assert.match(lic,/Copyright \(c\) 2026 MakkiShizu/);
+  assert.deepEqual(originalViewport(false),{width:176,height:139,dpr:1});
+  assert.deepEqual(originalViewport(true),{width:132,height:104,dpr:1});
+  assert.equal(originalFrameInterval(false,false),56);assert.equal(originalFrameInterval(true,false),42);
+  assert.equal(originalFrameInterval(true,true),0);
+  const u=originalUniforms(176,139,1.2);
+  assert.equal(u.uMode,2);assert.equal(u.uLevel,1);assert.equal(u.uFollowWeight,1);
+  assert.deepEqual(u.uFollowPos,[.5,.47]);assert.equal(u.uSky,0);assert.equal(u.uSkyOpacity,0);assert.equal(u.uStarGain,0);
+  assert.equal(u.uSteps,48);assert.equal(u.uHoleOpacity,1);assert.equal(u.uRot,.24);
+  for(const [a,b] of Object.entries({diskTemp:'uDiskTemp',diskIncl:'uDiskIncl',diskRoll:'uDiskRoll',diskInner:'uDiskInner',diskOuter:'uDiskOuter',diskOpacity:'uDiskOpacity',dopplerMix:'uDopplerMix',diskBeam:'uDiskBeam',diskGain:'uDiskGain',diskContrast:'uDiskContrast',diskWind:'uDiskWind',diskSpeed:'uDiskSpeed',exposure:'uExposure'}))assert.equal(u[b],GARGANTUA[a]);
+  const radius=Math.sqrt(u.uTokenAreaMax*(176/139)/Math.PI)*(u.uHoleRadius/.08)*139;
+  assert.ok(Math.abs(radius-31)<1e-8);
+  const adapter=readFileSync(new URL('../web/dsh-blackhole-preview.mjs',import.meta.url),'utf8');
+  assert.match(adapter,/gl.drawArrays\(gl.TRIANGLES,0,3\)/);
+  assert.doesNotMatch(adapter,/makeOrbScene|WebGLRenderer|sessionController|fetch\(/);
+  assert.match(adapter,/failIfMajorPerformanceCaveat:true/);assert.match(adapter,/kind!=='hardware'/);
+});
+test('original upstream startup selects only that module; failure restores one fallback',async()=>{
+  const f=bootFixture('dsh-blackhole');
+  assert.equal(f.loads(),1);assert.equal(f.art.hidden,true);assert.deepEqual(f.log,[]);
+  f.success();await Promise.resolve();await Promise.resolve();
+  assert.equal(f.initialized(),1);assert.equal(f.art.hidden,true);assert.deepEqual(f.log,[]);
+  f.restore();assert.deepEqual(f.log,['clone','replace','/layered-orb.js']);
+  const failed=bootFixture('dsh-blackhole');failed.failure();await Promise.resolve();await Promise.resolve();
+  assert.equal(failed.initialized(),0);assert.deepEqual(failed.log,['clone','replace','/layered-orb.js']);
 });

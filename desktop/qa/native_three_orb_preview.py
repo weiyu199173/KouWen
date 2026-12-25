@@ -31,7 +31,8 @@ ASSET_LOCK={
 PREVIEW_ASSETS={f"/{name}":(name,kind) for name,kind in (
     ("orb-preview-metrics.js","text/javascript"),("three-orb-glass-sample.js","text/javascript"),("three-orb-preview.css","text/css"),
     ("three-orb-preview.mjs","text/javascript"),("three-orb-scene.mjs","text/javascript"),
-    ("three-orb-controls.mjs","text/javascript"))}
+    ("three-orb-controls.mjs","text/javascript"),
+    ("dsh-blackhole-preview.mjs","text/javascript"),("dsh-blackhole-mit/shaders.mjs","text/javascript"))}
 METRIC_FIELDS={"schema","status","renderer","webgl2","draws","callbacks","elapsedMs","stage"}
 
 
@@ -125,7 +126,7 @@ def preview_controls(source):
     return source
 
 def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False):
-    if renderer not in {"three","canvas2d"} or type(glass_sample) is not bool:raise ValueError("Unknown renderer")
+    if renderer not in {"three","canvas2d","dsh-blackhole"} or type(glass_sample) is not bool:raise ValueError("Unknown renderer")
     if (type(warmup) is not int or type(sample) is not int or
         not ((warmup==sample==0) or (5<=warmup<=180 and 5<=sample<=180))):raise ValueError("Invalid sample")
     if (renderer=="three")!=(archive is not None):raise ValueError("Explicit archive required only for Three")
@@ -136,8 +137,8 @@ def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False):
     # In the Three-only response the classic metrics/startup script owns
     # one dynamic import. The old SVG is hidden in the parsed markup,
     # BEFORE the module can finish loading or produce its first frame.
-    loader='' if renderer=="three" else marker
-    if renderer=="three":
+    loader='' if renderer!="canvas2d" else marker
+    if renderer!="canvas2d":
         old='<svg class="orb-fallback" aria-hidden="true"'
         if html.count(old)!=1:raise ValueError("Unexpected original fallback")
         html=html.replace(old,'<svg class="orb-fallback" hidden aria-hidden="true"')
@@ -168,7 +169,9 @@ def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False):
                "/pet.js":(preview_controls((WEB/"pet.js").read_text()).encode(),"text/javascript")}
     for url,(name,kind) in PREVIEW_ASSETS.items():
         if name=="three-orb-glass-sample.js" and not glass_sample:continue
-        if renderer=="canvas2d" and name.startswith("three-orb-") and name.endswith(".mjs"):continue
+        if renderer!="three" and name in {"three-orb-preview.mjs","three-orb-scene.mjs"}:continue
+        if renderer=="canvas2d" and name=="three-orb-controls.mjs":continue
+        if renderer!="dsh-blackhole" and name.startswith("dsh-blackhole"):continue
         resources[url]=((WEB/name).read_bytes(),kind)
     resources.update({url:(raw,"text/javascript") for url,raw in vendor.items()})
     return resources
@@ -234,7 +237,7 @@ def configure_preview(server,renderer,archive=None,warmup=0,sample=0):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--confirmed-read-only-orb-preview",action="store_true")
-    p.add_argument("--renderer",required=True,choices=("canvas2d","three"))
+    p.add_argument("--renderer",required=True,choices=("canvas2d","three","dsh-blackhole"))
     p.add_argument("--three-archive",type=Path)
     p.add_argument("--warmup-seconds",type=int,default=0)
     p.add_argument("--sample-seconds",type=int,default=0)

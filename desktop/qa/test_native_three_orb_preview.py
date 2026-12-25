@@ -93,6 +93,41 @@ class ThreeNativePreviewTest(unittest.TestCase):
         idle=dict(active,areas=[orb+[71]],focus=[])
         self.assertFalse(hits(122,461,validated_linux_layout(json.dumps(idle),1)[0][2]))
 
+    def test_pinned_original_shader_is_only_served_by_explicit_read_only_upstream_mode(self):
+        self.assertNotIn("/dsh-blackhole-preview.mjs",ASSETS)
+        self.assertNotIn("/dsh-blackhole-mit/shaders.mjs",ASSETS)
+        a=preview_assets("dsh-blackhole")
+        self.assertIn(b'data-orb-preview="dsh-blackhole"',a["/"][0])
+        self.assertIn(b'<svg class="orb-fallback" hidden aria-hidden="true"',a["/"][0])
+        self.assertIn(b'<div id="pet-quickbar" data-open="false" hidden aria-hidden="true">',a["/"][0])
+        self.assertNotIn(b'src="layered-orb.js"',a["/"][0])
+        for old in ("/three-orb-preview.mjs","/three-orb-scene.mjs","/three-r180/three.module.min.js"):
+            self.assertNotIn(old,a)
+        self.assertIn("/dsh-blackhole-preview.mjs",a)
+        self.assertIn("/dsh-blackhole-mit/shaders.mjs",a)
+        self.assertIn(b"import('/dsh-blackhole-preview.mjs')",a["/orb-preview-metrics.js"][0])
+        self.assertIn(b'function command(kind,extra={},hostAck=null){return false;}',a["/pet.js"][0])
+        self.assertNotIn("/dsh-blackhole-preview.mjs",preview_assets("canvas2d"))
+        with self.assertRaises(ValueError):preview_assets("dsh-blackhole",Path("/fiction.tgz"))
+        with TemporaryDirectory() as t:
+            host=OrbVisualHost(Assistant(Path(t)/"fiction.sqlite3"))
+            with make_server(host) as server:
+                configure_preview(server,"dsh-blackhole")
+                worker=Thread(target=server.serve_forever,daemon=True);worker.start()
+                try:
+                    conn=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=3)
+                    conn.request("GET","/dsh-blackhole-mit/shaders.mjs");r=conn.getresponse()
+                    self.assertEqual(r.status,200);self.assertEqual(r.read(),a["/dsh-blackhole-mit/shaders.mjs"][0]);conn.close()
+                    conn=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=3)
+                    conn.request("GET","/three-orb-scene.mjs");r=conn.getresponse()
+                    self.assertEqual(r.status,404);r.read();conn.close()
+                    conn=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=3)
+                    conn.request("POST","/api/command",b'{"kind":"voice"}',{"Content-Type":"application/json"})
+                    r=conn.getresponse();self.assertEqual(r.status,409);r.read();conn.close()
+                    self.assertIsNone(host.dsh)
+                finally:
+                    server.shutdown();worker.join(timeout=3);host.begin_shutdown()
+
     def test_wrong_archive_is_never_loaded(self):
         with TemporaryDirectory() as t:
             p=Path(t)/"fake.tgz";p.write_bytes(b"synthetic")

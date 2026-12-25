@@ -1,0 +1,9 @@
+{
+  "repository": "https://github.com/MakkiShizu/dsh-blackhole",
+  "commit": "dbe2e5a08b071ad2d93060c023776583cd6eb4a1",
+  "clientBlob": "f1d6e1bce03c627efd88bda8ddad59824de6b497",
+  "licenseBlob": "56399b00e7de6a2705535f3d78ae2d0ef3e14302",
+  "vertexSha256": "a0e75df6d536117a320413c71bf8613881595c2bf3ecb92c74f154a20e705063",
+  "fragmentSha256": "721bfaac583a5307c09f9a5aec5dd93d8a34b5d3d8df3556e88bfc7eba7baed8",
+  "preset": "Gargantua"
+}

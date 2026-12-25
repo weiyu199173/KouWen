@@ -17,7 +17,7 @@
   // while the locally served import is pending. Import failure has no
   // GL owner; an initialized module must retire its own GL before asking
   // this private one-shot callback for the original WebP renderer.
-  if(root.dataset.orbPreview==='three'){
+  if(root.dataset.orbPreview==='three'||root.dataset.orbPreview==='dsh-blackhole'){
     let fallbackStarted=false;
     function restoreLayer(kind){
       if(fallbackStarted)return;
@@ -34,9 +34,12 @@
       const script=document.createElement('script');script.src='/layered-orb.js';
       document.head.appendChild(script);
     }
-    void import('/three-orb-preview.mjs').then(module=>{
-      if(typeof module.initializeThreeOrbPreview!=='function'){restoreLayer('unknown');return;}
-      module.initializeThreeOrbPreview(window.__kwOrbPreviewMetrics,restoreLayer);
+    const original=root.dataset.orbPreview==='dsh-blackhole';
+    const selected=original?import('/dsh-blackhole-preview.mjs'):import('/three-orb-preview.mjs');
+    void selected.then(module=>{
+      const initialize=original?module.initializeOriginalBlackholePreview:module.initializeThreeOrbPreview;
+      if(typeof initialize!=='function'){restoreLayer('unknown');return;}
+      initialize(window.__kwOrbPreviewMetrics,restoreLayer);
     },()=>restoreLayer('unknown'));
   }
   // Optional bounded measurement: two fixed local aggregates, no images,
