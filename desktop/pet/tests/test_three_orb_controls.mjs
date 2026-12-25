@@ -44,7 +44,7 @@ test('actual exact offline Three scene geometry and depth ordering', {skip:!proc
   assert.equal(T.REVISION,'180');
   const s=makeOrbScene(T);
   s.scene.updateMatrixWorld(true);
-  const sphere=s.scene.children[0],lens=s.scene.children[1],tilt=s.scene.children[2],disc=tilt.children[0].children[0],motes=tilt.children[0].children[1];
+  const sphere=s.scene.children[0],axis=s.scene.children[1],lens=axis.children[0],diskGroup=axis.children[1],disc=diskGroup.children[0],motes=diskGroup.children[1];
   assert.equal(sphere.geometry.parameters.radius,.99);
   assert.ok(disc.geometry.parameters.width/(sphere.geometry.parameters.radius*2)>2.5);
   assert.equal(sphere.material.depthWrite,true);
@@ -56,7 +56,23 @@ test('actual exact offline Three scene geometry and depth ordering', {skip:!proc
   assert.equal(disc.material.depthTest,true);
   assert.equal(disc.material.depthWrite,false);
   assert.equal(motes.geometry.attributes.position.count,72);
-  assert.equal(s.scene.children.length,3);
+  assert.equal(s.scene.children.length,2);assert.equal(axis.children.length,2);assert.equal(diskGroup.children.length,2);
+  // One common physical orientation, azimuth and temperature field.
+  assert.equal(lens.parent,axis);assert.equal(diskGroup.parent,axis);
+  assert.equal(axis.position.distanceTo(sphere.position),0);
+  assert.equal(diskGroup.position.length(),0);
+  assert.equal(lens.rotation.z,0);assert.equal(diskGroup.rotation.z,0);
+  assert.ok(Math.abs(axis.rotation.z-Math.PI*18/180)<1e-10);
+  assert.equal(disc.material.uniforms.inclination.value,-diskGroup.rotation.x);
+  assert.equal(disc.material.uniforms.inclination,lens.material.uniforms.inclination);
+  assert.equal(disc.material.uniforms.time,lens.material.uniforms.time);
+  assert.equal(disc.material.uniforms.time,motes.material.uniforms.time);
+  assert.equal(disc.material.uniforms.energy,lens.material.uniforms.energy);
+  function materialSource(shader){return shader.slice(shader.indexOf('float orbitalRadius'),shader.indexOf('void main(){'));}
+  assert.equal(materialSource(disc.material.fragmentShader),materialSource(lens.material.fragmentShader));
+  assert.match(materialSource(disc.material.fragmentShader),/pow\(rin\s*\/\s*rc,1\.5\)/);
+  assert.match(disc.material.fragmentShader,/sampleAccretion\(r,a\)/);
+  assert.match(lens.material.fragmentShader,/sampleAccretion\(r,a\)/);
   assert.equal(lens.material.transparent,true);
   assert.equal(lens.material.depthTest,true);
   assert.equal(lens.material.depthWrite,false);
@@ -65,7 +81,8 @@ test('actual exact offline Three scene geometry and depth ordering', {skip:!proc
   assert.ok(Math.min(...ys)<-1.1&&Math.max(...ys)>1.2);
   assert.equal(disc.geometry.parameters.widthSegments,32);
   assert.match(disc.material.vertexShader,/p.z\+=inner/);
-  assert.ok(lens.geometry.attributes.position.array.every((v,i)=>i%3!==2||v<0));
+  assert.ok(lens.geometry.attributes.position.array.every((v,i)=>i%3!==2||v===0));
+  assert.ok(lens.localToWorld(new T.Vector3()).z<disc.localToWorld(new T.Vector3()).z);
   // Logical measured preview size; projected geometry, not a GTK
   // screenshot or a browser-layout assertion.
   const diameter=176*(sphere.geometry.parameters.radius*2)/(s.camera.right-s.camera.left);
