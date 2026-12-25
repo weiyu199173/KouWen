@@ -49,7 +49,7 @@ function attachment(req,wav,body){
     Buffer.from('--'+m[1]+'\r\nContent-Disposition: form-data; name="file"; filename="recording.wav"\r\nContent-Type: audio/wav\r\n\r\n'),
     wav,Buffer.from('\r\n--'+m[1]+'--\r\n')]))
 }
-export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,callerSignal=null){
+export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,callerSignal=null,installedCompanion=null){
   assert.ok(isAbsolute(modules)&&await realpath(modules)===modules)
   assert.ok(['complete','withdraw','scoped_complete','scoped_withdraw','scoped_denied'].includes(mode))
   const scoped=mode.startsWith('scoped_'),withdraw=mode.endsWith('withdraw'),deniedMode=mode==='scoped_denied'
@@ -148,7 +148,14 @@ export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,ca
         transcribe:async()=>{normalCalls++;throw Error('unrelated provider')}}
       const removeNormal=speech.register(normal);dispose.push(removeNormal)
       try{
-        result=await transcribeOwnedSpeechFixture({speechToText:speech,deepseekAuth:auth,providerApply:apply},
+        const installed=installedCompanion===null?null:await import(pathToFileURL(join(installedCompanion,'speech-provider.mjs')).href)
+        const services=installed===null?{speechToText:speech,deepseekAuth:auth,providerApply:apply}:
+          await installed.loadOfficialSpeechServices({get:key=>ctx.get(key),deepseekAuth:auth})
+        // A real PNPM virtual store may load a different module instance
+        // from the original official Host service. Preflight pins its code;
+        // only register on the existing service, never create another.
+        if(installed!==null)assert.equal(typeof services.providerApply,'function')
+        result=await (installed===null?transcribeOwnedSpeechFixture:installed.transcribeOwnedSpeechFixture)(services,
           {audio:wave,frames,signal:ctrl.signal,current:()=>!ctrl.signal.aborted},
           'http://127.0.0.1:'+port)
         settled=true

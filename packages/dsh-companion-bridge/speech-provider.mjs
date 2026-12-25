@@ -20,6 +20,23 @@ function readCurrent(check,signal){
   signal.throwIfAborted()
   if(check()!==true)throw err()
 }
+// Resolve the *existing installed official provider* from this companion's
+// actual package location, not a second ASR or credential store. Importing
+// the module does not register, send, inspect credentials, or open a device.
+export async function loadOfficialSpeechProvider(){
+  const {apply}=await import('@deepseek-ai/dsh-speech-to-text-deepseek')
+  if(typeof apply!=='function')throw err()
+  return apply
+}
+export async function loadOfficialSpeechServices(ctx){
+  const speechToText=ctx.get('speechToText'),deepseekAuth=ctx.deepseekAuth
+  if(!speechToText||typeof speechToText.register!=='function'||typeof speechToText.resolve!=='function'||
+     typeof speechToText.transcribe!=='function'||!deepseekAuth||typeof deepseekAuth.candidates!=='function'||
+     typeof deepseekAuth.routeKind!=='function')throw err()
+  const providerApply=await loadOfficialSpeechProvider()
+  return {speechToText,deepseekAuth,providerApply}
+}
+
 // Only the explicitly approved API-key route at this exact absolute URL.
 // Do not inspect or copy the authorization's headers/reference/value: the
 // official provider receives the original official service's authorization.

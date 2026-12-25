@@ -10,7 +10,7 @@ import {signedGrant,readyProof,goal,leaseFor,addLease,live,retire,settle,streamA
 import {installWireFence} from './wire-fence.mjs'
 import {readSpeechGrant} from './speech-contract.mjs'
 import {runSpeechChannel} from './speech-bridge.mjs'
-import {transcribeApprovedOfficialSpeech,transcribeOwnedSpeechFixture} from './speech-provider.mjs'
+import {loadOfficialSpeechServices,transcribeApprovedOfficialSpeech,transcribeOwnedSpeechFixture} from './speech-provider.mjs'
 
 export const name='kouwen-companion-bridge'
 export const inject=['appReady','sessionController','workspaceRegistry','agents','llm','tools','deepseekAuth','deepseekLlmApiExtensions']
@@ -309,11 +309,8 @@ export function apply(ctx,config={}){
     try{
       // Optional official registry/plugin, not a second Agent. Missing
       // registration or unavailable module closes this new voice attempt.
-      const speechToText=ctx.get('speechToText')
-      if(!speechToText)throw Error('KOUWEN_SPEECH_UNAVAILABLE')
-      const {apply:providerApply}=await import('@deepseek-ai/dsh-speech-to-text-deepseek')
+      const services=await loadOfficialSpeechServices(ctx)
       if(controller.signal.aborted||stopped)throw Error('KOUWEN_SPEECH_RETIRED')
-      const services={speechToText,deepseekAuth:ctx.deepseekAuth,providerApply}
       speechHash=await runSpeechChannel(g,secret,path,controller,scope=>fixtureOrigin?
         transcribeOwnedSpeechFixture(services,scope,fixtureOrigin):transcribeApprovedOfficialSpeech(services,scope))
     }catch{speechHash=null;unknown=true}

@@ -1,6 +1,6 @@
 {
   "name": "@kouwen/dsh-companion-bridge",
-  "version": "0.1.0-preview.5",
+  "version": "0.1.0-preview.6",
   "description": "Explicit one-shot KouWen companion text and experimental separate direct voice link to official DeepSeek Harness Desktop",
   "type": "module",
   "license": "MIT",
