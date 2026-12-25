@@ -72,7 +72,7 @@ test('actual exact offline Three scene geometry and depth ordering', {skip:!proc
   assert.equal(materialSource(disc.material.fragmentShader),materialSource(lens.material.fragmentShader));
   assert.match(materialSource(disc.material.fragmentShader),/pow\(rin\s*\/\s*rc,1\.5\)/);
   assert.match(disc.material.fragmentShader,/sampleAccretion\(r,a\)/);
-  assert.match(lens.material.fragmentShader,/sampleAccretion\(r,a\)/);
+  assert.match(lens.material.fragmentShader,/sampleAccretion\(r\+\.052\*bend/);
   assert.equal(lens.material.transparent,true);
   assert.equal(lens.material.depthTest,true);
   assert.equal(lens.material.depthWrite,false);
@@ -114,7 +114,7 @@ test('actual exact offline Three scene geometry and depth ordering', {skip:!proc
   assert.equal(disc.material.uniforms.paletteMode.value,0);
   assert.equal(disc.material.uniforms.paletteMode,lens.material.uniforms.paletteMode);
   assert.equal(disc.material.uniforms.paletteMode,motes.material.uniforms.paletteMode);
-  assert.throws(()=>makeOrbScene(T,'arbitrary'));
+  assert.throws(()=>makeOrbScene(T,'arbitrary'));assert.throws(()=>makeOrbScene(T,'warm','true'));
   const cool=makeOrbScene(T,'cold');
   const coolAxis=cool.scene.children[1],coolLens=coolAxis.children[0],coolGroup=coolAxis.children[1],
     coolDisc=coolGroup.children[0],coolMotes=coolGroup.children[1];
@@ -131,7 +131,18 @@ test('actual exact offline Three scene geometry and depth ordering', {skip:!proc
   cool.update({seconds:4,state:'listening',reduced:true,ratio:1});
   for(const key of ['time','energy','wave','inclination'])
     assert.equal(coolDisc.material.uniforms[key].value,disc.material.uniforms[key].value);
-  cool.dispose();s.dispose();
+  assert.equal(disc.material.uniforms.opticalEdge.value,1);
+  const off=makeOrbScene(T,'warm',false);
+  const offAxis=off.scene.children[1],offLens=offAxis.children[0],offDisc=offAxis.children[1].children[0];
+  assert.equal(offLens.material.uniforms.opticalEdge.value,0);
+  assert.equal(offDisc.material.uniforms.opticalEdge,offLens.material.uniforms.opticalEdge);
+  assert.deepEqual(offLens.geometry.attributes.position.array,lens.geometry.attributes.position.array);
+  assert.deepEqual(offDisc.geometry.attributes.position.array,disc.geometry.attributes.position.array);
+  assert.equal(offLens.material.fragmentShader,lens.material.fragmentShader);
+  assert.equal(off.scene.children[0].material.fragmentShader,sphere.material.fragmentShader);
+  assert.match(lens.material.fragmentShader,/sampleAccretion\(r\+\.052\*bend/);
+  assert.doesNotMatch(lens.material.fragmentShader,/sampler2D|texture\(/);
+  off.dispose();cool.dispose();s.dispose();
 });
 
 

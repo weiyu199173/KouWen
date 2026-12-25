@@ -124,10 +124,12 @@ def preview_controls(source):
     source=source[:i]+"  function command(kind,extra={},hostAck=null){return false;}\n"+source[j:]
     return source
 
-def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False,palette="warm"):
+def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False,palette="warm",optical_edge=True):
     if renderer not in {"three","canvas2d"} or type(glass_sample) is not bool:raise ValueError("Unknown renderer")
     if type(palette) is not str or palette not in {"warm","cold"} or renderer!="three" and palette!="warm":
         raise ValueError("Named palette is Three preview only")
+    if type(optical_edge) is not bool or renderer!="three" and not optical_edge:
+        raise ValueError("Local optical edge is Three preview only")
     if (type(warmup) is not int or type(sample) is not int or
         not ((warmup==sample==0) or (5<=warmup<=180 and 5<=sample<=180))):raise ValueError("Invalid sample")
     if (renderer=="three")!=(archive is not None):raise ValueError("Explicit archive required only for Three")
@@ -158,7 +160,7 @@ def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False,pa
     html=html.replace(bar,'<div id="pet-quickbar" data-open="false" hidden aria-hidden="true">',1)
     extra='<script defer src="/three-orb-glass-sample.js"></script>' if glass_sample else ''
     html=html.replace(marker,'<link rel="stylesheet" href="/three-orb-preview.css"><script defer src="/orb-preview-metrics.js"></script>'+loader+extra)
-    look=f' data-orb-palette="{palette}"' if renderer=="three" else ''
+    look=f' data-orb-palette="{palette}" data-orb-optical-edge="{str(optical_edge).lower()}"' if renderer=="three" else ''
     html=html.replace('<html lang="zh-CN">',f'<html lang="zh-CN" data-orb-preview="{renderer}" data-orb-warm="{warmup}" data-orb-sample="{sample}"{look}>')
     # Only THIS QA response adds counters to the actual original 2D code.
     # No counter or asset route is exposed in production Host.
@@ -226,8 +228,8 @@ class PreviewHandler(Handler):
         return self.reply(200,{"ok":True})
 
 
-def configure_preview(server,renderer,archive=None,warmup=0,sample=0,palette="warm"):
-    server.orb_resources=preview_assets(renderer,archive,warmup,sample,palette=palette)
+def configure_preview(server,renderer,archive=None,warmup=0,sample=0,palette="warm",optical_edge=True):
+    server.orb_resources=preview_assets(renderer,archive,warmup,sample,palette=palette,optical_edge=optical_edge)
     server.orb_lock=Lock()
     server.orb_metrics=[]
     server.orb_measure=bool(warmup and sample)
@@ -240,6 +242,8 @@ def main():
     p.add_argument("--renderer",required=True,choices=("canvas2d","three"))
     p.add_argument("--three-archive",type=Path)
     p.add_argument("--palette",choices=("warm","cold"),default="warm",help="Three-only color palette; Canvas2D fallback retains original artwork")
+    p.add_argument("--optical-edge",action=argparse.BooleanOptionalAction,default=True,
+                   help="Three-only subtle local disc-light effect, not actual desktop refraction")
     p.add_argument("--warmup-seconds",type=int,default=0)
     p.add_argument("--sample-seconds",type=int,default=0)
     p.add_argument("--glass-sample",action="store_true",help="Show one clearly labeled local material sample, not a task")
@@ -249,7 +253,7 @@ def main():
     try:
         # Verify all bytes before native GUI startup. No network or real
         # profiles even when the explicit flag or upstream asset is invalid.
-        assets=preview_assets(args.renderer,args.three_archive,args.warmup_seconds,args.sample_seconds,args.glass_sample,args.palette)
+        assets=preview_assets(args.renderer,args.three_archive,args.warmup_seconds,args.sample_seconds,args.glass_sample,args.palette,args.optical_edge)
         runner=prepare_startup()
     except (OSError,ValueError,RuntimeError,tarfile.TarError,KeyError):
         print("原生外观预览无法安全开启；未启设备或真实任务。",file=sys.stderr)

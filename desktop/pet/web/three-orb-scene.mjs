@@ -152,6 +152,7 @@ varying vec2 lensUV;
 void main(){lensUV=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}
 `;
 const LENS_FRAG = `
+uniform float opticalEdge;
 varying vec2 lensUV;
 ${ACCRETION_FIELD}
 void main(){
@@ -160,7 +161,14 @@ void main(){
   // independent spin or independently inclined ring exists.
   float a=lensUV.x*6.2831853,u=lensUV.y;
   float r=1.13+.78*u;
-  DiscSample light=sampleAccretion(r,a);
+  // An optional local optical hint in the outer, fading bent image:
+  // perturb only the existing disc's own sampled material coordinate.
+  // Nothing samples the actual desktop behind the transparent canvas.
+  float edgeBand=smoothstep(.42,.72,u)*(1.-smoothstep(.88,1.,u));
+  float phase=a-time*orbitalRate(r);
+  float bend=clamp(opticalEdge,0.,1.)*edgeBand;
+  DiscSample light=sampleAccretion(r+.052*bend*sin(5.*phase+12.*u),
+                                  a+.043*bend*sin(3.*phase-8.*u));
   float vertical=abs(sin(a));
   // Path coverage, not a second luminous ring. Narrow hot inner
   // ridge, softer outer ribbon, and a dimmer interval between them.
@@ -172,7 +180,16 @@ void main(){
   float farAttenuation=.77+.23*smoothstep(-.18,.3,sin(a));
   float path=(.58+.42*smoothstep(.015,.47,vertical))*farAttenuation*
       (1.-smoothstep(.48,1.,u))*layering;
-  gl_FragColor=vec4(light.color,light.alpha*path);
+  float discAlpha=light.alpha*path;
+  // A very small, nonuniform glancing tint of that same bent light,
+  // falling away before the mesh edge. No solid glass background and
+  // no whole-circle decorative halo or additional rendering pass.
+  float edge=exp(-pow((u-.81)/.055,2.));
+  float glint=clamp(opticalEdge,0.,1.)*.075*edge*
+    (.14+.86*pow(.5+.5*sin(3.*phase+1.9),5.))*(.35+.65*vertical);
+  float extra=glint*(1.-discAlpha),alpha=discAlpha+extra;
+  vec3 color=alpha>1e-5?mix(light.color,mix(light.color,vec3(1.),.45),extra/alpha):light.color;
+  gl_FragColor=vec4(color,alpha);
   #include <colorspace_fragment>
 }`;
 const POINT_VERT = `
@@ -211,8 +228,8 @@ export function orbVisualState(phase,attention){
   if(phase==='done')return 'settled';
   return 'standby';
 }
-export function makeOrbScene(THREE,palette='warm'){
-  if(!['warm','cold'].includes(palette))throw Error('Unknown preview palette');
+export function makeOrbScene(THREE,palette='warm',opticalEdge=true){
+  if(!['warm','cold'].includes(palette)||typeof opticalEdge!=='boolean')throw Error('Unknown preview appearance');
   const scene=new THREE.Scene(), camera=new THREE.OrthographicCamera(-2.81,2.81,2.21,-2.21,.1,20);
   camera.position.set(0,0,8);camera.lookAt(0,0,0);
   const ballGeo=new THREE.SphereGeometry(.99,64,48);
@@ -222,7 +239,7 @@ export function makeOrbScene(THREE,palette='warm'){
   // originate from the same shadow center and the same world/roll axis.
   const roll=Math.PI*18/180,inclination=Math.PI*76/180;
   const axis=new THREE.Group();axis.position.copy(ball.position);axis.rotation.z=roll;scene.add(axis);
-  const flowUniforms={time:{value:0},energy:{value:.8},wave:{value:0},inclination:{value:inclination},paletteMode:{value:palette==='cold'?1:0}};
+  const flowUniforms={time:{value:0},energy:{value:.8},wave:{value:0},inclination:{value:inclination},paletteMode:{value:palette==='cold'?1:0},opticalEdge:{value:opticalEdge?1:0}};
   const lensPos=[],lensUV=[],lensIndex=[],projectedMinor=Math.cos(inclination);
   for(let i=0;i<=96;i++){
     const t=i/96,a=Math.PI*2*t;

@@ -32,8 +32,9 @@ class ThreeNativePreviewTest(unittest.TestCase):
         self.assertEqual(a["/layered-orb.js"][0].count(b"__kwOrbPreviewMetrics?."),2)
         self.assertNotIn("/three-orb-glass-sample.js",a)
         self.assertIn("/three-orb-glass-sample.js",preview_assets("canvas2d",glass_sample=True))
-        self.assertNotIn(b'data-orb-palette',a["/"][0])
+        self.assertNotIn(b'data-orb-palette',a["/"][0]);self.assertNotIn(b'data-orb-optical-edge',a["/"][0])
         with self.assertRaises(ValueError):preview_assets("canvas2d",palette="cold")
+        with self.assertRaises(ValueError):preview_assets("canvas2d",optical_edge=False)
         with self.assertRaises(ValueError):preview_assets("canvas2d",palette='" onclick="bad')
         with self.assertRaises(ValueError):preview_assets("three")
         with self.assertRaises(ValueError):preview_assets("canvas2d",warmup=3,sample=5)
@@ -123,6 +124,11 @@ class ThreeNativePreviewTest(unittest.TestCase):
         self.assertIn(b'data-orb-palette="cold"',c["/"][0])
         self.assertEqual(a["/"][0].replace(b'data-orb-palette="warm"',b'data-orb-palette="cold"'),c["/"][0])
         self.assertEqual({k:v for k,v in a.items() if k!="/"},{k:v for k,v in c.items() if k!="/"})
+        off=preview_assets("three",p,5,5,palette="warm",optical_edge=False)
+        self.assertIn(b'data-orb-optical-edge="true"',a["/"][0])
+        self.assertEqual(a["/"][0].replace(b'data-orb-optical-edge="true"',b'data-orb-optical-edge="false"'),off["/"][0])
+        self.assertEqual({k:v for k,v in a.items() if k!="/"},{k:v for k,v in off.items() if k!="/"})
+        with self.assertRaises(ValueError):preview_assets("three",p,optical_edge="true")
         with self.assertRaises(ValueError):preview_assets("three",p,palette="arbitrary")
         self.assertIn("/layered-orb.js",a) # fallback only loads after retiring GL
 
