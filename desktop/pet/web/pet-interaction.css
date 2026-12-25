@@ -252,7 +252,7 @@ body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #send:focus-visib
    override; keep the surrounding native window itself transparent. */
 body[data-plain-real-text=true] #pet-quickbar[data-open=true],
 body[data-plain-real-text=true] #pet-shortcuts #stop:not([hidden]),
-body[data-plain-real-text=true] #task-briefs .pet-brief[data-content-only=true],
+#task-briefs .pet-brief[data-content-only=true],
 body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-line{
  color:var(--content-glass-ink);
  background-color:rgb(var(--content-glass-palette) / .7);
@@ -264,14 +264,14 @@ body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-
 @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
  body[data-plain-real-text=true] #pet-quickbar[data-open=true],
 body[data-plain-real-text=true] #pet-shortcuts #stop:not([hidden]),
- body[data-plain-real-text=true] #task-briefs .pet-brief[data-content-only=true],
+ #task-briefs .pet-brief[data-content-only=true],
  body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-line{
   background-color:rgb(var(--content-glass-palette) / var(--content-glass-tint));
  }
 }
 /* Fixed reply stays glass rather than a gold slab. Active/Stop states
    retain their tiny colored glyph or rim, never a dark fill. */
-body[data-plain-real-text=true] #task-briefs .pet-brief[data-content-only=true][data-fixed=true]{border-bottom-color:#d4b8838c}
+#task-briefs .pet-brief[data-content-only=true][data-fixed=true]{border-bottom-color:#d4b8838c}
 body[data-plain-real-text=true] #pet-shortcuts #voice[data-mic-state=on]{color:var(--pearl-focus);border-color:#c8aa70}
 body[data-plain-real-text=true] #pet-shortcuts #stop{color:#8c4d42;border-color:#bd998e}
 body[data-plain-real-text=true] #pet-shortcuts #stop:not([hidden]):hover{background-color:rgb(253 251 249 / .66)}
@@ -279,18 +279,18 @@ body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #send:not(:disabl
 @media(prefers-reduced-transparency:reduce){
  body[data-plain-real-text=true] #pet-quickbar[data-open=true],
 body[data-plain-real-text=true] #pet-shortcuts #stop:not([hidden]),
- body[data-plain-real-text=true] #task-briefs .pet-brief[data-content-only=true],
+ #task-briefs .pet-brief[data-content-only=true],
  body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-line{background:#f8f7f5;backdrop-filter:none;-webkit-backdrop-filter:none}
 }
 @media(forced-colors:active){
  body[data-plain-real-text=true] #pet-quickbar[data-open=true],
 body[data-plain-real-text=true] #pet-shortcuts #stop:not([hidden]),
- body[data-plain-real-text=true] #task-briefs .pet-brief[data-content-only=true],
+ #task-briefs .pet-brief[data-content-only=true],
  body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-line{
   background:Canvas;color:CanvasText;border-color:CanvasText;box-shadow:none;
   backdrop-filter:none;-webkit-backdrop-filter:none
  }
- body[data-plain-real-text=true] #task-briefs .pet-brief[data-content-only=true] .pet-brief-x,
+ #task-briefs .pet-brief[data-content-only=true] .pet-brief-x,
  body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #message{color:CanvasText}
  body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #message::placeholder,
  body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #send:disabled{color:GrayText}

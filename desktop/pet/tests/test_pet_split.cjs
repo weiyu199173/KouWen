@@ -1984,3 +1984,36 @@ test('Three motion listening uses current direct capture and local close veto, n
   f.observe({...s,phase:'listening',continuousVoice:{...live,localDiagnostic:{...live.localDiagnostic,gatePending:true}}});
   assert.notEqual(d.orbMotion,'listening');assert.equal(d.orbMotionCompletion,'0');
 });
+
+test('same actual-linked receipt projection replaces the prior scope card with content only and X stays local',()=>{
+  const f=fixture(),{$}=f,b=$('task-briefs');
+  const task='3'.repeat(32),mode={phase:'done',taskId:null,receiptCurrent:false,
+    dshTask:{taskId:task,revision:1,paused:false},
+    dshPreview:{taskId:task,revision:1,status:'scoped'}};
+  f.observe(mode);
+  assert.equal(b.children.length,1);
+  const old=b.children[0],close=old.children[1];
+  assert.equal(old.dataset.contentOnly,'false');
+  f.observe({...mode,dshPreview:{...mode.dshPreview,actionReceipt:'submitted_unverified'}});
+  assert.equal(b.children.length,1);assert.equal(b.children[0],old);
+  assert.equal(old.dataset.contentOnly,'true');assert.equal(old.dataset.fixed,'true');
+  assert.equal(old.children[0].children[0].textContent,'');
+  assert.equal(old.children[0].children[1].textContent,'操作已提交，结果还需核对。');
+  assert.equal(old.children[0].onclick,undefined);assert.equal(old.children[1],close);
+  assert.equal(close.textContent,'×');assert.equal(f.commands.length,0);
+  // No stale generic scope or contradictory outcome can overwrite the
+  // established one-run terminal observation for this task/revision.
+  f.observe(mode);
+  assert.equal(old.children[0].children[1].textContent,'曾观察：操作已提交，结果还需核对。');
+  f.observe({...mode,dshPreview:{...mode.dshPreview,actionReceipt:'user_verified'}});
+  assert.equal(old.children[0].children[1].textContent,'曾观察：操作已提交，结果还需核对。');
+  f.step(20000);assert.ok(b.children.includes(old));
+  close.onclick({isTrusted:true});assert.ok(!b.children.includes(old));
+  f.observe({...mode,dshPreview:{...mode.dshPreview,actionReceipt:'submitted_unverified'}});
+  assert.ok(!b.children.includes(old));assert.equal(f.commands.length,0);
+  const next={...mode,dshTask:{...mode.dshTask,revision:2},
+    dshPreview:{...mode.dshPreview,revision:2}};
+  f.observe(next);
+  f.observe({...mode,dshPreview:{...mode.dshPreview,actionReceipt:'unknown'}});
+  assert.ok(!b.children.includes(old));assert.equal(f.commands.length,0);
+});

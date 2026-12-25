@@ -103,8 +103,23 @@
        p.status!=='requested_not_authorized'||!['observe','operate'].includes(p.need))return null;
     return {need:p.need};
   }
+  const visualReceipts=Object.freeze({
+    submitted_unverified:'操作已提交，结果还需核对。',
+    unknown:'操作或清退结果不确定，请先核对，不要重复操作。',
+    not_sent:'这一步没有执行。',
+    user_verified:'你已核对本轮目标。'
+  });
+  function visualReceiptFact(s){
+    const t=s?.dshTask,p=s?.dshPreview;
+    if(!s||s.replyRefreshPending===true||s.dshTextOnly===true||s.receiptCurrent!==false||
+       s.taskId!==null||!t||t.paused!==false||!isId(t.taskId,ID32)||!isRevision(t.revision)||
+       !p||p.taskId!==t.taskId||p.revision!==t.revision||p.status!=='scoped'||!known(visualReceipts,p.actionReceipt))return null;
+    return {...make('dsh',t.taskId,t.revision,'visual-'+p.actionReceipt,'本机操作',
+      [visualReceipts[p.actionReceipt],true]),plainText:true,visualOutcome:true};
+  }
   function project(s) {
     if(!s||typeof s!=='object'||s.replyRefreshPending===true)return null;
+    const visual=visualReceiptFact(s);if(visual)return visual;
     // A local phase (including ordinary help/chat "done") cannot complete a
     // DSH delegation. Only the task's own validated public projection counts.
     const t=s.dshTask, p=s.dshPreview;
@@ -496,6 +511,7 @@
   }
 
   function projectFacts(snapshot){
+    const visual=visualReceiptFact(snapshot);if(visual)return [visual];
     if(snapshot&&Object.hasOwn(snapshot,'dshNaturalTurn')&&!declaredNaturalSource(snapshot)){
       // A contradictory natural marker is not a legacy generic text turn.
       const actual=project(snapshot);
@@ -659,7 +675,9 @@
       // A terminal local receipt and an exact paused DSH revision cannot
       // become active merely because a stale sampled state arrives late.
       if(r&&(r.kind==='local'&&Object.hasOwn(finalLocal,r.status)&&Object.hasOwn(activeLocal,fact.status)||
-             r.kind==='dsh'&&(['paused','revoked'].includes(r.status)&&fact.status!==r.status))){
+             r.kind==='dsh'&&(['paused','revoked'].includes(r.status)&&fact.status!==r.status||
+               r.visualOutcome===true&&(!fact.visualOutcome&&!['paused','revoked'].includes(fact.status)||
+                 fact.visualOutcome===true&&r.status!==fact.status)))){
         currentKey=currentGroup=null;fill();return true;
       }
       if(!r){
@@ -700,7 +718,7 @@
     function card(r,rates){
       if(!r)return null;
       const current=isCurrent(r);
-      const historical=current||r.eventSeq!==undefined||
+      const historical=current||r.eventSeq!==undefined||r.visualOutcome===true||
         (r.kind==='local'&&Object.hasOwn(finalLocal,r.status)||
          r.kind==='dsh'&&['text-reply','text-failed','previewed','expired','cancelled','unavailable','paused','revoked'].includes(r.status));
       // These are observations within this page, not task ledger rows.
@@ -711,6 +729,7 @@
         ...(r.turn!==undefined?{turn:r.turn}:{}),
         ...(r.eventSeq!==undefined?{eventSeq:r.eventSeq}:{}),
         ...(r.plainText===true?{plainText:true}:{}),
+        ...(r.visualOutcome===true?{visualOutcome:true}:{}),
         ...(r.team===true?{team:true,teamSource:r.teamSource,...(r.childId?{childId:r.childId}:r.teamTaskId?
           {teamTaskId:r.teamTaskId,teamTaskRevision:r.teamTaskRevision}:{})}:{}),
         remainingMs:r.fixed?null:Math.max(0,r.left),

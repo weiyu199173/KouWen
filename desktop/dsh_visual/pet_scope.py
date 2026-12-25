@@ -439,6 +439,60 @@ def live(lane,h,a,s):
         return ok
 
 
+def linked_effect_brief(lane,h,a,s):
+    """Read-only exact original claim/terminal journal projection for the pet.
+
+    Called under Host.lock by the existing view, not by a renderer command.
+    No source reopen, new receipt, input, model, permission or history write.
+    A known driver submission (even with a fresh frame) is not goal success.
+    """
+    from desktop.assistant import delegation,visual_progress
+    if (a is not lane.attempt or a.app is not h.assistant or a.task is not h._dsh_task
+            or a.selection is not h._visual_selection or a.scope is not s
+            or a.stop.is_set() or s.stop.is_set() or s.provider is not lane._platform
+            or s.mode!="input" or s.used is not True or s.phase not in ("finished","unavailable")):
+        return None
+    view=s.linked_source_view(a.app,a.task)
+    if view is None or view.phase not in ("closed","unknown"):return None
+    if s.phase=="unavailable" and view.context_closed is True:return None
+    claim=view.claim
+    from desktop.assistant.visual_progress import _LinkedClaimIdentity
+    if (type(claim) is not _LinkedClaimIdentity or claim.app is not a.app or claim.task is not a.task
+            or claim.link!=(a.task.task_id,a.task.revision,a.task.project)):
+        return None
+    try:
+        stamp=visual_progress.witness(a.app,a.app.path,project=a.task.project,requested=claim.serial)
+        if (stamp.view is None or stamp.view.outcome not in visual_progress._TERMINAL
+                or s.phase=="finished" and stamp.view.outcome!=s.outcome
+                or stamp.view.run!=claim.run or stamp.view.serial!=claim.serial or stamp.view.link!=claim.link
+                or not 1<=len(stamp.effects)<=12):
+            return None
+        seen=set();states=[];verified=[]
+        for run,serial,step,task_id,revision,state,goal_verified in stamp.effects:
+            if (run!=claim.run or serial!=claim.serial or task_id!=a.task.task_id
+                    or type(revision) is not int or revision!=a.task.revision
+                    or type(step) is not int or not 1<=step<=12 or step in seen
+                    or state not in ("intent","unknown","submitted","not_sent")
+                    or type(goal_verified) is not int or goal_verified not in (0,1)):
+                return None
+            seen.add(step);states.append(state);verified.append(goal_verified)
+        if not view.fence.matches_linked_stamp(a.app,a.task,stamp,active=False):return None
+        if (lane.attempt is not a or a.scope is not s or a.stop.is_set() or s.stop.is_set()
+                or a.task is not h._dsh_task or a.app is not h.assistant or a.selection is not h._visual_selection
+                or not delegation.current(a.app,a.task)):
+            return None
+    except (OSError,ValueError,TypeError,RuntimeError,sqlite3.Error):
+        return None
+    if view.context_closed is not True or any(f in ("intent","unknown") for f in states):
+        return "unknown"
+    if all(f=="not_sent" for f in states):return "not_sent"
+    # Existing explicitly human-verified goal receipt, NOT independently
+    # verified individual actions or current target state.
+    if stamp.view.outcome=="user_verified" and all(verified):return "user_verified"
+    return "submitted_unverified"
+
+
+
 def unavailable(h,a,s):
     with h.lock:
         if a.scope is s and not s.stop.is_set():
