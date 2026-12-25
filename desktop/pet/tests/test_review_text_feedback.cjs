@@ -600,24 +600,22 @@ test('offline Host acknowledgement states nothing was sent to a model',async()=>
 });
 
 
-test('original paired workbench button receives its exact Host acknowledgement without task or retry',async()=>{
-  const state={phase:'idle',taskId:null,dshTextOnly:true,dshTextReceiver:'deepseek',receiptCurrent:false,officialWorkbench:{available:true}};
-  const f=fixture(source,state,true);await done();
-  f.$('summon').onclick({isTrusted:true});
-  f.$('pet-tasks').onclick({isTrusted:false});assert.equal(f.posted.length,0);
-  f.$('pet-tasks').onclick({isTrusted:true});
-  assert.deepEqual(f.posted.map(x=>x.data),[{kind:'official_workbench_focus'}]);
-  f.posted[0].resolve(409,{ok:false});await done();
-  assert.equal(f.$('notice').textContent,'未确认打开工作台，请手动切换。');
-  assert.equal(f.posted.length,1);
-  // A fresh actual user click is permitted; accepted says launcher receipt
-  // only, not that a window is visible or a new task was submitted.
-  const g=fixture(source,state,true);await done();
-  g.$('summon').onclick({isTrusted:true});g.$('pet-tasks').onclick({isTrusted:true});
-  g.posted[0].resolve(200,{ok:true});await done();
-  assert.equal(g.posted.length,1);
-  assert.doesNotMatch(g.$('notice').textContent,/未确认打开工作台/);
-  const h=fixture(source,{...state,officialWorkbench:{available:false}},true);await done();
-  h.$('summon').onclick({isTrusted:true});h.$('pet-tasks').onclick({isTrusted:true});
-  assert.equal(h.posted.length,0);
+test('paired real mode has only the two approved shortcuts, not a second workbench command',async()=>{
+  const state={phase:'idle',taskId:null,dshTextOnly:true,dshTextReceiver:'deepseek',receiptCurrent:false};
+  for(const officialWorkbench of [{available:true},{available:false},{available:true,extra:true},{available:'yes'},null]){
+    const f=fixture(source,{...state,officialWorkbench},true);await done();
+    assert.equal(f.$('pet-tasks').hidden,true);assert.equal(f.$('panel').hidden,true);
+    f.$('summon').onclick({isTrusted:true});
+    assert.equal(f.$('pet-keyboard').hidden,false);assert.equal(f.$('voice').hidden,false);
+    assert.equal(f.$('pet-tasks').hidden,true);
+    f.$('pet-tasks').onclick({isTrusted:false});f.$('pet-tasks').onclick({isTrusted:true});
+    f.$('pet-tasks').onclick({isTrusted:true});await done();
+    assert.equal(f.posted.length,0);assert.equal(f.$('panel').hidden,true);
+    assert.doesNotMatch(f.$('notice').textContent,/工作台/);
+  }
+  // The non-paired local task view is still available, without a new command.
+  const g=fixture(source,{phase:'idle',taskId:null},true);await done();
+  g.$('summon').onclick({isTrusted:true});assert.equal(g.$('pet-tasks').hidden,false);
+  g.$('pet-tasks').onclick({isTrusted:true});assert.equal(g.$('panel').hidden,false);
+  assert.equal(g.$('panel').dataset.petView,'tasks');assert.equal(g.posted.length,0);
 });
