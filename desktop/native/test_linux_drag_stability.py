@@ -21,6 +21,7 @@ class _Window(_Stub):
     def move(self,x,y):
         self.xy=(x,y);self.moves.append(self.xy)
     def get_position(self):return self.xy
+    def get_origin(self):return (True,*self.xy)
     def get_window(self):return self
     def get_state(self):return 1
     def get_xid(self):return 9
@@ -87,9 +88,11 @@ class Runner:
             orb=box,areas=[list(box)+[min(self.ORB)/2],*extra],focus=[]))
 
     def acknowledge(self,anchor=None):
-        n,sx,sy,mx,my,_rail=anchor or self.view.anchors[-1];ow,oh=self.ORB
-        l=mx if sx=='left' else 388-mx-ow
-        t=my if sy=='top' else 540-my-oh
+        n,sx,sy,mx,my,_rail,*pin=anchor or self.view.anchors[-1];ow,oh=self.ORB
+        if len(pin)==2:l,t=pin[0]-ow/2,pin[1]-oh/2
+        else:
+            l=mx if sx=='left' else 388-mx-ow
+            t=my if sy=='top' else 540-my-oh
         self.layout(n,[l,t,l+ow,t+oh])
 
     def center(self):return (self.window.xy[0]+(self.box[0]+self.box[2])/2,

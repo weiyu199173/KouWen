@@ -164,32 +164,29 @@ void main(){
   // An optional local optical hint in the outer, fading bent image:
   // perturb only the existing disc's own sampled material coordinate.
   // Nothing samples the actual desktop behind the transparent canvas.
-  float edgeBand=smoothstep(.42,.72,u)*(1.-smoothstep(.88,1.,u));
+  float edgeBand=smoothstep(.28,.42,u)*(1.-smoothstep(.60,.74,u));
   float phase=a-time*orbitalRate(r);
   float bend=clamp(opticalEdge,0.,1.)*edgeBand;
   DiscSample light=sampleAccretion(r+.052*bend*sin(5.*phase+12.*u),
                                   a+.043*bend*sin(3.*phase-8.*u));
   float vertical=abs(sin(a));
-  // Path coverage, not a second luminous ring. Narrow hot inner
-  // ridge, softer outer ribbon, and a dimmer interval between them.
-  // The farther lower image has lower contrast than the nearer disc.
+  // A SINGLE continuous bent-disc light image: one hot inner crest
+  // with a monotonically fading transparent optical tail. No secondary
+  // outer Gaussian peak or dark slit that makes another complete ring.
+  // Retain the accepted warm image's precise main-ridge width and
+  // brightness; only replace its separate outer peak/gap with a fade.
   float innerRidge=exp(-pow((u-.11)/.14,2.));
-  float outerRibbon=exp(-pow((u-.52)/.10,2.));
-  float gap=1.-.32*exp(-pow((u-.33)/.075,2.));
-  float layering=clamp(.42+.60*innerRidge+.22*outerRibbon,0.,1.)*gap;
+  float layering=clamp(.42+.60*innerRidge,0.,1.)*
+                 (1.-smoothstep(.30,.76,u));
   float farAttenuation=.77+.23*smoothstep(-.18,.3,sin(a));
   float path=(.58+.42*smoothstep(.015,.47,vertical))*farAttenuation*
       (1.-smoothstep(.48,1.,u))*layering;
-  float discAlpha=light.alpha*path;
-  // A very small, nonuniform glancing tint of that same bent light,
-  // falling away before the mesh edge. No solid glass background and
-  // no whole-circle decorative halo or additional rendering pass.
-  float edge=exp(-pow((u-.81)/.055,2.));
-  float glint=clamp(opticalEdge,0.,1.)*.075*edge*
-    (.14+.86*pow(.5+.5*sin(3.*phase+1.9),5.))*(.35+.65*vertical);
-  float extra=glint*(1.-discAlpha),alpha=discAlpha+extra;
-  vec3 color=alpha>1e-5?mix(light.color,mix(light.color,vec3(1.),.45),extra/alpha):light.color;
-  gl_FragColor=vec4(color,alpha);
+  // Only tint the already-covered, locally distorted light. This
+  // adds NO standalone opacity or white/blue outer specular circle.
+  float tint=bend*.055*pow(.5+.5*sin(3.*phase+1.9),4.);
+  vec3 glancing=paletteMode>.5?vec3(.48,.82,1.):vec3(1.,.87,.43);
+  vec3 color=mix(light.color,glancing,tint);
+  gl_FragColor=vec4(color,light.alpha*path);
   #include <colorspace_fragment>
 }`;
 const POINT_VERT = `

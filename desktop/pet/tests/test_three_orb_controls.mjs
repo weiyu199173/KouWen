@@ -142,6 +142,12 @@ test('actual exact offline Three scene geometry and depth ordering', {skip:!proc
   assert.equal(off.scene.children[0].material.fragmentShader,sphere.material.fragmentShader);
   assert.match(lens.material.fragmentShader,/sampleAccretion\(r\+\.052\*bend/);
   assert.doesNotMatch(lens.material.fragmentShader,/sampler2D|texture\(/);
+  // Retain exactly the accepted warm main ridge, not an isolated
+  // secondary Gaussian peak/standalone specular circle outside it.
+  assert.match(lens.material.fragmentShader,/innerRidge=exp\(-pow\(\(u-\.11\)\/\.14,2\.\)\)/);
+  assert.match(lens.material.fragmentShader,/clamp\(\.42\+\.60\*innerRidge,0\.,1\.\)/);
+  assert.doesNotMatch(lens.material.fragmentShader,/float outerRibbon|float glint|float extra=/);
+  assert.match(lens.material.fragmentShader,/vec4\(color,light.alpha\*path\)/);
   off.dispose();cool.dispose();s.dispose();
 });
 

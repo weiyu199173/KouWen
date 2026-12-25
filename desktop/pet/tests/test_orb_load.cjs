@@ -128,10 +128,17 @@ async function verify(sources,assert){
   report.metricsOnlyRead=0;report.trueChangesRead=l.bounds()-initial;
   // B's actual Linux geometry splice must still apply exactly once to the
   // shared layout, preserving placement and native complete-orb reporting.
-  const row=sources.linux.match(/_LAYOUT_ROW='([^']+)'/),splice=sources.linux.match(/_LINUX_LAYOUT=LAYOUT_BODY\.replace\(_LAYOUT_ROW,r"""([\s\S]*?)"""\)/);
-  assert.ok(row&&splice);
+  const row=sources.linux.match(/_LAYOUT_ROW='([^']+)'/),start=sources.linux.match(/_LINUX_LAYOUT_START='([^']+)'/);
+  const splice=sources.linux.match(/\.replace\(_LAYOUT_ROW,r"""([\s\S]*?)"""\)/);
+  const prefix=sources.linux.match(/(  \/\/ Keep the existing summon[\s\S]*?)\n""" \+ _LINUX_LAYOUT/);
+  assert.ok(row&&start&&splice&&prefix);
+  assert.match(sources.linux,/_LINUX_LAYOUT=LAYOUT_BODY\.replace\(_LINUX_LAYOUT_START,_LINUX_LAYOUT_START\+'\\n    syncOrbPin\(\);'\)\.replace\(_LAYOUT_ROW/);
   const shared=extractLayout(sources.layout);assert.equal(shared.split(row[1]).length,2);
-  const b=fixture();b.run('let placement=0;\n'+shared.replace(row[1],splice[1]));b.advance(16);
+  assert.equal(shared.split(start[1]).length,2);
+  // B's actual new pre-layout native pin hook is included verbatim.
+  // This idle metrics fixture has no native pin yet; B's separate
+  // runner tests exercise its movement and placement transactions.
+  const b=fixture();b.run('let placement=0;\n'+prefix[1]+'\n'+shared.replace(start[1],start[1]+'\n    syncOrbPin();').replace(row[1],splice[1]));b.advance(16);
   assert.equal(b.posts.length,1);assert.equal(b.posts[0].placement,0);
   assert.equal(b.posts[0].orb.length,4);
   const bound=b.bounds();b.mutate(b.orb,'data-orbit-alpha');b.advance(32);
