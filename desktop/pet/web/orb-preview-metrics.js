@@ -13,6 +13,32 @@
     threeDraw(){draws=Math.min(10000000,draws+1);renderer='hardware';status='ready';webgl2=true},
     fallback(kind){renderer=['software','unknown'].includes(kind)?kind:'unknown';status='fallback';webgl2=false}
   });
+  // Exactly one explicit visual startup. There is no second renderer
+  // while the locally served import is pending. Import failure has no
+  // GL owner; an initialized module must retire its own GL before asking
+  // this private one-shot callback for the original WebP renderer.
+  if(root.dataset.orbPreview==='three'){
+    let fallbackStarted=false;
+    function restoreLayer(kind){
+      if(fallbackStarted)return;
+      fallbackStarted=true;
+      window.__kwOrbPreviewMetrics.fallback(kind);
+      const orb=document.getElementById('summon');
+      const canvas=document.getElementById('reference-canvas');
+      if(!orb||!canvas)return;
+      const fresh=canvas.cloneNode(false);fresh.hidden=true;
+      canvas.replaceWith(fresh);
+      delete orb.dataset.referencePose;
+      orb.dataset.threeFallback='true';
+      orb.querySelector('.orb-fallback')?.removeAttribute('hidden');
+      const script=document.createElement('script');script.src='/layered-orb.js';
+      document.head.appendChild(script);
+    }
+    void import('/three-orb-preview.mjs').then(module=>{
+      if(typeof module.initializeThreeOrbPreview!=='function'){restoreLayer('unknown');return;}
+      module.initializeThreeOrbPreview(window.__kwOrbPreviewMetrics,restoreLayer);
+    },()=>restoreLayer('unknown'));
+  }
   // Optional bounded measurement: two fixed local aggregates, no images,
   // typed text, GL vendor string, private config, or persistent history.
   const warm=Number(root.dataset.orbWarm), sample=Number(root.dataset.orbSample);

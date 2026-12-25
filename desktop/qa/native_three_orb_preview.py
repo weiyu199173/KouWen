@@ -121,7 +121,14 @@ def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False):
     html=(WEB/"index.html").read_text()
     marker='<script defer src="layered-orb.js"></script>'
     if html.count(marker)!=1 or html.count('<html lang="zh-CN">')!=1:raise ValueError("Unexpected original desktop page")
-    loader='<script type="module" src="/three-orb-preview.mjs"></script>' if renderer=="three" else marker
+    # In the Three-only response the classic metrics/startup script owns
+    # one dynamic import. The old SVG is hidden in the parsed markup,
+    # BEFORE the module can finish loading or produce its first frame.
+    loader='' if renderer=="three" else marker
+    if renderer=="three":
+        old='<svg class="orb-fallback" aria-hidden="true"'
+        if html.count(old)!=1:raise ValueError("Unexpected original fallback")
+        html=html.replace(old,'<svg class="orb-fallback" hidden aria-hidden="true"')
     extra='<script defer src="/three-orb-glass-sample.js"></script>' if glass_sample else ''
     html=html.replace(marker,'<link rel="stylesheet" href="/three-orb-preview.css"><script defer src="/orb-preview-metrics.js"></script>'+loader+extra)
     html=html.replace('<html lang="zh-CN">',f'<html lang="zh-CN" data-orb-preview="{renderer}" data-orb-warm="{warmup}" data-orb-sample="{sample}">')

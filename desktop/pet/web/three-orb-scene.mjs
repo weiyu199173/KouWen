@@ -34,7 +34,7 @@ void main(){
   color+=vec3(.025,.019,.023)*ellipse(p,vec2(-.45,.52),vec2(.37,.22),.49);
   float mainLight=ellipse(p,vec2(-.43,.51),vec2(.24,.115),.49);
   float broadLight=ellipse(p,vec2(-.45,.52),vec2(.37,.19),.49);
-  color+=vec3(.91,.77,.80)*mainLight+vec3(.065,.044,.052)*broadLight;
+  color+=vec3(.53,.44,.46)*mainLight+vec3(.040,.029,.035)*broadLight;
   // A tight, asymmetric copper-rose glint, not an inflated brown rim.
   color+=rim*vec3(.095,.034,.025)*(left*.55+right*.18+top*.37);
   color+=pow(edge,10.)*vec3(.23,.116,.093)*(left*.55+top*.42+right*.15);
@@ -47,7 +47,17 @@ void main(){
 }`;
 const DISC_VERT = `
 varying vec2 planeUV;
-void main(){planeUV=uv*2.-1.;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}
+void main(){
+  planeUV=uv*2.-1.;
+  vec3 p=position;
+  // Art-directed vertical warp of the inner fluid. The rear material rises
+  // toward the lensed image; the near material falls slightly below it.
+  float r=length(p.xy);
+  float inner=exp(-pow((r-1.34)/.62,2.));
+  float far=smoothstep(.02,1.0,p.y),near=smoothstep(.02,1.0,-p.y);
+  p.z+=inner*(.36*far-.22*near);
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
+}
 `;
 const DISC_FRAG = `
 uniform float time;
@@ -65,7 +75,7 @@ void main(){
   // the outer filaments. All motion is an inexpensive shader phase.
   float f0=a-time*(.22+.36*(2.57-r));
   float f1=a-time*(.43+.66*(2.57-r));
-  float warp=.016*sin(7.*f0+9.*r)+.009*sin(18.*f1-7.*r);
+  float warp=.023*sin(7.*f0+9.*r)+.011*sin(18.*f1-7.*r);
   float q=r+warp;
   float env=smoothstep(1.025,1.15,r)*(1.-smoothstep(2.42,2.58,r));
   float broad=exp(-pow((r-1.78)/.48,2.));
@@ -87,7 +97,10 @@ void main(){
   float spine=clamp(spine1+spine2,0.,1.);
   float fine=pow(shear,5.)*(.48+.52*turbulence);
   float echo=wave*strand(r,2.31+.20*(1.-wave),.025)*(.28+.72*smoothstep(-.2,.85,-planeUV.x));
-  float core=clamp(threads+fine*broad*.34+spine*.57+echo,0.,1.);
+  // Brightest narrow inner stream is not an opaque ring: the sphere
+  // itself provides the black silhouette and clips this warped flow.
+  float innerGlow=strand(q,1.135,.053)*(.68+.32*pow(.5+.5*sin(4.*f1),4.));
+  float core=clamp(threads+fine*broad*.34+spine*.57+innerGlow*.86+echo,0.,1.);
   float diffuse=broad*(.22+.24*shear+.10*turbulence);
   float alpha=env*(.12+diffuse+.83*core)*energy;
   vec3 copper=vec3(.27,.079,.038),rose=vec3(.68,.245,.125);
@@ -106,15 +119,21 @@ uniform float time;
 uniform float energy;
 varying vec2 lensUV;
 void main(){
-  float along=lensUV.x,u=lensUV.y;
-  float ends=smoothstep(0.,.18,along)*(1.-smoothstep(.82,1.,along));
-  float hot=.56+.44*pow(.5+.5*sin(along*16.0-time*.54),3.);
-  float fill=exp(-pow((u-.53)/.37,2.));
-  float silk=exp(-pow((u-.35)/.11,2.))+.67*exp(-pow((u-.68)/.09,2.));
-  // A restrained, optically bent rear light on the upper silhouette;
-  // depth hides the portions that actually pass behind the black sphere.
-  vec3 color=mix(vec3(.43,.15,.078),vec3(.96,.75,.59),clamp(silk*.82,0.,1.));
-  gl_FragColor=vec4(color,ends*hot*(.17*fill+.70*min(1.,silk))*energy);
+  // A bent image of the hot inner disc around BOTH sides of the black
+  // silhouette, approximated artistically; not an independent planet halo.
+  float a=lensUV.x*6.2831853,u=lensUV.y;
+  float vertical=abs(sin(a)),upper=.57+.43*smoothstep(-.10,.22,sin(a));
+  float junction=.43+.57*smoothstep(.02,.55,vertical);
+  float flow=a-time*(.6+.8*(1.-u));
+  float hot=.59+.41*pow(.5+.5*sin(flow*5.+u*7.),4.);
+  float fill=exp(-pow((u-.40)/.36,2.));
+  float photon=exp(-pow((u-(.14+.018*sin(7.*flow)))/.075,2.));
+  float second=exp(-pow((u-(.43+.026*sin(6.*flow-u*7.)))/.10,2.));
+  float outer=exp(-pow((u-.72)/.10,2.));
+  float silk=clamp(photon*.98+second*.77+outer*.24,0.,1.);
+  float alpha=(.19*fill+.89*silk)*junction*upper*hot*energy;
+  vec3 color=mix(vec3(.43,.13,.067),vec3(1.0,.87,.69),clamp(photon+.84*second+.30*outer,0.,1.));
+  gl_FragColor=vec4(color,clamp(alpha,0.,.95));
   #include <colorspace_fragment>
 }`;
 const POINT_VERT = `
@@ -127,7 +146,9 @@ void main(){
   float radius=length(position.xy);
   float a=time*(.08+.25*(2.57-radius));
   vec2 p=mat2(cos(a),sin(a),-sin(a),cos(a))*position.xy;
-  gl_Position=projectionMatrix*modelViewMatrix*vec4(p,position.z,1.0);
+    float inner=exp(-pow((radius-1.34)/.62,2.));
+  float bend=inner*(.36*smoothstep(.02,1.,p.y)-.22*smoothstep(.02,1.,-p.y));
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(p,position.z+bend,1.0);
   gl_PointSize=scale*(.7+shade*1.65);
 }
 `;
@@ -155,14 +176,19 @@ export function makeOrbScene(THREE){
   const ballMat=new THREE.ShaderMaterial({vertexShader:VERT,fragmentShader:GLASS,depthWrite:true});
   const ball=new THREE.Mesh(ballGeo,ballMat);ball.position.y=.13;scene.add(ball);
   const lensPos=[],lensUV=[],lensIndex=[];
-  for(let i=0;i<=64;i++){
-    const t=i/64,a=.04+(Math.PI-.08)*t;
+  for(let i=0;i<=96;i++){
+    const t=i/96,a=Math.PI*2*t;
     for(let k=0;k<=1;k++){
-      const r=1.035+.25*k;
-      lensPos.push(Math.cos(a)*r*1.08,.13+Math.sin(a)*r,-.72);
+      const curve=.91+.09*Math.abs(Math.sin(a));
+      const r=1.005+(.30+.12*Math.abs(Math.sin(a)))*k;
+      // At the horizontal junctions the lensed streams approach the
+      // bright inner plane. Broadest on the upper/lower silhouette.
+      const x=Math.cos(a)*r*1.045,y=Math.sin(a)*r*curve;
+      lensPos.push(Math.cos(Math.PI/10)*x-Math.sin(Math.PI/10)*y,
+        .13+Math.sin(Math.PI/10)*x+Math.cos(Math.PI/10)*y,-.72);
       lensUV.push(t,k);
     }
-    if(i<64){const j=i*2;lensIndex.push(j,j+1,j+2,j+1,j+3,j+2);}
+    if(i<96){const j=i*2;lensIndex.push(j,j+1,j+2,j+1,j+3,j+2);}
   }
   const lensGeo=new THREE.BufferGeometry();
   lensGeo.setAttribute('position',new THREE.Float32BufferAttribute(lensPos,3));
@@ -171,10 +197,10 @@ export function makeOrbScene(THREE){
   const lensMat=new THREE.ShaderMaterial({vertexShader:LENS_VERT,fragmentShader:LENS_FRAG,
     uniforms:{time:{value:0},energy:{value:.8}},transparent:true,depthWrite:false,depthTest:true,side:THREE.DoubleSide});
   const lens=new THREE.Mesh(lensGeo,lensMat);scene.add(lens);
-  const diskGroup=new THREE.Group();diskGroup.position.y=-.12;diskGroup.rotation.set(-Math.PI*70/180,0,0);
+  const diskGroup=new THREE.Group();diskGroup.position.y=-.12;diskGroup.rotation.set(-Math.PI*76/180,0,0);
   // Rotate the tilted plane in world screen space so right-hand side rises.
   const tilt=new THREE.Group();tilt.rotation.z=Math.PI*18/180;tilt.add(diskGroup);scene.add(tilt);
-  const diskGeo=new THREE.PlaneGeometry(5.16,5.16,1,1);
+  const diskGeo=new THREE.PlaneGeometry(5.16,5.16,32,32);
   const diskMat=new THREE.ShaderMaterial({
     vertexShader:DISC_VERT,fragmentShader:DISC_FRAG,uniforms:{time:{value:0},energy:{value:.66},wave:{value:0}},
     transparent:true,depthTest:true,depthWrite:false,side:THREE.DoubleSide

@@ -26,6 +26,8 @@ class ThreeNativePreviewTest(unittest.TestCase):
         self.assertNotIn("/three-orb-preview.mjs",a)
         self.assertIn(b'data-orb-preview="canvas2d"',a["/"][0])
         self.assertIn(b'src="layered-orb.js"',a["/"][0])
+        self.assertIn(b'<svg class="orb-fallback" aria-hidden="true"',a["/"][0])
+        self.assertNotIn(b'<svg class="orb-fallback" hidden',a["/"][0])
         self.assertEqual(a["/layered-orb.js"][0].count(b"__kwOrbPreviewMetrics?."),2)
         self.assertNotIn("/three-orb-glass-sample.js",a)
         self.assertIn("/three-orb-glass-sample.js",preview_assets("canvas2d",glass_sample=True))
@@ -76,7 +78,11 @@ class ThreeNativePreviewTest(unittest.TestCase):
     def test_verified_actual_official_archive_and_single_preview_module(self):
         p=Path(os.environ["KOUWEN_THREE_QA_ARCHIVE"])
         a=preview_assets("three",p,5,5)
-        self.assertIn(b'src="/three-orb-preview.mjs"',a["/"][0])
+        self.assertIn(b'src="/orb-preview-metrics.js"',a["/"][0])
+        self.assertNotIn(b'src="/three-orb-preview.mjs"',a["/"][0])
+        self.assertIn(b'<svg class="orb-fallback" hidden aria-hidden="true"',a["/"][0])
+        self.assertNotIn(b'<svg class="orb-fallback" aria-hidden="true"',a["/"][0])
+        self.assertIn(b"import('/three-orb-preview.mjs')",a["/orb-preview-metrics.js"][0])
         self.assertNotIn(b'src="layered-orb.js"',a["/"][0])
         for name,(size,sha) in ASSET_LOCK.items():
             if not name.endswith(".js"):continue

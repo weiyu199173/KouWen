@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {classifyRenderer,localGpuClass,rasterBudget,frameBudget} from '../web/three-orb-controls.mjs';
@@ -31,7 +32,11 @@ test('ordinary page remains original renderer; explicit preview alone selects on
   assert.doesNotMatch(original,/three-orb-preview\.mjs|orb-preview-metrics/);
   assert.match(preview,/failIfMajorPerformanceCaveat:true/);
   assert.match(preview,/kind!=='hardware'/);
-  assert.match(preview,/retired=true;release\(\);[\s\S]*?canvas\.replaceWith\(fresh\);[\s\S]*?script\.src='\/layered-orb.js'/);
+  const boot=readFileSync(new URL('../web/orb-preview-metrics.js',import.meta.url),'utf8');
+  assert.match(preview,/retired=true;release\(\);[\s\S]*?restoreLayer\(kind\)/);
+  assert.match(boot,/canvas\.replaceWith\(fresh\);[\s\S]*?script\.src='\/layered-orb.js'/);
+  assert.doesNotMatch(preview,/layered-orb\.js['"]+/);
+  assert.match(boot,/fallbackStarted=true/);
 });
 test('actual exact offline Three scene geometry and depth ordering', {skip:!process.env.KOUWEN_THREE_QA_MODULE_DIR},async()=>{
   const dir=process.env.KOUWEN_THREE_QA_MODULE_DIR;
@@ -51,7 +56,11 @@ test('actual exact offline Three scene geometry and depth ordering', {skip:!proc
   assert.equal(lens.material.transparent,true);
   assert.equal(lens.material.depthTest,true);
   assert.equal(lens.material.depthWrite,false);
-  assert.equal(lens.geometry.attributes.position.count,130);
+  assert.equal(lens.geometry.attributes.position.count,194);
+  const lp=lens.geometry.attributes.position.array,ys=Array.from(lp).filter((_,i)=>i%3===1);
+  assert.ok(Math.min(...ys)<-1.1&&Math.max(...ys)>1.2);
+  assert.equal(disc.geometry.parameters.widthSegments,32);
+  assert.match(disc.material.vertexShader,/p.z\+=inner/);
   assert.ok(lens.geometry.attributes.position.array.every((v,i)=>i%3!==2||v<0));
   // Logical measured preview size; projected geometry, not a GTK
   // screenshot or a browser-layout assertion.
@@ -82,4 +91,49 @@ test('actual exact offline Three scene geometry and depth ordering', {skip:!proc
   assert.equal(lens.material.uniforms.time.value,0);
   assert.equal(motes.material.uniforms.time.value,0);
   s.dispose();
+});
+
+
+// Test the actual classic boot logic with exactly its import operation
+// replaced by a controllable in-memory promise. No browser, GPU or network
+// is implied by this loader ownership/first-paint lifecycle fixture.
+function bootFixture(kind){
+  const src=readFileSync(new URL('../web/orb-preview-metrics.js',import.meta.url),'utf8');
+  const call="import('/three-orb-preview.mjs')";
+  assert.equal(src.split(call).length,2);
+  let resolve,reject,loads=0,init=0,restore=null;
+  const pending=new Promise((a,b)=>{resolve=a;reject=b});
+  const root={dataset:{orbPreview:kind,orbWarm:'0',orbSample:'0'}};
+  const art={hidden:true,removeAttribute(name){assert.equal(name,'hidden');this.hidden=false}};
+  const orb={dataset:{},querySelector:s=>s==='.orb-fallback'?art:null};
+  const log=[],old={cloneNode(){log.push('clone');return {hidden:false}},replaceWith(node){assert.equal(node.hidden,true);log.push('replace')}};
+  const document={documentElement:root,getElementById:id=>id==='summon'?orb:id==='reference-canvas'?old:null,
+    createElement(){return {}},head:{appendChild(s){log.push(s.src)}}};
+  const window={};
+  vm.runInNewContext(src.replace(call,'loadThree()'),{window,document,location:{hash:''},performance:{now:()=>0},
+    loadThree:()=>{loads++;return pending},setTimeout(){throw Error('unexpected metrics timer')}});
+  return {window,art,orb,log,loads:()=>loads,initialized:()=>init,
+    success(){resolve({initializeThreeOrbPreview(metrics,retire){init++;restore=retire;metrics.threeDraw()}})},
+    failure(){reject(Error('synthetic load failure'))},restore(){restore?.('unknown');restore?.('unknown')}};
+}
+test('explicit startup holds original art invisible until exclusive success or one fallback',async()=>{
+  const f=bootFixture('three');
+  assert.equal(f.loads(),1);assert.equal(f.initialized(),0);
+  assert.equal(f.art.hidden,true);assert.deepEqual(f.log,[]);
+  f.success();await Promise.resolve();await Promise.resolve();
+  assert.equal(f.initialized(),1);assert.equal(f.art.hidden,true);assert.deepEqual(f.log,[]);
+  assert.equal(f.window.XukongThreeOrbMetrics.snapshot().renderer,'hardware');
+  // Simulate a module-owned retirement, after release. Boot may fall
+  // back exactly once even if the module reports retirement twice.
+  f.restore();assert.equal(f.art.hidden,false);
+  assert.deepEqual(f.log,['clone','replace','/layered-orb.js']);
+  assert.equal(f.orb.dataset.threeFallback,'true');
+  assert.equal(f.window.XukongThreeOrbMetrics.snapshot().status,'fallback');
+  const failed=bootFixture('three');
+  failed.failure();await Promise.resolve();await Promise.resolve();
+  assert.equal(failed.initialized(),0);
+  assert.equal(failed.art.hidden,false);
+  assert.deepEqual(failed.log,['clone','replace','/layered-orb.js']);
+  const ordinary=bootFixture('canvas2d');
+  assert.equal(ordinary.loads(),0);assert.deepEqual(ordinary.log,[]);
 });

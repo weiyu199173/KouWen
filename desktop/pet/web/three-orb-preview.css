@@ -99,3 +99,10 @@ html[data-orb-preview] #summon .orb-fallback{
  }
  html[data-orb-preview] #summon .orb-fallback{width:90%;height:auto}
 }
+
+/* Initial parsed SVG is hidden in the Three-only response. Maintain this
+   before readiness, throughout real Three draws, and across pose changes;
+   reveal it only on the bootstrap's one-time explicit 2D fallback. */
+html[data-orb-preview=three] #summon:not([data-three-fallback=true]) .orb-fallback{
+ display:none!important;animation:none!important;
+}

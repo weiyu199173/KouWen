@@ -3,9 +3,9 @@
 // starting the original WebP/Canvas renderer on a fresh canvas, not both.
 import {makeOrbScene,orbVisualState} from './three-orb-scene.mjs';
 import {localGpuClass,frameBudget,rasterBudget} from './three-orb-controls.mjs';
-const metrics=window.__kwOrbPreviewMetrics;
+export function initializeThreeOrbPreview(metrics,restoreLayer){
 const orb=document.getElementById('summon');
-let canvas=document.getElementById('reference-canvas');
+const canvas=document.getElementById('reference-canvas');
 const motion=matchMedia('(prefers-reduced-motion: reduce)'),contrast=matchMedia('(forced-colors: active)');
 let gl=null,renderer=null,scene=null,attempted=false,retired=false,initializing=false,pageAway=false;
 let timer=0,raf=0,last=-Infinity,interactUntil=0,first=true,lastSize='';
@@ -27,14 +27,9 @@ function release(){
 function fallback(kind){
   if(retired)return;
   retired=true;release();
-  metrics?.fallback(kind);
-  delete orb.dataset.referencePose;
-  // One canvas cannot safely switch from WebGL2 to 2D after a failed
-  // context creation. Remove that surface before the original layer loads.
-  const fresh=canvas.cloneNode(false);fresh.hidden=true;
-  canvas.replaceWith(fresh);canvas=fresh;
-  const script=document.createElement('script');script.src='/layered-orb.js';
-  document.head.appendChild(script);
+  // Bootstrap may show the old art only after this renderer has
+  // permanently retired. It replaces the original WebGL canvas.
+  restoreLayer(kind);
 }
 function schedule(immediate=false){
   if(!drawable()||!renderer)return;
@@ -97,6 +92,7 @@ function change(){
   if(!renderer){void start();return;}
   schedule(true);
 }
+try{
 if(orb&&canvas&&metrics){
   new MutationObserver(change).observe(document.body,{attributes:true,attributeFilter:['data-phase','data-voice-attention','data-positioned','data-appearance-reduce','data-appearance-intensity']});
   new MutationObserver(change).observe(orb,{attributes:true,attributeFilter:['data-visual-pose','data-drag']});
@@ -107,4 +103,6 @@ if(orb&&canvas&&metrics){
   window.addEventListener('pagehide',()=>{pageAway=true;stop();});
   window.addEventListener('pageshow',()=>{pageAway=false;change();});
   if(contrast.matches)fallback('unknown');else void start();
-}else if(orb&&canvas)fallback('unknown');
+}else fallback('unknown');
+}catch{fallback('unknown');}
+}
