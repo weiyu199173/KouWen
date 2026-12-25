@@ -1,5 +1,5 @@
 // Independent Three.js r180 visual study. No authority or external assets.
-// Original geometry in true depth: one black glass sphere, one transparent
+// Original geometry in true depth: one opaque black silhouette, one transparent
 // tilted thin radial disc, and a very small set of softly glowing motes.
 const VERT = `
 varying vec3 viewNormal;
@@ -34,49 +34,43 @@ uniform float energy;
 uniform float wave;
 varying vec2 planeUV;
 float strand(float x,float r,float w){
-  float a=max(w,fwidth(x)*.78);
+  float a=max(w,fwidth(x)*.69);
   return exp(-pow((x-r)/a,2.));
 }
 void main(){
   float r=length(planeUV)*2.57;
   float a=atan(planeUV.y,planeUV.x);
-  // Differential angular flow: the inner material moves faster than
-  // the outer filaments. All motion is an inexpensive shader phase.
-  float f0=a-time*(.22+.36*(2.57-r));
-  float f1=a-time*(.43+.66*(2.57-r));
-  float warp=.023*sin(7.*f0+9.*r)+.011*sin(18.*f1-7.*r);
-  float q=r+warp;
-  float env=smoothstep(1.025,1.15,r)*(1.-smoothstep(2.42,2.58,r));
-  float broad=exp(-pow((r-1.78)/.48,2.));
-  float shear=.50+.50*sin(72.*q+5.2*sin(4.*f0)+2.3*sin(13.*f1));
-  float turbulence=.5+.5*sin(147.*q+7.*f1+2.7*sin(9.*f0+10.*r));
-  float spots=pow(.5+.5*sin(3.*f0+11.*r),5.);
-  float peaks=pow(.5+.5*sin(7.*f1-15.*q),9.);
-  // A wider *transparent* luminous belt under several separated narrow
-  // white-gold streams. Gradients fade toward both radial edges.
-  float stream=.55*strand(q,1.23,.025)+.84*strand(q,1.43,.036)+.75*strand(q,1.69,.032)
-               +.92*strand(q,1.94,.036)+.58*strand(q,2.19,.028)+.34*strand(q,2.38,.018);
-  float flow=.60+.27*sin(2.*f0+.65)+.16*sin(11.*f1+7.*r);
-  float threads=stream*(flow+.35*spots+.25*peaks);
-  // Two wider luminous ridges roll through the softer fluid. Their
-  // highlights travel at different angular speeds rather than blinking
-  // an entire rigid ring; the leading soft tails stay translucent.
-  float spine1=strand(q,1.43,.062)*(.51+.49*pow(.5+.5*sin(2.*f0+.80),3.));
-  float spine2=strand(q,1.94,.058)*(.47+.53*pow(.5+.5*sin(3.*f1-.87),3.));
-  float spine=clamp(spine1+spine2,0.,1.);
-  float fine=pow(shear,5.)*(.48+.52*turbulence);
-  float echo=wave*strand(r,2.31+.20*(1.-wave),.025)*(.28+.72*smoothstep(-.2,.85,-planeUV.x));
-  // Brightest narrow inner stream is not an opaque ring: the sphere
-  // itself provides the black silhouette and clips this warped flow.
-  float innerGlow=strand(q,1.135,.053)*(.68+.32*pow(.5+.5*sin(4.*f1),4.));
-  float core=clamp(threads+fine*broad*.34+spine*.57+innerGlow*.86+echo,0.,1.);
-  float diffuse=broad*(.22+.24*shear+.10*turbulence);
-  float alpha=env*(.12+diffuse+.83*core)*energy;
-  vec3 copper=vec3(.27,.079,.038),rose=vec3(.68,.245,.125);
-  vec3 champagne=vec3(1.0,.86,.72);
-  vec3 radiant=mix(copper,rose,clamp(.4*broad+.35*shear,0.,1.));
-  radiant=mix(radiant,champagne,clamp(core*.90+.21*spots,0.,1.));
-  gl_FragColor=vec4(radiant,clamp(alpha,0.,.95));
+  // A continuous, differential-flow temperature field: the innermost
+  // visible material is hottest and fastest. These slowly changing
+  // ripples trace the azimuth of actual flowing light, not rotating rings.
+  float f0=a-time*(.34+.50*(2.57-r));
+  float f1=a-time*(.47+.86*(2.57-r));
+  float q=r+.024*sin(5.*f0+7.*r)+.010*sin(17.*f1-8.*r);
+  float env=smoothstep(1.005,1.13,r)*(1.-smoothstep(2.33,2.57,r));
+  float heat=exp(-pow((r-1.28)/.43,2.));
+  float belt=exp(-pow((r-1.67)/.62,2.));
+  float shear=.5+.5*sin(89.*q+4.1*sin(3.*f0)+2.2*sin(12.*f1));
+  float fine=.5+.5*sin(172.*q+8.*f1+2.1*sin(5.*f0+10.*r));
+  float hotSpot=pow(.5+.5*sin(3.*f1+8.*r),5.);
+  float sweep=.60+.40*pow(.5+.5*sin(2.*f0-8.*r),3.);
+  // The hotter inner stream is a substantial luminous *band* with
+  // near-white ridges, not isolated decoration. Outer dust cools rapidly.
+  float hot=clamp(.97*strand(q,1.135,.056)+.83*strand(q,1.33,.078)
+       +.67*strand(q,1.57,.069)+.42*strand(q,1.86,.045),0.,1.);
+  float thin=.36*strand(q,1.99,.031)+.26*strand(q,2.21,.029)+.16*strand(q,2.39,.018);
+  float plasma=clamp(hot*(.68+.31*sweep+.30*hotSpot)+thin+.22*pow(shear,5.)*belt,0.,1.);
+  float echo=wave*strand(r,2.31+.20*(1.-wave),.025);
+  float dense=clamp(.15+.57*heat+.26*belt+.13*shear*belt+.07*fine*belt,0.,1.);
+  // Strong asymmetric light: a brighter ivory-white approaching side,
+  // the other side warm amber. Artistic Doppler contrast, not relativity.
+  float approach=.54+.46*smoothstep(-.85,.82,cos(a+.52));
+  float alpha=env*(dense+.95*plasma+.15*hotSpot*heat+echo)*energy*(.81+.43*approach);
+  vec3 ember=vec3(.64,.075,.012),amber=vec3(1.0,.28,.045);
+  vec3 warm=vec3(1.0,.69,.29),whiteHot=mix(vec3(1.,.86,.58),vec3(1.,.98,.91),approach);
+  vec3 color=mix(ember,amber,clamp(.44+.51*belt+.15*shear,0.,1.));
+  color=mix(color,warm,clamp(.72*heat+.22*shear,0.,1.));
+  color=mix(color,whiteHot,clamp(plasma*.93+heat*.44,0.,1.));
+  gl_FragColor=vec4(color,clamp(alpha,0.,.99));
   #include <colorspace_fragment>
 }`;
 const LENS_VERT = `
@@ -88,21 +82,30 @@ uniform float time;
 uniform float energy;
 varying vec2 lensUV;
 void main(){
-  // A bent image of the hot inner disc around BOTH sides of the black
-  // silhouette, approximated artistically; not an independent planet halo.
+  // The near-circular upper/lower image is the same hot inner material,
+  // artistically bent around the black silhouette. A continuous hot sheet
+  // touches the shadow; farther out only translucent warm plasma remains.
   float a=lensUV.x*6.2831853,u=lensUV.y;
-  float vertical=abs(sin(a)),upper=.57+.43*smoothstep(-.10,.22,sin(a));
-  float junction=.43+.57*smoothstep(.02,.55,vertical);
-  float flow=a-time*(.6+.8*(1.-u));
-  float hot=.59+.41*pow(.5+.5*sin(flow*5.+u*7.),4.);
-  float fill=exp(-pow((u-.40)/.36,2.));
-  float photon=exp(-pow((u-(.14+.018*sin(7.*flow)))/.075,2.));
-  float second=exp(-pow((u-(.43+.026*sin(6.*flow-u*7.)))/.10,2.));
-  float outer=exp(-pow((u-.72)/.10,2.));
-  float silk=clamp(photon*.98+second*.77+outer*.24,0.,1.);
-  float alpha=(.19*fill+.89*silk)*junction*upper*hot*energy;
-  vec3 color=mix(vec3(.43,.13,.067),vec3(1.0,.87,.69),clamp(photon+.84*second+.30*outer,0.,1.));
-  gl_FragColor=vec4(color,clamp(alpha,0.,.95));
+  float r=1.13+.70*u;
+  float f0=a-time*(.34+.50*(2.57-r)),f1=a-time*(.47+.86*(2.57-r));
+  float vertical=abs(sin(a)),upper=.75+.25*smoothstep(-.18,.3,sin(a));
+  float junction=.73+.27*smoothstep(.04,.48,vertical);
+  float approach=.54+.46*smoothstep(-.85,.82,cos(a+.52));
+  float drift=.016*sin(5.*f0+7.*r)+.008*sin(17.*f1-8.*r);
+  float x=u+drift;
+  float incandescent=exp(-pow((x-.115)/.125,2.));
+  float inner=exp(-pow((x-.25)/.30,2.));
+  float halo=exp(-pow((x-.43)/.41,2.));
+  float fine=.5+.5*sin(49.*x+4.*sin(3.*f0)+2.*sin(12.*f1));
+  float spot=pow(.5+.5*sin(3.*f1+8.*r),5.);
+  float taper=1.-smoothstep(.66,1.,u);
+  float alpha=(.96*incandescent+.58*inner+.28*halo+.13*inner*fine+.19*spot*inner)*
+                taper*junction*upper*(.80+.38*approach)*energy;
+  vec3 ember=vec3(.74,.09,.015),warm=vec3(1.,.50,.14);
+  vec3 whiteHot=mix(vec3(1.,.86,.58),vec3(1.,.98,.91),approach);
+  vec3 color=mix(ember,warm,clamp(inner*.8+.24*fine,0.,1.));
+  color=mix(color,whiteHot,clamp(incandescent*.98+inner*.28+.14*spot,0.,1.));
+  gl_FragColor=vec4(color,clamp(alpha,0.,.99));
   #include <colorspace_fragment>
 }`;
 const POINT_VERT = `
@@ -149,7 +152,7 @@ export function makeOrbScene(THREE){
     const t=i/96,a=Math.PI*2*t;
     for(let k=0;k<=1;k++){
       const curve=.91+.09*Math.abs(Math.sin(a));
-      const r=1.005+(.30+.12*Math.abs(Math.sin(a)))*k;
+      const r=1.001+(.40+.17*Math.abs(Math.sin(a)))*k;
       // At the horizontal junctions the lensed streams approach the
       // bright inner plane. Broadest on the upper/lower silhouette.
       const x=Math.cos(a)*r*1.045,y=Math.sin(a)*r*curve;
@@ -199,7 +202,7 @@ export function makeOrbScene(THREE){
     diskMat.uniforms.wave.value=state==='listening'&&!reduced?Math.pow((1-Math.cos(t*2.4))*.5,5)*.30:0;
     diskGroup.scale.setScalar(state==='listening'?1+.026*pulse:state==='active'?1+.012*pulse:1);
     moteMat.uniforms.time.value=t*(state==='active'?1.34:1);
-    lensMat.uniforms.time.value=t;lensMat.uniforms.energy.value=diskMat.uniforms.energy.value*.90;
+    lensMat.uniforms.time.value=t;lensMat.uniforms.energy.value=diskMat.uniforms.energy.value*.99;
     moteMat.uniforms.scale.value=clamp(ratio,1,1.5)*1.25;
     moteMat.uniforms.energy.value=diskMat.uniforms.energy.value;
   }
