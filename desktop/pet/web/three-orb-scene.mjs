@@ -11,38 +11,7 @@ void main(){
   gl_Position=projectionMatrix*p;
 }`;
 const GLASS = `
-varying vec3 viewNormal;
-varying vec3 viewPos;
-float ellipse(vec2 p, vec2 center, vec2 radius,float angle){
-  vec2 q=p-center;
-  float s=sin(angle),c=cos(angle);
-  q=mat2(c,-s,s,c)*q/radius;
-  return exp(-dot(q,q)*2.2);
-}
-void main(){
-  vec3 n=normalize(viewNormal),v=normalize(-viewPos);
-  vec2 p=n.xy;
-  float edge=1.-clamp(dot(n,v),0.,1.);
-  float rim=pow(edge,5.8);
-  float left=smoothstep(-.12,.94,-p.x);
-  float right=smoothstep(.35,1.,p.x);
-  float top=smoothstep(.48,1.,p.y);
-  vec3 color=vec3(.0011,.00105,.00165);
-  // Cool obsidian in the broad face; polished glass reflection rather than
-  // a diffuse brown solid. The studio patch is a soft white-pink ellipse.
-  color+=vec3(.004,.004,.006)*ellipse(p,vec2(-.22,.18),vec2(.72,.62),-.25);
-  color+=vec3(.025,.019,.023)*ellipse(p,vec2(-.45,.52),vec2(.37,.22),.49);
-  float mainLight=ellipse(p,vec2(-.43,.51),vec2(.24,.115),.49);
-  float broadLight=ellipse(p,vec2(-.45,.52),vec2(.37,.19),.49);
-  color+=vec3(.53,.44,.46)*mainLight+vec3(.040,.029,.035)*broadLight;
-  // A tight, asymmetric copper-rose glint, not an inflated brown rim.
-  color+=rim*vec3(.095,.034,.025)*(left*.55+right*.18+top*.37);
-  color+=pow(edge,10.)*vec3(.23,.116,.093)*(left*.55+top*.42+right*.15);
-  color+=vec3(.012,.009,.014)*ellipse(p,vec2(.70,.10),vec2(.15,.48),-.12);
-  float reflected=exp(-pow((p.y+.49+.11*p.x*p.x)/.011,2.));
-  reflected*=(1.-smoothstep(.22,.81,abs(p.x)))*smoothstep(.12,.53,n.z);
-  color+=vec3(.038,.016,.010)*reflected;
-  gl_FragColor=vec4(color,1.);
+void main(){gl_FragColor=vec4(0.,0.,0.,1.);
   #include <colorspace_fragment>
 }`;
 const DISC_VERT = `

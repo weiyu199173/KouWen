@@ -48,6 +48,10 @@ test('actual exact offline Three scene geometry and depth ordering', {skip:!proc
   assert.equal(sphere.geometry.parameters.radius,.99);
   assert.ok(disc.geometry.parameters.width/(sphere.geometry.parameters.radius*2)>2.5);
   assert.equal(sphere.material.depthWrite,true);
+  // Event horizon must be an opaque black silhouette. Its boundary
+  // becomes visible from the separately luminous, depth-tested disc.
+  assert.match(sphere.material.fragmentShader,/gl_FragColor=vec4\(0\.,0\.,0\.,1\.\)/);
+  assert.doesNotMatch(sphere.material.fragmentShader,/mainLight|broadLight|rim|ellipse|reflected/);
   assert.equal(disc.material.transparent,true);
   assert.equal(disc.material.depthTest,true);
   assert.equal(disc.material.depthWrite,false);
