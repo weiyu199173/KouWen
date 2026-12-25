@@ -232,6 +232,12 @@ export function makeOrbScene(THREE,palette='warm',opticalEdge=true){
   const ballGeo=new THREE.SphereGeometry(.99,64,48);
   const ballMat=new THREE.ShaderMaterial({vertexShader:VERT,fragmentShader:GLASS,depthWrite:true});
   const ball=new THREE.Mesh(ballGeo,ballMat);ball.position.y=.13;scene.add(ball);
+  // Compress the ENTIRE optical projection by only 5% vertically,
+  // about its existing shadow center. No separately flattened ring,
+  // change of camera/layout/hit geometry or repositioning of the ball.
+  const oblate=.95;
+  scene.scale.y=oblate;
+  scene.position.y=ball.position.y*(1-oblate);
   // One actual optical system. Both direct plane and curved image
   // originate from the same shadow center and the same world/roll axis.
   const roll=Math.PI*18/180,inclination=Math.PI*76/180;
@@ -285,7 +291,8 @@ export function makeOrbScene(THREE,palette='warm',opticalEdge=true){
     const pulse=(1-Math.cos(t*2*Math.PI/(state==='listening'?2.8:5.4)))*.5;
     const next=state==='listening'?1.12+.12*pulse:state==='active'?.99+.15*pulse:
       state==='quiet'?.61:state==='settled'?.88:.79+.12*pulse;
-    flowUniforms.time.value=t;
+    // One faster clock for disc, lens and motes; frame/pulse budgets unchanged.
+    flowUniforms.time.value=1.5*t;
     flowUniforms.energy.value=clamp(next*intensity,.24,1.18);
     flowUniforms.wave.value=state==='listening'&&!reduced?Math.pow((1-Math.cos(t*2.4))*.5,5)*.30:0;
     axis.scale.setScalar(state==='listening'?1+.026*pulse:state==='active'?1+.012*pulse:1);

@@ -60,6 +60,17 @@ test('actual exact offline Three scene geometry and depth ordering', {skip:!proc
   // One common physical orientation, azimuth and temperature field.
   assert.equal(lens.parent,axis);assert.equal(diskGroup.parent,axis);
   assert.equal(axis.position.distanceTo(sphere.position),0);
+  // Every draw inherits one centered world-space projection; neither
+  // individual ring tilt nor fixed logical surface dimensions change.
+  assert.deepEqual(s.scene.scale.toArray(),[1,.95,1]);
+  const center=sphere.localToWorld(new T.Vector3());
+  assert.ok(Math.abs(center.y-.13)<1e-10);
+  assert.equal(center.distanceTo(axis.localToWorld(new T.Vector3())),0);
+  const shadowTop=sphere.localToWorld(new T.Vector3(0,.99,0));
+  assert.ok(Math.abs(shadowTop.y-center.y-.99*.95)<1e-10);
+  const shadowRight=sphere.localToWorld(new T.Vector3(.99,0,0));
+  assert.ok(Math.abs(shadowRight.x-center.x-.99)<1e-10);
+  assert.equal(sphere.parent,s.scene);assert.equal(axis.parent,s.scene);
   assert.equal(diskGroup.position.length(),0);
   assert.equal(lens.rotation.z,0);assert.equal(diskGroup.rotation.z,0);
   assert.ok(Math.abs(axis.rotation.z-Math.PI*18/180)<1e-10);
@@ -102,7 +113,8 @@ test('actual exact offline Three scene geometry and depth ordering', {skip:!proc
   const old=disc.material.uniforms.energy.value;
   const t0=disc.material.uniforms.time.value;
   s.update({seconds:3.5,state:'standby',intensity:1,ratio:1});
-  assert.ok(disc.material.uniforms.time.value>t0);
+  assert.equal(t0,1.5);
+  assert.equal(disc.material.uniforms.time.value,5.25);
   assert.equal(disc.material.uniforms.time.value,motes.material.uniforms.time.value);
   assert.equal(disc.material.uniforms.time.value,lens.material.uniforms.time.value);
   s.update({seconds:1,state:'listening',intensity:1,reduced:false,ratio:1});
