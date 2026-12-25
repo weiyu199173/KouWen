@@ -73,19 +73,31 @@ def orb_frame(work,center,orb):
     except (ValueError,TypeError):return None
 
 
-def _allocated_axis(low,extent,center,orb,allocated):
+def _allocated_axis(low,extent,center,orb,allocated,preferred=None,required=0):
     """Keep the *actual* nonresizable GTK carrier inside its monitor."""
     if not 0<orb+2*ANCHOR_MARGIN<=allocated<=extent:return None
     high=low+extent;half=orb/2
     center=max(low+ANCHOR_MARGIN+half,min(high-ANCHOR_MARGIN-half,center))
-    near_low=center<low+extent/2
+    if preferred in ('low','high'):
+        # The ball is not tied to either half of the screen. Keep its
+        # existing direction unless the measured space for its surrounding
+        # controls actually runs out; only then prefer the other side.
+        capacity=min(allocated-orb-2*ANCHOR_MARGIN,high-center-half-ANCHOR_MARGIN)
+        reverse=min(allocated-orb-2*ANCHOR_MARGIN,center-low-half-ANCHOR_MARGIN)
+        available,other=(capacity,reverse) if preferred=='low' else (reverse,capacity)
+        near_low=preferred=='low'
+        if available+0.5<required and other>available+0.5:
+            near_low=not near_low
+    else:
+        # First placement has no established direction.
+        near_low=center<low+extent/2
     ideal=center-(half+ANCHOR_MARGIN if near_low else allocated-half-ANCHOR_MARGIN)
     origin=max(low,min(high-allocated,round(ideal)))
     margin=center-origin-half if near_low else origin+allocated-center-half
     return origin,'low' if near_low else 'high',center,margin
 
 
-def allocated_orb_frame(work,center,orb,allocation):
+def allocated_orb_frame(work,center,orb,allocation,*,preferred=None,required=(0,0)):
     """Reposition inside the confirmed carrier, not a wished-for resize.
 
     Nonresizable Gtk3 may retain 388x540 despite resize(388,492); adjust
@@ -96,7 +108,13 @@ def allocated_orb_frame(work,center,orb,allocation):
         values=(l,t,w,h,cx,cy,ow,oh,aw,ah)
         if any(type(v) not in (int,float) or not math.isfinite(v) or abs(v)>65535 for v in values):return None
         if any(type(v) is not int for v in (l,t,w,h,aw,ah)) or not 210<=aw<=388 or not 200<=ah<=540:return None
-        x=_allocated_axis(l,w,cx,ow,aw);y=_allocated_axis(t,h,cy,oh,ah)
+        preferred=preferred or (None,None)
+        if len(preferred)!=2 or len(required)!=2:return None
+        sx={'left':'low','right':'high'}.get(preferred[0])
+        sy={'top':'low','bottom':'high'}.get(preferred[1])
+        if any(type(n) not in (int,float) or not math.isfinite(n) or n<0 for n in required):return None
+        x=_allocated_axis(l,w,cx,ow,aw,sx,required[0])
+        y=_allocated_axis(t,h,cy,oh,ah,sy,required[1])
         if x is None or y is None:return None
         rail=max(0,min(340,math.floor(ah-y[3]-oh-8)))
         return OrbFrame(x[0],y[0],aw,ah,'left' if x[1]=='low' else 'right',
@@ -104,16 +122,76 @@ def allocated_orb_frame(work,center,orb,allocation):
     except (ValueError,TypeError):return None
 
 
-def measured_orb_frame(work,target,box,frame):
+def measured_orb_frame(work,target,box,frame,*,nearest=False):
     """Reconcile real local CSS center while retaining the entire carrier."""
     l,t,w,h=work;cx,cy=target;ol,ot,or_,ob=box
     halfw=(or_-ol)/2;halfh=(ob-ot)/2
     cx=max(l+ANCHOR_MARGIN+halfw,min(l+w-ANCHOR_MARGIN-halfw,cx))
     cy=max(t+ANCHOR_MARGIN+halfh,min(t+h-ANCHOR_MARGIN-halfh,cy))
     x=round(cx-(ol+or_)/2);y=round(cy-(ot+ob)/2)
-    if not(l<=x<=l+w-frame.width and t<=y<=t+h-frame.height):return None
+    if not(l<=x<=l+w-frame.width and t<=y<=t+h-frame.height):
+        if not nearest or frame.width>w or frame.height>h:return None
+        x=max(l,min(l+w-frame.width,x));y=max(t,min(t+h-frame.height,y))
+        cx=x+(ol+or_)/2;cy=y+(ot+ob)/2
     return OrbFrame(x,y,frame.width,frame.height,frame.horizontal,frame.vertical,cx,cy,
                     frame.margin_x,frame.margin_y,frame.rail)
+
+
+def _layout_key(frame):
+    return (frame.width,frame.height,frame.horizontal,frame.vertical,
+            frame.margin_x,frame.margin_y,frame.rail)
+
+
+def _inward_space(box,areas,frame):
+    # Use the exact last validated native hit rectangles, not an assumed
+    # toolbar size, a full transparent dock, or the monitor midpoint.
+    l,t,r,b=box
+    return (max([0]+[(a[2]-r if frame.horizontal=='left' else l-a[0]) for a in areas]),
+            max([0]+[(a[3]-b if frame.vertical=='top' else t-a[1]) for a in areas]))
+
+
+def motion_orb_frame(work,center,box,allocation,frame,areas=(),*,settled=False):
+    """Translate the measured ball; only reflow when real space runs out."""
+    ow,oh=box[2]-box[0],box[3]-box[1]
+    if frame is None:return allocated_orb_frame(work,center,(ow,oh),allocation)
+    measured=(measured_orb_frame(work,center,box,frame)
+              if (frame.width,frame.height)==allocation else None)
+    if not settled and measured is not None:
+        # Native input shape translates with the window; do not ask the
+        # browser to flip at any arbitrary display coordinate.
+        if measured.rail<=max(0,math.floor(frame.height-frame.margin_y-oh-8)):
+            return measured
+    need_x,need_y=_inward_space(box,areas,frame)
+    if settled:
+        # Only after the gesture, reserve the future briefing track if the
+        # other side genuinely offers space the current side lacks.
+        need_x=max(need_x,allocation[0]-ow-2*ANCHOR_MARGIN)
+        need_y=max(need_y,340)
+    target=allocated_orb_frame(work,center,(ow,oh),allocation,
+            preferred=(frame.horizontal,frame.vertical),required=(need_x,need_y))
+    if settled and target is not None and measured is not None and (
+            target.horizontal,target.vertical)==(frame.horizontal,frame.vertical):
+        if measured.rail>=target.rail:return measured
+    return target
+
+
+class PlacementEpoch:
+    """One native geometry transaction at a time; no queued old layouts."""
+    def __init__(self):
+        self.frame=None;self.number=0;self.waiting=False
+
+    def request(self,frame):
+        if self.waiting:return 'waiting'
+        if self.frame is not None and _layout_key(self.frame)==_layout_key(frame):
+            old=self.frame;self.frame=frame
+            return 'same' if old==frame else 'move'
+        self.frame=frame;self.number+=1;self.waiting=True
+        return 'anchor'
+
+    def acknowledge(self,number):
+        if number!=self.number:return False
+        self.waiting=False
+        return True
 
 
 def work_tuple(work):
@@ -216,22 +294,22 @@ SCRIPT = "(() => { 'use strict';\n let placement=0;\n" + _LINUX_LAYOUT + r"""
     window.dispatchEvent(new Event('xukong-native-anchor-reflow'));
     old='';layout();sched();
   };
-  let p=null, suppress=false;
-  const post=(op,e)=>webkit.messageHandlers.xukongPetMove.postMessage(
-    JSON.stringify([op,e.screenX,e.screenY,e.clientX,e.clientY]));
+  let p=null, suppress=false, dragSerial=0;
+  const post=(op,e,serial)=>webkit.messageHandlers.xukongPetMove.postMessage(
+    JSON.stringify([op,serial,e.screenX,e.screenY,e.clientX,e.clientY]));
   orb.addEventListener('pointerdown',e=>{
     if(!e.isTrusted||!e.isPrimary||e.button!==0)return;
-    p={id:e.pointerId,x:e.screenX,y:e.screenY,drag:false};
-    suppress=false;orb.setPointerCapture(e.pointerId);post('begin',e);
+    p={id:e.pointerId,x:e.screenX,y:e.screenY,drag:false,serial:++dragSerial};
+    suppress=false;orb.setPointerCapture(e.pointerId);post('begin',e,p.serial);
   });
   orb.addEventListener('pointermove',e=>{
     if(!p||!e.isTrusted||e.pointerId!==p.id||!(e.buttons&1))return;
     if(!p.drag&&Math.hypot(e.screenX-p.x,e.screenY-p.y)<7)return;
-    p.drag=true;orb.dataset.drag='dragging';post('move',e);
+    p.drag=true;orb.dataset.drag='dragging';post('move',e,p.serial);
   });
   const end=e=>{
     if(!p||e.pointerId!==p.id||!e.isTrusted)return;
-    suppress=p.drag; p=null;delete orb.dataset.drag;post('end',e);
+    suppress=p.drag;const serial=p.serial;p=null;delete orb.dataset.drag;post('end',e,serial);
   };
   orb.addEventListener('pointerup',end);orb.addEventListener('lostpointercapture',end);
   orb.addEventListener('pointercancel',end);
@@ -369,83 +447,107 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     mute_voice=bind_voice_lifecycle(getattr(server,"core",None),window,view,Web.LoadEvent.STARTED)
     if risk_qa is not None:risk_qa.bind(server,window,view,GLib)
     shape=InputShape(disp.get_name());xid=None;drag=None;layout_ready=False;regions=();focus_regions=();failure=[]
-    placement=0;expected=None;orb_box=None;desired_center=None;desired_work=work_tuple(work);revealed=False
+    position=PlacementEpoch();orb_box=None;desired_center=None;desired_work=work_tuple(work);revealed=False
+    last_areas=();last_drag=0;settle=False
     layout_frames=0;startup_stage='await_layout';last_probe=0.0;probes=0
     def fail(reason):
         if not failure:failure.append(reason)
         window.destroy()
         return False
     def apply_frame(frame):
-        nonlocal placement,expected,layout_ready,regions,focus_regions
-        if expected==frame:return True
-        if expected is not None and (expected.width,expected.height,expected.horizontal,expected.vertical,
-                expected.margin_x,expected.margin_y,expected.rail)==(
-                frame.width,frame.height,frame.horizontal,frame.vertical,frame.margin_x,frame.margin_y,frame.rail):
-            # Same local layout: the native input region translates with its
-            # own window. No asynchronous reflow or loss of the pointer grab.
-            expected=frame;window.move(frame.x,frame.y);return True
-        expected=frame;placement+=1;layout_ready=False;regions=focus_regions=()
-        shape.set(xid)  # old translated hit rectangles must never survive a reflow
-        # Frame dimensions came from the real allocation, so no fictitious
-        # acknowledgement or resize of the nonresizable GTK window.
-        window.move(frame.x,frame.y)
+        nonlocal layout_ready,regions,focus_regions
+        action=position.request(frame)
+        if action=='waiting':return False
+        if action in ('same','move'):
+            # Same measured local layout: the native input shape translates
+            # with its own window, without a browser reflow.
+            if action=='move':window.move(frame.x,frame.y)
+            return True
+        layout_ready=False;regions=focus_regions=()
+        shape.set(xid)  # old hit rectangles must never survive a reflow
+        # Do NOT jump the carrier while the actual orb still occupies its
+        # old CSS rectangle. Wait for the new exact-epoch layout; pointer
+        # moves in the meantime replace desired_center, not this request.
         view.run_javascript('window.__kwNativeAnchor?.('+','.join(json.dumps(v) for v in
-            (placement,frame.horizontal,frame.vertical,frame.margin_x,frame.margin_y,frame.rail))+')',None,None,None)
+            (position.number,frame.horizontal,frame.vertical,frame.margin_x,frame.margin_y,frame.rail))+')',None,None,None)
         return True
-    def recenter(box,allocation):
-        ow,oh=box[2]-box[0],box[3]-box[1]
-        return allocated_orb_frame(desired_work,desired_center,(ow,oh),allocation)
+    def plan(box,allocation,*,settled=False):
+        return motion_orb_frame(desired_work,desired_center,box,allocation,position.frame,last_areas,settled=settled)
     def layout(manager,result):
-        nonlocal layout_ready,regions,focus_regions,orb_box,desired_center,desired_work,layout_frames,startup_stage
+        nonlocal layout_ready,regions,focus_regions,orb_box,desired_center,desired_work,layout_frames,startup_stage,last_areas,settle
         if not xid or not local_page(view.get_uri(),server.origin):return
         message=result.get_js_value().to_string()
         layout_frames=min(999,layout_frames+1)
         try:
             raw=json.loads(message)
             # A late old orientation/resize is not authority over the current input shape.
-            if not isinstance(raw,dict) or raw.get('placement')!=placement:return
+            if not isinstance(raw,dict) or raw.get('placement')!=position.number:return
         except (ValueError,TypeError):return
-        parsed=validated_linux_layout(message,placement);a=view.get_allocation()
+        parsed=validated_linux_layout(message,position.number);a=view.get_allocation()
         if parsed is None or abs(a.width-parsed[0][0])>1 or abs(a.height-parsed[0][1])>1:
             startup_stage='invalid_layout' if parsed is None else 'allocation_mismatch'
             regions=focus_regions=();layout_ready=False;shape.set(xid);return
-        data,focus,box=parsed;orb_box=box
+        data,focus,box=parsed;orb_box=box;last_areas=data[2]
+        pending=position.waiting
+        position.acknowledge(position.number)
         if desired_center is None:
             l,t,w,h=desired_work;desired_center=(l+w/2,t+h/2)
-            target=recenter(box,(a.width,a.height))
+            target=plan(box,(a.width,a.height))
             if target is None:return fail('当前工作区不足以安全居中显示浮球和快捷区域。')
             startup_stage='anchor_requested';apply_frame(target);return
+        expected=position.frame
         if expected is not None:
-            # The actual Gtk allocation, not the requested size, is authority.
-            # A style/layout change can alter the real orb size; recompute
-            # margins using that confirmed size before accepting the new shape.
-            revised=recenter(box,(a.width,a.height))
-            if revised is not None and (revised.width,revised.height,revised.horizontal,revised.vertical,
-                    revised.margin_x,revised.margin_y,revised.rail)!=(expected.width,expected.height,
-                    expected.horizontal,expected.vertical,expected.margin_x,expected.margin_y,expected.rail):
-                startup_stage='anchor_reflow';apply_frame(revised);return
+            allocation=(a.width,a.height)
+            target=plan(box,allocation,settled=settle)
+            settle=False
+            if target is not None and _layout_key(target)!=_layout_key(expected):
+                # A newer pointer position may already require a further
+                # anchor. First place this *confirmed* box as close as the
+                # actual bounded carrier can reach (never the old box).
+                if pending and revealed and allocation==(expected.width,expected.height):
+                    reached=measured_orb_frame(desired_work,desired_center,box,expected,nearest=True)
+                    if reached is not None:window.move(reached.x,reached.y);position.frame=reached
+                startup_stage='anchor_reflow';apply_frame(target);return
             if abs(data[0]-expected.width)>1 or abs(data[1]-expected.height)>1:
                 startup_stage='allocation_mismatch';return
-            measured=measured_orb_frame(desired_work,desired_center,box,expected)
-            if measured is not None and measured!=expected:apply_frame(measured)
+            # The exact new CSS box is now known. Translate its real center
+            # to the latest requested pointer target, never the old reflow's
+            # target. If actual CSS cannot fit precisely, use the nearest
+            # valid carrier position; startup still verifies exact centering.
+            measured=measured_orb_frame(desired_work,desired_center,box,expected,nearest=True)
+            if measured is None:return
+            if measured!=expected or pending:window.move(measured.x,measured.y)
+            position.frame=measured
         startup_stage='layout_current'
         regions=data[2];focus_regions=tuple(regions[i] for i in focus)
         if revealed:shape.set(xid,regions,view.get_scale_factor())
         layout_ready=True
     def move(manager,result):
-        nonlocal drag,desired_center,desired_work
+        nonlocal drag,desired_center,desired_work,last_drag,settle
         if not xid or not local_page(view.get_uri(),server.origin):return
         try:
             s=result.get_js_value().to_string()
-            if len(s)>160:return
-            op,x,y,cx,cy=json.loads(s)
+            if len(s)>180:return
+            op,serial,x,y,cx,cy=json.loads(s)
+            if type(serial) is not int or not 0<serial<2**53:return
             if not all(type(n) in (float,int) and math.isfinite(n) and abs(n)<=65535 for n in (x,y,cx,cy)):return
         except (TypeError,ValueError):return
-        if op=='end':drag=None
-        elif op=='begin':
-            if not revealed or not layout_ready or orb_box is None or not hits(cx,cy,regions[:1]):return
-            l,t,r,b=orb_box;drag=((l+r)/2-cx,(t+b)/2-cy)
-        elif op=='move' and drag is not None and orb_box is not None:
+        if op=='begin':
+            if (serial<=last_drag or not revealed or not layout_ready or
+                    position.waiting or orb_box is None or not hits(cx,cy,regions[:1])):return
+            l,t,r,b=orb_box
+            last_drag=serial;drag=(serial,(l+r)/2-cx,(t+b)/2-cy,False);settle=False
+        elif drag is not None and serial==drag[0] and op=='end':
+            moved=drag[3];drag=None
+            if moved:
+                # Re-open the surrounding briefing track only after actual
+                # release, without moving the physical ball to another half.
+                settle=True
+                if not position.waiting and orb_box is not None:
+                    a=view.get_allocation();target=plan(orb_box,(a.width,a.height),settled=True)
+                    settle=False
+                    if target is not None:apply_frame(target)
+        elif op=='move' and drag is not None and serial==drag[0] and orb_box is not None:
             try:
                 # Read only during this acknowledged own-orb drag. GDK and
                 # monitor workareas use the same logical desktop coordinates.
@@ -454,15 +556,15 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                 monitor_now=disp.get_monitor_at_point(px,py)
                 if monitor_now is None:return
                 candidate_work=work_tuple(monitor_now.get_workarea())
-                candidate_center=(px+drag[0],py+drag[1])
-                ow,oh=orb_box[2]-orb_box[0],orb_box[3]-orb_box[1]
+                candidate_center=(px+drag[1],py+drag[2])
                 allocation=view.get_allocation()
-                candidate=allocated_orb_frame(candidate_work,candidate_center,(ow,oh),
-                    (allocation.width,allocation.height))
+                candidate=motion_orb_frame(candidate_work,candidate_center,orb_box,
+                        (allocation.width,allocation.height),position.frame,last_areas)
             except (AttributeError,TypeError,ValueError,RuntimeError):return
             if candidate is not None:
                 desired_work,desired_center=candidate_work,candidate_center
-                apply_frame(candidate)
+                drag=(*drag[:3],True)
+                if not position.waiting:apply_frame(candidate)
     for handler,callback in [('xukongOverlayLayout',layout),('xukongPetMove',move)]:
         mgr.connect('script-message-received::'+handler,callback);mgr.register_script_message_handler(handler)
     mgr.add_style_sheet(Web.UserStyleSheet.new(ANCHOR_STYLE,Web.UserContentInjectedFrames.TOP_FRAME,
@@ -548,6 +650,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         # Wait for an actual WM state and bounded interaction regions, rather
         # than claiming set_keep_above() or an ordinary rectangular webview is enough.
         above=bool(native.get_state() & Gdk.WindowState.ABOVE)
+        expected=position.frame
         if layout_ready and above and expected is not None:
             x,y=window.get_position()
             if abs(x-expected.x)<=2 and abs(y-expected.y)<=2 and orb_box is not None:
