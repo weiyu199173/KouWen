@@ -122,3 +122,31 @@ class RepeatDragRecovery(unittest.TestCase):
             self.assertEqual(r.shape.rows[-1][2],2)
             self.assertEqual(r.center(),before)
         LargeRunner(scenario)
+
+    def test_new_ack_before_recovery_probe_cannot_consume_old_scale_or_origin_gesture(self):
+        for changed in ('scale','origin','actual_box','origin_unknown'):
+            with self.subTest(changed=changed):
+                def scenario(r):
+                    first_drag(r);before=r.center()
+                    r.pointer('begin',2,*before);r.pointer('move',2,720,210)
+                    if changed=='scale':
+                        r.view.get_scale_factor=lambda:2
+                    elif changed=='origin':
+                        r.window.xy=(r.window.xy[0]+11,r.window.xy[1]+8)
+                    original_origin=r.window.get_origin
+                    if changed=='origin_unknown':r.window.get_origin=lambda:(False,0,0)
+                    q=r.requested_box()
+                    if changed=='actual_box':
+                        q=[q[0]+1,q[1],q[2]-1,q[3]] # same pin, different real width
+                    physical_before=(r.window.xy[0]+(q[0]+q[2])/2,
+                                     r.window.xy[1]+(q[1]+q[3])/2)
+                    # The current valid report arrives before ANY 90ms
+                    # retry or native configure callback has observed the change.
+                    r.layout(r.view.anchors[-1][0],q)
+                    if changed=='origin_unknown':
+                        r.window.get_origin=original_origin
+                        r.layout(r.view.anchors[-1][0],q)
+                    if r.requested_box()!=r.box:r.acknowledge()
+                    self.assertEqual(r.center(),physical_before)
+                    self.assertTrue(r.shape.rows[-1][1])
+                LargeRunner(scenario)

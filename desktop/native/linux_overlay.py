@@ -673,7 +673,15 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             startup_stage='invalid_layout' if parsed is None else 'allocation_mismatch'
             retained_orb=False;regions=focus_regions=();layout_ready=False;pin_verified=False;shape.set(xid)
             drag=None;settle=False;schedule_layout_recovery();return
-        data,focus,box=parsed;orb_box=box;last_areas=data[2];retained_orb=False
+        data,focus,box=parsed
+        # A current report can race ahead of the configure/recovery
+        # callback. Revalidate the OLD exact retained geometry BEFORE
+        # replacing it with the new measured box/scale or consuming the
+        # deferred gesture. A fresh valid region is not proof that a
+        # gesture accepted against different coordinates remains valid.
+        if retained_orb and (tuple(box)!=tuple(orb_box) or not exact_same_pin(position.frame)):
+            drag=None;settle=False;regions=focus_regions=();shape.set(xid)
+        orb_box=box;last_areas=data[2];retained_orb=False
         was_waiting=position.waiting
         position.acknowledge(position.number)
         allocation=(a.width,a.height);ow,oh=box[2]-box[0],box[3]-box[1]
