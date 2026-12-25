@@ -1,0 +1,1 @@
+{"name":"kouwen-official-alpha1-owned-fixture","private":true,"type":"module","dependencies":{"@deepseek-ai/dsh-agent-loop-testkit":"0.4.0-alpha.1","@deepseek-ai/dsh-api-session-controller":"0.4.0-alpha.1"}}
