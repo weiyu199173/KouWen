@@ -1,4 +1,4 @@
-/* Independent visual projection contract. No production listener or renderer.
+/* Pure visual projection contract. No authority, listener or renderer.
  * Pass only successful current Host snapshots and private gates already checked
  * by the original render/command path. Neither task authority nor content
  * leaves this reducer; ids are retained only in its in-memory observation. */

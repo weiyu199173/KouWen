@@ -5,10 +5,7 @@ executor. The ordinary Host and its assets are unmodified. Only the
 QA handler serves the verified, offline Three.js preview or Canvas2D A/B.
 """
 import argparse
-import hashlib
-import io
 import json
-import stat
 import sys
 import tarfile
 from pathlib import Path
@@ -18,44 +15,16 @@ from threading import Lock
 from desktop.assistant import Assistant
 from desktop.host import WEB, Host, Handler, make_server, serve_native
 from desktop.native.linux_overlay import prepare_startup
+from desktop.pet.three_renderer import verified_offline_modules, VENDOR_ROOT, ARCHIVE_BYTES, ARCHIVE_SHA512, ASSET_LOCK
 
 
-VENDOR_ROOT = WEB / "three-r180"
-ARCHIVE_BYTES=7750248
-ARCHIVE_SHA512="a3eab2700319ae1f93b04d351aa594c5420a47500bd12f29abbcc3918390c3c1aa7d7f1bf15a022985281db8625f98feee1afc5ecb870d553afa09102502a0f7"
-ASSET_LOCK={
-    "three.module.min.js":(338908,"e2b5ee6bccd38fd6d8a2428546b83c5f2426d84b152ef82be8055556e3b40eb6"),
-    "three.core.min.js":(381124,"61ba0df005b05991361d040d8ff670e1aadfd0ce7aeebd1fdb0725957a8957de"),
-    "LICENSE":(1081,"bfe119ea4fd413f5f7ca3fcd63adb0c4a073ed39daa2fe7d3e6b769e21272601"),
-}
 PREVIEW_ASSETS={f"/{name}":(name,kind) for name,kind in (
-    ("orb-preview-metrics.js","text/javascript"),("three-orb-glass-sample.js","text/javascript"),("three-orb-preview.css","text/css"),
+    ("orb-preview-metrics.js","text/javascript"),("three-orb-glass-sample.js","text/javascript"),("three-orb-preview.css","text/css"),("three-orb-size.css","text/css"),
     ("three-orb-preview.mjs","text/javascript"),("three-orb-scene.mjs","text/javascript"),
     ("three-orb-controls.mjs","text/javascript"))}
 METRIC_FIELDS={"schema","status","renderer","webgl2","draws","callbacks","elapsedMs","stage"}
 
 
-def verified_offline_modules(archive):
-    """A caller supplies only the exact official npm tarball. No fetch or
-    install scripts, no unpacking other files or following archive links."""
-    p=Path(archive)
-    st=p.lstat()
-    if not p.is_absolute() or p.resolve()!=p or not stat.S_ISREG(st.st_mode) or st.st_size!=ARCHIVE_BYTES:
-        raise ValueError("Require exact official Three.js archive")
-    with p.open("rb") as f:
-        data=f.read(ARCHIVE_BYTES+1)
-    if len(data)!=ARCHIVE_BYTES or hashlib.sha512(data).hexdigest()!=ARCHIVE_SHA512:
-        raise ValueError("Official Three.js hash mismatch")
-    result={}
-    with tarfile.open(fileobj=io.BytesIO(data),mode="r:gz") as t:
-        for name,(size,sha) in ASSET_LOCK.items():
-            member=t.getmember("package/build/"+name if name.endswith(".js") else "package/"+name)
-            if not member.isfile() or member.issym() or member.islnk() or member.size!=size:raise ValueError("Invalid package member")
-            raw=t.extractfile(member).read(size+1)
-            if len(raw)!=size or hashlib.sha256(raw).hexdigest()!=sha:raise ValueError("Package member mismatch")
-            if name.endswith(".js"):result["/three-r180/"+name]=raw
-            elif (VENDOR_ROOT/name).read_bytes()!=raw:raise ValueError("Upstream license mismatch")
-    return result
 
 
 class OrbVisualHost(Host):
@@ -161,7 +130,7 @@ def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False,pa
         raise ValueError("Unexpected original quickbar children")
     html=html.replace(bar,'<div id="pet-quickbar" data-open="false" hidden aria-hidden="true">',1)
     extra='<script defer src="/three-orb-glass-sample.js"></script>' if glass_sample else ''
-    html=html.replace(marker,'<link rel="stylesheet" href="/three-orb-preview.css"><script defer src="/orb-preview-metrics.js"></script>'+loader+extra)
+    html=html.replace(marker,'<link rel="stylesheet" href="/three-orb-preview.css"><link rel="stylesheet" href="/three-orb-size.css"><script defer src="/orb-preview-metrics.js"></script>'+loader+extra)
     look=f' data-orb-palette="{palette}" data-orb-optical-edge="{str(optical_edge).lower()}"' if renderer=="three" else ''
     if motion_demo:
         look+=' data-orb-motion-demo="true"'

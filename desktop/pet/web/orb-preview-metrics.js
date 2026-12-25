@@ -1,6 +1,8 @@
-// Loaded only in the expressly selected, read-only local visual preview.
+// Loaded only in an explicitly selected local renderer. Measurement
+// and authored demonstration stay exclusive to the read-only QA page.
 (()=>{
   const root=document.documentElement, start=performance.now();
+  const paired=root.dataset.orbRuntime==='paired';
   let status='loading',renderer='none',webgl2=false,draws=0,callbacks=0;
   function snapshot(){
     return Object.freeze({schema:1,status,renderer,webgl2,draws,callbacks,
@@ -31,6 +33,12 @@
       const fresh=canvas.cloneNode(false);fresh.hidden=true;
       canvas.replaceWith(fresh);
       delete orb.dataset.referencePose;
+      if(paired){
+        // Actual P7 fallback restores the normal WebP geometry as well as
+        // its exclusive painter. Never leave the larger experiment hit.
+        delete root.dataset.orbPreview;delete root.dataset.orbRuntime;
+        delete root.dataset.orbPalette;delete root.dataset.orbOpticalEdge;
+      }
       orb.dataset.threeFallback='true';
       orb.querySelector('.orb-fallback')?.removeAttribute('hidden');
       const script=document.createElement('script');script.src='/layered-orb.js';
@@ -43,6 +51,7 @@
   }
   // Optional bounded measurement: two fixed local aggregates, no images,
   // typed text, GL vendor string, private config, or persistent history.
+  if(paired)return; // no QA metric submission or ticket access on P7.
   const warm=Number(root.dataset.orbWarm), sample=Number(root.dataset.orbSample);
   const ticket=location.hash.slice(1);
   if(!Number.isSafeInteger(warm)||warm<5||warm>180||!Number.isSafeInteger(sample)||sample<5||sample>180||

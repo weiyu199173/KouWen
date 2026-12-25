@@ -90,6 +90,19 @@ class _Lines:
         raise RuntimeError("Companion scope expired")
 
 
+@dataclass(frozen=True,slots=True,eq=False,repr=False)
+class _AcceptedOfficialSession:
+    """Authenticated accepted prompt identity, never task authority."""
+    link:object
+    owner:tuple
+    task_id:str
+    revision:int
+    request_id:str
+    session_id:str
+    fixture:bool
+    observation:object
+
+
 class OfficialDesktopLink:
     """Interface expected by the original Host's text-only delegation lane."""
     is_loopback_fixture=False
@@ -104,9 +117,44 @@ class OfficialDesktopLink:
         self.voice_preview=voice_preview
         self._lock=threading.Lock();self._cancel=threading.Event();self._listener=self._peer=None
         self._scope=None;self.used=False;self.session_id=None;self.model_posts=0;self.diagnostic=None
+        self._accepted_session=None
+        self._history_binding=None
         self._voice_approval=self._voice_owner=None
         self._speech_listener=self._speech_peer=None;self._speech_used=False
         self._voice_receipt=self._voice_task_ticket=None
+    def bind_history_observation(self,owner,task,request_id,ticket):
+        """Bind one original local history observation before the ask starts.
+
+        Does not create or restore any task/epoch, and missing history never
+        prevents the text/voice task from producing its original reply.
+        """
+        from .task_history import Observation,_request_stamp
+        with self._lock:
+            if (self._cancel.is_set() or not self.used or self._scope is not None
+                    or self._history_binding is not None or type(ticket) is not Observation
+                    or ticket.task is not task or ticket.official_request_stamp is None
+                    or ticket.official_request_stamp!=_request_stamp(request_id)
+                    or ticket.kind!="text" or ticket.receiver!=("local_fixture" if self.is_loopback_fixture else "deepseek")):
+                return False
+            self._history_binding=(owner,request_id,ticket)
+            return True
+
+    def accepted_session(self,owner,task_id,revision,request_id):
+        # Only the actual still-current accepted prompt, not a created Session.
+        with self._lock:
+            r=self._accepted_session
+            if (self._cancel.is_set() or self._peer is None or r is None or r.owner is not owner
+                    or type(revision) is not int or (r.task_id,r.revision,r.request_id)!=(task_id,revision,request_id)
+                    or self._scope!=(task_id,revision)):
+                return None
+            return r
+
+    def owns_accepted_session(self,receipt):
+        # Historical identity only, survives normal ask teardown. No permission
+        # to reopen, continue or use the session/provider.
+        with self._lock:
+            return type(receipt) is _AcceptedOfficialSession and receipt is self._accepted_session and receipt.link is self
+
     def bind_voice_approval(self,approval,owner):
         from .ordinary_audio_consent import OrdinaryAudioApproval
         with self._lock:
@@ -259,7 +307,20 @@ class OfficialDesktopLink:
                     session=sid;self.session_id=sid;continue
                 if session is None or sid!=session:raise ValueError("Wrong official session receipt")
                 if kind=="progress" and set(r)==common|{"stage"}:
-                    if r["stage"]=="input_accepted" and stage==0:stage=1;on_progress("sdk_received");continue
+                    if r["stage"]=="input_accepted" and stage==0:
+                        stage=1
+                        # The exact original peer has accepted the prompt in
+                        # this Session; a session-created frame alone is not it.
+                        if type(r["revision"]) is int and self._same_peer(peer) and valid():
+                            with self._lock:
+                                if (not self._cancel.is_set() and self._peer is peer
+                                        and self._scope==(task_id,revision) and self._accepted_session is None):
+                                    binding=self._history_binding
+                                    observed=(binding[2] if binding is not None and binding[0] is owner
+                                        and binding[1]==request_id else None)
+                                    self._accepted_session=_AcceptedOfficialSession(self,owner,task_id,
+                                        revision,request_id,session,self.is_loopback_fixture,observed)
+                        on_progress("sdk_received");continue
                     if r["stage"]=="model_step" and stage==1:stage=2;on_progress("model_step");continue
                 if (kind=="answer" and set(r)==common|{"text","actualTerminal","queueIdleKnown","modelPosts"}
                     and r["actualTerminal"] is True and r["queueIdleKnown"] is True and type(r["modelPosts"]) is int and r["modelPosts"]==1

@@ -815,6 +815,7 @@
   let orbMotion=null,orbMotionSnapshot=null,orbMotionSeeded=false,orbMotionStop=null,orbMotionLocalStop=null;
   function publishOrbMotion(){
     if(!orbMotionEnabled)return;
+    if(document.documentElement.dataset.orbPreview!=='three'){orbMotionSnapshot=null;return;}
     const s=orbMotionSnapshot;
     const mute=micPending?.enabled===false||dockMuteRevision!==null&&Number.isSafeInteger(s?.voice?.captureRevision)&&
       s.voice.captureRevision<=dockMuteRevision;

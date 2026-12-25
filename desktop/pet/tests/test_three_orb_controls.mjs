@@ -197,22 +197,22 @@ test('actual exact offline Three scene geometry and depth ordering', {skip:!proc
 // Test the actual classic boot logic with exactly its import operation
 // replaced by a controllable in-memory promise. No browser, GPU or network
 // is implied by this loader ownership/first-paint lifecycle fixture.
-function bootFixture(kind){
+function bootFixture(kind,paired=false){
   const src=readFileSync(new URL('../web/orb-preview-metrics.js',import.meta.url),'utf8');
   const call="import('/three-orb-preview.mjs')";
   assert.equal(src.split(call).length,2);
   let resolve,reject,loads=0,init=0,restore=null;
   const pending=new Promise((a,b)=>{resolve=a;reject=b});
-  const root={dataset:{orbPreview:kind,orbWarm:'0',orbSample:'0'}};
+  const root={dataset:{orbPreview:kind,orbWarm:'0',orbSample:'0',...(paired?{orbRuntime:'paired',orbPalette:'warm',orbOpticalEdge:'true'}:{})}};
   const art={hidden:true,removeAttribute(name){assert.equal(name,'hidden');this.hidden=false}};
   const orb={dataset:{},querySelector:s=>s==='.orb-fallback'?art:null};
   const log=[],old={cloneNode(){log.push('clone');return {hidden:false}},replaceWith(node){assert.equal(node.hidden,true);log.push('replace')}};
   const document={documentElement:root,getElementById:id=>id==='summon'?orb:id==='reference-canvas'?old:null,
     createElement(){return {}},head:{appendChild(s){log.push(s.src)}}};
   const window={};
-  vm.runInNewContext(src.replace(call,'loadThree()'),{window,document,location:{hash:''},performance:{now:()=>0},
+  vm.runInNewContext(src.replace(call,'loadThree()'),{window,document,location:paired?{get hash(){throw Error('paired renderer must not read QA ticket')}}:{hash:''},performance:{now:()=>0},
     loadThree:()=>{loads++;return pending},setTimeout(){throw Error('unexpected metrics timer')}});
-  return {window,art,orb,log,loads:()=>loads,initialized:()=>init,
+  return {window,art,orb,root,log,loads:()=>loads,initialized:()=>init,
     success(){resolve({initializeThreeOrbPreview(metrics,retire){init++;restore=retire;metrics.threeDraw()}})},
     failure(){reject(Error('synthetic load failure'))},restore(){restore?.('unknown');restore?.('unknown')}};
 }
@@ -239,6 +239,18 @@ test('explicit startup holds original art invisible until exclusive success or o
 });
 
 
+test('opted-in actual paired renderer has no QA metric ticket and restores original geometry on fallback',async()=>{
+  const f=bootFixture('three',true);
+  assert.equal(f.art.hidden,true);assert.equal(f.root.dataset.orbPreview,'three');
+  assert.equal(f.loads(),1);assert.deepEqual(f.log,[]);
+  f.success();await Promise.resolve();await Promise.resolve();
+  assert.equal(f.root.dataset.orbRuntime,'paired');assert.equal(f.initialized(),1);
+  assert.equal(f.art.hidden,true);assert.deepEqual(f.log,[]);
+  f.restore();
+  assert.equal(f.root.dataset.orbPreview,undefined);assert.equal(f.root.dataset.orbRuntime,undefined);
+  assert.equal(f.art.hidden,false);
+  assert.deepEqual(f.log,['clone','replace','/layered-orb.js']);
+});
 test('motion serial, one completion accent, bounded phase and reduced-motion freeze',()=>{
   const a=createOrbMotionAnimator(),fact=(mode,transition,completion=0)=>({mode,transition,completion});
   const first=a.advance(1,fact('standby',1));
@@ -364,5 +376,7 @@ test('mouse hover uses only trusted own coordinate event and visibly eases insid
   assert.match(src,/orb.addEventListener\('pointerenter',track/);
   assert.match(src,/orb.addEventListener\('pointermove',track/);
   assert.match(src,/orb.hasPointerCapture\(e.pointerId\)/);
+  assert.match(src,/follows=\(\)=>document.body.dataset.appearanceFollow!=='false'/);
+  assert.match(src,/hover:orb.dataset.drag==='dragging'\|\|!follows\(\)\?null:hover/);
   assert.doesNotMatch(src,/window.addEventListener\('pointermove'|document.addEventListener\('pointermove'/);
 });

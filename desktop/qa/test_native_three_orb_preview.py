@@ -57,7 +57,7 @@ class ThreeNativePreviewTest(unittest.TestCase):
         from desktop.native.linux_overlay import allocated_orb_frame,measured_orb_frame,validated_linux_layout
         from desktop.native.macos_overlay import hits
         from desktop.native.x11_pet_shape import spans
-        css=preview_assets("canvas2d")["/three-orb-preview.css"][0].decode()
+        css=preview_assets("canvas2d")["/three-orb-size.css"][0].decode()
         self.assertIn("width:178px;height:142px;min-height:142px",css)
         self.assertIn("width:176px;height:139px",css)
         self.assertIn("width:132px;height:109px;min-height:109px",css)
