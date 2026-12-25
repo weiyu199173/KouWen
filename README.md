@@ -22,6 +22,8 @@
 
 > **2026-12-25 最新交接：** 完整官方 DSH Desktop 已实际接通普通文字和单句语音，限定真实证据来自 [Preview.7](https://github.com/weiyu199173/KouWen/tree/76853d576ac4f821e927be5d6bf2e0e05c236dfe)；[同声文字正文与细快捷条](https://github.com/weiyu199173/KouWen/tree/046a4d9aab7704236167b69088def921720ba0e6) 已做软件修补。暖铜黑洞 [8dbbc2c](https://github.com/weiyu199173/KouWen/tree/8dbbc2cdeeeb21d326eeca826e9cbbf47c330a97) 获本人真实桌面视觉认可，独立只读预览并非默认渲染器验收。真人连续改口、叠窗点击失灵、实际看屏/操作与独立核验仍待完成，普通模式先行、Live下版。 [今日归档与证据](docs/experiments/ARCHIVE-20261225-DESKTOP-VOICE-AND-ORB.md)。
 
+> **12:20 视觉阶段定稿：** 本人实际观看并选定 [020ead高画质暖铜视觉](https://github.com/weiyu199173/KouWen/tree/020ead640e1082b1192a657d6bac7ab091d01244)，保8db主体与普通档回退；正式渲染器、长期负荷、拖动与真实任务状态另验，暂不反复美术迭代，继续功能。
+
 ## 产品愿景
 
 虚空叩问是一只住在桌面上的开源智能体。它不是让你换一个聊天窗口，而是让**同一个小黑洞**听懂你正在做的事：你可以边工作边指挥它，交代完整目标让它自主处理，也可以随时改口、停止、接管或只让它指给你看。
