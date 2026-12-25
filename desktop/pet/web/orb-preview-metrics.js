@@ -1,16 +1,19 @@
 // Loaded only in the expressly selected, read-only local visual preview.
 (()=>{
   const root=document.documentElement, start=performance.now();
-  let status='loading',renderer='none',webgl2=false,draws=0,callbacks=0;
+  const highRequested=root.dataset.orbQuality==='high';
+  let status='loading',renderer='none',webgl2=false,draws=0,callbacks=0,quality='high';
   function snapshot(){
     return Object.freeze({schema:1,status,renderer,webgl2,draws,callbacks,
-      elapsedMs:Math.max(0,Math.min(3600000,Math.floor(performance.now()-start)))});
+      elapsedMs:Math.max(0,Math.min(3600000,Math.floor(performance.now()-start))),
+      ...(highRequested?{qualityEffective:status==='ready'&&renderer==='hardware'?quality:'unknown'}:{})});
   }
   window.XukongThreeOrbMetrics=Object.freeze({snapshot});
   window.__kwOrbPreviewMetrics=Object.freeze({
     callback(){callbacks=Math.min(10000000,callbacks+1)},
     layerDraw(){draws=Math.min(10000000,draws+1);if(status==='loading'){renderer='canvas2d';status='ready';}},
     threeDraw(){draws=Math.min(10000000,draws+1);renderer='hardware';status='ready';webgl2=true},
+    quality(value){if(highRequested&&value==='balanced')quality='balanced'},
     fallback(kind){renderer=['software','unknown'].includes(kind)?kind:'unknown';status='fallback';webgl2=false}
   });
   // Exactly one explicit visual startup. There is no second renderer

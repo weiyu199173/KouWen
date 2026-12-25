@@ -124,8 +124,10 @@ def preview_controls(source):
     source=source[:i]+"  function command(kind,extra={},hostAck=null){return false;}\n"+source[j:]
     return source
 
-def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False,palette="warm",optical_edge=True,motion_demo=False):
+def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False,palette="warm",optical_edge=True,motion_demo=False,quality="balanced"):
     if renderer not in {"three","canvas2d"} or type(glass_sample) is not bool:raise ValueError("Unknown renderer")
+    if type(quality) is not str or quality not in {"balanced","high"} or renderer!="three" and quality!="balanced":
+        raise ValueError("Named quality is Three preview only")
     if type(motion_demo) is not bool or motion_demo and renderer!="three":
         raise ValueError("Motion demo requires explicit read-only Three")
     if type(palette) is not str or palette not in {"warm","cold"} or renderer!="three" and palette!="warm":
@@ -163,6 +165,7 @@ def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False,pa
     extra='<script defer src="/three-orb-glass-sample.js"></script>' if glass_sample else ''
     html=html.replace(marker,'<link rel="stylesheet" href="/three-orb-preview.css"><script defer src="/orb-preview-metrics.js"></script>'+loader+extra)
     look=f' data-orb-palette="{palette}" data-orb-optical-edge="{str(optical_edge).lower()}"' if renderer=="three" else ''
+    if quality=="high":look+=' data-orb-quality="high"'
     if motion_demo:
         look+=' data-orb-motion-demo="true"'
         stamp='<span id="small-label" aria-hidden="true">虚空叩问</span>'
@@ -190,8 +193,9 @@ def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False,pa
     return resources
 
 
-def fixed_metric(payload,stage):
-    if type(payload) is not dict or set(payload)!=METRIC_FIELDS or payload["stage"]!=stage:return None
+def fixed_metric(payload,stage,quality="balanced"):
+    keys=METRIC_FIELDS|({"qualityEffective"} if quality=="high" else set())
+    if type(payload) is not dict or set(payload)!=keys or payload["stage"]!=stage:return None
     if (type(payload["schema"]) is not int or payload["schema"]!=1 or
         type(payload["status"]) is not str or payload["status"] not in {"loading","ready","fallback"} or
         type(payload["renderer"]) is not str or payload["renderer"] not in {"none","canvas2d","hardware","software","unknown"} or type(payload["webgl2"]) is not bool):return None
@@ -203,7 +207,11 @@ def fixed_metric(payload,stage):
     if any(type(payload[k]) is not int or not 0<=payload[k]<=limit for k,limit in
         (("draws",10000000),("callbacks",10000000),("elapsedMs",3600000))):return None
     if payload["draws"]>payload["callbacks"]:return None
-    return {k:payload[k] for k in sorted(METRIC_FIELDS)}
+    if quality=="high":
+        if payload["status"]=="ready" and payload["renderer"]!="hardware":return None
+        expected={"high","balanced"} if payload["status"]=="ready" else {"unknown"}
+        if type(payload["qualityEffective"]) is not str or payload["qualityEffective"] not in expected:return None
+    return {k:payload[k] for k in sorted(keys)}
 
 
 class PreviewHandler(Handler):
@@ -231,16 +239,19 @@ class PreviewHandler(Handler):
         with self.server.orb_lock:
             old=self.server.orb_metrics
             if len(old)>=2:return self.reply(409,{"ok":False})
-            item=fixed_metric(payload,"baseline" if not old else "final")
-            if item is None or old and any(item[k]<old[0][k] for k in ("draws","callbacks","elapsedMs")):
+            quality=getattr(self.server,"orb_quality","balanced")
+            item=fixed_metric(payload,"baseline" if not old else "final",quality)
+            if item is None or old and (any(item[k]<old[0][k] for k in ("draws","callbacks","elapsedMs"))
+                    or quality=="high" and old[0]["qualityEffective"]=="balanced" and item["qualityEffective"]=="high"):
                 return self.reply(409,{"ok":False})
             old.append(item)
             print(json.dumps({"kind":"orb_metrics",**item},separators=(",",":")),flush=True)
         return self.reply(200,{"ok":True})
 
 
-def configure_preview(server,renderer,archive=None,warmup=0,sample=0,palette="warm",optical_edge=True):
-    server.orb_resources=preview_assets(renderer,archive,warmup,sample,palette=palette,optical_edge=optical_edge)
+def configure_preview(server,renderer,archive=None,warmup=0,sample=0,palette="warm",optical_edge=True,quality="balanced"):
+    server.orb_resources=preview_assets(renderer,archive,warmup,sample,palette=palette,optical_edge=optical_edge,quality=quality)
+    server.orb_quality=quality
     server.orb_lock=Lock()
     server.orb_metrics=[]
     server.orb_measure=bool(warmup and sample)
@@ -255,6 +266,7 @@ def main():
     p.add_argument("--palette",choices=("warm","cold"),default="warm",help="Three-only color palette; Canvas2D fallback retains original artwork")
     p.add_argument("--optical-edge",action=argparse.BooleanOptionalAction,default=True,
                    help="Three-only subtle local disc-light effect, not actual desktop refraction")
+    p.add_argument("--quality",choices=("balanced","high"),default="balanced",help="Opt-in internal Three raster 1.5x; sustained slow draw cadence may return to balanced")
     p.add_argument("--warmup-seconds",type=int,default=0)
     p.add_argument("--sample-seconds",type=int,default=0)
     p.add_argument("--hit-diagnostics",action="store_true",help="90-second own-window fixed count-only hit diagnostic; no screen or coordinates")
@@ -268,7 +280,7 @@ def main():
     try:
         # Verify all bytes before native GUI startup. No network or real
         # profiles even when the explicit flag or upstream asset is invalid.
-        assets=preview_assets(args.renderer,args.three_archive,args.warmup_seconds,args.sample_seconds,args.glass_sample,args.palette,args.optical_edge,args.motion_demo)
+        assets=preview_assets(args.renderer,args.three_archive,args.warmup_seconds,args.sample_seconds,args.glass_sample,args.palette,args.optical_edge,args.motion_demo,args.quality)
         runner=prepare_startup()
     except (OSError,ValueError,RuntimeError,tarfile.TarError,KeyError):
         print("原生外观预览无法安全开启；未启设备或真实任务。",file=sys.stderr)
@@ -276,7 +288,7 @@ def main():
     with TemporaryDirectory(prefix="kw-native-orb-visual-") as tmp:
         host=OrbVisualHost(Assistant(Path(tmp)/"fiction.sqlite3"))
         with make_server(host) as server:
-            server.orb_resources=assets;server.orb_lock=Lock();server.orb_metrics=[]
+            server.orb_resources=assets;server.orb_lock=Lock();server.orb_metrics=[];server.orb_quality=args.quality
             server.orb_measure=bool(args.warmup_seconds and args.sample_seconds)
             server.RequestHandlerClass=PreviewHandler
             if args.hit_diagnostics:

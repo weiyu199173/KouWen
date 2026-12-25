@@ -2,10 +2,12 @@
 // If the verified hardware context cannot be used, release it before
 // starting the original WebP/Canvas renderer on a fresh canvas, not both.
 import {makeOrbScene} from './three-orb-scene.mjs';
-import {localGpuClass,frameBudget,rasterBudget,readOrbMotion,motionFrameState,createOrbMotionDemo,localOrbHover} from './three-orb-controls.mjs';
+import {localGpuClass,frameBudget,rasterBudget,readOrbMotion,motionFrameState,createOrbMotionDemo,localOrbHover,createQualityGuard} from './three-orb-controls.mjs';
 export function initializeThreeOrbPreview(metrics,restoreLayer){
 const orb=document.getElementById('summon');
 const canvas=document.getElementById('reference-canvas');
+const qualityGuard=createQualityGuard(document.documentElement.dataset.orbQuality==='high'?'high':'balanced');
+let quality=qualityGuard.current();
 const demoRequested=document.documentElement.dataset.orbMotionDemo==='true';
 const demoLabel=demoRequested?document.getElementById('orb-motion-demo-label'):null;
 const demo=demoLabel?createOrbMotionDemo():null;
@@ -19,7 +21,7 @@ const drawable=()=>!retired&&!document.hidden&&!pageAway&&!contrast.matches&&
 function stop(){
   if(timer)clearTimeout(timer);
   if(raf)cancelAnimationFrame(raf);
-  timer=raf=0;
+  timer=raf=0;qualityGuard.reset();
 }
 function release(){
   stop();
@@ -41,7 +43,7 @@ function schedule(immediate=false){
   if(raf||timer)return;
   const now=performance.now(),body=document.body.dataset,state=motionFrameState(demo?demoFact?.mode||'standby':readOrbMotion(body).mode);
   const active=orb.dataset.drag==='dragging'||hover?.active===true||now<interactUntil;
-  const step=frameBudget(state,active,reduce());
+  const step=frameBudget(state,active,reduce(),quality);
   if(!immediate&&!step)return;
   const delay=immediate?Math.max(0,last+Math.max(16,step)-now):Math.max(0,last+step-now);
   if(delay<=1)raf=requestAnimationFrame(draw);
@@ -58,7 +60,11 @@ function draw(t){
   }
   const fact=demo?demoFact:readOrbMotion(body);
   const state=motionFrameState(fact.mode);
-  const {width,height,pixelRatio}=rasterBudget(innerHeight<=350,devicePixelRatio);
+  const active=orb.dataset.drag==='dragging'||hover?.active===true||t<interactUntil;
+  const budget=frameBudget(state,active,reduce(),quality);
+  const effective=qualityGuard.observe(t,budget,!reduce());
+  if(effective!==quality){quality=effective;metrics?.quality?.(quality);}
+  const {width,height,pixelRatio}=rasterBudget(innerHeight<=350,devicePixelRatio,quality);
   const size=width+':'+height+':'+pixelRatio;
   if(size!==lastSize){renderer.setPixelRatio(pixelRatio);renderer.setSize(width,height,false);lastSize=size;}
   const input=Number(body.appearanceIntensity||100)/100;

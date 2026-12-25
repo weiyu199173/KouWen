@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {classifyRenderer,localGpuClass,rasterBudget,frameBudget,readOrbMotion,motionFrameState,createOrbMotionAnimator,createOrbMotionDemo,localOrbHover} from '../web/three-orb-controls.mjs';
+import {classifyRenderer,localGpuClass,rasterBudget,frameBudget,readOrbMotion,motionFrameState,createOrbMotionAnimator,createOrbMotionDemo,localOrbHover,createQualityGuard} from '../web/three-orb-controls.mjs';
 import {orbVisualState,makeOrbScene} from '../web/three-orb-scene.mjs';
 test('fixed local hardware classification never identifies soft and unknown as hardware',()=>{
   assert.equal(classifyRenderer('ANGLE (Intel, Mesa Intel HD Graphics 6000)'), 'hardware');
@@ -24,6 +24,28 @@ test('fixed current state cues and constrained renderer limits are independent o
   assert.equal(frameBudget('active',true,true),0);
   assert.deepEqual(rasterBudget(false,8),{width:220,height:174,pixelRatio:1.5});
   assert.deepEqual(rasterBudget(true,NaN),{width:152,height:120,pixelRatio:1});
+});
+test('explicit high quality increases internal only and demotes once after sustained visible gaps',()=>{
+  assert.deepEqual(rasterBudget(false,1,'high'),{width:330,height:261,pixelRatio:1});
+  assert.deepEqual(rasterBudget(true,8,'high'),{width:228,height:180,pixelRatio:1.5});
+  assert.equal(frameBudget('active',false,false,'high'),1000/30);
+  assert.equal(frameBudget('standby',false,false,'high'),45);
+  assert.equal(frameBudget('active',true,true,'high'),0);
+  const q=createQualityGuard('high'),a=1000/30;
+  q.observe(0,a,true);
+  assert.equal(q.observe(200,a,true),'high'); // one long gap
+  q.observe(215,a,true);q.reset(); // hidden/resume
+  assert.equal(q.observe(10000,a,true),'high');
+  for(let i=1;i<=5;i++)assert.equal(q.observe(10000+i*110,a,true),'high');
+  assert.equal(q.observe(10660,a,true),'balanced');
+  q.reset();assert.equal(q.observe(10700,a,true),'balanced');
+  assert.equal(q.observe(10734,a,true),'balanced');
+  const n=createQualityGuard('high');
+  n.observe(0,a,true);for(let i=1;i<=5;i++)n.observe(i*130,a,true);
+  assert.equal(n.observe(800,45,true),'high'); // state cadence changed
+  assert.equal(n.observe(900,45,false),'high'); // reduce/pause
+  assert.throws(()=>createQualityGuard('invalid'));
+  assert.equal(createQualityGuard().observe(5000,45,true),'balanced');
 });
 test('ordinary page remains original renderer; explicit preview alone selects one measured renderer',()=>{
   const original=readFileSync(new URL('../web/index.html',import.meta.url),'utf8');
@@ -197,13 +219,13 @@ test('actual exact offline Three scene geometry and depth ordering', {skip:!proc
 // Test the actual classic boot logic with exactly its import operation
 // replaced by a controllable in-memory promise. No browser, GPU or network
 // is implied by this loader ownership/first-paint lifecycle fixture.
-function bootFixture(kind){
+function bootFixture(kind,quality){
   const src=readFileSync(new URL('../web/orb-preview-metrics.js',import.meta.url),'utf8');
   const call="import('/three-orb-preview.mjs')";
   assert.equal(src.split(call).length,2);
   let resolve,reject,loads=0,init=0,restore=null;
   const pending=new Promise((a,b)=>{resolve=a;reject=b});
-  const root={dataset:{orbPreview:kind,orbWarm:'0',orbSample:'0'}};
+  const root={dataset:{orbPreview:kind,orbWarm:'0',orbSample:'0',...(quality?{orbQuality:quality}:{})}};
   const art={hidden:true,removeAttribute(name){assert.equal(name,'hidden');this.hidden=false}};
   const orb={dataset:{},querySelector:s=>s==='.orb-fallback'?art:null};
   const log=[],old={cloneNode(){log.push('clone');return {hidden:false}},replaceWith(node){assert.equal(node.hidden,true);log.push('replace')}};
@@ -239,6 +261,18 @@ test('explicit startup holds original art invisible until exclusive success or o
 });
 
 
+test('high-only metrics expose effective quality and cannot claim restoration',async()=>{
+  const f=bootFixture('three','high');
+  assert.equal(f.window.XukongThreeOrbMetrics.snapshot().qualityEffective,'unknown');
+  f.success();await Promise.resolve();await Promise.resolve();
+  assert.equal(f.window.XukongThreeOrbMetrics.snapshot().qualityEffective,'high');
+  f.window.__kwOrbPreviewMetrics.quality('balanced');
+  f.window.__kwOrbPreviewMetrics.quality('high');
+  assert.equal(f.window.XukongThreeOrbMetrics.snapshot().qualityEffective,'balanced');
+  f.restore();assert.equal(f.window.XukongThreeOrbMetrics.snapshot().qualityEffective,'unknown');
+  const ordinary=bootFixture('canvas2d');
+  assert.equal(Object.hasOwn(ordinary.window.XukongThreeOrbMetrics.snapshot(),'qualityEffective'),false);
+});
 test('motion serial, one completion accent, bounded phase and reduced-motion freeze',()=>{
   const a=createOrbMotionAnimator(),fact=(mode,transition,completion=0)=>({mode,transition,completion});
   const first=a.advance(1,fact('standby',1));

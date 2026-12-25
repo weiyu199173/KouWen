@@ -36,6 +36,8 @@ class ThreeNativePreviewTest(unittest.TestCase):
         self.assertIn("/three-orb-glass-sample.js",preview_assets("canvas2d",glass_sample=True))
         self.assertNotIn(b'data-orb-palette',a["/"][0]);self.assertNotIn(b'data-orb-optical-edge',a["/"][0])
         with self.assertRaises(ValueError):preview_assets("canvas2d",palette="cold")
+        with self.assertRaises(ValueError):preview_assets("canvas2d",quality="high")
+        with self.assertRaises(ValueError):preview_assets("canvas2d",quality="invalid")
         with self.assertRaises(ValueError):preview_assets("canvas2d",optical_edge=False)
         with self.assertRaises(ValueError):preview_assets("canvas2d",palette='" onclick="bad')
         with self.assertRaises(ValueError):preview_assets("three")
@@ -141,6 +143,43 @@ class ThreeNativePreviewTest(unittest.TestCase):
         with self.assertRaises(ValueError):preview_assets("three",p,optical_edge="true")
         with self.assertRaises(ValueError):preview_assets("three",p,palette="arbitrary")
         self.assertIn("/layered-orb.js",a) # fallback only loads after retiring GL
+        high=preview_assets("three",p,5,5,quality="high")
+        self.assertNotIn(b'data-orb-quality',a["/"][0])
+        self.assertIn(b'data-orb-quality="high"',high["/"][0])
+        self.assertEqual(a["/"][0].replace(b'data-orb-optical-edge="true"',b'data-orb-optical-edge="true" data-orb-quality="high"'),high["/"][0])
+        self.assertEqual({k:v for k,v in a.items() if k!="/"},{k:v for k,v in high.items() if k!="/"})
+
+    @unittest.skipUnless(os.environ.get("KOUWEN_THREE_QA_ARCHIVE"),"Official local archive not supplied")
+    def test_high_quality_metric_exact_owned_loopback_and_no_upshift(self):
+        base=dict(stage="baseline",schema=1,status="ready",renderer="hardware",webgl2=True,
+                  draws=8,callbacks=10,elapsedMs=5000,qualityEffective="balanced")
+        self.assertIsNone(fixed_metric(base,"baseline"))
+        self.assertIsNotNone(fixed_metric(base,"baseline","high"))
+        self.assertIsNone(fixed_metric({**base,"qualityEffective":"unknown"},"baseline","high"))
+        self.assertIsNone(fixed_metric({**base,"renderer":"canvas2d","webgl2":False},"baseline","high"))
+        with TemporaryDirectory() as t:
+            host=OrbVisualHost(Assistant(Path(t)/"fiction.sqlite3"))
+            with make_server(host) as server:
+                configure_preview(server,"three",Path(os.environ["KOUWEN_THREE_QA_ARCHIVE"]),5,5,quality="high")
+                worker=Thread(target=server.serve_forever,daemon=True);worker.start()
+                def post(payload):
+                    conn=http.client.HTTPConnection("127.0.0.1",server.server_port,timeout=3)
+                    try:
+                        conn.request("POST","/api/qa-orb-metrics",json.dumps(payload).encode(),
+                          {"Content-Type":"application/json","Origin":server.origin,"X-Xukong-Key":server.token})
+                        response=conn.getresponse();response.read();return response.status
+                    finally:conn.close()
+                try:
+                    output=io.StringIO()
+                    with contextlib.redirect_stdout(output):
+                        self.assertEqual(post(base),200)
+                        final={**base,"stage":"final","draws":28,"callbacks":31,"elapsedMs":10000}
+                        self.assertEqual(post({**final,"qualityEffective":"high"}),409)
+                        self.assertEqual(post(final),200)
+                    self.assertEqual([json.loads(line)["qualityEffective"] for line in output.getvalue().splitlines()],["balanced","balanced"])
+                    self.assertIsNone(host.dsh)
+                finally:
+                    server.shutdown();worker.join(timeout=3);host.begin_shutdown()
 
     def test_fixed_metric_and_authenticated_local_read_only_handler(self):
         base=dict(stage="baseline",schema=1,status="ready",renderer="canvas2d",webgl2=False,
