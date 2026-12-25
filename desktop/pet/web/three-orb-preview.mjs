@@ -14,6 +14,7 @@ const motion=matchMedia('(prefers-reduced-motion: reduce)'),contrast=matchMedia(
 let gl=null,renderer=null,scene=null,attempted=false,retired=false,initializing=false,pageAway=false;
 let timer=0,raf=0,last=-Infinity,interactUntil=0,first=true,lastSize='';
 const reduce=()=>motion.matches||document.body.dataset.appearanceReduce==='true';
+const follows=()=>document.body.dataset.appearanceFollow!=='false';
 const drawable=()=>!retired&&!document.hidden&&!pageAway&&!contrast.matches&&
   document.body.dataset.positioned!=='true';
 function stop(){
@@ -40,7 +41,7 @@ function schedule(immediate=false){
   if(immediate&&timer){clearTimeout(timer);timer=0;}
   if(raf||timer)return;
   const now=performance.now(),body=document.body.dataset,state=motionFrameState(demo?demoFact?.mode||'standby':readOrbMotion(body).mode);
-  const active=orb.dataset.drag==='dragging'||hover?.active===true||now<interactUntil;
+  const active=orb.dataset.drag==='dragging'||follows()&&hover?.active===true||now<interactUntil;
   const step=frameBudget(state,active,reduce());
   if(!immediate&&!step)return;
   const delay=immediate?Math.max(0,last+Math.max(16,step)-now):Math.max(0,last+step-now);
@@ -64,7 +65,7 @@ function draw(t){
   const input=Number(body.appearanceIntensity||100)/100;
   const intensity=Number.isFinite(input)?Math.min(1.45,Math.max(.35,input)):1;
   try{
-    scene.update({seconds:t/1000,state,motion:fact,hover:orb.dataset.drag==='dragging'?null:hover,intensity,reduced:reduce(),ratio:pixelRatio});
+    scene.update({seconds:t/1000,state,motion:fact,hover:orb.dataset.drag==='dragging'||!follows()?null:hover,intensity,reduced:reduce(),ratio:pixelRatio});
     renderer.render(scene.scene,scene.camera);
     if(gl.isContextLost()||(first&&gl.getError()!==gl.NO_ERROR))throw Error('render');
   }catch{fallback('unknown');return;}
@@ -100,12 +101,13 @@ function change(){
     if(contrast.matches||document.body.dataset.positioned==='true'){canvas.hidden=true;delete orb.dataset.referencePose;}
     return;
   }
+  if(orb.dataset.drag==='dragging'||!follows())hover=null;
   if(!renderer){void start();return;}
   schedule(true);
 }
 try{
 if(orb&&canvas&&metrics&&(!demoRequested||demo)){
-  new MutationObserver(change).observe(document.body,{attributes:true,attributeFilter:['data-orb-motion','data-orb-motion-transition','data-orb-motion-completion','data-positioned','data-appearance-reduce','data-appearance-intensity']});
+  new MutationObserver(change).observe(document.body,{attributes:true,attributeFilter:['data-orb-motion','data-orb-motion-transition','data-orb-motion-completion','data-positioned','data-appearance-reduce','data-appearance-intensity','data-appearance-follow']});
   new MutationObserver(change).observe(orb,{attributes:true,attributeFilter:['data-visual-pose','data-drag']});
   orb.addEventListener('click',e=>{if(e.isTrusted){interactUntil=performance.now()+700;schedule(true);}});
   // The only proximity hint is a trusted mouse entering/moving within
@@ -113,6 +115,7 @@ if(orb&&canvas&&metrics&&(!demoRequested||demo)){
   // the hit shape, consume events or add a new animation loop.
   const track=e=>{
     if(e.isTrusted!==true||e.isPrimary===false||e.pointerType!=='mouse')return;
+    if(!follows()){if(hover){hover=null;schedule(true);}return;}
     const was=hover?.active===true;
     const captured=typeof orb.hasPointerCapture==='function'&&orb.hasPointerCapture(e.pointerId);
     hover=localOrbHover(orb.getBoundingClientRect(),e,orb.dataset.drag==='dragging'||captured);

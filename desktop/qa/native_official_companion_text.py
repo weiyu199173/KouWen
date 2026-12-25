@@ -138,6 +138,20 @@ class CompanionHost(Host):
             if not self.dsh.reserve():return False
         return super()._ask_dsh_locked(prompt,note,**kw)
 
+def configure_paired_three(server,plan):
+    # Only this already-bound original official companion lane chooses the
+    # renderer. Exact fixture instances can test this same static seam.
+    # Nothing here opens a device, expands a scope or changes command allowlists.
+    from desktop.host import Handler
+    from desktop.pet.three_renderer import paired_three_ready,PairedThreeHandler
+    if (type(server.core) is not CompanionHost or type(server.core.dsh) is not OfficialDesktopLink
+            or not paired_three_ready(plan) or server.RequestHandlerClass is not Handler
+            or getattr(server,"paired_three_assets",None) is not None):
+        raise ValueError("Exact original official companion renderer required")
+    server.paired_three_assets=plan
+    server.RequestHandlerClass=PairedThreeHandler
+
+
 def _image(path):
     try:
         if not path.is_absolute() or path.resolve()!=path or path.is_symlink():return False
@@ -174,9 +188,22 @@ def main():
         help="Experimental one complete direct utterance; separate native raw-audio consent required")
     p.add_argument("--existing-official-app-normally-exited",action="store_true")
     p.add_argument("--submit-once",action="store_true",help="Send only the fixed fictional one-line event-horizon question through the original Host, once")
+    p.add_argument("--orb-renderer",choices=("webp","three"),default="webp",help="Explicit experimental visual-only Three renderer; default original WebP")
+    p.add_argument("--three-archive",type=Path,help="Exact verified offline Three.js r180 npm archive, required only for opted-in renderer")
     args=p.parse_args()
+    if (args.orb_renderer=="three")!=(args.three_archive is not None):return 2
     if (sys.platform!="linux" or args.confirmed_one_official_voice_preview and args.submit_once or
             not args.existing_official_app_normally_exited or not _image(args.appimage)):return 2
+    three_plan=None
+    if args.orb_renderer=="three":
+        # Fail before creating private pairing/starting any official App,
+        # not after the owner has opened the microphone or entered a task.
+        from desktop.pet.three_renderer import prepare_paired_three_assets
+        import tarfile
+        try:three_plan=prepare_paired_three_assets(args.three_archive)
+        except (OSError,ValueError,RuntimeError,KeyError,tarfile.TarError):
+            print("叩问Three外观未核实；未开启本次正式配对。",file=sys.stderr)
+            return 2
     # This is the already-configured official Home selected by the owner,
     # not a new official profile. Check metadata only; do not read files.
     dsh_home=args.official_dsh_home
@@ -229,6 +256,7 @@ def main():
                 audio_worker=OrdinaryAudioWorker(audio_session,audio_source,approval,owner)
                 audio_worker.start() # source remains closed until original mic click
             with make_server(core) as server:
+                if three_plan is not None:configure_paired_three(server,three_plan)
                 if args.submit_once:
                     # Native UI is still the original app. No synthetic
                     # keyboard/input injection or alternate model client.
