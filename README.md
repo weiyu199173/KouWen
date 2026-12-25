@@ -94,7 +94,7 @@
 
 ## 开发状态
 
-**正式底座（负责人05:38确认，06:40真实文字闭环）：** 原小黑洞与黑金简报保留，完整官方 DeepSeek Harness **桌面应用**为唯一任务、会话及工作台主体；原官方功能、升级和插件生态不改，不另建第二智能体。Linux 官 develop/nightly AppImage 0.4.0-alpha.1 实物已核 SHA512、本人安装/正常使用，以及[Preview.4 实测代码 e62246ff](https://github.com/weiyu199173/KouWen/tree/e62246ff1b487f907fe9843bd2616395261877d0)同一本人已配置官 Desktop、配对受信插件、原小黑球真实文字任务完整成功（实际一轮 Messages、原 Host 同身份答复；不读实际费用、无设备）；本人06:49亲眼确认新会话和工作区。此前仅 owned127 的 Web/SDK 仍为历史合成或过渡证据。官方 CUA / Freefall 成熟感知执行部件继续优先复用。[真实安装与闭环实证](docs/experiments/PREP-OFFICIAL-DESKTOP-COMPANION-INSTALL-20261225.md)；代码与本次文档仍在独立候选，主线合入待明确授权。
+**正式底座（负责人05:38确认，06:40真实文字闭环）：** 原小黑洞与黑金简报保留，完整官方 DeepSeek Harness **桌面应用**为唯一任务、会话及工作台主体；原官方功能、升级和插件生态不改，不另建第二智能体。Linux 官 develop/nightly AppImage 0.4.0-alpha.1 实物已核 SHA512、本人安装/正常使用，以及[Preview.4 实测代码 e62246ff](https://github.com/weiyu199173/KouWen/tree/e62246ff1b487f907fe9843bd2616395261877d0)同一本人已配置官 Desktop、配对受信插件、原小黑球真实文字任务完整成功（实际一轮 Messages、原 Host 同身份答复；不读实际费用、无设备）；本人06:49亲眼确认新会话和工作区。此前仅 owned127 的 Web/SDK 仍为历史合成或过渡证据。官方 CUA / Freefall 成熟感知执行部件继续优先复用。[真实安装与闭环实证](docs/experiments/PREP-OFFICIAL-DESKTOP-COMPANION-INSTALL-20261225.md)；以上为限定真实证据；当前合入与未验范围见[今日交接档](docs/experiments/ARCHIVE-20261225-DESKTOP-VOICE-AND-ORB.md)，不代表正式发布。
 
 **最新本人界面方向（06:48–07:03，未全部交付）：** 原球仅简洁内容气泡（最多3、统一上升，完成/中断/待确认固定、小X仅关提示），不再自研任务列表/详细对话；由官方工作台统一查看同一任务。06:57明确原小球键盘/麦克风/工作台统一黑金28–32px图标、无底签，输入只有单行与小发送键；原Stop/权限保留。07:01同意将原小球设置迁至官方「设置→叩问」（计划在 Agent 预设下方 order21，官方扩展接口实物已确认，实际挂接/同步未完成，迁好前保原设置）。[视觉 8734950](https://github.com/weiyu199173/KouWen/tree/8734950a589e15035aa15dfa4468553f47f282bd)已软件120项及只读QA2项验证，07:03本人机经明确同意打开了只读原真实结果新球预览，原官App保持，待本人观感；本候选不是实际新版完整工具/设置导航，不能冒交付。[视觉与预览边界](docs/experiments/PREP-NATIVE-OFFICIAL-CONTENT-BUBBLES-20261225.md)。
 

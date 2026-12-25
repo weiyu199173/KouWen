@@ -25,7 +25,9 @@
 - 原 `test_review_text_feedback` 中过时的工作台按钮断言在组合首轮149/150失败；独立审查确认与用户明确取消按钮的选择矛盾。只修该回归：官真实模式按钮保持隐藏、可信与伪造点击均0 POST；非官本地任务面板仍可打开；原Python官工作台焦点权限/真实会话能力测试保留。组合复测150/150。
 - Python定向组合48发现35通过、13明确环境skip（2 AF_UNIX不可用、6官ASR公开锁文件/Node前置、5官runtime fixture）；无失败。分别保A/B此前锁定实际软件验证，不冒本组合已重跑真实官App。
 - 最终组合回归：锁定Three r180实际模块两个SHA匹配，Node **176/176**，Python **61发现47通过、14资源skip**（1官archive、2 AF_UNIX、6官公开ASR锁模块、5官runtime fixture）。无失败；原P7包和CORE blob保持精确；本组合没有另跑真实人机任务。
-- 当前可安全合源的是P7/046a及不默认启用的原单动作软件接缝。视觉精确8db及其它实验树通过上表恢复；本轮仅接入 [69630d2显式只读视觉归档](https://github.com/weiyu199173/KouWen/tree/69630d28d5207267e708ecccc8373eefc8f2406a)，原P7、原正常native/Host、正常WebP入口不变。视觉归档专项记录其107/107 Node、Python50发现42过/8资源skip；最终定向组合回归见上；独立根复核另记。旧b437及GDK诊断不默认纳入。
+- 当前可安全合源的是P7/046a及不默认启用的原单动作软件接缝。视觉精确8db及其它实验树通过上表恢复；本轮仅接入 [69630d2显式只读视觉归档](https://github.com/weiyu199173/KouWen/tree/69630d28d5207267e708ecccc8373eefc8f2406a)，原P7、原正常native/Host、正常WebP入口不变。视觉归档专项记录其107/107 Node、Python50发现42过/8资源skip；最终定向组合回归见上；独立复核 Node 10/10、Python 5/5，无跳过，18关键路径与P7普通入口一致，56行/CORE精确不变。旧b437及GDK诊断不默认纳入。
+
+- 主线已获负责人明确归档合入授权，以非强制方式由73bd推进至 [26bb93e](https://github.com/weiyu199173/KouWen/commit/26bb93e1ab1ddf11d6b107e98914c851753fc0e4)，公库读回一致；此后仅同步本页状态与README旧历史措辞，无发布。
 
 ## 下轮顺序
 
