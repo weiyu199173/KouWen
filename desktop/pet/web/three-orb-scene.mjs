@@ -49,6 +49,7 @@ uniform float time;
 uniform float energy;
 uniform float wave;
 uniform float inclination;
+uniform float paletteMode;
 ${FLOW_PHASE}
 float hash21(vec2 p) {
     p = fract(p * vec2(234.34, 435.345));
@@ -115,9 +116,19 @@ DiscSample sampleAccretion(float r,float a){
   float tprof=pow(rin/rc,.75)*pow(xpr,.25)/.488;
   float approach=.54+.46*smoothstep(.76,1.22,g);
   float alpha=env*(dense+.95*plasma+.15*hotSpot*heat+echo)*energy*(.81+.43*approach);
-  vec3 ember=vec3(.64,.075,.012),amber=vec3(1.0,.28,.045);
-  vec3 warm=mix(vec3(1.0,.69,.29),blackbody(7400.*tprof*g),.28);
-  vec3 whiteHot=mix(vec3(1.,.86,.58),vec3(1.,.98,.91),approach);
+  // Palette only: same thermal/approach coefficients, opacity and phase.
+  // Gold keeps green proportionally high and blue low: on white the
+  // translucent flame stays honey/amber instead of rose-pink. Cold maps
+  // this SAME temperature field to cyan/blue rather than purple.
+  bool cold=paletteMode>.5;
+  vec3 thermal=blackbody(7400.*tprof*g);
+  float tint=clamp(dot(thermal,vec3(.333333)),0.,1.);
+  vec3 ember=cold?vec3(.012,.16,.52):vec3(.68,.22,.018);
+  vec3 amber=cold?vec3(.035,.43,.95):vec3(1.,.48,.045);
+  vec3 warm=cold?mix(vec3(.14,.58,1.),vec3(.33,.84,1.),tint)
+                 :mix(vec3(1.,.71,.18),vec3(1.,.86,.36),tint);
+  vec3 whiteHot=cold?mix(vec3(.61,.86,1.),vec3(.94,.99,1.),approach)
+                     :mix(vec3(1.,.95,.72),vec3(1.,1.,.94),approach);
   vec3 color=mix(ember,amber,clamp(.44+.51*belt+.15*shear,0.,1.));
   color=mix(color,warm,clamp(.72*heat+.22*shear,0.,1.));
   color=mix(color,whiteHot,clamp(plasma*.93+heat*.44,0.,1.));
@@ -130,7 +141,10 @@ ${ACCRETION_FIELD}
 void main(){
   float r=length(planeUV)*2.57,a=atan(planeUV.y,planeUV.x);
   DiscSample light=sampleAccretion(r,a);
-  gl_FragColor=vec4(light.color,light.alpha);
+  // Only a slight coverage lift in the near foreground; geometry,
+  // orbital speed and the shared emission field remain unchanged.
+  float nearPath=1.+.06*smoothstep(.05,.60,-sin(a));
+  gl_FragColor=vec4(light.color,clamp(light.alpha*nearPath,0.,.99));
   #include <colorspace_fragment>
 }`;
 const LENS_VERT = `
@@ -148,8 +162,16 @@ void main(){
   float r=1.13+.78*u;
   DiscSample light=sampleAccretion(r,a);
   float vertical=abs(sin(a));
-  float path=(.58+.42*smoothstep(.015,.47,vertical))*
-      (.78+.22*smoothstep(-.18,.3,sin(a)))*(1.-smoothstep(.48,1.,u));
+  // Path coverage, not a second luminous ring. Narrow hot inner
+  // ridge, softer outer ribbon, and a dimmer interval between them.
+  // The farther lower image has lower contrast than the nearer disc.
+  float innerRidge=exp(-pow((u-.11)/.14,2.));
+  float outerRibbon=exp(-pow((u-.52)/.10,2.));
+  float gap=1.-.32*exp(-pow((u-.33)/.075,2.));
+  float layering=clamp(.42+.60*innerRidge+.22*outerRibbon,0.,1.)*gap;
+  float farAttenuation=.77+.23*smoothstep(-.18,.3,sin(a));
+  float path=(.58+.42*smoothstep(.015,.47,vertical))*farAttenuation*
+      (1.-smoothstep(.48,1.,u))*layering;
   gl_FragColor=vec4(light.color,light.alpha*path);
   #include <colorspace_fragment>
 }`;
@@ -172,9 +194,11 @@ void main(){
 `;
 const POINT_FRAG = `
 uniform float energy;
+uniform float paletteMode;
 varying float dim;
 void main(){float d=length(gl_PointCoord-.5)*2.;float f=1.-smoothstep(.2,1.,d);
-  vec3 c=mix(vec3(.04,.018,.009),vec3(.93,.61,.37),dim);
+  vec3 c=paletteMode>.5?mix(vec3(.009,.025,.06),vec3(.27,.69,1.),dim)
+                        :mix(vec3(.04,.022,.004),vec3(.96,.72,.22),dim);
   gl_FragColor=vec4(c,f*(.19+.58*dim)*energy);
   #include <colorspace_fragment>
 }`;
@@ -187,7 +211,8 @@ export function orbVisualState(phase,attention){
   if(phase==='done')return 'settled';
   return 'standby';
 }
-export function makeOrbScene(THREE){
+export function makeOrbScene(THREE,palette='warm'){
+  if(!['warm','cold'].includes(palette))throw Error('Unknown preview palette');
   const scene=new THREE.Scene(), camera=new THREE.OrthographicCamera(-2.81,2.81,2.21,-2.21,.1,20);
   camera.position.set(0,0,8);camera.lookAt(0,0,0);
   const ballGeo=new THREE.SphereGeometry(.99,64,48);
@@ -197,7 +222,7 @@ export function makeOrbScene(THREE){
   // originate from the same shadow center and the same world/roll axis.
   const roll=Math.PI*18/180,inclination=Math.PI*76/180;
   const axis=new THREE.Group();axis.position.copy(ball.position);axis.rotation.z=roll;scene.add(axis);
-  const flowUniforms={time:{value:0},energy:{value:.8},wave:{value:0},inclination:{value:inclination}};
+  const flowUniforms={time:{value:0},energy:{value:.8},wave:{value:0},inclination:{value:inclination},paletteMode:{value:palette==='cold'?1:0}};
   const lensPos=[],lensUV=[],lensIndex=[],projectedMinor=Math.cos(inclination);
   for(let i=0;i<=96;i++){
     const t=i/96,a=Math.PI*2*t;
@@ -239,7 +264,7 @@ export function makeOrbScene(THREE){
   moteGeo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
   moteGeo.setAttribute('shade',new THREE.Float32BufferAttribute(shade,1));
   const moteMat=new THREE.ShaderMaterial({vertexShader:POINT_VERT,fragmentShader:POINT_FRAG,
-    uniforms:{scale:{value:1.35},energy:flowUniforms.energy,time:flowUniforms.time},transparent:true,depthWrite:false,depthTest:true});
+    uniforms:{scale:{value:1.35},energy:flowUniforms.energy,time:flowUniforms.time,paletteMode:flowUniforms.paletteMode},transparent:true,depthWrite:false,depthTest:true});
   const motes=new THREE.Points(moteGeo,moteMat);diskGroup.add(motes);
   function update({seconds,state,intensity=1,reduced=false,ratio=1}){
     const t=reduced?0:seconds;
