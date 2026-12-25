@@ -24,6 +24,8 @@ _PROFILES=frozenset(("short","long"))
 _FIXTURE_KEY="offline-fixture-direct-audio"
 _NATIVE_MINT=object()
 _FIXTURE_MINT=object()
+_DESKTOP_MINT=object()
+_DESKTOP_FIXTURE_MINT=object()
 
 # Keep these actual words in the native risk dialog; this is a NEW service
 # scope, not the older dialog which said no raw audio is uploaded.
@@ -105,20 +107,36 @@ class OrdinaryAudioApproval:
     ASR transport or reuse old text-only authorization. No authority follows
     from a bare bool, token, provider event, or ordinary renderer command.
     """
-    def __init__(self,mint,owner,key,*,prefix_allowed,profile="short"):
-        if (mint is not _NATIVE_MINT and mint is not _FIXTURE_MINT or type(owner) is not object
-                or not _key_ok(key) or type(prefix_allowed) is not bool
-                or type(profile) is not str or profile not in _PROFILES
-                or mint is _FIXTURE_MINT and key!=_FIXTURE_KEY):
+    def __init__(self,mint,owner,key,*,prefix_allowed,profile="short",desktop_link=None):
+        desktop=mint is _DESKTOP_MINT or mint is _DESKTOP_FIXTURE_MINT
+        if desktop:
+            from .official_desktop_link import OfficialDesktopLink
+            if (type(desktop_link) is not OfficialDesktopLink or desktop_link.voice_preview is not True
+                    or desktop_link.is_loopback_fixture is (mint is _DESKTOP_MINT)
+                    or key is not None or prefix_allowed is not False or profile!="long"):
+                raise ValueError("explicit keyless official desktop audio offer required")
+        elif (desktop_link is not None or mint is not _NATIVE_MINT and mint is not _FIXTURE_MINT
+                or not _key_ok(key) or mint is _FIXTURE_MINT and key!=_FIXTURE_KEY):
             raise ValueError("new explicit local audio offer required")
-        self._mint=mint
+        if (type(owner) is not object or type(prefix_allowed) is not bool
+                or type(profile) is not str or profile not in _PROFILES):
+            raise ValueError("new explicit local audio offer required")
+        self._mint=mint;self._desktop_link=desktop_link
         self._owner=owner;self._key=key;self._prefix_allowed=prefix_allowed;self._profile=profile
         self._deadline=time.monotonic()+_BATCH_SECONDS
         self._lock=Lock();self._veto=Event();self._claimed=set()
         self._source=self._grant=None;self._asr_retire=None;self._dsh_access=None
+        if desktop and not desktop_link.bind_voice_approval(self,owner):
+            raise ValueError("official desktop voice scope is already bound")
 
     @property
-    def real(self):return self._mint is _NATIVE_MINT
+    def real(self):return self._mint is _NATIVE_MINT or self._mint is _DESKTOP_MINT
+    @property
+    def official_desktop(self):return self._mint is _DESKTOP_MINT or self._mint is _DESKTOP_FIXTURE_MINT
+    def desktop_current(self,owner,link):
+        with self._lock:
+            return (self.official_desktop and self._current_locked(owner)
+                    and link is self._desktop_link and link.voice_approval_current(self,owner))
     @property
     def prefix_allowed(self):return self._prefix_allowed
     @property
@@ -308,12 +326,48 @@ class OrdinaryAudioApproval:
         # never hold the approval lock across it or wait for a provider.
         if retire is not None:_yes(retire)
         if dsh is not None:dsh.retire_batch()
+        if self._desktop_link is not None:self._desktop_link.reset()
         return changed
 
 
 def fixture_approval(owner,*,prefix_allowed=False,profile="short"):
     """Explicit software-only receipt; never valid for a real receiver."""
     return OrdinaryAudioApproval(_FIXTURE_MINT,owner,_FIXTURE_KEY,prefix_allowed=prefix_allowed,profile=profile)
+
+
+def desktop_fixture_approval(owner,link):
+    """Keyless official pairing receipt for owned software fixtures only."""
+    return OrdinaryAudioApproval(_DESKTOP_FIXTURE_MINT,owner,None,prefix_allowed=False,
+                                 profile="long",desktop_link=link)
+
+
+def present_native_desktop_audio_approval(owner,link):
+    """One explicit new raw-audio scope. Uses only already configured official credentials.
+
+    Preparing/accepting this dialog does not open a microphone, select a new
+    account, read a Key, send audio or invoke a task.
+    """
+    from gi.repository import Gtk
+    from .official_desktop_link import OfficialDesktopLink
+    if (type(owner) is not object or type(link) is not OfficialDesktopLink
+            or link.is_loopback_fixture or link.voice_preview is not True):return None
+    dialog=Gtk.Dialog(title="叩问 · 官 DSH 本次语音",flags=Gtk.DialogFlags.MODAL)
+    dialog.add_button("取消",Gtk.ResponseType.CANCEL)
+    dialog.add_button("同意本次语音",Gtk.ResponseType.OK)
+    text=("麦克风默认关闭；本人点开后自然说一句，1.5秒安静自动结句，无需手动发送。"
+          "本次新录音源的初始驱动缓冲可能含点击前的声音；仅上传本次完整语段，最多19.98秒（逐次进整20秒），不上传暂稿。"
+          "使用已登录官DSH的官方DeepSeek API Key配置，最多1次ASR及1个文字任务（1024输出token，非费用保证）。"
+          "本机开麦最多60秒，整批150秒；不会自动续期、重试、读屏、文件或电脑操作。"
+          "原音和文字会由官方服务处理，可能计费及保留；勿口述密码或他人隐私。关闭或撤回不能保证删除已送达内容。")
+    label=Gtk.Label(label=text);label.set_line_wrap(True);label.set_max_width_chars(62);label.set_xalign(0)
+    area=dialog.get_content_area();area.set_border_width(14);area.pack_start(label,True,True,0)
+    accept=Gtk.CheckButton(label="本人同意本次声音与初始缓冲的上述范围");area.pack_start(accept,False,False,0)
+    accept.set_active(False);dialog.set_default_response(Gtk.ResponseType.CANCEL);dialog.show_all()
+    try:
+        if dialog.run()!=Gtk.ResponseType.OK or accept.get_active() is not True:return None
+        return OrdinaryAudioApproval(_DESKTOP_MINT,owner,None,prefix_allowed=False,
+                                     profile="long",desktop_link=link)
+    finally:dialog.destroy()
 
 
 def _present(Gtk,owner,mint,*,profile="short"):

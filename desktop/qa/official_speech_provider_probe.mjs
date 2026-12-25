@@ -49,18 +49,22 @@ function attachment(req,wav,body){
     Buffer.from('--'+m[1]+'\r\nContent-Disposition: form-data; name="file"; filename="recording.wav"\r\nContent-Type: audio/wav\r\n\r\n'),
     wav,Buffer.from('\r\n--'+m[1]+'--\r\n')]))
 }
-async function run(modules,mode){
+export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,callerSignal=null){
   assert.ok(isAbsolute(modules)&&await realpath(modules)===modules)
   assert.ok(['complete','withdraw','scoped_complete','scoped_withdraw','scoped_denied'].includes(mode))
   const scoped=mode.startsWith('scoped_'),withdraw=mode.endsWith('withdraw'),deniedMode=mode==='scoped_denied'
   // Fixed bytes from the actual original synthetic Capture proof, on stdin,
   // never a named user audio file. The original official provider validates
   // the WAV header; the substitute checks every one of its actual bytes.
-  const wave=await readWave(),frames=(wave.length-44)/960
+  const wave=selectedWave??await readWave(),frames=(wave.length-44)/960
+  assert.ok(Buffer.isBuffer(wave)&&frames>0&&frames<=666&&Number.isInteger(frames))
   const expected=Object.keys(EXPECTED)
   const urls={}
   for(const name of [...expected,'cordis'])urls[name]=await verifiedModule(modules,name)
   const ctrl=new AbortController()
+  const externalAbort=()=>ctrl.abort()
+  callerSignal?.addEventListener('abort',externalAbort,{once:true})
+  if(callerSignal?.aborted)ctrl.abort()
   const dispose=[]
   let posts=0,validated=0,blocked=0,fetches=0,connections=0,settled=false,server
   let endpoint=null,port=null
@@ -77,10 +81,11 @@ async function run(modules,mode){
   const lookup=dns.lookup,lookupAsync=dns.promises.lookup
   dns.lookup=function(host,...args){if(host!=='127.0.0.1')return denied();return lookup.call(this,host,...args)}
   dns.promises.lookup=function(host,...args){if(host!=='127.0.0.1')return denied();return lookupAsync.call(this,host,...args)}
+  const restores=[]
   for(const layer of [dns,dns.promises])for(const name of Object.keys(layer))
-    if((name==='reverse'||name==='lookupService'||name.startsWith('resolve'))&&typeof layer[name]==='function')layer[name]=denied
-  for(const name of ['spawn','spawnSync','exec','execSync','execFile','execFileSync','fork'])child[name]=denied
-  dgram.createSocket=denied
+    if((name==='reverse'||name==='lookupService'||name.startsWith('resolve'))&&typeof layer[name]==='function'){const prior=layer[name];restores.push(()=>layer[name]=prior);layer[name]=denied}
+  for(const name of ['spawn','spawnSync','exec','execSync','execFile','execFileSync','fork']){const prior=child[name];restores.push(()=>child[name]=prior);child[name]=denied}
+  const originalDgram=dgram.createSocket;dgram.createSocket=denied
   syncBuiltinESMExports()
   const originalFetch=globalThis.fetch
   globalThis.fetch=async(input,init)=>{
@@ -183,12 +188,16 @@ async function run(modules,mode){
     if(server){server.closeAllConnections?.();await new Promise(r=>server.close(r))}
     globalThis.fetch=originalFetch
     net.Socket.prototype.connect=originalConnect
+    callerSignal?.removeEventListener('abort',externalAbort)
+    dns.lookup=lookup;dns.promises.lookup=lookupAsync;dgram.createSocket=originalDgram
+    for(const restore of restores.reverse())restore()
+    syncBuiltinESMExports()
   }
 }
-try{
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{
   const modules=process.argv[2],mode=process.argv[3]
   assert.equal(process.argv.length,4)
-  const result=await run(modules,mode)
+  const result=await runOfficialSpeechFixture(modules,mode)
   process.stdout.write(JSON.stringify(result)+'\n')
 }catch{
   // Never expose service/secret content, paths, bytes or raw exceptions.

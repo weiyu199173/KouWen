@@ -1,15 +1,43 @@
 {
   "name": "@kouwen/dsh-companion-bridge",
-  "version": "0.1.0-preview.4",
-  "description": "Explicit, text-only KouWen companion connection to the official DeepSeek Harness Desktop",
+  "version": "0.1.0-preview.5",
+  "description": "Explicit one-shot KouWen companion text and experimental separate direct voice link to official DeepSeek Harness Desktop",
   "type": "module",
   "license": "MIT",
-  "engines": { "dsh": "0.4.0-alpha.1" },
+  "engines": {
+    "dsh": "0.4.0-alpha.1"
+  },
   "exports": {
     ".": "./index.mjs",
     "./request-fence": "./request-fence.mjs",
     "./cordis.patch.yml": "./cordis.patch.yml"
   },
-  "files": ["index.mjs", "contract.mjs", "request-fence.mjs", "wire-fence.mjs", "cordis.patch.yml", "README.md", "LICENSE"],
-  "dsh": { "bundle": { "patch": "./cordis.patch.yml", "platforms": ["linux"] } }
+  "files": [
+    "index.mjs",
+    "contract.mjs",
+    "request-fence.mjs",
+    "wire-fence.mjs",
+    "speech-contract.mjs",
+    "speech-bridge.mjs",
+    "speech-provider.mjs",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml",
+      "platforms": [
+        "linux"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-speech-to-text-deepseek": "0.4.0-alpha.1"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-speech-to-text-deepseek": {
+      "optional": true
+    }
+  }
 }

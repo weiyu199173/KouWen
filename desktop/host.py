@@ -1236,6 +1236,11 @@ class Host:
                                 if budget is not None:
                                     state["dshNaturalBudget"]={"taskId":task_now.task_id,
                                         "revision":task_now.revision,"turn":serial,**budget}
+                    if self._continuous_voice is not None and getattr(self._continuous_voice,"official_desktop_voice",False):
+                        from desktop.assistant.natural_dsh import local_task_label
+                        kind=("text" if self.dsh.model_posts==1 and self.dsh.session_id is not None else "unverified") if status=="reply" else status
+                        state["dshNaturalTurn"]={"taskId":task_now.task_id,"revision":task_now.revision,
+                            "turn":serial,"summary":local_task_label(task_now.goal),"resultKind":kind}
                     if (self._dsh_team_mode and sampled_team_brief is not None
                             and self._native_team_brief is sampled_team_brief
                             and sampled_team_brief[0] is task_now and sampled_team_brief[1] is text_turn
@@ -2162,10 +2167,13 @@ class Host:
         # Only the new explicit long direct session can detach its actual
         # already-selected audio after the original local delegation and
         # natural ticket are bound. No model/driver work under Host.lock.
-        ordinary_session=self._continuous_voice if natural_access is not None else None
+        official_voice=bool(self._continuous_voice is not None
+                            and getattr(self._continuous_voice,"official_desktop_voice",False))
+        ordinary_session=self._continuous_voice if natural_access is not None or official_voice else None
         ordinary_release=bool(ordinary_session is not None and ordinary_session._ordinary_task_release_mode())
-        ordinary_handoff=(ordinary_session._bind_ordinary_task_capture(task,turn,natural_ticket)
-                          if ordinary_release and natural_ticket is not None else None)
+        ordinary_ticket=(gateway.bind_voice_task(task.task_id,task.revision,turn.id) if official_voice else natural_ticket)
+        ordinary_handoff=(ordinary_session._bind_ordinary_task_capture(task,turn,ordinary_ticket)
+                          if ordinary_release and ordinary_ticket is not None else None)
 
         def admit():
             with self.lock:

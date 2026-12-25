@@ -136,7 +136,12 @@ class ContinuousSpeechSource:
             elif direct_profile!="short" or params!=(SESSION_LIMIT,MAX_FRAMES,FOLLOW_SILENT_END,MAX_FRAMES):
                 raise ValueError("exact direct audio profile required")
             direct_real=approval.real
-            if direct_real:
+            if approval.official_desktop:
+                if (len(ordinary_audio)!=3 or not approval.desktop_current(owner,ordinary_audio[2])
+                        or start_capture!=Capture.start):
+                    raise ValueError("exact keyless official desktop audio and paired permission required")
+                direct_dsh=ordinary_audio[2]
+            elif direct_real:
                 if (len(ordinary_audio)!=3 or not approval.native_current(owner)
                         or not approval.dsh_current(owner,ordinary_audio[2]) or start_capture!=Capture.start):
                     raise ValueError("exact new native audio and bound DSH permission required")
@@ -299,7 +304,8 @@ class ContinuousSpeechSource:
                     and a.profile==self._ordinary_profile and
                     (a.capture_seconds,a.max_segment_frames,a.silence_frames,a.max_prefix_frames)==
                     (self._ordinary_capture_seconds,self._ordinary_max_frames,self._ordinary_quiet_end,self._ordinary_prefix_frames)
-                    and (not self._ordinary_real or a.native_current(owner) is True
+                    and (a.desktop_current(owner,self._ordinary_dsh) is True if a.official_desktop
+                         else not self._ordinary_real or a.native_current(owner) is True
                          and a.dsh_current(owner,self._ordinary_dsh) is True))
         except Exception:return False
 
@@ -364,18 +370,24 @@ class ContinuousSpeechSource:
         from desktop.assistant.ordinary_audio_consent import OrdinaryCaptureGrant,DirectAudioSnapshot
         from desktop.assistant.ordinary_asr_official import OfficialAsrAccess,OrdinaryAudioTranscript
         from desktop.assistant.natural_dsh import _Grant
+        from desktop.assistant.official_desktop_speech import OfficialDesktopAsrAccess,OfficialVoiceTaskTicket
         if type(fact) is not _DirectTaskCaptureHandoff or type(fact.session) is not ContinuousFixtureSession:return False
         with self._cond:
             s=fact.session;a,owner=self._ordinary_approval,self._ordinary_owner
+            desktop=s.official_desktop_voice and a is not None and a.official_desktop
+            required_access=OfficialDesktopAsrAccess if desktop else OfficialAsrAccess
+            required_ticket=OfficialVoiceTaskTicket if desktop else _Grant
+            ticket_current=(getattr(self._ordinary_dsh,"_voice_task_ticket",None) is fact.ticket if desktop
+                            else getattr(self._ordinary_dsh,"_active",None) is fact.ticket)
             grant,snapshot,access=fact.grant,fact.snapshot,fact.access
-            if (self._ordinary_profile!="long" or not self._ordinary_real or self._ordinary_task_close is not None
+            if (self._ordinary_profile!="long" or not (self._ordinary_real or desktop) or self._ordinary_task_close is not None
                     or s._ordinary_handoff is not fact or s._ordinary_audio is not a or s._ordinary_owner is not owner
                     or s.host._dsh_task is not fact.task or s.host._local_reply is not fact.request
-                    or fact.request.revoked or type(fact.ticket) is not _Grant or self._ordinary_dsh._active is not fact.ticket
+                    or fact.request.revoked or type(fact.ticket) is not required_ticket or not ticket_current
                     or fact.ticket.scope!=(fact.task.task_id,fact.task.revision,fact.request.id)
                     or fact.voice_turn.veto.is_set() or fact.voice_turn.fixture_veto is not a._veto
                     or type(grant) is not OrdinaryCaptureGrant or type(snapshot) is not DirectAudioSnapshot
-                    or type(access) is not OfficialAsrAccess or access._grant is not grant
+                    or type(access) is not required_access or access._grant is not grant
                     or access._approval is not a or access._audio_owner is not owner
                     or type(access._delivered) is not OrdinaryAudioTranscript or access._delivered.snapshot is not snapshot
                     or access._delivered.final is not True

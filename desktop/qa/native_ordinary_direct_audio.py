@@ -15,10 +15,18 @@ from desktop.voice.mic import SESSION_LIMIT, ORDINARY_LONG_CAPTURE_LIMIT
 def prepare_direct_audio_session(core,approval,owner):
     if (type(approval) is not OrdinaryAudioApproval or type(approval.real) is not bool
             or type(owner) is not object or approval.is_current(owner) is not True
-            or type(core.dsh) is not DshGateway or core.dsh.is_loopback_fixture is not (not approval.real)
+            or core._pet_preview._platform is not None):
+        raise ValueError("exact scoped one-turn direct session required")
+    desktop=approval.official_desktop
+    if desktop:
+        from desktop.assistant.official_desktop_link import OfficialDesktopLink
+        if (type(core.dsh) is not OfficialDesktopLink or core.dsh.is_loopback_fixture is approval.real
+                or not core.dsh.voice_preview or not approval.desktop_current(owner,core.dsh)):
+            raise ValueError("exact keyless official desktop audio link")
+    elif (type(core.dsh) is not DshGateway or core.dsh.is_loopback_fixture is not (not approval.real)
             or core.dsh._native_text_only is not True or core.dsh._natural_access.real is not approval.real
             or core.dsh._natural_access.max_turns!=1 or core.dsh._natural_access.search_allowed
-            or core.dsh._natural_access.allow_new_roots or core._pet_preview._platform is not None
+            or core.dsh._natural_access.allow_new_roots
             or approval.real and (not approval.native_current(owner)
                     or not approval.dsh_current(owner,core.dsh._natural_access))):
         raise ValueError("exact scoped one-turn direct session required")
@@ -27,7 +35,7 @@ def prepare_direct_audio_session(core,approval,owner):
         raise ValueError("exact direct capture profile required")
     sources=[]
     session=ContinuousFixtureSession(core,authorized=True,mode='chat',evidence='ordered_pcm',
-        natural_dsh=True,kws_ready=False,ordinary_audio=(approval,owner),decide=None,
+        natural_dsh=not desktop,kws_ready=False,ordinary_audio=(approval,owner),decide=None,
         allows=lambda mode,kind,text,task:mode=='chat' and kind=='chat',
         capture_seconds=seconds,
         diagnostic_view=lambda:sources[0].diagnostic_view() if sources else None,
@@ -41,7 +49,7 @@ def prepare_direct_audio_session(core,approval,owner):
         attend_source=lambda token:sources[0].attend(token) if sources else False)
     try:
         src=ContinuousSpeechSource(decode=None,read_mode='ordered_pcm',chat_only=True,diagnostics=True,
-            ordinary_audio=(approval,owner,core.dsh._natural_access) if approval.real else (approval,owner),
+            ordinary_audio=(approval,owner,core.dsh) if desktop else (approval,owner,core.dsh._natural_access) if approval.real else (approval,owner),
             on_open=session.on_open,on_onset=session.on_onset,
             on_final=session.on_final,on_incomplete=session.on_incomplete,on_retire=session.on_retire)
     except Exception:

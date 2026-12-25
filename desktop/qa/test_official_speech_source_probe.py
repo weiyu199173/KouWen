@@ -9,10 +9,12 @@ a separate, intentionally unconnected acceptance boundary.
 from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
-import json,os,shutil,subprocess,time,unittest,wave
+import json,os,shutil,subprocess,time,unittest,wave,secrets
+from tempfile import TemporaryDirectory
 
 from desktop.assistant.ordinary_audio_consent import (
-    OrdinaryAudioApproval,OrdinaryCaptureGrant,DirectAudioSnapshot,fixture_approval)
+    OrdinaryAudioApproval,OrdinaryCaptureGrant,DirectAudioSnapshot,desktop_fixture_approval)
+from desktop.assistant.official_desktop_link import OfficialDesktopLink
 from desktop.voice.continuous import ContinuousSpeechSource
 from desktop.voice.test_continuous import Driver,wait
 
@@ -26,6 +28,8 @@ def fixture_wave(approval,owner,grant,snapshot):
     real keyless voice grant and its official recipient are separately needed.
     """
     if (type(approval) is not OrdinaryAudioApproval or approval.real is not False
+            or approval.official_desktop is not True or approval._key is not None
+            or not approval.desktop_current(owner,approval._desktop_link)
             or type(grant) is not OrdinaryCaptureGrant or type(snapshot) is not DirectAudioSnapshot
             or snapshot.complete is not True or not approval.snapshot_current(owner,grant,snapshot)):
         return None
@@ -46,7 +50,14 @@ class OfficialSpeechFixture(unittest.TestCase):
     def capture(self):
         # Explicit fake PortAudio. No actual microphone or decoder can start.
         driver=Driver(self,rate=44100,ordered=True);driver.device.time=0.
-        owner=object();approval=fixture_approval(owner,profile="long")
+        owner=object();root=Path(self.enterContext(TemporaryDirectory()))
+        link=OfficialDesktopLink(root,secrets.token_hex(32),object(),fixture=True,voice_preview=True)
+        approval=desktop_fixture_approval(owner,link)
+        self.assertTrue(approval.official_desktop);self.assertFalse(approval.real)
+        self.assertIsNone(approval.take_key(owner,"asr"));self.assertIsNone(approval.take_key(owner,"dsh"))
+        self.assertTrue(approval.desktop_current(owner,link));self.assertFalse(approval.native_current(owner))
+        self.assertFalse(link.can_accept());self.assertFalse(link.reserve())
+        with self.assertRaises(ValueError):desktop_fixture_approval(object(),link)
         events=[]
         def mark(kind):
             return lambda *args: events.append(kind) or True
@@ -54,7 +65,7 @@ class OfficialSpeechFixture(unittest.TestCase):
             events.append("open")
             return source.attend(token)
         source=ContinuousSpeechSource(decode=None,read_mode="ordered_pcm",chat_only=True,
-            diagnostics=True,ordinary_audio=(approval,owner),
+            diagnostics=True,ordinary_audio=(approval,owner,link),
             on_open=opened,on_onset=mark("onset"),on_final=mark("unexpected-local-final"),
             on_incomplete=mark("incomplete"),on_retire=mark("retire"))
         self.addCleanup(lambda:(source.stop(),source.join(3),approval.revoke(owner)))

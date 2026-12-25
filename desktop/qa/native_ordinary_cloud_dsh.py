@@ -56,14 +56,19 @@ class OrdinaryAudioWorker:
         from desktop.voice.continuous import ContinuousSpeechSource
         from desktop.assistant.dsh import DshGateway
         if (type(approval) is not OrdinaryAudioApproval or type(owner) is not object
-                or not approval.native_current(owner) or type(session) is not ContinuousFixtureSession
-                or type(source) is not ContinuousSpeechSource
+                or type(session) is not ContinuousFixtureSession or type(source) is not ContinuousSpeechSource
                 or session._ordinary_audio is not approval or session._ordinary_owner is not owner
                 or source._ordinary_approval is not approval or source._ordinary_owner is not owner
                 or source._decode is not None or source._detect_wake is not None
-                or type(session.host.dsh) is not DshGateway
-                or not approval.dsh_current(owner,session.host.dsh._natural_access)
                 or session.host._pet_preview._platform is not None):
+            raise ValueError("new actual direct source and exact original DSH approval required")
+        if approval.official_desktop:
+            from desktop.assistant.official_desktop_link import OfficialDesktopLink
+            if (type(session.host.dsh) is not OfficialDesktopLink or not session.official_desktop_voice
+                    or not approval.desktop_current(owner,session.host.dsh)):
+                raise ValueError("exact official desktop speech owner required")
+        elif (not approval.native_current(owner) or type(session.host.dsh) is not DshGateway
+                or not approval.dsh_current(owner,session.host.dsh._natural_access)):
             raise ValueError("new actual direct source and exact original DSH approval required")
         self._session,self._source,self._approval,self._owner=session,source,approval,owner
         self._lock=Lock();self._stop=Event();self._done=Event();self._worker=None
@@ -126,7 +131,10 @@ class OrdinaryAudioWorker:
                     # Constructor itself does not connect. Only the exact
                     # new native consent, source grant, and actual snapshot
                     # can make the fixed ASR transport's sole POST attempt.
-                    access=OfficialAsrAccess(a,owner,grant)
+                    if a.official_desktop:
+                        from desktop.assistant.official_desktop_speech import OfficialDesktopAsrAccess
+                        access=OfficialDesktopAsrAccess(a,owner,grant)
+                    else:access=OfficialAsrAccess(a,owner,grant)
                     with self._lock:self._access=access;self._proof_bound=True
                     self._mark("waiting_snapshot","proof_bound")
                 if not a.current(owner,grant):

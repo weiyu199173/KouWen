@@ -96,12 +96,31 @@ class OfficialDesktopLink:
     is_team_fixture=False
     is_team_mode=False
     restarted=False
-    def __init__(self,root,secret,process,*,fixture=False):
+    def __init__(self,root,secret,process,*,fixture=False,voice_preview=False):
         self.root=Path(root);self.secret=secret;self.process=process
         if not _kept_dir(self.root) or not _HEX64.fullmatch(secret):raise ValueError("Invalid private pairing")
+        if type(voice_preview) is not bool:raise ValueError("Invalid companion voice mode")
         self.is_loopback_fixture=fixture is True
+        self.voice_preview=voice_preview
         self._lock=threading.Lock();self._cancel=threading.Event();self._listener=self._peer=None
         self._scope=None;self.used=False;self.session_id=None;self.model_posts=0;self.diagnostic=None
+        self._voice_approval=self._voice_owner=None
+        self._speech_listener=self._speech_peer=None;self._speech_used=False
+        self._voice_receipt=self._voice_task_ticket=None
+    def bind_voice_approval(self,approval,owner):
+        from .ordinary_audio_consent import OrdinaryAudioApproval
+        with self._lock:
+            if (not self.voice_preview or self._cancel.is_set() or self.used or self._voice_approval is not None
+                    or type(approval) is not OrdinaryAudioApproval or not approval.official_desktop
+                    or approval.real is self.is_loopback_fixture or approval._desktop_link is not self
+                    or approval._owner is not owner or type(owner) is not object):return False
+            self._voice_approval,self._voice_owner=approval,owner
+            return True
+    def voice_approval_current(self,approval,owner):
+        # Identity only. The original approval owns its local veto/deadline.
+        # Actual text/ASR wire boundaries retain their own cancellation.
+        return (self.voice_preview and self._voice_approval is approval and self._voice_owner is owner)
+
     def _same_peer(self,peer):
         from .dsh import DshGateway
         try:
@@ -112,16 +131,34 @@ class OfficialDesktopLink:
         except (OSError,RuntimeError,ValueError):return False
     def can_accept(self):
         """Local unused one-shot grant; never evidence of provider readiness."""
-        with self._lock:return not self.used and not self._cancel.is_set()
+        with self._lock:return not self.voice_preview and not self.used and not self._cancel.is_set()
     def reserve(self):
         with self._lock:
-            if self.used or self._cancel.is_set():return False
+            if self.voice_preview or self.used or self._cancel.is_set():return False
             self.used=True;return True
+    def reserve_voice(self,receipt):
+        from .ordinary_asr_official import OrdinaryAudioTranscript
+        with self._lock:
+            if (not self.voice_preview or self.used or self._cancel.is_set()
+                    or type(receipt) is not OrdinaryAudioTranscript or receipt is not self._voice_receipt
+                    or receipt.final is not True):return False
+            self.used=True;return True
+    def bind_voice_task(self,task_id,revision,request_id):
+        from .official_desktop_speech import OfficialVoiceTaskTicket
+        with self._lock:
+            if (not self.voice_preview or not self.used or self._cancel.is_set() or self._voice_receipt is None
+                    or self._voice_task_ticket is not None or not _TASK.fullmatch(task_id or "")
+                    or type(revision) is not int or revision!=1 or not _REQUEST.fullmatch(request_id or "")):return None
+            self._voice_task_ticket=OfficialVoiceTaskTicket(self,(task_id,revision,request_id),
+                hashlib.sha256(self._voice_receipt.text.encode()).hexdigest())
+            return self._voice_task_ticket
     def reset(self):
         # Revoke this local channel, NOT the running official Desktop or other
         # user sessions. No network or shared process signal.
         with self._lock:
-            self._cancel.set();targets=(self._listener,self._peer);self._listener=self._peer=None
+            self._cancel.set();targets=(self._listener,self._peer,self._speech_listener,self._speech_peer)
+            self._listener=self._peer=self._speech_listener=self._speech_peer=None
+            self._voice_receipt=None
         for target in targets:
             if target is not None:
                 try:target.shutdown(socket.SHUT_RDWR)
@@ -138,6 +175,10 @@ class OfficialDesktopLink:
             raise ValueError("Exact one fresh text task required")
         with self._lock:
             if not self.used or self._scope is not None or self._cancel.is_set():raise RuntimeError("No companion text grant")
+            if self.voice_preview:
+                ticket=self._voice_task_ticket
+                if (ticket is None or ticket.scope!=(task_id,revision,request_id)
+                        or ticket.goal_hash!=hashlib.sha256(text.encode()).hexdigest()):raise RuntimeError("No exact speech task grant")
             self._scope=(task_id,revision)
         def valid():return not self._cancel.is_set() and current() is True
         if not valid():raise RuntimeError("Retired")

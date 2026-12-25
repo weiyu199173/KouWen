@@ -22,3 +22,17 @@ python3 -B -m desktop.qa.native_official_companion_text --appimage /absolute/ver
 
 ## Preview.4 兼容官实际零工具历史
 实际alpha1 agent-loop总提供 toolHistory={tools:[],updates:[]}，只增加此原字段精确双空数组形状，非空/额外keys/继承形状仍拒。使用官现成Chat preset同专属optional-working-directory-context required:false，persona includeRuntimeContext:false即可压掉本地工作目录上下文，不将路径交模型。最终wire零工具、确切目的地和内容、单次预算均不改。requestGate/streamGate只报固定枚举从未到达/原prepare/准入原因，不读或输出原错误值。
+
+### Preview.5 independent direct-voice preparation
+
+The existing one-shot text launcher and unpaired Desktop behavior remain the
+same. The new voice flag is a separately consented **one complete utterance**
+experiment, not a continuous wake or multi-turn service. It shares the already
+configured official Desktop credential service, never asks for or reads a Key
+in the pet. The official SpeechToText service and exact
+`@deepseek-ai/dsh-speech-to-text-deepseek@0.4.0-alpha.1` must be available in
+that same actual installed runtime; the optional peer is not an auto-download
+or permission. A missing service/module fails closed. Installed-runtime
+resolution and the new private Unix path must be verified with a
+synthetic/owned fixture before any real user speech trial. See
+`docs/experiments/PREP-OFFICIAL-DESKTOP-VOICE-TASK-20261225.md`.

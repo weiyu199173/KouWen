@@ -1,6 +1,7 @@
 """Paired original black-hole keyboard and the official Desktop application.
 
-An explicit one-shot local text preview only. Calls the existing original
+Default remains an explicit one-shot local text preview. A separate
+voice preview is a new direct-audio scope and requires its own native consent. Calls the existing original
 Host, real native ball, official already-installed plugin and user's official
 configured provider. It never reads a Key or owner cookie. No second DSH.
 Production use is gated behind exact package/route review and user approval.
@@ -125,8 +126,16 @@ class CompanionHost(Host):
     def _ask_dsh_locked(self,prompt,note=None,**kw):
         # Only the original user's plain typed, new task, once. An exhausted
         # batch does not overwrite the current receipt or create new DSH work.
-        if not isinstance(prompt,str) or not prompt.strip() or len(prompt.encode())>8000 or note is not None or kw.get("source","text")!="text" or kw.get("revise") is not None or kw.get("voice_current") is not None:return False
-        if not self.dsh.reserve():return False
+        if not isinstance(prompt,str) or not prompt.strip() or len(prompt.encode())>8000 or note is not None or kw.get("revise") is not None:return False
+        if type(self.dsh) is OfficialDesktopLink and self.dsh.voice_preview:
+            from desktop.assistant.continuous_voice import ContinuousFixtureSession
+            session=self._continuous_voice
+            if (type(session) is not ContinuousFixtureSession or not session.official_desktop_voice
+                    or kw.get("source")!="voice" or kw.get("fresh") is not True
+                    or not session.reserve_official_voice(prompt,kw.get("voice_current"))):return False
+        else:
+            if kw.get("source","text")!="text" or kw.get("voice_current") is not None:return False
+            if not self.dsh.reserve():return False
         return super()._ask_dsh_locked(prompt,note,**kw)
 
 def _image(path):
@@ -159,11 +168,14 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--appimage",required=True,type=Path)
     p.add_argument("--official-dsh-home",required=True,type=Path)
-    p.add_argument("--confirmed-one-official-text-preview",action="store_true")
+    mode=p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--confirmed-one-official-text-preview",action="store_true")
+    mode.add_argument("--confirmed-one-official-voice-preview",action="store_true",
+        help="Experimental one complete direct utterance; separate native raw-audio consent required")
     p.add_argument("--existing-official-app-normally-exited",action="store_true")
     p.add_argument("--submit-once",action="store_true",help="Send only the fixed fictional one-line event-horizon question through the original Host, once")
     args=p.parse_args()
-    if (sys.platform!="linux" or not args.confirmed_one_official_text_preview or
+    if (sys.platform!="linux" or args.confirmed_one_official_voice_preview and args.submit_once or
             not args.existing_official_app_normally_exited or not _image(args.appimage)):return 2
     # This is the already-configured official Home selected by the owner,
     # not a new official profile. Check metadata only; do not read files.
@@ -184,6 +196,7 @@ def main():
              "XDG_CURRENT_DESKTOP","XDG_SESSION_TYPE","WAYLAND_DISPLAY","DISPLAY","XAUTHORITY","DBUS_SESSION_BUS_ADDRESS")
     env={k:os.environ[k] for k in allowed if k in os.environ}
     env.update(DSH_HOME=str(dsh_home),DSH_KOUWEN_PAIR_ID=pair,DSH_KOUWEN_PAIR_SECRET=secret,APPIMAGE_EXTRACT_AND_RUN="1",XDG_DATA_HOME=str(data))
+    if args.confirmed_one_official_voice_preview:env["DSH_KOUWEN_VOICE_PREVIEW"]="1"
     try:
         subprocess.run(["unshare","-Ur","true"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=5)
         _check_web_assets(timeline=False);runner=_prepare_native()
@@ -193,11 +206,21 @@ def main():
     # Launch the same trusted official AppImage and same existing Home, once.
     process=subprocess.Popen([str(args.appimage),"--ozone-platform=wayland"],env=env,
                 stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
-    gateway=OfficialDesktopLink(root,secret,process)
+    gateway=OfficialDesktopLink(root,secret,process,voice_preview=args.confirmed_one_official_voice_preview)
+    audio_worker=audio_session=audio_source=None
     try:
-        with tempfile.TemporaryDirectory(prefix="kw-native-paired-text-") as local:
+        with tempfile.TemporaryDirectory(prefix="kw-native-paired-voice-" if gateway.voice_preview else "kw-native-paired-text-") as local:
             core=CompanionHost(Assistant(Path(local)/"state.sqlite3"),dsh=gateway,dsh_text_only=True,
-                               canonical_workbench=True,appearance_data_root=data,plain_keyboard=not args.submit_once)
+                               canonical_workbench=True,appearance_data_root=data,plain_keyboard=not (args.submit_once or gateway.voice_preview))
+            if gateway.voice_preview:
+                from desktop.assistant.ordinary_audio_consent import present_native_desktop_audio_approval
+                from desktop.qa.native_ordinary_direct_audio import prepare_direct_audio_session
+                from desktop.qa.native_ordinary_cloud_dsh import OrdinaryAudioWorker
+                owner=object();approval=present_native_desktop_audio_approval(owner,gateway)
+                if approval is None:return 2
+                audio_session,audio_source=prepare_direct_audio_session(core,approval,owner)
+                audio_worker=OrdinaryAudioWorker(audio_session,audio_source,approval,owner)
+                audio_worker.start() # source remains closed until original mic click
             with make_server(core) as server:
                 if args.submit_once:
                     # Native UI is still the original app. No synthetic
@@ -206,12 +229,15 @@ def main():
                     worker.start()
                 serve_native(server,runner)
     finally:
+        if audio_worker is not None:audio_worker.stop()
+        if audio_session is not None:audio_session.withdraw();audio_session.join(3)
+        if audio_source is not None:audio_source.stop();audio_source.join(3)
         gateway.reset()
         # Delete only this new randomly named local pairing directory, not
         # official app/profile/workspace. The official app stays available
         # for the user; no whole-process kill on a companion Stop.
         for path in root.iterdir():
-            if path.name in ("bridge.sock","grant.json","grant.tmp") or path.name.startswith("used-"):
+            if path.name in ("bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp") or path.name.startswith("used-"):
                 if not path.is_dir():path.unlink(missing_ok=True)
         try:root.rmdir()
         except OSError:pass

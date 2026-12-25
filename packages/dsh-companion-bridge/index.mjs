@@ -8,6 +8,9 @@ import {randomUUID} from 'node:crypto'
 import {once} from 'node:events'
 import {signedGrant,readyProof,goal,leaseFor,addLease,live,retire,settle,streamAllowed,actualText,exact,PROVIDER,MODEL,PRESET,REQUEST_GATE_CODES,STREAM_GATE_CODES} from './contract.mjs'
 import {installWireFence} from './wire-fence.mjs'
+import {readSpeechGrant} from './speech-contract.mjs'
+import {runSpeechChannel} from './speech-bridge.mjs'
+import {transcribeApprovedOfficialSpeech,transcribeOwnedSpeechFixture} from './speech-provider.mjs'
 
 export const name='kouwen-companion-bridge'
 export const inject=['appReady','sessionController','workspaceRegistry','agents','llm','tools','deepseekAuth','deepseekLlmApiExtensions']
@@ -118,13 +121,19 @@ export function apply(ctx,config={}){
   // Default normal app launches have no capability and never poll a grant.
   if(!(/^[a-f0-9]{32}$/.test(pairId??''))||!(/^[a-f0-9]{64}$/.test(secret??'')))return
   delete process.env.DSH_KOUWEN_PAIR_SECRET
+  // Only a separately confirmed native voice preview selects the private
+  // speech-before-task stage; old ordinary and unpaired apps are unchanged.
+  const voicePreview=process.env.DSH_KOUWEN_VOICE_PREVIEW==='1'
   const root=join(runtime,'kouwen-dsh-'+pairId),workspace=join(data,'kouwen','desktop-text-workspace')
   let fence
   try{fence=installWireFence(ctx,fixtureOrigin?fixtureOrigin+'/v1/messages':REAL_URL)}catch{return}
   const route=routeChecker(ctx,fixtureOrigin)
   const checkRoute=async()=>fence.intact()&&await route()&&fence.intact()
-  let timer=null,active=null,stopped=false,unknown=false,spent=false
-  const revoke=()=>{if(active){retire(active.lease);active.controller.abort()}}
+  let timer=null,active=null,stopped=false,unknown=false,spent=false,speechSpent=false,speechHash=null
+  const revoke=()=>{
+    if(voicePreview&&speechSpent){speechHash=null;unknown=true}
+    if(active){retire(active.lease);active.controller.abort()}
+  }
   // Non-secret change observation is not an atomic HTTP/destination proof.
   for(const event of ['loader/volatile-update','llm/adapters-updated','credentials/reference-updated','credentials/record-updated'])
     ctx.on(event,()=>revoke(),{global:true})
@@ -294,12 +303,40 @@ export function apply(ctx,config={}){
       active=null
     }
   }
+  async function runSpeech(g,path){
+    const controller=new AbortController()
+    active={controller,lease:null}
+    try{
+      // Optional official registry/plugin, not a second Agent. Missing
+      // registration or unavailable module closes this new voice attempt.
+      const speechToText=ctx.get('speechToText')
+      if(!speechToText)throw Error('KOUWEN_SPEECH_UNAVAILABLE')
+      const {apply:providerApply}=await import('@deepseek-ai/dsh-speech-to-text-deepseek')
+      if(controller.signal.aborted||stopped)throw Error('KOUWEN_SPEECH_RETIRED')
+      const services={speechToText,deepseekAuth:ctx.deepseekAuth,providerApply}
+      speechHash=await runSpeechChannel(g,secret,path,controller,scope=>fixtureOrigin?
+        transcribeOwnedSpeechFixture(services,scope,fixtureOrigin):transcribeApprovedOfficialSpeech(services,scope))
+    }catch{speechHash=null;unknown=true}
+    finally{active=null}
+  }
   function poll(){
     if(stopped||unknown||spent||active||!privateDir(root))return
+    if(voicePreview&&speechHash===null){
+      if(speechSpent)return
+      const path=join(root,'speech.sock')
+      if(!socketOwned(path))return
+      const g=readSpeechGrant(root,secret)
+      if(g&&consume(root,g)){speechSpent=true;void runSpeech(g,path)}
+      return
+    }
     const path=join(root,'bridge.sock')
     if(!socketOwned(path))return
     const g=readArm(root,secret)
-    if(g&&consume(root,g)){spent=true;void run(g,path)}
+    if(!g)return
+    // A provider transcript cannot create a task on its own; wait for the
+    // exact original Host task grant and bind it to that final speech hash.
+    if(voicePreview&&g.goalHash!==speechHash){unknown=true;return}
+    if(consume(root,g)){spent=true;void run(g,path)}
   }
   const cancelReady=ctx.appReady.onReady(()=>{
     if(stopped||timer!==null)return
