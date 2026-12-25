@@ -35,15 +35,17 @@ export function readOrbMotion(dataset){
 export function motionFrameState(mode){
   return mode==='listening'?'listening':['thinking','acting'].includes(mode)?'active':'standby';
 }
-// Angle, inclination, time and light are shared by one optical system.
-// Values are deliberately modest around the user's accepted idle appearance.
+// Screen-space roll, physical plane inclination, phase and light describe
+// one optical system. The accepted warm rest pose is unchanged. The
+// lens is a facing approximation, not a rear-side ray tracer: inclination
+// stays on its verified near/far side while roll may make a complete turn.
 const poses={
   standby:[18,76,1.5,1,.79,.12,0,0,0],
-  listening:[3,63,2.05,1.044,1.05,.13,0,0,.055],
+  listening:[-36,57,2.05,1.044,1.05,.13,0,0,.055],
   waiting:[22,79,1.68,1.008,.91,.08,0,.018,0],
-  thinking:[34,84,2.55,1.015,1.06,.12,6.3,-.048,.025],
-  acting:[-8,61,3.0,1.038,1.14,.10,0,.055,-.035],
-  complete:[18,76,1.5,1,.84,.05,0,0,0],
+  thinking:[90,86,2.55,1.015,1.06,.12,6.3,-.048,.025],
+  acting:[-88,61,3.0,1.038,1.14,.10,0,.055,-.035],
+  complete:[198,76,1.5,1,.84,.05,0,0,0],
   stopping:[22,82,.42,1,.68,.03,0,0,-.04],
   stopped:[26,84,.14,.99,.54,.02,0,0,-.04],
   failed:[18,76,.42,1,.59,.03,0,0,0],
@@ -51,9 +53,13 @@ const poses={
 };
 export function createOrbMotionAnimator(){
   let pose=poses.standby.slice(),phase=0,inwardPhase=0,last=null,transition=-1,completion=-1,mode='uncertain',acceptedMode='uncertain',accent=0,hoverX=0,hoverY=0,hoverAmount=0;
-  // Seeded infrequent idle decisions: no per-frame random jitter,
-  // extra timer, position recenter or repeated task-shaped pulse.
-  let idleSeed=0x21c0a9e,idleLeft=2.6,idleDrift=[0,0,0,0,0,0];
+  // Seeded infrequent idle decisions: keep a relaxed heading between
+  // rare quarter-turns and half-turns rather than resetting to 18°
+  // after every gesture. Only one phase clock and one frame loop.
+  let idleSeed=0x21c0a9e,idleLeft=2.6,idleDrift=[0,0,0,0,0,0],
+    idleDecision=0,idleHeading=18,idleRoll=18,previousMode='uncertain',
+    previousReduced=false,stateRoll=18,rollVelocity=0;
+  const nearest=(target,current,period)=>target+period*Math.round((current-target)/period);
   const random=()=>{idleSeed=(Math.imul(idleSeed,1664525)+1013904223)>>>0;return idleSeed/4294967296};
   const symmetric=range=>(2*random()-1)*range;
 
@@ -72,17 +78,51 @@ export function createOrbMotionAnimator(){
     if(mode!=='complete')accent=0;
     const desired=poses[mode].slice();
     if(mode==='standby'&&!reduced){
+      if(previousMode!=='standby'||previousReduced){
+        idleHeading=nearest(18,pose[0],180);idleRoll=idleHeading;
+        idleLeft=2.6;idleDrift=[0,0,0,0,0,0];
+      }
       idleLeft-=dt;
       if(idleLeft<=0){
-        idleDrift=[symmetric(6.2),symmetric(4.2),symmetric(.28),symmetric(.038),symmetric(.038),symmetric(.035)];
-        idleLeft=4.4+random()*4.8;
+        idleDecision++;
+        const direction=random()<.5?-1:1;
+        // A genuine turn is infrequent, not a new frantic posture at
+        // each idle selection. Half-turns retain their new hemisphere.
+        if(idleDecision%6===0){
+          idleHeading+=direction*180;
+          idleRoll=idleHeading+symmetric(6);
+        }else if(idleDecision%3===0){
+          idleRoll=idleHeading+direction*90+symmetric(5);
+        }else idleRoll=idleHeading+symmetric(23);
+        idleDrift=[0,symmetric(10),symmetric(.28),symmetric(.038),symmetric(.038),symmetric(.035)];
+        idleLeft=5.5+random()*5.5;
       }
-      desired[0]+=idleDrift[0];desired[1]+=idleDrift[1];desired[2]+=idleDrift[2];
+      desired[0]=idleRoll;desired[1]+=idleDrift[1];desired[2]+=idleDrift[2];
       desired[7]+=idleDrift[3];desired[8]+=idleDrift[4];desired[4]+=idleDrift[5];
+    }else{
+      if(mode!==previousMode||previousReduced!==reduced){
+        const period=['standby','waiting','stopped','stopping','failed','uncertain'].includes(mode)?180:360;
+        stateRoll=nearest(desired[0],pose[0],period);
+      }
+      desired[0]=stateRoll;
     }
-    const ease=({standby:1.45,listening:6.6,waiting:3.8,thinking:3.9,acting:8,complete:4.2,stopping:5.1,stopped:4.1})[mode]??5.5;
+    previousMode=mode;previousReduced=reduced;
+    const ease=({standby:1.20,listening:4.6,waiting:3.8,thinking:2.7,acting:3.8,complete:3.4,stopping:5.1,stopped:4.1})[mode]??5.5;
     const blend=reduced?1:1-Math.exp(-dt*ease);
-    pose=pose.map((v,i)=>v+(desired[i]-v)*blend);
+    pose=pose.map((v,i)=>{
+      if(i!==0)return v+(desired[i]-v)*blend;
+      if(reduced){rollVelocity=0;return desired[0];}
+      // Integrate angular velocity with a braking-distance bound, not
+      // a sudden jump to a new Euler angle or a frame-based phase reset.
+      // Idle crosses large turns gently; actual state changes can react
+      // more quickly, with the same fixed maximum frame rate.
+      const delta=desired[0]-v,maxRate=mode==='standby'?72:148,accel=mode==='standby'?105:320;
+      const target=Math.sign(delta)*Math.min(maxRate,Math.abs(delta)*ease,Math.sqrt(2*accel*Math.abs(delta)));
+      rollVelocity+=Math.max(-accel*dt,Math.min(accel*dt,target-rollVelocity));
+      const step=rollVelocity*dt;
+      if(Math.sign(step)===Math.sign(delta)&&Math.abs(step)>=Math.abs(delta)){rollVelocity=0;return desired[0];}
+      return v+step;
+    });
     // Only transient normalized coordinates supplied by the current
     // trusted mouse event on our OWN orb. No global polling or logging.
     const h=!reduced&&hover?.active===true&&Number.isFinite(hover.x)&&Number.isFinite(hover.y)&&
@@ -99,8 +139,14 @@ export function createOrbMotionAnimator(){
     // combined gesture/state drift to 0.09 world units (~2.8 logical px).
     const bound=v=>Math.max(-.09,Math.min(.09,v));
     const buoyancy=reduced?0:strength*.23;
-    return {mode,roll:(pose[0]+4.5*hoverX*hoverAmount)*Math.PI/180,
-      inclination:(pose[1]-2.8*Math.abs(hoverY)*hoverAmount)*Math.PI/180,
+    const roll=(pose[0]+4.5*hoverX*hoverAmount)*Math.PI/180;
+    const baseTilt=Math.max(55,Math.min(88,pose[1]-2.8*Math.abs(hoverY)*hoverAmount));
+    // During a steep screen roll, gently open the one actual disc
+    // plane. The animation should show a luminous angled sheet, not
+    // an almost edge-on disappearing hairline at the vertical pose.
+    const vf=Math.max(0,Math.min(1,(Math.abs(Math.sin(roll))-.64)/.35));
+    const inclination=(baseTilt-vf*vf*(3-2*vf)*Math.max(0,baseTilt-68))*Math.PI/180;
+    return {mode,roll,inclination,
       offsetX:reduced?0:bound(pose[7]+.037*hoverX*hoverAmount),
       offsetY:reduced?0:bound(pose[8]-.037*hoverY*hoverAmount+buoyancy),
       phase,inwardPhase,scale:1+(pose[3]-1)*pulse,energy:pose[4]+pose[5]*pulse+strength+.05*hoverAmount,

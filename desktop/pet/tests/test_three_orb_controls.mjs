@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {classifyRenderer,localGpuClass,rasterBudget,frameBudget,readOrbMotion,motionFrameState,createOrbMotionAnimator,createOrbMotionDemo,localOrbHover} from '../web/three-orb-controls.mjs';
-import {orbVisualState,makeOrbScene} from '../web/three-orb-scene.mjs';
+import {orbVisualState,makeOrbScene,fitOpticalPose} from '../web/three-orb-scene.mjs';
 test('fixed local hardware classification never identifies soft and unknown as hardware',()=>{
   assert.equal(classifyRenderer('ANGLE (Intel, Mesa Intel HD Graphics 6000)'), 'hardware');
   for(const v of ['Google SwiftShader','llvmpipe (LLVM Intel)','Microsoft Basic Render Driver','WARP','Mesa softpipe'])
@@ -243,12 +243,12 @@ test('motion serial, one completion accent, bounded phase and reduced-motion fre
   const a=createOrbMotionAnimator(),fact=(mode,transition,completion=0)=>({mode,transition,completion});
   const first=a.advance(1,fact('standby',1));
   const listen=a.advance(1.05,fact('listening',2));
-  assert.ok(listen.roll<first.roll&&listen.roll>Math.PI*3/180);
-  assert.ok(listen.inclination<first.inclination&&listen.inclination>Math.PI*63/180);
+  assert.ok(listen.roll<first.roll&&listen.roll>Math.PI*(-36)/180);
+  assert.ok(listen.inclination<first.inclination&&listen.inclination>Math.PI*57/180);
   assert.ok(listen.phase>first.phase&&listen.phase-first.phase<.12);
   const large=a.advance(99,fact('listening',2));assert.ok(large.phase-listen.phase<.30);
   const still=a.advance(99.1,fact('listening',2),true);assert.equal(still.phase,large.phase);
-  assert.equal(still.inclination,Math.PI*63/180);
+  assert.equal(still.inclination,Math.PI*57/180);
   const resume=a.advance(99.15,fact('thinking',3));assert.ok(resume.phase>still.phase&&resume.phase-still.phase<.2);assert.ok(resume.inwardPhase>still.inwardPhase);
   a.advance(99.2,fact('complete',4,1));
   assert.ok(a.advance(99.3,fact('complete',4,1)).completionAccent>0);
@@ -271,7 +271,7 @@ test('one actual Three axis, lens inclination and time ease together',{skip:!pro
   const step=(seconds,mode,transition,completion=0,hover=null)=>s.update({seconds,state:'standby',motion:{mode,transition,completion},hover});
   step(1,'standby',1);
   const base=axis.rotation.z,inc=disc.material.uniforms.inclination.value;
-  step(1.05,'listening',2);assert.ok(axis.rotation.z<base);assert.ok(axis.rotation.z>Math.PI*3/180);
+  step(1.05,'listening',2);assert.ok(axis.rotation.z<base);assert.ok(axis.rotation.z>Math.PI*(-36)/180);
   assert.ok(disc.material.uniforms.inclination.value<inc);assert.equal(group.rotation.x,-disc.material.uniforms.inclination.value);
   assert.equal(lens.material.uniforms.inclination,disc.material.uniforms.inclination);
   assert.match(lens.material.vertexShader,/minor=cos\(inclination\)/);
@@ -312,14 +312,19 @@ test('explicit local authored animation demo cycles, labels every stage and paus
   const demo=createOrbMotionDemo(),motion=createOrbMotionAnimator();
   const seen=new Set();
   let frame;
+  const angles=new Map();
   for(let i=0;i<=400;i++){
     frame=demo.advance(i*.05);seen.add(frame.fact.mode);
     assert.ok(frame.label.startsWith('演示 · '));
     const p=motion.advance(i*.05,frame.fact);
     assert.equal(p.mode,frame.fact.mode);
+    angles.set(frame.fact.mode,p.roll*180/Math.PI);
     assert.ok(frame.fact.completion<=frame.fact.transition);
   }
   assert.deepEqual([...seen],['standby','listening','thinking','acting','complete','stopped']);
+  assert.ok(angles.get('listening')<-25,'distinct right lean');
+  assert.ok(Math.abs(angles.get('thinking')-90)<3,'distinct upright mode');
+  assert.ok(Math.abs(angles.get('thinking')-angles.get('acting'))>168,'visible whole half-turn');
   assert.equal(frame.fact.mode,'standby');assert.equal(frame.fact.completion,1);
   const paused=demo.advance(20.05,true);assert.deepEqual(paused,frame);
   assert.deepEqual(demo.advance(40,true),paused);
@@ -333,17 +338,65 @@ test('explicit local authored animation demo cycles, labels every stage and paus
 
 test('seeded idle changes posture at irregular low-frequency intervals; motion remains bounded',()=>{
   const a=createOrbMotionAnimator(),b=createOrbMotionAnimator(),fact={mode:'standby',transition:1,completion:0};
-  const values=[];
-  let prev=-Infinity;
-  for(let i=0;i<=700;i++){
+  const values=[],angles=[];
+  let prev=-Infinity,previousRoll=null;
+  for(let i=0;i<=2000;i++){
     const t=i*.05,p=a.advance(t,fact),q=b.advance(t,fact);
     assert.deepEqual(p,q);assert.ok(p.phase>=prev);prev=p.phase;
-    assert.ok(p.roll>=11*Math.PI/180&&p.roll<=25*Math.PI/180);
-    assert.ok(p.inclination>=71*Math.PI/180&&p.inclination<=81*Math.PI/180);
+    if(previousRoll!==null)assert.ok(Math.abs(p.roll-previousRoll)<=.05*72*Math.PI/180+1e-9);
+    previousRoll=p.roll;angles.push(p.roll*180/Math.PI);
+    assert.ok(p.inclination>=55*Math.PI/180&&p.inclination<=88*Math.PI/180);
+    if(Math.abs(Math.sin(p.roll))>=.99)assert.ok(p.inclination<=68*Math.PI/180+1e-9);
     assert.ok(Math.abs(p.offsetX)<=.09&&Math.abs(p.offsetY)<=.09);
     if(i%60===0)values.push([p.roll,p.inclination].map(x=>Math.round(x*1000)).join(':'));
   }
-  assert.ok(new Set(values).size>=4,values.join(','));
+  assert.ok(new Set(values).size>=10,values.join(','));
+  assert.ok(angles.some(a=>Math.abs(Math.abs(a)-90)<3),'rare true upright view');
+  assert.ok(Math.max(...angles)-Math.min(...angles)>180,'rare whole half-turn');
+  assert.equal(angles[0],18);assert.ok(angles.slice(0,51).every(x=>x===18));
+});
+test('entire optical axis fits all spatial rolls while materials and the black silhouette stay intact',
+  {skip:!process.env.KOUWEN_THREE_QA_MODULE_DIR},async()=>{
+  const T=await import(pathToFileURL(path.join(process.env.KOUWEN_THREE_QA_MODULE_DIR,'three.module.min.js')).href);
+  const s=makeOrbScene(T),axis=s.scene.children[1],lens=axis.children[0],group=axis.children[1],disc=group.children[0],motes=group.children[1];
+  assert.equal(fitOpticalPose(Math.PI/10,76*Math.PI/180,1),1);
+  assert.ok(fitOpticalPose(Math.PI/2,76*Math.PI/180,1)<.9);
+  assert.ok(motes.geometry.attributes.variation.count===72);
+  const v=Array.from(motes.geometry.attributes.variation.array);
+  assert.ok(new Set(v).size===72&&Math.min(...v)>=0&&Math.max(...v)<=1);
+  assert.match(motes.material.vertexShader,/orbitalRate\(radius\)\*mix\(\.87,1\.13,variation\)/);
+  assert.match(motes.material.vertexShader,/gl_PointSize=scale\*\(\.7\+shade\*1\.65\)\*\(\.89\+\.22\*variation\)/);
+  assert.equal(motes.parent,group);assert.equal(lens.parent,axis);assert.equal(group.parent,axis);
+  assert.equal(lens.material.uniforms.axisFit,disc.material.uniforms.axisFit);
+  assert.match(lens.material.vertexShader,/r=1\.001\/max\(axisFit,\.70\)/);
+  const smooth=(lo,hi,v)=>{const f=Math.max(0,Math.min(1,(v-lo)/(hi-lo)));return f*f*(3-2*f);};
+  // Worst signed drift, both ends of the physical tilt, all screen
+  // rolls. Evaluate the actual scene transformation of folded disc
+  // vertices and outer/infall motes, not just a bounding rectangle.
+  let minScale=1;
+  for(const inc of [55,63,76,88])for(let roll=0;roll<360;roll+=5)
+    for(const dx of [-.09,.09])for(const dy of [-.09,.09]){
+      axis.rotation.z=roll*Math.PI/180;group.rotation.x=-inc*Math.PI/180;
+      const scale=fitOpticalPose(axis.rotation.z,-group.rotation.x,1.044,dx,dy);
+      minScale=Math.min(minScale,scale);axis.scale.setScalar(scale);
+      s.scene.position.x=dx;s.scene.position.y=.13*(1-.95)+dy;
+      s.scene.updateMatrixWorld(true);
+      const center=s.scene.children[0].localToWorld(new T.Vector3());
+      assert.ok(axis.localToWorld(new T.Vector3()).distanceTo(center)<1e-9);
+      const blackRight=s.scene.children[0].localToWorld(new T.Vector3(.99,0,0));
+      assert.ok(Math.abs(blackRight.x-center.x-.99)<1e-8);
+      for(let a=0;a<360;a+=10)for(const r of [1.005,1.23,1.6,2.1,2.58]){
+        const q=a*Math.PI/180,x=r*Math.cos(q),y=r*Math.sin(q);
+        const fold=Math.exp(-(((r-1.23)/.48)**2))*(1-smooth(1.75,2.52,r))*(.55*smooth(.02,1,y)-.34*smooth(.02,1,-y));
+        for(const h of [fold,fold+.19,fold-.19]){
+          const p=disc.localToWorld(new T.Vector3(x,y,h));
+          const sx=p.x*176/(s.camera.right-s.camera.left),sy=p.y*139/(s.camera.top-s.camera.bottom);
+          assert.ok(Math.max(0,Math.abs(sx)-18)**2+sy*sy<69.5**2,[inc,roll,sx,sy]);
+        }
+      }
+    }
+  assert.ok(minScale>.73&&minScale<.9,minScale);
+  s.dispose();
 });
 test('mouse hover uses only trusted own coordinate event and visibly eases inside scene bounds',()=>{
   const q={left:10,top:20,right:110,bottom:120};
@@ -364,5 +417,6 @@ test('mouse hover uses only trusted own coordinate event and visibly eases insid
   assert.match(src,/orb.addEventListener\('pointerenter',track/);
   assert.match(src,/orb.addEventListener\('pointermove',track/);
   assert.match(src,/orb.hasPointerCapture\(e.pointerId\)/);
+  assert.match(src,/if\(orb.dataset.drag==='dragging'\)hover=null/);
   assert.doesNotMatch(src,/window.addEventListener\('pointermove'|document.addEventListener\('pointermove'/);
 });

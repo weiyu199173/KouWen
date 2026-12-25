@@ -181,6 +181,7 @@ void main(){
 const LENS_VERT = `
 varying vec2 lensUV;
 uniform float inclination;
+uniform float axisFit;
 void main(){
   lensUV=uv;
   // Reproject the SAME azimuth/radius with the same current inclination
@@ -188,7 +189,11 @@ void main(){
   // unchanged; no separate arc tilt or mesh rebuilding per transition.
   float a=uv.x*6.28318530718,minor=cos(inclination);
   float curve=minor+(1.-minor)*(.91+.09*abs(sin(a)));
-  float r=1.001+(.40+.17*abs(sin(a)))*uv.y;
+  // Common carrier fit protects a steep roll from clipping. The black
+  // horizon remains full size, so retain the same physically facing
+  // inner light ridge instead of shrinking that ridge behind the
+  // shadow. Its tail and all phases remain on the same fitted axis.
+  float r=1.001/max(axisFit,.70)+(.40+.17*abs(sin(a)))*uv.y;
   vec3 p=vec3(cos(a)*r*1.045,sin(a)*r*curve,position.z);
   gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
 }
@@ -238,12 +243,13 @@ varying float dim;
 varying float moteVisibility;
 attribute float shade;
 attribute float infall;
+attribute float variation;
 ${FLOW_PHASE}
 ${DISC_BEND}
 void main(){
-  dim=shade;
+  dim=clamp(shade*(.91+.18*variation),0.,1.);
   float radius=length(position.xy);
-  float a=time*orbitalRate(radius),height=position.z;
+  float a=time*orbitalRate(radius)*mix(.87,1.13,variation),height=position.z;
   vec2 source=position.xy;
   moteVisibility=1.;
   // Reassign only five of the existing 72 motes. Uneven phase offsets
@@ -265,7 +271,7 @@ void main(){
   vec2 p=mat2(cos(a),sin(a),-sin(a),cos(a))*source;
   float bend=discHeight(p);
   gl_Position=projectionMatrix*modelViewMatrix*vec4(p,height+bend,1.0);
-  gl_PointSize=scale*(.7+shade*1.65);
+  gl_PointSize=scale*(.7+shade*1.65)*(.89+.22*variation);
 }
 `;
 const POINT_FRAG = `
@@ -280,6 +286,32 @@ void main(){float d=length(gl_PointCoord-.5)*2.;float f=1.-smoothstep(.2,1.,d);
   #include <colorspace_fragment>
 }`;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+// Original native 178x142 rounded hit region with 176x139 visual
+// canvas. A 160px disc cannot stand vertically at full width. Fit the
+// complete luminous system smoothly within a conservative inner capsule;
+// the black event horizon, canvas, Gtk window and input geometry never
+// shrink or move as a side effect. The capsule is the Minkowski sum of an
+// 18px horizontal segment and an inscribed regular polygon. Its planes
+// bound every pixel direction; leave spare room for the biggest mote.
+const FIT_STEPS=24,FIT_RADIUS=68.5*Math.cos(Math.PI/FIT_STEPS);
+const fitAxes=Array.from({length:FIT_STEPS},(_,i)=>{
+  const a=i*2*Math.PI/FIT_STEPS;return [Math.cos(a),Math.sin(a)];
+});
+export function fitOpticalPose(roll,inclination,scale,offsetX=0,offsetY=0){
+  const co=Math.cos(roll),si=Math.sin(roll),ci=Math.cos(inclination),sn=Math.sin(inclination);
+  const xpx=176/5.62,ypx=139/4.42*.95,cx=offsetX*xpx,cy=(.13+offsetY)*139/4.42;
+  let limit=scale;
+  for(const [nx,ny] of fitAxes){
+    const ap=xpx*nx*co+ypx*ny*si,bp=-xpx*nx*si+ypx*ny*co;
+    const plane=Math.hypot(ap,bp*ci),depth=Math.abs(bp*sn);
+    // Outer sheet and high particle support; inner fold is thick but
+    // narrower. The facing bent-image radius is smaller than either.
+    const support=Math.max(2.59*plane+.25*depth,2.1*plane+.77*depth,1.66*Math.hypot(nx*xpx,ny*ypx));
+    const room=18*Math.abs(nx)+FIT_RADIUS-nx*cx-ny*cy;
+    if(support>0)limit=Math.min(limit,room/support);
+  }
+  return Math.max(0,limit);
+}
 export function orbVisualState(phase,attention){
   if(attention==='standby'&&['idle','done','listening'].includes(phase))return 'standby';
   if(attention==='listening'&&['idle','done','listening'].includes(phase)||phase==='listening')return 'listening';
@@ -305,7 +337,7 @@ export function makeOrbScene(THREE,palette='warm',opticalEdge=true){
   // originate from the same shadow center and the same world/roll axis.
   const roll=Math.PI*18/180,inclination=Math.PI*76/180;
   const axis=new THREE.Group();axis.position.copy(ball.position);axis.rotation.z=roll;scene.add(axis);
-  const flowUniforms={time:{value:0},inwardPhase:{value:0},energy:{value:.8},wave:{value:0},inclination:{value:inclination},paletteMode:{value:palette==='cold'?1:0},opticalEdge:{value:opticalEdge?1:0}};
+  const flowUniforms={time:{value:0},inwardPhase:{value:0},energy:{value:.8},wave:{value:0},inclination:{value:inclination},paletteMode:{value:palette==='cold'?1:0},opticalEdge:{value:opticalEdge?1:0},axisFit:{value:1}};
   const lensPos=[],lensUV=[],lensIndex=[],projectedMinor=Math.cos(inclination);
   for(let i=0;i<=96;i++){
     const t=i/96,a=Math.PI*2*t;
@@ -337,7 +369,7 @@ export function makeOrbScene(THREE,palette='warm',opticalEdge=true){
   const disk=new THREE.Mesh(diskGeo,diskMat);diskGroup.add(disk);
   let seed=0x5a172d1;
   const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
-  const pos=[],shade=[],infall=[],offsets=[.04,.16,.36,.63,.84];
+  const pos=[],shade=[],infall=[],variation=[],offsets=[.04,.16,.36,.63,.84];
   for(let i=0;i<72;i++){
     const a=random()*Math.PI*2,r=1.29+random()*1.20;
     const z=.003+(random()-.5)*.055,brightness=random();
@@ -346,11 +378,15 @@ export function makeOrbScene(THREE,palette='warm',opticalEdge=true){
     pos.push(Math.cos(a)*start,Math.sin(a)*start,falling?(i%2?-.19:.19):z);
     shade.push(falling?.72+.24*brightness:brightness);
     infall.push(falling?offsets[i]:0);
+    // Per-particle variation does not consume the accepted position/
+    // brightness RNG; preserve those existing 72 motes and five falls.
+    variation.push(((i*37+11)%73)/72);
   }
   const moteGeo=new THREE.BufferGeometry();
   moteGeo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
   moteGeo.setAttribute('shade',new THREE.Float32BufferAttribute(shade,1));
   moteGeo.setAttribute('infall',new THREE.Float32BufferAttribute(infall,1));
+  moteGeo.setAttribute('variation',new THREE.Float32BufferAttribute(variation,1));
   const moteMat=new THREE.ShaderMaterial({vertexShader:POINT_VERT,fragmentShader:POINT_FRAG,
     uniforms:{scale:{value:1.35},energy:flowUniforms.energy,time:flowUniforms.time,paletteMode:flowUniforms.paletteMode},transparent:true,depthWrite:false,depthTest:true});
   const motes=new THREE.Points(moteGeo,moteMat);diskGroup.add(motes);
@@ -373,7 +409,13 @@ export function makeOrbScene(THREE,palette='warm',opticalEdge=true){
     axis.rotation.z=pose?pose.roll:roll;
     flowUniforms.inclination.value=pose?pose.inclination:inclination;
     diskGroup.rotation.x=-flowUniforms.inclination.value;
-    axis.scale.setScalar(pose?pose.scale:state==='listening'?1+.026*pulse:state==='active'?1+.012*pulse:1);
+    const requestedScale=pose?pose.scale:state==='listening'?1+.026*pulse:state==='active'?1+.012*pulse:1;
+    // Same whole-axis fit for direct disc, bent image, and motes, not
+    // a separate angular/sample warp or a larger transparent hit shape.
+    const fit=fitOpticalPose(axis.rotation.z,flowUniforms.inclination.value,
+      requestedScale,pose?pose.offsetX:0,pose?pose.offsetY:0);
+    axis.scale.setScalar(fit);
+    flowUniforms.axisFit.value=fit/requestedScale;
     moteMat.uniforms.scale.value=clamp(ratio,1,1.5)*1.25;
   }
   return {scene,camera,update,dispose(){

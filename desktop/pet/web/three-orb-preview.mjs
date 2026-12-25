@@ -100,6 +100,7 @@ function change(){
     if(contrast.matches||document.body.dataset.positioned==='true'){canvas.hidden=true;delete orb.dataset.referencePose;}
     return;
   }
+  if(orb.dataset.drag==='dragging')hover=null;
   if(!renderer){void start();return;}
   schedule(true);
 }
