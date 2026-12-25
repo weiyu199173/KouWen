@@ -1,0 +1,127 @@
+/* One thin, explicitly previewed pearl-glass surface on every small
+   accessory. No screenshot/backdrop capture, blur pass, or new hit box.
+   A luminous surface stays readable on both desktop tones. */
+html[data-orb-preview]{
+ --preview-ink:#29242b;
+ --preview-secondary:#3d3740;
+ --preview-fill:rgba(251,248,244,.60);
+ --preview-glass:
+   radial-gradient(ellipse at 18% -22%,rgba(255,255,255,.57),rgba(255,255,255,.16) 31%,transparent 60%),
+   linear-gradient(157deg,rgba(255,255,255,.19) 0%,rgba(255,252,247,.06) 26%,rgba(246,242,239,.015) 54%,rgba(213,188,165,.16) 100%);
+ --preview-surface:var(--preview-glass),var(--preview-fill);
+ --preview-edge:rgba(255,253,248,.64);
+ --preview-warm-edge:rgba(179,145,117,.51);
+ --preview-relief:
+   inset 0 0 0 .65px rgba(255,255,255,.40),
+   inset 0 1px 1.35px rgba(255,255,255,.87),
+   inset .25px -2px 3px rgba(166,126,98,.16),
+   0 1px 1px rgba(255,255,255,.24),
+   0 3px 8px rgba(36,26,25,.16);
+ --preview-font:system-ui,"Noto Sans CJK SC","Microsoft YaHei",sans-serif;
+}
+/* The user's new rule removes the workbench shortcut from the visual
+   preview and its hit layout. The original compatibility node remains
+   hidden for old code; no vacant slot or click target is exposed. */
+html[data-orb-preview] #pet-tasks,
+html[data-orb-preview] #pet-shortcuts #stop{display:none!important;pointer-events:none!important}
+/* Same real shortcut contract: the entire capsule is absent until the
+   summon toggle. Its fill is noninteractive; the two original native IDs
+   still provide the only individual hit/focus rectangles. */
+html[data-orb-preview] #pet-quickbar:not([data-open=true]),
+html[data-orb-preview] #pet-shortcuts:not(:has(#pet-quickbar[data-open=true])){display:none!important}
+/* The production pet-interaction.css owns the actual 28px shared
+   capsule, two 28×26px buttons, and glyph/label geometry. Here only
+   its look is paired with the preview's established glass surface. */
+html[data-orb-preview] body[data-plain-real-text=true] #pet-quickbar button:not([hidden]){
+ color:var(--preview-ink)!important;
+ background:transparent!important;border:0!important;box-shadow:none!important;
+ -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
+}
+html[data-orb-preview] body[data-plain-real-text=true] #pet-quickbar button:enabled:hover{
+ background:rgba(255,255,255,.21)!important;
+}
+html[data-orb-preview] body[data-plain-real-text=true] #pet-quickbar #voice:disabled{opacity:.70}
+/* Voice/notice cards and the actual content-only brief use EXACTLY the
+   same surface as input and the compact shortcut capsule. This also supersedes the
+   original dark-scene generic .pet-mini-glass paint. */
+html[data-orb-preview] body[data-plain-real-text=true] #pet-quickbar[data-open=true],
+html[data-orb-preview] :is(#voice-card,.pet-mini-glass,#task-briefs .pet-brief),
+html[data-orb-preview] body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-line{
+ color:var(--preview-ink)!important;
+ font-family:var(--preview-font);
+ background:var(--preview-surface)!important;
+ border:1px solid var(--preview-edge)!important;
+ border-bottom-color:var(--preview-warm-edge)!important;
+ box-shadow:var(--preview-relief)!important;
+ -webkit-backdrop-filter:none!important;backdrop-filter:none!important;
+}
+/* One ink on a sufficiently translucent pearl surface regardless of host
+   light/dark scene. Do not reapply the original night navy/white text. */
+html[data-orb-preview] :is(#voice-card-text,.pet-brief-title,.pet-brief-summary,#notice){
+ color:var(--preview-ink)!important;opacity:1;
+ font-family:var(--preview-font);text-shadow:0 .35px .45px rgba(255,255,255,.20);
+}
+html[data-orb-preview] #pet-shortcuts #voice[data-mic-state=on],
+html[data-orb-preview] #panel[data-pet-view=keyboard] #send:not(:disabled){color:#8f6640}
+html[data-orb-preview] body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #message{
+ color:var(--preview-ink)!important;font-family:var(--preview-font);
+}
+html[data-orb-preview] body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #message::placeholder{
+ color:var(--preview-secondary)!important;
+}
+html[data-orb-preview] #panel[data-pet-view=keyboard] #send:disabled{color:#62585d;opacity:.46;cursor:not-allowed}
+@media(prefers-reduced-transparency:reduce){
+ html[data-orb-preview]{--preview-surface:#f8f5f2}
+}
+@media(forced-colors:active){
+ html[data-orb-preview] body[data-plain-real-text=true] #pet-quickbar[data-open=true],
+ html[data-orb-preview] :is(#voice-card,.pet-mini-glass,#task-briefs .pet-brief),
+ html[data-orb-preview] body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-line{
+   background:Canvas!important;color:CanvasText!important;border-color:CanvasText!important;box-shadow:none!important;
+ }
+ html[data-orb-preview] :is(#voice-card-text,.pet-brief-title,.pet-brief-summary,#notice,#message,#message::placeholder){
+   color:CanvasText!important;text-shadow:none;
+ }
+ html[data-orb-preview] body[data-plain-real-text=true] #pet-quickbar button:not([hidden]){
+   background:transparent!important;color:CanvasText!important;
+   border:0!important;box-shadow:none!important;
+ }
+ html[data-orb-preview] body[data-plain-real-text=true] #pet-quickbar #voice:disabled{color:GrayText!important}
+}
+
+/* Native preview only: the complete visible orb fits the deliberately
+   measured summon box, retaining its original rounded hit silhouette. */
+html[data-orb-preview] #summon{
+ width:178px;height:142px;min-height:142px;flex:0 0 auto;border-radius:50%;
+}
+html[data-orb-preview] #reference-canvas{
+ width:176px;height:139px;max-width:100%;top:50%;left:50%;
+ transform:translate(-50%,-50%);
+}
+html[data-orb-preview] #summon .orb-fallback{
+ width:158px;height:133px;
+}
+@media(max-height:350px){
+ html[data-orb-preview] #summon{width:132px;height:109px;min-height:109px}
+ html[data-orb-preview] #reference-canvas{width:132px;height:104px}
+ html[data-orb-preview] #summon .orb-fallback{width:118px;height:98px}
+}
+
+/* Unusually narrow compact carriers keep both original small buttons
+   beside the complete orb; never require a wider transparent hit area. */
+@media(max-width:260px){
+ html[data-orb-preview] #summon{
+   width:min(132px,calc(100vw - 100px));height:auto;min-height:0;aspect-ratio:178/142;
+ }
+ html[data-orb-preview] #reference-canvas{
+   width:100%;height:auto;aspect-ratio:380/300;
+ }
+ html[data-orb-preview] #summon .orb-fallback{width:90%;height:auto}
+}
+
+/* Initial parsed SVG is hidden in the Three-only response. Maintain this
+   before readiness, throughout real Three draws, and across pose changes;
+   reveal it only on the bootstrap's one-time explicit 2D fallback. */
+html[data-orb-preview=three] #summon:not([data-three-fallback=true]) .orb-fallback{
+ display:none!important;animation:none!important;
+}

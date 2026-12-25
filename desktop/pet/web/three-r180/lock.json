@@ -1,0 +1,15 @@
+{
+  "package": "three",
+  "version": "0.180.0",
+  "revision": "r180",
+  "license": "MIT",
+  "gitHead": "0af9729d0c143a86a1d725d6e2c3ad83301f3f34",
+  "officialArchive": "https://registry.npmjs.org/three/-/three-0.180.0.tgz",
+  "archiveBytes": 7750248,
+  "archiveSha512": "a3eab2700319ae1f93b04d351aa594c5420a47500bd12f29abbcc3918390c3c1aa7d7f1bf15a022985281db8625f98feee1afc5ecb870d553afa09102502a0f7",
+  "files": {
+    "three.module.min.js": {"bytes": 338908, "sha256": "e2b5ee6bccd38fd6d8a2428546b83c5f2426d84b152ef82be8055556e3b40eb6"},
+    "three.core.min.js": {"bytes": 381124, "sha256": "61ba0df005b05991361d040d8ff670e1aadfd0ce7aeebd1fdb0725957a8957de"},
+    "LICENSE": {"bytes": 1081, "sha256": "bfe119ea4fd413f5f7ca3fcd63adb0c4a073ed39daa2fe7d3e6b769e21272601"}
+  }
+}
