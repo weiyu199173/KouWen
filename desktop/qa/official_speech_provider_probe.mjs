@@ -20,7 +20,8 @@ const EXPECTED=Object.freeze({
   'dsh-speech-to-text-deepseek':'fdb34a77387080adc0e832a34b69a92d5634df35fd5a092a5f38c24efb8bf977',
   'dsh-deepseek-auth':'73bf773e8f9b0f27390b3ae942a9f1823f90c0c80c0b8d4863d4988c33de9669'
 })
-const TRANSCRIPT='请用一句话形容水面上的月光。' // synthetic receipt, not actual speech recognition
+const TRANSCRIPT='请用一句话形容水面上的月光。'
+const SECOND_TRANSCRIPT='现在改用一句话形容窗外的雨。' // synthetic receipt, not actual speech recognition
 const MAX_PCM=666*960
 const digest=b=>createHash('sha256').update(b).digest('hex')
 async function verifiedModule(root,name){
@@ -50,7 +51,8 @@ function attachment(req,wav,body){
     Buffer.from('--'+m[1]+'\r\nContent-Disposition: form-data; name="file"; filename="recording.wav"\r\nContent-Type: audio/wav\r\n\r\n'),
     wav,Buffer.from('\r\n--'+m[1]+'--\r\n')]))
 }
-export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,callerSignal=null,installedCompanion=null,loaderMode=false){
+export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,callerSignal=null,installedCompanion=null,loaderMode=false,fixtureText=TRANSCRIPT){
+  assert.ok([TRANSCRIPT,SECOND_TRANSCRIPT].includes(fixtureText))
   assert.ok(isAbsolute(modules)&&await realpath(modules)===modules)
   assert.ok(['complete','withdraw','scoped_complete','scoped_withdraw','scoped_denied'].includes(mode))
   const scoped=mode.startsWith('scoped_'),withdraw=mode.endsWith('withdraw'),deniedMode=mode==='scoped_denied'
@@ -115,7 +117,7 @@ export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,ca
         for await(const chunk of req){size+=chunk.length;assert.ok(size<=MAX_PCM+1024);pieces.push(chunk)}
         attachment(req,wave,Buffer.concat(pieces));validated++
         if(withdraw){ctrl.abort();res.destroy();return}
-        const data=JSON.stringify({text:TRANSCRIPT,duration_ms:frames*30})
+        const data=JSON.stringify({text:fixtureText,duration_ms:frames*30})
         res.writeHead(200,{'content-type':'application/json','content-length':Buffer.byteLength(data)})
         res.end(data)
       }catch{blocked++;res.writeHead(409);res.end()}
@@ -204,7 +206,7 @@ export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,ca
         assert.throws(()=>installed.loadOfficialSpeechServices(ctx))
       }
       assert.ok(billing.length>0&&billing.every(b=>b==='api-key'))
-      if(!withdraw&&!deniedMode)assert.equal(result,TRANSCRIPT)
+      if(!withdraw&&!deniedMode)assert.equal(result,fixtureText)
       else assert.equal(settled,false)
     }else{
       // Historical actual provider baseline with its ordinary account-first
@@ -217,7 +219,7 @@ export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,ca
       try{result=await speech.transcribe(spec,ctrl.signal);settled=true}catch(e){if(!withdraw||!ctrl.signal.aborted)throw e}
       assert.ok(billing.includes('account')&&billing.includes('api-key'))
       if(!withdraw){
-        assert.equal(result?.text,TRANSCRIPT);assert.equal(result.audioSeconds,frames*30/1000)
+        assert.equal(result?.text,fixtureText);assert.equal(result.audioSeconds,frames*30/1000)
         assert.ok(Number.isFinite(result.inferenceSeconds)&&result.inferenceSeconds>=0)
       }else assert.equal(settled,false)
     }
@@ -226,7 +228,7 @@ export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,ca
     return {actualOfficialService:true,actualOfficialProvider:true,actualArtifactCodeMatches:true,
       apiKeyFixtureOnly:true,scopedProvider:scoped,wrongRouteDenied:deniedMode,frames,roundedSeconds:Math.ceil(frames*.03),ownedPosts:posts,ownedConnections:connections,
       validated,blocked,returned:settled,withdrawn:ctrl.signal.aborted,
-      transcript:settled?TRANSCRIPT:null,officialTaskSubmitted:0,realProvider:0,device:0,...(loaderMode?{actualLoadedOfficialRow:true,normalProviderUntouched:true,removedRowRejected:true}: {})}
+      transcript:settled?fixtureText:null,officialTaskSubmitted:0,realProvider:0,device:0,...(loaderMode?{actualLoadedOfficialRow:true,normalProviderUntouched:true,removedRowRejected:true}: {})}
   }finally{
     ctrl.abort()
     for(const finish of dispose.reverse())await finish?.()

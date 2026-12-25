@@ -80,6 +80,9 @@ class _DirectAudioLane(OrderedAudioFixture):
                 else:self._prefix_taken=True
             return snapshot
 
+    def _discard_later_pcm_locked(self):
+        return self._completed  # original one-shot mode unchanged
+
     def _diagnostic_locked(self):
         return dict(directLaneRetireKind=self._direct_retire_kind,
                     directPrefixPublished=self._prefix_issued,directFinalPublished=self._completed,

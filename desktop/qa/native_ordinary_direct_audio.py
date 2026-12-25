@@ -13,7 +13,7 @@ from desktop.voice.mic import SESSION_LIMIT, ORDINARY_LONG_CAPTURE_LIMIT
 
 
 def prepare_direct_audio_session(core,approval,owner):
-    if (type(approval) is not OrdinaryAudioApproval or type(approval.real) is not bool
+    if (type(approval) is not OrdinaryAudioApproval or type(approval.real) is not bool or approval.revision_fixture
             or type(owner) is not object or approval.is_current(owner) is not True
             or core._pet_preview._platform is not None):
         raise ValueError("exact scoped one-turn direct session required")

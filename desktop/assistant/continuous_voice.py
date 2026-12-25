@@ -76,7 +76,8 @@ class ContinuousFixtureSession:
             from .ordinary_audio_consent import OrdinaryAudioApproval
             if (type(ordinary_audio) is not tuple or len(ordinary_audio)!=2
                     or type(ordinary_audio[0]) is not OrdinaryAudioApproval or type(ordinary_audio[1]) is not object
-                    or type(ordinary_audio[0].real) is not bool or ordinary_audio[0].is_current(ordinary_audio[1]) is not True
+                    or type(ordinary_audio[0].real) is not bool or ordinary_audio[0].revision_fixture
+                    or ordinary_audio[0].is_current(ordinary_audio[1]) is not True
                     or (natural_dsh is not False if ordinary_audio[0].official_desktop else natural_dsh is not True)
                     or local_only or kws_ready is not False or direct_local_listen
                     or local_acoustic_attention or idle_seconds is not None or idle_standby_source is not None

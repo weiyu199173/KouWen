@@ -26,6 +26,7 @@ _NATIVE_MINT=object()
 _FIXTURE_MINT=object()
 _DESKTOP_MINT=object()
 _DESKTOP_FIXTURE_MINT=object()
+_REVISION_FIXTURE_MINT=object()  # distinct, software-only; no native real mint yet
 
 # Keep these actual words in the native risk dialog; this is a NEW service
 # scope, not the older dialog which said no raw audio is uploaded.
@@ -115,6 +116,9 @@ class OrdinaryAudioApproval:
                     or desktop_link.is_loopback_fixture is (mint is _DESKTOP_MINT)
                     or key is not None or prefix_allowed is not False or profile!="long"):
                 raise ValueError("explicit keyless official desktop audio offer required")
+        elif mint is _REVISION_FIXTURE_MINT:
+            if key is not None or desktop_link is not None or prefix_allowed is not False or profile!="long":
+                raise ValueError("separate two-final software scope required")
         elif (desktop_link is not None or mint is not _NATIVE_MINT and mint is not _FIXTURE_MINT
                 or not _key_ok(key) or mint is _FIXTURE_MINT and key!=_FIXTURE_KEY):
             raise ValueError("new explicit local audio offer required")
@@ -133,6 +137,8 @@ class OrdinaryAudioApproval:
     def real(self):return self._mint is _NATIVE_MINT or self._mint is _DESKTOP_MINT
     @property
     def official_desktop(self):return self._mint is _DESKTOP_MINT or self._mint is _DESKTOP_FIXTURE_MINT
+    @property
+    def revision_fixture(self):return self._mint is _REVISION_FIXTURE_MINT
     def desktop_current(self,owner,link):
         with self._lock:
             return (self.official_desktop and self._current_locked(owner)
@@ -150,12 +156,12 @@ class OrdinaryAudioApproval:
     @property
     def max_prefix_frames(self):return _LONG_PREFIX_FRAMES if self._profile=="long" else MAX_FRAMES
     @property
-    def max_attempts(self):return 2 if self._prefix_allowed else 1
+    def max_attempts(self):return 2 if self.revision_fixture or self._prefix_allowed else 1
     @property
-    def max_upload_frames(self):return self.max_segment_frames+(self.max_prefix_frames if self._prefix_allowed else 0)
+    def max_upload_frames(self):return self.max_segment_frames*(2 if self.revision_fixture else 1)+(self.max_prefix_frames if self._prefix_allowed else 0)
     @property
     def max_rounded_seconds(self):
-        return ((self.max_segment_frames*30+999)//1000
+        return ((self.max_segment_frames*30+999)//1000*(2 if self.revision_fixture else 1)
                 + ((self.max_prefix_frames*30+999)//1000 if self._prefix_allowed else 0))
     @property
     def deadline(self):return self._deadline
@@ -333,6 +339,14 @@ class OrdinaryAudioApproval:
 def fixture_approval(owner,*,prefix_allowed=False,profile="short"):
     """Explicit software-only receipt; never valid for a real receiver."""
     return OrdinaryAudioApproval(_FIXTURE_MINT,owner,_FIXTURE_KEY,prefix_allowed=prefix_allowed,profile=profile)
+
+
+def revision_fixture_approval(owner):
+    """Explicitly separate two-final *software* receipt; no real Key, native
+    permission, production gateway, auto-wake, or old P7 capability.
+    The future native two-audio consent must be separately implemented.
+    """
+    return OrdinaryAudioApproval(_REVISION_FIXTURE_MINT,owner,None,prefix_allowed=False,profile="long")
 
 
 def desktop_fixture_approval(owner,link):

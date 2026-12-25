@@ -312,6 +312,7 @@ class ContinuousSpeechSource:
     def _ordinary_quiet_ready_locked(self,frame):
         from desktop.assistant.ordinary_audio_consent import DirectAudioSourceProof
         from .ordinary_direct_source import _DirectAudioLane
+        from .revision_direct_source import _RevisionAudioLane
         if (self._ordinary_approval is None or self._ordinary_proof is not None or not self._ordinary_attended
                 or not self._awake or self._reset_quiet or self._latest is not None or self._pending is not None
                 or self._decoder is not None or type(frame) is not SequenceFrame or frame.scope is not self._scope
@@ -320,7 +321,8 @@ class ContinuousSpeechSource:
         proof=DirectAudioSourceProof(self._ordinary_approval,self._ordinary_owner,self,self._token,
                                     self._scope,self._epoch,frame.sequence,self._deadline)
         self._ordinary_proof=proof
-        self._ordinary_lane=_DirectAudioLane(self,proof)
+        self._ordinary_lane=(_RevisionAudioLane(self,proof) if self._ordinary_approval.revision_fixture
+                             else _DirectAudioLane(self,proof))
         return True
 
     def _ordinary_proof_live_locked(self,proof):
@@ -358,6 +360,27 @@ class ContinuousSpeechSource:
             return (self.ordinary_audio_proof_current(proof)
                     and self._ordinary_approval.capture_is_bound(self._ordinary_owner,proof)
                     and self._ordinary_lane.snapshot_current(self._ordinary_owner,snapshot))
+
+    def bind_revision_task(self,owner,proof,ticket):
+        # Separate software-only two-final candidate. Never arm the existing
+        # single-final P7 source or transfer its current approval.
+        from .revision_direct_source import _RevisionAudioLane
+        with self._cond:
+            lane=self._ordinary_lane
+            return (type(lane) is _RevisionAudioLane and owner is self._ordinary_owner
+                    and self.ordinary_audio_proof_current(proof)
+                    and self._ordinary_approval.capture_is_bound(owner,proof)
+                    and lane.bind_task_locked(ticket))
+
+    def take_revision_onset(self,owner,proof,ticket):
+        from .revision_direct_source import _RevisionAudioLane
+        with self._cond:
+            lane=self._ordinary_lane
+            if (type(lane) is not _RevisionAudioLane or owner is not self._ordinary_owner
+                    or not self.ordinary_audio_proof_current(proof)
+                    or not self._ordinary_approval.capture_is_bound(owner,proof)):
+                return None
+            return lane.take_onset_locked(ticket)
 
     def arm_ordinary_task_release(self,fact):
         """Exact actual accepted original task asks the reader to close.
@@ -728,7 +751,7 @@ class ContinuousSpeechSource:
                             continue
                         if self._ordinary_approval is not None and not self._awake:
                             segment.clear();continue
-                        if long and self._ordinary_lane is not None and self._ordinary_lane._completed:
+                        if (long and self._ordinary_lane is not None and self._ordinary_lane._discard_later_pcm_locked()):
                             # Hard-sealed single utterance. Read only to retain
                             # device health/withdrawal; discard all later PCM,
                             # no new ordinal/intent, no second ASR admission.
