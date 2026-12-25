@@ -22,6 +22,8 @@ class ThreeNativePreviewTest(unittest.TestCase):
     def test_normal_routes_not_changed_and_only_explicit_read_only_markup(self):
         self.assertNotIn("/three-orb-preview.mjs",ASSETS)
         a=preview_assets("canvas2d")
+        self.assertNotIn("/orb-motion-contract.mjs",a)
+        with self.assertRaises(ValueError):preview_assets("canvas2d",motion_demo=True)
         self.assertNotIn("/three-r180/three.module.min.js",a)
         self.assertNotIn("/three-orb-preview.mjs",a)
         self.assertIn(b'data-orb-preview="canvas2d"',a["/"][0])
@@ -108,6 +110,14 @@ class ThreeNativePreviewTest(unittest.TestCase):
     def test_verified_actual_official_archive_and_single_preview_module(self):
         p=Path(os.environ["KOUWEN_THREE_QA_ARCHIVE"])
         a=preview_assets("three",p,5,5)
+        self.assertIn("/orb-motion-contract.mjs",a)
+        self.assertNotIn(b'data-orb-motion-demo',a["/"][0])
+        demo=preview_assets("three",p,motion_demo=True)
+        self.assertIn(b'data-orb-motion-demo="true"',demo["/"][0])
+        self.assertIn(b'id="orb-motion-demo-label" role="status"',demo["/"][0])
+        self.assertEqual(demo["/"][0].count(b'id="orb-motion-demo-label"'),1)
+        self.assertIn(b"function command(kind,extra={},hostAck=null){return false;}",demo["/pet.js"][0])
+        with self.assertRaises(ValueError):preview_assets("three",p,motion_demo="true")
         self.assertIn(b'src="/orb-preview-metrics.js"',a["/"][0])
         self.assertNotIn(b'src="/three-orb-preview.mjs"',a["/"][0])
         self.assertIn(b'<svg class="orb-fallback" hidden aria-hidden="true"',a["/"][0])

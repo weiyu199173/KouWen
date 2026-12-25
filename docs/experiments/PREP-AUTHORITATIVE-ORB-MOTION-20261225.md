@@ -1,0 +1,53 @@
+# Independent contract: authoritative orb motion (2026-12-25)
+
+## Scope
+No production changes, no new driver/authority, no renderer installation/loading, no network/model/microphone/screen/input/UI run. Existing accepted text/voice candidate and current Three preview remain unchanged. This is an executable independent narrow projection and a design for the next C motion slice, not proof that the animation or persistent continuous/multi-root voice is implemented. In particular preview.7 real one-sentence official voice succeeded earlier; the user said mid-sentence correction did not switch. The separate actual official same-session correction proof and finite internal execution layer are not installed production.
+
+## Exact inspected parents
+- A official voice UI `046a4d9aab7704236167b69088def921720ba0e6` / tree `f68938b6c701f1034ff0c1364ca7c925b0ec2ab2`.
+- C warm preview `708b0811977869fd820b4f157a70c8083ff1b09a` / tree `ccfd874d51f0551e682f6d19bea7f2dcc9f84370` (this branch parent). It retains A's actual Host and briefing.
+- `desktop/pet/web/task-briefing.js` d962457ea97e708c45437a3568b81818ced48ced; `desktop/pet/web/pet.js` 7c0536f91710b130058e93308709f81d7bb10872.
+- `desktop/host.py` d6c19e2ffd5d6644ec014b90071a7fc800069d77; `desktop/assistant/continuous_voice.py` 4b38b6835b1f7779126f3e67d29237441ef1253c; `desktop/assistant/official_desktop_link.py` 0a0cc12b6a136cb6f4b1f70a97176d6c817b39fe; `packages/dsh-companion-bridge/index.mjs` eae3d2f68af41b6dcb8c3e3f4c5de1fb441ddb1e.
+- `desktop/pet/web/three-orb-scene.mjs` 19ee10433f1407e1a14b32e2137a149c13ced15a; `desktop/pet/web/three-orb-preview.mjs` b05cb908dd91a8fc3fe62b7cd72063c8b918d3ff.
+
+## One source, one visual state
+Use the existing render path after the exact snapshot and original validators. Instantiate once per trusted Host/view epoch, not each poll. The optional experiment `desktop/pet/experiments/orb-motion-contract.mjs` exports:
+```js
+const motion = createOrbMotionProjection(XukongTaskBriefing);
+const {mode, transition, completion} = motion.update(s, {
+  connected: true, // false on failed state polling, not fabricated idle
+  attention: verifiedCurrentAttention, // from the existing continuousAttention/drawDockVoice gate
+  micMuted: actualLocalMuteVeto,
+  stop: ownExactStopFact // optional: {taskId,revision,status:"requested"|"local_revoked"|"unknown"}
+});
+```
+These inputs are **bound by the original private Host/render/command gates**. In particular "local_revoked" means the exact locally owned task was durably revoked; it is not proof a remotely sent effect stopped. Do not accept a field from model text, an arbitrary DOM attribute, history, or a renderer request as truth. No new POST/permission. Only the fixed enum and local integer transition/completion serials need reach the scene, e.g. data-orb-motion. Task IDs and content do not leave this projection. Stop events must be scoped to the current known task/revision, not arbitrary official DSH sessions. On peer/profile/view change invalidate the old observation, don't use an old callback in a newly constructed projection. `completion` increments only on a newly witnessed exact complete result after initial seed, and never per repeated fixed bubble/poll. The actual new renderer consumer is not installed here.
+
+| Motion | Current proof, not a guess |
+|---|---|
+| standby | Trusted empty/idle current snapshot; no active accepted root or receipt/refresh/drain, actual voice not awake. Raw idle while refresh or disconnect is **uncertain**. |
+| listening | Existing direct/continuous attention gate + current source open/awake/listening/capture revision, quiet gate ready, no retire, no local mute, not sealed. Starting/unproven mic and raw listening alone are not listening. |
+| waiting | Current exact accepted/handoff/sdk_received (not proof of remote delivery), or text_formed until exact complete Host acceptance; local known audio seal awaiting actual admission; exact local approval/pending text. |
+| thinking | Current exact `dshTextTurn.events` last model_step. Means official SDK step observed, not remote processor or desktop action proof. |
+| acting | Exact current admitted local action/taskReview (calculator/editor/owned draft) and native lifecycle. Does not assert each click already happened; one-shot official text has no such action. Future actual official tools must present their own trusted effect/permission events. |
+| complete | Exact current real text reply, valid monotone observed event chain and actual recognized literal reply; official P7 voice further needs same natural result=text, accepted1/replies1, known normal physical source release, mic off/expired. Native action requires exact current supported independent readback receipt and source. |
+| stopping / stopped | Original local matching Stop request/veto/drain; stopped only exact known revoke or supported actual confirmed native stop/not-started. Unknown remote effects remain unknown. Old Stop cannot suppress successor. |
+| failed | Exact current observed DSH failed event or known local unavailable result. No retry and no successful effect claim. |
+| uncertain | Stale/malformed/missing/contradictory/unknown source or outcome, refresh, replay, raw phase only, unconfirmed pause/stop, unknown effect. Quiet distinct from authoritative sleep. |
+
+Code anchors: Host snapshot (1012–52, 1152–83, 1204–23) can produce raw idle + replyRefreshPending; current progress acceptance (2188–99), terminal (2259–2317). Host Stop (1887–1909) writes done for local revocation; onset (1911–32) pauses/retires an old turn and may also set done. Thus done does **not** identify success. Official index prompt & observe (242–85), private link ask (247–68): sdk_received is queue receipt; model_step is real step start; text_formed requires actual terminal and verified own idle/one POST; Host still checks exact current afterward. Official cancelOwn is scoped pending queue removal; not a broad session/runtime cancellation. Native operation approve (1451–81), receipt (1685–1730). Original briefing textFact (70–85), naturalTextFact (319–26), plainOfficialVoice/plainCompleted/plainRealReplyText (418–63); original pet continuousAttention (981–1006), drawDockVoice (1008–22), private stopProjection (916–30) and stop (1769–90). Current direct source one-shot intentionally does not claim wake rearming. Mute is capture control, not task completion.
+
+## Renderer directions, no new rendering loop
+Old `orbVisualState` maps raw done to settled, raw idle to standby and thinking/acting to the same active state (scene 206–213). Replace that **input interpretation**, not the established pure black/warm art. Animation changes reflect a mode/transition at most once; make complete/stopped/failed calm distinct terminal accents (never repeat on polling). For unknown, use a quiet unresolved visual, never an execution accent or authoritative sleep. Small bounded magnitude and continuous axis inclinations/roll, no startup flash or ball translation. In current scene the axis roll is 18°, inclination 76°, disk+motes and lens share material uniforms, but current lens geometry projects using cos(inclination) while constructed (221–54). If inclination becomes dynamic, change the lens's projection and disk/motes from the same sampled parameter (one preallocated uniform/geometry path), not one independent tilt; whole-axis roll can rotate the unified parent. Interpolate from actual current angle on retarget rather than restart, integrate phase by speed * elapsed delta (cap resume delta), retain same phase/time for all components. No extra GL context/mesh per event. Current one timer+rAF/frameBudget lifecycle stays: bounded active/listen, quiet/slower/static standby after settle, reduced-motion immediate static, hidden/no visibility 0 draws, fallback retires GL. Do not redraw every polling message.
+
+## Revision and multi-root boundary
+Same task ID + revision + accepted turn/event prefix, with no replay of old/smaller progress. Actual newer accepted identity takes over; old reply/Stop cannot complete the new intention. Current production Host is one authoritative active pointer and P7 one explicit direct speech; separate internal same-session correction and sequential FIFO experiments are not live multi-root. For future **actual trusted** owned-task registry only, the experiment exports `aggregateActiveMotion`: a terminal root A must not produce global complete/standby while root B is accepted/working/stopping/unknown. Do not enumerate history, bubble count, or every foreign official DSH session as our active set. `null` means no active modes in that validated set, not permission or a global sleep decision; unresolved facts remain uncertain. Shutdown, mute, parent-child stop and eventual successor must retain the original authority checks.
+
+## Independent software result
+Test paths: `desktop/pet/experiments/orb-motion-contract.test.mjs`. Final exact experiment and test bodies executed with V8 (imports mapped to actual original locked briefing/scene exports; normal JS assertions, **no** Node process or browser/GL/Host runtime). All **12/12** synthetic source-shaped cases passed. Earlier sketch used an update-function return and raw local receipt normalization; final exact bodies additionally require supported independent local evidence, distinguish unknown effect from failure, and expose the documented update method. Reproducible intended Node command from source root:
+```sh
+node --test desktop/pet/experiments/orb-motion-contract.test.mjs
+```
+The V8 final checks are actual separate assertions; do not claim this Node command was run here. Tests cover old raw-phase misclassification, disconnect/refresh/replay/invalid, listening & isolated mute & seal, handoff vs actual step and action, once-only terminal & old revision/root rejection, real-direct voice known capture release vs pending task, local proof/unsupported evidence, known vs unknown Stop, exact successor isolation, failure and fixture/legacy rejection, hypothetical trusted aggregate not sleeping while work remains.
+
+Remaining acceptance once C integrates: original current render and actual real source/own-revision/Stop receipts should drive this interface; independent new renderer tests must prove angle continuity/no restart, one completion accent, no CPU/GPU work when hidden or settled, semantic distinction under live tone/pause/stale/error/revision. Real multi-root registry and actual device action receipt need separate implementation and acceptance before claiming those animations are truly driven. No user desktop/API/device involved in this branch; no CORE/R7/status promotion.

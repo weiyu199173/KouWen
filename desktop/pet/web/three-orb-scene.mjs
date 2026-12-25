@@ -1,3 +1,4 @@
+import {createOrbMotionAnimator} from './three-orb-controls.mjs';
 // Independent Three.js r180 visual study. No authority or external assets.
 // Original geometry in true depth: one opaque black silhouette, one transparent
 // tilted thin radial disc, and a very small set of softly glowing motes.
@@ -50,6 +51,7 @@ uniform float energy;
 uniform float wave;
 uniform float inclination;
 uniform float paletteMode;
+uniform float inwardPhase;
 ${FLOW_PHASE}
 float hash21(vec2 p) {
     p = fract(p * vec2(234.34, 435.345));
@@ -95,8 +97,10 @@ DiscSample sampleAccretion(float r,float a){
   float env=smoothstep(1.005,1.13,r)*(1.-smoothstep(2.33,2.57,r));
   float heat=exp(-pow((r-1.28)/.43,2.));
   float belt=exp(-pow((r-1.67)/.62,2.));
-  float shear=.5+.5*sin(89.*q+4.1*sin(3.*f)+2.2*sin(12.*f));
-  float fine=.5+.5*sin(172.*q+8.*f+2.1*sin(5.*f+10.*r));
+  // Same integrated radial phase for every image; a growing phase
+  // during thinking moves these existing light contours inward.
+  float shear=.5+.5*sin(89.*q+inwardPhase+4.1*sin(3.*f)+2.2*sin(12.*f));
+  float fine=.5+.5*sin(172.*q+1.7*inwardPhase+8.*f+2.1*sin(5.*f+10.*r));
   float hotSpot=pow(.5+.5*sin(3.*f+8.*r),5.);
   float sweep=.60+.40*pow(.5+.5*sin(2.*f-8.*r),3.);
   float hot=clamp(.97*strand(q,1.135,.056)+.83*strand(q,1.33,.078)
@@ -169,7 +173,18 @@ void main(){
 }`;
 const LENS_VERT = `
 varying vec2 lensUV;
-void main(){lensUV=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}
+uniform float inclination;
+void main(){
+  lensUV=uv;
+  // Reproject the SAME azimuth/radius with the same current inclination
+  // as the direct plane. The 76-degree original geometry at rest is
+  // unchanged; no separate arc tilt or mesh rebuilding per transition.
+  float a=uv.x*6.28318530718,minor=cos(inclination);
+  float curve=minor+(1.-minor)*(.91+.09*abs(sin(a)));
+  float r=1.001+(.40+.17*abs(sin(a)))*uv.y;
+  vec3 p=vec3(cos(a)*r*1.045,sin(a)*r*curve,position.z);
+  gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
+}
 `;
 const LENS_FRAG = `
 uniform float opticalEdge;
@@ -283,7 +298,7 @@ export function makeOrbScene(THREE,palette='warm',opticalEdge=true){
   // originate from the same shadow center and the same world/roll axis.
   const roll=Math.PI*18/180,inclination=Math.PI*76/180;
   const axis=new THREE.Group();axis.position.copy(ball.position);axis.rotation.z=roll;scene.add(axis);
-  const flowUniforms={time:{value:0},energy:{value:.8},wave:{value:0},inclination:{value:inclination},paletteMode:{value:palette==='cold'?1:0},opticalEdge:{value:opticalEdge?1:0}};
+  const flowUniforms={time:{value:0},inwardPhase:{value:0},energy:{value:.8},wave:{value:0},inclination:{value:inclination},paletteMode:{value:palette==='cold'?1:0},opticalEdge:{value:opticalEdge?1:0}};
   const lensPos=[],lensUV=[],lensIndex=[],projectedMinor=Math.cos(inclination);
   for(let i=0;i<=96;i++){
     const t=i/96,a=Math.PI*2*t;
@@ -332,16 +347,22 @@ export function makeOrbScene(THREE,palette='warm',opticalEdge=true){
   const moteMat=new THREE.ShaderMaterial({vertexShader:POINT_VERT,fragmentShader:POINT_FRAG,
     uniforms:{scale:{value:1.35},energy:flowUniforms.energy,time:flowUniforms.time,paletteMode:flowUniforms.paletteMode},transparent:true,depthWrite:false,depthTest:true});
   const motes=new THREE.Points(moteGeo,moteMat);diskGroup.add(motes);
-  function update({seconds,state,intensity=1,reduced=false,ratio=1}){
+  const animator=createOrbMotionAnimator();
+  function update({seconds,state,motion=null,intensity=1,reduced=false,ratio=1}){
     const t=reduced?0:seconds;
     const pulse=(1-Math.cos(t*2*Math.PI/(state==='listening'?2.8:5.4)))*.5;
     const next=state==='listening'?1.12+.12*pulse:state==='active'?.99+.15*pulse:
       state==='quiet'?.61:state==='settled'?.88:.79+.12*pulse;
     // One faster clock for disc, lens and motes; frame/pulse budgets unchanged.
-    flowUniforms.time.value=1.5*t;
-    flowUniforms.energy.value=clamp(next*intensity,.24,1.18);
-    flowUniforms.wave.value=state==='listening'&&!reduced?Math.pow((1-Math.cos(t*2.4))*.5,5)*.30:0;
-    axis.scale.setScalar(state==='listening'?1+.026*pulse:state==='active'?1+.012*pulse:1);
+    const pose=motion?animator.advance(seconds,motion,reduced):null;
+    flowUniforms.time.value=pose?pose.phase:1.5*t;
+    flowUniforms.inwardPhase.value=pose?pose.inwardPhase:0;
+    flowUniforms.energy.value=clamp((pose?pose.energy:next)*intensity,.24,1.18);
+    flowUniforms.wave.value=pose?pose.wave:state==='listening'&&!reduced?Math.pow((1-Math.cos(t*2.4))*.5,5)*.30:0;
+    axis.rotation.z=pose?pose.roll:roll;
+    flowUniforms.inclination.value=pose?pose.inclination:inclination;
+    diskGroup.rotation.x=-flowUniforms.inclination.value;
+    axis.scale.setScalar(pose?pose.scale:state==='listening'?1+.026*pulse:state==='active'?1+.012*pulse:1);
     moteMat.uniforms.scale.value=clamp(ratio,1,1.5)*1.25;
   }
   return {scene,camera,update,dispose(){

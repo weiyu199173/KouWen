@@ -35,7 +35,7 @@ function fixture(size={}){
   for(const m of read('index.html').matchAll(/<([A-Za-z][\w.-]*)\b([^>]*?\sid="([^"]+)"[^>]*)>/g))
     els.set(m[3],node(m[3],m[2]));
   const $=id=>{assert.ok(els.has(id),id);return els.get(id)};
-  doc={getElementById:$,querySelector:sel=>sel==='#pet-shortcuts'?$('pet-shortcuts'):null,
+  doc={documentElement:{dataset:size.motionFactory?{orbPreview:'three',...(size.motionDemo?{orbMotionDemo:'true'}:{})}:{}},getElementById:$,querySelector:sel=>sel==='#pet-shortcuts'?$('pet-shortcuts'):null,
     createElement:id=>node(id),body:node('body'),activeElement:null,hidden:false,hasFocus:()=>true,addEventListener(){}};
   const window={addEventListener(k,fn){events.set(k,fn)},dispatchEvent(e){
     if(e.type==='xukong-command'){commands.push(e);return false}
@@ -47,7 +47,13 @@ function fixture(size={}){
     setTimeout:fn=>{tick=fn;return 1},clearTimeout(){},requestAnimationFrame:fn=>{tick=fn;return 1},cancelAnimationFrame(){tick=null}});
   vm.runInContext(read('task-briefing.js'),context);
   window.XukongTaskBriefing=context.XukongTaskBriefing;
-  vm.runInContext(read('pet.js'),context);
+  const pet=read('pet.js');
+  if(size.motionFactory){
+    const call="import('/orb-motion-contract.mjs')";
+    assert.equal(pet.split(call).length,2);
+    context.loadOrbMotion=()=>Promise.resolve({createOrbMotionProjection:size.motionFactory});
+    vm.runInContext(pet.replace(call,'loadOrbMotion()'),context);
+  }else vm.runInContext(pet,context);
   const api=window.XukongPet, click=id=>$(id).onclick({isTrusted:true,detail:0});
   return {$,api,click,commands,window,doc,storedAppearance:()=>vault.get('xukong-appearance-v1'),observe:s=>{api.render(s);api.observeHost(s)},
     resize:(w,h)=>{viewport.w=context.innerWidth=w;viewport.h=context.innerHeight=h;events.get('resize')?.()},
@@ -1912,4 +1918,69 @@ test('unopened real official voice keeps dock clear, then shows two icon strip w
   assert.equal($('pet-quickbar').dataset.open,'true');f.click('pet-keyboard');
   assert.equal($('panel').hidden,true);assert.equal(f.commands.length,0);
   f.click('summon');assert.equal($('pet-quickbar').dataset.open,'false');
+});
+
+
+test('Three motion uses only authenticated Host observation, monotone actual steps and exact Stop',async()=>{
+  const {createOrbMotionProjection}=await import('../experiments/orb-motion-contract.mjs');
+  const f=fixture({motionFactory:createOrbMotionProjection}),d=f.doc.body.dataset;
+  const base={phase:'idle',taskId:null,receiptCurrent:false};
+  const A='a'.repeat(32),B='b'.repeat(32);
+  const stages=['accepted','handoff','sdk_received','model_step','text_formed','reply'];
+  function row(stage,turn=1,taskId=A){
+    const status=stage==='reply'?'reply':'waiting';
+    return {...base,dshTextOnly:true,dshTextReceiver:'deepseek',dshTask:{taskId,revision:1,paused:false},
+      phase:status==='reply'?'done':'thinking',replySource:status==='reply'?'dsh_text_reply':null,
+      dshTextTurn:{taskId,revision:1,turn,status,events:stages.slice(0,stages.indexOf(stage)+1).map((stage,i)=>({sequence:i+1,stage}))},
+      detail:'DSH 文字建议 · 虚构测试答复'};
+  }
+  // Actual Host observation before lazy module completion is used as
+  // the first seed. Plain render (including initialization) is not trust.
+  f.observe(base);await Promise.resolve();await Promise.resolve();
+  assert.equal(d.orbMotion,'standby');
+  f.api.render(row('model_step'));assert.equal(d.orbMotion,'standby');
+  f.observe(row('accepted'));assert.equal(d.orbMotion,'waiting');
+  f.observe(row('model_step'));assert.equal(d.orbMotion,'thinking');
+  const steady=d.orbMotionTransition;
+  f.observe(row('model_step'));assert.equal(d.orbMotionTransition,steady);
+  f.observe(row('reply'));assert.equal(d.orbMotion,'complete');assert.equal(d.orbMotionCompletion,'1');
+  f.observe(row('reply'));assert.equal(d.orbMotionCompletion,'1');
+  f.observe(row('accepted',2,B));assert.equal(d.orbMotion,'waiting');
+  f.observe(row('model_step',2,B));assert.equal(d.orbMotion,'thinking');
+  f.click('stop');assert.equal(f.commands.at(-1).detail.kind,'dsh_stop');assert.equal(d.orbMotion,'stopping');
+  f.commands.at(-1).hostAck('accepted');
+  f.observe({...base,phase:'done'});assert.equal(d.orbMotion,'stopped');
+  f.api.forgetObservation();assert.equal(d.orbMotion,'uncertain');
+  f.observe(row('reply'));assert.equal(d.orbMotion,'uncertain');assert.equal(d.orbMotionCompletion,'1');
+  assert.deepEqual(Object.keys(d).filter(k=>k.startsWith('orbMotion')).sort(),
+    ['orbMotion','orbMotionCompletion','orbMotionTransition']);
+  const ordinary=fixture();ordinary.observe(base);assert.equal(ordinary.doc.body.dataset.orbMotion,undefined);
+  const demo=fixture({motionFactory:createOrbMotionProjection,motionDemo:true});
+  demo.observe(row('model_step'));await Promise.resolve();await Promise.resolve();
+  assert.equal(demo.doc.body.dataset.orbMotion,undefined);assert.equal(demo.commands.length,0);
+  // An import/loading/disconnect before the first actual observation
+  // is not an observed task. Opening onto an existing result is silent.
+  const reopened=fixture({motionFactory:createOrbMotionProjection});
+  await Promise.resolve();await Promise.resolve();reopened.api.forgetObservation();
+  reopened.observe(row('reply'));
+  assert.equal(reopened.doc.body.dataset.orbMotion,'complete');
+  assert.equal(reopened.doc.body.dataset.orbMotionCompletion,'0');
+});
+
+test('Three motion listening uses current direct capture and local close veto, never a raw phase',async()=>{
+  const {createOrbMotionProjection}=await import('../experiments/orb-motion-contract.mjs');
+  const f=fixture({motionFactory:createOrbMotionProjection}),d=f.doc.body.dataset;
+  const base={phase:'idle',taskId:null,receiptCurrent:false};
+  const v={available:true,active:true,captureRevision:3,stage:'instruction',prompt:'speak'};
+  const live={scope:'native_dsh',mode:'chat',kwsReady:false,directOrdinaryAudio:true,evidence:'ordered_pcm',
+    controlAuthorized:false,requested:true,sourceOpened:true,listening:true,awake:true,remainingSeconds:54,status:'listening',
+    localDiagnostic:{gatePending:false,ordinaryCaptureBound:true,retireReason:null,directFinalPublished:false,directProfile:'long',validFrames:4},
+    naturalAcceptedTurns:0,naturalReplies:0};
+  const s={...base,dshTextOnly:true,dshTextReceiver:'deepseek',voice:v,continuousVoice:live};
+  f.observe(s);await Promise.resolve();await Promise.resolve();assert.equal(d.orbMotion,'listening');
+  f.click('summon');f.click('voice');
+  assert.equal(f.commands.at(-1).detail.kind,'voice_capture');
+  assert.equal(f.commands.at(-1).detail.enabled,false);assert.notEqual(d.orbMotion,'listening');
+  f.observe({...s,phase:'listening',continuousVoice:{...live,localDiagnostic:{...live.localDiagnostic,gatePending:true}}});
+  assert.notEqual(d.orbMotion,'listening');assert.equal(d.orbMotionCompletion,'0');
 });

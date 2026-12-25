@@ -1,11 +1,15 @@
 // Explicit preview-only renderer. Ordinary HTML never imports this module.
 // If the verified hardware context cannot be used, release it before
 // starting the original WebP/Canvas renderer on a fresh canvas, not both.
-import {makeOrbScene,orbVisualState} from './three-orb-scene.mjs';
-import {localGpuClass,frameBudget,rasterBudget} from './three-orb-controls.mjs';
+import {makeOrbScene} from './three-orb-scene.mjs';
+import {localGpuClass,frameBudget,rasterBudget,readOrbMotion,motionFrameState,createOrbMotionDemo} from './three-orb-controls.mjs';
 export function initializeThreeOrbPreview(metrics,restoreLayer){
 const orb=document.getElementById('summon');
 const canvas=document.getElementById('reference-canvas');
+const demoRequested=document.documentElement.dataset.orbMotionDemo==='true';
+const demoLabel=demoRequested?document.getElementById('orb-motion-demo-label'):null;
+const demo=demoLabel?createOrbMotionDemo():null;
+let demoFact=null;
 const motion=matchMedia('(prefers-reduced-motion: reduce)'),contrast=matchMedia('(forced-colors: active)');
 let gl=null,renderer=null,scene=null,attempted=false,retired=false,initializing=false,pageAway=false;
 let timer=0,raf=0,last=-Infinity,interactUntil=0,first=true,lastSize='';
@@ -35,7 +39,7 @@ function schedule(immediate=false){
   if(!drawable()||!renderer)return;
   if(immediate&&timer){clearTimeout(timer);timer=0;}
   if(raf||timer)return;
-  const now=performance.now(),body=document.body.dataset,state=orbVisualState(body.phase,body.voiceAttention);
+  const now=performance.now(),body=document.body.dataset,state=motionFrameState(demo?demoFact?.mode||'standby':readOrbMotion(body).mode);
   const active=orb.dataset.drag==='dragging'||now<interactUntil;
   const step=frameBudget(state,active,reduce());
   if(!immediate&&!step)return;
@@ -46,14 +50,21 @@ function schedule(immediate=false){
 function draw(t){
   raf=0;metrics?.callback();
   if(!drawable()||!renderer)return;
-  const body=document.body.dataset,state=orbVisualState(body.phase,body.voiceAttention);
+  const body=document.body.dataset;
+  if(demo){
+    const frame=demo.advance(t/1000,reduce());
+    demoFact=frame.fact;
+    if(demoLabel.textContent!==frame.label)demoLabel.textContent=frame.label;
+  }
+  const fact=demo?demoFact:readOrbMotion(body);
+  const state=motionFrameState(fact.mode);
   const {width,height,pixelRatio}=rasterBudget(innerHeight<=350,devicePixelRatio);
   const size=width+':'+height+':'+pixelRatio;
   if(size!==lastSize){renderer.setPixelRatio(pixelRatio);renderer.setSize(width,height,false);lastSize=size;}
   const input=Number(body.appearanceIntensity||100)/100;
   const intensity=Number.isFinite(input)?Math.min(1.45,Math.max(.35,input)):1;
   try{
-    scene.update({seconds:t/1000,state,intensity,reduced:reduce(),ratio:pixelRatio});
+    scene.update({seconds:t/1000,state,motion:fact,intensity,reduced:reduce(),ratio:pixelRatio});
     renderer.render(scene.scene,scene.camera);
     if(gl.isContextLost()||(first&&gl.getError()!==gl.NO_ERROR))throw Error('render');
   }catch{fallback('unknown');return;}
@@ -93,8 +104,8 @@ function change(){
   schedule(true);
 }
 try{
-if(orb&&canvas&&metrics){
-  new MutationObserver(change).observe(document.body,{attributes:true,attributeFilter:['data-phase','data-voice-attention','data-positioned','data-appearance-reduce','data-appearance-intensity']});
+if(orb&&canvas&&metrics&&(!demoRequested||demo)){
+  new MutationObserver(change).observe(document.body,{attributes:true,attributeFilter:['data-orb-motion','data-orb-motion-transition','data-orb-motion-completion','data-positioned','data-appearance-reduce','data-appearance-intensity']});
   new MutationObserver(change).observe(orb,{attributes:true,attributeFilter:['data-visual-pose','data-drag']});
   orb.addEventListener('click',e=>{if(e.isTrusted){interactUntil=performance.now()+700;schedule(true);}});
   for(const m of [motion,contrast])m.addEventListener('change',change);

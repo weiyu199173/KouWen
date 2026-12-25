@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {classifyRenderer,localGpuClass,rasterBudget,frameBudget} from '../web/three-orb-controls.mjs';
+import {classifyRenderer,localGpuClass,rasterBudget,frameBudget,readOrbMotion,motionFrameState,createOrbMotionAnimator,createOrbMotionDemo} from '../web/three-orb-controls.mjs';
 import {orbVisualState,makeOrbScene} from '../web/three-orb-scene.mjs';
 test('fixed local hardware classification never identifies soft and unknown as hardware',()=>{
   assert.equal(classifyRenderer('ANGLE (Intel, Mesa Intel HD Graphics 6000)'), 'hardware');
@@ -233,4 +233,89 @@ test('explicit startup holds original art invisible until exclusive success or o
   assert.deepEqual(failed.log,['clone','replace','/layered-orb.js']);
   const ordinary=bootFixture('canvas2d');
   assert.equal(ordinary.loads(),0);assert.deepEqual(ordinary.log,[]);
+});
+
+
+test('motion serial, one completion accent, bounded phase and reduced-motion freeze',()=>{
+  const a=createOrbMotionAnimator(),fact=(mode,transition,completion=0)=>({mode,transition,completion});
+  const first=a.advance(1,fact('standby',1));
+  const listen=a.advance(1.05,fact('listening',2));
+  assert.ok(listen.roll<first.roll&&listen.roll>Math.PI*10/180);
+  assert.ok(listen.inclination<first.inclination&&listen.inclination>Math.PI*69/180);
+  assert.ok(listen.phase>first.phase&&listen.phase-first.phase<.12);
+  const large=a.advance(99,fact('listening',2));assert.ok(large.phase-listen.phase<.30);
+  const still=a.advance(99.1,fact('listening',2),true);assert.equal(still.phase,large.phase);
+  assert.equal(still.inclination,Math.PI*69/180);
+  const resume=a.advance(99.15,fact('thinking',3));assert.ok(resume.phase>still.phase&&resume.phase-still.phase<.2);assert.ok(resume.inwardPhase>still.inwardPhase);
+  a.advance(99.2,fact('complete',4,1));
+  assert.ok(a.advance(99.3,fact('complete',4,1)).completionAccent>0);
+  for(let i=0;i<12;i++)a.advance(99.4+i*.1,fact('complete',4,1));
+  assert.equal(a.advance(101,fact('complete',4,1)).completionAccent,0);
+  assert.equal(a.advance(101.1,fact('complete',3,0)).mode,'uncertain');
+  assert.equal(a.advance(101.2,fact('complete',4,1)).completionAccent,0);
+  assert.equal(a.advance(101.3,fact('acting',4,1)).mode,'uncertain'); // same serial cannot change mode
+  assert.equal(readOrbMotion({orbMotion:'complete',orbMotionTransition:'1',orbMotionCompletion:'2'}).mode,'uncertain');
+  assert.equal(a.advance(101.4,fact('complete',4,1)).completionAccent,0);
+  for(const malformed of [{orbMotion:'acting',orbMotionTransition:'-1',orbMotionCompletion:'0'},
+    {orbMotion:'bogus',orbMotionTransition:'2',orbMotionCompletion:'0'}])assert.equal(readOrbMotion(malformed).mode,'uncertain');
+  assert.deepEqual(readOrbMotion({orbMotion:'waiting',orbMotionTransition:'2',orbMotionCompletion:'0'}),fact('waiting',2));
+  assert.equal(motionFrameState('thinking'),'active');assert.equal(motionFrameState('acting'),'active');
+  assert.equal(motionFrameState('uncertain'),'standby');assert.equal(frameBudget(motionFrameState('acting'),false,true),0);
+});
+test('one actual Three axis, lens inclination and time ease together',{skip:!process.env.KOUWEN_THREE_QA_MODULE_DIR},async()=>{
+  const T=await import(pathToFileURL(path.join(process.env.KOUWEN_THREE_QA_MODULE_DIR,'three.module.min.js')).href);
+  const s=makeOrbScene(T),axis=s.scene.children[1],lens=axis.children[0],group=axis.children[1],disc=group.children[0],motes=group.children[1];
+  const step=(seconds,mode,transition,completion=0)=>s.update({seconds,state:'standby',motion:{mode,transition,completion}});
+  step(1,'standby',1);
+  const base=axis.rotation.z,inc=disc.material.uniforms.inclination.value;
+  step(1.05,'listening',2);assert.ok(axis.rotation.z<base);assert.ok(axis.rotation.z>Math.PI*10/180);
+  assert.ok(disc.material.uniforms.inclination.value<inc);assert.equal(group.rotation.x,-disc.material.uniforms.inclination.value);
+  assert.equal(lens.material.uniforms.inclination,disc.material.uniforms.inclination);
+  assert.match(lens.material.vertexShader,/minor=cos\(inclination\)/);
+  assert.equal(lens.material.uniforms.time,disc.material.uniforms.time);assert.equal(motes.material.uniforms.time,disc.material.uniforms.time);
+  s.scene.updateMatrixWorld(true);assert.ok(axis.localToWorld(new T.Vector3()).distanceTo(s.scene.children[0].localToWorld(new T.Vector3()))<1e-9);
+  const t=disc.material.uniforms.time.value;step(1.10,'thinking',3);
+  assert.ok(disc.material.uniforms.inwardPhase.value>0);
+  assert.equal(lens.material.uniforms.inwardPhase,disc.material.uniforms.inwardPhase);
+  step(1.15,'acting',4);
+  assert.ok(disc.material.uniforms.time.value>t);assert.equal(group.rotation.x,-lens.material.uniforms.inclination.value);
+  assert.equal(s.scene.scale.y,.95);
+  // All sustained state angles and their bounded transition remain
+  // wholly in the original 176×139 shaped carrier (no wider hit region).
+  let now=1.15,serial=4;
+  for(const mode of ['standby','listening','waiting','thinking','acting','complete','stopping','failed','uncertain']){
+    for(let f=0;f<16;f++){
+      now+=.05;step(now,mode,++serial);
+      s.scene.updateMatrixWorld(true);
+      for(let a=0;a<360;a+=12){
+        const q=a*Math.PI/180,p=disc.localToWorld(new T.Vector3(2.58*Math.cos(q),2.58*Math.sin(q),0));
+        const x=p.x*176/(s.camera.right-s.camera.left),y=p.y*139/(s.camera.top-s.camera.bottom);
+        assert.ok(Math.max(0,Math.abs(x)-18)**2+y*y<71*71,mode);
+      }
+    }
+  }
+  s.dispose();
+});
+
+
+test('explicit local authored animation demo cycles, labels every stage and pauses reduced motion',()=>{
+  const demo=createOrbMotionDemo(),motion=createOrbMotionAnimator();
+  const seen=new Set();
+  let frame;
+  for(let i=0;i<=400;i++){
+    frame=demo.advance(i*.05);seen.add(frame.fact.mode);
+    assert.ok(frame.label.startsWith('演示 · '));
+    const p=motion.advance(i*.05,frame.fact);
+    assert.equal(p.mode,frame.fact.mode);
+    assert.ok(frame.fact.completion<=frame.fact.transition);
+  }
+  assert.deepEqual([...seen],['standby','listening','thinking','acting','complete','stopped']);
+  assert.equal(frame.fact.mode,'standby');assert.equal(frame.fact.completion,1);
+  const paused=demo.advance(20.05,true);assert.deepEqual(paused,frame);
+  assert.deepEqual(demo.advance(40,true),paused);
+  const resumed=demo.advance(40.05);assert.deepEqual(resumed.fact,paused.fact);
+  const renderer=readFileSync(new URL('../web/three-orb-preview.mjs',import.meta.url),'utf8');
+  assert.match(renderer,/demoRequested=document.documentElement.dataset.orbMotionDemo==='true'/);
+  assert.match(renderer,/fact=demo\?demoFact:readOrbMotion\(body\)/);
+  assert.doesNotMatch(renderer,/XukongPet\.render|XukongPet\.observeHost|\/api\/command/);
 });

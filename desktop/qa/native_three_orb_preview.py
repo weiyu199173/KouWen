@@ -124,8 +124,10 @@ def preview_controls(source):
     source=source[:i]+"  function command(kind,extra={},hostAck=null){return false;}\n"+source[j:]
     return source
 
-def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False,palette="warm",optical_edge=True):
+def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False,palette="warm",optical_edge=True,motion_demo=False):
     if renderer not in {"three","canvas2d"} or type(glass_sample) is not bool:raise ValueError("Unknown renderer")
+    if type(motion_demo) is not bool or motion_demo and renderer!="three":
+        raise ValueError("Motion demo requires explicit read-only Three")
     if type(palette) is not str or palette not in {"warm","cold"} or renderer!="three" and palette!="warm":
         raise ValueError("Named palette is Three preview only")
     if type(optical_edge) is not bool or renderer!="three" and not optical_edge:
@@ -161,6 +163,11 @@ def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False,pa
     extra='<script defer src="/three-orb-glass-sample.js"></script>' if glass_sample else ''
     html=html.replace(marker,'<link rel="stylesheet" href="/three-orb-preview.css"><script defer src="/orb-preview-metrics.js"></script>'+loader+extra)
     look=f' data-orb-palette="{palette}" data-orb-optical-edge="{str(optical_edge).lower()}"' if renderer=="three" else ''
+    if motion_demo:
+        look+=' data-orb-motion-demo="true"'
+        stamp='<span id="small-label" aria-hidden="true">虚空叩问</span>'
+        if html.count(stamp)!=1:raise ValueError("Missing original orb status")
+        html=html.replace(stamp,stamp+'<span id="orb-motion-demo-label" role="status">演示 · 准备</span>',1)
     html=html.replace('<html lang="zh-CN">',f'<html lang="zh-CN" data-orb-preview="{renderer}" data-orb-warm="{warmup}" data-orb-sample="{sample}"{look}>')
     # Only THIS QA response adds counters to the actual original 2D code.
     # No counter or asset route is exposed in production Host.
@@ -175,6 +182,10 @@ def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False,pa
         if name=="three-orb-glass-sample.js" and not glass_sample:continue
         if renderer=="canvas2d" and name.startswith("three-orb-") and name.endswith(".mjs"):continue
         resources[url]=((WEB/name).read_bytes(),kind)
+    if renderer=="three":
+        # Exact B source; reachable only from the explicit visual preview,
+        # not the production Host or ordinary original artwork.
+        resources["/orb-motion-contract.mjs"]=((WEB.parent/"experiments"/"orb-motion-contract.mjs").read_bytes(),"text/javascript")
     resources.update({url:(raw,"text/javascript") for url,raw in vendor.items()})
     return resources
 
@@ -246,6 +257,7 @@ def main():
                    help="Three-only subtle local disc-light effect, not actual desktop refraction")
     p.add_argument("--warmup-seconds",type=int,default=0)
     p.add_argument("--sample-seconds",type=int,default=0)
+    p.add_argument("--motion-demo",action="store_true",help="Explicit visual-only authored animation sequence; no tasks, source or operation")
     p.add_argument("--glass-sample",action="store_true",help="Show one clearly labeled local material sample, not a task")
     args=p.parse_args()
     if (not args.confirmed_read_only_orb_preview or
@@ -253,7 +265,7 @@ def main():
     try:
         # Verify all bytes before native GUI startup. No network or real
         # profiles even when the explicit flag or upstream asset is invalid.
-        assets=preview_assets(args.renderer,args.three_archive,args.warmup_seconds,args.sample_seconds,args.glass_sample,args.palette,args.optical_edge)
+        assets=preview_assets(args.renderer,args.three_archive,args.warmup_seconds,args.sample_seconds,args.glass_sample,args.palette,args.optical_edge,args.motion_demo)
         runner=prepare_startup()
     except (OSError,ValueError,RuntimeError,tarfile.TarError,KeyError):
         print("原生外观预览无法安全开启；未启设备或真实任务。",file=sys.stderr)
@@ -264,7 +276,8 @@ def main():
             server.orb_resources=assets;server.orb_lock=Lock();server.orb_metrics=[]
             server.orb_measure=bool(args.warmup_seconds and args.sample_seconds)
             server.RequestHandlerClass=PreviewHandler
-            print("独立原生外观预览：所有真实命令关闭，右键退出。",flush=True)
+            print("独立动画演示：仅程序化样态、无真实任务或语音，右键退出。" if args.motion_demo else
+                  "独立原生外观预览：所有真实命令关闭，右键退出。",flush=True)
             serve_native(server,runner)
         print(json.dumps({"kind":"orb_closed","commandsRefused":host.command_count,"model":0,"voice":0,"screen":0,"inputExecutor":0},separators=(",",":")),flush=True)
     return 0

@@ -25,6 +25,8 @@
       window.__kwOrbPreviewMetrics.fallback(kind);
       const orb=document.getElementById('summon');
       const canvas=document.getElementById('reference-canvas');
+      const demoLabel=document.getElementById('orb-motion-demo-label');
+      if(demoLabel)demoLabel.textContent='演示不可用';
       if(!orb||!canvas)return;
       const fresh=canvas.cloneNode(false);fresh.hidden=true;
       canvas.replaceWith(fresh);
