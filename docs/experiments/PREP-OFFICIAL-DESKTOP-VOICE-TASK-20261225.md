@@ -111,3 +111,15 @@ node desktop/qa/official_voice_loader_fixture.mjs \
   <candidate实际packages/dsh-companion-bridge绝对目录>
 python3 -B -m unittest desktop.qa.test_official_voice_provider_ready -v
 ```
+
+### 本人真实普通云语音到原官 Desktop 任务回执（2026-12-25）
+
+主控真机精确 76853d576ac4f821e927be5d6bf2e0e05c236dfe，复建 Preview.7 包 SHA256 b93630a94129ee617591aaf081201a339a6cdf598c404c0a31ad56de0377e7e6 完全一致。原官 App/只读演示球正常退出后，同本人原官 AppImage/原 DSH_HOME 用官方 CLI 离线升级 exit0、target Preview.7，未新输入 Key 或开第二官工作台。实际单次原生 voice flag 启动收到已签名 `officialVoiceProviderReady=true, rawAudioOpened=false, realProvider=0, device=0`，确认实际官 Loader 已装载唯一 official Voice Input row 及原 service；只说明配对启动时模块/服务就绪，不代表后台所有网络请求或以后配置永久就绪。
+
+本人反馈许可窗没弹；主控发现实际 own GTK 原音许可窗已经 Map，但被官 Wayland 前景遮挡。只对该原窗口提升/聚焦（实际 MODAL+ABOVE+FOCUSED），没有代选同意/代开麦。该次同运行保留，后续应让原许可窗 `set_keep_above(True)` / `present()` 以减少等待（本轮未改候选）。其后许可窗消失，实际原生小球出现。真实本次一次 voice 专属路径，未使用 `--submit-once`；此 flag 不准 typed 任务，原音许可/麦由本人操作。主控仅查该次原 Host 临时SQLite的固定元数据：`observed_dsh_turn` 唯一一行，DSH投递的业务类型 `kind=text`（完整原语音转写后的文字任务类型，不是键盘输入），rev1/turn1，status=reply，真实完整六阶段 `accepted → handoff → sdk_received → model_step → text_formed → reply`。这是原官实际语音路径到同原任务回复收据的依据。未读真实转写、答案、原音、官会话历史、Key或其他个人数据；未独立观察真实ASR/模型请求次数、费用或转写准确率，不能用原软件夹具计数代替。
+
+真人反馈（09:24–09:31）：本人实际看见任务返回气泡，09:31明确确认现在语音与 DSH 已接通。此前本人明确否定该气泡：固定泡头部占据大部分空间的是“文字答复已返回”及被截断任务标题，下一行仍为泛化回执提示而非实际答案；下方三个较大带标签控制、旧任务按钮、完成后仍出现停止和“本次已答复”chip不合设计。本人要求球点击后仅一条细小透明玻璃条、麦与键盘两个无字图标，固定结果直接实际答案、微小X。改口未切换；当前这只是一次完整语音委托，不具备已验连续唤醒/改口、同会话多任务、实时流式语音或视操/R7。本人已确认连接，但并未逐条确认转写精确度、官方会话细节；完整答案可读性明确否定。真实用户原问题/答案/截图不入库。
+
+此次独立窄 UI 修正：原 `plainRealText` 排除了 continuousVoice，原 `naturalFacts` 又沿旧SDK固定摘要标题，且旧 `naturalResultPreview` 期待不同官方文字包装；当前官Host真正答复包装是 `DSH 文字建议 · <answer>`。正式官真实 typed+direct voice 共同使用当前同task/rev/turn的literal content-only brief，只在合法实际reply后用原可读4行玻璃排版和 tiny X，不展示旧标题/来源/回执说明；老真实ordinary-direct SDK fallback也复用正文（旧独立工程调试详情仅对旧模式保留）。可识别敏感内容/矛盾或过期回执不浮窗公开，固定3槽/关闭仅提示/生命周期不变。共享62×28玻璃条，两个原独立28×26点击区、16px glyph无字，idle折叠、点击才展开；工作台/任务按钮与旧手动切换提示移除，真官工作台任务仍存在。一句语音scope没有typed权限，键盘图标不冒可提交。已真实终态并known语音释放后隐藏重复答复chip、停止按钮；未知/在途/真实必要聆听及Stop保持。实际原DOM 80/80（1.644s，包含实际语音未开麦idle与两图标）；不是新真人渲染验收。此次无新的真实ASR/模型调用。
+ 
+有关只读回放：原Host真实 `detail` 存活在本次进程中，实际 SQLite observed_dsh_turn 仅固定元数据/事件不含完整答案。无新增或臆造答案、无读取内存token/官全部历史。如本人愿意明确提供/允许只读获取该条当前真实答案，可用已有只读回放入口输入其一条真实正文并核本次专属SQLite备份（不外发），否则只用标注视觉样板或保现原窗口。不能将视觉样板冒称真实语音结果。没有新模型、设备或用户机改动。

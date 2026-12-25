@@ -1594,7 +1594,7 @@ test('real ordinary typed completion displays literal answer and tiny X without 
   assert.equal($('panel').hidden,true);
   f.api.open();assert.equal($('panel').hidden,true);
   f.click('summon');f.click('pet-tasks');assert.equal($('panel').hidden,true);
-  assert.equal($('pet-task-count').textContent,'工作台');
+  assert.equal($('pet-task-count').textContent,'');assert.equal($('pet-tasks').hidden,true);
   assert.equal(f.commands.length,0);
   f.api.openSettings();assert.equal($('panel').dataset.petView,'settings');
   f.click('appearance-done');assert.equal($('panel').hidden,true);
@@ -1645,9 +1645,9 @@ test('compact real controls keep original accessible targets and single native t
   const f=fixture(),{$}=f;
   const mode={...nativeMode,dshTextReceiver:'deepseek'};
   f.observe(mode);f.click('summon');assert.equal(f.doc.body.dataset.plainRealText,'true');
-  assert.equal($('pet-keyboard').hidden,false);assert.equal($('voice').hidden,false);assert.equal($('pet-tasks').hidden,false);
+  assert.equal($('pet-keyboard').hidden,false);assert.equal($('voice').hidden,false);assert.equal($('pet-tasks').hidden,true);
+  assert.equal($('pet-quickbar').dataset.open,'true');
   assert.equal($('pet-keyboard').getAttribute('aria-label'),'键盘输入');
-  assert.match($('pet-tasks').getAttribute('aria-label'),/工作台/);
   f.click('pet-keyboard');assert.equal($('panel').dataset.petView,'keyboard');
   assert.equal($('keyboard-detail').hidden,true);assert.equal($('keyboard-close').hidden,true);
   $('message').value='DSH 合成短文字';
@@ -1656,12 +1656,13 @@ test('compact real controls keep original accessible targets and single native t
   assert.equal(f.commands.length,1);
   assert.equal(f.commands[0].detail.kind,'text');assert.equal(f.commands[0].detail.text,'DSH 合成短文字');
   const css=read('pet-interaction.css');
-  assert.match(css,/plain-real-text=true\] #pet-shortcuts button:not\(\[hidden\]\)\{\s*width:32px;height:32px/);
+  assert.match(css,/plain-real-text=true\] #pet-quickbar button:not\(\[hidden\]\)\{\s*width:28px;height:26px/);
+  assert.match(css,/#pet-quickbar\[data-open=true\]\{[^}]*height:28px/);
   assert.match(css,/plain-real-text=true\] #pet-shortcuts button > span\{display:none!important\}/);
   assert.match(css,/plain-real-text=true\] #panel\[data-pet-view=keyboard\] \.input-line\{\s*height:36px/);
   assert.match(css,/plain-real-text=true\] #panel\[data-pet-view=keyboard\] #send\{\s*width:26px;height:26px/);
 });
-test('official workbench focus only exact advertised capability and trusted click, no task payload',()=>{
+test('official workbench is no longer a ball shortcut, even with actual focus capability',()=>{
   const f=fixture(),{$}=f,mode={...nativeMode,dshTextReceiver:'deepseek'};
   for(const forged of [{available:true,extra:true},{available:'yes'},null]){
     f.observe({...mode,officialWorkbench:forged});f.click('summon');f.click('pet-tasks');
@@ -1670,10 +1671,10 @@ test('official workbench focus only exact advertised capability and trusted clic
   f.observe({...mode,officialWorkbench:{available:true}});
   $('pet-tasks').onclick({isTrusted:false});assert.equal(f.commands.length,0);
   $('pet-tasks').onclick({isTrusted:true});
-  assert.equal(f.commands.length,1);
-  assert.equal(f.commands[0].detail.kind,'official_workbench_focus');
-  assert.deepEqual(Object.keys(f.commands[0].detail),['kind']);
+  assert.equal(f.commands.length,0);
+  assert.equal($('pet-tasks').hidden,true);
   assert.equal($('panel').hidden,true);
+  assert.doesNotMatch($('notice').textContent,/工作台/);
 });
 test('explicit read-only actual-result replay is visibly disclosed and never enables workbench command',()=>{
   const f=fixture(),s=plainOfficialState(['accepted','handoff','sdk_received','model_step','text_formed','reply']);
@@ -1681,7 +1682,8 @@ test('explicit read-only actual-result replay is visibly disclosed and never ena
   assert.equal(f.doc.body.dataset.officialReplyVisualReplay,'true');
   assert.equal(f.$('small-label').textContent,'本轮结果预览');
   for(const id of ['pet-keyboard','voice','pet-tasks'])assert.equal(f.$(id).hidden,true,id);
-  f.click('summon');for(const id of ['pet-keyboard','voice','pet-tasks'])assert.equal(f.$(id).hidden,false,id);
+  f.click('summon');for(const id of ['pet-keyboard','voice'])assert.equal(f.$(id).hidden,false,id);
+  assert.equal(f.$('pet-tasks').hidden,true);
   f.click('summon');for(const id of ['pet-keyboard','voice','pet-tasks'])assert.equal(f.$(id).hidden,true,id);
   f.click('summon');f.click('pet-tasks');assert.equal(f.commands.length,0);
 });
@@ -1696,7 +1698,7 @@ test('plain real material uses original pearl relief, alpha tint and dark ink wi
   assert.match(shell,/background-image:var\(--pearl-glass\)/);
   assert.match(shell,/background-color:rgb\(var\(--content-glass-palette\) \/ var\(--content-glass-tint\)\)/);
   assert.match(shell,/box-shadow:var\(--content-glass-relief\)/);
-  assert.match(shell,/#pet-shortcuts button:not\(\[hidden\]\)\{[^}]*border-radius:50%/);
+  assert.match(shell,/#pet-quickbar\[data-open=true\]\{[^}]*border-radius:14px/);
   assert.match(css,/data-content-only=true\] \.pet-brief-summary\{[^}]*line-height:22px;font-size:15px/);
   assert.match(shell,/#panel\[data-pet-view=keyboard\]::before,[\s\S]*?::after\{display:none\}/);
   assert.match(shell,/#panel\[data-pet-view=keyboard\] #composer \.input-line/);
@@ -1814,4 +1816,100 @@ test('explicit one official native text preview submits arbitrary user text once
   // Reordered stale poll cannot revive the consumed local allowance.
   f.observe({...plainOfficialState([...stages,'text_formed','reply'],'合成的最终答复。'),officialTextPreview:{available:true}});
   assert.equal($('send').disabled,true);assert.equal(f.commands.length,1);
+});
+
+function plainOfficialVoiceState(events,answer='这是虚构的自然语言回答，用于核对原语音路径的正文显示，不应该再拼接任务标题或技术回执。'){
+  const s=plainOfficialState(events,answer),terminal=events.at(-1)==='reply';
+  s.officialWorkbench={available:true};
+  s.continuousVoice={scope:'native_dsh',mode:'chat',evidence:'ordered_pcm',controlAuthorized:false,
+    directOrdinaryAudio:true,kwsReady:false,requested:true,sourceOpened:true,listening:false,awake:false,
+    status:terminal?'reply':'delegated_text',remainingSeconds:0,ordinaryTaskCaptureRelease:'known',
+    naturalAcceptedTurns:1,naturalReplies:terminal?1:0,naturalFailures:0,localFinals:1,
+    localDiagnostic:{directProfile:'long',retireReason:'complete_released',directLaneRetireKind:'normal_release',
+      directFinalPublished:true,directFinalTaken:true,ordinaryCaptureBound:false}};
+  s.voice={available:true,active:false,stage:'off',captureRevision:3,hint:'麦克风已关闭。'};
+  s.dshNaturalTurn={taskId:s.dshTextTurn.taskId,revision:s.dshTextTurn.revision,turn:s.dshTextTurn.turn,
+    resultKind:terminal?'text':'waiting',summary:'虚构语音委托目标！'};
+  return s;
+}
+test('actual official voice shape uses content-only literal reply, no goal heading, redundant chip or terminal Stop',()=>{
+  const f=fixture(),{$}=f,b=$('task-briefs');
+  const working=['accepted','handoff','sdk_received','model_step'];
+  f.observe(plainOfficialVoiceState(working));
+  assert.equal(f.doc.body.dataset.plainRealText,'true');
+  assert.equal(b.children.length,1);assert.equal(b.children[0].dataset.contentOnly,'true');
+  assert.equal(b.children[0].children[0].children[0].textContent,'');
+  assert.equal(b.children[0].children[0].children[1].textContent,'正在处理你的问题…');
+  assert.equal($('stop').hidden,false);
+  const reply='这是虚构的自然语言回答，用于核对原语音路径中多行答案的完整排版。这里不应出现原问题或技术回执标签。';
+  f.observe(plainOfficialVoiceState([...working,'text_formed','reply'],reply));
+  for(let i=0;i<15&&!b.children.some(c=>c.dataset.fixed==='true');i++)f.step(400);
+  const done=b.children.find(c=>c.dataset.fixed==='true');assert.ok(done);
+  assert.equal(done.dataset.contentOnly,'true');assert.equal(done.children[0].children[0].textContent,'');
+  assert.equal(done.children[0].children[1].textContent,reply);
+  assert.doesNotMatch(bubbleText(done),/文字答复已返回|文字答案已返回|查看详情|虚构语音委托目标|DSH|SDK/);
+  assert.equal(done.children[0].onclick,undefined);assert.equal(done.children[1].textContent,'×');
+  assert.ok(done.getBoundingClientRect().height>=84);assert.ok(b.children.length<=3);
+  assert.equal($('stop').hidden,true);assert.equal($('voice').disabled,true);
+  assert.doesNotMatch($('small-label').textContent,/本次已答复/);
+  if($('pet-keyboard').hidden)f.click('summon');
+  assert.equal($('pet-tasks').hidden,true);assert.equal($('pet-keyboard').hidden,false);assert.equal($('pet-keyboard').disabled,true);
+  assert.equal($('pet-quickbar').dataset.open,'true');
+  f.click('pet-tasks');f.click('pet-keyboard');assert.equal($('panel').hidden,true);assert.equal(f.commands.length,0);
+  f.step(20000);assert.ok(b.children.includes(done));done.children[1].onclick({isTrusted:true});
+  assert.ok(!b.children.includes(done));assert.equal(f.commands.length,0);
+  f.observe(plainOfficialVoiceState([...working,'text_formed','reply'],reply));assert.ok(!b.children.some(c=>c.dataset.fixed==='true'));
+});
+test('official voice stale/unknown retains safety Stop; contradictory natural fact cannot show answer',()=>{
+  const f=fixture(),{$}=f,s=plainOfficialVoiceState(['accepted','reply'],'仅虚构的完整回答。');
+  f.observe({...s,continuousVoice:{...s.continuousVoice,ordinaryTaskCaptureRelease:'pending'},
+    voice:{...s.voice,active:true,stage:'release_unknown'}});
+  assert.equal($('stop').hidden,false);assert.match($('small-label').textContent,/关麦待核实/);
+  const wrong=fixture(),w=plainOfficialVoiceState(['accepted','reply'],'不应复用的虚构文字');
+  w.dshNaturalTurn={...w.dshNaturalTurn,turn:2};wrong.observe(w);
+  assert.ok(!wrong.$('task-briefs').children.some(c=>c.dataset.fixed==='true'));
+  assert.equal(wrong.$('stop').hidden,false);assert.equal(f.commands.length+wrong.commands.length,0);
+});
+
+test('real official idle exposes no controls; click opens only a single two-icon strip',()=>{
+  const f=fixture(),{$}=f,mode={...nativeMode,dshTextReceiver:'deepseek',officialWorkbench:{available:true}};
+  f.observe(mode);
+  for(const id of ['pet-keyboard','voice','pet-tasks','stop'])assert.equal($(id).hidden,true,id);
+  assert.equal($('pet-quickbar').dataset.open,'false');
+  f.click('summon');
+  for(const id of ['pet-keyboard','voice'])assert.equal($(id).hidden,false,id);
+  for(const id of ['pet-tasks','stop'])assert.equal($(id).hidden,true,id);
+  assert.equal($('pet-quickbar').dataset.open,'true');
+  f.click('pet-tasks');assert.equal(f.commands.length,0);
+  f.click('summon');assert.equal($('pet-quickbar').dataset.open,'false');
+  const html=read('index.html'),css=read('pet-interaction.css');
+  assert.match(html,/<div id="pet-quickbar"[^>]*>\s*<button id="pet-keyboard"[\s\S]*?<button id="voice"[\s\S]*?<\/div><button id="pet-tasks"/);
+  assert.match(css,/#pet-quickbar\[data-open=true\]\{[^}]*height:28px/);
+  assert.match(css,/#pet-quickbar button:not\(\[hidden\]\)\{[^}]*width:28px;height:26px[^}]*background:transparent!important/);
+});
+test('old real ordinary direct result also uses literal content without its technical source wrapper',()=>{
+  const f=fixture(),s=plainOfficialVoiceState(['accepted','reply'],'虚构的旧普通语音真实形状答复。');
+  delete s.officialWorkbench;
+  s.detail='DSH 文字建议 · 本轮仅 DSH 文字答复或计划，未取得公开查询回执，未操作电脑。\n虚构的旧普通语音真实形状答复。';
+  f.observe(s);const node=f.$('task-briefs').children[0];assert.ok(node);
+  assert.equal(node.dataset.contentOnly,'true');assert.equal(node.children[0].children[0].textContent,'');
+  assert.equal(node.children[0].children[1].textContent,'虚构的旧普通语音真实形状答复。');assert.equal(f.commands.length,0);
+});
+
+test('unopened real official voice keeps dock clear, then shows two icon strip without reviving text permission',()=>{
+  const f=fixture(),{$}=f;
+  const ready=plainOfficialVoiceState(['accepted']);
+  ready.phase='idle';ready.dshTask=null;delete ready.dshTextTurn;delete ready.dshNaturalTurn;
+  ready.continuousVoice={...ready.continuousVoice,status:'waiting_mic',requested:false,sourceOpened:false,
+    ordinaryTaskCaptureRelease:null,naturalAcceptedTurns:0,localFinals:0,remainingSeconds:60};
+  ready.voice={available:true,active:false,stage:'off',captureRevision:1,hint:'尚未开麦。'};
+  f.observe(ready);
+  for(const id of ['pet-keyboard','voice','pet-tasks','stop'])assert.equal($(id).hidden,true,id);
+  assert.equal($('pet-quickbar').dataset.open,'false');assert.equal(f.doc.body.dataset.plainVoiceStatus,'false');
+  f.click('summon');assert.equal($('pet-keyboard').hidden,false);assert.equal($('pet-keyboard').disabled,true);
+  assert.equal($('voice').hidden,false);assert.equal($('voice').disabled,false);
+  assert.equal($('pet-tasks').hidden,true);assert.equal($('stop').hidden,true);
+  assert.equal($('pet-quickbar').dataset.open,'true');f.click('pet-keyboard');
+  assert.equal($('panel').hidden,true);assert.equal(f.commands.length,0);
+  f.click('summon');assert.equal($('pet-quickbar').dataset.open,'false');
 });

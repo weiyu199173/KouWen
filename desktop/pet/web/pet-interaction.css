@@ -182,10 +182,22 @@ body[data-plain-real-text=true]{
  --content-glass-relief:inset 0 1px 1px #fff,inset 0 0 0 1px #ffffff54,
    inset 0 -2px 3px #b9bac134,0 3px 9px #39334120;
 }
+/* One shared 62×28 glass strip, not two separate raised control beads.
+   Legacy non-product controls retain their original layout. */
+#pet-quickbar{display:contents}
 body[data-plain-real-text=true] #pet-shortcuts{gap:4px}
-body[data-plain-real-text=true] #pet-shortcuts button:not([hidden]){
- width:32px;height:32px;min-width:32px;min-height:32px;padding:4px;gap:0;
- color:var(--content-glass-ink);border:1px solid var(--pearl-edge);border-radius:50%;
+body[data-plain-real-text=true] #pet-quickbar[data-open=true]{
+ display:inline-flex;align-items:center;flex:none;gap:0;height:28px;padding:0 2px;
+ border-radius:14px;pointer-events:none;
+}
+body[data-plain-real-text=true] #pet-quickbar button:not([hidden]){
+ width:28px;height:26px;min-width:28px;min-height:26px;padding:2px;gap:0;
+ color:var(--content-glass-ink);background:transparent!important;border:0!important;
+ border-radius:8px;box-shadow:none!important;-webkit-backdrop-filter:none;backdrop-filter:none;
+}
+body[data-plain-real-text=true] #pet-quickbar button:not([hidden]):not(:disabled):hover{background:rgb(253 251 249 / .24)!important}
+body[data-plain-real-text=true] #pet-shortcuts #stop:not([hidden]){
+ width:28px;height:28px;min-width:28px;min-height:28px;padding:3px;gap:0;border-radius:50%;
 }
 body[data-plain-real-text=true] #pet-shortcuts button > span{display:none!important}
 body[data-plain-real-text=true] #pet-shortcuts button svg,
@@ -193,7 +205,7 @@ body[data-plain-real-text=true] #pet-shortcuts #voice .glass-glyph{
  width:16px;height:16px;margin:0;padding:0;stroke-width:1.55;color:inherit
 }
 body[data-plain-real-text=true] #pet-shortcuts button:focus-visible{outline:2px solid var(--pearl-focus);outline-offset:1px}
-body[data-plain-real-text=true][data-official-reply-visual-replay=false] #small-label{display:none}
+body[data-plain-real-text=true][data-official-reply-visual-replay=false]:not([data-plain-voice-status=true]) #small-label{display:none}
 /* A completed, explicit read-only replay has no execution to stop.
    Never hide the original Stop in ordinary real or unknown task states. */
 body[data-plain-real-text=true][data-official-reply-visual-replay=true] #pet-shortcuts #stop{display:none!important}
@@ -238,7 +250,8 @@ body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #send:focus-visib
 /* Keep one light glass material across the capsule, control beads and
    input. Include the composer id to beat the old panel's window-glass
    override; keep the surrounding native window itself transparent. */
-body[data-plain-real-text=true] #pet-shortcuts :is(button,#voice):not([hidden]),
+body[data-plain-real-text=true] #pet-quickbar[data-open=true],
+body[data-plain-real-text=true] #pet-shortcuts #stop:not([hidden]),
 body[data-plain-real-text=true] #task-briefs .pet-brief[data-content-only=true],
 body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-line{
  color:var(--content-glass-ink);
@@ -249,7 +262,8 @@ body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-
  -webkit-backdrop-filter:blur(12px) saturate(1.18);backdrop-filter:blur(12px) saturate(1.18);
 }
 @supports ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
- body[data-plain-real-text=true] #pet-shortcuts :is(button,#voice):not([hidden]),
+ body[data-plain-real-text=true] #pet-quickbar[data-open=true],
+body[data-plain-real-text=true] #pet-shortcuts #stop:not([hidden]),
  body[data-plain-real-text=true] #task-briefs .pet-brief[data-content-only=true],
  body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-line{
   background-color:rgb(var(--content-glass-palette) / var(--content-glass-tint));
@@ -260,15 +274,17 @@ body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-
 body[data-plain-real-text=true] #task-briefs .pet-brief[data-content-only=true][data-fixed=true]{border-bottom-color:#d4b8838c}
 body[data-plain-real-text=true] #pet-shortcuts #voice[data-mic-state=on]{color:var(--pearl-focus);border-color:#c8aa70}
 body[data-plain-real-text=true] #pet-shortcuts #stop{color:#8c4d42;border-color:#bd998e}
-body[data-plain-real-text=true] #pet-shortcuts :is(button,#voice):not([hidden]):hover{background-color:rgb(253 251 249 / .66)}
+body[data-plain-real-text=true] #pet-shortcuts #stop:not([hidden]):hover{background-color:rgb(253 251 249 / .66)}
 body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #send:not(:disabled):hover{color:#75531d}
 @media(prefers-reduced-transparency:reduce){
- body[data-plain-real-text=true] #pet-shortcuts :is(button,#voice):not([hidden]),
+ body[data-plain-real-text=true] #pet-quickbar[data-open=true],
+body[data-plain-real-text=true] #pet-shortcuts #stop:not([hidden]),
  body[data-plain-real-text=true] #task-briefs .pet-brief[data-content-only=true],
  body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-line{background:#f8f7f5;backdrop-filter:none;-webkit-backdrop-filter:none}
 }
 @media(forced-colors:active){
- body[data-plain-real-text=true] #pet-shortcuts :is(button,#voice):not([hidden]),
+ body[data-plain-real-text=true] #pet-quickbar[data-open=true],
+body[data-plain-real-text=true] #pet-shortcuts #stop:not([hidden]),
  body[data-plain-real-text=true] #task-briefs .pet-brief[data-content-only=true],
  body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #composer .input-line{
   background:Canvas;color:CanvasText;border-color:CanvasText;box-shadow:none;

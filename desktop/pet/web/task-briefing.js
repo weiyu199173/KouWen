@@ -415,19 +415,52 @@
   // Current real ordinary text (including the paired official Desktop).
   // No extra Host marker is needed: the existing current Host already
   // declares its actual receiver, typed-only mode and contradictory modes.
+  function realDirectVoice(s){
+    const v=s?.continuousVoice;
+    return expectedNaturalSource(s)&&s.dshTextReceiver==='deepseek'&&
+      v.kwsReady===false&&v.directOrdinaryAudio===true&&!Object.hasOwn(v,'directOrdinaryAudioFixture');
+  }
+  function plainOfficialVoice(s){
+    const w=s?.officialWorkbench;
+    // The actual original companion owns this canonical-workbench fact.
+    // Its one-shot real direct source has no legacy response wrapper.
+    // This is presentation only; it grants no text, mic or tool access.
+    return realDirectVoice(s)&&w!==null&&typeof w==='object'&&
+      Object.keys(w).length===1&&typeof w.available==='boolean';
+  }
   function plainRealText(s){
-    return s?.dshTextOnly===true&&s.dshTextReceiver==='deepseek'&&
+    return plainOfficialVoice(s)||(s?.dshTextOnly===true&&s.dshTextReceiver==='deepseek'&&
       s.dshTeamMode!==true&&s.dshPreview==null&&s.continuousVoice==null&&
-      !['dshNaturalTurn','dshNaturalTeamFixture','dshTeamTurn','dshNaturalScopeRequestFixture','dshScopeRequest'].some(k=>Object.hasOwn(s,k));
+      !['dshNaturalTurn','dshNaturalTeamFixture','dshTeamTurn','dshNaturalScopeRequestFixture','dshScopeRequest'].some(k=>Object.hasOwn(s,k)));
+  }
+  function plainContentText(s){
+    // Even the previous real direct SDK lane uses literal current text
+    // cards; its isolated engineering-detail view remains separate.
+    return plainRealText(s)||(realDirectVoice(s)&&(!s.dshNaturalTurn||
+      ['waiting','failed','text'].includes(s.dshNaturalTurn.resultKind)));
+  }
+  function plainCompleted(s){
+    const f=textFact(s);
+    if(!plainRealText(s)||f?.status!=='reply')return false;
+    if(!plainOfficialVoice(s))return true;
+    const v=s.continuousVoice;
+    return naturalTextFact(s,f)?.resultKind==='text'&&v.ordinaryTaskCaptureRelease==='known'&&
+      v.listening===false&&v.naturalAcceptedTurns===1&&v.naturalReplies===1&&
+      s.voice?.active===false&&['off','expired'].includes(s.voice?.stage);
   }
   function plainRealReplyText(s,f=textFact(s)){
     const actual=textFact(s),prefix='DSH 文字建议 · ';
-    if(!plainRealText(s)||!actual?.events||!f?.events||actual.status!=='reply'||
+    if(!plainContentText(s)||!actual?.events||!f?.events||actual.status!=='reply'||
        f.taskId!==actual.taskId||f.revision!==actual.revision||f.turn!==actual.turn||f.status!=='reply'||
-       typeof s.detail!=='string'||s.detail.length>16384)return '';
+       typeof s.detail!=='string'||s.detail.length>16384||
+       realDirectVoice(s)&&naturalTextFact(s,f)?.resultKind!=='text')return '';
     const restart='本机 DSH 对话进程已重启，未接续之前的对话。\n';
     const body=s.detail.startsWith(restart)?s.detail.slice(restart.length):s.detail;
-    return body.startsWith(prefix)?body.slice(prefix.length).trim():'';
+    if(!body.startsWith(prefix))return '';
+    let raw=body.slice(prefix.length);
+    const legacy='本轮仅 DSH 文字答复或计划，未取得公开查询回执，未操作电脑。\n';
+    if(realDirectVoice(s)&&!plainOfficialVoice(s)&&raw.startsWith(legacy))raw=raw.slice(legacy.length);
+    return raw.trim();
   }
   function plainRealResultPreview(s,f=textFact(s)){
     const raw=plainRealReplyText(s,f);
@@ -439,10 +472,14 @@
     return chars.slice(0,64).join('')+(chars.length>64?'…':'');
   }
   function plainRealFacts(s,f){
-    if(!plainRealText(s))return [];
+    if(!plainContentText(s))return [];
     if(!f?.events){
       const actual=project(s);
       return actual?.status==='paused'?[{...actual,plainText:true}]:[];
+    }
+    if(realDirectVoice(s)){
+      const n=naturalTextFact(s,f);
+      if(!n||f.status==='reply'&&n.resultKind!=='text')return [];
     }
     // One genuine accepted task hint, then only a genuinely observed
     // terminal text result. Preserve the earlier actual lifetime if it
@@ -464,12 +501,12 @@
       const actual=project(snapshot);
       return actual?.kind==='local'?[actual]:[];
     }
+    if(plainContentText(snapshot))return plainRealFacts(snapshot,textFact(snapshot));
     if(declaredNaturalSource(snapshot)&&(snapshot.dshTextTurn||Object.hasOwn(snapshot,'dshNaturalTurn')||
        snapshot.dshTask&&snapshot.taskId===null&&snapshot.receiptCurrent===false))
       return naturalFacts(snapshot,textFact(snapshot));
     if(snapshot&&Object.hasOwn(snapshot,'dshNaturalTeamFixture')&&expectedTeamSource(snapshot)!==voiceTeamSource)return [];
     const f=textFact(snapshot);
-    if(plainRealText(snapshot))return plainRealFacts(snapshot,f);
     let request=null;
     if(snapshot&&Object.hasOwn(snapshot,'dshNaturalScopeRequestFixture')){
       if(!expectedScopeRequestSource(snapshot))return [];
@@ -823,7 +860,7 @@
     }
     return lines.join('\n');
   }
-  const api=Object.freeze({create,textFact,plainRealText,plainRealReplyText,plainRealResultPreview,naturalTextFact,naturalResultPreview,safeNaturalNoticeText,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
+  const api=Object.freeze({create,textFact,plainRealText,plainOfficialVoice,plainContentText,plainCompleted,plainRealReplyText,plainRealResultPreview,naturalTextFact,naturalResultPreview,safeNaturalNoticeText,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.XukongTaskBriefing=api;
 })(globalThis);

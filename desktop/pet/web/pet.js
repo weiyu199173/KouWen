@@ -226,7 +226,7 @@
   // those controls keep their read-only/presentation contract.
   const split=!!document.querySelector?.('#pet-shortcuts');
   let petView='detail', shortcuts=false, stopVisible=false;
-  let plainRealMode=false, plainTextView=null, officialWorkbenchAvailable=false, officialTextPreview=null;
+  let plainRealMode=false, plainVoiceMode=false, plainTerminalReply=false, plainTextView=null, officialTextPreview=null;
   let appearanceReturn='detail';
   const briefModel=split?window.XukongTaskBriefing?.create({ttl:8000,manualAdmission:true}):null;
   let listSignature='', queuedBriefs=0, shownTask=null, observationSequence=0;
@@ -421,17 +421,23 @@
   }
   function syncShortcuts(){
     if(!split)return;
-    $('pet-keyboard').hidden=!shortcuts||localRecognition||naturalRecognition;
+    $('pet-keyboard').hidden=!shortcuts||localRecognition||naturalRecognition&&!plainVoiceMode;
+    $('pet-keyboard').disabled=plainVoiceMode;
+    $('pet-keyboard').setAttribute('aria-disabled',String(plainVoiceMode));
+    $('pet-keyboard').setAttribute('aria-label',plainVoiceMode?'键盘输入（本轮仅语音）':'键盘输入');
     $('pet-keyboard').setAttribute('aria-expanded',String(petView==='keyboard'&&!$('panel').hidden));
-    $('voice').hidden=!shortcuts&&!voiceActive&&!dockVoice;
-    // Ordinary official workbench is a user-opened shortcut, not the old
-    // persistently exposed task-list/count. Safety Stop remains independent.
-    $('pet-tasks').hidden=localRecognition||(plainRealMode?!shortcuts:!shortcuts&&!queuedBriefs&&!stopVisible);
+    const micSafety=voiceActive||dockVoice?.canMute===true||['关麦中','关麦待核实'].includes(dockVoice?.chip);
+    $('voice').hidden=plainRealMode?!shortcuts&&!micSafety:!shortcuts&&!voiceActive&&!dockVoice;
+    const quickbar=$('pet-quickbar');
+    if(quickbar)quickbar.dataset.open=String(plainRealMode&&(!$('pet-keyboard').hidden||!$('voice').hidden));
+    // The original official workbench remains the task home, but its
+    // shortcut is removed from the ball. Legacy fixture task controls
+    // retain their own behavior; safety Stop remains independent.
+    $('pet-tasks').hidden=localRecognition||plainRealMode||!shortcuts&&!queuedBriefs&&!stopVisible;
     $('stop').hidden=!stopVisible;
     const tasks=$('pet-tasks');
-    const taskName=plainRealMode?(officialWorkbenchAvailable?'打开官方工作台':'工作台（请手动切换）'):'任务面板';
-    tasks.setAttribute('aria-label',taskName);tasks.setAttribute('title',taskName);
-    put('pet-task-count',plainRealMode?'工作台':(queuedBriefs?('任务 '+queuedBriefs):'任务'));
+    tasks.setAttribute('aria-label','任务面板');tasks.setAttribute('title','任务面板');
+    put('pet-task-count',plainRealMode?'':(queuedBriefs?('任务 '+queuedBriefs):'任务'));
     if($('summon').setAttribute)$('summon').setAttribute('aria-expanded',String(shortcuts||!$('panel').hidden));
     $('voice-card').hidden=(!$('panel').hidden&&petView==='detail')||(!$('voice-card-text').textContent);
   }
@@ -449,11 +455,10 @@
   function showMode(mode,focus=true){
     if(!split){panel(true,focus);return;}
     if(plainRealMode&&(mode==='tasks'||mode==='detail')){
-      // No verified official navigation transport is enabled in this build.
-      // Never replace that missing action with our old technical task window.
       if(!$('panel').hidden&&(petView==='tasks'||petView==='detail'))panel(false,false);
-      notice('请手动切换到官方工作台查看会话。');return;
+      return;
     }
+    if(plainVoiceMode&&mode==='keyboard')return;
     if(mode==='settings'&&['awaiting_approval','stopping'].includes(phase)){mode='detail';}
     detailCardKey=null;paintBoundDetail();
     const old=petView;
@@ -564,7 +569,7 @@
   function inspectCard(key){
     const card=briefModel?.select(key);
     if(!card)return;
-    if(card.plainText){notice('请手动切换到官方工作台查看会话。');return;}
+    if(card.plainText&&plainRealMode)return;
     if(card.current){showMode('detail',false);detailCardKey=card.key;paintBoundDetail();focusReadout();return;}
     const persisted=shownHistory()?.records.find(r=>sameHistoryRecord(card,r));
     if(persisted){inspectHistory(persisted.key);return;}
@@ -814,7 +819,7 @@
     const fact=window.XukongTaskBriefing.textFact(snapshot);
     nativeTextFact=fact&&fact.turn>=nativeTextHigh?fact:null;
     if(nativeTextFact)nativeTextHigh=nativeTextFact.turn;
-    if(window.XukongTaskBriefing?.plainRealText?.(snapshot)&&nativeTextFact?.events){
+    if(window.XukongTaskBriefing?.plainContentText?.(snapshot)&&nativeTextFact?.events){
       plainTextView={taskId:nativeTextFact.taskId,revision:nativeTextFact.revision,turn:nativeTextFact.turn,
         status:nativeTextFact.status,preview:window.XukongTaskBriefing.plainRealResultPreview(snapshot,nativeTextFact)};
     }else plainTextView=null;
@@ -826,7 +831,8 @@
     if(nativeTextSummary&&!sameTextTurn(nativeTextSummary,nativeTextFact)&&!refreshingSame){
       nativeTextSummary=null;listSignature='';
     }
-    const natural=window.XukongTaskBriefing?.naturalTextFact?.(snapshot,nativeTextFact);
+    const natural=window.XukongTaskBriefing?.plainRealText?.(snapshot)?null:
+      window.XukongTaskBriefing?.naturalTextFact?.(snapshot,nativeTextFact);
     if(natural){
       const label=window.XukongTaskBriefing.safeNaturalNoticeText(natural.summary)?localTextSummary(natural.summary):'';
       const preview=label?window.XukongTaskBriefing.naturalResultPreview(snapshot,nativeTextFact):'';
@@ -847,26 +853,17 @@
     if(briefModel)briefModel.reset();
     shownTask=false;
     detailEvidence=null;
-    nativeTextFact=nativeTextSummary=pendingTextBrief=null;plainTextView=null;officialWorkbenchAvailable=false;
+    nativeTextFact=nativeTextSummary=pendingTextBrief=null;plainTextView=null;plainVoiceMode=false;plainTerminalReply=false;
     persistedHistory=null;clearHistoryPage();
     if(split){$('task-history-detail').hidden=true;put('task-history-detail','');paintBriefs();}
   }
   if(split){
-    $('pet-keyboard').onclick=e=>{if(e.isTrusted){
+    $('pet-keyboard').onclick=e=>{if(e.isTrusted&&!$('pet-keyboard').disabled){
       if(petView==='keyboard'&&!$('panel').hidden)panel(false,true);
       else showMode('keyboard');
     }};
     $('pet-tasks').onclick=e=>{if(e.isTrusted){
-      if(plainRealMode){
-        if(officialWorkbenchAvailable&&!document.hidden&&document.hasFocus()){
-          // Explicit user control, only after the actual Host advertises
-          // this narrow capability; no target, task or provider in payload.
-          command('official_workbench_focus',{},outcome=>{
-            if(outcome!=='accepted')notice('未确认打开工作台，请手动切换。');
-          });
-        }else notice('请手动切换到官方工作台查看会话。');
-        return;
-      }
+      if(plainRealMode)return;
       if(petView==='tasks'&&!$('panel').hidden)panel(false,true);
       else showMode('tasks');
     }};
@@ -951,8 +948,8 @@
   function mockElements() {
     const {enabled,busy,proposal,active,reply}=mock;
     $('external-tools').hidden=!enabled;
-    $('message').readOnly=Boolean(proposal||active);
-    $('send').disabled=Boolean(proposal||active||textAttempt||mockAttempt?.kind==='external_request'||
+    $('message').readOnly=Boolean(proposal||active||plainVoiceMode);
+    $('send').disabled=Boolean(proposal||active||plainVoiceMode||textAttempt||mockAttempt?.kind==='external_request'||
       plainRealMode&&(!$('message').value.trim()||officialTextPreview===false));
     $('external-approval').hidden=!proposal;
     $('external-active').hidden=!active;
@@ -1016,7 +1013,8 @@
     const attention=eligible&&!muted?dockVoice?.attention||'':'';
     // Avoid restarting the original animation on every Host poll.
     if(document.body.dataset.voiceAttention!==attention)document.body.dataset.voiceAttention=attention;
-    const step=pending?'关麦待确认':attention?dockVoice?.chip:info?.chip;
+    const step=pending?'关麦待确认':plainTerminalReply?'':attention?dockVoice?.chip:info?.chip;
+    document.body.dataset.plainVoiceStatus=String(plainVoiceMode&&Boolean(step)&&!['未开麦','本次已答复','本机待命'].includes(step));
     put('small-label',attention==='listening'&&step==='正在聆听'&&!dockVoice?.direct?'我在·正在聆听':(step||taskChip));
     const shortcut=info?.canMute&&!pending?'，聚焦浮球时可按 Esc 关麦':'';
     const help=step?(step+'，打开快捷控制'+shortcut):phaseLabel+'，'+(split?'展开或收起快捷控制':(show?'打开':'收起')+'对话');
@@ -1122,7 +1120,7 @@
     const request=phase==='awaiting_approval'&&Boolean(taskId); $('approval').hidden=!request;
     $('deny').disabled=!request||decisionSent;
     $('approve').disabled=$('deny').disabled||taskId===approvalStopId;
-    $('stop').hidden=Boolean(mock.proposal||mock.active);
+    $('stop').hidden=Boolean(mock.proposal||mock.active||plainTerminalReply);
     $('stop').disabled=$('stop').hidden||
       !(window.XukongTaskReview?.hasVisionOffer?.()||(taskId===null&&dshTask)||(phase==='thinking'?Boolean(localReplyId):['listening','awaiting_approval','acting'].includes(phase)));
     const waiting=phase==='stopping';
@@ -1293,16 +1291,15 @@
     if(!Object.hasOwn(s,'phase')){dockVoice=null;drawDockVoice();return false;}
     const p=typeof s.phase==='string' && Object.hasOwn(aliases,s.phase)?aliases[s.phase]:s.phase;
     if(typeof p!=='string'||!Object.hasOwn(phases,p)){dockVoice=null;drawDockVoice();return false;}
+    plainVoiceMode=window.XukongTaskBriefing?.plainOfficialVoice?.(s)===true;
     plainRealMode=window.XukongTaskBriefing?.plainRealText?.(s)===true;
+    plainTerminalReply=window.XukongTaskBriefing?.plainCompleted?.(s)===true;
     const preview=s.officialTextPreview;
     // This fact exposes only the explicit native launch's remaining
     // one-text allowance, not service readiness or an automatic action.
     const previewFact=plainRealMode&&s.officialReplyVisualReplay!==true&&preview!==null&&typeof preview==='object'&&
       Object.keys(preview).length===1&&Object.hasOwn(preview,'available')&&typeof preview.available==='boolean'?preview.available:null;
     officialTextPreview=plainRealMode&&officialTextPreview===false?false:previewFact;
-    const workbench=s.officialWorkbench;
-    officialWorkbenchAvailable=plainRealMode&&workbench!==null&&typeof workbench==='object'&&
-      Object.keys(workbench).length===1&&Object.hasOwn(workbench,'available')&&workbench.available===true;
     document.body.dataset.plainRealText=String(plainRealMode);
     document.body.dataset.officialReplyVisualReplay=String(s.officialReplyVisualReplay===true&&plainRealMode);
     if(plainRealMode&&!$('panel').hidden&&(petView==='tasks'||petView==='detail'))panel(false,false);
