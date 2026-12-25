@@ -38,20 +38,26 @@ export function motionFrameState(mode){
 // Angle, inclination, time and light are shared by one optical system.
 // Values are deliberately modest around the user's accepted idle appearance.
 const poses={
-  standby:[18,76,1.5,1,.79,.12,0],
-  listening:[10,69,1.8,1.026,1.02,.11,0],
-  waiting:[21,78,1.56,1,.89,.07,0],
-  thinking:[28,81,2.1,1.005,.98,.10,4.6],
-  acting:[8,67,2.45,1.012,1.10,.08,0],
-  complete:[18,76,1.5,1,.84,.05,0],
-  stopping:[18,76,.52,1,.68,.03,0],
-  stopped:[18,76,.46,1,.63,.03,0],
-  failed:[18,76,.42,1,.59,.03,0],
-  uncertain:[18,76,.58,1,.68,.03,0],
+  standby:[18,76,1.5,1,.79,.12,0,0,0],
+  listening:[3,63,2.05,1.044,1.05,.13,0,0,.055],
+  waiting:[22,79,1.68,1.008,.91,.08,0,.018,0],
+  thinking:[34,84,2.55,1.015,1.06,.12,6.3,-.048,.025],
+  acting:[-8,61,3.0,1.038,1.14,.10,0,.055,-.035],
+  complete:[18,76,1.5,1,.84,.05,0,0,0],
+  stopping:[22,82,.42,1,.68,.03,0,0,-.04],
+  stopped:[26,84,.14,.99,.54,.02,0,0,-.04],
+  failed:[18,76,.42,1,.59,.03,0,0,0],
+  uncertain:[18,76,.58,1,.68,.03,0,0,0],
 };
 export function createOrbMotionAnimator(){
-  let pose=poses.standby.slice(),phase=0,inwardPhase=0,last=null,transition=-1,completion=-1,mode='uncertain',acceptedMode='uncertain',accent=0;
-  function advance(seconds,fact,reduced=false){
+  let pose=poses.standby.slice(),phase=0,inwardPhase=0,last=null,transition=-1,completion=-1,mode='uncertain',acceptedMode='uncertain',accent=0,hoverX=0,hoverY=0,hoverAmount=0;
+  // Seeded infrequent idle decisions: no per-frame random jitter,
+  // extra timer, position recenter or repeated task-shaped pulse.
+  let idleSeed=0x21c0a9e,idleLeft=2.6,idleDrift=[0,0,0,0,0,0];
+  const random=()=>{idleSeed=(Math.imul(idleSeed,1664525)+1013904223)>>>0;return idleSeed/4294967296};
+  const symmetric=range=>(2*random()-1)*range;
+
+  function advance(seconds,fact,reduced=false,hover=null){
     const now=Number.isFinite(seconds)&&seconds>=0?seconds:(last??0);
     const dt=last===null?0:Math.min(.12,Math.max(0,now-last));
     last=now;
@@ -64,16 +70,40 @@ export function createOrbMotionAnimator(){
       transition=fact.transition;completion=fact.completion;mode=acceptedMode=fact.mode;
     }else mode='uncertain';
     if(mode!=='complete')accent=0;
-    const desired=poses[mode];
-    const blend=reduced?1:1-Math.exp(-dt*5.5);
+    const desired=poses[mode].slice();
+    if(mode==='standby'&&!reduced){
+      idleLeft-=dt;
+      if(idleLeft<=0){
+        idleDrift=[symmetric(6.2),symmetric(4.2),symmetric(.28),symmetric(.038),symmetric(.038),symmetric(.035)];
+        idleLeft=4.4+random()*4.8;
+      }
+      desired[0]+=idleDrift[0];desired[1]+=idleDrift[1];desired[2]+=idleDrift[2];
+      desired[7]+=idleDrift[3];desired[8]+=idleDrift[4];desired[4]+=idleDrift[5];
+    }
+    const ease=({standby:1.45,listening:6.6,waiting:3.8,thinking:3.9,acting:8,complete:4.2,stopping:5.1,stopped:4.1})[mode]??5.5;
+    const blend=reduced?1:1-Math.exp(-dt*ease);
     pose=pose.map((v,i)=>v+(desired[i]-v)*blend);
+    // Only transient normalized coordinates supplied by the current
+    // trusted mouse event on our OWN orb. No global polling or logging.
+    const h=!reduced&&hover?.active===true&&Number.isFinite(hover.x)&&Number.isFinite(hover.y)&&
+      Math.abs(hover.x)<=1&&Math.abs(hover.y)<=1;
+    hoverX+=((h?hover.x:0)-hoverX)*blend;
+    hoverY+=((h?hover.y:0)-hoverY)*blend;
+    hoverAmount+=((h?1:0)-hoverAmount)*blend;
     if(!reduced){phase+=pose[2]*dt;inwardPhase+=pose[6]*dt;}
     // Reduced-motion freezes the current phase; resuming never jumps.
-    const strength=!reduced&&accent>0?Math.sin(Math.PI*(1-accent/.9))*.21:0;
+    const strength=!reduced&&accent>0?Math.sin(Math.PI*(1-accent/.9))*.30:0;
     accent=reduced?0:Math.max(0,accent-dt);
     const pulse=reduced?0:(1-Math.cos(now*2*Math.PI/(mode==='listening'?2.8:5.4)))*.5;
-    return {mode,roll:pose[0]*Math.PI/180,inclination:pose[1]*Math.PI/180,
-      phase,inwardPhase,scale:1+(pose[3]-1)*pulse,energy:pose[4]+pose[5]*pulse+strength,
+    // Offset in the scene, NOT the canvas/DOM/native anchor. Limit all
+    // combined gesture/state drift to 0.09 world units (~2.8 logical px).
+    const bound=v=>Math.max(-.09,Math.min(.09,v));
+    const buoyancy=reduced?0:strength*.23;
+    return {mode,roll:(pose[0]+4.5*hoverX*hoverAmount)*Math.PI/180,
+      inclination:(pose[1]-2.8*Math.abs(hoverY)*hoverAmount)*Math.PI/180,
+      offsetX:reduced?0:bound(pose[7]+.037*hoverX*hoverAmount),
+      offsetY:reduced?0:bound(pose[8]-.037*hoverY*hoverAmount+buoyancy),
+      phase,inwardPhase,scale:1+(pose[3]-1)*pulse,energy:pose[4]+pose[5]*pulse+strength+.05*hoverAmount,
       wave:mode==='listening'&&!reduced?Math.pow((1-Math.cos(now*2.4))*.5,5)*.30:0,
       completionAccent:strength};
   }
@@ -84,16 +114,31 @@ export function createOrbMotionAnimator(){
 // Explicit read-only visual demonstration only. Never send any of
 // these authored stages to the original Host, reducer or command bus.
 // The visible stage label is part of the demo, not a real task fact.
-const demoStages=[['standby','待命'],['listening','聆听'],['thinking','思考'],['acting','执行'],['complete','完成'],['stopped','停止']];
+const demoStages=[['standby','待命',4.2],['listening','聆听',3.0],['thinking','思考',3.6],['acting','执行',2.8],['complete','完成',2.5],['stopped','停止',2.7]];
+const demoCycleSeconds=demoStages.reduce((n,v)=>n+v[2],0);
 export function createOrbMotionDemo(){
   let last=null,elapsed=0;
   return Object.freeze({advance(seconds,reduced=false){
     const now=Number.isFinite(seconds)&&seconds>=0?seconds:(last??0);
     if(last!==null&&!reduced)elapsed+=Math.min(.12,Math.max(0,now-last));
     last=now;
-    const serial=Math.floor(elapsed/3.2),index=serial%demoStages.length,cycle=Math.floor(serial/demoStages.length);
-    const [mode,label]=demoStages[index];
+    const cycle=Math.floor(elapsed/demoCycleSeconds);
+    let within=elapsed-cycle*demoCycleSeconds,index=0;
+    while(index+1<demoStages.length&&within>=demoStages[index][2]){within-=demoStages[index][2];index++;}
+    const [mode,label]=demoStages[index],serial=cycle*demoStages.length+index;
     return Object.freeze({fact:Object.freeze({mode,transition:serial+1,completion:cycle+(index>=4?1:0)}),
       label:'演示 · '+label});
   }});
+}
+
+
+// Call only from the existing own summon element's pointer listeners.
+// Not a global proximity detector: outside this live DOM hit region no
+// mouse coordinates are available, and no hit area is expanded.
+export function localOrbHover(rect,event,dragging=false){
+  if(dragging||!rect||event?.isTrusted!==true||event.isPrimary===false||event.pointerType!=='mouse')return null;
+  const {left,top,right,bottom}=rect, x=event.clientX,y=event.clientY;
+  if(![left,top,right,bottom,x,y].every(Number.isFinite)||right<=left||bottom<=top||
+    x<left||x>right||y<top||y>bottom)return null;
+  return {active:true,x:2*(x-left)/(right-left)-1,y:2*(y-top)/(bottom-top)-1};
 }

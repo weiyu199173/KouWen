@@ -15,17 +15,24 @@ const GLASS = `
 void main(){gl_FragColor=vec4(0.,0.,0.,1.);
   #include <colorspace_fragment>
 }`;
+// Simple optically thicker interior / progressively thin outer sheet.
+// Shared by the existing disc plane and motes, same physical axis.
+// It is a bounded tapered fold, not a volumetric fluid or extra surface.
+const DISC_BEND = `
+float discHeight(vec2 p){
+  float r=length(p);
+  float inner=exp(-pow((r-1.23)/.48,2.))*(1.-smoothstep(1.75,2.52,r));
+  float far=smoothstep(.02,1.,p.y),near=smoothstep(.02,1.,-p.y);
+  return inner*(.55*far-.34*near);
+}
+`;
 const DISC_VERT = `
 varying vec2 planeUV;
+${DISC_BEND}
 void main(){
   planeUV=uv*2.-1.;
   vec3 p=position;
-  // Art-directed vertical warp of the inner fluid. The rear material rises
-  // toward the lensed image; the near material falls slightly below it.
-  float r=length(p.xy);
-  float inner=exp(-pow((r-1.34)/.62,2.));
-  float far=smoothstep(.02,1.0,p.y),near=smoothstep(.02,1.0,-p.y);
-  p.z+=inner*(.36*far-.22*near);
+  p.z+=discHeight(p.xy);
   gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.);
 }
 `;
@@ -144,7 +151,7 @@ DiscSample sampleAccretion(float r,float a){
   if(!cold){
     float outer=smoothstep(1.66,1.96,r)*(1.-smoothstep(2.39,2.57,r));
     float warmLane=outer*(.24+.76*pow(1.-shear,2.3))*(.65+.35*streaks);
-    vec3 copper=mix(vec3(.20,.060,.009),vec3(.40,.155,.022),approach);
+    vec3 copper=mix(vec3(.18,.052,.007),vec3(.36,.139,.019),approach);
     color=mix(color,copper,clamp(.98*warmLane,0.,1.));
     alpha+=.39*warmLane*env*energy;
     // Gentle self shading of the SAME luminous substance, not a
@@ -232,6 +239,7 @@ varying float moteVisibility;
 attribute float shade;
 attribute float infall;
 ${FLOW_PHASE}
+${DISC_BEND}
 void main(){
   dim=shade;
   float radius=length(position.xy);
@@ -255,8 +263,7 @@ void main(){
     moteVisibility=smoothstep(0.,.13,q)*(1.-smoothstep(.71,1.,q));
   }
   vec2 p=mat2(cos(a),sin(a),-sin(a),cos(a))*source;
-  float inner=exp(-pow((radius-1.34)/.62,2.));
-  float bend=inner*(.36*smoothstep(.02,1.,p.y)-.22*smoothstep(.02,1.,-p.y));
+  float bend=discHeight(p);
   gl_Position=projectionMatrix*modelViewMatrix*vec4(p,height+bend,1.0);
   gl_PointSize=scale*(.7+shade*1.65);
 }
@@ -348,17 +355,21 @@ export function makeOrbScene(THREE,palette='warm',opticalEdge=true){
     uniforms:{scale:{value:1.35},energy:flowUniforms.energy,time:flowUniforms.time,paletteMode:flowUniforms.paletteMode},transparent:true,depthWrite:false,depthTest:true});
   const motes=new THREE.Points(moteGeo,moteMat);diskGroup.add(motes);
   const animator=createOrbMotionAnimator();
-  function update({seconds,state,motion=null,intensity=1,reduced=false,ratio=1}){
+  function update({seconds,state,motion=null,hover=null,intensity=1,reduced=false,ratio=1}){
     const t=reduced?0:seconds;
     const pulse=(1-Math.cos(t*2*Math.PI/(state==='listening'?2.8:5.4)))*.5;
     const next=state==='listening'?1.12+.12*pulse:state==='active'?.99+.15*pulse:
       state==='quiet'?.61:state==='settled'?.88:.79+.12*pulse;
     // One faster clock for disc, lens and motes; frame/pulse budgets unchanged.
-    const pose=motion?animator.advance(seconds,motion,reduced):null;
+    const pose=motion?animator.advance(seconds,motion,reduced,hover):null;
     flowUniforms.time.value=pose?pose.phase:1.5*t;
     flowUniforms.inwardPhase.value=pose?pose.inwardPhase:0;
     flowUniforms.energy.value=clamp((pose?pose.energy:next)*intensity,.24,1.18);
     flowUniforms.wave.value=pose?pose.wave:state==='listening'&&!reduced?Math.pow((1-Math.cos(t*2.4))*.5,5)*.30:0;
+    // Translate the entire visible optical system by only a few pixels
+    // inside the existing shaped carrier. The sphere, disc and lens stay together.
+    scene.position.x=pose?pose.offsetX:0;
+    scene.position.y=ball.position.y*(1-oblate)+(pose?pose.offsetY:0);
     axis.rotation.z=pose?pose.roll:roll;
     flowUniforms.inclination.value=pose?pose.inclination:inclination;
     diskGroup.rotation.x=-flowUniforms.inclination.value;

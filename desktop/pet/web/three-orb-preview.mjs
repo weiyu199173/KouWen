@@ -2,14 +2,14 @@
 // If the verified hardware context cannot be used, release it before
 // starting the original WebP/Canvas renderer on a fresh canvas, not both.
 import {makeOrbScene} from './three-orb-scene.mjs';
-import {localGpuClass,frameBudget,rasterBudget,readOrbMotion,motionFrameState,createOrbMotionDemo} from './three-orb-controls.mjs';
+import {localGpuClass,frameBudget,rasterBudget,readOrbMotion,motionFrameState,createOrbMotionDemo,localOrbHover} from './three-orb-controls.mjs';
 export function initializeThreeOrbPreview(metrics,restoreLayer){
 const orb=document.getElementById('summon');
 const canvas=document.getElementById('reference-canvas');
 const demoRequested=document.documentElement.dataset.orbMotionDemo==='true';
 const demoLabel=demoRequested?document.getElementById('orb-motion-demo-label'):null;
 const demo=demoLabel?createOrbMotionDemo():null;
-let demoFact=null;
+let demoFact=null,hover=null;
 const motion=matchMedia('(prefers-reduced-motion: reduce)'),contrast=matchMedia('(forced-colors: active)');
 let gl=null,renderer=null,scene=null,attempted=false,retired=false,initializing=false,pageAway=false;
 let timer=0,raf=0,last=-Infinity,interactUntil=0,first=true,lastSize='';
@@ -40,7 +40,7 @@ function schedule(immediate=false){
   if(immediate&&timer){clearTimeout(timer);timer=0;}
   if(raf||timer)return;
   const now=performance.now(),body=document.body.dataset,state=motionFrameState(demo?demoFact?.mode||'standby':readOrbMotion(body).mode);
-  const active=orb.dataset.drag==='dragging'||now<interactUntil;
+  const active=orb.dataset.drag==='dragging'||hover?.active===true||now<interactUntil;
   const step=frameBudget(state,active,reduce());
   if(!immediate&&!step)return;
   const delay=immediate?Math.max(0,last+Math.max(16,step)-now):Math.max(0,last+step-now);
@@ -64,7 +64,7 @@ function draw(t){
   const input=Number(body.appearanceIntensity||100)/100;
   const intensity=Number.isFinite(input)?Math.min(1.45,Math.max(.35,input)):1;
   try{
-    scene.update({seconds:t/1000,state,motion:fact,intensity,reduced:reduce(),ratio:pixelRatio});
+    scene.update({seconds:t/1000,state,motion:fact,hover:orb.dataset.drag==='dragging'?null:hover,intensity,reduced:reduce(),ratio:pixelRatio});
     renderer.render(scene.scene,scene.camera);
     if(gl.isContextLost()||(first&&gl.getError()!==gl.NO_ERROR))throw Error('render');
   }catch{fallback('unknown');return;}
@@ -96,7 +96,7 @@ function change(){
   if(retired)return;
   if(contrast.matches){fallback('unknown');return;}
   if(!drawable()){
-    stop();
+    hover=null;stop();
     if(contrast.matches||document.body.dataset.positioned==='true'){canvas.hidden=true;delete orb.dataset.referencePose;}
     return;
   }
@@ -108,10 +108,27 @@ if(orb&&canvas&&metrics&&(!demoRequested||demo)){
   new MutationObserver(change).observe(document.body,{attributes:true,attributeFilter:['data-orb-motion','data-orb-motion-transition','data-orb-motion-completion','data-positioned','data-appearance-reduce','data-appearance-intensity']});
   new MutationObserver(change).observe(orb,{attributes:true,attributeFilter:['data-visual-pose','data-drag']});
   orb.addEventListener('click',e=>{if(e.isTrusted){interactUntil=performance.now()+700;schedule(true);}});
+  // The only proximity hint is a trusted mouse entering/moving within
+  // this already hit-testable native orb. Never sample outside, alter
+  // the hit shape, consume events or add a new animation loop.
+  const track=e=>{
+    if(e.isTrusted!==true||e.isPrimary===false||e.pointerType!=='mouse')return;
+    const was=hover?.active===true;
+    const captured=typeof orb.hasPointerCapture==='function'&&orb.hasPointerCapture(e.pointerId);
+    hover=localOrbHover(orb.getBoundingClientRect(),e,orb.dataset.drag==='dragging'||captured);
+    if(Boolean(hover)!==was)schedule(true);
+  };
+  const leave=e=>{if(e.isTrusted&&hover){hover=null;schedule(true);}};
+  orb.addEventListener('pointerenter',track,{passive:true});
+  orb.addEventListener('pointermove',track,{passive:true});
+  orb.addEventListener('pointerleave',leave,{passive:true});
+  orb.addEventListener('pointercancel',leave,{passive:true});
+  window.addEventListener('blur',()=>{if(hover){hover=null;schedule(true);}});
+
   for(const m of [motion,contrast])m.addEventListener('change',change);
   window.addEventListener('resize',change,{passive:true});
   document.addEventListener('visibilitychange',change);
-  window.addEventListener('pagehide',()=>{pageAway=true;stop();});
+  window.addEventListener('pagehide',()=>{pageAway=true;hover=null;stop();});
   window.addEventListener('pageshow',()=>{pageAway=false;change();});
   if(contrast.matches)fallback('unknown');else void start();
 }else fallback('unknown');

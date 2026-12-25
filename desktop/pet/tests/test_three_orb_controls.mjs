@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {classifyRenderer,localGpuClass,rasterBudget,frameBudget,readOrbMotion,motionFrameState,createOrbMotionAnimator,createOrbMotionDemo} from '../web/three-orb-controls.mjs';
+import {classifyRenderer,localGpuClass,rasterBudget,frameBudget,readOrbMotion,motionFrameState,createOrbMotionAnimator,createOrbMotionDemo,localOrbHover} from '../web/three-orb-controls.mjs';
 import {orbVisualState,makeOrbScene} from '../web/three-orb-scene.mjs';
 test('fixed local hardware classification never identifies soft and unknown as hardware',()=>{
   assert.equal(classifyRenderer('ANGLE (Intel, Mesa Intel HD Graphics 6000)'), 'hardware');
@@ -118,7 +118,10 @@ test('actual exact offline Three scene geometry and depth ordering', {skip:!proc
   const lp=lens.geometry.attributes.position.array,ys=Array.from(lp).filter((_,i)=>i%3===1);
   assert.ok(Math.min(...ys)<-1.1&&Math.max(...ys)>1.2);
   assert.equal(disc.geometry.parameters.widthSegments,32);
-  assert.match(disc.material.vertexShader,/p.z\+=inner/);
+  assert.match(disc.material.vertexShader,/p.z\+=discHeight\(p.xy\)/);
+  assert.match(motes.material.vertexShader,/bend=discHeight\(p\)/);
+  const taper=x=>Math.exp(-(((x-1.23)/.48)**2))*(1-Math.max(0,Math.min(1,(x-1.75)/.77))**2);
+  assert.ok(taper(1.23)>taper(2.3)*10);
   assert.ok(lens.geometry.attributes.position.array.every((v,i)=>i%3!==2||v===0));
   assert.ok(lens.localToWorld(new T.Vector3()).z<disc.localToWorld(new T.Vector3()).z);
   // Logical measured preview size; projected geometry, not a GTK
@@ -240,12 +243,12 @@ test('motion serial, one completion accent, bounded phase and reduced-motion fre
   const a=createOrbMotionAnimator(),fact=(mode,transition,completion=0)=>({mode,transition,completion});
   const first=a.advance(1,fact('standby',1));
   const listen=a.advance(1.05,fact('listening',2));
-  assert.ok(listen.roll<first.roll&&listen.roll>Math.PI*10/180);
-  assert.ok(listen.inclination<first.inclination&&listen.inclination>Math.PI*69/180);
+  assert.ok(listen.roll<first.roll&&listen.roll>Math.PI*3/180);
+  assert.ok(listen.inclination<first.inclination&&listen.inclination>Math.PI*63/180);
   assert.ok(listen.phase>first.phase&&listen.phase-first.phase<.12);
   const large=a.advance(99,fact('listening',2));assert.ok(large.phase-listen.phase<.30);
   const still=a.advance(99.1,fact('listening',2),true);assert.equal(still.phase,large.phase);
-  assert.equal(still.inclination,Math.PI*69/180);
+  assert.equal(still.inclination,Math.PI*63/180);
   const resume=a.advance(99.15,fact('thinking',3));assert.ok(resume.phase>still.phase&&resume.phase-still.phase<.2);assert.ok(resume.inwardPhase>still.inwardPhase);
   a.advance(99.2,fact('complete',4,1));
   assert.ok(a.advance(99.3,fact('complete',4,1)).completionAccent>0);
@@ -265,10 +268,10 @@ test('motion serial, one completion accent, bounded phase and reduced-motion fre
 test('one actual Three axis, lens inclination and time ease together',{skip:!process.env.KOUWEN_THREE_QA_MODULE_DIR},async()=>{
   const T=await import(pathToFileURL(path.join(process.env.KOUWEN_THREE_QA_MODULE_DIR,'three.module.min.js')).href);
   const s=makeOrbScene(T),axis=s.scene.children[1],lens=axis.children[0],group=axis.children[1],disc=group.children[0],motes=group.children[1];
-  const step=(seconds,mode,transition,completion=0)=>s.update({seconds,state:'standby',motion:{mode,transition,completion}});
+  const step=(seconds,mode,transition,completion=0,hover=null)=>s.update({seconds,state:'standby',motion:{mode,transition,completion},hover});
   step(1,'standby',1);
   const base=axis.rotation.z,inc=disc.material.uniforms.inclination.value;
-  step(1.05,'listening',2);assert.ok(axis.rotation.z<base);assert.ok(axis.rotation.z>Math.PI*10/180);
+  step(1.05,'listening',2);assert.ok(axis.rotation.z<base);assert.ok(axis.rotation.z>Math.PI*3/180);
   assert.ok(disc.material.uniforms.inclination.value<inc);assert.equal(group.rotation.x,-disc.material.uniforms.inclination.value);
   assert.equal(lens.material.uniforms.inclination,disc.material.uniforms.inclination);
   assert.match(lens.material.vertexShader,/minor=cos\(inclination\)/);
@@ -285,12 +288,19 @@ test('one actual Three axis, lens inclination and time ease together',{skip:!pro
   let now=1.15,serial=4;
   for(const mode of ['standby','listening','waiting','thinking','acting','complete','stopping','failed','uncertain']){
     for(let f=0;f<16;f++){
-      now+=.05;step(now,mode,++serial);
+      now+=.05;step(now,mode,++serial,0,{active:true,x:f%2?1:-1,y:f%2?1:-1});
       s.scene.updateMatrixWorld(true);
       for(let a=0;a<360;a+=12){
-        const q=a*Math.PI/180,p=disc.localToWorld(new T.Vector3(2.58*Math.cos(q),2.58*Math.sin(q),0));
-        const x=p.x*176/(s.camera.right-s.camera.left),y=p.y*139/(s.camera.top-s.camera.bottom);
-        assert.ok(Math.max(0,Math.abs(x)-18)**2+y*y<71*71,mode);
+        const q=a*Math.PI/180;
+        for(const r of [1.005,1.23,1.6,2.1,2.58]){
+          const dx=r*Math.cos(q),dy=r*Math.sin(q),smooth=(lo,hi,v)=>{
+            const f=Math.max(0,Math.min(1,(v-lo)/(hi-lo)));return f*f*(3-2*f);
+          };
+          const fold=Math.exp(-(((r-1.23)/.48)**2))*(1-smooth(1.75,2.52,r))*(.55*smooth(.02,1,dy)-.34*smooth(.02,1,-dy));
+          const p=disc.localToWorld(new T.Vector3(dx,dy,fold));
+          const x=p.x*176/(s.camera.right-s.camera.left),y=p.y*139/(s.camera.top-s.camera.bottom);
+          assert.ok(Math.max(0,Math.abs(x)-18)**2+y*y<71*71,mode);
+        }
       }
     }
   }
@@ -318,4 +328,41 @@ test('explicit local authored animation demo cycles, labels every stage and paus
   assert.match(renderer,/demoRequested=document.documentElement.dataset.orbMotionDemo==='true'/);
   assert.match(renderer,/fact=demo\?demoFact:readOrbMotion\(body\)/);
   assert.doesNotMatch(renderer,/XukongPet\.render|XukongPet\.observeHost|\/api\/command/);
+});
+
+
+test('seeded idle changes posture at irregular low-frequency intervals; motion remains bounded',()=>{
+  const a=createOrbMotionAnimator(),b=createOrbMotionAnimator(),fact={mode:'standby',transition:1,completion:0};
+  const values=[];
+  let prev=-Infinity;
+  for(let i=0;i<=700;i++){
+    const t=i*.05,p=a.advance(t,fact),q=b.advance(t,fact);
+    assert.deepEqual(p,q);assert.ok(p.phase>=prev);prev=p.phase;
+    assert.ok(p.roll>=11*Math.PI/180&&p.roll<=25*Math.PI/180);
+    assert.ok(p.inclination>=71*Math.PI/180&&p.inclination<=81*Math.PI/180);
+    assert.ok(Math.abs(p.offsetX)<=.09&&Math.abs(p.offsetY)<=.09);
+    if(i%60===0)values.push([p.roll,p.inclination].map(x=>Math.round(x*1000)).join(':'));
+  }
+  assert.ok(new Set(values).size>=4,values.join(','));
+});
+test('mouse hover uses only trusted own coordinate event and visibly eases inside scene bounds',()=>{
+  const q={left:10,top:20,right:110,bottom:120};
+  const e={isTrusted:true,isPrimary:true,pointerType:'mouse',clientX:85,clientY:45};
+  const h=localOrbHover(q,e);assert.deepEqual(h,{active:true,x:.5,y:-.5});
+  for(const bad of [{...e,isTrusted:false},{...e,isPrimary:false},{...e,pointerType:'touch'},{...e,clientX:120}])
+    assert.equal(localOrbHover(q,bad),null);
+  assert.equal(localOrbHover(q,e,true),null);
+  const a=createOrbMotionAnimator(),f={mode:'standby',transition:1,completion:0};
+  const p=a.advance(0,f);
+  for(let i=1;i<=12;i++)a.advance(i*.05,f,false,h);
+  const hover=a.advance(.65,f,false,h);
+  assert.ok(hover.roll>p.roll&&hover.offsetX>0&&hover.offsetY>0);
+  assert.ok(hover.offsetX<=.09&&hover.offsetY<=.09);
+  const released=a.advance(.7,f,false,null);assert.ok(released.offsetX<hover.offsetX);
+  const still=a.advance(.8,f,true,h);assert.equal(still.offsetX,0);assert.equal(still.offsetY,0);
+  const src=readFileSync(new URL('../web/three-orb-preview.mjs',import.meta.url),'utf8');
+  assert.match(src,/orb.addEventListener\('pointerenter',track/);
+  assert.match(src,/orb.addEventListener\('pointermove',track/);
+  assert.match(src,/orb.hasPointerCapture\(e.pointerId\)/);
+  assert.doesNotMatch(src,/window.addEventListener\('pointermove'|document.addEventListener\('pointermove'/);
 });
