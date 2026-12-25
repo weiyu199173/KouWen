@@ -8,6 +8,8 @@ Production use is gated behind exact package/route review and user approval.
 """
 import argparse,hashlib,json,os,secrets,stat,subprocess,sys,tempfile,threading,time
 from pathlib import Path
+from contextlib import ExitStack,contextmanager,nullcontext
+import sqlite3
 from desktop.assistant import Assistant
 from desktop.assistant.official_desktop_link import OfficialDesktopLink
 from desktop.assistant.official_appearance import read_official_appearance
@@ -185,6 +187,12 @@ def submit_fixed_text(core,gateway):
         sameOfficialTask=reply,sessionFrameReceived=gateway.session_id is not None,modelPosts=gateway.model_posts,localDiagnostic=getattr(gateway,"diagnostic",None),screen=0,input=0,voice=0),separators=(",",":")),flush=True)
 
 
+@contextmanager
+def _temporary_assistant(voice_preview):
+    with tempfile.TemporaryDirectory(prefix="kw-native-paired-voice-" if voice_preview else "kw-native-paired-text-") as local:
+        yield Assistant(Path(local)/"state.sqlite3")
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--appimage",required=True,type=Path)
@@ -193,6 +201,8 @@ def main():
     mode.add_argument("--confirmed-one-official-text-preview",action="store_true")
     mode.add_argument("--confirmed-one-official-voice-preview",action="store_true",
         help="Experimental one complete direct utterance; separate native raw-audio consent required")
+    p.add_argument("--local-archive",type=Path,
+        help="Explicit private local history retention: new empty directory or exact previously paired archive")
     p.add_argument("--existing-official-app-normally-exited",action="store_true")
     p.add_argument("--submit-once",action="store_true",help="Send only the fixed fictional one-line event-horizon question through the original Host, once")
     p.add_argument("--orb-renderer",choices=("webp","three"),default="webp",help="Explicit experimental visual-only Three renderer; default original WebP")
@@ -221,6 +231,22 @@ def main():
     if not runtime.is_absolute() or runtime.resolve()!=runtime or not runtime.is_dir() or runtime.stat().st_uid!=os.getuid():return 2
     if not os.environ.get("WAYLAND_DISPLAY"):return 2
     data=Path(os.environ.get("XDG_DATA_HOME",str(Path.home()/".local/share")))
+    with ExitStack() as archive_scope:
+        app=nav_profile=None
+        if args.local_archive is not None:
+            # Only this explicit retention option acquires a persistent local
+            # profile. Refuse an unsafe/mismatched archive before starting the
+            # official App, creating any new pairing, or asking for audio.
+            from desktop.assistant.paired_archive import paired_archive
+            nav_profile=capture_desktop_profile(dsh_home)
+            try:app=archive_scope.enter_context(paired_archive(args.local_archive,nav_profile))
+            except (OSError,ValueError,RuntimeError,sqlite3.Error):
+                print("未核实本机私有档案或其原官方档案绑定；本次未启动配对。",file=sys.stderr)
+                return 2
+        return _launch(args,dsh_home,runtime,data,three_plan,app,nav_profile)
+
+
+def _launch(args,dsh_home,runtime,data,three_plan,app,nav_profile):
     workspace=data/"kouwen"/"desktop-text-workspace"
     workspace.mkdir(parents=True,mode=0o700,exist_ok=True)
     if workspace.resolve()!=workspace or workspace.is_symlink() or workspace.stat().st_uid!=os.getuid() or stat.S_IMODE(workspace.stat().st_mode)!=0o700 or any(workspace.iterdir()):return 2
@@ -240,14 +266,17 @@ def main():
         root.rmdir();return 2
     # The owner explicitly confirmed the previous normal app fully exited.
     # Launch the same trusted official AppImage and same existing Home, once.
-    nav_profile=capture_desktop_profile(dsh_home)
+    if app is None:
+        nav_profile=capture_desktop_profile(dsh_home)
+    elif not app._profile_file_current(app.path):
+        root.rmdir();return 2
     process=subprocess.Popen([str(args.appimage),"--ozone-platform=wayland"],env=env,
                 stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
     gateway=OfficialDesktopLink(root,secret,process,voice_preview=args.confirmed_one_official_voice_preview)
     audio_worker=audio_session=audio_source=None
     try:
-        with tempfile.TemporaryDirectory(prefix="kw-native-paired-voice-" if gateway.voice_preview else "kw-native-paired-text-") as local:
-            core=CompanionHost(Assistant(Path(local)/"state.sqlite3"),dsh=gateway,dsh_text_only=True,
+        with (_temporary_assistant(gateway.voice_preview) if app is None else nullcontext(app)) as local:
+            core=CompanionHost(local,dsh=gateway,dsh_text_only=True,
                                canonical_workbench=True,appearance_data_root=data,plain_keyboard=not (args.submit_once or gateway.voice_preview),
                                official_nav_profile=nav_profile)
             if gateway.voice_preview:
