@@ -32,6 +32,39 @@ class ThreeNativePreviewTest(unittest.TestCase):
         with self.assertRaises(ValueError):preview_assets("three")
         with self.assertRaises(ValueError):preview_assets("canvas2d",warmup=3,sample=5)
 
+    def test_expanded_preview_box_fits_original_native_round_hit_and_drag_geometry(self):
+        from desktop.native.linux_overlay import allocated_orb_frame,measured_orb_frame,validated_linux_layout
+        from desktop.native.macos_overlay import hits
+        from desktop.native.x11_pet_shape import spans
+        css=preview_assets("canvas2d")["/three-orb-preview.css"][0].decode()
+        self.assertIn("width:178px;height:142px;min-height:142px",css)
+        self.assertIn("width:176px;height:139px",css)
+        self.assertIn("width:132px;height:109px;min-height:109px",css)
+        self.assertIn("width:min(132px,calc(100vw - 100px))",css)
+        for work,allocation,orb in (((0,28,1440,872),(388,540),(178,142)),
+                                     ((-1600,-320,1600,900),(388,540),(178,142)),
+                                     ((0,0,306,340),(306,340),(132,109)),
+                                     ((0,0,210,320),(210,320),(110,88))):
+            l,t,w,h=work;aw,ah=allocation;ow,oh=orb
+            for x,y in ((l-50,t-50),(l+w+50,t+h+50),(l+w/2,t+h/2)):
+                f=allocated_orb_frame(work,(x,y),orb,allocation)
+                self.assertIsNotNone(f)
+                ol=f.margin_x if f.horizontal=="left" else aw-f.margin_x-ow
+                ot=f.margin_y if f.vertical=="top" else ah-f.margin_y-oh
+                box=[ol,ot,ol+ow,ot+oh]
+                self.assertEqual(measured_orb_frame(work,(x,y),box,f),f)
+                row=dict(w=aw,h=ah,scale=1,areas=[box+[min(ow,oh)/2]],focus=[],placement=17,orb=box)
+                parsed=validated_linux_layout(json.dumps(row),17)
+                self.assertIsNotNone(parsed)
+                areas=parsed[0][2]
+                self.assertTrue(hits(ol+ow/2,ot+oh/2,areas))
+                self.assertFalse(hits(ol,ot,areas))
+                self.assertFalse(hits(1,1,areas))
+                self.assertTrue(spans(areas,1))
+                self.assertIsNone(validated_linux_layout(json.dumps(row),18))
+        # This is the native geometry contract on specified logical boxes,
+        # not a claim that GTK has rendered/placed the revised UI.
+
     def test_wrong_archive_is_never_loaded(self):
         with TemporaryDirectory() as t:
             p=Path(t)/"fake.tgz";p.write_bytes(b"synthetic")

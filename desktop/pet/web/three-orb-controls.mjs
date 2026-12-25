@@ -13,10 +13,10 @@ export function localGpuClass(gl){
 }
 export function frameBudget(state,interacting,reduced){
   if(reduced)return 0;
-  return interacting||state==='active'||state==='listening'?34:84;
+  return interacting||state==='active'||state==='listening'?34:50;
 }
 export function rasterBudget(compact,dpr){
-  const width=compact?112:184,height=Math.round(width*300/380);
+  const width=compact?152:220,height=Math.round(width*300/380);
   const pixelRatio=Number.isFinite(dpr)?Math.min(1.5,Math.max(1,dpr)):1;
   return {width,height,pixelRatio};
 }

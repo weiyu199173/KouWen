@@ -69,3 +69,33 @@ html[data-orb-preview] #panel[data-pet-view=keyboard] #send:disabled{color:#6258
    color:CanvasText!important;text-shadow:none;
  }
 }
+
+/* Native preview only: the complete visible orb fits the deliberately
+   measured summon box, retaining its original rounded hit silhouette. */
+html[data-orb-preview] #summon{
+ width:178px;height:142px;min-height:142px;flex:0 0 auto;border-radius:50%;
+}
+html[data-orb-preview] #reference-canvas{
+ width:176px;height:139px;max-width:100%;top:50%;left:50%;
+ transform:translate(-50%,-50%);
+}
+html[data-orb-preview] #summon .orb-fallback{
+ width:158px;height:133px;
+}
+@media(max-height:350px){
+ html[data-orb-preview] #summon{width:132px;height:109px;min-height:109px}
+ html[data-orb-preview] #reference-canvas{width:132px;height:104px}
+ html[data-orb-preview] #summon .orb-fallback{width:118px;height:98px}
+}
+
+/* Unusually narrow compact carriers keep both original small buttons
+   beside the complete orb; never require a wider transparent hit area. */
+@media(max-width:260px){
+ html[data-orb-preview] #summon{
+   width:min(132px,calc(100vw - 100px));height:auto;min-height:0;aspect-ratio:178/142;
+ }
+ html[data-orb-preview] #reference-canvas{
+   width:100%;height:auto;aspect-ratio:380/300;
+ }
+ html[data-orb-preview] #summon .orb-fallback{width:90%;height:auto}
+}
