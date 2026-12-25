@@ -126,7 +126,7 @@ def preview_controls(source):
 
 def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False,palette="warm",optical_edge=True):
     if renderer not in {"three","canvas2d"} or type(glass_sample) is not bool:raise ValueError("Unknown renderer")
-    if type(palette) is not str or palette not in {"warm","cold"} or renderer!="three" and palette!="warm":
+    if type(palette) is not str or palette not in {"warm","cold","ice"} or renderer!="three" and palette!="warm":
         raise ValueError("Named palette is Three preview only")
     if type(optical_edge) is not bool or renderer!="three" and not optical_edge:
         raise ValueError("Local optical edge is Three preview only")
@@ -241,7 +241,7 @@ def main():
     p.add_argument("--confirmed-read-only-orb-preview",action="store_true")
     p.add_argument("--renderer",required=True,choices=("canvas2d","three"))
     p.add_argument("--three-archive",type=Path)
-    p.add_argument("--palette",choices=("warm","cold"),default="warm",help="Three-only color palette; Canvas2D fallback retains original artwork")
+    p.add_argument("--palette",choices=("warm","cold","ice"),default="warm",help="Three-only color palette; Canvas2D fallback retains original artwork")
     p.add_argument("--optical-edge",action=argparse.BooleanOptionalAction,default=True,
                    help="Three-only subtle local disc-light effect, not actual desktop refraction")
     p.add_argument("--warmup-seconds",type=int,default=0)

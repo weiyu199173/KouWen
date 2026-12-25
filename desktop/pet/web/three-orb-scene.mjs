@@ -120,14 +120,18 @@ DiscSample sampleAccretion(float r,float a){
   // Gold keeps green proportionally high and blue low: on white the
   // translucent flame stays honey/amber instead of rose-pink. Cold maps
   // this SAME temperature field to cyan/blue rather than purple.
-  bool cold=paletteMode>.5;
+  bool cold=paletteMode>.5&&paletteMode<1.5;
+  bool ice=paletteMode>1.5;
   vec3 thermal=blackbody(7400.*tprof*g);
   float tint=clamp(dot(thermal,vec3(.333333)),0.,1.);
   vec3 ember=cold?vec3(.012,.16,.52):vec3(.68,.22,.018);
   vec3 amber=cold?vec3(.035,.43,.95):vec3(1.,.48,.045);
   vec3 warm=cold?mix(vec3(.14,.58,1.),vec3(.33,.84,1.),tint)
                  :mix(vec3(1.,.71,.18),vec3(1.,.86,.36),tint);
-  vec3 whiteHot=cold?mix(vec3(.61,.86,1.),vec3(.94,.99,1.),approach)
+  // Optional ice-blue core keeps the *same warm outer material and
+  // visibility*. Only the previously hot-white light changes hue.
+  vec3 whiteHot=ice?mix(vec3(.20,.48,1.),vec3(.58,.82,1.),approach)
+                     :cold?mix(vec3(.61,.86,1.),vec3(.94,.99,1.),approach)
                      :mix(vec3(1.,.95,.72),vec3(1.,1.,.94),approach);
   vec3 color=mix(ember,amber,clamp(.44+.51*belt+.15*shear,0.,1.));
   color=mix(color,warm,clamp(.72*heat+.22*shear,0.,1.));
@@ -196,7 +200,7 @@ void main(){
   // Only tint the already-covered, locally distorted light. This
   // adds NO standalone opacity or white/blue outer specular circle.
   float tint=bend*.055*pow(.5+.5*sin(3.*phase+1.9),4.);
-  vec3 glancing=paletteMode>.5?vec3(.48,.82,1.):vec3(1.,.87,.43);
+  vec3 glancing=paletteMode>.5&&paletteMode<1.5?vec3(.48,.82,1.):vec3(1.,.87,.43);
   vec3 color=mix(light.color,glancing,tint);
   gl_FragColor=vec4(color,light.alpha*path);
   #include <colorspace_fragment>
@@ -244,7 +248,7 @@ uniform float paletteMode;
 varying float dim;
 varying float moteVisibility;
 void main(){float d=length(gl_PointCoord-.5)*2.;float f=1.-smoothstep(.2,1.,d);
-  vec3 c=paletteMode>.5?mix(vec3(.009,.025,.06),vec3(.27,.69,1.),dim)
+  vec3 c=paletteMode>.5&&paletteMode<1.5?mix(vec3(.009,.025,.06),vec3(.27,.69,1.),dim)
                         :mix(vec3(.04,.022,.004),vec3(.96,.72,.22),dim);
   gl_FragColor=vec4(c,f*(.19+.58*dim)*energy*moteVisibility);
   #include <colorspace_fragment>
@@ -259,7 +263,7 @@ export function orbVisualState(phase,attention){
   return 'standby';
 }
 export function makeOrbScene(THREE,palette='warm',opticalEdge=true){
-  if(!['warm','cold'].includes(palette)||typeof opticalEdge!=='boolean')throw Error('Unknown preview appearance');
+  if(!['warm','cold','ice'].includes(palette)||typeof opticalEdge!=='boolean')throw Error('Unknown preview appearance');
   const scene=new THREE.Scene(), camera=new THREE.OrthographicCamera(-2.81,2.81,2.21,-2.21,.1,20);
   camera.position.set(0,0,8);camera.lookAt(0,0,0);
   const ballGeo=new THREE.SphereGeometry(.99,64,48);
@@ -275,7 +279,7 @@ export function makeOrbScene(THREE,palette='warm',opticalEdge=true){
   // originate from the same shadow center and the same world/roll axis.
   const roll=Math.PI*18/180,inclination=Math.PI*76/180;
   const axis=new THREE.Group();axis.position.copy(ball.position);axis.rotation.z=roll;scene.add(axis);
-  const flowUniforms={time:{value:0},energy:{value:.8},wave:{value:0},inclination:{value:inclination},paletteMode:{value:palette==='cold'?1:0},opticalEdge:{value:opticalEdge?1:0}};
+  const flowUniforms={time:{value:0},energy:{value:.8},wave:{value:0},inclination:{value:inclination},paletteMode:{value:palette==='ice'?2:palette==='cold'?1:0},opticalEdge:{value:opticalEdge?1:0}};
   const lensPos=[],lensUV=[],lensIndex=[],projectedMinor=Math.cos(inclination);
   for(let i=0;i<=96;i++){
     const t=i/96,a=Math.PI*2*t;

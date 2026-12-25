@@ -184,7 +184,18 @@ test('actual exact offline Three scene geometry and depth ordering', {skip:!proc
   assert.match(lens.material.fragmentShader,/clamp\(\.42\+\.60\*innerRidge,0\.,1\.\)/);
   assert.doesNotMatch(lens.material.fragmentShader,/float outerRibbon|float glint|float extra=/);
   assert.match(lens.material.fragmentShader,/vec4\(color,light.alpha\*path\)/);
-  off.dispose();cool.dispose();s.dispose();
+  const icy=makeOrbScene(T,'ice');
+  const icyAxis=icy.scene.children[1],icyLens=icyAxis.children[0],icyDisc=icyAxis.children[1].children[0],icyMotes=icyAxis.children[1].children[1];
+  assert.equal(icyDisc.material.uniforms.paletteMode.value,2);
+  assert.equal(icyDisc.material.uniforms.paletteMode,icyLens.material.uniforms.paletteMode);
+  assert.equal(icyDisc.material.uniforms.paletteMode,icyMotes.material.uniforms.paletteMode);
+  assert.match(icyDisc.material.fragmentShader,/vec3 whiteHot=ice\?mix/);
+  assert.equal(icyDisc.material.fragmentShader,disc.material.fragmentShader);
+  assert.deepEqual(icyDisc.geometry.attributes.position.array,disc.geometry.attributes.position.array);
+  assert.deepEqual(icyLens.geometry.attributes.position.array,lens.geometry.attributes.position.array);
+  assert.equal(icyAxis.rotation.z,axis.rotation.z);
+  assert.equal(icy.scene.scale.y,s.scene.scale.y);
+  icy.dispose();off.dispose();cool.dispose();s.dispose();
 });
 
 
