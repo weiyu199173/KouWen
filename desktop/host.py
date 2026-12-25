@@ -1893,7 +1893,8 @@ class Host:
         if stopped and self._dsh_unknown_stop is task:
             self._dsh_unknown_stop = None
         elif (not stopped and self._continuous_voice is not None
-              and self._continuous_voice.natural_dsh and self._continuous_voice._task is task):
+              and (self._continuous_voice.natural_dsh or self._continuous_voice.official_desktop_voice)
+              and self._continuous_voice._task is task):
             self._dsh_unknown_stop = task
         if stopped and self._task_history_ticket is not None and self._task_history_ticket.task is task:
             task_history.stopped(self.assistant,self._task_history_ticket)

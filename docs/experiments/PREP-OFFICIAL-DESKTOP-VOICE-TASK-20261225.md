@@ -28,3 +28,9 @@ XK_VERIFIED_OFFICIAL_SPEECH_MODULES=<同目录> \
 再独立实际官 Desktop 空白 profile/owned HTTP 测 Preview.5 包加载及模块解析：确认现官方 SpeechToText 与 exact `@deepseek-ai/dsh-speech-to-text-deepseek@0.4.0-alpha.1` 可用，不能自动下载 SenseVoice/启新麦/改原官配置；同官方真实 session/controller events 与唯一原 Host task 闭环，Stop 和 unknown。缺服务/模块一律拒，不另起 SDK 或接新 Key。此次未执行此安装/运行。
 
 正式候选命令（**尚待上述原官装载/Unix/合成真实官 session 核验及本人明确本次原音许可后，主控实际执行**；不是已准真人命令）：复用已登录同一官 AppImage/Home；正常退出旧官实例，安装审定的本地官方 Plugin Manager tarball，`python3 -m desktop.qa.native_official_companion_text --appimage <原官包> --official-dsh-home <同官配置> --existing-official-app-normally-exited --confirmed-one-official-voice-preview`，不加 `--submit-once`。新风险窗无 Key 框，必须本人明确同意、亲自点麦并自由说一句。真实外发成本/延迟/界面需单验。仍未实现连续待命/唤醒、第二句/改口、真实视操或 CORE R7。
+
+### 独立审查后窄修：未知 Stop 不随退出重试
+
+B 在原冻结 197c88abb0cfae5c71258994be1f668fa6b85473 用上述实际原 Host/源/官 ASR 合成夹具复现：已接纳 task 的首次共享 Stop 被拒，source 退役且本机 phase=error，但 `begin_shutdown()` 再次调用同一共享 revoke，原第二次成功，错误地转为 done（1 项红，0.863s；无真实服务/设备）。根因仅原 Host 正常 Natural 判定没有纳入新官 voice。
+
+窄修保留同一 task 对象归属判断，仅将它纳入原 exact unknown-stop marker；自动退出/跨档选择不反复改写该未知结果。明确用户另一次同 task、同 revision Stop 仍可走原始核对，不代替新语句或自动重试。修后新官 voice 2/2（1.617s），与原官 voice 正反和已有 Natural 单/双根 5 Stop 对照联合 9/9（3.524s，无 skip）。仍未证明真官 Desktop/Unix/模型。

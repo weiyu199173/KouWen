@@ -103,6 +103,52 @@ class OfficialVoicePair(unittest.TestCase):
         self.assertEqual(len(self.asr_reports),1);self.assertEqual(self.model_goals,[])
         self.assertTrue(self.session.shutdown_confirmed(3));self.assertIs(self.source.release_known,True)
 
+class OfficialVoiceUnknownStop(OfficialVoicePair):
+    def run_unknown_stop(self,*,shutdown):
+        from desktop.assistant import delegation
+        self.prepare('complete')
+        self.assertTrue(wait(lambda:self.h._dsh_completed is not None,8),self.worker.report())
+        task=self.h._dsh_task
+        self.assertIs(self.session._task,task)
+        original=delegation.revoke
+        calls=[]
+        def shared(app,which):
+            self.assertIs(which,task);calls.append(which)
+            return False if len(calls)==1 else original(app,which)
+        payload=dict(kind='dsh_stop',taskId=task.task_id,revision=task.revision)
+        with patch.object(delegation,'revoke',side_effect=shared):
+            self.assertFalse(self.h.command(payload))
+            self.assertIs(self.h._dsh_unknown_stop,task)
+            self.assertTrue(self.session.shutdown_confirmed(3))
+            self.assertFalse(self.session.view()['listening'])
+            self.assertTrue(self.link._cancel.is_set())
+            self.assertIs(self.h._dsh_task,task)
+            self.assertEqual(self.h.snapshot()['phase'],'error')
+            self.assertIn('未能确认',self.h.snapshot()['detail'])
+            self.assertEqual(calls,[task])
+            if shutdown:
+                self.h.begin_shutdown(wait_for_voice=True)
+                self.assertEqual(calls,[task])
+                self.assertIs(self.h._dsh_task,task)
+                self.assertEqual(self.h.snapshot()['phase'],'error')
+                self.assertIn('未能确认',self.h.snapshot()['detail'])
+            else:
+                # A different explicit user's exact Stop remains allowed,
+                # not a shutdown retry or a new task/wire call.
+                self.assertTrue(self.h.command(payload))
+                self.assertEqual(calls,[task,task])
+                self.assertIsNone(self.h._dsh_unknown_stop)
+                self.assertIsNone(self.h._dsh_task)
+            self.assertEqual(len(self.asr_reports),1)
+            self.assertEqual(len(self.model_goals),1)
+
+    def test_unknown_official_voice_stop_not_replayed_by_shutdown(self):
+        self.run_unknown_stop(shutdown=True)
+
+    def test_unknown_official_voice_stop_different_explicit_retry(self):
+        self.run_unknown_stop(shutdown=False)
+
+
 class OfficialVoiceUnixPair(OfficialVoicePair):
     """Next-stage actual private Unix transport (official session still substitute).
 
