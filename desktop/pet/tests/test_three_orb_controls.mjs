@@ -100,6 +100,13 @@ test('actual exact offline Three scene geometry and depth ordering', {skip:!proc
   assert.equal(materialSource(disc.material.fragmentShader),materialSource(lens.material.fragmentShader));
   assert.match(materialSource(disc.material.fragmentShader),/pow\(rin\s*\/\s*rc,1\.5\)/);
   assert.match(disc.material.fragmentShader,/sampleAccretion\(r,a\)/);
+  // The shared field retains white-hot center and transparent outer
+  // envelope. Warm-only copper lanes shear with that real disc, never
+  // sample a desktop texture or create a second outline.
+  assert.match(disc.material.fragmentShader,/if\(!cold\)\{\s*float outer=smoothstep\(1\.66,1\.96,r\)/);
+  assert.match(disc.material.fragmentShader,/warmLane=outer\*\(\.24\+\.76\*pow\(1\.-shear,2\.3\)\)/);
+  assert.match(disc.material.fragmentShader,/color=mix\(color,copper/);
+  assert.doesNotMatch(disc.material.fragmentShader,/sampler2D|texture\(/);
   assert.match(lens.material.fragmentShader,/sampleAccretion\(r\+\.052\*bend/);
   assert.equal(lens.material.transparent,true);
   assert.equal(lens.material.depthTest,true);

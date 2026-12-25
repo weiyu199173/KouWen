@@ -132,6 +132,18 @@ DiscSample sampleAccretion(float r,float a){
   vec3 color=mix(ember,amber,clamp(.44+.51*belt+.15*shear,0.,1.));
   color=mix(color,warm,clamp(.72*heat+.22*shear,0.,1.));
   color=mix(color,whiteHot,clamp(plasma*.93+heat*.44,0.,1.));
+  // White desktop readability without reading the desktop: preserve the
+  // inner white-hot light, but give the OUTER flowing warm material a
+  // little real amber/copper depth between luminous strata. This follows
+  // the same azimuthal/shearing field and falls away within existing r,
+  // rather than making a dark outline, uniform ring or opaque backdrop.
+  if(!cold){
+    float outer=smoothstep(1.66,1.96,r)*(1.-smoothstep(2.39,2.57,r));
+    float warmLane=outer*(.24+.76*pow(1.-shear,2.3))*(.65+.35*streaks);
+    vec3 copper=mix(vec3(.20,.060,.009),vec3(.40,.155,.022),approach);
+    color=mix(color,copper,clamp(.98*warmLane,0.,1.));
+    alpha+=.39*warmLane*env*energy;
+  }
   return DiscSample(color,clamp(alpha,0.,.99));
 }
 `;
