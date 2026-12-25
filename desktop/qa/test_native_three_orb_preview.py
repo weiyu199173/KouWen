@@ -37,6 +37,8 @@ class ThreeNativePreviewTest(unittest.TestCase):
         self.assertNotIn(b'data-orb-palette',a["/"][0]);self.assertNotIn(b'data-orb-optical-edge',a["/"][0])
         with self.assertRaises(ValueError):preview_assets("canvas2d",palette="cold")
         with self.assertRaises(ValueError):preview_assets("canvas2d",quality="high")
+        with self.assertRaises(ValueError):preview_assets("canvas2d",surface="smooth")
+        with self.assertRaises(ValueError):preview_assets("canvas2d",surface="arbitrary")
         with self.assertRaises(ValueError):preview_assets("canvas2d",quality="invalid")
         with self.assertRaises(ValueError):preview_assets("canvas2d",optical_edge=False)
         with self.assertRaises(ValueError):preview_assets("canvas2d",palette='" onclick="bad')
@@ -148,6 +150,12 @@ class ThreeNativePreviewTest(unittest.TestCase):
         self.assertIn(b'data-orb-quality="high"',high["/"][0])
         self.assertEqual(a["/"][0].replace(b'data-orb-optical-edge="true"',b'data-orb-optical-edge="true" data-orb-quality="high"'),high["/"][0])
         self.assertEqual({k:v for k,v in a.items() if k!="/"},{k:v for k,v in high.items() if k!="/"})
+        smooth=preview_assets("three",p,5,5,surface="smooth")
+        self.assertNotIn(b'data-orb-surface',a["/"][0])
+        self.assertEqual(a["/"][0].replace(b'data-orb-optical-edge="true"',b'data-orb-optical-edge="true" data-orb-surface="smooth"'),smooth["/"][0])
+        self.assertEqual({k:v for k,v in a.items() if k!="/"},{k:v for k,v in smooth.items() if k!="/"})
+        both=preview_assets("three",p,5,5,quality="high",surface="smooth")
+        self.assertEqual(high["/"][0].replace(b'data-orb-quality="high"',b'data-orb-quality="high" data-orb-surface="smooth"'),both["/"][0])
 
     @unittest.skipUnless(os.environ.get("KOUWEN_THREE_QA_ARCHIVE"),"Official local archive not supplied")
     def test_high_quality_metric_exact_owned_loopback_and_no_upshift(self):

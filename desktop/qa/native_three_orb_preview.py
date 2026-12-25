@@ -124,8 +124,10 @@ def preview_controls(source):
     source=source[:i]+"  function command(kind,extra={},hostAck=null){return false;}\n"+source[j:]
     return source
 
-def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False,palette="warm",optical_edge=True,motion_demo=False,quality="balanced"):
+def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False,palette="warm",optical_edge=True,motion_demo=False,quality="balanced",surface="original"):
     if renderer not in {"three","canvas2d"} or type(glass_sample) is not bool:raise ValueError("Unknown renderer")
+    if type(surface) is not str or surface not in {"original","smooth"} or renderer!="three" and surface!="original":
+        raise ValueError("Named surface is Three preview only")
     if type(quality) is not str or quality not in {"balanced","high"} or renderer!="three" and quality!="balanced":
         raise ValueError("Named quality is Three preview only")
     if type(motion_demo) is not bool or motion_demo and renderer!="three":
@@ -166,6 +168,7 @@ def preview_assets(renderer,archive=None,warmup=0,sample=0,glass_sample=False,pa
     html=html.replace(marker,'<link rel="stylesheet" href="/three-orb-preview.css"><script defer src="/orb-preview-metrics.js"></script>'+loader+extra)
     look=f' data-orb-palette="{palette}" data-orb-optical-edge="{str(optical_edge).lower()}"' if renderer=="three" else ''
     if quality=="high":look+=' data-orb-quality="high"'
+    if surface=="smooth":look+=' data-orb-surface="smooth"'
     if motion_demo:
         look+=' data-orb-motion-demo="true"'
         stamp='<span id="small-label" aria-hidden="true">虚空叩问</span>'
@@ -249,8 +252,8 @@ class PreviewHandler(Handler):
         return self.reply(200,{"ok":True})
 
 
-def configure_preview(server,renderer,archive=None,warmup=0,sample=0,palette="warm",optical_edge=True,quality="balanced"):
-    server.orb_resources=preview_assets(renderer,archive,warmup,sample,palette=palette,optical_edge=optical_edge,quality=quality)
+def configure_preview(server,renderer,archive=None,warmup=0,sample=0,palette="warm",optical_edge=True,quality="balanced",surface="original"):
+    server.orb_resources=preview_assets(renderer,archive,warmup,sample,palette=palette,optical_edge=optical_edge,quality=quality,surface=surface)
     server.orb_quality=quality
     server.orb_lock=Lock()
     server.orb_metrics=[]
@@ -266,6 +269,7 @@ def main():
     p.add_argument("--palette",choices=("warm","cold"),default="warm",help="Three-only color palette; Canvas2D fallback retains original artwork")
     p.add_argument("--optical-edge",action=argparse.BooleanOptionalAction,default=True,
                    help="Three-only subtle local disc-light effect, not actual desktop refraction")
+    p.add_argument("--surface",choices=("original","smooth"),default="original",help="Opt-in derivative-filtered fine disc texture; does not increase raster or frame budget")
     p.add_argument("--quality",choices=("balanced","high"),default="balanced",help="Opt-in internal Three raster 1.5x; sustained slow draw cadence may return to balanced")
     p.add_argument("--warmup-seconds",type=int,default=0)
     p.add_argument("--sample-seconds",type=int,default=0)
@@ -280,7 +284,7 @@ def main():
     try:
         # Verify all bytes before native GUI startup. No network or real
         # profiles even when the explicit flag or upstream asset is invalid.
-        assets=preview_assets(args.renderer,args.three_archive,args.warmup_seconds,args.sample_seconds,args.glass_sample,args.palette,args.optical_edge,args.motion_demo,args.quality)
+        assets=preview_assets(args.renderer,args.three_archive,args.warmup_seconds,args.sample_seconds,args.glass_sample,args.palette,args.optical_edge,args.motion_demo,args.quality,args.surface)
         runner=prepare_startup()
     except (OSError,ValueError,RuntimeError,tarfile.TarError,KeyError):
         print("原生外观预览无法安全开启；未启设备或真实任务。",file=sys.stderr)

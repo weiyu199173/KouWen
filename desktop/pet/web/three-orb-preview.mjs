@@ -95,7 +95,8 @@ async function start(){
     renderer=new THREE.WebGLRenderer({canvas,context:gl,alpha:true,antialias:true});
     renderer.setClearColor(0x000000,0);renderer.outputColorSpace=THREE.SRGBColorSpace;
     renderer.shadowMap.enabled=false;
-    scene=makeOrbScene(THREE,document.documentElement.dataset.orbPalette,document.documentElement.dataset.orbOpticalEdge!=='false');schedule(true);
+    scene=makeOrbScene(THREE,document.documentElement.dataset.orbPalette,document.documentElement.dataset.orbOpticalEdge!=='false',
+      document.documentElement.dataset.orbSurface==='smooth'?'smooth':'original');schedule(true);
   }catch{fallback('unknown');}finally{initializing=false;}
 }
 function change(){

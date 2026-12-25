@@ -60,6 +60,32 @@ test('ordinary page remains original renderer; explicit preview alone selects on
   assert.doesNotMatch(preview,/layered-orb\.js['"]+/);
   assert.match(boot,/fallbackStarted=true/);
 });
+test('opt-in smooth disc preserves the original geometry, shared field and frame budget',
+  {skip:!process.env.KOUWEN_THREE_QA_MODULE_DIR},async()=>{
+  const T=await import(pathToFileURL(path.join(process.env.KOUWEN_THREE_QA_MODULE_DIR,'three.module.min.js')).href);
+  const original=makeOrbScene(T,'warm',true,'original'),smooth=makeOrbScene(T,'warm',true,'smooth');
+  function parts(s){const sphere=s.scene.children[0],axis=s.scene.children[1],lens=axis.children[0],disc=axis.children[1].children[0],motes=axis.children[1].children[1];return {sphere,axis,lens,disc,motes};}
+  const a=parts(original),b=parts(smooth);
+  for(const k of ['sphere','lens','disc','motes']){
+    assert.deepEqual(a[k].geometry.attributes.position.array,b[k].geometry.attributes.position.array);
+    assert.equal(a[k].material.vertexShader,b[k].material.vertexShader);
+    assert.equal(a[k].material.fragmentShader,b[k].material.fragmentShader);
+  }
+  assert.equal(a.disc.material.uniforms.surfaceMode.value,0);assert.equal(b.disc.material.uniforms.surfaceMode.value,1);
+  assert.equal(b.disc.material.uniforms.surfaceMode,b.lens.material.uniforms.surfaceMode);
+  assert.equal(b.disc.material.uniforms.surfaceMode,b.motes.material.uniforms.surfaceMode);
+  assert.equal(b.motes.geometry.attributes.position.count,72);
+  assert.match(b.disc.material.fragmentShader,/localBand\(float phase\)[\s\S]*?dFdx\(phase\)/);
+  assert.match(b.disc.material.fragmentShader,/if\(surfaceMode>\.5&&w<\.040\)/);
+  assert.match(b.disc.material.fragmentShader,/mix\(\.24609375,crest,contrastKeep\)/);
+  assert.match(b.motes.material.vertexShader,/if\(surfaceMode>\.5\)gl_PointSize\*=mix\(\.78,\.94,shade\)/);
+  assert.deepEqual(a.sphere.geometry.parameters,b.sphere.geometry.parameters);
+  assert.equal(a.disc.material.uniforms.paletteMode.value,b.disc.material.uniforms.paletteMode.value);
+  assert.throws(()=>makeOrbScene(T,'warm',true,'arbitrary'));
+  for(const s of [original,smooth])s.update({seconds:2,state:'standby',ratio:1});
+  for(const k of ['time','energy','wave','inclination'])assert.equal(a.disc.material.uniforms[k].value,b.disc.material.uniforms[k].value);
+  original.dispose();smooth.dispose();
+});
 test('actual exact offline Three scene geometry and depth ordering', {skip:!process.env.KOUWEN_THREE_QA_MODULE_DIR},async()=>{
   const dir=process.env.KOUWEN_THREE_QA_MODULE_DIR;
   const T=await import(pathToFileURL(path.join(dir,'three.module.min.js')).href);

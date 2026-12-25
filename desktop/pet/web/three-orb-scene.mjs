@@ -59,6 +59,7 @@ uniform float wave;
 uniform float inclination;
 uniform float paletteMode;
 uniform float inwardPhase;
+uniform float surfaceMode;
 ${FLOW_PHASE}
 float hash21(vec2 p) {
     p = fract(p * vec2(234.34, 435.345));
@@ -85,8 +86,21 @@ vec3 blackbody(float T) {
 }
 
 
+// Derivative-aware filtering only in the explicit low-grain study.
+// It attenuates subpixel periodic contrast at the original material
+// sample, not through a screen blur, additional pass or desktop texture.
+float localBand(float phase){
+  return 1.-smoothstep(1.0,3.0,max(abs(dFdx(phase)),abs(dFdy(phase))));
+}
+float noiseBand(vec2 p){
+  return 1.-.84*smoothstep(.70,1.80,max(fwidth(p.x),fwidth(p.y)));
+}
 float strand(float x,float r,float w){
   float a=max(w,fwidth(x)*.69);
+  if(surfaceMode>.5&&w<.040){
+    float b=max(a,fwidth(x)*.96);
+    return exp(-pow((x-r)/b,2.))*a/b;
+  }
   return exp(-pow((x-r)/a,2.));
 }
 struct DiscSample {vec3 color;float alpha;};
@@ -98,22 +112,41 @@ DiscSample sampleAccretion(float r,float a){
   float f=a-time*orbitalRate(r);
   float turns=f/6.2831853;
   float swirl=rc*7.0*.12;
-  float streaks=vnoiseWrapY(vec2(rc*2.8,turns*19.+swirl*3.),19.)*.65+
-                vnoiseWrapY(vec2(rc*1.,turns*9.+swirl*1.5+7.),9.)*.35;
-  float q=r+.024*sin(5.*f+7.*r)+.010*sin(17.*f-8.*r);
+  vec2 n1=vec2(rc*2.8,turns*19.+swirl*3.),n2=vec2(rc*1.,turns*9.+swirl*1.5+7.);
+  float v1=vnoiseWrapY(n1,19.),v2=vnoiseWrapY(n2,9.);
+  float streaks=v1*.65+v2*.35;
+  float coarseQ=sin(5.*f+7.*r),fineQ=17.*f-8.*r,detailQ=sin(fineQ);
+  float q=r+.024*coarseQ+.010*detailQ;
+  if(surfaceMode>.5){
+    streaks=mix(.5,v1,.88*noiseBand(n1))*.65+mix(.5,v2,.96*noiseBand(n2))*.35;
+    q=r+.024*coarseQ+.010*detailQ*.88*localBand(fineQ);
+  }
   float env=smoothstep(1.005,1.13,r)*(1.-smoothstep(2.33,2.57,r));
   float heat=exp(-pow((r-1.28)/.43,2.));
   float belt=exp(-pow((r-1.67)/.62,2.));
   // Same integrated radial phase for every image; a growing phase
   // during thinking moves these existing light contours inward.
-  float shear=.5+.5*sin(89.*q+inwardPhase+4.1*sin(3.*f)+2.2*sin(12.*f));
-  float fine=.5+.5*sin(172.*q+1.7*inwardPhase+8.*f+2.1*sin(5.*f+10.*r));
+  float shearPhase=89.*q+inwardPhase+4.1*sin(3.*f)+2.2*sin(12.*f);
+  float finePhase=172.*q+1.7*inwardPhase+8.*f+2.1*sin(5.*f+10.*r);
+  float shear=.5+.5*sin(shearPhase);
+  float fine=.5+.5*sin(finePhase);
+  float rawShear=shear,contrastKeep=1.;
+  if(surfaceMode>.5){
+    contrastKeep=.84*localBand(shearPhase);
+    shear=mix(.5,shear,contrastKeep);
+    fine=mix(.5,fine,.72*localBand(finePhase));
+  }
+  // Preserve approximate subpixel mean of nonlinear crests/outer
+  // grooves rather than suppressing their total heat or making the
+  // white-background copper lanes disappear.
+  float crest=pow(rawShear,5.);
+  if(surfaceMode>.5)crest=mix(.24609375,crest,contrastKeep);
   float hotSpot=pow(.5+.5*sin(3.*f+8.*r),5.);
   float sweep=.60+.40*pow(.5+.5*sin(2.*f-8.*r),3.);
   float hot=clamp(.97*strand(q,1.135,.056)+.83*strand(q,1.33,.078)
        +.67*strand(q,1.57,.069)+.42*strand(q,1.86,.045),0.,1.);
   float thin=.36*strand(q,1.99,.031)+.26*strand(q,2.21,.029)+.16*strand(q,2.39,.018);
-  float plasma=clamp(hot*(.68+.31*sweep+.30*hotSpot)+thin+.22*pow(shear,5.)*belt,0.,1.);
+  float plasma=clamp(hot*(.68+.31*sweep+.30*hotSpot)+thin+.22*crest*belt,0.,1.);
   float echo=wave*strand(r,2.31+.20*(1.-wave),.025);
   float dense=clamp(.15+.57*heat+.26*belt+.13*shear*belt+.07*fine*belt+.10*streaks*belt,0.,1.);
   // Approximate gas direction projected through the one actual
@@ -151,6 +184,7 @@ DiscSample sampleAccretion(float r,float a){
   if(!cold){
     float outer=smoothstep(1.66,1.96,r)*(1.-smoothstep(2.39,2.57,r));
     float warmLane=outer*(.24+.76*pow(1.-shear,2.3))*(.65+.35*streaks);
+    if(surfaceMode>.5)warmLane=outer*(.24+.76*mix(.35,pow(1.-rawShear,2.3),contrastKeep))*(.65+.35*streaks);
     vec3 copper=mix(vec3(.18,.052,.007),vec3(.36,.139,.019),approach);
     color=mix(color,copper,clamp(.98*warmLane,0.,1.));
     alpha+=.39*warmLane*env*energy;
@@ -160,6 +194,7 @@ DiscSample sampleAccretion(float r,float a){
     float rear=smoothstep(.04,.95,sin(a));
     float lip=exp(-pow((r-1.075)/.15,2.));
     float groove=pow(1.-shear,3.)*belt;
+    if(surfaceMode>.5)groove=mix(.3125,pow(1.-rawShear,3.),contrastKeep)*belt;
     float depth=1.-(.22*rear*(.55+.45*belt)+.11*lip+.07*groove);
     color*=depth;
   }
@@ -234,6 +269,7 @@ void main(){
 const POINT_VERT = `
 uniform float scale;
 uniform float time;
+uniform float surfaceMode;
 varying float dim;
 varying float moteVisibility;
 attribute float shade;
@@ -266,17 +302,20 @@ void main(){
   float bend=discHeight(p);
   gl_Position=projectionMatrix*modelViewMatrix*vec4(p,height+bend,1.0);
   gl_PointSize=scale*(.7+shade*1.65);
+  if(surfaceMode>.5)gl_PointSize*=mix(.78,.94,shade);
 }
 `;
 const POINT_FRAG = `
 uniform float energy;
 uniform float paletteMode;
+uniform float surfaceMode;
 varying float dim;
 varying float moteVisibility;
 void main(){float d=length(gl_PointCoord-.5)*2.;float f=1.-smoothstep(.2,1.,d);
   vec3 c=paletteMode>.5?mix(vec3(.009,.025,.06),vec3(.27,.69,1.),dim)
                         :mix(vec3(.04,.022,.004),vec3(.96,.72,.22),dim);
   gl_FragColor=vec4(c,f*(.19+.58*dim)*energy*moteVisibility);
+  if(surfaceMode>.5)gl_FragColor.a*=mix(.50,.88,smoothstep(.15,.75,dim));
   #include <colorspace_fragment>
 }`;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -288,8 +327,8 @@ export function orbVisualState(phase,attention){
   if(phase==='done')return 'settled';
   return 'standby';
 }
-export function makeOrbScene(THREE,palette='warm',opticalEdge=true){
-  if(!['warm','cold'].includes(palette)||typeof opticalEdge!=='boolean')throw Error('Unknown preview appearance');
+export function makeOrbScene(THREE,palette='warm',opticalEdge=true,surface='original'){
+  if(!['warm','cold'].includes(palette)||typeof opticalEdge!=='boolean'||!['original','smooth'].includes(surface))throw Error('Unknown preview appearance');
   const scene=new THREE.Scene(), camera=new THREE.OrthographicCamera(-2.81,2.81,2.21,-2.21,.1,20);
   camera.position.set(0,0,8);camera.lookAt(0,0,0);
   const ballGeo=new THREE.SphereGeometry(.99,64,48);
@@ -305,7 +344,7 @@ export function makeOrbScene(THREE,palette='warm',opticalEdge=true){
   // originate from the same shadow center and the same world/roll axis.
   const roll=Math.PI*18/180,inclination=Math.PI*76/180;
   const axis=new THREE.Group();axis.position.copy(ball.position);axis.rotation.z=roll;scene.add(axis);
-  const flowUniforms={time:{value:0},inwardPhase:{value:0},energy:{value:.8},wave:{value:0},inclination:{value:inclination},paletteMode:{value:palette==='cold'?1:0},opticalEdge:{value:opticalEdge?1:0}};
+  const flowUniforms={time:{value:0},inwardPhase:{value:0},energy:{value:.8},wave:{value:0},inclination:{value:inclination},paletteMode:{value:palette==='cold'?1:0},opticalEdge:{value:opticalEdge?1:0},surfaceMode:{value:surface==='smooth'?1:0}};
   const lensPos=[],lensUV=[],lensIndex=[],projectedMinor=Math.cos(inclination);
   for(let i=0;i<=96;i++){
     const t=i/96,a=Math.PI*2*t;
@@ -352,7 +391,7 @@ export function makeOrbScene(THREE,palette='warm',opticalEdge=true){
   moteGeo.setAttribute('shade',new THREE.Float32BufferAttribute(shade,1));
   moteGeo.setAttribute('infall',new THREE.Float32BufferAttribute(infall,1));
   const moteMat=new THREE.ShaderMaterial({vertexShader:POINT_VERT,fragmentShader:POINT_FRAG,
-    uniforms:{scale:{value:1.35},energy:flowUniforms.energy,time:flowUniforms.time,paletteMode:flowUniforms.paletteMode},transparent:true,depthWrite:false,depthTest:true});
+    uniforms:{scale:{value:1.35},energy:flowUniforms.energy,time:flowUniforms.time,paletteMode:flowUniforms.paletteMode,surfaceMode:flowUniforms.surfaceMode},transparent:true,depthWrite:false,depthTest:true});
   const motes=new THREE.Points(moteGeo,moteMat);diskGroup.add(motes);
   const animator=createOrbMotionAnimator();
   function update({seconds,state,motion=null,hover=null,intensity=1,reduced=false,ratio=1}){
