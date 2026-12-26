@@ -77,6 +77,7 @@ class OrdinaryVoiceController:
         self._claimed=False;self._closed=False;self._revision=1
         self._generation=0;self._stage="off";self._preview_result=None;self._preview_job=None;self._seal_identity=None;self._speech_progress="listening";self._speech_issue=None;self._wire_stage=None
         self._listener=self._peer=None
+        self._self_output=None
         self._diagnostic_history=deque(maxlen=48);self._diagnostic_last=None
         self._diagnostic_at=time.monotonic()
 
@@ -131,6 +132,7 @@ class OrdinaryVoiceController:
             source,lease,stage,rev=self._source,self._lease,self._stage,self._revision
             progress,issue,wire=self._speech_progress,self._speech_issue,self._wire_stage
             preview,preview_job=self._preview_result,self._preview_job
+            output=self._self_output
         preview_current=(source is not None and preview_job is not None and source.ordinary_preview_current(preview_job))
         partial=(preview.text if source is not None and type(preview) is _OrdinaryPreview and preview.source is source
                  and source.ordinary_preview_current(preview.job) and progress not in ("transcribing","waiting_host") else None)
@@ -139,7 +141,7 @@ class OrdinaryVoiceController:
             off=source.release_known is True and source.join(0)
             stage="off" if off else "release_unknown" if source.release_known is False else "releasing"
         elif source is not None and stage=="instruction":
-            if d is not None and d.get("gatePending") is True:stage="starting"
+            if d is not None and d.get("gatePending") is True and output is None and d.get("readerStage")!="self_output_tail":stage="starting"
         ready=self._ready_to_capture()
         active=stage in ("starting","instruction","release_unknown")
         local_state={"off":"off","starting":"calibrating","instruction":"listening","releasing":"releasing",
@@ -155,9 +157,13 @@ class OrdinaryVoiceController:
                "too_long":"这段连续语音超过官方普通转写的120秒范围，未提交半句。麦克风继续聆听，停顿后可重新完整表达。",
                "short":"这次声音太短，未提交语句。",
                "source_failed":"麦克风采集已停止，未取得完整结果。可重新点开。",
-               "releasing":"正在关闭麦克风。","release_unknown":"麦克风释放尚未核实，不能重新打开。"}
-        if stage=="instruction":
-            if progress in ("transcribing","waiting_host","waiting_visual"):local_state=progress
+               "releasing":"正在关闭麦克风。","release_unknown":"麦克风释放尚未核实，不能重新打开。",
+               "self_output":"正在朗读，暂停语音识别。","self_output_tail":"朗读结束，等候尾音消失后继续聆听。"}
+        if output is not None:
+            local_state="self_output"
+        elif stage=="instruction":
+            if d is not None and d.get("readerStage")=="self_output_tail":local_state="self_output_tail"
+            elif progress in ("transcribing","waiting_host","waiting_visual"):local_state=progress
             elif preview_current:local_state="previewing"
             elif issue in ("asr_unconfirmed","host_unaccepted","too_long","short"):local_state=issue
             elif d is not None and d.get("readerStage") in ("speech","waiting_tail"):local_state=d["readerStage"]
@@ -167,16 +173,16 @@ class OrdinaryVoiceController:
         # No audio, transcript, file/provider identifiers, goals, or Key.
         observed={}
         if d is not None:
-            for k in ("validFrames","voicedFrames","quietFrames","quietGatePasses","onsets","segments","decodeStarted","decodeAccepted","decodeDeferred","incompleteCount","shortCandidatesSuppressed"):
+            for k in ("validFrames","voicedFrames","quietFrames","quietGatePasses","onsets","segments","decodeStarted","decodeAccepted","decodeDeferred","incompleteCount","shortCandidatesSuppressed","selfOutputDiscarded"):
                 if type(d.get(k)) is int and d[k]>=0:observed[k]=d[k]
             observed.update(gatePending=d.get("gatePending") is True,decodeActive=d.get("decodeActive") is True,
                             readerStage=d.get("readerStage"),retireReason=d.get("retireReason"),captureFailureKind=d.get("captureFailureKind"))
         self._observe_diagnostic(stage,local_state,rev,observed,wire)
         return dict(available=ready or active or stage=="releasing",active=active,stage=stage,captureRevision=rev,
-                    captureOpenAllowed=ready and stage=="off",captureOpenReason="ready" if ready else "unavailable",
+                    captureOpenAllowed=ready and stage=="off" and output is None,captureOpenReason="ready" if ready and output is None else "unavailable",
                     hint=hints[local_state],ordinaryStage=local_state,
                     ordinaryDiagnostic=dict(observed,wireStage=wire),
-                    **({"partial":partial} if type(partial) is str and stage=="instruction" else {}),
+                    **({"partial":partial} if type(partial) is str and stage=="instruction" and output is None else {}),
                     **({"nativeClickToAuthorize":True,
                         "scopeHint":"点击开启麦克风，持续到关麦或退出。完整语段及停顿时临时转写（如服务可用，仅在说完后才可提交任务）发至已配置的官方语音服务，继续说话可能再次上传不同的完整语段，因而可能增加计费；服务可能留存。设备初始缓冲可能含点击前声音。关麦阻断后续上传，已送达不可保证撤回；不授权读屏、文件或电脑操作。"}
                        if self._native_activation is not None else {}))
@@ -220,7 +226,7 @@ class OrdinaryVoiceController:
         with self._lock:
             if self._closed or revision!=self._revision or self._source is not old:return False
             if enabled:
-                if self._lease is not None and not self._lease.is_set():return False
+                if self._self_output is not None or self._lease is not None and not self._lease.is_set():return False
                 self._generation+=1
                 lease=OrdinaryMicLease(self._owner,self._generation,self._transcribe,self._ready_to_capture,
                     preview=self._transcribe_preview if self._native_activation is not None and self._preview_ready() else None)
@@ -347,7 +353,7 @@ class OrdinaryVoiceController:
             # receipt. Remember only the current candidate's disposition.
             still=source.ordinary_preview_current(job)
             with self._lock:
-                if self._source is source and self._lease is lease and not lease.is_set() and still:
+                if self._source is source and self._lease is lease and not lease.is_set() and self._self_output is None and still:
                     self._preview_result=result
                 if self._preview_job is job:self._preview_job=None
 
@@ -383,7 +389,7 @@ class OrdinaryVoiceController:
         r=OrdinaryVoiceReceipt(self,source,source._token,lease.generation,job.epoch,job.ordinal,
                                ref["nonce"],ref["requestId"],ref["goalHash"],text)
         with self._lock:
-            if self._source is not source or self._lease is not lease or lease.is_set():return None
+            if self._source is not source or self._lease is not lease or lease.is_set() or self._self_output is not None:return None
             self._receipt=r;self._claimed=False;self._speech_progress="waiting_host";self._preview_result=None
         if r.current():return r
         with self._lock:
@@ -392,7 +398,7 @@ class OrdinaryVoiceController:
 
     def receipt_current(self,r):
         with self._lock:
-            same=type(r) is OrdinaryVoiceReceipt and r is self._receipt and not self._closed and self._lease is not None and not self._lease.is_set()
+            same=type(r) is OrdinaryVoiceReceipt and r is self._receipt and self._self_output is None and not self._closed and self._lease is not None and not self._lease.is_set()
         # No source or Host callbacks while holding the controller lock.
         return (same and r.source.ordinary_receipt_current(r.token,r.ordinal,r.epoch)
                 and self._pair_current())
@@ -400,7 +406,7 @@ class OrdinaryVoiceController:
     def claim(self,r):
         if not self.receipt_current(r):return False
         with self._lock:
-            if r is not self._receipt or self._claimed or self._closed or self._lease.is_set():return False
+            if r is not self._receipt or self._claimed or self._self_output is not None or self._closed or self._lease.is_set():return False
             self._claimed=True;return True
 
     def _final(self,source,r):
@@ -485,6 +491,61 @@ class OrdinaryVoiceController:
                 if self._peer is peer:self._peer=None
             _remove_owned(gp,gi);_remove_owned(sp,si)
 
+    def begin_self_output(self):
+        """Trusted local player only, exact private gate before first speaker write.
+
+        A mic-off owner stays off. An open authorized original capture keeps
+        its source/lease, but old ASR/partial/receipt and all speaker PCM are
+        fenced before playback. No AEC or voice barge-in is claimed.
+        """
+        if not self._pair_current():return None
+        gate=object()
+        with self._lock:
+            if self._closed or self._self_output is not None:return None
+            source,lease=self._source,self._lease
+            live=source is not None and lease is not None and not lease.is_set()
+            self._self_output=(gate,source if live else None,lease if live else None)
+            self._receipt=None;self._claimed=False;self._deferred_receipt=None
+            self._preview_result=self._preview_job=None
+            self._speech_progress="listening";self._speech_issue=None;self._wire_stage=None
+            old_sockets=(self._listener,self._peer)
+        if live and not source.ordinary_begin_self_output(source._token,lease,gate):
+            with self._lock:
+                if self._self_output is not None and self._self_output[0] is gate:self._self_output=None
+            return None
+        self._clear_seal()
+        for sock in old_sockets:
+            if sock is not None:
+                try:sock.shutdown(socket.SHUT_RDWR)
+                except OSError:pass
+                sock.close()
+        if self.self_output_current(gate):return gate
+        self.end_self_output(gate,True)  # no first speaker write happened
+        return None
+
+    def self_output_current(self,gate):
+        with self._lock:
+            same=gate is not None and not self._closed and self._self_output is not None and self._self_output[0] is gate
+        return same and self._pair_current()
+
+    def end_self_output(self,gate,known_drained):
+        # Unknown player release is not a permission to admit possible echo.
+        if known_drained is not True:return False
+        with self._lock:
+            record=self._self_output
+            if gate is None or record is None or record[0] is not gate or self._closed:return False
+            _,source,lease=record
+            selected=source is not None and self._source is source and self._lease is lease and not lease.is_set()
+        if selected and not source.ordinary_end_self_output(source._token,lease,gate):
+            # A racing source teardown may make the exact old capture no
+            # longer live. It is never automatically reopened.
+            with self._lock:
+                if self._source is source and self._lease is lease and not lease.is_set():return False
+        with self._lock:
+            if self._self_output is not record or self._closed:return False
+            self._self_output=None
+            return True
+
     def task_stopped(self,task=None,confirmed=True,*,preserve_dialogue=False):
         # Original task Stop and explicit mic-off are independent. The
         # trusted independent RootOwner may keep only its already-authorized
@@ -522,7 +583,7 @@ class OrdinaryVoiceController:
 
     def withdraw(self):
         with self._lock:
-            self._closed=True;source,lease=self._source,self._lease
+            self._closed=True;self._self_output=None;source,lease=self._source,self._lease
             if lease is not None:lease.revoke(self._owner)
             self._receipt=None;self._deferred_receipt=None;self._preview_result=self._preview_job=None
         self._close_transport();self._clear_seal()

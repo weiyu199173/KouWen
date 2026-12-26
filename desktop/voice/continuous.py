@@ -223,6 +223,9 @@ class ContinuousSpeechSource:
         self._ordinary_preview_pending=None
         self._ordinary_preview_active=None
         self._ordinary_preview_attempt=None
+        self._ordinary_self_output=None
+        self._ordinary_self_tail=False
+        self._ordinary_self_floor=None
         if self._ordinary_live is not None and not self._ordinary_live.bind(self._ordinary_live_owner,self):
             raise ValueError("ordinary microphone lease reused")
         # Optional local recognition aggregates only. No PCM, ASR text,
@@ -593,6 +596,41 @@ class ContinuousSpeechSource:
         """Trusted explicit click attention; never synthesizes an acoustic hit."""
         return self._attention(source, True)
 
+    def _retire_ordinary_self_input_locked(self):
+        # Exact existing ordinary reader/decoder only. No new source, device,
+        # authority or synthetic acoustic observation.
+        self._epoch+=1
+        self._latest=None;self._sealed=False;self._pending=None
+        self._ordinary_preview_pending=self._ordinary_preview_active=self._ordinary_preview_attempt=None
+        self._reset_quiet=True
+        if self._diagnostic is not None:
+            self._diagnostic["gatePending"]=True
+        self._cond.notify_all()
+
+    def ordinary_begin_self_output(self,token,lease,gate):
+        with self._cond:
+            if (self._ordinary_live is not lease or gate is None or self._ordinary_self_output is not None
+                or not self._awake or not self._current_locked(token)):
+                return False
+            self._ordinary_self_output=gate;self._ordinary_self_tail=False;self._ordinary_self_floor=None
+            self._retire_ordinary_self_input_locked()
+            if self._diagnostic is not None:self._diagnostic["readerStage"]="self_output"
+            return True
+
+    def ordinary_end_self_output(self,token,lease,gate):
+        with self._cond:
+            if (self._ordinary_live is not lease or self._ordinary_self_output is not gate
+                or gate is None or not self._current_locked(token)):return False
+            # Real accepted callback boundary, not an ADC timestamp. Continue
+            # consuming sequence frames (including their converter history);
+            # drop every frame whose FIR support touches that previous queue.
+            floor=self._capture.sequence_boundary(self._scope)
+            if floor is None:return False
+            self._ordinary_self_output=None;self._ordinary_self_tail=True;self._ordinary_self_floor=floor
+            self._retire_ordinary_self_input_locked()
+            if self._diagnostic is not None:self._diagnostic["readerStage"]="self_output_tail"
+            return True
+
     def stop(self, reason="withdrawn"):
         """Immediate local veto. A separate join/release_known proves teardown."""
         if reason not in _REASONS:reason="withdrawn"
@@ -674,7 +712,7 @@ class ContinuousSpeechSource:
                            trim_limit_tail=long) if long else _Utterance()
         ordinary_energy=None
         if self._ordinary_live is not None:
-            from .ordinary_energy import OrdinaryEnergy,STARTUP_FRAMES,TAIL_FRAMES
+            from .ordinary_energy import OrdinaryEnergy,STARTUP_FRAMES,TAIL_FRAMES,rms_dbfs
             ordinary_energy=OrdinaryEnergy()
             segment=_Utterance(max_frames=ORDINARY_CLOUD_MAX_FRAMES,quiet_end=TAIL_FRAMES,trim_limit_tail=True)
         epoch=-1
@@ -739,14 +777,23 @@ class ContinuousSpeechSource:
                     failure_kind="reader_frame_contract"
                     self.stop("capture_failed");break
                 last_frame=now
-                loud=(ordinary_energy.voiced(frame.pcm,active=bool(segment.frames or segment.discard))
-                      if ordinary_energy is not None else voiced_pcm(frame.pcm))
                 with self._signals:
                     with self._cond:
                         if not self._current_locked(self._token):
                             failure_kind=observed_capture_failure()
                             break
                         d=self._diagnostic
+                        if self._ordinary_live is not None and (self._ordinary_self_output is not None or
+                            self._ordinary_self_floor is not None and frame.support_first<=self._ordinary_self_floor):
+                            segment.clear();epoch=self._epoch;reset=True;quiet_gate=0
+                            if d is not None:
+                                d["validFrames"]+=1
+                                d["selfOutputDiscarded"]=d.get("selfOutputDiscarded",0)+1
+                                d["readerStage"]="self_output" if self._ordinary_self_output is not None else "self_output_tail"
+                            continue
+                        loud=(rms_dbfs(frame.pcm)>max(-54.,ordinary_energy.noise_db+12.) if self._ordinary_self_tail and ordinary_energy is not None
+                              else ordinary_energy.voiced(frame.pcm,active=bool(segment.frames or segment.discard))
+                              if ordinary_energy is not None else voiced_pcm(frame.pcm))
                         if d is not None:
                             d["validFrames"]+=1
                             d["voicedFrames"]+=int(loud)
@@ -760,7 +807,13 @@ class ContinuousSpeechSource:
                             quiet_gate=0
                         if reset:
                             if d is not None:d["readerStage"]="waiting_quiet"
-                            if ordinary_energy is not None:
+                            if self._ordinary_live is not None and self._ordinary_self_tail:
+                                # Actual post-drain quiet only. Do not learn
+                                # speaker tail as the room noise floor.
+                                quiet_gate=0 if loud else quiet_gate+1
+                                required=TAIL_FRAMES
+                                if d is not None:d["readerStage"]="self_output_tail"
+                            elif ordinary_energy is not None:
                                 # Explicit native direct mic: arm_sequence has
                                 # already discarded startup backlog. Never
                                 # wait indefinitely for silence in a room.
@@ -773,6 +826,8 @@ class ContinuousSpeechSource:
                             if quiet_gate>=required:
                                 reset=False
                                 self._reset_quiet=False
+                                if self._ordinary_self_tail:
+                                    self._ordinary_self_tail=False;self._ordinary_self_floor=None
                                 if d is not None:
                                     d["gatePending"]=False
                                     d["quietGatePasses"]+=1
@@ -953,26 +1008,26 @@ class ContinuousSpeechSource:
 
     def _ordinary_job_current(self,job):
         with self._cond:
-            return (self._ordinary_live is not None and getattr(self,"_ordinary_live_job",None) is job
+            return (self._ordinary_live is not None and self._ordinary_self_output is None and getattr(self,"_ordinary_live_job",None) is job
                     and type(job) is _Final and not job.standby and self._awake and self._sealed
                     and self._current_locked(self._token,job.ordinal,job.epoch))
 
     def ordinary_preview_current(self,job):
         with self._cond:
-            return (self._ordinary_live is not None and self._ordinary_live.preview is not None
+            return (self._ordinary_live is not None and self._ordinary_self_output is None and self._ordinary_live.preview is not None
                     and type(job) is _Final and self._ordinary_preview_active is job
                     and self._awake and self._current_locked(self._token,job.ordinal,job.epoch))
 
     def ordinary_receipt_current(self,token,ordinal,epoch):
         with self._cond:
-            return (self._ordinary_live is not None and self._awake and self._sealed
+            return (self._ordinary_live is not None and self._ordinary_self_output is None and self._awake and self._sealed
                     and self._current_locked(token,ordinal,epoch))
 
     def ordinary_deferred_accepted(self,token,ordinal,epoch):
         # Only the original still-current full receipt after actual Host
         # admission, never on queue placement.
         with self._cond:
-            if (self._ordinary_live is not None and self._awake and self._sealed
+            if (self._ordinary_live is not None and self._ordinary_self_output is None and self._awake and self._sealed
                     and self._current_locked(token,ordinal,epoch)):
                 if self._diagnostic is not None:self._diagnostic["decodeAccepted"]+=1
                 return True
