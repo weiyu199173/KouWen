@@ -391,7 +391,7 @@ class OfficialNativeDesktopCapability:
         self._product_consent=ProductDesktopConsent(configured)
         from .portal_restore_profile import PortalRestoreProfile
         if type(remember_desktop) is not bool:raise ValueError('exact desktop persistence selection required')
-        self._restore_profile=PortalRestoreProfile.create(app) if remember_desktop else None
+        self._restore_profile=PortalRestoreProfile.create() if remember_desktop else None
         self._make_native=lambda:build_native_full_desktop(app,executable=executable,sha256=sha256,ask_factory=ask_factory,
             review_action=review_action,confirm_once=confirm_once,show_policy_code=show_code,configured=configured,excluded=excluded,track_lease=True,app_catalog_factory=app_catalog if authorize_app_launch is not None else None,product_consent=self._product_consent,restore_profile=self._restore_profile)
         self.native=self._make_native()
