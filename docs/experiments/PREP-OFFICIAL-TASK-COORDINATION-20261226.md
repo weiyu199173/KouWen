@@ -7,6 +7,19 @@ carrier, Host, grants, package, official profile, P7, renderer and main are
 unchanged. No new model, provider, scheduler, Agent, tool, remote surface,
 classification service or automatic package activation.
 
+## Architecture correction
+
+KouWen is the independent personal assistant and the sole owner of user's
+conversation, task identity, memory, authority, and assignment decisions.
+DSH is the selected replaceable execution backend; Freefall is a capability.
+This helper is **only the internal lifecycle of an already assigned DSH
+work item**, not the companion's identity, top-level task router, or a route
+that sends every user message to DSH. The same configured underlying model
+may be used through a separate, explicit model adapter without opening a
+DSH Session or Agent. Only an actual admitted delegation creates or continues
+an official backend Session mapped to that KouWen task. Do not move the
+companion profile or orchestration authority to DSH.
+
 ## What the actual DSH alpha.2 supports
 
 Official release source `22f5e5ba5fe4990824a6d5101e75d752763d9ac0`:
@@ -64,17 +77,19 @@ Official release source `22f5e5ba5fe4990824a6d5101e75d752763d9ac0`:
 
 ## Small integration seam
 
-1. Preserve the one selected live official session and present original
-   user requests, not summaries or commands invented by the Host. The same
-   configured root model decides the semantic relation: continued work,
-   correction or additional independent work. Simple requests stay with the
-   root. Independent work within the same current scope can use original
-   native subagents, optionally the existing Team board when actually
-   enabled. Distinct work requiring other authority uses an explicit new
-   user-approved scope, not a guessed keyword or automatic second root.
-   An active root can receive a new, separately authenticated complete
-   human request as official steer after that ingress exists; the current
-   single request carrier must not fabricate it, and steer is not Stop.
+1. The independent KouWen assistant's explicitly selected main model, with
+   the current local user/task context, decides whether to answer, handle
+   memory, continue, revise or delegate independently; it is not a hidden
+   classifier and does not grant authority. The original Host owns the
+   actual task admission and maps only an admitted work item into an
+   original official backend Session. The DSH Agent interprets its assigned
+   goal and authenticated amendments, and decomposes useful parallel
+   subwork within the delegated scope using its actual native tools. It
+   does not see arbitrary unrelated companion conversation, or create a
+   new top-level task on its own. An active backend root can receive a
+   separately authenticated complete amendment as official steer once that
+   ingress exists; the current single request carrier must not fabricate
+   it, and steer is not Stop.
 2. Call `openOfficialTreeOwner(ctx, root, { current, signal, stopCurrent })`
    only after the exact original carrier selects the already verified
    live root, before its initial prompt. Use a fresh tree or a previous
