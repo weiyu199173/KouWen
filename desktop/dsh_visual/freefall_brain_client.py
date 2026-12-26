@@ -500,4 +500,6 @@ class FreefallDesktopAsk:
             self._closed=True
             self._frames.clear(); self._frame_bytes=0
             self._commands.clear(); self._pending=self._effect=self._new=None
-            self.session.close()
+            detach=getattr(self.session,'finish_native_task',None)
+            if callable(detach):detach(native_known=native_known)
+            else:self.session.close()

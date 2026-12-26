@@ -159,6 +159,35 @@ class FreefallOwnedBrain:
             self._loop.call_soon_threadsafe(apply);return f.result(timeout=.5)
         except (RuntimeError,concurrent.futures.TimeoutError):return False
 
+    def renew_idle_config(self,client,new,source_current):
+        # An original task has settled and the native owner has confirmed its
+        # unbind. Reuse the exact original Hub/Session while renewing the
+        # existing per-task same-recipient credential transport. No old task
+        # authorizes another one, and no model/command is run by this method.
+        from freefall.config import Config
+        if (type(new) is not Config or client is not self._session or client.closed or not _yes(source_current)
+                or not client.session_id or self._closing.is_set() or self._loop is None):return False
+        old=self.config
+        if (new.provider,new.decider,new.stt,new.data_dir)!=(old.provider,old.decider,old.stt,old.data_dir):return False
+        f=concurrent.futures.Future()
+        def renew():
+            try:
+                current=next((x for x in self._hub.sessions if x.id==client.session_id and x.owner),None)
+                if (client is not self._session or client.closed or current is None or current.cfg is not old
+                        or current.current is not None or current.pending or current.list is not None
+                        or current.closing or not _yes(source_current)):
+                    if not f.done():f.set_result(False)
+                    return
+                current.idle()
+                old.key_envs=dict(new.key_envs);old.base_urls=dict(new.base_urls)
+                if not f.done():f.set_result(True)
+            except Exception:
+                if not f.done():f.set_result(False)
+        try:
+            self._loop.call_soon_threadsafe(renew)
+            return f.result(timeout=.5)
+        except (RuntimeError,concurrent.futures.TimeoutError):return False
+
     def close(self):
         self._closing.set()
         if self._session is not None:self._session.close()
@@ -177,7 +206,7 @@ class FreefallSession:
         self.socket=None;self.session_id=None;self.mode=None;self.closed=False;self._seq=0
         self._ordinal=-1;self._frames={};self._pending={};self._seen=set();self._receipt_only=set();self._confirms=set();self._tasks=set()
         self.capabilities=frozenset();self._audio_seq=-1;self._capture='screen';self._target_app=None
-        self._stop_requested=threading.Event();self._stop_lock=threading.Lock()
+        self._stop_requested=threading.Event();self._stop_sent=threading.Event();self._stop_lock=threading.Lock()
         self._partial_voice_started=False;self._partial_voice_task=None;self._partial_final=None;self._partial_final_delivered=False;self._partial_marked=False;self._partial_lock=threading.Lock()
 
     def current_ts(self,absolute_ns):
@@ -447,10 +476,11 @@ class FreefallSession:
             if self.closed or self._stop_requested.is_set():return False
             self._stop_requested.set()
             peer=self.socket
-            if peer is None or not self.session_id:return True
+            if peer is None or not self.session_id:self._stop_sent.set();return True
             def send():
                 try:
                     self._send('computer.input.nack',dict(scope=scope,cmd_ids=[],released=[]),retirement=True)
+                    self._stop_sent.set()
                 except Exception:
                     # Disconnecting the exact former owner invokes original
                     # Session.close/stop. The native receipt remains separate.
@@ -469,6 +499,38 @@ class FreefallSession:
         if not self.closed and self.session_id and not self._stop_requested.is_set():
             self._send('computer.input.nack',dict(scope=scope,cmd_ids=list(self._pending),released=list(released)),retirement=True)
         self._pending.clear();self._receipt_only.clear();self._confirms.clear()
+
+    def renew_after_native_unbind(self,new,source_current):
+        # Only the same native owner (proved by the caller) can reuse this
+        # original session; its queue must really be idle. An old command is
+        # never made live again, including after original NACK/Stop.
+        if self.closed or not _yes(source_current):return False
+        stopping=self._stop_requested.is_set()
+        if stopping and not self._stop_sent.wait(2):return False
+        # The previous original terminal publication can precede the
+        # original planner's final return by a few scheduler turns.
+        end=time.monotonic()+self.brain.config.app_response_timeout_s
+        while _yes(source_current):
+            if self.brain.renew_idle_config(self,new,source_current):break
+            if time.monotonic()>=end:return False
+            time.sleep(.01)
+        else:return False
+        try:
+            while _yes(source_current):
+                try:raw=self.socket.recv(timeout=.02)
+                except TimeoutError:break
+                e=_decode(raw)
+                if e['session']!=self.session_id:return False
+                if e['type'] in ('computer.commands','confirm.request') and not stopping:return False
+        except Exception:return False
+        if not _yes(source_current):return False
+        if not stopping and (self._pending or self._confirms):return False
+        self._pending.clear();self._receipt_only.clear();self._confirms.clear()
+        with self._partial_lock:
+            self._partial_voice_started=False;self._partial_voice_task=None;self._partial_final=None
+            self._partial_final_delivered=False;self._partial_marked=False
+        with self._stop_lock:self._stop_requested.clear();self._stop_sent.clear()
+        return True
 
     def close(self):
         if self.closed:return

@@ -373,6 +373,15 @@ class OfficialNativeDesktopCapability:
         def ask_factory(expected_app,task,stop,current):
             bound=self._active
             if bound is None or expected_app is not self.app or bound[0] is not task:raise PermissionError('foreign desktop Task')
+            if type(link) is OfficialFreefallVisionLink:
+                native=self.native;worker=native._worker;identity=native._release_identity
+                scope=(native,worker,identity,bound[1][1].observe_only)
+                def scope_current():
+                    return (self.native is native and native._worker is worker and worker is not None
+                            and native._release_identity is identity and identity is not None
+                            and native.permission_active() is True and native._release_guard.current(identity)
+                            and self._owner_current() is True)
+                return self.link.bind(expected_app,task,bound[1],scope=scope,scope_current=scope_current).start(stop,current)
             return self.link.bind(expected_app,task,bound[1]).start(stop,current)
         def show_code(code,modal=False):
             bound=self._active
@@ -456,6 +465,7 @@ class OfficialNativeDesktopCapability:
         self._product_consent.revoke()
         with self._factory_lock:native=self.native
         if native is not None:native.close()
+        if self.uses_original_freefall():self.link.close()
     def join(self,timeout=17):return self.native is None or self.native.join(timeout)
     def run(self,app,task,stop,*,progress,origin=None):
         from .full_desktop import DesktopVisualResult
