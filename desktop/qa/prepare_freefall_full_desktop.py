@@ -16,7 +16,8 @@ COMMIT = 'a85dec96ac00fbbd59b36a1f308a3b57c9a1c16a'
 TREE = '6769dd6b904392d29df7d05a279672c158c97f16'
 LOCK = 'a631ee53c23e887882c9739359e6c2b0f86cb98e'
 REPO = Path(__file__).resolve().parents[2]
-PATCH = REPO / 'desktop/native/freefall/full-desktop-drive.patch'
+PATCHES = (REPO / 'desktop/native/freefall/full-desktop-drive.patch',
+           REPO / 'desktop/native/freefall/full-desktop-worker.patch')
 
 
 def main():
@@ -24,6 +25,7 @@ def main():
     cli.add_argument('source', type=Path, help='Existing materialized pinned Freefall Git source')
     cli.add_argument('destination', type=Path, help='New writable scratch path (must not exist)')
     cli.add_argument('--test', action='store_true', help='Compile and run only offline native software tests')
+    cli.add_argument('--build-worker',action='store_true',help='Build the offline native worker executable (does not start it)')
     args = cli.parse_args()
     source, dest = args.source.resolve(), args.destination.resolve()
     try:
@@ -39,8 +41,9 @@ def main():
             archive.seek(0)
             with tarfile.open(fileobj=archive) as tf:
                 tf.extractall(dest, filter='data')
-        subprocess.run(['git','apply','--check',str(PATCH)],cwd=dest,check=True)
-        subprocess.run(['git','apply',str(PATCH)],cwd=dest,check=True)
+        for patch in PATCHES:
+            subprocess.run(['git','apply','--check',str(patch)],cwd=dest,check=True)
+            subprocess.run(['git','apply',str(patch)],cwd=dest,check=True)
         actual_lock = subprocess.check_output(['git','hash-object',str(dest/'clients/Cargo.lock')],text=True).strip()
         if actual_lock != LOCK:
             raise ValueError('Unexpected Cargo.lock change.')
@@ -52,6 +55,9 @@ def main():
             base=['cargo','test','--offline','--locked','--manifest-path',str(dest/'clients/Cargo.toml'),'-p','freefall-linux','--features','pipewire','--lib']
             for pattern in ('desktop_drive::tests','frames::tests','portal::tests','input::tests'):
                 subprocess.run(base+[pattern,'-q'],env=env,check=True)
+            subprocess.run(base[:-1]+['--bin','kouwen-freefall-drive','-q'],env=env,check=True)
+        if args.build_worker:
+            subprocess.run(['cargo','build','--offline','--locked','--release','--manifest-path',str(dest/'clients/Cargo.toml'),'-p','freefall-linux','--features','pipewire','--bin','kouwen-freefall-drive'],check=True)
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         cli.exit(1, f'Preparation did not finish: {exc}\nNo source download or device startup was attempted.\n')
 

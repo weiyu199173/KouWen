@@ -1,0 +1,229 @@
+diff --git a/clients/linux/Cargo.toml b/clients/linux/Cargo.toml
+--- a/clients/linux/Cargo.toml
++++ b/clients/linux/Cargo.toml
+@@ -30,6 +30,14 @@
+ zbus = { version = "=5.13.2", default-features = false, features = ["blocking-api", "async-io"] }
+ pipewire = { version = "=0.9.2", optional = true }
+ serde.workspace = true
++serde_json.workspace = true
+ 
+ [dev-dependencies]
+ serde_json.workspace = true
++
++# KouWen thin native worker: one trusted parent on inherited pipes, not the
++# Freefall Brain/protocol server. Never auto-launched by the library.
++[[bin]]
++name = "kouwen-freefall-drive"
++path = "src/kouwen_drive_main.rs"
++required-features = ["pipewire"]
+diff --git a/clients/linux/src/desktop_drive.rs b/clients/linux/src/desktop_drive.rs
+--- a/clients/linux/src/desktop_drive.rs
++++ b/clients/linux/src/desktop_drive.rs
+@@ -129,17 +129,23 @@
+         if self.retired||self.stop.load(Ordering::Acquire)||self.input.uncertain {return Err("desktop drive retired".into());}
+         self.session.explicit_owner_current()
+     }
++    /// A genuinely new original root task can observe the latest actual
++    /// producer frame of this still-current desktop permission. It cannot
++    /// reset the last physical dispatch PTS or an unknown input outcome.
++    pub fn begin_task(&mut self)->Result<(),String>{self.active()?;self.last=None;Ok(())}
+     /// Native pixels remain entirely local here. Wait for new compositor
+     /// timestamps past the last dispatch AND observation, not cached frames.
+-    pub fn observe_local(&mut self,timeout:Duration)->Result<Observation,String>{
+-        self.active()?;
++    pub fn observe_local(&mut self,timeout:Duration)->Result<Observation,String>{self.observe_local_after(0,timeout)}
++    pub fn observe_local_after(&mut self,not_before:u64,timeout:Duration)->Result<Observation,String>{
++        self.active()?;
++        if not_before>monotonic_ns()? {return Err("desktop pre-observation clock not current".into());}
+         let deadline=Instant::now()+timeout;
+         let old=self.last.unwrap_or(FrameStamp{pts_ns:0,ordinal:0});
+         let frame=loop{
+             if self.stop.load(Ordering::Acquire){return Err("desktop permission withdrawn".into());}
+             let left=deadline.saturating_duration_since(Instant::now());
+             if left.is_zero(){return Err("no fresh producer frame".into());}
+-            match self.frames.wait_after(self.after.max(old.pts_ns),old.ordinal,left.min(Duration::from_millis(50))){
++            match self.frames.wait_after(self.after.max(old.pts_ns).max(not_before),old.ordinal,left.min(Duration::from_millis(50))){
+                 Ok(frame)=>break frame,
+                 Err(err) if err=="no new producer-timestamped desktop frame"=>continue,
+                 Err(err)=>return Err(err),
+@@ -165,6 +171,7 @@
+         if !authority.still_current()||decision.serial!=self.serial||!Arc::ptr_eq(&self.generation,&decision.generation)||self.last!=Some(decision.frame.stamp)||decision.frame.stamp.pts_ns<=self.after{return Err("desktop action does not belong to the current observation".into());}
+         let current=self.frames.latest_stamped()?.ok_or("current desktop frame unavailable")?;
+         if current.stamp.pts_ns>monotonic_ns()?||current.stamp.pts_ns<decision.frame.stamp.pts_ns||current.raw.width!=decision.frame.raw.width||current.raw.height!=decision.frame.raw.height{return Err("desktop clock or geometry changed".into());}
++        if !action.posts_input(){return Err("not a native input action".into());}
+         let events=plan::plan(action,&decision.mapping)?;
+         let ops=input::ops(&events)?;
+         if ops.is_empty()||!InputLedger::validate(&ops)||!authority.admit(decision.frame.stamp,&current,action)||!authority.still_current(){return Err("desktop action not admitted".into());}
+diff --git a/clients/linux/src/kouwen_drive_main.rs b/clients/linux/src/kouwen_drive_main.rs
+new file mode 100644
+--- /dev/null
++++ b/clients/linux/src/kouwen_drive_main.rs
+@@ -0,0 +1,168 @@
++//! Private inherited-pipe native Drive worker. This is not a model, public
++//! RPC server, standalone assistant or synthetic desktop script. The trusted
++//! existing KouWen root owns consent, task, effect journal and model calls.
++#![cfg(target_os="linux")]
++use freefall_linux::{desktop_drive::{Authority, BatchOutcome, DesktopDrive, Observation, Release},frames::{FrameStamp, StampedFrame},pixels};
++use freefall_client_core::{lines::Line,plan::Mapping};
++use serde::Deserialize;
++use serde_json::{Value,json};
++use std::{cell::{Cell,RefCell},io::{self,BufRead,Read,Write},sync::{Arc,atomic::{AtomicBool,Ordering},mpsc::{self,Receiver,RecvTimeoutError}},time::{Duration,Instant}};
++
++const MAX_CONTROL:u64=64*1024;
++#[derive(Deserialize,Debug)]
++#[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
++enum Message{
++    Open{id:u64}, Bind{id:u64,task:String,revision:u64}, Unbind{id:u64,task:String,revision:u64},
++    Observe{id:u64,task:String,revision:u64,after_min_pts_ns:u64}, Act{id:u64,task:String,revision:u64,pts_ns:u64,ordinal:u64,command:String},
++    Review{id:u64,task:String,revision:u64,pts_ns:u64,ordinal:u64,allow:bool},
++    WriteGate{id:u64,task:String,revision:u64,pts_ns:u64,ordinal:u64,allow:bool},
++    Stop,
++}
++#[derive(Clone,PartialEq,Eq)]struct Owner{task:String,revision:u64}
++impl Owner{
++    fn new(task:String,revision:u64)->Option<Self>{
++        (task.len()==32&&task.bytes().all(|c|c.is_ascii_digit()||(b'a'..=b'f').contains(&c))&&revision>0).then_some(Self{task,revision})
++    }
++    fn matches(&self,task:&str,revision:u64)->bool{self.task==task&&self.revision==revision}
++}
++fn read_control<R:BufRead>(r:&mut R)->Option<Message>{
++    let mut line=vec![];
++    let n=r.take(MAX_CONTROL+1).read_until(b'\n',&mut line).ok()?;
++    if n==0||n as u64>MAX_CONTROL||line.last()!=Some(&b'\n'){return None;}
++    serde_json::from_slice(&line).ok()
++}
++fn output(w:&mut impl Write,v:Value,raw:Option<&[u8]>)->io::Result<()>{
++    serde_json::to_writer(&mut *w,&v)?;w.write_all(b"\n")?;
++    if let Some(data)=raw{w.write_all(data)?;}w.flush()
++}
++fn event(w:&mut impl Write,kind:&str,id:u64,owner:Option<&Owner>)->io::Result<()>{
++    output(w,if let Some(o)=owner{json!({"kind":kind,"id":id,"task":o.task,"revision":o.revision})}else{json!({"kind":kind,"id":id})},None)
++}
++fn frame(w:&mut impl Write,kind:&str,id:u64,o:&Owner,map:Mapping,serial:u64,f:&StampedFrame)->io::Result<()>{
++    let rgb=pixels::to_rgb(&f.raw.data,f.raw.width,f.raw.height,f.raw.stride,f.raw.format).map_err(io::Error::other)?;
++    output(w,json!({"kind":kind,"id":id,"task":o.task,"revision":o.revision,"pts_ns":f.stamp.pts_ns,"ordinal":f.stamp.ordinal,"width":f.raw.width,"height":f.raw.height,"geometry":map.region,"serial":serial,"bytes":rgb.len()}),Some(&rgb))
++}
++fn release(w:&mut impl Write,r:Option<Release>,failed_open:bool)->io::Result<()>{
++    output(w,json!({"kind":"closed","opened":r.is_some(),"input_known":!failed_open&&r.is_none_or(|v|v.input_known),"stream_joined":!failed_open&&r.is_none_or(|v|v.stream_joined),"portal_closed":!failed_open&&r.is_none_or(|v|v.portal_closed)}),None)
++}
++fn next(rx:&Receiver<Message>,stop:&AtomicBool)->Option<Message>{
++    loop{
++        if stop.load(Ordering::Acquire){return None;}
++        match rx.recv_timeout(Duration::from_millis(50)){
++            Ok(Message::Stop)=>return None,Ok(m)=>return Some(m),Err(RecvTimeoutError::Timeout)=>continue,Err(_)=>return None,
++        }
++    }
++}
++struct Gate<'a,W:Write>{owner:&'a Owner,id:u64,rx:&'a Receiver<Message>,w:RefCell<&'a mut W>,stop:&'a AtomicBool,map:Mapping,serial:u64,writing:Cell<bool>,last_progress:Cell<Instant>}
++impl<W:Write> Gate<'_,W>{
++    fn answer(&self,stamp:FrameStamp,write:bool)->bool{
++        let m=next(self.rx,self.stop);
++        let row=match (write,m){
++            (false,Some(Message::Review{id,task,revision,pts_ns,ordinal,allow}))|(true,Some(Message::WriteGate{id,task,revision,pts_ns,ordinal,allow}))=>Some((id,task,revision,pts_ns,ordinal,allow)),
++            _=>None,
++        };
++        match row{Some((id,task,revision,pts,ordinal,allow)) if id==self.id&&self.owner.matches(&task,revision)&&pts==stamp.pts_ns&&ordinal==stamp.ordinal=>allow,
++            _=>{self.stop.store(true,Ordering::Release);false}}
++    }
++}
++impl<W:Write> Authority for Gate<'_,W>{
++    fn still_current(&self)->bool{
++        if self.stop.load(Ordering::Acquire){return false;}
++        // Long original Freefall Unicode/chord sequences have no arbitrary
++        // wall-time cap. Content-free native progress makes a missing single
++        // bounded D-Bus reply distinguishable from a healthy multi-write.
++        if self.writing.get() && self.last_progress.get().elapsed()>=Duration::from_secs(1){
++            self.last_progress.set(Instant::now());
++            if event(&mut **self.w.borrow_mut(),"progress",self.id,Some(self.owner)).is_err(){self.stop.store(true,Ordering::Release);return false;}
++        }
++        true
++    }
++    fn admit(&mut self,_decision:FrameStamp,current:&StampedFrame,_action:&Line)->bool{
++        frame(&mut **self.w.borrow_mut(),"review",self.id,self.owner,self.map,self.serial,current).is_ok()&&self.answer(current.stamp,false)
++    }
++    fn begin_native_batch(&mut self,stamp:FrameStamp)->bool{
++        if output(&mut **self.w.borrow_mut(),json!({"kind":"write_gate","id":self.id,"task":self.owner.task,"revision":self.owner.revision,"pts_ns":stamp.pts_ns,"ordinal":stamp.ordinal}),None).is_err(){self.stop.store(true,Ordering::Release);return false;}
++        let granted=self.answer(stamp,true);self.writing.set(granted);self.last_progress.set(Instant::now());granted
++    }
++    fn end_native_batch(&mut self,outcome:BatchOutcome){
++        let state=match outcome{BatchOutcome::NotSent=>"not_sent",BatchOutcome::Submitted=>"submitted",BatchOutcome::Unknown=>"unknown"};
++        self.writing.set(false);
++        if output(&mut **self.w.borrow_mut(),json!({"kind":"effect","id":self.id,"task":self.owner.task,"revision":self.owner.revision,"state":state}),None).is_err(){self.stop.store(true,Ordering::Release);}
++    }
++}
++fn serve<W:Write>(rx:&Receiver<Message>,w:&mut W,stop:Arc<AtomicBool>)->io::Result<()>{
++    output(w,json!({"kind":"ready_for_open","protocol":1}),None)?;
++    let mut drive:Option<DesktopDrive>=None;let mut owner:Option<Owner>=None;
++    let mut observed:Option<Observation>=None;let mut last_id=0;let mut failed_open=false;
++    while let Some(m)=next(rx,&stop){
++        let id=match &m{Message::Open{id}|Message::Bind{id,..}|Message::Unbind{id,..}|Message::Observe{id,..}|Message::Act{id,..}=>*id,_=>break};
++        if id<=last_id{break;}last_id=id;
++        match m{
++            Message::Open{id} if drive.is_none()&&owner.is_none()=>match DesktopDrive::open_gnome(stop.clone()){
++                Ok(d)=>{drive=Some(d);event(w,"opened",id,None)?;},Err(_)=>{failed_open=true;event(w,"open_failed",id,None)?;break;}
++            },
++            Message::Bind{id,task,revision} if drive.is_some()&&owner.is_none()=>{
++                let Some(o)=Owner::new(task,revision)else{break;};if drive.as_mut().unwrap().begin_task().is_err(){break;}observed=None;event(w,"bound",id,Some(&o))?;owner=Some(o);
++            },
++            Message::Unbind{id,task,revision} if owner.as_ref().is_some_and(|o|o.matches(&task,revision))=>{
++                observed=None;event(w,"unbound",id,owner.as_ref())?;owner=None;
++            },
++            Message::Observe{id,task,revision,after_min_pts_ns} if owner.as_ref().is_some_and(|o|o.matches(&task,revision))=>{
++                let Some(d)=drive.as_mut()else{break;};
++                match d.observe_local_after(after_min_pts_ns,Duration::from_secs(5)){
++                    Ok(o)=>{frame(w,"observation",id,owner.as_ref().unwrap(),o.mapping(),o.object_serial(),o.frame())?;observed=Some(o);},
++                    Err(_)=>{observed=None;event(w,"observation_unavailable",id,owner.as_ref())?;if stop.load(Ordering::Acquire){break;}}
++                }
++            },
++            Message::Act{id,task,revision,pts_ns,ordinal,command} if owner.as_ref().is_some_and(|o|o.matches(&task,revision))=>{
++                let (Some(d),Some(o))=(drive.as_mut(),observed.take())else{break;};
++                if o.frame().stamp!=(FrameStamp{pts_ns,ordinal}){break;}
++                let own=owner.as_ref().unwrap();
++                let mut authority=Gate{owner:own,id,rx,w:RefCell::new(&mut *w),stop:&stop,map:o.mapping(),serial:o.object_serial(),writing:Cell::new(false),last_progress:Cell::new(Instant::now())};
++                match d.act(&o,&command,&mut authority){
++                    Ok(sub)=>output(w,json!({"kind":"submitted","id":id,"task":own.task,"revision":own.revision,"after_pts_ns":sub.after_pts_ns}),None)?,
++                    Err(_)=>event(w,"action_not_confirmed",id,Some(own))?,
++                }
++                if stop.load(Ordering::Acquire){break;}
++            },_=>break,
++        }
++    }
++    stop.store(true,Ordering::Release);
++    release(w,drive.map(DesktopDrive::stop_and_release),failed_open)
++}
++fn main(){
++    if std::env::args().skip(1).collect::<Vec<_>>()!=["--stdio"]{std::process::exit(2);}
++    let stop=Arc::new(AtomicBool::new(false));let reader=stop.clone();let(tx,rx)=mpsc::channel();
++    let _=std::thread::spawn(move||{
++        let mut stdin=io::BufReader::new(io::stdin().lock());
++        while let Some(m)=read_control(&mut stdin){
++            if matches!(m,Message::Stop){break;}
++            if tx.send(m).is_err(){break;}
++        }
++        // EOF, malformed frame, or explicit stop all retire the one native grant.
++        reader.store(true,Ordering::Release);let _=tx.send(Message::Stop);
++    });
++    if serve(&rx,&mut io::BufWriter::new(io::stdout().lock()),stop).is_err(){std::process::exit(1);}
++}
++
++#[cfg(test)]mod tests{
++    use super::*;
++    #[test]fn fixed_protocol_rejects_unknown_fields_and_arbitrary_task(){
++        assert!(matches!(read_control(&mut io::Cursor::new(b"{\"kind\":\"open\",\"id\":1}\n")),Some(Message::Open{id:1})));
++        assert!(read_control(&mut io::Cursor::new(b"{\"kind\":\"open\",\"id\":1,\"url\":\"x\"}\n")).is_none());
++        assert!(Owner::new("a".repeat(32),1).is_some());assert!(Owner::new("x".repeat(32),1).is_none());
++    }
++    #[test]fn heartbeat_is_content_free_only_while_native_batch_is_active(){
++        let(_tx,rx)=mpsc::channel();let owner=Owner::new("a".repeat(32),1).unwrap();let stop=AtomicBool::new(false);let mut out=vec![];
++        let gate=Gate{owner:&owner,id:3,rx:&rx,w:RefCell::new(&mut out),stop:&stop,map:Mapping{region:[0.,0.,1.,1.],frame:[1,1]},serial:1,writing:Cell::new(false),last_progress:Cell::new(Instant::now()-Duration::from_secs(2))};
++        assert!(gate.still_current());assert!(gate.w.borrow().is_empty());gate.writing.set(true);assert!(gate.still_current());
++        let value:Value=serde_json::from_slice(gate.w.borrow().as_slice()).unwrap();assert_eq!(value,json!({"kind":"progress","id":3,"task":owner.task,"revision":1}));
++        stop.store(true,Ordering::Release);assert!(!gate.still_current());
++    }
++    #[test]fn no_open_without_explicit_message_and_stop_is_terminal(){
++        let(tx,rx)=mpsc::channel();tx.send(Message::Stop).unwrap();let mut out=vec![];
++        serve(&rx,&mut out,Arc::new(AtomicBool::new(false))).unwrap();
++        let rows:Vec<Value>=String::from_utf8(out).unwrap().lines().map(|v|serde_json::from_str(v).unwrap()).collect();
++        assert_eq!(rows.len(),2);assert_eq!(rows[0]["kind"],"ready_for_open");assert_eq!(rows[1]["opened"],false);
++    }
++}

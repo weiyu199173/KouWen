@@ -1,0 +1,278 @@
+"""GNOME46 local policy metadata for the actual Freefall full-desktop grant.
+
+No screenshot/keyboard/clipboard API in this helper. Before any provider sees
+pixels, real compositor metadata brackets source PTS and masks known sensitive
+windows, native assistant UI, and notification banners locally. This is not a
+claim that all sensitive contents within arbitrary apps can be recognized.
+"""
+from dataclasses import dataclass
+import io
+import json
+import math
+import os
+import re
+import secrets
+import threading
+import time
+
+from .freefall_native import NativeUnavailable, NativeFrame
+from .gnome_scoped import _ProcessPin
+from desktop.native.linux_window_portal_contract import _gi
+
+_NAME='org.kouwen.ScopedWindow1';_PATH='/org/kouwen/ScopedWindow1';_SHELL='org.gnome.Shell'
+_DBUS='org.freedesktop.DBus';_DBUS_PATH='/org/freedesktop/DBus'
+_IDLE='org.gnome.Mutter.IdleMonitor';_IDLE_PATH='/org/gnome/Mutter/IdleMonitor/Core'
+
+
+@dataclass(frozen=True)
+class DesktopPolicySample:
+    epoch:int
+    sampled_ns:int
+    epoch_started_ns:int
+    monitor:tuple
+    masks:tuple
+    focus:int
+    focus_masked:bool
+    focus_rect:tuple|None
+    shell_overview:bool=False
+
+
+def _rect(value, monitor=None):
+    if type(value) is not list or len(value)!=4 or any(type(n) is not int for n in value) or min(value[2:])<=0:
+        raise NativeUnavailable('desktop protection geometry unavailable')
+    r=tuple(value)
+    if monitor and not (monitor[0]<=r[0] and monitor[1]<=r[1] and r[0]+r[2]<=monitor[0]+monitor[2] and r[1]+r[3]<=monitor[1]+monitor[3]):
+        raise NativeUnavailable('desktop protection geometry changed')
+    return r
+
+
+def _sample(value,lo,hi):
+    if type(value) is not dict or set(value)!={'phase','epoch','sampled_us','epoch_started_us','monitor','masks','focus','focus_masked','focus_rect','shell_overview'} or value['phase']!='active':
+        raise NativeUnavailable('desktop protection inactive')
+    epoch,ts,started=value['epoch'],value['sampled_us'],value['epoch_started_us']
+    if (type(epoch) is not int or epoch<=0 or type(ts) is not int or type(started) is not int or not 0<started<=ts or not lo<=ts*1000<=hi
+            or type(value['focus']) is not int or value['focus']<0 or type(value['focus_masked']) is not bool or type(value['shell_overview']) is not bool or type(value['masks']) is not list):
+        raise NativeUnavailable('desktop protection source time unknown')
+    monitor=_rect(value['monitor']);masks=tuple(_rect(r,monitor) for r in value['masks'])
+    focus=_rect(value['focus_rect'],monitor) if value['focus_rect'] is not None else None
+    if bool(value['focus'])!=(focus is not None):raise NativeUnavailable('desktop focus unknown')
+    return DesktopPolicySample(epoch,ts*1000,started*1000,monitor,masks,value['focus'],value['focus_masked'],focus,value['shell_overview'])
+
+
+def _same(a,b):
+    return (a.epoch,a.epoch_started_ns,a.monitor,a.masks,a.focus,a.focus_masked,a.focus_rect,a.shell_overview)==(b.epoch,b.epoch_started_ns,b.monitor,b.masks,b.focus,b.focus_masked,b.focus_rect,b.shell_overview)
+
+
+def _pixel_rect(rect,frame):
+    x,y,w,h=frame.geometry
+    sx,sy=frame.width/w,frame.height/h
+    return (max(0,math.floor((rect[0]-x)*sx)),max(0,math.floor((rect[1]-y)*sy)),
+            min(frame.width,math.ceil((rect[0]+rect[2]-x)*sx)),min(frame.height,math.ceil((rect[1]+rect[3]-y)*sy)))
+
+
+def protect_frame(frame,pre,post):
+    # Same actual protection epoch before AND after the exact producer time;
+    # returning to the same geometry after observed lifecycle cannot revive.
+    if (type(frame) is not NativeFrame or not _same(pre,post) or not pre.epoch_started_ns<=frame.pts_ns<=post.sampled_ns
+            or tuple(frame.geometry)!=pre.monitor or len(frame.rgb)!=frame.width*frame.height*3):return None
+    from PIL import Image,ImageDraw
+    image=Image.frombytes('RGB',(frame.width,frame.height),frame.rgb)
+    draw=ImageDraw.Draw(image)
+    for rect in post.masks:
+        left,top,right,bottom=_pixel_rect(rect,frame)
+        if right>left and bottom>top:draw.rectangle((left,top,right-1,bottom-1),fill=(0,0,0))
+    target=io.BytesIO();image.save(target,format='PNG');return target.getvalue()
+
+
+def _touches(point,rect):return rect[0]<=point[0]<rect[2] and rect[1]<=point[1]<rect[3]
+
+
+def _regions(command,frame,sample):
+    """Local coordinate coverage for canonical Freefall action forms only.
+
+    Native Freefall's actual parser is authoritative; this is just a local
+    privacy/target comparison, not a replacement command planner.
+    """
+    parts=command.split();kind=parts[0].lower() if parts else ''
+    if kind in ('type','press'):
+        if sample.shell_overview and kind=='press' and len(parts)==2 and parts[1].lower() in ('escape','super','esc','win'):
+            return [(0,0,frame.width,frame.height)]
+        if sample.focus==0 or sample.focus_masked or sample.focus_rect is None:return None
+        box=_pixel_rect(sample.focus_rect,frame)
+        return [box]
+    if kind not in ('move','click','rightclick','right_click','double','drag','scroll'):return None
+    n=4 if kind=='drag' else 2
+    if len(parts)<1+n or any(not re.fullmatch(r'-?[0-9]+',p) for p in parts[1:1+n]):return None
+    points=[tuple(map(int,parts[i:i+2])) for i in range(1,n+1,2)]
+    if any(not (0<=x<frame.width and 0<=y<frame.height) for x,y in points):return None
+    masks=[_pixel_rect(m,frame) for m in sample.masks]
+    if any(_touches(p,r) for p in points for r in masks):return None
+    if len(points)==2:
+        # Conservative drag path coverage; never drag through a known protected
+        # area (not a hidden per-step/window count restriction).
+        x1,y1=points[0];x2,y2=points[1];a,b,c,d=min(x1,x2),min(y1,y2),max(x1,x2),max(y1,y2)
+        if any(a<r[2] and c>=r[0] and b<r[3] and d>=r[1] for r in masks):return None
+    return [(max(0,x-28),max(0,y-28),min(frame.width,x+29),min(frame.height,y+29)) for x,y in points]
+
+
+def admit_frame(old,new,command,previous,current):
+    if (type(old) is not NativeFrame or type(new) is not NativeFrame or not _same(previous,current)
+            or old.serial!=new.serial or new.geometry!=old.geometry or tuple(new.geometry)!=current.monitor
+            or new.pts_ns<old.pts_ns or new.pts_ns>current.sampled_ns or (old.width,old.height)!=(new.width,new.height)):
+        return False
+    boxes=_regions(command,new,current)
+    if not boxes:return False
+    # Compare actual target-local pixels; unrelated animations elsewhere do
+    # not force a new model decision. Small cursor/AA differences are allowed.
+    from PIL import Image,ImageChops,ImageStat
+    a,b=(Image.frombytes('RGB',(f.width,f.height),f.rgb) for f in (old,new))
+    for box in boxes:
+        if box[2]<=box[0] or box[3]<=box[1]:return False
+        x,y=(im.crop(box).convert('L').resize((32,32)) for im in (a,b))
+        diff=ImageStat.Stat(ImageChops.difference(x,y)).mean[0]
+        if diff>14:return False
+    return True
+
+
+def _idle_event_interval(lo_ns,hi_ns,idle_ms):
+    # IdleMonitor reports whole milliseconds. Keep the actual roundtrip
+    # uncertainty instead of fabricating a precise physical input timestamp.
+    if type(idle_ms) is not int or idle_ms<0 or hi_ns<lo_ns:return None
+    return lo_ns-idle_ms*1_000_000-1_000_000,hi_ns-idle_ms*1_000_000+1_000_000
+
+
+def _new_idle_event(before,after):
+    return before is not None and after is not None and after[0]>before[1]
+
+
+class GnomeDesktopProtection:
+    """Private unique-peer actual Shell metadata, approved once by owner UI.
+
+    Uses the existing actual Shell process pin, no other app metadata returned,
+    no new screen service. The caller's trusted native UI explains the actual
+    locally displayed authorization code; the user confirms once, not per task.
+    """
+    def __init__(self,address,show_code,*,excluded=()):
+        if (type(address) is not str or not address.startswith('unix:') or ';' in address or not callable(show_code)):raise NativeUnavailable('invalid GNOME policy setup')
+        self.show_code=show_code;self.excluded=tuple(excluded);self._stopped=threading.Event();self._lock=threading.RLock();self._conn=None;self._pin=None;self._peer=None;self._signal=0
+        self._idle_signal=0;self._idle_id=None;self._idle_armed=False;self._idle_early=set();self._idle_before=None;self._idle_ok=False
+        Gio,GLib=_gi();self._Gio,self._GLib=Gio,GLib
+        try:
+            cancel=Gio.Cancellable.new();timer=threading.Timer(1.5,cancel.cancel);timer.daemon=True;timer.start()
+            try:self._conn=Gio.DBusConnection.new_for_address_sync(address,Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT|Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,None,cancel)
+            finally:timer.cancel()
+            self._conn.set_exit_on_close(False)
+            self._peer=self._name(_NAME)
+            if not re.fullmatch(r':[0-9]+\.[0-9]+',self._peer) or self._name(_SHELL)!=self._peer:raise NativeUnavailable('GNOME Shell owner unknown')
+            pid=self._bus('GetConnectionUnixProcessID','(s)',(self._peer,),'(u)')[0]
+            self._pin=_ProcessPin(pid,shell=True)
+            if self._call('GetDesktopPolicyVersion','()',(),'(u)')!=(1,):raise NativeUnavailable('desktop policy helper needs update')
+            self._signal=self._conn.signal_subscribe(self._peer,_NAME,'DesktopPolicyRevoked',_PATH,None,Gio.DBusSignalFlags.NONE,self._revoked)
+            # Actual standard Mutter idle activity service. Its events include
+            # injected virtual input too, so use it ONLY while awaiting a model
+            # and no own input write is active. No keys/coordinates are read.
+            try:
+                if self._name(_IDLE)==self._peer:
+                    self._idle_signal=self._conn.signal_subscribe(self._peer,_IDLE,'WatchFired',_IDLE_PATH,None,Gio.DBusSignalFlags.NONE,self._idle_fired)
+                    self._idle_ok=True
+            except Exception:pass
+        except Exception:
+            self.close();raise
+    def _idle_call(self,method,sig,args,out):
+        Gio,GLib=self._Gio,self._GLib
+        if self._conn is None or self._name(_IDLE)!=self._peer or not self._pin.current():raise NativeUnavailable('idle monitor owner changed')
+        return self._conn.call_sync(self._peer,_IDLE_PATH,_IDLE,method,GLib.Variant(sig,args),GLib.VariantType(out),Gio.DBusCallFlags.NONE,750,None).unpack()
+    def _idle_fired(self,_conn,_sender,_path,_iface,_signal,parameters,*_):
+        try:ident=parameters.unpack()[0]
+        except Exception:return
+        with self._lock:
+            if not self._idle_armed:return
+            if self._idle_id is None:self._idle_early.add(ident)
+            elif ident==self._idle_id:self._stopped.set()
+    def _idle_time(self):
+        lo=time.monotonic_ns();value=self._idle_call('GetIdletime','()',(),'(t)')[0];hi=time.monotonic_ns()
+        return _idle_event_interval(lo,hi,value)
+    def begin_wait(self):
+        # While no native write is possible, a new idle reset is opposing or
+        # otherwise unexplained activity. Stop, never read actual user input.
+        # Does NOT assert physical-device discrimination during native input.
+        with self._lock:
+            if not self._idle_ok or self.withdrawn():return False
+            try:
+                self._idle_before=self._idle_time();self._idle_early.clear();self._idle_id=None;self._idle_armed=True
+                self._idle_id=self._idle_call('AddUserActiveWatch','()',(),'(u)')[0]
+                if type(self._idle_id) is not int or self._idle_id<=0:raise NativeUnavailable('idle activity watch unavailable')
+                if self._idle_id in self._idle_early:self._stopped.set()
+                return True
+            except Exception:
+                self._idle_armed=False;self._idle_id=None;self._idle_ok=False;return False
+    def end_wait(self):
+        with self._lock:
+            if not self._idle_armed:return
+            ident=self._idle_id
+            try:
+                if _new_idle_event(self._idle_before,self._idle_time()):self._stopped.set()
+            except Exception:
+                # Lost observation is not proof a physical user did anything.
+                # Require a new explicit grant rather than operate uncertain.
+                self._stopped.set()
+            self._idle_armed=False;self._idle_id=None;self._idle_early.clear()
+            try:
+                if ident is not None:self._idle_call('RemoveWatch','(u)',(ident,),'()')
+            except Exception:pass # one-shot may already have fired; never adopt old watch
+    def takeover_wait_supported(self):return self._idle_ok
+    def _revoked(self,*args):self._stopped.set()
+    def _bus(self,method,sig,args,out):
+        Gio,GLib=self._Gio,self._GLib
+        return self._conn.call_sync(_DBUS,_DBUS_PATH,_DBUS,method,GLib.Variant(sig,args),GLib.VariantType(out),Gio.DBusCallFlags.NONE,750,None).unpack()
+    def _name(self,name):return self._bus('GetNameOwner','(s)',(name,),'(s)')[0]
+    def _call(self,method,sig,args,out):
+        with self._lock:
+            if self._conn is None or self._pin is None or not self._pin.current() or self._name(_NAME)!=self._peer or self._name(_SHELL)!=self._peer:raise NativeUnavailable('GNOME policy owner changed')
+            Gio,GLib=self._Gio,self._GLib
+            result=self._conn.call_sync(self._peer,_PATH,_NAME,method,GLib.Variant(sig,args),GLib.VariantType(out),Gio.DBusCallFlags.NONE,1000,None).unpack()
+            if not self._pin.current():raise NativeUnavailable('GNOME policy owner changed')
+            return result
+    def _state(self):
+        lo=time.monotonic_ns();value=self._call('DesktopPolicyState','()',(),'(s)')[0];hi=time.monotonic_ns()
+        if type(value) is not str or len(value)>128*1024:raise NativeUnavailable('GNOME policy metadata unknown')
+        return json.loads(value),lo,hi
+    def authorize_once(self,current):
+        code=secrets.token_hex(3).upper()
+        if not current() or self._call('RequestDesktopPolicy','(sas)',(code,list(self.excluded)),'(b)')!=(True,):return False
+        if self.show_code(code) is not True:return False
+        until=time.monotonic()+120  # original system chooser / initial approval only
+        while current() and not self.withdrawn() and time.monotonic()<until:
+            row,lo,hi=self._state();phase=row.get('phase')
+            if phase=='active':_sample(row,lo,hi);return True
+            if phase not in ('pending','unavailable'):return False
+            time.sleep(.1)
+        return False
+    def withdrawn(self):return self._stopped.is_set()
+    def sample(self):
+        # Real Shell overview/modal transition may briefly make its protected
+        # geometry unavailable. Wait for actual stable metadata, never send an
+        # old frame or retry any previous physical input.
+        deadline=time.monotonic()+2
+        while not self.withdrawn():
+            row,lo,hi=self._state()
+            if row.get('phase')!='unavailable':return _sample(row,lo,hi)
+            if time.monotonic()>=deadline:break
+            time.sleep(.05)
+        raise NativeUnavailable('desktop protection withdrawn or temporarily unavailable')
+    def protect(self,frame,pre,post):return protect_frame(frame,pre,post)
+    def admit(self,old,new,command,previous):return not self.withdrawn() and admit_frame(old,new,command,previous,self.sample())
+    def close(self):
+        self.end_wait();self._stopped.set();known=False
+        with self._lock:
+            try:
+                if self._conn is not None and self._pin is not None:known=self._call('StopDesktopPolicy','()',(),'(b)')==(True,)
+            except Exception:pass
+            try:
+                if self._conn is not None:
+                    if self._signal:self._conn.signal_unsubscribe(self._signal)
+                    if self._idle_signal:self._conn.signal_unsubscribe(self._idle_signal)
+                    self._conn.close_sync(None);self._conn=None
+            except Exception:known=False
+            if self._pin:self._pin.close();self._pin=None
+        return known

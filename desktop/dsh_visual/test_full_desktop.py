@@ -1,0 +1,128 @@
+"""Actual original task owner, SQLite receipt and private Python pipe client.
+All visual/device data below are fictional test peer bytes. No real compositor,
+D-Bus, device, provider API, user data, process or desktop is used.
+"""
+import hashlib,io,os,sqlite3,tempfile,threading,time,unittest
+from pathlib import Path
+from PIL import Image
+from desktop.assistant import Assistant,delegation
+from desktop.native.linux_qa_pointer_release import QAPointerRelease
+from .desktop_policy import DesktopPolicySample,protect_frame,admit_frame,_idle_event_interval,_new_idle_event
+from .freefall_native import NativeFrame,NativeFreefallWorker
+from .full_desktop import NativeDesktopCapability,DesktopDecision
+
+# Fixture peer only, never in released native executable or launcher. Its
+# dynamically requested actions and independently timed fictional frames
+# exercise the actual inherited-pipe client and original durable admission.
+PEER=r'''#!/usr/bin/python3
+import sys,time,json
+out=sys.stdout.buffer
+n=0;color=20;task=None;unknown=UNKNOWN
+
+def emit(msg,rgb=None):
+ out.write(json.dumps(msg,separators=(',',':')).encode()+b'\n')
+ if rgb is not None:out.write(rgb)
+ out.flush()
+def receive():return json.loads(sys.stdin.buffer.readline())
+def frame(kind,q):
+ global n
+ n+=1;pts=time.monotonic_ns();r=bytes([color,100,120])*2000
+ # Fixed protected top-left region in fictional RGB fixture, not a fixed task.
+ emit(dict(kind=kind,id=q['id'],task=q['task'],revision=q['revision'],serial=17,pts_ns=pts,ordinal=n,width=50,height=40,geometry=[0,0,50,40],bytes=len(r)),r);return pts,n
+emit({'kind':'ready_for_open','protocol':1})
+opened=False
+while True:
+ q=receive();kind=q['kind'];ident=q.get('id')
+ if kind=='stop':emit(dict(kind='closed',opened=opened,input_known=not unknown,stream_joined=True,portal_closed=True));break
+ if kind=='open':opened=True;emit(dict(kind='opened',id=ident));continue
+ base=dict(id=ident,task=q['task'],revision=q['revision'])
+ if kind=='bind':task=q['task'];emit(dict(kind='bound',**base))
+ elif kind=='unbind':task=None;emit(dict(kind='unbound',**base))
+ elif kind=='observe':frame('observation',q)
+ elif kind=='act':
+  pts,ordinal=frame('review',q);r=receive()
+  if r['kind']=='stop':emit(dict(kind='closed',opened=True,input_known=True,stream_joined=True,portal_closed=True));break
+  assert r['kind']=='review' and r['pts_ns']==pts and r['ordinal']==ordinal
+  if not r['allow']:emit(dict(kind='action_not_confirmed',**base));continue
+  emit(dict(kind='write_gate',pts_ns=pts,ordinal=ordinal,**base));ack=receive()
+  if ack['kind']=='stop':emit(dict(kind='closed',opened=True,input_known=True,stream_joined=True,portal_closed=True));break
+  assert ack['kind']=='write_gate' and ack['pts_ns']==pts and ack['ordinal']==ordinal
+  if not ack['allow']:emit(dict(kind='action_not_confirmed',**base));continue
+  if unknown:emit(dict(kind='effect',state='unknown',**base));emit(dict(kind='action_not_confirmed',**base));continue
+  color=(color+45)%255;emit(dict(kind='effect',state='submitted',**base));emit(dict(kind='submitted',after_pts_ns=time.monotonic_ns(),**base))
+ else:raise RuntimeError('bad request')
+'''
+
+class FixturePolicy:
+    def __init__(self):self.start=time.monotonic_ns();self.closed=False;self.approvals=0
+    def authorize_once(self,current):self.approvals+=1;return current()
+    def withdrawn(self):return self.closed
+    def sample(self):return DesktopPolicySample(1,time.monotonic_ns(),self.start,(0,0,50,40),((0,0,5,5),),2,False,(5,5,45,35))
+    def protect(self,f,pre,post):return protect_frame(f,pre,post)
+    def admit(self,a,b,command,prior):return admit_frame(a,b,command,prior,self.sample())
+    def close(self):self.closed=True;return True
+
+class NativeDesktopTest(unittest.TestCase):
+    def setUp(self):
+        self.root=Path(self.enterContext(tempfile.TemporaryDirectory()));self.root.chmod(0o700)
+        self.app=Assistant(self.root/'state.sqlite3');self.guard=QAPointerRelease(self.root)
+        self.addCleanup(lambda:getattr(self.app,'_dsh_live_creator',None) and self.app._dsh_live_creator.close())
+    def construct(self,unknown=False):
+        p=self.root/'fictional-native-peer';p.write_text(PEER.replace('UNKNOWN',repr(unknown)));p.chmod(0o700)
+        digest=hashlib.sha256(p.read_bytes()).hexdigest();count=[];policy=FixturePolicy();conf=[];calls=[];progress=[];actions=[]
+        def factory():
+            count.append(1);return NativeFreefallWorker(p,digest)
+        def ask_factory(app,task,stop,current):
+            # Dynamic, content-free fictional goals select separate commands,
+            # not a production canned operation. This tests original Task
+            # identity and repeated actual journal admission across steps.
+            choices=['click 25 20','press ctrl+tab','type "中文"','scroll 25 20 0 120','drag 20 20 40 30'] if task.goal=='fictional multi-app' else ['click 30 25']
+            def ask(png,facts,history):
+                self.assertTrue(current());calls.append((task.task_id,facts,history))
+                with Image.open(io.BytesIO(png)) as im:self.assertEqual(im.getpixel((1,1)),(0,0,0))
+                prior='none' if not facts['after_action'] else 'verified'
+                if choices:return DesktopDecision('action',prior,choices.pop(0),'')
+                return DesktopDecision('done',prior,'','fictional result')
+            return ask
+        def review(app,task,command,post,current):actions.append(command);return current()
+        cap=NativeDesktopCapability(self.app,worker_factory=factory,policy_factory=lambda:policy,
+            confirm_once=lambda *a:conf.append(1) is None,ask_factory=ask_factory,review_action=review,configured=lambda:True,release_guard=self.guard)
+        self.addCleanup(lambda:(cap.close(),cap.join(3)))
+        return cap,count,conf,policy,calls,actions
+    def test_actual_task_journal_multiple_actions_two_tasks_one_grant(self):
+        cap,count,conf,policy,calls,actions=self.construct()
+        first=delegation.start(self.app,'fictional','fictional multi-app');a=cap.run(self.app,first,threading.Event(),progress=lambda stage:True)
+        self.assertEqual(a.status,'needs_user_verification');self.assertTrue(a.task_released and a.permission_retained and a.model_done and a.readback_changed);self.assertEqual(a.receipts,('submitted',)*5)
+        self.assertFalse(self.guard.absent())
+        second=delegation.start(self.app,'fictional','fictional other');b=cap.run(self.app,second,threading.Event(),progress=lambda stage:True)
+        self.assertEqual(b.receipts,('submitted',));self.assertTrue(b.permission_retained and b.task_released)
+        self.assertEqual(count,conf);self.assertEqual(count,[1]);self.assertEqual(policy.approvals,1)
+        self.assertEqual(len(actions),6);self.assertEqual(len(calls),8)
+        with sqlite3.connect(self.app.path) as db:
+            self.assertEqual(db.execute("SELECT task_id,state,count(*) FROM visual_input_receipt GROUP BY task_id,state ORDER BY count(*) DESC").fetchall(),[(first.task_id,'submitted',5),(second.task_id,'submitted',1)])
+        cap.close();self.assertTrue(cap.join(5));self.assertTrue(self.guard.absent())
+    def test_user_policy_stop_after_completed_task_releases_retained_grant(self):
+        cap,_,_,policy,_,_=self.construct();task=delegation.start(self.app,'fictional','fictional other');r=cap.run(self.app,task,threading.Event(),progress=lambda stage:True)
+        self.assertTrue(r.permission_retained);self.assertTrue(cap.permission_state()['permission_active']);self.assertFalse(cap.permission_state()['operation_active'])
+        policy.closed=True
+        until=time.monotonic()+4
+        while not self.guard.absent() and time.monotonic()<until:time.sleep(.03)
+        self.assertTrue(self.guard.absent());self.assertFalse(cap.permission_active());self.assertFalse(cap.available())
+
+    def test_unknown_native_effect_keeps_original_receipt_and_seat_marker(self):
+        cap,*_=self.construct(unknown=True);task=delegation.start(self.app,'fictional','fictional other');r=cap.run(self.app,task,threading.Event(),progress=lambda stage:True)
+        self.assertTrue(r.uncertain_input);self.assertEqual(r.receipts,('unknown',));self.assertFalse(r.permission_retained);self.assertFalse(cap.available());self.assertFalse(self.guard.absent())
+        with sqlite3.connect(self.app.path) as db:self.assertEqual(db.execute('SELECT state FROM visual_input_receipt WHERE task_id=?',(task.task_id,)).fetchall(),[('unknown',)])
+    def test_idle_activity_interval_never_labels_overlapping_clock_as_takeover(self):
+        before=_idle_event_interval(2_000_000_000,2_001_000_000,1000)
+        same=_idle_event_interval(3_000_000_000,3_001_000_000,2000)
+        new=_idle_event_interval(3_000_000_000,3_001_000_000,20)
+        self.assertFalse(_new_idle_event(before,same));self.assertTrue(_new_idle_event(before,new))
+        self.assertFalse(_new_idle_event(None,new))
+
+    def test_real_protection_epoch_and_mask_refuse_stale_or_protected_point(self):
+        p=FixturePolicy();pre=p.sample();f=NativeFrame(17,1,pre.sampled_ns+1,(0,0,50,40),50,40,bytes([222,33,44])*2000);post=DesktopPolicySample(1,f.pts_ns+1,p.start,pre.monitor,pre.masks,pre.focus,pre.focus_masked,pre.focus_rect)
+        png=protect_frame(f,pre,post);self.assertIsNotNone(png)
+        im=Image.open(io.BytesIO(png));self.assertEqual(im.getpixel((2,2)),(0,0,0));self.assertEqual(im.getpixel((20,20)),(222,33,44))
+        changed=DesktopPolicySample(2,post.sampled_ns+1,post.sampled_ns,post.monitor,post.masks,post.focus,False,post.focus_rect)
+        self.assertIsNone(protect_frame(f,pre,changed));self.assertFalse(admit_frame(f,f,'click 2 2',post,post));self.assertTrue(admit_frame(f,f,'click 20 20',post,post))

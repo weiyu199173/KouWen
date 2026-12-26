@@ -1,0 +1,324 @@
+"""One local, private inherited-pipe Freefall Drive worker, no second assistant.
+
+The caller is the actual RootOwner task. Only a previously user-authorized
+native factory may Open, and the OS still shows the combined desktop picker.
+Raw frames never appear in logs, files, model calls, or public channels here.
+"""
+from __future__ import annotations
+
+from contextlib import ExitStack
+from dataclasses import dataclass
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import select
+import stat
+import subprocess
+import threading
+import time
+
+
+class NativeUnavailable(RuntimeError):
+    pass
+
+
+class NativeRetired(NativeUnavailable):
+    pass
+
+
+@dataclass(frozen=True, repr=False)
+class NativeFrame:
+    serial: int
+    ordinal: int
+    pts_ns: int
+    geometry: tuple[float, float, float, float]
+    width: int
+    height: int
+    rgb: bytes
+
+
+@dataclass(frozen=True)
+class NativeEffect:
+    state: str  # not_sent, submitted, unknown
+    after_pts_ns: int = 0
+
+
+@dataclass(frozen=True)
+class NativeRelease:
+    opened: bool
+    input_known: bool
+    stream_joined: bool
+    portal_closed: bool
+
+    @property
+    def known(self):
+        return self.input_known and self.stream_joined and self.portal_closed
+
+
+
+class NativeFreefallWorker:
+    """One exact built native binary, owned by the root, with inherited pipes.
+
+    No public socket or arbitrary argv. The file descriptor is pinned while
+    hashing and spawning. Device permission is not requested in __init__.
+    A separate local stop caller may send Stop even during model/pipe waits.
+    """
+    _MAX_CONTROL = 64 * 1024
+    _MAX_PIXELS = 16_000_000
+
+    def __init__(self, executable, sha256, *, loader_path=None):
+        path = Path(executable)
+        if not path.is_absolute() or not re.fullmatch(r'[0-9a-f]{64}', sha256):
+            raise NativeUnavailable('native executable not pinned')
+        self._process = None
+        self._wire_lock = threading.Lock()
+        self._stopped = threading.Event()
+        self._buffer = bytearray()
+        self._id = 0
+        self._task = None
+        self._opened = False
+        self._release = None
+        self._serial = None
+        self._geometry = None
+        self._last_frame = None
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            st = os.fstat(fd)
+            if (not stat.S_ISREG(st.st_mode) or st.st_uid not in (0, os.getuid()) or st.st_mode & 0o022
+                    or not st.st_mode & 0o111):
+                raise NativeUnavailable('untrusted native executable')
+            with os.fdopen(os.dup(fd), 'rb') as file:
+                actual = hashlib.file_digest(file, 'sha256').hexdigest()
+            if actual != sha256:
+                raise NativeUnavailable('native binary integrity mismatch')
+            env = {k: os.environ[k] for k in ('HOME', 'PATH', 'LANG', 'XDG_RUNTIME_DIR',
+                    'XDG_SESSION_TYPE', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS') if k in os.environ}
+            # Only a trusted packaged loader path is optional; never inherit
+            # arbitrary provider secrets / DSH bridge credentials / LD_PRELOAD.
+            if loader_path is not None:
+                env['LD_LIBRARY_PATH'] = str(loader_path)
+            self._process = subprocess.Popen([f'/proc/self/fd/{fd}', '--stdio'], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, close_fds=True, pass_fds=(fd,),
+                env=env, bufsize=0, start_new_session=True)
+        finally:
+            os.close(fd)
+        try:
+            if self._message(4) != {'kind': 'ready_for_open', 'protocol': 1}:
+                raise NativeUnavailable('native handshake unavailable')
+        except BaseException:
+            self.close()
+            raise
+
+    def _send(self, message):
+        data = json.dumps(message, separators=(',', ':'), ensure_ascii=True, allow_nan=False).encode() + b'\n'
+        if len(data) > self._MAX_CONTROL:
+            raise NativeUnavailable('native message too large')
+        with self._wire_lock:
+            if self._process is None or self._process.poll() is not None or self._process.stdin.closed:
+                raise NativeRetired('native worker ended')
+            if self._stopped.is_set() and message.get('kind') != 'stop':
+                raise NativeRetired('native permission withdrawn')
+            fd = self._process.stdin.fileno()
+            while data:
+                n = os.write(fd, data)
+                if n <= 0:
+                    raise NativeRetired('native channel ended')
+                data = data[n:]
+
+    def _ready(self, deadline):
+        fd = self._process.stdout.fileno()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+            raise NativeUnavailable('native observation/response unavailable')
+        data = os.read(fd, 65536)
+        if not data:
+            raise NativeRetired('native channel ended')
+        self._buffer.extend(data)
+
+    def _line(self, deadline):
+        while b'\n' not in self._buffer:
+            if len(self._buffer) >= self._MAX_CONTROL:
+                raise NativeUnavailable('native protocol line invalid')
+            self._ready(deadline)
+        n = self._buffer.index(b'\n')
+        if n > self._MAX_CONTROL:
+            raise NativeUnavailable('native protocol line invalid')
+        raw = bytes(self._buffer[:n]); del self._buffer[:n+1]
+        try:
+            value = json.loads(raw)
+        except (ValueError, UnicodeError):
+            raise NativeUnavailable('native protocol invalid') from None
+        if type(value) is not dict:
+            raise NativeUnavailable('native protocol invalid')
+        return value
+
+    def _bytes(self, size, deadline):
+        while len(self._buffer) < size:
+            self._ready(deadline)
+        data = bytes(self._buffer[:size]); del self._buffer[:size]
+        return data
+
+    def _message(self, timeout=8):
+        msg = self._line(time.monotonic()+timeout)
+        if msg.get('kind') == 'closed':
+            if set(msg) != {'kind','opened','input_known','stream_joined','portal_closed'} or any(type(msg[k]) is not bool for k in ('opened','input_known','stream_joined','portal_closed')):
+                raise NativeUnavailable('native release unverified')
+            self._release = NativeRelease(*(msg[k] for k in ('opened','input_known','stream_joined','portal_closed')))
+            self._stopped.set()
+            raise NativeRetired('native permission ended')
+        return msg
+
+    def _request(self, kind, *, task=False, **fields):
+        self._id += 1
+        req = {'kind':kind,'id':self._id,**fields}
+        if task:
+            if self._task is None: raise NativeUnavailable('no bound root task')
+            req.update(task=self._task[0], revision=self._task[1])
+        self._send(req)
+        return self._id
+
+    def _matches(self, msg, ident, *, task):
+        return type(msg.get('id')) is int and msg['id']==ident and (not task or (msg.get('task'),msg.get('revision'))==self._task and type(msg.get('revision')) is int)
+
+    def open_authorized(self):
+        """Only the root's previously accepted native permission setup calls this."""
+        if self._opened or self._stopped.is_set(): raise NativeUnavailable('desktop grant unavailable')
+        ident = self._request('open')
+        # Existing official Freefall's combined compositor-picker deadline.
+        msg = self._message(145)
+        if not self._matches(msg,ident,task=False) or set(msg) != {'kind','id'} or msg.get('kind')!='opened':
+            raise NativeUnavailable('system desktop permission was not obtained')
+        self._opened = True
+
+    def bind(self, task):
+        if not self._opened or self._task is not None or not re.fullmatch(r'[0-9a-f]{32}',task.task_id) or type(task.revision) is not int or task.revision<=0:
+            raise NativeUnavailable('root task not bound')
+        self._task = (task.task_id, task.revision)
+        ident = self._request('bind',task=True)
+        msg = self._message()
+        if not self._matches(msg,ident,task=True) or msg.get('kind')!='bound': raise NativeUnavailable('root task admission not confirmed')
+
+    def unbind(self):
+        ident = self._request('unbind',task=True)
+        msg = self._message()
+        if not self._matches(msg,ident,task=True) or msg.get('kind')!='unbound': raise NativeUnavailable('root task retirement unconfirmed')
+        self._task = None
+        self._last_frame = None  # no historic image retained in Python
+
+    def _frame(self,msg,ident,kind,*,previous=None):
+        keys={'kind','id','task','revision','serial','pts_ns','ordinal','width','height','geometry','bytes'}
+        if set(msg)!=keys or msg['kind']!=kind or not self._matches(msg,ident,task=True): raise NativeUnavailable('foreign observation')
+        if any(type(msg[k]) is not int or msg[k]<=0 for k in ('serial','pts_ns','ordinal','width','height','bytes')) or msg['pts_ns']>time.monotonic_ns(): raise NativeUnavailable('unproven desktop producer timestamp')
+        w,h=msg['width'],msg['height']; g=msg['geometry']
+        if (w*h>self._MAX_PIXELS or msg['bytes']!=w*h*3 or type(g) is not list or len(g)!=4
+                or any(type(x) not in (float,int) or not math.isfinite(x) for x in g) or min(g[2:])<=0): raise NativeUnavailable('invalid native geometry')
+        if (self._serial is not None and self._serial!=msg['serial'] or self._geometry is not None and self._geometry!=tuple(g)):
+            raise NativeUnavailable('native desktop source changed')
+        if previous is not None and (msg['pts_ns']<previous.pts_ns or msg['ordinal']<previous.ordinal): raise NativeUnavailable('old native frame')
+        data=self._bytes(msg['bytes'],time.monotonic()+5)
+        self._serial,self._geometry=msg['serial'],tuple(g)
+        return NativeFrame(msg['serial'],msg['ordinal'],msg['pts_ns'],tuple(g),w,h,data)
+
+    def observe(self, after_min_pts_ns):
+        if type(after_min_pts_ns) is not int or after_min_pts_ns<0 or after_min_pts_ns>time.monotonic_ns(): raise NativeUnavailable('invalid local observation barrier')
+        ident=self._request('observe',task=True,after_min_pts_ns=after_min_pts_ns)
+        msg=self._message(8)
+        if self._matches(msg,ident,task=True) and msg.get('kind')=='observation_unavailable': raise NativeUnavailable('no new compositor frame')
+        frame=self._frame(msg,ident,'observation',previous=self._last_frame)
+        if frame.pts_ns<=after_min_pts_ns or self._last_frame is not None and frame.ordinal<=self._last_frame.ordinal: raise NativeUnavailable('cached frame refused')
+        self._last_frame=frame
+        return frame
+
+    def action(self,frame,command,*,review,current,effect_gate):
+        """Root's real current-frame gate AND original durable effect receipt.
+
+        Native subprocess requests the write gate only after re-reading the
+        actual frame. Original SQLite transaction is held only across the
+        actual native submission, never perception, model or user consent.
+        """
+        if frame is not self._last_frame or type(command) is not str or not command or not current(): return NativeEffect('not_sent')
+        ident=self._request('act',task=True,pts_ns=frame.pts_ns,ordinal=frame.ordinal,command=command)
+        approved=None;finish=None;holding=ExitStack();state=None;write_sent=False
+        try:
+            while True:
+                msg=self._message(20)
+                if not self._matches(msg,ident,task=True): raise NativeUnavailable('foreign action response')
+                kind=msg.get('kind')
+                if kind=='review' and approved is None and not write_sent:
+                    candidate=self._frame(msg,ident,'review',previous=frame)
+                    allow=current() and review(frame,candidate,command) is True and current()
+                    approved=(candidate.pts_ns,candidate.ordinal) if allow else False
+                    self._send({'kind':'review','id':ident,'task':self._task[0],'revision':self._task[1],'pts_ns':candidate.pts_ns,'ordinal':candidate.ordinal,'allow':bool(allow)})
+                elif kind=='write_gate' and not write_sent and approved==(msg.get('pts_ns'),msg.get('ordinal')):
+                    allow=False
+                    if current():
+                        try:
+                            finish=effect_gate.reserve()
+                            allow=callable(finish) and holding.enter_context(effect_gate()) is True and current() and finish.owner_confirm() is True
+                        except Exception: allow=False
+                    if not allow:
+                        holding.close()
+                        if callable(finish):
+                            commit,finish=finish,None;commit('not_sent')
+                    # Mark this before the actual pipe write: an interrupted
+                    # pipe write after durable intent is never a known refusal.
+                    write_sent=bool(allow)
+                    self._send({'kind':'write_gate','id':ident,'task':self._task[0],'revision':self._task[1],'pts_ns':msg['pts_ns'],'ordinal':msg['ordinal'],'allow':bool(allow)})
+                elif kind=='progress' and write_sent and state is None:
+                    continue  # native write is live; no total action time cap
+                elif kind=='effect' and state is None and write_sent and callable(finish) and msg.get('state') in ('submitted','not_sent','unknown'):
+                    state=msg['state'];holding.close();commit,finish=finish,None;commit(state)
+                elif kind=='submitted' and state=='submitted' and type(msg.get('after_pts_ns')) is int and frame.pts_ns<msg['after_pts_ns']<=time.monotonic_ns():
+                    self._last_frame=None;return NativeEffect('submitted',msg['after_pts_ns'])
+                elif kind=='action_not_confirmed':
+                    if write_sent and state!='not_sent':return NativeEffect('unknown')
+                    return NativeEffect('not_sent')
+                else: raise NativeUnavailable('native action protocol invalid')
+        except Exception:
+            # Includes a failed original durable receipt commit after a native
+            # write: the intent remains and the root must never replay.
+            return NativeEffect('unknown' if write_sent else 'not_sent')
+        finally:
+            holding.close()
+            if callable(finish):
+                try:finish('unknown' if write_sent else 'not_sent')
+                except Exception:pass  # durable intent remains, never replay
+            self._last_frame=None
+
+    def alive(self):
+        return self._process is not None and self._process.poll() is None and not self._stopped.is_set()
+
+    def request_stop(self):
+        if self._stopped.is_set():return
+        self._stopped.set()
+        try:self._send({'kind':'stop'})
+        except (OSError,NativeUnavailable):pass
+
+    def close(self):
+        self.request_stop()
+        proc=self._process
+        if proc is None:return NativeRelease(False,False,False,False)
+        try:
+            if self._release is None:
+                deadline=time.monotonic()+13
+                while self._release is None and time.monotonic()<deadline:
+                    try:
+                        msg=self._message(max(.01,deadline-time.monotonic()))
+                        if msg.get('kind') in ('observation','review'):
+                            size=msg.get('bytes')
+                            if type(size) is not int or not 0<size<=self._MAX_PIXELS*3:break
+                            self._bytes(size,deadline)  # discard, never publish a late frame
+                    except NativeRetired:break
+                    except (OSError,NativeUnavailable):break
+            if proc.poll() is None:
+                try:proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:proc.terminate();proc.wait(timeout=3)
+        except (OSError,subprocess.TimeoutExpired):
+            try:proc.kill();proc.wait(timeout=2)
+            except (OSError,subprocess.TimeoutExpired):pass
+        finally:
+            proc.stdin.close();proc.stdout.close();self._process=None;self._last_frame=None
+        return self._release if self._release is not None and proc.returncode==0 else NativeRelease(self._opened,False,False,False)
