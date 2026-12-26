@@ -155,6 +155,52 @@ class OfficialHistory(unittest.TestCase):
         other=Assistant(self.root/"other.sqlite3")
         self.assertIsNone(self.association(app=other))
 
+    def test_actual_model_step_exposed_only_after_current_peer_receipt(self):
+        self.start("manual_held")
+        self.assertTrue(self.peer.idle_read.wait(2))
+        def snapshot_stages(expected):
+            with self.host.lock:
+                brief=self.host._native_text_brief
+                if brief is None or brief[3]!=expected:return False
+                state=self.host.snapshot(native=True)
+                p=state.get("dshTextTurn")
+                return (p is not None and p["taskId"]==self.task.task_id
+                    and p["revision"]==self.task.revision and p["turn"]==self.turn
+                    and p["events"]==[dict(sequence=i+1,stage=e) for i,e in enumerate(expected)])
+        prior=["accepted","handoff"]
+        self.assertTrue(snapshot_stages(prior))
+        self.peer.accept()
+        prior.append("sdk_received")
+        self.wait(lambda:snapshot_stages(prior))
+        self.assertTrue(self.peer.idle_read.wait(2))
+        # Original parser only adds the model stage on an exact later
+        # receipt, not on elapsed time, session creation or input acceptance.
+        self.peer.frame(dict(kind="progress",**self.peer.base,sessionId=SID,stage="model_step"))
+        prior.append("model_step")
+        self.wait(lambda:snapshot_stages(prior))
+        self.assertTrue(self.peer.idle_read.wait(2))
+        state=self.host.snapshot(native=True)
+        self.assertEqual(state["dshTextTurn"]["status"],"waiting")
+        self.assertNotIn(SID,json.dumps(state))
+        self.assertEqual(self.link.model_posts,0) # no completed POST receipt yet
+        # The one original terminal receipt remains required for an answer.
+        self.peer.frame(dict(kind="answer",**self.peer.base,sessionId=SID,text="fictional answer",
+                        actualTerminal=True,queueIdleKnown=True,modelPosts=1))
+        self.wait(lambda:snapshot_stages(prior+["text_formed","reply"]))
+        self.assertEqual(self.host.snapshot(native=True)["dshTextTurn"]["status"],"reply")
+
+    def test_foreign_model_step_never_reaches_current_public_fact(self):
+        self.start("manual_held")
+        self.peer.accept();self.wait(lambda:self.association() is not None)
+        self.assertTrue(self.peer.idle_read.wait(2))
+        self.peer.frame(dict(kind="progress",**self.peer.base,sessionId="session-"+"4"*32,stage="model_step"))
+        self.wait(lambda:self.host.phase=="error")
+        state=self.host.snapshot(native=True)
+        self.assertEqual(state["dshTextTurn"]["status"],"failed")
+        self.assertEqual([e["stage"] for e in state["dshTextTurn"]["events"]],
+                         ["accepted","handoff","sdk_received","failed"])
+        self.assertEqual(self.link.model_posts,0)
+
     def test_created_session_without_acceptance_is_unknown(self):
         self.start("created_only")
         self.wait(lambda:self.host.phase=="error")

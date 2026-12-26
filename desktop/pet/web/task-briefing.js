@@ -486,6 +486,14 @@
     const chars=Array.from(body);
     return chars.slice(0,64).join('')+(chars.length>64?'…':'');
   }
+  // One user-facing preparation milestone, only from the actual accepted
+  // native text-turn sequence. Starting a model step does NOT establish
+  // provider delivery or any external action.
+  function plainPreparation(f){
+    const e=f?.events;
+    return f?.status==='waiting'&&Array.isArray(e)&&
+      ['accepted','handoff','sdk_received','model_step'].every((stage,i)=>e[i]?.stage===stage)?e[3]:null;
+  }
   function plainRealFacts(s,f){
     if(!plainContentText(s))return [];
     if(!f?.events){
@@ -496,16 +504,17 @@
       const n=naturalTextFact(s,f);
       if(!n||f.status==='reply'&&n.resultKind!=='text')return [];
     }
-    // One genuine accepted task hint, then only a genuinely observed
-    // terminal text result. Preserve the earlier actual lifetime if it
-    // was already displayed; do not replay six technical milestones.
+    // Only the latest observed human milestone: don't replay earlier
+    // stages on the first poll or expose pipeline/SDK diagnostic events.
+    const preparing=plainPreparation(f);
     const labels={
-      waiting:['text-wait','正在处理',['正在处理你的问题…',false]],
+      waiting:preparing?['text-preparing','正在准备答复',['正在准备答复…',false]]:
+        ['text-wait','正在处理',['正在处理你的问题…',false]],
       reply:['text-reply','答复已完成',['答复已完成。',true]],
       failed:['text-failed','未取得答复',['这次没有取得完整答复，可能已发送。',true]]
     };
     const [status,title,description]=labels[f.status];
-    const event=f.status==='waiting'?f.events[0]:f.events.at(-1);
+    const event=f.status==='waiting'?(preparing||f.events[0]):f.events.at(-1);
     return [{...make('dsh',f.taskId,f.revision,status,title,description),
       turn:f.turn,eventSeq:event.sequence,plainText:true}];
   }
@@ -879,7 +888,7 @@
     }
     return lines.join('\n');
   }
-  const api=Object.freeze({create,textFact,plainRealText,plainOfficialVoice,plainContentText,plainCompleted,plainRealReplyText,plainRealResultPreview,naturalTextFact,naturalResultPreview,safeNaturalNoticeText,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
+  const api=Object.freeze({create,textFact,plainRealText,plainOfficialVoice,plainContentText,plainCompleted,plainRealReplyText,plainRealResultPreview,plainPreparation,naturalTextFact,naturalResultPreview,safeNaturalNoticeText,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.XukongTaskBriefing=api;
 })(globalThis);

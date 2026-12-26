@@ -506,7 +506,9 @@
         plainTextView.preview||'答复已完成。':'答复已完成。';
       if(c.status==='text-failed')return '这次没有取得完整答复，可能已发送。';
       if(c.status==='paused'||c.status==='revoked')return '已结束本次等待，已发送的请求可能仍在处理。';
-      if(c.status==='text-wait'&&sameTextTurn(c,plainTextView)&&plainTextView.status!=='waiting')return '已收到你的问题。';
+      const waiting=c.current&&sameTextTurn(c,plainTextView)&&plainTextView.status==='waiting'&&!sameDsh(c,sdkDetailStopVeto);
+      if(c.status==='text-preparing')return waiting&&plainTextView.preparing?'正在准备答复…':'已开始准备答复。';
+      if(c.status==='text-wait')return waiting&&!plainTextView.preparing?'正在处理你的问题…':'已收到你的问题。';
       return '正在处理你的问题…';
     }
     // These few literal characters are ephemeral current detail text. They
@@ -868,9 +870,12 @@
     const fact=window.XukongTaskBriefing.textFact(snapshot);
     nativeTextFact=fact&&fact.turn>=nativeTextHigh?fact:null;
     if(nativeTextFact)nativeTextHigh=nativeTextFact.turn;
-    if(window.XukongTaskBriefing?.plainContentText?.(snapshot)&&nativeTextFact?.events){
+    const plainContent=window.XukongTaskBriefing?.plainContentText?.(snapshot)===true;
+    const plainWaitingVeto=plainContent&&nativeTextFact?.status==='waiting'&&sameDsh(nativeTextFact,sdkDetailStopVeto);
+    if(plainContent&&nativeTextFact?.events&&!plainWaitingVeto){
       plainTextView={taskId:nativeTextFact.taskId,revision:nativeTextFact.revision,turn:nativeTextFact.turn,
-        status:nativeTextFact.status,preview:window.XukongTaskBriefing.plainRealResultPreview(snapshot,nativeTextFact)};
+        status:nativeTextFact.status,preparing:window.XukongTaskBriefing.plainPreparation(nativeTextFact)!==null,
+        preview:window.XukongTaskBriefing.plainRealResultPreview(snapshot,nativeTextFact)};
     }else plainTextView=null;
     // A real Host read racing publication may intentionally return an
     // empty refresh fact for this exact identity. Keep the private label
@@ -890,7 +895,11 @@
         listSignature='';
       }else if(!label&&nativeTextSummary?.natural===true){nativeTextSummary=null;listSignature='';}
     }else if(nativeTextSummary?.natural===true){nativeTextSummary=null;listSignature='';}
-    briefModel.ingest(snapshot,{scope:'this-window',sequence:++observationSequence},performance.now());
+    // A locally requested Stop invalidates ensuing nonterminal notices
+    // for this exact original revision, even while its receipt is unknown.
+    // This is only the presentation copy, not a stop/operation proof.
+    briefModel.ingest(plainWaitingVeto?{...snapshot,replyRefreshPending:true}:snapshot,
+      {scope:'this-window',sequence:++observationSequence},performance.now());
     revealTextBrief();
     paintBriefs();
     if(orbMotionEnabled){
@@ -1877,6 +1886,7 @@
         // confirmation, never present a late pre-Stop SDK stage as live.
         // The original Stop control/uncertain outcome is unchanged.
         sdkDetailStopVeto=owner;paintSdkProgress(null);paintBoundDetail();
+        if(plainRealMode)paintBriefs();
         if(orbMotionEnabled){
           if(!sameDsh(owner,orbMotionStop))orbMotionStop={...owner,status:'requested'};
           publishOrbMotion();

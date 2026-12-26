@@ -1587,7 +1587,7 @@ test('real ordinary typed completion displays literal answer and tiny X without 
   const first=parent.children[0];
   assert.equal(first.dataset.contentOnly,'true');assert.equal(first.dataset.fixed,'false');
   assert.equal(first.children[0].children[0].textContent,'');
-  assert.equal(first.children[0].children[1].textContent,'正在处理你的问题…');
+  assert.equal(first.children[0].children[1].textContent,'正在准备答复…');
   f.observe(plainOfficialState(['accepted','handoff','sdk_received','model_step','text_formed','reply']));
   for(let i=0;i<15&&!parent.children.some(c=>c.dataset.fixed==='true');i++)f.step(800);
   const completed=parent.children.find(c=>c.dataset.fixed==='true');assert.ok(completed);
@@ -1838,6 +1838,82 @@ function plainOfficialVoiceState(events,answer='这是虚构的自然语言回�
     resultKind:terminal?'text':'waiting',summary:'虚构语音委托目标！'};
   return s;
 }
+test('real ordinary typed and speech show once-only actual preparation after the first brief fades',()=>{
+  const before=['accepted','handoff','sdk_received'],during=[...before,'model_step'];
+  for(const shape of [plainOfficialState,plainOfficialVoiceState]){
+    const f=fixture(),parent=f.$('task-briefs');
+    f.observe(shape(['accepted']));
+    assert.equal(parent.children.length,1);
+    assert.match(bubbleText(parent.children[0]),/正在处理你的问题/);
+    f.observe(shape(before));assert.equal(parent.children.length,1);
+    f.step(9000);assert.equal(parent.children.length,0);
+    // A real, newer phase: never a timer-generated progress notification.
+    f.observe(shape(during));assert.equal(parent.children.length,1);
+    const preparation=parent.children[0];
+    assert.equal(preparation.children[0].children[1].textContent,'正在准备答复…');
+    assert.equal(preparation.dataset.fixed,'false');
+    for(let i=0;i<4;i++)f.observe(shape(during));
+    assert.equal(parent.children.length,1);assert.equal(parent.children[0],preparation);
+    assert.doesNotMatch(bubbleText(preparation),/DSH|SDK|模型|远端|执行/);
+    preparation.children[1].onclick({isTrusted:true});
+    f.observe(shape(during));assert.equal(parent.children.length,0);
+    f.observe(shape([...during,'text_formed','reply'],'这是一条虚构的完整答复。'));
+    assert.equal(parent.children.length,1);
+    assert.equal(parent.children[0].dataset.fixed,'true');
+    assert.equal(parent.children[0].children[0].children[1].textContent,'这是一条虚构的完整答复。');
+    assert.equal(f.commands.length,0);
+  }
+});
+test('preparation notice is not replayed by stale phases, changed revisions or local Stop',()=>{
+  const before=['accepted','handoff','sdk_received'],during=[...before,'model_step'];
+  const body=(f)=>f.$('task-briefs').children.map(bubbleText).join(' ');
+  const late=fixture();
+  late.observe(plainOfficialState(during));
+  assert.equal(late.$('task-briefs').children.length,1);
+  assert.match(body(late),/正在准备答复/);
+  late.observe(plainOfficialState(before));
+  // Shorter cumulative old snapshot cannot create another live phase.
+  assert.equal(late.$('task-briefs').children.length,1);
+  assert.doesNotMatch(body(late),/正在准备答复|正在处理你的问题/);
+  late.observe(plainOfficialState(during));
+  assert.equal(late.$('task-briefs').children.length,1);
+  late.step(9000);assert.equal(late.$('task-briefs').children.length,0);
+  late.observe(plainOfficialState(during));assert.equal(late.$('task-briefs').children.length,0);
+  const incomplete=fixture();
+  incomplete.observe(plainOfficialState(['accepted','model_step']));
+  assert.match(body(incomplete),/正在处理你的问题/);
+  assert.doesNotMatch(body(incomplete),/正在准备答复/);
+  const changed=fixture(),newer={...nativeTask,revision:2};
+  changed.observe(plainOfficialState(before));
+  changed.observe(plainOfficialState(before,'',2,newer));
+  changed.observe(plainOfficialState(during));
+  for(let i=0;i<5;i++)changed.step(1000);
+  assert.doesNotMatch(body(changed),/正在准备答复|已开始准备答复/);
+  assert.equal(changed.commands.length,0);
+  const failed=fixture();
+  failed.observe(plainOfficialState([...during,'failed']));
+  assert.equal(failed.$('task-briefs').children.length,1);
+  assert.equal(failed.$('task-briefs').children[0].dataset.fixed,'true');
+  assert.match(body(failed),/没有取得完整答复，可能已发送/);
+  assert.doesNotMatch(body(failed),/正在准备答复|SDK/);
+  assert.equal(failed.commands.length,0);
+  const stopped=fixture();
+  stopped.observe(plainOfficialState(before));stopped.click('stop');
+  assert.equal(stopped.commands.length,1);assert.equal(stopped.commands[0].detail.kind,'dsh_stop');
+  stopped.observe(plainOfficialState(during));for(let i=0;i<4;i++)stopped.step(1000);
+  assert.doesNotMatch(body(stopped),/正在准备答复|已开始准备答复/);
+  stopped.commands[0].hostAck('unknown');
+  stopped.observe(plainOfficialState(during));
+  assert.doesNotMatch(body(stopped),/正在准备答复|已开始准备答复/);
+  assert.equal(stopped.commands.length,1);
+  const voice=fixture();voice.observe(plainOfficialVoiceState(during));
+  assert.match(body(voice),/正在准备答复/);
+  voice.click('stop');assert.equal(voice.commands.length,1);
+  assert.doesNotMatch(body(voice),/正在准备答复/);
+  voice.commands[0].hostAck('unknown');
+  voice.observe(plainOfficialVoiceState(during));
+  assert.doesNotMatch(body(voice),/正在准备答复/);
+});
 test('actual official voice shape uses content-only literal reply, no goal heading, redundant chip or terminal Stop',()=>{
   const f=fixture(),{$}=f,b=$('task-briefs');
   const working=['accepted','handoff','sdk_received','model_step'];
@@ -1845,7 +1921,7 @@ test('actual official voice shape uses content-only literal reply, no goal headi
   assert.equal(f.doc.body.dataset.plainRealText,'true');
   assert.equal(b.children.length,1);assert.equal(b.children[0].dataset.contentOnly,'true');
   assert.equal(b.children[0].children[0].children[0].textContent,'');
-  assert.equal(b.children[0].children[0].children[1].textContent,'正在处理你的问题…');
+  assert.equal(b.children[0].children[0].children[1].textContent,'正在准备答复…');
   assert.equal($('stop').hidden,false);
   const reply='这是虚构的自然语言回答，用于核对原语音路径中多行答案的完整排版。这里不应出现原问题或技术回执标签。';
   f.observe(plainOfficialVoiceState([...working,'text_formed','reply'],reply));
