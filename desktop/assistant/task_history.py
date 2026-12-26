@@ -233,7 +233,7 @@ def stopped(app,ticket):
         with delegation._db(app,write=True) as (db,_,__):
             if not _same_profile(app,ticket) or _epoch(db,ticket.scope)!=ticket.epoch:return False
             t=ticket.task
-            row=delegation._backend_row(db) if t.backend_only is True and ticket.kind=="text" else delegation._row(db)
+            row=delegation._backend_row(db,t.task_id) if t.backend_only is True and ticket.kind=="text" else delegation._row(db)
             if not row or row[-1]!=0 or (row[0],row[1],row[2],row[-2])!=(t.task_id,t.revision,t.project,t.project_stamp):return False
             prior=_row(db,ticket)
             if not prior:return False

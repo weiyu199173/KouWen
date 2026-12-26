@@ -47,9 +47,9 @@ def _paths(profile, nonce):
 
 class Owner:
     """Only the creator can hold/renew this generation. Never adopt an old row."""
-    def __init__(self, profile, task_id, can_tick, *, backend=False):
-        if type(backend) is not bool:raise ValueError("exact owner lane")
-        self.backend=backend
+    def __init__(self, profile, task_id, can_tick, *, backend=False,many=False):
+        if type(backend) is not bool or type(many) is not bool or many and not backend:raise ValueError("exact owner lane")
+        self.backend,self.many=backend,many
         self.profile, self.task_id, self.can_tick = profile, task_id, can_tick
         self.profile_id = _identity(profile.lstat())
         self.revision = 1
@@ -95,6 +95,12 @@ class Owner:
 
     def bind(self, db):
         table="dsh_backend_host_life" if self.backend else "dsh_host_life"
+        if self.many:
+            # The registry validated/migrated this exact table in the caller's
+            # original transaction. Never replace another task's witness.
+            db.execute("INSERT INTO dsh_backend_host_life(task_id,nonce,profile_id,lock_id,pulse_id) VALUES(?,?,?,?,?)",
+                       (self.task_id,self.nonce,self.profile_id,self.files[0][1],self.files[1][1]))
+            return
         db.execute(f"""CREATE TABLE IF NOT EXISTS {table}(
             slot INTEGER PRIMARY KEY CHECK(slot=1), task_id TEXT NOT NULL, nonce TEXT NOT NULL,
             profile_id TEXT NOT NULL, lock_id TEXT NOT NULL, pulse_id TEXT NOT NULL)""")
@@ -179,9 +185,11 @@ def valid(db, profile, task_id, *, backend=False):
         table="dsh_backend_host_life" if backend else "dsh_host_life"
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
             return False  # Legacy active rows are evidence, not live authority.
-        row = db.execute(f"""SELECT nonce,profile_id,lock_id,pulse_id FROM {table}
-            WHERE slot=1 AND task_id=?""",(task_id,)).fetchone()
-        if row is None or not _regular(profile, row[1]):
+        rows = db.execute(f"""SELECT nonce,profile_id,lock_id,pulse_id FROM {table}
+            WHERE {'task_id=?' if backend else 'slot=1 AND task_id=?'}""",(task_id,)).fetchall()
+        if len(rows)!=1:return False
+        row=rows[0]
+        if not _regular(profile, row[1]):
             return False
         lock, pulse = _paths(profile, row[0])
         if not _regular(lock, row[2]) or not _regular(pulse, row[3]):
