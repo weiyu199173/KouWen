@@ -1,0 +1,1044 @@
+diff --git a/clients/linux/src/lib.rs b/clients/linux/src/lib.rs
+--- a/clients/linux/src/lib.rs
++++ b/clients/linux/src/lib.rs
+@@ -55,6 +55,8 @@
+ pub mod portal_dbus;
+ #[cfg(all(target_os = "linux", feature = "pipewire"))]
+ pub mod pw;
++#[cfg(all(target_os="linux", feature="pipewire"))]
++pub mod desktop_drive;
+ #[cfg(target_os = "linux")]
+ pub mod x11;
+ 
+diff --git a/clients/linux/src/portal.rs b/clients/linux/src/portal.rs
+--- a/clients/linux/src/portal.rs
++++ b/clients/linux/src/portal.rs
+@@ -102,6 +102,20 @@
+         };
+         (w > 0.0 && h > 0.0).then_some([x as f64, y as f64, w, h])
+     }
++}
++
++/// Exact one-monitor, full-seat pointer/keyboard response, with explicit
++/// logical geometry (no guessed origin, screen, or scale).
++pub fn validate_desktop_grant(devices: Option<u32>, streams: &[Stream]) -> Result<(), String> {
++    if devices != Some(DEVICE_KEYBOARD | DEVICE_POINTER) || streams.len() != 1 {
++        return Err("desktop grant must contain keyboard, pointer and exactly one monitor".into());
++    }
++    let s = &streams[0];
++    if s.node == 0 || s.source_type != Some(SOURCE_MONITOR) || s.position.is_none()
++        || !matches!(s.size, Some([w, h]) if w > 0 && h > 0) {
++        return Err("desktop portal returned unknown source or geometry".into());
++    }
++    Ok(())
+ }
+ 
+ /// The window list a Wayland session can offer: in Private mode the one
+diff --git a/clients/linux/src/portal_dbus.rs b/clients/linux/src/portal_dbus.rs
+--- a/clients/linux/src/portal_dbus.rs
++++ b/clients/linux/src/portal_dbus.rs
+@@ -9,6 +9,7 @@
+ use std::collections::HashMap;
+ use std::rc::Rc;
+ use std::sync::mpsc::Sender;
++use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+ use std::time::{Duration, Instant};
+ 
+ use freefall_client_core::backend::{Capture, Frame, Input};
+@@ -39,6 +40,8 @@
+     /// While a start's picker steps run: when the user's time is up
+     /// (`portal::PICKER_TIMEOUT`, one wait for all of them).
+     picker_until: Option<Instant>,
++    // Only the explicit KouWen Drive path uses a pinned bus owner and cancellation.
++    explicit: Option<(String, Arc<AtomicBool>)>,
+ }
+ 
+ /// A portal method call itself (not the user's answer) must not hang.
+@@ -57,7 +60,44 @@
+             conn,
+             tokens: 0,
+             picker_until: None,
++            explicit: None,
+         })
++    }
++
++    fn destination(&self) -> &str {
++        self.explicit.as_ref().map(|(peer, _)| peer.as_str()).unwrap_or(DESTINATION)
++    }
++
++    fn explicit_current(&self) -> Result<(), String> {
++        if let Some((peer, stop)) = &self.explicit {
++            if stop.load(Ordering::Acquire) { return Err("desktop permission withdrawn".into()); }
++            if portal_owner(&self.conn)? != *peer { return Err("desktop portal owner changed".into()); }
++        }
++        Ok(())
++    }
++
++    /// A single user-selected monitor and the keyboard/pointer grant in the
++    /// SAME RemoteDesktop session; no restore token, retry or silent picker.
++    pub fn start_explicit_desktop(mut self, stop: Arc<AtomicBool>) -> Result<PortalSession, String> {
++        // The caller must have obtained an explicit user decision first. The
++        // compositor still owns the actual source/device chooser.
++        let peer = portal_owner(&self.conn)?;
++        self.explicit = Some((peer, stop));
++        let result = self.explicit_current().and_then(|_| self.require_remote_desktop())
++            .and_then(|_| self.start_once(false, true, None)).map(|(session, _)| session);
++        if result.is_err() {
++            // Ends any still-pending Request listener as well; never reuse the
++            // connection or the original grant after cancellation/unknown.
++            let _ = self.conn.clone().close();
++        }
++        if let Ok(session)=&result {
++            let (_, stop)=self.explicit.as_ref().unwrap();
++            if let Err(err)=session.watch_closed(stop.clone()) {
++                let _=self.conn.clone().close();
++                return Err(err);
++            }
++        }
++        result
+     }
+ 
+     /// Drive mode needs RemoteDesktop; say so before any picker opens when
+@@ -65,7 +105,7 @@
+     /// left to the calls that follow.
+     fn require_remote_desktop(&self) -> Result<(), String> {
+         let asked = self.conn.call_method(
+-            Some(DESTINATION),
++            Some(self.destination()),
+             OBJECT,
+             Some("org.freedesktop.DBus.Properties"),
+             "Get",
+@@ -94,6 +134,7 @@
+     where
+         B: serde::Serialize + zbus::zvariant::DynamicType,
+     {
++        self.explicit_current()?;
+         let unique = self
+             .conn
+             .unique_name()
+@@ -101,7 +142,7 @@
+             .to_string();
+         let path = portal::request_path(&unique, token);
+         let proxy = zbus::blocking::proxy::Builder::<zbus::blocking::Proxy>::new(&self.conn)
+-            .destination(DESTINATION)
++            .destination(self.destination())
+             .map_err(e)?
+             .path(path)
+             .map_err(e)?
+@@ -120,16 +161,37 @@
+                 let _ = answer.send(responses.next());
+             })
+             .map_err(|err| format!("portal thread: {err}"))?;
+-        self.conn
+-            .call_method(Some(DESTINATION), OBJECT, Some(iface), method, body)
+-            .map_err(e)?;
++        let reply = self.conn.call_method(Some(self.destination()), OBJECT, Some(iface), method, body).map_err(e)?;
++        if self.explicit.is_some() {
++            let returned: OwnedObjectPath = reply.body().deserialize().map_err(e)?;
++            if returned.as_str() != proxy.path().as_str() { return Err("unexpected desktop request path".into()); }
++        }
+         let wait = portal::response_wait(self.picker_until, Instant::now(), RESPONSE_TIMEOUT);
+-        let msg = portal::wait_response(&answered, wait, method, self.picker_until.is_some()).inspect_err(|_| {
++        let msg = (if let Some((_, stop)) = &self.explicit {
++            use std::sync::mpsc::RecvTimeoutError;
++            let deadline = Instant::now() + wait;
++            loop {
++                if stop.load(Ordering::Acquire) || Instant::now() >= deadline {
++                    break Err("desktop picker cancelled or expired".into());
++                }
++                match answered.recv_timeout(Duration::from_millis(50)) {
++                    Ok(Some(msg)) => break Ok(msg),
++                    Err(RecvTimeoutError::Timeout) => continue,
++                    _ => break Err("desktop portal disconnected".into()),
++                }
++            }
++        } else { portal::wait_response(&answered, wait, method, self.picker_until.is_some()) }).inspect_err(|_| {
+             // Take the dialog away: the run is ending without an answer. No
+             // reply is awaited: a portal busy with its picker may answer
+             // nothing until the picker closes.
+-            close_request(&self.conn, proxy.path());
++            close_request_to(&self.conn, self.destination(), proxy.path());
+         })?;
++        if let Some((peer, _)) = &self.explicit {
++            self.explicit_current()?;
++            if msg.header().sender().map(|v| v.as_str()) != Some(peer.as_str()) {
++                return Err("unexpected desktop portal response owner".into());
++            }
++        }
+         let (code, results): (u32, HashMap<String, OwnedValue>) = msg.body().deserialize().map_err(e)?;
+         portal::response(code)?;
+         Ok(results)
+@@ -152,7 +214,13 @@
+         o.insert("handle_token", Value::from(token.as_str()));
+         o.insert("session_handle_token", Value::from(session_token.as_str()));
+         let r = self.request(iface, "CreateSession", &token, &(o,))?;
+-        Self::session_handle(&r)
++        let session = Self::session_handle(&r)?;
++        if self.explicit.is_some() {
++            let unique = self.conn.unique_name().ok_or("no session-bus owner")?.as_str();
++            let expected = format!("{OBJECT}/session/{}/{}", unique.trim_start_matches(':').replace('.', "_"), session_token);
++            if session.as_str() != expected { return Err("unexpected desktop session path".into()); }
++        }
++        Ok(session)
+     }
+ 
+     /// Start a screencast (and, for drive mode, remote input in the same
+@@ -198,7 +266,7 @@
+         self.picker_until = None;
+         if started.is_err() {
+             // A session left open would keep its grant (and an indicator).
+-            close_session(&self.conn, &session);
++            let _ = close_session_to(&self.conn, self.destination(), &session);
+         }
+         let (stream, fd, new_token) = started?;
+         Ok((
+@@ -207,6 +275,8 @@
+                 handle: session,
+                 stream,
+                 fd: Some(fd),
++                peer: self.explicit.as_ref().map(|(peer, _)| peer.clone()),
++                close_attempted: false,
+             },
+             new_token,
+         ))
+@@ -225,9 +295,11 @@
+             let mut o = Options::new();
+             o.insert("handle_token", Value::from(token.as_str()));
+             o.insert("types", Value::from(portal::DEVICE_KEYBOARD | portal::DEVICE_POINTER));
+-            add_restore(&mut o, remote, restore::Step::SelectDevices, restore_token);
++            if self.explicit.is_some() { o.insert("persist_mode", Value::from(0u32)); }
++            else { add_restore(&mut o, remote, restore::Step::SelectDevices, restore_token); }
+             self.request(RD, "SelectDevices", &token, &(&handle, o))?;
+         }
++        let explicit = self.explicit.is_some();
+         let sources = |token: &str, cursor: bool| {
+             let mut o = Options::new();
+             o.insert("handle_token", Value::from(token.to_string()));
+@@ -236,7 +308,7 @@
+             if cursor {
+                 o.insert("cursor_mode", Value::from(portal::CURSOR_EMBEDDED));
+             }
+-            add_restore(&mut o, remote, restore::Step::SelectSources, restore_token);
++            if !explicit { add_restore(&mut o, remote, restore::Step::SelectSources, restore_token); }
+             o
+         };
+         let token = self.token();
+@@ -244,7 +316,7 @@
+             Ok(_) => {}
+             // Some backends do not offer an embedded cursor: ask without it,
+             // but never reopen a picker the user cancelled or left unanswered.
+-            Err(err) if portal::retry_without_cursor(&err) => {
++            Err(err) if self.explicit.is_none() && portal::retry_without_cursor(&err) => {
+                 let token = self.token();
+                 self.request(SC, "SelectSources", &token, &(&handle, sources(&token, false)))?;
+             }
+@@ -255,6 +327,12 @@
+         o.insert("handle_token", Value::from(token.as_str()));
+         let results = self.request(if remote { RD } else { SC }, "Start", &token, &(&handle, "", o))?;
+         let streams = results.get("streams").map(|v| parse_streams(v)).unwrap_or_default();
++        if self.explicit.is_some() {
++            let raw=results.get("streams").map(|v|&**v);
++            if !matches!(raw,Some(Value::Array(items)) if items.len()==1) {return Err("unexpected desktop stream response".into());}
++            let devices = results.get("devices").and_then(|v| match &**v { Value::U32(n) => Some(*n), _ => None });
++            crate::portal::validate_desktop_grant(devices, &streams)?;
++        }
+         let stream = streams.into_iter().next().ok_or("the portal started no stream")?;
+         if private {
+             portal::validate_private_source(&stream)?;
+@@ -263,10 +341,11 @@
+             Value::Str(s) => Some(s.to_string()),
+             _ => None,
+         });
++        self.explicit_current()?;
+         let fd: OwnedFd = self
+             .conn
+             .call_method(
+-                Some(DESTINATION),
++                Some(self.destination()),
+                 OBJECT,
+                 Some(SC),
+                 "OpenPipeWireRemote",
+@@ -296,9 +375,16 @@
+ }
+ 
+ /// Request.Close on `path`, sent without waiting for a reply.
+-fn close_request(conn: &Connection, path: &ObjectPath<'_>) {
++fn portal_owner(conn: &Connection) -> Result<String, String> {
++    let owner: String = conn.call_method(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus",
++        Some("org.freedesktop.DBus"), "GetNameOwner", &(DESTINATION,)).map_err(e)?.body().deserialize().map_err(e)?;
++    if !owner.starts_with(':') { return Err("unknown portal owner".into()); }
++    Ok(owner)
++}
++
++fn close_request_to(conn: &Connection, destination: &str, path: &ObjectPath<'_>) {
+     let msg = zbus::message::Message::method_call(path.clone(), "Close")
+-        .and_then(|b| b.destination(DESTINATION))
++        .and_then(|b| b.destination(destination))
+         .and_then(|b| b.interface("org.freedesktop.portal.Request"))
+         .and_then(|b| b.with_flags(zbus::message::Flags::NoReplyExpected))
+         .and_then(|b| b.build(&()));
+@@ -307,14 +393,14 @@
+     }
+ }
+ 
+-fn close_session(conn: &Connection, handle: &OwnedObjectPath) {
+-    let _ = conn.call_method(
+-        Some(DESTINATION),
++fn close_session_to(conn: &Connection, destination: &str, handle: &OwnedObjectPath) -> Result<(), String> {
++    conn.call_method(
++        Some(destination),
+         handle,
+         Some("org.freedesktop.portal.Session"),
+         "Close",
+         &(),
+-    );
++    ).map(|_| ()).map_err(e)
+ }
+ 
+ fn parse_streams(v: &Value) -> Vec<Stream> {
+@@ -386,16 +472,42 @@
+     pub stream: Stream,
+     /// The PipeWire remote; taken by the frame source.
+     pub fd: Option<OwnedFd>,
++    peer: Option<String>,
++    close_attempted: bool,
+ }
+ 
+ impl PortalSession {
++    fn watch_closed(&self, stop:Arc<AtomicBool>)->Result<(),String>{
++        let peer=self.peer.as_deref().ok_or("unknown desktop portal owner")?;
++        let proxy=zbus::blocking::Proxy::new(&self.conn, peer, &self.handle, "org.freedesktop.portal.Session").map_err(e)?;
++        let mut closed=proxy.receive_signal("Closed").map_err(e)?;
++        std::thread::Builder::new().name("freefall-desktop-closed".into()).spawn(move||{
++            // Closed or bus disconnect: the grant is no longer usable.
++            let _=closed.next(); stop.store(true,Ordering::Release);
++        }).map_err(e)?;
++        Ok(())
++    }
++    pub(crate) fn explicit_owner_current(&self) -> Result<(), String> {
++        let peer = self.peer.as_ref().ok_or("not an explicit desktop grant")?;
++        if self.close_attempted || portal_owner(&self.conn)? != *peer { return Err("desktop grant no longer current".into()); }
++        Ok(())
++    }
++    pub(crate) fn close_confirmed(&mut self) -> Result<(), String> {
++        let current=self.explicit_owner_current();
++        if self.close_attempted{return Err("desktop Close already attempted".into());}
++        self.close_attempted = true; // never replay an uncertain Close
++        self.fd.take();
++        let result = current.and_then(|_|close_session_to(&self.conn, self.peer.as_deref().unwrap(), &self.handle));
++        let _ = self.conn.clone().close();
++        result
++    }
+     fn notify<B>(&self, method: &str, body: &B) -> Result<(), String>
+     where
+         B: serde::Serialize + zbus::zvariant::DynamicType,
+     {
+         self.conn
+             .call_method(
+-                Some(DESTINATION),
++                Some(self.peer.as_deref().unwrap_or(DESTINATION)),
+                 OBJECT,
+                 Some("org.freedesktop.portal.RemoteDesktop"),
+                 method,
+@@ -408,7 +520,7 @@
+ 
+ impl Drop for PortalSession {
+     fn drop(&mut self) {
+-        close_session(&self.conn, &self.handle);
++        if !self.close_attempted { let _ = close_session_to(&self.conn, self.peer.as_deref().unwrap_or(DESTINATION), &self.handle); }
+     }
+ }
+ 
+@@ -588,10 +700,14 @@
+ 
+ /// Post one planned event through the RemoteDesktop portal.
+ fn send_event(s: &PortalSession, private: bool, event: &PlannedEvent) -> Result<(), String> {
++    for op in input::ops(std::slice::from_ref(event))? { send_op(s, private, &op)?; }
++    Ok(())
++}
++
++pub(crate) fn send_op(s: &PortalSession, private: bool, op: &Op) -> Result<(), String> {
+     let handle = ObjectPath::from(&s.handle);
+     let origin = s.stream.origin(private);
+-    for op in input::ops(std::slice::from_ref(event))? {
+-        match op {
++    match *op {
+             Op::Motion { x, y } => s.notify(
+                 "NotifyPointerMotionAbsolute",
+                 &(&handle, Options::new(), s.stream.node, x - origin[0], y - origin[1]),
+@@ -614,7 +730,6 @@
+                 &(&handle, Options::new(), keysym as i32, press as u32),
+             )?,
+             Op::Sleep { ms } => std::thread::sleep(std::time::Duration::from_millis(ms)),
+-        }
+     }
+     Ok(())
+ }
+diff --git a/clients/linux/src/frames.rs b/clients/linux/src/frames.rs
+--- a/clients/linux/src/frames.rs
++++ b/clients/linux/src/frames.rs
+@@ -28,6 +28,14 @@
+     pub format: PixelFormat,
+     pub data: Vec<u8>,
+ }
++
++/// Producer PTS from the same dequeued SPA Header and local accepted ordinal.
++/// Mutter 46.2 returns monotonic PTS, but does not fill its source seq field;
++/// the ordinal is NOT a compositor sequence number.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct FrameStamp { pub pts_ns: u64, pub ordinal: u64 }
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct StampedFrame { pub stamp: FrameStamp, pub raw: RawFrame }
+ 
+ /// Why a buffer from the compositor did not become a frame.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@ -146,6 +154,9 @@
+ #[derive(Default)]
+ struct State {
+     frame: Option<RawFrame>,
++    observed: Option<FrameStamp>,
++    last_pts: Option<u64>,
++    ordinal: u64,
+     skipped: Option<Skip>,
+     error: Option<String>,
+ }
+@@ -158,6 +169,7 @@
+     changed: Condvar,
+     /// Private mode: keep only frames that are drawn ([`pixels::is_drawn`]).
+     require_drawn: bool,
++    require_timestamp: bool,
+ }
+ 
+ fn format_timeout(timeout: Duration) -> String {
+@@ -171,6 +183,50 @@
+ impl FrameSlot {
+     pub fn new() -> FrameSlot {
+         FrameSlot::default()
++    }
++
++    pub(crate) fn desktop() -> FrameSlot {
++        FrameSlot { require_timestamp: true, ..FrameSlot::default() }
++    }
++    pub(crate) fn terminal(&self)->bool{self.state.lock().map(|s|s.error.is_some()).unwrap_or(true)}
++    pub(crate) fn has_stamped(&self) -> bool {
++        self.state.lock().map(|s| s.last_pts.is_some()).unwrap_or(true)
++    }
++    /// Same underlying slot, but a fresh observation must pass the actual
++    /// producer time and local ordinal, never merely arrival time.
++    pub(crate) fn put_stamped(&self, frame: RawFrame, pts: Option<u64>) {
++        if !self.require_timestamp { self.put(frame); return; }
++        let Ok(mut s) = self.state.lock() else { return; };
++        if s.error.is_some() { return; }
++        let Some(pts) = pts.filter(|&v| v > 0) else { s.frame = None; s.observed = None; return; };
++        if s.last_pts.is_some_and(|old| pts <= old) { return; }
++        let Some(ordinal) = s.ordinal.checked_add(1) else { s.error=Some("desktop local ordinal exhausted".into()); s.frame=None; s.observed=None; self.changed.notify_all(); return; };
++        s.ordinal=ordinal; s.last_pts=Some(pts);
++        s.observed=Some(FrameStamp{pts_ns:pts,ordinal}); s.frame=Some(frame); s.skipped=None;
++        self.changed.notify_all();
++    }
++    pub(crate) fn latest_stamp(&self)->Result<Option<FrameStamp>,String>{
++        let s=self.state.lock().map_err(|_|"frame slot poisoned".to_string())?;
++        if let Some(err)=&s.error{return Err(err.clone());}
++        Ok(s.observed)
++    }
++    pub(crate) fn latest_stamped(&self)->Result<Option<StampedFrame>,String>{
++        let s=self.state.lock().map_err(|_|"frame slot poisoned".to_string())?;
++        if let Some(err)=&s.error{return Err(err.clone());}
++        Ok(s.observed.zip(s.frame.as_ref()).map(|(stamp,raw)|StampedFrame{stamp,raw:raw.clone()}))
++    }
++    pub(crate) fn wait_after(&self, pts_ns: u64, ordinal: u64, timeout: Duration) -> Result<StampedFrame, String> {
++        let deadline=Instant::now()+timeout;
++        let mut s=self.state.lock().map_err(|_| "frame slot poisoned".to_string())?;
++        loop {
++            if let Some(err)=&s.error { return Err(err.clone()); }
++            if let (Some(stamp),Some(raw))=(s.observed,s.frame.as_ref()) {
++                if stamp.pts_ns>pts_ns && stamp.ordinal>ordinal { return Ok(StampedFrame{stamp,raw:raw.clone()}); }
++            }
++            let left=deadline.saturating_duration_since(Instant::now());
++            if left.is_zero() { return Err("no new producer-timestamped desktop frame".into()); }
++            s=self.changed.wait_timeout(s,left).map_err(|_| "frame slot poisoned".to_string())?.0;
++        }
+     }
+ 
+     /// A slot for a Private-mode window stream: it drops every frame that is
+@@ -186,6 +242,7 @@
+     /// failed. A private slot drops a frame that is not drawn instead, and
+     /// forgets the frame it kept, so a waiter waits for a drawn one.
+     pub fn put(&self, frame: RawFrame) {
++        if self.require_timestamp { return; }
+         let drawn = !self.require_drawn || pixels::is_drawn(&frame.data, frame.width, frame.height, frame.stride);
+         if let Ok(mut s) = self.state.lock() {
+             if s.error.is_some() {
+@@ -208,6 +265,7 @@
+             && s.error.is_none()
+         {
+             s.skipped = Some(why);
++            if self.require_timestamp { s.frame=None; s.observed=None; }
+         }
+     }
+ 
+@@ -215,7 +273,8 @@
+     /// format, or size change.
+     pub fn clear_frame(&self) {
+         if let Ok(mut s) = self.state.lock() {
+-            s.frame = None;
++            s.frame = None; s.observed = None;
++            if self.require_timestamp && s.last_pts.is_some() { s.error = Some("desktop format/source changed; new consent needed".into()); self.changed.notify_all(); }
+         }
+     }
+ 
+@@ -223,7 +282,7 @@
+     /// every waiter immediately.
+     pub fn fail(&self, reason: impl Into<String>) {
+         if let Ok(mut s) = self.state.lock() {
+-            s.frame = None;
++            s.frame = None; s.observed=None;
+             if s.error.is_none() {
+                 s.error = Some(reason.into());
+             }
+diff --git a/clients/linux/src/pw.rs b/clients/linux/src/pw.rs
+--- a/clients/linux/src/pw.rs
++++ b/clients/linux/src/pw.rs
+@@ -40,7 +40,7 @@
+ use pw::stream::StreamState;
+ 
+ use crate::frames::{
+-    DmaBufPlane, DmaBufRoute, FrameSlot, GpuReadback, RawFrame, Skip, dmabuf_route, gpu_frame, single_plane,
++    DmaBufPlane, DmaBufRoute, FrameSlot, GpuReadback, RawFrame, Skip, StampedFrame, dmabuf_route, gpu_frame, single_plane,
+ };
+ use crate::pixels::{self, PixelFormat};
+ use crate::portal::{Link, RemoteNode, Stream, link_target, stream_failed};
+@@ -73,6 +73,83 @@
+ pub struct PipeWireFrames {
+     slot: Arc<FrameSlot>,
+     stop: pw::channel::Sender<()>,
++    join: Option<std::thread::JoinHandle<()>>,
++    pub(crate) object_serial: Option<u64>,
++}
++
++impl PipeWireFrames {
++    pub(crate) fn latest_stamp(&self)->Result<Option<crate::frames::FrameStamp>,String>{self.slot.latest_stamp()}
++    pub(crate) fn latest_stamped(&self)->Result<Option<StampedFrame>,String>{self.slot.latest_stamped()}
++    pub(crate) fn wait_after(&self, pts_ns:u64, ordinal:u64, timeout:Duration) -> Result<StampedFrame,String> {
++        self.slot.wait_after(pts_ns,ordinal,timeout)
++    }
++    pub(crate) fn watch_stop(&self,stop:Arc<std::sync::atomic::AtomicBool>)->Result<(),String>{
++        use std::sync::atomic::Ordering;
++        let slot=Arc::downgrade(&self.slot);let sender=self.stop.clone();
++        std::thread::Builder::new().name("freefall-desktop-stop".into()).spawn(move||{
++            loop{
++                let Some(slot)=slot.upgrade() else {return;};
++                if stop.load(Ordering::Acquire)||slot.terminal(){
++                    stop.store(true,Ordering::Release);slot.fail("desktop permission stopped or source ended");let _=sender.send(());return;
++                }
++                drop(slot);std::thread::sleep(Duration::from_millis(20));
++            }
++        }).map_err(|_|"desktop stop monitor unavailable".to_string())?;
++        Ok(())
++    }
++    pub(crate) fn stop_confirmed(&mut self, timeout:Duration) -> bool {
++        self.slot.fail("desktop stopped");
++        let _=self.stop.send(());
++        let deadline=std::time::Instant::now()+timeout;
++        if let Some(join)=self.join.take() {
++            while !join.is_finished() && std::time::Instant::now()<deadline { std::thread::sleep(Duration::from_millis(5)); }
++            if !join.is_finished() { self.join=Some(join); return false; }
++            return join.join().is_ok();
++        }
++        false
++    }
++}
++
++/// RAII lease over the exact dequeued PipeWire buffer. pipewire-rs 0.9.2
++/// exposes raw dequeue/requeue but not metadata on its safe Buffer wrapper.
++/// Same ownership discipline as that wrapper; metadata and pixel data are
++/// read from THIS buffer, before requeue.
++struct BufferLease<'s> { raw: std::ptr::NonNull<pw::sys::pw_buffer>, stream: &'s pw::stream::Stream }
++impl<'s> BufferLease<'s> {
++    fn dequeue(stream:&'s pw::stream::Stream)->Option<Self> {
++        let raw=std::ptr::NonNull::new(unsafe{stream.dequeue_raw_buffer()})?;
++        Some(Self{raw,stream})
++    }
++    fn header(&self)->Option<(u64,u32)> {
++        unsafe {
++            let spa=self.raw.as_ref().buffer.as_ref()?;
++            if spa.n_metas==0 || spa.n_metas>64 || spa.metas.is_null() {return None;}
++            let meta=std::slice::from_raw_parts(spa.metas,spa.n_metas as usize).iter().find(|m|m.type_==spa::sys::SPA_META_Header)?;
++            if meta.data.is_null() || (meta.size as usize)<std::mem::size_of::<spa::sys::spa_meta_header>() {return None;}
++            let h=std::ptr::read_unaligned(meta.data.cast::<spa::sys::spa_meta_header>());
++            Some((u64::try_from(h.pts).ok()?,h.flags))
++        }
++    }
++    fn datas_mut(&mut self)->&mut[spa::buffer::Data] {
++        unsafe {
++            let Some(spa)=self.raw.as_ref().buffer.as_ref() else {return &mut[];};
++            if spa.n_datas==0 || spa.datas.is_null(){return &mut[];}
++            // libspa::buffer::Data is repr(transparent) over spa_data.
++            std::slice::from_raw_parts_mut(spa.datas.cast::<spa::buffer::Data>(),spa.n_datas as usize)
++        }
++    }
++}
++impl Drop for BufferLease<'_>{fn drop(&mut self){unsafe{self.stream.queue_raw_buffer(self.raw.as_ptr())}}}
++
++// Keep the upstream safe Buffer path untouched for legacy modes. Only our
++// explicit desktop mode uses the raw lease to read same-buffer SPA Header.
++enum CaptureBuffer<'a>{Legacy(pw::buffer::Buffer<'a>),Stamped(BufferLease<'a>)}
++impl<'a> CaptureBuffer<'a>{
++    fn dequeue(stream:&'a pw::stream::Stream,stamped:bool)->Option<Self>{
++        if stamped{BufferLease::dequeue(stream).map(Self::Stamped)}else{stream.dequeue_buffer().map(Self::Legacy)}
++    }
++    fn header(&self)->Option<(u64,u32)>{match self{Self::Stamped(b)=>b.header(),Self::Legacy(_)=>None}}
++    fn datas_mut(&mut self)->&mut[spa::buffer::Data]{match self{Self::Stamped(b)=>b.datas_mut(),Self::Legacy(b)=>b.datas_mut()}}
+ }
+ 
+ impl FrameSource for PipeWireFrames {
+@@ -357,7 +434,7 @@
+ /// Under a format with a modifier (`dmabuf`: linear, or a tiled one the GPU
+ /// reads) `DmaBuf` is allowed too: a compositor that requires a modifier
+ /// only shares DMA-BUFs.
+-fn negotiate_buffers(stream: &pw::stream::Stream, dmabuf: bool) {
++fn negotiate_buffers(stream: &pw::stream::Stream, dmabuf: bool, stamped:bool) {
+     let data_types: i32 = buffer_types(dmabuf);
+     let buf_obj = spa::pod::Object {
+         type_: spa::utils::SpaTypes::ObjectParamBuffers.as_raw(),
+@@ -399,7 +476,14 @@
+     ) {
+         let bytes = cursor.into_inner();
+         if let Some(pod) = Pod::from_bytes(&bytes) {
+-            let _ = stream.update_params(&mut [pod]);
++            if stamped {
++                let meta=spa::pod::Object{type_:spa::utils::SpaTypes::ObjectParamMeta.as_raw(),id:spa::param::ParamType::Meta.as_raw(),properties:vec![
++                    spa::pod::Property{key:spa::sys::SPA_PARAM_META_type,flags:spa::pod::PropertyFlags::empty(),value:spa::pod::Value::Id(spa::utils::Id(spa::sys::SPA_META_Header))},
++                    spa::pod::Property{key:spa::sys::SPA_PARAM_META_size,flags:spa::pod::PropertyFlags::empty(),value:spa::pod::Value::Int(std::mem::size_of::<spa::sys::spa_meta_header>() as i32)}]};
++                if let Ok((cur,_))=spa::pod::serialize::PodSerializer::serialize(std::io::Cursor::new(Vec::new()),&spa::pod::Value::Object(meta)) {
++                    let bytes=cur.into_inner(); if let Some(meta)=Pod::from_bytes(&bytes) {let _=stream.update_params(&mut[pod,meta]);}
++                }
++            } else {let _ = stream.update_params(&mut [pod]);}
+         }
+     }
+ }
+@@ -472,23 +556,29 @@
+     /// `private`: the stream is a Private-mode window, so frames that are not
+     /// drawn yet are dropped ([`FrameSlot::private`]).
+     pub fn start(fd: zbus::zvariant::OwnedFd, portal_stream: &Stream, private: bool) -> Result<PipeWireFrames, String> {
++        Self::start_mode(fd,portal_stream,private,false)
++    }
++    pub(crate) fn start_desktop(fd:zbus::zvariant::OwnedFd,stream:&Stream)->Result<Self,String>{
++        Self::start_mode(fd,stream,false,true)
++    }
++    fn start_mode(fd:zbus::zvariant::OwnedFd,portal_stream:&Stream,private:bool,stamped:bool)->Result<Self,String>{
+         let portal_stream = portal_stream.clone();
+         let fd: std::os::fd::OwnedFd = fd.into();
+-        let slot = Arc::new(if private {
++        let slot = Arc::new(if stamped { FrameSlot::desktop() } else if private {
+             FrameSlot::private()
+         } else {
+             FrameSlot::new()
+         });
+         let (stop, stop_rx) = pw::channel::channel::<()>();
+-        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
++        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<Option<u64>, String>>();
+         let state_slot = slot.clone();
+         let param_slot = slot.clone();
+         let proc_slot = slot.clone();
+         let exit_slot = slot.clone();
+-        std::thread::Builder::new()
++        let join=std::thread::Builder::new()
+             .name("freefall-pipewire".into())
+             .spawn(move || {
+-                let fail = |tx: &std::sync::mpsc::Sender<Result<(), String>>, e: pw::Error| {
++                let fail = |tx: &std::sync::mpsc::Sender<Result<Option<u64>, String>>, e: pw::Error| {
+                     let _ = tx.send(Err(format!("pipewire: {e}")));
+                 };
+                 pw::init();
+@@ -518,7 +608,11 @@
+                     quit.quit();
+                 });
+                 let link = match remote_nodes(&mainloop, &core) {
+-                    Ok(Some(remote)) => link_target(&portal_stream, &remote),
++                    Ok(Some(remote)) => {
++                        if stamped && !remote.iter().any(|n|n.id==portal_stream.node && n.serial.is_some_and(|x|x>0 && portal_stream.serial.is_none_or(|s|s==x))) {
++                            Err("desktop stream identity did not match the restricted remote".into())
++                        }else{link_target(&portal_stream,&remote)}
++                    },
+                     Ok(None) => return,
+                     Err(e) => Err(format!("pipewire: {e}")),
+                 };
+@@ -529,6 +623,8 @@
+                         return;
+                     }
+                 };
++                let object_serial=match link { Link::Serial(s) if s>0=>Some(s),_=>None };
++                if stamped && object_serial.is_none(){let _=ready_tx.send(Err("desktop stream has no verified object.serial".into()));return;}
+                 let mut props = properties! {
+                     *pw::keys::MEDIA_TYPE => "Video",
+                     *pw::keys::MEDIA_CATEGORY => "Capture",
+@@ -561,7 +657,7 @@
+                         fourcc: 0,
+                     })
+                     .state_changed(move |_, n, _, new| match new {
+-                        StreamState::Error(msg) if state_phase.get() == Phase::First && no_common_format(&msg) => {
++                        StreamState::Error(msg) if state_phase.get() == Phase::First && no_common_format(&msg) && (!stamped || !state_slot.has_stamped()) => {
+                             // No common format with the shared-memory and linear
+                             // offers: try once more with the tiled modifiers the
+                             // GPU reads (after the loop returns, below).
+@@ -629,17 +725,24 @@
+                         n.linear = is_linear(info);
+                         n.modifier = modifier_of(info);
+                         n.fourcc = drm_fourcc(info.format()).unwrap_or(0);
+-                        negotiate_buffers(stream, n.modifier.is_some());
++                        negotiate_buffers(stream, n.modifier.is_some(),stamped);
+                     })
+                     .process(move |stream, n| {
+                         // Always dequeue first: leaving a buffer queued can stall the stream.
+-                        let Some(mut buffer) = stream.dequeue_buffer() else {
++                        let Some(mut buffer) = CaptureBuffer::dequeue(stream,stamped) else {
+                             return;
+                         };
+                         let Some(format) = n.format else {
+                             proc_slot.skip(Skip::NoFormat);
+                             return;
+                         };
++                        let pts=if stamped {
++                            match buffer.header(){
++                                Some((_,flags)) if flags & spa::sys::SPA_META_HEADER_FLAG_DISCONT != 0 && proc_slot.has_stamped() => {proc_slot.fail("desktop source discontinuity");return;}
++                                Some((pts,flags)) if flags & (spa::sys::SPA_META_HEADER_FLAG_CORRUPTED|spa::sys::SPA_META_HEADER_FLAG_GAP)==0 && pts>0 => Some(pts),
++                                _=>{proc_slot.skip(Skip::Corrupted);return;}
++                            }
++                        }else{None};
+                         let datas = buffer.datas_mut();
+                         let Some(d) = datas.first_mut() else {
+                             proc_slot.skip(Skip::ShortBuffer);
+@@ -686,7 +789,7 @@
+                             let mut state = proc_gpu.borrow_mut();
+                             let reader = state.get().map(|g| g as &mut dyn GpuReadback);
+                             match gpu_frame(&plane, reader) {
+-                                Ok(frame) => proc_slot.put(frame),
++                                Ok(frame) => proc_slot.put_stamped(frame,pts),
+                                 Err(why) => proc_slot.skip(why),
+                             }
+                             return;
+@@ -700,13 +803,13 @@
+                             return;
+                         }
+                         match read_buffer(d, offset, need, n.linear) {
+-                            Ok(data) => proc_slot.put(RawFrame {
++                            Ok(data) => proc_slot.put_stamped(RawFrame {
+                                 width: w,
+                                 height: h,
+                                 stride,
+                                 format,
+                                 data,
+-                            }),
++                            },pts),
+                             Err(why) => proc_slot.skip(why),
+                         }
+                     })
+@@ -735,7 +838,7 @@
+                 ) {
+                     return fail(&ready_tx, e);
+                 }
+-                let _ = ready_tx.send(Ok(()));
++                let _ = ready_tx.send(Ok(object_serial));
+                 mainloop.run();
+                 if phase.get() == Phase::WantTiled && !stopped.get() {
+                     // Only now, after shared memory and linear DMA-BUF found no
+@@ -783,8 +886,12 @@
+                 exit_slot.fail("the screen-capture stream stopped");
+             })
+             .map_err(|e| format!("pipewire thread: {e}"))?;
+-        ready_rx.recv().map_err(|_| "pipewire thread ended".to_string())??;
+-        Ok(PipeWireFrames { slot, stop })
++        let object_serial=if stamped {
++            match ready_rx.recv_timeout(Duration::from_secs(5)) {
++                Ok(result)=>result?,Err(_)=>{let _=stop.send(());return Err("desktop PipeWire startup not confirmed".into());}
++            }
++        }else{ready_rx.recv().map_err(|_|"pipewire thread ended".to_string())??};
++        Ok(PipeWireFrames { slot, stop, join:Some(join), object_serial })
+     }
+ }
+ 
+diff --git a/clients/linux/src/desktop_drive.rs b/clients/linux/src/desktop_drive.rs
+new file mode 100644
+--- /dev/null
++++ b/clients/linux/src/desktop_drive.rs
+@@ -0,0 +1,279 @@
++//! KouWen's explicitly enabled local full-desktop Drive adapter. Freefall owns
++//! the actual compositor grant, restricted PipeWire stream, GPU/CPU pixels,
++//! plan-to-input mapping and OS calls. No second brain, network or persistence.
++//! GNOME Mutter 46.2 stamps rendered buffers with host CLOCK_MONOTONIC PTS.
++//! Other compositor clock domains MUST be checked before using this path.
++use std::{sync::{Arc,atomic::{AtomicBool,Ordering}},time::{Duration,Instant}};
++use freefall_client_core::{lines::Line,plan::{self,Mapping}};
++use crate::{frames::{FrameStamp,StampedFrame},input::{self,Op},portal_dbus::{self,Portal,PortalSession},pw::PipeWireFrames};
++
++/// Timestamp for dispatch completion, from Linux CLOCK_MONOTONIC, NOT receipt
++/// time substituted for a compositor capture timestamp.
++fn monotonic_ns()->Result<u64,String>{
++    #[repr(C)] struct Timespec { sec:std::ffi::c_long,nsec:std::ffi::c_long }
++    unsafe extern "C" { fn clock_gettime(clock:std::ffi::c_int,ts:*mut Timespec)->std::ffi::c_int; }
++    let mut t=Timespec{sec:0,nsec:0};
++    // CLOCK_MONOTONIC = 1 in the Linux UAPI; Timespec matches native C ABI.
++    if unsafe{clock_gettime(1,&mut t)}!=0 || t.sec<0 || !(0..1_000_000_000).contains(&t.nsec){return Err("monotonic clock unavailable".into());}
++    (t.sec as u64).checked_mul(1_000_000_000).and_then(|n|n.checked_add(t.nsec as u64)).ok_or("monotonic timestamp overflow".into())
++}
++
++/// The caller is the same real root task, NOT a planner running in this crate.
++/// It must check the task/consent epoch, sensitive/self exclusion and intended
++/// semantic/coordinate target in the actual newest frame locally. No raw
++/// desktop images leave this library by themselves. Before any input, the
++/// caller must persist its native uncertain-effect marker; Stop remains local.
++pub trait Authority {
++    fn still_current(&self)->bool;
++    fn admit(&mut self,decision:FrameStamp,current:&StampedFrame,action:&Line)->bool;
++    fn begin_native_batch(&mut self,based_on:FrameStamp)->bool;
++    fn end_native_batch(&mut self,outcome:BatchOutcome);
++}
++
++/// One exact selected monitor source; no invented per-window process owner.
++pub struct Observation {
++    frame:StampedFrame,
++    mapping:Mapping,
++    serial:u64,
++    generation:Arc<()>,
++}
++impl Observation{pub fn object_serial(&self)->u64{self.serial} pub fn frame(&self)->&StampedFrame{&self.frame} pub fn mapping(&self)->Mapping{self.mapping}}
++
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub enum BatchOutcome { NotSent, Submitted, Unknown }
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub struct Submission { pub after_pts_ns:u64, pub based_on:FrameStamp }
++#[derive(Clone,Copy,Debug,PartialEq,Eq)]
++pub struct Release { pub input_known:bool, pub stream_joined:bool, pub portal_closed:bool }
++impl Release {pub fn known(self)->bool{self.input_known&&self.stream_joined&&self.portal_closed}}
++
++/// Track POSSIBLE pressed inputs before crossing the OS write boundary.
++/// Unknown DOWN may have reached the compositor; cleanup uses only its exact
++/// UP once (no reposition). Unknown UP is NOT repeated. Each admitted action
++/// is independently balanced; no held input is carried to the next model call.
++#[derive(Default)]
++struct InputLedger { possible:Vec<Op>, uncertain:bool, release_unknown:bool, wrote:bool }
++impl InputLedger {
++    fn release_for(op:&Op)->Option<Op>{match *op{
++        Op::Button{button,press:true}=>Some(Op::Button{button,press:false}),
++        Op::Key{keysym,press:true}=>Some(Op::Key{keysym,press:false}),_=>None}}
++    fn validate(ops:&[Op])->bool{
++        let mut possible=Vec::new();
++        for op in ops {
++            if let Some(up)=Self::release_for(op){if possible.contains(&up){return false;}possible.push(up);}
++            else if matches!(op,Op::Button{press:false,..}|Op::Key{press:false,..}){
++                let Some(i)=possible.iter().position(|up|up==op)else{return false;}; possible.remove(i);
++            }
++        }
++        possible.is_empty()
++    }
++    fn post(&mut self,ops:&[Op],alive:impl Fn()->bool,mut send:impl FnMut(&Op)->Result<(),String>)->Result<(),String>{
++        if self.uncertain||!self.possible.is_empty()||!Self::validate(ops){return Err("input ledger is not a balanced current action".into());}
++        self.wrote=false;
++        for op in ops {
++            if !alive(){self.uncertain=self.wrote;return Err("desktop takeover or Stop".into());}
++            if let Op::Sleep{ms}=*op{
++                // Freefall's plan can include drag pauses; make these locally cancellable.
++                let deadline=Instant::now()+Duration::from_millis(ms);
++                while Instant::now()<deadline{if !alive(){self.uncertain=self.wrote;return Err("desktop takeover or Stop".into());}std::thread::sleep(Duration::from_millis(2));}
++                continue;
++            }
++            if let Some(up)=Self::release_for(op){self.possible.push(up);}
++            else if let Some(i)=self.possible.iter().position(|up|up==op){self.possible.remove(i);}
++            self.wrote=true; // write attempted, ACK failure is ambiguous
++            if let Err(err)=send(op){self.uncertain=true; if matches!(op,Op::Button{press:false,..}|Op::Key{press:false,..}){self.release_unknown=true;} return Err(err);}
++        }
++        Ok(())
++    }
++    fn release_once(&mut self,mut send:impl FnMut(&Op)->Result<(),String>)->bool{
++        // LIFO releases modifier chords safely; drain before posting so an
++        // uncertain release cannot be blindly replayed by Drop or Stop.
++        let mut known=true;
++        for up in std::mem::take(&mut self.possible).iter().rev(){if send(up).is_err(){known=false;}}
++        self.release_unknown|=!known;
++        !self.release_unknown
++    }
++}
++
++/// One explicit OS permission session, reusable for multiple root tasks and
++/// arbitrary cross-application actions on its selected monitor. A task
++/// completion does not reopen the OS picker. A stopped, revoked or uncertain
++/// drive is terminal and must not be automatically recreated.
++pub struct DesktopDrive {
++    session:PortalSession,
++    frames:PipeWireFrames,
++    stop:Arc<AtomicBool>,
++    serial:u64,
++    generation:Arc<()>,
++    last:Option<FrameStamp>,
++    after:u64,
++    input:InputLedger,
++    retired:bool,
++    release:Option<Release>,
++}
++impl DesktopDrive {
++    /// Native current GNOME/Wayland Drive only. Caller must separately obtain
++    /// explicitly scoped user authorization and provide a live Stop/takeover
++    /// signal; the compositor still shows its actual combined picker.
++    pub fn open_gnome(stop:Arc<AtomicBool>)->Result<Self,String>{
++        if stop.load(Ordering::Acquire){return Err("desktop permission withdrawn".into());}
++        let after=monotonic_ns()?;
++        let mut session=Portal::connect()?.start_explicit_desktop(stop.clone())?;
++        let mut frames=PipeWireFrames::start_desktop(session.fd.take().ok_or("no restricted remote")?,&session.stream)?;
++        let serial=frames.object_serial.ok_or("no bound desktop object.serial")?;
++        if stop.load(Ordering::Acquire){let _=frames.stop_confirmed(Duration::from_secs(2));let _=session.close_confirmed();return Err("desktop permission withdrawn".into());}
++        frames.watch_stop(stop.clone())?;
++        Ok(Self{session,frames,stop,serial,generation:Arc::new(()),last:None,after,input:InputLedger::default(),retired:false,release:None})
++    }
++    fn active(&self)->Result<(),String>{
++        if self.retired||self.stop.load(Ordering::Acquire)||self.input.uncertain {return Err("desktop drive retired".into());}
++        self.session.explicit_owner_current()
++    }
++    /// Native pixels remain entirely local here. Wait for new compositor
++    /// timestamps past the last dispatch AND observation, not cached frames.
++    pub fn observe_local(&mut self,timeout:Duration)->Result<Observation,String>{
++        self.active()?;
++        let deadline=Instant::now()+timeout;
++        let old=self.last.unwrap_or(FrameStamp{pts_ns:0,ordinal:0});
++        let frame=loop{
++            if self.stop.load(Ordering::Acquire){return Err("desktop permission withdrawn".into());}
++            let left=deadline.saturating_duration_since(Instant::now());
++            if left.is_zero(){return Err("no fresh producer frame".into());}
++            match self.frames.wait_after(self.after.max(old.pts_ns),old.ordinal,left.min(Duration::from_millis(50))){
++                Ok(frame)=>break frame,
++                Err(err) if err=="no new producer-timestamped desktop frame"=>continue,
++                Err(err)=>return Err(err),
++            }
++        };
++        self.active()?;
++        if frame.stamp.pts_ns>monotonic_ns()?{return Err("unproven desktop clock domain".into());}
++        let mapping=Mapping{region:self.session.stream.bounds(None).ok_or("unknown desktop geometry")?,frame:[frame.raw.width,frame.raw.height]};
++        self.last=Some(frame.stamp);
++        Ok(Observation{frame,mapping,serial:self.serial,generation:self.generation.clone()})
++    }
++    /// Use original Freefall semantic lines and coordinate mapping. A newer
++    /// actual local frame is ALWAYS offered to the root's target/privacy gate;
++    /// it must refuse unsafe changed targets and not rely on a stale model.
++    /// Receipt is SUBMITTED, not verified; capture again with observe_local,
++    /// and independently assess the effect, before another action is admitted.
++    pub fn act(&mut self,decision:&Observation,command:&str,authority:&mut impl Authority)->Result<Submission,String>{
++        let action=freefall_client_core::lines::parse(command)?;
++        self.act_line(decision,&action,authority)
++    }
++    fn act_line(&mut self,decision:&Observation,action:&Line,authority:&mut impl Authority)->Result<Submission,String>{
++        self.active()?;
++        if !authority.still_current()||decision.serial!=self.serial||!Arc::ptr_eq(&self.generation,&decision.generation)||self.last!=Some(decision.frame.stamp)||decision.frame.stamp.pts_ns<=self.after{return Err("desktop action does not belong to the current observation".into());}
++        let current=self.frames.latest_stamped()?.ok_or("current desktop frame unavailable")?;
++        if current.stamp.pts_ns>monotonic_ns()?||current.stamp.pts_ns<decision.frame.stamp.pts_ns||current.raw.width!=decision.frame.raw.width||current.raw.height!=decision.frame.raw.height{return Err("desktop clock or geometry changed".into());}
++        let events=plan::plan(action,&decision.mapping)?;
++        let ops=input::ops(&events)?;
++        if ops.is_empty()||!InputLedger::validate(&ops)||!authority.admit(decision.frame.stamp,&current,action)||!authority.still_current(){return Err("desktop action not admitted".into());}
++        self.active()?;
++        // Ensure the exact local proof that the caller just admitted has not
++        // been replaced during its gate. It can re-observe/replan, never an
++        // unobserved second execution. There is no task-step or time quota.
++        let confirmed=self.frames.latest_stamp()?.ok_or("current desktop frame unavailable")?;
++        if confirmed!=current.stamp {return Err("desktop changed before action; re-observe".into());}
++        if !authority.begin_native_batch(current.stamp){return Err("native durable effect marker unavailable".into());}
++        if self.stop.load(Ordering::Acquire)||!authority.still_current()||self.frames.latest_stamp()!=Ok(Some(current.stamp)) {
++            authority.end_native_batch(BatchOutcome::NotSent);return Err("desktop changed before native write".into());
++        }
++        let result=self.input.post(&ops,||!self.stop.load(Ordering::Acquire)&&authority.still_current(),|op|portal_dbus::send_op(&self.session,false,op));
++        if let Err(err)=result {
++            let outcome=if self.input.wrote{BatchOutcome::Unknown}else{BatchOutcome::NotSent};
++            let _=self.retire();
++            authority.end_native_batch(outcome); return Err(err);
++        }
++        let t=monotonic_ns();
++        let alive=!self.stop.load(Ordering::Acquire)&&authority.still_current();
++        if !alive||t.is_err(){self.input.uncertain=true;let _=self.retire();authority.end_native_batch(BatchOutcome::Unknown);return Err("desktop submission outcome unknown".into());}
++        authority.end_native_batch(BatchOutcome::Submitted);
++        self.after=t?;
++        Ok(Submission{after_pts_ns:self.after,based_on:decision.frame.stamp})
++    }
++    /// Explicit one-time teardown. The root keeps its durable block if any
++    /// release was uncertain. Portal.Close ACK is not a model success receipt.
++    pub fn stop_and_release(mut self)->Release{self.retire()}
++    fn retire(&mut self)->Release{
++        if let Some(result)=self.release{return result;}
++        self.stop.store(true,Ordering::Release);self.retired=true;
++        let input_known=self.input.release_once(|op|portal_dbus::send_op(&self.session,false,op));
++        let stream_joined=self.frames.stop_confirmed(Duration::from_secs(2));
++        let portal_closed=self.session.close_confirmed().is_ok();
++        let result=Release{input_known,stream_joined,portal_closed};self.release=Some(result);result
++    }
++}
++impl Drop for DesktopDrive {fn drop(&mut self){let _=self.retire();}}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use freefall_client_core::{lines::{Button,parse},plan::Held};
++    use crate::{frames::{FrameSlot,RawFrame,Skip},pixels::PixelFormat,portal::{self,Stream}};
++    fn frame(pixel:u8)->RawFrame{RawFrame{width:8,height:5,stride:32,format:PixelFormat::RGBX,data:vec![pixel;160]}}
++    fn grant()->Stream{Stream{node:7,position:Some([-100,20]),size:Some([400,250]),source_type:Some(portal::SOURCE_MONITOR),serial:Some(17)}}
++    const MAP:Mapping=Mapping{region:[-100.,20.,400.,250.],frame:[8,5]};
++    fn ops(command:&str)->Vec<Op>{input::ops(&plan::plan(&parse(command).unwrap(),&MAP).unwrap()).unwrap()}
++    #[test]fn explicit_desktop_grant_rejects_window_multi_source_missing_devices_or_guessed_geometry(){
++        let mut s=grant(); assert!(portal::validate_desktop_grant(Some(3),&[s.clone()]).is_ok());
++        assert!(portal::validate_desktop_grant(Some(1),&[s.clone()]).is_err());
++        assert!(portal::validate_desktop_grant(Some(7),&[s.clone()]).is_err());
++        assert!(portal::validate_desktop_grant(Some(3),&[s.clone(),s.clone()]).is_err());
++        s.source_type=Some(portal::SOURCE_WINDOW);assert!(portal::validate_desktop_grant(Some(3),&[s.clone()]).is_err());
++        s=grant();s.position=None;assert!(portal::validate_desktop_grant(Some(3),&[s]).is_err());
++    }
++    #[test]fn same_desktop_multiple_native_plans_and_independent_producer_readback(){
++        let slot=FrameSlot::desktop();let mut ledger=InputLedger::default();let mut sent=vec![];
++        slot.put_stamped(frame(1),Some(100));
++        let mut observed=slot.wait_after(0,0,Duration::ZERO).unwrap();
++        // Distinct dynamically selected positions, changed visible applications
++        // and actions; same monitor geometry & native planner/ledger.
++        for (i,command) in ["click 2 1","press ctrl+tab","type \"中文\"","scroll 4 3 0 120","drag 1 1 7 4"].iter().enumerate(){
++            let planned=ops(command);assert!(InputLedger::validate(&planned));
++            ledger.post(&planned,||true,|op|{sent.push(op.clone());Ok(())}).unwrap();
++            let barrier=observed.stamp.pts_ns+10;
++            // cached/stale or same-time producer buffer cannot prove a result
++            slot.put_stamped(frame(90),Some(barrier-1));
++            assert!(slot.wait_after(barrier,observed.stamp.ordinal,Duration::ZERO).is_err());
++            slot.put_stamped(frame((i+2)as u8),Some(barrier+1));
++            let newer=slot.wait_after(barrier,observed.stamp.ordinal,Duration::ZERO).unwrap();
++            assert!(newer.stamp.ordinal>observed.stamp.ordinal);assert_ne!(newer.raw.data,observed.raw.data);observed=newer;
++        }
++        assert!(sent.iter().any(|r|matches!(r,Op::Motion{x,y} if *x==25.0 && *y==95.0)));
++        assert!(sent.iter().any(|r|matches!(r,Op::Scroll{..})));assert!(sent.iter().any(|r|matches!(r,Op::Key{..})));
++        assert!(ledger.possible.is_empty());assert!(!ledger.uncertain);
++    }
++    #[test]fn unstamped_canonical_or_cached_frame_cannot_be_new_readback_and_format_change_retires(){
++        let slot=FrameSlot::desktop();slot.put(frame(1));assert!(slot.wait_after(0,0,Duration::ZERO).is_err());
++        slot.put_stamped(frame(2),Some(100));let before=slot.wait_after(0,0,Duration::ZERO).unwrap();
++        slot.put_stamped(frame(3),Some(100));assert!(slot.wait_after(100,before.stamp.ordinal,Duration::ZERO).is_err());
++        slot.skip(Skip::Corrupted);assert!(slot.latest_stamped().unwrap().is_none());
++        slot.put_stamped(frame(4),Some(101));assert!(slot.wait_after(100,before.stamp.ordinal,Duration::ZERO).is_ok());
++        slot.clear_frame();slot.put_stamped(frame(5),Some(103));assert!(slot.wait_after(100,0,Duration::ZERO).is_err());
++    }
++    #[test]fn upstream_unknown_down_old_gap_and_new_release_only_once_no_reposition(){
++        let down=plan::PlannedEvent::MouseDown{button:Button::Left};let mut old=Held::default();let mut old_calls=0;
++        // Actual inherited drive_post records held only after successful ACK,
++        // so ambiguity on first DOWN gets no UP.
++        assert!(input::drive_post(&mut old,&[down],|_|{old_calls+=1;Err("lost ack".into())}).is_err());assert_eq!(old_calls,1);
++        let mut ledger=InputLedger::default();let mut sent=vec![];
++        assert!(ledger.post(&ops("click 2 1"),||true,|op|{sent.push(op.clone());if matches!(op,Op::Button{press:true,..}){Err("lost ack".into())}else{Ok(())}}).is_err());
++        assert_eq!(sent.len(),2);assert!(ledger.uncertain);
++        assert!(ledger.release_once(|up|{sent.push(up.clone());Ok(())}));assert_eq!(sent.len(),3);
++        assert_eq!(sent[2],Op::Button{button:Button::Left,press:false});
++        assert!(ledger.release_once(|_|panic!("no replay")));assert!(ledger.post(&ops("click 1 1"),||true,|_|panic!("unknown must retire")).is_err());
++    }
++    #[test]fn unknown_up_no_repeat_sticky_release_and_stop_before_write(){
++        let mut ledger=InputLedger::default();assert!(ledger.post(&ops("click 2 1"),||true,|op|if matches!(op,Op::Button{press:false,..}){Err("lost up ack".into())}else{Ok(())}).is_err());
++        assert!(!ledger.release_once(|_|panic!("never replay the uncertain UP")));assert!(ledger.release_unknown);
++        let mut fresh=InputLedger::default();assert!(fresh.post(&ops("click 2 1"),||false,|_|panic!("Stop before native write")).is_err());assert!(!fresh.wrote);assert!(!fresh.uncertain);
++    }
++    #[test]fn stop_during_drag_releases_only_native_possible_down_and_does_not_move_pointer(){
++        use std::cell::{Cell,RefCell};let stopped=Cell::new(false);let sent=RefCell::new(vec![]);let mut ledger=InputLedger::default();
++        assert!(ledger.post(&ops("drag 1 1 7 4"),||!stopped.get(),|op|{sent.borrow_mut().push(op.clone());if matches!(op,Op::Button{press:true,..}){stopped.set(true);}Ok(())}).is_err());
++        assert_eq!(sent.borrow().len(),2);
++        assert!(ledger.release_once(|up|{sent.borrow_mut().push(up.clone());Ok(())}));
++        assert_eq!(sent.borrow().last(),Some(&Op::Button{button:Button::Left,press:false}));
++    }
++    #[test]fn real_host_clock_is_monotonic(){let a=monotonic_ns().unwrap();let b=monotonic_ns().unwrap();assert!(b>=a&&a>0);}
++}
