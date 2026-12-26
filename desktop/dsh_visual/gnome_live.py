@@ -41,6 +41,7 @@ class SelectedWindowGrant:
     selected: object        # trusted native notification; not a permission grant
     review: object          # scoped local action veto and independent observation
     deadline: float
+    progress: object = None
     _used: bool = field(default=False, init=False)
     _lock: object = field(default_factory=threading.Lock, init=False, repr=False)
 
@@ -51,6 +52,7 @@ class SelectedWindowGrant:
                     or type(self.receiver) is not DirectVisionReceiver
                     or any(not callable(fn) for fn in (self.present,self.target_allowed,
                         self.show_code,self.selected,self.review))
+                    or self.progress is not None and not callable(self.progress)
                     or type(self.deadline) not in (float,int)
                     or not time.monotonic()<self.deadline<=time.monotonic()+45
                     or self.present() is not True or not delegation.current(app,task)):
@@ -67,6 +69,8 @@ class SelectedWindowResult:
     cleanup_known: bool
     uncertain_input: bool
     receipts: tuple  # original minimal native input states, no screen data
+    readback_changed: bool = False
+    model_done: bool = False
 
 
 def run_selected_window(app,task,stop,grant,*,address,runtime):
@@ -88,6 +92,7 @@ def run_selected_window(app,task,stop,grant,*,address,runtime):
     cleanup_known=True
     uncertain=False
     offered=False
+    readback_changed=model_done=False
     exact_link=(task.task_id,task.revision,task.project)
     def local_current():
         try:
@@ -164,7 +169,7 @@ def run_selected_window(app,task,stop,grant,*,address,runtime):
                 raise PermissionError("selected native release unknown")
 
     def private_review(frame,choice,allow_input,**kwargs):
-        nonlocal offered
+        nonlocal offered,model_done
         if not local_current():return False
         # One exact primary click for this first capability, not any other
         # key, scroll, second press or arbitrary new scope. No fixed model
@@ -181,10 +186,18 @@ def run_selected_window(app,task,stop,grant,*,address,runtime):
         # A trusted local observer may inspect original current new pixels,
         # but neither the model nor an application receipt claims user_verified.
         grant.review(frame,choice)
+        if (choice is not None and choice.get("action")=="done"
+                and readback_changed and local_current()):model_done=True
         return False
 
+    def on_progress(stage):
+        nonlocal readback_changed
+        if stage=="waiting_after_observation":readback_changed=True
+        return grant.progress is None or grant.progress(stage) is True
+
     try:
-        status=run_linked(app,task,stop,provide,steps=2,allow_input=True,private_review=private_review)
+        status=run_linked(app,task,stop,provide,steps=2,allow_input=True,private_review=private_review,
+                          on_progress=on_progress)
     except (Exception,KeyboardInterrupt):
         status="interrupted"
     finally:stop.set()
@@ -200,4 +213,8 @@ def run_selected_window(app,task,stop,grant,*,address,runtime):
         status="interrupted";uncertain=uncertain or offered
     if not cleanup_known:status="release_unknown"
     if any(state not in ("submitted","not_sent") for state in receipts):uncertain=True
-    return SelectedWindowResult(task.task_id,task.revision,status,cleanup_known,uncertain,receipts)
+    if (cleanup_known and not uncertain and readback_changed and model_done
+            and receipts in (("submitted",),("submitted","submitted"))):
+        status="needs_user_verification"
+    return SelectedWindowResult(task.task_id,task.revision,status,cleanup_known,uncertain,receipts,
+                                readback_changed,model_done)

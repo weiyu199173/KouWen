@@ -15,6 +15,7 @@ from desktop.native.linux_owned_pointer_portal import OwnedPointerPortal,Protoco
 from desktop.native.test_linux_owned_pointer_portal import armed
 from .gnome_scoped import GnomeScopedWindow
 from .gnome_live import SelectedWindowGrant,run_selected_window
+from .root_visual import NativeRootVisualCapability,_NATIVE,present_native_visual_capability
 from .observed_vision import DirectVisionReceiver
 from .__main__ import Stop
 from . import test_observed_vision as obs
@@ -116,6 +117,42 @@ class LiveSelectedWindow(unittest.TestCase):
             self.assertEqual(self.events,[])
             self.assertEqual(self.connects,[])
             return
+        if mode in ("root","declined","no_code"):
+            outer_stop=threading.Event()
+            messages=[]
+            cap=NativeRootVisualCapability(_NATIVE,self.app,DirectVisionReceiver(obs.KEY,768),
+                ("unix:path=/fictional",self.tmp),
+                lambda task,current:task is self.task and current() and mode!="declined")
+            def progress(stage,value):
+                messages.append((stage,value))
+                return mode!="no_code" or stage!="select_window"
+            result=cap.run(self.app,self.task,outer_stop,progress=progress)
+            self.assertFalse(outer_stop.is_set())  # normal native cleanup is not root Stop
+            if mode=="declined":
+                self.assertEqual(messages,[("confirming",None)])
+                self.assertEqual(self.events,[])
+                self.assertEqual(self.connects,[])
+                cap.close();self.assertFalse(cap.available())
+                return
+            if mode=="no_code":
+                self.assertEqual(self.events,["source","portal","os-consent","select","portal-close","source-close"])
+                self.assertEqual(self.connects,[])
+                self.assertEqual(self.device.attempts,[])
+                self.assertTrue(result.cleanup_known)
+                return
+            self.assertEqual([m[0] for m in messages],
+                ["confirming","os_consent","select_window","selected","waiting_model","reviewing",
+                 "reading_back","waiting_after_observation","reviewing"])
+            self.assertRegex(messages[2][1],r"^[0-9A-F]{6}$")
+            self.assertTrue(result.readback_changed and result.model_done)
+            self.assertEqual(result.status,"needs_user_verification")
+            self.assertEqual(result.receipts,("submitted","submitted"))
+            self.assertEqual(self.events.count("motion"),1)
+            self.assertEqual(self.events.count("down"),1)
+            self.assertEqual(self.events.count("up"),1)
+            self.assertEqual(self.api.received,[(point,False),(point,True)])
+            cap.close();self.assertFalse(cap.available())
+            return
         result=run()
         self.assertEqual((result.task_id,result.revision),(self.task.task_id,self.task.revision))
         self.assertEqual(self.events[:5],["source","portal","os-consent","select","code"])
@@ -154,3 +191,13 @@ class LiveSelectedWindow(unittest.TestCase):
         self.run_case("红",(11,16,25,32),"wrong-target")
     def test_original_stop_at_motion_boundary(self):
         self.run_case("红",(11,16,25,32),"stop")
+
+    def test_root_capability_actual_worker_projection_no_second_brain(self):
+        self.run_case("蓝",(60,43,76,57),"root")
+    def test_root_native_declines_before_source(self):
+        self.run_case("红",(11,16,25,32),"declined")
+    def test_root_cannot_capture_without_real_code_projection(self):
+        self.run_case("红",(11,16,25,32),"no_code")
+    def test_native_setup_without_supported_environment_no_prompt(self):
+        with patch.dict("os.environ",{"XDG_SESSION_TYPE":"x11"},clear=True):
+            self.assertIsNone(present_native_visual_capability(object()))

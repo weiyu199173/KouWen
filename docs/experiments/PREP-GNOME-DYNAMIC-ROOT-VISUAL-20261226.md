@@ -107,3 +107,35 @@ env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS /usr/bin/python3 -
  desktop.qa.test_gnome_owned_click desktop.dsh_visual.test_gnome_scoped \
  desktop.dsh_visual.test_gnome_live
 ```
+
+## 原普通独立 Root 的能力接缝（下一候选）
+
+`desktop.dsh_visual.root_visual.present_native_visual_capability(app)`
+在现有 GTK main thread 信任入口被显式调用，只做实际本地 GNOME helper v3
+元数据检查（GetVersion，无 Request、Capture、Pointer）→本人单独视觉收件方/
+鼠标设备风险确认及不回显 Key。取消/不适用则保持普通键盘/麦照常，
+不启用任何视觉后台。明确不能使用原 DSH 已登录账号的 Key 或暗中替代收件方。
+
+配置对象 `NativeRootVisualCapability.available()` 表示实际受信配置当前活，
+非已授权窥屏。现同一 RootOwner 创建实际本地 Task（原 CAS/原 owner，非 DSH
+Session）后，才从锁外 worker `visual.run(app,task,stop,progress=...)`。首次
+有界视觉输入仍须实际 GTK main thread 的本目标低风险确认（GLib.idle_add，
+旧目标/Stop/晚回执拒）；随后实际 OS/选窗许可。没有新 UI 工作台、选窗期间不
+创建虚构窗口；真正由本人选择自己当前正常应用中无敏感/低风险操作的窗口。
+这是首期能力，不是正式产品永久逐动作确认；未来明确持续授权的目的是在本架构
+延长合法当前 scope，绝不由根模型 proposal 自发给设备权限。
+
+原气泡在同 Task current 时回显固定 `confirming/os_consent/select_window(code)/
+selected/waiting_model/reviewing/reading_back/waiting_after_observation`。
+没有实际 Task code 投影回执则立刻停止选窗，不能采/送图。这不是权限信号，只是
+确保本人能核对正确选择。后四状态来自原 `run_linked` 已记录真实 stage；
+无伪造进展。结果增加 `readback_changed`、`model_done` 两个独立事实；只有实际
+原 loop 见同源新帧变化后才为真，模型终态+全部 submitted+known release 最多提示
+`needs_user_verification`，绝非 user_verified。原 `Stop` 包装实际 root Event；
+正常 OS 清退不误设外层 root Stop。进程退出 `close()` 立即否决，`join(4)`
+仅在 Host 锁外确认原 worker 已退出；超时/unknown 不声称释放成功。
+
+本追加的实际云端 `test_gnome_live` 9/9 11.707s（原5＋原 root worker实际
+projection、拒 native确认、缺真 code 投影、无Wayland metadata setup）。
+实际原 Host/独立 Task/TLS/新图/SQLite 无改授权；GTK/OS 真 native 对话框及
+正式普通 UI ingress 仍需与 RootOwner 的 visual route/launcher 合并后实机核验。

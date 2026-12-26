@@ -4,7 +4,7 @@ from desktop.assistant import visual_progress
 from . import task_goals
 
 
-def run_linked(app, task, stop, provide, *, steps, allow_input=False, startup=None, reviewer=None, private_review=None):
+def run_linked(app, task, stop, provide, *, steps, allow_input=False, startup=None, reviewer=None, private_review=None, on_progress=None):
     """Both entry points use the exact object already approved. Never select latest().
     provide=None is the actual pet policy before phase 2.2: inspect the local
     task and owner, stop at the capability boundary, do not wait for future grants.
@@ -36,6 +36,8 @@ def run_linked(app, task, stop, provide, *, steps, allow_input=False, startup=No
                 decide=cancellable(model,stop,screen.review_target_is_current)
                 def progress(stage):
                     if not record(stage,live=True):stop.set()
+                    elif on_progress is not None:
+                        if on_progress(stage) is not True:stop.set()
                 status=supervised(task.goal,screen,decide,stop.is_set,steps=steps,wait_polls=6,
                     allow_input=allow_input,target='DeepSeek（含 Files）' if reviewer is None else '隔离本机替身',
                     fixed_goal=True,progress=progress,**({'local_review':private_review} if private_review else {}),**({'preview_review':reviewer} if reviewer else {}))
