@@ -223,6 +223,13 @@ def submit_fixed_text(core,gateway):
         sameOfficialTask=reply,sessionFrameReceived=gateway.session_id is not None,modelPosts=gateway.model_posts,localDiagnostic=getattr(gateway,"diagnostic",None),screen=0,input=0,voice=0),separators=(",",":")),flush=True)
 
 
+def _prepare_paired_native(input_region):
+    if input_region=="xshape":return _prepare_native()
+    if input_region!="gdk" or sys.platform!="linux":raise RuntimeError("原生点击区域模式不可用。")
+    from desktop.native.linux_overlay import prepare_startup
+    return prepare_startup(input_region="gdk")
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--appimage",required=True,type=Path)
@@ -240,8 +247,12 @@ def main():
     p.add_argument("--orb-renderer",choices=("webp","three"),default="webp",help="Explicit experimental visual-only Three renderer; default original WebP")
     p.add_argument("--three-archive",type=Path,help="Exact verified offline Three.js r180 npm archive, required only for opted-in renderer")
     p.add_argument("--orb-quality",choices=("balanced","high"),help="Explicit local Three quality only; default balanced, high may demote on sustained slow draws")
+    p.add_argument("--orb-input-region",choices=("xshape","gdk"),default="xshape",
+        help="Explicit own GDK input-region mode (verified scale-one ABI only); default original XShape")
     args=p.parse_args()
     if args.verify_local_assets:
+        if args.orb_input_region!="xshape":
+            return _startup_refused("离线资产核验不会选择或核验实际 GDK 点击区域；请在正式配对启动时明确选择。")
         if args.official_dsh_home is not None or args.submit_once or args.existing_official_app_normally_exited:
             return _startup_refused("离线资产核验不接受官配置目录、正式启动或提交任务参数。")
     else:
@@ -328,7 +339,9 @@ def main():
     try:
         subprocess.run(["unshare","-Ur","true"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=5)
         failure="原生浮球依赖未能准备（GTK/WebKitGTK/X11）；请核对本机原生入口的系统依赖。"
-        runner=_prepare_native()
+        if args.orb_input_region=="gdk":
+            failure="原生 GDK 点击区域依赖或已核验的 PyGObject ABI 不可用；未自动切换后端。"
+        runner=_prepare_paired_native(args.orb_input_region)
     except (OSError,RuntimeError,subprocess.SubprocessError):
         # Same cleanup as the original gate: attempt only this newly
         # created empty directory. Never delete existing data or force it.
