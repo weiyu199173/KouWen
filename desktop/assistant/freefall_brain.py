@@ -1,0 +1,391 @@
+"""App-owned transport for unchanged upstream Freefall Brain v1.
+
+The pinned official Freefall package is provided by the verified app runtime.
+No planning, native input, screen capture, provider selection or key read here.
+"""
+from __future__ import annotations
+import asyncio,concurrent.futures,hashlib,hmac,json,math,secrets,struct,threading,time
+from pathlib import Path
+
+_MAX=8<<20
+_HEADER=struct.Struct(">BdI")
+_PROTOCOL_SHA256='be92f4d167f3fcc63a99e0958c82051e7d94023807521ab39dab3f4e45302e70'
+_EVENTS=frozenset(('session.created','computer.label.updated','computer.commands','computer.safety.started',
+    'computer.safety.finished','confirm.request','ink.draw','say','say.partial','task.updated','clock.report',
+    'error','live.state','live.transcript','live.activity','ax.query'))
+
+# Original capability names; advertised only when the native app proves
+# their current implementation/permission, not because a method exists.
+_CAPS=frozenset(('ax.query','ax.elements','live','voice.out','draw','draw.visible','routines','say.stream'))
+_OPTIONAL_EVENTS={
+    'client.state':None,'memory.set':None,'answer.insert':None,
+    'task.activate':None,'task.dismiss':None,'task.finish':None,
+    'routines.set':'routines','draw.event':'draw',
+    'ax.result':'ax.query','ax.elements':'ax.elements',
+    'live.start':'live','live.stop':'live',
+}
+
+class FreefallUnavailable(RuntimeError):pass
+class FreefallRetired(FreefallUnavailable):pass
+
+def _yes(fn):
+    try:return fn() is True
+    except Exception:return False
+
+def _pairs(pairs):
+    d={}
+    for k,v in pairs:
+        if k in d:raise ValueError('duplicate Freefall field')
+        d[k]=v
+    return d
+
+def _number(x):return type(x) in (int,float) and math.isfinite(x)
+
+def _decode(raw):
+    if type(raw) is not str or len(raw)>_MAX:raise FreefallUnavailable('invalid Freefall event')
+    try:
+        e=json.loads(raw,object_pairs_hook=_pairs)
+        if (type(e) is not dict or set(e)!={'type','id','session','ts','data'} or e['type'] not in _EVENTS or
+                type(e['id']) is not str or not e['id'] or type(e['session']) is not str or not e['session'] or
+                not _number(e['ts']) or e['ts']<0 or type(e['data']) is not dict):raise ValueError()
+        return e
+    except (ValueError,TypeError,KeyError):raise FreefallUnavailable('invalid Freefall event') from None
+
+
+class FreefallOwnedBrain:
+    """Original Hub.websocket embedded on a private ephemeral loopback port.
+
+    The official serve function also exposes MCP control. We use its actual
+    Hub without that second local entry. No default provider substitution.
+    """
+    def __init__(self,config,*,protocol_path=None,allow_session_logs=False):
+        from freefall.config import Config
+        if type(config) is not Config or (config.log_sessions is not False and allow_session_logs is not True):
+            raise ValueError('explicit original Freefall configuration required')
+        self.config=config;self._token=secrets.token_hex(32)
+        self._schema=None
+        if protocol_path is None:
+            import freefall
+            candidate=Path(freefall.__file__).resolve().parents[2]/'protocol/freefall-protocol.v1.json'
+            if candidate.is_file():protocol_path=candidate
+        if protocol_path is not None:
+            from jsonschema import Draft202012Validator
+            raw=Path(protocol_path).read_bytes()
+            if hashlib.sha256(raw).hexdigest()!=_PROTOCOL_SHA256:raise ValueError('original Freefall protocol lock mismatch')
+            self._schema=Draft202012Validator(json.loads(raw))
+        self._ready=threading.Event();self._closing=threading.Event()
+        self._thread=None;self._loop=None;self._exit=None;self._hub=None;self._port=None
+        self._session=None;self._lock=threading.Lock()
+
+    def start(self):
+        if self._closing.is_set():return False
+        if self._thread is None:
+            self._thread=threading.Thread(target=self._worker,name='kouwen-original-freefall-brain',daemon=True)
+            self._thread.start()
+        return self._ready.wait(10) and self._port is not None and not self._closing.is_set()
+
+    def _worker(self):
+        async def run():
+            from freefall.server import Hub,ws_logger
+            from websockets.asyncio.server import serve
+            self._loop=asyncio.get_running_loop();self._exit=asyncio.Event()
+            self._hub=Hub(self.config,owner_token=self._token)
+            try:
+                async with serve(self._hub.websocket,'127.0.0.1',0,max_size=_MAX,origins=[None],logger=ws_logger()) as server:
+                    self._port=server.sockets[0].getsockname()[1];self._ready.set()
+                    if self._closing.is_set():self._exit.set()
+                    await self._exit.wait()
+                await self._hub.cancel_control()
+            finally:self._port=None
+        try:asyncio.run(run())
+        except Exception:self._port=None
+        finally:self._ready.set()
+
+    def new_session(self,current,*,feature_current=None):
+        if not callable(current) or feature_current is not None and not callable(feature_current) or not self.start():raise FreefallUnavailable('original Brain unavailable')
+        with self._lock:
+            if self._session is not None and not self._session.closed:
+                raise FreefallUnavailable('original Freefall client already active')
+            self._session=FreefallSession(self,current,feature_current=feature_current)
+            return self._session
+
+    def _outcome(self,sid,task_id):
+        # Query the same original live Session's own outcome; task.updated
+        # alone omits needs_input. No public MCP socket, title or notes.
+        f=concurrent.futures.Future()
+        def read():
+            try:
+                s=next((s for s in self._hub.sessions if s.id==sid and s.owner),None)
+                t=s.tasks.get(task_id) if s is not None else None
+                d=s.describe_mcp(t) if t is not None else None
+                if not f.done():f.set_result({k:d[k] for k in ('task_id','state','outcome','origin') if k in d} if d else None)
+            except Exception:
+                if not f.done():f.set_result(None)
+        try:
+            self._loop.call_soon_threadsafe(read);return f.result(timeout=.5)
+        except (RuntimeError,concurrent.futures.TimeoutError):return None
+
+    def close(self):
+        self._closing.set()
+        if self._session is not None:self._session.close()
+        if self._loop is not None and self._exit is not None:
+            try:self._loop.call_soon_threadsafe(self._exit.set)
+            except RuntimeError:pass
+        if self._thread is not None:self._thread.join(4)
+        return self._thread is None or not self._thread.is_alive()
+
+
+class FreefallSession:
+    """Single native actor's exact owner session; it never executes a line."""
+    def __init__(self,brain,current,*,feature_current=None):
+        if type(brain) is not FreefallOwnedBrain:raise ValueError('exact original Brain owner required')
+        self.brain=brain;self.current=current;self.feature_current=feature_current;self.clock_origin_ns=time.monotonic_ns()
+        self.socket=None;self.session_id=None;self.mode=None;self.closed=False;self._seq=0
+        self._ordinal=-1;self._frames={};self._pending={};self._seen=set();self._confirms=set();self._tasks=set()
+        self.capabilities=frozenset();self._audio_seq=-1;self._capture='screen';self._target_app=None
+        self._stop_requested=threading.Event();self._stop_lock=threading.Lock()
+
+    def current_ts(self,absolute_ns):
+        if type(absolute_ns) is not int or not self.clock_origin_ns<=absolute_ns<=time.monotonic_ns():
+            raise FreefallUnavailable('native timestamp outside original session')
+        return (absolute_ns-self.clock_origin_ns)/1e9
+
+    def _now(self):return self.current_ts(time.monotonic_ns())
+    def _live(self):
+        if self.closed or self._stop_requested.is_set() or self.brain._closing.is_set() or not _yes(self.current):raise FreefallRetired('Freefall owner retired')
+    def _send(self,kind,data,*,retirement=False):
+        if not retirement:self._live()
+        if self.socket is None or self.closed:raise FreefallUnavailable('Freefall client disconnected')
+        envelope={'type':kind,'data':data}
+        schema=self.brain._schema
+        if schema is not None and not schema.is_valid(envelope):raise FreefallUnavailable('invalid original Freefall protocol payload')
+        self.socket.send(json.dumps(envelope,ensure_ascii=False,separators=(',',':'),allow_nan=False))
+
+    def _feature(self,event,metadata=None):
+        self._live()
+        if self.brain._schema is None or not callable(self.feature_current) or not _yes(lambda:self.feature_current(event,metadata)):
+            raise FreefallUnavailable('native Freefall capability not authorized or implemented')
+
+    def start(self,displays,*,mode='dry-run',drive_consent=False,input_backend='kouwen-native',
+              capabilities=(),capture='screen',target_app=None,app_notes=False):
+        from freefall.server import OWNER_APP_ROLE,OWNER_BRAIN_ROLE,owner_proof
+        from websockets.sync.client import connect
+        self._live()
+        if self.socket is not None or self.session_id is not None or mode not in ('dry-run','guide','drive','background'):
+            raise FreefallUnavailable('invalid Freefall session mode')
+        if mode=='drive' and drive_consent is not True:raise FreefallUnavailable('actual desktop permission required')
+        if type(capabilities) not in (tuple,list) or any(type(c) is not str or c not in _CAPS for c in capabilities) or len(set(capabilities))!=len(capabilities):
+            raise ValueError('invalid native capability declaration')
+        if capture not in ('screen','app') or type(app_notes) is not bool or capture=='screen' and target_app is not None:
+            raise ValueError('invalid native capture declaration')
+        if capture=='app':
+            if type(target_app) is not str or not 0<len(target_app)<=256 or not target_app.isprintable():
+                raise ValueError('exact bound native target required')
+            self._feature('capture.app',target_app)
+        if mode=='background' and capture!='app':raise FreefallUnavailable('background requires a verified native target')
+        if capture!='app' and any(c in ('ax.elements','routines') for c in capabilities):
+            raise FreefallUnavailable('native private capability needs its bound target')
+        if 'draw.visible' in capabilities and 'draw' not in capabilities:raise ValueError('visible drawing requires drawing')
+        for c in capabilities:self._feature('capability',c)
+        if app_notes:self._feature('app_notes',None)
+        self.capabilities=frozenset(capabilities);self._capture=capture;self._target_app=target_app
+        if type(displays) is not list or not displays:raise ValueError('native displays required')
+        for d in displays:
+            if (type(d) is not dict or set(d)!={'id','width_pt','height_pt','scale','origin'} or
+                type(d['id']) is not int or not 0<=d['id']<2**32 or
+                not all(_number(d[k]) and d[k]>0 for k in ('width_pt','height_pt','scale')) or type(d['origin']) is not list
+                or len(d['origin'])!=2 or not all(_number(v) for v in d['origin'])):raise ValueError('invalid native display')
+        if len({d['id'] for d in displays})!=len(displays):raise ValueError('duplicate native display')
+        if type(input_backend) is not str or not input_backend or len(input_backend)>64:raise ValueError('invalid input backend')
+        nonce=secrets.token_hex(32);token=self.brain._token
+        self.socket=connect(f'ws://127.0.0.1:{self.brain._port}/v1/session',open_timeout=5,close_timeout=1,proxy=None,max_size=_MAX)
+        self.mode=mode
+        try:
+            self._send('session.create',dict(client='KouWen/freefall-a85',displays=displays,
+                modes=['dry-run']+([mode] if mode!='dry-run' else []),mode=mode,
+                input_backend=input_backend if mode in ('drive','background') else 'dry-run',capabilities=list(capabilities),
+                drive_consent=mode=='drive',capture=capture,target_app=target_app,platform='linux',confirmations=True,app_notes=app_notes,
+                owner_nonce=nonce,owner_proof=owner_proof(token,OWNER_APP_ROLE,nonce)))
+            end=time.monotonic()+5
+            while time.monotonic()<end:
+                self._live()
+                e=_decode(self.socket.recv(timeout=max(.001,end-time.monotonic())))
+                if e['type']!='session.created':continue
+                d=e['data'];p=d.get('owner_proof')
+                if type(p) is not str or not hmac.compare_digest(p,owner_proof(token,OWNER_BRAIN_ROLE,nonce)) or d.get('session')!=e['session']:
+                    raise FreefallUnavailable('original Brain owner proof failed')
+                self.session_id=e['session']
+                return {k:v for k,v in d.items() if k!='owner_proof'}
+            raise FreefallUnavailable('original Brain readiness timed out')
+        except Exception:self.close();raise
+
+    def observe(self,jpeg,width,height,source_ordinal,*,captured,display=1,scale=1,region=None):
+        self._live()
+        if self._capture=='app':self._feature('capture.app',self._target_app)
+        if not self.session_id or type(jpeg) is not bytes or not jpeg.startswith(b'\xff\xd8') or not jpeg.endswith(b'\xff\xd9') or not 0<len(jpeg)<_MAX-13:
+            raise FreefallUnavailable('invalid native frame')
+        if (type(width) is not int or width<=0 or type(height) is not int or height<=0 or
+            type(source_ordinal) is not int or source_ordinal<=self._ordinal or not _number(captured) or not 0<=captured<=self._now() or
+            type(display) is not int or not 0<=display<2**32 or not _number(scale) or scale<=0):raise FreefallUnavailable('stale native frame')
+        if region is not None and (type(region) not in (list,tuple) or len(region)!=4 or not all(_number(v) for v in region) or min(region[2:])<=0):
+            raise FreefallUnavailable('invalid native frame region')
+        if self._seq>=2**32-1:raise FreefallUnavailable('Freefall frame counter retired')
+        seq=self._seq+1
+        self._live()
+        self.socket.send(_HEADER.pack(1,self._now(),seq)+jpeg)
+        meta=dict(seq=seq,width=width,height=height,display=display,scale=scale,captured=captured)
+        if region is not None:meta['region']=list(region)
+        self._send('media.frame.meta',meta)
+        self._ordinal=source_ordinal;self._seq=seq;self._frames[seq]=source_ordinal
+        while len(self._frames)>32:self._frames.pop(next(iter(self._frames)))
+        return seq
+
+    def task(self,text,spoken=False,*,routine_only=False,replay=False):
+        if type(routine_only) is not bool or type(replay) is not bool or routine_only and (spoken or replay) or replay and spoken:
+            raise ValueError('invalid original user input mode')
+        if routine_only:
+            if 'routines' not in self.capabilities:raise FreefallUnavailable('native routines unavailable')
+            self._feature('routines.run',None)
+        if replay:self._feature('task.replay',None)
+        if not self.session_id or type(text) is not str or not text.strip() or type(spoken) is not bool:raise ValueError('exact native user input required')
+        self._send('input.text.append',{'text':text,**({'spoken':True} if spoken else {}),
+            **({'routine_only':True} if routine_only else {}),**({'replay':True} if replay else {})})
+
+    def audio_frame(self,pcm,source_seq):
+        # Original protocol audio-in: 24 kHz mono PCM16 little endian.
+        # The native microphone owner separately proves this frame can leave.
+        self._feature('audio_in',None)
+        if (not self.session_id or type(pcm) is not bytes or not 0<len(pcm)<_MAX-13 or len(pcm)%2 or
+            type(source_seq) is not int or not self._audio_seq<source_seq<2**32):
+            raise FreefallUnavailable('invalid native audio frame')
+        self.socket.send(_HEADER.pack(2,self._now(),source_seq)+pcm);self._audio_seq=source_seq
+
+    def audio_end(self):
+        self._feature('input.audio.end',None);self._send('input.audio.end',{})
+
+    def send_native_feature(self,event,data):
+        # Original optional events, never exposed as a renderer API. The
+        # verified native contributor must authorize this *exact* event.
+        if event not in _OPTIONAL_EVENTS or type(data) is not dict or not self.session_id:
+            raise FreefallUnavailable('not an original native feature event')
+        cap=_OPTIONAL_EVENTS[event]
+        if cap is not None and cap not in self.capabilities:raise FreefallUnavailable('native feature not advertised')
+        if event in ('task.activate','task.dismiss','task.finish') and (type(data.get('task_id')) is not int or data['task_id'] not in self._tasks):
+            raise FreefallUnavailable('foreign original task')
+        if event=='ax.elements' and self.source_ordinal(data.get('frame_seq')) is None:
+            raise FreefallUnavailable('foreign original element frame')
+        # Full-screen native client does not send unrelated app identity by
+        # pretending a private target has focus.
+        if event=='client.state' and self._capture=='app' and data.get('frontmost_app') not in (None,self._target_app):
+            raise FreefallUnavailable('foreign native target')
+        self._feature(event,data)
+        self._send(event,data)
+
+    def source_ordinal(self,frame_seq):return self._frames.get(frame_seq)
+
+    def parse_line(self,line,width,height):
+        from freefall.commands import parse_line
+        return parse_line(line,width=width,height=height)
+
+    def next_event(self,timeout=.15):
+        self._live()
+        if not self.session_id:raise FreefallUnavailable('Freefall client not ready')
+        try:raw=self.socket.recv(timeout=timeout)
+        except TimeoutError:return None
+        self._live()
+        if type(raw) is bytes:
+            if 'voice.out' not in self.capabilities or len(raw)<=13 or (len(raw)-13)%2:
+                raise FreefallUnavailable('unexpected Freefall voice output')
+            kind,ts,seq=_HEADER.unpack_from(raw)
+            if kind!=3 or not _number(ts) or ts<0:raise FreefallUnavailable('invalid original voice output')
+            self._feature('voice.out',None)
+            # Internal binary event only; no player or public text log.
+            return {'type':'media.voice_out','session':self.session_id,'data':{'seq':seq,'ts':ts,'pcm':raw[13:]}}
+        e=_decode(raw)
+        if e['session']!=self.session_id:raise FreefallUnavailable('foreign Freefall session')
+        d=e['data'];kind=e['type']
+        if kind=='computer.commands':
+            cmds=d.get('cmds')
+            if type(cmds) is not list:raise FreefallUnavailable('invalid original command list')
+            for c in cmds:
+                if (type(c) is not dict or type(c.get('cmd_id')) is not str or c['cmd_id'] in self._seen or
+                    type(c.get('line')) is not str or c.get('mode')!=self.mode or self.source_ordinal(c.get('frame_seq')) is None):
+                    raise FreefallUnavailable('invalid or stale original command')
+                self._seen.add(c['cmd_id']);self._pending[c['cmd_id']]=c
+        elif kind=='confirm.request':
+            if type(d.get('confirm_id')) is not str or d['confirm_id'] in self._confirms:raise FreefallUnavailable('invalid original confirmation')
+            self._confirms.add(d['confirm_id'])
+        elif kind=='task.updated':
+            t=d.get('task_id')
+            if type(t) is int and t>0:self._tasks.add(t)
+        return e
+
+    def command_result(self,cmd_id,state,*,at=None,error=None):
+        self._live()
+        if cmd_id not in self._pending or state not in ('submitted','not_sent','unknown','noop','dry_run'):
+            raise FreefallUnavailable('foreign or duplicate Freefall command receipt')
+        if state=='unknown':
+            # Unknown physical effect is not a false "not sent" ACK.
+            self.close();return False
+        if state=='noop':
+            from freefall.commands import Command,parse_line
+            parsed=parse_line(self._pending[cmd_id]['line'])
+            if not isinstance(parsed,Command) or parsed.verb not in ('say','done','note','task','wait','inspect'):
+                raise FreefallUnavailable('original input command is not a noop')
+        if state=='submitted' and (self.mode not in ('drive','background') or not _number(at) or not 0<=at<=self._now()):
+            raise FreefallUnavailable('actual native post timestamp required')
+        if state=='dry_run' and self.mode!='dry-run':raise FreefallUnavailable('not a dry-run command')
+        if at is not None and (not _number(at) or not 0<=at<=self._now()):raise FreefallUnavailable('invalid result timestamp')
+        row=dict(cmd_id=cmd_id,ok=state!='not_sent',at=self._now() if at is None else at)
+        if state=='not_sent':row['error']=error if type(error) is str and 0<len(error)<=120 and all(c.isascii() and (c.isalnum() or c in ' _:-') for c in error) else 'refused by the app'
+        if state in ('noop','dry_run'):row['observed']={'via':'noop' if state=='noop' else 'dry-run'}
+        self._send('computer.command.results',{'results':[row]});self._pending.pop(cmd_id)
+        return True
+
+    def confirm(self,confirm_id,approved):
+        if type(approved) is not bool or confirm_id not in self._confirms:raise FreefallUnavailable('foreign Freefall confirmation')
+        self._send('confirm.reply',dict(confirm_id=confirm_id,approved=approved));self._confirms.remove(confirm_id)
+
+    def task_outcome(self,task_id):
+        if type(task_id) is not int or task_id not in self._tasks or not self.session_id:return None
+        return self.brain._outcome(self.session_id,task_id)
+
+    def request_stop(self,scope='user-input'):
+        # Nonblocking original Brain cancellation from the same trusted app's
+        # independent Stop thread. Retire further input synchronously; never
+        # claim release of a native button/key and don't touch actor maps.
+        if scope not in ('user-input','permission','escape'):raise ValueError('invalid Freefall stop scope')
+        with self._stop_lock:
+            if self.closed or self._stop_requested.is_set():return False
+            self._stop_requested.set()
+            peer=self.socket
+            if peer is None or not self.session_id:return True
+            def send():
+                try:
+                    self._send('computer.input.nack',dict(scope=scope,cmd_ids=[],released=[]),retirement=True)
+                except Exception:
+                    # Disconnecting the exact former owner invokes original
+                    # Session.close/stop. The native receipt remains separate.
+                    try:peer.close()
+                    except Exception:pass
+            try:threading.Thread(target=send,name='kouwen-freefall-stop',daemon=True).start()
+            except RuntimeError:
+                # Local input is already retired; owning actor closes peer.
+                return False
+            return True
+
+    def stop(self,released=(),scope='user-input'):
+        """Call only after the real native owner has retired/settled input."""
+        if scope not in ('user-input','permission','escape') or type(released) not in (tuple,list) or not all(type(x) is str for x in released):
+            raise ValueError('invalid actual native release')
+        if not self.closed and self.session_id and not self._stop_requested.is_set():
+            self._send('computer.input.nack',dict(scope=scope,cmd_ids=list(self._pending),released=list(released)),retirement=True)
+        self._pending.clear();self._confirms.clear()
+
+    def close(self):
+        if self.closed:return
+        self.closed=True
+        if self.socket is not None:
+            try:self.socket.close()
+            except Exception:pass
+        self._pending.clear();self._confirms.clear()

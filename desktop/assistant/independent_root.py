@@ -85,6 +85,7 @@ class _RootWork:
     detached_read:bool=False
     physical_fence:tuple|None=None
     terminal_dialogue_epoch:int|None=None
+    original_stop_requested:bool=False
 
 
 class IndependentRootOwner:
@@ -390,9 +391,26 @@ class IndependentRootOwner:
             return (app is self.profile and w is not None and w.task is task and w.kind=="visual"
                 and w.job.intent is intent and w.proposal is proposal and type(intent) is RootIntent
                 and type(proposal) is RootProposal and proposal.origin is intent and proposal.kind=="visual"
-                and intent.app_launch_available is True and proposal.app_launch is True and proposal.observe_only is False
+                and (intent.app_launch_available is True and proposal.app_launch is True or
+                    self._original_freefall() and intent.visual and self.visual.app_launch_available() is True)
+                and proposal.observe_only is False
                 and (proposal.existing_focus_only is False or self._existing_focus_only_supported())
                 and proposal.goal==task.goal and self._work_current_locked(w))
+
+    def _original_freefall(self):
+        try:return self.visual is not None and self.visual.uses_original_freefall() is True
+        except Exception:return False
+
+    def stop_original_freefall_task_locked(self,reply_id):
+        w=self.work
+        if (not self._original_freefall() or w is None or w.kind!="visual" or w.status!="running"
+                or self.host._local_reply is not w.job.turn or reply_id!=w.job.turn.id or not self._work_current_locked(w)):return False
+        if w.original_stop_requested:return True
+        try:
+            if self.visual.interrupt_task(self.profile,w.task) is not True:return False
+            w.original_stop_requested=True
+            return True
+        except Exception:return False
 
     def review_native_action(self,app,task,command,policy,current):
         # The actual locally accepted original Task under one native
@@ -411,6 +429,9 @@ class IndependentRootOwner:
                       .get(parts[0],0) if parts else 0)
         pointer_only=(number_count>0 and len(parts)==number_count+1 and
                       all(re.fullmatch(r"-?[0-9]+",p) for p in parts[1:]))
+        if self._original_freefall():
+            from desktop.dsh_visual.desktop_policy import canonical_pointer_command
+            pointer_only=canonical_pointer_command(command) is not None
         with self.host.lock:
             w=self.work
             if w is not None and w.proposal.observe_only:return False
@@ -1039,6 +1060,13 @@ class IndependentRootOwner:
                 # This occurs before retiring unknown native liveness;
                 # no receipt, hold or physical permission is modified.
                 if saved and w.kind=="visual":self._remember_visual_terminal_locked(w,status,evidence)
+                if w.kind=="visual" and w.original_stop_requested:
+                    if released:
+                        detail=("已停止本次电脑任务。" if status=="not_admitted" and evidence.get("no_input_submitted") is True
+                            else "已停止本次电脑任务；先前操作结果仍需核对。")
+                        if evidence.get("permission_retained") is True and self.desktop_permission_state()["permission_active"]:
+                            detail+="桌面共享仍开启。"
+                    else:detail="已请求原Freefall停止；本机资源或先前操作结果尚需核对。"
                 self._root_diagnostic=w.kind+"_"+status
                 w.status,w.released,w.detail=status,released,detail
                 if w.kind=="visual" and status=="unknown":

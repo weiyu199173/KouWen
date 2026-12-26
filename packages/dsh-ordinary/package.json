@@ -1,6 +1,6 @@
 {
   "name": "@kouwen/dsh-ordinary",
-  "version": "0.1.0-preview.14-rc1-live-desktop.2",
+  "version": "0.1.0-preview.15-rc1-original-freefall.1",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -35,7 +35,9 @@
     "speech-preview-contract.mjs",
     "root-desktop-visual-carrier.mjs",
     "ordinary-navigation.mjs",
-    "client.js"
+    "client.js",
+    "freefall-official-stream.mjs",
+    "freefall-provider-carrier.mjs"
   ],
   "dsh": {
     "bundle": {

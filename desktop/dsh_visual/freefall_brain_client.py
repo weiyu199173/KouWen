@@ -1,0 +1,388 @@
+"""KouWen's protected native client adapter for the original Freefall v1 Brain.
+
+No new planner, model, desktop backend or permission. The actual pinned Freefall
+Brain supplies its parsed line stream; the native worker remains the same
+upstream-derived Portal/PipeWire/RemoteDesktop executor with the original Root
+owner, policy and durable receipts. The v1 command result acknowledges actual
+dispatch, not goal verification. Protected observations remain in memory.
+"""
+from collections import OrderedDict, deque
+from dataclasses import dataclass
+from io import BytesIO
+import re
+import threading
+import time
+
+from PIL import Image
+
+from .desktop_policy import DesktopPolicySample, review_frame_reason, canonical_pointer_command, _same
+from .freefall_native import NativeEffect, NativeFrame, NativeUnavailable
+from .full_desktop import DesktopDecision
+from .registered_app import is_app_open, valid_app_choices
+
+# Bound only the retained protected frame bytes, not the task or its actions.
+# Original client retains a frame mapping ring; old unretained targets cannot
+# be silently mapped to a newer unrelated screen.
+_FRAME_BYTES = 32 * 1024 * 1024
+_FRAME_COUNT = 16       # original client KEEP_FRAMES
+_CAPTURE_INTERVAL = .65
+_NOOP = frozenset({'say','done','note','task','inspect'})
+_DESKTOP_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*\.desktop\Z', re.ASCII)
+_CMD_ID = re.compile(r'[A-Za-z0-9_-]{1,128}\Z', re.ASCII)
+
+
+def _true(fn):
+    try:
+        return fn() is True
+    except Exception:
+        return False
+
+
+@dataclass(frozen=True, repr=False)
+class _Witness:
+    serial: int
+    ordinal: int
+    pts_ns: int
+    geometry: tuple
+    width: int
+    height: int
+    png: bytes
+    policy: DesktopPolicySample
+
+    def frame(self):
+        with Image.open(BytesIO(self.png)) as image:
+            if image.format != 'PNG' or image.size != (self.width,self.height):
+                raise NativeUnavailable('protected frame malformed')
+            rgb=image.convert('RGB').tobytes()
+        return NativeFrame(self.serial,self.ordinal,self.pts_ns,self.geometry,self.width,self.height,rgb)
+
+    def jpeg(self):
+        out=BytesIO()
+        with Image.open(BytesIO(self.png)) as image:
+            if image.format != 'PNG' or image.size != (self.width,self.height):
+                raise NativeUnavailable('protected frame malformed')
+            # Only the already-masked frame, not the raw native witness.
+            image.convert('RGB').save(out,format='JPEG',quality=85)
+        return out.getvalue()
+
+
+def _unique_app(name, choices):
+    # Only the explicitly authorized current local registered catalogue.
+    # No executable lookup, shell, URLs, folders, fuzzy guess or new launch.
+    if type(name) is not str or not valid_app_choices(choices):
+        return None
+    folded=name.strip().casefold()
+    exact=[r['id'] for r in choices if folded in (r['id'].casefold(),r['name'].casefold())]
+    if len(exact)==1:return exact[0]
+    if exact:return None
+    # Original model commonly names a registered app by a unique word, e.g.
+    # Edge rather than Microsoft Edge. Multiple candidate names fail closed.
+    if not re.fullmatch(r'[\w-]+',folded):return None
+    short=[r['id'] for r in choices if folded in re.findall(r'[\w-]+',r['name'].casefold())]
+    return short[0] if len(short)==1 else None
+
+
+def _native_line(parsed, choices):
+    """Translate only recognized commands that the existing native gate admits.
+
+    Caller uses original pinned freefall.commands parser, not heuristic LLM
+    text extraction. The final Rust Freefall Line parser always parses again.
+    """
+    if type(parsed) is not dict or set(parsed)!={'verb','args','raw'} or type(parsed['args']) is not dict:
+        return None
+    verb,args=parsed['verb'],parsed['args']
+    if verb in ('move','double','drag','scroll','click'):
+        keys={'move':('x','y'),'double':('x','y'),'drag':('x1','y1','x2','y2'),
+              'scroll':('x','y','dx','dy'),'click':('x','y')}[verb]
+        if any(type(args.get(k)) is not int for k in keys):return None
+        if verb=='click':
+            button,count=args.get('button'),args.get('count')
+            if type(count) is not int or not 1<=count<=3 or button not in ('left','right','middle'):return None
+            return canonical_pointer_command(' '.join(('click',*(str(args[k]) for k in keys),button,'x'+str(count))))
+        return canonical_pointer_command(' '.join((verb,*(str(args[k]) for k in keys))))
+    if verb=='press':
+        keys=args.get('keys')
+        if not isinstance(keys,(tuple,list)) or not keys or any(type(k) is not str or not re.fullmatch(r'[A-Za-z0-9_\-]+',k) for k in keys):
+            return None
+        return 'press '+'+'.join(keys)
+    if verb=='type':
+        value=args.get('text')
+        if type(value) is not str or not value:return None
+        # Exact original Rust unquote escapes. Never interpret it as a shell.
+        if any(ord(c)<32 and c not in '\n\t' for c in value):return None
+        value=value.replace('\\','\\\\').replace('"','\\"').replace('\n','\\n').replace('\t','\\t')
+        return 'type "'+value+'"'
+    if verb=='open':
+        app=_unique_app(args.get('text'),choices)
+        if app and _DESKTOP_ID.fullmatch(app):return 'open "'+app+'"'
+    # Unbalanced holds, copy/clipboard, AX and arbitrary OS extensions do
+    # not pass the existing whole-desktop native permission/executor.
+    return None
+
+
+class FreefallDesktopAsk:
+    """Trusted ask_factory result; one original Brain session per Root task.
+
+    The original native runner supplies actual window-protection metadata
+    locally. Brain receives only protected JPEG, display geometry, original
+    user intent, and actual protocol receipts. Original command IDs never enter
+    the renderer. No extra model call is made to convert Freefall's output.
+    """
+    def __init__(self,session, task, stop, current, *, recipient_current, confirm=None, on_event=None,
+                 observe_only=False, existing_focus_only=False):
+        if not isinstance(stop,threading.Event) or not callable(current) or not callable(recipient_current) or not all(
+            callable(getattr(session,n,None)) for n in
+            ('start','observe','task','next_event','command_result','confirm','stop','close','parse_line')):
+            raise ValueError('actual original Freefall protocol client required')
+        if (type(observe_only) is not bool or type(existing_focus_only) is not bool or (confirm is not None and not callable(confirm))
+                or (on_event is not None and not callable(on_event))):
+            raise ValueError('trusted native mode required')
+        origin=getattr(session,'clock_origin_ns',None)
+        if type(origin) is not int or not 0<origin<=time.monotonic_ns():
+            raise ValueError('actual original client clock required')
+        self.session,self.task,self.stop,self.current=session,task,stop,current
+        self.origin_ns=origin;self._confirm=confirm;self._recipient_current=recipient_current;self._on_event=on_event
+        self.observe_only=observe_only;self.existing_focus_only=existing_focus_only
+        self.mode='guide' if observe_only else 'drive'
+        self._new=None;self._frames=OrderedDict();self._frame_bytes=0;self._last_ordinal=0
+        self._seq=None;self._geometry=None;self._started=False;self._closed=False
+        self._pending=None;self._effect=None;self._commands=deque();self._seen=set()
+        self._tasks={};self._say='';self._terminal=False;self._resting=False
+        self._processed=0
+
+    def _live(self):
+        return not self._closed and not self.stop.is_set() and _true(self.current)
+
+    def _ts(self,ns):
+        if type(ns) is not int or not self.origin_ns<=ns<=time.monotonic_ns():
+            raise NativeUnavailable('original client clock unavailable')
+        return (ns-self.origin_ns)/1e9
+
+    def request_stop(self,scope='user-input'):
+        # Original v1 NACK is a Stop request, not physical-release evidence.
+        # The original protocol client owns its thread-safe sticky one-shot
+        # send; the actual native worker and durable journal settle separately.
+        if self._closed:return False
+        try:return self.session.request_stop(scope=scope)
+        except Exception:return False
+
+    def native_observation(self,frame,post):
+        # Called only inside the actual owning NativeDesktopCapability thread.
+        if type(frame) is not NativeFrame or type(post) is not DesktopPolicySample or not self._live():
+            if not self._live():self.request_stop()
+            raise NativeUnavailable('native observation owner retired')
+        if tuple(frame.geometry)!=post.monitor or frame.pts_ns>post.sampled_ns or frame.ordinal<=self._last_ordinal:
+            raise NativeUnavailable('native observation identity changed')
+        # Never retain the unredacted frame in this carrier.
+        self._new=(frame.serial,frame.ordinal,frame.pts_ns,frame.geometry,frame.width,frame.height,post)
+
+    def _send_frame(self,png,facts):
+        if not self._live() or self._new is None:raise NativeUnavailable('native observation unavailable')
+        serial,ordinal,pts,geo,w,h,policy=self._new;self._new=None
+        if (type(png) is not bytes or type(facts) is not dict or
+            (facts.get('ordinal'),facts.get('width'),facts.get('height'))!=(ordinal,w,h)):
+            raise NativeUnavailable('protected frame witness mismatch')
+        self._last_ordinal=ordinal
+        # Existing stream may yield a frame earlier than the transport's
+        # epoch. Discard it locally and request a fresh native producer frame.
+        if pts<self.origin_ns:return None
+        witness=_Witness(serial,ordinal,pts,geo,w,h,png,policy)
+        if self._geometry is None:
+            self._geometry=(geo,w,h,serial)
+        elif self._geometry!=(geo,w,h,serial):
+            raise NativeUnavailable('native display geometry changed')
+        if not self._started:
+            if not self._live():raise NativeUnavailable('desktop scope withdrawn')
+            created=self.session.start([dict(id=1,width_pt=geo[2],height_pt=geo[3],scale=w/geo[2],origin=[geo[0],geo[1]])],
+                mode=self.mode,drive_consent=self.mode=='drive')
+            # Explicit locally approved actual hosted recipients; never
+            # silently inherit the old DSH visual provider's disclosure.
+            if not self._live() or not _true(lambda:self._recipient_current(created,self._live)):
+                raise NativeUnavailable('original Brain recipient not authorized')
+            self._started=True
+        if not self._live():raise NativeUnavailable('desktop scope withdrawn')
+        seq=self.session.observe(witness.jpeg(),w,h,ordinal,captured=self._ts(pts),display=1,scale=w/geo[2],region=None)
+        if type(seq) is not int or seq<=0 or (self._seq is not None and seq<=self._seq):
+            raise NativeUnavailable('original frame sequence unavailable')
+        self._seq=seq;self._frames[seq]=witness;self._frame_bytes+=len(png)
+        while len(self._frames)>1 and (len(self._frames)>_FRAME_COUNT or self._frame_bytes>_FRAME_BYTES):
+            _,old=self._frames.popitem(last=False);self._frame_bytes-=len(old.png)
+        if not self._processed:
+            self.session.task(self.task.goal,spoken=getattr(self.task,"source",None)=="voice")
+            self._processed=1
+        return witness
+
+    def native_effect(self,frame,command,effect):
+        # This is an actual immutable result from original native worker/app
+        # adapter AFTER the existing local durable effect gate.
+        if type(effect) is not NativeEffect or type(frame) is not NativeFrame or self._pending is None or self._effect is not None:
+            raise NativeUnavailable('original command receipt mismatch')
+        cmd_id,line,ordinal=self._pending
+        if command!=line or frame.ordinal!=ordinal or effect.state not in ('not_sent','submitted','unknown'):
+            raise NativeUnavailable('original command receipt mismatch')
+        self._effect=effect
+        if effect.state=='unknown' or not self._live():
+            # Original planner stops immediately; never imply an unknown
+            # submission failed or that physically held input was released.
+            self.request_stop()
+
+    def _ack_effect(self,fresh):
+        if self._effect is None:return 'none'
+        if self._pending is None:raise NativeUnavailable('original command missing')
+        cmd_id,_,_=self._pending;effect=self._effect
+        self._pending=self._effect=None
+        if not self._live():raise NativeUnavailable('desktop scope withdrawn')
+        if effect.state=='unknown':
+            # Never emit an ok:false receipt for a possibly executed effect.
+            self.session.command_result(cmd_id,'unknown')
+            raise NativeUnavailable('native outcome uncertain')
+        if effect.state=='not_sent':
+            self.session.command_result(cmd_id,'not_sent',at=self._ts(fresh.pts_ns),error='stale_target')
+            return 'none'
+        if fresh.pts_ns<=effect.after_pts_ns:
+            raise NativeUnavailable('post-dispatch source frame missing')
+        # Original FrameMeta permits frame-before-ACK when actual captured
+        # clock is later than actual post clock. Never equate ACK with verify.
+        self.session.command_result(cmd_id,'submitted',at=self._ts(effect.after_pts_ns))
+        return 'observed'
+
+    def _reject(self,cmd_id,reason,witness):
+        if not self._live():raise NativeUnavailable('desktop scope withdrawn')
+        self.session.command_result(cmd_id,'not_sent',at=self._ts(witness.pts_ns),error=reason)
+
+    def _next_command(self,witness,previous,choices):
+        row=self._commands.popleft()
+        if type(row) is not dict or type(row.get('cmd_id')) is not str or not _CMD_ID.fullmatch(row['cmd_id']) or row['cmd_id'] in self._seen:
+            raise NativeUnavailable('foreign or repeated original command')
+        cmd_id=row['cmd_id'];self._seen.add(cmd_id)
+        if row.get('mode')!=self.mode or 'element' in row or 'image' in row:
+            self._reject(cmd_id,'bad_command',witness);return None
+        seq=row.get('frame_seq',row.get('seq'))
+        old=self._frames.get(seq) if type(seq) is int else None
+        line=row.get('line')
+        if old is None or type(line) is not str:
+            self._reject(cmd_id,'stale_target',witness);return None
+        parsed=self.session.parse_line(line,old.width,old.height)
+        from freefall.commands import Command
+        if type(parsed) is not Command:
+            self._reject(cmd_id,'bad_command',witness);return None
+        parsed=dict(verb=parsed.verb,args=parsed.args,raw=parsed.raw)
+        if type(parsed['args']) is not dict:
+            self._reject(cmd_id,'bad_command',witness);return None
+        verb=parsed['verb']
+        if verb in _NOOP:
+            self.session.command_result(cmd_id,'noop',at=self._ts(time.monotonic_ns()))
+            return None
+        if verb=='wait':
+            ms=parsed['args'].get('ms')
+            if type(ms) is not int or not 0<=ms<=10000:
+                self._reject(cmd_id,'bad_command',witness);return None
+            end=time.monotonic()+ms/1000
+            while self._live() and time.monotonic()<end:self.stop.wait(min(.05,max(0,end-time.monotonic())))
+            if not self._live():raise NativeUnavailable('desktop scope withdrawn')
+            self.session.command_result(cmd_id,'noop',at=self._ts(time.monotonic_ns()))
+            return None
+        action=_native_line(parsed,choices)
+        if not action or self.observe_only or self.existing_focus_only and not is_app_open(action):
+            self._reject(cmd_id,'bad_command',witness);return None
+        if is_app_open(action):
+            safe=_same(old.policy,witness.policy)
+        else:
+            safe=review_frame_reason(old.frame(),witness.frame(),action,old.policy,witness.policy)=='none'
+        if not safe:
+            self._reject(cmd_id,'stale_target',witness);return None
+        if not self._live():raise NativeUnavailable('desktop scope withdrawn')
+        self._pending=(cmd_id,action,witness.ordinal)
+        return DesktopDecision('action',previous,action,'')
+
+    def _done(self,previous):
+        states=tuple(self._tasks.values())
+        if not (self._resting and states and all(s in ('done','stopped') for s in states)):
+            return None
+        # Actual wire 'done' also means the Brain asked the user a question.
+        # Only a trusted same-session local outcome can distinguish this.
+        outcomes=[self.session.task_outcome(tid) for tid in self._tasks]
+        self._terminal=True
+        if (all(s=='done' for s in states) and all(type(row) is dict and row.get('state')=='done'
+                and row.get('task_id')==tid and row.get('outcome')=='completed'
+                for (tid,row) in zip(self._tasks,outcomes))
+                and any(row.get('origin')=='user' for row in outcomes)):
+            return DesktopDecision('done',previous,'',self._say)
+        return DesktopDecision('needs_user',previous,'',self._say or 'Freefall 本次任务已结束，结果待核实。')
+
+    def __call__(self,png,facts,history):
+        try:return self._call(png,facts,history)
+        except Exception:
+            if not self._live():self.request_stop()
+            raise
+
+    def _call(self,png,facts,history):
+        if self._closed or not self._live():raise NativeUnavailable('desktop scope withdrawn')
+        fresh=self._send_frame(png,facts)
+        if fresh is None:
+            return DesktopDecision('observe','none')
+        previous=self._ack_effect(fresh)
+        # Preserve exact local app-focus proof if this was an app action; no
+        # second launch if its submitted result did not reach the selected app.
+        if previous=='observed' and facts.get('after_app_focus') in ('not_matched','unknown'):
+            return DesktopDecision('needs_user',previous,'','应用切换结果尚未核实。')
+        choices=facts.get('available_apps',())
+        until=time.monotonic()+_CAPTURE_INTERVAL
+        while self._live():
+            while self._commands:
+                d=self._next_command(fresh,previous,choices)
+                if d is not None:return d
+            d=self._done(previous)
+            if d is not None:return d
+            left=until-time.monotonic()
+            if left<=0:return DesktopDecision('observe',previous)
+            event=self.session.next_event(timeout=min(.15,left))
+            if event is None:continue
+            if type(event) is not dict or type(event.get('data')) is not dict:
+                raise NativeUnavailable('invalid original Brain event')
+            kind,p=event.get('type'),event['data']
+            if kind=='computer.commands':
+                rows=p.get('cmds')
+                if type(rows) is not list:raise NativeUnavailable('invalid original commands')
+                self._commands.extend(rows)
+            elif kind=='confirm.request':
+                ident=p.get('confirm_id');summary=p.get('summary')
+                if type(ident) is not str or type(summary) is not str:raise NativeUnavailable('invalid original approval')
+                approved=callable(self._confirm) and _true(lambda:self._confirm(ident,summary,self._live)) and self._live()
+                if not self._live():raise NativeUnavailable('desktop scope withdrawn')
+                self.session.confirm(ident,approved)
+            elif kind=='task.updated':
+                tid,state=p.get('task_id'),p.get('state')
+                if type(tid) not in (int,str) or state not in ('queued','active','done','stopped'):raise NativeUnavailable('invalid original task state')
+                self._tasks[tid]=state
+                if state in ('queued','active'):self._resting=False
+            elif kind=='computer.label.updated':
+                self._resting=p.get('label') in ('Listening','Paused','Idle')
+            elif kind in ('ink.draw','say','say.partial'):
+                if kind=='say' and type(p.get('text')) is str:self._say=p['text']
+                # Only existing local presentation sink receives the ORIGINAL
+                # event shape; no invented drawing grammar or input authority.
+                if callable(self._on_event) and self._live():
+                    try:self._on_event(event)
+                    except Exception:pass
+            elif kind=='error':
+                raise NativeUnavailable('original Brain reported failure')
+            # Original partial speech, overlay and other events do not create
+            # a keyboard or mouse action. No internal chain is shown as done.
+        raise NativeUnavailable('desktop scope withdrawn')
+
+    def reset(self,*,native_known=False):
+        if self._closed:return
+        try:
+            if self._started and not self._terminal and native_known is True:
+                # Only known actual native unbind permits the wire NACK.
+                # Unknown or concurrently revoking physical cleanup closes
+                # the Brain session, never describes unknown input as safe.
+                if self._pending is not None and self._effect is not None and self._effect.state=='not_sent' and self._live():
+                    self.session.command_result(self._pending[0],'not_sent',at=self._ts(time.monotonic_ns()),error='stale_target')
+                self.session.stop(scope='user-input')
+        finally:
+            self._closed=True
+            self._frames.clear(); self._frame_bytes=0
+            self._commands.clear(); self._pending=self._effect=self._new=None
+            self.session.close()

@@ -108,6 +108,8 @@ class CompanionHost(Host):
     def _stop_local_reply_locked(self,reply_id):
         owner=self._independent_root
         if owner is not None and owner.schedule is not None and owner.schedule.withdraw_review_locked(reply_id):return True
+        if owner is not None and owner.stop_original_freefall_task_locked(reply_id):
+            self.phase="stopping";self.detail="Freefall 正在停止当前任务。";return True
         pending=self._local_reply
         stopped=super()._stop_local_reply_locked(reply_id)
         if stopped and self._independent_root is not None:
@@ -457,6 +459,12 @@ def main():
         help="Opt-in independent Freefall whole-desktop capability. Explicit native desktop and official recipient consent before the first task; no automatic capture or input.")
     p.add_argument("--confirmed-legacy-visual-release",
         help="One-time explicit owner/system review of an ended prior desktop share: exact TASK_ID:REV:EPOCH. Only after the actual old app and system share have ended; no replay, no new permission.")
+    p.add_argument("--original-freefall-source",type=Path,
+        help="Explicit verified original a85 Freefall source checkout for the first original Brain/Drive capability")
+    p.add_argument("--original-freefall-deps",type=Path,
+        help="Official original hash-locked Linux runtime dependency directory")
+    p.add_argument("--original-freefall-decider",choices=("local","structured:deepseek:deepseek-flash"),default="local",
+        help="Original Freefall decider for the explicitly selected configured DeepSeek ordinary route")
     p.add_argument("--desktop-worker",type=Path,help="Exact verified Freefall native worker ELF")
     p.add_argument("--desktop-worker-sha256",help="SHA256 of the exact native worker")
     p.add_argument("--ordinary-voice-diagnostics",action="store_true",help="Print changed fixed local microphone stages/aggregate counts, no audio or transcript")
@@ -477,6 +485,16 @@ def main():
     args=p.parse_args()
     if args.confirmed_independent_root and (not args.confirmed_ordinary_chat or args.existing_memory_state is None):
         return _startup_refused("独立叩问需要本人明确选择普通入口和同一个现有私有档案，不新建第二档案。")
+    original_freefall=args.original_freefall_source is not None or args.original_freefall_deps is not None
+    if original_freefall:
+        if (args.original_freefall_source is None or args.original_freefall_deps is None
+                or not args.enable_computer_control or not args.confirmed_independent_root or args.verify_local_assets):
+            return _startup_refused("原Freefall需要明确选择已验证的原源码和锁定依赖、独立普通入口及电脑操作。")
+        try:
+            from desktop.assistant.freefall_runtime import inspect_original_freefall_runtime,enable_original_freefall_runtime
+            enable_original_freefall_runtime(inspect_original_freefall_runtime(args.original_freefall_source,args.original_freefall_deps))
+        except (OSError,ValueError,RuntimeError,ImportError):
+            return _startup_refused("原Freefall源码或锁定依赖核验失败；没有打开电脑权限或另换执行路径。")
     if args.confirmed_legacy_visual_release is not None and (
             args.verify_local_assets or not args.confirmed_independent_root or not args.enable_computer_control
             or not args.existing_official_app_normally_exited
@@ -613,6 +631,7 @@ def main():
         if args.enable_independent_schedule:env["DSH_KOUWEN_SCHEDULE_OWNER"]="1"
         if args.confirmed_independent_web:env["DSH_KOUWEN_ROOT_WEB"]="1"
         if args.enable_computer_control:env["DSH_KOUWEN_ROOT_DESKTOP_VISUAL"]="1"
+        if original_freefall:env["DSH_KOUWEN_ROOT_FREEFALL_V1"]="1"
         if args.enable_ordinary_voice:env["DSH_KOUWEN_ORDINARY_VOICE"]="1"
         if args.confirmed_ordinary_local_memory:
             try:env.update(selected.official_environment(),DSH_KOUWEN_ORDINARY_MEMORY="1")
@@ -665,16 +684,24 @@ def main():
                     # the official runtime's actual approvals remain in force.
                     if args.enable_computer_control:
                         try:
-                            from desktop.dsh_visual.official_desktop_vision import OfficialDesktopVisionLink,present_official_full_desktop
-                            official_visual=OfficialDesktopVisionLink(root_model)
+                            from desktop.dsh_visual.official_desktop_vision import OfficialDesktopVisionLink,present_official_full_desktop,present_original_freefall_desktop
+                            extra={}
+                            if original_freefall:
+                                from desktop.dsh_visual.official_freefall_brain import OfficialFreefallVisionLink
+                                from desktop.dsh_visual.freefall_confirmation import confirm_original_freefall_on_main
+                                official_visual=OfficialFreefallVisionLink(root_model,decider=args.original_freefall_decider)
+                                factory=present_original_freefall_desktop
+                                extra=dict(decider=args.original_freefall_decider,confirm=confirm_original_freefall_on_main)
+                            else:
+                                official_visual=OfficialDesktopVisionLink(root_model);factory=present_official_full_desktop
                             until=time.monotonic()+5
                             while not official_visual.available() and time.monotonic()<until:time.sleep(.1)
-                            visual=present_official_full_desktop(core.assistant,root_model,executable=args.desktop_worker,
+                            visual=factory(core.assistant,root_model,executable=args.desktop_worker,
                                 sha256=args.desktop_worker_sha256,owner_current=lambda:selected.current() and (core._independent_root is None or core._independent_root._owner_current()),
                                 review_action=lambda app,task,command,policy,current:
                                   core._independent_root is not None and core._independent_root.review_native_action(app,task,command,policy,current),
                                 authorize_app_launch=lambda app,task,intent,proposal:
-                                  core._independent_root is not None and core._independent_root.authorize_native_app_launch(app,task,intent,proposal))
+                                  core._independent_root is not None and core._independent_root.authorize_native_app_launch(app,task,intent,proposal),**extra)
                             print(json.dumps({"officialVisualProviderReady":official_visual.available(),
                                 "screenOpened":False,"inputOpened":False},separators=(",",":")),flush=True)
                         except Exception:visual=None
@@ -806,7 +833,7 @@ def main():
                     if own_type and st.st_uid==os.getuid() and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o600:path.unlink()
                 except OSError:pass
                 continue
-            if path.name in ("ordinary-memory-ready.json","ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp","root-model-ready.json","root-model-grant.json","root-model.sock","root-web-ready.json","root-visual-ready.json","root-visual-grant.json","root-visual.sock","root-desktop-visual-ready.json","root-desktop-visual-grant.json","root-desktop-visual-diagnostic.json","root-desktop-visual-diagnostic.next","root-desktop-visual.sock","root-speech-preferences.json","root-speech-preferences.next","root-clarification-tts-ready.json","root-clarification-tts-ready.next","root-clarification-tts-grant.json","root-clarification-tts.sock","speech-preview.sock","speech-preview-grant.json","speech-preview-grant.tmp","speech-preview-seal.json","speech-preview-status.json","speech-preview-status.tmp") or path.name.startswith("used-"):
+            if path.name in ("ordinary-memory-ready.json","ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp","root-model-ready.json","root-model-grant.json","root-model.sock","root-web-ready.json","root-visual-ready.json","root-visual-grant.json","root-visual.sock","root-freefall-provider-ready.json","root-freefall-provider-ready.next","root-freefall-provider-grant.json","root-freefall-provider.sock","root-desktop-visual-ready.json","root-desktop-visual-grant.json","root-desktop-visual-diagnostic.json","root-desktop-visual-diagnostic.next","root-desktop-visual.sock","root-speech-preferences.json","root-speech-preferences.next","root-clarification-tts-ready.json","root-clarification-tts-ready.next","root-clarification-tts-grant.json","root-clarification-tts.sock","speech-preview.sock","speech-preview-grant.json","speech-preview-grant.tmp","speech-preview-seal.json","speech-preview-status.json","speech-preview-status.tmp") or path.name.startswith("used-"):
                 if not path.is_dir():path.unlink(missing_ok=True)
         try:root.rmdir()
         except OSError:pass

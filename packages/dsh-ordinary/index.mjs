@@ -8,6 +8,7 @@ import {once} from 'node:events'
 import {originalNormalMemoryModule,connectNormalMemory} from './ordinary-memory.mjs'
 import {startIndependentRootModelCarrier} from './root-model-carrier.mjs'
 import {startRootClarificationTtsCarrier} from './root-clarification-tts-carrier.mjs'
+import {startFreefallProviderCarrier} from './freefall-provider-carrier.mjs'
 import {startIndependentRootVisualCarrier} from './root-visual-carrier.mjs'
 import {startIndependentRootDesktopVisualCarrier} from './root-desktop-visual-carrier.mjs'
 import {startOrdinaryNavigation,ordinaryPairReady} from './ordinary-navigation.mjs'
@@ -309,12 +310,13 @@ export function apply(ctx,config={}){
   const workspace=explicitWorkspace??join(data,'kouwen','desktop-text-workspace')
   const workspaceCurrent=()=>explicitWorkspace!==undefined?selectedWorkspace(workspace,identity):dir(workspace)
   if(!dir(root)||!workspaceCurrent()||!presetValid(preset)||explicitWorkspace===undefined&&readdirSync(workspace).length!==0)return
-  let timer=null,stopped=false,speech=null,memory=null,rootModel=null,scheduleCarrier=null,rootVisual=null,desktopVisual=null,clarificationTts=null,parallelReadyId=null
+  let timer=null,stopped=false,speech=null,memory=null,rootModel=null,scheduleCarrier=null,rootVisual=null,desktopVisual=null,freefallProvider=null,clarificationTts=null,parallelReadyId=null
   const pairIdentity=rootIdentity(root)
   if(!pairIdentity)return
   const rootRequested=process.env.DSH_KOUWEN_ROOT_MODEL==='1';delete process.env.DSH_KOUWEN_ROOT_MODEL
   const clarificationRequested=rootRequested&&process.env.DSH_KOUWEN_ROOT_CLARIFICATION_TTS==='1';delete process.env.DSH_KOUWEN_ROOT_CLARIFICATION_TTS
   const desktopRequested=rootRequested&&process.env.DSH_KOUWEN_ROOT_DESKTOP_VISUAL==='1';delete process.env.DSH_KOUWEN_ROOT_DESKTOP_VISUAL
+  const freefallRequested=desktopRequested&&process.env.DSH_KOUWEN_ROOT_FREEFALL_V1==='1';delete process.env.DSH_KOUWEN_ROOT_FREEFALL_V1
   const visualRequested=!desktopRequested&&rootRequested&&process.env.DSH_KOUWEN_ROOT_VISUAL==='1';delete process.env.DSH_KOUWEN_ROOT_VISUAL
   const scheduleRequested=rootRequested&&process.env.DSH_KOUWEN_SCHEDULE_OWNER==='1';delete process.env.DSH_KOUWEN_SCHEDULE_OWNER
   const audioEnabled=process.env.DSH_KOUWEN_ORDINARY_VOICE==='1'
@@ -397,7 +399,7 @@ export function apply(ctx,config={}){
     }catch{return false}
   }
   function poll(){
-    rootModel?.poll();rootVisual?.poll();desktopVisual?.poll();scheduleCarrier?.poll();clarificationTts?.poll()
+    rootModel?.poll();rootVisual?.poll();desktopVisual?.poll();freefallProvider?.poll();scheduleCarrier?.poll();clarificationTts?.poll()
     // Preserve legacy single pathname for the existing main task. Additional
     // authorized independent tasks use exclusive deterministic per-task paths.
     const candidate=ownerCurrent()?discoverOrdinaryLanes(root,secret,{parallel:parallelReady()}):[]
@@ -439,7 +441,10 @@ export function apply(ctx,config={}){
     if(visualRequested&&rootModel)try{rootVisual=startIndependentRootVisualCarrier(ctx,{root,secret,
       ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent()&&rootModel!==null,
       claimVisual:g=>rootModel.claimVisual(g)})}catch{}
-    if(desktopRequested&&rootModel)try{desktopVisual=startIndependentRootDesktopVisualCarrier(ctx,{root,secret,
+    if(freefallRequested&&rootModel)try{freefallProvider=startFreefallProviderCarrier(ctx,{root,secret,
+      ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent()&&rootModel!==null,
+      claimSession:g=>rootModel.claimFreefallDesktopSession(g)})}catch{}
+    if(desktopRequested&&!freefallRequested&&rootModel)try{desktopVisual=startIndependentRootDesktopVisualCarrier(ctx,{root,secret,
       ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent()&&rootModel!==null,
       claimDesktopVisual:g=>rootModel.claimDesktopVisual(g)})}catch{}
     if(scheduleRequested&&rootModel)try{scheduleCarrier=ctx.get('kouwenDotSchedule')?.connectOwner({
@@ -454,5 +459,5 @@ export function apply(ctx,config={}){
     }).catch(()=>{}) // No verified native speech row means voice stays unavailable.
   }
   const stopReady=ctx.appReady.onReady(()=>void start())
-  ctx.effect(()=>()=>{stopped=true;clearInterval(timer);lanes.close();active.clear();try{const p=join(root,'ordinary-parallel-ready.json');if(parallelReadyId&&rootIdentity(root)===pairIdentity&&ident(lstatSync(p,{bigint:true}))===parallelReadyId)unlinkSync(p)}catch{};speech?.close();rootVisual?.close();desktopVisual?.close();clarificationTts?.close();rootModel?.close();scheduleCarrier?.close();stopReady?.();void memory?.close();taskOwners.close();navigation?.close();for(const file of ["ordinary-ready.json","ordinary-memory-ready.json"])try{unlinkSync(join(root,file))}catch{}})
+  ctx.effect(()=>()=>{stopped=true;clearInterval(timer);lanes.close();active.clear();try{const p=join(root,'ordinary-parallel-ready.json');if(parallelReadyId&&rootIdentity(root)===pairIdentity&&ident(lstatSync(p,{bigint:true}))===parallelReadyId)unlinkSync(p)}catch{};speech?.close();rootVisual?.close();desktopVisual?.close();freefallProvider?.close();clarificationTts?.close();rootModel?.close();scheduleCarrier?.close();stopReady?.();void memory?.close();taskOwners.close();navigation?.close();for(const file of ["ordinary-ready.json","ordinary-memory-ready.json"])try{unlinkSync(join(root,file))}catch{}})
 }

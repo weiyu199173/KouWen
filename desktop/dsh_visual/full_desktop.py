@@ -350,10 +350,18 @@ class NativeDesktopCapability:
             return current() and _yes(lambda:progress(stage)) and current()
         def watch():
             # Cheap local Stop path, no repeated DB calls, no await-model lock.
+            # A task interruption stops the ORIGINAL planner immediately but
+            # does not tear down a still-current actual native permission.
+            from .freefall_brain_client import FreefallDesktopAsk
+            task_notified=False
             while not watch_done.wait(.03):
                 if stop.is_set() or self._closed.is_set() or policy is not None and _yes(policy.withdrawn):
                     if worker is not None:worker.request_stop()
+                    if type(ask) is FreefallDesktopAsk:ask.request_stop('permission' if self._closed.is_set() or policy is not None and _yes(policy.withdrawn) else 'escape')
                     break
+                if task_change.is_set() and not task_notified and type(ask) is FreefallDesktopAsk:
+                    task_notified=True
+                    ask.request_stop('user-input')
         def preinput_failure(reason):
             # No worker/portal has been opened. Retire only this exact
             # temporary policy once, with an actual release witness. A
@@ -444,6 +452,12 @@ class NativeDesktopCapability:
                     candidate=self._app_catalog_factory(app,task,lambda:current() and not withdrawn() and policy_live())
                     if type(candidate) is RegisteredDesktopApps:apps=candidate
                 except Exception:pass # absent app capability must not block ordinary visual input
+            # Only the exact original Brain carrier can request extra native
+            # observation ticks or emit its distinct 'observed' (not verified)
+            # readback state. Old provider behavior is unchanged.
+            from .freefall_brain_client import FreefallDesktopAsk
+            original_brain=type(ask) is FreefallDesktopAsk
+            last_model_stage=None
             after=0;previous=None;history=[];prior_pixels=None
             while current() and not withdrawn() and not policy.withdrawn():
                 self._setup_note('observe',self._setup['reason'] if reobserved else 'none')
@@ -484,7 +498,9 @@ class NativeDesktopCapability:
                             policy.end_wait();app_wait_armed=False
                 stage='waiting_after_observation' if previous is not None else 'waiting_model'
                 attempt='root_progress'
-                if not record(stage,live=True) or not publish(stage):raise NativeUnavailable('root visual owner retired')
+                if not original_brain or stage!=last_model_stage:
+                    if not record(stage,live=True) or not publish(stage):raise NativeUnavailable('root visual owner retired')
+                    last_model_stage=stage
                 self._setup_note(stage,self._setup['reason'] if reobserved else 'none')
                 if not current() or withdrawn() or policy.withdrawn():raise NativeUnavailable('desktop permission retired')
                 # `ask` is the actual authorized existing root provider. It
@@ -502,23 +518,32 @@ class NativeDesktopCapability:
                     if apps is not None:
                         choices=apps.choices()
                         if choices:facts['available_apps']=choices
+                    if original_brain:ask.native_observation(frame,post)
                     question=ask(protected,facts,tuple(history))
                 finally:
                     if callable(end_wait):end_wait()
                 if not current() or withdrawn() or policy.withdrawn():raise NativeUnavailable('root task withdrawn')
                 attempt='model_decision'
-                if (type(question) is not DesktopDecision or question.kind not in ('action','done','needs_user')
-                        or question.previous not in ('none','verified','not_applied','unknown')
+                if (type(question) is not DesktopDecision or question.kind not in
+                        (('action','done','needs_user','observe') if original_brain else ('action','done','needs_user'))
+                        or question.previous not in
+                        (('none','verified','not_applied','unknown','observed') if original_brain else ('none','verified','not_applied','unknown'))
                         or type(question.command) is not str or type(question.summary) is not str):raise NativeUnavailable('unknown visual proposal')
                 if previous is not None:
                     self._result_note(model_readback=question.previous)
-                    if question.previous not in ('verified','not_applied') or (is_app_open(history[-1]['command']) and (question.previous!='verified' or app_focus is not True)):
+                    original_observed=original_brain and question.previous=='observed'
+                    if ((question.previous not in ('verified','not_applied') and not original_observed)
+                            or (is_app_open(history[-1]['command']) and ((question.previous!='verified' and not original_observed) or app_focus is not True))):
                         status='unverified';summary=question.summary
                         if is_app_open(history[-1]['command']):admission_reason='app_readback_unavailable';self._setup_note('runtime_failed',admission_reason)
                         break
-                    history[-1]={**history[-1],'state':'readback_verified' if question.previous=='verified' else 'readback_not_applied'}
+                    history[-1]={**history[-1],'state':'readback_observed' if original_observed else 'readback_verified' if question.previous=='verified' else 'readback_not_applied'}
                     after=0;previous=None
                 elif question.previous!='none':raise NativeUnavailable('no previous native submission')
+                if original_brain and question.kind=='observe':
+                    if question.command or question.summary:raise NativeUnavailable('observation tick contains input')
+                    after=frame.pts_ns
+                    continue
                 if question.kind!='action':
                     if question.command:raise NativeUnavailable('terminal visual answer contains input')
                     done=question.kind=='done';summary=question.summary;status='needs_user_verification' if done and 'submitted' in receipts else 'observed' if done else 'needs_user';break
@@ -565,6 +590,8 @@ class NativeDesktopCapability:
                 else:effect=worker.action(frame,command,review=review,current=lambda:current() and not withdrawn() and not policy.withdrawn(),effect_gate=fence)
                 if type(effect) is not NativeEffect:raise NativeUnavailable('unknown native receipt')
                 receipts.append(effect.state);attempt='root_progress'
+                if effect.state=='unknown':uncertain=True
+                if original_brain:ask.native_effect(frame,command,effect)
                 if effect.state!='submitted':
                     uncertain=effect.state=='unknown'
                     status='input_outcome_unknown' if uncertain else 'stale_review'
@@ -676,7 +703,10 @@ class NativeDesktopCapability:
             if ask is not None:
                 try:
                     reset=getattr(ask,'reset',None)
-                    if callable(reset):reset()
+                    if callable(reset):
+                        from .freefall_brain_client import FreefallDesktopAsk
+                        if type(ask) is FreefallDesktopAsk:reset(native_known=task_known and not bound and not uncertain)
+                        else:reset()
                 except Exception:task_known=False
             if (task_known and retained and not uncertain and not stop.is_set() and not self._closed.is_set()
                     and self._track_lease):

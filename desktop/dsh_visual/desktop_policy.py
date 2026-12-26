@@ -103,14 +103,31 @@ def canonical_pointer_command(command):
     parts=command.split() if type(command) is str else []
     if not parts or parts[0].lower() not in _POINTER_COUNTS:return None
     kind=parts[0].lower()
-    if len(parts)!=1+_POINTER_COUNTS[kind]:return None
+    # Original Freefall lines.rs permits left/right/middle and x1..x3
+    # on click. They all use the SAME reviewed point and native write gate.
+    # Normalize aliases and options; never reinterpret them as extra targets.
+    clicking=kind in ('click','rightclick','right_click')
+    expected=_POINTER_COUNTS[kind]
+    if (not clicking and len(parts)!=1+expected) or (clicking and not 1+expected<=len(parts)<=3+expected):return None
     numbers=[]
-    for p in parts[1:]:
+    for p in parts[1:1+expected]:
         if not _NUMBER.fullmatch(p):return None
         try:v=float(p)
         except ValueError:return None
         if not -2147483648<=v<=2147483647:return None
         numbers.append(round(v))
+    if clicking:
+        button='right' if kind!='click' else 'left';count=1;seen=set()
+        for option in parts[1+expected:]:
+            opt=option.lower()
+            if opt in ('left','right','middle') and 'button' not in seen:
+                button=opt;seen.add('button')
+            elif opt in ('x1','x2','x3') and 'count' not in seen:
+                count=int(opt[1]);seen.add('count')
+            else:return None
+        short={('left',1):'click',('right',1):'rightclick',('left',2):'double'}.get((button,count))
+        if short:return ' '.join((short,*map(str,numbers)))
+        return ' '.join(('click',*map(str,numbers),button,'x'+str(count)))
     return ' '.join((kind,*map(str,numbers)))
 
 

@@ -215,7 +215,7 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
           // yet claimed the desktop provider. Do not retire that proof
           // for a current signed Stop/ordinary question.
         }else{
-          if(visualExecution&&visualExecution.lane!== 'desktop')desktopExecutions.delete(visualExecution.requestId)
+          if(visualExecution&&!['desktop','freefall'].includes(visualExecution.lane))desktopExecutions.delete(visualExecution.requestId)
           visualExecution=null
         }
       }
@@ -239,7 +239,7 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
     },
     claimVisual(g){
       const v=visualExecution
-      if(!owns()||!v||v.lane==='desktop'||v.busy||g?.rootRequestId!==v.requestId||g.inputHash!==v.inputHash||g.goalHash!==v.goalHash||
+      if(!owns()||!v||['desktop','freefall'].includes(v.lane)||v.busy||g?.rootRequestId!==v.requestId||g.inputHash!==v.inputHash||g.goalHash!==v.goalHash||
          g.ordinal!==v.ordinal||!hex(g.taskId,32)||!Number.isSafeInteger(g.revision)||g.revision<1||
          v.taskId!==null&&(v.taskId!==g.taskId||v.revision!==g.revision))return null
       v.lane='selected';v.taskId=g.taskId;v.revision=g.revision;v.busy=true;let witness=null,finished=false
@@ -256,9 +256,21 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
        }
       })
     },
+    claimFreefallDesktopSession(g){
+      const v=desktopExecutions.get(g?.rootRequestId)
+      if(!owns()||!v||v.lane!==null||v.busy||g.inputHash!==v.inputHash||g.goalHash!==v.goalHash||
+        !hex(g.taskId,32)||!Number.isSafeInteger(g.revision)||g.revision<1||
+        v.taskId!==null&&(v.taskId!==g.taskId||v.revision!==g.revision))return null
+      v.lane='freefall';v.taskId=g.taskId;v.revision=g.revision
+      let finished=false
+      return Object.freeze({
+        current(){return !finished&&owns()&&desktopExecutions.get(v.requestId)===v&&v.taskId===g.taskId&&v.revision===g.revision},
+        close(){if(finished)return;finished=true;if(desktopExecutions.get(v.requestId)===v)desktopExecutions.delete(v.requestId)}
+      })
+    },
     claimDesktopVisual(g){
       const v=desktopExecutions.get(g?.rootRequestId)
-      if(!owns()||!v||v.lane==='selected'||v.busy||g.inputHash!==v.inputHash||g.goalHash!==v.goalHash||g.ordinal!==v.ordinal||
+      if(!owns()||!v||['selected','freefall'].includes(v.lane)||v.busy||g.inputHash!==v.inputHash||g.goalHash!==v.goalHash||g.ordinal!==v.ordinal||
          !hex(g.taskId,32)||!Number.isSafeInteger(g.revision)||g.revision<1||
          v.taskId!==null&&(v.taskId!==g.taskId||v.revision!==g.revision))return null
       v.lane='desktop';v.taskId=g.taskId;v.revision=g.revision;v.busy=true;let witness=null,finished=false

@@ -357,7 +357,8 @@ class OfficialNativeDesktopCapability:
     def __init__(self,app,link,*,executable,sha256,review_action,owner_current,confirm_once=_confirm_full_desktop_on_main,excluded=(),authorize_app_launch=None):
         from .full_desktop import build_native_full_desktop
         from .product_desktop_consent import ProductDesktopConsent
-        if type(link) is not OfficialDesktopVisionLink or not callable(review_action) or not callable(confirm_once) or not callable(owner_current):raise ValueError('trusted desktop root setup required')
+        from .official_freefall_brain import OfficialFreefallVisionLink
+        if type(link) not in (OfficialDesktopVisionLink,OfficialFreefallVisionLink) or not callable(review_action) or not callable(confirm_once) or not callable(owner_current):raise ValueError('trusted desktop root setup required')
         self.app,self.link=app,link;self._active=None;self._guard=threading.Lock();self._factory_lock=threading.Lock();self._owner_current=owner_current
         if authorize_app_launch is not None and not callable(authorize_app_launch):raise ValueError('trusted root app launch authorization required')
         self._app_launch_configured=callable(authorize_app_launch)
@@ -422,6 +423,9 @@ class OfficialNativeDesktopCapability:
                 (binding is None or binding.state=='released') and self.native.reopen_available())
         finally:self._guard.release()
     def uses_official(self):return True
+    def uses_original_freefall(self):
+        from .official_freefall_brain import OfficialFreefallVisionLink
+        return type(self.link) is OfficialFreefallVisionLink
     def permission_state(self):return self.native.permission_state() if self.native is not None else {'permission_active':False,'operation_active':False,'stop_pending':False}
     def setup_diagnostic(self):return self.native.setup_diagnostic() if self.native is not None else {'stage':'idle','reason':'helper_unavailable','protocol':0}
     def result_diagnostic(self):
@@ -475,4 +479,14 @@ def present_official_full_desktop(app,root_model,*,executable,sha256,review_acti
     # RootOwner may be bound immediately *after* this trusted construction.
     # Actual availability and every later permission check require its exact
     # current owner callback. No device or model opens during construction.
+    return control if control.native is not None else None
+
+
+def present_original_freefall_desktop(app,root_model,*,executable,sha256,review_action,owner_current,authorize_app_launch,
+                                        decider="local",confirm=None,on_event=None,excluded=()):
+    from .official_freefall_brain import OfficialFreefallVisionLink
+    link=OfficialFreefallVisionLink(root_model,decider=decider,confirm=confirm,on_event=on_event)
+    if not link.available() or not callable(owner_current):return None
+    control=OfficialNativeDesktopCapability(app,link,executable=executable,sha256=sha256,review_action=review_action,
+        owner_current=owner_current,excluded=excluded,authorize_app_launch=authorize_app_launch)
     return control if control.native is not None else None

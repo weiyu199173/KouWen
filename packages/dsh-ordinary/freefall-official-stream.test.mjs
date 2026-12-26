@@ -62,7 +62,7 @@ test('actual local HTTP streams first original text before last token, authentic
 
 test('actual original pinned Freefall Python DeepSeekProvider consumes the private SSE incrementally',{skip:!process.env.KOUWEN_FREEFALL_SOURCE},async()=>{
  const f=fixture(),h=await startScopedFreefallProvider(f.ctx,f);assert.ok(h)
- const child=spawn('python3',['-B','-c',`
+ const child=spawn('python3',['-B',...(process.env.KOUWEN_FREEFALL_DEPS?['-S']:[]),'-c',`
 import asyncio,json,sys
 from freefall.providers.deepseek import DeepSeekProvider
 from freefall.types import Message
@@ -80,7 +80,7 @@ async def main():
  await aclose_all()
  print("official_original_done",flush=True)
 asyncio.run(main())
-`],{env:{PATH:process.env.PATH,PYTHONPATH:process.env.KOUWEN_FREEFALL_SOURCE+'/src'},stdio:['pipe','pipe','pipe']})
+`],{env:{PATH:process.env.PATH,PYTHONPATH:[process.env.KOUWEN_FREEFALL_DEPS,process.env.KOUWEN_FREEFALL_SOURCE+'/src'].filter(Boolean).join(':')},stdio:['pipe','pipe','pipe']})
  let output='',errors=''
  child.stdout.on('data',x=>{output+=x;if(output.includes('first'))f.release()})
  child.stderr.on('data',x=>{errors+=x})
