@@ -1,0 +1,10 @@
+[submodule "upstreams/deepseek-harness"]
+	path = upstreams/deepseek-harness
+	url = https://github.com/deepseek-ai/deepseek-harness.git
+	update = none
+	shallow = true
+[submodule "upstreams/freefall"]
+	path = upstreams/freefall
+	url = https://github.com/walidboulanouar/freefall.git
+	update = none
+	shallow = true

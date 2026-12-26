@@ -1,0 +1,59 @@
+{
+  "schema": 1,
+  "purpose": "optional upstream source references; not runtime or installer",
+  "sources": [
+    {
+      "path": "upstreams/deepseek-harness",
+      "url": "https://github.com/deepseek-ai/deepseek-harness.git",
+      "commit": "22f5e5ba5fe4990824a6d5101e75d752763d9ac0",
+      "tree": "0b19c82bc58e1517f2a053b9fc1ef23e1d322630",
+      "release": "dsh-v0.4.0-alpha.2",
+      "license": "MIT",
+      "licenseBlob": "c1f7a78e89e4e4dc7b86664c3b3c76eb5eee1785",
+      "role": "official-desktop-foundation",
+      "activation": "source-only-opt-in"
+    },
+    {
+      "path": "upstreams/freefall",
+      "url": "https://github.com/walidboulanouar/freefall.git",
+      "commit": "a85dec96ac00fbbd59b36a1f308a3b57c9a1c16a",
+      "tree": "6769dd6b904392d29df7d05a279672c158c97f16",
+      "release": "HEAD observed 2026-12-26; immutable commit above",
+      "license": "MIT",
+      "licenseBlob": "87ad63f884afba7ccea1ef3dade5e8a0885d172f",
+      "role": "selective-capability-source",
+      "activation": "source-only-opt-in"
+    }
+  ],
+  "history": [
+    {
+      "url": "https://github.com/deepseek-ai/deepseek-harness",
+      "version": "0.4.0-alpha.1",
+      "commit": "30555dc7f7cc1e0e88573621ef7839e155cd7deb",
+      "role": "previous official artifact build provenance / rollback compatibility; existing P7 gates retained"
+    },
+    {
+      "url": "https://github.com/walidboulanouar/freefall",
+      "version": "v0.3.1",
+      "commit": "88520b21c6afdb85ad616d3486ca6cf988a40eeb",
+      "role": "stable tag target observed 2026-12-26; not current source gitlink"
+    },
+    {
+      "url": "https://github.com/walidboulanouar/freefall",
+      "commit": "67d375713405aab12cea4bc5eadab121d822af71",
+      "role": "prior extraction evidence; docs/FREEFALL-FUSION.md"
+    }
+  ],
+  "referenceOnly": [
+    {
+      "url": "https://github.com/NVIDIA/NOCA",
+      "commit": "0807956d52a0da2664259973ceb5d1e9122dd00f",
+      "role": "reference only; docs/NOCA-REUSE-ASSESSMENT-20261224.md"
+    },
+    {
+      "url": "https://github.com/trycua/cua",
+      "commit": "dbbf5c769f5103dcdf5b4622a2d573ac9e3e2fa8",
+      "role": "prior Cua Driver perception-extension evidence; docs/PROJECT-STATUS.md"
+    }
+  ]
+}
