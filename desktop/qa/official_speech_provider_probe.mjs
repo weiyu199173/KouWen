@@ -58,8 +58,10 @@ function attachment(req,wav,body){
     Buffer.from('--'+m[1]+'\r\nContent-Disposition: form-data; name="file"; filename="recording.wav"\r\nContent-Type: audio/wav\r\n\r\n'),
     wav,Buffer.from('\r\n--'+m[1]+'--\r\n')]))
 }
-export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,callerSignal=null,installedCompanion=null,loaderMode=false,officialVersion='0.4.0-alpha.1'){
+export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,callerSignal=null,installedCompanion=null,loaderMode=false,officialVersion='0.4.0-alpha.1',ordinaryCapacity=false){
   assert.ok(Object.hasOwn(FIXTURE_RELEASES,officialVersion))
+  if(ordinaryCapacity)assert.ok(officialVersion==='0.4.0-alpha.2'&&installedCompanion&&loaderMode&&selectedWave)
+  const capacity=ordinaryCapacity?4000:666
   assert.ok(isAbsolute(modules)&&await realpath(modules)===modules)
   assert.ok(['complete','withdraw','scoped_complete','scoped_withdraw','scoped_denied'].includes(mode))
   const scoped=mode.startsWith('scoped_'),withdraw=mode.endsWith('withdraw'),deniedMode=mode==='scoped_denied'
@@ -67,7 +69,7 @@ export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,ca
   // never a named user audio file. The original official provider validates
   // the WAV header; the substitute checks every one of its actual bytes.
   const wave=selectedWave??await readWave(),frames=(wave.length-44)/960
-  assert.ok(Buffer.isBuffer(wave)&&frames>0&&frames<=666&&Number.isInteger(frames))
+  assert.ok(Buffer.isBuffer(wave)&&frames>0&&frames<=capacity&&Number.isInteger(frames))
   const expected=Object.keys(EXPECTED)
   const urls={}
   for(const name of [...expected,'cordis'])urls[name]=await verifiedModule(modules,name,officialVersion)
@@ -121,7 +123,7 @@ export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,ca
       try{
         posts++;assert.equal(posts,1)
         let size=0;const pieces=[]
-        for await(const chunk of req){size+=chunk.length;assert.ok(size<=MAX_PCM+1024);pieces.push(chunk)}
+        for await(const chunk of req){size+=chunk.length;assert.ok(size<=capacity*960+1024);pieces.push(chunk)}
         attachment(req,wave,Buffer.concat(pieces));validated++
         if(withdraw){ctrl.abort();res.destroy();return}
         const data=JSON.stringify({text:TRANSCRIPT,duration_ms:frames*30})

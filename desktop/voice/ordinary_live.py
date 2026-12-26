@@ -6,14 +6,18 @@ all device I/O; the normal owner cannot silently reopen a released device.
 """
 import threading
 
+# Normal-mode official alpha2 ASR default: 120 seconds of canonical 30ms PCM.
+# The original P7/fixture profiles keep their independent historical limits.
+ORDINARY_CLOUD_MAX_FRAMES=4000
+
 
 class OrdinaryMicLease:
-    __slots__=("generation","_owner","_event","_lock","_source","_claimed","transcribe","authority_current")
-    def __init__(self,owner,generation,transcribe,authority_current):
-        if type(owner) is not object or type(generation) is not int or not 1<=generation<2**32 or not callable(transcribe) or not callable(authority_current):
+    __slots__=("generation","_owner","_event","_lock","_source","_claimed","transcribe","authority_current","preview")
+    def __init__(self,owner,generation,transcribe,authority_current,*,preview=None):
+        if type(owner) is not object or type(generation) is not int or not 1<=generation<2**32 or not callable(transcribe) or not callable(authority_current) or preview is not None and not callable(preview):
             raise ValueError("ordinary microphone owner required")
         self.generation,self._owner,self.transcribe=generation,owner,transcribe
-        self.authority_current=authority_current
+        self.authority_current=authority_current;self.preview=preview
         self._event=threading.Event();self._lock=threading.Lock()
         self._source=None;self._claimed=False
 
