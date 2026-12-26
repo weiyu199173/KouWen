@@ -226,7 +226,7 @@
   // those controls keep their read-only/presentation contract.
   const split=!!document.querySelector?.('#pet-shortcuts');
   let petView='detail', shortcuts=false, stopVisible=false;
-  let ownWorkStatus='',independentRootMode=false,plainRealMode=false, plainVoiceMode=false, plainTerminalReply=false, plainTextView=null, officialTextPreview=null, officialOrdinaryInput=null, ordinaryUnknown=null, hostObservationCurrent=false;
+  let desktopPermission=null,ownWorkStatus='',independentRootMode=false,plainRealMode=false, plainVoiceMode=false, plainTerminalReply=false, plainTextView=null, officialTextPreview=null, officialOrdinaryInput=null, ordinaryUnknown=null, hostObservationCurrent=false;
   let jointPreview=null, officialVoiceGate=null, officialMicOpening=null, officialMicUnconfirmed=null, officialMicHint='';
   // Ordinary microphone transitions use the already present orb label.
   // Never reserve an additional glass card for a successful close/readiness.
@@ -1212,7 +1212,7 @@
       !plainTerminalReply&&['idle','done'].includes(phase)&&taskId===null?'麦已关闭':'';
     const compactStep=official&&!hostObservationCurrent?'连接待确认':
       pending?'关麦待确认':officialMicOpening?'正在开麦':
-      ownWorkStatus||(currentOrdinaryMic&&['error','done','idle'].includes(phase)?actualVoiceStep:null)||phaseStep||closeStep||((!plainTerminalReply||officialOrdinaryInput!==null&&attention==='listening')&&!['未开麦','本次已答复','本机待命','本次语音已结束'].includes(actualVoiceStep)?actualVoiceStep:null)||inputHint()||idleLabel;
+      ownWorkStatus||(desktopPermission?.stop_pending?'电脑授权释放待核实':null)||(currentOrdinaryMic&&['error','done','idle'].includes(phase)?actualVoiceStep:null)||phaseStep||closeStep||((!plainTerminalReply||officialOrdinaryInput!==null&&attention==='listening')&&!['未开麦','本次已答复','本机待命','本次语音已结束'].includes(actualVoiceStep)?actualVoiceStep:null)||inputHint()||idleLabel;
     const step=official?compactStep:(pending?'关麦待确认':plainTerminalReply?'':actualVoiceStep);
     document.body.dataset.plainVoiceStatus=String(official&&Boolean(step)&&
       !['未开麦','本次已答复','本机待命','本次语音已结束'].includes(step));
@@ -1230,7 +1230,7 @@
     if(s.officialOrdinaryInput?.connected===true&&s.officialOrdinaryInput.voiceAvailable===true&&
        s.dshTextOnly===true&&s.dshTextReceiver==='deepseek'&&v.active===true&&['starting','instruction'].includes(v.stage))
       {
-      const states={calibrating:'正在准备麦克风',listening:'正在聆听',speech:'正在听你说',waiting_tail:'正在听你说',transcribing:'正在识别',waiting_host:'正在提交',asr_unconfirmed:'语音未识别，请再说一次',host_unaccepted:'这句话未能接收，请再说一次',too_long:'这段语音过长，未提交',short:'语音太短，未提交',source_failed:'麦克风连接异常'};
+      const states={calibrating:'正在准备麦克风',listening:'正在聆听',speech:'正在听你说',previewing:'临时转写中',waiting_tail:'正在听你说',transcribing:'正在识别',waiting_host:'正在提交',asr_unconfirmed:'语音未识别，请再说一次',host_unaccepted:'这句话未能接收，请再说一次',too_long:'这段语音过长，未提交',short:'语音太短，未提交',source_failed:'麦克风连接异常'};
       const chip=states[v.ordinaryStage]||(v.stage==='instruction'?'正在聆听':'正在开麦');
       return {chip,revision,canMute:true,direct:true,ordinary:true,...continuousAttention(s)};
     }
@@ -1361,9 +1361,9 @@
     const request=phase==='awaiting_approval'&&Boolean(taskId); $('approval').hidden=!request;
     $('deny').disabled=!request||decisionSent;
     $('approve').disabled=$('deny').disabled||taskId===approvalStopId;
-    $('stop').hidden=Boolean(mock.proposal||mock.active||plainTerminalReply&&!memoryBusy());
+    $('stop').hidden=Boolean(mock.proposal||mock.active||plainTerminalReply&&!memoryBusy()&&!desktopPermission?.permission_active&&!desktopPermission?.stop_pending);
     $('stop').disabled=$('stop').hidden||
-      !(window.XukongTaskReview?.hasVisionOffer?.()||(taskId===null&&dshTask)||(phase==='thinking'?Boolean(localReplyId):['listening','awaiting_approval','acting'].includes(phase)));
+      !(desktopPermission?.permission_active||desktopPermission?.stop_pending||window.XukongTaskReview?.hasVisionOffer?.()||(taskId===null&&dshTask)||(phase==='thinking'?Boolean(localReplyId):['listening','awaiting_approval','acting'].includes(phase)));
     const waiting=phase==='stopping';
     const title=hermesDraining?'本页已撤回，等待网关回复':localReplyDraining?'等待本机模型结束':waiting?'等待停止回执':localReplyId?'撤回文字回复':'停止任务';
     put('stop-wide',title);
@@ -1521,7 +1521,7 @@
       // Read 37 code points' worth of UTF-16 from the end, not an older prefix.
       // Any split surrogate at the start lies outside the 36 displayed points.
       const tail=Array.from(partial.slice(-74));
-      put('voice-status',partial?'临时转写（未发送）　'+
+      put('voice-status',partial?'临时转写（未提交任务）　'+
         (tail.length>36?'…':'')+tail.slice(-36).join(''):(unavailable?(showMicUnavailable?micUnavailableHint:''):hint));
       $('voice-feedback').hidden=$('voice-status').hidden=!showVoiceHint;
       if(confirmedClosed&&$('notice').textContent==='已请求关闭麦克风。')
@@ -1592,6 +1592,8 @@
     plainVoiceMode=window.XukongTaskBriefing?.plainOfficialVoice?.(s)===true;
     plainRealMode=window.XukongTaskBriefing?.plainRealText?.(s)===true;
     independentRootMode=s.independentRoot===true;
+    const dp=s.independentDesktopPermission;
+    desktopPermission=independentRootMode&&dp&&Object.keys(dp).length===3&&['permission_active','operation_active','stop_pending'].every(k=>typeof dp[k]==='boolean')?dp:null;
     const own=window.XukongTaskBriefing?.rootWorkFact?.(s);
     ownWorkStatus=own&&s.independentRootWork?.status==='running'?own.summary:'';
 
@@ -2153,6 +2155,9 @@
       notice('当前委托已变化，没有停止新的任务。请重新核对。');return;
     }
     if($('stop').disabled)return;
+    if(desktopPermission?.permission_active||desktopPermission?.stop_pending){
+      command('independent_desktop_stop',{},outcome=>notice(outcome==='accepted'?'已申请释放电脑操作授权，等待实际回执。':'电脑操作授权释放待核实。'));return;
+    }
     if(taskId===null&&dshTask){
       const owner=dshTask;
       const card=briefModel?.view(performance.now()).records.find(c=>c.current&&c.kind==='dsh'&&sameDsh(c,owner));

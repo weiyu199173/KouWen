@@ -142,6 +142,37 @@ class IndependentRootOwner:
                     (self.visual is not None and self.visual.available() is True))
         except Exception:return False
 
+    def desktop_permission_state(self):
+        empty=dict(permission_active=False,operation_active=False,stop_pending=False)
+        if self.visual is None:return empty
+        try:
+            state=self.visual.permission_state()
+            return state if type(state) is dict and set(state)==set(empty) and all(type(v) is bool for v in state.values()) else empty
+        except Exception:return empty
+
+    def stop_desktop_permission_locked(self):
+        if not self._owner_current() or self.visual is None:return False
+        state=self.desktop_permission_state()
+        if not any(state.values()):return False
+        if self.work is not None and self.work.kind=="visual" and not self.work.revoked and self.work.status=="running":
+            self._stop_work_locked(self.work)
+        self.visual.close()
+        return True
+
+    def review_native_action(self,app,task,command,policy,current):
+        # The actual locally accepted original Task under one native
+        # desktop permission, not a grant supplied by renderer/model.
+        # Native policy separately fences protected pixels and focus.
+        # Risky or uncertain operations must ask the user before input.
+        from desktop.dsh_visual.desktop_policy import DesktopPolicySample
+        with self.host.lock:
+            w=self.work
+            return (app is self.profile and w is not None and w.task is task and w.kind=="visual"
+                    and w.proposal.origin is w.job.intent and w.proposal.kind=="visual"
+                    and type(policy) is DesktopPolicySample and not policy.focus_masked
+                    and self.desktop_permission_state()["operation_active"] is True
+                    and self._work_current_locked(w) and current() is True)
+
     def _previous(self):
         if self.host._dsh_task is not None:return self.host._dsh_task
         w=self.work
@@ -377,17 +408,17 @@ class IndependentRootOwner:
 
     def _progress(self,w,stage,value=None):
         words={"confirming":"请确认本次电脑操作。","os_consent":"请确认系统操作许可。","select_window":"请选择窗口",
-            "selected":"请将鼠标放入已选窗口，勿自行点击。","waiting_model":"正在理解所选窗口…",
+            "desktop_policy":"请核对桌面保护提示","selected":"桌面操作已开启。","waiting_model":"正在理解当前桌面…",
             "reviewing":"正在核对本次操作…","reading_back":"正在重新查看操作结果…",
             "waiting_after_observation":"已经重新观察，正在核对结果…"}
         if stage not in words:return False
-        if stage=="select_window":
+        if stage in ("select_window","desktop_policy"):
             import re
             if type(value) is not str or not re.fullmatch(r"[0-9A-F]{6}",value):return False
         elif value is not None:return False
         with self.host.lock:
             if not self._work_current_locked(w):return False
-            w.stage=stage;w.detail=words[stage]+(" · "+value if stage=="select_window" else "")
+            w.stage=stage;w.detail=words[stage]+(" · "+value if stage in ("select_window","desktop_policy") else "")
             self.host.detail=w.detail
             return True
 
@@ -430,9 +461,22 @@ class IndependentRootOwner:
             elif self._work_current(w) and w.kind=="visual":
                 from desktop.dsh_visual.gnome_live import SelectedWindowResult
                 from desktop.dsh_visual.root_visual import NativeRootVisualCapability
-                options={"origin":(w.job.intent,w.proposal)} if type(self.visual) is NativeRootVisualCapability and self.visual.uses_official() else {}
+                from desktop.dsh_visual.official_desktop_vision import OfficialNativeDesktopCapability
+                from desktop.dsh_visual.full_desktop import DesktopVisualResult
+                options={"origin":(w.job.intent,w.proposal)} if type(self.visual) in (NativeRootVisualCapability,OfficialNativeDesktopCapability) and self.visual.uses_official() else {}
                 r=self.visual.run(self.profile,w.task,w.stop,progress=lambda stage,value=None:self._progress(w,stage,value),**options)
-                if type(r) is SelectedWindowResult and (r.task_id,r.revision)==(w.task.task_id,w.task.revision):
+                if type(r) is DesktopVisualResult and (r.task_id,r.revision)==(w.task.task_id,w.task.revision):
+                    released=r.task_released is True and r.uncertain_input is False
+                    evidence=dict(cleanup_known=released,permission_retained=r.permission_retained is True,
+                        uncertain_input=r.uncertain_input is True,readback_changed=r.readback_changed is True,model_done=r.model_done is True)
+                    if released and r.status=="needs_user_verification" and r.readback_changed and r.model_done:
+                        status="needs_user_verification";detail=(r.summary+"\n" if r.summary else "")+"已操作并重新查看结果，请你核对。"
+                    elif released and r.status=="observed" and r.model_done:
+                        status="completed";detail=r.summary or "已查看当前桌面，未操作电脑。"
+                    elif released and r.status in ("awaiting_permissions","needs_user"):
+                        status="not_admitted";detail=r.summary or "需要你的确认，未继续操作电脑。"
+                    else:status="unknown";detail="电脑操作或结果尚未核实，不会自动重试。"
+                elif type(r) is SelectedWindowResult and (r.task_id,r.revision)==(w.task.task_id,w.task.revision):
                     evidence={k:getattr(r,k) is True for k in ("cleanup_known","uncertain_input","readback_changed","model_done")}
                     released=r.cleanup_known is True and r.uncertain_input is False
                     if released and r.status=="needs_user_verification" and r.readback_changed and r.model_done:

@@ -8,8 +8,11 @@ import {once} from 'node:events'
 import {originalNormalMemoryModule,connectNormalMemory} from './ordinary-memory.mjs'
 import {startIndependentRootModelCarrier} from './root-model-carrier.mjs'
 import {startIndependentRootVisualCarrier} from './root-visual-carrier.mjs'
+import {startIndependentRootDesktopVisualCarrier} from './root-desktop-visual-carrier.mjs'
+import {installOrdinaryTaskOwners} from './ordinary-task-owner.mjs'
 export const name='kouwen-ordinary'
 export const inject=['appReady','sessionController','workspaceRegistry','agents','tools','agentPresets']
+const FRAME_BYTES=32*1024*1024
 const F=['nonce','taskId','revision','requestId','goalHash','source','speech','sessionId']
 const hex=(s,n)=>typeof s==='string'&&new RegExp('^[a-f0-9]{'+n+'}$').test(s)
 const sha=s=>createHash('sha256').update(s,'utf8').digest('hex')
@@ -71,8 +74,9 @@ function answerText(m){
   if(m?.role!=='assistant'||m.source?.kind!=='model'||!Array.isArray(m.content))return null
   const t=m.content.filter(x=>x?.type==='text'&&typeof x.text==='string').map(x=>x.text).join('\n').trim()
   if(!t)return null
-  // Bound only the small local brief, never the original model's answer or token budget.
-  let output='',bytes=0;for(const c of t){const n=Buffer.byteLength(c);if(bytes+n>16384)break;output+=c;bytes+=n}return output||null
+  // The actual original model result remains whole. The renderer alone
+  // crops its small ambient bubble; the full original Session is untouched.
+  return t
 }
 export function stopExact(ctx,agent,g,text,from=0){
   try{
@@ -93,7 +97,7 @@ export function stopExact(ctx,agent,g,text,from=0){
 }
 export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selectAgent,memory=null,preset="chat",resumeSession=null}){
   const controller=ctx.sessionController,id=resumeSession??('session-'+randomUUID().replaceAll('-',''))
-  let iterator=null,created=false,prompted=false,matched=false,turn=null,step=false,answer=null,completed=false,agent=null,last=null,startSeq=0
+  let iterator=null,created=false,prompted=false,matched=false,turn=null,step=false,answer=null,completed=false,agent=null,last=null,startSeq=0,owner=null,latestEnded=false
   const ensure=()=>{if(signal.aborted||!guard())throw Error('ordinary retired')}
   const emit=(kind,extra={})=>{ensure();if(!send({kind,sessionId:id,...extra}))throw Error('ordinary channel denied')}
   try{
@@ -125,7 +129,7 @@ export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selec
     if(!presetValid(actualPreset)||c&&actualPreset!==c.agentPreset)throw Error('official preset unknown or changed')
     if(!Array.isArray(ctx.tools.getAll(agent)))throw Error('official tools registry unavailable')
     if(resumeSession!==null&&!idle(await controller.state({sessionId:id},signal)))throw Error('existing official session not idle')
-    selectAgent(agent,actualPreset)
+    owner=selectAgent(agent,actualPreset)||null
     iterator=controller.follow({address:{kind:'session',sessionId:id},activate:false},signal)[Symbol.asyncIterator]()
     const opening=await iterator.next();ensure()
     if(opening.done||opening.value?.type!=='snapshot'||opening.value.header?.id!==id||!Number.isSafeInteger(opening.value.cursor))throw Error('ordinary follow denied')
@@ -139,7 +143,7 @@ export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selec
       const m=await memory.run(g,text,agent,signal);ensure()
       if(m?.kind!=='local_memory_command'||!['completed','rejected'].includes(m.status)||m.documented!==true||
         m.modelPosts!==0||m.sessionId!==id||m.requestId!==g.requestId||typeof m.commandId!=='string'||!m.commandId||
-        typeof m.text!=='string'||!m.text.trim()||Buffer.byteLength(m.text)>16384)throw Error('local memory unconfirmed')
+        typeof m.text!=='string'||!m.text.trim()||Buffer.byteLength(m.text)>FRAME_BYTES)throw Error('local memory unconfirmed')
       emit('ordinary-memory-answer',{status:m.status,text:m.text,documented:true,modelPosts:0,commandId:m.commandId})
       completed=true;return {completed:true,id,localMemory:true}
     }
@@ -147,34 +151,63 @@ export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selec
     const r=await controller.prompt({requestId:g.requestId,sessionId:id,mode:'queue',content:[{type:'text',text}]},signal);ensure()
     if(r?.accepted!==true)throw Error('ordinary prompt denied')
     emit('progress',{stage:'input_accepted'})
-    while(true){
-      const item=await iterator.next();ensure();if(item.done)break
-      if(item.value?.type==='assistant-stream')continue
-      const e=item.value?.type==='event'?item.value.event:null
+    function observe(e){
       if(!e||!Number.isSafeInteger(e.seq)||e.seq<=last)throw Error('ordinary event denied')
       last=e.seq;const d=e.data
       if(e.type==='turn/start'){
-        if(turn!==null||d?.turn===undefined)throw Error('foreign turn');turn=d.turn
+        if(turn!==null||matched&&!owner?.tree||d?.turn===undefined)throw Error('foreign turn')
+        turn=d.turn;answer=null;latestEnded=false
       }else if(e.type==='user/message'&&d?.source?.kind==='user'){
         if(matched||d.source.rpcId!==g.requestId||!Array.isArray(d.content)||d.content.length!==1||d.content[0]?.type!=='text'||d.content[0].text!==text)throw Error('foreign input')
         matched=true
       }else if(e.type==='step/start'&&turn!==null){
+        if(owner?.turns&&!owner.turns.has(turn))throw Error('unadmitted original turn')
         if(!step){step=true;emit('progress',{stage:'model_step'})}
       }else if(e.type==='assistant/message'&&d?.turn===turn){
         if(!matched||!step||d.interrupted===true)throw Error('ordinary answer denied')
         answer=answerText(d.message)
       }else if(e.type==='turn/end'&&d?.turn===turn){
-        if(!matched||!step||!answer||d.reason?.kind!=='completed'||!await knownIdle(controller,id,signal))throw Error('ordinary unconfirmed terminal')
-        emit('ordinary-answer',{text:answer,actualTerminal:true,queueIdleKnown:true})
-        completed=true;return {completed:true,id}
+        if(!matched||!step||d.reason?.kind!=='completed')throw Error('ordinary unconfirmed terminal')
+        turn=null;latestEnded=true
       }
+    }
+    while(true){
+      const item=await iterator.next();ensure();if(item.done)break
+      if(item.value?.type==='assistant-stream')continue
+      observe(item.value?.type==='event'?item.value.event:null)
+      if(!latestEnded)continue
+      if(owner?.tree){
+        // Original SDK completion: parent idle, join actual evolving tree,
+        // then read the exact newly settled original Session suffix. The
+        // first activation/turn.end is not task completion.
+        while(true){
+          const stable=await owner.tree.waitForStable();ensure()
+          if(stable.state!=='idle'||owner.foreign)throw Error('official tree result unknown')
+          for(const e of agent.session.snapshotEvents(last+1))observe(e)
+          if(agent.status!=='idle'||agent.session.seq!==stable.seq)continue
+          const state=await controller.state({sessionId:id},signal);ensure()
+          if(!idle(state)||agent.session.seq!==stable.seq)continue
+          if(!latestEnded||turn!==null||!answer)throw Error('official tree has no confirmed final answer')
+          break
+        }
+      }else if(!answer||!await knownIdle(controller,id,signal))throw Error('ordinary unconfirmed terminal')
+      emit('ordinary-answer',{text:answer,actualTerminal:true,queueIdleKnown:true})
+      completed=true;return {completed:true,id}
     }
     throw Error('ordinary unknown terminal')
   }catch{
     // Same synchronous live Agent/Session event check and cancellation.
     // Do not cancel a successor or an unrelated manual official user turn.
     if(prompted&&agent){try{
-      stopExact(ctx,agent,g,text,startSeq)
+      if(owner?.tree&&!owner.foreign){
+        // Cancel only the live exact owned parent turn (possibly a genuine
+        // child-settlement continuation), not a manual successor.
+        if(agent.status==='running'&&ctx.agents.get(agent.session.id)===agent&&
+          !agent.inbox.hasPending&&owner.turns.has(turn)&&turn!==null)
+          agent.cancel({kind:'user'},{keepInbox:true})
+        else stopExact(ctx,agent,g,text,startSeq)
+        await owner.tree.retireChildren()
+      }else if(!owner?.foreign)stopExact(ctx,agent,g,text,startSeq)
 
       const s=await controller.state({sessionId:id},AbortSignal.timeout(1000))
       const queue=s?.queue
@@ -200,42 +233,19 @@ export function apply(ctx,config={}){
   const workspace=explicitWorkspace??join(data,'kouwen','desktop-text-workspace')
   const workspaceCurrent=()=>explicitWorkspace!==undefined?selectedWorkspace(workspace,identity):dir(workspace)
   if(!dir(root)||!workspaceCurrent()||!presetValid(preset)||explicitWorkspace===undefined&&readdirSync(workspace).length!==0)return
-  let timer=null,stopped=false,active=null,speech=null,taskCanHear=false,memory=null,lastContinuation=null,rootModel=null,scheduleCarrier=null,rootVisual=null
+  let timer=null,stopped=false,active=null,speech=null,taskCanHear=false,memory=null,lastContinuation=null,rootModel=null,scheduleCarrier=null,rootVisual=null,desktopVisual=null
   const rootRequested=process.env.DSH_KOUWEN_ROOT_MODEL==='1';delete process.env.DSH_KOUWEN_ROOT_MODEL
-  const visualRequested=rootRequested&&process.env.DSH_KOUWEN_ROOT_VISUAL==='1';delete process.env.DSH_KOUWEN_ROOT_VISUAL
+  const desktopRequested=rootRequested&&process.env.DSH_KOUWEN_ROOT_DESKTOP_VISUAL==='1';delete process.env.DSH_KOUWEN_ROOT_DESKTOP_VISUAL
+  const visualRequested=!desktopRequested&&rootRequested&&process.env.DSH_KOUWEN_ROOT_VISUAL==='1';delete process.env.DSH_KOUWEN_ROOT_VISUAL
   const scheduleRequested=rootRequested&&process.env.DSH_KOUWEN_SCHEDULE_OWNER==='1';delete process.env.DSH_KOUWEN_SCHEDULE_OWNER
   const audioEnabled=process.env.DSH_KOUWEN_ORDINARY_VOICE==='1'
   delete process.env.DSH_KOUWEN_ORDINARY_VOICE
   const memoryRequested=process.env.DSH_KOUWEN_ORDINARY_MEMORY==='1';delete process.env.DSH_KOUWEN_ORDINARY_MEMORY
-  const spent=new Set(),owned=new Map()
-  // Preserve all unrelated official user/Agent operations. Scoped own
-  // tool checks enforce only current owner/workspace, never replace official approval.
-  const retire=a=>{
-    if(!a)return;a.live=false
-    if(owned.get(a.agent.session.id)===a){owned.delete(a.agent.session.id);a.disposeGuard?.()}
-  }
-  ctx.on('agent/pre-step',async(p,next)=>{
-    const a=owned.get(p?.agent?.session?.id)
-    if(!a)return next()
-    if(!a.live||a.signal.aborted||p.agent!==a.agent||p.signal.aborted||!workspaceCurrent()||ctx.agentPresets&&ctx.agentPresets.presetForSession(a.agent.session)!==a.preset)return {kind:'reject'}
-    const users=p.messages.filter(m=>m.source?.kind==='user')
-    if(a.turn===null){
-      if(users.length!==1||users[0].source.rpcId!==a.grant.requestId||
-         !Array.isArray(users[0].content)||users[0].content.length!==1||users[0].content[0].type!=='text'||
-         sha(users[0].content[0].text)!==a.grant.goalHash)return {kind:'reject'}
-      a.turn=p.turn
-    }else if(a.turn!==p.turn||users.length)return {kind:'reject'}
-    const decision=await next()
-    return a.live&&!a.signal.aborted&&!p.signal.aborted?decision:{kind:'reject'}
-  },{global:true,prepend:true})
-  ctx.on('session/event',(session,event)=>{
-    const a=owned.get(session?.id)
-    if(a&&(!a.live||a.signal.aborted)&&a.agent.session===session&&event?.type==='turn/end')retire(a)
-  },{global:true})
+  const spent=new Set(),taskOwners=installOrdinaryTaskOwners(ctx,workspaceCurrent)
   async function run(g,path){
     const c=new AbortController();let socket=null,owner=null
     active=c;taskCanHear=false
-    const send=fields=>{if(!socket||socket.destroyed||c.signal.aborted)return false;const b=Buffer.from(JSON.stringify({taskId:g.taskId,revision:g.revision,requestId:g.requestId,...fields})+'\n');return b.length<=24576&&socket.write(b)}
+    const send=fields=>{if(!socket||socket.destroyed||c.signal.aborted)return false;const b=Buffer.from(JSON.stringify({taskId:g.taskId,revision:g.revision,requestId:g.requestId,...fields})+'\n');if(b.length>FRAME_BYTES)return false;socket.write(b);return true}
     try{
       socket=createConnection({path})
       socket.on('error',()=>c.abort());socket.once('close',()=>c.abort())
@@ -264,23 +274,18 @@ export function apply(ctx,config={}){
       }else if(lastContinuation?.taskId===g.taskId&&lastContinuation.revision===g.revision)throw Error('not a fresh task')
       taskCanHear=true // earlier voice reference has now been consumed
       const result=await ordinaryTurn(ctx,{g,text:v.goal,workspace,preset,resumeSession:g.sessionId,signal:c.signal,send,guard:()=>!stopped&&!c.signal.aborted&&dir(root)&&workspaceCurrent(),
-        memory,selectAgent:(agent,actualPreset)=>{
-          owner={agent,preset:actualPreset,signal:c.signal,live:true,grant:g,turn:null,disposeGuard:null};owned.set(agent.session.id,owner)
-          owner.disposeGuard=agent.ctx.tools.guard(exec=>{
-            if(!owner.live||owner.signal.aborted||exec.agent!==agent||!workspaceCurrent())return 'KOUWEN_ORDINARY_SCOPE_RETIRED'
-          })
-        }})
+        memory,selectAgent:(agent,actualPreset)=>owner=taskOwners.open(agent,actualPreset,g,c.signal)})
       if(result.completed)lastContinuation={taskId:g.taskId,revision:g.revision,sessionId:result.id}
-      if(owner){owner.live=false;if(result.completed||owner.agent.status==='idle'&&!owner.agent.inbox.hasPending)retire(owner)}
+      if(owner)taskOwners.retire(owner,{known:result.completed})
       if(!result.completed&&!c.signal.aborted)send({kind:'unconfirmed',sessionId:result.id,actualTerminal:false})
     }catch{}finally{
-      if(owner)owner.live=false
+      if(owner)taskOwners.retire(owner)
       if(socket&&!socket.destroyed){const done=once(socket,'finish',{signal:AbortSignal.timeout(1000)}).catch(()=>{});socket.end();await done;socket.destroy()}
       active=null;taskCanHear=false
     }
   }
   function poll(){
-    rootModel?.poll();rootVisual?.poll();scheduleCarrier?.poll()
+    rootModel?.poll();rootVisual?.poll();desktopVisual?.poll();scheduleCarrier?.poll()
     if(stopped||!dir(root)||!workspaceCurrent())return
     if(active){if(taskCanHear)speech?.poll();return}
     // A signed ordinary task waiting on its listening socket takes
@@ -316,6 +321,9 @@ export function apply(ctx,config={}){
     if(visualRequested&&rootModel)try{rootVisual=startIndependentRootVisualCarrier(ctx,{root,secret,
       ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent()&&rootModel!==null,
       claimVisual:g=>rootModel.claimVisual(g)})}catch{}
+    if(desktopRequested&&rootModel)try{desktopVisual=startIndependentRootDesktopVisualCarrier(ctx,{root,secret,
+      ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent()&&rootModel!==null,
+      claimDesktopVisual:g=>rootModel.claimDesktopVisual(g)})}catch{}
     if(scheduleRequested&&rootModel)try{scheduleCarrier=ctx.get('kouwenDotSchedule')?.connectOwner({
       root,secret,workspace,ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent()&&rootModel!==null})}catch{}
     timer=setInterval(poll,100);poll()
@@ -328,5 +336,5 @@ export function apply(ctx,config={}){
     }).catch(()=>{}) // No verified native speech row means voice stays unavailable.
   }
   const stopReady=ctx.appReady.onReady(()=>void start())
-  ctx.effect(()=>()=>{stopped=true;clearInterval(timer);active?.abort();speech?.close();rootVisual?.close();rootModel?.close();scheduleCarrier?.close();stopReady?.();void memory?.close();for(const a of owned.values())retire(a);for(const file of ["ordinary-ready.json","ordinary-memory-ready.json"])try{unlinkSync(join(root,file))}catch{}})
+  ctx.effect(()=>()=>{stopped=true;clearInterval(timer);active?.abort();speech?.close();rootVisual?.close();desktopVisual?.close();rootModel?.close();scheduleCarrier?.close();stopReady?.();void memory?.close();taskOwners.close();for(const file of ["ordinary-ready.json","ordinary-memory-ready.json"])try{unlinkSync(join(root,file))}catch{}})
 }

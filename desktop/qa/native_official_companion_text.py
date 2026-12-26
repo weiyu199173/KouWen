@@ -191,6 +191,7 @@ class CompanionHost(Host):
                     if reply is not None:state["independentRootReply"]=reply
                     work=self._independent_root.work_view(state)
                     if work is not None:state["independentRootWork"]=work
+                    state["independentDesktopPermission"]=self._independent_root.desktop_permission_state()
                 if voice_view is not None:state["voice"]=voice_view
             elif self._plain_keyboard:
                 # Remaining local admission only, not a provider-ready claim.
@@ -198,6 +199,8 @@ class CompanionHost(Host):
         return state
 
     def command(self,payload):
+        if type(payload) is dict and payload=={"kind":"independent_desktop_stop"}:
+            with self.lock:return self._independent_root is not None and self._independent_root.stop_desktop_permission_locked()
         if type(payload) is dict and payload.get("kind")=="voice_capture" and self._ordinary_voice is not None:
             return set(payload)=={"kind","enabled","captureRevision"} and self._ordinary_voice.request_capture(payload["enabled"],payload["captureRevision"])
         if type(payload) is dict and payload.get("kind")=="official_workbench_focus":
@@ -369,7 +372,10 @@ def main():
     p.add_argument("--allow-manual-visual-key",action="store_true",
         help="Separate explicit legacy visual credential option if the selected official API-key route is unavailable")
     p.add_argument("--enable-computer-control",action="store_true",
-        help="Opt-in independent selected-window visual capability. Separate local recipient and mouse-device consent; no automatic screen, action or provider request.")
+        help="Opt-in independent Freefall whole-desktop capability. Explicit native desktop and official recipient consent before the first task; no automatic capture or input.")
+    p.add_argument("--desktop-worker",type=Path,help="Exact verified Freefall native worker ELF")
+    p.add_argument("--desktop-worker-sha256",help="SHA256 of the exact native worker")
+    p.add_argument("--ordinary-voice-diagnostics",action="store_true",help="Print changed fixed local microphone stages/aggregate counts, no audio or transcript")
     p.add_argument("--ordinary-preset",help="Use the owner's actual named official Agent preset; 'default' uses the current official default. Legacy ordinary launches without this flag keep chat.")
     p.add_argument("--ordinary-workspace",type=Path,help="Explicit existing canonical local directory selected by the owner for original official tools; never create or scan it.")
     p.add_argument("--enable-ordinary-voice",action="store_true",help="Configure the original signed ordinary speech service; audio remains off until the native microphone activation")
@@ -387,8 +393,10 @@ def main():
     args=p.parse_args()
     if args.confirmed_independent_root and (not args.confirmed_ordinary_chat or args.existing_memory_state is None):
         return _startup_refused("独立叩问需要本人明确选择普通入口和同一个现有私有档案，不新建第二档案。")
-    if args.allow_manual_visual_key and not args.enable_computer_control:
-        p.error("manual visual configuration requires explicit computer-control mode")
+    if args.allow_manual_visual_key:
+        return _startup_refused("完整桌面操作使用已配置官API，不手填Key；原独立单窗候选仍保留旧版回退。")
+    if args.enable_computer_control and (args.desktop_worker is None or args.desktop_worker_sha256 is None):
+        return _startup_refused("完整桌面操作需要明确选择已验证的原生Freefall worker与SHA256。")
     if (args.enable_computer_control or args.confirmed_independent_web or args.enable_independent_schedule) and not args.confirmed_independent_root:
         return _startup_refused("独立查询/电脑操作/长期任务需独立叩问正式普通入口及单独许可。")
     if (args.ordinary_preset is not None or args.ordinary_workspace is not None) and not args.confirmed_ordinary_chat:
@@ -510,7 +518,7 @@ def main():
         if args.confirmed_independent_root:env["DSH_KOUWEN_ROOT_MODEL"]="1"
         if args.enable_independent_schedule:env["DSH_KOUWEN_SCHEDULE_OWNER"]="1"
         if args.confirmed_independent_web:env["DSH_KOUWEN_ROOT_WEB"]="1"
-        if args.enable_computer_control:env["DSH_KOUWEN_ROOT_VISUAL"]="1"
+        if args.enable_computer_control:env["DSH_KOUWEN_ROOT_DESKTOP_VISUAL"]="1"
         if args.enable_ordinary_voice:env["DSH_KOUWEN_ORDINARY_VOICE"]="1"
         if args.confirmed_ordinary_local_memory:
             try:env.update(selected.official_environment(),DSH_KOUWEN_ORDINARY_MEMORY="1")
@@ -538,6 +546,7 @@ def main():
     gateway=(OfficialOrdinaryLink(root,secret,process,owner_scope_current=workspace_current) if args.confirmed_ordinary_chat else
         OfficialDesktopLink(root,secret,process,voice_preview=args.confirmed_one_official_voice_preview))
     audio_worker=audio_session=audio_source=root_model=visual=None
+    diagnostic_stop=threading.Event()
     try:
         with tempfile.TemporaryDirectory(prefix="kw-native-paired-voice-" if gateway.voice_preview else "kw-native-paired-text-") as local:
             core=CompanionHost(selected.assistant if selected is not None else Assistant(Path(local)/"state.sqlite3"),dsh=gateway,dsh_text_only=True,
@@ -562,12 +571,14 @@ def main():
                     # the official runtime's actual approvals remain in force.
                     if args.enable_computer_control:
                         try:
-                            from desktop.dsh_visual.root_visual import present_native_visual_capability
-                            from desktop.dsh_visual.official_vision import OfficialRootVisionLink
-                            official_visual=OfficialRootVisionLink(root_model)
-                            until=time.monotonic()+3
-                            while official_visual.ready_status() is None and time.monotonic()<until:time.sleep(.1)
-                            visual=present_native_visual_capability(core.assistant,official=official_visual,allow_manual=args.allow_manual_visual_key)
+                            from desktop.dsh_visual.official_desktop_vision import OfficialDesktopVisionLink,present_official_full_desktop
+                            official_visual=OfficialDesktopVisionLink(root_model)
+                            until=time.monotonic()+5
+                            while not official_visual.available() and time.monotonic()<until:time.sleep(.1)
+                            visual=present_official_full_desktop(core.assistant,root_model,executable=args.desktop_worker,
+                                sha256=args.desktop_worker_sha256,owner_current=lambda:selected.current() and (core._independent_root is None or core._independent_root._owner_current()),
+                                review_action=lambda app,task,command,policy,current:
+                                  core._independent_root is not None and core._independent_root.review_native_action(app,task,command,policy,current))
                             print(json.dumps({"officialVisualProviderReady":official_visual.available(),
                                 "screenOpened":False,"inputOpened":False},separators=(",",":")),flush=True)
                         except Exception:visual=None
@@ -610,6 +621,19 @@ def main():
                 audio_session,audio_source=prepare_direct_audio_session(core,approval,owner)
                 audio_worker=OrdinaryAudioWorker(audio_session,audio_source,approval,owner)
                 audio_worker.start() # source remains closed until original mic click
+            if args.ordinary_voice_diagnostics and core._ordinary_voice is not None:
+                def diagnostic():
+                    last=None
+                    while not diagnostic_stop.wait(1):
+                        try:
+                            sample=core._ordinary_voice.diagnostic_history()["current"]
+                            if sample is None:continue
+                            current={k:v for k,v in sample.items() if k not in ("elapsedMs",)}
+                            if current!=last:
+                                print(json.dumps({"ordinaryVoiceDiagnostic":sample},separators=(",",":")),flush=True)
+                                last=current
+                        except Exception:return
+                threading.Thread(target=diagnostic,daemon=True).start()
             with make_server(core) as server:
                 if three_plan is not None:configure_paired_three(server,three_plan)
                 if args.submit_once:
@@ -619,12 +643,13 @@ def main():
                     worker.start()
                 serve_native(server,runner)
     finally:
+        diagnostic_stop.set()
         if audio_worker is not None:audio_worker.stop()
         if audio_session is not None:audio_session.withdraw();audio_session.join(3)
         if audio_source is not None:audio_source.stop();audio_source.join(3)
         if visual is not None:
             visual.close()
-            if not visual.join(4):print(json.dumps({"visualNativeWorkerExited":False},separators=(",",":")),flush=True)
+            if not visual.join(17):print(json.dumps({"visualNativeWorkerExited":False},separators=(",",":")),flush=True)
         if root_model is not None:root_model.close()
         if type(gateway) is OfficialOrdinaryLink:gateway.close()
         else:gateway.reset()
@@ -632,7 +657,7 @@ def main():
         # official app/profile/workspace. The official app stays available
         # for the user; no whole-process kill on a companion Stop.
         for path in root.iterdir():
-            if path.name in ("ordinary-memory-ready.json","ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp","root-model-ready.json","root-model-grant.json","root-model.sock","root-web-ready.json","root-visual-ready.json","root-visual-grant.json","root-visual.sock") or path.name.startswith("used-"):
+            if path.name in ("ordinary-memory-ready.json","ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp","root-model-ready.json","root-model-grant.json","root-model.sock","root-web-ready.json","root-visual-ready.json","root-visual-grant.json","root-visual.sock","root-desktop-visual-ready.json","root-desktop-visual-grant.json","root-desktop-visual.sock","speech-preview.sock","speech-preview-grant.json","speech-preview-grant.tmp","speech-preview-seal.json","speech-preview-status.json","speech-preview-status.tmp") or path.name.startswith("used-"):
                 if not path.is_dir():path.unlink(missing_ok=True)
         try:root.rmdir()
         except OSError:pass

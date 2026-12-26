@@ -454,7 +454,7 @@ def begin_capability(app,task,kind,request_id,*,readonly_epoch=None):
 def finish_capability(app,ticket,status,evidence,*,withdrawn=False):
     if (type(ticket) is not CapabilityObservation or status not in
             ("completed","empty","not_admitted","unknown","needs_user_verification","withdrawn")
-            or type(evidence) is not dict or set(evidence)-({"sources"} if ticket.kind=="web" else {"readback_changed","model_done","cleanup_known","uncertain_input"})):
+            or type(evidence) is not dict or set(evidence)-({"sources"} if ticket.kind=="web" else {"readback_changed","model_done","cleanup_known","uncertain_input","permission_retained"})):
         return False
     if ticket.kind=="web":
         from .official_root_model import _public_url

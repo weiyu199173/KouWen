@@ -12,6 +12,7 @@ import re
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .delegation import Delegation
+from . import schedule_plan
 
 # Defensive in-memory IPC envelope only, not a model token/turn/usage
 # budget. The actual provider context and configured maxTokens govern.
@@ -143,10 +144,11 @@ class RootIntent:
         if type(data) is not dict or type(data.get("kind")) is not str:
             return None
         kind = data["kind"]
-        if kind not in _FIELDS or set(data) != _FIELDS[kind]:
+        structured_schedule=kind=="schedule" and set(data)=={"kind","title","goal","timing","target"}
+        if kind not in _FIELDS or (set(data) != _FIELDS[kind] and not structured_schedule):
             return None
         if any(not _text(v, limit=ROOT_PAYLOAD_BYTES if k == "message" else 8000)
-               for k, v in data.items() if k != "kind"):
+               for k, v in data.items() if k != "kind" and not (structured_schedule and k in ("timing","target"))):
             return None
         if kind in ("continue", "revise", "independent") and not self.share_task:
             # The model cannot bind a task it was not authorized to see.
@@ -158,11 +160,21 @@ class RootIntent:
         if kind=="web_lookup" and (not self.public_web or data["query"]!=data["query"].strip() or any(ord(c)<32 for c in data["query"])):
             return None
         if kind=="visual" and not self.visual:return None
+        schedule_timing=schedule_target=None
         if kind == "schedule":
-            when=_schedule_instant(data["at"])
-            if (self.schedule_clock is None or when is None or when<=_schedule_instant(self.schedule_clock[0])
-                    or len(data["title"])>120 or data["title"]!=data["title"].strip()):
+            if self.schedule_clock is None or len(data["title"])>120 or data["title"]!=data["title"].strip():
                 return None
+            if structured_schedule:
+                try:
+                    timing=schedule_plan.parse_timing(data["timing"],schedule_plan.utc_ms(self.schedule_clock[0]))
+                    target=schedule_plan.target_choice(data["target"])
+                    if target["kind"]=="session" and target["title"] not in self.text:return None
+                    schedule_timing=json.dumps(timing,ensure_ascii=False,separators=(",",":"))
+                    schedule_target=json.dumps(target,ensure_ascii=False,separators=(",",":"))
+                except (ValueError,TypeError,KeyError,UnicodeError,OverflowError):return None
+            else:
+                when=_schedule_instant(data["at"])
+                if when is None or when<=_schedule_instant(self.schedule_clock[0]):return None
         if kind == "stop_schedule":
             if self.schedule_clock is None or data["title"] not in self.text or len(data["title"])>120:
                 return None
@@ -174,7 +186,7 @@ class RootIntent:
             return None
         return RootProposal(
             origin=self, kind=kind, message=data.get("message"),
-            goal=data.get("goal"), query=data.get("query"), fact=data.get("fact"), title=data.get("title"), at=data.get("at"),
+            goal=data.get("goal"), query=data.get("query"), fact=data.get("fact"), title=data.get("title"), at=data.get("at"),schedule_timing=schedule_timing,schedule_target=schedule_target,
         )
 
 
@@ -189,3 +201,5 @@ class RootProposal:
     fact: str | None = field(default=None, repr=False)
     title: str | None = field(default=None, repr=False)
     at: str | None = None
+    schedule_timing: str | None = field(default=None,repr=False)
+    schedule_target: str | None = field(default=None,repr=False)

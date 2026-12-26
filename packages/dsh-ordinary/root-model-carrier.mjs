@@ -56,7 +56,7 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
   const rootId=typeof root==='string'&&ownDir(root)
   if(!rootId||!hex(secret,64)||typeof ownerCurrent!=='function')return null
   let active=null,closed=false,readyId=null
-  const owner={},spent=new Set();let execution=null,webExecution=null,webReadyId=null,visualExecution=null
+  const owner={},spent=new Set();let execution=null,webExecution=null,webReadyId=null,visualExecution=null;const desktopExecutions=new Map()
   const owns=()=>{try{return !closed&&ownDir(root)===rootId&&ownerCurrent()===true}catch{return false}}
   const live=a=>owns()&&active===a&&!a.controller.signal.aborted&&ownSocket(a.path)===a.socketId&&
     JSON.stringify(readGrant(root,secret))===JSON.stringify(a.grant)
@@ -125,7 +125,8 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
           if(payload.capabilities?.visual===true&&exact(p,['kind','goal'])&&p.kind==='visual'&&
             typeof p.goal==='string'&&p.goal.isWellFormed()&&p.goal.trim()&&Buffer.byteLength(p.goal)<=8000)
             visualExecution={requestId:g.requestId,inputHash:sha(payload.text),goalHash:sha(p.goal),
-              taskId:null,revision:null,ordinal:1,busy:false,last:null}
+              taskId:null,revision:null,ordinal:1,busy:false,last:null,lane:null}
+          if(visualExecution?.requestId===g.requestId)desktopExecutions.set(g.requestId,visualExecution)
           if(web&&priorRoute&&JSON.stringify(priorRoute)===JSON.stringify(route())&&payload.capabilities?.publicWeb===true&&
              exact(p,['kind','query'])&&p.kind==='web_lookup'&&typeof p.query==='string'&&p.query.isWellFormed()&&p.query.trim()===p.query&&p.query&&Buffer.byteLength(p.query)<=8000)
             webExecution={requestId:g.requestId,inputHash:sha(payload.text),queryHash:sha(p.query),route:priorRoute}
@@ -148,7 +149,7 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
       if(!socketId)return
       const g=readGrant(root,secret)
       if(!g||spent.has(g.nonce)||spent.has(g.requestId))return
-      spent.add(g.nonce);spent.add(g.requestId);if(g.kind!=='root-web'){execution=null;webExecution=null;visualExecution=null}
+      spent.add(g.nonce);spent.add(g.requestId);if(g.kind!=='root-web'){execution=null;webExecution=null;if(visualExecution&&visualExecution.lane!== 'desktop')desktopExecutions.delete(visualExecution.requestId);visualExecution=null}
       active={grant:g,path,socketId,controller:new AbortController(),input:null}
       void run(active)
     },
@@ -159,10 +160,10 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
     },
     claimVisual(g){
       const v=visualExecution
-      if(!owns()||!v||v.busy||g?.rootRequestId!==v.requestId||g.inputHash!==v.inputHash||g.goalHash!==v.goalHash||
+      if(!owns()||!v||v.lane==='desktop'||v.busy||g?.rootRequestId!==v.requestId||g.inputHash!==v.inputHash||g.goalHash!==v.goalHash||
          g.ordinal!==v.ordinal||!hex(g.taskId,32)||!Number.isSafeInteger(g.revision)||g.revision<1||
          v.taskId!==null&&(v.taskId!==g.taskId||v.revision!==g.revision))return null
-      v.taskId=g.taskId;v.revision=g.revision;v.busy=true;let witness=null,finished=false
+      v.lane='selected';v.taskId=g.taskId;v.revision=g.revision;v.busy=true;let witness=null,finished=false
       // Current selected-window preview's execution limit belongs here only
       // as a compatibility boundary, not as the future entire-desktop policy.
       return Object.freeze({
@@ -176,8 +177,25 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
        }
       })
     },
+    claimDesktopVisual(g){
+      const v=desktopExecutions.get(g?.rootRequestId)
+      if(!owns()||!v||v.lane==='selected'||v.busy||g.inputHash!==v.inputHash||g.goalHash!==v.goalHash||g.ordinal!==v.ordinal||
+         !hex(g.taskId,32)||!Number.isSafeInteger(g.revision)||g.revision<1||
+         v.taskId!==null&&(v.taskId!==g.taskId||v.revision!==g.revision))return null
+      v.lane='desktop';v.taskId=g.taskId;v.revision=g.revision;v.busy=true;let witness=null,finished=false
+      return Object.freeze({
+        admit(w){if(finished||witness||desktopExecutions.get(v.requestId)!==v||!owns()||!exact(w,['frameOrdinal','frameHash'])||
+          !hex(w.frameHash,64)||!Number.isSafeInteger(w.frameOrdinal)||w.frameOrdinal<1||
+          v.last&&w.frameOrdinal<=v.last.frameOrdinal)return false
+          witness=Object.freeze({...w});return true},
+        finish(known,terminal){if(finished)return;finished=true;if(desktopExecutions.get(v.requestId)!==v)return
+          if(known!==true||!witness||!owns()||terminal===true){desktopExecutions.delete(v.requestId);if(visualExecution===v)visualExecution=null;return}
+          v.last=witness;v.ordinal++;v.busy=false
+        }
+      })
+    },
     close(){
-      execution=null;webExecution=null;visualExecution=null;closed=true;active?.controller.abort();model.close();web?.close()
+      desktopExecutions.clear();execution=null;webExecution=null;visualExecution=null;closed=true;active?.controller.abort();model.close();web?.close()
       try{if(webReadyId&&ownDir(root)===rootId&&ident(lstatSync(webPath,{bigint:true}))===webReadyId)unlinkSync(webPath)}catch{}
       try{if(ownDir(root)===rootId&&ident(lstatSync(readyPath,{bigint:true}))===readyId)unlinkSync(readyPath)}catch{}
     }

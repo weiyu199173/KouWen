@@ -72,13 +72,21 @@ def _is_numbered_memory_mutation(cmd):
     return bool(_MEMORY_EDIT.fullmatch(cmd) or _MEMORY_DELETE.fullmatch(cmd))
 
 
-def _append_recent_turn(db, epoch, user, answer):
+def _append_recent_turn(db, epoch, user, answer, *, retain_full=False):
     # Existing profile conversation publication authority, shared by local
     # model replies and the independent-root owner. Caller owns writer slot.
     if db.execute("UPDATE chat_epoch SET epoch=epoch+1 WHERE k=1 AND epoch=?", (epoch,)).rowcount!=1:
         raise sqlite3.IntegrityError("stale dialogue context")
-    db.executemany("INSERT INTO recent(role,body) VALUES(?,?)",[("user",user[:400]),("assistant",answer[:400])])
-    db.execute("DELETE FROM recent WHERE id NOT IN (SELECT id FROM recent ORDER BY id DESC LIMIT 4)")
+    if retain_full:
+        # Independent product stores the full, actual authorized text in the
+        # same original private archive. Do not silently erase earlier turns
+        # or slice the actual reply to the obsolete tiny preview budget.
+        db.executemany("INSERT INTO recent(role,body) VALUES(?,?)",[("user",user),("assistant",answer)])
+    else:
+        # Old isolated local/Hermes compatibility route is not the normal
+        # independent assistant. Its old small projection remains separate.
+        db.executemany("INSERT INTO recent(role,body) VALUES(?,?)",[("user",user[:400]),("assistant",answer[:400])])
+        db.execute("DELETE FROM recent WHERE id NOT IN (SELECT id FROM recent ORDER BY id DESC LIMIT 4)")
 
 
 def _recent_dialogue_rows(db):

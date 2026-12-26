@@ -468,7 +468,7 @@
     const actual=textFact(s),prefix='DSH 文字建议 · ';
     if(!plainContentText(s)||!actual?.events||!f?.events||actual.status!=='reply'||
        f.taskId!==actual.taskId||f.revision!==actual.revision||f.turn!==actual.turn||f.status!=='reply'||
-       typeof s.detail!=='string'||s.detail.length>16384||
+       typeof s.detail!=='string'||(s.officialOrdinaryInput==null&&s.detail.length>16384)||
        realDirectVoice(s)&&naturalTextFact(s,f)?.resultKind!=='text')return '';
     const restart='本机 DSH 对话进程已重启，未接续之前的对话。\n';
     const body=s.detail.startsWith(restart)?s.detail.slice(restart.length):s.detail;
@@ -479,24 +479,36 @@
     return raw.trim();
   }
   function plainRealResultPreview(s,f=textFact(s)){
-    return boundedReplyPreview(plainRealReplyText(s,f));
+    return boundedReplyPreview(plainRealReplyText(s,f),ordinaryPresentation(s));
   }
-  function boundedReplyPreview(raw){
+  function ordinaryPresentation(s){
+    const o=s?.officialOrdinaryInput;
+    return plainRealText(s)&&o&&Object.keys(o).length===3&&
+      ['available','connected','voiceAvailable'].every(k=>typeof o[k]==='boolean');
+  }
+  function boundedReplyPreview(raw,readable=false){
     if(!safeNaturalNoticeText(raw)){
       // A later reference or other private/unsafe suffix must not hide an
       // earlier complete safe literal answer. Never display a partial URL,
       // credential or arbitrary later fragment selected out of context.
-      const end=raw.search(/[。！？\r\n]|[.!?](?=\s|$)/u);
-      if(end<0)return '';
-      const prefix=raw.slice(0,end+1);
-      if(!safeNaturalNoticeText(prefix))return '';
+      const boundaries=readable?[...raw.matchAll(/[。！？\r\n]|[.!?](?=\s|$)/gu)].map(m=>m.index+1):
+        [raw.search(/[。！？\r\n]|[.!?](?=\s|$)/u)+1];
+      let prefix='';
+      for(const end of boundaries){
+        if(end<=0||!safeNaturalNoticeText(raw.slice(0,end)))break;
+        prefix=raw.slice(0,end);
+        if(!readable||Array.from(prefix).length>=240)break;
+      }
+      if(!prefix)return '';
       raw=prefix;
     }
     // Literal, bounded current-window text only. Remove superficial bold
     // markup so this is a conversational bubble, not a rendered document.
-    const body=raw.replace(/\*\*([^*\r\n]{1,120})\*\*/gu,'$1').replace(/\s+/gu,' ').trim();
-    const chars=Array.from(body);
-    return chars.slice(0,64).join('')+(chars.length>64?'…':'');
+    const literal=raw.replace(/\*\*([^*\r\n]{1,120})\*\*/gu,'$1');
+    const body=(readable?literal.replace(/\r\n?/gu,'\n').replace(/[^\S\n]+/gu,' ')
+      .replace(/ *\n */gu,'\n').replace(/\n{3,}/gu,'\n\n'):literal.replace(/\s+/gu,' ')).trim();
+    const chars=Array.from(body),limit=readable?240:64;
+    return chars.slice(0,limit).join('')+(chars.length>limit?'…':'');
   }
   // One user-facing preparation milestone, only from the actual accepted
   // native text-turn sequence. Starting a model step does NOT establish
@@ -537,7 +549,7 @@
        !['web','visual'].includes(w.kind)||!['running','completed','empty','not_admitted','unknown','needs_user_verification','withdrawn'].includes(w.status)||
        typeof w.stage!=='string'||typeof s.detail!=='string'||s.taskId!==null||s.receiptCurrent!==false||
        w.status==='running'&&s.phase!=='thinking'||w.status!=='running'&&!['done','error','stopping'].includes(s.phase))return null;
-    const body=boundedReplyPreview(s.detail);
+    const body=boundedReplyPreview(s.detail,ordinaryPresentation(s)&&w.status!=='running');
     if(!body)return null;
     return {...make('root-work',w.taskId,w.revision,w.status==='running'?'root-work-'+w.stage:'root-work-'+w.status,'',[body,w.status!=='running']),plainText:true};
   }
@@ -547,7 +559,7 @@
        !['reply','clarify','blocked'].includes(r.status)||s.phase!==(r.status==='blocked'?'error':'done')||s.taskId!==null||
        s.receiptCurrent!==false||typeof s.detail!=='string'||
        s.replySource!==(r.status==='reply'?'local_chat':r.status==='blocked'?'local_validation_rejection':'local_clarification'))return null;
-    const body=boundedReplyPreview(s.detail);
+    const body=boundedReplyPreview(s.detail,ordinaryPresentation(s));
     if(!body)return null;
     // Conversation request ID is display grouping only; this kind never
     // opens task details or sends stop/navigate/execute commands.
@@ -641,8 +653,10 @@
       // eight-second budget remains the same; 1/2/3+ waiting cards produce
       // 2/3/4x pace, respectively. Fixed cards never enter this clock.
       const backlog=waiting().length;
-      if(!held&&shown.length===3&&backlog>0&&out.size)
-        out.set(out.keys().next().value,1+Math.min(3,backlog));
+      if(!held&&shown.length===3&&backlog>0&&out.size){
+        const oldest=out.keys().next().value;
+        out.set(oldest,1+Math.min(records.get(oldest).ordinaryReadable?1:3,backlog));
+      }
       return out;
     }
     function advance(now){
@@ -680,7 +694,8 @@
       advance(now);
       highest=meta.sequence;
       if(scope!==meta.scope){clear();scope=meta.scope;}
-      const facts=projectFacts(snapshot), fact=facts.at(-1);
+      const facts=projectFacts(snapshot).map(f=>ordinaryPresentation(snapshot)&&f.plainText===true?
+        {...f,ordinaryReadable:true}:f), fact=facts.at(-1);
       if(!fact){currentKey=currentGroup=null;fill();return true;}
       const lane=laneOf(fact);
       // Do not let a previously superseded task or lower revision reappear
@@ -712,7 +727,17 @@
         if(!order){order=++ordinal;taskOrdinals.set(identityOf(fact),order);}
         for(const item of facts){
           const key=keyOf(item);
-          if(!records.has(key))records.set(key,{...item,key,ordinal:order,closed:false,left:ttl});
+          if(!records.has(key)){
+            const duration=item.ordinaryReadable?Math.max(ttl,14000):ttl;
+            records.set(key,{...item,key,ordinal:order,closed:false,left:duration,duration});
+          }
+        }
+        if(fact.ordinaryReadable&&!fact.fixed){
+          // Ordinary current progress is a single observation of this
+          // exact turn, not a queue of stale milestones. Other tasks and
+          // all fixed results stay untouched.
+          for(const r of records.values())if(r.ordinaryReadable&&!r.fixed&&groupOf(r)===group&&r.eventSeq<fact.eventSeq)
+            r.closed=true;
         }
         if(fact.plainText===true&&fact.fixed&&['text-reply','text-failed'].includes(fact.status)){
           // The same exact ordinary turn has really settled. Its own
@@ -734,7 +759,8 @@
         currentKey=currentGroup=null;fill();return true;
       }
       if(!r){
-        r={...fact,key:k,ordinal:++ordinal,closed:false,left:ttl};
+        const duration=fact.ordinaryReadable?Math.max(ttl,14000):ttl;
+        r={...fact,key:k,ordinal:++ordinal,closed:false,left:duration,duration};
         records.set(k,r);
       }else if((fact.turn??0)<(r.turn??0)&&fact.turn!==undefined){
         currentKey=null;fill();return true; // delayed older turn on same revision
@@ -782,14 +808,15 @@
         ...(r.turn!==undefined?{turn:r.turn}:{}),
         ...(r.eventSeq!==undefined?{eventSeq:r.eventSeq}:{}),
         ...(r.plainText===true?{plainText:true}:{}),
+        ...(r.ordinaryReadable===true?{ordinaryReadable:true}:{}),
         ...(r.visualOutcome===true?{visualOutcome:true}:{}),
         ...(r.team===true?{team:true,teamSource:r.teamSource,...(r.childId?{childId:r.childId}:r.teamTaskId?
           {teamTaskId:r.teamTaskId,teamTaskRevision:r.teamTaskRevision}:{})}:{}),
         remainingMs:r.fixed?null:Math.max(0,r.left),
-        progress:r.fixed?0:Math.max(0,Math.min(1,1-r.left/ttl)),
+        progress:r.fixed?0:Math.max(0,Math.min(1,1-r.left/(r.duration||ttl))),
         rate:rates.get(r.key)||0,
         status:historical?r.status:'stale',title:historical||r.turn===undefined?r.title:'DSH 状态待核对',
-        summary:r.kind==='root-work'&&r.status==='root-work-select_window'&&!current?'选窗提示已结束':r.kind==='conversation'||r.kind==='root-work'?r.summary:historical?(current?(r.eventSeq!==undefined&&r.key!==currentKey?'先前阶段：'+r.summary:r.summary):'曾观察：'+r.summary):'该任务已不在本页当前状态中；需重新核对，旧授权不再作为依据。',
+        summary:r.kind==='root-work'&&['root-work-select_window','root-work-desktop_policy'].includes(r.status)&&!current?'旧选窗提示已结束':r.kind==='conversation'||r.kind==='root-work'?r.summary:historical?(current?(r.eventSeq!==undefined&&r.key!==currentKey?'先前阶段：'+r.summary:r.summary):'曾观察：'+r.summary):'该任务已不在本页当前状态中；需重新核对，旧授权不再作为依据。',
         fixed:r.fixed,current
       });
     }
