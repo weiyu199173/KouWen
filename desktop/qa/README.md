@@ -41,3 +41,61 @@ XK_CHROMIUM=/absolute/path/to/chromium python -B -m desktop.qa.check_linux_atlas
 明确选择 Three 时可另附 `--orb-renderer three --three-archive /absolute/three-0.180.0.tgz --orb-quality high`。
 仅核本地锁定资产，不安装、不启动、不访问官配置/Key，不证明正式运行可用。
 完整命令、已锁来源、错误边界和实际复现见[专项](../../docs/experiments/PREP-P7-OFFLINE-LOCAL-ASSET-CHECK-20261226.md)。
+
+### P7 安装和启动准备（资产核验通过之后）
+
+这是**已配置的正式 DSH Desktop + 叩问单条文字预览**的恢复指引，
+不是可发布安装包。当前只锁 Linux x64、官方 Desktop 0.4.0-alpha.1；
+Windows 11/macOS 同等优先，分别采用原 Qt/WebEngine 与 AppKit/WKWebView 候选，
+按[目标机验收](../native/README.md)准备；不能用本 Linux AppImage 或原旧 USB 入口冒充通过。
+
+1. 从上述核验通过的**同一完整源码**打包原 P7（只生成文件，不安装）。
+   若原官方管理器已经确认同一 P7，不必重复安装：
+
+   ```sh
+   python3 -B packages/dsh-companion-bridge/pack_local.py /absolute/new/private/output
+   sha256sum /absolute/new/private/output/kouwen-dsh-companion-bridge-0.1.0-preview.7.tgz
+   ```
+
+   正确包为 19779 字节，SHA256
+   `b93630a94129ee617591aaf081201a339a6cdf598c404c0a31ad56de0377e7e6`。
+   不符即停，不改锁或自动换包。需要安装时，须获本人同意、原官应用先正常退出，
+   使用**已验同一官方版本**的随附 CLI（从原 AppImage 在新的私有临时目录执行
+   `--appimage-extract` 后的 `squashfs-root/resources/runtime/cli/bin/dsh`；
+   `--version` 核为 0.4.0-alpha.1）。在原注册启动项相同的
+   `DSH_HOME` / XDG 配置环境中执行官方本地
+   `<上述随附CLI的绝对路径> plugin --profile desktop add <绝对P7包路径> --offline --ignore-scripts`。
+   只选同一已配置官方档案，不复制 Key、不改成空白或其它档案，
+   不以安装 exit0 代替真实插件加载。原官方安装实证见
+   [固定记录](../../docs/experiments/PREP-OFFICIAL-DESKTOP-COMPANION-INSTALL-20261225.md)。
+2. 仍留在本人的正常 Linux 图形会话、沿用原注册启动项的同一 XDG 环境，
+   确认原官应用和旧叩问浮球都已正常退出。只有本人明确批准本次实际文字
+   配对后才运行，不与离线核验参数混用：
+
+   ```sh
+   /usr/bin/python3 -B -m desktop.qa.native_official_companion_text \
+     --appimage /absolute/verified/deepseek-harness.AppImage \
+     --official-dsh-home /absolute/existing/official-home \
+     --existing-official-app-normally-exited \
+     --confirmed-one-official-text-preview
+   ```
+
+   原 WebP 默认。若明确选择已核 Three 离线包，高档参数同上节；
+   不需要额外编造账号、第二 DSH 或模型。正常入口**不带
+   `--submit-once`**：本人点击键盘和发送提交一条实际文字，原官工作台
+   查看真实会话，小球只给简报。一次限额结束/结果未知不自动重发；
+   语音是独立明示模式及原音批准，不因启动文字而开麦；屏幕/输入亦未授权。
+3. 若仍未启动，保留原数据并按提示核对：
+
+   | 提示涉及 | 接下来 |
+   | --- | --- |
+   | 已配置官方目录 | 重新选择原来已经配置的绝对普通目录，不创建第二套。 |
+   | XDG_RUNTIME_DIR / Wayland | 返回本人正常图形会话，以普通用户运行；不要代填显示地址、使用 root 或重新绑定别人的会话。 |
+   | 专用空工作区 | 与同一注册官应用核对 `XDG_DATA_HOME/kouwen/desktop-text-workspace`（默认数据根为 `~/.local/share`），应为本人拥有且权限 0700 的空目录。原文件不自动删除或移走，非空先停并核对。 |
+   | 私有配对目录 / 用户命名空间 | 核当前运行目录及普通用户沙箱支持；不可改用 `--no-sandbox`、强行提权或清理别人的目录。 |
+   | 原生浮球依赖 | 核原 [Linux 原生入口](../native/linux-overlay.md) 的系统 Python、GTK3/WebKitGTK 4.1、X11/XShape 与合成器。依赖可加载不等于屏幕实际可见。 |
+
+   正常关闭本次原球会进入原收尾流程；官方应用独立保留。实际任务停止与关窗
+   不同，结果未知须核对原官会话、不要盲重试。高档视觉如出现负荷问题，
+   下次明确采用原 WebP（移除 Three 三项参数），不改原资料、角色、官方
+   安装或密钥。尚未取得本人新授权时，停在离线资产核验即可。

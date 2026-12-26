@@ -51,6 +51,7 @@ class OfficialAssetCheck(unittest.TestCase):
         self.assertEqual((status,err),(0,""))
         self.assertIn("本地资产核验通过",out);self.assertIn("原 WebP",out)
         self.assertIn("尚未验证插件安装",out);self.assertIn("未启动应用或任务",out)
+        self.assertIn("desktop/qa/README.md",out)
         with patch("desktop.host.WEB",self.root):
             status,out,err=self.offline(self.base())
         self.assertEqual((status,out),(2,""));self.assertIn("界面资源缺少",err)
@@ -76,6 +77,73 @@ class OfficialAssetCheck(unittest.TestCase):
         with patch.object(launcher,"_image_issue",side_effect=AssertionError("missing real launch scope reached asset read")):
             status,out,err=self.offline(["--confirmed-one-official-text-preview","--appimage",str(self.image)])
         self.assertEqual((status,out),(2,""));self.assertIn("--official-dsh-home",err)
+
+    @unittest.skipUnless(sys.platform=="linux","The actual paired preview is Linux only")
+    def test_actual_paired_launch_reports_existing_admission_blockers_without_starting(self):
+        # Same actual CLI entry and prior asset gate; only fictional local
+        # directories. The two host preparations are isolated failure
+        # substitutes, never a genuine GUI, provider or namespace launch.
+        profile=self.root/"configured-profile";profile.mkdir()
+        runtime=self.root/"runtime";runtime.mkdir(mode=0o700)
+        data=self.root/"data"
+        work=data/"kouwen"/"desktop-text-workspace"
+        old=work/"preserve.txt"
+        env={"HOME":str(self.root),"XDG_DATA_HOME":str(data),
+             "XDG_RUNTIME_DIR":str(runtime),"WAYLAND_DISPLAY":"fictional-display"}
+        args=["--confirmed-one-official-text-preview","--appimage",str(self.image),
+              "--official-dsh-home",str(profile),"--existing-official-app-normally-exited"]
+
+        def refused(argv,environment,hint,*,namespace=None,native=None):
+            out,err=StringIO(),StringIO()
+            forbidden=AssertionError("preparation crossed the tested gate")
+            with ExitStack() as stack:
+                stack.enter_context(patch("sys.argv",["launcher",*argv]))
+                stack.enter_context(patch.dict(os.environ,environment,clear=True))
+                run=stack.enter_context(patch.object(launcher.subprocess,"run",side_effect=namespace if namespace is not None else forbidden))
+                prep=stack.enter_context(patch.object(launcher,"_prepare_native",side_effect=native if native is not None else forbidden))
+                for name in ("subprocess.Popen","capture_desktop_profile","Assistant","OfficialDesktopLink","make_server","serve_native"):
+                    stack.enter_context(patch("desktop.qa.native_official_companion_text."+name,
+                        side_effect=AssertionError("refused launch reached "+name)))
+                stack.enter_context(redirect_stdout(out));stack.enter_context(redirect_stderr(err))
+                self.assertEqual(launcher.main(),2)
+            self.assertEqual(out.getvalue(),"")
+            self.assertIn(hint,err.getvalue())
+            self.assertIn("未启动官方应用或本次任务",err.getvalue())
+            self.assertNotIn(str(self.root),err.getvalue())
+            self.assertNotIn("fictional private error",err.getvalue())
+            self.assertEqual(list(runtime.glob("kouwen-dsh-*")),[])
+            return run.call_count,prep.call_count
+
+        bad_profile=list(args);bad_profile[bad_profile.index(str(profile))]=str(self.root/"absent-profile")
+        with self.subTest(gate="profile"):
+            self.assertEqual(refused(bad_profile,env,"同一个已配置的官方目录"),(0,0))
+        with self.subTest(gate="runtime"):
+            self.assertEqual(refused(args,{**env,"XDG_RUNTIME_DIR":str(self.root/"absent-runtime")},"XDG_RUNTIME_DIR"),(0,0))
+        with self.subTest(gate="display"):
+            self.assertEqual(refused(args,{**env,"WAYLAND_DISPLAY":""},"Wayland"),(0,0))
+        work.mkdir(parents=True,mode=0o700);old.write_text("fictional preserve")
+        with self.subTest(gate="workspace"):
+            self.assertEqual(refused(args,env,"专用空工作区"),(0,0))
+        self.assertEqual(old.read_text(),"fictional preserve")
+        old.unlink() # only this fictional test file
+        # Actual creation failure at the same gate, not a new auto-cleanup.
+        wrong_data=self.root/"not-a-directory";wrong_data.write_text("fictional preserve")
+        with self.subTest(gate="workspace-create"):
+            self.assertEqual(refused(args,{**env,"XDG_DATA_HOME":str(wrong_data)},"专用空工作区"),(0,0))
+        self.assertEqual(wrong_data.read_text(),"fictional preserve")
+        original_mkdir=Path.mkdir
+        def deny_new_pair(path,*a,**kw):
+            if path.parent==runtime and path.name.startswith("kouwen-dsh-"):
+                raise PermissionError("fictional private error")
+            return original_mkdir(path,*a,**kw)
+        with self.subTest(gate="pair-create"),patch.object(Path,"mkdir",deny_new_pair):
+            self.assertEqual(refused(args,env,"私有配对目录"),(0,0))
+        with self.subTest(gate="namespace"):
+            self.assertEqual(refused(args,env,"用户命名空间",
+                namespace=subprocess.CalledProcessError(1,["fictional private error"])),(1,0))
+        with self.subTest(gate="native"):
+            self.assertEqual(refused(args,env,"原生浮球依赖",
+                namespace=lambda *a,**k:None,native=RuntimeError("fictional private error")),(1,1))
 
     def test_artifact_check_refuses_noncanonical_and_nonregular_before_read(self):
         sym=self.root/"alias";sym.symlink_to(self.image)

@@ -263,20 +263,41 @@ def main():
         look="原 WebP" if three_plan is None else ("Three 高画质" if args.orb_quality=="high" else "Three 平衡")
         print("本地资产核验通过：官方 Desktop 0.4.0-alpha.1 Linux x64、小球必要静态资源、"+look+"。")
         print("仅检查本地资产；尚未验证插件安装、官配置、实际原生界面或设备。未启动应用或任务。")
+        print("下一步：参见 desktop/qa/README.md 的 P7 安装和启动准备；真正配对仍需本人确认。")
         return 0
     # This is the already-configured official Home selected by the owner,
     # not a new official profile. Check metadata only; do not read files.
     dsh_home=args.official_dsh_home
-    if not dsh_home.is_absolute() or dsh_home.resolve()!=dsh_home or dsh_home.is_symlink() or not dsh_home.is_dir():return 2
+    try:
+        profile_ok=(dsh_home.is_absolute() and dsh_home.resolve()==dsh_home
+                    and not dsh_home.is_symlink() and dsh_home.is_dir())
+    except (OSError,ValueError,RuntimeError):profile_ok=False
+    if not profile_ok:
+        return _startup_refused("请明确选择同一个已配置的官方目录（已有、绝对且非链接），不要创建另一套配置。")
     runtime=Path(os.environ.get("XDG_RUNTIME_DIR",""))
-    if not runtime.is_absolute() or runtime.resolve()!=runtime or not runtime.is_dir() or runtime.stat().st_uid!=os.getuid():return 2
-    if not os.environ.get("WAYLAND_DISPLAY"):return 2
+    try:
+        runtime_ok=(runtime.is_absolute() and runtime.resolve()==runtime
+                    and runtime.is_dir() and runtime.stat().st_uid==os.getuid())
+    except (OSError,ValueError,RuntimeError):runtime_ok=False
+    if not runtime_ok:
+        return _startup_refused("本机当前用户的 XDG_RUNTIME_DIR 不可用或归属不符，请回到本人正常图形会话核对。")
+    if not os.environ.get("WAYLAND_DISPLAY"):
+        return _startup_refused("当前配对入口需要正常 Wayland 图形会话（WAYLAND_DISPLAY），请勿代填虚假显示地址。")
     data=Path(os.environ.get("XDG_DATA_HOME",str(Path.home()/".local/share")))
     workspace=data/"kouwen"/"desktop-text-workspace"
-    workspace.mkdir(parents=True,mode=0o700,exist_ok=True)
-    if workspace.resolve()!=workspace or workspace.is_symlink() or workspace.stat().st_uid!=os.getuid() or stat.S_IMODE(workspace.stat().st_mode)!=0o700 or any(workspace.iterdir()):return 2
+    try:
+        workspace.mkdir(parents=True,mode=0o700,exist_ok=True)
+        workspace_ok=(workspace.resolve()==workspace and not workspace.is_symlink()
+                      and workspace.stat().st_uid==os.getuid() and stat.S_IMODE(workspace.stat().st_mode)==0o700
+                      and not any(workspace.iterdir()))
+    except (OSError,ValueError,RuntimeError):workspace_ok=False
+    if not workspace_ok:
+        return _startup_refused("本次专用空工作区无法使用（须是本人拥有的私有空目录）；保留原文件，请先核对，勿清空用户数据。")
     pair=secrets.token_hex(16);secret=secrets.token_hex(32)
-    root=runtime/("kouwen-dsh-"+pair);root.mkdir(mode=0o700)
+    root=runtime/("kouwen-dsh-"+pair)
+    try:root.mkdir(mode=0o700)
+    except OSError:
+        return _startup_refused("无法建立本次私有配对目录，请先核对当前图形会话的运行目录。")
     # Existing official app settings and credential storage remain exactly
     # where the user configured them. No environment API key is read/copied.
     allowed=("PATH","HOME","USERPROFILE","SHELL","LANG","LANGUAGE","XDG_RUNTIME_DIR","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","XDG_STATE_HOME",
@@ -284,11 +305,17 @@ def main():
     env={k:os.environ[k] for k in allowed if k in os.environ}
     env.update(DSH_HOME=str(dsh_home),DSH_KOUWEN_PAIR_ID=pair,DSH_KOUWEN_PAIR_SECRET=secret,APPIMAGE_EXTRACT_AND_RUN="1",XDG_DATA_HOME=str(data))
     if args.confirmed_one_official_voice_preview:env["DSH_KOUWEN_VOICE_PREVIEW"]="1"
+    failure="当前普通用户的用户命名空间检查未通过；请核对官方应用的沙箱支持，不要禁用沙箱。"
     try:
         subprocess.run(["unshare","-Ur","true"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=5)
+        failure="原生浮球依赖未能准备（GTK/WebKitGTK/X11）；请核对本机原生入口的系统依赖。"
         runner=_prepare_native()
     except (OSError,RuntimeError,subprocess.SubprocessError):
-        root.rmdir();return 2
+        # Same cleanup as the original gate: attempt only this newly
+        # created empty directory. Never delete existing data or force it.
+        try:root.rmdir()
+        except OSError:failure+=" 本次临时目录未确认清理，请保持原样核对。"
+        return _startup_refused(failure)
     # The owner explicitly confirmed the previous normal app fully exited.
     # Launch the same trusted official AppImage and same existing Home, once.
     nav_profile=capture_desktop_profile(dsh_home)
