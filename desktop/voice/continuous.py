@@ -43,11 +43,12 @@ class _Final:
 
 class _Utterance:
     """Existing followup gate and pre/terminal PCM, with original frame support."""
-    def __init__(self, *, max_frames=MAX_FRAMES, quiet_end=FOLLOW_SILENT_END, trim_limit_tail=False):
+    def __init__(self, *, max_frames=MAX_FRAMES, quiet_end=FOLLOW_SILENT_END, trim_limit_tail=False, pre_frames=5, retained_tail=SILENT_END):
         self.max_frames=max_frames
         self.quiet_end=quiet_end
         self.trim_limit_tail=trim_limit_tail
-        self.pre = deque(maxlen=5)
+        self.retained_tail=retained_tail
+        self.pre = deque(maxlen=pre_frames)
         self.frames = []
         self.voiced = self.quiet = 0
         self.discard = False
@@ -76,7 +77,7 @@ class _Utterance:
         self.voiced += int(loud)
         # As in the original whole-final gate, do not include unbounded
         # settling silence. An interior pause counts again if speech resumes.
-        size = len(self.frames) - max(0, self.quiet-SILENT_END)
+        size = len(self.frames) - max(0, self.quiet-self.retained_tail)
         # The new long mode may use only part of its true terminal quiet
         # at the upload cap. If speech resumes, every intervening frame
         # again belongs to the same original retained segment.
@@ -660,7 +661,11 @@ class ContinuousSpeechSource:
         segment=_Utterance(max_frames=self._ordinary_max_frames,quiet_end=self._ordinary_quiet_end,
                            trim_limit_tail=long) if long else _Utterance()
         if self._ordinary_live is not None:
-            segment=_Utterance(max_frames=666,quiet_end=50,trim_limit_tail=True)
+            # Keep a little more low-energy consonant/onset and tail
+            # support *within the same explicitly open direct mic*. No
+            # change to energy/terminal gate or individual provider cap.
+            segment=_Utterance(max_frames=666,quiet_end=50,trim_limit_tail=True,
+                               pre_frames=12,retained_tail=30)
         epoch=-1
         quiet_gate=0
         reset=False
