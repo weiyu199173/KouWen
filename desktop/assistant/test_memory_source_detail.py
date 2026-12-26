@@ -7,6 +7,7 @@ from contextlib import closing
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+from threading import Event
 from unittest import TestCase
 from unittest.mock import patch
 
@@ -137,4 +138,63 @@ class SingleMemorySource(TestCase):
             self.assertNotIn("虚构名称偏好",s["detail"])
             self.assertEqual(f.calls,[])
             self.assertEqual(f.rows(),[])
+            complete.assert_not_called()
+
+
+    def test_actual_host_replaced_after_read_never_publishes_old_source(self):
+        old="虚构旧档案的称呼"
+        with Fixture() as f, patch("desktop.assistant.model.ChatEndpoint.complete",
+                                   side_effect=AssertionError("no model")) as complete:
+            self.assertEqual(f.text("记住："+old),200)
+            self.assertEqual(f.wait_phase("done","error")["phase"],"done")
+            returned,release=Event(),Event()
+            original=f.app.handle
+            def held(text,**kwargs):
+                result=original(text,**kwargs)
+                if text=="查看第1条记忆来源":
+                    self.assertEqual(result["kind"],"memory_source")
+                    self.assertIn(old,result["text"])
+                    returned.set()
+                    self.assertTrue(release.wait(4))
+                return result
+            with patch.object(f.app,"handle",side_effect=held):
+                try:
+                    self.assertEqual(f.text("查看第1条记忆来源"),200)
+                    self.assertTrue(returned.wait(3))
+                    f.path.rename(f.path.with_name("retired.sqlite3"))
+                    Assistant(f.path).handle("记住：虚构替换档案")
+                    self.assertFalse(f.app._profile_file_current(f.path))
+                finally:release.set()
+                s=f.wait_phase("done","error")
+            self.assertNotIn(old,s["detail"])
+            self.assertIn("档案已变更",s["detail"])
+            self.assertEqual(s["phase"],"error")
+            self.assertEqual(f.calls,[])
+            complete.assert_not_called()
+
+    def test_actual_host_published_source_retires_on_observed_file_replacement(self):
+        old="虚构已展示的旧来源"
+        with Fixture() as f, patch("desktop.assistant.model.ChatEndpoint.complete",
+                                   side_effect=AssertionError("no model")) as complete:
+            self.assertEqual(f.text("记住："+old),200)
+            self.assertEqual(f.wait_phase("done","error")["phase"],"done")
+            self.assertEqual(f.text("查看第1条记忆来源"),200)
+            self.assertIn(old,f.wait_phase("done","error")["detail"])
+            retired=f.path.with_name("retired.sqlite3")
+            replacement=f.path.with_name("replacement.sqlite3")
+            f.path.rename(retired)
+            Assistant(f.path).handle("记住：虚构新档案")
+            s=f.state()
+            self.assertNotIn(old,s["detail"])
+            self.assertIn("档案已变更",s["detail"])
+            self.assertEqual(s["phase"],"error")
+            # Restoring the original inode after observed retirement cannot
+            # revive its prior publication. A fresh user query can read it.
+            f.path.rename(replacement)
+            retired.rename(f.path)
+            self.assertTrue(f.app._profile_file_current(f.path))
+            self.assertNotIn(old,f.state()["detail"])
+            self.assertEqual(f.text("查看第1条记忆来源"),200)
+            self.assertIn(old,f.wait_phase("done","error")["detail"])
+            self.assertEqual(f.calls,[])
             complete.assert_not_called()
