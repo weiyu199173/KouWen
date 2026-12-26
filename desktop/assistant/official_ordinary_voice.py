@@ -1,0 +1,299 @@
+"""The ordinary Host's repeatable native direct speech lane.
+
+Uses the original signed official ASR WAV channel; no Key, HTTP provider,
+raw recording, separate DSH, task authority or fabricated acoustic wake.
+Native permission and pairing are supplied only by the trusted launcher.
+"""
+from dataclasses import dataclass,field
+from pathlib import Path
+import hashlib,hmac,os,secrets,socket,stat,threading,time,unicodedata
+
+from .official_desktop_link import _Lines,_json,_mac,_kept_dir
+from .official_desktop_speech import _wav,_SPEECH_FIELDS
+from .official_ordinary_link import OfficialOrdinaryLink
+from desktop.voice.continuous import ContinuousSpeechSource,_Final
+from desktop.voice.ordinary_live import OrdinaryMicLease
+
+def _identity(path):
+    try:
+        s=path.lstat()
+        return s.st_dev,s.st_ino,s.st_mode
+    except OSError:return None
+
+def _remove_owned(path,identity):
+    if identity is not None and _identity(path)==identity:
+        path.unlink(missing_ok=True)
+
+def _reference(g,goal_hash):
+    return {k:g[k] for k in ("epoch","ordinal","nonce","requestId")}|{"goalHash":goal_hash}
+
+@dataclass(frozen=True,eq=False,slots=True,repr=False)
+class OrdinaryVoiceReceipt:
+    controller:object=field(repr=False)
+    source:object=field(repr=False)
+    token:object=field(repr=False)
+    generation:int
+    epoch:int
+    ordinal:int
+    nonce:str=field(repr=False)
+    request_id:str=field(repr=False)
+    goal_hash:str=field(repr=False)
+    text:str=field(repr=False)
+    @property
+    def link(self):return self.controller.link
+    @property
+    def reference(self):
+        return dict(epoch=self.generation*2**20+self.epoch,ordinal=self.ordinal,
+                    nonce=self.nonce,requestId=self.request_id,goalHash=self.goal_hash)
+    def current(self):return self.controller.receipt_current(self)
+    def claim(self):return self.controller.claim(self)
+
+
+class OrdinaryVoiceController:
+    def __init__(self,link,*,submit_voice,owner_current,native_consent):
+        # native_consent is trusted launcher callback checking its explicit
+        # ordinary audio risk agreement, not a renderer flag. Mic starts off.
+        if (type(link) is not OfficialOrdinaryLink or not all(map(callable,(submit_voice,owner_current,native_consent)))):
+            raise ValueError("actual ordinary pairing and trusted permission required")
+        self.link=link
+        self._submit,self._owner_current,self._consent=submit_voice,owner_current,native_consent
+        self._owner=object();self._lock=threading.RLock()
+        self._source=self._lease=self._receipt=None
+        self._claimed=False;self._closed=False;self._revision=1
+        self._generation=0;self._stage="off"
+        self._listener=self._peer=None
+
+    def _pair_current(self):
+        try:return self._owner_current() is True and self.link.available()
+        except Exception:return False
+
+    def _provider_ready(self):
+        # Only the existing authentic provider-availability publication.
+        # This is config availability, NOT permission to open capture.
+        path=self.link.root/"speech-provider-status.json"
+        try:
+            import json
+            from .official_desktop_link import _pairs
+            fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            try:
+                st=os.fstat(fd)
+                if (not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid() or st.st_nlink!=1
+                        or stat.S_IMODE(st.st_mode)!=0o600 or not 0<st.st_size<=512):return False
+                raw=os.read(fd,513)
+                if len(raw)!=st.st_size:return False
+                x=json.loads(raw,object_pairs_hook=_pairs)
+                return x=={"kind":"speech-provider-status","ready":True,
+                    "proof":_mac(self.link.secret,["kouwen-speech-provider-status-v1",True])}
+            finally:os.close(fd)
+        except (OSError,ValueError,TypeError):return False
+
+    def _source_selected(self,source):
+        with self._lock:
+            return (not self._closed and self._source is source and self._lease is not None
+                    and not self._lease.is_set())
+
+    def _ready_to_capture(self):
+        try:return self._pair_current() and self._provider_ready() and self._consent() is True
+        except Exception:return False
+
+    def capture_view(self):
+        with self._lock:source,lease,stage,rev=self._source,self._lease,self._stage,self._revision
+        if source is not None and lease.is_set():
+            off=source.release_known is True and source.join(0)
+            stage="off" if off else "release_unknown" if source.release_known is False else "releasing"
+        elif source is not None and stage=="instruction":
+            d=source.diagnostic_view()
+            if d is not None and d.get("gatePending") is True:stage="starting"
+        ready=self._ready_to_capture()
+        active=stage in ("starting","instruction","release_unknown","releasing")
+        return dict(available=ready or active,active=active,stage=stage,captureRevision=rev,
+                    captureOpenAllowed=ready and stage=="off",captureOpenReason="ready" if ready else "unavailable",
+                    hint={"off":"麦克风已关闭。本人开启后可连续说话。",
+                          "starting":"正在打开麦克风，请稍等。",
+                          "instruction":"正在聆听。完整语句会发送到已配置的官方语音服务。",
+                          "releasing":"正在关闭麦克风。",
+                          "release_unknown":"麦克风释放尚未核实，不能重新打开。"}[stage])
+
+    def request_capture(self,enabled,revision):
+        if type(enabled) is not bool or type(revision) is not int:return False
+        if enabled and not self._ready_to_capture():return False
+        with self._lock:
+            if self._closed or revision!=self._revision:return False
+            old=self._source
+        if enabled and old is not None and not (old.release_known is True and old.join(0)):return False
+        with self._lock:
+            if self._closed or revision!=self._revision or self._source is not old:return False
+            if enabled:
+                if self._lease is not None and not self._lease.is_set():return False
+                self._generation+=1
+                lease=OrdinaryMicLease(self._owner,self._generation,self._transcribe,self._ready_to_capture)
+                source=ContinuousSpeechSource(decode=None,ordinary_live=(lease,self._owner),
+                    read_mode="ordered_pcm",chat_only=True,diagnostics=True,
+                    on_open=lambda token,deadline:self._opened(source,token),
+                    on_onset=lambda *args:self._onset(source),
+                    on_final=lambda token,ordinal,start,end,receipt:self._final(source,receipt),
+                    on_incomplete=lambda *args:self._source_selected(source),
+                    on_retire=lambda *args:self._retired(source))
+                self._source,self._lease=source,lease
+                self._stage="starting";self._revision+=1;self._receipt=None;self._claimed=False
+            else:
+                if self._lease is None or self._lease.is_set():return False
+                self._lease.revoke(self._owner);self._stage="off";self._revision+=1
+                source=old;self._receipt=None
+        if enabled:
+            if source.start(authorized=True,seconds=None) is not None:return True
+            source.stop();return False
+        self._close_transport()
+        source.stop("temporary_mute")
+        return True
+
+    def _opened(self,source,token):
+        if not self._source_selected(source) or not source.attend(token):return False
+        with self._lock:
+            if not self._source_selected(source):return False
+            self._stage="instruction";return True
+
+    def _onset(self,source):
+        with self._lock:
+            if not self._source_selected(source):return False
+            # Latest actual utterance supersedes an unadmitted older receipt.
+            # Already accepted ordinary Host tasks own their separate Stop.
+            self._receipt=None;self._claimed=False
+            return True
+
+    def _retired(self,source):
+        with self._lock:
+            if self._source is not source:return
+            if self._lease is not None:self._lease.revoke(self._owner)
+            self._receipt=None
+            if self._stage!="off":self._stage="off";self._revision+=1
+        self._close_transport()
+
+    def _close_transport(self):
+        with self._lock:socks=self._listener,self._peer
+        for sock in socks:
+            if sock is not None:
+                try:sock.shutdown(socket.SHUT_RDWR)
+                except OSError:pass
+                sock.close()
+
+    def _transcribe(self,source,job,current):
+        if (type(job) is not _Final or not source._ordinary_job_current(job)
+                or not self._source_selected(source) or not self._pair_current()):return None
+        with self._lock:lease=self._lease
+        if not 0<=job.epoch<2**20:return None
+        valid=lambda:current() and self._source_selected(source) and self._pair_current()
+        scope=lease.generation*2**20+job.epoch
+        frames=len(job.pcm)//960
+        if type(job.pcm) is not bytes or not 1<=frames<=666 or len(job.pcm)!=frames*960:return None
+        try:g,text=self._exchange(scope,job.ordinal,_wav(job),frames,valid)
+        except Exception:return None  # no retry or re-upload of this utterance
+        if not valid():return None
+        ref=_reference(g,hashlib.sha256(text.encode()).hexdigest())
+        r=OrdinaryVoiceReceipt(self,source,source._token,lease.generation,job.epoch,job.ordinal,
+                               ref["nonce"],ref["requestId"],ref["goalHash"],text)
+        with self._lock:
+            if self._source is not source or self._lease is not lease or lease.is_set():return None
+            self._receipt=r;self._claimed=False
+        if r.current():return r
+        with self._lock:
+            if self._receipt is r:self._receipt=None
+        return None
+
+    def receipt_current(self,r):
+        with self._lock:
+            same=type(r) is OrdinaryVoiceReceipt and r is self._receipt and not self._closed and self._lease is not None and not self._lease.is_set()
+        # No source or Host callbacks while holding the controller lock.
+        return (same and r.source.ordinary_receipt_current(r.token,r.ordinal,r.epoch)
+                and self._pair_current())
+
+    def claim(self,r):
+        if not self.receipt_current(r):return False
+        with self._lock:
+            if r is not self._receipt or self._claimed or self._closed or self._lease.is_set():return False
+            self._claimed=True;return True
+
+    def _final(self,source,r):
+        if type(r) is not OrdinaryVoiceReceipt or r.source is not source or not r.current():return False
+        # Original Host admission callback, not a renderer/typed command.
+        return self._submit(r) is True
+
+    def _exchange(self,epoch,ordinal,wav,frames,current):
+        link=self.link;deadline=time.monotonic()+40.
+        g=dict(nonce=secrets.token_hex(32),expiresAtMs=int(time.time()*1000+40000),
+               requestId=secrets.token_hex(12),epoch=epoch,ordinal=ordinal,frames=frames,
+               audioHash=hashlib.sha256(wav).hexdigest())
+        g["mac"]=_mac(link.secret,["kouwen-speech-grant-v1",*(g[k] for k in _SPEECH_FIELDS)])
+        if not current() or not _kept_dir(link.root):raise ValueError("Retired speech")
+        sp,gp=link.root/"speech.sock",link.root/"speech-grant.json"
+        listener=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);peer=None;si=gi=None
+        try:
+            with self._lock:self._listener=listener
+            if not current():raise ValueError("Retired speech")
+            listener.bind(str(sp));sp.chmod(0o600);si=_identity(sp)
+            listener.listen(1);listener.settimeout(.2)
+            fd=os.open(gp,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600)
+            try:
+                st=os.fstat(fd);gi=(st.st_dev,st.st_ino,st.st_mode)
+                with os.fdopen(fd,"wb") as stream:fd=None;stream.write(_json(g))
+            finally:
+                if fd is not None:os.close(fd)
+            while current() and time.monotonic()<deadline:
+                try:peer,_=listener.accept();break
+                except socket.timeout:continue
+            if peer is None:raise RuntimeError("Speech peer unavailable")
+            with self._lock:self._peer=peer
+            listener.close();peer.settimeout(.2)
+            if not current() or not link._same_peer(peer):raise ValueError("Foreign speech peer")
+            lines=_Lines(peer,current)
+            expected=dict(kind="speech-ready",nonce=g["nonce"],requestId=g["requestId"],protocol="kouwen-speech-v1",
+                proof=_mac(link.secret,["kouwen-speech-ready-v1",g["nonce"],g["requestId"],epoch,ordinal,g["audioHash"]]))
+            if lines.take(deadline)!=expected or not link._same_peer(peer) or not current():raise ValueError("Speech ready denied")
+            # Exactly one send. Partial/unknown transport is never retried.
+            peer.sendall(wav);r=lines.take(deadline);text=r.get("text")
+            if (set(r)!={"kind","nonce","requestId","frames","audioHash","goalHash","text","proof"}
+                    or r["kind"]!="speech-final" or r["nonce"]!=g["nonce"] or r["requestId"]!=g["requestId"]
+                    or type(r["frames"]) is not int or r["frames"]!=frames or r["audioHash"]!=g["audioHash"]
+                    or type(text) is not str or not 0<len(text)<=2000 or text!=text.strip()
+                    or any(unicodedata.category(x).startswith("C") or x in "\u2028\u2029" for x in text)):
+                raise ValueError("Invalid speech receipt")
+            goal=hashlib.sha256(text.encode()).hexdigest()
+            if (r["goalHash"]!=goal or type(r["proof"]) is not str or not hmac.compare_digest(r["proof"],
+                    _mac(link.secret,["kouwen-speech-final-v1",g["nonce"],g["requestId"],g["audioHash"],goal]))
+                    or not current()):raise ValueError("Unconfirmed speech receipt")
+            return g,text
+        finally:
+            for sock in listener,peer:
+                if sock is not None:sock.close()
+            with self._lock:
+                if self._listener is listener:self._listener=None
+                if self._peer is peer:self._peer=None
+            _remove_owned(gp,gi);_remove_owned(sp,si)
+
+    def task_stopped(self,task=None,confirmed=True):
+        # No auto-resurrection of a possibly stopped turn. A new explicit
+        # mic gesture is needed; ordinary keyboard/DSH pairing survives.
+        with self._lock:
+            source,lease=self._source,self._lease
+            if confirmed is not True:self._closed=True
+        if lease is not None:lease.revoke(self._owner)
+        self._close_transport()
+        if source is not None:source.stop()
+
+    def withdraw(self):
+        with self._lock:
+            self._closed=True;source,lease=self._source,self._lease
+            if lease is not None:lease.revoke(self._owner)
+            self._receipt=None
+        self._close_transport()
+        if source is not None:source.stop()
+        return True
+
+    def join(self,timeout=1.):
+        with self._lock:source=self._source
+        return source is None or source.join(timeout)
+
+    def shutdown_confirmed(self,timeout=1.):
+        self.withdraw()
+        with self._lock:source=self._source
+        return source is None or source.join(timeout) and source.release_known is True

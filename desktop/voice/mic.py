@@ -248,10 +248,20 @@ class Capture:
         if type(local_ordered_wake) is not bool or (local_ordered_wake and
                 (supervised or stamp_frames is not False or cancelled is None or request_deadline is None)):
             raise ValueError("local ordered wake preview requires a distinct bounded capture")
+        # Only a separately bound ordinary-chat lease permits user-held
+        # continuous input. No legacy numeric limit, bool or retry promotes it.
+        persistent=False
+        if seconds is None:
+            from .ordinary_live import _OrdinaryCaptureCancel
+            if (type(cancelled) is not _OrdinaryCaptureCancel or supervised or local_ordered_wake
+                    or stamp_frames is not False or request_deadline is not None or not cancelled._claim()):
+                raise ValueError("explicit ordinary microphone lease required")
+            persistent=True
+            seconds=float("inf")
         long_direct=False
         # No boolean or existing supervision/local wake grants this
         # independent ceiling. It needs the exact original reserved source.
-        if type(seconds) in (int,float) and seconds>SESSION_LIMIT:
+        if not persistent and type(seconds) in (int,float) and seconds>SESSION_LIMIT:
             from .ordinary_direct_source import _DirectCaptureCancel
             if type(cancelled) is _DirectCaptureCancel:
                 if local_ordered_wake or supervised or stamp_frames is not False or request_deadline is None:
@@ -259,7 +269,7 @@ class Capture:
                 long_direct=cancelled._claim_long_capture(seconds,request_deadline) is True
         limit = (ORDINARY_LONG_CAPTURE_LIMIT if long_direct else LOCAL_WAKE_PREVIEW_LIMIT if local_ordered_wake
                  else SUPERVISED_LIMIT if supervised else SESSION_LIMIT)
-        if type(seconds) not in (int, float) or not 0 < seconds <= limit:
+        if not persistent and (type(seconds) not in (int, float) or not 0 < seconds <= limit):
             raise ValueError("invalid microphone session limit")
         if cancelled is not None and not hasattr(cancelled, "is_set"):
             raise TypeError("cancelled must be a threading.Event or None")
@@ -274,7 +284,7 @@ class Capture:
             raise MicrophoneUnavailable("已有麦克风会话；上一会话需要先结束。")
         capture = cls(cancelled, seconds)
         capture._ordered_wake_only=local_ordered_wake
-        capture._ordered_direct_only=long_direct
+        capture._ordered_direct_only=long_direct or persistent
         if request_deadline is not None:
             capture._deadline = request_deadline
         capture._stamp_frames = stamp_frames

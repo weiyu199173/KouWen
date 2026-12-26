@@ -110,7 +110,7 @@ class ContinuousSpeechSource:
     """
     def __init__(self, *, decode, on_open, on_onset, on_final, on_retire,
                  on_incomplete=None, detect_wake=None, on_wake=None,
-                 start_capture=Capture.start, clock=time.monotonic, read_mode="timed", chat_only=False, diagnostics=False, local_wake_preview=False,ordinary_audio=None):
+                 start_capture=Capture.start, clock=time.monotonic, read_mode="timed", chat_only=False, diagnostics=False, local_wake_preview=False,ordinary_audio=None,ordinary_live=None):
         approval=owner=direct_dsh=None
         direct_real=False
         direct_profile="short"
@@ -118,6 +118,16 @@ class ContinuousSpeechSource:
         direct_frames=MAX_FRAMES
         direct_quiet=FOLLOW_SILENT_END
         direct_prefix=MAX_FRAMES
+        self._ordinary_live=None
+        if ordinary_live is not None:
+            from .ordinary_live import OrdinaryMicLease
+            if (type(ordinary_live) is not tuple or len(ordinary_live)!=2
+                    or type(ordinary_live[0]) is not OrdinaryMicLease or type(ordinary_live[1]) is not object
+                    or ordinary_audio is not None or read_mode!="ordered_pcm" or chat_only is not True
+                    or local_wake_preview or decode is not None or detect_wake is not None or on_wake is not None
+                    or start_capture!=Capture.start or clock is not time.monotonic):
+                raise ValueError("exact ordinary direct listening lease required")
+            self._ordinary_live,self._ordinary_live_owner=ordinary_live
         if ordinary_audio is not None:
             from desktop.assistant.ordinary_audio_consent import OrdinaryAudioApproval
             if (type(ordinary_audio) is not tuple or len(ordinary_audio) not in (2,3)
@@ -153,7 +163,7 @@ class ContinuousSpeechSource:
                 or type(local_wake_preview) is not bool
                 or local_wake_preview and (read_mode!="ordered_pcm" or chat_only is not True
                                             or detect_wake is None or on_wake is None)
-                or (approval is None and not callable(decode))
+                or (approval is None and self._ordinary_live is None and not callable(decode))
                 or not all(callable(f) for f in (on_open,on_onset,on_final,on_retire,start_capture,clock))
                 or on_incomplete is not None and not callable(on_incomplete)
                 or (detect_wake is not None and (not callable(detect_wake) or not callable(on_wake)))
@@ -202,6 +212,8 @@ class ContinuousSpeechSource:
         self._fixture_local_decode_active=False
         self._reset_quiet=read_mode=="ordered_pcm"
         self._pending=None
+        if self._ordinary_live is not None and not self._ordinary_live.bind(self._ordinary_live_owner,self):
+            raise ValueError("ordinary microphone lease reused")
         # Optional local recognition aggregates only. No PCM, ASR text,
         # acoustic identifiers or timestamps are recorded here.
         self._diagnostic=(dict(validFrames=0,voicedFrames=0,quietFrames=0,
@@ -253,13 +265,16 @@ class ContinuousSpeechSource:
         with self._cond:return self._reason or ("complete_released" if self._ordinary_task_closed is not None else None)
 
     def start(self, *, authorized, seconds=SESSION_LIMIT, deadline=None):
-        if (authorized is not True or type(seconds) not in (int,float)
+        persistent=self._ordinary_live is not None
+        if persistent:
+            if authorized is not True or seconds is not None or deadline is not None or self._ordinary_live.is_set():return None
+        elif (authorized is not True or type(seconds) not in (int,float)
                 or not math.isfinite(seconds) or not 0<seconds<=(self._ordinary_capture_seconds if self._ordinary_approval is not None
                          else LOCAL_WAKE_PREVIEW_LIMIT if self._local_wake_preview else SESSION_LIMIT)
                 or deadline is not None and (type(deadline) not in (int,float) or not math.isfinite(deadline))):
             return None
         now=self._clock()
-        end=min(now+seconds,deadline) if deadline is not None else now+seconds
+        end=float("inf") if persistent else min(now+seconds,deadline) if deadline is not None else now+seconds
         if self._ordinary_approval is not None:end=min(end,self._ordinary_approval.deadline)
         if end<=now:return None
         with self._cond:
@@ -281,6 +296,7 @@ class ContinuousSpeechSource:
         return (source is self._token and source is not None and not self._cancel.is_set()
                 and self._deadline is not None and self._clock()<self._deadline
                 and (self._ordinary_approval is None or self._ordinary_current())
+                and (self._ordinary_live is None or not self._ordinary_live.is_set())
                 and self._capture is not None
                 and (self._capture.sequence_scope_is_live(self._scope) if self._read_mode=="ordered_pcm"
                      else self._capture.timed_scope_is_live(self._scope))
@@ -486,7 +502,7 @@ class ContinuousSpeechSource:
         A real sender must independently prove an allowed physical boundary
         and external authorization; this method cannot be used for that.
         """
-        if (self._ordinary_approval is not None or fixture_only is not True or self._read_mode!="ordered_pcm"
+        if (self._ordinary_live is not None or self._ordinary_approval is not None or fixture_only is not True or self._read_mode!="ordered_pcm"
                 or type(owner) is not object or owner is source
                 or type(deadline) not in (int,float) or not math.isfinite(deadline)):
             return None
@@ -598,6 +614,7 @@ class ContinuousSpeechSource:
         # The source veto already took effect. Approval can retire its
         # private transport, but never call that callback under this lock.
         if self._ordinary_approval is not None:self._ordinary_approval.revoke(self._ordinary_owner)
+        if self._ordinary_live is not None:self._ordinary_live.revoke(self._ordinary_live_owner)
         if token is None:return True
         if capture is not None:capture.request_stop()
         with self._signals:
@@ -642,6 +659,8 @@ class ContinuousSpeechSource:
         long=self._ordinary_approval is not None and self._ordinary_profile=="long"
         segment=_Utterance(max_frames=self._ordinary_max_frames,quiet_end=self._ordinary_quiet_end,
                            trim_limit_tail=long) if long else _Utterance()
+        if self._ordinary_live is not None:
+            segment=_Utterance(max_frames=666,quiet_end=50,trim_limit_tail=True)
         epoch=-1
         quiet_gate=0
         reset=False
@@ -657,6 +676,10 @@ class ContinuousSpeechSource:
                 from .ordinary_direct_source import _DirectCaptureCancel
                 args["cancelled"]=_DirectCaptureCancel(self._cancel,self._ordinary_approval,self._ordinary_owner,
                     source=self,token=self._token,deadline=self._deadline)
+            if self._ordinary_live is not None:
+                from .ordinary_live import _OrdinaryCaptureCancel
+                if self._ordinary_live.authority_current() is not True:return
+                args.update(cancelled=_OrdinaryCaptureCancel(self._ordinary_live,self),request_deadline=None)
             if self._local_wake_preview:args["local_ordered_wake"]=True
             capture=self._start_capture(**args)
             if type(capture) is not Capture:raise TypeError("audited source required")
@@ -675,7 +698,12 @@ class ContinuousSpeechSource:
             if self._ordinary_approval is not None and not self._awake:
                 self.stop("callback_rejected");return
             last_frame=self._clock()
+            next_authority_check=last_frame
             while not self._cancel.is_set():
+                if self._ordinary_live is not None and self._clock()>=next_authority_check:
+                    if self._ordinary_live.is_set() or self._ordinary_live.authority_current() is not True:
+                        self.stop("withdrawn");break
+                    next_authority_check=self._clock()+.25
                 if self._ordinary_task_close is not None:break
                 if self._ordinary_approval is not None and not self._ordinary_current():
                     self.stop("withdrawn");break
@@ -726,7 +754,7 @@ class ContinuousSpeechSource:
                                 if self._ordinary_approval is not None and not self._ordinary_quiet_ready_locked(frame):
                                     raise MicError("explicit direct source boundary unavailable")
                             continue
-                        if self._ordinary_approval is not None and not self._awake:
+                        if (self._ordinary_approval is not None or self._ordinary_live is not None) and not self._awake:
                             segment.clear();continue
                         if long and self._ordinary_lane is not None and self._ordinary_lane._completed:
                             # Hard-sealed single utterance. Read only to retain
@@ -857,6 +885,17 @@ class ContinuousSpeechSource:
                     self._release_known=closed
                     self._cond.notify_all()
 
+    def _ordinary_job_current(self,job):
+        with self._cond:
+            return (self._ordinary_live is not None and getattr(self,"_ordinary_live_job",None) is job
+                    and type(job) is _Final and not job.standby and self._awake and self._sealed
+                    and self._current_locked(self._token,job.ordinal,job.epoch))
+
+    def ordinary_receipt_current(self,token,ordinal,epoch):
+        with self._cond:
+            return (self._ordinary_live is not None and self._awake and self._sealed
+                    and self._current_locked(token,ordinal,epoch))
+
     def _decode_loop(self):
         while True:
             with self._cond:
@@ -867,6 +906,7 @@ class ContinuousSpeechSource:
                     job=None
                     continue
                 if not job.standby:self._fixture_local_decode_active=True
+                if self._ordinary_live is not None:self._ordinary_live_job=job
             try:
                 # Minimize local standby decoding: no transcript of non-wake
                 # sounds gets into Host/UI or external services.
@@ -880,6 +920,21 @@ class ContinuousSpeechSource:
                     if self._diagnostic is not None:
                         self._diagnostic["decodeStarted"]+=1
                         self._diagnostic["decodeActive"]=True
+                if self._ordinary_live is not None:
+                    # Actual complete selected PCM; no legacy decoder, fake
+                    # snapshot, partial send or second local text callback.
+                    # The caller must recheck this exact job at admission.
+                    current=lambda:self._ordinary_job_current(job)
+                    receipt=self._ordinary_live.transcribe(self,job,current)
+                    if receipt is not None and current():
+                        try:accepted=self._final(self._token,job.ordinal,job.start,job.end,receipt) is True
+                        except Exception:
+                            self.stop("callback_failed");return
+                        if accepted:
+                            with self._cond:
+                                if self._diagnostic is not None:self._diagnostic["decodeAccepted"]+=1
+                    elif current():self._no_final(job.ordinal,job.epoch,"decode_failed")
+                    continue
                 text=self._decode(job.pcm)
                 if (type(text) is not str or len(text)>MAX_TEXT_CHARS
                         or any(unicodedata.category(c).startswith("C") for c in text)):
@@ -934,6 +989,7 @@ class ContinuousSpeechSource:
             finally:
                 # No local PCM/text/hypothesis references retained between jobs.
                 with self._cond:
+                    if self._ordinary_live is not None:self._ordinary_live_job=None
                     if not job.standby:self._fixture_local_decode_active=False
                     if self._diagnostic is not None:self._diagnostic["decodeActive"]=False
                 job=text=acoustic=decision=None
