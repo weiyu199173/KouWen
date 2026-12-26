@@ -146,3 +146,25 @@ test('same actual speculative waveform cannot enter final lane after unknown ASR
     assert.equal(receipts.begin({...next,ordinal:g.ordinal+1,audioHash:g.audioHash}),true)
   }finally{rmSync(dir,{recursive:true,force:true})}
 })
+
+test('real continued speech can have a newer speculative original waveform without replaying older waves',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'kw-freefall-continued-early-'))
+  try{
+    const raw=grant(7,12),goal=hash('fictional original text')
+    write(dir,'speech-preview-grant.json',raw)
+    const g=preview.readSpeechPreviewGrant(dir,secret),receipts=ordinary.createSpeechReceipts()
+    assert.ok(receipts.beginPreview(g))
+    const second={...g,frames:g.frames+13,nonce:'d'.repeat(64),requestId:'d'.repeat(24),audioHash:hash('genuine continuation')}
+    assert.equal(receipts.beginPreview({...second,frames:g.frames}),false)
+    assert.ok(receipts.beginPreview(second))
+    const replay={...g,frames:second.frames+1,nonce:'e'.repeat(64),requestId:'e'.repeat(24)}
+    assert.equal(receipts.beginPreview(replay),false)
+    assert.equal(receipts.begin(replay),false)
+    write(dir,'speech-preview-seal.json',originalEarlySeal(g,goal,56,hash('old final')))
+    assert.equal(ordinary.promoteSealedPreview(receipts,dir,secret,{g,goalHash:goal,proof:()=>true}),false)
+    write(dir,'speech-preview-seal.json',originalEarlySeal(second,goal,56,hash('new current final tail')))
+    assert.equal(ordinary.promoteSealedPreview(receipts,dir,secret,{g:second,goalHash:goal,proof:()=>true}),true)
+    assert.equal(receipts.claim(ref(g,goal),goal),false)
+    assert.equal(receipts.claim(ref(second,goal),goal),true)
+  }finally{rmSync(dir,{recursive:true,force:true})}
+})

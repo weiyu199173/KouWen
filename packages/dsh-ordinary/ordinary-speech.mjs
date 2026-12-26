@@ -19,23 +19,32 @@ function refMatches(g,ref,goalHash){
 }
 function newer(a,b){return b===null||a.epoch>b.epoch||a.epoch===b.epoch&&a.ordinal>b.ordinal}
 function sameUtterance(a,b){return !!a&&!!b&&a.epoch===b.epoch&&a.ordinal===b.ordinal}
-function sameWave(a,b){return sameUtterance(a,b)&&a.audioHash===b.audioHash}
 
 // A single latest receipt and attempted speculative grant, not an unbounded
 // history or reused nonce set. Keep the attempt even if the ASR result was
 // unknown or the credentials were revoked: the identical waveform must not
 // make a second paid request by entering the final lane.
 export function createSpeechReceipts(){
-  let latest=null,active=null,done=null,preview=null
-  const canPreview=g=>!active&&newer(g,latest)&&newer(g,preview)
+  let latest=null,active=null,done=null,preview=null,attemptedWaves=new Set()
+  // The original EarlyTranscriber can discard one result after real speech
+  // resumes and later transcribe a longer prefix of the same utterance.
+  // The trusted reader's append-only wave attestation is independently
+  // constrained by signed frame count and a new sent-wave hash. Remember
+  // all wave attempts only within the one latest utterance (<=4000 frames).
+  const extendsPreview=g=>sameUtterance(g,preview)&&g.frames>preview.frames&&!attemptedWaves.has(g.audioHash)
+  const canPreview=g=>!active&&newer(g,latest)&&(newer(g,preview)||extendsPreview(g))
   function begin(g,sealed){
     if(active||!newer(g,latest))return false
-    if(sealed?g!==preview:preview!==null&&(sameWave(g,preview)||!sameUtterance(g,preview)&&!newer(g,preview)))return false
+    if(sealed?g!==preview:preview!==null&&!newer(g,preview)&&!extendsPreview(g))return false
     latest=g;active=g;done=null;return true
   }
   return Object.freeze({
     canPreview,
-    beginPreview(g){if(!canPreview(g))return false;preview=g;return true},
+    beginPreview(g){
+      if(!canPreview(g))return false
+      if(!sameUtterance(g,preview))attemptedWaves=new Set()
+      attemptedWaves.add(g.audioHash);preview=g;return true
+    },
     begin(g){return begin(g,false)},
     beginSealed(g){return begin(g,true)},
     finish(g,goalHash,current){
