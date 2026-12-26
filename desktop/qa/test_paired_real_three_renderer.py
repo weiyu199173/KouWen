@@ -31,11 +31,11 @@ class ActualPairedThree(unittest.TestCase):
         base=["preview","--appimage","/fiction.AppImage","--official-dsh-home","/fiction-profile",
               "--confirmed-one-official-text-preview","--existing-official-app-normally-exited"]
         for args in (["--orb-renderer","three"],["--three-archive","/fiction.tgz"],["--orb-quality","high"],["--orb-quality","balanced"]):
-            with patch("sys.argv",base+args),patch.object(launcher,"_image",side_effect=AssertionError("must reject before image")),patch.object(launcher.subprocess,"Popen",side_effect=AssertionError("no real app")):
+            with patch("sys.argv",base+args),patch.object(launcher,"_image_issue",side_effect=AssertionError("must reject before image")),patch.object(launcher.subprocess,"Popen",side_effect=AssertionError("no real app")):
                 self.assertEqual(launcher.main(),2)
         with tempfile.TemporaryDirectory() as tmp:
             fake=Path(tmp)/"fake.tgz";fake.write_bytes(b"bad archive")
-            with patch("sys.argv",base+["--orb-renderer","three","--three-archive",str(fake),"--orb-quality","high"]),patch.object(launcher,"_image",return_value=True),patch.object(launcher.subprocess,"Popen",side_effect=AssertionError("no real app")),contextlib.redirect_stderr(io.StringIO()):
+            with patch("sys.argv",base+["--orb-renderer","three","--three-archive",str(fake),"--orb-quality","high"]),patch.object(launcher,"_image_issue",return_value=None),patch.object(launcher.subprocess,"Popen",side_effect=AssertionError("no real app")),contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(launcher.main(),2)
 
     def test_quality_launch_choice_is_forwarded_before_any_pair_or_app(self):
@@ -43,7 +43,7 @@ class ActualPairedThree(unittest.TestCase):
               "--confirmed-one-official-text-preview","--existing-official-app-normally-exited",
               "--orb-renderer","three","--three-archive","/fiction.tgz"]
         for args,wanted in (([],"balanced"),(["--orb-quality","balanced"],"balanced"),(["--orb-quality","high"],"high")):
-            with self.subTest(wanted=wanted),patch("sys.argv",base+args),patch.object(launcher,"_image",return_value=True),patch.object(launcher.subprocess,"Popen",side_effect=AssertionError("no real app")),patch("desktop.pet.three_renderer.prepare_paired_three_assets",return_value=object()) as prepare:
+            with self.subTest(wanted=wanted),patch("sys.argv",base+args),patch.object(launcher,"_image_issue",return_value=None),patch.object(launcher.subprocess,"Popen",side_effect=AssertionError("no real app")),patch("desktop.pet.three_renderer.prepare_paired_three_assets",return_value=object()) as prepare:
                 self.assertEqual(launcher.main(),2) # fictional profile rejected
                 prepare.assert_called_once_with(Path("/fiction.tgz"),quality=wanted)
 
