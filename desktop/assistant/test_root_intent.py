@@ -118,3 +118,16 @@ class RootIntentTests(unittest.TestCase):
         self.assertIsNone(r.parse('{"kind":"continue","goal":"retry the prior effect"}'))
         self.assertIsNone(r.parse('{"kind":"revise","goal":"replay prior effect"}'))
         self.assertEqual(r.parse('{"kind":"visual","goal":"fictional distinct new objective"}').kind,"visual")
+
+    def test_installed_application_candidate_requires_explicit_current_capability_shape(self):
+        goal='fictional open installed app'
+        shape=json.dumps(dict(kind='visual',goal=goal,appLaunch=True))
+        absent=RootIntent("8"*24,goal,visual=True)
+        self.assertIsNone(absent.parse(shape))
+        present=RootIntent("9"*24,goal,visual=True,app_launch_available=True,voice_reply=True)
+        self.assertIs(present.parse(shape).app_launch,True)
+        self.assertIs(present.parse(json.dumps(dict(kind='visual',goal=goal))).app_launch,False)
+        self.assertIsNone(present.parse(json.dumps(dict(kind='visual',goal=goal,appLaunch=False))))
+        self.assertIsNone(present.parse(json.dumps(dict(kind='visual',goal=goal,appLaunch=True,appId='untrusted'))))
+        self.assertEqual(present.wire()["payload"]["appLaunch"],True)
+        self.assertEqual(present.wire()["payload"]["voiceReply"],True)

@@ -13,9 +13,9 @@ assert.ok([3,4].includes(process.argv.length));assert.ok(isAbsolute(base)&&realp
 const here=dirname(fileURLToPath(import.meta.url)),repo=resolve(here,'../../..')
 const pins=JSON.parse(readFileSync(process.argv[3]??join(here,'official-alpha1-lock.json'),'utf8'))
 const version=pins['@deepseek-ai/dsh-commands']?.version
-assert.ok(['0.4.0-alpha.1','0.4.0-alpha.2'].includes(version))
-if(version==='0.4.0-alpha.2'){
-  const lock=JSON.parse(readFileSync(join(here,'official-alpha2-artifact-lock.json'),'utf8'))
+assert.ok(['0.4.0-alpha.1','0.4.0-alpha.2','0.4.0-rc.1'].includes(version))
+if(version==='0.4.0-alpha.2'||version==='0.4.0-rc.1'){
+  const lock=JSON.parse(readFileSync(join(here,version==='0.4.0-rc.1'?'official-rc1-artifact-lock.json':'official-alpha2-artifact-lock.json'),'utf8'))
   assert.equal(Object.keys(pins).length,Object.keys(lock.commandRuntimePackages).length)
   for(const [n,p] of Object.entries(lock.commandRuntimePackages)){assert.equal(pins[n]?.version,p.version);assert.equal(pins[n]?.sha256,p.sha256)}
 }

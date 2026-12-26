@@ -97,6 +97,18 @@ class OfficialAssetCheck(unittest.TestCase):
         code,out,err=self.offline(self.base())
         self.assertEqual((code,err),(0,""));self.assertIn("0.4.0-alpha.1",out)
 
+    def test_rc1_explicit_asset_lock_keeps_older_artifacts_separate(self):
+        option=["--official-desktop-version",launcher.RC1_OFFICIAL_VERSION]
+        status,out,err=self.offline(self.base()+option)
+        self.assertEqual((status,out),(2,""));self.assertIn("0.4.0-rc.1",err)
+        with patch.object(launcher,"RC1_SIZE",len(self.contents)),patch.object(
+                launcher,"RC1_SHA",sha512(self.contents).hexdigest()):
+            code,out,err=self.offline(self.base()+option)
+            self.assertEqual((code,err),(0,""))
+            self.assertIn("0.4.0-rc.1",out);self.assertIn("仅完成官方原始资产核验",out)
+            self.assertIsNone(launcher._image_issue(self.image,launcher.RC1_OFFICIAL_VERSION))
+            self.assertEqual(launcher._image_issue(self.image,launcher.CANDIDATE_OFFICIAL_VERSION),"version")
+
     @unittest.skipUnless(sys.platform=="linux","The actual paired preview is Linux only")
     def test_actual_paired_launch_reports_existing_admission_blockers_without_starting(self):
         # Same actual CLI entry and prior asset gate; only fictional local

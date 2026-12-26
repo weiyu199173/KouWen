@@ -2239,7 +2239,7 @@ test('resident official ordinary text permits distinct successive explicit input
   f.observe({...plainOfficialState(stages),officialOrdinaryInput:{...ordinary,available:false}});
   f.observe({...plainOfficialState([...stages,'text_formed','reply'],'虚构实际普通答案。'),officialOrdinaryInput:ordinary});
   assert.equal($('small-label').textContent,'待命');
-  assert.equal($('task-briefs').children.find(c=>c.dataset.fixed==='true').children[0].children[1].textContent,'DSH 已完成');
+  assert.equal($('task-briefs').children.find(c=>c.dataset.fixed==='false').children[0].children[1].textContent,'DSH 已完成');
   f.click('summon');f.click('pet-keyboard');
   $('message').value='虚构第二个不同问题';$('message').listeners.input();
   assert.equal($('send').disabled,false);
@@ -2270,24 +2270,24 @@ test('native pinned Three rail fits current completion card without replacing it
   track.dataset.kwPinnedRail='true';track.dataset.kwPinnedHeight='190';track.dataset.kwPinnedEmpty='false';
   const stages=['accepted','handoff','sdk_received','model_step','text_formed','reply'];
   f.observe({...plainOfficialState(stages,'虚构实际较长的普通回答，应该仍留在黑洞实际轮廓之外供本人阅读。'),officialOrdinaryInput:{available:true,connected:true,voiceAvailable:true}});
-  const fixed=track.children.find(c=>c.dataset.fixed==='true');assert.ok(fixed);
+  const fixed=track.children.find(c=>c.dataset.fixed==='false');assert.ok(fixed);
   const x=fixed.children[1];
   assert.equal(track.style.getPropertyValue('--kw-brief-cap'),'58px');
   track.dataset.kwPinnedHeight='150';f.window.dispatchEvent({type:'xukong-native-brief-reflow'});
   assert.equal(track.style.getPropertyValue('--kw-brief-cap'),'44px');
-  assert.equal(track.children.find(c=>c.dataset.fixed==='true'),fixed);
+  assert.equal(track.children.find(c=>c.dataset.fixed==='false'),fixed);
   assert.equal(fixed.children[1],x);assert.ok(track.children.length<=3);
   assert.ok(rise(fixed)<=106);assert.equal(f.commands.length,0);
 });
 
-test('independent root actual reply is a fixed literal bubble without a DSH task or extra action',()=>{
+test('independent root actual reply is an auto-flowing literal bubble without a DSH task or extra action',()=>{
   const f=fixture(),{$}=f,track=$('task-briefs');
   const base={...nativeMode,dshTextReceiver:'deepseek',officialOrdinaryInput:{available:true,connected:true,voiceAvailable:true},
     independentRoot:true,phase:'done',taskId:null,receiptCurrent:false,replySource:'local_chat',detail:'你好，我在。'};
   const s={...base,independentRootReply:{id:'a'.repeat(24),status:'reply'}};
   f.observe(base);assert.equal(track.children.length,0); // generic phase is not an exact receipt
   f.observe(s);
-  const card=track.children.find(c=>c.dataset.fixed==='true');assert.ok(card);
+  const card=track.children.find(c=>c.dataset.fixed==='false');assert.ok(card);
   assert.equal(card.dataset.contentOnly,'true');
   assert.equal(card.children[0].children[0].textContent,'');
   assert.equal(card.children[0].children[1].textContent,'你好，我在。');
@@ -2340,7 +2340,7 @@ test('independent root blocked visual effect uses literal feedback and live mic 
    officialOrdinaryInput:{available:true,connected:true,voiceAvailable:true},
    voice:{available:true,active:true,stage:'instruction',ordinaryStage:'transcribing',captureRevision:2}};
  f.observe(state);
- const card=track.children.find(c=>c.dataset.fixed==='true');assert.ok(card);
+ const card=track.children.find(c=>c.dataset.fixed==='false');assert.ok(card);
  assert.equal(card.children[0].children[1].textContent,state.detail);
  assert.equal($('small-label').textContent,'正在识别');
  assert.equal(f.doc.body.dataset.voiceAttention,'listening');
@@ -2381,7 +2381,7 @@ test('ordinary exact RootOwner acknowledgement closes only its original editor; 
   assert.equal(reopened.commands.length,1);
 });
 
-test('confirmed ordinary microphone close does not create a persistent card over a fixed answer',()=>{
+test('confirmed ordinary microphone close does not create a persistent card over a flowing answer',()=>{
   const f=fixture(),{$}=f,ordinary={available:true,connected:true,voiceAvailable:true};
   const base={...nativeMode,dshTextReceiver:'deepseek',independentRoot:true,officialOrdinaryInput:ordinary};
   const off={available:true,active:false,stage:'off',captureRevision:1,hint:'麦克风已关闭。'};
@@ -2398,7 +2398,7 @@ test('confirmed ordinary microphone close does not create a persistent card over
     detail:'天气晴朗，适合出门。',independentRootReply:{id:'8'.repeat(24),status:'reply'},voice:{...off,captureRevision:3}};
   for(let i=0;i<8;i++){f.observe(reply);f.step(400)}
   const card=$('task-briefs').children[0];
-  assert.ok(card);assert.equal(card.dataset.fixed,'true');assert.equal($('voice-card').hidden,true);
+  assert.ok(card);assert.equal(card.dataset.fixed,'false');assert.equal($('voice-card').hidden,true);
   assert.equal(card.children[0].children[1].textContent,reply.detail);
   f.observe({...reply,voice:{...off,active:true,stage:'release_unknown',captureRevision:4,hint:'麦克风关闭未确认。'}});
   assert.equal($('voice').dataset.micState,'unknown');assert.equal($('voice').disabled,true);
@@ -2406,7 +2406,7 @@ test('confirmed ordinary microphone close does not create a persistent card over
   assert.equal(f.commands.length,0);
 });
 
-test('ordinary progress is a single slow readable current turn; fixed long literal answer remains until X',()=>{
+test('ordinary progress is a single readable current turn; long literal answer is scrollable and expires without X',()=>{
   const f=fixture(),{$}=f,b=$('task-briefs'),ordinary={available:true,connected:true,voiceAvailable:true};
   const stages=['accepted','handoff','sdk_received','model_step'];
   f.observe({...plainOfficialState(stages.slice(0,1)),officialOrdinaryInput:ordinary});
@@ -2419,7 +2419,7 @@ test('ordinary progress is a single slow readable current turn; fixed long liter
   const literal='今日天气：晴。\n气温：十二至二十五度。\n风向：西南风三级。\n建议：'+('早晚注意保暖，午后适合散步。'.repeat(6));
   const completion={...plainOfficialState([...stages,'text_formed','reply'],literal),officialOrdinaryInput:ordinary};
   f.observe(completion);assert.equal(b.children.length,1);
-  const dsh=b.children[0];assert.equal(dsh.dataset.fixed,'true');assert.equal(dsh.dataset.readableResult,'false');
+  const dsh=b.children[0];assert.equal(dsh.dataset.fixed,'false');assert.equal(dsh.dataset.readableResult,'false');
   assert.equal(dsh.children[0].children[1].textContent,'DSH 已完成');
   dsh.children[1].onclick({isTrusted:true});assert.equal(b.children.length,0);
   // New explicit requirement: DSH uses the Session title; independent
@@ -2428,18 +2428,18 @@ test('ordinary progress is a single slow readable current turn; fixed long liter
     phase:'done',taskId:null,receiptCurrent:false,replySource:'local_chat',
     detail:literal,independentRootReply:{id:'5'.repeat(24),status:'reply'}};
   f.observe(direct);assert.equal(b.children.length,1);const fixed=b.children[0];
-  assert.equal(fixed.dataset.fixed,'true');assert.equal(fixed.dataset.readableResult,'true');
+  assert.equal(fixed.dataset.fixed,'false');assert.equal(fixed.dataset.readableResult,'true');
   assert.equal(fixed.children[0].attrs.tabindex,'0');
   assert.equal(fixed.children[0].children[1].textContent,literal);
   assert.ok(literal.length>64);
-  f.step(45000);assert.equal(b.children[0],fixed);
+  f.step(45000);assert.equal(b.children.length,0);
   assert.equal(f.commands.length,0);
   fixed.children[1].onclick({isTrusted:true});assert.equal(b.children.length,0);
   f.observe(direct);assert.equal(b.children.length,0);assert.equal(f.commands.length,0);
 });
 
 
-test('ordinary readable literal preserves only preceding safe complete answer and keeps three fixed cards',()=>{
+test('ordinary readable literal preserves only preceding safe complete answer and flows within the three-card rail',()=>{
   const f=fixture(),{$}=f,b=$('task-briefs'),ordinary={available:true,connected:true,voiceAvailable:true};
   const base={...nativeMode,dshTextReceiver:'deepseek',independentRoot:true,officialOrdinaryInput:ordinary,
     phase:'done',taskId:null,receiptCurrent:false,replySource:'local_chat'};
@@ -2451,7 +2451,8 @@ test('ordinary readable literal preserves only preceding safe complete answer an
     f.observe({...base,detail:'实际新答复 '+char,independentRootReply:{id:char.repeat(24),status:'reply'}});
     assert.ok(b.children.length<=3);
   }
-  assert.ok(b.children.includes(first));assert.equal(b.children.length,3);
+  for(let i=0;i<30&&b.children.length<2;i++)f.step(200);
+  assert.ok(b.children.includes(first));assert.ok(b.children.length>=2&&b.children.length<=3);
   first.children[1].onclick({isTrusted:true});
   assert.ok(!b.children.includes(first));assert.ok(b.children.length<=3);assert.equal(f.commands.length,0);
 });
@@ -2541,6 +2542,7 @@ test('ordinary DSH title/navigation cannot be invented or rebound from a differe
  assert.equal(card.children[0].children[1].textContent,'官方会话 · 已完成');
  assert.equal(card.children[0].onclick,undefined);
  old({isTrusted:true});assert.equal(f.commands.length,0);
+ for(let i=0;i<30&&!b.children.some(c=>c.children[0].children[1].textContent===direct.detail);i++)f.step(200);
  const body=b.children.find(c=>c.children[0].children[1].textContent===direct.detail);
  assert.ok(body);assert.equal(body.children[0].onclick,undefined);
 });
@@ -2555,7 +2557,7 @@ test('late navigation success dismisses only its original completion, not anothe
    independentRootReply:{id:'8'.repeat(24),status:'reply'}};
  f.observe({...reply,officialTaskNavigation:meta});const card=b.children[0];
  card.children[0].onclick({isTrusted:true});assert.equal(f.commands.length,1);
- f.observe(root);const other=b.children.find(x=>x!==card);assert.ok(other);
+ f.observe(root);for(let i=0;i<30&&!b.children.some(x=>x!==card);i++)f.step(200);const other=b.children.find(x=>x!==card);assert.ok(other);
  f.commands[0].hostAck('accepted');
  assert.ok(!b.children.includes(card));assert.ok(b.children.includes(other));
  f.observe({...reply,officialTaskNavigation:meta});assert.ok(!b.children.includes(card));
@@ -2584,7 +2586,7 @@ test('independent detached root reply retains actual original DSH progress and S
    independentRoot:true,independentRootReply:{id:'d'.repeat(24),status:'reply',body:'当前没有读取屏幕。'},
    officialOrdinaryInput:{available:true,connected:true,voiceAvailable:true}};
  f.observe(s);
- assert.ok(track.children.some(c=>c.dataset.fixed==='true'&&c.children[0].children[1].textContent==='当前没有读取屏幕。'));
+ assert.ok(track.children.some(c=>c.dataset.fixed==='false'&&c.children[0].children[1].textContent==='当前没有读取屏幕。'));
  assert.equal($('stop').disabled,false);assert.equal($('pet-keyboard').disabled,false);
 });
 
@@ -2607,6 +2609,8 @@ test('independent parallel second completion is an exact own title and navigatio
  f.commands[0].hostAck('accepted');assert.equal($('stop').disabled,false);
  f.observe({...primary,independentParallelTasks:[done]});
  assert.ok(!b.children.some(c=>c.children[0]?.children[1]?.textContent==='并行星湾任务 · 已完成'));
+ f.observe({...primary,independentParallelTasks:[row]});
+ assert.ok(!b.children.some(c=>c.children[0]?.children[1]?.textContent==='DSH 独立任务进行中'));
 });
 
 test('actual ordinary clarification keeps the complete safe question, not a generic answer prefix',()=>{
@@ -2636,4 +2640,62 @@ test('only the actual clarification card dismissal stops its own read-aloud, nev
   b.children[0].children[1].onclick({isTrusted:true});
   assert.equal(b.children.length,0);assert.equal(f.commands.length,1);
   assert.deepEqual(JSON.parse(JSON.stringify(f.commands[0].detail)),{kind:'independent_clarification_stop',id});
+});
+
+test('ordinary dialogue automatic flow: four subsequent verified replies and failures advance without manual X',()=>{
+  const f=fixture(),b=f.$('task-briefs'),read=()=>b.children.map(c=>c.children[0].children[1].textContent);
+  const base={...nativeMode,dshTextReceiver:'deepseek',independentRoot:true,officialOrdinaryInput:{available:true,connected:true,voiceAvailable:true},
+    phase:'done',taskId:null,receiptCurrent:false,replySource:'local_chat'};
+  const messages=['真实答复甲。','真实答复乙。','真实答复丙。','真实错误提示丁。','真实答复戊。'];
+  const seen=new Set();
+  for(let i=0;i<messages.length;i++){
+    const failed=i===3;
+    f.observe({...base,phase:failed?'error':'done',replySource:failed?'local_validation_rejection':'local_chat',
+      detail:messages[i],independentRootReply:{id:(i+1).toString(16).repeat(24),status:failed?'blocked':'reply'}});
+    for(const t of read())seen.add(t);
+    assert.ok(b.children.length<=3);
+  }
+  for(let i=0;i<100;i++){f.step(300);for(const t of read())seen.add(t);assert.ok(b.children.length<=3);}
+  assert.deepEqual([...seen].sort(),[...messages].sort());
+  f.step(18000);assert.equal(b.children.length,0);
+  f.observe({...base,detail:messages[4],independentRootReply:{id:'5'.repeat(24),status:'reply'}});
+  assert.equal(b.children.length,0,'repeat poll does not revive an expired true result');
+  assert.equal(f.commands.length,0);
+});
+
+test('ordinary actual clarification persists through interim audio and closes on the next accepted Root input without a command',()=>{
+  const f=fixture(),b=f.$('task-briefs'),id='a'.repeat(24),ordinary={available:true,connected:true,voiceAvailable:true};
+  const base={...nativeMode,phase:'done',taskId:null,receiptCurrent:false,dshTextReceiver:'deepseek',independentRoot:true,officialOrdinaryInput:ordinary,
+    replySource:'local_clarification',detail:'你想旅行几天？',independentRootReply:{id,status:'clarify'},independentRootDiagnostic:'reply_published'};
+  f.observe(base);const question=b.children[0];assert.ok(question);assert.equal(question.dataset.fixed,'true');
+  f.step(60000);assert.equal(b.children[0],question);
+  f.observe({...base,voice:{available:true,active:true,stage:'instruction',captureRevision:4,ordinaryStage:'speech'}});
+  assert.equal(b.children[0],question,'partial speech is not an accepted answer');
+  f.observe({...base,phase:'thinking',replySource:null,detail:'正在理解你的话。',independentRootReply:undefined,independentRootDiagnostic:'model_waiting',localReplyId:'b'.repeat(24)});
+  assert.ok(!b.children.includes(question),'accepted new input supersedes only the old question');
+  assert.equal(f.commands.length,0,'automatic closure cannot stop tasks, mic or TTS itself');
+});
+
+test('ordinary actual DSH completed navigation remains clickable but unattended completion expires without a manual X',()=>{
+  const f=fixture(),b=f.$('task-briefs'),ordinary={available:true,connected:true,voiceAvailable:true};
+  const done={...plainOfficialState(['accepted','handoff','sdk_received','model_step','text_formed','reply']),officialOrdinaryInput:ordinary};
+  const nav={taskId:done.dshTextTurn.taskId,revision:done.dshTextTurn.revision,turn:done.dshTextTurn.turn,title:'虚构可点击会话',available:true};
+  f.observe({...done,officialTaskNavigation:nav});
+  const card=b.children[0];assert.ok(card);assert.equal(typeof card.children[0].onclick,'function');
+  assert.equal(card.dataset.fixed,'false');
+  f.step(16000);assert.equal(b.children.length,0);
+  f.observe({...done,officialTaskNavigation:nav});assert.equal(b.children.length,0);assert.equal(f.commands.length,0);
+});
+
+test('ordinary exact visual permission prompt stays fixed only while actual consent is required',()=>{
+  const f=fixture(),b=f.$('task-briefs'),id='9'.repeat(32),ordinary={available:false,connected:true,voiceAvailable:true};
+  const base={...nativeMode,phase:'thinking',taskId:null,receiptCurrent:false,dshTextReceiver:'deepseek',independentRoot:true,officialOrdinaryInput:ordinary};
+  const live=(stage,detail)=>({...base,detail,independentRootWork:{taskId:id,revision:1,kind:'visual',status:'running',stage}});
+  f.observe(live('desktop_policy_modal','请在系统弹窗确认桌面操作 · ABCDEF'));
+  const prompt=b.children[0];assert.ok(prompt);assert.equal(prompt.dataset.fixed,'true');
+  f.step(60000);assert.equal(b.children[0],prompt);
+  f.observe(live('waiting_model','正在理解当前桌面…'));assert.ok(b.children.length<=3);
+  assert.ok(!b.children.some(c=>c.children[0].children[1].textContent.includes('ABCDEF')));
+  assert.equal(b.children[0].dataset.fixed,'false');
+  f.step(16000);assert.equal(b.children.length,0);assert.equal(f.commands.length,0);
 });

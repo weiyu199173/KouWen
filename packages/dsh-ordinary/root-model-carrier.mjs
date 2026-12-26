@@ -159,12 +159,12 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
       if(!control&&r.status==='completed'){
         try{
           const p=JSON.parse(t)
-          if(clarificationEnabled===true&&exact(p,['kind','message'])&&p.kind==='clarify'&&
+          if(clarificationEnabled===true&&exact(p,['kind','message'])&&(p.kind==='clarify'||p.kind==='reply'&&payload.voiceReply===true&&typeof p.message==='string'&&Array.from(p.message).length<=180)&&
             typeof p.message==='string'&&p.message.isWellFormed()&&p.message.trim()&&!p.message.includes('\0')&&Buffer.byteLength(p.message)<=8000)
-            clarification=Object.freeze({requestId:g.requestId,textHash:sha(p.message),kind:'clarify',text:p.message})
+            clarification=Object.freeze({requestId:g.requestId,textHash:sha(p.message),kind:p.kind,text:p.message})
           const ordinary=ordinaryExecutionCandidate(g.requestId,payload,p)
           if(ordinary)executions.set(g.requestId,ordinary)
-          if(payload.capabilities?.visual===true&&exact(p,['kind','goal'])&&p.kind==='visual'&&
+          if(payload.capabilities?.visual===true&&(exact(p,['kind','goal'])||payload.appLaunch===true&&exact(p,['kind','goal','appLaunch'])&&p.appLaunch===true)&&p.kind==='visual'&&
             typeof p.goal==='string'&&p.goal.isWellFormed()&&p.goal.trim()&&Buffer.byteLength(p.goal)<=8000)
             visualExecution={requestId:g.requestId,inputHash:sha(payload.text),goalHash:sha(p.goal),
               taskId:null,revision:null,ordinal:1,busy:false,last:null,lane:null}

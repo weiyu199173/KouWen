@@ -235,6 +235,67 @@ class NativeDesktopTest(unittest.TestCase):
         with sqlite3.connect(self.app.path) as db:
             rows=db.execute("SELECT state FROM visual_input_receipt WHERE task_id=? ORDER BY step",(task.task_id,)).fetchall()
         return r,prompts,decisions,rows,cap.setup_diagnostic(),events
+    def test_current_focus_refusal_gets_one_actual_reobservation_and_new_visible_pointer(self):
+        from .desktop_policy import GnomeDesktopProtection
+        cap,_,_,policy,*_=self.construct();p=object.__new__(GnomeDesktopProtection)
+        p._stopped=threading.Event();p._review_reason='none'
+        def sample():return DesktopPolicySample(1,time.monotonic_ns(),policy.start,(0,0,50,40),((0,0,5,5),),0,False,None)
+        p.sample=sample;policy.sample=sample;policy.admit=p.admit;policy.review_reason=p.review_reason
+        prompts=[];actual=[]
+        def ask_factory(app,task,stop,current):
+            def ask(png,facts,history):
+                prompts.append((facts.copy(),history))
+                if len(prompts)==1:return DesktopDecision('action','none','press super','')
+                if len(prompts)==2:return DesktopDecision('action','none','click 30.5 25.5','')
+                return DesktopDecision('done','verified','','fictional new view')
+            return ask
+        cap._ask_factory=ask_factory;cap._review=lambda a,t,c,p,current:(actual.append(c) is None and current())
+        task=delegation.start(self.app,'fictional','fictional open visible app')
+        r=cap.run(self.app,task,threading.Event(),progress=lambda stage:True)
+        self.assertEqual(r.receipts,('not_sent','submitted'));self.assertEqual(actual,['click 30 26'])
+        self.assertEqual([f['ordinal'] for f,h in prompts],[1,3,5])
+        self.assertEqual(prompts[1][0]['review_refusal'],'keyboard_focus_unavailable')
+        self.assertEqual(prompts[1][1],());self.assertEqual(prompts[2][1],({'state':'submitted','command':'click 30 26'},))
+        self.assertTrue(r.model_done and r.readback_changed and r.task_released and r.permission_retained)
+        with sqlite3.connect(self.app.path) as db:
+            self.assertEqual(db.execute("SELECT state FROM visual_input_receipt WHERE task_id=?",(task.task_id,)).fetchall(),[('submitted',)])
+
+    def test_repeating_same_protected_proposal_after_correction_stays_unsent(self):
+        from .desktop_policy import GnomeDesktopProtection
+        cap,_,_,policy,*_=self.construct();p=object.__new__(GnomeDesktopProtection)
+        p._stopped=threading.Event();p._review_reason='none';p.sample=policy.sample;policy.admit=p.admit;policy.review_reason=p.review_reason
+        prompts=[]
+        def ask_factory(app,task,stop,current):
+            def ask(png,facts,history):
+                prompts.append(facts.copy())
+                return DesktopDecision('action','none','click 1 2','')
+            return ask
+        cap._ask_factory=ask_factory
+        task=delegation.start(self.app,'fictional','fictional protected point')
+        r=cap.run(self.app,task,threading.Event(),progress=lambda stage:True)
+        self.assertEqual(len(prompts),2);self.assertEqual(prompts[1]['review_refusal'],'pointer_protected_target')
+        self.assertEqual(r.receipts,('not_sent',));self.assertEqual(r.admission_reason,'pointer_protected_target')
+        self.assertTrue(r.task_released and r.permission_retained and not r.uncertain_input)
+        with sqlite3.connect(self.app.path) as db:self.assertEqual(db.execute("SELECT count(*) FROM visual_input_receipt WHERE task_id=?",(task.task_id,)).fetchone(),(0,))
+
+    def test_actual_policy_distinguishes_fixed_reasons_and_native_decimal_rounding(self):
+        from .desktop_policy import review_frame_reason,canonical_pointer_command
+        now=time.monotonic_ns()
+        f=NativeFrame(17,1,now,(0,0,50,40),50,40,bytes([22,33,44])*2000)
+        p=DesktopPolicySample(1,now,now-1,(0,0,50,40),((0,0,5,5),(20,15,3,3)),0,False,None)
+        for command,reason in [('press super','keyboard_focus_unavailable'),('type "fictional"','keyboard_focus_unavailable'),
+                ('click 2','pointer_syntax_invalid'),('click 50 20','pointer_outside_observation'),
+                ('click 2 2','pointer_protected_target'),('drag 15 15 30 15','pointer_protected_drag'),
+                ('open "fictional"','action_kind_unsupported'),('click 30.5 25.5','none')]:
+            self.assertEqual(review_frame_reason(f,f,command,p,p),reason)
+        masked=DesktopPolicySample(1,now,now-1,p.monitor,p.masks,2,True,(0,0,5,5))
+        self.assertEqual(review_frame_reason(f,f,'press ctrl+tab',masked,masked),'keyboard_focus_protected')
+        self.assertEqual(canonical_pointer_command('click 30.5 25.5'),'click 30 26')
+        self.assertIsNone(canonical_pointer_command('click 1e2 2'))
+        overview=DesktopPolicySample(1,now,now-1,p.monitor,p.masks,0,False,None,True)
+        self.assertEqual(review_frame_reason(f,f,'type "fictional"',overview,overview),'keyboard_focus_unavailable')
+        self.assertEqual(review_frame_reason(f,f,'press escape',overview,overview),'none')
+
     def test_actual_policy_epoch_refusal_discards_old_decision_and_observes_again(self):
         r,prompts,decisions,rows,diag,events=self._fresh_review_fixture(obstacle='policy_epoch')
         self.assertEqual(r.receipts,('not_sent','submitted'))

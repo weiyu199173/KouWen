@@ -12,11 +12,19 @@ from .official_root_model import OfficialRootModelLink,_identity,_remove
 _KIND='root-clarification-tts'
 _DOMAIN='kouwen-root-clarification-tts'
 _STATUSES=('not_admitted','withdrawn','unknown','stream_ended')
+WORK_SPEECH_TEXT={'dsh_received': 'DSH 已接收这项任务，正在处理。', 'dsh_result': 'DSH 已返回本次任务结果，请在工作台查看。', 'dsh_unconfirmed': '这次没有得到 DSH 的确定结果。', 'visual_no_input': '这次还没有完成电脑操作。', 'visual_review': '这次的电脑操作结果需要你核对。', 'visual_observed': '已经查看当前桌面，没有执行电脑操作。', 'visual_unknown': '还没确认这次电脑操作是否成功，不会重复操作。', 'web_result': '查到了公开资料，结果已经显示。', 'web_empty': '这次没能查到可核对的资料。'}
+def valid_work_receipt(r,request_id,text):
+    return (type(r) is dict and set(r)=={"rootRequestId","taskId","revision","status"}
+        and type(r["rootRequestId"]) is str and re.fullmatch(r"[a-f0-9]{24,64}",r["rootRequestId"]) is not None
+        and r["rootRequestId"]!=request_id and type(r["taskId"]) is str and re.fullmatch(r"[a-f0-9]{32}",r["taskId"]) is not None
+        and type(r["revision"]) is int and 0<r["revision"]<2**53 and type(r["status"]) is str
+        and WORK_SPEECH_TEXT.get(r["status"])==text)
+
 def _result(status):return {'kind':'clarification-tts','status':status}
 def _hash(data):return hashlib.sha256(data).hexdigest()
 def _frame(secret,g,kind,fields=None,*proof_fields):
     return {'kind':_KIND+'-'+kind,'nonce':g['nonce'],'requestId':g['requestId'],'textHash':g['textHash'],
-        **(fields or {}),'proof':_mac(secret,[_DOMAIN+'-'+kind+'-v1',g['nonce'],g['requestId'],g['textHash'],*proof_fields])}
+        **(fields or {}),'proof':_mac(secret,[_DOMAIN+'-'+kind+'-v1',g['nonce'],g['requestId'],g['textHash'],*([g['receipt']] if 'receipt' in g else []),*proof_fields])}
 def _yes(test):
     try:return test() is True
     except Exception:return False
@@ -138,12 +146,20 @@ class OfficialClarificationTtsLink:
     def close(self):
         self._closed.set()
         if self._active_stop is not None:self._active_stop.set()
-    def run(self,requestId,text,current,stop,output_guard,*,progress=None):
+    def run(self,requestId,text,current,stop,output_guard,*,progress=None,diagnostic=None,receipt=None):
+        # Optional local fixed-stage telemetry; no text, IDs, voice, provider
+        # metadata, audio bytes or errors enter this callback. It grants no
+        # authority and is never used as proof that the listener heard audio.
+        def report(stage):
+            if callable(diagnostic):
+                try:diagnostic(stage)
+                except Exception:pass
         if (type(requestId) is not str or not re.fullmatch(r'[a-f0-9]{24,64}',requestId) or type(text) is not str
-                or not text.strip() or not callable(current) or progress is not None and not callable(progress) or not isinstance(stop,threading.Event)
+                or not text.strip() or receipt is not None and not valid_work_receipt(receipt,requestId,text) or not callable(current) or progress is not None and not callable(progress)
+                or diagnostic is not None and not callable(diagnostic) or not isinstance(stop,threading.Event)
                 or not all(callable(getattr(output_guard,k,None)) for k in ('begin_self_output','self_output_current','end_self_output'))
                 or stop.is_set() or not _yes(current) or not self.available() or not self._lock.acquire(blocking=False)):
-            return _result('not_admitted')
+            report('not_admitted');return _result('not_admitted')
         token=None;listener=peer=sink=None;socket_identity=grant_identity=None
         path=self.root/(_KIND+'.sock');grant=self.root/(_KIND+'-grant.json')
         status='not_admitted';done=threading.Event();retire=threading.Event();self._active_stop=retire;watch=None
@@ -166,10 +182,11 @@ class OfficialClarificationTtsLink:
             # peer and preparing the selected original provider. No output or
             # synthesis can begin before the later signed begin acknowledgement.
             if not live():return _result('not_admitted')
-            self._spent.add(requestId)
+            self._spent.add(requestId);report('local_admitted')
             watch=threading.Thread(target=watchdog,daemon=True);watch.start()
             g={'kind':_KIND,'nonce':secrets.token_hex(32),'requestId':requestId,'textHash':_hash(text.encode('utf-8'))}
-            fields=list(g.values());g['mac']=_mac(self._secret,[_DOMAIN+'-grant-v1',*fields])
+            if receipt is not None:g['receipt']=dict(receipt)
+            fields=list(g.values());g['mac']=_mac(self._secret,[_DOMAIN+('-work-grant-v1' if receipt is not None else '-grant-v1'),*fields])
             listener=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);listener.bind(str(path));socket_identity=_identity(path)
             path.chmod(0o600);listener.listen(1);listener.settimeout(.15)
             fd=os.open(grant,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600)
@@ -186,7 +203,7 @@ class OfficialClarificationTtsLink:
                 if not wire.current():raise RuntimeError('clarification retired')
                 peer.sendall(_json(_frame(self._secret,g,kind,fields,*args))+b'\n')
             if wire.control(until)!=_frame(self._secret,g,'local-ready'):raise ValueError('clarification peer unverified')
-            send('start')
+            report('peer_verified');send('start');report('preparing')
             seq=0;total=0;begun=False;ended=False
             status='unknown'
             while live():
@@ -198,13 +215,13 @@ class OfficialClarificationTtsLink:
                       row!=_frame(self._secret,g,'begin',{'sampleRate':rate,'channels':1,'encoding':'pcm-s16le','voice':voice},rate,1,'pcm-s16le',voice)):
                         raise ValueError('clarification audio format unverified')
                     if not live():raise RuntimeError('clarification retired')
-                    token=output_guard.begin_self_output()
+                    report('sink_starting');token=output_guard.begin_self_output()
                     if token is None:
                         status='not_admitted' if live() else 'withdrawn';break
                     if not live():raise RuntimeError('clarification retired')
                     sink=self._factory();known_drained=False
                     if not live() or sink.begin(rate,live) is not True or not live():raise RuntimeError('clarification output unavailable')
-                    begun=True;send('begin-ack',None,rate,voice);continue
+                    begun=True;report('sink_started');send('begin-ack',None,rate,voice);continue
                 if begun and not ended and kind==_KIND+'-pcm':
                     n,size,digest=row.get('seq'),row.get('bytes'),row.get('hash')
                     if (type(n) is not int or n!=seq+1 or type(size) is not int or not 0<size<=8192 or size%2 or
@@ -214,6 +231,7 @@ class OfficialClarificationTtsLink:
                     if _hash(data)!=digest or not live() or sink.write(data,live) is not True or not live():
                         raise RuntimeError('clarification stream interrupted')
                     seq=n;total+=size
+                    if seq==1:report('pcm_submitted')
                     if seq==1 and progress is not None:
                         # The actual output driver positively accepted PCM;
                         # this is not evidence that the listener heard it.
@@ -223,7 +241,7 @@ class OfficialClarificationTtsLink:
                 if begun and not ended and kind==_KIND+'-end' and total and row==_frame(self._secret,g,'end',{'seq':seq},seq):
                     known_drained=sink.release(True) is True
                     if not known_drained or not live():raise RuntimeError('clarification output release unverified')
-                    ended=True;send('end-ack',{'seq':seq},seq);continue
+                    ended=True;report('speaker_drained');send('end-ack',{'seq':seq},seq);continue
                 if kind==_KIND+'-result':
                     received=row.get('status')
                     if received not in _STATUSES or row!=_frame(self._secret,g,'result',{'status':received},received):
@@ -240,6 +258,7 @@ class OfficialClarificationTtsLink:
                 # driver state can release the self-audio suppression gate.
                 try:sink.abort();known_drained=sink.release(False) is True
                 except Exception:known_drained=False
+            if sink is not None and not known_drained:report('output_release_unknown')
             if peer is not None:
                 try:peer.shutdown(socket.SHUT_RDWR)
                 except OSError:pass
@@ -260,5 +279,5 @@ class OfficialClarificationTtsLink:
                     if released is not True and status=='stream_ended':status='unknown'
                 except Exception:
                     if status=='stream_ended':status='unknown'
-            self._active_stop=None;self._lock.release()
+            self._active_stop=None;self._lock.release();report(status)
         return _result(status)

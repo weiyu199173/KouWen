@@ -8,9 +8,10 @@ import {join} from 'node:path'
 import {mkdtempSync,rmSync,readFileSync} from 'node:fs'
 import {createHash} from 'node:crypto'
 import {tmpdir} from 'node:os'
-const [root,graph]=process.argv.slice(2)
+const [root,graph,flag]=process.argv.slice(2)
+assert.ok(flag===undefined||flag==='--official-rc1-candidate')
 const req=createRequire(join(graph,'package.json'))
-assert.equal(req('@deepseek-ai/dsh-schedule/package.json').version,'0.4.0-alpha.2')
+assert.equal(req('@deepseek-ai/dsh-schedule/package.json').version,flag==='--official-rc1-candidate'?'0.4.0-rc.1':'0.4.0-alpha.2')
 assert.equal(createHash('sha256').update(readFileSync(req.resolve('@deepseek-ai/dsh-schedule'))).digest('hex'),
   'e3a9135f0ba7397b307bab50b77a09a17a9be8b572dedbdb6772e140802e9977')
 let external=0

@@ -8,7 +8,9 @@ import {join,dirname} from 'node:path'
 import {mkdtempSync,mkdirSync,writeFileSync,copyFileSync,symlinkSync,rmSync,readFileSync,realpathSync,lstatSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {runInThisContext} from 'node:vm'
-const [candidateDir,fixture]=process.argv.slice(2)
+import {createHash} from 'node:crypto'
+const [candidateDir,fixture,versionFlag]=process.argv.slice(2)
+assert.ok(versionFlag===undefined||versionFlag==='--official-rc1-candidate')
 assert.ok(candidateDir&&fixture&&realpathSync(candidateDir)===candidateDir&&realpathSync(fixture)===fixture)
 const tmp=realpathSync(mkdtempSync(join(tmpdir(),'kw-clarification-prefs-only-')))
 const home=join(tmp,'home'),dir=join(home,'profile'),data=join(home,'data'),candidatePath=join(tmp,'candidate')
@@ -17,6 +19,21 @@ for(const file of ['index.mjs','appearance.mjs','appearance-file.mjs','client.js
 symlinkSync(join(fixture,'node_modules'),join(tmp,'node_modules'))
 Object.assign(process.env,{HOME:home,DSH_HOME:home,XDG_CONFIG_HOME:home,XDG_DATA_HOME:data})
 const req=createRequire(join(fixture,'package.json')),load=async n=>import(pathToFileURL(req.resolve(n)))
+if(versionFlag==='--official-rc1-candidate'){
+  const pins={
+    '@deepseek-ai/cordis':['4.3.0','lib/index.js','5941791d9e44c93c53f8a41c69401cf9fe34298dbec47cf0e4144df944f99853'],
+    '@deepseek-ai/schemastery':['3.21.0','lib/index.cjs','aca1c1a47c7b6034feee01501aefca3e6dd97a0bac4fe334fd30647ae5a9e480'],
+    '@deepseek-ai/dsh-settings':['0.4.0-rc.1','lib/index.js','a5a49667701ca1d82ac6ec735b897d4ae85fc721c47033be8ef07ef458c6851b'],
+    '@deepseek-ai/dsh-config-editor':['0.4.0-rc.1','lib/index.js','344dc25df017178e8ee6be56d0b96ef93deefc9531ea87da5dd3b044e37b0d3c']}
+  for(const [name,[version,entry,sha]] of Object.entries(pins)){
+    const manifest=req(name+'/package.json');assert.equal(manifest.version,version)
+    const path=join(dirname(req.resolve(name+'/package.json')),entry)
+    assert.equal(createHash('sha256').update(readFileSync(path)).digest('hex'),sha)
+  }
+  const manifest=JSON.parse(readFileSync(join(candidateDir,'package.json'),'utf8'))
+  assert.equal(manifest.name,'@kouwen/dsh-appearance-settings');assert.equal(manifest.version,'0.1.0-preview.6-rc1.1')
+  assert.deepEqual(manifest.engines,{dsh:'0.4.0-rc.1'});assert.deepEqual(manifest.peerDependencies,{'@deepseek-ai/schemastery':'3.21.0'})
+}
 let external=0
 const deny=()=>{external++;throw Error('fictional fixture forbids external operation')}
 const net=req('node:net'),tls=req('node:tls'),dns=req('node:dns'),dgram=req('node:dgram'),cp=req('node:child_process')

@@ -272,3 +272,15 @@ test('fast root keeps an already low/disabled selection and never guesses unadve
  const noSelection=Object.freeze({maxTokens:555})
  assert.deepEqual(fastRootControls(noSelection,info(['high','off'])),{maxTokens:555,reasoningEffort:'off'})
 })
+
+test('explicit app-launch candidate and spoken reply are supported only with actual supplied root capability flags',async()=>{
+ const response={kind:'visual',goal:'fictional explicit app goal',appLaunch:true}
+ const make=()=>fixture({chunks:async function*(){yield {type:'text-delta',index:0,text:JSON.stringify(response)};yield {type:'finish',reason:{kind:'stop'}}}})
+ const denied=make();denied.input.payload.capabilities={visual:true,publicWeb:false}
+ assert.equal((await denied.adapter.run(denied.owner,denied.input,denied.ac.signal)).status,'proposal_visual_unavailable')
+ assert.equal(denied.calls.length,1)
+ const allow=make();allow.input.payload.capabilities={visual:true,publicWeb:false};allow.input.payload.appLaunch=true;allow.input.payload.voiceReply=true
+ assert.deepEqual(JSON.parse((await allow.adapter.run(allow.owner,allow.input,allow.ac.signal)).text),response)
+ assert.match(allow.calls[0].system,/CURRENT user explicitly asks to open a normal installed desktop application/)
+ assert.match(allow.calls[0].system,/actual user speech/)
+})

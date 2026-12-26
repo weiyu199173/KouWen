@@ -79,3 +79,33 @@ class RootClarificationReadAloud(unittest.TestCase):
         self.assertEqual(self.host.detail,self.text)
         self.assertFalse(self.c.capture_view()["active"])
         self.assertIsNone(self.c._self_output)
+
+from .test_official_ordinary_voice_host import VoiceHost
+
+class VoiceShortReplyReadAloud(VoiceHost):
+    def test_actual_sealed_utterance_accepts_short_reply_before_speech_output(self):
+        from .official_root_model import OfficialRootModelLink
+        from .official_clarification_tts import OfficialClarificationTtsLink
+        model=OfficialRootModelLink(self.link)
+        self.enterContext(patch.object(model,"available",return_value=True))
+        seen=[];inputs=[]
+        def reply(intent,current):
+            self.assertTrue(current());inputs.append(intent)
+            return {"kind":"root-model-text","status":"completed","text":json.dumps({"kind":"reply","message":"虚构正常短答"})}
+        self.enterContext(patch.object(model,"run",side_effect=reply))
+        self.assertTrue(self.host.bind_independent_root(model,authorized=lambda:True,authorize_dsh=lambda *_:True))
+        root=self.host._independent_root
+        tts=OfficialClarificationTtsLink(model);self.enterContext(patch.object(tts,"available",return_value=True))
+        def speak(req,text,current,stop,controller,*,progress,diagnostic,**kwargs):
+            self.assertTrue(current())
+            self.assertEqual(req,inputs[-1].request_id);self.assertEqual(text,"虚构正常短答")
+            self.assertIs(controller,self.c);self.assertEqual(kwargs,{})
+            seen.append((req,text));diagnostic("sink_started");progress("pcm_submitted");diagnostic("speaker_drained")
+            return {"kind":"clarification-tts","status":"stream_ended"}
+        self.enterContext(patch.object(tts,"run",side_effect=speak))
+        self.assertTrue(root.bind_clarification_read_aloud(tts,self.c))
+        self.open();self.say()
+        self.assertTrue(wait(lambda:len(seen)==1 and root._clarification_reading is None,3))
+        self.assertEqual(len(self.uploads),1);self.assertTrue(inputs[-1].voice_reply)
+        self.assertEqual(self.host.detail,"虚构正常短答");self.assertEqual(root._tts_diagnostic["status"],"stream_ended")
+        self.assertTrue(self.c.capture_view()["active"]);self.assertEqual(self.tasks,[])

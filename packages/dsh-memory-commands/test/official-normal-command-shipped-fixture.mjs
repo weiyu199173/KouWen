@@ -13,8 +13,8 @@ const base=process.argv[2],here=dirname(fileURLToPath(import.meta.url)),repo=res
 assert.ok([3,4].includes(process.argv.length)&&isAbsolute(base)&&realpathSync(base)===base)
 const pins=JSON.parse(readFileSync(process.argv[3]??join(here,'official-alpha1-lock.json'),'utf8'))
 const version=pins['@deepseek-ai/dsh-commands']?.version
-assert.ok(['0.4.0-alpha.1','0.4.0-alpha.2'].includes(version))
-const expected=version==='0.4.0-alpha.2'?JSON.parse(readFileSync(join(here,'official-alpha2-artifact-lock.json'),'utf8')).commandRuntimePackages:
+assert.ok(['0.4.0-alpha.1','0.4.0-alpha.2','0.4.0-rc.1'].includes(version))
+const expected=version==='0.4.0-alpha.2'||version==='0.4.0-rc.1'?JSON.parse(readFileSync(join(here,version==='0.4.0-rc.1'?'official-rc1-artifact-lock.json':'official-alpha2-artifact-lock.json'),'utf8')).commandRuntimePackages:
   JSON.parse(readFileSync(join(here,'official-alpha1-lock.json'),'utf8'))
 assert.equal(Object.keys(pins).length,Object.keys(expected).length)
 for(const [n,p] of Object.entries(expected)){

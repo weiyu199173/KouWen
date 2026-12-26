@@ -87,32 +87,62 @@ def protect_frame(frame,pre,post):
 def _touches(point,rect):return rect[0]<=point[0]<rect[2] and rect[1]<=point[1]<rect[3]
 
 
-def _regions(command,frame,sample):
-    """Local coordinate coverage for canonical Freefall action forms only.
+# Exact canonical pointer forms proposed to the real Freefall parser. Its
+# Rust int() accepts i32-range decimal pixels and rounds ties-to-even. Keep
+# precisely the same integer pixels for local masking and the native write.
+_POINTER_COUNTS={'move':2,'click':2,'rightclick':2,'right_click':2,'double':2,'drag':4,'scroll':4}
+_NUMBER=re.compile(r'-?[0-9]+(?:\.[0-9]+)?',re.ASCII)
+CORRECTABLE_REVIEW_REASONS=frozenset({
+    'keyboard_focus_unavailable','keyboard_focus_protected','keyboard_syntax_invalid',
+    'pointer_syntax_invalid','pointer_outside_observation','pointer_protected_target',
+    'pointer_protected_drag','action_kind_unsupported','app_selection_unavailable','app_registration_changed',
+})
 
-    Native Freefall's actual parser is authoritative; this is just a local
-    privacy/target comparison, not a replacement command planner.
+def canonical_pointer_command(command):
+    parts=command.split() if type(command) is str else []
+    if not parts or parts[0].lower() not in _POINTER_COUNTS:return None
+    kind=parts[0].lower()
+    if len(parts)!=1+_POINTER_COUNTS[kind]:return None
+    numbers=[]
+    for p in parts[1:]:
+        if not _NUMBER.fullmatch(p):return None
+        try:v=float(p)
+        except ValueError:return None
+        if not -2147483648<=v<=2147483647:return None
+        numbers.append(round(v))
+    return ' '.join((kind,*map(str,numbers)))
+
+
+def _regions_reason(command,frame,sample):
+    """Local geometry/mask coverage; Rust remains the action parser.
+
+    Content-free refusal categories. Never treat absent window focus as
+    an authorized Shell search or arbitrary keyboard target.
     """
-    parts=command.split();kind=parts[0].lower() if parts else ''
+    parts=command.split() if type(command) is str else [];kind=parts[0].lower() if parts else ''
     if kind in ('type','press'):
+        if len(parts)<2:return None,'keyboard_syntax_invalid'
         if sample.shell_overview and kind=='press' and len(parts)==2 and parts[1].lower() in ('escape','super','esc','win'):
-            return [(0,0,frame.width,frame.height)]
-        if sample.focus==0 or sample.focus_masked or sample.focus_rect is None:return None
+            return [(0,0,frame.width,frame.height)],'none'
+        if sample.focus_masked:return None,'keyboard_focus_protected'
+        if sample.focus==0 or sample.focus_rect is None:return None,'keyboard_focus_unavailable'
         box=_pixel_rect(sample.focus_rect,frame)
-        return [box]
-    if kind not in ('move','click','rightclick','right_click','double','drag','scroll'):return None
-    n=4 if kind=='drag' else 2
-    if len(parts)<1+n or any(not re.fullmatch(r'-?[0-9]+',p) for p in parts[1:1+n]):return None
+        return ([box],'none') if box[2]>box[0] and box[3]>box[1] else (None,'keyboard_focus_unavailable')
+    if kind not in _POINTER_COUNTS:return None,'action_kind_unsupported'
+    canonical=canonical_pointer_command(command)
+    if canonical is None:return None,'pointer_syntax_invalid'
+    parts=canonical.split();n=4 if kind=='drag' else 2
     points=[tuple(map(int,parts[i:i+2])) for i in range(1,n+1,2)]
-    if any(not (0<=x<frame.width and 0<=y<frame.height) for x,y in points):return None
+    if any(not (0<=x<frame.width and 0<=y<frame.height) for x,y in points):return None,'pointer_outside_observation'
     masks=[_pixel_rect(m,frame) for m in sample.masks]
-    if any(_touches(p,r) for p in points for r in masks):return None
+    if any(_touches(p,r) for p in points for r in masks):return None,'pointer_protected_target'
     if len(points)==2:
-        # Conservative drag path coverage; never drag through a known protected
-        # area (not a hidden per-step/window count restriction).
         x1,y1=points[0];x2,y2=points[1];a,b,c,d=min(x1,x2),min(y1,y2),max(x1,x2),max(y1,y2)
-        if any(a<r[2] and c>=r[0] and b<r[3] and d>=r[1] for r in masks):return None
-    return [(max(0,x-28),max(0,y-28),min(frame.width,x+29),min(frame.height,y+29)) for x,y in points]
+        if any(a<r[2] and c>=r[0] and b<r[3] and d>=r[1] for r in masks):return None,'pointer_protected_drag'
+    return [(max(0,x-28),max(0,y-28),min(frame.width,x+29),min(frame.height,y+29)) for x,y in points],'none'
+
+def _regions(command,frame,sample):
+    return _regions_reason(command,frame,sample)[0]
 
 
 def review_frame_reason(old,new,command,previous,current):
@@ -124,8 +154,8 @@ def review_frame_reason(old,new,command,previous,current):
     if (old.serial!=new.serial or new.geometry!=old.geometry or tuple(new.geometry)!=current.monitor
             or new.pts_ns<old.pts_ns or new.pts_ns>current.sampled_ns or (old.width,old.height)!=(new.width,new.height)):
         return 'review_frame_unavailable'
-    boxes=_regions(command,new,current)
-    if not boxes:return 'protected_or_invalid_target'
+    boxes,reason=_regions_reason(command,new,current)
+    if not boxes:return reason
     # Compare actual target-local pixels; unrelated animations elsewhere do
     # not force a new model decision. Small cursor/AA differences are allowed.
     from PIL import Image,ImageChops,ImageStat

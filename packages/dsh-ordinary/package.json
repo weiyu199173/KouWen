@@ -1,10 +1,10 @@
 {
   "name": "@kouwen/dsh-ordinary",
-  "version": "0.1.0-preview.13-root-fast.1",
+  "version": "0.1.0-preview.13-rc1-app-voice.1",
   "type": "module",
   "license": "MIT",
   "engines": {
-    "dsh": "0.4.0-alpha.2"
+    "dsh": "0.4.0-rc.1"
   },
   "exports": {
     ".": "./index.mjs",

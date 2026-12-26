@@ -9,12 +9,34 @@ import {once} from 'node:events'
 import {createVisionAuthorization,connectOfficial} from './root-visual-carrier.mjs'
 
 const MAX_BODY=12*1024*1024,MAX_REPLY=65536,FRAME_CAP=MAX_BODY+65536
-export const DESKTOP_PROMPT='You are the visual computer-use capability of the same KouWen user task, not a separate assistant. Read the supplied protected desktop image and literal goal. Blacked-out regions are off-limits; never infer or recover secrets. Observe the original image pixel dimensions. For a low-risk user-authorized action, return one canonical Freefall line: move x y, click x y, double x y, rightclick x y, drag x1 y1 x2 y2, scroll x y dx dy, press ctrl+tab (or another real key chord), type "text". No shell commands, scripts, external tools or invented results. With a previous submitted action, independently assess the new image: previous is verified, not_applied, or unknown. If unknown, return needs_user; never blindly repeat. On the first observation previous is none. The history is a complete recent suffix of the original local task action ledger; earlierRetained counts earlier locally retained actions and earlierVerified/earlierNotApplied describe their actual readback state. Do not invent their details. If the task is satisfied return done with a concise factual summary in the user language. For sensitive, irreversible, financial, external communication, credentials or ambiguously authorized actions return needs_user with a concise explanation before input. Return only JSON with exactly kind (action, done, needs_user), previous, command (one line for action; otherwise empty), summary.'
+export const DESKTOP_PROMPT='You are the visual computer-use capability of the same KouWen user task, not a separate assistant. Read the supplied protected desktop image and literal goal. Blacked-out regions are off-limits; never infer or recover secrets. Observe the original image pixel dimensions. For a low-risk user-authorized action, return one canonical Freefall line: move x y, click x y, double x y, rightclick x y, drag x1 y1 x2 y2, scroll x y dx dy, press ctrl+tab (or another real key chord), type "text". No shell commands, scripts, external tools or invented results. With a previous submitted action, independently assess the new image: previous is verified, not_applied, or unknown. If unknown, return needs_user; never blindly repeat. On the first observation previous is none. A reviewRefusal is a local, proven no-input refusal of a prior proposal, not an attempt or authority. Use the new image to choose a different permitted action or needs_user. Never repeat or bypass a protected target, infer blacked-out pixels, or type into an unproven keyboard focus. If no keyboard focus is available, use a visible unmasked application launcher or control. Only when availableApps is present for a current expressly authorized application task, use the native Freefall form open \"exact-registered-id.desktop\" selecting an exact id from that actual directory. No path, folder, argument, URL, arbitrary executable or unlisted app. A submitted open is an OS activation request; verify the requested application from a later actual image, never assume it opened or blindly repeat. The history is a complete recent suffix of the original local task action ledger; earlierRetained counts earlier locally retained actions and earlierVerified/earlierNotApplied describe their actual readback state. Do not invent their details. If the task is satisfied return done with a concise factual summary in the user language. For sensitive, irreversible, financial, external communication, credentials or ambiguously authorized actions return needs_user with a concise explanation before input. Return only JSON with exactly kind (action, done, needs_user), previous, command (one line for action; otherwise empty), summary.'
 const hex=(s,n)=>typeof s==='string'&&new RegExp('^[a-f0-9]{'+n+'}$').test(s)
 const sha=s=>createHash('sha256').update(s,'utf8').digest('hex')
 const mac=(k,a)=>createHmac('sha256',Buffer.from(k,'hex')).update(JSON.stringify(a)).digest('hex')
 const equal=(a,b)=>hex(a,64)&&hex(b,64)&&timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'))
 const exact=(x,ks)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===ks.length&&ks.every(k=>Object.hasOwn(x,k))
+const reviewRefusals=new Set(['keyboard_focus_unavailable','keyboard_focus_protected','keyboard_syntax_invalid','pointer_syntax_invalid','pointer_outside_observation','pointer_protected_target','pointer_protected_drag','action_kind_unsupported','app_selection_unavailable','app_registration_changed'])
+const contextFields=['goal','width','height','afterAction','totalActions','earlierRetained','earlierVerified','earlierNotApplied','history']
+const appSensitive=/keepass|1password|bitwarden|lastpass|passbolt|password|secrets?|credential|private key|wallet|banking|密码|口令|密钥|银行|支付|私密|kouwen|叩问/i
+function validAppChoices(rows){
+ if(!Array.isArray(rows))return false
+ const seen=new Set()
+ for(const r of rows){
+   if(!exact(r,['id','name','categories'])||typeof r.id!=='string'||r.id.length>255||!/^[A-Za-z0-9][A-Za-z0-9._-]*\.desktop$/.test(r.id)||seen.has(r.id)||
+      !isText(r.name,512)||!r.name.trim()||/\p{C}/u.test(r.name)||appSensitive.test(r.id+' '+r.name)||!Array.isArray(r.categories)||
+      r.categories.some(c=>typeof c!=='string'||c.length>64||!/^[A-Za-z][A-Za-z0-9-]*$/.test(c)||appSensitive.test(c))||
+      JSON.stringify([...new Set(r.categories)].sort())!==JSON.stringify(r.categories))return false
+   seen.add(r.id)
+ }
+ return true
+}
+function validContextShape(c,g){
+ if(!c||typeof c!=='object'||Array.isArray(c))return false
+ const keys=[...contextFields]
+ if(Object.hasOwn(c,'reviewRefusal')){if(!reviewRefusals.has(c.reviewRefusal)||g.ordinal<=1)return false;keys.push('reviewRefusal')}
+ if(Object.hasOwn(c,'availableApps')){if(!validAppChoices(c.availableApps))return false;keys.push('availableApps')}
+ return exact(c,keys)
+}
 const positive=n=>Number.isSafeInteger(n)&&n>0
 const ident=s=>String(s.dev)+':'+String(s.ino)
 const ownDir=p=>{try{const s=lstatSync(p,{bigint:true});return realpathSync(p)===p&&s.isDirectory()&&s.uid===BigInt(process.getuid())&&(s.mode&0o777n)===0o700n?ident(s):null}catch{return null}}
@@ -58,7 +80,7 @@ export function verifyDesktopVisionBody(bodyText,g){
    if(!exact(txt,['type','text'])||txt.type!=='text'||!isText(txt.text,128*1024)||!exact(img,['type','image_url'])||img.type!=='image_url'||
        !exact(img.image_url,['url','detail'])||img.image_url.detail!=='original')return null
    const c=JSON.parse(txt.text)
-   if(JSON.stringify(c)!==txt.text||!exact(c,['goal','width','height','afterAction','totalActions','earlierRetained','earlierVerified','earlierNotApplied','history'])||!isText(c.goal,128*1024)||sha(c.goal)!==g.goalHash||
+   if(JSON.stringify(c)!==txt.text||!validContextShape(c,g)||!isText(c.goal,128*1024)||sha(c.goal)!==g.goalHash||
       !positive(c.width)||!positive(c.height)||c.width*c.height>16_000_000||typeof c.afterAction!=='boolean'||!Array.isArray(c.history)||[c.totalActions,c.earlierRetained,c.earlierVerified,c.earlierNotApplied].some(n=>!Number.isSafeInteger(n)||n<0)||
       c.totalActions>g.ordinal-1||c.totalActions!==c.earlierRetained+c.history.length||c.earlierRetained!==c.earlierVerified+c.earlierNotApplied||c.totalActions>0&&!c.history.length||
       c.history.some((h,i)=>!exact(h,['state','command'])||!['submitted','readback_verified','readback_not_applied'].includes(h.state)||!isText(h.command,16000)||!h.command.trim()||

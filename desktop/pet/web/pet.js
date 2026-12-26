@@ -688,7 +688,9 @@
   // outside #task-briefs (the native hit-shape query), never a fourth
   // visible card, and is removed synchronously. No history or receipt.
   let nextBriefMeasure=null;
-  const cReadable=c=>c.plainText===true&&c.ordinaryReadable===true&&c.fixed===true&&!c.ordinaryDshCompletion;
+  const cReadable=c=>c.plainText===true&&c.ordinaryReadable===true&&!c.ordinaryDshCompletion&&
+    (c.fixed===true||c.kind==='conversation'||c.kind==='root-work'&&
+      ['root-work-completed','root-work-empty','root-work-not_admitted','root-work-unknown','root-work-withdrawn'].includes(c.status));
   function clarificationReadingFact(s){
     const r=s?.independentClarificationSpeech,p=s?.independentRootReply;
     return s?.independentRoot===true&&r&&Object.keys(r).length===2&&/^[0-9a-f]{24}$/.test(r.id)&&
@@ -697,7 +699,7 @@
   }
   const navForCard=c=>c?.parallelTask===true?
     parallelNavigation.find(n=>n.available===true&&sameTextTurn(c,n)):officialTaskNavigation;
-  const canOpenOfficialTask=c=>Boolean(c?.ordinaryDshCompletion&&c.current&&c.fixed&&hostObservationCurrent&&
+  const canOpenOfficialTask=c=>Boolean(c?.ordinaryDshCompletion&&c.current&&hostObservationCurrent&&
     navForCard(c)?.available===true&&sameTextTurn(c,navForCard(c)));
   function openOfficialTask(key,e){
     // A title is presentation only. Use the original task/turn receipt and
@@ -711,7 +713,7 @@
       if(taskNavigationAttempt!==attempt)return;
       taskNavigationAttempt=null;
       const original=briefModel?.view(performance.now()).visible.find(c=>
-        c.key===key&&c.ordinaryDshCompletion&&c.fixed&&sameTextTurn(c,witness));
+        c.key===key&&c.ordinaryDshCompletion&&sameTextTurn(c,witness));
       if(!original)return; // locally X'd, forgotten or replaced: never touch another card
       if(outcome==='accepted'){
         // A successful original Host command is an exact authenticated

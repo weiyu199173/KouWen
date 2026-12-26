@@ -53,7 +53,7 @@ export function createClarificationTts(ctx,{owner,enabled,current,claim,digest})
      let accepted
      try{accepted=claim(owner,request)}catch{return answer('not_admitted')}
      const text=accepted?.text
-     if(!exact(accepted,['requestId','kind','text'])||accepted.requestId!==request.requestId||accepted.kind!=='clarify'||
+     if(!exact(accepted,['requestId','kind','text'])||accepted.requestId!==request.requestId||!['clarify','reply','work_status'].includes(accepted.kind)||accepted.kind==='reply'&&Array.from(text??'').length>180||
        !shortSafeQuestion(text)||text.length>view.p.maxCharacters||digest(text)!==request.textHash||!permitted())return answer('not_admitted')
      spent.add(request.requestId)
      const a={controller:new AbortController(),sink,opened:false,aborted:false};active=a

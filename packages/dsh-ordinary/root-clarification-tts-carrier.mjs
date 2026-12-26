@@ -20,9 +20,18 @@ const identity=s=>String(s.dev)+':'+String(s.ino)
 const dirId=p=>{try{const s=lstatSync(p,{bigint:true});return realpathSync(p)===p&&s.isDirectory()&&s.uid===BigInt(process.getuid())&&(s.mode&0o777n)===0o700n?identity(s):null}catch{return null}}
 const socketId=p=>{try{const s=lstatSync(p,{bigint:true});return s.isSocket()&&s.uid===BigInt(process.getuid())&&(s.mode&0o777n)===0o600n?identity(s):null}catch{return null}}
 const statuses=['not_admitted','withdrawn','unknown','stream_ended']
+export const WORK_SPEECH_TEXT=Object.freeze({"dsh_received":"DSH 已接收这项任务，正在处理。","dsh_result":"DSH 已返回本次任务结果，请在工作台查看。","dsh_unconfirmed":"这次没有得到 DSH 的确定结果。","visual_no_input":"这次还没有完成电脑操作。","visual_review":"这次的电脑操作结果需要你核对。","visual_observed":"已经查看当前桌面，没有执行电脑操作。","visual_unknown":"还没确认这次电脑操作是否成功，不会重复操作。","web_result":"查到了公开资料，结果已经显示。","web_empty":"这次没能查到可核对的资料。"})
+function validWorkReceipt(r,g){
+ return exact(r,['rootRequestId','taskId','revision','status'])&&reqId(r.rootRequestId)&&r.rootRequestId!==g.requestId&&
+   hex(r.taskId,32)&&Number.isSafeInteger(r.revision)&&r.revision>0&&typeof r.status==='string'&&Object.hasOwn(WORK_SPEECH_TEXT,r.status)&&
+   digest(WORK_SPEECH_TEXT[r.status])===g.textHash
+}
+
 export function verifyClarificationTtsGrant(g,secret){
-  return hex(secret,64)&&exact(g,[...F,'mac'])&&g.kind===KIND&&hex(g.nonce,64)&&reqId(g.requestId)&&hex(g.textHash,64)&&
-    equal(g.mac,mac(secret,[DOMAIN+'-grant-v1',...F.map(k=>g[k])]))?g:null
+  if(!hex(secret,64)||g?.kind!==KIND||!hex(g.nonce,64)||!reqId(g.requestId)||!hex(g.textHash,64))return null
+  if(exact(g,[...F,'receipt','mac'])&&validWorkReceipt(g.receipt,g))
+    return equal(g.mac,mac(secret,[DOMAIN+'-work-grant-v1',...F.map(k=>g[k]),g.receipt]))?g:null
+  return exact(g,[...F,'mac'])&&equal(g.mac,mac(secret,[DOMAIN+'-grant-v1',...F.map(k=>g[k])]))?g:null
 }
 function readGrant(root,secret){
   let fd
@@ -36,7 +45,7 @@ function readGrant(root,secret){
   }catch{return null}finally{if(fd!==undefined)closeSync(fd)}
 }
 const common=g=>({nonce:g.nonce,requestId:g.requestId,textHash:g.textHash})
-const proof=(secret,g,k,...args)=>mac(secret,[DOMAIN+'-'+k+'-v1',g.nonce,g.requestId,g.textHash,...args])
+const proof=(secret,g,k,...args)=>mac(secret,[DOMAIN+'-'+k+'-v1',g.nonce,g.requestId,g.textHash,...(g.receipt?[g.receipt]:[]),...args])
 export function clarificationTtsFrame(secret,g,k,fields={},...args){
   return {kind:KIND+'-'+k,...common(g),...fields,proof:proof(secret,g,k,...args)}
 }
@@ -105,7 +114,16 @@ export function startRootClarificationTtsCarrier(ctx,{root,secret,ownerCurrent,c
     return !!row&&row.id===a.grantId&&JSON.stringify(row.g)===JSON.stringify(a.g)}
   const adapter=createClarificationTts(ctx,{owner,enabled:owns,current:r=>!!active&&live(active)&&
     r.requestId===active.g.requestId&&r.textHash===active.g.textHash,
-    claim:(_owner,r)=>claimClarification(r),digest})
+    // Trusted same private Host signs an exact actual local Task receipt,
+    // not a generated model answer. Only the closed phrase corresponding
+    // to that receipt can be synthesized, after the original peer/current
+    // check. No renderer-provided text and no task content goes to TTS.
+    claim:(_owner,r)=>{
+      const a=active
+      return a?.g.receipt&&live(a)&&r.requestId===a.g.requestId&&r.textHash===a.g.textHash&&validWorkReceipt(a.g.receipt,a.g)
+        ?Object.freeze({requestId:r.requestId,kind:'work_status',text:WORK_SPEECH_TEXT[a.g.receipt.status]})
+        :claimClarification(r)
+    },digest})
   const readyPath=join(root,KIND+'-ready.json'),temp=join(root,KIND+'-ready.next')
   const fileId=p=>{try{const s=lstatSync(p,{bigint:true});return s.isFile()&&s.uid===BigInt(process.getuid())&&s.nlink===1n&&(s.mode&0o777n)===0o600n?identity(s):false}catch(e){return e?.code==='ENOENT'?null:false}}
   function publish(yes){

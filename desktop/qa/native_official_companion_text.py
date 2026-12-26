@@ -24,6 +24,11 @@ CANDIDATE_OFFICIAL_VERSION="0.4.0-alpha.2"
 ALPHA2_SIZE=411627755
 ALPHA2_SHA=("28df15bde7f286eb6874f0d6e4ec0d0f932ba7de4b1fba82553b3241a86729fc4552"
             "c09cbb900308cc45a712fa52a452a60dbbf596581e07eb3d6dee1f536737")
+RC1_OFFICIAL_VERSION="0.4.0-rc.1"
+RC1_SIZE=411660475
+RC1_SHA=("ca9b80f09bf4727821df53fde981f1cbf011757225f8c4b6da32d4bd6abc03386a56bb2d700f6e30a8d"
+         "677b2d9bdf5a26a3e30c487848b3741b6a75ef26ca599")
+
 
 
 # Only the owner's already-registered canonical Desktop launcher. This
@@ -235,6 +240,7 @@ class CompanionHost(Host):
                     state["officialOrdinaryInput"]["connected"]=self._independent_root.available()
                     state["independentRoot"]=True
                     state["independentRootDiagnostic"]=self._independent_root._root_diagnostic
+                    state["independentReadAloudDiagnostic"]=dict(self._independent_root._tts_diagnostic)
                     if self._independent_root.parallel.available():
                         state["independentParallelTasks"]=self._independent_root.parallel.public_briefs_locked()
                     if self._independent_root.schedule is not None:
@@ -364,6 +370,7 @@ def _image_issue(path,version=DEFAULT_OFFICIAL_VERSION):
     """
     if version==DEFAULT_OFFICIAL_VERSION:size,digest=SIZE,SHA
     elif version==CANDIDATE_OFFICIAL_VERSION:size,digest=ALPHA2_SIZE,ALPHA2_SHA
+    elif version==RC1_OFFICIAL_VERSION:size,digest=RC1_SIZE,RC1_SHA
     else:return "version"
     try:
         if not path.is_absolute():return "path"
@@ -423,8 +430,8 @@ def _prepare_paired_native(input_region):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--appimage",required=True,type=Path)
-    p.add_argument("--official-desktop-version",choices=(DEFAULT_OFFICIAL_VERSION,CANDIDATE_OFFICIAL_VERSION),
-        default=DEFAULT_OFFICIAL_VERSION,help="alpha.1 default; alpha.2 full official artifact offline verification only, pairing pending")
+    p.add_argument("--official-desktop-version",choices=(DEFAULT_OFFICIAL_VERSION,CANDIDATE_OFFICIAL_VERSION,RC1_OFFICIAL_VERSION),
+        default=DEFAULT_OFFICIAL_VERSION,help="alpha.1 historical preview; alpha.2 historical asset verification; rc.1 current ordinary candidate")
     p.add_argument("--official-dsh-home",type=Path,help="Existing configured official Home; required for pairing, forbidden in asset-only verification")
     mode=p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--verify-local-assets",action="store_true",
@@ -495,9 +502,9 @@ def main():
         if args.official_dsh_home is not None or args.submit_once or args.existing_official_app_normally_exited:
             return _startup_refused("离线资产核验不接受官配置目录、正式启动或提交任务参数。")
     else:
-        if (args.confirmed_ordinary_chat and args.official_desktop_version!=CANDIDATE_OFFICIAL_VERSION
+        if (args.confirmed_ordinary_chat and args.official_desktop_version!=RC1_OFFICIAL_VERSION
                 or not args.confirmed_ordinary_chat and args.official_desktop_version!=DEFAULT_OFFICIAL_VERSION):
-            return _startup_refused("普通聊天候选需要精确 alpha.2；原 alpha.1 单次诊断仍保留旧入口。")
+            return _startup_refused("普通聊天候选需要精确 rc.1；原 alpha.1 单次诊断及 alpha.2 离线核验保留。")
         if args.official_dsh_home is None:
             return _startup_refused("配对启动需要明确指定同一个已配置的官方目录（--official-dsh-home）。")
         if not args.existing_official_app_normally_exited or (args.confirmed_one_official_voice_preview or args.confirmed_ordinary_chat) and args.submit_once:
@@ -532,8 +539,10 @@ def main():
         print("仅检查本地资产；尚未验证插件安装、官配置、实际原生界面或设备。未启动应用或任务。")
         if args.official_desktop_version==DEFAULT_OFFICIAL_VERSION:
             print("下一步：参见 desktop/qa/README.md 的 P7 安装和启动准备；真正配对仍需本人确认。")
+        elif args.official_desktop_version==CANDIDATE_OFFICIAL_VERSION:
+            print("alpha.2 配对仍关闭，保留原历史资产核验；不会更改或替换 alpha.1。")
         else:
-            print("alpha.2 配对仍关闭，等待完整官方运行时、插件及同任务回执验收；不会更改或替换 alpha.1。")
+            print("rc.1 仅完成官方原始资产核验；普通配对另需现有插件、原配置及本人明确授权。")
         return 0
     # This is the already-configured official Home selected by the owner,
     # not a new official profile. Check metadata only; do not read files.
@@ -658,7 +667,9 @@ def main():
                             visual=present_official_full_desktop(core.assistant,root_model,executable=args.desktop_worker,
                                 sha256=args.desktop_worker_sha256,owner_current=lambda:selected.current() and (core._independent_root is None or core._independent_root._owner_current()),
                                 review_action=lambda app,task,command,policy,current:
-                                  core._independent_root is not None and core._independent_root.review_native_action(app,task,command,policy,current))
+                                  core._independent_root is not None and core._independent_root.review_native_action(app,task,command,policy,current),
+                                authorize_app_launch=lambda app,task,intent,proposal:
+                                  core._independent_root is not None and core._independent_root.authorize_native_app_launch(app,task,intent,proposal))
                             print(json.dumps({"officialVisualProviderReady":official_visual.available(),
                                 "screenOpened":False,"inputOpened":False},separators=(",",":")),flush=True)
                         except Exception:visual=None
@@ -725,15 +736,21 @@ def main():
                 audio_worker.start() # source remains closed until original mic click
             if args.ordinary_voice_diagnostics and core._ordinary_voice is not None:
                 def diagnostic():
-                    last=None
+                    last=last_root=None
                     while not diagnostic_stop.wait(1):
                         try:
                             sample=core._ordinary_voice.diagnostic_history()["current"]
-                            if sample is None:continue
-                            current={k:v for k,v in sample.items() if k not in ("elapsedMs",)}
-                            if current!=last:
-                                print(json.dumps({"ordinaryVoiceDiagnostic":sample},separators=(",",":")),flush=True)
-                                last=current
+                            if sample is not None:
+                                current={k:v for k,v in sample.items() if k not in ("elapsedMs",)}
+                                if current!=last:
+                                    print(json.dumps({"ordinaryVoiceDiagnostic":sample},separators=(",",":")),flush=True)
+                                    last=current
+                            with core.lock:
+                                root=core._independent_root
+                                diag=({"independentRootDiagnostic":root._root_diagnostic,
+                                    "independentReadAloudDiagnostic":dict(root._tts_diagnostic)} if root is not None else None)
+                            if diag is not None and diag!=last_root:
+                                print(json.dumps(diag,separators=(",",":")),flush=True);last_root=diag
                         except Exception:return
                 threading.Thread(target=diagnostic,daemon=True).start()
             with make_server(core) as server:

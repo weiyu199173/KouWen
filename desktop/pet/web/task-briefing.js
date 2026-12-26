@@ -546,14 +546,14 @@
     const labels={
       waiting:preparing?['text-preparing','正在准备答复',['正在准备答复…',false]]:
         ['text-wait','正在处理',['正在处理你的问题…',false]],
-      reply:['text-reply','答复已完成',['答复已完成。',true]],
-      failed:['text-failed','未取得答复',['这次没有取得完整答复，可能已发送。',true]]
+      reply:['text-reply','答复已完成',['答复已完成。',!ordinaryPresentation(s)]],
+      failed:['text-failed','未取得答复',['这次没有取得完整答复，可能已发送。',!ordinaryPresentation(s)]]
     };
     const [status,title,description]=labels[f.status];
     const event=f.status==='waiting'?(preparing||f.events[0]):f.events.at(-1);
     if(ordinaryPresentation(s)&&f.status==='reply'){
       const nav=officialTaskNavigationFact(s,f);
-      return [{...make('dsh',f.taskId,f.revision,status,title,[nav?nav.title+' · 已完成':'DSH 已完成',true]),
+      return [{...make('dsh',f.taskId,f.revision,status,title,[nav?nav.title+' · 已完成':'DSH 已完成',false]),
         turn:f.turn,eventSeq:event.sequence,plainText:true,ordinaryDshCompletion:true,...(nav?{navigationTitle:nav.title}:{})}];
     }
     return [{...make('dsh',f.taskId,f.revision,status,title,description),
@@ -568,7 +568,10 @@
        w.status==='running'&&s.phase!=='thinking'||w.status!=='running'&&!['done','error','stopping'].includes(s.phase))return null;
     const body=boundedReplyPreview(s.detail,ordinaryPresentation(s)&&w.status!=='running');
     if(!body)return null;
-    return {...make('root-work',w.taskId,w.revision,w.status==='running'?'root-work-'+w.stage:'root-work-'+w.status,'',[body,w.status!=='running']),plainText:true};
+    const needsResponse=w.status==='needs_user_verification'||w.status==='running'&&
+      ['confirming','os_consent','select_window','desktop_policy','desktop_policy_modal'].includes(w.stage);
+    return {...make('root-work',w.taskId,w.revision,w.status==='running'?'root-work-'+w.stage:'root-work-'+w.status,'',
+      [body,ordinaryPresentation(s)?needsResponse:w.status!=='running']),plainText:true};
   }
   function rootReplyFact(s){
     const r=s?.independentRootReply,detached=r&&Object.hasOwn(r,'body');
@@ -586,7 +589,7 @@
     if(!body)return null;
     // Conversation request ID is display grouping only; this kind never
     // opens task details or sends stop/navigate/execute commands.
-    return {...make('conversation',r.id,null,'root-'+r.status,'',[body,true]),plainText:true};
+    return {...make('conversation',r.id,null,'root-'+r.status,'',[body,!ordinaryPresentation(s)||r.status==='clarify']),plainText:true};
   }
   function parallelFacts(s){
     const rows=s?.independentParallelTasks;
@@ -597,7 +600,7 @@
          !['active','completed','stopped','unknown'].includes(r.status)||typeof r.available!=='boolean'||
          (r.title!==null&&!safeNaturalNoticeText(r.title))||seen.has(r.taskId))return [];
       seen.add(r.taskId);
-      const done=r.status==='completed',fixed=r.status!=='active';
+      const done=r.status==='completed',fixed=false;
       const title=done&&r.title?r.title:null;
       const summary=done?(title?title+' · 已完成':'DSH 已完成'):
          r.status==='active'?'DSH 独立任务进行中':r.status==='stopped'?'独立任务已撤回，先前操作仍需核对':'独立任务结果未确认';
@@ -699,9 +702,12 @@
       // eight-second budget remains the same; 1/2/3+ waiting cards produce
       // 2/3/4x pace, respectively. Fixed cards never enter this clock.
       const backlog=waiting().length;
-      if(!held&&shown.length===3&&backlog>0&&out.size){
-        const oldest=out.keys().next().value;
-        out.set(oldest,1+Math.min(records.get(oldest).ordinaryReadable?1:3,backlog));
+      if(!held&&backlog>0&&out.size){
+        const oldest=out.keys().next().value,r=records.get(oldest);
+        // On the ordinary rail the native geometry may offer only one or
+        // two safe positions. A newly queued real notice must make the
+        // oldest ordinary transient move on in that case too.
+        if(shown.length===3||r.ordinaryReadable)out.set(oldest,1+Math.min(3,backlog));
       }
       return out;
     }
@@ -738,7 +744,7 @@
       parallelCurrent.clear();
       for(const f of parallelFacts(snapshot)){
         const old=parallelHigh.get(f.taskId), rank=f.turn;
-        if(old&&(rank<old.turn||rank===old.turn&&(f.revision!==old.revision||old.fixed&&!f.fixed||old.fixed&&old.status!==f.status)))continue;
+        if(old&&(rank<old.turn||rank===old.turn&&(f.revision!==old.revision||old.status!=='parallel-active'&&old.status!==f.status)))continue;
         const k=JSON.stringify([identityOf(f),f.turn,'parallel']);parallelCurrent.add(k);
         if(old&&old.key!==k){const r=records.get(old.key);if(r&&!r.fixed)r.closed=true;}
         let r=records.get(k);
@@ -753,12 +759,36 @@
         }else{parallelHigh.set(f.taskId,{...f,key:k});}
         if(!r)continue;
         if(r.status!==f.status||r.navigationTitle!==f.navigationTitle){
-          const changed=r.status!==f.status,pinned=!r.closed&&r.fixed;
-          Object.assign(r,f,{fixed:pinned||f.fixed,closed:changed&&f.fixed?false:r.closed});
+          const changed=r.status!==f.status,terminal=changed&&f.status!=='parallel-active';
+          Object.assign(r,f,{closed:terminal?false:r.closed});
+          // A newly observed terminal deserves its own readable lifetime,
+          // even if its earlier moving progress card has already expired.
+          if(terminal){r.duration=Math.max(ttl,14000);r.left=r.duration;}
         }
         parallelCurrent.add(r.key);parallelHigh.set(f.taskId,{...f,key:r.key});
       }
       for(const r of records.values())if(r.parallelTask&&!r.fixed&&!parallelCurrent.has(r.key))r.closed=true;
+    }
+    function settleOrdinaryPrompts(s){
+      if(!ordinaryPresentation(s)||s.independentRoot!==true)return;
+      const direct=rootReplyFact(s),work=rootWorkFact(s),d=s.independentRootDiagnostic;
+      // A new original Root submit sets model_waiting only AFTER native
+      // Host admission of a complete user input. Partial ASR, an empty
+      // poll, focus, typing or a button press is not that observation.
+      const acceptedInput=!direct&&d==='model_waiting'&&s.phase==='thinking'&&
+        (isId(s.localReplyId,ID24)||textFact(s)?.status==='waiting');
+      const acceptedDsh=!direct&&['proposal_delegate','proposal_continue','proposal_revise','proposal_independent'].includes(d)&&!!textFact(s)?.events;
+      for(const r of records.values()){
+        if(!r.ordinaryReadable||!r.fixed||r.closed)continue;
+        if(r.kind==='conversation'&&r.status==='root-clarify'&&
+           (direct&&direct.taskId!==r.taskId||!direct&&(acceptedInput||acceptedDsh||work))){
+          // Display only; the Root itself retires its exact read-aloud on
+          // accepted input. Never synthesize X, Stop, approval or task ack.
+          r.closed=true;
+        }
+        if(r.kind==='root-work'&&(!work||work.taskId!==r.taskId||work.revision!==r.revision))
+          r.closed=true;
+      }
     }
     function ingest(snapshot,meta,now=performance.now()){
       if(!meta||typeof meta.scope!=='string'||!meta.scope||meta.scope.length>128||
@@ -767,6 +797,7 @@
       highest=meta.sequence;
       if(scope!==meta.scope){clear();scope=meta.scope;}
       ingestParallel(snapshot);
+      settleOrdinaryPrompts(snapshot);
       const facts=projectFacts(snapshot).map(f=>ordinaryPresentation(snapshot)&&f.plainText===true?
         {...f,ordinaryReadable:true}:f), fact=facts.at(-1);
       if(!fact){currentKey=currentGroup=null;fill();return true;}
@@ -850,8 +881,20 @@
         // restart its animation or revive an expired/dismissed temporary
         // message. A genuinely new fixed event still deserves notification.
         // An already-open fixed card stays pinned through ordinary progress.
-        const pinned=!r.closed&&r.fixed, closed=r.closed&&!fact.fixed;
-        Object.assign(r,fact,{fixed:pinned||fact.fixed,closed});
+        if(fact.ordinaryReadable&&r.kind==='root-work'){
+          // Root's exact present stage determines whether a response is
+          // actually needed; a previous confirmation cannot pin the next
+          // observation. Terminal/consent changes get one new lifetime.
+          const terminal=!fact.status.startsWith('root-work-')?false:
+            ['root-work-completed','root-work-empty','root-work-not_admitted','root-work-unknown','root-work-needs_user_verification','root-work-withdrawn'].includes(fact.status);
+          const fresh=terminal||fact.fixed||r.fixed&&!fact.fixed;
+          const closed=fresh?false:r.closed;
+          Object.assign(r,fact,{fixed:fact.fixed,closed});
+          if(fresh){r.duration=Math.max(ttl,14000);r.left=r.duration;}
+        }else{
+          const pinned=!r.closed&&r.fixed, closed=r.closed&&!fact.fixed;
+          Object.assign(r,fact,{fixed:pinned||fact.fixed,closed});
+        }
       }
       fill();return true;
     }
@@ -944,7 +987,7 @@
       if(groupOf(r)!==null){
         const group=groupOf(r), seq=(streamHeads.get(group)||r.eventSeq)+1;
         const event={...r,eventSeq:seq,status:'revoked',title:r.team&&r.teamSource!==voiceTeamSource?'本机已撤回团队委托':'DSH 委托已撤销',
-          summary:'本机已撤销此委托；先前送达的请求或操作仍需核对。',fixed:true,closed:false,left:ttl};
+          summary:'本机已撤销此委托；先前送达的请求或操作仍需核对。',fixed:!r.ordinaryReadable,closed:false,left:r.ordinaryReadable?Math.max(ttl,14000):ttl};
         delete event.childId;delete event.teamTaskId;delete event.teamTaskRevision;
         event.key=keyOf(event);
         if(records.has(event.key))return false;
@@ -954,7 +997,7 @@
       }
       r.status='revoked';r.summary='本机已撤销此委托；先前送达的请求或操作仍需核对。';
       if(r.turn!==undefined)r.title='DSH 委托已撤销';
-      r.fixed=true;r.closed=false;r.left=ttl;
+      r.fixed=!r.ordinaryReadable;r.closed=false;r.left=r.ordinaryReadable?Math.max(ttl,14000):ttl;
       if(currentKey===key)currentKey=null;
       // Do not allow a stale later poll to resurrect this exact revision.
       fill();return true;

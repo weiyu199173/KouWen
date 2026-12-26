@@ -105,6 +105,8 @@ class RootIntent:
     share_task: bool = False
     public_web: bool = False
     visual: bool = False
+    app_launch_available: bool = False
+    voice_reply: bool = False
     schedule_clock: tuple | None = None
     history_omitted: bool = False
     observed_unknown_goal: str | None = field(default=None,repr=False)
@@ -117,7 +119,7 @@ class RootIntent:
     def __post_init__(self):
         if (type(self.request_id) is not str or not _INPUT_ID.fullmatch(self.request_id)
                 or not _text(self.text) or type(self.history) is not tuple
-                or type(self.share_task) is not bool or type(self.public_web) is not bool or type(self.visual) is not bool or type(self.history_omitted) is not bool or type(self.separate_backend) is not bool):
+                or type(self.share_task) is not bool or type(self.public_web) is not bool or type(self.visual) is not bool or type(self.app_launch_available) is not bool or type(self.voice_reply) is not bool or self.app_launch_available and not self.visual or type(self.history_omitted) is not bool or type(self.separate_backend) is not bool):
             raise ValueError("invalid root input")
         if (type(self.parallel_tasks) is not tuple or any(type(x) is not tuple or len(x)!=3 or
               type(x[0]) is not str or re.fullmatch(r"p[1-9][0-9]*",x[0]) is None or
@@ -169,6 +171,8 @@ class RootIntent:
                         "task": task,
                         **({"parallelTasks":[{"target":name,"goal":t.goal,"state":status} for name,t,status in self.parallel_tasks]} if self.parallel_tasks else {}),
                         **({"capabilities":{"publicWeb":self.public_web,"visual":self.visual}} if self.public_web or self.visual or self.visual_state is not None else {}),
+                        **({"appLaunch":True} if self.app_launch_available else {}),
+                        **({"voiceReply":True} if self.voice_reply else {}),
                         **({"visualState":self.visual_state} if self.visual_state is not None else {}),
                         **({"schedule":{"nowUtc":self.schedule_clock[0],"timeZone":self.schedule_clock[1]}} if self.schedule_clock is not None else {})},
         }
@@ -194,10 +198,13 @@ class RootIntent:
         structured_schedule=kind=="schedule" and set(data)=={"kind","title","goal","timing","target"}
         if kind not in _FIELDS:
             return None,"proposal_kind"
-        if set(data) != _FIELDS[kind] and not structured_schedule:
+        app_launch=kind=="visual" and set(data)=={"kind","goal","appLaunch"}
+        if app_launch and (data["appLaunch"] is not True or not self.app_launch_available):
+            return None,"proposal_visual_unavailable"
+        if set(data) != _FIELDS[kind] and not structured_schedule and not app_launch:
             return None,"proposal_fields"
         if any(not _text(v, limit=ROOT_PAYLOAD_BYTES if k == "message" else 8000)
-               for k, v in data.items() if k != "kind" and not (structured_schedule and k in ("timing","target"))):
+               for k, v in data.items() if k != "kind" and not (app_launch and k=="appLaunch") and not (structured_schedule and k in ("timing","target"))):
             return None,"proposal_value"
         target=data.get("target")
         if kind in ("stop_parallel","continue_parallel","revise_parallel"):
@@ -243,7 +250,7 @@ class RootIntent:
             return None,"proposal_memory_literal"
         return RootProposal(
             origin=self, kind=kind, message=data.get("message"),
-            goal=data.get("goal"), query=data.get("query"), fact=data.get("fact"), title=data.get("title"), at=data.get("at"),schedule_timing=schedule_timing,schedule_target=schedule_target,target=target if kind in ("stop_parallel","continue_parallel","revise_parallel") else None,
+            goal=data.get("goal"), query=data.get("query"), fact=data.get("fact"), title=data.get("title"), at=data.get("at"),schedule_timing=schedule_timing,schedule_target=schedule_target,target=target if kind in ("stop_parallel","continue_parallel","revise_parallel") else None,app_launch=app_launch,
         ),None
 
 
@@ -261,3 +268,4 @@ class RootProposal:
     schedule_timing: str | None = field(default=None,repr=False)
     schedule_target: str | None = field(default=None,repr=False)
     target: str | None = field(default=None,repr=False)
+    app_launch: bool = False

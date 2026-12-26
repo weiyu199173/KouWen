@@ -2218,6 +2218,7 @@ class Host:
         self.phase, self.detail = "thinking", "正在等待 DSH 文字建议，可撤回本轮显示。"
 
         serial = self._native_text_serial
+        speech_job=root_dispatch.job if root_dispatch is not None else None
 
         def owner_current(*,live_voice=True):
             return (not self._closing and not turn.revoked and self._local_reply is turn
@@ -2285,6 +2286,13 @@ class Host:
                         turn.official_session=gateway.accepted_session(owner,task.task_id,task.revision,turn.id)
                 brief[3].append(stage)
                 self._persist_task_history_locked()
+                if stage=="sdk_received" and speech_job is not None and turn.official_session is not None:
+                    root=getattr(self,"_independent_root",None)
+                    if root is not None:
+                        t,r,obs=task,turn,self._task_history_ticket
+                        root._read_dsh_fact_locked(speech_job,t,obs,"dsh_received",
+                            lambda:self._local_reply is r and self._task_matches(t) and not r.revoked and
+                            self._task_history_ticket is obs and r.official_session is not None)
 
         def team_progress(observation):
             with self.lock:
@@ -2301,7 +2309,7 @@ class Host:
 
         if type(gateway) is OfficialOrdinaryLink and root_dispatch is not None and self._dsh_text_only:
             def active_amend(dispatch):
-                nonlocal task,turn,serial,ordinary_voice,normal_voice,voice_current
+                nonlocal task,turn,serial,ordinary_voice,normal_voice,voice_current,speech_job
                 root=getattr(self,"_independent_root",None)
                 if (root is None or not self._task_matches(task) or self._local_reply is not turn
                     or not current() or not gateway.amendable(task,turn.id)
@@ -2311,7 +2319,7 @@ class Host:
                 new_turn=_LocalReply(dsh=True)
                 old_task,old_turn=task,turn
                 def transition(mode):
-                    nonlocal task,turn,serial,ordinary_voice,normal_voice,voice_current
+                    nonlocal task,turn,serial,ordinary_voice,normal_voice,voice_current,speech_job
                     if (self._local_reply is not old_turn or old_turn.revoked or not self._task_matches(old_task)
                         or not dispatch.epoch_current() or not current()
                         or not delegation.text_allow_followup(profile,old_task,expected_chat_epoch=job.epoch)):
@@ -2327,6 +2335,7 @@ class Host:
                     old_turn.revoked=True
                     task=new_task;turn=new_turn;turn.send_admitted=True
                     self._dsh_task=task;self._local_reply=turn;self._dsh_completed=None;self._dsh_paused=False
+                    speech_job=job
                     ordinary_voice=job.voice;normal_voice=ordinary_voice is not None
                     voice_current=ordinary_voice.current if normal_voice else None
                     self._native_text_serial+=1;serial=self._native_text_serial
@@ -2439,6 +2448,15 @@ class Host:
                         self._dsh_scope_proposal=_DesktopScopeProposal(task,profile,proposal_selection,turn,proposal_serial,requested_need)
                         label='看屏' if requested_need=='observe' else '电脑操作'
                         self.detail='DSH 本机演练提出核对'+label+'范围的请求；尚未授权、读屏或执行。\n'+self.detail
+                if valid and speech_job is not None and self._dsh_text_only:
+                    root=getattr(self,"_independent_root",None)
+                    if root is not None:
+                        t,r,obs=task,turn,self._task_history_ticket
+                        code="dsh_result" if answer and r.official_session is not None else "dsh_unconfirmed" if not answer else None
+                        if code is not None:
+                            root._read_dsh_fact_locked(speech_job,t,obs,code,
+                                lambda:self._task_matches(t) and not r.revoked and self._task_history_ticket is obs and
+                                (self._dsh_completed is t if code=="dsh_result" else self.phase=="error"))
                 observe("discarded" if not valid else "accepted" if answer else "failed")
                 if valid and self._continuous_voice is not None and self._continuous_voice.natural_voice:
                     self._continuous_voice.natural_completed(task,bool(answer))

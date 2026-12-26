@@ -106,6 +106,8 @@ class IndependentRootOwner:
         self.active=self._dispatch=None
         self._last_reply=None
         self._clarification_tts=None;self._clarification_reading=None
+        self._tts_diagnostic={"stage":"idle","status":"none","release":"not_started"}
+        self._last_root_input_id=None
         self._dispatch_used=False
         self._last_voice=None
         self._closed=False
@@ -173,51 +175,86 @@ class IndependentRootOwner:
 
     def _read_clarification_locked(self,job,proposal):
         last=self._last_reply
-        bound=self._clarification_tts
-        if (bound is None or type(proposal) is not RootProposal or proposal.origin is not job.intent
-                or proposal.kind!="clarify" or type(proposal.message) is not str or not proposal.message.strip()
-                or last is None or last[:3]!=(job.turn.id,"clarify",proposal.message)
+        if (type(proposal) is not RootProposal or proposal.origin is not job.intent
+                or proposal.kind not in ("clarify","reply") or type(proposal.message) is not str or not proposal.message.strip()
+                or last is None or last[:3]!=(job.turn.id,proposal.kind,proposal.message)
                 or not self._owner_current()):return
+        if proposal.kind=="reply" and (job.voice is None or not job.intent.voice_reply or len(proposal.message)>180):
+            self._tts_diagnostic={"stage":"not_requested","status":"text_only","release":"not_started"};return
+        def fact():
+            if self._last_reply is not last:return False
+            # Exact accepted direct reply committed original recent + epoch.
+            try:
+                with delegation._db(self.profile) as (db,_,__):
+                    return db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()==(job.epoch+1,)
+            except (ValueError,OSError,sqlite3.Error):return False
+        self._read_aloud_locked(job,proposal.message,job.intent.request_id,fact)
+
+    def _read_work_receipt_locked(self,job,task,code,current_fact):
+        from .official_clarification_tts import WORK_SPEECH_TEXT
+        if (type(job) is not _RootTurn or job.voice is None or not job.intent.voice_reply
+                or type(task) is not delegation.Delegation or code not in WORK_SPEECH_TEXT or not callable(current_fact)
+                or self._last_root_input_id!=job.turn.id or not self._owner_current()):return
         try:
-            if bound[0].available() is not True:return
+            if current_fact() is not True:return
+        except Exception:return
+        receipt=dict(rootRequestId=job.intent.request_id,taskId=task.task_id,revision=task.revision,status=code)
+        self._read_aloud_locked(job,WORK_SPEECH_TEXT[code],secrets.token_hex(12),current_fact,receipt=receipt)
+
+    def _read_aloud_locked(self,job,message,request_id,fact,*,receipt=None):
+        bound=self._clarification_tts
+        if bound is None:
+            self._tts_diagnostic={"stage":"not_configured","status":"not_admitted","release":"not_started"};return
+        try:
+            if bound[0].available() is not True:
+                self._tts_diagnostic={"stage":"provider_unavailable","status":"not_admitted","release":"not_started"};return
         except Exception:return
         old=self._clarification_reading
         if old is not None:
             old["stop"].set()
-            # Never overlap or automatically retry an output that has not
-            # positively ended. The new question remains complete text.
+            # Never overlap or automatically retry an output with unknown
+            # release. The new accepted full text/status remains visible.
             if old["thread"].is_alive():return
-        reading={"replyId":job.turn.id,"requestId":job.intent.request_id,"message":proposal.message,
+        self._tts_diagnostic={"stage":"preparing","status":"pending","release":"not_started"}
+        reading={"replyId":job.turn.id,"requestId":request_id,"message":message,
                  "stop":threading.Event(),"stage":"preparing"}
         link,controller=bound;h=self.host
         def current():
             with h.lock:
                 if (self._clarification_reading is not reading or reading["stop"].is_set()
-                        or not self._owner_current() or self._last_reply is not last or self._clarification_tts is not bound
+                        or not self._owner_current() or self._last_root_input_id!=job.turn.id or self._clarification_tts is not bound
                         or not dsh_project.matches(self.path,self.project,job.stamp)):return False
-                # The exact accepted _append_recent_turn already advanced
-                # the original chat epoch once. A later actual mutation (e.g.
-                # Forget, a new input or profile change) must veto old audio.
-                try:
-                    with delegation._db(self.profile) as (db,_,__):
-                        return db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()==(job.epoch+1,)
-                except (ValueError,OSError,sqlite3.Error):return False
+                try:return fact() is True
+                except Exception:return False
         def progress(stage):
             if stage!="pcm_submitted":return
             with h.lock:
-                if self._clarification_reading is reading and not reading["stop"].is_set():
-                    reading["stage"]="pcm_submitted"
+                if self._clarification_reading is reading and not reading["stop"].is_set():reading["stage"]="pcm_submitted"
+        def diagnostic(stage):
+            with h.lock:
+                if self._clarification_reading is not reading:return
+                if stage in ("not_admitted","withdrawn","unknown","stream_ended"):self._tts_diagnostic["status"]=stage
+                elif stage=="output_release_unknown":self._tts_diagnostic["release"]="unknown"
+                elif stage in ("local_admitted","peer_verified","preparing","sink_starting","sink_started","pcm_submitted","speaker_drained"):
+                    self._tts_diagnostic["stage"]=stage
+                    if stage=="sink_started":self._tts_diagnostic["release"]="pending"
+                    if stage=="speaker_drained":self._tts_diagnostic["release"]="known"
         def worker():
             try:
-                link.run(reading["requestId"],reading["message"],current,reading["stop"],controller,progress=progress)
-            except Exception:pass  # actual accepted text remains visible
+                options={"progress":progress,"diagnostic":diagnostic}
+                if receipt is not None:options["receipt"]=receipt
+                result=link.run(reading["requestId"],reading["message"],current,reading["stop"],controller,**options)
+                if type(result) is dict and result.get("status") in ("not_admitted","withdrawn","unknown","stream_ended"):diagnostic(result["status"])
+            except Exception:diagnostic("unknown")
             finally:
                 with h.lock:
                     if self._clarification_reading is reading:self._clarification_reading=None
-        reading["thread"]=threading.Thread(target=worker,name="kw-original-clarification-read-aloud",daemon=True)
+        reading["thread"]=threading.Thread(target=worker,name="kw-original-accepted-read-aloud",daemon=True)
         self._clarification_reading=reading
         try:reading["thread"].start()
-        except Exception:self._clarification_reading=None
+        except Exception:
+            self._clarification_reading=None
+            self._tts_diagnostic={"stage":"local_start_failed","status":"unknown","release":"not_started"}
 
     def clarification_view(self):
         reading=self._clarification_reading
@@ -293,6 +330,18 @@ class IndependentRootOwner:
         self.visual.close()
         return True
 
+    def authorize_native_app_launch(self,app,task,intent,proposal):
+        # The explicitly selected Root proposal is only a candidate. Only
+        # the original current Task and locally authorized owner can expose
+        # the restricted registered catalogue. No launch from generic visual.
+        with self.host.lock:
+            w=self.work
+            return (app is self.profile and w is not None and w.task is task and w.kind=="visual"
+                and w.job.intent is intent and w.proposal is proposal and type(intent) is RootIntent
+                and type(proposal) is RootProposal and proposal.origin is intent and proposal.kind=="visual"
+                and intent.app_launch_available is True and proposal.app_launch is True
+                and proposal.goal==task.goal and self._work_current_locked(w))
+
     def review_native_action(self,app,task,command,policy,current):
         # The actual locally accepted original Task under one native
         # desktop permission, not a grant supplied by renderer/model.
@@ -312,9 +361,12 @@ class IndependentRootOwner:
                       all(re.fullmatch(r"-?[0-9]+",p) for p in parts[1:]))
         with self.host.lock:
             w=self.work
+            app_open=(type(command) is str and re.fullmatch(r'open "[A-Za-z0-9][A-Za-z0-9._-]*\.desktop"',command) is not None
+                and w is not None and self.authorize_native_app_launch(app,task,w.job.intent,w.proposal))
+            if type(command) is str and command.split()[:1]==["open"] and not app_open:return False
             return (app is self.profile and w is not None and w.task is task and w.kind=="visual"
                     and w.proposal.origin is w.job.intent and w.proposal.kind=="visual"
-                    and type(policy) is DesktopPolicySample and (not policy.focus_masked or pointer_only)
+                    and type(policy) is DesktopPolicySample and (not policy.focus_masked or pointer_only or app_open)
                     and self.desktop_permission_state()["operation_active"] is True
                     and self._work_current_locked(w) and current() is True)
 
@@ -399,8 +451,12 @@ class IndependentRootOwner:
                     # Delegation object or permission to continue/redo it.
                     unknown_goal=previous.goal
             visual,visual_state,recovery=self._visual_selection(physical_fence)
+            app_launch=False
+            if visual:
+                try:app_launch=self.visual.app_launch_available() is True
+                except Exception:pass
             intent=RootIntent(turn.id,text,history=rows,task=selected,task_state=state,share_task=selected is not None,
-                public_web=self._available_capability("web"),visual=visual,visual_state=visual_state,parallel_tasks=self.parallel.snapshot() if self.share_task and self.parallel.available() else (),
+                public_web=self._available_capability("web"),visual=visual,app_launch_available=app_launch,voice_reply=voice is not None,visual_state=visual_state,parallel_tasks=self.parallel.snapshot() if self.share_task and self.parallel.available() else (),
                 schedule_clock=self.schedule.clock() if self.schedule is not None else None,history_omitted=history_omitted,observed_unknown_goal=unknown_goal,separate_backend=physical_fence is not None)
             job=_RootTurn(intent,turn,self.profile,epoch,stamp,previous,voice,explicit_new,visual_recovery=recovery,detached_backend=detached)
         except (ValueError,OSError,sqlite3.Error,TypeError):return False
@@ -409,6 +465,8 @@ class IndependentRootOwner:
         if voice is not None:self._last_voice=order
         self._stop_clarification_locked()
         self._last_reply=None
+        self._last_root_input_id=job.turn.id
+        self._tts_diagnostic={"stage":"awaiting_reply","status":"none","release":"not_started"}
         self._root_diagnostic="model_waiting"
         self.active=job
         if job.detached_backend is None:
@@ -548,7 +606,7 @@ class IndependentRootOwner:
             self._publish_blocked_locked(job,self._blocked_message(job,proposal));return
         if proposal.kind in ("reply","clarify") and self._publish_locked(job,proposal):
             self._last_reply=(job.turn.id,proposal.kind,proposal.message,"local_chat","detached")
-            if proposal.kind=="clarify":self._read_clarification_locked(job,proposal)
+            self._read_clarification_locked(job,proposal)
             return
         if proposal.kind=="stop_candidate" and h._task_matches(job.previous) and h._local_reply is job.detached_backend:
             if job.voice is not None and not job.voice.claim():
@@ -563,6 +621,24 @@ class IndependentRootOwner:
         # A distinct requested objective is never smuggled into this same
         # official Session. Top-level parallel dispatch has separate authority.
         self._publish_blocked_locked(job,"当前DSH委托没有接纳另一个独立目标或修订；没有替换成旧任务，也未自动重试。")
+
+    def _read_dsh_fact_locked(self,job,task,ticket,code,current):
+        if type(ticket) is not task_history.Observation or ticket.task is not task or code not in ("dsh_received","dsh_result","dsh_unconfirmed"):return
+        def fact():
+            if current() is not True:return False
+            try:
+                with delegation._db(self.profile) as (db,_,__):
+                    if not task_history._same_profile(self.profile,ticket) or task_history._epoch(db,ticket.scope)!=ticket.epoch:return False
+                    row=task_history._row(db,ticket)
+                    if row is None:return False
+                    status,raw_events,_=row
+                    events=json.loads(raw_events)
+                    if not task_history._valid_events(events):return False
+                    if code=="dsh_received":return status=="observing" and "sdk_received" in events
+                    if code=="dsh_result":return status=="reply" and "sdk_received" in events
+                    return status=="failed"
+            except (ValueError,OSError,sqlite3.Error):return False
+        self._read_work_receipt_locked(job,task,code,fact)
 
     def _liveness(self,task_id,revision):
         h=self.host
@@ -758,7 +834,16 @@ class IndependentRootOwner:
                             no_submit=visual_progress.no_submit_checkpoint_in(self.profile,db,w.task)
                         if no_submit:
                             status="not_admitted";evidence["no_input_submitted"]=True
-                            detail=(setup_feedback or "操作前的画面或目标核对未通过。")+"本轮没有发送键鼠输入。"+native_release_hint+"不会自动重试。"
+                            # The precise fixed rejection stage remains in
+                            # desktop_diagnostic and evidence. The visible
+                            # brief is a simple true no-effect statement.
+                            if r.admission_reason in ("app_selection_unavailable","app_registration_changed"):
+                                detail="还没打开，我没能确认对应的已安装应用。"
+                            elif r.admission_reason in ("protected_or_invalid_target","keyboard_focus_unavailable","keyboard_focus_protected","pointer_protected_target","pointer_protected_drag","review_target_changed","local_review_denied","root_review_denied"):
+                                detail="这次还没完成，我没能找到可操作的入口。"
+                            else:detail="这次还没有执行电脑操作。"
+                            if r.permission_retained and self.desktop_permission_state()["permission_active"]:detail+="桌面共享仍开启。"
+
                         else:
                             status="unknown";detail="本轮未取得可核实的完整输入回执。"+native_release_hint+"不会自动重试。"
                     elif released and r.status=="needs_user_verification" and r.readback_changed and r.model_done:
@@ -802,7 +887,8 @@ class IndependentRootOwner:
                             ("本次已停止，资源已确认释放；先前实际结果仍需核对。" if known else
                              "本次已阻断继续操作，先前结果或资源释放仍需核对。"));h._reply_source="local_chat_cancelled"
                     return
-                if not task_history.finish_capability(self.profile,w.ticket,status,evidence):
+                saved=task_history.finish_capability(self.profile,w.ticket,status,evidence)
+                if not saved:
                     status="unknown";released=False;detail="结果已返回但本机回执未能保存，请先核对。"+native_release_hint+"不会自动重试。"
                 self._root_diagnostic=w.kind+"_"+status
                 w.status,w.released,w.detail=status,released,detail
@@ -823,6 +909,15 @@ class IndependentRootOwner:
                                     and db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()==(w.job.epoch,)):
                                 _append_recent_turn(db,w.job.epoch,w.job.intent.text,detail,retain_full=True)
                     except (ValueError,OSError,sqlite3.Error):pass
+                if saved and w.job.voice is not None:
+                    code=({"completed":"web_result","empty":"web_empty","not_admitted":"web_empty","unknown":"web_empty"}.get(status) if w.kind=="web" else
+                          {"completed":"visual_observed","needs_user_verification":"visual_review","not_admitted":"visual_no_input","unknown":"visual_unknown"}.get(status))
+                    if code is not None:
+                        def fact():
+                            exact=task_history.capability_receipt(self.profile,w.ticket)
+                            return ((self.readonly_work if w.detached_read else self.work) is w and w.status==status and not w.revoked and
+                              type(exact) is dict and exact.get("status")==status and exact.get("evidence")==evidence)
+                        self._read_work_receipt_locked(w.job,w.task,code,fact)
             finally:
                 if h._local_reply is w.job.turn:h._local_reply=None
                 self.active=None
@@ -914,7 +1009,7 @@ class IndependentRootOwner:
                             h.phase="done";h.detail=proposal.message
                             h._reply_source="local_chat" if proposal.kind=="reply" else "local_clarification"
                             self._last_reply=(job.turn.id,proposal.kind,proposal.message,h._reply_source)
-                            if proposal.kind=="clarify":self._read_clarification_locked(job,proposal)
+                            self._read_clarification_locked(job,proposal)
                             self._root_diagnostic="reply_published"
                             return
                         from .root_memory import KINDS as MEMORY_KINDS

@@ -199,6 +199,24 @@ class RootCapabilityHost(RootHost):
         root.web=SimpleNamespace(web_available=lambda:True,web_lookup=web)
         root.visual=SimpleNamespace(available=lambda:True,run=visual)
 
+    def test_actual_scoped_app_open_candidate_does_not_turn_generic_visual_into_app_authority(self):
+        root=self.h._independent_root
+        root.visual.app_launch_available=lambda:True
+        from desktop.dsh_visual.gnome_live import SelectedWindowResult
+        from .root_intent import RootProposal
+        observed=[]
+        def actual(app,task,stop,*,progress):
+            w=root.work
+            verdict=root.authorize_native_app_launch(app,task,w.job.intent,w.proposal)
+            observed.append(verdict)
+            alien=RootProposal(w.job.intent,"visual",goal=w.proposal.goal,app_launch=True)
+            self.assertFalse(root.authorize_native_app_launch(app,task,w.job.intent,alien))
+            return SelectedWindowResult(task.task_id,task.revision,"needs_user_verification",True,False,(),True,True)
+        root.visual.run=actual
+        self.command("fictional explicit application launch",dict(kind="visual",goal="fictional installed app",appLaunch=True))
+        self.assertEqual(observed,[True]);self.assertIs(root.work.proposal.app_launch,True)
+        self.command("fictional generic observation",dict(kind="visual",goal="fictional view"))
+        self.assertEqual(observed,[True,False]);self.assertIs(root.work.proposal.app_launch,False)
     def test_web_visual_and_explicit_dsh_are_one_original_task_authority(self):
         self.command("look up fictional public topic",dict(kind="web_lookup",query="fictional public topic"))
         w=self.h._independent_root.work

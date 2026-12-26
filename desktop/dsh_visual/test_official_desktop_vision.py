@@ -41,6 +41,42 @@ process.stdout.write('exact full desktop wire accepted');'''
         self.assertEqual(r.stdout,b'exact full desktop wire accepted')
         with self.assertRaises(NativeUnavailable):_body('fictional',png,dict(facts,width=1280),history)
 
+    def test_no_input_correction_has_only_fixed_receipt_reason_in_signed_body(self):
+        png=image(size=(50,40));facts=dict(width=50,height=40,ordinal=3,after_action=False,review_refusal='keyboard_focus_unavailable')
+        payload=_body('fictional open visible app',png,facts,()).decode();c=json.loads(json.loads(payload)['messages'][1]['content'][0]['text'])
+        self.assertEqual(c['history'],[]);self.assertEqual(c['reviewRefusal'],'keyboard_focus_unavailable')
+        with self.assertRaises(NativeUnavailable):_body('fictional',png,dict(facts,review_refusal='arbitrary private text'),())
+        if not shutil.which('node'):self.skipTest('Node unavailable')
+        module=(Path(__file__).resolve().parents[2]/'packages/dsh-ordinary/root-desktop-visual-carrier.mjs').as_uri()
+        script=f"""import {{verifyDesktopVisionBody}} from {json.dumps(module)};
+import fs from 'node:fs';import {{createHash}} from 'node:crypto';
+const d=JSON.parse(fs.readFileSync(0,'utf8'));
+if(!verifyDesktopVisionBody(d.body,d.grant))process.exit(2);
+if(verifyDesktopVisionBody(d.body,{{...d.grant,ordinal:1}}))process.exit(3);
+const msg=JSON.parse(d.body);const user=JSON.parse(msg.messages[1].content[0].text);user.reviewRefusal='raw';
+msg.messages[1].content[0].text=JSON.stringify(user);const bad=JSON.stringify(msg);
+if(verifyDesktopVisionBody(bad,{{...d.grant,bodyHash:createHash('sha256').update(bad).digest('hex')}}))process.exit(4);"""
+        g=dict(goalHash=_digest('fictional open visible app'),ordinal=2,frameOrdinal=3,bodyHash=_digest(payload))
+        subprocess.run(['node','--input-type=module','-e',script],input=_json(dict(body=payload,grant=g)),check=True)
+
+    def test_registered_app_catalog_signed_exact_and_no_path_args_or_unapproved_fields(self):
+        png=image(size=(50,40));apps=({'id':'fictional-viewer.desktop','name':'Fictional Viewer','categories':['Utility','Viewer']},)
+        facts=dict(width=50,height=40,ordinal=1,after_action=False,available_apps=apps)
+        payload=_body('fictional registered app goal',png,facts,()).decode();content=json.loads(json.loads(payload)['messages'][1]['content'][0]['text'])
+        self.assertEqual(content['availableApps'],list(apps))
+        for bad in ({**apps[0],'id':'/bin/sh'},{**apps[0],'args':['--flag']},{**apps[0],'name':'Password manager'}):
+            with self.assertRaises(NativeUnavailable):_body('fictional',png,dict(facts,available_apps=(bad,)),())
+        if not shutil.which('node'):self.skipTest('Node unavailable')
+        module=(Path(__file__).resolve().parents[2]/'packages/dsh-ordinary/root-desktop-visual-carrier.mjs').as_uri()
+        script=f"""import {{verifyDesktopVisionBody}} from {json.dumps(module)};
+import fs from 'node:fs';import {{createHash}} from 'node:crypto';
+const d=JSON.parse(fs.readFileSync(0,'utf8'));if(!verifyDesktopVisionBody(d.body,d.grant))process.exit(2);
+const msg=JSON.parse(d.body);const user=JSON.parse(msg.messages[1].content[0].text);user.availableApps[0].args=['--flag'];
+msg.messages[1].content[0].text=JSON.stringify(user);const bad=JSON.stringify(msg);
+if(verifyDesktopVisionBody(bad,{{...d.grant,bodyHash:createHash('sha256').update(bad).digest('hex')}}))process.exit(3);"""
+        g=dict(goalHash=_digest('fictional registered app goal'),ordinal=1,frameOrdinal=1,bodyHash=_digest(payload))
+        subprocess.run(['node','--input-type=module','-e',script],input=_json(dict(body=payload,grant=g)),check=True)
+
     def test_history_has_no_fixed_count_and_preserves_complete_latest_receipt(self):
         png=image();facts=dict(width=1920,height=1080,ordinal=300,after_action=True)
         short=tuple({'state':'readback_verified','command':f'click {100+i} 100'} for i in range(25))+({'state':'submitted','command':'press ctrl+tab'},)

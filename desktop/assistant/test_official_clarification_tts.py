@@ -31,7 +31,7 @@ class OfficialClarificationTtsTest(unittest.TestCase):
             proof=_mac(self.secret,[_DOMAIN+'-ready-v1',self.root.name,True]))));ready.chmod(0o600)
         self.text='虚构问题，请问哪一个？';self.request='b'*24;self.stop=threading.Event();self.stop_after_pcm=False;self.known_output=True
         self.foreign=False;self.bad_pcm=False;self.voice='tide';self.sent=[];self.gate_events=[];self.token=object();self.output=None
-        self.open=False;self.progress=[];self.user_current=True;self.retire_during_prepare=False;self.gate_denied=False
+        self.open=False;self.progress=[];self.diag=[];self.work_receipt=None;self.user_current=True;self.retire_during_prepare=False;self.gate_denied=False
         def factory():self.output=Output(self);return self.output
         def gate_begin():
             self.gate_events.append('gate_begin')
@@ -47,8 +47,9 @@ class OfficialClarificationTtsTest(unittest.TestCase):
             def __init__(self,g):
                 self.g=g;self.closed=False;self.buf=bytearray()
                 fields=[v for k,v in g.items() if k!='mac']
-                outer.assertEqual(g['mac'],_mac(outer.secret,[_DOMAIN+'-grant-v1',*fields]))
-                outer.assertEqual(set(g),{'kind','nonce','requestId','textHash','mac'})
+                outer.assertEqual(g['mac'],_mac(outer.secret,[_DOMAIN+('-work-grant-v1' if outer.work_receipt else '-grant-v1'),*fields]))
+                outer.assertEqual(set(g),{'kind','nonce','requestId','textHash','mac'}|({'receipt'} if outer.work_receipt else set()))
+                if outer.work_receipt:outer.assertEqual(g['receipt'],outer.work_receipt)
                 outer.assertEqual(g['textHash'],_hash(outer.text.encode()))
                 self.push(_frame(outer.secret,g,'local-ready'))
             def push(self,row,pcm=b''):self.buf.extend(_json(row)+b'\n'+pcm)
@@ -86,7 +87,7 @@ class OfficialClarificationTtsTest(unittest.TestCase):
         self.enterContext(patch('desktop.assistant.official_clarification_tts.socket.socket',side_effect=lambda *_:Listener()))
         self.link=OfficialClarificationTtsLink(self.model,output_factory=factory)
     def run_link(self):
-        return self.link.run(self.request,self.text,lambda:self.user_current,self.stop,self.guard,progress=self.progress.append)
+        return self.link.run(self.request,self.text,lambda:self.user_current,self.stop,self.guard,progress=self.progress.append,diagnostic=self.diag.append,receipt=self.work_receipt)
     def assert_paths_gone(self):
         self.assertFalse((self.root/(_KIND+'.sock')).exists());self.assertFalse((self.root/(_KIND+'-grant.json')).exists())
     def test_actual_signed_reader_gate_physical_sink_then_exact_blocks_and_drain(self):
@@ -95,31 +96,47 @@ class OfficialClarificationTtsTest(unittest.TestCase):
         self.assertEqual(self.run_link(),{'kind':'clarification-tts','status':'stream_ended'})
         self.assertEqual(self.output.events,['begin',b'\x01\x00\x02\x00',('release',True)])
         self.assertEqual(self.gate_events,['gate_begin',('gate_end',True)]);self.assertEqual(self.progress,['pcm_submitted'])
-        self.assertEqual(self.run_link()['status'],'not_admitted')
+        self.assertEqual(self.diag,['local_admitted','peer_verified','preparing','sink_starting','sink_started','pcm_submitted','speaker_drained','stream_ended'])
+        self.assertEqual(self.run_link()['status'],'not_admitted');self.assertEqual(self.diag[-1],'not_admitted')
         self.assert_paths_gone()
     def test_foreign_peer_and_bad_pcm_never_play_unverified_bytes(self):
         self.foreign=True
         self.assertEqual(self.run_link()['status'],'unknown');self.assertIsNone(self.output);self.assertEqual(self.sent,[])
+        self.assertEqual(self.diag,['local_admitted','unknown']);self.diag.clear()
         self.assert_paths_gone()
         self.request='c'*24;self.foreign=False;self.bad_pcm=True
         self.assertEqual(self.run_link()['status'],'unknown')
         self.assertEqual(self.output.events,['begin','abort',('release',False)])
         self.assertEqual(self.gate_events[-1],('gate_end',True));self.assertEqual(self.progress,[]);self.assert_paths_gone()
+        self.assertEqual(self.diag,['local_admitted','peer_verified','preparing','sink_starting','sink_started','unknown'])
     def test_new_input_while_peer_preparing_does_not_suppress_mic_or_play_old_question(self):
         self.retire_during_prepare=True
         self.assertEqual(self.run_link()['status'],'withdrawn')
         self.assertEqual(self.gate_events,[]);self.assertIsNone(self.output)
         self.assertEqual(self.sent,[_KIND+'-start']);self.assertEqual(self.progress,[]);self.assert_paths_gone()
+        self.assertEqual(self.diag,['local_admitted','peer_verified','preparing','withdrawn'])
     def test_validated_begin_without_actual_self_output_gate_never_acks_synthesis(self):
         self.gate_denied=True
         self.assertEqual(self.run_link()['status'],'not_admitted')
         self.assertEqual(self.gate_events,['gate_begin']);self.assertFalse(self.open);self.assertIsNone(self.output)
         self.assertEqual(self.sent,[_KIND+'-start']);self.assertEqual(self.progress,[]);self.assert_paths_gone()
+        self.assertEqual(self.diag,['local_admitted','peer_verified','preparing','sink_starting','not_admitted'])
+    def test_exact_work_receipt_fixed_phrase_uses_distinct_grant_and_no_raw_text(self):
+        from .official_clarification_tts import WORK_SPEECH_TEXT
+        self.work_receipt=dict(rootRequestId='e'*24,taskId='f'*32,revision=2,status='visual_no_input')
+        self.text=WORK_SPEECH_TEXT['visual_no_input']
+        self.assertEqual(self.run_link()['status'],'stream_ended')
+        self.assertEqual(self.output.events,['begin',b'\x01\x00\x02\x00',('release',True)])
+        self.assert_paths_gone()
+        self.request='c'*24;self.text='fictional arbitrary phrase'
+        self.assertEqual(self.run_link()['status'],'not_admitted')
+        self.assertEqual(len(self.link._spent),1)
     def test_stop_interrupts_audio_and_unknown_release_keeps_self_output_gate(self):
         self.stop_after_pcm=True;self.known_output=False
         self.assertEqual(self.run_link()['status'],'withdrawn')
         self.assertIn('abort',self.output.events);self.assertEqual(self.gate_events[-1],('gate_end',False))
         self.assertTrue(self.open);self.assertNotIn(_KIND+'-pcm-ack',self.sent);self.assert_paths_gone()
+        self.assertEqual(self.diag,['local_admitted','peer_verified','preparing','sink_starting','sink_started','output_release_unknown','withdrawn'])
 
 
 class NativeOutputTest(unittest.TestCase):
