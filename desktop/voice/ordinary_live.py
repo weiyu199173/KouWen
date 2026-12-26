@@ -12,12 +12,13 @@ ORDINARY_CLOUD_MAX_FRAMES=4000
 
 
 class OrdinaryMicLease:
-    __slots__=("generation","_owner","_event","_lock","_source","_claimed","transcribe","authority_current","preview")
-    def __init__(self,owner,generation,transcribe,authority_current,*,preview=None):
-        if type(owner) is not object or type(generation) is not int or not 1<=generation<2**32 or not callable(transcribe) or not callable(authority_current) or preview is not None and not callable(preview):
+    __slots__=("generation","_owner","_event","_lock","_source","_claimed","transcribe","authority_current","preview","original_segment","stream")
+    def __init__(self,owner,generation,transcribe,authority_current,*,preview=None,original_segment=False,stream=None):
+        if type(owner) is not object or type(generation) is not int or not 1<=generation<2**32 or not callable(transcribe) or not callable(authority_current) or preview is not None and not callable(preview) or type(original_segment) is not bool or stream is not None and (not original_segment or not callable(stream)):
             raise ValueError("ordinary microphone owner required")
         self.generation,self._owner,self.transcribe=generation,owner,transcribe
         self.authority_current=authority_current;self.preview=preview
+        self.original_segment=original_segment;self.stream=stream
         self._event=threading.Event();self._lock=threading.Lock()
         self._source=None;self._claimed=False
 

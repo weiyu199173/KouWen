@@ -61,16 +61,19 @@ class _OrdinaryPreview:
 
 
 class OrdinaryVoiceController:
-    def __init__(self,link,*,submit_voice,owner_current,native_consent=None,click_to_authorize=False,original_freefall_asr=False):
+    def __init__(self,link,*,submit_voice,owner_current,native_consent=None,click_to_authorize=False,original_freefall_asr=False,original_freefall_early="auto"):
         # Production native click mode configures availability only. A private
         # native activation (never /api/command) grants the current capture.
         # The older explicit-consent fixture lane remains unchanged.
         if (type(link) is not OfficialOrdinaryLink or not all(map(callable,(submit_voice,owner_current)))
                 or type(click_to_authorize) is not bool or type(original_freefall_asr) is not bool
+                or original_freefall_early not in ("auto","on","off") or not original_freefall_asr and original_freefall_early!="auto"
                 or (native_consent is not None if click_to_authorize else not callable(native_consent))):
             raise ValueError("actual ordinary pairing and trusted permission required")
         self.link=link
         self._original_freefall_asr=original_freefall_asr
+        self._original_freefall_early=original_freefall_early
+        self._original_worker=None
         if original_freefall_asr:
             # This entry is selected only after the launcher's explicit
             # original source/dependency verification. No fallback to the
@@ -124,7 +127,7 @@ class OrdinaryVoiceController:
 
     def _ready_to_capture(self):
         # This is readiness, not an active lease or permission to open audio.
-        try:return self._pair_current() and self._provider_ready() and (
+        try:return self._pair_current() and self._provider_ready() and (self._original_freefall_early!="on" or self._preview_ready()) and (
             self._native_activation is not None or self._consent() is True)
         except Exception:return False
 
@@ -236,7 +239,9 @@ class OrdinaryVoiceController:
                 if self._self_output is not None or self._lease is not None and not self._lease.is_set():return False
                 self._generation+=1
                 lease=OrdinaryMicLease(self._owner,self._generation,self._transcribe,self._ready_to_capture,
-                    preview=self._transcribe_preview if not self._original_freefall_asr and self._native_activation is not None and self._preview_ready() else None)
+                    preview=self._transcribe_preview if not self._original_freefall_asr and self._native_activation is not None and self._preview_ready() else None,
+                    original_segment=self._original_freefall_asr,
+                    stream=self._stream_original_early if self._original_freefall_early=="on" else None)
                 source=ContinuousSpeechSource(decode=None,ordinary_live=(lease,self._owner),
                     read_mode="ordered_pcm",chat_only=True,diagnostics=True,
                     on_open=lambda token,deadline:self._opened(source,token),
@@ -255,7 +260,7 @@ class OrdinaryVoiceController:
         if enabled:
             if source.start(authorized=True,seconds=None) is not None:return True
             source.stop();return False
-        self._close_transport();self._clear_seal()
+        self._cancel_original_worker();self._close_transport();self._clear_seal()
         source.stop("temporary_mute")
         return True
 
@@ -265,7 +270,35 @@ class OrdinaryVoiceController:
             if not self._source_selected(source):return False
             self._stage="instruction";return True
 
+    def _cancel_original_worker(self,source=None):
+        with self._lock:
+            worker=self._original_worker
+            if worker is not None and source is not None and worker.source is not source:return
+            self._original_worker=None
+        if worker is not None:worker.cancel()
+
+    def _stream_original_early(self,source,ordinal,epoch,chunks,first):
+        from .freefall_early_speech import OriginalEarlyActor
+        if self._original_freefall_early!="on":return False
+        valid=lambda:source.ordinary_original_current(ordinal,epoch) and self._source_selected(source) and self._pair_current() and self._preview_ready()
+        with self._lock:lease=self._lease;worker=self._original_worker
+        if not valid() or lease is None or not 0<=epoch<2**20:return False
+        if first:
+            self._cancel_original_worker()
+            worker=OriginalEarlyActor(source,ordinal,epoch,lease.generation*2**20+epoch,
+                current=valid,exchange=self._exchange,
+                observe=lambda stage:self._set_wire(source,stage) if valid() else None)
+            with self._lock:
+                if self._source is not source or self._lease is not lease or lease.is_set():
+                    worker.cancel();return False
+                self._original_worker=worker
+        if worker is None or worker.source is not source or worker.ordinal!=ordinal or worker.epoch!=epoch:return False
+        return worker.feed(chunks)
+
     def _onset(self,source):
+        if not self._source_selected(source):return False
+        self._cancel_original_worker(source)
+        if self._original_freefall_early=="on":self._clear_seal()
         with self._lock:
             if not self._source_selected(source):return False
             # Latest actual utterance supersedes an unadmitted older receipt.
@@ -276,6 +309,7 @@ class OrdinaryVoiceController:
             return True
 
     def _incomplete(self,source,reason):
+        if reason in ("too_long","short","decode_failed"):self._cancel_original_worker(source)
         with self._lock:
             if not self._source_selected(source):return False
             self._speech_progress="listening"
@@ -293,7 +327,7 @@ class OrdinaryVoiceController:
             if self._lease is not None:self._lease.revoke(self._owner)
             self._receipt=None;self._deferred_receipt=None;self._preview_result=self._preview_job=None
             if self._stage!="off":self._stage="off";self._revision+=1
-        self._close_transport();self._clear_seal()
+        self._cancel_original_worker(source);self._close_transport();self._clear_seal()
 
     def _close_transport(self):
         with self._lock:socks=self._listener,self._peer
@@ -309,7 +343,7 @@ class OrdinaryVoiceController:
             try:_remove_owned(self.link.root/"speech-preview-seal.json",old)
             except OSError:pass
 
-    def _write_preview_seal(self,preview,valid):
+    def _write_preview_seal(self,preview,valid,*,original_final=None):
         # A separate exact locally signed fact of hard endpoint completion.
         # The installed ordinary peer cannot promote/claim an early receipt
         # unless this exists and matches its own actual ASR reply.
@@ -319,7 +353,16 @@ class OrdinaryVoiceController:
         goal=hashlib.sha256(preview.text.encode()).hexdigest()
         body=dict(kind="speech-preview-seal",nonce=g["nonce"],requestId=g["requestId"],
                   epoch=g["epoch"],ordinal=g["ordinal"],frames=g["frames"],audioHash=g["audioHash"],goalHash=goal)
-        body["mac"]=_mac(self.link.secret,["kouwen-speech-preview-seal-v1",*body.values()])
+        if original_final is not None:
+            from .freefall_early_speech import OriginalEarlyReceipt
+            if (type(original_final) is not OriginalEarlyReceipt or not original_final.early
+                    or original_final.grant is not g or original_final.text!=preview.text
+                    or original_final.sent_hash!=g["audioHash"] or original_final.sent_frames!=g["frames"]):return False
+            body["kind"]="speech-preview-seal-v2"
+            body["finalFrames"]=original_final.final_frames
+            body["finalAudioHash"]=original_final.final_hash
+        domain="kouwen-speech-preview-seal-v1" if original_final is None else "kouwen-speech-preview-seal-v2"
+        body["mac"]=_mac(self.link.secret,[domain,*body.values()])
         path=self.link.root/"speech-preview-seal.json"
         self._clear_seal()
         fd=None;ident=None
@@ -378,13 +421,27 @@ class OrdinaryVoiceController:
             self._speech_progress="transcribing";self._wire_stage="waiting_peer"
         wav=_wav(job);digest=hashlib.sha256(wav).hexdigest()
         if self._original_freefall_asr:
-            # Original Freefall default cloud-auto ASR runs once through
-            # the same signed Node provider/receipt. Do not run the old
-            # speculative preview or fallback / re-upload on failure.
+            # The original cloud auto/off path sends only the exact VAD seal.
+            # Explicit original early-on uses its already running stream
+            # actor; no legacy speculative path or fallback on uncertainty.
             try:
-                from .freefall_signed_speech import transcribe_original_signed_speech
-                g,text=transcribe_original_signed_speech(source,job,scope,wav,frames,valid,self._exchange,
-                    lambda stage:self._set_wire(source,stage) if valid() else None)
+                if self._original_freefall_early=="on":
+                    with self._lock:worker=self._original_worker
+                    if worker is None or worker.source is not source or worker.ordinal!=job.ordinal or worker.epoch!=job.epoch:return None
+                    result=worker.finish(job,valid)
+                    if result is None or result.final_frames!=frames or result.final_hash!=digest:return None
+                    g,text=result.grant,result.text
+                    if result.early:
+                        preview=_OrdinaryPreview(source,job,result.sent_hash,True,g,text)
+                        if not self._write_preview_seal(preview,valid,original_final=result):return None
+                    if not valid():return None
+                    with self._lock:
+                        if self._original_worker is worker:self._original_worker=None
+                    self._set_wire(source,"validated")
+                else:
+                    from .freefall_signed_speech import transcribe_original_signed_speech
+                    g,text=transcribe_original_signed_speech(source,job,scope,wav,frames,valid,self._exchange,
+                        lambda stage:self._set_wire(source,stage) if valid() else None)
             except Exception:return None
         else:
             with self._lock:preview=self._preview_result
@@ -530,7 +587,7 @@ class OrdinaryVoiceController:
             with self._lock:
                 if self._self_output is not None and self._self_output[0] is gate:self._self_output=None
             return None
-        self._clear_seal()
+        self._cancel_original_worker();self._clear_seal()
         for sock in old_sockets:
             if sock is not None:
                 try:sock.shutdown(socket.SHUT_RDWR)
@@ -573,7 +630,7 @@ class OrdinaryVoiceController:
             keep=(preserve_dialogue is True and not self._closed and source is not None and
                   lease is not None and not lease.is_set())
             old_sockets=(self._listener,self._peer)
-        self._clear_seal()
+        self._cancel_original_worker();self._clear_seal()
         if keep and self._pair_current():
             token=source._token
             if token is not None and source.attend(token):
@@ -603,7 +660,7 @@ class OrdinaryVoiceController:
             self._closed=True;self._self_output=None;source,lease=self._source,self._lease
             if lease is not None:lease.revoke(self._owner)
             self._receipt=None;self._deferred_receipt=None;self._preview_result=self._preview_job=None
-        self._close_transport();self._clear_seal()
+        self._cancel_original_worker();self._close_transport();self._clear_seal()
         if source is not None:source.stop()
         return True
 

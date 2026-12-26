@@ -44,6 +44,7 @@ class _CurrentSTT:
         h=hashlib.sha256(pcm_to_wav(pcm,rate)).hexdigest()
         if o.paid_route and h in o._attempted:raise SpeechUnconfirmed('same audio attempt not repeated')
         o._attempted.add(h);o.attempts+=1
+        if o._before_attempt is not None:o._before_attempt(pcm,rate,asyncio.current_task() is not o._seal_task)
         text=await self.original.transcribe(pcm,rate);o._live()
         if type(text) is not str:raise SpeechUnconfirmed('original STT returned no verified text')
         o._last_sent_hash=h
@@ -59,13 +60,15 @@ class FreefallSharedUtterance:
     waveform is automatically uploaded again. There is no ASR on unsealed
     input except Freefall's explicitly enabled early-preview path.
     """
-    def __init__(self,config,source,rate,*,current,seal_current,original_stt=None):
+    def __init__(self,config,source,rate,*,current,seal_current,original_stt=None,before_attempt=None):
         from freefall.config import Config
         from freefall.audio.stt import DeepSeekTranscription,make_stt,voice_stays_local
         from freefall.audio.early import early_enabled,EarlyTranscriber
         from freefall.server.session import MAX_TALK_S
         if type(config) is not Config or source is None or type(rate) is not int or rate<=0 or not all(map(callable,(current,seal_current))):
             raise ValueError('exact original native source and Freefall config required')
+        if before_attempt is not None and not callable(before_attempt):raise ValueError("invalid native speech attempt owner")
+        self._before_attempt=before_attempt
         self._loop=asyncio.get_running_loop()
         self.config=config;self.source=source;self.rate=rate
         self.current=current;self.seal_current=seal_current

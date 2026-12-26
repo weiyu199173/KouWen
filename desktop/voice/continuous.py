@@ -710,11 +710,14 @@ class ContinuousSpeechSource:
         long=self._ordinary_approval is not None and self._ordinary_profile=="long"
         segment=_Utterance(max_frames=self._ordinary_max_frames,quiet_end=self._ordinary_quiet_end,
                            trim_limit_tail=long) if long else _Utterance()
-        ordinary_energy=None
+        ordinary_energy=None;original_segment=None
         if self._ordinary_live is not None:
             from .ordinary_energy import OrdinaryEnergy,STARTUP_FRAMES,TAIL_FRAMES,rms_dbfs
             ordinary_energy=OrdinaryEnergy()
             segment=_Utterance(max_frames=ORDINARY_CLOUD_MAX_FRAMES,quiet_end=TAIL_FRAMES,trim_limit_tail=True)
+            if self._ordinary_live.original_segment:
+                from .freefall_ordinary_segment import OriginalOrdinarySegment
+                segment=original_segment=OriginalOrdinarySegment()
         epoch=-1
         quiet_gate=0
         reset=False
@@ -792,6 +795,7 @@ class ContinuousSpeechSource:
                                 d["readerStage"]="self_output" if self._ordinary_self_output is not None else "self_output_tail"
                             continue
                         loud=(rms_dbfs(frame.pcm)>max(-54.,ordinary_energy.noise_db+12.) if self._ordinary_self_tail and ordinary_energy is not None
+                              else original_segment.level(frame) if original_segment is not None
                               else ordinary_energy.voiced(frame.pcm,active=bool(segment.frames or segment.discard))
                               if ordinary_energy is not None else voiced_pcm(frame.pcm))
                         if d is not None:
@@ -826,6 +830,7 @@ class ContinuousSpeechSource:
                             if quiet_gate>=required:
                                 reset=False
                                 self._reset_quiet=False
+                                if original_segment is not None:original_segment.vad.noise_db=ordinary_energy.noise_db
                                 if self._ordinary_self_tail:
                                     self._ordinary_self_tail=False;self._ordinary_self_floor=None
                                 if d is not None:
@@ -849,10 +854,11 @@ class ContinuousSpeechSource:
                             # Host receive elapsed only, never ADC or audio
                             # content. Later sound after hard seal is excluded.
                             d["lastVoicedElapsedMs"]=self._direct_elapsed_ms(now)
-                        if (self._ordinary_live is not None and loud and segment.ordinal is not None
+                        if (original_segment is None and self._ordinary_live is not None and loud and segment.ordinal is not None
                                 and self._ordinary_preview_active is not None):
                             self._ordinary_preview_active=self._ordinary_preview_pending=None
-                        ordinary_candidate=self._ordinary_live is not None and segment.ordinal is None and not segment.discard
+                        original_result=original_segment.feed(frame,loud) if original_segment is not None else None
+                        ordinary_candidate=original_segment is None and self._ordinary_live is not None and segment.ordinal is None and not segment.discard
                         if ordinary_candidate and loud and segment.candidate_first is None:
                             segment.candidate_first=frame
                         # A single post-endpoint noise frame must not revoke a
@@ -860,8 +866,9 @@ class ContinuousSpeechSource:
                         # original minimum voiced-frame evidence can begin a
                         # new utterance. Retain its actual pre-roll and first
                         # voiced mark, never synthesize a second fragment.
-                        eligible_onset=loud and segment.ordinal is None and not segment.discard and (
-                            not ordinary_candidate or segment.voiced+1>=MIN_VOICED)
+                        eligible_onset=(original_segment.started if original_segment is not None else
+                            loud and segment.ordinal is None and not segment.discard and (
+                            not ordinary_candidate or segment.voiced+1>=MIN_VOICED))
                         if eligible_onset:
                             self._ordinary_preview_active=self._ordinary_preview_pending=self._ordinary_preview_attempt=None
                             self._ordinal+=1
@@ -870,7 +877,7 @@ class ContinuousSpeechSource:
                             lane=self._selected_audio_lane()
                             if lane is not None:lane._advance_snapshot_locked(segment.ordinal)
                             onset=segment.ordinal
-                            onset_frame=segment.candidate_first if ordinary_candidate else frame
+                            onset_frame=segment.candidate_first if ordinary_candidate or original_segment is not None else frame
                             if d is not None:d["onsets"]+=1
                         else:onset=onset_frame=None
                         ordinal=segment.ordinal
@@ -892,7 +899,14 @@ class ContinuousSpeechSource:
                         if lane is not None:
                             try:lane._offer_locked(frame,ordinal)
                             except Exception:lane._retire_locked("source_unknown")
-                result=segment.feed(frame,loud)
+                result=original_result if original_segment is not None else segment.feed(frame,loud)
+                if (original_segment is not None and self._ordinary_live.stream is not None and ordinal is not None
+                        and not segment.discard):
+                    chunks=tuple(f.pcm for f in segment.frames) if onset is not None else (frame.pcm,)
+                    # Queue on the sole original speech actor. No I/O or
+                    # await on the native capture/reader thread.
+                    try:self._ordinary_live.stream(self,ordinal,epoch,chunks,onset is not None)
+                    except Exception:self.stop("callback_failed");break
                 if result is None:
                     # Ordinary early ASR is a speculative, non-executable
                     # preview of the same eventual exact retained PCM. One
@@ -932,6 +946,7 @@ class ContinuousSpeechSource:
                                     except Exception:lane._retire_locked("source_unknown")
                     continue
                 kind,frames=result
+                if original_segment is not None:original_segment.finish()
                 with self._cond:
                     if not self._current_locked(self._token,ordinal,epoch):continue
                     if self._ordinary_live is not None and ordinal is None and kind=="short":
@@ -1011,6 +1026,12 @@ class ContinuousSpeechSource:
             return (self._ordinary_live is not None and self._ordinary_self_output is None and getattr(self,"_ordinary_live_job",None) is job
                     and type(job) is _Final and not job.standby and self._awake and self._sealed
                     and self._current_locked(self._token,job.ordinal,job.epoch))
+
+    def ordinary_original_current(self,ordinal,epoch):
+        with self._cond:
+            return (self._ordinary_live is not None and self._ordinary_live.original_segment
+                    and self._ordinary_self_output is None and self._awake
+                    and self._current_locked(self._token,ordinal,epoch))
 
     def ordinary_preview_current(self,job):
         with self._cond:

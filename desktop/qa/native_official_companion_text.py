@@ -118,7 +118,7 @@ class CompanionHost(Host):
                 self.detail="本机已阻断继续操作，正在核对资源释放。" if local else "本机已阻断继续操作，停止结果仍需核对。"
         return stopped
 
-    def bind_ordinary_voice(self,native_consent=None,*,click_to_authorize=False,original_freefall_asr=False):
+    def bind_ordinary_voice(self,native_consent=None,*,click_to_authorize=False,original_freefall_asr=False,original_freefall_early="auto"):
         from desktop.assistant.official_ordinary_voice import OrdinaryVoiceController
         with self.lock:
             if (type(self.dsh) is not OfficialOrdinaryLink or self._ordinary_voice is not None
@@ -128,7 +128,7 @@ class CompanionHost(Host):
                 owner_current=lambda:not self._closing and (self._independent_root is not None or self._dsh_unknown_stop is None)
                     and self.assistant is profile and self.dsh_project==project
                     and profile._profile_file_current(profile.path),
-                native_consent=native_consent,click_to_authorize=click_to_authorize,original_freefall_asr=original_freefall_asr)
+                native_consent=native_consent,click_to_authorize=click_to_authorize,original_freefall_asr=original_freefall_asr,original_freefall_early=original_freefall_early)
             return True
 
     def _submit_ordinary_voice(self,receipt):
@@ -482,10 +482,13 @@ def main():
     p.add_argument("--orb-quality",choices=("balanced","high"),help="Explicit local Three quality only; default balanced, high may demote on sustained slow draws")
     p.add_argument("--orb-input-region",choices=("xshape","gdk"),default="xshape",
         help="Explicit own GDK input-region mode (verified scale-one ABI only); default original XShape")
+    p.add_argument("--original-freefall-early",choices=("auto","on","off"),default="auto",help="Original Freefall early STT; cloud on may cost another request after real continued speech. Auto keeps original local-only speculative rule.")
     args=p.parse_args()
     if args.confirmed_independent_root and (not args.confirmed_ordinary_chat or args.existing_memory_state is None):
         return _startup_refused("独立叩问需要本人明确选择普通入口和同一个现有私有档案，不新建第二档案。")
     original_freefall=args.original_freefall_source is not None or args.original_freefall_deps is not None
+    if args.original_freefall_early!="auto" and (not original_freefall or not args.enable_ordinary_voice):
+        return _startup_refused("Freefall提前转写需本人明确选定的原Freefall及普通语音入口。")
     if original_freefall:
         if (args.original_freefall_source is None or args.original_freefall_deps is None
                 or not args.enable_computer_control or not args.confirmed_independent_root or args.verify_local_assets):
@@ -736,8 +739,8 @@ def main():
                     # Only configure capability/readiness. The actual own
                     # native mic button click opens the original source;
                     # no launch-time consent, capture, or automatic upload.
-                    if not core.bind_ordinary_voice(click_to_authorize=True,original_freefall_asr=original_freefall):return 2
-                    print(json.dumps({"ordinaryVoiceClickToAuthorize":True,"ordinaryVoiceOriginalFreefallASR":original_freefall,"officialOrdinaryVoiceProviderReady":
+                    if not core.bind_ordinary_voice(click_to_authorize=True,original_freefall_asr=original_freefall,original_freefall_early=args.original_freefall_early):return 2
+                    print(json.dumps({"ordinaryVoiceClickToAuthorize":True,"ordinaryVoiceOriginalFreefallASR":original_freefall,"ordinaryVoiceOriginalFreefallEarly":args.original_freefall_early,"officialOrdinaryVoiceProviderReady":
                         core._ordinary_voice._provider_ready(),"rawAudioOpened":False},separators=(",",":")),flush=True)
                     if args.enable_root_clarification_read_aloud:
                         from desktop.assistant.root_speech_output import RootSpeechOutputLink
