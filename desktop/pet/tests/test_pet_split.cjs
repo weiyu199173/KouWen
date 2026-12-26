@@ -1984,7 +1984,7 @@ test('unopened real official voice keeps dock clear, then shows two icon strip w
   ready.phase='idle';ready.dshTask=null;delete ready.dshTextTurn;delete ready.dshNaturalTurn;
   ready.continuousVoice={...ready.continuousVoice,status:'waiting_mic',requested:false,sourceOpened:false,
     ordinaryTaskCaptureRelease:null,naturalAcceptedTurns:0,localFinals:0,remainingSeconds:60};
-  ready.voice={available:true,active:false,stage:'off',captureRevision:1,hint:'尚未开麦。'};
+  ready.voice={available:true,active:false,stage:'off',captureRevision:1,hint:'尚未开麦。',captureOpenAllowed:true,captureOpenReason:'ready'};
   f.observe(ready);
   for(const id of ['pet-keyboard','voice','pet-tasks','stop'])assert.equal($(id).hidden,true,id);
   assert.equal($('pet-quickbar').dataset.open,'false');assert.equal(f.doc.body.dataset.plainVoiceStatus,'false');
@@ -1996,6 +1996,80 @@ test('unopened real official voice keeps dock clear, then shows two icon strip w
   f.click('summon');assert.equal($('pet-quickbar').dataset.open,'false');
 });
 
+
+
+function officialUnopenedVoice(){
+  const s=plainOfficialVoiceState(['accepted']);
+  s.phase='idle';s.taskId=null;s.localReplyId=null;s.receiptCurrent=false;s.dshTask=null;delete s.dshTextTurn;delete s.dshNaturalTurn;
+  s.continuousVoice={...s.continuousVoice,status:'waiting_mic',requested:false,sourceOpened:false,awake:false,
+    ordinaryTaskCaptureRelease:null,naturalAcceptedTurns:0,localFinals:0,remainingSeconds:60};
+  s.voice={available:true,active:false,stage:'off',captureRevision:1,hint:'尚未开麦。',
+    captureOpenAllowed:true,captureOpenReason:'ready'};
+  return s;
+}
+test('official expired voice displays a closed input not a false clickable microphone',()=>{
+  const f=fixture(),{$}=f,s=officialUnopenedVoice();
+  s.voice={...s.voice,stage:'expired',captureOpenAllowed:false,captureOpenReason:'expired'};
+  f.observe(s);assert.equal($('voice').hidden,true);
+  f.click('summon');assert.equal($('voice').disabled,true);
+  assert.equal($('voice').getAttribute('title'),'语音许可已结束');
+  assert.equal($('pet-keyboard').disabled,true);
+  assert.equal($('small-label').textContent,'语音许可已结束');assert.equal(f.doc.body.dataset.plainVoiceStatus,'true');
+  f.click('voice');f.click('pet-keyboard');assert.equal(f.commands.length,0);
+  f.click('summon');assert.equal(f.doc.body.dataset.plainVoiceStatus,'false');
+});
+test('official direct voice opening immediately shows pending and waits for actual listening',async()=>{
+  const {createOrbMotionProjection}=await import('../experiments/orb-motion-contract.mjs');
+  const f=fixture({motionFactory:createOrbMotionProjection}),{$}=f,s=officialUnopenedVoice(),d=f.doc.body.dataset;
+  f.observe(s);await Promise.resolve();await Promise.resolve();
+  assert.equal(d.orbMotion,'standby');f.click('summon');
+  assert.equal($('small-label').textContent,'点麦后自然说一句');
+  f.click('voice');assert.equal(f.commands.length,1);
+  assert.deepEqual({...f.commands[0].detail},{kind:'voice_capture',enabled:true,captureRevision:1});
+  assert.equal($('small-label').textContent,'正在开麦');assert.equal($('voice').disabled,true);
+  assert.notEqual(d.orbMotion,'listening');
+  f.commands[0].hostAck('accepted');f.observe(s);f.click('voice');
+  assert.equal(f.commands.length,1);
+  const live={...s,voice:{...s.voice,active:true,stage:'instruction',captureRevision:2,
+    captureOpenAllowed:false,captureOpenReason:'in_use'},continuousVoice:{...s.continuousVoice,
+    requested:true,sourceOpened:true,awake:true,listening:true,status:'listening',
+    localDiagnostic:{directProfile:'long',ordinaryCaptureBound:true,gatePending:false,validFrames:42,
+      retireReason:null,directFinalPublished:false}}};
+  f.observe(live);assert.equal(d.voiceAttention,'listening');assert.equal(d.orbMotion,'listening');
+  assert.equal($('small-label').textContent,'正在聆听');assert.equal($('voice').disabled,false);
+  f.click('voice');assert.deepEqual({...f.commands.at(-1).detail},{kind:'voice_capture',enabled:false,captureRevision:2});
+  assert.notEqual(d.orbMotion,'listening');
+});
+test('unknown opening receipt cannot turn an unchanged admitted revision into a second click',()=>{
+  const f=fixture(),{$}=f,s=officialUnopenedVoice();
+  f.observe(s);f.click('summon');f.click('voice');
+  assert.equal(f.commands.length,1);f.commands[0].hostAck('unconfirmed');
+  f.observe(s);assert.equal($('voice').disabled,true);
+  assert.equal($('small-label').textContent,'开麦状态待确认');
+  f.click('voice');assert.equal(f.commands.length,1);
+});
+test('joint same-page text then authorised voice controls reflect exact two-slot facts',()=>{
+  const f=fixture(),{$}=f;
+  const t={phase:'idle',taskId:null,receiptCurrent:false,dshTextOnly:true,dshTextReceiver:'deepseek',
+    officialWorkbench:{available:true},officialTextPreview:{available:true},
+    officialJointPreview:{phase:'text',reason:null,textAvailable:true,voiceAvailable:false,voiceState:'waiting_text'},
+    voice:{available:false,active:false,stage:'off'}};
+  f.observe(t);f.click('summon');assert.equal($('pet-keyboard').disabled,false);
+  assert.equal($('voice').disabled,true);assert.equal($('small-label').textContent,'先完成本轮文字');
+  f.click('voice');assert.equal(f.commands.length,0);
+  f.click('pet-keyboard');assert.equal($('panel').hidden,false);
+  f.click('pet-keyboard');assert.equal($('panel').hidden,true);
+  f.observe({...t,officialTextPreview:{available:false},officialJointPreview:{...t.officialJointPreview,
+    textAvailable:false,voiceState:'waiting_voice'}});
+  assert.equal($('pet-keyboard').disabled,true);assert.equal($('voice').disabled,true);
+  assert.equal($('small-label').textContent,'语音准备中');
+  const v={...officialUnopenedVoice(),officialTextPreview:{available:false},
+    officialJointPreview:{phase:'voice',reason:null,textAvailable:false,voiceAvailable:true,voiceState:'ready'}};
+  f.observe(v);assert.equal($('pet-keyboard').disabled,true);assert.equal($('voice').disabled,false);
+  assert.equal($('small-label').textContent,'点麦后自然说一句');
+  f.click('voice');assert.equal(f.commands.length,1);
+  assert.equal(f.commands[0].detail.kind,'voice_capture');
+});
 
 test('Three motion uses only authenticated Host observation, monotone actual steps and exact Stop',async()=>{
   const {createOrbMotionProjection}=await import('../experiments/orb-motion-contract.mjs');

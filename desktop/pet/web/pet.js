@@ -227,6 +227,26 @@
   const split=!!document.querySelector?.('#pet-shortcuts');
   let petView='detail', shortcuts=false, stopVisible=false;
   let plainRealMode=false, plainVoiceMode=false, plainTerminalReply=false, plainTextView=null, officialTextPreview=null;
+  let jointPreview=null, officialVoiceGate=null, officialMicOpening=null, officialMicUnconfirmed=null, officialMicHint='';
+  const jointVoiceWait={waiting_text:'先完成本轮文字',waiting_voice:'语音准备中',closed:'本轮语音已结束'};
+  const captureReasonText={expired:'语音许可已结束',withdrawn:'语音已撤回',unavailable:'语音暂不可用',
+    released:'本句已收',releasing:'正在关麦',in_use:'麦克风使用中',unknown:'语音可用性待确认'};
+  function jointFact(s){
+    const j=s.officialJointPreview;
+    return window.XukongTaskBriefing?.plainRealText?.(s)===true&&j&&typeof j==='object'&&
+      ['text','voice','closed'].includes(j.phase)&&['waiting_text','waiting_voice','ready','active','closed'].includes(j.voiceState)&&
+      typeof j.textAvailable==='boolean'&&typeof j.voiceAvailable==='boolean'?j:null;
+  }
+  function inputHint(){
+    if(!(plainVoiceMode||jointPreview))return '';
+    if(officialMicOpening)return '正在开麦';
+    if(officialMicHint)return officialMicHint;
+    if(!shortcuts)return '';
+    if(jointPreview?.reason==='expired')return '本轮许可已结束';
+    if(officialVoiceGate==='ready'&&micChoice?.enabled===true)return '点麦后自然说一句';
+    if(jointPreview&&jointVoiceWait[jointPreview.voiceState]&&jointPreview.voiceState!=='closed')return jointVoiceWait[jointPreview.voiceState];
+    return captureReasonText[officialVoiceGate]||jointVoiceWait[jointPreview?.voiceState]||'';
+  }
   // Purely local presentation for this authenticated native page. In
   // P7 a one-text Host's allowance only goes from unused to unavailable;
   // neither a transport reconnect nor an older poll constitutes a new
@@ -441,9 +461,12 @@
   function syncShortcuts(){
     if(!split)return;
     $('pet-keyboard').hidden=!shortcuts||localRecognition||naturalRecognition&&!plainVoiceMode;
-    $('pet-keyboard').disabled=plainVoiceMode;
-    $('pet-keyboard').setAttribute('aria-disabled',String(plainVoiceMode));
-    $('pet-keyboard').setAttribute('aria-label',plainVoiceMode?'键盘输入（本轮仅语音）':'键盘输入');
+    const keyboardBlocked=plainVoiceMode||plainRealMode&&pairedTextUnavailable();
+    const keyboardLabel=keyboardBlocked?(plainVoiceMode?(jointPreview?'本轮文字已用':'本轮仅语音'):pairedTextPrompt()):'键盘输入';
+    $('pet-keyboard').disabled=keyboardBlocked;
+    $('pet-keyboard').setAttribute('aria-disabled',String(keyboardBlocked));
+    $('pet-keyboard').setAttribute('aria-label',keyboardLabel);
+    $('pet-keyboard').setAttribute('title',keyboardLabel);
     $('pet-keyboard').setAttribute('aria-expanded',String(petView==='keyboard'&&!$('panel').hidden));
     const micSafety=voiceActive||dockVoice?.canMute===true||['关麦中','关麦待核实'].includes(dockVoice?.chip);
     $('voice').hidden=plainRealMode?!shortcuts&&!micSafety:!shortcuts&&!voiceActive&&!dockVoice;
@@ -477,7 +500,7 @@
       if(!$('panel').hidden&&(petView==='tasks'||petView==='detail'))panel(false,false);
       return;
     }
-    if(plainVoiceMode&&mode==='keyboard')return;
+    if(mode==='keyboard'&&(plainVoiceMode||plainRealMode&&pairedTextUnavailable()))return;
     if(mode==='settings'&&['awaiting_approval','stopping'].includes(phase)){mode='detail';}
     detailCardKey=null;paintBoundDetail();
     const old=petView;
@@ -929,12 +952,17 @@
         orbMotionLocalStop=null;
       publishOrbMotion();
     }
+    // Render precedes trusted Host observation. Refresh the compact stage
+    // with this now checked fact, not a prior task's model-step label.
+    drawDockVoice();
   }
   function forgetObservation(){
     if(orbMotionEnabled){orbMotionSnapshot=null;publishOrbMotion();}
     sdkDetailSeen=sdkDetailStopVeto=null;paintSdkProgress(null);
     continuousCue='';continuousStandby=false;localRecognition=false;naturalRecognition=false;localCaption='';
-    dockVoice=null;drawDockVoice();
+    dockVoice=null;jointPreview=null;officialVoiceGate='unknown';officialMicOpening=null;officialMicHint='';
+    if(plainVoiceMode){micChoice=null;$('voice').disabled=true;paintMicGlyph('unknown','语音可用性待确认');}
+    drawDockVoice();
     if(split){$('voice-card').dataset.localCaption='false';put('voice-card-text','');$('voice-card').hidden=true;}
     if(briefModel)briefModel.reset();
     shownTask=false;
@@ -1100,8 +1128,14 @@
     const attention=eligible&&!muted?dockVoice?.attention||'':'';
     // Avoid restarting the original animation on every Host poll.
     if(document.body.dataset.voiceAttention!==attention)document.body.dataset.voiceAttention=attention;
-    const step=pending?'关麦待确认':plainTerminalReply?'':attention?dockVoice?.chip:info?.chip;
-    document.body.dataset.plainVoiceStatus=String(plainVoiceMode&&Boolean(step)&&!['未开麦','本次已答复','本机待命'].includes(step));
+    const official=plainRealMode&&(plainVoiceMode||jointPreview!==null||officialTextPreview!==null);
+    const phaseStep={thinking:nativeTextFact?.events?.at(-1)?.stage==='model_step'?'思考中':'等待答复',acting:'执行中',awaiting_approval:'等你授权',stopping:'停止中',paused:'停止待核实',error:'未完成'}[phase];
+    const actualVoiceStep=attention?dockVoice?.chip:info?.chip;
+    const compactStep=pending?'关麦待确认':officialMicOpening?'正在开麦':
+      phaseStep||(!plainTerminalReply&&!['未开麦','本次已答复','本机待命','本次语音已结束'].includes(actualVoiceStep)?actualVoiceStep:null)||inputHint()||(shortcuts&&phase==='idle'?'待命':'');
+    const step=official?compactStep:(pending?'关麦待确认':plainTerminalReply?'':actualVoiceStep);
+    document.body.dataset.plainVoiceStatus=String(official&&Boolean(step)&&
+      !['未开麦','本次已答复','本机待命','本次语音已结束'].includes(step));
     put('small-label',attention==='listening'&&step==='正在聆听'&&!dockVoice?.direct?'我在·正在聆听':(step||taskChip));
     const shortcut=info?.canMute&&!pending?'，聚焦浮球时可按 Esc 关麦':'';
     const help=step?(step+'，打开快捷控制'+shortcut):phaseLabel+'，'+(split?'展开或收起快捷控制':(show?'打开':'收起')+'对话');
@@ -1322,6 +1356,20 @@
   function render(s) {
     if(!s||typeof s!=='object')return false;
     syncOfficialAppearance(s.officialAppearance);
+    jointPreview=jointFact(s);
+    const officialVoice=window.XukongTaskBriefing?.plainOfficialVoice?.(s)===true;
+    officialVoiceGate=officialVoice?(s.voice?.captureOpenAllowed===true&&s.voice.captureOpenReason==='ready'?'ready':
+      s.voice?.captureOpenAllowed===false&&Object.hasOwn(captureReasonText,s.voice.captureOpenReason)?s.voice.captureOpenReason:'unknown'):null;
+    if(officialMicOpening&&(!officialVoice||Number.isSafeInteger(s.voice?.captureRevision)&&
+        s.voice.captureRevision>officialMicOpening.captureRevision||officialVoiceGate!=='ready')){
+      officialMicOpening=null;officialMicHint='';
+    }
+    if(officialMicUnconfirmed!==null&&officialVoice&&
+      (Number.isSafeInteger(s.voice?.captureRevision)&&s.voice.captureRevision>officialMicUnconfirmed||officialVoiceGate!=='ready')){
+      officialMicUnconfirmed=null;officialMicHint='';
+    }
+    if(officialMicUnconfirmed!==null&&officialVoice)officialMicHint='开麦状态待确认';
+    else if(!officialVoice)officialMicHint='';
     const voiceTeam=window.XukongTaskBriefing?.expectedTeamSource?.(s)==='dsh_voice_team_fixture';
     const voiceScope=window.XukongTaskBriefing?.expectedScopeRequestSource?.(s)===true;
     const scopeFixture=Object.hasOwn(s,'dshNaturalScopeRequestFixture');
@@ -1382,9 +1430,13 @@
       micConfigured=s.voice?.available===true?true:unavailable?false:null;
       const direction=confirmedExpired||['off','error'].includes(stage)?true:
         ['starting','wake','instruction','decoding'].includes(stage)?false:null;
-      micChoice=micConfigured&&Number.isSafeInteger(revision)&&revision>=0&&direction!==null?
-        {enabled:direction,captureRevision:revision}:null;
-      $('voice').disabled=blocked||(micConfigured&&!micChoice);
+      const actualOpen=direction===true&&(officialVoice||jointPreview!==null);
+      const jointBlocked=jointPreview!==null&&jointPreview.phase!=='voice'&&direction!==false;
+      const openBlocked=actualOpen&&(officialVoiceGate!=='ready'||Boolean(officialMicOpening)||officialMicUnconfirmed!==null||
+        jointPreview!==null&&jointPreview.voiceAvailable!==true);
+      micChoice=micConfigured&&Number.isSafeInteger(revision)&&revision>=0&&direction!==null&&
+        !openBlocked&&!jointBlocked?{enabled:direction,captureRevision:revision}:null;
+      $('voice').disabled=blocked||openBlocked||jointBlocked||(micConfigured&&!micChoice);
       const sessionEnded=(localRecognition||naturalRecognition)&&s.continuousVoice?.requested===true&&!s.continuousVoice?.listening&&confirmedInactive&&stage==='off';
       if(sessionEnded){
         micChoice=null;$('voice').disabled=true;
@@ -1399,7 +1451,13 @@
         s.voice?.active===false&&micConfigured===true&&knownRevision&&['off','expired','error'].includes(stage)?'off':'unknown';
       const visualTitle=sessionEnded?'本次本地识别已关闭':glyph==='unknown'&&!unknown?'麦克风状态未确认':
         glyph==='pending'&&closing?'关麦待确认':glyph==='pending'&&opening?'正在申请开启麦克风':wide;
-      paintMicGlyph(glyph,visualTitle,glyph==='pending'&&(opening||closing)?visualTitle:label,blocked?'mixed':String(voiceActive));
+      const closedTitle=jointBlocked?(jointVoiceWait[jointPreview.voiceState]||'本轮语音不可用'):
+        openBlocked?(officialMicOpening?'正在开麦':officialMicUnconfirmed!==null?'开麦状态待确认':captureReasonText[officialVoiceGate]||'语音暂不可用'):null;
+      if(closedTitle)paintMicGlyph(officialMicOpening?'pending':'off',closedTitle,closedTitle,'false');
+      else paintMicGlyph(glyph,visualTitle,glyph==='pending'&&(opening||closing)?visualTitle:label,blocked?'mixed':String(voiceActive));
+    }
+    if((jointPreview||officialVoice)&&!Object.hasOwn(s,'voice')){
+      micChoice=null;$('voice').disabled=true;paintMicGlyph('unknown','语音可用性待确认');
     }
     if(Object.hasOwn(s,'voiceDraft')){
       const d=s.voiceDraft;
@@ -1572,7 +1630,7 @@
         command('voice_attention',{captureRevision:micChoice.captureRevision});
       shortcuts=!shortcuts;
     }
-    syncShortcuts();
+    syncShortcuts();drawDockVoice();
   };
   $('close-panel').onclick=()=>panel(false,true);
   $('snooze-reminder').onclick=snooze;
@@ -1743,6 +1801,8 @@
     const press=micPending=Object.freeze({...micChoice});
     const oldGlyph=micGlyph;
     paintMicGlyph('pending',press.enabled?'正在申请开启麦克风':'关麦待确认');
+    const officialOpen=press.enabled&&plainVoiceMode;
+    if(officialOpen){officialMicOpening=press;officialMicHint='';$('voice').disabled=true;drawDockVoice();}
     if(!press.enabled) {
       dockMuteRevision=press.captureRevision;
       put('voice-status','正在请求关麦。');
@@ -1751,13 +1811,19 @@
     const settle=outcome=>{
       if(micPending!==press)return;
       micPending=null;
-      if(outcome!=='accepted'){micChoice=null; $('voice').disabled=true;paintMicGlyph('unknown','麦克风状态未确认');}
+      if(outcome!=='accepted'){
+        micChoice=null; $('voice').disabled=true;paintMicGlyph('unknown','麦克风状态未确认');
+        if(officialOpen){officialMicOpening=null;if(outcome!=='rejected')officialMicUnconfirmed=press.captureRevision;officialMicHint=outcome==='rejected'?'开麦未获准':'开麦状态待确认';drawDockVoice();}
+      }
       if(outcome==='rejected')notice('麦克风状态已变化；未执行旧请求。正在刷新状态，不会自动重试。');
       else if(outcome!=='accepted')notice('暂未确认本次操作；正在刷新状态，不会自动重试。');
     };
     if(!command('voice_capture',press,settle)){
-      micPending=before; dockMuteRevision=previousMute; drawDockVoice();publishOrbMotion();
-      paintMicGlyph(oldGlyph.state,oldGlyph.title,oldGlyph.label,oldGlyph.pressed);
+      micPending=before; dockMuteRevision=previousMute;
+      if(officialOpen){officialMicOpening=null;officialMicHint='未连接，未开麦';$('voice').disabled=true;}
+      drawDockVoice();publishOrbMotion();
+      if(!officialOpen)paintMicGlyph(oldGlyph.state,oldGlyph.title,oldGlyph.label,oldGlyph.pressed);
+      else paintMicGlyph('unknown','语音状态待确认');
     }else notice(press.enabled?'已申请打开本机麦克风。':'已请求关闭麦克风。');
   }
   function composerEdited() {

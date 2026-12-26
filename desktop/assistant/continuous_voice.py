@@ -435,13 +435,32 @@ class ContinuousFixtureSession:
             requested,retired,awake,opened=self._requested,self._retired,self._awake,self._source is not None
             revision=self._capture_revision
             handoff=self._ordinary_handoff
+            # A configuration fact is not permission to open capture. The
+            # official one-utterance lane reports the same current gate used
+            # by request_capture; a stale renderer cannot turn expiry into
+            # a new opening. This contains no grant/token or raw content.
+            gate={}
+            if self.official_desktop_voice:
+                if handoff is not None:
+                    reason='released' if handoff.ready else 'releasing'
+                elif self._clock()>=self._grant_until:
+                    reason='expired'
+                elif retired or not self._selected():
+                    reason='withdrawn'
+                elif requested:
+                    reason='in_use'
+                elif not self._ordinary_current_locked():
+                    reason='unavailable'
+                else:
+                    reason='ready'
+                gate=dict(captureOpenAllowed=reason=='ready',captureOpenReason=reason)
         if handoff is not None and not retired:
             if handoff.ready:
-                return dict(available=True,active=False,stage='off',hint='本次完整语段已核对，麦克风已释放；同一DSH文字任务仍可等待，Stop撤回。',captureRevision=revision)
-            return dict(available=True,active=False,stage='releasing',hint='正在确认本次麦克风释放；尚未开始DSH请求。',captureRevision=revision)
+                return dict(available=True,active=False,stage='off',hint='本次完整语段已核对，麦克风已释放；同一DSH文字任务仍可等待，Stop撤回。',captureRevision=revision,**gate)
+            return dict(available=True,active=False,stage='releasing',hint='正在确认本次麦克风释放；尚未开始DSH请求。',captureRevision=revision,**gate)
         if retired and requested:
             if self._release_known() is not True:
-                return dict(available=True,active=True,stage='release_unknown',hint='本次本地监听已撤回，麦克风释放未核实。' if self.local_only else '语音操控已撤回，麦克风释放未核实。',captureRevision=revision)
+                return dict(available=True,active=True,stage='release_unknown',hint='本次本地监听已撤回，麦克风释放未核实。' if self.local_only else '语音操控已撤回，麦克风释放未核实。',captureRevision=revision,**gate)
             stage,active,hint='off',False,'本次本地识别已关闭；没有发送模型。' if self.local_only else '本次语音操控已关闭，语音权限已撤回；其他独立委托不受影响。'
         elif retired:
             stage,active,hint='expired',False,'本次待命许可已结束，不自动开启麦克风。'
@@ -468,7 +487,7 @@ class ContinuousFixtureSession:
                 elif not opened:hint='正在打开本次直开演练麦克风。'
                 elif awake:hint='本次直开听写演练，先通过实际安静门；仅虚构ASR/文字，无真实服务或电脑操作。'
                 else:hint='本次直开委托已停止；不会自动提交新语段，请关闭麦克风结束本次演练。'
-        return dict(available=True,active=active,stage=stage,hint=hint,captureRevision=revision)
+        return dict(available=True,active=active,stage=stage,hint=hint,captureRevision=revision,**gate)
 
     def request_capture(self,enabled,revision):
         if type(enabled) is not bool or type(revision) is not int:return False

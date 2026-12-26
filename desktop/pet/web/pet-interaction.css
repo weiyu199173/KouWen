@@ -196,6 +196,7 @@ body[data-plain-real-text=true] #pet-quickbar button:not([hidden]){
  border-radius:8px;box-shadow:none!important;-webkit-backdrop-filter:none;backdrop-filter:none;
 }
 body[data-plain-real-text=true] #pet-quickbar button:not([hidden]):not(:disabled):hover{background:rgb(253 251 249 / .24)!important}
+body[data-plain-real-text=true] #pet-quickbar button:disabled{opacity:.38!important;cursor:not-allowed}
 body[data-plain-real-text=true] #pet-shortcuts #stop:not([hidden]){
  width:28px;height:28px;min-width:28px;min-height:28px;padding:3px;gap:0;border-radius:50%;
 }

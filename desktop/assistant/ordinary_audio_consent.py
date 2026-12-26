@@ -362,7 +362,11 @@ def present_native_desktop_audio_approval(owner,link):
     label=Gtk.Label(label=text);label.set_line_wrap(True);label.set_max_width_chars(62);label.set_xalign(0)
     area=dialog.get_content_area();area.set_border_width(14);area.pack_start(label,True,True,0)
     accept=Gtk.CheckButton(label="本人同意本次声音与初始缓冲的上述范围");area.pack_start(accept,False,False,0)
-    accept.set_active(False);dialog.set_default_response(Gtk.ResponseType.CANCEL);dialog.show_all()
+    accept.set_active(False);dialog.set_default_response(Gtk.ResponseType.CANCEL)
+    # The exact native consent may otherwise be mapped behind the already
+    # open official Wayland workbench. Foreground only this own dialog;
+    # default remains Cancel, and the explicit checkbox is unchanged.
+    dialog.set_keep_above(True);dialog.show_all();dialog.present()
     try:
         if dialog.run()!=Gtk.ResponseType.OK or accept.get_active() is not True:return None
         return OrdinaryAudioApproval(_DESKTOP_MINT,owner,None,prefix_allowed=False,
