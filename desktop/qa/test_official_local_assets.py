@@ -78,6 +78,25 @@ class OfficialAssetCheck(unittest.TestCase):
             status,out,err=self.offline(["--confirmed-one-official-text-preview","--appimage",str(self.image)])
         self.assertEqual((status,out),(2,""));self.assertIn("--official-dsh-home",err)
 
+    def test_explicit_alpha2_offline_lock_and_no_pairing(self):
+        option=["--official-desktop-version",launcher.CANDIDATE_OFFICIAL_VERSION]
+        # The original alpha.1 fixture digest must not pass the alpha.2 lock,
+        # even though the original default verifier still accepts it.
+        status,out,err=self.offline(self.base()+option)
+        self.assertEqual((status,out),(2,""));self.assertIn("0.4.0-alpha.2",err)
+        with patch.object(launcher,"ALPHA2_SIZE",len(self.contents)),patch.object(
+                launcher,"ALPHA2_SHA",sha512(self.contents).hexdigest()):
+            code,out,err=self.offline(self.base()+option)
+            self.assertEqual((code,err),(0,""))
+            self.assertIn("0.4.0-alpha.2",out);self.assertIn("配对仍关闭",out)
+        # Closed even before a supplied live profile/path or tool is inspected.
+        for mode in ("--confirmed-one-official-text-preview","--confirmed-one-official-voice-preview"):
+            with patch.object(launcher,"_image_issue",side_effect=AssertionError("candidate pairing reached assets")):
+                code,out,err=self.offline([mode,"--appimage",str(self.image),*option])
+            self.assertEqual((code,out),(2,""));self.assertIn("尚未批准实际配对",err)
+        code,out,err=self.offline(self.base())
+        self.assertEqual((code,err),(0,""));self.assertIn("0.4.0-alpha.1",out)
+
     @unittest.skipUnless(sys.platform=="linux","The actual paired preview is Linux only")
     def test_actual_paired_launch_reports_existing_admission_blockers_without_starting(self):
         # Same actual CLI entry and prior asset gate; only fictional local

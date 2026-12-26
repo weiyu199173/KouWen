@@ -18,6 +18,13 @@ SIZE=411320769
 SHA=("08016a7678625a02b691cdc0ca8a6835b361a744697c986bdde653df98bd58f9cd8533865"
      "b4ff2e5ccb0e28ee382f6682b3a5e688eef1ee8ec85480476f014e0")
 
+DEFAULT_OFFICIAL_VERSION="0.4.0-alpha.1"
+CANDIDATE_OFFICIAL_VERSION="0.4.0-alpha.2"
+ALPHA2_SIZE=411627755
+ALPHA2_SHA=("28df15bde7f286eb6874f0d6e4ec0d0f932ba7de4b1fba82553b3241a86729fc4552"
+            "c09cbb900308cc45a712fa52a452a60dbbf596581e07eb3d6dee1f536737")
+
+
 # Only the owner's already-registered canonical Desktop launcher. This
 # opens/focuses (or normally cold-starts) that single official application,
 # never a session, task, model request, URL or arbitrary command.
@@ -159,24 +166,27 @@ def configure_paired_three(server,plan):
     server.RequestHandlerClass=PairedThreeHandler
 
 
-def _image_issue(path):
+def _image_issue(path,version=DEFAULT_OFFICIAL_VERSION):
     """Closed diagnostics from the original exact official artifact gate.
 
     Inspect only the explicitly supplied artifact; never scan installations
     or execute it. Reject nonregular paths before opening/reading.
     """
+    if version==DEFAULT_OFFICIAL_VERSION:size,digest=SIZE,SHA
+    elif version==CANDIDATE_OFFICIAL_VERSION:size,digest=ALPHA2_SIZE,ALPHA2_SHA
+    else:return "version"
     try:
         if not path.is_absolute():return "path"
         before=path.lstat()
         if path.resolve(strict=True)!=path or not stat.S_ISREG(before.st_mode):return "path"
         if not before.st_mode&0o111:return "executable"
-        if before.st_size!=SIZE:return "version"
+        if before.st_size!=size:return "version"
         with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),"rb") as stream:
             actual=os.fstat(stream.fileno())
             if (not stat.S_ISREG(actual.st_mode) or (before.st_dev,before.st_ino)!=(actual.st_dev,actual.st_ino)):
                 return "path"
             if not actual.st_mode&0o111:return "executable"
-            if actual.st_size!=SIZE or hashlib.file_digest(stream,"sha512").hexdigest()!=SHA:return "version"
+            if actual.st_size!=size or hashlib.file_digest(stream,"sha512").hexdigest()!=digest:return "version"
         return None
     except FileNotFoundError:return "missing"
     except (OSError,ValueError,RuntimeError):return "unreadable"
@@ -216,6 +226,8 @@ def submit_fixed_text(core,gateway):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--appimage",required=True,type=Path)
+    p.add_argument("--official-desktop-version",choices=(DEFAULT_OFFICIAL_VERSION,CANDIDATE_OFFICIAL_VERSION),
+        default=DEFAULT_OFFICIAL_VERSION,help="alpha.1 default; alpha.2 full official artifact offline verification only, pairing pending")
     p.add_argument("--official-dsh-home",type=Path,help="Existing configured official Home; required for pairing, forbidden in asset-only verification")
     mode=p.add_mutually_exclusive_group(required=True)
     mode.add_argument("--verify-local-assets",action="store_true",
@@ -233,6 +245,8 @@ def main():
         if args.official_dsh_home is not None or args.submit_once or args.existing_official_app_normally_exited:
             return _startup_refused("离线资产核验不接受官配置目录、正式启动或提交任务参数。")
     else:
+        if args.official_desktop_version!=DEFAULT_OFFICIAL_VERSION:
+            return _startup_refused("官方 Desktop alpha.2 目前仅允许离线资产核验，尚未批准实际配对；已验 alpha.1 入口不变。")
         if args.official_dsh_home is None:
             return _startup_refused("配对启动需要明确指定同一个已配置的官方目录（--official-dsh-home）。")
         if not args.existing_official_app_normally_exited or args.confirmed_one_official_voice_preview and args.submit_once:
@@ -242,7 +256,9 @@ def main():
         return _startup_refused("Three 外观需明示选择并提供锁定 r180 离线包；原 WebP 不接受 Three 参数。")
     if sys.platform!="linux":
         return _startup_refused("当前配对候选仅锁定 Linux x64 官方 Desktop 预览版。")
-    issue=_image_issue(args.appimage)
+    issue=_image_issue(args.appimage,args.official_desktop_version)
+    if issue=="version":
+        return _startup_refused("AppImage 的长度或 SHA512 与锁定的官方 Desktop "+args.official_desktop_version+" Linux x64 预览版不一致。")
     if issue is not None:return _startup_refused(_IMAGE_ERRORS[issue])
     # Same static asset validation for launch and offline check, before
     # any profile lookup, write, native startup or child process.
@@ -261,9 +277,12 @@ def main():
             return _startup_refused("Three.js r180 离线包或渲染资源未通过锁定检查；可核对本地离线包，或保留原 WebP。")
     if args.verify_local_assets:
         look="原 WebP" if three_plan is None else ("Three 高画质" if args.orb_quality=="high" else "Three 平衡")
-        print("本地资产核验通过：官方 Desktop 0.4.0-alpha.1 Linux x64、小球必要静态资源、"+look+"。")
+        print("本地资产核验通过：官方 Desktop "+args.official_desktop_version+" Linux x64、小球必要静态资源、"+look+"。")
         print("仅检查本地资产；尚未验证插件安装、官配置、实际原生界面或设备。未启动应用或任务。")
-        print("下一步：参见 desktop/qa/README.md 的 P7 安装和启动准备；真正配对仍需本人确认。")
+        if args.official_desktop_version==DEFAULT_OFFICIAL_VERSION:
+            print("下一步：参见 desktop/qa/README.md 的 P7 安装和启动准备；真正配对仍需本人确认。")
+        else:
+            print("alpha.2 配对仍关闭，等待完整官方运行时、插件及同任务回执验收；不会更改或替换 alpha.1。")
         return 0
     # This is the already-configured official Home selected by the owner,
     # not a new official profile. Check metadata only; do not read files.

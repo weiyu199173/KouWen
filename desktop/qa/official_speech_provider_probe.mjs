@@ -23,12 +23,20 @@ const EXPECTED=Object.freeze({
 const TRANSCRIPT='请用一句话形容水面上的月光。' // synthetic receipt, not actual speech recognition
 const MAX_PCM=666*960
 const digest=b=>createHash('sha256').update(b).digest('hex')
-async function verifiedModule(root,name){
+const FIXTURE_RELEASES=Object.freeze({
+  '0.4.0-alpha.1':{loader:'fe8ee29a990bf89af0bafc64e37d3a3a25fc94ab6bfcb7837306071d0c59b508'},
+  '0.4.0-alpha.2':{loader:'cd24cd9c418f03949d26b3671d999855eab731ecc35bfdd2cccdb0cf3eae1434',
+    cordis:'5941791d9e44c93c53f8a41c69401cf9fe34298dbec47cf0e4144df944f99853'}
+})
+async function verifiedModule(root,name,version){
+  assert.ok(Object.hasOwn(FIXTURE_RELEASES,version))
+  const release=FIXTURE_RELEASES[version]
   const p=join(root,'@deepseek-ai',name,'lib/index.js')
   assert.equal(await realpath(p),p)
   const b=await readFile(p)
   if(EXPECTED[name])assert.equal(digest(b),EXPECTED[name])
-  if(name==='cordis-plugin-loader')assert.equal(digest(b),'fe8ee29a990bf89af0bafc64e37d3a3a25fc94ab6bfcb7837306071d0c59b508')
+  if(name==='cordis-plugin-loader')assert.equal(digest(b),release.loader)
+  if(name==='cordis'&&release.cordis)assert.equal(digest(b),release.cordis)
   return pathToFileURL(p).href
 }
 async function readWave(){
@@ -50,7 +58,8 @@ function attachment(req,wav,body){
     Buffer.from('--'+m[1]+'\r\nContent-Disposition: form-data; name="file"; filename="recording.wav"\r\nContent-Type: audio/wav\r\n\r\n'),
     wav,Buffer.from('\r\n--'+m[1]+'--\r\n')]))
 }
-export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,callerSignal=null,installedCompanion=null,loaderMode=false){
+export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,callerSignal=null,installedCompanion=null,loaderMode=false,officialVersion='0.4.0-alpha.1'){
+  assert.ok(Object.hasOwn(FIXTURE_RELEASES,officialVersion))
   assert.ok(isAbsolute(modules)&&await realpath(modules)===modules)
   assert.ok(['complete','withdraw','scoped_complete','scoped_withdraw','scoped_denied'].includes(mode))
   const scoped=mode.startsWith('scoped_'),withdraw=mode.endsWith('withdraw'),deniedMode=mode==='scoped_denied'
@@ -61,7 +70,7 @@ export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,ca
   assert.ok(Buffer.isBuffer(wave)&&frames>0&&frames<=666&&Number.isInteger(frames))
   const expected=Object.keys(EXPECTED)
   const urls={}
-  for(const name of [...expected,'cordis'])urls[name]=await verifiedModule(modules,name)
+  for(const name of [...expected,'cordis'])urls[name]=await verifiedModule(modules,name,officialVersion)
   const ctrl=new AbortController()
   const externalAbort=()=>ctrl.abort()
   callerSignal?.addEventListener('abort',externalAbort,{once:true})
@@ -155,7 +164,7 @@ export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,ca
         installed=await import(pathToFileURL(join(installedCompanion,'speech-provider.mjs')).href)
         class OwnedAuth extends Service {constructor(c){super(c,'deepseekAuth',true)} routeKind(...x){return auth.routeKind(...x)} candidates(...x){return auth.candidates(...x)}}
         new OwnedAuth(ctx)
-        const {default:Loader}=await import(await verifiedModule(modules,'cordis-plugin-loader'))
+        const {default:Loader}=await import(await verifiedModule(modules,'cordis-plugin-loader',officialVersion))
         await ctx.plugin(Loader,{baseUrl:pathToFileURL(join(modules,'owned-fixture.mjs')).href}).await()
         loader=ctx.get('loader');await assert.rejects(async()=>installed.loadOfficialSpeechServices(ctx))
         id=await loader.create({id:'speech-to-text-deepseek',name:'@deepseek-ai/dsh-speech-to-text-deepseek',config:{providerId:'deepseek-asr'}})
@@ -241,8 +250,8 @@ export async function runOfficialSpeechFixture(modules,mode,selectedWave=null,ca
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{
   const modules=process.argv[2],mode=process.argv[3]
-  assert.equal(process.argv.length,4)
-  const result=await runOfficialSpeechFixture(modules,mode)
+  assert.ok(process.argv.length===4||process.argv.length===5)
+  const result=await runOfficialSpeechFixture(modules,mode,null,null,null,false,process.argv[4]??'0.4.0-alpha.1')
   process.stdout.write(JSON.stringify(result)+'\n')
 }catch{
   // Never expose service/secret content, paths, bytes or raw exceptions.
