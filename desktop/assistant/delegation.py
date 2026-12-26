@@ -31,6 +31,7 @@ class Delegation:
     original_goal: str = field(repr=False)
     original_source: str
     project_stamp: str | None = field(repr=False)
+    backend_only: bool = False  # exact ordinary DSH text lane; never native authority
 
 
 def _scope(app):
@@ -138,7 +139,7 @@ def _row(db):
         original_source, project_stamp, active FROM dsh_delegation WHERE slot=1""").fetchone()
 
 
-def _from_row(row, path, identity, *, paused=False):
+def _from_row(row, path, identity, *, paused=False,backend=False):
     if row is None or row[-1] not in ((1, 2) if paused else (1,)):
         return None
     task_id, revision, project, goal, source, original, original_source, stamp, _ = row
@@ -148,7 +149,7 @@ def _from_row(row, path, identity, *, paused=False):
         raise ValueError("invalid delegation revision")
     _validate(project, goal, source)
     _validate(project, original, original_source)
-    return Delegation(task_id, revision, project, goal, source, path, identity, original, original_source, stamp)
+    return Delegation(task_id, revision, project, goal, source, path, identity, original, original_source, stamp,backend_only=backend)
 
 
 def _project_stamp(db, project):
@@ -217,8 +218,8 @@ def latest(app, project):
 
 def current_in(app, db, task):
     """Exact authority check in a caller-owned local read/write transaction."""
-    if not isinstance(task, Delegation):
-        return False
+    if not isinstance(task, Delegation) or task.backend_only is not False:
+        return False  # a backend-only row can never grant native/visual authority
     try:
         path, identity = _scope(app)
         main = next((row[2] for row in db.execute("PRAGMA database_list") if row[1] == "main"), "")
@@ -260,7 +261,7 @@ def stop_pending(app, task):
 
 
 def current(app, task):
-    if not isinstance(task, Delegation):
+    if not isinstance(task, Delegation) or task.backend_only is not False:
         return False
     try:
         return latest(app, task.project) == task
@@ -291,8 +292,8 @@ def allow_followup(app, task, *, expected_chat_epoch=_UNSET):
 
 def revise(app, task, text, *, source="text"):
     """Compare-and-set; a stale correction can never revive a retired task."""
-    if not isinstance(task, Delegation):
-        raise ValueError("missing delegation")
+    if not isinstance(task, Delegation) or task.backend_only is not False:
+        raise ValueError("missing foreground delegation")
     _validate(task.project, text, source)
     # A valid correction is a veto even if a driver holds the write lock.
     # Failed CAS cannot reactivate this revision, and a stale marker cannot
@@ -334,7 +335,7 @@ def pause(app, task):
 
 def close_owned(app, task):
     """Revoke only the witness created here, never a replacement Host's generation."""
-    local = getattr(app, "_dsh_live_creator", None)
+    local = getattr(app, "_dsh_backend_creator" if isinstance(task,Delegation) and task.backend_only is True else "_dsh_live_creator", None)
     if (isinstance(task, Delegation) and local is not None and local.task_id == task.task_id
             and local.revision == task.revision and local.profile == task.profile_path
             and app._opened_file_id == task.profile_identity):
@@ -352,10 +353,124 @@ def revoke(app, task):
     try:
         _latch(app, task, "stop")
         with _db(app, write=True) as (db, path, identity):
-            if _from_row(_row(db), path, identity, paused=True) != task:
+            backend=task.backend_only is True
+            row=_backend_row(db) if backend else _row(db)
+            if _from_row(row, path, identity, paused=True,backend=backend) != task:
                 return False
             # Stop retains only the identity, not raw user text. No replay.
-            db.execute("UPDATE dsh_delegation SET active=0,goal='',original_goal='' WHERE slot=1")
+            table="dsh_backend_delegation" if backend else "dsh_delegation"
+            db.execute(f"UPDATE {table} SET active=0,goal='',original_goal='' WHERE slot=1")
         return True
     except (OSError, ValueError, sqlite3.Error):
         return False
+
+
+def _backend_row(db):
+    # Separate ordinary text identity in the same authoritative profile; no
+    # native state, pixels, input, credentials or second memory store.
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dsh_backend_delegation'").fetchone():return None
+    return db.execute("SELECT task_id,revision,project,goal,source,original_goal,original_source,project_stamp,active FROM dsh_backend_delegation WHERE slot=1").fetchone()
+
+
+def retire_physical_unknown(app,task):
+    """Local irreversible veto of the exact old scope, never clearing its row/receipt.
+
+    Does not establish physical release or say the previous operation stopped.
+    """
+    if not isinstance(task,Delegation) or task.backend_only is not False:return False
+    try:
+        _latch(app,task,"stop")
+        close_owned(app,task)
+        return True
+    except (OSError,ValueError,sqlite3.Error):return False
+
+
+def start_backend(app,project,text,*,source,expected_stamp,physical_fence,expected_predecessor,expected_chat_epoch,can_tick):
+    """Only a separately authorized ordinary DSH task after a durable visual
+    unknown. Keep the original foreground row, receipt, veto and native gates.
+    A new backend task is NOT a way to revise/replay unknown physical work.
+    """
+    from . import task_history
+    _validate(project,text,source)
+    if type(physical_fence) is not tuple or len(physical_fence)!=4:raise ValueError("missing visual fence")
+    with _db(app) as (db,path,identity):
+        if task_history.visual_fence_in(app,db,project)!=physical_fence:raise ValueError("visual fence changed")
+        old_row=_row(db)
+        if text.strip() in (old_row[3].strip(),old_row[6].strip()):raise ValueError("unknown visual goal cannot be replayed")
+        physical=_from_row(old_row,path,identity,paused=True)
+    if physical is not None and not retire_physical_unknown(app,physical):raise ValueError("visual veto unknown")
+    owner=host_life.Owner(path,secrets.token_hex(16),can_tick,backend=True)
+    try:
+        with _db(app,write=True) as (db,path,identity):
+            physical_row=_row(db)
+            if (task_history.visual_fence_in(app,db,project)!=physical_fence
+                    or physical_row is None or text.strip() in (physical_row[3].strip(),physical_row[6].strip())
+                    or physical is not None and not _marked(physical,"stop")
+                    or db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()!=(expected_chat_epoch,)
+                    or _project_stamp(db,project)!=expected_stamp):raise ValueError("owner or visual fence changed")
+            old=_from_row(_backend_row(db),path,identity,paused=True,backend=True)
+            if old!=expected_predecessor or old is not None and (_marked(old) or not host_life.valid(db,path,old.task_id,backend=True)):
+                raise ValueError("backend predecessor changed")
+            if old is not None and not old.backend_only:raise ValueError("foreign backend")
+            task=Delegation(owner.task_id,1,project,text,source,path,identity,text,source,expected_stamp,backend_only=True)
+            db.execute("""CREATE TABLE IF NOT EXISTS dsh_backend_delegation(
+                slot INTEGER PRIMARY KEY CHECK(slot=1),task_id TEXT NOT NULL,revision INTEGER NOT NULL,
+                project TEXT,goal TEXT NOT NULL,source TEXT NOT NULL,original_goal TEXT NOT NULL,
+                original_source TEXT NOT NULL,project_stamp TEXT,active INTEGER NOT NULL CHECK(active IN (0,1,2)))""")
+            db.execute("INSERT OR REPLACE INTO dsh_backend_delegation VALUES(1,?,?,?,?,?,?,?,?,1)",
+                (task.task_id,task.revision,project,text,source,text,source,expected_stamp))
+            owner.bind(db)
+        owner.start(app)
+    except BaseException:
+        owner.close();raise
+    prior=getattr(app,"_dsh_backend_creator",None);app._dsh_backend_creator=owner
+    if prior is not None:prior.close()
+    if old is not None:_discard_marker(old)
+    return task
+
+
+def text_current_in(app,db,task):
+    if not isinstance(task,Delegation):return False
+    if task.backend_only is False:return current_in(app,db,task)
+    if task.backend_only is not True:return False
+    try:
+        path,identity=_scope(app)
+        main=next((row[2] for row in db.execute("PRAGMA database_list") if row[1]=="main"),"")
+        if not main or Path(main).resolve()!=path.resolve():return False
+        good=(not _marked(task) and _from_row(_backend_row(db),path,identity,backend=True)==task
+            and task.project_stamp==_project_stamp(db,task.project) and host_life.valid(db,path,task.task_id,backend=True))
+        _check(app,path,identity)
+        return good and not _marked(task)
+    except (OSError,ValueError,sqlite3.Error):return False
+
+
+def text_current(app,task):
+    if not isinstance(task,Delegation):return False
+    if task.backend_only is False:return current(app,task)
+    try:
+        with _db(app) as (db,_,__):return text_current_in(app,db,task)
+    except (OSError,ValueError,sqlite3.Error):return False
+
+
+def text_state(app,task):
+    if not isinstance(task,Delegation):return None
+    if task.backend_only is False:return state(app,task)
+    return "active" if text_current(app,task) else None
+
+
+def text_stop_pending(app,task):
+    if not isinstance(task,Delegation):return False
+    if task.backend_only is False:return stop_pending(app,task)
+    try:
+        with _db(app) as (db,path,identity):
+            return _from_row(_backend_row(db),path,identity,paused=True,backend=True)==task and _marked(task,"stop")
+    except (OSError,ValueError,sqlite3.Error):return False
+
+
+def text_allow_followup(app,task,*,expected_chat_epoch=_UNSET):
+    if not isinstance(task,Delegation):return False
+    if task.backend_only is False:return allow_followup(app,task,expected_chat_epoch=expected_chat_epoch)
+    try:
+        with _db(app) as (db,_,__):
+            return (text_current_in(app,db,task) and (expected_chat_epoch is _UNSET or db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()==(expected_chat_epoch,)))
+    except (OSError,ValueError,sqlite3.Error):return False
