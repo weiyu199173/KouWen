@@ -1,0 +1,41 @@
+{
+  "name": "@kouwen/dsh-personality",
+  "version": "0.1.0-preview.1",
+  "description": "叩问人格 / KouWen presentation preferences in official Harness Settings",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "dsh": "0.4.0-alpha.2"
+  },
+  "exports": {
+    ".": "./index.mjs",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./client": "./client.js"
+  },
+  "files": [
+    "index.mjs",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE",
+    "client.js"
+  ],
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": "3.20.2-alpha.4"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml",
+      "platforms": [
+        "linux"
+      ]
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-settings-general",
+        "@deepseek-ai/dsh-client-ui-primitives"
+      ]
+    }
+  }
+}
