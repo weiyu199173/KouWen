@@ -322,7 +322,10 @@ def main():
     mode.add_argument("--verify-local-assets",action="store_true",
         help="Offline verification only: exact official AppImage and local orb assets; no profile, installation, app, device or task")
     mode.add_argument("--confirmed-one-official-text-preview",action="store_true")
-    mode.add_argument("--confirmed-ordinary-chat",action="store_true",help="Resident official Chat with explicit user text, original configured model and web tools; no automatic submit")
+    mode.add_argument("--confirmed-ordinary-chat","--confirmed-ordinary",dest="confirmed_ordinary_chat",action="store_true",
+        help="Resident official Desktop with explicit user text or voice, original configured model, tools and official approvals; no automatic submit")
+    p.add_argument("--ordinary-preset",help="Use the owner's actual named official Agent preset; 'default' uses the current official default. Legacy ordinary launches without this flag keep chat.")
+    p.add_argument("--ordinary-workspace",type=Path,help="Explicit existing canonical local directory selected by the owner for original official tools; never create or scan it.")
     p.add_argument("--enable-ordinary-voice",action="store_true",help="Request new native direct audio consent for ordinary Chat; mic initially off")
     p.add_argument("--existing-memory-state",type=Path,help="Explicit existing selected original archive; only used for ordinary Chat local task history")
     p.add_argument("--confirmed-ordinary-local-memory",action="store_true",help="Allow explicit local memory commands in the selected original private archive")
@@ -336,6 +339,11 @@ def main():
     p.add_argument("--orb-input-region",choices=("xshape","gdk"),default="xshape",
         help="Explicit own GDK input-region mode (verified scale-one ABI only); default original XShape")
     args=p.parse_args()
+    if (args.ordinary_preset is not None or args.ordinary_workspace is not None) and not args.confirmed_ordinary_chat:
+        return _startup_refused("只有普通正式入口可选择官原预设和已有工作区。")
+    if args.ordinary_preset is not None and (not args.ordinary_preset or args.ordinary_preset.strip()!=args.ordinary_preset
+            or len(args.ordinary_preset.encode("utf-8"))>256 or any(ord(c)<32 or ord(c)==127 for c in args.ordinary_preset)):
+        return _startup_refused("请指定本人现有官方 Agent 预设名称，或 default。")
     if args.enable_ordinary_voice and not args.confirmed_ordinary_chat:
         return _startup_refused("持续语音只允许新普通聊天授权。")
     if args.confirmed_ordinary_local_memory and (not args.confirmed_ordinary_chat or args.existing_memory_state is None):
@@ -407,15 +415,25 @@ def main():
     if not os.environ.get("WAYLAND_DISPLAY"):
         return _startup_refused("当前配对入口需要正常 Wayland 图形会话（WAYLAND_DISPLAY），请勿代填虚假显示地址。")
     data=Path(os.environ.get("XDG_DATA_HOME",str(Path.home()/".local/share")))
-    workspace=data/"kouwen"/"desktop-text-workspace"
+    workspace=args.ordinary_workspace if args.ordinary_workspace is not None else data/"kouwen"/"desktop-text-workspace"
+    workspace_identity=None
     try:
-        workspace.mkdir(parents=True,mode=0o700,exist_ok=True)
-        workspace_ok=(workspace.resolve()==workspace and not workspace.is_symlink()
-                      and workspace.stat().st_uid==os.getuid() and stat.S_IMODE(workspace.stat().st_mode)==0o700
-                      and not any(workspace.iterdir()))
+        if args.ordinary_workspace is None:workspace.mkdir(parents=True,mode=0o700,exist_ok=True)
+        info=workspace.lstat()
+        workspace_ok=(workspace.is_absolute() and workspace.resolve()==workspace and stat.S_ISDIR(info.st_mode))
+        if args.ordinary_workspace is None:
+            workspace_ok=(workspace_ok and info.st_uid==os.getuid() and stat.S_IMODE(info.st_mode)==0o700
+                and (args.confirmed_ordinary_chat and args.ordinary_preset is not None or not any(workspace.iterdir())))
+        if workspace_ok:workspace_identity=(info.st_dev,info.st_ino)
     except (OSError,ValueError,RuntimeError):workspace_ok=False
     if not workspace_ok:
-        return _startup_refused("本次专用空工作区无法使用（须是本人拥有的私有空目录）；保留原文件，请先核对，勿清空用户数据。")
+        return _startup_refused("请选择本人已明确允许的真实现有工作区；旧专用空目录须保持私有。未创建或清空所选用户目录。")
+    def workspace_current():
+        try:
+            s=workspace.lstat()
+            return (workspace.resolve()==workspace and stat.S_ISDIR(s.st_mode)
+                    and (s.st_dev,s.st_ino)==workspace_identity)
+        except (OSError,ValueError,RuntimeError):return False
     selected=None
     if args.existing_memory_state is not None:
         from desktop.qa.native_official_joint_launch import select_existing_memory
@@ -433,7 +451,10 @@ def main():
     env={k:os.environ[k] for k in allowed if k in os.environ}
     env.update(DSH_HOME=str(dsh_home),APPIMAGE_EXTRACT_AND_RUN="1",XDG_DATA_HOME=str(data))
     if args.confirmed_ordinary_chat:
-        env.update(DSH_KOUWEN_ORDINARY_ID=pair,DSH_KOUWEN_ORDINARY_SECRET=secret)
+        env.update(DSH_KOUWEN_ORDINARY_ID=pair,DSH_KOUWEN_ORDINARY_SECRET=secret,
+            DSH_KOUWEN_ORDINARY_PRESET=args.ordinary_preset or "chat",
+            DSH_KOUWEN_ORDINARY_WORKSPACE=str(workspace),
+            DSH_KOUWEN_ORDINARY_WORKSPACE_IDENTITY=f"{workspace_identity[0]}:{workspace_identity[1]}")
         if args.enable_ordinary_voice:env["DSH_KOUWEN_ORDINARY_VOICE"]="1"
         if args.confirmed_ordinary_local_memory:
             try:env.update(selected.official_environment(),DSH_KOUWEN_ORDINARY_MEMORY="1")
@@ -458,7 +479,7 @@ def main():
     nav_profile=capture_desktop_profile(dsh_home)
     process=subprocess.Popen([str(args.appimage),"--ozone-platform=wayland"],env=env,
                 stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
-    gateway=(OfficialOrdinaryLink(root,secret,process) if args.confirmed_ordinary_chat else
+    gateway=(OfficialOrdinaryLink(root,secret,process,owner_scope_current=workspace_current) if args.confirmed_ordinary_chat else
         OfficialDesktopLink(root,secret,process,voice_preview=args.confirmed_one_official_voice_preview))
     audio_worker=audio_session=audio_source=None
     try:

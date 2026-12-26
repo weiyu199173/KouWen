@@ -22,13 +22,15 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
     """One live original App, fresh signed task per explicit user entry.
     No model/effort/token/time/count policy is imposed on its official Chat.
     """
-    def __init__(self,root,secret,process,*,fixture=False):
+    def __init__(self,root,secret,process,*,fixture=False,owner_scope_current=None):
         super().__init__(root,secret,process,fixture=fixture)
         self._owner_closed=False;self._busy=False;self._reserved=False
+        if owner_scope_current is not None and not callable(owner_scope_current):raise ValueError("Invalid selected workspace owner")
+        self._owner_scope_current=owner_scope_current or (lambda:True)
         self._reserved_voice=self._handed_voice=None
     def available(self):
         from .dsh import DshGateway
-        try:return not self._owner_closed and _kept_dir(self.root) and not DshGateway._natural_leader_exited(self.process) and _ready(self.root,self.secret)
+        try:return not self._owner_closed and self._owner_scope_current() is True and _kept_dir(self.root) and not DshGateway._natural_leader_exited(self.process) and _ready(self.root,self.secret)
         except (OSError,RuntimeError,ValueError):return False
     def memory_available(self):return self.available() and _ready(self.root,self.secret,memory=True)
     def can_accept(self):
@@ -70,7 +72,7 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
             if voice is not None and (voice.text!=text or not voice.current()):
                 self._reserved=False;self._cancel.set();raise RuntimeError("Retired voice")
             self._busy=True;self._reserved=False;self._scope=(task_id,revision)
-        def valid():return not self._owner_closed and not self._cancel.is_set() and current() is True
+        def valid():return not self._owner_closed and not self._cancel.is_set() and self._owner_scope_current() is True and current() is True
         nonce=secrets.token_hex(32)
         arm=dict(nonce=nonce,taskId=task_id,revision=revision,requestId=request_id,goalHash=hashlib.sha256(text.encode()).hexdigest(),
                  source="voice" if voice is not None else "text",speech=voice.reference if voice is not None else None)

@@ -1,5 +1,5 @@
-// MIT. Normal official Chat: configured model, reasoning, service quota and
-// official tools. No alternate provider, global model hook or test budget.
+// MIT. Original official selected preset, workspace, configured model, tools,
+// approvals and service quota. No alternate provider or invented tool blacklist.
 import {openSync,closeSync,readSync,fstatSync,lstatSync,realpathSync,readdirSync,writeFileSync,unlinkSync,constants} from 'node:fs'
 import {join,isAbsolute,basename} from 'node:path'
 import {createConnection} from 'node:net'
@@ -7,7 +7,7 @@ import {createHash,createHmac,randomUUID,timingSafeEqual} from 'node:crypto'
 import {once} from 'node:events'
 import {originalNormalMemoryModule,connectNormalMemory} from './ordinary-memory.mjs'
 export const name='kouwen-ordinary'
-export const inject=['appReady','sessionController','workspaceRegistry','agents','tools']
+export const inject=['appReady','sessionController','workspaceRegistry','agents','tools','agentPresets']
 const F=['nonce','taskId','revision','requestId','goalHash','source','speech']
 const hex=(s,n)=>typeof s==='string'&&new RegExp('^[a-f0-9]{'+n+'}$').test(s)
 const sha=s=>createHash('sha256').update(s,'utf8').digest('hex')
@@ -51,7 +51,15 @@ async function knownIdle(controller,id,signal){
     await new Promise(r=>setTimeout(r,30))}
   return false
 }
-const allowedTools=new Set(['web_search','web_fetch'])
+const presetValid=s=>typeof s==='string'&&s.length>0&&s.trim()===s&&Buffer.byteLength(s)<=256&&!/[\x00-\x1f\x7f]/.test(s)
+export function selectedWorkspace(path,identity){
+  if(typeof path!=='string'||!isAbsolute(path)||typeof identity!=='string'||!/^\d+:\d+$/.test(identity))return false
+  try{const s=lstatSync(path,{bigint:true});return s.isDirectory()&&realpathSync(path)===path&&String(s.dev)+':'+String(s.ino)===identity}catch{return false}
+}
+export function officialPresetRequest(requested){
+  if(!presetValid(requested))throw Error('invalid official preset selection')
+  return requested==='default'?{}:{agentPreset:requested}
+}
 function answerText(m){
   if(m?.role!=='assistant'||m.source?.kind!=='model'||!Array.isArray(m.content))return null
   const t=m.content.filter(x=>x?.type==='text'&&typeof x.text==='string').map(x=>x.text).join('\n').trim()
@@ -76,7 +84,7 @@ export function stopExact(ctx,agent,g,text){
     agent.cancel({kind:'user'},{keepInbox:true});return true
   }catch{return false}
 }
-export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selectAgent,memory=null}){
+export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selectAgent,memory=null,preset="chat"}){
   const controller=ctx.sessionController,id='session-'+randomUUID().replaceAll('-','')
   let iterator=null,created=false,prompted=false,matched=false,turn=null,step=false,answer=null,completed=false,agent=null,last=null
   const ensure=()=>{if(signal.aborted||!guard())throw Error('ordinary retired')}
@@ -84,16 +92,24 @@ export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selec
   try{
     ensure();const w=await ctx.workspaceRegistry.create(workspace);ensure()
     if(!w||typeof w.id!=='string'||!w.id)throw Error('ordinary workspace denied')
-    const c=await controller.create({workspaceId:w.id,sessionId:id,agentPreset:'chat'});ensure()
-    if(c?.sessionId!==id||c.agentPreset!=='chat'||!Array.isArray(w.sessionIds)||!w.sessionIds.includes(id))throw Error('ordinary session denied')
+    // Use the same actual original Workspace environment as the API
+    // controller. A changed/nonlocal directory must not silently receive
+    // the locally selected scope.
+    if(typeof ctx.workspaceRegistry.environments?.mainDirectory==='function'){
+      const effective=await ctx.workspaceRegistry.environments.mainDirectory(w.defaultEnvironmentId);ensure()
+      if(typeof effective!=='string'||realpathSync(effective)!==workspace)throw Error('ordinary workspace environment changed')
+    }
+    const c=await controller.create({workspaceId:w.id,sessionId:id,...officialPresetRequest(preset)});ensure()
+    if(c?.sessionId!==id||!presetValid(c.agentPreset)||preset!=='default'&&c.agentPreset!==preset||
+       !Array.isArray(w.sessionIds)||!w.sessionIds.includes(id))throw Error('ordinary session denied')
     created=true
     const found=await controller.resolveAgent(id);ensure();agent=found?.agent
     if(!agent||agent.session.id!==id)throw Error('ordinary agent denied')
-    // Reuse only the original official Chat preset (web search/fetch). A
-    // customized higher-risk tool set requires an explicit different scope.
-    const tools=ctx.tools.getAll(agent)
-    if(!Array.isArray(tools)||tools.some(t=>!allowedTools.has(t.name)))throw Error('ordinary chat scope changed')
-    selectAgent(agent)
+    // The complete original preset owns its tool roster and official approval
+    // policy. No independent model or tool whitelist is imposed by KouWen.
+    if(!Array.isArray(ctx.tools.getAll(agent)))throw Error('official tools registry unavailable')
+    if(ctx.agentPresets&&ctx.agentPresets.presetForSession(agent.session)!==c.agentPreset)throw Error('official preset changed')
+    selectAgent(agent,c.agentPreset)
     iterator=controller.follow({address:{kind:'session',sessionId:id},activate:false},signal)[Symbol.asyncIterator]()
     const opening=await iterator.next();ensure()
     if(opening.done||opening.value?.type!=='snapshot'||opening.value.header?.id!==id||!Number.isSafeInteger(opening.value.cursor))throw Error('ordinary follow denied')
@@ -155,15 +171,21 @@ export function apply(ctx,config={}){
   delete process.env.DSH_KOUWEN_ORDINARY_SECRET
   const runtime=process.env.XDG_RUNTIME_DIR,data=process.env.XDG_DATA_HOME
   if(!runtime||!data||!isAbsolute(runtime)||!isAbsolute(data))return
-  const root=join(runtime,'kouwen-ordinary-'+pair),workspace=join(data,'kouwen','desktop-text-workspace')
-  if(!dir(root)||!dir(workspace)||readdirSync(workspace).length!==0)return
+  const root=join(runtime,'kouwen-ordinary-'+pair)
+  const explicitWorkspace=process.env.DSH_KOUWEN_ORDINARY_WORKSPACE
+  const identity=process.env.DSH_KOUWEN_ORDINARY_WORKSPACE_IDENTITY
+  const preset=process.env.DSH_KOUWEN_ORDINARY_PRESET??'chat'
+  delete process.env.DSH_KOUWEN_ORDINARY_WORKSPACE;delete process.env.DSH_KOUWEN_ORDINARY_WORKSPACE_IDENTITY;delete process.env.DSH_KOUWEN_ORDINARY_PRESET
+  const workspace=explicitWorkspace??join(data,'kouwen','desktop-text-workspace')
+  const workspaceCurrent=()=>explicitWorkspace!==undefined?selectedWorkspace(workspace,identity):dir(workspace)
+  if(!dir(root)||!workspaceCurrent()||!presetValid(preset)||explicitWorkspace===undefined&&readdirSync(workspace).length!==0)return
   let timer=null,stopped=false,active=null,speech=null,taskCanHear=false,memory=null
   const audioEnabled=process.env.DSH_KOUWEN_ORDINARY_VOICE==='1'
   delete process.env.DSH_KOUWEN_ORDINARY_VOICE
   const memoryRequested=process.env.DSH_KOUWEN_ORDINARY_MEMORY==='1';delete process.env.DSH_KOUWEN_ORDINARY_MEMORY
   const spent=new Set(),owned=new Map()
   // Preserve all unrelated official user/Agent operations. Scoped own
-  // tool checks merely enforce the separately selected ordinary Chat scope.
+  // tool checks enforce only current owner/workspace, never replace official approval.
   const retire=a=>{
     if(!a)return;a.live=false
     if(owned.get(a.agent.session.id)===a){owned.delete(a.agent.session.id);a.disposeGuard?.()}
@@ -171,7 +193,7 @@ export function apply(ctx,config={}){
   ctx.on('agent/pre-step',async(p,next)=>{
     const a=owned.get(p?.agent?.session?.id)
     if(!a)return next()
-    if(!a.live||a.signal.aborted||p.agent!==a.agent||p.signal.aborted)return {kind:'reject'}
+    if(!a.live||a.signal.aborted||p.agent!==a.agent||p.signal.aborted||!workspaceCurrent()||ctx.agentPresets&&ctx.agentPresets.presetForSession(a.agent.session)!==a.preset)return {kind:'reject'}
     const users=p.messages.filter(m=>m.source?.kind==='user')
     if(a.turn===null){
       if(users.length!==1||users[0].source.rpcId!==a.grant.requestId||
@@ -212,11 +234,11 @@ export function apply(ctx,config={}){
         if(claimed!==true||c.signal.aborted||stopped)throw Error('ordinary speech not current')
       }
       taskCanHear=true // earlier voice reference has now been consumed
-      const result=await ordinaryTurn(ctx,{g,text:v.goal,workspace,signal:c.signal,send,guard:()=>!stopped&&!c.signal.aborted&&dir(root),
-        memory,selectAgent:agent=>{
-          owner={agent,signal:c.signal,live:true,grant:g,turn:null,disposeGuard:null};owned.set(agent.session.id,owner)
+      const result=await ordinaryTurn(ctx,{g,text:v.goal,workspace,preset,signal:c.signal,send,guard:()=>!stopped&&!c.signal.aborted&&dir(root)&&workspaceCurrent(),
+        memory,selectAgent:(agent,actualPreset)=>{
+          owner={agent,preset:actualPreset,signal:c.signal,live:true,grant:g,turn:null,disposeGuard:null};owned.set(agent.session.id,owner)
           owner.disposeGuard=agent.ctx.tools.guard(exec=>{
-            if(!owner.live||owner.signal.aborted||exec.agent!==agent||!allowedTools.has(exec.name))return 'KOUWEN_ORDINARY_SCOPE_RETIRED'
+            if(!owner.live||owner.signal.aborted||exec.agent!==agent||!workspaceCurrent())return 'KOUWEN_ORDINARY_SCOPE_RETIRED'
           })
         }})
       if(owner){owner.live=false;if(result.completed||owner.agent.status==='idle'&&!owner.agent.inbox.hasPending)retire(owner)}
@@ -228,7 +250,7 @@ export function apply(ctx,config={}){
     }
   }
   function poll(){
-    if(stopped||!dir(root))return
+    if(stopped||!dir(root)||!workspaceCurrent())return
     if(active){if(taskCanHear)speech?.poll();return}
     // A signed ordinary task waiting on its listening socket takes
     // precedence over another utterance: don't retire an already
@@ -245,7 +267,7 @@ export function apply(ctx,config={}){
         const mod=originalNormalMemoryModule(ctx)
         if(mod)memory=await connectNormalMemory(ctx,mod,{verify:g=>verifyOrdinaryGrant(g,secret),
           currentGrant:g=>JSON.stringify(readGrant(root,secret))===JSON.stringify(g),
-          ownerCurrent:()=>!stopped&&dir(root)})
+          ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent()})
       }catch{memory=null} // optional memory cannot lock ordinary text or voice
       if(stopped){await memory?.close();return}
       try{writeFileSync(join(root,'ordinary-memory-ready.json'),JSON.stringify({kind:'ordinary-memory-ready',ready:memory!==null,
@@ -257,7 +279,7 @@ export function apply(ctx,config={}){
     // package copies the exact shared original companion speech modules.
     if(audioEnabled)void import('./ordinary-speech.mjs').then(m=>{
       if(stopped||!dir(root))return
-      speech=m.startOrdinarySpeech(ctx,{root,secret,ownerCurrent:()=>!stopped&&dir(root)})
+      speech=m.startOrdinarySpeech(ctx,{root,secret,ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent()})
       speech.poll()
     }).catch(()=>{}) // No verified native speech row means voice stays unavailable.
   }
