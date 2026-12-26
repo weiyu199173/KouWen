@@ -273,7 +273,7 @@ class OfficialRootModelLink:
             ret = _take(peer, live)
             if (set(ret) != {"kind","nonce","requestId","status","text","proof"}
                     or ret["kind"] != "root-model-text" or ret["nonce"] != nonce or ret["requestId"] != request_id
-                    or ret["status"] not in ("completed","unknown","not_admitted","context_window","provider_context_window","provider_output_cap")
+                    or ret["status"] not in ("completed","unknown","not_admitted","context_window","provider_context_window","provider_output_cap","provider_auth","provider_quota","provider_rate_limit","provider_transport","provider_refusal","provider_configuration","provider_empty","provider_prepare_failed","provider_stream_failed")
                     or type(ret["text"]) is not str or not isinstance(ret["proof"], str)
                     or not _HEX.fullmatch(ret["proof"])
                     or (ret["status"] == "completed") != bool(ret["text"].strip())

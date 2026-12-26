@@ -82,6 +82,23 @@ function selected(service){
   return {provider:v.provider,model:v.model,...v.reasoningEffort===undefined?{}:{reasoningEffort:v.reasoningEffort}}
 }
 const same=(a,b)=>a&&b&&a.provider===b.provider&&a.model===b.model&&a.reasoningEffort===b.reasoningEffort
+function fixedProviderFailure(code,fallback){
+  if(code==='CONTEXT_WINDOW_EXCEEDED')return 'provider_context_window'
+  if(['AUTH','INVALID_CREDENTIAL','MISSING_CREDENTIAL','ACCOUNT_TOKEN_INVALID','ACCOUNT_SIGN_IN_REQUIRED','NO_CREDENTIAL_STORE'].includes(code))return 'provider_auth'
+  if(['QUOTA','ACCOUNT_QUOTA'].includes(code))return 'provider_quota'
+  if(code==='RATE_LIMIT')return 'provider_rate_limit'
+  if(['TRANSPORT','TIMEOUT','SERVER','STREAM_CLOSED'].includes(code))return 'provider_transport'
+  if(code==='CONTENT_REFUSED')return 'provider_refusal'
+  if(['INVALID_CONFIG','NO_ADAPTER','UNKNOWN_MODEL','MODEL_UNSUPPORTED','UNSUPPORTED_REASONING_EFFORT','INVALID_PREPARED_CALL'].includes(code))return 'provider_configuration'
+  if(code==='EMPTY_RESPONSE')return 'provider_empty'
+  return fallback
+}
+function exactModelEnvelope(t){
+  // Accept only a single complete optional JSON code fence. Never extract
+  // a partial object from prose or invent a missing authorization field.
+  const m=/^```(?:json)?[ \t]*\r?\n([\s\S]+)\r?\n```$/iu.exec(t)
+  return m?m[1].trim():t
+}
 
 export function createIndependentRootModel(ctx,{owner,verifyCurrentInput,current}={}){
   if(!owner||typeof verifyCurrentInput!=='function'||typeof current!=='function'||typeof ctx?.get!=='function')return null
@@ -102,9 +119,10 @@ export function createIndependentRootModel(ctx,{owner,verifyCurrentInput,current
     // recipient. Metadata I/O may follow prepareCall; do not replay even on
     // an unknown result. Original adapter retry policy is not replaced.
     spent.add(requestId);active.add(local)
+    let failureStage='provider_prepare_failed'
     try{
       const choice=selected(defaults)
-      if(!choice)return result('unknown')
+      if(!choice)return result('provider_configuration')
       const prepared=await llm.prepareCall(choice,combined)
       const config=prepared?.config
       if(!live()||!same(choice,selected(defaults))||!config||
@@ -124,16 +142,18 @@ export function createIndependentRootModel(ctx,{owner,verifyCurrentInput,current
         if(typeof section==='string'&&section)system+='\n'+section
       }
       if(!live())return result('unknown')
-      const fitted=fitRootContext(payload,system,prepared,ctx.get('tokenMeter'))
+      let meter=null;try{meter=ctx.get('tokenMeter')}catch{}
+      const fitted=fitRootContext(payload,system,prepared,meter)
       if(fitted===null)return result('context_window')
       const blocks=new Map();let ended=false
+      failureStage='provider_stream_failed'
       for await(const chunk of prepared.stream({...config,system:fitted.system,
         messages:[{role:'user',content:[{type:'text',text:fitted.payload}]}],tools:[],signal:combined})){
         if(!live()||ended){local.abort();return result('unknown')}
         const type=chunk?.type
         if(type==='finish'){
           if(chunk.reason?.kind!=='stop'){
-            const failure=chunk.reason?.kind==='error'&&chunk.reason.failure?.code==='CONTEXT_WINDOW_EXCEEDED'?'provider_context_window':
+            const failure=chunk.reason?.kind==='error'?fixedProviderFailure(chunk.reason.failure?.code,'provider_stream_failed'):
               chunk.reason?.kind==='max-tokens'?'provider_output_cap':'unknown'
             local.abort();return result(failure)
           }
@@ -158,9 +178,9 @@ export function createIndependentRootModel(ctx,{owner,verifyCurrentInput,current
         // Bound only the local response envelope; no maxTokens is supplied.
         if([...blocks.values()].reduce((n,b)=>n+Buffer.byteLength(b.text,'utf8'),0)>ROOT_PAYLOAD_BYTES){local.abort();return result('unknown')}
       }
-      const reply=[...blocks.values()].filter(b=>b.type==='text').map(b=>b.text).join('').trim()
-      return ended&&live()&&reply?result('completed',{text:reply}):result('unknown')
-    }catch{return result('unknown')}
+      const reply=exactModelEnvelope([...blocks.values()].filter(b=>b.type==='text').map(b=>b.text).join('').trim())
+      return ended&&live()&&reply?result('completed',{text:reply}):result(ended&&live()?'provider_empty':'unknown')
+    }catch(error){return result(live()?fixedProviderFailure(error?.code,failureStage):'unknown')}
     finally{local.abort();active.delete(local)}
   }
   return Object.freeze({run,close(){closed=true;for(const controller of active)controller.abort()}})

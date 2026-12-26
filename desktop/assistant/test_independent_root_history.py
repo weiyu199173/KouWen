@@ -107,3 +107,49 @@ class UnknownVisualRoot(RootCapabilityHost):
         self.assertEqual(self.recent()[-1][0],"assistant")
         self.command("ordinary conversation again",dict(kind="reply",message="still here"))
         self.assertEqual(self.h.detail,"still here")
+
+class RestartUnknownRoot(RootCapabilityHost):
+    def test_reopened_archive_keeps_unknown_receipt_and_accepts_new_public_query(self):
+        from desktop.dsh_visual.gnome_live import SelectedWindowResult
+        from . import Assistant,delegation,task_history
+        from .official_ordinary_link import OfficialOrdinaryLink
+        from desktop.qa.native_official_companion_text import CompanionHost
+        from unittest.mock import patch
+        owner=self.h._independent_root
+        owner.visual.run=lambda app,task,stop,**kw:SelectedWindowResult(task.task_id,task.revision,"unknown",True,True,())
+        self.command("fictional actual operation",dict(kind="visual",goal="fictional prior work"))
+        old=owner.work;self.assertEqual(old.status,"unknown")
+        self.h.begin_shutdown();self.app._dsh_live_creator.close();self.link.close()
+        reopened=Assistant(self.app.path)
+        newlink=OfficialOrdinaryLink(self.root,"a"*64,object(),fixture=True)
+        newhost=CompanionHost(reopened,dsh=newlink,dsh_text_only=True,plain_keyboard=True,dsh_project_name="fictional")
+        self.addCleanup(newhost.begin_shutdown);self.addCleanup(newlink.close)
+        model=_Model();model.results.append(dict(kind="web_lookup",query="different fictional current public facts"))
+        with patch.object(newlink,"available",return_value=True):
+            self.assertTrue(newhost.bind_independent_root(model,authorized=lambda:True,authorize_dsh=lambda *_:True,
+                share_recent=True,share_task=True,web=owner.web))
+            # Recreated owner cannot revive the old physical liveness; it
+            # observes the retained unresolved original receipt, separately.
+            self.assertFalse(delegation.current(reopened,old.task))
+            self.assertTrue(newhost.command({"kind":"text","text":"look up a different fictional public topic"}))
+            self.assertTrue(wait(lambda:newhost._local_reply is None and newhost.phase in ("done","error"),3))
+            snap=newhost.snapshot(native=True);self.assertEqual(snap["independentRootDiagnostic"],"web_completed")
+            self.assertEqual(model.inputs[0]["payload"]["task"]["state"],"unknown")
+            historical=newhost._independent_root._historical_unknown
+            work=newhost._independent_root.readonly_work
+            self.assertEqual(historical,old.task);self.assertIsNone(newhost._dsh_task)
+            self.assertFalse(delegation.current(reopened,work.task))
+            self.assertEqual(task_history.capability_receipt(reopened,old.ticket)["status"],"unknown")
+            self.assertEqual(task_history.capability_receipt(reopened,work.ticket)["status"],"completed")
+            self.assertIn("https://example.org/source",snap["detail"])
+    def test_fixed_model_shape_and_provider_status_never_exposes_raw(self):
+        self.m.run=lambda *_:{"kind":"root-model-text","status":"completed","text":"fictional malformed response"}
+        self.assertTrue(self.h.command({"kind":"text","text":"fictional query"}));self.finish()
+        snap=self.h.snapshot(native=True)
+        self.assertEqual(snap["independentRootDiagnostic"],"model_invalid_proposal")
+        self.assertNotIn("fictional malformed",str(snap["detail"]))
+        self.m.run=lambda *_:{"kind":"root-model-text","status":"provider_rate_limit"}
+        self.assertTrue(self.h.command({"kind":"text","text":"different fictional question"}));self.finish()
+        snap=self.h.snapshot(native=True)
+        self.assertEqual(snap["independentRootDiagnostic"],"model_provider_rate_limit")
+        self.assertIn("请求过多",snap["detail"])

@@ -96,6 +96,8 @@ class IndependentRootOwner:
             raise ValueError("no trusted visual capability")
         self.web,self.visual=web,visual
         self.work=None;self.readonly_work=None
+        self._historical_unknown=task_history.unresolved_previous(self.profile,self.project)
+        self._root_diagnostic="ready"
         self.active=self._dispatch=None
         self._last_reply=None
         self._dispatch_used=False
@@ -143,10 +145,10 @@ class IndependentRootOwner:
     def _previous(self):
         if self.host._dsh_task is not None:return self.host._dsh_task
         w=self.work
-        return w.task if w is not None and not (w.revoked and w.retire_known and w.released and w.status=="withdrawn") else None
+        return w.task if w is not None and not (w.revoked and w.retire_known and w.released and w.status=="withdrawn") else self._historical_unknown
 
     def _unknown_previous(self,task):
-        return task is not None and (self.host._dsh_unknown_stop is task or
+        return task is not None and (task is self._historical_unknown or self.host._dsh_unknown_stop is task or
             self.work is not None and self.work.task is task and self.work.status=="unknown")
 
     def _known_previous(self,task):
@@ -207,9 +209,8 @@ class IndependentRootOwner:
                         and delegation.current_in(self.profile,db,previous)):
                     selected=previous
                     state="completed" if self._known_previous(previous) else "active"
-                elif self.share_task and previous is not None and (
-                        h._dsh_unknown_stop is previous and h._task_matches(previous) or
-                        self.work is not None and self.work.task is previous and self.work.status=="unknown"):
+                elif self.share_task and self._unknown_previous(previous) and (previous is not self._historical_unknown or
+                        task_history.unresolved_previous(self.profile,self.project)==previous):
                     # A truthful historical observation, never a current
                     # Delegation object or permission to continue/redo it.
                     unknown_goal=previous.goal
@@ -222,6 +223,7 @@ class IndependentRootOwner:
         self.readonly_work=None
         if voice is not None:self._last_voice=order
         self._last_reply=None
+        self._root_diagnostic="model_waiting"
         self.active=job;h._local_reply=turn
         h._reply_source=None;h.phase="thinking";h.detail="正在理解你的话。"
         threading.Thread(target=self._run,args=(job,),name="kw-root-intent",daemon=True).start()
@@ -316,9 +318,10 @@ class IndependentRootOwner:
     def _begin_work_locked(self,job,proposal):
         h=self.host;kind="web" if proposal.kind=="web_lookup" else "visual"
         detached=kind=="web" and self._unknown_previous(job.previous)
-        if (not self._current_locked(job) or not self._available_capability(kind)
-                or not detached and (h._dsh_unknown_stop is not None
-                    or job.previous is not None and not self._known_previous(job.previous))):return None
+        if not self._current_locked(job):self._root_diagnostic="current_changed";return None
+        if not self._available_capability(kind):self._root_diagnostic="capability_unavailable";return None
+        if not detached and (h._dsh_unknown_stop is not None or job.previous is not None and not self._known_previous(job.previous)):
+            self._root_diagnostic="previous_effect_unknown";return None
         goal=proposal.query if kind=="web" else proposal.goal
         if type(goal) is not str or not goal.strip() or len(goal)>2000:return None
         if job.voice is not None and not job.voice.claim():return None
@@ -330,21 +333,23 @@ class IndependentRootOwner:
                 source="voice" if job.voice is not None else "text"
                 task=delegation.Delegation(secrets.token_hex(16),1,self.project,goal,source,path,identity,goal,source,job.stamp)
                 ticket=task_history.begin_capability(self.profile,task,"web",job.turn.id,readonly_epoch=job.epoch)
-                if ticket is None:return None
+                if ticket is None:self._root_diagnostic="readonly_receipt_denied";return None
+                self._root_diagnostic="web_admitted"
                 self.readonly_work=_RootWork(job,task,proposal,kind,ticket,detail="正在查询公开信息…",detached_read=True)
                 h.phase="thinking";h.detail=self.readonly_work.detail;h._reply_source=None
                 return self.readonly_work
-            except (OSError,ValueError,sqlite3.Error):return None
+            except (OSError,ValueError,sqlite3.Error):self._root_diagnostic="readonly_receipt_denied";return None
         try:
             task=delegation.start(self.profile,self.project,goal,source="voice" if job.voice is not None else "text",
                 expected_stamp=job.stamp,expected_predecessor=job.previous,expected_chat_epoch=job.epoch,can_tick=self._liveness)
-        except (OSError,ValueError,sqlite3.Error):return None
+        except (OSError,ValueError,sqlite3.Error):self._root_diagnostic="local_task_cas_denied";return None
         ticket=task_history.begin_capability(self.profile,task,kind,job.turn.id)
         if h._dsh_task is not None:
             old=h._dsh_task
             h._dsh_detach_locked();h._reset_dsh_task(old)
             h._dsh_task=h._dsh_profile=h._dsh_completed=None
         if ticket is None:
+            self._root_diagnostic="capability_receipt_denied"
             # No evidence ticket, no operation. An uncertain stop remains
             # an actual local veto rather than a retry or new task.
             retired=delegation.revoke(self.profile,task)
@@ -352,6 +357,7 @@ class IndependentRootOwner:
                 released=retired,revoked=True)
             if retired:self.work=None
             return None
+        self._root_diagnostic="web_admitted" if kind=="web" else "visual_admitted"
         self.work=_RootWork(job,task,proposal,kind,ticket,detail="正在查询公开信息…" if kind=="web" else "等待电脑操作确认…")
         h.phase="thinking";h.detail=self.work.detail;h._reply_source=None
         return self.work
@@ -452,6 +458,7 @@ class IndependentRootOwner:
                     return
                 if not task_history.finish_capability(self.profile,w.ticket,status,evidence):
                     status="unknown";released=False;detail="结果已返回但本机回执未能保存，请先核对。"
+                self._root_diagnostic=w.kind+"_"+status
                 w.status,w.released,w.detail=status,released,detail
                 h.phase="done" if status in ("completed","empty","needs_user_verification","not_admitted") else "error"
                 h.detail=detail;h._reply_source="independent_work"
@@ -479,20 +486,42 @@ class IndependentRootOwner:
             return "前一项工作结果仍待核对，没有重新派发；你可以继续普通交流或查询状态。"
         elif kind=="web_lookup" and not self._available_capability("web"):
             return "当前公开查询能力不可用，没有联网发送本次查询。"
-        return "本轮未取得可核实答复或执行授权，没有继续派发。"
+        return {
+            "model_not_admitted":"本轮独立模型请求未获受理，没有提交工作。可查看当前官方模型连接。",
+            "model_unknown":"本轮独立模型没有返回可核实的完整结果，没有派发工作。",
+            "model_invalid_receipt":"没有收到可核实的独立模型回执，没有派发工作。",
+            "model_invalid_proposal":"模型返回的答复或任务格式未通过核对，没有派发工作。",
+            "model_provider_auth":"原官方模型服务未能通过认证，没有派发任务。",
+            "model_provider_quota":"原官方模型服务返回实际配额不足，没有派发任务。",
+            "model_provider_rate_limit":"原官方模型服务返回请求过多，没有派发任务。",
+            "model_provider_transport":"原官方模型连接未能完整返回，没有派发任务。",
+            "model_provider_refusal":"原官方模型拒绝了本次请求，没有派发任务。",
+            "model_provider_configuration":"当前官方模型配置无法受理本次调用。",
+            "model_provider_empty":"原官方模型没有返回正文，没有派发任务。",
+            "model_provider_prepare_failed":"原官方模型未能准备好本次调用，没有发出任务。",
+            "model_provider_stream_failed":"原官方模型未能完整返回本次结果，没有派发任务。",
+            "local_task_cas_denied":"任务档案的当前归属未能核实，本次工作没有派出。",
+            "readonly_receipt_denied":"本次公开查询的本机回执未能建立，未联网查询。",
+            "capability_receipt_denied":"任务回执未能建立，没有执行。",
+            "current_changed":"本轮任务或上下文已变化，没有继续派发。",
+        }.get(self._root_diagnostic,"本轮未取得可核实答复或执行授权，没有继续派发。")
 
     def _run(self,job):
-        proposal=None;work=None;schedule_approval=None;capacity_issue=None
+        proposal=None;work=None;schedule_approval=None;capacity_issue=None;model_status="model_invalid_receipt"
         try:
             with self.host.lock:
                 if not self._current_locked(job):return
                 job.turn.send_admitted=True
             result=self.model.run(job.intent,lambda:self._current(job))
+            if type(result) is dict and result.get("kind")=="root-model-text" and result.get("status") in (
+                "completed","unknown","not_admitted","context_window","provider_context_window","provider_output_cap","provider_auth","provider_quota","provider_rate_limit","provider_transport","provider_refusal","provider_configuration","provider_empty","provider_prepare_failed","provider_stream_failed"):
+                model_status="model_"+result["status"]
             if type(result) is dict and set(result)=={"kind","status"} and result["kind"]=="root-model-text" and result["status"] in ("context_window","provider_context_window","provider_output_cap"):
                 capacity_issue=result["status"]
             if (type(result) is dict and set(result)=={"kind","status","text"}
                     and result["kind"]=="root-model-text" and result["status"]=="completed"):
                 proposal=job.intent.parse(result["text"])
+                if proposal is None:model_status="model_invalid_proposal"
             if type(proposal) is RootProposal and proposal.kind=="schedule" and self.schedule is not None:
                 schedule_approval=self.schedule.review(job,proposal)
         except Exception:
@@ -506,11 +535,14 @@ class IndependentRootOwner:
                         if h._local_reply is job.turn and not h._closing:
                             h.phase="done";h.detail="本轮已撤回或上下文已变更。";h._reply_source="local_chat_cancelled"
                         return
+                    self._root_diagnostic=model_status
                     if type(proposal) is RootProposal and proposal.origin is job.intent:
+                        self._root_diagnostic="proposal_"+proposal.kind
                         if proposal.kind in ("reply","clarify") and self._publish_locked(job,proposal):
                             h.phase="done";h.detail=proposal.message
                             h._reply_source="local_chat" if proposal.kind=="reply" else "local_clarification"
                             self._last_reply=(job.turn.id,proposal.kind,proposal.message,h._reply_source)
+                            self._root_diagnostic="reply_published"
                             return
                         from .root_memory import KINDS as MEMORY_KINDS
                         if proposal.kind in MEMORY_KINDS:

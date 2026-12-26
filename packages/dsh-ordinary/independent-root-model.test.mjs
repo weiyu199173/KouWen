@@ -115,3 +115,18 @@ test('actual prepared context chooses complete recent dialogue pairs, no configu
  assert.equal(fitRootContext(payload,system,original,null).payload,payload)
  assert.equal(fitRootContext(payload,system,{...original,context:{contextWindow:1}},meter),null)
 })
+
+
+test('actual official failure code maps to fixed no-content status; single full JSON fence is canonicalized',async()=>{
+ for(const [code,status] of [['RATE_LIMIT','provider_rate_limit'],['AUTH','provider_auth'],['ACCOUNT_QUOTA','provider_quota'],['TRANSPORT','provider_transport'],['INVALID_CONFIG','provider_configuration']]){
+   const f=fixture({chunks:async function*(){yield {type:'finish',reason:{kind:'error',failure:{code,message:'fictional private value not propagated'}}}}})
+   assert.deepEqual(await f.adapter.run(f.owner,f.input,f.ac.signal),{kind:'root-model-text',status})
+   assert.equal(f.calls.length,1)
+ }
+ const x=fixture({chunks:async function*(){yield {type:'text-delta',index:0,text:'```json\n{"kind":"web_lookup","query":"fictional public topic"}\n```'};yield {type:'finish',reason:{kind:'stop'}}}})
+ x.input.payload.capabilities={publicWeb:true,visual:false}
+ assert.deepEqual(JSON.parse((await x.adapter.run(x.owner,x.input,x.ac.signal)).text),{kind:'web_lookup',query:'fictional public topic'})
+ const y=fixture({prepareHook:()=>{throw Object.assign(Error('fictional config body'),{code:'NO_ADAPTER'})}})
+ assert.deepEqual(await y.adapter.run(y.owner,y.input,y.ac.signal),{kind:'root-model-text',status:'provider_configuration'})
+ assert.equal(y.calls.length,0)
+})

@@ -386,6 +386,32 @@ def official_session_association(app,project,*,epoch,task_id,revision,turn):
             return OfficialSessionAssociation(sid,receiver,status)
     except (OSError,ValueError,TypeError,sqlite3.Error):return None
 
+def unresolved_previous(app,project):
+    """A stale selected original row can be a historical unknown, not authority.
+    Never adopt a previous Host's liveness, task ownership, or execution grant.
+    Only the selected project's exact still-present receipt and task are read.
+    """
+    try:
+        with delegation._db(app) as (db,path,identity):
+            row=delegation._row(db)
+            if not row or row[-1] not in (0,1,2):return None
+            task=delegation._from_row((*row[:-1],1),path,identity)
+            if (task is None or task.project!=project or task.project_stamp!=delegation._project_stamp(db,project)
+                or delegation.current_in(app,db,task)):return None
+            scope=_scope(project);epoch=_epoch(db,scope)
+            if epoch is None:return None
+            if _exists(db,"observed_capability_receipt"):
+                states=db.execute("""SELECT status FROM observed_capability_receipt
+                    WHERE scope=? AND epoch=? AND task_id=? AND revision=?""",(scope,epoch,task.task_id,task.revision)).fetchall()
+                if any(r[0] in ("unknown","observing") for r in states):return task
+            if _exists(db,"observed_dsh_turn"):
+                states=db.execute("""SELECT status FROM observed_dsh_turn
+                    WHERE scope=? AND epoch=? AND task_id=? AND revision=?""",(scope,epoch,task.task_id,task.revision)).fetchall()
+                if any(r[0] in ("unknown","observing","failed") for r in states):return task
+    except (ValueError,OSError,sqlite3.Error):pass
+    return None
+
+
 @dataclass(frozen=True,slots=True,repr=False)
 class CapabilityObservation:
     """Same original task/profile/epoch; a receipt is not execution authority."""

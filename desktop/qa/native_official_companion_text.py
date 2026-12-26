@@ -184,6 +184,7 @@ class CompanionHost(Host):
                     state["officialOrdinaryInput"]["available"]=self._independent_root.can_accept()
                     state["officialOrdinaryInput"]["connected"]=self._independent_root.available()
                     state["independentRoot"]=True
+                    state["independentRootDiagnostic"]=self._independent_root._root_diagnostic
                     if self._independent_root.schedule is not None:
                         state["independentScheduleBriefs"]=self._independent_root.schedule.public_briefs_locked()
                     reply=self._independent_root.reply_view(state)
