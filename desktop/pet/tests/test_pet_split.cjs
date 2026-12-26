@@ -2473,6 +2473,19 @@ test('audit actual retained desktop Stop remains available on completed original
  f.observe({...base,independentDesktopPermission:{permission_active:false,operation_active:false,stop_pending:false}});
  assert.equal($('stop').hidden,true);assert.equal(f.commands.length,1);
 });
+test('remembered product consent without OS sharing has its own visible explicit revoke',()=>{
+ const f=fixture(),{$}=f,ordinary={available:true,connected:true,voiceAvailable:true};
+ const base={...nativeMode,dshTextReceiver:'deepseek',independentRoot:true,officialOrdinaryInput:ordinary,
+    phase:'done',taskId:null,receiptCurrent:false,replySource:'local_chat',detail:'虚构真实答复。',
+    independentRootReply:{id:'2'.repeat(24),status:'reply'}};
+ f.observe({...base,independentDesktopPermission:{permission_active:false,operation_active:false,stop_pending:false,product_consent_active:true}});
+ assert.equal($('stop').attrs['aria-label'],'撤销电脑操作许可');
+ assert.equal($('stop').hidden,false);assert.equal($('stop').disabled,false);
+ f.click('stop');assert.deepEqual({...f.commands[0].detail},{kind:'independent_desktop_stop'});
+ f.commands[0].hostAck('accepted');assert.match($('notice').textContent,/撤销电脑操作许可/);
+ f.observe({...base,independentDesktopPermission:{permission_active:false,operation_active:false,stop_pending:false,product_consent_active:false}});
+ assert.equal($('stop').hidden,true);
+});
 test('ordinary active DSH Stop takes priority over idle retained desktop permission',()=>{
  const f=fixture(),{$}=f,ordinary={available:true,connected:true,voiceAvailable:true};
  const s={...plainOfficialState(['accepted','handoff','sdk_received','model_step']),

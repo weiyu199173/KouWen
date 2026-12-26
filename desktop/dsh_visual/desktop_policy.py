@@ -96,6 +96,7 @@ CORRECTABLE_REVIEW_REASONS=frozenset({
     'keyboard_focus_unavailable','keyboard_focus_protected','keyboard_syntax_invalid',
     'pointer_syntax_invalid','pointer_outside_observation','pointer_protected_target',
     'pointer_protected_drag','action_kind_unsupported','app_selection_unavailable','app_registration_changed',
+    'app_window_unavailable','app_already_focused','app_activation_not_sent',
 })
 
 def canonical_pointer_command(command):
@@ -195,7 +196,7 @@ class GnomeDesktopProtection:
         self.show_code=show_code;self.excluded=tuple(excluded);self._stopped=threading.Event();self._lock=threading.RLock();self._conn=None;self._pin=None;self._peer=None;self._signal=0
         self._idle_signal=0;self._idle_id=None;self._idle_armed=False;self._idle_early=set();self._idle_before=None;self._idle_ok=False
         self._activity=threading.Event();self._activity_reason='none';self._retirement_reason='none'
-        self._policy_version=0;self._request_state='none';self._setup_reason='helper_unavailable';self._review_reason='none'
+        self._policy_version=0;self._request_state='none';self._actual_approved=False;self._setup_reason='helper_unavailable';self._review_reason='none'
         Gio,GLib=_gi();self._Gio,self._GLib=Gio,GLib
         try:
             cancel=Gio.Cancellable.new();timer=threading.Timer(1.5,cancel.cancel);timer.daemon=True;timer.start()
@@ -207,7 +208,7 @@ class GnomeDesktopProtection:
             pid=self._bus('GetConnectionUnixProcessID','(s)',(self._peer,),'(u)')[0]
             self._pin=_ProcessPin(pid,shell=True)
             version=self._call('GetDesktopPolicyVersion','()',(),'(u)')
-            if version not in ((1,),(2,)):raise NativeUnavailable('desktop policy helper needs update')
+            if version not in ((1,),(2,),(3,)):raise NativeUnavailable('desktop policy helper needs update')
             self._policy_version=version[0];self._setup_reason='none'
             self._signal=self._conn.signal_subscribe(self._peer,_NAME,'DesktopPolicyRevoked',_PATH,None,Gio.DBusSignalFlags.NONE,self._revoked)
             # Actual standard Mutter idle activity service. Its events include
@@ -297,7 +298,49 @@ class GnomeDesktopProtection:
         lo=time.monotonic_ns();value=self._call('DesktopPolicyState','()',(),'(s)')[0];hi=time.monotonic_ns()
         if type(value) is not str or len(value)>128*1024:raise NativeUnavailable('GNOME policy metadata unknown')
         return json.loads(value),lo,hi
-    def shell_consent_available(self):return self._policy_version==2
+    def shell_consent_available(self):return self._policy_version in (2,3)
+    def app_launch_supported(self):
+        return self._policy_version==3 and not self.withdrawn()
+    def app_state(self,identity,digest,*,prepare):
+        # Probe ONLY the actual previously selected registered app, not a
+        # window list. Shell's opaque token belongs to this exact peer/scope.
+        if (not self.app_launch_supported() or type(identity) is not str or len(identity)>255
+            or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*\.desktop',identity) or type(digest) is not str
+            or not re.fullmatch(r'[0-9a-f]{64}',digest) or type(prepare) is not bool):return None
+        try:
+            lo=time.monotonic_ns()
+            raw=self._call('DesktopPolicyAppState','(ssb)',(identity,digest,prepare),'(s)')[0]
+            hi=time.monotonic_ns()
+            if type(raw) is not str or len(raw)>512:return None
+            row=json.loads(raw)
+            if (type(row) is not dict or set(row)!={'state','epoch','sampled_us','token'} or
+                row['state'] not in ('focused','existing','absent','unavailable') or
+                type(row['epoch']) is not int or type(row['sampled_us']) is not int or type(row['token']) is not str):return None
+            if row['state']=='unavailable':
+                return row if row=={'state':'unavailable','epoch':0,'sampled_us':0,'token':''} else None
+            if row['epoch']<=0 or not lo<=row['sampled_us']*1000<=hi:return None
+            needs_token=prepare and row['state'] in ('existing','absent')
+            if (needs_token and not re.fullmatch(r'[0-9a-f]{32}',row['token'])) or not needs_token and row['token']:return None
+            return row
+        except Exception:return None
+    def app_apply(self,token,deadline_ns):
+        # The caller already performed the original durable reserve plus
+        # final current owner ACK. Send the short, one-use action request
+        # directly to the pinned unique Shell peer; no discovery/SQL waits
+        # inside the remaining physical dispatch aperture. The helper checks
+        # its active own scope, exact token and deadline BEFORE activation.
+        if (not self.app_launch_supported() or type(token) is not str or not re.fullmatch(r'[0-9a-f]{32}',token)
+            or type(deadline_ns) is not int or not 0<deadline_ns-time.monotonic_ns()<=20_000_000):return 'not_sent'
+        with self._lock:
+            if self.withdrawn() or self._conn is None or self._pin is None or not self._pin.current():return 'not_sent'
+            if time.monotonic_ns()>=deadline_ns:return 'not_sent'
+            Gio,GLib=self._Gio,self._GLib
+            try:
+                result=self._conn.call_sync(self._peer,_PATH,_NAME,'DesktopPolicyApplyApp',
+                    GLib.Variant('(st)',(token,deadline_ns//1000)),GLib.VariantType('(s)'),Gio.DBusCallFlags.NO_AUTO_START,1000,None).unpack()
+                if not self._pin.current():return 'unknown'
+                return result[0] if result in (('not_sent',),('submitted_existing',),('submitted_launch',),('unknown',)) else 'unknown'
+            except Exception:return 'unknown' # request may already have crossed D-Bus
     def setup_reason(self):return self._setup_reason
     def authorize_task(self,app,task,current):
         # Only the trusted original root task is displayed locally. The v5
@@ -336,7 +379,7 @@ class GnomeDesktopProtection:
         while current() and not self.withdrawn() and time.monotonic()<until:
             try:
                 row,lo,hi=self._state();phase=row.get('phase')
-                if phase=='active':_sample(row,lo,hi);self._setup_reason='none';return True
+                if phase=='active':_sample(row,lo,hi);self._actual_approved=True;self._setup_reason='none';return True
             except Exception:
                 self._setup_reason='policy_unavailable';return False
             if phase not in ('pending','unavailable'):
@@ -344,6 +387,19 @@ class GnomeDesktopProtection:
             time.sleep(.1)
         self._setup_reason='policy_timeout' if time.monotonic()>=until else 'policy_cancelled' if self.withdrawn() else 'owner_changed'
         return False
+    def retained_consent_current(self):
+        # A previously approved real same Shell D-Bus connection may remain
+        # a product policy while the separate physical worker is closed.
+        # The metadata must still be scoped to this exact live peer.
+        if not getattr(self,"_actual_approved",False) or self._request_state!="accepted" or self.withdrawn():return False
+        try:
+            row,lo,hi=self._state()
+            if row.get("phase")=="active":_sample(row,lo,hi);return not self.withdrawn()
+            # Stable protected geometry can temporarily be unavailable; the
+            # Shell still owns the original approval. Capture/input must
+            # independently wait for a later valid protected sample.
+            return row=={"phase":"unavailable"} and not self.withdrawn()
+        except Exception:return False
     def withdrawn(self):return self._stopped.is_set()
     def sample(self):
         # Real Shell overview/modal transition may briefly make its protected

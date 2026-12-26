@@ -61,3 +61,47 @@ test('original extension native modal call uses exact pending request and fails 
  permit=false;assert.equal(ext._openDesktopConsent(ext.desktop.request,'fictional',false),false);
  assert.equal(opened.destroyed,true);assert.equal(ext.desktop.active(),false);
 });
+
+test('v6 actual Shell method selects only exact existing safe app, never relaunches it, then exact focus',async()=>{
+ const {protectedWindow,protectedRegisteredApp}=await import('./desktop-policy.mjs');
+ let clock=1000000,launches=0,activations=0,focus=null,state=2,windows=[],epoch=1;
+ const appId='fictional-viewer.desktop',digest='b'.repeat(64),work={},peer=':1.2';
+ const win={get_monitor:()=>0,located_on_workspace:w=>w===work,get_window_type:()=>0,
+   get_pid:()=>22,get_gtk_application_id:()=>appId,get_wm_class:()=>appId,get_title:()=> 'Fictional Viewer',
+   get_stable_sequence:()=>3,activate(t){assert.equal(t,99);activations++;focus=this;}};
+ win.get_compositor_private=()=>({meta_window:win});
+ const app={get_id:()=>appId,get_state:()=>state,get_windows:()=>windows};
+ const registered={launch(args,ctx){assert.deepEqual(Array.from(args),[]);assert.equal(ctx,'actual-shell-context');launches++;return true;}};
+ const raw=fs.readFileSync(new URL('./extension.js',import.meta.url),'utf8');
+ const source=raw.replace(/^import .*;$/gm,'').replace('export default class KouWenScopedWindow','globalThis.KouWenScopedWindow=class KouWenScopedWindow');
+ class Variant{constructor(sig,args){this.sig=sig;this.args=args}}
+ const context={Extension:class{},GLib:{Variant,get_monotonic_time:()=>clock,uuid_string_random:()=> 'aaaa-bbbb-cccc-dddd-eeeeffff00001111'},
+   Shell:{AppSystem:{get_default:()=>({lookup_app:id=>id===appId?app:null})},
+    WindowTracker:{get_default:()=>({get_window_app:w=>w===win?app:null})},AppState:{STOPPED:0,STARTING:1,RUNNING:2}},
+   Meta:{WindowType:{NORMAL:0}},global:{display:{get focus_window(){return focus}},workspace_manager:{get_active_workspace:()=>work},
+      get_current_time:()=>99,create_app_launch_context:()=> 'actual-shell-context'},protectedWindow,protectedRegisteredApp};
+ vm.runInNewContext(source,context);const ext=new context.KouWenScopedWindow();
+ ext._registeredAppInfo=(id,h)=>id===appId&&h===digest?registered:null;
+ ext.desktop={request:{peer,pid:7,excluded:[]},state:p=>p!==peer?{phase:'inactive'}:
+   {phase:'active',focus:focus===win?3:0,focus_masked:false,epoch,sampled_us:clock}};
+ function call(name,args,who=peer){let ret;ext[name](args,{get_sender:()=>who,return_value:v=>ret=v.args[0]});return ret;}
+ const query=(prep=true,who=peer)=>JSON.parse(call('DesktopPolicyAppStateAsync',[appId,digest,prep],who));
+ const apply=(t,until=clock+10000,who=peer)=>call('DesktopPolicyApplyAppAsync',[t,until],who);
+ windows=[win];let q=query();assert.equal(q.state,'existing');assert.equal(typeof q.token,'string');
+ assert.deepEqual(Object.keys(q).sort(),['epoch','sampled_us','state','token']);
+ assert.equal(query(true,':1.3').state,'unavailable');
+ assert.equal(apply(q.token,clock+10000,':1.3'),'not_sent');
+ assert.equal(apply(q.token),'submitted_existing');assert.equal(activations,1);assert.equal(launches,0);
+ assert.equal(apply(q.token),'not_sent');assert.equal(query(false).state,'focused');
+ const f=query();assert.equal(f.state,'focused');assert.equal(f.token,'');
+ focus=null;win.get_title=()=> 'Password manager';assert.equal(query().state,'unavailable');assert.equal(launches,0);
+ win.get_title=()=> 'Fictional Viewer';
+ windows=[];state=0;q=query();assert.equal(q.state,'absent');
+ // A window started independently after the selection: exact old launch never runs.
+ state=2;windows=[win];assert.equal(apply(q.token),'not_sent');assert.equal(launches,0);
+ windows=[];state=0;q=query();assert.equal(apply(q.token,clock),'not_sent');assert.equal(launches,0);
+ q=query();assert.equal(apply(q.token),'submitted_launch');assert.equal(launches,1);
+ assert.equal(apply(q.token),'not_sent');assert.equal(launches,1);
+ state=1;assert.equal(query().state,'unavailable'); // already starting, don't launch again
+ windows=[win];state=2;q=query();epoch++;assert.equal(apply(q.token),'not_sent');assert.equal(activations,1);
+});

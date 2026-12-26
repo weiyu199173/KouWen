@@ -35,6 +35,18 @@ export function verifyRootModelGrant(g,secret){
 // creates one execution candidate. Task aliases remain local selections;
 // the original Python Root binds their actual current Delegation in its
 // signed ordinary lane. This mapping cannot grant Stop or new tools.
+export function spokenCandidate(requestId,payload,p){
+  if(typeof requestId!=='string'||!/^[a-f0-9]{24,64}$/.test(requestId)||!p||!['reply','clarify'].includes(p.kind)||
+     typeof p.message!=='string'||!p.message.isWellFormed()||!p.message.trim()||p.message.includes('\0'))return null
+  const explicitSpoken=exact(p,['kind','message','spoken']),detailedShape=p.kind==='reply'&&exact(p,['kind','message','spoken','spokenDetailed'])&&p.spokenDetailed===true
+  const detailed=detailedShape&&payload.detailedSpeech===true
+  if(!exact(p,['kind','message'])&&!explicitSpoken&&!detailedShape)return null
+  if((explicitSpoken||detailedShape||p.kind==='reply')&&payload.voiceReply!==true)return null
+  const text=explicitSpoken||detailedShape?p.spoken:p.message
+  if(typeof text!=='string'||!text.isWellFormed()||!text.trim()||text.includes('\0')||
+      (!detailed&&Array.from(text).length>120)||Buffer.byteLength(text)>16*1024*1024)return null
+  return Object.freeze({requestId,textHash:sha(text),kind:detailed?'detailed_reply':p.kind,text})
+}
 export function ordinaryExecutionCandidate(requestId,payload,p){
   if(typeof requestId!=='string'||!/^[a-f0-9]{24,64}$/.test(requestId)||
     typeof payload?.text!=='string'||typeof p?.goal!=='string'||!p.goal.isWellFormed()||!p.goal.trim()||Buffer.byteLength(p.goal)>8000)return null
@@ -159,12 +171,10 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
       if(!control&&r.status==='completed'){
         try{
           const p=JSON.parse(t)
-          if(clarificationEnabled===true&&exact(p,['kind','message'])&&(p.kind==='clarify'||p.kind==='reply'&&payload.voiceReply===true&&typeof p.message==='string'&&Array.from(p.message).length<=180)&&
-            typeof p.message==='string'&&p.message.isWellFormed()&&p.message.trim()&&!p.message.includes('\0')&&Buffer.byteLength(p.message)<=8000)
-            clarification=Object.freeze({requestId:g.requestId,textHash:sha(p.message),kind:p.kind,text:p.message})
+          if(clarificationEnabled===true)clarification=spokenCandidate(g.requestId,payload,p)
           const ordinary=ordinaryExecutionCandidate(g.requestId,payload,p)
           if(ordinary)executions.set(g.requestId,ordinary)
-          if(payload.capabilities?.visual===true&&(exact(p,['kind','goal'])||payload.appLaunch===true&&exact(p,['kind','goal','appLaunch'])&&p.appLaunch===true)&&p.kind==='visual'&&
+          if(payload.capabilities?.visual===true&&(exact(p,['kind','goal'])||payload.appLaunch===true&&exact(p,['kind','goal','appLaunch'])&&p.appLaunch===true||payload.observeOnlyAvailable===true&&exact(p,['kind','goal','observeOnly'])&&p.observeOnly===true)&&p.kind==='visual'&&
             typeof p.goal==='string'&&p.goal.isWellFormed()&&p.goal.trim()&&Buffer.byteLength(p.goal)<=8000)
             visualExecution={requestId:g.requestId,inputHash:sha(payload.text),goalHash:sha(p.goal),
               taskId:null,revision:null,ordinal:1,busy:false,last:null,lane:null}

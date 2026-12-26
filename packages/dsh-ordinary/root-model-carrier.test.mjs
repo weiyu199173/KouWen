@@ -68,3 +68,16 @@ test('targeted parallel continuation and steer create exactly their compatible c
  for(const p of [proposal('revise_parallel','p2'),proposal('continue_parallel','p3'),proposal('continue_parallel','p4'),
     {kind:'stop_parallel',target:'p1'},proposal('independent','p1')])assert.equal(ordinaryExecutionCandidate(id,payload,p),null)
 })
+
+test('complete legacy long replies/questions stay in text and require explicit user detail to enter speech',async()=>{
+ const {spokenCandidate}=await import('./root-model-carrier.mjs')
+ const long='甲'.repeat(800),short='虚构短答。',ordinary={voiceReply:true}
+ for(const kind of ['reply','clarify'])assert.equal(spokenCandidate(id,ordinary,{kind,message:long}),null)
+ const p={kind:'reply',message:long,spoken:short}
+ const a=spokenCandidate(id,ordinary,p);assert.equal(a.text,short);assert.equal(a.kind,'reply');assert.equal(p.message,long)
+ const detailed={kind:'reply',message:long,spoken:long,spokenDetailed:true}
+ assert.equal(spokenCandidate(id,ordinary,detailed),null)
+ assert.equal(spokenCandidate(id,{...ordinary,detailedSpeech:true},detailed).text,long)
+ assert.equal(spokenCandidate(id,{...ordinary,detailedSpeech:true},detailed).kind,'detailed_reply')
+ assert.equal(spokenCandidate(id,{voiceReply:false,detailedSpeech:true},detailed),null)
+})

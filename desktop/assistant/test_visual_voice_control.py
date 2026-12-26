@@ -56,3 +56,26 @@ class VisualVoiceControl(TestCase):
         self.release.set()
         self.assertTrue(self.pump(lambda:self.host._local_reply is None and self.host.detail=="fictional new current answer"))
         self.assertEqual(len(self.m.inputs),3);self.assertEqual(len(self.uploads),2)
+
+    def test_unrelated_forget_epoch_cannot_rebase_held_original_answer(self):
+        import sqlite3
+        from unittest.mock import patch
+        from . import visual_voice_control
+        original=visual_voice_control.publish_visual_voice_answer_locked
+        attempted=[]
+        def forgotten(host,answer,receipt):
+            # The same original Task recorded its terminal fact; an
+            # intervening external conversation Forget must still veto.
+            self.assertEqual(answer.work.terminal_dialogue_epoch,answer.epoch+1)
+            with sqlite3.connect(answer.owner.path) as db:
+                db.execute("DELETE FROM recent")
+                db.execute("UPDATE chat_epoch SET epoch=epoch+1 WHERE k=1")
+            result=original(host,answer,receipt)
+            attempted.append(result);return result
+        self.enterContext(patch.object(visual_voice_control,"publish_visual_voice_answer_locked",side_effect=forgotten))
+        self.begin();self.m.results.append(dict(kind="reply",message="fictional obsolete answer"))
+        self.say();self.assertTrue(self.pump(lambda:len(self.m.inputs)==2 and self.diag().get("decodeActive") is False))
+        self.release.set();self.assertTrue(self.pump(lambda:attempted==[False]))
+        with sqlite3.connect(self.host.assistant.path) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM recent").fetchone(),(0,))
+        self.assertEqual(len(self.m.inputs),2)

@@ -91,9 +91,14 @@ def publish_visual_voice_answer_locked(host,answer,receipt):
     try:
         with closing(sqlite3.connect(owner.path.as_uri()+"?mode=rw",uri=True,timeout=0)) as db,db:
             db.execute("PRAGMA secure_delete=ON");db.execute("BEGIN IMMEDIATE")
-            if (not owner._owner_current() or db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()!=(answer.epoch,)
+            # The only accepted context advance is the exact same visual
+            # work's own committed terminal fact. No other edit, Forget,
+            # newer request or later database change may rebase this answer.
+            appended=answer.work.terminal_dialogue_epoch
+            epoch=answer.epoch+1 if (answer.work.job.epoch==answer.epoch and appended==answer.epoch+1) else answer.epoch
+            if (not owner._owner_current() or db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()!=(epoch,)
                     or delegation._project_stamp(db,owner.project)!=answer.stamp):return False
-            _append_recent_turn(db,answer.epoch,answer.intent.text,answer.proposal.message,retain_full=True)
+            _append_recent_turn(db,epoch,answer.intent.text,answer.proposal.message,retain_full=True)
             if not owner._owner_current():raise ValueError("owner replaced")
         host.phase="done";host.detail=answer.proposal.message
         host._reply_source="local_chat" if answer.proposal.kind=="reply" else "local_clarification"

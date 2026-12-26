@@ -393,7 +393,7 @@ def retire_physical_unknown(app,task):
 
 
 
-def start_recovered_visual(app,project,text,*,source,expected_stamp,expected_chat_epoch,recovery,release_current,can_tick,user_text,permit_same_no_submit=False):
+def start_recovered_visual(app,project,text,*,source,expected_stamp,expected_chat_epoch,recovery,release_current,can_tick,user_text,permit_same_no_submit=False,observation_current=None,existing_focus_current=None):
     """A genuinely fresh visual goal after a known-release UNKNOWN result.
 
     Original unknown result and the old irreversible veto stay intact. Only
@@ -412,16 +412,27 @@ def start_recovered_visual(app,project,text,*,source,expected_stamp,expected_cha
             or old.project_stamp!=expected_stamp):raise ValueError("old visual owner changed")
     hashes={task_history._visual_goal_hash(text),task_history._visual_goal_hash(user_text)}
     same=(task_history._visual_goal_hash(old.goal) in hashes or task_history._visual_goal_hash(old.original_goal) in hashes)
-    if None in hashes or same and not (permit_same_no_submit and recovery.no_submit is True):
+    # Only the trusted current Root's exact no-input observation or verified
+    # existing-window-only activation scope may share a historical goal hash without replaying launch or generic input. It still
+    # requires actual lease release, exact original CAS and no native input
+    # authority. Existing receipts/holds and retirement hashes stay intact.
+    observe_only=callable(observation_current) and observation_current() is True
+    focus_existing=callable(existing_focus_current) and existing_focus_current() is True
+    if observation_current is not None and not observe_only or existing_focus_current is not None and not focus_existing or observe_only and focus_existing:
+        raise ValueError("restricted visual scope changed")
+    restricted=observe_only or focus_existing
+    if None in hashes or same and not (permit_same_no_submit and recovery.no_submit is True or restricted):
         raise ValueError("old unknown visual goal must not be replayed")
     owner=host_life.Owner(path,secrets.token_hex(16),can_tick)
     try:
         with _db(app,write=True) as (db,path,identity):
             actual=task_history.visual_recovery_candidate_in(app,db,path,identity,project)
-            if (actual!=recovery or same and not (permit_same_no_submit and actual is not None and actual.no_submit is True)
+            if (actual!=recovery or same and not (permit_same_no_submit and actual is not None and actual.no_submit is True or restricted)
                     or _project_stamp(db,project)!=expected_stamp
                     or db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()!=(expected_chat_epoch,)
-                    or task_history._retired_visual_goal_in(db,project,text,user_text)
+                    or task_history._retired_visual_goal_in(db,project,text,user_text) and not restricted
+                    or observe_only and observation_current() is not True
+                    or focus_existing and existing_focus_current() is not True
                     or release_current() is not True):raise ValueError("visual recovery owner or release changed")
             # Preserve this old per-revision veto even when old liveness has
             # already expired; never discard it when writing the successor.

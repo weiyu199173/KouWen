@@ -67,36 +67,67 @@ class _NativePcmOutput:
     def __init__(self):
         self._lock=threading.RLock();self._canceled=threading.Event();self._abort_done=threading.Event()
         self._stream=None;self._attempted=False;self._abort_started=False;self._abort_ok=False;self._known=None
+        self._started=False;self._pending=bytearray();self._rate=0;self._current=None
+        self.pcm_written=0;self._underflows=0;self._first_write=None;self._last_write=None
     def begin(self,rate,current):
         if not _yes(current) or self._canceled.is_set():return False
         try:sd=importlib.import_module('sounddevice')
         except Exception:return False # no driver call was attempted
         try:
             with self._lock:self._attempted=True
-            stream=sd.RawOutputStream(samplerate=rate,channels=1,dtype='int16',blocksize=0,latency='low')
-            with self._lock:self._stream=stream
+            stream=sd.RawOutputStream(samplerate=rate,channels=1,dtype='int16',blocksize=0,latency='high')
+            with self._lock:self._stream=stream;self._rate=rate;self._current=current
+            # Pre-open the physical sink before cloud synthesis admission;
+            # starting it now would starve the driver while waiting for PCM.
             if self._canceled.is_set() or not _yes(current):self.abort();return False
-            stream.start()
-            if not _yes(current) or self._canceled.is_set():self.abort();return False
-            return stream.active is True
+            return True
         except Exception:
             self.abort();return False
-    def write(self,data,current):
-        with self._lock:stream=self._stream
-        if stream is None or self._canceled.is_set() or not _yes(current):return False
+    def _flush(self,data,current):
+        with self._lock:
+            stream=self._stream
+            if stream is None or self._canceled.is_set() or not _yes(current):return False
+            if not self._started:
+                # Hold the local start/abort boundary until PortAudio either
+                # starts or reports failure. No network work under this lock.
+                self._started=True
+                try:
+                    stream.start()
+                    if stream.active is not True:return False
+                except Exception:return False
+        if self._canceled.is_set() or not _yes(current):return False
         try:
-            # PortAudio's return value indicates an underflow; it is not a
-            # claim about the listener hearing the audio. Never repeat bytes.
-            stream.write(data)
+            if self._first_write is None:self._first_write=time.monotonic()
+            underflow=stream.write(data)
+            self._last_write=time.monotonic()
+            self.pcm_written+=len(data)
+            if underflow is True:self._underflows+=1
             return not self._canceled.is_set() and _yes(current)
         except Exception:return False
+    def write(self,data,current):
+        with self._lock:
+            if self._stream is None or self._canceled.is_set() or not _yes(current):return False
+            if not self._started:
+                self._pending.extend(data)
+                # ~240ms of real PCM before playback, plus at most one
+                # authenticated block. Short utterances flush at confirmed EOF.
+                if len(self._pending)<max(2,int(self._rate*.24)*2):return True
+                data=bytes(self._pending);self._pending.clear()
+        return self._flush(data,current)
+    def metrics(self):
+        # Only numeric playback telemetry, never bytes, text or device IDs.
+        return {'pcmBytes':self.pcm_written,'underflows':self._underflows,
+                'expectedMs':int(1000*self.pcm_written/(2*self._rate)) if self._rate else 0,
+                'writeMs':int(1000*(self._last_write-self._first_write)) if self._first_write is not None and self._last_write is not None else 0}
     def abort(self):
         self._canceled.set()
         with self._lock:
             stream=self._stream
             if stream is None or self._abort_started:return
-            self._abort_started=True
-        try:stream.abort();self._abort_ok=True
+            self._abort_started=True;started=self._started;self._pending.clear()
+        try:
+            if started:stream.abort()
+            self._abort_ok=True
         except Exception:self._abort_ok=False
         finally:self._abort_done.set()
     def release(self,drain):
@@ -109,7 +140,11 @@ class _NativePcmOutput:
             self._known=not attempted;return self._known
         drained=False
         if drain is True and not self._canceled.is_set():
-            try:stream.stop();drained=not self._canceled.is_set()
+            try:
+                with self._lock:pending=bytes(self._pending);self._pending.clear();current=self._current
+                if pending and not self._flush(pending,current):raise RuntimeError('PCM flush failed')
+                if self._started:stream.stop()
+                drained=not self._canceled.is_set()
             except Exception:pass
         if not drained:self.abort()
         if self._abort_started and not self._abort_done.wait(2):
@@ -129,7 +164,7 @@ class OfficialClarificationTtsLink:
         self.model=root_model;self.ordinary=root_model.ordinary;self.root=self.ordinary.root
         self._root_id=_identity(self.root);self._secret=self.ordinary.secret
         self._factory=output_factory;self._lock=threading.Lock();self._closed=threading.Event();self._active_stop=None
-        self._spent=set()
+        self._spent=set();self.last_pcm_metrics=None
     def _owned(self):
         try:return not self._closed.is_set() and self.model.available() is True and self._root_id==_identity(self.root)
         except Exception:return False
@@ -160,7 +195,7 @@ class OfficialClarificationTtsLink:
                 or not all(callable(getattr(output_guard,k,None)) for k in ('begin_self_output','self_output_current','end_self_output'))
                 or stop.is_set() or not _yes(current) or not self.available() or not self._lock.acquire(blocking=False)):
             report('not_admitted');return _result('not_admitted')
-        token=None;listener=peer=sink=None;socket_identity=grant_identity=None
+        token=None;listener=peer=sink=None;socket_identity=grant_identity=None;self.last_pcm_metrics=None
         path=self.root/(_KIND+'.sock');grant=self.root/(_KIND+'-grant.json')
         status='not_admitted';done=threading.Event();retire=threading.Event();self._active_stop=retire;watch=None
         known_drained=True
@@ -204,7 +239,15 @@ class OfficialClarificationTtsLink:
                 peer.sendall(_json(_frame(self._secret,g,kind,fields,*args))+b'\n')
             if wire.control(until)!=_frame(self._secret,g,'local-ready'):raise ValueError('clarification peer unverified')
             report('peer_verified');send('start');report('preparing')
-            seq=0;total=0;begun=False;ended=False
+            seq=0;total=0;begun=False;ended=False;reported_pcm=False
+            def actual_pcm_progress():
+                nonlocal reported_pcm
+                if reported_pcm or sink is None:return
+                if getattr(sink,'pcm_written',total)<=0:return
+                reported_pcm=True;report('pcm_submitted')
+                if progress is not None:
+                    try:progress('pcm_submitted')
+                    except Exception:pass
             status='unknown'
             while live():
                 row=wire.control()
@@ -231,15 +274,11 @@ class OfficialClarificationTtsLink:
                     if _hash(data)!=digest or not live() or sink.write(data,live) is not True or not live():
                         raise RuntimeError('clarification stream interrupted')
                     seq=n;total+=size
-                    if seq==1:report('pcm_submitted')
-                    if seq==1 and progress is not None:
-                        # The actual output driver positively accepted PCM;
-                        # this is not evidence that the listener heard it.
-                        try:progress('pcm_submitted')
-                        except Exception:pass
+                    actual_pcm_progress()
                     send('pcm-ack',{'seq':seq},seq,digest);continue
                 if begun and not ended and kind==_KIND+'-end' and total and row==_frame(self._secret,g,'end',{'seq':seq},seq):
                     known_drained=sink.release(True) is True
+                    if known_drained:actual_pcm_progress()
                     if not known_drained or not live():raise RuntimeError('clarification output release unverified')
                     ended=True;report('speaker_drained');send('end-ack',{'seq':seq},seq);continue
                 if kind==_KIND+'-result':
@@ -259,6 +298,9 @@ class OfficialClarificationTtsLink:
                 try:sink.abort();known_drained=sink.release(False) is True
                 except Exception:known_drained=False
             if sink is not None and not known_drained:report('output_release_unknown')
+            if sink is not None and callable(getattr(sink,'metrics',None)):
+                try:self.last_pcm_metrics=sink.metrics()
+                except Exception:pass
             if peer is not None:
                 try:peer.shutdown(socket.SHUT_RDWR)
                 except OSError:pass

@@ -77,6 +77,35 @@ if(verifyDesktopVisionBody(bad,{{...d.grant,bodyHash:createHash('sha256').update
         g=dict(goalHash=_digest('fictional registered app goal'),ordinal=1,frameOrdinal=1,bodyHash=_digest(payload))
         subprocess.run(['node','--input-type=module','-e',script],input=_json(dict(body=payload,grant=g)),check=True)
 
+    def test_trusted_observation_and_existing_focus_modes_cannot_request_other_input(self):
+        from .official_desktop_vision import _mode_decision_allowed
+        from .full_desktop import DesktopDecision
+        p=image(size=(50,40));f=dict(width=50,height=40,ordinal=1,after_action=False)
+        obs=dict(f,observe_only=True)
+        apps=dict(f,existing_focus_only=True,available_apps=({'id':'fictional-viewer.desktop','name':'Fictional Viewer','categories':['Utility']},))
+        self.assertFalse(_mode_decision_allowed(DesktopDecision('action','none','click 10 20',''),obs))
+        self.assertFalse(_mode_decision_allowed(DesktopDecision('action','none','press super',''),apps))
+        self.assertTrue(_mode_decision_allowed(DesktopDecision('action','none','open "fictional-viewer.desktop"',''),apps))
+        self.assertTrue(_mode_decision_allowed(DesktopDecision('done','none','','fictional'),obs))
+        with self.assertRaises(NativeUnavailable):_body('fictional',p,dict(obs,available_apps=apps['available_apps']),())
+        with self.assertRaises(NativeUnavailable):_body('fictional',p,dict(f,after_app_focus='matched'),())
+        if not shutil.which('node'):self.skipTest('Node unavailable')
+        module=(Path(__file__).resolve().parents[2]/'packages/dsh-ordinary/root-desktop-visual-carrier.mjs').as_uri()
+        script=f"""import {{verifyDesktopVisionBody,desktopDecisionAllowedForContext}} from {json.dumps(module)};import fs from 'node:fs';
+const d=JSON.parse(fs.readFileSync(0,'utf8'));
+for(const x of d){{
+ if(!verifyDesktopVisionBody(x.body,x.grant))process.exit(2)
+ const c=JSON.parse(JSON.parse(x.body).messages[1].content[0].text)
+ const click={{kind:'action',command:'click 10 20'}},open={{kind:'action',command:'open "fictional-viewer.desktop"'}},done={{kind:'done',command:''}}
+ if(desktopDecisionAllowedForContext(click,c)||!desktopDecisionAllowedForContext(done,c))process.exit(3)
+ if(desktopDecisionAllowedForContext(open,c)!==(c.existingFocusOnly===true))process.exit(4)
+}}"""
+        rows=[]
+        for facts in (obs,apps):
+            payload=_body('fictional',p,facts,()).decode()
+            rows.append(dict(body=payload,grant=dict(goalHash=_digest('fictional'),ordinal=1,frameOrdinal=1,bodyHash=_digest(payload))))
+        subprocess.run(['node','--input-type=module','-e',script],input=_json(rows),check=True)
+
     def test_history_has_no_fixed_count_and_preserves_complete_latest_receipt(self):
         png=image();facts=dict(width=1920,height=1080,ordinal=300,after_action=True)
         short=tuple({'state':'readback_verified','command':f'click {100+i} 100'} for i in range(25))+({'state':'submitted','command':'press ctrl+tab'},)

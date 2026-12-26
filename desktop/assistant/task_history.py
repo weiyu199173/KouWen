@@ -566,10 +566,14 @@ def visual_recovery_candidate_in(app,db,path,identity,project,*,_explicit_review
                     or evidence.get("uncertain_input") is not False):return None
             if evidence.get("permission_retained",False) is True:
                 lease=_visual_lease_in(db,task,scope,epoch,request_id)
-                if lease is None or lease.state=="retained":
-                    # No prior input can be outstanding on a reused live
-                    # lease, or on legacy explicit system-release review.
-                    if not no_submit:return None
+                if lease is None and not no_submit:return None
+                if lease is not None and lease.state=="retained" and not no_submit:
+                    # The live original native owner must later positively
+                    # prove this exact retained lease/unbind. A completely
+                    # tracked known submission may keep that physical grant
+                    # for a DIFFERENT fresh goal, never verify/reissue the
+                    # old effect. Its durable hold stays in place.
+                    if not visual_progress.known_submitted_checkpoint_in(app,db,task):return None
                 if lease is None:
                     # A legacy user/owner-reviewed system close is separate
                     # from the actual native lease close record. Never

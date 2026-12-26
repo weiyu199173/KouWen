@@ -284,3 +284,27 @@ test('explicit app-launch candidate and spoken reply are supported only with act
  assert.match(allow.calls[0].system,/CURRENT user explicitly asks to open a normal installed desktop application/)
  assert.match(allow.calls[0].system,/actual user speech/)
 })
+
+test('historical visual outcome is never the selected task and current ordinary question remains direct',async()=>{
+ const p={kind:'reply',message:'fictional natural answer'}
+ const f=fixture({chunks:async function*(){yield {type:'text-delta',index:0,text:JSON.stringify(p)};yield {type:'finish',reason:{kind:'stop'}}}})
+ f.input.payload.text='fictional unrelated knowledge question'
+ f.input.payload.previousVisual={goal:'fictional prior desktop action',state:'unknown'}
+ f.input.payload.capabilities={visual:true,publicWeb:false};f.input.payload.observeOnlyAvailable=true
+ const r=await f.adapter.run(f.owner,f.input,f.ac.signal)
+ assert.deepEqual(JSON.parse(r.text),p);assert.equal(f.calls.length,1)
+ assert.match(f.calls[0].system,/historical outcome, NEVER the current selected task/)
+ assert.match(f.calls[0].system,/First classify the CURRENT user message/)
+ assert.match(f.calls[0].system,/No click, move, key, launch, or other action is permitted/)
+ assert.equal(JSON.parse(f.calls[0].messages[0].content[0].text).task,null)
+})
+test('unverified visual history can choose advertised low rather than off, no new model or route selection',async()=>{
+ const {fastRootControls,rootProposalFormat}=await import('./independent-root-model.mjs')
+ const metadata={reasoning:{efforts:['off','low','high'].map(id=>({id})),defaultEffort:'high'}}
+ assert.equal(fastRootControls({reasoningEffort:'high'},metadata,true).reasoningEffort,'low')
+ assert.equal(fastRootControls({reasoningEffort:'high'},metadata,false).reasoningEffort,'off')
+ const q={text:'fictional actual view request',history:[],task:null,capabilities:{visual:true,publicWeb:false},observeOnlyAvailable:true}
+ assert.equal(rootProposalFormat('{"kind":"visual","goal":"fictional observation","observeOnly":true}',q),null)
+ assert.equal(rootProposalFormat('{"kind":"visual","goal":"fictional observation","observeOnly":true}',{...q,observeOnlyAvailable:false}).status,'proposal_visual_unavailable')
+ assert.equal(rootProposalFormat('{"kind":"visual","goal":"fictional focus","existingFocusOnly":true}',q).repairable,false)
+})

@@ -259,6 +259,9 @@ class CompanionHost(Host):
                     visual=self._independent_root.visual
                     if type(visual) is OfficialNativeDesktopCapability:
                         state["independentDesktopDiagnostic"]=visual.setup_diagnostic()
+                        result=visual.result_diagnostic()
+                        if type(result) is dict and set(result)=={"protocol","proposal_route","submitted_route","submitted","new_frame","changed","app_focus","model_readback","terminal"}:
+                            state["independentDesktopResultDiagnostic"]=result
                 if voice_view is not None:state["voice"]=voice_view
             elif self._plain_keyboard:
                 # Remaining local admission only, not a provider-ready claim.
@@ -749,6 +752,13 @@ def main():
                                 root=core._independent_root
                                 diag=({"independentRootDiagnostic":root._root_diagnostic,
                                     "independentReadAloudDiagnostic":dict(root._tts_diagnostic)} if root is not None else None)
+                                if diag is not None and root.visual is not None:
+                                    from desktop.dsh_visual.official_desktop_vision import OfficialNativeDesktopCapability
+                                    if type(root.visual) is OfficialNativeDesktopCapability:
+                                        diag["independentDesktopDiagnostic"]=root.visual.setup_diagnostic()
+                                        result=root.visual.result_diagnostic()
+                                        if type(result) is dict and set(result)=={"protocol","proposal_route","submitted_route","submitted","new_frame","changed","app_focus","model_readback","terminal"}:
+                                            diag["independentDesktopResultDiagnostic"]=result
                             if diag is not None and diag!=last_root:
                                 print(json.dumps(diag,separators=(",",":")),flush=True);last_root=diag
                         except Exception:return

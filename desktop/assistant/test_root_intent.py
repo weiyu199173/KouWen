@@ -131,3 +131,15 @@ class RootIntentTests(unittest.TestCase):
         self.assertIsNone(present.parse(json.dumps(dict(kind='visual',goal=goal,appLaunch=True,appId='untrusted'))))
         self.assertEqual(present.wire()["payload"]["appLaunch"],True)
         self.assertEqual(present.wire()["payload"]["voiceReply"],True)
+
+    def test_visual_historical_predecessor_is_not_active_task_and_only_explicit_observation_shape_is_accepted(self):
+        task=delegation.start(self.app,None,"fictional prior actual visual")
+        r=RootIntent("f"*24,"fictional actual current observation",task=task,task_state="completed",share_task=True,
+            visual=True,observe_only_available=True,previous_visual=(task.goal,"needs_user_verification"),previous_is_visual=True)
+        self.assertIsNone(r.wire()["payload"]["task"])
+        self.assertEqual(r.wire()["payload"]["previousVisual"],{"goal":task.goal,"state":"needs_user_verification"})
+        self.assertIsNone(r.parse('{"kind":"continue","goal":"fictional repeat"}'))
+        p=r.parse('{"kind":"visual","goal":"fictional current observation","observeOnly":true}')
+        self.assertTrue(p.observe_only);self.assertFalse(p.app_launch);self.assertFalse(p.existing_focus_only)
+        self.assertIsNone(r.parse('{"kind":"visual","goal":"fictional goal","observeOnly":false}'))
+        self.assertIsNone(r.parse('{"kind":"visual","goal":"fictional goal","existingFocusOnly":true}'))

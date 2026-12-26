@@ -56,6 +56,15 @@ class RootClarificationReadAloud(unittest.TestCase):
         self.assertEqual(len(self.link._spent),1)
         self.assertIsNone(self.owner._clarification_reading)
 
+    def test_legacy_long_question_stays_full_text_no_output(self):
+        self.text="甲"*800
+        self.assertTrue(self.host.command(dict(kind="text",text="虚构需要澄清的目标")))
+        self.assertTrue(wait(lambda:self.owner._last_reply is not None and self.host.detail==self.text))
+        self.assertEqual(self.host.detail,self.text)
+        self.assertEqual(len(self.link._spent),0)
+        self.assertIsNone(self.owner._clarification_reading)
+        self.assertIsNone(self.output)
+
     def test_exact_current_question_stop_aborts_only_output(self):
         entered=threading.Event();released=threading.Event()
         class BlockingOutput(Output):
@@ -91,7 +100,7 @@ class VoiceShortReplyReadAloud(VoiceHost):
         seen=[];inputs=[]
         def reply(intent,current):
             self.assertTrue(current());inputs.append(intent)
-            return {"kind":"root-model-text","status":"completed","text":json.dumps({"kind":"reply","message":"虚构正常短答"})}
+            return {"kind":"root-model-text","status":"completed","text":json.dumps({"kind":"reply","message":"甲"*800,"spoken":"虚构正常短答"})}
         self.enterContext(patch.object(model,"run",side_effect=reply))
         self.assertTrue(self.host.bind_independent_root(model,authorized=lambda:True,authorize_dsh=lambda *_:True))
         root=self.host._independent_root
@@ -107,5 +116,5 @@ class VoiceShortReplyReadAloud(VoiceHost):
         self.open();self.say()
         self.assertTrue(wait(lambda:len(seen)==1 and root._clarification_reading is None,3))
         self.assertEqual(len(self.uploads),1);self.assertTrue(inputs[-1].voice_reply)
-        self.assertEqual(self.host.detail,"虚构正常短答");self.assertEqual(root._tts_diagnostic["status"],"stream_ended")
+        self.assertEqual(self.host.detail,"甲"*800);self.assertEqual(root._tts_diagnostic["status"],"stream_ended")
         self.assertTrue(self.c.capture_view()["active"]);self.assertEqual(self.tasks,[])

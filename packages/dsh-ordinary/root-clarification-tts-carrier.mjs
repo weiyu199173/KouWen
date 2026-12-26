@@ -91,7 +91,7 @@ export function createClarificationWireSink(socket,secret,g,controller,live){
     },
     async chunk(data){
       if(!opened||!(data instanceof Uint8Array)||data.byteLength%2||!check())return false
-      const step=Math.max(2,Math.min(8192,Math.floor(rate*.04)*2))
+      const step=Math.max(2,Math.min(8192,Math.floor(rate*.16)*2))
       for(let off=0;off<data.byteLength;off+=step){
         if(!check())return false
         const pcm=Buffer.from(data.subarray(off,off+step)),hash=digest(pcm),number=++seq

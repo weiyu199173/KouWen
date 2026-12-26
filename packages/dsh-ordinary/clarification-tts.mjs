@@ -10,9 +10,9 @@ function shortSafeQuestion(text){
  if(typeof text!=='string'||!text.isWellFormed()||!text.trim()||
    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/u.test(text)||
    /(?:密码|口令|密钥|令牌|验证码|私钥|凭据|身份证|银行卡|password|secret|bearer|api[ _-]?key|token|https?:|file:|@|\b(?:sk|pk|ghp|gho|xox[baprs])-|[A-Za-z0-9_-]{16,}|\d{8,}|\/Users\/|\/home\/|\/tmp\/|[A-Za-z]:[\/\\])/iu.test(text))return false
- // Auto-read only a genuine accepted clarification. The actual official
- // provider's maxCharacters is its limit; never truncate a question or
- // impose a separate artificial speaking-duration budget.
+ // The original accepted speech is safety-checked without truncation.
+ // Ordinary output has a separate short-sentence admission gate; only
+ // an expressly requested detailed spoken candidate uses provider limits.
  return true
 }
 export function createClarificationTts(ctx,{owner,enabled,current,claim,digest}){
@@ -53,8 +53,8 @@ export function createClarificationTts(ctx,{owner,enabled,current,claim,digest})
      let accepted
      try{accepted=claim(owner,request)}catch{return answer('not_admitted')}
      const text=accepted?.text
-     if(!exact(accepted,['requestId','kind','text'])||accepted.requestId!==request.requestId||!['clarify','reply','work_status'].includes(accepted.kind)||accepted.kind==='reply'&&Array.from(text??'').length>180||
-       !shortSafeQuestion(text)||text.length>view.p.maxCharacters||digest(text)!==request.textHash||!permitted())return answer('not_admitted')
+     if(!exact(accepted,['requestId','kind','text'])||accepted.requestId!==request.requestId||!['clarify','reply','work_status','detailed_reply'].includes(accepted.kind)||!shortSafeQuestion(text)||
+       accepted.kind!=='detailed_reply'&&Array.from(text).length>120||text.length>view.p.maxCharacters||digest(text)!==request.textHash||!permitted())return answer('not_admitted')
      spent.add(request.requestId)
      const a={controller:new AbortController(),sink,opened:false,aborted:false};active=a
      const check=()=>{

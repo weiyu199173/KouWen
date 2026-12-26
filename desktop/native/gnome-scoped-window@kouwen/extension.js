@@ -12,7 +12,7 @@ import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
 import * as Dialog from 'resource:///org/gnome/shell/ui/dialog.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import { ScopedWindow, captureActor } from './scoped.mjs';
-import { DesktopMaskScope, validDesktopConsent, desktopConsentText } from './desktop-policy.mjs';
+import { DesktopMaskScope, validDesktopConsent, desktopConsentText, protectedWindow, protectedRegisteredApp } from './desktop-policy.mjs';
 
 const DEST='org.kouwen.ScopedWindow1';
 const PATH='/org/kouwen/ScopedWindow1';
@@ -22,6 +22,8 @@ const IFACE=`<node><interface name="${DEST}">
 <method name="RequestDesktopPolicy"><arg type="s" direction="in"/><arg type="as" direction="in"/><arg type="b" direction="out"/></method>
 <method name="RequestDesktopPolicyV2"><arg type="s" direction="in"/><arg type="as" direction="in"/><arg type="s" direction="in"/><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
 <method name="DesktopPolicyState"><arg type="s" direction="out"/></method>
+<method name="DesktopPolicyAppState"><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="b" direction="in"/><arg type="s" direction="out"/></method>
+<method name="DesktopPolicyApplyApp"><arg type="s" direction="in"/><arg type="t" direction="in"/><arg type="s" direction="out"/></method>
 <method name="StopDesktopPolicy"><arg type="b" direction="out"/></method>
 <signal name="DesktopPolicyRevoked"/>
 <method name="Request"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
@@ -79,6 +81,7 @@ export default class KouWenScopedWindow extends Extension {
     this.desktopConsent=null;
     this.scope=new ScopedWindow(()=>GLib.get_monotonic_time(),sample);
     this.desktop=new DesktopMaskScope(()=>GLib.get_monotonic_time(),()=>this._desktopSample(),()=>{
+      this.desktopAppPending=null;
       try{this.impl?.emit_signal('DesktopPolicyRevoked',new GLib.Variant('()',[]));}catch{}
       this._closeDesktopConsent();this._label();
     });
@@ -172,7 +175,7 @@ export default class KouWenScopedWindow extends Extension {
   // Original Version 3 API stays byte-compatible. Separate version for the
   // new metadata-only full-desktop protection (no second capture/input engine).
   GetVersion(){return 3;}
-  GetDesktopPolicyVersion(){return 2;}
+  GetDesktopPolicyVersion(){return 3;}
   _desktopSample(){
     const overview=Main.overview.visible===true;
     if(Main.sessionMode.isLocked||Main.sessionMode.isGreeter||!Meta.is_wayland_compositor()||global.display.get_n_monitors()!==1
@@ -303,6 +306,96 @@ export default class KouWenScopedWindow extends Extension {
       }catch{accepted=false;this.desktop.retire();}
     }
     invocation.return_value(new GLib.Variant('(b)',[accepted]));
+  }
+  // The selected registered desktop ID is supplied by the CURRENT local
+  // authorized Task. No window list, window title, PID or arbitrary target
+  // leaves Shell. Compare actual fresh Gio registration bytes with that ID.
+  _registeredAppInfo(id,digest){
+    if(typeof id!=='string'||id.length>255||!/^[A-Za-z0-9][A-Za-z0-9._-]*\.desktop$/.test(id)||
+       typeof digest!=='string'||!/^[0-9a-f]{64}$/.test(digest))return null;
+    try{
+      const i=Gio.DesktopAppInfo.new(id);
+      if(!i||i.get_id()!==id||!i.should_show()||i.get_boolean('Terminal'))return null;
+      if(protectedRegisteredApp(id,i.get_display_name(),this.desktop.request.excluded))return null;
+      const file=Gio.File.new_for_path(i.get_filename());
+      const meta=file.query_info('standard::size,standard::type',Gio.FileQueryInfoFlags.NONE,null);
+      if(meta.get_file_type()!==Gio.FileType.REGULAR||meta.get_size()<=0||meta.get_size()>4*1024*1024)return null;
+      const [ok,bytes]=file.load_contents(null);
+      return ok&&bytes.length===meta.get_size()&&GLib.compute_checksum_for_data(GLib.ChecksumType.SHA256,bytes)===digest?i:null;
+    }catch{return null;}
+  }
+  _desktopAppCandidate(peer,id,digest){
+    try{
+      const state=this.desktop.state(peer);
+      if(state.phase!=='active'||this.desktop.request?.peer!==peer)return null;
+      const info=this._registeredAppInfo(id,digest),app=Shell.AppSystem.get_default().lookup_app(id);
+      if(!info||!app||app.get_id()!==id)return null;
+      const tracker=Shell.WindowTracker.get_default(),work=global.workspace_manager.get_active_workspace();
+      const wins=app.get_windows(),focus=global.display.focus_window;
+      const eligible=w=>{
+        if(!w||tracker.get_window_app(w)?.get_id()!==id||w.get_monitor()!==0||!w.located_on_workspace(work)||
+           w.get_window_type()!==Meta.WindowType.NORMAL)return false;
+        const actor=w.get_compositor_private();
+        if(!actor||actor.meta_window!==w)return false;
+        return !protectedWindow({pid:w.get_pid(),app:w.get_gtk_application_id(),kind:w.get_wm_class(),title:w.get_title()},
+           this.desktop.request.pid,this.desktop.request.excluded);
+      };
+      if(wins.includes(focus)&&eligible(focus)&&state.focus===focus.get_stable_sequence()&&!state.focus_masked)
+        return {state:'focused',sample:state,window:focus,info};
+      if(app.get_state()===Shell.AppState.RUNNING){
+        // GNOME already orders windows by active workspace, visibility and
+        // last user time. Select only this exact registered app's safe window.
+        const candidate=wins.find(eligible);
+        return candidate?{state:'existing',sample:state,info,window:candidate}:null;
+      }
+      if(app.get_state()===Shell.AppState.STOPPED&&wins.length===0)
+        return {state:'absent',sample:state,info,window:null};
+      return null; // STARTING or running without a safe existing window: never relaunch.
+    }catch{return null;}
+  }
+  DesktopPolicyAppStateAsync([id,digest,prepare],invocation){
+    const peer=invocation.get_sender();
+    if(prepare===true&&this.desktop.request?.peer===peer)this.desktopAppPending=null;
+    const c=this._desktopAppCandidate(peer,id,digest);
+    let out={state:'unavailable',epoch:0,sampled_us:0,token:''};
+    if(c){
+      let token='';
+      if(prepare===true&&['existing','absent'].includes(c.state)){
+        token=GLib.uuid_string_random().replace(/-/g,'');
+        this.desktopAppPending={peer,id,digest,token,request:this.desktop.request,epoch:c.sample.epoch,state:c.state,window:c.window};
+      }
+      out={state:c.state,epoch:c.sample.epoch,sampled_us:c.sample.sampled_us,token};
+    }
+    invocation.return_value(new GLib.Variant('(s)',[JSON.stringify(out)]));
+  }
+  DesktopPolicyApplyAppAsync([token,deadline],invocation){
+    const peer=invocation.get_sender(),saved=this.desktopAppPending;
+    let out='not_sent',attempted=false;
+    // Same authorized peer + original scope + one-use selection token only.
+    if(saved&&saved.peer===peer&&saved.token===token&&this.desktop.request===saved.request){
+      this.desktopAppPending=null;
+      try{
+        const c=this._desktopAppCandidate(peer,saved.id,saved.digest);
+        const now=GLib.get_monotonic_time();
+        if(c&&c.state===saved.state&&c.window===saved.window&&c.sample.epoch===saved.epoch&&
+           Number.isSafeInteger(deadline)&&deadline>now&&deadline-now<=20000){
+          if(c.state==='existing'){
+            attempted=true;
+            // Meta.Window.activate is the official single-window operation;
+            // Shell.App.activate_window raises all app windows/transients.
+            c.window.activate(global.get_current_time());out='submitted_existing';
+          }else if(c.state==='absent'){
+            // GNOME's real Shell launch context/Gio activation; no shell,
+            // argv, URI, path, or generated focus timestamp.
+            const context=global.create_app_launch_context(global.get_current_time(),-1);
+            if(GLib.get_monotonic_time()<deadline){
+              attempted=true;out=c.info.launch([],context)?'submitted_launch':'unknown';
+            }
+          }
+        }
+      }catch{out=attempted?'unknown':'not_sent';}
+    }
+    invocation.return_value(new GLib.Variant('(s)',[out]));
   }
   DesktopPolicyStateAsync(_,invocation){const out=this.desktop.state(invocation.get_sender());invocation.return_value(new GLib.Variant('(s)',[JSON.stringify(out)]));}
   StopDesktopPolicyAsync(_,invocation){const known=this.desktop.stop(invocation.get_sender());if(known)this._unwatchDesktopGeometry();invocation.return_value(new GLib.Variant('(b)',[known]));}

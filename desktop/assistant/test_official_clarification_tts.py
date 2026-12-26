@@ -151,7 +151,41 @@ class NativeOutputTest(unittest.TestCase):
             def close(self):calls.append('close')
         with patch('desktop.assistant.official_clarification_tts.importlib.import_module',return_value=SimpleNamespace(RawOutputStream=Stream)):
             out=_NativePcmOutput();self.assertTrue(out.begin(24000,lambda:True));self.assertTrue(out.write(b'\x01\x00',lambda:True));self.assertTrue(out.release(True))
-            self.assertEqual(calls[0],dict(samplerate=24000,channels=1,dtype='int16',blocksize=0,latency='low'))
+            self.assertEqual(calls[0],dict(samplerate=24000,channels=1,dtype='int16',blocksize=0,latency='high'))
             self.assertEqual(calls[1:],['start',b'\x01\x00','stop','close'])
             calls.clear();out=_NativePcmOutput();self.assertTrue(out.begin(24000,lambda:True));out.abort()
-            self.assertFalse(out.write(b'\x01\x00',lambda:True));self.assertTrue(out.release(False));self.assertEqual(calls[1:],['start','abort','close'])
+            self.assertFalse(out.write(b'\x01\x00',lambda:True));self.assertTrue(out.release(False));self.assertEqual(calls[1:],['close'])
+
+
+    def test_prebuffer_before_native_start_then_larger_exact_data_and_underflow(self):
+        calls=[]
+        class Stream:
+            def __init__(self,**kwargs):calls.append('prepared');self.active=False
+            def start(self):self.active=True;calls.append('start')
+            def write(self,b):calls.append(bytes(b));return True
+            def stop(self):self.active=False;calls.append('stop')
+            def abort(self):self.active=False;calls.append('abort')
+            def close(self):calls.append('close')
+        with patch('desktop.assistant.official_clarification_tts.importlib.import_module',return_value=SimpleNamespace(RawOutputStream=Stream)):
+            out=_NativePcmOutput();self.assertTrue(out.begin(24000,lambda:True))
+            self.assertEqual(calls,['prepared']) # waiting on cloud is silent, no starving stream
+            first=b'\x01\x00'*3840;second=b'\x02\x00'*3840
+            self.assertTrue(out.write(first,lambda:True));self.assertEqual(calls,['prepared']);self.assertEqual(out.pcm_written,0)
+            self.assertTrue(out.write(second,lambda:True));self.assertEqual(calls,['prepared','start',first+second])
+            self.assertTrue(out.release(True))
+            self.assertEqual(calls[-2:],['stop','close'])
+            self.assertEqual(out.metrics()['underflows'],1)
+            self.assertEqual(out.metrics()['expectedMs'],320)
+
+    def test_abort_discards_prebuffer_without_playing_or_repeating(self):
+        calls=[]
+        class Stream:
+            def __init__(self,**kwargs):calls.append('prepared')
+            def start(self):calls.append('start')
+            def write(self,b):calls.append(b)
+            def stop(self):calls.append('stop')
+            def abort(self):calls.append('abort')
+            def close(self):calls.append('close')
+        with patch('desktop.assistant.official_clarification_tts.importlib.import_module',return_value=SimpleNamespace(RawOutputStream=Stream)):
+            out=_NativePcmOutput();self.assertTrue(out.begin(24000,lambda:True));self.assertTrue(out.write(b'\x01\x00'*3200,lambda:True))
+            out.abort();self.assertTrue(out.release(False));self.assertEqual(calls,['prepared','close']);self.assertEqual(out.pcm_written,0)

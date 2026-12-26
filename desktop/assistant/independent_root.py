@@ -5,7 +5,7 @@ plain replies. The trusted launcher supplies the selected model and permission
 callbacks; this module does not discover a service or enable network/device use.
 """
 from contextlib import closing
-from dataclasses import dataclass,field
+from dataclasses import dataclass,field,replace
 import sqlite3
 import secrets
 import json
@@ -83,6 +83,7 @@ class _RootWork:
     retire_known:bool=False
     detached_read:bool=False
     physical_fence:tuple|None=None
+    terminal_dialogue_epoch:int|None=None
 
 
 class IndependentRootOwner:
@@ -108,6 +109,8 @@ class IndependentRootOwner:
         self._clarification_tts=None;self._clarification_reading=None
         self._tts_diagnostic={"stage":"idle","status":"none","release":"not_started"}
         self._last_root_input_id=None
+        self._spoken_work_facts=set()
+        self._last_spoken_failure=None
         self._dispatch_used=False
         self._last_voice=None
         self._closed=False
@@ -179,7 +182,12 @@ class IndependentRootOwner:
                 or proposal.kind not in ("clarify","reply") or type(proposal.message) is not str or not proposal.message.strip()
                 or last is None or last[:3]!=(job.turn.id,proposal.kind,proposal.message)
                 or not self._owner_current()):return
-        if proposal.kind=="reply" and (job.voice is None or not job.intent.voice_reply or len(proposal.message)>180):
+        speech=proposal.spoken if proposal.spoken is not None else proposal.message
+        detailed=(proposal.spoken_detailed is True and proposal.kind=="reply" and proposal.spoken is not None and job.voice is not None and job.intent.voice_reply)
+        # No automatic full/long clarification, reply, or diagnostic audio.
+        # The complete written message is already committed, never sliced.
+        if (proposal.kind=="reply" and (job.voice is None or not job.intent.voice_reply)
+                or type(speech) is not str or not speech.strip() or not detailed and len(speech)>120):
             self._tts_diagnostic={"stage":"not_requested","status":"text_only","release":"not_started"};return
         def fact():
             if self._last_reply is not last:return False
@@ -188,7 +196,7 @@ class IndependentRootOwner:
                 with delegation._db(self.profile) as (db,_,__):
                     return db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()==(job.epoch+1,)
             except (ValueError,OSError,sqlite3.Error):return False
-        self._read_aloud_locked(job,proposal.message,job.intent.request_id,fact)
+        self._read_aloud_locked(job,speech,job.intent.request_id,fact)
 
     def _read_work_receipt_locked(self,job,task,code,current_fact):
         from .official_clarification_tts import WORK_SPEECH_TEXT
@@ -198,6 +206,13 @@ class IndependentRootOwner:
         try:
             if current_fact() is not True:return
         except Exception:return
+        speech_key=(job.intent.request_id,task.task_id,task.revision,code)
+        if speech_key in self._spoken_work_facts:return
+        if code in ("visual_no_input","visual_unknown","dsh_unconfirmed","web_empty") and self._last_spoken_failure==code:
+            # A repeated identical failure should not trigger another paid
+            # speech synthesis. Its actual written result remains visible.
+            self._tts_diagnostic={"stage":"not_requested","status":"duplicate_failure","release":"not_started"};return
+        self._spoken_work_facts.add(speech_key)
         receipt=dict(rootRequestId=job.intent.request_id,taskId=task.task_id,revision=task.revision,status=code)
         self._read_aloud_locked(job,WORK_SPEECH_TEXT[code],secrets.token_hex(12),current_fact,receipt=receipt)
 
@@ -229,7 +244,10 @@ class IndependentRootOwner:
         def progress(stage):
             if stage!="pcm_submitted":return
             with h.lock:
-                if self._clarification_reading is reading and not reading["stop"].is_set():reading["stage"]="pcm_submitted"
+                if self._clarification_reading is reading and not reading["stop"].is_set():
+                    reading["stage"]="pcm_submitted"
+                    code=receipt.get("status") if receipt is not None else None
+                    self._last_spoken_failure=code if code in ("visual_no_input","visual_unknown","dsh_unconfirmed","web_empty") else None
         def diagnostic(stage):
             with h.lock:
                 if self._clarification_reading is not reading:return
@@ -248,7 +266,14 @@ class IndependentRootOwner:
             except Exception:diagnostic("unknown")
             finally:
                 with h.lock:
-                    if self._clarification_reading is reading:self._clarification_reading=None
+                    if self._clarification_reading is reading:
+                        metrics=getattr(link,"last_pcm_metrics",None)
+                        fields={"pcmBytes","expectedMs","writeMs","underflows"}
+                        if (self._tts_diagnostic.get("stage") in ("sink_started","pcm_submitted","speaker_drained")
+                                and type(metrics) is dict and set(metrics)==fields
+                                and all(type(v) is int and v>=0 for v in metrics.values())):
+                            self._tts_diagnostic["pcm"]=dict(metrics)
+                        self._clarification_reading=None
         reading["thread"]=threading.Thread(target=worker,name="kw-original-accepted-read-aloud",daemon=True)
         self._clarification_reading=reading
         try:reading["thread"].start()
@@ -318,7 +343,16 @@ class IndependentRootOwner:
         if self.visual is None:return empty
         try:
             state=self.visual.permission_state()
-            return state if type(state) is dict and set(state)==set(empty) and all(type(v) is bool for v in state.values()) else empty
+            if type(state) is not dict or set(state)!=set(empty) or any(type(v) is not bool for v in state.values()):return empty
+            out=dict(state)
+            # A positively cached original native product consent is
+            # independently revocable even if real OS sharing is closed.
+            # It is not permission_active and never opens a device.
+            product=getattr(self.visual,"product_consent_active",None)
+            if callable(product):
+                cached=product()
+                if type(cached) is bool:out["product_consent_active"]=cached
+            return out
         except Exception:return empty
 
     def stop_desktop_permission_locked(self):
@@ -330,6 +364,21 @@ class IndependentRootOwner:
         self.visual.close()
         return True
 
+    def _observation_only_supported(self):
+        # Only the actual official full-desktop capability that implements
+        # the restricted observe-only wire; never trust arbitrary fixture or
+        # legacy visual adapter to bypass an unresolved effect fence.
+        from desktop.dsh_visual.official_desktop_vision import OfficialNativeDesktopCapability
+        try:return (type(self.visual) is OfficialNativeDesktopCapability and
+                    self.visual.supports_observation_only() is True)
+        except Exception:return False
+
+    def _existing_focus_only_supported(self):
+        from desktop.dsh_visual.official_desktop_vision import OfficialNativeDesktopCapability
+        try:return (type(self.visual) is OfficialNativeDesktopCapability and
+                    self.visual.supports_existing_focus_only() is True)
+        except Exception:return False
+
     def authorize_native_app_launch(self,app,task,intent,proposal):
         # The explicitly selected Root proposal is only a candidate. Only
         # the original current Task and locally authorized owner can expose
@@ -339,7 +388,8 @@ class IndependentRootOwner:
             return (app is self.profile and w is not None and w.task is task and w.kind=="visual"
                 and w.job.intent is intent and w.proposal is proposal and type(intent) is RootIntent
                 and type(proposal) is RootProposal and proposal.origin is intent and proposal.kind=="visual"
-                and intent.app_launch_available is True and proposal.app_launch is True
+                and intent.app_launch_available is True and proposal.app_launch is True and proposal.observe_only is False
+                and (proposal.existing_focus_only is False or self._existing_focus_only_supported())
                 and proposal.goal==task.goal and self._work_current_locked(w))
 
     def review_native_action(self,app,task,command,policy,current):
@@ -361,8 +411,10 @@ class IndependentRootOwner:
                       all(re.fullmatch(r"-?[0-9]+",p) for p in parts[1:]))
         with self.host.lock:
             w=self.work
+            if w is not None and w.proposal.observe_only:return False
             app_open=(type(command) is str and re.fullmatch(r'open "[A-Za-z0-9][A-Za-z0-9._-]*\.desktop"',command) is not None
                 and w is not None and self.authorize_native_app_launch(app,task,w.job.intent,w.proposal))
+            if w is not None and w.proposal.existing_focus_only and not app_open:return False
             if type(command) is str and command.split()[:1]==["open"] and not app_open:return False
             return (app is self.profile and w is not None and w.task is task and w.kind=="visual"
                     and w.proposal.origin is w.job.intent and w.proposal.kind=="visual"
@@ -431,6 +483,7 @@ class IndependentRootOwner:
         detached=h._local_reply
         if detached is not None and not self._active_ordinary():return False
         previous=self._previous();selected=None;state=None;unknown_goal=None
+        previous_visual=None;previous_is_visual=False
         try:
             stamp=dsh_project.revision(self.path,self.project)
             with delegation._db(self.profile) as (db,_,__):
@@ -450,14 +503,32 @@ class IndependentRootOwner:
                     # A truthful historical observation, never a current
                     # Delegation object or permission to continue/redo it.
                     unknown_goal=previous.goal
+                # Keep original predecessor and CAS locally. A completed,
+                # refused or unknown physical task is a historical fact, not
+                # an active task request on every subsequent conversation.
+                if self.share_task:
+                    w=self.work
+                    if (w is not None and w.kind=="visual" and w.task is previous and
+                            (selected is previous or unknown_goal is not None) and w.status in ("completed","not_admitted","needs_user_verification","unknown","withdrawn")):
+                        previous_visual=(w.task.goal,"observed" if w.status=="completed" else w.status)
+                        previous_is_visual=True
+                    elif type(physical_fence) is tuple:
+                        row=delegation._row(db)
+                        if row and (row[0],row[1],row[2],row[-2])==physical_fence and type(row[3]) is str and row[3].strip():
+                            previous_visual=(row[3],"unknown")
+                            previous_is_visual=(previous is not None and
+                                (previous.task_id,previous.revision,previous.project,previous.project_stamp)==physical_fence
+                                and (selected is previous or unknown_goal is not None))
             visual,visual_state,recovery=self._visual_selection(physical_fence)
             app_launch=False
             if visual:
                 try:app_launch=self.visual.app_launch_available() is True
                 except Exception:pass
             intent=RootIntent(turn.id,text,history=rows,task=selected,task_state=state,share_task=selected is not None,
-                public_web=self._available_capability("web"),visual=visual,app_launch_available=app_launch,voice_reply=voice is not None,visual_state=visual_state,parallel_tasks=self.parallel.snapshot() if self.share_task and self.parallel.available() else (),
-                schedule_clock=self.schedule.clock() if self.schedule is not None else None,history_omitted=history_omitted,observed_unknown_goal=unknown_goal,separate_backend=physical_fence is not None)
+                public_web=self._available_capability("web"),visual=visual,app_launch_available=app_launch,
+                observe_only_available=visual and self._observation_only_supported(),voice_reply=voice is not None,visual_state=visual_state,parallel_tasks=self.parallel.snapshot() if self.share_task and self.parallel.available() else (),
+                schedule_clock=self.schedule.clock() if self.schedule is not None else None,history_omitted=history_omitted,observed_unknown_goal=unknown_goal,separate_backend=physical_fence is not None,
+                previous_visual=previous_visual,previous_is_visual=previous_is_visual)
             job=_RootTurn(intent,turn,self.profile,epoch,stamp,previous,voice,explicit_new,visual_recovery=recovery,detached_backend=detached)
         except (ValueError,OSError,sqlite3.Error,TypeError):return False
         if not self._epoch_current(job) or detached is not None and not self._active_ordinary():return False
@@ -466,6 +537,7 @@ class IndependentRootOwner:
         self._stop_clarification_locked()
         self._last_reply=None
         self._last_root_input_id=job.turn.id
+        self._spoken_work_facts.clear()
         self._tts_diagnostic={"stage":"awaiting_reply","status":"none","release":"not_started"}
         self._root_diagnostic="model_waiting"
         self.active=job
@@ -673,15 +745,36 @@ class IndependentRootOwner:
             self._root_diagnostic="previous_effect_unknown";return None
         goal=proposal.query if kind=="web" else proposal.goal
         if type(goal) is not str or not goal.strip() or len(goal)>2000:return None
-        if kind=="visual" and task_history.retired_visual_goal(self.profile,self.project,goal,job.intent.text):
-            self._root_diagnostic="visual_replay_denied";return None
-        # Only this actual new, current user's visual proposal may create a
-        # fresh task for a positively witnessed old zero-submit goal. The
-        # original unknown receipt stays unchanged; this is never a resume.
+        # The actual new user may ask for a current observation even when
+        # old input was submitted. An exact old goal hash can only contract
+        # this current visual request to observe-only; never replay an old
+        # input, clear its hold, or rewrite the old receipt.
         permit_same_no_submit=(recovery is not None and recovery.no_submit is True and proposal.kind=="visual")
-        if recovery is not None and not permit_same_no_submit and (goal.strip() in (recovery.task.goal.strip(),recovery.task.original_goal.strip())
-                or job.intent.text.strip() in (recovery.task.goal.strip(),recovery.task.original_goal.strip())):
-            self._root_diagnostic="visual_replay_denied";return None
+        retired_match=kind=="visual" and task_history.retired_visual_goal(self.profile,self.project,goal,job.intent.text)
+        unknown_same=recovery is not None and not permit_same_no_submit and (goal.strip() in (recovery.task.goal.strip(),recovery.task.original_goal.strip())
+                or job.intent.text.strip() in (recovery.task.goal.strip(),recovery.task.original_goal.strip()))
+        if retired_match or unknown_same:
+            if (proposal.app_launch is True and proposal.observe_only is False and job.intent.app_launch_available
+                    and self._existing_focus_only_supported()):
+                # Only the actual v6 existing-window activation path can
+                # focus an independently observed matching existing window.
+                # It cannot launch another app/instance or send any generic
+                # pointer/keyboard input on this historical-match scope.
+                proposal=replace(proposal,existing_focus_only=True)
+            elif job.intent.observe_only_available and self._observation_only_supported():
+                proposal=replace(proposal,app_launch=False,observe_only=True,existing_focus_only=False)
+            else:
+                self._root_diagnostic="visual_replay_denied";return None
+        if proposal.observe_only and (kind!="visual" or not job.intent.observe_only_available or not self._observation_only_supported()):
+            self._root_diagnostic="capability_unavailable";return None
+        def observation_current():
+            return (proposal.observe_only is True and proposal.app_launch is False and proposal.existing_focus_only is False
+                    and self.active is job and not job.turn.revoked and self._owner_current()
+                    and job.intent.observe_only_available and self._observation_only_supported())
+        def existing_focus_current():
+            return (proposal.existing_focus_only is True and proposal.app_launch is True and proposal.observe_only is False
+                    and self.active is job and not job.turn.revoked and self._owner_current()
+                    and job.intent.app_launch_available and self._existing_focus_only_supported())
         if job.voice is not None and not job.voice.claim():return None
         if detached:
             # Read-only public work is independently authorized; preserve the
@@ -706,7 +799,9 @@ class IndependentRootOwner:
                 task=delegation.start_recovered_visual(self.profile,self.project,goal,source=source,
                     expected_stamp=job.stamp,expected_chat_epoch=job.epoch,recovery=recovery,
                     release_current=lambda:self._visual_recovery_current(recovery),can_tick=self._liveness,
-                    user_text=job.intent.text,permit_same_no_submit=permit_same_no_submit)
+                    user_text=job.intent.text,permit_same_no_submit=permit_same_no_submit,
+                    observation_current=observation_current if proposal.observe_only else None,
+                    existing_focus_current=existing_focus_current if proposal.existing_focus_only else None)
                 # Only the new exact transaction has retired the old selected
                 # execution slot. Its immutable historical receipt is NOT
                 # changed or claimed successful.
@@ -728,7 +823,9 @@ class IndependentRootOwner:
             if retired:self.work=None
             return None
         self._root_diagnostic="web_admitted" if kind=="web" else "visual_admitted"
-        self.work=_RootWork(job,task,proposal,kind,ticket,detail="正在查询公开信息…" if kind=="web" else "等待电脑操作确认…")
+        self.work=_RootWork(job,task,proposal,kind,ticket,detail=("正在查询公开信息…" if kind=="web" else
+            "正在查看当前桌面，不执行输入…" if proposal.observe_only else
+            "正在核对现有应用，不会重复启动…" if proposal.existing_focus_only else "等待电脑操作确认…"))
         h.phase="thinking";h.detail=self.work.detail;h._reply_source=None
         return self.work
 
@@ -785,6 +882,41 @@ class IndependentRootOwner:
         if w is None or not self._owner_current() or h.detail!=w.detail or state.get("detail")!=w.detail:return None
         if w.status=="running" and (h._local_reply is not w.job.turn or state.get("phase")!="thinking"):return None
         return dict(taskId=w.task.task_id,revision=w.task.revision,kind=w.kind,status=w.status,stage=w.stage)
+
+    def _remember_visual_terminal_locked(self,w,status,evidence):
+        # This is the original local conversation archive, not a new task
+        # ledger, model result, screenshot, or proof of success. Publication
+        # requires the exact actual terminal receipt and the still-current
+        # original Task/epoch. The independent receipt/hold stays unchanged.
+        if w.kind!="visual" or type(w.ticket) is not task_history.CapabilityObservation:return False
+        answer={
+            "completed":"这次仅查看了当前桌面，没有执行电脑操作。",
+            "needs_user_verification":"这次电脑操作的实际结果仍需核对。",
+            "not_admitted":"这次没有完成电脑操作。",
+            "unknown":"这次电脑操作的实际结果尚未确认，不会自动重发。",
+        }.get(status)
+        if answer is None:return False
+        if status=="not_admitted" and evidence.get("no_input_submitted") is True:
+            answer="这次没有发送电脑操作。"
+        t=w.task;ticket=w.ticket
+        try:
+            with delegation._db(self.profile,write=True) as (db,path,identity):
+                if (not self._owner_current() or self.active is not w.job or self.work is not w
+                        or w.revoked or ticket.task is not t or ticket.kind!="visual"
+                        or (path,identity)!=(t.profile_path,t.profile_identity)
+                        or task_history._epoch(db,ticket.scope)!=ticket.epoch
+                        or db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()!=(w.job.epoch,)
+                        or not delegation.current_in(self.profile,db,t)):return False
+                row=db.execute("""SELECT status,evidence FROM observed_capability_receipt
+                    WHERE scope=? AND epoch=? AND task_id=? AND revision=? AND request_id=? AND kind='visual'""",
+                    (ticket.scope,ticket.epoch,t.task_id,t.revision,ticket.request_id)).fetchone()
+                if row is None or row[0]!=status or json.loads(row[1])!=evidence:return False
+                _append_recent_turn(db,w.job.epoch,w.job.intent.text,answer,retain_full=True)
+            # Exactly this committed terminal append may advance a held
+            # current voice answer for the same task by one epoch.
+            w.terminal_dialogue_epoch=w.job.epoch+1
+            return True
+        except (OSError,ValueError,sqlite3.Error):return False
 
     def _perform_work(self,w):
         from .official_root_model import RootWebReceipt
@@ -890,6 +1022,11 @@ class IndependentRootOwner:
                 saved=task_history.finish_capability(self.profile,w.ticket,status,evidence)
                 if not saved:
                     status="unknown";released=False;detail="结果已返回但本机回执未能保存，请先核对。"+native_release_hint+"不会自动重试。"
+                # The real accepted visual terminal also enters the
+                # original dialogue as a concise fact, not an active goal.
+                # This occurs before retiring unknown native liveness;
+                # no receipt, hold or physical permission is modified.
+                if saved and w.kind=="visual":self._remember_visual_terminal_locked(w,status,evidence)
                 self._root_diagnostic=w.kind+"_"+status
                 w.status,w.released,w.detail=status,released,detail
                 if w.kind=="visual" and status=="unknown":

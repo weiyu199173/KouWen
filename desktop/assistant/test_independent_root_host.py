@@ -199,6 +199,26 @@ class RootCapabilityHost(RootHost):
         root.web=SimpleNamespace(web_available=lambda:True,web_lookup=web)
         root.visual=SimpleNamespace(available=lambda:True,run=visual)
 
+    def test_product_consent_is_not_os_sharing_but_can_be_revoked_explicitly(self):
+        owner=self.h._independent_root
+        owner.visual.permission_state=lambda:dict(permission_active=False,operation_active=False,stop_pending=False)
+        closed=[];owner.visual.product_consent_active=lambda:True
+        owner.visual.close=lambda:closed.append(True)
+        self.assertEqual(owner.desktop_permission_state(),dict(permission_active=False,operation_active=False,stop_pending=False,product_consent_active=True))
+        self.assertTrue(owner.stop_desktop_permission_locked());self.assertEqual(closed,[True])
+    def test_settled_visual_is_read_only_history_and_new_question_is_not_active_work(self):
+        owner=self.h._independent_root
+        self.command("fictional initial desktop objective",dict(kind="visual",goal="fictional old visual goal"))
+        old=owner.work;self.assertEqual(old.status,"needs_user_verification")
+        self.assertEqual(len(self.visual_calls),1)
+        self.command("fictional unrelated knowledge question",dict(kind="reply",message="fictional direct answer"))
+        context=self.m.inputs[-1]["payload"]
+        self.assertIsNone(context["task"])
+        self.assertEqual(context["previousVisual"],dict(goal=old.task.goal,state="needs_user_verification"))
+        self.assertEqual(context["history"][0],dict(role="user",text="fictional initial desktop objective"))
+        self.assertEqual(context["history"][1],dict(role="assistant",text="这次电脑操作的实际结果仍需核对。"))
+        self.assertEqual(self.h.detail,"fictional direct answer");self.assertEqual(len(self.visual_calls),1)
+        self.assertIs(owner.work,old);self.assertTrue(delegation.current(self.app,old.task))
     def test_actual_scoped_app_open_candidate_does_not_turn_generic_visual_into_app_authority(self):
         root=self.h._independent_root
         root.visual.app_launch_available=lambda:True

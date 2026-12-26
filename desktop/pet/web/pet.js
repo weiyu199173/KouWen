@@ -1428,19 +1428,19 @@
     const activeTask=Boolean(localReplyId)||Boolean((dshTask||taskId!==null)&&
       ['thinking','acting','awaiting_approval','listening','stopping'].includes(phase));
     return Boolean(desktopPermission&&(desktopPermission.operation_active||desktopPermission.stop_pending||
-      desktopPermission.permission_active&&!activeTask));
+      (desktopPermission.permission_active||desktopPermission.product_consent_active===true)&&!activeTask));
   }
   function buttons() {
     const request=phase==='awaiting_approval'&&Boolean(taskId); $('approval').hidden=!request;
     $('deny').disabled=!request||decisionSent;
     $('approve').disabled=$('deny').disabled||taskId===approvalStopId;
-    $('stop').hidden=Boolean(mock.proposal||mock.active||plainTerminalReply&&!memoryBusy()&&!desktopPermission?.permission_active&&!desktopPermission?.stop_pending);
+    $('stop').hidden=Boolean(mock.proposal||mock.active||plainTerminalReply&&!memoryBusy()&&!desktopPermission?.permission_active&&!desktopPermission?.stop_pending&&desktopPermission?.product_consent_active!==true);
     $('stop').disabled=$('stop').hidden||
-      !(desktopPermission?.permission_active||desktopPermission?.stop_pending||window.XukongTaskReview?.hasVisionOffer?.()||(taskId===null&&dshTask)||(phase==='thinking'?Boolean(localReplyId):['listening','awaiting_approval','acting'].includes(phase)));
+      !(desktopPermission?.permission_active||desktopPermission?.stop_pending||desktopPermission?.product_consent_active===true||window.XukongTaskReview?.hasVisionOffer?.()||(taskId===null&&dshTask)||(phase==='thinking'?Boolean(localReplyId):['listening','awaiting_approval','acting'].includes(phase)));
     const waiting=phase==='stopping';
     const desktopStop=desktopStopPreferred();
-    const retainedDsh=desktopPermission?.permission_active&&!desktopStop&&taskId===null&&Boolean(dshTask);
-    const title=desktopStop?(desktopPermission.stop_pending?'等待电脑操作授权释放':desktopPermission.operation_active?'停止电脑操作并释放授权':'释放电脑操作授权'):
+    const retainedDsh=(desktopPermission?.permission_active||desktopPermission?.product_consent_active===true)&&!desktopStop&&taskId===null&&Boolean(dshTask);
+    const title=desktopStop?(desktopPermission.stop_pending?'等待电脑操作授权释放':desktopPermission.operation_active?'停止电脑操作并释放授权':desktopPermission.permission_active?'释放电脑操作授权':'撤销电脑操作许可'):
       retainedDsh?'停止当前 DSH 任务':hermesDraining?'本页已撤回，等待网关回复':localReplyDraining?'等待本机模型结束':waiting?'等待停止回执':localReplyId?'撤回文字回复':'停止任务';
     put('stop-wide',title);
     put('stop-tight',desktopStop?(desktopPermission.stop_pending?'等回执':'停止'):localReplyDraining?'等待':waiting?'等回执':localReplyId?'撤回':'停止');
@@ -1683,7 +1683,10 @@
     plainRealMode=window.XukongTaskBriefing?.plainRealText?.(s)===true;
     independentRootMode=s.independentRoot===true;
     const dp=s.independentDesktopPermission;
-    desktopPermission=independentRootMode&&dp&&Object.keys(dp).length===3&&['permission_active','operation_active','stop_pending'].every(k=>typeof dp[k]==='boolean')?dp:null;
+    desktopPermission=independentRootMode&&dp&&typeof dp==='object'&&
+      (Object.keys(dp).length===3||Object.keys(dp).length===4&&typeof dp.product_consent_active==='boolean')&&
+      ['permission_active','operation_active','stop_pending'].every(k=>typeof dp[k]==='boolean')&&
+      Object.keys(dp).every(k=>['permission_active','operation_active','stop_pending','product_consent_active'].includes(k))?dp:null;
     const own=window.XukongTaskBriefing?.rootWorkFact?.(s);
     ownWorkStatus=own&&s.independentRootWork?.status==='running'?own.summary:'';
 
@@ -2246,7 +2249,10 @@
     }
     if($('stop').disabled)return;
     if(desktopStopPreferred()){
-      command('independent_desktop_stop',{},outcome=>notice(outcome==='accepted'?'已申请释放电脑操作授权，等待实际回执。':'电脑操作授权释放待核实。'));return;
+      const productOnly=desktopPermission?.product_consent_active===true&&!desktopPermission.permission_active&&!desktopPermission.operation_active&&!desktopPermission.stop_pending;
+      command('independent_desktop_stop',{},outcome=>notice(productOnly?
+        (outcome==='accepted'?'已申请撤销电脑操作许可。':'电脑操作许可撤销待核实。'):
+        (outcome==='accepted'?'已申请释放电脑操作授权，等待实际回执。':'电脑操作授权释放待核实。')));return;
     }
     if(taskId===null&&dshTask){
       const owner=dshTask;

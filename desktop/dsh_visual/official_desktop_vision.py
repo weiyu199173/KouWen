@@ -23,10 +23,10 @@ from desktop.assistant.official_desktop_link import _json,_mac
 from desktop.assistant.root_intent import RootIntent,RootProposal
 from .full_desktop import DesktopDecision
 from .desktop_policy import CORRECTABLE_REVIEW_REASONS
-from .registered_app import valid_app_choices,RegisteredDesktopApps
+from .registered_app import valid_app_choices,RegisteredDesktopApps,is_app_open
 from .freefall_native import NativeUnavailable
 
-DESKTOP_PROMPT='You are the visual computer-use capability of the same KouWen user task, not a separate assistant. Read the supplied protected desktop image and literal goal. Blacked-out regions are off-limits; never infer or recover secrets. Observe the original image pixel dimensions. For a low-risk user-authorized action, return one canonical Freefall line: move x y, click x y, double x y, rightclick x y, drag x1 y1 x2 y2, scroll x y dx dy, press ctrl+tab (or another real key chord), type "text". No shell commands, scripts, external tools or invented results. With a previous submitted action, independently assess the new image: previous is verified, not_applied, or unknown. If unknown, return needs_user; never blindly repeat. On the first observation previous is none. A reviewRefusal is a local, proven no-input refusal of a prior proposal, not an attempt or authority. Use the new image to choose a different permitted action or needs_user. Never repeat or bypass a protected target, infer blacked-out pixels, or type into an unproven keyboard focus. If no keyboard focus is available, use a visible unmasked application launcher or control. Only when availableApps is present for a current expressly authorized application task, use the native Freefall form open \"exact-registered-id.desktop\" selecting an exact id from that actual directory. No path, folder, argument, URL, arbitrary executable or unlisted app. A submitted open is an OS activation request; verify the requested application from a later actual image, never assume it opened or blindly repeat. The history is a complete recent suffix of the original local task action ledger; earlierRetained counts earlier locally retained actions and earlierVerified/earlierNotApplied describe their actual readback state. Do not invent their details. If the task is satisfied return done with a concise factual summary in the user language. For sensitive, irreversible, financial, external communication, credentials or ambiguously authorized actions return needs_user with a concise explanation before input. Return only JSON with exactly kind (action, done, needs_user), previous, command (one line for action; otherwise empty), summary.'
+DESKTOP_PROMPT='You are the visual computer-use capability of the same KouWen user task, not a separate assistant. Read the supplied protected desktop image and literal goal. Blacked-out regions are off-limits; never infer or recover secrets. Observe the original image pixel dimensions. For a low-risk user-authorized action, return one canonical Freefall line: move x y, click x y, double x y, rightclick x y, drag x1 y1 x2 y2, scroll x y dx dy, press ctrl+tab (or another real key chord), type "text". No shell commands, scripts, external tools or invented results. With a previous submitted action, independently assess the new image: previous is verified, not_applied, or unknown. If unknown, return needs_user; never blindly repeat. On the first observation previous is none. A reviewRefusal is a local, proven no-input refusal of a prior proposal, not an attempt or authority. Use the new image to choose a different permitted action or needs_user. Never repeat or bypass a protected target, infer blacked-out pixels, or type into an unproven keyboard focus. If no keyboard focus is available, use a visible unmasked application launcher or control. Only when availableApps is present for a current expressly authorized application task, use the native Freefall form open \"exact-registered-id.desktop\" selecting an exact id from that actual directory. No path, folder, argument, URL, arbitrary executable or unlisted app. A submitted open is an OS activation request; verify the requested application from a later actual image and the local afterAppFocus witness (matched/not_matched/unknown); without matched do not claim success or issue more input. If reviewRefusal is app_already_focused, inspect the image without reopening. observeOnly means no action whatsoever: return done or needs_user from the image. existingFocusOnly permits only the exact selected registered-app open form to focus an already existing window, never any keyboard, pointer, or new app launch. The history is a complete recent suffix of the original local task action ledger; earlierRetained counts earlier locally retained actions and earlierVerified/earlierNotApplied describe their actual readback state. Do not invent their details. If the task is satisfied return done with a concise factual summary in the user language. For sensitive, irreversible, financial, external communication, credentials or ambiguously authorized actions return needs_user with a concise explanation before input. Return only JSON with exactly kind (action, done, needs_user), previous, command (one line for action; otherwise empty), summary.'
 _DOMAIN='kouwen-root-desktop-visual';_KIND='root-desktop-visual'
 
 # Closed vocabulary only: never disclose a provider body, command, image,
@@ -57,8 +57,11 @@ def _digest(body):return hashlib.sha256(body if type(body) is bytes else body.en
 
 def _body(goal,png,facts,history):
     if (type(goal) is not str or not goal.strip() or type(png) is not bytes or not 33<=len(png)<=8*1024*1024
-            or png[:8]!=b'\x89PNG\r\n\x1a\n' or png[8:16]!=b'\x00\x00\x00\rIHDR' or type(facts) is not dict or
-            not {'width','height','ordinal','after_action'}<=set(facts)<={'width','height','ordinal','after_action','review_refusal','available_apps'} or
+            or png[:8]!=b'\x89PNG\r\n\x1a\n' or png[8:16]!=b'\x00\x00\x00\rIHDR' or type(facts) is not dict or type(history) is not tuple or
+            not {'width','height','ordinal','after_action'}<=set(facts)<={'width','height','ordinal','after_action','review_refusal','available_apps','after_app_focus','observe_only','existing_focus_only'} or
+            ('observe_only' in facts and (facts['observe_only'] is not True or facts['after_action'] or history or 'available_apps' in facts or 'existing_focus_only' in facts)) or
+            ('existing_focus_only' in facts and (facts['existing_focus_only'] is not True or any(not is_app_open(h.get('command')) for h in history if type(h) is dict))) or
+            ('after_app_focus' in facts and (facts['after_app_focus'] not in ('matched','not_matched','unknown') or not facts['after_action'] or not history or type(history[-1]) is not dict or not is_app_open(history[-1].get('command')))) or
             ('available_apps' in facts and not valid_app_choices(facts['available_apps'])) or
             ('review_refusal' in facts and (type(facts['review_refusal']) is not str or facts['review_refusal'] not in CORRECTABLE_REVIEW_REASONS)) or any(type(facts[k]) is not int or facts[k]<=0 or facts[k]>=2**53 for k in ('width','height','ordinal'))
             or facts['width']*facts['height']>16_000_000 or struct.unpack('>II',png[16:24])!=(facts['width'],facts['height']) or
@@ -79,7 +82,10 @@ def _body(goal,png,facts,history):
     def prompt_for(rows,verified,not_applied):
         return _json(dict(goal=goal,width=facts['width'],height=facts['height'],afterAction=facts['after_action'],
             totalActions=total,earlierRetained=total-len(rows),earlierVerified=verified,earlierNotApplied=not_applied,history=rows,**({'reviewRefusal':facts['review_refusal']} if 'review_refusal' in facts else {}),
-            **({'availableApps':facts['available_apps']} if 'available_apps' in facts else {})))
+            **({'availableApps':facts['available_apps']} if 'available_apps' in facts else {}),
+            **({'afterAppFocus':facts['after_app_focus']} if 'after_app_focus' in facts else {}),
+            **({'observeOnly':True} if 'observe_only' in facts else {}),
+            **({'existingFocusOnly':True} if 'existing_focus_only' in facts else {})))
     # Compute whole-row bytes in a single backward pass. Final serialization
     # below verifies exact text and overall body (including JSON escaping).
     empty=prompt_for([],earlier_verified,earlier_not_applied)
@@ -115,6 +121,11 @@ def _decision(body,after_action):
                 or d['kind']!='action' and d['command']!=''):raise ValueError
         return DesktopDecision(d['kind'],d['previous'],d['command'],d['summary'])
     except (ValueError,TypeError,KeyError,IndexError,AttributeError):raise NativeUnavailable('official desktop visual decision unknown') from None
+
+
+def _mode_decision_allowed(decision,facts):
+    return (decision.kind!='action' or facts.get('observe_only') is not True and
+        (facts.get('existing_focus_only') is not True or is_app_open(decision.command)))
 
 
 class OfficialDesktopVisionLink:
@@ -157,6 +168,10 @@ class _DesktopAsk:
         except Exception:return False
     def __call__(self,png,facts,history):
         if not self.live():raise DesktopProviderUnavailable('provider_scope_retired')
+        if type(facts) is not dict:raise DesktopProviderUnavailable('provider_body_invalid')
+        facts=dict(facts)
+        if getattr(self.r.proposal,'observe_only',False) is True:facts['observe_only']=True
+        if getattr(self.r.proposal,'existing_focus_only',False) is True:facts['existing_focus_only']=True
         try:payload=_body(self.r.task.goal,png,facts,history)
         except Exception:raise DesktopProviderUnavailable('provider_body_invalid') from None
         if facts['ordinal']<=self.frame_ordinal or (self.ordinal==0 and (facts['after_action'] or history or 'review_refusal' in facts)):
@@ -169,6 +184,8 @@ class _DesktopAsk:
             except Exception:raise DesktopProviderUnavailable(conn.failure_reason()) from None
             try:decision=_decision(response,facts['after_action'])
             except Exception:raise DesktopProviderUnavailable('provider_decision_invalid') from None
+            if not _mode_decision_allowed(decision,facts):
+                raise DesktopProviderUnavailable('provider_decision_invalid')
             if decision.kind!='action':self.retired=True
             return decision
         except DesktopProviderUnavailable:
@@ -339,6 +356,7 @@ class OfficialNativeDesktopCapability:
     """
     def __init__(self,app,link,*,executable,sha256,review_action,owner_current,confirm_once=_confirm_full_desktop_on_main,excluded=(),authorize_app_launch=None):
         from .full_desktop import build_native_full_desktop
+        from .product_desktop_consent import ProductDesktopConsent
         if type(link) is not OfficialDesktopVisionLink or not callable(review_action) or not callable(confirm_once) or not callable(owner_current):raise ValueError('trusted desktop root setup required')
         self.app,self.link=app,link;self._active=None;self._guard=threading.Lock();self._factory_lock=threading.Lock();self._owner_current=owner_current
         if authorize_app_launch is not None and not callable(authorize_app_launch):raise ValueError('trusted root app launch authorization required')
@@ -350,7 +368,7 @@ class OfficialNativeDesktopCapability:
             def allowed():
                 return (self._active is bound and current() is True and authorize_app_launch is not None
                     and authorize_app_launch(expected_app,task,intent,proposal) is True)
-            return RegisteredDesktopApps.from_gio(current=allowed,excluded=excluded) if allowed() else None
+            return RegisteredDesktopApps.from_gio(current=allowed,excluded=excluded,existing_only=getattr(proposal,'existing_focus_only',False) is True) if allowed() and getattr(proposal,'observe_only',False) is not True else None
         def ask_factory(expected_app,task,stop,current):
             bound=self._active
             if bound is None or expected_app is not self.app or bound[0] is not task:raise PermissionError('foreign desktop Task')
@@ -359,19 +377,42 @@ class OfficialNativeDesktopCapability:
             bound=self._active
             return (bound is not None and type(modal) is bool and type(code) is str and re.fullmatch(r'[0-9A-F]{6}',code) is not None
                     and bound[2]('desktop_policy_modal' if modal else 'desktop_policy',code) is True)
+        configured=lambda:link.available() and self._owner_current() is True
+        self._product_consent=ProductDesktopConsent(configured)
         self._make_native=lambda:build_native_full_desktop(app,executable=executable,sha256=sha256,ask_factory=ask_factory,
-            review_action=review_action,confirm_once=confirm_once,show_policy_code=show_code,configured=lambda:link.available() and self._owner_current() is True,excluded=excluded,track_lease=True,app_catalog_factory=app_catalog if authorize_app_launch is not None else None)
+            review_action=review_action,confirm_once=confirm_once,show_policy_code=show_code,configured=configured,excluded=excluded,track_lease=True,app_catalog_factory=app_catalog if authorize_app_launch is not None else None,product_consent=self._product_consent)
         self.native=self._make_native()
+        self._app_helper_ready=self._probe_app_helper() if self._app_launch_configured else False
+    @staticmethod
+    def _probe_app_helper():
+        # Read-only actual pinned helper version probe on construction; never
+        # request a policy, native permission, screen or application.
+        from .root_visual import _native_environment
+        from .desktop_policy import GnomeDesktopProtection
+        probe=None
+        try:
+            env=_native_environment()
+            if env is None:return False
+            probe=GnomeDesktopProtection(env[0],lambda *_:False)
+            return probe.app_launch_supported() is True
+        except Exception:return False
+        finally:
+            if probe is not None:probe.close()
     def available(self):return self.native is not None and (self.native.available() or self.native.reopen_available())
     def app_launch_available(self):
         # Existence of the original trusted local mechanism, not an app
         # catalogue read, physical permission, or authority to launch.
         if not self._app_launch_configured or not self.available():return False
+        policy=getattr(self.native,'_policy',None)
+        ready=(policy.app_launch_supported() is True if callable(getattr(policy,'app_launch_supported',None)) else self._app_helper_ready is True)
+        if not ready:return False
         try:
             from desktop.native.linux_window_portal_contract import _gi
             Gio,_=_gi()
             return callable(Gio.DesktopAppInfo.new) and callable(Gio.AppInfo.get_all)
         except Exception:return False
+    def supports_observation_only(self):return True  # exact paired protocol and decision veto above
+    def supports_existing_focus_only(self):return self.app_launch_available() is True
     def recovery_available(self,recovery=None):
         if not self._guard.acquire(blocking=False):return False
         try:
@@ -383,7 +424,11 @@ class OfficialNativeDesktopCapability:
     def uses_official(self):return True
     def permission_state(self):return self.native.permission_state() if self.native is not None else {'permission_active':False,'operation_active':False,'stop_pending':False}
     def setup_diagnostic(self):return self.native.setup_diagnostic() if self.native is not None else {'stage':'idle','reason':'helper_unavailable','protocol':0}
+    def result_diagnostic(self):
+        return self.native.result_diagnostic() if self.native is not None else {}
+    def product_consent_active(self):return self._product_consent.remembered()
     def close(self):
+        self._product_consent.revoke()
         with self._factory_lock:native=self.native
         if native is not None:native.close()
     def join(self,timeout=17):return self.native is None or self.native.join(timeout)

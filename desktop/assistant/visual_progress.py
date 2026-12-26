@@ -159,6 +159,36 @@ def no_submit_checkpoint_in(app,db,task):
     except (OSError,ValueError,TypeError,sqlite3.Error):return False
 
 
+def known_submitted_checkpoint_in(app,db,task,*,submitted_count=None):
+    """Positive, completely tracked old known-submitted batch receipt.
+
+    Input was submitted, NOT a verified goal. Keep its semantic hold and
+    all prior receipts. Native physical cleanup/unbind must independently be
+    confirmed by the original live worker; this predicate never grants it.
+    """
+    from . import delegation
+    try:
+        if (type(task) is not delegation.Delegation or task.backend_only or
+                delegation._scope(app)!=(task.profile_path,task.profile_identity) or
+                submitted_count is not None and (type(submitted_count) is not int or submitted_count<=0)):return False
+        from pathlib import Path
+        main=next((row[2] for row in db.execute("PRAGMA database_list") if row[1]=="main"),"")
+        if not main or Path(main).resolve()!=app.path.resolve():return False
+        if not all(_table(db,n) for n in ("visual_delegation","visual_view_owner","visual_input_hold")):return False
+        view=_view(db)
+        if (view is None or view.link!=(task.task_id,task.revision,task.project) or
+                view.outcome not in ("stale_review","unverified") or not visual_effects.tracked(db,view.run)):return False
+        rows=db.execute("""SELECT run,serial,task_id,revision,project,state,goal_verified
+            FROM visual_input_receipt WHERE run=? OR task_id=?""",(view.run,task.task_id)).fetchall()
+        ownership=(view.run,view.serial,task.task_id,task.revision,task.project)
+        if not rows or any(r[:5]!=ownership or r[5] not in ("not_sent","submitted") or r[6]!=0 for r in rows):return False
+        count=sum(r[5]=="submitted" for r in rows)
+        if not count or submitted_count is not None and submitted_count!=count:return False
+        hold=db.execute("SELECT task_id,revision,run FROM visual_input_hold WHERE run=? OR task_id=?",(view.run,task.task_id)).fetchall()
+        return hold==[(task.task_id,task.revision,view.run)] and app._profile_file_current(app.path)
+    except (OSError,ValueError,TypeError,sqlite3.Error):return False
+
+
 def _stamp_in(db, identity, project, requested=None):
     view = _view(db)
     if view is not None and (view.link[2] if view.link else None) != project:
@@ -365,6 +395,7 @@ def _begin(app, *, dsh, task=None):
                             time.monotonic_ns() + 20_000_000)
                 return within()
             finish.owner_current, finish.owner_confirm = within, final_ack
+            finish.owner_deadline_ns = lambda: until  # exact existing aperture, never extended
         return finish
     effect_gate.reserve = reserve
 

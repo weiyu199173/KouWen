@@ -62,9 +62,10 @@ class RegisteredDesktopApps:
     Only visible registered user/system applications; local names/categories
     go to the existing authorized model only for this actual app goal.
     """
-    def __init__(self,entries,lookup,*,current,excluded=(),launch_context=lambda:None):
-        if not callable(lookup) or not callable(current) or not callable(launch_context) or not _current(current):raise PermissionError('app task not current')
-        self._lookup=lookup;self._current=current;self._excluded=frozenset(excluded);self._context=launch_context;self._rows={}
+    def __init__(self,entries,lookup,*,current,excluded=(),existing_only=False):
+        if not callable(lookup) or not callable(current) or type(existing_only) is not bool or not _current(current):raise PermissionError('app task not current')
+        self._lookup=lookup;self._current=current;self._excluded=frozenset(excluded);self._existing_only=existing_only;self._rows={}
+        self._last_target=None;self._last_mode='none'
         duplicates=set()
         for info in entries:
             if not _current(current):raise PermissionError('app task retired')
@@ -86,13 +87,13 @@ class RegisteredDesktopApps:
             return _App(app,name,categories,witness) if witness is not None else None
         except (OSError,TypeError,ValueError,AttributeError,UnicodeError):return None
     @classmethod
-    def from_gio(cls,*,current,excluded=()):
+    def from_gio(cls,*,current,excluded=(),existing_only=False):
         # Lazy: no enumeration, GUI, network or application during setup.
         from desktop.native.linux_window_portal_contract import _gi
         Gio,_=_gi()
         if not _current(current):raise PermissionError('app task retired')
         return cls((a for a in Gio.AppInfo.get_all() if isinstance(a,Gio.DesktopAppInfo)),
-            Gio.DesktopAppInfo.new,current=current,excluded=excluded,launch_context=lambda:_desktop_launch_context(Gio))
+            Gio.DesktopAppInfo.new,current=current,excluded=excluded,existing_only=existing_only)
     def choices(self):
         if not _current(self._current):return ()
         return tuple({'id':r.identity,'name':r.name,'categories':list(r.categories)} for r in sorted(self._rows.values(),key=lambda r:r.identity))
@@ -104,21 +105,43 @@ class RegisteredDesktopApps:
         except Exception:return None,'app_registration_changed'
         if self._read(app)!=selected:return None,'app_registration_changed'
         return app,'none'
-    def submit(self,frame,command,*,review,current,effect_gate):
-        # Exactly the original Task's durable input/effect ledger, owner ACK
-        # and Stop fence. The registered app request doesn't target a masked
-        # keyboard window or screen pixel; actual local app identity is its
-        # independent predispatch review. Re-read registration before gate.
+    def last_mode(self):return self._last_mode
+    def focus_readback(self,activation,post):
+        # Independent current Shell association for exactly the selected ID,
+        # at the same protection epoch as the new protected producer image.
+        if self._last_target is None or not _current(self._current):return None
+        try:
+            i,digest=self._last_target
+            row=activation.app_state(i,digest,prepare=False)
+            if type(row) is not dict or row['state']=='unavailable' or row['epoch']!=post.epoch:return None
+            return row['state']=='focused'
+        except Exception:return None
+
+    def submit(self,frame,command,*,review,current,effect_gate,activation):
+        # Original task's durable receipt/physical owner ACK. First require the
+        # real GNOME registration+current window query; v5 can't prove whether
+        # the app exists, so never fall back to blind Gio.launch.
         def refused(reason):return NativeEffect('not_sent',reason=reason,review_pts_ns=frame.pts_ns)
+        self._last_mode='none'
         if not _current(current):return refused('owner_changed')
+        if not _current(getattr(activation,'app_launch_supported',None)):return refused('app_window_unavailable')
         app,reason=self._prepare(command)
         if app is None:return refused(reason)
         if not _current(lambda:review(command)) or not _current(current):return refused('root_review_denied')
         app,reason=self._prepare(command)
         if app is None:return refused(reason)
-        # Prepare native launch environment BEFORE the final owner aperture.
-        try:context=self._context()
-        except Exception:return refused('app_registration_changed')
+        selected=self._rows[_OPEN.fullmatch(command)[1]]
+        self._last_target=selected.identity,selected.witness[2].hex()
+        try:
+            plan=activation.app_state(*self._last_target,prepare=True)
+            if (type(plan) is not dict or plan['state'] not in ('focused','existing','absent')
+                or self._existing_only and plan['state']=='absent'):
+                return refused('app_window_unavailable')
+            if plan['state']=='focused':return refused('app_already_focused')
+            token=plan['token']
+            if type(token) is not str or not re.fullmatch(r'[0-9a-f]{32}',token):return refused('app_window_unavailable')
+            expected='submitted_existing' if plan['state']=='existing' else 'submitted_launch'
+        except Exception:return refused('app_window_unavailable')
         finish=None;attempted=False;state='not_sent';after=0
         reason='receipt_reserve_denied'
         try:
@@ -128,41 +151,29 @@ class RegisteredDesktopApps:
             with effect_gate() as admitted:
                 if admitted is True and _current(current) and _current(self._current):
                     reason='owner_ack_denied'
+                    before=time.monotonic_ns()
                     if finish.owner_confirm() is True and finish.owner_current() is True:
-                        # The sole native launch invocation. No args/URIs/files,
-                        # no shell, no alternate executable, no retry. An
-                        # exception after the API call starts is unknown.
-                        attempted=True
-                        state='unknown';reason='app_launch_unconfirmed'
-                        if app.launch([],context) is True:
+                        # Actual exact original short authority aperture where
+                        # available; an older fixture gets a narrower bound.
+                        get_deadline=getattr(finish,'owner_deadline_ns',None)
+                        deadline=get_deadline() if callable(get_deadline) else before+20_000_000
+                        attempted=True;state='unknown';reason='app_launch_unconfirmed'
+                        answer=activation.app_apply(token,deadline)
+                        if answer==expected:
                             state='submitted';after=time.monotonic_ns()
+                            self._last_mode='registered_existing' if expected=='submitted_existing' else 'registered_launch'
+                        elif answer=='not_sent':
+                            state='not_sent';reason='app_activation_not_sent'
         except Exception:
             if attempted:state='unknown';reason='app_launch_unconfirmed'
         finally:
             if callable(finish):
                 try:finish(state)
                 except Exception:
-                    # A durable intent remains; do not lose ambiguous effect.
                     if attempted:state='unknown';reason='app_launch_unconfirmed'
         if state=='submitted':return NativeEffect('submitted',after_pts_ns=after)
         if state=='unknown':return NativeEffect('unknown',reason=reason)
         return refused(reason)
-
-def _desktop_launch_context(Gio):
-    # A normal registered app must not inherit the private Root/DSH bridge
-    # environment or arbitrary provider credentials. The OS application
-    # launch context retains only conventional local desktop/locale settings;
-    # no separately copied environment values, API key or elevated process.
-    keep=frozenset(('HOME','USER','LOGNAME','SHELL','PATH','DISPLAY','WAYLAND_DISPLAY','XAUTHORITY',
-        'DBUS_SESSION_BUS_ADDRESS','XDG_RUNTIME_DIR','XDG_SESSION_TYPE','XDG_CURRENT_DESKTOP',
-        'XDG_SESSION_DESKTOP','DESKTOP_SESSION','XDG_DATA_HOME','XDG_DATA_DIRS','XDG_CONFIG_HOME',
-        'XDG_CONFIG_DIRS','XDG_CACHE_HOME','XDG_STATE_HOME','LANG','LANGUAGE','GTK_IM_MODULE',
-        'QT_IM_MODULE','XMODIFIERS','GDK_BACKEND','QT_QPA_PLATFORM'))
-    context=Gio.AppLaunchContext()
-    for item in context.get_environment():
-        key=item.partition('=')[0]
-        if key not in keep and not re.fullmatch(r'LC_[A-Z_]+',key):context.unsetenv(key)
-    return context
 
 
 def is_app_open(command):

@@ -16,3 +16,17 @@ test('actual local fixed work receipt is separate signed domain, no arbitrary te
  const old={...g};delete old.receipt
  assert.notEqual(clarificationTtsFrame(secret,g,'start').proof,clarificationTtsFrame(secret,old,'start').proof)
 })
+
+test('actual adapter refuses legacy 800-character speech before output device or provider synthesis',async()=>{
+ const {createClarificationTts}=await import('./clarification-tts.mjs')
+ const text='甲'.repeat(800),owner={},requestId='f'.repeat(24),signal=new AbortController().signal
+ let begins=0,synths=0,kind='clarify'
+ const service={snapshot:()=>({selected:'deepseek-tts',providers:[{id:'deepseek-tts',availability:{phase:'ready'},audio:{encoding:'pcm-s16le',sampleRate:24000},voices:['tide'],maxCharacters:2000}]}),resolve:()=>{synths++;throw Error('must not synthesize')}}
+ const ctx={get:k=>({readAloud:{},kouwenClarificationSpeech:{getSnapshot:()=>({revision:1,value:{enabled:true,voice:'tide'}})},textToSpeech:service})[k]}
+ const adapter=createClarificationTts(ctx,{owner,enabled:()=>true,current:()=>true,claim:()=>({requestId,kind,text}),digest})
+ assert.equal(adapter.available(),true)
+ const sink={begin:()=>{begins++;return true},chunk:()=>true,end:()=>true,abort:()=>{},current:()=>true}
+ for(kind of ['clarify','reply'])assert.deepEqual(await adapter.run(owner,{requestId,textHash:digest(text)},signal,sink),{kind:'clarification-tts',status:'not_admitted'})
+ assert.equal(begins,0);assert.equal(synths,0)
+ adapter.close()
+})

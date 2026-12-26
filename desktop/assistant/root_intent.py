@@ -64,6 +64,22 @@ def _text(value, *, limit=8000):
         return False
 
 
+def _explicit_detailed_speech(text):
+    """Conservative verbosity permission, not a semantic task router.
+
+    Default speech never becomes long just from a model flag. The actual
+    current utterance must itself contain a direct detail/explanation
+    request. Ambiguous or unsupported wording keeps full written text.
+    """
+    import unicodedata
+    if type(text) is not str:return False
+    value=unicodedata.normalize("NFKC",text).strip()
+    if not value or re.search(r'^(?:不要|别|不用|无需|不必|不需要|do not|don.t|never)',value,re.I):return False
+    zh=re.match(r'^(?:你好[，, ]*叩问[，, ]*|叩问[，, ]*)?(?:请|麻烦|能不能|可以|可不可以|能否)?(?:你)?(?:用语音|口头)?(?:给我|跟我|为我)?(?:详细|完整|深入|逐步|一步一步)(?:地)?(?:给我|跟我|为我)?(?:讲解|讲讲|解释|说明|朗读|读出|说说|讲述)',value)
+    if zh:return True
+    return bool(re.match(r'^(?:please +)?(?:(?:could|can|would|will) you +(?:please +)?)?(?:explain|describe|tell me|read|walk me through)(?: .{0,160})?(?: in detail| fully| in full| step by step| aloud in full)(?:[ ,.?!]|$)',value,re.I))
+
+
 def _schedule_instant(value):
     if type(value) is not str or re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z",value) is None:
         return None
@@ -106,6 +122,7 @@ class RootIntent:
     public_web: bool = False
     visual: bool = False
     app_launch_available: bool = False
+    observe_only_available: bool = False
     voice_reply: bool = False
     schedule_clock: tuple | None = None
     history_omitted: bool = False
@@ -113,13 +130,16 @@ class RootIntent:
     separate_backend: bool = field(default=False,repr=False)  # trusted local parser candidate, never wire authority
     visual_state: str | None = None  # historical result vs current physical release, not an input grant
     visual_control: tuple | None = field(default=None,repr=False)  # signed private carrier only; never model payload
+    previous_visual: tuple | None = field(default=None,repr=False)  # historical goal/status only, no Task or effect grant
+    previous_is_visual: bool = field(default=False,repr=False) # private original selected predecessor, never active DSH context
+
 
     parallel_tasks: tuple = field(default=(),repr=False) # exact selected local task objects, never wire IDs
 
     def __post_init__(self):
         if (type(self.request_id) is not str or not _INPUT_ID.fullmatch(self.request_id)
                 or not _text(self.text) or type(self.history) is not tuple
-                or type(self.share_task) is not bool or type(self.public_web) is not bool or type(self.visual) is not bool or type(self.app_launch_available) is not bool or type(self.voice_reply) is not bool or self.app_launch_available and not self.visual or type(self.history_omitted) is not bool or type(self.separate_backend) is not bool):
+                or type(self.share_task) is not bool or type(self.public_web) is not bool or type(self.visual) is not bool or type(self.app_launch_available) is not bool or type(self.observe_only_available) is not bool or self.observe_only_available and not self.visual or type(self.voice_reply) is not bool or self.app_launch_available and not self.visual or type(self.history_omitted) is not bool or type(self.separate_backend) is not bool):
             raise ValueError("invalid root input")
         if (type(self.parallel_tasks) is not tuple or any(type(x) is not tuple or len(x)!=3 or
               type(x[0]) is not str or re.fullmatch(r"p[1-9][0-9]*",x[0]) is None or
@@ -130,6 +150,19 @@ class RootIntent:
                 type(self.visual_state) is not str or self.visual_state not in ("recoverable","recoverable_no_submit","blocked")
                 or self.visual is not (self.visual_state in ("recoverable","recoverable_no_submit"))):
             raise ValueError("invalid historical physical capability state")
+        if type(self.previous_is_visual) is not bool:
+            raise ValueError("invalid historical visual selection")
+        if self.previous_visual is not None:
+            pv=self.previous_visual
+            if (type(pv) is not tuple or len(pv)!=2 or not _text(pv[0]) or
+                    pv[1] not in ("unknown","not_admitted","observed","needs_user_verification","withdrawn")):
+                raise ValueError("invalid historical visual observation")
+        if self.previous_is_visual and (self.previous_visual is None or self.visual_control is not None):
+            raise ValueError("missing historical visual observation")
+        if self.previous_is_visual and (
+                self.task is not None and (not self.share_task or self.task_state not in ("completed","not_admitted") or self.task.goal!=self.previous_visual[0])
+                or self.task is None and self.observed_unknown_goal!=self.previous_visual[0]):
+            raise ValueError("historical visual predecessor changed")
         if self.visual_control is not None:
             c=self.visual_control
             if (type(c) is not tuple or len(c)!=5 or type(c[0]) is not str or not _INPUT_ID.fullmatch(c[0])
@@ -160,7 +193,8 @@ class RootIntent:
     def wire(self):
         # The Host supplies only explicitly authorized context. No default
         # read of notes, old conversations, private paths, IDs or credentials.
-        task = ({"goal": self.task.goal, "state": self.task_state}
+        task = (None if self.previous_is_visual else
+                {"goal": self.task.goal, "state": self.task_state}
                 if self.share_task and self.task is not None else
                 {"goal":self.observed_unknown_goal,"state":"unknown"} if self.observed_unknown_goal is not None else None)
         return {
@@ -169,10 +203,13 @@ class RootIntent:
                         "history": [{"role": role, "text": body} for role, body in self.history],
                         **({"historyOmitted":True} if self.history_omitted else {}),
                         "task": task,
+                        **({"previousVisual":{"goal":self.previous_visual[0],"state":self.previous_visual[1]}} if self.previous_visual is not None else {}),
                         **({"parallelTasks":[{"target":name,"goal":t.goal,"state":status} for name,t,status in self.parallel_tasks]} if self.parallel_tasks else {}),
                         **({"capabilities":{"publicWeb":self.public_web,"visual":self.visual}} if self.public_web or self.visual or self.visual_state is not None else {}),
                         **({"appLaunch":True} if self.app_launch_available else {}),
+                        **({"observeOnlyAvailable":True} if self.observe_only_available else {}),
                         **({"voiceReply":True} if self.voice_reply else {}),
+                        **({"detailedSpeech":True} if self.voice_reply and _explicit_detailed_speech(self.text) else {}),
                         **({"visualState":self.visual_state} if self.visual_state is not None else {}),
                         **({"schedule":{"nowUtc":self.schedule_clock[0],"timeZone":self.schedule_clock[1]}} if self.schedule_clock is not None else {})},
         }
@@ -199,12 +236,20 @@ class RootIntent:
         if kind not in _FIELDS:
             return None,"proposal_kind"
         app_launch=kind=="visual" and set(data)=={"kind","goal","appLaunch"}
+        observe_only=kind=="visual" and set(data)=={"kind","goal","observeOnly"}
+        spoken_shape=kind in ("reply","clarify") and set(data)=={"kind","message","spoken"}
+        spoken_detailed=kind=="reply" and set(data)=={"kind","message","spoken","spokenDetailed"}
+        if (spoken_shape or spoken_detailed) and (not self.voice_reply or spoken_detailed and data["spokenDetailed"] is not True):
+            return None,"proposal_fields"
+
         if app_launch and (data["appLaunch"] is not True or not self.app_launch_available):
             return None,"proposal_visual_unavailable"
-        if set(data) != _FIELDS[kind] and not structured_schedule and not app_launch:
+        if observe_only and (data["observeOnly"] is not True or not self.observe_only_available):
+            return None,"proposal_visual_unavailable"
+        if set(data) != _FIELDS[kind] and not structured_schedule and not app_launch and not observe_only and not spoken_shape and not spoken_detailed:
             return None,"proposal_fields"
-        if any(not _text(v, limit=ROOT_PAYLOAD_BYTES if k == "message" else 8000)
-               for k, v in data.items() if k != "kind" and not (app_launch and k=="appLaunch") and not (structured_schedule and k in ("timing","target"))):
+        if any(not _text(v, limit=ROOT_PAYLOAD_BYTES if k in ("message","spoken") else 8000)
+               for k, v in data.items() if k != "kind" and not (app_launch and k=="appLaunch") and not (observe_only and k=="observeOnly") and not (spoken_detailed and k=="spokenDetailed") and not (structured_schedule and k in ("timing","target"))):
             return None,"proposal_value"
         target=data.get("target")
         if kind in ("stop_parallel","continue_parallel","revise_parallel"):
@@ -215,6 +260,10 @@ class RootIntent:
             # Only a separate proposed independent objective may proceed to
             # Host authorization and the exact private backend fence check.
             if not (kind=="independent" and (self.parallel_tasks or self.separate_backend and self.observed_unknown_goal is not None)):return None,"proposal_task_context"
+        if kind in ("continue","revise") and self.previous_is_visual:
+            # An old native visual result is never a selected DSH continuation.
+            # A new visual is independently scoped by the actual Host.
+            return None,"proposal_task_context"
         if kind in ("continue", "revise") and self.task_state in ("paused","not_admitted"):
             # Original task stop/recovery owner must explicitly resolve this
             # before another proposal can continue its previous authority.
@@ -250,7 +299,7 @@ class RootIntent:
             return None,"proposal_memory_literal"
         return RootProposal(
             origin=self, kind=kind, message=data.get("message"),
-            goal=data.get("goal"), query=data.get("query"), fact=data.get("fact"), title=data.get("title"), at=data.get("at"),schedule_timing=schedule_timing,schedule_target=schedule_target,target=target if kind in ("stop_parallel","continue_parallel","revise_parallel") else None,app_launch=app_launch,
+            goal=data.get("goal"), query=data.get("query"), fact=data.get("fact"), title=data.get("title"), at=data.get("at"),schedule_timing=schedule_timing,schedule_target=schedule_target,target=target if kind in ("stop_parallel","continue_parallel","revise_parallel") else None,app_launch=app_launch,observe_only=observe_only,spoken=data.get("spoken"),spoken_detailed=spoken_detailed and self.voice_reply and _explicit_detailed_speech(self.text),
         ),None
 
 
@@ -269,3 +318,7 @@ class RootProposal:
     schedule_target: str | None = field(default=None,repr=False)
     target: str | None = field(default=None,repr=False)
     app_launch: bool = False
+    observe_only: bool = False
+    existing_focus_only: bool = False  # private trusted contraction; never a model-provided field
+    spoken: str | None = field(default=None,repr=False)
+    spoken_detailed: bool = False

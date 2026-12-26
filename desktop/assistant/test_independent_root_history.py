@@ -86,7 +86,8 @@ class UnknownVisualRoot(RootCapabilityHost):
         self.assertTrue(self.h.snapshot(native=True)["officialOrdinaryInput"]["available"])
         self.command("can you currently see my screen",dict(kind="reply",message="No screen is currently observed."))
         self.assertEqual(self.h.snapshot(native=True)["independentRootReply"]["status"],"reply")
-        self.assertEqual(self.m.inputs[-1]["payload"]["task"]["state"],"unknown")
+        self.assertIsNone(self.m.inputs[-1]["payload"]["task"])
+        self.assertEqual(self.m.inputs[-1]["payload"]["previousVisual"],{"goal":old.task.goal,"state":"unknown"})
         self.command("open a different fictional application",dict(kind="visual",goal="open independent fictional app"))
         snap=self.h.snapshot(native=True)
         self.assertEqual(snap["independentRootReply"]["status"],"blocked")
@@ -142,7 +143,8 @@ class RestartUnknownRoot(RootCapabilityHost):
             self.assertTrue(newhost.command({"kind":"text","text":"look up a different fictional public topic"}))
             self.assertTrue(wait(lambda:newhost._local_reply is None and newhost.phase in ("done","error"),3))
             snap=newhost.snapshot(native=True);self.assertEqual(snap["independentRootDiagnostic"],"web_completed")
-            self.assertEqual(model.inputs[0]["payload"]["task"]["state"],"unknown")
+            self.assertIsNone(model.inputs[0]["payload"]["task"])
+            self.assertEqual(model.inputs[0]["payload"]["previousVisual"],{"goal":old.task.goal,"state":"unknown"})
             historical=newhost._independent_root._historical_unknown
             work=newhost._independent_root.readonly_work
             self.assertEqual(historical,old.task);self.assertIsNone(newhost._dsh_task)

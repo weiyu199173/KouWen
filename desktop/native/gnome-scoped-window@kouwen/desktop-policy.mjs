@@ -6,6 +6,11 @@ const rect = r => Array.isArray(r) && r.length === 4 && r.every(finite) && r[2] 
 const safePeer = peer => typeof peer === 'string' && /^:[0-9]+\.[0-9]+$/.test(peer);
 const sensitive = /keepass|1password|bitwarden|lastpass|passbolt|password|secrets?|credential|private key|wallet|banking|密码|口令|密钥|银行|支付|私密/i;
 
+export function protectedRegisteredApp(id,name,excluded=[]){
+  return typeof id!=='string'||typeof name!=='string'||excluded.includes(id)||
+    excluded.includes(id.replace(/\.desktop$/,''))||sensitive.test(id+' '+name)||/kouwen|叩问/i.test(id+' '+name);
+}
+
 export function protectedWindow(row, ownPid, excluded=[]) {
   // Actual local Shell window metadata only; no title/class ever returned.
   if (!Number.isSafeInteger(row.pid) || row.pid <= 0 || row.pid === ownPid) return true;
@@ -46,7 +51,7 @@ export function validDesktopConsent(goal,recovery) {
 export function desktopConsentText(code,recovery) {
   if(!/^[0-9A-F]{6}$/.test(code)||typeof recovery!=='boolean')return null;
   const sections=[
-    '核对叩问本机任务与验证码：'+code+'。允许本次系统所选的整个当前桌面：查看画面、切换应用、点击、拖拽、滚动和键鼠输入。',
+    '核对叩问本机任务与验证码：'+code+'。允许本次系统所选的整个当前桌面：查看画面、启动或切换已注册应用、点击、拖拽、滚动和键鼠输入。',
     '受任务所需、已本地遮挡（已知敏感窗口及叩问自身）后的图像交给已配置的官方 DeepSeek 视觉模型；原图不长期保存，不使用 Files。请勿显示未遮挡的私人内容。',
     '此许可可持续用于明确的新任务，随时停止或在系统撤回。重大操作应另行确认；随后请本人选择系统屏幕及键鼠授权。'
   ];
