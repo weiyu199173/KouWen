@@ -16,12 +16,11 @@ import sys
 import unicodedata
 
 from .session import (
-    Assistant, _memory_list_rows, _memory_list_version, _memory_view_meta,
+    Assistant, _memory_list_version, _memory_view_meta, _memory_body_fits, _MEMORY_WIRE_LIMIT,
     _note_meta_row,
 )
 
-_MAX_INPUT = 8192
-_MAX_NOTES = 64
+_MAX_INPUT = _MEMORY_WIRE_LIMIT
 _MAX_ID = 999_999_999
 
 
@@ -95,25 +94,41 @@ class ExistingMemoryAssistant(Assistant):
         # dialogue, task history or other memory classes. The stable list
         # version is the original single read transaction's CAS witness.
         with self._read(observe=True) as db:
-            if db.execute("SELECT count(*) FROM notes").fetchone()[0] > _MAX_NOTES:
-                return {"status":"unavailable"}
-            if db.execute("SELECT 1 FROM notes WHERE length(body)>4096 OR instr(body,char(0))!=0 LIMIT 1").fetchone():
-                return {"status":"unavailable"}
             epoch=db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()[0]
-            rows=_memory_list_rows(db)
-            if any(type(i) is not int or not 1<=i<=_MAX_ID or type(body) is not str for i,body in rows):
-                return {"status":"unavailable"}
-            version=_memory_list_version(epoch,rows)
-            matches=[(i,body) for i,body in rows
-                     if (i==note_id if note_id is not None else query.casefold() in body.casefold())]
-            result={"status":"found" if matches else "missing",
-                    "ids":[i for i,_ in matches[:5]],"matches":len(matches),
+            ids=[];count=0;selected=None;invalid=False
+            needle=query.casefold() if note_id is None and type(query) is str else None
+            if note_id is None and needle is None:return {"status":"unavailable"}
+            def rows():
+                nonlocal count,selected,invalid
+                for i,body in db.execute("SELECT id,body FROM notes ORDER BY id"):
+                    if type(i) is not int or not 1<=i<=_MAX_ID or type(body) is not str or "\0" in body:
+                        invalid=True
+                    elif i==note_id if note_id is not None else needle in body.casefold():
+                        count+=1
+                        if len(ids)<5:ids.append(i)
+                        if count==1 and reveal:selected=(i,body)
+                        else:selected=None
+                    yield i,body
+            version=_memory_list_version(epoch,rows())
+            if invalid:return {"status":"unavailable"}
+            result={"status":"found" if count else "missing","ids":ids,"matches":count,
                     "stamp":[version[0],version[1].hex()]}
-            if reveal and len(matches)==1:
-                i,body=matches[0]
+            if reveal and count==1 and selected is not None:
+                i,body=selected
                 stored=_note_meta_row(db,i)
                 meta=_memory_view_meta(*stored) if stored is not None else None
-                result["fact"]={"id":i,"text":body[:400],"truncated":len(body)>400,
+                # Explicit selected recall returns the entire stored fact
+                # when it fits this same local frame. Old huge records are
+                # visibly clipped only for transport; never altered on disk.
+                shown=body
+                if not _memory_body_fits(body):
+                    lo,hi=0,min(len(body),_MEMORY_WIRE_LIMIT)
+                    while lo<hi:
+                        mid=(lo+hi+1)//2
+                        if _memory_body_fits(body[:mid]):lo=mid
+                        else:hi=mid-1
+                    shown=body[:lo]
+                result["fact"]={"id":i,"text":shown,"truncated":len(shown)<len(body),
                     "source":None if meta is None else meta[2]}
         self._check()
         return result
@@ -151,7 +166,7 @@ def _positive(v,maximum):
 
 
 def _body(v):
-    return (type(v) is str and v==v.strip() and 0<len(v)<=400 and "\x00" not in v
+    return (type(v) is str and v==v.strip() and bool(v) and _memory_body_fits(v) and "\x00" not in v
             and any(unicodedata.category(c)[0] in "LNS" for c in v))
 
 
@@ -217,7 +232,9 @@ def main():
         result=execute(request)
     except (UnicodeError,ValueError,TypeError,RecursionError):
         result={"status":"rejected"}
-    print(json.dumps(result,ensure_ascii=True,separators=(",",":")))
+    # Use the actual UTF-8 wire rather than expanding non-ASCII note text
+    # into six-byte escapes and silently exceeding the bounded reader.
+    sys.stdout.buffer.write(json.dumps(result,ensure_ascii=False,separators=(",",":")).encode("utf-8")+b"\n")
     return 0
 
 

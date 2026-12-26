@@ -15,6 +15,7 @@ import unicodedata
 from .controller import FOLLOW_SILENT_END, MAX_FRAMES, MIN_VOICED, SILENT_END, voiced_pcm
 from .kws_policy import decide_wake
 from .local_asr import MAX_TEXT_CHARS
+from .ordinary_live import ORDINARY_CLOUD_MAX_FRAMES
 from .ordered_audio_fixture import OrderedAudioFixture,MIN_FIXTURE_PREFIX_FRAMES
 from .mic import (ORDINARY_LONG_CAPTURE_LIMIT,Capture, MicrophoneSessionExpired, MicrophoneTeardownError, SESSION_LIMIT, LOCAL_WAKE_PREVIEW_LIMIT,
                   TimedFrame, SequenceFrame, SequenceScope, MicError, CAPTURE_FAILURE_KINDS)
@@ -52,6 +53,7 @@ class _Utterance:
         self.voiced = self.quiet = 0
         self.discard = False
         self.ordinal = None
+        self.candidate_first = None
 
     def clear(self):
         self.pre.clear()
@@ -59,6 +61,7 @@ class _Utterance:
         self.voiced = self.quiet = 0
         self.discard = False
         self.ordinal = None
+        self.candidate_first = None
 
     def feed(self, frame, loud):
         if not self.frames and not self.discard:
@@ -212,6 +215,9 @@ class ContinuousSpeechSource:
         self._fixture_local_decode_active=False
         self._reset_quiet=read_mode=="ordered_pcm"
         self._pending=None
+        self._ordinary_preview_pending=None
+        self._ordinary_preview_active=None
+        self._ordinary_preview_attempt=None
         if self._ordinary_live is not None and not self._ordinary_live.bind(self._ordinary_live_owner,self):
             raise ValueError("ordinary microphone lease reused")
         # Optional local recognition aggregates only. No PCM, ASR text,
@@ -219,7 +225,7 @@ class ContinuousSpeechSource:
         self._diagnostic=(dict(validFrames=0,voicedFrames=0,quietFrames=0,
             consecutiveQuiet=0,maxConsecutiveQuiet=0,quietGatePasses=0,
             gatePending=True,attentionAccepted=0,onsets=0,segments=0,
-            decodeStarted=0,decodeAccepted=0,decodeActive=False,incompleteCount=0,
+            decodeStarted=0,decodeAccepted=0,decodeActive=False,incompleteCount=0,shortCandidatesSuppressed=0,
             incompleteReason=None,readerStage="not_open",retireReason=None,captureFailureKind=None) if diagnostics else None)
 
     def _direct_elapsed_ms(self,now):
@@ -555,6 +561,7 @@ class ContinuousSpeechSource:
                 self._latest=None
                 self._sealed=False
                 self._pending=None  # explicit task stop/click attention supersedes earlier utterance
+                self._ordinary_preview_pending=self._ordinary_preview_active=self._ordinary_preview_attempt=None
                 self._awake=awake
                 if self._diagnostic is not None:
                     self._diagnostic["attentionAccepted"]+=int(awake)
@@ -609,6 +616,7 @@ class ContinuousSpeechSource:
                 self._epoch+=1
                 self._latest=None
                 self._pending=None
+                self._ordinary_preview_pending=self._ordinary_preview_active=self._ordinary_preview_attempt=None
                 capture=self._capture
             self._cond.notify_all()
         # The source veto already took effect. Approval can retire its
@@ -663,7 +671,7 @@ class ContinuousSpeechSource:
         if self._ordinary_live is not None:
             from .ordinary_energy import OrdinaryEnergy,STARTUP_FRAMES,TAIL_FRAMES
             ordinary_energy=OrdinaryEnergy()
-            segment=_Utterance(max_frames=666,quiet_end=TAIL_FRAMES,trim_limit_tail=True)
+            segment=_Utterance(max_frames=ORDINARY_CLOUD_MAX_FRAMES,quiet_end=TAIL_FRAMES,trim_limit_tail=True)
         epoch=-1
         quiet_gate=0
         reset=False
@@ -781,22 +789,38 @@ class ContinuousSpeechSource:
                             # Host receive elapsed only, never ADC or audio
                             # content. Later sound after hard seal is excluded.
                             d["lastVoicedElapsedMs"]=self._direct_elapsed_ms(now)
-                        if loud and segment.ordinal is None and not segment.discard:
+                        if (self._ordinary_live is not None and loud and segment.ordinal is not None
+                                and self._ordinary_preview_active is not None):
+                            self._ordinary_preview_active=self._ordinary_preview_pending=None
+                        ordinary_candidate=self._ordinary_live is not None and segment.ordinal is None and not segment.discard
+                        if ordinary_candidate and loud and segment.candidate_first is None:
+                            segment.candidate_first=frame
+                        # A single post-endpoint noise frame must not revoke a
+                        # real already-sealed ordinary input/ASR. Only the same
+                        # original minimum voiced-frame evidence can begin a
+                        # new utterance. Retain its actual pre-roll and first
+                        # voiced mark, never synthesize a second fragment.
+                        eligible_onset=loud and segment.ordinal is None and not segment.discard and (
+                            not ordinary_candidate or segment.voiced+1>=MIN_VOICED)
+                        if eligible_onset:
+                            self._ordinary_preview_active=self._ordinary_preview_pending=self._ordinary_preview_attempt=None
                             self._ordinal+=1
                             segment.ordinal=self._latest=self._ordinal
                             self._sealed=False
                             lane=self._selected_audio_lane()
                             if lane is not None:lane._advance_snapshot_locked(segment.ordinal)
                             onset=segment.ordinal
+                            onset_frame=segment.candidate_first if ordinary_candidate else frame
                             if d is not None:d["onsets"]+=1
-                        else:onset=None
+                        else:onset=onset_frame=None
                         ordinal=segment.ordinal
                         if d is not None:
                             d["readerStage"]=("discarding" if segment.discard else
                                 "speech" if ordinal is not None and loud else
-                                "waiting_tail" if ordinal is not None else "ready")
+                                "waiting_tail" if ordinal is not None else
+                                "candidate" if ordinary_candidate and segment.candidate_first is not None else "ready")
                     if onset is not None:
-                        begin=(OrderedSpeechMark(scope,frame.support_first) if ordered else frame.support_start_s)
+                        begin=(OrderedSpeechMark(scope,onset_frame.support_first) if ordered else onset_frame.support_start_s)
                         if not self._signal(self._onset,self._token,onset,begin,
                                             ordinal=onset,epoch=epoch):
                             # An explicit attention reset can supersede this onset.
@@ -810,6 +834,23 @@ class ContinuousSpeechSource:
                             except Exception:lane._retire_locked("source_unknown")
                 result=segment.feed(frame,loud)
                 if result is None:
+                    # Ordinary early ASR is a speculative, non-executable
+                    # preview of the same eventual exact retained PCM. One
+                    # per ordinal, only after the original true terminal-tail
+                    # amount; a resumed voiced frame immediately retires it.
+                    if (self._ordinary_live is not None and self._ordinary_live.preview is not None
+                            and ordinal is not None and segment.voiced>=MIN_VOICED and segment.quiet==SILENT_END
+                            and not segment.discard and self._ordinary_preview_attempt!=ordinal):
+                        with self._cond:
+                            if self._current_locked(self._token,ordinal,epoch) and self._awake:
+                                selected=segment.frames[:ORDINARY_CLOUD_MAX_FRAMES]
+                                if selected:
+                                    first,last=selected[0],selected[-1]
+                                    preview=_Final(ordinal,epoch,False,OrderedSpeechMark(scope,first.support_first),
+                                        OrderedSpeechMark(scope,last.support_last+1),b"".join(f.pcm for f in selected))
+                                    self._ordinary_preview_attempt=ordinal
+                                    self._ordinary_preview_pending=self._ordinary_preview_active=preview
+                                    self._cond.notify_all()
                     # Optional once-per-utterance prefix uses the actual
                     # original candidate minus the same potential tail trim.
                     # Build bytes only when all exact retained bounds qualify.
@@ -833,7 +874,14 @@ class ContinuousSpeechSource:
                 kind,frames=result
                 with self._cond:
                     if not self._current_locked(self._token,ordinal,epoch):continue
+                    if self._ordinary_live is not None and ordinal is None and kind=="short":
+                        # A sub-minimum transient was never a new utterance.
+                        # Suppressing it must not clear old hard-sealed work or
+                        # replace the current status with repeating noise bubbles.
+                        if self._diagnostic is not None:self._diagnostic["shortCandidatesSuppressed"]+=1
+                        continue
                     if kind!="final":
+                        self._ordinary_preview_pending=self._ordinary_preview_active=None
                         self._sealed=kind=="short"
                         lane=self._selected_audio_lane()
                         if lane is not None:lane._invalidate_snapshot_locked(ordinal)
@@ -904,6 +952,12 @@ class ContinuousSpeechSource:
                     and type(job) is _Final and not job.standby and self._awake and self._sealed
                     and self._current_locked(self._token,job.ordinal,job.epoch))
 
+    def ordinary_preview_current(self,job):
+        with self._cond:
+            return (self._ordinary_live is not None and self._ordinary_live.preview is not None
+                    and type(job) is _Final and self._ordinary_preview_active is job
+                    and self._awake and self._current_locked(self._token,job.ordinal,job.epoch))
+
     def ordinary_receipt_current(self,token,ordinal,epoch):
         with self._cond:
             return (self._ordinary_live is not None and self._awake and self._sealed
@@ -912,14 +966,31 @@ class ContinuousSpeechSource:
     def _decode_loop(self):
         while True:
             with self._cond:
-                while not self._cancel.is_set() and self._pending is None:self._cond.wait(.05)
+                while not self._cancel.is_set() and self._pending is None and self._ordinary_preview_pending is None:self._cond.wait(.05)
                 if self._cancel.is_set():return
-                job,self._pending=self._pending,None
+                early=False
+                if self._pending is not None:
+                    job,self._pending=self._pending,None
+                    if self._ordinary_preview_pending is not None:
+                        # Already hard-sealed before preview even started:
+                        # skip the speculative upload and send only final.
+                        self._ordinary_preview_pending=self._ordinary_preview_active=None
+                else:
+                    job,self._ordinary_preview_pending=self._ordinary_preview_pending,None
+                    early=True
                 if not self._current_locked(self._token,job.ordinal,job.epoch):
                     job=None
                     continue
-                if not job.standby:self._fixture_local_decode_active=True
-                if self._ordinary_live is not None:self._ordinary_live_job=job
+                if not early:
+                    if not job.standby:self._fixture_local_decode_active=True
+                    if self._ordinary_live is not None:self._ordinary_live_job=job
+            if early:
+                # No final callback, no Host, no ordinary task capability.
+                if self.ordinary_preview_current(job):
+                    try:self._ordinary_live.preview(self,job,lambda:self.ordinary_preview_current(job))
+                    except Exception:pass
+                job=None
+                continue
             try:
                 # Minimize local standby decoding: no transcript of non-wake
                 # sounds gets into Host/UI or external services.
@@ -1003,7 +1074,11 @@ class ContinuousSpeechSource:
             finally:
                 # No local PCM/text/hypothesis references retained between jobs.
                 with self._cond:
-                    if self._ordinary_live is not None:self._ordinary_live_job=None
+                    if self._ordinary_live is not None:
+                        self._ordinary_live_job=None
+                        p=self._ordinary_preview_active
+                        if p is not None and p.ordinal==job.ordinal and p.epoch==job.epoch:
+                            self._ordinary_preview_pending=self._ordinary_preview_active=None
                     if not job.standby:self._fixture_local_decode_active=False
                     if self._diagnostic is not None:self._diagnostic["decodeActive"]=False
                 job=text=acoustic=decision=None

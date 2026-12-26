@@ -49,7 +49,7 @@ class OfficialScheduleOwnerPort:
         self._id=None;self._listener=self._peer=None
         self._send_lock=threading.Lock();self._state_lock=threading.Lock()
         self._closed=threading.Event();self._ready=threading.Event()
-        self._seen=set();self._pending={};self._permits={};self._proofs={};self._results={}
+        self._seen=set();self._pending={};self._permits={};self._proofs={};self._results={};self._restore_queue={}
 
     def start(self):
         if self._closed.is_set() or self._listener is not None or not _kept_dir(self.root):return False
@@ -91,9 +91,34 @@ class OfficialScheduleOwnerPort:
             if permit.scope in self._permits:return False
             self._permits[permit.scope]=permit
             self._pending[id]=(permit.scope,"create")
-        ok=self._send("command",id,dict(op="create",scope=permit.scope,plan=json.loads(permit.request_json)))
+        body=dict(op="create",scope=permit.scope,plan=json.loads(permit.request_json))
+        if permit.version==2:body["version"]=2
+        ok=self._send("command",id,body)
         if not ok:self.authority.create_unknown(self.owner,permit)
         return ok
+
+    def queue_restore(self,permit,official_id,stored):
+        if (type(permit) is not SchedulePermit or permit.version!=2 or
+                not self.authority._ours(self.owner,permit)):return False
+        with self._state_lock:
+            if permit.scope in self._permits:return False
+            self._permits[permit.scope]=permit
+            self._restore_queue[permit.scope]=(official_id,stored)
+        if self.available():self._flush_restore()
+        return True
+
+    def _flush_restore(self):
+        if not self.available():return
+        with self._state_lock:
+            pending=tuple(self._restore_queue.items());self._restore_queue.clear()
+        for scope,(official_id,stored) in pending:
+            p=self._permits[scope]
+            if not self.authority._ours(self.owner,p):continue
+            token=secrets.token_hex(32)
+            with self._state_lock:self._pending[token]=(scope,"restore")
+            # Read the original actual row only; never create on resume.
+            self._send("command",token,dict(op="restore",scope=scope,version=2,officialId=official_id,
+                plan=json.loads(p.request_json),stored=stored))
 
     def queue_stop(self,permit):
         # The original local Stop is latched even if the IPC is broken.
@@ -122,16 +147,38 @@ class OfficialScheduleOwnerPort:
                 return {"ok":plan is not None,"plan":plan}
             if op=="bind" and type(payload) is dict:
                 return {"ok":self.authority.bind_created(self.owner,p,payload)}
+            if op=="restore" and p.version==2 and type(payload) is dict:
+                return {"ok":self.authority.restore_record(self.owner,p,payload)}
             if op=="unknown" and type(payload) is bool:
                 return {"ok":self.authority.create_unknown(self.owner,p)}
             if op=="consume" and type(payload) is dict:
                 proof=self.authority.consume_delivery(self.owner,p,payload)
                 if proof is not None:
-                    with self._state_lock:self._proofs[p.scope]=proof
+                    key=(p.scope,proof.message_id,proof.session_id) if p.version==2 else p.scope
+                    with self._state_lock:self._proofs[key]=proof
                 return {"ok":proof is not None}
-            if op=="settle" and type(payload) is dict and set(payload)=={"kind","reason"} and payload["kind"]=="official-turn-end":
-                with self._state_lock:proof=self._proofs.get(p.scope)
+            if op=="settle" and type(payload) is dict and payload.get("kind")=="official-turn-end":
+                if p.version==2:
+                    if set(payload)!={"kind","reason","messageId","sessionId"}:return {"ok":False}
+                    key=(p.scope,payload["messageId"],payload["sessionId"])
+                else:
+                    if set(payload)!={"kind","reason"}:return {"ok":False}
+                    key=p.scope
+                with self._state_lock:proof=self._proofs.get(key)
                 ok=proof is not None and self.authority.settle(self.owner,proof,payload,verified=False)
+                if ok and p.version==2:
+                    with self._state_lock:self._proofs.pop(key,None)
+                return {"ok":ok}
+            if op=="current" and p.version==2 and type(payload) is dict and set(payload)=={"messageId","sessionId"}:
+                key=(p.scope,payload["messageId"],payload["sessionId"])
+                with self._state_lock:proof=self._proofs.get(key)
+                return {"ok":proof is not None and self.authority.delivery_current(self.owner,proof)}
+            if op=="abandon" and p.version==2 and type(payload) is dict and set(payload)=={"messageId","sessionId"}:
+                key=(p.scope,payload["messageId"],payload["sessionId"])
+                with self._state_lock:proof=self._proofs.get(key)
+                ok=proof is not None and self.authority.abandon_delivery(self.owner,proof)
+                if ok:
+                    with self._state_lock:self._proofs.pop(key,None)
                 return {"ok":ok}
             if op=="revoke" and payload is None:
                 return {"ok":self.authority.stop(self.owner,p)}
@@ -139,11 +186,14 @@ class OfficialScheduleOwnerPort:
 
     def _observe_leases(self):
         with self._state_lock:rows=tuple(self._proofs.items())
-        for scope,proof in rows:
+        for key,proof in rows:
             with self.lock:live=self.authority.delivery_current(self.owner,proof)
             if not live:
-                with self._state_lock:self._proofs.pop(scope,None)
-                self._send("notice",secrets.token_hex(32),dict(scope=scope,retired=True))
+                with self._state_lock:self._proofs.pop(key,None)
+                body=dict(scope=proof.schedule.scope,retired=True)
+                if proof.schedule.version==2:body.update(messageId=proof.message_id,sessionId=proof.session_id)
+                self._send("notice",secrets.token_hex(32),body)
+        self._flush_restore()
 
     def _handle(self,kind,id,body):
         if kind=="call":
@@ -152,7 +202,7 @@ class OfficialScheduleOwnerPort:
             return self._send("reply",id,self._call(body))
         if kind=="result":
             if set(body)!={"scope","status","goalVerified"} or body["goalVerified"] is not False:return False
-            if body["status"] not in ("created","unknown","paused_future_only","no_future_timer","current_stop_unconfirmed"):return False
+            if body["status"] not in ("created","restored","unknown","paused_future_only","no_future_timer","current_stop_unconfirmed"):return False
             with self._state_lock:
                 p=self._pending.pop(id,None)
                 if p is None or p[0]!=body["scope"]:return False

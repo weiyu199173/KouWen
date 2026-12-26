@@ -34,7 +34,7 @@ class OrdinaryEnergy:
         # open/closed energy gate on fan noise. The original callback floor
         # has already discarded backlog; the preceding grant explicitly
         # describes possible driver buffering. This never sends any PCM.
-        self._calibration.append(rms_dbfs(pcm))
+        self._calibration=(self._calibration+[rms_dbfs(pcm)])[-STARTUP_FRAMES:]
         self.noise_db=min(-28.,max(-95.,min(self._calibration)))
 
     def voiced(self,pcm,*,active):

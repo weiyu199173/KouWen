@@ -26,7 +26,7 @@ const unknown=()=>fixed('error','本机记忆操作状态未确认；请先查�
 const noProfile=()=>fixed('error','原本机记忆档案不可用或已改变；未切换档案。')
 
 function parse(raw,normal=false){
-  if(typeof raw!=='string'||raw.length>2000||raw.includes('\0'))return null
+  if(typeof raw!=='string'||Buffer.byteLength(raw)>65024||raw.includes('\0'))return null
   const s=raw.trim()
   let m
   if(normal){
@@ -52,18 +52,18 @@ function parse(raw,normal=false){
 
 function boundedFact(f,ids){
   if(!f||Object.getPrototypeOf(f)!==Object.prototype||!idOk(f.id)||ids.length!==1||f.id!==ids[0]||
-    typeof f.text!=='string'||Array.from(f.text).length>400||typeof f.truncated!=='boolean'||
+    typeof f.text!=='string'||Buffer.byteLength(JSON.stringify(f.text))>65024||typeof f.truncated!=='boolean'||
     ![null,'explicit_local_save','explicit_local_correction'].includes(f.source))return null
   // The note is user data, not a command, schema or model instruction.
   const text=f.text.replace(/[\u0000-\u0008\u000B-\u001F\u007F\u202A-\u202E\u2066-\u2069]/gu,'�')
   const source=f.source==='explicit_local_save'?'明确本机保存':f.source==='explicit_local_correction'?'明确本机更正':'来源未知'
-  return '第'+f.id+'条（'+source+'）：\n'+text+(f.truncated?'\n（旧记录较长，仅显示前400字。）':'')
+  return '第'+f.id+'条（'+source+'）：\n'+text+(f.truncated?'\n（内容超过当前本机传输容量，仅显示开头；原记忆未截断。）':'')
 }
 
 function validRead(r){
   return r&&['found','missing'].includes(r.status)&&Array.isArray(r.ids)&&r.ids.length<=5&&
     r.ids.every(idOk)&&new Set(r.ids).size===r.ids.length&&Number.isSafeInteger(r.matches)&&
-    r.matches>=0&&r.matches<=64&&r.ids.length===Math.min(r.matches,5)&&
+    r.matches>=0&&r.ids.length===Math.min(r.matches,5)&&
     r.status===(r.matches===0?'missing':'found')&&Array.isArray(r.stamp)&&r.stamp.length===2&&
     Number.isSafeInteger(r.stamp[0])&&r.stamp[0]>=0&&typeof r.stamp[1]==='string'&&/^[a-f0-9]{64}$/.test(r.stamp[1])
 }

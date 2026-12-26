@@ -228,6 +228,9 @@
   let petView='detail', shortcuts=false, stopVisible=false;
   let ownWorkStatus='',independentRootMode=false,plainRealMode=false, plainVoiceMode=false, plainTerminalReply=false, plainTextView=null, officialTextPreview=null, officialOrdinaryInput=null, ordinaryUnknown=null, hostObservationCurrent=false;
   let jointPreview=null, officialVoiceGate=null, officialMicOpening=null, officialMicUnconfirmed=null, officialMicHint='';
+  // Ordinary microphone transitions use the already present orb label.
+  // Never reserve an additional glass card for a successful close/readiness.
+  let ordinaryMicClosedUntil=0, ordinaryPriorMicStage=null;
   let jointMemory=null, memoryAttempt=null;
   const memorySpent=new Set();
   const memoryRanks={waiting_owner:0,ready_remember:1,remembering:2,ready_find:3,finding:4,complete:5,unknown:6,closed:7};
@@ -681,13 +684,14 @@
   // outside #task-briefs (the native hit-shape query), never a fourth
   // visible card, and is removed synchronously. No history or receipt.
   let nextBriefMeasure=null;
+  const cReadable=c=>c.plainText===true&&c.ordinaryReadable===true&&c.fixed===true;
   function plainBriefHeight(card,summary,m){
     if(!card.plainText)return m.h;
     const stamp=innerWidth+':'+innerHeight+(m.pinned?':'+m.cap+':'+m.rail:'');
     if(nextBriefMeasure?.key===card.key&&nextBriefMeasure.summary===summary&&nextBriefMeasure.stamp===stamp)
       return nextBriefMeasure.h;
     const probe=document.createElement('article'),main=document.createElement('div'),body=document.createElement('span');
-    probe.className='pet-brief';probe.dataset.contentOnly='true';probe.setAttribute('aria-hidden','true');
+    probe.className='pet-brief';probe.dataset.contentOnly='true';probe.dataset.readableResult=String(cReadable(card));probe.dataset.fixed=String(card.fixed);probe.setAttribute('aria-hidden','true');
     probe.style.setProperty('visibility','hidden');probe.style.setProperty('pointer-events','none');
     if(m.pinned){probe.style.setProperty('max-height',m.cap+'px','important');probe.style.setProperty('min-height',Math.min(m.cap,40)+'px','important');}
     main.className='pet-brief-main';body.className='pet-brief-summary';body.textContent=summary;
@@ -781,6 +785,15 @@
           row.fixed=c.fixed;row.item.dataset.fixed=String(c.fixed);
           row.progress=c.progress;structural=true;
         }
+        const readable=String(cReadable(c));
+        if(row.item.dataset.readableResult!==readable){
+          row.item.dataset.readableResult=readable;
+          if(readable==='true'){
+            const main=row.item.children[0];
+            main.setAttribute('tabindex','0');main.setAttribute('aria-label','答复内容，可滚动阅读');
+          }
+          row.h=tall(c);structural=true;
+        }
         const label=c.plainText?'':bubbleTitle(c),summary=bubbleSummary(c);
         if(row.title.textContent!==label){row.title.textContent=label;structural=true;}
         if(row.summary.textContent!==summary||row.stamp!==stamp){
@@ -803,7 +816,8 @@
           row.rise=Math.max(row.rise,Math.min(row.rise+delta*distance,ceiling));
         }
         row.progress=c.progress;front=row.rise;
-        const move=(-row.rise).toFixed(2)+'px',alpha=(c.fixed?1:1-.96*c.progress).toFixed(3);
+        const move=(-row.rise).toFixed(2)+'px',fade=c.ordinaryReadable?Math.max(0,(c.progress-.65)/.35):c.progress,
+          alpha=(c.fixed?1:1-.96*fade).toFixed(3);
         if(row.item.style.getPropertyValue('--brief-y')!==move)row.item.style.setProperty('--brief-y',move);
         if(row.item.style.getPropertyValue('--brief-opacity')!==alpha)row.item.style.setProperty('--brief-opacity',alpha);
       }
@@ -1009,7 +1023,7 @@
     if(orbMotionEnabled){orbMotionSnapshot=null;publishOrbMotion();}
     sdkDetailSeen=sdkDetailStopVeto=null;paintSdkProgress(null);
     continuousCue='';continuousStandby=false;localRecognition=false;naturalRecognition=false;localCaption='';
-    dockVoice=null;jointPreview=null;
+    dockVoice=null;jointPreview=null;ordinaryMicClosedUntil=0;ordinaryPriorMicStage=null;
     if(jointMemory)jointMemory={state:jointMemory.state,available:false};
     officialVoiceGate='unknown';officialMicOpening=null;officialMicHint='';
     if(plainVoiceMode){micChoice=null;$('voice').disabled=true;paintMicGlyph('unknown','语音可用性待确认');}
@@ -1194,9 +1208,11 @@
       plainVoiceMode&&['expired','withdrawn','unavailable','unknown'].includes(officialVoiceGate)?
         captureReasonText[officialVoiceGate]:'待命':
       officialOrdinaryInput?.available===true&&officialOrdinaryInput.connected===true&&phase==='done'&&plainTerminalReply?'待命':'';
+    const closeStep=officialOrdinaryInput!==null&&ordinaryMicClosedUntil>performance.now()&&
+      !plainTerminalReply&&['idle','done'].includes(phase)&&taskId===null?'麦已关闭':'';
     const compactStep=official&&!hostObservationCurrent?'连接待确认':
       pending?'关麦待确认':officialMicOpening?'正在开麦':
-      ownWorkStatus||(currentOrdinaryMic&&['error','done','idle'].includes(phase)?actualVoiceStep:null)||phaseStep||((!plainTerminalReply||officialOrdinaryInput!==null&&attention==='listening')&&!['未开麦','本次已答复','本机待命','本次语音已结束'].includes(actualVoiceStep)?actualVoiceStep:null)||inputHint()||idleLabel;
+      ownWorkStatus||(currentOrdinaryMic&&['error','done','idle'].includes(phase)?actualVoiceStep:null)||phaseStep||closeStep||((!plainTerminalReply||officialOrdinaryInput!==null&&attention==='listening')&&!['未开麦','本次已答复','本机待命','本次语音已结束'].includes(actualVoiceStep)?actualVoiceStep:null)||inputHint()||idleLabel;
     const step=official?compactStep:(pending?'关麦待确认':plainTerminalReply?'':actualVoiceStep);
     document.body.dataset.plainVoiceStatus=String(official&&Boolean(step)&&
       !['未开麦','本次已答复','本机待命','本次语音已结束'].includes(step));
@@ -1475,6 +1491,7 @@
       $('voice-feedback').hidden=$('voice-status').hidden=true;
     }
     if(Object.hasOwn(s,'voice')){
+      const wasActive=voiceActive;
       nativeMicClick=s.voice?.nativeClickToAuthorize===true;
       const active=s.voice?.active===true;
       if(active!==voiceActive)invalidateDraftTransfer();
@@ -1483,10 +1500,20 @@
       const confirmedInactive=s.voice?.active===false&&Number.isSafeInteger(revision)&&revision>0;
       const confirmedClosed=confirmedInactive&&stage==='off'&&hint==='麦克风已关闭。';
       const confirmedExpired=confirmedInactive&&stage==='expired';
+      const ordinaryVoice=s.dshTextOnly===true&&s.dshTextReceiver==='deepseek'&&
+        s.officialOrdinaryInput?.connected===true&&s.officialOrdinaryInput.voiceAvailable===true;
+      if(ordinaryVoice&&confirmedClosed&&(wasActive||ordinaryPriorMicStage==='releasing'))
+        ordinaryMicClosedUntil=performance.now()+2500;
+      else if(!ordinaryVoice||active)ordinaryMicClosedUntil=0;
+      ordinaryPriorMicStage=ordinaryVoice?stage:null;
+      // Routine listening/closing already has a small, real status and
+      // mic glyph. A second independent card can cover a fixed result.
+      // Keep real errors, unknown release, and explicit unavailable hints.
+      const routineOrdinary=ordinaryVoice&&!['error','release_unknown','dictation_release_unknown','expired'].includes(stage);
       const unavailable=s.voice?.available===false&&s.voice?.active===false&&stage==='off';
       if(!unavailable)showMicUnavailable=false;
       micUnavailableHint=unavailable?(hint||'本机麦克风未配置，未开启。'):'';
-      const showVoiceHint=showMicUnavailable||(s.voice?.available===true&&Boolean(hint)&&
+      const showVoiceHint=showMicUnavailable||(!routineOrdinary&&s.voice?.available===true&&Boolean(hint)&&
         (confirmedClosed||confirmedExpired||['starting','wake','instruction','decoding','releasing','release_unknown','error'].includes(stage)));
       // The provisional text is never copied to the composer or the draft card.
       const partial=active&&stage==='instruction'&&micPending?.enabled!==false&&
@@ -1497,7 +1524,7 @@
       put('voice-status',partial?'临时转写（未发送）　'+
         (tail.length>36?'…':'')+tail.slice(-36).join(''):(unavailable?(showMicUnavailable?micUnavailableHint:''):hint));
       $('voice-feedback').hidden=$('voice-status').hidden=!showVoiceHint;
-      if(showVoiceHint&&confirmedClosed&&$('notice').textContent==='已请求关闭麦克风。')
+      if(confirmedClosed&&$('notice').textContent==='已请求关闭麦克风。')
         notice('');
       const live=active&&['wake','instruction','decoding'].includes(stage);
       const unknown=['release_unknown','dictation_release_unknown'].includes(stage);
@@ -1744,7 +1771,7 @@
   function updateComposerButtons() {mockElements();drawDraft()}
   function composerStatus(text, specific=false) {
     reviewHint=specific;put('composer-status',text);
-    if(plainRealMode&&text&&(specific||/^(?:请先|先撤回|未|确认超时|已收到文字，但)/u.test(text)))
+    if(plainRealMode&&text&&(specific||/^(?:请先|先撤回|未|本次文字未接收|确认超时|已收到文字，但)/u.test(text)))
       notice(text);
   }
   function invalidateReviewHint() {
@@ -1808,7 +1835,9 @@
     pendingTextBrief=null;
     const attempt=textAttempt={raw,revision:composerRevision,approvalAtSubmit,reviewContext,
       pairedText:plainRealMode&&officialTextPreview===true&&kind==='text',ordinary:plainRealMode&&officialOrdinaryInput!==null&&kind==='text',
-      life:composerLife,nativeBrief:split&&nativeDshTextOnly&&kind==='text'&&
+      life:composerLife,closeOrdinary:split&&plainRealMode&&officialOrdinaryInput!==null&&kind==='text'&&
+        e.isTrusted&&!document.hidden&&document.hasFocus()&&petView==='keyboard'&&!$('panel').hidden,
+      nativeBrief:split&&nativeDshTextOnly&&kind==='text'&&
         (officialOrdinaryInput!==null||officialTextPreview===true||/^DSH\s+/iu.test(text))&&
         e.isTrusted&&petView==='keyboard'&&!$('panel').hidden};
     approvalFocus=e.isTrusted&&!document.hidden&&document.hasFocus()&&document.activeElement===input&&!taskId&&
@@ -1822,12 +1851,21 @@
       // or reopen this one-shot composer while waiting for another poll.
       if(attempt.pairedText&&outcome!=='rejected')
         pairedTextDisposition=outcome==='accepted'?'accepted':'unconfirmed';
-      if(attempt.ordinary&&outcome==='unknown')ordinaryUnknown=attempt.raw.trim();
+      if(attempt.ordinary&&['unknown','timeout'].includes(outcome))ordinaryUnknown=attempt.raw.trim();
       textAttempt=null;
       updateComposerButtons();
       if(outcome!=='accepted'&&approvalFocus?.attempt===attempt)approvalFocus=null;
       if(outcome==='accepted'){
-        if(composerRevision===attempt.revision&&input.value===attempt.raw){
+        if(attempt.closeOrdinary&&receipt?.dshDisplay==='not_connected'){
+          // The receiver explicitly reports no delivery, not a successful
+          // handoff. Preserve the draft; normal manual retry remains possible.
+          if(approvalFocus?.attempt===attempt)approvalFocus=null;
+          composerStatus('已收到文字，但本机未连接 DSH 模型。没有发送给模型。');return;
+        }
+        if(composerRevision===attempt.revision&&input.value===attempt.raw&&
+           (!attempt.closeOrdinary||composerLife===attempt.life)){
+          const closeOrdinary=attempt.closeOrdinary&&composerLife===attempt.life&&
+            petView==='keyboard'&&!$('panel').hidden&&!document.hidden&&!composing;
           input.value='';
           if(plainRealMode)mockElements();
           composerVoice=composerDsh=composerDraftDsh=null;
@@ -1845,7 +1883,12 @@
           acceptedDsh=dshWitness(receipt?.dshDisplay);
           composerStatus(receipt?.dshDisplay==='not_connected'?'已收到文字，但本机未连接 DSH 模型。没有发送给模型。':receivedText);
           showAcceptedDsh();
-          if(attempt.nativeBrief&&acceptedDsh&&Number.isSafeInteger(receipt?.dshTextTurn)&&receipt.dshTextTurn>0){
+          if(closeOrdinary){
+            // Root acknowledgement is enough to close this exact original
+            // editor; it need not create a DSH session. No newly opened
+            // editor or changed draft is closed by the old acknowledgement.
+            shortcuts=false;panel(false,false);
+          }else if(attempt.nativeBrief&&acceptedDsh&&Number.isSafeInteger(receipt?.dshTextTurn)&&receipt.dshTextTurn>0){
             pendingTextBrief={owner:{...acceptedDsh,turn:receipt.dshTextTurn},life:attempt.life,
               revision:composerRevision,summary:localTextSummary(attempt.raw),expires:performance.now()+4000};
             revealTextBrief();
@@ -1974,7 +2017,7 @@
       drawDockVoice();publishOrbMotion();
       if(!officialOpen)paintMicGlyph(oldGlyph.state,oldGlyph.title,oldGlyph.label,oldGlyph.pressed);
       else paintMicGlyph('unknown','语音状态待确认');
-    }else notice(press.enabled?'已申请打开本机麦克风。':'已请求关闭麦克风。');
+    }else if(officialOrdinaryInput===null)notice(press.enabled?'已申请打开本机麦克风。':'已请求关闭麦克风。');
   }
   function composerEdited() {
     if(acceptedDsh&&$('composer-status').textContent===readyText)composerStatus('');

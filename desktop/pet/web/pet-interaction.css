@@ -297,3 +297,15 @@ body[data-plain-real-text=true] #pet-shortcuts #stop:not([hidden]),
  body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #send:disabled{color:GrayText}
  body[data-plain-real-text=true] #panel[data-pet-view=keyboard] #send:not(:disabled){color:CanvasText}
 }
+
+/* Real ordinary final content uses the existing fixed card's own bounded
+   area. A longer literal answer can scroll inside the card; the outer
+   pinned rail, X button and native hit rectangles do not grow. */
+.pet-brief[data-readable-result=true][data-fixed=true]{align-items:stretch}
+.pet-brief[data-readable-result=true][data-fixed=true] .pet-brief-main{
+ max-height:inherit;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;
+ display:block;overscroll-behavior:contain;
+}
+.pet-brief[data-readable-result=true][data-fixed=true] .pet-brief-summary{
+ display:block;white-space:pre-wrap;-webkit-line-clamp:unset;overflow:visible;
+}

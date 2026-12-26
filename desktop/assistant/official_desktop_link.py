@@ -71,18 +71,18 @@ def _pairs(pairs):
 
 
 class _Lines:
-    def __init__(self,conn,valid):
-        self.conn=conn;self.valid=valid;self.buffer=bytearray()
+    def __init__(self,conn,valid,*,max_line=24576):
+        self.conn=conn;self.valid=valid;self.buffer=bytearray();self.max_line=max_line
     def take(self,deadline):
         while self.valid() and time.monotonic()<deadline:
             i=self.buffer.find(b"\n")
             if i>=0:
                 raw=bytes(self.buffer[:i]);del self.buffer[:i+1]
-                if not 0<len(raw)<=24576:raise ValueError("Invalid companion line")
+                if not 0<len(raw)<=self.max_line:raise ValueError("Invalid companion line")
                 value=json.loads(raw,object_pairs_hook=_pairs)
                 if type(value) is not dict:raise ValueError("Invalid companion receipt")
                 return value
-            if len(self.buffer)>24576:raise ValueError("Oversize companion reply")
+            if len(self.buffer)>self.max_line:raise ValueError("Oversize companion reply")
             try:chunk=self.conn.recv(4096)
             except socket.timeout:continue
             if not chunk:raise RuntimeError("Official companion disconnected")

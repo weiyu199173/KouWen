@@ -72,21 +72,13 @@ def _is_numbered_memory_mutation(cmd):
     return bool(_MEMORY_EDIT.fullmatch(cmd) or _MEMORY_DELETE.fullmatch(cmd))
 
 
-def _append_recent_turn(db, epoch, user, answer, *, retain_full=False):
+def _append_recent_turn(db, epoch, user, answer):
     # Existing profile conversation publication authority, shared by local
     # model replies and the independent-root owner. Caller owns writer slot.
     if db.execute("UPDATE chat_epoch SET epoch=epoch+1 WHERE k=1 AND epoch=?", (epoch,)).rowcount!=1:
         raise sqlite3.IntegrityError("stale dialogue context")
-    if retain_full:
-        # Independent product stores the full, actual authorized text in the
-        # same original private archive. Do not silently erase earlier turns
-        # or slice the actual reply to the obsolete tiny preview budget.
-        db.executemany("INSERT INTO recent(role,body) VALUES(?,?)",[("user",user),("assistant",answer)])
-    else:
-        # Old isolated local/Hermes compatibility route is not the normal
-        # independent assistant. Its old small projection remains separate.
-        db.executemany("INSERT INTO recent(role,body) VALUES(?,?)",[("user",user[:400]),("assistant",answer[:400])])
-        db.execute("DELETE FROM recent WHERE id NOT IN (SELECT id FROM recent ORDER BY id DESC LIMIT 4)")
+    db.executemany("INSERT INTO recent(role,body) VALUES(?,?)",[("user",user[:400]),("assistant",answer[:400])])
+    db.execute("DELETE FROM recent WHERE id NOT IN (SELECT id FROM recent ORDER BY id DESC LIMIT 4)")
 
 
 def _recent_dialogue_rows(db):
@@ -103,11 +95,33 @@ def _memory_list_reply(rows):
     return _reply("memory_list","\n".join(f"{i}. {v}" for i,v in rows) or "没有你让我记住的事。")
 
 
+# Same local memory pipe's actual maximum JSON frame, not a note-count
+# or model budget. Keep the original note table, never truncate a write.
+_MEMORY_WIRE_LIMIT=65536
+def _memory_body_fits(body):
+    try:return len(json.dumps(body,ensure_ascii=False).encode("utf-8"))<=_MEMORY_WIRE_LIMIT-512
+    except (TypeError,UnicodeError):return False
+
 def _memory_list_version(epoch, rows):
-    # In-memory only. Epoch catches restored text; rows independently catch
-    # insertions or changes not accompanied by an epoch update.
-    payload=json.dumps(rows,ensure_ascii=True,separators=(",",":")).encode("ascii")
-    return epoch,sha256(payload).digest()
+    # Exact original ASCII JSON digest, streamed row-by-row so a larger
+    # existing local archive does not materialize a second copy in memory.
+    h=sha256();h.update(b"[")
+    for i,row in enumerate(rows):
+        if i:h.update(b",")
+        h.update(json.dumps(row,ensure_ascii=True,separators=(",",":")).encode("ascii"))
+    h.update(b"]")
+    return epoch,h.digest()
+
+def _memory_page(db,page):
+    # User-initiated local preview only. Full selected fact is available
+    # through the existing explicit memory recall (no automatic model context).
+    size=40
+    rows=db.execute("SELECT id,substr(body,1,400),length(body) FROM notes ORDER BY id LIMIT ? OFFSET ?",
+                    (size+1,(page-1)*size)).fetchall()
+    if not rows:return _reply("memory_list","没有这页本机记忆。" if page>1 else "没有你让我记住的事。")
+    text="\n".join(f"{i}. {body}"+("…（预览）" if length>400 else "") for i,body,length in rows[:size])
+    if len(rows)>size:text+=f"\n还有更多，输入「查看记忆第{page+1}页」。"
+    return _reply("memory_list",text)
 
 
 _MEMORY_UNCLEAR_EDIT = re.compile(
@@ -566,9 +580,14 @@ class Assistant:
                _confirmed_memory_list=None, _local_reply_gate=None, _monitor_target=False,
                _memory_gate=None):
         t=_now(now)
-        if not isinstance(text,str) or not text.strip() or len(text)>2000:
+        if not isinstance(text,str) or not text.strip():
             return _reply("invalid","请说 1–2000 个字符。")
         s=text.strip(); cmd=s.rstrip("。！？!?").strip()
+        # Long explicit memory writes use the same existing local memory
+        # frame; the ordinary chat/task input guard remains unchanged.
+        if len(text)>2000 and not (_memory_body_fits(text) and
+                    (_is_numbered_memory_mutation(cmd) or re.fullmatch(r"(?:请|帮我)?记住[：:].+",s,re.S))):
+            return _reply("invalid","请说 1–2000 个字符；较长的明确记忆请在本机记忆入口提交。")
         # Private, original Host admission only. A gate cannot authorize a
         # non-memory command or bypass the ordinary explicit command grammar.
         if _memory_gate is not None and (not callable(_memory_gate) or
@@ -625,7 +644,9 @@ class Assistant:
         with self._db() as db:
             # A single SELECT sees committed data without reserving the writer slot.
             if cmd in ("你记得什么","查看记忆","列出记忆","我的记忆"):
-                return _memory_list_reply(_memory_list_rows(db))
+                return _memory_page(db,1)
+            page=re.fullmatch(r"查看记忆第([1-9][0-9]{0,7})页",cmd)
+            if page:return _memory_page(db,int(page[1]))
             if cmd in ("查看提醒","列出提醒","我的提醒"):
                 rows=db.execute("SELECT id,at,body FROM reminders ORDER BY at,id").fetchall()
                 zone=None if now is None else t.tzinfo
@@ -642,7 +663,7 @@ class Assistant:
                 if _memory_gate(db) is not True:
                     return _reply("stale","本轮记忆授权已变更，未更改记录。")
             if (_confirmed_memory_list is not None and
-                    _memory_list_version(epoch,_memory_list_rows(db)) != _confirmed_memory_list):
+                    _memory_list_version(epoch,db.execute("SELECT id,body FROM notes ORDER BY id")) != _confirmed_memory_list):
                 return _reply("stale","记忆列表可能已改变，请重新查看后再确认；未更改记忆。")
             result_generation,result_state,result_body=db.execute(
                 "SELECT generation,state,body FROM result_guard LEFT JOIN results USING(k) WHERE k=1"
@@ -658,11 +679,9 @@ class Assistant:
                     return _reply("clarify","如果要保存内容，请用「记住：内容」。未保存记忆。")
                 if not any(unicodedata.category(c)[0] in "LNS" for c in body):
                     return _reply("clarify","请补充要记住的内容，例如「记住：项目代号是星桥」。未保存记忆。")
-                if len(body)>400:return _reply("invalid","一条记忆限 1–400 字。")
+                if not _memory_body_fits(body):return _reply("invalid","本次记忆超过本机传输容量，未保存或截断。")
                 if db.execute("SELECT 1 FROM notes WHERE body=?",(body,)).fetchone():
                     return _reply("memory","这件事已经记在这里。")
-                if db.execute("SELECT count(*) FROM notes").fetchone()[0]>=64:
-                    return _reply("invalid","已满 64 条记忆，请先忘掉不用的条目。")
                 cur=db.execute("INSERT INTO notes(body) VALUES(?)",(body,))
                 if (cur.rowcount != 1 or
                         db.execute("SELECT body FROM notes WHERE id=?",(cur.lastrowid,)).fetchone()!=(body,)):
@@ -694,7 +713,7 @@ class Assistant:
                 body=m[2].strip()
                 if not any(unicodedata.category(c)[0] in "LNS" for c in body):
                     return _reply("clarify","请补充要改成的内容，例如「把第 1 条记忆改成：项目代号是星桥」。未更正任何记忆。")
-                if len(body)>400:return _reply("invalid","一条记忆限 1–400 字。未更正任何记忆。")
+                if not _memory_body_fits(body):return _reply("invalid","本次记忆超过本机传输容量，未更正或截断。")
                 row=db.execute("SELECT body FROM notes WHERE id=?",(rid,)).fetchone()
                 if row is None:
                     return _reply("invalid",f"没有编号 {rid} 的记忆，未更正；可用「查看记忆」核对。")

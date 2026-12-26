@@ -58,3 +58,24 @@ test('unknown or wrong profile does not become a new archive; no attachments/sub
     assert.equal((await invoke('未知')).kind,'error');assert.equal(calls,1)
   }finally{rmSync(dir,{recursive:true,force:true})}
 })
+
+test('original local Node helper searches beyond 64 notes and returns only the complete explicitly selected long fact',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'kw-memory-large-fixture-')),profile=join(dir,'state.sqlite3')
+  try{
+    runPython('from desktop.assistant import Assistant;import sys;a=Assistant(sys.argv[1]);assert all(a.handle("记住：虚构共用主题"+str(i))["kind"]=="memory" for i in range(75))',profile)
+    const access=createAccess({profile,repo});assert.ok(access)
+    const handler=makeHandler(access,()=>true,undefined,{normal:true})
+    const agent={session:{header:{meta:{}}}}
+    const invoke=rawInput=>handler({agent,rawInput,attachments:[],signal:new AbortController().signal})
+    const fact='虚构唯一长条目：'+'这段资料应该完整保留。'.repeat(500)+'实际尾字'
+    assert.ok(fact.length>400);assert.ok(Buffer.byteLength(fact)>8192)
+    assert.equal((await invoke('记住：'+fact)).kind,'success')
+    const broad=await invoke('查找并显示：虚构共用主题')
+    assert.equal(broad.kind,'success');assert.ok(broad.text.includes('75'));assert.ok(!broad.text.includes('虚构共用主题1'))
+    const selected=await invoke('查找并显示：虚构唯一长条目')
+    assert.equal(selected.kind,'success');assert.ok(selected.text.includes(fact))
+    const gone=await invoke('忘记第76条')
+    assert.equal(gone.kind,'success');assert.ok((await invoke('查找并显示：虚构唯一长条目')).text.includes('没有找到'))
+    await access.close()
+  }finally{rmSync(dir,{recursive:true,force:true})}
+})

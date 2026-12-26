@@ -2347,3 +2347,103 @@ test('independent root blocked visual effect uses literal feedback and live mic 
  assert.equal($('pet-keyboard').disabled,false);
  assert.equal(f.commands.length,0);
 });
+
+test('ordinary exact RootOwner acknowledgement closes only its original editor; verified rejection or unknown keeps draft',()=>{
+  const ordinary={available:true,connected:true,voiceAvailable:true};
+  const state={...nativeMode,dshTextReceiver:'deepseek',independentRoot:true,officialOrdinaryInput:ordinary};
+  const setup=()=>{
+    const f=fixture(),{$}=f;
+    f.observe(state);f.click('summon');f.click('pet-keyboard');
+    $('message').value='同一个真实普通问题';$('message').listeners.input();
+    $('composer').onsubmit({isTrusted:true,preventDefault(){}});
+    assert.equal(f.commands.length,1);assert.equal($('panel').hidden,false);
+    return f;
+  };
+  const accepted=setup();accepted.commands[0].hostAck('accepted',null);
+  assert.equal(accepted.$('panel').hidden,true);assert.equal(accepted.$('message').value,'');
+  assert.equal(accepted.$('pet-keyboard').hidden,true);
+  assert.equal(accepted.commands.length,1);
+  accepted.observe({...state,phase:'done',taskId:null,receiptCurrent:false,replySource:'local_chat',
+    detail:'这是独立叩问真实答复。',independentRootReply:{id:'8'.repeat(24),status:'reply'}});
+  assert.equal(accepted.$('task-briefs').children.length,1);
+  for(const [outcome,result,blocked] of [['rejected',null,false],['unknown',null,true],['timeout',null,true],['accepted',{dshDisplay:'not_connected'},false]]){
+    const f=setup();f.commands[0].hostAck(outcome,result);
+    assert.equal(f.$('panel').hidden,false);assert.equal(f.$('message').value,'同一个真实普通问题');
+    assert.equal(f.$('send').disabled,blocked);assert.equal(f.commands.length,1);
+  }
+  const edited=setup();
+  edited.$('message').value='更新的用户草稿';edited.$('message').listeners.input();
+  edited.commands[0].hostAck('accepted',null);
+  assert.equal(edited.$('panel').hidden,false);assert.equal(edited.$('message').value,'更新的用户草稿');
+  const reopened=setup();reopened.click('pet-keyboard');reopened.click('pet-keyboard');
+  reopened.commands[0].hostAck('accepted',null);
+  assert.equal(reopened.$('panel').hidden,false);assert.equal(reopened.$('message').value,'同一个真实普通问题');
+  assert.equal(reopened.commands.length,1);
+});
+
+test('confirmed ordinary microphone close does not create a persistent card over a fixed answer',()=>{
+  const f=fixture(),{$}=f,ordinary={available:true,connected:true,voiceAvailable:true};
+  const base={...nativeMode,dshTextReceiver:'deepseek',independentRoot:true,officialOrdinaryInput:ordinary};
+  const off={available:true,active:false,stage:'off',captureRevision:1,hint:'麦克风已关闭。'};
+  f.observe({...base,voice:off});
+  assert.equal($('voice-card').hidden,true);
+  f.observe({...base,voice:{...off,active:true,stage:'instruction',captureRevision:2,hint:'正在聆听。'}});
+  assert.equal($('small-label').textContent,'正在聆听');assert.equal($('voice-card').hidden,true);
+  f.observe({...base,voice:{...off,stage:'releasing',captureRevision:3,hint:'正在关闭麦克风。'}});
+  f.observe({...base,voice:{...off,captureRevision:3}});
+  assert.equal($('small-label').textContent,'麦已关闭');assert.equal($('voice-card').hidden,true);
+  f.step(2600);f.observe({...base,voice:{...off,captureRevision:3}});
+  assert.equal($('small-label').textContent,'待命');
+  const reply={...base,phase:'done',taskId:null,receiptCurrent:false,replySource:'local_chat',
+    detail:'天气晴朗，适合出门。',independentRootReply:{id:'8'.repeat(24),status:'reply'},voice:{...off,captureRevision:3}};
+  for(let i=0;i<8;i++){f.observe(reply);f.step(400)}
+  const card=$('task-briefs').children[0];
+  assert.ok(card);assert.equal(card.dataset.fixed,'true');assert.equal($('voice-card').hidden,true);
+  assert.equal(card.children[0].children[1].textContent,reply.detail);
+  f.observe({...reply,voice:{...off,active:true,stage:'release_unknown',captureRevision:4,hint:'麦克风关闭未确认。'}});
+  assert.equal($('voice').dataset.micState,'unknown');assert.equal($('voice').disabled,true);
+  assert.equal($('voice-card').hidden,false);assert.match($('voice-card-text').textContent,/关闭未确认/);
+  assert.equal(f.commands.length,0);
+});
+
+test('ordinary progress is a single slow readable current turn; fixed long literal answer remains until X',()=>{
+  const f=fixture(),{$}=f,b=$('task-briefs'),ordinary={available:true,connected:true,voiceAvailable:true};
+  const stages=['accepted','handoff','sdk_received','model_step'];
+  f.observe({...plainOfficialState(stages.slice(0,1)),officialOrdinaryInput:ordinary});
+  assert.equal(b.children.length,1);
+  f.observe({...plainOfficialState(stages),officialOrdinaryInput:ordinary});
+  assert.equal(b.children.length,1);assert.equal(b.children[0].children[0].children[1].textContent,'正在准备答复…');
+  f.step(8100);
+  assert.equal(b.children.length,1);
+  assert.ok(Number(b.children[0].style.getPropertyValue('--brief-opacity'))>.9);
+  const literal='今日天气：晴。\n气温：十二至二十五度。\n风向：西南风三级。\n建议：'+('早晚注意保暖，午后适合散步。'.repeat(6));
+  f.observe({...plainOfficialState([...stages,'text_formed','reply'],literal),officialOrdinaryInput:ordinary});
+  assert.equal(b.children.length,1);const fixed=b.children[0];
+  assert.equal(fixed.dataset.fixed,'true');assert.equal(fixed.dataset.readableResult,'true');
+  assert.equal(fixed.children[0].attrs.tabindex,'0');
+  assert.equal(fixed.children[0].children[1].textContent,literal);
+  assert.ok(literal.length>64);
+  f.step(45000);assert.equal(b.children[0],fixed);
+  assert.equal(f.commands.length,0);
+  fixed.children[1].onclick({isTrusted:true});assert.equal(b.children.length,0);
+  f.observe({...plainOfficialState([...stages,'text_formed','reply'],literal),officialOrdinaryInput:ordinary});
+  assert.equal(b.children.length,0);assert.equal(f.commands.length,0);
+});
+
+
+test('ordinary readable literal preserves only preceding safe complete answer and keeps three fixed cards',()=>{
+  const f=fixture(),{$}=f,b=$('task-briefs'),ordinary={available:true,connected:true,voiceAvailable:true};
+  const base={...nativeMode,dshTextReceiver:'deepseek',independentRoot:true,officialOrdinaryInput:ordinary,
+    phase:'done',taskId:null,receiptCurrent:false,replySource:'local_chat'};
+  const prefix='今天晴朗。\n风向西南，气温适中。\n建议带薄外套。';
+  f.observe({...base,detail:prefix+'\n凭据 token abcdefghijklmnop',independentRootReply:{id:'6'.repeat(24),status:'reply'}});
+  const first=b.children[0];assert.ok(first);
+  assert.equal(first.children[0].children[1].textContent,prefix);
+  for(const char of ['7','8','9']){
+    f.observe({...base,detail:'实际新答复 '+char,independentRootReply:{id:char.repeat(24),status:'reply'}});
+    assert.ok(b.children.length<=3);
+  }
+  assert.ok(b.children.includes(first));assert.equal(b.children.length,3);
+  first.children[1].onclick({isTrusted:true});
+  assert.ok(!b.children.includes(first));assert.ok(b.children.length<=3);assert.equal(f.commands.length,0);
+});

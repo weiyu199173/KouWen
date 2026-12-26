@@ -1,6 +1,6 @@
 {
   "name": "@kouwen/dsh-memory-commands",
-  "version": "0.1.0-preview.4",
+  "version": "0.1.0-preview.5",
   "description": "Explicit official DSH commands over KouWen's existing private local memory",
   "type": "module",
   "license": "MIT",

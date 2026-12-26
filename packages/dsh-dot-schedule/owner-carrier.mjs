@@ -41,10 +41,14 @@ export function startScheduleOwnerCarrier(service,{root,secret,workspace,ownerCu
     if(Buffer.byteLength(frame)>CAP)return false
     socket.write(frame);return true
   }
-  function retireProof(scope){
-    const proof=proofs.get(scope);if(!proof||!proof.live)return
+  const proofKey=(scope,messageId,sessionId)=>JSON.stringify([scope,messageId,sessionId])
+  function retireProof(key){
+    const proof=proofs.get(key);if(!proof)return
+    proof.retired=true
+    if(!proof.live)return
     proof.live=false;for(const cb of proof.listeners.splice(0))try{cb()}catch{}
   }
+  function retireScope(scope){for(const [key,p] of proofs)if(p.permit.scope===scope)retireProof(key)}
   function close(){
     if(closed)return
     closed=true;ready=false;control.abort()
@@ -65,13 +69,16 @@ export function startScheduleOwnerCarrier(service,{root,secret,workspace,ownerCu
     if(commands.has(token)||!scope(b.scope)||typeof b.op!=='string')return close()
     commands.add(token)
     let p=permits.get(b.scope),r
-    if(b.op==='create'&&exact(b,['op','scope','plan'])&&!p){
-      p={scope:b.scope,retired:false};permits.set(b.scope,p)
-      r=await bridge.create(owner,{scope:p.scope,permit:p,plan:b.plan},control.signal)
+    if(b.op==='create'&&(exact(b,['op','scope','plan'])||b.version===2&&exact(b,['op','scope','plan','version']))&&!p){
+      p={scope:b.scope,retired:false,version:b.version===2?2:1};permits.set(b.scope,p)
+      r=await bridge.create(owner,{scope:p.scope,permit:p,plan:b.plan,version:p.version},control.signal)
+    }else if(b.op==='restore'&&b.version===2&&exact(b,['op','scope','version','officialId','plan','stored'])&&!p){
+      p={scope:b.scope,retired:false,version:2};permits.set(b.scope,p)
+      r=await bridge.restore(owner,{scope:p.scope,permit:p,plan:b.plan,officialId:b.officialId,stored:b.stored},control.signal)
     }else if(b.op==='stop'&&exact(b,['op','scope'])&&p){
       // The original Python owner has already locally latched Stop; no fresh
       // authority is created. Keep only the exact official cancellation.
-      p.retired=true;retireProof(p.scope)
+      p.retired=true;retireScope(p.scope)
       r=await bridge.stop(owner,p,control.signal)
     }else return close()
     if(live()&&!send('result',token,{scope:b.scope,status:r?.status??'unknown',goalVerified:false}))close()
@@ -87,18 +94,31 @@ export function startScheduleOwnerCarrier(service,{root,secret,workspace,ownerCu
         takeCreate:async(w,p)=>{const r=await rpc('take',p,null);return r?.ok===true?r.plan:null},
         bindCreated:async(w,p,row)=>(await rpc('bind',p,row))?.ok===true,
         markUnknown:async(w,p,x)=>(await rpc('unknown',p,x))?.ok===true,
+        restoreCreated:async(w,p,row)=>(await rpc('restore',p,row))?.ok===true,
         consumeDelivery:async(w,p,receipt)=>{
-          if(proofs.has(p.scope))return null
+          const key=p.version===2?proofKey(p.scope,receipt.messageId,receipt.sessionId):p.scope
+          if(proofs.has(key))return null
           // Install before the reply: a racing local withdrawal cannot
           // reanimate a later successful response.
-          const proof={permit:p,live:false,retired:false,listeners:[],onRetire(cb){if(proof.retired)cb();else proof.listeners.push(cb)}}
-          proofs.set(p.scope,proof)
+          const proof={key,permit:p,messageId:receipt.messageId,sessionId:receipt.sessionId,live:false,retired:false,listeners:[],
+            onRetire(cb){if(proof.retired)cb();else proof.listeners.push(cb)}}
+          proofs.set(key,proof)
           const r=await rpc('consume',p,receipt)
-          if(r?.ok!==true||proof.retired||!current(owner,p))return null
+          if(r?.ok!==true||proof.retired||!current(owner,p)){proofs.delete(key);return null}
           proof.live=true;return proof
         },
-        deliveryCurrent:(w,p)=>w===owner&&proofs.get(p.permit.scope)===p&&p.live&&!p.retired&&current(owner,p.permit),
-        settle:async(w,p,e)=>(await rpc('settle',p.permit,e))?.ok===true,
+        deliveryCurrent:(w,p)=>w===owner&&proofs.get(p.key)===p&&p.live&&!p.retired&&current(owner,p.permit),
+        verifyCurrent:async(w,p)=>w===owner&&p.permit.version===2&&(await rpc('current',p.permit,{messageId:p.messageId,sessionId:p.sessionId}))?.ok===true,
+        settle:async(w,p,e)=>{
+          const payload=p.permit.version===2?{...e,messageId:p.messageId,sessionId:p.sessionId}:e
+          const ok=(await rpc('settle',p.permit,payload))?.ok===true
+          if(ok&&p.permit.version===2){p.live=false;proofs.delete(p.key)}
+          return ok
+        },
+        abandon:async(w,p)=>{
+          const ok=(await rpc('abandon',p.permit,{messageId:p.messageId,sessionId:p.sessionId}))?.ok===true
+          p.live=false;proofs.delete(p.key);return ok
+        },
         revoke:async(w,p)=>(await rpc('revoke',p,null))?.ok===true})
       if(!bridge||!send("bound",hello,{pair:basename(root)}))close()
       return
@@ -107,9 +127,11 @@ export function startScheduleOwnerCarrier(service,{root,secret,workspace,ownerCu
       const call=calls.get(r.id);if(!call)return close()
       clearTimeout(call.timer);calls.delete(r.id);call.resolve(r.body)
     }else if(r.kind==='command')void command(r.id,r.body).catch(close)
-    else if(r.kind==='notice'&&exact(r.body,['scope','retired'])&&scope(r.body.scope)&&r.body.retired===true){
-      const proof=proofs.get(r.body.scope)
-      if(proof){proof.retired=true;retireProof(r.body.scope)}
+    else if(r.kind==='notice'&&scope(r.body.scope)&&r.body.retired===true){
+      if(exact(r.body,['scope','retired']))retireProof(r.body.scope)
+      else if(exact(r.body,['scope','retired','messageId','sessionId'])&&typeof r.body.messageId==='string'&&typeof r.body.sessionId==='string')
+        retireProof(proofKey(r.body.scope,r.body.messageId,r.body.sessionId))
+      else close()
     }else close()
   }
   return Object.freeze({poll(){

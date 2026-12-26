@@ -11,6 +11,7 @@ import sqlite3
 from . import delegation
 from .official_memory import ExistingMemoryAssistant, _body, _identity
 from .root_intent import RootProposal
+from .session import _memory_body_fits
 
 KINDS=frozenset(("remember","recall","correct_memory","forget"))
 _POLITE=r"(?:请(?:帮我)?|帮我|麻烦你)?\s*"
@@ -83,7 +84,7 @@ def _explicit(intent,proposal):
     """
     s=intent.text.strip()
     if (type(proposal) is not RootProposal or proposal.origin is not intent
-            or proposal.kind not in KINDS or len(s)>1600
+            or proposal.kind not in KINDS or not _memory_body_fits(s)
             or any(ord(c)<32 or ord(c)==127 for c in s)):return None
     k=proposal.kind
     if k=="remember":
@@ -226,14 +227,14 @@ class RootMemory:
                 fact=r.get("fact");ids=r.get("ids")
                 if (type(fact) is not dict or type(ids) is not list or len(ids)!=1 or
                         fact.get("id")!=ids[0] or type(ids[0]) is not int or ids[0]<=0
-                        or type(fact.get("text")) is not str or len(fact["text"])>400
+                        or type(fact.get("text")) is not str or not _memory_body_fits(fact["text"])
                         or fact.get("source") not in (None,"explicit_local_save","explicit_local_correction")
                         or type(fact.get("truncated")) is not bool):
                     return _Outcome("当前记忆内容无法核对；未显示正文。","error")
                 source={"explicit_local_save":"明确本机保存","explicit_local_correction":"明确本机更正",None:"来源未知"}[fact["source"]]
                 data=re.sub(r"[\x00-\x08\x0b-\x1f\x7f\u202a-\u202e\u2066-\u2069]","�",fact["text"])
                 message=f"第 {ids[0]} 条记忆（{source}，仅本机资料）：\n"+data
-                if fact["truncated"]:message+="\n（仅显示前400字。）"
+                if fact["truncated"]:message+="\n（内容超过当前本机传输容量，仅显示开头；原记忆未截断。）"
                 view=_View(ids[0],stamp,message)
                 self.view=view
                 # This result deliberately NEVER enters recent/cloud context.

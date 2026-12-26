@@ -4,6 +4,7 @@ Uses the original signed official ASR WAV channel; no Key, HTTP provider,
 raw recording, separate DSH, task authority or fabricated acoustic wake.
 Native permission and pairing are supplied only by the trusted launcher.
 """
+from collections import deque
 from dataclasses import dataclass,field
 from pathlib import Path
 import hashlib,hmac,os,secrets,socket,stat,threading,time,unicodedata
@@ -12,7 +13,7 @@ from .official_desktop_link import _Lines,_json,_mac,_kept_dir
 from .official_desktop_speech import _wav,_SPEECH_FIELDS
 from .official_ordinary_link import OfficialOrdinaryLink
 from desktop.voice.continuous import ContinuousSpeechSource,_Final
-from desktop.voice.ordinary_live import OrdinaryMicLease
+from desktop.voice.ordinary_live import OrdinaryMicLease,ORDINARY_CLOUD_MAX_FRAMES
 
 def _identity(path):
     try:
@@ -49,6 +50,16 @@ class OrdinaryVoiceReceipt:
     def claim(self):return self.controller.claim(self)
 
 
+@dataclass(frozen=True,eq=False,slots=True,repr=False)
+class _OrdinaryPreview:
+    source:object
+    job:object
+    audio_hash:str
+    attempted:bool
+    grant:dict|None=field(repr=False)
+    text:str|None=field(repr=False)
+
+
 class OrdinaryVoiceController:
     def __init__(self,link,*,submit_voice,owner_current,native_consent=None,click_to_authorize=False):
         # Production native click mode configures availability only. A private
@@ -64,17 +75,25 @@ class OrdinaryVoiceController:
         self._owner=object();self._lock=threading.RLock()
         self._source=self._lease=self._receipt=None
         self._claimed=False;self._closed=False;self._revision=1
-        self._generation=0;self._stage="off";self._speech_progress="listening";self._speech_issue=None;self._wire_stage=None
+        self._generation=0;self._stage="off";self._preview_result=None;self._preview_job=None;self._seal_identity=None;self._speech_progress="listening";self._speech_issue=None;self._wire_stage=None
         self._listener=self._peer=None
+        self._diagnostic_history=deque(maxlen=48);self._diagnostic_last=None
+        self._diagnostic_at=time.monotonic()
 
     def _pair_current(self):
         try:return self._owner_current() is True and self.link.available()
         except Exception:return False
 
     def _provider_ready(self):
-        # Only the existing authentic provider-availability publication.
-        # This is config availability, NOT permission to open capture.
-        path=self.link.root/"speech-provider-status.json"
+        # Existing authentic readiness, never device permission.
+        return self._status_ready("speech-provider-status.json","speech-provider-status","kouwen-speech-provider-status-v1")
+
+    def _preview_ready(self):
+        # Separate new ordinary installed peer, not a fallback on old P7.
+        return self._status_ready("speech-preview-status.json","speech-preview-status","kouwen-speech-preview-status-v1")
+
+    def _status_ready(self,name,kind,domain):
+        path=self.link.root/name
         try:
             import json
             from .official_desktop_link import _pairs
@@ -86,8 +105,7 @@ class OrdinaryVoiceController:
                 raw=os.read(fd,513)
                 if len(raw)!=st.st_size:return False
                 x=json.loads(raw,object_pairs_hook=_pairs)
-                return x=={"kind":"speech-provider-status","ready":True,
-                    "proof":_mac(self.link.secret,["kouwen-speech-provider-status-v1",True])}
+                return x=={"kind":kind,"ready":True,"proof":_mac(self.link.secret,[domain,True])}
             finally:os.close(fd)
         except (OSError,ValueError,TypeError):return False
 
@@ -112,6 +130,10 @@ class OrdinaryVoiceController:
         with self._lock:
             source,lease,stage,rev=self._source,self._lease,self._stage,self._revision
             progress,issue,wire=self._speech_progress,self._speech_issue,self._wire_stage
+            preview,preview_job=self._preview_result,self._preview_job
+        preview_current=(source is not None and preview_job is not None and source.ordinary_preview_current(preview_job))
+        partial=(preview.text if source is not None and type(preview) is _OrdinaryPreview and preview.source is source
+                 and source.ordinary_preview_current(preview.job) and progress not in ("transcribing","waiting_host") else None)
         d=source.diagnostic_view() if source is not None else None
         if source is not None and lease.is_set():
             off=source.release_known is True and source.join(0)
@@ -125,15 +147,17 @@ class OrdinaryVoiceController:
         hints={"off":"麦克风已关闭。","calibrating":"正在准备麦克风。",
                "listening":"正在聆听。完整语句会发送到已配置的官方语音服务。",
                "speech":"听到声音，等待说完。","waiting_tail":"等待语句结束。",
+               "previewing":"正在临时转写，尚未提交任务。",
                "transcribing":"正在转写这句话。","waiting_host":"已转写，等待叩问接收。",
                "asr_unconfirmed":"听到声音，但未取得核实的语音转写，请重说。",
                "host_unaccepted":"已转写，本轮未被叩问接收，请重说或用文字。",
-               "too_long":"这段语音超出当前完整段范围，未提交不完整语句。",
+               "too_long":"这段连续语音超过官方普通转写的120秒范围，未提交半句。麦克风继续聆听，停顿后可重新完整表达。",
                "short":"这次声音太短，未提交语句。",
                "source_failed":"麦克风采集已停止，未取得完整结果。可重新点开。",
                "releasing":"正在关闭麦克风。","release_unknown":"麦克风释放尚未核实，不能重新打开。"}
         if stage=="instruction":
             if progress in ("transcribing","waiting_host"):local_state=progress
+            elif preview_current:local_state="previewing"
             elif issue in ("asr_unconfirmed","host_unaccepted","too_long","short"):local_state=issue
             elif d is not None and d.get("readerStage") in ("speech","waiting_tail"):local_state=d["readerStage"]
         elif stage=="off" and d is not None and d.get("retireReason") in ("capture_failed","frame_stall","decoder_backlog","callback_failed","callback_rejected"):
@@ -142,17 +166,47 @@ class OrdinaryVoiceController:
         # No audio, transcript, file/provider identifiers, goals, or Key.
         observed={}
         if d is not None:
-            for k in ("validFrames","voicedFrames","quietFrames","quietGatePasses","onsets","segments","decodeStarted","decodeAccepted","incompleteCount"):
+            for k in ("validFrames","voicedFrames","quietFrames","quietGatePasses","onsets","segments","decodeStarted","decodeAccepted","incompleteCount","shortCandidatesSuppressed"):
                 if type(d.get(k)) is int and d[k]>=0:observed[k]=d[k]
             observed.update(gatePending=d.get("gatePending") is True,decodeActive=d.get("decodeActive") is True,
                             readerStage=d.get("readerStage"),retireReason=d.get("retireReason"),captureFailureKind=d.get("captureFailureKind"))
+        self._observe_diagnostic(stage,local_state,rev,observed,wire)
         return dict(available=ready or active or stage=="releasing",active=active,stage=stage,captureRevision=rev,
                     captureOpenAllowed=ready and stage=="off",captureOpenReason="ready" if ready else "unavailable",
                     hint=hints[local_state],ordinaryStage=local_state,
                     ordinaryDiagnostic=dict(observed,wireStage=wire),
+                    **({"partial":partial} if type(partial) is str and stage=="instruction" else {}),
                     **({"nativeClickToAuthorize":True,
-                        "scopeHint":"点击开启麦克风，持续到关闭、停止或退出。完整语段发至已配置的官方语音服务，可能计费及留存；设备初始缓冲可能含点击前声音。关麦阻断后续上传，已送达不可保证撤回；不授权读屏、文件或电脑操作。"}
+                        "scopeHint":"点击开启麦克风，持续到关麦或退出。完整语段及停顿时临时转写（如服务可用，仅在说完后才可提交任务）发至已配置的官方语音服务，继续说话可能再次上传不同的完整语段，因而可能增加计费；服务可能留存。设备初始缓冲可能含点击前声音。关麦阻断后续上传，已送达不可保证撤回；不授权读屏、文件或电脑操作。"}
                        if self._native_activation is not None else {}))
+
+    def _observe_diagnostic(self,stage,local_state,revision,observed,wire):
+        # Private, bounded, process-memory-only aggregates. No PCM/text,
+        # paths, hashes, provider identifiers or credentials; never a bubble.
+        sample=dict(stage=stage,ordinaryStage=local_state,captureRevision=revision,
+                    elapsedMs=max(0,int((time.monotonic()-self._diagnostic_at)*1000)),
+                    ordinaryDiagnostic=dict(observed,wireStage=wire))
+        keys=("readerStage","gatePending","onsets","segments","decodeStarted","decodeAccepted",
+              "incompleteCount","shortCandidatesSuppressed","retireReason","captureFailureKind","wireStage")
+        def signature(x):
+            return (x["stage"],x["ordinaryStage"],x["captureRevision"],
+                    *(x["ordinaryDiagnostic"].get(k) for k in keys))
+        with self._lock:
+            previous=self._diagnostic_last
+            if previous is not None and revision<previous["captureRevision"]:return
+            if previous is None or signature(previous)!=signature(sample):self._diagnostic_history.append(sample)
+            self._diagnostic_last=sample
+
+    def diagnostic_history(self):
+        """Trusted local launcher: select no user text, inspect last state events.
+
+        This does not grant mic/Host permissions, open devices, or write logs.
+        No new HTTP renderer command or persistent history is provided.
+        """
+        self.capture_view()
+        with self._lock:
+            copy=lambda x:dict(x,ordinaryDiagnostic=dict(x["ordinaryDiagnostic"]))
+            return dict(events=[copy(x) for x in self._diagnostic_history],current=copy(self._diagnostic_last))
 
     def request_capture(self,enabled,revision,*,_native=None):
         if type(enabled) is not bool or type(revision) is not int:return False
@@ -167,7 +221,8 @@ class OrdinaryVoiceController:
             if enabled:
                 if self._lease is not None and not self._lease.is_set():return False
                 self._generation+=1
-                lease=OrdinaryMicLease(self._owner,self._generation,self._transcribe,self._ready_to_capture)
+                lease=OrdinaryMicLease(self._owner,self._generation,self._transcribe,self._ready_to_capture,
+                    preview=self._transcribe_preview if self._native_activation is not None and self._preview_ready() else None)
                 source=ContinuousSpeechSource(decode=None,ordinary_live=(lease,self._owner),
                     read_mode="ordered_pcm",chat_only=True,diagnostics=True,
                     on_open=lambda token,deadline:self._opened(source,token),
@@ -178,14 +233,15 @@ class OrdinaryVoiceController:
                 self._source,self._lease=source,lease
                 self._stage="starting";self._revision+=1;self._receipt=None;self._claimed=False
                 self._speech_progress="listening";self._speech_issue=None;self._wire_stage=None
+                self._preview_result=self._preview_job=None
             else:
                 if self._lease is None or self._lease.is_set():return False
                 self._lease.revoke(self._owner);self._stage="off";self._revision+=1
-                source=old;self._receipt=None
+                source=old;self._receipt=None;self._preview_result=self._preview_job=None
         if enabled:
             if source.start(authorized=True,seconds=None) is not None:return True
             source.stop();return False
-        self._close_transport()
+        self._close_transport();self._clear_seal()
         source.stop("temporary_mute")
         return True
 
@@ -200,7 +256,7 @@ class OrdinaryVoiceController:
             if not self._source_selected(source):return False
             # Latest actual utterance supersedes an unadmitted older receipt.
             # Already accepted ordinary Host tasks own their separate Stop.
-            self._receipt=None;self._claimed=False
+            self._receipt=None;self._claimed=False;self._preview_result=self._preview_job=None
             self._speech_progress="listening";self._speech_issue=None;self._wire_stage=None
             return True
 
@@ -220,9 +276,9 @@ class OrdinaryVoiceController:
         with self._lock:
             if self._source is not source:return
             if self._lease is not None:self._lease.revoke(self._owner)
-            self._receipt=None
+            self._receipt=None;self._preview_result=self._preview_job=None
             if self._stage!="off":self._stage="off";self._revision+=1
-        self._close_transport()
+        self._close_transport();self._clear_seal()
 
     def _close_transport(self):
         with self._lock:socks=self._listener,self._peer
@@ -232,6 +288,67 @@ class OrdinaryVoiceController:
                 except OSError:pass
                 sock.close()
 
+    def _clear_seal(self):
+        with self._lock:old=self._seal_identity;self._seal_identity=None
+        if old is not None:
+            try:_remove_owned(self.link.root/"speech-preview-seal.json",old)
+            except OSError:pass
+
+    def _write_preview_seal(self,preview,valid):
+        # A separate exact locally signed fact of hard endpoint completion.
+        # The installed ordinary peer cannot promote/claim an early receipt
+        # unless this exists and matches its own actual ASR reply.
+        g=preview.grant
+        if (g is None or preview.text is None or not valid() or not self._preview_ready()
+                or g["expiresAtMs"]<=int(time.time()*1000)):return False
+        goal=hashlib.sha256(preview.text.encode()).hexdigest()
+        body=dict(kind="speech-preview-seal",nonce=g["nonce"],requestId=g["requestId"],
+                  epoch=g["epoch"],ordinal=g["ordinal"],frames=g["frames"],audioHash=g["audioHash"],goalHash=goal)
+        body["mac"]=_mac(self.link.secret,["kouwen-speech-preview-seal-v1",*body.values()])
+        path=self.link.root/"speech-preview-seal.json"
+        self._clear_seal()
+        fd=None;ident=None
+        try:
+            if not _kept_dir(self.link.root) or not valid():return False
+            fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+            st=os.fstat(fd);ident=(st.st_dev,st.st_ino,st.st_mode)
+            with os.fdopen(fd,"wb") as f:fd=None;f.write(_json(body))
+            if not valid():
+                _remove_owned(path,ident);return False
+            with self._lock:self._seal_identity=ident
+            return True
+        except (OSError,ValueError,TypeError):
+            if fd is not None:os.close(fd)
+            if ident is not None:_remove_owned(path,ident)
+            return False
+
+    def _transcribe_preview(self,source,job,current):
+        if (not source.ordinary_preview_current(job) or not self._source_selected(source) or
+                not self._pair_current() or not self._preview_ready()):return
+        with self._lock:lease=self._lease
+        if lease is None or not 0<=job.epoch<2**20:return
+        valid=lambda:current() and self._source_selected(source) and self._pair_current() and self._preview_ready()
+        scope=lease.generation*2**20+job.epoch;wav=_wav(job);frames=len(job.pcm)//960
+        if not 1<=frames<=ORDINARY_CLOUD_MAX_FRAMES or len(job.pcm)!=frames*960 or not valid():return
+        with self._lock:
+            if self._source is not source or self._lease is not lease or lease.is_set():return
+            self._preview_job=job
+        digest=hashlib.sha256(wav).hexdigest();attempted=False;g=text=None
+        def observe(stage):
+            nonlocal attempted
+            if stage=="audio_attempted":attempted=True
+        try:g,text=self._exchange(scope,job.ordinal,wav,frames,valid,observe=observe,early=True)
+        except Exception:pass
+        finally:
+            result=_OrdinaryPreview(source,job,digest,attempted,g,text)
+            # A late result cannot become current again or obtain a task
+            # receipt. Remember only the current candidate's disposition.
+            still=source.ordinary_preview_current(job)
+            with self._lock:
+                if self._source is source and self._lease is lease and not lease.is_set() and still:
+                    self._preview_result=result
+                if self._preview_job is job:self._preview_job=None
+
     def _transcribe(self,source,job,current):
         if (type(job) is not _Final or not source._ordinary_job_current(job)
                 or not self._source_selected(source) or not self._pair_current()):return None
@@ -240,20 +357,32 @@ class OrdinaryVoiceController:
         valid=lambda:current() and self._source_selected(source) and self._pair_current()
         scope=lease.generation*2**20+job.epoch
         frames=len(job.pcm)//960
-        if type(job.pcm) is not bytes or not 1<=frames<=666 or len(job.pcm)!=frames*960:return None
+        if type(job.pcm) is not bytes or not 1<=frames<=ORDINARY_CLOUD_MAX_FRAMES or len(job.pcm)!=frames*960:return None
         with self._lock:
             if not self._source_selected(source):return None
             self._speech_progress="transcribing";self._wire_stage="waiting_peer"
-        try:g,text=self._exchange(scope,job.ordinal,_wav(job),frames,valid,
-                                  observe=lambda stage:self._set_wire(source,stage) if valid() else None)
-        except Exception:return None  # no retry or re-upload of this utterance
+        wav=_wav(job);digest=hashlib.sha256(wav).hexdigest()
+        with self._lock:preview=self._preview_result
+        if (type(preview) is _OrdinaryPreview and preview.source is source and preview.job.epoch==job.epoch and
+                preview.job.ordinal==job.ordinal and preview.audio_hash==digest and source.ordinary_preview_current(preview.job)):
+            if preview.attempted:
+                # A lost/unknown result for the same exact waveform must
+                # not automatically spend a second cloud request.
+                if preview.grant is None or preview.text is None or not self._write_preview_seal(preview,valid):return None
+                g,text=preview.grant,preview.text;self._set_wire(source,"validated")
+            else:
+                try:g,text=self._exchange(scope,job.ordinal,wav,frames,valid,observe=lambda stage:self._set_wire(source,stage) if valid() else None)
+                except Exception:return None
+        else:
+            try:g,text=self._exchange(scope,job.ordinal,wav,frames,valid,observe=lambda stage:self._set_wire(source,stage) if valid() else None)
+            except Exception:return None  # no retry or re-upload of this utterance
         if not valid():return None
         ref=_reference(g,hashlib.sha256(text.encode()).hexdigest())
         r=OrdinaryVoiceReceipt(self,source,source._token,lease.generation,job.epoch,job.ordinal,
                                ref["nonce"],ref["requestId"],ref["goalHash"],text)
         with self._lock:
             if self._source is not source or self._lease is not lease or lease.is_set():return None
-            self._receipt=r;self._claimed=False;self._speech_progress="waiting_host"
+            self._receipt=r;self._claimed=False;self._speech_progress="waiting_host";self._preview_result=None
         if r.current():return r
         with self._lock:
             if self._receipt is r:self._receipt=None
@@ -282,14 +411,15 @@ class OrdinaryVoiceController:
                 if not accepted:self._speech_issue="host_unaccepted"
         return accepted
 
-    def _exchange(self,epoch,ordinal,wav,frames,current,observe=lambda stage:None):
+    def _exchange(self,epoch,ordinal,wav,frames,current,observe=lambda stage:None,*,early=False):
         link=self.link;deadline=time.monotonic()+40.
         g=dict(nonce=secrets.token_hex(32),expiresAtMs=int(time.time()*1000+40000),
                requestId=secrets.token_hex(12),epoch=epoch,ordinal=ordinal,frames=frames,
                audioHash=hashlib.sha256(wav).hexdigest())
-        g["mac"]=_mac(link.secret,["kouwen-speech-grant-v1",*(g[k] for k in _SPEECH_FIELDS)])
+        g["mac"]=_mac(link.secret,["kouwen-speech-preview-grant-v1" if early else "kouwen-speech-grant-v1",*(g[k] for k in _SPEECH_FIELDS)])
         if not current() or not _kept_dir(link.root):raise ValueError("Retired speech")
-        sp,gp=link.root/"speech.sock",link.root/"speech-grant.json"
+        stem="speech-preview" if early else "speech"
+        sp,gp=link.root/(stem+".sock"),link.root/(stem+"-grant.json")
         listener=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);peer=None;si=gi=None
         try:
             with self._lock:self._listener=listener
@@ -319,7 +449,7 @@ class OrdinaryVoiceController:
             if (set(r)!={"kind","nonce","requestId","frames","audioHash","goalHash","text","proof"}
                     or r["kind"]!="speech-final" or r["nonce"]!=g["nonce"] or r["requestId"]!=g["requestId"]
                     or type(r["frames"]) is not int or r["frames"]!=frames or r["audioHash"]!=g["audioHash"]
-                    or type(text) is not str or not 0<len(text)<=2000 or text!=text.strip()
+                    or type(text) is not str or not text or text!=text.strip()
                     or any(unicodedata.category(x).startswith("C") or x in "\u2028\u2029" for x in text)):
                 raise ValueError("Invalid speech receipt")
             goal=hashlib.sha256(text.encode()).hexdigest()
@@ -337,12 +467,35 @@ class OrdinaryVoiceController:
             _remove_owned(gp,gi);_remove_owned(sp,si)
 
     def task_stopped(self,task=None,confirmed=True,*,preserve_dialogue=False):
-        # No auto-resurrection of a possibly stopped turn. A new explicit
-        # mic gesture is needed. Only the trusted independent root caller
-        # can retain the separate dialogue capability after unknown DSH Stop;
-        # its old lease, receipt and work authority still retire.
+        # Original task Stop and explicit mic-off are independent. The
+        # trusted independent RootOwner may keep only its already-authorized
+        # live capture, never the old task's input, receipt or effect lease.
         with self._lock:
-            source,lease=self._source,self._lease;self._receipt=None
+            source,lease=self._source,self._lease
+            self._receipt=None;self._claimed=False;self._preview_result=self._preview_job=None
+            keep=(preserve_dialogue is True and not self._closed and source is not None and
+                  lease is not None and not lease.is_set())
+            old_sockets=(self._listener,self._peer)
+        self._clear_seal()
+        if keep and self._pair_current():
+            token=source._token
+            if token is not None and source.attend(token):
+                # Attention epoch has advanced: any old queued/decoding or
+                # not yet admitted utterance is retired. Close only the
+                # captured old transport, not a successor's new channel.
+                for sock in old_sockets:
+                    if sock is not None:
+                        try:sock.shutdown(socket.SHUT_RDWR)
+                        except OSError:pass
+                        sock.close()
+                with self._lock:
+                    if self._source is source and self._lease is lease and not lease.is_set():
+                        self._speech_progress="listening";self._speech_issue=None;self._wire_stage=None
+                        return
+        # Older/unknown owner, source teardown or ordinary legacy Stop:
+        # revoke the exact lease as before; no silent reopen.
+        with self._lock:
+            if self._source is not source or self._lease is not lease:return
             if confirmed is not True and preserve_dialogue is not True:self._closed=True
         if lease is not None:lease.revoke(self._owner)
         self._close_transport()
@@ -352,8 +505,8 @@ class OrdinaryVoiceController:
         with self._lock:
             self._closed=True;source,lease=self._source,self._lease
             if lease is not None:lease.revoke(self._owner)
-            self._receipt=None
-        self._close_transport()
+            self._receipt=None;self._preview_result=self._preview_job=None
+        self._close_transport();self._clear_seal()
         if source is not None:source.stop()
         return True
 
