@@ -2484,3 +2484,56 @@ test('ordinary actual desktop operation has its own explicit Stop label',()=>{
  assert.equal($('stop').attrs['aria-label'],'停止电脑操作并释放授权');
  f.click('stop');assert.deepEqual({...f.commands[0].detail},{kind:'independent_desktop_stop'});
 });
+
+test('real root desktop motion requires owned operation and the original current work stage',async()=>{
+  const {createOrbMotionProjection}=await import('../experiments/orb-motion-contract.mjs');
+  const f=fixture({motionFactory:createOrbMotionProjection}),d=f.doc.body.dataset;
+  const base={phase:'idle',taskId:null,receiptCurrent:false,dshTextOnly:true,dshTextReceiver:'deepseek',
+    independentRoot:true,officialOrdinaryInput:{available:true,connected:true,voiceAvailable:true},
+    independentDesktopPermission:{permission_active:true,operation_active:false,stop_pending:false}};
+  const taskId='c'.repeat(32);
+  const work=(stage,active=true,status='running',id=taskId)=>({...base,phase:status==='running'?'thinking':status==='unknown'?'error':'done',
+    localReplyId:status==='running'?'d'.repeat(24):null,detail:'当前虚构任务状态',
+    independentRootWork:{taskId:id,revision:1,kind:'visual',status,stage},
+    independentDesktopPermission:{permission_active:active,operation_active:active&&status==='running',stop_pending:false}});
+  f.observe(base);await Promise.resolve();await Promise.resolve();
+  assert.equal(d.orbMotion,'standby','retained permission alone is not work');
+  f.observe(work('confirming',false));assert.equal(d.orbMotion,'waiting');
+  f.observe(work('selected'));assert.equal(d.orbMotion,'waiting');
+  f.observe(work('waiting_model'));assert.equal(d.orbMotion,'thinking');
+  f.observe(work('reviewing'));assert.equal(d.orbMotion,'acting');
+  const same=d.orbMotionTransition;
+  f.observe(work('reviewing'));assert.equal(d.orbMotionTransition,same);
+  f.observe(work('reading_back'));assert.equal(d.orbMotion,'acting');
+  f.observe(work('waiting_after_observation'));assert.equal(d.orbMotion,'thinking');
+  f.observe(work('reviewing',false));assert.equal(d.orbMotion,'uncertain','lost actual permission cannot display operation');
+  f.observe({...base,independentDesktopPermission:{permission_active:true,operation_active:true,stop_pending:false}});
+  assert.equal(d.orbMotion,'uncertain','permission alone without exact work is not proof');
+  f.observe({...work('reading_back',true,'needs_user_verification')});
+  assert.equal(d.orbMotion,'uncertain','physical result still needs verification, no positive pulse');
+  assert.equal(d.orbMotionCompletion,'0');
+  f.observe(work('reading_back'));assert.equal(d.orbMotion,'uncertain','old running work cannot revive terminal');
+  assert.equal(f.commands.length,0);
+  f.api.forgetObservation();assert.equal(d.orbMotion,'uncertain');
+});
+
+test('real desktop Stop immediately vetoes old motion until a fresh actual task',async()=>{
+  const {createOrbMotionProjection}=await import('../experiments/orb-motion-contract.mjs');
+  const f=fixture({motionFactory:createOrbMotionProjection}),d=f.doc.body.dataset;
+  const work=(id,status='running',active=true,pending=false)=>({phase:status==='running'?'thinking':status==='unknown'?'error':'done',
+    taskId:null,receiptCurrent:false,dshTextOnly:true,dshTextReceiver:'deepseek',independentRoot:true,
+    detail:'当前虚构操作状态',localReplyId:status==='running'?'e'.repeat(24):null,
+    officialOrdinaryInput:{available:false,connected:true,voiceAvailable:true},
+    independentRootWork:{taskId:id,revision:1,kind:'visual',status,stage:'reviewing'},
+    independentDesktopPermission:{permission_active:active,operation_active:active&&status==='running',stop_pending:pending}});
+  const a='a'.repeat(32),b='b'.repeat(32);
+  f.observe(work(a));await Promise.resolve();await Promise.resolve();assert.equal(d.orbMotion,'acting');
+  f.click('stop');assert.deepEqual({...f.commands[0].detail},{kind:'independent_desktop_stop'});
+  assert.equal(d.orbMotion,'stopping');f.observe(work(a));assert.equal(d.orbMotion,'stopping','late pre-Stop poll');
+  f.commands[0].hostAck('unconfirmed');assert.equal(d.orbMotion,'uncertain');
+  f.observe(work(a,'running',false,true));assert.equal(d.orbMotion,'stopping');
+  f.observe(work(a,'unknown',false,false));assert.equal(d.orbMotion,'uncertain');
+  f.observe(work(b));assert.equal(d.orbMotion,'acting');
+  f.commands[0].hostAck('accepted');assert.equal(d.orbMotion,'acting','late old ACK must not cancel successor');
+  f.api.forgetObservation();assert.equal(d.orbMotion,'uncertain');
+});

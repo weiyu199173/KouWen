@@ -929,7 +929,7 @@
   // receives three fixed fields, never the task, transcript or authority.
   const orbMotionEnabled=document.documentElement?.dataset?.orbPreview==='three'&&
     document.documentElement.dataset.orbMotionDemo!=='true';
-  let orbMotion=null,orbMotionSnapshot=null,orbMotionSeeded=false,orbMotionStop=null,orbMotionLocalStop=null;
+  let orbMotion=null,orbMotionSnapshot=null,orbMotionSeeded=false,orbMotionStop=null,orbMotionLocalStop=null,orbMotionDesktopStop=null;
   function publishOrbMotion(){
     if(!orbMotionEnabled)return;
     if(document.documentElement.dataset.orbPreview!=='three'){orbMotionSnapshot=null;return;}
@@ -945,7 +945,7 @@
     // live completion pulse. Afterwards retain the monotone high-water.
     if(orbMotion&&(s||orbMotionSeeded))try{
       f=orbMotion.update(s,{connected:s!==null&&!localVeto,
-        attention:s?continuousAttention(s).attention:'',micMuted:Boolean(mute),stop:orbMotionStop});
+        attention:s?continuousAttention(s).attention:'',micMuted:Boolean(mute),stop:orbMotionStop,desktopStop:orbMotionDesktopStop});
       if(s)orbMotionSeeded=true;
     }catch{}
     const data=document.body.dataset;
@@ -1007,6 +1007,9 @@
     paintBriefs();
     if(orbMotionEnabled){
       orbMotionSnapshot=snapshot;
+      const w=snapshot.independentRootWork;
+      if(orbMotionDesktopStop&&window.XukongTaskBriefing?.rootWorkFact?.(snapshot)&&
+        w?.kind==='visual'&&!sameDsh(w,orbMotionDesktopStop))orbMotionDesktopStop=null;
       // Actual new Host state governs native Stop; stale same acting
       // row cannot overwrite the immediate local display veto.
       if(orbMotionLocalStop!==null&&(snapshot.taskId!==orbMotionLocalStop||snapshot.phase!=='acting'))
@@ -2165,7 +2168,19 @@
     }
     if($('stop').disabled)return;
     if(desktopStopPreferred()){
-      command('independent_desktop_stop',{},outcome=>notice(outcome==='accepted'?'已申请释放电脑操作授权，等待实际回执。':'电脑操作授权释放待核实。'));return;
+      const w=orbMotionSnapshot?.independentRootWork;
+      const witness=orbMotionEnabled&&window.XukongTaskBriefing?.rootWorkFact?.(orbMotionSnapshot)&&
+        w?.kind==='visual'&&w.status==='running'?{taskId:w.taskId,revision:w.revision,status:'requested'}:null;
+      // Only a presentation veto; the existing Host action and real release
+      // receipt remain authoritative. Never send/replay another Stop here.
+      if(witness){orbMotionDesktopStop=witness;publishOrbMotion();}
+      if(!command('independent_desktop_stop',{},outcome=>{
+        if(witness&&orbMotionDesktopStop===witness){
+          witness.status=outcome==='accepted'?'local_revoked':'unknown';publishOrbMotion();
+        }
+        notice(outcome==='accepted'?'已申请释放电脑操作授权，等待实际回执。':'电脑操作授权释放待核实。');
+      })&&witness&&orbMotionDesktopStop===witness){orbMotionDesktopStop=null;publishOrbMotion();}
+      return;
     }
     if(taskId===null&&dshTask){
       const owner=dshTask;

@@ -21,7 +21,7 @@ export function createOrbMotionProjection(briefing){
   if(!briefing||typeof briefing.textFact!=='function'||typeof briefing.plainCompleted!=='function')
     throw Error('Original briefing proof required');
   let seen=false, mode='uncertain',semantic=null,transition=0,completion=0,high=null,lastLocal=null,stop=null;
-  let completedKeys=new Set();
+  let completedKeys=new Set(),retiredVisual=new Set();
   const emit=(next,key=null,positive=false)=>{
     if(next!==mode||key!==semantic){mode=next;semantic=key;transition++;}
     if(positive&&key&&!completedKeys.has(key)){
@@ -44,6 +44,46 @@ export function createOrbMotionProjection(briefing){
       return emit('uncertain');
     const p=s.phase,v=s.voice,c=s.continuousVoice,tr=s.taskReview,r=s.receipt;
     if(!['idle','listening','thinking','awaiting_approval','acting','stopping','paused','done','error'].includes(p))return emit('uncertain');
+    // Real full-desktop work is owned by the independent RootOwner, not
+    // DSH or the legacy local calculator/editor. A current Host
+    // observation supplies BOTH the original exact work and native lease
+    // state. Acting is the live review/action/readback animation, NOT a
+    // claim that a physical input or successful result has been verified.
+    const work=s.independentRootWork,dp=s.independentDesktopPermission;
+    const nativeFacts=s.independentRoot===true&&dp&&Object.keys(dp).length===3&&
+      ['permission_active','operation_active','stop_pending'].every(k=>typeof dp[k]==='boolean')&&
+      (!dp.operation_active||dp.permission_active&&!dp.stop_pending);
+    const own=briefing.rootWorkFact?.(s),wk=own&&work?.kind==='visual'?pair(work):null;
+    if(wk){
+      const visualKey='root-visual:'+wk;
+      if(!nativeFacts)return emit('uncertain',visualKey);
+      if(work.status!=='running'){
+        retiredVisual.add(wk);
+        if(retiredVisual.size>16)retiredVisual.delete(retiredVisual.values().next().value);
+        if(dp.operation_active)return emit('uncertain',visualKey);
+        if(dp.stop_pending)return emit('stopping',visualKey);
+        // The current Root work may truthfully complete a read-only
+        // observation. An acted task still has needs_user_verification;
+        // present no positive completion or release proof for that case.
+        if(work.status==='completed'&&p==='done')return emit('complete',visualKey,true);
+        return emit('uncertain',visualKey);
+      }
+      if(retiredVisual.has(wk))return emit('uncertain',visualKey);
+      if(dp.stop_pending)return emit('stopping',visualKey);
+      const ds=gates.desktopStop;
+      if(pair(ds)===wk&&['requested','local_revoked','unknown'].includes(ds.status))
+        return emit(ds.status==='unknown'?'uncertain':'stopping',visualKey);
+      if(['confirming','os_consent','desktop_policy','select_window',''].includes(work.stage))
+        return emit('waiting',visualKey);
+      if(!dp.operation_active)return emit('uncertain',visualKey);
+      if(work.stage==='selected')return emit('waiting',visualKey);
+      if(['waiting_model','waiting_after_observation'].includes(work.stage))return emit('thinking',visualKey);
+      if(['reviewing','reading_back'].includes(work.stage))return emit('acting',visualKey);
+      return emit('uncertain',visualKey);
+    }
+    // A retained permission or an unbound in-flight lane is not enough
+    // to announce active computer control.
+    if(s.independentRoot===true&&dp?.operation_active===true)return emit('uncertain');
     const f=briefing.textFact(s),fp=pair(f),key=f&&fp?fp+':'+f.turn:null;
     if(f&&(!f.events||!key||s.dshTextReceiver!=='deepseek'))return emit('uncertain');
     if(f&&high&&(f.turn<high.turn||f.turn===high.turn&&
