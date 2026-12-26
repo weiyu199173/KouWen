@@ -42,6 +42,18 @@ _NUM = r"[0-9零〇一二两三四五六七八九十]{1,3}"
 # Match whole command shapes, not ordinary questions about past events.
 _MEMORY_NUMBER = r"(?:第\s*)?(?:[0-9]{1,9}|[零〇一二两三四五六七八九十]{1,3})(?:\s*条)?"
 _MEMORY_NUMBER_LIST = _MEMORY_NUMBER + r"(?:\s*(?:和|及|与|[、,，])\s*" + _MEMORY_NUMBER + r")*"
+# One explicit, read-only question about an already stored numbered note.
+# Keep ordinary questions and the original concise list unchanged.
+_MEMORY_SOURCE_INDEX = r"([0-9]{1,9}|[零〇一二两三四五六七八九十]{1,3})"
+_MEMORY_SOURCE_VIEW = re.compile(
+    r"(?:查看记忆来源\s*(?:第\s*)?" + _MEMORY_SOURCE_INDEX + r"(?:\s*条)?"
+    r"|查看第\s*" + _MEMORY_SOURCE_INDEX + r"\s*条记忆来源)")
+_MEMORY_SOURCE_HINT = "请先用「查看记忆」核对编号，再输入「查看第1条记忆来源」；不会更改记忆。"
+
+
+def is_memory_source_query(cmd):
+    return cmd == "查看记忆来源" or _MEMORY_SOURCE_VIEW.fullmatch(cmd) is not None
+
 _MEMORY_DELETE = re.compile(r"(?:请|帮我)?(?:忘掉|删除记忆|忘记)\s*(?:第\s*)?([0-9]{1,9})(?:条)?")
 _MEMORY_UNCLEAR_DELETE = re.compile(
     r"(?:请\s*)?(?:帮我\s*)?(?:删除记忆(?:\s*(?:[：:].*|全部|所有|这条|那条|"
@@ -153,6 +165,59 @@ def _note_meta_row(db, note_id):
         return None
     return db.execute("""SELECT created_at_ms,last_at_ms,last_source,recorded_revision
                          FROM note_explicit_meta WHERE note_id=?""",(note_id,)).fetchone()
+
+
+def _memory_view_meta(created, last, source, revision):
+    # The same source validation as the earlier independent provenance
+    # candidate. Missing or contradictory facts must stay unknown.
+    def stamp(value):
+        return type(value) is int and 0 < value <= _MAX_SQLITE_INT
+    if (not stamp(last) or not stamp(revision) or
+            (created is not None and not stamp(created)) or
+            type(source) is not str or
+            source not in ("explicit_local_save","explicit_local_correction")):
+        return None
+    if source == "explicit_local_save" and (created != last or revision != 1):
+        return None
+    if source == "explicit_local_correction" and created is not None and revision < 2:
+        return None
+    return created,last,source,revision
+
+
+def _memory_view_time(ms):
+    if ms is None:return "未知"
+    try:
+        value=datetime(1970,1,1,tzinfo=timezone.utc)+timedelta(milliseconds=ms)
+        return value.isoformat(sep=" ",timespec="milliseconds").removesuffix("+00:00")+" UTC"
+    except (OverflowError,ValueError):
+        return "未知"
+
+
+def _memory_source_reply(db, note_id):
+    # Caller owns one read snapshot. No schema migration or mutation.
+    # Existing legacy note may exceed today's 400-character input limit;
+    # keep the one-note view bounded and explicitly label any truncation.
+    row=db.execute("SELECT substr(body,1,400),length(body),instr(body,char(0)) FROM notes WHERE id=?",(note_id,)).fetchone()
+    if row is None:
+        return _reply("invalid",f"没有编号 {note_id} 的记忆；可用「查看记忆」核对。")
+    body,length,nul=row
+    if type(body) is not str or type(length) is not int or length<1 or nul!=0:
+        return _reply("unavailable","这条本机记忆内容无法核对，没有更改记录。")
+    raw_meta=_note_meta_row(db,note_id)
+    meta=_memory_view_meta(*raw_meta) if raw_meta is not None else None
+    if meta is None:
+        facts="来源：未知\n最近记录：未知\n观察修订：未知\n首次保存：未知"
+    else:
+        created,last,source,revision=meta
+        label="明确本机保存" if source=="explicit_local_save" else "明确本机更正"
+        facts=(f"来源：{label}\n最近记录：{_memory_view_time(last)}"
+               f"\n观察修订：{revision}\n首次保存：{_memory_view_time(created)}")
+    # Keep untrusted body lines visibly separate from source/number labels.
+    content="".join(("内容：" if n==0 else "  │ ")+line
+                    for n,line in enumerate(body.splitlines(keepends=True)))
+    cut="\n（旧记录较长，仅显示前 400 字。）" if length>400 else ""
+    return _reply("memory_source",f"记忆 {note_id}（本机记录）\n{facts}\n{content}{cut}"
+                  f"\n如需更正，请用「把第 {note_id} 条记忆改成：内容」。")
 
 
 def _ensure_note_meta(db):
@@ -520,6 +585,20 @@ class Assistant:
             r=self._recent_dialogue_reply(self.path)
             r.pop("_recent_view",None)
             return r
+        if is_memory_source_query(cmd):
+            match=_MEMORY_SOURCE_VIEW.fullmatch(cmd)
+            note_id=_number(match[1] or match[2]) if match else None
+            if not note_id:return _reply("clarify",_MEMORY_SOURCE_HINT)
+            path=self.path
+            stale=_reply("stale","本机档案已变更，本次记忆来源未显示。")
+            if not self._profile_file_current(path):return stale
+            try:
+                with contextlib.closing(sqlite3.connect(path.as_uri()+"?mode=ro",uri=True,timeout=.15)) as db:
+                    db.execute("BEGIN")
+                    result=_memory_source_reply(db,note_id)
+                    return result if self._profile_file_current(path) else stale
+            except (OSError,ValueError,sqlite3.Error):
+                return _reply("unavailable","无法核对本机记忆来源，没有更改记录。")
         with self._db() as db:
             # A single SELECT sees committed data without reserving the writer slot.
             if cmd in ("你记得什么","查看记忆","列出记忆","我的记忆"):

@@ -101,6 +101,8 @@ def prepare_paired_three_assets(archive, *, quality="balanced"):
     resources.update({url:((WEB/name).read_bytes(),kind) for url,(name,kind) in _RENDERER_FILES.items()})
     resources["/orb-motion-contract.mjs"]=((WEB.parent/"experiments"/"orb-motion-contract.mjs").read_bytes(),"text/javascript")
     resources.update({url:(data,"text/javascript") for url,data in vendor.items()})
+    if any(not data for data,_ in resources.values()):
+        raise ValueError("Empty paired renderer resource")
     return PairedThreeAssets(MappingProxyType(resources),_PREPARED)
 
 

@@ -28,6 +28,7 @@ from desktop.assistant.hermes_gateway import (
 )
 from desktop.assistant.session import (
     RECENT_DIALOGUE_COMMAND, RESULT_LOOKUP_COMMANDS, UnsafeProfileLink, UnsafeProfilePermission,
+    is_memory_source_query,
 )
 from desktop.assistant.hermes_text_fixture import HermesTextFixture, DESTINATION as HERMES_FIXTURE_DESTINATION
 from desktop.assistant.external_text_policy import MockTextPreview, SessionTextConsent, TextMode
@@ -381,6 +382,7 @@ class Host:
         self._reply_source = None
         self._published_observation = None
         self._published_result = None
+        self._published_memory_source = None  # exact current single-note read, memory only
         self._published_visual_progress = self._displayed_visual_progress = None
         self._visual_selection = object()
         self._published_recent_dialogue = None
@@ -1025,6 +1027,10 @@ class Host:
             observation = (self._published_observation
                            if source in ("observation_summary", "observation_resume") else None)
             result_view = self._published_result if source == "local_result_query" else None
+            memory_source_view = self._published_memory_source
+            if (memory_source_view is not None and
+                    (phase!="done" or detail is not memory_source_view[2])):
+                self._published_memory_source=memory_source_view=None
             progress_view = self._published_visual_progress if source == "visual_progress" else None
             dialogue_view = self._published_recent_dialogue
             redacted_result = result_view is not None and result_view[2] is None
@@ -1397,6 +1403,29 @@ class Host:
                     denied["dueReminderOccurrences"] = ()
                 return denied
         with self.lock:
+            if memory_source_view is not None:
+                profile,path,body=memory_source_view
+                def same():
+                    return (self._published_memory_source is memory_source_view
+                            and self.phase=="done" and self.detail is body)
+                def current():
+                    return (same() and not self._closing and self.assistant is profile
+                            and profile._profile_file_current(path))
+                if current():
+                    result=publish_locked()
+                    if current():return result
+                # This exact published note is no longer the selected file.
+                # Drop old body and never revive it by restoring an observed
+                # retired path. A later explicit query can obtain a fresh read.
+                msg="档案已变更或暂无法核对，本次记忆来源未显示；请重新查看。"
+                if same():
+                    self._published_memory_source=None
+                    self.phase,self.detail="error",msg
+                    self._reply_source=None
+                denied=dict(phase="error",detail=msg,replySource=None,taskId=None,
+                            receipt=None,receiptCurrent=False,voiceDraft=None,reminder=None)
+                if native:denied["dueReminderOccurrences"]=()
+                return denied
             return publish_locked()
 
     def _snapshot_voice_pair(self, voice, draft, publication):
@@ -1775,6 +1804,8 @@ class Host:
             ("已配置本机对话；能否回答以本次模型响应为准。"
              if self.assistant.local_model is not None else "未配置自由对话模型；查看最近对话、记忆和提醒不需要模型。"),
         ]
+        if not self._dsh_text_only:
+            lines.append("「查看记忆」核对编号后，可用「查看第1条记忆来源」查看已有本机来源和记录时间；旧资料可能未知。")
         lines.append("可用「排队算 3+4」「紧急排队算 5+6」「查看计算队列」「审阅下一项计算」或「清空计算队列」。排队不等于批准。")
         if self.hermes is not None:
             lines.append("用「Hermes 问题」发送本条文字到已配置的智能体，或用「邪月 问题」请求版本分析。服务可能使用外部模型、工具并保存记录。")
@@ -2676,6 +2707,7 @@ class Host:
             self._dsh_view = None
             self._published_observation = None
             self._published_result = None
+            self._published_memory_source = None
             self._published_visual_progress = self._displayed_visual_progress = None
             self._published_recent_dialogue = None
             self._observation_poll = False
@@ -2764,7 +2796,9 @@ class Host:
             progress_lookup = visual_progress.is_query(cmd)
             progress_edit = visual_progress.is_mutation(s)
             query_project, selection = self.dsh_project, self._visual_selection
-            scoped_lookup = result_lookup or monitor_lookup or observation is not None or progress_lookup or progress_edit
+            memory_source_lookup=is_memory_source_query(cmd)
+            scoped_lookup = (result_lookup or monitor_lookup or observation is not None or progress_lookup or progress_edit
+                             or memory_source_lookup)
             query_profile = self.assistant if scoped_lookup else None
             query_path = query_profile.path if isinstance(query_profile, Assistant) else None
             observation_target = None
@@ -2849,8 +2883,10 @@ class Host:
                     and self.assistant.local_model is not None else None)
 
             def result_profile_current():
-                return query_profile is self.assistant and (
-                    not isinstance(query_profile, Assistant) or query_profile.path == query_path)
+                return (query_profile is self.assistant and
+                    (not isinstance(query_profile, Assistant) or query_profile.path == query_path)
+                    and (not memory_source_lookup or isinstance(query_profile,Assistant)
+                         and query_profile._profile_file_current(query_path)))
 
             def progress_selection_current():
                 return self.dsh_project == query_project and self._visual_selection is selection
@@ -2872,7 +2908,7 @@ class Host:
             def reply():
                 source = None
                 monitor_target = None
-                result_view = progress_view = None
+                result_view = progress_view = memory_source_publication = None
                 try:
                     args = {}
                     if turn is not None:
@@ -2930,6 +2966,8 @@ class Host:
                         r = query_profile.handle(s, **args)
                     monitor_target = r.get("_monitor_target") if monitor_lookup else None
                     phase, detail = ("error" if r["kind"] in ("unavailable", "stale") else "done"), r["text"]
+                    if memory_source_lookup and r["kind"]=="memory_source":
+                        memory_source_publication=(query_profile,query_path,detail)
                     if (r["kind"] == "chat" and r.get("source") == "local"
                             and isinstance(detail, str) and detail.strip()):
                         source = "local_chat"  # Presentation kind, not an identity or playback receipt.
@@ -2979,6 +3017,7 @@ class Host:
                             self.phase, self.detail = phase, detail
                             self._reply_source = source
                             self._published_result = result_view if source == "local_result_query" else None
+                            self._published_memory_source = memory_source_publication
                             self._published_visual_progress = progress_view if source == "visual_progress" else None
                             if (self._monitor_stop_enabled and phase == "done" and source == "monitor_status"
                                     and isinstance(monitor_target, MonitorTarget) and self.task is None):

@@ -33,3 +33,11 @@ XK_CHROMIUM=/absolute/path/to/chromium python -B -m desktop.qa.check_linux_atlas
 | 未来在授权 Linux X11 环境执行的空白预检 | 记录精确版本；核实已授权的私有 X11、当前来源和同一个新建空白编辑对象；两次字符数均为零、无正文读取或写入、收尾已确认后才算预检通过 | 原生前台授权、跨应用写入及独立读回或声音验收 |
 
 `--preflight` 退出 0 只表示报告已生成，不能覆盖 JSON 中未满足的前置项。真实模型测试缺少资产时会跳过，退出 0 不能证明模型运行过。CI 日志只统计实际输出的完整证据行，不统计日志打印的检查命令。缺少环境或必要证据时记录为未验收，不以历史记录、替身或空结果填补。
+
+## 正式官方 Desktop / P7：启动前本地资产核验
+
+无需填写官配置目录或启用文字、语音：使用当前实际 P7 启动入口的
+`--verify-local-assets --appimage /absolute/verified/AppImage`，原 WebP 默认；
+明确选择 Three 时可另附 `--orb-renderer three --three-archive /absolute/three-0.180.0.tgz --orb-quality high`。
+仅核本地锁定资产，不安装、不启动、不访问官配置/Key，不证明正式运行可用。
+完整命令、已锁来源、错误边界和实际复现见[专项](../../docs/experiments/PREP-P7-OFFLINE-LOCAL-ASSET-CHECK-20261226.md)。

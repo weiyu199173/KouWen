@@ -14,19 +14,32 @@ window.__ModuleLoader__.load({
       fields.every(k=>Object.hasOwn(v,k))&&Number.isSafeInteger(v.translucency)&&v.translucency>=0&&v.translucency<=100&&
       Number.isSafeInteger(v.intensity)&&v.intensity>=35&&v.intensity<=145&&typeof v.reduce==="boolean"&&typeof v.follow==="boolean"
     const ready=s=>s?.status==="ready"&&s.writable===true&&Number.isSafeInteger(s.revision)&&s.revision>=0&&valid(s.value)
+    // Official acceptance is not necessarily the latest accepted value:
+    // another editor can change this shared namespace before the response
+    // arrives. Confirm the exact current readback, never a rejected/stale
+    // write or a claim that the separate native window already changed.
+    const same=(a,b)=>valid(a)&&valid(b)&&fields.every(k=>a[k]===b[k])
+    const valueCopy=value=>Object.fromEntries(fields.map(k=>[k,value[k]]))
+    const confirmed=(form,expected,revision)=>{
+      const s=form.getSnapshot()
+      return s?.status==="ready"&&Number.isSafeInteger(s.revision)&&s.revision>=revision&&same(s.value,expected)
+    }
     // Explicit Save / Reset with an exact revision and only our own fields.
-    // A rejected/unknown setting write is never reported as a visual effect.
     const actions=form=>Object.freeze({
       async save(value,revision){
         if(!valid(value))return false
         const s=form.getSnapshot()
         if(!ready(s)||revision!==s.revision)return false
-        try{return await form.mutate(fields.map(k=>({op:"set",path:[k],value:value[k]})),revision)===true}catch{return false}
+        const expected=valueCopy(value)
+        try{return await form.mutate(fields.map(k=>({op:"set",path:[k],value:expected[k]})),revision)===true&&
+          confirmed(form,expected,revision)}catch{return false}
       },
       async reset(revision){
         const s=form.getSnapshot()
-        if(!ready(s)||revision!==s.revision)return false
-        try{return await form.mutate(fields.map(k=>({op:"unset",path:[k]})),revision)===true}catch{return false}
+        if(!ready(s)||revision!==s.revision||!valid(s.base))return false
+        const inherited=valueCopy(s.base)
+        try{return await form.mutate(fields.map(k=>({op:"unset",path:[k]})),revision)===true&&
+          confirmed(form,inherited,revision)}catch{return false}
       }
     })
     // Reuse the official palette/card typography and native controls.
@@ -46,6 +59,9 @@ window.__ModuleLoader__.load({
       const selected=draft?.value??accepted
       const enabled=ready(snapshot)&&!busy
       const stale=draft!==null&&draft.revision!==revision
+      const unavailable=snapshot?.status==="unavailable"?"当前外观设置不可用，暂不写入。":
+        !accepted||snapshot?.status!=="ready"?"正在读取正式设置。":
+        !snapshot.writable?"当前外观设置只读。":""
       const edit=(key,value)=>{
         if(!enabled||!selected||stale)return
         setDraft({revision,value:{...selected,[key]:value}});setNotice("")
@@ -55,7 +71,7 @@ window.__ModuleLoader__.load({
         setBusy(true);setNotice("")
         try{
           const result=reset?await props.resetAppearance(revision):await props.saveAppearance(draft.value,draft.revision)
-          if(result===true){setDraft(null);setNotice(reset?"已恢复继承的默认外观偏好。":"已保存外观偏好。")}
+          if(result===true){setDraft(null);setNotice(reset?"已核对恢复的默认外观偏好。":"已核对保存的外观偏好。")}
           else setNotice("保存未确认，请核对最新设置后再尝试。")
         }catch{setNotice("保存未确认，请核对最新设置后再尝试。")}finally{setBusy(false)}
       }
@@ -78,12 +94,10 @@ window.__ModuleLoader__.load({
         ]),
         h("div",{style:{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}},
           h(Button,{variant:"primary",disabled:!enabled||stale||draft===null,onClick:e=>{if(e.nativeEvent?.isTrusted)void save(false)}},"保存"),
-          h(Button,{variant:"outline",disabled:!enabled||stale,onClick:e=>{if(e.nativeEvent?.isTrusted)void save(true)}},"恢复默认"),
+          h(Button,{variant:"outline",disabled:!enabled||stale||!valid(snapshot?.base),onClick:e=>{if(e.nativeEvent?.isTrusted)void save(true)}},"恢复默认"),
           draft!==null&&h(Button,{disabled:busy,onClick:e=>{if(e.nativeEvent?.isTrusted)setDraft(null)}},"放弃修改")),
-        h("p",{role:"status",style:descriptionStyle},stale?"设置已变化，请放弃旧修改并核对最新值。":notice||(!accepted?"正在读取正式设置。":"")),
-        h("p",{style:descriptionStyle},"此页只保存外观偏好。浮球通过本机视觉设置同步；保存不代表已确认窗口变化。"),
-        group("voice","语音交互",row("voice","语音设置","待原语音能力接入；此页不会开启麦克风。",null,true)),
-        group("takeover","电脑操控",row("takeover","操控设置","待原独立操控授权接入；此页不会授予或启动任何操控权限。",null,true))
+        h("p",{role:"status",style:descriptionStyle},stale?"设置已变化，请放弃旧修改并核对最新值。":unavailable||notice),
+        h("p",{style:descriptionStyle},"此页只保存外观偏好。若浮球尚未同步，它会保留原外观；保存不代表已确认窗口变化。")
       )
     }
     const module={exports:{}},exports=module.exports

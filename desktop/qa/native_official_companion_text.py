@@ -159,13 +159,41 @@ def configure_paired_three(server,plan):
     server.RequestHandlerClass=PairedThreeHandler
 
 
-def _image(path):
+def _image_issue(path):
+    """Closed diagnostics from the original exact official artifact gate.
+
+    Inspect only the explicitly supplied artifact; never scan installations
+    or execute it. Reject nonregular paths before opening/reading.
+    """
     try:
-        if not path.is_absolute() or path.resolve()!=path or path.is_symlink():return False
-        with path.open("rb") as stream:
-            s=os.fstat(stream.fileno())
-            return stat.S_ISREG(s.st_mode) and s.st_size==SIZE and bool(s.st_mode&0o111) and hashlib.file_digest(stream,"sha512").hexdigest()==SHA
-    except OSError:return False
+        if not path.is_absolute():return "path"
+        before=path.lstat()
+        if path.resolve(strict=True)!=path or not stat.S_ISREG(before.st_mode):return "path"
+        if not before.st_mode&0o111:return "executable"
+        if before.st_size!=SIZE:return "version"
+        with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),"rb") as stream:
+            actual=os.fstat(stream.fileno())
+            if (not stat.S_ISREG(actual.st_mode) or (before.st_dev,before.st_ino)!=(actual.st_dev,actual.st_ino)):
+                return "path"
+            if not actual.st_mode&0o111:return "executable"
+            if actual.st_size!=SIZE or hashlib.file_digest(stream,"sha512").hexdigest()!=SHA:return "version"
+        return None
+    except FileNotFoundError:return "missing"
+    except (OSError,ValueError,RuntimeError):return "unreadable"
+
+
+_IMAGE_ERRORS={
+    "path":"请选择官方 AppImage 的绝对普通文件路径（不使用符号链接）。",
+    "executable":"官方 AppImage 尚不可执行，请先核对本地文件的执行权限。",
+    "version":"AppImage 的长度或 SHA512 与锁定的官方 Desktop 0.4.0-alpha.1 Linux x64 预览版不一致。",
+    "missing":"指定的官方 AppImage 不存在，请先取得项目锁定的官方版本。",
+    "unreadable":"无法读取指定的官方 AppImage，请检查本地文件权限。",
+}
+
+
+def _startup_refused(message):
+    print(message+" 未启动官方应用或本次任务，不会自动下载。",file=sys.stderr)
+    return 2
 
 def submit_fixed_text(core,gateway):
     # Same trusted ordinary Host.command path as keyboard text, fixed one
@@ -188,8 +216,10 @@ def submit_fixed_text(core,gateway):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--appimage",required=True,type=Path)
-    p.add_argument("--official-dsh-home",required=True,type=Path)
+    p.add_argument("--official-dsh-home",type=Path,help="Existing configured official Home; required for pairing, forbidden in asset-only verification")
     mode=p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--verify-local-assets",action="store_true",
+        help="Offline verification only: exact official AppImage and local orb assets; no profile, installation, app, device or task")
     mode.add_argument("--confirmed-one-official-text-preview",action="store_true")
     mode.add_argument("--confirmed-one-official-voice-preview",action="store_true",
         help="Experimental one complete direct utterance; separate native raw-audio consent required")
@@ -199,20 +229,41 @@ def main():
     p.add_argument("--three-archive",type=Path,help="Exact verified offline Three.js r180 npm archive, required only for opted-in renderer")
     p.add_argument("--orb-quality",choices=("balanced","high"),help="Explicit local Three quality only; default balanced, high may demote on sustained slow draws")
     args=p.parse_args()
+    if args.verify_local_assets:
+        if args.official_dsh_home is not None or args.submit_once or args.existing_official_app_normally_exited:
+            return _startup_refused("离线资产核验不接受官配置目录、正式启动或提交任务参数。")
+    else:
+        if args.official_dsh_home is None:
+            return _startup_refused("配对启动需要明确指定同一个已配置的官方目录（--official-dsh-home）。")
+        if not args.existing_official_app_normally_exited or args.confirmed_one_official_voice_preview and args.submit_once:
+            return _startup_refused("配对启动需确认原官应用已正常退出；语音试验不能自动提交固定文字。")
     if ((args.orb_renderer=="three")!=(args.three_archive is not None) or
-            args.orb_renderer!="three" and args.orb_quality is not None):return 2
-    if (sys.platform!="linux" or args.confirmed_one_official_voice_preview and args.submit_once or
-            not args.existing_official_app_normally_exited or not _image(args.appimage)):return 2
+            args.orb_renderer!="three" and args.orb_quality is not None):
+        return _startup_refused("Three 外观需明示选择并提供锁定 r180 离线包；原 WebP 不接受 Three 参数。")
+    if sys.platform!="linux":
+        return _startup_refused("当前配对候选仅锁定 Linux x64 官方 Desktop 预览版。")
+    issue=_image_issue(args.appimage)
+    if issue is not None:return _startup_refused(_IMAGE_ERRORS[issue])
+    # Same static asset validation for launch and offline check, before
+    # any profile lookup, write, native startup or child process.
+    try:_check_web_assets(timeline=False)
+    except (OSError,RuntimeError):
+        return _startup_refused("随附的小球界面资源缺少或无法读取；请核对当前完整代码或离线包。")
     three_plan=None
     if args.orb_renderer=="three":
         # Fail before creating private pairing/starting any official App,
         # not after the owner has opened the microphone or entered a task.
-        from desktop.pet.three_renderer import prepare_paired_three_assets
         import tarfile
-        try:three_plan=prepare_paired_three_assets(args.three_archive,quality=args.orb_quality or "balanced")
-        except (OSError,ValueError,RuntimeError,KeyError,tarfile.TarError):
-            print("叩问Three外观未核实；未开启本次正式配对。",file=sys.stderr)
-            return 2
+        try:
+            from desktop.pet.three_renderer import prepare_paired_three_assets
+            three_plan=prepare_paired_three_assets(args.three_archive,quality=args.orb_quality or "balanced")
+        except (OSError,ValueError,RuntimeError,KeyError,ImportError,tarfile.TarError):
+            return _startup_refused("Three.js r180 离线包或渲染资源未通过锁定检查；可核对本地离线包，或保留原 WebP。")
+    if args.verify_local_assets:
+        look="原 WebP" if three_plan is None else ("Three 高画质" if args.orb_quality=="high" else "Three 平衡")
+        print("本地资产核验通过：官方 Desktop 0.4.0-alpha.1 Linux x64、小球必要静态资源、"+look+"。")
+        print("仅检查本地资产；尚未验证插件安装、官配置、实际原生界面或设备。未启动应用或任务。")
+        return 0
     # This is the already-configured official Home selected by the owner,
     # not a new official profile. Check metadata only; do not read files.
     dsh_home=args.official_dsh_home
@@ -235,7 +286,7 @@ def main():
     if args.confirmed_one_official_voice_preview:env["DSH_KOUWEN_VOICE_PREVIEW"]="1"
     try:
         subprocess.run(["unshare","-Ur","true"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=5)
-        _check_web_assets(timeline=False);runner=_prepare_native()
+        runner=_prepare_native()
     except (OSError,RuntimeError,subprocess.SubprocessError):
         root.rmdir();return 2
     # The owner explicitly confirmed the previous normal app fully exited.
