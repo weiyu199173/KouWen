@@ -88,3 +88,13 @@ test('future ownership registry aggregate never sleeps while one root active or 
   assert.equal(aggregateActiveMotion(['stopped','failed']), null);
   assert.equal(aggregateActiveMotion(['unknown']), 'uncertain');
 });
+
+test('current second independent official task prevents whole-ball terminal or idle motion',()=>{
+  const o=motion();o(base);o(observation('model_step'));
+  const row={taskId:B,revision:1,turn:2,status:'active',title:null,available:false};
+  const s={...observation('reply'),independentRoot:true,independentParallelTasks:[row]};
+  const waiting=o(s);assert.equal(waiting.mode,'waiting');assert.equal(waiting.completion,0);
+  assert.deepEqual(o(s),waiting);
+  const done=o({...s,independentParallelTasks:[{...row,status:'completed'}]});
+  assert.equal(done.mode,'complete');assert.equal(done.completion,1);
+});

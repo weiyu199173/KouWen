@@ -2,7 +2,7 @@
 Private pairing files contain only signed local task metadata; no profile
 secret, session ID, prompt, or provider request is supplied by the renderer.
 """
-import hmac,json,os,re,secrets,stat,time
+import hashlib,hmac,json,os,re,secrets,stat,time
 from .official_desktop_link import _mac,_json,_pairs,_AcceptedOfficialSession
 from . import task_history,delegation,dsh_project
 
@@ -58,6 +58,54 @@ def current_locked(host):
     if a is None or a.receiver!='deepseek' or a.status!='reply' or a.session_id!=receipt.session_id :return None
     return fact,ticket
 
+def parallel_current_locked(host,payload):
+    from .official_ordinary_link import OfficialOrdinaryLink
+    from .dsh import DshGateway
+    owner=host._independent_root;parent=host.dsh;launch=host._official_nav_launch
+    if (owner is None or host._closing or type(parent) is not OfficialOrdinaryLink or parent.is_loopback_fixture
+        or launch is None or launch[0] is not parent or launch[1] is not parent.process
+        or launch[2] is not host._official_nav_profile or not launch[2].current()):return None
+    lane=next((l for l in owner.parallel.lanes.values() if l.ticket is not None and
+        (l.task.task_id,l.task.revision,l.ticket.turn)==(payload.get("taskId"),payload.get("revision"),payload.get("turn"))),None)
+    if lane is None or lane.status!="completed" or not owner.parallel._context_current(lane):return None
+    link=lane.link;receipt=lane.receipt;ticket=lane.ticket;fact=link._navigation_completion
+    if (link._parent is not parent or type(receipt) is not _AcceptedOfficialSession or fact is None or fact[0] is not receipt
+        or receipt.link is not link or receipt.fixture or receipt.observation is not ticket or not link.owns_accepted_session(receipt)
+        or receipt.owner is not lane.owner or receipt.owner[0] is not host.assistant
+        or receipt.owner[1:]!=(host.assistant.path,host.dsh_project,lane.task.project_stamp)):return None
+    try:
+        pid=parent.process.pid
+        if pid<=1 or DshGateway._natural_leader_exited(parent.process) or os.getpgid(pid)!=pid or os.getsid(pid)!=pid:return None
+    except (OSError,RuntimeError,ValueError,TypeError):return None
+    a=task_history.official_session_association(host.assistant,host.dsh_project,epoch=ticket.epoch,
+        task_id=lane.task.task_id,revision=lane.task.revision,turn=ticket.turn)
+    if a is None or a.receiver!="deepseek" or a.status!="reply" or a.session_id!=receipt.session_id:return None
+    return fact,ticket
+
+def _title(link,receipt,title,path):
+    d=_read(path)
+    if (type(d) is dict and set(d)=={'kind','taskId','revision','requestId','title','proof'}
+        and d['kind']=='ordinary-navigation-title' and (d['taskId'],d['revision'],d['requestId'])==(receipt.task_id,receipt.revision,receipt.request_id)
+        and (d['title'] is None or type(d['title']) is str) and type(d['proof']) is str
+        and hmac.compare_digest(d['proof'],_mac(link.secret,['kouwen-ordinary-navigation-title-v1',receipt.task_id,receipt.revision,receipt.request_id,d['title']]))):
+        return d['title']
+    return title
+
+def parallel_view_locked(host,payload):
+    result=parallel_current_locked(host,payload)
+    if result is None:return None
+    (receipt,title),ticket=result
+    stem=hashlib.sha256(f"{receipt.task_id}:{receipt.revision}:{receipt.request_id}".encode()).hexdigest()[:16]
+    title=_title(host.dsh,receipt,title,host.dsh.root/("ordinary-navigation-title-"+stem+".json"))
+    if not safe_title(title):return None
+    return dict(taskId=receipt.task_id,revision=receipt.revision,turn=ticket.turn,title=title,
+        available=not host._workbench_pending and host.dsh.available() and ready(host.dsh))
+
+def _selected(host,payload):
+    v=view_locked(host);r=current_locked(host)
+    if v is not None and r is not None and all(v[k]==payload[k] for k in ("taskId","revision","turn")):return v,r
+    return parallel_view_locked(host,payload),parallel_current_locked(host,payload)
+
 def view_locked(host):
     result=current_locked(host)
     if result is None:return None
@@ -76,7 +124,7 @@ def open_current(host,payload,focus):
     with host.lock:
         if (set(payload)!={'kind','taskId','revision','turn'} or type(payload['taskId']) is not str
             or type(payload['revision']) is not int or type(payload['turn']) is not int):return False
-        v=view_locked(host);r=current_locked(host);link=host.dsh
+        v,r=_selected(host,payload);link=host.dsh
         if not v or not v['available'] or r is None or any(v[k]!=payload[k] for k in ('taskId','revision','turn')):return False
         fact,ticket=r;receipt=fact[0]
         host._workbench_pending=True
@@ -87,7 +135,7 @@ def open_current(host,payload,focus):
     g['proof']=_mac(link.secret,['kouwen-ordinary-navigation-v1',nonce,receipt.task_id,receipt.revision,receipt.request_id,until])
     def current():
         with host.lock:
-            x=current_locked(host)
+            _,x=_selected(host,payload)
             return x is not None and x[0] is fact and x[1] is ticket and host.dsh is link and host._workbench_pending
     try:
         if not current() or not ready(link):return False

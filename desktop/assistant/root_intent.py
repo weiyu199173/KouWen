@@ -36,6 +36,9 @@ _FIELDS = {
     "correct_memory": {"kind", "query", "fact"},
     "schedule": {"kind", "title", "goal", "at"},
     "stop_schedule": {"kind", "title"},
+    "stop_parallel": {"kind", "target"},
+    "continue_parallel": {"kind", "target", "goal"},
+    "revise_parallel": {"kind", "target", "goal"},
 }
 
 
@@ -96,11 +99,18 @@ class RootIntent:
     visual_state: str | None = None  # historical result vs current physical release, not an input grant
     visual_control: tuple | None = field(default=None,repr=False)  # signed private carrier only; never model payload
 
+    parallel_tasks: tuple = field(default=(),repr=False) # exact selected local task objects, never wire IDs
+
     def __post_init__(self):
         if (type(self.request_id) is not str or not _INPUT_ID.fullmatch(self.request_id)
                 or not _text(self.text) or type(self.history) is not tuple
                 or type(self.share_task) is not bool or type(self.public_web) is not bool or type(self.visual) is not bool or type(self.history_omitted) is not bool or type(self.separate_backend) is not bool):
             raise ValueError("invalid root input")
+        if (type(self.parallel_tasks) is not tuple or any(type(x) is not tuple or len(x)!=3 or
+              type(x[0]) is not str or re.fullmatch(r"p[1-9][0-9]*",x[0]) is None or
+              type(x[1]) is not Delegation or not x[1].backend_only or x[2] not in ("active","completed","unknown","stopped")
+              for x in self.parallel_tasks) or len({x[0] for x in self.parallel_tasks})!=len(self.parallel_tasks)):
+            raise ValueError("invalid selected parallel task context")
         if self.visual_state is not None and (
                 type(self.visual_state) is not str or self.visual_state not in ("recoverable","recoverable_no_submit","blocked")
                 or self.visual is not (self.visual_state in ("recoverable","recoverable_no_submit"))):
@@ -144,6 +154,7 @@ class RootIntent:
                         "history": [{"role": role, "text": body} for role, body in self.history],
                         **({"historyOmitted":True} if self.history_omitted else {}),
                         "task": task,
+                        **({"parallelTasks":[{"target":name,"goal":t.goal,"state":status} for name,t,status in self.parallel_tasks]} if self.parallel_tasks else {}),
                         **({"capabilities":{"publicWeb":self.public_web,"visual":self.visual}} if self.public_web or self.visual or self.visual_state is not None else {}),
                         **({"visualState":self.visual_state} if self.visual_state is not None else {}),
                         **({"schedule":{"nowUtc":self.schedule_clock[0],"timeZone":self.schedule_clock[1]}} if self.schedule_clock is not None else {})},
@@ -167,11 +178,15 @@ class RootIntent:
         if any(not _text(v, limit=ROOT_PAYLOAD_BYTES if k == "message" else 8000)
                for k, v in data.items() if k != "kind" and not (structured_schedule and k in ("timing","target"))):
             return None
+        target=data.get("target")
+        if kind in ("stop_parallel","continue_parallel","revise_parallel"):
+            selected=next((x for x in self.parallel_tasks if x[0]==target),None)
+            if selected is None or selected[2] not in (("active",) if kind in ("stop_parallel","revise_parallel") else ("active","completed")):return None
         if kind in ("continue", "revise", "independent") and not self.share_task:
             # An unknown visual context never supplies old task authority.
             # Only a separate proposed independent objective may proceed to
             # Host authorization and the exact private backend fence check.
-            if not (kind=="independent" and self.separate_backend and self.observed_unknown_goal is not None):return None
+            if not (kind=="independent" and (self.parallel_tasks or self.separate_backend and self.observed_unknown_goal is not None)):return None
         if kind in ("continue", "revise") and self.task_state in ("paused","not_admitted"):
             # Original task stop/recovery owner must explicitly resolve this
             # before another proposal can continue its previous authority.
@@ -205,7 +220,7 @@ class RootIntent:
             return None
         return RootProposal(
             origin=self, kind=kind, message=data.get("message"),
-            goal=data.get("goal"), query=data.get("query"), fact=data.get("fact"), title=data.get("title"), at=data.get("at"),schedule_timing=schedule_timing,schedule_target=schedule_target,
+            goal=data.get("goal"), query=data.get("query"), fact=data.get("fact"), title=data.get("title"), at=data.get("at"),schedule_timing=schedule_timing,schedule_target=schedule_target,target=target if kind in ("stop_parallel","continue_parallel","revise_parallel") else None,
         )
 
 
@@ -222,3 +237,4 @@ class RootProposal:
     at: str | None = None
     schedule_timing: str | None = field(default=None,repr=False)
     schedule_target: str | None = field(default=None,repr=False)
+    target: str | None = field(default=None,repr=False)

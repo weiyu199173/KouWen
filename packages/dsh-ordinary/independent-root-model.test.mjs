@@ -158,6 +158,20 @@ test('a settled not-admitted desktop task is not presented to the actual root co
  assert.match(f.calls[0].system,/not_admitted.*requested computer action was not executed/)
 })
 
+test('parallel aliases are explicit current context, not guessed task identities or blanket Stop',async()=>{
+ const f=fixture({chunks:async function*(){yield {type:'text-delta',index:0,text:'{"kind":"continue_parallel","target":"p2","goal":"fictional targeted follow-up"}'};yield {type:'finish',reason:{kind:'stop'}}}})
+ f.input.payload.parallelTasks=[{target:'p1',goal:'fictional A',state:'active'},{target:'p2',goal:'fictional B',state:'completed'}]
+ const r=await f.adapter.run(f.owner,f.input,f.ac.signal)
+ assert.equal(r.status,'completed');assert.deepEqual(JSON.parse(r.text),{kind:'continue_parallel',target:'p2',goal:'fictional targeted follow-up'})
+ assert.match(f.calls[0].system,/when several active tasks/i);assert.match(f.calls[0].system,/clarify which/i)
+ assert.deepEqual(JSON.parse(f.calls[0].messages[0].content[0].text).parallelTasks,f.input.payload.parallelTasks)
+ for(const tasks of [[{target:'p1',goal:'fictional A',state:'active'},{target:'p1',goal:'fictional B',state:'active'}],
+   [{target:'invented-session',goal:'fictional',state:'active'}],[{target:'p1',goal:'fictional',state:'successful'}]]){
+  const bad=fixture();bad.input.payload.parallelTasks=tasks
+  assert.equal((await bad.adapter.run(bad.owner,bad.input,bad.ac.signal)).status,'not_admitted');assert.equal(bad.prepare.length,0)
+ }
+})
+
 test('historical exact no-submit candidate permits an explicit new same-goal proposal, never a replay',async()=>{
  const p={kind:'visual',goal:'fictional same requested operation'}
  const f=fixture({chunks:async function*(){yield {type:'text-delta',index:0,text:JSON.stringify(p)};yield {type:'finish',reason:{kind:'stop'}}}})
@@ -168,4 +182,14 @@ test('historical exact no-submit candidate permits an explicit new same-goal pro
  assert.match(f.calls[0].system,/exact durable zero keyboard\/mouse submissions/)
  assert.match(f.calls[0].system,/explicitly asking to perform the same goal again/)
  assert.match(f.calls[0].system,/Never automatically retry/)
+})
+
+test('a genuinely missing user choice gets a concise complete clarification prompt, never output truncation',async()=>{
+ const p={kind:'clarify',message:'你计划旅行几天？'}
+ const f=fixture({chunks:async function*(){yield {type:'text-delta',index:0,text:JSON.stringify(p)};yield {type:'finish',reason:{kind:'stop'}}}})
+ f.input.payload.text='虚构的旅行安排'
+ const r=await f.adapter.run(f.owner,f.input,f.ac.signal)
+ assert.deepEqual(JSON.parse(r.text),p)
+ assert.match(f.calls[0].system,/one focused, natural and self-contained short question/)
+ assert.match(f.calls[0].system,/Do not shorten by dropping a necessary question or choice/)
 })

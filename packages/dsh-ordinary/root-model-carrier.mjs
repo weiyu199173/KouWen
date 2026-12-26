@@ -31,6 +31,21 @@ export function verifyRootModelGrant(g,secret){
 // Only an authenticated current original control witness may preserve the
 // still-unclaimed desktop candidate. Bind its exact task/revision now (it is
 // narrower than the original unbound proposal), never mint a new execution.
+// Only a completed cognitive proposal from the current authorized input
+// creates one execution candidate. Task aliases remain local selections;
+// the original Python Root binds their actual current Delegation in its
+// signed ordinary lane. This mapping cannot grant Stop or new tools.
+export function ordinaryExecutionCandidate(requestId,payload,p){
+  if(typeof requestId!=='string'||!/^[a-f0-9]{24,64}$/.test(requestId)||
+    typeof payload?.text!=='string'||typeof p?.goal!=='string'||!p.goal.isWellFormed()||!p.goal.trim()||Buffer.byteLength(p.goal)>8000)return null
+  let kind=null
+  if(exact(p,['kind','goal'])&&['delegate','continue','independent','revise'].includes(p.kind))kind=p.kind
+  if(exact(p,['kind','target','goal'])&&['continue_parallel','revise_parallel'].includes(p.kind)&&
+    Array.isArray(payload.parallelTasks)&&payload.parallelTasks.some(row=>row.target===p.target&&
+      (row.state==='active'||p.kind==='continue_parallel'&&row.state==='completed')))
+    kind=p.kind==='continue_parallel'?'continue':'revise'
+  return kind?Object.freeze({requestId,inputHash:sha(payload.text),goalHash:sha(p.goal),kind}):null
+}
 export function bindExistingDesktopControl(v,c){
   if(!v||!validControl(c)||v.lane==='selected'||v.requestId!==c.rootRequestId||
      v.inputHash!==c.inputHash||v.goalHash!==c.goalHash||
@@ -72,7 +87,7 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
   const rootId=typeof root==='string'&&ownDir(root)
   if(!rootId||!hex(secret,64)||typeof ownerCurrent!=='function')return null
   let active=null,closed=false,readyId=null
-  const owner={},spent=new Set();let execution=null,webExecution=null,webReadyId=null,visualExecution=null;const desktopExecutions=new Map()
+  const owner={},spent=new Set();const executions=new Map();let webExecution=null,webReadyId=null,visualExecution=null;const desktopExecutions=new Map()
   const owns=()=>{try{return !closed&&ownDir(root)===rootId&&ownerCurrent()===true}catch{return false}}
   const live=a=>owns()&&active===a&&!a.controller.signal.aborted&&ownSocket(a.path)===a.socketId&&
     JSON.stringify(readGrant(root,secret))===JSON.stringify(a.grant)
@@ -144,9 +159,8 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
       if(!control&&r.status==='completed'){
         try{
           const p=JSON.parse(t)
-          if(exact(p,['kind','goal'])&&['delegate','continue','independent'].includes(p.kind)&&
-            typeof p.goal==='string'&&p.goal.isWellFormed()&&p.goal.trim()&&Buffer.byteLength(p.goal)<=8000)
-            execution={requestId:g.requestId,inputHash:sha(payload.text),goalHash:sha(p.goal)}
+          const ordinary=ordinaryExecutionCandidate(g.requestId,payload,p)
+          if(ordinary)executions.set(g.requestId,ordinary)
           if(payload.capabilities?.visual===true&&exact(p,['kind','goal'])&&p.kind==='visual'&&
             typeof p.goal==='string'&&p.goal.isWellFormed()&&p.goal.trim()&&Buffer.byteLength(p.goal)<=8000)
             visualExecution={requestId:g.requestId,inputHash:sha(payload.text),goalHash:sha(p.goal),
@@ -177,7 +191,7 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
       spent.add(g.nonce);spent.add(g.requestId)
       let controlCandidate=null,controlBound=false
       if(g.kind!=='root-web'){
-        execution=null;webExecution=null
+        webExecution=null
         if(g.visualControl){
           controlCandidate=desktopExecutions.get(g.visualControl.rootRequestId)
           controlBound=bindExistingDesktopControl(controlCandidate,g.visualControl)
@@ -192,10 +206,12 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
       active={grant:g,path,socketId,controller:new AbortController(),input:null,controlCandidate,controlBound}
       void run(active)
     },
-    claimExecution(request){
-      if(!owns()||!execution||!exact(request,['requestId','inputHash','goalHash'])||
-        execution.requestId!==request.requestId||execution.inputHash!==request.inputHash||execution.goalHash!==request.goalHash)return false
-      execution=null;return true
+    claimExecution(request,expectedKind=null){
+      const v=executions.get(request?.requestId)
+      if(!owns()||!v||!exact(request,['requestId','inputHash','goalHash'])||
+        v.inputHash!==request.inputHash||v.goalHash!==request.goalHash||
+        (expectedKind===null?!['delegate','continue','independent'].includes(v.kind):v.kind!==expectedKind))return false
+      executions.delete(v.requestId);return true
     },
     claimVisual(g){
       const v=visualExecution
@@ -234,7 +250,7 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
       })
     },
     close(){
-      desktopExecutions.clear();execution=null;webExecution=null;visualExecution=null;closed=true;active?.controller.abort();model.close();web?.close()
+      desktopExecutions.clear();executions.clear();webExecution=null;visualExecution=null;closed=true;active?.controller.abort();model.close();web?.close()
       try{if(webReadyId&&ownDir(root)===rootId&&ident(lstatSync(webPath,{bigint:true}))===webReadyId)unlinkSync(webPath)}catch{}
       try{if(ownDir(root)===rootId&&ident(lstatSync(readyPath,{bigint:true}))===readyId)unlinkSync(readyPath)}catch{}
     }

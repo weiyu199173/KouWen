@@ -9,8 +9,8 @@ const op=v=>['calculator','editor_draft','owned_x11_draft'].includes(v);
 const pair=t=>t&&id32(t.taskId)&&int(t.revision)?t.taskId+':'+t.revision:null;
 const readOnly=new Set(['visual_progress','local_result_query','monitor_status','calculator_queue','observation_summary','observation_resume']);
 const modeSet=new Set(['standby','listening','waiting','thinking','acting','complete','stopping','stopped','failed','uncertain']);
-/* Reserved for a future real owned task registry, not present in this Host.
- * Never call this over history cards, all official app sessions, or fake jobs. */
+/* Aggregate only exact current original Host lanes, never history cards,
+ * all official app sessions, or fake jobs. */
 export function aggregateActiveMotion(currentOwnedModes){
   if(!Array.isArray(currentOwnedModes)||currentOwnedModes.some(m=>!modeSet.has(m)))return 'uncertain';
   // One terminal must not produce a whole-ball completion/sleep while a
@@ -78,6 +78,9 @@ export function createOrbMotionProjection(briefing){
     }
     if(p==='thinking'&&s.taskId===null&&id24(s.localReplyId))
       return emit(s.independentRoot===true?'thinking':'waiting','text:'+s.localReplyId);
+    const parallel=s.independentRoot===true&&Array.isArray(s.independentParallelTasks)?s.independentParallelTasks:[];
+    const liveParallel=parallel.filter(x=>x&&Object.keys(x).length===6&&x.status==='active'&&pair(x)&&int(x.turn));
+    if(liveParallel.length)return emit('waiting','parallel:'+liveParallel.map(x=>pair(x)+':'+x.turn).sort().join(','));
     if(stop&&!gateTask&&!local&&p!=='thinking'&&p!=='acting'){
       if(stop.status==='local_revoked'&&p==='done')return emit('stopped',stop.pair);
       return emit('uncertain',stop.pair);

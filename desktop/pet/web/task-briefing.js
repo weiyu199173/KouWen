@@ -455,7 +455,7 @@
       ['waiting','failed','text'].includes(s.dshNaturalTurn.resultKind)));
   }
   function plainCompleted(s){
-    if(rootReplyFact(s))return true;
+    if(rootReplyFact(s)&&!Object.hasOwn(s.independentRootReply,'body'))return true;
     const f=textFact(s);
     if(!plainRealText(s)||f?.status!=='reply')return false;
     if(!plainOfficialVoice(s))return true;
@@ -571,20 +571,49 @@
     return {...make('root-work',w.taskId,w.revision,w.status==='running'?'root-work-'+w.stage:'root-work-'+w.status,'',[body,w.status!=='running']),plainText:true};
   }
   function rootReplyFact(s){
-    const r=s?.independentRootReply;
-    if(s?.independentRoot!==true||!r||Object.keys(r).length!==2||!isId(r.id,ID24)||
-       !['reply','clarify','blocked'].includes(r.status)||s.phase!==(r.status==='blocked'?'error':'done')||s.taskId!==null||
-       s.receiptCurrent!==false||typeof s.detail!=='string'||
+    const r=s?.independentRootReply,detached=r&&Object.hasOwn(r,'body');
+    if(s?.independentRoot!==true||!r||Object.keys(r).length!==(detached?3:2)||!isId(r.id,ID24)||
+       !['reply','clarify','blocked'].includes(r.status)||s.taskId!==null||s.receiptCurrent!==false)return null;
+    if(detached){if(typeof r.body!=='string')return null}
+    else if(s.phase!==(r.status==='blocked'?'error':'done')||typeof s.detail!=='string'||
        s.replySource!==(r.status==='reply'?'local_chat':r.status==='blocked'?'local_validation_rejection':'local_clarification'))return null;
-    const body=boundedReplyPreview(s.detail,ordinaryPresentation(s));
+    // A verified clarification is an actual question, not a generic 240
+    // character result prefix. Keep its complete safe source semantics.
+    const original=detached?r.body:s.detail;
+    const body=r.status==='clarify'&&ordinaryPresentation(s)?
+      (safeNaturalNoticeText(original)?original:'有需要确认的问题，请查看完整对话。'):
+      boundedReplyPreview(original,ordinaryPresentation(s));
     if(!body)return null;
     // Conversation request ID is display grouping only; this kind never
     // opens task details or sends stop/navigate/execute commands.
     return {...make('conversation',r.id,null,'root-'+r.status,'',[body,true]),plainText:true};
   }
+  function parallelFacts(s){
+    const rows=s?.independentParallelTasks;
+    if(s?.independentRoot!==true||!Array.isArray(rows))return [];
+    const seen=new Set(),out=[];
+    for(const r of rows){
+      if(!r||Object.keys(r).length!==6||!isId(r.taskId,ID32)||!isRevision(r.revision)||!isRevision(r.turn)||
+         !['active','completed','stopped','unknown'].includes(r.status)||typeof r.available!=='boolean'||
+         (r.title!==null&&!safeNaturalNoticeText(r.title))||seen.has(r.taskId))return [];
+      seen.add(r.taskId);
+      const done=r.status==='completed',fixed=r.status!=='active';
+      const title=done&&r.title?r.title:null;
+      const summary=done?(title?title+' · 已完成':'DSH 已完成'):
+         r.status==='active'?'DSH 独立任务进行中':r.status==='stopped'?'独立任务已撤回，先前操作仍需核对':'独立任务结果未确认';
+      out.push({...make('parallel-dsh',r.taskId,r.revision,'parallel-'+r.status,'',[summary,fixed]),
+         turn:r.turn,plainText:true,ordinaryReadable:true,parallelTask:true,
+         ...(done?{ordinaryDshCompletion:true,...(title?{navigationTitle:title}:{})}:{})});
+    }
+    return out;
+  }
   function projectFacts(snapshot){
     const visual=visualReceiptFact(snapshot);if(visual)return [visual];
-    const direct=rootReplyFact(snapshot);if(direct)return [direct];
+    const direct=rootReplyFact(snapshot);if(direct){
+      if(Object.hasOwn(snapshot.independentRootReply,'body')&&plainContentText(snapshot))
+        return [...plainRealFacts(snapshot,textFact(snapshot)),direct];
+      return [direct];
+    }
     const own=rootWorkFact(snapshot);if(own)return [own];
     if(snapshot&&Object.hasOwn(snapshot,'dshNaturalTurn')&&!declaredNaturalSource(snapshot)){
       // A contradictory natural marker is not a legacy generic text turn.
@@ -629,19 +658,19 @@
   function create({ttl=8000,manualAdmission=false}={}){
     if(!Number.isFinite(ttl)||ttl<=0||typeof manualAdmission!=='boolean')throw new TypeError('invalid briefing options');
     const records=new Map(), retired=new Set(), revokedRevisions=new Set(), taskOrdinals=new Map();
-    const streamHeads=new Map(), highestTurns=new Map();
+    const streamHeads=new Map(), highestTurns=new Map(),parallelCurrent=new Set(),parallelHigh=new Map();
     let scope=null, highest=0, currentKey=null, currentGroup=null, lineage=null, revision=null;
     let visible=[], tick=null, held=false, generation=0, ordinal=0;
     function clear(){
       generation++;ordinal=0;records.clear();retired.clear();revokedRevisions.clear();
-      taskOrdinals.clear();streamHeads.clear();highestTurns.clear();visible=[];
+      taskOrdinals.clear();streamHeads.clear();highestTurns.clear();parallelCurrent.clear();parallelHigh.clear();visible=[];
       currentKey=currentGroup=lineage=revision=null;scope=null;held=false;
     }
     const laneOf=f=>JSON.stringify([f.kind,f.taskId]);
     const identityOf=f=>JSON.stringify([generation,f.kind,f.taskId,f.revision]);
     const groupOf=f=>f.eventSeq===undefined?null:JSON.stringify([identityOf(f),f.turn]);
     const keyOf=f=>f.eventSeq===undefined?identityOf(f):JSON.stringify([groupOf(f),f.eventSeq]);
-    const isCurrent=r=>r&&(r.key===currentKey||currentGroup!==null&&groupOf(r)===currentGroup);
+    const isCurrent=r=>r&&(r.parallelTask===true?parallelCurrent.has(r.key):r.key===currentKey||currentGroup!==null&&groupOf(r)===currentGroup);
     const active=r=>r&&!r.closed;
     const waiting=()=>[...records.values()].filter(r=>active(r)&&!visible.includes(r.key));
     const nextWaiting=()=>{
@@ -705,12 +734,39 @@
         if(!r)break;visible.push(r.key);
       }
     }
+    function ingestParallel(snapshot){
+      parallelCurrent.clear();
+      for(const f of parallelFacts(snapshot)){
+        const old=parallelHigh.get(f.taskId), rank=f.turn;
+        if(old&&(rank<old.turn||rank===old.turn&&(f.revision!==old.revision||old.fixed&&!f.fixed||old.fixed&&old.status!==f.status)))continue;
+        const k=JSON.stringify([identityOf(f),f.turn,'parallel']);parallelCurrent.add(k);
+        if(old&&old.key!==k){const r=records.get(old.key);if(r&&!r.fixed)r.closed=true;}
+        let r=records.get(k);
+        if(!r||r.turn!==f.turn){
+          if(r)r.closed=true;
+          // Each genuine new turn/revision has its own observation. Same
+          // revision continuation does not overwrite its earlier result.
+          const key=JSON.stringify([identityOf(f),f.turn,'parallel']);
+          r=records.get(key);
+          if(!r){const duration=Math.max(ttl,14000);r={...f,key,ordinal:++ordinal,closed:false,left:duration,duration};records.set(key,r);}
+          parallelCurrent.delete(k);parallelCurrent.add(key);parallelHigh.set(f.taskId,{...f,key});
+        }else{parallelHigh.set(f.taskId,{...f,key:k});}
+        if(!r)continue;
+        if(r.status!==f.status||r.navigationTitle!==f.navigationTitle){
+          const changed=r.status!==f.status,pinned=!r.closed&&r.fixed;
+          Object.assign(r,f,{fixed:pinned||f.fixed,closed:changed&&f.fixed?false:r.closed});
+        }
+        parallelCurrent.add(r.key);parallelHigh.set(f.taskId,{...f,key:r.key});
+      }
+      for(const r of records.values())if(r.parallelTask&&!r.fixed&&!parallelCurrent.has(r.key))r.closed=true;
+    }
     function ingest(snapshot,meta,now=performance.now()){
       if(!meta||typeof meta.scope!=='string'||!meta.scope||meta.scope.length>128||
          !Number.isSafeInteger(meta.sequence)||meta.sequence<=highest)return false;
       advance(now);
       highest=meta.sequence;
       if(scope!==meta.scope){clear();scope=meta.scope;}
+      ingestParallel(snapshot);
       const facts=projectFacts(snapshot).map(f=>ordinaryPresentation(snapshot)&&f.plainText===true?
         {...f,ordinaryReadable:true}:f), fact=facts.at(-1);
       if(!fact){currentKey=currentGroup=null;fill();return true;}
@@ -822,7 +878,7 @@
     function card(r,rates){
       if(!r)return null;
       const current=isCurrent(r);
-      const historical=current||(r.kind==='conversation'||r.kind==='root-work'&&r.fixed)||r.eventSeq!==undefined||r.visualOutcome===true||
+      const historical=current||r.parallelTask===true||(r.kind==='conversation'||r.kind==='root-work'&&r.fixed)||r.eventSeq!==undefined||r.visualOutcome===true||
         (r.kind==='local'&&Object.hasOwn(finalLocal,r.status)||
          r.kind==='dsh'&&['text-reply','text-failed','previewed','expired','cancelled','unavailable','paused','revoked'].includes(r.status));
       // These are observations within this page, not task ledger rows.
@@ -834,6 +890,7 @@
         ...(r.eventSeq!==undefined?{eventSeq:r.eventSeq}:{}),
         ...(r.plainText===true?{plainText:true}:{}),
         ...(r.ordinaryReadable===true?{ordinaryReadable:true}:{}),
+        ...(r.parallelTask===true?{parallelTask:true}:{}),
         ...(r.ordinaryDshCompletion===true?{ordinaryDshCompletion:true,...(r.navigationTitle?{navigationTitle:r.navigationTitle}:{})}:{}),
         ...(r.visualOutcome===true?{visualOutcome:true}:{}),
         ...(r.team===true?{team:true,teamSource:r.teamSource,...(r.childId?{childId:r.childId}:r.teamTaskId?
@@ -842,7 +899,7 @@
         progress:r.fixed?0:Math.max(0,Math.min(1,1-r.left/(r.duration||ttl))),
         rate:rates.get(r.key)||0,
         status:historical?r.status:'stale',title:historical||r.turn===undefined?r.title:'DSH 状态待核对',
-        summary:r.kind==='root-work'&&['root-work-select_window','root-work-desktop_policy','root-work-desktop_policy_modal'].includes(r.status)&&!current?'旧选窗提示已结束':r.kind==='conversation'||r.kind==='root-work'||r.ordinaryDshCompletion===true?r.summary:historical?(current?(r.eventSeq!==undefined&&r.key!==currentKey?'先前阶段：'+r.summary:r.summary):'曾观察：'+r.summary):'该任务已不在本页当前状态中；需重新核对，旧授权不再作为依据。',
+        summary:r.parallelTask===true?r.summary:r.kind==='root-work'&&['root-work-select_window','root-work-desktop_policy','root-work-desktop_policy_modal'].includes(r.status)&&!current?'旧选窗提示已结束':r.kind==='conversation'||r.kind==='root-work'||r.ordinaryDshCompletion===true?r.summary:historical?(current?(r.eventSeq!==undefined&&r.key!==currentKey?'先前阶段：'+r.summary:r.summary):'曾观察：'+r.summary):'该任务已不在本页当前状态中；需重新核对，旧授权不再作为依据。',
         fixed:r.fixed,current
       });
     }

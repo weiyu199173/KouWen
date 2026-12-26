@@ -2577,3 +2577,51 @@ test('the new v5 desktop protection code is current-only, never a stale bubble a
  assert.ok(!track.children.some(c=>c.children[0]?.children[1]?.textContent?.includes('ABCDEF')));
  assert.equal(f.commands.length,0);
 })
+
+test('independent detached root reply retains actual original DSH progress and Stop',()=>{
+ const f=fixture(),{$}=f,track=$('task-briefs');
+ const s={...plainOfficialState(['accepted','handoff','sdk_received','model_step'],'fictional earlier actual work'),phase:'thinking',
+   independentRoot:true,independentRootReply:{id:'d'.repeat(24),status:'reply',body:'当前没有读取屏幕。'},
+   officialOrdinaryInput:{available:true,connected:true,voiceAvailable:true}};
+ f.observe(s);
+ assert.ok(track.children.some(c=>c.dataset.fixed==='true'&&c.children[0].children[1].textContent==='当前没有读取屏幕。'));
+ assert.equal($('stop').disabled,false);assert.equal($('pet-keyboard').disabled,false);
+});
+
+test('independent parallel second completion is an exact own title and navigation without retiring primary',()=>{
+ const f=fixture(),{$}=f,b=$('task-briefs'),ordinary={available:true,connected:true,voiceAvailable:true};
+ const primary={...plainOfficialState(['accepted','handoff','sdk_received','model_step'],'fictional primary'),phase:'thinking',independentRoot:true,officialOrdinaryInput:ordinary};
+ const row={taskId:'9'.repeat(32),revision:1,turn:33,status:'active',title:null,available:false};
+ f.observe({...primary,independentParallelTasks:[row]});
+ for(let i=0;i<30;i++)f.step(200);
+ assert.ok(b.children.some(c=>c.children[0]?.children[1]?.textContent==='DSH 独立任务进行中'),JSON.stringify(b.children.map(c=>c.children[0]?.children.map(x=>x.textContent))));
+ assert.equal($('stop').disabled,false);
+ const done={...row,status:'completed',title:'并行星湾任务',available:true};
+ f.observe({...primary,independentParallelTasks:[done]});
+ for(let i=0;i<30;i++)f.step(200);
+ const card=b.children.find(c=>c.children[0]?.children[1]?.textContent==='并行星湾任务 · 已完成');
+ assert.ok(card);assert.equal(typeof card.children[0].onclick,'function');
+ card.children[0].onclick({isTrusted:false});assert.equal(f.commands.length,0);
+ card.children[0].onclick({isTrusted:true});assert.equal(f.commands.length,1);
+ assert.deepEqual({...f.commands[0].detail},{kind:'official_task_open',taskId:row.taskId,revision:row.revision,turn:row.turn});
+ f.commands[0].hostAck('accepted');assert.equal($('stop').disabled,false);
+ f.observe({...primary,independentParallelTasks:[done]});
+ assert.ok(!b.children.some(c=>c.children[0]?.children[1]?.textContent==='并行星湾任务 · 已完成'));
+});
+
+test('actual ordinary clarification keeps the complete safe question, not a generic answer prefix',()=>{
+  const f=fixture(),{$}=f,b=$('task-briefs');
+  const base={...nativeMode,dshTextReceiver:'deepseek',independentRoot:true,officialOrdinaryInput:{available:true,connected:true,voiceAvailable:true},
+    phase:'done',taskId:null,receiptCurrent:false,replySource:'local_clarification'};
+  const short='你计划旅行几天？';
+  f.observe({...base,detail:short,independentRootReply:{id:'a'.repeat(24),status:'clarify'}});
+  assert.equal(b.children.length,1);assert.equal(b.children[0].children[0].children[1].textContent,short);
+  const old=b.children[0];old.children[1].onclick({isTrusted:true});
+  // A genuinely longer, essential combination of choices cannot be cut in
+  // the middle or have the final question hidden merely to fit the bubble.
+  const long='请在安排方案之前确认这些具体需求：'+('希望兼顾交通便利、适合休息、室内活动、当地特色饮食与公共交通路线。'.repeat(8))+'你实际有几天时间、倾向哪类活动？';
+  assert.ok(Array.from(long).length>240);
+  f.observe({...base,detail:long,independentRootReply:{id:'b'.repeat(24),status:'clarify'}});
+  assert.equal(b.children.length,1);assert.equal(b.children[0].children[0].children[1].textContent,long);
+  assert.equal(f.commands.length,0);
+});

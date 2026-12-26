@@ -6,7 +6,7 @@ import {createRequire,syncBuiltinESMExports} from 'node:module'
 import {pathToFileURL} from 'node:url'
 import {join} from 'node:path'
 import {mkdtempSync,readFileSync,writeFileSync,rmSync,unlinkSync,existsSync} from 'node:fs'
-import {createHmac} from 'node:crypto'
+import {createHmac,createHash} from 'node:crypto'
 import {tmpdir} from 'node:os'
 import vm from 'node:vm'
 import {Readable,PassThrough} from 'node:stream'
@@ -40,6 +40,9 @@ try{
   const agent=await harness.create('session-'+'b'.repeat(32),{provider:'fictional',model:'fictional',reasoningEffort:'off',maxTokens:1024},{cwd:root})
   agent.session.append([['session/title',{title:'Fictional official task',source:{kind:'user'},messageSeqs:[]}]])
   assert.equal(officialSessionTitle(ctx,agent),'Fictional official task')
+  const agentB=await harness.create('session-'+'1'.repeat(32),{provider:'fictional',model:'fictional',reasoningEffort:'off',maxTokens:1024},{cwd:root})
+  agentB.session.append([['session/title',{title:'Fictional independent task',source:{kind:'user'},messageSeqs:[]}]])
+  assert.equal(officialSessionTitle(ctx,agentB),'Fictional independent task')
   new conn.ConnectionAuthentication(ctx)
   await ctx.plugin({inject:['connection:authentication'],apply(c){new conn.HostConnectionService(c,[])}}).await()
   await ctx.plugin(auth,{readSecret:()=>credential}).await()
@@ -91,14 +94,26 @@ try{
   const nonce='e'.repeat(64),expiresAtMs=Date.now()+6500
   writeFileSync(join(root,'ordinary-navigation-grant.json'),JSON.stringify({kind:'ordinary-navigation-request',nonce,...g,expiresAtMs,
     proof:sign(['kouwen-ordinary-navigation-v1',nonce,g.taskId,g.revision,g.requestId,expiresAtMs])}),{mode:0o600})
-  const generation={},id=agent.session.id
+  // Actual first claim remains valid while an unrelated task completes.
+  const pendingA=(await routeCall('take',{})).value
+  assert.ok(pendingA?.ticket)
+  const gB={taskId:'2'.repeat(32),revision:2,requestId:'3'.repeat(24)}
+  assert.equal(nav.complete(agentB,gB),'Fictional independent task')
+  assert.deepEqual((await routeCall('take',{})).value,pendingA)
+  const nameFor=v=>'ordinary-navigation-title-'+createHash('sha256').update(v.taskId+':'+v.revision+':'+v.requestId).digest('hex').slice(0,16)+'.json'
+  const titleA=JSON.parse(readFileSync(join(root,nameFor(g)))),titleB=JSON.parse(readFileSync(join(root,nameFor(gB))))
+  assert.equal(titleA.title,'Fictional official task');assert.equal(titleB.title,'Fictional independent task')
+  assert.equal(titleA.proof,sign(['kouwen-ordinary-navigation-title-v1',g.taskId,g.revision,g.requestId,titleA.title]))
+  assert.equal(titleB.proof,sign(['kouwen-ordinary-navigation-title-v1',gB.taskId,gB.revision,gB.requestId,titleB.title]))
+  const generation={},id=agent.session.id,idB=agentB.session.id
+  let selectedId=null
   let plugin
   vm.runInNewContext(readFileSync(new URL('./client.js',import.meta.url),'utf8'),{window:{__ModuleLoader__:{load(m){plugin=m.factory()}}},setInterval,clearInterval,AbortSignal})
   plugin.apply({connection:{generation:{getSnapshot:()=>generation},rpc:clientRoot.get('connection').rpc},
-    sessions:{list:{getSnapshot:()=>({byId:{[id]:{id}}})},retainInfo:s=>({getSnapshot:()=>({retainedBy:mainView&&s===id?{mainView:1}:{}})})},
+    sessions:{list:{getSnapshot:()=>({byId:{[id]:{id},[idB]:{id:idB}}})},retainInfo:s=>({getSnapshot:()=>({retainedBy:mainView&&s===selectedId?{mainView:1}:{}})})},
     workspaces:{list:{getSnapshot:()=>({archivedSessionIds:[]})}},
-    remoteAccess:{source:(k,s,a)=>({getSnapshot:()=>k==='session'&&s===id&&a==='session/follow'})},
-    uiWorkspace:{openSession:s=>{open.push(s);mainView=openSucceeds}},effect(fn){closeUI=fn()}})
+    remoteAccess:{source:(k,s,a)=>({getSnapshot:()=>k==='session'&&[id,idB].includes(s)&&a==='session/follow'})},
+    uiWorkspace:{openSession:s=>{open.push(s);selectedId=s;mainView=openSucceeds}},effect(fn){closeUI=fn()}})
   await new Promise(r=>setTimeout(r,300))
   assert.deepEqual(open,[id])
   const result=JSON.parse(readFileSync(join(root,'ordinary-navigation-result-'+nonce+'.json')))
@@ -116,12 +131,24 @@ try{
   await new Promise(r=>setTimeout(r,900))
   const refused=JSON.parse(readFileSync(join(root,'ordinary-navigation-result-'+nonce2+'.json')))
   assert.equal(refused.status,'not_admitted');assert.equal(open.length,2)
+  openSucceeds=true;mainView=false
+  const nonceB='4'.repeat(64),untilB=Date.now()+6500
+  writeFileSync(join(root,'ordinary-navigation-grant.json'),JSON.stringify({kind:'ordinary-navigation-request',nonce:nonceB,...gB,expiresAtMs:untilB,
+    proof:sign(['kouwen-ordinary-navigation-v1',nonceB,gB.taskId,gB.revision,gB.requestId,untilB])}),{mode:0o600})
+  await new Promise(r=>setTimeout(r,900))
+  const resultB=JSON.parse(readFileSync(join(root,'ordinary-navigation-result-'+nonceB+'.json')))
+  assert.equal(resultB.status,'opened');assert.deepEqual(open,[id,id,idB])
+  // Starting a new turn of B retires its old completion only; A's title survives.
+  nav.begin(gB)
+  assert.equal(existsSync(join(root,nameFor(gB))),false)
+  assert.equal(existsSync(join(root,nameFor(g))),true)
   unlinkSync(ordinaryReady)
   assert.equal(ordinaryPairReady(root,secret),false)
   assert.equal((await routeCall('take',{})).value,null)
   assert.equal(existsSync(join(root,'ordinary-navigation-ready.json')),false)
   assert.equal(existsSync(join(root,'ordinary-navigation-title.json')),false)
+  assert.equal(existsSync(join(root,nameFor(g))),false)
   assert.equal(existsSync(join(root,'ordinary-navigation-diagnostic.json')),false)
   assert.equal(outside,0)
-  console.log(JSON.stringify({actualScopedDesktopPeer:true,foreignOwnerRejected:true,actualSessionProjection:true,actualRouteAndClientRpc:true,exactClientInvocation:open.length,verifiedSelection:1,unconfirmedSelectionRejected:1,duplicateRejected:true,external:outside}))
+  console.log(JSON.stringify({actualScopedDesktopPeer:true,foreignOwnerRejected:true,actualSessionProjection:true,actualRouteAndClientRpc:true,exactClientInvocation:open.length,verifiedSelection:2,independentTitles:2,pendingUnrelatedCompletionPreserved:true,steeredRevisionNavigation:true,unconfirmedSelectionRejected:1,duplicateRejected:true,external:outside}))
 }finally{closeUI?.();nav?.close();await clientRoot?.fiber.dispose();await foreignRoot?.fiber.dispose();await ctx.fiber.dispose();rmSync(root,{recursive:true,force:true})}

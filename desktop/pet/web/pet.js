@@ -142,7 +142,7 @@
   const sameDsh=(a,b)=>Boolean(a&&b&&a.taskId===b.taskId&&a.revision===b.revision);
   let acceptedDsh=null, readyDsh=null, nativeDshTextOnly=false, nativeDshFixture=false, nativeDshTeam=false, nativeDshVoiceTeam=false;
   let nativeTextFact=null, nativeTextSummary=null, pendingTextBrief=null, nativeTextHigh=0;
-  let officialTaskNavigation=null,taskNavigationAttempt=null,taskNavigationFailure=null;
+  let officialTaskNavigation=null,parallelNavigation=[],taskNavigationAttempt=null,taskNavigationFailure=null;
   const sameTextTurn=(a,b)=>sameDsh(a,b)&&Number.isSafeInteger(a.turn)&&a.turn===b.turn;
   function localTextSummary(text){
     // A current-window label, never task history, a model-generated title,
@@ -581,7 +581,7 @@
     if(c?.current&&c.ordinaryDshCompletion&&taskNavigationFailure?.key===c.key&&
       sameTextTurn(taskNavigationFailure.witness,c))
       return c.summary+' · 未确认打开，请重试';
-    if(c.kind==='conversation'||c.kind==='root-work'||c.visualOutcome===true||c.ordinaryDshCompletion===true)return c.summary;
+    if(c.parallelTask===true||c.kind==='conversation'||c.kind==='root-work'||c.visualOutcome===true||c.ordinaryDshCompletion===true)return c.summary;
     if(c.plainText){
       if(c.status==='text-reply')return c.current&&sameTextTurn(c,plainTextView)?
         plainTextView.preview||'答复已完成。':'答复已完成。';
@@ -689,15 +689,17 @@
   // visible card, and is removed synchronously. No history or receipt.
   let nextBriefMeasure=null;
   const cReadable=c=>c.plainText===true&&c.ordinaryReadable===true&&c.fixed===true&&!c.ordinaryDshCompletion;
+  const navForCard=c=>c?.parallelTask===true?
+    parallelNavigation.find(n=>n.available===true&&sameTextTurn(c,n)):officialTaskNavigation;
   const canOpenOfficialTask=c=>Boolean(c?.ordinaryDshCompletion&&c.current&&c.fixed&&hostObservationCurrent&&
-    officialTaskNavigation?.available===true&&sameTextTurn(c,officialTaskNavigation));
+    navForCard(c)?.available===true&&sameTextTurn(c,navForCard(c)));
   function openOfficialTask(key,e){
     // A title is presentation only. Use the original task/turn receipt and
     // let the actual independently authenticated native Host validate it.
     if(!e.isTrusted||document.hidden||!document.hasFocus()||taskNavigationAttempt)return;
     const card=briefModel?.view(performance.now()).visible.find(c=>c.key===key);
     if(!canOpenOfficialTask(card))return;
-    const witness=officialTaskNavigation,attempt=taskNavigationAttempt={key,witness};
+    const witness=navForCard(card),attempt=taskNavigationAttempt={key,witness};
     if(taskNavigationFailure?.key===key){taskNavigationFailure=null;paintBriefs();}
     const settled=outcome=>{
       if(taskNavigationAttempt!==attempt)return;
@@ -1020,6 +1022,8 @@
     // Keep the exact one local attempt through that poll; only its ACK
     // can dismiss its original card. A failed/stale result stays visible.
     officialTaskNavigation=nav;
+    parallelNavigation=snapshot.independentRoot===true&&Array.isArray(snapshot.independentParallelTasks)?
+      snapshot.independentParallelTasks.filter(n=>n&&Object.keys(n).length===6&&n.status==='completed'&&n.available===true&&typeof n.title==='string'&&window.XukongTaskBriefing.safeNaturalNoticeText(n.title)):[];
     const plainContent=window.XukongTaskBriefing?.plainContentText?.(snapshot)===true;
     const plainWaitingVeto=plainContent&&nativeTextFact?.status==='waiting'&&sameDsh(nativeTextFact,sdkDetailStopVeto);
     if(plainContent&&nativeTextFact?.events&&!plainWaitingVeto){
@@ -1066,7 +1070,7 @@
   }
   function forgetObservation(){
     hostObservationCurrent=false;
-    officialTaskNavigation=taskNavigationAttempt=taskNavigationFailure=null;
+    officialTaskNavigation=taskNavigationAttempt=taskNavigationFailure=null;parallelNavigation=[];
     if(officialOrdinaryInput)officialOrdinaryInput={available:false,connected:false,voiceAvailable:false};
     if(orbMotionEnabled){orbMotionSnapshot=null;publishOrbMotion();}
     sdkDetailSeen=sdkDetailStopVeto=null;paintSdkProgress(null);
@@ -1278,7 +1282,7 @@
     if(s.officialOrdinaryInput?.connected===true&&s.officialOrdinaryInput.voiceAvailable===true&&
        s.dshTextOnly===true&&s.dshTextReceiver==='deepseek'&&v.active===true&&['starting','instruction'].includes(v.stage))
       {
-      const states={calibrating:'正在准备麦克风',listening:'正在聆听',speech:'正在听你说',previewing:'临时转写中',waiting_tail:'正在听你说',transcribing:'正在识别',waiting_host:'正在提交',waiting_visual:'已听到，等待当前电脑任务',asr_unconfirmed:'语音未识别，请再说一次',host_unaccepted:'这句话未能接收，请再说一次',too_long:'这段语音过长，未提交',short:'语音太短，未提交',source_failed:'麦克风连接异常'};
+      const states={calibrating:'正在准备麦克风',listening:'正在聆听',speech:'正在听你说',previewing:'临时转写中',waiting_tail:'正在听你说',transcribing:'正在识别',waiting_host:'正在提交',waiting_visual:'已听到，正在等待接收',asr_unconfirmed:'语音未识别，请再说一次',host_unaccepted:'这句话未能接收，请再说一次',too_long:'这段语音过长，未提交',short:'语音太短，未提交',source_failed:'麦克风连接异常'};
       const chip=states[v.ordinaryStage]||(v.stage==='instruction'?'正在聆听':'正在开麦');
       return {chip,revision,canMute:true,direct:true,ordinary:true,...continuousAttention(s)};
     }
@@ -1516,6 +1520,10 @@
         officialTaskNavigation=null;
       }
     }
+    // A non-observe render may invalidate an old child navigation title,
+    // never enable one or let a newer task borrow its original session.
+    parallelNavigation=parallelNavigation.filter(n=>s.independentRoot===true&&Array.isArray(s.independentParallelTasks)&&
+      s.independentParallelTasks.some(row=>row?.status==='completed'&&row.available===true&&sameTextTurn(row,n)));
     syncOfficialAppearance(s.officialAppearance);
     jointPreview=jointFact(s);
     const incomingMemory=checkedMemoryFact(s);

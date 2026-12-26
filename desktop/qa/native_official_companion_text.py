@@ -73,6 +73,7 @@ class CompanionHost(Host):
         self._visual_voice_pending=None;self._visual_voice_worker=None
         self._independent_root=None
         super().__init__(*args,**kwargs)
+        if type(self.dsh) is OfficialOrdinaryLink and not self.dsh.bind_host_wire_lock(self.lock):raise ValueError("Original ordinary Host lock unavailable")
         self._canonical_workbench=(canonical_workbench is True and type(self.dsh) in (OfficialDesktopLink,OfficialOrdinaryLink)
                                   and self.dsh.is_loopback_fixture is False)
         self._workbench_pending=False
@@ -135,10 +136,11 @@ class CompanionHost(Host):
                 if self._closing or (self._independent_root is None and self._dsh_unknown_stop is not None) or not receipt.current():return False
                 if self._independent_root is not None:
                     owner=self._independent_root
-                    if self._local_reply is None:return owner.submit(receipt.text,voice=receipt)
+                    if owner.can_accept():return owner.submit(receipt.text,voice=receipt)
                     work=owner.work
-                    if (work is not None and work.kind=="visual" and work.job.turn is self._local_reply
-                            and work.status=="running" and not work.revoked):
+                    if ((work is not None and work.kind=="visual" and work.job.turn is self._local_reply
+                            and work.status=="running" and not work.revoked) or
+                            self._local_reply is not None and self._local_reply.dsh and owner.active is not None):
                         # Do not block the real ASR decoder on a human/system
                         # authorization dialog. One newest *unadmitted* sealed
                         # receipt may wait; existing visual task keeps authority.
@@ -165,7 +167,7 @@ class CompanionHost(Host):
                     self._visual_voice_worker=None;return
                 if self._closing or not r.current() or owner is None:
                     self._visual_voice_pending=None;receipt=r
-                elif self._local_reply is None:
+                elif owner.can_accept():
                     self._visual_voice_pending=None;receipt=r
                     if type(answer) is VisualVoiceAnswer and answer.receipt is r:
                         accepted=publish_visual_voice_answer_locked(self,answer,r)
@@ -233,6 +235,8 @@ class CompanionHost(Host):
                     state["officialOrdinaryInput"]["connected"]=self._independent_root.available()
                     state["independentRoot"]=True
                     state["independentRootDiagnostic"]=self._independent_root._root_diagnostic
+                    if self._independent_root.parallel.available():
+                        state["independentParallelTasks"]=self._independent_root.parallel.public_briefs_locked()
                     if self._independent_root.schedule is not None:
                         state["independentScheduleBriefs"]=self._independent_root.schedule.public_briefs_locked()
                     reply=self._independent_root.reply_view(state)
@@ -740,10 +744,11 @@ def main():
             if stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid() and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o600:ready_file.unlink()
         except OSError:pass
         for path in root.iterdir():
-            if path.name in ("ordinary-navigation-ready.json","ordinary-navigation-title.json","ordinary-navigation-grant.json","ordinary-navigation-diagnostic.json") or re.fullmatch(r"ordinary-navigation-result-[0-9a-f]{64}\.json|\.nav-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",path.name):
+            if path.name in ("ordinary-navigation-ready.json","ordinary-navigation-title.json","ordinary-navigation-grant.json","ordinary-navigation-diagnostic.json","ordinary-parallel-ready.json") or re.fullmatch(r"ordinary-navigation-result-[0-9a-f]{64}\.json|ordinary-navigation-title-[0-9a-f]{16}\.json|o-[0-9a-f]{16}\.(?:sock|json)|\.nav-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",path.name):
                 try:
                     st=path.lstat()
-                    if stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid() and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o600:path.unlink()
+                    own_type=stat.S_ISSOCK(st.st_mode) if path.name.endswith(".sock") else stat.S_ISREG(st.st_mode)
+                    if own_type and st.st_uid==os.getuid() and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o600:path.unlink()
                 except OSError:pass
                 continue
             if path.name in ("ordinary-memory-ready.json","ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp","root-model-ready.json","root-model-grant.json","root-model.sock","root-web-ready.json","root-visual-ready.json","root-visual-grant.json","root-visual.sock","root-desktop-visual-ready.json","root-desktop-visual-grant.json","root-desktop-visual-diagnostic.json","root-desktop-visual-diagnostic.next","root-desktop-visual.sock","speech-preview.sock","speech-preview-grant.json","speech-preview-grant.tmp","speech-preview-seal.json","speech-preview-status.json","speech-preview-status.tmp") or path.name.startswith("used-"):

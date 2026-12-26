@@ -56,3 +56,15 @@ test('exact private control witness preserves and narrows the existing unclaimed
  assert.equal(bindExistingDesktopControl(undefined,control),false)
  assert.equal(bindExistingDesktopControl(v,control),true)
 })
+
+test('targeted parallel continuation and steer create exactly their compatible claim type, never unknown Stop/replay',async()=>{
+ const {ordinaryExecutionCandidate}=await import('./root-model-carrier.mjs')
+ const payload={text:'fictional user input',parallelTasks:[{target:'p1',goal:'fictional ongoing',state:'active'},
+  {target:'p2',goal:'fictional settled',state:'completed'},{target:'p3',goal:'fictional unsettled',state:'unknown'}]}
+ const proposal=(kind,target)=>({kind,target,goal:'fictional exact goal'})
+ const q=ordinaryExecutionCandidate(id,payload,proposal('continue_parallel','p2'))
+ assert.ok(q);assert.equal(q.kind,'continue');assert.equal(q.requestId,id);assert.equal(Object.keys(q).length,4)
+ assert.equal(ordinaryExecutionCandidate(id,payload,proposal('revise_parallel','p1')).kind,'revise')
+ for(const p of [proposal('revise_parallel','p2'),proposal('continue_parallel','p3'),proposal('continue_parallel','p4'),
+    {kind:'stop_parallel',target:'p1'},proposal('independent','p1')])assert.equal(ordinaryExecutionCandidate(id,payload,p),null)
+})

@@ -335,11 +335,15 @@ def pause(app, task):
 
 def close_owned(app, task):
     """Revoke only the witness created here, never a replacement Host's generation."""
-    local = getattr(app, "_dsh_backend_creator" if isinstance(task,Delegation) and task.backend_only is True else "_dsh_live_creator", None)
+    backend=isinstance(task,Delegation) and task.backend_only is True
+    creators=getattr(app,"_dsh_backend_creators",{}) if backend else {}
+    local=creators.get(task.task_id) if backend else None
+    if local is None:local=getattr(app,"_dsh_backend_creator" if backend else "_dsh_live_creator",None)
     if (isinstance(task, Delegation) and local is not None and local.task_id == task.task_id
             and local.revision == task.revision and local.profile == task.profile_path
             and app._opened_file_id == task.profile_identity):
         local.close()
+        if backend and creators.get(task.task_id) is local:creators.pop(task.task_id,None)
 
 
 def revoke(app, task):
@@ -354,22 +358,25 @@ def revoke(app, task):
         _latch(app, task, "stop")
         with _db(app, write=True) as (db, path, identity):
             backend=task.backend_only is True
-            row=_backend_row(db) if backend else _row(db)
+            row=_backend_row(db,task.task_id) if backend else _row(db)
             if _from_row(row, path, identity, paused=True,backend=backend) != task:
                 return False
             # Stop retains only the identity, not raw user text. No replay.
-            table="dsh_backend_delegation" if backend else "dsh_delegation"
-            db.execute(f"UPDATE {table} SET active=0,goal='',original_goal='' WHERE slot=1")
+            if backend:
+                db.execute("UPDATE dsh_backend_delegation SET active=0,goal='',original_goal='' WHERE task_id=? AND revision=?",(task.task_id,task.revision))
+            else:db.execute("UPDATE dsh_delegation SET active=0,goal='',original_goal='' WHERE slot=1")
         return True
     except (OSError, ValueError, sqlite3.Error):
         return False
 
 
-def _backend_row(db):
+def _backend_row(db,task_id=None):
     # Separate ordinary text identity in the same authoritative profile; no
     # native state, pixels, input, credentials or second memory store.
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dsh_backend_delegation'").fetchone():return None
-    return db.execute("SELECT task_id,revision,project,goal,source,original_goal,original_source,project_stamp,active FROM dsh_backend_delegation WHERE slot=1").fetchone()
+    query="SELECT task_id,revision,project,goal,source,original_goal,original_source,project_stamp,active FROM dsh_backend_delegation"
+    rows=db.execute(query+(" WHERE slot=1" if task_id is None else " WHERE task_id=?"),() if task_id is None else (task_id,)).fetchall()
+    return rows[0] if len(rows)==1 else None
 
 
 def retire_physical_unknown(app,task):
@@ -437,10 +444,11 @@ def start_backend(app,project,text,*,source,expected_stamp,physical_fence,expect
     unknown. Keep the original foreground row, receipt, veto and native gates.
     A new backend task is NOT a way to revise/replay unknown physical work.
     """
-    from . import task_history
+    from . import task_history,backend_registry
     _validate(project,text,source)
     if type(physical_fence) is not tuple or len(physical_fence)!=4:raise ValueError("missing visual fence")
     with _db(app) as (db,path,identity):
+        if backend_registry.is_many(db):raise ValueError("use independent backend registry")
         if task_history.visual_fence_in(app,db,project)!=physical_fence:raise ValueError("visual fence changed")
         old_row=_row(db)
         if text.strip() in (old_row[3].strip(),old_row[6].strip()):raise ValueError("unknown visual goal cannot be replayed")
@@ -450,6 +458,7 @@ def start_backend(app,project,text,*,source,expected_stamp,physical_fence,expect
     try:
         with _db(app,write=True) as (db,path,identity):
             physical_row=_row(db)
+            if backend_registry.is_many(db):raise ValueError("use independent backend registry")
             if (task_history.visual_fence_in(app,db,project)!=physical_fence
                     or physical_row is None or text.strip() in (physical_row[3].strip(),physical_row[6].strip())
                     or physical is not None and not _marked(physical,"stop")
@@ -484,7 +493,7 @@ def text_current_in(app,db,task):
         path,identity=_scope(app)
         main=next((row[2] for row in db.execute("PRAGMA database_list") if row[1]=="main"),"")
         if not main or Path(main).resolve()!=path.resolve():return False
-        good=(not _marked(task) and _from_row(_backend_row(db),path,identity,backend=True)==task
+        good=(not _marked(task) and _from_row(_backend_row(db,task.task_id),path,identity,backend=True)==task
             and task.project_stamp==_project_stamp(db,task.project) and host_life.valid(db,path,task.task_id,backend=True))
         _check(app,path,identity)
         return good and not _marked(task)
@@ -510,7 +519,7 @@ def text_stop_pending(app,task):
     if task.backend_only is False:return stop_pending(app,task)
     try:
         with _db(app) as (db,path,identity):
-            return _from_row(_backend_row(db),path,identity,paused=True,backend=True)==task and _marked(task,"stop")
+            return _from_row(_backend_row(db,task.task_id),path,identity,paused=True,backend=True)==task and _marked(task,"stop")
     except (OSError,ValueError,sqlite3.Error):return False
 
 
@@ -521,3 +530,39 @@ def text_allow_followup(app,task,*,expected_chat_epoch=_UNSET):
         with _db(app) as (db,_,__):
             return (text_current_in(app,db,task) and (expected_chat_epoch is _UNSET or db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()==(expected_chat_epoch,)))
     except (OSError,ValueError,sqlite3.Error):return False
+
+
+def revise_active_text(app,task,text,*,source,expected_stamp,expected_chat_epoch):
+    """Private exact active ordinary Host revision, under its live wire lock.
+    Veto the old version before SQLite; no new operation or retry if CAS fails.
+    Backend-only text never gains the original physical slot's authority.
+    """
+    if not isinstance(task,Delegation):raise ValueError("missing ordinary delegation")
+    _validate(task.project,text,source)
+    if not text_current(app,task):raise ValueError("ordinary delegation retired")
+    _latch(app,task,"pause")
+    backend=task.backend_only is True
+    with _db(app,write=True) as (db,path,identity):
+        row=_backend_row(db,task.task_id) if backend else _row(db)
+        if (_from_row(row,path,identity,paused=True,backend=backend)!=task or row[-1]!=1
+            or not host_life.valid(db,path,task.task_id,**({"backend":True} if backend else {}))
+            or task.revision>=MAX_REVISION or _marked(task,"stop")
+            or _project_stamp(db,task.project)!=expected_stamp or task.project_stamp!=expected_stamp
+            or db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()!=(expected_chat_epoch,)):
+            raise ValueError("ordinary revision changed")
+        if not backend:
+            from . import visual_progress
+            if visual_progress.claimed_in(db,task):raise ValueError("ordinary text amendment has a separate visual owner")
+        table="dsh_backend_delegation" if backend else "dsh_delegation"
+        revision=task.revision+1
+        changed=db.execute(f"UPDATE {table} SET revision=?,goal=?,source=? WHERE task_id=? AND revision=?",
+                           (revision,text,source,task.task_id,task.revision)).rowcount
+        if changed!=1 or _marked(task,"stop"):raise ValueError("ordinary revision retired")
+        actual=_backend_row(db,task.task_id) if backend else _row(db)
+        revised=_from_row(actual,path,identity,backend=backend)
+        if revised is None or revised.revision!=revision:raise ValueError("revision not current")
+    creator=(getattr(app,"_dsh_backend_creators",{}).get(task.task_id) if backend else None) or getattr(app,"_dsh_backend_creator" if backend else "_dsh_live_creator",None)
+    if creator is not None and creator.task_id==task.task_id:creator.revision=revision
+    # The old revision is already atomically retired, never clear another.
+    _discard_marker(task)
+    return revised

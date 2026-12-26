@@ -76,6 +76,16 @@ class VisualRecoveryRouting(RootCapabilityHost):
         # root owner reading the same private DB; no adoption of the old owner.
         old_root.close()
         app=Assistant(self.app.path)
+        # A real new launcher creates a fresh private link and wire-lock
+        # identity. Reuse of a prior Host's transport is deliberately denied
+        # by the active-DSH admission guard; simulate the new process exactly.
+        from desktop.assistant.official_ordinary_link import OfficialOrdinaryLink
+        from unittest.mock import patch
+        self.link.close()
+        pair=self.root/"fictional-new-pair";pair.mkdir(mode=0o700)
+        self.link=OfficialOrdinaryLink(pair,"b"*64,object(),fixture=True)
+        self.addCleanup(self.link.close)
+        self.enterContext(patch.object(self.link,"available",side_effect=lambda:self.connected))
         self.h=CompanionHost(app,dsh=self.link,dsh_text_only=True,plain_keyboard=True,dsh_project_name="fictional")
         self.addCleanup(self.h.begin_shutdown)
         old_app=self.app;self.app=app
