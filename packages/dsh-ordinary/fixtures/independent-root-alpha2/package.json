@@ -1,0 +1,1 @@
+{"name":"kw-independent-root-llm-fixture","private":true,"type":"module","dependencies":{"@deepseek-ai/dsh-llm":"0.4.0-alpha.2","@deepseek-ai/cordis":"4.2.2-alpha.4","@deepseek-ai/dsh-error":"0.4.0-alpha.2","@deepseek-ai/schemastery":"3.20.2-alpha.4","@deepseek-ai/cosmokit":"1.10.2-alpha.4"}}

@@ -1,0 +1,127 @@
+// MIT. One private, explicitly paired cognitive lane. No Agent/Session/task
+// or alternate provider. No raw text in the signed grant or on disk.
+import {openSync,closeSync,readSync,fstatSync,lstatSync,realpathSync,writeFileSync,unlinkSync,constants} from 'node:fs'
+import {join,basename} from 'node:path'
+import {createConnection} from 'node:net'
+import {createHash,createHmac,timingSafeEqual} from 'node:crypto'
+import {once} from 'node:events'
+import {createIndependentRootModel} from './independent-root-model.mjs'
+const CAP=1048576
+const hex=(s,n)=>typeof s==='string'&&new RegExp('^[a-f0-9]{'+n+'}$').test(s)
+const sha=s=>createHash('sha256').update(s,'utf8').digest('hex')
+const mac=(k,a)=>createHmac('sha256',Buffer.from(k,'hex')).update(JSON.stringify(a)).digest('hex')
+const equal=(a,b)=>hex(a,64)&&hex(b,64)&&timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'))
+const exact=(x,ks)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===ks.length&&ks.every(k=>Object.hasOwn(x,k))
+const ident=s=>String(s.dev)+':'+String(s.ino)
+const ownDir=p=>{try{const s=lstatSync(p,{bigint:true});return realpathSync(p)===p&&s.isDirectory()&&s.uid===BigInt(process.getuid())&&(s.mode&0o777n)===0o700n?ident(s):null}catch{return null}}
+const ownSocket=p=>{try{const s=lstatSync(p,{bigint:true});return s.isSocket()&&s.uid===BigInt(process.getuid())&&(s.mode&0o777n)===0o600n?ident(s):null}catch{return null}}
+export function verifyRootModelGrant(g,secret){
+  if(!hex(secret,64)||!exact(g,['nonce','requestId','payloadHash','mac'])||!hex(g.nonce,64)||
+    typeof g.requestId!=='string'||!/^[a-f0-9]{24,64}$/.test(g.requestId)||!hex(g.payloadHash,64))return null
+  return equal(g.mac,mac(secret,['kouwen-root-model-grant-v1',g.nonce,g.requestId,g.payloadHash]))?g:null
+}
+function readGrant(root,secret){
+  let fd
+  try{
+    fd=openSync(join(root,'root-model-grant.json'),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
+    const s=fstatSync(fd)
+    if(!s.isFile()||s.uid!==process.getuid()||s.nlink!==1||(s.mode&0o777)!==0o600||s.size<1||s.size>512)return null
+    const b=Buffer.alloc(513),n=readSync(fd,b,0,b.length,0);if(n!==s.size)return null
+    const raw=b.subarray(0,n).toString('utf8'),g=JSON.parse(raw)
+    return JSON.stringify(g)===raw?verifyRootModelGrant(g,secret):null
+  }catch{return null}finally{if(fd!==undefined)closeSync(fd)}
+}
+function one(socket,signal){
+  return new Promise((resolve,reject)=>{
+    let buf=Buffer.alloc(0)
+    const clear=()=>{socket.off('data',data);socket.off('close',fail);signal.removeEventListener('abort',fail)}
+    const fail=()=>{clear();reject(Error('root input retired'))}
+    const data=c=>{buf=Buffer.concat([buf,c]);if(buf.length>CAP)return fail();const end=buf.indexOf(10)
+      if(end<0)return;if(end!==buf.length-1)return fail()
+      clear()
+      try{const raw=buf.subarray(0,end).toString('utf8'),v=JSON.parse(raw)
+        if(JSON.stringify(v)!==raw)throw Error();resolve(v)}catch{reject(Error('root input denied'))}
+    }
+    socket.on('data',data);socket.once('close',fail);signal.addEventListener('abort',fail,{once:true});if(signal.aborted)fail()
+  })
+}
+export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent}={}){
+  const rootId=typeof root==='string'&&ownDir(root)
+  if(!rootId||!hex(secret,64)||typeof ownerCurrent!=='function')return null
+  let active=null,closed=false,readyId=null
+  const owner={},spent=new Set();let execution=null
+  const owns=()=>{try{return !closed&&ownDir(root)===rootId&&ownerCurrent()===true}catch{return false}}
+  const live=a=>owns()&&active===a&&!a.controller.signal.aborted&&ownSocket(a.path)===a.socketId&&
+    JSON.stringify(readGrant(root,secret))===JSON.stringify(a.grant)
+  const model=createIndependentRootModel(ctx,{owner,verifyCurrentInput:i=>active?.input===i,current:i=>active?.input===i&&live(active)})
+  if(!model||!owns())return null
+  const readyPath=join(root,'root-model-ready.json')
+  try{
+    writeFileSync(readyPath,JSON.stringify({kind:'root-model-ready',proof:mac(secret,['kouwen-root-model-ready-v1',basename(root)])}),{flag:'wx',mode:0o600})
+    readyId=ident(lstatSync(readyPath,{bigint:true}))
+  }catch{model.close();return null}
+  async function run(a){
+    const {grant:g,controller:c,path}=a
+    let socket=null
+    try{
+      if(!live(a))return
+      socket=createConnection({path})
+      socket.on('error',()=>c.abort());socket.once('close',()=>c.abort())
+      await once(socket,'connect',{signal:c.signal})
+      if(!live(a))return
+      const read=one(socket,c.signal)
+      socket.write(JSON.stringify({kind:'root-model-task-ready',nonce:g.nonce,requestId:g.requestId,
+        proof:mac(secret,['kouwen-root-model-task-ready-v1',g.nonce,g.requestId,g.payloadHash])})+'\n')
+      const v=await read
+      socket.on('data',()=>c.abort())
+      if(!live(a)||!exact(v,['kind','nonce','requestId','payloadJson'])||v.kind!=='root-model-input'||
+        v.nonce!==g.nonce||v.requestId!==g.requestId||typeof v.payloadJson!=='string'||!v.payloadJson.isWellFormed()||
+        sha(v.payloadJson)!==g.payloadHash)return
+      const payload=JSON.parse(v.payloadJson)
+      if(JSON.stringify(payload)!==v.payloadJson)return
+      a.input={requestId:g.requestId,payload}
+      const r=await model.run(owner,a.input,c.signal)
+      if(!live(a))return
+      const t=r.status==='completed'?r.text:''
+      // One actual completed model selection, not another task authority.
+      // Never persist text, raw input, context, or a provider credential.
+      if(r.status==='completed'){
+        try{
+          const p=JSON.parse(t)
+          if(exact(p,['kind','goal'])&&['delegate','continue','independent'].includes(p.kind)&&
+            typeof p.goal==='string'&&p.goal.isWellFormed()&&p.goal.trim()&&Buffer.byteLength(p.goal)<=8000)
+            execution={requestId:g.requestId,inputHash:sha(payload.text),goalHash:sha(p.goal)}
+        }catch{}
+      }
+      const reply=JSON.stringify({kind:'root-model-text',nonce:g.nonce,requestId:g.requestId,status:r.status,text:t,
+        proof:mac(secret,['kouwen-root-model-result-v1',g.nonce,g.requestId,r.status,sha(t)])})+'\n'
+      if(Buffer.byteLength(reply)<=CAP)socket.end(reply)
+    }catch{}finally{
+      if(socket&&!socket.destroyed){try{if(!socket.writableEnded)socket.end();await once(socket,'finish',{signal:AbortSignal.timeout(1000)})}catch{}socket.destroy()}
+      c.abort()
+      if(active===a)active=null
+    }
+  }
+  return Object.freeze({
+    poll(){
+      if(!owns()){active?.controller.abort();return}
+      if(active){if(!live(active))active.controller.abort();return}
+      const path=join(root,'root-model.sock'),socketId=ownSocket(path)
+      if(!socketId)return
+      const g=readGrant(root,secret)
+      if(!g||spent.has(g.nonce)||spent.has(g.requestId))return
+      spent.add(g.nonce);spent.add(g.requestId);execution=null
+      active={grant:g,path,socketId,controller:new AbortController(),input:null}
+      void run(active)
+    },
+    claimExecution(request){
+      if(!owns()||!execution||!exact(request,['requestId','inputHash','goalHash'])||
+        execution.requestId!==request.requestId||execution.inputHash!==request.inputHash||execution.goalHash!==request.goalHash)return false
+      execution=null;return true
+    },
+    close(){
+      execution=null;closed=true;active?.controller.abort();model.close()
+      try{if(ownDir(root)===rootId&&ident(lstatSync(readyPath,{bigint:true}))===readyId)unlinkSync(readyPath)}catch{}
+    }
+  })
+}

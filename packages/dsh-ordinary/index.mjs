@@ -6,6 +6,7 @@ import {createConnection} from 'node:net'
 import {createHash,createHmac,randomUUID,timingSafeEqual} from 'node:crypto'
 import {once} from 'node:events'
 import {originalNormalMemoryModule,connectNormalMemory} from './ordinary-memory.mjs'
+import {startIndependentRootModelCarrier} from './root-model-carrier.mjs'
 export const name='kouwen-ordinary'
 export const inject=['appReady','sessionController','workspaceRegistry','agents','tools','agentPresets']
 const F=['nonce','taskId','revision','requestId','goalHash','source','speech','sessionId']
@@ -16,16 +17,20 @@ const equal=(a,b)=>hex(a,64)&&hex(b,64)&&timingSafeEqual(Buffer.from(a,'hex'),Bu
 const exact=(x,keys)=>x!==null&&typeof x==='object'&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k))
 const dir=p=>{try{const s=lstatSync(p);return realpathSync(p)===p&&s.isDirectory()&&s.uid===process.getuid()&&(s.mode&0o777)===0o700}catch{return false}}
 const socketOK=p=>{try{const s=lstatSync(p);return s.isSocket()&&s.uid===process.getuid()&&(s.mode&0o777)===0o600}catch{return false}}
+const rootExecutionValid=r=>exact(r,['requestId','inputHash'])&&typeof r.requestId==='string'&&/^[a-f0-9]{24,64}$/.test(r.requestId)&&hex(r.inputHash,64)
 function validInput(g){
   if(g.sessionId!==null&&!(typeof g.sessionId==='string'&&/^session-[a-f0-9]{32}$/.test(g.sessionId)))return false
   if(g.source==='text')return g.speech===null
   const r=g.speech
   return g.source==='voice'&&exact(r,['epoch','ordinal','nonce','requestId','goalHash'])&&
     Number.isSafeInteger(r.epoch)&&r.epoch>=1&&Number.isSafeInteger(r.ordinal)&&r.ordinal>=1&&
-    hex(r.nonce,64)&&hex(r.requestId,24)&&r.goalHash===g.goalHash
+    hex(r.nonce,64)&&hex(r.requestId,24)&&r.goalHash===(g.rootExecution?.inputHash??g.goalHash)
 }
 export function verifyOrdinaryGrant(g,secret){
-  return hex(secret,64)&&exact(g,[...F,'mac'])&&hex(g.nonce,64)&&hex(g.taskId,32)&&g.revision===1&&hex(g.requestId,24)&&hex(g.goalHash,64)&&validInput(g)&&equal(g.mac,mac(secret,['kouwen-ordinary-grant-v1',...F.map(k=>g[k])]))?g:null
+  const delegated=exact(g,[...F,'rootExecution','mac'])
+  const fields=delegated?[...F,'rootExecution']:F
+  const domain=delegated?'kouwen-ordinary-root-execution-v1':'kouwen-ordinary-grant-v1'
+  return hex(secret,64)&&exact(g,[...fields,'mac'])&&(!delegated||rootExecutionValid(g.rootExecution))&&hex(g.nonce,64)&&hex(g.taskId,32)&&g.revision===1&&hex(g.requestId,24)&&hex(g.goalHash,64)&&validInput(g)&&equal(g.mac,mac(secret,[domain,...fields.map(k=>g[k])]))?g:null
 }
 function readGrant(root,secret){
   let fd
@@ -194,7 +199,8 @@ export function apply(ctx,config={}){
   const workspace=explicitWorkspace??join(data,'kouwen','desktop-text-workspace')
   const workspaceCurrent=()=>explicitWorkspace!==undefined?selectedWorkspace(workspace,identity):dir(workspace)
   if(!dir(root)||!workspaceCurrent()||!presetValid(preset)||explicitWorkspace===undefined&&readdirSync(workspace).length!==0)return
-  let timer=null,stopped=false,active=null,speech=null,taskCanHear=false,memory=null,lastContinuation=null
+  let timer=null,stopped=false,active=null,speech=null,taskCanHear=false,memory=null,lastContinuation=null,rootModel=null
+  const rootRequested=process.env.DSH_KOUWEN_ROOT_MODEL==='1';delete process.env.DSH_KOUWEN_ROOT_MODEL
   const audioEnabled=process.env.DSH_KOUWEN_ORDINARY_VOICE==='1'
   delete process.env.DSH_KOUWEN_ORDINARY_VOICE
   const memoryRequested=process.env.DSH_KOUWEN_ORDINARY_MEMORY==='1';delete process.env.DSH_KOUWEN_ORDINARY_MEMORY
@@ -236,15 +242,16 @@ export function apply(ctx,config={}){
       const v=await read
       if(!exact(v,['kind','nonce','taskId','revision','requestId','goal'])||v.kind!=='ordinary-goal'||F.slice(0,4).some(k=>v[k]!==g[k])||typeof v.goal!=='string'||!v.goal.trim()||v.goal.trim()!==v.goal||sha(v.goal)!==g.goalHash||Buffer.byteLength(v.goal)>8000)throw Error()
       socket.on('data',()=>c.abort())
+      if(g.rootExecution&&!rootModel?.claimExecution({...g.rootExecution,goalHash:g.goalHash}))throw Error('root proposal not current')
       if(g.source==='voice'){
         // The authenticated ordinary task has already passed Python's exact
         // current local receipt fence. Only this same provider receipt can
         // allow the real official task; never rerun ASR.
         if(!speech)throw Error('ordinary speech unavailable')
         const end=performance.now()+2000
-        let claimed=speech.claim(g.speech,g.goalHash)
+        let claimed=speech.claim(g.speech,g.rootExecution?.inputHash??g.goalHash)
         while(claimed===null&&!c.signal.aborted&&!stopped&&performance.now()<end){
-          await new Promise(r=>setTimeout(r,20));claimed=speech.claim(g.speech,g.goalHash)
+          await new Promise(r=>setTimeout(r,20));claimed=speech.claim(g.speech,g.rootExecution?.inputHash??g.goalHash)
         }
         if(claimed!==true||c.signal.aborted||stopped)throw Error('ordinary speech not current')
       }
@@ -270,6 +277,7 @@ export function apply(ctx,config={}){
     }
   }
   function poll(){
+    rootModel?.poll()
     if(stopped||!dir(root)||!workspaceCurrent())return
     if(active){if(taskCanHear)speech?.poll();return}
     // A signed ordinary task waiting on its listening socket takes
@@ -301,6 +309,7 @@ export function apply(ctx,config={}){
         proof:mac(secret,['kouwen-ordinary-memory-ready-v1',basename(root),memoryReady])}),{flag:'wx',mode:0o600})}catch{}
     }
     try{writeFileSync(join(root,'ordinary-ready.json'),JSON.stringify({kind:'ordinary-ready',proof:mac(secret,['kouwen-ordinary-ready-v1',basename(root)])}),{flag:'wx',mode:0o600})}catch{return}
+    if(rootRequested)rootModel=startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent()})
     timer=setInterval(poll,100);poll()
     // Source checkout has no extra installed files; the deterministic
     // package copies the exact shared original companion speech modules.
@@ -311,5 +320,5 @@ export function apply(ctx,config={}){
     }).catch(()=>{}) // No verified native speech row means voice stays unavailable.
   }
   const stopReady=ctx.appReady.onReady(()=>void start())
-  ctx.effect(()=>()=>{stopped=true;clearInterval(timer);active?.abort();speech?.close();stopReady?.();void memory?.close();for(const a of owned.values())retire(a);for(const file of ["ordinary-ready.json","ordinary-memory-ready.json"])try{unlinkSync(join(root,file))}catch{}})
+  ctx.effect(()=>()=>{stopped=true;clearInterval(timer);active?.abort();speech?.close();rootModel?.close();stopReady?.();void memory?.close();for(const a of owned.values())retire(a);for(const file of ["ordinary-ready.json","ordinary-memory-ready.json"])try{unlinkSync(join(root,file))}catch{}})
 }

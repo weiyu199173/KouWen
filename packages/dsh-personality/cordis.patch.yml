@@ -1,0 +1,5 @@
+# Official settings form and scoped companion presentation only.
+- insert:
+    - id: kouwen-personality
+      name: '@kouwen/dsh-personality'
+      config: {}

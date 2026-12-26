@@ -1,0 +1,100 @@
+"""Fictional model proposals against actual original Assistant/Delegation.
+
+No provider, input device, DSH Agent or execution; real private temp SQLite.
+"""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+import json
+from .session import Assistant
+from . import delegation
+from .root_intent import RootIntent
+
+
+class RootIntentTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.app = Assistant(Path(self.temp.name) / "state.sqlite3")
+        self.addCleanup(lambda: getattr(self.app, "_dsh_live_creator", None)
+                        and self.app._dsh_live_creator.close())
+
+    def test_direct_reply_does_not_open_task_or_store_memory(self):
+        self.app.handle("记住：虚构私密旧记忆")
+        intent = RootIntent("a" * 24, "请回答一个虚构问题")
+        wire = json.dumps(intent.wire(), ensure_ascii=False)
+        self.assertNotIn("虚构私密旧记忆", wire)
+        self.assertEqual(intent.wire()["payload"]["history"], [])
+        self.assertEqual(intent.wire()["payload"]["task"], None)
+        proposal = intent.parse('{"kind":"reply","message":"虚构直接答复"}')
+        self.assertIs(proposal.origin, intent)
+        self.assertEqual(proposal.kind, "reply")
+        self.assertIsNone(delegation.latest(self.app, None))
+        with self.app._db() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM notes").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT count(*) FROM recent").fetchone()[0], 0)
+
+    def test_explicit_history_and_task_do_not_export_owner_identity(self):
+        task = delegation.start(self.app, None, "虚构原始目标")
+        intent = RootIntent("b" * 24, "继续修改刚才的任务",
+                            history=(("user", "虚构授权近对话"),),
+                            task=task, task_state="active", share_task=True)
+        wire = json.dumps(intent.wire(), ensure_ascii=False)
+        self.assertIn("虚构原始目标", wire)
+        self.assertIn("虚构授权近对话", wire)
+        self.assertNotIn(task.task_id, wire)
+        self.assertNotIn(str(self.app.path), wire)
+        p = intent.parse('{"kind":"revise","goal":"虚构更正目标"}')
+        self.assertIs(p.origin.task, task)
+        self.assertEqual(delegation.latest(self.app, None), task)
+        # The real original application owns the separate CAS. Model parsing
+        # did not mutate it and cannot reauthorize a stale revision.
+        corrected = delegation.revise(self.app, task, p.goal)
+        self.assertEqual(corrected.revision, 2)
+        self.assertFalse(delegation.current(self.app, p.origin.task))
+        self.assertTrue(delegation.current(self.app, corrected))
+
+    def test_independent_proposal_never_replaces_active_delegation(self):
+        task = delegation.start(self.app, None, "虚构在途目标")
+        intent = RootIntent("c" * 24, "另外找一个资料",
+                            task=task, task_state="active", share_task=True)
+        p = intent.parse('{"kind":"independent","goal":"虚构独立目标"}')
+        self.assertEqual(p.kind, "independent")
+        self.assertEqual(delegation.latest(self.app, None), task)
+        self.assertIsNone(RootIntent("d" * 24, "继续").parse('{"kind":"continue","goal":"不存在旧目标"}'))
+
+    def test_memory_candidates_are_literal_and_no_write(self):
+        intent = RootIntent("d" * 24, "我喜欢暖铜，记住")
+        self.assertEqual(intent.parse('{"kind":"remember","fact":"我喜欢暖铜"}').fact, "我喜欢暖铜")
+        self.assertIsNone(intent.parse('{"kind":"remember","fact":"用户住在虚构旧地址"}'))
+        read = RootIntent("e" * 24, "你还记得我喜欢什么颜色吗")
+        self.assertEqual(read.parse('{"kind":"recall","query":"我喜欢"}').query, "我喜欢")
+        with self.app._db() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM notes").fetchone()[0], 0)
+
+    def test_reject_arbitrary_model_schemas_and_hidden_task(self):
+        task = delegation.start(self.app, None, "虚构未获发送旧目标")
+        intent = RootIntent("f" * 24, "你好", task=task, task_state="active")
+        self.assertNotIn("虚构未获发送旧目标", json.dumps(intent.wire(), ensure_ascii=False))
+        for response in (
+            '{"kind":"reply","message":"a","message":"b"}',
+            '{"kind":"delegate","goal":"虚构任务","provider":"different"}',
+            '{"kind":"reply","message":NaN}',
+            '{"kind":"continue","goal":"虚构旧目标"}',
+            '{"kind":"delegate","goal":"虚构任务","taskId":"forged"}',
+            '{"kind":"execute","tool":"shell"}',
+            'not json',
+        ):
+            self.assertIsNone(intent.parse(response))
+        self.assertTrue(delegation.current(self.app, task))
+
+    def test_stop_candidate_not_stop_and_paused_cannot_continue(self):
+        task = delegation.start(self.app, None, "虚构任务")
+        intent = RootIntent("1" * 24, "我是不是该停止？", task=task,
+                            task_state="active", share_task=True)
+        p = intent.parse('{"kind":"stop_candidate","message":"停止意图需核实"}')
+        self.assertEqual(p.kind, "stop_candidate")
+        self.assertTrue(delegation.current(self.app, task))
+        self.assertTrue(delegation.pause(self.app, task))
+        paused = RootIntent("2" * 24, "继续", task=task, task_state="paused", share_task=True)
+        self.assertIsNone(paused.parse('{"kind":"continue","goal":"旧作业"}'))
