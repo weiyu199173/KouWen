@@ -51,6 +51,32 @@ class OrdinaryVoiceReceipt:
 
 
 @dataclass(frozen=True,eq=False,slots=True,repr=False)
+class OriginalVoiceIntentReceipt:
+    """Authenticated original complete-intent judgment, not a VAD final."""
+    controller:object=field(repr=False)
+    source:object=field(repr=False)
+    token:object=field(repr=False)
+    generation:int
+    epoch:int
+    ordinal:int
+    nonce:str=field(repr=False)
+    request_id:str=field(repr=False)
+    goal_hash:str=field(repr=False)
+    text:str=field(repr=False)
+    decision:object=field(repr=False)
+    @property
+    def link(self):return self.controller.link
+    @property
+    def reference(self):
+        return dict(epoch=self.generation*2**20+self.epoch,ordinal=self.ordinal,
+                    nonce=self.nonce,requestId=self.request_id,goalHash=self.goal_hash)
+    def current(self):return self.controller.provisional_current(self)
+    def claim(self):return self.controller.claim_provisional(self)
+    @property
+    def admission(self):return self.controller.provisional_admission(self)
+
+
+@dataclass(frozen=True,eq=False,slots=True,repr=False)
 class _OrdinaryPreview:
     source:object
     job:object
@@ -61,12 +87,13 @@ class _OrdinaryPreview:
 
 
 class OrdinaryVoiceController:
-    def __init__(self,link,*,submit_voice,owner_current,native_consent=None,click_to_authorize=False,original_freefall_asr=False,original_freefall_early="auto"):
+    def __init__(self,link,*,submit_voice,owner_current,native_consent=None,click_to_authorize=False,original_freefall_asr=False,original_freefall_early="auto",submit_provisional=None,finish_provisional=None):
         # Production native click mode configures availability only. A private
         # native activation (never /api/command) grants the current capture.
         # The older explicit-consent fixture lane remains unchanged.
         if (type(link) is not OfficialOrdinaryLink or not all(map(callable,(submit_voice,owner_current)))
                 or type(click_to_authorize) is not bool or type(original_freefall_asr) is not bool
+                or any(x is not None for x in (submit_provisional,finish_provisional)) and (original_freefall_early!="on" or not all(map(callable,(submit_provisional,finish_provisional))))
                 or original_freefall_early not in ("auto","on","off") or not original_freefall_asr and original_freefall_early!="auto"
                 or (native_consent is not None if click_to_authorize else not callable(native_consent))):
             raise ValueError("actual ordinary pairing and trusted permission required")
@@ -74,6 +101,8 @@ class OrdinaryVoiceController:
         self._original_freefall_asr=original_freefall_asr
         self._original_freefall_early=original_freefall_early
         self._original_worker=None
+        self._submit_provisional=submit_provisional;self._finish_provisional=finish_provisional
+        self._intent_receipt=None;self._intent_claimed=False;self._intent_final=None;self._intent_status=None
         if original_freefall_asr:
             # This entry is selected only after the launcher's explicit
             # original source/dependency verification. No fallback to the
@@ -251,12 +280,14 @@ class OrdinaryVoiceController:
                     on_retire=lambda *args:self._retired(source))
                 self._source,self._lease=source,lease
                 self._stage="starting";self._revision+=1;self._receipt=None;self._claimed=False;self._deferred_receipt=None
+                self._intent_receipt=None;self._intent_claimed=False;self._intent_final=None;self._intent_status=None
                 self._speech_progress="listening";self._speech_issue=None;self._wire_stage=None
                 self._preview_result=self._preview_job=None
             else:
                 if self._lease is None or self._lease.is_set():return False
                 self._lease.revoke(self._owner);self._stage="off";self._revision+=1
                 source=old;self._receipt=None;self._deferred_receipt=None;self._preview_result=self._preview_job=None
+                self._intent_receipt=None;self._intent_claimed=False;self._intent_final=None;self._intent_status=None
         if enabled:
             if source.start(authorized=True,seconds=None) is not None:return True
             source.stop();return False
@@ -285,15 +316,76 @@ class OrdinaryVoiceController:
         if not valid() or lease is None or not 0<=epoch<2**20:return False
         if first:
             self._cancel_original_worker()
+            intent={}
+            if self._submit_provisional is not None:
+                from .freefall_speech_intent import decide_original_spoken_intent
+                intent=dict(intent_current=lambda:valid() and source.ordinary_original_unsealed_current(ordinal,epoch),
+                    decide_intent=lambda g,raw,clean,current:decide_original_spoken_intent(self.link,g,raw,clean,current),
+                    admit_intent=lambda proof:self._admit_original_intent(source,lease,ordinal,epoch,proof))
             worker=OriginalEarlyActor(source,ordinal,epoch,lease.generation*2**20+epoch,
                 current=valid,exchange=self._exchange,
-                observe=lambda stage:self._set_wire(source,stage) if valid() else None)
+                observe=lambda stage:self._set_wire(source,stage) if valid() else None,**intent)
             with self._lock:
                 if self._source is not source or self._lease is not lease or lease.is_set():
                     worker.cancel();return False
                 self._original_worker=worker
         if worker is None or worker.source is not source or worker.ordinal!=ordinal or worker.epoch!=epoch:return False
         return worker.feed(chunks)
+
+    def _admit_original_intent(self,source,lease,ordinal,epoch,proof):
+        from .freefall_voice_intent import OriginalIntentProof
+        from .freefall_speech_intent import OriginalSpeechIntentDecision
+        if (type(proof) is not OriginalIntentProof or type(proof.decision) is not OriginalSpeechIntentDecision
+                or self._submit_provisional is None or not source.ordinary_original_unsealed_current(ordinal,epoch)):
+            return None
+        g=proof.grant;goal=hashlib.sha256(proof.raw.encode()).hexdigest()
+        if (g.get("epoch")!=lease.generation*2**20+epoch or g.get("ordinal")!=ordinal
+                or proof.decision.raw_text_hash!=goal or proof.decision.cleaned_text_hash!=hashlib.sha256(proof.cleaned.encode()).hexdigest()
+                or proof.decision.audio_hash!=g.get("audioHash") or proof.decision.epoch!=g["epoch"]
+                or proof.decision.ordinal!=ordinal):return None
+        r=OriginalVoiceIntentReceipt(self,source,source._token,lease.generation,epoch,ordinal,
+            g["nonce"],g["requestId"],goal,proof.raw,proof.decision)
+        with self._lock:
+            if (self._source is not source or self._lease is not lease or lease.is_set() or self._self_output is not None
+                    or self._intent_receipt is not None):return None
+            self._intent_receipt=r;self._intent_claimed=False;self._intent_status=None
+        accepted=False
+        try:accepted=self._submit_provisional(r) is True
+        except Exception:pass
+        with self._lock:
+            if self._intent_receipt is r:
+                if not self._intent_claimed:
+                    # Explicit refusal before one-use claim: the exact full
+                    # final may still take its original regular Root route.
+                    self._intent_receipt=None;self._intent_status=None
+                else:
+                    # Claim may have crossed the original Host acceptance
+                    # boundary. Unknown is never a new task permission; the
+                    # eventual full seal must reconcile this exact identity.
+                    self._intent_status="accepted" if accepted else "unknown"
+                    return r
+        return None
+
+    def provisional_admission(self,r):
+        with self._lock:return self._intent_status if self._intent_receipt is r else None
+
+    def provisional_current(self,r):
+        with self._lock:
+            same=(type(r) is OriginalVoiceIntentReceipt and r is self._intent_receipt and not self._closed
+                  and self._self_output is None and self._lease is not None and not self._lease.is_set())
+        return same and r.source.ordinary_original_current(r.ordinal,r.epoch) and self._pair_current()
+
+    def claim_provisional(self,r):
+        if type(r) is not OriginalVoiceIntentReceipt or not self._pair_current():return False
+        # Atomic with the original VAD final's state transition. No exact
+        # pre-seal claim can be minted after the reader commits the seal.
+        with r.source._cond:
+            if not r.source.ordinary_original_unsealed_current(r.ordinal,r.epoch):return False
+            with self._lock:
+                if (r is not self._intent_receipt or self._intent_claimed or self._self_output is not None
+                        or self._closed or self._source is not r.source or self._lease is None
+                        or self._lease.generation!=r.generation or self._lease.is_set()):return False
+                self._intent_claimed=True;return True
 
     def _onset(self,source):
         if not self._source_selected(source):return False
@@ -305,6 +397,7 @@ class OrdinaryVoiceController:
             # Already accepted ordinary Host tasks own their separate Stop.
             self._receipt=None;self._claimed=False;self._preview_result=self._preview_job=None
             self._deferred_receipt=None
+            self._intent_receipt=None;self._intent_claimed=False;self._intent_final=None;self._intent_status=None
             self._speech_progress="listening";self._speech_issue=None;self._wire_stage=None
             return True
 
@@ -326,6 +419,7 @@ class OrdinaryVoiceController:
             if self._source is not source:return
             if self._lease is not None:self._lease.revoke(self._owner)
             self._receipt=None;self._deferred_receipt=None;self._preview_result=self._preview_job=None
+            self._intent_receipt=None;self._intent_claimed=False;self._intent_final=None;self._intent_status=None
             if self._stage!="off":self._stage="off";self._revision+=1
         self._cancel_original_worker(source);self._close_transport();self._clear_seal()
 
@@ -431,6 +525,10 @@ class OrdinaryVoiceController:
                     result=worker.finish(job,valid)
                     if result is None or result.final_frames!=frames or result.final_hash!=digest:return None
                     g,text=result.grant,result.text
+                    if result.provisional is not None:
+                        with self._lock:
+                            if result.provisional is not self._intent_receipt or not self._intent_claimed:return None
+                            self._intent_final=(job,result.provisional)
                     if result.early:
                         preview=_OrdinaryPreview(source,job,result.sent_hash,True,g,text)
                         if not self._write_preview_seal(preview,valid,original_final=result):return None
@@ -486,8 +584,18 @@ class OrdinaryVoiceController:
     def _final(self,source,r):
         if type(r) is not OrdinaryVoiceReceipt or r.source is not source or not r.current():return False
         # Original Host admission callback, not a renderer/typed command.
-        with self._lock:self._deferred_receipt=r
-        outcome=self._submit(r)
+        with self._lock:
+            self._deferred_receipt=r
+            pending=self._intent_final
+            intent=(pending[1] if pending is not None and pending[0].ordinal==r.ordinal and pending[0].epoch==r.epoch
+                and pending[1] is self._intent_receipt and self._intent_claimed else None)
+        if intent is not None:
+            # Exact original already-admitted partial Task has precedence:
+            # final input reconciles that Task, not an unrelated new submit.
+            outcome=self._finish_provisional(r,intent)
+            with self._lock:
+                if outcome is not ORDINARY_FINAL_DEFERRED and self._intent_receipt is intent:self._intent_receipt=None;self._intent_claimed=False;self._intent_final=None;self._intent_status=None
+        else:outcome=self._submit(r)
         with self._lock:
             if self._source is source and self._receipt is r:
                 if outcome is ORDINARY_FINAL_DEFERRED:
@@ -505,6 +613,8 @@ class OrdinaryVoiceController:
             if (getattr(self,"_deferred_receipt",None) is not r or self._receipt is not r
                     or self._source is not r.source or self._lease is None or self._lease.is_set()):return False
             self._deferred_receipt=None
+            if self._intent_final is not None and self._intent_final[0].ordinal==r.ordinal and self._intent_final[0].epoch==r.epoch:
+                self._intent_receipt=None;self._intent_claimed=False;self._intent_final=None;self._intent_status=None
             self._speech_progress="listening"
             if accepted is not True:self._speech_issue="host_unaccepted"
         if accepted is True:r.source.ordinary_deferred_accepted(r.token,r.ordinal,r.epoch)
@@ -580,6 +690,7 @@ class OrdinaryVoiceController:
             live=source is not None and lease is not None and not lease.is_set()
             self._self_output=(gate,source if live else None,lease if live else None)
             self._receipt=None;self._claimed=False;self._deferred_receipt=None
+            self._intent_receipt=None;self._intent_claimed=False;self._intent_final=None;self._intent_status=None
             self._preview_result=self._preview_job=None
             self._speech_progress="listening";self._speech_issue=None;self._wire_stage=None
             old_sockets=(self._listener,self._peer)
@@ -627,6 +738,7 @@ class OrdinaryVoiceController:
         with self._lock:
             source,lease=self._source,self._lease
             self._receipt=None;self._claimed=False;self._deferred_receipt=None;self._preview_result=self._preview_job=None
+            self._intent_receipt=None;self._intent_claimed=False;self._intent_final=None;self._intent_status=None
             keep=(preserve_dialogue is True and not self._closed and source is not None and
                   lease is not None and not lease.is_set())
             old_sockets=(self._listener,self._peer)
@@ -660,6 +772,7 @@ class OrdinaryVoiceController:
             self._closed=True;self._self_output=None;source,lease=self._source,self._lease
             if lease is not None:lease.revoke(self._owner)
             self._receipt=None;self._deferred_receipt=None;self._preview_result=self._preview_job=None
+            self._intent_receipt=None;self._intent_claimed=False;self._intent_final=None;self._intent_status=None
         self._cancel_original_worker();self._close_transport();self._clear_seal()
         if source is not None:source.stop()
         return True

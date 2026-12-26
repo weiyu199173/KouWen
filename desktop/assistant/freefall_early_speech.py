@@ -31,11 +31,15 @@ class OriginalEarlyReceipt:
     final_frames:int
     final_hash:str
     early:bool
+    provisional:object|None=field(default=None,repr=False)
 
 class OriginalEarlyActor:
-    def __init__(self,source,ordinal,epoch,scope,*,current,exchange,observe):
+    def __init__(self,source,ordinal,epoch,scope,*,current,exchange,observe,intent_current=None,decide_intent=None,admit_intent=None):
         self.source=source;self.ordinal=ordinal;self.epoch=epoch;self.scope=scope
         self._current=current;self._exchange=exchange;self._observe=observe
+        if any(x is not None for x in (intent_current,decide_intent,admit_intent)) and not all(map(callable,(intent_current,decide_intent,admit_intent))):
+            raise ValueError('exact original voice intent boundary required')
+        self._intent_current=intent_current;self._decide_intent=decide_intent;self._admit_intent=admit_intent
         self._queue=queue.Queue(maxsize=_MAX+4);self._cancel=threading.Event();self._done=threading.Event()
         self._lock=threading.Lock();self._final_lock=threading.Lock()
         self._final=None;self._final_current=None;self._u=None;self._result=None
@@ -153,14 +157,23 @@ class OriginalEarlyActor:
         server=ThreadingHTTPServer(('127.0.0.1',0),Endpoint)
         server.daemon_threads=True;server.block_on_close=False
         thread=threading.Thread(target=lambda:server.serve_forever(poll_interval=.05),name='kw-original-early-loopback',daemon=True)
-        started=False
+        started=False;intents=None
         try:
             if not self.live():return None
             thread.start();started=True
             cfg=Config(stt='deepseek:asr',stt_early='on')
             stt=DeepSeekTranscription(bearer,f'http://127.0.0.1:{server.server_port}')
+            def after_attempt(pcm,rate,digest,raw):
+                if intents is not None:intents.after(pcm,rate,digest,raw)
             u=FreefallSharedUtterance(cfg,self.source,_RATE,current=self.live,
-                    seal_current=lambda:_yes(self._final_current),original_stt=stt,before_attempt=self._register)
+                    seal_current=lambda:_yes(self._final_current),original_stt=stt,before_attempt=self._register,
+                    after_attempt=after_attempt if self._decide_intent is not None else None)
+            if self._decide_intent is not None:
+                from .freefall_voice_intent import OriginalVoiceIntent
+                def lookup(digest):
+                    with self._lock:return self._replies.get(digest)
+                intents=OriginalVoiceIntent(u._stt,current=lambda:self.live() and _yes(self._intent_current),
+                    lookup=lookup,decide=self._decide_intent,admit=self._admit_intent,stop=self._cancel)
             self._u=u
             while self.live():
                 try:item=self._queue.get_nowait()
@@ -170,9 +183,11 @@ class OriginalEarlyActor:
                 for chunk in item:
                     if not self.live():return None
                     self._received.update(chunk);self._frames+=1;u.feed(chunk)
+                    if intents is not None:intents.feed(u)
                     # Give the original EarlyTranscriber actual async
                     # scheduling opportunities even with a burst of PCM.
                     await asyncio.sleep(0)
+            provisional=await intents.finish() if intents is not None else None
             job=self._final
             if (not self.live() or job is None or not _yes(self._final_current)
                     or self._frames*_FRAME!=len(job.pcm)
@@ -185,15 +200,16 @@ class OriginalEarlyActor:
             if reply is None:return None
             g,text,frames,early=reply
             if (r.provider_text!=text or r.provider_text_hash!=hashlib.sha256(text.encode()).hexdigest()
-                    or r.early_used!=early or not 1<=frames<=self._frames
+                    or r.early_used and not early or not 1<=frames<=self._frames
                     or hashlib.sha256(pcm_to_wav(job.pcm[:frames*_FRAME],_RATE)).hexdigest()!=r.sent_wave_hash):
                 return None
             # The original take() (not our own silence guess) confirmed that
             # only quiet followed the exact early prefix. Final fallback may
             # be a real distinct continued waveform, never the same attempt.
-            if not early and r.sent_wave_hash!=full_hash:return None
-            return OriginalEarlyReceipt(g,text,frames,r.sent_wave_hash,self._frames,full_hash,early)
+            if (not early or not r.early_used) and r.sent_wave_hash!=full_hash:return None
+            return OriginalEarlyReceipt(g,text,frames,r.sent_wave_hash,self._frames,full_hash,early,provisional)
         finally:
+            if intents is not None:await intents.finish()
             self._u=None
             await aclose_all()
             if started:server.shutdown()

@@ -35,20 +35,28 @@ class SharedSpeechTranscript:
 class _CurrentSTT:
     """Original configured provider, with current capture and duplicate fence."""
     def __init__(self,owner,original):
-        self.owner=owner;self.original=original;self.name=original.name
+        self.owner=owner;self.original=original;self.name=original.name;self._serial=asyncio.Lock();self._results={}
     async def transcribe(self,pcm,rate):
         from freefall.audio.stt import pcm_to_wav
         o=self.owner;o._live()
         if rate!=o.rate or type(pcm) is not bytes or not pcm or len(pcm)%2:
             raise ValueError('invalid native PCM')
         h=hashlib.sha256(pcm_to_wav(pcm,rate)).hexdigest()
-        if o.paid_route and h in o._attempted:raise SpeechUnconfirmed('same audio attempt not repeated')
-        o._attempted.add(h);o.attempts+=1
-        if o._before_attempt is not None:o._before_attempt(pcm,rate,asyncio.current_task() is not o._seal_task)
-        text=await self.original.transcribe(pcm,rate);o._live()
-        if type(text) is not str:raise SpeechUnconfirmed('original STT returned no verified text')
-        o._last_sent_hash=h
-        return text
+        async with self._serial:
+            o._live()
+            speculative=asyncio.current_task() is not o._seal_task
+            if o.paid_route and h in o._attempted:
+                if h not in self._results:raise SpeechUnconfirmed('same audio attempt not repeated')
+                text=self._results[h]
+            else:
+                o._attempted.add(h);o.attempts+=1
+                if o._before_attempt is not None:o._before_attempt(pcm,rate,speculative)
+                text=await self.original.transcribe(pcm,rate);o._live()
+                if type(text) is not str:raise SpeechUnconfirmed('original STT returned no verified text')
+                self._results[h]=text
+            o._last_sent_hash=h
+            if speculative and o._after_attempt is not None:o._after_attempt(pcm,rate,h,text)
+            return text
 
 
 class FreefallSharedUtterance:
@@ -60,15 +68,15 @@ class FreefallSharedUtterance:
     waveform is automatically uploaded again. There is no ASR on unsealed
     input except Freefall's explicitly enabled early-preview path.
     """
-    def __init__(self,config,source,rate,*,current,seal_current,original_stt=None,before_attempt=None):
+    def __init__(self,config,source,rate,*,current,seal_current,original_stt=None,before_attempt=None,after_attempt=None):
         from freefall.config import Config
         from freefall.audio.stt import DeepSeekTranscription,make_stt,voice_stays_local
         from freefall.audio.early import early_enabled,EarlyTranscriber
         from freefall.server.session import MAX_TALK_S
         if type(config) is not Config or source is None or type(rate) is not int or rate<=0 or not all(map(callable,(current,seal_current))):
             raise ValueError('exact original native source and Freefall config required')
-        if before_attempt is not None and not callable(before_attempt):raise ValueError("invalid native speech attempt owner")
-        self._before_attempt=before_attempt
+        if any(x is not None and not callable(x) for x in (before_attempt,after_attempt)):raise ValueError("invalid native speech attempt owner")
+        self._before_attempt=before_attempt;self._after_attempt=after_attempt
         self._loop=asyncio.get_running_loop()
         self.config=config;self.source=source;self.rate=rate
         self.current=current;self.seal_current=seal_current
@@ -111,6 +119,19 @@ class FreefallSharedUtterance:
             return
         self._audio.extend(chunk)
         if self._early is not None:self._early.feed(chunk,self._audio)
+
+    async def preview(self):
+        """The original VoicePipeline's growing PCM partial, not a final.
+        
+        Only the exact actor may call this for its opt-in original partial
+        path. The already attempted waveform is never bought again.
+        """
+        from freefall.audio.utterance import heard_speech
+        self._actor();self._live()
+        if self._sealed or self._overflow:return None
+        pcm=bytes(self._audio)
+        if not pcm or not heard_speech(pcm,self.rate):return None
+        return await self._stt.transcribe(pcm,self.rate)
 
     async def seal(self):
         from freefall.audio.stt import AudioTooLong,pcm_to_wav

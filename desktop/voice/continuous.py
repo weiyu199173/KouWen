@@ -1027,6 +1027,12 @@ class ContinuousSpeechSource:
                     and type(job) is _Final and not job.standby and self._awake and self._sealed
                     and self._current_locked(self._token,job.ordinal,job.epoch))
 
+    def ordinary_original_unsealed_current(self,ordinal,epoch):
+        with self._cond:
+            return (not self._sealed and self._ordinary_live is not None and self._ordinary_live.original_segment
+                    and self._ordinary_self_output is None and self._awake
+                    and self._current_locked(self._token,ordinal,epoch))
+
     def ordinary_original_current(self,ordinal,epoch):
         with self._cond:
             return (self._ordinary_live is not None and self._ordinary_live.original_segment

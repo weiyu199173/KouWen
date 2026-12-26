@@ -41,7 +41,7 @@ class ProductionEarly(unittest.TestCase):
         self.stems=[];self.bad=False
         with patch.object(original,'Listener',EarlyListener),patch.object(original,'OrdinaryVoiceController',
               side_effect=lambda *a,**kw:OrdinaryVoiceController(*a,**kw,
-                  original_freefall_asr=True,original_freefall_early='on')):
+                  original_freefall_asr=True,original_freefall_early='on',**getattr(self,'intent_callbacks',{}))):
             self.c,self.d=original.OrdinaryVoiceTest.make(self)
         # The synthetic socket factory looks up the fixture module's
         # Listener at call time; keep only this exact replacement active.
