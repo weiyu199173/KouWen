@@ -619,3 +619,66 @@ test('paired real mode has only the two approved shortcuts, not a second workben
   g.$('pet-tasks').onclick({isTrusted:true});assert.equal(g.$('panel').hidden,false);
   assert.equal(g.$('panel').dataset.petView,'tasks');assert.equal(g.posted.length,0);
 });
+
+const dueState=row=>({phase:'idle',taskId:null,dshTextOnly:true,dshTextReceiver:'deepseek',
+  receiptCurrent:false,officialTextPreview:{available:true},reminder:row,reminderSnoozeAvailable:true});
+const reminderA={id:1,at:1700000000,text:'虚构到点提醒一'},reminderB={id:2,at:1700000001,text:'虚构到点提醒二'};
+const reminderCommand=(kind,row)=>({kind,reminderId:row.id,displayedAt:row.at});
+
+test('paired reminder dismissal awaits exact Host acknowledgement once, not optimistic hide or repeat',async()=>{
+  const f=fixture(source,dueState(reminderA),true);await done();
+  const $=f.$,dismiss=()=>$('dismiss').onclick({isTrusted:true}),snooze=()=>$('snooze-reminder').onclick({isTrusted:true});
+  assert.equal($('panel').hidden,true);assert.equal($('reminder').hidden,false);
+  $('dismiss').onclick({isTrusted:false});assert.equal(f.posted.length,0);
+  dismiss();dismiss();snooze();
+  assert.equal(f.posted.length,1,'one displayed reminder action while awaiting Host');
+  assert.deepEqual(f.posted[0].data,reminderCommand('ack_reminder',reminderA));
+  assert.equal($('dismiss').getAttribute('aria-disabled'),'true');
+  assert.equal($('snooze-reminder').getAttribute('aria-disabled'),'true');
+  assert.equal($('reminder').hidden,false);
+  f.posted[0].resolve(200,{ok:true});await done();
+  assert.match($('reminder-snooze-status').textContent,/本机已确认关闭/);
+  assert.equal($('reminder-text').textContent,reminderA.text);
+  f.render(dueState(reminderA));dismiss();assert.equal(f.posted.length,1);
+  f.render(dueState(reminderB));assert.equal($('reminder-snooze-status').textContent,'');
+  assert.equal($('dismiss').getAttribute('aria-disabled'),'false');
+  dismiss();assert.deepEqual(f.posted[1].data,reminderCommand('ack_reminder',reminderB));
+  f.render(dueState(null));f.posted[1].resolve(200,{ok:true});await done();
+  assert.equal($('reminder').hidden,true);assert.equal($('reminder-snooze-status').textContent,'');
+});
+
+test('paired reminder dismissal distinguishes known rejection from unknown and never blind-repeats unknown',async()=>{
+  const f=fixture(source,dueState(reminderA),true);await done();
+  const $=f.$,dismiss=()=>$('dismiss').onclick({isTrusted:true});
+  dismiss();f.posted[0].resolve(409,{ok:false});await done();
+  assert.match($('reminder-snooze-status').textContent,/未关闭|未能关闭/);
+  assert.equal($('reminder-text').textContent,reminderA.text);
+  assert.equal($('dismiss').getAttribute('aria-disabled'),'false');
+  // A fresh explicit click after a determinate rejection is not automatic.
+  dismiss();assert.equal(f.posted.length,2);f.posted[1].reject(Error('lost receipt'));await done();
+  assert.match($('reminder-snooze-status').textContent,/未(?:能)?确认.*关闭/);
+  assert.equal($('reminder').hidden,false);
+  f.render(dueState(reminderA));dismiss();assert.equal(f.posted.length,2);
+  // Preserve the existing independent ability to choose the other action
+  // after the previous one is no longer in flight; Host still checks CAS.
+  $('snooze-reminder').onclick({isTrusted:true});assert.equal(f.posted.length,3);
+  assert.deepEqual(f.posted[2].data,reminderCommand('snooze_due_reminder',reminderA));
+  f.render(dueState(reminderB));f.posted[2].resolve(409,{ok:false});await done();
+  assert.equal($('reminder-text').textContent,reminderB.text);
+  assert.equal($('reminder-snooze-status').textContent,'');
+});
+
+test('paired reminder in-flight snooze and dismissal mutually exclude, unknown permits explicit different action',async()=>{
+  const f=fixture(source,dueState(reminderA),true);await done();
+  const $=f.$,dismiss=()=>$('dismiss').onclick({isTrusted:true});
+  $('snooze-reminder').onclick({isTrusted:true});dismiss();
+  assert.equal(f.posted.length,1,'snooze pending cannot send dismissal');
+  f.posted[0].reject(Error('offline before admission'));await done();
+  assert.match($('reminder-snooze-status').textContent,/未能确认是否稍后/);
+  dismiss();assert.equal(f.posted.length,2);
+  assert.deepEqual(f.posted[1].data,reminderCommand('ack_reminder',reminderA));
+  f.render(dueState(reminderB));f.posted[1].resolve(409,{ok:false});await done();
+  assert.equal($('reminder-text').textContent,reminderB.text);
+  assert.equal($('reminder-snooze-status').textContent,'');
+  dismiss();assert.equal(f.posted.length,3);
+});
