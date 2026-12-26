@@ -142,6 +142,7 @@
   const sameDsh=(a,b)=>Boolean(a&&b&&a.taskId===b.taskId&&a.revision===b.revision);
   let acceptedDsh=null, readyDsh=null, nativeDshTextOnly=false, nativeDshFixture=false, nativeDshTeam=false, nativeDshVoiceTeam=false;
   let nativeTextFact=null, nativeTextSummary=null, pendingTextBrief=null, nativeTextHigh=0;
+  let officialTaskNavigation=null,taskNavigationAttempt=null;
   const sameTextTurn=(a,b)=>sameDsh(a,b)&&Number.isSafeInteger(a.turn)&&a.turn===b.turn;
   function localTextSummary(text){
     // A current-window label, never task history, a model-generated title,
@@ -577,7 +578,7 @@
   const bubbleTitle=c=>c.status.startsWith('natural-')?
     c.title+(briefGoal(c)?'：'+briefGoal(c):''):briefTitle(c);
   function bubbleSummary(c){
-    if(c.kind==='conversation'||c.kind==='root-work'||c.visualOutcome===true)return c.summary;
+    if(c.kind==='conversation'||c.kind==='root-work'||c.visualOutcome===true||c.ordinaryDshCompletion===true)return c.summary;
     if(c.plainText){
       if(c.status==='text-reply')return c.current&&sameTextTurn(c,plainTextView)?
         plainTextView.preview||'答复已完成。':'答复已完成。';
@@ -684,7 +685,35 @@
   // outside #task-briefs (the native hit-shape query), never a fourth
   // visible card, and is removed synchronously. No history or receipt.
   let nextBriefMeasure=null;
-  const cReadable=c=>c.plainText===true&&c.ordinaryReadable===true&&c.fixed===true;
+  const cReadable=c=>c.plainText===true&&c.ordinaryReadable===true&&c.fixed===true&&!c.ordinaryDshCompletion;
+  const canOpenOfficialTask=c=>Boolean(c?.ordinaryDshCompletion&&c.current&&c.fixed&&hostObservationCurrent&&
+    officialTaskNavigation?.available===true&&sameTextTurn(c,officialTaskNavigation));
+  function openOfficialTask(key,e){
+    // A title is presentation only. Use the original task/turn receipt and
+    // let the actual independently authenticated native Host validate it.
+    if(!e.isTrusted||document.hidden||!document.hasFocus()||taskNavigationAttempt)return;
+    const card=briefModel?.view(performance.now()).visible.find(c=>c.key===key);
+    if(!canOpenOfficialTask(card))return;
+    const witness=taskNavigationAttempt=officialTaskNavigation;
+    const settled=outcome=>{
+      if(taskNavigationAttempt!==witness)return;
+      taskNavigationAttempt=null;
+      if(outcome!=='accepted'&&sameTextTurn(witness,officialTaskNavigation))
+        notice('未确认打开官方会话，请稍后再试。');
+    };
+    if(!command('official_task_open',{taskId:witness.taskId,revision:witness.revision,turn:witness.turn},settled))
+      taskNavigationAttempt=null;
+  }
+  function briefMain(card,key,title,summary){
+    const navigate=canOpenOfficialTask(card), main=document.createElement(!card.plainText||navigate?'button':'div');
+    if(!card.plainText||navigate){
+      main.type='button';
+      main.onclick=e=>{if(navigate)openOfficialTask(key,e);else if(e.isTrusted)inspectCard(key)};
+      if(navigate)main.setAttribute('aria-label','打开官方 DSH 会话：'+card.navigationTitle);
+    }
+    main.className='pet-brief-main';main.append(title,summary);
+    return main;
+  }
   function plainBriefHeight(card,summary,m){
     if(!card.plainText)return m.h;
     const stamp=innerWidth+':'+innerHeight+(m.pinned?':'+m.cap+':'+m.rail:'');
@@ -752,30 +781,25 @@
           const key=c.key,item=document.createElement('article');
           item.className='pet-brief';item.dataset.briefKey=key;item.dataset.fixed=String(c.fixed);
           item.dataset.contentOnly=String(c.plainText===true);
-          const main=document.createElement(c.plainText?'div':'button');
-          if(!c.plainText)main.type='button';
-          main.className='pet-brief-main';
+          item.dataset.officialNavigation=String(canOpenOfficialTask(c));
           const title=document.createElement('strong');title.className='pet-brief-title';
           const summary=document.createElement('span');summary.className='pet-brief-summary';
-          main.append(title,summary);
-          if(!c.plainText)main.onclick=e=>{if(e.isTrusted)inspectCard(key)};
+          const main=briefMain(c,key,title,summary);
           const close=document.createElement('button');close.type='button';close.className='pet-brief-x';
           close.textContent='×';close.setAttribute('aria-label','关闭简报，不取消任务');
-          close.onclick=e=>{if(e.isTrusted){briefModel.dismiss(key,performance.now());paintBriefs()}};
+          close.onclick=e=>{if(e.isTrusted){e.stopPropagation?.();briefModel.dismiss(key,performance.now());paintBriefs()}};
           item.append(main,close);parent.append(item);
           row={item,title,summary,rise:birth,origin:birth,progress:c.progress,fixed:c.fixed,h:tall(c),stamp};
           briefNodes.set(key,row);structural=true;
         }
-        const contentOnly=String(c.plainText===true);
-        if(row.item.dataset.contentOnly!==contentOnly){
+        const contentOnly=String(c.plainText===true),navigate=String(canOpenOfficialTask(c));
+        if(row.item.dataset.contentOnly!==contentOnly||row.item.dataset.officialNavigation!==navigate){
           // A real action receipt can replace its original scope summary in
           // the same slot. Keep the article and the exact X; retire the old
           // details button when the current content-only result is shown.
-          const main=document.createElement(c.plainText?'div':'button');
-          if(!c.plainText){main.type='button';main.onclick=e=>{if(e.isTrusted)inspectCard(c.key)}}
-          main.className='pet-brief-main';main.append(row.title,row.summary);
+          const main=briefMain(c,c.key,row.title,row.summary);
           const close=row.item.children[1];row.item.replaceChildren(main,close);
-          row.item.dataset.contentOnly=contentOnly;row.h=tall(c);structural=true;
+          row.item.dataset.contentOnly=contentOnly;row.item.dataset.officialNavigation=navigate;row.h=tall(c);structural=true;
         }
         if(row.fixed!==c.fixed){
           // The same node is now a real fixed observation. Preserve its
@@ -793,6 +817,10 @@
             main.setAttribute('tabindex','0');main.setAttribute('aria-label','答复内容，可滚动阅读');
           }
           row.h=tall(c);structural=true;
+        }
+        if(navigate==='true'){
+          const main=row.item.children[0],label='打开官方 DSH 会话：'+c.navigationTitle;
+          if(main.getAttribute('aria-label')!==label)main.setAttribute('aria-label',label);
         }
         const label=c.plainText?'':bubbleTitle(c),summary=bubbleSummary(c);
         if(row.title.textContent!==label){row.title.textContent=label;structural=true;}
@@ -973,6 +1001,9 @@
     const fact=window.XukongTaskBriefing.textFact(snapshot);
     nativeTextFact=fact&&fact.turn>=nativeTextHigh?fact:null;
     if(nativeTextFact)nativeTextHigh=nativeTextFact.turn;
+    const nav=window.XukongTaskBriefing.officialTaskNavigationFact(snapshot,nativeTextFact);
+    if(!nav||!sameTextTurn(nav,officialTaskNavigation))taskNavigationAttempt=null;
+    officialTaskNavigation=nav;
     const plainContent=window.XukongTaskBriefing?.plainContentText?.(snapshot)===true;
     const plainWaitingVeto=plainContent&&nativeTextFact?.status==='waiting'&&sameDsh(nativeTextFact,sdkDetailStopVeto);
     if(plainContent&&nativeTextFact?.events&&!plainWaitingVeto){
@@ -1019,6 +1050,7 @@
   }
   function forgetObservation(){
     hostObservationCurrent=false;
+    officialTaskNavigation=taskNavigationAttempt=null;
     if(officialOrdinaryInput)officialOrdinaryInput={available:false,connected:false,voiceAvailable:false};
     if(orbMotionEnabled){orbMotionSnapshot=null;publishOrbMotion();}
     sdkDetailSeen=sdkDetailStopVeto=null;paintSdkProgress(null);
@@ -1459,6 +1491,15 @@
   }
   function render(s) {
     if(!s||typeof s!=='object')return false;
+    // Rendering before the next authenticated observation may veto old
+    // navigation, never enable it. The ordinary poll of the same actual
+    // receipt does not unnecessarily recreate the button or lose focus.
+    if(officialTaskNavigation){
+      const nav=window.XukongTaskBriefing?.officialTaskNavigationFact?.(s);
+      if(!nav||!nav.available||!sameTextTurn(nav,officialTaskNavigation)){
+        officialTaskNavigation=taskNavigationAttempt=null;
+      }
+    }
     syncOfficialAppearance(s.officialAppearance);
     jointPreview=jointFact(s);
     const incomingMemory=checkedMemoryFact(s);

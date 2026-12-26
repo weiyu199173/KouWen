@@ -6,7 +6,7 @@ Host, real native ball, official already-installed plugin and user's official
 configured provider. It never reads a Key or owner cookie. No second DSH.
 Production use is gated behind exact package/route review and user approval.
 """
-import argparse,hashlib,json,os,secrets,stat,subprocess,sys,tempfile,threading,time
+import argparse,hashlib,json,os,re,secrets,stat,subprocess,sys,tempfile,threading,time
 from pathlib import Path
 from desktop.assistant import Assistant
 from desktop.assistant.official_desktop_link import OfficialDesktopLink
@@ -176,6 +176,11 @@ class CompanionHost(Host):
                     and root is self._appearance_data_root):
                 state["officialAppearance"]=appearance
             if type(self.dsh) is OfficialOrdinaryLink:
+                from desktop.assistant.official_ordinary_navigation import view_locked
+                nav=view_locked(self)
+                observed=state.get("dshTextTurn")
+                if nav is not None and type(observed) is dict and observed.get("status")=="reply" and all(nav[k]==observed.get(k) for k in ("taskId","revision","turn")):
+                    state["officialTaskNavigation"]=nav
                 state["officialOrdinaryInput"]={"available":not self._closing and self._local_reply is None and self.dsh.can_accept(),
                     "connected":not self._closing and self.dsh.available(),
                     "voiceAvailable":voice_view is not None and voice_view["available"]}
@@ -199,6 +204,9 @@ class CompanionHost(Host):
         return state
 
     def command(self,payload):
+        if type(payload) is dict and payload.get("kind")=="official_task_open":
+            from desktop.assistant.official_ordinary_navigation import open_current
+            return open_current(self,payload,_open_canonical_workbench)
         if type(payload) is dict and payload=={"kind":"independent_desktop_stop"}:
             with self.lock:return self._independent_root is not None and self._independent_root.stop_desktop_permission_locked()
         if type(payload) is dict and payload.get("kind")=="voice_capture" and self._ordinary_voice is not None:
@@ -656,7 +664,20 @@ def main():
         # Delete only this new randomly named local pairing directory, not
         # official app/profile/workspace. The official app stays available
         # for the user; no whole-process kill on a companion Stop.
+        # Revoke the original ready proof before the new Client's polling
+        # loop can republish its title, then remove only own navigation artifacts.
+        try:
+            ready_file=root/"ordinary-ready.json"
+            st=ready_file.lstat()
+            if stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid() and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o600:ready_file.unlink()
+        except OSError:pass
         for path in root.iterdir():
+            if path.name in ("ordinary-navigation-ready.json","ordinary-navigation-title.json","ordinary-navigation-grant.json") or re.fullmatch(r"ordinary-navigation-result-[0-9a-f]{64}\.json|\.nav-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",path.name):
+                try:
+                    st=path.lstat()
+                    if stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid() and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o600:path.unlink()
+                except OSError:pass
+                continue
             if path.name in ("ordinary-memory-ready.json","ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp","root-model-ready.json","root-model-grant.json","root-model.sock","root-web-ready.json","root-visual-ready.json","root-visual-grant.json","root-visual.sock","root-desktop-visual-ready.json","root-desktop-visual-grant.json","root-desktop-visual.sock","speech-preview.sock","speech-preview-grant.json","speech-preview-grant.tmp","speech-preview-seal.json","speech-preview-status.json","speech-preview-status.tmp") or path.name.startswith("used-"):
                 if not path.is_dir():path.unlink(missing_ok=True)
         try:root.rmdir()

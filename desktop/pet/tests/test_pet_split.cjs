@@ -2239,7 +2239,7 @@ test('resident official ordinary text permits distinct successive explicit input
   f.observe({...plainOfficialState(stages),officialOrdinaryInput:{...ordinary,available:false}});
   f.observe({...plainOfficialState([...stages,'text_formed','reply'],'虚构实际普通答案。'),officialOrdinaryInput:ordinary});
   assert.equal($('small-label').textContent,'待命');
-  assert.equal($('task-briefs').children.find(c=>c.dataset.fixed==='true').children[0].children[1].textContent,'虚构实际普通答案。');
+  assert.equal($('task-briefs').children.find(c=>c.dataset.fixed==='true').children[0].children[1].textContent,'DSH 已完成');
   f.click('summon');f.click('pet-keyboard');
   $('message').value='虚构第二个不同问题';$('message').listeners.input();
   assert.equal($('send').disabled,false);
@@ -2265,7 +2265,7 @@ test('ordinary microphone remains independently available without disabling the 
   f.click('voice');assert.deepEqual({...f.commands.at(-1).detail},{kind:'voice_capture',enabled:false,captureRevision:2});
 });
 
-test('native pinned Three rail fits current literal reply without replacing its X after reflow',()=>{
+test('native pinned Three rail fits current completion card without replacing its X after reflow',()=>{
   const f=fixture(),{$}=f,track=$('task-briefs');
   track.dataset.kwPinnedRail='true';track.dataset.kwPinnedHeight='190';track.dataset.kwPinnedEmpty='false';
   const stages=['accepted','handoff','sdk_received','model_step','text_formed','reply'];
@@ -2417,8 +2417,17 @@ test('ordinary progress is a single slow readable current turn; fixed long liter
   assert.equal(b.children.length,1);
   assert.ok(Number(b.children[0].style.getPropertyValue('--brief-opacity'))>.9);
   const literal='今日天气：晴。\n气温：十二至二十五度。\n风向：西南风三级。\n建议：'+('早晚注意保暖，午后适合散步。'.repeat(6));
-  f.observe({...plainOfficialState([...stages,'text_formed','reply'],literal),officialOrdinaryInput:ordinary});
-  assert.equal(b.children.length,1);const fixed=b.children[0];
+  const completion={...plainOfficialState([...stages,'text_formed','reply'],literal),officialOrdinaryInput:ordinary};
+  f.observe(completion);assert.equal(b.children.length,1);
+  const dsh=b.children[0];assert.equal(dsh.dataset.fixed,'true');assert.equal(dsh.dataset.readableResult,'false');
+  assert.equal(dsh.children[0].children[1].textContent,'DSH 已完成');
+  dsh.children[1].onclick({isTrusted:true});assert.equal(b.children.length,0);
+  // New explicit requirement: DSH uses the Session title; independent
+  // root answers retain the exact long/literal readable result contract.
+  const direct={...nativeMode,dshTextReceiver:'deepseek',independentRoot:true,officialOrdinaryInput:ordinary,
+    phase:'done',taskId:null,receiptCurrent:false,replySource:'local_chat',
+    detail:literal,independentRootReply:{id:'5'.repeat(24),status:'reply'}};
+  f.observe(direct);assert.equal(b.children.length,1);const fixed=b.children[0];
   assert.equal(fixed.dataset.fixed,'true');assert.equal(fixed.dataset.readableResult,'true');
   assert.equal(fixed.children[0].attrs.tabindex,'0');
   assert.equal(fixed.children[0].children[1].textContent,literal);
@@ -2426,8 +2435,7 @@ test('ordinary progress is a single slow readable current turn; fixed long liter
   f.step(45000);assert.equal(b.children[0],fixed);
   assert.equal(f.commands.length,0);
   fixed.children[1].onclick({isTrusted:true});assert.equal(b.children.length,0);
-  f.observe({...plainOfficialState([...stages,'text_formed','reply'],literal),officialOrdinaryInput:ordinary});
-  assert.equal(b.children.length,0);assert.equal(f.commands.length,0);
+  f.observe(direct);assert.equal(b.children.length,0);assert.equal(f.commands.length,0);
 });
 
 
@@ -2483,4 +2491,48 @@ test('ordinary actual desktop operation has its own explicit Stop label',()=>{
  f.observe(s);assert.equal($('stop').hidden,false);assert.equal($('stop').disabled,false);
  assert.equal($('stop').attrs['aria-label'],'停止电脑操作并释放授权');
  f.click('stop');assert.deepEqual({...f.commands[0].detail},{kind:'independent_desktop_stop'});
+});
+
+
+test('ordinary official DSH completion shows only verified Session title and clicks the exact current turn once',()=>{
+ const f=fixture(),{$}=f,b=$('task-briefs'),ordinary={available:true,connected:true,voiceAvailable:true};
+ const stages=['accepted','handoff','sdk_received','model_step','text_formed','reply'];
+ const reply={...plainOfficialState(stages,'这是真实官方完整正文，不应出现在完成胶囊。'),officialOrdinaryInput:ordinary};
+ const meta={taskId:reply.dshTextTurn.taskId,revision:reply.dshTextTurn.revision,turn:reply.dshTextTurn.turn,title:'检查星湾未来天气',available:true};
+ const body=card=>card.children[0].children[1].textContent;
+ f.observe(reply);assert.equal(b.children.length,1);const card=b.children[0],x=card.children[1];
+ assert.equal(body(card),'DSH 已完成');assert.equal(card.children[0].onclick,undefined);
+ f.observe({...reply,officialTaskNavigation:{...meta,available:false}});
+ assert.equal(b.children[0],card);assert.equal(card.children[1],x);assert.equal(body(card),'检查星湾未来天气 · 已完成');
+ assert.equal(card.children[0].onclick,undefined);
+ f.observe({...reply,officialTaskNavigation:meta});
+ assert.equal(b.children[0],card);assert.equal(card.children[1],x);const click=card.children[0].onclick;
+ assert.equal(typeof click,'function');assert.match(card.children[0].attrs['aria-label'],/检查星湾未来天气/);
+ click({isTrusted:false});assert.equal(f.commands.length,0);click({isTrusted:true});click({isTrusted:true});
+ assert.equal(f.commands.length,1);assert.deepEqual({...f.commands[0].detail},{kind:'official_task_open',taskId:meta.taskId,revision:meta.revision,turn:meta.turn});
+ f.commands[0].hostAck('accepted');
+ f.observe({...reply,officialTaskNavigation:{...meta,title:'官方改名后的会话'}});
+ assert.equal(body(card),'官方改名后的会话 · 已完成');assert.match(card.children[0].attrs['aria-label'],/官方改名后的会话/);
+ x.onclick({isTrusted:true});assert.equal(b.children.length,0);click({isTrusted:true});assert.equal(f.commands.length,1);
+ f.observe({...reply,officialTaskNavigation:meta});assert.equal(b.children.length,0);
+});
+test('ordinary DSH title/navigation cannot be invented or rebound from a different or stale receipt; root direct answer stays literal',()=>{
+ const f=fixture(),{$}=f,b=$('task-briefs'),ordinary={available:true,connected:true,voiceAvailable:true};
+ const stages=['accepted','handoff','sdk_received','model_step','text_formed','reply'];
+ const reply={...plainOfficialState(stages,'官方正文'),officialOrdinaryInput:ordinary};
+ const meta={taskId:reply.dshTextTurn.taskId,revision:reply.dshTextTurn.revision,turn:reply.dshTextTurn.turn,title:'官方会话',available:true};
+ for(const hostile of [{...meta,taskId:'9'.repeat(32)},{...meta,revision:meta.revision+1},{...meta,turn:meta.turn+1},{...meta,title:'token 假凭据'}, {...meta,sessionId:'bad-added-identity'}]){
+   f.observe({...reply,officialTaskNavigation:hostile});
+   assert.equal(b.children[0].children[0].children[1].textContent,'DSH 已完成');assert.equal(b.children[0].children[0].onclick,undefined);
+ }
+ f.observe({...reply,officialTaskNavigation:meta});const card=b.children[0],old=card.children[0].onclick;
+ const direct={...nativeMode,dshTextReceiver:'deepseek',independentRoot:true,officialOrdinaryInput:ordinary,
+    phase:'done',taskId:null,receiptCurrent:false,replySource:'local_chat',detail:'独立叩问的原始答复。',
+    independentRootReply:{id:'8'.repeat(24),status:'reply'},officialTaskNavigation:meta};
+ f.observe(direct);
+ assert.equal(card.children[0].children[1].textContent,'官方会话 · 已完成');
+ assert.equal(card.children[0].onclick,undefined);
+ old({isTrusted:true});assert.equal(f.commands.length,0);
+ const body=b.children.find(c=>c.children[0].children[1].textContent===direct.detail);
+ assert.ok(body);assert.equal(body.children[0].onclick,undefined);
 });

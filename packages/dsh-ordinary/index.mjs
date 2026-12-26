@@ -9,6 +9,7 @@ import {originalNormalMemoryModule,connectNormalMemory} from './ordinary-memory.
 import {startIndependentRootModelCarrier} from './root-model-carrier.mjs'
 import {startIndependentRootVisualCarrier} from './root-visual-carrier.mjs'
 import {startIndependentRootDesktopVisualCarrier} from './root-desktop-visual-carrier.mjs'
+import {startOrdinaryNavigation,ordinaryPairReady} from './ordinary-navigation.mjs'
 import {installOrdinaryTaskOwners} from './ordinary-task-owner.mjs'
 export const name='kouwen-ordinary'
 export const inject=['appReady','sessionController','workspaceRegistry','agents','tools','agentPresets']
@@ -95,7 +96,7 @@ export function stopExact(ctx,agent,g,text,from=0){
     agent.cancel({kind:'user'},{keepInbox:true});return true
   }catch{return false}
 }
-export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selectAgent,memory=null,preset="chat",resumeSession=null}){
+export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selectAgent,memory=null,preset="chat",resumeSession=null,navigation=null}){
   const controller=ctx.sessionController,id=resumeSession??('session-'+randomUUID().replaceAll('-',''))
   let iterator=null,created=false,prompted=false,matched=false,turn=null,step=false,answer=null,completed=false,agent=null,last=null,startSeq=0,owner=null,latestEnded=false
   const ensure=()=>{if(signal.aborted||!guard())throw Error('ordinary retired')}
@@ -191,7 +192,7 @@ export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selec
           break
         }
       }else if(!answer||!await knownIdle(controller,id,signal))throw Error('ordinary unconfirmed terminal')
-      emit('ordinary-answer',{text:answer,actualTerminal:true,queueIdleKnown:true})
+      emit('ordinary-answer',{text:answer,actualTerminal:true,queueIdleKnown:true,...(navigation?{sessionTitle:navigation.complete(agent,g)}:{})})
       completed=true;return {completed:true,id}
     }
     throw Error('ordinary unknown terminal')
@@ -241,6 +242,7 @@ export function apply(ctx,config={}){
   const audioEnabled=process.env.DSH_KOUWEN_ORDINARY_VOICE==='1'
   delete process.env.DSH_KOUWEN_ORDINARY_VOICE
   const memoryRequested=process.env.DSH_KOUWEN_ORDINARY_MEMORY==='1';delete process.env.DSH_KOUWEN_ORDINARY_MEMORY
+  let navigation=null
   const spent=new Set(),taskOwners=installOrdinaryTaskOwners(ctx,workspaceCurrent)
   async function run(g,path){
     const c=new AbortController();let socket=null,owner=null
@@ -274,7 +276,7 @@ export function apply(ctx,config={}){
       }else if(lastContinuation?.taskId===g.taskId&&lastContinuation.revision===g.revision)throw Error('not a fresh task')
       taskCanHear=true // earlier voice reference has now been consumed
       const result=await ordinaryTurn(ctx,{g,text:v.goal,workspace,preset,resumeSession:g.sessionId,signal:c.signal,send,guard:()=>!stopped&&!c.signal.aborted&&dir(root)&&workspaceCurrent(),
-        memory,selectAgent:(agent,actualPreset)=>owner=taskOwners.open(agent,actualPreset,g,c.signal)})
+        memory,navigation,selectAgent:(agent,actualPreset)=>owner=taskOwners.open(agent,actualPreset,g,c.signal)})
       if(result.completed)lastContinuation={taskId:g.taskId,revision:g.revision,sessionId:result.id}
       if(owner)taskOwners.retire(owner,{known:result.completed})
       if(!result.completed&&!c.signal.aborted)send({kind:'unconfirmed',sessionId:result.id,actualTerminal:false})
@@ -317,6 +319,7 @@ export function apply(ctx,config={}){
         proof:mac(secret,['kouwen-ordinary-memory-ready-v1',basename(root),memoryReady])}),{flag:'wx',mode:0o600})}catch{}
     }
     try{writeFileSync(join(root,'ordinary-ready.json'),JSON.stringify({kind:'ordinary-ready',proof:mac(secret,['kouwen-ordinary-ready-v1',basename(root)])}),{flag:'wx',mode:0o600})}catch{return}
+    navigation=startOrdinaryNavigation(ctx,{root,secret,ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent()&&ordinaryPairReady(root,secret)})
     if(rootRequested)rootModel=startIndependentRootModelCarrier(ctx,{root,secret,webEnabled:process.env.DSH_KOUWEN_ROOT_WEB==='1',ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent()})
     if(visualRequested&&rootModel)try{rootVisual=startIndependentRootVisualCarrier(ctx,{root,secret,
       ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent()&&rootModel!==null,
@@ -336,5 +339,5 @@ export function apply(ctx,config={}){
     }).catch(()=>{}) // No verified native speech row means voice stays unavailable.
   }
   const stopReady=ctx.appReady.onReady(()=>void start())
-  ctx.effect(()=>()=>{stopped=true;clearInterval(timer);active?.abort();speech?.close();rootVisual?.close();desktopVisual?.close();rootModel?.close();scheduleCarrier?.close();stopReady?.();void memory?.close();taskOwners.close();for(const file of ["ordinary-ready.json","ordinary-memory-ready.json"])try{unlinkSync(join(root,file))}catch{}})
+  ctx.effect(()=>()=>{stopped=true;clearInterval(timer);active?.abort();speech?.close();rootVisual?.close();desktopVisual?.close();rootModel?.close();scheduleCarrier?.close();stopReady?.();void memory?.close();taskOwners.close();navigation?.close();for(const file of ["ordinary-ready.json","ordinary-memory-ready.json"])try{unlinkSync(join(root,file))}catch{}})
 }

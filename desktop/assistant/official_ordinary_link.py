@@ -30,6 +30,7 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
         if owner_scope_current is not None and not callable(owner_scope_current):raise ValueError("Invalid selected workspace owner")
         self._owner_scope_current=owner_scope_current or (lambda:True)
         self._reserved_voice=self._handed_voice=None
+        self._navigation_completion=None
     def available(self):
         from .dsh import DshGateway
         try:return not self._owner_closed and self._owner_scope_current() is True and _kept_dir(self.root) and not DshGateway._natural_leader_exited(self.process) and _ready(self.root,self.secret)
@@ -163,12 +164,16 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
                     if valid():
                         with self._lock:self._last_official=(task_id,revision,sid)
                         return r["text"]
-                if (kind=="ordinary-answer" and set(r)==keys|{"text","actualTerminal","queueIdleKnown"}
+                if (kind=="ordinary-answer" and set(r) in (keys|{"text","actualTerminal","queueIdleKnown"},keys|{"text","actualTerminal","queueIdleKnown","sessionTitle"})
                     and stage==2 and r["actualTerminal"] is True and r["queueIdleKnown"] is True
                     and type(r["text"]) is str and r["text"].strip() and len(r["text"].encode())<=_FRAME_BYTES and valid()):
                     on_progress("text_formed")
                     if valid():
-                        with self._lock:self._last_official=(task_id,revision,sid)
+                        from .official_ordinary_navigation import safe_title
+                        with self._lock:
+                            self._last_official=(task_id,revision,sid)
+                            receipt=self._accepted_session
+                            self._navigation_completion=(receipt,r["sessionTitle"] if safe_title(r.get("sessionTitle")) else None) if receipt is not None and "sessionTitle" in r else None
                         return r["text"]
                 raise RuntimeError("Unconfirmed ordinary result")
             raise RuntimeError("Retired")

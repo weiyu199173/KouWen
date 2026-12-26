@@ -1,6 +1,6 @@
 {
   "name": "@kouwen/dsh-ordinary",
-  "version": "0.1.0-preview.11-abort.1",
+  "version": "0.1.0-preview.11-navigation.1",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -8,7 +8,8 @@
   },
   "exports": {
     ".": "./index.mjs",
-    "./cordis.patch.yml": "./cordis.patch.yml"
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./client": "./client.js"
   },
   "files": [
     "index.mjs",
@@ -28,13 +29,25 @@
     "speech-provider.mjs",
     "contract.mjs",
     "speech-preview-contract.mjs",
-    "root-desktop-visual-carrier.mjs"
+    "root-desktop-visual-carrier.mjs",
+    "ordinary-navigation.mjs",
+    "client.js"
   ],
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml",
       "platforms": [
         "linux"
+      ]
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-ui-workspace",
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-api-workspace-controller",
+        "@deepseek-ai/dsh-api-remote-access"
       ]
     }
   }
