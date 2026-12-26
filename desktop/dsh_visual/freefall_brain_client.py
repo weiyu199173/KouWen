@@ -15,7 +15,7 @@ import time
 
 from PIL import Image
 
-from .desktop_policy import DesktopPolicySample, review_frame_reason, canonical_pointer_command, _same
+from .desktop_policy import GnomeDesktopProtection, DesktopPolicySample, review_frame_reason, canonical_pointer_command, _same, _regions_reason
 from .freefall_native import NativeEffect, NativeFrame, NativeUnavailable
 from .full_desktop import DesktopDecision
 from .registered_app import is_app_open, valid_app_choices
@@ -193,6 +193,7 @@ class FreefallDesktopAsk:
         self._pending=None;self._effect=None;self._commands=deque();self._seen=set()
         self._tasks={};self._say='';self._terminal=False;self._resting=False
         self._processed=0;self._drawing=None;self._failure='original_provider_unknown'
+        self._review_policy=None;self._pending_review=None
 
     def _live(self):
         return not self._closed and not self.stop.is_set() and _true(self.current)
@@ -208,6 +209,29 @@ class FreefallDesktopAsk:
         if type(ns) is not int or not self.origin_ns<=ns<=time.monotonic_ns():
             raise NativeUnavailable('original client clock unavailable')
         return (ns-self.origin_ns)/1e9
+
+    def attach_native_review(self,policy):
+        # Exact existing trusted native Shell owner only. Other fixture/
+        # backend types keep the original two-stage behavior unchanged.
+        if type(policy) is GnomeDesktopProtection:self._review_policy=policy
+
+    def native_review(self,old,new,command,post,policy):
+        if self._review_policy is None:return None
+        if policy is not self._review_policy or type(policy) is not GnomeDesktopProtection:return False
+        policy._review_reason='review_frame_unavailable'
+        if not self._live() or policy.withdrawn():
+            policy._review_reason='owner_changed';return False
+        if (type(old) is not NativeFrame or type(new) is not NativeFrame or self._pending is None
+                or self._pending_review is None or (command,old.ordinal)!=self._pending[1:]):
+            return False
+        origin,middle=self._pending_review
+        if (middle.policy is not post or
+                (old.serial,old.ordinal,old.pts_ns,old.geometry,old.width,old.height)!=
+                (middle.serial,middle.ordinal,middle.pts_ns,middle.geometry,middle.width,middle.height)
+                or new.pts_ns<old.pts_ns or new.ordinal<old.ordinal):
+            return False
+        try:return policy.admit_original(origin.frame(),new,command,origin.policy,post)
+        except Exception:return False
 
     def attach_drawing(self,policy):
         # Only the actual original native owner's same active GNOME peer may
@@ -301,7 +325,7 @@ class FreefallDesktopAsk:
         if self._effect is None:return 'none'
         if self._pending is None:raise NativeUnavailable('original command missing')
         cmd_id,_,_=self._pending;effect=self._effect
-        self._pending=self._effect=None
+        self._pending=self._effect=self._pending_review=None
         if not self._live():raise NativeUnavailable('desktop scope withdrawn')
         if effect.state=='unknown':
             # Never emit an ok:false receipt for a possibly executed effect.
@@ -378,8 +402,15 @@ class FreefallDesktopAsk:
         if not action or self.observe_only or self.existing_focus_only and not is_app_open(action):
             self._reject(cmd_id,'bad_command',witness);return None
         self._failure='original_command_review'
+        self._pending_review=None
         if is_app_open(action):
             safe=_same(old.policy,witness.policy)
+        elif self._review_policy is not None:
+            # Still refuse targets which were never admitted by the original
+            # protected observation; defer pixel comparison to the actual
+            # write-review candidate, keeping this exact original witness.
+            safe=_regions_reason(action,old,old.policy)[0] is not None
+            if safe:self._pending_review=(old,witness)
         else:
             safe=review_frame_reason(old.frame(),witness.frame(),action,old.policy,witness.policy)=='none'
         if not safe:
@@ -497,6 +528,6 @@ class FreefallDesktopAsk:
             if self._drawing is not None:
                 self._drawing.close(keep=native_known is True and self._terminal and not self.stop.is_set())
             self._closed=True
-            self._frames.clear(); self._frame_bytes=0
+            self._frames.clear(); self._frame_bytes=0;self._pending_review=None;self._review_policy=None
             self._commands.clear(); self._pending=self._effect=self._new=None
             self.session.close()

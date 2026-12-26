@@ -54,6 +54,16 @@ class NativeEffect:
     review_pts_ns: int = 0  # last actual reviewed source frame; never a dispatch
 
 
+@dataclass(frozen=True,repr=False)
+class NativeReviewScope:
+    # Private trusted local callback, bound to the actual reviewed frame.
+    serial:int
+    ordinal:int
+    pts_ns:int
+    regions:tuple
+    confirm:object
+
+
 @dataclass(frozen=True)
 class NativeRelease:
     opened: bool
@@ -77,10 +87,15 @@ class NativeFreefallWorker:
     _MAX_CONTROL = 64 * 1024
     _MAX_PIXELS = 16_000_000
 
-    def __init__(self, executable, sha256, *, loader_path=None):
+    def __init__(self, executable, sha256, *, loader_path=None, restore_profile=None):
         path = Path(executable)
         if not path.is_absolute() or not re.fullmatch(r'[0-9a-f]{64}', sha256):
             raise NativeUnavailable('native executable not pinned')
+        from .portal_restore_profile import PortalRestoreProfile
+        if restore_profile is not None and type(restore_profile) is not PortalRestoreProfile:
+            raise NativeUnavailable('untrusted desktop restore profile')
+        self._restore_profile=restore_profile
+        self.restore_state='disabled'
         self._process = None
         self._wire_lock = threading.Lock()
         self._stopped = threading.Event()
@@ -114,11 +129,24 @@ class NativeFreefallWorker:
         finally:
             os.close(fd)
         try:
-            if self._message(4) != {'kind': 'ready_for_open', 'protocol': 1}:
+            hello=self._message(4)
+            if (type(hello) is not dict or type(hello.get('protocol')) is not int
+                    or hello not in ({'kind':'ready_for_open','protocol':1},{'kind':'ready_for_open','protocol':2})):
                 raise NativeUnavailable('native handshake unavailable')
+            self._protocol=hello['protocol']
         except BaseException:
             self.close()
             raise
+
+    def supports_target_review(self):return self._protocol==2
+
+    @staticmethod
+    def _valid_review_scope(scope,frame):
+        return (type(scope) is NativeReviewScope and callable(scope.confirm)
+            and (scope.serial,scope.ordinal,scope.pts_ns)==(frame.serial,frame.ordinal,frame.pts_ns)
+            and type(scope.regions) is tuple and 1<=len(scope.regions)<=2
+            and all(type(r) is tuple and len(r)==4 and all(type(v) is int for v in r)
+                    and 0<=r[0]<r[2]<=frame.width and 0<=r[1]<r[3]<=frame.height for r in scope.regions))
 
     def _send(self, message):
         data = json.dumps(message, separators=(',', ':'), ensure_ascii=True, allow_nan=False).encode() + b'\n'
@@ -194,12 +222,26 @@ class NativeFreefallWorker:
     def open_authorized(self):
         """Only the root's previously accepted native permission setup calls this."""
         if self._opened or self._stopped.is_set(): raise NativeUnavailable('desktop grant unavailable')
-        ident = self._request('open')
+        directory=self._restore_profile.wire_directory() if self._restore_profile is not None else None
+        if self._restore_profile is not None and directory is None:raise NativeRetired('desktop permission withdrawn')
+        arguments={'remember_dir':directory} if directory is not None else {}
+        ident = self._request('open',**arguments)
         # Existing official Freefall's combined compositor-picker deadline.
         msg = self._message(145)
-        if not self._matches(msg,ident,task=False) or set(msg) != {'kind','id'} or msg.get('kind')!='opened':
+        from .portal_restore_profile import _STATES
+        expected={'kind','id','restore'} if directory is not None else {'kind','id'}
+        if (not self._matches(msg,ident,task=False) or set(msg)!=expected or msg.get('kind')!='opened'
+                or (directory is not None and msg.get('restore') not in _STATES)):
             raise NativeUnavailable('system desktop permission was not obtained')
+        self.restore_state=msg.get('restore','disabled')
+        if self._restore_profile is not None and not self._restore_profile.current():
+            self._restore_profile.forget();self.request_stop()
+            raise NativeRetired('desktop permission withdrawn')
         self._opened = True
+
+    def forget_restore(self):
+        self.request_stop()
+        return self._restore_profile is None or self._restore_profile.forget()
 
     def bind(self, task):
         if not self._opened or self._task is not None or not re.fullmatch(r'[0-9a-f]{32}',task.task_id) or type(task.revision) is not int or task.revision<=0:
@@ -253,7 +295,7 @@ class NativeFreefallWorker:
             return NativeEffect('not_sent',reason='native_proposal_invalid')
         if not current():return NativeEffect('not_sent',reason='owner_changed')
         ident=self._request('act',task=True,pts_ns=frame.pts_ns,ordinal=frame.ordinal,command=command)
-        approved=None;finish=None;holding=ExitStack();state=None;write_sent=False
+        approved=None;approved_scope=None;finish=None;holding=ExitStack();state=None;write_sent=False
         review_pts=0;reason='native_before_review'
         try:
             while True:
@@ -268,22 +310,53 @@ class NativeFreefallWorker:
                     allow=False
                     if current():
                         reason='local_review_denied'
-                        try:allow=review(frame,candidate,command) is True
+                        try:
+                            result=review(frame,candidate,command)
+                            if self._protocol==2 and self._valid_review_scope(result,candidate):
+                                approved_scope=result;allow=True
+                            else:allow=result is True
                         except Exception:reason='local_review_failed'
                         if allow and not current():allow=False;reason='owner_changed'
                     if allow:reason='native_before_write_gate'
                     approved=(candidate.pts_ns,candidate.ordinal) if allow else False
-                    self._send({'kind':'review','id':ident,'task':self._task[0],'revision':self._task[1],'pts_ns':candidate.pts_ns,'ordinal':candidate.ordinal,'allow':bool(allow)})
-                elif kind=='write_gate' and not write_sent and approved==(msg.get('pts_ns'),msg.get('ordinal')):
-                    allow=False;reason='owner_changed'
+                    reply={'kind':'review','id':ident,'task':self._task[0],'revision':self._task[1],'pts_ns':candidate.pts_ns,'ordinal':candidate.ordinal,'allow':bool(allow)}
+                    if self._protocol==2:reply['regions']=approved_scope.regions if allow and approved_scope is not None else ()
+                    self._send(reply)
+                elif kind=='write_gate' and not write_sent and type(approved) is tuple:
+                    latest=(msg.get('pts_ns'),msg.get('ordinal'))
+                    if self._protocol==2:
+                        # Actual reviewed → latest candidate is checked for
+                        # exact target equality in the pinned native worker.
+                        # No changed frame without the original owner binding.
+                        if ((msg.get('review_pts_ns'),msg.get('review_ordinal'))!=approved
+                            or any(type(v) is not int for v in latest)
+                            or latest[0]<approved[0] or latest[1]<approved[1]
+                            or (latest!=approved and (approved_scope is None or latest[0]<=approved[0] or latest[1]<=approved[1]))
+                            or latest[0]>time.monotonic_ns()):
+                            raise NativeUnavailable('native target review identity invalid')
+                    elif latest!=approved:raise NativeUnavailable('native write gate frame mismatch')
+                    allow=False;reason='owner_changed';proof_ns=0;owner_deadline=0
                     if current():
                         reason='receipt_reserve_denied'
                         try:
                             finish=effect_gate.reserve()
                             if callable(finish):
-                                reason='receipt_gate_denied'
-                                if holding.enter_context(effect_gate()) is True and current():
-                                    reason='owner_ack_denied';allow=finish.owner_confirm() is True
+                                # Actual current protection sample after reserve,
+                                # BEFORE the short SQLite write transaction.
+                                # A false/late proof is a known negative.
+                                if self._protocol==2:
+                                    reason='native_before_write_gate'
+                                    proof_ns=approved_scope.confirm(latest[0]) if approved_scope is not None else approved[0]
+                                    if type(proof_ns) is not int or not latest[0]<=proof_ns<=time.monotonic_ns():
+                                        proof_ns=0
+                                if self._protocol==1 or proof_ns:
+                                    reason='receipt_gate_denied'
+                                    if holding.enter_context(effect_gate()) is True and current():
+                                        reason='owner_ack_denied';allow=finish.owner_confirm() is True
+                                        if allow and self._protocol==2:
+                                            # Preserve, never extend, the original live owner aperture.
+                                            owner_deadline=finish.owner_deadline_ns()
+                                            allow=type(owner_deadline) is int and time.monotonic_ns()<owner_deadline
                         except Exception: allow=False
                     if not allow:
                         holding.close()
@@ -293,7 +366,9 @@ class NativeFreefallWorker:
                     # pipe write after durable intent is never a known refusal.
                     write_sent=bool(allow)
                     if allow:reason='native_before_write'
-                    self._send({'kind':'write_gate','id':ident,'task':self._task[0],'revision':self._task[1],'pts_ns':msg['pts_ns'],'ordinal':msg['ordinal'],'allow':bool(allow)})
+                    reply={'kind':'write_gate','id':ident,'task':self._task[0],'revision':self._task[1],'pts_ns':msg['pts_ns'],'ordinal':msg['ordinal'],'allow':bool(allow)}
+                    if self._protocol==2:reply.update(policy_sampled_ns=proof_ns if allow else 0,owner_deadline_ns=owner_deadline if allow else 0)
+                    self._send(reply)
                 elif kind=='progress' and write_sent and state is None:
                     continue  # native write is live; no total action time cap
                 elif kind=='effect' and state is None and write_sent and callable(finish) and msg.get('state') in ('submitted','not_sent','unknown'):
@@ -351,4 +426,7 @@ class NativeFreefallWorker:
             except (OSError,subprocess.TimeoutExpired):pass
         finally:
             proc.stdin.close();proc.stdout.close();self._process=None;self._last_frame=None
-        return self._release if self._release is not None and proc.returncode==0 else NativeRelease(self._opened,False,False,False)
+        result=self._release if self._release is not None and proc.returncode==0 else NativeRelease(self._opened,False,False,False)
+        if self._restore_profile is not None and (self._restore_profile.revoked.is_set() or not result.known):
+            self._restore_profile.forget(revoke=self._restore_profile.revoked.is_set())
+        return result

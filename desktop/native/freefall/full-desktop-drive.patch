@@ -762,7 +762,7 @@ diff --git a/clients/linux/src/desktop_drive.rs b/clients/linux/src/desktop_driv
 new file mode 100644
 --- /dev/null
 +++ b/clients/linux/src/desktop_drive.rs
-@@ -0,0 +1,279 @@
+@@ -0,0 +1,343 @@
 +//! KouWen's explicitly enabled local full-desktop Drive adapter. Freefall owns
 +//! the actual compositor grant, restricted PipeWire stream, GPU/CPU pixels,
 +//! plan-to-input mapping and OS calls. No second brain, network or persistence.
@@ -790,8 +790,8 @@ new file mode 100644
 +/// caller must persist its native uncertain-effect marker; Stop remains local.
 +pub trait Authority {
 +    fn still_current(&self)->bool;
-+    fn admit(&mut self,decision:FrameStamp,current:&StampedFrame,action:&Line)->bool;
-+    fn begin_native_batch(&mut self,based_on:FrameStamp)->bool;
++    fn admit(&mut self,decision:FrameStamp,current:&StampedFrame,action:&Line)->Option<Vec<[u32;4]>>;
++    fn begin_native_batch(&mut self,reviewed:FrameStamp,current:FrameStamp)->Option<(u64,u64)>;
 +    fn end_native_batch(&mut self,outcome:BatchOutcome);
 +}
 +
@@ -858,6 +858,40 @@ new file mode 100644
 +        self.release_unknown|=!known;
 +        !self.release_unknown
 +    }
++}
++
++/// Actual native pixels in the reviewed target, not the absolute producer
++/// stamp. The caller checked original frame/target/mask and exact current
++/// scope before handing us private local regions. An empty region list keeps
++/// the prior strict stamp behavior when no such local proof is available.
++fn same_reviewed_target(reviewed:&StampedFrame,latest:&StampedFrame,regions:&[[u32;4]],policy_sampled_ns:Option<u64>)->bool {
++    if latest.stamp.pts_ns<reviewed.stamp.pts_ns||latest.stamp.ordinal<reviewed.stamp.ordinal
++        ||(latest.stamp!=reviewed.stamp&&(latest.stamp.pts_ns<=reviewed.stamp.pts_ns||latest.stamp.ordinal<=reviewed.stamp.ordinal))
++        ||policy_sampled_ns.is_some_and(|ns|latest.stamp.pts_ns>ns){return false;}
++    if regions.is_empty(){return latest.stamp==reviewed.stamp;}
++    let a=&reviewed.raw;let b=&latest.raw;
++    if regions.len()>2||a.width!=b.width||a.height!=b.height||a.format!=b.format{return false;}
++    let bytes=match a.format.bits_per_pixel{24=>3usize,32=>4usize,_=>return false};
++    let width=a.width as usize;let height=a.height as usize;
++    let Some(row)=width.checked_mul(bytes)else{return false;};
++    let valid=|f:&crate::frames::RawFrame|f.stride>=row&&height>0&&
++        f.stride.checked_mul(height-1).and_then(|n|n.checked_add(row)).is_some_and(|n|f.data.len()>=n);
++    if !valid(a)||!valid(b){return false;}
++    let rgbx=a.format==crate::pixels::PixelFormat::BGRX||a.format==crate::pixels::PixelFormat::RGBX;
++    for &[x0,y0,x1,y1] in regions {
++        if x0>=x1||y0>=y1||x1>a.width||y1>a.height{return false;}
++        let x0=x0 as usize;let x1=x1 as usize;
++        for y in y0 as usize..y1 as usize {
++            let u=&a.data[y*a.stride+x0*bytes..y*a.stride+x1*bytes];
++            let v=&b.data[y*b.stride+x0*bytes..y*b.stride+x1*bytes];
++            if rgbx {
++                // Same RGB conversion as the producer's X-channel format;
++                // the unused fourth channel cannot change the target.
++                if u.chunks_exact(4).zip(v.chunks_exact(4)).any(|(x,y)|x[..3]!=y[..3]){return false;}
++            }else if u!=v{return false;}
++        }
++    }
++    true
 +}
 +
 +/// One explicit OS permission session, reusable for multiple root tasks and
@@ -932,16 +966,30 @@ new file mode 100644
 +        if current.stamp.pts_ns>monotonic_ns()?||current.stamp.pts_ns<decision.frame.stamp.pts_ns||current.raw.width!=decision.frame.raw.width||current.raw.height!=decision.frame.raw.height{return Err("desktop clock or geometry changed".into());}
 +        let events=plan::plan(action,&decision.mapping)?;
 +        let ops=input::ops(&events)?;
-+        if ops.is_empty()||!InputLedger::validate(&ops)||!authority.admit(decision.frame.stamp,&current,action)||!authority.still_current(){return Err("desktop action not admitted".into());}
++        if ops.is_empty()||!InputLedger::validate(&ops){return Err("desktop action not admitted".into());}
++        let regions=authority.admit(decision.frame.stamp,&current,action).ok_or("desktop action not admitted")?;
++        if !authority.still_current(){return Err("desktop action not admitted".into());}
 +        self.active()?;
-+        // Ensure the exact local proof that the caller just admitted has not
-+        // been replaced during its gate. It can re-observe/replan, never an
-+        // unobserved second execution. There is no task-step or time quota.
-+        let confirmed=self.frames.latest_stamp()?.ok_or("current desktop frame unavailable")?;
-+        if confirmed!=current.stamp {return Err("desktop changed before action; re-observe".into());}
-+        if !authority.begin_native_batch(current.stamp){return Err("native durable effect marker unavailable".into());}
-+        if self.stop.load(Ordering::Acquire)||!authority.still_current()||self.frames.latest_stamp()!=Ok(Some(current.stamp)) {
-+            authority.end_native_batch(BatchOutcome::NotSent);return Err("desktop changed before native write".into());
++        // New producer frames do not by themselves change a coordinate target.
++        // Only the reviewed local crop may carry forward, and the existing
++        // trusted owner must now witness the *latest* candidate's scope.
++        let confirmed=self.frames.latest_stamped()?.ok_or("current desktop frame unavailable")?;
++        if !same_reviewed_target(&current,&confirmed,&regions,None){return Err("desktop target changed before action; re-observe".into());}
++        let confirmed_stamp=confirmed.stamp;drop(confirmed);
++        let (proof,owner_deadline)=authority.begin_native_batch(current.stamp,confirmed_stamp).ok_or("native durable effect marker unavailable")?;
++        // The actual policy sample was taken after reserve, before its short
++        // durable writer gate, not an assumed future validity window. Any
++        // new producer frame must be covered by that actual sample AND have
++        // identical target pixels. No local retry or replay.
++        let final_current=self.frames.latest_stamped().ok().flatten();
++        if self.stop.load(Ordering::Acquire)||!authority.still_current()
++            ||proof<confirmed_stamp.pts_ns
++            ||!final_current.as_ref().is_some_and(|f|f.stamp.pts_ns>=confirmed_stamp.pts_ns&&f.stamp.ordinal>=confirmed_stamp.ordinal
++                &&same_reviewed_target(&current,f,&regions,Some(proof)))
++            // The original short final owner aperture, not a new task limit.
++            ||monotonic_ns().map_or(true,|now|proof>now||now>=owner_deadline)
++            {
++            authority.end_native_batch(BatchOutcome::NotSent);return Err("desktop target changed before native write".into());
 +        }
 +        let result=self.input.post(&ops,||!self.stop.load(Ordering::Acquire)&&authority.still_current(),|op|portal_dbus::send_op(&self.session,false,op));
 +        if let Err(err)=result {
@@ -979,6 +1027,22 @@ new file mode 100644
 +    fn grant()->Stream{Stream{node:7,position:Some([-100,20]),size:Some([400,250]),source_type:Some(portal::SOURCE_MONITOR),serial:Some(17)}}
 +    const MAP:Mapping=Mapping{region:[-100.,20.,400.,250.],frame:[8,5]};
 +    fn ops(command:&str)->Vec<Op>{input::ops(&plan::plan(&parse(command).unwrap(),&MAP).unwrap()).unwrap()}
++    #[test]fn new_producer_stamp_does_not_refuse_identical_reviewed_pixels_but_new_target_or_unwitnessed_scope_does(){
++        let old=StampedFrame{stamp:FrameStamp{pts_ns:100,ordinal:1},raw:frame(20)};
++        let mut latest=StampedFrame{stamp:FrameStamp{pts_ns:110,ordinal:2},raw:frame(20)};
++        let regions=[[2,1,5,4]];
++        // New frame and unrelated pixels (plus different unused RGBX alpha).
++        latest.raw.data[0]=91;latest.raw.data[1*32+2*4+3]=99;
++        assert_ne!(old.stamp,latest.stamp);
++        assert!(same_reviewed_target(&old,&latest,&regions,Some(111)));
++        assert!(!same_reviewed_target(&old,&latest,&regions,Some(109)));
++        assert!(!same_reviewed_target(&old,&latest,&[],Some(111)));
++        latest.raw.data[1*32+2*4]=91;
++        assert!(!same_reviewed_target(&old,&latest,&regions,Some(111)));
++        latest.raw.data[1*32+2*4]=20;
++        assert!(!same_reviewed_target(&old,&latest,&[[2,1,20,4]],Some(111)));
++        latest.raw.width=7;assert!(!same_reviewed_target(&old,&latest,&regions,Some(111)));
++    }
 +    #[test]fn explicit_desktop_grant_rejects_window_multi_source_missing_devices_or_guessed_geometry(){
 +        let mut s=grant(); assert!(portal::validate_desktop_grant(Some(3),&[s.clone()]).is_ok());
 +        assert!(portal::validate_desktop_grant(Some(1),&[s.clone()]).is_err());
