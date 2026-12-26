@@ -84,6 +84,25 @@ class RootHost(TestCase):
         p=task_history.list_recent(self.app,"fictional")
         self.assertEqual(len(p["records"]),3)
         self.assertEqual({r["status"] for r in p["records"]},{"reply"})
+    def test_contextual_current_work_then_real_work_then_plain_conversation(self):
+        # Scripted model proposals exercise actual original Host/SQLite and
+        # the signed backend peer. The model's real semantic quality needs
+        # the separately approved user trial.
+        self.command("解释一个虚构知识问题",dict(kind="reply",message="虚构知识答复"))
+        self.command("了解虚构地点星湾",dict(kind="reply",message="虚构对话背景"))
+        self.assertEqual(self.peers,[])
+        self.command("明天的最新情况呢",dict(kind="delegate",goal="查证虚构地点星湾明天的最新资料"))
+        self.assertEqual(self.h.phase,"done")
+        self.assertEqual(self.peers[0].peer.goal,"查证虚构地点星湾明天的最新资料")
+        self.assertIn(("了解虚构地点星湾"),[row["text"] for row in self.m.inputs[-1]["payload"]["history"]])
+        self.assertEqual(self.peers[0].peer.arm["rootExecution"]["inputHash"],hashlib.sha256("明天的最新情况呢".encode()).hexdigest())
+        self.command("另一个独立工作：完成虚构构建",dict(kind="independent",goal="在获准工作区执行虚构构建并核对结果"))
+        self.assertEqual(len(self.peers),2)
+        self.assertEqual(self.peers[1].peer.goal,"在获准工作区执行虚构构建并核对结果")
+        self.command("谢谢，解释什么是质数",dict(kind="reply",message="虚构普通知识答复"))
+        self.assertEqual(len(self.peers),2)
+        self.assertEqual(self.h.snapshot(native=True)["independentRootReply"]["status"],"reply")
+
     def test_stale_dialogue_epoch_rejects_proposal_before_any_dsh_call(self):
         self.m.release=threading.Event();self.m.results.append(dict(kind="delegate",goal="work"))
         self.assertTrue(self.h.command(dict(kind="text",text="fictional work")))

@@ -69,3 +69,30 @@ test('close immediately aborts in-flight original preparation and never dispatch
   await atPrepare;f.adapter.close();release()
   assert.equal((await inFlight).status,'unknown');assert.equal(f.calls.length,0)
 })
+
+test('root provider declares work capability and preserves a contextual work proposal without a second model or tools',async()=>{
+  // This is the original model contract with synthetic completions, not
+  // a claim that a real model has already semantically classified these.
+  const examples=[
+    {text:'解释为什么月亮有不同形状',reply:{kind:'reply',message:'虚构常识解释'}},
+    {text:'那明天的情况呢？',history:[{role:'user',text:'请了解虚构地点星湾的情况'}],
+     reply:{kind:'delegate',goal:'根据公开最新资料查证虚构地点星湾明天的相关情况'}},
+    {text:'请在本次获准工作区完成虚构构建并核对结果',reply:{kind:'delegate',goal:'在本次获准工作区完成虚构构建并核对真实结果'}},
+    {text:'上一件工作不用继续了，给我解释什么是质数',reply:{kind:'reply',message:'虚构普通知识答复'}}
+  ];
+  for(const e of examples){
+    const f=fixture({chunks:async function*(){yield {type:'text-delta',index:0,text:JSON.stringify(e.reply)};yield {type:'finish',reason:{kind:'stop'}}}})
+    f.input.payload.text=e.text;f.input.payload.history=e.history??[];
+    const result=await f.adapter.run(f.owner,f.input,f.ac.signal)
+    assert.deepEqual(JSON.parse(result.text),e.reply);
+    const q=f.calls[0];
+    assert.match(q.system,/real separate work capability/);
+    assert.match(q.system,/current, changing or externally held facts/);
+    assert.match(q.system,/self-contained goal/);
+    assert.match(q.system,/Do not delegate those unnecessarily/);
+    assert.match(q.system,/does NOT mean KouWen cannot seek fresh information/);
+    assert.match(q.system,/separate actual authorization/);
+    assert.deepEqual(JSON.parse(q.messages[0].content[0].text),f.input.payload);
+    assert.equal(q.sessionId,undefined);assert.deepEqual(q.tools,[]);assert.equal(f.calls.length,1);
+  }
+});
