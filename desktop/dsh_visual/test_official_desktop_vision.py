@@ -41,6 +41,23 @@ process.stdout.write('exact full desktop wire accepted');'''
         self.assertEqual(r.stdout,b'exact full desktop wire accepted')
         with self.assertRaises(NativeUnavailable):_body('fictional',png,dict(facts,width=1280),history)
 
+    def test_history_has_no_fixed_count_and_preserves_complete_latest_receipt(self):
+        png=image();facts=dict(width=1920,height=1080,ordinal=300,after_action=True)
+        short=tuple({'state':'readback_verified','command':f'click {100+i} 100'} for i in range(25))+({'state':'submitted','command':'press ctrl+tab'},)
+        txt=lambda payload:json.loads(json.loads(payload)['messages'][1]['content'][0]['text'])
+        c=txt(_body('fictional long task',png,facts,short))
+        self.assertEqual(c['history'],list(short));self.assertEqual((c['totalActions'],c['earlierRetained']),(26,0))
+        long=tuple({'state':'readback_not_applied' if i%4==0 else 'readback_verified','command':'type "'+('字'*1000)+str(i)+'"'} for i in range(90))+({'state':'submitted','command':'drag 10 12 200 220'},)
+        payload=_body('fictional long task',png,facts,long);c=txt(payload)
+        self.assertGreater(c['earlierRetained'],0);self.assertGreater(len(c['history']),12)
+        self.assertEqual(c['totalActions'],91);self.assertEqual(c['history'],list(long[c['earlierRetained']:]))
+        self.assertEqual(c['history'][-1],long[-1]);self.assertEqual(c['earlierRetained'],c['earlierVerified']+c['earlierNotApplied'])
+        if shutil.which('node'):
+            module=(Path(__file__).resolve().parents[2]/'packages/dsh-ordinary/root-desktop-visual-carrier.mjs').as_uri()
+            script=f"import {{verifyDesktopVisionBody}} from {json.dumps(module)};import fs from 'node:fs';const d=JSON.parse(fs.readFileSync(0,'utf8'));if(!verifyDesktopVisionBody(d.body,d.grant))process.exit(2);"
+            g=dict(goalHash=_digest('fictional long task'),ordinal=92,frameOrdinal=300,bodyHash=_digest(payload))
+            subprocess.run(['node','--input-type=module','-e',script],input=_json(dict(body=payload.decode(),grant=g)),stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,check=True)
+
     def setUp(self):
         self.root=Path(self.enterContext(tempfile.TemporaryDirectory())).resolve();self.secret='a'*64
         self.ordinary=OfficialOrdinaryLink(self.root,self.secret,object(),fixture=True)

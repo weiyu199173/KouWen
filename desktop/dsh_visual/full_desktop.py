@@ -82,7 +82,8 @@ class NativeDesktopCapability:
 
     def _watch_permission(self,worker,policy):
         while not self._retired:
-            if self._closed.wait(.1) or not worker.alive() or _yes(policy.withdrawn):
+            if (self._closed.wait(.1) or not worker.alive() or _yes(policy.withdrawn) or not _yes(self._configured)
+                    or self._release_identity is None or not self._release_guard.current(self._release_identity)):
                 worker.request_stop()
                 # Handle close exactly during the last task-finally edge.
                 while not self._retired:
@@ -131,7 +132,7 @@ class NativeDesktopCapability:
             self._inflight=True;self._drained.clear()
         receipts=[];record=None;watch_done=threading.Event();thread=None;worker=None;policy=None;ask=None
         status='unverified';changed=False;done=False;summary='';uncertain=False;task_known=False;retained=False;bound=False
-        def live():return not stop.is_set() and not self._closed.is_set() and not self._retired
+        def live():return not stop.is_set() and not self._closed.is_set() and not self._retired and _yes(self._configured)
         def current():return live() and (self._release_identity is None or self._release_guard.current(self._release_identity)) and delegation.current(app,task)
         def publish(stage):
             return current() and _yes(lambda:progress(stage)) and current()
@@ -201,7 +202,7 @@ class NativeDesktopCapability:
                 try:
                     if policy.withdrawn():raise NativeUnavailable('desktop activity takeover')
                     question=ask(protected,{'width':frame.width,'height':frame.height,'ordinal':frame.ordinal,
-                        'after_action':previous is not None},tuple(history[-12:]))
+                        'after_action':previous is not None},tuple(history))
                 finally:
                     if callable(end_wait):end_wait()
                 if not current() or withdrawn() or policy.withdrawn():raise NativeUnavailable('root task withdrawn')

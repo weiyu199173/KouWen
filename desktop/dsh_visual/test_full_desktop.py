@@ -67,7 +67,7 @@ class NativeDesktopTest(unittest.TestCase):
         self.root=Path(self.enterContext(tempfile.TemporaryDirectory()));self.root.chmod(0o700)
         self.app=Assistant(self.root/'state.sqlite3');self.guard=QAPointerRelease(self.root)
         self.addCleanup(lambda:getattr(self.app,'_dsh_live_creator',None) and self.app._dsh_live_creator.close())
-    def construct(self,unknown=False):
+    def construct(self,unknown=False,configured=lambda:True):
         p=self.root/'fictional-native-peer';p.write_text(PEER.replace('UNKNOWN',repr(unknown)));p.chmod(0o700)
         digest=hashlib.sha256(p.read_bytes()).hexdigest();count=[];policy=FixturePolicy();conf=[];calls=[];progress=[];actions=[]
         def factory():
@@ -76,7 +76,7 @@ class NativeDesktopTest(unittest.TestCase):
             # Dynamic, content-free fictional goals select separate commands,
             # not a production canned operation. This tests original Task
             # identity and repeated actual journal admission across steps.
-            choices=['click 25 20','press ctrl+tab','type "中文"','scroll 25 20 0 120','drag 20 20 40 30'] if task.goal=='fictional multi-app' else ['click 30 25']
+            choices=['click 25 20','press ctrl+tab','type "中文"','scroll 25 20 0 120','drag 20 20 40 30'] if task.goal=='fictional multi-app' else ([f'click {10+i} 20' for i in range(15)] if task.goal=='fictional many actions' else ['click 30 25'])
             def ask(png,facts,history):
                 self.assertTrue(current());calls.append((task.task_id,facts,history))
                 with Image.open(io.BytesIO(png)) as im:self.assertEqual(im.getpixel((1,1)),(0,0,0))
@@ -86,7 +86,7 @@ class NativeDesktopTest(unittest.TestCase):
             return ask
         def review(app,task,command,post,current):actions.append(command);return current()
         cap=NativeDesktopCapability(self.app,worker_factory=factory,policy_factory=lambda:policy,
-            confirm_once=lambda *a:conf.append(1) is None,ask_factory=ask_factory,review_action=review,configured=lambda:True,release_guard=self.guard)
+            confirm_once=lambda *a:conf.append(1) is None,ask_factory=ask_factory,review_action=review,configured=configured,release_guard=self.guard)
         self.addCleanup(lambda:(cap.close(),cap.join(3)))
         return cap,count,conf,policy,calls,actions
     def test_actual_task_journal_multiple_actions_two_tasks_one_grant(self):
@@ -108,6 +108,25 @@ class NativeDesktopTest(unittest.TestCase):
         until=time.monotonic()+4
         while not self.guard.absent() and time.monotonic()<until:time.sleep(.03)
         self.assertTrue(self.guard.absent());self.assertFalse(cap.permission_active());self.assertFalse(cap.available())
+
+    def test_idle_permission_retires_on_actual_original_profile_replacement(self):
+        cap,*_=self.construct(configured=lambda:self.app._profile_file_current(self.app.path))
+        task=delegation.start(self.app,'fictional','fictional other');r=cap.run(self.app,task,threading.Event(),progress=lambda stage:True)
+        self.assertTrue(r.permission_retained);self.assertTrue(cap.permission_active());self.assertFalse(self.guard.absent())
+        # Same bytes, different actual owner incarnation: no new visual task,
+        # no old owner authority needed to stop and release the native grant.
+        replacement=self.root/'fictional-replacement';replacement.write_bytes(self.app.path.read_bytes());os.replace(replacement,self.app.path)
+        self.assertFalse(self.app._profile_file_current(self.app.path))
+        until=time.monotonic()+4
+        while not self.guard.absent() and time.monotonic()<until:time.sleep(.03)
+        self.assertTrue(self.guard.absent());self.assertFalse(cap.permission_active());self.assertFalse(cap.available())
+
+    def test_many_actual_original_receipts_reach_provider_without_cutoff(self):
+        cap,created,confirmed,policy,calls,actions=self.construct();task=delegation.start(self.app,'fictional','fictional many actions')
+        result=cap.run(self.app,task,threading.Event(),progress=lambda stage:True)
+        self.assertEqual(result.receipts,('submitted',)*15);self.assertEqual(created,confirmed);self.assertEqual(len(actions),15)
+        self.assertEqual(len(calls[-1][2]),15);self.assertEqual(calls[-1][2][-1]['command'],'click 24 20')
+        with sqlite3.connect(self.app.path) as db:self.assertEqual(db.execute('SELECT count(*) FROM visual_input_receipt WHERE task_id=?',(task.task_id,)).fetchone(),(15,))
 
     def test_unknown_native_effect_keeps_original_receipt_and_seat_marker(self):
         cap,*_=self.construct(unknown=True);task=delegation.start(self.app,'fictional','fictional other');r=cap.run(self.app,task,threading.Event(),progress=lambda stage:True)
