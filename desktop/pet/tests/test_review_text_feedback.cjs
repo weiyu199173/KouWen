@@ -14,7 +14,7 @@ const A=result.taskId, B='b'.repeat(24), typed='你能做什么';
 const specific='先撤回当前待确认任务，再发送已保留的文字。';
 const generic='本次文字未接收，已保留输入。';
 const done=()=>new Promise(resolve=>setImmediate(resolve));
-function fixture(pet=source,initial,withBriefing=false) {
+function fixture(pet=source,initial,withBriefing=false,sessionToken='x'.repeat(43)) {
   const els=new Map(), dispatch=[], focused=[];
   let doc;
   function node(id, attrs='') {
@@ -37,7 +37,7 @@ function fixture(pet=source,initial,withBriefing=false) {
   if(withBriefing)doc.querySelector=sel=>sel==='#pet-shortcuts'?$('pet-shortcuts'):null;
 
   const posted=[], reads=[], memory=new Map(), listeners=new Map();
-  let clock=100, latestRead=null, heldRead=null;
+  let clock=100, latestRead=null, heldRead=null, nextPoll=null;
   const waiting={phase:'awaiting_approval',taskId:A};
   latestRead=initial||waiting;
   const w={addEventListener(k,fn){listeners.set(k,fn)},dispatchEvent(e){
@@ -49,8 +49,8 @@ function fixture(pet=source,initial,withBriefing=false) {
     MutationObserver:class {observe(){}}, Event:class {constructor(type){this.type=type}},
     CustomEvent:class{constructor(type,opt){this.type=type;this.detail=opt.detail}
       preventDefault(){this.defaultPrevented=true}},
-    AbortController, AbortSignal, location:{hash:'#'+'x'.repeat(43),pathname:'/'}, history:{replaceState(){}},
-    performance:{now:()=>clock}, innerWidth:600,innerHeight:500,setTimeout:()=>1,clearTimeout(){},
+    AbortController, AbortSignal, location:{hash:'#'+sessionToken,pathname:'/'}, history:{replaceState(){}},
+    performance:{now:()=>clock}, innerWidth:600,innerHeight:500,setTimeout:(fn,ms)=>{if(ms===300)nextPoll=fn;return 1},clearTimeout(){},
     fetch:(url,options)=>{
       if(url==='/api/state'){
         reads.push(options);
@@ -72,6 +72,7 @@ function fixture(pet=source,initial,withBriefing=false) {
       heldRead={promise:new Promise(resolve=>{ready=resolve})};
       return value=>{heldRead=null;ready({ok:true,json:async()=>value})};
     },
+    pollOnce:async()=>{assert.equal(typeof nextPoll,"function");const next=nextPoll;nextPoll=null;await next();},
     render:patch=>w.XukongPet.render({...waiting,...patch}),
     input:text=>{$('message').value=text;$('message').listeners.input({isTrusted:true})},
     submit:(isTrusted=true)=>$('composer').onsubmit({isTrusted,preventDefault(){}}),
@@ -681,4 +682,84 @@ test('paired reminder in-flight snooze and dismissal mutually exclude, unknown p
   assert.equal($('reminder-text').textContent,reminderB.text);
   assert.equal($('reminder-snooze-status').textContent,'');
   dismiss();assert.equal(f.posted.length,3);
+});
+
+
+const pairedTextReady={phase:'idle',taskId:null,dshTextOnly:true,dshTextReceiver:'deepseek',
+  receiptCurrent:false,officialTextPreview:{available:true}};
+const firstText='虚构的原本机文字';
+const otherText='虚构的另一条编辑内容';
+const pairedTextAck={ok:true,dshDisplay:{taskId:'5'.repeat(32),revision:1},dshTextTurn:1};
+async function pairedTextFixture(state=pairedTextReady,sessionToken){
+  const f=fixture(source,state,true,sessionToken);await done();
+  f.$('summon').onclick({isTrusted:true});f.$('pet-keyboard').onclick({isTrusted:true});
+  f.input(firstText);assert.equal(f.$('send').disabled,false);return f;
+}
+
+test('paired one-text acceptance immediately fences the page while the old true state is still held',async()=>{
+  const f=await pairedTextFixture();
+  f.submit();assert.equal(f.posted.length,1);assert.equal(f.$('send').disabled,true);
+  f.input(otherText);f.submit();assert.equal(f.posted.length,1);
+  f.posted[0].resolve(200,pairedTextAck);await done();
+  assert.equal(f.$('message').value,otherText,'late acceptance preserves a newer edit');
+  f.submit();assert.equal(f.posted.length,1,'no second local POST after exact acceptance');
+  assert.equal(f.$('send').disabled,true,'exact Host acceptance consumes this one-shot UI opportunity');
+  assert.equal(f.$('message').attrs.placeholder,'本轮试验已使用');
+  f.submit();assert.equal(f.posted.length,1);
+  f.proof({...pairedTextReady,detail:'旧的真可用状态仍在返回。'});await f.pollOnce();
+  assert.equal(f.$('send').disabled,true);f.submit();assert.equal(f.posted.length,1);
+  // Actual bridge disconnection and re-observation do not change the
+  // already selected original Host's identity.
+  f.proof(null);await f.pollOnce();f.submit();assert.equal(f.posted.length,1);
+  f.proof(pairedTextReady);await f.pollOnce();assert.equal(f.$('send').disabled,true);
+  f.submit();assert.equal(f.posted.length,1);
+  // A separately authenticated new page has no inherited UI veto.
+  const next=await pairedTextFixture(pairedTextReady,'y'.repeat(43));next.submit();assert.equal(next.posted.length,1);
+  next.posted[0].resolve(409,{ok:false});await done();
+});
+
+test('paired one-text unknown or late acceptance preserves draft and rejects blind repeat',async()=>{
+  for(const late of [false,true]){
+    const f=await pairedTextFixture();f.submit();
+    assert.equal(f.posted.length,1);
+    const preserved=late?otherText:firstText;
+    if(late)f.input(otherText);
+    if(late){f.setClock(4000);f.posted[0].resolve(200,pairedTextAck);}
+    else f.posted[0].reject(Error('fictional lost response'));
+    await done();
+    assert.equal(f.$('message').value,preserved);
+    f.submit();assert.equal(f.posted.length,1,'no second local POST after an ambiguous receipt');
+    assert.equal(f.$('send').disabled,true,'ambiguous delivery may have consumed the one shot');
+    assert.match(f.$('send').attrs['aria-label'],/提交状态待核对/);
+    assert.equal(f.$('message').attrs.placeholder,'提交状态待核对');
+    assert.match(f.feedback(),/可能已送达.*不要重复发送/);
+    assert.match(f.$('voice-card-text').textContent,/可能已送达/);
+    f.submit();assert.equal(f.posted.length,1);
+    f.proof({...pairedTextReady,detail:'上一条请求未必已结算。'});await f.pollOnce();
+    assert.equal(f.$('send').disabled,true);f.submit();assert.equal(f.posted.length,1);
+    f.proof(null);await f.pollOnce();f.submit();assert.equal(f.posted.length,1);
+    f.proof(pairedTextReady);await f.pollOnce();assert.equal(f.$('send').disabled,true);
+    assert.equal(f.$('message').attrs.placeholder,'提交状态待核对');
+    assert.equal(f.$('message').value,preserved);
+    f.submit();assert.equal(f.posted.length,1);
+  }
+});
+
+test('paired one-text known rejection retains ordinary explicit retry; other modes are unchanged',async()=>{
+  const f=await pairedTextFixture();f.submit();f.posted[0].resolve(409,{ok:false});await done();
+  assert.equal(f.$('message').value,firstText);assert.equal(f.$('send').disabled,false);
+  assert.equal(f.posted.length,1);f.submit();assert.equal(f.posted.length,2);
+  f.posted[1].resolve(409,{ok:false});await done();
+  // An independently observed unavailable local slot is not itself
+  // evidence that this page submitted or that a model received anything.
+  const unavailable=fixture(source,{...pairedTextReady,officialTextPreview:{available:false}},true);
+  await done();unavailable.$('summon').onclick({isTrusted:true});unavailable.$('pet-keyboard').onclick({isTrusted:true});
+  unavailable.input(firstText);assert.equal(unavailable.$('send').disabled,true);
+  assert.equal(unavailable.$('message').attrs.placeholder,'本轮不可再提交');
+  unavailable.submit();assert.equal(unavailable.posted.length,0);
+  const legacy={...pairedTextReady};delete legacy.officialTextPreview;
+  const g=await pairedTextFixture(legacy);g.submit();g.posted[0].reject(Error('fictional lost legacy reply'));await done();
+  assert.equal(g.$('message').value,firstText);assert.equal(g.$('send').disabled,false);
+  assert.equal(g.posted.length,1);g.submit();assert.equal(g.posted.length,2);
+  g.posted[1].resolve(409,{ok:false});await done();
 });
