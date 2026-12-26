@@ -2071,7 +2071,7 @@ class Host:
         normal_voice=(type(gateway) is OfficialOrdinaryLink and type(ordinary_voice) is OrdinaryVoiceReceipt
             and ordinary_voice.controller is getattr(self,"_ordinary_voice",None)
             and ordinary_voice.link is gateway and ordinary_voice.text==prompt
-            and voice_current==ordinary_voice.current and source=="voice" and fresh
+            and voice_current==ordinary_voice.current and source=="voice" and type(fresh) is bool
             and revise is None and note is None and self._continuous_voice is None)
         if voice_current is not None and (source!="voice" or (self._continuous_voice is None and not normal_voice)
                 or not callable(voice_current) or voice_current() is not True):
@@ -2126,7 +2126,7 @@ class Host:
                 return False
         if voice_intent is not None:model_text=voice_intent.prompt()
         previous = self._dsh_task
-        followup = (not fresh and revise is None and source == "text" and note is None
+        followup = (not fresh and revise is None and (source == "text" or normal_voice) and note is None
                     and self._task_matches(previous) and self._dsh_completed is previous and not self._dsh_paused
                     and delegation.allow_followup(profile, previous))
         if (previous is not None and revise is None and not followup and self._task_matches(previous)
@@ -2782,6 +2782,15 @@ class Host:
                         self.dsh.reset()
                     self.phase, self.detail = "done", "已断开本机 DSH 会话，下次从新对话开始。"
                 return True
+            # Exact private in-process normal composer binding. The public
+            # renderer never controls an official Session ID or permission.
+            # Literal ordinary input (including "permission" or "new task"
+            # words) is not reinterpreted by the old diagnostic grammar.
+            ordinary=getattr(self,"_ordinary_dispatch",None)
+            from desktop.assistant.official_ordinary_link import OfficialOrdinaryLink
+            if (type(self.dsh) is OfficialOrdinaryLink and ordinary is not None
+                    and ordinary[0] is payload and type(ordinary[2]) is bool):
+                return self._ask_dsh_locked(ordinary[1],source="text",fresh=ordinary[2],submission=payload)
             dsh_message = re.fullmatch(r"(?ai:dsh)(?:\s(.*))?", s.strip(), re.DOTALL)
             if dsh_message:
                 prompt = (dsh_message[1] or "").strip()

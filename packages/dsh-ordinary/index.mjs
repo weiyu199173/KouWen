@@ -8,7 +8,7 @@ import {once} from 'node:events'
 import {originalNormalMemoryModule,connectNormalMemory} from './ordinary-memory.mjs'
 export const name='kouwen-ordinary'
 export const inject=['appReady','sessionController','workspaceRegistry','agents','tools','agentPresets']
-const F=['nonce','taskId','revision','requestId','goalHash','source','speech']
+const F=['nonce','taskId','revision','requestId','goalHash','source','speech','sessionId']
 const hex=(s,n)=>typeof s==='string'&&new RegExp('^[a-f0-9]{'+n+'}$').test(s)
 const sha=s=>createHash('sha256').update(s,'utf8').digest('hex')
 const mac=(k,a)=>createHmac('sha256',Buffer.from(k,'hex')).update(JSON.stringify(a)).digest('hex')
@@ -17,6 +17,7 @@ const exact=(x,keys)=>x!==null&&typeof x==='object'&&Object.keys(x).length===key
 const dir=p=>{try{const s=lstatSync(p);return realpathSync(p)===p&&s.isDirectory()&&s.uid===process.getuid()&&(s.mode&0o777)===0o700}catch{return false}}
 const socketOK=p=>{try{const s=lstatSync(p);return s.isSocket()&&s.uid===process.getuid()&&(s.mode&0o777)===0o600}catch{return false}}
 function validInput(g){
+  if(g.sessionId!==null&&!(typeof g.sessionId==='string'&&/^session-[a-f0-9]{32}$/.test(g.sessionId)))return false
   if(g.source==='text')return g.speech===null
   const r=g.speech
   return g.source==='voice'&&exact(r,['epoch','ordinal','nonce','requestId','goalHash'])&&
@@ -67,10 +68,10 @@ function answerText(m){
   // Bound only the small local brief, never the original model's answer or token budget.
   let output='',bytes=0;for(const c of t){const n=Buffer.byteLength(c);if(bytes+n>16384)break;output+=c;bytes+=n}return output||null
 }
-export function stopExact(ctx,agent,g,text){
+export function stopExact(ctx,agent,g,text,from=0){
   try{
     if(ctx.agents.get(agent.session.id)!==agent||agent.status!=='running')return false
-    const events=agent.session.snapshotEvents(0)
+    const events=agent.session.snapshotEvents(from)
     let opened=null,ended=true,match=false,foreign=false
     for(const e of events){
       if(e.type==='turn/start'){opened=e.data.turn;ended=false;match=false;foreign=false}
@@ -84,13 +85,14 @@ export function stopExact(ctx,agent,g,text){
     agent.cancel({kind:'user'},{keepInbox:true});return true
   }catch{return false}
 }
-export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selectAgent,memory=null,preset="chat"}){
-  const controller=ctx.sessionController,id='session-'+randomUUID().replaceAll('-','')
-  let iterator=null,created=false,prompted=false,matched=false,turn=null,step=false,answer=null,completed=false,agent=null,last=null
+export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selectAgent,memory=null,preset="chat",resumeSession=null}){
+  const controller=ctx.sessionController,id=resumeSession??('session-'+randomUUID().replaceAll('-',''))
+  let iterator=null,created=false,prompted=false,matched=false,turn=null,step=false,answer=null,completed=false,agent=null,last=null,startSeq=0
   const ensure=()=>{if(signal.aborted||!guard())throw Error('ordinary retired')}
   const emit=(kind,extra={})=>{ensure();if(!send({kind,sessionId:id,...extra}))throw Error('ordinary channel denied')}
   try{
-    ensure();const w=await ctx.workspaceRegistry.create(workspace);ensure()
+    ensure();if(g.sessionId!==resumeSession)throw Error('continuation identity mismatch')
+    const w=await ctx.workspaceRegistry.create(workspace);ensure()
     if(!w||typeof w.id!=='string'||!w.id)throw Error('ordinary workspace denied')
     // Use the same actual original Workspace environment as the API
     // controller. A changed/nonlocal directory must not silently receive
@@ -99,21 +101,34 @@ export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selec
       const effective=await ctx.workspaceRegistry.environments.mainDirectory(w.defaultEnvironmentId);ensure()
       if(typeof effective!=='string'||realpathSync(effective)!==workspace)throw Error('ordinary workspace environment changed')
     }
-    const c=await controller.create({workspaceId:w.id,sessionId:id,...officialPresetRequest(preset)});ensure()
-    if(c?.sessionId!==id||!presetValid(c.agentPreset)||preset!=='default'&&c.agentPreset!==preset||
-       !Array.isArray(w.sessionIds)||!w.sessionIds.includes(id))throw Error('ordinary session denied')
+    let c=null
+    if(resumeSession!==null){
+      if(!Array.isArray(w.sessionIds)||!w.sessionIds.includes(id))throw Error('existing official session is no longer selected')
+    }else{
+      c=await controller.create({workspaceId:w.id,sessionId:id,...officialPresetRequest(preset)});ensure()
+      if(c?.sessionId!==id||!presetValid(c.agentPreset)||preset!=='default'&&c.agentPreset!==preset||
+         !Array.isArray(w.sessionIds)||!w.sessionIds.includes(id))throw Error('ordinary session denied')
+    }
     created=true
     const found=await controller.resolveAgent(id);ensure();agent=found?.agent
     if(!agent||agent.session.id!==id)throw Error('ordinary agent denied')
-    // The complete original preset owns its tool roster and official approval
-    // policy. No independent model or tool whitelist is imposed by KouWen.
+    // Existing Sessions retain their actual original provider/model/preset
+    // and current official permission settings. Never recreate or reselect
+    // them based on the user's words.
+    const actualPreset=ctx.agentPresets?.presetForSession(agent.session)??c?.agentPreset
+    if(!presetValid(actualPreset)||c&&actualPreset!==c.agentPreset)throw Error('official preset unknown or changed')
     if(!Array.isArray(ctx.tools.getAll(agent)))throw Error('official tools registry unavailable')
-    if(ctx.agentPresets&&ctx.agentPresets.presetForSession(agent.session)!==c.agentPreset)throw Error('official preset changed')
-    selectAgent(agent,c.agentPreset)
+    if(resumeSession!==null&&!idle(await controller.state({sessionId:id},signal)))throw Error('existing official session not idle')
+    selectAgent(agent,actualPreset)
     iterator=controller.follow({address:{kind:'session',sessionId:id},activate:false},signal)[Symbol.asyncIterator]()
     const opening=await iterator.next();ensure()
     if(opening.done||opening.value?.type!=='snapshot'||opening.value.header?.id!==id||!Number.isSafeInteger(opening.value.cursor))throw Error('ordinary follow denied')
-    last=opening.value.cursor;emit('session')
+    last=opening.value.cursor;startSeq=last+1
+    if(resumeSession!==null){
+      const state=await controller.state({sessionId:id},signal);ensure()
+      if(!idle(state)||state.cursor!==last)throw Error('existing session changed before continuation')
+    }
+    emit('session')
     if(memory&&memory.classify(text)!==null){
       const m=await memory.run(g,text,agent,signal);ensure()
       if(m?.kind!=='local_memory_command'||!['completed','rejected'].includes(m.status)||m.documented!==true||
@@ -153,7 +168,7 @@ export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selec
     // Same synchronous live Agent/Session event check and cancellation.
     // Do not cancel a successor or an unrelated manual official user turn.
     if(prompted&&agent){try{
-      stopExact(ctx,agent,g,text)
+      stopExact(ctx,agent,g,text,startSeq)
 
       const s=await controller.state({sessionId:id},AbortSignal.timeout(1000))
       const queue=s?.queue
@@ -179,7 +194,7 @@ export function apply(ctx,config={}){
   const workspace=explicitWorkspace??join(data,'kouwen','desktop-text-workspace')
   const workspaceCurrent=()=>explicitWorkspace!==undefined?selectedWorkspace(workspace,identity):dir(workspace)
   if(!dir(root)||!workspaceCurrent()||!presetValid(preset)||explicitWorkspace===undefined&&readdirSync(workspace).length!==0)return
-  let timer=null,stopped=false,active=null,speech=null,taskCanHear=false,memory=null
+  let timer=null,stopped=false,active=null,speech=null,taskCanHear=false,memory=null,lastContinuation=null
   const audioEnabled=process.env.DSH_KOUWEN_ORDINARY_VOICE==='1'
   delete process.env.DSH_KOUWEN_ORDINARY_VOICE
   const memoryRequested=process.env.DSH_KOUWEN_ORDINARY_MEMORY==='1';delete process.env.DSH_KOUWEN_ORDINARY_MEMORY
@@ -233,14 +248,19 @@ export function apply(ctx,config={}){
         }
         if(claimed!==true||c.signal.aborted||stopped)throw Error('ordinary speech not current')
       }
+      if(g.sessionId!==null){
+        if(!lastContinuation||lastContinuation.taskId!==g.taskId||lastContinuation.revision!==g.revision||lastContinuation.sessionId!==g.sessionId)
+          throw Error('unconfirmed continuation')
+      }else if(lastContinuation?.taskId===g.taskId&&lastContinuation.revision===g.revision)throw Error('not a fresh task')
       taskCanHear=true // earlier voice reference has now been consumed
-      const result=await ordinaryTurn(ctx,{g,text:v.goal,workspace,preset,signal:c.signal,send,guard:()=>!stopped&&!c.signal.aborted&&dir(root)&&workspaceCurrent(),
+      const result=await ordinaryTurn(ctx,{g,text:v.goal,workspace,preset,resumeSession:g.sessionId,signal:c.signal,send,guard:()=>!stopped&&!c.signal.aborted&&dir(root)&&workspaceCurrent(),
         memory,selectAgent:(agent,actualPreset)=>{
           owner={agent,preset:actualPreset,signal:c.signal,live:true,grant:g,turn:null,disposeGuard:null};owned.set(agent.session.id,owner)
           owner.disposeGuard=agent.ctx.tools.guard(exec=>{
             if(!owner.live||owner.signal.aborted||exec.agent!==agent||!workspaceCurrent())return 'KOUWEN_ORDINARY_SCOPE_RETIRED'
           })
         }})
+      if(result.completed)lastContinuation={taskId:g.taskId,revision:g.revision,sessionId:result.id}
       if(owner){owner.live=false;if(result.completed||owner.agent.status==='idle'&&!owner.agent.inbox.hasPending)retire(owner)}
       if(!result.completed&&!c.signal.aborted)send({kind:'unconfirmed',sessionId:result.id,actualTerminal:false})
     }catch{}finally{
@@ -263,15 +283,22 @@ export function apply(ctx,config={}){
   async function start(){
     if(stopped||timer!==null)return
     if(memoryRequested){
+      let memoryReady=false
       try{
         const mod=originalNormalMemoryModule(ctx)
         if(mod)memory=await connectNormalMemory(ctx,mod,{verify:g=>verifyOrdinaryGrant(g,secret),
           currentGrant:g=>JSON.stringify(readGrant(root,secret))===JSON.stringify(g),
           ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent()})
+        memoryReady=memory!==null
+        // If the exact loaded classifier is present but its private
+        // selected connector is unavailable, never silently send a
+        // recognized explicit local-memory request to the model.
+        if(mod&&!memory)memory={classify:t=>mod.ns.classifyNormalMemory(t),
+          run:async()=>({status:'not_admitted'}),close:async()=>{}}
       }catch{memory=null} // optional memory cannot lock ordinary text or voice
       if(stopped){await memory?.close();return}
-      try{writeFileSync(join(root,'ordinary-memory-ready.json'),JSON.stringify({kind:'ordinary-memory-ready',ready:memory!==null,
-        proof:mac(secret,['kouwen-ordinary-memory-ready-v1',basename(root),memory!==null])}),{flag:'wx',mode:0o600})}catch{}
+      try{writeFileSync(join(root,'ordinary-memory-ready.json'),JSON.stringify({kind:'ordinary-memory-ready',ready:memoryReady,
+        proof:mac(secret,['kouwen-ordinary-memory-ready-v1',basename(root),memoryReady])}),{flag:'wx',mode:0o600})}catch{}
     }
     try{writeFileSync(join(root,'ordinary-ready.json'),JSON.stringify({kind:'ordinary-ready',proof:mac(secret,['kouwen-ordinary-ready-v1',basename(root)])}),{flag:'wx',mode:0o600})}catch{return}
     timer=setInterval(poll,100);poll()

@@ -30,7 +30,7 @@ export async function connectNormalMemory(ctx,mod,{verify,currentGrant,ownerCurr
   if(!selected)return null
   const owner=Object.freeze({}),active=new WeakMap()
   const boundCurrent=(r,b)=>!!r&&!r.signal.aborted&&r.agent===b.agent&&r.session===b.session&&r.text===b.text&&
-    ctx.agents.get(r.session.id)===r.agent&&r.agent.session===r.session&&mod.current()&&ownerCurrent()===true&&
+    (r.grant.sessionId===null||r.grant.sessionId===r.session.id)&&ctx.agents.get(r.session.id)===r.agent&&r.agent.session===r.session&&mod.current()&&ownerCurrent()===true&&
     verify(r.grant)===r.grant&&currentGrant(r.grant)===true
   let connector=null,closed=false
   const fiber=ctx.plugin({inject:['commands','agents'],apply(c){

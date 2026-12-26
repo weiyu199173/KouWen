@@ -293,7 +293,7 @@
       pairedTextDisposition==='unconfirmed'?'提交状态待核对，请不要重复发送':
       pairedTextUnavailable()?'本轮不可再提交':'发送指令';
     $('send').setAttribute('aria-label',label);
-    $('send').setAttribute('title',label);
+    $('send').setAttribute('title',officialOrdinaryInput!==null?'发送继续当前会话；Ctrl+Enter 新会话':label);
   }
   let appearanceReturn='detail';
   const briefModel=split?window.XukongTaskBriefing?.create({ttl:8000,manualAdmission:true}):null;
@@ -1726,6 +1726,12 @@
     reviewContext={};
     if(reviewHint)composerStatus(rejectedText);
   }
+  $('message').addEventListener('keydown',e=>{
+    if(officialOrdinaryInput!==null&&e.isTrusted&&!e.repeat&&!e.isComposing&&!composing&&
+       e.key==='Enter'&&(e.ctrlKey||e.metaKey)){
+      e.preventDefault();$('composer').onsubmit(e)
+    }
+  });
   $('composer').onsubmit=e=>{
     e.preventDefault();
     const input=$('message'), raw=input.value, text=raw.trim();
@@ -1764,6 +1770,7 @@
     const boundVoice=voiceProof?.dshTask;
     const witness=boundVoice||composerDraftDsh||composerDsh;
     let kind='text', payload={text};
+    if(officialOrdinaryInput!==null&&e.isTrusted&&e.key==='Enter'&&(e.ctrlKey||e.metaKey))payload.newSession=true;
     if(boundVoice||composerDraftDsh||explicit){
       if(!witness||!sameDsh(witness,dshTask)){
         composerStatus('这条委托已变化，未发送改口。请核对当前任务后重新编辑。');return;

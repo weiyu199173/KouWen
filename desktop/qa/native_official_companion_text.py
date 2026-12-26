@@ -68,7 +68,7 @@ class CompanionHost(Host):
     def __init__(self,*args,canonical_workbench=False,appearance_data_root=None,plain_keyboard=False,official_nav_profile=None,**kwargs):
         if type(plain_keyboard) is not bool or plain_keyboard and kwargs.get("dsh_text_only") is not True:
             raise ValueError("Invalid one-text preview")
-        self._plain_keyboard=plain_keyboard
+        self._plain_keyboard=plain_keyboard;self._ordinary_dispatch=None
         self._ordinary_voice=None
         super().__init__(*args,**kwargs)
         self._canonical_workbench=(canonical_workbench is True and type(self.dsh) in (OfficialDesktopLink,OfficialOrdinaryLink)
@@ -109,7 +109,7 @@ class CompanionHost(Host):
             with self.lock:
                 if self._closing or self._dsh_unknown_stop is not None or not receipt.current():return False
                 if self._local_reply is None and self.dsh.can_accept():
-                    return self._ask_dsh_locked(receipt.text,source="voice",fresh=True,voice_current=receipt.current)
+                    return self._ask_dsh_locked(receipt.text,source="voice",fresh=False,voice_current=receipt.current)
             time.sleep(.05)
         return False
 
@@ -175,9 +175,13 @@ class CompanionHost(Host):
         # Preserve the original HTTP _TextSubmission object (and its actual
         # receipt slots); the private prefix is only the existing fresh-task
         # dispatcher, stripped by Host before the actual model sees the text.
-        if set(payload)!={"kind","text"} or type(payload.get("text")) is not str:return False
+        ordinary=type(self.dsh) is OfficialOrdinaryLink
+        explicit_new=payload.get("newSession",False)
+        if (type(payload.get("text")) is not str or
+                (set(payload)!={"kind","text"} and
+                (not ordinary or set(payload)!={"kind","text","newSession"} or type(explicit_new) is not bool))):return False
         raw=payload["text"];text=raw.strip()
-        prefix="DSH 新任务 "
+        prefix="DSH " if ordinary else "DSH 新任务 "
         if not text or len(prefix+text)>2000 or "\x00" in text:return False
         try:
             if len(text.encode("utf-8"))>8000:return False
@@ -188,8 +192,14 @@ class CompanionHost(Host):
             # Same original Host lock serializes two local text submissions.
             if self._closing or type(self.dsh) is OfficialOrdinaryLink and self._local_reply is not None or self.dsh.can_accept() is not True:return False
             payload["text"]=prefix+text
+            had_new="newSession" in payload
+            if had_new:payload.pop("newSession")
+            if ordinary:self._ordinary_dispatch=(payload,text,explicit_new)
             try:return super().command(payload)
-            finally:payload["text"]=raw
+            finally:
+                self._ordinary_dispatch=None
+                payload["text"]=raw
+                if had_new:payload["newSession"]=explicit_new
 
     def _ask_dsh_locked(self,prompt,note=None,**kw):
         # Only the original user's plain typed, new task, once. An exhausted
@@ -201,7 +211,7 @@ class CompanionHost(Host):
             r=getattr(current,"__self__",None)
             if (type(r) is not OrdinaryVoiceReceipt or r.controller is not self._ordinary_voice
                     or r.link is not self.dsh or r.text!=prompt or current!=r.current
-                    or kw.get("fresh") is not True or not self.dsh.reserve_voice(r)):return False
+                    or type(kw.get("fresh")) is not bool or not self.dsh.reserve_voice(r)):return False
         elif type(self.dsh) is OfficialDesktopLink and self.dsh.voice_preview:
             from desktop.assistant.continuous_voice import ContinuousFixtureSession
             session=self._continuous_voice

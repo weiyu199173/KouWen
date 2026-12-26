@@ -24,7 +24,7 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
     """
     def __init__(self,root,secret,process,*,fixture=False,owner_scope_current=None):
         super().__init__(root,secret,process,fixture=fixture)
-        self._owner_closed=False;self._busy=False;self._reserved=False
+        self._owner_closed=False;self._busy=False;self._reserved=False;self._last_official=None
         if owner_scope_current is not None and not callable(owner_scope_current):raise ValueError("Invalid selected workspace owner")
         self._owner_scope_current=owner_scope_current or (lambda:True)
         self._reserved_voice=self._handed_voice=None
@@ -72,10 +72,12 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
             if voice is not None and (voice.text!=text or not voice.current()):
                 self._reserved=False;self._cancel.set();raise RuntimeError("Retired voice")
             self._busy=True;self._reserved=False;self._scope=(task_id,revision)
+            previous=self._last_official
+            resume=(previous[2] if previous is not None and previous[:2]==(task_id,revision) else None)
         def valid():return not self._owner_closed and not self._cancel.is_set() and self._owner_scope_current() is True and current() is True
         nonce=secrets.token_hex(32)
         arm=dict(nonce=nonce,taskId=task_id,revision=revision,requestId=request_id,goalHash=hashlib.sha256(text.encode()).hexdigest(),
-                 source="voice" if voice is not None else "text",speech=voice.reference if voice is not None else None)
+                 source="voice" if voice is not None else "text",speech=voice.reference if voice is not None else None,sessionId=resume)
         arm["mac"]=_mac(self.secret,["kouwen-ordinary-grant-v1",*arm.values()])
         sockpath=self.root/"ordinary.sock";grant=self.root/"ordinary-grant.json"
         listener=None;peer=None;owned_socket=False;owned_grant=False
@@ -115,6 +117,7 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
                 if type(r.get("revision")) is not int or any(r.get(k)!=v for k,v in common.items()):raise ValueError("Wrong ordinary task receipt")
                 kind=r.get("kind");session=r.get("sessionId");keys=set(common)|{"kind","sessionId"}
                 if kind=="session" and sid is None and set(r)==keys and isinstance(session,str) and _ID.fullmatch(session):
+                    if resume is not None and session!=resume:raise ValueError("Wrong existing official session")
                     sid=session;self.session_id=sid;continue
                 if sid is None or session!=sid:raise RuntimeError("Unknown ordinary session")
                 if kind=="progress" and set(r)==keys|{"stage"}:
@@ -136,12 +139,16 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
                     # A documented original native command result, not a
                     # model step or an accepted prompt association.
                     on_progress("text_formed")
-                    if valid():return r["text"]
+                    if valid():
+                        with self._lock:self._last_official=(task_id,revision,sid)
+                        return r["text"]
                 if (kind=="ordinary-answer" and set(r)==keys|{"text","actualTerminal","queueIdleKnown"}
                     and stage==2 and r["actualTerminal"] is True and r["queueIdleKnown"] is True
                     and type(r["text"]) is str and r["text"].strip() and len(r["text"].encode())<=16384 and valid()):
                     on_progress("text_formed")
-                    if valid():return r["text"]
+                    if valid():
+                        with self._lock:self._last_official=(task_id,revision,sid)
+                        return r["text"]
                 raise RuntimeError("Unconfirmed ordinary result")
             raise RuntimeError("Retired")
         finally:
