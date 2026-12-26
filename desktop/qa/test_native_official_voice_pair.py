@@ -40,7 +40,8 @@ class OfficialVoicePair(unittest.TestCase):
             self.assertTrue(access._snapshot_current(snapshot))
             self.assertEqual(len(wav),44+frames*960)
             script=Path(__file__).with_name('official_speech_provider_probe.mjs').resolve()
-            p=subprocess.run([shutil.which('node'),str(script),modules,'scoped_complete' if mode=='complete' else 'scoped_withdraw'],
+            p=subprocess.run([shutil.which('node'),str(script),modules,'scoped_complete' if mode=='complete' else 'scoped_withdraw',
+                os.environ.get('XK_VERIFIED_OFFICIAL_SPEECH_VERSION','0.4.0-alpha.1')],
                 input=wav,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=6,check=True,
                 env={'PATH':os.environ['PATH']})
             r=json.loads(p.stdout);self.asr_reports.append(r)
@@ -165,7 +166,8 @@ class OfficialVoiceUnixPair(OfficialVoicePair):
         secret='a'*64
         script=Path(__file__).with_name('official_voice_pair_fixture.mjs').resolve()
         self.proc=subprocess.Popen([sys.executable,'-c','import subprocess,sys;sys.exit(subprocess.call(sys.argv[1:]))',
-            shutil.which('node'),str(script),str(root),modules,mode],start_new_session=True,
+            shutil.which('node'),str(script),str(root),modules,mode,
+            os.environ.get('XK_VERIFIED_OFFICIAL_SPEECH_VERSION','0.4.0-alpha.1')],start_new_session=True,
             env={'PATH':os.environ['PATH'],'KOUWEN_TEST_PAIR_SECRET':secret},stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
         def cleanup():

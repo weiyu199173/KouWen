@@ -23,14 +23,15 @@ async function readLine(socket){
 }
 async function main(){
   const root=process.argv[2],modules=process.argv[3],mode=process.argv[4],secret=process.env.KOUWEN_TEST_PAIR_SECRET
-  assert.equal(process.argv.length,5);assert.ok(['complete','withdraw'].includes(mode))
+  assert.ok(process.argv.length===5||process.argv.length===6);assert.ok(['complete','withdraw'].includes(mode))
+  const version=process.argv[5]??'0.4.0-alpha.1'
   const g=await waitFor(()=>readSpeechGrant(root,secret))
   let receipt
   const ctrl=new AbortController()
   let resultHash=null
   try{
     resultHash=await runSpeechChannel(g,secret,join(root,'speech.sock'),ctrl,async scope=>{
-      receipt=await runOfficialSpeechFixture(modules,mode==='withdraw'?'scoped_withdraw':'scoped_complete',scope.audio,scope.signal)
+      receipt=await runOfficialSpeechFixture(modules,mode==='withdraw'?'scoped_withdraw':'scoped_complete',scope.audio,scope.signal,null,false,version)
       assert.equal(receipt.ownedPosts,1);assert.equal(receipt.validated,1);assert.equal(receipt.realProvider,0)
       if(mode==='withdraw'){assert.equal(receipt.returned,false);throw Error('fixture withdrew')}
       return receipt.transcript
