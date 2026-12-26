@@ -1,0 +1,11 @@
+{
+  "name": "@kouwen/dsh-memory-commands",
+  "version": "0.1.0-preview.1",
+  "description": "Explicit official DSH commands over KouWen's existing private local memory",
+  "type": "module",
+  "license": "MIT",
+  "engines": {"dsh": "0.4.0-alpha.1"},
+  "exports": {".": "./index.mjs", "./cordis.patch.yml": "./cordis.patch.yml"},
+  "files": ["index.mjs", "cordis.patch.yml", "README.md", "LICENSE"],
+  "dsh": {"bundle": {"patch": "./cordis.patch.yml", "platforms": ["linux"]}}
+}
