@@ -139,3 +139,12 @@ selected/waiting_model/reviewing/reading_back/waiting_after_observation`。
 projection、拒 native确认、缺真 code 投影、无Wayland metadata setup）。
 实际原 Host/独立 Task/TLS/新图/SQLite 无改授权；GTK/OS 真 native 对话框及
 正式普通 UI ingress 仍需与 RootOwner 的 visual route/launcher 合并后实机核验。
+
+最终原 claim 收紧：只有 startup 回读到本次同一独占 run/serial 才能投影其
+action 收据；同一已经 claim 的 task/revision，即使新 native grant/Stop 也在打开任何
+设备前拒绝。末态仅真实原记录 `stopped`（本轮不冒 human done）且同 run 已知
+release、submitted、实际同源新图及当前模型 done 时提示人工核对。新9/9 10.288s
+实际再验（正例另断言一个新 consent 不能再次打开相同原 task 的 source）。
+真实10d正式文字/语音源码隔离联合此前版本新9＋原动态8共17/17 30.472s，
+Node7/7 .203s；实际 --help 新开关、离线资产核验混实际授权拒绝，无窗口或服务。
+根 worker visual kind/正式 launcher 最后共享代码由原 RootOwner 实施者合。

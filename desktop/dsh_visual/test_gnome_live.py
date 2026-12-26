@@ -179,6 +179,16 @@ class LiveSelectedWindow(unittest.TestCase):
             self.assertNotEqual(result.status,"user_verified")
             self.assertEqual(result.receipts,("submitted","submitted"))
             self.assertEqual(result.cleanup_known,mode!="release")
+            events=tuple(self.events)
+            # A fresh apparent local permit still cannot replay the same
+            # already claimed original delegation, even with a fresh Stop.
+            replay=SelectedWindowGrant(self.app,self.task,DirectVisionReceiver(obs.KEY,768),
+                lambda:True,lambda target:True,lambda code:None,lambda target:None,
+                review,time.monotonic()+44)
+            with self.assertRaises(PermissionError):
+                run_selected_window(self.app,self.task,Stop(),replay,address="unix:path=/fictional",runtime=self.tmp)
+            self.assertEqual(tuple(self.events),events)
+            self.assertEqual(self.api.received,[(point,False),(point,True)])
             if mode=="release":self.assertEqual(result.status,"release_unknown")
 
     def test_actual_original_task_selected_actor_and_dynamic_point(self):

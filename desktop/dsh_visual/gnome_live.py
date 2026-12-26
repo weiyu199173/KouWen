@@ -88,11 +88,19 @@ def run_selected_window(app,task,stop,grant,*,address,runtime):
         admitted=not stop.is_set() and grant.claim(app,task)
     except Exception:admitted=False
     if not admitted:raise PermissionError("selected-window consent retired")
+    # The exact revision has one original linked visual claim. Even a new
+    # local grant cannot re-open devices for a previously claimed revision.
+    try:
+        with delegation._db(app) as (db,_path,_identity):
+            if visual_progress.claimed_in(db,task):raise PermissionError("visual task already claimed")
+    except (ValueError,OSError):
+        raise PermissionError("unavailable original visual claim") from None
 
     cleanup_known=True
     uncertain=False
     offered=False
     readback_changed=model_done=False
+    run_identity=None
     exact_link=(task.task_id,task.revision,task.project)
     def local_current():
         try:
@@ -190,6 +198,13 @@ def run_selected_window(app,task,stop,grant,*,address,runtime):
                 and readback_changed and local_current()):model_done=True
         return False
 
+    def attached():
+        nonlocal run_identity
+        stamp=visual_progress.witness(app,app.path,project=task.project)
+        if stamp.view is None or stamp.view.link!=exact_link or not local_current():
+            raise PermissionError("original visual claim not observed")
+        run_identity=(stamp.view.run,stamp.view.serial)
+
     def on_progress(stage):
         nonlocal readback_changed
         if stage=="waiting_after_observation":readback_changed=True
@@ -197,23 +212,26 @@ def run_selected_window(app,task,stop,grant,*,address,runtime):
 
     try:
         status=run_linked(app,task,stop,provide,steps=2,allow_input=True,private_review=private_review,
-                          on_progress=on_progress)
+                          on_progress=on_progress,startup=attached)
     except (Exception,KeyboardInterrupt):
         status="interrupted"
     finally:stop.set()
-    receipts=()
+    receipts=();recorded_outcome=None
     try:
         stamp=visual_progress.witness(app,app.path,project=task.project)
-        if stamp.view is not None and stamp.view.link==exact_link:
+        if (run_identity is not None and stamp.view is not None
+                and stamp.view.link==exact_link and (stamp.view.run,stamp.view.serial)==run_identity):
+            recorded_outcome=stamp.view.outcome
             receipts=tuple(row[5] for row in reversed(stamp.effects)
-                           if row[:2]==(stamp.view.run,stamp.view.serial) and row[3:5]==exact_link[:2])
+                           if row[:2]==run_identity and row[3:5]==exact_link[:2])
         else:
             status="interrupted";uncertain=uncertain or offered
     except Exception:
         status="interrupted";uncertain=uncertain or offered
     if not cleanup_known:status="release_unknown"
     if any(state not in ("submitted","not_sent") for state in receipts):uncertain=True
-    if (cleanup_known and not uncertain and readback_changed and model_done
+    if (status=="stopped" and recorded_outcome=="stopped" and cleanup_known
+            and not uncertain and readback_changed and model_done
             and receipts in (("submitted",),("submitted","submitted"))):
         status="needs_user_verification"
     return SelectedWindowResult(task.task_id,task.revision,status,cleanup_known,uncertain,receipts,
