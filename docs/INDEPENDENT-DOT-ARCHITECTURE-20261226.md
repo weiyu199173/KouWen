@@ -21,6 +21,12 @@
 |原 Freefall、NOCA/Cua、原受信视觉/权限及执行回读|继续复用完整已锁上游源、实际平台组件；接原明确 task/revision/scope 到真实捕获和动作并读回，不启用 Freefall 自带独立 Brain。没有可核实时钟/窗口 owner/实际允许的数据路径时不执行。|
 |原桌宠、简报、气泡点击与 DSH 工作台|原状态只投影真实事实。记录所用能力和私有执行引用；DSH 任务可在可信 native owner 下打开准确原 Session，不能拿 renderer 传来的任意执行器 ID 跨项目跳转。多能力简单结果在原统一气泡呈现。|
 
+### 独立认知首片：复用官已配置模型，而非新建 DSH 会话
+
+官方 alpha.2 公共源已核有不依赖 Agent/Session 的原模型调用入口：`ctx.agentDefaultModel.currentSelection()`、`ctx.llm.prepareCall(selection, signal)`、`prepared.stream({...prepared.config,messages,signal})`。首选把它封装为现有 Assistant 的可选 provider adapter，真实使用原已配置 provider/模型/推理与官方原凭据机制；不复制 Key、不建 DSH Session、不另起隐藏的判词模型或另一个 Brain。叩问原对话上下文/身份与 delegation CAS 继续负责认知结果的接纳：同一次获准模型请求可直接回答或生成结构化工作提议，超范围先澄清；仅当提议由本机当前委托/修订/权限门允许时，才调用真正 DSH backend 或其他获准能力。没有权限的历史、用户项目隔离数据及原内部推理不发送。停止、provider 不可用或未知时按原现有错误语义，不自动切换服务。DSH 服务可离线时仍保叩问身份与记忆；原已获准的其他 provider 可接入，但没有可用模型应诚实提示，不能声称必定离线智能回答。
+
+先用真实原官组件和虚构请求实际验证不调用 SessionController.create、不建 Session，原配置/实际流回执、原 Assistant 本地对话/当前任务、严格 scope 与撤销、在 root 模型返回后先核版本才决定派工；然后以同一浮球原普通输入入口实证普通对话不创建 DSH Session、明确工作才在官方工作台出现。此处后端代码与真实 GUI/API 尚未验，不把官方源码接口冒充产品现成能力。
+
 ### 目标接口（设计候选，不是当前 API 或强制新模块）
 
 保现有 task/revision/owner/epoch 与证据语义；由独立助理维护 `assistantConversationRef` 与当前委托引用（区别于 DSH session）。将能力（`capabilityId, operation, taskId, revision, requestId, scopeRef, expectedEffect`）和经过审核的最少上下文发给选定能力；能力返回原有阶段/事实回执和私有 `executionRef`（例如 DSH 实际 Session、Agent、request/turn、原子操作号、来源时钟），由宿主核对实际当前 owner/epoch、任务与修订。规范状态为未受理、已受理、进行中、等待、未决、已核实、失败、已停止；必须区别“派发/返回”和“实际副作用已独立核实”。模型输出计划不能自授权限。本机仍在一个 SQLite/受信账本边界内保存必要授权外事实、已观测状态和绑定引用；凭据由既有相应安全服务保管。
