@@ -156,6 +156,7 @@ class GnomeDesktopProtection:
         if (type(address) is not str or not address.startswith('unix:') or ';' in address or not callable(show_code)):raise NativeUnavailable('invalid GNOME policy setup')
         self.show_code=show_code;self.excluded=tuple(excluded);self._stopped=threading.Event();self._lock=threading.RLock();self._conn=None;self._pin=None;self._peer=None;self._signal=0
         self._idle_signal=0;self._idle_id=None;self._idle_armed=False;self._idle_early=set();self._idle_before=None;self._idle_ok=False
+        self._policy_version=0;self._request_state='none';self._setup_reason='helper_unavailable'
         Gio,GLib=_gi();self._Gio,self._GLib=Gio,GLib
         try:
             cancel=Gio.Cancellable.new();timer=threading.Timer(1.5,cancel.cancel);timer.daemon=True;timer.start()
@@ -166,7 +167,9 @@ class GnomeDesktopProtection:
             if not re.fullmatch(r':[0-9]+\.[0-9]+',self._peer) or self._name(_SHELL)!=self._peer:raise NativeUnavailable('GNOME Shell owner unknown')
             pid=self._bus('GetConnectionUnixProcessID','(s)',(self._peer,),'(u)')[0]
             self._pin=_ProcessPin(pid,shell=True)
-            if self._call('GetDesktopPolicyVersion','()',(),'(u)')!=(1,):raise NativeUnavailable('desktop policy helper needs update')
+            version=self._call('GetDesktopPolicyVersion','()',(),'(u)')
+            if version not in ((1,),(2,)):raise NativeUnavailable('desktop policy helper needs update')
+            self._policy_version=version[0];self._setup_reason='none'
             self._signal=self._conn.signal_subscribe(self._peer,_NAME,'DesktopPolicyRevoked',_PATH,None,Gio.DBusSignalFlags.NONE,self._revoked)
             # Actual standard Mutter idle activity service. Its events include
             # injected virtual input too, so use it ONLY while awaiting a model
@@ -237,16 +240,52 @@ class GnomeDesktopProtection:
         lo=time.monotonic_ns();value=self._call('DesktopPolicyState','()',(),'(s)')[0];hi=time.monotonic_ns()
         if type(value) is not str or len(value)>128*1024:raise NativeUnavailable('GNOME policy metadata unknown')
         return json.loads(value),lo,hi
-    def authorize_once(self,current):
-        code=secrets.token_hex(3).upper()
-        if not current() or self._call('RequestDesktopPolicy','(sas)',(code,list(self.excluded)),'(b)')!=(True,):return False
-        if self.show_code(code) is not True:return False
-        until=time.monotonic()+120  # original system chooser / initial approval only
+    def shell_consent_available(self):return self._policy_version==2
+    def setup_reason(self):return self._setup_reason
+    def authorize_task(self,app,task,current):
+        # Only the trusted original root task is displayed locally. The v5
+        # Shell modal owns the first and only product consent; Portal still
+        # requires the actual system chooser afterward.
+        from desktop.assistant import delegation,task_history
+        if (not self.shell_consent_available() or type(task) is not delegation.Delegation
+                or not current() or not delegation.current(app,task)):
+            self._setup_reason='owner_changed';return False
+        return self.authorize_once(current,goal=task.goal,recovery=task_history.recovered_visual_successor(app,task))
+    def authorize_once(self,current,*,goal=None,recovery=False):
+        code=secrets.token_hex(3).upper();modal=self.shell_consent_available()
+        if self._request_state!='none' or not current():
+            self._setup_reason='owner_changed';return False
+        # For v5 display the matching local code BEFORE the Shell opens its
+        # native modal. For v4 its existing top-panel request remains explicit.
+        if modal:
+            if (type(goal) is not str or not goal.strip() or len(goal)>2000 or type(recovery) is not bool
+                    or self.show_code(code,True) is not True or not current()):
+                self._setup_reason='owner_changed';return False
+        elif goal is not None:
+            self._setup_reason='policy_not_admitted';return False
+        self._request_state='inflight'
+        try:
+            reply=self._call('RequestDesktopPolicyV2','(sassb)',(code,list(self.excluded),goal,recovery),'(b)') if modal else self._call('RequestDesktopPolicy','(sas)',(code,list(self.excluded)),'(b)')
+        except Exception:
+            self._setup_reason='policy_unavailable';return False
+        if reply!=(True,):
+            # An explicit negative ack opened no permission for this caller.
+            self._request_state='denied';self._setup_reason='policy_not_admitted';return False
+        self._request_state='accepted'
+        if not modal and self.show_code(code) is not True:
+            self._setup_reason='owner_changed';return False
+        self._setup_reason='policy_waiting'
+        until=time.monotonic()+120  # initial user approval only, not a task budget
         while current() and not self.withdrawn() and time.monotonic()<until:
-            row,lo,hi=self._state();phase=row.get('phase')
-            if phase=='active':_sample(row,lo,hi);return True
-            if phase not in ('pending','unavailable'):return False
+            try:
+                row,lo,hi=self._state();phase=row.get('phase')
+                if phase=='active':_sample(row,lo,hi);self._setup_reason='none';return True
+            except Exception:
+                self._setup_reason='policy_unavailable';return False
+            if phase not in ('pending','unavailable'):
+                self._setup_reason='policy_cancelled';return False
             time.sleep(.1)
+        self._setup_reason='policy_timeout' if time.monotonic()>=until else 'policy_cancelled' if self.withdrawn() else 'owner_changed'
         return False
     def withdrawn(self):return self._stopped.is_set()
     def sample(self):
@@ -263,16 +302,23 @@ class GnomeDesktopProtection:
     def protect(self,frame,pre,post):return protect_frame(frame,pre,post)
     def admit(self,old,new,command,previous):return not self.withdrawn() and admit_frame(old,new,command,previous,self.sample())
     def close(self):
-        self.end_wait();self._stopped.set();known=False
+        self.end_wait();self._stopped.set()
+        # Before a request, or after exact denial, there is no granted
+        # Shell scope to stop. An in-flight/accepted request instead needs
+        # the actual original Stop acknowledgement, even on timeout.
+        known=self._request_state in ('none','denied')
         with self._lock:
             try:
-                if self._conn is not None and self._pin is not None:known=self._call('StopDesktopPolicy','()',(),'(b)')==(True,)
-            except Exception:pass
+                if not known and self._conn is not None and self._pin is not None:known=self._call('StopDesktopPolicy','()',(),'(b)')==(True,)
+            except Exception:known=False
             try:
                 if self._conn is not None:
                     if self._signal:self._conn.signal_unsubscribe(self._signal)
                     if self._idle_signal:self._conn.signal_unsubscribe(self._idle_signal)
-                    self._conn.close_sync(None);self._conn=None
+                    cancel=self._Gio.Cancellable.new();timer=threading.Timer(.5,cancel.cancel);timer.daemon=True;timer.start()
+                    try:known=self._conn.close_sync(cancel) is True and known
+                    except Exception:known=False
+                    finally:timer.cancel();self._conn=None
             except Exception:known=False
             if self._pin:self._pin.close();self._pin=None
         return known

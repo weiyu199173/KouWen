@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import {createRequire,syncBuiltinESMExports} from 'node:module'
 import {pathToFileURL} from 'node:url'
 import {join,basename} from 'node:path'
-import {readFileSync,writeFileSync,realpathSync} from 'node:fs'
+import {readFileSync,writeFileSync,realpathSync,existsSync,unlinkSync} from 'node:fs'
 import {createHash,createHmac} from 'node:crypto'
 const [fixture,root]=process.argv.slice(2),secret=process.env.FICTIONAL_ROOT_TEST_SECRET
 assert.ok(root&&realpathSync(root)===root&&fixture&&realpathSync(fixture)===fixture&&/^[a-f0-9]{64}$/.test(secret))
@@ -46,14 +46,23 @@ class FixtureAdapter extends LlmAdapter{
   async *stream(r){
     assert.equal(r.sessionId,undefined);assert.deepEqual(r.tools,[]);assert.equal(r.maxTokens,4096)
     const data=JSON.parse(r.messages[0].content[0].text)
-    assert.equal(data.task,null)
+    // Private visual control IDs/hashes are authenticated in the carrier
+    // grant and intentionally never reach the actual original model input.
+    assert.equal(data.visualControl,undefined);assert.equal(data.rootRequestId,undefined)
+    if(data.text.startsWith('fictional visual control')){
+      assert.equal(data.task?.state,'active');assert.equal(data.task?.goal,'fictional visual objective')
+      assert.equal(data.capabilities?.visual,true)
+    }else assert.equal(data.task,null)
     if(data.text==='fictional hold') {
       writeFileSync(join(root,'fixture-model-entered'),'',{flag:'wx',mode:0o600})
       await new Promise(resolve=>r.signal.addEventListener('abort',resolve,{once:true}))
       writeFileSync(join(root,'fixture-model-aborted'),'',{flag:'wx',mode:0o600})
       return
     }
-    const t=JSON.stringify({kind:'reply',message:data.text==='fictional second'?'虚构第二次答复':'虚构第一次答复'})
+    const t=JSON.stringify(data.text==='fictional visual initial'?{kind:'visual',goal:'fictional visual objective'}:
+      data.text==='fictional visual control tries new'?{kind:'visual',goal:'fictional unauthorized replacement'}:
+      data.text==='fictional visual control question'?{kind:'reply',message:'fictional ordinary question answered'}:
+      {kind:'reply',message:data.text==='fictional second'?'虚构第二次答复':'虚构第一次答复'})
     yield {type:'block-start',index:0,blockType:'text'}
     yield {type:'text-delta',index:0,text:t}
     yield {type:'block-end',index:0,block:{type:'text',text:t}}
@@ -66,4 +75,16 @@ assert.ok(carrier)
 assert.equal(ctx.get('agents'),undefined);assert.equal(ctx.get('sessions'),undefined)
 const proof=createHmac('sha256',Buffer.from(secret,'hex')).update(JSON.stringify(['kouwen-ordinary-ready-v1',basename(root)])).digest('hex')
 writeFileSync(join(root,'ordinary-ready.json'),JSON.stringify({kind:'ordinary-ready',proof}),{flag:'wx',mode:0o600})
-setInterval(()=>carrier.poll(),30)
+setInterval(()=>{
+  carrier.poll()
+  // Software fixture: test claims only, no physical frame or provider call.
+  const path=join(root,'fixture-visual-claim.json')
+  if(existsSync(path)){
+    try{
+      const x=JSON.parse(readFileSync(path,'utf8'));unlinkSync(path)
+      const prior=carrier.claimDesktopVisual(x.prior),replacement=carrier.claimDesktopVisual(x.replacement)
+      writeFileSync(join(root,'fixture-visual-claim-result.json'),JSON.stringify({prior:!!prior,replacement:!!replacement}),{flag:'wx',mode:0o600})
+      prior?.finish(false,false);replacement?.finish(false,false)
+    }catch{}
+  }
+},30)

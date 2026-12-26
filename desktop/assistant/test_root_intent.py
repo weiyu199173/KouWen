@@ -98,3 +98,15 @@ class RootIntentTests(unittest.TestCase):
         self.assertTrue(delegation.pause(self.app, task))
         paused = RootIntent("2" * 24, "继续", task=task, task_state="paused", share_task=True)
         self.assertIsNone(paused.parse('{"kind":"continue","goal":"旧作业"}'))
+
+    def test_current_visual_control_witness_is_private_and_task_exact(self):
+        import hashlib
+        task=delegation.start(self.app,None,"fictional visual")
+        h=lambda t:hashlib.sha256(t.encode()).hexdigest()
+        c=("2"*24,h("fictional original user input"),h(task.goal),task.task_id,task.revision)
+        r=RootIntent("3"*24,"fictional question",task=task,task_state="active",share_task=True,visual=True,visual_control=c)
+        self.assertNotIn("visualControl",r.wire()["payload"])
+        self.assertNotIn(c[0],json.dumps(r.wire()))
+        for changed in (c[:2]+(h("different"),)+c[3:],c[:3]+("a"*32,c[4]),c[:4]+(2,)):
+            with self.assertRaises(ValueError):
+                RootIntent("3"*24,"fictional question",task=task,task_state="active",share_task=True,visual=True,visual_control=changed)

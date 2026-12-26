@@ -25,7 +25,12 @@ _REASONS = frozenset(("withdrawn", "temporary_mute", "expired", "capture_failed"
                        "decoder_backlog", "frame_stall", "callback_rejected", "callback_failed"))
 
 
+# Internal ordinary completion outcome: one local receipt is queued, not
+# yet accepted by the original Host. No other source mode uses this token.
+ORDINARY_FINAL_DEFERRED = object()
+
 @dataclass(frozen=True, slots=True)
+
 class OrderedSpeechMark:
     """Callback-frame index in one exact *untimed* local-text scope, not seconds."""
     scope: SequenceScope = field(repr=False)
@@ -963,6 +968,16 @@ class ContinuousSpeechSource:
             return (self._ordinary_live is not None and self._awake and self._sealed
                     and self._current_locked(token,ordinal,epoch))
 
+    def ordinary_deferred_accepted(self,token,ordinal,epoch):
+        # Only the original still-current full receipt after actual Host
+        # admission, never on queue placement.
+        with self._cond:
+            if (self._ordinary_live is not None and self._awake and self._sealed
+                    and self._current_locked(token,ordinal,epoch)):
+                if self._diagnostic is not None:self._diagnostic["decodeAccepted"]+=1
+                return True
+        return False
+
     def _decode_loop(self):
         while True:
             with self._cond:
@@ -1011,12 +1026,15 @@ class ContinuousSpeechSource:
                     current=lambda:self._ordinary_job_current(job)
                     receipt=self._ordinary_live.transcribe(self,job,current)
                     if receipt is not None and current():
-                        try:accepted=self._final(self._token,job.ordinal,job.start,job.end,receipt) is True
+                        try:outcome=self._final(self._token,job.ordinal,job.start,job.end,receipt)
                         except Exception:
                             self.stop("callback_failed");return
-                        if accepted:
+                        if outcome is True:
                             with self._cond:
                                 if self._diagnostic is not None:self._diagnostic["decodeAccepted"]+=1
+                        elif outcome is ORDINARY_FINAL_DEFERRED:
+                            with self._cond:
+                                if self._diagnostic is not None:self._diagnostic["decodeDeferred"]=self._diagnostic.get("decodeDeferred",0)+1
                         elif current():self._no_final(job.ordinal,job.epoch,"host_rejected")
                     elif current():self._no_final(job.ordinal,job.epoch,"decode_failed")
                     continue

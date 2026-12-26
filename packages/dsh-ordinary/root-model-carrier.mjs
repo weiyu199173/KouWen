@@ -16,10 +16,26 @@ const exact=(x,ks)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).le
 const ident=s=>String(s.dev)+':'+String(s.ino)
 const ownDir=p=>{try{const s=lstatSync(p,{bigint:true});return realpathSync(p)===p&&s.isDirectory()&&s.uid===BigInt(process.getuid())&&(s.mode&0o777n)===0o700n?ident(s):null}catch{return null}}
 const ownSocket=p=>{try{const s=lstatSync(p,{bigint:true});return s.isSocket()&&s.uid===BigInt(process.getuid())&&(s.mode&0o777n)===0o600n?ident(s):null}catch{return null}}
+const validControl=x=>exact(x,['rootRequestId','inputHash','goalHash','taskId','revision'])&&
+  typeof x.rootRequestId==='string'&&/^[a-f0-9]{24,64}$/.test(x.rootRequestId)&&hex(x.inputHash,64)&&
+  hex(x.goalHash,64)&&hex(x.taskId,32)&&Number.isSafeInteger(x.revision)&&x.revision>=1
 export function verifyRootModelGrant(g,secret){
-  if(!hex(secret,64)||!exact(g,['nonce','requestId','payloadHash','mac'])||!hex(g.nonce,64)||
-    typeof g.requestId!=='string'||!/^[a-f0-9]{24,64}$/.test(g.requestId)||!hex(g.payloadHash,64))return null
-  return equal(g.mac,mac(secret,['kouwen-root-model-grant-v1',g.nonce,g.requestId,g.payloadHash]))?g:null
+  const control=exact(g,['nonce','requestId','payloadHash','visualControl','mac'])
+  if(!hex(secret,64)||(!control&&!exact(g,['nonce','requestId','payloadHash','mac']))||!hex(g.nonce,64)||
+    typeof g.requestId!=='string'||!/^[a-f0-9]{24,64}$/.test(g.requestId)||!hex(g.payloadHash,64)||
+    control&&(!validControl(g.visualControl)||g.visualControl.rootRequestId===g.requestId))return null
+  const values=[control?'kouwen-root-model-control-grant-v1':'kouwen-root-model-grant-v1',g.nonce,g.requestId,g.payloadHash]
+  if(control)values.push(g.visualControl)
+  return equal(g.mac,mac(secret,values))?g:null
+}
+// Only an authenticated current original control witness may preserve the
+// still-unclaimed desktop candidate. Bind its exact task/revision now (it is
+// narrower than the original unbound proposal), never mint a new execution.
+export function bindExistingDesktopControl(v,c){
+  if(!v||!validControl(c)||v.lane==='selected'||v.requestId!==c.rootRequestId||
+     v.inputHash!==c.inputHash||v.goalHash!==c.goalHash||
+     v.taskId!==null&&(v.taskId!==c.taskId||v.revision!==c.revision))return false
+  v.taskId=c.taskId;v.revision=c.revision;return true
 }
 const WEB_FIELDS=['kind','nonce','requestId','taskId','revision','rootRequestId','inputHash','queryHash']
 export function verifyRootWebGrant(g,secret){
@@ -32,8 +48,8 @@ function readGrant(root,secret){
   try{
     fd=openSync(join(root,'root-model-grant.json'),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
     const s=fstatSync(fd)
-    if(!s.isFile()||s.uid!==process.getuid()||s.nlink!==1||(s.mode&0o777)!==0o600||s.size<1||s.size>512)return null
-    const b=Buffer.alloc(513),n=readSync(fd,b,0,b.length,0);if(n!==s.size)return null
+    if(!s.isFile()||s.uid!==process.getuid()||s.nlink!==1||(s.mode&0o777)!==0o600||s.size<1||s.size>1024)return null
+    const b=Buffer.alloc(1025),n=readSync(fd,b,0,b.length,0);if(n!==s.size)return null
     const raw=b.subarray(0,n).toString('utf8'),g=JSON.parse(raw)
     return JSON.stringify(g)===raw?(verifyRootModelGrant(g,secret)||verifyRootWebGrant(g,secret)):null
   }catch{return null}finally{if(fd!==undefined)closeSync(fd)}
@@ -100,8 +116,10 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
         if(Buffer.byteLength(reply)<=CAP)socket.end(reply)
         return
       }
+      const readyValues=['kouwen-root-model-task-ready-v1',g.nonce,g.requestId,g.payloadHash]
+      if(g.visualControl)readyValues.push(g.visualControl)
       socket.write(JSON.stringify({kind:'root-model-task-ready',nonce:g.nonce,requestId:g.requestId,
-        proof:mac(secret,['kouwen-root-model-task-ready-v1',g.nonce,g.requestId,g.payloadHash])})+'\n')
+        proof:mac(secret,readyValues)})+'\n')
       const v=await read
       socket.on('data',()=>c.abort())
       if(!live(a)||!exact(v,['kind','nonce','requestId','payloadJson'])||v.kind!=='root-model-input'||
@@ -111,12 +129,19 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
       if(JSON.stringify(payload)!==v.payloadJson)return
       a.input={requestId:g.requestId,payload}
       const priorRoute=route()
-      const r=await model.run(owner,a.input,c.signal)
+      // The private control identity is carried in the signed grant ONLY.
+      // The model sees the original normal RootIntent user/task context,
+      // not task IDs, hashes or an additional execution permission.
+      const control=g.visualControl
+      const controlCurrent=!control||(a.controlBound&&payload?.task?.state==='active'&&typeof payload.task.goal==='string'&&
+        sha(payload.task.goal)===control.goalHash&&payload.capabilities?.visual===true&&
+        desktopExecutions.get(control.rootRequestId)===a.controlCandidate)
+      const r=controlCurrent?await model.run(owner,a.input,c.signal):{status:'not_admitted'}
       if(!live(a))return
       const t=r.status==='completed'?r.text:''
       // One actual completed model selection, not another task authority.
       // Never persist text, raw input, context, or a provider credential.
-      if(r.status==='completed'){
+      if(!control&&r.status==='completed'){
         try{
           const p=JSON.parse(t)
           if(exact(p,['kind','goal'])&&['delegate','continue','independent'].includes(p.kind)&&
@@ -149,8 +174,22 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
       if(!socketId)return
       const g=readGrant(root,secret)
       if(!g||spent.has(g.nonce)||spent.has(g.requestId))return
-      spent.add(g.nonce);spent.add(g.requestId);if(g.kind!=='root-web'){execution=null;webExecution=null;if(visualExecution&&visualExecution.lane!== 'desktop')desktopExecutions.delete(visualExecution.requestId);visualExecution=null}
-      active={grant:g,path,socketId,controller:new AbortController(),input:null}
+      spent.add(g.nonce);spent.add(g.requestId)
+      let controlCandidate=null,controlBound=false
+      if(g.kind!=='root-web'){
+        execution=null;webExecution=null
+        if(g.visualControl){
+          controlCandidate=desktopExecutions.get(g.visualControl.rootRequestId)
+          controlBound=bindExistingDesktopControl(controlCandidate,g.visualControl)
+          // Old task may be waiting for real system consent and has not
+          // yet claimed the desktop provider. Do not retire that proof
+          // for a current signed Stop/ordinary question.
+        }else{
+          if(visualExecution&&visualExecution.lane!== 'desktop')desktopExecutions.delete(visualExecution.requestId)
+          visualExecution=null
+        }
+      }
+      active={grant:g,path,socketId,controller:new AbortController(),input:null,controlCandidate,controlBound}
       void run(active)
     },
     claimExecution(request){

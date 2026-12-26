@@ -470,8 +470,8 @@ class IndependentRootOwner:
         with self.host.lock:return self._work_current_locked(w)
 
     def _progress(self,w,stage,value=None):
-        words={"confirming":"请确认本次电脑操作。","os_consent":"请确认系统操作许可。","select_window":"请选择窗口",
-            "desktop_policy":"请核对桌面保护提示","selected":"桌面操作已开启。","waiting_model":"正在理解当前桌面…",
+        words={"confirming":"请确认本次电脑操作。","os_consent":"请在系统窗口允许屏幕和键鼠共享。","select_window":"请选择窗口",
+            "desktop_policy":"点顶部共享图标，选择允许桌面保护","desktop_policy_modal":"请在系统弹窗确认桌面操作","selected":"桌面操作已开启。","waiting_model":"正在理解当前桌面…",
             "reviewing":"正在核对本次操作…","reading_back":"正在重新查看操作结果…",
             "waiting_after_observation":"已经重新观察，正在核对结果…"}
         if stage not in words:return False
@@ -479,13 +479,13 @@ class IndependentRootOwner:
             words["selected"]="请将鼠标放入已选窗口，勿自行点击。"
         if stage=="waiting_model" and not callable(getattr(self.visual,"permission_state",None)):
             words["waiting_model"]="正在理解所选窗口…"
-        if stage in ("select_window","desktop_policy"):
+        if stage in ("select_window","desktop_policy","desktop_policy_modal"):
             import re
             if type(value) is not str or not re.fullmatch(r"[0-9A-F]{6}",value):return False
         elif value is not None:return False
         with self.host.lock:
             if not self._work_current_locked(w):return False
-            w.stage=stage;w.detail=words[stage]+(" · "+value if stage in ("select_window","desktop_policy") else "")
+            w.stage=stage;w.detail=words[stage]+(" · "+value if stage in ("select_window","desktop_policy","desktop_policy_modal") else "")
             self.host.detail=w.detail
             return True
 
@@ -511,7 +511,7 @@ class IndependentRootOwner:
 
     def _perform_work(self,w):
         from .official_root_model import RootWebReceipt
-        h=self.host;status="unknown";evidence={};detail="本次未核实结果，不会自动重试。";released=False
+        h=self.host;status="unknown";evidence={};detail="本次未核实结果，不会自动重试。";released=False;setup_feedback=''
         try:
             if self._work_current(w) and w.kind=="web":
                 r=self.web.web_lookup(w.job.intent,w.proposal,w.task,lambda:self._work_current(w))
@@ -529,11 +529,13 @@ class IndependentRootOwner:
                 from desktop.dsh_visual.gnome_live import SelectedWindowResult
                 from desktop.dsh_visual.root_visual import NativeRootVisualCapability
                 from desktop.dsh_visual.official_desktop_vision import OfficialNativeDesktopCapability
-                from desktop.dsh_visual.full_desktop import DesktopVisualResult
+                from desktop.dsh_visual.full_desktop import DesktopVisualResult,admission_message
                 options={"origin":(w.job.intent,w.proposal)} if type(self.visual) in (NativeRootVisualCapability,OfficialNativeDesktopCapability) and self.visual.uses_official() else {}
                 r=self.visual.run(self.profile,w.task,w.stop,progress=lambda stage,value=None:self._progress(w,stage,value),**options)
                 if type(r) is DesktopVisualResult and (r.task_id,r.revision)==(w.task.task_id,w.task.revision):
                     released=r.task_released is True and r.uncertain_input is False
+                    if not r.receipts and not r.model_done and not r.uncertain_input:
+                        setup_feedback=admission_message(r.admission_reason)
                     evidence=dict(cleanup_known=released,permission_retained=r.permission_retained is True,
                         uncertain_input=r.uncertain_input is True,readback_changed=r.readback_changed is True,model_done=r.model_done is True)
                     if released and r.status=="needs_user_verification" and r.readback_changed and r.model_done:
@@ -542,8 +544,8 @@ class IndependentRootOwner:
                         status="completed";detail=r.summary or "已查看当前桌面，未操作电脑。"
                     elif released and r.status in ("awaiting_permissions","needs_user"):
                         status="needs_user_verification" if r.receipts else "not_admitted"
-                        detail=(r.summary+"\n" if r.summary else "")+("本次已有操作，请先核对，再决定是否继续。" if r.receipts else "需要你的确认，未继续操作电脑。")
-                    else:status="unknown";detail="电脑操作或结果尚未核实，不会自动重试。"
+                        detail=setup_feedback or (r.summary+"\n" if r.summary else "")+("本次已有操作，请先核对，再决定是否继续。" if r.receipts else "需要你的确认，未继续操作电脑。")
+                    else:status="unknown";detail=(setup_feedback+" 权限释放尚需核实。" if setup_feedback else "电脑操作或结果尚未核实，不会自动重试。")
                 elif type(r) is SelectedWindowResult and (r.task_id,r.revision)==(w.task.task_id,w.task.revision):
                     evidence={k:getattr(r,k) is True for k in ("cleanup_known","uncertain_input","readback_changed","model_done")}
                     released=r.cleanup_known is True and r.uncertain_input is False
@@ -565,8 +567,9 @@ class IndependentRootOwner:
                     w.released=known
                     w.status="withdrawn" if known else "unknown"
                     if not h._closing:
-                        h.phase="done";h.detail=w.detail=("本次已停止，资源已确认释放；先前实际结果仍需核对。" if known else
-                            "本次已阻断继续操作，先前结果或资源释放仍需核对。");h._reply_source="local_chat_cancelled"
+                        h.phase="done";h.detail=w.detail=((setup_feedback+" 权限已确认释放。" if known else setup_feedback+" 权限释放尚需核实。") if setup_feedback else
+                            ("本次已停止，资源已确认释放；先前实际结果仍需核对。" if known else
+                             "本次已阻断继续操作，先前结果或资源释放仍需核对。"));h._reply_source="local_chat_cancelled"
                     return
                 if not task_history.finish_capability(self.profile,w.ticket,status,evidence):
                     status="unknown";released=False;detail="结果已返回但本机回执未能保存，请先核对。"

@@ -101,6 +101,54 @@ class NativeDesktopTest(unittest.TestCase):
         with sqlite3.connect(self.app.path) as db:
             self.assertEqual(db.execute("SELECT task_id,state,count(*) FROM visual_input_receipt GROUP BY task_id,state ORDER BY count(*) DESC").fetchall(),[(first.task_id,'submitted',5),(second.task_id,'submitted',1)])
         cap.close();self.assertTrue(cap.join(5));self.assertTrue(self.guard.absent())
+    def test_v5_single_shell_consent_reuses_same_grant_without_gtk(self):
+        cap,count,gtk,policy,calls,actions=self.construct()
+        seen=[]
+        policy.shell_consent_available=lambda:True
+        def authorize(app,task,current):
+            self.assertIs(app,self.app);self.assertTrue(current())
+            self.assertTrue(delegation.current(app,task));seen.append(task)
+            return policy.authorize_once(current)
+        policy.authorize_task=authorize
+        first=delegation.start(self.app,'fictional','fictional other')
+        a=cap.run(self.app,first,threading.Event(),progress=lambda stage:True)
+        self.assertTrue(a.permission_retained and a.task_released);self.assertEqual(a.receipts,('submitted',))
+        second=delegation.start(self.app,'fictional','fictional next')
+        b=cap.run(self.app,second,threading.Event(),progress=lambda stage:True)
+        self.assertEqual(b.receipts,('submitted',));self.assertEqual(seen,[first])
+        self.assertFalse(gtk);self.assertEqual(count,[1]);self.assertEqual(policy.approvals,1)
+        self.assertEqual(cap.setup_diagnostic(),{'stage':'task_ended','reason':'none','protocol':2})
+    def test_cancelled_v5_never_opens_worker_and_unknown_cleanup_stays_closed(self):
+        for known in (True,False):
+            with self.subTest(known=known):
+                cap,count,gtk,policy,*_=self.construct()
+                policy.shell_consent_available=lambda:True
+                policy.authorize_task=lambda app,task,current:False
+                policy.setup_reason=lambda:'policy_cancelled'
+                closed=[]
+                policy.close=lambda:(closed.append(1) is None and known)
+                task=delegation.start(self.app,'fictional','fictional cancelled')
+                r=cap.run(self.app,task,threading.Event(),progress=lambda stage:True)
+                self.assertEqual(r.admission_reason,'policy_cancelled')
+                self.assertEqual(r.task_released,known);self.assertEqual(cap.available(),known)
+                self.assertEqual(closed,[1]);self.assertFalse(count or gtk or r.receipts)
+                self.assertTrue(self.guard.absent())
+    def test_v5_policy_contract_displays_code_before_request_and_honors_cancel(self):
+        from .desktop_policy import GnomeDesktopProtection
+        p=object.__new__(GnomeDesktopProtection);p._policy_version=2;p._request_state='none';p._setup_reason='none'
+        p._stopped=threading.Event();p.excluded=();events=[]
+        def show(code,modal):
+            self.assertTrue(modal);self.assertRegex(code,r'^[0-9A-F]{6}$');events.append('show');return True
+        p.show_code=show
+        def rpc(name,sig,params,out):
+            self.assertEqual((name,sig,out),('RequestDesktopPolicyV2','(sassb)','(b)'))
+            self.assertEqual(params[2:],('fictional local goal',False));events.append('request');return (True,)
+        p._call=rpc
+        p._state=lambda:({'phase':'retired'},0,0)
+        self.assertFalse(p.authorize_once(lambda:True,goal='fictional local goal'))
+        self.assertEqual(events,['show','request']);self.assertEqual(p.setup_reason(),'policy_cancelled')
+        self.assertFalse(p.authorize_once(lambda:True,goal='fictional local goal'))
+        self.assertEqual(events,['show','request'])
     def test_user_policy_stop_after_completed_task_releases_retained_grant(self):
         cap,_,_,policy,_,_=self.construct();task=delegation.start(self.app,'fictional','fictional other');r=cap.run(self.app,task,threading.Event(),progress=lambda stage:True)
         self.assertTrue(r.permission_retained);self.assertTrue(cap.permission_state()['permission_active']);self.assertFalse(cap.permission_state()['operation_active'])

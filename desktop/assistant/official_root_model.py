@@ -235,8 +235,14 @@ class OfficialRootModelLink:
             digest = hashlib.sha256(payload.encode()).hexdigest()
             nonce, request_id = secrets.token_hex(32), intent.request_id
             values = [nonce, request_id, digest]
-            arm = dict(nonce=nonce, requestId=request_id, payloadHash=digest,
-                       mac=_mac(secret, ["kouwen-root-model-grant-v1", *values]))
+            arm = dict(nonce=nonce, requestId=request_id, payloadHash=digest)
+            domain="kouwen-root-model-grant-v1"
+            if intent.visual_control is not None:
+                rr,ih,gh,tid,rev=intent.visual_control
+                control=dict(rootRequestId=rr,inputHash=ih,goalHash=gh,taskId=tid,revision=rev)
+                values.append(control);arm["visualControl"]=control
+                domain="kouwen-root-model-control-grant-v1"
+            arm["mac"]=_mac(secret,[domain,*values])
             self._spent.add(request_id)
             listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             listener.bind(str(sockpath))

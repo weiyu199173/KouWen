@@ -39,3 +39,20 @@ test('new private web work signature binds actual original request, query and lo
  assert.equal(verifyRootModelGrant(g,key),null)
  assert.equal(verifyRootWebGrant({...g,query:'raw user query'},key),null)
 })
+
+test('exact private control witness preserves and narrows the existing unclaimed desktop proposal only',async()=>{
+ const {bindExistingDesktopControl}=await import('./root-model-carrier.mjs')
+ const control={rootRequestId:'4'.repeat(24),inputHash:input,goalHash:goal,taskId:'8'.repeat(32),revision:1}
+ const g=sign('kouwen-root-model-control-grant-v1',{nonce:'9'.repeat(64),requestId:id,payloadHash:'5'.repeat(64),visualControl:control})
+ assert.ok(verifyRootModelGrant(g,key))
+ assert.equal(verifyRootModelGrant({...g,visualControl:{...control,taskId:'7'.repeat(32)}},key),null)
+ assert.equal(verifyRootModelGrant(sign('kouwen-root-model-grant-v1',{nonce:g.nonce,requestId:g.requestId,payloadHash:g.payloadHash,visualControl:control}),key),null)
+ const v={requestId:control.rootRequestId,inputHash:input,goalHash:goal,taskId:null,revision:null,lane:null,ordinal:1,busy:false}
+ assert.equal(bindExistingDesktopControl(v,{...control,goalHash:'6'.repeat(64)}),false);assert.equal(v.taskId,null)
+ assert.equal(bindExistingDesktopControl(v,control),true)
+ assert.equal(v.taskId,control.taskId);assert.equal(v.revision,1);assert.equal(v.ordinal,1);assert.equal(v.lane,null)
+ assert.equal(bindExistingDesktopControl(v,{...control,revision:2}),false)
+ assert.equal(bindExistingDesktopControl({...v,lane:'selected'},control),false)
+ assert.equal(bindExistingDesktopControl(undefined,control),false)
+ assert.equal(bindExistingDesktopControl(v,control),true)
+})

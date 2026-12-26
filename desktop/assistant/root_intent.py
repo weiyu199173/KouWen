@@ -8,6 +8,7 @@ decision instead of a hidden classifier or a fixed task grammar.
 """
 from dataclasses import dataclass, field
 import json
+import hashlib
 import re
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -93,6 +94,7 @@ class RootIntent:
     observed_unknown_goal: str | None = field(default=None,repr=False)
     separate_backend: bool = field(default=False,repr=False)  # trusted local parser candidate, never wire authority
     visual_state: str | None = None  # historical result vs current physical release, not an input grant
+    visual_control: tuple | None = field(default=None,repr=False)  # signed private carrier only; never model payload
 
     def __post_init__(self):
         if (type(self.request_id) is not str or not _INPUT_ID.fullmatch(self.request_id)
@@ -103,6 +105,14 @@ class RootIntent:
                 type(self.visual_state) is not str or self.visual_state not in ("recoverable","blocked")
                 or self.visual is not (self.visual_state=="recoverable")):
             raise ValueError("invalid historical physical capability state")
+        if self.visual_control is not None:
+            c=self.visual_control
+            if (type(c) is not tuple or len(c)!=5 or type(c[0]) is not str or not _INPUT_ID.fullmatch(c[0])
+                    or c[0]==self.request_id or any(type(v) is not str or not re.fullmatch(r"[0-9a-f]{64}",v) for v in c[1:3])
+                    or type(self.task) is not Delegation or not self.share_task or self.task_state!="active" or not self.visual
+                    or self.task.backend_only or c[3]!=self.task.task_id or type(c[4]) is not int or c[4]!=self.task.revision
+                    or c[2]!=hashlib.sha256(self.task.goal.encode()).hexdigest()):
+                raise ValueError("invalid private current visual control witness")
         if any(type(row) is not tuple or len(row) != 2
                or type(row[0]) is not str or row[0] not in ("user", "assistant") or not _text(row[1],limit=ROOT_PAYLOAD_BYTES)
                for row in self.history):

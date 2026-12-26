@@ -1278,7 +1278,7 @@
     if(s.officialOrdinaryInput?.connected===true&&s.officialOrdinaryInput.voiceAvailable===true&&
        s.dshTextOnly===true&&s.dshTextReceiver==='deepseek'&&v.active===true&&['starting','instruction'].includes(v.stage))
       {
-      const states={calibrating:'正在准备麦克风',listening:'正在聆听',speech:'正在听你说',previewing:'临时转写中',waiting_tail:'正在听你说',transcribing:'正在识别',waiting_host:'正在提交',asr_unconfirmed:'语音未识别，请再说一次',host_unaccepted:'这句话未能接收，请再说一次',too_long:'这段语音过长，未提交',short:'语音太短，未提交',source_failed:'麦克风连接异常'};
+      const states={calibrating:'正在准备麦克风',listening:'正在聆听',speech:'正在听你说',previewing:'临时转写中',waiting_tail:'正在听你说',transcribing:'正在识别',waiting_host:'正在提交',waiting_visual:'已听到，等待当前电脑任务',asr_unconfirmed:'语音未识别，请再说一次',host_unaccepted:'这句话未能接收，请再说一次',too_long:'这段语音过长，未提交',short:'语音太短，未提交',source_failed:'麦克风连接异常'};
       const chip=states[v.ordinaryStage]||(v.stage==='instruction'?'正在聆听':'正在开麦');
       return {chip,revision,canMute:true,direct:true,ordinary:true,...continuousAttention(s)};
     }

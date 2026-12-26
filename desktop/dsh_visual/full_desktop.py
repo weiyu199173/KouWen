@@ -35,6 +35,23 @@ class DesktopVisualResult:
     readback_changed: bool = False
     model_done: bool = False
     summary: str = ''
+    admission_reason: str = ''  # fixed local diagnosis only, no raw exception/goal
+
+# No task text, paths, identifiers, frames, codes or credentials.
+ADMISSION_MESSAGES={
+    'helper_unavailable':'目前无法连接桌面保护服务，请核对GNOME扩展后再试。',
+    'consent_cancelled':'本次桌面授权未确认，没有操作电脑。',
+    'owner_changed':'本次任务或授权已变化，没有开始电脑操作。',
+    'policy_not_admitted':'无法打开桌面保护确认，请关闭其他系统授权弹窗后再试。',
+    'policy_cancelled':'桌面保护授权已取消或撤回，没有操作电脑。',
+    'policy_timeout':'等待桌面保护授权超时，没有操作电脑。',
+    'policy_unavailable':'桌面保护状态未能核实，没有操作电脑。',
+    'worker_unavailable':'本机桌面操作服务未能启动，没有操作电脑。',
+    'portal_unconfirmed':'系统屏幕或键鼠授权未完成或未核实，没有继续操作电脑。',
+    'grant_unconfirmed':'电脑授权或任务绑定未能核实，没有继续操作电脑。',
+}
+def admission_message(reason):
+    return ADMISSION_MESSAGES.get(reason,'') if type(reason) is str else ''
 
 
 def _yes(test):
@@ -65,6 +82,11 @@ class NativeDesktopCapability:
         self._lock=threading.Lock();self._inflight=False;self._retired=False
         self._permission=False;self._release_guard=release_guard;self._release_identity=None
         self._release_lock=threading.Lock();self._release_result=None;self._lease_watch=None
+        self._setup={'stage':'idle','reason':'none','protocol':0}
+
+    def setup_diagnostic(self):return dict(self._setup)
+    def _setup_note(self,stage,reason='none',protocol=None):
+        self._setup={'stage':stage,'reason':reason,'protocol':self._setup['protocol'] if protocol is None else protocol}
 
     def available(self):
         return (not self._closed.is_set() and not self._retired and _yes(self._configured)
@@ -131,8 +153,8 @@ class NativeDesktopCapability:
             return known
 
     def run(self,app,task,stop,*,progress=None):
-        def result(status,known=False,retained=False,uncertain=False,receipts=(),changed=False,done=False,summary=''):
-            return DesktopVisualResult(task.task_id,task.revision,status,known,retained,uncertain,tuple(receipts),changed,done,summary)
+        def result(status,known=False,retained=False,uncertain=False,receipts=(),changed=False,done=False,summary='',reason=''):
+            return DesktopVisualResult(task.task_id,task.revision,status,known,retained,uncertain,tuple(receipts),changed,done,summary,reason)
         if (app is not self._app or type(task) is not delegation.Delegation or not isinstance(stop,threading.Event)
                 or not callable(progress) or stop.is_set() or not self.available() or not delegation.current(app,task)):
             return result('awaiting_permissions',True)
@@ -140,7 +162,7 @@ class NativeDesktopCapability:
             if self._inflight:return result('awaiting_permissions')
             self._inflight=True;self._drained.clear()
         receipts=[];record=None;watch_done=threading.Event();thread=None;worker=None;policy=None;ask=None
-        status='unverified';changed=False;done=False;summary='';uncertain=False;task_known=False;retained=False;bound=False
+        status='unverified';changed=False;done=False;summary='';uncertain=False;task_known=False;retained=False;bound=False;admission_stage='helper_check';admission_reason=''
         def live():return not stop.is_set() and not self._closed.is_set() and not self._retired and _yes(self._configured)
         def current():return live() and (self._release_identity is None or self._release_guard.current(self._release_identity)) and delegation.current(app,task)
         def publish(stage):
@@ -151,19 +173,52 @@ class NativeDesktopCapability:
                 if stop.is_set() or self._closed.is_set() or policy is not None and _yes(policy.withdrawn):
                     if worker is not None:worker.request_stop()
                     break
+        def preinput_failure(reason):
+            # No worker/portal has been opened. Retire only this exact
+            # temporary policy once, with an actual release witness. A
+            # known cancelled setup stays reusable for a later explicit
+            # request; unknown cleanup must not be retried or called known.
+            nonlocal policy
+            known=policy is None
+            if policy is not None:
+                try:known=policy.close() is True
+                except Exception:known=False
+                with self._lock:self._policy=None
+                policy=None
+            if not known:
+                self._retired=True;self._release_result=False
+            self._setup_note('setup_ended',reason)
+            return result('awaiting_permissions' if known else 'unverified',known,reason=reason)
         try:
             if self._worker is None:
-                if not publish('confirming') or not _yes(lambda:self._confirm(app,task,current)) or not current():
-                    return result('awaiting_permissions',True)
-                policy=self._policy_factory()
-                if not policy.authorize_once(current) or not current():
-                    try:policy.close()
-                    except Exception:pass
-                    return result('awaiting_permissions',True)
+                self._setup_note('helper_check',protocol=0)
+                if not publish('confirming'):return preinput_failure('owner_changed')
+                try:policy=self._policy_factory()
+                except Exception:return preinput_failure('helper_unavailable')
                 with self._lock:self._policy=policy
+                modal=_yes(getattr(policy,'shell_consent_available',lambda:False))
+                if modal:
+                    admission_stage='shell_confirmation';self._setup_note(admission_stage,protocol=2)
+                    # Actual v5 Shell modal is the only product permission
+                    # prompt. No GTK dialog is invoked in this branch.
+                    approved=_yes(lambda:policy.authorize_task(app,task,current))
+                else:
+                    admission_stage='native_confirmation';self._setup_note(admission_stage,protocol=1)
+                    if not _yes(lambda:self._confirm(app,task,current)):
+                        return preinput_failure('consent_cancelled' if current() else 'owner_changed')
+                    if not current():return preinput_failure('owner_changed')
+                    admission_stage='shell_confirmation';self._setup_note(admission_stage)
+                    approved=_yes(lambda:policy.authorize_once(current))
+                if not approved or not current():
+                    get_reason=getattr(policy,'setup_reason',lambda:'policy_unavailable')
+                    reason=get_reason() if current() else 'owner_changed'
+                    if not admission_message(reason):reason='policy_unavailable'
+                    return preinput_failure(reason)
+                admission_stage='worker_start';self._setup_note(admission_stage)
                 worker=self._factory()
                 with self._lock:self._worker=worker
                 thread=threading.Thread(target=watch,daemon=True);thread.start()
+                admission_stage='portal_confirmation';self._setup_note(admission_stage)
                 if not publish('os_consent'):raise NativeUnavailable('root scope withdrawn')
                 # Acquire the same per-login physical-seat marker used by the
                 # existing selected-window path, before the native grant.
@@ -171,16 +226,18 @@ class NativeDesktopCapability:
                 worker.open_authorized()
                 if not current() or policy.withdrawn():raise NativeUnavailable('desktop permission withdrawn')
                 self._permission=True
+                self._setup_note('permission_active')
                 self._lease_watch=threading.Thread(target=self._watch_permission,args=(worker,policy),daemon=True);self._lease_watch.start()
             else:
                 worker,policy=self._worker,self._policy
                 thread=threading.Thread(target=watch,daemon=True);thread.start()
+            admission_stage='task_bind';self._setup_note(admission_stage)
             if not current() or not self._permission or policy.withdrawn():raise NativeUnavailable('desktop permission inactive')
             if not publish('selected'):raise NativeUnavailable('root progress withdrawn')
             # Existing one-task original activity/receipt slot; no separate
             # memory, model task, delegation or visual journal created here.
             record,withdrawn,fence=visual_progress.begin_linked(app,task)
-            worker.bind(task);bound=True
+            worker.bind(task);bound=True;self._setup_note('task_bound')
             ask=self._ask_factory(app,task,stop,lambda:current() and not withdrawn() and not policy.withdrawn())
             if not callable(ask):raise NativeUnavailable('root visual provider unavailable')
             after=0;previous=None;history=[];prior_pixels=None
@@ -250,6 +307,11 @@ class NativeDesktopCapability:
                 worker.unbind();bound=False;task_known=True;retained=True
         except Exception:
             status='input_outcome_unknown' if uncertain else 'interrupted' if not live() else 'unverified'
+            if not bound and not receipts:
+                admission_reason={'helper_check':'helper_unavailable','shell_confirmation':'policy_unavailable',
+                    'native_confirmation':'owner_changed','worker_start':'worker_unavailable',
+                    'portal_confirmation':'portal_unconfirmed','task_bind':'grant_unconfirmed'}.get(admission_stage,'grant_unconfirmed')
+                self._setup_note('setup_ended',admission_reason)
         finally:
             if record is not None:
                 outcome={'needs_user_verification':'unverified','observed':'unverified','needs_user':'needs_user','stale_review':'stale_review','input_outcome_unknown':'input_outcome_unknown','interrupted':'interrupted'}.get(status,'unverified')
@@ -269,7 +331,9 @@ class NativeDesktopCapability:
             watch_done.set()
             if thread is not None:thread.join(.2)
             with self._lock:self._inflight=False;self._drained.set()
-        return result(status,task_known,retained,uncertain,receipts,changed,done,summary)
+        if admission_reason and task_known and not receipts and not uncertain:status='awaiting_permissions'
+        if not admission_reason:self._setup_note('task_ended')
+        return result(status,task_known,retained,uncertain,receipts,changed,done,summary,admission_reason)
 
 
 def build_native_full_desktop(app, *, executable, sha256, ask_factory, review_action,

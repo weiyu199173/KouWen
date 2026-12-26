@@ -2564,3 +2564,16 @@ test('late navigation success dismisses only its original completion, not anothe
  second.observe(root);const newCard=bs.children[0];second.commands[0].hostAck('accepted');
  assert.equal(bs.children[0],newCard);
 });
+
+test('the new v5 desktop protection code is current-only, never a stale bubble after another observation',()=>{
+ const f=fixture(),{$}=f,track=$('task-briefs'),id='4'.repeat(32);
+ const base={...nativeMode,dshTextReceiver:'deepseek',officialOrdinaryInput:{available:false,connected:true,voiceAvailable:true},
+   independentRoot:true,phase:'thinking',taskId:null,receiptCurrent:false,detail:'请在系统弹窗确认桌面操作 · ABCDEF'};
+ f.observe({...base,independentRootWork:{taskId:id,revision:1,kind:'visual',status:'running',stage:'desktop_policy_modal'}});
+ assert.match($('small-label').textContent,/ABCDEF/);
+ f.observe({...base,phase:'done',detail:'本机后续回复',replySource:'local_chat',
+   independentRootReply:{id:'a'.repeat(24),status:'reply'}});
+ assert.doesNotMatch($('small-label').textContent,/ABCDEF/);
+ assert.ok(!track.children.some(c=>c.children[0]?.children[1]?.textContent?.includes('ABCDEF')));
+ assert.equal(f.commands.length,0);
+})

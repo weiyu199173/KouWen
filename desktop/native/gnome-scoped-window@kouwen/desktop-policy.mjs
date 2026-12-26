@@ -37,16 +37,34 @@ export function protectedSnapshot(data,ownPid,excluded=[]) {
   return {monitor:data.monitor,masks:unique,focus,focus_masked:focusMasked,focus_rect:focusRect,shell_overview:data.shellOverview===true};
 }
 
+// The actual local proposal is plain text, not markup or an instruction to
+// the Shell. The immutable authorization copy is separate and always shown.
+export function validDesktopConsent(goal,recovery) {
+  return typeof goal==='string'&&goal.trim().length>0&&Array.from(goal).length<=2000&&
+    !/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(goal)&&typeof recovery==='boolean';
+}
+export function desktopConsentText(code,recovery) {
+  if(!/^[0-9A-F]{6}$/.test(code)||typeof recovery!=='boolean')return null;
+  const sections=[
+    '核对叩问本机任务与验证码：'+code+'。允许本次系统所选的整个当前桌面：查看画面、切换应用、点击、拖拽、滚动和键鼠输入。',
+    '受任务所需、已本地遮挡（已知敏感窗口及叩问自身）后的图像交给已配置的官方 DeepSeek 视觉模型；原图不长期保存，不使用 Files。请勿显示未遮挡的私人内容。',
+    '此许可可持续用于明确的新任务，随时停止或在系统撤回。重大操作应另行确认；随后请本人选择系统屏幕及键鼠授权。'
+  ];
+  if(recovery)sections.push('先前操作结果仍未知，本次仅授权新的目标，不自动重放旧操作。');
+  return sections.join('\n\n');
+}
+
 export class DesktopMaskScope {
   constructor(now,read,notify){this.now=now;this.read=read;this.notify=notify;this.request=null;this.epoch=0;this.epochStart=now();this.signature=null;}
   pending(){return this.request?.phase==='pending';}
   active(){return this.request?.phase==='active';}
-  prepare(peer,code,pid,excluded=[]){
-    if(this.pending()||this.active()||!safePeer(peer)||!/^[0-9A-F]{6}$/.test(code)||!Number.isSafeInteger(pid)||pid<=0||!Array.isArray(excluded)||excluded.length>32||excluded.some(s=>typeof s!=='string'||s.length>128))return false;
-    this.request={peer,code,pid,excluded:[...excluded],phase:'pending',expires:this.now()+120_000_000};this.signature=null;this.bump();return true;
+  prepare(peer,code,pid,excluded=[],modal=false){
+    if(this.pending()||this.active()||!safePeer(peer)||!/^[0-9A-F]{6}$/.test(code)||!Number.isSafeInteger(pid)||pid<=0||!Array.isArray(excluded)||excluded.length>32||excluded.some(s=>typeof s!=='string'||s.length>128)||typeof modal!=='boolean')return false;
+    this.request={peer,code,pid,excluded:[...excluded],modal,phase:'pending',expires:this.now()+120_000_000};this.signature=null;this.bump();return true;
   }
-  approve(){
-    if(!this.pending()||this.now()>=this.request.expires){this.retire();return false;}
+  approve(request=this.request,modal=false){
+    if(request!==this.request||!this.pending()||request.modal!==modal)return false;
+    if(this.now()>=request.expires){this.retire();return false;}
     // User just approved in the Shell popup, which may transiently be modal.
     // The next actual state sample (after it closes) is independently validated.
     this.request.phase='active';this.bump();return true;

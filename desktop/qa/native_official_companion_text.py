@@ -70,6 +70,7 @@ class CompanionHost(Host):
             raise ValueError("Invalid one-text preview")
         self._plain_keyboard=plain_keyboard;self._ordinary_dispatch=None
         self._ordinary_voice=None
+        self._visual_voice_pending=None;self._visual_voice_worker=None
         self._independent_root=None
         super().__init__(*args,**kwargs)
         self._canonical_workbench=(canonical_workbench is True and type(self.dsh) in (OfficialDesktopLink,OfficialOrdinaryLink)
@@ -133,11 +134,53 @@ class CompanionHost(Host):
             with self.lock:
                 if self._closing or (self._independent_root is None and self._dsh_unknown_stop is not None) or not receipt.current():return False
                 if self._independent_root is not None:
-                    if self._local_reply is None:return self._independent_root.submit(receipt.text,voice=receipt)
+                    owner=self._independent_root
+                    if self._local_reply is None:return owner.submit(receipt.text,voice=receipt)
+                    work=owner.work
+                    if (work is not None and work.kind=="visual" and work.job.turn is self._local_reply
+                            and work.status=="running" and not work.revoked):
+                        # Do not block the real ASR decoder on a human/system
+                        # authorization dialog. One newest *unadmitted* sealed
+                        # receipt may wait; existing visual task keeps authority.
+                        from desktop.voice.continuous import ORDINARY_FINAL_DEFERRED
+                        self._visual_voice_pending=receipt
+                        if self._visual_voice_worker is None:
+                            self._visual_voice_worker=threading.Thread(target=self._drain_visual_voice,name="kw-root-visual-voice",daemon=True)
+                            self._visual_voice_worker.start()
+                        return ORDINARY_FINAL_DEFERRED
                 elif self._local_reply is None and self.dsh.can_accept():
                     return self._ask_dsh_locked(receipt.text,source="voice",fresh=False,voice_current=receipt.current)
             time.sleep(.05)
         return False
+
+    def _drain_visual_voice(self):
+        from desktop.assistant.visual_voice_control import (interpret_visual_voice,VisualVoiceAnswer,
+            publish_visual_voice_answer_locked)
+        attempted=None;answer=None
+        while True:
+            receipt=None;accepted=False;control=None
+            with self.lock:
+                r=self._visual_voice_pending;owner=self._independent_root
+                if r is None:
+                    self._visual_voice_worker=None;return
+                if self._closing or not r.current() or owner is None:
+                    self._visual_voice_pending=None;receipt=r
+                elif self._local_reply is None:
+                    self._visual_voice_pending=None;receipt=r
+                    if type(answer) is VisualVoiceAnswer and answer.receipt is r:
+                        accepted=publish_visual_voice_answer_locked(self,answer,r)
+                    else:accepted=owner.submit(r.text,voice=r) is True
+                elif attempted is not r and owner.work is not None and owner.work.kind=="visual" and owner.work.job.turn is self._local_reply and owner.work.status=="running":
+                    attempted=r;answer=None;control=(owner,owner.work,r)
+            if control is not None:
+                outcome=interpret_visual_voice(self,*control)
+                with self.lock:
+                    if self._visual_voice_pending is control[2]:
+                        if outcome is True:
+                            receipt=self._visual_voice_pending;self._visual_voice_pending=None;accepted=True
+                        elif type(outcome) is VisualVoiceAnswer:answer=outcome
+            if receipt is not None:receipt.controller.deferred_result(receipt,accepted)
+            elif control is None:time.sleep(.05)
 
     def mute_voice(self):
         voice=self._ordinary_voice
@@ -197,6 +240,13 @@ class CompanionHost(Host):
                     work=self._independent_root.work_view(state)
                     if work is not None:state["independentRootWork"]=work
                     state["independentDesktopPermission"]=self._independent_root.desktop_permission_state()
+                    # Content-free native setup diagnosis only. Never a
+                    # permission-grant, device action, task/goal/code or
+                    # provider readiness claim for the page.
+                    from desktop.dsh_visual.official_desktop_vision import OfficialNativeDesktopCapability
+                    visual=self._independent_root.visual
+                    if type(visual) is OfficialNativeDesktopCapability:
+                        state["independentDesktopDiagnostic"]=visual.setup_diagnostic()
                 if voice_view is not None:state["voice"]=voice_view
             elif self._plain_keyboard:
                 # Remaining local admission only, not a provider-ready claim.

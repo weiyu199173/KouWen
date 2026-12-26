@@ -12,7 +12,7 @@ import hashlib,hmac,os,secrets,socket,stat,threading,time,unicodedata
 from .official_desktop_link import _Lines,_json,_mac,_kept_dir
 from .official_desktop_speech import _wav,_SPEECH_FIELDS
 from .official_ordinary_link import OfficialOrdinaryLink
-from desktop.voice.continuous import ContinuousSpeechSource,_Final
+from desktop.voice.continuous import ORDINARY_FINAL_DEFERRED,ContinuousSpeechSource,_Final
 from desktop.voice.ordinary_live import OrdinaryMicLease,ORDINARY_CLOUD_MAX_FRAMES
 
 def _identity(path):
@@ -149,6 +149,7 @@ class OrdinaryVoiceController:
                "speech":"听到声音，等待说完。","waiting_tail":"等待语句结束。",
                "previewing":"正在临时转写，尚未提交任务。",
                "transcribing":"正在转写这句话。","waiting_host":"已转写，等待叩问接收。",
+               "waiting_visual":"已听到你的完整语句，当前电脑任务仍在处理。",
                "asr_unconfirmed":"听到声音，但未取得核实的语音转写，请重说。",
                "host_unaccepted":"已转写，本轮未被叩问接收，请重说或用文字。",
                "too_long":"这段连续语音超过官方普通转写的120秒范围，未提交半句。麦克风继续聆听，停顿后可重新完整表达。",
@@ -156,7 +157,7 @@ class OrdinaryVoiceController:
                "source_failed":"麦克风采集已停止，未取得完整结果。可重新点开。",
                "releasing":"正在关闭麦克风。","release_unknown":"麦克风释放尚未核实，不能重新打开。"}
         if stage=="instruction":
-            if progress in ("transcribing","waiting_host"):local_state=progress
+            if progress in ("transcribing","waiting_host","waiting_visual"):local_state=progress
             elif preview_current:local_state="previewing"
             elif issue in ("asr_unconfirmed","host_unaccepted","too_long","short"):local_state=issue
             elif d is not None and d.get("readerStage") in ("speech","waiting_tail"):local_state=d["readerStage"]
@@ -166,7 +167,7 @@ class OrdinaryVoiceController:
         # No audio, transcript, file/provider identifiers, goals, or Key.
         observed={}
         if d is not None:
-            for k in ("validFrames","voicedFrames","quietFrames","quietGatePasses","onsets","segments","decodeStarted","decodeAccepted","incompleteCount","shortCandidatesSuppressed"):
+            for k in ("validFrames","voicedFrames","quietFrames","quietGatePasses","onsets","segments","decodeStarted","decodeAccepted","decodeDeferred","incompleteCount","shortCandidatesSuppressed"):
                 if type(d.get(k)) is int and d[k]>=0:observed[k]=d[k]
             observed.update(gatePending=d.get("gatePending") is True,decodeActive=d.get("decodeActive") is True,
                             readerStage=d.get("readerStage"),retireReason=d.get("retireReason"),captureFailureKind=d.get("captureFailureKind"))
@@ -231,13 +232,13 @@ class OrdinaryVoiceController:
                     on_incomplete=lambda token,ordinal,reason:self._incomplete(source,reason),
                     on_retire=lambda *args:self._retired(source))
                 self._source,self._lease=source,lease
-                self._stage="starting";self._revision+=1;self._receipt=None;self._claimed=False
+                self._stage="starting";self._revision+=1;self._receipt=None;self._claimed=False;self._deferred_receipt=None
                 self._speech_progress="listening";self._speech_issue=None;self._wire_stage=None
                 self._preview_result=self._preview_job=None
             else:
                 if self._lease is None or self._lease.is_set():return False
                 self._lease.revoke(self._owner);self._stage="off";self._revision+=1
-                source=old;self._receipt=None;self._preview_result=self._preview_job=None
+                source=old;self._receipt=None;self._deferred_receipt=None;self._preview_result=self._preview_job=None
         if enabled:
             if source.start(authorized=True,seconds=None) is not None:return True
             source.stop();return False
@@ -257,6 +258,7 @@ class OrdinaryVoiceController:
             # Latest actual utterance supersedes an unadmitted older receipt.
             # Already accepted ordinary Host tasks own their separate Stop.
             self._receipt=None;self._claimed=False;self._preview_result=self._preview_job=None
+            self._deferred_receipt=None
             self._speech_progress="listening";self._speech_issue=None;self._wire_stage=None
             return True
 
@@ -276,7 +278,7 @@ class OrdinaryVoiceController:
         with self._lock:
             if self._source is not source:return
             if self._lease is not None:self._lease.revoke(self._owner)
-            self._receipt=None;self._preview_result=self._preview_job=None
+            self._receipt=None;self._deferred_receipt=None;self._preview_result=self._preview_job=None
             if self._stage!="off":self._stage="off";self._revision+=1
         self._close_transport();self._clear_seal()
 
@@ -404,12 +406,29 @@ class OrdinaryVoiceController:
     def _final(self,source,r):
         if type(r) is not OrdinaryVoiceReceipt or r.source is not source or not r.current():return False
         # Original Host admission callback, not a renderer/typed command.
-        accepted=self._submit(r) is True
+        with self._lock:self._deferred_receipt=r
+        outcome=self._submit(r)
         with self._lock:
             if self._source is source and self._receipt is r:
+                if outcome is ORDINARY_FINAL_DEFERRED:
+                    if getattr(self,"_deferred_receipt",None) is r:self._speech_progress="waiting_visual"
+                    return outcome
+                self._deferred_receipt=None
                 self._speech_progress="listening"
-                if not accepted:self._speech_issue="host_unaccepted"
-        return accepted
+                if outcome is not True:self._speech_issue="host_unaccepted"
+        return outcome is True
+
+    def deferred_result(self,r,accepted):
+        # Called once by the original Host's private queued-voice worker.
+        # A new onset, mic-off or old receipt can never publish stale state.
+        with self._lock:
+            if (getattr(self,"_deferred_receipt",None) is not r or self._receipt is not r
+                    or self._source is not r.source or self._lease is None or self._lease.is_set()):return False
+            self._deferred_receipt=None
+            self._speech_progress="listening"
+            if accepted is not True:self._speech_issue="host_unaccepted"
+        if accepted is True:r.source.ordinary_deferred_accepted(r.token,r.ordinal,r.epoch)
+        return True
 
     def _exchange(self,epoch,ordinal,wav,frames,current,observe=lambda stage:None,*,early=False):
         link=self.link;deadline=time.monotonic()+40.
@@ -472,7 +491,7 @@ class OrdinaryVoiceController:
         # live capture, never the old task's input, receipt or effect lease.
         with self._lock:
             source,lease=self._source,self._lease
-            self._receipt=None;self._claimed=False;self._preview_result=self._preview_job=None
+            self._receipt=None;self._claimed=False;self._deferred_receipt=None;self._preview_result=self._preview_job=None
             keep=(preserve_dialogue is True and not self._closed and source is not None and
                   lease is not None and not lease.is_set())
             old_sockets=(self._listener,self._peer)
@@ -505,7 +524,7 @@ class OrdinaryVoiceController:
         with self._lock:
             self._closed=True;source,lease=self._source,self._lease
             if lease is not None:lease.revoke(self._owner)
-            self._receipt=None;self._preview_result=self._preview_job=None
+            self._receipt=None;self._deferred_receipt=None;self._preview_result=self._preview_job=None
         self._close_transport();self._clear_seal()
         if source is not None:source.stop()
         return True
