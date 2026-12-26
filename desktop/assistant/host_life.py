@@ -217,6 +217,48 @@ def valid(db, profile, task_id, *, backend=False):
         return False
 
 
+def retired_foreground_witness(db,profile,task_id):
+    """Positive original foreground-owner retirement, never mere TTL failure.
+
+    The original exact owner row must still describe this profile. Clean
+    close removes both files; a crashed owner's surviving exact files need
+    both an expired intact pulse and proof its kernel EXCLUSIVE is gone.
+    No writer lock, adoption, reactivation or deletion of old owner files.
+    """
+    try:
+        if type(task_id) is not str or re.fullmatch(r"[0-9a-f]{32}",task_id) is None:return None
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dsh_host_life'").fetchone():return None
+        rows=db.execute("SELECT nonce,profile_id,lock_id,pulse_id FROM dsh_host_life WHERE slot=1 AND task_id=?",(task_id,)).fetchall()
+        if len(rows)!=1:return None
+        nonce,profile_id,lock_id,pulse_id=rows[0]
+        if any(type(v) is not str or re.fullmatch(r"[0-9a-f]+:[0-9a-f]+",v) is None
+               for v in (profile_id,lock_id,pulse_id)):return None
+        if not _regular(profile,profile_id):return None
+        lock,pulse=_paths(profile,nonce)
+        def missing(path):
+            try:path.lstat();return None
+            except FileNotFoundError:return True
+        missing_lock,missing_pulse=missing(lock),missing(pulse)
+        if missing_lock or missing_pulse:
+            return rows[0] if missing_lock and missing_pulse and _regular(profile,profile_id) and missing(lock) and missing(pulse) else None
+        if not _regular(lock,lock_id) or not _regular(pulse,pulse_id):return None
+        def pulse_bytes():
+            with pulse.open("rb",buffering=0) as fp:
+                if _identity(os.fstat(fp.fileno()))!=pulse_id:return None
+                return fp.read(_STAMP.size)
+        raw=pulse_bytes()
+        if raw is None or len(raw)!=_STAMP.size:return None
+        start,repeat=_STAMP.unpack(raw)
+        if start!=repeat or time.monotonic_ns()-start<TTL_NS:return None
+        # The original real Owner holds this exact database EXCLUSIVE.
+        # A stalled live owner still refuses the read, even after its TTL.
+        with closing(_connect(lock.as_uri()+"?mode=ro",uri=True,timeout=0)) as probe:
+            if probe.execute("SELECT name FROM sqlite_master WHERE name='owner'").fetchone()!=("owner",):return None
+        return rows[0] if (_regular(profile,profile_id) and _regular(lock,lock_id)
+                and _regular(pulse,pulse_id) and pulse_bytes()==raw) else None
+    except (OSError,ValueError,TypeError,sqlite3.Error,struct.error):return None
+
+
 def challenge(app, task, *, final=False):
     """Demand a *new* response after this approval, not a cached pulse.
 

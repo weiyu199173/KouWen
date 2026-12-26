@@ -2166,7 +2166,7 @@ class Host:
                         previous if followup else delegation.start(profile, self.dsh_project, task_goal or prompt,
                                                                    source=source, expected_stamp=stamp,
                                                                    can_tick=self._dsh_liveness_probe(),
-                                                                   **({"expected_predecessor":root_dispatch.job.previous,"expected_chat_epoch":root_dispatch.job.epoch} if root_dispatch is not None else
+                                                                   **({"expected_predecessor":root_dispatch.job.previous,"expected_chat_epoch":root_dispatch.job.epoch,"expected_stale_visual":getattr(root_dispatch.job,"stale_visual",None)} if root_dispatch is not None else
                                                                       {"expected_predecessor":previous} if natural_successor is not None or self._dsh_natural_team_fixture or self._dsh_natural_scope_request_fixture else {})))
         except (OSError, ValueError, sqlite3.Error):
             if root_dispatch is not None:return False  # stale proposal never pauses the previous owner

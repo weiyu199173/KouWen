@@ -159,7 +159,7 @@ def _project_stamp(db, project):
     return row[0] if row else None
 
 
-def start(app, project, text, *, source="text", expected_stamp=_UNSET, can_tick=None,expected_predecessor=_UNSET,expected_chat_epoch=_UNSET):
+def start(app, project, text, *, source="text", expected_stamp=_UNSET, can_tick=None,expected_predecessor=_UNSET,expected_chat_epoch=_UNSET,expected_stale_visual=None):
     """Explicit new goal retires the prior foreground delegation atomically."""
     _validate(project, text, source)
     path, _ = _scope(app)
@@ -172,7 +172,17 @@ def start(app, project, text, *, source="text", expected_stamp=_UNSET, can_tick=
             # Explicit natural successor may only retire its exact completed
             # predecessor (or a genuinely empty stopped slot). Catch a
             # different Host's replacement in this SAME write transaction.
-            if expected_predecessor is not _UNSET and (old!=expected_predecessor or (
+            if expected_stale_visual is not None:
+                # Only an actual new Root goal captured this exact settled
+                # predecessor before model/direct routing. Recheck the
+                # complete positive retirement witness under this SAME CAS.
+                from . import task_history
+                if (expected_predecessor is not None or expected_stamp is _UNSET or expected_chat_epoch is _UNSET
+                        or type(expected_stale_visual) is not task_history.RetiredVisualPredecessor
+                        or old!=expected_stale_visual.task
+                        or task_history.retired_zero_submit_visual_in(app,db,path,identity,project)!=expected_stale_visual):
+                    raise ValueError("retired visual predecessor changed")
+            elif expected_predecessor is not _UNSET and (old!=expected_predecessor or (
                     old is not None and (_marked(old) or not host_life.valid(db,path,old.task_id)))):
                 raise ValueError("delegation predecessor changed")
             stamp = _project_stamp(db, project)

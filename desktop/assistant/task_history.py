@@ -723,6 +723,58 @@ def recovered_visual_successor(app,task):
     except (OSError,ValueError,TypeError,sqlite3.Error):return False
 
 
+@dataclass(frozen=True,slots=True,repr=False)
+class RetiredVisualPredecessor:
+    """Exact settled stale foreground, not a grant or old effect replay."""
+    task:delegation.Delegation
+    scope:str
+    epoch:str
+    receipt:tuple
+    lease:VisualLeaseBinding
+    owner_witness:tuple
+
+
+def retired_zero_submit_visual_in(app,db,path,identity,project):
+    """Read the one known-refused, already released original foreground.
+
+    Retain all old receipts/holds. Neither a dead owner nor an empty UI is
+    sufficient on its own. The caller must repeat this exact witness in
+    the same write CAS which creates the new explicit user's foreground.
+    """
+    try:
+        row=delegation._row(db)
+        if not row or row[-1]!=1:return None
+        old=delegation._from_row(row,path,identity)
+        if (old is None or old.project!=project or old.backend_only
+                or old.project_stamp!=delegation._project_stamp(db,project)
+                or delegation._marked(old)):return None
+        owner_witness=delegation.host_life.retired_foreground_witness(db,path,old.task_id)
+        if owner_witness is None:return None
+        scope=_scope(project);epoch=_epoch(db,scope)
+        if type(epoch) is not str or re.fullmatch(r"[0-9a-f]{32}",epoch) is None:return None
+        if not all(_exists(db,n) for n in ("observed_capability_receipt","observed_dsh_turn","observed_visual_lease")):return None
+        receipts=tuple(db.execute("""SELECT scope,epoch,revision,request_id,kind,status,evidence
+            FROM observed_capability_receipt WHERE task_id=?""",(old.task_id,)).fetchall())
+        if len(receipts)!=1:return None
+        receipt=receipts[0];rs,receipt_epoch,rrev,request_id,kind,status,encoded=receipt
+        if ((rs,receipt_epoch,rrev,kind,status)!=(scope,epoch,old.revision,"visual","not_admitted")
+                or type(request_id) is not str or re.fullmatch(r"[0-9a-f]{24}",request_id) is None):return None
+        evidence=json.loads(encoded)
+        expected=dict(cleanup_known=True,uncertain_input=False,permission_retained=True,
+                      readback_changed=False,model_done=False,no_input_submitted=True)
+        if type(evidence) is not dict or evidence!=expected or any(type(v) is not bool for v in evidence.values()):return None
+        if db.execute("SELECT 1 FROM observed_dsh_turn WHERE task_id=?",(old.task_id,)).fetchone():return None
+        if _exists(db,"observed_visual_retirement") and db.execute(
+                "SELECT 1 FROM observed_visual_retirement WHERE task_id=?",(old.task_id,)).fetchone():return None
+        lease=_visual_lease_in(db,old,scope,epoch,request_id)
+        if (lease is None or lease.state!="released" or db.execute(
+                "SELECT COUNT(*) FROM observed_visual_lease WHERE task_id=?",(old.task_id,)).fetchone()!=(1,)):return None
+        from . import visual_progress
+        if not visual_progress.no_submit_checkpoint_in(app,db,old):return None
+        return RetiredVisualPredecessor(old,scope,epoch,receipt,lease,owner_witness)
+    except (OSError,ValueError,TypeError,sqlite3.Error):return None
+
+
 def unresolved_previous(app,project):
     """A stale selected original row can be a historical unknown, not authority.
     Never adopt a previous Host's liveness, task ownership, or execution grant.

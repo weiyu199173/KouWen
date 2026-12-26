@@ -53,6 +53,7 @@ class _RootTurn:
     detached_backend:object=None
     visual_replacement_of:object=None
     original_direct:tuple|None=None
+    stale_visual:object|None=None
 
 
 @dataclass(frozen=True,slots=True,repr=False)
@@ -583,10 +584,12 @@ class IndependentRootOwner:
         previous_visual=None;previous_is_visual=False
         try:
             stamp=dsh_project.revision(self.path,self.project)
-            with delegation._db(self.profile) as (db,_,__):
+            with delegation._db(self.profile) as (db,path,identity):
                 epoch=db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()[0]
                 rows,history_omitted=_selected_root_history(db) if self.share_recent else ((),False)
                 physical_fence=task_history.visual_fence_in(self.profile,db,self.project)
+                stale_visual=(task_history.retired_zero_submit_visual_in(self.profile,db,path,identity,self.project)
+                              if previous is None and physical_fence is None and detached is None else None)
                 if (self.share_task and h._dsh_unknown_stop is None and previous is not None
                         and (h._task_matches(previous) and not h._dsh_paused or
                              self.work is not None and self.work.task is previous and self.work.status!="unknown" and not self.work.revoked)
@@ -641,7 +644,7 @@ class IndependentRootOwner:
                     else:
                         ref=voice.reference
                         direct=("voice",tuple(ref[k] for k in ("epoch","ordinal","nonce","requestId","goalHash")))
-            job=_RootTurn(intent,turn,self.profile,epoch,stamp,previous,voice,explicit_new,visual_recovery=recovery,detached_backend=detached,original_direct=direct)
+            job=_RootTurn(intent,turn,self.profile,epoch,stamp,previous,voice,explicit_new,visual_recovery=recovery,detached_backend=detached,original_direct=direct,stale_visual=stale_visual)
         except (ValueError,OSError,sqlite3.Error,TypeError):return False
         if not self._epoch_current(job) or detached is not None and not self._active_ordinary():return False
         self.readonly_work=None
@@ -952,7 +955,7 @@ class IndependentRootOwner:
             source="voice" if job.voice is not None else "text"
             if recovery is None:
                 task=delegation.start(self.profile,self.project,goal,source=source,
-                    expected_stamp=job.stamp,expected_predecessor=job.previous,expected_chat_epoch=job.epoch,can_tick=self._liveness)
+                    expected_stamp=job.stamp,expected_predecessor=job.previous,expected_chat_epoch=job.epoch,can_tick=self._liveness,expected_stale_visual=job.stale_visual)
             else:
                 task=delegation.start_recovered_visual(self.profile,self.project,goal,source=source,
                     expected_stamp=job.stamp,expected_chat_epoch=job.epoch,recovery=recovery,
