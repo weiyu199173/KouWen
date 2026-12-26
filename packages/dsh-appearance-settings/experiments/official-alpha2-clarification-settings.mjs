@@ -31,7 +31,7 @@ if(versionFlag==='--official-rc1-candidate'){
     assert.equal(createHash('sha256').update(readFileSync(path)).digest('hex'),sha)
   }
   const manifest=JSON.parse(readFileSync(join(candidateDir,'package.json'),'utf8'))
-  assert.equal(manifest.name,'@kouwen/dsh-appearance-settings');assert.equal(manifest.version,'0.1.0-preview.6-rc1.1')
+  assert.equal(manifest.name,'@kouwen/dsh-appearance-settings');assert.equal(manifest.version,'0.1.0-preview.7-rc1.1')
   assert.deepEqual(manifest.engines,{dsh:'0.4.0-rc.1'});assert.deepEqual(manifest.peerDependencies,{'@deepseek-ai/schemastery':'3.21.0'})
 }
 let external=0
@@ -56,13 +56,13 @@ const descriptor=(name=ns)=>ctx.settings.describe({redactSecrets:true}).find(x=>
 const value=()=>descriptor().value
 const pref=()=>ctx.get('kouwenClarificationSpeech').getSnapshot()
 const cache=join(data,'kouwen','appearance','accepted.json')
-function expect(voice,enabled){
- assert.deepEqual(pref()?.value,{enabled,voice})
+function expect(voice,enabled,mode=enabled?'system':'off'){
+ assert.deepEqual(pref()?.value,{enabled,voice,mode,systemVoice:'default',rate:0})
  assert.deepEqual(ctx.get('kouwenAppearance').getSnapshot().value,appearance)
  assert.deepEqual(JSON.parse(readFileSync(cache,'utf8')),appearance)
  assert.equal(lstatSync(cache).mode&0o777,0o600)
  assert.deepEqual(descriptor(unrelated).value,{voice:'fictional-original',enabled:true})
- assert.equal(Object.keys(value()).length,6)
+ assert.equal(Object.keys(value()).length,9)
 }
 try {
  initProfile(dir,['test-bundle'])
@@ -99,16 +99,16 @@ try {
  async function stop(){unregister?.();unregister=null;await ctx.fiber.dispose();ctx=null}
  let page=await start()
  expect('tide',true);const initial=value(),old=descriptor().revision
- assert.equal(await page.save({...initial,clarificationVoice:'stella'},old),true)
- expect('stella',true)
+ assert.equal(await page.save({...initial,clarificationVoice:'stella',clarificationMode:'cloud'},old),true)
+ expect('stella',true,'cloud')
  const stored=readFileSync(profile.patchPath,'utf8')
  assert.match(stored,/clarificationVoice:\s*stella/)
  assert.doesNotMatch(stored,/textToSpeech|text-to-speech|fictional-other-tts-settings/)
  assert.equal(await page.save({...value(),clarificationVoice:'tide'},old),false)
  assert.equal(await page.save({...value(),clarificationVoice:'not-official'},descriptor().revision),false)
  await assert.rejects(ctx.settings.mutate(ns,[{op:'set',path:['clarificationVoice'],value:'not-official'}],descriptor().revision))
- assert.equal(readFileSync(profile.patchPath,'utf8'),stored);expect('stella',true)
- await stop();page=await start();expect('stella',true)
+ assert.equal(readFileSync(profile.patchPath,'utf8'),stored);expect('stella',true,'cloud')
+ await stop();page=await start();expect('stella',true,'cloud')
  assert.equal(await page.save({...value(),clarificationReadAloud:false},descriptor().revision),true);expect('stella',false)
  const stopped=readFileSync(profile.patchPath,'utf8')
  assert.match(stopped,/clarificationReadAloud:\s*false/);assert.doesNotMatch(stopped,/textToSpeech|text-to-speech|fictional-other-tts-settings/)

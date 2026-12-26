@@ -7,7 +7,7 @@ settles, without a second model call. All physical Stop remains original.
 """
 from dataclasses import dataclass,field
 from contextlib import closing
-import secrets,sqlite3,hashlib
+import secrets,sqlite3,hashlib,threading
 from . import delegation
 from .root_intent import RootIntent,RootProposal
 from .session import _append_recent_turn
@@ -21,6 +21,11 @@ class VisualVoiceAnswer:
     proposal:RootProposal
     epoch:int
     stamp:str|None
+
+@dataclass(frozen=True,slots=True,repr=False)
+class VisualVoiceReplacement:
+    answer:VisualVoiceAnswer
+
 
 def _order(receipt):
     return (receipt.generation,receipt.epoch,receipt.ordinal)
@@ -49,8 +54,13 @@ def interpret_visual_voice(host,owner,w,receipt):
             # a replacement execution. It never enters the model payload.
             visual_control=(w.job.intent.request_id,hashlib.sha256(w.job.intent.text.encode()).hexdigest(),
                 hashlib.sha256(w.task.goal.encode()).hexdigest(),w.task.task_id,w.task.revision)
+            app_launch=False
+            try:app_launch=owner.visual.app_launch_available() is True
+            except Exception:pass
             intent=RootIntent(secrets.token_hex(12),receipt.text,task=w.task,task_state="active",
-                share_task=True,visual=True,visual_control=visual_control)
+                share_task=True,visual=True,visual_control=visual_control,voice_reply=True,
+                app_launch_available=app_launch,observe_only_available=owner._observation_only_supported(),
+                parallel_tasks=owner.parallel.snapshot() if owner.parallel.available() else ())
         except (ValueError,TypeError,OSError,sqlite3.Error):return None
     def current():
         with host.lock:return _same_locked(host,owner,w,receipt)
@@ -71,8 +81,26 @@ def interpret_visual_voice(host,owner,w,receipt):
             return host._stop_local_reply_locked(w.job.turn.id) is True
         if proposal.kind in ("reply","clarify"):
             return VisualVoiceAnswer(owner,w,receipt,intent,proposal,epoch,stamp)
-        # Amendments/additional work still wait for the original task's
-        # normal settlement. Never apply them as a blind physical replay.
+        if proposal.kind=="independent":
+            from .independent_root import _RootTurn
+            from desktop.host import _LocalReply
+            job=_RootTurn(intent,_LocalReply(id=intent.request_id),owner.profile,epoch,stamp,w.task,receipt,True)
+            accepted=owner.parallel.start_during_visual(job,proposal,w,lambda:_same_locked(host,owner,w,receipt))
+            if accepted:owner._last_voice=_order(receipt)
+            else:owner._root_diagnostic="visual_parallel_not_admitted"
+            # This was the original explicit new objective. A declined
+            # admission never secretly retries in a new Session later.
+            return accepted is True
+        if proposal.kind=="visual":
+            # The actual selected control proposal requests replacing the
+            # active visual direction. Do not use whole-desktop Stop or
+            # retire liveness early; the real native worker first cancels
+            # old proposals and confirms task-specific unbind.
+            interrupt=getattr(owner.visual,"interrupt_task",None)
+            if not callable(interrupt) or interrupt(owner.profile,w.task) is not True:
+                owner._root_diagnostic="visual_change_not_admitted";return False
+            owner._root_diagnostic="visual_change_settling"
+            return VisualVoiceReplacement(VisualVoiceAnswer(owner,w,receipt,intent,proposal,epoch,stamp))
         return None
 
 def publish_visual_voice_answer_locked(host,answer,receipt):
@@ -100,8 +128,49 @@ def publish_visual_voice_answer_locked(host,answer,receipt):
                     or delegation._project_stamp(db,owner.project)!=answer.stamp):return False
             _append_recent_turn(db,epoch,answer.intent.text,answer.proposal.message,retain_full=True)
             if not owner._owner_current():raise ValueError("owner replaced")
+        owner.parallel.advance_dialogue_epoch(epoch,epoch+1)
         host.phase="done";host.detail=answer.proposal.message
         host._reply_source="local_chat" if answer.proposal.kind=="reply" else "local_clarification"
         owner._last_reply=(answer.intent.request_id,answer.proposal.kind,answer.proposal.message,host._reply_source)
         return True
     except (ValueError,OSError,sqlite3.Error):return False
+
+
+def publish_visual_voice_replacement_locked(host,replacement,receipt):
+    """Reuse the actual completed current control proposal, never call a
+    second model or restart an unknown previous physical action."""
+    if type(replacement) is not VisualVoiceReplacement:return False
+    a=replacement.answer;owner=a.owner;old=a.work
+    if (type(a) is not VisualVoiceAnswer or host._independent_root is not owner or owner.work is not old
+            or host._local_reply is not None or owner.active is not None or a.receipt is not receipt
+            or not owner._owner_current() or not receipt.current()
+            or a.proposal.origin is not a.intent or a.proposal.kind!="visual"
+            or old.status=="running" or not old.released or old.revoked
+            or old.terminal_dialogue_epoch!=a.epoch+1 or owner._previous() is not old.task
+            or owner._last_voice is not None and _order(receipt)<=owner._last_voice):return False
+    try:
+        with delegation._db(owner.profile) as (db,_,__):
+            if (db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()!=(old.terminal_dialogue_epoch,)
+                    or delegation._project_stamp(db,owner.project)!=a.stamp):return False
+        fence=owner._physical_fence()
+        yes,_,recovery=owner._visual_selection(fence)
+        if yes is not True:return False
+        from .independent_root import _RootTurn
+        from desktop.host import _LocalReply
+        job=_RootTurn(a.intent,_LocalReply(id=a.intent.request_id),owner.profile,old.terminal_dialogue_epoch,
+            a.stamp,old.task,receipt,True,visual_recovery=recovery,visual_replacement_of=old)
+        owner.active=job;host._local_reply=job.turn;owner._stop_clarification_locked();owner._last_reply=None
+        owner._last_root_input_id=job.turn.id;owner._spoken_work_facts.clear()
+        work=owner._begin_work_locked(job,a.proposal)
+        if work is None:
+            owner._publish_blocked_locked(job,owner._blocked_message(job,a.proposal))
+            owner.active=None;host._local_reply=None
+            return False
+        owner._last_voice=_order(receipt)
+        threading.Thread(target=owner._perform_work,args=(work,),name="kw-root-visual-replacement",daemon=True).start()
+        return True
+    except (OSError,ValueError,sqlite3.Error):
+        if "job" in locals() and owner.active is job:
+            owner.active=None
+            if host._local_reply is job.turn:host._local_reply=None
+        return False

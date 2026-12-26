@@ -51,6 +51,7 @@ class _RootTurn:
     explicit_new:bool
     visual_recovery:object|None=None
     detached_backend:object=None
+    visual_replacement_of:object=None
 
 
 @dataclass(frozen=True,slots=True,repr=False)
@@ -156,9 +157,10 @@ class IndependentRootOwner:
         # root model and original microphone controller. This setting does
         # not open a device, ask a model or read a reply.
         from .official_clarification_tts import OfficialClarificationTtsLink
+        from .root_speech_output import RootSpeechOutputLink
         from .official_ordinary_voice import OrdinaryVoiceController
         if (self._clarification_tts is not None or not self._owner_current()
-                or type(link) is not OfficialClarificationTtsLink or link.model is not self.model
+                or type(link) not in (OfficialClarificationTtsLink,RootSpeechOutputLink) or link.model is not self.model
                 or type(controller) is not OrdinaryVoiceController or controller is not self.host._ordinary_voice):
             return False
         self._clarification_tts=(link,controller)
@@ -242,10 +244,10 @@ class IndependentRootOwner:
                 try:return fact() is True
                 except Exception:return False
         def progress(stage):
-            if stage!="pcm_submitted":return
+            if stage not in ("pcm_submitted","system_started"):return
             with h.lock:
                 if self._clarification_reading is reading and not reading["stop"].is_set():
-                    reading["stage"]="pcm_submitted"
+                    reading["stage"]=stage
                     code=receipt.get("status") if receipt is not None else None
                     self._last_spoken_failure=code if code in ("visual_no_input","visual_unknown","dsh_unconfirmed","web_empty") else None
         def diagnostic(stage):
@@ -253,9 +255,9 @@ class IndependentRootOwner:
                 if self._clarification_reading is not reading:return
                 if stage in ("not_admitted","withdrawn","unknown","stream_ended"):self._tts_diagnostic["status"]=stage
                 elif stage=="output_release_unknown":self._tts_diagnostic["release"]="unknown"
-                elif stage in ("local_admitted","peer_verified","preparing","sink_starting","sink_started","pcm_submitted","speaker_drained"):
+                elif stage in ("local_admitted","peer_verified","preparing","sink_starting","sink_started","pcm_submitted","system_started","speaker_drained"):
                     self._tts_diagnostic["stage"]=stage
-                    if stage=="sink_started":self._tts_diagnostic["release"]="pending"
+                    if stage in ("sink_started","system_started"):self._tts_diagnostic["release"]="pending"
                     if stage=="speaker_drained":self._tts_diagnostic["release"]="known"
         def worker():
             try:
@@ -446,6 +448,12 @@ class IndependentRootOwner:
     def _task_current(self,job):
         h=self.host
         if self._previous() is not job.previous:return False
+        old=job.visual_replacement_of
+        if old is not None:
+            return (self.work is old and old.task is job.previous and job.intent.task is old.task
+                    and old.kind=="visual" and old.status!="running" and old.released and not old.revoked
+                    and job.intent.visual_control is not None and old.terminal_dialogue_epoch==job.epoch
+                    and job.voice is not None)
         t=job.intent.task
         # A previous unknown task never gains admission from a model reply.
         # Direct conversation remains independent of a failed DSH connection.
@@ -581,6 +589,7 @@ class IndependentRootOwner:
                     return False
                 _append_recent_turn(db,job.epoch,job.intent.text,proposal.message,retain_full=True)
                 if not self._owner_current():raise ValueError("owner replaced")
+            self.parallel.advance_dialogue_epoch(job.epoch,job.epoch+1)
             return True
         except (ValueError,OSError,sqlite3.Error):return False
 
@@ -915,6 +924,9 @@ class IndependentRootOwner:
             # Exactly this committed terminal append may advance a held
             # current voice answer for the same task by one epoch.
             w.terminal_dialogue_epoch=w.job.epoch+1
+            # This exact local terminal publication is allowed to update
+            # genuine independently executing DSH jobs, not unrelated edits.
+            self.parallel.advance_dialogue_epoch(w.job.epoch,w.terminal_dialogue_epoch)
             return True
         except (OSError,ValueError,sqlite3.Error):return False
 

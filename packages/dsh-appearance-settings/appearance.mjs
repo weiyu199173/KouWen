@@ -4,12 +4,14 @@ export const DEFAULT_APPEARANCE=Object.freeze({translucency:85,intensity:100,red
 // Separate private product preferences. Enabled is effective only under
 // the explicitly enabled native Root clarification reader, the mounted
 // official read-aloud bundle and current actual provider; never opens audio.
-export const DEFAULT_CLARIFICATION_SPEECH=Object.freeze({enabled:true,voice:'tide'})
-export const DEFAULT_SETTINGS=Object.freeze({...DEFAULT_APPEARANCE,clarificationReadAloud:true,clarificationVoice:'tide'})
+export const DEFAULT_CLARIFICATION_SPEECH=Object.freeze({enabled:true,voice:'tide',mode:'system',systemVoice:'default',rate:0})
+export const DEFAULT_SETTINGS=Object.freeze({...DEFAULT_APPEARANCE,clarificationReadAloud:true,clarificationVoice:'tide',clarificationMode:'system',systemSpeechVoice:'default',systemSpeechRate:50})
 export function clarificationSpeechValue(v){
-  if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).length!==2||
-    typeof v.enabled!=='boolean'||!['tide','stella'].includes(v.voice))return null
-  return Object.freeze({enabled:v.enabled,voice:v.voice})
+  if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).length!==5||
+    typeof v.enabled!=='boolean'||!['tide','stella'].includes(v.voice)||!['system','cloud','off'].includes(v.mode)||
+    !['default','male1','female1'].includes(v.systemVoice)||!Number.isSafeInteger(v.rate)||v.rate< -100||v.rate>100)return null
+  const mode=v.enabled?v.mode:'off'
+  return Object.freeze({enabled:mode!=='off',voice:v.voice,mode,systemVoice:v.systemVoice,rate:v.rate})
 }
 export function createClarificationSpeechSource(config){
   let current=null,revision=0,closed=false
@@ -17,7 +19,8 @@ export function createClarificationSpeechSource(config){
   function refresh(){
     if(closed)return
     let next=null
-    try{next=clarificationSpeechValue({enabled:config.clarificationReadAloud.get(),voice:config.clarificationVoice.get()})}catch{}
+    try{next=clarificationSpeechValue({enabled:config.clarificationReadAloud.get(),voice:config.clarificationVoice.get(),
+      mode:config.clarificationMode?.get()??'system',systemVoice:config.systemSpeechVoice?.get()??'default',rate:((config.systemSpeechRate?.get()??50)-50)*2})}catch{}
     if(JSON.stringify(current?.value??null)===JSON.stringify(next))return
     revision++;current=next===null?null:Object.freeze({revision,value:next})
     for(const listener of [...listeners])try{listener()}catch{}
@@ -50,6 +53,9 @@ export function appearanceConfig(z){
     follow:z.boolean().default(true).volatile(),
     clarificationReadAloud:z.boolean().default(true).volatile(),
     clarificationVoice:z.union(['tide','stella'].map(x=>z.const(x))).default('tide').volatile(),
+    clarificationMode:z.union(['system','cloud','off'].map(x=>z.const(x))).default('system').volatile(),
+    systemSpeechVoice:z.union(['default','male1','female1'].map(x=>z.const(x))).default('default').volatile(),
+    systemSpeechRate:z.natural().min(0).max(100).default(50).volatile(),
   })
 }
 

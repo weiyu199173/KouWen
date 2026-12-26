@@ -98,6 +98,43 @@ class RootParallel:
                 with delegation._db(r.profile) as (db,_,__):
                     if fence is None or not backend_registry.is_many(db):return False
             except (OSError,ValueError,sqlite3.Error):return False
+        return self._start_authorized(job,proposal,fence,lambda:r._current_locked(job))
+
+    def start_during_visual(self,job,proposal,w,current):
+        # The original foreground task keeps its native authority. A new
+        # explicitly independent objective enters only the separate backend
+        # registry and official Session lane, never the foreground slot.
+        r=self.root;h=r.host
+        if (not self.available() or not callable(current) or current() is not True
+                or r.work is not w or r.active is not w.job or h._local_reply is not w.job.turn
+                or job.previous is not w.task or job.intent.task is not w.task
+                or job.intent.visual_control is None or job.voice is None
+                or job.voice.text!=job.intent.text or proposal.origin is not job.intent
+                or proposal.kind!="independent" or not proposal.goal or len(proposal.goal)>2000
+                or r.authorize_dsh(job.intent,proposal) is not True):return False
+        fence=r._physical_fence()
+        if fence is not None:return False
+        return self._start_authorized(job,proposal,fence,current)
+
+    def advance_dialogue_epoch(self,old,new):
+        # Only a caller's exact already-committed local append may advance
+        # active independent jobs. A memory Forget or arbitrary epoch change
+        # must still invalidate them. Host.lock serializes actual wire gates.
+        r=self.root
+        if type(old) is not int or type(new) is not int or new!=old+1 or not r._owner_current():return False
+        try:
+            with delegation._db(r.profile) as (db,_,__):
+                if db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()!=(new,):return False
+                for l in self.lanes.values():
+                    if l.epoch==old and (l.status in ("active","completed") and not l.revoked and
+                        delegation.text_current_in(r.profile,db,l.task)):
+                        l.epoch=new
+            return True
+        except (OSError,ValueError,sqlite3.Error):return False
+
+    def _start_authorized(self,job,proposal,fence,current):
+        r=self.root;h=r.host
+        if current() is not True:return False
         if any(l.status in ("unknown","stopped") and proposal.goal.strip() in (l.task.goal.strip(),l.task.original_goal.strip()) for l in self.lanes.values()):return False
         if task_history.retired_visual_goal(r.profile,r.project,proposal.goal,job.intent.text):return False
         link=h.dsh.parallel_link(h.lock)
@@ -105,7 +142,7 @@ class RootParallel:
         try:
             task=backend_registry.start(r.profile,r.project,proposal.goal,source="voice" if job.voice else "text",
                 root_request_id=job.intent.request_id,expected_stamp=job.stamp,expected_chat_epoch=job.epoch,
-                physical_fence=fence,current=lambda:r._current_locked(job),can_tick=self._tick)
+                physical_fence=fence,current=current,can_tick=self._tick)
             self.number+=1;name="p"+str(self.number)
             lane=_Lane(name,task,link,(r.profile,r.path,r.project,job.stamp),job.epoch,secrets.token_hex(12),None,job.voice)
             self.lanes[name]=lane

@@ -13,7 +13,7 @@ test('only the exact existing visual defaults/ranges, never privileged fields',(
   assert.equal(appearanceValue(partial),null)
 })
 
-test('official schema has four appearance scalars and two separate clarification preferences, never permission',()=>{
+test('official schema has four appearance scalars and five separate speech preferences, never permission',()=>{
   // Schema builder substitute: does not claim a real Schemastery install.
   const chain=type=>{
     const state={type}
@@ -30,6 +30,9 @@ test('official schema has four appearance scalars and two separate clarification
     follow:{type:'boolean',default:true,volatile:true},
     clarificationReadAloud:{type:'boolean',default:true,volatile:true},
     clarificationVoice:{type:'union',values:['tide','stella'],default:'tide',volatile:true},
+    clarificationMode:{type:'union',values:['system','cloud','off'],default:'system',volatile:true},
+    systemSpeechVoice:{type:'union',values:['default','male1','female1'],default:'default',volatile:true},
+    systemSpeechRate:{type:'natural',min:0,max:100,default:50,volatile:true},
   })
 })
 test('read-only accepted visual projection drops invalid and retires without old state',()=>{
@@ -104,7 +107,9 @@ test('only exact appearance namespace field writes with current official revisio
   assert.deepEqual(toPlain(f.writes[0]),{ops:[
     {op:'set',path:['translucency'],value:85},{op:'set',path:['intensity'],value:110},
     {op:'set',path:['reduce'],value:false},{op:'set',path:['follow'],value:true},
-    {op:'set',path:['clarificationReadAloud'],value:true},{op:'set',path:['clarificationVoice'],value:'tide'}],revision:7})
+    {op:'set',path:['clarificationReadAloud'],value:true},{op:'set',path:['clarificationVoice'],value:'tide'},
+    {op:'set',path:['clarificationMode'],value:'system'},{op:'set',path:['systemSpeechVoice'],value:'default'},
+    {op:'set',path:['systemSpeechRate'],value:50}],revision:7})
   f.answer(false);assert.equal(await resetAppearance(8),false)
   assert.deepEqual(toPlain(f.writes[1]),{ops:Object.keys(DEFAULT_SETTINGS).map(k=>({op:'unset',path:[k]})),revision:8})
   f.replace({status:'unavailable',writable:false,revision:8,value:undefined})
@@ -123,14 +128,14 @@ test('component owns ordinary appearance and clarification preferences; no inact
   assert(strings.includes('叩问')&&strings.includes('浮球外观'))
   assert(!strings.includes('语音交互')&&!strings.includes('电脑操控'))
   assert.deepEqual(nodes.filter(n=>n.tag==='input').map(n=>[n.props.id,n.props.min,n.props.max,n.props.step]),[
-    ['kouwen-translucency',0,100,5],['kouwen-intensity',35,145,5]])
-  assert.equal(nodes.filter(n=>n.tag?.name==='Switch').length,3)
-  assert.deepEqual(nodes.filter(n=>n.tag==='select').map(n=>[n.props.id,n.props.value]),[['kouwen-clarificationVoice','tide']])
+    ['kouwen-translucency',0,100,5],['kouwen-intensity',35,145,5],['kouwen-systemSpeechRate',0,100,5]])
+  assert.equal(nodes.filter(n=>n.tag?.name==='Switch').length,2)
+  assert.deepEqual(nodes.filter(n=>n.tag==='select').map(n=>[n.props.id,n.props.value]),[['kouwen-clarificationMode','system'],['kouwen-systemSpeechVoice','default']])
   assert.equal(f.writes.length,0)
 })
 
 
-test('accepted mutation without the exact current six-value readback is unconfirmed',async()=>{
+test('accepted mutation without the exact current nine-value readback is unconfirmed',async()=>{
   const f=fixture(),{saveAppearance,resetAppearance}=f.registration.options.inject()
   const target={...DEFAULT_SETTINGS,intensity:110}
   f.readback(false)
@@ -158,10 +163,10 @@ test('clarification voice and enablement are independent of the exact four nativ
   assert.deepEqual(voice.view.getSnapshot(),{revision:1,value:DEFAULT_CLARIFICATION_SPEECH})
   voice.view.subscribe(()=>events++)
   value={...value,clarificationVoice:'stella'};voice.refresh();visual.refresh()
-  assert.deepEqual(voice.view.getSnapshot(),{revision:2,value:{enabled:true,voice:'stella'}})
+  assert.deepEqual(voice.view.getSnapshot(),{revision:2,value:{...DEFAULT_CLARIFICATION_SPEECH,voice:'stella'}})
   assert.deepEqual(visual.view.getSnapshot(),{revision:1,value:DEFAULT_APPEARANCE})
   value={...value,clarificationReadAloud:false};voice.refresh()
-  assert.deepEqual(voice.view.getSnapshot(),{revision:3,value:{enabled:false,voice:'stella'}})
+  assert.deepEqual(voice.view.getSnapshot(),{revision:3,value:{...DEFAULT_CLARIFICATION_SPEECH,enabled:false,voice:'stella',mode:'off'}})
   value={...value,clarificationVoice:'invalid'};voice.refresh();assert.equal(voice.view.getSnapshot(),null)
   assert.equal(events,3)
   voice.close();value={...DEFAULT_SETTINGS};voice.refresh();assert.equal(voice.view.getSnapshot(),null)
@@ -171,4 +176,17 @@ test('clarification voice and enablement are independent of the exact four nativ
   assert.equal(await saveAppearance(DEFAULT_SETTINGS,7),false)
   assert.equal(f.writes.length,1)
   assert.deepEqual(toPlain(f.form.getSnapshot().value),{...DEFAULT_SETTINGS,clarificationVoice:'stella',clarificationReadAloud:false})
+})
+
+test('legacy enabled defaults system, disabled stays off and only explicit cloud activates cloud',()=>{
+  let value={clarificationReadAloud:true,clarificationVoice:'stella'}
+  const config=Object.fromEntries(Object.keys(value).map(k=>[k,{get:()=>value[k]}]))
+  const source=createClarificationSpeechSource(config)
+  assert.equal(source.view.getSnapshot().value.mode,'system')
+  value.clarificationReadAloud=false;source.refresh();assert.equal(source.view.getSnapshot().value.mode,'off')
+  value.clarificationReadAloud=true;config.clarificationMode={get:()=>value.mode};value.mode='cloud';source.refresh()
+  assert.equal(source.view.getSnapshot().value.mode,'cloud')
+  value.mode='system';config.systemSpeechRate={get:()=>70};config.systemSpeechVoice={get:()=>'female1'};source.refresh()
+  assert.deepEqual(source.view.getSnapshot().value,{enabled:true,voice:'stella',mode:'system',systemVoice:'female1',rate:40})
+  source.close()
 })

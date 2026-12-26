@@ -308,3 +308,16 @@ test('unverified visual history can choose advertised low rather than off, no ne
  assert.equal(rootProposalFormat('{"kind":"visual","goal":"fictional observation","observeOnly":true}',{...q,observeOnlyAvailable:false}).status,'proposal_visual_unavailable')
  assert.equal(rootProposalFormat('{"kind":"visual","goal":"fictional focus","existingFocusOnly":true}',q).repairable,false)
 })
+
+test('a current foreground control request can change visual direction or add independent work without opening a DSH continuation',async()=>{
+ for(const p of [{kind:'visual',goal:'fictional new direction'},{kind:'independent',goal:'fictional background work'}]){
+   const f=fixture({chunks:async function*(){yield {type:'text-delta',index:0,text:JSON.stringify(p)};yield {type:'finish',reason:{kind:'stop'}}}})
+   f.input.payload={...payload(),task:{goal:'fictional active visual task',state:'active'},activeVisual:true,voiceReply:true,capabilities:{publicWeb:false,visual:true}}
+   const r=await f.adapter.run(f.owner,f.input,f.ac.signal)
+   assert.equal(r.status,'completed');assert.deepEqual(JSON.parse(r.text),p)
+   assert.equal(f.calls.length,1);assert.match(f.calls[0].system,/REAL foreground computer operation/)
+   assert.deepEqual(f.calls[0].tools,[])
+ }
+ const {rootProposalFormat}=await import('./independent-root-model.mjs')
+ assert.equal(rootProposalFormat('{"kind":"revise","goal":"wrong executor"}',{task:{goal:'fictional visual',state:'active'},activeVisual:true}).status,'proposal_task_context')
+})

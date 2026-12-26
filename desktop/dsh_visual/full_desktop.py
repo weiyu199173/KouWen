@@ -94,6 +94,7 @@ ADMISSION_MESSAGES={
     'native_input':'本次原生操作连接或回执未核实。',
     'native_unbind':'本机桌面服务未确认本次任务解绑。',
     'desktop_activity':'检测到本人桌面活动，已停止本次旧操作提议。',
+    'task_change_requested':'已停止旧任务的后续操作，保留真实已提交记录。',
     'desktop_activity_unverified':'本机活动状态未核实，已停止本次旧操作提议。',
     'policy_revoked':'桌面控制权限已撤回。',
     'local_closed':'已请求关闭电脑操作。',
@@ -151,6 +152,7 @@ class NativeDesktopCapability:
         self._worker=self._policy=None
         self._closed=threading.Event();self._drained=threading.Event();self._drained.set()
         self._lock=threading.Lock();self._inflight=False;self._retired=False
+        self._active_interrupt=None
         self._permission=False;self._release_guard=release_guard;self._release_identity=None
         self._release_lock=threading.Lock();self._release_result=None;self._lease_watch=None
         if type(track_lease) is not bool:raise ValueError("exact lease tracking mode")
@@ -223,6 +225,19 @@ class NativeDesktopCapability:
                     time.sleep(.03)
                 return
 
+    def interrupt_task(self,app,task):
+        # A task-only local veto, not a grant and not permission Stop. Only
+        # the exact original bound active task may be interrupted; the
+        # currently admitted native batch must first return its actual receipt.
+        with self._lock:
+            selected=self._active_interrupt;worker=self._worker
+            if (app is not self._app or type(task) is not delegation.Delegation or selected is None
+                    or selected[0] is not task or not self._inflight or not self._permission
+                    or self._closed.is_set() or self._retired or worker is None or not worker.alive()
+                    or worker._task!=(task.task_id,task.revision) or self._policy is None):return False
+            selected[1].set()
+            return True
+
     def close(self):
         self._closed.set()
         with self._lock:worker=self._worker;inflight=self._inflight
@@ -286,6 +301,13 @@ class NativeDesktopCapability:
             if self._inflight:return result('awaiting_permissions')
             self._inflight=True;self._drained.clear();self._retained_task=None
             self._result_diag=self._empty_result_diagnostic()
+            task_change=threading.Event();interrupt_slot=(task,task_change);self._active_interrupt=interrupt_slot
+        def seal_interrupt():
+            # No late interruption can race the last terminal/unbind branch.
+            # An accepted event remains latched for this run; a later task
+            # receives an entirely new event and cannot inherit it.
+            with self._lock:
+                if self._active_interrupt is interrupt_slot:self._active_interrupt=None
         receipts=[];record=None;watch_done=threading.Event();thread=None;worker=None;policy=None;ask=None
         # A repeated pre-write obstacle is a reason to stop, not to keep
         # charging for unchanged proposals. This is not a task/action quota.
@@ -299,10 +321,18 @@ class NativeDesktopCapability:
                 and (self._product is None or self._product.current(self._product_generation)))
         def permission_task_current():return live() and (self._release_identity is None or self._release_guard.current(self._release_identity)) and delegation.current(app,task)
         def task_interrupted():
+            if task_change.is_set():return True
             try:
                 check=getattr(policy,'task_interrupted',None)
                 return task_started and callable(check) and check() is not False
             except Exception:return True
+        def interruption_reason():
+            if task_change.is_set():return 'task_change_requested'
+            try:
+                reason=getattr(policy,'task_interruption_reason',lambda:'desktop_activity')()
+                if admission_message(reason):return reason
+            except Exception:pass
+            return 'desktop_activity'
         def policy_live():
             try:return policy is not None and policy.withdrawn() is False
             except Exception:return False
@@ -572,16 +602,13 @@ class NativeDesktopCapability:
                 # Native worker requires a producer frame after the exact
                 # dispatch and cannot use this old decision again. No step count
                 # or arbitrary task/provider time budget; root/OS Stop governs.
+            seal_interrupt()
             if task_interrupted() and permission_task_current() and policy_live():
-                # A new local activity event discards the previous proposal.
-                # No model-triggered resume. A later explicit task may rebind.
-                status='unverified';admission_reason='desktop_activity'
-                reason_fn=getattr(policy,'task_interruption_reason',None)
-                if callable(reason_fn):
-                    try:
-                        reason=reason_fn()
-                        if admission_message(reason):admission_reason=reason
-                    except Exception:pass
+                # Physical user activity or an exact explicit task-change
+                # event discards the old proposal. No new native action or
+                # model-triggered resume; actual known batch unbind only.
+                status='unverified';admission_reason=interruption_reason()
+                if task_change.is_set():done=False;summary=''
                 retire_no_input=can_unbind_known_batch()
                 self._setup_note('runtime_failed',admission_reason)
             elif not current() or not policy_live():status='interrupted'
@@ -589,6 +616,7 @@ class NativeDesktopCapability:
                 # Task ends but user desktop permission can remain active.
                 attempt='native_unbind';worker.unbind();bound=False;task_known=True;retained=True
         except Exception as exc:
+            seal_interrupt()
             status='input_outcome_unknown' if uncertain else 'interrupted' if not live() else 'unverified'
             if task_interrupted() and permission_task_current() and policy_live() and not uncertain:
                 status='unverified'
@@ -606,7 +634,7 @@ class NativeDesktopCapability:
                     code=provider_failure_reason(exc)
                     if admission_message(code):admission_reason=code
                 if policy is not None:
-                    reason_fn=getattr(policy,'retirement_reason',None) if not policy_live() else getattr(policy,'task_interruption_reason',None) if task_interrupted() else None
+                    reason_fn=getattr(policy,'retirement_reason',None) if not policy_live() else interruption_reason if task_interrupted() else None
                     if callable(reason_fn):
                         try:
                             reason=reason_fn()
@@ -621,6 +649,7 @@ class NativeDesktopCapability:
                     attempt=='native_capture' and type(exc) is NativeObservationUnavailable)
                 retire_no_input=(status=='unverified' and known_protocol and can_unbind_known_batch())
         finally:
+            seal_interrupt()
             if app_wait_armed:
                 try:policy.end_wait()
                 except Exception:pass

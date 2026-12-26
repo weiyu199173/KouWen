@@ -203,6 +203,7 @@ class RootIntent:
                         "history": [{"role": role, "text": body} for role, body in self.history],
                         **({"historyOmitted":True} if self.history_omitted else {}),
                         "task": task,
+                        **({"activeVisual":True} if self.visual_control is not None else {}),
                         **({"previousVisual":{"goal":self.previous_visual[0],"state":self.previous_visual[1]}} if self.previous_visual is not None else {}),
                         **({"parallelTasks":[{"target":name,"goal":t.goal,"state":status} for name,t,status in self.parallel_tasks]} if self.parallel_tasks else {}),
                         **({"capabilities":{"publicWeb":self.public_web,"visual":self.visual}} if self.public_web or self.visual or self.visual_state is not None else {}),

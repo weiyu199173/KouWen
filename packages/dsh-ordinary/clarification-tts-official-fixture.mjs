@@ -21,7 +21,7 @@ const {default:TextToSpeech}=await import(pathToFileURL(source))
 const ctx=new Context();await ctx.plugin(TextToSpeech,{defaultProvider:'deepseek-tts',voice:'stella'})
 ctx.provide('readAloud',{})
 let enabled=true,voice='tide',revision=1
-ctx.provide('kouwenClarificationSpeech',{getSnapshot:()=>({revision,value:{enabled,voice}})})
+ctx.provide('kouwenClarificationSpeech',{getSnapshot:()=>({revision,value:{enabled,voice,mode:enabled?'cloud':'off',systemVoice:'default',rate:0}})})
 const service=ctx.get('textToSpeech'),seen=[],speaker=[];
 const sha=s=>createHash('sha256').update(s).digest('hex'),secret='a'.repeat(64)
 let shouldHold=false,entered=null,aborted=false,open=false

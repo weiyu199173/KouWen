@@ -15,6 +15,18 @@ function shortSafeQuestion(text){
  // an expressly requested detailed spoken candidate uses provider limits.
  return true
 }
+export function rootSpeechPreference(ctx){
+ try{
+  const own=ctx.get('kouwenClarificationSpeech')?.getSnapshot?.(),v=own?.value
+  if(!exact(own,['revision','value'])||!Number.isSafeInteger(own.revision)||own.revision<0||
+     typeof v?.enabled!=='boolean'||!['tide','stella'].includes(v.voice))return null
+  // Legacy accepted boolean migrates only to system or off.
+  if(exact(v,['enabled','voice']))return Object.freeze({revision:own.revision,mode:v.enabled?'system':'off',voice:v.voice,systemVoice:'default',rate:0})
+  if(!exact(v,['enabled','voice','mode','systemVoice','rate'])||!['system','cloud','off'].includes(v.mode)||
+     !['default','male1','female1'].includes(v.systemVoice)||!Number.isSafeInteger(v.rate)||v.rate< -100||v.rate>100)return null
+  return Object.freeze({revision:own.revision,mode:v.enabled?v.mode:'off',voice:v.voice,systemVoice:v.systemVoice,rate:v.rate})
+ }catch{return null}
+}
 export function createClarificationTts(ctx,{owner,enabled,current,claim,digest}){
  if(!owner||![enabled,current,claim,digest].every(x=>typeof x==='function'))throw Error('trusted native clarification ingress required')
  let active=null,closed=false
@@ -22,14 +34,13 @@ export function createClarificationTts(ctx,{owner,enabled,current,claim,digest})
  const selected=()=>{
    try{
      if(closed||enabled()!==true||!ctx.get('readAloud'))return null
-     const own=ctx.get('kouwenClarificationSpeech')?.getSnapshot?.()
-     if(!exact(own,['revision','value'])||!Number.isSafeInteger(own.revision)||own.revision<0||
-       !exact(own.value,['enabled','voice'])||own.value.enabled!==true||!['tide','stella'].includes(own.value.voice))return null
-     const voice=own.value.voice,service=ctx.get('textToSpeech'),snapshot=service?.snapshot?.()
+     const own=rootSpeechPreference(ctx)
+     if(!own||own.mode!=='cloud')return null
+     const voice=own.voice,service=ctx.get('textToSpeech'),snapshot=service?.snapshot?.()
      const p=snapshot?.providers?.find(p=>p.id===snapshot.selected)
      return p?.id==='deepseek-tts'&&p.availability?.phase==='ready'&&p.audio?.encoding==='pcm-s16le'&&
        Number.isSafeInteger(p.audio.sampleRate)&&p.audio.sampleRate>0&&Array.isArray(p.voices)&&p.voices.includes(voice)&&
-       Number.isSafeInteger(p.maxCharacters)&&p.maxCharacters>0?{service,p,voice}:null
+       Number.isSafeInteger(p.maxCharacters)&&p.maxCharacters>0?{service,p,voice,revision:own.revision}:null
    }catch{return null}
  }
  const stop=a=>{
@@ -59,7 +70,7 @@ export function createClarificationTts(ctx,{owner,enabled,current,claim,digest})
      const a={controller:new AbortController(),sink,opened:false,aborted:false};active=a
      const check=()=>{
        try{const now=selected();return permitted()&&now!==null&&raw(now.service)===raw(view.service)&&
-         now.p.id===view.p.id&&now.p.audio.sampleRate===view.p.audio.sampleRate&&
+         now.p.id===view.p.id&&now.p.audio.sampleRate===view.p.audio.sampleRate&&now.voice===view.voice&&now.revision===view.revision&&
          (!a.opened||sink.current()===true)&&!a.controller.signal.aborted}catch{return false}
      }
      const retire=()=>{if(!check())stop(a)}

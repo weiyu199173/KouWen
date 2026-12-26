@@ -162,7 +162,7 @@ class CompanionHost(Host):
 
     def _drain_visual_voice(self):
         from desktop.assistant.visual_voice_control import (interpret_visual_voice,VisualVoiceAnswer,
-            publish_visual_voice_answer_locked)
+            VisualVoiceReplacement,publish_visual_voice_answer_locked,publish_visual_voice_replacement_locked)
         attempted=None;answer=None
         while True:
             receipt=None;accepted=False;control=None
@@ -176,6 +176,8 @@ class CompanionHost(Host):
                     self._visual_voice_pending=None;receipt=r
                     if type(answer) is VisualVoiceAnswer and answer.receipt is r:
                         accepted=publish_visual_voice_answer_locked(self,answer,r)
+                    elif type(answer) is VisualVoiceReplacement and answer.answer.receipt is r:
+                        accepted=publish_visual_voice_replacement_locked(self,answer,r)
                     else:accepted=owner.submit(r.text,voice=r) is True
                 elif attempted is not r and owner.work is not None and owner.work.kind=="visual" and owner.work.job.turn is self._local_reply and owner.work.status=="running":
                     attempted=r;answer=None;control=(owner,owner.work,r)
@@ -183,9 +185,9 @@ class CompanionHost(Host):
                 outcome=interpret_visual_voice(self,*control)
                 with self.lock:
                     if self._visual_voice_pending is control[2]:
-                        if outcome is True:
-                            receipt=self._visual_voice_pending;self._visual_voice_pending=None;accepted=True
-                        elif type(outcome) is VisualVoiceAnswer:answer=outcome
+                        if type(outcome) is bool:
+                            receipt=self._visual_voice_pending;self._visual_voice_pending=None;accepted=outcome
+                        elif type(outcome) in (VisualVoiceAnswer,VisualVoiceReplacement):answer=outcome
             if receipt is not None:receipt.controller.deferred_result(receipt,accepted)
             elif control is None:time.sleep(.05)
 
@@ -444,7 +446,7 @@ def main():
         help="Resident official Desktop with explicit user text or voice, original configured model, tools and official approvals; no automatic submit")
     p.add_argument("--enable-independent-schedule",action="store_true",help="Explicitly enable original root scheduled-task confirmation with official Automation")
     p.add_argument("--enable-root-clarification-read-aloud",action="store_true",
-        help="Explicitly enable automatic reading of current accepted Root clarification questions only, with the official configured speech registry and independent KouWen voice preference. No microphone/screen opens automatically; suppress own audio from voice submission.")
+        help="Use the explicitly selected KouWen system/cloud/off speech preference for accepted short Root replies and genuine task status; no implicit cloud fallback. No microphone/screen opens automatically; suppress own audio from voice submission.")
     p.add_argument("--confirmed-independent-root",action="store_true",
         help="Explicit independent KouWen root on the selected existing private archive; send actual current text, authorized original dialogue history within the actual provider context and current or unresolved local task goal to the configured root model. Delegate only accepted work proposals to the official DSH capabilities.")
     p.add_argument("--confirmed-independent-web",action="store_true",
@@ -711,8 +713,8 @@ def main():
                     print(json.dumps({"ordinaryVoiceClickToAuthorize":True,"officialOrdinaryVoiceProviderReady":
                         core._ordinary_voice._provider_ready(),"rawAudioOpened":False},separators=(",",":")),flush=True)
                     if args.enable_root_clarification_read_aloud:
-                        from desktop.assistant.official_clarification_tts import OfficialClarificationTtsLink
-                        speech_link=OfficialClarificationTtsLink(root_model)
+                        from desktop.assistant.root_speech_output import RootSpeechOutputLink
+                        speech_link=RootSpeechOutputLink(root_model)
                         owner=core._independent_root
                         if owner is not None and owner.bind_clarification_read_aloud(speech_link,core._ordinary_voice):
                             clarification_owner=owner
@@ -804,7 +806,7 @@ def main():
                     if own_type and st.st_uid==os.getuid() and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o600:path.unlink()
                 except OSError:pass
                 continue
-            if path.name in ("ordinary-memory-ready.json","ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp","root-model-ready.json","root-model-grant.json","root-model.sock","root-web-ready.json","root-visual-ready.json","root-visual-grant.json","root-visual.sock","root-desktop-visual-ready.json","root-desktop-visual-grant.json","root-desktop-visual-diagnostic.json","root-desktop-visual-diagnostic.next","root-desktop-visual.sock","root-clarification-tts-ready.json","root-clarification-tts-ready.next","root-clarification-tts-grant.json","root-clarification-tts.sock","speech-preview.sock","speech-preview-grant.json","speech-preview-grant.tmp","speech-preview-seal.json","speech-preview-status.json","speech-preview-status.tmp") or path.name.startswith("used-"):
+            if path.name in ("ordinary-memory-ready.json","ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp","root-model-ready.json","root-model-grant.json","root-model.sock","root-web-ready.json","root-visual-ready.json","root-visual-grant.json","root-visual.sock","root-desktop-visual-ready.json","root-desktop-visual-grant.json","root-desktop-visual-diagnostic.json","root-desktop-visual-diagnostic.next","root-desktop-visual.sock","root-speech-preferences.json","root-speech-preferences.next","root-clarification-tts-ready.json","root-clarification-tts-ready.next","root-clarification-tts-grant.json","root-clarification-tts.sock","speech-preview.sock","speech-preview-grant.json","speech-preview-grant.tmp","speech-preview-seal.json","speech-preview-status.json","speech-preview-status.tmp") or path.name.startswith("used-"):
                 if not path.is_dir():path.unlink(missing_ok=True)
         try:root.rmdir()
         except OSError:pass

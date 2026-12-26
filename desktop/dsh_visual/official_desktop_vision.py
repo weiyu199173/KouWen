@@ -426,6 +426,15 @@ class OfficialNativeDesktopCapability:
     def setup_diagnostic(self):return self.native.setup_diagnostic() if self.native is not None else {'stage':'idle','reason':'helper_unavailable','protocol':0}
     def result_diagnostic(self):
         return self.native.result_diagnostic() if self.native is not None else {}
+    def interrupt_task(self,app,task):
+        # Preserve the original owning Task until the native result proves
+        # balanced unbind (or reports uncertain teardown). Never close the
+        # product/Shell/Portal permission from this task-only request.
+        bound=self._active
+        if app is not self.app or bound is None or bound[0] is not task:return False
+        with self._factory_lock:
+            native=self.native
+            return (self._active is bound and native is not None and native.interrupt_task(app,task) is True)
     def product_consent_active(self):return self._product_consent.remembered()
     def close(self):
         self._product_consent.revoke()

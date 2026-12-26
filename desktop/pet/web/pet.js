@@ -694,7 +694,7 @@
   function clarificationReadingFact(s){
     const r=s?.independentClarificationSpeech,p=s?.independentRootReply;
     return s?.independentRoot===true&&r&&Object.keys(r).length===2&&/^[0-9a-f]{24}$/.test(r.id)&&
-      ['preparing','pcm_submitted','stopping'].includes(r.stage)&&p?.status==='clarify'&&p.id===r.id&&
+      ['preparing','pcm_submitted','system_started','stopping'].includes(r.stage)&&p?.status==='clarify'&&p.id===r.id&&
       window.XukongTaskBriefing?.rootReplyFact?.(s)?Object.freeze({id:r.id,stage:r.stage}):null;
   }
   const navForCard=c=>c?.parallelTask===true?

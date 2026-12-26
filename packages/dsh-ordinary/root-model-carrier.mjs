@@ -160,7 +160,7 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
       // The model sees the original normal RootIntent user/task context,
       // not task IDs, hashes or an additional execution permission.
       const control=g.visualControl
-      const controlCurrent=!control||(a.controlBound&&payload?.task?.state==='active'&&typeof payload.task.goal==='string'&&
+      const controlCurrent=!control?payload.activeVisual!==true:(a.controlBound&&payload?.task?.state==='active'&&typeof payload.task.goal==='string'&&
         sha(payload.task.goal)===control.goalHash&&payload.capabilities?.visual===true&&
         desktopExecutions.get(control.rootRequestId)===a.controlCandidate)
       const r=controlCurrent?await model.run(owner,a.input,c.signal):{status:'not_admitted'}
@@ -168,18 +168,21 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
       const t=r.status==='completed'?r.text:''
       // One actual completed model selection, not another task authority.
       // Never persist text, raw input, context, or a provider credential.
-      if(!control&&r.status==='completed'){
+      if(r.status==='completed'&&(!control||controlCurrent&&payload.activeVisual===true)){
         try{
           const p=JSON.parse(t)
           if(clarificationEnabled===true)clarification=spokenCandidate(g.requestId,payload,p)
           const ordinary=ordinaryExecutionCandidate(g.requestId,payload,p)
-          if(ordinary)executions.set(g.requestId,ordinary)
+          if(ordinary&&(!control||ordinary.kind==='independent'))executions.set(g.requestId,ordinary)
           if(payload.capabilities?.visual===true&&(exact(p,['kind','goal'])||payload.appLaunch===true&&exact(p,['kind','goal','appLaunch'])&&p.appLaunch===true||payload.observeOnlyAvailable===true&&exact(p,['kind','goal','observeOnly'])&&p.observeOnly===true)&&p.kind==='visual'&&
             typeof p.goal==='string'&&p.goal.isWellFormed()&&p.goal.trim()&&Buffer.byteLength(p.goal)<=8000)
-            visualExecution={requestId:g.requestId,inputHash:sha(payload.text),goalHash:sha(p.goal),
+          {
+            const candidate={requestId:g.requestId,inputHash:sha(payload.text),goalHash:sha(p.goal),
               taskId:null,revision:null,ordinal:1,busy:false,last:null,lane:null}
-          if(visualExecution?.requestId===g.requestId)desktopExecutions.set(g.requestId,visualExecution)
-          if(web&&priorRoute&&JSON.stringify(priorRoute)===JSON.stringify(route())&&payload.capabilities?.publicWeb===true&&
+            if(!control)visualExecution=candidate
+            desktopExecutions.set(g.requestId,candidate)
+          }
+          if(!control&&web&&priorRoute&&JSON.stringify(priorRoute)===JSON.stringify(route())&&payload.capabilities?.publicWeb===true&&
              exact(p,['kind','query'])&&p.kind==='web_lookup'&&typeof p.query==='string'&&p.query.isWellFormed()&&p.query.trim()===p.query&&p.query&&Buffer.byteLength(p.query)<=8000)
             webExecution={requestId:g.requestId,inputHash:sha(payload.text),queryHash:sha(p.query),route:priorRoute}
         }catch{}

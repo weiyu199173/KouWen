@@ -6,7 +6,7 @@ import {join,basename} from 'node:path'
 import {createConnection} from 'node:net'
 import {once} from 'node:events'
 import {createHash,createHmac,timingSafeEqual} from 'node:crypto'
-import {createClarificationTts} from './clarification-tts.mjs'
+import {createClarificationTts,rootSpeechPreference} from './clarification-tts.mjs'
 
 const KIND='root-clarification-tts',DOMAIN='kouwen-root-clarification-tts'
 const F=['kind','nonce','requestId','textHash']
@@ -126,6 +126,31 @@ export function startRootClarificationTtsCarrier(ctx,{root,secret,ownerCurrent,c
     },digest})
   const readyPath=join(root,KIND+'-ready.json'),temp=join(root,KIND+'-ready.next')
   const fileId=p=>{try{const s=lstatSync(p,{bigint:true});return s.isFile()&&s.uid===BigInt(process.getuid())&&s.nlink===1n&&(s.mode&0o777n)===0o600n?identity(s):false}catch(e){return e?.code==='ENOENT'?null:false}}
+  // Independent settings-only proof. System mode needs no mounted cloud
+  // TTS and no network. A missing/unreadable or expired record denies output.
+  const prefsPath=join(root,'root-speech-preferences.json'),prefsTemp=join(root,'root-speech-preferences.next')
+  let prefsId=null,lastPrefs=null,lastPrefsAt=0
+  function retirePreferences(){
+    try{if(prefsId&&dirId(root)===rootId&&fileId(prefsPath)===prefsId)unlinkSync(prefsPath)}catch{}
+    prefsId=null;lastPrefs=null;lastPrefsAt=0
+  }
+  function publishPreferences(){
+    const p=owns()?rootSpeechPreference(ctx):null
+    if(!p){retirePreferences();return}
+    const value=JSON.stringify(p),now=Date.now()
+    if(value===lastPrefs&&now-lastPrefsAt<2000)return
+    let ownTemp=null
+    try{
+      if(fileId(prefsPath)!==prefsId)return
+      const row={kind:'root-speech-preferences',...p,issuedMs:now,
+        proof:mac(secret,['kouwen-root-speech-preferences-v1',basename(root),p.revision,p.mode,p.voice,p.systemVoice,p.rate,now])}
+      writeFileSync(prefsTemp,JSON.stringify(row),{flag:'wx',mode:0o600})
+      ownTemp=fileId(prefsTemp)
+      if(!ownTemp||!owns()||fileId(prefsPath)!==prefsId||fileId(prefsTemp)!==ownTemp)return
+      renameSync(prefsTemp,prefsPath);ownTemp=null;prefsId=fileId(prefsPath)
+      lastPrefs=value;lastPrefsAt=now
+    }catch{}finally{try{if(ownTemp&&dirId(root)===rootId&&fileId(prefsTemp)===ownTemp)unlinkSync(prefsTemp)}catch{}}
+  }
   function publish(yes){
     if(!owns()||ready===yes)return
     let old=null
@@ -157,7 +182,8 @@ export function startRootClarificationTtsCarrier(ctx,{root,secret,ownerCurrent,c
     }
   }
   return Object.freeze({poll(){
-    if(!owns()){active?.controller.abort();return}
+    if(!owns()){retirePreferences();active?.controller.abort();return}
+    publishPreferences();
     const yes=adapter.available();publish(yes)
     if(active){if(!live(active)||!yes)active.controller.abort();return}
     if(!yes||ready!==true)return
@@ -165,5 +191,5 @@ export function startRootClarificationTtsCarrier(ctx,{root,secret,ownerCurrent,c
     if(!g||spent.has(g.nonce)||spent.has(g.requestId))return
     spent.add(g.nonce);spent.add(g.requestId)
     active={g,path,socketId:s,grantId:row.id,controller:new AbortController()};void run(active)
-  },close(){closed=true;adapter.close();active?.controller.abort();try{if(readyId&&dirId(root)===rootId&&fileId(readyPath)===readyId)unlinkSync(readyPath)}catch{}}})
+  },close(){retirePreferences();closed=true;adapter.close();active?.controller.abort();try{if(readyId&&dirId(root)===rootId&&fileId(readyPath)===readyId)unlinkSync(readyPath)}catch{}}})
 }
