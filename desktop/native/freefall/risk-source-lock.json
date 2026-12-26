@@ -1,0 +1,27 @@
+{
+  "commit": "a85dec96ac00fbbd59b36a1f308a3b57c9a1c16a",
+  "files": {
+    "LICENSE": "87ad63f884afba7ccea1ef3dade5e8a0885d172f",
+    "src/freefall/__init__.py": "1f36a56bc3b44ae2bbb8bc15d19759e1437dc0ab",
+    "src/freefall/_lazy.py": "b6588c640f00c65efb77835e953f3eab7811ffb2",
+    "src/freefall/act/__init__.py": "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+    "src/freefall/act/keys.py": "ad4539b15913dbe8ee405d23dc249302a25d1308",
+    "src/freefall/commands.py": "b115ea558217fe6a52eaa5bce2932eed94d44902",
+    "src/freefall/config.py": "34dde92863a2fb115e88e5f30894a8567761d3b6",
+    "src/freefall/decide/__init__.py": "024261ce68f35813f062958e8c59c9e5753436dd",
+    "src/freefall/decide/base.py": "025e80b933f6cc1cc82bfaf2c7ba6eebf30a6ac3",
+    "src/freefall/decide/local.py": "6a8f139e882b98d311f1c6198719dda1cd578401",
+    "src/freefall/draw.py": "08bdd0571eb80373fb9249929d88fd56c7cbddc8",
+    "src/freefall/elements.py": "5ab831bd211ad3d8f9877dd35d4fc64a3e470f3c",
+    "src/freefall/open_links.py": "aa2a4f9cc9173741e514cf1ef411e88fd6b0b3dc",
+    "src/freefall/platforms.py": "3a7196b21f418c4c76c0debf1b0d98afe3f4be4b",
+    "src/freefall/providers/__init__.py": "d3fa7ff9334005fa7a11e7c2626f51f848a43247",
+    "src/freefall/providers/base.py": "6cc20a5613740f0fbaea53edb952884c241d0f46",
+    "src/freefall/safety/__init__.py": "44ba37d2ca05671c216f5233d639fbf78872f854",
+    "src/freefall/safety/gate.py": "8e8f1208162f37db03dfce6b99c21d75b4f067b4",
+    "src/freefall/safety/terminal.py": "007f0e8dd327eb143495b7ce8485ee6045ce1cf1",
+    "src/freefall/tlds.py": "31a8b25fff6f81a03f8f4d67aa5cffcbbd8e2dea",
+    "src/freefall/typed_text.py": "65f1c1f06ebf24185a4e22ce753758ea77fe69fa",
+    "src/freefall/types.py": "9e6c76507fab10156f6ad2033996b207f73fa4cb"
+  }
+}
