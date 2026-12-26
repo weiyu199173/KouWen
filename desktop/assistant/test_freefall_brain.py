@@ -85,6 +85,35 @@ class OriginalFreefallBrainTest(unittest.TestCase):
         else:self.fail('actual original stop did not settle')
         self.assertEqual(self.external,[])
 
+    def test_original_partial_final_updates_same_active_brain_not_second_task(self):
+        import concurrent.futures,os
+        self.enterContext(patch.dict(os.environ,{'FREEFALL_FAKE_TTFT_MS':'3000'},clear=False))
+        self.s.start(DISPLAY);self.frame()
+        partial="Show the fictional editing panel"
+        full="Show the fictional editing panel, then explain its formatting area"
+        self.s.task(partial,spoken=True,partial_voice=True)
+        end=time.monotonic()+10;tid=None
+        while time.monotonic()<end:
+            e=self.s.next_event(.2)
+            if e and e['type']=='task.updated' and e['data']['state']=='active':
+                tid=e['data']['task_id'];break
+        self.assertIsNotNone(tid)
+        self.assertTrue(self.s.complete_partial_voice(full))
+        self.assertFalse(self.s.complete_partial_voice("different duplicate final"))
+        while time.monotonic()<end and not self.s._partial_final_delivered:self.s.next_event(.1)
+        self.assertTrue(self.s._partial_final_delivered)
+        f=concurrent.futures.Future()
+        def read():
+            s=next((s for s in self.brain._hub.sessions if s.id==self.s.session_id),None)
+            b=s.planning if s is not None else None
+            f.set_result((s.current,b.task,len(s.tasks.list()),tuple(b.transcript),b.task_from_partial) if b is not None else None)
+        self.brain._loop.call_soon_threadsafe(read)
+        actual=f.result(2)
+        self.assertIsNotNone(actual)
+        self.assertEqual(actual[:3],(tid,full,1));self.assertIn(full,actual[3]);self.assertFalse(actual[4])
+        self.assertTrue(self.s.request_stop());self.assertFalse(self.s.complete_partial_voice("late final"))
+        self.assertEqual(self.external,[])
+
     def _native_feature_session(self,caps=(),**start):
         self.s.close()
         allowed=[]

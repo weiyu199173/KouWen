@@ -76,6 +76,7 @@ class _RootWork:
     kind:str
     ticket:object
     stop:threading.Event=field(default_factory=threading.Event)
+    voice_final_text:str|None=field(default=None,repr=False)
     status:str="running"
     stage:str="starting"
     detail:str=""
@@ -206,6 +207,7 @@ class IndependentRootOwner:
         if (type(job) is not _RootTurn or job.voice is None or not job.intent.voice_reply
                 or type(task) is not delegation.Delegation or code not in WORK_SPEECH_TEXT or not callable(current_fact)
                 or self._last_root_input_id!=job.turn.id or not self._owner_current()):return
+        if job.intent.voice_partial and (self.work is None or self.work.job is not job or self.work.voice_final_text is None):return
         try:
             if current_fact() is not True:return
         except Exception:return
@@ -495,17 +497,21 @@ class IndependentRootOwner:
     def _current(self,job):
         with self.host.lock:return self._current_locked(job)
 
-    def submit(self,text,*,explicit_new=False,voice=None):
+    def submit(self,text,*,explicit_new=False,voice=None,original_partial=False):
         """Called only under the existing actual Host input lock."""
         h=self.host
         if (not self.can_accept() or h.task is not None or h._external_active
             or type(text) is not str or not text.strip()
-            or type(explicit_new) is not bool):return False
+            or type(explicit_new) is not bool or type(original_partial) is not bool or original_partial and (voice is None or h._local_reply is not None)):return False
         if voice is not None:
             from .official_ordinary_voice import OrdinaryVoiceReceipt
-            if (type(voice) is not OrdinaryVoiceReceipt or voice.controller is not h._ordinary_voice
+            if original_partial:
+                from .official_ordinary_voice import OriginalVoiceIntentReceipt
+                expected=OriginalVoiceIntentReceipt
+            else:expected=OrdinaryVoiceReceipt
+            if (type(voice) is not expected or voice.controller is not h._ordinary_voice
                 or voice.link is not h.dsh or voice.text!=text or not voice.current()):return False
-            order=(voice.generation,voice.epoch,voice.ordinal)
+            order=(voice.generation,voice.epoch,voice.ordinal,0 if original_partial else 1)
             if self._last_voice is not None and order<=self._last_voice:return False
         from desktop.host import _LocalReply
         turn=_LocalReply()
@@ -557,7 +563,7 @@ class IndependentRootOwner:
                 public_web=self._available_capability("web"),visual=visual,app_launch_available=app_launch,
                 observe_only_available=visual and self._observation_only_supported(),voice_reply=voice is not None,visual_state=visual_state,parallel_tasks=self.parallel.snapshot() if self.share_task and self.parallel.available() else (),
                 schedule_clock=self.schedule.clock() if self.schedule is not None else None,history_omitted=history_omitted,observed_unknown_goal=unknown_goal,separate_backend=physical_fence is not None,
-                previous_visual=previous_visual,previous_is_visual=previous_is_visual)
+                previous_visual=previous_visual,previous_is_visual=previous_is_visual,voice_partial=original_partial)
             job=_RootTurn(intent,turn,self.profile,epoch,stamp,previous,voice,explicit_new,visual_recovery=recovery,detached_backend=detached)
         except (ValueError,OSError,sqlite3.Error,TypeError):return False
         if not self._epoch_current(job) or detached is not None and not self._active_ordinary():return False
@@ -574,6 +580,51 @@ class IndependentRootOwner:
             h._local_reply=turn
             h._reply_source=None;h.phase="thinking";h.detail="正在理解你的话。"
         threading.Thread(target=self._run,args=(job,),name="kw-root-intent",daemon=True).start()
+        return True
+
+    def finish_original_voice_intent(self,final,partial):
+        """Exact current native final after an admitted original early Task.
+        None means no early visual task was admitted; use the ordinary final.
+        No original task is invented or replayed when a prior effect is unknown.
+        Caller holds the existing Host lock.
+        """
+        from .official_ordinary_voice import OrdinaryVoiceReceipt,OriginalVoiceIntentReceipt
+        from freefall.audio.utterance import clean_transcript,is_stop
+        h=self.host
+        if (type(final) is not OrdinaryVoiceReceipt or type(partial) is not OriginalVoiceIntentReceipt
+                or final.controller is not h._ordinary_voice or partial.controller is not final.controller
+                or final.link is not h.dsh or partial.link is not h.dsh or final.source is not partial.source or final.token is not partial.token
+                or (final.generation,final.epoch,final.ordinal)!=(partial.generation,partial.epoch,partial.ordinal)
+                or not final.current() or not self._owner_current()):return False
+        w=self.work
+        if w is None or w.kind!="visual" or w.job.voice is not partial or not w.job.intent.voice_partial:
+            if getattr(partial,'admission',None)=='unknown':
+                if not final.claim():return False
+                if self.active is not None and self.active.voice is partial:self.active.turn.revoked=True
+                h.detail="前一段已尝试受理，结果尚未核实；没有重复派发。"
+                return True
+            # Retire only our own still-unadmitted partial cognition. The full
+            # ordinary utterance is routed once after this worker has settled.
+            if self.active is not None and self.active.voice is partial:self.active.turn.revoked=True
+            return None
+        if not final.claim():return False
+        self._last_voice=(final.generation,final.epoch,final.ordinal,1)
+        full=clean_transcript(final.text)
+        if not full:return False
+        w.voice_final_text=final.text
+        if self._work_current_locked(w) and w.status=="running":
+            if is_stop(full):
+                return self.stop_original_freefall_task_locked(w.job.turn.id) is True
+            # Local queue only. This exact owning native Session delivers the
+            # original add_utterance on the official Brain loop. Never send a
+            # second input.text.append. No claim of successful correction yet.
+            correct=getattr(self.visual,'correct_original_voice',None)
+            if callable(correct) and correct(self.profile,w.task,full,(w.job.intent,w.proposal)) is True:return True
+        # The original task may have finished or been stopped before the user
+        # finished speaking. Do not claim that later words altered its
+        # physical effects. A repeated/late final does not start it again.
+        if w.status!="running" and full!=clean_transcript(partial.text):
+            h.detail="已收到完整补充；先前电脑任务已结束或结果待核对，未自动重发。"
         return True
 
     def reply_view(self,state):
@@ -941,7 +992,7 @@ class IndependentRootOwner:
                     WHERE scope=? AND epoch=? AND task_id=? AND revision=? AND request_id=? AND kind='visual'""",
                     (ticket.scope,ticket.epoch,t.task_id,t.revision,ticket.request_id)).fetchone()
                 if row is None or row[0]!=status or json.loads(row[1])!=evidence:return False
-                _append_recent_turn(db,w.job.epoch,w.job.intent.text,answer,retain_full=True)
+                _append_recent_turn(db,w.job.epoch,w.voice_final_text or w.job.intent.text,answer,retain_full=True)
             # Exactly this committed terminal append may advance a held
             # current voice answer for the same task by one epoch.
             w.terminal_dialogue_epoch=w.job.epoch+1
@@ -1067,6 +1118,12 @@ class IndependentRootOwner:
                         if evidence.get("permission_retained") is True and self.desktop_permission_state()["permission_active"]:
                             detail+="桌面共享仍开启。"
                     else:detail="已请求原Freefall停止；本机资源或先前操作结果尚需核对。"
+                if w.kind=="visual" and w.job.intent.voice_partial and w.voice_final_text is not None:
+                    from freefall.audio.utterance import clean_transcript
+                    if clean_transcript(w.voice_final_text)!=clean_transcript(w.job.intent.text):
+                        try:corrected=self.visual.original_voice_correction_status(w.task)=="original_applied"
+                        except Exception:corrected=False
+                        if not corrected:detail+=" 已收到完整补充，但原任务是否应用了补充尚待核对。"
                 self._root_diagnostic=w.kind+"_"+status
                 w.status,w.released,w.detail=status,released,detail
                 if w.kind=="visual" and status=="unknown":
@@ -1164,7 +1221,7 @@ class IndependentRootOwner:
                     and result["kind"]=="root-model-text" and result["status"]=="completed"):
                 proposal,reason=job.intent.parse_diagnosed(result["text"])
                 if proposal is None:model_status="model_"+reason if reason in ROOT_PROPOSAL_FAILURES else "model_invalid_proposal"
-            if job.detached_backend is None and type(proposal) is RootProposal and proposal.kind=="schedule" and self.schedule is not None:
+            if not job.intent.voice_partial and job.detached_backend is None and type(proposal) is RootProposal and proposal.kind=="schedule" and self.schedule is not None:
                 schedule_approval=self.schedule.review(job,proposal)
         except Exception:
             proposal=None
@@ -1175,9 +1232,19 @@ class IndependentRootOwner:
                 try:
                     if not self._current_locked(job):
                         if h._local_reply is job.turn and not h._closing:
-                            h.phase="done";h.detail="本轮已撤回或上下文已变更。";h._reply_source="local_chat_cancelled"
+                            if job.intent.voice_partial:h.phase="idle";h.detail="";h._reply_source=None
+                            else:h.phase="done";h.detail="本轮已撤回或上下文已变更。";h._reply_source="local_chat_cancelled"
                         return
                     self._root_diagnostic=model_status
+                    if job.intent.voice_partial:
+                        # Only the original computer-assistance route acts
+                        # early. An ordinary reply, DSH, web, memory, schedule
+                        # or invalid candidate waits for the same hard seal.
+                        if not (type(proposal) is RootProposal and proposal.origin is job.intent and proposal.kind=="visual"
+                                and job.detached_backend is None and callable(getattr(self.visual,"uses_original_freefall",None))
+                                and self.visual.uses_original_freefall()):
+                            h.phase="idle";h.detail="";h._reply_source=None
+                            return
                     if job.detached_backend is not None:
                         self._handle_detached_locked(job,proposal);return
                     if type(proposal) is RootProposal and proposal.origin is job.intent:
@@ -1214,12 +1281,16 @@ class IndependentRootOwner:
                         if proposal.kind in ("web_lookup","visual"):
                             work=self._begin_work_locked(job,proposal)
                     if work is None:
+                        if job.intent.voice_partial:
+                            h.phase="idle";h.detail="";h._reply_source=None
+                            return
                         self._publish_blocked_locked(job,{"context_window":"当前所选模型的上下文不足以容纳本轮完整输入；原历史仍在本机，没有发送模型请求。",
                              "provider_context_window":"当前官方模型返回上下文容量不足；原历史仍在本机，不自动重复请求。",
                              "provider_output_cap":"当前官方模型达到其实际输出上限，未取得完整答复或任务提议。",
                              }.get(capacity_issue,self._blocked_message(job,proposal)))
                 except Exception:
-                    self._publish_blocked_locked(job,"本轮未取得核实回执，没有自动重试。")
+                    if job.intent.voice_partial:h.phase="idle";h.detail="";h._reply_source=None
+                    else:self._publish_blocked_locked(job,"本轮未取得核实回执，没有自动重试。")
                 finally:
                     if work is None:
                         if h._local_reply is job.turn:h._local_reply=None

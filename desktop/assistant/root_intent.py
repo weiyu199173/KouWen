@@ -135,11 +135,12 @@ class RootIntent:
 
 
     parallel_tasks: tuple = field(default=(),repr=False) # exact selected local task objects, never wire IDs
+    voice_partial: bool = field(default=False,repr=False)  # trusted original on_intent, never a model/renderer claim
 
     def __post_init__(self):
         if (type(self.request_id) is not str or not _INPUT_ID.fullmatch(self.request_id)
                 or not _text(self.text) or type(self.history) is not tuple
-                or type(self.share_task) is not bool or type(self.public_web) is not bool or type(self.visual) is not bool or type(self.app_launch_available) is not bool or type(self.observe_only_available) is not bool or self.observe_only_available and not self.visual or type(self.voice_reply) is not bool or self.app_launch_available and not self.visual or type(self.history_omitted) is not bool or type(self.separate_backend) is not bool):
+                or type(self.voice_partial) is not bool or type(self.share_task) is not bool or type(self.public_web) is not bool or type(self.visual) is not bool or type(self.app_launch_available) is not bool or type(self.observe_only_available) is not bool or self.observe_only_available and not self.visual or type(self.voice_reply) is not bool or self.app_launch_available and not self.visual or type(self.history_omitted) is not bool or type(self.separate_backend) is not bool):
             raise ValueError("invalid root input")
         if (type(self.parallel_tasks) is not tuple or any(type(x) is not tuple or len(x)!=3 or
               type(x[0]) is not str or re.fullmatch(r"p[1-9][0-9]*",x[0]) is None or

@@ -125,6 +125,30 @@ class FreefallOwnedBrain:
             self._loop.call_soon_threadsafe(read);return f.result(timeout=.5)
         except (RuntimeError,concurrent.futures.TimeoutError):return None
 
+    def _partial_voice(self,client,sid,task_id,final_text):
+        """Actual original current SessionBrain callback, never input.text.append."""
+        if client is not self._session or client.closed or not _yes(client.current):return False
+        f=concurrent.futures.Future()
+        def apply():
+            try:
+                from freefall.brain.loop import SessionBrain
+                s=next((s for s in self._hub.sessions if s.id==sid and s.owner),None)
+                b=s.planning if s is not None and s.current==task_id else None
+                if (client is not self._session or client.closed or client._stop_requested.is_set()
+                        or not _yes(client.current) or type(b) is not SessionBrain or not getattr(b,'task',None)):
+                    if not f.done():f.set_result(False)
+                    return
+                # These are the actual upstream CLI callbacks: mark partial,
+                # then deliver the full utterance to the same existing Brain.
+                b.task_from_partial=True
+                if final_text is not None:b.add_utterance(final_text)
+                if not f.done():f.set_result(True)
+            except Exception:
+                if not f.done():f.set_result(False)
+        try:
+            self._loop.call_soon_threadsafe(apply);return f.result(timeout=.5)
+        except (RuntimeError,concurrent.futures.TimeoutError):return False
+
     def close(self):
         self._closing.set()
         if self._session is not None:self._session.close()
@@ -144,6 +168,7 @@ class FreefallSession:
         self._ordinal=-1;self._frames={};self._pending={};self._seen=set();self._confirms=set();self._tasks=set()
         self.capabilities=frozenset();self._audio_seq=-1;self._capture='screen';self._target_app=None
         self._stop_requested=threading.Event();self._stop_lock=threading.Lock()
+        self._partial_voice_started=False;self._partial_voice_task=None;self._partial_final=None;self._partial_final_delivered=False;self._partial_marked=False;self._partial_lock=threading.Lock()
 
     def current_ts(self,absolute_ns):
         if type(absolute_ns) is not int or not self.clock_origin_ns<=absolute_ns<=time.monotonic_ns():
@@ -240,16 +265,38 @@ class FreefallSession:
         while len(self._frames)>32:self._frames.pop(next(iter(self._frames)))
         return seq
 
-    def task(self,text,spoken=False,*,routine_only=False,replay=False):
-        if type(routine_only) is not bool or type(replay) is not bool or routine_only and (spoken or replay) or replay and spoken:
+    def task(self,text,spoken=False,*,routine_only=False,replay=False,partial_voice=False):
+        if type(partial_voice) is not bool or partial_voice and (not spoken or routine_only or replay or self._partial_voice_started) or type(routine_only) is not bool or type(replay) is not bool or routine_only and (spoken or replay) or replay and spoken:
             raise ValueError('invalid original user input mode')
         if routine_only:
             if 'routines' not in self.capabilities:raise FreefallUnavailable('native routines unavailable')
             self._feature('routines.run',None)
         if replay:self._feature('task.replay',None)
         if not self.session_id or type(text) is not str or not text.strip() or type(spoken) is not bool:raise ValueError('exact native user input required')
+        if partial_voice:
+            with self._partial_lock:self._partial_voice_started=True
         self._send('input.text.append',{'text':text,**({'spoken':True} if spoken else {}),
             **({'routine_only':True} if routine_only else {}),**({'replay':True} if replay else {})})
+
+    def complete_partial_voice(self,text):
+        """One full same-utterance final; no new owner protocol task."""
+        if type(text) is not str or not text.strip():return False
+        with self._partial_lock:
+            if self.closed or self._stop_requested.is_set() or not self._partial_voice_started or self._partial_final is not None:return False
+            self._partial_final=text
+        return True
+
+    def _apply_partial_voice(self):
+        # Only the original client owning actor applies; no Host lock or
+        # cross-thread WebSocket command. An unready/instant/terminal task
+        # cannot be retold as a successfully corrected active planner.
+        with self._partial_lock:
+            tid=self._partial_voice_task;text=self._partial_final
+            if not self._partial_voice_started or tid is None or self._partial_final_delivered or self._partial_marked and text is None:return
+        if self.brain._partial_voice(self,self.session_id,tid,text):
+            with self._partial_lock:
+                self._partial_marked=True
+                if text is not None:self._partial_final_delivered=True
 
     def audio_frame(self,pcm,source_seq):
         # Original protocol audio-in: 24 kHz mono PCM16 little endian.
@@ -290,6 +337,7 @@ class FreefallSession:
     def next_event(self,timeout=.15):
         self._live()
         if not self.session_id:raise FreefallUnavailable('Freefall client not ready')
+        self._apply_partial_voice()
         try:raw=self.socket.recv(timeout=timeout)
         except TimeoutError:return None
         self._live()
@@ -317,7 +365,11 @@ class FreefallSession:
             self._confirms.add(d['confirm_id'])
         elif kind=='task.updated':
             t=d.get('task_id')
-            if type(t) is int and t>0:self._tasks.add(t)
+            if type(t) is int and t>0:
+                self._tasks.add(t)
+                with self._partial_lock:
+                    if self._partial_voice_started and self._partial_voice_task is None and d.get('state')=='active':self._partial_voice_task=t
+                self._apply_partial_voice()
         return e
 
     def command_result(self,cmd_id,state,*,at=None,error=None):

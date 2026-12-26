@@ -118,7 +118,7 @@ class CompanionHost(Host):
                 self.detail="本机已阻断继续操作，正在核对资源释放。" if local else "本机已阻断继续操作，停止结果仍需核对。"
         return stopped
 
-    def bind_ordinary_voice(self,native_consent=None,*,click_to_authorize=False,original_freefall_asr=False,original_freefall_early="auto"):
+    def bind_ordinary_voice(self,native_consent=None,*,click_to_authorize=False,original_freefall_asr=False,original_freefall_early="auto",original_voice_intent=False):
         from desktop.assistant.official_ordinary_voice import OrdinaryVoiceController
         with self.lock:
             if (type(self.dsh) is not OfficialOrdinaryLink or self._ordinary_voice is not None
@@ -128,8 +128,25 @@ class CompanionHost(Host):
                 owner_current=lambda:not self._closing and (self._independent_root is not None or self._dsh_unknown_stop is None)
                     and self.assistant is profile and self.dsh_project==project
                     and profile._profile_file_current(profile.path),
-                native_consent=native_consent,click_to_authorize=click_to_authorize,original_freefall_asr=original_freefall_asr,original_freefall_early=original_freefall_early)
+                native_consent=native_consent,click_to_authorize=click_to_authorize,original_freefall_asr=original_freefall_asr,original_freefall_early=original_freefall_early,
+                submit_provisional=self._submit_original_voice_intent if original_voice_intent else None,
+                finish_provisional=self._finish_original_voice_intent if original_voice_intent else None)
             return True
+
+    def _submit_original_voice_intent(self,receipt):
+        from desktop.assistant.official_ordinary_voice import OriginalVoiceIntentReceipt
+        with self.lock:
+            owner=self._independent_root
+            if (type(receipt) is not OriginalVoiceIntentReceipt or receipt.controller is not self._ordinary_voice or receipt.link is not self.dsh
+                    or self._closing or owner is None or not receipt.current() or not owner.can_accept()):return False
+            return owner.submit(receipt.text,voice=receipt,original_partial=True) is True
+
+    def _finish_original_voice_intent(self,receipt,partial):
+        with self.lock:
+            owner=self._independent_root
+            if self._closing or owner is None:return False
+            result=owner.finish_original_voice_intent(receipt,partial)
+        return self._submit_ordinary_voice(receipt) if result is None else result
 
     def _submit_ordinary_voice(self,receipt):
         from desktop.assistant.official_ordinary_voice import OrdinaryVoiceReceipt
@@ -635,6 +652,7 @@ def main():
         if args.confirmed_independent_web:env["DSH_KOUWEN_ROOT_WEB"]="1"
         if args.enable_computer_control:env["DSH_KOUWEN_ROOT_DESKTOP_VISUAL"]="1"
         if original_freefall:env["DSH_KOUWEN_ROOT_FREEFALL_V1"]="1"
+        if original_freefall and args.original_freefall_early=="on" and args.original_freefall_decider=="structured:deepseek:deepseek-flash":env["DSH_KOUWEN_ROOT_FREEFALL_VOICE_INTENT_V1"]="1"
         if args.enable_ordinary_voice:env["DSH_KOUWEN_ORDINARY_VOICE"]="1"
         if args.confirmed_ordinary_local_memory:
             try:env.update(selected.official_environment(),DSH_KOUWEN_ORDINARY_MEMORY="1")
@@ -739,7 +757,8 @@ def main():
                     # Only configure capability/readiness. The actual own
                     # native mic button click opens the original source;
                     # no launch-time consent, capture, or automatic upload.
-                    if not core.bind_ordinary_voice(click_to_authorize=True,original_freefall_asr=original_freefall,original_freefall_early=args.original_freefall_early):return 2
+                    if not core.bind_ordinary_voice(click_to_authorize=True,original_freefall_asr=original_freefall,original_freefall_early=args.original_freefall_early,
+                        original_voice_intent=original_freefall and args.original_freefall_early=='on' and args.original_freefall_decider=='structured:deepseek:deepseek-flash'):return 2
                     print(json.dumps({"ordinaryVoiceClickToAuthorize":True,"ordinaryVoiceOriginalFreefallASR":original_freefall,"ordinaryVoiceOriginalFreefallEarly":args.original_freefall_early,"officialOrdinaryVoiceProviderReady":
                         core._ordinary_voice._provider_ready(),"rawAudioOpened":False},separators=(",",":")),flush=True)
                     if args.enable_root_clarification_read_aloud:
@@ -836,7 +855,7 @@ def main():
                     if own_type and st.st_uid==os.getuid() and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o600:path.unlink()
                 except OSError:pass
                 continue
-            if path.name in ("ordinary-memory-ready.json","ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp","root-model-ready.json","root-model-grant.json","root-model.sock","root-web-ready.json","root-visual-ready.json","root-visual-grant.json","root-visual.sock","root-freefall-provider-ready.json","root-freefall-provider-ready.next","root-freefall-provider-grant.json","root-freefall-provider.sock","root-desktop-visual-ready.json","root-desktop-visual-grant.json","root-desktop-visual-diagnostic.json","root-desktop-visual-diagnostic.next","root-desktop-visual.sock","root-speech-preferences.json","root-speech-preferences.next","root-clarification-tts-ready.json","root-clarification-tts-ready.next","root-clarification-tts-grant.json","root-clarification-tts.sock","speech-preview.sock","speech-preview-grant.json","speech-preview-grant.tmp","speech-preview-seal.json","speech-preview-status.json","speech-preview-status.tmp") or path.name.startswith("used-"):
+            if path.name in ("ordinary-memory-ready.json","ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp","root-model-ready.json","root-model-grant.json","root-model.sock","root-web-ready.json","root-visual-ready.json","root-visual-grant.json","root-visual.sock","root-freefall-provider-ready.json","root-freefall-provider-ready.next","root-freefall-provider-grant.json","root-freefall-provider.sock","root-desktop-visual-ready.json","root-desktop-visual-grant.json","root-desktop-visual-diagnostic.json","root-desktop-visual-diagnostic.next","root-desktop-visual.sock","root-speech-preferences.json","root-speech-preferences.next","root-clarification-tts-ready.json","root-clarification-tts-ready.next","root-clarification-tts-grant.json","root-clarification-tts.sock","speech-preview.sock","speech-preview-grant.json","speech-preview-grant.tmp","speech-preview-seal.json","speech-preview-status.json","speech-preview-status.tmp","speech-voice-decision-request.json","speech-voice-decision-ready.json","speech-voice-decision-ready.json.next","speech-voice-decision-result.json","speech-voice-decision-result.json.next") or path.name.startswith("used-"):
                 if not path.is_dir():path.unlink(missing_ok=True)
         try:root.rmdir()
         except OSError:pass

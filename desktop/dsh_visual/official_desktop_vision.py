@@ -439,6 +439,18 @@ class OfficialNativeDesktopCapability:
         with self._factory_lock:
             native=self.native
             return (self._active is bound and native is not None and native.interrupt_task(app,task) is True)
+    def correct_original_voice(self,app,task,text,origin):
+        bound=self._active
+        # Exact actual visual task and local Root origin. If its native
+        # permission/first session start is still pending, retain one full
+        # utterance on this very same Task, not a second model/native task.
+        return (app is self.app and self.uses_original_freefall() and type(origin) is tuple and len(origin)==2
+                and type(origin[0]) is RootIntent and type(origin[1]) is RootProposal and origin[1].origin is origin[0]
+                and origin[0].voice_partial and origin[1].kind=='visual' and origin[1].goal==task.goal
+                and (bound is None or bound[0] is task and bound[1]==origin)
+                and delegation.current(app,task) and self.link.correct_voice(app,task,text) is True)
+    def original_voice_correction_status(self,task):
+        return self.link.correction_status(task) if self.uses_original_freefall() else 'unconfirmed'
     def product_consent_active(self):return self._product_consent.remembered()
     def close(self):
         self._product_consent.revoke()
