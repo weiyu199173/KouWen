@@ -2,7 +2,9 @@
 No auto-submit. Alpha.1 only; original P7/official plugin and app/profile must
 already be configured. Actual dual-slot App/Unix/GUI acceptance still pending.
 """
-import argparse,hashlib,hmac,json,os,re,secrets,stat,subprocess,sys,tempfile,threading,time
+import argparse,hashlib,hmac,json,os,re,secrets,sqlite3,stat,subprocess,sys,tempfile,threading,time
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from desktop.assistant import Assistant
 from desktop.assistant.official_desktop_link import OfficialDesktopLink,_mac,_pairs,_kept_dir
@@ -15,6 +17,55 @@ _BATCH_SECONDS=240
 _HEX=re.compile(r"[a-f0-9]{64}\Z")
 _ENV=("PATH","HOME","USERPROFILE","SHELL","LANG","LANGUAGE","LC_ALL","XDG_RUNTIME_DIR","XDG_CONFIG_HOME","XDG_DATA_HOME",
       "XDG_CACHE_HOME","XDG_STATE_HOME","XDG_CURRENT_DESKTOP","XDG_SESSION_TYPE","WAYLAND_DISPLAY","DISPLAY","XAUTHORITY","DBUS_SESSION_BUS_ADDRESS")
+
+@dataclass(frozen=True,slots=True,repr=False)
+class _SelectedExistingMemory:
+    # Exactly one user-selected original Assistant archive. This is not
+    # an authorisation for another App, model, remote peer or old task.
+    assistant:object
+    repo:Path
+    identity:tuple[int,int]
+
+    def current(self):
+        from desktop.assistant.official_memory import _identity
+        try:return (_identity(self.assistant.path)==self.identity
+                    and self.assistant._profile_file_current(self.assistant.path))
+        except (OSError,ValueError,sqlite3.Error):return False
+
+    def official_environment(self):
+        if not self.current():raise ValueError("selected original archive changed")
+        # Protected DSH_ names survive the actual Desktop login-shell
+        # environment merge. No model key, note text, audio or old grant.
+        return {"DSH_KOUWEN_MEMORY_REPO":str(self.repo),
+                "DSH_KOUWEN_MEMORY_PROFILE":str(self.assistant.path),
+                "DSH_KOUWEN_MEMORY_IDENTITY":f"{self.identity[0]}:{self.identity[1]}"}
+
+
+def select_existing_memory(path):
+    """Validate the explicitly chosen existing file, never discover/create one."""
+    if path is None:return None
+    from desktop.assistant.official_memory import ExistingMemoryAssistant,_identity
+    if type(path) is not type(Path()):raise ValueError("exact selected file required")
+    identity=_identity(path)
+    repo=Path(__file__).resolve(strict=True).parents[2]
+    entry=repo/"desktop"/"assistant"/"official_memory.py"
+    if entry.resolve(strict=True)!=entry or not entry.is_file():raise ValueError("exact original memory helper required")
+    assistant=ExistingMemoryAssistant(path,identity)
+    selected=_SelectedExistingMemory(assistant,repo,identity)
+    if not selected.current():raise ValueError("selected original archive changed")
+    return selected
+
+
+@contextmanager
+def joint_assistant(selected):
+    """Leave the legacy temporary default unchanged; never remove selected data."""
+    if selected is None:
+        with tempfile.TemporaryDirectory(prefix="kw-native-joint-") as directory:
+            yield Assistant(Path(directory)/"state.sqlite3")
+        return
+    if type(selected) is not _SelectedExistingMemory or not selected.current():
+        raise ValueError("selected original archive changed")
+    yield selected.assistant
 
 def ready(link,epoch,voice_root,deadline,timeout=45.):
     """Signed local availability, not real OS peer or model authority."""
@@ -94,6 +145,7 @@ def main():
     modes.add_argument("--verify-joint-assets",action="store_true")
     modes.add_argument("--confirmed-joint-text-then-voice",action="store_true",help="Explicit separate two-task scope, not P8 correction")
     q.add_argument("--official-dsh-home",type=Path)
+    q.add_argument("--existing-memory-state",type=Path,help="Explicit existing original private state.sqlite3; no discovery, creation or migration")
     q.add_argument("--existing-official-app-normally-exited",action="store_true")
     q.add_argument("--orb-renderer",choices=("webp","three"),default="webp")
     q.add_argument("--three-archive",type=Path)
@@ -108,8 +160,13 @@ def main():
         return refuse("须明确同一已配置官档案、已正常退出原App及本次联合范围。")
     try:plan=asset_plan(a)
     except Exception:return refuse("原官alpha.1锁或小球本地资源未通过；不会自动下载。")
+    try:selected=select_existing_memory(a.existing_memory_state)
+    except (OSError,TypeError,ValueError,sqlite3.Error):
+        return refuse("明确选择的原本机私有档案不可用；未创建、迁移、切换或读取记忆正文。")
     if a.verify_joint_assets:
-        print("联合候选本地资产已核；不证明官插件/双槽、Unix、GUI或设备。");return 0
+        print("联合候选本地资产已核；不证明官插件/双槽、Unix、GUI或设备。")
+        if selected is not None:print(json.dumps({"sharedMemoryProfileSelected":selected.current(),"officialMemoryOwnerReady":None}))
+        return 0
     home=a.official_dsh_home
     runtime=Path(os.environ.get("XDG_RUNTIME_DIR",""))
     data=Path(os.environ.get("XDG_DATA_HOME",str(Path.home()/".local/share")))
@@ -137,6 +194,7 @@ def main():
                DSH_KOUWEN_JOINT_VOICE_SECRET=vsecret,DSH_KOUWEN_JOINT_DEADLINE=str(deadline))
     text=voice=core=audio_worker=audio_session=audio_source=None;timer=None
     try:
+        if selected is not None:env.update(selected.official_environment())
         process=subprocess.Popen([str(a.appimage),"--ozone-platform=wayland"],env=env,
             stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
         text=OfficialDesktopLink(textroot,tsecret,process);voice=OfficialDesktopLink(voiceroot,vsecret,process,voice_preview=True)
@@ -146,8 +204,13 @@ def main():
         from gi.repository import GLib
         from desktop.assistant.ordinary_audio_consent import present_native_desktop_audio_approval
         from desktop.qa.native_ordinary_cloud_dsh import OrdinaryAudioWorker
-        with tempfile.TemporaryDirectory(prefix="kw-native-joint-") as directory:
-            core=JointCompanionHost(Assistant(Path(directory)/"state.sqlite3"),text_link=text,voice_link=voice,
+        # Revalidate after actual launch readiness. The same original file
+        # is used by this Host and the opted-in official command plugin.
+        # Merely selecting it does not prove an actual owner/peer ingress.
+        with joint_assistant(selected) as assistant:
+            if selected is not None:
+                print(json.dumps({"sharedMemoryProfileSelected":True,"officialMemoryOwnerReady":None}),flush=True)
+            core=JointCompanionHost(assistant,text_link=text,voice_link=voice,
                 epoch=epoch,batch_deadline=mono,canonical_workbench=True,appearance_data_root=data,official_nav_profile=nav)
             stop=threading.Event()
             def expiry():
