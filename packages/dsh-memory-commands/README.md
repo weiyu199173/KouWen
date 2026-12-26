@@ -35,9 +35,12 @@ Session、精确列表及短时有效性，不能消费其他会话/重新绑定
 
 真正使用之前，仍需明确批准并核对实际原官插件载入、同 owner/profile、
 原本机存储身份、真实客户端命令和退出行为。只在已选原官 owner app 的
-受信本地启动配置中明确提供 `KOUWEN_MEMORY_REPO`（可信完成审查的本项目
-源码绝对根）与 `KOUWEN_MEMORY_PROFILE`（**已存在** 的原 `state.sqlite3`
-绝对路径）。无配置不注册命令，不读取任何默认 HOME、官 session 或 Key；
+受信本地启动配置中明确提供 `DSH_KOUWEN_MEMORY_REPO`（可信完成审查的本项目
+源码绝对根）与 `DSH_KOUWEN_MEMORY_PROFILE`（**已存在** 的原 `state.sqlite3`
+绝对路径），及 `DSH_KOUWEN_MEMORY_IDENTITY`（用户选择时确认的十进制 dev:ino）。
+当且仅当原可信 owner connector 提供同档案 current 准入及该次命令一次性
+授权，才注册/受理命令；官原 CommandInvocation 不传 Remote principal，
+不能把 source:user 或路径当作用户授权。无配置或 connector 不注册命令，不读取任何默认 HOME、官 session 或 Key；
 不能于是默认把 P7 暂存记忆当长期档案，也没有自动迁移。
 Python 本机私有 stdin/stdout 单次使用原 Assistant 的同 SQLite、原
 清理/epoch/CAS，检测旧路径身份后拒，不按名称换档，不收模型给的文件路径；
@@ -59,6 +62,11 @@ node packages/dsh-memory-commands/test/official-command-fixture.mjs /absolute/ve
 脚本、不装真实官 App。fixture 再验每个模块身份/主 JS；使用 synthetic
 Agent/Session、原真实 SQLite，不冒 native GUI 或实际 Remote owner 证据。
 
-自然语言的实际模型接线需原唯一官 Agent 可信当前本人输入/明确范围与
-exact tool step 一次性授权绑定；本候选没有登记全局模型工具、没有修改
-P7 的空工具限制，也没有伪造自然语言已通。
+同原官方 Agent 的自然语言接缝 `natural-tool.mjs` 已以真实官方 alpha.1
+AgentLoop、SessionController、工具执行器和虚构模型流验证。它不由命令
+插件自动加载；原 Host/官方 owner 入口需明确提供同一个已选档案、
+exact 当前 Agent/Session/完整请求、当次 provider/读取授权及原接收回执。
+真实检索只取明确命中的单条事实；该事实会进入当前模型和官会话历史，
+真实服务接入前必须核实这项范围及后续历史/模型切换策略。没有登记全局
+模型工具，也没有修改 P7 空工具限制；正式真人自然语言接入仍未验。
+精确复现和剩余接线见 `docs/experiments/PREP-OFFICIAL-NATURAL-MEMORY-20261226.md`。

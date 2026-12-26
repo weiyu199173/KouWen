@@ -55,10 +55,10 @@ function validRead(r){
     Number.isSafeInteger(r.stamp[0])&&r.stamp[0]>=0&&typeof r.stamp[1]==='string'&&/^[a-f0-9]{64}$/.test(r.stamp[1])
 }
 
-export function createAccess({profile,repo}){
+export function createAccess({profile,repo,expectedIdentity}){
   // Explicit owner configuration only. Never discover a user's profile.
   const identity=proof(profile)
-  if(!identity||typeof repo!=='string'||!isAbsolute(repo)||realpathSync(repo)!==repo)return null
+  if(!identity||(expectedIdentity!==undefined&&!same(identity,expectedIdentity))||typeof repo!=='string'||!isAbsolute(repo)||realpathSync(repo)!==repo)return null
   const entry=join(repo,'desktop','assistant','official_memory.py')
   if(realpathSync(entry)!==entry||!lstatSync(entry).isFile())return null
   let closed=false,active=null
@@ -106,7 +106,7 @@ export function createAccess({profile,repo}){
   return Object.freeze({run,close})
 }
 
-export function makeHandler(access){
+export function makeHandler(access,authorize){
   // A lookup witness belongs to the *exact* receiving Session object, only in
   // RAM. A new session may read the same authorized notes independently, but
   // never spends a previous Session's numbered edit/delete view.
@@ -117,6 +117,9 @@ export function makeHandler(access){
       !Array.isArray(invocation.attachments)||invocation.attachments.length!==0||
       session.header?.meta?.parentSession!=null||Number(session.header?.meta?.delegationDepth??0)>0)
       return fixed('error','本次命令没有当前独立会话的明确本机入口。')
+    // Official alpha1 CommandInvocation does not carry its Remote principal.
+    // Only the original trusted owner ingress may grant this exact invocation.
+    try{if(typeof authorize!=='function'||await authorize(invocation)!==true||signal.aborted)return fixed('error','本次命令未获当前本人记忆授权。')}catch{return fixed('error','本次命令未获当前本人记忆授权。')}
     const req=parse(invocation.rawInput)
     if(!req)return fixed('error',HELP+' '+PRIVATE)
     if(req.op==='correct'||req.op==='forget'){
@@ -157,22 +160,41 @@ export function makeHandler(access){
   }
 }
 
-export function registerMemoryCommand(ctx,access){
+export function registerMemoryCommand(ctx,access,authorize){
   return ctx.commands.register({
     definitionId:'@kouwen/dsh-memory-commands',name:'memory',
     description:'叩问：明确记住、查找、查看、更正或忘记本机原记忆',
     input:{hint:'记住：内容 / 查找：关键词 / 忘记第N条'},
-    recordInput:false,handler:makeHandler(access)
+    recordInput:false,handler:makeHandler(access,authorize)
   })
 }
 
+// Protected by the official Desktop login-shell merge. File identity was
+// selected by the trusted original launcher before starting the same owner
+// app; a private path alone is not an owner authorization.
+export function selectedMemoryConfig(env=process.env){
+  const profile=env.DSH_KOUWEN_MEMORY_PROFILE,repo=env.DSH_KOUWEN_MEMORY_REPO,id=env.DSH_KOUWEN_MEMORY_IDENTITY
+  if(typeof id!=='string'||!(/^(?:0|[1-9][0-9]{0,23}):(?:0|[1-9][0-9]{0,23})$/u.test(id)))return null
+  const identity=id.split(':')
+  try{
+    if(!same(proof(profile),identity)||typeof repo!=='string'||!isAbsolute(repo)||realpathSync(repo)!==repo)return null
+  }catch{return null}
+  return Object.freeze({profile,repo,expectedIdentity:Object.freeze(identity)})
+}
 export function apply(ctx){
+  // No principal in the native slash handler and no default shared/private
+  // peer grant. The companion's trusted exact owner connector must supply
+  // this local service; absent it, even an existing selected profile is not
+  // opened and the command is not registered.
+  const owner=ctx.get('kouwenMemoryOwner')
+  if(!owner||typeof owner.selectedCurrent!=='function'||typeof owner.authorizeCommand!=='function')return
+  const selected=selectedMemoryConfig()
+  if(!selected||owner.selectedCurrent(selected)!==true)return
   let access
-  try{access=createAccess({profile:process.env.KOUWEN_MEMORY_PROFILE,repo:process.env.KOUWEN_MEMORY_REPO})}
-  catch{return}
+  try{access=createAccess(selected)}catch{return}
   if(!access)return
   ctx.effect(function*(){
     yield ()=>access.close()
-    yield registerMemoryCommand(ctx,access)
-  },'kouwen explicit memory command lifecycle')
+    yield registerMemoryCommand(ctx,access,invocation=>owner.selectedCurrent(selected)===true&&owner.authorizeCommand(invocation)===true)
+  },'kouwen explicit owner memory command lifecycle')
 }

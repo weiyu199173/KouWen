@@ -16,7 +16,7 @@ test('same real original profile from two synthetic official sessions, exact per
   try{
     runPython('from desktop.assistant import Assistant;import sys;Assistant(sys.argv[1])',profile)
     const a=createAccess({profile,repo});assert.ok(a)
-    let handler=makeHandler(a)
+    let handler=makeHandler(a,()=>true)
     const first={session:{header:{meta:{}}}},second={session:{header:{meta:{}}}}
     const invoke=(agent,rawInput)=>handler({agent,rawInput,attachments:[],signal:new AbortController().signal})
     const saved=await invoke(first,'记住：虚构木星偏好暖铜')
@@ -32,7 +32,7 @@ test('same real original profile from two synthetic official sessions, exact per
     assert.equal((await invoke(second,'忘记第1条')).kind,'error') // one observed view consumed
     await a.close()
     const reopened=createAccess({profile,repo});assert.ok(reopened)
-    handler=makeHandler(reopened)
+    handler=makeHandler(reopened,()=>true)
     assert.equal((await invoke(first,'查找并显示：暖铜')).kind,'success')
     const again=await invoke(first,'查找并显示：暖金')
     assert.ok(again.text.includes('虚构木星偏好暖金'))
@@ -49,7 +49,7 @@ test('unknown or wrong profile does not become a new archive; no attachments/sub
     assert.throws(()=>createAccess({profile,repo}))
     let calls=0
     const session={header:{meta:{}}}
-    const handler=makeHandler({async run(){calls++;return {status:'unknown'}}})
+    const handler=makeHandler({async run(){calls++;return {status:'unknown'}}},()=>true)
     const invoke=(rawInput,attachments=[],agent={session})=>handler({agent,rawInput,attachments,signal:new AbortController().signal})
     assert.equal((await invoke('记住：虚构甲',[{}])).kind,'error')
     assert.equal((await invoke('记住：虚构甲',[],{session:{header:{meta:{parentSession:'synthetic'}}}})).kind,'error')
