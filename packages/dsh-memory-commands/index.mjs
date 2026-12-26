@@ -106,7 +106,7 @@ export function createAccess({profile,repo,expectedIdentity}){
   return Object.freeze({run,close})
 }
 
-export function makeHandler(access,authorize){
+export function makeHandler(access,authorize,review){
   // A lookup witness belongs to the *exact* receiving Session object, only in
   // RAM. A new session may read the same authorized notes independently, but
   // never spends a previous Session's numbered edit/delete view.
@@ -132,6 +132,7 @@ export function makeHandler(access,authorize){
     let r
     try{r=await access.run(req,signal)}catch{return unknown()}
     if(signal.aborted||!r)return unknown()
+    try{if(review!==undefined&&review({req,result:r,invocation})!==true)return fixed('error','本次明确记忆结果未通过当前核对；未显示其他事实。')}catch{return unknown()}
     if(r.status==='unavailable')return noProfile()
     if(r.status==='busy')return fixed('error','本机正在处理另一条明确记忆命令；未重复送出。')
     if(r.status==='unknown')return unknown()
@@ -160,12 +161,12 @@ export function makeHandler(access,authorize){
   }
 }
 
-export function registerMemoryCommand(ctx,access,authorize){
+export function registerMemoryCommand(ctx,access,authorize,review){
   return ctx.commands.register({
     definitionId:'@kouwen/dsh-memory-commands',name:'memory',
     description:'叩问：明确记住、查找、查看、更正或忘记本机原记忆',
     input:{hint:'记住：内容 / 查找：关键词 / 忘记第N条'},
-    recordInput:false,handler:makeHandler(access,authorize)
+    recordInput:false,handler:makeHandler(access,authorize,review)
   })
 }
 
@@ -198,3 +199,10 @@ export function apply(ctx){
     yield registerMemoryCommand(ctx,access,invocation=>owner.selectedCurrent(selected)===true&&owner.authorizeCommand(invocation)===true)
   },'kouwen explicit owner memory command lifecycle')
 }
+
+// The existing official Loader's verified module namespace exposes these
+// internal opt-in functions; importing the namespace does not arm a grant,
+// register a new Remote or open a socket. The original paired carrier must
+// call them with its exact current owner citation and selected archive.
+export {createLocalMemoryOwnerConnector} from './owner-connector.mjs'
+export {publishMemoryOwnerReady,runLocalMemorySocket} from './owner-memory-socket.mjs'

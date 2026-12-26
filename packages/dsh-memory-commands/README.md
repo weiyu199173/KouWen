@@ -70,3 +70,12 @@ exact 当前 Agent/Session/完整请求、当次 provider/读取授权及原接�
 真实服务接入前必须核实这项范围及后续历史/模型切换策略。没有登记全局
 模型工具，也没有修改 P7 空工具限制；正式真人自然语言接入仍未验。
 精确复现和剩余接线见 `docs/experiments/PREP-OFFICIAL-NATURAL-MEMORY-20261226.md`。
+
+首次同程序私有配对验收（独立 preview.3）另有 `owner-connector.mjs`/
+`owner-memory-socket.mjs`：复用已验证的官方 Loader 根 moduleNamespace，
+只在原已完成同官 Session/Agent、真实 owner citation、用户选定档案及新
+domain-separated 签名明确记忆请求成立时，明确自然句映射为实际原官
+`/memory` native command。一次真正新保存→一次只查该新事实，
+其他旧记录/碰撞在官 command/done 记录前拒。此本机记忆回执 M0，
+绝不当作原 P7 一次模型回答。实际软件已证，真实原配对 Unix/GUI 和
+程序安装仍未验；已加载的插件不自动开启该入口。

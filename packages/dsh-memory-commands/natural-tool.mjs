@@ -16,6 +16,18 @@ function intent(text){
   if((m=/^(?:请|帮我)?忘记第\s*([1-9][0-9]{0,8})\s*条(?:记忆)?[。]?$/u.exec(s)))return {op:'forget',id:Number(m[1])}
   return null
 }
+// Explicit natural user intent can use the official local command path
+// without sending a model request. It is still an acknowledged command,
+// never a fabricated model/agent completion.
+export function naturalMemoryCommand(text){
+  const a=intent(text)
+  if(!a)return null
+  if(a.op==='remember')return '/memory 记住：'+a.body
+  if(a.op==='find')return '/memory 查找并显示：'+a.query
+  if(a.op==='correct')return '/memory 把第'+a.id+'条记忆改成：'+a.body
+  if(a.op==='forget')return '/memory 忘记第'+a.id+'条'
+  return null
+}
 const exactMessage=(m,g)=>m?.source?.kind==='user'&&m.source.rpcId===g.requestId&&
   m.source.principal===undefined&&Array.isArray(m.content)&&m.content.length===1&&
   m.content[0]?.type==='text'&&m.content[0].text===g.text
