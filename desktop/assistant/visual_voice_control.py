@@ -51,6 +51,14 @@ def interpret_visual_voice(host,owner,w,receipt):
                 if not receipt.claim():return None
                 owner._last_voice=_order(receipt)
                 return host._stop_local_reply_locked(w.job.turn.id) is True
+            matches=getattr(owner.visual,"matches_original_instant",None)
+            enqueue=getattr(owner.visual,"enqueue_original_voice",None)
+            if (callable(matches) and callable(enqueue)
+                    and matches(owner.profile,w.task,clean_transcript(receipt.text)) is True
+                    and enqueue(owner.profile,w.task,receipt.text,(w.job.intent,w.proposal),claim=receipt.claim,
+                        current=lambda:_same_locked(host,owner,w,receipt)) is True):
+                owner._last_voice=_order(receipt)
+                return True
         try:
             with delegation._db(owner.profile) as (db,_,__):
                 epoch=db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()[0]

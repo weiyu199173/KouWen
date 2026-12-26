@@ -36,6 +36,9 @@ def freefall_provider_failure_reason(exc):
         "Freefall local recipient override present":"provider_authorization_unconfirmed",
         "Freefall config already issued":"provider_claim_unconfirmed",
         "explicit original Freefall decider required":"provider_authorization_unconfirmed",
+        "actual original instant input required":"provider_authorization_unconfirmed",
+        "actual original typed input required":"provider_authorization_unconfirmed",
+        "actual original voice input required":"provider_authorization_unconfirmed",
     }
     return fixed.get(str(exc),"provider_socket_unconfirmed" if isinstance(exc,OSError) else "provider_bind")
 
@@ -96,6 +99,25 @@ class FreefallProviderLease:
         t=self.task;i,p=self.origin
         g=dict(kind=_KIND,nonce=secrets.token_hex(32),requestId=secrets.token_hex(12),taskId=t.task_id,revision=t.revision,
                rootRequestId=i.request_id,inputHash=_digest(i.text),goalHash=_digest(t.goal))
+        direct=p.original_direct
+        if direct is not None:
+            # Actual trusted local user literal recognized by the original
+            # instant parser, not a self-attributed model result.
+            from freefall import instant
+            from freefall.audio.utterance import clean_transcript
+            if (type(direct) is not tuple or len(direct)!=2 or direct[0] not in ("text","voice")
+                    or t.goal!=i.text or i.voice_partial
+                    or instant.match(clean_transcript(i.text) if direct[0]=="voice" else i.text,platform="linux") is None):
+                raise PermissionError("actual original instant input required")
+            if direct[0]=="text":
+                if direct[1] is not None or t.source!="text":raise PermissionError("actual original typed input required")
+                speech=None
+            else:
+                ref=direct[1]
+                if (t.source!="voice" or type(ref) is not tuple or len(ref)!=5 or ref[4]!=g["inputHash"]):
+                    raise PermissionError("actual original voice input required")
+                speech=dict(zip(("epoch","ordinal","nonce","requestId","goalHash"),ref))
+            g["direct"]=dict(source=direct[0],speech=speech)
         values=list(g.values());g["mac"]=_mac(self.secret,[_DOMAIN+"-grant-v1",*values])
         self.listener=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
         self.listener.bind(str(self.path));self.socket_id=_identity(self.path);self.path.chmod(0o600)

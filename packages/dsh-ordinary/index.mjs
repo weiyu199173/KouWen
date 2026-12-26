@@ -8,7 +8,7 @@ import {once} from 'node:events'
 import {originalNormalMemoryModule,connectNormalMemory} from './ordinary-memory.mjs'
 import {startIndependentRootModelCarrier} from './root-model-carrier.mjs'
 import {startRootClarificationTtsCarrier} from './root-clarification-tts-carrier.mjs'
-import {startFreefallProviderCarrier} from './freefall-provider-carrier.mjs'
+import {startFreefallProviderCarrier,createDirectFreefallClaim} from './freefall-provider-carrier.mjs'
 import {startIndependentRootVisualCarrier} from './root-visual-carrier.mjs'
 import {startIndependentRootDesktopVisualCarrier} from './root-desktop-visual-carrier.mjs'
 import {startOrdinaryNavigation,ordinaryPairReady} from './ordinary-navigation.mjs'
@@ -444,7 +444,10 @@ export function apply(ctx,config={}){
       claimVisual:g=>rootModel.claimVisual(g)})}catch{}
     if(freefallRequested&&rootModel)try{freefallProvider=startFreefallProviderCarrier(ctx,{root,secret,
       ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent()&&rootModel!==null,
-      claimSession:g=>rootModel.claimFreefallDesktopSession(g)})}catch{}
+      claimSession:g=>rootModel.claimFreefallDesktopSession(g),
+      claimDirect:createDirectFreefallClaim(
+        ()=>!stopped&&dir(root)&&workspaceCurrent()&&rootModel!==null&&ordinaryPairReady(root,secret),
+        ()=>speech)})}catch{}
     if(desktopRequested&&!freefallRequested&&rootModel)try{desktopVisual=startIndependentRootDesktopVisualCarrier(ctx,{root,secret,
       ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent()&&rootModel!==null,
       claimDesktopVisual:g=>rootModel.claimDesktopVisual(g)})}catch{}

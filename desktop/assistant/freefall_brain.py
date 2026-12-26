@@ -159,6 +159,26 @@ class FreefallOwnedBrain:
             self._loop.call_soon_threadsafe(apply);return f.result(timeout=.5)
         except (RuntimeError,concurrent.futures.TimeoutError):return False
 
+    def original_instant_matches(self,client,text):
+        """Only the original instant recognizer with this actual Session state."""
+        if client is not self._session or client.closed or not _yes(client.current) or type(text) is not str:return False
+        f=concurrent.futures.Future()
+        def check():
+            try:
+                from freefall import instant
+                s=next((x for x in self._hub.sessions if x.id==client.session_id and x.owner),None)
+                if s is None or s.closing or client._stop_requested.is_set() or not _yes(client.current):
+                    if not f.done():f.set_result(False)
+                    return
+                front=s.state.get('frontmost_app')
+                app=s.target_app or (front if isinstance(front,str) else None)
+                match=instant.match(text,last_scroll=s.last_scroll,now=s.clock.now(),platform=s.platform,app=app)
+                if not f.done():f.set_result(match is not None)
+            except Exception:
+                if not f.done():f.set_result(False)
+        try:self._loop.call_soon_threadsafe(check);return f.result(timeout=.5)
+        except (RuntimeError,concurrent.futures.TimeoutError):return False
+
     def original_idle(self,client):
         if client is not self._session or client.closed or self._loop is None:return False
         f=concurrent.futures.Future()
@@ -350,6 +370,10 @@ class FreefallSession:
             with self._partial_lock:self._partial_voice_started=True
         self._send('input.text.append',{'text':text,**({'spoken':True} if spoken else {}),
             **({'routine_only':True} if routine_only else {}),**({'replay':True} if replay else {})})
+
+    def original_instant_matches(self,text):
+        self._live()
+        return self.brain.original_instant_matches(self,text)
 
     def original_idle(self):
         self._live()

@@ -181,6 +181,13 @@ class OfficialFreefallVisionLink:
             b.final_text=text
             return b.owned.correct(text) if b.owned is not None else True
 
+    def matches_original_instant(self,app,task,text):
+        with self._lock:
+            b=self._bound
+            if b is None or b.app is not app or b.task is not task or b.owned is None:return False
+            try:return b.owned.session.original_instant_matches(text) is True
+            except Exception:return False
+
     def enqueue_voice(self,app,task,text,claim,current):
         with self._lock:
             b=self._bound

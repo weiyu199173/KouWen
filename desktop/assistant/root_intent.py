@@ -324,3 +324,4 @@ class RootProposal:
     existing_focus_only: bool = False  # private trusted contraction; never a model-provided field
     spoken: str | None = field(default=None,repr=False)
     spoken_detailed: bool = False
+    original_direct: tuple | None = field(default=None,repr=False)  # private native literal original instant, never a model field

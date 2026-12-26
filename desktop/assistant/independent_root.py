@@ -52,6 +52,7 @@ class _RootTurn:
     visual_recovery:object|None=None
     detached_backend:object=None
     visual_replacement_of:object=None
+    original_direct:tuple|None=None
 
 
 @dataclass(frozen=True,slots=True,repr=False)
@@ -197,11 +198,6 @@ class IndependentRootOwner:
                         and not w.original_stop_requested and self._last_root_input_id==w.job.turn.id
                         and self._owner_current())
             if not fact() or self._clarification_tts is None:continue
-            # The existing native sink has no acoustic echo canceller:
-            # never let its output gate consume the full part of this
-            # actual original while-speaking utterance.
-            if w.job.intent.voice_partial and w.voice_final_text is None:
-                self._original_say_queue.insert(0,(w,text));return
             link,_=self._clarification_tts
             try:
                 # Cloud synthesis requires its own authenticated original say
@@ -209,8 +205,7 @@ class IndependentRootOwner:
                 prefs=link.preferences()
                 if prefs is None or prefs.mode!="system":continue
             except Exception:continue
-            self._read_aloud_locked(w.job,text,secrets.token_hex(12),
-                lambda:fact() and link.preferences()==prefs)
+            self._read_aloud_locked(w.job,text,secrets.token_hex(12),fact)
             if self._clarification_reading is not None:return
 
     def original_freefall_event(self,app,task,event,current):
@@ -627,7 +622,22 @@ class IndependentRootOwner:
                 observe_only_available=visual and self._observation_only_supported(),voice_reply=voice is not None,visual_state=visual_state,parallel_tasks=self.parallel.snapshot() if self.share_task and self.parallel.available() else (),
                 schedule_clock=self.schedule.clock() if self.schedule is not None else None,history_omitted=history_omitted,observed_unknown_goal=unknown_goal,separate_backend=physical_fence is not None,
                 previous_visual=previous_visual,previous_is_visual=previous_is_visual,voice_partial=original_partial)
-            job=_RootTurn(intent,turn,self.profile,epoch,stamp,previous,voice,explicit_new,visual_recovery=recovery,detached_backend=detached)
+            direct=None
+            # Only Freefall's actual original instant recognizer selects
+            # the direct first route. No new phrase classifier or model
+            # approval fiction; no old unknown-task replay.
+            if (visual and detached is None and not original_partial and recovery is None and self._original_freefall()
+                    and not self._unknown_previous(previous)):
+                from freefall import instant
+                from freefall.audio.utterance import clean_transcript
+                try:known=instant.match(clean_transcript(text) if voice is not None else text,platform="linux")
+                except Exception:known=None
+                if known is not None and not task_history.retired_visual_goal(self.profile,self.project,text,text):
+                    if voice is None:direct=("text",None)
+                    else:
+                        ref=voice.reference
+                        direct=("voice",tuple(ref[k] for k in ("epoch","ordinal","nonce","requestId","goalHash")))
+            job=_RootTurn(intent,turn,self.profile,epoch,stamp,previous,voice,explicit_new,visual_recovery=recovery,detached_backend=detached,original_direct=direct)
         except (ValueError,OSError,sqlite3.Error,TypeError):return False
         if not self._epoch_current(job) or detached is not None and not self._active_ordinary():return False
         self.readonly_work=None
@@ -682,15 +692,12 @@ class IndependentRootOwner:
             # original add_utterance on the official Brain loop. Never send a
             # second input.text.append. No claim of successful correction yet.
             correct=getattr(self.visual,'correct_original_voice',None)
-            if callable(correct) and correct(self.profile,w.task,full,(w.job.intent,w.proposal)) is True:
-                self._present_next_original_say_locked()
-                return True
+            if callable(correct) and correct(self.profile,w.task,full,(w.job.intent,w.proposal)) is True:return True
         # The original task may have finished or been stopped before the user
         # finished speaking. Do not claim that later words altered its
         # physical effects. A repeated/late final does not start it again.
         if w.status!="running" and full!=clean_transcript(partial.text):
             h.detail="已收到完整补充；先前电脑任务已结束或结果待核对，未自动重发。"
-        if not is_stop(full):self._present_next_original_say_locked()
         return True
 
     def reply_view(self,state):
@@ -1291,16 +1298,20 @@ class IndependentRootOwner:
             with self.host.lock:
                 if not self._current_locked(job):return
                 job.turn.send_admitted=True
-            result=self.model.run(job.intent,lambda:self._current(job))
-            if type(result) is dict and result.get("kind")=="root-model-text" and result.get("status") in (
-                "completed","unknown","not_admitted","context_window","provider_context_window","provider_output_cap","provider_auth","provider_quota","provider_rate_limit","provider_transport","provider_refusal","provider_configuration","provider_empty","provider_prepare_failed","provider_stream_failed",*ROOT_PROPOSAL_FAILURES):
-                model_status="model_"+result["status"]
-            if type(result) is dict and set(result)=={"kind","status"} and result["kind"]=="root-model-text" and result["status"] in ("context_window","provider_context_window","provider_output_cap"):
-                capacity_issue=result["status"]
-            if (type(result) is dict and set(result)=={"kind","status","text"}
-                    and result["kind"]=="root-model-text" and result["status"]=="completed"):
-                proposal,reason=job.intent.parse_diagnosed(result["text"])
-                if proposal is None:model_status="model_"+reason if reason in ROOT_PROPOSAL_FAILURES else "model_invalid_proposal"
+            if job.original_direct is not None:
+                proposal=RootProposal(job.intent,"visual",goal=job.intent.text,original_direct=job.original_direct)
+                model_status="original_instant_direct"
+            else:
+                result=self.model.run(job.intent,lambda:self._current(job))
+                if type(result) is dict and result.get("kind")=="root-model-text" and result.get("status") in (
+                    "completed","unknown","not_admitted","context_window","provider_context_window","provider_output_cap","provider_auth","provider_quota","provider_rate_limit","provider_transport","provider_refusal","provider_configuration","provider_empty","provider_prepare_failed","provider_stream_failed",*ROOT_PROPOSAL_FAILURES):
+                    model_status="model_"+result["status"]
+                if type(result) is dict and set(result)=={"kind","status"} and result["kind"]=="root-model-text" and result["status"] in ("context_window","provider_context_window","provider_output_cap"):
+                    capacity_issue=result["status"]
+                if (type(result) is dict and set(result)=={"kind","status","text"}
+                        and result["kind"]=="root-model-text" and result["status"]=="completed"):
+                    proposal,reason=job.intent.parse_diagnosed(result["text"])
+                    if proposal is None:model_status="model_"+reason if reason in ROOT_PROPOSAL_FAILURES else "model_invalid_proposal"
             if not job.intent.voice_partial and job.detached_backend is None and type(proposal) is RootProposal and proposal.kind=="schedule" and self.schedule is not None:
                 schedule_approval=self.schedule.review(job,proposal)
         except Exception:

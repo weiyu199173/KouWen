@@ -18,9 +18,19 @@ const id=s=>String(s.dev)+':'+String(s.ino)
 const ownDir=p=>{try{const s=lstatSync(p,{bigint:true});return realpathSync(p)===p&&s.isDirectory()&&s.uid===BigInt(process.getuid())&&(s.mode&0o777n)===0o700n?id(s):null}catch{return null}}
 const ownSocket=p=>{try{const s=lstatSync(p,{bigint:true});return s.isSocket()&&s.uid===BigInt(process.getuid())&&(s.mode&0o777n)===0o600n?id(s):null}catch{return null}}
 const ownFile=p=>{try{const s=lstatSync(p,{bigint:true});return s.isFile()&&s.uid===BigInt(process.getuid())&&(s.mode&0o777n)===0o600n&&s.nlink===1n?id(s):null}catch{return null}}
-const fields=g=>F.map(k=>g[k])
+const grantFields=g=>Object.hasOwn(g??{},'direct')?[...F,'direct']:F
+const fields=g=>grantFields(g).map(k=>g[k])
+function directValid(g){
+ if(!Object.hasOwn(g,'direct'))return true
+ const d=g.direct,r=d?.speech
+ if(!exact(d,['source','speech'])||g.goalHash!==g.inputHash)return false
+ if(d.source==='text')return r===null
+ return d.source==='voice'&&exact(r,['epoch','ordinal','nonce','requestId','goalHash'])&&
+  Number.isSafeInteger(r.epoch)&&r.epoch>=0&&Number.isSafeInteger(r.ordinal)&&r.ordinal>0&&
+  hex(r.nonce,64)&&hex(r.requestId,24)&&r.goalHash===g.inputHash
+}
 export function verifyFreefallProviderGrant(g,secret){
- return hex(secret,64)&&exact(g,[...F,'mac'])&&g.kind===KIND&&hex(g.nonce,64)&&hex(g.requestId,24)&&hex(g.taskId,32)&&
+ return hex(secret,64)&&exact(g,[...grantFields(g),'mac'])&&directValid(g)&&g.kind===KIND&&hex(g.nonce,64)&&hex(g.requestId,24)&&hex(g.taskId,32)&&
    Number.isSafeInteger(g.revision)&&g.revision>0&&typeof g.rootRequestId==='string'&&/^[a-f0-9]{24,64}$/.test(g.rootRequestId)&&hex(g.inputHash,64)&&hex(g.goalHash,64)&&
    equal(g.mac,mac(secret,[DOMAIN+'-grant-v1',...fields(g)]))?g:null
 }
@@ -45,13 +55,36 @@ function one(peer,signal){
   peer.on('data',data);peer.once('close',fail);signal.addEventListener('abort',fail,{once:true});if(signal.aborted)fail()
  })
 }
-export function startFreefallProviderCarrier(ctx,{root,secret,ownerCurrent,claimSession,makeProvider=startScopedFreefallProvider}={}){
+// This is the original instant's private native input authority, not a
+// model proposal. The carrier has already verified the same owner HMAC,
+// private root/socket and one-use root request before invoking it.
+export function createDirectFreefallClaim(ownerCurrent,speechCurrent){
+ if(typeof ownerCurrent!=='function'||typeof speechCurrent!=='function')throw Error('invalid original local owner')
+ return async(g,current)=>{
+  const owned=()=>yes(ownerCurrent)
+  if(!Object.hasOwn(g??{},'direct')||!directValid(g)||!owned()||!yes(current))return null
+  if(g.direct.source==='voice'){
+   const speech=speechCurrent()
+   if(!speech||typeof speech.claim!=='function')return null
+   const end=performance.now()+2000
+   let claimed=speech.claim(g.direct.speech,g.inputHash)
+   while(claimed===null&&owned()&&yes(current)&&performance.now()<end){
+    await new Promise(r=>setTimeout(r,20));claimed=speech.claim(g.direct.speech,g.inputHash)
+   }
+   if(claimed!==true)return null
+  }
+  if(!owned()||!yes(current))return null
+  let closed=false
+  return Object.freeze({current:()=>!closed&&owned(),close(){closed=true}})
+ }
+}
+export function startFreefallProviderCarrier(ctx,{root,secret,ownerCurrent,claimSession,claimDirect=null,makeProvider=startScopedFreefallProvider}={}){
  const rootId=typeof root==='string'&&ownDir(root)
- if(!rootId||!hex(secret,64)||![ownerCurrent,claimSession,makeProvider].every(x=>typeof x==='function'))return null
+ if(!rootId||!hex(secret,64)||![ownerCurrent,claimSession,makeProvider].every(x=>typeof x==='function')||claimDirect!==null&&typeof claimDirect!=='function')return null
  const auth=createVisionAuthorization(ctx);if(!auth)return null
  const path=join(root,KIND+'.sock'),grantPath=join(root,KIND+'-grant.json'),ready=join(root,KIND+'-ready.json'),next=join(root,KIND+'-ready.next')
  let closed=false,active=null,readyId=null,lastReady=null,checking=false,lastCheck=0
- const spent=new Set(),owns=()=>!closed&&ownDir(root)===rootId&&yes(ownerCurrent)
+ const spent=new Set(),spentDirect=new Set(),owns=()=>!closed&&ownDir(root)===rootId&&yes(ownerCurrent)
  const remove=(p,witness)=>{try{if(witness&&ownFile(p)===witness)unlinkSync(p)}catch{}}
  const live=a=>{
    if(!owns()||active!==a||a.abort.signal.aborted||ownSocket(path)!==a.sockId||(a.claim!==null&&!yes(a.claim.current)))return false
@@ -81,7 +114,7 @@ export function startFreefallProviderCarrier(ctx,{root,secret,ownerCurrent,claim
       !equal(start.proof,mac(secret,[DOMAIN+'-open-v1',...base])))return
    // Only the original current model-proposed visual Task, with an actual
    // locally affirmed native scope, can acquire one streaming recipient.
-   a.claim=claimSession(g)
+   a.claim=Object.hasOwn(g,'direct')?(claimDirect&&await claimDirect(g,()=>live(a))):claimSession(g)
    if(!a.claim||!['current','close'].every(k=>typeof a.claim[k]==='function')||!live(a))return
    provider=await makeProvider(ctx,{owner:a,current:o=>o===a&&live(a)})
    if(!provider||!live(a)||!hex(provider.bearer,64)||provider.model!=='deepseek-flash'||typeof provider.url!=='string'||
@@ -102,7 +135,12 @@ export function startFreefallProviderCarrier(ctx,{root,secret,ownerCurrent,claim
    if(lastReady!==true)return
    const sockId=ownSocket(path),row=readGrant(grantPath,secret)
    if(!sockId||!row||spent.has(row.grant.nonce)||spent.has(row.grant.requestId))return
-   spent.add(row.grant.nonce);spent.add(row.grant.requestId)
+   if(Object.hasOwn(row.grant,'direct')){
+     const key=row.grant.rootRequestId
+     if(spentDirect.has(key))return
+     spentDirect.add(key)
+    }
+    spent.add(row.grant.nonce);spent.add(row.grant.requestId)
    active={g:row.grant,grantId:row.id,sockId,claim:null,abort:new AbortController()};void run(active)
   },close(){closed=true;active?.abort.abort();remove(ready,readyId)}})
 }

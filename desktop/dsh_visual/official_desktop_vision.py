@@ -458,6 +458,11 @@ class OfficialNativeDesktopCapability:
                 and origin[0].voice_partial and origin[1].kind=='visual' and origin[1].goal==task.goal
                 and (bound is None or bound[0] is task and bound[1]==origin)
                 and delegation.current(app,task) and self.link.correct_voice(app,task,text) is True)
+    def matches_original_instant(self,app,task,text):
+        bound=self._active
+        return (app is self.app and self.uses_original_freefall() and bound is not None and bound[0] is task
+                and delegation.current(app,task) and self.link.matches_original_instant(app,task,text) is True)
+
     def enqueue_original_voice(self,app,task,text,origin,*,claim,current):
         bound=self._active
         if (app is not self.app or not self.uses_original_freefall() or bound is None or bound[0] is not task
