@@ -19,7 +19,7 @@ class OriginalIntentFixture(unittest.TestCase):
     frames=early_fixture.ProductionEarly.frames
     first_pause=early_fixture.ProductionEarly.first_pause
     def setUp(self):
-        self.intents=[];self.reconciled=[];self.questions=[];self.decision_probability=.98;self.admission_case="accepted"
+        self.intents=[];self.routed=[];self.reconciled=[];self.questions=[];self.decision_probability=.98;self.admission_case="accepted"
         self.model_hold=None
         self.intent_callbacks=dict(submit_provisional=self.admit,finish_provisional=self.reconcile)
         early_fixture.ProductionEarly.setUp(self)
@@ -81,6 +81,7 @@ class OriginalIntentFixture(unittest.TestCase):
     def admit(self,r):
         self.assertIs(type(r),OriginalVoiceIntentReceipt);self.assertTrue(r.current())
         if self.admission_case=="refused":return False
+        if self.admission_case=="routing":self.routed.append(r);return True
         self.assertTrue(r.claim());self.assertFalse(r.claim())
         self.intents.append(r);return self.admission_case=="accepted"
     def reconcile(self,r,old):
@@ -137,3 +138,20 @@ class OriginalIntentFixture(unittest.TestCase):
         self.model_hold.set()
         self.assertTrue(self.c.join(2));time.sleep(.05)
         self.assertEqual(self.intents,[]);self.assertEqual(self.reconciled,[]);self.assertEqual(self.accepted,[])
+
+    def test_actual_async_root_routing_claims_before_native_seal(self):
+        self.admission_case="routing";self.first_pause()
+        self.assertTrue(wait(lambda:len(self.routed)==1 and self.routed[0].admission=="routing"))
+        r=self.routed[0];self.assertTrue(r.current())
+        self.assertTrue(r.claim());self.assertFalse(r.claim())
+        self.assertEqual(r.admission,"accepted")
+        self.intents.append(r);self.admission_case="accepted"
+        self.frames(16,0);self.assertTrue(wait(lambda:len(self.reconciled)==1))
+        self.assertEqual(self.accepted,[])
+    def test_native_seal_retires_unclaimed_async_root_only_then_full_admission(self):
+        self.admission_case="routing";self.first_pause()
+        self.assertTrue(wait(lambda:len(self.routed)==1 and self.routed[0].admission=="routing"))
+        r=self.routed[0];self.frames(16,0)
+        self.assertTrue(wait(lambda:len(self.accepted)==1))
+        self.assertFalse(r.current());self.assertFalse(r.claim())
+        self.assertEqual(self.reconciled,[]);self.assertEqual(self.intents,[])

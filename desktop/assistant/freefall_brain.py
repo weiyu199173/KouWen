@@ -131,7 +131,7 @@ class FreefallOwnedBrain:
         f=concurrent.futures.Future()
         def apply():
             try:
-                from freefall.brain.loop import SessionBrain
+                from freefall.server.dispatch import SessionBrain
                 s=next((s for s in self._hub.sessions if s.id==sid and s.owner),None)
                 b=s.planning if s is not None and s.current==task_id else None
                 if (client is not self._session or client.closed or client._stop_requested.is_set()

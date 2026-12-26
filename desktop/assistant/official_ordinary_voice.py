@@ -348,13 +348,18 @@ class OrdinaryVoiceController:
         with self._lock:
             if (self._source is not source or self._lease is not lease or lease.is_set() or self._self_output is not None
                     or self._intent_receipt is not None):return None
-            self._intent_receipt=r;self._intent_claimed=False;self._intent_status=None
+            self._intent_receipt=r;self._intent_claimed=False;self._intent_status="routing"
         accepted=False
         try:accepted=self._submit_provisional(r) is True
         except Exception:pass
         with self._lock:
             if self._intent_receipt is r:
                 if not self._intent_claimed:
+                    if accepted:
+                        # Root accepted an asynchronous semantic routing job,
+                        # not an admitted visual Task. Keep exact proof only
+                        # until its atomic pre-seal claim or the native final.
+                        self._intent_status="routing";return r
                     # Explicit refusal before one-use claim: the exact full
                     # final may still take its original regular Root route.
                     self._intent_receipt=None;self._intent_status=None
@@ -373,7 +378,11 @@ class OrdinaryVoiceController:
         with self._lock:
             same=(type(r) is OriginalVoiceIntentReceipt and r is self._intent_receipt and not self._closed
                   and self._self_output is None and self._lease is not None and not self._lease.is_set())
-        return same and r.source.ordinary_original_current(r.ordinal,r.epoch) and self._pair_current()
+            claimed=self._intent_claimed
+        # Unclaimed semantic routing is only current *before* actual native
+        # hard seal. A claimed intent has its own original task reconciliation.
+        return same and (r.source.ordinary_original_current(r.ordinal,r.epoch) if claimed else
+            r.source.ordinary_original_unsealed_current(r.ordinal,r.epoch)) and self._pair_current()
 
     def claim_provisional(self,r):
         if type(r) is not OriginalVoiceIntentReceipt or not self._pair_current():return False
@@ -385,7 +394,7 @@ class OrdinaryVoiceController:
                 if (r is not self._intent_receipt or self._intent_claimed or self._self_output is not None
                         or self._closed or self._source is not r.source or self._lease is None
                         or self._lease.generation!=r.generation or self._lease.is_set()):return False
-                self._intent_claimed=True;return True
+                self._intent_claimed=True;self._intent_status="accepted";return True
 
     def _onset(self,source):
         if not self._source_selected(source):return False
@@ -526,9 +535,15 @@ class OrdinaryVoiceController:
                     if result is None or result.final_frames!=frames or result.final_hash!=digest:return None
                     g,text=result.grant,result.text
                     if result.provisional is not None:
+                        # The actual decoder owns an already sealed native
+                        # job. An asynchronous routing candidate that never
+                        # claimed before this seal cannot later claim or
+                        # block the same complete input's original final.
                         with self._lock:
-                            if result.provisional is not self._intent_receipt or not self._intent_claimed:return None
-                            self._intent_final=(job,result.provisional)
+                            if result.provisional is not self._intent_receipt:return None
+                            if self._intent_claimed:self._intent_final=(job,result.provisional)
+                            else:
+                                self._intent_receipt=None;self._intent_status=None;self._intent_final=None
                     if result.early:
                         preview=_OrdinaryPreview(source,job,result.sent_hash,True,g,text)
                         if not self._write_preview_seal(preview,valid,original_final=result):return None
