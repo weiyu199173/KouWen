@@ -8,9 +8,11 @@ import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
+import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
+import * as Dialog from 'resource:///org/gnome/shell/ui/dialog.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import { ScopedWindow, captureActor } from './scoped.mjs';
-import { DesktopMaskScope } from './desktop-policy.mjs';
+import { DesktopMaskScope, validDesktopConsent, desktopConsentText } from './desktop-policy.mjs';
 
 const DEST='org.kouwen.ScopedWindow1';
 const PATH='/org/kouwen/ScopedWindow1';
@@ -18,6 +20,7 @@ const IFACE=`<node><interface name="${DEST}">
 <method name="GetVersion"><arg type="u" direction="out"/></method>
 <method name="GetDesktopPolicyVersion"><arg type="u" direction="out"/></method>
 <method name="RequestDesktopPolicy"><arg type="s" direction="in"/><arg type="as" direction="in"/><arg type="b" direction="out"/></method>
+<method name="RequestDesktopPolicyV2"><arg type="s" direction="in"/><arg type="as" direction="in"/><arg type="s" direction="in"/><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
 <method name="DesktopPolicyState"><arg type="s" direction="out"/></method>
 <method name="StopDesktopPolicy"><arg type="b" direction="out"/></method>
 <signal name="DesktopPolicyRevoked"/>
@@ -73,10 +76,11 @@ export default class KouWenScopedWindow extends Extension {
     if(major!==46||!Meta.is_wayland_compositor())throw Error('unsupported GNOME');
     if(this.scope?.busy)throw Error('previous capture still ending');
     Gio._promisify(Shell.Screenshot,'composite_to_stream');
+    this.desktopConsent=null;
     this.scope=new ScopedWindow(()=>GLib.get_monotonic_time(),sample);
     this.desktop=new DesktopMaskScope(()=>GLib.get_monotonic_time(),()=>this._desktopSample(),()=>{
       try{this.impl?.emit_signal('DesktopPolicyRevoked',new GLib.Variant('()',[]));}catch{}
-      this._label();
+      this._closeDesktopConsent();this._label();
     });
     this.desktopSignals=[];this.desktopWindows=new Map();
     this.panel=new PanelMenu.Button(0.0,'叩问单窗口共享',false);
@@ -93,7 +97,7 @@ export default class KouWenScopedWindow extends Extension {
     });
     this.approve.connect('activate',()=>{
       if(this.desktop.pending()){
-        if(!Main.sessionMode.isLocked&&!Main.sessionMode.isGreeter&&Meta.is_wayland_compositor()&&global.display.get_n_monitors()===1&&this.desktop.approve())this._watchDesktopGeometry();
+        if(!this.desktop.request.modal&&this._desktopConsentEnvironment()&&this.desktop.approve())this._watchDesktopGeometry();
         this._label();return;
       }
       const selected=this.selected;
@@ -122,7 +126,7 @@ export default class KouWenScopedWindow extends Extension {
     if(!this.panel)return;
     if(this.desktop?.pending()||this.desktop?.active()){
       const pending=this.desktop.pending();this.hint.label.text=pending?`叩问电脑操作保护请求：${this.desktop.request.code}。核对本机提示。`:'叩问电脑操作保护已开启 · 可停止';
-      this.approve.label.text='允许本次桌面保护';this.approve.setSensitive(pending);this.stopItem.setSensitive(true);this.panel.visible=true;return;
+      this.approve.label.text=this.desktop.request.modal?'请在系统授权窗口确认':'允许本次桌面保护';this.approve.setSensitive(pending&&!this.desktop.request.modal);this.stopItem.setSensitive(true);this.panel.visible=true;return;
     }
     const r=this.scope.request;
     const pending=r?.phase==='pending', active=r?.phase==='active';
@@ -168,7 +172,7 @@ export default class KouWenScopedWindow extends Extension {
   // Original Version 3 API stays byte-compatible. Separate version for the
   // new metadata-only full-desktop protection (no second capture/input engine).
   GetVersion(){return 3;}
-  GetDesktopPolicyVersion(){return 1;}
+  GetDesktopPolicyVersion(){return 2;}
   _desktopSample(){
     const overview=Main.overview.visible===true;
     if(Main.sessionMode.isLocked||Main.sessionMode.isGreeter||!Meta.is_wayland_compositor()||global.display.get_n_monitors()!==1
@@ -233,18 +237,68 @@ export default class KouWenScopedWindow extends Extension {
     for(const ids of this.desktopWindows?.values()??[]){for(const [obj,id]of ids){try{obj.disconnect(id);}catch{}}}
     this.desktopWindows?.clear();
   }
-  RequestDesktopPolicyAsync([code,excluded],invocation){
+  _desktopConsentEnvironment(){
+    return !Main.sessionMode.isLocked&&!Main.sessionMode.isGreeter&&Meta.is_wayland_compositor()&&global.display.get_n_monitors()===1;
+  }
+  _closeDesktopConsent(){
+    const saved=this.desktopConsent;this.desktopConsent=null;
+    if(saved)try{saved.dialog.close();}catch{try{saved.dialog.destroy();}catch{}}
+  }
+  _openDesktopConsent(request,goal,recovery){
+    const description=desktopConsentText(request.code,recovery);
+    if(!description||!validDesktopConsent(goal,recovery)||!this._desktopConsentEnvironment()||this.desktopConsent||Main.modalCount!==0)return false;
+    let dialog;
+    try{
+      dialog=new ModalDialog.ModalDialog({styleClass:'message-dialog'});
+      dialog.contentLayout.add_child(new Dialog.MessageDialogContent({title:'叩问 · 开启电脑操作',description}));
+      const proposal=new St.Label({text:'本次目标（请核对）：\n'+goal,x_expand:true});
+      proposal.clutter_text.line_wrap=true;
+      const contents=new St.BoxLayout({vertical:true,x_expand:true});contents.add_child(proposal);
+      const scroll=new St.ScrollView({child:contents,x_expand:true,style:'max-height: 180px;',
+        hscrollbar_policy:St.PolicyType.NEVER,vscrollbar_policy:St.PolicyType.AUTOMATIC});
+      dialog.contentLayout.add_child(scroll);
+      const saved={request,dialog};this.desktopConsent=saved;
+      const current=()=>this.desktopConsent===saved&&this.desktop.request===request&&this.desktop.pending();
+      const deny=()=>{if(current())this.desktop.retire();};
+      dialog.addButton({label:'暂不开启',key:Clutter.KEY_Escape,action:deny,default:true});
+      dialog.addButton({label:'同意范围并开启',action:()=>{
+        if(!current())return;
+        if(this._desktopConsentEnvironment()&&this.desktop.approve(request,true)){
+          this._watchDesktopGeometry();this._closeDesktopConsent();this._label();
+        }else deny();
+      }});
+      const ended=()=>{
+        if(this.desktopConsent!==saved)return;
+        this.desktopConsent=null;
+        if(this.desktop.request===request&&this.desktop.pending())this.desktop.retire();
+      };
+      dialog.connect('closed',ended);dialog.connect('destroy',ended);
+      if(dialog.open()!==true){this.desktopConsent=null;dialog.destroy();return false;}
+      return true;
+    }catch{
+      this.desktopConsent=null;try{dialog?.destroy();}catch{}return false;
+    }
+  }
+  RequestDesktopPolicyAsync([code,excluded],invocation){this._requestDesktopPolicy(code,excluded,null,false,false,invocation);}
+  RequestDesktopPolicyV2Async([code,excluded,goal,recovery],invocation){
+    this._requestDesktopPolicy(code,excluded,goal,recovery,true,invocation);
+  }
+  _requestDesktopPolicy(code,excluded,goal,recovery,modal,invocation){
     const peer=invocation.get_sender();let accepted=false;
-    if(!this.desktop.pending()&&!this.desktop.active()&&!['pending','active'].includes(this.scope.request?.phase)&&/^[0-9A-F]{6}$/.test(code)){
+    if(!this.desktop.pending()&&!this.desktop.active()&&!['pending','active'].includes(this.scope.request?.phase)&&/^[0-9A-F]{6}$/.test(code)
+        &&(!modal||(validDesktopConsent(goal,recovery)&&this._desktopConsentEnvironment()))){
       try{
         const [pid]=Gio.DBus.session.call_sync('org.freedesktop.DBus','/org/freedesktop/DBus','org.freedesktop.DBus','GetConnectionUnixProcessID',new GLib.Variant('(s)',[peer]),new GLib.VariantType('(u)'),Gio.DBusCallFlags.NONE,250,null).deep_unpack();
-        accepted=this.desktop.prepare(peer,code,pid,excluded);
+        accepted=this.desktop.prepare(peer,code,pid,excluded,modal);
         if(accepted){
           if(this.desktopWatch)Gio.bus_unwatch_name(this.desktopWatch);
           this.desktopWatch=Gio.bus_watch_name_on_connection(Gio.DBus.session,peer,Gio.BusNameWatcherFlags.NONE,null,()=>{this.desktop.lost(peer);this._unwatchDesktopGeometry();});
           if(this.desktopTimer)GLib.source_remove(this.desktopTimer);
           this.desktopTimer=GLib.timeout_add(GLib.PRIORITY_DEFAULT,250,()=>{if(this.desktop.pending())this.desktop.state(peer);if(!this.desktop.pending()&&!this.desktop.active()){this.desktopTimer=0;return GLib.SOURCE_REMOVE;}return GLib.SOURCE_CONTINUE;});
           this._label();
+          if(modal&&!this._openDesktopConsent(this.desktop.request,goal,recovery)){
+            accepted=false;this.desktop.retire();this._unwatchDesktopGeometry();
+          }
         }
       }catch{accepted=false;this.desktop.retire();}
     }
@@ -289,7 +343,7 @@ export default class KouWenScopedWindow extends Extension {
     invocation.return_value(new GLib.Variant('(b)',[known]));
   }
   disable(){
-    this.scope?.retire();this.desktop?.retire();this._unwatchDesktopGeometry();this.selected=null;this._unbindWindow();
+    this.scope?.retire();this.desktop?.retire();this._closeDesktopConsent();this._unwatchDesktopGeometry();this.selected=null;this._unbindWindow();
     if(this.desktopTimer)GLib.source_remove(this.desktopTimer);if(this.desktopWatch)Gio.bus_unwatch_name(this.desktopWatch);
     this.desktopTimer=this.desktopWatch=0;
     if(this.timer)GLib.source_remove(this.timer);

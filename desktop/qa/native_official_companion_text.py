@@ -197,6 +197,13 @@ class CompanionHost(Host):
                     work=self._independent_root.work_view(state)
                     if work is not None:state["independentRootWork"]=work
                     state["independentDesktopPermission"]=self._independent_root.desktop_permission_state()
+                    # Content-free native setup diagnosis only. Never a
+                    # permission-grant, device action, task/goal/code or
+                    # provider readiness claim for the page.
+                    from desktop.dsh_visual.official_desktop_vision import OfficialNativeDesktopCapability
+                    visual=self._independent_root.visual
+                    if type(visual) is OfficialNativeDesktopCapability:
+                        state["independentDesktopDiagnostic"]=visual.setup_diagnostic()
                 if voice_view is not None:state["voice"]=voice_view
             elif self._plain_keyboard:
                 # Remaining local admission only, not a provider-ready claim.

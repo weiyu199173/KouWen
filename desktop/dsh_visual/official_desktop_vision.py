@@ -277,10 +277,10 @@ class OfficialNativeDesktopCapability:
             bound=self._active
             if bound is None or expected_app is not self.app or bound[0] is not task:raise PermissionError('foreign desktop Task')
             return self.link.bind(expected_app,task,bound[1]).start(stop,current)
-        def show_code(code):
+        def show_code(code,modal=False):
             bound=self._active
-            return (bound is not None and type(code) is str and re.fullmatch(r'[0-9A-F]{6}',code) is not None
-                    and bound[2]('desktop_policy',code) is True)
+            return (bound is not None and type(modal) is bool and type(code) is str and re.fullmatch(r'[0-9A-F]{6}',code) is not None
+                    and bound[2]('desktop_policy_modal' if modal else 'desktop_policy',code) is True)
         self.native=build_native_full_desktop(app,executable=executable,sha256=sha256,ask_factory=ask_factory,
             review_action=review_action,confirm_once=confirm_once,show_policy_code=show_code,configured=lambda:link.available() and self._owner_current() is True,excluded=excluded)
     def available(self):return self.native is not None and self.native.available()
@@ -290,6 +290,7 @@ class OfficialNativeDesktopCapability:
         finally:self._guard.release()
     def uses_official(self):return True
     def permission_state(self):return self.native.permission_state() if self.native is not None else {'permission_active':False,'operation_active':False,'stop_pending':False}
+    def setup_diagnostic(self):return self.native.setup_diagnostic() if self.native is not None else {'stage':'idle','reason':'helper_unavailable','protocol':0}
     def close(self):
         if self.native is not None:self.native.close()
     def join(self,timeout=17):return self.native is None or self.native.join(timeout)

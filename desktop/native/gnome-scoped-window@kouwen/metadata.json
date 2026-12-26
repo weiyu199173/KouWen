@@ -3,5 +3,5 @@
   "name": "叩问 · 原生桌面保护",
   "description": "Explicit local approval of one foreground window for an in-memory read-only capture. Optional explicitly approved pointer position observation within that window. Optional once-approved local desktop redaction metadata for Freefall. No desktop capture or input injection.",
   "shell-version": ["46"],
-  "version": 4
+  "version": 5
 }
