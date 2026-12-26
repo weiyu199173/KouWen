@@ -26,7 +26,7 @@ _BOOL_ARGS=frozenset(("--confirmed-ordinary","--confirmed-ordinary-chat","--conf
     "--enable-independent-schedule","--confirmed-ordinary-local-memory","--ordinary-voice-diagnostics"))
 _VALUE_ARGS=frozenset(("--appimage","--official-desktop-version","--official-dsh-home","--existing-memory-state",
     "--ordinary-workspace","--ordinary-preset","--original-freefall-source","--original-freefall-deps",
-    "--original-freefall-decider","--original-freefall-early","--desktop-worker","--desktop-worker-sha256",
+    "--original-freefall-desktop-policy","--original-freefall-decider","--original-freefall-early","--desktop-worker","--desktop-worker-sha256",
     "--orb-renderer","--three-archive","--orb-quality","--orb-input-region"))
 _PATH_ARGS=frozenset(("--appimage","--official-dsh-home","--existing-memory-state","--ordinary-workspace",
     "--original-freefall-source","--original-freefall-deps","--desktop-worker","--three-archive"))
@@ -68,8 +68,12 @@ def _parse_formal(argv):
     if "--enable-computer-control" in values:
         if not all(k in values for k in ("--original-freefall-source","--original-freefall-deps","--desktop-worker","--desktop-worker-sha256")):
             raise ValueError("Use the actual locked original Freefall source, dependencies and worker.")
+        if values.get("--original-freefall-desktop-policy") not in ("portal-original","gnome-protected"):
+            raise ValueError("Explicit original desktop view required: portal-original (full shared screen to configured model, possibly sensitive) or gnome-protected (optional previous protection).")
         if not re.fullmatch(r"[0-9a-f]{64}",values["--desktop-worker-sha256"]):
             raise ValueError("Exact native worker SHA256 required.")
+    elif "--original-freefall-desktop-policy" in values:
+        raise ValueError("Original desktop view requires the actual original computer control entry.")
     return values
 
 

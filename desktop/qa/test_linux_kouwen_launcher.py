@@ -9,6 +9,7 @@ def formal():
         "--confirmed-independent-root","--existing-memory-state","/existing/notes.sqlite3",
         "--enable-computer-control","--original-freefall-source","/verified/a85","--original-freefall-deps","/verified/deps",
         "--desktop-worker","/verified/worker","--desktop-worker-sha256","a"*64,"--remember-desktop-permission",
+        "--original-freefall-desktop-policy","portal-original",
         "--enable-ordinary-voice","--ordinary-preset","default")
 
 class LinuxKouWenLauncher(unittest.TestCase):
@@ -21,6 +22,7 @@ class LinuxKouWenLauncher(unittest.TestCase):
             self.assertIn("desktop.qa.native_official_companion_text --desktop-entry-launch",script)
             self.assertIn("--confirmed-ordinary --existing-official-app-normally-exited",script)
             self.assertIn("--remember-desktop-permission",script)
+            self.assertIn("--original-freefall-desktop-policy portal-original",script)
             self.assertIn('Exec="'+str(specs[0][0])+'"',entry)
             self.assertEqual(specs[1][0].name,L.APP_ID+".desktop")
             self.assertNotIn("deepseek-harness-kouwen.desktop",entry)
@@ -52,6 +54,17 @@ class LinuxKouWenLauncher(unittest.TestCase):
             with self.subTest(extra=extra), self.assertRaises(ValueError):L.render(sys.executable,"/checked",formal()+extra)
         with self.assertRaises(ValueError):
             L.render(sys.executable,"/checked",tuple(x for x in formal() if x!="--existing-official-app-normally-exited"))
+    def test_full_screen_view_must_be_explicit_and_old_protected_view_remains(self):
+        args=formal();i=args.index("--original-freefall-desktop-policy")
+        self.assertEqual(L._parse_formal(args)[args[i]],"portal-original")
+        self.assertEqual(L._parse_formal(args[:i+1]+("gnome-protected",)+args[i+2:])[args[i]],"gnome-protected")
+        with self.assertRaises(ValueError):L._parse_formal(args[:i]+args[i+2:])
+        with self.assertRaises(ValueError):L._parse_formal(args[:i+1]+("invented",)+args[i+2:])
+        # Actual formal launcher's missing-scope refusal occurs before any
+        # source inspection, user app, model, or physical device opens.
+        proc=subprocess.run([sys.executable,"-B","-m",L.LAUNCH_MODULE,*args[:i],*args[i+2:]],capture_output=True,text=True,timeout=6)
+        self.assertEqual(proc.returncode,2);self.assertIn("portal-original",proc.stdout+proc.stderr)
+
     def test_original_namespace_probe_has_strict_no_sandbox_fallback(self):
         calls=[]
         def run(args,**opts):

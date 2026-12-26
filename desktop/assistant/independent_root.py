@@ -466,7 +466,7 @@ class IndependentRootOwner:
                 and proposal.observe_only is False
                 and (proposal.existing_focus_only is False or self._existing_focus_only_supported())
                 and (intent.text==task.goal if getattr(task,"native_only",False) else proposal.goal==task.goal)
-                and self._work_current_locked(w))
+                and (self._portal_work_lifetime_locked(w) if self._original_portal_only() else self._work_current_locked(w)))
 
     def _original_freefall(self):
         try:return self.visual is not None and self.visual.uses_original_freefall() is True
@@ -479,10 +479,23 @@ class IndependentRootOwner:
         try:return type(self.visual) is OfficialNativeDesktopCapability and self._original_freefall()
         except Exception:return False
 
+    def _original_portal_only(self):
+        try:return self._original_native() and self.visual.uses_original_portal_only() is True
+        except Exception:return False
+
+    def _portal_work_lifetime_locked(self,w):
+        # Actual original local/native owner: no business archive read to
+        # decide original Stop or duplicate the original action review.
+        return (w is not None and getattr(w.task,"native_only",False) is True
+            and self.work is w and self.active is w.job and self.host._local_reply is w.job.turn
+            and not w.job.turn.revoked and not w.revoked and not w.stop.is_set()
+            and delegation.native_lifetime_current(self.profile,w.task))
+
     def stop_original_freefall_task_locked(self,reply_id):
         w=self.work
         if (not self._original_freefall() or w is None or w.kind!="visual" or w.status!="running"
-                or self.host._local_reply is not w.job.turn or reply_id!=w.job.turn.id or not self._work_current_locked(w)):return False
+                or self.host._local_reply is not w.job.turn or reply_id!=w.job.turn.id
+                or not (self._portal_work_lifetime_locked(w) if self._original_portal_only() else self._work_current_locked(w))):return False
         if w.original_stop_requested:return True
         try:
             if self.visual.interrupt_task(self.profile,w.task) is not True:return False
@@ -496,8 +509,24 @@ class IndependentRootOwner:
         # desktop permission, not a grant supplied by renderer/model.
         # Native policy separately fences protected pixels and focus.
         # Risky or uncertain operations must ask the user before input.
-        from desktop.dsh_visual.desktop_policy import DesktopPolicySample
+        from desktop.dsh_visual.desktop_policy import DesktopPolicySample,canonical_pointer_command
         import re
+        if self._original_portal_only():
+            from desktop.dsh_visual.original_portal_policy import PortalObservation
+            # Actual original native adapter has already validated the source
+            # and action grammar. Do not impose the optional GNOME focus/mask,
+            # app catalogue, or a second model/user approval in this route.
+            native_action=(type(command) is str and (canonical_pointer_command(command) is not None
+                or command.partition(" ")[0] in ("press","type")))
+            with self.host.lock:
+                w=self.work
+                app_open=(type(command) is str and re.fullmatch(r'open "[A-Za-z0-9][A-Za-z0-9._-]*\.desktop"',command) is not None
+                    and w is not None and self.authorize_native_app_launch(app,task,w.job.intent,w.proposal))
+                return (app is self.profile and type(policy) is PortalObservation and policy.current() is True and (native_action or app_open)
+                    and self._portal_work_lifetime_locked(w) and w.task is task and w.kind=="visual"
+                    and w.proposal.origin is w.job.intent and w.proposal.kind=="visual"
+                    and not w.proposal.observe_only and not w.proposal.existing_focus_only
+                    and self.desktop_permission_state()["operation_active"] is True and current() is True)
         # This trusted callback is invoked only AFTER the actual native
         # policy.admit checked the current source, epoch, exact target and
         # mask/path pixels. A coordinate-only pointer can act on an unmasked

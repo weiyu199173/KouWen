@@ -354,14 +354,17 @@ class OfficialNativeDesktopCapability:
     RootProposal)` with `run`. No global current/latest task selection or
     capability invented by renderer data. Origin lives only for this Task.
     """
-    def __init__(self,app,link,*,executable,sha256,review_action,owner_current,confirm_once=_confirm_full_desktop_on_main,excluded=(),authorize_app_launch=None,remember_desktop=False):
+    def __init__(self,app,link,*,executable,sha256,review_action,owner_current,confirm_once=_confirm_full_desktop_on_main,excluded=(),authorize_app_launch=None,remember_desktop=False,original_portal_only=False):
         from .full_desktop import build_native_full_desktop
         from .product_desktop_consent import ProductDesktopConsent
         from .official_freefall_brain import OfficialFreefallVisionLink
         if type(link) not in (OfficialDesktopVisionLink,OfficialFreefallVisionLink) or not callable(review_action) or not callable(confirm_once) or not callable(owner_current):raise ValueError('trusted desktop root setup required')
         self.app,self.link=app,link;self._active=None;self._guard=threading.Lock();self._factory_lock=threading.Lock();self._owner_current=owner_current
         if authorize_app_launch is not None and not callable(authorize_app_launch):raise ValueError('trusted root app launch authorization required')
-        self._app_launch_configured=callable(authorize_app_launch)
+        if type(original_portal_only) is not bool or original_portal_only and type(link) is not OfficialFreefallVisionLink:
+            raise ValueError('explicit original Freefall Portal-only mode required')
+        self._portal_original=original_portal_only
+        self._app_launch_configured=callable(authorize_app_launch) and (not original_portal_only or callable(getattr(RegisteredDesktopApps,'submit_portal',None)))
         def app_catalog(expected_app,task,current):
             bound=self._active
             if bound is None or expected_app is not self.app or bound[0] is not task:return None
@@ -369,7 +372,11 @@ class OfficialNativeDesktopCapability:
             def allowed():
                 return (self._active is bound and current() is True and authorize_app_launch is not None
                     and authorize_app_launch(expected_app,task,intent,proposal) is True)
-            return RegisteredDesktopApps.from_gio(current=allowed,excluded=excluded,existing_only=getattr(proposal,'existing_focus_only',False) is True) if allowed() and getattr(proposal,'observe_only',False) is not True else None
+            if not allowed() or getattr(proposal,'observe_only',False) is True:return None
+            if original_portal_only:
+                if getattr(proposal,'existing_focus_only',False) is True:return None
+                return RegisteredDesktopApps.from_gio(current=allowed,original_portal=True)
+            return RegisteredDesktopApps.from_gio(current=allowed,excluded=excluded,existing_only=getattr(proposal,'existing_focus_only',False) is True)
         def ask_factory(expected_app,task,stop,current):
             bound=self._active
             if bound is None or expected_app is not self.app or bound[0] is not task:raise PermissionError('foreign desktop Task')
@@ -388,14 +395,14 @@ class OfficialNativeDesktopCapability:
             return (bound is not None and type(modal) is bool and type(code) is str and re.fullmatch(r'[0-9A-F]{6}',code) is not None
                     and bound[2]('desktop_policy_modal' if modal else 'desktop_policy',code) is True)
         configured=lambda:link.available() and self._owner_current() is True
-        self._product_consent=ProductDesktopConsent(configured)
+        self._product_consent=None if original_portal_only else ProductDesktopConsent(configured)
         from .portal_restore_profile import PortalRestoreProfile
         if type(remember_desktop) is not bool:raise ValueError('exact desktop persistence selection required')
         self._restore_profile=PortalRestoreProfile.create() if remember_desktop else None
         self._make_native=lambda:build_native_full_desktop(app,executable=executable,sha256=sha256,ask_factory=ask_factory,
-            review_action=review_action,confirm_once=confirm_once,show_policy_code=show_code,configured=configured,excluded=excluded,track_lease=True,app_catalog_factory=app_catalog if authorize_app_launch is not None else None,product_consent=self._product_consent,restore_profile=self._restore_profile)
+            review_action=review_action,confirm_once=confirm_once,show_policy_code=show_code,configured=configured,excluded=excluded,track_lease=True,app_catalog_factory=app_catalog if self._app_launch_configured else None,product_consent=self._product_consent,restore_profile=self._restore_profile,original_portal_only=original_portal_only)
         self.native=self._make_native()
-        self._app_helper_ready=self._probe_app_helper() if self._app_launch_configured else False
+        self._app_helper_ready=self._probe_app_helper() if self._app_launch_configured and not original_portal_only else False
     @staticmethod
     def _probe_app_helper():
         # Read-only actual pinned helper version probe on construction; never
@@ -418,7 +425,7 @@ class OfficialNativeDesktopCapability:
         if not self._app_launch_configured or not self.available():return False
         policy=getattr(self.native,'_policy',None)
         ready=(policy.app_launch_supported() is True if callable(getattr(policy,'app_launch_supported',None)) else self._app_helper_ready is True)
-        if not ready:return False
+        if not (ready or self._portal_original):return False
         try:
             from desktop.native.linux_window_portal_contract import _gi
             Gio,_=_gi()
@@ -438,6 +445,7 @@ class OfficialNativeDesktopCapability:
     def uses_original_freefall(self):
         from .official_freefall_brain import OfficialFreefallVisionLink
         return type(self.link) is OfficialFreefallVisionLink
+    def uses_original_portal_only(self):return self._portal_original and self.uses_original_freefall()
     def permission_state(self):return self.native.permission_state() if self.native is not None else {'permission_active':False,'operation_active':False,'stop_pending':False}
     def setup_diagnostic(self):return self.native.setup_diagnostic() if self.native is not None else {'stage':'idle','reason':'helper_unavailable','protocol':0}
     def result_diagnostic(self):
@@ -475,14 +483,14 @@ class OfficialNativeDesktopCapability:
 
     def original_voice_correction_status(self,task):
         return self.link.correction_status(task) if self.uses_original_freefall() else 'unconfirmed'
-    def product_consent_active(self):return self._product_consent.remembered()
+    def product_consent_active(self):return self._product_consent is not None and self._product_consent.remembered()
     def revoke_desktop_permission(self):
         # Explicit user withdrawal only; normal Root shutdown or task Stop
         # is distinct. The worker close also re-clears after a racing Start.
         if self._restore_profile is not None:self._restore_profile.forget()
         self.close()
     def close(self):
-        self._product_consent.revoke()
+        if self._product_consent is not None:self._product_consent.revoke()
         with self._factory_lock:native=self.native
         if native is not None:native.close()
         if self.uses_original_freefall():self.link.close()
@@ -526,10 +534,10 @@ def present_official_full_desktop(app,root_model,*,executable,sha256,review_acti
 
 
 def present_original_freefall_desktop(app,root_model,*,executable,sha256,review_action,owner_current,authorize_app_launch,
-                                        decider="local",confirm=None,on_event=None,excluded=(),remember_desktop=False):
+                                        decider="local",confirm=None,on_event=None,excluded=(),remember_desktop=False,original_portal_only=False):
     from .official_freefall_brain import OfficialFreefallVisionLink
     link=OfficialFreefallVisionLink(root_model,decider=decider,confirm=confirm,on_event=on_event)
     if not link.available() or not callable(owner_current):return None
     control=OfficialNativeDesktopCapability(app,link,executable=executable,sha256=sha256,review_action=review_action,
-        owner_current=owner_current,excluded=excluded,authorize_app_launch=authorize_app_launch,remember_desktop=remember_desktop)
+        owner_current=owner_current,excluded=excluded,authorize_app_launch=authorize_app_launch,remember_desktop=remember_desktop,original_portal_only=original_portal_only)
     return control if control.native is not None else None

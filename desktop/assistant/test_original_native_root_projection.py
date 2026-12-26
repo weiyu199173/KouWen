@@ -25,12 +25,42 @@ from desktop.voice.test_continuous import wait
 
 class OriginalNativeRootProjection(unittest.TestCase):
     def test_actual_original_literal_same_session_and_no_business_foreground_cas(self):
+        self._exercise(False)
+
+    def test_actual_original_portal_registered_open_then_native_same_session(self):
+        self._exercise(True)
+
+    def _exercise(self,portal):
         self.root=Path(self.enterContext(tempfile.TemporaryDirectory()));self.root.chmod(0o700)
         self.app=Assistant(self.root/'state.sqlite3');self.guard=QAPointerRelease(self.root)
         old=delegation.start(self.app,'fictional','fictional unrelated foreground')
         self.addCleanup(self.app._dsh_live_creator.close)
         with delegation._db(self.app) as (db,_,__):old_row=delegation._row(db)
-        cap,workers,consents,policy,_,actions=native_fixture.NativeDesktopTest.construct(self)
+        if portal:
+            from desktop.dsh_visual.test_original_portal_policy import construct,portal_peer
+            from desktop.dsh_visual.test_registered_app import Info
+            from desktop.dsh_visual.freefall_native import NativeFreefallWorker
+            import hashlib
+            from types import SimpleNamespace
+            cap,workers,stages,actions=construct(self,lambda *_:None)
+            consents=[]
+            # Actual registered-app resolver and durable receipt, with a
+            # fictional OS launch and inherited native producer. No real app.
+            registered=self.root/'fictional-viewer.desktop';registered.write_text('fictional registration');registered.chmod(0o600)
+            info=Info(registered);launched=self.root/'fictional-app-visible'
+            info.after=lambda:launched.touch()
+            Info.new=staticmethod(lambda ident:info if ident==info.id else None)
+            gio=SimpleNamespace(DesktopAppInfo=Info,AppInfo=SimpleNamespace(get_all=lambda:[info],get_default_for_type=lambda *_:info))
+            self.enterContext(patch('desktop.native.linux_window_portal_contract._gi',return_value=(gio,None)))
+            self.addCleanup(lambda:delattr(Info,'new'))
+            peer=self.root/'fictional-portal-only-worker'
+            script=portal_peer().replace('import sys,time,json','import sys,time,json,os').replace(
+                'r=bytes([color,100,120])*2000',f'r=bytes([(color+100)%255 if os.path.exists({str(launched)!r}) else color,100,120])*2000')
+            peer.write_text(script);digest=hashlib.sha256(peer.read_bytes()).hexdigest()
+            def factory():
+                worker=NativeFreefallWorker(peer,digest);workers.append(worker);return worker
+            cap._factory=factory
+        else:cap,workers,consents,policy,_,actions=native_fixture.NativeDesktopTest.construct(self)
         # The original upstream correctly refuses scripted fake: planners in
         # full Drive. Use the actual unmodified DeepSeek streaming provider
         # against this fictional numeric loopback endpoint instead.
@@ -45,7 +75,7 @@ class OriginalNativeRootProjection(unittest.TestCase):
                 self.send_response(200);self.send_header('Content-Type','text/event-stream');self.end_headers()
                 def send(content,finish=None):
                     self.wfile.write(('data: '+json.dumps({'choices':[{'delta':{'content':content},'finish_reason':finish}]})+'\n\n').encode());self.wfile.flush()
-                send('scroll 500 500 0 -120\n')
+                send('open "browser"\n' if portal else 'scroll 500 500 0 -120\n')
                 end=time.monotonic()+4
                 while time.monotonic()<end and not cap.result_diagnostic()['submitted']:time.sleep(.01)
                 send('done "fictional complete"\n','stop')
@@ -81,12 +111,14 @@ class OriginalNativeRootProjection(unittest.TestCase):
         actual.provider=Provider()
         def build(app,**kw):
             self.assertIs(app,self.app);cap._ask_factory=kw['ask_factory'];cap._configured=kw['configured'];cap._track_lease=True
+            if portal:cap._app_catalog_factory=kw['app_catalog_factory'];self.assertTrue(kw['original_portal_only'])
             cap._review=lambda a,t,c,p,current:(actions.append(c) is None and kw['review_action'](a,t,c,p,current))
             return cap
         with patch('desktop.dsh_visual.full_desktop.build_native_full_desktop',side_effect=build):
             visual=OfficialNativeDesktopCapability(self.app,actual,executable=self.root/'fictional-native-peer',sha256='x',
                 review_action=lambda app,t,c,p,current:h._independent_root.review_native_action(app,t,c,p,current),
-                owner_current=lambda:h._independent_root is None or h._independent_root._owner_current())
+                owner_current=lambda:h._independent_root is None or h._independent_root._owner_current(),original_portal_only=portal,
+                authorize_app_launch=(lambda a,t,i,p:h._independent_root.authorize_native_app_launch(a,t,i,p)) if portal else None)
         self.addCleanup(visual.close);self.addCleanup(lambda:visual.join(5))
         self.assertTrue(h.bind_independent_root(m,authorized=lambda:True,authorize_dsh=lambda *_:True,share_recent=True,share_task=True,visual=visual))
         original=FreefallSession.task
@@ -103,7 +135,11 @@ class OriginalNativeRootProjection(unittest.TestCase):
             self.assertTrue(h.command(dict(kind='text',text=literal)))
             self.assertTrue(wait(lambda:h._local_reply is None and h.phase in ('done','error'),10))
             first=h._independent_root.work
-            self.assertEqual(first.status,'needs_user_verification',(h.detail,visual.setup_diagnostic()))
+            self.assertEqual(first.status,'needs_user_verification',(h.detail,visual.setup_diagnostic(),cap.result_diagnostic()))
+            if portal:
+                self.assertEqual(info.calls,[([],None)])
+                self.assertEqual(cap.result_diagnostic()['submitted_route'],'registered_launch')
+                self.assertEqual(cap.result_diagnostic()['app_focus'],'unknown') # no fabricated Shell focus proof
             self.assertTrue(first.task.native_only)
             self.assertEqual(bindings[0],(literal,'different derived routing phrase'))
             self.assertEqual(inputs[0][1],literal)
@@ -114,7 +150,12 @@ class OriginalNativeRootProjection(unittest.TestCase):
             self.assertNotEqual(first.task.task_id,second.task.task_id)
             self.assertEqual(inputs[1][1],'scroll up')
             self.assertEqual(inputs[0][0],inputs[1][0])
-        self.assertEqual(workers,[1]);self.assertEqual(consents,[1]);self.assertEqual(len(actions),2)
+        if portal:
+            self.assertEqual(len(workers),1);self.assertEqual(consents,[])
+            self.assertEqual(actions[0],'open "fictional-viewer.desktop"')
+            self.assertEqual(info.calls,[([],None)])
+        else:self.assertEqual(workers,[1]);self.assertEqual(consents,[1])
+        self.assertEqual(len(actions),2)
         self.assertEqual(len(m.inputs),1);self.assertEqual(len(requests),1)
         with delegation._db(self.app) as (db,_,__):
             self.assertEqual(delegation._row(db),old_row)

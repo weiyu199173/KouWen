@@ -140,3 +140,44 @@ class OriginalAppTaskTests(NativeDesktopTest):
         result,prompts,reviewed,calls,rows=self._app_task(mode='old_helper')
         self.assertNotIn('available_apps',prompts[0][0]);self.assertEqual(calls,[])
         self.assertEqual(rows,[]);self.assertEqual(self.activations,[])
+
+
+class PortalRegisteredAppTests(unittest.TestCase):
+    setUp=NativeDesktopTest.setUp
+
+    def _fixture(self):
+        from .freefall_native import NativeFrame
+        from desktop.assistant import visual_progress
+        p=self.root/'fictional-app.desktop';p.write_text('fictional registered application');p.chmod(0o600)
+        info=Info(p);task=delegation.start(self.app,'fictional','fictional app operation')
+        record,withdrawn,gate=visual_progress.begin_linked(self.app,task)
+        current=lambda:delegation.current(self.app,task) and not withdrawn()
+        catalog=RegisteredDesktopApps([info],lambda ident:info if ident==info.id else None,current=current,
+            original_portal=True,default_app=lambda role:info if role=='webbrowser' else None)
+        frame=NativeFrame(17,1,time.monotonic_ns(),(0,0,50,40),50,40,bytes([22,33,44])*2000)
+        return p,info,task,catalog,frame,gate,current
+
+    def test_actual_default_role_and_registered_id_never_command_or_inventory(self):
+        _,info,task,apps,frame,gate,current=self._fixture()
+        self.assertEqual(apps.resolve_original('browser'),info.id)
+        self.assertEqual(apps.resolve_original(info.name),info.id)
+        self.assertEqual(apps.choices(),())
+        for value in ('/bin/sh','https://example.invalid','fictional missing app'):
+            self.assertIsNone(apps.resolve_original(value))
+        effect=apps.submit_portal(frame,'open "'+info.id+'"',review=lambda _:True,current=current,effect_gate=gate)
+        self.assertEqual(effect.state,'submitted');self.assertGreater(effect.after_pts_ns,frame.pts_ns)
+        self.assertEqual(info.calls,[([],None)])
+        with sqlite3.connect(self.app.path) as db:
+            self.assertEqual(db.execute('SELECT state,goal_verified FROM visual_input_receipt WHERE task_id=?',(task.task_id,)).fetchall(),[('submitted',0)])
+
+    def test_changed_registration_not_sent(self):
+        p,info,task,apps,frame,gate,current=self._fixture();p.write_text('changed registration')
+        effect=apps.submit_portal(frame,'open "'+info.id+'"',review=lambda _:True,current=current,effect_gate=gate)
+        self.assertEqual(effect.state,'not_sent');self.assertEqual(info.calls,[])
+
+    def test_possible_gio_effect_unknown_not_replayed(self):
+        _,info,task,apps,frame,gate,current=self._fixture();info.result=False
+        effect=apps.submit_portal(frame,'open "'+info.id+'"',review=lambda _:True,current=current,effect_gate=gate)
+        self.assertEqual(effect.state,'unknown');self.assertEqual(info.calls,[([],None)])
+        with sqlite3.connect(self.app.path) as db:
+            self.assertEqual(db.execute('SELECT state,goal_verified FROM visual_input_receipt WHERE task_id=?',(task.task_id,)).fetchall(),[('unknown',0)])

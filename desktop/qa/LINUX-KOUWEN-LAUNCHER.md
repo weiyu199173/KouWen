@@ -19,10 +19,13 @@
   --enable-computer-control --remember-desktop-permission \
   --original-freefall-source /absolute/locked/a85/source \
   --original-freefall-deps /absolute/locked/runtime \
+  --original-freefall-desktop-policy portal-original \
   --desktop-worker /absolute/verified/native/worker \
   --desktop-worker-sha256 <exact-worker-sha256> \
   --enable-ordinary-voice
 ```
+
+电脑视图必须明确选择。`portal-original` 使用原 Freefall 的真实系统完整屏幕共享：该屏幕可能含敏感窗口，画面会发送至已配置模型；不再叠加旧 GNOME 产品许可或遮挡。系统真实初次同意、真实恢复、原停止机制仍有效，启动时不开屏。若用户选择旧可选 GNOME 遮挡保护，改用 `gnome-protected`；更新不会默默改变共享范围。原额外 GNOME 注册应用及绘图能力不是普通键鼠操作的前置条件。
 
 可沿用上一次批准的原有普通预设、已有工作区、记忆、查询、长期任务、原朗读、原提前转写、Three.js 外观和点击区域等参数；不要把旧一次性释放记录或固定提交参数持久化。没有明确选择记住桌面许可时，去掉 `--remember-desktop-permission`；启动参数不代替本机实际屏幕/键鼠或麦克风许可。
 

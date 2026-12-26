@@ -17,8 +17,9 @@ from PIL import Image
 
 from .desktop_policy import GnomeDesktopProtection, DesktopPolicySample, review_frame_reason, canonical_pointer_command, _same, _regions_reason
 from .freefall_native import NativeEffect, NativeFrame, NativeUnavailable
+from .original_portal_policy import OriginalPortalPolicy,PortalObservation,portal_regions
 from .full_desktop import DesktopDecision
-from .registered_app import is_app_open, valid_app_choices
+from .registered_app import is_app_open, valid_app_choices, RegisteredDesktopApps
 from desktop.assistant.freefall_brain import FreefallProtocolFailure,FreefallRetired,_PROTOCOL_FAILURES
 
 # Bound only the retained protected frame bytes, not the task or its actions.
@@ -93,7 +94,7 @@ class _Witness:
     width: int
     height: int
     png: bytes
-    policy: DesktopPolicySample
+    policy: DesktopPolicySample | PortalObservation
 
     def frame(self):
         with Image.open(BytesIO(self.png)) as image:
@@ -197,7 +198,7 @@ class FreefallDesktopAsk:
         self._pending=None;self._effect=None;self._commands=deque();self._seen=set()
         self._tasks={};self._say='';self._terminal=False;self._resting=False
         self._processed=0;self._drawing=None;self._failure='original_provider_unknown'
-        self._review_policy=None;self._pending_review=None
+        self._review_policy=None;self._pending_review=None;self._registered_apps=None
 
     def _live(self):
         return not self._closed and not self.stop.is_set() and _true(self._transport_current)
@@ -221,11 +222,18 @@ class FreefallDesktopAsk:
     def attach_native_review(self,policy):
         # Exact existing trusted native Shell owner only. Other fixture/
         # backend types keep the original two-stage behavior unchanged.
-        if type(policy) is GnomeDesktopProtection:self._review_policy=policy
+        if type(policy) in (GnomeDesktopProtection,OriginalPortalPolicy):self._review_policy=policy
+
+    def attach_registered_apps(self,apps):
+        # Only the actual app catalogue of this authorized Portal run. The
+        # original free-form open name is resolved locally, not a shell line.
+        if (type(self._review_policy) is OriginalPortalPolicy and type(apps) is RegisteredDesktopApps
+                and getattr(apps,'original_portal',False) is True
+                and callable(getattr(apps,'resolve_original',None))):self._registered_apps=apps
 
     def native_review(self,old,new,command,post,policy):
         if self._review_policy is None:return None
-        if policy is not self._review_policy or type(policy) is not GnomeDesktopProtection:return False
+        if policy is not self._review_policy or type(policy) not in (GnomeDesktopProtection,OriginalPortalPolicy):return False
         policy._review_reason='review_frame_unavailable'
         if not self._physical_live() or policy.withdrawn():
             policy._review_reason='owner_changed';return False
@@ -245,7 +253,7 @@ class FreefallDesktopAsk:
         # Only the actual original native owner's same active GNOME peer may
         # supply a renderer. Missing v7 support never advertises draw.
         from .freefall_draw_adapter import GnomeFreefallDrawing
-        if self._drawing is None and self._live():self._drawing=GnomeFreefallDrawing.open(policy,self._live)
+        if type(policy) is GnomeDesktopProtection and self._drawing is None and self._live():self._drawing=GnomeFreefallDrawing.open(policy,self._live)
     def drawing_feature(self,event,metadata):
         return self._drawing is not None and self._drawing.feature_current(event,metadata) is True
     def request_stop(self,scope='user-input'):
@@ -261,7 +269,11 @@ class FreefallDesktopAsk:
     def native_observation(self,frame,post):
         self._failure='original_observation_identity'
         # Called only inside the actual owning NativeDesktopCapability thread.
-        if type(frame) is not NativeFrame or type(post) is not DesktopPolicySample or not self._live():
+        portal=(type(post) is PortalObservation and type(self._review_policy) is OriginalPortalPolicy
+                and post._policy is self._review_policy and post.current()
+                and (post.serial,post.ordinal,post.pts_ns,post.width,post.height)==
+                    (frame.serial,frame.ordinal,frame.pts_ns,frame.width,frame.height)) if type(frame) is NativeFrame else False
+        if type(frame) is not NativeFrame or not (type(post) is DesktopPolicySample or portal) or not self._live():
             if not self._live():self.request_stop()
             raise NativeUnavailable('native observation owner retired')
         if tuple(frame.geometry)!=post.monitor or frame.pts_ns>post.sampled_ns or frame.ordinal<=self._last_ordinal:
@@ -407,18 +419,31 @@ class FreefallDesktopAsk:
             if not self._live():raise NativeUnavailable('desktop scope withdrawn')
             self.session.command_result(cmd_id,'noop',at=self._ts(time.monotonic_ns()))
             return None
-        action=_native_line(parsed,choices)
+        if verb=='open' and self._registered_apps is not None:
+            identity=self._registered_apps.resolve_original(parsed['args'].get('text'))
+            action='open "'+identity+'"' if type(identity) is str and _DESKTOP_ID.fullmatch(identity) else None
+        else:action=_native_line(parsed,choices)
         if not action or self.observe_only or self.existing_focus_only and not is_app_open(action):
             self._reject(cmd_id,'bad_command',witness);return None
         self._failure='original_command_review'
         self._pending_review=None
         if is_app_open(action):
-            safe=_same(old.policy,witness.policy)
+            if type(self._review_policy) is OriginalPortalPolicy:
+                safe=(type(old.policy) is PortalObservation and type(witness.policy) is PortalObservation
+                      and old.policy._policy is witness.policy._policy is self._review_policy
+                      and old.policy.current() and witness.policy.current()
+                      and (old.serial,old.geometry,old.width,old.height)==
+                          (witness.serial,witness.geometry,witness.width,witness.height))
+            else:safe=_same(old.policy,witness.policy)
         elif self._review_policy is not None:
             # Still refuse targets which were never admitted by the original
             # protected observation; defer pixel comparison to the actual
             # write-review candidate, keeping this exact original witness.
-            safe=_regions_reason(action,old,old.policy)[0] is not None
+            if type(self._review_policy) is OriginalPortalPolicy:
+                safe=(type(old.policy) is PortalObservation and type(witness.policy) is PortalObservation
+                      and old.policy._policy is self._review_policy and witness.policy.current()
+                      and portal_regions(action,old)[0] is not None)
+            else:safe=_regions_reason(action,old,old.policy)[0] is not None
             if safe:self._pending_review=(old,witness)
         else:
             safe=review_frame_reason(old.frame(),witness.frame(),action,old.policy,witness.policy)=='none'
@@ -543,7 +568,7 @@ class FreefallDesktopAsk:
             if self._drawing is not None:
                 self._drawing.close(keep=native_known is True and self._terminal and not self.stop.is_set())
             self._closed=True
-            self._frames.clear(); self._frame_bytes=0;self._pending_review=None;self._review_policy=None
+            self._frames.clear(); self._frame_bytes=0;self._pending_review=None;self._review_policy=None;self._registered_apps=None
             self._commands.clear(); self._pending=self._effect=self._new=None
             detach=getattr(self.session,'finish_native_task',None)
             if callable(detach):detach(native_known=native_known)

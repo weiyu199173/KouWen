@@ -488,6 +488,8 @@ def main():
         help="Explicit verified original a85 Freefall source checkout for the first original Brain/Drive capability")
     p.add_argument("--original-freefall-deps",type=Path,
         help="Official original hash-locked Linux runtime dependency directory")
+    p.add_argument("--original-freefall-desktop-policy",choices=("portal-original","gnome-protected"),
+        help="Explicit original Freefall view: portal-original sends the full OS-shared screen, possibly including sensitive windows, to the already configured model; no extra Shell permission or masking. gnome-protected is the previous optional protective view. The real OS grant and original Stop always govern; no capture at launch.")
     p.add_argument("--original-freefall-decider",choices=("local","structured:deepseek:deepseek-flash"),default="local",
         help="Original Freefall decider for the explicitly selected configured DeepSeek ordinary route")
     p.add_argument("--desktop-worker",type=Path,help="Exact verified Freefall native worker ELF")
@@ -516,6 +518,10 @@ def main():
     if args.confirmed_independent_root and (not args.confirmed_ordinary_chat or args.existing_memory_state is None):
         return _startup_refused("独立叩问需要本人明确选择普通入口和同一个现有私有档案，不新建第二档案。")
     original_freefall=args.original_freefall_source is not None or args.original_freefall_deps is not None
+    if (original_freefall and args.original_freefall_desktop_policy is None
+            or not original_freefall and args.original_freefall_desktop_policy is not None):
+        return _startup_refused("原Freefall需明确选定电脑视图：portal-original（真实系统共享的完整屏幕，可能含敏感内容，发送给已配置模型）或 gnome-protected（原可选遮挡保护）。未打开屏幕或改变原共享范围。")
+    original_portal_only=original_freefall and args.original_freefall_desktop_policy=="portal-original"
     if args.remember_desktop_permission and (not original_freefall or not args.enable_computer_control or not args.confirmed_ordinary_chat or args.verify_local_assets):
         return _startup_refused("记住电脑权限仅适用于本人明确选择的原Freefall普通桌面入口；系统保留实际授权决定。")
     if args.original_freefall_early!="auto" and (not original_freefall or not args.enable_ordinary_voice):
@@ -731,7 +737,7 @@ def main():
                                 official_visual=OfficialFreefallVisionLink(root_model,decider=args.original_freefall_decider)
                                 factory=present_original_freefall_desktop
                                 extra=dict(decider=args.original_freefall_decider,confirm=confirm_original_freefall_on_main,
-                                    remember_desktop=args.remember_desktop_permission,
+                                    remember_desktop=args.remember_desktop_permission,original_portal_only=original_portal_only,
                                     on_event=lambda app,task,event,current:core._independent_root is not None and
                                         core._independent_root.original_freefall_event(app,task,event,current))
                             else:
@@ -747,7 +753,9 @@ def main():
                             print(json.dumps({"officialVisualProviderReady":official_visual.available(),
                                 "screenOpened":False,"inputOpened":False},separators=(",",":")),flush=True)
                         except Exception:visual=None
-                        print(json.dumps({"independentVisualConfigured":visual is not None,"screenOpened":False,"inputOpened":False},separators=(",",":")),flush=True)
+                        print(json.dumps({"independentVisualConfigured":visual is not None,
+                            "originalFreefallDesktopPolicy":args.original_freefall_desktop_policy if original_freefall else None,
+                            "screenOpened":False,"inputOpened":False},separators=(",",":")),flush=True)
                     if args.confirmed_independent_web:
                         print(json.dumps({"independentWebConfigured":root_model.web_available(),"webOpened":False},separators=(",",":")),flush=True)
                     if not core.bind_independent_root(root_model,authorized=selected.current,
