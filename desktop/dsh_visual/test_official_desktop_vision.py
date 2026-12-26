@@ -1,0 +1,105 @@
+"""Full desktop official recipient seam: actual RootIntent/Task/serializer,
+private signed fixture peer and Python→actual Node validator. No real API or
+user desktop. AF_UNIX fixture replacement is explicit, not physical evidence.
+"""
+import hashlib,io,json,os,shutil,subprocess,tempfile,threading,time,unittest
+from pathlib import Path
+from unittest.mock import patch
+from PIL import Image
+from desktop.assistant import Assistant,delegation
+from desktop.assistant.official_desktop_link import _json,_mac
+from desktop.assistant.official_ordinary_link import OfficialOrdinaryLink
+from desktop.assistant.official_root_model import OfficialRootModelLink
+from desktop.assistant.root_intent import RootIntent
+from .official_desktop_vision import OfficialDesktopVisionLink,_body,_digest,_decision,_DOMAIN,_KIND
+from .freefall_native import NativeUnavailable
+
+
+def image(color='blue',size=(1920,1080)):
+    out=io.BytesIO();Image.new('RGB',size,color).save(out,'PNG');return out.getvalue()
+
+
+class OfficialDesktopVision(unittest.TestCase):
+    def test_actual_python_body_and_node_validator_full_resolution_and_many_ordinals(self):
+        if not shutil.which('node'):self.skipTest('Node unavailable')
+        png=image();facts=dict(width=1920,height=1080,ordinal=37,after_action=True)
+        history=({'state':'readback_verified','command':'press ctrl+tab'},{'state':'submitted','command':'click 123 456'})
+        payload=_body('fictional actual task',png,facts,history).decode();secret='a'*64
+        fields=dict(kind=_KIND,nonce='b'*64,requestId='c'*24,taskId='d'*32,revision=1,rootRequestId='e'*24,inputHash='f'*64,goalHash=_digest('fictional actual task'),ordinal=12,frameOrdinal=37,bodyHash=_digest(payload))
+        fields['mac']=_mac(secret,[_DOMAIN+'-grant-v1',*fields.values()])
+        root=Path(__file__).resolve().parents[2];module=(root/'packages/dsh-ordinary/root-desktop-visual-carrier.mjs').as_uri()
+        script=f'''import {{verifyDesktopVisualGrant,verifyDesktopVisionBody,checkedDesktopModelDecision}} from {json.dumps(module)};
+import fs from 'node:fs';const x=JSON.parse(fs.readFileSync(0,'utf8'));
+const g=verifyDesktopVisualGrant(x.grant,x.secret);const w=g&&verifyDesktopVisionBody(x.body,g);
+if(!w||w.frameOrdinal!==37||!w.frameHash)process.exit(2);
+if(verifyDesktopVisualGrant({{...x.grant,taskId:'1'.repeat(32)}},x.secret))process.exit(3);
+if(verifyDesktopVisionBody(x.body+' ',g))process.exit(4);
+const result={{choices:[{{finish_reason:'stop',message:{{role:'assistant',content:JSON.stringify({{kind:'action',previous:'verified',command:'drag 11 12 71 81',summary:''}})}}}}]}};
+if(!checkedDesktopModelDecision(JSON.stringify(result)))process.exit(5);
+process.stdout.write('exact full desktop wire accepted');'''
+        r=subprocess.run(['node','--input-type=module','-e',script],input=_json({'grant':fields,'secret':secret,'body':payload}),stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True)
+        self.assertEqual(r.stdout,b'exact full desktop wire accepted')
+        with self.assertRaises(NativeUnavailable):_body('fictional',png,dict(facts,width=1280),history)
+
+    def setUp(self):
+        self.root=Path(self.enterContext(tempfile.TemporaryDirectory())).resolve();self.secret='a'*64
+        self.ordinary=OfficialOrdinaryLink(self.root,self.secret,object(),fixture=True)
+        self.addCleanup(self.ordinary.close);self.model=OfficialRootModelLink(self.ordinary);self.link=OfficialDesktopVisionLink(self.model)
+        def ready(name,fields):
+            p=self.root/(name+'-ready.json');p.write_bytes(_json(fields));p.chmod(0o600)
+        ready('root-model',{'kind':'root-model-ready','proof':_mac(self.secret,['kouwen-root-model-ready-v1',self.root.name])})
+        ready(_KIND,{'kind':_KIND+'-ready','configured':True,'proof':_mac(self.secret,[_DOMAIN+'-ready-v1',self.root.name,True])})
+        self.app=Assistant(self.root/'state.sqlite3');self.intent=RootIntent('2'*24,'fictional task request',visual=True)
+        self.prop=self.intent.parse('{"kind":"visual","goal":"fictional multi-app task"}');self.task=delegation.start(self.app,'fictional',self.prop.goal)
+        self.addCleanup(delegation.revoke,self.app,self.task);self.peers=[];self.staged=[];self.posts=[];self.bad=False
+        outer=self
+        class Peer:
+            def __init__(self,g):
+                self.g=g;self.q=[];self.closed=False;self.fields=[v for k,v in g.items() if k!='mac']
+                outer.assertEqual(g['mac'],_mac(outer.secret,[_DOMAIN+'-grant-v1',*self.fields]))
+                self.push(dict(kind=_KIND+'-local-ready',nonce=g['nonce'],requestId=g['requestId'],proof=_mac(outer.secret,[_DOMAIN+'-local-ready-v1',*self.fields])))
+            def push(self,d):self.q.append(_json(d)+b'\n')
+            def recv(self,n):return self.q.pop(0)
+            def settimeout(self,*_):pass
+            def sendall(self,data):
+                v=json.loads(data);g=self.g
+                if v['kind']==_KIND+'-body':
+                    outer.assertEqual(_digest(v['payloadJson']),g['bodyHash']);b=json.loads(v['payloadJson']);outer.assertEqual(b['model'],'deepseek-flash')
+                    f=json.loads(b['messages'][1]['content'][0]['text']);outer.assertEqual((f['width'],f['height']),(1920,1080));outer.staged.append((g['ordinal'],g['frameOrdinal']))
+                    ns=str(time.monotonic_ns());self.push(dict(kind=_KIND+'-task-ready',nonce=g['nonce'],requestId=g['requestId'],clockNs=ns,proof=_mac(outer.secret,[_DOMAIN+'-task-ready-v1',*self.fields,ns])))
+                else:
+                    outer.assertEqual(v['kind'],_KIND+'-send');outer.assertNotIn('payloadJson',v);outer.assertGreater(int(v['deadlineNs']),time.monotonic_ns());outer.posts.append(g['ordinal'])
+                    outer.assertEqual(v['proof'],_mac(outer.secret,[_DOMAIN+'-send-v1',g['nonce'],g['requestId'],g['bodyHash'],v['deadlineNs']]))
+                    commands=['click 100 100','press ctrl+tab','scroll 140 160 0 120','drag 10 20 30 40']
+                    idx=len(outer.posts)-1
+                    decision=dict(kind='action' if idx<len(commands) else 'done',previous='none' if not idx else 'verified',command=commands[idx] if idx<len(commands) else '',summary='fictional result')
+                    body=json.dumps({'choices':[{'finish_reason':'stop','message':{'role':'assistant','content':json.dumps(decision)}}]})
+                    proof=_mac(outer.secret,[_DOMAIN+'-result-v1',g['nonce'],g['requestId'],_digest(body)]) if not outer.bad else '0'*64
+                    self.push(dict(kind=_KIND+'-result',nonce=g['nonce'],requestId=g['requestId'],bodyJson=body,proof=proof))
+            def shutdown(self,*_):self.closed=True
+            def close(self):self.closed=True
+        class Listener:
+            def bind(self,path):Path(path).touch()
+            def listen(self,*_):pass
+            def settimeout(self,*_):pass
+            def accept(self):
+                peer=Peer(json.loads((outer.root/(_KIND+'-grant.json')).read_text()));outer.peers.append(peer);return peer,None
+            def close(self):pass
+        self.enterContext(patch.object(self.ordinary,'available',return_value=True))
+        self.enterContext(patch.object(self.ordinary,'_same_peer',side_effect=lambda p:p in self.peers and not p.closed))
+        self.enterContext(patch('desktop.dsh_visual.official_desktop_vision.socket.socket',side_effect=lambda *_:Listener()))
+    def ask(self):return self.link.bind(self.app,self.task,(self.intent,self.prop)).start(threading.Event(),lambda:delegation.current(self.app,self.task))
+    def test_original_root_signed_actual_python_transport_does_not_cap_two_or_reject_same_pixels(self):
+        ask=self.ask();png=image();history=[]
+        for idx,ordinal in enumerate((8,19,30,41,52)):
+            d=ask(png,dict(width=1920,height=1080,ordinal=ordinal,after_action=bool(idx)),tuple(history))
+            if idx:self.assertEqual(d.previous,'verified');history[-1]['state']='readback_verified'
+            if d.kind=='action':history.append({'state':'submitted','command':d.command})
+        self.assertEqual(d.kind,'done');self.assertEqual(self.posts,[1,2,3,4,5]);self.assertEqual(self.staged,[(1,8),(2,19),(3,30),(4,41),(5,52)])
+        with self.assertRaises(NativeUnavailable):ask(png,dict(width=1920,height=1080,ordinal=55,after_action=False),())
+        self.assertFalse((self.root/(_KIND+'-sock')).exists());self.assertFalse((self.root/(_KIND+'-grant.json')).exists());self.assertFalse((self.root/(_KIND+'.sock')).exists())
+    def test_unknown_result_or_replayed_frame_never_resends(self):
+        ask=self.ask();png=image();self.bad=True
+        with self.assertRaises(NativeUnavailable):ask(png,dict(width=1920,height=1080,ordinal=12,after_action=False),())
+        with self.assertRaises(NativeUnavailable):ask(png,dict(width=1920,height=1080,ordinal=13,after_action=False),())
+        self.assertEqual(self.posts,[1]);self.assertFalse((self.root/(_KIND+'-grant.json')).exists())
