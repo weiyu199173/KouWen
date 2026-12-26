@@ -95,6 +95,10 @@ class OriginalPortalPolicy:
 
     def close(self):
         self._closed.set()
+        try:
+            from .freefall_draw_adapter import PortalFreefallDrawing
+            PortalFreefallDrawing.close_permission(self)
+        except Exception:pass  # Optional presentation cannot falsify actual native release.
         return True  # no Shell connection or physical input to release here
 
     def witness_current(self,witness):

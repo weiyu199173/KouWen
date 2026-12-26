@@ -198,7 +198,7 @@ class FreefallDesktopAsk:
         self._pending=None;self._effect=None;self._commands=deque();self._seen=set()
         self._tasks={};self._say='';self._terminal=False;self._resting=False
         self._processed=0;self._drawing=None;self._failure='original_provider_unknown'
-        self._review_policy=None;self._pending_review=None;self._registered_apps=None
+        self._review_policy=None;self._pending_review=None;self._portal_draw_checked=False;self._registered_apps=None
 
     def _live(self):
         return not self._closed and not self.stop.is_set() and _true(self._transport_current)
@@ -278,6 +278,12 @@ class FreefallDesktopAsk:
             raise NativeUnavailable('native observation owner retired')
         if tuple(frame.geometry)!=post.monitor or frame.pts_ns>post.sampled_ns or frame.ordinal<=self._last_ordinal:
             raise NativeUnavailable('native observation identity changed')
+        # Try the optional presentation capability only once, using the first
+        # exact actual Portal witness. Its absence never blocks ordinary input.
+        if portal and not self._portal_draw_checked and not self._started:
+            self._portal_draw_checked=True
+            from .freefall_draw_adapter import PortalFreefallDrawing
+            self._drawing=PortalFreefallDrawing.open(self._review_policy,post,self._physical_live)
         # Never retain the unredacted frame in this carrier.
         self._new=(frame.serial,frame.ordinal,frame.pts_ns,frame.geometry,frame.width,frame.height,post)
         self._failure='original_provider_unknown'

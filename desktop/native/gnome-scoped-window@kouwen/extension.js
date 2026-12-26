@@ -13,6 +13,7 @@ import * as Dialog from 'resource:///org/gnome/shell/ui/dialog.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import { ScopedWindow, captureActor } from './scoped.mjs';
 import { ShellDrawing } from './freefall-drawing-shell.js';
+import { PortalDrawingOwner, APP_ID } from './portal-drawing-owner.mjs';
 import { DesktopMaskScope, validDesktopConsent, desktopConsentText, protectedWindow, protectedRegisteredApp } from './desktop-policy.mjs';
 
 const DEST='org.kouwen.ScopedWindow1';
@@ -20,6 +21,10 @@ const PATH='/org/kouwen/ScopedWindow1';
 const IFACE=`<node><interface name="${DEST}">
 <method name="GetVersion"><arg type="u" direction="out"/></method>
 <method name="GetDesktopPolicyVersion"><arg type="u" direction="out"/></method>
+<method name="GetPortalDrawingVersion"><arg type="u" direction="out"/></method>
+<method name="PortalDrawBegin"><arg type="s" direction="in"/><arg type="ai" direction="in"/><arg type="au" direction="in"/><arg type="b" direction="out"/><arg type="t" direction="out"/></method>
+<method name="PortalDrawSubmit"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
+<method name="PortalDrawFinish"><arg type="s" direction="in"/><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
 <method name="GetDrawingVersion"><arg type="u" direction="out"/></method>
 <method name="DesktopDrawBegin"><arg type="s" direction="in"/><arg type="t" direction="in"/><arg type="b" direction="out"/></method>
 <method name="DesktopDrawSubmit"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
@@ -84,7 +89,11 @@ export default class KouWenScopedWindow extends Extension {
     if(major!==46||!Meta.is_wayland_compositor())throw Error('unsupported GNOME');
     if(this.scope?.busy)throw Error('previous capture still ending');
     Gio._promisify(Shell.Screenshot,'composite_to_stream');
-    this.desktopConsent=null;this.drawing=null;
+    this.desktopConsent=null;this.drawing=null;this.portalDrawing=null;
+    this.portalDrawingOwner=new PortalDrawingOwner({identify:peer=>this._portalDrawIdentity(peer),
+      monitors:()=>Array.from({length:global.display.get_n_monitors()},(_,i)=>{const m=global.display.get_monitor_geometry(i);return [m.x,m.y,m.width,m.height];}),
+      allowed:()=>Meta.is_wayland_compositor()&&!Main.sessionMode.isLocked&&!Main.sessionMode.isGreeter});
+    this.portalDrawMonitorSignal=Main.layoutManager.connect('monitors-changed',()=>this._dropPortalDrawing());
     this.scope=new ScopedWindow(()=>GLib.get_monotonic_time(),sample);
     this.desktop=new DesktopMaskScope(()=>GLib.get_monotonic_time(),()=>this._desktopSample(),()=>{
       this.desktopAppPending=null;this._dropDrawing();
@@ -118,29 +127,30 @@ export default class KouWenScopedWindow extends Extension {
       }
       this.selected=null;this._label();
     });
-    this.stopItem.connect('activate',()=>{this.scope.retire();this.desktop.retire();this._unwatchDesktopGeometry();this._label();});
+    this.stopItem.connect('activate',()=>{this._dropPortalDrawing();this.scope.retire();this.desktop.retire();this._unwatchDesktopGeometry();this._label();});
     Main.panel.addToStatusArea('kouwen-scoped-window',this.panel);
     this.focusSignal=global.display.connect('notify::focus-window',()=>{
       this.scope.current();this.desktop.bump();this._label();
     });
     this.modeSignal=Main.sessionMode.connect('updated',()=>{
-      this.scope.current();if(Main.sessionMode.isLocked||Main.sessionMode.isGreeter){this.desktop.retire();this._unwatchDesktopGeometry();}else this.desktop.bump();this._label();
+      this.scope.current();if(Main.sessionMode.isLocked||Main.sessionMode.isGreeter){this._dropPortalDrawing();this.desktop.retire();this._unwatchDesktopGeometry();}else this.desktop.bump();this._label();
     });
     this.impl=Gio.DBusExportedObject.wrapJSObject(IFACE,this);
     this.impl.export(Gio.DBus.session,PATH);
     // Never replace an existing bus owner; client independently verifies the
     // same unique name as the actual system GNOME Shell process.
     this.name=Gio.bus_own_name_on_connection(Gio.DBus.session,DEST,Gio.BusNameOwnerFlags.NONE,
-      null,()=>{this.scope?.retire();this.desktop?.retire();this._unwatchDesktopGeometry();this._label();});
+      null,()=>{this._dropPortalDrawing();this.scope?.retire();this.desktop?.retire();this._unwatchDesktopGeometry();this._label();});
     this._label();
   }
   _label() {
     if(!this.panel)return;
-    if(this.drawingClearItem)this.drawingClearItem.visible=Boolean(this.drawing?.layer?.store?.items?.length);
+    if(this.drawingClearItem)this.drawingClearItem.visible=Boolean(this.drawing?.layer?.store?.items?.length||this.portalDrawing?.layer?.store?.items?.length);
     if(this.desktop?.pending()||this.desktop?.active()){
       const pending=this.desktop.pending();this.hint.label.text=pending?`叩问电脑操作保护请求：${this.desktop.request.code}。核对本机提示。`:'叩问电脑操作保护已开启 · 可停止';
       this.approve.label.text=this.desktop.request.modal?'请在系统授权窗口确认':'允许本次桌面保护';this.approve.setSensitive(pending&&!this.desktop.request.modal);this.stopItem.setSensitive(true);this.panel.visible=true;return;
     }
+    if(this.portalDrawing){this.hint.label.text='Freefall 屏幕标记（仅呈现）';this.approve.setSensitive(false);this.stopItem.setSensitive(false);this.panel.visible=Boolean(this.portalDrawing.layer.store.items.length);return;}
     const r=this.scope.request;
     const pending=r?.phase==='pending', active=r?.phase==='active';
     if(!active)this._unbindWindow();
@@ -413,16 +423,75 @@ export default class KouWenScopedWindow extends Extension {
     if(d){try{d.layer.destroy();}catch{}}
   }
   _clearDrawingUser(){
-    const d=this.drawing;if(!d||!this.desktop.active()||this.desktop.request!==d.scope)return;
+    const portal=this.portalDrawing,d=this.drawing??portal;
+    if(!d||d===portal&&!this.portalDrawingOwner.state(d.lease)||d!==portal&&(!this.desktop.active()||this.desktop.request!==d.scope))return;
     const ids=d.layer.store.items.map(i=>i.id).filter(id=>typeof id==='string');
     d.layer.clear(false);
     if(!d.layer.detached)try{Gio.DBus.session.emit_signal(d.peer,PATH,DEST,'DesktopDrawCleared',new GLib.Variant('(sas)',[d.token,ids]));}catch{}
     this._label();
   }
+  // Real OS/D-Bus credentials, not a caller-supplied PID or claimed app ID.
+  // The systemd user manager's own unit lookup is the same app scope used
+  // by the original Freefall Portal restore identity. No desktop authority
+  // is inferred from this presentation-only app identity.
+  _portalDrawIdentity(peer){
+    const bus=Gio.DBus.session;
+    const dbus=(method,sig,args,out)=>bus.call_sync('org.freedesktop.DBus','/org/freedesktop/DBus','org.freedesktop.DBus',method,new GLib.Variant(sig,args),new GLib.VariantType(out),Gio.DBusCallFlags.NONE,200,null).deep_unpack()[0];
+    const pid=dbus('GetConnectionUnixProcessID','(s)',[peer],'(u)'),uid=dbus('GetConnectionUnixUser','(s)',[peer],'(u)');
+    const shellUid=dbus('GetConnectionUnixUser','(s)',[bus.get_unique_name()], '(u)');
+    const managerPeer=dbus('GetNameOwner','(s)',['org.freedesktop.systemd1'],'(s)');
+    const unitPath=bus.call_sync(managerPeer,'/org/freedesktop/systemd1','org.freedesktop.systemd1.Manager','GetUnitByPID',new GLib.Variant('(u)',[pid]),new GLib.VariantType('(o)'),Gio.DBusCallFlags.NONE,250,null).deep_unpack()[0];
+    const unit=bus.call_sync(managerPeer,unitPath,'org.freedesktop.DBus.Properties','Get',new GLib.Variant('(ss)',['org.freedesktop.systemd1.Unit','Id']),new GLib.VariantType('(v)'),Gio.DBusCallFlags.NONE,250,null).get_child_value(0).get_variant().deep_unpack();
+    const app=Gio.DesktopAppInfo.new(APP_ID+'.desktop');
+    if(!app||app.get_id()!==APP_ID+'.desktop'||dbus('GetNameOwner','(s)',['org.freedesktop.systemd1'],'(s)')!==managerPeer)return null;
+    return {peer,pid,uid,shellUid,managerPeer,unitPath,unit,appId:APP_ID};
+  }
+  GetPortalDrawingVersion(){return 1;}
+  _dropPortalDrawing(){
+    const d=this.portalDrawing;this.portalDrawing=null;
+    if(d){this.portalDrawingOwner.retire(d.lease);try{Gio.bus_unwatch_name(d.watch);}catch{}try{d.layer.destroy();}catch{}}
+    this._label();
+  }
+  PortalDrawBeginAsync([token,geometry,source],invocation){
+    const peer=invocation.get_sender(),old=this.portalDrawing;let ok=false,epoch=0;
+    if(!this.drawing&&(!old||old.peer===peer&&old.layer.detached&&this.portalDrawingOwner.current(old.lease,peer,old.token))){
+      if(old)this._dropPortalDrawing();
+      const lease=this.portalDrawingOwner.begin(peer,token,geometry,source);
+      if(lease){let layer,watch=0;
+        try{
+          layer=new ShellDrawing({parent:Main.uiGroup,modal:Main.layoutManager.modalDialogGroup,monitor:lease.monitor,
+            readState:()=>this.portalDrawingOwner.state(lease),onEmpty:()=>this._label()});
+          watch=Gio.bus_watch_name_on_connection(Gio.DBus.session,peer,Gio.BusNameWatcherFlags.NONE,null,()=>{if(this.portalDrawing?.lease===lease)this._dropPortalDrawing();});
+          if(layer.ready()&&this.portalDrawingOwner.current(lease,peer,token)){
+            this.portalDrawing={peer,token,lease,layer,watch};ok=true;epoch=lease.epoch;
+          }
+        }catch{}
+        if(!ok){this.portalDrawingOwner.retire(lease);if(watch)try{Gio.bus_unwatch_name(watch);}catch{}try{layer?.destroy();}catch{}}
+      }
+    }
+    this._label();invocation.return_value(new GLib.Variant('(bt)',[ok,epoch]));
+  }
+  PortalDrawSubmitAsync([encoded],invocation){
+    const d=this.portalDrawing,peer=invocation.get_sender();let replied=false;
+    const reply=ok=>{if(!replied){replied=true;invocation.return_value(new GLib.Variant('(b)',[ok===true]));this._label();}};
+    try{
+      if(!d||d.peer!==peer||typeof encoded!=='string'||encoded.length>65536)return reply(false);
+      const r=JSON.parse(encoded);
+      if(!r||Object.keys(r).sort().join(',')!=='args,epoch,shape,source,token,ttl'||r.epoch!==d.lease.epoch||JSON.stringify(r.source)!==JSON.stringify(d.lease.source)||
+        r.ttl!==null&&(!Number.isSafeInteger(r.ttl)||r.ttl<0)||!this.portalDrawingOwner.current(d.lease,peer,r.token))return reply(false);
+      d.layer.draw({shape:r.shape,args:r.args},r.source,r.epoch,r.ttl,reply);
+    }catch{reply(false);}
+  }
+  PortalDrawFinishAsync([token,keep],invocation){
+    const d=this.portalDrawing,peer=invocation.get_sender();
+    const ok=Boolean(d&&typeof keep==='boolean'&&this.portalDrawingOwner.current(d.lease,peer,token));
+    if(ok){if(keep)d.layer.finish(true);else this._dropPortalDrawing();this._label();}
+    invocation.return_value(new GLib.Variant('(b)',[ok]));
+  }
   DesktopDrawBeginAsync([token,epoch],invocation){
     const peer=invocation.get_sender(),state=this.desktop.state(peer);
     let ok=false;
-    if(state.phase==='active'&&Number.isSafeInteger(Number(epoch))&&state.epoch===Number(epoch)&&typeof token==='string'&&/^[a-f0-9]{32}$/.test(token)){
+    if(!this.portalDrawing&&state.phase==='active'&&Number.isSafeInteger(Number(epoch))&&state.epoch===Number(epoch)&&typeof token==='string'&&/^[a-f0-9]{32}$/.test(token)){
       // Existing authorization of the exact original peer and native lease.
       // An old same-task or unrelated peer may never replace a live board.
       if(!this.drawing||this.drawing.peer===peer&&this.drawing.layer.detached){
@@ -498,13 +567,14 @@ export default class KouWenScopedWindow extends Extension {
     invocation.return_value(new GLib.Variant('(b)',[known]));
   }
   disable(){
-    this.scope?.retire();this.desktop?.retire();this._dropDrawing();this._closeDesktopConsent();this._unwatchDesktopGeometry();this.selected=null;this._unbindWindow();
+    this.scope?.retire();this.desktop?.retire();this._dropDrawing();this._dropPortalDrawing();this._closeDesktopConsent();this._unwatchDesktopGeometry();this.selected=null;this._unbindWindow();
     if(this.desktopTimer)GLib.source_remove(this.desktopTimer);if(this.desktopWatch)Gio.bus_unwatch_name(this.desktopWatch);
     this.desktopTimer=this.desktopWatch=0;
     if(this.timer)GLib.source_remove(this.timer);
     if(this.watch)Gio.bus_unwatch_name(this.watch);
     if(this.focusSignal)global.display.disconnect(this.focusSignal);
     if(this.modeSignal)Main.sessionMode.disconnect(this.modeSignal);
+    if(this.portalDrawMonitorSignal)Main.layoutManager.disconnect(this.portalDrawMonitorSignal);
     if(this.impl)this.impl.unexport();
     if(this.name)Gio.bus_unown_name(this.name);
     this.panel?.destroy();
