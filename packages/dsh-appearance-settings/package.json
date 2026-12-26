@@ -1,6 +1,6 @@
 {
   "name": "@kouwen/dsh-appearance-settings",
-  "version": "0.1.0-preview.2",
+  "version": "0.1.0-preview.3",
   "description": "KouWen appearance preferences in the official Harness Settings page",
   "type": "module",
   "license": "MIT",

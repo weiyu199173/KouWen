@@ -55,9 +55,16 @@ function fixture(served=true){
     if(name==='@deepseek-ai/dsh-client-ui-primitives/client')return {Switch,Button}
     throw Error('unexpected module')
   })
-  let snap={status:'ready',writable:true,revision:7,value:{...DEFAULT_APPEARANCE}},writes=[]
-  let answer=true
-  const form={getSnapshot:()=>snap,mutate:async(ops,revision)=>{writes.push({ops,revision});return answer}}
+  let snap={status:'ready',writable:true,revision:7,value:{...DEFAULT_APPEARANCE},base:{...DEFAULT_APPEARANCE}},writes=[]
+  let answer=true,readback=true
+  // Ordinary fixture approximates the shared official form; actual public
+  // ConfigForms and Settings Host are also exercised by the alpha1 test.
+  const form={getSnapshot:()=>snap,mutate:async(ops,revision)=>{
+    writes.push({ops,revision})
+    if(answer&&readback){const value={...snap.value};for(const op of ops)value[op.path[0]]=op.op==='set'?op.value:snap.base[op.path[0]];
+      snap={...snap,value,revision:snap.revision+1}}
+    return answer
+  }}
   const ctx={
     configForms:{get(ns){namespace=ns;reads++;return form},whileServed(names,register){
       assert.deepEqual(Array.from(names),['kouwen-appearance'])
@@ -68,7 +75,7 @@ function fixture(served=true){
   }
   client.apply(ctx)
   return {ctx,client,registration,namespace,disposed:()=>disposed,writes,reads,
-    form,replace(s){snap=s},answer(a){answer=a}}
+    form,replace(s){snap=s},answer(a){answer=a},readback(a){readback=a}}
 }
 const toPlain=x=>JSON.parse(JSON.stringify(x))
 
@@ -94,14 +101,14 @@ test('only exact appearance namespace field writes with current official revisio
   assert.deepEqual(toPlain(f.writes[0]),{ops:[
     {op:'set',path:['translucency'],value:85},{op:'set',path:['intensity'],value:110},
     {op:'set',path:['reduce'],value:false},{op:'set',path:['follow'],value:true}],revision:7})
-  f.answer(false);assert.equal(await resetAppearance(7),false)
-  assert.deepEqual(toPlain(f.writes[1]),{ops:Object.keys(DEFAULT_APPEARANCE).map(k=>({op:'unset',path:[k]})),revision:7})
+  f.answer(false);assert.equal(await resetAppearance(8),false)
+  assert.deepEqual(toPlain(f.writes[1]),{ops:Object.keys(DEFAULT_APPEARANCE).map(k=>({op:'unset',path:[k]})),revision:8})
   f.replace({status:'unavailable',writable:false,revision:8,value:undefined})
   assert.equal(await resetAppearance(8),false)
   assert.equal(f.writes.length,2)
 })
 
-test('component owns ordinary appearance only; future permissions are not interactive',()=>{
+test('component owns ordinary appearance only; no inactive permission placeholders',()=>{
   const f=fixture(),page=f.registration.Page
   const tree=page({useAppearance:fn=>fn(f.form.getSnapshot()),...f.registration.options.inject()})
   const nodes=[];const strings=[]
@@ -109,9 +116,31 @@ test('component owns ordinary appearance only; future permissions are not intera
     if(typeof node==='string'){strings.push(node);return}
     if(node&&typeof node==='object'&&Object.hasOwn(node,'tag')){nodes.push(node);visit(node.children)}}
   visit(tree)
-  assert(strings.includes('叩问')&&strings.includes('浮球外观')&&strings.includes('语音交互')&&strings.includes('电脑操控'))
+  assert(strings.includes('叩问')&&strings.includes('浮球外观'))
+  assert(!strings.includes('语音交互')&&!strings.includes('电脑操控'))
   assert.deepEqual(nodes.filter(n=>n.tag==='input').map(n=>[n.props.id,n.props.min,n.props.max,n.props.step]),[
     ['kouwen-translucency',0,100,5],['kouwen-intensity',35,145,5]])
   assert.equal(nodes.filter(n=>n.tag?.name==='Switch').length,2)
   assert.equal(f.writes.length,0)
+})
+
+
+test('accepted mutation without the exact current four-value readback is unconfirmed',async()=>{
+  const f=fixture(),{saveAppearance,resetAppearance}=f.registration.options.inject()
+  const target={...DEFAULT_APPEARANCE,intensity:110}
+  f.readback(false)
+  assert.equal(await saveAppearance(target,7),false)
+  assert.equal(f.writes.length,1)
+  // The inherited reset target is from the actual official form, not
+  // hard-coded defaults or the preceding unconfirmed draft.
+  const base={...DEFAULT_APPEARANCE,translucency:10}
+  f.replace({status:'ready',writable:true,revision:9,value:target,base})
+  assert.equal(await resetAppearance(9),false)
+  f.readback(true)
+  assert.equal(await resetAppearance(9),true)
+  assert.deepEqual(toPlain(f.form.getSnapshot().value),base)
+  const writes=f.writes.length
+  f.replace({status:'ready',writable:true,revision:11,value:target,base:null})
+  assert.equal(await resetAppearance(11),false)
+  assert.equal(f.writes.length,writes)
 })
