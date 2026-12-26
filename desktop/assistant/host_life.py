@@ -47,7 +47,9 @@ def _paths(profile, nonce):
 
 class Owner:
     """Only the creator can hold/renew this generation. Never adopt an old row."""
-    def __init__(self, profile, task_id, can_tick):
+    def __init__(self, profile, task_id, can_tick, *, backend=False):
+        if type(backend) is not bool:raise ValueError("exact owner lane")
+        self.backend=backend
         self.profile, self.task_id, self.can_tick = profile, task_id, can_tick
         self.profile_id = _identity(profile.lstat())
         self.revision = 1
@@ -92,10 +94,11 @@ class Owner:
         self.last = now
 
     def bind(self, db):
-        db.execute("""CREATE TABLE IF NOT EXISTS dsh_host_life(
+        table="dsh_backend_host_life" if self.backend else "dsh_host_life"
+        db.execute(f"""CREATE TABLE IF NOT EXISTS {table}(
             slot INTEGER PRIMARY KEY CHECK(slot=1), task_id TEXT NOT NULL, nonce TEXT NOT NULL,
             profile_id TEXT NOT NULL, lock_id TEXT NOT NULL, pulse_id TEXT NOT NULL)""")
-        db.execute("INSERT OR REPLACE INTO dsh_host_life VALUES(1,?,?,?,?,?)",
+        db.execute(f"INSERT OR REPLACE INTO {table} VALUES(1,?,?,?,?,?)",
                    (self.task_id, self.nonce, self.profile_id, self.files[0][1], self.files[1][1]))
 
     def start(self, app):
@@ -169,12 +172,14 @@ class Owner:
                 self.finalizer = None
 
 
-def valid(db, profile, task_id):
+def valid(db, profile, task_id, *, backend=False):
     """Local non-waiting veto. No PID signalling, promotion or stale-lock takeover."""
     try:
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dsh_host_life'").fetchone():
+        if type(backend) is not bool:return False
+        table="dsh_backend_host_life" if backend else "dsh_host_life"
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
             return False  # Legacy active rows are evidence, not live authority.
-        row = db.execute("""SELECT nonce,profile_id,lock_id,pulse_id FROM dsh_host_life
+        row = db.execute(f"""SELECT nonce,profile_id,lock_id,pulse_id FROM {table}
             WHERE slot=1 AND task_id=?""",(task_id,)).fetchone()
         if row is None or not _regular(profile, row[1]):
             return False

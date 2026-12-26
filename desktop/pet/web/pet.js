@@ -1357,6 +1357,12 @@
       snoozeStatus('本机服务未连接，提醒未隐藏。');
     }
   }
+  function desktopStopPreferred(){
+    const activeTask=Boolean(localReplyId)||Boolean((dshTask||taskId!==null)&&
+      ['thinking','acting','awaiting_approval','listening','stopping'].includes(phase));
+    return Boolean(desktopPermission&&(desktopPermission.operation_active||desktopPermission.stop_pending||
+      desktopPermission.permission_active&&!activeTask));
+  }
   function buttons() {
     const request=phase==='awaiting_approval'&&Boolean(taskId); $('approval').hidden=!request;
     $('deny').disabled=!request||decisionSent;
@@ -1365,9 +1371,12 @@
     $('stop').disabled=$('stop').hidden||
       !(desktopPermission?.permission_active||desktopPermission?.stop_pending||window.XukongTaskReview?.hasVisionOffer?.()||(taskId===null&&dshTask)||(phase==='thinking'?Boolean(localReplyId):['listening','awaiting_approval','acting'].includes(phase)));
     const waiting=phase==='stopping';
-    const title=hermesDraining?'本页已撤回，等待网关回复':localReplyDraining?'等待本机模型结束':waiting?'等待停止回执':localReplyId?'撤回文字回复':'停止任务';
+    const desktopStop=desktopStopPreferred();
+    const retainedDsh=desktopPermission?.permission_active&&!desktopStop&&taskId===null&&Boolean(dshTask);
+    const title=desktopStop?(desktopPermission.stop_pending?'等待电脑操作授权释放':desktopPermission.operation_active?'停止电脑操作并释放授权':'释放电脑操作授权'):
+      retainedDsh?'停止当前 DSH 任务':hermesDraining?'本页已撤回，等待网关回复':localReplyDraining?'等待本机模型结束':waiting?'等待停止回执':localReplyId?'撤回文字回复':'停止任务';
     put('stop-wide',title);
-    put('stop-tight',localReplyDraining?'等待':waiting?'等回执':localReplyId?'撤回':'停止');
+    put('stop-tight',desktopStop?(desktopPermission.stop_pending?'等回执':'停止'):localReplyDraining?'等待':waiting?'等回执':localReplyId?'撤回':'停止');
     $('stop').setAttribute('aria-label',title);
     if(split){
       // The existing Stop gate includes a bound paused delegation whose
@@ -2155,7 +2164,7 @@
       notice('当前委托已变化，没有停止新的任务。请重新核对。');return;
     }
     if($('stop').disabled)return;
-    if(desktopPermission?.permission_active||desktopPermission?.stop_pending){
+    if(desktopStopPreferred()){
       command('independent_desktop_stop',{},outcome=>notice(outcome==='accepted'?'已申请释放电脑操作授权，等待实际回执。':'电脑操作授权释放待核实。'));return;
     }
     if(taskId===null&&dshTask){

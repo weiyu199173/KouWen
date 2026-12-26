@@ -184,7 +184,7 @@ class RootMemory:
                 or epoch not in allowed or delegation._project_stamp(db,o.project)!=job.stamp):
             raise _Retired("root memory retired")
         if t is not None:
-            if (not delegation.current_in(o.profile,db,t)
+            if (not delegation.text_current_in(o.profile,db,t)
                     or job.intent.task_state=="completed" and not o._known_previous(t)):
                 raise _Retired("selected local task retired")
         return True

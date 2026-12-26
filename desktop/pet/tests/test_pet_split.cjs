@@ -2447,3 +2447,40 @@ test('ordinary readable literal preserves only preceding safe complete answer an
   first.children[1].onclick({isTrusted:true});
   assert.ok(!b.children.includes(first));assert.ok(b.children.length<=3);assert.equal(f.commands.length,0);
 });
+
+test('audit actual retained desktop Stop remains available on completed original reply',()=>{
+ const f=fixture(),{$}=f,ordinary={available:true,connected:true,voiceAvailable:true};
+ const base={...nativeMode,dshTextReceiver:'deepseek',independentRoot:true,officialOrdinaryInput:ordinary,
+    phase:'done',taskId:null,receiptCurrent:false,replySource:'local_chat',detail:'虚构真实答复。',
+    independentRootReply:{id:'2'.repeat(24),status:'reply'}};
+ const dp={permission_active:true,operation_active:false,stop_pending:false};
+ f.observe({...base,independentDesktopPermission:dp});
+ assert.equal($('stop').attrs['aria-label'],'释放电脑操作授权');
+ assert.equal($('stop').hidden,false);assert.equal($('stop').disabled,false);
+ f.click('stop');assert.deepEqual({...f.commands[0].detail},{kind:'independent_desktop_stop'});
+ f.commands[0].hostAck('accepted');assert.match($('notice').textContent,/等待实际回执/);
+ f.observe({...base,independentDesktopPermission:{permission_active:false,operation_active:false,stop_pending:true}});
+ assert.equal($('stop').hidden,false);assert.equal($('stop').disabled,false);
+ f.observe({...base,independentDesktopPermission:{permission_active:false,operation_active:false,stop_pending:false}});
+ assert.equal($('stop').hidden,true);assert.equal(f.commands.length,1);
+});
+test('ordinary active DSH Stop takes priority over idle retained desktop permission',()=>{
+ const f=fixture(),{$}=f,ordinary={available:true,connected:true,voiceAvailable:true};
+ const s={...plainOfficialState(['accepted','handoff','sdk_received','model_step']),
+    independentRoot:true,officialOrdinaryInput:ordinary,
+    independentDesktopPermission:{permission_active:true,operation_active:false,stop_pending:false}};
+ f.observe(s);assert.equal($('stop').hidden,false);assert.equal($('stop').disabled,false);
+ assert.equal($('stop').attrs['aria-label'],'停止当前 DSH 任务');
+ f.click('stop');assert.deepEqual({...f.commands[0].detail},{kind:'dsh_stop',taskId:nativeTask.taskId,revision:nativeTask.revision});
+ assert.equal(f.commands.length,1);
+});
+
+test('ordinary actual desktop operation has its own explicit Stop label',()=>{
+ const f=fixture(),{$}=f,ordinary={available:true,connected:true,voiceAvailable:true};
+ const s={...plainOfficialState(['accepted','handoff','sdk_received','model_step']),
+    independentRoot:true,officialOrdinaryInput:ordinary,
+    independentDesktopPermission:{permission_active:true,operation_active:true,stop_pending:false}};
+ f.observe(s);assert.equal($('stop').hidden,false);assert.equal($('stop').disabled,false);
+ assert.equal($('stop').attrs['aria-label'],'停止电脑操作并释放授权');
+ f.click('stop');assert.deepEqual({...f.commands[0].detail},{kind:'independent_desktop_stop'});
+});

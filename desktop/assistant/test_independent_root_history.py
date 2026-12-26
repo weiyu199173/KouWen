@@ -92,7 +92,11 @@ class UnknownVisualRoot(RootCapabilityHost):
         self.assertEqual(snap["independentRootReply"]["status"],"blocked")
         self.assertIn("尚待核对",snap["detail"])
         self.assertEqual(self.visual_calls,[old.task]);self.assertEqual(self.peers,[])
-        self.assertIs(owner.work,old);self.assertTrue(delegation.current(self.app,old.task))
+        self.assertIs(owner.work,old);self.assertFalse(delegation.current(self.app,old.task))
+        # New physical-unknown retirement closes native liveness without
+        # deleting the original unresolved row or its actual history.
+        self.assertEqual(task_history.visual_fence(self.app,old.task.project),
+                         (old.task.task_id,old.task.revision,old.task.project,old.task.project_stamp))
         self.assertEqual(task_history.capability_receipt(self.app,old.ticket)["status"],"unknown")
         self.command("look up a different public fictional topic",dict(kind="web_lookup",query="fictional public query"))
         public=owner.readonly_work
@@ -101,7 +105,11 @@ class UnknownVisualRoot(RootCapabilityHost):
         self.assertIn("https://example.org/source",self.h.detail)
         self.assertEqual(self.h.snapshot(native=True)["independentRootWork"]["status"],"completed")
         self.assertFalse(delegation.current(self.app,public.task))
-        self.assertIs(owner.work,old);self.assertTrue(delegation.current(self.app,old.task))
+        self.assertIs(owner.work,old);self.assertFalse(delegation.current(self.app,old.task))
+        # New physical-unknown retirement closes native liveness without
+        # deleting the original unresolved row or its actual history.
+        self.assertEqual(task_history.visual_fence(self.app,old.task.project),
+                         (old.task.task_id,old.task.revision,old.task.project,old.task.project_stamp))
         self.assertEqual(task_history.capability_receipt(self.app,old.ticket)["status"],"unknown")
         self.assertEqual(task_history.capability_receipt(self.app,public.ticket)["status"],"completed")
         self.assertEqual(self.recent()[-1][0],"assistant")

@@ -776,7 +776,7 @@ class Host:
         if (pending is None or pending.revoked or self.phase != "thinking"
                 or type(reply_id) is not str or reply_id != pending.id):
             return False
-        if pending.dsh and self._continuous_voice is not None and self._task_matches(self._dsh_task):
+        if pending.dsh and self._task_matches(self._dsh_task) and (self._continuous_voice is not None or self._dsh_task.backend_only is True):
             return self._dsh_stop_locked(self._dsh_task)
         pending.revoked = True
         self.phase = "stopping"
@@ -1157,9 +1157,9 @@ class Host:
                     denied["dueReminderOccurrences"] = ()
                 return denied
             task_now = self._dsh_task
-            task_state = delegation.state(self.assistant, task_now) if self._task_matches(task_now) else None
+            task_state = delegation.text_state(self.assistant, task_now) if self._task_matches(task_now) else None
             if (task_state is None and self._dsh_paused and self._task_matches(task_now)
-                    and delegation.stop_pending(self.assistant, task_now)):
+                    and delegation.text_stop_pending(self.assistant, task_now)):
                 task_state = "paused"  # exact stop latch, DB receipt still pending; allow scoped retry
             if self._dsh_lane_visible_locked() and task_state and task_now is sampled_task:
                 state["dshTask"] = {"taskId": task_now.task_id, "revision": task_now.revision,
@@ -2044,7 +2044,7 @@ class Host:
                 # Healthy != authorized. A paused owner may wait for a human
                 # correction; never answer for it or for another revision.
                 return revision is None or (not host._dsh_paused and task.revision == revision
-                        and delegation.current(host.assistant, task))
+                        and delegation.text_current(host.assistant, task))
             finally:
                 host.lock.release()
         return ready
@@ -2058,6 +2058,9 @@ class Host:
                     or revise is not None or not root.admit_dispatch(root_dispatch,prompt=prompt,source=source,fresh=fresh,task_goal=task_goal)):
                 return False
         profile = self.assistant
+        backend=bool(root_dispatch is not None and root_dispatch.backend_only is True)
+        if root_dispatch is None and (getattr(self._dsh_task,"backend_only",False) or getattr(revise,"backend_only",False)):
+            return False  # the alternate lane is trusted independent-root only
         natural_access=(gateway._natural_access if type(gateway) is DshGateway and gateway.is_natural_dsh else None)
         live_multi=natural_access if natural_access is not None and natural_access.confirmed_new_roots else None
         if natural_access is not None and (source!='voice' or not fresh or voice_current is None
@@ -2078,6 +2081,8 @@ class Host:
             return False  # exact trusted voice owner only; no ordinary typed/preview route
         from desktop.assistant.official_ordinary_link import OfficialOrdinaryLink
         from desktop.assistant.official_ordinary_voice import OrdinaryVoiceReceipt
+        if backend and (type(gateway) is not OfficialOrdinaryLink or not self._dsh_text_only
+                or note is not None or revise is not None or natural_access is not None or self._continuous_voice is not None):return False
         ordinary_voice=getattr(voice_current,"__self__",None)
         normal_voice=(type(gateway) is OfficialOrdinaryLink and type(ordinary_voice) is OrdinaryVoiceReceipt
             and ordinary_voice.controller is getattr(self,"_ordinary_voice",None)
@@ -2139,7 +2144,7 @@ class Host:
         previous = self._dsh_task
         followup = (not fresh and revise is None and (source == "text" or normal_voice) and note is None
                     and self._task_matches(previous) and self._dsh_completed is previous and not self._dsh_paused
-                    and delegation.allow_followup(profile, previous,**({"expected_chat_epoch":root_dispatch.job.epoch} if root_dispatch is not None else {})))
+                    and (delegation.text_allow_followup if backend else delegation.allow_followup)(profile, previous,**({"expected_chat_epoch":root_dispatch.job.epoch} if root_dispatch is not None else {})))
         if root_dispatch is not None and not fresh and not followup:
             return False  # a rejected continuation never creates a new official Session
         if (previous is not None and revise is None and not followup and self._task_matches(previous)
@@ -2149,12 +2154,18 @@ class Host:
             self._dsh_paused = True
             delegation.revoke(profile, previous)
         try:
-            task = (delegation.revise(profile, revise, prompt, source=source) if revise is not None else
-                    previous if followup else delegation.start(profile, self.dsh_project, task_goal or prompt,
-                                                               source=source, expected_stamp=stamp,
-                                                               can_tick=self._dsh_liveness_probe(),
-                                                               **({"expected_predecessor":root_dispatch.job.previous,"expected_chat_epoch":root_dispatch.job.epoch} if root_dispatch is not None else
-                                                                  {"expected_predecessor":previous} if natural_successor is not None or self._dsh_natural_team_fixture or self._dsh_natural_scope_request_fixture else {})))
+            if backend and not followup:
+                task=delegation.start_backend(profile,self.dsh_project,task_goal or prompt,source=source,
+                    expected_stamp=stamp,physical_fence=root_dispatch.physical_fence,
+                    expected_predecessor=previous if getattr(previous,"backend_only",False) else None,
+                    expected_chat_epoch=root_dispatch.job.epoch,can_tick=self._dsh_liveness_probe())
+            else:
+                task = (delegation.revise(profile, revise, prompt, source=source) if revise is not None else
+                        previous if followup else delegation.start(profile, self.dsh_project, task_goal or prompt,
+                                                                   source=source, expected_stamp=stamp,
+                                                                   can_tick=self._dsh_liveness_probe(),
+                                                                   **({"expected_predecessor":root_dispatch.job.previous,"expected_chat_epoch":root_dispatch.job.epoch} if root_dispatch is not None else
+                                                                      {"expected_predecessor":previous} if natural_successor is not None or self._dsh_natural_team_fixture or self._dsh_natural_scope_request_fixture else {})))
         except (OSError, ValueError, sqlite3.Error):
             if root_dispatch is not None:return False  # stale proposal never pauses the previous owner
             if self._task_matches(previous):
@@ -2211,8 +2222,8 @@ class Host:
                     and (not live_voice or voice_current is None or normal_voice and gateway.voice_handed_off(ordinary_voice)
                          or voice_current() is True)
                     and (not self._dsh_scope_request_fixture or proposal_selection is self._visual_selection)
-                    and self._task_matches(task) and not self._dsh_paused and delegation.current(profile, task)
-                    and (not followup or delegation.allow_followup(profile, task)))
+                    and self._task_matches(task) and not self._dsh_paused and (delegation.text_current if backend else delegation.current)(profile, task)
+                    and (not followup or (delegation.text_allow_followup if backend else delegation.allow_followup)(profile, task)))
 
         def current():return owner_current()
         def wire_current():return current() and dsh_project.matches(*owner[1:])

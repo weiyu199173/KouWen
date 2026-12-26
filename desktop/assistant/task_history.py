@@ -144,7 +144,7 @@ def begin(app,task,turn,*,kind,receiver,team_source=None,official_request_id=Non
     if official_request_id is not None and (stamp is None or kind!="text" or team_source is not None):return None
     try:
         with delegation._db(app,write=True) as (db,_,__):
-            if not delegation.current_in(app,db,task):return None
+            if not (delegation.text_current_in(app,db,task) if kind=="text" else delegation.current_in(app,db,task)):return None
             _tables(db);scope=_scope(task.project);epoch=_epoch(db,scope,create=True)
             ticket=Observation(task,turn,scope,epoch,kind,receiver,team_source,stamp)
             # Repeating the same begin never creates another task/turn.
@@ -194,7 +194,7 @@ def append(app,ticket,events,team=None,*,official_session=None):
     elif ticket.kind=="team" and status=="reply":return False
     try:
         with delegation._db(app,write=True) as (db,_,__):
-            if not _same_profile(app,ticket) or not delegation.current_in(app,db,ticket.task):return False
+            if not _same_profile(app,ticket) or not (delegation.text_current_in(app,db,ticket.task) if ticket.kind=="text" else delegation.current_in(app,db,ticket.task)):return False
             if _epoch(db,ticket.scope)!=ticket.epoch:return False
             old=_row(db,ticket)
             if old is None:return False
@@ -232,8 +232,8 @@ def stopped(app,ticket):
     try:
         with delegation._db(app,write=True) as (db,_,__):
             if not _same_profile(app,ticket) or _epoch(db,ticket.scope)!=ticket.epoch:return False
-            row=delegation._row(db)
             t=ticket.task
+            row=delegation._backend_row(db) if t.backend_only is True and ticket.kind=="text" else delegation._row(db)
             if not row or row[-1]!=0 or (row[0],row[1],row[2],row[-2])!=(t.task_id,t.revision,t.project,t.project_stamp):return False
             prior=_row(db,ticket)
             if not prior:return False
@@ -385,6 +385,28 @@ def official_session_association(app,project,*,epoch,task_id,revision,turn):
                 return None
             return OfficialSessionAssociation(sid,receiver,status)
     except (OSError,ValueError,TypeError,sqlite3.Error):return None
+
+def visual_fence_in(app,db,project):
+    """Exact selected native visual row + actual unresolved receipt; no text
+    copied, refreshed scope, or permission to begin/replay computer work.
+    A running visual of another live owner is not an unknown receipt.
+    """
+    row=delegation._row(db)
+    if not row or row[2]!=project or row[-2]!=delegation._project_stamp(db,project):return None
+    if not _exists(db,"observed_capability_receipt"):return None
+    scope=_scope(project);epoch=_epoch(db,scope)
+    if epoch is None:return None
+    states=db.execute("SELECT status FROM observed_capability_receipt WHERE scope=? AND epoch=? AND task_id=? AND revision=? AND kind='visual'",(scope,epoch,row[0],row[1])).fetchall()
+    if (any(r[0]=="unknown" for r in states) or any(r[0]=="observing" for r in states) and not delegation.host_life.valid(db,app.path,row[0])):
+        return (row[0],row[1],row[2],row[-2])
+    return None
+
+
+def visual_fence(app,project):
+    try:
+        with delegation._db(app) as (db,_,__):return visual_fence_in(app,db,project)
+    except (OSError,ValueError,sqlite3.Error):return False  # unknown read is not an empty slot
+
 
 def unresolved_previous(app,project):
     """A stale selected original row can be a historical unknown, not authority.
