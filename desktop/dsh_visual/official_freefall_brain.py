@@ -9,7 +9,8 @@ remain independently selectable when their real platform adapters exist.
 import tempfile
 import threading
 from desktop.assistant import delegation
-from desktop.assistant.freefall_provider_lease import OfficialFreefallProviderLink
+from desktop.assistant.freefall_provider_lease import OfficialFreefallProviderLink,FreefallProviderLease
+from desktop.assistant.freefall_brain import FreefallRetired
 from desktop.assistant.root_intent import RootIntent,RootProposal
 from .freefall_brain_client import FreefallDesktopAsk
 
@@ -24,8 +25,11 @@ class _RetainedOriginalConnection:
         self.session=self.brain.new_session(self.current,feature_current=self.feature_current)
     def current(self):
         a=self.active
+        # The exact production native provider already verifies the original
+        # lifetime. Do not reattach a competing zero-wait memory DB read.
         return (not self.closed and a is not None and self.scope_current() is True
-                and a[0].current() is True and a[1]() is True)
+                and a[0].current() is True and (type(a[0]) is FreefallProviderLease
+                    and a[0].task.native_only is True or a[1]() is True))
     def feature_current(self,event,metadata):
         a=self.ask
         return (a is not None and self.current() and
@@ -38,7 +42,7 @@ class _RetainedOriginalConnection:
                 return False
         self.active=(lease,current);return True
     def start(self,*args,**kw):
-        if not self.current():raise PermissionError("original desktop scope unavailable")
+        if not self.current():raise FreefallRetired("original desktop scope unavailable",reason="original_session_scope_unconfirmed")
         descriptor=(args,kw)
         if self.created is None:
             self.created=self.session.start(*args,**kw);self.display_args=descriptor
@@ -46,7 +50,7 @@ class _RetainedOriginalConnection:
             # The original v1 session.create selected the real mode/display.
             # No reuse of stale geometry or a different actual permission.
             self.close()
-            raise ValueError("original session mode or geometry changed")
+            raise FreefallRetired("original session mode or geometry changed",reason="original_session_descriptor_changed")
         return self.created
     def detach(self,lease):
         if self.active is None or self.active[0] is not lease:return False
@@ -245,7 +249,8 @@ class _BoundFreefall:
                 bound=_OwnedTaskSession(session,brain,lease,data,partial_text=partial,retained=conn)
                 self.owned=bound
                 if self.final_text is not None and not bound.correct(self.final_text):raise PermissionError('retired original task correction')
-            ask=FreefallDesktopAsk(bound,self.task,stop,current,
+            transport_current=(lease.current if type(lease) is FreefallProviderLease and self.task.native_only is True else None)
+            ask=FreefallDesktopAsk(bound,self.task,stop,current,transport_current=transport_current,
                 recipient_current=lease.recipient_current,confirm=self.link.confirm,
                 on_event=(lambda event:self.link.on_event(self.app,self.task,event,current)) if self.link.on_event is not None else None,
                 observe_only=self.origin[1].observe_only,existing_focus_only=self.origin[1].existing_focus_only)

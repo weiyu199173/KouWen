@@ -84,9 +84,16 @@ class FreefallProviderLease:
         self._retired=threading.Event();self._lock=threading.Lock();self._watch=None;self._env_name=None;self._declared_decider=None
 
     def _scope(self):
-        return (not self._retired.is_set() and not self.stop.is_set() and _yes(self.owner_current)
-            and delegation.current(self.app,self.task) and self.link.model.available()
-            and _kept_dir(self.root) and _identity(self.root)==self.link._root_id)
+        # Initial bind has already verified the actual current journal. Once
+        # admitted, original provider/WS lifetime is the exact local native
+        # owner + real OS scope, not concurrent memory DB read availability.
+        # This cannot authorize a frame, device input, or replay.
+        if self.task.native_only is True:
+            lifetime=getattr(self.owner_current,"native_lifetime",self.owner_current)
+            owned=delegation.native_lifetime_current(self.app,self.task) and _yes(lifetime)
+        else:owned=_yes(self.owner_current) and delegation.current(self.app,self.task)
+        return (not self._retired.is_set() and not self.stop.is_set() and owned
+            and self.link.model.available() and _kept_dir(self.root) and _identity(self.root)==self.link._root_id)
 
     def current(self):
         try:return (self.address is not None and self.peer is not None and self._scope()

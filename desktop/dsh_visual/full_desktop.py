@@ -133,6 +133,11 @@ ADMISSION_MESSAGES={
     'original_task_state':'原Freefall任务状态未通过当前会话核对。',
     'original_draw_result':'原Freefall本次屏幕标记未取得实际绘制回执。',
     'original_owner_retired':'原Freefall任务或用户桌面授权已变化。',
+    'original_session_closed':'原Freefall会话已关闭。',
+    'original_session_stopped':'原Freefall已收到停止请求。',
+    'original_brain_closed':'原Freefall处理服务已关闭。',
+    'original_session_scope_unconfirmed':'原Freefall本次实际会话连接尚未核实。',
+    'original_session_descriptor_changed':'原Freefall原会话的实际显示或能力配置已变化。',
     'original_brain_error':'原Freefall任务未取得完成结果。',
     'original_brain_task':'原Freefall任务执行中断。',
     'original_brain_instant':'原Freefall即时命令未能完成。',
@@ -491,7 +496,18 @@ class NativeDesktopCapability:
             if callable(begin_task) and begin_task() is not True:raise NativeUnavailable('desktop task not admitted')
             task_started=True
             attempt='provider_bind'
-            ask=self._ask_factory(app,task,stop,lambda:current() and not withdrawn() and policy_live())
+            def provider_current():return current() and not withdrawn() and policy_live()
+            if task.native_only is True:
+                # Original protocol/provider liveness is not a memory DB
+                # read lock. All frame disclosure and actual writes below
+                # retain their strict current/withdrawn/journal checks.
+                def native_lifetime():
+                    return (live() and not task_interrupted() and policy_live()
+                        and self._permission and worker is self._worker and worker.alive()
+                        and self._release_identity is not None and self._release_guard.current(self._release_identity)
+                        and withdrawn.native_lifetime_current(app,task))
+                provider_current.native_lifetime=native_lifetime
+            ask=self._ask_factory(app,task,stop,provider_current)
             if not callable(ask):raise NativeUnavailable('root visual provider unavailable')
             apps=None
             if self._app_catalog_factory is not None and current() and _yes(getattr(policy,'app_launch_supported',lambda:False)):

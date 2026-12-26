@@ -281,7 +281,7 @@ class CompanionHost(Host):
                     if type(visual) is OfficialNativeDesktopCapability:
                         state["independentDesktopDiagnostic"]=visual.setup_diagnostic()
                         result=visual.result_diagnostic()
-                        if type(result) is dict and set(result)=={"protocol","proposal_route","submitted_route","submitted","new_frame","changed","app_focus","model_readback","terminal"}:
+                        if type(result) is dict and set(result)=={"protocol","proposal_route","submitted_route","submitted","new_frame","changed","app_focus","model_readback","terminal","native_effect","native_refusal","provider_failure"}:
                             state["independentDesktopResultDiagnostic"]=result
                 if voice_view is not None:state["voice"]=voice_view
             elif self._plain_keyboard:
@@ -829,7 +829,7 @@ def main():
                                     if type(root.visual) is OfficialNativeDesktopCapability:
                                         diag["independentDesktopDiagnostic"]=root.visual.setup_diagnostic()
                                         result=root.visual.result_diagnostic()
-                                        if type(result) is dict and set(result)=={"protocol","proposal_route","submitted_route","submitted","new_frame","changed","app_focus","model_readback","terminal"}:
+                                        if type(result) is dict and set(result)=={"protocol","proposal_route","submitted_route","submitted","new_frame","changed","app_focus","model_readback","terminal","native_effect","native_refusal","provider_failure"}:
                                             diag["independentDesktopResultDiagnostic"]=result
                             if diag is not None and diag!=last_root:
                                 print(json.dumps(diag,separators=(",",":")),flush=True);last_root=diag

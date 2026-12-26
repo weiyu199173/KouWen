@@ -38,6 +38,8 @@ ORIGINAL_FAILURE_REASONS=frozenset((
     'original_result_ack','original_event_receive','original_event_invalid','original_command_invalid',
     'original_command_duplicate','original_command_future','original_command_review','original_confirm',
     'original_task_state','original_draw_result','original_owner_retired','original_brain_error',
+    'original_session_closed','original_session_stopped','original_brain_closed',
+    'original_session_scope_unconfirmed','original_session_descriptor_changed',
     'original_provider_unknown')) | frozenset('original_brain_'+k for k in _BRAIN_ERROR_CODES)
 _PROVIDER_HTTP=frozenset((400,401,403,404,405,413,429,500,502,503,504))
 _PROVIDER_MARKERS={
@@ -173,7 +175,7 @@ class FreefallDesktopAsk:
     the renderer. No extra model call is made to convert Freefall's output.
     """
     def __init__(self,session, task, stop, current, *, recipient_current, confirm=None, on_event=None,
-                 observe_only=False, existing_focus_only=False):
+                 observe_only=False, existing_focus_only=False,transport_current=None):
         if not isinstance(stop,threading.Event) or not callable(current) or not callable(recipient_current) or not all(
             callable(getattr(session,n,None)) for n in
             ('start','observe','task','next_event','command_result','confirm','stop','close','parse_line')):
@@ -184,7 +186,9 @@ class FreefallDesktopAsk:
         origin=getattr(session,'clock_origin_ns',None)
         if type(origin) is not int or not 0<origin<=time.monotonic_ns():
             raise ValueError('actual original client clock required')
+        if transport_current is not None and not callable(transport_current):raise ValueError('actual transport lifetime required')
         self.session,self.task,self.stop,self.current=session,task,stop,current
+        self._transport_current=current if transport_current is None else transport_current
         self.origin_ns=origin;self._confirm=confirm;self._recipient_current=recipient_current;self._on_event=on_event
         self.observe_only=observe_only;self.existing_focus_only=existing_focus_only
         self.mode='guide' if observe_only else 'drive'
@@ -196,12 +200,16 @@ class FreefallDesktopAsk:
         self._review_policy=None;self._pending_review=None
 
     def _live(self):
-        return not self._closed and not self.stop.is_set() and _true(self.current)
+        return not self._closed and not self.stop.is_set() and _true(self._transport_current)
+
+    def _physical_live(self):
+        # Native review still uses the exact strict safety/journal scope.
+        return self._live() and _true(self.current)
 
     def failure_reason(self,error):
         # Caller can surface only fixed safe local classifications. Never
         # include exception text, original command, wire payload or picture.
-        if type(error) is FreefallRetired:return 'original_owner_retired'
+        if type(error) is FreefallRetired:return error.reason if error.reason in ORIGINAL_FAILURE_REASONS else 'original_owner_retired'
         if type(error) is FreefallProtocolFailure and error.reason in _PROTOCOL_FAILURES:return error.reason
         return self._failure if self._failure in ORIGINAL_FAILURE_REASONS else 'original_provider_unknown'
 
@@ -219,7 +227,7 @@ class FreefallDesktopAsk:
         if self._review_policy is None:return None
         if policy is not self._review_policy or type(policy) is not GnomeDesktopProtection:return False
         policy._review_reason='review_frame_unavailable'
-        if not self._live() or policy.withdrawn():
+        if not self._physical_live() or policy.withdrawn():
             policy._review_reason='owner_changed';return False
         if (type(old) is not NativeFrame or type(new) is not NativeFrame or self._pending is None
                 or self._pending_review is None or (command,old.ordinal)!=self._pending[1:]):
@@ -448,7 +456,7 @@ class FreefallDesktopAsk:
             raise
 
     def _call(self,png,facts,history):
-        self._failure='original_owner_retired'
+        self._failure='original_session_closed' if self._closed else 'original_session_scope_unconfirmed'
         if self._closed or not self._live():raise NativeUnavailable('desktop scope withdrawn')
         fresh=self._send_frame(png,facts)
         if fresh is None:
@@ -518,7 +526,7 @@ class FreefallDesktopAsk:
                 raise NativeUnavailable('original Brain reported failure')
             # Original partial speech, overlay and other events do not create
             # a keyboard or mouse action. No internal chain is shown as done.
-        self._failure='original_owner_retired'
+        self._failure='original_session_scope_unconfirmed'
         raise NativeUnavailable('desktop scope withdrawn')
 
     def reset(self,*,native_known=False):

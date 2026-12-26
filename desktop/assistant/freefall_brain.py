@@ -26,7 +26,9 @@ _OPTIONAL_EVENTS={
 }
 
 class FreefallUnavailable(RuntimeError):pass
-class FreefallRetired(FreefallUnavailable):pass
+class FreefallRetired(FreefallUnavailable):
+    def __init__(self,message,*,reason="original_owner_retired"):
+        super().__init__(message);self.reason=reason
 
 _PROTOCOL_FAILURES=frozenset(('original_event_invalid','original_command_invalid',
     'original_command_duplicate','original_command_future','original_confirm',
@@ -270,7 +272,11 @@ class FreefallSession:
 
     def _now(self):return self.current_ts(time.monotonic_ns())
     def _live(self):
-        if self.closed or self._stop_requested.is_set() or self.brain._closing.is_set() or not _yes(self.current):raise FreefallRetired('Freefall owner retired')
+        reason=('original_session_closed' if self.closed else
+                'original_session_stopped' if self._stop_requested.is_set() else
+                'original_brain_closed' if self.brain._closing.is_set() else
+                'original_session_scope_unconfirmed' if not _yes(self.current) else None)
+        if reason is not None:raise FreefallRetired('Freefall owner retired',reason=reason)
     def _send(self,kind,data,*,retirement=False):
         if not retirement:self._live()
         if self.socket is None or self.closed:raise FreefallUnavailable('Freefall client disconnected')

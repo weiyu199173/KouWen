@@ -61,6 +61,21 @@ def _own_native(app,task):
         and getattr(app,"_native_session_owner",None) is owner and not owner.closed.is_set() else None)
 
 
+def native_lifetime_current(app,task):
+    """Original transport lifetime only; not a journal or input permit.
+
+    The exact live native actor and real profile identity are independent of
+    a concurrent memory database transaction. Actual device/readback gates
+    still use current_in/current and the original safety journal.
+    """
+    try:
+        owner=_own_native(app,task)
+        return bool(owner is not None and not owner.revoked.is_set() and not _marked(task)
+            and _scope(app)==(task.profile_path,task.profile_identity) and owner.current() is True
+            and _own_native(app,task) is owner and not owner.revoked.is_set() and not _marked(task))
+    except Exception:return False
+
+
 def _native_profile_in(app,db,task,owner):
     path,identity=_scope(app)
     main=next((row[2] for row in db.execute("PRAGMA database_list") if row[1]=="main"),"")

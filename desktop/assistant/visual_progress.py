@@ -452,6 +452,15 @@ def _begin(app, *, dsh, task=None):
             valid = selected(db) if task is None else running(db)
         return not valid or not app._profile_file_current(path)
 
+    if task is not None and task.native_only is True:
+        def native_lifetime_current(expected_app,expected_task):
+            # Only the exact original run's own local Stop marker. The
+            # actual protected frame and input gates still use revoked().
+            if expected_app is not app or expected_task is not task:return False
+            try:return not _latched(marker) and delegation.native_lifetime_current(app,task)
+            except (OSError,ValueError):return False
+        revoked.native_lifetime_current=native_lifetime_current
+
     def record(outcome, *, live=False):
         allowed = _LIVE if live else _TERMINAL
         if type(outcome) is not str or outcome not in allowed or outcome == "open":
@@ -520,9 +529,23 @@ def request_stop(app, serial, *, project=None):
         os.close(fd)
         return True
 
+    def latch_native_stop(db):
+        # The old numbered Stop entry can still address an exact current
+        # native run. Its ordinary successful DB write must also latch the
+        # same immediate local veto as the legacy busy-stop path.
+        from . import delegation
+        owner=getattr(app,"_native_session_owner",None)
+        task=getattr(owner,"task",None);view=_view(db)
+        if (type(task) is delegation.Delegation and task.native_only is True
+                and delegation._own_native(app,task) is owner and view is not None
+                and view.serial==serial and view.link==(task.task_id,task.revision,task.project)):
+            marker=_visual_marker(app,view.run)
+            try:fd=os.open(marker,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600)
+            except FileExistsError:return
+            os.close(fd)
     return _owned_update(app, path, f"""UPDATE dsh_visual_veto SET requested=1
         WHERE slot=1 AND nonce=(SELECT nonce FROM visual_checkpoint
-            WHERE slot=1 AND serial=? AND outcome IN ({_LIVE_SLOTS}))""", (serial, *_LIVE), guard=project_ok, on_busy=busy_linked_stop)
+            WHERE slot=1 AND serial=? AND outcome IN ({_LIVE_SLOTS}))""", (serial, *_LIVE), guard=project_ok, on_busy=busy_linked_stop, after=latch_native_stop)
 
 
 def _scope(app, path):
