@@ -1,0 +1,371 @@
+--- a/clients/linux/src/portal_dbus.rs
++++ b/clients/linux/src/portal_dbus.rs
+@@ -8,6 +8,8 @@
+ 
+ use std::collections::HashMap;
+ use std::rc::Rc;
++use std::path::{Path,PathBuf};
++use std::os::unix::fs::MetadataExt;
+ use std::sync::mpsc::Sender;
+ use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+ use std::time::{Duration, Instant};
+@@ -42,6 +44,8 @@
+     picker_until: Option<Instant>,
+     // Only the explicit KouWen Drive path uses a pinned bus owner and cancellation.
+     explicit: Option<(String, Arc<AtomicBool>)>,
++    explicit_persist: bool,
++    explicit_retry_safe: bool,
+ }
+ 
+ /// A portal method call itself (not the user's answer) must not hang.
+@@ -61,6 +65,8 @@
+             tokens: 0,
+             picker_until: None,
+             explicit: None,
++            explicit_persist: false,
++            explicit_retry_safe: false,
+         })
+     }
+ 
+@@ -76,28 +82,81 @@
+         Ok(())
+     }
+ 
+-    /// A single user-selected monitor and the keyboard/pointer grant in the
+-    /// SAME RemoteDesktop session; no restore token, retry or silent picker.
+-    pub fn start_explicit_desktop(mut self, stop: Arc<AtomicBool>) -> Result<PortalSession, String> {
+-        // The caller must have obtained an explicit user decision first. The
+-        // compositor still owns the actual source/device chooser.
++    /// One real user-selected monitor and input grant in the same portal.
++    /// A remembered grant is still wholly owned by the OS. An unknown app
++    /// identity, insecure profile or unsupported portal uses the existing
++    /// nonpersistent picker; never borrow another app's restore token.
++    pub fn start_explicit_desktop(mut self, stop: Arc<AtomicBool>, remember_dir: Option<&Path>) -> Result<(PortalSession, &'static str), String> {
+         let peer = portal_owner(&self.conn)?;
+-        self.explicit = Some((peer, stop));
+-        let result = self.explicit_current().and_then(|_| self.require_remote_desktop())
+-            .and_then(|_| self.start_once(false, true, None)).map(|(session, _)| session);
+-        if result.is_err() {
+-            // Ends any still-pending Request listener as well; never reuse the
+-            // connection or the original grant after cancellation/unknown.
+-            let _ = self.conn.clone().close();
+-        }
+-        if let Ok(session)=&result {
+-            let (_, stop)=self.explicit.as_ref().unwrap();
+-            if let Err(err)=session.watch_closed(stop.clone()) {
++        self.explicit = Some((peer, stop.clone()));
++        self.explicit_current()?;
++        let key=restore::Key::new(true,None);
++        let store=remember_dir.and_then(|p| self.desktop_restore_store(p,&key));
++        self.explicit_persist=store.is_some();
++        self.require_remote_desktop()?;
++        let mut attempts=0u8;
++        let result=restore::start_with(store.as_ref(), &key, |token| {
++            // Original Freefall may retry a refused token. Do not reopen a
++            // session unless its previous OS Close was positively known,
++            // nor after user cancellation/Stop/unknown create or owner.
++            if attempts > 0 && !self.explicit_retry_safe {return Err("previous desktop session closure unconfirmed".into());}
++            self.explicit_current()?;
++            attempts+=1;
++            self.start_once(false,true,token)
++        });
++        match result {
++            Ok((mut session, restored)) => {
++                let state=if let Some(store)=store {
++                    let saved=store.load(&key).is_some();
++                    session.restore_scope=Some((store,key));
++                    if restored && saved {"remembered_token_sent"} else if saved {"remembered"} else {"not_remembered"}
++                } else if remember_dir.is_some() {"unavailable"} else {"disabled"};
++                if let Err(e)=session.watch_closed(stop) {
++                    session.forget_restore();
++                    let _=session.close_confirmed();
++                    return Err(e)
++                }
++                self.explicit_current().inspect_err(|_|session.forget_restore())?;
++                Ok((session,state))
++            }
++            Err(e)=>{
+                 let _=self.conn.clone().close();
+-                return Err(err);
++                Err(e)
+             }
+         }
+-        result
++    }
++
++    // xdg-desktop-portal 1.18 uses the *actual* systemd user unit for host
++    // application identity. No environment-variable identity, terminal,
++    // DSH identity or Freefall's own desktop file can qualify.
++    fn desktop_restore_store(&self, dir:&Path, key:&restore::Key)->Option<restore::Store> {
++        let uid=std::fs::metadata("/proc/self").ok()?.uid();
++        let home=PathBuf::from(std::env::var_os("HOME")?);
++        let desktop=home.join(".local/share/applications").join(format!("{KOUWEN_APP_ID}.desktop"));
++        let entry=std::fs::symlink_metadata(&desktop).ok()?;
++        if !entry.is_file() || entry.uid()!=uid || entry.mode()&0o022!=0{return None;}
++        let unit:OwnedObjectPath=self.conn.call_method(Some("org.freedesktop.systemd1"),"/org/freedesktop/systemd1",
++            Some("org.freedesktop.systemd1.Manager"),"GetUnitByPID",&(std::process::id(),)).ok()?.body().deserialize().ok()?;
++        let id:String=zbus::blocking::Proxy::new(&self.conn,"org.freedesktop.systemd1",unit,"org.freedesktop.systemd1.Unit").ok()?.get_property("Id").ok()?;
++        if !kouwen_desktop_unit(&id) {return None;}
++        // The real scope must also be the worker's cgroup. Launching through
++        // another application/terminal or renaming a process does not qualify.
++        let groups=std::fs::read_to_string("/proc/self/cgroup").ok()?;
++        if !groups.lines().any(|line|line.rsplit('/').next()==Some(id.as_str())){return None;}
++        let store=private_restore_store(dir,key,uid)?;
++        // Newer portals support explicit registration on the actual same
++        // connection; the older 1.18 portal identifies the real scope above.
++        match self.conn.call_method(Some(self.destination()),OBJECT,Some("org.freedesktop.host.portal.Registry"),
++            "Register",&(KOUWEN_APP_ID,Options::new())) {
++            Ok(_)=>{},
++            Err(zbus::Error::MethodError(name,_,_)) if matches!(name.as_str(),"org.freedesktop.DBus.Error.UnknownMethod"|"org.freedesktop.DBus.Error.UnknownInterface")=>{},
++            _=>return None,
++        }
++        let version:OwnedValue=self.conn.call_method(Some(self.destination()),OBJECT,Some("org.freedesktop.DBus.Properties"),
++            "Get",&(RD,"version")).ok()?.body().deserialize().ok()?;
++        if u32::try_from(version).ok()?<2{return None;}
++        self.explicit_current().ok()?;
++        Some(store)
+     }
+ 
+     /// Drive mode needs RemoteDesktop; say so before any picker opens when
+@@ -260,13 +319,15 @@
+         remote: bool,
+         restore_token: Option<&str>,
+     ) -> Result<(PortalSession, Option<String>), String> {
++        self.explicit_retry_safe=false;
+         let session = self.create_session(if remote { RD } else { SC })?;
+         self.picker_until = Some(Instant::now() + portal::PICKER_TIMEOUT);
+         let started = self.select_and_start(&session, private, remote, restore_token);
+         self.picker_until = None;
+         if started.is_err() {
+             // A session left open would keep its grant (and an indicator).
+-            let _ = close_session_to(&self.conn, self.destination(), &session);
++            let closed=close_session_to(&self.conn, self.destination(), &session);
++            self.explicit_retry_safe=closed.is_ok() && self.explicit_current().is_ok();
+         }
+         let (stream, fd, new_token) = started?;
+         Ok((
+@@ -277,6 +338,8 @@
+                 fd: Some(fd),
+                 peer: self.explicit.as_ref().map(|(peer, _)| peer.clone()),
+                 close_attempted: false,
++                closing: Arc::new(AtomicBool::new(false)),
++                restore_scope: None,
+             },
+             new_token,
+         ))
+@@ -295,7 +358,7 @@
+             let mut o = Options::new();
+             o.insert("handle_token", Value::from(token.as_str()));
+             o.insert("types", Value::from(portal::DEVICE_KEYBOARD | portal::DEVICE_POINTER));
+-            if self.explicit.is_some() { o.insert("persist_mode", Value::from(0u32)); }
++            if self.explicit.is_some() && !self.explicit_persist { o.insert("persist_mode", Value::from(0u32)); }
+             else { add_restore(&mut o, remote, restore::Step::SelectDevices, restore_token); }
+             self.request(RD, "SelectDevices", &token, &(&handle, o))?;
+         }
+@@ -359,6 +422,30 @@
+     }
+ }
+ 
++const KOUWEN_APP_ID:&str="io.github.weiyu199173.KouWen";
++
++fn kouwen_desktop_unit(unit:&str)->bool {
++    ["app-gnome-","app-"].iter().any(|prefix|{
++        let prefix=format!("{prefix}{KOUWEN_APP_ID}-");
++        unit.strip_prefix(&prefix).and_then(|s|s.strip_suffix(".scope")).is_some_and(|s|!s.is_empty()&&s.bytes().all(|b|b.is_ascii_alphanumeric()))
++    })
++}
++
++// Use Freefall's existing private Store, but the exact trusted profile's
++// existing private directory, never ~/.freefall or a symlink-backed token.
++fn private_restore_store(dir:&Path,key:&restore::Key,uid:u32)->Option<restore::Store>{
++    if !dir.is_absolute() || dir.canonicalize().ok()?.as_path()!=dir {return None;}
++    let meta=std::fs::symlink_metadata(dir).ok()?;
++    if !meta.is_dir() || meta.uid()!=uid || meta.mode()&0o077!=0{return None;}
++    let store=restore::Store::at(dir.to_path_buf());
++    match std::fs::symlink_metadata(store.path(key)){
++        Ok(m) if m.is_file() && m.uid()==uid && m.mode()&0o077==0=>{},
++        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>{},
++        _=>return None,
++    }
++    Some(store)
++}
++
+ const SC: &str = "org.freedesktop.portal.ScreenCast";
+ const RD: &str = "org.freedesktop.portal.RemoteDesktop";
+ 
+@@ -474,6 +561,8 @@
+     pub fd: Option<OwnedFd>,
+     peer: Option<String>,
+     close_attempted: bool,
++    closing: Arc<AtomicBool>,
++    restore_scope: Option<(restore::Store,restore::Key)>,
+ }
+ 
+ impl PortalSession {
+@@ -481,9 +570,16 @@
+         let peer=self.peer.as_deref().ok_or("unknown desktop portal owner")?;
+         let proxy=zbus::blocking::Proxy::new(&self.conn, peer, &self.handle, "org.freedesktop.portal.Session").map_err(e)?;
+         let mut closed=proxy.receive_signal("Closed").map_err(e)?;
++        let closing=self.closing.clone();
++        let restore_scope=self.restore_scope.clone();
+         std::thread::Builder::new().name("freefall-desktop-closed".into()).spawn(move||{
+-            // Closed or bus disconnect: the grant is no longer usable.
+-            let _=closed.next(); stop.store(true,Ordering::Release);
++            // Unexpected native Closed/disconnection is not an invitation to
++            // silently reopen. Retire the local token and stop the worker.
++            let _=closed.next();
++            if !closing.load(Ordering::Acquire) {
++                if let Some((store,key))=restore_scope {store.forget(&key);}
++            }
++            stop.store(true,Ordering::Release);
+         }).map_err(e)?;
+         Ok(())
+     }
+@@ -492,12 +588,17 @@
+         if self.close_attempted || portal_owner(&self.conn)? != *peer { return Err("desktop grant no longer current".into()); }
+         Ok(())
+     }
++    pub(crate) fn forget_restore(&self) {
++        if let Some((store,key))=&self.restore_scope {store.forget(key);}
++    }
+     pub(crate) fn close_confirmed(&mut self) -> Result<(), String> {
+         let current=self.explicit_owner_current();
+         if self.close_attempted{return Err("desktop Close already attempted".into());}
+         self.close_attempted = true; // never replay an uncertain Close
++        self.closing.store(true,Ordering::Release);
+         self.fd.take();
+         let result = current.and_then(|_|close_session_to(&self.conn, self.peer.as_deref().unwrap(), &self.handle));
++        if result.is_err(){self.forget_restore();}
+         let _ = self.conn.clone().close();
+         result
+     }
+@@ -520,7 +621,11 @@
+ 
+ impl Drop for PortalSession {
+     fn drop(&mut self) {
+-        if !self.close_attempted { let _ = close_session_to(&self.conn, self.peer.as_deref().unwrap_or(DESTINATION), &self.handle); }
++        if !self.close_attempted {
++            // An implicit/error-path drop is not known successful retirement.
++            self.forget_restore();
++            let _ = close_session_to(&self.conn, self.peer.as_deref().unwrap_or(DESTINATION), &self.handle);
++        }
+     }
+ }
+ 
+@@ -878,3 +983,43 @@
+         assert_eq!(streams(props), vec![want]);
+     }
+ }
++
++#[cfg(test)]
++mod kouwen_restore_tests {
++    use super::*;
++    #[test]
++    fn exact_desktop_identity_not_terminal_or_freefall() {
++        assert!(kouwen_desktop_unit("app-gnome-io.github.weiyu199173.KouWen-4321.scope"));
++        assert!(kouwen_desktop_unit("app-io.github.weiyu199173.KouWen-abc123.scope"));
++        for bad in ["app-org.gnome.Terminal-1.scope","app-ai.freefall.app-1.scope",
++            "app-deepseek-harness-kouwen-4.scope","app-io.github.weiyu199173.KouWenOther-2.scope",
++            "app-io.github.weiyu199173.KouWen-.scope","app-io.github.weiyu199173.KouWen-a/b.scope","other.scope"]{
++            assert!(!kouwen_desktop_unit(bad));
++        }
++    }
++    #[test]
++    fn exact_private_store_reuses_original_token_rotation_and_rejects_links() {
++        use std::os::unix::fs::{symlink,PermissionsExt};
++        let uid=std::fs::metadata("/proc/self").unwrap().uid();
++        let base=std::env::temp_dir().join(format!("kw-restore-fixture-{}",std::process::id()));
++        std::fs::create_dir(&base).unwrap();
++        let dir=base.canonicalize().unwrap();
++        std::fs::set_permissions(&dir,std::fs::Permissions::from_mode(0o700)).unwrap();
++        let key=restore::Key::new(true,None);
++        let s=private_restore_store(&dir,&key,uid).unwrap();
++        assert!(s.load(&key).is_none());
++        s.save(&key,"synthetic-first").unwrap();
++        let (_,old)=restore::start_with(Some(&s),&key,|old|{
++            assert_eq!(old,Some("synthetic-first"));Ok(((),"synthetic-next".to_string().into()))
++        }).unwrap();
++        assert!(old);
++        assert_eq!(s.load(&key).as_deref(),Some("synthetic-next"));
++        s.forget(&key);
++        symlink(&dir,s.path(&key)).unwrap();
++        assert!(private_restore_store(&dir,&key,uid).is_none());
++        std::fs::remove_file(s.path(&key)).unwrap();
++        std::fs::set_permissions(&dir,std::fs::Permissions::from_mode(0o755)).unwrap();
++        assert!(private_restore_store(&dir,&key,uid).is_none());
++        std::fs::remove_dir(&dir).unwrap();
++    }
++}
+--- a/clients/linux/src/desktop_drive.rs
++++ b/clients/linux/src/desktop_drive.rs
+@@ -150,14 +150,17 @@
+     /// explicitly scoped user authorization and provide a live Stop/takeover
+     /// signal; the compositor still shows its actual combined picker.
+     pub fn open_gnome(stop:Arc<AtomicBool>)->Result<Self,String>{
++        Self::open_gnome_remembered(stop,None).map(|(drive,_)|drive)
++    }
++    pub fn open_gnome_remembered(stop:Arc<AtomicBool>,remember_dir:Option<&std::path::Path>)->Result<(Self,&'static str),String>{
+         if stop.load(Ordering::Acquire){return Err("desktop permission withdrawn".into());}
+         let after=monotonic_ns()?;
+-        let mut session=Portal::connect()?.start_explicit_desktop(stop.clone())?;
++        let (mut session,restore)=Portal::connect()?.start_explicit_desktop(stop.clone(),remember_dir)?;
+         let mut frames=PipeWireFrames::start_desktop(session.fd.take().ok_or("no restricted remote")?,&session.stream)?;
+         let serial=frames.object_serial.ok_or("no bound desktop object.serial")?;
+         if stop.load(Ordering::Acquire){let _=frames.stop_confirmed(Duration::from_secs(2));let _=session.close_confirmed();return Err("desktop permission withdrawn".into());}
+         frames.watch_stop(stop.clone())?;
+-        Ok(Self{session,frames,stop,serial,generation:Arc::new(()),last:None,after,input:InputLedger::default(),retired:false,release:None})
++        Ok((Self{session,frames,stop,serial,generation:Arc::new(()),last:None,after,input:InputLedger::default(),retired:false,release:None},restore))
+     }
+     fn active(&self)->Result<(),String>{
+         if self.retired||self.stop.load(Ordering::Acquire)||self.input.uncertain {return Err("desktop drive retired".into());}
+@@ -255,7 +258,9 @@
+         let input_known=self.input.release_once(|op|portal_dbus::send_op(&self.session,false,op));
+         let stream_joined=self.frames.stop_confirmed(Duration::from_secs(2));
+         let portal_closed=self.session.close_confirmed().is_ok();
+-        let result=Release{input_known,stream_joined,portal_closed};self.release=Some(result);result
++        let result=Release{input_known,stream_joined,portal_closed};
++        if !result.known(){self.session.forget_restore();}
++        self.release=Some(result);result
+     }
+ }
+ impl Drop for DesktopDrive {fn drop(&mut self){let _=self.retire();}}
+--- a/clients/linux/src/kouwen_drive_main.rs
++++ b/clients/linux/src/kouwen_drive_main.rs
+@@ -12,7 +12,7 @@
+ #[derive(Deserialize,Debug)]
+ #[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
+ enum Message{
+-    Open{id:u64}, Bind{id:u64,task:String,revision:u64}, Unbind{id:u64,task:String,revision:u64},
++    Open{id:u64,#[serde(default)] remember_dir:Option<String>}, Bind{id:u64,task:String,revision:u64}, Unbind{id:u64,task:String,revision:u64},
+     Observe{id:u64,task:String,revision:u64,after_min_pts_ns:u64}, Act{id:u64,task:String,revision:u64,pts_ns:u64,ordinal:u64,command:String},
+     Review{id:u64,task:String,revision:u64,pts_ns:u64,ordinal:u64,allow:bool,regions:Vec<[u32;4]>},
+     WriteGate{id:u64,task:String,revision:u64,pts_ns:u64,ordinal:u64,allow:bool,policy_sampled_ns:u64,owner_deadline_ns:u64},
+@@ -102,11 +102,14 @@
+     let mut drive:Option<DesktopDrive>=None;let mut owner:Option<Owner>=None;
+     let mut observed:Option<Observation>=None;let mut last_id=0;let mut failed_open=false;
+     while let Some(m)=next(rx,&stop){
+-        let id=match &m{Message::Open{id}|Message::Bind{id,..}|Message::Unbind{id,..}|Message::Observe{id,..}|Message::Act{id,..}=>*id,_=>break};
++        let id=match &m{Message::Open{id,..}|Message::Bind{id,..}|Message::Unbind{id,..}|Message::Observe{id,..}|Message::Act{id,..}=>*id,_=>break};
+         if id<=last_id{break;}last_id=id;
+         match m{
+-            Message::Open{id} if drive.is_none()&&owner.is_none()=>match DesktopDrive::open_gnome(stop.clone()){
+-                Ok(d)=>{drive=Some(d);event(w,"opened",id,None)?;},Err(_)=>{failed_open=true;event(w,"open_failed",id,None)?;break;}
++            Message::Open{id,remember_dir} if drive.is_none()&&owner.is_none()=>match DesktopDrive::open_gnome_remembered(stop.clone(),remember_dir.as_deref().map(std::path::Path::new)){
++                Ok((d,state))=>{drive=Some(d);
++                    if remember_dir.is_some(){output(w,json!({"kind":"opened","id":id,"restore":state}),None)?;}
++                    else{event(w,"opened",id,None)?;}
++                },Err(_)=>{failed_open=true;event(w,"open_failed",id,None)?;break;}
+             },
+             Message::Bind{id,task,revision} if drive.is_some()&&owner.is_none()=>{
+                 let Some(o)=Owner::new(task,revision)else{break;};if drive.as_mut().unwrap().begin_task().is_err(){break;}observed=None;event(w,"bound",id,Some(&o))?;owner=Some(o);
+@@ -155,8 +158,9 @@
+ #[cfg(test)]mod tests{
+     use super::*;
+     #[test]fn fixed_protocol_rejects_unknown_fields_and_arbitrary_task(){
+-        assert!(matches!(read_control(&mut io::Cursor::new(b"{\"kind\":\"open\",\"id\":1}\n")),Some(Message::Open{id:1})));
++        assert!(matches!(read_control(&mut io::Cursor::new(b"{\"kind\":\"open\",\"id\":1}\n")),Some(Message::Open{id:1,remember_dir:None})));
+         assert!(read_control(&mut io::Cursor::new(b"{\"kind\":\"open\",\"id\":1,\"url\":\"x\"}\n")).is_none());
++        assert!(matches!(read_control(&mut io::Cursor::new(b"{\"kind\":\"open\",\"id\":1,\"remember_dir\":\"/private/profile\"}\n")),Some(Message::Open{id:1,remember_dir:Some(_)})));
+         assert!(Owner::new("a".repeat(32),1).is_some());assert!(Owner::new("x".repeat(32),1).is_none());
+     }
+     #[test]fn heartbeat_is_content_free_only_while_native_batch_is_active(){

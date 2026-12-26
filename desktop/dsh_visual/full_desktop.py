@@ -504,7 +504,8 @@ class NativeDesktopCapability:
             # readback state. Old provider behavior is unchanged.
             from .freefall_brain_client import FreefallDesktopAsk
             original_brain=type(ask) is FreefallDesktopAsk
-            if original_brain:ask.attach_drawing(policy)
+            if original_brain:
+                ask.attach_native_review(policy);ask.attach_drawing(policy)
             last_model_stage=None
             after=0;previous=None;history=[];prior_pixels=None
             while current() and not withdrawn() and not policy.withdrawn():
@@ -611,7 +612,9 @@ class NativeDesktopCapability:
                     nonlocal review_reason
                     if not current() or withdrawn() or policy.withdrawn():
                         review_reason='owner_changed';return False
-                    if policy.admit(old,new,command,post) is not True:
+                    admitted=ask.native_review(old,new,command,post,policy) if original_brain else None
+                    if admitted is None:admitted=policy.admit(old,new,command,post)
+                    if admitted is not True:
                         code=getattr(policy,'review_reason',lambda:'local_review_denied')()
                         review_reason=code if code in ('owner_changed','review_frame_unavailable','policy_epoch_changed',
                             'protected_or_invalid_target','review_target_changed') or code in CORRECTABLE_REVIEW_REASONS else 'local_review_denied'
@@ -619,6 +622,12 @@ class NativeDesktopCapability:
                     if self._review(app,task,command,post,current) is not True:
                         review_reason='root_review_denied';return False
                     if not current():review_reason='owner_changed';return False
+                    if _yes(getattr(worker,'supports_target_review',lambda:False)):
+                        from .desktop_policy import GnomeDesktopProtection
+                        if type(policy) is GnomeDesktopProtection:
+                            proof=policy.native_scope_proof(new,command,post,lambda:current() and not withdrawn())
+                            if proof is None:review_reason='review_frame_unavailable';return False
+                            return proof
                     return True
                 attempt='native_input'
                 if is_app_open(command):
@@ -822,7 +831,7 @@ class NativeDesktopCapability:
 
 
 def build_native_full_desktop(app, *, executable, sha256, ask_factory, review_action,
-                              confirm_once, show_policy_code, configured, excluded=(),track_lease=False,app_catalog_factory=None,product_consent=None):
+                              confirm_once, show_policy_code, configured, excluded=(),track_lease=False,app_catalog_factory=None,product_consent=None,restore_profile=None):
     """Real Linux/GNOME setup for the trusted original native launcher only.
 
     `confirm_once` is the product's actual local whole-desktop/recipient UI.
@@ -835,7 +844,7 @@ def build_native_full_desktop(app, *, executable, sha256, ask_factory, review_ac
     environment=_native_environment()
     if environment is None:return None
     address,runtime=environment
-    return NativeDesktopCapability(app,worker_factory=lambda:NativeFreefallWorker(executable,sha256),
+    return NativeDesktopCapability(app,worker_factory=lambda:NativeFreefallWorker(executable,sha256,restore_profile=restore_profile),
         policy_factory=lambda:GnomeDesktopProtection(address,show_policy_code,excluded=excluded),
         confirm_once=confirm_once,ask_factory=ask_factory,review_action=review_action,
         configured=configured,release_guard=QAPointerRelease(runtime),track_lease=track_lease,app_catalog_factory=app_catalog_factory,product_consent=product_consent)

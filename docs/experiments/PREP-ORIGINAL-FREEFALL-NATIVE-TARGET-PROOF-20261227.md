@@ -1,0 +1,28 @@
+# Native target proof instead of absolute producer-stamp equality
+
+Independent native-source candidate on top of the 5e5499 original-protocol repair and separate final-native-review consolidation. **Not compiled, not installed, not a real pointer acceptance.** Do not use this source as a replacement ELF or claim the live issue is solved.
+
+## The actual remaining local restriction
+
+The old local `desktop/native/freefall/full-desktop-drive.patch` act_line compared the absolute current FrameStamp after native review and again after the original durable write gate. Any valid newer PipeWire frame, even unchanged in the acted-on region, produced a pre-write refusal. That is KouWen's Linux bridge, not the original Freefall Brain's target-region stale logic. It is a concrete code-level failure path; its unique occurrence in the user's recent run is not established.
+
+The original private native Drive wrapper remains necessary on Linux: original a85 capture/input, real Portal OS permission, current selected monitor, same pipe/task, real SPA Header/PTS, actual input intent and submitted/unknown/physical release, local Stop. Neither this repair nor the prior final-review consolidation removes the original upstream safety/confirmation or stale logic.
+
+## Narrow protocol-two candidate
+
+- Original exact task/current source/geometry, action.posts_input, original Line parser/planner, balanced input ledger, authority.admit, current owner, Stop and all final unknown handling still apply. The existing local actual review supplies the verified target regions using same original protected witness. A drag includes the full bounding path; keyboard uses actual admitted focus rectangle. No region proof retains strict legacy stamp equality.
+- If a producer presents a newer valid frame during review, the native worker compares exact pixels of those reviewed regions (the original RGBX/BGRX unused channel does not affect actual RGB), unchanged source/width/height/format and strictly newer actual stamp. Other pixels do not decide this target. Changed region, bad bounds/format, stale or missing source are still refused. No previous command is automatically replayed.
+- Private new write_gate binds original reviewed stamp and actual newest candidate stamp. The trusted Python owner reserves the same existing durable effect, obtains a single actual GNOME metadata sample with exact previous/current epoch, masks, monitor and owner, before holding the short SQLite gate. Then the existing final owner acknowledgement applies. Both the actual sampled monotonic timestamp and the existing actual owner deadline are sent back. The latest actual frame must fall within that sampled proof, have the same reviewed target pixels, and the original existing owner aperture must still be current **before starting** the native batch. No new future validity window or overall action/step/time quota. Final physical ambiguity remains unknown, never a synthetic not-sent result. A genuinely changed protection epoch still refuses; no new authorization or scope.
+- Protocol 2 is advertised only by a newly built pinned native worker; the Python client recognizes protocol 1 unchanged, retaining the old strict behavior. No live device work from this patch. Full GNOME target-local occlusion identity across unrelated global epoch changes remains unproved and is not loosened.
+
+## Actual evidence and compile gate
+
+- Verified exact public original a85dec96 source bytes for all six affected upstream files (lib.rs, portal.rs, portal_dbus.rs, frames.rs, pw.rs, Linux Cargo.toml) against the returned Git blob hashes. Both native patches `git apply --check` and actual sequential application succeeded. Actual final resulting native desktop_drive.rs Git blob 8938de7310a0f2f16ef6169db4013a296ae0ad8a and kouwen_drive_main.rs 919826e545227ba23b3c981ed6272cc97dbf3d29. Inspected actual resulting code retaining original authority.admit, still_current, action.posts_input, native receipt errors and Stop.
+- Actual Python private protocol-two fixture (fictional native subprocess/metadata, actual NativeDesktopCapability/SQLite): same reviewed/current scope with a genuinely newer candidate goes through original durable submission and later independent observation; changed scope and unissued future PTS produce no submitted receipt. Final owner-aperture version **2/2 in 9.613s**. Immediately preceding stage plus actual old protocol-one native final-review and unknown outcome **7/7 in 14.520s**. No actual screen, input, user machine or real provider API.
+- Rust pure target-crop test is included in the source patch, but this cloud has no cargo/rustc/rustup. The six-file patch check is not a full upstream Rust workspace or a compiler test. **No native compile/run result or rebuilt/installable ELF claimed.** Before installation, materialize exact original a85 repository with its Cargo.lock, apply both exact patches, use upstream pinned dependency graph and required system libraries on an approved build machine. From clients workspace:
+  - `cargo test --locked -p freefall-linux --features pipewire --lib desktop_drive::tests`
+  - `cargo test --locked -p freefall-linux --features pipewire --bin kouwen-freefall-drive`
+  - `cargo build --locked --release -p freefall-linux --features pipewire --bin kouwen-freefall-drive`
+  Check resulting exact ELF SHA256/private build provenance and the observed protocol-2 handshake. Real Wayland selection, current target, normal input, subsequent actual readback and Stop/release need later user-authorized device acceptance. Old known ELF remains unchanged and protocol-1 compatible.
+
+No main merge or user device change.

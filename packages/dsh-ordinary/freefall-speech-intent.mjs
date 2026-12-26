@@ -36,7 +36,7 @@ function removeOwn(root,file,id){
 }
 export function readSpeechVoiceDecisionRequest(root,secret){
  const r=read(join(root,FILE))
- if(!exact(r,[...F,'mac'])||r.kind!=='speech-voice-decision-request'||!hex(r.decisionNonce)||!hex(r.nonce)||!hex(r.requestId,24)||
+ if(!exact(r,[...F,'mac'])||!['speech-voice-decision-request','speech-voice-decision-final-request'].includes(r.kind)||!hex(r.decisionNonce)||!hex(r.nonce)||!hex(r.requestId,24)||
     !Number.isSafeInteger(r.epoch)||r.epoch<0||!Number.isSafeInteger(r.ordinal)||r.ordinal<1||!Number.isSafeInteger(r.frames)||r.frames<1||r.frames>4000||
     !hex(r.audioHash)||!hex(r.goalHash)||!hex(r.cleanedHash)||
     !equal(r.mac,mac(secret,['kouwen-speech-voice-decision-request-v1',...F.map(k=>r[k])])))return null
@@ -65,14 +65,16 @@ export function checkedOriginalSpeechIntentBody(text,r){
   if(system.role!=='system'||system.content!==SYSTEM||user.role!=='user'||typeof user.content!=='string')return false
   const q=JSON.parse(user.content)
   return exact(q,['text','state','questions'])&&q.state===null&&typeof q.text==='string'&&sha(q.text)===r.cleanedHash&&
-    Array.isArray(q.questions)&&q.questions.length===ITEMS.length&&q.questions.every((x,i)=>
+    Array.isArray(q.questions)&&q.questions.length===(r.kind==='speech-voice-decision-final-request'?1:ITEMS.length)&&q.questions.every((x,i)=>
        exact(x,['name','type','instructions','options','levels'])&&x.name===ITEMS[i][0]&&x.type==='predicate'&&x.instructions===ITEMS[i][1]&&x.options===null&&x.levels===null)
  }catch{return false}
 }
-export function startSpeechVoiceIntent(ctx,{root,secret,ownerCurrent,currentPreview,openUpstream}){
- if(!hex(secret)||typeof ownerCurrent!=='function'||typeof currentPreview!=='function')throw Error('KOUWEN_SPEECH_DENIED')
- let closed=false,active=null,lastPreview=null
- const current=(r,p)=>!closed&&yes(ownerCurrent)&&currentPreview()===p&&match(r,p)&&
+export function startSpeechVoiceIntent(ctx,{root,secret,ownerCurrent,currentPreview,currentFinal=()=>null,openUpstream}){
+ if(!hex(secret)||typeof ownerCurrent!=='function'||typeof currentPreview!=='function'||typeof currentFinal!=='function')throw Error('KOUWEN_SPEECH_DENIED')
+ let closed=false,active=null,lastPartial=null,lastFinal=null
+ const select=r=>r?.kind==='speech-voice-decision-final-request'?
+   [currentFinal(),currentPreview()].find(p=>match(r,p)):currentPreview()
+ const current=(r,p)=>!closed&&yes(ownerCurrent)&&select(r)===p&&match(r,p)&&
     JSON.stringify(readSpeechVoiceDecisionRequest(root,secret))===JSON.stringify(r)
  function retire(){
   const t=active;active=null
@@ -101,10 +103,14 @@ export function startSpeechVoiceIntent(ctx,{root,secret,ownerCurrent,currentPrev
   poll(){
    if(active&&!current(active.r,active.p))retire()
    if(closed||active||!yes(ownerCurrent))return
-   const r=readSpeechVoiceDecisionRequest(root,secret),p=currentPreview()
-   if(!r||!match(r,p)||p===lastPreview)return
-   lastPreview=p;active={r,p,lease:null};void start(active)
+   const r=readSpeechVoiceDecisionRequest(root,secret),p=select(r)
+   if(!r||!match(r,p))return
+   const final=r.kind==='speech-voice-decision-final-request'
+   if(final?p.g===lastFinal:p.g===lastPartial)return
+   if(final)lastFinal=p.g;else lastPartial=p.g
+   active={r,p,lease:null};void start(active)
   },
   close(){closed=true;retire()}
  })
 }
+

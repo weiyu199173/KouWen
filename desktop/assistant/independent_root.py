@@ -423,7 +423,11 @@ class IndependentRootOwner:
         if not any(state.values()):return False
         if self.work is not None and self.work.kind=="visual" and not self.work.revoked and self.work.status=="running":
             self._stop_work_locked(self.work)
-        self.visual.close()
+        # User explicitly withdraws desktop permission. Ordinary original
+        # queue Stop and normal process shutdown do not erase the OS choice.
+        revoke=getattr(self.visual,'revoke_desktop_permission',None)
+        if callable(revoke):revoke()
+        else:self.visual.close()
         return True
 
     def _observation_only_supported(self):

@@ -318,10 +318,12 @@ class OrdinaryVoiceController:
             self._cancel_original_worker()
             intent={}
             if self._submit_provisional is not None:
-                from .freefall_speech_intent import decide_original_spoken_intent
+                from .freefall_speech_intent import decide_original_spoken_intent,decide_signed_original_questions
                 intent=dict(intent_current=lambda:valid() and source.ordinary_original_unsealed_current(ordinal,epoch),
                     decide_intent=lambda g,raw,clean,current:decide_original_spoken_intent(self.link,g,raw,clean,current),
-                    admit_intent=lambda proof:self._admit_original_intent(source,lease,ordinal,epoch,proof))
+                    admit_intent=lambda proof:self._admit_original_intent(source,lease,ordinal,epoch,proof),
+                    decide_questions=lambda g,raw,clean,questions,current:decide_signed_original_questions(self.link,g,raw,clean,questions,current),
+                    noise_db=getattr(source,'_original_voice_noise_db',None))
             worker=OriginalEarlyActor(source,ordinal,epoch,lease.generation*2**20+epoch,
                 current=valid,exchange=self._exchange,
                 observe=lambda stage:self._set_wire(source,stage) if valid() else None,**intent)

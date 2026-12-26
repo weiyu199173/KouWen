@@ -46,19 +46,21 @@ diff --git a/clients/linux/src/desktop_drive.rs b/clients/linux/src/desktop_driv
                  Ok(frame)=>break frame,
                  Err(err) if err=="no new producer-timestamped desktop frame"=>continue,
                  Err(err)=>return Err(err),
-@@ -165,6 +171,7 @@
+@@ -165,8 +171,9 @@
          if !authority.still_current()||decision.serial!=self.serial||!Arc::ptr_eq(&self.generation,&decision.generation)||self.last!=Some(decision.frame.stamp)||decision.frame.stamp.pts_ns<=self.after{return Err("desktop action does not belong to the current observation".into());}
          let current=self.frames.latest_stamped()?.ok_or("current desktop frame unavailable")?;
          if current.stamp.pts_ns>monotonic_ns()?||current.stamp.pts_ns<decision.frame.stamp.pts_ns||current.raw.width!=decision.frame.raw.width||current.raw.height!=decision.frame.raw.height{return Err("desktop clock or geometry changed".into());}
 +        if !action.posts_input(){return Err("not a native input action".into());}
          let events=plan::plan(action,&decision.mapping)?;
          let ops=input::ops(&events)?;
-         if ops.is_empty()||!InputLedger::validate(&ops)||!authority.admit(decision.frame.stamp,&current,action)||!authority.still_current(){return Err("desktop action not admitted".into());}
+         if ops.is_empty()||!InputLedger::validate(&ops){return Err("desktop action not admitted".into());}
+         let regions=authority.admit(decision.frame.stamp,&current,action).ok_or("desktop action not admitted")?;
+         if !authority.still_current(){return Err("desktop action not admitted".into());}
 diff --git a/clients/linux/src/kouwen_drive_main.rs b/clients/linux/src/kouwen_drive_main.rs
 new file mode 100644
 --- /dev/null
 +++ b/clients/linux/src/kouwen_drive_main.rs
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,175 @@
 +//! Private inherited-pipe native Drive worker. This is not a model, public
 +//! RPC server, standalone assistant or synthetic desktop script. The trusted
 +//! existing KouWen root owns consent, task, effect journal and model calls.
@@ -75,8 +77,8 @@ new file mode 100644
 +enum Message{
 +    Open{id:u64}, Bind{id:u64,task:String,revision:u64}, Unbind{id:u64,task:String,revision:u64},
 +    Observe{id:u64,task:String,revision:u64,after_min_pts_ns:u64}, Act{id:u64,task:String,revision:u64,pts_ns:u64,ordinal:u64,command:String},
-+    Review{id:u64,task:String,revision:u64,pts_ns:u64,ordinal:u64,allow:bool},
-+    WriteGate{id:u64,task:String,revision:u64,pts_ns:u64,ordinal:u64,allow:bool},
++    Review{id:u64,task:String,revision:u64,pts_ns:u64,ordinal:u64,allow:bool,regions:Vec<[u32;4]>},
++    WriteGate{id:u64,task:String,revision:u64,pts_ns:u64,ordinal:u64,allow:bool,policy_sampled_ns:u64,owner_deadline_ns:u64},
 +    Stop,
 +}
 +#[derive(Clone,PartialEq,Eq)]struct Owner{task:String,revision:u64}
@@ -116,14 +118,20 @@ new file mode 100644
 +}
 +struct Gate<'a,W:Write>{owner:&'a Owner,id:u64,rx:&'a Receiver<Message>,w:RefCell<&'a mut W>,stop:&'a AtomicBool,map:Mapping,serial:u64,writing:Cell<bool>,last_progress:Cell<Instant>}
 +impl<W:Write> Gate<'_,W>{
-+    fn answer(&self,stamp:FrameStamp,write:bool)->bool{
-+        let m=next(self.rx,self.stop);
-+        let row=match (write,m){
-+            (false,Some(Message::Review{id,task,revision,pts_ns,ordinal,allow}))|(true,Some(Message::WriteGate{id,task,revision,pts_ns,ordinal,allow}))=>Some((id,task,revision,pts_ns,ordinal,allow)),
-+            _=>None,
-+        };
-+        match row{Some((id,task,revision,pts,ordinal,allow)) if id==self.id&&self.owner.matches(&task,revision)&&pts==stamp.pts_ns&&ordinal==stamp.ordinal=>allow,
-+            _=>{self.stop.store(true,Ordering::Release);false}}
++    fn review_answer(&self,stamp:FrameStamp)->Option<Vec<[u32;4]>>{
++        match next(self.rx,self.stop){
++            Some(Message::Review{id,task,revision,pts_ns,ordinal,allow,regions})
++                if id==self.id&&self.owner.matches(&task,revision)&&pts_ns==stamp.pts_ns&&ordinal==stamp.ordinal&&regions.len()<=2=>allow.then_some(regions),
++            _=>{self.stop.store(true,Ordering::Release);None}
++        }
++    }
++    fn write_answer(&self,stamp:FrameStamp)->Option<(u64,u64)>{
++        match next(self.rx,self.stop){
++            Some(Message::WriteGate{id,task,revision,pts_ns,ordinal,allow,policy_sampled_ns,owner_deadline_ns})
++                if id==self.id&&self.owner.matches(&task,revision)&&pts_ns==stamp.pts_ns&&ordinal==stamp.ordinal
++                    &&(!allow||(policy_sampled_ns>=pts_ns&&owner_deadline_ns>policy_sampled_ns))=>allow.then_some((policy_sampled_ns,owner_deadline_ns)),
++            _=>{self.stop.store(true,Ordering::Release);None}
++        }
 +    }
 +}
 +impl<W:Write> Authority for Gate<'_,W>{
@@ -138,12 +146,13 @@ new file mode 100644
 +        }
 +        true
 +    }
-+    fn admit(&mut self,_decision:FrameStamp,current:&StampedFrame,_action:&Line)->bool{
-+        frame(&mut **self.w.borrow_mut(),"review",self.id,self.owner,self.map,self.serial,current).is_ok()&&self.answer(current.stamp,false)
++    fn admit(&mut self,_decision:FrameStamp,current:&StampedFrame,_action:&Line)->Option<Vec<[u32;4]>>{
++        if frame(&mut **self.w.borrow_mut(),"review",self.id,self.owner,self.map,self.serial,current).is_err(){self.stop.store(true,Ordering::Release);return None;}
++        self.review_answer(current.stamp)
 +    }
-+    fn begin_native_batch(&mut self,stamp:FrameStamp)->bool{
-+        if output(&mut **self.w.borrow_mut(),json!({"kind":"write_gate","id":self.id,"task":self.owner.task,"revision":self.owner.revision,"pts_ns":stamp.pts_ns,"ordinal":stamp.ordinal}),None).is_err(){self.stop.store(true,Ordering::Release);return false;}
-+        let granted=self.answer(stamp,true);self.writing.set(granted);self.last_progress.set(Instant::now());granted
++    fn begin_native_batch(&mut self,reviewed:FrameStamp,stamp:FrameStamp)->Option<(u64,u64)>{
++        if output(&mut **self.w.borrow_mut(),json!({"kind":"write_gate","id":self.id,"task":self.owner.task,"revision":self.owner.revision,"pts_ns":stamp.pts_ns,"ordinal":stamp.ordinal,"review_pts_ns":reviewed.pts_ns,"review_ordinal":reviewed.ordinal}),None).is_err(){self.stop.store(true,Ordering::Release);return None;}
++        let granted=self.write_answer(stamp);self.writing.set(granted.is_some());self.last_progress.set(Instant::now());granted
 +    }
 +    fn end_native_batch(&mut self,outcome:BatchOutcome){
 +        let state=match outcome{BatchOutcome::NotSent=>"not_sent",BatchOutcome::Submitted=>"submitted",BatchOutcome::Unknown=>"unknown"};
@@ -152,7 +161,7 @@ new file mode 100644
 +    }
 +}
 +fn serve<W:Write>(rx:&Receiver<Message>,w:&mut W,stop:Arc<AtomicBool>)->io::Result<()>{
-+    output(w,json!({"kind":"ready_for_open","protocol":1}),None)?;
++    output(w,json!({"kind":"ready_for_open","protocol":2}),None)?;
 +    let mut drive:Option<DesktopDrive>=None;let mut owner:Option<Owner>=None;
 +    let mut observed:Option<Observation>=None;let mut last_id=0;let mut failed_open=false;
 +    while let Some(m)=next(rx,&stop){

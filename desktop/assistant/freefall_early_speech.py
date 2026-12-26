@@ -34,12 +34,15 @@ class OriginalEarlyReceipt:
     provisional:object|None=field(default=None,repr=False)
 
 class OriginalEarlyActor:
-    def __init__(self,source,ordinal,epoch,scope,*,current,exchange,observe,intent_current=None,decide_intent=None,admit_intent=None):
+    def __init__(self,source,ordinal,epoch,scope,*,current,exchange,observe,intent_current=None,decide_intent=None,admit_intent=None,decide_questions=None,noise_db=None):
         self.source=source;self.ordinal=ordinal;self.epoch=epoch;self.scope=scope
         self._current=current;self._exchange=exchange;self._observe=observe
         if any(x is not None for x in (intent_current,decide_intent,admit_intent)) and not all(map(callable,(intent_current,decide_intent,admit_intent))):
             raise ValueError('exact original voice intent boundary required')
         self._intent_current=intent_current;self._decide_intent=decide_intent;self._admit_intent=admit_intent
+        if decide_questions is not None and (not callable(decide_questions) or type(noise_db) not in (int,float)):
+            raise ValueError('native original VAD metadata unavailable')
+        self._decide_questions=decide_questions;self._noise_db=noise_db
         self._queue=queue.Queue(maxsize=_MAX+4);self._cancel=threading.Event();self._done=threading.Event()
         self._lock=threading.Lock();self._final_lock=threading.Lock()
         self._final=None;self._final_current=None;self._u=None;self._result=None
@@ -163,6 +166,8 @@ class OriginalEarlyActor:
             thread.start();started=True
             cfg=Config(stt='deepseek:asr',stt_early='on')
             stt=DeepSeekTranscription(bearer,f'http://127.0.0.1:{server.server_port}')
+            if self._decide_questions is not None:
+                return await self._run_original_pipeline(stt)
             def after_attempt(pcm,rate,digest,raw):
                 if intents is not None:intents.after(pcm,rate,digest,raw)
             u=FreefallSharedUtterance(cfg,self.source,_RATE,current=self.live,
@@ -215,5 +220,62 @@ class OriginalEarlyActor:
             if started:server.shutdown()
             server.server_close()
             if started:thread.join(1)
+
+    async def _run_original_pipeline(self,stt):
+        from freefall.audio.stt import pcm_to_wav
+        from .freefall_voice_pipeline_runtime import run_native_voice_pipeline
+        from .freefall_voice_intent import OriginalIntentProof
+        owner=self;provisional=None
+        class CurrentSTT:
+            async def transcribe(self,pcm,rate):
+                job=owner._final
+                # The actual native hard seal, not a speculative result,
+                # decides whether this waveform may enter the final lane.
+                complete=(job is not None and _yes(owner._final_current) and job.pcm==pcm)
+                owner._register(pcm,rate,early=not complete)
+                return await stt.transcribe(pcm,rate)
+        def lookup(digest):
+            with self._lock:return self._replies.get(digest)
+        def native_end():
+            job=self._final
+            if (job is None or not self.live() or not _yes(self._final_current)
+                or self._frames*_FRAME!=len(job.pcm)
+                or self._received.hexdigest()!=hashlib.sha256(job.pcm).hexdigest()):
+                return None
+            return job.pcm
+        async def chunks():
+            first=True
+            while self.live():
+                try:item=self._queue.get_nowait()
+                except queue.Empty:
+                    await asyncio.sleep(.004);continue
+                if item is None:
+                    if native_end() is None:raise SpeechRetired('actual hard seal missing')
+                    return
+                for b in item:self._received.update(b);self._frames+=1
+                if first:
+                    first=False
+                    # Actual original EnergyVAD's complete pre-roll, not an
+                    # inferred onset or a second microphone/VAD.
+                    yield b''.join(item),_RATE
+                else:
+                    for b in item:yield b,_RATE
+                await asyncio.sleep(0)
+            raise SpeechRetired('native microphone source retired')
+        async def admit(g,raw,text,digest,proof):
+            nonlocal provisional
+            if provisional is not None or not self.live() or not _yes(self._intent_current):return
+            r=self._admit_intent(OriginalIntentProof(g,raw,text,digest,proof))
+            if asyncio.iscoroutine(r):r=await r
+            if r is not None and r is not False:provisional=r
+        def final(rec,pcm):pass
+        pipeline,rec=await run_native_voice_pipeline(chunks(),native_end=native_end,noise_db=self._noise_db,
+            current=self.live,stt=CurrentSTT(),signed_lookup=lookup,decide=self._decide_questions,
+            admit=admit,final=final,early=True)
+        if not self.live() or native_end() is None or rec is None:return None
+        digest,(g,text,frames,early)=rec;job=self._final
+        full_hash=hashlib.sha256(pcm_to_wav(job.pcm,_RATE)).hexdigest()
+        if not early and digest!=full_hash:return None
+        return OriginalEarlyReceipt(g,text,frames,digest,self._frames,full_hash,early,provisional)
 
 len_bytes_max=_MAX*_FRAME

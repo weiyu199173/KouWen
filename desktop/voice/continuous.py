@@ -905,6 +905,7 @@ class ContinuousSpeechSource:
                     chunks=tuple(f.pcm for f in segment.frames) if onset is not None else (frame.pcm,)
                     # Queue on the sole original speech actor. No I/O or
                     # await on the native capture/reader thread.
+                    if onset is not None:self._original_voice_noise_db=original_segment.vad.noise_db
                     try:self._ordinary_live.stream(self,ordinal,epoch,chunks,onset is not None)
                     except Exception:self.stop("callback_failed");break
                 if result is None:

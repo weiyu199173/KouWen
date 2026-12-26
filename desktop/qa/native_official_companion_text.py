@@ -474,6 +474,8 @@ def main():
         help="Separate explicit legacy visual credential option if the selected official API-key route is unavailable")
     p.add_argument("--enable-computer-control",action="store_true",
         help="Opt-in independent Freefall whole-desktop capability. Explicit native desktop and official recipient consent before the first task; no automatic capture or input.")
+    p.add_argument("--remember-desktop-permission",action="store_true",
+        help="Use the original Freefall OS restore request only for this genuine KouWen desktop application identity; the OS retains permission authority. No screen opens automatically; explicit close revokes the saved choice.")
     p.add_argument("--confirmed-legacy-visual-release",
         help="One-time explicit owner/system review of an ended prior desktop share: exact TASK_ID:REV:EPOCH. Only after the actual old app and system share have ended; no replay, no new permission.")
     p.add_argument("--original-freefall-source",type=Path,
@@ -504,6 +506,8 @@ def main():
     if args.confirmed_independent_root and (not args.confirmed_ordinary_chat or args.existing_memory_state is None):
         return _startup_refused("独立叩问需要本人明确选择普通入口和同一个现有私有档案，不新建第二档案。")
     original_freefall=args.original_freefall_source is not None or args.original_freefall_deps is not None
+    if args.remember_desktop_permission and (not original_freefall or not args.enable_computer_control or not args.confirmed_ordinary_chat or args.verify_local_assets):
+        return _startup_refused("记住电脑权限仅适用于本人明确选择的原Freefall普通桌面入口；系统保留实际授权决定。")
     if args.original_freefall_early!="auto" and (not original_freefall or not args.enable_ordinary_voice):
         return _startup_refused("Freefall提前转写需本人明确选定的原Freefall及普通语音入口。")
     if original_freefall:
@@ -713,6 +717,7 @@ def main():
                                 official_visual=OfficialFreefallVisionLink(root_model,decider=args.original_freefall_decider)
                                 factory=present_original_freefall_desktop
                                 extra=dict(decider=args.original_freefall_decider,confirm=confirm_original_freefall_on_main,
+                                    remember_desktop=args.remember_desktop_permission,
                                     on_event=lambda app,task,event,current:core._independent_root is not None and
                                         core._independent_root.original_freefall_event(app,task,event,current))
                             else:

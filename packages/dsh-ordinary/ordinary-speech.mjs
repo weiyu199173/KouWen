@@ -56,6 +56,7 @@ export function createSpeechReceipts(){
       return !!done
     },
     invalidate(){active=null;done=null},
+    current(){return done?.proof()?done:null},
     claim(ref,goalHash){
       if(active&&refMatches(active,ref,goalHash))return null
       if(!done||!refMatches(done.g,ref,goalHash)||done.goalHash!==goalHash)return false
@@ -90,7 +91,7 @@ export function startOrdinarySpeech(ctx,{root,secret,ownerCurrent,originalVoiceI
   const receipts=createSpeechReceipts()
   let closed=false,active=null,services=null,status=null,previewDone=null
   const owner=()=>{try{return !closed&&ownerCurrent()===true&&privateDir(root)}catch{return false}}
-  const voiceIntent=originalVoiceIntent?startSpeechVoiceIntent(ctx,{root,secret,ownerCurrent:()=>owner()&&services?.providerCurrent()===true,currentPreview:()=>previewDone}):null
+  const voiceIntent=originalVoiceIntent?startSpeechVoiceIntent(ctx,{root,secret,ownerCurrent:()=>owner()&&services?.providerCurrent()===true,currentPreview:()=>previewDone,currentFinal:()=>receipts.current()}):null
   function provider(){
     try{
       // No account token, Key lookup, model request or configuration read
@@ -169,3 +170,4 @@ export function startOrdinarySpeech(ctx,{root,secret,ownerCurrent,originalVoiceI
     close(){closed=true;voiceIntent?.close();revoke()}
   })
 }
+

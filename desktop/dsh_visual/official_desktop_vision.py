@@ -354,7 +354,7 @@ class OfficialNativeDesktopCapability:
     RootProposal)` with `run`. No global current/latest task selection or
     capability invented by renderer data. Origin lives only for this Task.
     """
-    def __init__(self,app,link,*,executable,sha256,review_action,owner_current,confirm_once=_confirm_full_desktop_on_main,excluded=(),authorize_app_launch=None):
+    def __init__(self,app,link,*,executable,sha256,review_action,owner_current,confirm_once=_confirm_full_desktop_on_main,excluded=(),authorize_app_launch=None,remember_desktop=False):
         from .full_desktop import build_native_full_desktop
         from .product_desktop_consent import ProductDesktopConsent
         from .official_freefall_brain import OfficialFreefallVisionLink
@@ -389,8 +389,11 @@ class OfficialNativeDesktopCapability:
                     and bound[2]('desktop_policy_modal' if modal else 'desktop_policy',code) is True)
         configured=lambda:link.available() and self._owner_current() is True
         self._product_consent=ProductDesktopConsent(configured)
+        from .portal_restore_profile import PortalRestoreProfile
+        if type(remember_desktop) is not bool:raise ValueError('exact desktop persistence selection required')
+        self._restore_profile=PortalRestoreProfile.create(app) if remember_desktop else None
         self._make_native=lambda:build_native_full_desktop(app,executable=executable,sha256=sha256,ask_factory=ask_factory,
-            review_action=review_action,confirm_once=confirm_once,show_policy_code=show_code,configured=configured,excluded=excluded,track_lease=True,app_catalog_factory=app_catalog if authorize_app_launch is not None else None,product_consent=self._product_consent)
+            review_action=review_action,confirm_once=confirm_once,show_policy_code=show_code,configured=configured,excluded=excluded,track_lease=True,app_catalog_factory=app_catalog if authorize_app_launch is not None else None,product_consent=self._product_consent,restore_profile=self._restore_profile)
         self.native=self._make_native()
         self._app_helper_ready=self._probe_app_helper() if self._app_launch_configured else False
     @staticmethod
@@ -473,6 +476,11 @@ class OfficialNativeDesktopCapability:
     def original_voice_correction_status(self,task):
         return self.link.correction_status(task) if self.uses_original_freefall() else 'unconfirmed'
     def product_consent_active(self):return self._product_consent.remembered()
+    def revoke_desktop_permission(self):
+        # Explicit user withdrawal only; normal Root shutdown or task Stop
+        # is distinct. The worker close also re-clears after a racing Start.
+        if self._restore_profile is not None:self._restore_profile.forget()
+        self.close()
     def close(self):
         self._product_consent.revoke()
         with self._factory_lock:native=self.native
@@ -517,10 +525,10 @@ def present_official_full_desktop(app,root_model,*,executable,sha256,review_acti
 
 
 def present_original_freefall_desktop(app,root_model,*,executable,sha256,review_action,owner_current,authorize_app_launch,
-                                        decider="local",confirm=None,on_event=None,excluded=()):
+                                        decider="local",confirm=None,on_event=None,excluded=(),remember_desktop=False):
     from .official_freefall_brain import OfficialFreefallVisionLink
     link=OfficialFreefallVisionLink(root_model,decider=decider,confirm=confirm,on_event=on_event)
     if not link.available() or not callable(owner_current):return None
     control=OfficialNativeDesktopCapability(app,link,executable=executable,sha256=sha256,review_action=review_action,
-        owner_current=owner_current,excluded=excluded,authorize_app_launch=authorize_app_launch)
+        owner_current=owner_current,excluded=excluded,authorize_app_launch=authorize_app_launch,remember_desktop=remember_desktop)
     return control if control.native is not None else None

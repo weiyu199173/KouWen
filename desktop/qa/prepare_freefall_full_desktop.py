@@ -17,7 +17,8 @@ TREE = '6769dd6b904392d29df7d05a279672c158c97f16'
 LOCK = 'a631ee53c23e887882c9739359e6c2b0f86cb98e'
 REPO = Path(__file__).resolve().parents[2]
 PATCHES = (REPO / 'desktop/native/freefall/full-desktop-drive.patch',
-           REPO / 'desktop/native/freefall/full-desktop-worker.patch')
+           REPO / 'desktop/native/freefall/full-desktop-worker.patch',
+           REPO / 'desktop/native/freefall/full-desktop-restore.patch')
 
 
 def main():

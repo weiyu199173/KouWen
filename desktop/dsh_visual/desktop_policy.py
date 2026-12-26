@@ -15,7 +15,7 @@ import secrets
 import threading
 import time
 
-from .freefall_native import NativeUnavailable, NativeFrame
+from .freefall_native import NativeUnavailable, NativeFrame, NativeReviewScope
 from .gnome_scoped import _ProcessPin
 from desktop.native.linux_window_portal_contract import _gi
 
@@ -163,7 +163,7 @@ def _regions(command,frame,sample):
     return _regions_reason(command,frame,sample)[0]
 
 
-def review_frame_reason(old,new,command,previous,current):
+def review_frame_reason(old,new,command,previous,current,*,mask_new=False):
     """Content-free diagnosis; exactly the original target/protection gates."""
     if (type(old) is not NativeFrame or type(new) is not NativeFrame
             or type(previous) is not DesktopPolicySample or type(current) is not DesktopPolicySample):
@@ -176,11 +176,22 @@ def review_frame_reason(old,new,command,previous,current):
     if not boxes:return reason
     # Compare actual target-local pixels; unrelated animations elsewhere do
     # not force a new model decision. Small cursor/AA differences are allowed.
-    from PIL import Image,ImageChops,ImageStat
+    from PIL import Image,ImageChops,ImageStat,ImageDraw
     a,b=(Image.frombytes('RGB',(f.width,f.height),f.rgb) for f in (old,new))
+    # The exact original Freefall witness is already locally masked. Apply
+    # the same current masks to the latest native crop before comparing it;
+    # never compare protected pixels against unredacted raw pixels.
+    masks=[_pixel_rect(r,new) for r in current.masks] if mask_new else ()
     for box in boxes:
         if box[2]<=box[0] or box[3]<=box[1]:return 'protected_or_invalid_target'
-        x,y=(im.crop(box).convert('L').resize((32,32)) for im in (a,b))
+        left,top,right,bottom=box
+        old_crop,new_crop=a.crop(box),b.crop(box)
+        if masks:
+            draw=ImageDraw.Draw(new_crop)
+            for ml,mt,mr,mb in masks:
+                x0,y0,x1,y1=max(left,ml),max(top,mt),min(right,mr),min(bottom,mb)
+                if x1>x0 and y1>y0:draw.rectangle((x0-left,y0-top,x1-left-1,y1-top-1),fill=(0,0,0))
+        x,y=(im.convert('L').resize((32,32)) for im in (old_crop,new_crop))
         diff=ImageStat.Stat(ImageChops.difference(x,y)).mean[0]
         if diff>14:return 'review_target_changed'
     return 'none'
@@ -438,6 +449,40 @@ class GnomeDesktopProtection:
         try:self._review_reason=review_frame_reason(old,new,command,previous,self.sample())
         except Exception:return False
         return self._review_reason=='none' 
+    def admit_original(self,original,new,command,previous,bridge):
+        # Same original protected model witness, latest physical write-review
+        # frame, current Shell metadata. The two former pixel comparisons
+        # become one at the actual write boundary, not a weaker current→new
+        # comparison. Keep all original scope/epoch/mask and source gates.
+        self._review_reason='review_frame_unavailable'
+        if self.withdrawn():
+            self._review_reason='owner_changed';return False
+        try:
+            current=self.sample()
+            if not _same(previous,bridge) or not _same(bridge,current):
+                self._review_reason='policy_epoch_changed';return False
+            if not current.epoch_started_ns<=new.pts_ns<=current.sampled_ns:return False
+            self._review_reason=review_frame_reason(original,new,command,previous,current,mask_new=True)
+        except Exception:return False
+        return self._review_reason=='none'
+    def native_scope_proof(self,frame,command,previous,current):
+        # Called only AFTER the actual admitted native review and Root gate.
+        # Regions are the same exact reviewed target (drag includes its path).
+        if type(frame) is not NativeFrame or type(previous) is not DesktopPolicySample or not callable(current):return None
+        if not current() or self.withdrawn() or tuple(frame.geometry)!=previous.monitor:return None
+        boxes,reason=_regions_reason(command,frame,previous)
+        if not boxes:return None
+        if len(boxes)==2:
+            boxes=[(min(b[0] for b in boxes),min(b[1] for b in boxes),max(b[2] for b in boxes),max(b[3] for b in boxes))]
+        def confirm(pts):
+            if not current() or self.withdrawn():return None
+            try:
+                row,lo,hi=self._state()
+                latest=_sample(row,lo,hi) # one real metadata sample; never wait through ambiguity
+                return latest.sampled_ns if (_same(previous,latest) and latest.epoch_started_ns<=pts<=latest.sampled_ns
+                    and current() and not self.withdrawn()) else None
+            except Exception:return None
+        return NativeReviewScope(frame.serial,frame.ordinal,frame.pts_ns,tuple(boxes),confirm)
     def close(self):
         self.end_wait()
         if not self._stopped.is_set():self._retirement_reason='local_closed'

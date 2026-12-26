@@ -17,9 +17,17 @@ class OriginalIntentFixture(unittest.TestCase):
     open=early_fixture.ProductionEarly.open
     say=early_fixture.ProductionEarly.say
     frames=early_fixture.ProductionEarly.frames
-    first_pause=early_fixture.ProductionEarly.first_pause
+    def first_pause(self):
+        # Original VoicePipeline.run schedules partials by its actual
+        # one-second cadence, not by the earlier custom pause callback.
+        for _ in range(45):
+            self.frames(1,3500);time.sleep(.03)
+        self.frames(9,0)
+        self.assertTrue(wait(lambda:len(self.uploads)>=1))
+        self.assertEqual(self.accepted,[])
+        self.assertFalse(self.c._source._sealed)
     def setUp(self):
-        self.intents=[];self.routed=[];self.reconciled=[];self.questions=[];self.decision_probability=.98;self.admission_case="accepted"
+        self.intents=[];self.routed=[];self.reconciled=[];self.questions=[];self.question_names=[];self.decision_probability=.98;self.final_probability=.98;self.admission_case="accepted"
         self.model_hold=None
         self.intent_callbacks=dict(submit_provisional=self.admit,finish_provisional=self.reconcile)
         early_fixture.ProductionEarly.setUp(self)
@@ -37,12 +45,12 @@ class OriginalIntentFixture(unittest.TestCase):
                     assert request['thinking']=={'type':'disabled'}
                     payload=json.loads(request['messages'][-1]['content'])
                     names=[x['name'] for x in payload['questions']]
-                    assert names==['addressed_to_agent','intent_complete']
+                    assert names in (['addressed_to_agent','intent_complete'],['addressed_to_agent'])
                     assert payload['text']==case.speech_text
-                    case.questions.append(payload["text"])
+                    case.questions.append(payload["text"]);case.question_names.append(names)
                     if case.model_hold is not None:case.model_hold.wait(2)
                     raw=json.loads((case.link.root/'speech-voice-decision-request.json').read_bytes())
-                    answer=json.dumps({'answers':[{'name':n,'type':'predicate','probability':case.decision_probability} for n in names]})
+                    answer=json.dumps({'answers':[{'name':n,'type':'predicate','probability':case.decision_probability if len(names)==2 else case.final_probability} for n in names]})
                     data=('data: '+json.dumps({'choices':[{'delta':{'content':answer}}]})+'\n\ndata: [DONE]\n\n').encode()
                     self.send_response(200);self.send_header('Content-Type','text/event-stream')
                     self.send_header('Content-Length',str(len(data)));self.end_headers();self.wfile.write(data)
@@ -95,7 +103,7 @@ class OriginalIntentFixture(unittest.TestCase):
         self.assertTrue(wait(lambda:len(self.intents)==1))
         self.assertFalse(self.c._source._sealed);self.assertEqual(self.questions,[self.speech_text])
         self.frames(16,0);self.assertTrue(wait(lambda:len(self.reconciled)==1))
-        self.assertEqual(self.accepted,[]);self.assertEqual(len(self.uploads),1)
+        self.assertEqual(self.accepted,[]);self.assertEqual(len({g["audioHash"] for g in self.uploads}),len(self.uploads))
         self.assertEqual(self.reconciled[0][0].text,self.speech_text)
     def test_actual_original_incomplete_not_admitted_until_final(self):
         self.decision_probability=.2;self.first_pause()
@@ -103,11 +111,13 @@ class OriginalIntentFixture(unittest.TestCase):
         self.assertEqual(self.intents,[]);self.frames(16,0)
         self.assertTrue(wait(lambda:len(self.accepted)==1))
         self.assertEqual(self.intents,[]);self.assertEqual(self.reconciled,[])
+        self.assertEqual(self.question_names,[["addressed_to_agent","intent_complete"],["addressed_to_agent"]])
     def test_actual_same_utterance_correction_after_early_intent(self):
         self.first_pause();self.assertTrue(wait(lambda:len(self.intents)==1))
+        initial=len(self.uploads)
         self.speech_text='请改为关闭虚构设置窗口'
         self.frames(12,3000);self.frames(9,0)
-        self.assertTrue(wait(lambda:len(self.uploads)==2))
+        self.assertTrue(wait(lambda:len(self.uploads)>initial))
         self.frames(16,0);self.assertTrue(wait(lambda:len(self.reconciled)==1))
         r,prior=self.reconciled[0];self.assertEqual((r.epoch,r.ordinal),(prior.epoch,prior.ordinal))
         self.assertEqual(r.text,self.speech_text);self.assertNotEqual(r.text,prior.text)
@@ -155,3 +165,14 @@ class OriginalIntentFixture(unittest.TestCase):
         self.assertTrue(wait(lambda:len(self.accepted)==1))
         self.assertFalse(r.current());self.assertFalse(r.claim())
         self.assertEqual(self.reconciled,[]);self.assertEqual(self.intents,[])
+
+    def test_original_final_addressed_and_ignored_use_actual_one_question(self):
+        # No partial cadence elapsed; actual native VAD hard end and signed
+        # provider transcript alone are insufficient without original final
+        # addressed-to-agent decision.
+        self.final_probability=.2
+        self.frames(10,3500);self.frames(26,0)
+        self.assertTrue(wait(lambda:self.question_names==[['addressed_to_agent']]))
+        time.sleep(.12)
+        self.assertEqual(self.accepted,[]);self.assertEqual(self.intents,[])
+        self.assertEqual(self.reconciled,[])
