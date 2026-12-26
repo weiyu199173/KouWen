@@ -3,13 +3,14 @@ import ctypes as c
 from dataclasses import replace
 from unittest import TestCase
 from unittest.mock import Mock
+from threading import Event, Thread
 
 from PIL import Image
 
 from desktop.control.readback import TargetScope
 from . import macos, windows
 from .native import ForegroundScreen, Surface
-from .pet_scope import review_target
+from .pet_scope import BoundScreen, review_target
 
 
 class NativeScope(TestCase):
@@ -94,6 +95,144 @@ class NativeScope(TestCase):
                 self.screen.capture()
             self.assertIsNone(self.screen.frame)
         self.backend.grab.assert_called_once()
+
+
+class BoundSourceEpoch(TestCase):
+    """Actual private BoundScreen + ForegroundScreen, fictional pixels only."""
+    target = Surface(42, 8, 6, 1, 123, 777)
+
+    def setUp(self):
+        self.backend = Mock()
+        self.backend.surface.return_value = self.target
+        self.backend.grab.return_value = Image.new("RGB", (16, 12))
+        self.active = True
+        self.backend.ready.return_value = True
+        self.present = Mock(return_value=True)
+        self.owner = Mock(return_value=True)
+        self.screen = self.new_source()
+
+    def new_source(self):
+        return BoundScreen(ForegroundScreen(self.backend), self.target,
+                           lambda: self.active, True, self.present,
+                           self.owner, lambda: None)
+
+    def no_revival(self, frame):
+        self.backend.surface.return_value = self.target
+        self.active = True
+        grabs = self.backend.grab.call_count
+        samples = self.backend.surface.call_count
+        checks = self.present.call_count, self.owner.call_count
+        self.assertIsNone(self.screen.frame)
+        self.assertFalse(self.screen.current())
+        self.assertFalse(self.screen.review_target_is_current(frame))
+        self.assertFalse(self.screen.review_capture_is_current(frame))
+        self.assertIsNone(self.screen.capture_for_review(frame, lambda: True))
+        with self.assertRaises(PermissionError):
+            self.screen.capture()
+        self.assertFalse(self.screen.apply(frame, dict(action="click", x=2, y=2), lambda: False))
+        self.assertEqual(self.backend.grab.call_count, grabs)
+        self.assertEqual(self.backend.surface.call_count, samples)
+        self.assertEqual((self.present.call_count, self.owner.call_count), checks)
+        self.assertIsNone(self.screen.raw.frame)
+        self.assertIsNone(self.screen.raw._review_frame)
+        self.backend.send.assert_not_called()
+
+    def test_observed_generation_change_never_reexposes_old_or_new_frame(self):
+        frame = self.screen.capture()
+        self.assertTrue(self.screen.review_target_is_current(frame))
+        self.backend.surface.return_value = replace(self.target, generation=778)
+        self.assertFalse(self.screen.review_target_is_current(frame))
+        self.no_revival(frame)
+        # A separate genuine source incarnation can still start; the old
+        # source does not become valid even for the same window and owner IDs.
+        successor = self.new_source()
+        new = successor.capture()
+        self.assertTrue(successor.review_target_is_current(new))
+        self.assertFalse(self.screen.review_target_is_current(new))
+        self.assertFalse(self.screen.review_target_is_current(frame))
+
+    def test_review_capture_is_retired_on_owner_loss(self):
+        frame = self.screen.capture()
+        review = self.screen.capture_for_review(frame, lambda: True)
+        self.assertTrue(self.screen.review_capture_is_current(review))
+        self.backend.surface.return_value = replace(self.target, owner=124)
+        self.assertFalse(self.screen.review_capture_is_current(review))
+        self.no_revival(review)
+        self.assertIsNone(self.screen.raw._review_frame)
+
+    def test_inner_native_recheck_observes_change_then_same_ids_return(self):
+        frame = self.screen.capture()
+        self.backend.surface.side_effect = [self.target, replace(self.target, focus=43)]
+        self.assertFalse(self.screen.review_target_is_current(frame))
+        self.backend.surface.side_effect = None
+        self.no_revival(frame)
+
+    def test_native_grab_failure_does_not_reopen_source(self):
+        def changed(_):
+            self.backend.surface.return_value = replace(self.target, generation=778)
+            return Image.new("RGB", (16, 12))
+        self.backend.grab.side_effect = changed
+        with self.assertRaises(RuntimeError):
+            self.screen.capture()
+        self.backend.grab.side_effect = None
+        self.no_revival(None)
+
+    def test_failed_original_readback_retires_frame_slot(self):
+        frame = self.screen.capture()
+        def changed(_):
+            self.backend.surface.return_value = replace(self.target, generation=778)
+            return Image.new("RGB", (16, 12))
+        self.backend.grab.side_effect = changed
+        self.assertIsNone(self.screen.capture_for_review(frame, lambda: True))
+        self.backend.grab.side_effect = None
+        self.no_revival(frame)
+
+    def test_inflight_grab_cannot_publish_after_observed_stop(self):
+        entered, release = Event(), Event()
+        results = []
+        def blocked(_):
+            entered.set()
+            if not release.wait(2):
+                raise RuntimeError("fictional grab wait expired")
+            return Image.new("RGB", (16, 12))
+        self.backend.grab.side_effect = blocked
+        def capture():
+            try:
+                results.append(self.screen.capture())
+            except Exception as exc:
+                results.append(type(exc))
+        worker = Thread(target=capture, daemon=True)
+        worker.start()
+        try:
+            self.assertTrue(entered.wait(2))
+            self.active = False
+            self.assertFalse(self.screen.current())
+            self.active = True  # old activity returning is not a new grant
+        finally:
+            release.set()
+            worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(len(results), 1)
+        self.assertIn(results[0], (PermissionError, RuntimeError))
+        self.backend.grab.side_effect = None
+        self.no_revival(None)
+
+    def test_unknown_owner_sample_retires_without_replacing_exception(self):
+        frame = self.screen.capture()
+        self.backend.surface.side_effect = OSError("fictional missing owner")
+        with self.assertRaises(OSError):
+            self.screen.current()
+        self.backend.surface.side_effect = None
+        self.no_revival(frame)
+
+    def test_normal_fresh_capture_does_not_retire_source_for_old_argument(self):
+        first = self.screen.capture()
+        second = self.screen.capture()
+        self.assertIsNot(first, second)
+        self.assertFalse(self.screen.review_target_is_current(first))
+        self.assertTrue(self.screen.review_target_is_current(second))
+        self.assertTrue(self.screen.current())
+        self.assertIsNotNone(self.screen.capture())
 
 
 class PlatformScope(TestCase):

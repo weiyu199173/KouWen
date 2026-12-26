@@ -87,44 +87,83 @@ class BoundScreen:
         self.uncertain=uncertain
         self.present=present
         self.raw,self.bound,self.live,self.input_enabled=screen,bound,live,input_enabled
+        self._retired=threading.Event()
     @property
-    def frame(self):return self.raw.frame
+    def frame(self):return None if self._retired.is_set() else self.raw.frame
     @property
     def effect_gate(self):return getattr(self.raw,'effect_gate',None)
     @effect_gate.setter
     def effect_gate(self,value):self.raw.effect_gate=value
+    def _retire(self):
+        # Terminal, clear-on-loss source lifetime, adapted from Freefall's
+        # FrameSlot (a85dec96, clients/linux/src/frames.rs, MIT). The raw
+        # ForegroundScreen.close only clears local frame slots, not OS release
+        # evidence. Latch first: an in-flight grab cannot revive this source.
+        self._retired.set()
+        self.raw.close()
+        if self.references is not None:self.references.close()
+        return False
     def current(self):
-        ok=self.live() and target(self.raw)==self.bound and self.live()
-        if not ok and self.references is not None:self.references.close()
-        return ok
+        if self._retired.is_set():return self._retire()
+        try:
+            ok=self.live() and target(self.raw)==self.bound and self.live()
+        except Exception:
+            self._retire()
+            raise
+        return True if ok and not self._retired.is_set() else self._retire()
     def capture(self):
-        if not self.present() or not self.owner() or not self.current():raise PermissionError('scope changed')
-        # Bind the actual pre-grab Surface, not just the preceding sample.
-        before=time.monotonic_ns()
-        self.raw.frame=self.raw._capture(active=self.current,expected=self.bound)
-        after=time.monotonic_ns()
-        if self.raw.frame is None or not self.current():raise PermissionError('scope changed')
-        if self.references is not None:
-            self.references.frame(self.references.origin,Bounds(before,after),
-                                  (self.raw.frame.width,self.raw.frame.height))
-        return self.raw.frame
+        try:
+            if self._retired.is_set() or not self.present() or not self.owner() or not self.current():raise PermissionError('scope changed')
+            # Bind the actual pre-grab Surface, not just the preceding sample.
+            before=time.monotonic_ns()
+            frame=self.raw._capture(active=self.current,expected=self.bound)
+            self.raw.frame=frame
+            after=time.monotonic_ns()
+            if frame is None or not self.current():raise PermissionError('scope changed')
+            if self.references is not None:
+                self.references.frame(self.references.origin,Bounds(before,after),
+                                      (frame.width,frame.height))
+            if self._retired.is_set():raise PermissionError('scope changed')
+            return frame
+        except Exception:
+            self._retire()
+            raise
+    def _review_current(self,frame,slot,check):
+        if not self.current():return False
+        # Rejecting an arbitrary stale argument must not retire a genuinely
+        # newer held frame; the raw driver clears its slot on observed drift.
+        held=frame is not None and frame is getattr(self.raw,slot)
+        try:
+            if not check(frame):
+                if held and getattr(self.raw,slot) is None:self._retire()
+                return False
+            return True if self.live() and not self._retired.is_set() else self._retire()
+        except Exception:
+            self._retire()
+            raise
     def review_target_is_current(self,frame):
-        return self.current() and self.raw.review_target_is_current(frame) and self.live()
+        return self._review_current(frame,'frame',self.raw.review_target_is_current)
     def review_capture_is_current(self,frame):
-        return self.current() and self.raw.review_capture_is_current(frame) and self.live()
+        return self._review_current(frame,'_review_frame',self.raw.review_capture_is_current)
     def capture_for_review(self,previous,active):
         # An uncertain previous input does not authorize even a local follow-up
         # observation on an abandoned page. Never put this gate on resource release.
+        if self._retired.is_set():
+            self._retire();return None
         if not active() or not self.present() or not self.owner() or not active() or not self.current():return None
-        return self.raw.capture_for_review(previous,lambda:active() and self.current())
+        frame=self.raw.capture_for_review(previous,lambda:active() and self.current())
+        if frame is None or not self.current():
+            self._retire()
+            return None
+        return frame
     def supports_visible_text(self,frame,text):
         f=getattr(self.raw,'supports_visible_text',None)
         return self.input_enabled and self.current() and callable(f) and f(frame,text)
     def apply(self,frame,choice,stopped):
-        if not self.input_enabled or not self.present() or not self.current():return False
+        if self._retired.is_set() or not self.input_enabled or not self.present() or not self.current():return False
         from desktop.control.loop import InputOutcomeUnknown
         try:
-            return self.raw.apply(frame,choice,lambda:stopped() or not self.live())
+            return self.raw.apply(frame,choice,lambda:stopped() or self._retired.is_set() or not self.live())
         except (InputOutcomeUnknown,sqlite3.Error):
             # A receipt commit can fail after the OS boundary. Keep the written
             # intent in the P0 ledger; no reissue, no blocking retry, no invented
