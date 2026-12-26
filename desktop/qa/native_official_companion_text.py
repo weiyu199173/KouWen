@@ -10,6 +10,7 @@ import argparse,hashlib,json,os,secrets,stat,subprocess,sys,tempfile,threading,t
 from pathlib import Path
 from desktop.assistant import Assistant
 from desktop.assistant.official_desktop_link import OfficialDesktopLink
+from desktop.assistant.official_ordinary_link import OfficialOrdinaryLink
 from desktop.assistant.official_appearance import read_official_appearance
 from desktop.assistant.official_desktop_navigation import capture_desktop_profile,_DesktopProfile
 from desktop.host import Host,make_server,serve_native,_prepare_native,_check_web_assets
@@ -69,7 +70,7 @@ class CompanionHost(Host):
             raise ValueError("Invalid one-text preview")
         self._plain_keyboard=plain_keyboard
         super().__init__(*args,**kwargs)
-        self._canonical_workbench=(canonical_workbench is True and type(self.dsh) is OfficialDesktopLink
+        self._canonical_workbench=(canonical_workbench is True and type(self.dsh) in (OfficialDesktopLink,OfficialOrdinaryLink)
                                   and self.dsh.is_loopback_fixture is False)
         self._workbench_pending=False
         # Only the actual paired launcher can provide its pre-launch selected
@@ -96,7 +97,11 @@ class CompanionHost(Host):
             if (appearance is not None and not self._closing and self._canonical_workbench
                     and root is self._appearance_data_root):
                 state["officialAppearance"]=appearance
-            if self._plain_keyboard:
+            if type(self.dsh) is OfficialOrdinaryLink:
+                state["officialOrdinaryInput"]={"available":not self._closing and self._local_reply is None and self.dsh.can_accept(),
+                    "connected":not self._closing and self.dsh.available(),
+                    "voiceAvailable":False}
+            elif self._plain_keyboard:
                 # Remaining local admission only, not a provider-ready claim.
                 state["officialTextPreview"]={"available":not self._closing and self.dsh.can_accept() is True}
         return state
@@ -132,7 +137,7 @@ class CompanionHost(Host):
             # Reject exhausted/unknown single-shot attempts before the old
             # Host command can clear its previous genuine reply or history.
             # Same original Host lock serializes two local text submissions.
-            if self._closing or self.dsh.can_accept() is not True:return False
+            if self._closing or type(self.dsh) is OfficialOrdinaryLink and self._local_reply is not None or self.dsh.can_accept() is not True:return False
             payload["text"]=prefix+text
             try:return super().command(payload)
             finally:payload["text"]=raw
@@ -150,7 +155,9 @@ class CompanionHost(Host):
         else:
             if kw.get("source","text")!="text" or kw.get("voice_current") is not None:return False
             if not self.dsh.reserve():return False
-        return super()._ask_dsh_locked(prompt,note,**kw)
+        result=super()._ask_dsh_locked(prompt,note,**kw)
+        if type(self.dsh) is OfficialOrdinaryLink and not result:self.dsh.reset()
+        return result
 
 def configure_paired_three(server,plan):
     # Only this already-bound original official companion lane chooses the
@@ -158,7 +165,7 @@ def configure_paired_three(server,plan):
     # Nothing here opens a device, expands a scope or changes command allowlists.
     from desktop.host import Handler
     from desktop.pet.three_renderer import paired_three_ready,PairedThreeHandler
-    if (type(server.core) is not CompanionHost or type(server.core.dsh) is not OfficialDesktopLink
+    if (type(server.core) is not CompanionHost or type(server.core.dsh) not in (OfficialDesktopLink,OfficialOrdinaryLink)
             or not paired_three_ready(plan) or server.RequestHandlerClass is not Handler
             or getattr(server,"paired_three_assets",None) is not None):
         raise ValueError("Exact original official companion renderer required")
@@ -240,6 +247,8 @@ def main():
     mode.add_argument("--verify-local-assets",action="store_true",
         help="Offline verification only: exact official AppImage and local orb assets; no profile, installation, app, device or task")
     mode.add_argument("--confirmed-one-official-text-preview",action="store_true")
+    mode.add_argument("--confirmed-ordinary-chat",action="store_true",help="Resident official Chat with explicit user text, original configured model and web tools; no automatic submit")
+    p.add_argument("--existing-memory-state",type=Path,help="Explicit existing selected original archive; only used for ordinary Chat local task history")
     mode.add_argument("--confirmed-one-official-voice-preview",action="store_true",
         help="Experimental one complete direct utterance; separate native raw-audio consent required")
     p.add_argument("--existing-official-app-normally-exited",action="store_true")
@@ -250,17 +259,20 @@ def main():
     p.add_argument("--orb-input-region",choices=("xshape","gdk"),default="xshape",
         help="Explicit own GDK input-region mode (verified scale-one ABI only); default original XShape")
     args=p.parse_args()
+    if args.existing_memory_state is not None and not args.confirmed_ordinary_chat:
+        return _startup_refused("仅普通模式可选择已有本机档案。")
     if args.verify_local_assets:
         if args.orb_input_region!="xshape":
             return _startup_refused("离线资产核验不会选择或核验实际 GDK 点击区域；请在正式配对启动时明确选择。")
         if args.official_dsh_home is not None or args.submit_once or args.existing_official_app_normally_exited:
             return _startup_refused("离线资产核验不接受官配置目录、正式启动或提交任务参数。")
     else:
-        if args.official_desktop_version!=DEFAULT_OFFICIAL_VERSION:
-            return _startup_refused("官方 Desktop alpha.2 目前仅允许离线资产核验，尚未批准实际配对；已验 alpha.1 入口不变。")
+        if (args.confirmed_ordinary_chat and args.official_desktop_version!=CANDIDATE_OFFICIAL_VERSION
+                or not args.confirmed_ordinary_chat and args.official_desktop_version!=DEFAULT_OFFICIAL_VERSION):
+            return _startup_refused("普通聊天候选需要精确 alpha.2；原 alpha.1 单次诊断仍保留旧入口。")
         if args.official_dsh_home is None:
             return _startup_refused("配对启动需要明确指定同一个已配置的官方目录（--official-dsh-home）。")
-        if not args.existing_official_app_normally_exited or args.confirmed_one_official_voice_preview and args.submit_once:
+        if not args.existing_official_app_normally_exited or (args.confirmed_one_official_voice_preview or args.confirmed_ordinary_chat) and args.submit_once:
             return _startup_refused("配对启动需确认原官应用已正常退出；语音试验不能自动提交固定文字。")
     if ((args.orb_renderer=="three")!=(args.three_archive is not None) or
             args.orb_renderer!="three" and args.orb_quality is not None):
@@ -323,8 +335,13 @@ def main():
     except (OSError,ValueError,RuntimeError):workspace_ok=False
     if not workspace_ok:
         return _startup_refused("本次专用空工作区无法使用（须是本人拥有的私有空目录）；保留原文件，请先核对，勿清空用户数据。")
+    selected=None
+    if args.existing_memory_state is not None:
+        from desktop.qa.native_official_joint_launch import select_existing_memory
+        try:selected=select_existing_memory(args.existing_memory_state)
+        except (OSError,ValueError,RuntimeError):return _startup_refused("选中的本机档案无法核对；未启动。")
     pair=secrets.token_hex(16);secret=secrets.token_hex(32)
-    root=runtime/("kouwen-dsh-"+pair)
+    root=runtime/(("kouwen-ordinary-" if args.confirmed_ordinary_chat else "kouwen-dsh-")+pair)
     try:root.mkdir(mode=0o700)
     except OSError:
         return _startup_refused("无法建立本次私有配对目录，请先核对当前图形会话的运行目录。")
@@ -333,7 +350,10 @@ def main():
     allowed=("PATH","HOME","USERPROFILE","SHELL","LANG","LANGUAGE","XDG_RUNTIME_DIR","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","XDG_STATE_HOME",
              "XDG_CURRENT_DESKTOP","XDG_SESSION_TYPE","WAYLAND_DISPLAY","DISPLAY","XAUTHORITY","DBUS_SESSION_BUS_ADDRESS")
     env={k:os.environ[k] for k in allowed if k in os.environ}
-    env.update(DSH_HOME=str(dsh_home),DSH_KOUWEN_PAIR_ID=pair,DSH_KOUWEN_PAIR_SECRET=secret,APPIMAGE_EXTRACT_AND_RUN="1",XDG_DATA_HOME=str(data))
+    env.update(DSH_HOME=str(dsh_home),APPIMAGE_EXTRACT_AND_RUN="1",XDG_DATA_HOME=str(data))
+    if args.confirmed_ordinary_chat:
+        env.update(DSH_KOUWEN_ORDINARY_ID=pair,DSH_KOUWEN_ORDINARY_SECRET=secret)
+    else:env.update(DSH_KOUWEN_PAIR_ID=pair,DSH_KOUWEN_PAIR_SECRET=secret)
     if args.confirmed_one_official_voice_preview:env["DSH_KOUWEN_VOICE_PREVIEW"]="1"
     failure="当前普通用户的用户命名空间检查未通过；请核对官方应用的沙箱支持，不要禁用沙箱。"
     try:
@@ -353,13 +373,19 @@ def main():
     nav_profile=capture_desktop_profile(dsh_home)
     process=subprocess.Popen([str(args.appimage),"--ozone-platform=wayland"],env=env,
                 stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
-    gateway=OfficialDesktopLink(root,secret,process,voice_preview=args.confirmed_one_official_voice_preview)
+    gateway=(OfficialOrdinaryLink(root,secret,process) if args.confirmed_ordinary_chat else
+        OfficialDesktopLink(root,secret,process,voice_preview=args.confirmed_one_official_voice_preview))
     audio_worker=audio_session=audio_source=None
     try:
         with tempfile.TemporaryDirectory(prefix="kw-native-paired-voice-" if gateway.voice_preview else "kw-native-paired-text-") as local:
-            core=CompanionHost(Assistant(Path(local)/"state.sqlite3"),dsh=gateway,dsh_text_only=True,
+            core=CompanionHost(selected.assistant if selected is not None else Assistant(Path(local)/"state.sqlite3"),dsh=gateway,dsh_text_only=True,
                                canonical_workbench=True,appearance_data_root=data,plain_keyboard=not (args.submit_once or gateway.voice_preview),
                                official_nav_profile=nav_profile)
+            if args.confirmed_ordinary_chat:
+                end=time.monotonic()+45
+                while not gateway.available() and time.monotonic()<end:time.sleep(.1)
+                print(json.dumps({"officialOrdinaryReady":gateway.available(),"rawAudioOpened":False},separators=(",",":")),flush=True)
+                if not gateway.available():return 2
             if gateway.voice_preview:
                 # Same original official process, no additional window or
                 # microphone. A missing loaded row must fail before consent
@@ -388,12 +414,13 @@ def main():
         if audio_worker is not None:audio_worker.stop()
         if audio_session is not None:audio_session.withdraw();audio_session.join(3)
         if audio_source is not None:audio_source.stop();audio_source.join(3)
-        gateway.reset()
+        if type(gateway) is OfficialOrdinaryLink:gateway.close()
+        else:gateway.reset()
         # Delete only this new randomly named local pairing directory, not
         # official app/profile/workspace. The official app stays available
         # for the user; no whole-process kill on a companion Stop.
         for path in root.iterdir():
-            if path.name in ("bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp") or path.name.startswith("used-"):
+            if path.name in ("ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp") or path.name.startswith("used-"):
                 if not path.is_dir():path.unlink(missing_ok=True)
         try:root.rmdir()
         except OSError:pass

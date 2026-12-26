@@ -1919,6 +1919,7 @@ class Host:
         self._dsh_view = self._reply_source = None
 
     def _dsh_stop_locked(self, task):
+        from desktop.assistant.official_ordinary_link import OfficialOrdinaryLink
         if not self._task_matches(task):
             return False
         self._dsh_paused = True       # fail closed locally even when the external writer is busy
@@ -1926,6 +1927,8 @@ class Host:
         stopped = delegation.revoke(self.assistant, task)
         if stopped and self._dsh_unknown_stop is task:
             self._dsh_unknown_stop = None
+        elif not stopped and type(self.dsh) is OfficialOrdinaryLink:
+            self._dsh_unknown_stop=task
         elif (not stopped and self._continuous_voice is not None
               and (self._continuous_voice.natural_dsh or self._continuous_voice.official_desktop_voice)
               and self._continuous_voice._task is task):
@@ -2165,11 +2168,12 @@ class Host:
             # Persist the new explicit fake source independently of the
             # captured tree; other receivers retain the original contract.
             from desktop.assistant.official_desktop_link import OfficialDesktopLink
+            from desktop.assistant.official_ordinary_link import OfficialOrdinaryLink
             self._task_history_ticket=task_history.begin(profile,task,self._native_text_serial,
                 kind="team" if self._dsh_team_mode else "text",receiver=self._dsh_text_receiver,
                 **({"team_source":"dsh_voice_team_fixture"} if self._dsh_natural_team_fixture else {}),
-                **({"official_request_id":turn.id} if type(gateway) is OfficialDesktopLink else {}))
-            if type(gateway) is OfficialDesktopLink and self._task_history_ticket is not None:
+                **({"official_request_id":turn.id} if type(gateway) in (OfficialDesktopLink,OfficialOrdinaryLink) else {}))
+            if type(gateway) in (OfficialDesktopLink,OfficialOrdinaryLink) and self._task_history_ticket is not None:
                 gateway.bind_history_observation(owner,task,turn.id,self._task_history_ticket)
             if type(submission) is _TextSubmission:
                 submission.dsh_text_turn = self._native_text_serial
@@ -2236,7 +2240,8 @@ class Host:
                     return
                 if stage=="sdk_received":
                     from desktop.assistant.official_desktop_link import OfficialDesktopLink
-                    if type(gateway) is OfficialDesktopLink:
+                    from desktop.assistant.official_ordinary_link import OfficialOrdinaryLink
+                    if type(gateway) in (OfficialDesktopLink,OfficialOrdinaryLink):
                         turn.official_session=gateway.accepted_session(owner,task.task_id,task.revision,turn.id)
                 brief[3].append(stage)
                 self._persist_task_history_locked()

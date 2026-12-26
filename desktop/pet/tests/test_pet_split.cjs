@@ -2224,3 +2224,28 @@ test('same actual-linked receipt projection replaces the prior scope card with c
   f.observe({...mode,dshPreview:{...mode.dshPreview,actionReceipt:'unknown'}});
   assert.ok(!b.children.includes(old));assert.equal(f.commands.length,0);
 });
+
+test('resident official ordinary text permits distinct successive explicit inputs without a spent batch',()=>{
+  const f=fixture(),{$}=f,ordinary={available:true,connected:true,voiceAvailable:false};
+  f.observe({...nativeMode,dshTextReceiver:'deepseek',officialOrdinaryInput:ordinary});
+  assert.equal($('small-label').textContent,'待命');
+  f.click('summon');f.click('pet-keyboard');
+  assert.equal($('voice').disabled,true);
+  $('message').value='虚构第一个普通问题';$('message').listeners.input();
+  assert.equal($('send').disabled,false);
+  $('composer').onsubmit({preventDefault(){},isTrusted:true});
+  f.commands[0].hostAck('accepted',turnAck());
+  const stages=['accepted','handoff','sdk_received','model_step'];
+  f.observe({...plainOfficialState(stages),officialOrdinaryInput:{...ordinary,available:false}});
+  f.observe({...plainOfficialState([...stages,'text_formed','reply'],'虚构实际普通答案。'),officialOrdinaryInput:ordinary});
+  assert.equal($('task-briefs').children.find(c=>c.dataset.fixed==='true').children[0].children[1].textContent,'虚构实际普通答案。');
+  f.click('summon');f.click('pet-keyboard');
+  $('message').value='虚构第二个不同问题';$('message').listeners.input();
+  assert.equal($('send').disabled,false);
+  $('composer').onsubmit({preventDefault(){},isTrusted:true});
+  assert.deepEqual({...f.commands[1].detail},{kind:'text',text:'虚构第二个不同问题'});
+  f.commands[1].hostAck('unknown',null);
+  assert.equal($('send').disabled,true);assert.equal($('message').value,'虚构第二个不同问题');
+  $('message').value='另一个明确新问题';$('message').listeners.input();
+  assert.equal($('send').disabled,false);
+});

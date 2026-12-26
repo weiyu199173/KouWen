@@ -187,7 +187,7 @@
     $('message').setAttribute('placeholder',plainRealMode&&enabled&&receiver==='deepseek'&&!team?
       pairedTextPrompt():
       enabled?(voiceTeam?'DSH 本机语音虚构演练':team?(fixture?'DSH 本机团队虚构演练':'DSH 本轮已授权团队目标'):fixture?'DSH 本机虚构测试文字':'DSH 文字（发送至 DeepSeek）'):'想让我帮你做什么？');
-    const note=officialTextPreview!==null&&plainRealMode?
+    const note=officialOrdinaryInput!==null&&plainRealMode?'普通聊天与联网使用官方 DSH 已配置能力。':officialTextPreview!==null&&plainRealMode?
       '本轮仅可直接提交一条文字给已登录的官方 DSH，最多1024输出 token（不是费用硬上限）；不录音、不看屏、不操作电脑。':
       voiceTeam?voiceTeamNotice:team?(fixture?teamNotice:teamCloudNotice):fixture?fixtureNotice:textOnlyNotice;
     $('message').setAttribute('title',enabled?note:'');
@@ -226,7 +226,7 @@
   // those controls keep their read-only/presentation contract.
   const split=!!document.querySelector?.('#pet-shortcuts');
   let petView='detail', shortcuts=false, stopVisible=false;
-  let plainRealMode=false, plainVoiceMode=false, plainTerminalReply=false, plainTextView=null, officialTextPreview=null, hostObservationCurrent=false;
+  let plainRealMode=false, plainVoiceMode=false, plainTerminalReply=false, plainTextView=null, officialTextPreview=null, officialOrdinaryInput=null, ordinaryUnknown=null, hostObservationCurrent=false;
   let jointPreview=null, officialVoiceGate=null, officialMicOpening=null, officialMicUnconfirmed=null, officialMicHint='';
   let jointMemory=null, memoryAttempt=null;
   const memorySpent=new Set();
@@ -254,6 +254,7 @@
       typeof j.textAvailable==='boolean'&&typeof j.voiceAvailable==='boolean'?j:null;
   }
   function inputHint(){
+    if(officialOrdinaryInput!==null&&!officialOrdinaryInput.connected)return '连接待确认';
     if(!(plainVoiceMode||jointPreview))return '';
     if(jointMemory&&jointPreview?.phase==='text'){
       const label=jointMemory.state==='waiting_owner'&&jointPreview.textAvailable===true?null:memoryLabels[jointMemory.state];
@@ -276,14 +277,17 @@
   // paired launch. A new page/Host has a fresh instance of these variables.
   let pairedTextDisposition=null;
   const pairedTextUnavailable=()=>officialTextPreview===false||pairedTextDisposition!==null;
+  const ordinarySendBlocked=()=>officialOrdinaryInput!==null&&(!officialOrdinaryInput.available||
+    ordinaryUnknown!==null&&ordinaryUnknown===$('message').value.trim());
   function pairedTextPrompt(){
+    if(officialOrdinaryInput!==null)return '输入内容';
     if(memoryAvailable())return jointMemory.state==='ready_remember'?'记住：一条新事实':'查找：刚才的事实';
     if(pairedTextDisposition==='unconfirmed')return '提交状态待核对';
     if(pairedTextDisposition==='accepted')return '本轮试验已使用';
     return pairedTextUnavailable()?'本轮不可再提交':'输入内容';
   }
   function paintPairedTextAvailability(){
-    if(officialTextPreview===null&&pairedTextDisposition===null)return;
+    if(officialTextPreview===null&&pairedTextDisposition===null&&officialOrdinaryInput===null)return;
     if(plainRealMode)$('message').setAttribute('placeholder',pairedTextPrompt());
     const label=memoryAvailable()?(jointMemory.state==='ready_remember'?'保存新事实':'查找本次新事实'):
       pairedTextDisposition==='unconfirmed'?'提交状态待核对，请不要重复发送':
@@ -493,6 +497,9 @@
     $('pet-keyboard').setAttribute('aria-label',keyboardLabel);
     $('pet-keyboard').setAttribute('title',keyboardLabel);
     $('pet-keyboard').setAttribute('aria-expanded',String(petView==='keyboard'&&!$('panel').hidden));
+    if(officialOrdinaryInput!==null&&!officialOrdinaryInput.voiceAvailable){
+      micChoice=null;$('voice').disabled=true;paintMicGlyph('unavailable','普通语音尚未接入');
+    }
     const micSafety=voiceActive||dockVoice?.canMute===true||['关麦中','关麦待核实'].includes(dockVoice?.chip);
     $('voice').hidden=plainRealMode?!shortcuts&&!micSafety:!shortcuts&&!voiceActive&&!dockVoice;
     const quickbar=$('pet-quickbar');
@@ -983,6 +990,7 @@
   }
   function forgetObservation(){
     hostObservationCurrent=false;
+    if(officialOrdinaryInput)officialOrdinaryInput={available:false,connected:false,voiceAvailable:false};
     if(orbMotionEnabled){orbMotionSnapshot=null;publishOrbMotion();}
     sdkDetailSeen=sdkDetailStopVeto=null;paintSdkProgress(null);
     continuousCue='';continuousStandby=false;localRecognition=false;naturalRecognition=false;localCaption='';
@@ -1092,7 +1100,7 @@
     $('external-tools').hidden=!enabled;
     $('message').readOnly=Boolean(proposal||active||plainVoiceMode);
     $('send').disabled=Boolean(proposal||active||plainVoiceMode||textAttempt||memoryAttempt||mockAttempt?.kind==='external_request'||
-      pairedTextUnavailable()&&!memoryAvailable()||plainRealMode&&!$('message').value.trim());
+      pairedTextUnavailable()&&!memoryAvailable()||ordinarySendBlocked()||plainRealMode&&!$('message').value.trim());
     paintPairedTextAvailability();
     $('external-approval').hidden=!proposal;
     $('external-active').hidden=!active;
@@ -1156,7 +1164,7 @@
     const attention=eligible&&!muted?dockVoice?.attention||'':'';
     // Avoid restarting the original animation on every Host poll.
     if(document.body.dataset.voiceAttention!==attention)document.body.dataset.voiceAttention=attention;
-    const official=plainRealMode&&(plainVoiceMode||jointPreview!==null||officialTextPreview!==null);
+    const official=plainRealMode&&(plainVoiceMode||jointPreview!==null||officialTextPreview!==null||officialOrdinaryInput!==null);
     const phaseStep={thinking:nativeTextFact?.events?.at(-1)?.stage==='model_step'?'思考中':'等待答复',acting:'执行中',awaiting_approval:'等你授权',stopping:'停止中',paused:'停止待核实',error:'未完成'}[phase];
     const actualVoiceStep=attention?dockVoice?.chip:info?.chip;
     const idleLabel=phase==='idle'&&taskId===null&&!dshTask?
@@ -1493,6 +1501,9 @@
       if(closedTitle)paintMicGlyph(officialMicOpening?'pending':'off',closedTitle,closedTitle,'false');
       else paintMicGlyph(glyph,visualTitle,glyph==='pending'&&(opening||closing)?visualTitle:label,blocked?'mixed':String(voiceActive));
     }
+    if(officialOrdinaryInput!==null&&!officialOrdinaryInput.voiceAvailable){
+      micChoice=null;$('voice').disabled=true;paintMicGlyph('unavailable','普通语音尚未接入');
+    }
     if((jointPreview||officialVoice)&&!Object.hasOwn(s,'voice')){
       micChoice=null;$('voice').disabled=true;paintMicGlyph('unknown','语音可用性待确认');
     }
@@ -1509,6 +1520,9 @@
     plainVoiceMode=window.XukongTaskBriefing?.plainOfficialVoice?.(s)===true;
     plainRealMode=window.XukongTaskBriefing?.plainRealText?.(s)===true;
     plainTerminalReply=window.XukongTaskBriefing?.plainCompleted?.(s)===true;
+    const ordinary=s.officialOrdinaryInput;
+    officialOrdinaryInput=plainRealMode&&ordinary&&typeof ordinary==='object'&&
+      Object.keys(ordinary).length===3&&['available','connected','voiceAvailable'].every(k=>typeof ordinary[k]==='boolean')?ordinary:null;
     const preview=s.officialTextPreview;
     // This fact exposes only the explicit native launch's remaining
     // one-text allowance, not service readiness or an automatic action.
@@ -1715,14 +1729,14 @@
       })){memoryAttempt=null;updateComposerButtons();buttons();drawDockVoice();}
       return;
     }
-    if(pairedTextUnavailable())return;
+    if(pairedTextUnavailable()||ordinarySendBlocked())return;
     acceptedDsh=null;
     invalidateDraftTransfer();
     // Only the user's explicit correction or their exact, confirmed bound
     // listening draft can name a revision. Never repurpose a stale composer
     // for a newly displayed delegation; the Host independently validates it.
     const voiceProof=composerVoice&&composerVoice.text===raw?composerVoice:null;
-    const explicit=officialTextPreview===true?null:text.match(/^DSH\s+改口\s+(.+)$/isu);
+    const explicit=officialTextPreview===true||officialOrdinaryInput!==null?null:text.match(/^DSH\s+改口\s+(.+)$/isu);
     const boundVoice=voiceProof?.dshTask;
     const witness=boundVoice||composerDraftDsh||composerDsh;
     let kind='text', payload={text};
@@ -1737,9 +1751,9 @@
       phase==='awaiting_approval'&&!decisionSent&&typeof taskId==='string'&&reviewID.test(taskId)?taskId:null;
     pendingTextBrief=null;
     const attempt=textAttempt={raw,revision:composerRevision,approvalAtSubmit,reviewContext,
-      pairedText:plainRealMode&&officialTextPreview===true&&kind==='text',
+      pairedText:plainRealMode&&officialTextPreview===true&&kind==='text',ordinary:plainRealMode&&officialOrdinaryInput!==null&&kind==='text',
       life:composerLife,nativeBrief:split&&nativeDshTextOnly&&kind==='text'&&
-        (officialTextPreview===true||/^DSH\s+/iu.test(text))&&
+        (officialOrdinaryInput!==null||officialTextPreview===true||/^DSH\s+/iu.test(text))&&
         e.isTrusted&&petView==='keyboard'&&!$('panel').hidden};
     approvalFocus=e.isTrusted&&!document.hidden&&document.hasFocus()&&document.activeElement===input&&!taskId&&
       !['awaiting_approval','acting','stopping','thinking'].includes(phase)?
@@ -1752,6 +1766,7 @@
       // or reopen this one-shot composer while waiting for another poll.
       if(attempt.pairedText&&outcome!=='rejected')
         pairedTextDisposition=outcome==='accepted'?'accepted':'unconfirmed';
+      if(attempt.ordinary&&outcome==='unknown')ordinaryUnknown=attempt.raw.trim();
       textAttempt=null;
       updateComposerButtons();
       if(outcome!=='accepted'&&approvalFocus?.attempt===attempt)approvalFocus=null;

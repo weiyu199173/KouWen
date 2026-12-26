@@ -1,0 +1,3 @@
+- insert:
+    - id: kouwen-ordinary
+      name: '@kouwen/dsh-ordinary'

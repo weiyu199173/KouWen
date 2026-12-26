@@ -1,0 +1,120 @@
+"""Persistent native ordinary-chat pairing, distinct from P7 diagnostics."""
+from pathlib import Path
+import hashlib,hmac,json,os,secrets,socket,stat,threading,time
+from .official_desktop_link import (OfficialDesktopLink,_AcceptedOfficialSession,_Lines,_json,_mac,_pairs,
+    _kept_dir,_ID,_TASK,_REQUEST)
+
+def _ready(root,secret):
+    try:
+        fd=os.open(root/"ordinary-ready.json",os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        try:
+            s=os.fstat(fd)
+            if not stat.S_ISREG(s.st_mode) or s.st_uid!=os.getuid() or s.st_nlink!=1 or stat.S_IMODE(s.st_mode)!=0o600 or not 0<s.st_size<512:return False
+            raw=os.read(fd,513)
+            d=json.loads(raw,object_pairs_hook=_pairs)
+            return d=={"kind":"ordinary-ready","proof":_mac(secret,["kouwen-ordinary-ready-v1",root.name])}
+        finally:os.close(fd)
+    except (OSError,ValueError,TypeError):return False
+
+class OfficialOrdinaryLink(OfficialDesktopLink):
+    """One live original App, fresh signed task per explicit user entry.
+    No model/effort/token/time/count policy is imposed on its official Chat.
+    """
+    def __init__(self,root,secret,process,*,fixture=False):
+        super().__init__(root,secret,process,fixture=fixture)
+        self._owner_closed=False;self._busy=False;self._reserved=False
+    def available(self):
+        from .dsh import DshGateway
+        try:return not self._owner_closed and _kept_dir(self.root) and not DshGateway._natural_leader_exited(self.process) and _ready(self.root,self.secret)
+        except (OSError,RuntimeError,ValueError):return False
+    def can_accept(self):
+        with self._lock:return not self._busy and not self._reserved and self.available()
+    def reserve(self):
+        with self._lock:
+            if self._busy or self._reserved or not self.available():return False
+            self._cancel.clear();self._scope=None;self.used=True;self._reserved=True
+            self._history_binding=self._accepted_session=None;self.session_id=None
+            return True
+    def reset(self):
+        super().reset()
+        with self._lock:self._reserved=False
+    def close(self):
+        with self._lock:self._owner_closed=True
+        self.reset()
+    def ask(self,owner,request_id,text,admit,*,task_id=None,revision=None,current=None,on_progress=None,**other):
+        if (other or not all(map(callable,[admit,current,on_progress])) or type(text) is not str
+            or not text.strip() or text.strip()!=text or '\x00' in text or len(text.encode())>8000
+            or not _TASK.fullmatch(task_id or '') or not _REQUEST.fullmatch(request_id or '') or type(revision) is not int or revision!=1):
+            raise ValueError("Exact fresh ordinary task required")
+        with self._lock:
+            if not self._reserved or self._busy or self._scope is not None or self._cancel.is_set():raise RuntimeError("No ordinary grant")
+            self._busy=True;self._reserved=False;self._scope=(task_id,revision)
+        def valid():return not self._owner_closed and not self._cancel.is_set() and current() is True
+        nonce=secrets.token_hex(32)
+        arm=dict(nonce=nonce,taskId=task_id,revision=revision,requestId=request_id,goalHash=hashlib.sha256(text.encode()).hexdigest())
+        arm["mac"]=_mac(self.secret,["kouwen-ordinary-grant-v1",*arm.values()])
+        sockpath=self.root/"ordinary.sock";grant=self.root/"ordinary-grant.json"
+        listener=None;peer=None;owned_socket=False;owned_grant=False
+        try:
+            if not valid() or not self.available():raise RuntimeError("Ordinary owner retired")
+            listener=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+            with self._lock:
+                if self._cancel.is_set():raise RuntimeError("Retired")
+                self._listener=listener
+            listener.bind(str(sockpath));owned_socket=True;sockpath.chmod(0o600)
+            listener.listen(1);listener.settimeout(.2)
+            fd=os.open(grant,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600);owned_grant=True
+            with os.fdopen(fd,"wb") as f:f.write(_json(arm))
+            # Startup/transport handshake is bounded; no artificial task or session duration.
+            until=time.monotonic()+45
+            while valid() and time.monotonic()<until:
+                try:peer,_=listener.accept();break
+                except socket.timeout:continue
+            if peer is None:raise RuntimeError("Ordinary companion unavailable")
+            with self._lock:
+                if self._cancel.is_set():peer.close();raise RuntimeError("Retired")
+                self._peer=peer
+            listener.close();peer.settimeout(.2)
+            if not self._same_peer(peer):raise RuntimeError("Foreign official peer")
+            lines=_Lines(peer,valid)
+            common=dict(taskId=task_id,revision=revision,requestId=request_id)
+            proof=_mac(self.secret,["kouwen-ordinary-task-ready-v1",nonce,task_id,revision,request_id])
+            if lines.take(until)!=dict(kind="ordinary-ready",nonce=nonce,proof=proof,**common):raise ValueError("Wrong ordinary ready")
+            if not self._same_peer(peer) or not valid() or admit() is not True or not valid():raise RuntimeError("Retired")
+            peer.sendall(_json(dict(kind="ordinary-goal",nonce=nonce,goal=text,**common))+b"\n");on_progress("handoff")
+            sid=None;stage=0
+            while valid():
+                r=lines.take(float("inf"))
+                if type(r.get("revision")) is not int or any(r.get(k)!=v for k,v in common.items()):raise ValueError("Wrong ordinary task receipt")
+                kind=r.get("kind");session=r.get("sessionId");keys=set(common)|{"kind","sessionId"}
+                if kind=="session" and sid is None and set(r)==keys and isinstance(session,str) and _ID.fullmatch(session):
+                    sid=session;self.session_id=sid;continue
+                if sid is None or session!=sid:raise RuntimeError("Unknown ordinary session")
+                if kind=="progress" and set(r)==keys|{"stage"}:
+                    if r["stage"]=="input_accepted" and stage==0:
+                        stage=1
+                        if self._same_peer(peer) and valid():
+                            with self._lock:
+                                binding=self._history_binding
+                                if not self._cancel.is_set() and self._peer is peer and self._scope==(task_id,revision):
+                                    observed=binding[2] if binding is not None and binding[0] is owner and binding[1]==request_id else None
+                                    self._accepted_session=_AcceptedOfficialSession(self,owner,task_id,revision,request_id,sid,self.is_loopback_fixture,observed)
+                        on_progress("sdk_received");continue
+                    if r["stage"]=="model_step" and stage==1:
+                        stage=2;on_progress("model_step");continue
+                if (kind=="ordinary-answer" and set(r)==keys|{"text","actualTerminal","queueIdleKnown"}
+                    and stage==2 and r["actualTerminal"] is True and r["queueIdleKnown"] is True
+                    and type(r["text"]) is str and r["text"].strip() and len(r["text"].encode())<=16384 and valid()):
+                    on_progress("text_formed")
+                    if valid():return r["text"]
+                raise RuntimeError("Unconfirmed ordinary result")
+            raise RuntimeError("Retired")
+        finally:
+            self.reset()
+            if owned_socket:sockpath.unlink(missing_ok=True)
+            if owned_grant:grant.unlink(missing_ok=True)
+            with self._lock:self._busy=False
+
+    def reset_task(self,task_id,revision):
+        with self._lock:matches=self._scope==(task_id,revision)
+        if matches:self.reset()

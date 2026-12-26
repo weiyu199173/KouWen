@@ -1,0 +1,95 @@
+// Software-only actual official AgentLoop/ToolRuntime/SessionController.prompt.
+// Run inside an independently integrity-checked official npm fixture module root.
+// The create/workspace/follow/state seams observe the genuine created test Agent;
+// no claim of an installed Desktop or Unix peer. All model/tool content fictional.
+import assert from 'node:assert/strict'
+import {createRequire,syncBuiltinESMExports} from 'node:module'
+import {pathToFileURL} from 'node:url'
+import {join} from 'node:path'
+import {createHash,createHmac} from 'node:crypto'
+const [repo,fixture]=process.argv.slice(2)
+const req=createRequire(join(fixture,'package.json'))
+let outside=0
+const deny=()=>{outside++;throw Error('no external calls')}
+const net=req('node:net'),tls=req('node:tls'),dns=req('node:dns'),dgram=req('node:dgram')
+net.Socket.prototype.connect=deny;net.connect=deny;net.createConnection=deny;tls.connect=deny
+dgram.createSocket=deny
+for(const k of ['lookup','lookupService','resolve','resolve4','resolve6','resolveAny']){if(typeof dns[k]==='function')dns[k]=deny;if(typeof dns.promises[k]==='function')dns.promises[k]=deny}
+globalThis.fetch=deny;syncBuiltinESMExports()
+const load=async n=>import(pathToFileURL(req.resolve(n)))
+const {Context}=await load('@deepseek-ai/cordis')
+const {mountAgentLoopTestDependencies,mountAgentLoopTestHarness}=await load('@deepseek-ai/dsh-agent-loop-testkit')
+const {LlmAdapter}=await load('@deepseek-ai/dsh-llm')
+const {SessionController}=await load('@deepseek-ai/dsh-api-session-controller')
+const {defineTool}=await load('@deepseek-ai/dsh-tools')
+const {SessionCommandController}=await import(pathToFileURL(join(fixture,'controller-src/commands.ts')))
+const {ApiSessionAgentController}=await import(pathToFileURL(join(fixture,'controller-src/agent.ts')))
+const {default:AttachmentStore}=await load('@deepseek-ai/dsh-attachment')
+const {default:FileUploads}=await load('@deepseek-ai/dsh-client-file-upload')
+const {ordinaryTurn,verifyOrdinaryGrant}=await import(pathToFileURL(join(repo,'packages/dsh-ordinary/index.mjs')))
+const ctx=new Context()
+const hash=t=>createHash('sha256').update(t,'utf8').digest('hex'),secret='a'.repeat(64)
+const provider='fictional-configured-provider',model='fictional-configured-model'
+let streams=0,tools=0,attempts=new Map(),actual=[],disposers=[]
+try{
+  await mountAgentLoopTestDependencies(ctx,{systemPrompt:{includeHarnessIdentity:false,includeRuntimeContext:false,personaPrefix:'Fictional ordinary test'}})
+  class Adapter extends LlmAdapter{
+    async resolveModel(p,m){return {provider:p,id:m,name:m,defaultMaxTokens:4096,reasoning:{efforts:[{id:'off',name:'off'},{id:'high',name:'high'}],defaultEffort:'high'}}}
+    async *stream(r){
+      assert.equal(r.provider,provider);assert.equal(r.model,model);assert.equal(r.maxTokens,4096);assert.equal(r.reasoningEffort,'high')
+      streams++;const n=(attempts.get(r.sessionId)??0)+1;attempts.set(r.sessionId,n)
+      if(n===1){
+        assert.ok(r.tools.some(t=>t.name==='web_search'))
+        yield {type:'block-start',index:0,blockType:'tool-call'}
+        yield {type:'block-end',index:0,block:{type:'tool-call',id:'fictional-search',name:'web_search',arguments:'{"query":"fictional public topic"}'}}
+        yield {type:'finish',reason:{kind:'tool-calls'}};return
+      }
+      assert.ok(r.messages.some(m=>m.role==='tool'))
+      const t='Fictional answer from actual official model loop.'
+      yield {type:'block-start',index:0,blockType:'text'}
+      yield {type:'text-delta',index:0,text:t}
+      yield {type:'block-end',index:0,block:{type:'text',text:t}}
+      yield {type:'finish',reason:{kind:'stop'}}
+    }
+  }
+  ctx.llm.registerAdapter([provider],new Adapter())
+  const h=await mountAgentLoopTestHarness(ctx),attachments=Object.create(AttachmentStore.prototype)
+  const uploads=Object.assign(Object.create(FileUploads.prototype),{stagedFiles:new WeakMap()})
+  const cc={effect:ctx.effect.bind(ctx),agents:ctx.agents,sessions:ctx.sessions,sessionProjections:ctx.sessionProjections,
+    attachments,fileUploads:uploads,typertGateway:{getPendingRemoteEvents(){return []}},invocation:{peer:{principal:{kind:'owner'}}}}
+  const api=new ApiSessionAgentController(cc),commands=new SessionCommandController(cc,api,fixture),receiver={ctx:cc,commands}
+  const w={id:'fictional-workspace',sessionIds:[]}
+  const controller={
+    async create(r){
+      assert.equal(r.workspaceId,w.id);assert.equal(r.agentPreset,'chat')
+      const agent=await h.create(r.sessionId,{provider,model,reasoningEffort:'high',maxTokens:4096},{cwd:fixture})
+      disposers.push(agent.ctx.tools.register(defineTool({name:'web_search',description:'Fictional actual native tool test',parameters:{query:{type:'string',required:true}},output:{schema:{type:'string'},render:(_args,v)=>[{type:'text',text:v}]},
+        async execute(){tools++;return 'fictional locally supplied search evidence'}})))
+      w.sessionIds.push(r.sessionId);return {sessionId:r.sessionId,agentPreset:r.agentPreset}
+    },
+    async resolveAgent(id){return {agent:ctx.agents.get(id)}},
+    prompt:(r,s)=>SessionController.prototype.prompt.call(receiver,r,s),
+    async *follow({address},signal){
+      const agent=ctx.agents.get(address.sessionId);let cursor=agent.session.seq-1
+      yield {type:'snapshot',header:{id:agent.session.id},cursor}
+      while(!signal.aborted){
+        for(const e of agent.session.snapshotEvents(0).filter(x=>x.seq>cursor)){cursor=e.seq;yield {type:'event',event:e}}
+        await new Promise(r=>setTimeout(r,5))
+      }
+    },
+    async state({sessionId}){const a=ctx.agents.get(sessionId);return {active:true,running:a.status==='running',queue:a.inbox.hasPending?[{}]:[],pendingInput:[]}}
+  }
+  const bridge={sessionController:controller,workspaceRegistry:{async create(){return w}},agents:ctx.agents,tools:ctx.tools}
+  for(const [i,text] of ['Fictional first public question','Fictional second distinct public question'].entries()){
+    const n=i+1,g={nonce:String(n).repeat(64),taskId:String(n).repeat(32),revision:1,requestId:String(n).repeat(24),goalHash:hash(text)}
+    const signed={...g,mac:createHmac('sha256',Buffer.from(secret,'hex')).update(JSON.stringify(['kouwen-ordinary-grant-v1',...Object.values(g)])).digest('hex')}
+    const checked=verifyOrdinaryGrant(signed,secret);assert.ok(checked);assert.equal(verifyOrdinaryGrant({...signed,goalHash:'0'.repeat(64)},secret),null)
+    const frames=[],result=await ordinaryTurn(bridge,{g:checked,text,workspace:fixture,signal:AbortSignal.timeout(5000),send:r=>(frames.push(r),true),guard:()=>true,selectAgent:a=>actual.push(a)})
+    assert.equal(result.completed,true,JSON.stringify(frames.map(x=>x.kind)))
+    assert.equal(frames.at(-1).kind,'ordinary-answer');assert.equal(frames.at(-1).queueIdleKnown,true)
+    assert.deepEqual(frames.filter(x=>x.kind==='progress').map(x=>x.stage),['input_accepted','model_step'])
+    assert.equal(actual.at(-1).session.snapshotEvents(0).filter(e=>e.type==='user/message'&&e.data.source.rpcId===g.requestId).length,1)
+  }
+  assert.equal(streams,4);assert.equal(tools,2);assert.equal(outside,0);assert.notEqual(actual[0].session.id,actual[1].session.id)
+  console.log(JSON.stringify({actualAgentLoop:true,actualSessionPrompt:true,actualNativeTool:true,configuredModel:true,configuredReasoning:true,streams,tools,distinctSessions:2,external:outside,installedDesktop:false,actualUnix:false}))
+}finally{for(const d of disposers)d();await ctx.fiber.dispose()}

@@ -1,0 +1,210 @@
+// MIT. Normal official Chat: configured model, reasoning, service quota and
+// official tools. No alternate provider, global model hook or test budget.
+import {openSync,closeSync,readSync,fstatSync,lstatSync,realpathSync,readdirSync,writeFileSync,unlinkSync,constants} from 'node:fs'
+import {join,isAbsolute,basename} from 'node:path'
+import {createConnection} from 'node:net'
+import {createHash,createHmac,randomUUID,timingSafeEqual} from 'node:crypto'
+import {once} from 'node:events'
+export const name='kouwen-ordinary'
+export const inject=['appReady','sessionController','workspaceRegistry','agents','tools']
+const F=['nonce','taskId','revision','requestId','goalHash']
+const hex=(s,n)=>typeof s==='string'&&new RegExp('^[a-f0-9]{'+n+'}$').test(s)
+const sha=s=>createHash('sha256').update(s,'utf8').digest('hex')
+const mac=(k,a)=>createHmac('sha256',Buffer.from(k,'hex')).update(JSON.stringify(a)).digest('hex')
+const equal=(a,b)=>hex(a,64)&&hex(b,64)&&timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'))
+const exact=(x,keys)=>x!==null&&typeof x==='object'&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k))
+const dir=p=>{try{const s=lstatSync(p);return realpathSync(p)===p&&s.isDirectory()&&s.uid===process.getuid()&&(s.mode&0o777)===0o700}catch{return false}}
+const socketOK=p=>{try{const s=lstatSync(p);return s.isSocket()&&s.uid===process.getuid()&&(s.mode&0o777)===0o600}catch{return false}}
+export function verifyOrdinaryGrant(g,secret){
+  return hex(secret,64)&&exact(g,[...F,'mac'])&&hex(g.nonce,64)&&hex(g.taskId,32)&&g.revision===1&&hex(g.requestId,24)&&hex(g.goalHash,64)&&equal(g.mac,mac(secret,['kouwen-ordinary-grant-v1',...F.map(k=>g[k])]))?g:null
+}
+function readGrant(root,secret){
+  let fd
+  try{
+    fd=openSync(join(root,'ordinary-grant.json'),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
+    const s=fstatSync(fd);if(!s.isFile()||s.uid!==process.getuid()||s.nlink!==1||(s.mode&0o777)!==0o600||s.size<1||s.size>2048)return null
+    const b=Buffer.alloc(2049),n=readSync(fd,b,0,b.length,0);if(n!==s.size)return null
+    const raw=b.subarray(0,n).toString('utf8'),g=JSON.parse(raw)
+    return JSON.stringify(g)===raw?verifyOrdinaryGrant(g,secret):null
+  }catch{return null}finally{if(fd!==undefined)closeSync(fd)}
+}
+function one(socket,signal){
+  return new Promise((resolve,reject)=>{
+    let b=Buffer.alloc(0)
+    const clear=()=>{socket.off('data',data);socket.off('close',fail);signal.removeEventListener('abort',fail)}
+    const fail=()=>{clear();reject(Error('ordinary input denied'))}
+    const data=c=>{b=Buffer.concat([b,c]);if(b.length>16384)return fail();const end=b.indexOf(10);if(end<0)return;if(end!==b.length-1)return fail();clear();try{const raw=b.subarray(0,end).toString('utf8'),x=JSON.parse(raw);if(JSON.stringify(x)!==raw)throw Error();resolve(x)}catch{reject(Error('ordinary input denied'))}}
+    socket.on('data',data);socket.once('close',fail);signal.addEventListener('abort',fail,{once:true});if(signal.aborted)fail()
+  })
+}
+const idle=s=>s?.active===true&&s.running===false&&Array.isArray(s.queue)&&s.queue.length===0&&Array.isArray(s.pendingInput)&&s.pendingInput.length===0
+async function knownIdle(controller,id,signal){
+  while(!signal.aborted){try{if(idle(await controller.state({sessionId:id},signal)))return true}catch{return false}
+    await new Promise(r=>setTimeout(r,30))}
+  return false
+}
+const allowedTools=new Set(['web_search','web_fetch'])
+function answerText(m){
+  if(m?.role!=='assistant'||m.source?.kind!=='model'||!Array.isArray(m.content))return null
+  const t=m.content.filter(x=>x?.type==='text'&&typeof x.text==='string').map(x=>x.text).join('\n').trim()
+  if(!t)return null
+  // Bound only the small local brief, never the original model's answer or token budget.
+  let output='',bytes=0;for(const c of t){const n=Buffer.byteLength(c);if(bytes+n>16384)break;output+=c;bytes+=n}return output||null
+}
+export function stopExact(ctx,agent,g,text){
+  try{
+    if(ctx.agents.get(agent.session.id)!==agent||agent.status!=='running')return false
+    const events=agent.session.snapshotEvents(0)
+    let opened=null,ended=true,match=false,foreign=false
+    for(const e of events){
+      if(e.type==='turn/start'){opened=e.data.turn;ended=false;match=false;foreign=false}
+      else if(e.type==='turn/end'&&e.data.turn===opened)ended=true
+      else if(!ended&&e.type==='user/message'&&e.data?.source?.kind==='user'){
+        if(match||e.data.source.rpcId!==g.requestId||!Array.isArray(e.data.content)||e.data.content.length!==1||e.data.content[0]?.type!=='text'||e.data.content[0].text!==text)foreign=true
+        else match=true
+      }
+    }
+    if(ended||opened===null||!match||foreign||agent.inbox.hasPending)return false
+    agent.cancel({kind:'user'},{keepInbox:true});return true
+  }catch{return false}
+}
+export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selectAgent}){
+  const controller=ctx.sessionController,id='session-'+randomUUID().replaceAll('-','')
+  let iterator=null,created=false,prompted=false,matched=false,turn=null,step=false,answer=null,completed=false,agent=null,last=null
+  const ensure=()=>{if(signal.aborted||!guard())throw Error('ordinary retired')}
+  const emit=(kind,extra={})=>{ensure();if(!send({kind,sessionId:id,...extra}))throw Error('ordinary channel denied')}
+  try{
+    ensure();const w=await ctx.workspaceRegistry.create(workspace);ensure()
+    if(!w||typeof w.id!=='string'||!w.id)throw Error('ordinary workspace denied')
+    const c=await controller.create({workspaceId:w.id,sessionId:id,agentPreset:'chat'});ensure()
+    if(c?.sessionId!==id||c.agentPreset!=='chat'||!Array.isArray(w.sessionIds)||!w.sessionIds.includes(id))throw Error('ordinary session denied')
+    created=true
+    const found=await controller.resolveAgent(id);ensure();agent=found?.agent
+    if(!agent||agent.session.id!==id)throw Error('ordinary agent denied')
+    // Reuse only the original official Chat preset (web search/fetch). A
+    // customized higher-risk tool set requires an explicit different scope.
+    const tools=ctx.tools.getAll(agent)
+    if(!Array.isArray(tools)||tools.some(t=>!allowedTools.has(t.name)))throw Error('ordinary chat scope changed')
+    selectAgent(agent)
+    iterator=controller.follow({address:{kind:'session',sessionId:id},activate:false},signal)[Symbol.asyncIterator]()
+    const opening=await iterator.next();ensure()
+    if(opening.done||opening.value?.type!=='snapshot'||opening.value.header?.id!==id||!Number.isSafeInteger(opening.value.cursor))throw Error('ordinary follow denied')
+    last=opening.value.cursor;emit('session')
+    prompted=true
+    const r=await controller.prompt({requestId:g.requestId,sessionId:id,mode:'queue',content:[{type:'text',text}]},signal);ensure()
+    if(r?.accepted!==true)throw Error('ordinary prompt denied')
+    emit('progress',{stage:'input_accepted'})
+    while(true){
+      const item=await iterator.next();ensure();if(item.done)break
+      if(item.value?.type==='assistant-stream')continue
+      const e=item.value?.type==='event'?item.value.event:null
+      if(!e||!Number.isSafeInteger(e.seq)||e.seq<=last)throw Error('ordinary event denied')
+      last=e.seq;const d=e.data
+      if(e.type==='turn/start'){
+        if(turn!==null||d?.turn===undefined)throw Error('foreign turn');turn=d.turn
+      }else if(e.type==='user/message'&&d?.source?.kind==='user'){
+        if(matched||d.source.rpcId!==g.requestId||!Array.isArray(d.content)||d.content.length!==1||d.content[0]?.type!=='text'||d.content[0].text!==text)throw Error('foreign input')
+        matched=true
+      }else if(e.type==='step/start'&&turn!==null){
+        if(!step){step=true;emit('progress',{stage:'model_step'})}
+      }else if(e.type==='assistant/message'&&d?.turn===turn){
+        if(!matched||!step||d.interrupted===true)throw Error('ordinary answer denied')
+        answer=answerText(d.message)
+      }else if(e.type==='turn/end'&&d?.turn===turn){
+        if(!matched||!step||!answer||d.reason?.kind!=='completed'||!await knownIdle(controller,id,signal))throw Error('ordinary unconfirmed terminal')
+        emit('ordinary-answer',{text:answer,actualTerminal:true,queueIdleKnown:true})
+        completed=true;return {completed:true,id}
+      }
+    }
+    throw Error('ordinary unknown terminal')
+  }catch{
+    // Same synchronous live Agent/Session event check and cancellation.
+    // Do not cancel a successor or an unrelated manual official user turn.
+    if(prompted&&agent){try{
+      stopExact(ctx,agent,g,text)
+
+      const s=await controller.state({sessionId:id},AbortSignal.timeout(1000))
+      const queue=s?.queue
+      if(Array.isArray(queue)){
+        const hits=queue.filter(x=>x.rpcId===g.requestId)
+        if(hits.length===1&&typeof hits[0].id==='string')await controller.updateQueue({sessionId:id,itemId:hits[0].id,action:{kind:'remove'}})
+      }
+    }catch{}}
+    return {completed:false,id:created?id:null}
+  }finally{try{await iterator?.return?.()}catch{}}
+}
+export function apply(ctx,config={}){
+  const pair=process.env.DSH_KOUWEN_ORDINARY_ID,secret=process.env.DSH_KOUWEN_ORDINARY_SECRET
+  if(process.platform!=='linux'||!hex(pair,32)||!hex(secret,64)||!exact(config,[]))return
+  delete process.env.DSH_KOUWEN_ORDINARY_SECRET
+  const runtime=process.env.XDG_RUNTIME_DIR,data=process.env.XDG_DATA_HOME
+  if(!runtime||!data||!isAbsolute(runtime)||!isAbsolute(data))return
+  const root=join(runtime,'kouwen-ordinary-'+pair),workspace=join(data,'kouwen','desktop-text-workspace')
+  if(!dir(root)||!dir(workspace)||readdirSync(workspace).length!==0)return
+  let timer=null,stopped=false,active=null
+  const spent=new Set(),owned=new Map()
+  // Preserve all unrelated official user/Agent operations. Scoped own
+  // tool checks merely enforce the separately selected ordinary Chat scope.
+  const retire=a=>{
+    if(!a)return;a.live=false
+    if(owned.get(a.agent.session.id)===a){owned.delete(a.agent.session.id);a.disposeGuard?.()}
+  }
+  ctx.on('agent/pre-step',async(p,next)=>{
+    const a=owned.get(p?.agent?.session?.id)
+    if(!a)return next()
+    if(!a.live||a.signal.aborted||p.agent!==a.agent||p.signal.aborted)return {kind:'reject'}
+    const users=p.messages.filter(m=>m.source?.kind==='user')
+    if(a.turn===null){
+      if(users.length!==1||users[0].source.rpcId!==a.grant.requestId||
+         !Array.isArray(users[0].content)||users[0].content.length!==1||users[0].content[0].type!=='text'||
+         sha(users[0].content[0].text)!==a.grant.goalHash)return {kind:'reject'}
+      a.turn=p.turn
+    }else if(a.turn!==p.turn||users.length)return {kind:'reject'}
+    const decision=await next()
+    return a.live&&!a.signal.aborted&&!p.signal.aborted?decision:{kind:'reject'}
+  },{global:true,prepend:true})
+  ctx.on('session/event',(session,event)=>{
+    const a=owned.get(session?.id)
+    if(a&&(!a.live||a.signal.aborted)&&a.agent.session===session&&event?.type==='turn/end')retire(a)
+  },{global:true})
+  async function run(g,path){
+    const c=new AbortController();let socket=null,owner=null
+    active=c
+    const send=fields=>{if(!socket||socket.destroyed||c.signal.aborted)return false;const b=Buffer.from(JSON.stringify({taskId:g.taskId,revision:g.revision,requestId:g.requestId,...fields})+'\n');return b.length<=24576&&socket.write(b)}
+    try{
+      socket=createConnection({path})
+      socket.on('error',()=>c.abort());socket.once('close',()=>c.abort())
+      await once(socket,'connect',{signal:c.signal})
+      const read=one(socket,c.signal)
+      if(!send({kind:'ordinary-ready',nonce:g.nonce,proof:mac(secret,['kouwen-ordinary-task-ready-v1',g.nonce,g.taskId,g.revision,g.requestId])}))throw Error()
+      const v=await read
+      if(!exact(v,['kind','nonce','taskId','revision','requestId','goal'])||v.kind!=='ordinary-goal'||F.slice(0,4).some(k=>v[k]!==g[k])||typeof v.goal!=='string'||!v.goal.trim()||v.goal.trim()!==v.goal||sha(v.goal)!==g.goalHash||Buffer.byteLength(v.goal)>8000)throw Error()
+      socket.on('data',()=>c.abort())
+      const result=await ordinaryTurn(ctx,{g,text:v.goal,workspace,signal:c.signal,send,guard:()=>!stopped&&!c.signal.aborted&&dir(root),
+        selectAgent:agent=>{
+          owner={agent,signal:c.signal,live:true,grant:g,turn:null,disposeGuard:null};owned.set(agent.session.id,owner)
+          owner.disposeGuard=agent.ctx.tools.guard(exec=>{
+            if(!owner.live||owner.signal.aborted||exec.agent!==agent||!allowedTools.has(exec.name))return 'KOUWEN_ORDINARY_SCOPE_RETIRED'
+          })
+        }})
+      if(owner){owner.live=false;if(result.completed||owner.agent.status==='idle'&&!owner.agent.inbox.hasPending)retire(owner)}
+      if(!result.completed&&!c.signal.aborted)send({kind:'unconfirmed',sessionId:result.id,actualTerminal:false})
+    }catch{}finally{
+      if(owner)owner.live=false
+      if(socket&&!socket.destroyed){const done=once(socket,'finish',{signal:AbortSignal.timeout(1000)}).catch(()=>{});socket.end();await done;socket.destroy()}
+      active=null
+    }
+  }
+  function poll(){
+    if(stopped||active||!dir(root))return
+    const path=join(root,'ordinary.sock');if(!socketOK(path))return
+    const g=readGrant(root,secret);if(!g||spent.has(g.nonce)||spent.has(g.requestId))return
+    spent.add(g.nonce);spent.add(g.requestId);void run(g,path)
+  }
+  const stopReady=ctx.appReady.onReady(()=>{
+    if(stopped||timer!==null)return
+    try{writeFileSync(join(root,'ordinary-ready.json'),JSON.stringify({kind:'ordinary-ready',proof:mac(secret,['kouwen-ordinary-ready-v1',basename(root)])}),{flag:'wx',mode:0o600})}catch{return}
+    timer=setInterval(poll,100);poll()
+  })
+  ctx.effect(()=>()=>{stopped=true;clearInterval(timer);active?.abort();stopReady?.();for(const a of owned.values())retire(a);try{unlinkSync(join(root,'ordinary-ready.json'))}catch{}})
+}

@@ -160,7 +160,8 @@ def begin(app,task,turn,*,kind,receiver,team_source=None,official_request_id=Non
 
 def _session_id(app,ticket,events,receipt):
     from .official_desktop_link import OfficialDesktopLink,_AcceptedOfficialSession
-    if (type(receipt) is not _AcceptedOfficialSession or type(receipt.link) is not OfficialDesktopLink
+    from .official_ordinary_link import OfficialOrdinaryLink
+    if (type(receipt) is not _AcceptedOfficialSession or type(receipt.link) not in (OfficialDesktopLink,OfficialOrdinaryLink)
             or not receipt.link.owns_accepted_session(receipt) or receipt.observation is not ticket or ticket.kind!="text"
             or ticket.official_request_stamp is None or _request_stamp(receipt.request_id)!=ticket.official_request_stamp
             or "sdk_received" not in events
