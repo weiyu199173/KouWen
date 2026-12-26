@@ -18,9 +18,9 @@ import threading
 import time
 from .official_desktop_link import _json, _mac, _pairs, _kept_dir
 from .official_ordinary_link import OfficialOrdinaryLink
-from .root_intent import RootIntent
+from .root_intent import RootIntent,ROOT_PAYLOAD_BYTES,ROOT_FRAME_BYTES
 
-_CAP = 1048576
+_CAP = ROOT_FRAME_BYTES
 _HEX = re.compile(r"[a-f0-9]{64}\Z")
 
 
@@ -69,7 +69,7 @@ def _take(peer, valid, deadline=None):
         buf.extend(chunk)
         if len(buf) > _CAP:
             raise ValueError("root frame exceeds local envelope")
-        if b"\n" in buf:
+        if b"\n" in chunk:
             if buf.count(b"\n") != 1 or not buf.endswith(b"\n"):
                 raise ValueError("extra root frame")
             obj = json.loads(bytes(buf[:-1]), object_pairs_hook=_pairs)
@@ -273,11 +273,11 @@ class OfficialRootModelLink:
             ret = _take(peer, live)
             if (set(ret) != {"kind","nonce","requestId","status","text","proof"}
                     or ret["kind"] != "root-model-text" or ret["nonce"] != nonce or ret["requestId"] != request_id
-                    or ret["status"] not in ("completed","unknown","not_admitted")
+                    or ret["status"] not in ("completed","unknown","not_admitted","context_window","provider_context_window","provider_output_cap")
                     or type(ret["text"]) is not str or not isinstance(ret["proof"], str)
                     or not _HEX.fullmatch(ret["proof"])
                     or (ret["status"] == "completed") != bool(ret["text"].strip())
-                    or len(ret["text"].encode()) > 262144):
+                    or len(ret["text"].encode()) > ROOT_PAYLOAD_BYTES):
                 return _result("unknown")
             d = hashlib.sha256(ret["text"].encode()).hexdigest()
             if not hmac.compare_digest(ret["proof"], _mac(secret, ["kouwen-root-model-result-v1", nonce, request_id, ret["status"], d])) or not live() or not self.ordinary._same_peer(peer):

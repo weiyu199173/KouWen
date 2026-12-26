@@ -7,11 +7,36 @@ callbacks; this module does not discover a service or enable network/device use.
 from contextlib import closing
 from dataclasses import dataclass,field
 import sqlite3
+import secrets
+import json
 import threading
 
 from . import delegation,dsh_project,task_history
-from .root_intent import RootIntent,RootProposal
+from .root_intent import RootIntent,RootProposal,ROOT_HISTORY_BYTES
 from .session import Assistant,_append_recent_turn
+
+
+def _selected_root_history(db,*,byte_limit=ROOT_HISTORY_BYTES):
+    """Whole latest dialogue turns only within the physical IPC envelope.
+
+    All original rows remain in the same private SQLite archive; no fixed
+    count, character clipping, deletion, automatic notes export or implicit
+    provider context expansion. A later actual provider context fit may omit
+    older complete pairs; the caller explicitly marks a partial history.
+    """
+    if type(byte_limit) is not int or byte_limit<=0:raise ValueError("invalid local transport")
+    cur=iter(db.execute("SELECT role,body FROM recent ORDER BY id DESC"))
+    reversed_pairs=[];size=2
+    for answer in cur:
+        user=next(cur,None)
+        if (user is None or answer[0]!="assistant" or user[0]!="user" or
+                type(user[1]) is not str or type(answer[1]) is not str):
+            raise ValueError("unpaired original private dialogue")
+        pair=(user,answer)
+        n=sum(len(json.dumps({"role":r,"text":b},ensure_ascii=False,separators=(",",":")).encode())+1 for r,b in pair)
+        if size+n>byte_limit:return tuple(row for p in reversed(reversed_pairs) for row in p),True
+        size+=n;reversed_pairs.append(pair)
+    return tuple(row for p in reversed(reversed_pairs) for row in p),False
 
 
 @dataclass(frozen=True,slots=True,repr=False)
@@ -52,6 +77,7 @@ class _RootWork:
     released:bool=False
     revoked:bool=False
     retire_known:bool=False
+    detached_read:bool=False
 
 
 class IndependentRootOwner:
@@ -69,7 +95,7 @@ class IndependentRootOwner:
         if visual is not None and (not callable(getattr(visual,"available",None)) or not callable(getattr(visual,"run",None))):
             raise ValueError("no trusted visual capability")
         self.web,self.visual=web,visual
-        self.work=None
+        self.work=None;self.readonly_work=None
         self.active=self._dispatch=None
         self._last_reply=None
         self._dispatch_used=False
@@ -106,6 +132,7 @@ class IndependentRootOwner:
         self._closed=True
         if self.work is not None and not self.work.revoked and self.work.status!="unknown":
             self._stop_work_locked(self.work)
+        if self.readonly_work is not None and self.readonly_work.status=="running":self._stop_work_locked(self.readonly_work)
         if self.schedule is not None:self.schedule.close()
 
     def _available_capability(self,kind):
@@ -117,6 +144,10 @@ class IndependentRootOwner:
         if self.host._dsh_task is not None:return self.host._dsh_task
         w=self.work
         return w.task if w is not None and not (w.revoked and w.retire_known and w.released and w.status=="withdrawn") else None
+
+    def _unknown_previous(self,task):
+        return task is not None and (self.host._dsh_unknown_stop is task or
+            self.work is not None and self.work.task is task and self.work.status=="unknown")
 
     def _known_previous(self,task):
         h=self.host
@@ -164,24 +195,31 @@ class IndependentRootOwner:
             if self._last_voice is not None and order<=self._last_voice:return False
         from desktop.host import _LocalReply
         turn=_LocalReply()
-        previous=self._previous();selected=None;state=None
+        previous=self._previous();selected=None;state=None;unknown_goal=None
         try:
             stamp=dsh_project.revision(self.path,self.project)
             with delegation._db(self.profile) as (db,_,__):
                 epoch=db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()[0]
-                rows=tuple(db.execute("SELECT role,body FROM recent ORDER BY id")) if self.share_recent else ()
+                rows,history_omitted=_selected_root_history(db) if self.share_recent else ((),False)
                 if (self.share_task and h._dsh_unknown_stop is None and previous is not None
                         and (h._task_matches(previous) and not h._dsh_paused or
                              self.work is not None and self.work.task is previous and self.work.status!="unknown" and not self.work.revoked)
                         and delegation.current_in(self.profile,db,previous)):
                     selected=previous
                     state="completed" if self._known_previous(previous) else "active"
+                elif self.share_task and previous is not None and (
+                        h._dsh_unknown_stop is previous and h._task_matches(previous) or
+                        self.work is not None and self.work.task is previous and self.work.status=="unknown"):
+                    # A truthful historical observation, never a current
+                    # Delegation object or permission to continue/redo it.
+                    unknown_goal=previous.goal
             intent=RootIntent(turn.id,text,history=rows,task=selected,task_state=state,share_task=selected is not None,
                 public_web=self._available_capability("web"),visual=self._available_capability("visual"),
-                schedule_clock=self.schedule.clock() if self.schedule is not None else None)
+                schedule_clock=self.schedule.clock() if self.schedule is not None else None,history_omitted=history_omitted,observed_unknown_goal=unknown_goal)
             job=_RootTurn(intent,turn,self.profile,epoch,stamp,previous,voice,explicit_new)
         except (ValueError,OSError,sqlite3.Error,TypeError):return False
         if not self._epoch_current(job):return False
+        self.readonly_work=None
         if voice is not None:self._last_voice=order
         self._last_reply=None
         self.active=job;h._local_reply=turn
@@ -193,10 +231,16 @@ class IndependentRootOwner:
         # A projection token is only an exact current reply notification,
         # never a task identifier or a receipt of external action.
         h=self.host;last=self._last_reply
-        if (last is None or not self._owner_current() or h.phase!="done" or state.get("phase")!="done"
+        phase="error" if last is not None and last[1]=="blocked" else "done"
+        if (last is None or not self._owner_current() or h.phase!=phase or state.get("phase")!=phase
                 or h.detail!=last[2] or state.get("detail")!=last[2]
                 or h._reply_source!=last[3] or state.get("replySource")!=last[3]):return None
         return dict(id=last[0],status=last[1])
+
+    def _publish_blocked_locked(self,job,message):
+        h=self.host
+        h.phase="error";h.detail=message;h._reply_source="local_validation_rejection"
+        self._last_reply=(job.turn.id,"blocked",message,h._reply_source)
 
     def _publish_locked(self,job,proposal):
         # Reuse the original recent/chat_epoch transaction, never store a
@@ -211,7 +255,7 @@ class IndependentRootOwner:
                     or delegation._project_stamp(db,self.project)!=job.stamp
                     or job.intent.task is not None and not delegation.current_in(self.profile,db,job.intent.task)):
                     return False
-                _append_recent_turn(db,job.epoch,job.intent.text,proposal.message)
+                _append_recent_turn(db,job.epoch,job.intent.text,proposal.message,retain_full=True)
                 if not self._owner_current():raise ValueError("owner replaced")
             return True
         except (ValueError,OSError,sqlite3.Error):return False
@@ -271,11 +315,26 @@ class IndependentRootOwner:
 
     def _begin_work_locked(self,job,proposal):
         h=self.host;kind="web" if proposal.kind=="web_lookup" else "visual"
-        if (not self._current_locked(job) or not self._available_capability(kind) or h._dsh_unknown_stop is not None
-                or job.previous is not None and not self._known_previous(job.previous)):return None
+        detached=kind=="web" and self._unknown_previous(job.previous)
+        if (not self._current_locked(job) or not self._available_capability(kind)
+                or not detached and (h._dsh_unknown_stop is not None
+                    or job.previous is not None and not self._known_previous(job.previous))):return None
         goal=proposal.query if kind=="web" else proposal.goal
         if type(goal) is not str or not goal.strip() or len(goal)>2000:return None
         if job.voice is not None and not job.voice.claim():return None
+        if detached:
+            # Read-only public work is independently authorized; preserve the
+            # physical/DSH effect fence and its original task identity.
+            try:
+                path,identity=delegation._scope(self.profile)
+                source="voice" if job.voice is not None else "text"
+                task=delegation.Delegation(secrets.token_hex(16),1,self.project,goal,source,path,identity,goal,source,job.stamp)
+                ticket=task_history.begin_capability(self.profile,task,"web",job.turn.id,readonly_epoch=job.epoch)
+                if ticket is None:return None
+                self.readonly_work=_RootWork(job,task,proposal,kind,ticket,detail="正在查询公开信息…",detached_read=True)
+                h.phase="thinking";h.detail=self.readonly_work.detail;h._reply_source=None
+                return self.readonly_work
+            except (OSError,ValueError,sqlite3.Error):return None
         try:
             task=delegation.start(self.profile,self.project,goal,source="voice" if job.voice is not None else "text",
                 expected_stamp=job.stamp,expected_predecessor=job.previous,expected_chat_epoch=job.epoch,can_tick=self._liveness)
@@ -298,6 +357,11 @@ class IndependentRootOwner:
         return self.work
 
     def _work_current_locked(self,w):
+        if w.detached_read:
+            return (self.readonly_work is w and self.active is w.job and self.host._local_reply is w.job.turn
+                and not w.job.turn.revoked and not w.revoked and not w.stop.is_set()
+                and self._epoch_current(w.job) and self._task_current(w.job) and self._unknown_previous(w.job.previous)
+                and not delegation.current(self.profile,w.task))
         return (self.work is w and self.active is w.job and self.host._local_reply is w.job.turn
                 and not w.job.turn.revoked and not w.revoked and not w.stop.is_set()
                 and self._epoch_current(w.job) and delegation.current(self.profile,w.task))
@@ -322,21 +386,21 @@ class IndependentRootOwner:
             return True
 
     def _stop_work_locked(self,w):
-        if self.work is not w or w.revoked:return False
+        if (self.readonly_work if w.detached_read else self.work) is not w or w.revoked:return False
         w.stop.set();w.revoked=True
-        retired=delegation.revoke(self.profile,w.task)
+        retired=True if w.detached_read else delegation.revoke(self.profile,w.task)
         w.retire_known=retired
         if not retired:w.status="unknown"
         else:w.status="withdrawn"
         return retired
 
     def stop_pending_work(self,turn):
-        w=self.work
+        w=self.readonly_work if self.readonly_work is not None and self.readonly_work.job.turn is turn else self.work
         if w is None or w.job.turn is not turn or w.status!="running":return None
         return self._stop_work_locked(w)
 
     def work_view(self,state):
-        w=self.work;h=self.host
+        w=self.readonly_work or self.work;h=self.host
         if w is None or not self._owner_current() or h.detail!=w.detail or state.get("detail")!=w.detail:return None
         if w.status=="running" and (h._local_reply is not w.job.turn or state.get("phase")!="thinking"):return None
         return dict(taskId=w.task.task_id,revision=w.task.revision,kind=w.kind,status=w.status,stage=w.stage)
@@ -372,7 +436,7 @@ class IndependentRootOwner:
                     else:status="unknown";detail="电脑操作或结果尚未核实，不会自动重试。"
         except Exception:pass
         with h.lock:
-            if self.work is not w or self.active is not w.job:return
+            if (self.readonly_work if w.detached_read else self.work) is not w or self.active is not w.job:return
             try:
                 if not self._work_current_locked(w):
                     if not w.revoked:self._stop_work_locked(w)
@@ -397,21 +461,35 @@ class IndependentRootOwner:
                     try:
                         with closing(sqlite3.connect(self.path.as_uri()+"?mode=rw",uri=True,timeout=0)) as db,db:
                             db.execute("BEGIN IMMEDIATE")
-                            if (self._owner_current() and delegation.current_in(self.profile,db,w.task)
+                            if (self._owner_current() and (w.detached_read and self._unknown_previous(w.job.previous) or delegation.current_in(self.profile,db,w.task))
                                     and db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()==(w.job.epoch,)):
-                                _append_recent_turn(db,w.job.epoch,w.job.intent.text,detail)
+                                _append_recent_turn(db,w.job.epoch,w.job.intent.text,detail,retain_full=True)
                     except (ValueError,OSError,sqlite3.Error):pass
             finally:
                 if h._local_reply is w.job.turn:h._local_reply=None
                 self.active=None
 
+    def _blocked_message(self,job,proposal):
+        kind=proposal.kind if type(proposal) is RootProposal else None
+        unknown=job.intent.observed_unknown_goal is not None
+        if kind=="visual":
+            if unknown:return "前一项操作的结果尚待核对；我没有执行新的电脑操作。普通交流仍可继续。"
+            if not self._available_capability("visual"):return "当前电脑操作能力尚不可用，没有读取屏幕或操作电脑。"
+        elif kind in ("delegate","continue","independent") and unknown:
+            return "前一项工作结果仍待核对，没有重新派发；你可以继续普通交流或查询状态。"
+        elif kind=="web_lookup" and not self._available_capability("web"):
+            return "当前公开查询能力不可用，没有联网发送本次查询。"
+        return "本轮未取得可核实答复或执行授权，没有继续派发。"
+
     def _run(self,job):
-        proposal=None;work=None;schedule_approval=None
+        proposal=None;work=None;schedule_approval=None;capacity_issue=None
         try:
             with self.host.lock:
                 if not self._current_locked(job):return
                 job.turn.send_admitted=True
             result=self.model.run(job.intent,lambda:self._current(job))
+            if type(result) is dict and set(result)=={"kind","status"} and result["kind"]=="root-model-text" and result["status"] in ("context_window","provider_context_window","provider_output_cap"):
+                capacity_issue=result["status"]
             if (type(result) is dict and set(result)=={"kind","status","text"}
                     and result["kind"]=="root-model-text" and result["status"]=="completed"):
                 proposal=job.intent.parse(result["text"])
@@ -441,8 +519,7 @@ class IndependentRootOwner:
                             h.detail=result.message
                             h._reply_source=("local_validation_rejection" if result.status=="error" else
                                              "local_clarification" if result.status=="clarify" else "local_chat")
-                            if result.status!="error":
-                                self._last_reply=(job.turn.id,result.status,result.message,h._reply_source)
+                            self._last_reply=(job.turn.id,"blocked" if result.status=="error" else result.status,result.message,h._reply_source)
                             self.memory.publish_locked(job,result)
                             return
                         if proposal.kind in ("schedule","stop_schedule") and self.schedule is not None:
@@ -459,9 +536,12 @@ class IndependentRootOwner:
                         if proposal.kind in ("web_lookup","visual"):
                             work=self._begin_work_locked(job,proposal)
                     if work is None:
-                        h.phase="error";h.detail="本轮能力或授权未核实，没有继续派发。";h._reply_source="local_validation_rejection"
+                        self._publish_blocked_locked(job,{"context_window":"当前所选模型的上下文不足以容纳本轮完整输入；原历史仍在本机，没有发送模型请求。",
+                             "provider_context_window":"当前官方模型返回上下文容量不足；原历史仍在本机，不自动重复请求。",
+                             "provider_output_cap":"当前官方模型达到其实际输出上限，未取得完整答复或任务提议。",
+                             }.get(capacity_issue,self._blocked_message(job,proposal)))
                 except Exception:
-                    h.phase="error";h.detail="本轮未取得核实回执，不自动重试。";h._reply_source="local_validation_rejection"
+                    self._publish_blocked_locked(job,"本轮未取得核实回执，没有自动重试。")
                 finally:
                     if work is None:
                         if h._local_reply is job.turn:h._local_reply=None

@@ -7,7 +7,7 @@ import {createHash,createHmac,timingSafeEqual} from 'node:crypto'
 import {once} from 'node:events'
 import {createIndependentRootModel} from './independent-root-model.mjs'
 import {createIndependentRootWeb} from './independent-root-web.mjs'
-const CAP=1048576
+const CAP=32*1024*1024
 const hex=(s,n)=>typeof s==='string'&&new RegExp('^[a-f0-9]{'+n+'}$').test(s)
 const sha=s=>createHash('sha256').update(s,'utf8').digest('hex')
 const mac=(k,a)=>createHmac('sha256',Buffer.from(k,'hex')).update(JSON.stringify(a)).digest('hex')
@@ -40,13 +40,13 @@ function readGrant(root,secret){
 }
 function one(socket,signal){
   return new Promise((resolve,reject)=>{
-    let buf=Buffer.alloc(0)
+    const parts=[];let size=0
     const clear=()=>{socket.off('data',data);socket.off('close',fail);signal.removeEventListener('abort',fail)}
     const fail=()=>{clear();reject(Error('root input retired'))}
-    const data=c=>{buf=Buffer.concat([buf,c]);if(buf.length>CAP)return fail();const end=buf.indexOf(10)
-      if(end<0)return;if(end!==buf.length-1)return fail()
+    const data=c=>{parts.push(c);size+=c.length;if(size>CAP)return fail();const end=c.indexOf(10)
+      if(end<0)return;if(end!==c.length-1)return fail()
       clear()
-      try{const raw=buf.subarray(0,end).toString('utf8'),v=JSON.parse(raw)
+      try{const raw=Buffer.concat(parts,size).subarray(0,size-1).toString('utf8'),v=JSON.parse(raw)
         if(JSON.stringify(v)!==raw)throw Error();resolve(v)}catch{reject(Error('root input denied'))}
     }
     socket.on('data',data);socket.once('close',fail);signal.addEventListener('abort',fail,{once:true});if(signal.aborted)fail()

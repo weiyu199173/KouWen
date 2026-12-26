@@ -2331,3 +2331,19 @@ test('ordinary own native microphone specifies scope and only one trusted click 
   assert.deepEqual({...f.commands[0].detail},{kind:'voice_capture',enabled:false,captureRevision:2});
   assert.equal(posted.length,1);
 });
+
+test('independent root blocked visual effect uses literal feedback and live mic state',()=>{
+ const f=fixture(),{$}=f,track=$('task-briefs');
+ const state={...nativeMode,dshTextReceiver:'deepseek',independentRoot:true,phase:'error',taskId:null,receiptCurrent:false,
+   detail:'前一项操作的结果尚待核对；我没有执行新的电脑操作。普通交流仍可继续。',
+   replySource:'local_validation_rejection',independentRootReply:{id:'b'.repeat(24),status:'blocked'},
+   officialOrdinaryInput:{available:true,connected:true,voiceAvailable:true},
+   voice:{available:true,active:true,stage:'instruction',ordinaryStage:'transcribing',captureRevision:2}};
+ f.observe(state);
+ const card=track.children.find(c=>c.dataset.fixed==='true');assert.ok(card);
+ assert.equal(card.children[0].children[1].textContent,state.detail);
+ assert.equal($('small-label').textContent,'正在识别');
+ assert.equal(f.doc.body.dataset.voiceAttention,'listening');
+ assert.equal($('pet-keyboard').disabled,false);
+ assert.equal(f.commands.length,0);
+});

@@ -33,7 +33,7 @@ class Peer:
         self.case.assertEqual(len(audio),44+g["frames"]*960)
         self.case.uploads.append(g)
         if self.hold:self.hold.wait(1)
-        text="虚构句子"+str(len(self.case.uploads));goal=hashlib.sha256(text.encode()).hexdigest()
+        text=getattr(self.case,"speech_text","虚构句子"+str(len(self.case.uploads)));goal=hashlib.sha256(text.encode()).hexdigest()
         self.reply=_json(dict(kind="speech-final",nonce=g["nonce"],requestId=g["requestId"],frames=g["frames"],
             audioHash=g["audioHash"],goalHash=goal,text=text,
             proof=_mac(self.link.secret,["kouwen-speech-final-v1",g["nonce"],g["requestId"],g["audioHash"],goal])))+b"\n"

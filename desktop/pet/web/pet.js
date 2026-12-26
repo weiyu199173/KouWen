@@ -1177,9 +1177,10 @@
   }
   let taskChip='虚空叩问', dockVoice=null, dockMuteRevision=null;
   function drawDockVoice() {
-    const show=$('panel').hidden, info=show&&(naturalRecognition||['idle','done','listening'].includes(phase))&&dockVoice;
+    const currentOrdinaryMic=independentRootMode&&dockVoice?.ordinary===true;
+    const show=$('panel').hidden, info=show&&(currentOrdinaryMic||naturalRecognition||['idle','done','listening'].includes(phase))&&dockVoice;
     const pending=info&&dockMuteRevision!==null&&info.revision<=dockMuteRevision;
-    const eligible=['idle','done','listening'].includes(phase)&&taskId===null;
+    const eligible=(currentOrdinaryMic||['idle','done','listening'].includes(phase))&&taskId===null;
     const muted=dockVoice&&dockMuteRevision!==null&&dockVoice.revision<=dockMuteRevision||micPending?.enabled===false;
     const attention=eligible&&!muted?dockVoice?.attention||'':'';
     // Avoid restarting the original animation on every Host poll.
@@ -1195,7 +1196,7 @@
       officialOrdinaryInput?.available===true&&officialOrdinaryInput.connected===true&&phase==='done'&&plainTerminalReply?'待命':'';
     const compactStep=official&&!hostObservationCurrent?'连接待确认':
       pending?'关麦待确认':officialMicOpening?'正在开麦':
-      ownWorkStatus||phaseStep||((!plainTerminalReply||officialOrdinaryInput!==null&&attention==='listening')&&!['未开麦','本次已答复','本机待命','本次语音已结束'].includes(actualVoiceStep)?actualVoiceStep:null)||inputHint()||idleLabel;
+      ownWorkStatus||(currentOrdinaryMic&&['error','done','idle'].includes(phase)?actualVoiceStep:null)||phaseStep||((!plainTerminalReply||officialOrdinaryInput!==null&&attention==='listening')&&!['未开麦','本次已答复','本机待命','本次语音已结束'].includes(actualVoiceStep)?actualVoiceStep:null)||inputHint()||idleLabel;
     const step=official?compactStep:(pending?'关麦待确认':plainTerminalReply?'':actualVoiceStep);
     document.body.dataset.plainVoiceStatus=String(official&&Boolean(step)&&
       !['未开麦','本次已答复','本机待命','本次语音已结束'].includes(step));
@@ -1212,7 +1213,11 @@
     if(v.active===true&&v.stage==='release_unknown')return {chip:'关麦待核实',revision};
     if(s.officialOrdinaryInput?.connected===true&&s.officialOrdinaryInput.voiceAvailable===true&&
        s.dshTextOnly===true&&s.dshTextReceiver==='deepseek'&&v.active===true&&['starting','instruction'].includes(v.stage))
-      return {chip:v.stage==='instruction'?'正在聆听':'正在开麦',revision,canMute:true,direct:true,...continuousAttention(s)};
+      {
+      const states={calibrating:'正在准备麦克风',listening:'正在聆听',speech:'正在听你说',waiting_tail:'正在听你说',transcribing:'正在识别',waiting_host:'正在提交',asr_unconfirmed:'语音未识别，请再说一次',host_unaccepted:'这句话未能接收，请再说一次',too_long:'这段语音过长，未提交',short:'语音太短，未提交',source_failed:'麦克风连接异常'};
+      const chip=states[v.ordinaryStage]||(v.stage==='instruction'?'正在聆听':'正在开麦');
+      return {chip,revision,canMute:true,direct:true,ordinary:true,...continuousAttention(s)};
+    }
     if(directOrdinaryMark(s.continuousVoice)&&(!directOrdinaryMode(s.continuousVoice)||s.dshTextOnly!==true||
         s.dshTextReceiver!==(s.continuousVoice.scope==='native_dsh'?'deepseek':'local_fixture')))return null;
     const local=localRecognitionStage(s.continuousVoice,window.XukongTaskBriefing?.expectedTeamSource?.(s)==='dsh_voice_team_fixture',window.XukongTaskBriefing?.expectedScopeRequestSource?.(s)===true);

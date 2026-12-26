@@ -13,8 +13,8 @@ export const ROOT_SYSTEM=[
   'Make one semantic decision in the user’s language. Direct reply is for ordinary conversation, timeless knowledge, explanations, advice or drafting that can be completed from the supplied context without obtaining external evidence or performing real work. Do not delegate those unnecessarily. Clarify only when the intended goal is genuinely ambiguous or missing essential information.',
   'KouWen has a real separate work capability: the Host can delegate to the user’s configured full DSH work executor, which can use its own actual approved search, sources, workspace and tools. This cognitive text-provider call intentionally has no tools or Session; that does NOT mean KouWen cannot seek fresh information or arrange work. Do not return a direct inability-to-browse/use-tools answer merely because this cognitive call has no tools.',
   'If the requested answer needs current, changing or externally held facts, independent lookup, retrieval or verification of evidence, or the user asks you to carry out a real task rather than merely explain how, propose the appropriate work via delegate, continue or independent. Resolve the intended objective, referents, relevant constraints and follow-up context into a self-contained goal based on the actual current input and authorized context. Do not fabricate current facts, citations, results, or promise execution success. The Host decides actual capability availability and authorization; the executor retains its real permissions and approvals.',
-  'Only use continue or revise for a genuinely related existing selected task; when the user adds a distinct independent objective, propose independent if a task is selected, otherwise delegate. A conversational follow-up about a static explanation can still be answered directly. If a related follow-up needs actual evidence from the existing work, continue that work rather than guessing or reopening an unrelated Session.',
-  'The independent assistant’s own visual computer-control capability requires a separate actual authorization and implementation; do not assume that an ordinary DSH work request grants screen capture, pointer or keyboard control. Explicitly requested memory operations remain candidates for local verification.',
+  'A task context marked unknown is only an unverified historical observation. Explain that the actual result or stop is unconfirmed; do not restart, assume success, or treat it as a current work grant. Ordinary conversation remains available. Only use continue or revise for a genuinely related existing selected task; when the user adds a distinct independent objective, propose independent if a task is selected, otherwise delegate. A conversational follow-up about a static explanation can still be answered directly. If a related follow-up needs actual evidence from the existing work, continue that work rather than guessing or reopening an unrelated Session.',
+  'The independent assistant’s own visual computer-control capability requires a separate actual authorization and implementation; do not assume that an ordinary DSH work request grants screen capture, pointer or keyboard control. If this invocation has no separate visual capability, clarify the actual missing ability when a user explicitly asks for real visual desktop interaction instead of treating a DSH delegation as the same computer-control capability. An ordinary question whether visual or audio capability exists is not permission for an actual observation or work delegation. Explicitly requested memory operations remain candidates for local verification.',
   'Return exactly one JSON object, without Markdown or additional fields. Use one of these shapes:',
   '{"kind":"reply","message":"your direct answer"} or {"kind":"clarify","message":"your question"} or {"kind":"stop_candidate","message":"the understood requested stop"};',
   '{"kind":"remember","fact":"literal text explicitly supplied by user"};',
@@ -23,21 +23,57 @@ export const ROOT_SYSTEM=[
   '{"kind":"delegate","goal":"requested work"} or {"kind":"continue","goal":"compatible requested continuation"} or {"kind":"revise","goal":"replacement or amended objective"} or {"kind":"independent","goal":"additional independent work"};',
   'Only propose what is requested; retain compatible progress and do not repeat superseded work. Choosing a work proposal is required when it needs an executor, not a grant of authority. Never choose credentials, override provider settings, approve tools, access files, screen, input, payments or persistent schedules on your own. The Host independently verifies and accepts or rejects the proposed work; speak honestly about limitations and unknown results after those actual checks.'
 ].join('\n')
+export const ROOT_PAYLOAD_BYTES=16*1024*1024
 const validText=v=>text(v)&&Buffer.byteLength(v,'utf8')<=8000
+const validHistoryText=v=>text(v)&&Buffer.byteLength(v,'utf8')<=ROOT_PAYLOAD_BYTES
 const validSchedule=s=>exact(s,['nowUtc','timeZone'])&&typeof s.nowUtc==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(s.nowUtc)&&Number.isFinite(Date.parse(s.nowUtc))&&new Date(Date.parse(s.nowUtc)).toISOString()===s.nowUtc&&(s.timeZone===null||typeof s.timeZone==='string'&&s.timeZone.length>0&&s.timeZone.length<=128)
 function snapshot(r){
   if(!exact(r,['requestId','payload'])||typeof r.requestId!=='string'||!/^[a-f0-9]{24,64}$/.test(r.requestId))return null
   const p=r.payload
   const capabilities=Object.hasOwn(p??{},'capabilities')
-  const schedule=Object.hasOwn(p??{},'schedule')
-  const fields=['text','history','task',...(capabilities?['capabilities']:[]),...(schedule?['schedule']:[])]
-  if(!exact(p,fields)||schedule&&!validSchedule(p.schedule)||
+  const schedule=Object.hasOwn(p??{},'schedule'),historyOmitted=Object.hasOwn(p??{},'historyOmitted')
+  const fields=['text','history','task',...(capabilities?['capabilities']:[]),...(schedule?['schedule']:[]),...(historyOmitted?['historyOmitted']:[])]
+  if(!exact(p,fields)||historyOmitted&&p.historyOmitted!==true||schedule&&!validSchedule(p.schedule)||
     capabilities&&(!exact(p.capabilities,['publicWeb','visual'])||typeof p.capabilities.publicWeb!=='boolean'||typeof p.capabilities.visual!=='boolean')||!validText(p.text)||!Array.isArray(p.history)||
-    !p.history.every(h=>exact(h,['role','text'])&&['user','assistant'].includes(h.role)&&validText(h.text))||
-    p.task!==null&&(!exact(p.task,['goal','state'])||!validText(p.task.goal)||!['active','completed','paused'].includes(p.task.state)))return null
+    !p.history.every(h=>exact(h,['role','text'])&&['user','assistant'].includes(h.role)&&validHistoryText(h.text))||
+    p.task!==null&&(!exact(p.task,['goal','state'])||!validText(p.task.goal)||!['active','completed','paused','unknown'].includes(p.task.state)))return null
   // Local transport envelope cap, not provider tokens or model effort.
   const wire=JSON.stringify(p)
-  return Buffer.byteLength(wire,'utf8')<=262144?wire:null
+  return Buffer.byteLength(wire,'utf8')<=ROOT_PAYLOAD_BYTES?wire:null
+}
+const omittedHistoryNote='\nEarlier complete dialogue turns are still retained in the local private archive but were not all included in this request. Do not assume omitted content is known; clarify if it materially affects the user’s goal.'
+// Use the original alpha.2 estimator and the actual simultaneously prepared
+// adapter context. This is not a configured usage or output limit. Where
+// no actual model window or official meter is available, leave the authorized
+// context intact and let the original provider handle its own capacity.
+export function fitRootContext(payload,system,prepared,meter){
+ const p=JSON.parse(payload),window=prepared?.context?.contextWindow,cap=prepared?.config?.maxTokens
+ const note=p.historyOmitted===true?omittedHistoryNote:''
+ if(!Number.isSafeInteger(window)||window<=0||typeof meter?.estimateMessage!=='function')return {payload,system:system+note}
+ // The official LLM output fitter reserves a 1024-token minimum output
+ // room, or the actual configured cap when smaller. We do not change the
+ // prepared config, add a quota, or choose the user's model.
+ const floor=Number.isSafeInteger(cap)&&cap>0?Math.min(cap,1024):0
+ const room=window-floor
+ const count=(q,prompt)=>{
+  const a=meter.estimateMessage({role:'system',content:[{type:'text',text:prompt}]})
+  const b=meter.estimateMessage({role:'user',content:[{type:'text',text:q}]})
+  if(!Number.isFinite(a)||a<0||!Number.isFinite(b)||b<0)throw Error('official meter unavailable')
+  return a+b
+ }
+ try{
+  if(count(payload,system+note)<=room)return {payload,system:system+note}
+  // This entire archive stays on the original local Host. Retain a suffix
+  // of complete user/assistant pairs fitting the real provider window.
+  const q=n=>JSON.stringify({...p,history:n?p.history.slice(-n*2):[],historyOmitted:true})
+  const prompt=system+omittedHistoryNote,empty=q(0)
+  if(count(empty,prompt)>room)return null
+  let lo=0,hi=Math.floor(p.history.length/2)
+  while(lo<hi){const mid=Math.ceil((lo+hi)/2)
+   if(count(q(mid),prompt)<=room)lo=mid;else hi=mid-1
+  }
+  return {payload:q(lo),system:prompt}
+ }catch{return {payload,system:system+note}}
 }
 function selected(service){
   const v=service.currentSelection()
@@ -79,7 +115,7 @@ export function createIndependentRootModel(ctx,{owner,verifyCurrentInput,current
       const capabilities=JSON.parse(payload).capabilities
       if(input.payload.schedule)system+='\nAn independent scheduled-task capability is explicitly available. For an explicit one-time future task, propose {"kind":"schedule","title":"short title","goal":"exact intended work","at":"YYYY-MM-DDTHH:mm:ss.sssZ"} using the supplied nowUtc and user timeZone; clarify any ambiguous time, timezone, recurrence, or goal. A proposal never creates a schedule: the Host must present the exact plan and obtain the user’s explicit approval. Do not claim creation or execution. To stop a specific previously created plan, propose {"kind":"stop_schedule","title":"exact title literally supplied by the user"}; do not guess a title or stop another task. For recurring or long ongoing monitoring, clarify the currently unsupported recurrence rather than promising it.'
       if(capabilities?.publicWeb)system+='\nThis invocation has an explicitly enabled independent public-web lookup capability using the configured official web service. For a simple current public information lookup, when the user has not requested DSH, choose {"kind":"web_lookup","query":"one self-contained minimal public query"}. Resolve follow-up references but do not include unrelated private data, credentials, files or history. The Host must accept it before any lookup. Do not use this for complex research, multi-step work, long-running tasks, files or agent cooperation: prefer delegate/continue through the full DSH workbench. If the user explicitly requests DSH for the actual work, prioritize the DSH work proposal rather than web_lookup. This is a semantic choice, not a keyword rule. Actual returned sources govern evidence; no invented result.'
-      if(capabilities?.visual)system+='\nThis invocation also has a separately authorized-candidate independent visual computer-operation capability. If the user asks you to actually see/interact with their desktop, propose {"kind":"visual","goal":"complete requested desktop operation"}; use actual native user/system scope confirmation and never assume access is granted by this output. Do not substitute DSH tools for independent visual mouse or screen control. If the user explicitly stipulates DSH for supported non-visual work, use DSH. Explaining how to operate an app does not require computer control.'
+      if(capabilities?.visual)system+='\nThis invocation also has a separately authorized-candidate independent visual computer-operation capability. If the user asks you to actually see/interact with their desktop, propose {"kind":"visual","goal":"complete requested desktop operation"}; use actual native user/system scope confirmation and never assume access is granted by this output. A question about whether you can see, hear or operate is an ordinary capability-status question, not consent to capture, input or an outside task. Answer honestly using actual configured availability, and never infer that pixels are currently being observed merely from this capability flag. Only an explicit request to obtain actual current visual evidence or control calls for a visual proposal. Do not substitute DSH tools for independent visual mouse or screen control. If the user explicitly stipulates DSH for supported non-visual work, use DSH. Explaining how to operate an app does not require computer control.'
       // Reuse only the existing explicitly edited official settings service.
       // No default profile/memory read and no second personality authority.
       const personality=ctx.get('kouwenPersonality')
@@ -88,13 +124,19 @@ export function createIndependentRootModel(ctx,{owner,verifyCurrentInput,current
         if(typeof section==='string'&&section)system+='\n'+section
       }
       if(!live())return result('unknown')
+      const fitted=fitRootContext(payload,system,prepared,ctx.get('tokenMeter'))
+      if(fitted===null)return result('context_window')
       const blocks=new Map();let ended=false
-      for await(const chunk of prepared.stream({...config,system,
-        messages:[{role:'user',content:[{type:'text',text:payload}]}],tools:[],signal:combined})){
+      for await(const chunk of prepared.stream({...config,system:fitted.system,
+        messages:[{role:'user',content:[{type:'text',text:fitted.payload}]}],tools:[],signal:combined})){
         if(!live()||ended){local.abort();return result('unknown')}
         const type=chunk?.type
         if(type==='finish'){
-          if(chunk.reason?.kind!=='stop'){local.abort();return result('unknown')}
+          if(chunk.reason?.kind!=='stop'){
+            const failure=chunk.reason?.kind==='error'&&chunk.reason.failure?.code==='CONTEXT_WINDOW_EXCEEDED'?'provider_context_window':
+              chunk.reason?.kind==='max-tokens'?'provider_output_cap':'unknown'
+            local.abort();return result(failure)
+          }
           ended=true;continue
         }
         if(type==='usage'||type==='reasoning-delta')continue  // no reasoning/usage forwarded
@@ -114,7 +156,7 @@ export function createIndependentRootModel(ctx,{owner,verifyCurrentInput,current
           b.done=true;blocks.set(chunk.index,b)
         }else {local.abort();return result('unknown')}  // no tool calls or nontext output
         // Bound only the local response envelope; no maxTokens is supplied.
-        if([...blocks.values()].reduce((n,b)=>n+Buffer.byteLength(b.text,'utf8'),0)>262144){local.abort();return result('unknown')}
+        if([...blocks.values()].reduce((n,b)=>n+Buffer.byteLength(b.text,'utf8'),0)>ROOT_PAYLOAD_BYTES){local.abort();return result('unknown')}
       }
       const reply=[...blocks.values()].filter(b=>b.type==='text').map(b=>b.text).join('').trim()
       return ended&&live()&&reply?result('completed',{text:reply}):result('unknown')

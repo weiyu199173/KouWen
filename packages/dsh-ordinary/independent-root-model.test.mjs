@@ -50,13 +50,13 @@ test('route change after prepare never dispatches or retries',async()=>{
   assert.equal(f.prepare.length,1)
 })
 test('stale input during stream, tool output, missing or non-stop terminal never reaches Host',async()=>{
-  for(const chunks of [
+  for(const [index,chunks] of [
     async function*(retire){yield {type:'text-delta',index:0,text:'old'};retire();yield {type:'finish',reason:{kind:'stop'}}},
     async function*(){yield {type:'block-start',index:0,blockType:'tool-call'};yield {type:'finish',reason:{kind:'stop'}}},
     async function*(){yield {type:'text-delta',index:0,text:'partial'}},
     async function*(){yield {type:'text-delta',index:0,text:'partial'};yield {type:'finish',reason:{kind:'max-tokens'}}}
-  ]){
-    const f=fixture({chunks});assert.deepEqual(await f.adapter.run(f.owner,f.input,f.ac.signal),{kind:'root-model-text',status:'unknown'})
+  ].entries()){
+    const f=fixture({chunks});assert.deepEqual(await f.adapter.run(f.owner,f.input,f.ac.signal),{kind:'root-model-text',status:index===3?'provider_output_cap':'unknown'})
     assert.equal((await f.adapter.run(f.owner,f.input,f.ac.signal)).status,'not_admitted');assert.equal(f.calls.length,1)
   }
 })
@@ -96,3 +96,22 @@ test('root provider declares work capability and preserves a contextual work pro
     assert.equal(q.sessionId,undefined);assert.deepEqual(q.tools,[]);assert.equal(f.calls.length,1);
   }
 });
+
+test('actual prepared context chooses complete recent dialogue pairs, no configured output override',async()=>{
+ const {fitRootContext}=await import('./independent-root-model.mjs')
+ const p={text:'fictional actual user input',task:{goal:'selected work',state:'active'},history:Array.from({length:14},(_,i)=>({role:i%2?'assistant':'user',text:'fictional '+i+' '+('a'.repeat(1500))}))}
+ const payload=JSON.stringify(p),system='fictional original system'
+ // Shape fixture uses an explicit estimator; production uses the real
+ // official ctx.tokenMeter. Provider configuration remains untouched.
+ const meter={estimateMessage:m=>m.content[0].text.length/4}
+ const config=Object.freeze({maxTokens:4096,provider:'fictional',model:'fictional'})
+ const original={context:{contextWindow:3000},config}
+ const fit=fitRootContext(payload,system,original,meter)
+ assert.ok(fit);const q=JSON.parse(fit.payload)
+ assert.equal(q.text,p.text);assert.deepEqual(q.task,p.task);assert.equal(q.historyOmitted,true)
+ assert.ok(q.history.length<p.history.length&&q.history.length%2===0)
+ assert.deepEqual(q.history,p.history.slice(-q.history.length));assert.equal(config.maxTokens,4096)
+ assert.equal(fitRootContext(payload,system,{...original,context:{contextWindow:1000000}},meter).payload,payload)
+ assert.equal(fitRootContext(payload,system,original,null).payload,payload)
+ assert.equal(fitRootContext(payload,system,{...original,context:{contextWindow:1}},meter),null)
+})

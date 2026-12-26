@@ -13,6 +13,12 @@ from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from .delegation import Delegation
 
+# Defensive in-memory IPC envelope only, not a model token/turn/usage
+# budget. The actual provider context and configured maxTokens govern.
+ROOT_PAYLOAD_BYTES = 16 * 1024 * 1024
+ROOT_FRAME_BYTES = 32 * 1024 * 1024
+ROOT_HISTORY_BYTES = ROOT_PAYLOAD_BYTES - 128 * 1024
+
 _INPUT_ID = re.compile(r"[0-9a-f]{24,64}")
 _TASK_STATES = frozenset(("active", "completed", "paused"))
 _MESSAGES = frozenset(("reply", "clarify", "stop_candidate"))
@@ -82,14 +88,16 @@ class RootIntent:
     public_web: bool = False
     visual: bool = False
     schedule_clock: tuple | None = None
+    history_omitted: bool = False
+    observed_unknown_goal: str | None = field(default=None,repr=False)
 
     def __post_init__(self):
         if (type(self.request_id) is not str or not _INPUT_ID.fullmatch(self.request_id)
                 or not _text(self.text) or type(self.history) is not tuple
-                or type(self.share_task) is not bool or type(self.public_web) is not bool or type(self.visual) is not bool):
+                or type(self.share_task) is not bool or type(self.public_web) is not bool or type(self.visual) is not bool or type(self.history_omitted) is not bool):
             raise ValueError("invalid root input")
         if any(type(row) is not tuple or len(row) != 2
-               or type(row[0]) is not str or row[0] not in ("user", "assistant") or not _text(row[1])
+               or type(row[0]) is not str or row[0] not in ("user", "assistant") or not _text(row[1],limit=ROOT_PAYLOAD_BYTES)
                for row in self.history):
             raise ValueError("invalid explicitly selected dialogue context")
         if self.task is None:
@@ -98,21 +106,26 @@ class RootIntent:
         elif (type(self.task) is not Delegation or type(self.task_state) is not str or self.task_state not in _TASK_STATES
               or not _text(self.task.goal)):
             raise ValueError("invalid selected local task")
+        if self.observed_unknown_goal is not None:
+            if self.task is not None or self.share_task or self.task_state is not None or not _text(self.observed_unknown_goal):
+                raise ValueError("only a non-executing original unknown observation may be shared")
         if self.schedule_clock is not None and not _schedule_clock_valid(self.schedule_clock):
             raise ValueError("invalid trusted schedule clock")
         # A local transport bound, not a provider output cap or hidden budget.
-        if len(json.dumps(self.wire(), ensure_ascii=False).encode("utf-8")) > 262144:
+        if len(json.dumps(self.wire(), ensure_ascii=False,separators=(",",":")).encode("utf-8")) > ROOT_PAYLOAD_BYTES:
             raise ValueError("root input transport too large")
 
     def wire(self):
         # The Host supplies only explicitly authorized context. No default
         # read of notes, old conversations, private paths, IDs or credentials.
         task = ({"goal": self.task.goal, "state": self.task_state}
-                if self.share_task and self.task is not None else None)
+                if self.share_task and self.task is not None else
+                {"goal":self.observed_unknown_goal,"state":"unknown"} if self.observed_unknown_goal is not None else None)
         return {
             "requestId": self.request_id,
             "payload": {"text": self.text,
                         "history": [{"role": role, "text": body} for role, body in self.history],
+                        **({"historyOmitted":True} if self.history_omitted else {}),
                         "task": task,
                         **({"capabilities":{"publicWeb":self.public_web,"visual":self.visual}} if self.public_web or self.visual else {}),
                         **({"schedule":{"nowUtc":self.schedule_clock[0],"timeZone":self.schedule_clock[1]}} if self.schedule_clock is not None else {})},
@@ -120,7 +133,7 @@ class RootIntent:
 
     def parse(self, answer):
         """Decode the single original model's response, without acting on it."""
-        if not _text(answer, limit=262144):
+        if not _text(answer, limit=ROOT_PAYLOAD_BYTES):
             return None
         try:
             data = json.loads(answer, object_pairs_hook=_pairs,
@@ -132,7 +145,7 @@ class RootIntent:
         kind = data["kind"]
         if kind not in _FIELDS or set(data) != _FIELDS[kind]:
             return None
-        if any(not _text(v, limit=262144 if k == "message" else 8000)
+        if any(not _text(v, limit=ROOT_PAYLOAD_BYTES if k == "message" else 8000)
                for k, v in data.items() if k != "kind"):
             return None
         if kind in ("continue", "revise", "independent") and not self.share_task:

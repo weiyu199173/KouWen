@@ -1944,7 +1944,12 @@ class Host:
                        "本机已阻断旧回复，但未能确认共享委托已撤销。请核对状态后再试。")
         if self._continuous_voice is not None:self._continuous_voice.task_stopped(task,stopped)
         ordinary_voice=getattr(self,"_ordinary_voice",None)
-        if ordinary_voice is not None:ordinary_voice.task_stopped(task,stopped)
+        if ordinary_voice is not None:
+            # An unknown DSH backend stop still retires its audio/receipt,
+            # but cannot revoke the owner's independent ordinary dialogue
+            # controller forever. A new real mic click is independent of
+            # the old effect, which remains locally vetoed.
+            ordinary_voice.task_stopped(task,stopped,preserve_dialogue=getattr(self,"_independent_root",None) is not None)
         return stopped
 
     def _bind_dsh_onset(self, permit):

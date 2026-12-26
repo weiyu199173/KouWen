@@ -394,14 +394,24 @@ class CapabilityObservation:
     epoch:str
     kind:str
     request_id:str
+    readonly_epoch:int|None=None
 
 
-def begin_capability(app,task,kind,request_id):
+def begin_capability(app,task,kind,request_id,*,readonly_epoch=None):
     if (type(task) is not delegation.Delegation or kind not in ("web","visual") or
         type(request_id) is not str or re.fullmatch(r"[0-9a-f]{24}",request_id) is None):return None
+    if readonly_epoch is not None and (kind!="web" or type(readonly_epoch) is not int):return None
     try:
-        with delegation._db(app,write=True) as (db,_,__):
-            if not delegation.current_in(app,db,task):return None
+        with delegation._db(app,write=True) as (db,path,identity):
+            if readonly_epoch is not None:
+                # A public read-only query gets an independent evidence row.
+                # It never acquires the foreground delegation, device or
+                # input authority; the preceding unknown effect remains.
+                if ((path,identity)!=(task.profile_path,task.profile_identity)
+                    or delegation._project_stamp(db,task.project)!=task.project_stamp
+                    or db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()!=(readonly_epoch,)
+                    or delegation.current_in(app,db,task)):return None
+            elif not delegation.current_in(app,db,task):return None
             _tables(db);scope=_scope(task.project);epoch=_epoch(db,scope,create=True)
             # An operation-specific evidence extension in the same original
             # observed-task archive. No second task, memory or execution DB.
@@ -411,7 +421,7 @@ def begin_capability(app,task,kind,request_id):
                 PRIMARY KEY(scope,epoch,task_id,revision,request_id))""")
             db.execute("INSERT INTO observed_capability_receipt VALUES(?,?,?,?,?,?,?,?)",
                 (scope,epoch,task.task_id,task.revision,request_id,kind,"observing","{}"))
-        return CapabilityObservation(task,scope,epoch,kind,request_id)
+        return CapabilityObservation(task,scope,epoch,kind,request_id,readonly_epoch)
     except (OSError,ValueError,sqlite3.Error):return None
 
 
@@ -432,7 +442,12 @@ def finish_capability(app,ticket,status,evidence,*,withdrawn=False):
         with delegation._db(app,write=True) as (db,path,identity):
             if (_scope(t.project)!=ticket.scope or (path,identity)!=(t.profile_path,t.profile_identity)
                     or _epoch(db,ticket.scope)!=ticket.epoch):return False
-            if withdrawn:
+            if ticket.readonly_epoch is not None:
+                if (ticket.kind!="web" or delegation._project_stamp(db,t.project)!=t.project_stamp
+                    or delegation.current_in(app,db,t)
+                    or not withdrawn and db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()!=(ticket.readonly_epoch,)
+                    or withdrawn and status not in ("withdrawn","unknown")):return False
+            elif withdrawn:
                 row=delegation._row(db)
                 if status not in ("withdrawn","unknown") or not row or row[-1]!=0 or row[:2]!=(t.task_id,t.revision):return False
             elif not delegation.current_in(app,db,t):return False

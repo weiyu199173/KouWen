@@ -544,9 +544,9 @@
   function rootReplyFact(s){
     const r=s?.independentRootReply;
     if(s?.independentRoot!==true||!r||Object.keys(r).length!==2||!isId(r.id,ID24)||
-       !['reply','clarify'].includes(r.status)||s.phase!=='done'||s.taskId!==null||
-       s.receiptCurrent!==false||typeof s.detail!=='string'||s.detail.length>262144||
-       s.replySource!==(r.status==='reply'?'local_chat':'local_clarification'))return null;
+       !['reply','clarify','blocked'].includes(r.status)||s.phase!==(r.status==='blocked'?'error':'done')||s.taskId!==null||
+       s.receiptCurrent!==false||typeof s.detail!=='string'||
+       s.replySource!==(r.status==='reply'?'local_chat':r.status==='blocked'?'local_validation_rejection':'local_clarification'))return null;
     const body=boundedReplyPreview(s.detail);
     if(!body)return null;
     // Conversation request ID is display grouping only; this kind never

@@ -116,7 +116,7 @@ class CompanionHost(Host):
                     or self._continuous_voice is not None or self._closing or not self._plain_keyboard):return False
             profile=self.assistant;project=self.dsh_project
             self._ordinary_voice=OrdinaryVoiceController(self.dsh,submit_voice=self._submit_ordinary_voice,
-                owner_current=lambda:not self._closing and self._dsh_unknown_stop is None
+                owner_current=lambda:not self._closing and (self._independent_root is not None or self._dsh_unknown_stop is None)
                     and self.assistant is profile and self.dsh_project==project
                     and profile._profile_file_current(profile.path),
                 native_consent=native_consent,click_to_authorize=click_to_authorize)
@@ -131,7 +131,7 @@ class CompanionHost(Host):
         # closure or Stop invalidates this exact unadmitted candidate.
         while receipt.current():
             with self.lock:
-                if self._closing or self._dsh_unknown_stop is not None or not receipt.current():return False
+                if self._closing or (self._independent_root is None and self._dsh_unknown_stop is not None) or not receipt.current():return False
                 if self._independent_root is not None:
                     if self._local_reply is None:return self._independent_root.submit(receipt.text,voice=receipt)
                 elif self._local_reply is None and self.dsh.can_accept():
@@ -362,7 +362,7 @@ def main():
         help="Resident official Desktop with explicit user text or voice, original configured model, tools and official approvals; no automatic submit")
     p.add_argument("--enable-independent-schedule",action="store_true",help="Explicitly enable original root scheduled-task confirmation with official Automation")
     p.add_argument("--confirmed-independent-root",action="store_true",
-        help="Explicit independent KouWen root on the selected existing private archive; send actual current text, last two selected dialogue turns and current local task goal to the configured root model. Delegate only accepted work proposals to the official DSH capabilities.")
+        help="Explicit independent KouWen root on the selected existing private archive; send actual current text, authorized original dialogue history within the actual provider context and current or unresolved local task goal to the configured root model. Delegate only accepted work proposals to the official DSH capabilities.")
     p.add_argument("--confirmed-independent-web",action="store_true",
         help="Explicit independent lightweight public lookup using the current configured official web search service; actual public query only, no new provider/credential.")
     p.add_argument("--allow-manual-visual-key",action="store_true",
