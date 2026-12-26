@@ -40,10 +40,13 @@ def _identity(path: Path):
 class ExistingMemoryAssistant(Assistant):
     """Use original Assistant.handle and its transaction/CAS without migration."""
 
-    def __init__(self, path: Path, identity: tuple[int, int]):
+    def __init__(self, path: Path, identity: tuple[int, int], *, _root_gate=None):
         self.path = path
         self._opened_file_id = identity
         self.local_model = self.external_model = None
+        if _root_gate is not None and not callable(_root_gate):
+            raise ValueError("invalid original owner gate")
+        self._root_gate = _root_gate
         self._check()
         # Inspect the expected existing schema read-only. No constructor DDL or
         # creation, no unrelated notes/history/credentials read.
@@ -58,12 +61,16 @@ class ExistingMemoryAssistant(Assistant):
             raise ValueError("selected profile changed")
 
     @contextmanager
-    def _read(self):
+    def _read(self, *, observe=False):
         self._check()
-        with closing(sqlite3.connect(self.path.as_uri()+"?mode=ro", uri=True, timeout=.6)) as db:
+        with closing(sqlite3.connect(self.path.as_uri()+"?mode=ro", uri=True, timeout=0 if self._root_gate else .6)) as db:
             self._check()
             db.execute("BEGIN")
+            if observe and self._root_gate is not None and self._root_gate(db,"read") is not True:
+                raise ValueError("retired root memory read")
             yield db
+            if observe and self._root_gate is not None and self._root_gate(db,"read") is not True:
+                raise ValueError("retired root memory read")
             self._check()
 
     @contextmanager
@@ -73,11 +80,13 @@ class ExistingMemoryAssistant(Assistant):
         self._check()
         # Existing database only; SQLite holds its opened file for this
         # transaction. A detected replacement rolls back before publication.
-        with closing(sqlite3.connect(self.path.as_uri()+"?mode=rw", uri=True, timeout=.6)) as db:
+        with closing(sqlite3.connect(self.path.as_uri()+"?mode=rw", uri=True, timeout=0 if self._root_gate else .6)) as db:
             self._check()
             db.execute("PRAGMA secure_delete=ON")
             with db:
                 yield db
+                if self._root_gate is not None and self._root_gate(db,"write_commit") is not True:
+                    raise ValueError("retired root memory commit")
                 self._check()
         self._check()
 
@@ -85,7 +94,7 @@ class ExistingMemoryAssistant(Assistant):
         # A request returns the minimum matching information, not recent
         # dialogue, task history or other memory classes. The stable list
         # version is the original single read transaction's CAS witness.
-        with self._read() as db:
+        with self._read(observe=True) as db:
             if db.execute("SELECT count(*) FROM notes").fetchone()[0] > _MAX_NOTES:
                 return {"status":"unavailable"}
             if db.execute("SELECT 1 FROM notes WHERE length(body)>4096 OR instr(body,char(0))!=0 LIMIT 1").fetchone():
@@ -118,7 +127,8 @@ class ExistingMemoryAssistant(Assistant):
             command=f"把第 {note_id} 条记忆改成："+body
         else:
             command=f"删除记忆{note_id}"
-        r=self.handle(command,allow_cloud=False,_confirmed_memory_list=stamp)
+        r=self.handle(command,allow_cloud=False,_confirmed_memory_list=stamp,
+            _memory_gate=(lambda db:self._root_gate(db,"write")) if self._root_gate is not None else None)
         self._check()
         if r.get("kind")=="stale":return {"status":"stale"}
         if op=="forget":

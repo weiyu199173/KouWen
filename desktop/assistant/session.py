@@ -555,11 +555,17 @@ class Assistant:
         return reply("result",body or "还没有经过核对的操作结果。")
 
     def handle(self,text,*,now=None,allow_cloud=False,require_explicit_result_reminder=False,
-               _confirmed_memory_list=None, _local_reply_gate=None, _monitor_target=False):
+               _confirmed_memory_list=None, _local_reply_gate=None, _monitor_target=False,
+               _memory_gate=None):
         t=_now(now)
         if not isinstance(text,str) or not text.strip() or len(text)>2000:
             return _reply("invalid","请说 1–2000 个字符。")
         s=text.strip(); cmd=s.rstrip("。！？!?").strip()
+        # Private, original Host admission only. A gate cannot authorize a
+        # non-memory command or bypass the ordinary explicit command grammar.
+        if _memory_gate is not None and (not callable(_memory_gate) or
+                not (_is_numbered_memory_mutation(cmd) or re.fullmatch(r"记住[：:].+",s,re.S))):
+            return _reply("clarify","未获得明确记忆操作授权。")
         if _confirmed_memory_list is not None and not _is_numbered_memory_mutation(cmd):
             return _reply("clarify","这个确认只用于按编号更正或删除记忆；未更改任何内容。")
         if cmd in RESULT_LOOKUP_COMMANDS:
@@ -623,6 +629,10 @@ class Assistant:
                 return _reply("reminder_list","\n".join(lines) or "目前没有待提醒事项。")
             db.execute("BEGIN IMMEDIATE")
             epoch=db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()[0]
+            if _memory_gate is not None:
+                # Compare the actual write transaction, not a preflight query.
+                if _memory_gate(db) is not True:
+                    return _reply("stale","本轮记忆授权已变更，未更改记录。")
             if (_confirmed_memory_list is not None and
                     _memory_list_version(epoch,_memory_list_rows(db)) != _confirmed_memory_list):
                 return _reply("stale","记忆列表可能已改变，请重新查看后再确认；未更改记忆。")
