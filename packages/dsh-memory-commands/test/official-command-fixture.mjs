@@ -9,9 +9,16 @@ import {tmpdir} from 'node:os'
 import {execFileSync} from 'node:child_process'
 import * as plugin from '../index.mjs'
 const base=process.argv[2]
-assert.equal(process.argv.length,3);assert.ok(isAbsolute(base)&&realpathSync(base)===base)
+assert.ok([3,4].includes(process.argv.length));assert.ok(isAbsolute(base)&&realpathSync(base)===base)
 const here=dirname(fileURLToPath(import.meta.url)),repo=resolve(here,'../../..')
-const pins=JSON.parse(readFileSync(join(here,'official-alpha1-lock.json'),'utf8'))
+const pins=JSON.parse(readFileSync(process.argv[3]??join(here,'official-alpha1-lock.json'),'utf8'))
+const version=pins['@deepseek-ai/dsh-commands']?.version
+assert.ok(['0.4.0-alpha.1','0.4.0-alpha.2'].includes(version))
+if(version==='0.4.0-alpha.2'){
+  const lock=JSON.parse(readFileSync(join(here,'official-alpha2-artifact-lock.json'),'utf8'))
+  assert.equal(Object.keys(pins).length,Object.keys(lock.commandRuntimePackages).length)
+  for(const [n,p] of Object.entries(lock.commandRuntimePackages)){assert.equal(pins[n]?.version,p.version);assert.equal(pins[n]?.sha256,p.sha256)}
+}
 for(const [pkg,pin] of Object.entries(pins)){
   const root=join(base,pkg),manifest=JSON.parse(readFileSync(join(root,'package.json'),'utf8'))
   assert.equal(manifest.name,pkg);assert.equal(manifest.version,pin.version)
@@ -84,7 +91,7 @@ try{
   assert.ok((await execute(third,'/memory 查找并显示：暖金')).text.includes('没有找到'))
   assert.equal(runPython('from desktop.assistant import Assistant; import sys; print(Assistant(sys.argv[1]).handle("查看记忆")["text"])').trim(),'没有你让我记住的事。')
   assert.ok(third.events.every(e=>['command/run','command/done'].includes(e.type)))
-  console.log(JSON.stringify({actualOfficialCommandRuntime:true,officialPackages:Object.keys(pins).length,
+  console.log(JSON.stringify({actualOfficialCommandRuntime:true,officialCommandVersion:version,officialPackages:Object.keys(pins).length,
     executedCommands:commands.length,syntheticSessions:3,originalSqlite:true,sameProfileReopen:true,
     explicitSingleMatch:true,noAutomaticModelMessage:true,recordInputOmitted:true,explicitDisplayLogged:true,
     crossSessionCasDenied:true,corrected:true,forgotten:true,ownerCommandRequired:true,noConnectorDormant:true,actualApp:false,actualRemotePeer:false,externalModel:0,device:0}))

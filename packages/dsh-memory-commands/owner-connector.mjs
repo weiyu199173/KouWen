@@ -4,7 +4,7 @@
 // No Remote handler, no independent server or model call.
 import {createHash,createHmac,timingSafeEqual} from 'node:crypto'
 import {createAccess,registerMemoryCommand,selectedMemoryConfig} from './index.mjs'
-import {naturalMemoryCommand} from './natural-tool.mjs'
+import {naturalMemoryCommand,naturalMemoryIntent} from './natural-tool.mjs'
 const fields=['nonce','expiresAtMs','taskId','revision','requestId','sessionId','goalHash','device','inode']
 const hex=(s,n)=>typeof s==='string'&&s.length===n&&/^[a-f0-9]+$/u.test(s)
 const decimal=s=>typeof s==='string'&&/^(?:0|[1-9][0-9]{0,23})$/u.test(s)
@@ -25,8 +25,16 @@ export function verifyLocalMemoryGrant(secret,raw,now=Date.now()){
 const outcome=status=>Object.freeze({kind:'local_memory_command',status,modelPosts:0})
 function sameSelection(a,b){return !!a&&!!b&&a.profile===b.profile&&a.repo===b.repo&&
   a.expectedIdentity?.length===2&&b.expectedIdentity?.length===2&&a.expectedIdentity.every((x,i)=>x===b.expectedIdentity[i])}
-export function createLocalMemoryOwnerConnector({ctx,owner,secret,selected,currentOwner,clock=Date.now}){
-  if(!owner||!hex(secret,64)||!ctx?.agents||typeof currentOwner!=='function'||!selected||selected.expectedIdentity?.length!==2)return null
+// The formal ordinary path consumes the *already authenticated* original
+// normal request through the trusted carrier's verifier; no second signed
+// transport, old completed task, artificial batch deadline or task count.
+// It is not a Remote entrypoint or a renderer capability.
+export function createNormalMemoryOwnerConnector({ctx,owner,selected,verifyCurrentRequest,currentOwner}){
+  if(typeof verifyCurrentRequest!=='function')return null
+  return createLocalMemoryOwnerConnector({ctx,owner,selected,currentOwner,normal:true,verifyCurrentRequest})
+}
+export function createLocalMemoryOwnerConnector({ctx,owner,secret,selected,currentOwner,clock=Date.now,normal=false,verifyCurrentRequest}){
+  if(!owner||(!normal&&!hex(secret,64))||(normal&&typeof verifyCurrentRequest!=='function')||!ctx?.agents||typeof currentOwner!=='function'||!selected||selected.expectedIdentity?.length!==2)return null
   const commands=ctx.get('commands');if(!commands)return null
   const frozen=Object.freeze({profile:selected.profile,repo:selected.repo,expectedIdentity:Object.freeze([...selected.expectedIdentity])})
   const selectionCurrent=()=>sameSelection(frozen,selectedMemoryConfig({
@@ -40,10 +48,10 @@ export function createLocalMemoryOwnerConnector({ctx,owner,secret,selected,curre
   const nonces=new Set(),requests=new Set(),transported=new Set(),views=new WeakMap()
   let active=null,closed=false,stage='remember',saved=null
   function valid(r,phase){
-    try{return !closed&&active===r&&!r.signal.aborted&&clock()<r.g.expiresAtMs&&selectionCurrent()&&
-      ctx.agents.get(r.g.sessionId)===r.agent&&r.agent.session===r.session&&r.agent.status==='idle'&&
+    try{return !closed&&active===r&&!r.signal.aborted&&(normal||clock()<r.g.expiresAtMs)&&selectionCurrent()&&
+      ctx.agents.get(r.g.sessionId)===r.agent&&r.agent.session===r.session&&(r.agent.status==='idle'||normal&&r.agent.status==='running')&&
       r.session.header?.meta?.parentSession==null&&Number(r.session.header?.meta?.delegationDepth??0)===0&&
-      currentOwner(r.citation,{agent:r.agent,session:r.session,grant:r.g,text:r.text,selected:frozen},phase)===true}catch{return false}
+      currentOwner(r.citation,{agent:r.agent,session:r.session,grant:r.g,raw:r.raw,text:r.text,selected:frozen},phase)===true}catch{return false}
   }
   // One exact official Agent registration lives under this connector, not
   // globally. Its native command handler preserves the same Session's
@@ -66,6 +74,7 @@ export function createLocalMemoryOwnerConnector({ctx,owner,secret,selected,curre
         if(!r||invocation.agent!==a||invocation.signal!==r.signal||!valid(r,'handler'))return false
         r.reviewed=true
         if(result.status==='unknown'){r.unknown=true;return true}
+        if(normal)return true // exact canonical invocation + original CAS/one-match display
         if(r.operation==='remember'){
           // An unchanged existing fact is not a newly saved test fact.
           if(req.op!=='remember'||req.body!==r.body||result.status!=='saved'||!Number.isSafeInteger(result.id)||result.id<1)return false
@@ -78,7 +87,7 @@ export function createLocalMemoryOwnerConnector({ctx,owner,secret,selected,curre
         return req.op==='find'&&req.query===r.query&&result.status==='found'&&result.matches===1&&
           result.ids?.length===1&&result.ids[0]===saved?.id&&result.fact?.id===saved?.id&&
           result.fact?.text===saved.body&&result.fact?.truncated===false&&result.fact?.source==='explicit_local_save'
-      })
+      },{normal})
       }})
       try{await fiber.await();if(closed||typeof record.dispose!=='function'){await fiber.dispose();return null}}catch{await fiber.dispose();return null}
       views.set(a,record);disposers.add(()=>fiber.dispose())
@@ -87,40 +96,54 @@ export function createLocalMemoryOwnerConnector({ctx,owner,secret,selected,curre
   }
   const disposers=new Set()
   async function run(who,{raw,text,agent,citation},signal){
-    if(who!==owner||closed||active||!signal||signal.aborted||nonces.size>=64)return outcome('not_admitted')
-    const g=verifyLocalMemoryGrant(secret,raw,clock()),command=naturalMemoryCommand(text)
+    if(who!==owner||closed||active||!signal||signal.aborted||!normal&&nonces.size>=64)return outcome('not_admitted')
+    let g
+    const command=naturalMemoryCommand(text,{normal}),act=naturalMemoryIntent(text,{normal})
+    if(normal){
+      try{
+        const v=verifyCurrentRequest(raw,{agent,session:agent?.session,text,selected:frozen})
+        if(v&&hex(v.nonce,64)&&hex(v.taskId,32)&&hex(v.requestId,24)&&hex(v.goalHash,64)&&
+          typeof v.sessionId==='string'&&Number.isSafeInteger(v.revision)&&v.revision>=1)
+          g=Object.freeze({nonce:v.nonce,taskId:v.taskId,revision:v.revision,requestId:v.requestId,sessionId:v.sessionId,
+            goalHash:v.goalHash,device:frozen.expectedIdentity[0],inode:frozen.expectedIdentity[1]})
+      }catch{}
+    }else g=verifyLocalMemoryGrant(secret,raw,clock())
     if(!g||!command||nonces.has(g.nonce)||requests.has(g.requestId)||!agent?.session||agent.session.id!==g.sessionId||
       g.device!==frozen.expectedIdentity[0]||g.inode!==frozen.expectedIdentity[1]||
       createHash('sha256').update(text,'utf8').digest('hex')!==g.goalHash)return outcome('not_admitted')
     const savePrefix='/memory 记住：',findPrefix='/memory 查找并显示：'
-    const operation=command.startsWith(savePrefix)?'remember':command.startsWith(findPrefix)?'find':null
+    const operation=normal?act?.op:command.startsWith(savePrefix)?'remember':command.startsWith(findPrefix)?'find':null
     const body=operation==='remember'?command.slice(savePrefix.length):null
     const query=operation==='find'?command.slice(findPrefix.length):null
-    if(!operation||stage!==operation||operation==='remember'&&(!body||Array.from(body).length>200)||
-      operation==='find'&&(!saved||saved.agent!==agent||saved.session!==agent.session||typeof query!=='string'||query.length<2||!saved.body.includes(query)))
+    if(!operation||!normal&&(stage!==operation||operation==='remember'&&(!body||Array.from(body).length>200)||
+      operation==='find'&&(!saved||saved.agent!==agent||saved.session!==agent.session||typeof query!=='string'||query.length<2||!saved.body.includes(query))))
       return outcome('not_admitted')
     const local=new AbortController()
-    const r={g,text,agent,session:agent.session,citation,command,operation,body,query,stored:null,reviewed:false,unknown:false,signal:AbortSignal.any([signal,local.signal,
+    const r={g,raw,text,agent,session:agent.session,citation,command,operation,body,query,stored:null,reviewed:false,unknown:false,signal:AbortSignal.any(normal?[signal,local.signal]:[signal,local.signal,
       AbortSignal.timeout(Math.max(1,g.expiresAtMs-clock()))]),local,claimed:false}
     active=r
     if(!valid(r,'before')){active=null;return outcome('not_admitted')}
     // A fresh authorized request consumes its one use even if the local
     // command fails / becomes unknown. The old P7 model grant is a different
     // signature domain and cannot be passed as a local memory capability.
-    nonces.add(g.nonce);requests.add(g.requestId);stage='spent'
+    nonces.add(g.nonce);requests.add(g.requestId);if(!normal)stage='spent'
     const base=r.session.seq
     try{
       if(!await native(agent)||!valid(r,'before'))return outcome('unknown')
       const execution=await commands.execute(agent,command,[],r.signal)
       if(!r.claimed||!valid(r,'after')||!execution||typeof execution.commandId!=='string'||
         !['success','error'].includes(execution.result?.kind))return outcome('unknown')
-      const e=r.session.snapshotEvents(base)
+      const all=r.session.snapshotEvents(base),e=normal?all.filter(x=>x.data?.commandId===execution.commandId):all
+      // A normal command may occur during another actual task's model
+      // progress. Only our exact native command lifecycle is authoritative;
+      // unrelated event traffic must not manufacture or invalidate its ack.
       if(e.length!==2||e[0].type!=='command/run'||e[1].type!=='command/done'||
         e.some(x=>x.data?.commandId!==execution.commandId)||e[0].data.name!=='memory'||
         e[1].data.kind!==execution.result.kind||e[1].data.text!==execution.result.text)
         return outcome('unknown')
-      if(r.unknown||!r.reviewed)return outcome('unknown')
-      if(r.operation==='remember'&&execution.result.kind==='success'&&r.stored){saved=r.stored;stage='find'}
+      if(r.unknown||!r.reviewed&&(!normal||execution.result.kind!=='error'||execution.result.text?.includes('状态未确认')))
+        return outcome('unknown')
+      if(!normal&&r.operation==='remember'&&execution.result.kind==='success'&&r.stored){saved=r.stored;stage='find'}
       // The same actual native command owns the result. A successful local
       // operation can be rendered by the original Host as a local receipt,
       // not a DSH model answer or a synthetic task completion.
@@ -137,10 +160,11 @@ export function createLocalMemoryOwnerConnector({ctx,owner,secret,selected,curre
     disposers.clear();await access.close();return true
   }
   function claimTransport(who,raw){
+    if(normal)return false
     const g=verifyLocalMemoryGrant(secret,raw,clock())
     if(who!==owner||closed||!g||transported.has(g.nonce)||transported.size>=64||nonces.has(g.nonce)||requests.has(g.requestId)||
       g.device!==frozen.expectedIdentity[0]||g.inode!==frozen.expectedIdentity[1]||!selectionCurrent())return false
     transported.add(g.nonce);return true
   }
-  return Object.freeze({run,close,claimTransport,status:()=>stage,identity:frozen.expectedIdentity})
+  return Object.freeze({run,close,claimTransport,status:()=>normal?(closed?'closed':active?'busy':'ready'):stage,identity:frozen.expectedIdentity})
 }
