@@ -10,6 +10,7 @@ import {startIndependentRootModelCarrier} from './root-model-carrier.mjs'
 import {startIndependentRootVisualCarrier} from './root-visual-carrier.mjs'
 import {startIndependentRootDesktopVisualCarrier} from './root-desktop-visual-carrier.mjs'
 import {installOrdinaryTaskOwners} from './ordinary-task-owner.mjs'
+import {verifyOrdinaryAmendment,listenOrdinaryAmendments} from './ordinary-amend.mjs'
 export const name='kouwen-ordinary'
 export const inject=['appReady','sessionController','workspaceRegistry','agents','tools','agentPresets']
 const FRAME_BYTES=32*1024*1024
@@ -34,7 +35,7 @@ export function verifyOrdinaryGrant(g,secret){
   const delegated=exact(g,[...F,'rootExecution','mac'])
   const fields=delegated?[...F,'rootExecution']:F
   const domain=delegated?'kouwen-ordinary-root-execution-v1':'kouwen-ordinary-grant-v1'
-  return hex(secret,64)&&exact(g,[...fields,'mac'])&&(!delegated||rootExecutionValid(g.rootExecution))&&hex(g.nonce,64)&&hex(g.taskId,32)&&g.revision===1&&hex(g.requestId,24)&&hex(g.goalHash,64)&&validInput(g)&&equal(g.mac,mac(secret,[domain,...fields.map(k=>g[k])]))?g:null
+  return hex(secret,64)&&exact(g,[...fields,'mac'])&&(!delegated||rootExecutionValid(g.rootExecution))&&hex(g.nonce,64)&&hex(g.taskId,32)&&(g.revision===1||delegated&&Number.isSafeInteger(g.revision)&&g.revision>1&&g.sessionId!==null)&&hex(g.requestId,24)&&hex(g.goalHash,64)&&validInput(g)&&equal(g.mac,mac(secret,[domain,...fields.map(k=>g[k])]))?g:null
 }
 function readGrant(root,secret){
   let fd
@@ -95,11 +96,13 @@ export function stopExact(ctx,agent,g,text,from=0){
     agent.cancel({kind:'user'},{keepInbox:true});return true
   }catch{return false}
 }
-export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selectAgent,memory=null,preset="chat",resumeSession=null}){
+export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selectAgent,memory=null,preset="chat",resumeSession=null,onControl=null,registerAmend=null}){
   const controller=ctx.sessionController,id=resumeSession??('session-'+randomUUID().replaceAll('-',''))
   let iterator=null,created=false,prompted=false,matched=false,turn=null,step=false,answer=null,completed=false,agent=null,last=null,startSeq=0,owner=null,latestEnded=false
+  let latest=g,controlReady=false,controlPending=null,stepOpen=false,observedStepRequest=null
+  const seenUsers=new Set(),acceptedRequests=new Set(),actualStepRequests=new Set()
   const ensure=()=>{if(signal.aborted||!guard())throw Error('ordinary retired')}
-  const emit=(kind,extra={})=>{ensure();if(!send({kind,sessionId:id,...extra}))throw Error('ordinary channel denied')}
+  const emit=(kind,extra={})=>{ensure();if(!send({kind,taskId:latest.taskId,revision:latest.revision,requestId:latest.requestId,sessionId:id,...extra}))throw Error('ordinary channel denied')}
   try{
     ensure();if(g.sessionId!==resumeSession)throw Error('continuation identity mismatch')
     const w=await ctx.workspaceRegistry.create(workspace);ensure()
@@ -148,27 +151,54 @@ export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selec
       completed=true;return {completed:true,id,localMemory:true}
     }
     prompted=true
+    function emitStep(){
+      if(acceptedRequests.has(latest.requestId)&&actualStepRequests.has(latest.requestId)&&observedStepRequest!==latest.requestId){
+        observedStepRequest=latest.requestId;step=true;emit('progress',{stage:'model_step'})
+      }
+    }
     const r=await controller.prompt({requestId:g.requestId,sessionId:id,mode:'queue',content:[{type:'text',text}]},signal);ensure()
     if(r?.accepted!==true)throw Error('ordinary prompt denied')
+    acceptedRequests.add(g.requestId)
+    controlReady=true
+    if(typeof onControl==='function')onControl(async amend=>{
+      if(!controlReady||controlPending||!owner||typeof registerAmend!=='function'||!registerAmend(owner,amend))return false
+      latest=amend;latestEnded=false;answer=null;observedStepRequest=null
+      const pending=(async()=>{
+        const result=await controller.prompt({requestId:amend.requestId,sessionId:id,mode:amend.mode,content:[{type:'text',text:amend.goal}]},signal)
+        ensure();if(result?.accepted!==true)throw Error('ordinary amendment denied')
+        acceptedRequests.add(amend.requestId)
+        emit('ordinary-amend-accepted',{mode:amend.mode,priorRevision:amend.priorRevision})
+        emitStep()
+      })()
+      controlPending=pending
+      try{await pending;return true}finally{if(controlPending===pending)controlPending=null}
+    })
     emit('progress',{stage:'input_accepted'})
     function observe(e){
       if(!e||!Number.isSafeInteger(e.seq)||e.seq<=last)throw Error('ordinary event denied')
       last=e.seq;const d=e.data
       if(e.type==='turn/start'){
-        if(turn!==null||matched&&!owner?.tree||d?.turn===undefined)throw Error('foreign turn')
-        turn=d.turn;answer=null;latestEnded=false
+        if(turn!==null||d?.turn===undefined)throw Error('foreign turn')
+        turn=d.turn;answer=null;latestEnded=false;stepOpen=false
       }else if(e.type==='user/message'&&d?.source?.kind==='user'){
-        if(matched||d.source.rpcId!==g.requestId||!Array.isArray(d.content)||d.content.length!==1||d.content[0]?.type!=='text'||d.content[0].text!==text)throw Error('foreign input')
-        matched=true
+        const claimed=owner?.grants?.get(d.source.rpcId)??(d.source.rpcId===g.requestId?g:null)
+        if(!claimed||seenUsers.has(d.source.rpcId)||!Array.isArray(d.content)||d.content.length!==1||d.content[0]?.type!=='text'||
+          typeof d.content[0].text!=='string'||sha(d.content[0].text)!==claimed.goalHash)throw Error('foreign input')
+        seenUsers.add(d.source.rpcId);matched=true
+        if(stepOpen)actualStepRequests.add(d.source.rpcId)
+        emitStep()
       }else if(e.type==='step/start'&&turn!==null){
         if(owner?.turns&&!owner.turns.has(turn))throw Error('unadmitted original turn')
-        if(!step){step=true;emit('progress',{stage:'model_step'})}
-      }else if(e.type==='assistant/message'&&d?.turn===turn){
+        stepOpen=true;step=true
+        if(seenUsers.has(latest.requestId))actualStepRequests.add(latest.requestId)
+        emitStep()
+      }else if(e.type==='step/end'){stepOpen=false}
+      else if(e.type==='assistant/message'&&d?.turn===turn){
         if(!matched||!step||d.interrupted===true)throw Error('ordinary answer denied')
-        answer=answerText(d.message)
+        if(seenUsers.has(latest.requestId)&&actualStepRequests.has(latest.requestId))answer=answerText(d.message)
       }else if(e.type==='turn/end'&&d?.turn===turn){
         if(!matched||!step||d.reason?.kind!=='completed')throw Error('ordinary unconfirmed terminal')
-        turn=null;latestEnded=true
+        turn=null;stepOpen=false;latestEnded=true
       }
     }
     while(true){
@@ -176,6 +206,7 @@ export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selec
       if(item.value?.type==='assistant-stream')continue
       observe(item.value?.type==='event'?item.value.event:null)
       if(!latestEnded)continue
+      if(controlPending){await controlPending;ensure()}
       if(owner?.tree){
         // Original SDK completion: parent idle, join actual evolving tree,
         // then read the exact newly settled original Session suffix. The
@@ -187,12 +218,17 @@ export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selec
           if(agent.status!=='idle'||agent.session.seq!==stable.seq)continue
           const state=await controller.state({sessionId:id},signal);ensure()
           if(!idle(state)||agent.session.seq!==stable.seq)continue
-          if(!latestEnded||turn!==null||!answer)throw Error('official tree has no confirmed final answer')
+          if(!latestEnded||turn!==null||!answer||!seenUsers.has(latest.requestId))throw Error('official tree has no confirmed final answer')
           break
         }
-      }else if(!answer||!await knownIdle(controller,id,signal))throw Error('ordinary unconfirmed terminal')
+      }else{
+        if(!await knownIdle(controller,id,signal))throw Error('ordinary unconfirmed terminal')
+        for(const e of agent.session.snapshotEvents(last+1))observe(e)
+        if(!latestEnded||!answer||!seenUsers.has(latest.requestId))throw Error('ordinary unconfirmed terminal')
+      }
+      controlReady=false
       emit('ordinary-answer',{text:answer,actualTerminal:true,queueIdleKnown:true})
-      completed=true;return {completed:true,id}
+      completed=true;return {completed:true,id,revision:latest.revision}
     }
     throw Error('ordinary unknown terminal')
   }catch{
@@ -205,19 +241,21 @@ export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selec
         if(agent.status==='running'&&ctx.agents.get(agent.session.id)===agent&&
           !agent.inbox.hasPending&&owner.turns.has(turn)&&turn!==null)
           agent.cancel({kind:'user'},{keepInbox:true})
-        else stopExact(ctx,agent,g,text,startSeq)
+        else stopExact(ctx,agent,latest,latest.goal??text,startSeq)
         await owner.tree.retireChildren()
-      }else if(!owner?.foreign)stopExact(ctx,agent,g,text,startSeq)
+      }else if(!owner?.foreign)stopExact(ctx,agent,latest,latest.goal??text,startSeq)
 
       const s=await controller.state({sessionId:id},AbortSignal.timeout(1000))
       const queue=s?.queue
       if(Array.isArray(queue)){
-        const hits=queue.filter(x=>x.rpcId===g.requestId)
-        if(hits.length===1&&typeof hits[0].id==='string')await controller.updateQueue({sessionId:id,itemId:hits[0].id,action:{kind:'remove'}})
+        for(const requestId of owner?.grants.keys()??[g.requestId]){
+          const hits=queue.filter(x=>x.rpcId===requestId)
+          if(hits.length===1&&typeof hits[0].id==='string')await controller.updateQueue({sessionId:id,itemId:hits[0].id,action:{kind:'remove'}})
+        }
       }
     }catch{}}
     return {completed:false,id:created?id:null}
-  }finally{try{await iterator?.return?.()}catch{}}
+  }finally{controlReady=false;try{await iterator?.return?.()}catch{}}
 }
 export function apply(ctx,config={}){
   const pair=process.env.DSH_KOUWEN_ORDINARY_ID,secret=process.env.DSH_KOUWEN_ORDINARY_SECRET
@@ -243,7 +281,7 @@ export function apply(ctx,config={}){
   const memoryRequested=process.env.DSH_KOUWEN_ORDINARY_MEMORY==='1';delete process.env.DSH_KOUWEN_ORDINARY_MEMORY
   const spent=new Set(),taskOwners=installOrdinaryTaskOwners(ctx,workspaceCurrent)
   async function run(g,path){
-    const c=new AbortController();let socket=null,owner=null
+    const c=new AbortController();let socket=null,owner=null,controlHandler=null,controlOff=null;const amendmentNonces=new Set()
     active=c;taskCanHear=false
     const send=fields=>{if(!socket||socket.destroyed||c.signal.aborted)return false;const b=Buffer.from(JSON.stringify({taskId:g.taskId,revision:g.revision,requestId:g.requestId,...fields})+'\n');if(b.length>FRAME_BYTES)return false;socket.write(b);return true}
     try{
@@ -254,7 +292,22 @@ export function apply(ctx,config={}){
       if(!send({kind:'ordinary-ready',nonce:g.nonce,proof:mac(secret,['kouwen-ordinary-task-ready-v1',g.nonce,g.taskId,g.revision,g.requestId])}))throw Error()
       const v=await read
       if(!exact(v,['kind','nonce','taskId','revision','requestId','goal'])||v.kind!=='ordinary-goal'||F.slice(0,4).some(k=>v[k]!==g[k])||typeof v.goal!=='string'||!v.goal.trim()||v.goal.trim()!==v.goal||sha(v.goal)!==g.goalHash||Buffer.byteLength(v.goal)>8000)throw Error()
-      socket.on('data',()=>c.abort())
+      controlOff=listenOrdinaryAmendments(socket,c.signal,async frame=>{
+        const amend=verifyOrdinaryAmendment(frame,secret)
+        if(!amend||!controlHandler||amendmentNonces.has(amend.nonce)||amend.sessionId!==owner?.agent?.session?.id||
+          !rootModel?.claimExecution({...amend.rootExecution,goalHash:amend.goalHash},amend.mode==='steer'?'revise':'continue'))return false
+        amendmentNonces.add(amend.nonce)
+        if(amend.source==='voice'){
+          if(!speech)return false
+          const end=performance.now()+2000
+          let claimed=speech.claim(amend.speech,amend.rootExecution.inputHash)
+          while(claimed===null&&!c.signal.aborted&&!stopped&&performance.now()<end){
+            await new Promise(r=>setTimeout(r,20));claimed=speech.claim(amend.speech,amend.rootExecution.inputHash)
+          }
+          if(claimed!==true||c.signal.aborted||stopped)return false
+        }
+        return controlHandler(amend)
+      },()=>c.abort())
       if(g.rootExecution&&!rootModel?.claimExecution({...g.rootExecution,goalHash:g.goalHash}))throw Error('root proposal not current')
       if(g.source==='voice'){
         // The authenticated ordinary task has already passed Python's exact
@@ -274,11 +327,12 @@ export function apply(ctx,config={}){
       }else if(lastContinuation?.taskId===g.taskId&&lastContinuation.revision===g.revision)throw Error('not a fresh task')
       taskCanHear=true // earlier voice reference has now been consumed
       const result=await ordinaryTurn(ctx,{g,text:v.goal,workspace,preset,resumeSession:g.sessionId,signal:c.signal,send,guard:()=>!stopped&&!c.signal.aborted&&dir(root)&&workspaceCurrent(),
-        memory,selectAgent:(agent,actualPreset)=>owner=taskOwners.open(agent,actualPreset,g,c.signal)})
-      if(result.completed)lastContinuation={taskId:g.taskId,revision:g.revision,sessionId:result.id}
+        memory,onControl:fn=>{controlHandler=fn},registerAmend:(a,g2)=>taskOwners.registerAmend(a,g2),selectAgent:(agent,actualPreset)=>owner=taskOwners.open(agent,actualPreset,g,c.signal)})
+      if(result.completed)lastContinuation={taskId:g.taskId,revision:result.revision??g.revision,sessionId:result.id}
       if(owner)taskOwners.retire(owner,{known:result.completed})
       if(!result.completed&&!c.signal.aborted)send({kind:'unconfirmed',sessionId:result.id,actualTerminal:false})
     }catch{}finally{
+      controlOff?.()
       if(owner)taskOwners.retire(owner)
       if(socket&&!socket.destroyed){const done=once(socket,'finish',{signal:AbortSignal.timeout(1000)}).catch(()=>{});socket.end();await done;socket.destroy()}
       active=null;taskCanHear=false

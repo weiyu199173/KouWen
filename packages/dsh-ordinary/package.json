@@ -1,6 +1,6 @@
 {
   "name": "@kouwen/dsh-ordinary",
-  "version": "0.1.0-preview.11-recovery.1",
+  "version": "0.1.0-preview.12-amend.1",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -13,6 +13,7 @@
   "files": [
     "index.mjs",
     "ordinary-task-owner.mjs",
+    "ordinary-amend.mjs",
     "official-tree-owner.mjs",
     "independent-root-model.mjs",
     "independent-root-web.mjs",

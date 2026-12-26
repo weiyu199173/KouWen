@@ -166,5 +166,6 @@ export function openOfficialTreeOwner(ctx,root,{current,signal,stopCurrent,guida
     })()
     return stopping
   }
-  return Object.freeze({admitContinuation,ownsDescendant,waitForStable,retireChildren,close})
+  return Object.freeze({admitContinuation,ownsDescendant,waitForStable,retireChildren,close,
+    hasActiveDescendants(){return uncertain||[...runs.values()].some(r=>r.end===null)}})
 }
