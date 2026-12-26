@@ -106,3 +106,112 @@ class RetainedLeaseRecovery(unittest.TestCase):
         new=self.next_task(fresh,checked,epoch)
         self.assertNotEqual(new.task_id,old.task_id)
         self.assertTrue(delegation.current(self.app,new));self.assertTrue(delegation._marked(old,'stop'))
+
+
+    def test_preinput_provider_failure_unbinds_and_keeps_actual_live_grant(self):
+        cap,count,conf,policy,calls,actions=self.construct()
+        cap._track_lease=True
+        original=cap._ask_factory
+        def bad_provider(app,task,stop,current):
+            def ask(*_):raise RuntimeError("fictional provider failure")
+            return ask
+        cap._ask_factory=bad_provider
+        old=delegation.start(self.app,'fictional','fictional requested desktop work')
+        ticket=task_history.begin_capability(self.app,old,'visual','e'*24)
+        r=cap.run(self.app,old,threading.Event(),progress=lambda *_:True)
+        self.assertEqual(r.status,'unverified')
+        self.assertEqual(r.receipts,())
+        self.assertTrue(r.task_released and r.permission_retained)
+        self.assertFalse(r.uncertain_input)
+        self.assertFalse(actions)
+        self.assertTrue(cap.permission_active())
+        self.assertFalse(self.guard.absent())
+        self.assertIsNone(cap._worker._task)
+        with delegation._db(self.app) as (db,_,__):
+            self.assertEqual(db.execute("SELECT count(*) FROM visual_input_receipt").fetchone(),(0,))
+            self.assertEqual(db.execute("SELECT count(*) FROM visual_input_hold").fetchone(),(0,))
+        self.assertTrue(task_history.finish_capability(self.app,ticket,'not_admitted',dict(cleanup_known=True,uncertain_input=False,permission_retained=True,readback_changed=False,model_done=False,no_input_submitted=True)))
+        cap._ask_factory=original
+        new=delegation.start(self.app,'fictional','fictional newly requested desktop work')
+        self.assertIsNotNone(task_history.begin_capability(self.app,new,'visual','f'*24))
+        rr=cap.run(self.app,new,threading.Event(),progress=lambda *_:True)
+        self.assertEqual(rr.receipts,('submitted',))
+        self.assertTrue(rr.task_released and rr.permission_retained)
+        self.assertEqual(count,[1]);self.assertEqual(conf,[1])
+        cap.close();self.assertTrue(cap.join(3));self.assertTrue(self.guard.absent())
+
+    def test_prior_native_input_then_provider_failure_does_not_reclassify_or_retain(self):
+        cap,count,conf,policy,calls,actions=self.construct();cap._track_lease=True
+        original=cap._ask_factory
+        def after_actual_submission(app,task,stop,current):
+            ask=original(app,task,stop,current)
+            def wrapped(png,facts,history):
+                if facts['after_action']:raise RuntimeError("fictional failed visual readback")
+                return ask(png,facts,history)
+            return wrapped
+        cap._ask_factory=after_actual_submission
+        task=delegation.start(self.app,'fictional','fictional uncertain completion');self.assertIsNotNone(task_history.begin_capability(self.app,task,'visual','a'*24))
+        r=cap.run(self.app,task,threading.Event(),progress=lambda *_:True)
+        self.assertEqual(r.status,'unverified');self.assertEqual(r.receipts,('submitted',))
+        self.assertFalse(r.permission_retained);self.assertTrue(self.guard.absent())
+
+
+    def test_actual_policy_task_activity_discards_old_decision_but_keeps_same_grant(self):
+        from .desktop_policy import GnomeDesktopProtection
+        cap,count,conf,policy,calls,actions=self.construct();cap._track_lease=True
+        # Use the actual production task-activity distinction on the existing
+        # fictional native policy peer (no compositor or physical input).
+        actual=object.__new__(GnomeDesktopProtection)
+        actual._activity=threading.Event();actual._activity_reason='none'
+        actual._retirement_reason='none';actual._stopped=threading.Event()
+        actual._lock=threading.RLock();actual._idle_armed=False;actual.sample=policy.sample
+        policy.task_interrupted=actual.task_interrupted;policy.task_interruption_reason=actual.task_interruption_reason
+        policy.retirement_reason=actual.retirement_reason;policy.begin_task=actual.begin_task
+        policy.withdrawn=actual.withdrawn
+        original=cap._ask_factory
+        def user_activity(app,task,stop,current):
+            def ask(*_):
+                actual._interrupt_task('desktop_activity')
+                return fixture.DesktopDecision('action','none','click 30 25','')
+            return ask
+        cap._ask_factory=user_activity
+        task=delegation.start(self.app,'fictional','fictional task interrupted during cognition')
+        ticket=task_history.begin_capability(self.app,task,'visual','b'*24)
+        r=cap.run(self.app,task,threading.Event(),progress=lambda *_:True)
+        self.assertEqual(r.status,'unverified');self.assertEqual(r.receipts,())
+        self.assertEqual(r.admission_reason,'desktop_activity')
+        self.assertTrue(r.task_released and r.permission_retained and cap.permission_active())
+        self.assertFalse(actions);self.assertTrue(actual.task_interrupted())
+        self.assertTrue(task_history.finish_capability(self.app,ticket,'not_admitted',dict(cleanup_known=True,uncertain_input=False,permission_retained=True,readback_changed=False,model_done=False,no_input_submitted=True)))
+        cap._ask_factory=original
+        new=delegation.start(self.app,'fictional','fictional fresh task after actual activity')
+        self.assertIsNotNone(task_history.begin_capability(self.app,new,'visual','c'*24))
+        next_result=cap.run(self.app,new,threading.Event(),progress=lambda *_:True)
+        self.assertEqual(next_result.receipts,('submitted',));self.assertTrue(next_result.permission_retained)
+        self.assertEqual(count,[1]);self.assertEqual(conf,[1]);self.assertFalse(actual.task_interrupted())
+        # True Shell withdrawal is still a hard independent permission stop.
+        actual._revoked()
+        import time
+        deadline=time.monotonic()+5
+        while not self.guard.absent() and time.monotonic()<deadline:time.sleep(.02)
+        self.assertTrue(cap.join(5))
+        self.assertFalse(cap.permission_active())
+        self.assertTrue(self.guard.absent())
+
+    def test_exact_first_observation_unavailable_reply_can_unbind_without_an_input(self):
+        import hashlib
+        from .freefall_native import NativeFreefallWorker
+        cap,count,conf,policy,calls,actions=self.construct();cap._track_lease=True
+        peer=self.root/'fictional-observation-unavailable-peer'
+        source=fixture.PEER.replace('UNKNOWN','False').replace("elif kind=='observe':frame('observation',q)","elif kind=='observe':\n  if n==0:n+=1;emit(dict(kind='observation_unavailable',**base))\n  else:frame('observation',q)")
+        peer.write_text(source);peer.chmod(0o700)
+        def factory():
+            count.append(1);return NativeFreefallWorker(peer,hashlib.sha256(peer.read_bytes()).hexdigest())
+        cap._factory=factory
+        task=delegation.start(self.app,'fictional','fictional unavailable first observation')
+        self.assertIsNotNone(task_history.begin_capability(self.app,task,'visual','d'*24))
+        r=cap.run(self.app,task,threading.Event(),progress=lambda *_:True)
+        self.assertEqual(r.status,'unverified');self.assertEqual(r.admission_reason,'native_capture')
+        self.assertEqual(r.receipts,());self.assertFalse(calls);self.assertFalse(actions)
+        self.assertTrue(r.task_released and r.permission_retained and cap.permission_active())
+        self.assertIsNone(cap._worker._task);self.assertFalse(self.guard.absent())

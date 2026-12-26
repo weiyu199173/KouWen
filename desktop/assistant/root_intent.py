@@ -102,8 +102,8 @@ class RootIntent:
                 or type(self.share_task) is not bool or type(self.public_web) is not bool or type(self.visual) is not bool or type(self.history_omitted) is not bool or type(self.separate_backend) is not bool):
             raise ValueError("invalid root input")
         if self.visual_state is not None and (
-                type(self.visual_state) is not str or self.visual_state not in ("recoverable","blocked")
-                or self.visual is not (self.visual_state=="recoverable")):
+                type(self.visual_state) is not str or self.visual_state not in ("recoverable","recoverable_no_submit","blocked")
+                or self.visual is not (self.visual_state in ("recoverable","recoverable_no_submit"))):
             raise ValueError("invalid historical physical capability state")
         if self.visual_control is not None:
             c=self.visual_control

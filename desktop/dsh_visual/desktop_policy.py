@@ -164,6 +164,7 @@ class GnomeDesktopProtection:
         if (type(address) is not str or not address.startswith('unix:') or ';' in address or not callable(show_code)):raise NativeUnavailable('invalid GNOME policy setup')
         self.show_code=show_code;self.excluded=tuple(excluded);self._stopped=threading.Event();self._lock=threading.RLock();self._conn=None;self._pin=None;self._peer=None;self._signal=0
         self._idle_signal=0;self._idle_id=None;self._idle_armed=False;self._idle_early=set();self._idle_before=None;self._idle_ok=False
+        self._activity=threading.Event();self._activity_reason='none';self._retirement_reason='none'
         self._policy_version=0;self._request_state='none';self._setup_reason='helper_unavailable';self._review_reason='none'
         Gio,GLib=_gi();self._Gio,self._GLib=Gio,GLib
         try:
@@ -199,7 +200,7 @@ class GnomeDesktopProtection:
         with self._lock:
             if not self._idle_armed:return
             if self._idle_id is None:self._idle_early.add(ident)
-            elif ident==self._idle_id:self._stopped.set()
+            elif ident==self._idle_id:self._interrupt_task('desktop_activity')
     def _idle_time(self):
         lo=time.monotonic_ns();value=self._idle_call('GetIdletime','()',(),'(t)')[0];hi=time.monotonic_ns()
         return _idle_event_interval(lo,hi,value)
@@ -208,12 +209,12 @@ class GnomeDesktopProtection:
         # otherwise unexplained activity. Stop, never read actual user input.
         # Does NOT assert physical-device discrimination during native input.
         with self._lock:
-            if not self._idle_ok or self.withdrawn():return False
+            if not self._idle_ok or self.withdrawn() or self.task_interrupted():return False
             try:
                 self._idle_before=self._idle_time();self._idle_early.clear();self._idle_id=None;self._idle_armed=True
                 self._idle_id=self._idle_call('AddUserActiveWatch','()',(),'(u)')[0]
                 if type(self._idle_id) is not int or self._idle_id<=0:raise NativeUnavailable('idle activity watch unavailable')
-                if self._idle_id in self._idle_early:self._stopped.set()
+                if self._idle_id in self._idle_early:self._interrupt_task('desktop_activity')
                 return True
             except Exception:
                 self._idle_armed=False;self._idle_id=None;self._idle_ok=False;return False
@@ -222,17 +223,35 @@ class GnomeDesktopProtection:
             if not self._idle_armed:return
             ident=self._idle_id
             try:
-                if _new_idle_event(self._idle_before,self._idle_time()):self._stopped.set()
+                if _new_idle_event(self._idle_before,self._idle_time()):self._interrupt_task('desktop_activity')
             except Exception:
                 # Lost observation is not proof a physical user did anything.
-                # Require a new explicit grant rather than operate uncertain.
-                self._stopped.set()
+                # Veto this task, not a separately still-current Shell grant.
+                self._interrupt_task('desktop_activity_unverified')
             self._idle_armed=False;self._idle_id=None;self._idle_early.clear()
             try:
                 if ident is not None:self._idle_call('RemoveWatch','(u)',(ident,),'()')
             except Exception:pass # one-shot may already have fired; never adopt old watch
     def takeover_wait_supported(self):return self._idle_ok
-    def _revoked(self,*args):self._stopped.set()
+    def _interrupt_task(self,reason):
+        # IdleMonitor is armed ONLY while waiting for the model, when no
+        # native device batch is in flight. Never revive this task; only an
+        # actual new bound root task may reset the activity veto.
+        if not self._activity.is_set():
+            self._activity_reason=reason;self._activity.set()
+    def task_interrupted(self):return self._activity.is_set()
+    def task_interruption_reason(self):return self._activity_reason
+    def retirement_reason(self):return self._retirement_reason
+    def begin_task(self):
+        with self._lock:
+            if self.withdrawn() or self._idle_armed:return False
+            try:self.sample()   # positive current owner / active Shell policy
+            except Exception:return False
+            if self.withdrawn():return False
+            self._activity.clear();self._activity_reason='none'
+            return True
+    def _revoked(self,*args):
+        self._retirement_reason='policy_revoked';self._stopped.set()
     def _bus(self,method,sig,args,out):
         Gio,GLib=self._Gio,self._GLib
         return self._conn.call_sync(_DBUS,_DBUS_PATH,_DBUS,method,GLib.Variant(sig,args),GLib.VariantType(out),Gio.DBusCallFlags.NONE,750,None).unpack()
@@ -317,7 +336,9 @@ class GnomeDesktopProtection:
         except Exception:return False
         return self._review_reason=='none' 
     def close(self):
-        self.end_wait();self._stopped.set()
+        self.end_wait()
+        if not self._stopped.is_set():self._retirement_reason='local_closed'
+        self._stopped.set()
         # Before a request, or after exact denial, there is no granted
         # Shell scope to stop. An in-flight/accepted request instead needs
         # the actual original Stop acknowledgement, even on timeout.

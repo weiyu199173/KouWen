@@ -157,3 +157,15 @@ test('a settled not-admitted desktop task is not presented to the actual root co
  assert.equal(JSON.parse(f.calls[0].messages[0].content[0].text).task.state,'not_admitted')
  assert.match(f.calls[0].system,/not_admitted.*requested computer action was not executed/)
 })
+
+test('historical exact no-submit candidate permits an explicit new same-goal proposal, never a replay',async()=>{
+ const p={kind:'visual',goal:'fictional same requested operation'}
+ const f=fixture({chunks:async function*(){yield {type:'text-delta',index:0,text:JSON.stringify(p)};yield {type:'finish',reason:{kind:'stop'}}}})
+ f.input.payload.text='fictional same requested operation';f.input.payload.task={goal:p.goal,state:'unknown'}
+ f.input.payload.capabilities={publicWeb:true,visual:true};f.input.payload.visualState='recoverable_no_submit'
+ const r=await f.adapter.run(f.owner,f.input,f.ac.signal)
+ assert.deepEqual(JSON.parse(r.text),p);assert.deepEqual(f.calls[0].tools,[])
+ assert.match(f.calls[0].system,/exact durable zero keyboard\/mouse submissions/)
+ assert.match(f.calls[0].system,/explicitly asking to perform the same goal again/)
+ assert.match(f.calls[0].system,/Never automatically retry/)
+})

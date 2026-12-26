@@ -29,6 +29,12 @@ class NativeRetired(NativeUnavailable):
     pass
 
 
+class NativeObservationUnavailable(NativeUnavailable):
+    # An exact terminal response on the original observation request.
+    # Distinct from a pipe timeout, partial frame or foreign response.
+    pass
+
+
 @dataclass(frozen=True, repr=False)
 class NativeFrame:
     serial: int
@@ -228,7 +234,9 @@ class NativeFreefallWorker:
         if type(after_min_pts_ns) is not int or after_min_pts_ns<0 or after_min_pts_ns>time.monotonic_ns(): raise NativeUnavailable('invalid local observation barrier')
         ident=self._request('observe',task=True,after_min_pts_ns=after_min_pts_ns)
         msg=self._message(8)
-        if self._matches(msg,ident,task=True) and msg.get('kind')=='observation_unavailable': raise NativeUnavailable('no new compositor frame')
+        if (self._matches(msg,ident,task=True) and msg.get('kind')=='observation_unavailable'
+                and set(msg)=={'kind','id','task','revision'}):
+            raise NativeObservationUnavailable('no new compositor frame')
         frame=self._frame(msg,ident,'observation',previous=self._last_frame)
         if frame.pts_ns<=after_min_pts_ns or self._last_frame is not None and frame.ordinal<=self._last_frame.ordinal: raise NativeUnavailable('cached frame refused')
         self._last_frame=frame

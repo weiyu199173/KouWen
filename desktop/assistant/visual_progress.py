@@ -150,7 +150,7 @@ def no_submit_checkpoint_in(app,db,task):
         if not _table(db,"visual_delegation") or not _table(db,"visual_view_owner") or not _table(db,"visual_input_hold"):return False
         view=_view(db)
         if (view is None or view.link!=(task.task_id,task.revision,task.project) or
-                view.outcome!="stale_review" or not visual_effects.tracked(db,view.run)):return False
+                view.outcome not in ("stale_review","unverified") or not visual_effects.tracked(db,view.run)):return False
         rows=db.execute("""SELECT run,serial,task_id,revision,project,state,goal_verified
             FROM visual_input_receipt WHERE run=? OR task_id=?""",(view.run,task.task_id)).fetchall()
         if any(r!=(view.run,view.serial,task.task_id,task.revision,task.project,"not_sent",0) for r in rows):return False

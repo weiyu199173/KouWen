@@ -386,7 +386,7 @@ def retire_physical_unknown(app,task):
 
 
 
-def start_recovered_visual(app,project,text,*,source,expected_stamp,expected_chat_epoch,recovery,release_current,can_tick,user_text):
+def start_recovered_visual(app,project,text,*,source,expected_stamp,expected_chat_epoch,recovery,release_current,can_tick,user_text,permit_same_no_submit=False):
     """A genuinely fresh visual goal after a known-release UNKNOWN result.
 
     Original unknown result and the old irreversible veto stay intact. Only
@@ -398,20 +398,21 @@ def start_recovered_visual(app,project,text,*,source,expected_stamp,expected_cha
     _validate(project,text,source)
     if (type(recovery) is not task_history.VisualRecovery or not callable(release_current)
             or type(user_text) is not str or not user_text.strip() or type(expected_chat_epoch) is not int
-            or release_current() is not True):raise ValueError("known native release required")
+            or type(permit_same_no_submit) is not bool or release_current() is not True):raise ValueError("known native release required")
     old=recovery.task
     path,identity=_scope(app)
     if ((path,identity)!=(old.profile_path,old.profile_identity) or old.project!=project
             or old.project_stamp!=expected_stamp):raise ValueError("old visual owner changed")
     hashes={task_history._visual_goal_hash(text),task_history._visual_goal_hash(user_text)}
-    if (None in hashes or task_history._visual_goal_hash(old.goal) in hashes
-            or task_history._visual_goal_hash(old.original_goal) in hashes):
+    same=(task_history._visual_goal_hash(old.goal) in hashes or task_history._visual_goal_hash(old.original_goal) in hashes)
+    if None in hashes or same and not (permit_same_no_submit and recovery.no_submit is True):
         raise ValueError("old unknown visual goal must not be replayed")
     owner=host_life.Owner(path,secrets.token_hex(16),can_tick)
     try:
         with _db(app,write=True) as (db,path,identity):
             actual=task_history.visual_recovery_candidate_in(app,db,path,identity,project)
-            if (actual!=recovery or _project_stamp(db,project)!=expected_stamp
+            if (actual!=recovery or same and not (permit_same_no_submit and actual is not None and actual.no_submit is True)
+                    or _project_stamp(db,project)!=expected_stamp
                     or db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()!=(expected_chat_epoch,)
                     or task_history._retired_visual_goal_in(db,project,text,user_text)
                     or release_current() is not True):raise ValueError("visual recovery owner or release changed")

@@ -1,7 +1,7 @@
 // MIT. The same official alpha.2 credential recipient and preconnected TLS
 // implementation, but a separately signed full-desktop, multi-observation
 // task lane. No Key to Python, Files, Session/Agent, logs or disk images.
-import {openSync,readSync,closeSync,fstatSync,lstatSync,realpathSync,writeFileSync,unlinkSync,constants} from 'node:fs'
+import {openSync,readSync,closeSync,fstatSync,lstatSync,realpathSync,writeFileSync,unlinkSync,renameSync,constants} from 'node:fs'
 import {join,basename} from 'node:path'
 import {createConnection} from 'node:net'
 import {createHash,createHmac,timingSafeEqual} from 'node:crypto'
@@ -21,6 +21,15 @@ const ownDir=p=>{try{const s=lstatSync(p,{bigint:true});return realpathSync(p)==
 const ownSocket=p=>{try{const s=lstatSync(p,{bigint:true});return s.isSocket()&&s.uid===BigInt(process.getuid())&&(s.mode&0o777n)===0o600n?ident(s):null}catch{return null}}
 export const DESKTOP_GRANT_FIELDS=['kind','nonce','requestId','taskId','revision','rootRequestId','inputHash','goalHash','ordinal','frameOrdinal','bodyHash']
 const F=DESKTOP_GRANT_FIELDS
+const DIAGNOSTIC_REASONS=new Set(['provider_claim_unconfirmed','provider_authorization_unconfirmed',
+ 'provider_peer_unconfirmed','provider_body_unconfirmed','provider_tls_unconfirmed','provider_permit_unconfirmed',
+ 'provider_response_unconfirmed','provider_decision_invalid','provider_result_unconfirmed'])
+export function desktopVisualDiagnostic(g,secret,reason,state){
+ if(!verifyDesktopVisualGrant(g,secret)||!(state==='completed'&&reason==='none')&&
+   (!DIAGNOSTIC_REASONS.has(reason)||!['started','failed'].includes(state)))return null
+ return Object.freeze({kind:'root-desktop-visual-diagnostic',reason,state,
+   proof:mac(secret,['kouwen-root-desktop-visual-diagnostic-v1',...F.map(k=>g[k]),reason,state])})
+}
 export function verifyDesktopVisualGrant(g,secret){
  return hex(secret,64)&&exact(g,[...F,'mac'])&&g.kind==='root-desktop-visual'&&hex(g.nonce,64)&&hex(g.requestId,24)&&hex(g.taskId,32)&&positive(g.revision)&&
  typeof g.rootRequestId==='string'&&/^[a-f0-9]{24,64}$/.test(g.rootRequestId)&&hex(g.inputHash,64)&&hex(g.goalHash,64)&&positive(g.ordinal)&&positive(g.frameOrdinal)&&hex(g.bodyHash,64)&&
@@ -93,23 +102,46 @@ function one(socket,signal){
 export function startIndependentRootDesktopVisualCarrier(ctx,{root,secret,ownerCurrent,claimDesktopVisual}={}){
  const rootId=typeof root==='string'&&ownDir(root)
  if(!rootId||!hex(secret,64)||typeof ownerCurrent!=='function'||typeof claimDesktopVisual!=='function')return null
- let active=null,closed=false,readyId=null,ready=false,lastSeen=null
+ let active=null,closed=false,readyId=null,ready=false,lastSeen=null,diagId=null
  const authorization=createVisionAuthorization(ctx)
  const owns=()=>{try{return !closed&&ownDir(root)===rootId&&ownerCurrent()===true}catch{return false}}
  const live=a=>owns()&&active===a&&!a.controller.signal.aborted&&ownSocket(a.path)===a.socketId&&JSON.stringify(readGrant(root,secret))===JSON.stringify(a.grant)
  const readyPath=join(root,'root-desktop-visual-ready.json')
+ const diagPath=join(root,'root-desktop-visual-diagnostic.json'),nextDiagPath=join(root,'root-desktop-visual-diagnostic.next')
+ // Observability is not permission. The private fixed metadata has no task,
+ // goal, frame, command, provider body, credential or exception. Authenticate
+ // the current grant via the HMAC only; no stale file can explain a new task.
+ function note(a,reason,state){
+  if(!owns()||active!==a)return
+  let tempId=null
+  const gid=path=>{try{const s=lstatSync(path,{bigint:true});return s.isFile()&&s.uid===BigInt(process.getuid())&&s.nlink===1n&&(s.mode&0o777n)===0o600n?ident(s):false}catch(e){return e?.code==='ENOENT'?null:false}}
+  try{
+   if(gid(diagPath)!==diagId)return
+   const row=desktopVisualDiagnostic(a.grant,secret,reason,state);if(!row)return
+   writeFileSync(nextDiagPath,JSON.stringify(row),{flag:'wx',mode:0o600})
+   tempId=gid(nextDiagPath)
+   if(!tempId||!owns()||active!==a||gid(diagPath)!==diagId||gid(nextDiagPath)!==tempId)return
+   renameSync(nextDiagPath,diagPath);diagId=gid(diagPath);tempId=null
+  }catch{}finally{try{if(tempId&&ownDir(root)===rootId&&gid(nextDiagPath)===tempId)unlinkSync(nextDiagPath)}catch{}}
+ }
  void(async()=>{try{const yes=await authorization?.configured()===true;if(!owns())return
    writeFileSync(readyPath,JSON.stringify({kind:'root-desktop-visual-ready',configured:yes,proof:mac(secret,['kouwen-root-desktop-visual-ready-v1',basename(root),yes])}),{flag:'wx',mode:0o600})
    readyId=ident(lstatSync(readyPath,{bigint:true}));ready=yes
  }catch{}})()
  async function run(a){
   const {grant:g,controller:c,path}=a;let socket=null,connection=null,claim=null
+  let phase='provider_claim_unconfirmed',succeeded=false
+  const at=reason=>{phase=reason;note(a,reason,'started')}
   try{
+   at(phase)
    if(!live(a))return
    claim=claimDesktopVisual(g);if(typeof claim?.admit!=='function'||typeof claim?.finish!=='function'||!live(a))return
+   at('provider_authorization_unconfirmed')
    const access=await authorization.authorize(c.signal);if(!access||!access.current()||!live(a))return
+   at('provider_peer_unconfirmed')
    socket=createConnection({path});socket.on('error',()=>c.abort());socket.once('close',()=>c.abort())
    await once(socket,'connect',{signal:c.signal});if(!live(a))return
+   at('provider_body_unconfirmed')
    const input=one(socket,c.signal)
    socket.write(JSON.stringify({kind:'root-desktop-visual-local-ready',nonce:g.nonce,requestId:g.requestId,
     proof:mac(secret,['kouwen-root-desktop-visual-local-ready-v1',...F.map(k=>g[k])])})+'\n')
@@ -117,7 +149,9 @@ export function startIndependentRootDesktopVisualCarrier(ctx,{root,secret,ownerC
    if(!live(a)||!exact(v,['kind','nonce','requestId','payloadJson'])||v.kind!=='root-desktop-visual-body'||v.nonce!==g.nonce||v.requestId!==g.requestId)return
    const witness=verifyDesktopVisionBody(v.payloadJson,g)
    if(!witness||claim.admit(witness)!==true||!live(a))return
+   at('provider_tls_unconfirmed')
    connection=await connectOfficial(access.headers,c.signal);if(!access.current()||!live(a))return
+   at('provider_permit_unconfirmed')
    const read=one(socket,c.signal),clockNs=process.hrtime.bigint().toString()
    socket.write(JSON.stringify({kind:'root-desktop-visual-task-ready',nonce:g.nonce,requestId:g.requestId,clockNs,
     proof:mac(secret,['kouwen-root-desktop-visual-task-ready-v1',...F.map(k=>g[k]),clockNs])})+'\n')
@@ -126,13 +160,18 @@ export function startIndependentRootDesktopVisualCarrier(ctx,{root,secret,ownerC
       typeof permit.deadlineNs!=='string'||!/^\d{1,24}$/.test(permit.deadlineNs)||!equal(permit.proof,mac(secret,['kouwen-root-desktop-visual-send-v1',g.nonce,g.requestId,g.bodyHash,permit.deadlineNs])))return
    const deadline=BigInt(permit.deadlineNs),now=process.hrtime.bigint()
    if(deadline<=now||deadline-now>50_000_000n||!access.current()||!live(a))return
+   // No filesystem/diagnostic write inside the existing 50ms send aperture.
+   phase='provider_response_unconfirmed'
    const body=await connection.send(v.payloadJson,deadline,()=>live(a)&&access.current())
+   phase='provider_decision_invalid'
    const decision=checkedDesktopModelDecision(body)
    if(!live(a)||!decision||Buffer.byteLength(body)>MAX_REPLY)return
+   phase='provider_result_unconfirmed'
    claim.finish(true,decision.kind!=='action');claim=null
    socket.end(JSON.stringify({kind:'root-desktop-visual-result',nonce:g.nonce,requestId:g.requestId,bodyJson:body,
-    proof:mac(secret,['kouwen-root-desktop-visual-result-v1',g.nonce,g.requestId,sha(body)])})+'\n')
+    proof:mac(secret,['kouwen-root-desktop-visual-result-v1',g.nonce,g.requestId,sha(body)])})+'\n');succeeded=true
   }catch{}finally{
+   note(a,succeeded?'none':phase,succeeded?'completed':'failed')
    if(claim)try{claim.finish(false,true)}catch{}
    connection?.close()
    if(socket&&!socket.destroyed){try{if(!socket.writableEnded)socket.end();await once(socket,'finish',{signal:AbortSignal.timeout(1000)})}catch{}socket.destroy()}
@@ -146,5 +185,5 @@ export function startIndependentRootDesktopVisualCarrier(ctx,{root,secret,ownerC
   // The actual root execution claim retains monotonically spent ordinals.
   // Only suppress the same lingering file here, no unlimited historical set.
   lastSeen=g.nonce+':'+g.requestId;active={grant:g,path,socketId,controller:new AbortController()};void run(active)
- },close(){closed=true;ready=false;active?.controller.abort();try{if(readyId&&ownDir(root)===rootId&&ident(lstatSync(readyPath,{bigint:true}))===readyId)unlinkSync(readyPath)}catch{}}})
+ },close(){closed=true;ready=false;active?.controller.abort();try{if(readyId&&ownDir(root)===rootId&&ident(lstatSync(readyPath,{bigint:true}))===readyId)unlinkSync(readyPath)}catch{}try{if(diagId&&ownDir(root)===rootId&&ident(lstatSync(diagPath,{bigint:true}))===diagId)unlinkSync(diagPath)}catch{}}})
 }

@@ -27,6 +27,28 @@ from .freefall_native import NativeUnavailable
 DESKTOP_PROMPT='You are the visual computer-use capability of the same KouWen user task, not a separate assistant. Read the supplied protected desktop image and literal goal. Blacked-out regions are off-limits; never infer or recover secrets. Observe the original image pixel dimensions. For a low-risk user-authorized action, return one canonical Freefall line: move x y, click x y, double x y, rightclick x y, drag x1 y1 x2 y2, scroll x y dx dy, press ctrl+tab (or another real key chord), type "text". No shell commands, scripts, external tools or invented results. With a previous submitted action, independently assess the new image: previous is verified, not_applied, or unknown. If unknown, return needs_user; never blindly repeat. On the first observation previous is none. The history is a complete recent suffix of the original local task action ledger; earlierRetained counts earlier locally retained actions and earlierVerified/earlierNotApplied describe their actual readback state. Do not invent their details. If the task is satisfied return done with a concise factual summary in the user language. For sensitive, irreversible, financial, external communication, credentials or ambiguously authorized actions return needs_user with a concise explanation before input. Return only JSON with exactly kind (action, done, needs_user), previous, command (one line for action; otherwise empty), summary.'
 _DOMAIN='kouwen-root-desktop-visual';_KIND='root-desktop-visual'
 
+# Closed vocabulary only: never disclose a provider body, command, image,
+# original task, path, error text, HTTP response, credentials or peer identity.
+DESKTOP_PROVIDER_FAILURES=frozenset({
+    'provider_scope_retired','provider_body_invalid','provider_observation_old',
+    'provider_socket_unconfirmed','provider_peer_unconfirmed','provider_body_transfer',
+    'provider_ready_unconfirmed','provider_owner_unconfirmed','provider_result_unconfirmed',
+    'provider_claim_unconfirmed','provider_authorization_unconfirmed','provider_body_unconfirmed',
+    'provider_tls_unconfirmed','provider_permit_unconfirmed','provider_response_unconfirmed',
+    'provider_decision_invalid',
+})
+
+
+class DesktopProviderUnavailable(NativeUnavailable):
+    def __init__(self,reason):
+        self.reason=reason if reason in DESKTOP_PROVIDER_FAILURES else 'provider_result_unconfirmed'
+        super().__init__(self.reason)
+
+
+def provider_failure_reason(error):
+    return error.reason if type(error) is DesktopProviderUnavailable and error.reason in DESKTOP_PROVIDER_FAILURES else None
+
+
 
 def _digest(body):return hashlib.sha256(body if type(body) is bytes else body.encode()).hexdigest()
 
@@ -129,18 +151,23 @@ class _DesktopAsk:
         try:return not self.retired and not self.stop.is_set() and self.current() is True and self.r.link.available() and delegation.current(self.r.app,self.r.task)
         except Exception:return False
     def __call__(self,png,facts,history):
-        if not self.live():raise NativeUnavailable('original desktop provider scope retired')
-        payload=_body(self.r.task.goal,png,facts,history)
-        if facts['ordinal']<=self.frame_ordinal or (self.ordinal==0 and (facts['after_action'] or history)):raise NativeUnavailable('old desktop observation')
+        if not self.live():raise DesktopProviderUnavailable('provider_scope_retired')
+        try:payload=_body(self.r.task.goal,png,facts,history)
+        except Exception:raise DesktopProviderUnavailable('provider_body_invalid') from None
+        if facts['ordinal']<=self.frame_ordinal or (self.ordinal==0 and (facts['after_action'] or history)):
+            raise DesktopProviderUnavailable('provider_observation_old')
         self.ordinal+=1;self.frame_ordinal=facts['ordinal']
         # One exact frame cannot be retried after an ambiguous remote result.
         conn=_DesktopConnection(self,payload,self.ordinal,self.frame_ordinal);self._active=conn
         try:
-            response=conn.run();decision=_decision(response,facts['after_action'])
+            try:response=conn.run()
+            except Exception:raise DesktopProviderUnavailable(conn.failure_reason()) from None
+            try:decision=_decision(response,facts['after_action'])
+            except Exception:raise DesktopProviderUnavailable('provider_decision_invalid') from None
             if decision.kind!='action':self.retired=True
             return decision
-        except Exception:
-            self.retired=True;raise NativeUnavailable('official desktop visual request unavailable or unknown') from None
+        except DesktopProviderUnavailable:
+            self.retired=True;raise
         finally:
             conn.close();self._active=None
     def reset(self):
@@ -154,6 +181,32 @@ class _DesktopConnection:
         self.r=ask.r;self.link=self.r.link;self.root=self.link.ordinary.root;self.secret=self.link.ordinary.secret
         self.listener=self.peer=None;self.path=self.root/'root-desktop-visual.sock';self.grant=self.root/'root-desktop-visual-grant.json'
         self.root_id=self.socket_id=self.grant_id=None;self.locked=False
+        self._stage='provider_socket_unconfirmed';self._diag_fields=None
+    def _node_diagnostic(self):
+        # Node diagnostics can distinguish an early claim/auth refusal before
+        # the socket connects. Authenticate against THIS request's exact grant,
+        # not the last file or a claimed explanation. They confer no input or
+        # retry authority. A stale/tampered/partial file is ignored.
+        if self._diag_fields is None:return None
+        try:
+            if self.root_id!=_identity(self.root):return None
+            fd=os.open(self.root/'root-desktop-visual-diagnostic.json',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            try:
+                st=os.fstat(fd)
+                if not stat.S_ISREG(st.st_mode) or st.st_uid!=os.getuid() or st.st_nlink!=1 or stat.S_IMODE(st.st_mode)!=0o600 or not 0<st.st_size<512:return None
+                obj=json.loads(os.read(fd,513),object_pairs_hook=_pairs)
+                if type(obj) is not dict:return None
+                reason,state=obj.get('reason'),obj.get('state')
+                if reason not in DESKTOP_PROVIDER_FAILURES or state not in ('started','failed'):return None
+                expected=dict(kind=_KIND+'-diagnostic',reason=reason,state=state,
+                     proof=_mac(self.secret,[_DOMAIN+'-diagnostic-v1',*self._diag_fields,reason,state]))
+                if obj==expected and self.root_id==_identity(self.root):return reason,state
+            finally:os.close(fd)
+        except (OSError,ValueError,TypeError,AttributeError):pass
+        return None
+    def failure_reason(self):
+        verified=self._node_diagnostic()
+        return verified[0] if verified is not None else self._stage
     def _live(self):
         try:return self.ask.live() and (self.root_id is None or self.root_id==_identity(self.root))
         except Exception:return False
@@ -161,39 +214,49 @@ class _DesktopConnection:
     def run(self):
         if not self.link._lock.acquire(blocking=False):raise NativeUnavailable('desktop provider carrier busy')
         self.locked=True
+        self._stage='provider_scope_retired'
         if not self._live():raise NativeUnavailable('desktop provider scope retired')
+        self._stage='provider_socket_unconfirmed'
         self.root_id=_identity(self.root);t=self.r.task
         g=dict(kind=_KIND,nonce=secrets.token_hex(32),requestId=secrets.token_hex(12),taskId=t.task_id,revision=t.revision,
             rootRequestId=self.r.intent.request_id,inputHash=_digest(self.r.intent.text),goalHash=_digest(t.goal),ordinal=self.ordinal,frameOrdinal=self.frame_ordinal,bodyHash=_digest(self.payload))
-        fields=list(g.values());g['mac']=_mac(self.secret,[_DOMAIN+'-grant-v1',*fields])
+        fields=list(g.values());self._diag_fields=tuple(fields);g['mac']=_mac(self.secret,[_DOMAIN+'-grant-v1',*fields])
         self.listener=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);self.listener.bind(str(self.path));self.socket_id=_identity(self.path)
         self.path.chmod(0o600);self.listener.listen(1);self.listener.settimeout(.2)
         fd=os.open(self.grant,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600)
         with os.fdopen(fd,'wb') as out:
             st=os.fstat(out.fileno());self.grant_id=(st.st_dev,st.st_ino);out.write(_json(g))
+        self._stage='provider_peer_unconfirmed'
         until=time.monotonic()+45  # connection preparation only, not a task/model budget
         while self._live() and time.monotonic()<until:
             try:self.peer,_=self.listener.accept();break
-            except socket.timeout:pass
+            except socket.timeout:
+                diag=self._node_diagnostic()
+                if diag is not None and diag[1]=='failed':raise DesktopProviderUnavailable(diag[0])
         if not self._peer():raise NativeUnavailable('configured official desktop peer unavailable')
         self.peer.settimeout(.2)
         hello=dict(kind=_KIND+'-local-ready',nonce=g['nonce'],requestId=g['requestId'],proof=_mac(self.secret,[_DOMAIN+'-local-ready-v1',*fields]))
         if _take(self.peer,self._peer,until)!=hello:raise NativeUnavailable('foreign desktop provider peer')
         # Entire already-protected body stages privately before the short
         # sending permit. No credentials or native pixels/frames are written.
+        self._stage='provider_body_transfer'
         before=time.monotonic_ns();self.peer.settimeout(10)
         self.peer.sendall(_json(dict(kind=_KIND+'-body',nonce=g['nonce'],requestId=g['requestId'],payloadJson=self.payload.decode()))+b'\n')
         self.payload=b'';self.peer.settimeout(.2)
+        self._stage='provider_ready_unconfirmed'
         ready=_take(self.peer,self._peer,until);after=time.monotonic_ns();ns=ready.get('clockNs')
         if (type(ns) is not str or not re.fullmatch(r'\d{1,24}',ns) or not before<=int(ns)<=after or ready!=dict(kind=_KIND+'-task-ready',nonce=g['nonce'],requestId=g['requestId'],clockNs=ns,proof=_mac(self.secret,[_DOMAIN+'-task-ready-v1',*fields,ns]))):
             raise NativeUnavailable('original official shared clock/connection unverified')
         # Use actual root owner response BEFORE the non-waiting 50ms local
         # transmit aperture. No repeated SQLite proof or model wait inside it.
+        self._stage='provider_owner_unconfirmed'
         if not delegation.responsive(self.r.app,t) or not self._peer():raise NativeUnavailable('root desktop send retired')
         deadline=str(time.monotonic_ns()+50_000_000)
         if self.ask.stop.is_set() or self.ask.retired or self.root_id!=_identity(self.root):raise NativeUnavailable("desktop local send retired")
+        self._stage='provider_permit_unconfirmed'
         self.peer.sendall(_json(dict(kind=_KIND+'-send',nonce=g['nonce'],requestId=g['requestId'],deadlineNs=deadline,
             proof=_mac(self.secret,[_DOMAIN+'-send-v1',g['nonce'],g['requestId'],g['bodyHash'],deadline])))+b'\n')
+        self._stage='provider_result_unconfirmed'
         reply=_take(self.peer,self._peer);body=reply.get('bodyJson')
         if (type(body) is not str or not 0<len(body.encode())<=65536 or reply!=dict(kind=_KIND+'-result',nonce=g['nonce'],requestId=g['requestId'],bodyJson=body,
                 proof=_mac(self.secret,[_DOMAIN+'-result-v1',g['nonce'],g['requestId'],_digest(body)])) or not self._peer()):raise NativeUnavailable('desktop visual result unverified')

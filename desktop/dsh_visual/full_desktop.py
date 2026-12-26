@@ -13,7 +13,7 @@ import secrets
 
 from desktop.assistant import delegation, visual_progress, task_history
 from desktop.native.linux_qa_pointer_release import QAPointerRelease
-from .freefall_native import NativeEffect, NativeRelease, NativeUnavailable
+from .freefall_native import NativeEffect, NativeRelease, NativeUnavailable, NativeObservationUnavailable
 
 
 @dataclass(frozen=True, repr=False)
@@ -65,6 +65,38 @@ ADMISSION_MESSAGES={
     'owner_ack_denied':'任务最后的授权确认未通过，没有发送本次操作。',
     'native_before_write':'原生桌面服务确认此次没有发送键鼠输入。',
     'native_channel_failed':'本机桌面操作连接中断，未确认开始本次操作。',
+    'task_journal':'本次任务的本机核对记录未能建立。',
+    'native_bind':'本机桌面服务未确认接收本次任务。',
+    'provider_bind':'已配置视觉服务未能接收本次任务。',
+    'policy_before_capture':'读取画面前未能核对本机桌面保护状态。',
+    'native_capture':'本机未取得当前桌面的可核实画面。',
+    'policy_after_capture':'读取画面后未能核对本机桌面保护状态。',
+    'protected_frame':'本机未能建立可安全发送的受保护画面。',
+    'root_progress':'本次视觉任务的当前归属未通过核对。',
+    'visual_provider':'本次视觉模型未取得可核实的答复。',
+    'model_decision':'本次视觉模型答复未通过操作提议核对。',
+    'native_input':'本次原生操作连接或回执未核实。',
+    'native_unbind':'本机桌面服务未确认本次任务解绑。',
+    'desktop_activity':'检测到本人桌面活动，已停止本次旧操作提议。',
+    'desktop_activity_unverified':'本机活动状态未核实，已停止本次旧操作提议。',
+    'policy_revoked':'桌面控制权限已撤回。',
+    'local_closed':'已请求关闭电脑操作。',
+    'provider_scope_retired':'本次视觉模型任务的归属或授权已变化。',
+    'provider_body_invalid':'本次受保护的模型图像请求未通过本机校验。',
+    'provider_observation_old':'本次模型请求需要新的实际画面。',
+    'provider_socket_unconfirmed':'本机与已配置视觉模型的私有连接未确认。',
+    'provider_peer_unconfirmed':'已配置视觉模型的原进程身份未确认。',
+    'provider_body_transfer':'本次视觉请求的私有传输未核实。',
+    'provider_ready_unconfirmed':'本次视觉请求的模型连接尚未确认就绪。',
+    'provider_owner_unconfirmed':'本次视觉模型请求没有通过当前任务归属核验。',
+    'provider_result_unconfirmed':'视觉模型的答复未通过本机完整性和归属核验。',
+    'provider_claim_unconfirmed':'本次视觉模型请求未通过原任务受理核验。',
+    'provider_authorization_unconfirmed':'已配置视觉模型的官方授权未核实。',
+    'provider_body_unconfirmed':'本次受保护图像请求未通过原服务核验。',
+    'provider_tls_unconfirmed':'已配置视觉模型的安全连接未核实。',
+    'provider_permit_unconfirmed':'本次视觉模型发送许可未核实。',
+    'provider_response_unconfirmed':'已配置视觉模型未返回可核实的结果。',
+    'provider_decision_invalid':'视觉模型答复未通过电脑操作提议核验。',
 }
 def admission_message(reason):
     return ADMISSION_MESSAGES.get(reason,'') if type(reason) is str else ''
@@ -214,8 +246,27 @@ class NativeDesktopCapability:
         # charging for unchanged proposals. This is not a task/action quota.
         reobserved=set()
         status='unverified';changed=False;done=False;summary='';uncertain=False;task_known=False;retained=False;bound=False;admission_stage='helper_check';admission_reason=''
+        attempt='helper_check';task_started=False;retire_no_input=False
         def live():return not stop.is_set() and not self._closed.is_set() and not self._retired and _yes(self._configured)
-        def current():return live() and (self._release_identity is None or self._release_guard.current(self._release_identity)) and delegation.current(app,task)
+        def permission_task_current():return live() and (self._release_identity is None or self._release_guard.current(self._release_identity)) and delegation.current(app,task)
+        def task_interrupted():
+            try:
+                check=getattr(policy,'task_interrupted',None)
+                return task_started and callable(check) and check() is not False
+            except Exception:return True
+        def policy_live():
+            try:return policy is not None and policy.withdrawn() is False
+            except Exception:return False
+        def current():return permission_task_current() and not task_interrupted()
+        def can_unbind_without_input():
+            # A genuine current task/permission and exact known native owner.
+            # Do not call withdrawn() after writing a terminal linked checkpoint:
+            # a terminal run is intentionally no longer an active input grant.
+            return (permission_task_current() and self._permission and policy_live() and
+                worker is not None and worker.alive() and self._worker is worker and self._policy is policy
+                and self._release_identity is not None and self._release_guard.current(self._release_identity)
+                and bound and record is not None and not uncertain and not done and not changed
+                and all(x=='not_sent' for x in receipts))
         def publish(stage):
             return current() and _yes(lambda:progress(stage)) and current()
         def watch():
@@ -288,21 +339,28 @@ class NativeDesktopCapability:
             if not publish('selected'):raise NativeUnavailable('root progress withdrawn')
             # Existing one-task original activity/receipt slot; no separate
             # memory, model task, delegation or visual journal created here.
+            attempt='task_journal'
             record,withdrawn,fence=visual_progress.begin_linked(app,task)
-            worker.bind(task);bound=True;self._setup_note('task_bound')
-            ask=self._ask_factory(app,task,stop,lambda:current() and not withdrawn() and not policy.withdrawn())
+            attempt='native_bind';worker.bind(task);bound=True;self._setup_note('task_bound')
+            # Only a newly committed exact linked Task can clear a previous
+            # task's local user-activity veto. It never recreates permission.
+            begin_task=getattr(policy,'begin_task',None)
+            if callable(begin_task) and begin_task() is not True:raise NativeUnavailable('desktop task not admitted')
+            task_started=True
+            attempt='provider_bind'
+            ask=self._ask_factory(app,task,stop,lambda:current() and not withdrawn() and policy_live())
             if not callable(ask):raise NativeUnavailable('root visual provider unavailable')
             after=0;previous=None;history=[];prior_pixels=None
             while current() and not withdrawn() and not policy.withdrawn():
                 self._setup_note('observe',self._setup['reason'] if reobserved else 'none')
-                pre=policy.sample()
-                frame=worker.observe(max(after,pre.epoch_started_ns))
+                attempt='policy_before_capture';pre=policy.sample()
+                attempt='native_capture';frame=worker.observe(max(after,pre.epoch_started_ns))
                 # Both local policy witnesses bracket the actual SOURCE PTS;
                 # no frame goes to the model unless the protection epoch and
                 # monitor remain stable, the source is current, and masking
                 # has already taken place locally.
-                post=policy.sample()
-                protected=policy.protect(frame,pre,post)
+                attempt='policy_after_capture';post=policy.sample()
+                attempt='protected_frame';protected=policy.protect(frame,pre,post)
                 if protected is None:
                     # A changing protection epoch discards local pixels only.
                     # No model/physical retry; request a new actual observation.
@@ -311,21 +369,24 @@ class NativeDesktopCapability:
                     if frame.pts_ns<=after:raise NativeUnavailable('post-action producer frame missing')
                     changed=changed or protected!=prior_pixels
                 stage='waiting_after_observation' if previous is not None else 'waiting_model'
+                attempt='root_progress'
                 if not record(stage,live=True) or not publish(stage):raise NativeUnavailable('root visual owner retired')
                 self._setup_note(stage,self._setup['reason'] if reobserved else 'none')
                 if not current() or withdrawn() or policy.withdrawn():raise NativeUnavailable('desktop permission retired')
                 # `ask` is the actual authorized existing root provider. It
                 # receives only protected bytes and relative frame facts; no
                 # raw image/history, peer/device token or credentials here.
+                attempt='visual_provider'
                 begin_wait=getattr(policy,'begin_wait',None);end_wait=getattr(policy,'end_wait',None)
                 if callable(begin_wait):begin_wait()
                 try:
-                    if policy.withdrawn():raise NativeUnavailable('desktop activity takeover')
+                    if not current() or not policy_live():raise NativeUnavailable('desktop activity takeover')
                     question=ask(protected,{'width':frame.width,'height':frame.height,'ordinal':frame.ordinal,
                         'after_action':previous is not None},tuple(history))
                 finally:
                     if callable(end_wait):end_wait()
                 if not current() or withdrawn() or policy.withdrawn():raise NativeUnavailable('root task withdrawn')
+                attempt='model_decision'
                 if (type(question) is not DesktopDecision or question.kind not in ('action','done','needs_user')
                         or question.previous not in ('none','verified','not_applied','unknown')
                         or type(question.command) is not str or type(question.summary) is not str):raise NativeUnavailable('unknown visual proposal')
@@ -355,9 +416,10 @@ class NativeDesktopCapability:
                         review_reason='root_review_denied';return False
                     if not current():review_reason='owner_changed';return False
                     return True
+                attempt='native_input'
                 effect=worker.action(frame,question.command,review=review,current=lambda:current() and not withdrawn() and not policy.withdrawn(),effect_gate=fence)
                 if type(effect) is not NativeEffect:raise NativeUnavailable('unknown native receipt')
-                receipts.append(effect.state)
+                receipts.append(effect.state);attempt='root_progress'
                 if effect.state!='submitted':
                     uncertain=effect.state=='unknown'
                     status='input_outcome_unknown' if uncertain else 'stale_review'
@@ -385,23 +447,73 @@ class NativeDesktopCapability:
                 # Native worker requires a producer frame after the exact
                 # dispatch and cannot use this old decision again. No step count
                 # or arbitrary task/provider time budget; root/OS Stop governs.
-            if not current() or policy.withdrawn():status='interrupted'
+            if task_interrupted() and permission_task_current() and policy_live():
+                # A new local activity event discards the previous proposal.
+                # No model-triggered resume. A later explicit task may rebind.
+                status='unverified';admission_reason='desktop_activity'
+                reason_fn=getattr(policy,'task_interruption_reason',None)
+                if callable(reason_fn):
+                    try:
+                        reason=reason_fn()
+                        if admission_message(reason):admission_reason=reason
+                    except Exception:pass
+                retire_no_input=can_unbind_without_input()
+                self._setup_note('runtime_failed',admission_reason)
+            elif not current() or not policy_live():status='interrupted'
             if status not in ('interrupted','input_outcome_unknown') and current():
                 # Task ends but user desktop permission can remain active.
-                worker.unbind();bound=False;task_known=True;retained=True
-        except Exception:
+                attempt='native_unbind';worker.unbind();bound=False;task_known=True;retained=True
+        except Exception as exc:
             status='input_outcome_unknown' if uncertain else 'interrupted' if not live() else 'unverified'
-            if not bound and not receipts:
+            if task_interrupted() and permission_task_current() and policy_live() and not uncertain:
+                status='unverified'
+            if record is None and not bound and not receipts:
                 admission_reason={'helper_check':'helper_unavailable','shell_confirmation':'policy_unavailable',
                     'native_confirmation':'owner_changed','worker_start':'worker_unavailable',
                     'portal_confirmation':'portal_unconfirmed','task_bind':'grant_unconfirmed'}.get(admission_stage,'grant_unconfirmed')
                 self._setup_note('setup_ended',admission_reason)
+            else:
+                # Only a fixed local stage goes to the UI. Never exception
+                # text, screenshots, credentials or actual user input.
+                admission_reason=attempt if admission_message(attempt) else 'grant_unconfirmed'
+                if attempt in ('provider_bind','visual_provider'):
+                    from .official_desktop_vision import provider_failure_reason
+                    code=provider_failure_reason(exc)
+                    if admission_message(code):admission_reason=code
+                if policy is not None:
+                    reason_fn=getattr(policy,'retirement_reason',None) if not policy_live() else getattr(policy,'task_interruption_reason',None) if task_interrupted() else None
+                    if callable(reason_fn):
+                        try:
+                            reason=reason_fn()
+                            if admission_message(reason):admission_reason=reason
+                        except Exception:pass
+                self._setup_note('runtime_failed',admission_reason)
+                # A native input RPC that raised or a failed unbind is not a
+                # safe protocol state. Only the known pre-input refusal path
+                # can attempt the original acknowledged unbind, and never
+                # when any original action or hold may be outstanding.
+                known_protocol=(attempt not in ('native_input','native_unbind','native_capture') or
+                    attempt=='native_capture' and type(exc) is NativeObservationUnavailable)
+                retire_no_input=(status=='unverified' and known_protocol and can_unbind_without_input())
         finally:
+            checkpoint_known=False
             if record is not None:
                 outcome={'needs_user_verification':'unverified','observed':'unverified','needs_user':'needs_user','stale_review':'stale_review','input_outcome_unknown':'input_outcome_unknown','interrupted':'interrupted'}.get(status,'unverified')
                 try:
-                    if record(outcome) is not True:task_known=False;status='unverified';done=False;summary=''
+                    checkpoint_known=record(outcome) is True
+                    if not checkpoint_known:task_known=False;status='unverified';done=False;summary=''
                 except Exception:task_known=False;status='unverified';done=False;summary=''
+            if retire_no_input and checkpoint_known and can_unbind_without_input():
+                try:
+                    with delegation._db(app) as (db,_,__):
+                        no_input=visual_progress.no_submit_checkpoint_in(app,db,task)
+                    if no_input and can_unbind_without_input():
+                        # An actual same-worker unbound acknowledgement is
+                        # mandatory; an old/late pipe response, timeout, or
+                        # contradictory receipt instead reaches normal close.
+                        worker.unbind();bound=False
+                        task_known=retained=permission_task_current() and policy_live() and worker.alive()
+                except Exception:task_known=retained=False
             if ask is not None:
                 try:
                     reset=getattr(ask,'reset',None)
@@ -424,7 +536,7 @@ class NativeDesktopCapability:
             watch_done.set()
             if thread is not None:thread.join(.2)
             with self._lock:self._inflight=False;self._drained.set()
-        if admission_reason and task_known and not receipts and not uncertain:status='awaiting_permissions'
+        if record is None and admission_reason and task_known and not receipts and not uncertain:status='awaiting_permissions'
         if not admission_reason:self._setup_note('task_ended')
         return result(status,task_known,retained,uncertain,receipts,changed,done,summary,admission_reason)
 

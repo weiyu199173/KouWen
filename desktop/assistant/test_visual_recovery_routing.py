@@ -93,3 +93,24 @@ class VisualRecoveryRouting(RootCapabilityHost):
         self.assertEqual(task_history.capability_receipt(app,self.old.ticket),self.before)
         self.assertTrue(delegation.current(app,fresh.task));self.assertFalse(delegation.current(old_app,self.old.task))
         self.assertEqual(self.peers,[])
+
+    def test_verified_historical_zero_submit_routes_new_same_goal_as_distinct_task(self):
+        from desktop.assistant import visual_progress
+        root=self.h._independent_root;new_visual=root.visual.run
+        def old(app,task,stop,*,progress):
+            record,revoked,gate=visual_progress.begin_linked(app,task)
+            assert record("waiting_model",live=True)
+            assert record("unverified")
+            # Historical pre-fix Root outcome remains unknown, with actual
+            # original linked zero-submit evidence in the archive.
+            return SelectedWindowResult(task.task_id,task.revision,"unknown",True,False,())
+        root.visual.run=old
+        self.command("fictional explicit visual task",dict(kind="visual",goal="fictional operation"))
+        predecessor=root.work;before=task_history.capability_receipt(self.app,predecessor.ticket)
+        self.assertEqual(before["status"],"unknown");self.assertFalse(delegation.current(self.app,predecessor.task))
+        root.visual.run=new_visual;root.visual.recovery_available=lambda:True
+        self.command("fictional explicit visual task",dict(kind="visual",goal="fictional operation"))
+        self.assertEqual(self.m.inputs[-1]["payload"]["visualState"],"recoverable_no_submit")
+        self.assertNotEqual(root.work.task.task_id,predecessor.task.task_id)
+        self.assertEqual(self.visual_calls,[root.work.task])
+        self.assertEqual(task_history.capability_receipt(self.app,predecessor.ticket),before)

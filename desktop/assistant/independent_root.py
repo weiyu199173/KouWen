@@ -167,7 +167,7 @@ class IndependentRootOwner:
                 candidate=task_history.visual_recovery_candidate(self.profile,self.project)
                 if candidate is not None and (candidate.task.task_id,candidate.task.revision,
                         candidate.task.project,candidate.task.project_stamp)==fence and self._visual_recovery_current(candidate):
-                    return True,"recoverable",candidate
+                    return True,("recoverable_no_submit" if candidate.no_submit else "recoverable"),candidate
         except Exception:pass
         return False,"blocked",None
 
@@ -412,7 +412,7 @@ class IndependentRootOwner:
             # unknown old effect. Only the exact pre-model receipt and fresh
             # physical-seat witness can be checked again in the SQLite CAS.
             available,visual_state,candidate=self._visual_selection(fence)
-            if (not available or visual_state!="recoverable" or job.visual_recovery is None
+            if (not available or visual_state not in ("recoverable","recoverable_no_submit") or job.visual_recovery is None
                     or candidate!=job.visual_recovery):
                 self._root_diagnostic="visual_recovery_changed";return None
             recovery=candidate
@@ -427,7 +427,11 @@ class IndependentRootOwner:
         if type(goal) is not str or not goal.strip() or len(goal)>2000:return None
         if kind=="visual" and task_history.retired_visual_goal(self.profile,self.project,goal,job.intent.text):
             self._root_diagnostic="visual_replay_denied";return None
-        if recovery is not None and (goal.strip() in (recovery.task.goal.strip(),recovery.task.original_goal.strip())
+        # Only this actual new, current user's visual proposal may create a
+        # fresh task for a positively witnessed old zero-submit goal. The
+        # original unknown receipt stays unchanged; this is never a resume.
+        permit_same_no_submit=(recovery is not None and recovery.no_submit is True and proposal.kind=="visual")
+        if recovery is not None and not permit_same_no_submit and (goal.strip() in (recovery.task.goal.strip(),recovery.task.original_goal.strip())
                 or job.intent.text.strip() in (recovery.task.goal.strip(),recovery.task.original_goal.strip())):
             self._root_diagnostic="visual_replay_denied";return None
         if job.voice is not None and not job.voice.claim():return None
@@ -453,7 +457,8 @@ class IndependentRootOwner:
             else:
                 task=delegation.start_recovered_visual(self.profile,self.project,goal,source=source,
                     expected_stamp=job.stamp,expected_chat_epoch=job.epoch,recovery=recovery,
-                    release_current=lambda:self._visual_recovery_current(recovery),can_tick=self._liveness,user_text=job.intent.text)
+                    release_current=lambda:self._visual_recovery_current(recovery),can_tick=self._liveness,
+                    user_text=job.intent.text,permit_same_no_submit=permit_same_no_submit)
                 # Only the new exact transaction has retired the old selected
                 # execution slot. Its immutable historical receipt is NOT
                 # changed or claimed successful.
@@ -570,7 +575,8 @@ class IndependentRootOwner:
                             native_release_hint=("当前桌面授权仍开启。" if self.desktop_permission_state()["permission_active"] else
                                 "本次任务资源已退出，桌面授权当前状态需另核对。")
                         else:native_release_hint="本机输入资源已确认释放。"
-                    if (released and r.status=="stale_review" and known_refusal and
+                    if (released and r.status in ("stale_review","unverified") and
+                            (known_refusal or type(r.receipts) is tuple and not r.receipts) and
                             r.readback_changed is False and r.model_done is False):
                         from . import visual_progress
                         # A synthetic empty/missing ledger is not evidence.
@@ -657,7 +663,7 @@ class IndependentRootOwner:
         if kind=="visual":
             if self._root_diagnostic=="visual_replay_denied":return "这与先前结果未知的电脑操作相同。请先核对旧结果，我不会自动重放。"
             if self._root_diagnostic=="visual_recovery_changed":return "旧操作结果仍未知；本次物理释放或新权限核对未通过，没有执行新的电脑操作。"
-            if unknown and job.intent.visual_state!="recoverable":return "前一项操作的结果尚待核对；电脑操作能力已配置，但没有执行新的电脑操作。普通交流仍可继续。"
+            if unknown and job.intent.visual_state not in ("recoverable","recoverable_no_submit"):return "前一项操作的结果尚待核对；电脑操作能力已配置，但没有执行新的电脑操作。普通交流仍可继续。"
             if not self._available_capability("visual"):return "当前电脑操作能力尚不可用，没有读取屏幕或操作电脑。"
         elif kind in ("delegate","continue","independent") and unknown:
             return "前一项工作结果仍待核对，没有重新派发；你可以继续普通交流或查询状态。"

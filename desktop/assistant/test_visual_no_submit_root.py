@@ -7,7 +7,7 @@ from desktop.dsh_visual.full_desktop import DesktopVisualResult
 
 
 class KnownNoSubmitRoot(RootCapabilityHost):
-    def stale(self,*,durable="no_write",retained=True,receipts=("not_sent",)):
+    def stale(self,*,durable="no_write",retained=True,receipts=("not_sent",),outcome="stale_review"):
         self.root=self.h._independent_root;self.original=self.root.visual.run
         self.root.visual.permission_state=lambda:dict(permission_active=retained,operation_active=False,stop_pending=False)
         def visual(app,task,stop,*,progress):
@@ -18,8 +18,8 @@ class KnownNoSubmitRoot(RootCapabilityHost):
                 assert record("reviewing",live=True)
                 if durable in ("submitted","not_sent"):
                     finish=gate.reserve();assert callable(finish);finish(durable)
-                assert record("stale_review")
-            return DesktopVisualResult(task.task_id,task.revision,"stale_review",True,retained,False,receipts)
+                assert record(outcome)
+            return DesktopVisualResult(task.task_id,task.revision,outcome,True,retained,False,receipts)
         self.root.visual.run=visual
         self.command("fictional current desktop operation",dict(kind="visual",goal="fictional initial goal"))
         self.old=self.root.work
@@ -79,3 +79,17 @@ class KnownNoSubmitRoot(RootCapabilityHost):
         self.assertEqual(len(self.peers),1)
         self.assertFalse(delegation.current(self.app,w.task))
         self.assertEqual(task_history.capability_receipt(self.app,w.ticket)["status"],"not_admitted")
+
+    def test_unverified_before_input_keeps_truthful_root_reply_and_no_fence(self):
+        w=self.stale(outcome="unverified",receipts=())
+        self.assertEqual(w.status,"not_admitted")
+        self.assertTrue(w.released)
+        self.assertIsNone(task_history.visual_fence(self.app,w.task.project))
+        self.assertIn("没有发送键鼠输入",self.h.detail)
+        self.assertIn("仍开启",self.h.detail)
+        self.assertEqual(task_history.capability_receipt(self.app,w.ticket)["evidence"]["no_input_submitted"],True)
+
+    def test_unverified_missing_linked_checkpoint_is_not_zero_input_evidence(self):
+        w=self.stale(outcome="unverified",receipts=(),durable="none")
+        self.assertEqual(w.status,"unknown")
+        self.assertNotIn("没有发送键鼠输入",self.h.detail)

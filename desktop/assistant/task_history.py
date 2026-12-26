@@ -527,6 +527,7 @@ class VisualRecovery:
     receipts:tuple
     lease:VisualLeaseBinding|None=None
     legacy_review:LegacyVisualReleaseReview|None=None
+    no_submit:bool=False
 
 
 def _visual_goal_hash(value):
@@ -550,6 +551,8 @@ def visual_recovery_candidate_in(app,db,path,identity,project,*,_explicit_review
         WHERE scope=? AND epoch=? AND task_id=? AND revision=? AND kind='visual' ORDER BY request_id""",
         (scope,epoch,task.task_id,task.revision)).fetchall())
     if len(rows)!=1:return None  # original visual task has one evidence ticket
+    from . import visual_progress
+    no_submit=visual_progress.no_submit_checkpoint_in(app,db,task) is True
     found=False;lease=None;legacy_review=None
     for request_id,status,encoded in rows:
         if type(request_id) is not str or re.fullmatch(r"[0-9a-f]{24}",request_id) is None:return None
@@ -566,8 +569,7 @@ def visual_recovery_candidate_in(app,db,path,identity,project,*,_explicit_review
                 if lease is None or lease.state=="retained":
                     # No prior input can be outstanding on a reused live
                     # lease, or on legacy explicit system-release review.
-                    from . import visual_progress
-                    if not visual_progress.no_submit_checkpoint_in(app,db,task):return None
+                    if not no_submit:return None
                 if lease is None:
                     # A legacy user/owner-reviewed system close is separate
                     # from the actual native lease close record. Never
@@ -581,7 +583,7 @@ def visual_recovery_candidate_in(app,db,path,identity,project,*,_explicit_review
                     if legacy_review is None:return None
             elif evidence.get("permission_retained",False) is not False:return None
         elif status not in ("completed","needs_user_verification","not_admitted","withdrawn","empty"):return None
-    return VisualRecovery(task,scope,epoch,rows,lease,legacy_review) if found else None
+    return VisualRecovery(task,scope,epoch,rows,lease,legacy_review,no_submit) if found else None
 
 
 def visual_recovery_candidate(app,project):
@@ -625,17 +627,62 @@ def record_legacy_visual_release_review(app,project,token,release_current):
     except (OSError,ValueError,TypeError,sqlite3.Error):return False
 
 
+
+def _legacy_retirement_no_submit_in(db,scope,epoch,task_id,revision,project):
+    """Old *actual durable* legacy system-release review was only recorded
+    after exact original no-input checkpoint/hold verification. This is
+    a read-only join to that fact, never an inference from today's empty
+    writer/marker, nor an invented original native closure.
+    """
+    if not all(_exists(db,t) for t in ("observed_visual_legacy_release_review","observed_capability_receipt",
+            "visual_input_receipt","visual_input_hold")):return False
+    reviews=db.execute("""SELECT request_id,evidence_hash,method FROM observed_visual_legacy_release_review
+        WHERE scope=? AND epoch=? AND task_id=? AND revision=?""",(scope,epoch,task_id,revision)).fetchall()
+    if len(reviews)!=1:return False
+    request_id,digest,method=reviews[0]
+    if (type(request_id) is not str or re.fullmatch(r"[0-9a-f]{24}",request_id) is None or
+        type(digest) is not str or re.fullmatch(r"[0-9a-f]{64}",digest) is None or
+        method!="explicit_local_system_release_review"):return False
+    receipts=db.execute("""SELECT request_id,status,evidence FROM observed_capability_receipt
+        WHERE scope=? AND epoch=? AND task_id=? AND revision=? AND kind='visual'""",
+        (scope,epoch,task_id,revision)).fetchall()
+    if len(receipts)!=1 or receipts[0][:2]!=(request_id,"unknown"):return False
+    encoded=receipts[0][2]
+    if type(encoded) is not str or hashlib.sha256(encoded.encode("utf-8")).hexdigest()!=digest:return False
+    d=json.loads(encoded)
+    if (type(d) is not dict or set(d)-{"cleanup_known","uncertain_input","permission_retained","readback_changed","model_done"}
+        or any(type(v) is not bool for v in d.values()) or d.get("cleanup_known") is not True
+        or d.get("uncertain_input") is not False or d.get("permission_retained") is not True):return False
+    if _exists(db,"observed_visual_lease") and db.execute("""SELECT 1 FROM observed_visual_lease
+        WHERE scope=? AND epoch=? AND task_id=? AND revision=?""",(scope,epoch,task_id,revision)).fetchone():return False
+    # The positive historical review is the proof. Surviving journal entries
+    # can only veto contradictory data, never establish a new proof today.
+    entries=db.execute("SELECT state,goal_verified,revision,project FROM visual_input_receipt WHERE task_id=?",
+        (task_id,)).fetchall()
+    if any(row!=("not_sent",0,revision,project) for row in entries):return False
+    if db.execute("SELECT 1 FROM visual_input_hold WHERE task_id=?",(task_id,)).fetchone():return False
+    return True
+
+
 def _retired_visual_goal_in(db,project,goal,user_text):
     goal_hashes={_visual_goal_hash(goal),_visual_goal_hash(user_text)}
     if None in goal_hashes:return True
     if not _exists(db,"observed_visual_retirement"):return False
     scope=_scope(project)
-    return any(a in goal_hashes or b in goal_hashes for a,b in db.execute(
-        "SELECT goal_hash,original_hash FROM observed_visual_retirement WHERE scope=?",(scope,)))
+    # An older archive never acquired this evidence just because a new
+    # schema exists. Unknown / malformed / absent witnesses block as before.
+    witnessed=any(row[1]=="no_submit_confirmed" for row in db.execute("PRAGMA table_info(observed_visual_retirement)"))
+    column="no_submit_confirmed" if witnessed else "0"
+    for epoch,task_id,revision,a,b,z in db.execute(
+            f"SELECT epoch,task_id,revision,goal_hash,original_hash,{column} FROM observed_visual_retirement WHERE scope=?",(scope,)):
+        if a not in goal_hashes and b not in goal_hashes:continue
+        if type(z) is int and z==1:continue
+        if not _legacy_retirement_no_submit_in(db,scope,epoch,task_id,revision,project):return True
+    return False
 
 
 def retired_visual_goal(app,project,goal,user_text):
-    """Block exact normalized old goals, not a semantic retry classifier."""
+    """Block unresolved exact old hashes unless zero-submit was positively witnessed at retirement."""
     try:
         with delegation._db(app) as (db,_,__):return _retired_visual_goal_in(db,project,goal,user_text)
     except (OSError,ValueError,TypeError,sqlite3.Error):return True
@@ -647,11 +694,14 @@ def _record_visual_retirement(db,recovery,new_task):
     db.execute("""CREATE TABLE IF NOT EXISTS observed_visual_retirement(
         scope TEXT NOT NULL,epoch TEXT NOT NULL,task_id TEXT NOT NULL,revision INTEGER NOT NULL,
         goal_hash TEXT NOT NULL,original_hash TEXT NOT NULL,successor_id TEXT NOT NULL,
+        no_submit_confirmed INTEGER NOT NULL DEFAULT 0 CHECK(no_submit_confirmed IN (0,1)),
         PRIMARY KEY(scope,epoch,task_id,revision))""")
+    if not any(row[1]=="no_submit_confirmed" for row in db.execute("PRAGMA table_info(observed_visual_retirement)")):
+        db.execute("ALTER TABLE observed_visual_retirement ADD COLUMN no_submit_confirmed INTEGER NOT NULL DEFAULT 0 CHECK(no_submit_confirmed IN (0,1))")
     t=recovery.task
-    db.execute("INSERT INTO observed_visual_retirement VALUES(?,?,?,?,?,?,?)",
-        (recovery.scope,recovery.epoch,t.task_id,t.revision,_visual_goal_hash(t.goal),
-            _visual_goal_hash(t.original_goal),new_task.task_id))
+    db.execute("""INSERT INTO observed_visual_retirement(scope,epoch,task_id,revision,goal_hash,original_hash,successor_id,no_submit_confirmed)
+        VALUES(?,?,?,?,?,?,?,?)""",(recovery.scope,recovery.epoch,t.task_id,t.revision,_visual_goal_hash(t.goal),
+            _visual_goal_hash(t.original_goal),new_task.task_id,int(recovery.no_submit is True)))
 
 
 def recovered_visual_successor(app,task):
