@@ -18,7 +18,7 @@ import threading
 import time
 from .official_desktop_link import _json, _mac, _pairs, _kept_dir
 from .official_ordinary_link import OfficialOrdinaryLink
-from .root_intent import RootIntent,ROOT_PAYLOAD_BYTES,ROOT_FRAME_BYTES
+from .root_intent import RootIntent,ROOT_PAYLOAD_BYTES,ROOT_FRAME_BYTES,ROOT_PROPOSAL_FAILURES
 
 _CAP = ROOT_FRAME_BYTES
 _HEX = re.compile(r"[a-f0-9]{64}\Z")
@@ -279,7 +279,7 @@ class OfficialRootModelLink:
             ret = _take(peer, live)
             if (set(ret) != {"kind","nonce","requestId","status","text","proof"}
                     or ret["kind"] != "root-model-text" or ret["nonce"] != nonce or ret["requestId"] != request_id
-                    or ret["status"] not in ("completed","unknown","not_admitted","context_window","provider_context_window","provider_output_cap","provider_auth","provider_quota","provider_rate_limit","provider_transport","provider_refusal","provider_configuration","provider_empty","provider_prepare_failed","provider_stream_failed")
+                    or ret["status"] not in ("completed","unknown","not_admitted","context_window","provider_context_window","provider_output_cap","provider_auth","provider_quota","provider_rate_limit","provider_transport","provider_refusal","provider_configuration","provider_empty","provider_prepare_failed","provider_stream_failed",*ROOT_PROPOSAL_FAILURES)
                     or type(ret["text"]) is not str or not isinstance(ret["proof"], str)
                     or not _HEX.fullmatch(ret["proof"])
                     or (ret["status"] == "completed") != bool(ret["text"].strip())

@@ -107,6 +107,67 @@ function exactModelEnvelope(t){
   return m?m[1].trim():t
 }
 
+// The official alpha.2 GenerateOptions has no response-format/JSON-schema
+// option. Validate the bounded inert response before minting any execution
+// claim; the original Python RootIntent remains the admission authority.
+const proposalFields=Object.freeze({
+  reply:['kind','message'],clarify:['kind','message'],stop_candidate:['kind','message'],
+  remember:['kind','fact'],recall:['kind','query'],forget:['kind','query'],correct_memory:['kind','query','fact'],
+  delegate:['kind','goal'],continue:['kind','goal'],revise:['kind','goal'],independent:['kind','goal'],
+  web_lookup:['kind','query'],visual:['kind','goal'],schedule:['kind','title','goal','at'],stop_schedule:['kind','title'],
+  stop_parallel:['kind','target'],continue_parallel:['kind','target','goal'],revise_parallel:['kind','target','goal']
+})
+const schemaKeys=new Set([...Object.values(proposalFields).flat(),'timing'])
+const rejection=(status,repairable=true)=>({status,repairable})
+function duplicateJsonKeys(t){
+  // JSON.parse already established syntax. Scan only object-key strings so
+  // duplicate fields (including escaped spelling) cannot be collapsed.
+  const objects=[]
+  for(let i=0;i<t.length;i++){
+    if(t[i]==='{')objects.push(new Set())
+    else if(t[i]==='}')objects.pop()
+    else if(t[i]==='"'){
+      const start=i
+      for(i++;i<t.length;i++){if(t[i]==='\\')i++;else if(t[i]==='"')break}
+      let j=i+1;while(j<t.length&&/[ \r\n\t]/.test(t[j]))j++
+      if(t[j]===':'){
+        const key=JSON.parse(t.slice(start,i+1)),current=objects.at(-1)
+        if(current.has(key))return true
+        current.add(key)
+      }
+    }
+  }
+  return false
+}
+export function rootProposalFormat(t,payload){
+  let p
+  try{p=JSON.parse(t)}catch{return rejection('proposal_json')}
+  if(!p||typeof p!=='object'||Array.isArray(p)||typeof p.kind!=='string')return rejection('proposal_shape')
+  if(!Object.hasOwn(proposalFields,p.kind))return rejection('proposal_kind',Object.keys(p).every(x=>schemaKeys.has(x)))
+  const k=p.kind
+  // Do not reformulate a known unavailable capability or an invalid prior
+  // task target as if missing authority were merely a syntax problem.
+  if(k==='visual'&&!payload.capabilities?.visual)return rejection('proposal_visual_unavailable',false)
+  if(k==='web_lookup'&&!payload.capabilities?.publicWeb)return rejection('proposal_web_unavailable',false)
+  if(['schedule','stop_schedule'].includes(k)&&!payload.schedule)return rejection('proposal_schedule_unavailable',false)
+  if(['continue','revise'].includes(k)&&(!payload.task||['unknown','paused','not_admitted'].includes(payload.task.state)))
+    return rejection('proposal_task_context',false)
+  if(['stop_parallel','revise_parallel','continue_parallel'].includes(k)&&typeof p.target==='string'&&
+     !payload.parallelTasks?.some(r=>r.target===p.target&&(r.state==='active'||k==='continue_parallel'&&r.state==='completed')))
+    return rejection('proposal_target',false)
+  if(duplicateJsonKeys(t))return rejection('proposal_duplicate_fields')
+  const structured=k==='schedule'&&exact(p,['kind','title','goal','timing','target'])
+  if(!structured&&!exact(p,proposalFields[k]))return rejection('proposal_fields',Object.keys(p).every(x=>schemaKeys.has(x)))
+  const asText=(key,value)=>text(value)&&Buffer.byteLength(value,'utf8')<=(key==='message'?ROOT_PAYLOAD_BYTES:8000)
+  if(Object.entries(p).some(([key,value])=>key!=='kind'&&!(structured&&['timing','target'].includes(key))&&!asText(key,value)))
+    return rejection('proposal_value')
+  if(structured&&(!p.timing||typeof p.timing!=='object'||Array.isArray(p.timing)||!p.target||typeof p.target!=='object'||Array.isArray(p.target)))
+    return rejection('proposal_value')
+  return null
+}
+const formatRepairNote=(code)=>'\nFORMAT CORRECTION ONLY: the previous complete cognitive response did not match the required JSON envelope ('+code+'). No work was dispatched. Reconsider the same authorized current input and context, and return exactly one of the listed JSON objects, with only its required fields. Do not expand the task, invent missing authority, claim an action occurred, repeat any earlier task, or treat the correction as permission. If essential meaning is unclear ask a concise clarification in the required JSON shape.'
+const configFingerprint=config=>JSON.stringify(Object.keys(config).sort().map(k=>[k,config[k]]))
+
 export function createIndependentRootModel(ctx,{owner,verifyCurrentInput,current}={}){
   if(!owner||typeof verifyCurrentInput!=='function'||typeof current!=='function'||typeof ctx?.get!=='function')return null
   let defaults,llm
@@ -131,11 +192,15 @@ export function createIndependentRootModel(ctx,{owner,verifyCurrentInput,current
       const choice=selected(defaults)
       if(!choice)return result('provider_configuration')
       const prepared=await llm.prepareCall(choice,combined)
-      const config=prepared?.config
-      if(!live()||!same(choice,selected(defaults))||!config||
-        Object.keys(config).some(k=>!['provider','model','reasoningEffort','maxTokens','temperature','stop'].includes(k))||
-        config.provider!==choice.provider||config.model!==choice.model||
-        choice.reasoningEffort!==undefined&&config.reasoningEffort!==choice.reasoningEffort||typeof prepared.stream!=='function')return result('unknown')
+      const validPrepared=p=>{
+        const c=p?.config
+        return live()&&same(choice,selected(defaults))&&!!c&&
+          Object.keys(c).every(k=>['provider','model','reasoningEffort','maxTokens','temperature','stop'].includes(k))&&
+          c.provider===choice.provider&&c.model===choice.model&&
+          (choice.reasoningEffort===undefined||c.reasoningEffort===choice.reasoningEffort)&&typeof p.stream==='function'
+      }
+      if(!validPrepared(prepared))return result('unknown')
+      const config=prepared.config
       let system=ROOT_SYSTEM
       const snapshot=JSON.parse(payload),capabilities=snapshot.capabilities
       if(snapshot.parallelTasks?.length)system+='\nThe Host has already selected independent DSH tasks shown in parallelTasks. Targets p1, p2, etc. are transient exact local aliases, NOT authority or public identifiers. For an explicitly distinct additional objective use independent, not an amendment. If the user explicitly stops one named active parallel task, propose {"kind":"stop_parallel","target":"p1"}. To continue compatible work on an explicitly identified active/completed parallel task, propose {"kind":"continue_parallel","target":"p1","goal":"complete compatible follow-up"}; to revise an explicitly identified active parallel task propose {"kind":"revise_parallel","target":"p1","goal":"replacement or amended objective"}. Only choose an actual listed alias and exact compatible state. Unknown or stopped tasks are not authority for continuation or replay. When several active tasks (including the selected primary) could match Stop/continue/revise, clarify which; do not stop all, choose arbitrarily, or treat the latest task as the only one. For the unambiguously identified primary task retain the base selected-task shapes. Direct questions and unrelated conversation need neither amendment nor Stop. The Host independently checks exact selected current task and permission.'
@@ -153,44 +218,69 @@ export function createIndependentRootModel(ctx,{owner,verifyCurrentInput,current
         if(typeof section==='string'&&section)system+='\n'+section
       }
       if(!live())return result('unknown')
+      if(system!==ROOT_SYSTEM)system+='\nReturn only one of the JSON shapes applicable to the current capabilities and selected task context above. Natural language replies and clarifications go inside the message field; not alongside the JSON. Do not add action, target, provider or permission fields not specified by the chosen shape.'
       let meter=null;try{meter=ctx.get('tokenMeter')}catch{}
       const fitted=fitRootContext(payload,system,prepared,meter)
       if(fitted===null)return result('context_window')
-      const blocks=new Map();let ended=false
-      failureStage='provider_stream_failed'
-      for await(const chunk of prepared.stream({...config,system:fitted.system,
-        messages:[{role:'user',content:[{type:'text',text:fitted.payload}]}],tools:[],signal:combined})){
-        if(!live()||ended){local.abort();return result('unknown')}
-        const type=chunk?.type
-        if(type==='finish'){
-          if(chunk.reason?.kind!=='stop'){
-            const failure=chunk.reason?.kind==='error'?fixedProviderFailure(chunk.reason.failure?.code,'provider_stream_failed'):
-              chunk.reason?.kind==='max-tokens'?'provider_output_cap':'unknown'
-            local.abort();return result(failure)
+
+      async function read(prepared,fitted){
+        const blocks=new Map();let ended=false
+        failureStage='provider_stream_failed'
+        for await(const chunk of prepared.stream({...prepared.config,system:fitted.system,
+          messages:[{role:'user',content:[{type:'text',text:fitted.payload}]}],tools:[],signal:combined})){
+          if(!live()||ended){local.abort();return result('unknown')}
+          const type=chunk?.type
+          if(type==='finish'){
+            if(chunk.reason?.kind!=='stop'){
+              const failure=chunk.reason?.kind==='error'?fixedProviderFailure(chunk.reason.failure?.code,'provider_stream_failed'):
+                chunk.reason?.kind==='max-tokens'?'provider_output_cap':'unknown'
+              local.abort();return result(failure)
+            }
+            ended=true;continue
           }
-          ended=true;continue
+          if(type==='usage'||type==='reasoning-delta')continue  // no reasoning/usage forwarded
+          if(!Number.isSafeInteger(chunk.index)||chunk.index<0){local.abort();return result('unknown')}
+          if(type==='block-start'){
+            if(!['text','reasoning'].includes(chunk.blockType)||blocks.has(chunk.index)){local.abort();return result('unknown')}
+            blocks.set(chunk.index,{type:chunk.blockType,text:'',done:false})
+          }else if(type==='text-delta'){
+            const b=blocks.get(chunk.index)??{type:'text',text:'',done:false}
+            if(b.type!=='text'||b.done||typeof chunk.text!=='string'){local.abort();return result('unknown')}
+            b.text+=chunk.text;blocks.set(chunk.index,b)
+          }else if(type==='block-end'){
+            const b=blocks.get(chunk.index)??{type:chunk.block?.type,text:'',done:false}
+            if(b.done||b.type!==chunk.block?.type||!['text','reasoning'].includes(b.type)||
+               b.type==='text'&&typeof chunk.block.text!=='string'){local.abort();return result('unknown')}
+            if(b.type==='text')b.text=chunk.block.text
+            b.done=true;blocks.set(chunk.index,b)
+          }else {local.abort();return result('unknown')}  // no tool calls or nontext output
+          // Bound only the local response envelope; no maxTokens is supplied.
+          if([...blocks.values()].reduce((n,b)=>n+Buffer.byteLength(b.text,'utf8'),0)>ROOT_PAYLOAD_BYTES){local.abort();return result('unknown')}
         }
-        if(type==='usage'||type==='reasoning-delta')continue  // no reasoning/usage forwarded
-        if(!Number.isSafeInteger(chunk.index)||chunk.index<0){local.abort();return result('unknown')}
-        if(type==='block-start'){
-          if(!['text','reasoning'].includes(chunk.blockType)||blocks.has(chunk.index)){local.abort();return result('unknown')}
-          blocks.set(chunk.index,{type:chunk.blockType,text:'',done:false})
-        }else if(type==='text-delta'){
-          const b=blocks.get(chunk.index)??{type:'text',text:'',done:false}
-          if(b.type!=='text'||b.done||typeof chunk.text!=='string'){local.abort();return result('unknown')}
-          b.text+=chunk.text;blocks.set(chunk.index,b)
-        }else if(type==='block-end'){
-          const b=blocks.get(chunk.index)??{type:chunk.block?.type,text:'',done:false}
-          if(b.done||b.type!==chunk.block?.type||!['text','reasoning'].includes(b.type)||
-             b.type==='text'&&typeof chunk.block.text!=='string'){local.abort();return result('unknown')}
-          if(b.type==='text')b.text=chunk.block.text
-          b.done=true;blocks.set(chunk.index,b)
-        }else {local.abort();return result('unknown')}  // no tool calls or nontext output
-        // Bound only the local response envelope; no maxTokens is supplied.
-        if([...blocks.values()].reduce((n,b)=>n+Buffer.byteLength(b.text,'utf8'),0)>ROOT_PAYLOAD_BYTES){local.abort();return result('unknown')}
+        const reply=exactModelEnvelope([...blocks.values()].filter(b=>b.type==='text').map(b=>b.text).join('').trim())
+        return ended&&live()&&reply?result('completed',{text:reply}):result(ended&&live()?'provider_empty':'unknown')
       }
-      const reply=exactModelEnvelope([...blocks.values()].filter(b=>b.type==='text').map(b=>b.text).join('').trim())
-      return ended&&live()&&reply?result('completed',{text:reply}):result(ended&&live()?'provider_empty':'unknown')
+      const first=await read(prepared,fitted)
+      if(first.status!=='completed'||!live())return first.status==='completed'?result('unknown'):first
+      const rejected=rootProposalFormat(first.text,snapshot)
+      if(!rejected)return first
+      if(!rejected.repairable)return result(rejected.status)
+      // ONLY a positively completed, malformed, never-dispatched proposal
+      // gets one correction. No transport/provider/authority retry; no
+      // original malformed output is sent back to the model. Same current
+      // original provider/model and complete authorized input, fresh official
+      // prepared generation (which is single-use), no tools or Session.
+      if(!live()||!same(choice,selected(defaults)))return result('unknown')
+      failureStage='provider_prepare_failed'
+      const next=await llm.prepareCall(choice,combined)
+      if(!validPrepared(next)||configFingerprint(next.config)!==configFingerprint(config))return result('unknown')
+      const correction=fitRootContext(fitted.payload,system+formatRepairNote(rejected.status),next,meter)
+      if(correction===null)return result('proposal_repair_context_window')
+      const repaired=await read(next,correction)
+      if(repaired.status!=='completed'||!live())return repaired.status==='completed'?result('unknown'):repaired
+      const finalRejection=rootProposalFormat(repaired.text,snapshot)
+      return finalRejection?result(finalRejection.status):repaired
+
     }catch(error){return result(live()?fixedProviderFailure(error?.code,failureStage):'unknown')}
     finally{local.abort();active.delete(local)}
   }

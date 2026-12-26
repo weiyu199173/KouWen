@@ -154,10 +154,26 @@ class RestartUnknownRoot(RootCapabilityHost):
         self.m.run=lambda *_:{"kind":"root-model-text","status":"completed","text":"fictional malformed response"}
         self.assertTrue(self.h.command({"kind":"text","text":"fictional query"}));self.finish()
         snap=self.h.snapshot(native=True)
-        self.assertEqual(snap["independentRootDiagnostic"],"model_invalid_proposal")
+        self.assertEqual(snap["independentRootDiagnostic"],"model_proposal_json")
         self.assertNotIn("fictional malformed",str(snap["detail"]))
         self.m.run=lambda *_:{"kind":"root-model-text","status":"provider_rate_limit"}
         self.assertTrue(self.h.command({"kind":"text","text":"different fictional question"}));self.finish()
         snap=self.h.snapshot(native=True)
         self.assertEqual(snap["independentRootDiagnostic"],"model_provider_rate_limit")
         self.assertIn("请求过多",snap["detail"])
+    def test_signed_format_and_actual_local_scope_failures_are_distinct(self):
+        cases=[
+            ({"kind":"root-model-text","status":"proposal_duplicate_fields"},"model_proposal_duplicate_fields","出现了冲突"),
+            ({"kind":"root-model-text","status":"proposal_fields"},"model_proposal_fields","完整的执行目标"),
+            ({"kind":"root-model-text","status":"completed","text":'{"kind":"continue","goal":"fictional old target"}'},"model_proposal_task_context","不能继续"),
+            ({"kind":"root-model-text","status":"completed","text":'{"kind":"remember","fact":"fictional unknown fact"}'},"model_proposal_memory_literal","没有读写记忆"),
+        ]
+        for response,diagnostic,phrase in cases:
+            self.m.run=lambda *_:response
+            self.assertTrue(self.h.command({"kind":"text","text":"fictional new request"}));self.finish()
+            snap=self.h.snapshot(native=True)
+            self.assertEqual(snap["independentRootDiagnostic"],diagnostic)
+            self.assertIn(phrase,snap["detail"])
+            self.assertNotIn("fictional",snap["detail"])
+            self.assertEqual(self.peers,[]);self.assertEqual(self.visual_calls,[]);self.assertEqual(self.web_calls,[])
+

@@ -41,6 +41,19 @@ _FIELDS = {
     "revise_parallel": {"kind", "target", "goal"},
 }
 
+# Fixed, content-free categories from the original model envelope validator
+# and the authoritative local proposal parser. They are not permission/IDs.
+ROOT_PROPOSAL_FAILURES = frozenset((
+    "proposal_json","proposal_duplicate_fields","proposal_shape","proposal_kind",
+    "proposal_fields","proposal_value","proposal_task_context","proposal_target",
+    "proposal_visual_unavailable","proposal_web_unavailable","proposal_web_query",
+    "proposal_schedule_unavailable","proposal_schedule_value","proposal_memory_literal","proposal_repair_context_window",
+))
+
+
+class _DuplicateField(ValueError):
+    pass
+
 
 def _text(value, *, limit=8000):
     if type(value) is not str or not value.strip() or "\0" in value:
@@ -76,7 +89,7 @@ def _pairs(pairs):
     exact = {}
     for key, value in pairs:
         if key in exact:
-            raise ValueError("duplicate field")
+            raise _DuplicateField("duplicate field")
         exact[key] = value
     return exact
 
@@ -162,66 +175,76 @@ class RootIntent:
 
     def parse(self, answer):
         """Decode the single original model's response, without acting on it."""
+        return self.parse_diagnosed(answer)[0]
+
+    def parse_diagnosed(self, answer):
+        """Return candidate and a fixed failure category, with no raw content."""
         if not _text(answer, limit=ROOT_PAYLOAD_BYTES):
-            return None
+            return None,"proposal_value"
         try:
             data = json.loads(answer, object_pairs_hook=_pairs,
                               parse_constant=_reject_constant)
+        except _DuplicateField:
+            return None,"proposal_duplicate_fields"
         except (ValueError, TypeError, RecursionError):
-            return None
+            return None,"proposal_json"
         if type(data) is not dict or type(data.get("kind")) is not str:
-            return None
+            return None,"proposal_shape"
         kind = data["kind"]
         structured_schedule=kind=="schedule" and set(data)=={"kind","title","goal","timing","target"}
-        if kind not in _FIELDS or (set(data) != _FIELDS[kind] and not structured_schedule):
-            return None
+        if kind not in _FIELDS:
+            return None,"proposal_kind"
+        if set(data) != _FIELDS[kind] and not structured_schedule:
+            return None,"proposal_fields"
         if any(not _text(v, limit=ROOT_PAYLOAD_BYTES if k == "message" else 8000)
                for k, v in data.items() if k != "kind" and not (structured_schedule and k in ("timing","target"))):
-            return None
+            return None,"proposal_value"
         target=data.get("target")
         if kind in ("stop_parallel","continue_parallel","revise_parallel"):
             selected=next((x for x in self.parallel_tasks if x[0]==target),None)
-            if selected is None or selected[2] not in (("active",) if kind in ("stop_parallel","revise_parallel") else ("active","completed")):return None
+            if selected is None or selected[2] not in (("active",) if kind in ("stop_parallel","revise_parallel") else ("active","completed")):return None,"proposal_target"
         if kind in ("continue", "revise", "independent") and not self.share_task:
             # An unknown visual context never supplies old task authority.
             # Only a separate proposed independent objective may proceed to
             # Host authorization and the exact private backend fence check.
-            if not (kind=="independent" and (self.parallel_tasks or self.separate_backend and self.observed_unknown_goal is not None)):return None
+            if not (kind=="independent" and (self.parallel_tasks or self.separate_backend and self.observed_unknown_goal is not None)):return None,"proposal_task_context"
         if kind in ("continue", "revise") and self.task_state in ("paused","not_admitted"):
             # Original task stop/recovery owner must explicitly resolve this
             # before another proposal can continue its previous authority.
-            return None
-        if kind=="web_lookup" and (not self.public_web or data["query"]!=data["query"].strip() or any(ord(c)<32 for c in data["query"])):
-            return None
-        if kind=="visual" and not self.visual:return None
+            return None,"proposal_task_context"
+        if kind=="web_lookup":
+            if not self.public_web:return None,"proposal_web_unavailable"
+            if data["query"]!=data["query"].strip() or any(ord(c)<32 for c in data["query"]):return None,"proposal_web_query"
+        if kind=="visual" and not self.visual:return None,"proposal_visual_unavailable"
         schedule_timing=schedule_target=None
         if kind == "schedule":
-            if self.schedule_clock is None or len(data["title"])>120 or data["title"]!=data["title"].strip():
-                return None
+            if self.schedule_clock is None:return None,"proposal_schedule_unavailable"
+            if len(data["title"])>120 or data["title"]!=data["title"].strip():
+                return None,"proposal_schedule_value"
             if structured_schedule:
                 try:
                     timing=schedule_plan.parse_timing(data["timing"],schedule_plan.utc_ms(self.schedule_clock[0]))
                     target=schedule_plan.target_choice(data["target"])
-                    if target["kind"]=="session" and target["title"] not in self.text:return None
+                    if target["kind"]=="session" and target["title"] not in self.text:return None,"proposal_schedule_value"
                     schedule_timing=json.dumps(timing,ensure_ascii=False,separators=(",",":"))
                     schedule_target=json.dumps(target,ensure_ascii=False,separators=(",",":"))
-                except (ValueError,TypeError,KeyError,UnicodeError,OverflowError):return None
+                except (ValueError,TypeError,KeyError,UnicodeError,OverflowError):return None,"proposal_schedule_value"
             else:
                 when=_schedule_instant(data["at"])
-                if when is None or when<=_schedule_instant(self.schedule_clock[0]):return None
+                if when is None or when<=_schedule_instant(self.schedule_clock[0]):return None,"proposal_schedule_value"
         if kind == "stop_schedule":
-            if self.schedule_clock is None or data["title"] not in self.text or len(data["title"])>120:
-                return None
+            if self.schedule_clock is None:return None,"proposal_schedule_unavailable"
+            if data["title"] not in self.text or len(data["title"])>120:return None,"proposal_schedule_value"
         # Memory values are literal parts of this actual input, never model
         # hallucinated facts or retrieved old/private text. Host still checks
         # explicit memory intent and original CAS/one-match authority before
         # any local read/write/delete, using the existing memory implementation.
         if kind!="web_lookup" and any(data[k] not in self.text for k in ("query", "fact") if k in data):
-            return None
+            return None,"proposal_memory_literal"
         return RootProposal(
             origin=self, kind=kind, message=data.get("message"),
             goal=data.get("goal"), query=data.get("query"), fact=data.get("fact"), title=data.get("title"), at=data.get("at"),schedule_timing=schedule_timing,schedule_target=schedule_target,target=target if kind in ("stop_parallel","continue_parallel","revise_parallel") else None,
-        )
+        ),None
 
 
 @dataclass(frozen=True, slots=True)

@@ -12,7 +12,7 @@ import json
 import threading
 
 from . import delegation,dsh_project,task_history
-from .root_intent import RootIntent,RootProposal,ROOT_HISTORY_BYTES
+from .root_intent import RootIntent,RootProposal,ROOT_HISTORY_BYTES,ROOT_PROPOSAL_FAILURES
 from .session import Assistant,_append_recent_turn
 
 
@@ -830,8 +830,8 @@ class IndependentRootOwner:
     def _blocked_message(self,job,proposal):
         kind=proposal.kind if type(proposal) is RootProposal else None
         unknown=job.intent.observed_unknown_goal is not None
-        if kind is None and unknown and job.intent.separate_backend and self._root_diagnostic=="model_invalid_proposal":
-            return "先前电脑操作的结果尚待核对；本轮任务提议格式未通过核对，没有执行任何新操作。普通交流仍可继续。"
+        if kind is None and self._root_diagnostic=="model_proposal_visual_unavailable" and job.intent.visual_state=="blocked":
+            return "电脑操作能力已配置，但先前操作结果或输入释放尚待核对。本轮没有读取屏幕或执行新操作。普通交流仍可继续。"
         if kind=="visual":
             if self._root_diagnostic=="visual_replay_denied":return "这与先前结果未知的电脑操作相同。请先核对旧结果，我不会自动重放。"
             if self._root_diagnostic=="visual_recovery_changed":return "旧操作结果仍未知；本次物理释放或新权限核对未通过，没有执行新的电脑操作。"
@@ -846,6 +846,21 @@ class IndependentRootOwner:
             "model_unknown":"本轮独立模型没有返回可核实的完整结果，没有派发工作。",
             "model_invalid_receipt":"没有收到可核实的独立模型回执，没有派发工作。",
             "model_invalid_proposal":"模型返回的答复或任务格式未通过核对，没有派发工作。",
+            "model_proposal_json":"这次我没能形成可靠的答复或执行目标，还没有开始新操作。",
+            "model_proposal_duplicate_fields":"这次对任务的理解出现了冲突，还没有开始新操作。",
+            "model_proposal_shape":"这次我没能确定一个完整的回复或任务，还没有开始新操作。",
+            "model_proposal_kind":"这次我没能找到可执行的方式，还没有开始新操作。",
+            "model_proposal_fields":"这次我没有形成完整的执行目标，还没有开始。",
+            "model_proposal_value":"这次我没能确定任务细节，还没有开始新操作。",
+            "model_proposal_visual_unavailable":"目前还不能开始操作电脑，本轮没有查看屏幕或输入。",
+            "model_proposal_web_unavailable":"这次没能开始联网查询。",
+            "model_proposal_web_query":"这次没能确定要查的内容，还没有联网查询。",
+            "model_proposal_schedule_unavailable":"目前还不能创建这个计划。",
+            "model_proposal_schedule_value":"这次还没能确定计划的时间或目标，没有创建计划。",
+            "model_proposal_task_context":"目前不能继续那项任务，我没有重发旧操作。",
+            "model_proposal_target":"这次我没能确认要继续的哪项任务，尚未执行。",
+            "model_proposal_repair_context_window":"这次内容超出了当前模型能处理的范围，还没有执行新任务。",
+            "model_proposal_memory_literal":"这次没能确认你要记住或查询的内容，没有读写记忆。",
             "model_provider_auth":"原官方模型服务未能通过认证，没有派发任务。",
             "model_provider_quota":"原官方模型服务返回实际配额不足，没有派发任务。",
             "model_provider_rate_limit":"原官方模型服务返回请求过多，没有派发任务。",
@@ -869,14 +884,14 @@ class IndependentRootOwner:
                 job.turn.send_admitted=True
             result=self.model.run(job.intent,lambda:self._current(job))
             if type(result) is dict and result.get("kind")=="root-model-text" and result.get("status") in (
-                "completed","unknown","not_admitted","context_window","provider_context_window","provider_output_cap","provider_auth","provider_quota","provider_rate_limit","provider_transport","provider_refusal","provider_configuration","provider_empty","provider_prepare_failed","provider_stream_failed"):
+                "completed","unknown","not_admitted","context_window","provider_context_window","provider_output_cap","provider_auth","provider_quota","provider_rate_limit","provider_transport","provider_refusal","provider_configuration","provider_empty","provider_prepare_failed","provider_stream_failed",*ROOT_PROPOSAL_FAILURES):
                 model_status="model_"+result["status"]
             if type(result) is dict and set(result)=={"kind","status"} and result["kind"]=="root-model-text" and result["status"] in ("context_window","provider_context_window","provider_output_cap"):
                 capacity_issue=result["status"]
             if (type(result) is dict and set(result)=={"kind","status","text"}
                     and result["kind"]=="root-model-text" and result["status"]=="completed"):
-                proposal=job.intent.parse(result["text"])
-                if proposal is None:model_status="model_invalid_proposal"
+                proposal,reason=job.intent.parse_diagnosed(result["text"])
+                if proposal is None:model_status="model_"+reason if reason in ROOT_PROPOSAL_FAILURES else "model_invalid_proposal"
             if job.detached_backend is None and type(proposal) is RootProposal and proposal.kind=="schedule" and self.schedule is not None:
                 schedule_approval=self.schedule.review(job,proposal)
         except Exception:

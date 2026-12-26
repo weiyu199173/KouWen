@@ -193,3 +193,46 @@ test('a genuinely missing user choice gets a concise complete clarification prom
  assert.match(f.calls[0].system,/one focused, natural and self-contained short question/)
  assert.match(f.calls[0].system,/Do not shorten by dropping a necessary question or choice/)
 })
+
+test('one complete malformed cognitive response can be repaired in the same authorized route before any work proposal exists',async()=>{
+ let call=0
+ const raw='fictional malformed output never re-disclosed'
+ const f=fixture({chunks:async function*(){const response=call++===0?raw:'{"kind":"visual","goal":"fictional requested operation"}';yield {type:'text-delta',index:0,text:response};yield {type:'finish',reason:{kind:'stop'}}}})
+ f.input.payload.capabilities={visual:true,publicWeb:false}
+ const r=await f.adapter.run(f.owner,f.input,f.ac.signal)
+ assert.deepEqual(r,{kind:'root-model-text',status:'completed',text:'{"kind":"visual","goal":"fictional requested operation"}'})
+ assert.equal(f.calls.length,2);assert.equal(f.prepare.length,2);assert.deepEqual(f.prepare[0],f.prepare[1])
+ for(const q of f.calls){assert.equal(q.sessionId,undefined);assert.deepEqual(q.tools,[]);assert.deepEqual(JSON.parse(q.messages[0].content[0].text),f.input.payload);assert.ok(!q.system.includes(raw))}
+ assert.match(f.calls[1].system,/no work was dispatched/i)
+ assert.equal((await f.adapter.run(f.owner,f.input,f.ac.signal)).status,'not_admitted')
+})
+
+test('strict shape normalization and at most one correction, no raw diagnostics or forbidden authority repair',async()=>{
+ const cases=[
+  ['{"kind":"visual","goal":"fictional goal","message":"surplus"}','proposal_fields',2],
+  ['{"kind":"desktop","goal":"fictional goal"}','proposal_kind',2],
+  [String.raw`{"kind":"visual","goal":"first","go\u0061l":"second"}`,'proposal_duplicate_fields',2],
+  ['{"kind":"visual","goal":null}','proposal_value',2],
+  ['{"kind":"visual","goal":"fictional goal","credential":"fictional secret"}','proposal_fields',1],
+  ['{"kind":"execute","tool":"fictional tool"}','proposal_kind',1],
+  ['{"kind":"continue","goal":"fictional prior"}','proposal_task_context',1],
+  ['{"kind":"continue_parallel","target":"p9","goal":"fictional"}','proposal_target',1],
+ ]
+ for(const [raw,status,calls] of cases){
+  const f=fixture({chunks:async function*(){yield {type:'text-delta',index:0,text:raw};yield {type:'finish',reason:{kind:'stop'}}}})
+  f.input.payload.capabilities={visual:true,publicWeb:false}
+  const outcome=await f.adapter.run(f.owner,f.input,f.ac.signal)
+  assert.deepEqual(outcome,{kind:'root-model-text',status});assert.equal(f.calls.length,calls,raw);assert.equal(f.prepare.length,calls)
+  if(calls===2)assert.ok(!f.calls[1].system.includes(raw))
+ }
+ const denied=fixture({chunks:async function*(){yield {type:'text-delta',index:0,text:'{"kind":"visual","goal":"fictional unauthorized"}'};yield {type:'finish',reason:{kind:'stop'}}}})
+ assert.equal((await denied.adapter.run(denied.owner,denied.input,denied.ac.signal)).status,'proposal_visual_unavailable')
+ assert.equal(denied.calls.length,1)
+})
+test('a route change or current owner retirement cannot turn a malformed response into another request',async()=>{
+ let prepares=0
+ const f=fixture({prepareHook:change=>{if(++prepares===2)change()},chunks:async function*(){yield {type:'text-delta',index:0,text:'fictional malformed'};yield {type:'finish',reason:{kind:'stop'}}}})
+ assert.equal((await f.adapter.run(f.owner,f.input,f.ac.signal)).status,'unknown');assert.equal(f.prepare.length,2);assert.equal(f.calls.length,1)
+ const x=fixture({chunks:async function*(retire){yield {type:'text-delta',index:0,text:'fictional malformed'};yield {type:'finish',reason:{kind:'stop'}};retire()}})
+ assert.equal((await x.adapter.run(x.owner,x.input,x.ac.signal)).status,'unknown');assert.equal(x.prepare.length,1);assert.equal(x.calls.length,1)
+})
