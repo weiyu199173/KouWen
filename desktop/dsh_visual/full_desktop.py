@@ -9,8 +9,9 @@ recipient and local protection policy are mandatory before any frame transfer.
 from dataclasses import dataclass
 import threading
 import time
+import secrets
 
-from desktop.assistant import delegation, visual_progress
+from desktop.assistant import delegation, visual_progress, task_history
 from desktop.native.linux_qa_pointer_release import QAPointerRelease
 from .freefall_native import NativeEffect, NativeRelease, NativeUnavailable
 
@@ -49,6 +50,21 @@ ADMISSION_MESSAGES={
     'worker_unavailable':'本机桌面操作服务未能启动，没有操作电脑。',
     'portal_unconfirmed':'系统屏幕或键鼠授权未完成或未核实，没有继续操作电脑。',
     'grant_unconfirmed':'电脑授权或任务绑定未能核实，没有继续操作电脑。',
+    'native_proposal_invalid':'本次操作提议未通过本机核对。',
+    'native_before_review':'原生桌面服务未能核对本次操作，没有发送键鼠输入。',
+    'review_frame_unavailable':'没有核实用于本次操作的最新画面。',
+    'policy_epoch_changed':'桌面保护范围或焦点已变化，未发送本次操作。',
+    'protected_or_invalid_target':'目标在保护范围内，或坐标、按键格式未通过核对，没有发送本次操作。',
+    'review_target_changed':'操作目标的画面已变化，没有发送本次操作。',
+    'local_review_denied':'本机操作权限未通过最后的核对。',
+    'local_review_failed':'本机未能完成操作目标核对。',
+    'root_review_denied':'当前任务、桌面授权或键鼠焦点未通过核对。',
+    'native_before_write_gate':'画面或原生桌面状态在操作前已变化，没有发送本次操作。',
+    'receipt_reserve_denied':'本机未能建立操作回执，没有发送本次操作。',
+    'receipt_gate_denied':'本机操作回执未通过当前任务核对，没有发送本次操作。',
+    'owner_ack_denied':'任务最后的授权确认未通过，没有发送本次操作。',
+    'native_before_write':'原生桌面服务确认此次没有发送键鼠输入。',
+    'native_channel_failed':'本机桌面操作连接中断，未确认开始本次操作。',
 }
 def admission_message(reason):
     return ADMISSION_MESSAGES.get(reason,'') if type(reason) is str else ''
@@ -72,7 +88,7 @@ class NativeDesktopCapability:
     model-controlled permission. The configured model must not accept raw
     unredacted frame or arbitrary commands.
     """
-    def __init__(self,app,*,worker_factory,policy_factory,confirm_once,ask_factory,review_action,configured,release_guard):
+    def __init__(self,app,*,worker_factory,policy_factory,confirm_once,ask_factory,review_action,configured,release_guard,track_lease=False):
         if type(release_guard) is not QAPointerRelease or not all(callable(x) for x in (worker_factory,policy_factory,confirm_once,ask_factory,review_action,configured)):
             raise ValueError('trusted desktop capability setup required')
         self._app=app;self._factory=worker_factory;self._policy_factory=policy_factory
@@ -82,6 +98,9 @@ class NativeDesktopCapability:
         self._lock=threading.Lock();self._inflight=False;self._retired=False
         self._permission=False;self._release_guard=release_guard;self._release_identity=None
         self._release_lock=threading.Lock();self._release_result=None;self._lease_watch=None
+        if type(track_lease) is not bool:raise ValueError("exact lease tracking mode")
+        self._track_lease=track_lease;self._lease_nonce=None;self._lease_bindings=[]
+        self._retained_task=None
         self._setup={'stage':'idle','reason':'none','protocol':0}
 
     def setup_diagnostic(self):return dict(self._setup)
@@ -92,14 +111,31 @@ class NativeDesktopCapability:
         return (not self._closed.is_set() and not self._retired and _yes(self._configured)
             and (self._release_guard.absent() if self._release_identity is None else self._release_guard.current(self._release_identity)))
 
-    def recovery_available(self):
-        # Only a fresh capability without inherited permission. The native
-        # per-login write-ahead release marker must be absent; known task
-        # release alone is not physical seat release.
+    def recovery_available(self,recovery=None):
+        # A retained permission is reusable ONLY by the exact original live
+        # native object whose actual worker unbound that old known task.
+        binding=getattr(recovery,'lease',None)
         with self._lock:
+            if binding is not None and binding.state=='retained':
+                return (self._track_lease and self.available() and self._permission and not self._inflight
+                    and self._drained.is_set() and self._retained_task==recovery.task
+                    and binding in self._lease_bindings and binding.lease_id==self._lease_nonce
+                    and self._worker is not None and self._worker.alive() and self._worker._task is None
+                    and self._policy is not None and not _yes(self._policy.withdrawn)
+                    and self._release_identity is not None and self._release_guard.current(self._release_identity))
+            # A fresh permission never inherits an unknown physical grant.
             return (self.available() and self._release_identity is None
                 and self._worker is None and self._policy is None and not self._permission
                 and not self._inflight and self._drained.is_set() and self._release_guard.absent())
+
+    def reopen_available(self):
+        # A later explicit task may build a fresh native object only after
+        # actual positive closure of this exact former grant. Not an auto-open.
+        with self._lock:
+            return (self._retired and self._release_result is True and self._drained.is_set()
+                and not self._inflight and not self._permission and self._worker is None
+                and self._policy is None and self._release_identity is None
+                and self._release_guard.absent() and _yes(self._configured))
 
     def permission_active(self):
         # This is only the local grant's current state; never a model request or
@@ -147,8 +183,20 @@ class NativeDesktopCapability:
             except Exception:policy_known=False
             known=result.known and policy_known
             if self._release_identity is not None:
+                # Save the same actual lease closure *before* clearing the
+                # exact marker. A missing write cannot open another seat.
+                # Only real worker/policy close already confirmed above and
+                # the original marker identity may establish this fact.
+                known=known and self._release_guard.current(self._release_identity)
+                if known and self._track_lease and self._lease_bindings:
+                    known=False
+                    for _ in range(3):  # retry local idempotent metadata ONLY
+                        if task_history.record_visual_lease_release(self._app,tuple(self._lease_bindings),self._lease_nonce):
+                            known=True;break
+                        time.sleep(.05)
                 known=known and self._release_guard.clear_owned(self._release_identity)
                 if known:self._release_identity=None
+            self._retained_task=None
             self._release_result=known;self._drained.set()
             return known
 
@@ -160,8 +208,11 @@ class NativeDesktopCapability:
             return result('awaiting_permissions',True)
         with self._lock:
             if self._inflight:return result('awaiting_permissions')
-            self._inflight=True;self._drained.clear()
+            self._inflight=True;self._drained.clear();self._retained_task=None
         receipts=[];record=None;watch_done=threading.Event();thread=None;worker=None;policy=None;ask=None
+        # A repeated pre-write obstacle is a reason to stop, not to keep
+        # charging for unchanged proposals. This is not a task/action quota.
+        reobserved=set()
         status='unverified';changed=False;done=False;summary='';uncertain=False;task_known=False;retained=False;bound=False;admission_stage='helper_check';admission_reason=''
         def live():return not stop.is_set() and not self._closed.is_set() and not self._retired and _yes(self._configured)
         def current():return live() and (self._release_identity is None or self._release_guard.current(self._release_identity)) and delegation.current(app,task)
@@ -223,6 +274,7 @@ class NativeDesktopCapability:
                 # Acquire the same per-login physical-seat marker used by the
                 # existing selected-window path, before the native grant.
                 self._release_identity=self._release_guard.create()
+                self._lease_nonce=secrets.token_hex(16)
                 worker.open_authorized()
                 if not current() or policy.withdrawn():raise NativeUnavailable('desktop permission withdrawn')
                 self._permission=True
@@ -242,6 +294,7 @@ class NativeDesktopCapability:
             if not callable(ask):raise NativeUnavailable('root visual provider unavailable')
             after=0;previous=None;history=[];prior_pixels=None
             while current() and not withdrawn() and not policy.withdrawn():
+                self._setup_note('observe',self._setup['reason'] if reobserved else 'none')
                 pre=policy.sample()
                 frame=worker.observe(max(after,pre.epoch_started_ns))
                 # Both local policy witnesses bracket the actual SOURCE PTS;
@@ -259,6 +312,7 @@ class NativeDesktopCapability:
                     changed=changed or protected!=prior_pixels
                 stage='waiting_after_observation' if previous is not None else 'waiting_model'
                 if not record(stage,live=True) or not publish(stage):raise NativeUnavailable('root visual owner retired')
+                self._setup_note(stage,self._setup['reason'] if reobserved else 'none')
                 if not current() or withdrawn() or policy.withdrawn():raise NativeUnavailable('desktop permission retired')
                 # `ask` is the actual authorized existing root provider. It
                 # receives only protected bytes and relative frame facts; no
@@ -283,18 +337,48 @@ class NativeDesktopCapability:
                 elif question.previous!='none':raise NativeUnavailable('no previous native submission')
                 if question.kind!='action':
                     if question.command:raise NativeUnavailable('terminal visual answer contains input')
-                    done=question.kind=='done';summary=question.summary;status='needs_user_verification' if done and receipts else 'observed' if done else 'needs_user';break
+                    done=question.kind=='done';summary=question.summary;status='needs_user_verification' if done and 'submitted' in receipts else 'observed' if done else 'needs_user';break
                 if not question.command or not record('reviewing',live=True) or not publish('reviewing'):
                     raise NativeUnavailable('native review withdrawn')
+                self._setup_note('reviewing')
+                review_reason='none'
                 def review(old,new,command):
-                    return (current() and not withdrawn() and not policy.withdrawn()
-                        and policy.admit(old,new,command,post) is True
-                        and self._review(app,task,command,post,current) is True and current())
+                    nonlocal review_reason
+                    if not current() or withdrawn() or policy.withdrawn():
+                        review_reason='owner_changed';return False
+                    if policy.admit(old,new,command,post) is not True:
+                        code=getattr(policy,'review_reason',lambda:'local_review_denied')()
+                        review_reason=code if code in ('owner_changed','review_frame_unavailable','policy_epoch_changed',
+                            'protected_or_invalid_target','review_target_changed') else 'local_review_denied'
+                        return False
+                    if self._review(app,task,command,post,current) is not True:
+                        review_reason='root_review_denied';return False
+                    if not current():review_reason='owner_changed';return False
+                    return True
                 effect=worker.action(frame,question.command,review=review,current=lambda:current() and not withdrawn() and not policy.withdrawn(),effect_gate=fence)
                 if type(effect) is not NativeEffect:raise NativeUnavailable('unknown native receipt')
                 receipts.append(effect.state)
                 if effect.state!='submitted':
-                    uncertain=effect.state=='unknown';status='input_outcome_unknown' if uncertain else 'stale_review';break
+                    uncertain=effect.state=='unknown'
+                    status='input_outcome_unknown' if uncertain else 'stale_review'
+                    if not uncertain:
+                        cause=review_reason if effect.reason=='local_review_denied' and review_reason!='none' else effect.reason
+                        cause=cause if admission_message(cause) else 'native_before_review'
+                        # An exact negative pre-write result is NOT a possibly
+                        # submitted operation. Discard the proposal and ask the
+                        # same authorized model on a new actual producer frame.
+                        # No old command is stored or reissued; no unknown or
+                        # permission denial can enter this branch.
+                        if (cause in ('policy_epoch_changed','review_target_changed','native_before_write_gate')
+                                and cause not in reobserved and effect.review_pts_ns>=frame.pts_ns
+                                and current() and not withdrawn() and not policy.withdrawn() and worker.alive()):
+                            reobserved.add(cause);after=effect.review_pts_ns
+                            self._setup_note('reobserving',cause)
+                            continue
+                        admission_reason=cause
+                        self._setup_note('action_not_sent',cause)
+                    break
+                reobserved.clear()
                 if not record('reading_back',live=True) or not publish('reading_back'):raise NativeUnavailable('readback owner retired')
                 after=effect.after_pts_ns;previous=effect;prior_pixels=protected
                 history.append({'state':'submitted','command':question.command})
@@ -323,6 +407,15 @@ class NativeDesktopCapability:
                     reset=getattr(ask,'reset',None)
                     if callable(reset):reset()
                 except Exception:task_known=False
+            if (task_known and retained and not uncertain and not stop.is_set() and not self._closed.is_set()
+                    and self._track_lease):
+                binding=task_history.bind_visual_retained(app,task,self._lease_nonce)
+                if binding is None:
+                    # Without exact original durable task binding, retain no
+                    # permission that could later trap an unknown task.
+                    retained=False
+                else:
+                    self._lease_bindings.append(binding);self._retained_task=task
             if not task_known or not retained or uncertain or stop.is_set() or self._closed.is_set() or policy is not None and _yes(policy.withdrawn) or worker is not None and not worker.alive():
                 if worker is not None or self._worker is not None or self._policy is not None:
                     task_known=self._release_permission() and not uncertain
@@ -337,7 +430,7 @@ class NativeDesktopCapability:
 
 
 def build_native_full_desktop(app, *, executable, sha256, ask_factory, review_action,
-                              confirm_once, show_policy_code, configured, excluded=()):
+                              confirm_once, show_policy_code, configured, excluded=(),track_lease=False):
     """Real Linux/GNOME setup for the trusted original native launcher only.
 
     `confirm_once` is the product's actual local whole-desktop/recipient UI.
@@ -353,4 +446,4 @@ def build_native_full_desktop(app, *, executable, sha256, ask_factory, review_ac
     return NativeDesktopCapability(app,worker_factory=lambda:NativeFreefallWorker(executable,sha256),
         policy_factory=lambda:GnomeDesktopProtection(address,show_policy_code,excluded=excluded),
         confirm_once=confirm_once,ask_factory=ask_factory,review_action=review_action,
-        configured=configured,release_guard=QAPointerRelease(runtime))
+        configured=configured,release_guard=QAPointerRelease(runtime),track_lease=track_lease)

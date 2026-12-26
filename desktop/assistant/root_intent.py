@@ -22,7 +22,7 @@ ROOT_FRAME_BYTES = 32 * 1024 * 1024
 ROOT_HISTORY_BYTES = ROOT_PAYLOAD_BYTES - 128 * 1024
 
 _INPUT_ID = re.compile(r"[0-9a-f]{24,64}")
-_TASK_STATES = frozenset(("active", "completed", "paused"))
+_TASK_STATES = frozenset(("active", "completed", "paused", "not_admitted"))
 _MESSAGES = frozenset(("reply", "clarify", "stop_candidate"))
 _GOALS = frozenset(("delegate", "continue", "revise", "independent"))
 _FIELDS = {
@@ -172,7 +172,7 @@ class RootIntent:
             # Only a separate proposed independent objective may proceed to
             # Host authorization and the exact private backend fence check.
             if not (kind=="independent" and self.separate_backend and self.observed_unknown_goal is not None):return None
-        if kind in ("continue", "revise") and self.task_state == "paused":
+        if kind in ("continue", "revise") and self.task_state in ("paused","not_admitted"):
             # Original task stop/recovery owner must explicitly resolve this
             # before another proposal can continue its previous authority.
             return None

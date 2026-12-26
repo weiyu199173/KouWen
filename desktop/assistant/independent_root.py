@@ -144,6 +144,18 @@ class IndependentRootOwner:
     def _physical_fence(self):
         return task_history.visual_fence(self.profile,self.project)
 
+    def _visual_recovery_current(self,candidate):
+        # The production wrapper verifies the exact retained/released native
+        # binding; the older selected-window candidate can only check a fresh
+        # seat and can never admit a retained binding.
+        from desktop.dsh_visual.official_desktop_vision import OfficialNativeDesktopCapability
+        release=getattr(self.visual,"recovery_available",None)
+        if not callable(release):return False
+        if type(self.visual) is OfficialNativeDesktopCapability:
+            return release(candidate) is True
+        if candidate.lease is not None or candidate.legacy_review is not None:return False
+        return release() is True
+
     def _visual_selection(self,fence):
         # A configured computer capability and an old unknown result are
         # different facts. Only an exact released old receipt plus a fresh
@@ -151,11 +163,10 @@ class IndependentRootOwner:
         if self.visual is None:return False,None,None
         try:
             if fence is None:return self.visual.available() is True,None,None
-            release=getattr(self.visual,"recovery_available",None)
-            if type(fence) is tuple and callable(release) and release() is True:
+            if type(fence) is tuple:
                 candidate=task_history.visual_recovery_candidate(self.profile,self.project)
                 if candidate is not None and (candidate.task.task_id,candidate.task.revision,
-                        candidate.task.project,candidate.task.project_stamp)==fence:
+                        candidate.task.project,candidate.task.project_stamp)==fence and self._visual_recovery_current(candidate):
                     return True,"recoverable",candidate
         except Exception:pass
         return False,"blocked",None
@@ -188,11 +199,22 @@ class IndependentRootOwner:
         # Native policy separately fences protected pixels and focus.
         # Risky or uncertain operations must ask the user before input.
         from desktop.dsh_visual.desktop_policy import DesktopPolicySample
+        import re
+        # This trusted callback is invoked only AFTER the actual native
+        # policy.admit checked the current source, epoch, exact target and
+        # mask/path pixels. A coordinate-only pointer can act on an unmasked
+        # target while the keyboard is still in our masked input window.
+        # Never expand this exception to a key, clipboard or typed input.
+        parts=command.split() if type(command) is str else []
+        number_count=({"move":2,"click":2,"rightclick":2,"right_click":2,"double":2,"scroll":4,"drag":4}
+                      .get(parts[0],0) if parts else 0)
+        pointer_only=(number_count>0 and len(parts)==number_count+1 and
+                      all(re.fullmatch(r"-?[0-9]+",p) for p in parts[1:]))
         with self.host.lock:
             w=self.work
             return (app is self.profile and w is not None and w.task is task and w.kind=="visual"
                     and w.proposal.origin is w.job.intent and w.proposal.kind=="visual"
-                    and type(policy) is DesktopPolicySample and not policy.focus_masked
+                    and type(policy) is DesktopPolicySample and (not policy.focus_masked or pointer_only)
                     and self.desktop_permission_state()["operation_active"] is True
                     and self._work_current_locked(w) and current() is True)
 
@@ -226,7 +248,7 @@ class IndependentRootOwner:
         if t is None:return True
         actual=(h._task_matches(t) and not h._dsh_paused or
                 self.work is not None and self.work.task is t and self.work.status!="unknown" and not self.work.revoked)
-        return actual and delegation.text_current(self.profile,t) and (job.intent.task_state!="completed" or self._known_previous(t))
+        return actual and delegation.text_current(self.profile,t) and (job.intent.task_state not in ("completed","not_admitted") or self._known_previous(t))
 
     def _current_locked(self,job):
         h=self.host
@@ -263,7 +285,9 @@ class IndependentRootOwner:
                              self.work is not None and self.work.task is previous and self.work.status!="unknown" and not self.work.revoked)
                         and delegation.text_current_in(self.profile,db,previous)):
                     selected=previous
-                    state="completed" if self._known_previous(previous) else "active"
+                    state=("not_admitted" if self.work is not None and self.work.task is previous and self.work.kind=="visual"
+                           and self.work.status=="not_admitted" and self.work.released else
+                           "completed" if self._known_previous(previous) else "active")
                 elif self.share_task and self._unknown_previous(previous) and (previous is not self._historical_unknown or
                         task_history.unresolved_previous(self.profile,self.project)==previous):
                     # A truthful historical observation, never a current
@@ -349,7 +373,7 @@ class IndependentRootOwner:
             if (job.intent.task is not previous or previous is None or job.intent.task_state!="completed"
                     or not h._task_matches(previous) or backend is not previous.backend_only):return False
         elif kind in ("delegate","independent"):
-            if previous is not None and (job.intent.task is not previous or job.intent.task_state!="completed"):
+            if previous is not None and (job.intent.task is not previous or job.intent.task_state not in ("completed","not_admitted")):
                 # Only a completely new ordinary backend after the exact
                 # unknown native visual receipt, never continue/revise/reuse.
                 if (not backend or previous.backend_only or not self._unknown_previous(previous)
@@ -429,7 +453,7 @@ class IndependentRootOwner:
             else:
                 task=delegation.start_recovered_visual(self.profile,self.project,goal,source=source,
                     expected_stamp=job.stamp,expected_chat_epoch=job.epoch,recovery=recovery,
-                    release_current=self.visual.recovery_available,can_tick=self._liveness,user_text=job.intent.text)
+                    release_current=lambda:self._visual_recovery_current(recovery),can_tick=self._liveness,user_text=job.intent.text)
                 # Only the new exact transaction has retired the old selected
                 # execution slot. Its immutable historical receipt is NOT
                 # changed or claimed successful.
@@ -511,7 +535,7 @@ class IndependentRootOwner:
 
     def _perform_work(self,w):
         from .official_root_model import RootWebReceipt
-        h=self.host;status="unknown";evidence={};detail="本次未核实结果，不会自动重试。";released=False;setup_feedback=''
+        h=self.host;status="unknown";evidence={};detail="本次未核实结果，不会自动重试。";released=False;setup_feedback='';native_release_hint=''
         try:
             if self._work_current(w) and w.kind=="web":
                 r=self.web.web_lookup(w.job.intent,w.proposal,w.task,lambda:self._work_current(w))
@@ -534,18 +558,44 @@ class IndependentRootOwner:
                 r=self.visual.run(self.profile,w.task,w.stop,progress=lambda stage,value=None:self._progress(w,stage,value),**options)
                 if type(r) is DesktopVisualResult and (r.task_id,r.revision)==(w.task.task_id,w.task.revision):
                     released=r.task_released is True and r.uncertain_input is False
-                    if not r.receipts and not r.model_done and not r.uncertain_input:
+                    known_refusal=(type(r.receipts) is tuple and bool(r.receipts) and all(x=="not_sent" for x in r.receipts))
+                    if (not r.receipts or known_refusal) and not r.model_done and not r.uncertain_input:
                         setup_feedback=admission_message(r.admission_reason)
                     evidence=dict(cleanup_known=released,permission_retained=r.permission_retained is True,
                         uncertain_input=r.uncertain_input is True,readback_changed=r.readback_changed is True,model_done=r.model_done is True)
-                    if released and r.status=="needs_user_verification" and r.readback_changed and r.model_done:
+                    if released:
+                        if r.permission_retained:
+                            # Historical Task-unbind is not a current seat
+                            # release. Current permission is a separate fact.
+                            native_release_hint=("当前桌面授权仍开启。" if self.desktop_permission_state()["permission_active"] else
+                                "本次任务资源已退出，桌面授权当前状态需另核对。")
+                        else:native_release_hint="本机输入资源已确认释放。"
+                    if (released and r.status=="stale_review" and known_refusal and
+                            r.readback_changed is False and r.model_done is False):
+                        from . import visual_progress
+                        # A synthetic empty/missing ledger is not evidence.
+                        # Recheck again in the same transaction that writes
+                        # the actual terminal capability observation.
+                        with delegation._db(self.profile) as (db,_,__):
+                            no_submit=visual_progress.no_submit_checkpoint_in(self.profile,db,w.task)
+                        if no_submit:
+                            status="not_admitted";evidence["no_input_submitted"]=True
+                            detail=(setup_feedback or "操作前的画面或目标核对未通过。")+"本轮没有发送键鼠输入。"+native_release_hint+"不会自动重试。"
+                        else:
+                            status="unknown";detail="本轮未取得可核实的完整输入回执。"+native_release_hint+"不会自动重试。"
+                    elif released and r.status=="needs_user_verification" and r.readback_changed and r.model_done:
                         status="needs_user_verification";detail=(r.summary+"\n" if r.summary else "")+"已操作并重新查看结果，请你核对。"
                     elif released and r.status=="observed" and r.model_done:
                         status="completed";detail=r.summary or "已查看当前桌面，未操作电脑。"
                     elif released and r.status in ("awaiting_permissions","needs_user"):
                         status="needs_user_verification" if r.receipts else "not_admitted"
                         detail=setup_feedback or (r.summary+"\n" if r.summary else "")+("本次已有操作，请先核对，再决定是否继续。" if r.receipts else "需要你的确认，未继续操作电脑。")
-                    else:status="unknown";detail=(setup_feedback+" 权限释放尚需核实。" if setup_feedback else "电脑操作或结果尚未核实，不会自动重试。")
+                    else:
+                        status="unknown"
+                        if r.status=="stale_review" and type(r.receipts) is tuple and "submitted" in r.receipts:
+                            detail="此前有键鼠输入已提交，后续操作核对未通过，结果仍待核对。"+native_release_hint+"不会自动重试。"
+                        else:detail=(setup_feedback+" "+(native_release_hint or "权限释放尚需核实。") if setup_feedback else
+                            "电脑操作或结果尚未核实。"+native_release_hint+"不会自动重试。")
                 elif type(r) is SelectedWindowResult and (r.task_id,r.revision)==(w.task.task_id,w.task.revision):
                     evidence={k:getattr(r,k) is True for k in ("cleanup_known","uncertain_input","readback_changed","model_done")}
                     released=r.cleanup_known is True and r.uncertain_input is False
@@ -562,6 +612,9 @@ class IndependentRootOwner:
                     if not w.revoked:self._stop_work_locked(w)
                     known=w.retire_known and released
                     if w.retire_known and w.ticket is not None:
+                        # Current-task no-submit proof cannot turn a
+                        # subsequently withdrawn operation into a new grant.
+                        evidence.pop("no_input_submitted",None)
                         saved=task_history.finish_capability(self.profile,w.ticket,"withdrawn" if known else "unknown",evidence,withdrawn=True)
                         if not saved:known=False
                     w.released=known
@@ -572,7 +625,7 @@ class IndependentRootOwner:
                              "本次已阻断继续操作，先前结果或资源释放仍需核对。"));h._reply_source="local_chat_cancelled"
                     return
                 if not task_history.finish_capability(self.profile,w.ticket,status,evidence):
-                    status="unknown";released=False;detail="结果已返回但本机回执未能保存，请先核对。"
+                    status="unknown";released=False;detail="结果已返回但本机回执未能保存，请先核对。"+native_release_hint+"不会自动重试。"
                 self._root_diagnostic=w.kind+"_"+status
                 w.status,w.released,w.detail=status,released,detail
                 if w.kind=="visual" and status=="unknown":

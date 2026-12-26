@@ -44,6 +44,8 @@ class NativeFrame:
 class NativeEffect:
     state: str  # not_sent, submitted, unknown
     after_pts_ns: int = 0
+    reason: str = ''  # fixed local diagnosis only
+    review_pts_ns: int = 0  # last actual reviewed source frame; never a dispatch
 
 
 @dataclass(frozen=True)
@@ -239,25 +241,41 @@ class NativeFreefallWorker:
         actual frame. Original SQLite transaction is held only across the
         actual native submission, never perception, model or user consent.
         """
-        if frame is not self._last_frame or type(command) is not str or not command or not current(): return NativeEffect('not_sent')
+        if frame is not self._last_frame or type(command) is not str or not command:
+            return NativeEffect('not_sent',reason='native_proposal_invalid')
+        if not current():return NativeEffect('not_sent',reason='owner_changed')
         ident=self._request('act',task=True,pts_ns=frame.pts_ns,ordinal=frame.ordinal,command=command)
         approved=None;finish=None;holding=ExitStack();state=None;write_sent=False
+        review_pts=0;reason='native_before_review'
         try:
             while True:
                 msg=self._message(20)
                 if not self._matches(msg,ident,task=True): raise NativeUnavailable('foreign action response')
                 kind=msg.get('kind')
                 if kind=='review' and approved is None and not write_sent:
+                    reason='review_frame_unavailable'
                     candidate=self._frame(msg,ident,'review',previous=frame)
-                    allow=current() and review(frame,candidate,command) is True and current()
+                    review_pts=candidate.pts_ns
+                    reason='owner_changed'
+                    allow=False
+                    if current():
+                        reason='local_review_denied'
+                        try:allow=review(frame,candidate,command) is True
+                        except Exception:reason='local_review_failed'
+                        if allow and not current():allow=False;reason='owner_changed'
+                    if allow:reason='native_before_write_gate'
                     approved=(candidate.pts_ns,candidate.ordinal) if allow else False
                     self._send({'kind':'review','id':ident,'task':self._task[0],'revision':self._task[1],'pts_ns':candidate.pts_ns,'ordinal':candidate.ordinal,'allow':bool(allow)})
                 elif kind=='write_gate' and not write_sent and approved==(msg.get('pts_ns'),msg.get('ordinal')):
-                    allow=False
+                    allow=False;reason='owner_changed'
                     if current():
+                        reason='receipt_reserve_denied'
                         try:
                             finish=effect_gate.reserve()
-                            allow=callable(finish) and holding.enter_context(effect_gate()) is True and current() and finish.owner_confirm() is True
+                            if callable(finish):
+                                reason='receipt_gate_denied'
+                                if holding.enter_context(effect_gate()) is True and current():
+                                    reason='owner_ack_denied';allow=finish.owner_confirm() is True
                         except Exception: allow=False
                     if not allow:
                         holding.close()
@@ -266,6 +284,7 @@ class NativeFreefallWorker:
                     # Mark this before the actual pipe write: an interrupted
                     # pipe write after durable intent is never a known refusal.
                     write_sent=bool(allow)
+                    if allow:reason='native_before_write'
                     self._send({'kind':'write_gate','id':ident,'task':self._task[0],'revision':self._task[1],'pts_ns':msg['pts_ns'],'ordinal':msg['ordinal'],'allow':bool(allow)})
                 elif kind=='progress' and write_sent and state is None:
                     continue  # native write is live; no total action time cap
@@ -274,13 +293,16 @@ class NativeFreefallWorker:
                 elif kind=='submitted' and state=='submitted' and type(msg.get('after_pts_ns')) is int and frame.pts_ns<msg['after_pts_ns']<=time.monotonic_ns():
                     self._last_frame=None;return NativeEffect('submitted',msg['after_pts_ns'])
                 elif kind=='action_not_confirmed':
-                    if write_sent and state!='not_sent':return NativeEffect('unknown')
-                    return NativeEffect('not_sent')
+                    if write_sent and state!='not_sent':return NativeEffect('unknown',reason='native_effect_unknown')
+                    # A positive local review but no native write-gate request
+                    # is a proven *pre-write* refusal, not proof of its Rust
+                    # internal cause (e.g. frame advanced or session changed).
+                    return NativeEffect('not_sent',reason=reason,review_pts_ns=review_pts)
                 else: raise NativeUnavailable('native action protocol invalid')
         except Exception:
             # Includes a failed original durable receipt commit after a native
             # write: the intent remains and the root must never replay.
-            return NativeEffect('unknown' if write_sent else 'not_sent')
+            return NativeEffect('unknown' if write_sent else 'not_sent',reason='native_channel_failed',review_pts_ns=review_pts)
         finally:
             holding.close()
             if callable(finish):

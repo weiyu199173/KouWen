@@ -272,7 +272,7 @@ class OfficialNativeDesktopCapability:
     def __init__(self,app,link,*,executable,sha256,review_action,owner_current,confirm_once=_confirm_full_desktop_on_main,excluded=()):
         from .full_desktop import build_native_full_desktop
         if type(link) is not OfficialDesktopVisionLink or not callable(review_action) or not callable(confirm_once) or not callable(owner_current):raise ValueError('trusted desktop root setup required')
-        self.app,self.link=app,link;self._active=None;self._guard=threading.Lock();self._owner_current=owner_current
+        self.app,self.link=app,link;self._active=None;self._guard=threading.Lock();self._factory_lock=threading.Lock();self._owner_current=owner_current
         def ask_factory(expected_app,task,stop,current):
             bound=self._active
             if bound is None or expected_app is not self.app or bound[0] is not task:raise PermissionError('foreign desktop Task')
@@ -281,18 +281,24 @@ class OfficialNativeDesktopCapability:
             bound=self._active
             return (bound is not None and type(modal) is bool and type(code) is str and re.fullmatch(r'[0-9A-F]{6}',code) is not None
                     and bound[2]('desktop_policy_modal' if modal else 'desktop_policy',code) is True)
-        self.native=build_native_full_desktop(app,executable=executable,sha256=sha256,ask_factory=ask_factory,
-            review_action=review_action,confirm_once=confirm_once,show_policy_code=show_code,configured=lambda:link.available() and self._owner_current() is True,excluded=excluded)
-    def available(self):return self.native is not None and self.native.available()
-    def recovery_available(self):
+        self._make_native=lambda:build_native_full_desktop(app,executable=executable,sha256=sha256,ask_factory=ask_factory,
+            review_action=review_action,confirm_once=confirm_once,show_policy_code=show_code,configured=lambda:link.available() and self._owner_current() is True,excluded=excluded,track_lease=True)
+        self.native=self._make_native()
+    def available(self):return self.native is not None and (self.native.available() or self.native.reopen_available())
+    def recovery_available(self,recovery=None):
         if not self._guard.acquire(blocking=False):return False
-        try:return self._active is None and self.native is not None and self.native.recovery_available()
+        try:
+            if self._active is not None or self.native is None:return False
+            binding=getattr(recovery,'lease',None)
+            return (self.native.recovery_available(recovery) or
+                (binding is None or binding.state=='released') and self.native.reopen_available())
         finally:self._guard.release()
     def uses_official(self):return True
     def permission_state(self):return self.native.permission_state() if self.native is not None else {'permission_active':False,'operation_active':False,'stop_pending':False}
     def setup_diagnostic(self):return self.native.setup_diagnostic() if self.native is not None else {'stage':'idle','reason':'helper_unavailable','protocol':0}
     def close(self):
-        if self.native is not None:self.native.close()
+        with self._factory_lock:native=self.native
+        if native is not None:native.close()
     def join(self,timeout=17):return self.native is None or self.native.join(timeout)
     def run(self,app,task,stop,*,progress,origin=None):
         from .full_desktop import DesktopVisualResult
@@ -304,7 +310,15 @@ class OfficialNativeDesktopCapability:
             return DesktopVisualResult(task.task_id,task.revision,'awaiting_permissions',True,False,False,())
         if not self._guard.acquire(blocking=False):return DesktopVisualResult(task.task_id,task.revision,'awaiting_permissions',False,False,False,())
         self._active=(task,origin,progress)
-        try:return self.native.run(app,task,stop,progress=progress)
+        try:
+            with self._factory_lock:
+                if self.native is not None and not self.native.available() and self.native.reopen_available() and not stop.is_set():
+                    # Actual previous lease was released; only this explicit
+                    # new Task can create a new ungranted native carrier.
+                    self.native=self._make_native()
+                native=self.native
+            if native is None:return DesktopVisualResult(task.task_id,task.revision,'awaiting_permissions',True,False,False,())
+            return native.run(app,task,stop,progress=progress)
         finally:self._active=None;self._guard.release()
 
 

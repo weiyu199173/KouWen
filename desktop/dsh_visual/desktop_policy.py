@@ -115,23 +115,31 @@ def _regions(command,frame,sample):
     return [(max(0,x-28),max(0,y-28),min(frame.width,x+29),min(frame.height,y+29)) for x,y in points]
 
 
-def admit_frame(old,new,command,previous,current):
-    if (type(old) is not NativeFrame or type(new) is not NativeFrame or not _same(previous,current)
-            or old.serial!=new.serial or new.geometry!=old.geometry or tuple(new.geometry)!=current.monitor
+def review_frame_reason(old,new,command,previous,current):
+    """Content-free diagnosis; exactly the original target/protection gates."""
+    if (type(old) is not NativeFrame or type(new) is not NativeFrame
+            or type(previous) is not DesktopPolicySample or type(current) is not DesktopPolicySample):
+        return 'review_frame_unavailable'
+    if not _same(previous,current):return 'policy_epoch_changed'
+    if (old.serial!=new.serial or new.geometry!=old.geometry or tuple(new.geometry)!=current.monitor
             or new.pts_ns<old.pts_ns or new.pts_ns>current.sampled_ns or (old.width,old.height)!=(new.width,new.height)):
-        return False
+        return 'review_frame_unavailable'
     boxes=_regions(command,new,current)
-    if not boxes:return False
+    if not boxes:return 'protected_or_invalid_target'
     # Compare actual target-local pixels; unrelated animations elsewhere do
     # not force a new model decision. Small cursor/AA differences are allowed.
     from PIL import Image,ImageChops,ImageStat
     a,b=(Image.frombytes('RGB',(f.width,f.height),f.rgb) for f in (old,new))
     for box in boxes:
-        if box[2]<=box[0] or box[3]<=box[1]:return False
+        if box[2]<=box[0] or box[3]<=box[1]:return 'protected_or_invalid_target'
         x,y=(im.crop(box).convert('L').resize((32,32)) for im in (a,b))
         diff=ImageStat.Stat(ImageChops.difference(x,y)).mean[0]
-        if diff>14:return False
-    return True
+        if diff>14:return 'review_target_changed'
+    return 'none'
+
+
+def admit_frame(old,new,command,previous,current):
+    return review_frame_reason(old,new,command,previous,current)=='none'
 
 
 def _idle_event_interval(lo_ns,hi_ns,idle_ms):
@@ -156,7 +164,7 @@ class GnomeDesktopProtection:
         if (type(address) is not str or not address.startswith('unix:') or ';' in address or not callable(show_code)):raise NativeUnavailable('invalid GNOME policy setup')
         self.show_code=show_code;self.excluded=tuple(excluded);self._stopped=threading.Event();self._lock=threading.RLock();self._conn=None;self._pin=None;self._peer=None;self._signal=0
         self._idle_signal=0;self._idle_id=None;self._idle_armed=False;self._idle_early=set();self._idle_before=None;self._idle_ok=False
-        self._policy_version=0;self._request_state='none';self._setup_reason='helper_unavailable'
+        self._policy_version=0;self._request_state='none';self._setup_reason='helper_unavailable';self._review_reason='none'
         Gio,GLib=_gi();self._Gio,self._GLib=Gio,GLib
         try:
             cancel=Gio.Cancellable.new();timer=threading.Timer(1.5,cancel.cancel);timer.daemon=True;timer.start()
@@ -300,7 +308,14 @@ class GnomeDesktopProtection:
             time.sleep(.05)
         raise NativeUnavailable('desktop protection withdrawn or temporarily unavailable')
     def protect(self,frame,pre,post):return protect_frame(frame,pre,post)
-    def admit(self,old,new,command,previous):return not self.withdrawn() and admit_frame(old,new,command,previous,self.sample())
+    def review_reason(self):return self._review_reason
+    def admit(self,old,new,command,previous):
+        self._review_reason='review_frame_unavailable'
+        if self.withdrawn():
+            self._review_reason='owner_changed';return False
+        try:self._review_reason=review_frame_reason(old,new,command,previous,self.sample())
+        except Exception:return False
+        return self._review_reason=='none' 
     def close(self):
         self.end_wait();self._stopped.set()
         # Before a request, or after exact denial, there is no granted

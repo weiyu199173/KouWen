@@ -110,3 +110,11 @@ class RootIntentTests(unittest.TestCase):
         for changed in (c[:2]+(h("different"),)+c[3:],c[:3]+("a"*32,c[4]),c[:4]+(2,)):
             with self.assertRaises(ValueError):
                 RootIntent("3"*24,"fictional question",task=task,task_state="active",share_task=True,visual=True,visual_control=changed)
+
+    def test_not_admitted_old_visual_task_cannot_be_continued_as_success(self):
+        task=delegation.start(self.app,None,"fictional prior operation")
+        r=RootIntent("e"*24,"fictional question",task=task,share_task=True,task_state="not_admitted",visual=True)
+        self.assertEqual(r.wire()["payload"]["task"]["state"],"not_admitted")
+        self.assertIsNone(r.parse('{"kind":"continue","goal":"retry the prior effect"}'))
+        self.assertIsNone(r.parse('{"kind":"revise","goal":"replay prior effect"}'))
+        self.assertEqual(r.parse('{"kind":"visual","goal":"fictional distinct new objective"}').kind,"visual")

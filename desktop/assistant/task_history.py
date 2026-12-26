@@ -257,6 +257,10 @@ def forget_in(db,project):
         db.execute("DELETE FROM observed_capability_receipt WHERE scope=?",(scope,))
     if _exists(db,"observed_visual_retirement"):
         db.execute("DELETE FROM observed_visual_retirement WHERE scope=?",(scope,))
+    if _exists(db,"observed_visual_lease"):
+        db.execute("DELETE FROM observed_visual_lease WHERE scope=?",(scope,))
+    if _exists(db,"observed_visual_legacy_release_review"):
+        db.execute("DELETE FROM observed_visual_legacy_release_review WHERE scope=?",(scope,))
 
 
 def forget(app,project):
@@ -412,6 +416,105 @@ def visual_fence(app,project):
 
 
 
+
+@dataclass(frozen=True,slots=True,repr=False)
+class VisualLeaseBinding:
+    """Private exact original task receipt and one actual native permission.
+    The random lease id is correlation only; never an OS grant or credential.
+    """
+    task:delegation.Delegation
+    scope:str
+    epoch:str
+    request_id:str
+    lease_id:str
+    state:str
+
+
+def _visual_lease_in(db,task,scope,epoch,request_id):
+    if not _exists(db,"observed_visual_lease"):return None
+    row=db.execute("""SELECT lease_id,state FROM observed_visual_lease
+        WHERE scope=? AND epoch=? AND task_id=? AND revision=? AND request_id=?""",
+        (scope,epoch,task.task_id,task.revision,request_id)).fetchone()
+    if row is None or type(row[0]) is not str or re.fullmatch(r"[0-9a-f]{32}",row[0]) is None or row[1] not in ("retained","released"):return None
+    return VisualLeaseBinding(task,scope,epoch,request_id,row[0],row[1])
+
+
+def bind_visual_retained(app,task,lease_id):
+    """Called only by original native task after exact successful unbind.
+    Existing original root capability ticket is required; an arbitrary task,
+    old process, unknown input, or a copied lease id does not grant anything.
+    """
+    if type(task) is not delegation.Delegation or type(lease_id) is not str or re.fullmatch(r"[0-9a-f]{32}",lease_id) is None:return None
+    try:
+        with delegation._db(app,write=True) as (db,path,identity):
+            if not delegation.current_in(app,db,task) or not _exists(db,"observed_capability_receipt"):return None
+            scope=_scope(task.project);epoch=_epoch(db,scope)
+            rows=db.execute("""SELECT request_id,status FROM observed_capability_receipt
+                WHERE scope=? AND epoch=? AND task_id=? AND revision=? AND kind='visual'""",
+                (scope,epoch,task.task_id,task.revision)).fetchall()
+            if len(rows)!=1 or rows[0][1]!="observing" or type(rows[0][0]) is not str or re.fullmatch(r"[0-9a-f]{24}",rows[0][0]) is None:return None
+            request_id=rows[0][0]
+            db.execute("""CREATE TABLE IF NOT EXISTS observed_visual_lease(
+                scope TEXT NOT NULL,epoch TEXT NOT NULL,task_id TEXT NOT NULL,revision INTEGER NOT NULL,
+                request_id TEXT NOT NULL,lease_id TEXT NOT NULL,state TEXT NOT NULL CHECK(state IN ('retained','released')),
+                PRIMARY KEY(scope,epoch,task_id,revision,request_id))""")
+            db.execute("INSERT INTO observed_visual_lease VALUES(?,?,?,?,?,?,?)",
+                (scope,epoch,task.task_id,task.revision,request_id,lease_id,"retained"))
+            return VisualLeaseBinding(task,scope,epoch,request_id,lease_id,"retained")
+    except (OSError,ValueError,TypeError,sqlite3.Error):return None
+
+
+def record_visual_lease_release(app,bindings,lease_id):
+    """Original native close calls this ONLY after actual worker/policy
+    release confirmation and original marker ownership. Append release state
+    to surviving exact lease bindings. Never alter effect status/evidence.
+    """
+    if (type(bindings) is not tuple or not bindings or type(lease_id) is not str
+        or re.fullmatch(r"[0-9a-f]{32}",lease_id) is None
+        or any(type(b) is not VisualLeaseBinding or b.lease_id!=lease_id or b.state!="retained" for b in bindings)):return False
+    try:
+        with delegation._db(app,write=True) as (db,path,identity):
+            for b in bindings:
+                if (path,identity)!=(b.task.profile_path,b.task.profile_identity):return False
+                # Explicit forget rotates epoch and deletes both rows: never
+                # recreate deleted history merely because a lease later ends.
+                if _epoch(db,b.scope)!=b.epoch:continue
+                if _visual_lease_in(db,b.task,b.scope,b.epoch,b.request_id)!=b:return False
+                if not db.execute("""SELECT 1 FROM observed_capability_receipt WHERE scope=? AND epoch=?
+                    AND task_id=? AND revision=? AND request_id=? AND kind='visual'""",
+                    (b.scope,b.epoch,b.task.task_id,b.task.revision,b.request_id)).fetchone():return False
+            for b in bindings:
+                if _epoch(db,b.scope)!=b.epoch:continue
+                changed=db.execute("""UPDATE observed_visual_lease SET state='released' WHERE scope=? AND epoch=? AND task_id=?
+                    AND revision=? AND request_id=? AND lease_id=? AND state='retained'""",
+                    (b.scope,b.epoch,b.task.task_id,b.task.revision,b.request_id,lease_id))
+                if changed.rowcount!=1:raise ValueError("lease changed")
+        return True
+    except (OSError,ValueError,TypeError,sqlite3.Error):return False
+
+
+@dataclass(frozen=True,slots=True,repr=False)
+class LegacyVisualReleaseReview:
+    """One explicit local user's independent system-release review of an old
+    pre-lease-journal task. NOT an original native worker-close receipt.
+    """
+    scope:str
+    epoch:str
+    task_id:str
+    revision:int
+    request_id:str
+    evidence_hash:str
+
+
+def _legacy_visual_review_in(db,task,scope,epoch,request_id,encoded):
+    digest=hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    review=LegacyVisualReleaseReview(scope,epoch,task.task_id,task.revision,request_id,digest)
+    if not _exists(db,"observed_visual_legacy_release_review"):return None
+    row=db.execute("""SELECT evidence_hash,method FROM observed_visual_legacy_release_review
+        WHERE scope=? AND epoch=? AND task_id=? AND revision=? AND request_id=?""",
+        (scope,epoch,task.task_id,task.revision,request_id)).fetchone()
+    return review if row==(digest,"explicit_local_system_release_review") else None
+
 @dataclass(frozen=True,slots=True,repr=False)
 class VisualRecovery:
     """Exact retired native Task and immutable known-release evidence.
@@ -422,6 +525,8 @@ class VisualRecovery:
     scope:str
     epoch:str
     receipts:tuple
+    lease:VisualLeaseBinding|None=None
+    legacy_review:LegacyVisualReleaseReview|None=None
 
 
 def _visual_goal_hash(value):
@@ -430,7 +535,7 @@ def _visual_goal_hash(value):
     return hashlib.sha256(("kouwen-retired-visual-goal-v1:"+text).encode("utf-8")).hexdigest() if text else None
 
 
-def visual_recovery_candidate_in(app,db,path,identity,project):
+def visual_recovery_candidate_in(app,db,path,identity,project,*,_explicit_review=None):
     fence=visual_fence_in(app,db,project)
     if not fence:return None
     row=delegation._row(db)
@@ -445,7 +550,7 @@ def visual_recovery_candidate_in(app,db,path,identity,project):
         WHERE scope=? AND epoch=? AND task_id=? AND revision=? AND kind='visual' ORDER BY request_id""",
         (scope,epoch,task.task_id,task.revision)).fetchall())
     if len(rows)!=1:return None  # original visual task has one evidence ticket
-    found=False
+    found=False;lease=None;legacy_review=None
     for request_id,status,encoded in rows:
         if type(request_id) is not str or re.fullmatch(r"[0-9a-f]{24}",request_id) is None:return None
         if status=="observing":return None
@@ -455,10 +560,28 @@ def visual_recovery_candidate_in(app,db,path,identity,project):
             if (type(evidence) is not dict or set(evidence)-{"cleanup_known","uncertain_input","permission_retained","readback_changed","model_done"}
                     or any(type(v) is not bool for v in evidence.values())
                     or evidence.get("cleanup_known") is not True
-                    or evidence.get("uncertain_input") is not False
-                    or evidence.get("permission_retained",False) is not False):return None
+                    or evidence.get("uncertain_input") is not False):return None
+            if evidence.get("permission_retained",False) is True:
+                lease=_visual_lease_in(db,task,scope,epoch,request_id)
+                if lease is None or lease.state=="retained":
+                    # No prior input can be outstanding on a reused live
+                    # lease, or on legacy explicit system-release review.
+                    from . import visual_progress
+                    if not visual_progress.no_submit_checkpoint_in(app,db,task):return None
+                if lease is None:
+                    # A legacy user/owner-reviewed system close is separate
+                    # from the actual native lease close record. Never
+                    # manufacture the missing original worker evidence.
+                    legacy_review=_legacy_visual_review_in(db,task,scope,epoch,request_id,encoded)
+                    if legacy_review is None and _explicit_review==(task.task_id,task.revision,epoch):
+                        # Private single transaction use by the trusted
+                        # native launcher after explicit external review.
+                        legacy_review=LegacyVisualReleaseReview(scope,epoch,task.task_id,task.revision,request_id,
+                            hashlib.sha256(encoded.encode("utf-8")).hexdigest())
+                    if legacy_review is None:return None
+            elif evidence.get("permission_retained",False) is not False:return None
         elif status not in ("completed","needs_user_verification","not_admitted","withdrawn","empty"):return None
-    return VisualRecovery(task,scope,epoch,rows) if found else None
+    return VisualRecovery(task,scope,epoch,rows,lease,legacy_review) if found else None
 
 
 def visual_recovery_candidate(app,project):
@@ -466,6 +589,40 @@ def visual_recovery_candidate(app,project):
         with delegation._db(app) as (db,path,identity):
             return visual_recovery_candidate_in(app,db,path,identity,project)
     except (OSError,ValueError,TypeError,sqlite3.Error):return None
+
+
+
+def record_legacy_visual_release_review(app,project,token,release_current):
+    """One trusted launch-owner action after the user explicitly verified
+    the old program/system sharing ended. Not automatic, not a renderer or
+    model endpoint, not a substitute for the new actual Shell/Portal consent.
+
+    Exact task/revision/epoch are chosen from the old actual local receipt.
+    Fresh local seat witness is mandatory in addition to that user review.
+    Reject prior submissions/hold, missing or changed receipt, live old
+    owner, a current durable lease binding, and a stale selected profile.
+    """
+    if type(token) is not str or not callable(release_current):return False
+    m=re.fullmatch(r"([0-9a-f]{32}):([1-9][0-9]{0,15}):([0-9a-f]{32})",token)
+    if m is None:return False
+    explicit=(m[1],int(m[2]),m[3])
+    try:
+        if release_current() is not True:return False
+        with delegation._db(app,write=True) as (db,path,identity):
+            r=visual_recovery_candidate_in(app,db,path,identity,project,_explicit_review=explicit)
+            if (r is None or r.lease is not None or r.legacy_review is None
+                    or (r.task.task_id,r.task.revision,r.epoch)!=explicit or release_current() is not True):return False
+            v=r.legacy_review
+            db.execute("""CREATE TABLE IF NOT EXISTS observed_visual_legacy_release_review(
+                scope TEXT NOT NULL,epoch TEXT NOT NULL,task_id TEXT NOT NULL,revision INTEGER NOT NULL,
+                request_id TEXT NOT NULL,evidence_hash TEXT NOT NULL,method TEXT NOT NULL,
+                PRIMARY KEY(scope,epoch,task_id,revision,request_id))""")
+            existing=_legacy_visual_review_in(db,r.task,r.scope,r.epoch,v.request_id,r.receipts[0][2])
+            if existing is not None:return existing==v
+            db.execute("INSERT INTO observed_visual_legacy_release_review VALUES(?,?,?,?,?,?,?)",
+                (v.scope,v.epoch,v.task_id,v.revision,v.request_id,v.evidence_hash,"explicit_local_system_release_review"))
+        return True
+    except (OSError,ValueError,TypeError,sqlite3.Error):return False
 
 
 def _retired_visual_goal_in(db,project,goal,user_text):
@@ -580,7 +737,7 @@ def begin_capability(app,task,kind,request_id,*,readonly_epoch=None):
 def finish_capability(app,ticket,status,evidence,*,withdrawn=False):
     if (type(ticket) is not CapabilityObservation or status not in
             ("completed","empty","not_admitted","unknown","needs_user_verification","withdrawn")
-            or type(evidence) is not dict or set(evidence)-({"sources"} if ticket.kind=="web" else {"readback_changed","model_done","cleanup_known","uncertain_input","permission_retained"})):
+            or type(evidence) is not dict or set(evidence)-({"sources"} if ticket.kind=="web" else {"readback_changed","model_done","cleanup_known","uncertain_input","permission_retained","no_input_submitted"})):
         return False
     if ticket.kind=="web":
         from .official_root_model import _public_url
@@ -603,6 +760,13 @@ def finish_capability(app,ticket,status,evidence,*,withdrawn=False):
                 row=delegation._row(db)
                 if status not in ("withdrawn","unknown") or not row or row[-1]!=0 or row[:2]!=(t.task_id,t.revision):return False
             elif not delegation.current_in(app,db,t):return False
+            if "no_input_submitted" in evidence:
+                from . import visual_progress
+                if (ticket.kind!="visual" or withdrawn or status!="not_admitted"
+                        or evidence["no_input_submitted"] is not True or evidence.get("cleanup_known") is not True
+                        or evidence.get("uncertain_input") is not False or evidence.get("model_done") is not False
+                        or evidence.get("readback_changed") is not False
+                        or not visual_progress.no_submit_checkpoint_in(app,db,t)):return False
             changed=db.execute("""UPDATE observed_capability_receipt SET status=?,evidence=? WHERE
                 scope=? AND epoch=? AND task_id=? AND revision=? AND request_id=? AND kind=? AND status='observing'""",
                 (status,json.dumps(evidence,ensure_ascii=False,separators=(",",":")),ticket.scope,ticket.epoch,

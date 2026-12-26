@@ -133,6 +133,32 @@ def _view(db):
     return _View(serial, run, outcome, link, display)
 
 
+def no_submit_checkpoint_in(app,db,task):
+    """Exact durable terminal zero-submit proof, NOT a native lease receipt.
+
+    Only the original current linked writer/view can prove a refusal.
+    Missing, replaced or ambiguous journal/owner state cannot be a zero.
+    Caller supplies its own read or write transaction and task authority.
+    """
+    from . import delegation
+    try:
+        if (type(task) is not delegation.Delegation or task.backend_only or
+                delegation._scope(app)!=(task.profile_path,task.profile_identity)):return False
+        main=next((row[2] for row in db.execute("PRAGMA database_list") if row[1]=="main"),"")
+        from pathlib import Path
+        if not main or Path(main).resolve()!=app.path.resolve():return False
+        if not _table(db,"visual_delegation") or not _table(db,"visual_view_owner") or not _table(db,"visual_input_hold"):return False
+        view=_view(db)
+        if (view is None or view.link!=(task.task_id,task.revision,task.project) or
+                view.outcome!="stale_review" or not visual_effects.tracked(db,view.run)):return False
+        rows=db.execute("""SELECT run,serial,task_id,revision,project,state,goal_verified
+            FROM visual_input_receipt WHERE run=? OR task_id=?""",(view.run,task.task_id)).fetchall()
+        if any(r!=(view.run,view.serial,task.task_id,task.revision,task.project,"not_sent",0) for r in rows):return False
+        if db.execute("SELECT 1 FROM visual_input_hold WHERE run=? OR task_id=?",(view.run,task.task_id)).fetchone():return False
+        return app._profile_file_current(app.path)
+    except (OSError,ValueError,TypeError,sqlite3.Error):return False
+
+
 def _stamp_in(db, identity, project, requested=None):
     view = _view(db)
     if view is not None and (view.link[2] if view.link else None) != project:

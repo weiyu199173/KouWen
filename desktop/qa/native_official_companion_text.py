@@ -431,6 +431,8 @@ def main():
         help="Separate explicit legacy visual credential option if the selected official API-key route is unavailable")
     p.add_argument("--enable-computer-control",action="store_true",
         help="Opt-in independent Freefall whole-desktop capability. Explicit native desktop and official recipient consent before the first task; no automatic capture or input.")
+    p.add_argument("--confirmed-legacy-visual-release",
+        help="One-time explicit owner/system review of an ended prior desktop share: exact TASK_ID:REV:EPOCH. Only after the actual old app and system share have ended; no replay, no new permission.")
     p.add_argument("--desktop-worker",type=Path,help="Exact verified Freefall native worker ELF")
     p.add_argument("--desktop-worker-sha256",help="SHA256 of the exact native worker")
     p.add_argument("--ordinary-voice-diagnostics",action="store_true",help="Print changed fixed local microphone stages/aggregate counts, no audio or transcript")
@@ -451,6 +453,11 @@ def main():
     args=p.parse_args()
     if args.confirmed_independent_root and (not args.confirmed_ordinary_chat or args.existing_memory_state is None):
         return _startup_refused("独立叩问需要本人明确选择普通入口和同一个现有私有档案，不新建第二档案。")
+    if args.confirmed_legacy_visual_release is not None and (
+            args.verify_local_assets or not args.confirmed_independent_root or not args.enable_computer_control
+            or not args.existing_official_app_normally_exited
+            or re.fullmatch(r"[0-9a-f]{32}:[1-9][0-9]{0,15}:[0-9a-f]{32}",args.confirmed_legacy_visual_release) is None):
+        return _startup_refused("仅本人明确核对实际旧程序/系统桌面共享已经退出后，正式入口可凭确切旧任务记录一次系统释放核对。")
     if args.allow_manual_visual_key:
         return _startup_refused("完整桌面操作使用已配置官API，不手填Key；原独立单窗候选仍保留旧版回退。")
     if args.enable_computer_control and (args.desktop_worker is None or args.desktop_worker_sha256 is None):
@@ -647,6 +654,17 @@ def main():
                             authorize_dsh=lambda _intent,_proposal:selected.current() and workspace_current() and gateway.available(),
                             share_recent=True,share_task=True,web=root_model if args.confirmed_independent_web else None,
                             visual=visual):return 2
+                    if args.confirmed_legacy_visual_release is not None:
+                        from desktop.assistant import task_history
+                        from desktop.dsh_visual.official_desktop_vision import OfficialNativeDesktopCapability
+                        owner=core._independent_root
+                        def reviewed_fresh_release():
+                            return (type(visual) is OfficialNativeDesktopCapability and selected.current()
+                                and owner._owner_current() and visual.recovery_available()
+                                and not any(visual.permission_state().values()))
+                        reviewed=task_history.record_legacy_visual_release_review(
+                            core.assistant,core.dsh_project,args.confirmed_legacy_visual_release,reviewed_fresh_release)
+                        print(json.dumps({"legacyVisualReleaseReviewed":reviewed},separators=(",",":")),flush=True)
                     if args.enable_independent_schedule:
                         from desktop.assistant.native_schedule_approval import present_schedule_approval
                         owner=core._independent_root

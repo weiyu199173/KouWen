@@ -148,3 +148,12 @@ test('historical unknown distinguishes fresh independent desktop candidate from 
  assert.equal((await malformed.adapter.run(malformed.owner,malformed.input,malformed.ac.signal)).status,'not_admitted')
  assert.equal(malformed.calls.length,0);
 })
+
+test('a settled not-admitted desktop task is not presented to the actual root cognition as completed',async()=>{
+ const f=fixture({chunks:async function*(){yield {type:'text-delta',index:0,text:'{"kind":"reply","message":"fictional no operation was sent"}'};yield {type:'finish',reason:{kind:'stop'}}}})
+ f.input.payload.task={goal:'fictional desktop target',state:'not_admitted'}
+ const r=await f.adapter.run(f.owner,f.input,f.ac.signal)
+ assert.equal(r.status,'completed')
+ assert.equal(JSON.parse(f.calls[0].messages[0].content[0].text).task.state,'not_admitted')
+ assert.match(f.calls[0].system,/not_admitted.*requested computer action was not executed/)
+})
