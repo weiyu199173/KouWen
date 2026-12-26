@@ -118,7 +118,7 @@ class CompanionHost(Host):
                 self.detail="本机已阻断继续操作，正在核对资源释放。" if local else "本机已阻断继续操作，停止结果仍需核对。"
         return stopped
 
-    def bind_ordinary_voice(self,native_consent=None,*,click_to_authorize=False):
+    def bind_ordinary_voice(self,native_consent=None,*,click_to_authorize=False,original_freefall_asr=False):
         from desktop.assistant.official_ordinary_voice import OrdinaryVoiceController
         with self.lock:
             if (type(self.dsh) is not OfficialOrdinaryLink or self._ordinary_voice is not None
@@ -128,7 +128,7 @@ class CompanionHost(Host):
                 owner_current=lambda:not self._closing and (self._independent_root is not None or self._dsh_unknown_stop is None)
                     and self.assistant is profile and self.dsh_project==project
                     and profile._profile_file_current(profile.path),
-                native_consent=native_consent,click_to_authorize=click_to_authorize)
+                native_consent=native_consent,click_to_authorize=click_to_authorize,original_freefall_asr=original_freefall_asr)
             return True
 
     def _submit_ordinary_voice(self,receipt):
@@ -736,8 +736,8 @@ def main():
                     # Only configure capability/readiness. The actual own
                     # native mic button click opens the original source;
                     # no launch-time consent, capture, or automatic upload.
-                    if not core.bind_ordinary_voice(click_to_authorize=True):return 2
-                    print(json.dumps({"ordinaryVoiceClickToAuthorize":True,"officialOrdinaryVoiceProviderReady":
+                    if not core.bind_ordinary_voice(click_to_authorize=True,original_freefall_asr=original_freefall):return 2
+                    print(json.dumps({"ordinaryVoiceClickToAuthorize":True,"ordinaryVoiceOriginalFreefallASR":original_freefall,"officialOrdinaryVoiceProviderReady":
                         core._ordinary_voice._provider_ready(),"rawAudioOpened":False},separators=(",",":")),flush=True)
                     if args.enable_root_clarification_read_aloud:
                         from desktop.assistant.root_speech_output import RootSpeechOutputLink

@@ -61,15 +61,22 @@ class _OrdinaryPreview:
 
 
 class OrdinaryVoiceController:
-    def __init__(self,link,*,submit_voice,owner_current,native_consent=None,click_to_authorize=False):
+    def __init__(self,link,*,submit_voice,owner_current,native_consent=None,click_to_authorize=False,original_freefall_asr=False):
         # Production native click mode configures availability only. A private
         # native activation (never /api/command) grants the current capture.
         # The older explicit-consent fixture lane remains unchanged.
         if (type(link) is not OfficialOrdinaryLink or not all(map(callable,(submit_voice,owner_current)))
-                or type(click_to_authorize) is not bool
+                or type(click_to_authorize) is not bool or type(original_freefall_asr) is not bool
                 or (native_consent is not None if click_to_authorize else not callable(native_consent))):
             raise ValueError("actual ordinary pairing and trusted permission required")
         self.link=link
+        self._original_freefall_asr=original_freefall_asr
+        if original_freefall_asr:
+            # This entry is selected only after the launcher's explicit
+            # original source/dependency verification. No fallback to the
+            # old provider path if that actual runtime is missing.
+            from freefall.audio.stt import DeepSeekTranscription
+            from .freefall_signed_speech import transcribe_original_signed_speech
         self._submit,self._owner_current,self._consent=submit_voice,owner_current,native_consent
         self._native_activation=object() if click_to_authorize else None
         self._owner=object();self._lock=threading.RLock()
@@ -229,7 +236,7 @@ class OrdinaryVoiceController:
                 if self._self_output is not None or self._lease is not None and not self._lease.is_set():return False
                 self._generation+=1
                 lease=OrdinaryMicLease(self._owner,self._generation,self._transcribe,self._ready_to_capture,
-                    preview=self._transcribe_preview if self._native_activation is not None and self._preview_ready() else None)
+                    preview=self._transcribe_preview if not self._original_freefall_asr and self._native_activation is not None and self._preview_ready() else None)
                 source=ContinuousSpeechSource(decode=None,ordinary_live=(lease,self._owner),
                     read_mode="ordered_pcm",chat_only=True,diagnostics=True,
                     on_open=lambda token,deadline:self._opened(source,token),
@@ -331,7 +338,7 @@ class OrdinaryVoiceController:
             return False
 
     def _transcribe_preview(self,source,job,current):
-        if (not source.ordinary_preview_current(job) or not self._source_selected(source) or
+        if (self._original_freefall_asr or not source.ordinary_preview_current(job) or not self._source_selected(source) or
                 not self._pair_current() or not self._preview_ready()):return
         with self._lock:lease=self._lease
         if lease is None or not 0<=job.epoch<2**20:return
@@ -370,20 +377,30 @@ class OrdinaryVoiceController:
             if not self._source_selected(source):return None
             self._speech_progress="transcribing";self._wire_stage="waiting_peer"
         wav=_wav(job);digest=hashlib.sha256(wav).hexdigest()
-        with self._lock:preview=self._preview_result
-        if (type(preview) is _OrdinaryPreview and preview.source is source and preview.job.epoch==job.epoch and
-                preview.job.ordinal==job.ordinal and preview.audio_hash==digest and source.ordinary_preview_current(preview.job)):
-            if preview.attempted:
-                # A lost/unknown result for the same exact waveform must
-                # not automatically spend a second cloud request.
-                if preview.grant is None or preview.text is None or not self._write_preview_seal(preview,valid):return None
-                g,text=preview.grant,preview.text;self._set_wire(source,"validated")
+        if self._original_freefall_asr:
+            # Original Freefall default cloud-auto ASR runs once through
+            # the same signed Node provider/receipt. Do not run the old
+            # speculative preview or fallback / re-upload on failure.
+            try:
+                from .freefall_signed_speech import transcribe_original_signed_speech
+                g,text=transcribe_original_signed_speech(source,job,scope,wav,frames,valid,self._exchange,
+                    lambda stage:self._set_wire(source,stage) if valid() else None)
+            except Exception:return None
+        else:
+            with self._lock:preview=self._preview_result
+            if (type(preview) is _OrdinaryPreview and preview.source is source and preview.job.epoch==job.epoch and
+                    preview.job.ordinal==job.ordinal and preview.audio_hash==digest and source.ordinary_preview_current(preview.job)):
+                if preview.attempted:
+                    # A lost/unknown result for the same exact waveform must
+                    # not automatically spend a second cloud request.
+                    if preview.grant is None or preview.text is None or not self._write_preview_seal(preview,valid):return None
+                    g,text=preview.grant,preview.text;self._set_wire(source,"validated")
+                else:
+                    try:g,text=self._exchange(scope,job.ordinal,wav,frames,valid,observe=lambda stage:self._set_wire(source,stage) if valid() else None)
+                    except Exception:return None
             else:
                 try:g,text=self._exchange(scope,job.ordinal,wav,frames,valid,observe=lambda stage:self._set_wire(source,stage) if valid() else None)
-                except Exception:return None
-        else:
-            try:g,text=self._exchange(scope,job.ordinal,wav,frames,valid,observe=lambda stage:self._set_wire(source,stage) if valid() else None)
-            except Exception:return None  # no retry or re-upload of this utterance
+                except Exception:return None  # no retry or re-upload of this utterance
         if not valid():return None
         ref=_reference(g,hashlib.sha256(text.encode()).hexdigest())
         r=OrdinaryVoiceReceipt(self,source,source._token,lease.generation,job.epoch,job.ordinal,
