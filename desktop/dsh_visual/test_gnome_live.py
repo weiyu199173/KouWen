@@ -1,0 +1,156 @@
+"""Actual production selected-window runner, original Host/Task and TLS model.
+
+Only the OS chooser/capture/device facts are fictional. The real native
+portal motion/button methods, original scope, independent fresh readback,
+original SQLite ownership/receipts and provider HTTP/TLS path are exercised.
+No actual screen, GNOME, real inputs, user profile, or external API.
+"""
+import threading
+import time
+import unittest
+from unittest.mock import patch
+from gi.repository import GLib
+
+from desktop.native.linux_owned_pointer_portal import OwnedPointerPortal,ProtocolRejected
+from desktop.native.test_linux_owned_pointer_portal import armed
+from .gnome_scoped import GnomeScopedWindow
+from .gnome_live import SelectedWindowGrant,run_selected_window
+from .observed_vision import DirectVisionReceiver
+from .__main__ import Stop
+from . import test_observed_vision as obs
+
+
+class LiveSelectedWindow(unittest.TestCase):
+    setUpClass=classmethod(obs.DirectObserved.setUpClass.__func__)
+    arrange=obs.DirectObserved.arrange
+    setup_app=obs.DirectObserved.setup_app
+    call=obs.DirectObserved.call
+    wait=obs.DirectObserved.wait
+    prepared=obs.DirectObserved.prepared
+    watching=obs.DirectObserved.watching
+    wait_for_terminal=obs.DirectObserved.wait_for_terminal
+    only_loopback=staticmethod(obs.DirectObserved.only_loopback)
+
+    def run_case(self, color, rect, mode):
+        self.arrange(color,rect)
+        physical=self.source
+        point=((rect[0]+rect[2])//2,(rect[1]+rect[3])//2)
+        self.position=(3,4)
+        self.events=[]
+        self.thread=threading.get_ident()
+        self.portal=None
+        def event(name):
+            self.assertEqual(threading.get_ident(),self.thread)
+            self.events.append(name)
+        def init_source(source,*,address,deadline,current):
+            event("source")
+            source.thread=self.thread;source.current=current
+            source.retired=False;source.helper_version=3;source.peer=":1.33"
+            source.pointer_check=source.pointer_motion=False
+        def selected(source,code,*,pointer_check,pointer_motion):
+            event("select")
+            self.assertTrue(pointer_check and pointer_motion)
+            self.assertRegex(code,r"^[0-9A-F]{6}$")
+            source.pointer_check=source.pointer_motion=True
+        def init_portal(portal,source):
+            event("portal")
+            self.portal=portal
+            portal.source=source;portal.peer=":1.44";portal.contract=armed()
+            portal.attempted=portal.closed=portal.closed_seen=portal.lost=False
+            portal.press_ack=portal.release_ack=portal.motion_attempted=portal.motion_ack=False
+        def transport(source,dest,_path,_interface,method,body,signature,*,before_write=None,**kw):
+            self.assertEqual(threading.get_ident(),self.thread)
+            if method=="PointerLocal":
+                return GLib.Variant("(buu)",(True,*self.position))
+            self.assertEqual(dest,self.portal.peer)
+            self.assertEqual(signature,"()")
+            session,opts,*args=body.unpack()
+            self.assertEqual((session,opts),(self.portal.contract._session,{}))
+            if method=="NotifyPointerMotion":
+                self.assertEqual(args,[float(point[0]-3),float(point[1]-4)])
+                if mode=="stop":self.host.stop_current()
+                if before_write() is not True:raise ProtocolRejected("pre_dispatch_veto")
+                event("motion");self.position=point
+            elif method=="NotifyPointerButton":
+                button,pressed=args
+                self.assertEqual(button,0x110)
+                if pressed:
+                    self.assertEqual(self.position,point)
+                    if before_write() is not True:raise ProtocolRejected("pre_dispatch_veto")
+                    event("down")
+                else:
+                    event("up");self.device.click(self.device.sample(),self.position)
+            else:raise AssertionError(method)
+        def close_portal(portal):
+            event("portal-close")
+            return mode!="release"
+        def close_source(source):event("source-close")
+        for klass,name,func in (
+          (GnomeScopedWindow,"__init__",init_source),
+          (GnomeScopedWindow,"request",selected),
+          (GnomeScopedWindow,"poll",lambda _:True),
+          (GnomeScopedWindow,"surface",lambda _:physical.surface()),
+          (GnomeScopedWindow,"grab",lambda _,target:physical.grab(target)),
+          (GnomeScopedWindow,"_call",transport),
+          (GnomeScopedWindow,"close",close_source),
+          (OwnedPointerPortal,"__init__",init_portal),
+          (OwnedPointerPortal,"prepare",lambda _:event("os-consent")),
+          (OwnedPointerPortal,"_origin",lambda *a,**k:None),
+          (OwnedPointerPortal,"_drain",lambda _:None),
+          (OwnedPointerPortal,"close",close_portal),
+        ):self.enterContext(patch.object(klass,name,func))
+        reviewed=[]
+        def review(frame,choice):
+            event("review")
+            reviewed.append(choice["action"] if choice else None)
+            return True
+        stop=Stop()
+        grant=SelectedWindowGrant(self.app,self.task,DirectVisionReceiver(obs.KEY,768),
+            lambda:mode!="unapproved",
+            lambda target:mode!="wrong-target" and target==self.device.surface,
+            lambda code:event("code"),lambda target:event("approved"),review,time.monotonic()+44)
+        def run():
+            return run_selected_window(self.app,self.task,stop,grant,address="unix:path=/fictional",runtime=self.tmp)
+        if mode=="unapproved":
+            with self.assertRaises(PermissionError):run()
+            self.assertEqual(self.events,[])
+            self.assertEqual(self.connects,[])
+            return
+        result=run()
+        self.assertEqual((result.task_id,result.revision),(self.task.task_id,self.task.revision))
+        self.assertEqual(self.events[:5],["source","portal","os-consent","select","code"])
+        self.assertEqual(self.events[-2:],["portal-close","source-close"])
+        self.assertTrue(stop.is_set())
+        with self.assertRaises(PermissionError):run()
+        if mode=="wrong-target":
+            self.assertNotIn("approved",self.events)
+            self.assertEqual(self.connects,[])
+            self.assertEqual(self.device.attempts,[])
+            self.assertTrue(result.cleanup_known)
+        elif mode=="stop":
+            self.assertNotIn("motion",self.events)
+            self.assertNotIn("down",self.events)
+            self.assertEqual(len(self.api.received),1)
+        else:
+            self.assertEqual(self.events.count("motion"),1)
+            self.assertEqual(self.events.count("down"),1)
+            self.assertEqual(self.events.count("up"),1)
+            self.assertEqual(self.device.attempts,[point])
+            self.assertEqual(self.api.received,[(point,False),(point,True)], (result,self.events,physical.grabs,self.api.denied))
+            self.assertEqual(reviewed,["click","done"])
+            # The model and even a local callback do not claim user verification.
+            self.assertNotEqual(result.status,"user_verified")
+            self.assertEqual(result.receipts,("submitted","submitted"))
+            self.assertEqual(result.cleanup_known,mode!="release")
+            if mode=="release":self.assertEqual(result.status,"release_unknown")
+
+    def test_actual_original_task_selected_actor_and_dynamic_point(self):
+        self.run_case("红",(11,16,25,32),"ok")
+    def test_actual_different_target_and_unknown_close(self):
+        self.run_case("蓝",(60,43,76,57),"release")
+    def test_no_grant_does_not_open_any_native_channel(self):
+        self.run_case("红",(11,16,25,32),"unapproved")
+    def test_wrong_selected_actor_never_sends_image_or_input(self):
+        self.run_case("红",(11,16,25,32),"wrong-target")
+    def test_original_stop_at_motion_boundary(self):
+        self.run_case("红",(11,16,25,32),"stop")
