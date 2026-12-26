@@ -145,6 +145,8 @@ python3 -m desktop.host --native --profile /path/to/new-qa-profile
 
 Linux 原生浮球当前在 Ubuntu GNOME/Wayland 的 XWayland 普通应用窗上实测，需要系统 Python 的 GTK3 / WebKitGTK 4.1 / XShape；普通网页 `python3 -m desktop.host` 仅是另一种预览，并非桌面浮球。详见[Linux 原生入口与边界](desktop/native/linux-overlay.md)。macOS 原生条件见[平台说明](desktop/native/README.md)。
 
+当前 rc.1 + 原 Freefall 普通入口的真实叩问菜单身份、可重用启动项和 Ubuntu 专属沙箱故障指引见 [Linux 正式入口启动说明](desktop/qa/LINUX-KOUWEN-LAUNCHER.md)。不默认修改系统安全配置。
+
 </details>
 <details>
 <summary><strong>Windows PowerShell</strong></summary>

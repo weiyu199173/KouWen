@@ -422,8 +422,14 @@ _IMAGE_ERRORS={
 }
 
 
+_DESKTOP_ENTRY_NOTICE=False
+
 def _startup_refused(message):
-    print(message+" 未启动官方应用或本次任务，不会自动下载。",file=sys.stderr)
+    detail=message+" 未启动官方应用或本次任务，不会自动下载。"
+    print(detail,file=sys.stderr)
+    if _DESKTOP_ENTRY_NOTICE:
+        from .linux_kouwen_launcher import show_startup_failure
+        show_startup_failure(detail)
     return 2
 
 def submit_fixed_text(core,gateway):
@@ -502,7 +508,11 @@ def main():
     p.add_argument("--orb-input-region",choices=("xshape","gdk"),default="xshape",
         help="Explicit own GDK input-region mode (verified scale-one ABI only); default original XShape")
     p.add_argument("--original-freefall-early",choices=("auto","on","off"),default="auto",help="Original Freefall early STT; cloud on may cost another request after real continued speech. Auto keeps original local-only speculative rule.")
+    p.add_argument("--desktop-entry-launch",action="store_true",
+        help="Show fixed startup refusal visibly from a normal desktop menu; no permission or sandbox changes.")
     args=p.parse_args()
+    global _DESKTOP_ENTRY_NOTICE
+    _DESKTOP_ENTRY_NOTICE=args.desktop_entry_launch and not args.verify_local_assets
     if args.confirmed_independent_root and (not args.confirmed_ordinary_chat or args.existing_memory_state is None):
         return _startup_refused("独立叩问需要本人明确选择普通入口和同一个现有私有档案，不新建第二档案。")
     original_freefall=args.original_freefall_source is not None or args.original_freefall_deps is not None
@@ -665,7 +675,11 @@ def main():
     if args.confirmed_one_official_voice_preview:env["DSH_KOUWEN_VOICE_PREVIEW"]="1"
     failure="当前普通用户的用户命名空间检查未通过；请核对官方应用的沙箱支持，不要禁用沙箱。"
     try:
-        subprocess.run(["unshare","-Ur","true"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=5)
+        from .linux_kouwen_launcher import user_namespace_probe,namespace_failure_message
+        namespace=user_namespace_probe()
+        if namespace!="ready":
+            failure=namespace_failure_message(namespace)
+            raise RuntimeError("local namespace check failed")
         failure="原生浮球依赖未能准备（GTK/WebKitGTK/X11）；请核对本机原生入口的系统依赖。"
         if args.orb_input_region=="gdk":
             failure="原生 GDK 点击区域依赖或已核验的 PyGObject ABI 不可用；未自动切换后端。"
