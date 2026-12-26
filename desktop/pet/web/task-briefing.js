@@ -486,6 +486,18 @@
     return plainRealText(s)&&o&&Object.keys(o).length===3&&
       ['available','connected','voiceAvailable'].every(k=>typeof o[k]==='boolean');
   }
+  function officialTaskNavigationFact(s,f=textFact(s)){
+    const n=s?.officialTaskNavigation,actual=textFact(s);
+    // UI-only observation: no official Session id, URL, path or authority.
+    // Only the actual ordinary terminal receipt is an admissible title.
+    if(!ordinaryPresentation(s)||s.replyRefreshPending===true||!actual||!f||
+       actual.status!=='reply'||f.status!=='reply'||actual.taskId!==f.taskId||actual.revision!==f.revision||actual.turn!==f.turn||
+       !n||typeof n!=='object'||Object.keys(n).length!==5||
+       n.taskId!==f.taskId||n.revision!==f.revision||n.turn!==f.turn||typeof n.available!=='boolean'||
+       typeof n.title!=='string'||n.title.trim()!==n.title||Array.from(n.title).length>160||
+       /[\r\n\t]/u.test(n.title)||!safeNaturalNoticeText(n.title))return null;
+    return Object.freeze({taskId:n.taskId,revision:n.revision,turn:n.turn,title:n.title,available:n.available});
+  }
   function boundedReplyPreview(raw,readable=false){
     if(!safeNaturalNoticeText(raw)){
       // A later reference or other private/unsafe suffix must not hide an
@@ -539,6 +551,11 @@
     };
     const [status,title,description]=labels[f.status];
     const event=f.status==='waiting'?(preparing||f.events[0]):f.events.at(-1);
+    if(ordinaryPresentation(s)&&f.status==='reply'){
+      const nav=officialTaskNavigationFact(s,f);
+      return [{...make('dsh',f.taskId,f.revision,status,title,[nav?nav.title+' · 已完成':'DSH 已完成',true]),
+        turn:f.turn,eventSeq:event.sequence,plainText:true,ordinaryDshCompletion:true,...(nav?{navigationTitle:nav.title}:{})}];
+    }
     return [{...make('dsh',f.taskId,f.revision,status,title,description),
       turn:f.turn,eventSeq:event.sequence,plainText:true}];
   }
@@ -730,6 +747,14 @@
           if(!records.has(key)){
             const duration=item.ordinaryReadable?Math.max(ttl,14000):ttl;
             records.set(key,{...item,key,ordinal:order,closed:false,left:duration,duration});
+          }else if(item.ordinaryDshCompletion&&item.navigationTitle){
+            // A metadata read may settle after the actual reply. Keep the
+            // exact fixed article and any dismissal, updating only this
+            // previously observed current turn's actual safe Session title.
+            const prior=records.get(key);
+            if(prior.ordinaryDshCompletion){
+              prior.navigationTitle=item.navigationTitle;prior.summary=item.summary;
+            }
           }
         }
         if(fact.ordinaryReadable&&!fact.fixed){
@@ -809,6 +834,7 @@
         ...(r.eventSeq!==undefined?{eventSeq:r.eventSeq}:{}),
         ...(r.plainText===true?{plainText:true}:{}),
         ...(r.ordinaryReadable===true?{ordinaryReadable:true}:{}),
+        ...(r.ordinaryDshCompletion===true?{ordinaryDshCompletion:true,...(r.navigationTitle?{navigationTitle:r.navigationTitle}:{})}:{}),
         ...(r.visualOutcome===true?{visualOutcome:true}:{}),
         ...(r.team===true?{team:true,teamSource:r.teamSource,...(r.childId?{childId:r.childId}:r.teamTaskId?
           {teamTaskId:r.teamTaskId,teamTaskRevision:r.teamTaskRevision}:{})}:{}),
@@ -816,7 +842,7 @@
         progress:r.fixed?0:Math.max(0,Math.min(1,1-r.left/(r.duration||ttl))),
         rate:rates.get(r.key)||0,
         status:historical?r.status:'stale',title:historical||r.turn===undefined?r.title:'DSH 状态待核对',
-        summary:r.kind==='root-work'&&['root-work-select_window','root-work-desktop_policy'].includes(r.status)&&!current?'旧选窗提示已结束':r.kind==='conversation'||r.kind==='root-work'?r.summary:historical?(current?(r.eventSeq!==undefined&&r.key!==currentKey?'先前阶段：'+r.summary:r.summary):'曾观察：'+r.summary):'该任务已不在本页当前状态中；需重新核对，旧授权不再作为依据。',
+        summary:r.kind==='root-work'&&['root-work-select_window','root-work-desktop_policy'].includes(r.status)&&!current?'旧选窗提示已结束':r.kind==='conversation'||r.kind==='root-work'||r.ordinaryDshCompletion===true?r.summary:historical?(current?(r.eventSeq!==undefined&&r.key!==currentKey?'先前阶段：'+r.summary:r.summary):'曾观察：'+r.summary):'该任务已不在本页当前状态中；需重新核对，旧授权不再作为依据。',
         fixed:r.fixed,current
       });
     }
@@ -959,7 +985,7 @@
     }
     return lines.join('\n');
   }
-  const api=Object.freeze({create,textFact,plainRealText,plainOfficialVoice,plainContentText,plainCompleted,plainRealReplyText,plainRealResultPreview,rootReplyFact,rootWorkFact,plainPreparation,naturalTextFact,naturalResultPreview,safeNaturalNoticeText,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
+  const api=Object.freeze({create,textFact,plainRealText,plainOfficialVoice,plainContentText,plainCompleted,plainRealReplyText,plainRealResultPreview,officialTaskNavigationFact,rootReplyFact,rootWorkFact,plainPreparation,naturalTextFact,naturalResultPreview,safeNaturalNoticeText,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.XukongTaskBriefing=api;
 })(globalThis);
