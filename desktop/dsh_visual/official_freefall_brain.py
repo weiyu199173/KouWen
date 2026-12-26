@@ -113,7 +113,9 @@ class _BoundFreefall:
             brain=FreefallOwnedBrain(config)
             ask=None
             session=brain.new_session(lambda:lease.current() and current() is True,
-                feature_current=lambda event,metadata:ask is not None and ask.drawing_feature(event,metadata))
+                feature_current=lambda event,metadata:ask is not None and (
+                    event=="capability" and metadata=="say.stream" and callable(self.link.on_event)
+                    or ask.drawing_feature(event,metadata)))
             from freefall.audio.utterance import clean_transcript
             partial=clean_transcript(self.origin[0].text) if self.origin[0].voice_partial else None
             with self.link._lock:
@@ -121,7 +123,8 @@ class _BoundFreefall:
                 self.owned=bound
                 if self.final_text is not None and not bound.correct(self.final_text):raise PermissionError('retired original task correction')
             ask=FreefallDesktopAsk(bound,self.task,stop,current,
-                recipient_current=lease.recipient_current,confirm=self.link.confirm,on_event=self.link.on_event,
+                recipient_current=lease.recipient_current,confirm=self.link.confirm,
+                on_event=(lambda event:self.link.on_event(self.app,self.task,event,current)) if self.link.on_event is not None else None,
                 observe_only=self.origin[1].observe_only,existing_focus_only=self.origin[1].existing_focus_only)
             return ask
         except BaseException:

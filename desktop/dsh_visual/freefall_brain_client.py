@@ -260,7 +260,8 @@ class FreefallDesktopAsk:
             if not self._live():raise NativeUnavailable('desktop scope withdrawn')
             created=self.session.start([dict(id=1,width_pt=geo[2],height_pt=geo[3],scale=w/geo[2],origin=[geo[0],geo[1]])],
                 mode=self.mode,drive_consent=self.mode=='drive',
-                capabilities=('draw',) if self._drawing is not None and self._drawing.available() else ())
+                capabilities=(('draw',) if self._drawing is not None and self._drawing.available() else ())
+                    + (('say.stream',) if callable(self._on_event) and callable(getattr(self.session,'feature_current',None)) else ()))
             # Explicit locally approved actual hosted recipients; never
             # silently inherit the old DSH visual provider's disclosure.
             self._failure='original_recipient_check'

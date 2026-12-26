@@ -712,7 +712,9 @@ def main():
                                 from desktop.dsh_visual.freefall_confirmation import confirm_original_freefall_on_main
                                 official_visual=OfficialFreefallVisionLink(root_model,decider=args.original_freefall_decider)
                                 factory=present_original_freefall_desktop
-                                extra=dict(decider=args.original_freefall_decider,confirm=confirm_original_freefall_on_main)
+                                extra=dict(decider=args.original_freefall_decider,confirm=confirm_original_freefall_on_main,
+                                    on_event=lambda app,task,event,current:core._independent_root is not None and
+                                        core._independent_root.original_freefall_event(app,task,event,current))
                             else:
                                 official_visual=OfficialDesktopVisionLink(root_model);factory=present_official_full_desktop
                             until=time.monotonic()+5

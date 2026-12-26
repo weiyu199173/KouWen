@@ -87,6 +87,9 @@ class _RootWork:
     physical_fence:tuple|None=None
     terminal_dialogue_epoch:int|None=None
     original_stop_requested:bool=False
+    original_say_preview:str=""
+    original_say_received:bool=False
+    original_say_ids:set=field(default_factory=set,repr=False)
 
 
 class IndependentRootOwner:
@@ -110,6 +113,7 @@ class IndependentRootOwner:
         self.active=self._dispatch=None
         self._last_reply=None
         self._clarification_tts=None;self._clarification_reading=None
+        self._original_say_queue=[]
         self._tts_diagnostic={"stage":"idle","status":"none","release":"not_started"}
         self._last_root_input_id=None
         self._spoken_work_facts=set()
@@ -169,8 +173,10 @@ class IndependentRootOwner:
         return True
 
     def _stop_clarification_locked(self,id=None):
+        previous=len(self._original_say_queue)
+        self._original_say_queue=[row for row in self._original_say_queue if id is not None and row[0].job.turn.id!=id]
         reading=self._clarification_reading
-        if reading is None or id is not None and reading["replyId"]!=id:return False
+        if reading is None or id is not None and reading["replyId"]!=id:return len(self._original_say_queue)!=previous
         reading["stop"].set()
         return True
 
@@ -179,6 +185,61 @@ class IndependentRootOwner:
         # not the microphone, physical desktop lease or any DSH task.
         return (self._owner_current() and type(id) is str and
                 self._stop_clarification_locked(id))
+
+    def _present_next_original_say_locked(self):
+        # Present the original completed say lines, in order, to the
+        # existing user-selected system speech output. No new model request.
+        if self._clarification_reading is not None:return
+        while self._original_say_queue:
+            w,text=self._original_say_queue.pop(0)
+            def fact():
+                return (self.work is w and not w.revoked and not w.stop.is_set()
+                        and not w.original_stop_requested and self._last_root_input_id==w.job.turn.id
+                        and self._owner_current())
+            if not fact() or self._clarification_tts is None:continue
+            # The existing native sink has no acoustic echo canceller:
+            # never let its output gate consume the full part of this
+            # actual original while-speaking utterance.
+            if w.job.intent.voice_partial and w.voice_final_text is None:
+                self._original_say_queue.insert(0,(w,text));return
+            link,_=self._clarification_tts
+            try:
+                # Cloud synthesis requires its own authenticated original say
+                # proof. Never borrow a Root candidate or switch cloud on.
+                prefs=link.preferences()
+                if prefs is None or prefs.mode!="system":continue
+            except Exception:continue
+            self._read_aloud_locked(w.job,text,secrets.token_hex(12),
+                lambda:fact() and link.preferences()==prefs)
+            if self._clarification_reading is not None:return
+
+    def original_freefall_event(self,app,task,event,current):
+        # Actual, validated current original client presentation only.
+        if type(event) is not dict or type(event.get("data")) is not dict:return False
+        kind,p=event.get("type"),event["data"]
+        if kind not in ("say.partial","say"):return False
+        text=p.get("text")
+        if type(text) is not str:return False
+        with self.host.lock:
+            w=self.work
+            if (app is not self.profile or w is None or w.task is not task or not self._original_freefall()
+                    or w.kind!="visual" or w.original_stop_requested or not self._work_current_locked(w)
+                    or not callable(current) or current() is not True):return False
+            ident=event.get("id")
+            if type(ident) is not str or ident in w.original_say_ids:return False
+            w.original_say_ids.add(ident)
+            if kind=="say.partial" and p.get("withdrawn") is True:
+                w.original_say_preview=""
+                if w.stage in ("waiting_model","waiting_after_observation"):self._progress(w,w.stage)
+                return True
+            w.original_say_preview=text
+            if text:
+                w.detail=text;self.host.detail=text
+            if kind=="say" and text.strip():
+                w.original_say_received=True
+                self._original_say_queue.append((w,text))
+                self._present_next_original_say_locked()
+            return True
 
     def _read_clarification_locked(self,job,proposal):
         last=self._last_reply
@@ -279,6 +340,7 @@ class IndependentRootOwner:
                                 and all(type(v) is int and v>=0 for v in metrics.values())):
                             self._tts_diagnostic["pcm"]=dict(metrics)
                         self._clarification_reading=None
+                        self._present_next_original_say_locked()
         reading["thread"]=threading.Thread(target=worker,name="kw-original-accepted-read-aloud",daemon=True)
         self._clarification_reading=reading
         try:reading["thread"].start()
@@ -411,6 +473,7 @@ class IndependentRootOwner:
         try:
             if self.visual.interrupt_task(self.profile,w.task) is not True:return False
             w.original_stop_requested=True
+            self._stop_clarification_locked(w.job.turn.id)
             return True
         except Exception:return False
 
@@ -619,12 +682,15 @@ class IndependentRootOwner:
             # original add_utterance on the official Brain loop. Never send a
             # second input.text.append. No claim of successful correction yet.
             correct=getattr(self.visual,'correct_original_voice',None)
-            if callable(correct) and correct(self.profile,w.task,full,(w.job.intent,w.proposal)) is True:return True
+            if callable(correct) and correct(self.profile,w.task,full,(w.job.intent,w.proposal)) is True:
+                self._present_next_original_say_locked()
+                return True
         # The original task may have finished or been stopped before the user
         # finished speaking. Do not claim that later words altered its
         # physical effects. A repeated/late final does not start it again.
         if w.status!="running" and full!=clean_transcript(partial.text):
             h.detail="已收到完整补充；先前电脑任务已结束或结果待核对，未自动重发。"
+        if not is_stop(full):self._present_next_original_say_locked()
         return True
 
     def reply_view(self,state):
@@ -940,7 +1006,10 @@ class IndependentRootOwner:
         elif value is not None:return False
         with self.host.lock:
             if not self._work_current_locked(w):return False
-            w.stage=stage;w.detail=words[stage]+(" · "+value if stage in ("select_window","desktop_policy","desktop_policy_modal") else "")
+            w.stage=stage
+            w.detail=(w.original_say_preview if w.original_say_preview and self._original_freefall()
+                and stage in ("waiting_model","waiting_after_observation") else
+                words[stage]+(" · "+value if stage in ("select_window","desktop_policy","desktop_policy_modal") else ""))
             self.host.detail=w.detail
             return True
 
@@ -1063,7 +1132,13 @@ class IndependentRootOwner:
                         else:
                             status="unknown";detail="本轮未取得可核实的完整输入回执。"+native_release_hint+"不会自动重试。"
                     elif released and r.status=="needs_user_verification" and r.readback_changed and r.model_done:
-                        status="needs_user_verification";detail=(r.summary+"\n" if r.summary else "")+"已操作并重新查看结果，请你核对。"
+                        # Preserve the exact existing durable status/hold.
+                        # Freefall's actual terminal and new observation can
+                        # nevertheless be reported without a new human task.
+                        status="needs_user_verification"
+                        if self._original_freefall():
+                            detail=r.summary or "Freefall 已结束本次任务，已操作并重新查看。"
+                        else:detail=(r.summary+"\n" if r.summary else "")+"已操作并重新查看结果，请你核对。"
                     elif released and r.status=="observed" and r.model_done:
                         status="completed";detail=r.summary or "已查看当前桌面，未操作电脑。"
                     elif released and r.status in ("awaiting_permissions","needs_user"):
@@ -1146,6 +1221,11 @@ class IndependentRootOwner:
                 if saved and w.job.voice is not None:
                     code=({"completed":"web_result","empty":"web_empty","not_admitted":"web_empty","unknown":"web_empty"}.get(status) if w.kind=="web" else
                           {"completed":"visual_observed","needs_user_verification":"visual_review","not_admitted":"visual_no_input","unknown":"visual_unknown"}.get(status))
+                    # The actual original say event uses the existing output
+                    # presentation, not the fixed manual-verification phrase.
+                    if w.kind=="visual" and self._original_freefall() and (w.original_say_received or
+                            status=="needs_user_verification" and evidence.get("readback_changed") is True and evidence.get("model_done") is True):
+                        code=None
                     if code is not None:
                         def fact():
                             exact=task_history.capability_receipt(self.profile,w.ticket)
