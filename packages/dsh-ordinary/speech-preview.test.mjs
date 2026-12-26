@@ -54,7 +54,8 @@ test('resumed utterance can send its new complete grant; an old preview seal can
     const partial=preview.readSpeechPreviewGrant(dir,secret),receipts=ordinary.createSpeechReceipts()
     assert.ok(receipts.canPreview(partial))
     assert.ok(receipts.beginPreview(partial)) // speculative attempt does not consume a new complete waveform
-    const final={...partial,nonce:'d'.repeat(64),audioHash:hash('new complete waveform')}
+    const final={...partial,frames:partial.frames+15,nonce:'d'.repeat(64),audioHash:hash('new complete waveform after actual continuation')}
+    assert.equal(receipts.begin({...final,frames:partial.frames}),false) // same-size changed prefix is not append-only continuation
     assert.ok(receipts.begin(final));assert.ok(receipts.finish(final,complete,()=>true))
     write(dir,'speech-preview-seal.json',seal(partial,old))
     assert.equal(ordinary.promoteSealedPreview(receipts,dir,secret,{g:partial,goalHash:old,proof:()=>true}),false)
