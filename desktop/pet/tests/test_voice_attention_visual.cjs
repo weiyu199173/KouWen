@@ -6,7 +6,24 @@ const assert=require('node:assert/strict'),test=require('node:test'),vm=require(
  fs=require('node:fs'),path=require('node:path');
 const read=p=>fs.readFileSync(path.join(__dirname,'../web',p),'utf8');
 async function renderer(reduced=false){
-  let next=null,calls=0;const watchers=[];
+  let next=null,idle=null,calls=0,clock=0,serial=0;
+  const watchers=[],pageEvents=new Map();
+  const window={addEventListener(name,fn){
+    if(!pageEvents.has(name))pageEvents.set(name,[]);
+    pageEvents.get(name).push(fn);
+  }};
+  // A selected sample runs the actual scheduled callback, not a direct
+  // paint call. Model both browser-owned handles, including cancellation.
+  const requestAnimationFrame=fn=>{
+    assert.equal(next,null,'no duplicate queued animation frame');
+    next={id:++serial,fn};return next.id;
+  };
+  const cancelAnimationFrame=id=>{if(next?.id===id)next=null;};
+  const setTimeout=(fn,delay)=>{
+    assert.equal(idle,null,'no duplicate idle timer');
+    idle={id:++serial,fn,at:clock+delay};return idle.id;
+  };
+  const clearTimeout=id=>{if(idle?.id===id)idle=null;};
   const orb={dataset:{visualPose:'calm'},addEventListener(){}};
   function canvas(w=400,h=400){
     const ctx=new Proxy({getImageData(_x,_y,w,h){return {data:new Uint8ClampedArray(w*h*4)}},
@@ -19,9 +36,9 @@ async function renderer(reduced=false){
   const doc={body,hidden:false,querySelector(s){return s==='#reference-canvas'?target:s==='#summon'?orb:null;},
     createElement:()=>canvas(),addEventListener(){}};
   class Image{constructor(){this.naturalWidth=400;this.naturalHeight=400;}set src(s){queueMicrotask(()=>this.onload());}}
-  const ctx=vm.createContext({document:doc,Image,matchMedia:s=>({matches:s.includes('reduced-motion')&&reduced,addEventListener(){}}),
+  const ctx=vm.createContext({document:doc,window,Image,matchMedia:s=>({matches:s.includes('reduced-motion')&&reduced,addEventListener(){}}),
     MutationObserver:class{constructor(fn){this.fn=fn}observe(n,settings){watchers.push({n,settings,fn:this.fn})}},
-    requestAnimationFrame:fn=>{next=fn;return 1},performance:{now:()=>0}});
+    requestAnimationFrame,cancelAnimationFrame,setTimeout,clearTimeout,performance:{now:()=>clock}});
   vm.runInContext(read('layered-orb.js'),ctx);
   await new Promise(resolve=>setImmediate(resolve));
   function set(attention,phase='idle',pose='calm'){
@@ -29,12 +46,25 @@ async function renderer(reduced=false){
     for(const {n,settings,fn} of watchers)if(n===body&&settings.attributeFilter.includes('data-voice-attention'))fn();
   }
   function frame(t){
-    assert.equal(typeof next,'function','renderer scheduled after load or state change');
-    const fn=next;next=null;const old=calls;fn(t);assert.ok(calls>old);
+    assert.equal(typeof next?.fn,'function','renderer scheduled after load or state change');
+    assert.ok(t>=clock);clock=t;
+    const {fn}=next;next=null;const old=calls;fn(t);assert.ok(calls>old);
     return {pose:orb.dataset.referencePose,action:orb.dataset.referenceAction,
       alpha:Number(orb.dataset.orbitAlpha),width:Number(orb.dataset.orbitThickness),diameter:Number(orb.dataset.orbitDiameter)};
   }
-  return {set,frame,orb,body,queued:()=>Boolean(next)};
+  const page=name=>{
+    const listeners=pageEvents.get(name);
+    assert.ok(listeners?.length,'actual renderer registered '+name);
+    for(const fn of listeners)fn({type:name});
+  };
+  const timer=t=>{
+    assert.equal(typeof idle?.fn,'function','renderer scheduled idle wakeup');
+    assert.ok(t>=idle.at&&t>=clock);clock=t;
+    const {fn}=idle;idle=null;fn();
+  };
+  return {set,frame,orb,body,page,timer,drawCount:()=>calls,
+    pending:()=>({raf:Number(Boolean(next)),timer:Number(Boolean(idle))}),
+    queued:()=>Boolean(next||idle)};
 }
 test('actual layered renderer produces clearly different calm/awake disk energy and cadence at same idle phase',async()=>{
   const r=await renderer();
@@ -60,6 +90,27 @@ test('reduced motion still gives static distinguishable source disk and no anima
   assert.ok(b.alpha>a.alpha+.20);assert.ok(b.width>a.width);
   r.set('listening');const c=r.frame(8000);assert.deepEqual(c,b);
   assert.equal(r.queued(),false);
+});
+test('actual layered renderer retires both scheduled frame and standby timer on pagehide and resumes on pageshow',async()=>{
+  const r=await renderer();
+  const expect=(raf,timer)=>assert.deepEqual(r.pending(),{raf,timer});
+  expect(1,0);r.frame(100);expect(1,0);
+  // An active rAF is canceled on the real pagehide listener. A state
+  // update while away cannot requeue or draw.
+  const active=r.drawCount();r.page('pagehide');expect(0,0);
+  r.set('listening');expect(0,0);assert.equal(r.drawCount(),active);
+  r.page('pageshow');expect(1,0);
+  assert.equal(r.frame(200).pose,'listening');expect(1,0);
+  // Settled calm standby switches to a delayed wakeup; hide must cancel
+  // that exact timer as well, not simply leave the old callback untested.
+  r.set('standby');assert.equal(r.frame(300).pose,'calm');
+  r.frame(1200);expect(0,1);
+  const quiet=r.drawCount();r.page('pagehide');expect(0,0);
+  r.set('standby');expect(0,0);assert.equal(r.drawCount(),quiet);
+  r.page('pageshow');expect(1,0);
+  assert.equal(r.frame(1300).pose,'calm');expect(0,1);
+  r.timer(1340);expect(1,0);r.frame(1356);expect(0,1);
+  r.page('pagehide');expect(0,0);
 });
 test('caption CSS bounds only original voice readout and preserves independent native hit nodes',()=>{
   const css=read('pet-interaction.css'),support=read('visual-refresh.css'),html=read('index.html');
