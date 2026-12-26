@@ -185,7 +185,7 @@
     const fixture=enabled&&receiver==='local_fixture',team=enabled&&['local_fixture','deepseek'].includes(receiver)&&teamMode===true;
     voiceTeam=voiceTeam&&team&&fixture;
     $('message').setAttribute('placeholder',plainRealMode&&enabled&&receiver==='deepseek'&&!team?
-      officialTextPreview===false?'本轮试验已使用':'输入内容':
+      pairedTextPrompt():
       enabled?(voiceTeam?'DSH 本机语音虚构演练':team?(fixture?'DSH 本机团队虚构演练':'DSH 本轮已授权团队目标'):fixture?'DSH 本机虚构测试文字':'DSH 文字（发送至 DeepSeek）'):'想让我帮你做什么？');
     const note=officialTextPreview!==null&&plainRealMode?
       '本轮仅可直接提交一条文字给已登录的官方 DSH，最多1024输出 token（不是费用硬上限）；不录音、不看屏、不操作电脑。':
@@ -227,6 +227,25 @@
   const split=!!document.querySelector?.('#pet-shortcuts');
   let petView='detail', shortcuts=false, stopVisible=false;
   let plainRealMode=false, plainVoiceMode=false, plainTerminalReply=false, plainTextView=null, officialTextPreview=null;
+  // Purely local presentation for this authenticated native page. In
+  // P7 a one-text Host's allowance only goes from unused to unavailable;
+  // neither a transport reconnect nor an older poll constitutes a new
+  // paired launch. A new page/Host has a fresh instance of these variables.
+  let pairedTextDisposition=null;
+  const pairedTextUnavailable=()=>officialTextPreview===false||pairedTextDisposition!==null;
+  function pairedTextPrompt(){
+    if(pairedTextDisposition==='unconfirmed')return '提交状态待核对';
+    if(pairedTextDisposition==='accepted')return '本轮试验已使用';
+    return pairedTextUnavailable()?'本轮不可再提交':'输入内容';
+  }
+  function paintPairedTextAvailability(){
+    if(officialTextPreview===null&&pairedTextDisposition===null)return;
+    if(plainRealMode)$('message').setAttribute('placeholder',pairedTextPrompt());
+    const label=pairedTextDisposition==='unconfirmed'?'提交状态待核对，请不要重复发送':
+      pairedTextUnavailable()?'本轮不可再提交':'发送指令';
+    $('send').setAttribute('aria-label',label);
+    $('send').setAttribute('title',label);
+  }
   let appearanceReturn='detail';
   const briefModel=split?window.XukongTaskBriefing?.create({ttl:8000,manualAdmission:true}):null;
   let listSignature='', queuedBriefs=0, shownTask=null, observationSequence=0;
@@ -1017,7 +1036,8 @@
     $('external-tools').hidden=!enabled;
     $('message').readOnly=Boolean(proposal||active||plainVoiceMode);
     $('send').disabled=Boolean(proposal||active||plainVoiceMode||textAttempt||mockAttempt?.kind==='external_request'||
-      plainRealMode&&(!$('message').value.trim()||officialTextPreview===false));
+      pairedTextUnavailable()||plainRealMode&&!$('message').value.trim());
+    paintPairedTextAvailability();
     $('external-approval').hidden=!proposal;
     $('external-active').hidden=!active;
     $('external-busy').hidden=!busy;
@@ -1399,6 +1419,7 @@
     // one-text allowance, not service readiness or an automatic action.
     const previewFact=plainRealMode&&s.officialReplyVisualReplay!==true&&preview!==null&&typeof preview==='object'&&
       Object.keys(preview).length===1&&Object.hasOwn(preview,'available')&&typeof preview.available==='boolean'?preview.available:null;
+    if(previewFact===false&&pairedTextDisposition===null)pairedTextDisposition='unavailable';
     officialTextPreview=plainRealMode&&officialTextPreview===false?false:previewFact;
     document.body.dataset.plainRealText=String(plainRealMode);
     document.body.dataset.officialReplyVisualReplay=String(s.officialReplyVisualReplay===true&&plainRealMode);
@@ -1576,7 +1597,7 @@
     e.preventDefault();
     const input=$('message'), raw=input.value, text=raw.trim();
     if(composing||imeEnter){composerStatus('请先确认输入法候选字，再点发送。本次文字没有提交。');return;}
-    if(!text||textAttempt||input.readOnly||mockAttempt?.kind==='external_request'||officialTextPreview===false)return;
+    if(!text||textAttempt||input.readOnly||mockAttempt?.kind==='external_request'||pairedTextUnavailable())return;
     acceptedDsh=null;
     invalidateDraftTransfer();
     // Only the user's explicit correction or their exact, confirmed bound
@@ -1598,6 +1619,7 @@
       phase==='awaiting_approval'&&!decisionSent&&typeof taskId==='string'&&reviewID.test(taskId)?taskId:null;
     pendingTextBrief=null;
     const attempt=textAttempt={raw,revision:composerRevision,approvalAtSubmit,reviewContext,
+      pairedText:plainRealMode&&officialTextPreview===true&&kind==='text',
       life:composerLife,nativeBrief:split&&nativeDshTextOnly&&kind==='text'&&
         (officialTextPreview===true||/^DSH\s+/iu.test(text))&&
         e.isTrusted&&petView==='keyboard'&&!$('panel').hidden};
@@ -1607,6 +1629,11 @@
     updateComposerButtons();
     const settled=(outcome,receipt)=>{
       if(textAttempt!==attempt)return;
+      // Only the corresponding local POST acknowledgement. Retain a
+      // draft on uncertain delivery; do not infer an accepted model call
+      // or reopen this one-shot composer while waiting for another poll.
+      if(attempt.pairedText&&outcome!=='rejected')
+        pairedTextDisposition=outcome==='accepted'?'accepted':'unconfirmed';
       textAttempt=null;
       updateComposerButtons();
       if(outcome!=='accepted'&&approvalFocus?.attempt===attempt)approvalFocus=null;

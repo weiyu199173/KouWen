@@ -54,7 +54,9 @@ def preview_controls(source):
         if source.count(before)!=1:raise ValueError("Unexpected original preview controls")
         source=source.replace(before,after,1)
 
-    replace_one("officialTextPreview===false?'本轮试验已使用':'输入内容':","'输入内容':")
+    replace_one("    if(pairedTextDisposition==='unconfirmed')return '提交状态待核对';\n"
+                "    if(pairedTextDisposition==='accepted')return '本轮试验已使用';\n"
+                "    return pairedTextUnavailable()?'本轮不可再提交':'输入内容';", "    return '输入内容';")
     replace_one("本轮仅可直接提交一条文字给已登录的官方 DSH，最多1024输出 token（不是费用硬上限）；不录音、不看屏、不操作电脑。",
                 "仅外观预览，发送未开启。")
     # Keep the actual production quickbar's existing wrapper and two
