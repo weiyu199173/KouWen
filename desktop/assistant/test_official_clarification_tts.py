@@ -31,9 +31,12 @@ class OfficialClarificationTtsTest(unittest.TestCase):
             proof=_mac(self.secret,[_DOMAIN+'-ready-v1',self.root.name,True]))));ready.chmod(0o600)
         self.text='虚构问题，请问哪一个？';self.request='b'*24;self.stop=threading.Event();self.stop_after_pcm=False;self.known_output=True
         self.foreign=False;self.bad_pcm=False;self.voice='tide';self.sent=[];self.gate_events=[];self.token=object();self.output=None
-        self.open=False;self.progress=[]
+        self.open=False;self.progress=[];self.user_current=True;self.retire_during_prepare=False;self.gate_denied=False
         def factory():self.output=Output(self);return self.output
-        def gate_begin():self.gate_events.append('gate_begin');self.open=True;return self.token
+        def gate_begin():
+            self.gate_events.append('gate_begin')
+            if self.gate_denied:return None
+            self.open=True;return self.token
         def gate_end(token,known):
             self.assertIs(token,self.token);self.gate_events.append(('gate_end',known))
             if known:self.open=False
@@ -58,9 +61,11 @@ class OfficialClarificationTtsTest(unittest.TestCase):
                 row=json.loads(data);outer.sent.append(row['kind']);g=self.g
                 outer.assertNotIn(outer.text, data.decode())
                 if row['kind']==_KIND+'-start':
-                    outer.assertTrue(outer.open);outer.assertEqual(row,_frame(outer.secret,g,'start'))
+                    outer.assertFalse(outer.open);outer.assertEqual(outer.gate_events,[]);outer.assertEqual(row,_frame(outer.secret,g,'start'))
+                    if outer.retire_during_prepare:outer.user_current=False
                     v=outer.voice;self.push(_frame(outer.secret,g,'begin',dict(sampleRate=24000,channels=1,encoding='pcm-s16le',voice=v),24000,1,'pcm-s16le',v))
                 elif row['kind']==_KIND+'-begin-ack':
+                    outer.assertTrue(outer.open);outer.assertEqual(outer.gate_events,['gate_begin'])
                     outer.assertEqual(outer.output.events,['begin']);outer.assertEqual(row,_frame(outer.secret,g,'begin-ack',None,24000,outer.voice))
                     pcm=b'\x01\x00\x02\x00';h=_hash(pcm)
                     self.push(_frame(outer.secret,g,'pcm',dict(seq=1,bytes=len(pcm),hash=h),1,len(pcm),h),b'\x00'*4 if outer.bad_pcm else pcm)
@@ -81,7 +86,7 @@ class OfficialClarificationTtsTest(unittest.TestCase):
         self.enterContext(patch('desktop.assistant.official_clarification_tts.socket.socket',side_effect=lambda *_:Listener()))
         self.link=OfficialClarificationTtsLink(self.model,output_factory=factory)
     def run_link(self):
-        return self.link.run(self.request,self.text,lambda:True,self.stop,self.guard,progress=self.progress.append)
+        return self.link.run(self.request,self.text,lambda:self.user_current,self.stop,self.guard,progress=self.progress.append)
     def assert_paths_gone(self):
         self.assertFalse((self.root/(_KIND+'.sock')).exists());self.assertFalse((self.root/(_KIND+'-grant.json')).exists())
     def test_actual_signed_reader_gate_physical_sink_then_exact_blocks_and_drain(self):
@@ -100,6 +105,16 @@ class OfficialClarificationTtsTest(unittest.TestCase):
         self.assertEqual(self.run_link()['status'],'unknown')
         self.assertEqual(self.output.events,['begin','abort',('release',False)])
         self.assertEqual(self.gate_events[-1],('gate_end',True));self.assertEqual(self.progress,[]);self.assert_paths_gone()
+    def test_new_input_while_peer_preparing_does_not_suppress_mic_or_play_old_question(self):
+        self.retire_during_prepare=True
+        self.assertEqual(self.run_link()['status'],'withdrawn')
+        self.assertEqual(self.gate_events,[]);self.assertIsNone(self.output)
+        self.assertEqual(self.sent,[_KIND+'-start']);self.assertEqual(self.progress,[]);self.assert_paths_gone()
+    def test_validated_begin_without_actual_self_output_gate_never_acks_synthesis(self):
+        self.gate_denied=True
+        self.assertEqual(self.run_link()['status'],'not_admitted')
+        self.assertEqual(self.gate_events,['gate_begin']);self.assertFalse(self.open);self.assertIsNone(self.output)
+        self.assertEqual(self.sent,[_KIND+'-start']);self.assertEqual(self.progress,[]);self.assert_paths_gone()
     def test_stop_interrupts_audio_and_unknown_release_keeps_self_output_gate(self):
         self.stop_after_pcm=True;self.known_output=False
         self.assertEqual(self.run_link()['status'],'withdrawn')

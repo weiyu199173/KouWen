@@ -7,6 +7,7 @@ import {createHash,createHmac,randomUUID,timingSafeEqual} from 'node:crypto'
 import {once} from 'node:events'
 import {originalNormalMemoryModule,connectNormalMemory} from './ordinary-memory.mjs'
 import {startIndependentRootModelCarrier} from './root-model-carrier.mjs'
+import {startRootClarificationTtsCarrier} from './root-clarification-tts-carrier.mjs'
 import {startIndependentRootVisualCarrier} from './root-visual-carrier.mjs'
 import {startIndependentRootDesktopVisualCarrier} from './root-desktop-visual-carrier.mjs'
 import {startOrdinaryNavigation,ordinaryPairReady} from './ordinary-navigation.mjs'
@@ -308,10 +309,11 @@ export function apply(ctx,config={}){
   const workspace=explicitWorkspace??join(data,'kouwen','desktop-text-workspace')
   const workspaceCurrent=()=>explicitWorkspace!==undefined?selectedWorkspace(workspace,identity):dir(workspace)
   if(!dir(root)||!workspaceCurrent()||!presetValid(preset)||explicitWorkspace===undefined&&readdirSync(workspace).length!==0)return
-  let timer=null,stopped=false,speech=null,memory=null,rootModel=null,scheduleCarrier=null,rootVisual=null,desktopVisual=null,parallelReadyId=null
+  let timer=null,stopped=false,speech=null,memory=null,rootModel=null,scheduleCarrier=null,rootVisual=null,desktopVisual=null,clarificationTts=null,parallelReadyId=null
   const pairIdentity=rootIdentity(root)
   if(!pairIdentity)return
   const rootRequested=process.env.DSH_KOUWEN_ROOT_MODEL==='1';delete process.env.DSH_KOUWEN_ROOT_MODEL
+  const clarificationRequested=rootRequested&&process.env.DSH_KOUWEN_ROOT_CLARIFICATION_TTS==='1';delete process.env.DSH_KOUWEN_ROOT_CLARIFICATION_TTS
   const desktopRequested=rootRequested&&process.env.DSH_KOUWEN_ROOT_DESKTOP_VISUAL==='1';delete process.env.DSH_KOUWEN_ROOT_DESKTOP_VISUAL
   const visualRequested=!desktopRequested&&rootRequested&&process.env.DSH_KOUWEN_ROOT_VISUAL==='1';delete process.env.DSH_KOUWEN_ROOT_VISUAL
   const scheduleRequested=rootRequested&&process.env.DSH_KOUWEN_SCHEDULE_OWNER==='1';delete process.env.DSH_KOUWEN_SCHEDULE_OWNER
@@ -395,7 +397,7 @@ export function apply(ctx,config={}){
     }catch{return false}
   }
   function poll(){
-    rootModel?.poll();rootVisual?.poll();desktopVisual?.poll();scheduleCarrier?.poll()
+    rootModel?.poll();rootVisual?.poll();desktopVisual?.poll();scheduleCarrier?.poll();clarificationTts?.poll()
     // Preserve legacy single pathname for the existing main task. Additional
     // authorized independent tasks use exclusive deterministic per-task paths.
     const candidate=ownerCurrent()?discoverOrdinaryLanes(root,secret,{parallel:parallelReady()}):[]
@@ -425,7 +427,10 @@ export function apply(ctx,config={}){
     }
     try{writeFileSync(join(root,'ordinary-ready.json'),JSON.stringify({kind:'ordinary-ready',proof:mac(secret,['kouwen-ordinary-ready-v1',basename(root)])}),{flag:'wx',mode:0o600})}catch{return}
     navigation=startOrdinaryNavigation(ctx,{root,secret,ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent()&&ordinaryPairReady(root,secret)})
-    if(rootRequested)rootModel=startIndependentRootModelCarrier(ctx,{root,secret,webEnabled:process.env.DSH_KOUWEN_ROOT_WEB==='1',ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent()})
+    if(rootRequested)rootModel=startIndependentRootModelCarrier(ctx,{root,secret,webEnabled:process.env.DSH_KOUWEN_ROOT_WEB==='1',clarificationEnabled:clarificationRequested,ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent()})
+    if(clarificationRequested&&rootModel)try{clarificationTts=startRootClarificationTtsCarrier(ctx,{root,secret,
+      ownerCurrent:()=>ownerCurrent()&&rootModel!==null&&ordinaryPairReady(root,secret),
+      claimClarification:r=>rootModel.claimClarification(r)})}catch{}
     if(rootModel&&ownerCurrent()){
       const p=join(root,'ordinary-parallel-ready.json')
       try{writeFileSync(p,JSON.stringify({kind:'ordinary-parallel-ready',proof:mac(secret,['kouwen-ordinary-parallel-ready-v1',basename(root)])}),{flag:'wx',mode:0o600})
@@ -449,5 +454,5 @@ export function apply(ctx,config={}){
     }).catch(()=>{}) // No verified native speech row means voice stays unavailable.
   }
   const stopReady=ctx.appReady.onReady(()=>void start())
-  ctx.effect(()=>()=>{stopped=true;clearInterval(timer);lanes.close();active.clear();try{const p=join(root,'ordinary-parallel-ready.json');if(parallelReadyId&&rootIdentity(root)===pairIdentity&&ident(lstatSync(p,{bigint:true}))===parallelReadyId)unlinkSync(p)}catch{};speech?.close();rootVisual?.close();desktopVisual?.close();rootModel?.close();scheduleCarrier?.close();stopReady?.();void memory?.close();taskOwners.close();navigation?.close();for(const file of ["ordinary-ready.json","ordinary-memory-ready.json"])try{unlinkSync(join(root,file))}catch{}})
+  ctx.effect(()=>()=>{stopped=true;clearInterval(timer);lanes.close();active.clear();try{const p=join(root,'ordinary-parallel-ready.json');if(parallelReadyId&&rootIdentity(root)===pairIdentity&&ident(lstatSync(p,{bigint:true}))===parallelReadyId)unlinkSync(p)}catch{};speech?.close();rootVisual?.close();desktopVisual?.close();clarificationTts?.close();rootModel?.close();scheduleCarrier?.close();stopReady?.();void memory?.close();taskOwners.close();navigation?.close();for(const file of ["ordinary-ready.json","ordinary-memory-ready.json"])try{unlinkSync(join(root,file))}catch{}})
 }

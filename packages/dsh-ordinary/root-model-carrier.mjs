@@ -83,10 +83,10 @@ function one(socket,signal){
     socket.on('data',data);socket.once('close',fail);signal.addEventListener('abort',fail,{once:true});if(signal.aborted)fail()
   })
 }
-export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,webEnabled=false}={}){
+export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,webEnabled=false,clarificationEnabled=false}={}){
   const rootId=typeof root==='string'&&ownDir(root)
   if(!rootId||!hex(secret,64)||typeof ownerCurrent!=='function')return null
-  let active=null,closed=false,readyId=null
+  let active=null,closed=false,readyId=null,clarification=null
   const owner={},spent=new Set();const executions=new Map();let webExecution=null,webReadyId=null,visualExecution=null;const desktopExecutions=new Map()
   const owns=()=>{try{return !closed&&ownDir(root)===rootId&&ownerCurrent()===true}catch{return false}}
   const live=a=>owns()&&active===a&&!a.controller.signal.aborted&&ownSocket(a.path)===a.socketId&&
@@ -159,6 +159,9 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
       if(!control&&r.status==='completed'){
         try{
           const p=JSON.parse(t)
+          if(clarificationEnabled===true&&exact(p,['kind','message'])&&p.kind==='clarify'&&
+            typeof p.message==='string'&&p.message.isWellFormed()&&p.message.trim()&&!p.message.includes('\0')&&Buffer.byteLength(p.message)<=8000)
+            clarification=Object.freeze({requestId:g.requestId,textHash:sha(p.message),kind:'clarify',text:p.message})
           const ordinary=ordinaryExecutionCandidate(g.requestId,payload,p)
           if(ordinary)executions.set(g.requestId,ordinary)
           if(payload.capabilities?.visual===true&&exact(p,['kind','goal'])&&p.kind==='visual'&&
@@ -191,7 +194,7 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
       spent.add(g.nonce);spent.add(g.requestId)
       let controlCandidate=null,controlBound=false
       if(g.kind!=='root-web'){
-        webExecution=null
+        clarification=null;webExecution=null
         if(g.visualControl){
           controlCandidate=desktopExecutions.get(g.visualControl.rootRequestId)
           controlBound=bindExistingDesktopControl(controlCandidate,g.visualControl)
@@ -205,6 +208,14 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
       }
       active={grant:g,path,socketId,controller:new AbortController(),input:null,controlCandidate,controlBound}
       void run(active)
+    },
+    // Only the original completed exact model clarification can be read,
+    // once, by the trusted native Host with the matching request/text hash.
+    claimClarification(request){
+      const v=clarification
+      if(clarificationEnabled!==true||!owns()||!v||!exact(request,['requestId','textHash'])||
+        request.requestId!==v.requestId||request.textHash!==v.textHash)return null
+      clarification=null;return Object.freeze({requestId:v.requestId,kind:v.kind,text:v.text})
     },
     claimExecution(request,expectedKind=null){
       const v=executions.get(request?.requestId)
@@ -250,7 +261,7 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
       })
     },
     close(){
-      desktopExecutions.clear();executions.clear();webExecution=null;visualExecution=null;closed=true;active?.controller.abort();model.close();web?.close()
+      desktopExecutions.clear();executions.clear();webExecution=null;visualExecution=null;clarification=null;closed=true;active?.controller.abort();model.close();web?.close()
       try{if(webReadyId&&ownDir(root)===rootId&&ident(lstatSync(webPath,{bigint:true}))===webReadyId)unlinkSync(webPath)}catch{}
       try{if(ownDir(root)===rootId&&ident(lstatSync(readyPath,{bigint:true}))===readyId)unlinkSync(readyPath)}catch{}
     }

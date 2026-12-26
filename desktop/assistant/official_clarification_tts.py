@@ -150,7 +150,7 @@ class OfficialClarificationTtsLink:
         known_drained=True
         def live():
             return (not retire.is_set() and not stop.is_set() and self._owned() and _yes(current)
-                and token is not None and _yes(lambda:output_guard.self_output_current(token)))
+                and (token is None or _yes(lambda:output_guard.self_output_current(token))))
         def watchdog():
             while not done.wait(.025):
                 if live():continue
@@ -162,8 +162,10 @@ class OfficialClarificationTtsLink:
                 return
         try:
             if requestId in self._spent:return _result('not_admitted')
-            token=output_guard.begin_self_output()
-            if token is None or not live():return _result('not_admitted')
+            # Keep the normal microphone path live while authenticating the
+            # peer and preparing the selected original provider. No output or
+            # synthesis can begin before the later signed begin acknowledgement.
+            if not live():return _result('not_admitted')
             self._spent.add(requestId)
             watch=threading.Thread(target=watchdog,daemon=True);watch.start()
             g={'kind':_KIND,'nonce':secrets.token_hex(32),'requestId':requestId,'textHash':_hash(text.encode('utf-8'))}
@@ -195,6 +197,11 @@ class OfficialClarificationTtsLink:
                     if (type(rate) is not int or rate<=0 or voice not in ('tide','stella') or
                       row!=_frame(self._secret,g,'begin',{'sampleRate':rate,'channels':1,'encoding':'pcm-s16le','voice':voice},rate,1,'pcm-s16le',voice)):
                         raise ValueError('clarification audio format unverified')
+                    if not live():raise RuntimeError('clarification retired')
+                    token=output_guard.begin_self_output()
+                    if token is None:
+                        status='not_admitted' if live() else 'withdrawn';break
+                    if not live():raise RuntimeError('clarification retired')
                     sink=self._factory();known_drained=False
                     if not live() or sink.begin(rate,live) is not True or not live():raise RuntimeError('clarification output unavailable')
                     begun=True;send('begin-ack',None,rate,voice);continue

@@ -2625,3 +2625,15 @@ test('actual ordinary clarification keeps the complete safe question, not a gene
   assert.equal(b.children.length,1);assert.equal(b.children[0].children[0].children[1].textContent,long);
   assert.equal(f.commands.length,0);
 });
+
+
+test('only the actual clarification card dismissal stops its own read-aloud, never a task',()=>{
+  const f=fixture(),{$}=f,b=$('task-briefs'),id='c'.repeat(24);
+  const base={...nativeMode,dshTextReceiver:'deepseek',independentRoot:true,officialOrdinaryInput:{available:true,connected:true,voiceAvailable:true},
+    phase:'done',taskId:null,receiptCurrent:false,replySource:'local_clarification',
+    detail:'你计划旅行几天？',independentRootReply:{id,status:'clarify'},independentClarificationSpeech:{id,stage:'pcm_submitted'}};
+  f.observe(base);assert.equal(b.children.length,1);
+  b.children[0].children[1].onclick({isTrusted:true});
+  assert.equal(b.children.length,0);assert.equal(f.commands.length,1);
+  assert.deepEqual(JSON.parse(JSON.stringify(f.commands[0].detail)),{kind:'independent_clarification_stop',id});
+});

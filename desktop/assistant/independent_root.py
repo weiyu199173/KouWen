@@ -105,6 +105,7 @@ class IndependentRootOwner:
         self._root_diagnostic="ready"
         self.active=self._dispatch=None
         self._last_reply=None
+        self._clarification_tts=None;self._clarification_reading=None
         self._dispatch_used=False
         self._last_voice=None
         self._closed=False
@@ -145,7 +146,94 @@ class IndependentRootOwner:
         self.schedule=candidate
         return True
 
+    def bind_clarification_read_aloud(self,link,controller):
+        # Only the original native launcher can bind the actual same official
+        # root model and original microphone controller. This setting does
+        # not open a device, ask a model or read a reply.
+        from .official_clarification_tts import OfficialClarificationTtsLink
+        from .official_ordinary_voice import OrdinaryVoiceController
+        if (self._clarification_tts is not None or not self._owner_current()
+                or type(link) is not OfficialClarificationTtsLink or link.model is not self.model
+                or type(controller) is not OrdinaryVoiceController or controller is not self.host._ordinary_voice):
+            return False
+        self._clarification_tts=(link,controller)
+        return True
+
+    def _stop_clarification_locked(self,id=None):
+        reading=self._clarification_reading
+        if reading is None or id is not None and reading["replyId"]!=id:return False
+        reading["stop"].set()
+        return True
+
+    def stop_clarification_locked(self,id):
+        # Closing a current question bubble can revoke only this reading,
+        # not the microphone, physical desktop lease or any DSH task.
+        return (self._owner_current() and type(id) is str and
+                self._stop_clarification_locked(id))
+
+    def _read_clarification_locked(self,job,proposal):
+        last=self._last_reply
+        bound=self._clarification_tts
+        if (bound is None or type(proposal) is not RootProposal or proposal.origin is not job.intent
+                or proposal.kind!="clarify" or type(proposal.message) is not str or not proposal.message.strip()
+                or last is None or last[:3]!=(job.turn.id,"clarify",proposal.message)
+                or not self._owner_current()):return
+        try:
+            if bound[0].available() is not True:return
+        except Exception:return
+        old=self._clarification_reading
+        if old is not None:
+            old["stop"].set()
+            # Never overlap or automatically retry an output that has not
+            # positively ended. The new question remains complete text.
+            if old["thread"].is_alive():return
+        reading={"replyId":job.turn.id,"requestId":job.intent.request_id,"message":proposal.message,
+                 "stop":threading.Event(),"stage":"preparing"}
+        link,controller=bound;h=self.host
+        def current():
+            with h.lock:
+                if (self._clarification_reading is not reading or reading["stop"].is_set()
+                        or not self._owner_current() or self._last_reply is not last or self._clarification_tts is not bound
+                        or not dsh_project.matches(self.path,self.project,job.stamp)):return False
+                # The exact accepted _append_recent_turn already advanced
+                # the original chat epoch once. A later actual mutation (e.g.
+                # Forget, a new input or profile change) must veto old audio.
+                try:
+                    with delegation._db(self.profile) as (db,_,__):
+                        return db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()==(job.epoch+1,)
+                except (ValueError,OSError,sqlite3.Error):return False
+        def progress(stage):
+            if stage!="pcm_submitted":return
+            with h.lock:
+                if self._clarification_reading is reading and not reading["stop"].is_set():
+                    reading["stage"]="pcm_submitted"
+        def worker():
+            try:
+                link.run(reading["requestId"],reading["message"],current,reading["stop"],controller,progress=progress)
+            except Exception:pass  # actual accepted text remains visible
+            finally:
+                with h.lock:
+                    if self._clarification_reading is reading:self._clarification_reading=None
+        reading["thread"]=threading.Thread(target=worker,name="kw-original-clarification-read-aloud",daemon=True)
+        self._clarification_reading=reading
+        try:reading["thread"].start()
+        except Exception:self._clarification_reading=None
+
+    def clarification_view(self):
+        reading=self._clarification_reading
+        if reading is None or not self._owner_current():return None
+        # Actual local stream state, not proof a person heard the speech.
+        return {"id":reading["replyId"],"stage":"stopping" if reading["stop"].is_set() else reading["stage"]}
+
+    def join_clarification(self,timeout=4):
+        with self.host.lock:reading=self._clarification_reading
+        if reading is None:return True
+        reading["thread"].join(timeout)
+        return not reading["thread"].is_alive()
+
     def close(self):
+        self._stop_clarification_locked()
+        if self._clarification_tts is not None:self._clarification_tts[0].close()
         self.parallel.close()
         self._closed=True
         if self.work is not None and not self.work.revoked and self.work.status!="unknown":
@@ -319,6 +407,7 @@ class IndependentRootOwner:
         if not self._epoch_current(job) or detached is not None and not self._active_ordinary():return False
         self.readonly_work=None
         if voice is not None:self._last_voice=order
+        self._stop_clarification_locked()
         self._last_reply=None
         self._root_diagnostic="model_waiting"
         self.active=job
@@ -458,7 +547,9 @@ class IndependentRootOwner:
         if type(proposal) is not RootProposal or proposal.origin is not job.intent:
             self._publish_blocked_locked(job,self._blocked_message(job,proposal));return
         if proposal.kind in ("reply","clarify") and self._publish_locked(job,proposal):
-            self._last_reply=(job.turn.id,proposal.kind,proposal.message,"local_chat","detached");return
+            self._last_reply=(job.turn.id,proposal.kind,proposal.message,"local_chat","detached")
+            if proposal.kind=="clarify":self._read_clarification_locked(job,proposal)
+            return
         if proposal.kind=="stop_candidate" and h._task_matches(job.previous) and h._local_reply is job.detached_backend:
             if job.voice is not None and not job.voice.claim():
                 self._publish_blocked_locked(job,"本轮语音已变化，没有停止其他任务。");return
@@ -808,6 +899,7 @@ class IndependentRootOwner:
                             h.phase="done";h.detail=proposal.message
                             h._reply_source="local_chat" if proposal.kind=="reply" else "local_clarification"
                             self._last_reply=(job.turn.id,proposal.kind,proposal.message,h._reply_source)
+                            if proposal.kind=="clarify":self._read_clarification_locked(job,proposal)
                             self._root_diagnostic="reply_published"
                             return
                         from .root_memory import KINDS as MEMORY_KINDS

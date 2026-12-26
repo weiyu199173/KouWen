@@ -241,6 +241,8 @@ class CompanionHost(Host):
                         state["independentScheduleBriefs"]=self._independent_root.schedule.public_briefs_locked()
                     reply=self._independent_root.reply_view(state)
                     if reply is not None:state["independentRootReply"]=reply
+                    reading=self._independent_root.clarification_view()
+                    if reading is not None:state["independentClarificationSpeech"]=reading
                     work=self._independent_root.work_view(state)
                     if work is not None:state["independentRootWork"]=work
                     state["independentDesktopPermission"]=self._independent_root.desktop_permission_state()
@@ -261,6 +263,10 @@ class CompanionHost(Host):
         if type(payload) is dict and payload.get("kind")=="official_task_open":
             from desktop.assistant.official_ordinary_navigation import open_current
             return open_current(self,payload,_open_canonical_workbench)
+        if type(payload) is dict and payload.get("kind")=="independent_clarification_stop":
+            with self.lock:
+                return (set(payload)=={"kind","id"} and self._independent_root is not None and
+                        self._independent_root.stop_clarification_locked(payload["id"]))
         if type(payload) is dict and payload=={"kind":"independent_desktop_stop"}:
             with self.lock:return self._independent_root is not None and self._independent_root.stop_desktop_permission_locked()
         if type(payload) is dict and payload.get("kind")=="voice_capture" and self._ordinary_voice is not None:
@@ -427,6 +433,8 @@ def main():
     mode.add_argument("--confirmed-ordinary-chat","--confirmed-ordinary",dest="confirmed_ordinary_chat",action="store_true",
         help="Resident official Desktop with explicit user text or voice, original configured model, tools and official approvals; no automatic submit")
     p.add_argument("--enable-independent-schedule",action="store_true",help="Explicitly enable original root scheduled-task confirmation with official Automation")
+    p.add_argument("--enable-root-clarification-read-aloud",action="store_true",
+        help="Explicitly enable automatic reading of current accepted Root clarification questions only, with the official configured speech registry and independent KouWen voice preference. No microphone/screen opens automatically; suppress own audio from voice submission.")
     p.add_argument("--confirmed-independent-root",action="store_true",
         help="Explicit independent KouWen root on the selected existing private archive; send actual current text, authorized original dialogue history within the actual provider context and current or unresolved local task goal to the configured root model. Delegate only accepted work proposals to the official DSH capabilities.")
     p.add_argument("--confirmed-independent-web",action="store_true",
@@ -462,6 +470,8 @@ def main():
             or not args.existing_official_app_normally_exited
             or re.fullmatch(r"[0-9a-f]{32}:[1-9][0-9]{0,15}:[0-9a-f]{32}",args.confirmed_legacy_visual_release) is None):
         return _startup_refused("仅本人明确核对实际旧程序/系统桌面共享已经退出后，正式入口可凭确切旧任务记录一次系统释放核对。")
+    if args.enable_root_clarification_read_aloud and (not args.confirmed_independent_root or not args.enable_ordinary_voice or args.verify_local_assets):
+        return _startup_refused("自动朗读仅限本人明确选择的独立叩问正式入口及原语音通道；不打开麦克风或屏幕。")
     if args.allow_manual_visual_key:
         return _startup_refused("完整桌面操作使用已配置官API，不手填Key；原独立单窗候选仍保留旧版回退。")
     if args.enable_computer_control and (args.desktop_worker is None or args.desktop_worker_sha256 is None):
@@ -585,6 +595,7 @@ def main():
             DSH_KOUWEN_ORDINARY_WORKSPACE=str(workspace),
             DSH_KOUWEN_ORDINARY_WORKSPACE_IDENTITY=f"{workspace_identity[0]}:{workspace_identity[1]}")
         if args.confirmed_independent_root:env["DSH_KOUWEN_ROOT_MODEL"]="1"
+        if args.enable_root_clarification_read_aloud:env["DSH_KOUWEN_ROOT_CLARIFICATION_TTS"]="1"
         if args.enable_independent_schedule:env["DSH_KOUWEN_SCHEDULE_OWNER"]="1"
         if args.confirmed_independent_web:env["DSH_KOUWEN_ROOT_WEB"]="1"
         if args.enable_computer_control:env["DSH_KOUWEN_ROOT_DESKTOP_VISUAL"]="1"
@@ -614,7 +625,7 @@ def main():
                 stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
     gateway=(OfficialOrdinaryLink(root,secret,process,owner_scope_current=workspace_current) if args.confirmed_ordinary_chat else
         OfficialDesktopLink(root,secret,process,voice_preview=args.confirmed_one_official_voice_preview))
-    audio_worker=audio_session=audio_source=root_model=visual=None
+    audio_worker=audio_session=audio_source=root_model=visual=clarification_owner=None
     diagnostic_stop=threading.Event()
     try:
         with tempfile.TemporaryDirectory(prefix="kw-native-paired-voice-" if gateway.voice_preview else "kw-native-paired-text-") as local:
@@ -685,6 +696,17 @@ def main():
                     if not core.bind_ordinary_voice(click_to_authorize=True):return 2
                     print(json.dumps({"ordinaryVoiceClickToAuthorize":True,"officialOrdinaryVoiceProviderReady":
                         core._ordinary_voice._provider_ready(),"rawAudioOpened":False},separators=(",",":")),flush=True)
+                    if args.enable_root_clarification_read_aloud:
+                        from desktop.assistant.official_clarification_tts import OfficialClarificationTtsLink
+                        speech_link=OfficialClarificationTtsLink(root_model)
+                        owner=core._independent_root
+                        if owner is not None and owner.bind_clarification_read_aloud(speech_link,core._ordinary_voice):
+                            clarification_owner=owner
+                            until=time.monotonic()+2
+                            while not speech_link.available() and time.monotonic()<until:time.sleep(.1)
+                        else:speech_link.close()
+                        print(json.dumps({"independentClarificationReadAloudReady":clarification_owner is not None and speech_link.available(),"speakerOpened":False},
+                            separators=(",",":")),flush=True)
             if gateway.voice_preview:
                 # Same original official process, no additional window or
                 # microphone. A missing loaded row must fail before consent
@@ -730,6 +752,10 @@ def main():
         if visual is not None:
             visual.close()
             if not visual.join(17):print(json.dumps({"visualNativeWorkerExited":False},separators=(",",":")),flush=True)
+        if clarification_owner is not None:
+            with clarification_owner.host.lock:clarification_owner._stop_clarification_locked()
+            if not clarification_owner.join_clarification(4):
+                print(json.dumps({"clarificationOutputExited":False},separators=(",",":")),flush=True)
         if root_model is not None:root_model.close()
         if type(gateway) is OfficialOrdinaryLink:gateway.close()
         else:gateway.reset()
@@ -751,7 +777,7 @@ def main():
                     if own_type and st.st_uid==os.getuid() and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o600:path.unlink()
                 except OSError:pass
                 continue
-            if path.name in ("ordinary-memory-ready.json","ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp","root-model-ready.json","root-model-grant.json","root-model.sock","root-web-ready.json","root-visual-ready.json","root-visual-grant.json","root-visual.sock","root-desktop-visual-ready.json","root-desktop-visual-grant.json","root-desktop-visual-diagnostic.json","root-desktop-visual-diagnostic.next","root-desktop-visual.sock","speech-preview.sock","speech-preview-grant.json","speech-preview-grant.tmp","speech-preview-seal.json","speech-preview-status.json","speech-preview-status.tmp") or path.name.startswith("used-"):
+            if path.name in ("ordinary-memory-ready.json","ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp","root-model-ready.json","root-model-grant.json","root-model.sock","root-web-ready.json","root-visual-ready.json","root-visual-grant.json","root-visual.sock","root-desktop-visual-ready.json","root-desktop-visual-grant.json","root-desktop-visual-diagnostic.json","root-desktop-visual-diagnostic.next","root-desktop-visual.sock","root-clarification-tts-ready.json","root-clarification-tts-ready.next","root-clarification-tts-grant.json","root-clarification-tts.sock","speech-preview.sock","speech-preview-grant.json","speech-preview-grant.tmp","speech-preview-seal.json","speech-preview-status.json","speech-preview-status.tmp") or path.name.startswith("used-"):
                 if not path.is_dir():path.unlink(missing_ok=True)
         try:root.rmdir()
         except OSError:pass

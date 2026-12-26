@@ -8,11 +8,11 @@ window.__ModuleLoader__.load({
     const {Switch,Button}=require("@deepseek-ai/dsh-client-ui-primitives/client")
     const h=React.createElement
     const NS="kouwen-appearance"
-    const defaults=Object.freeze({translucency:85,intensity:100,reduce:false,follow:true})
+    const defaults=Object.freeze({translucency:85,intensity:100,reduce:false,follow:true,clarificationReadAloud:true,clarificationVoice:"tide"})
     const fields=Object.keys(defaults)
-    const valid=v=>v!==null&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length===4&&
+    const valid=v=>v!==null&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length===fields.length&&
       fields.every(k=>Object.hasOwn(v,k))&&Number.isSafeInteger(v.translucency)&&v.translucency>=0&&v.translucency<=100&&
-      Number.isSafeInteger(v.intensity)&&v.intensity>=35&&v.intensity<=145&&typeof v.reduce==="boolean"&&typeof v.follow==="boolean"
+      Number.isSafeInteger(v.intensity)&&v.intensity>=35&&v.intensity<=145&&typeof v.reduce==="boolean"&&typeof v.follow==="boolean"&&typeof v.clarificationReadAloud==="boolean"&&["tide","stella"].includes(v.clarificationVoice)
     const ready=s=>s?.status==="ready"&&s.writable===true&&Number.isSafeInteger(s.revision)&&s.revision>=0&&valid(s.value)
     // Official acceptance is not necessarily the latest accepted value:
     // another editor can change this shared namespace before the response
@@ -71,13 +71,13 @@ window.__ModuleLoader__.load({
         setBusy(true);setNotice("")
         try{
           const result=reset?await props.resetAppearance(revision):await props.saveAppearance(draft.value,draft.revision)
-          if(result===true){setDraft(null);setNotice(reset?"已核对恢复的默认外观偏好。":"已核对保存的外观偏好。")}
+          if(result===true){setDraft(null);setNotice(reset?"已核对恢复的默认偏好。":"已核对保存的偏好。")}
           else setNotice("保存未确认，请核对最新设置后再尝试。")
         }catch{setNotice("保存未确认，请核对最新设置后再尝试。")}finally{setBusy(false)}
       }
       const group=(id,label,children)=>h("section",{key:id},h("h3",{style:subtitleStyle},label),h("div",{style:cardStyle},children))
       const row=(id,label,detail,control,last=false)=>h("div",{key:id,style:last?{...rowStyle,borderBottom:"none"}:rowStyle},
-        h("div",{style:{minWidth:0}},["translucency","intensity"].includes(id)?h("label",{htmlFor:"kouwen-"+id},label):h("span",null,label),h("div",{id:"kouwen-"+id+"-hint",style:descriptionStyle},detail)),control)
+        h("div",{style:{minWidth:0}},["translucency","intensity","clarificationVoice"].includes(id)?h("label",{htmlFor:"kouwen-"+id},label):h("span",null,label),h("div",{id:"kouwen-"+id+"-hint",style:descriptionStyle},detail)),control)
       const slider=(key,min,max)=>h("div",{style:{display:"flex",gap:10,alignItems:"center"}},
         h("input",{id:"kouwen-"+key,type:"range",min,max,step:5,value:selected?.[key]??defaults[key],disabled:!enabled||stale,
           onChange:e=>{if(e.nativeEvent.isTrusted)edit(key,e.currentTarget.valueAsNumber)}}),
@@ -92,12 +92,19 @@ window.__ModuleLoader__.load({
           row("reduce","减少动效","减少动画和表情过渡，系统减少动效优先。",toggle("reduce","减少动效")),
           row("follow","靠近跟随","仅原助手窗口内的轻微视觉跟随。",toggle("follow","靠近跟随"),true)
         ]),
+        group("voice","叩问朗读",[
+          row("clarificationReadAloud","自动朗读需要应答的追问","仅原叩问的已确认问题；已授权且官方朗读插件和模型服务可用时才朗读。关闭立即停止。",toggle("clarificationReadAloud","自动朗读短追问")),
+          row("clarificationVoice","朗读音色","叩问独立音色，下一次朗读生效，不修改 DSH 其他会话的音色。",
+            h("select",{id:"kouwen-clarificationVoice",value:selected?.clarificationVoice??defaults.clarificationVoice,
+              disabled:!enabled||stale,onChange:e=>{if(e.nativeEvent.isTrusted&&["tide","stella"].includes(e.target.value))edit("clarificationVoice",e.target.value)}},
+              h("option",{value:"tide"},"暗潮（Tide）"),h("option",{value:"stella"},"Stella")),true)
+        ]),
         h("div",{style:{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}},
           h(Button,{variant:"primary",disabled:!enabled||stale||draft===null,onClick:e=>{if(e.nativeEvent?.isTrusted)void save(false)}},"保存"),
           h(Button,{variant:"outline",disabled:!enabled||stale||!valid(snapshot?.base),onClick:e=>{if(e.nativeEvent?.isTrusted)void save(true)}},"恢复默认"),
           draft!==null&&h(Button,{disabled:busy,onClick:e=>{if(e.nativeEvent?.isTrusted)setDraft(null)}},"放弃修改")),
         h("p",{role:"status",style:descriptionStyle},stale?"设置已变化，请放弃旧修改并核对最新值。":unavailable||notice),
-        h("p",{style:descriptionStyle},"此页只保存外观偏好。若浮球尚未同步，它会保留原外观；保存不代表已确认窗口变化。")
+        h("p",{style:descriptionStyle},"此页保存叩问外观与朗读偏好，不授予麦克风或电脑操作权限；朗读仍须正式入口授权及真实官服务可用。")
       )
     }
     const module={exports:{}},exports=module.exports

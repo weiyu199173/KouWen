@@ -1,22 +1,24 @@
-# KouWen appearance Settings plugin (preparation)
+# KouWen appearance and clarification speech Settings plugin (preview.5)
 
 The official Desktop Settings `settings.section`, **叩问**, order 21 (after
-Agent presets). Only the four original appearance preferences are managed,
-using the official shared revisioned ConfigForms, Settings Host and Loader:
-translucency, intensity, reduced motion and hover follow. Saves and resets
-require the exact current accepted readback; an unconfirmed write is not
-retried or shown as confirmed. Only validated accepted values are published
-to the existing private four-field cache consumed by the original paired
-Host and renderer. An unavailable/unsafe cache does not supply a new value.
-The separate native window's physical appearance is not a setting receipt.
+Agent presets). The four existing appearance values (translucency, intensity,
+reduced motion and hover follow) remain the sole contents of the existing
+private four-field cache and native visual service. Two separate product
+preferences select whether the companion reads an accepted short clarification
+aloud and its official Tide/Stella voice. They are not permissions, and do not
+change the official DSH text-to-speech settings or any other session. Reading
+requires the explicit native entry, current official provider and actual
+speaker ownership; no playback or microphone opens from Settings alone.
 
-The previous preview.2 official Desktop install and initial Host cache
-publication were observed on the owner's machine, but actual Client edits
-and visible response were not accepted. Preview.3 is a cloud-only candidate:
-actual published official alpha.1 Settings Host, Client ConfigForms and
-Loader tested with a fictional document/transport and the actual original
-paired Host's SQLite/snapshot. The published package build is not asserted
-identical to the installed AppImage, and no native GUI, official personal
-document persistence, microphone, model or input was used. The original
-permissions, artwork, defaults and local fallback are unchanged. No install
-or upgrade is implied by this package. See the repository evidence doc.
+All six preferences use the original official ConfigForms, Settings Host and
+Loader. Saves and resets require exact current accepted readback; unknown
+values, stale writes or competing readback are unconfirmed, never retried.
+No installation/upgrade or visible native window result is implied.
+
+Local software archive preview.5 is locked to DSH 0.4.0-alpha.2 and Schemastery
+3.20.2-alpha.4; `pack_local.py` creates it deterministically without network,
+installation or publication. The historical alpha.1 preview.3/alpha.2
+preview.4 remain separate recorded artifacts and are not overwritten.
+Actual official Settings, ConfigEditor and Loader save/restart fixture uses
+only a fictional temporary profile, a thin client ConfigForms substitute and
+no real provider, device, native GUI or installed personal profile.

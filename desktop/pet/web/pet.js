@@ -142,7 +142,7 @@
   const sameDsh=(a,b)=>Boolean(a&&b&&a.taskId===b.taskId&&a.revision===b.revision);
   let acceptedDsh=null, readyDsh=null, nativeDshTextOnly=false, nativeDshFixture=false, nativeDshTeam=false, nativeDshVoiceTeam=false;
   let nativeTextFact=null, nativeTextSummary=null, pendingTextBrief=null, nativeTextHigh=0;
-  let officialTaskNavigation=null,parallelNavigation=[],taskNavigationAttempt=null,taskNavigationFailure=null;
+  let officialTaskNavigation=null,parallelNavigation=[],taskNavigationAttempt=null,taskNavigationFailure=null,clarificationReading=null;
   const sameTextTurn=(a,b)=>sameDsh(a,b)&&Number.isSafeInteger(a.turn)&&a.turn===b.turn;
   function localTextSummary(text){
     // A current-window label, never task history, a model-generated title,
@@ -689,6 +689,12 @@
   // visible card, and is removed synchronously. No history or receipt.
   let nextBriefMeasure=null;
   const cReadable=c=>c.plainText===true&&c.ordinaryReadable===true&&c.fixed===true&&!c.ordinaryDshCompletion;
+  function clarificationReadingFact(s){
+    const r=s?.independentClarificationSpeech,p=s?.independentRootReply;
+    return s?.independentRoot===true&&r&&Object.keys(r).length===2&&/^[0-9a-f]{24}$/.test(r.id)&&
+      ['preparing','pcm_submitted','stopping'].includes(r.stage)&&p?.status==='clarify'&&p.id===r.id&&
+      window.XukongTaskBriefing?.rootReplyFact?.(s)?Object.freeze({id:r.id,stage:r.stage}):null;
+  }
   const navForCard=c=>c?.parallelTask===true?
     parallelNavigation.find(n=>n.available===true&&sameTextTurn(c,n)):officialTaskNavigation;
   const canOpenOfficialTask=c=>Boolean(c?.ordinaryDshCompletion&&c.current&&c.fixed&&hostObservationCurrent&&
@@ -802,8 +808,14 @@
           const summary=document.createElement('span');summary.className='pet-brief-summary';
           const main=briefMain(c,key,title,summary);
           const close=document.createElement('button');close.type='button';close.className='pet-brief-x';
-          close.textContent='×';close.setAttribute('aria-label','关闭简报，不取消任务');
-          close.onclick=e=>{if(e.isTrusted){e.stopPropagation?.();briefModel.dismiss(key,performance.now());paintBriefs()}};
+          close.textContent='×';close.setAttribute('aria-label',c.kind==='conversation'&&c.status==='root-clarify'?'关闭追问（若正在朗读则停止）':'关闭简报，不取消任务');
+          close.onclick=e=>{if(e.isTrusted){
+            e.stopPropagation?.();
+            const actual=briefModel?.view(performance.now()).visible.find(x=>x.key===key);
+            if(actual?.kind==='conversation'&&actual.status==='root-clarify'&&clarificationReading?.id===actual.taskId)
+              command('independent_clarification_stop',{id:actual.taskId});
+            briefModel.dismiss(key,performance.now());paintBriefs()
+          }};
           item.append(main,close);parent.append(item);
           row={item,title,summary,rise:birth,origin:birth,progress:c.progress,fixed:c.fixed,h:tall(c),stamp};
           briefNodes.set(key,row);structural=true;
@@ -1022,6 +1034,7 @@
     // Keep the exact one local attempt through that poll; only its ACK
     // can dismiss its original card. A failed/stale result stays visible.
     officialTaskNavigation=nav;
+    clarificationReading=clarificationReadingFact(snapshot);
     parallelNavigation=snapshot.independentRoot===true&&Array.isArray(snapshot.independentParallelTasks)?
       snapshot.independentParallelTasks.filter(n=>n&&Object.keys(n).length===6&&n.status==='completed'&&n.available===true&&typeof n.title==='string'&&window.XukongTaskBriefing.safeNaturalNoticeText(n.title)):[];
     const plainContent=window.XukongTaskBriefing?.plainContentText?.(snapshot)===true;
@@ -1070,7 +1083,7 @@
   }
   function forgetObservation(){
     hostObservationCurrent=false;
-    officialTaskNavigation=taskNavigationAttempt=taskNavigationFailure=null;parallelNavigation=[];
+    officialTaskNavigation=taskNavigationAttempt=taskNavigationFailure=clarificationReading=null;parallelNavigation=[];
     if(officialOrdinaryInput)officialOrdinaryInput={available:false,connected:false,voiceAvailable:false};
     if(orbMotionEnabled){orbMotionSnapshot=null;publishOrbMotion();}
     sdkDetailSeen=sdkDetailStopVeto=null;paintSdkProgress(null);
@@ -1282,7 +1295,7 @@
     if(s.officialOrdinaryInput?.connected===true&&s.officialOrdinaryInput.voiceAvailable===true&&
        s.dshTextOnly===true&&s.dshTextReceiver==='deepseek'&&v.active===true&&['starting','instruction'].includes(v.stage))
       {
-      const states={calibrating:'正在准备麦克风',listening:'正在聆听',speech:'正在听你说',previewing:'临时转写中',waiting_tail:'正在听你说',transcribing:'正在识别',waiting_host:'正在提交',waiting_visual:'已听到，正在等待接收',asr_unconfirmed:'语音未识别，请再说一次',host_unaccepted:'这句话未能接收，请再说一次',too_long:'这段语音过长，未提交',short:'语音太短，未提交',source_failed:'麦克风连接异常'};
+      const states={calibrating:'正在准备麦克风',listening:'正在聆听',speech:'正在听你说',previewing:'临时转写中',waiting_tail:'正在听你说',transcribing:'正在识别',waiting_host:'正在提交',waiting_visual:'已听到，正在等待接收',self_output:'准备或正在朗读（暂缓识别）',self_output_tail:'正在恢复聆听',asr_unconfirmed:'语音未识别，请再说一次',host_unaccepted:'这句话未能接收，请再说一次',too_long:'这段语音过长，未提交',short:'语音太短，未提交',source_failed:'麦克风连接异常'};
       const chip=states[v.ordinaryStage]||(v.stage==='instruction'?'正在聆听':'正在开麦');
       return {chip,revision,canMute:true,direct:true,ordinary:true,...continuousAttention(s)};
     }
@@ -1522,6 +1535,7 @@
     }
     // A non-observe render may invalidate an old child navigation title,
     // never enable one or let a newer task borrow its original session.
+    if(clarificationReading&&clarificationReadingFact(s)?.id!==clarificationReading.id)clarificationReading=null;
     parallelNavigation=parallelNavigation.filter(n=>s.independentRoot===true&&Array.isArray(s.independentParallelTasks)&&
       s.independentParallelTasks.some(row=>row?.status==='completed'&&row.available===true&&sameTextTurn(row,n)));
     syncOfficialAppearance(s.officialAppearance);

@@ -2,7 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {runInNewContext} from 'node:vm'
-import {DEFAULT_APPEARANCE,appearanceValue,appearanceConfig,createAppearanceSource} from '../appearance.mjs'
+import {DEFAULT_APPEARANCE,DEFAULT_SETTINGS,DEFAULT_CLARIFICATION_SPEECH,appearanceValue,appearanceConfig,createAppearanceSource,createClarificationSpeechSource} from '../appearance.mjs'
 
 test('only the exact existing visual defaults/ranges, never privileged fields',()=>{
   assert.deepEqual(DEFAULT_APPEARANCE,{translucency:85,intensity:100,reduce:false,follow:true})
@@ -13,7 +13,7 @@ test('only the exact existing visual defaults/ranges, never privileged fields',(
   assert.equal(appearanceValue(partial),null)
 })
 
-test('official schema shape has only four volatile scalars, never automatic permission',()=>{
+test('official schema has four appearance scalars and two separate clarification preferences, never permission',()=>{
   // Schema builder substitute: does not claim a real Schemastery install.
   const chain=type=>{
     const state={type}
@@ -21,12 +21,15 @@ test('official schema shape has only four volatile scalars, never automatic perm
       default(x){state.default=x;return this},volatile(){state.volatile=true;return this}}
   }
   const schema=appearanceConfig({natural:()=>chain('natural'),boolean:()=>chain('boolean'),
+    const:value=>({state:{type:'const',value}}),union:values=>{const a=chain('union');a.state.values=values.map(v=>v.state.value);return a},
     object:fields=>Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.state]))})
   assert.deepEqual(schema,{
     translucency:{type:'natural',min:0,max:100,default:85,volatile:true},
     intensity:{type:'natural',min:35,max:145,default:100,volatile:true},
     reduce:{type:'boolean',default:false,volatile:true},
     follow:{type:'boolean',default:true,volatile:true},
+    clarificationReadAloud:{type:'boolean',default:true,volatile:true},
+    clarificationVoice:{type:'union',values:['tide','stella'],default:'tide',volatile:true},
   })
 })
 test('read-only accepted visual projection drops invalid and retires without old state',()=>{
@@ -55,7 +58,7 @@ function fixture(served=true){
     if(name==='@deepseek-ai/dsh-client-ui-primitives/client')return {Switch,Button}
     throw Error('unexpected module')
   })
-  let snap={status:'ready',writable:true,revision:7,value:{...DEFAULT_APPEARANCE},base:{...DEFAULT_APPEARANCE}},writes=[]
+  let snap={status:'ready',writable:true,revision:7,value:{...DEFAULT_SETTINGS},base:{...DEFAULT_SETTINGS}},writes=[]
   let answer=true,readback=true
   // Ordinary fixture approximates the shared official form; actual public
   // ConfigForms and Settings Host are also exercised by the alpha1 test.
@@ -94,21 +97,22 @@ test('actual client bundle registration uses exact original settings slot/order,
 })
 test('only exact appearance namespace field writes with current official revision and accepted result',async()=>{
   const f=fixture(),{saveAppearance,resetAppearance}=f.registration.options.inject()
-  assert.equal(await saveAppearance({...DEFAULT_APPEARANCE,mic:true},7),false)
-  assert.equal(await saveAppearance({...DEFAULT_APPEARANCE},6),false)
+  assert.equal(await saveAppearance({...DEFAULT_SETTINGS,mic:true},7),false)
+  assert.equal(await saveAppearance({...DEFAULT_SETTINGS},6),false)
   assert.equal(f.writes.length,0)
-  assert.equal(await saveAppearance({...DEFAULT_APPEARANCE,intensity:110},7),true)
+  assert.equal(await saveAppearance({...DEFAULT_SETTINGS,intensity:110},7),true)
   assert.deepEqual(toPlain(f.writes[0]),{ops:[
     {op:'set',path:['translucency'],value:85},{op:'set',path:['intensity'],value:110},
-    {op:'set',path:['reduce'],value:false},{op:'set',path:['follow'],value:true}],revision:7})
+    {op:'set',path:['reduce'],value:false},{op:'set',path:['follow'],value:true},
+    {op:'set',path:['clarificationReadAloud'],value:true},{op:'set',path:['clarificationVoice'],value:'tide'}],revision:7})
   f.answer(false);assert.equal(await resetAppearance(8),false)
-  assert.deepEqual(toPlain(f.writes[1]),{ops:Object.keys(DEFAULT_APPEARANCE).map(k=>({op:'unset',path:[k]})),revision:8})
+  assert.deepEqual(toPlain(f.writes[1]),{ops:Object.keys(DEFAULT_SETTINGS).map(k=>({op:'unset',path:[k]})),revision:8})
   f.replace({status:'unavailable',writable:false,revision:8,value:undefined})
   assert.equal(await resetAppearance(8),false)
   assert.equal(f.writes.length,2)
 })
 
-test('component owns ordinary appearance only; no inactive permission placeholders',()=>{
+test('component owns ordinary appearance and clarification preferences; no inactive permission placeholders',()=>{
   const f=fixture(),page=f.registration.Page
   const tree=page({useAppearance:fn=>fn(f.form.getSnapshot()),...f.registration.options.inject()})
   const nodes=[];const strings=[]
@@ -120,20 +124,21 @@ test('component owns ordinary appearance only; no inactive permission placeholde
   assert(!strings.includes('语音交互')&&!strings.includes('电脑操控'))
   assert.deepEqual(nodes.filter(n=>n.tag==='input').map(n=>[n.props.id,n.props.min,n.props.max,n.props.step]),[
     ['kouwen-translucency',0,100,5],['kouwen-intensity',35,145,5]])
-  assert.equal(nodes.filter(n=>n.tag?.name==='Switch').length,2)
+  assert.equal(nodes.filter(n=>n.tag?.name==='Switch').length,3)
+  assert.deepEqual(nodes.filter(n=>n.tag==='select').map(n=>[n.props.id,n.props.value]),[['kouwen-clarificationVoice','tide']])
   assert.equal(f.writes.length,0)
 })
 
 
-test('accepted mutation without the exact current four-value readback is unconfirmed',async()=>{
+test('accepted mutation without the exact current six-value readback is unconfirmed',async()=>{
   const f=fixture(),{saveAppearance,resetAppearance}=f.registration.options.inject()
-  const target={...DEFAULT_APPEARANCE,intensity:110}
+  const target={...DEFAULT_SETTINGS,intensity:110}
   f.readback(false)
   assert.equal(await saveAppearance(target,7),false)
   assert.equal(f.writes.length,1)
   // The inherited reset target is from the actual official form, not
   // hard-coded defaults or the preceding unconfirmed draft.
-  const base={...DEFAULT_APPEARANCE,translucency:10}
+  const base={...DEFAULT_SETTINGS,translucency:10}
   f.replace({status:'ready',writable:true,revision:9,value:target,base})
   assert.equal(await resetAppearance(9),false)
   f.readback(true)
@@ -143,4 +148,27 @@ test('accepted mutation without the exact current four-value readback is unconfi
   f.replace({status:'ready',writable:true,revision:11,value:target,base:null})
   assert.equal(await resetAppearance(11),false)
   assert.equal(f.writes.length,writes)
+})
+
+
+test('clarification voice and enablement are independent of the exact four native values',async()=>{
+  let value={...DEFAULT_SETTINGS},events=0
+  const config=Object.fromEntries(Object.keys(value).map(k=>[k,{get:()=>value[k]}]))
+  const visual=createAppearanceSource(config),voice=createClarificationSpeechSource(config)
+  assert.deepEqual(voice.view.getSnapshot(),{revision:1,value:DEFAULT_CLARIFICATION_SPEECH})
+  voice.view.subscribe(()=>events++)
+  value={...value,clarificationVoice:'stella'};voice.refresh();visual.refresh()
+  assert.deepEqual(voice.view.getSnapshot(),{revision:2,value:{enabled:true,voice:'stella'}})
+  assert.deepEqual(visual.view.getSnapshot(),{revision:1,value:DEFAULT_APPEARANCE})
+  value={...value,clarificationReadAloud:false};voice.refresh()
+  assert.deepEqual(voice.view.getSnapshot(),{revision:3,value:{enabled:false,voice:'stella'}})
+  value={...value,clarificationVoice:'invalid'};voice.refresh();assert.equal(voice.view.getSnapshot(),null)
+  assert.equal(events,3)
+  voice.close();value={...DEFAULT_SETTINGS};voice.refresh();assert.equal(voice.view.getSnapshot(),null)
+  const f=fixture(),{saveAppearance}=f.registration.options.inject()
+  assert.equal(await saveAppearance({...DEFAULT_SETTINGS,clarificationVoice:'invalid'},7),false)
+  assert.equal(await saveAppearance({...DEFAULT_SETTINGS,clarificationVoice:'stella',clarificationReadAloud:false},7),true)
+  assert.equal(await saveAppearance(DEFAULT_SETTINGS,7),false)
+  assert.equal(f.writes.length,1)
+  assert.deepEqual(toPlain(f.form.getSnapshot().value),{...DEFAULT_SETTINGS,clarificationVoice:'stella',clarificationReadAloud:false})
 })

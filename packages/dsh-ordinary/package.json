@@ -1,6 +1,6 @@
 {
   "name": "@kouwen/dsh-ordinary",
-  "version": "0.1.0-preview.12-active-visual-parallel.1",
+  "version": "0.1.0-preview.12-active-visual-parallel-tts.1",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -20,6 +20,8 @@
     "independent-root-model.mjs",
     "independent-root-web.mjs",
     "root-model-carrier.mjs",
+    "clarification-tts.mjs",
+    "root-clarification-tts-carrier.mjs",
     "root-visual-carrier.mjs",
     "ordinary-memory.mjs",
     "cordis.patch.yml",

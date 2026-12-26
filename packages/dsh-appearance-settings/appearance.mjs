@@ -1,6 +1,35 @@
-// Only the four pre-existing local renderer appearance preferences. No
-// authority, route, model, microphone, screen, input, files or credential.
+// Keep the four pre-existing native visual preferences exactly separate from
+// a local clarification speech preference; no device or provider authority.
 export const DEFAULT_APPEARANCE=Object.freeze({translucency:85,intensity:100,reduce:false,follow:true})
+// Separate private product preferences. Enabled is effective only under
+// the explicitly enabled native Root clarification reader, the mounted
+// official read-aloud bundle and current actual provider; never opens audio.
+export const DEFAULT_CLARIFICATION_SPEECH=Object.freeze({enabled:true,voice:'tide'})
+export const DEFAULT_SETTINGS=Object.freeze({...DEFAULT_APPEARANCE,clarificationReadAloud:true,clarificationVoice:'tide'})
+export function clarificationSpeechValue(v){
+  if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).length!==2||
+    typeof v.enabled!=='boolean'||!['tide','stella'].includes(v.voice))return null
+  return Object.freeze({enabled:v.enabled,voice:v.voice})
+}
+export function createClarificationSpeechSource(config){
+  let current=null,revision=0,closed=false
+  const listeners=new Set()
+  function refresh(){
+    if(closed)return
+    let next=null
+    try{next=clarificationSpeechValue({enabled:config.clarificationReadAloud.get(),voice:config.clarificationVoice.get()})}catch{}
+    if(JSON.stringify(current?.value??null)===JSON.stringify(next))return
+    revision++;current=next===null?null:Object.freeze({revision,value:next})
+    for(const listener of [...listeners])try{listener()}catch{}
+  }
+  function close(){if(closed)return;closed=true;current=null;for(const listener of [...listeners])try{listener()}catch{}listeners.clear()}
+  const view=Object.freeze({getSnapshot:()=>current,subscribe(listener){
+    if(closed||typeof listener!=='function')return()=>{}
+    listeners.add(listener);return()=>listeners.delete(listener)
+  }})
+  refresh();return Object.freeze({view,refresh,close})
+}
+
 const fields=Object.keys(DEFAULT_APPEARANCE)
 export function appearanceValue(v){
   if(!v||typeof v!=='object'||Array.isArray(v)||Object.keys(v).length!==fields.length||
@@ -19,6 +48,8 @@ export function appearanceConfig(z){
     intensity:z.natural().min(35).max(145).default(100).volatile(),
     reduce:z.boolean().default(false).volatile(),
     follow:z.boolean().default(true).volatile(),
+    clarificationReadAloud:z.boolean().default(true).volatile(),
+    clarificationVoice:z.union(['tide','stella'].map(x=>z.const(x))).default('tide').volatile(),
   })
 }
 
