@@ -366,8 +366,12 @@
     }
   }
   async function sendAcknowledged(payload, settle) {
-    const abort=new AbortController(), expires=performance.now()+3000;
-    const timer=setTimeout(()=>abort.abort(),3000);
+    // This already-authorized read-only navigation waits for the original
+    // native Host's exact official-client receipt (7s plus up to 4s focus). Do not
+    // cut that transaction off at the ordinary command's 3s deadline.
+    const timeoutMs=payload.kind==='official_task_open'?12000:3000;
+    const abort=new AbortController(), expires=performance.now()+timeoutMs;
+    const timer=setTimeout(()=>abort.abort(),timeoutMs);
     let outcome='unknown', result=null, rejectedInTime=false;
     try {
       const reply=await fetch('/api/command',{method:'POST',headers,body:JSON.stringify(payload),signal:abort.signal,keepalive:payload.kind==='dsh_preview_cancel'});

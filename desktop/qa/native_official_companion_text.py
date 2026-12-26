@@ -672,7 +672,7 @@ def main():
             if stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid() and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o600:ready_file.unlink()
         except OSError:pass
         for path in root.iterdir():
-            if path.name in ("ordinary-navigation-ready.json","ordinary-navigation-title.json","ordinary-navigation-grant.json") or re.fullmatch(r"ordinary-navigation-result-[0-9a-f]{64}\.json|\.nav-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",path.name):
+            if path.name in ("ordinary-navigation-ready.json","ordinary-navigation-title.json","ordinary-navigation-grant.json","ordinary-navigation-diagnostic.json") or re.fullmatch(r"ordinary-navigation-result-[0-9a-f]{64}\.json|\.nav-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",path.name):
                 try:
                     st=path.lstat()
                     if stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid() and st.st_nlink==1 and stat.S_IMODE(st.st_mode)==0o600:path.unlink()

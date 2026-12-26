@@ -5,14 +5,22 @@ window.__ModuleLoader__.load({id:"@kouwen/dsh-ordinary",factory:()=>{
   exports.name="kouwen-ordinary-navigation-client"
   exports.inject=["connection","uiWorkspace","sessions","workspaces","remoteAccess"]
   exports.apply=ctx=>{
-    let closed=false,busy=false
+    let closed=false,busy=false,reportedApplied=false
     const channel='/kw-ordinary-navigation'
     async function poll(){
-      const generation=ctx.connection.generation.getSnapshot()
-      if(closed||busy||generation===undefined)return
+      if(closed||busy)return
       busy=true;const signal=AbortSignal.timeout(4000)
-      const current=()=>!closed&&!signal.aborted&&ctx.connection.generation.getSnapshot()===generation
+      let generation
+      const current=()=>!closed&&!signal.aborted&&generation!==undefined&&ctx.connection.generation.getSnapshot()===generation
       try{
+        // One authenticated fixed-stage observation before the connection
+        // generation is ready. This cannot publish real navigation readiness.
+        if(!reportedApplied){
+          reportedApplied=true
+          try{await ctx.connection.rpc.call(channel,'probe',{stage:'applied'},signal)}catch{}
+        }
+        generation=ctx.connection.generation.getSnapshot()
+        if(!current())return
         const a=await ctx.connection.rpc.call(channel,'take',{},signal)
         if(!current()||a.ok!==true||typeof a.value?.ticket!=='string')return
         const ticket=a.value.ticket
@@ -25,7 +33,13 @@ window.__ModuleLoader__.load({id:"@kouwen/dsh-ordinary",factory:()=>{
           const archived=ctx.workspaces.list.getSnapshot().archivedSessionIds
           if(current()&&row?.id===id&&Array.isArray(archived)&&!archived.includes(id)&&
             ctx.remoteAccess.source('session',id,'session/follow').getSnapshot()===true){
-            ctx.uiWorkspace.openSession(id);opened=true
+            ctx.uiWorkspace.openSession(id)
+            // Official alpha.2 openSession synchronously owns the exact
+            // mainView reference, selects that session and reveals it. Use
+            // the official client-owned current retention readback, not merely
+            // the fact that a void navigation method returned.
+            const retained=ctx.sessions.retainInfo(id).getSnapshot().retainedBy.mainView
+            opened=current()&&Number.isSafeInteger(retained)&&retained>0
           }
         }catch{}
         if(current())await ctx.connection.rpc.call(channel,'ack',{ticket,opened},signal)

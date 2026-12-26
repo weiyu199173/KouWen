@@ -25,15 +25,24 @@ export function ordinaryPairReady(root,secret){
       eq(r.proof,mac(secret,['kouwen-ordinary-ready-v1',basename(root)]))
   }catch{return false}finally{if(fd!==undefined)closeSync(fd)}
 }
-export function actualDesktopPeer(ctx,peer) {
+// Cordis direct service access requires an inject declaration on the actual
+// caller fiber. The ordinary Host did not declare connection; use the same
+// explicit get('connection') used by its real RPC registration, without
+// weakening any private Desktop authentication or browser-peer check.
+function desktopPeerDecision(ctx,peer) {
   try {
     const p=raw(peer),f=p.ctx.fiber,a=f.parent?.fiber
-    return p.principal.kind==='owner'&&p.signal.aborted===false&&f.state===2&&a.state===2&&
-      raw(p.ctx.registry)===raw(ctx.registry)&&a.runtime.name==='host-authentication-desktop'&&
-      sha(Function.prototype.toString.call(raw(a.runtime.callback)))===authHash&&
-      raw(ctx.connection.browserPeer)!==p
-  } catch{return false}
+    if(p.principal.kind!=='owner')return 'principal'
+    if(p.signal.aborted!==false||f.state!==2||a.state!==2)return 'inactive'
+    if(raw(p.ctx.registry)!==raw(ctx.registry))return 'registry'
+    if(a.runtime.name!=='host-authentication-desktop')return 'provider'
+    if(sha(Function.prototype.toString.call(raw(a.runtime.callback)))!==authHash)return 'fingerprint'
+    const connection=ctx.get('connection')
+    if(!connection||!connection.browserPeer)return 'connection'
+    return raw(connection.browserPeer)===p?'browser':'admitted'
+  } catch{return 'unavailable'}
 }
+export function actualDesktopPeer(ctx,peer) {return desktopPeerDecision(ctx,peer)==='admitted'}
 export function safeTitle(title){
   return typeof title==='string'&&title.trim()===title&&title.length>0&&Array.from(title).length<=160&&
     !/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ud800-\udfff]/u.test(title)?title:null
@@ -70,6 +79,17 @@ export function startOrdinaryNavigation(ctx,{root,secret,ownerCurrent}){
     try{if(!alive())return false;writeFileSync(tmp,JSON.stringify(obj),{flag:'wx',mode:0o600});if(!alive())return false;renameSync(tmp,join(root,name));return true}
     catch{return false}finally{try{unlinkSync(tmp)}catch{}}
   }
+  // Fixed, bounded, local-only stage observations. No actual session/title,
+  // peer identity, contents, credential, token or error string is exported.
+  // Reading this file never authorizes/reports a working navigation.
+  let diagnostic={kind:'ordinary-navigation-diagnostic',route:'starting',requestReached:false,
+    clientApplied:false,generationReady:false,peerAdmitted:false,peerRejected:null,claim:'none',ack:'none'}
+  const note=patch=>{
+    const next={...diagnostic,...patch}
+    if(JSON.stringify(next)!==JSON.stringify(diagnostic)||patch.route!==undefined){
+      diagnostic=next;write('ordinary-navigation-diagnostic.json',diagnostic)
+    }
+  }
   let readyAt=0
   const ready=()=>{
     const now=Date.now();if(now-readyAt<1500)return
@@ -98,36 +118,49 @@ export function startOrdinaryNavigation(ctx,{root,secret,ownerCurrent}){
   }
   const result=(g,status)=>write('ordinary-navigation-result-'+g.nonce+'.json',{kind:'ordinary-navigation-result',nonce:g.nonce,status,
     proof:mac(secret,['kouwen-ordinary-navigation-result-v1',g.nonce,status])})
-  const clearOwned=()=>{completion=pending=pinned=null;for(const f of ['ordinary-navigation-ready.json','ordinary-navigation-title.json'])try{unlinkSync(join(root,f))}catch{}}
+  const clearOwned=()=>{completion=pending=pinned=null;for(const f of ['ordinary-navigation-ready.json','ordinary-navigation-title.json','ordinary-navigation-diagnostic.json'])try{unlinkSync(join(root,f))}catch{}}
   const handle=async(endpoint,payload,signal,peer)=>{
     if(!alive()){clearOwned();return ok(null)}
-    if(signal.aborted||!actualDesktopPeer(ctx,peer))return ok(null)
+    if(signal.aborted)return ok(null)
+    const decision=desktopPeerDecision(ctx,peer)
+    note({requestReached:true,...(decision==='admitted'?{peerAdmitted:true}:
+      diagnostic.peerRejected===null?{peerRejected:decision}:{})})
+    if(decision!=='admitted')return ok(null)
     if(pinned===null)pinned=raw(peer)
     if(raw(peer)!==pinned)return ok(null)
+    if(endpoint==='probe'&&exact(payload,['stage'])&&payload.stage==='applied'){
+      note({clientApplied:true});return ok(true)
+    }
     if(endpoint==='take'&&exact(payload,[])){
-      ready();publishTitle();const g=read()
+      note({clientApplied:true,generationReady:true});ready();publishTitle();const g=read()
       if(!current(g)||spent.has(g.nonce))return ok(null)
       if(!pending||pending.g.nonce!==g.nonce)pending={g,ticket:randomUUID(),claimed:false}
       return ok(pending.claimed?null:{ticket:pending.ticket})
     }
     if(endpoint==='claim'&&exact(payload,['ticket'])&&pending&&!pending.claimed&&payload.ticket===pending.ticket){
+      note({claim:'requested'})
       const g=read()
-      if(!current(g)||g.nonce!==pending.g.nonce||spent.has(g.nonce))return ok(null)
+      if(!current(g)||g.nonce!==pending.g.nonce||spent.has(g.nonce)){note({claim:'denied'});return ok(null)}
       const id=completion.session.id
-      let s;try{s=await ctx.sessionController.state({sessionId:id},signal)}catch{return ok(null)}
+      let s;try{s=await ctx.sessionController.state({sessionId:id},signal)}catch{note({claim:'denied'});return ok(null)}
       if(!current(read())||read()?.nonce!==g.nonce||signal.aborted||!actualDesktopPeer(ctx,peer)||
-        s?.active!==true||typeof s.running!=='boolean'||!Array.isArray(s.queue)||!Array.isArray(s.pendingInput))return ok(null)
-      spent.add(g.nonce);pending.claimed=true
+        s?.active!==true||typeof s.running!=='boolean'||!Array.isArray(s.queue)||!Array.isArray(s.pendingInput)){note({claim:'denied'});return ok(null)}
+      spent.add(g.nonce);pending.claimed=true;note({claim:'admitted'})
       return ok({sessionId:id})
     }
     if(endpoint==='ack'&&exact(payload,['ticket','opened'])&&pending?.claimed&&payload.ticket===pending.ticket&&typeof payload.opened==='boolean'){
       const g=read(),p=pending;pending=null
       if(!current(g)||g.nonce!==p.g.nonce)return ok(null)
-      result(g,payload.opened?'opened':'not_admitted');return ok(true)
+      const status=payload.opened?'opened':'not_admitted'
+      if(!result(g,status))return ok(null)
+      note({ack:status});return ok(true)
     }
     return ok(null)
   }
-  try{dispose=ctx.get('connection').rpc.handle('/kw-ordinary-navigation',handle)}catch{}
+  try{
+    dispose=ctx.get('connection').rpc.handle('/kw-ordinary-navigation',handle)
+    note({route:typeof dispose==='function'?'registered':'unavailable'})
+  }catch{note({route:'unavailable'})}
   return {
     complete(agent,g){
       const title=officialSessionTitle(ctx,agent)

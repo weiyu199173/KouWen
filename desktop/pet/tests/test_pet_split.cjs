@@ -2510,10 +2510,18 @@ test('ordinary official DSH completion shows only verified Session title and cli
  assert.equal(typeof click,'function');assert.match(card.children[0].attrs['aria-label'],/检查星湾未来天气/);
  click({isTrusted:false});assert.equal(f.commands.length,0);click({isTrusted:true});click({isTrusted:true});
  assert.equal(f.commands.length,1);assert.deepEqual({...f.commands[0].detail},{kind:'official_task_open',taskId:meta.taskId,revision:meta.revision,turn:meta.turn});
- f.commands[0].hostAck('accepted');
+ // While the actual Host owns the pending navigation, availability
+ // temporarily becomes false. This must not retire the original attempt.
+ f.observe({...reply,officialTaskNavigation:{...meta,available:false}});
+ f.commands[0].hostAck('rejected');
+ assert.equal(b.children[0],card);assert.match(body(card),/未确认打开/);
  f.observe({...reply,officialTaskNavigation:{...meta,title:'官方改名后的会话'}});
- assert.equal(body(card),'官方改名后的会话 · 已完成');assert.match(card.children[0].attrs['aria-label'],/官方改名后的会话/);
- x.onclick({isTrusted:true});assert.equal(b.children.length,0);click({isTrusted:true});assert.equal(f.commands.length,1);
+ assert.match(body(card),/^官方改名后的会话 · 已完成/);assert.match(card.children[0].attrs['aria-label'],/官方改名后的会话/);
+ card.children[0].onclick({isTrusted:true});assert.equal(f.commands.length,2);
+ f.observe({...reply,officialTaskNavigation:{...meta,available:false}});
+ f.commands[1].hostAck('accepted');
+ assert.equal(b.children.length,0,'only the matching actual accepted navigation closes this bubble');
+ x.onclick({isTrusted:true});click({isTrusted:true});assert.equal(f.commands.length,2);
  f.observe({...reply,officialTaskNavigation:meta});assert.equal(b.children.length,0);
 });
 test('ordinary DSH title/navigation cannot be invented or rebound from a different or stale receipt; root direct answer stays literal',()=>{
@@ -2535,4 +2543,24 @@ test('ordinary DSH title/navigation cannot be invented or rebound from a differe
  old({isTrusted:true});assert.equal(f.commands.length,0);
  const body=b.children.find(c=>c.children[0].children[1].textContent===direct.detail);
  assert.ok(body);assert.equal(body.children[0].onclick,undefined);
+});
+
+
+test('late navigation success dismisses only its original completion, not another actual result or a reset page',()=>{
+ const f=fixture(),{$}=f,b=$('task-briefs'),ordinary={available:true,connected:true,voiceAvailable:true};
+ const reply={...plainOfficialState(['accepted','handoff','sdk_received','model_step','text_formed','reply'],'虚构官正文'),officialOrdinaryInput:ordinary};
+ const meta={taskId:reply.dshTextTurn.taskId,revision:reply.dshTextTurn.revision,turn:reply.dshTextTurn.turn,title:'虚构官网会话',available:true};
+ const root={...nativeMode,dshTextReceiver:'deepseek',independentRoot:true,officialOrdinaryInput:ordinary,
+   phase:'done',taskId:null,receiptCurrent:false,replySource:'local_chat',detail:'新的虚构独立叩问答复。',
+   independentRootReply:{id:'8'.repeat(24),status:'reply'}};
+ f.observe({...reply,officialTaskNavigation:meta});const card=b.children[0];
+ card.children[0].onclick({isTrusted:true});assert.equal(f.commands.length,1);
+ f.observe(root);const other=b.children.find(x=>x!==card);assert.ok(other);
+ f.commands[0].hostAck('accepted');
+ assert.ok(!b.children.includes(card));assert.ok(b.children.includes(other));
+ f.observe({...reply,officialTaskNavigation:meta});assert.ok(!b.children.includes(card));
+ const second=fixture(),bs=second.$('task-briefs');second.observe({...reply,officialTaskNavigation:meta});
+ bs.children[0].children[0].onclick({isTrusted:true});second.api.forgetObservation();
+ second.observe(root);const newCard=bs.children[0];second.commands[0].hostAck('accepted');
+ assert.equal(bs.children[0],newCard);
 });

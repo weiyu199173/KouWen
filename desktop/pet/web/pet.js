@@ -142,7 +142,7 @@
   const sameDsh=(a,b)=>Boolean(a&&b&&a.taskId===b.taskId&&a.revision===b.revision);
   let acceptedDsh=null, readyDsh=null, nativeDshTextOnly=false, nativeDshFixture=false, nativeDshTeam=false, nativeDshVoiceTeam=false;
   let nativeTextFact=null, nativeTextSummary=null, pendingTextBrief=null, nativeTextHigh=0;
-  let officialTaskNavigation=null,taskNavigationAttempt=null;
+  let officialTaskNavigation=null,taskNavigationAttempt=null,taskNavigationFailure=null;
   const sameTextTurn=(a,b)=>sameDsh(a,b)&&Number.isSafeInteger(a.turn)&&a.turn===b.turn;
   function localTextSummary(text){
     // A current-window label, never task history, a model-generated title,
@@ -578,6 +578,9 @@
   const bubbleTitle=c=>c.status.startsWith('natural-')?
     c.title+(briefGoal(c)?'：'+briefGoal(c):''):briefTitle(c);
   function bubbleSummary(c){
+    if(c?.current&&c.ordinaryDshCompletion&&taskNavigationFailure?.key===c.key&&
+      sameTextTurn(taskNavigationFailure.witness,c))
+      return c.summary+' · 未确认打开，请重试';
     if(c.kind==='conversation'||c.kind==='root-work'||c.visualOutcome===true||c.ordinaryDshCompletion===true)return c.summary;
     if(c.plainText){
       if(c.status==='text-reply')return c.current&&sameTextTurn(c,plainTextView)?
@@ -694,15 +697,26 @@
     if(!e.isTrusted||document.hidden||!document.hasFocus()||taskNavigationAttempt)return;
     const card=briefModel?.view(performance.now()).visible.find(c=>c.key===key);
     if(!canOpenOfficialTask(card))return;
-    const witness=taskNavigationAttempt=officialTaskNavigation;
+    const witness=officialTaskNavigation,attempt=taskNavigationAttempt={key,witness};
+    if(taskNavigationFailure?.key===key){taskNavigationFailure=null;paintBriefs();}
     const settled=outcome=>{
-      if(taskNavigationAttempt!==witness)return;
+      if(taskNavigationAttempt!==attempt)return;
       taskNavigationAttempt=null;
-      if(outcome!=='accepted'&&sameTextTurn(witness,officialTaskNavigation))
+      const original=briefModel?.view(performance.now()).visible.find(c=>
+        c.key===key&&c.ordinaryDshCompletion&&c.fixed&&sameTextTurn(c,witness));
+      if(!original)return; // locally X'd, forgotten or replaced: never touch another card
+      if(outcome==='accepted'){
+        // A successful original Host command is an exact authenticated
+        // official-client selection receipt, not a generic focus attempt.
+        briefModel.dismiss(key,performance.now());
+      }else if(original.current){
+        taskNavigationFailure={key,witness};
         notice('未确认打开官方会话，请稍后再试。');
+      }
+      paintBriefs();
     };
     if(!command('official_task_open',{taskId:witness.taskId,revision:witness.revision,turn:witness.turn},settled))
-      taskNavigationAttempt=null;
+      settled('unknown');
   }
   function briefMain(card,key,title,summary){
     const navigate=canOpenOfficialTask(card), main=document.createElement(!card.plainText||navigate?'button':'div');
@@ -1002,7 +1016,9 @@
     nativeTextFact=fact&&fact.turn>=nativeTextHigh?fact:null;
     if(nativeTextFact)nativeTextHigh=nativeTextFact.turn;
     const nav=window.XukongTaskBriefing.officialTaskNavigationFact(snapshot,nativeTextFact);
-    if(!nav||!sameTextTurn(nav,officialTaskNavigation))taskNavigationAttempt=null;
+    // A pending Host navigation intentionally makes availability false.
+    // Keep the exact one local attempt through that poll; only its ACK
+    // can dismiss its original card. A failed/stale result stays visible.
     officialTaskNavigation=nav;
     const plainContent=window.XukongTaskBriefing?.plainContentText?.(snapshot)===true;
     const plainWaitingVeto=plainContent&&nativeTextFact?.status==='waiting'&&sameDsh(nativeTextFact,sdkDetailStopVeto);
@@ -1050,7 +1066,7 @@
   }
   function forgetObservation(){
     hostObservationCurrent=false;
-    officialTaskNavigation=taskNavigationAttempt=null;
+    officialTaskNavigation=taskNavigationAttempt=taskNavigationFailure=null;
     if(officialOrdinaryInput)officialOrdinaryInput={available:false,connected:false,voiceAvailable:false};
     if(orbMotionEnabled){orbMotionSnapshot=null;publishOrbMotion();}
     sdkDetailSeen=sdkDetailStopVeto=null;paintSdkProgress(null);
@@ -1497,7 +1513,7 @@
     if(officialTaskNavigation){
       const nav=window.XukongTaskBriefing?.officialTaskNavigationFact?.(s);
       if(!nav||!nav.available||!sameTextTurn(nav,officialTaskNavigation)){
-        officialTaskNavigation=taskNavigationAttempt=null;
+        officialTaskNavigation=null;
       }
     }
     syncOfficialAppearance(s.officialAppearance);
