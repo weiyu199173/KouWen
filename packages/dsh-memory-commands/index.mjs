@@ -25,10 +25,23 @@ const fixed=(kind,text)=>({kind,text})
 const unknown=()=>fixed('error','本机记忆操作状态未确认；请先查找核对，不会自动重试。')
 const noProfile=()=>fixed('error','原本机记忆档案不可用或已改变；未切换档案。')
 
-function parse(raw){
+function parse(raw,normal=false){
   if(typeof raw!=='string'||raw.length>2000||raw.includes('\0'))return null
   const s=raw.trim()
   let m
+  if(normal){
+    if((m=/^更正匹配[：:]\s*(.+)$/u.exec(s))){
+      try{
+        const a=JSON.parse(m[1])
+        if(a&&Object.keys(a).length===2&&typeof a.query==='string'&&typeof a.body==='string'&&a.query&&a.body)
+          return {op:'correct_match',query:a.query,body:a.body}
+      }catch{}
+      return null
+    }
+    if((m=/^忘记匹配[：:]\s*(.+)$/u.exec(s)))return {op:'forget_match',query:m[1].trim()}
+    if((m=/^更正最近核对[：:]\s*(.+)$/u.exec(s)))return {op:'correct_recent',body:m[1].trim()}
+    if(s==='忘记最近核对')return {op:'forget_recent'}
+  }
   if((m=/^记住[：:]\s*([\s\S]+)$/u.exec(s)))return {op:'remember',body:m[1].trim()}
   if((m=/^(查找并显示|查找)[：:]\s*([\s\S]+)$/u.exec(s)))return {op:'find',query:m[2].trim(),reveal:m[1]==='查找并显示'}
   if((m=/^显示第\s*([1-9][0-9]{0,8})\s*条$/u.exec(s)))return {op:'show',id:Number(m[1])}
@@ -106,7 +119,7 @@ export function createAccess({profile,repo,expectedIdentity}){
   return Object.freeze({run,close})
 }
 
-export function makeHandler(access,authorize,review){
+export function makeHandler(access,authorize,review,{normal=false}={}){
   // A lookup witness belongs to the *exact* receiving Session object, only in
   // RAM. A new session may read the same authorized notes independently, but
   // never spends a previous Session's numbered edit/delete view.
@@ -120,19 +133,44 @@ export function makeHandler(access,authorize,review){
     // Official alpha1 CommandInvocation does not carry its Remote principal.
     // Only the original trusted owner ingress may grant this exact invocation.
     try{if(typeof authorize!=='function'||await authorize(invocation)!==true||signal.aborted)return fixed('error','本次命令未获当前本人记忆授权。')}catch{return fixed('error','本次命令未获当前本人记忆授权。')}
-    const req=parse(invocation.rawInput)
+    let req=parse(invocation.rawInput,normal)
     if(!req)return fixed('error',HELP+' '+PRIVATE)
-    if(req.op==='correct'||req.op==='forget'){
+    const oldView=views.get(session)
+    if(normal&&(req.op==='correct_match'||req.op==='forget_match'||req.op==='correct_recent'||req.op==='forget_recent')){
+      const recent=req.op.endsWith('_recent')
+      const op=req.op.startsWith('correct')?'correct':'forget',body=req.body
+      if(recent&&(!oldView||oldView.agent!==agent||oldView.ids.length!==1))
+        return fixed('error','当前会话没有唯一的一条刚核对记忆。请说明要更正或忘记的内容。')
+      let matched=recent&&oldView.stamp?{id:oldView.ids[0],stamp:oldView.stamp}:null
+      if(!matched){
+        const query=recent?oldView.savedBody:req.query
+        if(typeof query!=='string'||!query)return fixed('error','请明确要更正或忘记的那条记忆。')
+        const lookup={op:'find',query,reveal:false}
+        let got
+        try{got=await access.run(lookup,signal)}catch{return unknown()}
+        if(signal.aborted||!got)return unknown()
+        try{if(review!==undefined&&review({req:lookup,result:got,invocation,phase:'lookup'})!==true)return unknown()}catch{return unknown()}
+        if(got.status==='unknown')return unknown()
+        if(!validRead(got))return fixed('error','当前记忆无法核对，未更改。')
+        if(got.matches!==1||recent&&got.ids[0]!==oldView.ids[0]){
+          views.set(session,{agent,ids:[...got.ids],stamp:[...got.stamp],until:performance.now()+120000})
+          return fixed('error',got.matches===0?'没有找到匹配记忆，未更改。':'匹配多条或已改变，请明确是哪条，未更改。')
+        }
+        matched={id:got.ids[0],stamp:got.stamp}
+      }
+      views.delete(session)
+      req={op,id:matched.id,stamp:matched.stamp,...(op==='correct'?{body}:{})}
+    }else if(req.op==='correct'||req.op==='forget'){
       const old=views.get(session)
       views.delete(session)
-      if(!old||old.agent!==agent||!old.ids.includes(req.id)||old.until<performance.now())
-        return fixed('error','请先用 /memory 查找：关键词 核对本会话的记忆编号，再明确更正或忘记。')
+      if(!old||old.agent!==agent||!old.ids.includes(req.id)||!old.stamp||!normal&&old.until<performance.now())
+        return fixed('error',normal?'这条编号没有当前核对依据，请直接说要更正或忘记的内容。':'请先用 /memory 查找：关键词 核对本会话的记忆编号，再明确更正或忘记。')
       req.stamp=old.stamp
     }else views.delete(session)
     let r
     try{r=await access.run(req,signal)}catch{return unknown()}
     if(signal.aborted||!r)return unknown()
-    try{if(review!==undefined&&review({req,result:r,invocation})!==true)return fixed('error','本次明确记忆结果未通过当前核对；未显示其他事实。')}catch{return unknown()}
+    try{if(review!==undefined&&review({req,result:r,invocation,phase:'result'})!==true)return fixed('error','本次明确记忆结果未通过当前核对；未显示其他事实。')}catch{return unknown()}
     if(r.status==='unavailable')return noProfile()
     if(r.status==='busy')return fixed('error','本机正在处理另一条明确记忆命令；未重复送出。')
     if(r.status==='unknown')return unknown()
@@ -148,10 +186,11 @@ export function makeHandler(access,authorize,review){
       views.set(session,{agent,ids:[...r.ids],stamp:[...r.stamp],until:performance.now()+120000})
       if(fact!==null)return fixed('success',fact+'\n'+PRIVATE)
       return fixed('success','匹配 '+r.matches+' 条；编号 '+r.ids.join('、')+(r.matches>r.ids.length?' 等':'')+
-        '。如需明确显示一条，用 /memory 显示第N条。'+PRIVATE)
+        (normal?'。请告诉我要找哪条，避免显示其他内容。':'。如需明确显示一条，用 /memory 显示第N条。')+PRIVATE)
     }
     if(r.status==='saved'&&idOk(r.id)){
       if(req.op==='correct'&&r.id!==req.id)return unknown()
+      if(normal&&(req.op==='remember'||req.op==='correct'))views.set(session,{agent,ids:[r.id],savedBody:req.body,until:performance.now()+120000})
       return fixed('success','已在原本机记忆库'+(req.op==='correct'?'更正':'保存')+'，第'+r.id+'条。')
     }
     if(r.status==='unchanged')return fixed('success','原本机记忆已有相同内容，没有改动。')
@@ -161,12 +200,12 @@ export function makeHandler(access,authorize,review){
   }
 }
 
-export function registerMemoryCommand(ctx,access,authorize,review){
+export function registerMemoryCommand(ctx,access,authorize,review,options){
   return ctx.commands.register({
     definitionId:'@kouwen/dsh-memory-commands',name:'memory',
     description:'叩问：明确记住、查找、查看、更正或忘记本机原记忆',
     input:{hint:'记住：内容 / 查找：关键词 / 忘记第N条'},
-    recordInput:false,handler:makeHandler(access,authorize,review)
+    recordInput:false,handler:makeHandler(access,authorize,review,options)
   })
 }
 
@@ -204,5 +243,6 @@ export function apply(ctx){
 // internal opt-in functions; importing the namespace does not arm a grant,
 // register a new Remote or open a socket. The original paired carrier must
 // call them with its exact current owner citation and selected archive.
-export {createLocalMemoryOwnerConnector} from './owner-connector.mjs'
+export {createLocalMemoryOwnerConnector,createNormalMemoryOwnerConnector} from './owner-connector.mjs'
+export {classifyNormalMemory,attachNaturalMemoryIngress} from './natural-tool.mjs'
 export {publishMemoryOwnerReady,runLocalMemorySocket} from './owner-memory-socket.mjs'

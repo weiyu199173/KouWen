@@ -5,6 +5,7 @@ import {join,isAbsolute,basename} from 'node:path'
 import {createConnection} from 'node:net'
 import {createHash,createHmac,randomUUID,timingSafeEqual} from 'node:crypto'
 import {once} from 'node:events'
+import {originalNormalMemoryModule,connectNormalMemory} from './ordinary-memory.mjs'
 export const name='kouwen-ordinary'
 export const inject=['appReady','sessionController','workspaceRegistry','agents','tools']
 const F=['nonce','taskId','revision','requestId','goalHash','source','speech']
@@ -75,7 +76,7 @@ export function stopExact(ctx,agent,g,text){
     agent.cancel({kind:'user'},{keepInbox:true});return true
   }catch{return false}
 }
-export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selectAgent}){
+export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selectAgent,memory=null}){
   const controller=ctx.sessionController,id='session-'+randomUUID().replaceAll('-','')
   let iterator=null,created=false,prompted=false,matched=false,turn=null,step=false,answer=null,completed=false,agent=null,last=null
   const ensure=()=>{if(signal.aborted||!guard())throw Error('ordinary retired')}
@@ -97,6 +98,14 @@ export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selec
     const opening=await iterator.next();ensure()
     if(opening.done||opening.value?.type!=='snapshot'||opening.value.header?.id!==id||!Number.isSafeInteger(opening.value.cursor))throw Error('ordinary follow denied')
     last=opening.value.cursor;emit('session')
+    if(memory&&memory.classify(text)!==null){
+      const m=await memory.run(g,text,agent,signal);ensure()
+      if(m?.kind!=='local_memory_command'||!['completed','rejected'].includes(m.status)||m.documented!==true||
+        m.modelPosts!==0||m.sessionId!==id||m.requestId!==g.requestId||typeof m.commandId!=='string'||!m.commandId||
+        typeof m.text!=='string'||!m.text.trim()||Buffer.byteLength(m.text)>16384)throw Error('local memory unconfirmed')
+      emit('ordinary-memory-answer',{status:m.status,text:m.text,documented:true,modelPosts:0,commandId:m.commandId})
+      completed=true;return {completed:true,id,localMemory:true}
+    }
     prompted=true
     const r=await controller.prompt({requestId:g.requestId,sessionId:id,mode:'queue',content:[{type:'text',text}]},signal);ensure()
     if(r?.accepted!==true)throw Error('ordinary prompt denied')
@@ -148,9 +157,10 @@ export function apply(ctx,config={}){
   if(!runtime||!data||!isAbsolute(runtime)||!isAbsolute(data))return
   const root=join(runtime,'kouwen-ordinary-'+pair),workspace=join(data,'kouwen','desktop-text-workspace')
   if(!dir(root)||!dir(workspace)||readdirSync(workspace).length!==0)return
-  let timer=null,stopped=false,active=null,speech=null,taskCanHear=false
+  let timer=null,stopped=false,active=null,speech=null,taskCanHear=false,memory=null
   const audioEnabled=process.env.DSH_KOUWEN_ORDINARY_VOICE==='1'
   delete process.env.DSH_KOUWEN_ORDINARY_VOICE
+  const memoryRequested=process.env.DSH_KOUWEN_ORDINARY_MEMORY==='1';delete process.env.DSH_KOUWEN_ORDINARY_MEMORY
   const spent=new Set(),owned=new Map()
   // Preserve all unrelated official user/Agent operations. Scoped own
   // tool checks merely enforce the separately selected ordinary Chat scope.
@@ -203,7 +213,7 @@ export function apply(ctx,config={}){
       }
       taskCanHear=true // earlier voice reference has now been consumed
       const result=await ordinaryTurn(ctx,{g,text:v.goal,workspace,signal:c.signal,send,guard:()=>!stopped&&!c.signal.aborted&&dir(root),
-        selectAgent:agent=>{
+        memory,selectAgent:agent=>{
           owner={agent,signal:c.signal,live:true,grant:g,turn:null,disposeGuard:null};owned.set(agent.session.id,owner)
           owner.disposeGuard=agent.ctx.tools.guard(exec=>{
             if(!owner.live||owner.signal.aborted||exec.agent!==agent||!allowedTools.has(exec.name))return 'KOUWEN_ORDINARY_SCOPE_RETIRED'
@@ -228,8 +238,19 @@ export function apply(ctx,config={}){
     const g=readGrant(root,secret);if(!g||spent.has(g.nonce)||spent.has(g.requestId))return
     spent.add(g.nonce);spent.add(g.requestId);void run(g,path)
   }
-  const stopReady=ctx.appReady.onReady(()=>{
+  async function start(){
     if(stopped||timer!==null)return
+    if(memoryRequested){
+      try{
+        const mod=originalNormalMemoryModule(ctx)
+        if(mod)memory=await connectNormalMemory(ctx,mod,{verify:g=>verifyOrdinaryGrant(g,secret),
+          currentGrant:g=>JSON.stringify(readGrant(root,secret))===JSON.stringify(g),
+          ownerCurrent:()=>!stopped&&dir(root)})
+      }catch{memory=null} // optional memory cannot lock ordinary text or voice
+      if(stopped){await memory?.close();return}
+      try{writeFileSync(join(root,'ordinary-memory-ready.json'),JSON.stringify({kind:'ordinary-memory-ready',ready:memory!==null,
+        proof:mac(secret,['kouwen-ordinary-memory-ready-v1',basename(root),memory!==null])}),{flag:'wx',mode:0o600})}catch{}
+    }
     try{writeFileSync(join(root,'ordinary-ready.json'),JSON.stringify({kind:'ordinary-ready',proof:mac(secret,['kouwen-ordinary-ready-v1',basename(root)])}),{flag:'wx',mode:0o600})}catch{return}
     timer=setInterval(poll,100);poll()
     // Source checkout has no extra installed files; the deterministic
@@ -239,6 +260,7 @@ export function apply(ctx,config={}){
       speech=m.startOrdinarySpeech(ctx,{root,secret,ownerCurrent:()=>!stopped&&dir(root)})
       speech.poll()
     }).catch(()=>{}) // No verified native speech row means voice stays unavailable.
-  })
-  ctx.effect(()=>()=>{stopped=true;clearInterval(timer);active?.abort();speech?.close();stopReady?.();for(const a of owned.values())retire(a);try{unlinkSync(join(root,'ordinary-ready.json'))}catch{}})
+  }
+  const stopReady=ctx.appReady.onReady(()=>void start())
+  ctx.effect(()=>()=>{stopped=true;clearInterval(timer);active?.abort();speech?.close();stopReady?.();void memory?.close();for(const a of owned.values())retire(a);for(const file of ["ordinary-ready.json","ordinary-memory-ready.json"])try{unlinkSync(join(root,file))}catch{}})
 }

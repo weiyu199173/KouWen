@@ -4,14 +4,16 @@ import hashlib,hmac,json,os,secrets,socket,stat,threading,time
 from .official_desktop_link import (OfficialDesktopLink,_AcceptedOfficialSession,_Lines,_json,_mac,_pairs,
     _kept_dir,_ID,_TASK,_REQUEST)
 
-def _ready(root,secret):
+def _ready(root,secret,*,memory=False):
     try:
-        fd=os.open(root/"ordinary-ready.json",os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        fd=os.open(root/("ordinary-memory-ready.json" if memory else "ordinary-ready.json"),os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
         try:
             s=os.fstat(fd)
             if not stat.S_ISREG(s.st_mode) or s.st_uid!=os.getuid() or s.st_nlink!=1 or stat.S_IMODE(s.st_mode)!=0o600 or not 0<s.st_size<512:return False
             raw=os.read(fd,513)
             d=json.loads(raw,object_pairs_hook=_pairs)
+            if memory:return d=={"kind":"ordinary-memory-ready","ready":True,
+                "proof":_mac(secret,["kouwen-ordinary-memory-ready-v1",root.name,True])}
             return d=={"kind":"ordinary-ready","proof":_mac(secret,["kouwen-ordinary-ready-v1",root.name])}
         finally:os.close(fd)
     except (OSError,ValueError,TypeError):return False
@@ -28,6 +30,7 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
         from .dsh import DshGateway
         try:return not self._owner_closed and _kept_dir(self.root) and not DshGateway._natural_leader_exited(self.process) and _ready(self.root,self.secret)
         except (OSError,RuntimeError,ValueError):return False
+    def memory_available(self):return self.available() and _ready(self.root,self.secret,memory=True)
     def can_accept(self):
         with self._lock:return not self._busy and not self._reserved and self.available()
     def reserve(self):
@@ -124,6 +127,14 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
                         on_progress("sdk_received");continue
                     if r["stage"]=="model_step" and stage==1:
                         stage=2;on_progress("model_step");continue
+                if (kind=="ordinary-memory-answer" and set(r)==keys|{"status","text","documented","modelPosts","commandId"}
+                    and stage==0 and r["status"] in ("completed","rejected") and r["documented"] is True
+                    and type(r["modelPosts"]) is int and r["modelPosts"]==0 and type(r["commandId"]) is str and r["commandId"]
+                    and type(r["text"]) is str and r["text"].strip() and len(r["text"].encode())<=16384 and valid()):
+                    # A documented original native command result, not a
+                    # model step or an accepted prompt association.
+                    on_progress("text_formed")
+                    if valid():return r["text"]
                 if (kind=="ordinary-answer" and set(r)==keys|{"text","actualTerminal","queueIdleKnown"}
                     and stage==2 and r["actualTerminal"] is True and r["queueIdleKnown"] is True
                     and type(r["text"]) is str and r["text"].strip() and len(r["text"].encode())<=16384 and valid()):

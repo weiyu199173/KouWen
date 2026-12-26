@@ -1,10 +1,10 @@
 {
   "name":"@kouwen/dsh-ordinary",
-  "version":"0.1.0-preview.2",
+  "version":"0.1.0-preview.3",
   "type":"module",
   "license":"MIT",
   "engines":{"dsh":"0.4.0-alpha.2"},
   "exports":{".":"./index.mjs","./cordis.patch.yml":"./cordis.patch.yml"},
-  "files":["index.mjs","cordis.patch.yml","README.md","LICENSE","ordinary-speech.mjs","speech-contract.mjs","speech-bridge.mjs","speech-provider.mjs","contract.mjs"],
+  "files":["index.mjs","ordinary-memory.mjs","cordis.patch.yml","README.md","LICENSE","ordinary-speech.mjs","speech-contract.mjs","speech-bridge.mjs","speech-provider.mjs","contract.mjs"],
   "dsh":{"bundle":{"patch":"./cordis.patch.yml","platforms":["linux"]}}
 }

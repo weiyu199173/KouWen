@@ -2238,6 +2238,7 @@ test('resident official ordinary text permits distinct successive explicit input
   const stages=['accepted','handoff','sdk_received','model_step'];
   f.observe({...plainOfficialState(stages),officialOrdinaryInput:{...ordinary,available:false}});
   f.observe({...plainOfficialState([...stages,'text_formed','reply'],'虚构实际普通答案。'),officialOrdinaryInput:ordinary});
+  assert.equal($('small-label').textContent,'待命');
   assert.equal($('task-briefs').children.find(c=>c.dataset.fixed==='true').children[0].children[1].textContent,'虚构实际普通答案。');
   f.click('summon');f.click('pet-keyboard');
   $('message').value='虚构第二个不同问题';$('message').listeners.input();

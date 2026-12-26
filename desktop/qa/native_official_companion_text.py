@@ -90,8 +90,11 @@ class CompanionHost(Host):
         with self.lock:
             if (type(self.dsh) is not OfficialOrdinaryLink or self._ordinary_voice is not None
                     or self._continuous_voice is not None or self._closing or not self._plain_keyboard):return False
+            profile=self.assistant;project=self.dsh_project
             self._ordinary_voice=OrdinaryVoiceController(self.dsh,submit_voice=self._submit_ordinary_voice,
-                owner_current=lambda:not self._closing and self._dsh_unknown_stop is None,
+                owner_current=lambda:not self._closing and self._dsh_unknown_stop is None
+                    and self.assistant is profile and self.dsh_project==project
+                    and profile._profile_file_current(profile.path),
                 native_consent=native_consent)
             return True
 
@@ -322,6 +325,7 @@ def main():
     mode.add_argument("--confirmed-ordinary-chat",action="store_true",help="Resident official Chat with explicit user text, original configured model and web tools; no automatic submit")
     p.add_argument("--enable-ordinary-voice",action="store_true",help="Request new native direct audio consent for ordinary Chat; mic initially off")
     p.add_argument("--existing-memory-state",type=Path,help="Explicit existing selected original archive; only used for ordinary Chat local task history")
+    p.add_argument("--confirmed-ordinary-local-memory",action="store_true",help="Allow explicit local memory commands in the selected original private archive")
     mode.add_argument("--confirmed-one-official-voice-preview",action="store_true",
         help="Experimental one complete direct utterance; separate native raw-audio consent required")
     p.add_argument("--existing-official-app-normally-exited",action="store_true")
@@ -334,6 +338,8 @@ def main():
     args=p.parse_args()
     if args.enable_ordinary_voice and not args.confirmed_ordinary_chat:
         return _startup_refused("持续语音只允许新普通聊天授权。")
+    if args.confirmed_ordinary_local_memory and (not args.confirmed_ordinary_chat or args.existing_memory_state is None):
+        return _startup_refused("普通记忆需要本人已选的唯一现有私有档案。")
     if args.existing_memory_state is not None and not args.confirmed_ordinary_chat:
         return _startup_refused("仅普通模式可选择已有本机档案。")
     if args.verify_local_assets:
@@ -429,6 +435,9 @@ def main():
     if args.confirmed_ordinary_chat:
         env.update(DSH_KOUWEN_ORDINARY_ID=pair,DSH_KOUWEN_ORDINARY_SECRET=secret)
         if args.enable_ordinary_voice:env["DSH_KOUWEN_ORDINARY_VOICE"]="1"
+        if args.confirmed_ordinary_local_memory:
+            try:env.update(selected.official_environment(),DSH_KOUWEN_ORDINARY_MEMORY="1")
+            except (ValueError,OSError):return _startup_refused("原本机记忆档案已改变；未启动。")
     else:env.update(DSH_KOUWEN_PAIR_ID=pair,DSH_KOUWEN_PAIR_SECRET=secret)
     if args.confirmed_one_official_voice_preview:env["DSH_KOUWEN_VOICE_PREVIEW"]="1"
     failure="当前普通用户的用户命名空间检查未通过；请核对官方应用的沙箱支持，不要禁用沙箱。"
@@ -460,12 +469,16 @@ def main():
             if args.confirmed_ordinary_chat:
                 end=time.monotonic()+45
                 while not gateway.available() and time.monotonic()<end:time.sleep(.1)
-                print(json.dumps({"officialOrdinaryReady":gateway.available(),"rawAudioOpened":False},separators=(",",":")),flush=True)
+                ready={"officialOrdinaryReady":gateway.available(),"rawAudioOpened":False}
+                if args.confirmed_ordinary_local_memory:ready["officialOrdinaryMemoryReady"]=gateway.memory_available()
+                print(json.dumps(ready,separators=(",",":")),flush=True)
                 if not gateway.available():return 2
                 if args.enable_ordinary_voice and present_ordinary_voice_consent(gateway):
                     # True only from the real native dialogue; page controls
                     # open the original device after this distinct permission.
                     if not core.bind_ordinary_voice(lambda:True):return 2
+                    print(json.dumps({"ordinaryVoiceConsent":True,"officialOrdinaryVoiceProviderReady":
+                        core._ordinary_voice._provider_ready(),"rawAudioOpened":False},separators=(",",":")),flush=True)
             if gateway.voice_preview:
                 # Same original official process, no additional window or
                 # microphone. A missing loaded row must fail before consent
@@ -500,7 +513,7 @@ def main():
         # official app/profile/workspace. The official app stays available
         # for the user; no whole-process kill on a companion Stop.
         for path in root.iterdir():
-            if path.name in ("ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp") or path.name.startswith("used-"):
+            if path.name in ("ordinary-memory-ready.json","ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp") or path.name.startswith("used-"):
                 if not path.is_dir():path.unlink(missing_ok=True)
         try:root.rmdir()
         except OSError:pass

@@ -20,6 +20,10 @@ class OrdinaryPeer(Peer):
         goal=json.loads(body);assert goal["kind"]=="ordinary-goal" and hashlib.sha256(goal["goal"].encode()).hexdigest()==self.arm["goalHash"]
         self.goal=goal["goal"]
         self.frame(dict(kind="session",**self.base,sessionId=self.sid));self.created.set()
+        if self.mode=="memory":
+            self.frame(dict(kind="ordinary-memory-answer",**self.base,sessionId=self.sid,status="completed",
+                            text="已保存本机虚构事实。",documented=True,modelPosts=0,commandId="fictional-command"))
+            return
         self.frame(dict(kind="progress",**self.base,sessionId=self.sid,stage="input_accepted"))
         self.frame(dict(kind="progress",**self.base,sessionId=self.sid,stage="model_step"))
         if self.mode=="disconnect":self.incoming.put(b"")
@@ -39,10 +43,10 @@ class OrdinaryHost(unittest.TestCase):
             host=CompanionHost(app,dsh=link,dsh_text_only=True,plain_keyboard=True,dsh_project_name="fictional")
             ls=[]
             def listener(*_):
-                l=OrdinaryListener(root,len(ls)+1,"disconnect" if len(ls)==1 else "reply");ls.append(l);return l
+                l=OrdinaryListener(root,len(ls)+1,"memory" if len(ls)==1 else ("disconnect" if len(ls)==2 else "reply"));ls.append(l);return l
             with patch.object(link,"available",return_value=True),patch.object(link,"_same_peer",side_effect=lambda p:p is ls[-1].peer and not p.closed.is_set()),patch("desktop.assistant.official_ordinary_link.socket.socket",side_effect=listener):
                 try:
-                    for n,text in enumerate(("fictional first question","fictional disconnected question","fictional third distinct question"),1):
+                    for n,text in enumerate(("fictional first question","fictional explicit memory fact","fictional disconnected question","fictional fourth distinct question"),1):
                         self.assertTrue(host.snapshot(native=True)["officialOrdinaryInput"]["available"])
                         self.assertTrue(host.command({"kind":"text","text":text}))
                         end=time.monotonic()+4
@@ -52,13 +56,17 @@ class OrdinaryHost(unittest.TestCase):
                             time.sleep(.01)
                         else:self.fail("ordinary task did not finish")
                         self.assertEqual(ls[-1].peer.goal,text)
-                        self.assertEqual(host.phase,"error" if n==2 else "done")
-                        if n!=2:self.assertTrue(host.detail.endswith("fictional actual receipt "+text))
-                    self.assertEqual(len(ls),3)
-                    self.assertEqual(len({l.peer.arm["requestId"] for l in ls}),3)
-                    self.assertEqual(len({l.peer.arm["taskId"] for l in ls}),3)
+                        self.assertEqual(host.phase,"error" if n==3 else "done")
+                        if n==2:
+                            self.assertTrue(host.detail.endswith("已保存本机虚构事实。"))
+                            self.assertNotIn("model_step",host._native_text_brief[3])
+                            self.assertIsNone(link._accepted_session)
+                        elif n!=3:self.assertTrue(host.detail.endswith("fictional actual receipt "+text))
+                    self.assertEqual(len(ls),4)
+                    self.assertEqual(len({l.peer.arm["requestId"] for l in ls}),4)
+                    self.assertEqual(len({l.peer.arm["taskId"] for l in ls}),4)
                     page=task_history.list_recent(app,"fictional")
-                    self.assertEqual(len(page["records"]),3)
+                    self.assertEqual(len(page["records"]),4)
                     self.assertEqual({r["status"] for r in page["records"]},{"reply","failed"})
                     self.assertNotIn(ls[-1].peer.sid,json.dumps(host.snapshot(native=True)))
                 finally:host.begin_shutdown();link.close()

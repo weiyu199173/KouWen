@@ -1,10 +1,10 @@
 {
   "name": "@kouwen/dsh-memory-commands",
-  "version": "0.1.0-preview.3",
+  "version": "0.1.0-preview.4",
   "description": "Explicit official DSH commands over KouWen's existing private local memory",
   "type": "module",
   "license": "MIT",
-  "engines": {"dsh": "0.4.0-alpha.1"},
+  "engines": {"dsh": "0.4.0-alpha.2"},
   "exports": {".": "./index.mjs", "./natural-tool.mjs": "./natural-tool.mjs", "./owner-connector.mjs": "./owner-connector.mjs", "./owner-memory-socket.mjs": "./owner-memory-socket.mjs", "./cordis.patch.yml": "./cordis.patch.yml"},
   "files": ["index.mjs", "natural-tool.mjs", "owner-connector.mjs", "owner-memory-socket.mjs", "cordis.patch.yml", "README.md", "LICENSE"],
   "dsh": {"bundle": {"patch": "./cordis.patch.yml", "platforms": ["linux"]}}

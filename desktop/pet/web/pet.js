@@ -1175,10 +1175,11 @@
       jointPreview?.reason==='expired'?'本轮许可已结束':
       jointPreview?.phase==='closed'?'本轮已结束':
       plainVoiceMode&&['expired','withdrawn','unavailable','unknown'].includes(officialVoiceGate)?
-        captureReasonText[officialVoiceGate]:'待命':'';
+        captureReasonText[officialVoiceGate]:'待命':
+      officialOrdinaryInput?.available===true&&officialOrdinaryInput.connected===true&&phase==='done'&&plainTerminalReply?'待命':'';
     const compactStep=official&&!hostObservationCurrent?'连接待确认':
       pending?'关麦待确认':officialMicOpening?'正在开麦':
-      phaseStep||(!plainTerminalReply&&!['未开麦','本次已答复','本机待命','本次语音已结束'].includes(actualVoiceStep)?actualVoiceStep:null)||inputHint()||idleLabel;
+      phaseStep||((!plainTerminalReply||officialOrdinaryInput!==null&&attention==='listening')&&!['未开麦','本次已答复','本机待命','本次语音已结束'].includes(actualVoiceStep)?actualVoiceStep:null)||inputHint()||idleLabel;
     const step=official?compactStep:(pending?'关麦待确认':plainTerminalReply?'':actualVoiceStep);
     document.body.dataset.plainVoiceStatus=String(official&&Boolean(step)&&
       !['未开麦','本次已答复','本机待命','本次语音已结束'].includes(step));
