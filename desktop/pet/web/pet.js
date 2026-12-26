@@ -187,7 +187,7 @@
     $('message').setAttribute('placeholder',plainRealMode&&enabled&&receiver==='deepseek'&&!team?
       pairedTextPrompt():
       enabled?(voiceTeam?'DSH 本机语音虚构演练':team?(fixture?'DSH 本机团队虚构演练':'DSH 本轮已授权团队目标'):fixture?'DSH 本机虚构测试文字':'DSH 文字（发送至 DeepSeek）'):'想让我帮你做什么？');
-    const note=officialOrdinaryInput!==null&&plainRealMode?'普通聊天与联网使用官方 DSH 已配置能力。':officialTextPreview!==null&&plainRealMode?
+    const note=officialOrdinaryInput!==null&&plainRealMode?(independentRootMode?'叩问先理解你的话，再按需安排工作。':'普通聊天与联网使用官方 DSH 已配置能力。'):officialTextPreview!==null&&plainRealMode?
       '本轮仅可直接提交一条文字给已登录的官方 DSH，最多1024输出 token（不是费用硬上限）；不录音、不看屏、不操作电脑。':
       voiceTeam?voiceTeamNotice:team?(fixture?teamNotice:teamCloudNotice):fixture?fixtureNotice:textOnlyNotice;
     $('message').setAttribute('title',enabled?note:'');
@@ -226,7 +226,7 @@
   // those controls keep their read-only/presentation contract.
   const split=!!document.querySelector?.('#pet-shortcuts');
   let petView='detail', shortcuts=false, stopVisible=false;
-  let plainRealMode=false, plainVoiceMode=false, plainTerminalReply=false, plainTextView=null, officialTextPreview=null, officialOrdinaryInput=null, ordinaryUnknown=null, hostObservationCurrent=false;
+  let independentRootMode=false,plainRealMode=false, plainVoiceMode=false, plainTerminalReply=false, plainTextView=null, officialTextPreview=null, officialOrdinaryInput=null, ordinaryUnknown=null, hostObservationCurrent=false;
   let jointPreview=null, officialVoiceGate=null, officialMicOpening=null, officialMicUnconfirmed=null, officialMicHint='';
   let jointMemory=null, memoryAttempt=null;
   const memorySpent=new Set();
@@ -574,7 +574,7 @@
   const bubbleTitle=c=>c.status.startsWith('natural-')?
     c.title+(briefGoal(c)?'：'+briefGoal(c):''):briefTitle(c);
   function bubbleSummary(c){
-    if(c.visualOutcome===true)return c.summary;
+    if(c.kind==='conversation'||c.visualOutcome===true)return c.summary;
     if(c.plainText){
       if(c.status==='text-reply')return c.current&&sameTextTurn(c,plainTextView)?
         plainTextView.preview||'答复已完成。':'答复已完成。';
@@ -1543,6 +1543,7 @@
     if(typeof p!=='string'||!Object.hasOwn(phases,p)){dockVoice=null;drawDockVoice();return false;}
     plainVoiceMode=window.XukongTaskBriefing?.plainOfficialVoice?.(s)===true;
     plainRealMode=window.XukongTaskBriefing?.plainRealText?.(s)===true;
+    independentRootMode=s.independentRoot===true;
     plainTerminalReply=window.XukongTaskBriefing?.plainCompleted?.(s)===true;
     const ordinary=s.officialOrdinaryInput;
     officialOrdinaryInput=plainRealMode&&ordinary&&typeof ordinary==='object'&&

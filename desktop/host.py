@@ -2044,8 +2044,14 @@ class Host:
                 host.lock.release()
         return ready
 
-    def _ask_dsh_locked(self, prompt, note=None, *, revise=None, source="text", fresh=False, task_goal=None, submission=None, voice_current=None, voice_intent=None, on_voice_intent=None,natural_successor=None):
+    def _ask_dsh_locked(self, prompt, note=None, *, revise=None, source="text", fresh=False, task_goal=None, submission=None, voice_current=None, voice_intent=None, on_voice_intent=None,natural_successor=None,root_dispatch=None):
         gateway = self.dsh
+        if root_dispatch is not None:
+            from desktop.assistant.independent_root import RootDispatch
+            root=getattr(self,"_independent_root",None)
+            if (type(root_dispatch) is not RootDispatch or root_dispatch.owner is not root
+                    or revise is not None or not root.admit_dispatch(root_dispatch,prompt=prompt,source=source,fresh=fresh,task_goal=task_goal)):
+                return False
         profile = self.assistant
         natural_access=(gateway._natural_access if type(gateway) is DshGateway and gateway.is_natural_dsh else None)
         live_multi=natural_access if natural_access is not None and natural_access.confirmed_new_roots else None
@@ -2128,9 +2134,11 @@ class Host:
         previous = self._dsh_task
         followup = (not fresh and revise is None and (source == "text" or normal_voice) and note is None
                     and self._task_matches(previous) and self._dsh_completed is previous and not self._dsh_paused
-                    and delegation.allow_followup(profile, previous))
+                    and delegation.allow_followup(profile, previous,**({"expected_chat_epoch":root_dispatch.job.epoch} if root_dispatch is not None else {})))
+        if root_dispatch is not None and not fresh and not followup:
+            return False  # a rejected continuation never creates a new official Session
         if (previous is not None and revise is None and not followup and self._task_matches(previous)
-                and natural_successor is None):
+                and natural_successor is None and root_dispatch is None):
             # A new explicit foreground task supersedes the old one even when
             # the database later refuses the replacement write.
             self._dsh_paused = True
@@ -2140,8 +2148,10 @@ class Host:
                     previous if followup else delegation.start(profile, self.dsh_project, task_goal or prompt,
                                                                source=source, expected_stamp=stamp,
                                                                can_tick=self._dsh_liveness_probe(),
-                                                               **({"expected_predecessor":previous} if natural_successor is not None or self._dsh_natural_team_fixture or self._dsh_natural_scope_request_fixture else {})))
+                                                               **({"expected_predecessor":root_dispatch.job.previous,"expected_chat_epoch":root_dispatch.job.epoch} if root_dispatch is not None else
+                                                                  {"expected_predecessor":previous} if natural_successor is not None or self._dsh_natural_team_fixture or self._dsh_natural_scope_request_fixture else {})))
         except (OSError, ValueError, sqlite3.Error):
+            if root_dispatch is not None:return False  # stale proposal never pauses the previous owner
             if self._task_matches(previous):
                 self._dsh_paused = True
                 self._dsh_speech = self._dsh_taken = None
@@ -2233,7 +2243,7 @@ class Host:
             with self.lock:
                 if not current() or turn.send_admitted:
                     return False
-                if not dsh_project.matches(*owner[1:]):
+                if not dsh_project.matches(*owner[1:]) or root_dispatch is not None and not root_dispatch.epoch_current():
                     return False
                 turn.send_admitted = True
                 return True
@@ -2286,6 +2296,7 @@ class Host:
                         ordinary_session.withdraw()
                         raise ValueError("Direct audio release unconfirmed")
                 options = {"on_progress":progress} if self._dsh_text_only else {}
+                if root_dispatch is not None:options["root_dispatch"]=root_dispatch
                 if self._dsh_team_mode:
                     options.update(team_turn=serial, on_team_progress=team_progress)
                 if natural_access is not None:

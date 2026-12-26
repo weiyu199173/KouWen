@@ -61,11 +61,28 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
     def close(self):
         with self._lock:self._owner_closed=True
         self.reset()
-    def ask(self,owner,request_id,text,admit,*,task_id=None,revision=None,current=None,on_progress=None,**other):
+    def ask(self,owner,request_id,text,admit,*,task_id=None,revision=None,current=None,on_progress=None,root_dispatch=None,**other):
         if (other or not all(map(callable,[admit,current,on_progress])) or type(text) is not str
             or not text.strip() or text.strip()!=text or '\x00' in text or len(text.encode())>8000
             or not _TASK.fullmatch(task_id or '') or not _REQUEST.fullmatch(request_id or '') or type(revision) is not int or revision!=1):
             raise ValueError("Exact fresh ordinary task required")
+        root_execution=None;goal=text
+        if root_dispatch is not None:
+            from .independent_root import RootDispatch
+            from .root_intent import RootIntent,RootProposal
+            # A separate signed envelope keeps the authenticated incoming
+            # user input (and ASR's exact hash) distinct from the root
+            # model's derived, actually admitted work goal.
+            if (type(root_dispatch) is not RootDispatch or root_dispatch.owner.host.dsh is not self
+                    or type(root_dispatch.job.intent) is not RootIntent or type(root_dispatch.proposal) is not RootProposal
+                    or root_dispatch.proposal.origin is not root_dispatch.job.intent
+                    or root_dispatch.job.intent.text!=text or root_dispatch.proposal.kind not in ("delegate","continue","independent")
+                    or not _REQUEST.fullmatch(root_dispatch.job.intent.request_id)
+                    or type(root_dispatch.proposal.goal) is not str or not root_dispatch.proposal.goal.strip()
+                    or "\x00" in root_dispatch.proposal.goal or len(root_dispatch.proposal.goal.encode())>8000):
+                raise ValueError("Exact admitted root execution required")
+            goal=root_dispatch.proposal.goal
+            root_execution=dict(requestId=root_dispatch.job.intent.request_id,inputHash=hashlib.sha256(text.encode()).hexdigest())
         with self._lock:
             if not self._reserved or self._busy or self._scope is not None or self._cancel.is_set():raise RuntimeError("No ordinary grant")
             voice=self._reserved_voice;self._reserved_voice=None
@@ -76,9 +93,11 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
             resume=(previous[2] if previous is not None and previous[:2]==(task_id,revision) else None)
         def valid():return not self._owner_closed and not self._cancel.is_set() and self._owner_scope_current() is True and current() is True
         nonce=secrets.token_hex(32)
-        arm=dict(nonce=nonce,taskId=task_id,revision=revision,requestId=request_id,goalHash=hashlib.sha256(text.encode()).hexdigest(),
+        arm=dict(nonce=nonce,taskId=task_id,revision=revision,requestId=request_id,goalHash=hashlib.sha256(goal.encode()).hexdigest(),
                  source="voice" if voice is not None else "text",speech=voice.reference if voice is not None else None,sessionId=resume)
-        arm["mac"]=_mac(self.secret,["kouwen-ordinary-grant-v1",*arm.values()])
+        if root_execution is not None:
+            arm["rootExecution"]=root_execution
+        arm["mac"]=_mac(self.secret,["kouwen-ordinary-root-execution-v1" if root_execution is not None else "kouwen-ordinary-grant-v1",*arm.values()])
         sockpath=self.root/"ordinary.sock";grant=self.root/"ordinary-grant.json"
         listener=None;peer=None;owned_socket=False;owned_grant=False
         try:
@@ -108,7 +127,7 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
             if lines.take(until)!=dict(kind="ordinary-ready",nonce=nonce,proof=proof,**common):raise ValueError("Wrong ordinary ready")
             if not self._same_peer(peer) or not valid() or admit() is not True or not valid():raise RuntimeError("Retired")
             if voice is not None and not voice.current():raise RuntimeError("Retired audio before handoff")
-            peer.sendall(_json(dict(kind="ordinary-goal",nonce=nonce,goal=text,**common))+b"\n")
+            peer.sendall(_json(dict(kind="ordinary-goal",nonce=nonce,goal=goal,**common))+b"\n")
             if voice is not None:self._handed_voice=voice
             on_progress("handoff")
             sid=None;stage=0

@@ -70,6 +70,7 @@ class CompanionHost(Host):
             raise ValueError("Invalid one-text preview")
         self._plain_keyboard=plain_keyboard;self._ordinary_dispatch=None
         self._ordinary_voice=None
+        self._independent_root=None
         super().__init__(*args,**kwargs)
         self._canonical_workbench=(canonical_workbench is True and type(self.dsh) in (OfficialDesktopLink,OfficialOrdinaryLink)
                                   and self.dsh.is_loopback_fixture is False)
@@ -84,6 +85,18 @@ class CompanionHost(Host):
         # This is four cosmetic values, not a task or permission source.
         self._appearance_data_root=(appearance_data_root if self._canonical_workbench
             and isinstance(appearance_data_root,Path) and appearance_data_root.is_absolute() else None)
+
+    def bind_independent_root(self,model,*,authorized,authorize_dsh,share_recent=False,share_task=False):
+        # Trusted in-process binding only. The public command cannot select
+        # a model, declare consent, mint a task ID, or supply a proposal.
+        from desktop.assistant.independent_root import IndependentRootOwner
+        with self.lock:
+            if (not self._plain_keyboard or type(self.dsh) is not OfficialOrdinaryLink or self._closing
+                    or self._independent_root is not None or self._local_reply is not None):return False
+            try:self._independent_root=IndependentRootOwner(self,model,authorized=authorized,
+                authorize_dsh=authorize_dsh,share_recent=share_recent,share_task=share_task)
+            except ValueError:return False
+            return True
 
     def bind_ordinary_voice(self,native_consent):
         from desktop.assistant.official_ordinary_voice import OrdinaryVoiceController
@@ -108,7 +121,9 @@ class CompanionHost(Host):
         while receipt.current():
             with self.lock:
                 if self._closing or self._dsh_unknown_stop is not None or not receipt.current():return False
-                if self._local_reply is None and self.dsh.can_accept():
+                if self._independent_root is not None:
+                    if self._local_reply is None:return self._independent_root.submit(receipt.text,voice=receipt)
+                elif self._local_reply is None and self.dsh.can_accept():
                     return self._ask_dsh_locked(receipt.text,source="voice",fresh=False,voice_current=receipt.current)
             time.sleep(.05)
         return False
@@ -123,6 +138,8 @@ class CompanionHost(Host):
         return super().mute_voice()
 
     def begin_shutdown(self,*,wait_for_voice=False):
+        with self.lock:
+            if self._independent_root is not None:self._independent_root.close()
         worker=super().begin_shutdown(wait_for_voice=wait_for_voice)
         if wait_for_voice and self._ordinary_voice is not None and not self._ordinary_voice.shutdown_confirmed():
             print("麦克风释放尚未核实。",file=sys.stderr)
@@ -147,6 +164,12 @@ class CompanionHost(Host):
                 state["officialOrdinaryInput"]={"available":not self._closing and self._local_reply is None and self.dsh.can_accept(),
                     "connected":not self._closing and self.dsh.available(),
                     "voiceAvailable":voice_view is not None and voice_view["available"]}
+                if self._independent_root is not None:
+                    state["officialOrdinaryInput"]["available"]=self._independent_root.can_accept()
+                    state["officialOrdinaryInput"]["connected"]=self._independent_root.available()
+                    state["independentRoot"]=True
+                    reply=self._independent_root.reply_view(state)
+                    if reply is not None:state["independentRootReply"]=reply
                 if voice_view is not None:state["voice"]=voice_view
             elif self._plain_keyboard:
                 # Remaining local admission only, not a provider-ready claim.
@@ -190,6 +213,8 @@ class CompanionHost(Host):
             # Reject exhausted/unknown single-shot attempts before the old
             # Host command can clear its previous genuine reply or history.
             # Same original Host lock serializes two local text submissions.
+            if self._independent_root is not None:
+                return self._independent_root.submit(text,explicit_new=explicit_new)
             if self._closing or type(self.dsh) is OfficialOrdinaryLink and self._local_reply is not None or self.dsh.can_accept() is not True:return False
             payload["text"]=prefix+text
             had_new="newSession" in payload
@@ -334,6 +359,8 @@ def main():
     mode.add_argument("--confirmed-one-official-text-preview",action="store_true")
     mode.add_argument("--confirmed-ordinary-chat","--confirmed-ordinary",dest="confirmed_ordinary_chat",action="store_true",
         help="Resident official Desktop with explicit user text or voice, original configured model, tools and official approvals; no automatic submit")
+    p.add_argument("--confirmed-independent-root",action="store_true",
+        help="Explicit independent KouWen root on the selected existing private archive; send actual current text, last two selected dialogue turns and current local task goal to the configured root model. Delegate only accepted work proposals to the official DSH capabilities.")
     p.add_argument("--ordinary-preset",help="Use the owner's actual named official Agent preset; 'default' uses the current official default. Legacy ordinary launches without this flag keep chat.")
     p.add_argument("--ordinary-workspace",type=Path,help="Explicit existing canonical local directory selected by the owner for original official tools; never create or scan it.")
     p.add_argument("--enable-ordinary-voice",action="store_true",help="Request new native direct audio consent for ordinary Chat; mic initially off")
@@ -349,6 +376,8 @@ def main():
     p.add_argument("--orb-input-region",choices=("xshape","gdk"),default="xshape",
         help="Explicit own GDK input-region mode (verified scale-one ABI only); default original XShape")
     args=p.parse_args()
+    if args.confirmed_independent_root and (not args.confirmed_ordinary_chat or args.existing_memory_state is None):
+        return _startup_refused("独立叩问需要本人明确选择普通入口和同一个现有私有档案，不新建第二档案。")
     if (args.ordinary_preset is not None or args.ordinary_workspace is not None) and not args.confirmed_ordinary_chat:
         return _startup_refused("只有普通正式入口可选择官原预设和已有工作区。")
     if args.ordinary_preset is not None and (not args.ordinary_preset or args.ordinary_preset.strip()!=args.ordinary_preset
@@ -433,7 +462,7 @@ def main():
         workspace_ok=(workspace.is_absolute() and workspace.resolve()==workspace and stat.S_ISDIR(info.st_mode))
         if args.ordinary_workspace is None:
             workspace_ok=(workspace_ok and info.st_uid==os.getuid() and stat.S_IMODE(info.st_mode)==0o700
-                and (args.confirmed_ordinary_chat and args.ordinary_preset is not None or not any(workspace.iterdir())))
+                and (args.confirmed_ordinary_chat and (args.ordinary_preset is not None or args.confirmed_independent_root) or not any(workspace.iterdir())))
         if workspace_ok:workspace_identity=(info.st_dev,info.st_ino)
     except (OSError,ValueError,RuntimeError):workspace_ok=False
     if not workspace_ok:
@@ -462,9 +491,10 @@ def main():
     env.update(DSH_HOME=str(dsh_home),APPIMAGE_EXTRACT_AND_RUN="1",XDG_DATA_HOME=str(data))
     if args.confirmed_ordinary_chat:
         env.update(DSH_KOUWEN_ORDINARY_ID=pair,DSH_KOUWEN_ORDINARY_SECRET=secret,
-            DSH_KOUWEN_ORDINARY_PRESET=args.ordinary_preset or "chat",
+            DSH_KOUWEN_ORDINARY_PRESET=args.ordinary_preset or ("default" if args.confirmed_independent_root else "chat"),
             DSH_KOUWEN_ORDINARY_WORKSPACE=str(workspace),
             DSH_KOUWEN_ORDINARY_WORKSPACE_IDENTITY=f"{workspace_identity[0]}:{workspace_identity[1]}")
+        if args.confirmed_independent_root:env["DSH_KOUWEN_ROOT_MODEL"]="1"
         if args.enable_ordinary_voice:env["DSH_KOUWEN_ORDINARY_VOICE"]="1"
         if args.confirmed_ordinary_local_memory:
             try:env.update(selected.official_environment(),DSH_KOUWEN_ORDINARY_MEMORY="1")
@@ -491,7 +521,7 @@ def main():
                 stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
     gateway=(OfficialOrdinaryLink(root,secret,process,owner_scope_current=workspace_current) if args.confirmed_ordinary_chat else
         OfficialDesktopLink(root,secret,process,voice_preview=args.confirmed_one_official_voice_preview))
-    audio_worker=audio_session=audio_source=None
+    audio_worker=audio_session=audio_source=root_model=None
     try:
         with tempfile.TemporaryDirectory(prefix="kw-native-paired-voice-" if gateway.voice_preview else "kw-native-paired-text-") as local:
             core=CompanionHost(selected.assistant if selected is not None else Assistant(Path(local)/"state.sqlite3"),dsh=gateway,dsh_text_only=True,
@@ -504,6 +534,19 @@ def main():
                 if args.confirmed_ordinary_local_memory:ready["officialOrdinaryMemoryReady"]=gateway.memory_available()
                 print(json.dumps(ready,separators=(",",":")),flush=True)
                 if not gateway.available():return 2
+                if args.confirmed_independent_root:
+                    from desktop.assistant.official_root_model import OfficialRootModelLink
+                    root_model=OfficialRootModelLink(gateway)
+                    while not root_model.available() and time.monotonic()<end:time.sleep(.1)
+                    root_ready=root_model.available()
+                    print(json.dumps({"independentRootReady":root_ready,"rawAudioOpened":False},separators=(",",":")),flush=True)
+                    if not root_ready or not selected.current():return 2
+                    # Explicit launch consent covers only current selected
+                    # root dialogue/goal and normal delegated official scope;
+                    # the official runtime's actual approvals remain in force.
+                    if not core.bind_independent_root(root_model,authorized=selected.current,
+                            authorize_dsh=lambda _intent,_proposal:selected.current() and workspace_current() and gateway.available(),
+                            share_recent=True,share_task=True):return 2
                 if args.enable_ordinary_voice and present_ordinary_voice_consent(gateway):
                     # True only from the real native dialogue; page controls
                     # open the original device after this distinct permission.
@@ -538,13 +581,14 @@ def main():
         if audio_worker is not None:audio_worker.stop()
         if audio_session is not None:audio_session.withdraw();audio_session.join(3)
         if audio_source is not None:audio_source.stop();audio_source.join(3)
+        if root_model is not None:root_model.close()
         if type(gateway) is OfficialOrdinaryLink:gateway.close()
         else:gateway.reset()
         # Delete only this new randomly named local pairing directory, not
         # official app/profile/workspace. The official app stays available
         # for the user; no whole-process kill on a companion Stop.
         for path in root.iterdir():
-            if path.name in ("ordinary-memory-ready.json","ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp") or path.name.startswith("used-"):
+            if path.name in ("ordinary-memory-ready.json","ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp","root-model-ready.json","root-model-grant.json","root-model.sock") or path.name.startswith("used-"):
                 if not path.is_dir():path.unlink(missing_ok=True)
         try:root.rmdir()
         except OSError:pass

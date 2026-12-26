@@ -2279,3 +2279,20 @@ test('native pinned Three rail fits current literal reply without replacing its 
   assert.equal(fixed.children[1],x);assert.ok(track.children.length<=3);
   assert.ok(rise(fixed)<=106);assert.equal(f.commands.length,0);
 });
+
+test('independent root actual reply is a fixed literal bubble without a DSH task or extra action',()=>{
+  const f=fixture(),{$}=f,track=$('task-briefs');
+  const base={...nativeMode,dshTextReceiver:'deepseek',officialOrdinaryInput:{available:true,connected:true,voiceAvailable:true},
+    independentRoot:true,phase:'done',taskId:null,receiptCurrent:false,replySource:'local_chat',detail:'你好，我在。'};
+  const s={...base,independentRootReply:{id:'a'.repeat(24),status:'reply'}};
+  f.observe(base);assert.equal(track.children.length,0); // generic phase is not an exact receipt
+  f.observe(s);
+  const card=track.children.find(c=>c.dataset.fixed==='true');assert.ok(card);
+  assert.equal(card.dataset.contentOnly,'true');
+  assert.equal(card.children[0].children[0].textContent,'');
+  assert.equal(card.children[0].children[1].textContent,'你好，我在。');
+  assert.equal(card.children[0].onclick,undefined);assert.equal($('small-label').textContent,'待命');
+  assert.equal(f.commands.length,0);
+  card.children[1].onclick({isTrusted:true});assert.equal(f.commands.length,0);
+  f.observe(s);assert.ok(!track.children.includes(card));
+});

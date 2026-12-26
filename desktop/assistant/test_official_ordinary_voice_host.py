@@ -41,10 +41,20 @@ class VoiceHost(TestCase):
         self.driver=Driver(self,ordered=True)
         self.assertTrue(self.host.bind_ordinary_voice(lambda:True))
         self.c=self.host._ordinary_voice
-    def settled(self,n):
+    def settled(self,n,*,minimum_wait=0.):
         def done():
             with self.host.lock:return len(self.tasks)==n and self.host._local_reply is None and self.host.phase in ("done","error")
-        self.assertTrue(wait(done,4))
+        # The synthetic PortAudio device receives frames only when Driver.push
+        # is called. Keep feeding real quiet PCM while the keyboard/model task
+        # runs, as an open healthy microphone would. Otherwise a slow CI host
+        # falsely simulates the product's deliberate device-frame-stall stop.
+        start=time.monotonic()
+        while time.monotonic()-start<4:
+            if done() and time.monotonic()-start>=minimum_wait:break
+            if self.c._source is not None and self.c._source.reason is None:
+                self.driver.push(self.driver.frame(0))
+            time.sleep(.03)
+        self.assertTrue(done())
         self.assertEqual(self.host.phase,"done")
     def open(self):
         v=self.host.snapshot(native=True)["voice"]
@@ -62,7 +72,7 @@ class VoiceHost(TestCase):
         speech=self.tasks[1].peer.arm["speech"]
         self.assertEqual(speech["requestId"],self.uploads[0]["requestId"])
         self.assertEqual(speech["goalHash"],hashlib.sha256(self.tasks[1].peer.goal.encode()).hexdigest())
-        self.assertTrue(self.host.command(dict(kind="text",text="虚构键盘二",newSession=True)));self.settled(3)
+        self.assertTrue(self.host.command(dict(kind="text",text="虚构键盘二",newSession=True)));self.settled(3,minimum_wait=1.1)
         self.say();self.settled(4)
         self.assertEqual([x.peer.arm["source"] for x in self.tasks],["text","voice","text","voice"])
         self.assertIsNone(self.tasks[0].peer.arm["speech"]);self.assertIsNone(self.tasks[2].peer.arm["speech"])
@@ -76,6 +86,16 @@ class VoiceHost(TestCase):
         v=self.host.snapshot(native=True)["voice"]
         self.assertTrue(self.host.command(dict(kind="voice_capture",enabled=False,captureRevision=v["captureRevision"])))
         self.assertTrue(self.c.join(2));self.assertTrue(self.c._source.release_known)
+    def test_missing_native_frames_still_retires_and_does_not_admit_old_audio(self):
+        self.open()
+        self.say();self.settled(1)
+        # Intentionally stop feeding fixture PCM to exercise the real guard.
+        self.assertTrue(wait(lambda:self.c._source.reason=="frame_stall",2))
+        self.assertTrue(self.c.join(2));self.assertTrue(self.c._source.release_known)
+        self.assertTrue(self.host.command(dict(kind="text",text="虚构键盘")));self.settled(2)
+        self.assertFalse(self.c.capture_view()["active"])
+        self.assertEqual(len(self.uploads),1)
+        self.assertEqual([x.peer.arm["source"] for x in self.tasks],["voice","text"])
     def test_mic_close_held_raw_return_never_admits_host_task(self):
         import threading
         self.open();self.hold=threading.Event();self.say()

@@ -58,6 +58,9 @@ export function createOrbMotionProjection(briefing){
       int(v.captureRevision)&&v.stage==='instruction'&&c?.requested===true&&c.sourceOpened===true&&
       c.listening===true&&c.awake===true&&c.remainingSeconds>0&&c.localDiagnostic?.gatePending===false&&
       c.localDiagnostic?.retireReason==null&&c.localDiagnostic?.directFinalPublished!==true;
+    const ordinaryAttention=gates.attention==='listening'&&gates.micMuted!==true&&
+      s.officialOrdinaryInput?.connected===true&&s.officialOrdinaryInput.voiceAvailable===true&&
+      v?.available===true&&v.active===true&&int(v.captureRevision)&&v.stage==='instruction'&&!c;
     const local=id24(s.taskId)?s.taskId:null;
     if(local&&tr?.schema===1&&tr.local===p&&op(tr.operation)&&tr.receipt==='none'&&
        ['acting','awaiting_approval','stopping'].includes(p)&&s.receiptCurrent===false){
@@ -73,7 +76,8 @@ export function createOrbMotionProjection(briefing){
       const last=f.events.at(-1)?.stage;
       return emit(last==='model_step'?'thinking':'waiting',key);
     }
-    if(p==='thinking'&&s.taskId===null&&id24(s.localReplyId))return emit('waiting','text:'+s.localReplyId);
+    if(p==='thinking'&&s.taskId===null&&id24(s.localReplyId))
+      return emit(s.independentRoot===true?'thinking':'waiting','text:'+s.localReplyId);
     if(stop&&!gateTask&&!local&&p!=='thinking'&&p!=='acting'){
       if(stop.status==='local_revoked'&&p==='done')return emit('stopped',stop.pair);
       return emit('uncertain',stop.pair);
@@ -90,6 +94,8 @@ export function createOrbMotionProjection(briefing){
       if(['ready_find','complete'].includes(jm.state))return emit('complete','local-memory:'+key+':'+jm.state,true);
       if(['unknown','closed'].includes(jm.state))return emit('uncertain');
     }
+    const rootReply=briefing.rootReplyFact?.(s);
+    if(rootReply)return emit('complete','root:'+rootReply.taskId,true);
     if(f?.status==='reply'){
       // P7 official voice requires same natural terminal, known normal mic
       // release and count identity. A future continuous profile must have
@@ -113,7 +119,7 @@ export function createOrbMotionProjection(briefing){
     if(localReceipt&&p==='error'&&tr.receipt==='unavailable')return emit('failed','local:'+r.taskId);
     if(p==='paused'||p==='error'||gateTask||local||s.receiptCurrent===true||
        ['release_unknown','releasing','dictation_release_unknown'].includes(v?.stage))return emit('uncertain',gateTask);
-    if(liveAttention)return emit('listening');
+    if(liveAttention||ordinaryAttention)return emit('listening');
     if(c?.localDiagnostic?.directFinalPublished===true&&c?.requested===true&&c?.naturalAcceptedTurns===0&&c?.listening===true)
       return emit('waiting'); // sealed local audio waiting to be admitted, NOT a task or another utterance
     if(p==='idle'&&s.taskId===null&&s.receiptCurrent===false&&!s.localReplyId&&

@@ -455,6 +455,7 @@
       ['waiting','failed','text'].includes(s.dshNaturalTurn.resultKind)));
   }
   function plainCompleted(s){
+    if(rootReplyFact(s))return true;
     const f=textFact(s);
     if(!plainRealText(s)||f?.status!=='reply')return false;
     if(!plainOfficialVoice(s))return true;
@@ -478,7 +479,9 @@
     return raw.trim();
   }
   function plainRealResultPreview(s,f=textFact(s)){
-    let raw=plainRealReplyText(s,f);
+    return boundedReplyPreview(plainRealReplyText(s,f));
+  }
+  function boundedReplyPreview(raw){
     if(!safeNaturalNoticeText(raw)){
       // A later reference or other private/unsafe suffix must not hide an
       // earlier complete safe literal answer. Never display a partial URL,
@@ -528,8 +531,21 @@
       turn:f.turn,eventSeq:event.sequence,plainText:true}];
   }
 
+  function rootReplyFact(s){
+    const r=s?.independentRootReply;
+    if(s?.independentRoot!==true||!r||Object.keys(r).length!==2||!isId(r.id,ID24)||
+       !['reply','clarify'].includes(r.status)||s.phase!=='done'||s.taskId!==null||
+       s.receiptCurrent!==false||typeof s.detail!=='string'||s.detail.length>262144||
+       s.replySource!==(r.status==='reply'?'local_chat':'local_clarification'))return null;
+    const body=boundedReplyPreview(s.detail);
+    if(!body)return null;
+    // Conversation request ID is display grouping only; this kind never
+    // opens task details or sends stop/navigate/execute commands.
+    return {...make('conversation',r.id,null,'root-'+r.status,'',[body,true]),plainText:true};
+  }
   function projectFacts(snapshot){
     const visual=visualReceiptFact(snapshot);if(visual)return [visual];
+    const direct=rootReplyFact(snapshot);if(direct)return [direct];
     if(snapshot&&Object.hasOwn(snapshot,'dshNaturalTurn')&&!declaredNaturalSource(snapshot)){
       // A contradictory natural marker is not a legacy generic text turn.
       const actual=project(snapshot);
@@ -744,7 +760,7 @@
     function card(r,rates){
       if(!r)return null;
       const current=isCurrent(r);
-      const historical=current||r.eventSeq!==undefined||r.visualOutcome===true||
+      const historical=current||r.kind==='conversation'||r.eventSeq!==undefined||r.visualOutcome===true||
         (r.kind==='local'&&Object.hasOwn(finalLocal,r.status)||
          r.kind==='dsh'&&['text-reply','text-failed','previewed','expired','cancelled','unavailable','paused','revoked'].includes(r.status));
       // These are observations within this page, not task ledger rows.
@@ -762,7 +778,7 @@
         progress:r.fixed?0:Math.max(0,Math.min(1,1-r.left/ttl)),
         rate:rates.get(r.key)||0,
         status:historical?r.status:'stale',title:historical||r.turn===undefined?r.title:'DSH 状态待核对',
-        summary:historical?(current?(r.eventSeq!==undefined&&r.key!==currentKey?'先前阶段：'+r.summary:r.summary):'曾观察：'+r.summary):'该任务已不在本页当前状态中；需重新核对，旧授权不再作为依据。',
+        summary:r.kind==='conversation'?r.summary:historical?(current?(r.eventSeq!==undefined&&r.key!==currentKey?'先前阶段：'+r.summary:r.summary):'曾观察：'+r.summary):'该任务已不在本页当前状态中；需重新核对，旧授权不再作为依据。',
         fixed:r.fixed,current
       });
     }
@@ -905,7 +921,7 @@
     }
     return lines.join('\n');
   }
-  const api=Object.freeze({create,textFact,plainRealText,plainOfficialVoice,plainContentText,plainCompleted,plainRealReplyText,plainRealResultPreview,plainPreparation,naturalTextFact,naturalResultPreview,safeNaturalNoticeText,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
+  const api=Object.freeze({create,textFact,plainRealText,plainOfficialVoice,plainContentText,plainCompleted,plainRealReplyText,plainRealResultPreview,rootReplyFact,plainPreparation,naturalTextFact,naturalResultPreview,safeNaturalNoticeText,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.XukongTaskBriefing=api;
 })(globalThis);

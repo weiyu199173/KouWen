@@ -158,7 +158,7 @@ def _project_stamp(db, project):
     return row[0] if row else None
 
 
-def start(app, project, text, *, source="text", expected_stamp=_UNSET, can_tick=None,expected_predecessor=_UNSET):
+def start(app, project, text, *, source="text", expected_stamp=_UNSET, can_tick=None,expected_predecessor=_UNSET,expected_chat_epoch=_UNSET):
     """Explicit new goal retires the prior foreground delegation atomically."""
     _validate(project, text, source)
     path, _ = _scope(app)
@@ -166,6 +166,8 @@ def start(app, project, text, *, source="text", expected_stamp=_UNSET, can_tick=
     try:
         with _db(app, write=True) as (db, path, identity):
             old = _from_row(_row(db), path, identity, paused=True)
+            if expected_chat_epoch is not _UNSET and db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()!=(expected_chat_epoch,):
+                raise ValueError("root dialogue context changed")
             # Explicit natural successor may only retire its exact completed
             # predecessor (or a genuinely empty stopped slot). Catch a
             # different Host's replacement in this SAME write transaction.
@@ -271,7 +273,7 @@ def responsive(app, task):
     return current(app, task) and host_life.challenge(app, task) and current(app, task)
 
 
-def allow_followup(app, task):
+def allow_followup(app, task, *, expected_chat_epoch=_UNSET):
     """An ordinary text-only chat turn may share its current SDK revision.
 
     Read the visual claim and task atomically. Repeat at admission and reply;
@@ -281,7 +283,8 @@ def allow_followup(app, task):
     from . import visual_progress
     try:
         with _db(app) as (db, _, __):
-            return current_in(app, db, task) and not visual_progress.claimed_in(db, task) and not _marked(task)
+            return (current_in(app, db, task) and not visual_progress.claimed_in(db, task) and not _marked(task)
+                and (expected_chat_epoch is _UNSET or db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()==(expected_chat_epoch,)))
     except (OSError, ValueError, sqlite3.Error):
         return False
 

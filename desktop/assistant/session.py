@@ -72,6 +72,15 @@ def _is_numbered_memory_mutation(cmd):
     return bool(_MEMORY_EDIT.fullmatch(cmd) or _MEMORY_DELETE.fullmatch(cmd))
 
 
+def _append_recent_turn(db, epoch, user, answer):
+    # Existing profile conversation publication authority, shared by local
+    # model replies and the independent-root owner. Caller owns writer slot.
+    if db.execute("UPDATE chat_epoch SET epoch=epoch+1 WHERE k=1 AND epoch=?", (epoch,)).rowcount!=1:
+        raise sqlite3.IntegrityError("stale dialogue context")
+    db.executemany("INSERT INTO recent(role,body) VALUES(?,?)",[("user",user[:400]),("assistant",answer[:400])])
+    db.execute("DELETE FROM recent WHERE id NOT IN (SELECT id FROM recent ORDER BY id DESC LIMIT 4)")
+
+
 def _recent_dialogue_rows(db):
     return db.execute("""SELECT chat_epoch.epoch, recent.id, recent.role, recent.body
         FROM chat_epoch LEFT JOIN recent ON 1=1 WHERE chat_epoch.k=1
@@ -840,7 +849,5 @@ class Assistant:
                 # blocked SQLite writer cannot delay the Host's Stop control.
                 if _local_reply_gate is not None and not _local_reply_gate("publish"):
                     return _reply("stale","本次文字回复已撤回。")
-                db.execute("UPDATE chat_epoch SET epoch=epoch+1 WHERE k=1")
-                db.executemany("INSERT INTO recent(role,body) VALUES(?,?)",[("user",s[:400]),("assistant",answer[:400])])
-                db.execute("DELETE FROM recent WHERE id NOT IN (SELECT id FROM recent ORDER BY id DESC LIMIT 4)")
+                _append_recent_turn(db,epoch,s,answer)
         return _reply("chat",answer,source="external" if allow_cloud else "local")

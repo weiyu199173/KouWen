@@ -1,0 +1,153 @@
+"""Actual original Host, local SQLite and signed ordinary DSH test peer.
+The selected root provider is an explicit synthetic in-process test adapter.
+"""
+import hashlib,json,sqlite3,threading
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+from desktop.assistant import Assistant,delegation,task_history
+from desktop.assistant.official_ordinary_link import OfficialOrdinaryLink
+from desktop.assistant.test_official_ordinary_link import OrdinaryListener
+from desktop.qa.native_official_companion_text import CompanionHost
+from desktop.voice.test_continuous import wait
+from desktop.assistant.test_official_ordinary_voice_host import VoiceHost
+
+
+class _Model:
+    def __init__(self):self.results=[];self.inputs=[];self.entered=threading.Event();self.release=None
+    def available(self):return True
+    def run(self,intent,current):
+        assert current()
+        self.inputs.append(intent.wire());self.entered.set()
+        if self.release is not None:self.release.wait(2)
+        assert self.results
+        return {"kind":"root-model-text","status":"completed","text":json.dumps(self.results.pop(0))}
+
+
+class RootHost(TestCase):
+    def setUp(self):
+        root=self.root=Path(self.enterContext(TemporaryDirectory()))
+        self.app=Assistant(root/"state.sqlite3")
+        self.link=OfficialOrdinaryLink(root,"a"*64,object(),fixture=True)
+        self.h=CompanionHost(self.app,dsh=self.link,dsh_text_only=True,plain_keyboard=True,dsh_project_name="fictional")
+        self.addCleanup(self.h.begin_shutdown);self.addCleanup(self.link.close)
+        self.m=_Model();self.peers=[];self.allowed=True;self.connected=True;self.delegation_allowed=True
+        def listener(*_):
+            l=OrdinaryListener(root,len(self.peers)+1,"reply");self.peers.append(l);return l
+        self.enterContext(patch.object(self.link,"available",side_effect=lambda:self.connected))
+        self.enterContext(patch.object(self.link,"_same_peer",side_effect=lambda p:p is self.peers[-1].peer and not p.closed.is_set()))
+        self.enterContext(patch("desktop.assistant.official_ordinary_link.socket.socket",side_effect=listener))
+        self.assertTrue(self.h.bind_independent_root(self.m,authorized=lambda:self.allowed,
+            authorize_dsh=lambda *_:self.delegation_allowed,share_recent=True,share_task=True))
+    def command(self,text,result,*,new=False):
+        self.m.results.append(result)
+        p=dict(kind="text",text=text)
+        if new:p["newSession"]=True
+        self.assertTrue(self.h.command(p));self.finish()
+    def finish(self):
+        self.assertTrue(wait(lambda:self.h._local_reply is None and self.h.phase in ("done","error"),3))
+    def recent(self):
+        with sqlite3.connect(self.app.path) as db:return db.execute("SELECT role,body FROM recent ORDER BY id").fetchall()
+    def test_real_reply_while_dsh_unavailable_uses_same_original_recent_only(self):
+        self.app.handle("记住：fictional private note")
+        self.connected=False
+        self.assertTrue(self.h.snapshot(native=True)["officialOrdinaryInput"]["available"])
+        self.command("hello",dict(kind="reply",message="hello reply"))
+        self.assertEqual(self.h.phase,"done");self.assertEqual(self.h._reply_source,"local_chat")
+        snap=self.h.snapshot(native=True)
+        self.assertEqual(snap["independentRootReply"]["status"],"reply");self.assertNotIn("dshTask",snap)
+        self.assertEqual(snap["detail"],"hello reply")
+        self.command("another",dict(kind="reply",message="another reply"))
+        self.assertEqual(self.peers,[]);self.assertIsNone(self.h._dsh_task)
+        self.assertEqual(self.recent(),[("user","hello"),("assistant","hello reply"),("user","another"),("assistant","another reply")])
+        self.assertEqual(self.m.inputs[1]["payload"]["history"],[{"role":"user","text":"hello"},{"role":"assistant","text":"hello reply"}])
+        self.assertNotIn("fictional private note",json.dumps(self.m.inputs))
+    def test_only_model_work_proposal_dispatches_original_dsh_and_continuation(self):
+        self.command("first work",dict(kind="delegate",goal="first interpreted goal"))
+        first=self.h._dsh_task;self.assertEqual(first.goal,"first interpreted goal")
+        self.command("thanks",dict(kind="reply",message="welcome"))
+        self.assertIs(self.h._dsh_task,first);self.assertEqual(len(self.peers),1)
+        self.command("continue first",dict(kind="continue",goal="continue interpreted"))
+        self.assertIs(self.h._dsh_task,first);self.assertEqual(len(self.peers),2)
+        self.assertEqual(self.peers[0].peer.sid,self.peers[1].peer.sid)
+        self.assertEqual(self.peers[1].peer.goal,"continue interpreted")
+        grant=self.peers[1].peer.arm
+        root_request=self.m.inputs[2]["requestId"]
+        self.assertEqual(grant["rootExecution"],{"requestId":root_request,"inputHash":hashlib.sha256(b"continue first").hexdigest()})
+        self.assertEqual(grant["goalHash"],hashlib.sha256(b"continue interpreted").hexdigest())
+        self.command("another work",dict(kind="independent",goal="another interpreted goal"))
+        self.assertNotEqual(first.task_id,self.h._dsh_task.task_id);self.assertEqual(len(self.peers),3)
+        self.assertIsNone(self.peers[2].peer.arm["sessionId"])
+        self.assertNotIn("sessionId",json.dumps(self.m.inputs))
+        self.assertEqual(self.m.inputs[1]["payload"]["task"],{"goal":"first interpreted goal","state":"completed"})
+        p=task_history.list_recent(self.app,"fictional")
+        self.assertEqual(len(p["records"]),3)
+        self.assertEqual({r["status"] for r in p["records"]},{"reply"})
+    def test_stale_dialogue_epoch_rejects_proposal_before_any_dsh_call(self):
+        self.m.release=threading.Event();self.m.results.append(dict(kind="delegate",goal="work"))
+        self.assertTrue(self.h.command(dict(kind="text",text="fictional work")))
+        self.assertTrue(self.m.entered.wait(1))
+        self.app.handle("记住：changed fictional epoch")
+        self.m.release.set();self.finish()
+        self.assertEqual(self.peers,[]);self.assertIsNone(self.h._dsh_task)
+    def test_stop_during_root_model_keeps_old_reply_out_of_history_and_dsh(self):
+        self.m.release=threading.Event();self.m.results.append(dict(kind="delegate",goal="work"))
+        self.assertTrue(self.h.command(dict(kind="text",text="fictional work")))
+        self.assertTrue(self.m.entered.wait(1))
+        tid=self.h.snapshot(native=True)["localReplyId"]
+        self.assertTrue(self.h.command(dict(kind="stop",localReplyId=tid)))
+        self.m.release.set();self.finish()
+        self.assertEqual(self.peers,[]);self.assertEqual(self.recent(),[])
+        self.assertEqual(self.h._reply_source,"local_chat_cancelled")
+    def test_stale_compare_and_set_in_actual_delegation_writer_leaves_previous(self):
+        self.command("first work",dict(kind="delegate",goal="first"))
+        old=self.h._dsh_task;real=delegation.start
+        def race(*a,**kw):
+            self.app.handle("记住：changed at actual CAS")
+            return real(*a,**kw)
+        with patch.object(delegation,"start",side_effect=race):
+            self.command("new work",dict(kind="independent",goal="new"))
+        self.assertEqual(self.h.phase,"error");self.assertEqual(len(self.peers),1)
+        self.assertIs(self.h._dsh_task,old);self.assertTrue(delegation.current(self.app,old))
+        self.assertFalse(self.h._dsh_paused)
+    def test_no_implicit_memory_revision_or_delegation_escalation(self):
+        self.command("fictional info",dict(kind="remember",fact="fictional info"))
+        with sqlite3.connect(self.app.path) as db:self.assertEqual(db.execute("SELECT count(*) FROM notes").fetchone()[0],0)
+        self.delegation_allowed=False
+        self.command("explicit help",dict(kind="delegate",goal="work"))
+        self.assertEqual(self.peers,[]);self.assertIsNone(self.h._dsh_task)
+        self.assertEqual(self.h.phase,"error")
+    def test_foreign_task_does_not_become_root_execution_authority(self):
+        foreign=Assistant(self.app.path)
+        other=delegation.start(foreign,"fictional","foreign")
+        try:
+            self.command("new work",dict(kind="delegate",goal="work"))
+            self.assertEqual(self.h.phase,"error");self.assertEqual(self.peers,[])
+            self.assertTrue(delegation.current(foreign,other))
+        finally:delegation.revoke(foreign,other)
+
+
+class RootVoiceHost(VoiceHost):
+    def test_root_actual_voice_reply_then_explicit_delegation_uses_same_receipt(self):
+        m=_Model()
+        self.assertTrue(self.host.bind_independent_root(m,authorized=lambda:True,authorize_dsh=lambda *_:True,
+            share_recent=True,share_task=True))
+        self.open()
+        m.results.append(dict(kind="reply",message="fictional root response"));self.say()
+        self.assertTrue(wait(lambda:self.host.phase=="done" and self.host._local_reply is None,3))
+        self.assertEqual(self.tasks,[]);self.assertEqual(len(self.uploads),1)
+        m.results.append(dict(kind="delegate",goal="fictional interpreted work"));self.say();self.settled(1)
+        self.assertEqual(len(self.uploads),2);self.assertEqual(len(m.inputs),2)
+        self.assertEqual(self.tasks[0].peer.arm["source"],"voice")
+        arm=self.tasks[0].peer.arm
+        incoming_hash=hashlib.sha256(m.inputs[1]["payload"]["text"].encode()).hexdigest()
+        self.assertEqual(arm["speech"]["goalHash"],incoming_hash)
+        self.assertEqual(arm["speech"]["requestId"],self.uploads[1]["requestId"])
+        self.assertEqual(arm["rootExecution"],{"requestId":m.inputs[1]["requestId"],"inputHash":incoming_hash})
+        self.assertEqual(arm["goalHash"],hashlib.sha256(b"fictional interpreted work").hexdigest())
+        self.assertEqual(self.tasks[0].peer.goal,"fictional interpreted work")
+        from .official_desktop_link import _mac
+        fields=[arm[k] for k in ("nonce","taskId","revision","requestId","goalHash","source","speech","sessionId","rootExecution")]
+        self.assertEqual(arm["mac"],_mac("a"*64,["kouwen-ordinary-root-execution-v1",*fields]))
+        self.assertEqual(self.host._dsh_task.goal,"fictional interpreted work")
