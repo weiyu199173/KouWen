@@ -86,7 +86,7 @@ class CompanionHost(Host):
         self._appearance_data_root=(appearance_data_root if self._canonical_workbench
             and isinstance(appearance_data_root,Path) and appearance_data_root.is_absolute() else None)
 
-    def bind_independent_root(self,model,*,authorized,authorize_dsh,share_recent=False,share_task=False):
+    def bind_independent_root(self,model,*,authorized,authorize_dsh,share_recent=False,share_task=False,web=None,visual=None):
         # Trusted in-process binding only. The public command cannot select
         # a model, declare consent, mint a task ID, or supply a proposal.
         from desktop.assistant.independent_root import IndependentRootOwner
@@ -94,9 +94,20 @@ class CompanionHost(Host):
             if (not self._plain_keyboard or type(self.dsh) is not OfficialOrdinaryLink or self._closing
                     or self._independent_root is not None or self._local_reply is not None):return False
             try:self._independent_root=IndependentRootOwner(self,model,authorized=authorized,
-                authorize_dsh=authorize_dsh,share_recent=share_recent,share_task=share_task)
+                authorize_dsh=authorize_dsh,share_recent=share_recent,share_task=share_task,web=web,visual=visual)
             except ValueError:return False
             return True
+
+    def _stop_local_reply_locked(self,reply_id):
+        owner=self._independent_root
+        if owner is not None and owner.schedule is not None and owner.schedule.withdraw_review_locked(reply_id):return True
+        pending=self._local_reply
+        stopped=super()._stop_local_reply_locked(reply_id)
+        if stopped and self._independent_root is not None:
+            local=self._independent_root.stop_pending_work(pending)
+            if local is not None:
+                self.detail="本机已阻断继续操作，正在核对资源释放。" if local else "本机已阻断继续操作，停止结果仍需核对。"
+        return stopped
 
     def bind_ordinary_voice(self,native_consent):
         from desktop.assistant.official_ordinary_voice import OrdinaryVoiceController
@@ -146,6 +157,9 @@ class CompanionHost(Host):
         return worker
 
     def snapshot(self,*,native=False):
+        with self.lock:
+            owner=self._independent_root
+            if owner is not None and owner.schedule is not None:owner.schedule.refresh_locked()
         state=super().snapshot(native=native)
         with self.lock:
             root=self._appearance_data_root if not self._closing else None
@@ -168,8 +182,12 @@ class CompanionHost(Host):
                     state["officialOrdinaryInput"]["available"]=self._independent_root.can_accept()
                     state["officialOrdinaryInput"]["connected"]=self._independent_root.available()
                     state["independentRoot"]=True
+                    if self._independent_root.schedule is not None:
+                        state["independentScheduleBriefs"]=self._independent_root.schedule.public_briefs_locked()
                     reply=self._independent_root.reply_view(state)
                     if reply is not None:state["independentRootReply"]=reply
+                    work=self._independent_root.work_view(state)
+                    if work is not None:state["independentRootWork"]=work
                 if voice_view is not None:state["voice"]=voice_view
             elif self._plain_keyboard:
                 # Remaining local admission only, not a provider-ready claim.
@@ -359,8 +377,13 @@ def main():
     mode.add_argument("--confirmed-one-official-text-preview",action="store_true")
     mode.add_argument("--confirmed-ordinary-chat","--confirmed-ordinary",dest="confirmed_ordinary_chat",action="store_true",
         help="Resident official Desktop with explicit user text or voice, original configured model, tools and official approvals; no automatic submit")
+    p.add_argument("--enable-independent-schedule",action="store_true",help="Explicitly enable original root scheduled-task confirmation with official Automation")
     p.add_argument("--confirmed-independent-root",action="store_true",
         help="Explicit independent KouWen root on the selected existing private archive; send actual current text, last two selected dialogue turns and current local task goal to the configured root model. Delegate only accepted work proposals to the official DSH capabilities.")
+    p.add_argument("--confirmed-independent-web",action="store_true",
+        help="Explicit independent lightweight public lookup using the current configured official web search service; actual public query only, no new provider/credential.")
+    p.add_argument("--enable-computer-control",action="store_true",
+        help="Opt-in independent selected-window visual capability. Separate local recipient and mouse-device consent; no automatic screen, action or provider request.")
     p.add_argument("--ordinary-preset",help="Use the owner's actual named official Agent preset; 'default' uses the current official default. Legacy ordinary launches without this flag keep chat.")
     p.add_argument("--ordinary-workspace",type=Path,help="Explicit existing canonical local directory selected by the owner for original official tools; never create or scan it.")
     p.add_argument("--enable-ordinary-voice",action="store_true",help="Request new native direct audio consent for ordinary Chat; mic initially off")
@@ -378,6 +401,8 @@ def main():
     args=p.parse_args()
     if args.confirmed_independent_root and (not args.confirmed_ordinary_chat or args.existing_memory_state is None):
         return _startup_refused("独立叩问需要本人明确选择普通入口和同一个现有私有档案，不新建第二档案。")
+    if (args.enable_computer_control or args.confirmed_independent_web or args.enable_independent_schedule) and not args.confirmed_independent_root:
+        return _startup_refused("独立查询/电脑操作/长期任务需独立叩问正式普通入口及单独许可。")
     if (args.ordinary_preset is not None or args.ordinary_workspace is not None) and not args.confirmed_ordinary_chat:
         return _startup_refused("只有普通正式入口可选择官原预设和已有工作区。")
     if args.ordinary_preset is not None and (not args.ordinary_preset or args.ordinary_preset.strip()!=args.ordinary_preset
@@ -495,6 +520,8 @@ def main():
             DSH_KOUWEN_ORDINARY_WORKSPACE=str(workspace),
             DSH_KOUWEN_ORDINARY_WORKSPACE_IDENTITY=f"{workspace_identity[0]}:{workspace_identity[1]}")
         if args.confirmed_independent_root:env["DSH_KOUWEN_ROOT_MODEL"]="1"
+        if args.enable_independent_schedule:env["DSH_KOUWEN_SCHEDULE_OWNER"]="1"
+        if args.confirmed_independent_web:env["DSH_KOUWEN_ROOT_WEB"]="1"
         if args.enable_ordinary_voice:env["DSH_KOUWEN_ORDINARY_VOICE"]="1"
         if args.confirmed_ordinary_local_memory:
             try:env.update(selected.official_environment(),DSH_KOUWEN_ORDINARY_MEMORY="1")
@@ -521,7 +548,7 @@ def main():
                 stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
     gateway=(OfficialOrdinaryLink(root,secret,process,owner_scope_current=workspace_current) if args.confirmed_ordinary_chat else
         OfficialDesktopLink(root,secret,process,voice_preview=args.confirmed_one_official_voice_preview))
-    audio_worker=audio_session=audio_source=root_model=None
+    audio_worker=audio_session=audio_source=root_model=visual=None
     try:
         with tempfile.TemporaryDirectory(prefix="kw-native-paired-voice-" if gateway.voice_preview else "kw-native-paired-text-") as local:
             core=CompanionHost(selected.assistant if selected is not None else Assistant(Path(local)/"state.sqlite3"),dsh=gateway,dsh_text_only=True,
@@ -544,9 +571,27 @@ def main():
                     # Explicit launch consent covers only current selected
                     # root dialogue/goal and normal delegated official scope;
                     # the official runtime's actual approvals remain in force.
+                    if args.enable_computer_control:
+                        try:
+                            from desktop.dsh_visual.root_visual import present_native_visual_capability
+                            visual=present_native_visual_capability(core.assistant)
+                        except Exception:visual=None
+                        print(json.dumps({"independentVisualConfigured":visual is not None,"screenOpened":False,"inputOpened":False},separators=(",",":")),flush=True)
+                    if args.confirmed_independent_web:
+                        print(json.dumps({"independentWebConfigured":root_model.web_available(),"webOpened":False},separators=(",",":")),flush=True)
                     if not core.bind_independent_root(root_model,authorized=selected.current,
                             authorize_dsh=lambda _intent,_proposal:selected.current() and workspace_current() and gateway.available(),
-                            share_recent=True,share_task=True):return 2
+                            share_recent=True,share_task=True,web=root_model if args.confirmed_independent_web else None,
+                            visual=visual):return 2
+                    if args.enable_independent_schedule:
+                        from desktop.assistant.native_schedule_approval import present_schedule_approval
+                        owner=core._independent_root
+                        if owner.bind_schedule(gateway,present_schedule_approval):
+                            until=time.monotonic()+10
+                            while owner.schedule.clock() is None and time.monotonic()<until:time.sleep(.1)
+                        print(json.dumps({"independentScheduleReady":owner.schedule is not None and owner.schedule.clock() is not None,
+                            "rawAudioOpened":False},separators=(",",":")),flush=True)
+
                 if args.enable_ordinary_voice and present_ordinary_voice_consent(gateway):
                     # True only from the real native dialogue; page controls
                     # open the original device after this distinct permission.
@@ -581,6 +626,9 @@ def main():
         if audio_worker is not None:audio_worker.stop()
         if audio_session is not None:audio_session.withdraw();audio_session.join(3)
         if audio_source is not None:audio_source.stop();audio_source.join(3)
+        if visual is not None:
+            visual.close()
+            if not visual.join(4):print(json.dumps({"visualNativeWorkerExited":False},separators=(",",":")),flush=True)
         if root_model is not None:root_model.close()
         if type(gateway) is OfficialOrdinaryLink:gateway.close()
         else:gateway.reset()
@@ -588,7 +636,7 @@ def main():
         # official app/profile/workspace. The official app stays available
         # for the user; no whole-process kill on a companion Stop.
         for path in root.iterdir():
-            if path.name in ("ordinary-memory-ready.json","ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp","root-model-ready.json","root-model-grant.json","root-model.sock") or path.name.startswith("used-"):
+            if path.name in ("ordinary-memory-ready.json","ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp","root-model-ready.json","root-model-grant.json","root-model.sock","root-web-ready.json") or path.name.startswith("used-"):
                 if not path.is_dir():path.unlink(missing_ok=True)
         try:root.rmdir()
         except OSError:pass

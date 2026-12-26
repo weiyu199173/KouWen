@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHmac} from 'node:crypto'
-import {verifyRootModelGrant} from './root-model-carrier.mjs'
+import {verifyRootModelGrant,verifyRootWebGrant} from './root-model-carrier.mjs'
 import {verifyOrdinaryGrant} from './index.mjs'
 const key='a'.repeat(64),id='1'.repeat(24),input='b'.repeat(64),goal='c'.repeat(64)
 const sign=(domain,g)=>({...g,mac:createHmac('sha256',Buffer.from(key,'hex')).update(JSON.stringify([domain,...Object.values(g)])).digest('hex')})
@@ -27,4 +27,15 @@ test('model-derived goal has separate domain from original speech input',()=>{
   assert.equal(verifyOrdinaryGrant(sign('kouwen-ordinary-grant-v1',legacy),key),null)
   const same={...legacy,goalHash:input}
   assert.ok(verifyOrdinaryGrant(sign('kouwen-ordinary-grant-v1',same),key))
+})
+
+test('new private web work signature binds actual original request, query and local task',()=>{
+ const g=sign('kouwen-root-web-grant-v1',{kind:'root-web',nonce:'9'.repeat(64),requestId:id,taskId:'8'.repeat(32),revision:1,rootRequestId:'4'.repeat(24),inputHash:input,queryHash:goal})
+ assert.ok(verifyRootWebGrant(g,key))
+ for(const field of ['taskId','revision','rootRequestId','inputHash','queryHash']) {
+   const changed=field==='revision'?2:field==='taskId'?'5'.repeat(32):field==='rootRequestId'?'6'.repeat(24):'5'.repeat(64)
+   assert.equal(verifyRootWebGrant({...g,[field]:changed},key),null)
+ }
+ assert.equal(verifyRootModelGrant(g,key),null)
+ assert.equal(verifyRootWebGrant({...g,query:'raw user query'},key),null)
 })

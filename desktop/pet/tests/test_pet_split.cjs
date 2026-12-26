@@ -2296,3 +2296,15 @@ test('independent root actual reply is a fixed literal bubble without a DSH task
   card.children[1].onclick({isTrusted:true});assert.equal(f.commands.length,0);
   f.observe(s);assert.ok(!track.children.includes(card));
 });
+
+test('independent root selected-window code is visible and native result requires user verification',()=>{
+ const f=fixture(),{$}=f,track=$('task-briefs'),id='4'.repeat(32);
+ const base={...nativeMode,dshTextReceiver:'deepseek',officialOrdinaryInput:{available:false,connected:true,voiceAvailable:true}, independentRoot:true,phase:'thinking',taskId:null,receiptCurrent:false,detail:'请选择窗口 · ABCDEF'};
+ f.observe({...base,independentRootWork:{taskId:id,revision:1,kind:'visual',status:'running',stage:'select_window'}});
+ assert.match($('small-label').textContent,/ABCDEF/);
+ f.observe({...base,phase:'done',detail:'已操作并重新查看结果，请你核对。',replySource:'independent_work',independentRootWork:{taskId:id,revision:1,kind:'visual',status:'needs_user_verification',stage:'waiting_after_observation'}});
+ const card=track.children.find(c=>c.dataset.fixed==='true');assert.ok(card);assert.equal(card.dataset.contentOnly,'true');
+ assert.equal(card.children[0].children[1].textContent,'已操作并重新查看结果，请你核对。');
+ assert.equal(f.commands.length,0);
+ card.children[1].onclick({isTrusted:true});assert.equal(f.commands.length,0);
+})

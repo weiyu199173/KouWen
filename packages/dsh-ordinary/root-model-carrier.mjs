@@ -6,6 +6,7 @@ import {createConnection} from 'node:net'
 import {createHash,createHmac,timingSafeEqual} from 'node:crypto'
 import {once} from 'node:events'
 import {createIndependentRootModel} from './independent-root-model.mjs'
+import {createIndependentRootWeb} from './independent-root-web.mjs'
 const CAP=1048576
 const hex=(s,n)=>typeof s==='string'&&new RegExp('^[a-f0-9]{'+n+'}$').test(s)
 const sha=s=>createHash('sha256').update(s,'utf8').digest('hex')
@@ -20,6 +21,12 @@ export function verifyRootModelGrant(g,secret){
     typeof g.requestId!=='string'||!/^[a-f0-9]{24,64}$/.test(g.requestId)||!hex(g.payloadHash,64))return null
   return equal(g.mac,mac(secret,['kouwen-root-model-grant-v1',g.nonce,g.requestId,g.payloadHash]))?g:null
 }
+const WEB_FIELDS=['kind','nonce','requestId','taskId','revision','rootRequestId','inputHash','queryHash']
+export function verifyRootWebGrant(g,secret){
+  return hex(secret,64)&&exact(g,[...WEB_FIELDS,'mac'])&&g.kind==='root-web'&&hex(g.nonce,64)&&hex(g.requestId,24)&&hex(g.taskId,32)&&
+    Number.isSafeInteger(g.revision)&&g.revision>0&&typeof g.rootRequestId==='string'&&/^[0-9a-f]{24,64}$/.test(g.rootRequestId)&&hex(g.inputHash,64)&&hex(g.queryHash,64)&&
+    equal(g.mac,mac(secret,['kouwen-root-web-grant-v1',...WEB_FIELDS.map(k=>g[k])]))?g:null
+}
 function readGrant(root,secret){
   let fd
   try{
@@ -28,7 +35,7 @@ function readGrant(root,secret){
     if(!s.isFile()||s.uid!==process.getuid()||s.nlink!==1||(s.mode&0o777)!==0o600||s.size<1||s.size>512)return null
     const b=Buffer.alloc(513),n=readSync(fd,b,0,b.length,0);if(n!==s.size)return null
     const raw=b.subarray(0,n).toString('utf8'),g=JSON.parse(raw)
-    return JSON.stringify(g)===raw?verifyRootModelGrant(g,secret):null
+    return JSON.stringify(g)===raw?(verifyRootModelGrant(g,secret)||verifyRootWebGrant(g,secret)):null
   }catch{return null}finally{if(fd!==undefined)closeSync(fd)}
 }
 function one(socket,signal){
@@ -45,16 +52,20 @@ function one(socket,signal){
     socket.on('data',data);socket.once('close',fail);signal.addEventListener('abort',fail,{once:true});if(signal.aborted)fail()
   })
 }
-export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent}={}){
+export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,webEnabled=false}={}){
   const rootId=typeof root==='string'&&ownDir(root)
   if(!rootId||!hex(secret,64)||typeof ownerCurrent!=='function')return null
   let active=null,closed=false,readyId=null
-  const owner={},spent=new Set();let execution=null
+  const owner={},spent=new Set();let execution=null,webExecution=null,webReadyId=null
   const owns=()=>{try{return !closed&&ownDir(root)===rootId&&ownerCurrent()===true}catch{return false}}
   const live=a=>owns()&&active===a&&!a.controller.signal.aborted&&ownSocket(a.path)===a.socketId&&
     JSON.stringify(readGrant(root,secret))===JSON.stringify(a.grant)
   const model=createIndependentRootModel(ctx,{owner,verifyCurrentInput:i=>active?.input===i,current:i=>active?.input===i&&live(active)})
   if(!model||!owns())return null
+  const web=webEnabled?createIndependentRootWeb(ctx,{owner,verifyCurrentQuery:q=>active?.webQuery===q,current:q=>active?.webQuery===q&&live(active)}):null
+  const route=()=>{try{const v=ctx.get('agentDefaultModel').currentSelection();return v?.provider&&v?.model?{provider:v.provider,model:v.model,reasoningEffort:v.reasoningEffort??null}:null}catch{return null}}
+  const webPath=join(root,'root-web-ready.json')
+  if(web?.available())try{writeFileSync(webPath,JSON.stringify({kind:'root-web-ready',proof:mac(secret,['kouwen-root-web-ready-v1',basename(root)])}),{flag:'wx',mode:0o600});webReadyId=ident(lstatSync(webPath,{bigint:true}))}catch{}
   const readyPath=join(root,'root-model-ready.json')
   try{
     writeFileSync(readyPath,JSON.stringify({kind:'root-model-ready',proof:mac(secret,['kouwen-root-model-ready-v1',basename(root)])}),{flag:'wx',mode:0o600})
@@ -70,6 +81,25 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent}=
       await once(socket,'connect',{signal:c.signal})
       if(!live(a))return
       const read=one(socket,c.signal)
+      if(g.kind==='root-web'){
+        const fields=WEB_FIELDS.map(k=>g[k])
+        socket.write(JSON.stringify({kind:'root-web-task-ready',nonce:g.nonce,requestId:g.requestId,
+          proof:mac(secret,['kouwen-root-web-task-ready-v1',...fields])})+'\n')
+        const v=await read;socket.on('data',()=>c.abort())
+        if(!live(a)||!web||!exact(v,['kind','nonce','requestId','query'])||v.kind!=='root-web-query'||
+          v.nonce!==g.nonce||v.requestId!==g.requestId||typeof v.query!=='string'||!v.query.isWellFormed()||
+          sha(v.query)!==g.queryHash||!webExecution||webExecution.requestId!==g.rootRequestId||
+          webExecution.inputHash!==g.inputHash||webExecution.queryHash!==g.queryHash)return
+        const selectedRoute=webExecution.route;webExecution=null
+        a.webQuery={requestId:g.requestId,query:v.query}
+        const result=await web.run(owner,a.webQuery,selectedRoute,c.signal)
+        if(!live(a))return
+        const resultJson=JSON.stringify(result)
+        const reply=JSON.stringify({kind:'root-web-result',nonce:g.nonce,requestId:g.requestId,resultJson,
+          proof:mac(secret,['kouwen-root-web-result-v1',g.nonce,g.requestId,sha(resultJson)])})+'\n'
+        if(Buffer.byteLength(reply)<=CAP)socket.end(reply)
+        return
+      }
       socket.write(JSON.stringify({kind:'root-model-task-ready',nonce:g.nonce,requestId:g.requestId,
         proof:mac(secret,['kouwen-root-model-task-ready-v1',g.nonce,g.requestId,g.payloadHash])})+'\n')
       const v=await read
@@ -80,6 +110,7 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent}=
       const payload=JSON.parse(v.payloadJson)
       if(JSON.stringify(payload)!==v.payloadJson)return
       a.input={requestId:g.requestId,payload}
+      const priorRoute=route()
       const r=await model.run(owner,a.input,c.signal)
       if(!live(a))return
       const t=r.status==='completed'?r.text:''
@@ -91,6 +122,9 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent}=
           if(exact(p,['kind','goal'])&&['delegate','continue','independent'].includes(p.kind)&&
             typeof p.goal==='string'&&p.goal.isWellFormed()&&p.goal.trim()&&Buffer.byteLength(p.goal)<=8000)
             execution={requestId:g.requestId,inputHash:sha(payload.text),goalHash:sha(p.goal)}
+          if(web&&priorRoute&&JSON.stringify(priorRoute)===JSON.stringify(route())&&payload.capabilities?.publicWeb===true&&
+             exact(p,['kind','query'])&&p.kind==='web_lookup'&&typeof p.query==='string'&&p.query.isWellFormed()&&p.query.trim()===p.query&&p.query&&Buffer.byteLength(p.query)<=8000)
+            webExecution={requestId:g.requestId,inputHash:sha(payload.text),queryHash:sha(p.query),route:priorRoute}
         }catch{}
       }
       const reply=JSON.stringify({kind:'root-model-text',nonce:g.nonce,requestId:g.requestId,status:r.status,text:t,
@@ -110,7 +144,7 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent}=
       if(!socketId)return
       const g=readGrant(root,secret)
       if(!g||spent.has(g.nonce)||spent.has(g.requestId))return
-      spent.add(g.nonce);spent.add(g.requestId);execution=null
+      spent.add(g.nonce);spent.add(g.requestId);if(g.kind!=='root-web'){execution=null;webExecution=null}
       active={grant:g,path,socketId,controller:new AbortController(),input:null}
       void run(active)
     },
@@ -120,7 +154,8 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent}=
       execution=null;return true
     },
     close(){
-      execution=null;closed=true;active?.controller.abort();model.close()
+      execution=null;webExecution=null;closed=true;active?.controller.abort();model.close();web?.close()
+      try{if(webReadyId&&ownDir(root)===rootId&&ident(lstatSync(webPath,{bigint:true}))===webReadyId)unlinkSync(webPath)}catch{}
       try{if(ownDir(root)===rootId&&ident(lstatSync(readyPath,{bigint:true}))===readyId)unlinkSync(readyPath)}catch{}
     }
   })

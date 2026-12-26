@@ -252,6 +252,8 @@ def forget_in(db,project):
     scope=_scope(project);_tables(db)
     db.execute("INSERT OR REPLACE INTO observed_dsh_epoch(scope,epoch) VALUES(?,?)",(scope,secrets.token_hex(16)))
     db.execute("DELETE FROM observed_dsh_turn WHERE scope=?",(scope,))
+    if _exists(db,"observed_capability_receipt"):
+        db.execute("DELETE FROM observed_capability_receipt WHERE scope=?",(scope,))
 
 
 def forget(app,project):
@@ -383,3 +385,75 @@ def official_session_association(app,project,*,epoch,task_id,revision,turn):
                 return None
             return OfficialSessionAssociation(sid,receiver,status)
     except (OSError,ValueError,TypeError,sqlite3.Error):return None
+
+@dataclass(frozen=True,slots=True,repr=False)
+class CapabilityObservation:
+    """Same original task/profile/epoch; a receipt is not execution authority."""
+    task:delegation.Delegation
+    scope:str
+    epoch:str
+    kind:str
+    request_id:str
+
+
+def begin_capability(app,task,kind,request_id):
+    if (type(task) is not delegation.Delegation or kind not in ("web","visual") or
+        type(request_id) is not str or re.fullmatch(r"[0-9a-f]{24}",request_id) is None):return None
+    try:
+        with delegation._db(app,write=True) as (db,_,__):
+            if not delegation.current_in(app,db,task):return None
+            _tables(db);scope=_scope(task.project);epoch=_epoch(db,scope,create=True)
+            # An operation-specific evidence extension in the same original
+            # observed-task archive. No second task, memory or execution DB.
+            db.execute("""CREATE TABLE IF NOT EXISTS observed_capability_receipt(
+                scope TEXT NOT NULL, epoch TEXT NOT NULL, task_id TEXT NOT NULL, revision INTEGER NOT NULL,
+                request_id TEXT NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, evidence TEXT NOT NULL,
+                PRIMARY KEY(scope,epoch,task_id,revision,request_id))""")
+            db.execute("INSERT INTO observed_capability_receipt VALUES(?,?,?,?,?,?,?,?)",
+                (scope,epoch,task.task_id,task.revision,request_id,kind,"observing","{}"))
+        return CapabilityObservation(task,scope,epoch,kind,request_id)
+    except (OSError,ValueError,sqlite3.Error):return None
+
+
+def finish_capability(app,ticket,status,evidence,*,withdrawn=False):
+    if (type(ticket) is not CapabilityObservation or status not in
+            ("completed","empty","not_admitted","unknown","needs_user_verification","withdrawn")
+            or type(evidence) is not dict or set(evidence)-({"sources"} if ticket.kind=="web" else {"readback_changed","model_done","cleanup_known","uncertain_input"})):
+        return False
+    if ticket.kind=="web":
+        from .official_root_model import _public_url
+        if "sources" in evidence and (type(evidence["sources"]) is not list or len(evidence["sources"])>10 or
+            any(type(row) is not dict or set(row)-{"url","title"} or not _public_url(row.get("url"))
+                or ("title" in row and (type(row["title"]) is not str or len(row["title"])>240)) for row in evidence["sources"])):
+            return False
+    elif any(type(v) is not bool for v in evidence.values()):return False
+    try:
+        t=ticket.task
+        with delegation._db(app,write=True) as (db,path,identity):
+            if (_scope(t.project)!=ticket.scope or (path,identity)!=(t.profile_path,t.profile_identity)
+                    or _epoch(db,ticket.scope)!=ticket.epoch):return False
+            if withdrawn:
+                row=delegation._row(db)
+                if status not in ("withdrawn","unknown") or not row or row[-1]!=0 or row[:2]!=(t.task_id,t.revision):return False
+            elif not delegation.current_in(app,db,t):return False
+            changed=db.execute("""UPDATE observed_capability_receipt SET status=?,evidence=? WHERE
+                scope=? AND epoch=? AND task_id=? AND revision=? AND request_id=? AND kind=? AND status='observing'""",
+                (status,json.dumps(evidence,ensure_ascii=False,separators=(",",":")),ticket.scope,ticket.epoch,
+                 t.task_id,t.revision,ticket.request_id,ticket.kind))
+            return changed.rowcount==1
+    except (OSError,ValueError,sqlite3.Error):return False
+
+
+def capability_receipt(app,ticket):
+    """Private exact-epoch source/operation evidence, never renderer authority."""
+    if type(ticket) is not CapabilityObservation:return None
+    try:
+        t=ticket.task
+        with delegation._db(app,projection=True) as (db,path,identity):
+            if (_scope(t.project)!=ticket.scope or (path,identity)!=(t.profile_path,t.profile_identity)
+                    or _epoch(db,ticket.scope)!=ticket.epoch or not _exists(db,"observed_capability_receipt")):return None
+            row=db.execute("""SELECT kind,status,evidence FROM observed_capability_receipt
+                WHERE scope=? AND epoch=? AND task_id=? AND revision=? AND request_id=?""",
+                (ticket.scope,ticket.epoch,t.task_id,t.revision,ticket.request_id)).fetchone()
+            return {"kind":row[0],"status":row[1],"evidence":json.loads(row[2])} if row else None
+    except (OSError,ValueError,sqlite3.Error):return None

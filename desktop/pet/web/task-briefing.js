@@ -531,6 +531,16 @@
       turn:f.turn,eventSeq:event.sequence,plainText:true}];
   }
 
+  function rootWorkFact(s){
+    const w=s?.independentRootWork;
+    if(s?.independentRoot!==true||!w||Object.keys(w).length!==5||!isId(w.taskId,ID32)||!isRevision(w.revision)||
+       !['web','visual'].includes(w.kind)||!['running','completed','empty','not_admitted','unknown','needs_user_verification','withdrawn'].includes(w.status)||
+       typeof w.stage!=='string'||typeof s.detail!=='string'||s.taskId!==null||s.receiptCurrent!==false||
+       w.status==='running'&&s.phase!=='thinking'||w.status!=='running'&&!['done','error','stopping'].includes(s.phase))return null;
+    const body=boundedReplyPreview(s.detail);
+    if(!body)return null;
+    return {...make('root-work',w.taskId,w.revision,w.status==='running'?'root-work-'+w.stage:'root-work-'+w.status,'',[body,w.status!=='running']),plainText:true};
+  }
   function rootReplyFact(s){
     const r=s?.independentRootReply;
     if(s?.independentRoot!==true||!r||Object.keys(r).length!==2||!isId(r.id,ID24)||
@@ -546,6 +556,7 @@
   function projectFacts(snapshot){
     const visual=visualReceiptFact(snapshot);if(visual)return [visual];
     const direct=rootReplyFact(snapshot);if(direct)return [direct];
+    const own=rootWorkFact(snapshot);if(own)return [own];
     if(snapshot&&Object.hasOwn(snapshot,'dshNaturalTurn')&&!declaredNaturalSource(snapshot)){
       // A contradictory natural marker is not a legacy generic text turn.
       const actual=project(snapshot);
@@ -760,7 +771,7 @@
     function card(r,rates){
       if(!r)return null;
       const current=isCurrent(r);
-      const historical=current||r.kind==='conversation'||r.eventSeq!==undefined||r.visualOutcome===true||
+      const historical=current||(r.kind==='conversation'||r.kind==='root-work'&&r.fixed)||r.eventSeq!==undefined||r.visualOutcome===true||
         (r.kind==='local'&&Object.hasOwn(finalLocal,r.status)||
          r.kind==='dsh'&&['text-reply','text-failed','previewed','expired','cancelled','unavailable','paused','revoked'].includes(r.status));
       // These are observations within this page, not task ledger rows.
@@ -778,7 +789,7 @@
         progress:r.fixed?0:Math.max(0,Math.min(1,1-r.left/ttl)),
         rate:rates.get(r.key)||0,
         status:historical?r.status:'stale',title:historical||r.turn===undefined?r.title:'DSH 状态待核对',
-        summary:r.kind==='conversation'?r.summary:historical?(current?(r.eventSeq!==undefined&&r.key!==currentKey?'先前阶段：'+r.summary:r.summary):'曾观察：'+r.summary):'该任务已不在本页当前状态中；需重新核对，旧授权不再作为依据。',
+        summary:r.kind==='root-work'&&r.status==='root-work-select_window'&&!current?'选窗提示已结束':r.kind==='conversation'||r.kind==='root-work'?r.summary:historical?(current?(r.eventSeq!==undefined&&r.key!==currentKey?'先前阶段：'+r.summary:r.summary):'曾观察：'+r.summary):'该任务已不在本页当前状态中；需重新核对，旧授权不再作为依据。',
         fixed:r.fixed,current
       });
     }
@@ -921,7 +932,7 @@
     }
     return lines.join('\n');
   }
-  const api=Object.freeze({create,textFact,plainRealText,plainOfficialVoice,plainContentText,plainCompleted,plainRealReplyText,plainRealResultPreview,rootReplyFact,plainPreparation,naturalTextFact,naturalResultPreview,safeNaturalNoticeText,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
+  const api=Object.freeze({create,textFact,plainRealText,plainOfficialVoice,plainContentText,plainCompleted,plainRealReplyText,plainRealResultPreview,rootReplyFact,rootWorkFact,plainPreparation,naturalTextFact,naturalResultPreview,safeNaturalNoticeText,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.XukongTaskBriefing=api;
 })(globalThis);

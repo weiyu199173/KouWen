@@ -70,7 +70,8 @@ try{
       yield {type:'block-start',index:0,blockType:'reasoning'}
       yield {type:'reasoning-delta',index:0,text:'fictional reasoning not delivered'}
       yield {type:'block-end',index:0,block:{type:'reasoning',text:'fictional reasoning not delivered'}}
-      const reply=failMode?'{"kind":"delegate"':'{"kind":"reply","message":"虚构独立答复"}'
+      const reply=failMode?'{"kind":"delegate"':active.payload.schedule?'{"kind":"schedule","title":"虚构计划","goal":"虚构文本","at":"2030-12-26T08:00:00.000Z"}':'{"kind":"reply","message":"虚构独立答复"}'
+      if(active.payload.schedule)assert.ok(req.system.includes('A proposal never creates a schedule'))
       yield {type:'block-start',index:1,blockType:'text'}
       yield {type:'text-delta',index:1,text:reply}
       if(retireMode)current=false
@@ -93,10 +94,14 @@ try{
   persona={...persona,enabled:false}
   active=one(3);failMode=true;r=await adapter.run(owner,active,new AbortController().signal);assert.deepEqual(r,{kind:'root-model-text',status:'unknown'})
   active=one(4);failMode=false;retireMode=true;r=await adapter.run(owner,active,new AbortController().signal);assert.deepEqual(r,{kind:'root-model-text',status:'unknown'})
-  assert.equal(observed.length,4);assert.equal(observed[0].provider,'fictional-a');assert.equal(observed[1].provider,'fictional-b')
+  current=true;retireMode=false;active=one(5)
+  active.payload.schedule={nowUtc:'2030-12-25T08:00:00.000Z',timeZone:'Asia/Shanghai'}
+  r=await adapter.run(owner,active,new AbortController().signal)
+  assert.equal(JSON.parse(r.text).kind,'schedule');assert.equal(r.status,'completed')
+  assert.equal(observed.length,5);assert.equal(observed[0].provider,'fictional-a');assert.equal(observed[1].provider,'fictional-b')
   assert.equal(observed[1].effort,'medium');assert.equal(external,0);assert.equal(ctx.get('agents'),undefined);assert.equal(ctx.get('sessions'),undefined)
   console.log(JSON.stringify({actualOfficialAlpha2LlmRuntime:true,actualCordisAlpha4:true,actualPrepareCallAndStream:true,
     selectedRouteAndEffortPreserved:true,officialAdapterDefaultTokensPreserved:true,noSessionOrAgentService:true,
     syntheticModelStreams:observed.length,routeChangeBetweenRequests:true,exactOwnerReplayDenied:true,
-    staleAndNonStopUnknown:true,rawReasoningNotReturned:true,actualPersonalityRootSection:true,changedSettingNextTurn:true,disabledSettingOmitted:true,external:0,actualApp:false,actualProviderNetwork:false}))
+    staleAndNonStopUnknown:true,rawReasoningNotReturned:true,actualPersonalityRootSection:true,changedSettingNextTurn:true,disabledSettingOmitted:true,actualScheduleProposalOnly:true,external:0,actualApp:false,actualProviderNetwork:false}))
 }finally{adapter?.close();await ctx.fiber.dispose();rmSync(personalityTmp,{recursive:true,force:true})}

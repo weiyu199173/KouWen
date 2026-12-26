@@ -170,3 +170,95 @@ class RootVoiceHost(VoiceHost):
         fields=[arm[k] for k in ("nonce","taskId","revision","requestId","goalHash","source","speech","sessionId","rootExecution")]
         self.assertEqual(arm["mac"],_mac("a"*64,["kouwen-ordinary-root-execution-v1",*fields]))
         self.assertEqual(self.host._dsh_task.goal,"fictional interpreted work")
+
+
+class RootCapabilityHost(RootHost):
+    def setUp(self):
+        super().setUp()
+        from types import SimpleNamespace
+        root=self.h._independent_root;self.web_calls=[];self.visual_calls=[]
+        self.release_web=None;self.entered_web=threading.Event()
+        def web(intent,proposal,task,current):
+            from .official_root_model import RootWebReceipt
+            assert current()
+            self.web_calls.append((intent,proposal,task));self.entered_web.set()
+            if self.release_web is not None:self.release_web.wait(3)
+            if not current():return RootWebReceipt(task.task_id,task.revision,"unknown")
+            return RootWebReceipt(task.task_id,task.revision,"completed",(
+                {"url":"https://example.org/source","title":"Fictional source","snippet":"Fictional sourced result"},))
+        def visual(app,task,stop,*,progress):
+            from desktop.dsh_visual.gnome_live import SelectedWindowResult
+            assert app is self.app and delegation.current(app,task)
+            self.visual_calls.append(task)
+            assert progress("confirming")
+            assert progress("select_window","123ABC")
+            snapshot=self.h.snapshot(native=True)
+            assert snapshot["independentRootWork"]["stage"]=="select_window" and "123ABC" in snapshot["detail"]
+            assert progress("reading_back") and not stop.is_set()
+            return SelectedWindowResult(task.task_id,task.revision,"needs_user_verification",True,False,(),True,True)
+        root.web=SimpleNamespace(web_available=lambda:True,web_lookup=web)
+        root.visual=SimpleNamespace(available=lambda:True,run=visual)
+
+    def test_web_visual_and_explicit_dsh_are_one_original_task_authority(self):
+        self.command("look up fictional public topic",dict(kind="web_lookup",query="fictional public topic"))
+        w=self.h._independent_root.work
+        self.assertIsNotNone(w);self.assertEqual(w.status,"completed");self.assertTrue(w.released)
+        self.assertEqual(self.peers,[]);self.assertEqual(self.web_calls[0][2],w.task)
+        self.assertEqual(self.h.snapshot(native=True)["independentRootWork"]["status"],"completed")
+        self.assertIn("https://example.org/source",self.h.detail)
+        self.assertEqual(task_history.capability_receipt(self.app,w.ticket),{"kind":"web","status":"completed","evidence":{"sources":[{"url":"https://example.org/source","title":"Fictional source"}]}})
+        self.assertEqual(self.m.inputs[-1]["payload"]["capabilities"],{"publicWeb":True,"visual":True})
+        self.command("operate my selected fictional window",dict(kind="visual",goal="inspect and change fictional window"))
+        v=self.h._independent_root.work
+        self.assertIsNotNone(v);self.assertEqual(v.status,"needs_user_verification")
+        self.assertEqual(self.peers,[]);self.assertEqual(self.visual_calls,[v.task])
+        self.assertNotEqual(w.task.task_id,v.task.task_id)
+        self.assertFalse(delegation.current(self.app,w.task));self.assertTrue(delegation.current(self.app,v.task))
+        self.assertEqual(self.h.snapshot(native=True)["independentRootWork"]["status"],"needs_user_verification")
+        self.assertEqual(task_history.capability_receipt(self.app,v.ticket)["evidence"],
+            {"cleanup_known":True,"uncertain_input":False,"readback_changed":True,"model_done":True})
+        self.command("use DSH for independent fictional work",dict(kind="independent",goal="DSH fictional work"))
+        self.assertEqual(len(self.peers),1);self.assertIsNone(self.h._independent_root.work)
+        self.assertFalse(delegation.current(self.app,v.task));self.assertIsNotNone(self.h._dsh_task)
+
+    def test_stopped_web_cannot_publish_late_answer_or_admit_new_effect(self):
+        self.release_web=threading.Event();self.m.results.append(dict(kind="web_lookup",query="fictional public topic"))
+        self.assertTrue(self.h.command(dict(kind="text",text="look up fictional public topic")))
+        self.assertTrue(self.entered_web.wait(2))
+        w=self.h._independent_root.work
+        tid=self.h.snapshot(native=True)["localReplyId"]
+        self.assertTrue(self.h.command(dict(kind="stop",localReplyId=tid)))
+        self.release_web.set();self.finish()
+        self.assertFalse(delegation.current(self.app,w.task))
+        self.assertEqual(self.peers,[]);self.assertNotIn("example.org",self.h.detail)
+        self.assertEqual(task_history.capability_receipt(self.app,w.ticket)["status"],"unknown")
+        self.assertNotEqual(w.status,"completed")
+        self.command("plain conversation",dict(kind="reply",message="conversation still available"))
+        self.assertEqual(self.h.detail,"conversation still available")
+
+    def test_visual_owner_changes_veto_final_challenge_and_known_cleanup_allows_next(self):
+        from desktop.dsh_visual.gnome_live import SelectedWindowResult
+        entered=threading.Event()
+        def held(app,task,stop,*,progress):
+            assert progress("select_window","ABCDEF")
+            entered.set()
+            assert stop.wait(3)
+            assert not progress("reading_back")
+            return SelectedWindowResult(task.task_id,task.revision,"awaiting_permissions",True,False,())
+        owner=self.h._independent_root;owner.visual.run=held
+        self.m.results.append(dict(kind="visual",goal="fictional window action"))
+        self.assertTrue(self.h.command(dict(kind="text",text="control fictional window")))
+        self.assertTrue(entered.wait(2))
+        w=owner.work
+        self.assertTrue(owner._liveness(w.task.task_id,w.task.revision))
+        self.allowed=False
+        self.assertFalse(owner._liveness(w.task.task_id,w.task.revision))
+        self.allowed=True
+        tid=self.h.snapshot(native=True)["localReplyId"]
+        self.assertTrue(self.h.command(dict(kind="stop",localReplyId=tid)))
+        self.finish()
+        self.assertEqual(w.status,"withdrawn");self.assertTrue(w.released and w.retire_known)
+        self.assertIsNone(owner._previous())
+        self.assertEqual(task_history.capability_receipt(self.app,w.ticket)["status"],"withdrawn")
+        self.command("new fictional lookup",dict(kind="web_lookup",query="fictional lookup"))
+        self.assertEqual(owner.work.status,"completed")

@@ -1,0 +1,15 @@
+# Official profile composition; no timer or automatic task creation.
+- insert:
+    - id: kouwen-dot-schedule
+      name: '@kouwen/dsh-dot-schedule'
+      config: {}
+    - id: preset-kouwen-dot-scheduled
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: kouwen-dot-scheduled
+        name: 叩问长期任务
+        description: 同一叩问明确批准的独立长期任务
+        plugins:
+          - id: kouwen-dot-schedule-guard
+            name: '@kouwen/dsh-dot-schedule/guard'
+            config: {}

@@ -24,10 +24,15 @@ export const ROOT_SYSTEM=[
   'Only propose what is requested; retain compatible progress and do not repeat superseded work. Choosing a work proposal is required when it needs an executor, not a grant of authority. Never choose credentials, override provider settings, approve tools, access files, screen, input, payments or persistent schedules on your own. The Host independently verifies and accepts or rejects the proposed work; speak honestly about limitations and unknown results after those actual checks.'
 ].join('\n')
 const validText=v=>text(v)&&Buffer.byteLength(v,'utf8')<=8000
+const validSchedule=s=>exact(s,['nowUtc','timeZone'])&&typeof s.nowUtc==='string'&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(s.nowUtc)&&Number.isFinite(Date.parse(s.nowUtc))&&new Date(Date.parse(s.nowUtc)).toISOString()===s.nowUtc&&(s.timeZone===null||typeof s.timeZone==='string'&&s.timeZone.length>0&&s.timeZone.length<=128)
 function snapshot(r){
   if(!exact(r,['requestId','payload'])||typeof r.requestId!=='string'||!/^[a-f0-9]{24,64}$/.test(r.requestId))return null
   const p=r.payload
-  if(!exact(p,['text','history','task'])||!validText(p.text)||!Array.isArray(p.history)||
+  const capabilities=Object.hasOwn(p??{},'capabilities')
+  const schedule=Object.hasOwn(p??{},'schedule')
+  const fields=['text','history','task',...(capabilities?['capabilities']:[]),...(schedule?['schedule']:[])]
+  if(!exact(p,fields)||schedule&&!validSchedule(p.schedule)||
+    capabilities&&(!exact(p.capabilities,['publicWeb','visual'])||typeof p.capabilities.publicWeb!=='boolean'||typeof p.capabilities.visual!=='boolean')||!validText(p.text)||!Array.isArray(p.history)||
     !p.history.every(h=>exact(h,['role','text'])&&['user','assistant'].includes(h.role)&&validText(h.text))||
     p.task!==null&&(!exact(p.task,['goal','state'])||!validText(p.task.goal)||!['active','completed','paused'].includes(p.task.state)))return null
   // Local transport envelope cap, not provider tokens or model effort.
@@ -71,6 +76,10 @@ export function createIndependentRootModel(ctx,{owner,verifyCurrentInput,current
         config.provider!==choice.provider||config.model!==choice.model||
         choice.reasoningEffort!==undefined&&config.reasoningEffort!==choice.reasoningEffort||typeof prepared.stream!=='function')return result('unknown')
       let system=ROOT_SYSTEM
+      const capabilities=JSON.parse(payload).capabilities
+      if(input.payload.schedule)system+='\nAn independent scheduled-task capability is explicitly available. For an explicit one-time future task, propose {"kind":"schedule","title":"short title","goal":"exact intended work","at":"YYYY-MM-DDTHH:mm:ss.sssZ"} using the supplied nowUtc and user timeZone; clarify any ambiguous time, timezone, recurrence, or goal. A proposal never creates a schedule: the Host must present the exact plan and obtain the user’s explicit approval. Do not claim creation or execution. To stop a specific previously created plan, propose {"kind":"stop_schedule","title":"exact title literally supplied by the user"}; do not guess a title or stop another task. For recurring or long ongoing monitoring, clarify the currently unsupported recurrence rather than promising it.'
+      if(capabilities?.publicWeb)system+='\nThis invocation has an explicitly enabled independent public-web lookup capability using the configured official web service. For a simple current public information lookup, when the user has not requested DSH, choose {"kind":"web_lookup","query":"one self-contained minimal public query"}. Resolve follow-up references but do not include unrelated private data, credentials, files or history. The Host must accept it before any lookup. Do not use this for complex research, multi-step work, long-running tasks, files or agent cooperation: prefer delegate/continue through the full DSH workbench. If the user explicitly requests DSH for the actual work, prioritize the DSH work proposal rather than web_lookup. This is a semantic choice, not a keyword rule. Actual returned sources govern evidence; no invented result.'
+      if(capabilities?.visual)system+='\nThis invocation also has a separately authorized-candidate independent visual computer-operation capability. If the user asks you to actually see/interact with their desktop, propose {"kind":"visual","goal":"complete requested desktop operation"}; use actual native user/system scope confirmation and never assume access is granted by this output. Do not substitute DSH tools for independent visual mouse or screen control. If the user explicitly stipulates DSH for supported non-visual work, use DSH. Explaining how to operate an app does not require computer control.'
       // Reuse only the existing explicitly edited official settings service.
       // No default profile/memory read and no second personality authority.
       const personality=ctx.get('kouwenPersonality')

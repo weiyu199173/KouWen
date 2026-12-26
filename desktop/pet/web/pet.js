@@ -226,7 +226,7 @@
   // those controls keep their read-only/presentation contract.
   const split=!!document.querySelector?.('#pet-shortcuts');
   let petView='detail', shortcuts=false, stopVisible=false;
-  let independentRootMode=false,plainRealMode=false, plainVoiceMode=false, plainTerminalReply=false, plainTextView=null, officialTextPreview=null, officialOrdinaryInput=null, ordinaryUnknown=null, hostObservationCurrent=false;
+  let ownWorkStatus='',independentRootMode=false,plainRealMode=false, plainVoiceMode=false, plainTerminalReply=false, plainTextView=null, officialTextPreview=null, officialOrdinaryInput=null, ordinaryUnknown=null, hostObservationCurrent=false;
   let jointPreview=null, officialVoiceGate=null, officialMicOpening=null, officialMicUnconfirmed=null, officialMicHint='';
   let jointMemory=null, memoryAttempt=null;
   const memorySpent=new Set();
@@ -574,7 +574,7 @@
   const bubbleTitle=c=>c.status.startsWith('natural-')?
     c.title+(briefGoal(c)?'：'+briefGoal(c):''):briefTitle(c);
   function bubbleSummary(c){
-    if(c.kind==='conversation'||c.visualOutcome===true)return c.summary;
+    if(c.kind==='conversation'||c.kind==='root-work'||c.visualOutcome===true)return c.summary;
     if(c.plainText){
       if(c.status==='text-reply')return c.current&&sameTextTurn(c,plainTextView)?
         plainTextView.preview||'答复已完成。':'答复已完成。';
@@ -1195,7 +1195,7 @@
       officialOrdinaryInput?.available===true&&officialOrdinaryInput.connected===true&&phase==='done'&&plainTerminalReply?'待命':'';
     const compactStep=official&&!hostObservationCurrent?'连接待确认':
       pending?'关麦待确认':officialMicOpening?'正在开麦':
-      phaseStep||((!plainTerminalReply||officialOrdinaryInput!==null&&attention==='listening')&&!['未开麦','本次已答复','本机待命','本次语音已结束'].includes(actualVoiceStep)?actualVoiceStep:null)||inputHint()||idleLabel;
+      ownWorkStatus||phaseStep||((!plainTerminalReply||officialOrdinaryInput!==null&&attention==='listening')&&!['未开麦','本次已答复','本机待命','本次语音已结束'].includes(actualVoiceStep)?actualVoiceStep:null)||inputHint()||idleLabel;
     const step=official?compactStep:(pending?'关麦待确认':plainTerminalReply?'':actualVoiceStep);
     document.body.dataset.plainVoiceStatus=String(official&&Boolean(step)&&
       !['未开麦','本次已答复','本机待命','本次语音已结束'].includes(step));
@@ -1544,6 +1544,9 @@
     plainVoiceMode=window.XukongTaskBriefing?.plainOfficialVoice?.(s)===true;
     plainRealMode=window.XukongTaskBriefing?.plainRealText?.(s)===true;
     independentRootMode=s.independentRoot===true;
+    const own=window.XukongTaskBriefing?.rootWorkFact?.(s);
+    ownWorkStatus=own&&s.independentRootWork?.status==='running'?own.summary:'';
+
     plainTerminalReply=window.XukongTaskBriefing?.plainCompleted?.(s)===true;
     const ordinary=s.officialOrdinaryInput;
     officialOrdinaryInput=plainRealMode&&ordinary&&typeof ordinary==='object'&&

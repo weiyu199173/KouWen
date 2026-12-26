@@ -166,29 +166,116 @@ class ForegroundScreen:
                     or not 0 <= time.monotonic() - frame.captured < 30 or stopped()):
                 return False
             gate = getattr(self, "effect_gate", None)
+            dynamic=getattr(self.backend,"requires_pointer_placement",False) is True
+            if dynamic:
+                # Only an explicit, owned selected-window backend. A relative
+                # movement is itself a device write, not an invisible part of
+                # a button call or a window-lock assumption.
+                if (action!="click" or gate is None
+                        or getattr(self.backend,"requires_post_ready_veto",False) is not True):return False
+                placement=self._place_pointer(frame,target,point,stopped,gate)
+                if placement is not True:return False
             with DispatchReceipt(gate) as ticket:
-                if not ticket.reserved:
+                if not ticket.reserved or dynamic and not ticket.requires_final_owner:
                     return False
                 with (gate() if gate is not None else nullcontext(True)) as admitted:
                     if gate is not None and (not admitted or not self._still_on(target)
                                              or ready(target, point) is not True or not self._still_on(target)
                                              or not 0 <= time.monotonic() - frame.captured < 30 or stopped()
-                                             or not ticket.owner_confirm()
-                                             or (ticket.requires_final_owner and ready(target, point) is not True)
+                                             or (not dynamic and not ticket.owner_confirm())
+                                             or (ticket.requires_final_owner and not dynamic and ready(target, point) is not True)
                                              or not self._still_on(target) or stopped()
                                              or not 0 <= time.monotonic() - frame.captured < 30
                                              or not ticket.owner_current()):
                         return False
                     try:
-                        ticket.started = True
-                        if wheel is not None:
-                            scroll(target, point, wheel)
+                        if getattr(self.backend,"requires_post_ready_veto",False) is True:
+                            # Explicit asynchronous-seat candidate: repeat the
+                            # original short owner/Stop fence at its actual
+                            # write boundary, after any additional native point
+                            # observation. No dispatch mark for a proven veto.
+                            def mark_started():
+                                if (ticket.started or stopped() or not ticket.owner_current()
+                                        or not 0 <= time.monotonic()-frame.captured < 30):
+                                    return False
+                                if dynamic and (not ticket.owner_confirm() or stopped()
+                                        or not ticket.owner_current()
+                                        or not 0 <= time.monotonic()-frame.captured < 30):
+                                    return False
+                                ticket.started=True
+                                return True
+                            if wheel is not None:return False
+                            result=self.backend.send_checked(target,point,choice.get("key"),mark_started)
+                            if result is not True:
+                                if not ticket.started:return False
+                                raise RuntimeError("Device result unknown")
+                            if not ticket.started:
+                                ticket.started=True  # malformed backend claim is uncertain, never not_sent
+                                raise RuntimeError("Missing dispatch mark")
                         else:
-                            self.backend.send(target, point, choice.get("key"))
+                            ticket.started = True
+                            if wheel is not None:
+                                scroll(target, point, wheel)
+                            else:
+                                self.backend.send(target, point, choice.get("key"))
                         ticket.completed = True
                     except Exception as exc:
                         raise InputOutcomeUnknown("Cannot establish delivery") from exc
         return True
+
+    def _place_pointer(self,frame,target,point,stopped,gate):
+        positioned=getattr(self.backend,"positioned",None)
+        place=getattr(self.backend,"place_checked",None)
+        if not callable(positioned) or not callable(place):return False
+        state=positioned(target,point)
+        if state is True:return True
+        if state is not False or stopped():return False
+        # A separate original durable receipt and *fresh* owner challenge.
+        # Never extend the original 20ms writer proof over motion/verification.
+        with DispatchReceipt(gate) as motion:
+            if not motion.reserved or not motion.requires_final_owner:return False
+            with gate() as admitted:
+                if (not admitted or not self._still_on(target)
+                        or self.backend.ready(target,point) is not True
+                        or not self._still_on(target) or stopped()
+                        or not 0 <= time.monotonic()-frame.captured < 30
+                        or stopped() or not motion.owner_current()):
+                    return False
+                def mark():
+                    if (motion.started or stopped() or not motion.owner_current()
+                            or not motion.owner_confirm() or stopped() or not motion.owner_current()
+                            or not 0 <= time.monotonic()-frame.captured < 30):
+                        return False
+                    motion.started=True
+                    return True
+                try:
+                    result=place(target,point,mark)
+                    if result is not True or not motion.started:
+                        if not motion.started and result is not True:return False
+                        motion.started=True
+                        raise RuntimeError("Unknown relative placement")
+                except Exception as exc:
+                    raise InputOutcomeUnknown("Cannot establish placement delivery") from exc
+            # Independent actual point and target observation outside the
+            # writer gate. The ACK alone is no evidence of placement.
+            if (stopped() or positioned(target,point) is not True
+                    or not self._still_on(target) or stopped()):
+                raise InputOutcomeUnknown("Cannot establish relative placement")
+            motion.completed=True
+        # A pointer hover may have changed the pixels. Never press the
+        # formerly reviewed location on a changed or replacement frame.
+        # The GNOME synchronous source requires 100ms between grabs; no
+        # writer held and no new device effect during this short wait.
+        until=time.monotonic()+.12
+        while not stopped() and time.monotonic()<until:
+            time.sleep(min(.02,max(0.,until-time.monotonic())))
+        if stopped():return False
+        try:
+            check=self._capture(previous=frame,active=lambda:not stopped(),expected=target)
+        except Exception:return False
+        return bool(check is not None and frame.matches(check) and self.surface==target
+                    and not stopped() and positioned(target,point) is True
+                    and 0 <= time.monotonic()-frame.captured < 30 and not stopped())
 
     def close(self):
         self.frame = self.surface = self._review_frame = None

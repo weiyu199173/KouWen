@@ -1,0 +1,21 @@
+# Independent assistant capabilities: official public search and scoped computer operation
+
+The current product contract is one independent KouWen identity, local Assistant/Task and user authorization. Full official DSH remains the bundled work platform. Independent simple public lookup can use official DSH's already configured web capability without a DSH session. Explicit DSH assignment and complex multi-step work use the actual independent root's DSH dispatch. Computer operation uses the selected-window Freefall/CUA capability (not DSH tool execution); Windows, macOS and Linux are equal formal targets, with Linux tested first.
+
+Base: preview.7 source 10d010c18f49627286c8825b4d4d17c5cbc8f904, official alpha.2 22f5e5ba5fe4990824a6d5101e75d752763d9ac0. Do not replace the previously verified application or its normal model/provider settings. C native capability source a8eb8937996d06171a9d84ed5e8cddc13c35271d, exact 37-path overlay; no raw user images or audio are persisted by this change.
+
+## Explicit capability opt-ins and existing authority
+
+- Normal independent text/voice and persona are preserved. Model output is a proposal, not an authorization.
+- `--confirmed-independent-web` requires explicit independent-root mode. The trusted Python host establishes one original task and a separate exact signed query using the actual completed cognition request/hash, current authorized owner and original selected provider. Only the official configured `ctx.web.search` is used. No new provider, secret, direct HTTP scraper or arbitrary URL fetch. No verified source means no claimed answer. Public source titles/URLs are retained in the original task observation archive; no automatic retry after an unknown exchange. The first release displays returned source summary/content rather than synthesizing an additional speculative result.
+- `--enable-computer-control` requires explicit independent-root mode. GNOME v3 selected-window capability is separately configured on the GTK main thread; user supplies an approved direct visual provider credential via a masked local prompt, not copied from official DSH. The owner confirms the actual operation; native OS seat approval and user window selection are still required. First bounded native trial is one reversible input, two model calls and independent fresh visual readback. A model's done result never substitutes for user's verification; unknown input or resource release must not be retried. No background full-screen capture. Stop and exact owner/Task/revision gate remain in the original local host.
+- Actual progress/selection code are projected in the existing minimal status/bubble, no separate workbench. A small X only dismisses a bubble. A valid completed action is still projected as awaiting user verification when appropriate. Ordinary official DSH continues to own and expose actual tasks and tools separately.
+
+## Locked official small-module proof
+
+Actual public npm tarball, npm registry SRI verified before extraction:
+- `@deepseek-ai/dsh-web@0.4.0-alpha.2` (35703 bytes): `sha512-TVd9/Rd2e5dEOQwMEuaht8M75USwp+Hag6gAOk3ppSmxN49ypW0GZkK+huKy03VSeimXqB7aPdX9TB/6NZ1o9w==`; actual `lib/index.js` SHA256 `3baf15a50bb0af333b2868ff7207ac9b271efaa42ed8f6ec9a2bbdf87d574200`.
+- `@deepseek-ai/dsh-package-manifest@0.4.0-alpha.2` (11029 bytes): `sha512-sM0usLbKsnmUyl9ZsFvvaJbCG1JbMXAknbKA9qaeOz0LcbmHM/dB5Xm3J7Dj3wHum/lc5KKQ5MFc2vbbR+e9uw==`.
+- Original locked alpha.2 Cordis/LLM-runtime graph from the independent-root model fixture, plus these packages, uses a synthetic configured Web provider only. Actual official WebRuntime routes two queries; source cap, provider selection/readiness and revoked owner checked, zero provider network calls, no DSH Session.
+
+Cloud fixture evidence is not a claim that the installed desktop, user's actual web service, genuine selected screen, mouse action or human perception has passed. Physical private Unix new web round trip and actual configured-provider query must be verified in the real application after authorization; original private root transport was previously physically tested. GNOME helper installation by the owner is separate from actual capture/input permission. Long-task official Schedule is separately guarded, and a successful creation is not completed work. Existing single-run diagnostic previews remain unchanged.
