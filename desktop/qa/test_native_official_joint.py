@@ -80,6 +80,9 @@ class JointHostTest(unittest.TestCase):
         old=self.host._dsh_completed
         marker=self.host.second_slot_handoff(proof)
         self.assertEqual(marker["proof"],_mac(self.text.secret,[marker[k] for k in marker if k!="proof"]))
+        self.assertTrue(self.host.publish_second_slot_handoff(proof))
+        self.assertFalse(self.host.publish_second_slot_handoff(proof))
+        self.assertEqual(json.loads((self.text.root/"joint-handoff.json").read_bytes()),marker)
         self.assertFalse(self.host.command(dict(kind="text",text="do not replay")))
         self.assertFalse(self.host.command(dict(kind="voice_capture",enabled=True,captureRevision=1)))
         owner=object();approval=desktop_fixture_approval(owner,self.voice)
@@ -122,6 +125,7 @@ class JointHostTest(unittest.TestCase):
         self.prepare()
         proof=self.host.text_completion();self.assertIsNotNone(proof)
         task=self.host._dsh_completed
+        self.assertTrue(self.host.publish_second_slot_handoff(proof))
         owner=object();approval=desktop_fixture_approval(owner,self.voice)
         status={"kind":"speech-provider-status","ready":True,"proof":_mac(self.voice.secret,["kouwen-speech-provider-status-v1",True])}
         p=self.voice.root/"speech-provider-status.json";p.write_bytes(_json(status));p.chmod(0o600)
@@ -141,6 +145,22 @@ class JointHostTest(unittest.TestCase):
             self.host.begin_shutdown()
             self.assertEqual(calls,[task])
         self.assertEqual(self.voice.model_posts,0)
+
+    def test_unknown_explicit_stop_of_text_slot_never_replayed_at_shutdown(self):
+        self.prepare()
+        task=self.host._dsh_completed
+        calls=[]
+        original=delegation.revoke
+        def revoke(app,which):
+            calls.append(which)
+            return False if len(calls)==1 else original(app,which)
+        with patch.object(delegation,"revoke",side_effect=revoke):
+            self.assertFalse(self.host.command(dict(kind="dsh_stop",taskId=task.task_id,revision=task.revision)))
+            self.assertIs(self.host._dsh_unknown_stop,task)
+            self.assertIsNone(self.host.text_completion())
+            self.host.begin_shutdown()
+            self.assertEqual(calls,[task])
+        self.assertFalse(self.voice.used)
 
     def test_unknown_first_slot_never_exposes_second(self):
         self.prepare("unknown")
