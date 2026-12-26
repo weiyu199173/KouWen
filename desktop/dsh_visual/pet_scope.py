@@ -39,13 +39,14 @@ class ScopeAccess:
 
     def __post_init__(self):
         from .scope_relay import LoopbackReceiver, DeepSeekReceiver
+        from .observed_vision import DirectVisionReceiver
         from .point_sources import PointSlot
         if (type(self.platform) is not Platform or type(self.modes) is not frozenset
                 or not self.modes or not self.modes <= {'local', 'point', 'send', 'input'}):
             raise ValueError('invalid supervised modes')
         if 'point' in self.modes and type(self.platform.point_slot) is not PointSlot:
             raise ValueError('dedicated existing point sources required')
-        if self.modes - {'local','point'} and type(self.platform.destination) not in (LoopbackReceiver, DeepSeekReceiver):
+        if self.modes - {'local','point'} and type(self.platform.destination) not in (LoopbackReceiver, DeepSeekReceiver, DirectVisionReceiver):
             raise ValueError('a configured recipient is required')
 
 

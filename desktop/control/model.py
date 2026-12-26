@@ -129,22 +129,31 @@ class VisionModel:
         self.reported_model_relation = "unknown"
 
     def __call__(self, goal, frame, history):
+        return self._call(goal, frame, history)
+
+    def _call(self, goal, frame, history, *, context=None, instructions=PROMPT, max_tokens=None, guard=None):
+        """Shared serializer/parser. The optional private guard is installed only by
+        an already owned observed-model adapter, not the legacy CLI.
+        """
         self.metrics = {}
         self.reported_model_relation = "unknown"
         started = time.monotonic()
         if self.provider == "deepseek" and len(frame.png) > 32 * 1024 * 1024:
             raise ValueError("image too large")
-        context = dict(goal=goal, width=frame.width, height=frame.height,
-                       monotonicSeconds=frame.captured, history=history)
+        if context is None:
+            context = dict(goal=goal, width=frame.width, height=frame.height,
+                           monotonicSeconds=frame.captured, history=history)
         image = {"url": "data:image/png;base64," + b64encode(frame.png).decode("ascii")}
         if self.provider == "deepseek":
             image["detail"] = "original"
         body = dict(model=self.model, response_format={"type": "json_object"}, messages=[
-            {"role": "system", "content": PROMPT},
+            {"role": "system", "content": instructions},
             {"role": "user", "content": [{"type": "text", "text": json.dumps(context)},
                                          {"type": "image_url", "image_url": image}]}])
         if self.effort:
             body["reasoning_effort"] = self.effort
+        if max_tokens is not None:
+            body["max_tokens"] = max_tokens
         payload = json.dumps(body).encode()
         if self.provider == "deepseek" and len(payload) > 48 * 1024 * 1024:
             raise ValueError("request too large")
@@ -156,12 +165,17 @@ class VisionModel:
         else:
             path = "/v1/chat/completions"
             connection = HTTPConnection("127.0.0.1", self.port, timeout=20)
+        response = None
         try:
+            if guard is not None:
+                guard.connect_and_admit(connection)
             connection.request("POST", path, payload, headers)
             response = connection.getresponse()
             if response.status != 200:
                 raise ProviderError(response.status)
             content, usage, reported = _assistant_reply(response, legacy_local=self.port is not None)
+            if guard is not None:
+                guard.check_reply()
             self.metrics = {"elapsed_ms": round((time.monotonic() - started)*1000)}
             if isinstance(usage, dict):
                 for name in ("prompt_tokens", "completion_tokens", "total_tokens"):
@@ -175,4 +189,14 @@ class VisionModel:
         except (HTTPException, OSError):
             raise OSError("model transport failed") from None
         finally:
-            connection.close()
+            try:
+                # A close-delimited response may own a separate socket file.
+                # Retire it even on error before dropping the observed handle.
+                if guard is not None and response is not None:
+                    response.close()
+            finally:
+                try:
+                    connection.close()
+                finally:
+                    if guard is not None:
+                        guard.finish(connection)
