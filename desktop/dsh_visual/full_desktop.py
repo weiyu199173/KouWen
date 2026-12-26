@@ -15,6 +15,7 @@ from desktop.assistant import delegation, visual_progress, task_history
 from desktop.native.linux_qa_pointer_release import QAPointerRelease
 from .product_desktop_consent import ProductDesktopConsent
 from .freefall_native import NativeEffect, NativeRelease, NativeUnavailable, NativeObservationUnavailable
+from .original_portal_policy import OriginalPortalPolicy
 
 
 @dataclass(frozen=True, repr=False)
@@ -191,9 +192,12 @@ class NativeDesktopCapability:
     model-controlled permission. The configured model must not accept raw
     unredacted frame or arbitrary commands.
     """
-    def __init__(self,app,*,worker_factory,policy_factory,confirm_once,ask_factory,review_action,configured,release_guard,track_lease=False,app_catalog_factory=None,product_consent=None):
+    def __init__(self,app,*,worker_factory,policy_factory,confirm_once,ask_factory,review_action,configured,release_guard,track_lease=False,app_catalog_factory=None,product_consent=None,original_portal_only=False):
         if type(release_guard) is not QAPointerRelease or not all(callable(x) for x in (worker_factory,policy_factory,confirm_once,ask_factory,review_action,configured)):
             raise ValueError('trusted desktop capability setup required')
+        if type(original_portal_only) is not bool or original_portal_only and product_consent is not None:
+            raise ValueError('exact original Portal-only setup required')
+        self._portal_original=original_portal_only
         self._app=app;self._factory=worker_factory;self._policy_factory=policy_factory
         self._confirm=confirm_once;self._ask_factory=ask_factory;self._review=review_action;self._configured=configured
         if app_catalog_factory is not None and not callable(app_catalog_factory):raise ValueError('trusted app catalog factory required')
@@ -437,12 +441,18 @@ class NativeDesktopCapability:
                 reused=policy is not None
                 if not reused:
                     if self._product is not None and not self._product.current(self._product_generation):return preinput_failure('policy_unavailable')
-                    if not publish('confirming'):return preinput_failure('owner_changed')
+                    if not self._portal_original and not publish('confirming'):return preinput_failure('owner_changed')
                     try:policy=self._policy_factory()
                     except Exception:return preinput_failure('helper_unavailable')
                 with self._lock:self._policy=policy
                 modal=_yes(getattr(policy,'shell_consent_available',lambda:False))
-                if reused:
+                if self._portal_original:
+                    # Explicit trusted app configuration selected the original
+                    # unmasked screen/recipient. Only the real Portal chooser/
+                    # restore below grants capture/input; no Shell approval.
+                    if type(policy) is not OriginalPortalPolicy or not current():return preinput_failure('owner_changed')
+                    # No synthetic approval; actual permission is still false.
+                elif reused:
                     # Real already-approved product peer, not a new consent
                     # or actual OS sharing. The ordinary real Portal remains.
                     admission_stage='shell_confirmation';self._setup_note(admission_stage,protocol=2 if modal else 1)
@@ -459,7 +469,7 @@ class NativeDesktopCapability:
                     if not current():return preinput_failure('owner_changed')
                     admission_stage='shell_confirmation';self._setup_note(admission_stage)
                     approved=_yes(lambda:policy.authorize_once(current))
-                if not approved or not current():
+                if (not self._portal_original and not approved) or not current():
                     get_reason=getattr(policy,'setup_reason',lambda:'policy_unavailable')
                     reason=get_reason() if current() else 'owner_changed'
                     if not admission_message(reason):reason='policy_unavailable'
@@ -475,6 +485,8 @@ class NativeDesktopCapability:
                 self._release_identity=self._release_guard.create()
                 self._lease_nonce=secrets.token_hex(16)
                 worker.open_authorized()
+                if self._portal_original and (not worker.supports_target_review() or not policy.attach(worker,self._release_guard,self._release_identity,self._configured)):
+                    raise NativeUnavailable('original Portal grant unconfirmed')
                 if not current() or policy.withdrawn():raise NativeUnavailable('desktop permission withdrawn')
                 self._permission=True
                 self._setup_note('permission_active')
@@ -510,10 +522,10 @@ class NativeDesktopCapability:
             ask=self._ask_factory(app,task,stop,provider_current)
             if not callable(ask):raise NativeUnavailable('root visual provider unavailable')
             apps=None
-            if self._app_catalog_factory is not None and current() and _yes(getattr(policy,'app_launch_supported',lambda:False)):
+            if self._app_catalog_factory is not None and current() and (self._portal_original or _yes(getattr(policy,'app_launch_supported',lambda:False))):
                 try:
                     candidate=self._app_catalog_factory(app,task,lambda:current() and not withdrawn() and policy_live())
-                    if type(candidate) is RegisteredDesktopApps:apps=candidate
+                    if type(candidate) is RegisteredDesktopApps and (not self._portal_original or callable(getattr(candidate,'submit_portal',None))):apps=candidate
                 except Exception:pass # absent app capability must not block ordinary visual input
             # Only the exact original Brain carrier can request extra native
             # observation ticks or emit its distinct 'observed' (not verified)
@@ -522,13 +534,14 @@ class NativeDesktopCapability:
             original_brain=type(ask) is FreefallDesktopAsk
             if original_brain:
                 ask.attach_native_review(policy);ask.attach_drawing(policy)
+                if self._portal_original and apps is not None:ask.attach_registered_apps(apps)
             last_model_stage=None
             after=0;previous=None;history=[];prior_pixels=None
             while current() and not withdrawn() and not policy.withdrawn():
                 self._setup_note('observe',self._setup['reason'] if reobserved else 'none')
-                attempt='policy_before_capture';pre=policy.sample()
+                attempt='policy_before_capture';pre=None if self._portal_original else policy.sample()
                 attempt='native_capture'
-                try:frame=worker.observe(max(after,pre.epoch_started_ns))
+                try:frame=worker.observe(after if self._portal_original else max(after,pre.epoch_started_ns))
                 except NativeObservationUnavailable:
                     if app_wait_deadline:
                         status='unverified';admission_reason='app_readback_unavailable';self._setup_note('runtime_failed',admission_reason);break
@@ -537,8 +550,14 @@ class NativeDesktopCapability:
                 # no frame goes to the model unless the protection epoch and
                 # monitor remain stable, the source is current, and masking
                 # has already taken place locally.
-                attempt='policy_after_capture';post=policy.sample()
-                attempt='protected_frame';protected=policy.protect(frame,pre,post)
+                attempt='policy_after_capture'
+                if self._portal_original:
+                    # Actual selected unmasked Portal frame; no fabricated
+                    # GNOME mask, window focus, or privacy claim.
+                    post,protected=policy.observe(frame)
+                else:
+                    post=policy.sample()
+                    attempt='protected_frame';protected=policy.protect(frame,pre,post)
                 if protected is None:
                     # A changing protection epoch discards local pixels only.
                     # No model/physical retry; request a new actual observation.
@@ -578,7 +597,7 @@ class NativeDesktopCapability:
                     if not current() or not policy_live():raise NativeUnavailable('desktop activity takeover')
                     facts={'width':frame.width,'height':frame.height,'ordinal':frame.ordinal,'after_action':previous is not None}
                     if correction_reason is not None:facts['review_refusal']=correction_reason
-                    if previous is not None and is_app_open(history[-1]['command']):
+                    if not self._portal_original and previous is not None and is_app_open(history[-1]['command']):
                         facts['after_app_focus']='matched' if app_focus is True else 'not_matched' if app_focus is False else 'unknown'
                     if apps is not None:
                         choices=apps.choices()
@@ -598,7 +617,7 @@ class NativeDesktopCapability:
                     self._result_note(model_readback=question.previous)
                     original_observed=original_brain and question.previous=='observed'
                     if ((question.previous not in ('verified','not_applied') and not original_observed)
-                            or (is_app_open(history[-1]['command']) and ((question.previous!='verified' and not original_observed) or app_focus is not True))):
+                            or (not self._portal_original and is_app_open(history[-1]['command']) and ((question.previous!='verified' and not original_observed) or app_focus is not True))):
                         status='unverified';summary=question.summary
                         if is_app_open(history[-1]['command']):admission_reason='app_readback_unavailable';self._setup_note('runtime_failed',admission_reason)
                         break
@@ -640,7 +659,7 @@ class NativeDesktopCapability:
                     if not current():review_reason='owner_changed';return False
                     if _yes(getattr(worker,'supports_target_review',lambda:False)):
                         from .desktop_policy import GnomeDesktopProtection
-                        if type(policy) is GnomeDesktopProtection:
+                        if type(policy) in (GnomeDesktopProtection,OriginalPortalPolicy):
                             proof=policy.native_scope_proof(new,command,post,lambda:current() and not withdrawn())
                             if proof is None:review_reason='review_frame_unavailable';return False
                             return proof
@@ -655,11 +674,15 @@ class NativeDesktopCapability:
                     else:
                         def review_open(cmd):
                             try:
-                                now=policy.sample()
-                                return (tuple(frame.geometry)==now.monitor and policy_live() and worker.alive() and current()
+                                now=post if self._portal_original else policy.sample()
+                                return (tuple(frame.geometry)==now.monitor and (not self._portal_original or now.current())
+                                    and policy_live() and worker.alive() and current()
                                     and self._review(app,task,cmd,now,current) is True and current())
                             except Exception:return False
-                        effect=apps.submit(frame,command,review=review_open,current=lambda:current() and not withdrawn() and policy_live() and worker.alive(),effect_gate=fence,activation=policy)
+                        app_current=lambda:current() and not withdrawn() and policy_live() and worker.alive()
+                        if self._portal_original:
+                            effect=apps.submit_portal(frame,command,review=review_open,current=app_current,effect_gate=fence)
+                        else:effect=apps.submit(frame,command,review=review_open,current=app_current,effect_gate=fence,activation=policy)
                 else:effect=worker.action(frame,command,review=review,current=lambda:current() and not withdrawn() and not policy.withdrawn(),effect_gate=fence)
                 if type(effect) is not NativeEffect:raise NativeUnavailable('unknown native receipt')
                 receipts.append(effect.state);attempt='root_progress'
@@ -713,9 +736,14 @@ class NativeDesktopCapability:
                     break
                 reobserved.clear();correction_reason=None;refused_command=None
                 if route=='registered_app':
-                    route=apps.last_mode();app_wait_deadline=time.monotonic_ns()+APP_STARTUP_GRACE_NS;app_focus=None
-                    wait=getattr(policy,'begin_wait',None)
-                    if callable(wait):app_wait_armed=wait() is True
+                    route=apps.last_mode()
+                    if not self._portal_original:
+                        app_wait_deadline=time.monotonic_ns()+APP_STARTUP_GRACE_NS;app_focus=None
+                        wait=getattr(policy,'begin_wait',None)
+                        if callable(wait):app_wait_armed=wait() is True
+                    # Original Portal-only has no external window-focus claim.
+                    # The actual later producer frame reaches the Brain for
+                    # independent visual evaluation, just like a pointer action.
                 self._result_note(submitted=True,submitted_route=route,new_frame=False,app_focus='unknown',model_readback='none')
                 if not record('reading_back',live=True) or not publish('reading_back'):raise NativeUnavailable('readback owner retired')
                 after=effect.after_pts_ns;previous=effect;prior_pixels=protected
@@ -847,7 +875,7 @@ class NativeDesktopCapability:
 
 
 def build_native_full_desktop(app, *, executable, sha256, ask_factory, review_action,
-                              confirm_once, show_policy_code, configured, excluded=(),track_lease=False,app_catalog_factory=None,product_consent=None,restore_profile=None):
+                              confirm_once, show_policy_code, configured, excluded=(),track_lease=False,app_catalog_factory=None,product_consent=None,restore_profile=None,original_portal_only=False):
     """Real Linux/GNOME setup for the trusted original native launcher only.
 
     `confirm_once` is the product's actual local whole-desktop/recipient UI.
@@ -861,6 +889,6 @@ def build_native_full_desktop(app, *, executable, sha256, ask_factory, review_ac
     if environment is None:return None
     address,runtime=environment
     return NativeDesktopCapability(app,worker_factory=lambda:NativeFreefallWorker(executable,sha256,restore_profile=restore_profile),
-        policy_factory=lambda:GnomeDesktopProtection(address,show_policy_code,excluded=excluded),
+        policy_factory=OriginalPortalPolicy if original_portal_only else lambda:GnomeDesktopProtection(address,show_policy_code,excluded=excluded),
         confirm_once=confirm_once,ask_factory=ask_factory,review_action=review_action,
-        configured=configured,release_guard=QAPointerRelease(runtime),track_lease=track_lease,app_catalog_factory=app_catalog_factory,product_consent=product_consent)
+        configured=configured,release_guard=QAPointerRelease(runtime),track_lease=track_lease,app_catalog_factory=app_catalog_factory,product_consent=product_consent,original_portal_only=original_portal_only)
