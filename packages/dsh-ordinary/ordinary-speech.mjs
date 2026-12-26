@@ -18,17 +18,26 @@ function refMatches(g,ref,goalHash){
     ['epoch','ordinal','nonce','requestId'].every(k=>ref[k]===g[k])
 }
 function newer(a,b){return b===null||a.epoch>b.epoch||a.epoch===b.epoch&&a.ordinal>b.ordinal}
+function sameUtterance(a,b){return !!a&&!!b&&a.epoch===b.epoch&&a.ordinal===b.ordinal}
+function sameWave(a,b){return sameUtterance(a,b)&&a.audioHash===b.audioHash}
 
-// A single latest receipt, not an unbounded history or reused nonce set.
-// The signed parent channel additionally checks the original local source.
+// A single latest receipt and attempted speculative grant, not an unbounded
+// history or reused nonce set. Keep the attempt even if the ASR result was
+// unknown or the credentials were revoked: the identical waveform must not
+// make a second paid request by entering the final lane.
 export function createSpeechReceipts(){
-  let latest=null,active=null,done=null
+  let latest=null,active=null,done=null,preview=null
+  const canPreview=g=>!active&&newer(g,latest)&&newer(g,preview)
+  function begin(g,sealed){
+    if(active||!newer(g,latest))return false
+    if(sealed?g!==preview:preview!==null&&(sameWave(g,preview)||!sameUtterance(g,preview)&&!newer(g,preview)))return false
+    latest=g;active=g;done=null;return true
+  }
   return Object.freeze({
-    canPreview(g){return !active&&newer(g,latest)},
-    begin(g){
-      if(active||!newer(g,latest))return false
-      latest=g;active=g;done=null;return true
-    },
+    canPreview,
+    beginPreview(g){if(!canPreview(g))return false;preview=g;return true},
+    begin(g){return begin(g,false)},
+    beginSealed(g){return begin(g,true)},
     finish(g,goalHash,current){
       if(active!==g)return false
       active=null
@@ -62,14 +71,14 @@ function socketOwned(path){
 // normal claimable speech receipt.
 export function promoteSealedPreview(receipts,root,secret,p,now=Date.now()){
   if(!p||typeof p.proof!=='function'||!yesProof(p.proof)||!previewSealCurrent(root,secret,p.g,p.goalHash,now))return false
-  return receipts.begin(p.g)&&receipts.finish(p.g,p.goalHash,p.proof)
+  return receipts.beginSealed(p.g)&&receipts.finish(p.g,p.goalHash,p.proof)
 }
 function yesProof(f){try{return f()===true}catch{return false}}
 
 export function startOrdinarySpeech(ctx,{root,secret,ownerCurrent}){
   if(typeof ownerCurrent!=='function'||!hex(secret,64))throw Error('KOUWEN_SPEECH_DENIED')
   const receipts=createSpeechReceipts()
-  let closed=false,active=null,services=null,status=null,previewLatest=null,previewDone=null
+  let closed=false,active=null,services=null,status=null,previewDone=null
   const owner=()=>{try{return !closed&&ownerCurrent()===true&&privateDir(root)}catch{return false}}
   function provider(){
     try{
@@ -133,8 +142,8 @@ export function startOrdinarySpeech(ctx,{root,secret,ownerCurrent}){
     const previewPath=join(root,'speech-preview.sock')
     if(!socketOwned(previewPath))return
     const g=readSpeechPreviewGrant(root,secret)
-    if(g&&receipts.canPreview(g)&&newer(g,previewLatest)){
-      previewLatest=g;previewDone=null;void run(g,previewPath,services,true)
+    if(g&&receipts.beginPreview(g)){
+      previewDone=null;void run(g,previewPath,services,true)
     }
   }
   return Object.freeze({

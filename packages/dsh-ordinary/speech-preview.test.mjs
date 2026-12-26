@@ -32,6 +32,7 @@ test('preview has a distinct verified ordinary grant domain and cannot be claime
     assert.equal(original.readSpeechGrant(dir,secret),null)
     const g=preview.readSpeechPreviewGrant(dir,secret);assert.ok(g)
     const receipts=ordinary.createSpeechReceipts(),p={g,goalHash:goal,proof:()=>true}
+    assert.equal(receipts.beginPreview(g),true)
     assert.equal(receipts.claim(ref(g,goal),goal),false)
     assert.equal(ordinary.promoteSealedPreview(receipts,dir,secret,p),false)
     assert.equal(receipts.claim(ref(g,goal),goal),false)
@@ -51,7 +52,8 @@ test('resumed utterance can send its new complete grant; an old preview seal can
     const g=grant(),old=hash('first temporary transcript'),complete=hash('different complete transcript')
     write(dir,'speech-preview-grant.json',g)
     const partial=preview.readSpeechPreviewGrant(dir,secret),receipts=ordinary.createSpeechReceipts()
-    assert.ok(receipts.canPreview(partial)) // speculative begin does not consume ordinal
+    assert.ok(receipts.canPreview(partial))
+    assert.ok(receipts.beginPreview(partial)) // speculative attempt does not consume a new complete waveform
     const final={...partial,nonce:'d'.repeat(64),audioHash:hash('new complete waveform')}
     assert.ok(receipts.begin(final));assert.ok(receipts.finish(final,complete,()=>true))
     write(dir,'speech-preview-seal.json',seal(partial,old))
@@ -84,4 +86,63 @@ test('actual private ordinary WAV channel carries 4000 frames once and a full lo
     const r=await reply
     assert.equal(calls,1);assert.equal(r.text,text);assert.equal(goal,hash(text));assert.equal(r.goalHash,goal);assert.equal(r.proof,original.speechFinalProof(secret,g,goal))
   }finally{peer?.destroy();if(server.listening)await new Promise(r=>server.close(r));rmSync(dir,{recursive:true,force:true})}
+})
+
+function originalEarlySeal(g,goal,finalFrames,finalAudioHash,extra={}){
+  const x={kind:'speech-preview-seal-v2',nonce:g.nonce,requestId:g.requestId,epoch:g.epoch,ordinal:g.ordinal,frames:g.frames,audioHash:g.audioHash,goalHash:goal,
+      finalFrames,finalAudioHash,...extra}
+  return {...x,mac:mac(['kouwen-speech-preview-seal-v2',...Object.values(x)])}
+}
+test('original Freefall early speech promotes only current hard-sealed signed sent/full wave identity',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'kw-freefall-original-early-'))
+  try{
+    const raw=grant(7,12),goal=hash('fictional exact provider text'),full=hash('actual different final waveform with original quiet tail')
+    write(dir,'speech-preview-grant.json',raw)
+    const g=preview.readSpeechPreviewGrant(dir,secret),receipts=ordinary.createSpeechReceipts(),p={g,goalHash:goal,proof:()=>true}
+    assert.ok(receipts.beginPreview(g))
+    assert.equal(receipts.claim(ref(g,goal),goal),false)
+    assert.equal(ordinary.promoteSealedPreview(receipts,dir,secret,p),false)
+    for(const invalid of [
+      originalEarlySeal(g,goal,30,full),originalEarlySeal(g,goal,4001,full),
+      originalEarlySeal(g,goal,31,full),originalEarlySeal(g,goal,35,g.audioHash),
+      originalEarlySeal({...g,ordinal:13},goal,35,full),originalEarlySeal({...g,epoch:8},goal,35,full),
+      originalEarlySeal({...g,audioHash:hash('wrong sent')},goal,35,full),
+      originalEarlySeal(g,hash('different raw provider text'),35,full),
+      {...originalEarlySeal(g,goal,35,full),finalAudioHash:hash('tampered final hash')},
+      originalEarlySeal(g,goal,35,full,{source:'renderer'}),
+    ]){
+      write(dir,'speech-preview-seal.json',invalid)
+      assert.equal(preview.previewSealCurrent(dir,secret,g,goal),false)
+      assert.equal(ordinary.promoteSealedPreview(receipts,dir,secret,p),false)
+    }
+    write(dir,'speech-preview-seal.json',originalEarlySeal(g,goal,35,full))
+    assert.equal(preview.previewSealCurrent(dir,secret,g,goal,g.expiresAtMs),false)
+    assert.equal(preview.previewSealCurrent(dir,secret,g,goal),true)
+    assert.equal(ordinary.promoteSealedPreview(receipts,dir,secret,p),true)
+    assert.equal(receipts.claim(ref(g,hash('old or modified text')),hash('old or modified text')),false)
+    assert.equal(receipts.claim(ref(g,goal),goal),true)
+    assert.equal(receipts.claim(ref(g,goal),goal),false)
+    assert.equal(ordinary.promoteSealedPreview(receipts,dir,secret,p),false)
+  }finally{rmSync(dir,{recursive:true,force:true})}
+})
+test('same actual speculative waveform cannot enter final lane after unknown ASR; different continued speech can',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'kw-freefall-unknown-early-'))
+  try{
+    const raw=grant(7,12),goal=hash('fictional text')
+    write(dir,'speech-preview-grant.json',raw)
+    const g=preview.readSpeechPreviewGrant(dir,secret),receipts=ordinary.createSpeechReceipts()
+    assert.ok(receipts.beginPreview(g))
+    receipts.invalidate()
+    const repeated={...g,nonce:'d'.repeat(64),requestId:'e'.repeat(24)}
+    assert.equal(receipts.canPreview(repeated),false)
+    assert.equal(receipts.begin(repeated),false)
+    assert.equal(receipts.begin({...repeated,ordinal:g.ordinal-1}),false)
+    assert.equal(receipts.claim(ref(g,goal),goal),false)
+    const next={...repeated,frames:g.frames+15,audioHash:hash('genuine continued utterance waveform')}
+    assert.equal(receipts.begin(next),true)
+    assert.equal(receipts.finish(next,goal,()=>true),true)
+    assert.equal(receipts.claim(ref(next,goal),goal),true)
+    assert.equal(receipts.begin(repeated),false)
+    assert.equal(receipts.begin({...next,ordinal:g.ordinal+1,audioHash:g.audioHash}),true)
+  }finally{rmSync(dir,{recursive:true,force:true})}
 })
