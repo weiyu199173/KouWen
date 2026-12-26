@@ -11,7 +11,7 @@
   };
   const aliases = {listen:'listening',think:'thinking',awaiting:'awaiting_approval',waiting:'awaiting_approval',running:'acting',stopped:'paused',complete:'done',failed:'error'};
   let phaseLabel=phases.idle[0];
-  let phase='idle', detail=phases.idle[1], taskId=null, decisionSent=false, target=null, reminderKey=null, reminderRef=null, snoozeAttempt=null, voiceActive=false, voiceDraft=null;
+  let phase='idle', detail=phases.idle[1], taskId=null, decisionSent=false, target=null, reminderKey=null, reminderRef=null, snoozeAttempt=null, dismissAttempt=null, voiceActive=false, voiceDraft=null;
   let localReplyId=null, localReplyDraining=false, hermesDraining=false;
   let continuousCue='',continuousStandby=false,localRecognition=false,naturalRecognition=false,localCaption='';
   // The explicit ordinary cloud preview is not KWS standby. Its own
@@ -1136,6 +1136,13 @@
     put('reminder-snooze-status',text);
     put('snooze-reminder-short',compact);
   }
+  function reminderButtons() {
+    // A row may have only one in-flight local action. An unknown response
+    // never grants an automatic repeat of the same action. Preserve the
+    // original ability to explicitly choose the other action once settled.
+    $('dismiss').setAttribute('aria-disabled',String(Boolean($('dismiss').disabled||dismissAttempt||snoozeAttempt?.pending)));
+    $('snooze-reminder').setAttribute('aria-disabled',String(Boolean(snoozeAttempt||dismissAttempt?.pending)));
+  }
   function drawReminder(value, snoozeAvailable) {
     const row=typeof value==='object'&&value!==null?value:null;
     const text=short(row?row.text:value,2000).trim();
@@ -1143,7 +1150,7 @@
     const at=id!==null&&positiveInteger(row?.at)?row.at:null;
     const key=id!==null&&at!==null?JSON.stringify([id,at]):JSON.stringify([id,text]);
     if(key!==reminderKey){
-      reminderKey=key; snoozeAttempt=null;
+      reminderKey=key; snoozeAttempt=dismissAttempt=null;
       snoozeStatus('');
       $('reminder-copy').scrollTop=0;
     }
@@ -1152,17 +1159,18 @@
     put('reminder-text',text);
     $('reminder').hidden=!text;
     $('snooze-reminder').hidden=snoozeAvailable!==true||!reminderRef;
-    $('snooze-reminder').setAttribute('aria-disabled',String(Boolean(snoozeAttempt)));
+    reminderButtons();
     return Boolean(text);
   }
   function notify(text) {return typeof text==='string'&&drawReminder(text,false)}
   function snooze(e){
-    if(!e.isTrusted||!reminderRef||snoozeAttempt||$('reminder').hidden||$('snooze-reminder').hidden)return;
-    const ref=reminderRef, attempt=snoozeAttempt={key:ref.key};
-    $('snooze-reminder').setAttribute('aria-disabled','true');
+    if(!e.isTrusted||!reminderRef||snoozeAttempt||dismissAttempt?.pending||$('reminder').hidden||$('snooze-reminder').hidden)return;
+    const ref=reminderRef, attempt=snoozeAttempt={key:ref.key,pending:true};
+    reminderButtons();
     snoozeStatus('正在确认，提醒会保留到状态更新。','确认中');
     const settled=(outcome,result)=>{
       if(snoozeAttempt!==attempt||reminderRef?.key!==ref.key)return;
+      attempt.pending=false;reminderButtons();
       if(outcome==='accepted'&&result?.id===ref.id&&result?.previousAt===ref.at)
         snoozeStatus('本机已确认稍后 5 分钟，等待列表更新。','已确认');
       else if(outcome==='rejected')
@@ -1171,8 +1179,33 @@
         snoozeStatus('未能确认是否稍后，请查看当前状态；不会自动重试。','未确认');
       // Only the next authoritative snapshot can replace this displayed row.
     };
-    if(!command('snooze_due_reminder',{reminderId:ref.id,displayedAt:ref.at},settled))
+    if(!command('snooze_due_reminder',{reminderId:ref.id,displayedAt:ref.at},settled)){
+      attempt.pending=false;reminderButtons();
       snoozeStatus('本机服务未连接，提醒未隐藏。','未连接');
+    }
+  }
+  function dismissReminder(e){
+    if(!e.isTrusted||$('reminder').hidden||$('dismiss').disabled||dismissAttempt||snoozeAttempt?.pending)return;
+    const ref=reminderRef;
+    if(!ref){drawReminder(null,false);return;} // unbound local notice, not a reminder mutation
+    const attempt=dismissAttempt={key:ref.key,pending:true};
+    reminderButtons();snoozeStatus('正在确认关闭提醒。');
+    const settled=outcome=>{
+      if(dismissAttempt!==attempt||reminderRef?.key!==ref.key)return;
+      attempt.pending=false;
+      if(outcome==='accepted')snoozeStatus('本机已确认关闭提醒，等待列表更新。');
+      else if(outcome==='rejected'){
+        dismissAttempt=null; // confirmed refusal, only a new user action may retry
+        snoozeStatus('这条提醒已变化或未能关闭，请核对当前列表。');
+      }else snoozeStatus('未能确认是否关闭提醒；不会自动重试。');
+      reminderButtons();
+      // Do not hide or acknowledge the next row from a late reply.
+      // Only the authoritative Host snapshot can replace this occurrence.
+    };
+    if(!command('ack_reminder',{reminderId:ref.id,displayedAt:ref.at},settled)){
+      dismissAttempt=null;reminderButtons();
+      snoozeStatus('本机服务未连接，提醒未隐藏。');
+    }
   }
   function buttons() {
     const request=phase==='awaiting_approval'&&Boolean(taskId); $('approval').hidden=!request;
@@ -1516,15 +1549,10 @@
   $('snooze-reminder').addEventListener('keydown',e=>{
     if(e.repeat&&(e.key==='Enter'||e.key===' '))e.preventDefault();
   });
-  $('dismiss').onclick=e=>{
-    if(!e.isTrusted||$('reminder').hidden||$('dismiss').disabled)return;
-    const ref=reminderRef;
-    if(ref){
-      if(command('ack_reminder',{reminderId:ref.id,displayedAt:ref.at}))notice('已请求关闭提醒。');
-      return;
-    }
-    drawReminder(null,false);
-  };
+  $('dismiss').onclick=dismissReminder;
+  $('dismiss').addEventListener('keydown',e=>{
+    if(e.repeat&&(e.key==='Enter'||e.key===' '))e.preventDefault();
+  });
   function updateComposerButtons() {mockElements();drawDraft()}
   function composerStatus(text, specific=false) {
     reviewHint=specific;put('composer-status',text);
