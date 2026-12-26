@@ -317,6 +317,7 @@ export function apply(ctx,config={}){
   const clarificationRequested=rootRequested&&process.env.DSH_KOUWEN_ROOT_CLARIFICATION_TTS==='1';delete process.env.DSH_KOUWEN_ROOT_CLARIFICATION_TTS
   const desktopRequested=rootRequested&&process.env.DSH_KOUWEN_ROOT_DESKTOP_VISUAL==='1';delete process.env.DSH_KOUWEN_ROOT_DESKTOP_VISUAL
   const freefallRequested=desktopRequested&&process.env.DSH_KOUWEN_ROOT_FREEFALL_V1==='1';delete process.env.DSH_KOUWEN_ROOT_FREEFALL_V1
+  const originalVoiceIntentRequested=freefallRequested&&process.env.DSH_KOUWEN_ROOT_FREEFALL_VOICE_INTENT_V1==='1';delete process.env.DSH_KOUWEN_ROOT_FREEFALL_VOICE_INTENT_V1
   const visualRequested=!desktopRequested&&rootRequested&&process.env.DSH_KOUWEN_ROOT_VISUAL==='1';delete process.env.DSH_KOUWEN_ROOT_VISUAL
   const scheduleRequested=rootRequested&&process.env.DSH_KOUWEN_SCHEDULE_OWNER==='1';delete process.env.DSH_KOUWEN_SCHEDULE_OWNER
   const audioEnabled=process.env.DSH_KOUWEN_ORDINARY_VOICE==='1'
@@ -454,7 +455,7 @@ export function apply(ctx,config={}){
     // package copies the exact shared original companion speech modules.
     if(audioEnabled)void import('./ordinary-speech.mjs').then(m=>{
       if(stopped||!dir(root))return
-      speech=m.startOrdinarySpeech(ctx,{root,secret,ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent()})
+      speech=m.startOrdinarySpeech(ctx,{root,secret,ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent(),originalVoiceIntent:originalVoiceIntentRequested})
       speech.poll()
     }).catch(()=>{}) // No verified native speech row means voice stays unavailable.
   }

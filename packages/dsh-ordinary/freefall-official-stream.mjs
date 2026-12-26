@@ -98,8 +98,9 @@ function fixedFailure(res,status){
 // original Root/native permission and exact official auth route. Do not call
 // on start-up merely because a model is configured. close() is independent
 // of network and invalidates the ephemeral capability and all active streams.
-export async function startScopedFreefallProvider(ctx,{owner,current,openUpstream=openOfficialFreefallStream}={}){
- if(!owner||typeof current!=='function'||typeof openUpstream!=='function')return null
+export async function startScopedFreefallProvider(ctx,{owner,current,openUpstream=openOfficialFreefallStream,acceptPayload=null,completePayload=null}={}){
+ if(!owner||typeof current!=='function'||typeof openUpstream!=='function'||
+    acceptPayload!==null&&typeof acceptPayload!=='function'||completePayload!==null&&typeof completePayload!=='function')return null
  const authorization=createVisionAuthorization(ctx)
  let closed=false,server
  const active=new Set(),sockets=new Set(),secret=randomBytes(32).toString('hex')
@@ -129,7 +130,7 @@ export async function startScopedFreefallProvider(ctx,{owner,current,openUpstrea
     size+=chunk.length;if(size>BODY_BYTES){fixedFailure(res,413);return}chunks.push(chunk)
    }
    const body=checkedFreefallDeepSeekPayload(Buffer.concat(chunks,size))
-   if(!body){fixedFailure(res,400);return}
+   if(!body||acceptPayload!==null&&!yes(()=>acceptPayload(body))){fixedFailure(res,400);return}
    if(c.signal.aborted||retired())throw Error('retired')
    const access=await authorization.authorize(c.signal)
    const permits=()=>!c.signal.aborted&&!retired()&&access?.current()===true
@@ -146,6 +147,7 @@ export async function startScopedFreefallProvider(ctx,{owner,current,openUpstrea
     if(!res.write(chunk))await once(res,'drain',{signal:c.signal})
    }
    if(!permits()||!yes(upstream.current)||upstream.stream.complete===false)throw Error('unconfirmed completion')
+   if(completePayload!==null&&!yes(completePayload))throw Error('current completion receipt unavailable')
    res.end()
   }catch{fixedFailure(res,503)}
   finally{clearInterval(timer);active.delete(c);c.abort();try{upstream?.close()}catch{}}

@@ -37,7 +37,8 @@
     "ordinary-navigation.mjs",
     "client.js",
     "freefall-official-stream.mjs",
-    "freefall-provider-carrier.mjs"
+    "freefall-provider-carrier.mjs",
+    "freefall-speech-intent.mjs"
   ],
   "dsh": {
     "bundle": {
