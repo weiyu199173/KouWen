@@ -160,3 +160,45 @@ provider fixture must drive genuine `ctx.llm.prepareCall` + stream under
 the same official installed adapter, one selected synthetic provider,
 prove no Session creation and no tools; then original Host signed carrier
 and direct-vs-delegated user acceptance, before actual external activation.
+
+## Later actual official alpha.2 software proof
+
+The small isolated runtime became available without reinstalling the SDK or
+launching Desktop: 12 published npm lock entries, 11 MiB installed,
+scripts disabled, exact dependency integrity in
+`packages/dsh-ordinary/fixtures/independent-root-alpha2/package-lock.json`
+(SHA256 `006cfffa2060b0edd3af946c058653b524e9a7688aadcf37ed35a7833cdcfdc6`).
+Official LLM main compiled SHA256
+`b23434626938745477f239bec0910eacf9fc935853a08340fd0f5ba4014a9614`
+and Cordis 4.2.2-alpha.4 main
+`5941791d9e44c93c53f8a41c69401cf9fe34298dbec47cf0e4144df944f99853`
+match the already independently verified official Desktop alpha.2 public
+ASAR files. No original installed profile or credential was accessed.
+
+Use a separate temporary directory containing a copy of the two fixture
+manifests and the locked public modules, never a live user DSH profile:
+```sh
+# Only if the locked fixture modules are missing; scripts remain disabled.
+npm ci --ignore-scripts --omit=optional --no-audit --no-fund
+# From the KouWen source checkout:
+node packages/dsh-ordinary/independent-root-model-official-fixture.mjs ABSOLUTE_PRIVATE_FIXTURE_DIR
+```
+
+The actual published Cordis alpha.4 and official LlmRuntime alpha.2 executed
+the original `prepareCall` and `stream` with an in-process fictional
+adapter and synthetic selection service (not the full Desktop).
+Four actual runtime streams: configured route A/high then B/medium, original
+adapter-supplied 4096 default preserved, genuine official call preparation,
+no Session or Agent service even present, no tool schemas or Session id,
+raw reasoning not returned. Replay, unauthorized owner, non-stop terminal
+and withdrawn request are refused or unknown, zero network and subprocess.
+The Node 5 and original SQLite 6 tests remain unchanged. Tests do not prove
+real semantic decisions, actual provider-account access or physical Host
+transport; those require the independently integrated owner/consent path.
+
+The complete product is intended to carry the full official DSH engine as
+its default replaceable execution backend and support official updates.
+The first model provider is the user's configured official choice, not a
+new account or hidden second model. Switching providers is independently
+authorized. This source fixture does not install the product or activate
+a real request.
