@@ -95,7 +95,7 @@ class _RootWork:
 
 
 class IndependentRootOwner:
-    def __init__(self,host,model,*,authorized,authorize_dsh,share_recent=False,share_task=False,web=None,visual=None):
+    def __init__(self,host,model,*,authorized,authorize_dsh,share_recent=False,share_task=False,web=None,visual=None,portal_authorized=None):
         if (not all(callable(x) for x in (getattr(model,"available",None),getattr(model,"run",None),
                 authorized,authorize_dsh)) or type(share_recent) is not bool or type(share_task) is not bool
                 or not isinstance(host.assistant,Assistant)):
@@ -103,6 +103,8 @@ class IndependentRootOwner:
         self.host,self.model=host,model
         self.profile,self.path,self.project=host.assistant,host.assistant.path,host.dsh_project
         self.authorized,self.authorize_dsh=authorized,authorize_dsh
+        if portal_authorized is not None and not callable(portal_authorized):raise ValueError("trusted Portal owner required")
+        self.portal_authorized=authorized if portal_authorized is None else portal_authorized
         self.share_recent,self.share_task=share_recent,share_task
         if web is not None and (not callable(getattr(web,"web_available",None)) or not callable(getattr(web,"web_lookup",None))):
             raise ValueError("no trusted web capability")
@@ -136,6 +138,17 @@ class IndependentRootOwner:
                 and h.dsh_project==self.project and self.profile._profile_file_current(self.path)
                 and self.authorized() is True)
         except Exception:return False
+
+    def _portal_owner_current(self):
+        h=self.host
+        try:return (not self._closed and not h._closing and h._independent_root is self
+                    and h.assistant is self.profile and self.portal_authorized() is True)
+        except Exception:return False
+
+    def _portal_turn_current_locked(self,job):
+        h=self.host
+        return (self.active is job and h._local_reply is job.turn and not job.turn.revoked
+                and self._portal_owner_current() and (job.voice is None or job.voice.current()))
 
     def available(self):
         try:return self._owner_current() and self.model.available() is True
@@ -197,7 +210,7 @@ class IndependentRootOwner:
             def fact():
                 return (self.work is w and not w.revoked and not w.stop.is_set()
                         and not w.original_stop_requested and self._last_root_input_id==w.job.turn.id
-                        and self._owner_current())
+                        and (self._portal_owner_current() if delegation.is_original_portal_task(w.task) else self._owner_current()))
             if not fact() or self._clarification_tts is None:continue
             link,_=self._clarification_tts
             try:
@@ -206,7 +219,7 @@ class IndependentRootOwner:
                 prefs=link.preferences()
                 if prefs is None or prefs.mode!="system":continue
             except Exception:continue
-            self._read_aloud_locked(w.job,text,secrets.token_hex(12),fact)
+            self._read_aloud_locked(w.job,text,secrets.token_hex(12),fact,original_portal=delegation.is_original_portal_task(w.task))
             if self._clarification_reading is not None:return
 
     def original_freefall_event(self,app,task,event,current):
@@ -278,7 +291,7 @@ class IndependentRootOwner:
         receipt=dict(rootRequestId=job.intent.request_id,taskId=task.task_id,revision=task.revision,status=code)
         self._read_aloud_locked(job,WORK_SPEECH_TEXT[code],secrets.token_hex(12),current_fact,receipt=receipt)
 
-    def _read_aloud_locked(self,job,message,request_id,fact,*,receipt=None):
+    def _read_aloud_locked(self,job,message,request_id,fact,*,receipt=None,original_portal=False):
         bound=self._clarification_tts
         if bound is None:
             self._tts_diagnostic={"stage":"not_configured","status":"not_admitted","release":"not_started"};return
@@ -299,8 +312,8 @@ class IndependentRootOwner:
         def current():
             with h.lock:
                 if (self._clarification_reading is not reading or reading["stop"].is_set()
-                        or not self._owner_current() or self._last_root_input_id!=job.turn.id or self._clarification_tts is not bound
-                        or not dsh_project.matches(self.path,self.project,job.stamp)):return False
+                        or not (self._portal_owner_current() if original_portal else self._owner_current()) or self._last_root_input_id!=job.turn.id or self._clarification_tts is not bound
+                        or not original_portal and not dsh_project.matches(self.path,self.project,job.stamp)):return False
                 try:return fact() is True
                 except Exception:return False
         def progress(stage):
@@ -425,7 +438,7 @@ class IndependentRootOwner:
         except Exception:return empty
 
     def stop_desktop_permission_locked(self):
-        if not self._owner_current() or self.visual is None:return False
+        if not (self._portal_owner_current() if self._original_portal_only() else self._owner_current()) or self.visual is None:return False
         state=self.desktop_permission_state()
         if not any(state.values()):return False
         if self.work is not None and self.work.kind=="visual" and not self.work.revoked and self.work.status=="running":
@@ -486,7 +499,7 @@ class IndependentRootOwner:
     def _portal_work_lifetime_locked(self,w):
         # Actual original local/native owner: no business archive read to
         # decide original Stop or duplicate the original action review.
-        return (w is not None and getattr(w.task,"native_only",False) is True
+        return (w is not None and delegation.is_original_portal_owner(self.profile,w.task)
             and self.work is w and self.active is w.job and self.host._local_reply is w.job.turn
             and not w.job.turn.revoked and not w.revoked and not w.stop.is_set()
             and delegation.native_lifetime_current(self.profile,w.task))
@@ -731,7 +744,7 @@ class IndependentRootOwner:
                 or final.controller is not h._ordinary_voice or partial.controller is not final.controller
                 or final.link is not h.dsh or partial.link is not h.dsh or final.source is not partial.source or final.token is not partial.token
                 or (final.generation,final.epoch,final.ordinal)!=(partial.generation,partial.epoch,partial.ordinal)
-                or not final.current() or not self._owner_current()):return False
+                or not final.current() or not (self._portal_owner_current() if self._original_portal_only() else self._owner_current())):return False
         w=self.work
         if w is None or w.kind!="visual" or w.job.voice is not partial or not w.job.intent.voice_partial:
             if getattr(partial,'admission',None)=='unknown':
@@ -948,10 +961,10 @@ class IndependentRootOwner:
         # Freefall session. Root's derived goal is a carrier routing proof
         # only, never the original planner's input. The native evidence
         # owner is not registered in dsh_delegation.
-        h=self.host
+        h=self.host;portal=self._original_portal_only()
         if (type(proposal) is not RootProposal or proposal.origin is not job.intent
                 or proposal.kind!="visual" or not job.intent.visual
-                or not self._current_locked(job) or self.visual.available() is not True):
+                or not (self._portal_turn_current_locked(job) if portal else self._current_locked(job)) or self.visual.available() is not True):
             self._root_diagnostic="capability_unavailable";return None
         if proposal.observe_only and not self._observation_only_supported():
             self._root_diagnostic="capability_unavailable";return None
@@ -959,7 +972,7 @@ class IndependentRootOwner:
         def native_owner_current():
             # No database recursion while a native receipt is written.
             return (self.active is job and h._local_reply is job.turn
-                    and not job.turn.revoked and self._owner_current())
+                    and not job.turn.revoked and (self._portal_owner_current() if portal else self._owner_current()))
         def native_owner_confirm():
             if not h.lock.acquire(blocking=False):return False
             try:return native_owner_current()
@@ -967,15 +980,15 @@ class IndependentRootOwner:
         try:
             task=delegation.start_native_session(self.profile,self.project,job.intent.text,
                 source="voice" if job.voice is not None else "text",
-                expected_stamp=job.stamp,expected_chat_epoch=job.epoch,owner_current=native_owner_current,owner_confirm=native_owner_confirm)
+                expected_stamp=job.stamp,expected_chat_epoch=job.epoch,owner_current=native_owner_current,owner_confirm=native_owner_confirm,portal_original=portal)
         except (OSError,ValueError,sqlite3.Error,PermissionError):
             self._root_diagnostic="native_scope_unavailable";return None
-        ticket=task_history.begin_capability(self.profile,task,"visual",job.turn.id)
-        if ticket is None:
+        ticket=None if portal else task_history.begin_capability(self.profile,task,"visual",job.turn.id)
+        if not portal and ticket is None:
             delegation.revoke(self.profile,task)
             delegation.close_owned(self.profile,task)  # no physical actor started
             self._root_diagnostic="capability_receipt_denied";return None
-        self.work=_RootWork(job,task,proposal,"visual",ticket,detail="等待电脑操作确认…")
+        self.work=_RootWork(job,task,proposal,"visual",ticket,detail="正在交给 Freefall…" if portal else "等待电脑操作确认…")
         self._root_diagnostic="visual_admitted"
         h.phase="thinking";h.detail=self.work.detail;h._reply_source=None
         return self.work
@@ -1090,6 +1103,7 @@ class IndependentRootOwner:
         return self.work
 
     def _work_current_locked(self,w):
+        if delegation.is_original_portal_task(w.task):return self._portal_work_lifetime_locked(w)
         if w.detached_read:
             return (self.readonly_work is w and self.active is w.job and self.host._local_reply is w.job.turn
                 and not w.job.turn.revoked and not w.revoked and not w.stop.is_set()
@@ -1142,7 +1156,7 @@ class IndependentRootOwner:
 
     def work_view(self,state):
         w=self.readonly_work or self.work;h=self.host
-        if w is None or not self._owner_current() or h.detail!=w.detail or state.get("detail")!=w.detail:return None
+        if w is None or not (self._portal_owner_current() if delegation.is_original_portal_task(w.task) else self._owner_current()) or h.detail!=w.detail or state.get("detail")!=w.detail:return None
         if w.status=="running" and (h._local_reply is not w.job.turn or state.get("phase")!="thinking"):return None
         return dict(taskId=w.task.task_id,revision=w.task.revision,kind=w.kind,status=w.status,stage=w.stage)
 
@@ -1186,7 +1200,7 @@ class IndependentRootOwner:
 
     def _perform_work(self,w):
         from .official_root_model import RootWebReceipt
-        h=self.host;status="unknown";evidence={};detail="本次未核实结果，不会自动重试。";released=False;setup_feedback='';native_release_hint=''
+        h=self.host;portal=delegation.is_original_portal_task(w.task);status="unknown";evidence={};detail="本次未核实结果，不会自动重试。";released=False;setup_feedback='';native_release_hint=''
         try:
             if self._work_current(w) and w.kind=="web":
                 r=self.web.web_lookup(w.job.intent,w.proposal,w.task,lambda:self._work_current(w))
@@ -1221,15 +1235,22 @@ class IndependentRootOwner:
                             native_release_hint=("当前桌面授权仍开启。" if self.desktop_permission_state()["permission_active"] else
                                 "本次任务资源已退出，桌面授权当前状态需另核对。")
                         else:native_release_hint="本机输入资源已确认释放。"
-                    if (released and r.status in ("stale_review","unverified") and
+                    if portal and released and r.model_done and r.status in ("observed","needs_user_verification"):
+                        # The business terminal is the actual original task.done,
+                        # not a custom stored receipt or human-verification gate.
+                        status="completed";detail=r.summary or w.original_say_preview or "本次 Freefall 任务已结束。"
+                    elif (released and r.status in ("stale_review","unverified") and
                             (known_refusal or type(r.receipts) is tuple and not r.receipts) and
                             r.readback_changed is False and r.model_done is False):
                         from . import visual_progress
                         # A synthetic empty/missing ledger is not evidence.
                         # Recheck again in the same transaction that writes
                         # the actual terminal capability observation.
-                        with delegation._db(self.profile) as (db,_,__):
-                            no_submit=visual_progress.no_submit_checkpoint_in(self.profile,db,w.task)
+                        if portal:
+                            no_submit=type(r.receipts) is tuple and all(x=="not_sent" for x in r.receipts)
+                        else:
+                            with delegation._db(self.profile) as (db,_,__):
+                                no_submit=visual_progress.no_submit_checkpoint_in(self.profile,db,w.task)
                         if no_submit:
                             status="not_admitted";evidence["no_input_submitted"]=True
                             # The precise fixed rejection stage remains in
@@ -1254,6 +1275,9 @@ class IndependentRootOwner:
                         else:detail=(r.summary+"\n" if r.summary else "")+"已操作并重新查看结果，请你核对。"
                     elif released and r.status=="observed" and r.model_done:
                         status="completed";detail=r.summary or "已查看当前桌面，未操作电脑。"
+                    elif portal and released and r.status in ("awaiting_permissions","needs_user"):
+                        status="not_admitted"
+                        detail=r.summary or setup_feedback or "本次 Freefall 已暂停。"
                     elif released and r.status in ("awaiting_permissions","needs_user"):
                         status="needs_user_verification" if r.receipts else "not_admitted"
                         detail=setup_feedback or (r.summary+"\n" if r.summary else "")+("本次已有操作，请先核对，再决定是否继续。" if r.receipts else "需要你的确认，未继续操作电脑。")
@@ -1295,14 +1319,15 @@ class IndependentRootOwner:
                             ("本次已停止，资源已确认释放；先前实际结果仍需核对。" if known else
                              "本次已阻断继续操作，先前结果或资源释放仍需核对。"));h._reply_source="local_chat_cancelled"
                     return
-                saved=task_history.finish_capability(self.profile,w.ticket,status,evidence)
-                if not saved:
+                saved=False if portal else task_history.finish_capability(self.profile,w.ticket,status,evidence)
+                if not portal and not saved:
                     status="unknown";released=False;detail="结果已返回但本机回执未能保存，请先核对。"+native_release_hint+"不会自动重试。"
                 # The real accepted visual terminal also enters the
                 # original dialogue as a concise fact, not an active goal.
                 # This occurs before retiring unknown native liveness;
                 # no receipt, hold or physical permission is modified.
-                if saved and w.kind=="visual":self._remember_visual_terminal_locked(w,status,evidence)
+                if portal:w.terminal_dialogue_epoch=w.job.epoch
+                elif saved and w.kind=="visual":self._remember_visual_terminal_locked(w,status,evidence)
                 if w.kind=="visual" and w.original_stop_requested:
                     if released:
                         detail=("已停止本次电脑任务。" if status=="not_admitted" and evidence.get("no_input_submitted") is True
@@ -1434,7 +1459,9 @@ class IndependentRootOwner:
             with h.lock:
                 if self.active is not job:return
                 try:
-                    if not self._current_locked(job):
+                    original_portal=(type(proposal) is RootProposal and proposal.origin is job.intent
+                        and proposal.kind=="visual" and self._original_portal_only() and job.detached_backend is None)
+                    if not (self._portal_turn_current_locked(job) if original_portal else self._current_locked(job)):
                         if h._local_reply is job.turn and not h._closing:
                             if job.intent.voice_partial:h.phase="idle";h.detail="";h._reply_source=None
                             else:h.phase="done";h.detail="本轮已撤回或上下文已变更。";h._reply_source="local_chat_cancelled"

@@ -4,7 +4,7 @@ No real compositor, input, user data or external provider is used. Explicit
 original Portal-only configuration must neither contact GNOME Shell nor ask
 for a second product approval.
 """
-import hashlib,io,sqlite3,threading,unittest
+import hashlib,io,threading,unittest
 from PIL import Image
 from desktop.assistant import delegation
 from .freefall_native import NativeFreefallWorker
@@ -60,23 +60,24 @@ class OriginalPortalPolicyTest(unittest.TestCase):
                 return DesktopDecision('done','verified','', 'fictional completion')
             return ask
         cap,workers,stages,reviews=construct(self,bind)
-        for goal,count in [('first real task',3),('second real task',1)]:
-            task=delegation.start(self.app,'fictional',goal)
-            r=cap.run(self.app,task,threading.Event(),progress=lambda stage:stages.append(stage) is None)
-            self.assertEqual(r.receipts,('submitted',)*count,(r,cap.setup_diagnostic(),cap.result_diagnostic()))
-            self.assertTrue(r.permission_retained and r.task_released and r.readback_changed and r.model_done)
-            with sqlite3.connect(self.app.path) as db:
-                self.assertEqual(db.execute('SELECT count(*) FROM visual_input_receipt WHERE task_id=? AND state="submitted"',(task.task_id,)).fetchone(),(count,))
+        from .test_original_portal_memory import native_owner,no_business_db
+        with no_business_db(self):
+            for goal,count in [('first real task',3),('second real task',1)]:
+                with native_owner(self,goal) as task:
+                    r=cap.run(self.app,task,threading.Event(),progress=lambda stage:stages.append(stage) is None)
+                    self.assertEqual(r.receipts,('submitted',)*count,(r,cap.setup_diagnostic(),cap.result_diagnostic()))
+                    self.assertTrue(r.permission_retained and r.task_released and r.readback_changed and r.model_done)
+            cap.close();self.assertTrue(cap.join(5));self.assertTrue(self.guard.absent())
         self.assertEqual(len(workers),1);self.assertEqual(stages.count('os_consent'),1)
         self.assertNotIn('confirming',stages);self.assertEqual(pixels[0],(20,100,120))
         self.assertIn('click 1 1',reviews);self.assertIn('press ctrl+tab',reviews)
-        cap.close();self.assertTrue(cap.join(5));self.assertTrue(self.guard.absent())
 
     def test_no_actual_portal_grant_no_observation_or_action(self):
         def bind(*_):self.fail('provider bound without OS grant')
         cap,workers,stages,reviews=construct(self,bind,denied=True)
-        task=delegation.start(self.app,'fictional','denied')
-        r=cap.run(self.app,task,threading.Event(),progress=lambda stage:stages.append(stage) is None)
+        from .test_original_portal_memory import native_owner,no_business_db
+        with no_business_db(self),native_owner(self,'denied') as task:
+            r=cap.run(self.app,task,threading.Event(),progress=lambda stage:stages.append(stage) is None)
         self.assertFalse(r.receipts or reviews or r.permission_retained)
         self.assertEqual(stages,['os_consent'])
 
@@ -84,14 +85,13 @@ class OriginalPortalPolicyTest(unittest.TestCase):
         def bind(app,task,stop,current):
             return lambda *_:DesktopDecision('action','none','click 2 2')
         cap,_,stages,reviews=construct(self,bind,unknown=True)
-        task=delegation.start(self.app,'fictional','unknown native effect')
-        r=cap.run(self.app,task,threading.Event(),progress=lambda stage:True)
+        from .test_original_portal_memory import native_owner,no_business_db
+        with no_business_db(self),native_owner(self,'unknown native effect') as task:
+            r=cap.run(self.app,task,threading.Event(),progress=lambda stage:True)
         self.assertEqual(r.receipts,('unknown',),cap.setup_diagnostic())
         self.assertTrue(r.uncertain_input);self.assertFalse(r.permission_retained)
         self.assertFalse(self.guard.absent())
         self.assertFalse(cap.available())
-        with sqlite3.connect(self.app.path) as db:
-            self.assertEqual(db.execute('SELECT state FROM visual_input_receipt WHERE task_id=?',(task.task_id,)).fetchall(),[('unknown',)])
 
     def test_actual_original_brain_instant_with_protocol2_portal_witness(self):
         from .test_freefall_brain_client import OriginalNativeBrainTest
@@ -102,10 +102,13 @@ class OriginalPortalPolicyTest(unittest.TestCase):
             session=brain.new_session(current);sessions.append(session)
             return FreefallDesktopAsk(session,task,stop,current,recipient_current=lambda created,live:live() and created.get('provider')=='fake:demo')
         cap,workers,stages,reviews=construct(self,bind)
-        for goal in ('scroll down','scroll up'):
-            task=delegation.start(self.app,'fictional',goal)
-            r=cap.run(self.app,task,threading.Event(),progress=lambda stage:stages.append(stage) is None)
-            self.assertEqual(r.receipts,('submitted',),(r,cap.setup_diagnostic(),cap.result_diagnostic()))
-            self.assertTrue(r.permission_retained and r.task_released and r.readback_changed and r.model_done)
+        from .test_original_portal_memory import native_owner,no_business_db
+        with no_business_db(self,original_brain=True):
+            for goal in ('scroll down','scroll up'):
+                with native_owner(self,goal) as task:
+                    r=cap.run(self.app,task,threading.Event(),progress=lambda stage:stages.append(stage) is None)
+                    self.assertEqual(r.receipts,('submitted',),(r,cap.setup_diagnostic(),cap.result_diagnostic()))
+                    self.assertTrue(r.permission_retained and r.task_released and r.readback_changed and r.model_done)
+            cap.close();self.assertTrue(cap.join(5));self.assertTrue(self.guard.absent())
         self.assertEqual(len(workers),1);self.assertEqual(stages.count('os_consent'),1)
         self.assertTrue(all(s.closed for s in sessions));self.assertEqual(self.external,[])

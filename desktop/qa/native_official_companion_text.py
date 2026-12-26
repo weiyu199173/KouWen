@@ -93,7 +93,7 @@ class CompanionHost(Host):
         self._appearance_data_root=(appearance_data_root if self._canonical_workbench
             and isinstance(appearance_data_root,Path) and appearance_data_root.is_absolute() else None)
 
-    def bind_independent_root(self,model,*,authorized,authorize_dsh,share_recent=False,share_task=False,web=None,visual=None):
+    def bind_independent_root(self,model,*,authorized,authorize_dsh,share_recent=False,share_task=False,web=None,visual=None,portal_authorized=None):
         # Trusted in-process binding only. The public command cannot select
         # a model, declare consent, mint a task ID, or supply a proposal.
         from desktop.assistant.independent_root import IndependentRootOwner
@@ -101,7 +101,7 @@ class CompanionHost(Host):
             if (not self._plain_keyboard or type(self.dsh) is not OfficialOrdinaryLink or self._closing
                     or self._independent_root is not None or self._local_reply is not None):return False
             try:self._independent_root=IndependentRootOwner(self,model,authorized=authorized,
-                authorize_dsh=authorize_dsh,share_recent=share_recent,share_task=share_task,web=web,visual=visual)
+                authorize_dsh=authorize_dsh,share_recent=share_recent,share_task=share_task,web=web,visual=visual,portal_authorized=portal_authorized)
             except ValueError:return False
             return True
 
@@ -127,7 +127,9 @@ class CompanionHost(Host):
             self._ordinary_voice=OrdinaryVoiceController(self.dsh,submit_voice=self._submit_ordinary_voice,
                 owner_current=lambda:not self._closing and (self._independent_root is not None or self._dsh_unknown_stop is None)
                     and self.assistant is profile and self.dsh_project==project
-                    and profile._profile_file_current(profile.path),
+                    and ((self._independent_root is not None and self._independent_root._original_portal_only()
+                          and self._independent_root.work is not None and self._independent_root.work.status=="running"
+                          and self._independent_root._portal_owner_current()) or profile._profile_file_current(profile.path)),
                 native_consent=native_consent,click_to_authorize=click_to_authorize,original_freefall_asr=original_freefall_asr,original_freefall_early=original_freefall_early,
                 submit_provisional=self._submit_original_voice_intent if original_voice_intent else None,
                 finish_provisional=self._finish_original_voice_intent if original_voice_intent else None)
@@ -727,6 +729,7 @@ def main():
                     # Explicit launch consent covers only current selected
                     # root dialogue/goal and normal delegated official scope;
                     # the official runtime's actual approvals remain in force.
+                    portal_authorized=lambda:not core._closing and core.dsh is gateway and workspace_current() and gateway.available()
                     if args.enable_computer_control:
                         try:
                             from desktop.dsh_visual.official_desktop_vision import OfficialDesktopVisionLink,present_official_full_desktop,present_original_freefall_desktop
@@ -745,7 +748,8 @@ def main():
                             until=time.monotonic()+5
                             while not official_visual.available() and time.monotonic()<until:time.sleep(.1)
                             visual=factory(core.assistant,root_model,executable=args.desktop_worker,
-                                sha256=args.desktop_worker_sha256,owner_current=lambda:selected.current() and (core._independent_root is None or core._independent_root._owner_current()),
+                                sha256=args.desktop_worker_sha256,owner_current=(lambda:portal_authorized() and (core._independent_root is None or core._independent_root._portal_owner_current())) if original_portal_only else
+                                    (lambda:selected.current() and (core._independent_root is None or core._independent_root._owner_current())),
                                 review_action=lambda app,task,command,policy,current:
                                   core._independent_root is not None and core._independent_root.review_native_action(app,task,command,policy,current),
                                 authorize_app_launch=lambda app,task,intent,proposal:
@@ -761,7 +765,7 @@ def main():
                     if not core.bind_independent_root(root_model,authorized=selected.current,
                             authorize_dsh=lambda _intent,_proposal:selected.current() and workspace_current() and gateway.available(),
                             share_recent=True,share_task=True,web=root_model if args.confirmed_independent_web else None,
-                            visual=visual):return 2
+                            visual=visual,portal_authorized=portal_authorized if original_portal_only else None):return 2
                     if args.confirmed_legacy_visual_release is not None:
                         from desktop.assistant import task_history
                         from desktop.dsh_visual.official_desktop_vision import OfficialNativeDesktopCapability

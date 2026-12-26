@@ -46,8 +46,9 @@ class _NativeSessionOwner:
     Host confirmation. The opaque id is solely the actual native Bind and
     existing input receipt epoch, never the original Brain business task id.
     """
-    def __init__(self,app,epoch,current,confirm):
+    def __init__(self,app,epoch,current,confirm,*,portal_original=False):
         self.app=app;self.epoch=epoch;self.current=current;self.confirm=confirm
+        self.portal_original=portal_original
         self.task=None;self.revoked=threading.Event();self.closed=threading.Event()
 
 
@@ -61,6 +62,17 @@ def _own_native(app,task):
         and getattr(app,"_native_session_owner",None) is owner and not owner.closed.is_set() else None)
 
 
+def is_original_portal_task(task):
+    # Classification of the exact native adapter object only, not a permit.
+    owner=getattr(task,"_native_owner",None)
+    return (type(task) is Delegation and task.native_only is True and task.backend_only is False
+        and type(owner) is _NativeSessionOwner and owner.task is task and owner.portal_original is True)
+
+
+def is_original_portal_owner(app,task):
+    return is_original_portal_task(task) and _own_native(app,task) is task._native_owner
+
+
 def native_lifetime_current(app,task):
     """Original transport lifetime only; not a journal or input permit.
 
@@ -70,6 +82,11 @@ def native_lifetime_current(app,task):
     """
     try:
         owner=_own_native(app,task)
+        if owner is not None and owner.portal_original:
+            # Actual same local original session owner, independent of memory
+            # files/epoch. The real Portal/native current and Stop are separate.
+            return bool(not owner.revoked.is_set() and owner.current() is True
+                and _own_native(app,task) is owner and not owner.revoked.is_set())
         return bool(owner is not None and not owner.revoked.is_set() and not _marked(task)
             and _scope(app)==(task.profile_path,task.profile_identity) and owner.current() is True
             and _own_native(app,task) is owner and not owner.revoked.is_set() and not _marked(task))
@@ -87,6 +104,7 @@ def _native_profile_in(app,db,task,owner):
 def _native_current_in(app,db,task):
     try:
         owner=_own_native(app,task)
+        if owner is not None and owner.portal_original:return native_lifetime_current(app,task)
         return bool(owner is not None and not owner.revoked.is_set() and not _marked(task)
             and _native_profile_in(app,db,task,owner) and owner.current() is True
             and _own_native(app,task) is owner and not owner.revoked.is_set() and not _marked(task)
@@ -94,7 +112,7 @@ def _native_current_in(app,db,task):
     except Exception:return False
 
 
-def start_native_session(app,project,text,*,source,expected_stamp,expected_chat_epoch,owner_current,owner_confirm):
+def start_native_session(app,project,text,*,source,expected_stamp,expected_chat_epoch,owner_current,owner_confirm,portal_original=False):
     """Bind one actual native active segment, not an original business task.
 
     No old foreground row is consulted, created, replaced or revoked. Root
@@ -103,12 +121,20 @@ def start_native_session(app,project,text,*,source,expected_stamp,expected_chat_
     """
     if project is not None:dsh_project.validate(project)
     if (type(text) is not str or not text.strip() or "\x00" in text or type(source) is not str or source not in _SOURCES
-            or type(expected_chat_epoch) is not int or not callable(owner_current) or not callable(owner_confirm)):
+            or type(portal_original) is not bool or not portal_original and type(expected_chat_epoch) is not int
+            or not callable(owner_current) or not callable(owner_confirm)):
         raise ValueError("actual native scope and owner required")
-    with _db(app) as (db,path,identity):
-        if (_project_stamp(db,project)!=expected_stamp or db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()!=(expected_chat_epoch,)
-                or owner_current() is not True):raise ValueError("native owner or profile changed")
-    owner=_NativeSessionOwner(app,expected_chat_epoch,owner_current,owner_confirm)
+    if portal_original:
+        # The legacy shape is only a local native binding identifier. Actual
+        # original computer controls have no memory profile/epoch admission.
+        if owner_current() is not True:raise ValueError("native owner changed")
+        path,identity=app.path,app._opened_file_id
+        expected_stamp=expected_chat_epoch=None
+    else:
+        with _db(app) as (db,path,identity):
+            if (_project_stamp(db,project)!=expected_stamp or db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()!=(expected_chat_epoch,)
+                    or owner_current() is not True):raise ValueError("native owner or profile changed")
+    owner=_NativeSessionOwner(app,expected_chat_epoch,owner_current,owner_confirm,portal_original=portal_original)
     task=Delegation(secrets.token_hex(16),1,project,text,source,path,identity,text,source,expected_stamp,native_only=True,_native_owner=owner)
     owner.task=task
     with _native_lock:
@@ -161,6 +187,7 @@ def _revoke_native(app,task):
         owner=_own_native(app,task)
         if owner is None:return False
         owner.revoked.set()  # immediate even if profile/disk unavailable
+        if owner.portal_original:return True  # real local veto, not a memory/archive write
     try:
         _latch(app,task,"stop")
         return True
@@ -418,6 +445,7 @@ def current(app, task):
         return False
     try:
         if task.native_only is True:
+            if is_original_portal_task(task):return native_lifetime_current(app,task)
             with _db(app) as (db,_,__):return _native_current_in(app,db,task)
         return latest(app, task.project) == task
     except (OSError, ValueError, sqlite3.Error):

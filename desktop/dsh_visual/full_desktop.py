@@ -211,7 +211,7 @@ class NativeDesktopCapability:
         self._permission=False;self._release_guard=release_guard;self._release_identity=None
         self._release_lock=threading.Lock();self._release_result=None;self._lease_watch=None
         if type(track_lease) is not bool:raise ValueError("exact lease tracking mode")
-        self._track_lease=track_lease;self._lease_nonce=None;self._lease_bindings=[]
+        self._track_lease=track_lease and not self._portal_original;self._lease_nonce=None;self._lease_bindings=[]
         self._retained_task=None
         self._setup={'stage':'idle','reason':'none','protocol':0}
         self._result_diag=self._empty_result_diagnostic()
@@ -351,7 +351,8 @@ class NativeDesktopCapability:
         def result(status,known=False,retained=False,uncertain=False,receipts=(),changed=False,done=False,summary='',reason=''):
             return DesktopVisualResult(task.task_id,task.revision,status,known,retained,uncertain,tuple(receipts),changed,done,summary,reason)
         if (app is not self._app or type(task) is not delegation.Delegation or not isinstance(stop,threading.Event)
-                or not callable(progress) or stop.is_set() or not self.available() or not delegation.current(app,task)):
+                or not callable(progress) or stop.is_set() or not self.available() or not delegation.current(app,task)
+                or self._portal_original and not delegation.is_original_portal_owner(app,task)):
             return result('awaiting_permissions',True)
         with self._lock:
             if self._inflight:return result('awaiting_permissions')
@@ -364,7 +365,7 @@ class NativeDesktopCapability:
             # receives an entirely new event and cannot inherit it.
             with self._lock:
                 if self._active_interrupt is interrupt_slot:self._active_interrupt=None
-        receipts=[];record=None;watch_done=threading.Event();thread=None;worker=None;policy=None;ask=None
+        receipts=[];record=withdrawn=fence=None;watch_done=threading.Event();thread=None;worker=None;policy=None;ask=None
         # A repeated pre-write obstacle is a reason to stop, not to keep
         # charging for unchanged proposals. This is not a task/action quota.
         from .desktop_policy import canonical_pointer_command,CORRECTABLE_REVIEW_REASONS
@@ -393,17 +394,32 @@ class NativeDesktopCapability:
             try:return policy is not None and policy.withdrawn() is False
             except Exception:return False
         def current():return permission_task_current() and not task_interrupted()
+        def scope_withdrawn():
+            if self._portal_original:return not delegation.current(app,task)
+            return not callable(withdrawn) or withdrawn()
+        def final_owner():
+            # Actual original Root/Host owner; no journal stand-in, no grant
+            # manufactured by a successful local status or model callback.
+            return (self._portal_original and current() and policy_live()
+                and worker is self._worker and worker is not None and worker.alive()
+                and worker._task==(task.task_id,task.revision)
+                and delegation.confirm_native_session(app,task,final=True) is True)
         def can_unbind_known_batch():
             # A genuine current task/permission and exact known native owner.
-            # Do not call withdrawn() after writing a terminal linked checkpoint:
+            # Do not call scope_withdrawn() after writing a terminal linked checkpoint:
             # a terminal run is intentionally no longer an active input grant.
             return (permission_task_current() and self._permission and policy_live() and
                 worker is not None and worker.alive() and self._worker is worker and self._policy is policy
                 and self._release_identity is not None and self._release_guard.current(self._release_identity)
-                and bound and record is not None and not uncertain and not done
+                and bound and (not self._portal_original or worker._task==(task.task_id,task.revision))
+                and (self._portal_original or record is not None) and not uncertain and not done
                 and all(x in ('not_sent','submitted') for x in receipts))
         def publish(stage):
             return current() and _yes(lambda:progress(stage)) and current()
+        def publish_activity(stage):
+            # Direct original activity projection, no fabricated local journal.
+            if self._portal_original:return publish(stage)
+            return callable(record) and record(stage,live=True) is True and publish(stage)
         def watch():
             # Cheap local Stop path, no repeated DB calls, no await-model lock.
             # A task interruption stops the ORIGINAL planner immediately but
@@ -483,7 +499,7 @@ class NativeDesktopCapability:
                 # Acquire the same per-login physical-seat marker used by the
                 # existing selected-window path, before the native grant.
                 self._release_identity=self._release_guard.create()
-                self._lease_nonce=secrets.token_hex(16)
+                self._lease_nonce=secrets.token_hex(16) if self._track_lease else None
                 worker.open_authorized()
                 if self._portal_original and (not worker.supports_target_review() or not policy.attach(worker,self._release_guard,self._release_identity,self._configured)):
                     raise NativeUnavailable('original Portal grant unconfirmed')
@@ -497,10 +513,11 @@ class NativeDesktopCapability:
             admission_stage='task_bind';self._setup_note(admission_stage)
             if not current() or not self._permission or policy.withdrawn():raise NativeUnavailable('desktop permission inactive')
             if not publish('selected'):raise NativeUnavailable('root progress withdrawn')
-            # Existing one-task original activity/receipt slot; no separate
-            # memory, model task, delegation or visual journal created here.
-            attempt='task_journal'
-            record,withdrawn,fence=visual_progress.begin_linked(app,task)
+            # The original Portal carrier binds the actual current native
+            # owner directly. Only the earlier protected/legacy route keeps
+            # its existing journal.
+            if not self._portal_original:
+                attempt='task_journal';record,withdrawn,fence=visual_progress.begin_linked(app,task)
             attempt='native_bind';worker.bind(task);bound=True;self._setup_note('task_bound')
             # Only a newly committed exact linked Task can clear a previous
             # task's local user-activity veto. It never recreates permission.
@@ -508,7 +525,7 @@ class NativeDesktopCapability:
             if callable(begin_task) and begin_task() is not True:raise NativeUnavailable('desktop task not admitted')
             task_started=True
             attempt='provider_bind'
-            def provider_current():return current() and not withdrawn() and policy_live()
+            def provider_current():return current() and not scope_withdrawn() and policy_live()
             if task.native_only is True:
                 # Original protocol/provider liveness is not a memory DB
                 # read lock. All frame disclosure and actual writes below
@@ -517,15 +534,15 @@ class NativeDesktopCapability:
                     return (live() and not task_interrupted() and policy_live()
                         and self._permission and worker is self._worker and worker.alive()
                         and self._release_identity is not None and self._release_guard.current(self._release_identity)
-                        and withdrawn.native_lifetime_current(app,task))
+                        and (delegation.current(app,task) if self._portal_original else withdrawn.native_lifetime_current(app,task)))
                 provider_current.native_lifetime=native_lifetime
             ask=self._ask_factory(app,task,stop,provider_current)
             if not callable(ask):raise NativeUnavailable('root visual provider unavailable')
             apps=None
             if self._app_catalog_factory is not None and current() and (self._portal_original or _yes(getattr(policy,'app_launch_supported',lambda:False))):
                 try:
-                    candidate=self._app_catalog_factory(app,task,lambda:current() and not withdrawn() and policy_live())
-                    if type(candidate) is RegisteredDesktopApps and (not self._portal_original or callable(getattr(candidate,'submit_portal',None))):apps=candidate
+                    candidate=self._app_catalog_factory(app,task,lambda:current() and not scope_withdrawn() and policy_live())
+                    if type(candidate) is RegisteredDesktopApps and (not self._portal_original or callable(getattr(candidate,'submit_original_portal',None))):apps=candidate
                 except Exception:pass # absent app capability must not block ordinary visual input
             # Only the exact original Brain carrier can request extra native
             # observation ticks or emit its distinct 'observed' (not verified)
@@ -537,7 +554,7 @@ class NativeDesktopCapability:
                 if self._portal_original and apps is not None:ask.attach_registered_apps(apps)
             last_model_stage=None
             after=0;previous=None;history=[];prior_pixels=None
-            while current() and not withdrawn() and not policy.withdrawn():
+            while current() and not scope_withdrawn() and not policy.withdrawn():
                 self._setup_note('observe',self._setup['reason'] if reobserved else 'none')
                 attempt='policy_before_capture';pre=None if self._portal_original else policy.sample()
                 attempt='native_capture'
@@ -583,10 +600,10 @@ class NativeDesktopCapability:
                 stage='waiting_after_observation' if previous is not None else 'waiting_model'
                 attempt='root_progress'
                 if not original_brain or stage!=last_model_stage:
-                    if not record(stage,live=True) or not publish(stage):raise NativeUnavailable('root visual owner retired')
+                    if not publish_activity(stage):raise NativeUnavailable('root visual owner retired')
                     last_model_stage=stage
                 self._setup_note(stage,self._setup['reason'] if reobserved else 'none')
-                if not current() or withdrawn() or policy.withdrawn():raise NativeUnavailable('desktop permission retired')
+                if not current() or scope_withdrawn() or policy.withdrawn():raise NativeUnavailable('desktop permission retired')
                 # `ask` is the actual authorized existing root provider. It
                 # receives only protected bytes and relative frame facts; no
                 # raw image/history, peer/device token or credentials here.
@@ -606,7 +623,7 @@ class NativeDesktopCapability:
                     question=ask(protected,facts,tuple(history))
                 finally:
                     if callable(end_wait):end_wait()
-                if not current() or withdrawn() or policy.withdrawn():raise NativeUnavailable('root task withdrawn')
+                if not current() or scope_withdrawn() or policy.withdrawn():raise NativeUnavailable('root task withdrawn')
                 attempt='model_decision'
                 if (type(question) is not DesktopDecision or question.kind not in
                         (('action','done','needs_user','observe') if original_brain else ('action','done','needs_user'))
@@ -631,7 +648,7 @@ class NativeDesktopCapability:
                 if question.kind!='action':
                     if question.command:raise NativeUnavailable('terminal visual answer contains input')
                     done=question.kind=='done';summary=question.summary;status='needs_user_verification' if done and 'submitted' in receipts else 'observed' if done else 'needs_user';break
-                if not question.command or not record('reviewing',live=True) or not publish('reviewing'):
+                if not question.command or not publish_activity('reviewing'):
                     raise NativeUnavailable('native review withdrawn')
                 self._setup_note('reviewing')
                 command=canonical_pointer_command(question.command) or question.command
@@ -645,7 +662,7 @@ class NativeDesktopCapability:
                 review_reason='none'
                 def review(old,new,command):
                     nonlocal review_reason
-                    if not current() or withdrawn() or policy.withdrawn():
+                    if not current() or scope_withdrawn() or policy.withdrawn():
                         review_reason='owner_changed';return False
                     admitted=ask.native_review(old,new,command,post,policy) if original_brain else None
                     if admitted is None:admitted=policy.admit(old,new,command,post)
@@ -660,7 +677,7 @@ class NativeDesktopCapability:
                     if _yes(getattr(worker,'supports_target_review',lambda:False)):
                         from .desktop_policy import GnomeDesktopProtection
                         if type(policy) in (GnomeDesktopProtection,OriginalPortalPolicy):
-                            proof=policy.native_scope_proof(new,command,post,lambda:current() and not withdrawn())
+                            proof=policy.native_scope_proof(new,command,post,lambda:current() and not scope_withdrawn())
                             if proof is None:review_reason='review_frame_unavailable';return False
                             return proof
                     return True
@@ -679,11 +696,13 @@ class NativeDesktopCapability:
                                     and policy_live() and worker.alive() and current()
                                     and self._review(app,task,cmd,now,current) is True and current())
                             except Exception:return False
-                        app_current=lambda:current() and not withdrawn() and policy_live() and worker.alive()
+                        app_current=lambda:current() and not scope_withdrawn() and policy_live() and worker.alive()
                         if self._portal_original:
-                            effect=apps.submit_portal(frame,command,review=review_open,current=app_current,effect_gate=fence)
+                            effect=apps.submit_original_portal(frame,command,review=review_open,current=app_current,owner_confirm=final_owner)
                         else:effect=apps.submit(frame,command,review=review_open,current=app_current,effect_gate=fence,activation=policy)
-                else:effect=worker.action(frame,command,review=review,current=lambda:current() and not withdrawn() and not policy.withdrawn(),effect_gate=fence)
+                elif self._portal_original:
+                    effect=worker.action_original_portal(frame,command,review=review,current=lambda:current() and not scope_withdrawn() and not policy.withdrawn(),owner_confirm=final_owner)
+                else:effect=worker.action(frame,command,review=review,current=lambda:current() and not scope_withdrawn() and not policy.withdrawn(),effect_gate=fence)
                 if type(effect) is not NativeEffect:raise NativeUnavailable('unknown native receipt')
                 receipts.append(effect.state);attempt='root_progress'
                 # Keep the actual native result even if the later original
@@ -714,7 +733,7 @@ class NativeDesktopCapability:
                         # fresh observation, owner, native receipt and Stop.
                         if (original_brain and (cause in ('policy_epoch_changed','review_target_changed','native_before_write_gate')
                                 or cause in CORRECTABLE_REVIEW_REASONS) and effect.review_pts_ns>=frame.pts_ns
-                                and current() and not withdrawn() and not policy.withdrawn() and worker.alive()):
+                                and current() and not scope_withdrawn() and not policy.withdrawn() and worker.alive()):
                             reobserved.add(cause);after=effect.review_pts_ns
                             self._setup_note('reobserving',cause)
                             continue
@@ -722,12 +741,12 @@ class NativeDesktopCapability:
                         # gates remain unchanged for that legacy provider.
                         if (not original_brain and cause in ('policy_epoch_changed','review_target_changed','native_before_write_gate','app_activation_not_sent')
                                 and cause not in reobserved and effect.review_pts_ns>=frame.pts_ns
-                                and current() and not withdrawn() and not policy.withdrawn() and worker.alive()):
+                                and current() and not scope_withdrawn() and not policy.withdrawn() and worker.alive()):
                             reobserved.add(cause);after=effect.review_pts_ns
                             self._setup_note('reobserving',cause)
                             continue
                         if (not original_brain and cause in CORRECTABLE_REVIEW_REASONS and correction_reason is None
-                                and effect.review_pts_ns>=frame.pts_ns and current() and not withdrawn()
+                                and effect.review_pts_ns>=frame.pts_ns and current() and not scope_withdrawn()
                                 and not policy.withdrawn() and worker.alive()):
                             correction_reason=cause;refused_command=command;after=effect.review_pts_ns
                             self._setup_note('reobserving',cause);continue
@@ -745,7 +764,7 @@ class NativeDesktopCapability:
                     # The actual later producer frame reaches the Brain for
                     # independent visual evaluation, just like a pointer action.
                 self._result_note(submitted=True,submitted_route=route,new_frame=False,app_focus='unknown',model_readback='none')
-                if not record('reading_back',live=True) or not publish('reading_back'):raise NativeUnavailable('readback owner retired')
+                if not publish_activity('reading_back'):raise NativeUnavailable('readback owner retired')
                 after=effect.after_pts_ns;previous=effect;prior_pixels=protected
                 history.append({'state':'submitted','command':command})
                 # Native worker requires a producer frame after the exact
@@ -769,7 +788,7 @@ class NativeDesktopCapability:
             status='input_outcome_unknown' if uncertain else 'interrupted' if not live() else 'unverified'
             if task_interrupted() and permission_task_current() and policy_live() and not uncertain:
                 status='unverified'
-            if record is None and not bound and not receipts:
+            if (not task_started if self._portal_original else record is None) and not bound and not receipts:
                 admission_reason={'helper_check':'helper_unavailable','shell_confirmation':'policy_unavailable',
                     'native_confirmation':'owner_changed','worker_start':'worker_unavailable',
                     'portal_confirmation':'portal_unconfirmed','task_bind':'grant_unconfirmed'}.get(admission_stage,'grant_unconfirmed')
@@ -824,12 +843,18 @@ class NativeDesktopCapability:
                     checkpoint_known=record(outcome) is True
                     if not checkpoint_known:task_known=False;status='unverified';done=False;summary=''
                 except Exception:task_known=False;status='unverified';done=False;summary=''
-            if retire_no_input and checkpoint_known and can_unbind_known_batch():
+            if retire_no_input and (self._portal_original or checkpoint_known) and can_unbind_known_batch():
                 try:
-                    with delegation._db(app) as (db,_,__):
-                        submitted_count=receipts.count("submitted")
-                        known_batch=(visual_progress.known_submitted_checkpoint_in(app,db,task,submitted_count=submitted_count)
-                            if submitted_count else visual_progress.no_submit_checkpoint_in(app,db,task))
+                    if self._portal_original:
+                        # Exact actual returned native batches, in this live
+                        # worker/task only; no persistent record can authorize
+                        # a replay or substitute for a real unbind receipt.
+                        known_batch=all(x in ('not_sent','submitted') for x in receipts)
+                    else:
+                        with delegation._db(app) as (db,_,__):
+                            submitted_count=receipts.count("submitted")
+                            known_batch=(visual_progress.known_submitted_checkpoint_in(app,db,task,submitted_count=submitted_count)
+                                if submitted_count else visual_progress.no_submit_checkpoint_in(app,db,task))
                     if known_batch and can_unbind_known_batch():
                         # An actual same-worker unbound acknowledgement is
                         # mandatory; an old/late pipe response, timeout, or
@@ -845,6 +870,8 @@ class NativeDesktopCapability:
                         if type(ask) is FreefallDesktopAsk:reset(native_known=task_known and not bound and not uncertain)
                         else:reset()
                 except Exception:task_known=False
+            if self._portal_original and task_known and retained and not bound and not uncertain:
+                self._retained_task=task  # actual same in-memory worker, not a stored lease.
             if (task_known and retained and not uncertain and not stop.is_set() and not self._closed.is_set()
                     and self._track_lease):
                 binding=task_history.bind_visual_retained(app,task,self._lease_nonce)
@@ -868,7 +895,7 @@ class NativeDesktopCapability:
             watch_done.set()
             if thread is not None:thread.join(.2)
             with self._lock:self._inflight=False;self._drained.set()
-        if record is None and admission_reason and task_known and not receipts and not uncertain:status='awaiting_permissions'
+        if (not task_started if self._portal_original else record is None) and admission_reason and task_known and not receipts and not uncertain:status='awaiting_permissions'
         if not admission_reason:self._setup_note('task_ended')
         self._result_note(terminal=status)
         return result(status,task_known,retained,uncertain,receipts,changed,done,summary,admission_reason)

@@ -201,6 +201,34 @@ class RegisteredDesktopApps:
         if state=='unknown':return NativeEffect('unknown',reason=reason)
         return refused(reason)
 
+    def submit_original_portal(self,frame,command,*,review,current,owner_confirm):
+        """Original Portal app launch uses the exact real Gio registered
+        desktop entry and current owner. No action journal, retry or Shell
+        AppApply. A returned launch is submitted, never visual completion.
+        """
+        def refused(reason):return NativeEffect('not_sent',reason=reason,review_pts_ns=frame.pts_ns)
+        self._last_mode='none'
+        if not self.original_portal or self._existing_only or not callable(owner_confirm) or not _current(current):return refused('owner_changed')
+        app,reason=self._prepare(command)
+        if app is None:return refused(reason)
+        if not _current(lambda:review(command)) or not _current(current):return refused('root_review_denied')
+        app,reason=self._prepare(command)
+        if app is None:return refused(reason)
+        attempted=False
+        try:
+            if not _current(current) or not _current(self._current):return refused('owner_changed')
+            deadline=time.monotonic_ns()+20_000_000
+            if owner_confirm() is not True or not _current(current) or not _current(self._current) or time.monotonic_ns()>=deadline:
+                return refused('owner_ack_denied')
+            # True is Gio's native launch acknowledgment, not completion.
+            attempted=True
+            if app.launch([],None) is True:
+                self._last_mode='registered_launch'
+                return NativeEffect('submitted',after_pts_ns=time.monotonic_ns())
+        except Exception:
+            if not attempted:return refused('owner_changed')
+        return NativeEffect('unknown',reason='app_launch_unconfirmed')
+
     def submit(self,frame,command,*,review,current,effect_gate,activation):
         # Original task's durable receipt/physical owner ACK. First require the
         # real GNOME registration+current window query; v5 can't prove whether

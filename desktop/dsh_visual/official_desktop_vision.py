@@ -364,7 +364,7 @@ class OfficialNativeDesktopCapability:
         if type(original_portal_only) is not bool or original_portal_only and type(link) is not OfficialFreefallVisionLink:
             raise ValueError('explicit original Freefall Portal-only mode required')
         self._portal_original=original_portal_only
-        self._app_launch_configured=callable(authorize_app_launch) and (not original_portal_only or callable(getattr(RegisteredDesktopApps,'submit_portal',None)))
+        self._app_launch_configured=callable(authorize_app_launch) and (not original_portal_only or callable(getattr(RegisteredDesktopApps,'submit_original_portal',None)))
         def app_catalog(expected_app,task,current):
             bound=self._active
             if bound is None or expected_app is not self.app or bound[0] is not task:return None
@@ -400,7 +400,7 @@ class OfficialNativeDesktopCapability:
         if type(remember_desktop) is not bool:raise ValueError('exact desktop persistence selection required')
         self._restore_profile=PortalRestoreProfile.create() if remember_desktop else None
         self._make_native=lambda:build_native_full_desktop(app,executable=executable,sha256=sha256,ask_factory=ask_factory,
-            review_action=review_action,confirm_once=confirm_once,show_policy_code=show_code,configured=configured,excluded=excluded,track_lease=True,app_catalog_factory=app_catalog if self._app_launch_configured else None,product_consent=self._product_consent,restore_profile=self._restore_profile,original_portal_only=original_portal_only)
+            review_action=review_action,confirm_once=confirm_once,show_policy_code=show_code,configured=configured,excluded=excluded,track_lease=not original_portal_only,app_catalog_factory=app_catalog if self._app_launch_configured else None,product_consent=self._product_consent,restore_profile=self._restore_profile,original_portal_only=original_portal_only)
         self.native=self._make_native()
         self._app_helper_ready=self._probe_app_helper() if self._app_launch_configured and not original_portal_only else False
     @staticmethod
@@ -498,7 +498,8 @@ class OfficialNativeDesktopCapability:
     def run(self,app,task,stop,*,progress,origin=None):
         from .full_desktop import DesktopVisualResult
         if type(task) is not delegation.Delegation:raise PermissionError('actual original Task required')
-        if (getattr(task,'native_only',False) and not self.uses_original_freefall()
+        if (self._portal_original and not delegation.is_original_portal_owner(app,task)
+                or getattr(task,'native_only',False) and not self.uses_original_freefall()
                 or app is not self.app or not self.available() or type(origin) is not tuple or len(origin)!=2
                 or type(origin[0]) is not RootIntent or type(origin[1]) is not RootProposal or origin[1].origin is not origin[0]
                 or not origin[0].visual or origin[1].kind!='visual' or (origin[0].text if getattr(task,'native_only',False) else origin[1].goal)!=task.goal or not callable(progress)

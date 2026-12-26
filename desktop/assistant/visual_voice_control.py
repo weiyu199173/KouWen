@@ -171,25 +171,28 @@ def publish_visual_voice_replacement_locked(host,replacement,receipt):
     """Reuse the actual completed current control proposal, never call a
     second model or restart an unknown previous physical action."""
     if type(replacement) is not VisualVoiceReplacement:return False
-    a=replacement.answer;owner=a.owner;old=a.work
+    a=replacement.answer;owner=a.owner;old=a.work;portal=delegation.is_original_portal_task(old.task)
     if (type(a) is not VisualVoiceAnswer or host._independent_root is not owner or owner.work is not old
             or host._local_reply is not None or owner.active is not None or a.receipt is not receipt
-            or not owner._owner_current() or not receipt.current()
+            or not (owner._portal_owner_current() if portal else owner._owner_current()) or not receipt.current()
             or a.proposal.origin is not a.intent or a.proposal.kind!="visual"
             or old.status=="running" or not old.released or old.revoked
-            or old.terminal_dialogue_epoch!=a.epoch+1 or not getattr(old.task,"native_only",False) and owner._previous() is not old.task
+            or not portal and (old.terminal_dialogue_epoch!=a.epoch+1 or not getattr(old.task,"native_only",False) and owner._previous() is not old.task)
             or owner._last_voice is not None and _order(receipt)<=owner._last_voice):return False
     try:
-        with delegation._db(owner.profile) as (db,_,__):
-            if (db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()!=(old.terminal_dialogue_epoch,)
-                    or delegation._project_stamp(db,owner.project)!=a.stamp):return False
-        fence=None if getattr(old.task,"native_only",False) else owner._physical_fence()
-        yes,_,recovery=owner._visual_selection(fence)
-        if yes is not True:return False
+        if portal:
+            recovery=None
+        else:
+            with delegation._db(owner.profile) as (db,_,__):
+                if (db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()!=(old.terminal_dialogue_epoch,)
+                        or delegation._project_stamp(db,owner.project)!=a.stamp):return False
+            fence=None if getattr(old.task,"native_only",False) else owner._physical_fence()
+            yes,_,recovery=owner._visual_selection(fence)
+            if yes is not True:return False
         from .independent_root import _RootTurn
         from desktop.host import _LocalReply
-        job=_RootTurn(a.intent,_LocalReply(id=a.intent.request_id),owner.profile,old.terminal_dialogue_epoch,
-            a.stamp,owner._previous() if getattr(old.task,"native_only",False) else old.task,receipt,True,visual_recovery=recovery,visual_replacement_of=old)
+        job=_RootTurn(a.intent,_LocalReply(id=a.intent.request_id),owner.profile,a.epoch if portal else old.terminal_dialogue_epoch,
+            a.stamp,None if portal else owner._previous() if getattr(old.task,"native_only",False) else old.task,receipt,True,visual_recovery=recovery,visual_replacement_of=old)
         owner.active=job;host._local_reply=job.turn;owner._stop_clarification_locked();owner._last_reply=None
         owner._last_root_input_id=job.turn.id;owner._spoken_work_facts.clear()
         work=owner._begin_work_locked(job,a.proposal)

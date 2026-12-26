@@ -284,18 +284,33 @@ class NativeFreefallWorker:
         self._last_frame=frame
         return frame
 
+    def action_original_portal(self,frame,command,*,review,current,owner_confirm):
+        """Original Portal current transport only: real native owner, crop,
+        native receipt and Stop, with no action-journal/SQLite adapter.
+        """
+        if self._protocol!=2 or not callable(owner_confirm):return NativeEffect('not_sent',reason='native_proposal_invalid')
+        return self._action(frame,command,review=review,current=current,owner_confirm=owner_confirm)
+
     def action(self,frame,command,*,review,current,effect_gate):
-        """Root's real current-frame gate AND original durable effect receipt.
+        return self._action(frame,command,review=review,current=current,effect_gate=effect_gate)
+
+    def _action(self,frame,command,*,review,current,effect_gate=None,owner_confirm=None):
+        """Root's real current-frame gate AND actual native effect receipt.
 
         Native subprocess requests the write gate only after re-reading the
         actual frame. Original SQLite transaction is held only across the
         actual native submission, never perception, model or user consent.
+        Only the legacy lane uses that transaction; original Portal uses the
+        current in-memory actual owner and the native effect ACK directly.
         """
+        original=owner_confirm is not None
+        if (original and (effect_gate is not None or self._protocol!=2 or not callable(owner_confirm))
+                or not original and effect_gate is None):return NativeEffect('not_sent',reason='native_proposal_invalid')
         if frame is not self._last_frame or type(command) is not str or not command:
             return NativeEffect('not_sent',reason='native_proposal_invalid')
         if not current():return NativeEffect('not_sent',reason='owner_changed')
         ident=self._request('act',task=True,pts_ns=frame.pts_ns,ordinal=frame.ordinal,command=command)
-        approved=None;approved_scope=None;finish=None;holding=ExitStack();state=None;write_sent=False
+        approved=None;approved_scope=None;finish=None;holding=None if original else ExitStack();state=None;write_sent=False
         review_pts=0;reason='native_before_review'
         try:
             while True:
@@ -314,7 +329,7 @@ class NativeFreefallWorker:
                             result=review(frame,candidate,command)
                             if self._protocol==2 and self._valid_review_scope(result,candidate):
                                 approved_scope=result;allow=True
-                            else:allow=result is True
+                            else:allow=not original and result is True
                         except Exception:reason='local_review_failed'
                         if allow and not current():allow=False;reason='owner_changed'
                     if allow:reason='native_before_write_gate'
@@ -336,7 +351,18 @@ class NativeFreefallWorker:
                             raise NativeUnavailable('native target review identity invalid')
                     elif latest!=approved:raise NativeUnavailable('native write gate frame mismatch')
                     allow=False;reason='owner_changed';proof_ns=0;owner_deadline=0
-                    if current():
+                    if original and current():
+                        # Actual native review witness, followed by the real
+                        # local owner confirmation. This is the existing
+                        # final owner aperture, not a task or model budget.
+                        reason='native_before_write_gate'
+                        try:
+                            proof_ns=approved_scope.confirm(latest[0]) if approved_scope is not None else 0
+                            if type(proof_ns) is int and latest[0]<=proof_ns<=time.monotonic_ns() and current():
+                                reason='owner_ack_denied';owner_deadline=time.monotonic_ns()+20_000_000
+                                allow=owner_confirm() is True and current() and time.monotonic_ns()<owner_deadline
+                        except Exception:allow=False
+                    elif not original and current():
                         reason='receipt_reserve_denied'
                         try:
                             finish=effect_gate.reserve()
@@ -359,7 +385,7 @@ class NativeFreefallWorker:
                                             allow=type(owner_deadline) is int and time.monotonic_ns()<owner_deadline
                         except Exception: allow=False
                     if not allow:
-                        holding.close()
+                        if holding is not None:holding.close()
                         if callable(finish):
                             commit,finish=finish,None;commit('not_sent')
                     # Mark this before the actual pipe write: an interrupted
@@ -371,8 +397,9 @@ class NativeFreefallWorker:
                     self._send(reply)
                 elif kind=='progress' and write_sent and state is None:
                     continue  # native write is live; no total action time cap
-                elif kind=='effect' and state is None and write_sent and callable(finish) and msg.get('state') in ('submitted','not_sent','unknown'):
-                    state=msg['state'];holding.close();commit,finish=finish,None;commit(state)
+                elif kind=='effect' and state is None and write_sent and (original or callable(finish)) and msg.get('state') in ('submitted','not_sent','unknown'):
+                    state=msg['state']
+                    if not original:holding.close();commit,finish=finish,None;commit(state)
                 elif kind=='submitted' and state=='submitted' and type(msg.get('after_pts_ns')) is int and frame.pts_ns<msg['after_pts_ns']<=time.monotonic_ns():
                     self._last_frame=None;return NativeEffect('submitted',msg['after_pts_ns'])
                 elif kind=='action_not_confirmed':
@@ -383,11 +410,12 @@ class NativeFreefallWorker:
                     return NativeEffect('not_sent',reason=reason,review_pts_ns=review_pts)
                 else: raise NativeUnavailable('native action protocol invalid')
         except Exception:
-            # Includes a failed original durable receipt commit after a native
-            # write: the intent remains and the root must never replay.
+            # After the actual native grant crossed the pipe, missing/foreign
+            # acknowledgement is unknown, never a known refusal or retry.
+            # In the legacy lane a failed durable commit is also unknown.
             return NativeEffect('unknown' if write_sent else 'not_sent',reason='native_channel_failed',review_pts_ns=review_pts)
         finally:
-            holding.close()
+            if holding is not None:holding.close()
             if callable(finish):
                 try:finish('unknown' if write_sent else 'not_sent')
                 except Exception:pass  # durable intent remains, never replay

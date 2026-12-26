@@ -36,6 +36,16 @@ class OriginalNativeRootProjection(unittest.TestCase):
         old=delegation.start(self.app,'fictional','fictional unrelated foreground')
         self.addCleanup(self.app._dsh_live_creator.close)
         with delegation._db(self.app) as (db,_,__):old_row=delegation._row(db)
+        def archive_snapshot():
+            with sqlite3.connect(self.app.path,timeout=0) as db:
+                names=[r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
+                return {n:db.execute('SELECT * FROM "'+n.replace('"','""')+'" ORDER BY rowid').fetchall()
+                        for n in names if n.startswith(('visual_','observed_')) or n=='dsh_delegation'}
+        old_archive=archive_snapshot();archive_lock=[None]
+        def unlock():
+            if archive_lock[0] is not None:
+                archive_lock[0].rollback();archive_lock[0].close();archive_lock[0]=None
+        self.addCleanup(unlock)
         if portal:
             from desktop.dsh_visual.test_original_portal_policy import construct,portal_peer
             from desktop.dsh_visual.test_registered_app import Info
@@ -107,17 +117,25 @@ class OriginalNativeRootProjection(unittest.TestCase):
             def bind(self,app,task,origin,stop,current):
                 case.assertTrue(delegation.current(app,task));case.assertTrue(task.native_only)
                 bindings.append((task.goal,origin[1].goal))
+                if portal and len(bindings)==1:
+                    # The accepted original physical actor must not touch the
+                    # old memory/task database once routing has occurred.
+                    db=sqlite3.connect(case.app.path,timeout=0,check_same_thread=False)
+                    archive_lock[0]=db;db.execute('BEGIN EXCLUSIVE')
+                    with case.assertRaises(sqlite3.OperationalError):
+                        with sqlite3.connect(case.app.path,timeout=0) as blocked:
+                            blocked.execute('SELECT name FROM sqlite_master').fetchall()
                 return Lease(task,origin,current)
         actual.provider=Provider()
         def build(app,**kw):
-            self.assertIs(app,self.app);cap._ask_factory=kw['ask_factory'];cap._configured=kw['configured'];cap._track_lease=True
+            self.assertIs(app,self.app);cap._ask_factory=kw['ask_factory'];cap._configured=kw['configured'];cap._track_lease=not portal
             if portal:cap._app_catalog_factory=kw['app_catalog_factory'];self.assertTrue(kw['original_portal_only'])
             cap._review=lambda a,t,c,p,current:(actions.append(c) is None and kw['review_action'](a,t,c,p,current))
             return cap
         with patch('desktop.dsh_visual.full_desktop.build_native_full_desktop',side_effect=build):
             visual=OfficialNativeDesktopCapability(self.app,actual,executable=self.root/'fictional-native-peer',sha256='x',
                 review_action=lambda app,t,c,p,current:h._independent_root.review_native_action(app,t,c,p,current),
-                owner_current=lambda:h._independent_root is None or h._independent_root._owner_current(),original_portal_only=portal,
+                owner_current=lambda:h._independent_root is None or (h._independent_root._portal_owner_current() if portal else h._independent_root._owner_current()),original_portal_only=portal,
                 authorize_app_launch=(lambda a,t,i,p:h._independent_root.authorize_native_app_launch(a,t,i,p)) if portal else None)
         self.addCleanup(visual.close);self.addCleanup(lambda:visual.join(5))
         self.assertTrue(h.bind_independent_root(m,authorized=lambda:True,authorize_dsh=lambda *_:True,share_recent=True,share_task=True,visual=visual))
@@ -135,7 +153,8 @@ class OriginalNativeRootProjection(unittest.TestCase):
             self.assertTrue(h.command(dict(kind='text',text=literal)))
             self.assertTrue(wait(lambda:h._local_reply is None and h.phase in ('done','error'),10))
             first=h._independent_root.work
-            self.assertEqual(first.status,'needs_user_verification',(h.detail,visual.setup_diagnostic(),cap.result_diagnostic()))
+            self.assertEqual(first.status,'completed' if portal else 'needs_user_verification',(h.detail,visual.setup_diagnostic(),cap.result_diagnostic()))
+            if portal:self.assertIsNotNone(archive_lock[0]);unlock()
             if portal:
                 self.assertEqual(info.calls,[([],None)])
                 self.assertEqual(cap.result_diagnostic()['submitted_route'],'registered_launch')
@@ -146,7 +165,7 @@ class OriginalNativeRootProjection(unittest.TestCase):
             self.assertTrue(h.command(dict(kind='text',text='scroll up')))
             self.assertTrue(wait(lambda:h._local_reply is None and h.phase in ('done','error'),10))
             second=h._independent_root.work
-            self.assertEqual(second.status,'needs_user_verification',(h.detail,visual.setup_diagnostic()))
+            self.assertEqual(second.status,'completed' if portal else 'needs_user_verification',(h.detail,visual.setup_diagnostic()))
             self.assertNotEqual(first.task.task_id,second.task.task_id)
             self.assertEqual(inputs[1][1],'scroll up')
             self.assertEqual(inputs[0][0],inputs[1][0])
@@ -157,9 +176,13 @@ class OriginalNativeRootProjection(unittest.TestCase):
         else:self.assertEqual(workers,[1]);self.assertEqual(consents,[1])
         self.assertEqual(len(actions),2)
         self.assertEqual(len(m.inputs),1);self.assertEqual(len(requests),1)
-        with delegation._db(self.app) as (db,_,__):
-            self.assertEqual(delegation._row(db),old_row)
-            self.assertEqual(db.execute("SELECT state FROM visual_input_receipt WHERE task_id IN (?,?) ORDER BY task_id",(first.task.task_id,second.task.task_id)).fetchall(),[('submitted',),('submitted',)])
+        if portal:
+            self.assertEqual(archive_snapshot(),old_archive)
+            self.assertIsNone(first.ticket);self.assertIsNone(second.ticket)
+        else:
+            with delegation._db(self.app) as (db,_,__):
+                self.assertEqual(delegation._row(db),old_row)
+                self.assertEqual(db.execute("SELECT state FROM visual_input_receipt WHERE task_id IN (?,?) ORDER BY task_id",(first.task.task_id,second.task.task_id)).fetchall(),[('submitted',),('submitted',)])
         self.assertTrue(delegation.current(self.app,old))
         self.assertGreaterEqual(len({e['data']['task_id'] for e in events if e.get('type')=='task.updated' and e['data'].get('state')=='done'}),2)
 
