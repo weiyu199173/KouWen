@@ -24,11 +24,11 @@ export class ScopedWindow {
   _expire() {
     if(this.request&&this.clock()>=this.request.until) this.retire();
   }
-  prepare(peer,code,pointer=false) {
+  prepare(peer,code,pointer=false,motion=false) {
     this._expire();
     if(this.busy||this.request&&this.request.phase!=='retired'
-       ||!senderName(peer)||typeof pointer!=='boolean'||typeof code!=='string'||!/^[0-9A-F]{6}$/.test(code)) return false;
-    this.request={peer,code,phase:'pending',pointer,until:this.clock()+seconds*1_000_000,captures:0,lastStart:0};
+       ||!senderName(peer)||typeof pointer!=='boolean'||typeof motion!=='boolean'||motion&&!pointer||typeof code!=='string'||!/^[0-9A-F]{6}$/.test(code)) return false;
+    this.request={peer,code,phase:'pending',pointer,motion,until:this.clock()+seconds*1_000_000,captures:0,lastStart:0};
     this.target=null;return true;
   }
   selection() {
@@ -68,6 +68,16 @@ export class ScopedWindow {
        ||x>=this.target.width||y>=this.target.height)return false;
     try {return probe(this.target,x,y)===true&&this.current();}
     catch {this.retire();return false;}
+  }
+  localPoint(peer,probe) {
+    if(this.request?.peer!==peer||this.request.motion!==true||!this.current())return [false,0,0];
+    try {
+      const point=probe(this.target);
+      if(!Array.isArray(point)||point.length!==2||!point.every(Number.isSafeInteger)
+         ||point[0]<0||point[1]<0||point[0]>=this.target.width||point[1]>=this.target.height
+         ||!this.current())return [false,0,0];
+      return [true,...point];
+    } catch {this.retire();return [false,0,0];}
   }
   async capture(peer,acquire) {
     if(this.request?.peer!==peer||this.busy||!this.current())throw Error('scope unavailable');

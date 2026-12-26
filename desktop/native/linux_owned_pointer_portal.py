@@ -72,6 +72,7 @@ class OwnedPointerPortal:
         self.peer=None
         self.lost=self.closed_seen=self.attempted=self.closed=False
         self.press_ack=self.release_ack=False
+        self.motion_attempted=self.motion_ack=False
         self.close_ack=False
 
     def _subscribe(self,sender,interface,member,path,arg,callback):
@@ -146,7 +147,8 @@ class OwnedPointerPortal:
     def ready(self):
         try:
             self._origin()
-            return not self.attempted and not self.closed and self.contract.report()["phase"]=="pointer_armed"
+            return (not self.attempted and not self.closed and self.contract.report()["phase"]=="pointer_armed"
+                    and (not getattr(self,"motion_attempted",False) or self.motion_ack))
         except Exception:return False
 
     def _button(self,pressed,*,cleanup=False):
@@ -155,6 +157,30 @@ class OwnedPointerPortal:
         self._call(_RD,"NotifyPointerButton",
                    GLib.Variant("(oa{sv}iu)",(self.contract._session,{},_LEFT,int(pressed))),
                    "()",cleanup=cleanup)
+
+    def move_once(self,delta,mark_started):
+        # Standard relative motion only (no stream or global coordinate).
+        # Motion is an independently journalled effect, never a click.
+        if (not getattr(self.source,"pointer_motion",False)
+                or getattr(self,"motion_attempted",False) or not self.ready()
+                or type(delta) is not tuple or len(delta)!=2
+                or any(type(n) is not int or abs(n)>4096 for n in delta)
+                or delta==(0,0)):return False
+        _,GLib=_gi()
+        def started():
+            if mark_started() is not True:return False
+            self.motion_attempted=True
+            return True
+        try:
+            self.source._call(self.peer,_PATH,_RD,"NotifyPointerMotion",
+                GLib.Variant("(oa{sv}dd)",(self.contract._session,{},float(delta[0]),float(delta[1]))),
+                "()",before_write=started)
+            self._origin()
+            self.motion_ack=True
+        except ProtocolRejected:
+            if not getattr(self,"motion_attempted",False):return False
+            raise
+        return True
 
     def click_once(self,mark_started):
         if not self.ready():return False

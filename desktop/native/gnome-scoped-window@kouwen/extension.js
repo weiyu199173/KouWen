@@ -17,6 +17,8 @@ const IFACE=`<node><interface name="${DEST}">
 <method name="GetVersion"><arg type="u" direction="out"/></method>
 <method name="Request"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
 <method name="RequestPointerCheck"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
+<method name="RequestPointerMotion"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
+<method name="PointerLocal"><arg type="b" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/></method>
 <method name="CheckPoint"><arg type="u" direction="in"/><arg type="u" direction="in"/><arg type="b" direction="out"/></method>
 <method name="State"><arg type="s" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/></method>
 <method name="Capture"><arg type="s" direction="out"/><arg type="t" direction="out"/><arg type="t" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/></method>
@@ -41,6 +43,15 @@ function sample() {
 
 // A one-shot local picking observation, not a pointer injector/target lock.
 // The standard RemoteDesktop button will still be a seat-global event.
+function selectedLocal(target) {
+  const [px,py,modifiers]=global.get_pointer();
+  if(modifiers!==0||!Number.isSafeInteger(px)||!Number.isSafeInteger(py))return null;
+  if(px<target.x||py<target.y||px>=target.x+target.width||py>=target.y+target.height)return null;
+  let actor=global.stage.get_actor_at_pos(Clutter.PickMode.ALL,px,py);
+  for(let n=0;actor&&n<32;n++,actor=actor.get_parent())
+    if(actor===target.actor)return [px-target.x,py-target.y];
+  return null;
+}
 function selectedPoint(target,x,y) {
   const [px,py,modifiers]=global.get_pointer();
   if(modifiers!==0||Math.abs(px-(target.x+x))>6||Math.abs(py-(target.y+y))>6)return false;
@@ -97,7 +108,7 @@ export default class KouWenScopedWindow extends Extension {
     const r=this.scope.request;
     const pending=r?.phase==='pending', active=r?.phase==='active';
     if(!active)this._unbindWindow();
-    this.hint.label.text=pending?`叩问${r.pointer?'自有窗口点位核对':'共享'}请求：${r.code}。核对本机提示后选择窗口。`:
+    this.hint.label.text=pending?`叩问${r.motion?'选窗内指针移动及点位核对（系统设备许可覆盖整桌面）':r.pointer?'自有窗口点位核对':'共享'}请求：${r.code}。核对本机提示后选择窗口。`:
       active?'正在共享一个窗口':this.scope.busy?'停止中，等待本次读取结束':'未共享';
     let title='当前窗口';
     try {title=this.selected?.window?.get_title()??title;} catch {}
@@ -135,12 +146,17 @@ export default class KouWenScopedWindow extends Extension {
       return GLib.SOURCE_CONTINUE;
     });
   }
-  GetVersion(){return 2;}
+  GetVersion(){return 3;}
   RequestAsync([code],invocation){this._request(code,invocation,false);}
   RequestPointerCheckAsync([code],invocation){this._request(code,invocation,true);}
-  _request(code,invocation,pointer){
+  RequestPointerMotionAsync([code],invocation){this._request(code,invocation,true,true);}
+  PointerLocalAsync(_,invocation){
+    const row=this.scope.localPoint(invocation.get_sender(),selectedLocal);
+    invocation.return_value(new GLib.Variant('(buu)',row));
+  }
+  _request(code,invocation,pointer,motion=false){
     const peer=invocation.get_sender();
-    const accepted=this.scope.prepare(peer,code,pointer);
+    const accepted=this.scope.prepare(peer,code,pointer,motion);
     if(accepted){this.selected=null;this._watch(peer);this._label();}
     invocation.return_value(new GLib.Variant('(b)',[accepted]));
   }

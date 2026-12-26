@@ -125,7 +125,7 @@ class GnomeScopedWindow:
         self.deadline,self.current=deadline,current
         self.thread=get_ident()
         self.conn=self.shell=self.window=self.target=self.peer=None
-        self.requested=self.retired=self.pointer_check=False
+        self.requested=self.retired=self.pointer_check=self.pointer_motion=False
         self.last=0
         Gio,_=_gi()
         cancellable=Gio.Cancellable.new()
@@ -143,7 +143,7 @@ class GnomeScopedWindow:
             self.shell=_ProcessPin(pid,shell=True)
             self._attest()
             version=self._call(self.peer,_PATH,_NAME,"GetVersion",None,"(u)").unpack()
-            if version not in ((1,),(2,)):raise ProtocolRejected("unsupported_helper")
+            if version not in ((1,),(2,),(3,)):raise ProtocolRejected("unsupported_helper")
             self.helper_version=version[0]
             self._attest()
         except Exception:
@@ -188,16 +188,19 @@ class GnomeScopedWindow:
                 or not self.shell.current()):
             self.retired=True;raise ProtocolRejected("shell_owner_changed")
 
-    def request(self,code,*,pointer_check=False):
+    def request(self,code,*,pointer_check=False,pointer_motion=False):
         _,GLib=_gi()
-        if (type(pointer_check) is not bool or pointer_check and self.helper_version!=2):raise ProtocolRejected("unsupported_point_check")
+        if (type(pointer_check) is not bool or type(pointer_motion) is not bool
+                or pointer_check and self.helper_version not in (2,3)
+                or pointer_motion and (not pointer_check or self.helper_version!=3)):
+            raise ProtocolRejected("unsupported_point_check")
         if self.requested or type(code) is not str or not re.fullmatch(r"[0-9A-F]{6}",code):
             raise ProtocolRejected("invalid_request")
         self._attest()
         self.requested=True  # a lost ACK cannot authorize a retry
-        result=self._call(self.peer,_PATH,_NAME,"RequestPointerCheck" if pointer_check else "Request",
+        result=self._call(self.peer,_PATH,_NAME,"RequestPointerMotion" if pointer_motion else "RequestPointerCheck" if pointer_check else "Request",
                           GLib.Variant("(s)",(code,)),"(b)").unpack()
-        self.pointer_check=pointer_check
+        self.pointer_check=pointer_check;self.pointer_motion=pointer_motion
         self._attest()
         if result!=(True,):self.retired=True;raise ProtocolRejected("helper_declined")
 
@@ -237,7 +240,7 @@ class GnomeScopedWindow:
             self.retired=True;raise
 
     def check_point(self,point):
-        if (not self.pointer_check or self.helper_version!=2 or type(point) is not tuple or len(point)!=2
+        if (not self.pointer_check or self.helper_version not in (2,3) or type(point) is not tuple or len(point)!=2
                 or any(type(n) is not int or n<0 for n in point)):return False
         try:
             target=self.surface()
@@ -247,6 +250,23 @@ class GnomeScopedWindow:
             return value==(True,) and self.surface()==target
         except Exception:
             self.retired=True;return False
+
+    def pointer_local(self):
+        # Only the user's explicit v3 scope; never global position or an
+        # unrelated window. The Shell rechecks actual same-actor picking.
+        if not getattr(self,"pointer_motion",False) or self.helper_version!=3:return None
+        try:
+            target=self.surface()
+            value=self._call(self.peer,_PATH,_NAME,"PointerLocal",None,"(buu)").unpack()
+            if self.surface()!=target:raise ProtocolRejected("scope_changed")
+            ok,x,y=value
+            if (ok is True and type(x) is int and type(y) is int
+                    and 0<=x<target.width and 0<=y<target.height):
+                return x,y
+            if value==(False,0,0):return None
+            raise ProtocolRejected("invalid_local_point")
+        except Exception:
+            self.retired=True;return None
 
     def ready(self,*_):return False
 

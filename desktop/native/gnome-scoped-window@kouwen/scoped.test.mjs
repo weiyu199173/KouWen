@@ -107,3 +107,22 @@ test('point checks require separate explicit pairing, selected peer and live exa
   assert.equal(s.checkPoint(':1.10',5,5,probe),false);
   assert.equal(picks,1);
 });
+
+test('explicit v3 pointer-motion consent exposes only same-window local position',()=>{
+  let now=1_000_000;
+  const t={window:{},actor:{},id:3,pid:42,display:1,x:10,y:20,width:80,height:60,scale:1};
+  let actual=t;
+  const s=new ScopedWindow(()=>now,()=>actual);
+  assert.equal(s.prepare(':1.9','AAAAAA',true),true);
+  assert.equal(s.approve(s.selection()),true);
+  assert.deepEqual(s.localPoint(':1.9',()=>[7,8]),[false,0,0]);
+  assert.equal(s.stop(':1.9'),true);
+  assert.equal(s.prepare(':1.9','BBBBBB',true,true),true);
+  assert.deepEqual(s.localPoint(':1.9',()=>[7,8]),[false,0,0]);
+  assert.equal(s.approve(s.selection()),true);
+  assert.deepEqual(s.localPoint(':1.10',()=>[7,8]),[false,0,0]);
+  assert.deepEqual(s.localPoint(':1.9',()=>[7,8]),[true,7,8]);
+  assert.deepEqual(s.localPoint(':1.9',()=>[80,8]),[false,0,0]);
+  actual={...t,x:11};assert.deepEqual(s.localPoint(':1.9',()=>[7,8]),[false,0,0]);
+  actual=t;assert.deepEqual(s.localPoint(':1.9',()=>[7,8]),[false,0,0]);
+});

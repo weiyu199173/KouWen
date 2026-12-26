@@ -1,7 +1,7 @@
 {
   "uuid": "gnome-scoped-window@kouwen",
   "name": "叩问 · 单窗口共享试验",
-  "description": "Explicit local approval of one foreground window for an in-memory read-only capture. No desktop capture or input.",
+  "description": "Explicit local approval of one foreground window for an in-memory read-only capture. Optional explicitly approved pointer position observation within that window. No desktop capture or input injection.",
   "shell-version": ["46"],
-  "version": 2
+  "version": 3
 }

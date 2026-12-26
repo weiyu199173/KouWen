@@ -111,7 +111,7 @@ def _trial():
             pin=_ProcessPin(child.pid)
             source=GnomeScopedWindow(address=os.environ["DBUS_SESSION_BUS_ADDRESS"],
                                      deadline=time.monotonic()+44,current=active)
-            if source.helper_version!=2:raise PermissionError("point check helper required")
+            if source.helper_version not in (2,3):raise PermissionError("point check helper required")
             portal=OwnedPointerPortal(source)
             print("请在系统原远程桌面弹窗只允许本次鼠标设备；不同意即取消。不会共享屏幕或键盘。",flush=True)
             portal.prepare()
