@@ -111,16 +111,19 @@ class _BoundFreefall:
             data=tempfile.TemporaryDirectory(prefix="ff-brain-",dir=lease.root)
             config=lease.original_config(data_dir=data.name,decider=self.link.decider)
             brain=FreefallOwnedBrain(config)
-            session=brain.new_session(lambda:lease.current() and current() is True)
+            ask=None
+            session=brain.new_session(lambda:lease.current() and current() is True,
+                feature_current=lambda event,metadata:ask is not None and ask.drawing_feature(event,metadata))
             from freefall.audio.utterance import clean_transcript
             partial=clean_transcript(self.origin[0].text) if self.origin[0].voice_partial else None
             with self.link._lock:
                 bound=_OwnedTaskSession(session,brain,lease,data,partial_text=partial)
                 self.owned=bound
                 if self.final_text is not None and not bound.correct(self.final_text):raise PermissionError('retired original task correction')
-            return FreefallDesktopAsk(bound,self.task,stop,current,
+            ask=FreefallDesktopAsk(bound,self.task,stop,current,
                 recipient_current=lease.recipient_current,confirm=self.link.confirm,on_event=self.link.on_event,
                 observe_only=self.origin[1].observe_only,existing_focus_only=self.origin[1].existing_focus_only)
+            return ask
         except BaseException:
             if session is not None:session.close()
             if brain is not None:brain.close()

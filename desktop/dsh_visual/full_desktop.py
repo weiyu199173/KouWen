@@ -457,6 +457,7 @@ class NativeDesktopCapability:
             # readback state. Old provider behavior is unchanged.
             from .freefall_brain_client import FreefallDesktopAsk
             original_brain=type(ask) is FreefallDesktopAsk
+            if original_brain:ask.attach_drawing(policy)
             last_model_stage=None
             after=0;previous=None;history=[];prior_pixels=None
             while current() and not withdrawn() and not policy.withdrawn():

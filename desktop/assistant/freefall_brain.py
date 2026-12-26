@@ -374,7 +374,7 @@ class FreefallSession:
 
     def command_result(self,cmd_id,state,*,at=None,error=None):
         self._live()
-        if cmd_id not in self._pending or state not in ('submitted','not_sent','unknown','noop','dry_run'):
+        if cmd_id not in self._pending or state not in ('submitted','not_sent','unknown','noop','dry_run','drawn'):
             raise FreefallUnavailable('foreign or duplicate Freefall command receipt')
         if state=='unknown':
             # Unknown physical effect is not a false "not sent" ACK.
@@ -384,13 +384,21 @@ class FreefallSession:
             parsed=parse_line(self._pending[cmd_id]['line'])
             if not isinstance(parsed,Command) or parsed.verb not in ('say','done','note','task','wait','inspect'):
                 raise FreefallUnavailable('original input command is not a noop')
+        if state=='drawn':
+            from freefall.commands import Command,parse_line
+            from freefall.draw import DRAW_VERBS
+            parsed=parse_line(self._pending[cmd_id]['line'])
+            if ('draw' not in self.capabilities or type(parsed) is not Command
+                    or parsed.verb not in DRAW_VERBS|{'point_at'} or not _number(at) or not 0<=at<=self._now()):
+                raise FreefallUnavailable('actual original overlay receipt required')
+            self._feature('draw.command',cmd_id)
         if state=='submitted' and (self.mode not in ('drive','background') or not _number(at) or not 0<=at<=self._now()):
             raise FreefallUnavailable('actual native post timestamp required')
         if state=='dry_run' and self.mode!='dry-run':raise FreefallUnavailable('not a dry-run command')
         if at is not None and (not _number(at) or not 0<=at<=self._now()):raise FreefallUnavailable('invalid result timestamp')
         row=dict(cmd_id=cmd_id,ok=state!='not_sent',at=self._now() if at is None else at)
         if state=='not_sent':row['error']=error if type(error) is str and 0<len(error)<=120 and all(c.isascii() and (c.isalnum() or c in ' _:-') for c in error) else 'refused by the app'
-        if state in ('noop','dry_run'):row['observed']={'via':'noop' if state=='noop' else 'dry-run'}
+        if state in ('noop','dry_run','drawn'):row['observed']={'via':{'noop':'noop','dry_run':'dry-run','drawn':'overlay'}[state]}
         self._send('computer.command.results',{'results':[row]});self._pending.pop(cmd_id)
         return True
 

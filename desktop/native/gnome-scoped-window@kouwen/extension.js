@@ -12,6 +12,7 @@ import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
 import * as Dialog from 'resource:///org/gnome/shell/ui/dialog.js';
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import { ScopedWindow, captureActor } from './scoped.mjs';
+import { ShellDrawing } from './freefall-drawing-shell.js';
 import { DesktopMaskScope, validDesktopConsent, desktopConsentText, protectedWindow, protectedRegisteredApp } from './desktop-policy.mjs';
 
 const DEST='org.kouwen.ScopedWindow1';
@@ -19,6 +20,11 @@ const PATH='/org/kouwen/ScopedWindow1';
 const IFACE=`<node><interface name="${DEST}">
 <method name="GetVersion"><arg type="u" direction="out"/></method>
 <method name="GetDesktopPolicyVersion"><arg type="u" direction="out"/></method>
+<method name="GetDrawingVersion"><arg type="u" direction="out"/></method>
+<method name="DesktopDrawBegin"><arg type="s" direction="in"/><arg type="t" direction="in"/><arg type="b" direction="out"/></method>
+<method name="DesktopDrawSubmit"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
+<method name="DesktopDrawFinish"><arg type="s" direction="in"/><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
+<signal name="DesktopDrawCleared"><arg type="s"/><arg type="as"/></signal>
 <method name="RequestDesktopPolicy"><arg type="s" direction="in"/><arg type="as" direction="in"/><arg type="b" direction="out"/></method>
 <method name="RequestDesktopPolicyV2"><arg type="s" direction="in"/><arg type="as" direction="in"/><arg type="s" direction="in"/><arg type="b" direction="in"/><arg type="b" direction="out"/></method>
 <method name="DesktopPolicyState"><arg type="s" direction="out"/></method>
@@ -78,10 +84,10 @@ export default class KouWenScopedWindow extends Extension {
     if(major!==46||!Meta.is_wayland_compositor())throw Error('unsupported GNOME');
     if(this.scope?.busy)throw Error('previous capture still ending');
     Gio._promisify(Shell.Screenshot,'composite_to_stream');
-    this.desktopConsent=null;
+    this.desktopConsent=null;this.drawing=null;
     this.scope=new ScopedWindow(()=>GLib.get_monotonic_time(),sample);
     this.desktop=new DesktopMaskScope(()=>GLib.get_monotonic_time(),()=>this._desktopSample(),()=>{
-      this.desktopAppPending=null;
+      this.desktopAppPending=null;this._dropDrawing();
       try{this.impl?.emit_signal('DesktopPolicyRevoked',new GLib.Variant('()',[]));}catch{}
       this._closeDesktopConsent();this._label();
     });
@@ -95,6 +101,9 @@ export default class KouWenScopedWindow extends Extension {
     this.approve.setSensitive(false);this.stopItem.setSensitive(false);
     this.panel.menu.addMenuItem(this.hint);this.panel.menu.addMenuItem(this.approve);
     this.panel.menu.addMenuItem(this.stopItem);
+    this.drawingClearItem=new PopupMenu.PopupMenuItem('清除 Freefall 标记');
+    this.drawingClearItem.visible=false;this.panel.menu.addMenuItem(this.drawingClearItem);
+    this.drawingClearItem.connect('activate',()=>this._clearDrawingUser());
     this.panel.menu.connect('open-state-changed',(_menu,open)=>{
       if(open)this.selected=this.scope.selection();this._label();
     });
@@ -127,6 +136,7 @@ export default class KouWenScopedWindow extends Extension {
   }
   _label() {
     if(!this.panel)return;
+    if(this.drawingClearItem)this.drawingClearItem.visible=Boolean(this.drawing?.layer?.store?.items?.length);
     if(this.desktop?.pending()||this.desktop?.active()){
       const pending=this.desktop.pending();this.hint.label.text=pending?`叩问电脑操作保护请求：${this.desktop.request.code}。核对本机提示。`:'叩问电脑操作保护已开启 · 可停止';
       this.approve.label.text=this.desktop.request.modal?'请在系统授权窗口确认':'允许本次桌面保护';this.approve.setSensitive(pending&&!this.desktop.request.modal);this.stopItem.setSensitive(true);this.panel.visible=true;return;
@@ -176,6 +186,7 @@ export default class KouWenScopedWindow extends Extension {
   // new metadata-only full-desktop protection (no second capture/input engine).
   GetVersion(){return 3;}
   GetDesktopPolicyVersion(){return 3;}
+  GetDrawingVersion(){return 1;}
   _desktopSample(){
     const overview=Main.overview.visible===true;
     if(Main.sessionMode.isLocked||Main.sessionMode.isGreeter||!Meta.is_wayland_compositor()||global.display.get_n_monitors()!==1
@@ -397,6 +408,57 @@ export default class KouWenScopedWindow extends Extension {
     }
     invocation.return_value(new GLib.Variant('(s)',[out]));
   }
+  _dropDrawing(){
+    const d=this.drawing;this.drawing=null;
+    if(d){try{d.layer.destroy();}catch{}}
+  }
+  _clearDrawingUser(){
+    const d=this.drawing;if(!d||!this.desktop.active()||this.desktop.request!==d.scope)return;
+    const ids=d.layer.store.items.map(i=>i.id).filter(id=>typeof id==='string');
+    d.layer.clear(false);
+    if(!d.layer.detached)try{Gio.DBus.session.emit_signal(d.peer,PATH,DEST,'DesktopDrawCleared',new GLib.Variant('(sas)',[d.token,ids]));}catch{}
+    this._label();
+  }
+  DesktopDrawBeginAsync([token,epoch],invocation){
+    const peer=invocation.get_sender(),state=this.desktop.state(peer);
+    let ok=false;
+    if(state.phase==='active'&&Number.isSafeInteger(Number(epoch))&&state.epoch===Number(epoch)&&typeof token==='string'&&/^[a-f0-9]{32}$/.test(token)){
+      // Existing authorization of the exact original peer and native lease.
+      // An old same-task or unrelated peer may never replace a live board.
+      if(!this.drawing||this.drawing.peer===peer&&this.drawing.layer.detached){
+        this._dropDrawing();
+        let layer;
+        try{
+          const scope=this.desktop.request;
+          layer=new ShellDrawing({parent:Main.uiGroup,modal:Main.layoutManager.modalDialogGroup,monitor:state.monitor,
+            readState:()=>this.desktop.request===scope?this.desktop.state(peer):null,
+            onEmpty:()=>this._label()});
+          if(layer.ready()&&this.desktop.request===scope&&this.desktop.active()){
+            this.drawing={peer,token,scope,layer};ok=true;
+          }else layer.destroy();
+        }catch{try{layer?.destroy();}catch{}}
+      }
+    }
+    invocation.return_value(new GLib.Variant('(b)',[ok]));
+  }
+  DesktopDrawSubmitAsync([encoded],invocation){
+    const d=this.drawing,peer=invocation.get_sender();
+    let replied=false;
+    const reply=ok=>{if(!replied){replied=true;invocation.return_value(new GLib.Variant('(b)',[ok===true]));this._label();}};
+    try{
+      if(!d||d.peer!==peer||d.scope!==this.desktop.request||!this.desktop.active()||typeof encoded!=='string'||encoded.length>65536)return reply(false);
+      const r=JSON.parse(encoded);
+      if(!r||Object.keys(r).sort().join(',')!=='args,epoch,shape,source,token,ttl'||r.token!==d.token||
+        !Number.isSafeInteger(r.epoch)||r.ttl!==null&&(!Number.isSafeInteger(r.ttl)||r.ttl<0))return reply(false);
+      d.layer.draw({shape:r.shape,args:r.args},r.source,r.epoch,r.ttl,reply);
+    }catch{reply(false);}
+  }
+  DesktopDrawFinishAsync([token,keep],invocation){
+    const d=this.drawing;
+    const ok=Boolean(d&&d.peer===invocation.get_sender()&&d.token===token&&d.scope===this.desktop.request&&typeof keep==='boolean');
+    if(ok){if(keep)d.layer.finish(true);else this._dropDrawing();this._label();}
+    invocation.return_value(new GLib.Variant('(b)',[ok]));
+  }
   DesktopPolicyStateAsync(_,invocation){const out=this.desktop.state(invocation.get_sender());invocation.return_value(new GLib.Variant('(s)',[JSON.stringify(out)]));}
   StopDesktopPolicyAsync(_,invocation){const known=this.desktop.stop(invocation.get_sender());if(known)this._unwatchDesktopGeometry();invocation.return_value(new GLib.Variant('(b)',[known]));}
 
@@ -436,7 +498,7 @@ export default class KouWenScopedWindow extends Extension {
     invocation.return_value(new GLib.Variant('(b)',[known]));
   }
   disable(){
-    this.scope?.retire();this.desktop?.retire();this._closeDesktopConsent();this._unwatchDesktopGeometry();this.selected=null;this._unbindWindow();
+    this.scope?.retire();this.desktop?.retire();this._dropDrawing();this._closeDesktopConsent();this._unwatchDesktopGeometry();this.selected=null;this._unbindWindow();
     if(this.desktopTimer)GLib.source_remove(this.desktopTimer);if(this.desktopWatch)Gio.bus_unwatch_name(this.desktopWatch);
     this.desktopTimer=this.desktopWatch=0;
     if(this.timer)GLib.source_remove(this.timer);

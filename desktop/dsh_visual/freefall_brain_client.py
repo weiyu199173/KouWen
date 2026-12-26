@@ -148,7 +148,7 @@ class FreefallDesktopAsk:
         self._seq=None;self._geometry=None;self._started=False;self._closed=False
         self._pending=None;self._effect=None;self._commands=deque();self._seen=set()
         self._tasks={};self._say='';self._terminal=False;self._resting=False
-        self._processed=0
+        self._processed=0;self._drawing=None
 
     def _live(self):
         return not self._closed and not self.stop.is_set() and _true(self.current)
@@ -158,6 +158,13 @@ class FreefallDesktopAsk:
             raise NativeUnavailable('original client clock unavailable')
         return (ns-self.origin_ns)/1e9
 
+    def attach_drawing(self,policy):
+        # Only the actual original native owner's same active GNOME peer may
+        # supply a renderer. Missing v7 support never advertises draw.
+        from .freefall_draw_adapter import GnomeFreefallDrawing
+        if self._drawing is None and self._live():self._drawing=GnomeFreefallDrawing.open(policy,self._live)
+    def drawing_feature(self,event,metadata):
+        return self._drawing is not None and self._drawing.feature_current(event,metadata) is True
     def request_stop(self,scope='user-input'):
         # Original v1 NACK is a Stop request, not physical-release evidence.
         # The original protocol client owns its thread-safe sticky one-shot
@@ -165,6 +172,8 @@ class FreefallDesktopAsk:
         if self._closed:return False
         try:return self.session.request_stop(scope=scope)
         except Exception:return False
+        finally:
+            if self._drawing is not None:self._drawing.close(keep=False)
 
     def native_observation(self,frame,post):
         # Called only inside the actual owning NativeDesktopCapability thread.
@@ -194,7 +203,8 @@ class FreefallDesktopAsk:
         if not self._started:
             if not self._live():raise NativeUnavailable('desktop scope withdrawn')
             created=self.session.start([dict(id=1,width_pt=geo[2],height_pt=geo[3],scale=w/geo[2],origin=[geo[0],geo[1]])],
-                mode=self.mode,drive_consent=self.mode=='drive')
+                mode=self.mode,drive_consent=self.mode=='drive',
+                capabilities=('draw',) if self._drawing is not None and self._drawing.available() else ())
             # Explicit locally approved actual hosted recipients; never
             # silently inherit the old DSH visual provider's disclosure.
             if not self._live() or not _true(lambda:self._recipient_current(created,self._live)):
@@ -270,6 +280,18 @@ class FreefallDesktopAsk:
         if type(parsed['args']) is not dict:
             self._reject(cmd_id,'bad_command',witness);return None
         verb=parsed['verb']
+        from freefall.draw import DRAW_VERBS
+        if verb in DRAW_VERBS|{'point_at'}:
+            if self._drawing is None or 'draw' not in self.session.capabilities:
+                self._reject(cmd_id,'draw_unavailable',witness);return None
+            # Use the exact original Command and current protected frame. The
+            # actual same peer must paint before original via=overlay ACK.
+            original=self.session.parse_line(line,old.width,old.height)
+            if self._drawing.command(cmd_id,original,old,witness):
+                try:self.session.command_result(cmd_id,'drawn',at=self._ts(time.monotonic_ns()))
+                finally:self._drawing.drawn_sent()
+            else:self._reject(cmd_id,'draw_unavailable',witness)
+            return None
         if verb in _NOOP:
             self.session.command_result(cmd_id,'noop',at=self._ts(time.monotonic_ns()))
             return None
@@ -329,6 +351,11 @@ class FreefallDesktopAsk:
         choices=facts.get('available_apps',())
         until=time.monotonic()+_CAPTURE_INTERVAL
         while self._live():
+            if self._drawing is not None and 'draw' in self.session.capabilities:
+                event=self._drawing.event()
+                if event is not None:
+                    try:self.session.send_native_feature('draw.event',event)
+                    finally:self._drawing.event_sent()
             while self._commands:
                 d=self._next_command(fresh,previous,choices)
                 if d is not None:return d
@@ -359,6 +386,7 @@ class FreefallDesktopAsk:
             elif kind=='computer.label.updated':
                 self._resting=p.get('label') in ('Listening','Paused','Idle')
             elif kind in ('ink.draw','say','say.partial'):
+                if kind=='ink.draw' and self._drawing is not None:self._drawing.ink(p,fresh)
                 if kind=='say' and type(p.get('text')) is str:self._say=p['text']
                 # Only existing local presentation sink receives the ORIGINAL
                 # event shape; no invented drawing grammar or input authority.
@@ -382,6 +410,8 @@ class FreefallDesktopAsk:
                     self.session.command_result(self._pending[0],'not_sent',at=self._ts(time.monotonic_ns()),error='stale_target')
                 self.session.stop(scope='user-input')
         finally:
+            if self._drawing is not None:
+                self._drawing.close(keep=native_known is True and self._terminal and not self.stop.is_set())
             self._closed=True
             self._frames.clear(); self._frame_bytes=0
             self._commands.clear(); self._pending=self._effect=self._new=None
