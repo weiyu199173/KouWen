@@ -160,6 +160,7 @@ class CompanionHost(Host):
         with self.lock:
             owner=self._independent_root
             if owner is not None and owner.schedule is not None:owner.schedule.refresh_locked()
+            memory_view=owner.memory.refresh_locked() if owner is not None else None
         state=super().snapshot(native=native)
         with self.lock:
             root=self._appearance_data_root if not self._closing else None
@@ -179,6 +180,7 @@ class CompanionHost(Host):
                     "connected":not self._closing and self.dsh.available(),
                     "voiceAvailable":voice_view is not None and voice_view["available"]}
                 if self._independent_root is not None:
+                    self._independent_root.memory.guard_snapshot_locked(state,memory_view)
                     state["officialOrdinaryInput"]["available"]=self._independent_root.can_accept()
                     state["officialOrdinaryInput"]["connected"]=self._independent_root.available()
                     state["independentRoot"]=True

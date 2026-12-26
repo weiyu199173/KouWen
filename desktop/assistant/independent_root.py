@@ -76,6 +76,8 @@ class IndependentRootOwner:
         self._last_voice=None
         self._closed=False
         self.schedule=None
+        from .root_memory import RootMemory
+        self.memory=RootMemory(self)
 
     def _owner_current(self):
         h=self.host
@@ -429,6 +431,17 @@ class IndependentRootOwner:
                             h.phase="done";h.detail=proposal.message
                             h._reply_source="local_chat" if proposal.kind=="reply" else "local_clarification"
                             self._last_reply=(job.turn.id,proposal.kind,proposal.message,h._reply_source)
+                            return
+                        from .root_memory import KINDS as MEMORY_KINDS
+                        if proposal.kind in MEMORY_KINDS:
+                            result=self.memory.finish_locked(job,proposal)
+                            h.phase="error" if result.status=="error" else "done"
+                            h.detail=result.message
+                            h._reply_source=("local_validation_rejection" if result.status=="error" else
+                                             "local_clarification" if result.status=="clarify" else "local_chat")
+                            if result.status!="error":
+                                self._last_reply=(job.turn.id,result.status,result.message,h._reply_source)
+                            self.memory.publish_locked(job,result)
                             return
                         if proposal.kind in ("schedule","stop_schedule") and self.schedule is not None:
                             message=self.schedule.finish_locked(job,proposal,schedule_approval)
