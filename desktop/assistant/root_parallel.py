@@ -1,9 +1,10 @@
 """One independent Root, separately owned original official background jobs.
 
-The primary foreground delegation and physical lease remain untouched. Each
-additional explicitly independent DSH objective receives the original SQLite
-profile's exact backend-only task, its own authenticated transport, history
-observation and native Stop veto. No second scheduler or Agent engine.
+The primary foreground delegation and physical lease remain untouched. Every
+explicitly admitted modern DSH objective receives an exact transport correlation
+entry in the original profile, and its own authenticated official Session.
+History records observed replies; it is not the business execution authority.
+No second scheduler or Agent engine.
 """
 from dataclasses import dataclass,field,replace
 import sqlite3
@@ -36,6 +37,8 @@ class RootParallel:
         from .official_ordinary_link import OfficialOrdinaryLink
         h=self.root.host
         return not self.closed and type(h.dsh) is OfficialOrdinaryLink and h._dsh_text_only and h.dsh.parallel_available()
+    def official_projection_available(self):
+        return self.available()
     def _context_current(self,lane):
         r=self.root
         try:
@@ -83,22 +86,12 @@ class RootParallel:
         r=self.root;h=r.host
         if not self.available() or not r._current_locked(job) or proposal.origin is not job.intent or proposal.kind not in ("independent","delegate") or r.authorize_dsh(job.intent,proposal) is not True:return False
         if not proposal.goal or len(proposal.goal)>2000:return False
-        # Only an actually requested new objective while the old one is
-        # running, or when an owned parallel job is selected. Never silently
-        # create a successor for an unknown or amended original task.
-        fence=r._physical_fence()
-        if fence is False:return False
+        # The first and every subsequent independent official DSH objective
+        # use the same authenticated lane. The legacy physical/foreground slot
+        # does not approve these Sessions or own their application state.
         if job.detached_backend is not None:
             if not r._active_ordinary() or proposal.kind!="independent":return False
-        elif not self.lanes:
-            # Migration was never permission to restore prior work. After a
-            # restart an explicitly new ordinary objective can use a fresh
-            # lane if the original historical physical fence still exists.
-            try:
-                with delegation._db(r.profile) as (db,_,__):
-                    if fence is None or not backend_registry.is_many(db):return False
-            except (OSError,ValueError,sqlite3.Error):return False
-        return self._start_authorized(job,proposal,fence,lambda:r._current_locked(job))
+        return self._start_authorized(job,proposal,lambda:r._current_locked(job))
 
     def start_during_visual(self,job,proposal,w,current):
         # The original foreground task keeps its native authority. A new
@@ -112,9 +105,7 @@ class RootParallel:
                 or job.voice.text!=job.intent.text or proposal.origin is not job.intent
                 or proposal.kind!="independent" or not proposal.goal or len(proposal.goal)>2000
                 or r.authorize_dsh(job.intent,proposal) is not True):return False
-        fence=r._physical_fence()
-        if fence is not None:return False
-        return self._start_authorized(job,proposal,fence,current)
+        return self._start_authorized(job,proposal,current)
 
     def advance_dialogue_epoch(self,old,new):
         # Only a caller's exact already-committed local append may advance
@@ -132,17 +123,15 @@ class RootParallel:
             return True
         except (OSError,ValueError,sqlite3.Error):return False
 
-    def _start_authorized(self,job,proposal,fence,current):
+    def _start_authorized(self,job,proposal,current):
         r=self.root;h=r.host
         if current() is not True:return False
-        if any(l.status in ("unknown","stopped") and proposal.goal.strip() in (l.task.goal.strip(),l.task.original_goal.strip()) for l in self.lanes.values()):return False
-        if task_history.retired_visual_goal(r.profile,r.project,proposal.goal,job.intent.text):return False
         link=h.dsh.parallel_link(h.lock)
         if link is None:return False
         try:
             task=backend_registry.start(r.profile,r.project,proposal.goal,source="voice" if job.voice else "text",
                 root_request_id=job.intent.request_id,expected_stamp=job.stamp,expected_chat_epoch=job.epoch,
-                physical_fence=fence,current=current,can_tick=self._tick)
+                physical_fence=None,current=current,can_tick=self._tick,official_projection=True)
             self.number+=1;name="p"+str(self.number)
             lane=_Lane(name,task,link,(r.profile,r.path,r.project,job.stamp),job.epoch,secrets.token_hex(12),None,job.voice)
             self.lanes[name]=lane
@@ -150,7 +139,7 @@ class RootParallel:
             lane.ticket=self._new_ticket(lane)
             if lane.ticket is None or not link.bind_history_observation(lane.owner,task,lane.request,lane.ticket):raise ValueError("parallel history not current")
             from .independent_root import RootDispatch
-            dispatch=RootDispatch(r,job,proposal,True,True,fence)
+            dispatch=RootDispatch(r,job,proposal,True,True,None)
             self._spawn(lane,dispatch)
             return True
         except (OSError,ValueError,sqlite3.Error,RuntimeError):
@@ -181,11 +170,14 @@ class RootParallel:
             if not current():return
             if (type(answer) is str and answer.strip() and l.receipt is not None and l.events[-1:]==["text_formed"]):
                 l.events.append("reply")
-                if self._persist(l):
-                    l.status="completed"
-                    fact=l.link._navigation_completion
-                    l.title=fact[1] if fact and fact[0] is l.receipt else None
-                    return
+                self._persist(l)
+                # The authenticated original terminal answer is completion
+                # evidence; a local history write is not another approval.
+                # Navigation itself still requires the exact persisted receipt.
+                l.status="completed"
+                fact=l.link._navigation_completion
+                l.title=fact[1] if fact and fact[0] is l.receipt else None
+                return
             l.events[-1:]=["failed"] if l.events[-1:]==["reply"] else l.events[-1:]+["failed"]
             self._persist(l);l.status="unknown";l.revoked=True;l.link.close();delegation.close_owned(self.root.profile,l.task)
     def stop_lane(self,l):
@@ -215,7 +207,7 @@ class RootParallel:
         from .root_intent import RootProposal
         intro=replace(job,previous=l.task)
         p=RootProposal(job.intent,kind,goal=proposal.goal)
-        d=RootDispatch(r,intro,p,False,True,r._physical_fence())
+        d=RootDispatch(r,intro,p,False,True,None)
         if l.status=="completed":
             if kind!="continue" or not delegation.text_allow_followup(r.profile,l.task,expected_chat_epoch=job.epoch):return False
             l.voice=job.voice;l.request=secrets.token_hex(12)

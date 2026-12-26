@@ -85,39 +85,49 @@ def _same_unsettled_goal(db,project,text):
     return False
 
 
-def start(app,project,text,*,source,root_request_id,expected_stamp,expected_chat_epoch,physical_fence,current,can_tick):
+def start(app,project,text,*,source,root_request_id,expected_stamp,expected_chat_epoch,physical_fence,current,can_tick,official_projection=False):
     """A distinct already-authorized top-level text task on the original profile.
 
     `current` is the existing trusted Root input/proposal owner; `can_tick` is
     original Host task liveness for this exact registry entry. This does not
     select a model, grant tools or create an official Session. No automatic
-    restoration or replay of an earlier task/request is offered.
+    restoration or replay of an earlier task/request is offered. Modern
+    official_projection is only the authenticated DSH lane correlation: no
+    foreground visual state or previously worded business objective is its
+    admission authority. The official engine owns those Sessions and tools.
     """
     delegation._validate(project,text,source)
     if (type(root_request_id) is not str or not re.fullmatch(r"[0-9a-f]{24,64}",root_request_id)
             or type(expected_chat_epoch) is not int or not callable(current) or not callable(can_tick)
+            or type(official_projection) is not bool or official_projection and physical_fence is not None
             or physical_fence is not None and (type(physical_fence) is not tuple or len(physical_fence)!=4)
             or current() is not True):raise ValueError("exact authorized new backend objective required")
-    with delegation._db(app) as (db,path,identity):
-        if task_history.visual_fence_in(app,db,project)!=physical_fence:raise ValueError("visual scope changed")
-        physical_row=delegation._row(db) if physical_fence is not None else None
-        if physical_row is not None and text.strip() in (physical_row[3].strip(),physical_row[6].strip()):raise ValueError("unknown physical goal cannot be replayed")
-        physical=delegation._from_row(physical_row,path,identity,paused=True)
-    if physical is not None and not delegation.retire_physical_unknown(app,physical):raise ValueError("old visual veto unknown")
+    physical=None
+    if not official_projection:
+        with delegation._db(app) as (db,path,identity):
+            if task_history.visual_fence_in(app,db,project)!=physical_fence:raise ValueError("visual scope changed")
+            physical_row=delegation._row(db) if physical_fence is not None else None
+            if physical_row is not None and text.strip() in (physical_row[3].strip(),physical_row[6].strip()):raise ValueError("unknown physical goal cannot be replayed")
+            physical=delegation._from_row(physical_row,path,identity,paused=True)
+        if physical is not None and not delegation.retire_physical_unknown(app,physical):raise ValueError("old visual veto unknown")
+    else:
+        # Observe the selected profile identity only. No visual state is read
+        # as a business gate, and no historical input/effect marker is retired.
+        with delegation._db(app) as (db,path,identity):pass
     owner=host_life.Owner(path,secrets.token_hex(16),can_tick,backend=True,many=True)
     task=None
     try:
         with delegation._db(app,write=True) as (db,path,identity):
             if (current() is not True or delegation._project_stamp(db,project)!=expected_stamp
                     or db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()!=(expected_chat_epoch,)
-                    or task_history.visual_fence_in(app,db,project)!=physical_fence
+                    or not official_projection and task_history.visual_fence_in(app,db,project)!=physical_fence
                     or physical is not None and not delegation._marked(physical,"stop")):
                 raise ValueError("new backend authority changed")
             if physical_fence is not None:
                 row=delegation._row(db)
                 if not row or text.strip() in (row[3].strip(),row[6].strip()):raise ValueError("unknown physical goal cannot be replayed")
             _prepare(db)
-            if _same_unsettled_goal(db,project,text) or task_history._retired_visual_goal_in(db,project,text,text):
+            if not official_projection and (_same_unsettled_goal(db,project,text) or task_history._retired_visual_goal_in(db,project,text,text)):
                 raise ValueError("existing same or unknown retired goal not settled")
             if db.execute("SELECT 1 FROM dsh_backend_delegation WHERE root_request_id=?",(root_request_id,)).fetchone():
                 raise ValueError("root request already consumed")
