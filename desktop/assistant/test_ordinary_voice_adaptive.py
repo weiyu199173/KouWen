@@ -57,17 +57,36 @@ class AdaptiveOrdinary(NativeClickActualHost):
         self.settled(1)
         self.assertEqual(len(self.uploads),2)
 
-    def test_independent_dialogue_can_reopen_after_exact_old_lease_retired(self):
+    def test_independent_task_stop_keeps_authorized_mic_only_new_utterance_can_enter(self):
         self.open_noisy(20)
         self.driver.utterance(3000,voiced=10,quiet=38);self.settled(1)
         old=self.c._receipt
         self.assertIsNotNone(old)
-        rev=self.c.capture_view()["captureRevision"]
+        v=self.c.capture_view();source=self.c._source
         self.c.task_stopped(confirmed=False,preserve_dialogue=True)
-        self.assertTrue(self.c.join(2));self.assertFalse(old.current())
-        self.assertFalse(self.c.native_open_action()(rev))
-        self.assertTrue(self.c.capture_view()["captureOpenAllowed"])
-        self.open_noisy(20);self.driver.utterance(3000,voiced=10,quiet=38);self.settled(2)
+        self.assertFalse(old.current());self.assertIs(self.c._source,source)
+        self.assertTrue(self.c.capture_view()["active"])
+        self.assertEqual(self.c.capture_view()["captureRevision"],v["captureRevision"])
+        self.assertFalse(self.c.native_open_action()(v["captureRevision"])) # already open
+        # Real fresh ordered utterance through same Capture/source, new epoch.
+        self.driver.utterance(3000,voiced=10,quiet=38);self.settled(2)
+        self.assertEqual(len(self.uploads),2);self.assertFalse(old.current())
+        self.assertGreater(self.uploads[1]["epoch"],self.uploads[0]["epoch"])
+        self.assertEqual(self.driver.device.names().count("open"),1)
+        self.assertTrue(self.c.request_capture(False,self.c.capture_view()["captureRevision"]))
+        self.assertTrue(self.c.join(2));self.assertTrue(source.release_known)
+        self.assertEqual(self.driver.device.names().count("close"),1)
+
+    def test_independent_task_stop_cancels_only_inflight_old_asr_not_native_lease(self):
+        import threading
+        self.open_noisy(20);self.hold=threading.Event()
+        self.driver.utterance(3000,voiced=10,quiet=38)
+        self.assertTrue(wait(lambda:len(self.uploads)==1))
+        self.c.task_stopped(confirmed=False,preserve_dialogue=True)
+        self.hold.set()
+        self.assertTrue(wait(lambda:not self.c._source.diagnostic_view()["decodeActive"]))
+        self.assertEqual(self.tasks,[])
+        self.assertTrue(self.c.capture_view()["active"]);self.assertEqual(self.driver.device.names().count("open"),1)
+        self.hold=None
+        self.driver.utterance(3000,voiced=10,quiet=38);self.settled(1)
         self.assertEqual(len(self.uploads),2)
-        self.assertFalse(old.current())
-        self.assertEqual(self.driver.device.names().count("open"),2)

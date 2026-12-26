@@ -337,12 +337,34 @@ class OrdinaryVoiceController:
             _remove_owned(gp,gi);_remove_owned(sp,si)
 
     def task_stopped(self,task=None,confirmed=True,*,preserve_dialogue=False):
-        # No auto-resurrection of a possibly stopped turn. A new explicit
-        # mic gesture is needed. Only the trusted independent root caller
-        # can retain the separate dialogue capability after unknown DSH Stop;
-        # its old lease, receipt and work authority still retire.
+        # Original task Stop and explicit mic-off are independent. The
+        # trusted independent RootOwner may keep only its already-authorized
+        # live capture, never the old task's input, receipt or effect lease.
         with self._lock:
-            source,lease=self._source,self._lease;self._receipt=None
+            source,lease=self._source,self._lease
+            self._receipt=None;self._claimed=False
+            keep=(preserve_dialogue is True and not self._closed and source is not None and
+                  lease is not None and not lease.is_set())
+            old_sockets=(self._listener,self._peer)
+        if keep and self._pair_current():
+            token=source._token
+            if token is not None and source.attend(token):
+                # Attention epoch has advanced: any old queued/decoding or
+                # not yet admitted utterance is retired. Close only the
+                # captured old transport, not a successor's new channel.
+                for sock in old_sockets:
+                    if sock is not None:
+                        try:sock.shutdown(socket.SHUT_RDWR)
+                        except OSError:pass
+                        sock.close()
+                with self._lock:
+                    if self._source is source and self._lease is lease and not lease.is_set():
+                        self._speech_progress="listening";self._speech_issue=None;self._wire_stage=None
+                        return
+        # Older/unknown owner, source teardown or ordinary legacy Stop:
+        # revoke the exact lease as before; no silent reopen.
+        with self._lock:
+            if self._source is not source or self._lease is not lease:return
             if confirmed is not True and preserve_dialogue is not True:self._closed=True
         if lease is not None:lease.revoke(self._owner)
         self._close_transport()

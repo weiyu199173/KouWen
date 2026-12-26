@@ -15,7 +15,7 @@ from .official_schedule_authority import OfficialScheduleAuthority,_utc
 from .official_schedule_port import OfficialScheduleOwnerPort
 from .root_intent import RootProposal
 from .session import _append_recent_turn
-from . import delegation,dsh_project
+from . import delegation,dsh_project,schedule_plan as rules
 
 
 def system_zone():
@@ -33,6 +33,8 @@ class _Approval:
     proposal:RootProposal
     session_id:str
     expires_ms:int
+    allow_restart:bool=False
+    plan_json:str|None=field(default=None,repr=False)
 
 
 class RootSchedule:
@@ -45,7 +47,14 @@ class RootSchedule:
             current=root._owner_current,verify_result=lambda *_:False)
         self.port=port_factory(ordinary,self.authority,root,self.host.lock)
 
-    def start(self):return self.port.start()
+    def start(self):
+        if not self.port.start():return False
+        candidates=self.authority.restoration_candidates(self.root)
+        for permit,id,stored in candidates:
+            p=json.loads(permit.request_json)
+            self._plans.append((p["title"],permit));self._brief_ids[permit.scope]=secrets.token_hex(12)
+            if hasattr(self.port,"queue_restore"):self.port.queue_restore(permit,id,stored)
+        return True
 
     def clock(self):
         if not self.root._owner_current() or not (self.port.available() or self._plans):return None
@@ -54,27 +63,47 @@ class RootSchedule:
     def _cheap_current(self,job):
         h=self.host
         return (self.root.active is job and h._local_reply is job.turn and not job.turn.revoked
-                and self.root._previous() is job.previous and h._dsh_unknown_stop is None and self.root._owner_current())
+                and self.root._previous() is job.previous and self.root._owner_current())
 
     def review(self,job,p):
         # Called outside the original Host lock; native UI responds on its
         # owner thread, so Stop or profile replacement can still intervene.
         if (type(p) is not RootProposal or p.origin is not job.intent or p.kind!="schedule" or
                 not self.root._current(job) or not self.port.available()):return None
+        plan=None
+        if p.schedule_timing is not None:
+            try:
+                timing=json.loads(p.schedule_timing);choice=json.loads(p.schedule_target)
+                selected=None
+                if choice["kind"]=="session":
+                    matches=[self.authority.selected_session(self.root,q) for title,q in self._plans if title==choice["title"]]
+                    matches={s for s in matches if s is not None}
+                    if len(matches)!=1:return None
+                    selected=matches.pop()
+                plan={"title":p.title,"prompt":p.goal,"timing":timing,"target":rules.official_target(choice,selected)}
+            except (ValueError,TypeError,KeyError,OSError):return None
         with self.host.lock:
-            if not self.root._current_locked(job) or self.host._dsh_unknown_stop is not None:return None
+            if not self.root._current_locked(job):return None
             self._review_job=job
             self.host.phase="awaiting_approval"
             self.host.detail="已理解这项长期任务，请确认执行时间和授权截止。"
-        try:expires=self.present(p,lambda:self.root._current(job) and self.port.available())
+        try:answer=self.present(p,lambda:self.root._current(job) and self.port.available())
         except Exception:return None
         finally:
             with self.host.lock:
                 if self._review_job is job:self._review_job=None
-        if type(expires) is not int or not _utc(p.at)<expires<2**53:return None
+        restart=False
+        if plan is None:
+            expires=answer
+            if type(expires) is not int or not _utc(p.at)<expires<2**53:return None
+        else:
+            if not rules.exact(answer,("expiresMs","allowRestart")) or type(answer["allowRestart"]) is not bool:return None
+            expires=answer["expiresMs"];restart=answer["allowRestart"]
+            if type(expires) is not int or not time.time()*1000<expires<2**53:return None
         with self.host.lock:
             if not self.root._current_locked(job) or not self.port.available():return None
-            a=_Approval(job,p,"session-"+secrets.token_hex(16),expires)
+            a=_Approval(job,p,"session-"+secrets.token_hex(16),expires,restart,
+                        json.dumps(plan,ensure_ascii=False,separators=(",",":")) if plan is not None else None)
             self.approval=a
             return a
 
@@ -93,7 +122,8 @@ class RootSchedule:
     def _authorize(self,who,task,a,raw,expires,restart):
         if (who is not self.root or type(a) is not _Approval or self.approval is not a
                 or not self._cheap_current(a.job) or task.goal!=a.proposal.goal or
-                expires!=a.expires_ms or restart is not False):return False
+                expires!=a.expires_ms or restart is not a.allow_restart):return False
+        if a.plan_json is not None:return json.loads(raw)==json.loads(a.plan_json)
         expected={"title":a.proposal.title,"prompt":a.proposal.goal,
                   "timing":{"kind":"at","at":a.proposal.at},
                   "target":{"kind":"session","sessionId":a.session_id}}
@@ -121,11 +151,13 @@ class RootSchedule:
                 return None
             if job.voice is not None and not job.voice.claim():return None
             try:
+                approved=json.loads(a.plan_json) if a.plan_json is not None else None
                 permit=self.authority.prepare_independent(self.root,project=self.root.project,
                     source="voice" if job.voice is not None else "text",stamp=job.stamp,
                     previous=job.previous,epoch=job.epoch,session_id=a.session_id,title=p.title,
                     prompt=p.goal,at=p.at,expires_ms=a.expires_ms,approval=a,
-                    root_current=lambda:self._cheap_current(job))
+                    root_current=lambda:self._cheap_current(job),timing=approved["timing"] if approved else None,
+                    target=approved["target"] if approved else None,allow_restart=a.allow_restart)
             finally:self.approval=None
             if permit is None:return None
             self._plans.append((p.title,permit));self._brief_ids[permit.scope]=secrets.token_hex(12)
@@ -171,6 +203,9 @@ class RootSchedule:
             live=self.authority.local_status(self.root,permit)
             if live=="delivered" and previous!="长期任务已送达官方会话，结果待核对。":
                 message="长期任务已送达官方会话，结果待核对。"
+                self._feedback=(id,permit,message,"observe")
+            elif live=="active" and previous=="长期任务已送达官方会话，结果待核对。":
+                message="官方长期任务本轮已结束，后续仍由官方计划调度。"
                 self._feedback=(id,permit,message,"observe")
             elif live=="settled":
                 message="官方长期任务本轮已结束，实际结果仍待核对。";self._feedback=None

@@ -2,6 +2,7 @@
 // No timer, recurring evaluator, second scheduler, prompt retry or private
 // data store here. Dedicated preset remains closed without its live owner.
 import {startScheduleOwnerCarrier} from './owner-carrier.mjs'
+import {createModernScheduleRuntime} from './official-runtime.mjs'
 export const name='kouwen-dot-schedule'
 export const inject=['agentPresets','agents','sessionController','workspaceRegistry','schedule']
 export const PRESET='kouwen-dot-scheduled'
@@ -94,11 +95,13 @@ function ownsRunning(b){
 // This class is private in-process plumbing for a verified original RootOwner
 // connection. No Remote methods, renderer route or model-supplied authority.
 export function createOfficialScheduleBridge(ctx,{owner,workspace,ownerCurrent,takeCreate,bindCreated,markUnknown,
-  consumeDelivery,deliveryCurrent,settle,revoke,authorizeTool}={}){
+  consumeDelivery,deliveryCurrent,settle,revoke,authorizeTool,restoreCreated,abandon,verifyCurrent}={}){
   if(!owner||typeof workspace!=='string'||![ownerCurrent,takeCreate,bindCreated,markUnknown,consumeDelivery,deliveryCurrent,settle,revoke].every(f=>typeof f==='function'))return null
   const s=ctx.get('schedule'),controller=ctx.get('sessionController'),registry=ctx.get('agentPresets'),agents=ctx.get('agents'),workspaces=ctx.get('workspaceRegistry')
   if(!s||![s.create,s.view,s.history,s.edit].every(f=>typeof f==='function')||typeof controller?.create!=='function'||
     typeof controller?.resolveAgent!=='function'||typeof registry?.presetForSession!=='function'||typeof agents?.get!=='function'||typeof workspaces?.create!=='function')return null
+  const modern=createModernScheduleRuntime(ctx,{owner,workspace,ownerCurrent,takeCreate,bindCreated,markUnknown,
+    restoreCreated,consumeDelivery,deliveryCurrent,settle,abandon,revoke,authorizeTool,verifyCurrent})
   let closed=false
   const bindings=new Map()
   const live=b=>!closed&&b.stopped===false&&bindings.get(b.sessionId)===b&&currentService(ctx,s)&&yes(ownerCurrent,owner,b.permit)&&
@@ -219,9 +222,16 @@ export function createOfficialScheduleBridge(ctx,{owner,workspace,ownerCurrent,t
       return Object.freeze({status:'paused_future_only',currentStopRequested:currentStopped,goalVerified:false})
     }catch{return unknown()}
   }
-  return Object.freeze({create,admit,currentStep,event,stop,close(who){
+  return Object.freeze({
+    create:(who,g,signal)=>g?.version===2?modern.create(who,g,signal):create(who,g,signal),
+    restore:(who,g,signal)=>modern.restore(who,g,signal),
+    admit:p=>modern.handles(p)?modern.admit(p):admit(p),
+    currentStep:p=>modern.handles(p)?modern.currentStep(p):currentStep(p),
+    event:async(session,e)=>{await modern.event(session,e);await event(session,e)},
+    stop:(who,permit,signal)=>permit?.version===2?modern.stop(who,permit,signal):stop(who,permit,signal),
+    close(who){
     if(who!==owner)return false
-    closed=true
+    modern.close(who);closed=true
     for(const b of bindings.values()){
       b.stopped=true
       try{cancelOwn(b)}catch{}

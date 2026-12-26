@@ -1,10 +1,10 @@
 {
   "name":"@kouwen/dsh-dot-schedule",
-  "version":"0.1.0-preview.1",
+  "version":"0.1.0-preview.2",
   "type":"module",
   "license":"MIT",
   "engines":{"dsh":"0.4.0-alpha.2"},
   "exports":{".":"./index.mjs","./guard":"./guard.mjs","./cordis.patch.yml":"./cordis.patch.yml"},
-  "files":["index.mjs","guard.mjs","owner-carrier.mjs","cordis.patch.yml","README.md","LICENSE"],
+  "files":["index.mjs","official-runtime.mjs","guard.mjs","owner-carrier.mjs","cordis.patch.yml","README.md","LICENSE"],
   "dsh":{"bundle":{"patch":"./cordis.patch.yml","platforms":["linux"]}}
 }
