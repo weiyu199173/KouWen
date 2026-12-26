@@ -1589,8 +1589,10 @@ test('real ordinary typed completion displays literal answer and tiny X without 
   assert.equal(first.children[0].children[0].textContent,'');
   assert.equal(first.children[0].children[1].textContent,'正在准备答复…');
   f.observe(plainOfficialState(['accepted','handoff','sdk_received','model_step','text_formed','reply']));
-  for(let i=0;i<15&&!parent.children.some(c=>c.dataset.fixed==='true');i++)f.step(800);
+  // A real current terminal is not queued behind its own obsolete
+  // preparation bubble or an eight-second display clock.
   const completed=parent.children.find(c=>c.dataset.fixed==='true');assert.ok(completed);
+  assert.equal(parent.children.length,1);
   assert.ok(parent.children.length<=3);
   assert.equal(completed.children[0].children[0].textContent,'');
   assert.equal(completed.children[0].children[1].textContent,'事件视界是连光也无法从内部逃脱的边界。');
@@ -1623,6 +1625,33 @@ test('real final after first poll is one fixed content bubble, without source wr
   assert.equal($('panel').hidden,true);assert.equal(f.commands.length,0);
   assert.doesNotMatch(bubbleText(parent.children[0]),/DSH|核对|建议|SDK/);
   f.step(20000);assert.equal(parent.children.length,1);
+});
+test('actual original joint text terminal appears before memory ready with no stale progress or unsafe suffix',()=>{
+  const f=fixture(),{$}=f,parent=$('task-briefs'),j={phase:'text',reason:null,textAvailable:false,voiceAvailable:false,voiceState:'waiting_voice'};
+  const waiting={...plainOfficialState(['accepted']),officialTextPreview:{available:false},officialJointPreview:j,
+    officialJointMemory:{state:'waiting_owner',available:false}};
+  f.observe(waiting);assert.equal(parent.children.length,1);
+  const complete={...plainOfficialState(['accepted','handoff','sdk_received','model_step','text_formed','reply'],
+    '这是一条可显示的虚构回答。其后参考 https://example.invalid/fictional'),officialTextPreview:{available:false},
+    officialJointPreview:j,officialJointMemory:{state:'ready_remember',available:true}};
+  f.observe(complete);assert.equal(parent.children.length,1);assert.equal(parent.children[0].dataset.fixed,'true');
+  assert.equal(parent.children[0].children[0].children[1].textContent,'这是一条可显示的虚构回答。');
+  assert.doesNotMatch(bubbleText(parent.children[0]),/已收到你的问题|https|example/);
+  assert.equal(f.commands.length,0);
+  f.observe(complete);assert.equal(parent.children.length,1);
+  parent.children[0].children[1].onclick({isTrusted:true});f.observe(complete);
+  assert.equal(parent.children.length,0);assert.equal(f.commands.length,0);
+});
+test('actual idle joint dock has a real status before any click, and disconnect removes standby claim',()=>{
+  const f=fixture(),{$}=f;
+  const s={phase:'idle',taskId:null,dshTask:null,receiptCurrent:false,dshTextOnly:true,dshTextReceiver:'deepseek',
+    officialWorkbench:{available:true},officialTextPreview:{available:true},
+    officialJointPreview:{phase:'text',reason:null,textAvailable:true,voiceAvailable:false,voiceState:'waiting_text'},
+    officialJointMemory:{state:'waiting_owner',available:false},voice:{available:false,active:false,stage:'off'}};
+  f.observe(s);assert.equal($('pet-quickbar').dataset.open,'false');
+  assert.equal(f.doc.body.dataset.plainVoiceStatus,'true');assert.equal($('small-label').textContent,'待命');
+  f.api.forgetObservation();assert.equal($('small-label').textContent,'连接待确认');
+  assert.equal(f.commands.length,0);
 });
 test('real content bubble is exact-current only; private result and stale receipt never leak',()=>{
   const f=fixture(),{$}=f,parent=$('task-briefs');
@@ -1987,7 +2016,8 @@ test('unopened real official voice keeps dock clear, then shows two icon strip w
   ready.voice={available:true,active:false,stage:'off',captureRevision:1,hint:'尚未开麦。',captureOpenAllowed:true,captureOpenReason:'ready'};
   f.observe(ready);
   for(const id of ['pet-keyboard','voice','pet-tasks','stop'])assert.equal($(id).hidden,true,id);
-  assert.equal($('pet-quickbar').dataset.open,'false');assert.equal(f.doc.body.dataset.plainVoiceStatus,'false');
+  assert.equal($('pet-quickbar').dataset.open,'false');assert.equal(f.doc.body.dataset.plainVoiceStatus,'true');
+  assert.equal($('small-label').textContent,'待命');
   f.click('summon');assert.equal($('pet-keyboard').hidden,false);assert.equal($('pet-keyboard').disabled,true);
   assert.equal($('voice').hidden,false);assert.equal($('voice').disabled,false);
   assert.equal($('pet-tasks').hidden,true);assert.equal($('stop').hidden,true);
@@ -2016,7 +2046,8 @@ test('official expired voice displays a closed input not a false clickable micro
   assert.equal($('pet-keyboard').disabled,true);
   assert.equal($('small-label').textContent,'语音许可已结束');assert.equal(f.doc.body.dataset.plainVoiceStatus,'true');
   f.click('voice');f.click('pet-keyboard');assert.equal(f.commands.length,0);
-  f.click('summon');assert.equal(f.doc.body.dataset.plainVoiceStatus,'false');
+  f.click('summon');assert.equal(f.doc.body.dataset.plainVoiceStatus,'true');
+  assert.equal($('small-label').textContent,'语音许可已结束');
 });
 test('official direct voice opening immediately shows pending and waits for actual listening',async()=>{
   const {createOrbMotionProjection}=await import('../experiments/orb-motion-contract.mjs');

@@ -226,7 +226,7 @@
   // those controls keep their read-only/presentation contract.
   const split=!!document.querySelector?.('#pet-shortcuts');
   let petView='detail', shortcuts=false, stopVisible=false;
-  let plainRealMode=false, plainVoiceMode=false, plainTerminalReply=false, plainTextView=null, officialTextPreview=null;
+  let plainRealMode=false, plainVoiceMode=false, plainTerminalReply=false, plainTextView=null, officialTextPreview=null, hostObservationCurrent=false;
   let jointPreview=null, officialVoiceGate=null, officialMicOpening=null, officialMicUnconfirmed=null, officialMicHint='';
   let jointMemory=null, memoryAttempt=null;
   const memorySpent=new Set();
@@ -927,7 +927,7 @@
   }
   function hostObservation(snapshot){
     if(!briefModel)return;
-    nextBriefMeasure=null;
+    nextBriefMeasure=null;hostObservationCurrent=true;
     const nextHistory=window.XukongTaskBriefing.historyFact(snapshot.dshTaskHistory);
     if(persistedHistory?.scope!==nextHistory?.scope||!nextHistory)
       clearHistoryPage(!persistedHistory&&!historyPage&&!historyRequest?historyNote:'');
@@ -982,6 +982,7 @@
     drawDockVoice();
   }
   function forgetObservation(){
+    hostObservationCurrent=false;
     if(orbMotionEnabled){orbMotionSnapshot=null;publishOrbMotion();}
     sdkDetailSeen=sdkDetailStopVeto=null;paintSdkProgress(null);
     continuousCue='';continuousStandby=false;localRecognition=false;naturalRecognition=false;localCaption='';
@@ -1158,8 +1159,14 @@
     const official=plainRealMode&&(plainVoiceMode||jointPreview!==null||officialTextPreview!==null);
     const phaseStep={thinking:nativeTextFact?.events?.at(-1)?.stage==='model_step'?'思考中':'等待答复',acting:'执行中',awaiting_approval:'等你授权',stopping:'停止中',paused:'停止待核实',error:'未完成'}[phase];
     const actualVoiceStep=attention?dockVoice?.chip:info?.chip;
-    const compactStep=pending?'关麦待确认':officialMicOpening?'正在开麦':
-      phaseStep||(!plainTerminalReply&&!['未开麦','本次已答复','本机待命','本次语音已结束'].includes(actualVoiceStep)?actualVoiceStep:null)||inputHint()||(shortcuts&&phase==='idle'?'待命':'');
+    const idleLabel=phase==='idle'&&taskId===null&&!dshTask?
+      jointPreview?.reason==='expired'?'本轮许可已结束':
+      jointPreview?.phase==='closed'?'本轮已结束':
+      plainVoiceMode&&['expired','withdrawn','unavailable','unknown'].includes(officialVoiceGate)?
+        captureReasonText[officialVoiceGate]:'待命':'';
+    const compactStep=official&&!hostObservationCurrent?'连接待确认':
+      pending?'关麦待确认':officialMicOpening?'正在开麦':
+      phaseStep||(!plainTerminalReply&&!['未开麦','本次已答复','本机待命','本次语音已结束'].includes(actualVoiceStep)?actualVoiceStep:null)||inputHint()||idleLabel;
     const step=official?compactStep:(pending?'关麦待确认':plainTerminalReply?'':actualVoiceStep);
     document.body.dataset.plainVoiceStatus=String(official&&Boolean(step)&&
       !['未开麦','本次已答复','本机待命','本次语音已结束'].includes(step));

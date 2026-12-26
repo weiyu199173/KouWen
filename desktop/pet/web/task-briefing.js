@@ -478,8 +478,17 @@
     return raw.trim();
   }
   function plainRealResultPreview(s,f=textFact(s)){
-    const raw=plainRealReplyText(s,f);
-    if(!safeNaturalNoticeText(raw))return '';
+    let raw=plainRealReplyText(s,f);
+    if(!safeNaturalNoticeText(raw)){
+      // A later reference or other private/unsafe suffix must not hide an
+      // earlier complete safe literal answer. Never display a partial URL,
+      // credential or arbitrary later fragment selected out of context.
+      const end=raw.search(/[。！？\r\n]|[.!?](?=\s|$)/u);
+      if(end<0)return '';
+      const prefix=raw.slice(0,end+1);
+      if(!safeNaturalNoticeText(prefix))return '';
+      raw=prefix;
+    }
     // Literal, bounded current-window text only. Remove superficial bold
     // markup so this is a conversational bubble, not a rendered document.
     const body=raw.replace(/\*\*([^*\r\n]{1,120})\*\*/gu,'$1').replace(/\s+/gu,' ').trim();
@@ -677,6 +686,14 @@
         for(const item of facts){
           const key=keyOf(item);
           if(!records.has(key))records.set(key,{...item,key,ordinal:order,closed:false,left:ttl});
+        }
+        if(fact.plainText===true&&fact.fixed&&['text-reply','text-failed'].includes(fact.status)){
+          // The same exact ordinary turn has really settled. Its own
+          // superseded provisional cards no longer occupy the geometric
+          // track or present "received" instead of the result. Do not
+          // evict another task's notices or a fixed result.
+          for(const r of records.values())if(r.plainText===true&&!r.fixed&&groupOf(r)===group&&r.eventSeq<fact.eventSeq)
+            r.closed=true;
         }
         fill();return true;
       }
