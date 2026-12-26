@@ -28,6 +28,7 @@ from desktop.assistant.hermes_gateway import (
 )
 from desktop.assistant.session import (
     RECENT_DIALOGUE_COMMAND, RESULT_LOOKUP_COMMANDS, UnsafeProfileLink, UnsafeProfilePermission,
+    is_memory_source_query,
 )
 from desktop.assistant.hermes_text_fixture import HermesTextFixture, DESTINATION as HERMES_FIXTURE_DESTINATION
 from desktop.assistant.external_text_policy import MockTextPreview, SessionTextConsent, TextMode
@@ -1774,6 +1775,8 @@ class Host:
             ("已配置本机对话；能否回答以本次模型响应为准。"
              if self.assistant.local_model is not None else "未配置自由对话模型；查看最近对话、记忆和提醒不需要模型。"),
         ]
+        if not self._dsh_text_only:
+            lines.append("「查看记忆」核对编号后，可用「查看第1条记忆来源」查看已有本机来源和记录时间；旧资料可能未知。")
         lines.append("可用「排队算 3+4」「紧急排队算 5+6」「查看计算队列」「审阅下一项计算」或「清空计算队列」。排队不等于批准。")
         if self.hermes is not None:
             lines.append("用「Hermes 问题」发送本条文字到已配置的智能体，或用「邪月 问题」请求版本分析。服务可能使用外部模型、工具并保存记录。")
@@ -2753,7 +2756,8 @@ class Host:
             progress_lookup = visual_progress.is_query(cmd)
             progress_edit = visual_progress.is_mutation(s)
             query_project, selection = self.dsh_project, self._visual_selection
-            scoped_lookup = result_lookup or monitor_lookup or observation is not None or progress_lookup or progress_edit
+            scoped_lookup = (result_lookup or monitor_lookup or observation is not None or progress_lookup or progress_edit
+                             or is_memory_source_query(cmd))
             query_profile = self.assistant if scoped_lookup else None
             query_path = query_profile.path if isinstance(query_profile, Assistant) else None
             observation_target = None
