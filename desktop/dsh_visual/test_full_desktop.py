@@ -187,6 +187,83 @@ class NativeDesktopTest(unittest.TestCase):
         self.assertFalse(_new_idle_event(before,same));self.assertTrue(_new_idle_event(before,new))
         self.assertFalse(_new_idle_event(None,new))
 
+    def _fresh_review_fixture(self, *, obstacle):
+        cap,_,_,policy,calls,actions=self.construct()
+        decisions=[];prompts=[];events=[]
+        def ask_factory(app,task,stop,current):
+            def ask(png,facts,history):
+                self.assertTrue(current());prompts.append((facts['ordinal'],history))
+                # New model decision after an explicitly refused operation.
+                # It is deliberately a DIFFERENT target and never old replay.
+                if len(prompts)==1:choice='click 25 20'
+                elif len(prompts)==2:choice='click 30 25'
+                else:return DesktopDecision('done','verified','','new observation verified')
+                decisions.append(choice);return DesktopDecision('action','none',choice)
+            return ask
+        cap._ask_factory=ask_factory
+        if obstacle=='policy_epoch':
+            from .desktop_policy import GnomeDesktopProtection
+            p=object.__new__(GnomeDesktopProtection)
+            p._stopped=threading.Event();p._review_reason='none'
+            epoch=[1,time.monotonic_ns()]
+            def sample():return DesktopPolicySample(epoch[0],time.monotonic_ns(),epoch[1],(0,0,50,40),((0,0,5,5),),2,False,(5,5,45,35))
+            p.sample=sample;policy.sample=sample;policy.admit=p.admit
+            if hasattr(p,'review_reason'):policy.review_reason=p.review_reason
+            def progress(stage):
+                events.append(stage)
+                if stage=='reviewing' and events.count(stage)==1:
+                    epoch[:]=[2,time.monotonic_ns()]
+                return True
+        elif obstacle in ('native_frame','repeat_native'):
+            # Actual original pipe client sees a native exact pre-write refusal
+            # AFTER a positive local target review; no write_gate or ledger
+            # request. Peer verifies next observe is newer than rejected review.
+            peer=self.root/'fictional-native-peer'
+            script=PEER.replace('UNKNOWN','False').replace('n=0;color=20','refused=0;barrier=0;n=0;color=20')
+            script=script.replace("elif kind=='observe':frame('observation',q)","elif kind=='observe':\n  assert q['after_min_pts_ns']>=barrier;frame('observation',q)")
+            condition='True' if obstacle=='repeat_native' else 'refused==0'
+            script=script.replace("  emit(dict(kind='write_gate',pts_ns=pts,ordinal=ordinal,**base));ack=receive()",f"  if {condition}:\n   refused+=1;barrier=pts;emit(dict(kind='action_not_confirmed',**base));continue\n  emit(dict(kind='write_gate',pts_ns=pts,ordinal=ordinal,**base));ack=receive()")
+            peer.write_text(script);digest=hashlib.sha256(peer.read_bytes()).hexdigest()
+            cap._factory=lambda:NativeFreefallWorker(peer,digest)
+            def progress(stage):events.append(stage);return True
+        else:
+            # A genuine root owner gate rejects; no re-ask or physical write.
+            cap._review=lambda *a:False
+            def progress(stage):events.append(stage);return True
+        task=delegation.start(self.app,'fictional','fictional revised observation')
+        r=cap.run(self.app,task,threading.Event(),progress=progress)
+        with sqlite3.connect(self.app.path) as db:
+            rows=db.execute("SELECT state FROM visual_input_receipt WHERE task_id=? ORDER BY step",(task.task_id,)).fetchall()
+        return r,prompts,decisions,rows,cap.setup_diagnostic(),events
+    def test_actual_policy_epoch_refusal_discards_old_decision_and_observes_again(self):
+        r,prompts,decisions,rows,diag,events=self._fresh_review_fixture(obstacle='policy_epoch')
+        self.assertEqual(r.receipts,('not_sent','submitted'))
+        self.assertEqual(r.status,'needs_user_verification')
+        self.assertEqual([x[0] for x in prompts],[1,3,5])
+        self.assertEqual(prompts[1][1],());self.assertEqual(prompts[2][1],({'state':'submitted','command':'click 30 25'},))
+        self.assertEqual(rows,[('submitted',)]);self.assertEqual(decisions,['click 25 20','click 30 25'])
+        self.assertTrue(r.task_released and r.permission_retained and r.readback_changed and r.model_done)
+    def test_native_pre_write_refusal_requires_new_frame_and_distinct_proposal(self):
+        r,prompts,decisions,rows,diag,events=self._fresh_review_fixture(obstacle='native_frame')
+        self.assertEqual(r.receipts,('not_sent','submitted'))
+        self.assertEqual([x[0] for x in prompts],[1,3,5])
+        self.assertEqual(rows,[('submitted',)]);self.assertEqual(prompts[1][1],())
+        self.assertEqual(decisions,['click 25 20','click 30 25'])
+    def test_same_pre_write_obstacle_stops_without_input_or_third_model_call(self):
+        r,prompts,decisions,rows,diag,events=self._fresh_review_fixture(obstacle='repeat_native')
+        self.assertEqual(r.receipts,('not_sent','not_sent'));self.assertEqual(r.status,'stale_review')
+        self.assertEqual(len(prompts),2);self.assertEqual(rows,[])
+        self.assertTrue(r.task_released and r.permission_retained and not r.uncertain_input)
+        self.assertEqual(r.admission_reason,'native_before_write_gate')
+        self.assertEqual(diag,{'stage':'action_not_sent','reason':'native_before_write_gate','protocol':1})
+    def test_root_review_denial_never_reobserves_or_exposes_target(self):
+        r,prompts,decisions,rows,diag,events=self._fresh_review_fixture(obstacle='root')
+        self.assertEqual(r.receipts,('not_sent',));self.assertEqual(r.status,'stale_review')
+        self.assertEqual(len(prompts),1);self.assertEqual(rows,[])
+        self.assertEqual(r.admission_reason,'root_review_denied')
+        self.assertEqual(diag['reason'],'root_review_denied')
+        self.assertNotIn('click',str(diag));self.assertNotIn('fictional',str(diag))
+
     def test_real_protection_epoch_and_mask_refuse_stale_or_protected_point(self):
         p=FixturePolicy();pre=p.sample();f=NativeFrame(17,1,pre.sampled_ns+1,(0,0,50,40),50,40,bytes([222,33,44])*2000);post=DesktopPolicySample(1,f.pts_ns+1,p.start,pre.monitor,pre.masks,pre.focus,pre.focus_masked,pre.focus_rect)
         png=protect_frame(f,pre,post);self.assertIsNotNone(png)
