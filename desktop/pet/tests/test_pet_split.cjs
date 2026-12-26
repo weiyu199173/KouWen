@@ -2308,3 +2308,26 @@ test('independent root selected-window code is visible and native result require
  assert.equal(f.commands.length,0);
  card.children[1].onclick({isTrusted:true});assert.equal(f.commands.length,0);
 })
+
+test('ordinary own native microphone specifies scope and only one trusted click opens native, never HTTP',()=>{
+  const f=fixture(),{$}=f,posted=[];
+  f.window.webkit={messageHandlers:{xukongVoiceClick:{postMessage:p=>posted.push(JSON.parse(p))}}};
+  const v={available:true,active:false,stage:'off',captureRevision:1,hint:'麦克风已关闭。',
+    captureOpenAllowed:true,captureOpenReason:'ready',nativeClickToAuthorize:true,scopeHint:'点击开启；完整语段发至官方语音服务，可能计费及留存。关麦撤销。'};
+  f.observe({phase:'idle',voice:v,officialOrdinaryInput:{available:true,connected:true,voiceAvailable:true}});
+  f.click('summon');
+  assert.equal($('voice').hidden,false);assert.match($('voice').attrs.title,/完整语段/);
+  assert.match($('voice').attrs['aria-label'],/关麦撤销/);assert.equal(f.commands.length,0);
+  $('voice').onclick({isTrusted:false,detail:1,pointerType:'mouse',pointerId:1,clientX:20,clientY:20});
+  $('voice').onclick({isTrusted:true,detail:1,pointerType:'mouse',pointerId:1,clientX:20,clientY:20});
+  assert.equal(posted.length,0);
+  $('voice').listeners.pointerdown({isTrusted:true,button:0,isPrimary:true,pointerId:1});
+  $('voice').onclick({isTrusted:true,detail:1,pointerType:'mouse',pointerId:1,clientX:20,clientY:20});
+  assert.deepEqual(posted,[[1,1,'pointer',20,20]]);assert.equal(f.commands.length,0);
+  f.window.__kwNativeMicAck(1,1,true);
+  f.observe({phase:'idle',voice:{...v,active:true,stage:'instruction',captureRevision:2,hint:'正在聆听。',captureOpenAllowed:false},
+    officialOrdinaryInput:{available:true,connected:true,voiceAvailable:true}});
+  f.click('voice');
+  assert.deepEqual({...f.commands[0].detail},{kind:'voice_capture',enabled:false,captureRevision:2});
+  assert.equal(posted.length,1);
+});

@@ -274,8 +274,10 @@ def validated_linux_layout(message,placement):
         if (not isinstance(obj,dict) or type(obj.get('placement')) is not int
                 or obj.pop('placement')!=placement):return None
         orb=obj.pop('orb',None)
+        mic=obj.pop('mic',None) # optional exact index of the existing voice hit region
         data=validated_layout(json.dumps(obj))
         if data is None or not isinstance(orb,list) or len(orb)!=4 or not data[2]:return None
+        if mic is not None and (type(mic) is not int or not 0<mic<len(data[2])):return None
         if any(type(v) not in (int,float) or not math.isfinite(v) for v in orb):return None
         l,t,r,b=orb
         if tuple(orb)!=data[2][0][:4] or not(0<=l<r<=data[0] and 0<=t<b<=data[1]):return None
@@ -321,8 +323,10 @@ assert LAYOUT_BODY.count(_LAYOUT_ROW)==1
 _LINUX_LAYOUT_START='    scheduled = false;'
 assert LAYOUT_BODY.count(_LINUX_LAYOUT_START)==1
 _LINUX_LAYOUT=LAYOUT_BODY.replace(_LINUX_LAYOUT_START,_LINUX_LAYOUT_START+'\n    syncOrbPin();').replace(_LAYOUT_ROW,r"""const q=document.getElementById('summon')?.getBoundingClientRect();
+    const v=document.getElementById('voice'),b=v&&!v.hidden&&!v.closest('[hidden]')?v.getBoundingClientRect():null;
+    const vi=b?areas.findIndex(a=>a[0]===Math.max(0,b.left)&&a[1]===Math.max(0,b.top)&&a[2]===Math.min(w,b.right)&&a[3]===Math.min(h,b.bottom)):-1;
     const row=JSON.stringify({w,h,scale:visualViewport?.scale ?? 1,areas,focus,placement,
-      orb:q?[q.left,q.top,q.right,q.bottom]:null});""")
+      orb:q?[q.left,q.top,q.right,q.bottom]:null,mic:vi>0?vi:null});""")
 
 # A left click is still the original summon control. Only a deliberate drag
 # moves our own window. Native GDK pointer coordinates are sampled only on
@@ -503,7 +507,8 @@ def bind_voice_lifecycle(core, window, view, load_started):
     unmap and does not silently reopen or extend listening.
     """
     continuous=getattr(core,"_continuous_voice",None)
-    if getattr(core,"voice",None) is None and continuous is None:return None
+    ordinary=getattr(core,"_ordinary_voice",None)
+    if getattr(core,"voice",None) is None and continuous is None and ordinary is None:return None
     first_load=True
 
     def mute(*_):
@@ -519,7 +524,8 @@ def bind_voice_lifecycle(core, window, view, load_started):
             # A trusted isolated continuous fixture has not opened anything
             # on its first document load. All later loads revoke it, and a
             # first load with a requested capture revokes as usual.
-            if first_load and continuous is not None and not continuous.view()['requested']:
+            if first_load and ((continuous is not None and not continuous.view()['requested'])
+                               or (ordinary is not None and not ordinary.capture_view()['active'])):
                 first_load=False;return
             first_load=False
             mute()
@@ -582,7 +588,22 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen,*,gdk_region=None):
     view.connect('permission-request',lambda v,request:(request.deny(),True)[1])
     view.connect('run-file-chooser',lambda v,r:(r.cancel(),True)[1])
     context.connect('download-started',lambda ctx,d:d.cancel())
-    mute_voice=bind_voice_lifecycle(getattr(server,"core",None),window,view,Web.LoadEvent.STARTED)
+    core=getattr(server,"core",None)
+    mute_voice=bind_voice_lifecycle(core,window,view,Web.LoadEvent.STARTED)
+    ordinary=getattr(core,"_ordinary_voice",None)
+    get_native_open=getattr(ordinary,"native_open_action",None)
+    native_open=get_native_open() if callable(get_native_open) else None
+    mic_gate=None;mic_area=None
+    if native_open is not None:
+        from .ordinary_mic_click import NativeMicClick
+        mic_gate=NativeMicClick(native_open)
+        def retire_mic(*_):
+            mic_gate.retire()
+            return False
+        window.connect('unmap-event',retire_mic)
+        view.connect('load-changed',lambda *_:mic_gate.retire(document=True))
+        view.connect('load-failed',retire_mic)
+        view.connect('web-process-terminated',retire_mic)
     if risk_qa is not None:risk_qa.bind(server,window,view,GLib)
     shape=InputShape(disp.get_name());xid=None;drag=None;layout_ready=False;regions=();focus_regions=();failure=[]
     position=PlacementEpoch();orb_box=None;desired_center=None;desired_work=work_tuple(work);revealed=False
@@ -758,7 +779,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen,*,gdk_region=None):
             apply_frame(frame)
         finally:advancing=False
     def layout(manager,result):
-        nonlocal layout_ready,regions,focus_regions,orb_box,desired_center,desired_work,layout_frames,startup_stage,last_areas,pin_verified,drag,settle,pending_move,retained_orb,verified_scale,layout_probe_attempts
+        nonlocal layout_ready,regions,focus_regions,orb_box,desired_center,desired_work,layout_frames,startup_stage,last_areas,pin_verified,drag,settle,pending_move,retained_orb,verified_scale,layout_probe_attempts,mic_area
         if failure or not xid or not local_page(view.get_uri(),server.origin):return
         message=result.get_js_value().to_string()
         layout_frames=min(999,layout_frames+1)
@@ -769,6 +790,8 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen,*,gdk_region=None):
         parsed=validated_linux_layout(message,position.number);a=view.get_allocation()
         if parsed is None or abs(a.width-parsed[0][0])>1 or abs(a.height-parsed[0][1])>1:
             startup_stage='invalid_layout' if parsed is None else 'allocation_mismatch'
+            mic_area=None
+            if mic_gate is not None:mic_gate.retire()
             retained_orb=False;regions=focus_regions=();layout_ready=False;pin_verified=False
             if not set_shape():return
             drag=None;settle=False;schedule_layout_recovery();return
@@ -834,6 +857,9 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen,*,gdk_region=None):
                 elif origin is not None:position.frame=_observed_frame(origin,box,expected)
         startup_stage='layout_current' if pin_verified else 'pin_mismatch'
         regions=data[2];focus_regions=tuple(regions[i] for i in focus)
+        next_mic=regions[raw['mic']] if type(raw.get('mic')) is int else None
+        if next_mic!=mic_area and mic_gate is not None:mic_gate.retire()
+        mic_area=next_mic
         verified_scale=current_scale()
         if failure:return
         if revealed and not set_shape(regions,verified_scale):return
@@ -888,7 +914,36 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen,*,gdk_region=None):
         if revealed:advance_motion()
         return False
     window.connect('configure-event',configured)
-    for handler,callback in [('xukongOverlayLayout',layout),('xukongPetMove',move)]:
+    def mic_current():
+        return (mic_gate is not None and not failure and revealed and layout_ready and pin_verified
+                and not position.waiting and mic_area is not None and mic_area in regions
+                and local_page(view.get_uri(),server.origin) and current_gdk_owner_scale())
+    def mic_ready_revision():
+        # Sample the original controller only at a real own-window press;
+        # readiness is not permission and never opens a device.
+        try:
+            actual=ordinary.capture_view()
+            r=actual.get("captureRevision")
+            return r if actual.get("captureOpenAllowed") is True and type(r) is int else None
+        except (AttributeError,TypeError,ValueError,RuntimeError):return None
+    def native_voice_click(manager,result):
+        if mic_gate is None or not local_page(view.get_uri(),server.origin):return
+        try:
+            raw=result.get_js_value().to_string()
+            if len(raw)>160:mic_gate.retire();return
+            row=json.loads(raw)
+            if (type(row) is not list or len(row)!=5 or
+                any(type(row[i]) is not int or not 0<row[i]<2**53 for i in (0,1))):
+                mic_gate.retire();return
+        except (ValueError,TypeError):mic_gate.retire();return
+        eligible=mic_current()
+        accepted=mic_gate.consume(row,mic_area if eligible else None,position.number)
+        # No string or permission ticket from the page is sent back. An
+        # acknowledgement only settles this exact pending UI gesture.
+        view.run_javascript('window.__kwNativeMicAck?.('+','.join((str(row[0]),str(row[1]),'true' if accepted else 'false'))+')',None,None,None)
+    handlers=[('xukongOverlayLayout',layout),('xukongPetMove',move)]
+    if mic_gate is not None:handlers.append(('xukongVoiceClick',native_voice_click))
+    for handler,callback in handlers:
         mgr.connect('script-message-received::'+handler,callback);mgr.register_script_message_handler(handler)
     mgr.add_style_sheet(Web.UserStyleSheet.new(ANCHOR_STYLE,Web.UserContentInjectedFrames.TOP_FRAME,
         Web.UserStyleLevel.USER,['http://127.0.0.1/*'],None))
@@ -901,6 +956,16 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen,*,gdk_region=None):
     presses=Gtk.GestureMultiPress.new(view);presses.set_button(1)
     presses.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
     def on_press(gesture,count,x,y):
+        if mic_gate is not None:
+            mic_gate.retire()
+            if mic_current():
+                try:
+                    ev=gesture.get_last_event(gesture.get_current_sequence())
+                    if (ev is not None and ev.send_event==0 and ev.get_time()>0
+                            and ev.get_button()==(True,1) and ev.get_source_device() is not None
+                            and ev.get_window() is not None):
+                        mic_gate.observe("pointer",mic_area,position.number,mic_ready_revision(),x,y)
+                except (AttributeError,TypeError,ValueError,RuntimeError):pass
         # Only a genuine press on the explicit keyboard shortcut or a
         # visible full/compact panel requests focus. A collapsed orb,
         # transparent gaps and passive briefing bubbles never present us.
@@ -911,6 +976,19 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen,*,gdk_region=None):
             window.present_with_time(ev.get_time())
             view.grab_focus()
     presses.connect('pressed',on_press)
+    if mic_gate is not None:
+        def native_voice_key(_view,event):
+            mic_gate.retire()
+            try:
+                valid,key=event.get_keyval()
+                if (mic_current() and view.has_focus() and valid and key in
+                        (Gdk.KEY_Return,Gdk.KEY_KP_Enter,Gdk.KEY_space)
+                        and event.send_event==0 and event.get_time()>0
+                        and event.get_source_device() is not None and event.get_window() is not None):
+                    mic_gate.observe("key",mic_area,position.number,mic_ready_revision())
+            except (AttributeError,TypeError,ValueError,RuntimeError):pass
+            return False
+        view.connect('key-press-event',native_voice_key)
     def show_local_view(js):
         if local_page(view.get_uri(),server.origin):
             view.run_javascript(js,None,None,None)

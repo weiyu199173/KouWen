@@ -50,13 +50,17 @@ class OrdinaryVoiceReceipt:
 
 
 class OrdinaryVoiceController:
-    def __init__(self,link,*,submit_voice,owner_current,native_consent):
-        # native_consent is trusted launcher callback checking its explicit
-        # ordinary audio risk agreement, not a renderer flag. Mic starts off.
-        if (type(link) is not OfficialOrdinaryLink or not all(map(callable,(submit_voice,owner_current,native_consent)))):
+    def __init__(self,link,*,submit_voice,owner_current,native_consent=None,click_to_authorize=False):
+        # Production native click mode configures availability only. A private
+        # native activation (never /api/command) grants the current capture.
+        # The older explicit-consent fixture lane remains unchanged.
+        if (type(link) is not OfficialOrdinaryLink or not all(map(callable,(submit_voice,owner_current)))
+                or type(click_to_authorize) is not bool
+                or (native_consent is not None if click_to_authorize else not callable(native_consent))):
             raise ValueError("actual ordinary pairing and trusted permission required")
         self.link=link
         self._submit,self._owner_current,self._consent=submit_voice,owner_current,native_consent
+        self._native_activation=object() if click_to_authorize else None
         self._owner=object();self._lock=threading.RLock()
         self._source=self._lease=self._receipt=None
         self._claimed=False;self._closed=False;self._revision=1
@@ -93,8 +97,16 @@ class OrdinaryVoiceController:
                     and not self._lease.is_set())
 
     def _ready_to_capture(self):
-        try:return self._pair_current() and self._provider_ready() and self._consent() is True
+        # This is readiness, not an active lease or permission to open audio.
+        try:return self._pair_current() and self._provider_ready() and (
+            self._native_activation is not None or self._consent() is True)
         except Exception:return False
+
+    def native_open_action(self):
+        # Only the own-window native bridge obtains this non-serialized
+        # closure. The HTTP command cannot supply the private activation.
+        token=self._native_activation
+        return (lambda revision:self.request_capture(True,revision,_native=token)) if token is not None else None
 
     def capture_view(self):
         with self._lock:source,lease,stage,rev=self._source,self._lease,self._stage,self._revision
@@ -112,11 +124,15 @@ class OrdinaryVoiceController:
                           "starting":"正在打开麦克风，请稍等。",
                           "instruction":"正在聆听。完整语句会发送到已配置的官方语音服务。",
                           "releasing":"正在关闭麦克风。",
-                          "release_unknown":"麦克风释放尚未核实，不能重新打开。"}[stage])
+                          "release_unknown":"麦克风释放尚未核实，不能重新打开。"}[stage],
+                    **({"nativeClickToAuthorize":True,
+                        "scopeHint":"点击开启麦克风，持续到关闭、停止或退出。完整语段发至已配置的官方语音服务，可能计费及留存；设备初始缓冲可能含点击前声音。关麦阻断后续上传，已送达不可保证撤回；不授权读屏、文件或电脑操作。"}
+                       if self._native_activation is not None else {}))
 
-    def request_capture(self,enabled,revision):
+    def request_capture(self,enabled,revision,*,_native=None):
         if type(enabled) is not bool or type(revision) is not int:return False
-        if enabled and not self._ready_to_capture():return False
+        if enabled and (self._native_activation is not None and _native is not self._native_activation
+                        or not self._ready_to_capture()):return False
         with self._lock:
             if self._closed or revision!=self._revision:return False
             old=self._source
