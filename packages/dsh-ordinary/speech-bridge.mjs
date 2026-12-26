@@ -30,10 +30,18 @@ export async function runSpeechChannel(g,secret,path,controller,transcribe){
     socket.once('close',()=>controller.abort())
     await once(socket,'connect',{signal})
     if(!current())throw Error('KOUWEN_SPEECH_DENIED')
-    const read=readAudio(socket,signal,44+g.frames*960)
     const ready={kind:'speech-ready',nonce:g.nonce,requestId:g.requestId,protocol:'kouwen-speech-v1',proof:speechReady(secret,g)}
-    if(!socket.write(Buffer.from(JSON.stringify(ready)+'\n')))await once(socket,'drain',{signal})
-    const audio=await read
+    const read=readAudio(socket,signal,44+g.frames*960)
+    // Both operations belong to this task. In particular, a socket error
+    // aborts the audio reader synchronously while the ready write may be
+    // waiting for drain. Attach the rejection handlers in the same turn,
+    // before any write can throw, block, or emit an abort. Promise.all
+    // still propagates failures to the existing owned caller; no retry.
+    const write=Promise.resolve().then(()=>{
+      if(!current())throw Error('KOUWEN_SPEECH_DENIED')
+      if(!socket.write(Buffer.from(JSON.stringify(ready)+'\n')))return once(socket,'drain',{signal})
+    })
+    const [audio]=await Promise.all([read,write])
     socket.on('data',()=>controller.abort())
     if(!current()||!validSpeechAudio(g,audio))throw Error('KOUWEN_SPEECH_DENIED')
     const text=await transcribe({audio,frames:g.frames,signal,current})
