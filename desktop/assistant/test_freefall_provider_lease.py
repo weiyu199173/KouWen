@@ -82,3 +82,13 @@ class OriginalFreefallProviderLeaseTest(unittest.TestCase):
                 try:leader.wait(timeout=3)
                 except subprocess.TimeoutExpired:os.killpg(leader.pid,signal.SIGKILL);leader.wait()
                 if leader.stderr is not None:leader.stderr.close()
+
+class FixedLeaseFailure(unittest.TestCase):
+    def test_exact_only_no_exception_detail(self):
+        from .freefall_provider_lease import freefall_provider_failure_reason as reason
+        self.assertEqual(reason(RuntimeError("Freefall official peer not verified")),"provider_peer_unconfirmed")
+        self.assertEqual(reason(RuntimeError("Freefall scope binding not verified")),"provider_claim_unconfirmed")
+        self.assertEqual(reason(PermissionError("Freefall local recipient not verified")),"provider_authorization_unconfirmed")
+        self.assertEqual(reason(RuntimeError("Freefall scope retired")),"provider_scope_retired")
+        self.assertEqual(reason(OSError("private path must not escape")),"provider_socket_unconfirmed")
+        self.assertEqual(reason(RuntimeError("Freefall scope retired private context")),"provider_bind")

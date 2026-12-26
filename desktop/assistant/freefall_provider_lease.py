@@ -21,6 +21,25 @@ def _yes(fn):
 
 def _digest(t):return hashlib.sha256(t.encode("utf-8")).hexdigest()
 
+def freefall_provider_failure_reason(exc):
+    """Only exact fixed native lease failures, never raw exception detail."""
+    if type(exc) not in (RuntimeError,PermissionError,ValueError):
+        return "provider_socket_unconfirmed" if isinstance(exc,OSError) else "provider_bind"
+    fixed={
+        "current actual Freefall task and native scope required":"provider_owner_unconfirmed",
+        "original Freefall scope already active":"provider_claim_unconfirmed",
+        "Freefall scope retired":"provider_scope_retired",
+        "Freefall official peer not verified":"provider_peer_unconfirmed",
+        "Freefall readiness not verified":"provider_ready_unconfirmed",
+        "Freefall scope binding not verified":"provider_claim_unconfirmed",
+        "Freefall local recipient not verified":"provider_authorization_unconfirmed",
+        "Freefall local recipient override present":"provider_authorization_unconfirmed",
+        "Freefall config already issued":"provider_claim_unconfirmed",
+        "explicit original Freefall decider required":"provider_authorization_unconfirmed",
+    }
+    return fixed.get(str(exc),"provider_socket_unconfirmed" if isinstance(exc,OSError) else "provider_bind")
+
+
 class OfficialFreefallProviderLink:
     """Current official pairing metadata, not permission to open a device."""
     def __init__(self,model):

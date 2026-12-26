@@ -114,6 +114,52 @@ ADMISSION_MESSAGES={
     'provider_permit_unconfirmed':'本次视觉模型发送许可未核实。',
     'provider_response_unconfirmed':'已配置视觉模型未返回可核实的结果。',
     'provider_decision_invalid':'视觉模型答复未通过电脑操作提议核验。',
+    'original_observation_identity':'本机没有核实原电脑任务的同一观察来源。',
+    'original_frame_witness':'本次模型画面与实际桌面观察不一致，未发送输入。',
+    'original_frame_encode':'当前已保护的桌面画面未能转换为原Freefall图像。',
+    'original_display_changed':'屏幕布局已变化，原操作的坐标需要重新核实。',
+    'original_session_start':'原Freefall会话未能建立或完成原协议握手。',
+    'original_recipient_check':'原Freefall实际模型接收方未通过当前授权核对。',
+    'original_frame_send':'本次已保护的桌面画面未能送达原Freefall会话。',
+    'original_task_send':'原Freefall会话未确认接收本次任务。',
+    'original_result_ack':'原Freefall未能核实本次原生操作的回执。',
+    'original_event_receive':'原Freefall会话的当前事件连接中断。',
+    'original_event_invalid':'原Freefall事件结构或当前会话身份未通过核对。',
+    'original_command_invalid':'原Freefall操作格式未通过当前核对。',
+    'original_command_duplicate':'检测到重复的原Freefall操作编号，未重复执行。',
+    'original_command_future':'原Freefall操作引用了尚未取得的观察，未执行。',
+    'original_command_review':'原Freefall操作与当前保护画面核对失败。',
+    'original_confirm':'原Freefall本次重要操作的用户确认未能核实。',
+    'original_task_state':'原Freefall任务状态未通过当前会话核对。',
+    'original_draw_result':'原Freefall本次屏幕标记未取得实际绘制回执。',
+    'original_owner_retired':'原Freefall任务或用户桌面授权已变化。',
+    'original_brain_error':'原Freefall任务未取得完成结果。',
+    'original_brain_task':'原Freefall任务执行中断。',
+    'original_brain_instant':'原Freefall即时命令未能完成。',
+    'original_brain_stuck':'原Freefall没有取得新的可执行进展。',
+    'original_brain_unverified':'原Freefall未能核实实际操作结果。',
+    'original_brain_max_turns':'原Freefall达到本次任务的原规划轮次上限。',
+    'original_brain_timeout':'原Freefall本次任务超时。',
+    'original_brain_agent_acting':'另一个原电脑操作正在占用实际输入。',
+    'original_brain_acting_lock':'原电脑操作的实际输入占用状态未能核实。',
+    'original_brain_dry_run_only':'当前原任务不能在此模式发送实际输入。',
+    'original_brain_audio':'原Freefall语音输入未能核实。',
+    'original_brain_provider':'原Freefall模型未返回可核实的结果。',
+    'original_provider_unknown':'原Freefall已配置模型调用结果尚未核实。',
+    'original_provider_http_400':'原Freefall模型未接受本次请求格式。',
+    'original_provider_http_401':'原Freefall模型服务未接受实际认证。',
+    'original_provider_http_403':'原Freefall模型服务或任务未获当前访问许可。',
+    'original_provider_http_404':'原Freefall实际所选模型或服务端点未找到。',
+    'original_provider_http_405':'原Freefall实际模型端点不接受本次请求方法。',
+    'original_provider_http_413':'原Freefall本次真实请求超过所接入服务的传输容量。',
+    'original_provider_body_limit':'原Freefall本次受保护图像请求超过本机传输容量。',
+    'original_provider_sse_unconfirmed':'原Freefall模型没有返回可核实的原流式响应。',
+    'original_provider_transport_unconfirmed':'原Freefall实际模型连接或传输未核实。',
+    'original_provider_http_429':'原Freefall模型服务当前限流或额度不足。',
+    'original_provider_http_500':'原Freefall模型服务当前发生错误。',
+    'original_provider_http_502':'原Freefall模型连接返回网关错误。',
+    'original_provider_http_503':'原Freefall模型服务当前不可用。',
+    'original_provider_http_504':'原Freefall模型连接等待超时。',
 }
 def admission_message(reason):
     return ADMISSION_MESSAGES.get(reason,'') if type(reason) is str else ''
@@ -164,7 +210,8 @@ class NativeDesktopCapability:
     @staticmethod
     def _empty_result_diagnostic():
         return dict(protocol=1,proposal_route='none',submitted_route='none',submitted=False,new_frame=False,
-            changed=False,app_focus='unknown',model_readback='none',terminal='none')
+            changed=False,app_focus='unknown',model_readback='none',terminal='none',
+            native_effect='none',native_refusal='none',provider_failure='none')
     def result_diagnostic(self):return dict(self._result_diag)
     def _result_note(self,**fields):self._result_diag={**self._result_diag,**fields}
     def setup_diagnostic(self):return dict(self._setup)
@@ -315,7 +362,7 @@ class NativeDesktopCapability:
         from .registered_app import RegisteredDesktopApps,is_app_open
         reobserved=set();correction_reason=None;refused_command=None
         status='unverified';changed=False;done=False;summary='';uncertain=False;task_known=False;retained=False;bound=False;admission_stage='helper_check';admission_reason=''
-        attempt='helper_check';task_started=False;retire_no_input=False
+        attempt='helper_check';task_started=False;retire_no_input=False;original_brain=False
         app_wait_deadline=0;app_wait_armed=False;app_focus=None
         def live():return (not stop.is_set() and not self._closed.is_set() and not self._retired and _yes(self._configured)
                 and (self._product is None or self._product.current(self._product_generation)))
@@ -554,7 +601,7 @@ class NativeDesktopCapability:
                 command=canonical_pointer_command(question.command) or question.command
                 route='registered_app' if is_app_open(command) else 'native_pointer' if canonical_pointer_command(command) else 'native_keyboard' if command.split()[:1] in (['type'],['press']) else 'native_other'
                 self._result_note(proposal_route=route)
-                if correction_reason is not None and command==refused_command:
+                if not original_brain and correction_reason is not None and command==refused_command:
                     # A fresh image is not permission to replay the rejected
                     # proposal. No native attempt or new receipt is created.
                     status='stale_review';admission_reason=correction_reason
@@ -591,26 +638,47 @@ class NativeDesktopCapability:
                 else:effect=worker.action(frame,command,review=review,current=lambda:current() and not withdrawn() and not policy.withdrawn(),effect_gate=fence)
                 if type(effect) is not NativeEffect:raise NativeUnavailable('unknown native receipt')
                 receipts.append(effect.state);attempt='root_progress'
+                # Keep the actual native result even if the later original
+                # Brain ACK/event fails during re-observation. A proposal
+                # route alone is not proof that an input was sent.
+                self._result_note(native_effect=effect.state)
+                cause='none'
+                if effect.state=='not_sent':
+                    cause=review_reason if effect.reason=='local_review_denied' and review_reason!='none' else effect.reason
+                    cause=cause if admission_message(cause) else 'native_before_review'
+                    self._result_note(native_refusal=cause)
+                if effect.state=='submitted':
+                    self._result_note(submitted=True,submitted_route=route,new_frame=False,app_focus='unknown',model_readback='none')
                 if effect.state=='unknown':uncertain=True
                 if original_brain:ask.native_effect(frame,command,effect)
                 if effect.state!='submitted':
                     uncertain=effect.state=='unknown'
                     status='input_outcome_unknown' if uncertain else 'stale_review'
                     if not uncertain:
-                        cause=review_reason if effect.reason=='local_review_denied' and review_reason!='none' else effect.reason
-                        cause=cause if admission_message(cause) else 'native_before_review'
-                        # An exact negative pre-write result is NOT a possibly
-                        # submitted operation. Discard the proposal and ask the
-                        # same authorized model on a new actual producer frame.
-                        # No old command is stored or reissued; no unknown or
-                        # permission denial can enter this branch.
-                        if (cause in ('policy_epoch_changed','review_target_changed','native_before_write_gate','app_activation_not_sent')
+                        # A known native not_sent result has no input effect.
+                        # For the actual original Freefall client, give the
+                        # original Brain its negative ACK and next genuine
+                        # protected observation. It owns the next ORIGINAL
+                        # command ID, retry/settle and repeat limits. Do not
+                        # import the former JSON planner's one-cause or
+                        # same-line suppression into this original protocol.
+                        # Every subsequent action still passes our real mask,
+                        # fresh observation, owner, native receipt and Stop.
+                        if (original_brain and (cause in ('policy_epoch_changed','review_target_changed','native_before_write_gate')
+                                or cause in CORRECTABLE_REVIEW_REASONS) and effect.review_pts_ns>=frame.pts_ns
+                                and current() and not withdrawn() and not policy.withdrawn() and worker.alive()):
+                            reobserved.add(cause);after=effect.review_pts_ns
+                            self._setup_note('reobserving',cause)
+                            continue
+                        # Former JSON planner's original one-cause/correction
+                        # gates remain unchanged for that legacy provider.
+                        if (not original_brain and cause in ('policy_epoch_changed','review_target_changed','native_before_write_gate','app_activation_not_sent')
                                 and cause not in reobserved and effect.review_pts_ns>=frame.pts_ns
                                 and current() and not withdrawn() and not policy.withdrawn() and worker.alive()):
                             reobserved.add(cause);after=effect.review_pts_ns
                             self._setup_note('reobserving',cause)
                             continue
-                        if (cause in CORRECTABLE_REVIEW_REASONS and correction_reason is None
+                        if (not original_brain and cause in CORRECTABLE_REVIEW_REASONS and correction_reason is None
                                 and effect.review_pts_ns>=frame.pts_ns and current() and not withdrawn()
                                 and not policy.withdrawn() and worker.alive()):
                             correction_reason=cause;refused_command=command;after=effect.review_pts_ns
@@ -660,7 +728,22 @@ class NativeDesktopCapability:
                 if attempt in ('provider_bind','visual_provider'):
                     from .official_desktop_vision import provider_failure_reason
                     code=provider_failure_reason(exc)
+                    if not admission_message(code):
+                        # Exact original adapter class returns only its fixed
+                        # protocol/Brain enum. Arbitrary exception strings,
+                        # original model text and user content never escape.
+                        if original_brain and ask is not None:
+                            from .freefall_brain_client import FreefallDesktopAsk
+                            if type(ask) is FreefallDesktopAsk:
+                                try:code=ask.failure_reason(exc)
+                                except Exception:code=None
+                        elif attempt=='provider_bind':
+                            try:
+                                from desktop.assistant.freefall_provider_lease import freefall_provider_failure_reason
+                                code=freefall_provider_failure_reason(exc)
+                            except Exception:code=None
                     if admission_message(code):admission_reason=code
+                    self._result_note(provider_failure=admission_reason)
                 if policy is not None:
                     reason_fn=getattr(policy,'retirement_reason',None) if not policy_live() else interruption_reason if task_interrupted() else None
                     if callable(reason_fn):

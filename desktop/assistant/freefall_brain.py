@@ -28,6 +28,16 @@ _OPTIONAL_EVENTS={
 class FreefallUnavailable(RuntimeError):pass
 class FreefallRetired(FreefallUnavailable):pass
 
+_PROTOCOL_FAILURES=frozenset(('original_event_invalid','original_command_invalid',
+    'original_command_duplicate','original_command_future','original_confirm',
+    'original_owner_retired'))
+
+class FreefallProtocolFailure(FreefallUnavailable):
+    # Content-free native client protocol reason, not the raw wire/error text.
+    def __init__(self,reason):
+        self.reason=reason if reason in _PROTOCOL_FAILURES else 'original_event_invalid'
+        super().__init__(self.reason)
+
 def _yes(fn):
     try:return fn() is True
     except Exception:return False
@@ -165,7 +175,7 @@ class FreefallSession:
         if type(brain) is not FreefallOwnedBrain:raise ValueError('exact original Brain owner required')
         self.brain=brain;self.current=current;self.feature_current=feature_current;self.clock_origin_ns=time.monotonic_ns()
         self.socket=None;self.session_id=None;self.mode=None;self.closed=False;self._seq=0
-        self._ordinal=-1;self._frames={};self._pending={};self._seen=set();self._confirms=set();self._tasks=set()
+        self._ordinal=-1;self._frames={};self._pending={};self._seen=set();self._receipt_only=set();self._confirms=set();self._tasks=set()
         self.capabilities=frozenset();self._audio_seq=-1;self._capture='screen';self._target_app=None
         self._stop_requested=threading.Event();self._stop_lock=threading.Lock()
         self._partial_voice_started=False;self._partial_voice_task=None;self._partial_final=None;self._partial_final_delivered=False;self._partial_marked=False;self._partial_lock=threading.Lock()
@@ -349,19 +359,35 @@ class FreefallSession:
             self._feature('voice.out',None)
             # Internal binary event only; no player or public text log.
             return {'type':'media.voice_out','session':self.session_id,'data':{'seq':seq,'ts':ts,'pcm':raw[13:]}}
-        e=_decode(raw)
-        if e['session']!=self.session_id:raise FreefallUnavailable('foreign Freefall session')
+        try:e=_decode(raw)
+        except FreefallUnavailable:raise FreefallProtocolFailure('original_event_invalid') from None
+        if e['session']!=self.session_id:raise FreefallProtocolFailure('original_owner_retired')
         d=e['data'];kind=e['type']
         if kind=='computer.commands':
             cmds=d.get('cmds')
-            if type(cmds) is not list:raise FreefallUnavailable('invalid original command list')
+            if type(cmds) is not list:raise FreefallProtocolFailure('original_command_invalid')
+            # Original media seq is contiguous from one on this exact owned
+            # socket. A long model turn can refer to a genuinely issued seq
+            # whose bounded local mapping was evicted. Admit its command ID
+            # to the *receipt* ledger only, so the adapter can issue the
+            # original no_frame_mapping negative ACK. Never revive or
+            # reassign the expired local frame, and never admit future seq.
+            batch=set()
             for c in cmds:
-                if (type(c) is not dict or type(c.get('cmd_id')) is not str or c['cmd_id'] in self._seen or
-                    type(c.get('line')) is not str or c.get('mode')!=self.mode or self.source_ordinal(c.get('frame_seq')) is None):
-                    raise FreefallUnavailable('invalid or stale original command')
+                if (type(c) is not dict or type(c.get('cmd_id')) is not str or not c['cmd_id'] or
+                    type(c.get('line')) is not str or c.get('mode')!=self.mode or
+                    type(c.get('frame_seq')) is not int or c['frame_seq']<=0):
+                    raise FreefallProtocolFailure('original_command_invalid')
+                if c['cmd_id'] in self._seen or c['cmd_id'] in batch:
+                    raise FreefallProtocolFailure('original_command_duplicate')
+                if c['frame_seq']>self._seq:
+                    raise FreefallProtocolFailure('original_command_future')
+                batch.add(c['cmd_id'])
+            for c in cmds:
                 self._seen.add(c['cmd_id']);self._pending[c['cmd_id']]=c
+                if self.source_ordinal(c['frame_seq']) is None:self._receipt_only.add(c['cmd_id'])
         elif kind=='confirm.request':
-            if type(d.get('confirm_id')) is not str or d['confirm_id'] in self._confirms:raise FreefallUnavailable('invalid original confirmation')
+            if type(d.get('confirm_id')) is not str or d['confirm_id'] in self._confirms:raise FreefallProtocolFailure('original_confirm')
             self._confirms.add(d['confirm_id'])
         elif kind=='task.updated':
             t=d.get('task_id')
@@ -376,6 +402,8 @@ class FreefallSession:
         self._live()
         if cmd_id not in self._pending or state not in ('submitted','not_sent','unknown','noop','dry_run','drawn'):
             raise FreefallUnavailable('foreign or duplicate Freefall command receipt')
+        if cmd_id in self._receipt_only and state!='not_sent':
+            raise FreefallProtocolFailure('original_command_invalid')
         if state=='unknown':
             # Unknown physical effect is not a false "not sent" ACK.
             self.close();return False
@@ -399,7 +427,7 @@ class FreefallSession:
         row=dict(cmd_id=cmd_id,ok=state!='not_sent',at=self._now() if at is None else at)
         if state=='not_sent':row['error']=error if type(error) is str and 0<len(error)<=120 and all(c.isascii() and (c.isalnum() or c in ' _:-') for c in error) else 'refused by the app'
         if state in ('noop','dry_run','drawn'):row['observed']={'via':{'noop':'noop','dry_run':'dry-run','drawn':'overlay'}[state]}
-        self._send('computer.command.results',{'results':[row]});self._pending.pop(cmd_id)
+        self._send('computer.command.results',{'results':[row]});self._pending.pop(cmd_id);self._receipt_only.discard(cmd_id)
         return True
 
     def confirm(self,confirm_id,approved):
@@ -440,7 +468,7 @@ class FreefallSession:
             raise ValueError('invalid actual native release')
         if not self.closed and self.session_id and not self._stop_requested.is_set():
             self._send('computer.input.nack',dict(scope=scope,cmd_ids=list(self._pending),released=list(released)),retirement=True)
-        self._pending.clear();self._confirms.clear()
+        self._pending.clear();self._receipt_only.clear();self._confirms.clear()
 
     def close(self):
         if self.closed:return
@@ -448,4 +476,4 @@ class FreefallSession:
         if self.socket is not None:
             try:self.socket.close()
             except Exception:pass
-        self._pending.clear();self._confirms.clear()
+        self._pending.clear();self._receipt_only.clear();self._confirms.clear()

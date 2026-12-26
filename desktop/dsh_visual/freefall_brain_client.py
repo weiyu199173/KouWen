@@ -19,6 +19,7 @@ from .desktop_policy import DesktopPolicySample, review_frame_reason, canonical_
 from .freefall_native import NativeEffect, NativeFrame, NativeUnavailable
 from .full_desktop import DesktopDecision
 from .registered_app import is_app_open, valid_app_choices
+from desktop.assistant.freefall_brain import FreefallProtocolFailure,FreefallRetired,_PROTOCOL_FAILURES
 
 # Bound only the retained protected frame bytes, not the task or its actions.
 # Original client retains a frame mapping ring; old unretained targets cannot
@@ -29,6 +30,49 @@ _CAPTURE_INTERVAL = .65
 _NOOP = frozenset({'say','done','note','task','inspect'})
 _DESKTOP_ID = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*\.desktop\Z', re.ASCII)
 _CMD_ID = re.compile(r'[A-Za-z0-9_-]{1,128}\Z', re.ASCII)
+_BRAIN_ERROR_CODES=frozenset(('error','task','instant','stuck','unverified','max_turns','timeout',
+    'agent_acting','acting_lock','dry_run_only','audio','provider'))
+ORIGINAL_FAILURE_REASONS=frozenset((
+    'original_observation_identity','original_frame_witness','original_frame_encode','original_display_changed',
+    'original_session_start','original_recipient_check','original_frame_send','original_task_send',
+    'original_result_ack','original_event_receive','original_event_invalid','original_command_invalid',
+    'original_command_duplicate','original_command_future','original_command_review','original_confirm',
+    'original_task_state','original_draw_result','original_owner_retired','original_brain_error',
+    'original_provider_unknown')) | frozenset('original_brain_'+k for k in _BRAIN_ERROR_CODES)
+_PROVIDER_HTTP=frozenset((400,401,403,404,405,413,429,500,502,503,504))
+_PROVIDER_MARKERS={
+    'scope_retired':'provider_scope_retired',
+    'recipient_denied':'provider_permit_unconfirmed',
+    'route_denied':'provider_body_unconfirmed',
+    'body_invalid':'provider_body_invalid',
+    'body_limit':'original_provider_body_limit',
+    'decision_body_invalid':'provider_decision_invalid',
+    'official_authorization_unconfirmed':'provider_authorization_unconfirmed',
+    'tls_unconfirmed':'provider_tls_unconfirmed',
+    'upstream_transport_unconfirmed':'original_provider_transport_unconfirmed',
+    'upstream_sse_unconfirmed':'original_provider_sse_unconfirmed',
+    'upstream_http_unconfirmed':'provider_response_unconfirmed',
+    'completion_unconfirmed':'provider_result_unconfirmed',
+}
+# Exact actual upstream a85 server.session.failure_message for our existing
+# fixed numeric loopback stream; the Node bridge never exposes an upstream
+# body or exception. Only the anchored constant marker and known numeric
+# status may classify this error. Never retain/display the original message.
+_PROVIDER_ERROR=re.compile(r'Model call failed \(deepseek:deepseek-flash\): HTTP ([0-9]{3}) from 127\.0\.0\.1: kouwen_freefall:([a-z0-9_]+)\Z',re.ASCII)
+ORIGINAL_FAILURE_REASONS=ORIGINAL_FAILURE_REASONS | frozenset(_PROVIDER_MARKERS.values()) | frozenset(f'original_provider_http_{x}' for x in _PROVIDER_HTTP)
+
+
+def original_brain_failure(event):
+    code=event.get('code')
+    fallback='original_brain_'+code if type(code) is str and code in _BRAIN_ERROR_CODES else 'original_brain_error'
+    raw=event.get('message')
+    if code!='error' or type(raw) is not str:return fallback
+    match=_PROVIDER_ERROR.fullmatch(raw)
+    if match is None:return fallback
+    status=int(match[1]);marker=match[2]
+    if status not in _PROVIDER_HTTP:return fallback
+    if marker==f'upstream_http_{status}':return f'original_provider_http_{status}'
+    return _PROVIDER_MARKERS.get(marker,fallback)
 
 
 def _true(fn):
@@ -148,10 +192,17 @@ class FreefallDesktopAsk:
         self._seq=None;self._geometry=None;self._started=False;self._closed=False
         self._pending=None;self._effect=None;self._commands=deque();self._seen=set()
         self._tasks={};self._say='';self._terminal=False;self._resting=False
-        self._processed=0;self._drawing=None
+        self._processed=0;self._drawing=None;self._failure='original_provider_unknown'
 
     def _live(self):
         return not self._closed and not self.stop.is_set() and _true(self.current)
+
+    def failure_reason(self,error):
+        # Caller can surface only fixed safe local classifications. Never
+        # include exception text, original command, wire payload or picture.
+        if type(error) is FreefallRetired:return 'original_owner_retired'
+        if type(error) is FreefallProtocolFailure and error.reason in _PROTOCOL_FAILURES:return error.reason
+        return self._failure if self._failure in ORIGINAL_FAILURE_REASONS else 'original_provider_unknown'
 
     def _ts(self,ns):
         if type(ns) is not int or not self.origin_ns<=ns<=time.monotonic_ns():
@@ -176,6 +227,7 @@ class FreefallDesktopAsk:
             if self._drawing is not None:self._drawing.close(keep=False)
 
     def native_observation(self,frame,post):
+        self._failure='original_observation_identity'
         # Called only inside the actual owning NativeDesktopCapability thread.
         if type(frame) is not NativeFrame or type(post) is not DesktopPolicySample or not self._live():
             if not self._live():self.request_stop()
@@ -184,8 +236,10 @@ class FreefallDesktopAsk:
             raise NativeUnavailable('native observation identity changed')
         # Never retain the unredacted frame in this carrier.
         self._new=(frame.serial,frame.ordinal,frame.pts_ns,frame.geometry,frame.width,frame.height,post)
+        self._failure='original_provider_unknown'
 
     def _send_frame(self,png,facts):
+        self._failure='original_frame_witness'
         if not self._live() or self._new is None:raise NativeUnavailable('native observation unavailable')
         serial,ordinal,pts,geo,w,h,policy=self._new;self._new=None
         if (type(png) is not bytes or type(facts) is not dict or
@@ -199,25 +253,31 @@ class FreefallDesktopAsk:
         if self._geometry is None:
             self._geometry=(geo,w,h,serial)
         elif self._geometry!=(geo,w,h,serial):
+            self._failure='original_display_changed'
             raise NativeUnavailable('native display geometry changed')
         if not self._started:
+            self._failure='original_session_start'
             if not self._live():raise NativeUnavailable('desktop scope withdrawn')
             created=self.session.start([dict(id=1,width_pt=geo[2],height_pt=geo[3],scale=w/geo[2],origin=[geo[0],geo[1]])],
                 mode=self.mode,drive_consent=self.mode=='drive',
                 capabilities=('draw',) if self._drawing is not None and self._drawing.available() else ())
             # Explicit locally approved actual hosted recipients; never
             # silently inherit the old DSH visual provider's disclosure.
+            self._failure='original_recipient_check'
             if not self._live() or not _true(lambda:self._recipient_current(created,self._live)):
                 raise NativeUnavailable('original Brain recipient not authorized')
             self._started=True
         if not self._live():raise NativeUnavailable('desktop scope withdrawn')
-        seq=self.session.observe(witness.jpeg(),w,h,ordinal,captured=self._ts(pts),display=1,scale=w/geo[2],region=None)
+        self._failure='original_frame_encode';jpeg=witness.jpeg()
+        self._failure='original_frame_send'
+        seq=self.session.observe(jpeg,w,h,ordinal,captured=self._ts(pts),display=1,scale=w/geo[2],region=None)
         if type(seq) is not int or seq<=0 or (self._seq is not None and seq<=self._seq):
             raise NativeUnavailable('original frame sequence unavailable')
         self._seq=seq;self._frames[seq]=witness;self._frame_bytes+=len(png)
         while len(self._frames)>1 and (len(self._frames)>_FRAME_COUNT or self._frame_bytes>_FRAME_BYTES):
             _,old=self._frames.popitem(last=False);self._frame_bytes-=len(old.png)
         if not self._processed:
+            self._failure='original_task_send'
             self.session.task(self.task.goal,spoken=getattr(self.task,"source",None)=="voice")
             self._processed=1
         return witness
@@ -237,6 +297,7 @@ class FreefallDesktopAsk:
             self.request_stop()
 
     def _ack_effect(self,fresh):
+        self._failure='original_result_ack'
         if self._effect is None:return 'none'
         if self._pending is None:raise NativeUnavailable('original command missing')
         cmd_id,_,_=self._pending;effect=self._effect
@@ -257,10 +318,12 @@ class FreefallDesktopAsk:
         return 'observed'
 
     def _reject(self,cmd_id,reason,witness):
+        self._failure='original_result_ack'
         if not self._live():raise NativeUnavailable('desktop scope withdrawn')
         self.session.command_result(cmd_id,'not_sent',at=self._ts(witness.pts_ns),error=reason)
 
     def _next_command(self,witness,previous,choices):
+        self._failure='original_command_invalid'
         row=self._commands.popleft()
         if type(row) is not dict or type(row.get('cmd_id')) is not str or not _CMD_ID.fullmatch(row['cmd_id']) or row['cmd_id'] in self._seen:
             raise NativeUnavailable('foreign or repeated original command')
@@ -270,8 +333,14 @@ class FreefallDesktopAsk:
         seq=row.get('frame_seq',row.get('seq'))
         old=self._frames.get(seq) if type(seq) is int else None
         line=row.get('line')
-        if old is None or type(line) is not str:
-            self._reject(cmd_id,'stale_target',witness);return None
+        if old is None:
+            # The transport proved this was a once-issued sequence, not a
+            # new target. An expired protected mapping is a known no-input
+            # refusal in original Freefall's wire vocabulary. The Brain
+            # alone decides whether to use a new frame; no local replay.
+            self._reject(cmd_id,'no_frame_mapping',witness);return None
+        if type(line) is not str:
+            self._reject(cmd_id,'bad_command',witness);return None
         parsed=self.session.parse_line(line,old.width,old.height)
         from freefall.commands import Command
         if type(parsed) is not Command:
@@ -282,6 +351,7 @@ class FreefallDesktopAsk:
         verb=parsed['verb']
         from freefall.draw import DRAW_VERBS
         if verb in DRAW_VERBS|{'point_at'}:
+            self._failure='original_draw_result'
             if self._drawing is None or 'draw' not in self.session.capabilities:
                 self._reject(cmd_id,'draw_unavailable',witness);return None
             # Use the exact original Command and current protected frame. The
@@ -307,6 +377,7 @@ class FreefallDesktopAsk:
         action=_native_line(parsed,choices)
         if not action or self.observe_only or self.existing_focus_only and not is_app_open(action):
             self._reject(cmd_id,'bad_command',witness);return None
+        self._failure='original_command_review'
         if is_app_open(action):
             safe=_same(old.policy,witness.policy)
         else:
@@ -318,6 +389,7 @@ class FreefallDesktopAsk:
         return DesktopDecision('action',previous,action,'')
 
     def _done(self,previous):
+        self._failure='original_task_state'
         states=tuple(self._tasks.values())
         if not (self._resting and states and all(s in ('done','stopped') for s in states)):
             return None
@@ -333,12 +405,16 @@ class FreefallDesktopAsk:
         return DesktopDecision('needs_user',previous,'',self._say or 'Freefall 本次任务已结束，结果待核实。')
 
     def __call__(self,png,facts,history):
-        try:return self._call(png,facts,history)
+        try:
+            result=self._call(png,facts,history)
+            self._failure='original_provider_unknown'
+            return result
         except Exception:
             if not self._live():self.request_stop()
             raise
 
     def _call(self,png,facts,history):
+        self._failure='original_owner_retired'
         if self._closed or not self._live():raise NativeUnavailable('desktop scope withdrawn')
         fresh=self._send_frame(png,facts)
         if fresh is None:
@@ -352,6 +428,7 @@ class FreefallDesktopAsk:
         until=time.monotonic()+_CAPTURE_INTERVAL
         while self._live():
             if self._drawing is not None and 'draw' in self.session.capabilities:
+                self._failure='original_draw_result'
                 event=self._drawing.event()
                 if event is not None:
                     try:self.session.send_native_feature('draw.event',event)
@@ -363,22 +440,27 @@ class FreefallDesktopAsk:
             if d is not None:return d
             left=until-time.monotonic()
             if left<=0:return DesktopDecision('observe',previous)
+            self._failure='original_event_receive'
             event=self.session.next_event(timeout=min(.15,left))
             if event is None:continue
+            self._failure='original_event_invalid'
             if type(event) is not dict or type(event.get('data')) is not dict:
                 raise NativeUnavailable('invalid original Brain event')
             kind,p=event.get('type'),event['data']
             if kind=='computer.commands':
+                self._failure='original_command_invalid'
                 rows=p.get('cmds')
                 if type(rows) is not list:raise NativeUnavailable('invalid original commands')
                 self._commands.extend(rows)
             elif kind=='confirm.request':
+                self._failure='original_confirm'
                 ident=p.get('confirm_id');summary=p.get('summary')
                 if type(ident) is not str or type(summary) is not str:raise NativeUnavailable('invalid original approval')
                 approved=callable(self._confirm) and _true(lambda:self._confirm(ident,summary,self._live)) and self._live()
                 if not self._live():raise NativeUnavailable('desktop scope withdrawn')
                 self.session.confirm(ident,approved)
             elif kind=='task.updated':
+                self._failure='original_task_state'
                 tid,state=p.get('task_id'),p.get('state')
                 if type(tid) not in (int,str) or state not in ('queued','active','done','stopped'):raise NativeUnavailable('invalid original task state')
                 self._tasks[tid]=state
@@ -394,9 +476,11 @@ class FreefallDesktopAsk:
                     try:self._on_event(event)
                     except Exception:pass
             elif kind=='error':
+                self._failure=original_brain_failure(p)
                 raise NativeUnavailable('original Brain reported failure')
             # Original partial speech, overlay and other events do not create
             # a keyboard or mouse action. No internal chain is shown as done.
+        self._failure='original_owner_retired'
         raise NativeUnavailable('desktop scope withdrawn')
 
     def reset(self,*,native_known=False):
