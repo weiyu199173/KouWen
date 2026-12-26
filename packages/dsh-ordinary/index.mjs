@@ -96,7 +96,7 @@ export function stopExact(ctx,agent,g,text,from=0){
     agent.cancel({kind:'user'},{keepInbox:true});return true
   }catch{return false}
 }
-export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selectAgent,memory=null,preset="chat",resumeSession=null,navigation=null}){
+export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selectAgent,memory=null,preset="chat",resumeSession=null,navigation=null,executionScope=null}){
   const controller=ctx.sessionController,id=resumeSession??('session-'+randomUUID().replaceAll('-',''))
   let iterator=null,created=false,prompted=false,matched=false,turn=null,step=false,answer=null,completed=false,agent=null,last=null,startSeq=0,owner=null,latestEnded=false
   const ensure=()=>{if(signal.aborted||!guard())throw Error('ordinary retired')}
@@ -140,7 +140,7 @@ export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selec
       if(!idle(state)||state.cursor!==last)throw Error('existing session changed before continuation')
     }
     emit('session')
-    if(memory&&memory.classify(text)!==null){
+    if(memory&&executionScope?.workMode!=='reply'&&memory.classify(text)!==null){
       const m=await memory.run(g,text,agent,signal);ensure()
       if(m?.kind!=='local_memory_command'||!['completed','rejected'].includes(m.status)||m.documented!==true||
         m.modelPosts!==0||m.sessionId!==id||m.requestId!==g.requestId||typeof m.commandId!=='string'||!m.commandId||
@@ -257,7 +257,8 @@ export function apply(ctx,config={}){
       const v=await read
       if(!exact(v,['kind','nonce','taskId','revision','requestId','goal'])||v.kind!=='ordinary-goal'||F.slice(0,4).some(k=>v[k]!==g[k])||typeof v.goal!=='string'||!v.goal.trim()||v.goal.trim()!==v.goal||sha(v.goal)!==g.goalHash||Buffer.byteLength(v.goal)>8000)throw Error()
       socket.on('data',()=>c.abort())
-      if(g.rootExecution&&!rootModel?.claimExecution({...g.rootExecution,goalHash:g.goalHash}))throw Error('root proposal not current')
+      const executionScope=g.rootExecution?rootModel?.claimExecution({...g.rootExecution,goalHash:g.goalHash}):null
+      if(g.rootExecution&&!executionScope)throw Error('root proposal not current')
       if(g.source==='voice'){
         // The authenticated ordinary task has already passed Python's exact
         // current local receipt fence. Only this same provider receipt can
@@ -276,7 +277,7 @@ export function apply(ctx,config={}){
       }else if(lastContinuation?.taskId===g.taskId&&lastContinuation.revision===g.revision)throw Error('not a fresh task')
       taskCanHear=true // earlier voice reference has now been consumed
       const result=await ordinaryTurn(ctx,{g,text:v.goal,workspace,preset,resumeSession:g.sessionId,signal:c.signal,send,guard:()=>!stopped&&!c.signal.aborted&&dir(root)&&workspaceCurrent(),
-        memory,navigation,selectAgent:(agent,actualPreset)=>owner=taskOwners.open(agent,actualPreset,g,c.signal)})
+        memory,navigation,executionScope,selectAgent:(agent,actualPreset)=>owner=taskOwners.open(agent,actualPreset,g,c.signal,executionScope)})
       if(result.completed)lastContinuation={taskId:g.taskId,revision:g.revision,sessionId:result.id}
       if(owner)taskOwners.retire(owner,{known:result.completed})
       if(!result.completed&&!c.signal.aborted)send({kind:'unconfirmed',sessionId:result.id,actualTerminal:false})

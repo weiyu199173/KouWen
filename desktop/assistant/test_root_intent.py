@@ -98,3 +98,14 @@ class RootIntentTests(unittest.TestCase):
         self.assertTrue(delegation.pause(self.app, task))
         paused = RootIntent("2" * 24, "继续", task=task, task_state="paused", share_task=True)
         self.assertIsNone(paused.parse('{"kind":"continue","goal":"旧作业"}'))
+
+    def test_dsh_reply_vs_work_are_explicit_semantic_candidates_not_tool_authority(self):
+        intent=RootIntent("c"*24,"让 DSH 在本对话给我一段虚构回复")
+        p=intent.parse('{"kind":"delegate","goal":"在当前会话回复","workMode":"reply"}')
+        self.assertEqual(p.work_mode,"reply")
+        self.assertIs(p.origin,intent)
+        p=intent.parse('{"kind":"delegate","goal":"执行明确请求","workMode":"work"}')
+        self.assertEqual(p.work_mode,"work")
+        self.assertIsNone(intent.parse('{"kind":"delegate","goal":"发送","workMode":"external"}'))
+        self.assertIsNone(intent.parse('{"kind":"delegate","goal":"发送","workMode":"reply","channel":"guessed"}'))
+        self.assertIsNone(intent.parse('{"kind":"reply","message":"普通答复","workMode":"reply"}'))

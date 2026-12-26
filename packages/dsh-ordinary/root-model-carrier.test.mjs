@@ -39,3 +39,19 @@ test('new private web work signature binds actual original request, query and lo
  assert.equal(verifyRootModelGrant(g,key),null)
  assert.equal(verifyRootWebGrant({...g,query:'raw user query'},key),null)
 })
+
+test('one actual derived DSH proposal carries the exact original input and reply/work classification',async()=>{
+ const {executionScopeFor}=await import('./root-model-carrier.mjs')
+ const payload={text:'Fictional current-conversation greeting request'}
+ const response={kind:'delegate',goal:'Fictional scoped reply goal',workMode:'reply'}
+ const s=executionScopeFor(id,payload,response)
+ assert.equal(s.userText,payload.text);assert.equal(s.workMode,'reply');assert.equal(s.requestId,id)
+ assert.equal(s.inputHash,(await import('node:crypto')).createHash('sha256').update(payload.text).digest('hex'))
+ assert.equal(s.goalHash,(await import('node:crypto')).createHash('sha256').update(response.goal).digest('hex'))
+ assert.ok(Object.isFrozen(s))
+ assert.equal(executionScopeFor(id,payload,{...response,workMode:'external-auto-send'}),null)
+ assert.equal(executionScopeFor(id,payload,{...response,channel:'guessed'}),null)
+ assert.equal(executionScopeFor(id,{text:'\0'},response),null)
+ const old=executionScopeFor(id,payload,{kind:'delegate',goal:response.goal})
+ assert.equal(old.workMode,'work');assert.equal(old.userText,payload.text)
+})

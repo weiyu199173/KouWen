@@ -148,3 +148,23 @@ test('historical unknown distinguishes fresh independent desktop candidate from 
  assert.equal((await malformed.adapter.run(malformed.owner,malformed.input,malformed.ac.signal)).status,'not_admitted')
  assert.equal(malformed.calls.length,0);
 })
+
+test('actual root prompt differentiates an explicitly named DSH current reply from substantive work and outside delivery',async()=>{
+ const examples=[
+   {text:'Use DSH to tell me a short fictional greeting here.',response:{kind:'delegate',goal:'Return a short greeting in the current DSH conversation.',workMode:'reply'}},
+   {text:'Use DSH to investigate fictional local evidence.',response:{kind:'delegate',goal:'Investigate fictional requested evidence.',workMode:'work'}},
+   {text:'Send this somewhere; you decide who receives it.',response:{kind:'clarify',message:'Which actual recipient and channel?'}}
+ ]
+ for(const e of examples){
+   const f=fixture({chunks:async function*(){yield {type:'text-delta',index:0,text:JSON.stringify(e.response)};yield {type:'finish',reason:{kind:'stop'}}}})
+   f.input.payload.text=e.text
+   const r=await f.adapter.run(f.owner,f.input,f.ac.signal)
+   assert.deepEqual(JSON.parse(r.text),e.response)
+   const system=f.calls[0].system
+   assert.match(system,/workMode "reply"/)
+   assert.match(system,/does NOT authorize external messaging/)
+   assert.match(system,/workMode "work"/)
+   assert.match(system,/ask in the current conversation rather than search for or use an arbitrary channel/)
+   assert.equal(f.calls[0].sessionId,undefined);assert.deepEqual(f.calls[0].tools,[])
+ }
+})

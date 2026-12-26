@@ -21,6 +21,18 @@ export function verifyRootModelGrant(g,secret){
     typeof g.requestId!=='string'||!/^[a-f0-9]{24,64}$/.test(g.requestId)||!hex(g.payloadHash,64))return null
   return equal(g.mac,mac(secret,['kouwen-root-model-grant-v1',g.nonce,g.requestId,g.payloadHash]))?g:null
 }
+// Keep the original, signed current input only in memory until the exact
+// admitted DSH proposal is claimed. The derived goal is not new authority.
+export function executionScopeFor(requestId,payload,p){
+  if(typeof requestId!=='string'||!/^[a-f0-9]{24,64}$/.test(requestId)||
+     typeof payload?.text!=='string'||!payload.text.isWellFormed()||!payload.text.trim()||
+     payload.text.includes('\0')||Buffer.byteLength(payload.text)>8000||
+     !['delegate','continue','independent'].includes(p?.kind)||
+     !(exact(p,['kind','goal'])||exact(p,['kind','goal','workMode'])&&['reply','work'].includes(p.workMode))||
+     typeof p.goal!=='string'||!p.goal.isWellFormed()||!p.goal.trim()||p.goal.includes('\0')||Buffer.byteLength(p.goal)>8000)return null
+  return Object.freeze({requestId,inputHash:sha(payload.text),goalHash:sha(p.goal),
+    userText:payload.text,workMode:p.workMode??'work'})
+}
 const WEB_FIELDS=['kind','nonce','requestId','taskId','revision','rootRequestId','inputHash','queryHash']
 export function verifyRootWebGrant(g,secret){
   return hex(secret,64)&&exact(g,[...WEB_FIELDS,'mac'])&&g.kind==='root-web'&&hex(g.nonce,64)&&hex(g.requestId,24)&&hex(g.taskId,32)&&
@@ -119,9 +131,7 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
       if(r.status==='completed'){
         try{
           const p=JSON.parse(t)
-          if(exact(p,['kind','goal'])&&['delegate','continue','independent'].includes(p.kind)&&
-            typeof p.goal==='string'&&p.goal.isWellFormed()&&p.goal.trim()&&Buffer.byteLength(p.goal)<=8000)
-            execution={requestId:g.requestId,inputHash:sha(payload.text),goalHash:sha(p.goal)}
+          execution=executionScopeFor(g.requestId,payload,p)
           if(payload.capabilities?.visual===true&&exact(p,['kind','goal'])&&p.kind==='visual'&&
             typeof p.goal==='string'&&p.goal.isWellFormed()&&p.goal.trim()&&Buffer.byteLength(p.goal)<=8000)
             visualExecution={requestId:g.requestId,inputHash:sha(payload.text),goalHash:sha(p.goal),
@@ -143,7 +153,7 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
   }
   return Object.freeze({
     poll(){
-      if(!owns()){active?.controller.abort();return}
+      if(!owns()){execution=null;active?.controller.abort();return}
       if(active){if(!live(active))active.controller.abort();return}
       const path=join(root,'root-model.sock'),socketId=ownSocket(path)
       if(!socketId)return
@@ -154,9 +164,10 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
       void run(active)
     },
     claimExecution(request){
-      if(!owns()||!execution||!exact(request,['requestId','inputHash','goalHash'])||
+      if(!owns()){execution=null;return false}
+      if(!execution||!exact(request,['requestId','inputHash','goalHash'])||
         execution.requestId!==request.requestId||execution.inputHash!==request.inputHash||execution.goalHash!==request.goalHash)return false
-      execution=null;return true
+      const scope=execution;execution=null;return scope
     },
     claimVisual(g){
       const v=visualExecution

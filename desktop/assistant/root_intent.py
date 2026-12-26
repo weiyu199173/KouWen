@@ -152,7 +152,10 @@ class RootIntent:
             return None
         kind = data["kind"]
         structured_schedule=kind=="schedule" and set(data)=={"kind","title","goal","timing","target"}
-        if kind not in _FIELDS or (set(data) != _FIELDS[kind] and not structured_schedule):
+        scoped_work=kind in _GOALS and set(data)=={"kind","goal","workMode"}
+        if kind not in _FIELDS or (set(data) != _FIELDS[kind] and not structured_schedule and not scoped_work):
+            return None
+        if scoped_work and data["workMode"] not in ("reply","work"):
             return None
         if any(not _text(v, limit=ROOT_PAYLOAD_BYTES if k == "message" else 8000)
                for k, v in data.items() if k != "kind" and not (structured_schedule and k in ("timing","target"))):
@@ -195,7 +198,7 @@ class RootIntent:
             return None
         return RootProposal(
             origin=self, kind=kind, message=data.get("message"),
-            goal=data.get("goal"), query=data.get("query"), fact=data.get("fact"), title=data.get("title"), at=data.get("at"),schedule_timing=schedule_timing,schedule_target=schedule_target,
+            goal=data.get("goal"), query=data.get("query"), fact=data.get("fact"), title=data.get("title"), at=data.get("at"),schedule_timing=schedule_timing,schedule_target=schedule_target,work_mode=data.get("workMode"),
         )
 
 
@@ -212,3 +215,4 @@ class RootProposal:
     at: str | None = None
     schedule_timing: str | None = field(default=None,repr=False)
     schedule_target: str | None = field(default=None,repr=False)
+    work_mode: str | None = None  # root model classification; never a new tool authority
