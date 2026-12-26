@@ -1,0 +1,7 @@
+{
+  "uuid": "gnome-scoped-window@kouwen",
+  "name": "叩问 · 单窗口共享试验",
+  "description": "Explicit local approval of one foreground window for an in-memory read-only capture. No desktop capture or input.",
+  "shell-version": ["46"],
+  "version": 1
+}

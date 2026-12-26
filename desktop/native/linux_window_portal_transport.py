@@ -33,7 +33,7 @@ class PortalTransportStatus:
     session_closed_observed: bool = False
 
 
-def _receive_reply(reply, dest, serial, signature, before_accept, remote_contract=None):
+def _receive_reply(reply, dest, serial, signature, before_accept, remote_contract=None, *, body_limit=65_536):
     """Validate the actual GDBus reply and consume/close all UnixFDList copies.
 
     This is the sole acceptance boundary shared by the real transport and
@@ -46,7 +46,8 @@ def _receive_reply(reply, dest, serial, signature, before_accept, remote_contrac
         if (reply.get_sender() != dest or reply.get_reply_serial() != serial
                 or reply.get_message_type() != Gio.DBusMessageType.METHOD_RETURN
                 or (value.get_type_string() if value is not None else "()") != signature
-                or value is not None and value.get_size() > 65_536):
+                or type(body_limit) is not int or body_limit not in (65_536, 4*1024*1024+1024)
+                or value is not None and value.get_size() > body_limit):
             raise ProtocolRejected("unexpected_bus_reply")
         if remote_contract is None and fds is not None and fds.get_length():
             raise ProtocolRejected("unexpected_bus_fds")
