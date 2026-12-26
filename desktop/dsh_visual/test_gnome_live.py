@@ -6,10 +6,13 @@ original SQLite ownership/receipts and provider HTTP/TLS path are exercised.
 No actual screen, GNOME, real inputs, user profile, or external API.
 """
 import threading
+import os
+from dataclasses import replace
 import time
 import unittest
 from unittest.mock import patch
 from gi.repository import GLib
+from desktop.assistant import delegation
 
 from desktop.native.linux_owned_pointer_portal import OwnedPointerPortal,ProtocolRejected
 from desktop.native.test_linux_owned_pointer_portal import armed
@@ -33,7 +36,16 @@ class LiveSelectedWindow(unittest.TestCase):
     only_loopback=staticmethod(obs.DirectObserved.only_loopback)
 
     def run_case(self, color, rect, mode):
-        self.arrange(color,rect)
+        # The fictional target must not collide with the actual runner PID
+        # (e.g. PID 8 in a small isolated cloud namespace). Production still
+        # excludes its own process exactly.
+        init=obs.Pixels.__init__
+        def fictional_pixels(device,*args,**kwargs):
+            init(device,*args,**kwargs)
+            if device.surface.owner==os.getpid():
+                device.surface=replace(device.surface,owner=9)
+        with patch.object(obs.Pixels,"__init__",fictional_pixels):
+            self.arrange(color,rect)
         physical=self.source
         point=((rect[0]+rect[2])//2,(rect[1]+rect[3])//2)
         self.position=(3,4)
@@ -203,7 +215,19 @@ class LiveSelectedWindow(unittest.TestCase):
         self.run_case("红",(11,16,25,32),"stop")
 
     def test_root_capability_actual_worker_projection_no_second_brain(self):
-        self.run_case("蓝",(60,43,76,57),"root")
+        # Same real original Task + native software producer + local TLS.
+        # Count plain exact-task rereads, not the linked owner/Stop check,
+        # or the actual final challenge. Hundreds of duplicate reads of
+        # the same task previously exhausted the unchanged short gates.
+        calls=0
+        original=delegation.current
+        def counted(*args,**kwargs):
+            nonlocal calls
+            calls+=1
+            return original(*args,**kwargs)
+        with patch.object(delegation,"current",counted):
+            self.run_case("蓝",(60,43,76,57),"root")
+        self.assertLess(calls,350)
     def test_root_native_declines_before_source(self):
         self.run_case("红",(11,16,25,32),"declined")
     def test_root_cannot_capture_without_real_code_projection(self):

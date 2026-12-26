@@ -106,9 +106,15 @@ class NativeRootVisualCapability:
             receiver=self._receiver
         try:
             local_stop=Stop()
-            local_stop.revoked=lambda:(stop.is_set() or self._closed.is_set()
-                                       or not delegation.current(app,task))
-            def current():return not local_stop.is_set()
+            def consent_live():
+                # This is the actual root/native local withdrawal event.
+                # Keep it independent of the scope's original SQLite owner
+                # fence; asking the same Stop recursively as a separate
+                # permission witness can exhaust the final short proof.
+                return not stop.is_set() and not self._closed.is_set()
+            local_stop.revoked=lambda:not consent_live()
+            def current():
+                return not local_stop.is_set() and delegation.current(app,task)
             def publish(stage,value=None):
                 return current() and _yes(lambda:progress(stage,value)) and current()
             if (not publish("confirming") or not _yes(lambda:self._confirm(task,current))
@@ -127,7 +133,7 @@ class NativeRootVisualCapability:
                 # Actual Shell selection and process pin define the user's
                 # one current window. Exclude the assistant's own process.
                 return current() and target.owner!=os.getpid()
-            grant=SelectedWindowGrant(app,task,receiver,current,allowed,show,selected,
+            grant=SelectedWindowGrant(app,task,receiver,consent_live,allowed,show,selected,
                 lambda _frame,choice:current() and choice is not None and choice.get("action")=="click",
                 time.monotonic()+44,lambda stage:publish(stage))
             return run_selected_window(app,task,local_stop,grant,

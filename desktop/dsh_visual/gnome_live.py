@@ -104,8 +104,14 @@ def run_selected_window(app,task,stop,grant,*,address,runtime):
     exact_link=(task.task_id,task.revision,task.project)
     def local_current():
         try:
+            # Before run_linked installs its original running/owner
+            # withdrawal predicate, separately check the exact task. After
+            # the exact linked claim is observed, Stop already rechecks that
+            # same current task and actual linked/marker/owner state. Do not
+            # sample it a second time inside each native Surface/point check.
             return (not stop.is_set() and time.monotonic()<grant.deadline
-                    and grant.present() is True and delegation.current(app,task))
+                    and grant.present() is True
+                    and (run_identity is not None or delegation.current(app,task)))
         except Exception:return False
 
     @contextmanager
