@@ -359,7 +359,9 @@ class IndependentRootOwner:
                     elif status=="not_admitted":detail="当前已配置的公开查询能力未能受理。"
             elif self._work_current(w) and w.kind=="visual":
                 from desktop.dsh_visual.gnome_live import SelectedWindowResult
-                r=self.visual.run(self.profile,w.task,w.stop,progress=lambda stage,value=None:self._progress(w,stage,value))
+                from desktop.dsh_visual.root_visual import NativeRootVisualCapability
+                options={"origin":(w.job.intent,w.proposal)} if type(self.visual) is NativeRootVisualCapability and self.visual.uses_official() else {}
+                r=self.visual.run(self.profile,w.task,w.stop,progress=lambda stage,value=None:self._progress(w,stage,value),**options)
                 if type(r) is SelectedWindowResult and (r.task_id,r.revision)==(w.task.task_id,w.task.revision):
                     evidence={k:getattr(r,k) is True for k in ("cleanup_known","uncertain_input","readback_changed","model_done")}
                     released=r.cleanup_known is True and r.uncertain_input is False

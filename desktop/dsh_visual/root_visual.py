@@ -15,6 +15,7 @@ from desktop.assistant import delegation
 from .__main__ import Stop
 from .gnome_live import SelectedWindowGrant, SelectedWindowResult, run_selected_window
 from .observed_vision import DirectVisionReceiver
+from .official_vision import OfficialRootVisionLink
 from .gnome_scoped import GnomeScopedWindow
 
 _NATIVE=object()
@@ -63,7 +64,7 @@ class NativeRootVisualCapability:
     works, or the OS has given pointer access. Those follow a real Task.
     """
     def __init__(self,mint,app,receiver,environment,confirm):
-        if (mint is not _NATIVE or type(receiver) is not DirectVisionReceiver
+        if (mint is not _NATIVE or type(receiver) not in (DirectVisionReceiver,OfficialRootVisionLink)
                 or type(environment) is not tuple or len(environment)!=2
                 or not callable(confirm)):
             raise PermissionError("trusted native setup required")
@@ -76,7 +77,11 @@ class NativeRootVisualCapability:
 
     def available(self):
         with self._lock:
-            return not self._closed.is_set() and self._receiver is not None
+            return not self._closed.is_set() and self._receiver is not None and (
+                type(self._receiver) is DirectVisionReceiver or self._receiver.available())
+
+    def uses_official(self):
+        with self._lock:return type(self._receiver) is OfficialRootVisionLink
 
     def close(self):
         self._closed.set()
@@ -86,7 +91,7 @@ class NativeRootVisualCapability:
         """Called outside the original Host lock after local close/veto."""
         return self._drained.wait(timeout)
 
-    def run(self,app,task,stop,*,progress=None):
+    def run(self,app,task,stop,*,progress=None,origin=None):
         """Called only by root worker after its actual Task CAS, never GTK.
 
         progress(stage, value=None) is the exact current task's existing
@@ -119,6 +124,8 @@ class NativeRootVisualCapability:
                 return current() and _yes(lambda:progress(stage,value)) and current()
             if (not publish("confirming") or not _yes(lambda:self._confirm(task,current))
                     or not current()):return result("awaiting_permissions")
+            if type(receiver) is OfficialRootVisionLink:
+                receiver=receiver.bind(app,task,origin)
             if not publish("os_consent"):return result("awaiting_permissions")
             def show(code):
                 if not re.fullmatch(r"[0-9A-F]{6}",code) or not publish("select_window",code):
@@ -190,30 +197,35 @@ def _confirm_task_on_main(task,current):
     return answered.is_set() and accepted==[True] and _yes(current)
 
 
-def present_native_visual_capability(app):
+def present_native_visual_capability(app,*,official=None,allow_manual=True):
     """Only original native main startup, explicitly requested by owner.
 
-    Separate transient Key input. The exact direct image recipient does not
-    use DSH's configured credential or durable attachments. No provider
-    request now. Missing native helper or cancelled consent leaves the
-    ordinary keyboard and microphone working as before.
+    Prefer the already configured exact official API-key route when its
+    signed presence is known; otherwise the explicit manual transient
+    configuration remains available. No API call or image at startup.
     """
     environment=_native_environment()
     if environment is None or not _helper_ready(environment[0]):return None
     from gi.repository import Gtk
+    use_official=type(official) is OfficialRootVisionLink and official.available()
+    if not use_official and allow_manual is not True:return None
     dialog=Gtk.Dialog(title="叩问 · 电脑操作能力",flags=Gtk.DialogFlags.MODAL)
     dialog.add_button("仅普通交流",Gtk.ResponseType.CANCEL)
     dialog.add_button("启用选窗能力",Gtk.ResponseType.OK)
     box=dialog.get_content_area();box.set_border_width(14)
     label=Gtk.Label(label=("本次开启叩问电脑操作候选，仅在实际电脑操作任务时确认并选定单个窗口。"
           "图像以内联方式发送 DeepSeek https://api.deepseek.com，deepseek-flash（每次最多1024输出 token）"
-          "用于视觉理解；云端会处理图片。本地不保存图像，不上传 Files，不读取原 DSH Key。"
+          "用于视觉理解；云端会处理图片。本地不保存图像，不上传 Files。"+
+          ("复用当前 DSH 已配置的 DeepSeek 官方 API-key 路由，密钥不离开官方进程。" if use_official else
+           "当前官方 API-key 路由未就绪；可以明确配置仅本次视觉密钥，不读取旧密钥，不自动回退。")+
           "系统鼠标设备是全座席许可；当前首个能力仅一次低风险点击，非原子目标锁。"
           "可随时撤回/停止；未知不重试。本次配置不自动开启屏幕、鼠标或任务。"))
     label.set_line_wrap(True);label.set_max_width_chars(62);label.set_xalign(0)
     box.pack_start(label,True,True,0)
-    entry=Gtk.Entry();entry.set_visibility(False);entry.set_placeholder_text("仅本次进程的独立视觉 API Key")
-    box.pack_start(entry,False,False,0)
+    entry=None
+    if not use_official:
+        entry=Gtk.Entry();entry.set_visibility(False);entry.set_placeholder_text("仅本次进程的独立视觉 API Key")
+        box.pack_start(entry,False,False,0)
     cb=Gtk.CheckButton(label="本人明确同意此视觉收件方与选窗鼠标风险")
     box.pack_start(cb,False,False,0)
     dialog.set_default_response(Gtk.ResponseType.CANCEL)
@@ -221,8 +233,13 @@ def present_native_visual_capability(app):
     try:
         dialog.show_all();dialog.present()
         if dialog.run()!=Gtk.ResponseType.OK or cb.get_active() is not True:return None
-        try:receiver=DirectVisionReceiver(entry.get_text(),1024,"none")
+        try:
+            if use_official:
+                if not official.available():return None
+                receiver=official
+            else:receiver=DirectVisionReceiver(entry.get_text(),1024,"none")
         except ValueError:return None
         return NativeRootVisualCapability(_NATIVE,app,receiver,environment,_confirm_task_on_main)
     finally:
-        entry.set_text("");dialog.destroy()
+        if entry is not None:entry.set_text("")
+        dialog.destroy()

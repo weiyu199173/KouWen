@@ -102,8 +102,13 @@ def reported_model_relation(reported, requested):
 
 
 class VisionModel:
-    def __init__(self, model=None, *, provider=None, token=None, local_port=None, effort=None):
-        if local_port is not None:
+    def __init__(self, model=None, *, provider=None, token=None, local_port=None, effort=None,official_visual=None):
+        if official_visual is not None:
+            from desktop.dsh_visual.official_vision import OfficialVisionTransport
+            if (type(official_visual) is not OfficialVisionTransport or provider!="deepseek" or token is not None
+                    or local_port is not None or effort not in (None,"none")):
+                raise ValueError("exact original official visual transport required")
+        elif local_port is not None:
             if (provider is not None or token is not None or type(local_port) is not int
                     or not 1 <= local_port <= 65535):
                 raise ValueError("invalid local configuration")
@@ -124,6 +129,7 @@ class VisionModel:
         if provider == "openai" and model.strip().lower().startswith("deepseek"):
             raise ValueError("explicit DeepSeek provider required")
         self.provider = provider
+        self._official_visual=official_visual
         self.model, self.token, self.port, self.effort = model, token, local_port, effort
         self.metrics = {}
         self.reported_model_relation = "unknown"
@@ -158,7 +164,10 @@ class VisionModel:
         if self.provider == "deepseek" and len(payload) > 48 * 1024 * 1024:
             raise ValueError("request too large")
         headers = {"Content-Type": "application/json"}
-        if self.port is None:
+        if self._official_visual is not None:
+            if guard is None:raise PermissionError("original visual frame guard required")
+            path="/chat/completions";connection=self._official_visual.connection(payload)
+        elif self.port is None:
             host, path, _ = CLOUD[self.provider]
             connection = HTTPSConnection(host, timeout=20)
             headers["Authorization"] = "Bearer " + self.token

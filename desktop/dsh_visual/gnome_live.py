@@ -18,6 +18,7 @@ from desktop.native.linux_qa_pointer_release import QAPointerRelease
 from .gnome_scoped import GnomeScopedWindow
 from .gnome_motion import GnomeMotionBackend
 from .observed_vision import DirectVisionReceiver
+from .official_vision import OfficialVisualReceiver
 from .pet_scope import BoundScreen
 from .linked import run_linked
 from .__main__ import Stop
@@ -49,7 +50,7 @@ class SelectedWindowGrant:
         with self._lock:
             if (self._used or self.app is not app or self.task is not task
                     or type(task) is not delegation.Delegation
-                    or type(self.receiver) is not DirectVisionReceiver
+                    or type(self.receiver) not in (DirectVisionReceiver,OfficialVisualReceiver)
                     or any(not callable(fn) for fn in (self.present,self.target_allowed,
                         self.show_code,self.selected,self.review))
                     or self.progress is not None and not callable(self.progress)

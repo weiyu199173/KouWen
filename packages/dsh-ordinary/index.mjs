@@ -7,6 +7,7 @@ import {createHash,createHmac,randomUUID,timingSafeEqual} from 'node:crypto'
 import {once} from 'node:events'
 import {originalNormalMemoryModule,connectNormalMemory} from './ordinary-memory.mjs'
 import {startIndependentRootModelCarrier} from './root-model-carrier.mjs'
+import {startIndependentRootVisualCarrier} from './root-visual-carrier.mjs'
 export const name='kouwen-ordinary'
 export const inject=['appReady','sessionController','workspaceRegistry','agents','tools','agentPresets']
 const F=['nonce','taskId','revision','requestId','goalHash','source','speech','sessionId']
@@ -199,8 +200,9 @@ export function apply(ctx,config={}){
   const workspace=explicitWorkspace??join(data,'kouwen','desktop-text-workspace')
   const workspaceCurrent=()=>explicitWorkspace!==undefined?selectedWorkspace(workspace,identity):dir(workspace)
   if(!dir(root)||!workspaceCurrent()||!presetValid(preset)||explicitWorkspace===undefined&&readdirSync(workspace).length!==0)return
-  let timer=null,stopped=false,active=null,speech=null,taskCanHear=false,memory=null,lastContinuation=null,rootModel=null,scheduleCarrier=null
+  let timer=null,stopped=false,active=null,speech=null,taskCanHear=false,memory=null,lastContinuation=null,rootModel=null,scheduleCarrier=null,rootVisual=null
   const rootRequested=process.env.DSH_KOUWEN_ROOT_MODEL==='1';delete process.env.DSH_KOUWEN_ROOT_MODEL
+  const visualRequested=rootRequested&&process.env.DSH_KOUWEN_ROOT_VISUAL==='1';delete process.env.DSH_KOUWEN_ROOT_VISUAL
   const scheduleRequested=rootRequested&&process.env.DSH_KOUWEN_SCHEDULE_OWNER==='1';delete process.env.DSH_KOUWEN_SCHEDULE_OWNER
   const audioEnabled=process.env.DSH_KOUWEN_ORDINARY_VOICE==='1'
   delete process.env.DSH_KOUWEN_ORDINARY_VOICE
@@ -278,7 +280,7 @@ export function apply(ctx,config={}){
     }
   }
   function poll(){
-    rootModel?.poll();scheduleCarrier?.poll()
+    rootModel?.poll();rootVisual?.poll();scheduleCarrier?.poll()
     if(stopped||!dir(root)||!workspaceCurrent())return
     if(active){if(taskCanHear)speech?.poll();return}
     // A signed ordinary task waiting on its listening socket takes
@@ -311,6 +313,9 @@ export function apply(ctx,config={}){
     }
     try{writeFileSync(join(root,'ordinary-ready.json'),JSON.stringify({kind:'ordinary-ready',proof:mac(secret,['kouwen-ordinary-ready-v1',basename(root)])}),{flag:'wx',mode:0o600})}catch{return}
     if(rootRequested)rootModel=startIndependentRootModelCarrier(ctx,{root,secret,webEnabled:process.env.DSH_KOUWEN_ROOT_WEB==='1',ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent()})
+    if(visualRequested&&rootModel)try{rootVisual=startIndependentRootVisualCarrier(ctx,{root,secret,
+      ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent()&&rootModel!==null,
+      claimVisual:g=>rootModel.claimVisual(g)})}catch{}
     if(scheduleRequested&&rootModel)try{scheduleCarrier=ctx.get('kouwenDotSchedule')?.connectOwner({
       root,secret,workspace,ownerCurrent:()=>!stopped&&dir(root)&&workspaceCurrent()&&rootModel!==null})}catch{}
     timer=setInterval(poll,100);poll()
@@ -323,5 +328,5 @@ export function apply(ctx,config={}){
     }).catch(()=>{}) // No verified native speech row means voice stays unavailable.
   }
   const stopReady=ctx.appReady.onReady(()=>void start())
-  ctx.effect(()=>()=>{stopped=true;clearInterval(timer);active?.abort();speech?.close();rootModel?.close();scheduleCarrier?.close();stopReady?.();void memory?.close();for(const a of owned.values())retire(a);for(const file of ["ordinary-ready.json","ordinary-memory-ready.json"])try{unlinkSync(join(root,file))}catch{}})
+  ctx.effect(()=>()=>{stopped=true;clearInterval(timer);active?.abort();speech?.close();rootVisual?.close();rootModel?.close();scheduleCarrier?.close();stopReady?.();void memory?.close();for(const a of owned.values())retire(a);for(const file of ["ordinary-ready.json","ordinary-memory-ready.json"])try{unlinkSync(join(root,file))}catch{}})
 }

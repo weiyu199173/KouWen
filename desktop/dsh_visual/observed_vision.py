@@ -142,6 +142,12 @@ class ObservedVisionModel:
                 if (target.ask() is not True or not current() or target.current() is not True
                         or time.monotonic() >= owner_until):
                     raise PermissionError("Fresh original screen observation required")
+                # The official-process transport staged the frame locally
+                # before TLS. Only a tiny signed permit may leave within the
+                # SAME original owner/screen short deadline; no deadline extension.
+                from .official_vision import _OfficialConnection
+                if type(connection) is _OfficialConnection:
+                    connection.final_admission(min(owner_until,target.deadline))
                 # The original caller rechecks the screen until final. A
                 # stop after request() starts cannot recall sent image bytes.
 

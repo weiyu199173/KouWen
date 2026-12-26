@@ -109,7 +109,7 @@ class CompanionHost(Host):
                 self.detail="本机已阻断继续操作，正在核对资源释放。" if local else "本机已阻断继续操作，停止结果仍需核对。"
         return stopped
 
-    def bind_ordinary_voice(self,native_consent):
+    def bind_ordinary_voice(self,native_consent=None,*,click_to_authorize=False):
         from desktop.assistant.official_ordinary_voice import OrdinaryVoiceController
         with self.lock:
             if (type(self.dsh) is not OfficialOrdinaryLink or self._ordinary_voice is not None
@@ -119,7 +119,7 @@ class CompanionHost(Host):
                 owner_current=lambda:not self._closing and self._dsh_unknown_stop is None
                     and self.assistant is profile and self.dsh_project==project
                     and profile._profile_file_current(profile.path),
-                native_consent=native_consent)
+                native_consent=native_consent,click_to_authorize=click_to_authorize)
             return True
 
     def _submit_ordinary_voice(self,receipt):
@@ -348,25 +348,6 @@ def _prepare_paired_native(input_region):
     return prepare_startup(input_region="gdk")
 
 
-def present_ordinary_voice_consent(gateway):
-    from gi.repository import Gtk
-    if type(gateway) is not OfficialOrdinaryLink or gateway.is_loopback_fixture:return False
-    dialog=Gtk.Dialog(title="叩问 · 普通语音",flags=Gtk.DialogFlags.MODAL)
-    dialog.add_button("仅键盘",Gtk.ResponseType.CANCEL)
-    dialog.add_button("同意语音",Gtk.ResponseType.OK)
-    text=("麦克风默认关闭。本人每次点开后可连续自然说话；麦克风保持开启直至本人关闭、停止或退出，不需要逐句点击。"
-          "初始设备缓冲可能含点击前的声音；完整语段发送到已配置官方 DeepSeek API Key 语音服务，可能计费及保留。"
-          "当前单次完整语音请求支持约20秒，较长连续语音尚不自动拼接，不会作为半句提交。"
-          "关闭或停止即阻断后续语音，已送达内容不保证撤销。勿口述密码或他人隐私。"
-          "不因此授权读屏、文件或电脑操作。")
-    label=Gtk.Label(label=text);label.set_line_wrap(True);label.set_max_width_chars(62);label.set_xalign(0)
-    box=dialog.get_content_area();box.set_border_width(14);box.pack_start(label,True,True,0)
-    cb=Gtk.CheckButton(label="本人同意开启期间上述音频范围");cb.set_active(False);box.pack_start(cb,False,False,0)
-    dialog.set_default_response(Gtk.ResponseType.CANCEL);dialog.set_keep_above(True);dialog.show_all();dialog.present()
-    try:return dialog.run()==Gtk.ResponseType.OK and cb.get_active() is True
-    finally:dialog.destroy()
-
-
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--appimage",required=True,type=Path)
@@ -384,11 +365,13 @@ def main():
         help="Explicit independent KouWen root on the selected existing private archive; send actual current text, last two selected dialogue turns and current local task goal to the configured root model. Delegate only accepted work proposals to the official DSH capabilities.")
     p.add_argument("--confirmed-independent-web",action="store_true",
         help="Explicit independent lightweight public lookup using the current configured official web search service; actual public query only, no new provider/credential.")
+    p.add_argument("--allow-manual-visual-key",action="store_true",
+        help="Separate explicit legacy visual credential option if the selected official API-key route is unavailable")
     p.add_argument("--enable-computer-control",action="store_true",
         help="Opt-in independent selected-window visual capability. Separate local recipient and mouse-device consent; no automatic screen, action or provider request.")
     p.add_argument("--ordinary-preset",help="Use the owner's actual named official Agent preset; 'default' uses the current official default. Legacy ordinary launches without this flag keep chat.")
     p.add_argument("--ordinary-workspace",type=Path,help="Explicit existing canonical local directory selected by the owner for original official tools; never create or scan it.")
-    p.add_argument("--enable-ordinary-voice",action="store_true",help="Request new native direct audio consent for ordinary Chat; mic initially off")
+    p.add_argument("--enable-ordinary-voice",action="store_true",help="Configure the original signed ordinary speech service; audio remains off until the native microphone activation")
     p.add_argument("--existing-memory-state",type=Path,help="Explicit existing selected original archive; only used for ordinary Chat local task history")
     p.add_argument("--confirmed-ordinary-local-memory",action="store_true",help="Allow explicit local memory commands in the selected original private archive")
     mode.add_argument("--confirmed-one-official-voice-preview",action="store_true",
@@ -403,6 +386,8 @@ def main():
     args=p.parse_args()
     if args.confirmed_independent_root and (not args.confirmed_ordinary_chat or args.existing_memory_state is None):
         return _startup_refused("独立叩问需要本人明确选择普通入口和同一个现有私有档案，不新建第二档案。")
+    if args.allow_manual_visual_key and not args.enable_computer_control:
+        p.error("manual visual configuration requires explicit computer-control mode")
     if (args.enable_computer_control or args.confirmed_independent_web or args.enable_independent_schedule) and not args.confirmed_independent_root:
         return _startup_refused("独立查询/电脑操作/长期任务需独立叩问正式普通入口及单独许可。")
     if (args.ordinary_preset is not None or args.ordinary_workspace is not None) and not args.confirmed_ordinary_chat:
@@ -524,6 +509,7 @@ def main():
         if args.confirmed_independent_root:env["DSH_KOUWEN_ROOT_MODEL"]="1"
         if args.enable_independent_schedule:env["DSH_KOUWEN_SCHEDULE_OWNER"]="1"
         if args.confirmed_independent_web:env["DSH_KOUWEN_ROOT_WEB"]="1"
+        if args.enable_computer_control:env["DSH_KOUWEN_ROOT_VISUAL"]="1"
         if args.enable_ordinary_voice:env["DSH_KOUWEN_ORDINARY_VOICE"]="1"
         if args.confirmed_ordinary_local_memory:
             try:env.update(selected.official_environment(),DSH_KOUWEN_ORDINARY_MEMORY="1")
@@ -576,7 +562,13 @@ def main():
                     if args.enable_computer_control:
                         try:
                             from desktop.dsh_visual.root_visual import present_native_visual_capability
-                            visual=present_native_visual_capability(core.assistant)
+                            from desktop.dsh_visual.official_vision import OfficialRootVisionLink
+                            official_visual=OfficialRootVisionLink(root_model)
+                            until=time.monotonic()+3
+                            while official_visual.ready_status() is None and time.monotonic()<until:time.sleep(.1)
+                            visual=present_native_visual_capability(core.assistant,official=official_visual,allow_manual=args.allow_manual_visual_key)
+                            print(json.dumps({"officialVisualProviderReady":official_visual.available(),
+                                "screenOpened":False,"inputOpened":False},separators=(",",":")),flush=True)
                         except Exception:visual=None
                         print(json.dumps({"independentVisualConfigured":visual is not None,"screenOpened":False,"inputOpened":False},separators=(",",":")),flush=True)
                     if args.confirmed_independent_web:
@@ -594,11 +586,12 @@ def main():
                         print(json.dumps({"independentScheduleReady":owner.schedule is not None and owner.schedule.clock() is not None,
                             "rawAudioOpened":False},separators=(",",":")),flush=True)
 
-                if args.enable_ordinary_voice and present_ordinary_voice_consent(gateway):
-                    # True only from the real native dialogue; page controls
-                    # open the original device after this distinct permission.
-                    if not core.bind_ordinary_voice(lambda:True):return 2
-                    print(json.dumps({"ordinaryVoiceConsent":True,"officialOrdinaryVoiceProviderReady":
+                if args.enable_ordinary_voice:
+                    # Only configure capability/readiness. The actual own
+                    # native mic button click opens the original source;
+                    # no launch-time consent, capture, or automatic upload.
+                    if not core.bind_ordinary_voice(click_to_authorize=True):return 2
+                    print(json.dumps({"ordinaryVoiceClickToAuthorize":True,"officialOrdinaryVoiceProviderReady":
                         core._ordinary_voice._provider_ready(),"rawAudioOpened":False},separators=(",",":")),flush=True)
             if gateway.voice_preview:
                 # Same original official process, no additional window or
@@ -638,7 +631,7 @@ def main():
         # official app/profile/workspace. The official app stays available
         # for the user; no whole-process kill on a companion Stop.
         for path in root.iterdir():
-            if path.name in ("ordinary-memory-ready.json","ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp","root-model-ready.json","root-model-grant.json","root-model.sock","root-web-ready.json") or path.name.startswith("used-"):
+            if path.name in ("ordinary-memory-ready.json","ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp","root-model-ready.json","root-model-grant.json","root-model.sock","root-web-ready.json","root-visual-ready.json","root-visual-grant.json","root-visual.sock") or path.name.startswith("used-"):
                 if not path.is_dir():path.unlink(missing_ok=True)
         try:root.rmdir()
         except OSError:pass

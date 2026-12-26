@@ -1406,6 +1406,14 @@
     };
   }
   let micGlyph={state:'unknown',title:'麦克风状态未确认',label:'麦克风状态未确认',pressed:'mixed'};
+  let nativeMicClick=false,nativeMicSerial=0,nativeMicRequest=null;
+  // ACK is presentation only; the actual own-window native click gate
+  // and original Host revision control opening. No fallback HTTP open.
+  window.__kwNativeMicAck=(serial,revision,accepted)=>{
+    const r=nativeMicRequest;
+    if(!r||r.serial!==serial||r.revision!==revision||typeof accepted!=='boolean')return;
+    nativeMicRequest=null;r.settle(accepted?'accepted':'rejected');
+  };
   function paintMicGlyph(state,title,label=title,pressed='mixed') {
     // Pure appearance and accessible status, never an admission witness.
     // Preserve original action labels in proven states, but do not tell
@@ -1462,6 +1470,7 @@
       $('voice-feedback').hidden=$('voice-status').hidden=true;
     }
     if(Object.hasOwn(s,'voice')){
+      nativeMicClick=s.voice?.nativeClickToAuthorize===true;
       const active=s.voice?.active===true;
       if(active!==voiceActive)invalidateDraftTransfer();
       voiceActive=active;
@@ -1523,7 +1532,14 @@
       const closedTitle=jointBlocked?(jointVoiceWait[jointPreview.voiceState]||'本轮语音不可用'):
         openBlocked?(officialMicOpening?'正在开麦':officialMicUnconfirmed!==null?'开麦状态待确认':captureReasonText[officialVoiceGate]||'语音暂不可用'):null;
       if(closedTitle)paintMicGlyph(officialMicOpening?'pending':'off',closedTitle,closedTitle,'false');
-      else paintMicGlyph(glyph,visualTitle,glyph==='pending'&&(opening||closing)?visualTitle:label,blocked?'mixed':String(voiceActive));
+      else {
+        // The one existing icon exposes its full scope before activation,
+        // without a separate modal or a second consent button.
+        const scope=nativeMicClick&&glyph==='off'&&micChoice?.enabled===true&&typeof s.voice.scopeHint==='string'?
+          short(s.voice.scopeHint,240):null;
+        paintMicGlyph(glyph,scope?visualTitle+'：'+scope:visualTitle,
+          scope?label+'。'+scope:glyph==='pending'&&(opening||closing)?visualTitle:label,blocked?'mixed':String(voiceActive));
+      }
     }
     if(officialOrdinaryInput!==null&&!officialOrdinaryInput.voiceAvailable){
       micChoice=null;$('voice').disabled=true;paintMicGlyph('unavailable','普通语音尚未接入');
@@ -1899,9 +1915,9 @@
       if(command('voice'))notice('正在查看本机语音配置。');
       return;
     }
-    requestVoiceCapture();
+    requestVoiceCapture(e,gesture);
   };
-  function requestVoiceCapture() {
+  function requestVoiceCapture(event=null,gesture=null) {
     if(!micChoice||micButton.disabled)return;
     const before=micPending, previousMute=dockMuteRevision;
     // If the Host already shows the newer capture, a fresh explicit mute
@@ -1928,7 +1944,26 @@
       if(outcome==='rejected')notice('麦克风状态已变化；未执行旧请求。正在刷新状态，不会自动重试。');
       else if(outcome!=='accepted')notice('暂未确认本次操作；正在刷新状态，不会自动重试。');
     };
-    if(!command('voice_capture',press,settle)){
+    let submitted=false;
+    if(press.enabled&&nativeMicClick){
+      // Actual native window: only the trusted mic button activation from
+      // the existing gesture path can request the private native callback.
+      // A web/HTTP client cannot assert this authority or open the device.
+      const bridge=window.webkit?.messageHandlers?.xukongVoiceClick;
+      const pointer=event?.detail>0||Boolean(event?.pointerType);
+      if(event?.isTrusted&&gesture&&((pointer&&!gesture.key&&Number.isFinite(event.clientX)&&Number.isFinite(event.clientY))||
+          (!pointer&&gesture.key))&&typeof bridge?.postMessage==='function'){
+        const serial=++nativeMicSerial,rev=press.captureRevision;
+        const req=nativeMicRequest={serial,revision:rev,settle};
+        try{
+          bridge.postMessage(JSON.stringify([serial,rev,pointer?'pointer':'key',
+            pointer?event.clientX:null,pointer?event.clientY:null]));
+          submitted=true;
+          setTimeout(()=>{if(nativeMicRequest===req){nativeMicRequest=null;settle('unknown')}},3000);
+        }catch{if(nativeMicRequest===req)nativeMicRequest=null;}
+      }
+    }else submitted=command('voice_capture',press,settle); // Closing is always available.
+    if(!submitted){
       micPending=before; dockMuteRevision=previousMute;
       if(officialOpen){officialMicOpening=null;officialMicHint='未连接，未开麦';$('voice').disabled=true;}
       drawDockVoice();publishOrbMotion();
