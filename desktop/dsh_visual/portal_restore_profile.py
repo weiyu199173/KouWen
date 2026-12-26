@@ -27,10 +27,12 @@ class PortalRestoreProfile:
         # Actual Assistant profile, never a model, renderer, or arbitrary
         # user text path. Different profile incarnations have isolated tokens.
         from desktop.assistant.session import Assistant
-        if type(profile) is not Assistant:return None
+        from desktop.assistant.official_memory import ExistingMemoryAssistant,_identity
+        if type(profile) not in (Assistant,ExistingMemoryAssistant):return None
         try:
             src=profile.path
             ident=profile._opened_file_id
+            if type(profile) is ExistingMemoryAssistant and _identity(src)!=ident:return None
             if (not src.is_absolute() or src.resolve(strict=True)!=src or not profile._profile_file_current(src)
                     or not isinstance(ident,tuple) or len(ident)!=2):return None
             parent=src.parent.stat()
@@ -46,6 +48,8 @@ class PortalRestoreProfile:
 
     def current(self):
         try:
+            from desktop.assistant.official_memory import ExistingMemoryAssistant,_identity
+            if type(self.profile) is ExistingMemoryAssistant and _identity(self.path)!=self.file_id:return False
             d=self.directory
             st=d.lstat()
             return (not self.revoked.is_set() and self.profile._opened_file_id==self.file_id
