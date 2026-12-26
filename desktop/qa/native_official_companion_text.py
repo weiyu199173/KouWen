@@ -243,6 +243,8 @@ def main():
     mode.add_argument("--confirmed-one-official-voice-preview",action="store_true",
         help="Experimental one complete direct utterance; separate native raw-audio consent required")
     p.add_argument("--existing-official-app-normally-exited",action="store_true")
+    p.add_argument("--official-startup-journal",action="store_true",
+        help="Opt-in fixed official alpha.1 startup stage; no normal logs, no extra wait; private runtime directory kept while Desktop stays running")
     p.add_argument("--submit-once",action="store_true",help="Send only the fixed fictional one-line event-horizon question through the original Host, once")
     p.add_argument("--orb-renderer",choices=("webp","three"),default="webp",help="Explicit experimental visual-only Three renderer; default original WebP")
     p.add_argument("--three-archive",type=Path,help="Exact verified offline Three.js r180 npm archive, required only for opted-in renderer")
@@ -253,7 +255,7 @@ def main():
     if args.verify_local_assets:
         if args.orb_input_region!="xshape":
             return _startup_refused("离线资产核验不会选择或核验实际 GDK 点击区域；请在正式配对启动时明确选择。")
-        if args.official_dsh_home is not None or args.submit_once or args.existing_official_app_normally_exited:
+        if args.official_dsh_home is not None or args.submit_once or args.existing_official_app_normally_exited or args.official_startup_journal:
             return _startup_refused("离线资产核验不接受官配置目录、正式启动或提交任务参数。")
     else:
         if args.official_desktop_version!=DEFAULT_OFFICIAL_VERSION:
@@ -351,6 +353,17 @@ def main():
     # The owner explicitly confirmed the previous normal app fully exited.
     # Launch the same trusted official AppImage and same existing Home, once.
     nav_profile=capture_desktop_profile(dsh_home)
+    journal=None;journal_reported=False
+    if args.official_startup_journal:
+        from desktop.qa.official_startup_status import create_journal,startup_stage
+        try:journal=create_journal(runtime,pair)
+        except (OSError,ValueError):
+            try:root.rmdir()
+            except OSError:pass
+            return _startup_refused("本次固定启动观察目录不能建立。")
+        # This one reviewed official variable only. Never forward the
+        # unrestricted official diagnostic-stack file or normal log paths.
+        env["DSH_DESKTOP_UPDATE_JOURNAL_DIR"]=str(journal)
     process=subprocess.Popen([str(args.appimage),"--ozone-platform=wayland"],env=env,
                 stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
     gateway=OfficialDesktopLink(root,secret,process,voice_preview=args.confirmed_one_official_voice_preview)
@@ -365,8 +378,11 @@ def main():
                 # microphone. A missing loaded row must fail before consent
                 # and source creation, not after the user has spoken.
                 ready=gateway.wait_voice_provider()
-                print(json.dumps(dict(officialVoiceProviderReady=ready,rawAudioOpened=False,realProvider=0,device=0),
-                    separators=(",",":")),flush=True)
+                report=dict(officialVoiceProviderReady=ready,rawAudioOpened=False,realProvider=0,device=0)
+                if journal is not None:
+                    report["officialStartupStage"]=startup_stage(journal,process.pid)
+                    journal_reported=True
+                print(json.dumps(report,separators=(",",":")),flush=True)
                 if ready is not True:return 2
                 from desktop.assistant.ordinary_audio_consent import present_native_desktop_audio_approval
                 from desktop.qa.native_ordinary_direct_audio import prepare_direct_audio_session
@@ -385,6 +401,12 @@ def main():
                     worker.start()
                 serve_native(server,runner)
     finally:
+        if journal is not None and not journal_reported:
+            print(json.dumps(dict(officialStartupStage=startup_stage(journal,process.pid)),separators=(",",":")),flush=True)
+        # This optional fixed journal belongs to the still-live official App.
+        # Do not remove its directory while it may append on quit/update.
+        # Retain only this private volatile XDG runtime directory, not logs,
+        # user data, provider authority or the per-task pairing directory.
         if audio_worker is not None:audio_worker.stop()
         if audio_session is not None:audio_session.withdraw();audio_session.join(3)
         if audio_source is not None:audio_source.stop();audio_source.join(3)

@@ -1,0 +1,28 @@
+# P7 optional official content-free startup observation
+
+Independent small candidate based on 731e3c1aaf72a83386b02da84aac4be4e2a36b80, no change to default launch, original official alpha.1 artifact, P7 plugin/ASR gate, GDK/Three mode, 45-second ready wait, or selected user profile. No true app, user machine, microphone or API used in this development.
+
+## Actual observation and upstream evidence
+
+In the actual combined user-machine single-utterance preparation, first launch reported `officialVoiceProviderReady:null` after the existing 45s wait; user reported no official window although electron processes remained. No microphone/request/device action took place. The user later manually exited the original DSH; after actual process count 0 the next single same-profile launch returned `officialVoiceProviderReady:true`. This is compatible with the official single-instance owner retaining earlier process and environment, but does not establish the unique cause of the initial failure. No further launch needed merely to collect diagnostics.
+
+- Alpha.1 public current single-instance code [single-instance.ts](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/apps/desktop/src/single-instance.ts) blob 8121f13ad3836f44d6b2f9d44891d68653defbe2: a second process failing the lock quits and only forwards launch identity to focus the actual existing owner. It does not retroactively pass new P7 pair environment.
+- Public main.ts blob 5d5d267fdd8912ca3c462c32945da082ba741050: Linux caption dismissal may hide/minimize, actual tray Quit and Ctrl+Q take the real quit path; initial window starts hidden, backend profile/login-shell preparation + ready and openInitialWindow precede show. Focusing a not-yet-entered workspace returns; process presence alone proves neither visibility nor backend ready.
+- Official [update-journal.ts](https://github.com/deepseek-ai/deepseek-harness/blob/e018ed8b99eca2bef24dcd5299146e4e9ab002c4/apps/desktop/src/update-journal.ts) blob bb6a179d6f6ce49b34b87fe76d25267e78716617 is an opt-in qualification state journal, explicitly no raw diagnostics, URLs or request data. Owner verified actual previously extracted official alpha.1 ASAR `lib/main.js` (1108187 bytes, actual build 30555 differs from public tag) statically contains `DSH_DESKTOP_UPDATE_JOURNAL_DIR`, `DesktopUpdateJournal`, workspace-ready, workspace-failed, schemaVersion, quit-requested, plus fixed schema fields. No personal profile/log content read.
+
+## Narrow opt-in
+
+Use existing P7 real launch, only if separately authorized, optionally append `--official-startup-journal`. It is not permitted with `--verify-local-assets` or alpha.2. No new timeout/poll/retry. Explicit flag creates a single new private runtime directory only after asset/profile/sandbox/native checks, and passes only the known official content-free environment variable. It does not read normal app logs, raw stack-file `DSH_DESKTOP_DIAGNOSTIC_FILE`, credentials, messages or session history. Official app is retained on companion exit: its journal can still append at normal Quit or update milestones, so the new private volatile XDG runtime directory is deliberately not deleted while the App may own it; ordinary runtime cleanup handles it. Original randomly named pairing directory cleanup is unchanged.
+
+At the original provider-ready sample the report gains only `officialStartupStage`; text mode instead takes a single report on companion close. Parser accepts one canonical owner-only ordinary 0600 file with exact fixed basename, bounded size/record count, fixed alpha.1 schema, contiguous sequence and consistent process count/owner PGID/session; unknown fields/files, symlink or foreign writer, partial record, ambiguous directory return unconfirmed. Never display the raw JSON, process ID, path, message or error stack.
+
+- not_observed: no new journal observation, possibly not yet in new main/single-instance refusal.
+- starting: new official main recorded started, no observed workspace outcome.
+- workspace_ready / workspace_failed: latest fixed official workspace transition (not provider/GUI success or exact cause).
+- quit_requested: latest explicit official quit milestone.
+- unconfirmed: invalid/ambiguous/incomplete/unproven observation.
+Official updater's separate phase:error cannot be promoted to failed workspace.
+
+Actual software tests: new fixed parser and original launcher optional/default/offline gates 4/4; existing original local-assets group 6/7, one existing optional Three archive missing skip. Combined 10 pass, 1 skip, 0.390s. The launcher fixture substitutes the native process/provider-ready boundary; no real official journaling run executed. Existing genuine ready status and actual user task remain the decisive task/voice evidence. No reason to repeat the user's already progressing real verification for this diagnostic.
+
+Lifecycle: while the original official App still runs, leave its exact private fixed journal directory alone (official code flushes milestones, including Quit, into the same file). Only after the user chooses normal App Quit and the original exact process group is confirmed inactive may the operator close the evidence record and remove this one known runtime directory if desired. Archive only the previously emitted fixed stage/verification result by default, not a copy of the full JSONL. No scanning or deleting other directories, no broad PID kill, no new persistent archive. If normal exit cannot be confirmed, preserve the directory untouched for normal operating-system runtime cleanup. On the already successful live app, do not enable or collect this optional journal retroactively.
