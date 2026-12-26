@@ -1,0 +1,68 @@
+{
+  "@deepseek-ai/cordis": {
+    "bytes": 62688,
+    "integrity": "sha512-sSjAVubo2gqPDszt521WYtiahBV1WZ9gbm3uxukouxOjCKaJBnlOAwF0x/Q5q7tgSXjvRhKF6RWQhPJUyLMDag==",
+    "sha256": "e1c06fb64e717b9f8969313879f4396bcbc2bc34a8279e617106f05cc4ed2a0b",
+    "version": "4.2.2-alpha.3"
+  },
+  "@deepseek-ai/cosmokit": {
+    "bytes": 17428,
+    "integrity": "sha512-1TTZYYiFA+nDKH7974poZbjcih2Lp2Slih5yQLY04z2ggbGVmpq9QOw/AFUdq50LjWylLKFD3+RtZs/Vg5fHAw==",
+    "sha256": "ba44c0871656e4c7cac2c3c8a2ff644e0d2eb9d6bda7f6355866d686d513268e",
+    "version": "1.10.2-alpha.3"
+  },
+  "@deepseek-ai/dsh-attachment": {
+    "bytes": 32120,
+    "integrity": "sha512-24DBR2AEJGE0ljPdUW6z3R5SOWlPmPjSQKbYpwMy30aR+dICe9Z1pbEosBjbvLhvSOF8OOxohk0i6GK2QXbtlg==",
+    "sha256": "a907ea308b044feabad64dec7910b8a067d4a1c42f8932a5a60e1dad256037af",
+    "version": "0.4.0-alpha.1"
+  },
+  "@deepseek-ai/dsh-brand": {
+    "bytes": 6861,
+    "integrity": "sha512-ZMFRnCsUE1JiwkxPzCuqwgLyl1K6OwLbHMUv+pv2zlxx/e+fTW5o0Vdj486bzKBcHt5UTibJk2Z68tf9o+aGJg==",
+    "sha256": "14feb59256b891982b2017d73ed03ee65e2a7365f48e4902a856acb0e52d5eb0",
+    "version": "0.4.0-alpha.1"
+  },
+  "@deepseek-ai/dsh-commands": {
+    "bytes": 52554,
+    "integrity": "sha512-JMcCOSvSxcA0Yp0tlIV+h7302bKp2m0jCn5EJZOi4DeqdjT/Px2HRmTWET0+JHy5QqvIOjztmKabN0mZh+FZgA==",
+    "sha256": "a2dac35e18b2ff827655000101da45b5e363372765f94e89b9a4d31c91401f3e",
+    "version": "0.4.0-alpha.1"
+  },
+  "@deepseek-ai/dsh-error": {
+    "bytes": 7062,
+    "integrity": "sha512-qrRPtdkZ2QTZDfGDoob2ANp2xOpzIP6Dt7ix2d/e0iojoPCFD+vdkKJpXQhH6ZwolfMJ6FQ5fAPZ2A4PmTVN8Q==",
+    "sha256": "e81cbc8c93426149f586873a37c203fd4dc8bb3112a54ccd0a6ea039437ea820",
+    "version": "0.4.0-alpha.1"
+  },
+  "@deepseek-ai/dsh-scope": {
+    "bytes": 19694,
+    "integrity": "sha512-eH1GzbwSeqDZO3C/bYquNRCVJ+u7N54IpooLhDUblvoyRHx8lTFbCQrmIYGqgUpruAyJIpLQeZo7uzXFo3PcPg==",
+    "sha256": "2829df71d76e08941457d4dd173eac60783e55354921137c8b75e8b5c0d2ecca",
+    "version": "0.4.0-alpha.1"
+  },
+  "@deepseek-ai/dsh-session": {
+    "bytes": 94650,
+    "integrity": "sha512-0amr/27jb3eQBZvwqpmYxfvVblYitvG/zomzvYqRU4vTHImMN8UOR0/u/HusoxaI+ukC13jGtDjJYYZTOl43FA==",
+    "sha256": "4fd9e351238c1493a1adbdb7f714f8094a333c8e8e57464f271e3a75b7acd0f8",
+    "version": "0.4.0-alpha.1"
+  },
+  "@deepseek-ai/dsh-typert-protocol": {
+    "bytes": 68313,
+    "integrity": "sha512-78d9dgbcnhnBDvlxhtpohHvQ85TF/LlSQFtBNBBayRnSOGd4VWCr7ht9hjdzX38nuHUm44FhT7trHFd6HHgMdw==",
+    "sha256": "c86bd72f883132cd6dd9b2a3cb9e8b178c8b779728772cbb4b3bc53bcdb0a2f4",
+    "version": "0.4.0-alpha.1"
+  },
+  "@deepseek-ai/dsh-util-crypto": {
+    "bytes": 6594,
+    "integrity": "sha512-TMlfYXK5nxsN17WvWlrLvyP7jYOQ0fvmoFhE0usSGFUw9BVSBe5qzQoWH03fFlivEgZKU+5PTjr+76RftIzpkA==",
+    "sha256": "5f901b9e2f980a4ac23885dd9683736bcec31be30e3d76c179875eaf5f55ae8c",
+    "version": "0.4.0-alpha.1"
+  },
+  "@deepseek-ai/dsh-util-values": {
+    "bytes": 38384,
+    "integrity": "sha512-DXUaclUK3+ced9HSxvd2pL+4nd+vWQ6ZvwXIVBqwjc422XDCb8+qE4vk6rUeHyT6LqERuGLuZMAoBqK5qEcqWQ==",
+    "sha256": "f0a19f9dea540d84f3c6048c35468d6530150d75e507f21aad66aec85f6d255f",
+    "version": "0.4.0-alpha.1"
+  }
+}

@@ -1,0 +1,5 @@
+# A human command only. No selected profile means no registration.
+- insert:
+    - id: kouwen-memory-commands
+      name: '@kouwen/dsh-memory-commands'
+      config: {}
