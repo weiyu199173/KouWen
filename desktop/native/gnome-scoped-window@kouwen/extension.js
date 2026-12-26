@@ -1,5 +1,6 @@
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Clutter from 'gi://Clutter';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
@@ -15,6 +16,8 @@ const PATH='/org/kouwen/ScopedWindow1';
 const IFACE=`<node><interface name="${DEST}">
 <method name="GetVersion"><arg type="u" direction="out"/></method>
 <method name="Request"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
+<method name="RequestPointerCheck"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>
+<method name="CheckPoint"><arg type="u" direction="in"/><arg type="u" direction="in"/><arg type="b" direction="out"/></method>
 <method name="State"><arg type="s" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/></method>
 <method name="Capture"><arg type="s" direction="out"/><arg type="t" direction="out"/><arg type="t" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/><arg type="u" direction="out"/></method>
 <method name="Stop"><arg type="b" direction="out"/></method>
@@ -34,6 +37,17 @@ function sample() {
   if(r.x<m.x||r.y<m.y||r.x+r.width>m.x+m.width||r.y+r.height>m.y+m.height)return null;
   return {window,actor,id:window.get_stable_sequence(),pid:window.get_pid(),display:1,
           x:r.x,y:r.y,width:r.width,height:r.height,scale:actor.get_resource_scale()};
+}
+
+// A one-shot local picking observation, not a pointer injector/target lock.
+// The standard RemoteDesktop button will still be a seat-global event.
+function selectedPoint(target,x,y) {
+  const [px,py,modifiers]=global.get_pointer();
+  if(modifiers!==0||Math.abs(px-(target.x+x))>6||Math.abs(py-(target.y+y))>6)return false;
+  if(px<target.x||py<target.y||px>=target.x+target.width||py>=target.y+target.height)return false;
+  let actor=global.stage.get_actor_at_pos(Clutter.PickMode.ALL,px,py);
+  for(let n=0;actor&&n<32;n++,actor=actor.get_parent())if(actor===target.actor)return true;
+  return false;
 }
 
 export default class KouWenScopedWindow extends Extension {
@@ -83,7 +97,7 @@ export default class KouWenScopedWindow extends Extension {
     const r=this.scope.request;
     const pending=r?.phase==='pending', active=r?.phase==='active';
     if(!active)this._unbindWindow();
-    this.hint.label.text=pending?`叩问请求：${r.code}。核对本机提示后选择窗口。`:
+    this.hint.label.text=pending?`叩问${r.pointer?'自有窗口点位核对':'共享'}请求：${r.code}。核对本机提示后选择窗口。`:
       active?'正在共享一个窗口':this.scope.busy?'停止中，等待本次读取结束':'未共享';
     let title='当前窗口';
     try {title=this.selected?.window?.get_title()??title;} catch {}
@@ -121,12 +135,18 @@ export default class KouWenScopedWindow extends Extension {
       return GLib.SOURCE_CONTINUE;
     });
   }
-  GetVersion(){return 1;}
-  RequestAsync([code],invocation){
+  GetVersion(){return 2;}
+  RequestAsync([code],invocation){this._request(code,invocation,false);}
+  RequestPointerCheckAsync([code],invocation){this._request(code,invocation,true);}
+  _request(code,invocation,pointer){
     const peer=invocation.get_sender();
-    const accepted=this.scope.prepare(peer,code);
+    const accepted=this.scope.prepare(peer,code,pointer);
     if(accepted){this.selected=null;this._watch(peer);this._label();}
     invocation.return_value(new GLib.Variant('(b)',[accepted]));
+  }
+  CheckPointAsync([x,y],invocation){
+    const ok=this.scope.checkPoint(invocation.get_sender(),x,y,selectedPoint);
+    invocation.return_value(new GLib.Variant('(b)',[ok]));
   }
   StateAsync(_,invocation){
     invocation.return_value(new GLib.Variant('(suuuuu)',this.scope.state(invocation.get_sender())));

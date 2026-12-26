@@ -125,7 +125,7 @@ class GnomeScopedWindow:
         self.deadline,self.current=deadline,current
         self.thread=get_ident()
         self.conn=self.shell=self.window=self.target=self.peer=None
-        self.requested=self.retired=False
+        self.requested=self.retired=self.pointer_check=False
         self.last=0
         Gio,_=_gi()
         cancellable=Gio.Cancellable.new()
@@ -142,8 +142,9 @@ class GnomeScopedWindow:
             if uid!=os.getuid():raise ProtocolRejected("wrong_shell_uid")
             self.shell=_ProcessPin(pid,shell=True)
             self._attest()
-            if self._call(self.peer,_PATH,_NAME,"GetVersion",None,"(u)").unpack()!=(1,):
-                raise ProtocolRejected("unsupported_helper")
+            version=self._call(self.peer,_PATH,_NAME,"GetVersion",None,"(u)").unpack()
+            if version not in ((1,),(2,)):raise ProtocolRejected("unsupported_helper")
+            self.helper_version=version[0]
             self._attest()
         except Exception:
             self._disconnect();raise
@@ -156,7 +157,7 @@ class GnomeScopedWindow:
             self.retired=True
             raise ProtocolRejected("scope_retired")
 
-    def _call(self,dest,path,interface,method,body,signature,*,cleanup=False,capture=False):
+    def _call(self,dest,path,interface,method,body,signature,*,cleanup=False,capture=False,before_write=None):
         self._on_thread(cleanup)
         Gio,_=_gi()
         call=Gio.DBusMessage.new_method_call(dest,path,interface,method)
@@ -164,6 +165,7 @@ class GnomeScopedWindow:
         if body is not None:call.set_body(body)
         limit=1800 if capture else 450
         ms=limit if cleanup else max(1,min(limit,int((self.deadline-time.monotonic())*1000)))
+        if before_write is not None and before_write() is not True:raise ProtocolRejected("pre_dispatch_veto")
         reply,serial=self.conn.send_message_with_reply_sync(call,Gio.DBusSendMessageFlags.NONE,ms,None)
         return _receive_reply(reply,dest,serial,signature,lambda:self._on_thread(cleanup),
                               body_limit=_CAP if capture else 65_536)
@@ -186,13 +188,16 @@ class GnomeScopedWindow:
                 or not self.shell.current()):
             self.retired=True;raise ProtocolRejected("shell_owner_changed")
 
-    def request(self,code):
+    def request(self,code,*,pointer_check=False):
         _,GLib=_gi()
+        if (type(pointer_check) is not bool or pointer_check and self.helper_version!=2):raise ProtocolRejected("unsupported_point_check")
         if self.requested or type(code) is not str or not re.fullmatch(r"[0-9A-F]{6}",code):
             raise ProtocolRejected("invalid_request")
         self._attest()
         self.requested=True  # a lost ACK cannot authorize a retry
-        result=self._call(self.peer,_PATH,_NAME,"Request",GLib.Variant("(s)",(code,)),"(b)").unpack()
+        result=self._call(self.peer,_PATH,_NAME,"RequestPointerCheck" if pointer_check else "Request",
+                          GLib.Variant("(s)",(code,)),"(b)").unpack()
+        self.pointer_check=pointer_check
         self._attest()
         if result!=(True,):self.retired=True;raise ProtocolRejected("helper_declined")
 
@@ -230,6 +235,18 @@ class GnomeScopedWindow:
             return image
         except Exception:
             self.retired=True;raise
+
+    def check_point(self,point):
+        if (not self.pointer_check or self.helper_version!=2 or type(point) is not tuple or len(point)!=2
+                or any(type(n) is not int or n<0 for n in point)):return False
+        try:
+            target=self.surface()
+            if point[0]>=target.width or point[1]>=target.height:return False
+            _,GLib=_gi()
+            value=self._call(self.peer,_PATH,_NAME,"CheckPoint",GLib.Variant("(uu)",point),"(b)").unpack()
+            return value==(True,) and self.surface()==target
+        except Exception:
+            self.retired=True;return False
 
     def ready(self,*_):return False
 

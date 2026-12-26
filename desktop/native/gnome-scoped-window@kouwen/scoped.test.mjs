@@ -90,3 +90,20 @@ test('each explicit scope has a bounded real capture count and rate',async()=>{
   await assert.rejects(s.capture(':1.10',acquire));
   assert.equal(reads,8);
 });
+test('point checks require separate explicit pairing, selected peer and live exact coordinates',()=>{
+  const f=fixture(),s=f.scope;
+  let picks=0;const probe=()=>{picks++;return true;};
+  assert(s.prepare(':1.10','ABCDEF'));assert(s.approve(s.selection()));
+  assert.equal(s.checkPoint(':1.10',5,5,probe),false);
+  assert.equal(picks,0);s.stop(':1.10');
+  assert(s.prepare(':1.10','BBBBBB',true));
+  assert.equal(s.checkPoint(':1.10',5,5,probe),false);
+  assert(s.approve(s.selection()));
+  assert.equal(s.checkPoint(':1.11',5,5,probe),false);
+  assert.equal(s.checkPoint(':1.10',500,5,probe),false);
+  assert.equal(s.checkPoint(':1.10',5,5,probe),true);
+  assert.equal(picks,1);
+  f.set(null);
+  assert.equal(s.checkPoint(':1.10',5,5,probe),false);
+  assert.equal(picks,1);
+});

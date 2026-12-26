@@ -24,11 +24,11 @@ export class ScopedWindow {
   _expire() {
     if(this.request&&this.clock()>=this.request.until) this.retire();
   }
-  prepare(peer,code) {
+  prepare(peer,code,pointer=false) {
     this._expire();
     if(this.busy||this.request&&this.request.phase!=='retired'
-       ||!senderName(peer)||typeof code!=='string'||!/^[0-9A-F]{6}$/.test(code)) return false;
-    this.request={peer,code,phase:'pending',until:this.clock()+seconds*1_000_000,captures:0,lastStart:0};
+       ||!senderName(peer)||typeof pointer!=='boolean'||typeof code!=='string'||!/^[0-9A-F]{6}$/.test(code)) return false;
+    this.request={peer,code,phase:'pending',pointer,until:this.clock()+seconds*1_000_000,captures:0,lastStart:0};
     this.target=null;return true;
   }
   selection() {
@@ -61,6 +61,13 @@ export class ScopedWindow {
   stop(peer) {
     if(this.request?.peer!==peer)return false;
     this.retire();return !this.busy;
+  }
+  checkPoint(peer,x,y,probe) {
+    if(this.request?.peer!==peer||this.request.pointer!==true||!this.current()
+       ||!Number.isInteger(x)||!Number.isInteger(y)||x<0||y<0
+       ||x>=this.target.width||y>=this.target.height)return false;
+    try {return probe(this.target,x,y)===true&&this.current();}
+    catch {this.retire();return false;}
   }
   async capture(peer,acquire) {
     if(this.request?.peer!==peer||this.busy||!this.current())throw Error('scope unavailable');
