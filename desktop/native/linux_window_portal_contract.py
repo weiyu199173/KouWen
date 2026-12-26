@@ -105,10 +105,7 @@ class WindowPortalContract:
                 or service == client
                 or type(deadline) not in (int, float)
                 or not now < deadline <= now + 120
-                or type(parent_window) is not str
-                or not re.fullmatch(r"(?:x11:[0-9a-fA-F]+|wayland:[A-Za-z0-9_+=/-]+)",
-                                    parent_window)
-                or len(parent_window) > 512):
+                or not self._valid_parent(parent_window)):
             raise ProtocolRejected("invalid_context")
         self._lock = RLock()
         self._client = client
@@ -131,6 +128,33 @@ class WindowPortalContract:
         self._close_request = None
         self._disposed_fds = 0
         self._unknown_fd_closes = 0
+
+    @staticmethod
+    def _valid_parent(parent):
+        return (type(parent) is str and len(parent)<=512
+                and re.fullmatch(r"(?:x11:[0-9a-fA-F]+|wayland:[A-Za-z0-9_+=/-]+)",parent) is not None)
+
+    def _select_request(self,opts,GLib):
+        opts.update(types=GLib.Variant("u",2),multiple=GLib.Variant("b",False),
+                    cursor_mode=GLib.Variant("u",1),persist_mode=GLib.Variant("u",0))
+        return "SelectSources",GLib.Variant("(oa{sv})",(self._session,opts))
+
+    def _start_fields(self,fields):
+        streams = _field(fields, "streams", "a(ua{sv})")
+        if fields.lookup_value("restore_token", None) is not None:
+            self._reject("unexpected_restore_token")
+        if streams.n_children() != 1:
+            self._reject("not_exactly_one_stream")
+        stream = streams.get_child_value(0)
+        node = stream.get_child_value(0).unpack()
+        metadata = stream.get_child_value(1)
+        source_type = _field(metadata, "source_type", "u").unpack()
+        serial = _field(metadata, "pipewire-serial", "t").unpack()
+        if source_type != 2 or node <= 0 or serial <= 0:
+            self._reject("not_window_or_missing_serial")
+        self._observation = StreamObservation(
+            self._service, self._client, self._session, node, serial)
+        self._phase = "remote"
 
     def _retire(self, reason):
         if self._phase != "retired":
@@ -205,12 +229,7 @@ class WindowPortalContract:
                 args = GLib.Variant("(a{sv})", (opts,))
                 self._started_create = True
             elif self._phase == "select":
-                method = "SelectSources"
-                opts.update(types=GLib.Variant("u", 2),
-                            multiple=GLib.Variant("b", False),
-                            cursor_mode=GLib.Variant("u", 1),
-                            persist_mode=GLib.Variant("u", 0))
-                args = GLib.Variant("(oa{sv})", (self._session, opts))
+                method,args=self._select_request(opts,GLib)
             else:
                 method = "Start"
                 args = GLib.Variant("(osa{sv})", (self._session, self._parent, opts))
@@ -258,21 +277,7 @@ class WindowPortalContract:
             elif self._phase == "select":
                 self._phase = "start"
             elif self._phase == "start":
-                streams = _field(fields, "streams", "a(ua{sv})")
-                if fields.lookup_value("restore_token", None) is not None:
-                    self._reject("unexpected_restore_token")
-                if streams.n_children() != 1:
-                    self._reject("not_exactly_one_stream")
-                stream = streams.get_child_value(0)
-                node = stream.get_child_value(0).unpack()
-                metadata = stream.get_child_value(1)
-                source_type = _field(metadata, "source_type", "u").unpack()
-                serial = _field(metadata, "pipewire-serial", "t").unpack()
-                if source_type != 2 or node <= 0 or serial <= 0:
-                    self._reject("not_window_or_missing_serial")
-                self._observation = StreamObservation(
-                    self._service, self._client, self._session, node, serial)
-                self._phase = "remote"
+                self._start_fields(fields)
             else:
                 self._reject("wrong_response_phase")
             self._pending = self._response = None

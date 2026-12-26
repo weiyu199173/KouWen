@@ -180,11 +180,31 @@ class ForegroundScreen:
                                              or not ticket.owner_current()):
                         return False
                     try:
-                        ticket.started = True
-                        if wheel is not None:
-                            scroll(target, point, wheel)
+                        if getattr(self.backend,"requires_post_ready_veto",False) is True:
+                            # Explicit asynchronous-seat candidate: repeat the
+                            # original short owner/Stop fence at its actual
+                            # write boundary, after any additional native point
+                            # observation. No dispatch mark for a proven veto.
+                            def mark_started():
+                                if (ticket.started or stopped() or not ticket.owner_current()
+                                        or not 0 <= time.monotonic()-frame.captured < 30):
+                                    return False
+                                ticket.started=True
+                                return True
+                            if wheel is not None:return False
+                            result=self.backend.send_checked(target,point,choice.get("key"),mark_started)
+                            if result is not True:
+                                if not ticket.started:return False
+                                raise RuntimeError("Device result unknown")
+                            if not ticket.started:
+                                ticket.started=True  # malformed backend claim is uncertain, never not_sent
+                                raise RuntimeError("Missing dispatch mark")
                         else:
-                            self.backend.send(target, point, choice.get("key"))
+                            ticket.started = True
+                            if wheel is not None:
+                                scroll(target, point, wheel)
+                            else:
+                                self.backend.send(target, point, choice.get("key"))
                         ticket.completed = True
                     except Exception as exc:
                         raise InputOutcomeUnknown("Cannot establish delivery") from exc
