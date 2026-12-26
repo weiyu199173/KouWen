@@ -64,7 +64,7 @@ class OrdinaryVoiceController:
         self._owner=object();self._lock=threading.RLock()
         self._source=self._lease=self._receipt=None
         self._claimed=False;self._closed=False;self._revision=1
-        self._generation=0;self._stage="off"
+        self._generation=0;self._stage="off";self._speech_progress="listening";self._speech_issue=None;self._wire_stage=None
         self._listener=self._peer=None
 
     def _pair_current(self):
@@ -109,22 +109,47 @@ class OrdinaryVoiceController:
         return (lambda revision:self.request_capture(True,revision,_native=token)) if token is not None else None
 
     def capture_view(self):
-        with self._lock:source,lease,stage,rev=self._source,self._lease,self._stage,self._revision
+        with self._lock:
+            source,lease,stage,rev=self._source,self._lease,self._stage,self._revision
+            progress,issue,wire=self._speech_progress,self._speech_issue,self._wire_stage
+        d=source.diagnostic_view() if source is not None else None
         if source is not None and lease.is_set():
             off=source.release_known is True and source.join(0)
             stage="off" if off else "release_unknown" if source.release_known is False else "releasing"
         elif source is not None and stage=="instruction":
-            d=source.diagnostic_view()
             if d is not None and d.get("gatePending") is True:stage="starting"
         ready=self._ready_to_capture()
         active=stage in ("starting","instruction","release_unknown")
+        local_state={"off":"off","starting":"calibrating","instruction":"listening","releasing":"releasing",
+                     "release_unknown":"release_unknown"}[stage]
+        hints={"off":"麦克风已关闭。","calibrating":"正在准备麦克风。",
+               "listening":"正在聆听。完整语句会发送到已配置的官方语音服务。",
+               "speech":"听到声音，等待说完。","waiting_tail":"等待语句结束。",
+               "transcribing":"正在转写这句话。","waiting_host":"已转写，等待叩问接收。",
+               "asr_unconfirmed":"听到声音，但未取得核实的语音转写，请重说。",
+               "host_unaccepted":"已转写，本轮未被叩问接收，请重说或用文字。",
+               "too_long":"这段语音超出当前完整段范围，未提交不完整语句。",
+               "short":"这次声音太短，未提交语句。",
+               "source_failed":"麦克风采集已停止，未取得完整结果。可重新点开。",
+               "releasing":"正在关闭麦克风。","release_unknown":"麦克风释放尚未核实，不能重新打开。"}
+        if stage=="instruction":
+            if progress in ("transcribing","waiting_host"):local_state=progress
+            elif issue in ("asr_unconfirmed","host_unaccepted","too_long","short"):local_state=issue
+            elif d is not None and d.get("readerStage") in ("speech","waiting_tail"):local_state=d["readerStage"]
+        elif stage=="off" and d is not None and d.get("retireReason") in ("capture_failed","frame_stall","decoder_backlog","callback_failed","callback_rejected"):
+            local_state="source_failed"
+        # Fixed local-only aggregate already computed by the original reader.
+        # No audio, transcript, file/provider identifiers, goals, or Key.
+        observed={}
+        if d is not None:
+            for k in ("validFrames","voicedFrames","quietFrames","quietGatePasses","onsets","segments","decodeStarted","decodeAccepted","incompleteCount"):
+                if type(d.get(k)) is int and d[k]>=0:observed[k]=d[k]
+            observed.update(gatePending=d.get("gatePending") is True,decodeActive=d.get("decodeActive") is True,
+                            readerStage=d.get("readerStage"),retireReason=d.get("retireReason"),captureFailureKind=d.get("captureFailureKind"))
         return dict(available=ready or active or stage=="releasing",active=active,stage=stage,captureRevision=rev,
                     captureOpenAllowed=ready and stage=="off",captureOpenReason="ready" if ready else "unavailable",
-                    hint={"off":"麦克风已关闭。",
-                          "starting":"正在打开麦克风，请稍等。",
-                          "instruction":"正在聆听。完整语句会发送到已配置的官方语音服务。",
-                          "releasing":"正在关闭麦克风。",
-                          "release_unknown":"麦克风释放尚未核实，不能重新打开。"}[stage],
+                    hint=hints[local_state],ordinaryStage=local_state,
+                    ordinaryDiagnostic=dict(observed,wireStage=wire),
                     **({"nativeClickToAuthorize":True,
                         "scopeHint":"点击开启麦克风，持续到关闭、停止或退出。完整语段发至已配置的官方语音服务，可能计费及留存；设备初始缓冲可能含点击前声音。关麦阻断后续上传，已送达不可保证撤回；不授权读屏、文件或电脑操作。"}
                        if self._native_activation is not None else {}))
@@ -148,10 +173,11 @@ class OrdinaryVoiceController:
                     on_open=lambda token,deadline:self._opened(source,token),
                     on_onset=lambda *args:self._onset(source),
                     on_final=lambda token,ordinal,start,end,receipt:self._final(source,receipt),
-                    on_incomplete=lambda *args:self._source_selected(source),
+                    on_incomplete=lambda token,ordinal,reason:self._incomplete(source,reason),
                     on_retire=lambda *args:self._retired(source))
                 self._source,self._lease=source,lease
                 self._stage="starting";self._revision+=1;self._receipt=None;self._claimed=False
+                self._speech_progress="listening";self._speech_issue=None;self._wire_stage=None
             else:
                 if self._lease is None or self._lease.is_set():return False
                 self._lease.revoke(self._owner);self._stage="off";self._revision+=1
@@ -175,7 +201,20 @@ class OrdinaryVoiceController:
             # Latest actual utterance supersedes an unadmitted older receipt.
             # Already accepted ordinary Host tasks own their separate Stop.
             self._receipt=None;self._claimed=False
+            self._speech_progress="listening";self._speech_issue=None;self._wire_stage=None
             return True
+
+    def _incomplete(self,source,reason):
+        with self._lock:
+            if not self._source_selected(source):return False
+            self._speech_progress="listening"
+            self._speech_issue={"decode_failed":"asr_unconfirmed","host_rejected":"host_unaccepted",
+                                "too_long":"too_long","short":"short"}.get(reason)
+            return True
+
+    def _set_wire(self,source,stage):
+        with self._lock:
+            if self._source_selected(source):self._wire_stage=stage
 
     def _retired(self,source):
         with self._lock:
@@ -202,7 +241,11 @@ class OrdinaryVoiceController:
         scope=lease.generation*2**20+job.epoch
         frames=len(job.pcm)//960
         if type(job.pcm) is not bytes or not 1<=frames<=666 or len(job.pcm)!=frames*960:return None
-        try:g,text=self._exchange(scope,job.ordinal,_wav(job),frames,valid)
+        with self._lock:
+            if not self._source_selected(source):return None
+            self._speech_progress="transcribing";self._wire_stage="waiting_peer"
+        try:g,text=self._exchange(scope,job.ordinal,_wav(job),frames,valid,
+                                  observe=lambda stage:self._set_wire(source,stage) if valid() else None)
         except Exception:return None  # no retry or re-upload of this utterance
         if not valid():return None
         ref=_reference(g,hashlib.sha256(text.encode()).hexdigest())
@@ -210,7 +253,7 @@ class OrdinaryVoiceController:
                                ref["nonce"],ref["requestId"],ref["goalHash"],text)
         with self._lock:
             if self._source is not source or self._lease is not lease or lease.is_set():return None
-            self._receipt=r;self._claimed=False
+            self._receipt=r;self._claimed=False;self._speech_progress="waiting_host"
         if r.current():return r
         with self._lock:
             if self._receipt is r:self._receipt=None
@@ -232,9 +275,14 @@ class OrdinaryVoiceController:
     def _final(self,source,r):
         if type(r) is not OrdinaryVoiceReceipt or r.source is not source or not r.current():return False
         # Original Host admission callback, not a renderer/typed command.
-        return self._submit(r) is True
+        accepted=self._submit(r) is True
+        with self._lock:
+            if self._source is source and self._receipt is r:
+                self._speech_progress="listening"
+                if not accepted:self._speech_issue="host_unaccepted"
+        return accepted
 
-    def _exchange(self,epoch,ordinal,wav,frames,current):
+    def _exchange(self,epoch,ordinal,wav,frames,current,observe=lambda stage:None):
         link=self.link;deadline=time.monotonic()+40.
         g=dict(nonce=secrets.token_hex(32),expiresAtMs=int(time.time()*1000+40000),
                requestId=secrets.token_hex(12),epoch=epoch,ordinal=ordinal,frames=frames,
@@ -266,7 +314,8 @@ class OrdinaryVoiceController:
                 proof=_mac(link.secret,["kouwen-speech-ready-v1",g["nonce"],g["requestId"],epoch,ordinal,g["audioHash"]]))
             if lines.take(deadline)!=expected or not link._same_peer(peer) or not current():raise ValueError("Speech ready denied")
             # Exactly one send. Partial/unknown transport is never retried.
-            peer.sendall(wav);r=lines.take(deadline);text=r.get("text")
+            observe("audio_attempted")
+            peer.sendall(wav);observe("waiting_result");r=lines.take(deadline);text=r.get("text")
             if (set(r)!={"kind","nonce","requestId","frames","audioHash","goalHash","text","proof"}
                     or r["kind"]!="speech-final" or r["nonce"]!=g["nonce"] or r["requestId"]!=g["requestId"]
                     or type(r["frames"]) is not int or r["frames"]!=frames or r["audioHash"]!=g["audioHash"]
@@ -277,6 +326,7 @@ class OrdinaryVoiceController:
             if (r["goalHash"]!=goal or type(r["proof"]) is not str or not hmac.compare_digest(r["proof"],
                     _mac(link.secret,["kouwen-speech-final-v1",g["nonce"],g["requestId"],g["audioHash"],goal]))
                     or not current()):raise ValueError("Unconfirmed speech receipt")
+            observe("validated")
             return g,text
         finally:
             for sock in listener,peer:
@@ -286,12 +336,14 @@ class OrdinaryVoiceController:
                 if self._peer is peer:self._peer=None
             _remove_owned(gp,gi);_remove_owned(sp,si)
 
-    def task_stopped(self,task=None,confirmed=True):
+    def task_stopped(self,task=None,confirmed=True,*,preserve_dialogue=False):
         # No auto-resurrection of a possibly stopped turn. A new explicit
-        # mic gesture is needed; ordinary keyboard/DSH pairing survives.
+        # mic gesture is needed. Only the trusted independent root caller
+        # can retain the separate dialogue capability after unknown DSH Stop;
+        # its old lease, receipt and work authority still retire.
         with self._lock:
-            source,lease=self._source,self._lease
-            if confirmed is not True:self._closed=True
+            source,lease=self._source,self._lease;self._receipt=None
+            if confirmed is not True and preserve_dialogue is not True:self._closed=True
         if lease is not None:lease.revoke(self._owner)
         self._close_transport()
         if source is not None:source.stop()

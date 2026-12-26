@@ -659,8 +659,11 @@ class ContinuousSpeechSource:
         long=self._ordinary_approval is not None and self._ordinary_profile=="long"
         segment=_Utterance(max_frames=self._ordinary_max_frames,quiet_end=self._ordinary_quiet_end,
                            trim_limit_tail=long) if long else _Utterance()
+        ordinary_energy=None
         if self._ordinary_live is not None:
-            segment=_Utterance(max_frames=666,quiet_end=50,trim_limit_tail=True)
+            from .ordinary_energy import OrdinaryEnergy,STARTUP_FRAMES,TAIL_FRAMES
+            ordinary_energy=OrdinaryEnergy()
+            segment=_Utterance(max_frames=666,quiet_end=TAIL_FRAMES,trim_limit_tail=True)
         epoch=-1
         quiet_gate=0
         reset=False
@@ -723,7 +726,8 @@ class ContinuousSpeechSource:
                     failure_kind="reader_frame_contract"
                     self.stop("capture_failed");break
                 last_frame=now
-                loud=voiced_pcm(frame.pcm)
+                loud=(ordinary_energy.voiced(frame.pcm,active=bool(segment.frames or segment.discard))
+                      if ordinary_energy is not None else voiced_pcm(frame.pcm))
                 with self._signals:
                     with self._cond:
                         if not self._current_locked(self._token):
@@ -743,8 +747,17 @@ class ContinuousSpeechSource:
                             quiet_gate=0
                         if reset:
                             if d is not None:d["readerStage"]="waiting_quiet"
-                            quiet_gate=0 if loud else quiet_gate+1
-                            if quiet_gate>=FOLLOW_SILENT_END:
+                            if ordinary_energy is not None:
+                                # Explicit native direct mic: arm_sequence has
+                                # already discarded startup backlog. Never
+                                # wait indefinitely for silence in a room.
+                                ordinary_energy.calibrate(frame.pcm)
+                                quiet_gate+=1
+                                required=STARTUP_FRAMES
+                            else:
+                                quiet_gate=0 if loud else quiet_gate+1
+                                required=FOLLOW_SILENT_END
+                            if quiet_gate>=required:
                                 reset=False
                                 self._reset_quiet=False
                                 if d is not None:
@@ -933,6 +946,7 @@ class ContinuousSpeechSource:
                         if accepted:
                             with self._cond:
                                 if self._diagnostic is not None:self._diagnostic["decodeAccepted"]+=1
+                        elif current():self._no_final(job.ordinal,job.epoch,"host_rejected")
                     elif current():self._no_final(job.ordinal,job.epoch,"decode_failed")
                     continue
                 text=self._decode(job.pcm)
