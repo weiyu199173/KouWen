@@ -660,23 +660,36 @@
   // in a lower region; transient cards start at the nearest clear origin
   // above that region and follow one continuous route. No independent
   // temporary slots. Metrics match the responsive original shell CSS.
-  const briefMetrics=()=>innerHeight<=350?
-    {h:33,gap:6,step:39,distance:117,max:195,
-      rail:Math.min(228,Math.max(132,innerHeight-68)),cap:innerHeight<=253?36:56}:
-    {h:50,gap:8,step:58,distance:174,max:290,
-      rail:Math.min(340,innerHeight-112),cap:innerHeight>=446?106:innerHeight>=380?84:62};
+  const briefMetrics=()=>{
+    const m=innerHeight<=350?
+      {h:33,gap:6,step:39,distance:117,max:195,
+        rail:Math.min(228,Math.max(132,innerHeight-68)),cap:innerHeight<=253?36:56}:
+      {h:50,gap:8,step:58,distance:174,max:290,
+        rail:Math.min(340,innerHeight-112),cap:innerHeight>=446?106:innerHeight>=380?84:62};
+    const track=$('task-briefs'),n=Number(track.dataset.kwPinnedHeight);
+    if(plainRealMode&&track.dataset.kwPinnedRail==='true'&&Number.isSafeInteger(n)&&n>=0&&n<=340){
+      m.rail=n;
+      // If a constrained rail changes after a drag, fit the same current
+      // cards in their original order. Cap the actual card as well as its
+      // measured extent; don't let a tall answer pass through the orb.
+      m.cap=Math.min(m.cap,Math.max(1,Math.floor((n-2*m.gap)/3)));
+      m.pinned=true;
+    }
+    return m;
+  };
   // Measure only the current bounded display string. The inert probe is
   // outside #task-briefs (the native hit-shape query), never a fourth
   // visible card, and is removed synchronously. No history or receipt.
   let nextBriefMeasure=null;
   function plainBriefHeight(card,summary,m){
     if(!card.plainText)return m.h;
-    const stamp=innerWidth+':'+innerHeight;
+    const stamp=innerWidth+':'+innerHeight+(m.pinned?':'+m.cap+':'+m.rail:'');
     if(nextBriefMeasure?.key===card.key&&nextBriefMeasure.summary===summary&&nextBriefMeasure.stamp===stamp)
       return nextBriefMeasure.h;
     const probe=document.createElement('article'),main=document.createElement('div'),body=document.createElement('span');
     probe.className='pet-brief';probe.dataset.contentOnly='true';probe.setAttribute('aria-hidden','true');
     probe.style.setProperty('visibility','hidden');probe.style.setProperty('pointer-events','none');
+    if(m.pinned){probe.style.setProperty('max-height',m.cap+'px','important');probe.style.setProperty('min-height',Math.min(m.cap,40)+'px','important');}
     main.className='pet-brief-main';body.className='pet-brief-summary';body.textContent=summary;
     main.append(body);probe.append(main);document.body.append(probe);
     let h=m.cap;
@@ -692,13 +705,15 @@
   function paintBriefs(frameOnly=false){
     if(!briefModel)return;
     const parent=$('task-briefs'),now=performance.now();
-    const hold=document.hidden||!$('panel').hidden||parent.matches(':hover, :focus-within');
     const m=briefMetrics(),reduced=reducedBriefMotion();
+    const hold=document.hidden||!$('panel').hidden||parent.matches(':hover, :focus-within')||
+      Boolean(m.pinned&&parent.dataset.kwPinnedEmpty==='true');
+    if(m.pinned&&parent.style.getPropertyValue('--kw-brief-cap')!==m.cap+'px')parent.style.setProperty('--kw-brief-cap',m.cap+'px');
     let v=briefModel.view(now,{hold}),structural=false;
     const variable=plainRealMode||v.visible.some(c=>c.plainText)||v.next?.plainText===true||
       v.blockedFixed?.plainText===true;
     if(parent.dataset.variableCards!==String(variable))parent.dataset.variableCards=String(variable);
-    const planned=new Map(), stamp=innerWidth+':'+innerHeight;
+    const planned=new Map(), stamp=innerWidth+':'+innerHeight+(m.pinned?':'+m.cap+':'+m.rail:'');
     const tall=c=>variable?plainBriefHeight(c,bubbleSummary(c),m):m.h;
     const topLimit=h=>variable?m.rail-h:m.max;
     const extent=r=>(variable?r.h:m.h)+m.gap;
@@ -1034,6 +1049,7 @@
     window.addEventListener('xukong-pet-focus-lost',()=>{clearHistoryPage();paintBriefs();});
     if(briefModel){
       document.addEventListener('visibilitychange',()=>paintBriefs());
+      window.addEventListener('xukong-native-brief-reflow',()=>paintBriefs());
       // These update hold at the actual boundary, even while a frame is
       // suspended. A held card is never restarted/replaced.
       for(const event of ['pointerenter','pointerleave','focusin','focusout'])

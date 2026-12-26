@@ -2264,3 +2264,18 @@ test('ordinary microphone remains independently available without disabling the 
   assert.equal(f.doc.body.dataset.voiceAttention,'listening');
   f.click('voice');assert.deepEqual({...f.commands.at(-1).detail},{kind:'voice_capture',enabled:false,captureRevision:2});
 });
+
+test('native pinned Three rail fits current literal reply without replacing its X after reflow',()=>{
+  const f=fixture(),{$}=f,track=$('task-briefs');
+  track.dataset.kwPinnedRail='true';track.dataset.kwPinnedHeight='190';track.dataset.kwPinnedEmpty='false';
+  const stages=['accepted','handoff','sdk_received','model_step','text_formed','reply'];
+  f.observe({...plainOfficialState(stages,'虚构实际较长的普通回答，应该仍留在黑洞实际轮廓之外供本人阅读。'),officialOrdinaryInput:{available:true,connected:true,voiceAvailable:true}});
+  const fixed=track.children.find(c=>c.dataset.fixed==='true');assert.ok(fixed);
+  const x=fixed.children[1];
+  assert.equal(track.style.getPropertyValue('--kw-brief-cap'),'58px');
+  track.dataset.kwPinnedHeight='150';f.window.dispatchEvent({type:'xukong-native-brief-reflow'});
+  assert.equal(track.style.getPropertyValue('--kw-brief-cap'),'44px');
+  assert.equal(track.children.find(c=>c.dataset.fixed==='true'),fixed);
+  assert.equal(fixed.children[1],x);assert.ok(track.children.length<=3);
+  assert.ok(rise(fixed)<=106);assert.equal(f.commands.length,0);
+});

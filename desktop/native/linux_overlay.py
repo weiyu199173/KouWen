@@ -296,6 +296,18 @@ body[data-kw-linux-anchor][data-kw-x=left] .dockline{flex-direction:row-reverse!
 body[data-kw-linux-anchor][data-kw-x=right] .dockline{flex-direction:row!important}
 body[data-kw-linux-anchor][data-kw-x=left] #task-briefs .pet-brief{left:0!important;right:auto!important}
 body[data-kw-linux-anchor][data-kw-y=top] #task-briefs .pet-brief{top:0!important;bottom:auto!important;transform:translateY(calc(0px - var(--brief-y,0px)))!important}
+/* Only the explicit Three ordinary/official rail leaves dock flex flow.
+   Its origin and available height follow the actual painted summon box,
+   rather than the old WebP-sized carrier assumption. */
+html[data-orb-preview=three] body[data-kw-linux-anchor][data-plain-real-text=true] #task-briefs[data-kw-pinned-rail=true]{
+ position:fixed!important;left:var(--kw-brief-left)!important;top:var(--kw-brief-top)!important;
+ right:auto!important;bottom:auto!important;width:var(--kw-brief-width)!important;max-width:none!important;
+ height:var(--kw-brief-height)!important;max-height:none!important;min-height:0!important;
+}
+html[data-orb-preview=three] body[data-kw-linux-anchor][data-plain-real-text=true] #task-briefs[data-kw-pinned-rail=true][data-kw-pinned-empty=true]{display:none!important}
+html[data-orb-preview=three] body[data-kw-linux-anchor][data-plain-real-text=true] #task-briefs[data-kw-pinned-rail=true] .pet-brief[data-content-only=true]{
+ min-height:min(40px,var(--kw-brief-cap,106px))!important;max-height:var(--kw-brief-cap,106px)!important;
+}
 @media(max-height:350px){
  body[data-kw-linux-anchor][data-kw-y=top] #dock:has(#reminder:not([hidden])) #panel{grid-row:2!important}
  body[data-kw-linux-anchor][data-kw-y=top] #dock:has(#reminder:not([hidden])) :is(#reminder,.dockline){grid-row:1!important}
@@ -320,9 +332,48 @@ SCRIPT = "(() => { 'use strict';\n let placement=0;\n" + r"""
   // actual painted/hit box an independent native-local center. A dock
   // flip or another control changing size no longer moves the ball.
   let pin=null, shiftX=0, shiftY=0;
+  function pinnedBriefTrack(){
+    const rail=document.getElementById('task-briefs');
+    if(!rail)return null;
+    const enabled=document.documentElement?.dataset?.orbPreview==='three'&&
+      document.body.dataset.plainRealText==='true';
+    if(!enabled){
+      if(rail.dataset.kwPinnedRail==='true'){
+        delete rail.dataset.kwPinnedRail;delete rail.dataset.kwPinnedHeight;delete rail.dataset.kwPinnedEmpty;
+        window.dispatchEvent(new Event('xukong-native-brief-reflow'));
+      }
+      return null;
+    }
+    // Remove the rail from dock flex before measuring/pinning the ball.
+    if(rail.dataset.kwPinnedRail!=='true'){
+      rail.dataset.kwPinnedRail='true';rail.dataset.kwPinnedEmpty='true';
+    }
+    return rail;
+  }
+  function alignBriefTrack(rail,b){
+    if(!rail)return;
+    const horizontal=document.body.dataset.kwX,vertical=document.body.dataset.kwY;
+    const gap=8,width=Math.max(0,Math.min(286,innerWidth-16)),
+      left=Math.max(8,Math.min(innerWidth-8-width,horizontal==='left'?b.left:b.right-width));
+    // These are actual local CSS edges after the existing pin, not
+    // desktop pixels or a guessed monitor position. Never cover the ball.
+    const down=vertical==='top',anchor=down?Math.ceil(b.bottom+gap):Math.floor(b.top-gap);
+    const height=Math.max(0,Math.floor(Math.min(innerHeight<=350?228:340,
+      down?innerHeight-8-anchor:anchor-8)));
+    const top=down?anchor:anchor-height;
+    const props={'--kw-brief-left':left+'px','--kw-brief-top':top+'px',
+      '--kw-brief-width':width+'px','--kw-brief-height':height+'px'};
+    for(const [k,v] of Object.entries(props))if(rail.style.getPropertyValue(k)!==v)rail.style.setProperty(k,v);
+    const empty=String(height<36||width<100);
+    if(rail.dataset.kwPinnedHeight!==String(height)||rail.dataset.kwPinnedEmpty!==empty){
+      rail.dataset.kwPinnedHeight=String(height);rail.dataset.kwPinnedEmpty=empty;
+      window.dispatchEvent(new Event('xukong-native-brief-reflow'));
+    }
+  }
   function syncOrbPin(){
     const ball=document.getElementById('summon');
     if(!pin||!ball)return;
+    const rail=pinnedBriefTrack();
     const b=ball.getBoundingClientRect(),w=b.right-b.left,h=b.bottom-b.top;
     if(!(w>0&&h>0&&w+16<=innerWidth&&h+16<=innerHeight))return;
     const x=Math.max(8+w/2,Math.min(innerWidth-8-w/2,pin[0]));
@@ -331,10 +382,12 @@ SCRIPT = "(() => { 'use strict';\n let placement=0;\n" + r"""
     // Setting the new shift before measuring areas/painting keeps the
     // same button, pointer capture and child canvas; no second orb.
     const nextX=shiftX+x-(b.left+b.right)/2,nextY=shiftY+y-(b.top+b.bottom)/2;
-    if(Math.abs(nextX-shiftX)<.001&&Math.abs(nextY-shiftY)<.001)return;
-    shiftX=nextX;shiftY=nextY;
-    ball.style.setProperty('transition','none','important');
-    ball.style.setProperty('transform','translate('+shiftX+'px,'+shiftY+'px)','important');
+    if(Math.abs(nextX-shiftX)>=.001||Math.abs(nextY-shiftY)>=.001){
+      shiftX=nextX;shiftY=nextY;
+      ball.style.setProperty('transition','none','important');
+      ball.style.setProperty('transform','translate('+shiftX+'px,'+shiftY+'px)','important');
+    }
+    alignBriefTrack(rail,ball.getBoundingClientRect());
   }
 """ + _LINUX_LAYOUT + r"""
   const orb=document.getElementById('summon');
