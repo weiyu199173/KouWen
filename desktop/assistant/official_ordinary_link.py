@@ -23,6 +23,7 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
     def __init__(self,root,secret,process,*,fixture=False):
         super().__init__(root,secret,process,fixture=fixture)
         self._owner_closed=False;self._busy=False;self._reserved=False
+        self._reserved_voice=self._handed_voice=None
     def available(self):
         from .dsh import DshGateway
         try:return not self._owner_closed and _kept_dir(self.root) and not DshGateway._natural_leader_exited(self.process) and _ready(self.root,self.secret)
@@ -34,10 +35,24 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
             if self._busy or self._reserved or not self.available():return False
             self._cancel.clear();self._scope=None;self.used=True;self._reserved=True
             self._history_binding=self._accepted_session=None;self.session_id=None
+            self._reserved_voice=self._handed_voice=None
             return True
+    def reserve_voice(self,receipt):
+        from .official_ordinary_voice import OrdinaryVoiceReceipt
+        if type(receipt) is not OrdinaryVoiceReceipt or receipt.link is not self or not receipt.current():return False
+        with self._lock:
+            if self._busy or self._reserved or not self.available() or not receipt.claim():return False
+            self._cancel.clear();self._scope=None;self.used=True;self._reserved=True
+            self._history_binding=self._accepted_session=None;self.session_id=None
+            self._reserved_voice=receipt;self._handed_voice=None
+            return True
+    def voice_handed_off(self,receipt):
+        # Exact local wire handoff only, never proof of official acceptance.
+        # Do not resurrect a local mic once the real task owns its own Stop.
+        return receipt is not None and receipt is self._handed_voice
     def reset(self):
         super().reset()
-        with self._lock:self._reserved=False
+        with self._lock:self._reserved=False;self._reserved_voice=None
     def close(self):
         with self._lock:self._owner_closed=True
         self.reset()
@@ -48,10 +63,14 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
             raise ValueError("Exact fresh ordinary task required")
         with self._lock:
             if not self._reserved or self._busy or self._scope is not None or self._cancel.is_set():raise RuntimeError("No ordinary grant")
+            voice=self._reserved_voice;self._reserved_voice=None
+            if voice is not None and (voice.text!=text or not voice.current()):
+                self._reserved=False;self._cancel.set();raise RuntimeError("Retired voice")
             self._busy=True;self._reserved=False;self._scope=(task_id,revision)
         def valid():return not self._owner_closed and not self._cancel.is_set() and current() is True
         nonce=secrets.token_hex(32)
-        arm=dict(nonce=nonce,taskId=task_id,revision=revision,requestId=request_id,goalHash=hashlib.sha256(text.encode()).hexdigest())
+        arm=dict(nonce=nonce,taskId=task_id,revision=revision,requestId=request_id,goalHash=hashlib.sha256(text.encode()).hexdigest(),
+                 source="voice" if voice is not None else "text",speech=voice.reference if voice is not None else None)
         arm["mac"]=_mac(self.secret,["kouwen-ordinary-grant-v1",*arm.values()])
         sockpath=self.root/"ordinary.sock";grant=self.root/"ordinary-grant.json"
         listener=None;peer=None;owned_socket=False;owned_grant=False
@@ -81,7 +100,10 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
             proof=_mac(self.secret,["kouwen-ordinary-task-ready-v1",nonce,task_id,revision,request_id])
             if lines.take(until)!=dict(kind="ordinary-ready",nonce=nonce,proof=proof,**common):raise ValueError("Wrong ordinary ready")
             if not self._same_peer(peer) or not valid() or admit() is not True or not valid():raise RuntimeError("Retired")
-            peer.sendall(_json(dict(kind="ordinary-goal",nonce=nonce,goal=text,**common))+b"\n");on_progress("handoff")
+            if voice is not None and not voice.current():raise RuntimeError("Retired audio before handoff")
+            peer.sendall(_json(dict(kind="ordinary-goal",nonce=nonce,goal=text,**common))+b"\n")
+            if voice is not None:self._handed_voice=voice
+            on_progress("handoff")
             sid=None;stage=0
             while valid():
                 r=lines.take(float("inf"))

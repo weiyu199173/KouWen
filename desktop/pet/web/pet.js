@@ -1134,6 +1134,10 @@
   // configured/starting/closing source, stale or contradictory view is dark.
   function continuousAttention(s){
     const v=s.voice,r=s.continuousVoice,d=r?.localDiagnostic;
+    const o=s.officialOrdinaryInput;
+    if(s.dshTextOnly===true&&s.dshTextReceiver==='deepseek'&&r==null&&o?.connected===true&&o.voiceAvailable===true&&
+       v?.available===true&&v.active===true&&v.stage==='instruction'&&Number.isSafeInteger(v.captureRevision)&&v.captureRevision>0)
+      return {attention:'listening',caption:false};
     const ownedScope=r?.scope==='local_recognition'?s.dshTextOnly!==true:
       r?.scope==='native_dsh'?s.dshTextOnly===true&&s.dshTextReceiver==='deepseek':
       r?.scope==='native_dsh_fixture'?s.dshTextOnly===true&&s.dshTextReceiver==='local_fixture':false;
@@ -1189,6 +1193,9 @@
     if(dockMuteRevision!==null&&revision>dockMuteRevision)dockMuteRevision=null;
     if(v.active===false&&v.stage==='releasing')return {chip:'关麦中',revision};
     if(v.active===true&&v.stage==='release_unknown')return {chip:'关麦待核实',revision};
+    if(s.officialOrdinaryInput?.connected===true&&s.officialOrdinaryInput.voiceAvailable===true&&
+       s.dshTextOnly===true&&s.dshTextReceiver==='deepseek'&&v.active===true&&['starting','instruction'].includes(v.stage))
+      return {chip:v.stage==='instruction'?'正在聆听':'正在开麦',revision,canMute:true,direct:true,...continuousAttention(s)};
     if(directOrdinaryMark(s.continuousVoice)&&(!directOrdinaryMode(s.continuousVoice)||s.dshTextOnly!==true||
         s.dshTextReceiver!==(s.continuousVoice.scope==='native_dsh'?'deepseek':'local_fixture')))return null;
     const local=localRecognitionStage(s.continuousVoice,window.XukongTaskBriefing?.expectedTeamSource?.(s)==='dsh_voice_team_fixture',window.XukongTaskBriefing?.expectedScopeRequestSource?.(s)===true);

@@ -105,10 +105,10 @@ class OrdinaryVoiceController:
             d=source.diagnostic_view()
             if d is not None and d.get("gatePending") is True:stage="starting"
         ready=self._ready_to_capture()
-        active=stage in ("starting","instruction","release_unknown","releasing")
-        return dict(available=ready or active,active=active,stage=stage,captureRevision=rev,
+        active=stage in ("starting","instruction","release_unknown")
+        return dict(available=ready or active or stage=="releasing",active=active,stage=stage,captureRevision=rev,
                     captureOpenAllowed=ready and stage=="off",captureOpenReason="ready" if ready else "unavailable",
-                    hint={"off":"麦克风已关闭。本人开启后可连续说话。",
+                    hint={"off":"麦克风已关闭。",
                           "starting":"正在打开麦克风，请稍等。",
                           "instruction":"正在聆听。完整语句会发送到已配置的官方语音服务。",
                           "releasing":"正在关闭麦克风。",

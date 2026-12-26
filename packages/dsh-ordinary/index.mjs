@@ -7,7 +7,7 @@ import {createHash,createHmac,randomUUID,timingSafeEqual} from 'node:crypto'
 import {once} from 'node:events'
 export const name='kouwen-ordinary'
 export const inject=['appReady','sessionController','workspaceRegistry','agents','tools']
-const F=['nonce','taskId','revision','requestId','goalHash']
+const F=['nonce','taskId','revision','requestId','goalHash','source','speech']
 const hex=(s,n)=>typeof s==='string'&&new RegExp('^[a-f0-9]{'+n+'}$').test(s)
 const sha=s=>createHash('sha256').update(s,'utf8').digest('hex')
 const mac=(k,a)=>createHmac('sha256',Buffer.from(k,'hex')).update(JSON.stringify(a)).digest('hex')
@@ -15,8 +15,15 @@ const equal=(a,b)=>hex(a,64)&&hex(b,64)&&timingSafeEqual(Buffer.from(a,'hex'),Bu
 const exact=(x,keys)=>x!==null&&typeof x==='object'&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k))
 const dir=p=>{try{const s=lstatSync(p);return realpathSync(p)===p&&s.isDirectory()&&s.uid===process.getuid()&&(s.mode&0o777)===0o700}catch{return false}}
 const socketOK=p=>{try{const s=lstatSync(p);return s.isSocket()&&s.uid===process.getuid()&&(s.mode&0o777)===0o600}catch{return false}}
+function validInput(g){
+  if(g.source==='text')return g.speech===null
+  const r=g.speech
+  return g.source==='voice'&&exact(r,['epoch','ordinal','nonce','requestId','goalHash'])&&
+    Number.isSafeInteger(r.epoch)&&r.epoch>=1&&Number.isSafeInteger(r.ordinal)&&r.ordinal>=1&&
+    hex(r.nonce,64)&&hex(r.requestId,24)&&r.goalHash===g.goalHash
+}
 export function verifyOrdinaryGrant(g,secret){
-  return hex(secret,64)&&exact(g,[...F,'mac'])&&hex(g.nonce,64)&&hex(g.taskId,32)&&g.revision===1&&hex(g.requestId,24)&&hex(g.goalHash,64)&&equal(g.mac,mac(secret,['kouwen-ordinary-grant-v1',...F.map(k=>g[k])]))?g:null
+  return hex(secret,64)&&exact(g,[...F,'mac'])&&hex(g.nonce,64)&&hex(g.taskId,32)&&g.revision===1&&hex(g.requestId,24)&&hex(g.goalHash,64)&&validInput(g)&&equal(g.mac,mac(secret,['kouwen-ordinary-grant-v1',...F.map(k=>g[k])]))?g:null
 }
 function readGrant(root,secret){
   let fd
@@ -141,7 +148,9 @@ export function apply(ctx,config={}){
   if(!runtime||!data||!isAbsolute(runtime)||!isAbsolute(data))return
   const root=join(runtime,'kouwen-ordinary-'+pair),workspace=join(data,'kouwen','desktop-text-workspace')
   if(!dir(root)||!dir(workspace)||readdirSync(workspace).length!==0)return
-  let timer=null,stopped=false,active=null
+  let timer=null,stopped=false,active=null,speech=null,taskCanHear=false
+  const audioEnabled=process.env.DSH_KOUWEN_ORDINARY_VOICE==='1'
+  delete process.env.DSH_KOUWEN_ORDINARY_VOICE
   const spent=new Set(),owned=new Map()
   // Preserve all unrelated official user/Agent operations. Scoped own
   // tool checks merely enforce the separately selected ordinary Chat scope.
@@ -169,7 +178,7 @@ export function apply(ctx,config={}){
   },{global:true})
   async function run(g,path){
     const c=new AbortController();let socket=null,owner=null
-    active=c
+    active=c;taskCanHear=false
     const send=fields=>{if(!socket||socket.destroyed||c.signal.aborted)return false;const b=Buffer.from(JSON.stringify({taskId:g.taskId,revision:g.revision,requestId:g.requestId,...fields})+'\n');return b.length<=24576&&socket.write(b)}
     try{
       socket=createConnection({path})
@@ -180,6 +189,19 @@ export function apply(ctx,config={}){
       const v=await read
       if(!exact(v,['kind','nonce','taskId','revision','requestId','goal'])||v.kind!=='ordinary-goal'||F.slice(0,4).some(k=>v[k]!==g[k])||typeof v.goal!=='string'||!v.goal.trim()||v.goal.trim()!==v.goal||sha(v.goal)!==g.goalHash||Buffer.byteLength(v.goal)>8000)throw Error()
       socket.on('data',()=>c.abort())
+      if(g.source==='voice'){
+        // The authenticated ordinary task has already passed Python's exact
+        // current local receipt fence. Only this same provider receipt can
+        // allow the real official task; never rerun ASR.
+        if(!speech)throw Error('ordinary speech unavailable')
+        const end=performance.now()+2000
+        let claimed=speech.claim(g.speech,g.goalHash)
+        while(claimed===null&&!c.signal.aborted&&!stopped&&performance.now()<end){
+          await new Promise(r=>setTimeout(r,20));claimed=speech.claim(g.speech,g.goalHash)
+        }
+        if(claimed!==true||c.signal.aborted||stopped)throw Error('ordinary speech not current')
+      }
+      taskCanHear=true // earlier voice reference has now been consumed
       const result=await ordinaryTurn(ctx,{g,text:v.goal,workspace,signal:c.signal,send,guard:()=>!stopped&&!c.signal.aborted&&dir(root),
         selectAgent:agent=>{
           owner={agent,signal:c.signal,live:true,grant:g,turn:null,disposeGuard:null};owned.set(agent.session.id,owner)
@@ -192,12 +214,17 @@ export function apply(ctx,config={}){
     }catch{}finally{
       if(owner)owner.live=false
       if(socket&&!socket.destroyed){const done=once(socket,'finish',{signal:AbortSignal.timeout(1000)}).catch(()=>{});socket.end();await done;socket.destroy()}
-      active=null
+      active=null;taskCanHear=false
     }
   }
   function poll(){
-    if(stopped||active||!dir(root))return
-    const path=join(root,'ordinary.sock');if(!socketOK(path))return
+    if(stopped||!dir(root))return
+    if(active){if(taskCanHear)speech?.poll();return}
+    // A signed ordinary task waiting on its listening socket takes
+    // precedence over another utterance: don't retire an already
+    // locally handed-off receipt before its exact claim.
+    const path=join(root,'ordinary.sock')
+    if(!socketOK(path)){speech?.poll();return}
     const g=readGrant(root,secret);if(!g||spent.has(g.nonce)||spent.has(g.requestId))return
     spent.add(g.nonce);spent.add(g.requestId);void run(g,path)
   }
@@ -205,6 +232,13 @@ export function apply(ctx,config={}){
     if(stopped||timer!==null)return
     try{writeFileSync(join(root,'ordinary-ready.json'),JSON.stringify({kind:'ordinary-ready',proof:mac(secret,['kouwen-ordinary-ready-v1',basename(root)])}),{flag:'wx',mode:0o600})}catch{return}
     timer=setInterval(poll,100);poll()
+    // Source checkout has no extra installed files; the deterministic
+    // package copies the exact shared original companion speech modules.
+    if(audioEnabled)void import('./ordinary-speech.mjs').then(m=>{
+      if(stopped||!dir(root))return
+      speech=m.startOrdinarySpeech(ctx,{root,secret,ownerCurrent:()=>!stopped&&dir(root)})
+      speech.poll()
+    }).catch(()=>{}) // No verified native speech row means voice stays unavailable.
   })
-  ctx.effect(()=>()=>{stopped=true;clearInterval(timer);active?.abort();stopReady?.();for(const a of owned.values())retire(a);try{unlinkSync(join(root,'ordinary-ready.json'))}catch{}})
+  ctx.effect(()=>()=>{stopped=true;clearInterval(timer);active?.abort();speech?.close();stopReady?.();for(const a of owned.values())retire(a);try{unlinkSync(join(root,'ordinary-ready.json'))}catch{}})
 }

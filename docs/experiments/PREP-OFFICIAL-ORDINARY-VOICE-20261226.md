@@ -91,3 +91,36 @@ node --test packages/dsh-companion-bridge/test/ordinary-speech.test.mjs packages
 The caller must complete actual official-alpha2 Host/Native integration
 and use the genuine user's mic gesture/new consent before joint real test.
 No claim of end-to-end native microphone/ASR/DSH task acceptance is made here.
+
+## Same ordinary Host integration follow-up
+
+This follow-up binds the above transport to the original CompanionHost,
+ordinary gateway, official normal plugin and original two-button UI. The
+native launch parameter `--enable-ordinary-voice` is only a request to
+show the separate native audio consent; it is not consent on its own.
+Use with `--confirmed-ordinary-chat --official-desktop-version 0.4.0-alpha.2`
+and the already verified original artifact/profile/options. Declining the
+dialog leaves normal keyboard available. Neither launcher nor dialog
+opens capture. The installed @kouwen/dsh-ordinary normal package must
+contain the deterministic shared speech modules; do not install the old
+alpha1 one-shot companion package in place of it. The integrated memory
+package and final joint pack version are separate from this intermediate
+voice-only build.
+
+Actual original CompanionHost fake peer tests in
+desktop.assistant.test_official_ordinary_voice_host: first keyboard, then
+actual original ordered complete voice, next keyboard, then another voice
+with the same mic open; signed source identity and exact ASR reference
+verified, actual Host task completion and same original local SQLite.
+Close mic with held ASR result: no task admitted, subsequent keyboard
+works. Two tests passed; original ordinary text regression passed. DOM
+two targeted checks passed (mic command, keyboard remains available,
+real Host listening marker, mic closure). Node grant/receipt 4/4. No
+actual official App/Unix socket/API/microphone or personal profile.
+A normal intermediate preview.2 archive was deterministically produced
+14570 bytes SHA256 77ac8df81aaea87366321595650ef0b10c39ae6efbd8eec57bdf17c90484fd79;
+a later combined official memory+voice final archive supersedes it.
+A complete voice may wait while a previous exact task is busy; a new
+source onset or explicit local Stop/close retires that unadmitted
+candidate rather than rescinding an already handed-off task or retrying.
+No guarantee of mid-task semantic correction/long-sentence aggregation.

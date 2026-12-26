@@ -2249,3 +2249,17 @@ test('resident official ordinary text permits distinct successive explicit input
   $('message').value='另一个明确新问题';$('message').listeners.input();
   assert.equal($('send').disabled,false);
 });
+
+test('ordinary microphone remains independently available without disabling the ordinary keyboard',()=>{
+  const f=fixture(),{$}=f,ordinary={available:true,connected:true,voiceAvailable:true};
+  const s={...nativeMode,dshTextReceiver:'deepseek',officialOrdinaryInput:ordinary,
+    voice:{available:true,active:false,stage:'off',captureRevision:1,hint:'麦克风已关闭。',captureOpenAllowed:true,captureOpenReason:'ready'}};
+  f.observe(s);f.click('summon');
+  assert.equal($('voice').disabled,false);assert.equal($('pet-keyboard').disabled,false);
+  f.click('voice');assert.deepEqual({...f.commands[0].detail},{kind:'voice_capture',enabled:true,captureRevision:1});
+  f.commands[0].hostAck('accepted');
+  f.observe({...s,voice:{...s.voice,active:true,stage:'instruction',captureRevision:2,hint:'正在聆听。'}});
+  assert.equal($('pet-keyboard').disabled,false);
+  assert.equal(f.doc.body.dataset.voiceAttention,'listening');
+  f.click('voice');assert.deepEqual({...f.commands.at(-1).detail},{kind:'voice_capture',enabled:false,captureRevision:2});
+});

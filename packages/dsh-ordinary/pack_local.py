@@ -13,7 +13,10 @@ def main():
     if out.exists():raise SystemExit("Output already exists")
     with out.open("xb") as f,gzip.GzipFile(filename="",mode="wb",fileobj=f,mtime=0) as z,tarfile.open(fileobj=z,mode="w",format=tarfile.USTAR_FORMAT) as t:
         for name in sorted(names):
-            path=root/name
+            # Reuse the already audited original companion modules
+            # byte-for-byte in the installed ordinary package.
+            shared={"ordinary-speech.mjs","speech-contract.mjs","speech-bridge.mjs","speech-provider.mjs","contract.mjs"}
+            path=(root.parent/"dsh-companion-bridge"/name if name in shared else root/name)
             if not path.is_file() or path.is_symlink() or "/" in name:raise ValueError("Unexpected package file")
             raw=path.read_bytes()
             member=tarfile.TarInfo("package/"+name)

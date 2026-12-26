@@ -69,6 +69,7 @@ class CompanionHost(Host):
         if type(plain_keyboard) is not bool or plain_keyboard and kwargs.get("dsh_text_only") is not True:
             raise ValueError("Invalid one-text preview")
         self._plain_keyboard=plain_keyboard
+        self._ordinary_voice=None
         super().__init__(*args,**kwargs)
         self._canonical_workbench=(canonical_workbench is True and type(self.dsh) in (OfficialDesktopLink,OfficialOrdinaryLink)
                                   and self.dsh.is_loopback_fixture is False)
@@ -84,6 +85,46 @@ class CompanionHost(Host):
         self._appearance_data_root=(appearance_data_root if self._canonical_workbench
             and isinstance(appearance_data_root,Path) and appearance_data_root.is_absolute() else None)
 
+    def bind_ordinary_voice(self,native_consent):
+        from desktop.assistant.official_ordinary_voice import OrdinaryVoiceController
+        with self.lock:
+            if (type(self.dsh) is not OfficialOrdinaryLink or self._ordinary_voice is not None
+                    or self._continuous_voice is not None or self._closing or not self._plain_keyboard):return False
+            self._ordinary_voice=OrdinaryVoiceController(self.dsh,submit_voice=self._submit_ordinary_voice,
+                owner_current=lambda:not self._closing and self._dsh_unknown_stop is None,
+                native_consent=native_consent)
+            return True
+
+    def _submit_ordinary_voice(self,receipt):
+        from desktop.assistant.official_ordinary_voice import OrdinaryVoiceReceipt
+        if type(receipt) is not OrdinaryVoiceReceipt or receipt.controller is not self._ordinary_voice or receipt.link is not self.dsh:return False
+        # One already-selected complete utterance may wait for the prior
+        # ordinary task to settle. No automatic duplicate/resend, no prompt
+        # while busy, no Host lock held while waiting. A new onset, mic
+        # closure or Stop invalidates this exact unadmitted candidate.
+        while receipt.current():
+            with self.lock:
+                if self._closing or self._dsh_unknown_stop is not None or not receipt.current():return False
+                if self._local_reply is None and self.dsh.can_accept():
+                    return self._ask_dsh_locked(receipt.text,source="voice",fresh=True,voice_current=receipt.current)
+            time.sleep(.05)
+        return False
+
+    def mute_voice(self):
+        voice=self._ordinary_voice
+        if voice is not None:
+            if self._closing:voice.withdraw()
+            else:
+                old=voice.capture_view()
+                if old["active"]:voice.request_capture(False,old["captureRevision"])
+        return super().mute_voice()
+
+    def begin_shutdown(self,*,wait_for_voice=False):
+        worker=super().begin_shutdown(wait_for_voice=wait_for_voice)
+        if wait_for_voice and self._ordinary_voice is not None and not self._ordinary_voice.shutdown_confirmed():
+            print("麦克风释放尚未核实。",file=sys.stderr)
+        return worker
+
     def snapshot(self,*,native=False):
         state=super().snapshot(native=native)
         with self.lock:
@@ -91,6 +132,8 @@ class CompanionHost(Host):
         # Local read only; do not delay Stop under the Host lock. Bad/missing
         # cache supplies no new value, not a default or an accepted command.
         appearance=read_official_appearance(root) if root is not None else None
+        voice=self._ordinary_voice
+        voice_view=voice.capture_view() if voice is not None else None
         with self.lock:
             state["officialWorkbench"]={"available":self._canonical_workbench and not self._closing
                 and not self._workbench_pending and _canonical_workbench_available()}
@@ -100,13 +143,16 @@ class CompanionHost(Host):
             if type(self.dsh) is OfficialOrdinaryLink:
                 state["officialOrdinaryInput"]={"available":not self._closing and self._local_reply is None and self.dsh.can_accept(),
                     "connected":not self._closing and self.dsh.available(),
-                    "voiceAvailable":False}
+                    "voiceAvailable":voice_view is not None and voice_view["available"]}
+                if voice_view is not None:state["voice"]=voice_view
             elif self._plain_keyboard:
                 # Remaining local admission only, not a provider-ready claim.
                 state["officialTextPreview"]={"available":not self._closing and self.dsh.can_accept() is True}
         return state
 
     def command(self,payload):
+        if type(payload) is dict and payload.get("kind")=="voice_capture" and self._ordinary_voice is not None:
+            return set(payload)=={"kind","enabled","captureRevision"} and self._ordinary_voice.request_capture(payload["enabled"],payload["captureRevision"])
         if type(payload) is dict and payload.get("kind")=="official_workbench_focus":
             # No arbitrary argv/session/paths accepted. This has no access to
             # the model channel or its spent task slot.
@@ -146,7 +192,14 @@ class CompanionHost(Host):
         # Only the original user's plain typed, new task, once. An exhausted
         # batch does not overwrite the current receipt or create new DSH work.
         if not isinstance(prompt,str) or not prompt.strip() or len(prompt.encode())>8000 or note is not None or kw.get("revise") is not None:return False
-        if type(self.dsh) is OfficialDesktopLink and self.dsh.voice_preview:
+        if type(self.dsh) is OfficialOrdinaryLink and kw.get("source")=="voice":
+            from desktop.assistant.official_ordinary_voice import OrdinaryVoiceReceipt
+            current=kw.get("voice_current")
+            r=getattr(current,"__self__",None)
+            if (type(r) is not OrdinaryVoiceReceipt or r.controller is not self._ordinary_voice
+                    or r.link is not self.dsh or r.text!=prompt or current!=r.current
+                    or kw.get("fresh") is not True or not self.dsh.reserve_voice(r)):return False
+        elif type(self.dsh) is OfficialDesktopLink and self.dsh.voice_preview:
             from desktop.assistant.continuous_voice import ContinuousFixtureSession
             session=self._continuous_voice
             if (type(session) is not ContinuousFixtureSession or not session.official_desktop_voice
@@ -237,6 +290,25 @@ def _prepare_paired_native(input_region):
     return prepare_startup(input_region="gdk")
 
 
+def present_ordinary_voice_consent(gateway):
+    from gi.repository import Gtk
+    if type(gateway) is not OfficialOrdinaryLink or gateway.is_loopback_fixture:return False
+    dialog=Gtk.Dialog(title="叩问 · 普通语音",flags=Gtk.DialogFlags.MODAL)
+    dialog.add_button("仅键盘",Gtk.ResponseType.CANCEL)
+    dialog.add_button("同意语音",Gtk.ResponseType.OK)
+    text=("麦克风默认关闭。本人每次点开后可连续自然说话；麦克风保持开启直至本人关闭、停止或退出，不需要逐句点击。"
+          "初始设备缓冲可能含点击前的声音；完整语段发送到已配置官方 DeepSeek API Key 语音服务，可能计费及保留。"
+          "当前单次完整语音请求支持约20秒，较长连续语音尚不自动拼接，不会作为半句提交。"
+          "关闭或停止即阻断后续语音，已送达内容不保证撤销。勿口述密码或他人隐私。"
+          "不因此授权读屏、文件或电脑操作。")
+    label=Gtk.Label(label=text);label.set_line_wrap(True);label.set_max_width_chars(62);label.set_xalign(0)
+    box=dialog.get_content_area();box.set_border_width(14);box.pack_start(label,True,True,0)
+    cb=Gtk.CheckButton(label="本人同意开启期间上述音频范围");cb.set_active(False);box.pack_start(cb,False,False,0)
+    dialog.set_default_response(Gtk.ResponseType.CANCEL);dialog.set_keep_above(True);dialog.show_all();dialog.present()
+    try:return dialog.run()==Gtk.ResponseType.OK and cb.get_active() is True
+    finally:dialog.destroy()
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--appimage",required=True,type=Path)
@@ -248,6 +320,7 @@ def main():
         help="Offline verification only: exact official AppImage and local orb assets; no profile, installation, app, device or task")
     mode.add_argument("--confirmed-one-official-text-preview",action="store_true")
     mode.add_argument("--confirmed-ordinary-chat",action="store_true",help="Resident official Chat with explicit user text, original configured model and web tools; no automatic submit")
+    p.add_argument("--enable-ordinary-voice",action="store_true",help="Request new native direct audio consent for ordinary Chat; mic initially off")
     p.add_argument("--existing-memory-state",type=Path,help="Explicit existing selected original archive; only used for ordinary Chat local task history")
     mode.add_argument("--confirmed-one-official-voice-preview",action="store_true",
         help="Experimental one complete direct utterance; separate native raw-audio consent required")
@@ -259,6 +332,8 @@ def main():
     p.add_argument("--orb-input-region",choices=("xshape","gdk"),default="xshape",
         help="Explicit own GDK input-region mode (verified scale-one ABI only); default original XShape")
     args=p.parse_args()
+    if args.enable_ordinary_voice and not args.confirmed_ordinary_chat:
+        return _startup_refused("持续语音只允许新普通聊天授权。")
     if args.existing_memory_state is not None and not args.confirmed_ordinary_chat:
         return _startup_refused("仅普通模式可选择已有本机档案。")
     if args.verify_local_assets:
@@ -353,6 +428,7 @@ def main():
     env.update(DSH_HOME=str(dsh_home),APPIMAGE_EXTRACT_AND_RUN="1",XDG_DATA_HOME=str(data))
     if args.confirmed_ordinary_chat:
         env.update(DSH_KOUWEN_ORDINARY_ID=pair,DSH_KOUWEN_ORDINARY_SECRET=secret)
+        if args.enable_ordinary_voice:env["DSH_KOUWEN_ORDINARY_VOICE"]="1"
     else:env.update(DSH_KOUWEN_PAIR_ID=pair,DSH_KOUWEN_PAIR_SECRET=secret)
     if args.confirmed_one_official_voice_preview:env["DSH_KOUWEN_VOICE_PREVIEW"]="1"
     failure="当前普通用户的用户命名空间检查未通过；请核对官方应用的沙箱支持，不要禁用沙箱。"
@@ -386,6 +462,10 @@ def main():
                 while not gateway.available() and time.monotonic()<end:time.sleep(.1)
                 print(json.dumps({"officialOrdinaryReady":gateway.available(),"rawAudioOpened":False},separators=(",",":")),flush=True)
                 if not gateway.available():return 2
+                if args.enable_ordinary_voice and present_ordinary_voice_consent(gateway):
+                    # True only from the real native dialogue; page controls
+                    # open the original device after this distinct permission.
+                    if not core.bind_ordinary_voice(lambda:True):return 2
             if gateway.voice_preview:
                 # Same original official process, no additional window or
                 # microphone. A missing loaded row must fail before consent

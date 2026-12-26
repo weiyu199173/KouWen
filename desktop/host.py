@@ -1943,6 +1943,8 @@ class Host:
         self.detail = ("已撤销这项委托，已送达的请求或操作仍需核对。" if stopped else
                        "本机已阻断旧回复，但未能确认共享委托已撤销。请核对状态后再试。")
         if self._continuous_voice is not None:self._continuous_voice.task_stopped(task,stopped)
+        ordinary_voice=getattr(self,"_ordinary_voice",None)
+        if ordinary_voice is not None:ordinary_voice.task_stopped(task,stopped)
         return stopped
 
     def _bind_dsh_onset(self, permit):
@@ -2063,7 +2065,15 @@ class Host:
                 or self._continuous_voice is None or not self._continuous_voice.natural_team
                 or natural_successor is not None or voice_intent is not None or not fresh):
             return False  # exact trusted voice owner only; no ordinary typed/preview route
-        if voice_current is not None and (source!="voice" or self._continuous_voice is None
+        from desktop.assistant.official_ordinary_link import OfficialOrdinaryLink
+        from desktop.assistant.official_ordinary_voice import OrdinaryVoiceReceipt
+        ordinary_voice=getattr(voice_current,"__self__",None)
+        normal_voice=(type(gateway) is OfficialOrdinaryLink and type(ordinary_voice) is OrdinaryVoiceReceipt
+            and ordinary_voice.controller is getattr(self,"_ordinary_voice",None)
+            and ordinary_voice.link is gateway and ordinary_voice.text==prompt
+            and voice_current==ordinary_voice.current and source=="voice" and fresh
+            and revise is None and note is None and self._continuous_voice is None)
+        if voice_current is not None and (source!="voice" or (self._continuous_voice is None and not normal_voice)
                 or not callable(voice_current) or voice_current() is not True):
             return False
         if natural_successor is not None and (voice_current is None or not fresh or revise is not None
@@ -2183,7 +2193,8 @@ class Host:
 
         def owner_current(*,live_voice=True):
             return (not self._closing and not turn.revoked and self._local_reply is turn
-                    and (not live_voice or voice_current is None or voice_current() is True)
+                    and (not live_voice or voice_current is None or normal_voice and gateway.voice_handed_off(ordinary_voice)
+                         or voice_current() is True)
                     and (not self._dsh_scope_request_fixture or proposal_selection is self._visual_selection)
                     and self._task_matches(task) and not self._dsh_paused and delegation.current(profile, task)
                     and (not followup or delegation.allow_followup(profile, task)))

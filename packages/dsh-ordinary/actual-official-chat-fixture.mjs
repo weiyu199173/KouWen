@@ -81,7 +81,7 @@ try{
   }
   const bridge={sessionController:controller,workspaceRegistry:{async create(){return w}},agents:ctx.agents,tools:ctx.tools}
   for(const [i,text] of ['Fictional first public question','Fictional second distinct public question'].entries()){
-    const n=i+1,g={nonce:String(n).repeat(64),taskId:String(n).repeat(32),revision:1,requestId:String(n).repeat(24),goalHash:hash(text)}
+    const n=i+1,g={nonce:String(n).repeat(64),taskId:String(n).repeat(32),revision:1,requestId:String(n).repeat(24),goalHash:hash(text),source:"text",speech:null}
     const signed={...g,mac:createHmac('sha256',Buffer.from(secret,'hex')).update(JSON.stringify(['kouwen-ordinary-grant-v1',...Object.values(g)])).digest('hex')}
     const checked=verifyOrdinaryGrant(signed,secret);assert.ok(checked);assert.equal(verifyOrdinaryGrant({...signed,goalHash:'0'.repeat(64)},secret),null)
     const frames=[],result=await ordinaryTurn(bridge,{g:checked,text,workspace:fixture,signal:AbortSignal.timeout(5000),send:r=>(frames.push(r),true),guard:()=>true,selectAgent:a=>actual.push(a)})
