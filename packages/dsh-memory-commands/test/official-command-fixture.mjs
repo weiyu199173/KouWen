@@ -2,7 +2,7 @@
 // sessions and real original local SQLite. No official app/peer/device/model.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {readFileSync,realpathSync,mkdtempSync,rmSync} from 'node:fs'
+import {readFileSync,realpathSync,mkdtempSync,rmSync,lstatSync} from 'node:fs'
 import {pathToFileURL,fileURLToPath} from 'node:url'
 import {dirname,isAbsolute,join,resolve} from 'node:path'
 import {tmpdir} from 'node:os'
@@ -22,8 +22,8 @@ for(const [pkg,pin] of Object.entries(pins)){
 const {Context}=await import(pathToFileURL(join(base,'@deepseek-ai','cordis','lib','index.js')).href)
 const {CommandRuntime}=await import(pathToFileURL(join(base,'@deepseek-ai','dsh-commands','lib','index.js')).href)
 const dir=mkdtempSync(join(tmpdir(),'kw-official-memory-')),profile=join(dir,'state.sqlite3')
-const originalKeys={KOUWEN_MEMORY_PROFILE:process.env.KOUWEN_MEMORY_PROFILE,KOUWEN_MEMORY_REPO:process.env.KOUWEN_MEMORY_REPO}
-const commands=[]
+const originalKeys={DSH_KOUWEN_MEMORY_PROFILE:process.env.DSH_KOUWEN_MEMORY_PROFILE,DSH_KOUWEN_MEMORY_REPO:process.env.DSH_KOUWEN_MEMORY_REPO,DSH_KOUWEN_MEMORY_IDENTITY:process.env.DSH_KOUWEN_MEMORY_IDENTITY}
+const commands=[],grants=new WeakMap()
 const runPython=code=>execFileSync('/usr/bin/python3',['-B','-E','-s','-c',code,profile],{
  cwd:repo,env:{PATH:'/usr/bin:/bin',LANG:'C.UTF-8'},encoding:'utf8'})
 const fakeAgent=id=>{
@@ -31,24 +31,31 @@ const fakeAgent=id=>{
   return {id,session:{id,header:{meta:{}},append(type,data){events.push({type,data});return {seq:events.length-1}}},
     events}
 }
-async function app(){
+async function app(authorized=true){
   const ctx=new Context()
   await ctx.plugin(CommandRuntime).await()
+  if(authorized)ctx.provide('kouwenMemoryOwner',{
+    selectedCurrent:s=>s.profile===profile&&s.repo===repo&&s.expectedIdentity.join(':')===process.env.DSH_KOUWEN_MEMORY_IDENTITY,
+    authorizeCommand:i=>{const g=grants.get(i.signal);grants.delete(i.signal);return !!g&&g.agent===i.agent&&g.line.trim()===i.rawInput.trim()}
+  })
   await ctx.plugin(plugin).await()
   return ctx
 }
 let ctx
 try{
   runPython('from desktop.assistant import Assistant; import sys; Assistant(sys.argv[1])')
-  process.env.KOUWEN_MEMORY_REPO=repo;process.env.KOUWEN_MEMORY_PROFILE=profile
+  process.env.DSH_KOUWEN_MEMORY_REPO=repo;process.env.DSH_KOUWEN_MEMORY_PROFILE=profile
+  const stat=lstatSync(profile,{bigint:true});process.env.DSH_KOUWEN_MEMORY_IDENTITY=String(stat.dev)+':'+String(stat.ino)
+  ctx=await app(false);assert.ok(!ctx.commands.list(fakeAgent('untrusted')).some(x=>x.name==='memory'));await ctx.fiber.dispose();ctx=null
   ctx=await app()
   const first=fakeAgent('synthetic-first'),second=fakeAgent('synthetic-second')
   const descriptor=ctx.commands.list(first).find(x=>x.name==='memory')
   assert.ok(descriptor);assert.equal(descriptor.input.attachments,undefined)
   const execute=async(agent,line)=>{
-    const r=await ctx.commands.execute(agent,line,[],new AbortController().signal)
+    const signal=new AbortController().signal;grants.set(signal,{agent,line:line.slice('/memory'.length)});const r=await ctx.commands.execute(agent,line,[],signal)
     assert.ok(r?.commandId);commands.push(r);return r.result
   }
+  const denied=await ctx.commands.execute(first,'/memory 记住：虚构无授权',[],new AbortController().signal);assert.equal(denied.result.kind,'error')
   const a=await execute(first,'/memory 记住：虚构北极星偏好暖铜')
   assert.equal(a.kind,'success');assert.ok(a.text.includes('第1条'));assert.ok(!a.text.includes('虚构北极星'))
   const b=await execute(second,'/memory 查找：北极星')
@@ -80,7 +87,7 @@ try{
   console.log(JSON.stringify({actualOfficialCommandRuntime:true,officialPackages:Object.keys(pins).length,
     executedCommands:commands.length,syntheticSessions:3,originalSqlite:true,sameProfileReopen:true,
     explicitSingleMatch:true,noAutomaticModelMessage:true,recordInputOmitted:true,explicitDisplayLogged:true,
-    crossSessionCasDenied:true,corrected:true,forgotten:true,actualApp:false,actualRemotePeer:false,externalModel:0,device:0}))
+    crossSessionCasDenied:true,corrected:true,forgotten:true,ownerCommandRequired:true,noConnectorDormant:true,actualApp:false,actualRemotePeer:false,externalModel:0,device:0}))
 }finally{
   if(ctx)await ctx.fiber.dispose()
   for(const [key,value] of Object.entries(originalKeys)){if(value===undefined)delete process.env[key];else process.env[key]=value}

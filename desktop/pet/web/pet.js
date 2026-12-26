@@ -228,6 +228,22 @@
   let petView='detail', shortcuts=false, stopVisible=false;
   let plainRealMode=false, plainVoiceMode=false, plainTerminalReply=false, plainTextView=null, officialTextPreview=null;
   let jointPreview=null, officialVoiceGate=null, officialMicOpening=null, officialMicUnconfirmed=null, officialMicHint='';
+  let jointMemory=null, memoryAttempt=null;
+  const memorySpent=new Set();
+  const memoryRanks={waiting_owner:0,ready_remember:1,remembering:2,ready_find:3,finding:4,complete:5,unknown:6,closed:7};
+  const memoryLabels={waiting_owner:'等待记忆入口',ready_remember:'记住一条新事实',remembering:'正在记住',ready_find:'已记住，可查找',
+    finding:'正在查找',complete:'已找回这条新记忆',unknown:'记忆状态待核对',closed:'本轮记忆已结束'};
+  const memoryAvailable=()=>jointPreview?.phase==='text'&&jointMemory?.available===true&&!memoryAttempt&&
+    ['ready_remember','ready_find'].includes(jointMemory.state)&&!memorySpent.has(jointMemory.state);
+  const memoryBusy=()=>memoryAttempt!==null||['remembering','finding'].includes(jointMemory?.state)||
+    jointMemory?.available===true&&memorySpent.has(jointMemory.state);
+  function checkedMemoryFact(s){
+    const m=s.officialJointMemory;
+    if(!jointPreview||!m||typeof m!=='object'||Object.keys(m).length!==2||
+      !Object.hasOwn(memoryRanks,m.state)||typeof m.available!=='boolean'||
+      m.available!==['ready_remember','ready_find'].includes(m.state))return null;
+    return m;
+  }
   const jointVoiceWait={waiting_text:'先完成本轮文字',waiting_voice:'语音准备中',closed:'本轮语音已结束'};
   const captureReasonText={expired:'语音许可已结束',withdrawn:'语音已撤回',unavailable:'语音暂不可用',
     released:'本句已收',releasing:'正在关麦',in_use:'麦克风使用中',unknown:'语音可用性待确认'};
@@ -239,6 +255,13 @@
   }
   function inputHint(){
     if(!(plainVoiceMode||jointPreview))return '';
+    if(jointMemory&&jointPreview?.phase==='text'){
+      const label=jointMemory.state==='waiting_owner'&&jointPreview.textAvailable===true?null:memoryLabels[jointMemory.state];
+      if(memoryAttempt)return memoryAttempt.state==='ready_remember'?'正在记住':'正在查找';
+      if(jointMemory.available&&memorySpent.has(jointMemory.state))return '记忆状态待核对';
+      if(label&&jointMemory.state!=='complete')return label;
+      if(label&&jointMemory.state==='complete'&&!shortcuts)return label;
+    }
     if(officialMicOpening)return '正在开麦';
     if(officialMicHint)return officialMicHint;
     if(!shortcuts)return '';
@@ -254,6 +277,7 @@
   let pairedTextDisposition=null;
   const pairedTextUnavailable=()=>officialTextPreview===false||pairedTextDisposition!==null;
   function pairedTextPrompt(){
+    if(memoryAvailable())return jointMemory.state==='ready_remember'?'记住：一条新事实':'查找：刚才的事实';
     if(pairedTextDisposition==='unconfirmed')return '提交状态待核对';
     if(pairedTextDisposition==='accepted')return '本轮试验已使用';
     return pairedTextUnavailable()?'本轮不可再提交':'输入内容';
@@ -261,7 +285,8 @@
   function paintPairedTextAvailability(){
     if(officialTextPreview===null&&pairedTextDisposition===null)return;
     if(plainRealMode)$('message').setAttribute('placeholder',pairedTextPrompt());
-    const label=pairedTextDisposition==='unconfirmed'?'提交状态待核对，请不要重复发送':
+    const label=memoryAvailable()?(jointMemory.state==='ready_remember'?'保存新事实':'查找本次新事实'):
+      pairedTextDisposition==='unconfirmed'?'提交状态待核对，请不要重复发送':
       pairedTextUnavailable()?'本轮不可再提交':'发送指令';
     $('send').setAttribute('aria-label',label);
     $('send').setAttribute('title',label);
@@ -461,7 +486,7 @@
   function syncShortcuts(){
     if(!split)return;
     $('pet-keyboard').hidden=!shortcuts||localRecognition||naturalRecognition&&!plainVoiceMode;
-    const keyboardBlocked=plainVoiceMode||plainRealMode&&pairedTextUnavailable();
+    const keyboardBlocked=plainVoiceMode||plainRealMode&&pairedTextUnavailable()&&!memoryAvailable();
     const keyboardLabel=keyboardBlocked?(plainVoiceMode?(jointPreview?'本轮文字已用':'本轮仅语音'):pairedTextPrompt()):'键盘输入';
     $('pet-keyboard').disabled=keyboardBlocked;
     $('pet-keyboard').setAttribute('aria-disabled',String(keyboardBlocked));
@@ -500,7 +525,7 @@
       if(!$('panel').hidden&&(petView==='tasks'||petView==='detail'))panel(false,false);
       return;
     }
-    if(mode==='keyboard'&&(plainVoiceMode||plainRealMode&&pairedTextUnavailable()))return;
+    if(mode==='keyboard'&&(plainVoiceMode||plainRealMode&&pairedTextUnavailable()&&!memoryAvailable()))return;
     if(mode==='settings'&&['awaiting_approval','stopping'].includes(phase)){mode='detail';}
     detailCardKey=null;paintBoundDetail();
     const old=petView;
@@ -960,7 +985,9 @@
     if(orbMotionEnabled){orbMotionSnapshot=null;publishOrbMotion();}
     sdkDetailSeen=sdkDetailStopVeto=null;paintSdkProgress(null);
     continuousCue='';continuousStandby=false;localRecognition=false;naturalRecognition=false;localCaption='';
-    dockVoice=null;jointPreview=null;officialVoiceGate='unknown';officialMicOpening=null;officialMicHint='';
+    dockVoice=null;jointPreview=null;
+    if(jointMemory)jointMemory={state:jointMemory.state,available:false};
+    officialVoiceGate='unknown';officialMicOpening=null;officialMicHint='';
     if(plainVoiceMode){micChoice=null;$('voice').disabled=true;paintMicGlyph('unknown','语音可用性待确认');}
     drawDockVoice();
     if(split){$('voice-card').dataset.localCaption='false';put('voice-card-text','');$('voice-card').hidden=true;}
@@ -1063,8 +1090,8 @@
     const {enabled,busy,proposal,active,reply}=mock;
     $('external-tools').hidden=!enabled;
     $('message').readOnly=Boolean(proposal||active||plainVoiceMode);
-    $('send').disabled=Boolean(proposal||active||plainVoiceMode||textAttempt||mockAttempt?.kind==='external_request'||
-      pairedTextUnavailable()||plainRealMode&&!$('message').value.trim());
+    $('send').disabled=Boolean(proposal||active||plainVoiceMode||textAttempt||memoryAttempt||mockAttempt?.kind==='external_request'||
+      pairedTextUnavailable()&&!memoryAvailable()||plainRealMode&&!$('message').value.trim());
     paintPairedTextAvailability();
     $('external-approval').hidden=!proposal;
     $('external-active').hidden=!active;
@@ -1274,7 +1301,7 @@
     const request=phase==='awaiting_approval'&&Boolean(taskId); $('approval').hidden=!request;
     $('deny').disabled=!request||decisionSent;
     $('approve').disabled=$('deny').disabled||taskId===approvalStopId;
-    $('stop').hidden=Boolean(mock.proposal||mock.active||plainTerminalReply);
+    $('stop').hidden=Boolean(mock.proposal||mock.active||plainTerminalReply&&!memoryBusy());
     $('stop').disabled=$('stop').hidden||
       !(window.XukongTaskReview?.hasVisionOffer?.()||(taskId===null&&dshTask)||(phase==='thinking'?Boolean(localReplyId):['listening','awaiting_approval','acting'].includes(phase)));
     const waiting=phase==='stopping';
@@ -1357,6 +1384,9 @@
     if(!s||typeof s!=='object')return false;
     syncOfficialAppearance(s.officialAppearance);
     jointPreview=jointFact(s);
+    const incomingMemory=checkedMemoryFact(s);
+    if(incomingMemory&&(!jointMemory||memoryRanks[incomingMemory.state]>=memoryRanks[jointMemory.state]))jointMemory=incomingMemory;
+    if(!incomingMemory&&jointMemory)jointMemory={state:jointMemory.state,available:false};
     const officialVoice=window.XukongTaskBriefing?.plainOfficialVoice?.(s)===true;
     officialVoiceGate=officialVoice?(s.voice?.captureOpenAllowed===true&&s.voice.captureOpenReason==='ready'?'ready':
       s.voice?.captureOpenAllowed===false&&Object.hasOwn(captureReasonText,s.voice.captureOpenReason)?s.voice.captureOpenReason:'unknown'):null;
@@ -1655,7 +1685,30 @@
     e.preventDefault();
     const input=$('message'), raw=input.value, text=raw.trim();
     if(composing||imeEnter){composerStatus('请先确认输入法候选字，再点发送。本次文字没有提交。');return;}
-    if(!text||textAttempt||input.readOnly||mockAttempt?.kind==='external_request'||pairedTextUnavailable())return;
+    if(!text||textAttempt||input.readOnly||mockAttempt?.kind==='external_request')return;
+    if(memoryAvailable()){
+      if(!e.isTrusted||document.hidden||!document.hasFocus()||$('panel').hidden||petView!=='keyboard')return;
+      const state=jointMemory.state;
+      const p=state==='ready_remember'?/^(?:请|帮我)?记住([：:\s]*)(.*)$/u:/^(?:(?:请|帮我)?查找(?:并显示)?[：:]\s*[^\s].*|(?:请)?你还记得.+?吗[？?]?)$/u;
+      const matched=p.exec(text), explicit=state==='ready_remember'&&matched&&/[：:]/u.test(matched[1]);
+      const body=state==='ready_remember'&&matched?(explicit?matched[2]:matched[2].replace(/[。！？!?]+$/u,'')).trim():'';
+      const ambiguous=state==='ready_remember'&&matched&&(!/[\p{L}\p{N}\p{S}]/u.test(body)||
+        !explicit&&(/[？?]/u.test(matched[2])||['了','吗','么','了吗','了么','了没','了没有','了没有呢','没','没有','什么','了什么'].includes(body)));
+      if(!matched||ambiguous){composerStatus(state==='ready_remember'?'请输入：记住：新事实':'请输入：查找：刚才的事实');return;}
+      const attempt=memoryAttempt=Object.freeze({state,raw,revision:composerRevision});
+      updateComposerButtons();buttons();drawDockVoice();
+      if(!command('joint_memory',{text},outcome=>{
+        if(memoryAttempt!==attempt)return;
+        memoryAttempt=null;if(outcome!=='rejected')memorySpent.add(state);
+        if(outcome==='accepted'&&composerRevision===attempt.revision&&input.value===attempt.raw){
+          input.value='';composerRevision++;
+        }
+        composerStatus(outcome==='accepted'?'等待本机实际记忆回执':outcome==='rejected'?'本次未接收，输入已保留':'提交状态待核对，勿重复');
+        updateComposerButtons();buttons();drawDockVoice();
+      })){memoryAttempt=null;updateComposerButtons();buttons();drawDockVoice();}
+      return;
+    }
+    if(pairedTextUnavailable())return;
     acceptedDsh=null;
     invalidateDraftTransfer();
     // Only the user's explicit correction or their exact, confirmed bound

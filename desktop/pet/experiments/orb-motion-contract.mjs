@@ -79,6 +79,17 @@ export function createOrbMotionProjection(briefing){
       return emit('uncertain',stop.pair);
     }
     if(readOnly.has(s.replySource))return emit('uncertain');
+    // The actual separate original memory command is M0, not a model
+    // step. The old text terminal remains the prerequisite, while only
+    // the Host's validated owner/receipt state projects the next action.
+    const jm=s.officialJointMemory,j=s.officialJointPreview;
+    if(f?.status==='reply'&&key&&j?.phase==='text'&&jm&&Object.keys(jm).length===2&&
+      typeof jm.available==='boolean'&&jm.available===['ready_remember','ready_find'].includes(jm.state)){
+      if(jm.state==='ready_remember')return emit('standby');
+      if(['remembering','finding'].includes(jm.state))return emit('waiting','local-memory:'+key+':'+jm.state);
+      if(['ready_find','complete'].includes(jm.state))return emit('complete','local-memory:'+key+':'+jm.state,true);
+      if(['unknown','closed'].includes(jm.state))return emit('uncertain');
+    }
     if(f?.status==='reply'){
       // P7 official voice requires same natural terminal, known normal mic
       // release and count identity. A future continuous profile must have

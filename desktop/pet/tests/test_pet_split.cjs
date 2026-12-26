@@ -2048,6 +2048,32 @@ test('unknown opening receipt cannot turn an unchanged admitted revision into a 
   assert.equal($('small-label').textContent,'开麦状态待确认');
   f.click('voice');assert.equal(f.commands.length,1);
 });
+test('same keyboard admits only explicit new memory operation after real text, then actual next voice gate',async()=>{
+  const {createOrbMotionProjection}=await import('../experiments/orb-motion-contract.mjs');
+  const f=fixture({motionFactory:createOrbMotionProjection}),{$}=f,done=plainOfficialState(['accepted','handoff','sdk_received','model_step','text_formed','reply']);
+  done.officialTextPreview={available:false};
+  done.officialJointPreview={phase:'text',reason:null,textAvailable:false,voiceAvailable:false,voiceState:'waiting_voice'};
+  done.voice={available:false,active:false,stage:'off'};
+  const observe=(state,available)=>f.observe({...done,officialJointMemory:{state,available}});
+  const submit=text=>{$('message').value=text;$('message').listeners.input();$('composer').onsubmit({isTrusted:true,preventDefault(){}})};
+  observe('waiting_owner',false);await Promise.resolve();await Promise.resolve();f.click('summon');assert.equal($('pet-keyboard').disabled,true);assert.equal($('voice').disabled,true);
+  observe('ready_remember',true);assert.equal($('pet-keyboard').disabled,false);assert.equal(f.doc.body.dataset.orbMotion,'standby');
+  f.click('pet-keyboard');assert.equal($('panel').hidden,false);assert.equal($('message').attrs.placeholder,'记住：一条新事实');
+  submit('任意其它模型任务');assert.equal(f.commands.length,0);
+  submit('记住了吗？');assert.equal(f.commands.length,0);
+  submit('请记住测试代号是远星');assert.equal(f.commands.length,1);
+  assert.deepEqual({...f.commands[0].detail},{kind:'joint_memory',text:'请记住测试代号是远星'});
+  assert.equal($('stop').hidden,false);assert.equal($('stop').disabled,false);
+  f.commands[0].hostAck('accepted');observe('remembering',false);assert.equal(f.doc.body.dataset.orbMotion,'waiting');submit('记住：不要再发');assert.equal(f.commands.length,1);
+  observe('ready_find',true);assert.equal($('message').attrs.placeholder,'查找：刚才的事实');assert.equal(f.doc.body.dataset.orbMotion,'complete');
+  observe('ready_remember',true);assert.equal($('message').attrs.placeholder,'查找：刚才的事实');
+  submit('你还记得远星吗');assert.equal(f.commands.length,2);
+  assert.equal(f.commands[1].detail.kind,'joint_memory');f.commands[1].hostAck('accepted');
+  observe('complete',false);submit('查找：远星');assert.equal(f.commands.length,2);assert.equal($('pet-keyboard').disabled,true);
+  const voice={...officialUnopenedVoice(),officialTextPreview:{available:false},officialJointMemory:{state:'complete',available:false},
+    officialJointPreview:{phase:'voice',reason:null,textAvailable:false,voiceAvailable:true,voiceState:'ready'}};
+  f.observe(voice);assert.equal($('voice').disabled,false);assert.equal($('pet-keyboard').disabled,true);
+});
 test('joint same-page text then authorised voice controls reflect exact two-slot facts',()=>{
   const f=fixture(),{$}=f;
   const t={phase:'idle',taskId:null,receiptCurrent:false,dshTextOnly:true,dshTextReceiver:'deepseek',

@@ -6,7 +6,7 @@ flag, permits a second slot. This module does not start the official App,
 install a bridge, issue a real request, or mint microphone approval.
 """
 from dataclasses import dataclass
-import os,re,time
+import os,re,threading,time
 from desktop.assistant import delegation
 from desktop.assistant.official_desktop_link import OfficialDesktopLink,_mac,_json,_kept_dir
 from desktop.assistant.ordinary_audio_consent import OrdinaryAudioApproval
@@ -26,7 +26,7 @@ class _TextCompletion:
 
 class JointCompanionHost(CompanionHost):
     """Narrow ordered text then voice preparation, not P8 same-root revise."""
-    def __init__(self,profile,*,text_link,voice_link,epoch,batch_deadline=None,**kwargs):
+    def __init__(self,profile,*,text_link,voice_link,epoch,batch_deadline=None,memory_selected=None,**kwargs):
         if (type(text_link) is not OfficialDesktopLink or type(voice_link) is not OfficialDesktopLink
                 or text_link is voice_link or text_link.process is not voice_link.process
                 or text_link.root.parent!=voice_link.root.parent or text_link.root==voice_link.root
@@ -50,6 +50,35 @@ class JointCompanionHost(CompanionHost):
         self._joint_phase="text"
         self._joint_completion=None
         self._joint_reason=None
+        self._joint_memory=None;self._joint_memory_worker=None
+        if memory_selected is not None:
+            if memory_selected.assistant is not profile or memory_selected.current() is not True:
+                raise ValueError("exact same selected original archive required")
+            from desktop.assistant.official_joint_memory import JointMemoryCommand
+            self._joint_memory=JointMemoryCommand(text_link,epoch,batch_deadline,memory_selected)
+
+    def _joint_memory_current(self, ticket):
+        # Keep the original Host-local owner/veto/current identity while
+        # the official local command may be committing to the same SQLite.
+        # Do not compete with that writer from the polling socket reader.
+        with self.lock:
+            p=ticket.proof;memory=self._joint_memory
+            return (memory is not None and memory.ticket is ticket and self._joint_marker and
+                    self._joint_phase=="text" and not self._closing and not self._dsh_paused and
+                    p is self._joint_completion and self._dsh_task is p.task and self._dsh_completed is p.task and
+                    self.phase=="done" and self._task_matches(p.task) and
+                    self._joint_text.owns_accepted_session(p.receipt) and time.monotonic()<self._joint_deadline)
+
+    def _run_joint_memory(self,ticket):
+        memory=self._joint_memory
+        result=memory.exchange(ticket,lambda:self._joint_memory_current(ticket))
+        with self.lock:
+            if memory.ticket is not ticket:return
+            # Revalidate original durable ownership after the real command
+            # terminal before opening the next memory/voice slot.
+            if not self._joint_memory_current(ticket) or self._known_text_locked() is not ticket.proof:result="unknown"
+            memory.settle(ticket,result)
+            if result!="completed" and not self._closing:self.close_remaining("memory_unconfirmed")
 
     def _known_text_locked(self):
         link=self._joint_text
@@ -119,6 +148,7 @@ class JointCompanionHost(CompanionHost):
         No microphone opens here; the original user mic command still owns it.
         """
         second=self._joint_voice
+        if self._joint_memory is not None and self._joint_memory.state!="complete":return None
         if (type(proof) is not _TextCompletion or type(owner) is not object
                 or type(approval) is not OrdinaryAudioApproval
                 or approval.real is second.is_loopback_fixture
@@ -191,16 +221,32 @@ class JointCompanionHost(CompanionHost):
             result["officialJointPreview"]={"phase":phase,"reason":self._joint_reason or ("expired" if expired else None),
                 "textAvailable":text_available,"voiceAvailable":allowed,"voiceState":voice_state}
             result["officialTextPreview"]={"available":text_available}
+            if self._joint_memory is not None:
+                proof=(self._known_text_locked() if self._joint_marker and self._joint_memory.state in
+                       ("waiting_owner","ready_remember","ready_find") else None)
+                result["officialJointMemory"]=self._joint_memory.observe(proof)
         return result
 
     def command(self,payload):
         if not isinstance(payload,dict):return False
         with self.lock:
             kind=payload.get("kind")
-            if kind in ("text","voice_capture") and time.monotonic()>=self._joint_deadline:
+            if kind in ("text","voice_capture","joint_memory") and time.monotonic()>=self._joint_deadline:
                 self._joint_phase="closed";self._joint_reason="expired"
+                if self._joint_memory is not None:self._joint_memory.cancel()
                 self._joint_text.reset();self._joint_voice.reset()
                 return False
+            if kind=="joint_memory":
+                memory=self._joint_memory
+                if memory is None or set(payload)!={"kind","text"} or not self._joint_marker:return False
+                proof=self._known_text_locked()
+                if not memory.observe(proof)["available"]:return False
+                try:ticket=memory.reserve(proof,payload.get("text"))
+                except (ValueError,TypeError):return False
+                if ticket is None:return False
+                worker=threading.Thread(target=self._run_joint_memory,args=(ticket,),daemon=True,name="kw-joint-memory")
+                self._joint_memory_worker=worker;worker.start()
+                return True
             if kind=="voice_capture" and self._joint_phase!="voice":return False
             if kind=="text" and self._joint_phase!="text":return False
             if kind=="dsh_stop":
@@ -211,6 +257,7 @@ class JointCompanionHost(CompanionHost):
                     # A real local Stop must close both remaining slots, even
                     # if the former official effect is unknown. Do not retry.
                     self._joint_phase="closed";self._joint_reason="stopped"
+                    if self._joint_memory is not None:self._joint_memory.cancel()
                     self._joint_text.reset();self._joint_voice.reset()
                     stopped=super().command(payload)
                     if stopped is not True and self._dsh_task is task and self._dsh_paused:
@@ -224,10 +271,11 @@ class JointCompanionHost(CompanionHost):
 
     def close_remaining(self,reason):
         """Permanent local batch veto, keeping existing replies/workbench."""
-        if reason not in ("expired","first_unconfirmed","voice_declined","voice_unavailable","closed"):
+        if reason not in ("expired","first_unconfirmed","voice_declined","voice_unavailable","memory_unconfirmed","closed"):
             raise ValueError("fixed joint retirement reason required")
         with self.lock:
             self._joint_phase="closed";self._joint_reason=reason
+            if self._joint_memory is not None:self._joint_memory.cancel()
             self._joint_text.reset();self._joint_voice.reset()
             session=self._continuous_voice
         if session is not None:session.withdraw()
@@ -236,5 +284,9 @@ class JointCompanionHost(CompanionHost):
         with self.lock:
             self._joint_phase="closed"
             if self._joint_reason is None:self._joint_reason="closed"
+            if self._joint_memory is not None:self._joint_memory.cancel()
         try:return super().begin_shutdown(wait_for_voice=wait_for_voice)
-        finally:self._joint_text.reset();self._joint_voice.reset()
+        finally:
+            self._joint_text.reset();self._joint_voice.reset()
+            worker=self._joint_memory_worker
+            if worker is not None and worker is not threading.current_thread():worker.join(2.)

@@ -36,6 +36,14 @@ try{
     async events(r){assert.equal(r.address.sessionId,fakeSession?.session);return {hasMore:false,records:fakeSession.records}}
   })
   for(const key of ['workspaceRegistry','agents','llm','tools','deepseekAuth'])ctx.provide(key,{})
+  // This fixture has no real commands/owner; loading the exact official
+  // memory bundle must remain dormant while exposing the pinned root API.
+  ctx.provide('commands',{})
+  const mid=await ctx.loader.create({id:'kouwen-memory-commands',name:'@kouwen/dsh-memory-commands',config:{}})
+  await ctx.loader.await()
+  const memory=carrier.originalMemoryModule(ctx)
+  assert.equal(memory.ns,ctx.loader.resolve(mid).moduleNamespace)
+  assert.equal(memory.current(),true)
   const id=await ctx.loader.create({id:'kouwen-companion-bridge',name:'@kouwen/dsh-companion-bridge',config:{}})
   await ctx.loader.await()
   const namespace=ctx.loader.resolve(id).moduleNamespace,original=originalP7(ctx)

@@ -116,7 +116,8 @@ def private_roots(runtime):
 def clean_roots(roots):
     allowed={"grant.json","grant.tmp","bridge.sock","speech.sock","speech-grant.json","speech-grant.tmp",
              "speech-provider-status.json","speech-provider-status.tmp","joint-ready.json","joint-ready.tmp",
-             "joint-handoff.json","joint-handoff.tmp"}
+             "joint-handoff.json","joint-handoff.tmp","memory-owner-ready.json","memory-owner-ready.tmp",
+             "memory-grant.json","memory-grant.tmp","memory.sock"}
     for root in roots:
         if not _kept_dir(root):continue
         for path in root.iterdir():
@@ -146,6 +147,7 @@ def main():
     modes.add_argument("--confirmed-joint-text-then-voice",action="store_true",help="Explicit separate two-task scope, not P8 correction")
     q.add_argument("--official-dsh-home",type=Path)
     q.add_argument("--existing-memory-state",type=Path,help="Explicit existing original private state.sqlite3; no discovery, creation or migration")
+    q.add_argument("--confirmed-joint-new-memory-preview",action="store_true",help="Separate explicit one new local fact save and one lookup before the voice slot; no existing memory exposure or model read")
     q.add_argument("--existing-official-app-normally-exited",action="store_true")
     q.add_argument("--orb-renderer",choices=("webp","three"),default="webp")
     q.add_argument("--three-archive",type=Path)
@@ -163,6 +165,8 @@ def main():
     try:selected=select_existing_memory(a.existing_memory_state)
     except (OSError,TypeError,ValueError,sqlite3.Error):
         return refuse("明确选择的原本机私有档案不可用；未创建、迁移、切换或读取记忆正文。")
+    if a.confirmed_joint_new_memory_preview and selected is None:
+        return refuse("明确的新记忆联验需要本人选定原有私有档案，未创建新档。")
     if a.verify_joint_assets:
         print("联合候选本地资产已核；不证明官插件/双槽、Unix、GUI或设备。")
         if selected is not None:print(json.dumps({"sharedMemoryProfileSelected":selected.current(),"officialMemoryOwnerReady":None}))
@@ -195,6 +199,7 @@ def main():
     text=voice=core=audio_worker=audio_session=audio_source=None;timer=None
     try:
         if selected is not None:env.update(selected.official_environment())
+        if a.confirmed_joint_new_memory_preview:env["DSH_KOUWEN_JOINT_MEMORY_PREVIEW"]="1"
         process=subprocess.Popen([str(a.appimage),"--ozone-platform=wayland"],env=env,
             stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
         text=OfficialDesktopLink(textroot,tsecret,process);voice=OfficialDesktopLink(voiceroot,vsecret,process,voice_preview=True)
@@ -211,7 +216,8 @@ def main():
             if selected is not None:
                 print(json.dumps({"sharedMemoryProfileSelected":True,"officialMemoryOwnerReady":None}),flush=True)
             core=JointCompanionHost(assistant,text_link=text,voice_link=voice,
-                epoch=epoch,batch_deadline=mono,canonical_workbench=True,appearance_data_root=data,official_nav_profile=nav)
+                epoch=epoch,batch_deadline=mono,canonical_workbench=True,appearance_data_root=data,official_nav_profile=nav,
+                memory_selected=selected if a.confirmed_joint_new_memory_preview else None)
             stop=threading.Event()
             def expiry():
                 if not stop.wait(max(0,mono-time.monotonic())):core.close_remaining("expired")
@@ -231,6 +237,11 @@ def main():
                     if not core.publish_second_slot_handoff(proof):
                         core.close_remaining("first_unconfirmed");return False
                     published=proof
+                memory=core._joint_memory
+                if memory is not None and memory.state!="complete":
+                    if memory.state in ("unknown","closed"):
+                        core.close_remaining("memory_unconfirmed");return False
+                    return True
                 if not (voiceroot/"speech-provider-status.json").exists():return True
                 if voice.wait_voice_provider(timeout=.2) is not True:
                     core.close_remaining("voice_unavailable");return False
