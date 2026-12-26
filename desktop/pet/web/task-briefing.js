@@ -468,7 +468,7 @@
     const actual=textFact(s),prefix='DSH 文字建议 · ';
     if(!plainContentText(s)||!actual?.events||!f?.events||actual.status!=='reply'||
        f.taskId!==actual.taskId||f.revision!==actual.revision||f.turn!==actual.turn||f.status!=='reply'||
-       typeof s.detail!=='string'||s.detail.length>16384||
+       typeof s.detail!=='string'||(s.officialOrdinaryInput==null&&s.detail.length>16384)||
        realDirectVoice(s)&&naturalTextFact(s,f)?.resultKind!=='text')return '';
     const restart='本机 DSH 对话进程已重启，未接续之前的对话。\n';
     const body=s.detail.startsWith(restart)?s.detail.slice(restart.length):s.detail;

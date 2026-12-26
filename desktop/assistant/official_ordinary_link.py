@@ -4,6 +4,8 @@ import hashlib,hmac,json,os,secrets,socket,stat,threading,time
 from .official_desktop_link import (OfficialDesktopLink,_AcceptedOfficialSession,_Lines,_json,_mac,_pairs,
     _kept_dir,_ID,_TASK,_REQUEST)
 
+_FRAME_BYTES=32*1024*1024
+
 def _ready(root,secret,*,memory=False):
     try:
         fd=os.open(root/("ordinary-memory-ready.json" if memory else "ordinary-ready.json"),os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
@@ -121,7 +123,7 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
                 self._peer=peer
             listener.close();peer.settimeout(.2)
             if not self._same_peer(peer):raise RuntimeError("Foreign official peer")
-            lines=_Lines(peer,valid)
+            lines=_Lines(peer,valid,max_line=_FRAME_BYTES)
             common=dict(taskId=task_id,revision=revision,requestId=request_id)
             proof=_mac(self.secret,["kouwen-ordinary-task-ready-v1",nonce,task_id,revision,request_id])
             if lines.take(until)!=dict(kind="ordinary-ready",nonce=nonce,proof=proof,**common):raise ValueError("Wrong ordinary ready")
@@ -154,7 +156,7 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
                 if (kind=="ordinary-memory-answer" and set(r)==keys|{"status","text","documented","modelPosts","commandId"}
                     and stage==0 and r["status"] in ("completed","rejected") and r["documented"] is True
                     and type(r["modelPosts"]) is int and r["modelPosts"]==0 and type(r["commandId"]) is str and r["commandId"]
-                    and type(r["text"]) is str and r["text"].strip() and len(r["text"].encode())<=16384 and valid()):
+                    and type(r["text"]) is str and r["text"].strip() and len(r["text"].encode())<=_FRAME_BYTES and valid()):
                     # A documented original native command result, not a
                     # model step or an accepted prompt association.
                     on_progress("text_formed")
@@ -163,7 +165,7 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
                         return r["text"]
                 if (kind=="ordinary-answer" and set(r)==keys|{"text","actualTerminal","queueIdleKnown"}
                     and stage==2 and r["actualTerminal"] is True and r["queueIdleKnown"] is True
-                    and type(r["text"]) is str and r["text"].strip() and len(r["text"].encode())<=16384 and valid()):
+                    and type(r["text"]) is str and r["text"].strip() and len(r["text"].encode())<=_FRAME_BYTES and valid()):
                     on_progress("text_formed")
                     if valid():
                         with self._lock:self._last_official=(task_id,revision,sid)
