@@ -397,6 +397,8 @@ class FreefallDesktopAsk:
         # Actual wire 'done' also means the Brain asked the user a question.
         # Only a trusted same-session local outcome can distinguish this.
         outcomes=[self.session.task_outcome(tid) for tid in self._tasks]
+        settled=getattr(self.session,'terminal_input_settled',None)
+        if callable(settled) and not settled():return None
         self._terminal=True
         if (all(s=='done' for s in states) and all(type(row) is dict and row.get('state')=='done'
                 and row.get('task_id')==tid and row.get('outcome')=='completed'
@@ -428,6 +430,8 @@ class FreefallDesktopAsk:
         choices=facts.get('available_apps',())
         until=time.monotonic()+_CAPTURE_INTERVAL
         while self._live():
+            drain=getattr(self.session,'drain_user_input',None)
+            if callable(drain):drain()
             if self._drawing is not None and 'draw' in self.session.capabilities:
                 self._failure='original_draw_result'
                 event=self._drawing.event()
@@ -465,6 +469,8 @@ class FreefallDesktopAsk:
                 tid,state=p.get('task_id'),p.get('state')
                 if type(tid) not in (int,str) or state not in ('queued','active','done','stopped'):raise NativeUnavailable('invalid original task state')
                 self._tasks[tid]=state
+                noted=getattr(self.session,'note_original_task',None)
+                if callable(noted):noted(tid)
                 if state in ('queued','active'):self._resting=False
             elif kind=='computer.label.updated':
                 self._resting=p.get('label') in ('Listening','Paused','Idle')

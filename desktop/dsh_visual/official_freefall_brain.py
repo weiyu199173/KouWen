@@ -71,7 +71,28 @@ class _OwnedTaskSession:
         self.retained=retained
         self.partial_text=partial_text;self._task_sent=False;self._final=None;self._sent_full=False
         self._closed=False;self._lock=threading.Lock()
+        self._user_inputs=[];self._input_task_ids=set();self._accept_input=True
     def __getattr__(self,name):return getattr(self.session,name)
+    def enqueue_user_input(self,text,claim,current):
+        # Private mailbox only. Original Session.start owns the actual queue.
+        if type(text) is not str or not text.strip() or not callable(claim) or not callable(current):return False
+        with self._lock:
+            if self._closed or not self._accept_input or not self._task_sent or current() is not True:return False
+            if claim() is not True:return False
+            self._user_inputs.append(text);return True
+    def drain_user_input(self):
+        while True:
+            with self._lock:
+                if not self._user_inputs or not self._input_task_ids:return
+                text=self._user_inputs.pop(0)
+            self.session.accept_original_user_input(text)
+    def note_original_task(self,ident):
+        with self._lock:
+            self._input_task_ids.add(ident)
+    def terminal_input_settled(self):
+        with self._lock:
+            if self._user_inputs or not self.session.original_idle():return False
+            self._accept_input=False;return True
     def start(self,*args,**kw):
         return self.retained.start(*args,**kw) if self.retained is not None else self.session.start(*args,**kw)
     def finish_native_task(self,native_known=False):
@@ -85,7 +106,10 @@ class _OwnedTaskSession:
         with self._lock:
             partial=self.partial_text;final=self._final
             if partial is not None and self._task_sent:raise RuntimeError("original partial task already submitted")
-        if partial is None:return self.session.task(text,spoken=spoken,**kw)
+        if partial is None:
+            result=self.session.task(text,spoken=spoken,**kw)
+            with self._lock:self._task_sent=True
+            return result
         # Same actual local Task and original pipeline: the user's literal
         # partial, or their already received full utterance before dispatch.
         # Do not hold the correction lock while writing the owner socket.
@@ -156,6 +180,12 @@ class OfficialFreefallVisionLink:
             if b.app is not app or not b.origin[0].voice_partial or b.final_text is not None:return False
             b.final_text=text
             return b.owned.correct(text) if b.owned is not None else True
+
+    def enqueue_voice(self,app,task,text,claim,current):
+        with self._lock:
+            b=self._bound
+            if b is None or b.app is not app or b.task is not task or b.owned is None:return False
+            return b.owned.enqueue_user_input(text,claim,current)
 
     def correction_status(self,task):
         with self._lock:

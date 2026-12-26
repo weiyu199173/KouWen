@@ -159,6 +159,40 @@ class FreefallOwnedBrain:
             self._loop.call_soon_threadsafe(apply);return f.result(timeout=.5)
         except (RuntimeError,concurrent.futures.TimeoutError):return False
 
+    def original_idle(self,client):
+        if client is not self._session or client.closed or self._loop is None:return False
+        f=concurrent.futures.Future()
+        def check():
+            try:
+                s=next((x for x in self._hub.sessions if x.id==client.session_id and x.owner),None)
+                if s is None or s.current is not None or s.closing or s.pending:
+                    if not f.done():f.set_result(False)
+                    return
+                s.idle()
+                if not f.done():f.set_result(True)
+            except Exception:
+                if not f.done():f.set_result(False)
+        try:self._loop.call_soon_threadsafe(check);return f.result(timeout=.5)
+        except (RuntimeError,concurrent.futures.TimeoutError):return False
+
+    def accept_original_user_input(self,client,text):
+        # Actual original Session receive handler on its own loop. The
+        # caller is the one original native actor, already holding an
+        # exact current user utterance (not a model's generated goal).
+        if client is not self._session or client.closed or not _yes(client.current) or not client.session_id:return False
+        async def receive():
+            s=next((x for x in self._hub.sessions if x.id==client.session_id and x.owner),None)
+            if s is None or client.closed or client._stop_requested.is_set() or not _yes(client.current):return False
+            await s.receive(json.dumps({'type':'input.text.append','data':{'text':text,'spoken':True}},ensure_ascii=False,separators=(',',':')))
+            return True
+        future=None
+        try:
+            future=asyncio.run_coroutine_threadsafe(receive(),self._loop)
+            return future.result(timeout=5) is True
+        except (RuntimeError,concurrent.futures.TimeoutError):
+            if future is not None:future.cancel()
+            return False
+
     def renew_idle_config(self,client,new,source_current):
         # An original task has settled and the native owner has confirmed its
         # unbind. Reuse the exact original Hub/Session while renewing the
@@ -316,6 +350,16 @@ class FreefallSession:
             with self._partial_lock:self._partial_voice_started=True
         self._send('input.text.append',{'text':text,**({'spoken':True} if spoken else {}),
             **({'routine_only':True} if routine_only else {}),**({'replay':True} if replay else {})})
+
+    def original_idle(self):
+        self._live()
+        return self.brain.original_idle(self)
+
+    def accept_original_user_input(self,text):
+        self._live()
+        if type(text) is not str or not text.strip():raise ValueError('actual user input required')
+        if not self.brain.accept_original_user_input(self,text):
+            raise FreefallUnavailable('original user input acknowledgement unconfirmed')
 
     def complete_partial_voice(self,text):
         """One full same-utterance final; no new owner protocol task."""

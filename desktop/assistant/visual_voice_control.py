@@ -43,6 +43,14 @@ def interpret_visual_voice(host,owner,w,receipt):
     """
     with host.lock:
         if not _same_locked(host,owner,w,receipt):return None
+        if owner._original_freefall():
+            # The original multilingual stop-word recognizer is already
+            # authoritative for the active original computer session.
+            from freefall.audio.utterance import clean_transcript,is_stop
+            if is_stop(clean_transcript(receipt.text)):
+                if not receipt.claim():return None
+                owner._last_voice=_order(receipt)
+                return host._stop_local_reply_locked(w.job.turn.id) is True
         try:
             with delegation._db(owner.profile) as (db,_,__):
                 epoch=db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()[0]
@@ -92,6 +100,16 @@ def interpret_visual_voice(host,owner,w,receipt):
             # admission never secretly retries in a new Session later.
             return accepted is True
         if proposal.kind=="visual":
+            if owner._original_freefall():
+                # Do not automatically interrupt/recreate an original
+                # computer task for a new actual user utterance. Existing
+                # Session.start owns the original queue; preserve the literal.
+                enqueue=getattr(owner.visual,"enqueue_original_voice",None)
+                if callable(enqueue) and enqueue(owner.profile,w.task,receipt.text,(w.job.intent,w.proposal),
+                    claim=receipt.claim,current=lambda:_same_locked(host,owner,w,receipt)) is True:
+                    owner._last_voice=_order(receipt)
+                    return True
+                return VisualVoiceReplacement(VisualVoiceAnswer(owner,w,receipt,intent,proposal,epoch,stamp))
             # The actual selected control proposal requests replacing the
             # active visual direction. Do not use whole-desktop Stop or
             # retire liveness early; the real native worker first cancels
