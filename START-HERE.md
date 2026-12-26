@@ -1,5 +1,7 @@
 # 虚空叩问 · 新对话从这里开始
 
+> **2026-12-26 最新独立开发交接（不是正式 main 运行版本）：** [完整上游整合候选和最新恢复卡](https://github.com/weiyu199173/KouWen/blob/787835b6323229fe32527917b464b46a3a017d07/docs/CURRENT-UPSTREAM-HANDOFF-20261226.md) · [新版 7×8 完整开发计划](https://github.com/weiyu199173/KouWen/blob/787835b6323229fe32527917b464b46a3a017d07/docs/DEVELOPMENT-PLAN-UPSTREAM-20261226.md) · [上游审计](https://github.com/weiyu199173/KouWen/blob/787835b6323229fe32527917b464b46a3a017d07/docs/UPSTREAM-REVIEW-20261226.md)。候选分支 `plan/upstream-integrated-roadmap-20261226`：DSH alpha.2 完整官包实际校验、独立兼容候选与完整 Freefall 源码/原库编译均有固定证据；官方实际配对、真实 Linux 窗口源和真实设备操作仍待验。main 保持原运行代码及 alpha.1 回退；CORE/TASKS 验收编号和状态不变。恢复新开发须先查实 main 与该候选 ref，读其恢复卡，不擅自合入或把工程证据视为真人验收。此段只提供交接链接，不改变当前正式状态。
+
 适用于首次加入、换模型、换工具、上下文压缩和中断恢复。负责人只要把下面这句话送给有仓库读取权限的助手。
 
 > 请读取 weiyu199173/KouWen 最新 main 的 START-HERE.md，按它完成交接。先用我听得懂的话说清目标、实际断点、这次要改变的体验、怎样证明有效和怎样防止误操作。读不到仓库就直说。除非我另有明确授权，只提交自己的分支。
