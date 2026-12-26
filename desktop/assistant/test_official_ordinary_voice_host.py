@@ -62,11 +62,16 @@ class VoiceHost(TestCase):
         speech=self.tasks[1].peer.arm["speech"]
         self.assertEqual(speech["requestId"],self.uploads[0]["requestId"])
         self.assertEqual(speech["goalHash"],hashlib.sha256(self.tasks[1].peer.goal.encode()).hexdigest())
-        self.assertTrue(self.host.command(dict(kind="text",text="虚构键盘二")));self.settled(3)
+        self.assertTrue(self.host.command(dict(kind="text",text="虚构键盘二",newSession=True)));self.settled(3)
         self.say();self.settled(4)
         self.assertEqual([x.peer.arm["source"] for x in self.tasks],["text","voice","text","voice"])
         self.assertIsNone(self.tasks[0].peer.arm["speech"]);self.assertIsNone(self.tasks[2].peer.arm["speech"])
         self.assertEqual(len(self.uploads),2)
+        self.assertEqual(self.tasks[0].peer.sid,self.tasks[1].peer.sid)
+        self.assertEqual(self.tasks[2].peer.sid,self.tasks[3].peer.sid)
+        self.assertNotEqual(self.tasks[0].peer.sid,self.tasks[2].peer.sid)
+        self.assertEqual(len({t.peer.arm["taskId"] for t in self.tasks}),2)
+        self.assertEqual([t.peer.arm["sessionId"] for t in self.tasks],[None,self.tasks[0].peer.sid,None,self.tasks[2].peer.sid])
         self.assertEqual(self.driver.device.names().count("open"),1)
         v=self.host.snapshot(native=True)["voice"]
         self.assertTrue(self.host.command(dict(kind="voice_capture",enabled=False,captureRevision=v["captureRevision"])))

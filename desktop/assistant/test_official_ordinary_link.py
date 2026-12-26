@@ -13,7 +13,7 @@ from desktop.qa.native_official_companion_text import CompanionHost
 class OrdinaryPeer(Peer):
     def __init__(self,arm,serial,mode):
         super().__init__(arm,mode);self.incoming.get_nowait()
-        self.sid="session-"+str(serial).zfill(32);self.goal=None
+        self.sid=arm["sessionId"] or ("session-"+str(serial).zfill(32));self.goal=None
         self.frame(dict(kind="ordinary-ready",**self.base,nonce=arm["nonce"],
             proof=_mac("a"*64,["kouwen-ordinary-task-ready-v1",arm["nonce"],arm["taskId"],arm["revision"],arm["requestId"]])))
     def sendall(self,body):
@@ -64,7 +64,9 @@ class OrdinaryHost(unittest.TestCase):
                         elif n!=3:self.assertTrue(host.detail.endswith("fictional actual receipt "+text))
                     self.assertEqual(len(ls),4)
                     self.assertEqual(len({l.peer.arm["requestId"] for l in ls}),4)
-                    self.assertEqual(len({l.peer.arm["taskId"] for l in ls}),4)
+                    self.assertEqual(len({l.peer.arm["taskId"] for l in ls}),2)
+                    self.assertEqual([l.peer.arm["sessionId"] for l in ls],[None,ls[0].peer.sid,ls[0].peer.sid,None])
+                    self.assertEqual(len({l.peer.sid for l in ls}),2)
                     page=task_history.list_recent(app,"fictional")
                     self.assertEqual(len(page["records"]),4)
                     self.assertEqual({r["status"] for r in page["records"]},{"reply","failed"})

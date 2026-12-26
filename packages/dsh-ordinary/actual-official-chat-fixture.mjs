@@ -11,7 +11,7 @@ import {tmpdir} from 'node:os'
 import {execFileSync} from 'node:child_process'
 import {createHash,createHmac} from 'node:crypto'
 const [repo,fixture,memoryFlag]=process.argv.slice(2)
-const memoryTest=memoryFlag==='--memory',presetTest=memoryFlag==='--preset'
+const continuationTest=memoryFlag==='--continuation',memoryTest=memoryFlag==='--memory'||continuationTest,presetTest=memoryFlag==='--preset'||continuationTest
 const local=memoryTest?mkdtempSync(join(tmpdir(),'kw-ordinary-owned-memory-')):null
 const req=createRequire(join(fixture,'package.json'))
 let outside=0
@@ -35,11 +35,11 @@ const {ordinaryTurn,verifyOrdinaryGrant,selectedWorkspace,officialPresetRequest}
 const ctx=new Context()
 const hash=t=>createHash('sha256').update(t,'utf8').digest('hex'),secret='a'.repeat(64)
 const provider='fictional-configured-provider',model='fictional-configured-model'
-let streams=0,tools=0,attempts=new Map(),actual=[],disposers=[],memory=null,activeGrant=null,desiredPreset='chat',checkedPresets=new Map(),officialApprovalDenials=0
+let streams=0,tools=0,attempts=new Map(),actual=[],disposers=[],memory=null,activeGrant=null,desiredPreset='chat',checkedPresets=new Map(),officialApprovalDenials=0,permit=true,continuationId=null
 try{
   await mountAgentLoopTestDependencies(ctx,{systemPrompt:{includeHarnessIdentity:false,includeRuntimeContext:false,personaPrefix:'Fictional ordinary test'}})
   if(presetTest)ctx.on('tools/pre-execute',(e,next)=>{
-    if(e.name==='bash'&&actual.length===2){officialApprovalDenials++;return Promise.resolve({kind:'deny',reason:'fictional original official denial'})}
+    if(e.name==='bash'&&(continuationTest?!permit:actual.length===2)){officialApprovalDenials++;return Promise.resolve({kind:'deny',reason:'fictional original official denial'})}
     return next()
   },{global:true,prepend:true})
   class Adapter extends LlmAdapter{
@@ -47,7 +47,13 @@ try{
     async *stream(r){
       assert.equal(r.provider,provider);assert.equal(r.model,model);assert.equal(r.maxTokens,4096);assert.equal(r.reasoningEffort,'high')
       streams++;const n=(attempts.get(r.sessionId)??0)+1;attempts.set(r.sessionId,n)
-      if(n===1){
+      if(n===1||continuationTest&&n===3){
+        if(continuationTest&&n===3){
+          const history=JSON.stringify(r.messages)
+          assert.ok(history.includes('Fictional first public question'))
+          assert.ok(history.includes('Fictional follow-up with current permission'))
+          assert.ok(!history.includes('虚构联验偏好是紫色'),'local memory must not become model context')
+        }
         assert.ok(r.tools.some(t=>t.name===(presetTest?'bash':'web_search')))
         yield {type:'block-start',index:0,blockType:'tool-call'}
         yield {type:'block-end',index:0,block:{type:'tool-call',id:'fictional-search',name:presetTest?'bash':'web_search',arguments:presetTest?'{"command":"fictional-no-execution"}':'{"query":"fictional public topic"}'}}
@@ -101,7 +107,7 @@ try{
         await new Promise(r=>setTimeout(r,5))
       }
     },
-    async state({sessionId}){const a=ctx.agents.get(sessionId);return {active:true,running:a.status==='running',queue:a.inbox.hasPending?[{}]:[],pendingInput:[]}}
+    async state({sessionId}){const a=ctx.agents.get(sessionId);return {active:true,running:a.status==='running',cursor:a.session.seq-1,queue:a.inbox.hasPending?[{}]:[],pendingInput:[]}}
   }
   if(memoryTest){
     const profile=join(local,'state.sqlite3')
@@ -115,17 +121,21 @@ try{
     assert.ok(memory)
   }
   const bridge={sessionController:controller,workspaceRegistry:{async create(){return w},environments:{mainDirectory:id=>{assert.equal(id,w.defaultEnvironmentId);return fixture}}},agents:ctx.agents,tools:ctx.tools,agentPresets:{presetForSession:s=>checkedPresets.get(s.id)}}
-  for(const [i,text] of (memoryTest?['Fictional first public question','虚构联验偏好是紫色，记住','查找我记忆中虚构联验偏好','Fictional second distinct public question']:['Fictional first public question','Fictional second distinct public question']).entries()){
+  for(const [i,text] of (continuationTest?['Fictional first public question','虚构联验偏好是紫色，记住','查找我记忆中虚构联验偏好','Fictional follow-up with current permission','Fictional explicit independent question']:memoryTest?['Fictional first public question','虚构联验偏好是紫色，记住','查找我记忆中虚构联验偏好','Fictional second distinct public question']:['Fictional first public question','Fictional second distinct public question']).entries()){
     desiredPreset=presetTest?(i===0?'standard':'default'):'chat'
-    const n=i+1,g={nonce:String(n).repeat(64),taskId:String(n).repeat(32),revision:1,requestId:String(n).repeat(24),goalHash:hash(text),source:"text",speech:null}
+    permit=!continuationTest||i>=3
+    const n=i+1,sessionId=continuationTest&&i>0&&i<4?continuationId:null
+    const g={nonce:String(n).repeat(64),taskId:String(continuationTest&&i<4?1:n).repeat(32),revision:1,requestId:String(n).repeat(24),goalHash:hash(text),source:"text",speech:null,sessionId}
     const signed={...g,mac:createHmac('sha256',Buffer.from(secret,'hex')).update(JSON.stringify(['kouwen-ordinary-grant-v1',...Object.values(g)])).digest('hex')}
     const checked=verifyOrdinaryGrant(signed,secret);assert.ok(checked);assert.equal(verifyOrdinaryGrant({...signed,goalHash:'0'.repeat(64)},secret),null)
-    activeGrant=checked;const frames=[],result=await ordinaryTurn(bridge,{g:checked,text,memory,preset:desiredPreset,workspace:fixture,signal:AbortSignal.timeout(5000),send:r=>(frames.push(r),true),guard:()=>true,selectAgent:a=>actual.push(a)})
+    activeGrant=checked;const frames=[],result=await ordinaryTurn(bridge,{g:checked,text,memory,preset:desiredPreset,resumeSession:sessionId,workspace:fixture,signal:AbortSignal.timeout(5000),send:r=>(frames.push(r),true),guard:()=>true,selectAgent:a=>actual.push(a)})
     assert.equal(result.completed,true,JSON.stringify(frames.map(x=>x.kind)))
+    if(continuationTest&&i===0)continuationId=result.id
+    if(sessionId!==null)assert.equal(result.id,sessionId)
     if(memoryTest&&(i===1||i===2)){
       assert.equal(frames.at(-1).kind,'ordinary-memory-answer');assert.equal(frames.at(-1).status,'completed')
       assert.equal(frames.at(-1).modelPosts,0)
-      assert.equal(actual.at(-1).session.snapshotEvents(0).filter(e=>e.type==='command/done').length,1)
+      assert.equal(actual.at(-1).session.snapshotEvents(0).filter(e=>e.type==='command/done'&&e.data.commandId===frames.at(-1).commandId).length,1)
       if(i===2)assert.match(frames.at(-1).text,/虚构联验偏好是紫色/)
     }else {
       assert.equal(frames.at(-1).kind,'ordinary-answer');assert.equal(frames.at(-1).queueIdleKnown,true)
@@ -133,6 +143,11 @@ try{
       assert.equal(actual.at(-1).session.snapshotEvents(0).filter(e=>e.type==='user/message'&&e.data.source.rpcId===g.requestId).length,1)
     }
   }
-  assert.equal(streams,4);assert.equal(tools,presetTest?1:2);assert.equal(officialApprovalDenials,presetTest?1:0);assert.equal(outside,0);assert.notEqual(actual[0].session.id,actual[1].session.id)
-  console.log(JSON.stringify({actualAgentLoop:true,actualSessionPrompt:true,actualNativeTool:true,configuredModel:true,configuredReasoning:true,streams,tools,officialApprovalDenials,presetSelection:presetTest?'standard-and-real-default':'chat',distinctSessions:actual.length,localMemoryCommands:memoryTest?2:0,external:outside,installedDesktop:false,actualUnix:false}))
+  if(continuationTest){
+    assert.equal(streams,6);assert.equal(tools,2);assert.equal(officialApprovalDenials,1)
+    assert.equal(actual.slice(0,4).every(a=>a===actual[0]),true);assert.notEqual(actual[0],actual[4]);assert.equal(w.sessionIds.length,2)
+    assert.equal((await ordinaryTurn(bridge,{g:{requestId:'9'.repeat(24)},text:'fictional foreign',resumeSession:'session-'+'9'.repeat(32),workspace:fixture,signal:AbortSignal.timeout(1000),send:()=>true,guard:()=>true,selectAgent:()=>{throw Error('foreign session entered')}})).completed,false)
+  }else{assert.equal(streams,4);assert.equal(tools,presetTest?1:2);assert.equal(officialApprovalDenials,presetTest?1:0);assert.notEqual(actual[0].session.id,actual[1].session.id)}
+  assert.equal(outside,0)
+  console.log(JSON.stringify({actualAgentLoop:true,actualSessionPrompt:true,actualNativeTool:true,configuredModel:true,configuredReasoning:true,streams,tools,officialApprovalDenials,presetSelection:presetTest?'standard-and-real-default':'chat',distinctSessions:new Set(actual.map(a=>a.session.id)).size,continuationTurns:continuationTest?4:0,localMemoryCommands:memoryTest?2:0,external:outside,installedDesktop:false,actualUnix:false}))
 }finally{await memory?.close();for(const d of disposers)d();await ctx.fiber.dispose();if(local)rmSync(local,{recursive:true,force:true})}
