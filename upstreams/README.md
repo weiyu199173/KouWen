@@ -1,5 +1,7 @@
 # 上游完整源码锁（2026-12-26）
 
+> 当前复核后的共同候选与实际编译证据见 [恢复卡](../docs/CURRENT-UPSTREAM-HANDOFF-20261226.md)、[上游审计](../docs/UPSTREAM-REVIEW-20261226.md)。官方完整 DSH alpha.2 产物已校验、独立 P7/外观软件兼容，真实配对另验；Freefall 库编译与 type seam 已验，真实 Portal/owner/新帧时钟/释放待证。[新版完整实施计划](../docs/DEVELOPMENT-PLAN-UPSTREAM-20261226.md)。
+
 这里记录**完整上游源码树的 Git 引用**，不是重新打包的运行时、安装器、第二主控或已验收的产品功能。两条 `160000 commit` gitlink 固定不可变提交；常规克隆、构建、启动不初始化它们。具体角色仍遵守 [CORE](../CORE.md)、[TASKS](../TASKS.md) 和 [实证索引](../docs/PROJECT-STATUS.md)。本片不替换既有正式 P7 插件、alpha.1 启动/回退兼容门、权限、桌宠渲染和生产依赖锁。
 
 | 源 / 角色 | 当前源码固定版本 | 许可 |

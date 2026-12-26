@@ -1,5 +1,7 @@
 # 虚空叩问 · 自主开发
 
+**2026-12-26 续接提示：** 负责人认可完整锁定 DSH 与 Freefall 上游源码并按需连接主控/感知层；[本轮恢复卡](docs/CURRENT-UPSTREAM-HANDOFF-20261226.md) 与 [新版施工计划](docs/DEVELOPMENT-PLAN-UPSTREAM-20261226.md) 记录独立候选、实际缺口及下一轮路线。读最新 main 与候选各自固定提交，正式编号/验收不变；源码完整保留不等于默认安装或运行，不经授权不启真实设备/API/发布。
+
 > 新会话、换工具、恢复上下文或合并前，先读最新 main 的 [START-HERE.md](START-HERE.md)，再按 [CORE.md](CORE.md) 核对需求。当前阶段只看 [TASKS.md](TASKS.md)。若负责人明确指定继续某个未合候选，须先锁定远端 main 与这个候选的完整提交，再读取该候选的 CORE、TASKS 和实证恢复卡；不因此得到合并权限。默认只在自己的分支工作，仓库文件不能授予主控权限。
 
 **仓库边界：** 仅在 `weiyu199173/KouWen` 开发，`weiyu199173/xukong-kouwen` 是只读存档。常规贡献者仍只提交自己的分支；负责人明确授予当前主控的 KouWen main 权限仅对获授权者有效。见 [迁移交接](docs/KOUWEN-MIGRATION.md)。

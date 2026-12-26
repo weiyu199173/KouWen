@@ -1,18 +1,20 @@
 # 旗舰版 DSH 迁移决策
 
+> **2026-12-26 新底座采用证据：** 固定 [官方 alpha.2](https://github.com/deepseek-ai/deepseek-harness/tree/22f5e5ba5fe4990824a6d5101e75d752763d9ac0) 完整源码与实际官方 AppImage；实际构建、ASR 指纹、Loader/Registry、外观双版本及单句受控回归见 [迁移实证](experiments/PREP-OFFICIAL-DESKTOP-ALPHA2-MIGRATION-20261226.md)。原 alpha.1/P7 包默认与回退严格不变，alpha.2 真实 paired-launch 仍关闭。新版官设置页、全文搜索等遵守官方单一工作台及已授权数据边界；官持久附件不直接代替叩问临时视觉。[恢复卡](CURRENT-UPSTREAM-HANDOFF-20261226.md) · [实施计划](DEVELOPMENT-PLAN-UPSTREAM-20261226.md)。
+
 > 完整集成是目标。实际启用路径、锁版与禁用工具见[主线实证状态](PROJECT-STATUS.md)及[早期固定审计](FLAGSHIP-AUDIT.md)，接口提案见[架构](../ARCHITECTURE.md)。目标为单个合格模型即可运行，多个模型可动态路由。
 
 产品契约见 [CORE](../CORE.md)，并行目标见 [TASKS](../TASKS.md)。迁移前基线为 `6e226ebc02d931a1cdee8ff40dc20fa123c54f72`。本页区分架构决定与已运行的代码。
 
 ## 保留完整视觉与交互
 
-**沿用现有 UI、UX、VI 和全部视觉效果。** DSH 仅提供底层运行能力。保持小黑洞形象、分层素材、表情、光影、浮球、助手鼠标、气泡、窗口、菜单、面板、排版、颜色、透明度、动效节奏、声音反馈与交互习惯。保留官网和 README 的视觉编排。禁止以框架迁移、简化依赖或平台差异为由自行重绘、替换成 DSH 默认客户端、裁剪状态或静默降级。设计变更须由负责人单独确认。2026-12-24 经负责人确认的轻量快捷入口、独立面板和同轨气泡已纳入 CORE R5，见[交互对齐](PET-INTERACTION-ALIGNMENT-20261224.md)；这不是任意其他视觉变更的授权。随后 07:07–07:12 负责人明确持续语音实际操控状态、原黑洞高亮顶栏左临时静音/右停止及不随球的小状态条，同一 [交互契约](PET-INTERACTION-ALIGNMENT-20261224.md) 为准；目前受控连续同 Host/SDK 接缝已合，真正操作态及高亮联动未完成。
+**沿用现有 UI、UX、VI 和全部视觉效果。** 完整官方 DSH 是任务运行时及工作台主体；叩问保有独立原桌宠和交互层。保持小黑洞形象、分层素材、表情、光影、浮球、助手鼠标、气泡、窗口、菜单、面板、排版、颜色、透明度、动效节奏、声音反馈与交互习惯。保留官网和 README 的视觉编排。禁止以框架迁移、简化依赖或平台差异为由自行重绘、替换成 DSH 默认客户端、裁剪状态或静默降级。设计变更须由负责人单独确认。2026-12-24 经负责人确认的轻量快捷入口、独立面板和同轨气泡已纳入 CORE R5，见[交互对齐](PET-INTERACTION-ALIGNMENT-20261224.md)；这不是任意其他视觉变更的授权。随后 07:07–07:12 负责人明确持续语音实际操控状态、原黑洞高亮顶栏左临时静音/右停止及不随球的小状态条，同一 [交互契约](PET-INTERACTION-ALIGNMENT-20261224.md) 为准；目前受控连续同 Host/SDK 接缝已合，真正操作态及高亮联动未完成。
 
 | 复核对象 | 迁移基线与验收 |
 | --- | --- |
 | 角色和动效 | `desktop/pet/web/{black-hole,layered-orb}.js`、disk/face/wave 素材。对照待命、聆听、思考、授权、执行、停止、完成和失败的连续录屏，检查表情、过渡、节奏和位置 |
 | 浮球、气泡和面板 | `desktop/pet/web/index.html`、pet.js、task-briefing.js、task-review.js、pet.css、pet-interaction.css、pearl-components.css、visual-refresh.css、window-glass.css、timeline.*。对照短长中文、换行、键盘焦点、拖动、贴边、遮挡、透明与已有降级效果 |
-| 原生外壳 | `desktop/native/{windows,macos,linux}_overlay.py`。核对各自托盘/菜单与真实窗口的置顶、点击穿透、不抢焦点、多屏缩放、休眠唤醒、停止与真实鼠标接管。Linux 本轮仅证 Ubuntu GNOME/XWayland 普通浮球、独立输入与合成简报；不证明其他桌面或 Win/mac 权限准入。Electron 只可作兼容试验，现有外壳继续使用 |
+| 原生外壳 | `desktop/native/{windows,macos,linux}_overlay.py`。核对各自托盘/菜单与真实窗口的置顶、点击穿透、不抢焦点、多屏缩放、休眠唤醒、停止与真实鼠标接管。Linux 本轮仅证 Ubuntu GNOME/XWayland 普通浮球、独立输入与合成简报；不证明其他桌面或 Win/mac 权限准入。原桌宠外壳继续使用；官方完整 DSH Desktop 工作台不替换为自研 Electron 工作台 |
 | 其他界面和品牌 | `web/`、`site/`、README 的图文层级、素材和布局保持。能力说明可据实更新 |
 
 优先通过事件适配接现有界面。纯底层提交运行 `git diff --exit-code 6e226eb -- desktop/pet/web desktop/native site web` 核对本轮基线，后续提交用其合入前的主线作为比较点。涉及呈现或宿主的提交在获准的独立虚构测试窗口中附同系统、同窗口尺寸、同缩放、同状态的前后视觉/交互证据，列出差异；不记录无关个人桌面、真实隐私或未经许可的画面。Windows 11、macOS 和 Linux 分别记录，未验证的平台保持原入口。静态文件一致或逻辑测试通过不能代替实机体验验收。

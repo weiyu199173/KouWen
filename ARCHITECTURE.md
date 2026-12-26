@@ -1,5 +1,7 @@
 # 旗舰版目标架构
 
+> **2026-12-26 架构实施更新：** [完整上游吸纳](upstreams/README.md) 以完整官方 DSH alpha.2 候选及完整 Freefall 源码锁为基础，原 alpha.1 保回退。DSH 的完整桌面、会话、工具与工作台始终是单一主控；Freefall 只在宿主控制下提供现成采集与执行模块。源码完整保留与生产启用分开。实际 alpha.2 配对、restricted window/owner/clock/Stop/独立读回仍未验。[当前交接](docs/CURRENT-UPSTREAM-HANDOFF-20261226.md) · [新施工计划](docs/DEVELOPMENT-PLAN-UPSTREAM-20261226.md)。
+
 [产品契约](CORE.md)定义体验，[主线实证状态](docs/PROJECT-STATUS.md)记录实际实现与缺口，[固定提交审计](docs/FLAGSHIP-AUDIT.md)为历史证据。负责人已确认设计方向。以下模块、事件名、接口和状态是目标设计，实际 API 以对应提交的代码为准。保留原有 UI、UX、VI、全部视觉效果和交互，见[视觉基准](docs/DSH.md)。
 
 ## 一次委托如何贯穿产品

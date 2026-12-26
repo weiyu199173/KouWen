@@ -1,5 +1,7 @@
 # KouWen · 仓库文件分区与文档索引
 
+> **2026-12-26 新增并行开发接口：** `upstreams/`（精确 Gitlink 与来源锁）、[当前独立候选恢复卡](CURRENT-UPSTREAM-HANDOFF-20261226.md)、[上游审计](UPSTREAM-REVIEW-20261226.md)、[完整 7×8 新计划](DEVELOPMENT-PLAN-UPSTREAM-20261226.md)。正式主线实证历史仍由 PROJECT-STATUS 保存；新独立候选恢复以此恢复卡为准，阶段编号状态仍由 TASKS 确定。
+
 此索引解决“代码在哪里、哪些资料仍可作为开发依据”。它不定义新需求，也不复制开发计划。以 [START-HERE](../START-HERE.md) 开始；[CORE](../CORE.md) 决定产品要求，[PROJECT-STATUS](PROJECT-STATUS.md) 是主线实证状态，[TASKS](../TASKS.md) 是七阶段 × 八小目标唯一编号、当前优先级和验收。文件路径为仓库相对路径。原 [xukong-kouwen](https://github.com/weiyu199173/xukong-kouwen) 为只读存档，禁止在其中进行新的开发。
 
 **07:24 全库文档交叉复核：** 以 b72473e（102 份已跟踪 Markdown 含中文旧兼容页）为基线，复查启动/贡献/模型优先/许可、桌面/声源/原生/任务与 QA 当前入口、历史阶段计划和固定实验。现行入口统一跳转 CORE/TASKS/PROJECT-STATUS、交互与 NOCA 评估；历史实验/USB兼容/官网快照不重写其证据。未来每个小步按用户要求在真实可见入口验证后更新受影响说明。

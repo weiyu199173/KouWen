@@ -19,11 +19,13 @@
 </div>
 
 > [!IMPORTANT]
-> **当前是工程预览，不是可日用的正式旗舰版。** 第一阶段「安全底座与统一任务」已通过限定的隔离联合工程准入。已有原始桌宠、本机记忆、受邀语音确认、DSH 文字及独立视觉监督实验；07:31 已在 Linux 原生小黑球由本人明确开麦一次，取得3个真实本机完整语段的连续识别工程证据（仅本地有序音帧，不使用真实模型、屏幕或输入）；同一原 Host/锁SDK 已完成连续自然任务、同根改口、可选官方 Search／Team 及自主提出看屏或操作**范围核对请求**的受控本机回环，并验证原任务历史与共享气泡；是合成模型与声源的工程证据，不代表真实服务、真实本人授权、看屏或操作已开放。12-25 首次真人自由语音试验已实际唤醒一次、识别三段、发起真实官方模型及公开搜索请求，最终 Host 答复未完成（声源正常释放、原音/屏幕/输入0）。定向通信改口与未知 Stop 修复、原自然语音简报精简及双层显示隐私保护已通过本机软件联合回归。12-25 04:58 单次独立获准的普通云长句已实际完成真人原音→DeepSeek ASR→原DSH SDK→文字答复，本人确认答案正常（两次ASR、一轮模型、无Search/屏/输入）；这是旧原 SDK 限定真人语音文字里程碑，不是完整官桌面语音、连续视觉或真实操作验收。12-25 06:40 独立 Preview.4 在本人已配置的原正式官 DSH Desktop 中，以原小黑洞键盘入口实际完成一次新文字委托（本轮实际模型请求1、同官方会话/原 Host 完整答复1、无麦/屏/输入）；06:49 本人亲眼确认官新会话和对应工作区。此前两个独立失败不重发。此为限定的真实文字里程碑，不代表正式全部功能或UI验收。真人语音 → 真实模型 → 系统输入 → 独立核验 → 同一气泡的完整闭环仍未通过。暂无正式签名安装包。
+> **当前是工程预览，不是正式旗舰版。** 原 alpha.1/P7 官方桌面普通文字及单句语音已有独立真实验证；阶段 1 与 2.1 已通过限定工程准入，2.2 尚待实际授权源验收。不能用工程测试代替真实连续语音、看屏、原生操作及独立核验。暂无正式签名安装包。
 
-> **2026-12-25 最新交接：** 完整官方 DSH Desktop 已实际接通普通文字和单句语音，限定真实证据来自 [Preview.7](https://github.com/weiyu199173/KouWen/tree/76853d576ac4f821e927be5d6bf2e0e05c236dfe)；[同声文字正文与细快捷条](https://github.com/weiyu199173/KouWen/tree/046a4d9aab7704236167b69088def921720ba0e6) 已做软件修补。暖铜黑洞 [8dbbc2c](https://github.com/weiyu199173/KouWen/tree/8dbbc2cdeeeb21d326eeca826e9cbbf47c330a97) 获本人真实桌面视觉认可，独立只读预览并非默认渲染器验收。真人连续改口、叠窗点击失灵、实际看屏/操作与独立核验仍待完成，普通模式先行、Live下版。 [今日归档与证据](docs/experiments/ARCHIVE-20261225-DESKTOP-VOICE-AND-ORB.md)。
+> **2026-12-26 最新上游整合：** 完整官方 DSH 0.4.0-alpha.2 已锁定且完整 AppImage 经官方摘要验证，独立 P7 与外观兼容候选通过定向软件回归；原 alpha.1/P7 前版保持不变。Freefall 最新完整源码采用可完整检出的 Gitlink 保留，Linux PipeWire 原库实际编译与接口类型验证通过、旧帧退役修复已独立复核。仍未开放新版真实配对、真实 Portal 捕获或设备输入。
 
-> **12:20 视觉阶段定稿：** 本人实际观看并选定 [020ead高画质暖铜视觉](https://github.com/weiyu199173/KouWen/tree/020ead640e1082b1192a657d6bac7ab091d01244)，保8db主体与普通档回退；正式渲染器、长期负荷、拖动与真实任务状态另验，暂不反复美术迭代，继续功能。
+> [**当前交接**](docs/CURRENT-UPSTREAM-HANDOFF-20261226.md) · [上游审计与采用决策](docs/UPSTREAM-REVIEW-20261226.md) · [完整 7×8 新版计划](docs/DEVELOPMENT-PLAN-UPSTREAM-20261226.md) · [完整上游源码锁](upstreams/README.md)
+
+> 原 [暖铜黑洞高画质选定技术记录](https://github.com/weiyu199173/KouWen/tree/020ead640e1082b1192a657d6bac7ab091d01244) 保留，普通档可回退；正式渲染、长期负荷及真实拖动另验。普通模式先行，Live 下版。
 
 ## 产品愿景
 
@@ -97,34 +99,25 @@
 
 ## 开发状态
 
-**正式底座（负责人05:38确认，06:40真实文字闭环）：** 原小黑洞与黑金简报保留，完整官方 DeepSeek Harness **桌面应用**为唯一任务、会话及工作台主体；原官方功能、升级和插件生态不改，不另建第二智能体。Linux 官 develop/nightly AppImage 0.4.0-alpha.1 实物已核 SHA512、本人安装/正常使用，以及[Preview.4 实测代码 e62246ff](https://github.com/weiyu199173/KouWen/tree/e62246ff1b487f907fe9843bd2616395261877d0)同一本人已配置官 Desktop、配对受信插件、原小黑球真实文字任务完整成功（实际一轮 Messages、原 Host 同身份答复；不读实际费用、无设备）；本人06:49亲眼确认新会话和工作区。此前仅 owned127 的 Web/SDK 仍为历史合成或过渡证据。官方 CUA / Freefall 成熟感知执行部件继续优先复用。[真实安装与闭环实证](docs/experiments/PREP-OFFICIAL-DESKTOP-COMPANION-INSTALL-20261225.md)；以上为限定真实证据；当前合入与未验范围见[今日交接档](docs/experiments/ARCHIVE-20261225-DESKTOP-VOICE-AND-ORB.md)，不代表正式发布。
+**2026-12-26：** 当前工作是完整上游吸纳后的独立工程整合，不是已安装或发布的新版本。实际证据、回退、当前共同候选和未验范围见 [最新交接](docs/CURRENT-UPSTREAM-HANDOFF-20261226.md)，[完整 7×8 实施计划](docs/DEVELOPMENT-PLAN-UPSTREAM-20261226.md) 使用原目标编号及验收状态。[上游审计](docs/UPSTREAM-REVIEW-20261226.md) 明确采用与保留参考的区别。
 
-**最新本人界面方向（06:48–07:03，未全部交付）：** 原球仅简洁内容气泡（最多3、统一上升，完成/中断/待确认固定、小X仅关提示），不再自研任务列表/详细对话；由官方工作台统一查看同一任务。06:57明确原小球键盘/麦克风/工作台统一黑金28–32px图标、无底签，输入只有单行与小发送键；原Stop/权限保留。07:01同意将原小球设置迁至官方「设置→叩问」（计划在 Agent 预设下方 order21，官方扩展接口实物已确认，实际挂接/同步未完成，迁好前保原设置）。[视觉 8734950](https://github.com/weiyu199173/KouWen/tree/8734950a589e15035aa15dfa4468553f47f282bd)已软件120项及只读QA2项验证，07:03本人机经明确同意打开了只读原真实结果新球预览，原官App保持，待本人观感；本候选不是实际新版完整工具/设置导航，不能冒交付。[视觉与预览边界](docs/experiments/PREP-NATIVE-OFFICIAL-CONTENT-BUBBLES-20261225.md)。
-
-**已确认的旗舰语音方向（尚未交付）：** 普通模式优先支持单 DeepSeek Key 的云端转写、视觉理解与 DSH 委托；Live 模式计划在下一版本加入独立可选的原生实时音视频服务，本版不开发该长连接模式。两者共享同一小黑洞、任务、记忆和权限，默认不发送音视频，不把分段语音识别称为原生实时流。实际上线、实时延迟和端到端操作仍待验证。
-
-**当前断点：阶段 1 与 2.1 各自限定工程通过；2.2 授权的原生准入仍待验收；2.3 / 2.6 有部分无扩权接线。** 2.3 已通过[固定公开音源真实本机识别与原生草稿实测](docs/experiments/PREP-LINUX-NATIVE-LOCAL-VOICE-20261224.md)、[明确手动确认后的同DSH修订本机回环](docs/experiments/PREP-2.3-VOICE-DSH-SAME-TURN-20261224.md)。本机听写与DSH/Team独立配置、默认关麦；[一次开麦连续本地识别的本人实测](docs/experiments/PREP-NATIVE-LOCAL-RECOGNITION-DIRECT-DIAGNOSTICS-20261224.md) 机端3完整回执、1短段未完成、实际释放且外发/输入0，本人确认看到字幕，未给准确率评分；真正KWS与自动语音任务执行仍待验。普通语音气泡仅显示其实际转写，聚合统计留诊断回执。 本轮已确认的 Linux 原生浮球与轻量共同气泡流可见体验见 [实测记录](desktop/native/linux-overlay.md)，不等于真实模型、语音或操作闭环。之前的大面板/独立槽位仅历史证据。 进度始终以 [七阶段 × 八目标](TASKS.md) 为准；区分已有组件、隔离工程验收、真实整链验收和正式发布。阶段进度不是旗舰版完成百分比。
-
-本轮新增的受限工程成果见[原语音→DSH 自主范围请求](docs/experiments/PREP-NATIVE-VOICE-DESKTOP-SCOPE-PROPOSAL-20261224.md)、[原 Team 历史与共享气泡](docs/experiments/PREP-NATIVE-VOICE-TEAM-HISTORY-UI-20261224.md)、[原风险确认界面只读演练](docs/experiments/PREP-NATIVE-RISK-CARD-READONLY-QA-20261224.md)和[Linux 单窗口来源研究](docs/experiments/PREP-LINUX-SINGLE-WINDOW-PORTAL-SOURCE-20261224.md)。真实 Linux 窗口归属、实际授权及键鼠执行仍待验，不把受控 SDK、无窗或 XRes/Portal 连接观测当旗舰交付。
-
-| 模块 | 当前可以验证的进展 | 仍需完成 |
+| 模块 | 当前已验证或准备 | 仍需完成 |
 | --- | --- | --- |
-| 小黑洞桌宠 | 原始角色、文字交互、本机状态、气泡与同修订的本机看屏预览发起 | 明确真实屏幕/接收方/输入许可，真实核实反馈与状态统一 |
-| 语音与观察 | 本地语音草稿、一次明确开麦的原生连续本地识别单项、受邀语音起声暂停及确认修订、只读观察试验 | 连续全双工、外部目标与指代证据融合 |
-| DSH 主 Agent | 独立 Preview.4 [本人原正式官 Desktop 同会话文字真实闭环](docs/experiments/PREP-OFFICIAL-DESKTOP-COMPANION-INSTALL-20261225.md)，本人确认官会话与工作区；显式多轮文字、项目续办、同委托修订关联视觉；原生[官方 Team 本机回环](docs/experiments/PREP-NATIVE-DSH-TEAM-HOST-20261224.md)与[单轮正式准入工程接缝](docs/experiments/PREP-NATIVE-TEAM-EXPLICIT-GATE-20261224.md)（默认关闭），[本机任务历史](docs/experiments/PREP-DSH-OBSERVED-TASK-HISTORY-20261224.md) 可记录脱敏实际委托进展与跨重启观察；[历史原面板只读分页（正式改官工作台）](docs/experiments/PREP-LOCAL-DSH-HISTORY-PAGINATION-20261224.md) 可逐页查已有本机观察（原SQLite/HTTP及模拟DOM回归，未验原生GUI，不恢复执行） | 真实视觉和设备授权、真实 Team 服务与费用/停止验收、模型路由与获准工具 |
-| 视觉键鼠 | 现有监督入口归属与安全回归，[私有虚构窗](docs/experiments/PREP-OWNED-WINDOW-READBACK-20261224.md) 实测原Host、官方SDK本机回环、实际X11点击与新画面读回 | 真实陌生界面、平台实际输入与独立读回、实时接管及双鼠标 |
-| 本地记忆 | 明确记忆、提醒、最近核实结果与项目进度 | 人格连续、来源、纠正删除、经验学习与恢复 |
-| 软件交付 | 源码工程预览与独立平台构件 | 干净系统安装/便携、签名、更新迁移及回滚 |
+| 小黑洞桌宠 | 原视觉确认、高画质显式候选、三泡内容及固定终态、真实任务阶段简报和提醒回执工程回归 | 真实任务/操控高亮、叠窗拖动、实际性能与正式默认渲染 |
+| 语音与观察 | 旧 alpha.1/P7 单句实际语音；alpha.2 官方实物 ASR/Loader 回归，原接收与 Stop 契约保留 | 新版真实 Desktop 配对、连续语音与同会话改口、实际声画指认 |
+| DSH 主控 | 完整官方 DSH 为唯一任务及工作台；alpha.2 官方产物校验、独立 P7/外观候选、双版本软件回归通过 | 真实官网应用联调、官方导航、真实任务/子代理与工具权限 |
+| 视觉键鼠 | 完整 Freefall 上游及编译；现有 BoundScreen 源失效退役修复与回归；NOCA 原机制参考 | 实际 Linux Portal 限定窗/时钟/释放；Win/mac 官方 CUA 真入口、一次真实操作及独立验效 |
+| 本地记忆 | 原明确记忆与来源查询、原已观察进度工程准备 | 单一权威记忆接官 DSH、人格跨模型/升级、固定/更正/删除与恢复 |
+| 软件交付 | 完整上游源码锁、官安装包摘要与明确预检、官方独立兼容候选 | 干净系统安装/便携、签名、升级回滚及逐平台正式验收 |
 
-Windows 11 与 macOS 是同等优先的正式目标，各自验收、可分别发布；Linux 持续支持且不阻塞双重点平台首发。八项首发条件仍待逐平台签核。[主线实证状态](docs/PROJECT-STATUS.md) · [当前任务及验收](TASKS.md) · [仓库索引](docs/REPOSITORY-MAP.md)
+阶段 1 和 2.1 的限定工程状态不变；2.2 真实授权入口仍待验收。Windows 11 与 macOS 同等优先、各自验收可分别发布，Linux 持续支持；CORE R7 八项仍需真实逐平台签核。不要将测试数换成旗舰完成百分比。
 
 <details>
-<summary><strong>已有验证的范围与未测项</strong></summary>
+<summary><strong>历史证据与当前验证边界</strong></summary>
 
-- 时间轴与指向试验使用合成窗口及模拟语音时序，不能证明真人语音贯通真实桌面。
-- 旧 Ubuntu 虚拟桌面曾用 Chromium、Mousepad 完成合成内容的读取与独立读回，原生浮窗实验也覆盖 Ubuntu/X11 浮窗收起、玻璃面板和独立停止；历史记录位于只读存档，可查[公开的工程审计](docs/FLAGSHIP-AUDIT.md)，不能替代旗舰通用能力验收。
-- 独立视觉入口、原生平台与 DSH 的真机/真实模型范围，见 [主线实证状态](docs/PROJECT-STATUS.md)和[历史 DSH 复现](docs/DSH-CHECKPOINT.md)。
-- KouWen 公开库迁移、基线与回归结果见[迁移记录](docs/KOUWEN-MIGRATION.md)。测试通过不代表现实任务闭环已经通过。
+- [旧 alpha.1 文字与单句语音、桌宠归档](docs/experiments/ARCHIVE-20261225-DESKTOP-VOICE-AND-ORB.md) 固定历史实验和回退基线。
+- [alpha.2 实物与软件兼容](docs/experiments/PREP-OFFICIAL-DESKTOP-ALPHA2-MIGRATION-20261226.md) 与 [Freefall 原库编译](docs/experiments/PREP-FREEFALL-LINUX-LOCKED-COMPILE-20261226.md) 不代表新版本正式真实运行。
+- 原正式主线的既有证据、目标和约束仍见 [PROJECT-STATUS](docs/PROJECT-STATUS.md)、[TASKS](TASKS.md)、[CORE](CORE.md)。本分支新冻结恢复卡见最新交接。
 
 </details>
 
@@ -134,7 +127,7 @@ Windows 11 与 macOS 是同等优先的正式目标，各自验收、可分别�
 
 打开 [**虚空叩问官网**](https://weiyu199173.github.io/KouWen/)；可以看到原始小黑洞的弹跳反馈、语音指向和改口的概念演示。网页不使用真实录音或屏幕，不请求设备权限，也不会操作电脑。
 
-### 02 / 从源码体验桌宠
+### 02 / 从源码体验桌宠（原工程预览入口）
 
 需要 Git 和 **Python 3.12+**（Windows 示例使用 Python 3.12 与 `py` 启动器）。以下默认桌宠预览不需要下载模型，也无需开启麦克风或共享屏幕。建议 `--profile` 指向仓库外专用实验档案；不要传入真实用户档案做故障测试。 下列示例的 `/path/to/new-qa-profile` 需替换成仓库外的新目录。
 
@@ -164,7 +157,7 @@ py -3.12 -m desktop.host
 
 </details>
 
-启动后单击小黑洞展开快捷按钮，点键盘才出现短输入框；简报仅显示状态，点开详情查看对应内容。以下为普通本机虚构内容/隔离实验，未接入的真实能力不会自动启用。
+启动后单击小黑洞展开快捷按钮，点键盘才出现短输入框。此为原本机工程预览；正式官 DSH 工作台路径与本地历史入口不可混淆。下面为虚构内容/隔离实验，未接入的真实能力不会自动启用。
 
 | 你可以试试 | 预期看到 |
 | --- | --- |
@@ -219,7 +212,7 @@ flowchart TD
 
 - **DeepSeek Harness**：[集成策略](docs/DSH.md)和[实现入口](packages/xk-agent/)，是旗舰版唯一目标主 Agent 基座；正式完整官方 Desktop 及受信插件将承接任务工作台与官方生态；源码仍保留显式旧 Hermes 工程入口作迁移对照，未替代主线、未获准退役。
 - **视觉优先**：陌生软件无需适配专用业务脚本。模型从当前画面判断，宿主负责授权、通用执行和结果校验；用户也可以授权混合工具。
-- **Freefall**：研究其原生捕获、键鼠执行、实时媒体和安全测试。已接入通用请求去重、档案归属、投递后画面核对与原生滚轮组件；进一步统一文字、经确认语音和显式关联视觉的 DSH 委托代次。仍处于离线及回环验证，尚未通过真机。[来源与许可](docs/THIRD-PARTY.md)
+- **Freefall**：完整源码精确锁定，原 Linux PipeWire 库已编译验证；按需复用采集、时序、回执和原生输入机制，真实目标、权限、Stop 及独立读回仍由叩问 Host 统一，尚未完成真实采集接入。[源码锁](upstreams/README.md) · [来源与许可](docs/THIRD-PARTY.md)
 - **邪月**：未来为旗舰版内置专业能力；当前只是授权源码的静态分析/版本对比实验，不运行样本。[现有边界](desktop/assistant/XIEYUE-SOURCE.md)
 
 [完整目标架构](ARCHITECTURE.md) · [模型与工具边界](docs/MODEL-FIRST.md)
@@ -236,7 +229,7 @@ flowchart TD
 | 06 · 待整体验收 | 同一桌面双鼠标协作：用户与助手真实完成各自工作，核对焦点、误操作及干扰 |
 | 07 · 待整体验收 | 旗舰软件交付与签核：逐平台复现构建、安装便携、升级恢复及 CORE R7 |
 
-各阶段八项目标；实际编号、开工顺序和状态只由 [TASKS](TASKS.md) 维护，证据由 [PROJECT-STATUS](docs/PROJECT-STATUS.md) 索引。融合线搜集的碎片和隔离预拼模块不计作通过。07:16 后续复用与优化见 [NOCA 固定源码评估](docs/NOCA-REUSE-ASSESSMENT-20261224.md) 和 [最新桌宠交互契约](docs/PET-INTERACTION-ALIGNMENT-20261224.md)：真实操作高亮与临时静音、独立状态条仍待接线与实机验收。
+各阶段八项目标；正式编号和状态只由 [TASKS](TASKS.md) 维护，新上游实施顺序见 [完整新版计划](docs/DEVELOPMENT-PLAN-UPSTREAM-20261226.md)，证据由 [PROJECT-STATUS](docs/PROJECT-STATUS.md) 索引。融合线搜集的碎片和隔离预拼模块不计作通过。07:16 后续复用与优化见 [NOCA 固定源码评估](docs/NOCA-REUSE-ASSESSMENT-20261224.md) 和 [最新桌宠交互契约](docs/PET-INTERACTION-ALIGNMENT-20261224.md)：真实操作高亮与临时静音、独立状态条仍待接线与实机验收。
 
 不以模型自评、测试数量或预录脚本代替真实体验；冻结实现后，必须在第二个陌生界面验证原理可迁移。
 

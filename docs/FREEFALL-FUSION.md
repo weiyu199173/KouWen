@@ -1,5 +1,7 @@
 # Freefall 提取与 DSH 融合记录
 
+> **2026-12-26 新采用方式：** 原提取锁及下列历史实证保留。完整 Freefall HEAD 已在 `upstreams/` 以 [精确 Gitlink](../upstreams/README.md) 保留，官方原 Linux PipeWire 库已按 Cargo.lock 真实编译、API 类型验证；实际物理窗口归属、源时钟与已知停止仍缺，不表示真实采集已启用。原 BoundScreen 源失效旧帧退役修复见 [实际工程记录](experiments/PREP-FREEFALL-BOUND-SOURCE-TERMINAL-20261226.md)（以[最新恢复卡](CURRENT-UPSTREAM-HANDOFF-20261226.md)的联合证据为准）。
+
 > 本页保留独立 Freefall 融合证据。2026-12-24 实际评估的 [NVIDIA NOCA](NOCA-REUSE-ASSESSMENT-20261224.md) 同样按窄片缺口加入融合线；两者各固定原版本和许可，不把来源评估、预拼或旧模型运行时直接当已实现功能。
 
 ## 边界与基线

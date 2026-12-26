@@ -1,5 +1,7 @@
 # 虚空叩问 · 新对话从这里开始
 
+> **2026-12-26 最新独立候选交接：** [当前恢复卡](docs/CURRENT-UPSTREAM-HANDOFF-20261226.md) · [上游审计](docs/UPSTREAM-REVIEW-20261226.md) · [新版完整 7×8 实施计划](docs/DEVELOPMENT-PLAN-UPSTREAM-20261226.md)。真实整合树为 `76e250cda9a65f8d4eb7d7a5383017040be56b19`，完整上游锁与软件兼容/编译已验，实际 alpha.2 配对与 Portal/owner/clock/Stop 仍待；不得把这条候选误读为已合 main。若负责人指示继续此轮，先查实际 ref `plan/upstream-integrated-roadmap-20261226`，优先读该恢复卡；原 CORE/TASKS 是唯一产品契约/正式编号及验收状态。
+
 适用于首次加入、换模型、换工具、上下文压缩和中断恢复。负责人只要把下面这句话送给有仓库读取权限的助手。
 
 > 请读取 weiyu199173/KouWen 最新 main 的 START-HERE.md，按它完成交接。先用我听得懂的话说清目标、实际断点、这次要改变的体验、怎样证明有效和怎样防止误操作。读不到仓库就直说。除非我另有明确授权，只提交自己的分支。
