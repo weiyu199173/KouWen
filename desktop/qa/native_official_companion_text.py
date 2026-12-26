@@ -249,6 +249,7 @@ def main():
     mode.add_argument("--confirmed-one-official-text-preview",action="store_true")
     mode.add_argument("--confirmed-ordinary-chat",action="store_true",help="Resident official Chat with explicit user text, original configured model and web tools; no automatic submit")
     p.add_argument("--existing-memory-state",type=Path,help="Explicit existing selected original archive; only used for ordinary Chat local task history")
+    p.add_argument("--confirmed-ordinary-local-memory",action="store_true",help="Allow explicit local memory commands in the selected original private archive")
     mode.add_argument("--confirmed-one-official-voice-preview",action="store_true",
         help="Experimental one complete direct utterance; separate native raw-audio consent required")
     p.add_argument("--existing-official-app-normally-exited",action="store_true")
@@ -259,6 +260,8 @@ def main():
     p.add_argument("--orb-input-region",choices=("xshape","gdk"),default="xshape",
         help="Explicit own GDK input-region mode (verified scale-one ABI only); default original XShape")
     args=p.parse_args()
+    if args.confirmed_ordinary_local_memory and (not args.confirmed_ordinary_chat or args.existing_memory_state is None):
+        return _startup_refused("普通记忆需要本人已选的唯一现有私有档案。")
     if args.existing_memory_state is not None and not args.confirmed_ordinary_chat:
         return _startup_refused("仅普通模式可选择已有本机档案。")
     if args.verify_local_assets:
@@ -353,6 +356,9 @@ def main():
     env.update(DSH_HOME=str(dsh_home),APPIMAGE_EXTRACT_AND_RUN="1",XDG_DATA_HOME=str(data))
     if args.confirmed_ordinary_chat:
         env.update(DSH_KOUWEN_ORDINARY_ID=pair,DSH_KOUWEN_ORDINARY_SECRET=secret)
+        if args.confirmed_ordinary_local_memory:
+            try:env.update(selected.official_environment(),DSH_KOUWEN_ORDINARY_MEMORY="1")
+            except (ValueError,OSError):return _startup_refused("原本机记忆档案已改变；未启动。")
     else:env.update(DSH_KOUWEN_PAIR_ID=pair,DSH_KOUWEN_PAIR_SECRET=secret)
     if args.confirmed_one_official_voice_preview:env["DSH_KOUWEN_VOICE_PREVIEW"]="1"
     failure="当前普通用户的用户命名空间检查未通过；请核对官方应用的沙箱支持，不要禁用沙箱。"
@@ -384,7 +390,9 @@ def main():
             if args.confirmed_ordinary_chat:
                 end=time.monotonic()+45
                 while not gateway.available() and time.monotonic()<end:time.sleep(.1)
-                print(json.dumps({"officialOrdinaryReady":gateway.available(),"rawAudioOpened":False},separators=(",",":")),flush=True)
+                ready={"officialOrdinaryReady":gateway.available(),"rawAudioOpened":False}
+                if args.confirmed_ordinary_local_memory:ready["officialOrdinaryMemoryReady"]=gateway.memory_available()
+                print(json.dumps(ready,separators=(",",":")),flush=True)
                 if not gateway.available():return 2
             if gateway.voice_preview:
                 # Same original official process, no additional window or
@@ -420,7 +428,7 @@ def main():
         # official app/profile/workspace. The official app stays available
         # for the user; no whole-process kill on a companion Stop.
         for path in root.iterdir():
-            if path.name in ("ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp") or path.name.startswith("used-"):
+            if path.name in ("ordinary-memory-ready.json","ordinary-ready.json","ordinary-grant.json","ordinary.sock","bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp") or path.name.startswith("used-"):
                 if not path.is_dir():path.unlink(missing_ok=True)
         try:root.rmdir()
         except OSError:pass

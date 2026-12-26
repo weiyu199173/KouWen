@@ -6,8 +6,13 @@ import assert from 'node:assert/strict'
 import {createRequire,syncBuiltinESMExports} from 'node:module'
 import {pathToFileURL} from 'node:url'
 import {join} from 'node:path'
+import {mkdtempSync,lstatSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {execFileSync} from 'node:child_process'
 import {createHash,createHmac} from 'node:crypto'
-const [repo,fixture]=process.argv.slice(2)
+const [repo,fixture,memoryFlag]=process.argv.slice(2)
+const memoryTest=memoryFlag==='--memory'
+const local=memoryTest?mkdtempSync(join(tmpdir(),'kw-ordinary-owned-memory-')):null
 const req=createRequire(join(fixture,'package.json'))
 let outside=0
 const deny=()=>{outside++;throw Error('no external calls')}
@@ -30,7 +35,7 @@ const {ordinaryTurn,verifyOrdinaryGrant}=await import(pathToFileURL(join(repo,'p
 const ctx=new Context()
 const hash=t=>createHash('sha256').update(t,'utf8').digest('hex'),secret='a'.repeat(64)
 const provider='fictional-configured-provider',model='fictional-configured-model'
-let streams=0,tools=0,attempts=new Map(),actual=[],disposers=[]
+let streams=0,tools=0,attempts=new Map(),actual=[],disposers=[],memory=null,activeGrant=null
 try{
   await mountAgentLoopTestDependencies(ctx,{systemPrompt:{includeHarnessIdentity:false,includeRuntimeContext:false,personaPrefix:'Fictional ordinary test'}})
   class Adapter extends LlmAdapter{
@@ -79,17 +84,35 @@ try{
     },
     async state({sessionId}){const a=ctx.agents.get(sessionId);return {active:true,running:a.status==='running',queue:a.inbox.hasPending?[{}]:[],pendingInput:[]}}
   }
+  if(memoryTest){
+    const profile=join(local,'state.sqlite3')
+    execFileSync('/usr/bin/python3',['-B','-E','-s','-c','from desktop.assistant import Assistant; import sys; Assistant(__import__("pathlib").Path(sys.argv[1]))',profile],{cwd:repo,env:{PATH:'/usr/bin:/bin',LANG:'C.UTF-8'}})
+    const f=lstatSync(profile,{bigint:true})
+    Object.assign(process.env,{DSH_KOUWEN_MEMORY_PROFILE:profile,DSH_KOUWEN_MEMORY_REPO:repo,DSH_KOUWEN_MEMORY_IDENTITY:String(f.dev)+':'+String(f.ino)})
+    const {CommandRuntime}=await load('@deepseek-ai/dsh-commands');await ctx.plugin(CommandRuntime)
+    const ns=await import(pathToFileURL(join(repo,'packages/dsh-memory-commands/index.mjs')))
+    const {connectNormalMemory}=await import(pathToFileURL(join(repo,'packages/dsh-ordinary/ordinary-memory.mjs')))
+    memory=await connectNormalMemory(ctx,{ns,current:()=>true},{verify:g=>verifyOrdinaryGrant(g,secret),currentGrant:g=>activeGrant===g,ownerCurrent:()=>true})
+    assert.ok(memory)
+  }
   const bridge={sessionController:controller,workspaceRegistry:{async create(){return w}},agents:ctx.agents,tools:ctx.tools}
-  for(const [i,text] of ['Fictional first public question','Fictional second distinct public question'].entries()){
+  for(const [i,text] of (memoryTest?['Fictional first public question','虚构联验偏好是紫色，记住','查找我记忆中虚构联验偏好','Fictional second distinct public question']:['Fictional first public question','Fictional second distinct public question']).entries()){
     const n=i+1,g={nonce:String(n).repeat(64),taskId:String(n).repeat(32),revision:1,requestId:String(n).repeat(24),goalHash:hash(text)}
     const signed={...g,mac:createHmac('sha256',Buffer.from(secret,'hex')).update(JSON.stringify(['kouwen-ordinary-grant-v1',...Object.values(g)])).digest('hex')}
     const checked=verifyOrdinaryGrant(signed,secret);assert.ok(checked);assert.equal(verifyOrdinaryGrant({...signed,goalHash:'0'.repeat(64)},secret),null)
-    const frames=[],result=await ordinaryTurn(bridge,{g:checked,text,workspace:fixture,signal:AbortSignal.timeout(5000),send:r=>(frames.push(r),true),guard:()=>true,selectAgent:a=>actual.push(a)})
+    activeGrant=checked;const frames=[],result=await ordinaryTurn(bridge,{g:checked,text,memory,workspace:fixture,signal:AbortSignal.timeout(5000),send:r=>(frames.push(r),true),guard:()=>true,selectAgent:a=>actual.push(a)})
     assert.equal(result.completed,true,JSON.stringify(frames.map(x=>x.kind)))
-    assert.equal(frames.at(-1).kind,'ordinary-answer');assert.equal(frames.at(-1).queueIdleKnown,true)
-    assert.deepEqual(frames.filter(x=>x.kind==='progress').map(x=>x.stage),['input_accepted','model_step'])
-    assert.equal(actual.at(-1).session.snapshotEvents(0).filter(e=>e.type==='user/message'&&e.data.source.rpcId===g.requestId).length,1)
+    if(memoryTest&&(i===1||i===2)){
+      assert.equal(frames.at(-1).kind,'ordinary-memory-answer');assert.equal(frames.at(-1).status,'completed')
+      assert.equal(frames.at(-1).modelPosts,0)
+      assert.equal(actual.at(-1).session.snapshotEvents(0).filter(e=>e.type==='command/done').length,1)
+      if(i===2)assert.match(frames.at(-1).text,/虚构联验偏好是紫色/)
+    }else {
+      assert.equal(frames.at(-1).kind,'ordinary-answer');assert.equal(frames.at(-1).queueIdleKnown,true)
+      assert.deepEqual(frames.filter(x=>x.kind==='progress').map(x=>x.stage),['input_accepted','model_step'])
+      assert.equal(actual.at(-1).session.snapshotEvents(0).filter(e=>e.type==='user/message'&&e.data.source.rpcId===g.requestId).length,1)
+    }
   }
   assert.equal(streams,4);assert.equal(tools,2);assert.equal(outside,0);assert.notEqual(actual[0].session.id,actual[1].session.id)
-  console.log(JSON.stringify({actualAgentLoop:true,actualSessionPrompt:true,actualNativeTool:true,configuredModel:true,configuredReasoning:true,streams,tools,distinctSessions:2,external:outside,installedDesktop:false,actualUnix:false}))
-}finally{for(const d of disposers)d();await ctx.fiber.dispose()}
+  console.log(JSON.stringify({actualAgentLoop:true,actualSessionPrompt:true,actualNativeTool:true,configuredModel:true,configuredReasoning:true,streams,tools,distinctSessions:actual.length,localMemoryCommands:memoryTest?2:0,external:outside,installedDesktop:false,actualUnix:false}))
+}finally{await memory?.close();for(const d of disposers)d();await ctx.fiber.dispose();if(local)rmSync(local,{recursive:true,force:true})}
