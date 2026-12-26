@@ -235,22 +235,23 @@ export async function ordinaryTurn(ctx,{g,text,workspace,signal,send,guard,selec
     // Same synchronous live Agent/Session event check and cancellation.
     // Do not cancel a successor or an unrelated manual official user turn.
     if(prompted&&agent){try{
-      if(owner?.tree&&!owner.foreign){
-        // Cancel only the live exact owned parent turn (possibly a genuine
-        // child-settlement continuation), not a manual successor.
-        if(agent.status==='running'&&ctx.agents.get(agent.session.id)===agent&&
+      if(!owner?.foreign){
+        // The active turn may contain more than one exact signed input
+        // after steer. Do not mistake its own previous inputs for a
+        // foreign turn, but never cancel an actual manual successor.
+        if(owner&&agent.status==='running'&&ctx.agents.get(agent.session.id)===agent&&
           !agent.inbox.hasPending&&owner.turns.has(turn)&&turn!==null)
           agent.cancel({kind:'user'},{keepInbox:true})
         else stopExact(ctx,agent,latest,latest.goal??text,startSeq)
-        await owner.tree.retireChildren()
-      }else if(!owner?.foreign)stopExact(ctx,agent,latest,latest.goal??text,startSeq)
-
-      const s=await controller.state({sessionId:id},AbortSignal.timeout(1000))
-      const queue=s?.queue
-      if(Array.isArray(queue)){
-        for(const requestId of owner?.grants.keys()??[g.requestId]){
-          const hits=queue.filter(x=>x.rpcId===requestId)
-          if(hits.length===1&&typeof hits[0].id==='string')await controller.updateQueue({sessionId:id,itemId:hits[0].id,action:{kind:'remove'}})
+        if(owner?.tree)await owner.tree.retireChildren()
+        const s=await controller.state({sessionId:id},AbortSignal.timeout(1000))
+        const queue=s?.queue
+        if(Array.isArray(queue)){
+          for(const requestId of owner?.grants.keys()??[g.requestId]){
+            const hits=queue.filter(x=>x.rpcId===requestId)
+            if(hits.length===1&&typeof hits[0].id==='string')
+              await controller.updateQueue({sessionId:id,itemId:hits[0].id,action:{kind:'remove'}})
+          }
         }
       }
     }catch{}}

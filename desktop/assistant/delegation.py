@@ -474,3 +474,39 @@ def text_allow_followup(app,task,*,expected_chat_epoch=_UNSET):
         with _db(app) as (db,_,__):
             return (text_current_in(app,db,task) and (expected_chat_epoch is _UNSET or db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()==(expected_chat_epoch,)))
     except (OSError,ValueError,sqlite3.Error):return False
+
+
+def revise_active_text(app,task,text,*,source,expected_stamp,expected_chat_epoch):
+    """Private exact active ordinary Host revision, under its live wire lock.
+    Veto the old version before SQLite; no new operation or retry if CAS fails.
+    Backend-only text never gains the original physical slot's authority.
+    """
+    if not isinstance(task,Delegation):raise ValueError("missing ordinary delegation")
+    _validate(task.project,text,source)
+    if not text_current(app,task):raise ValueError("ordinary delegation retired")
+    _latch(app,task,"pause")
+    backend=task.backend_only is True
+    with _db(app,write=True) as (db,path,identity):
+        row=_backend_row(db) if backend else _row(db)
+        if (_from_row(row,path,identity,paused=True,backend=backend)!=task or row[-1]!=1
+            or not host_life.valid(db,path,task.task_id,**({"backend":True} if backend else {}))
+            or task.revision>=MAX_REVISION or _marked(task,"stop")
+            or _project_stamp(db,task.project)!=expected_stamp or task.project_stamp!=expected_stamp
+            or db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()!=(expected_chat_epoch,)):
+            raise ValueError("ordinary revision changed")
+        if not backend:
+            from . import visual_progress
+            if visual_progress.claimed_in(db,task):raise ValueError("ordinary text amendment has a separate visual owner")
+        table="dsh_backend_delegation" if backend else "dsh_delegation"
+        revision=task.revision+1
+        changed=db.execute(f"UPDATE {table} SET revision=?,goal=?,source=? WHERE task_id=? AND revision=?",
+                           (revision,text,source,task.task_id,task.revision)).rowcount
+        if changed!=1 or _marked(task,"stop"):raise ValueError("ordinary revision retired")
+        actual=_backend_row(db) if backend else _row(db)
+        revised=_from_row(actual,path,identity,backend=backend)
+        if revised is None or revised.revision!=revision:raise ValueError("revision not current")
+    creator=getattr(app,"_dsh_backend_creator" if backend else "_dsh_live_creator",None)
+    if creator is not None and creator.task_id==task.task_id:creator.revision=revision
+    # The old revision is already atomically retired, never clear another.
+    _discard_marker(task)
+    return revised

@@ -2484,3 +2484,13 @@ test('ordinary actual desktop operation has its own explicit Stop label',()=>{
  assert.equal($('stop').attrs['aria-label'],'停止电脑操作并释放授权');
  f.click('stop');assert.deepEqual({...f.commands[0].detail},{kind:'independent_desktop_stop'});
 });
+
+test('independent detached root reply retains actual original DSH progress and Stop',()=>{
+ const f=fixture(),{$}=f,track=$('task-briefs');
+ const s={...plainOfficialState(['accepted','handoff','sdk_received','model_step'],'fictional earlier actual work'),phase:'thinking',
+   independentRoot:true,independentRootReply:{id:'d'.repeat(24),status:'reply',body:'当前没有读取屏幕。'},
+   officialOrdinaryInput:{available:true,connected:true,voiceAvailable:true}};
+ f.observe(s);
+ assert.ok(track.children.some(c=>c.dataset.fixed==='true'&&c.children[0].children[1].textContent==='当前没有读取屏幕。'));
+ assert.equal($('stop').disabled,false);assert.equal($('pet-keyboard').disabled,false);
+});

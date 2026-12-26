@@ -1,6 +1,6 @@
 """Persistent native ordinary-chat pairing, distinct from P7 diagnostics."""
 from pathlib import Path
-import hashlib,hmac,json,os,secrets,socket,stat,threading,time
+import hashlib,hmac,json,os,secrets,socket,sqlite3,stat,threading,time
 from .official_desktop_link import (OfficialDesktopLink,_AcceptedOfficialSession,_Lines,_json,_mac,_pairs,
     _kept_dir,_ID,_TASK,_REQUEST)
 
@@ -30,6 +30,15 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
         if owner_scope_current is not None and not callable(owner_scope_current):raise ValueError("Invalid selected workspace owner")
         self._owner_scope_current=owner_scope_current or (lambda:True)
         self._reserved_voice=self._handed_voice=None
+        self._wire_lock=threading.RLock();self._wire_common=None;self._wire_stage=0
+        self._wire_pending=None;self._wire_retired=set();self._wire_owner=None;self._wire_valid=None;self._wire_progress=None
+        self._host_wire_lock_bound=False
+    def bind_host_wire_lock(self,lock):
+        # One original Host's reentrant lock serializes its zero-wait
+        # SQLite current/progress writes. Never hold it across network I/O.
+        if type(lock) is not type(threading.RLock()) or self._host_wire_lock_bound or self._busy or self._reserved:return False
+        self._wire_lock=lock;self._host_wire_lock_bound=True
+        return True
     def available(self):
         from .dsh import DshGateway
         try:return not self._owner_closed and self._owner_scope_current() is True and _kept_dir(self.root) and not DshGateway._natural_leader_exited(self.process) and _ready(self.root,self.secret)
@@ -57,16 +66,92 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
         # Exact local wire handoff only, never proof of official acceptance.
         # Do not resurrect a local mic once the real task owns its own Stop.
         return receipt is not None and receipt is self._handed_voice
+    def amendable(self,task,request_id):
+        with self._wire_lock:
+            c=self._wire_common
+            return (self._busy and not self._cancel.is_set() and self._peer is not None and self._wire_stage in (1,2)
+                    and self._wire_pending is None and c==dict(taskId=task.task_id,revision=task.revision,requestId=request_id)
+                    and isinstance(self.session_id,str) and _ID.fullmatch(self.session_id) is not None
+                    and self._wire_valid is not None and self._wire_valid() is True)
+
+    def prepare_amendment(self,task,request_id,owner,new_request,dispatch,transition):
+        """Accepted local current input on the actual same duplex peer, not
+        proof of remote dispatch. The caller holds the original Host lock.
+        The wire lock prevents a reader from observing a half-revised CAS.
+        """
+        from .independent_root import RootDispatch
+        from .official_ordinary_voice import OrdinaryVoiceReceipt
+        from .task_history import Observation,_request_stamp
+        transition_started=False
+        try:
+            job=dispatch.job
+            if (type(dispatch) is not RootDispatch or dispatch.owner.host.dsh is not self
+                or dispatch.proposal.origin is not job.intent or job.previous is not task
+                or dispatch.proposal.kind not in ("continue","revise") or not callable(transition)
+                or not _REQUEST.fullmatch(new_request) or new_request==request_id):return False
+            goal=dispatch.proposal.goal;text=job.intent.text;voice=job.voice
+            if (type(goal) is not str or not goal.strip() or goal.strip()!=goal or "\x00" in goal
+                    or len(goal.encode())>8000 or type(text) is not str or not text):return False
+            if voice is not None and (type(voice) is not OrdinaryVoiceReceipt or voice.link is not self or voice.text!=text or not voice.current()):return False
+            mode="steer" if dispatch.proposal.kind=="revise" else "queue"
+            with self._wire_lock:
+                if not self.amendable(task,request_id) or self._wire_owner is not owner or not self._same_peer(self._peer):return False
+                # Claim the original complete voice once, never re-transcribe.
+                if voice is not None and not voice.claim():return False
+                transition_started=True
+                actual,ticket=transition(mode)
+                if (actual is None or actual.task_id!=task.task_id or actual.revision!=task.revision+(mode=="steer")
+                    or actual.backend_only is not task.backend_only):
+                    self.reset();return False
+                prior=dict(self._wire_common)
+                common=dict(taskId=actual.task_id,revision=actual.revision,requestId=new_request)
+                arm=dict(kind="ordinary-amend",nonce=secrets.token_hex(32),taskId=actual.task_id,priorRevision=task.revision,
+                    revision=actual.revision,requestId=new_request,sessionId=self.session_id,mode=mode,
+                    goalHash=hashlib.sha256(goal.encode()).hexdigest(),source="voice" if voice is not None else "text",
+                    speech=voice.reference if voice is not None else None,
+                    rootExecution=dict(requestId=job.intent.request_id,inputHash=hashlib.sha256(text.encode()).hexdigest()))
+                arm["goal"]=goal
+                arm["mac"]=_mac(self.secret,["kouwen-ordinary-active-amend-v1",*list(arm.values())[:-1]])
+                self._wire_retired.add((prior["taskId"],prior["revision"],prior["requestId"]))
+                self._wire_common=common;self._wire_stage=0;self._wire_pending=(mode,task.revision)
+                peer=self._peer
+                with self._lock:
+                    self._scope=(actual.task_id,actual.revision);self._accepted_session=None
+                    self._history_binding=((owner,new_request,ticket) if type(ticket) is Observation and ticket.task is actual
+                        and ticket.official_request_stamp==_request_stamp(new_request) and ticket.kind=="text"
+                        and ticket.receiver==("local_fixture" if self.is_loopback_fixture else "deepseek") else None)
+            # No socket send under Host.lock. A new onset, Stop, or lost owner
+            # after the local CAS retires this unsent/unknown input, no replay.
+            def send_control():
+                try:
+                    with self._wire_lock:
+                        if self._wire_common!=common or self._peer is not peer or self._wire_valid is None or not self._wire_valid() or not self._same_peer(peer):raise RuntimeError("retired amendment")
+                        if voice is not None and not voice.current():raise RuntimeError("retired voice")
+                    peer.sendall(_json(arm)+b"\n")
+                    if voice is not None:self._handed_voice=voice
+                    # Do not race a second Host history writer from this
+                    # send worker. Actual signed acceptance proves handoff;
+                    # the owning reader records handoff then sdk_received.
+                except Exception:self.reset_task(actual.task_id,actual.revision)
+            threading.Thread(target=send_control,name="kw-ordinary-amend",daemon=True).start()
+            return True
+        except (AttributeError,TypeError,ValueError,OSError,RuntimeError,sqlite3.Error):
+            if transition_started:self.reset()
+            return False
+
     def reset(self):
         super().reset()
+        with self._wire_lock:
+            self._wire_common=None;self._wire_stage=0;self._wire_pending=None;self._wire_retired.clear()
+            self._wire_owner=None;self._wire_valid=None;self._wire_progress=None
         with self._lock:self._reserved=False;self._reserved_voice=None
     def close(self):
         with self._lock:self._owner_closed=True
         self.reset()
-    def ask(self,owner,request_id,text,admit,*,task_id=None,revision=None,current=None,on_progress=None,root_dispatch=None,**other):
+    def ask(self,owner,request_id,text,admit,*,task_id=None,revision=None,current=None,on_progress=None,root_dispatch=None,on_wire_progress=None,**other):
         if (other or not all(map(callable,[admit,current,on_progress])) or type(text) is not str
             or not text.strip() or text.strip()!=text or '\x00' in text or len(text.encode())>8000
-            or not _TASK.fullmatch(task_id or '') or not _REQUEST.fullmatch(request_id or '') or type(revision) is not int or revision!=1):
+            or not _TASK.fullmatch(task_id or '') or not _REQUEST.fullmatch(request_id or '') or type(revision) is not int or revision<1 or revision!=1 and root_dispatch is None):
             raise ValueError("Exact fresh ordinary task required")
         root_execution=None;goal=text
         if root_dispatch is not None:
@@ -93,7 +178,15 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
             self._busy=True;self._reserved=False;self._scope=(task_id,revision)
             previous=self._last_official
             resume=(previous[2] if previous is not None and previous[:2]==(task_id,revision) else None)
-        def valid():return not self._owner_closed and not self._cancel.is_set() and self._owner_scope_current() is True and current() is True
+        def valid():
+            with self._wire_lock:return not self._owner_closed and not self._cancel.is_set() and self._owner_scope_current() is True and current() is True
+        def emit_progress(stage,common):
+            if callable(on_wire_progress):on_wire_progress(stage,common["requestId"])
+            else:on_progress(stage)
+        with self._wire_lock:
+            self._wire_common=dict(taskId=task_id,revision=revision,requestId=request_id)
+            self._wire_owner=owner;self._wire_valid=valid;self._wire_progress=emit_progress
+            self._wire_stage=0;self._wire_pending=None;self._wire_retired.clear()
         nonce=secrets.token_hex(32)
         arm=dict(nonce=nonce,taskId=task_id,revision=revision,requestId=request_id,goalHash=hashlib.sha256(goal.encode()).hexdigest(),
                  source="voice" if voice is not None else "text",speech=voice.reference if voice is not None else None,sessionId=resume)
@@ -131,46 +224,58 @@ class OfficialOrdinaryLink(OfficialDesktopLink):
             if voice is not None and not voice.current():raise RuntimeError("Retired audio before handoff")
             peer.sendall(_json(dict(kind="ordinary-goal",nonce=nonce,goal=goal,**common))+b"\n")
             if voice is not None:self._handed_voice=voice
-            on_progress("handoff")
-            sid=None;stage=0
+            emit_progress("handoff",common)
+            sid=None
             while valid():
                 r=lines.take(float("inf"))
-                if type(r.get("revision")) is not int or any(r.get(k)!=v for k,v in common.items()):raise ValueError("Wrong ordinary task receipt")
-                kind=r.get("kind");session=r.get("sessionId");keys=set(common)|{"kind","sessionId"}
-                if kind=="session" and sid is None and set(r)==keys and isinstance(session,str) and _ID.fullmatch(session):
-                    if resume is not None and session!=resume:raise ValueError("Wrong existing official session")
-                    sid=session;self.session_id=sid;continue
-                if sid is None or session!=sid:raise RuntimeError("Unknown ordinary session")
-                if kind=="progress" and set(r)==keys|{"stage"}:
-                    if r["stage"]=="input_accepted" and stage==0:
-                        stage=1
+                with self._wire_lock:
+                    expected=self._wire_common
+                    wire=(r.get("taskId"),r.get("revision"),r.get("requestId"))
+                    if type(r.get("revision")) is not int or expected is None:raise ValueError("Wrong ordinary task receipt")
+                    if wire in self._wire_retired:
+                        if r.get("sessionId")!=sid:raise ValueError("Foreign retired session")
+                        continue  # exact old reply never published after local admission
+                    if any(r.get(k)!=v for k,v in expected.items()):raise ValueError("Wrong ordinary task receipt")
+                    kind=r.get("kind");session=r.get("sessionId");keys=set(expected)|{"kind","sessionId"}
+                    stage=self._wire_stage
+                    if kind=="session" and sid is None and set(r)==keys and isinstance(session,str) and _ID.fullmatch(session):
+                        if resume is not None and session!=resume:raise ValueError("Wrong existing official session")
+                        sid=session;self.session_id=sid;continue
+                    if sid is None or session!=sid:raise RuntimeError("Unknown ordinary session")
+                    amendment=(kind=="ordinary-amend-accepted" and self._wire_pending is not None and
+                        set(r)==keys|{"mode","priorRevision"} and (r["mode"],r["priorRevision"])==self._wire_pending)
+                    if (amendment or kind=="progress" and set(r)==keys|{"stage"} and r["stage"]=="input_accepted" and self._wire_pending is None) and stage==0:
+                        self._wire_stage=1;self._wire_pending=None
                         if self._same_peer(peer) and valid():
                             with self._lock:
                                 binding=self._history_binding
-                                if not self._cancel.is_set() and self._peer is peer and self._scope==(task_id,revision):
-                                    observed=binding[2] if binding is not None and binding[0] is owner and binding[1]==request_id else None
-                                    self._accepted_session=_AcceptedOfficialSession(self,owner,task_id,revision,request_id,sid,self.is_loopback_fixture,observed)
-                        on_progress("sdk_received");continue
-                    if r["stage"]=="model_step" and stage==1:
-                        stage=2;on_progress("model_step");continue
-                if (kind=="ordinary-memory-answer" and set(r)==keys|{"status","text","documented","modelPosts","commandId"}
-                    and stage==0 and r["status"] in ("completed","rejected") and r["documented"] is True
-                    and type(r["modelPosts"]) is int and r["modelPosts"]==0 and type(r["commandId"]) is str and r["commandId"]
-                    and type(r["text"]) is str and r["text"].strip() and len(r["text"].encode())<=_FRAME_BYTES and valid()):
-                    # A documented original native command result, not a
-                    # model step or an accepted prompt association.
-                    on_progress("text_formed")
-                    if valid():
-                        with self._lock:self._last_official=(task_id,revision,sid)
-                        return r["text"]
-                if (kind=="ordinary-answer" and set(r)==keys|{"text","actualTerminal","queueIdleKnown"}
-                    and stage==2 and r["actualTerminal"] is True and r["queueIdleKnown"] is True
-                    and type(r["text"]) is str and r["text"].strip() and len(r["text"].encode())<=_FRAME_BYTES and valid()):
-                    on_progress("text_formed")
-                    if valid():
-                        with self._lock:self._last_official=(task_id,revision,sid)
-                        return r["text"]
-                raise RuntimeError("Unconfirmed ordinary result")
+                                if not self._cancel.is_set() and self._peer is peer and self._scope==(expected["taskId"],expected["revision"]):
+                                    observed=binding[2] if binding is not None and binding[0] is owner and binding[1]==expected["requestId"] else None
+                                    self._accepted_session=_AcceptedOfficialSession(self,owner,expected["taskId"],expected["revision"],expected["requestId"],sid,self.is_loopback_fixture,observed)
+                        # Any received acceptance necessarily follows handoff,
+                        # even if the separate local send thread was delayed.
+                        progress_event="sdk_received";result=None
+                    elif kind=="progress" and set(r)==keys|{"stage"} and r["stage"]=="model_step" and stage==1:
+                        self._wire_stage=2;progress_event="model_step";result=None
+                    elif (kind=="ordinary-memory-answer" and set(r)==keys|{"status","text","documented","modelPosts","commandId"}
+                        and stage==0 and self._wire_pending is None and r["status"] in ("completed","rejected") and r["documented"] is True
+                        and type(r["modelPosts"]) is int and r["modelPosts"]==0 and type(r["commandId"]) is str and r["commandId"]
+                        and type(r["text"]) is str and r["text"].strip() and len(r["text"].encode())<=_FRAME_BYTES and valid()):
+                        progression="text_formed";progress_event=progression;result=r["text"]
+                    elif (kind=="ordinary-answer" and set(r)==keys|{"text","actualTerminal","queueIdleKnown"}
+                        and stage==2 and r["actualTerminal"] is True and r["queueIdleKnown"] is True
+                        and type(r["text"]) is str and r["text"].strip() and len(r["text"].encode())<=_FRAME_BYTES and valid()):
+                        # Terminal receipt closes admission for further active
+                        # control before publication, under the same lock.
+                        self._wire_stage=3;progress_event="text_formed";result=r["text"]
+                    else:raise RuntimeError("Unconfirmed ordinary result")
+                if progress_event=="sdk_received":emit_progress("handoff",expected)
+                emit_progress(progress_event,expected)
+                if result is not None:
+                    with self._wire_lock:
+                        if self._wire_common==expected and valid():
+                            with self._lock:self._last_official=(expected["taskId"],expected["revision"],sid)
+                            return result
             raise RuntimeError("Retired")
         finally:
             self.reset()

@@ -72,6 +72,7 @@ class CompanionHost(Host):
         self._ordinary_voice=None
         self._independent_root=None
         super().__init__(*args,**kwargs)
+        if type(self.dsh) is OfficialOrdinaryLink and not self.dsh.bind_host_wire_lock(self.lock):raise ValueError("Original ordinary Host lock unavailable")
         self._canonical_workbench=(canonical_workbench is True and type(self.dsh) in (OfficialDesktopLink,OfficialOrdinaryLink)
                                   and self.dsh.is_loopback_fixture is False)
         self._workbench_pending=False
@@ -133,7 +134,7 @@ class CompanionHost(Host):
             with self.lock:
                 if self._closing or (self._independent_root is None and self._dsh_unknown_stop is not None) or not receipt.current():return False
                 if self._independent_root is not None:
-                    if self._local_reply is None:return self._independent_root.submit(receipt.text,voice=receipt)
+                    if self._independent_root.can_accept():return self._independent_root.submit(receipt.text,voice=receipt)
                 elif self._local_reply is None and self.dsh.can_accept():
                     return self._ask_dsh_locked(receipt.text,source="voice",fresh=False,voice_current=receipt.current)
             time.sleep(.05)

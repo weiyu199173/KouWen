@@ -49,6 +49,7 @@ class _RootTurn:
     previous:object
     voice:object
     explicit_new:bool
+    detached_backend:object=None
 
 
 @dataclass(frozen=True,slots=True,repr=False)
@@ -122,8 +123,16 @@ class IndependentRootOwner:
         try:return self._owner_current() and self.model.available() is True
         except Exception:return False
 
+    def _active_ordinary(self):
+        from .official_ordinary_link import OfficialOrdinaryLink
+        h=self.host;turn=h._local_reply;task=h._dsh_task
+        try:return (turn is not None and turn.dsh and not turn.revoked and h._task_matches(task)
+            and not h._dsh_paused and h._dsh_unknown_stop is None and type(h.dsh) is OfficialOrdinaryLink
+            and callable(getattr(h,"_ordinary_amend",None)) and h.dsh.amendable(task,turn.id))
+        except Exception:return False
+
     def can_accept(self):
-        return self.active is None and self.host._local_reply is None and self.available()
+        return self.active is None and (self.host._local_reply is None or self._active_ordinary()) and self.available()
 
     def bind_schedule(self,ordinary,present,**options):
         from .root_schedule import RootSchedule
@@ -213,7 +222,10 @@ class IndependentRootOwner:
 
     def _current_locked(self,job):
         h=self.host
-        return (self.active is job and h._local_reply is job.turn and not job.turn.revoked
+        attached=(h._local_reply is job.turn if job.detached_backend is None else
+                  h._local_reply is job.detached_backend and not job.detached_backend.revoked
+                  or h._local_reply is None and h._dsh_completed is job.previous)
+        return (self.active is job and attached and not job.turn.revoked
             and self._epoch_current(job) and self._task_current(job)
             and (job.voice is None or job.voice.current()))
 
@@ -234,6 +246,8 @@ class IndependentRootOwner:
             if self._last_voice is not None and order<=self._last_voice:return False
         from desktop.host import _LocalReply
         turn=_LocalReply()
+        detached=h._local_reply
+        if detached is not None and not self._active_ordinary():return False
         previous=self._previous();selected=None;state=None;unknown_goal=None
         try:
             stamp=dsh_project.revision(self.path,self.project)
@@ -255,15 +269,17 @@ class IndependentRootOwner:
             intent=RootIntent(turn.id,text,history=rows,task=selected,task_state=state,share_task=selected is not None,
                 public_web=self._available_capability("web"),visual=self._available_capability("visual"),
                 schedule_clock=self.schedule.clock() if self.schedule is not None else None,history_omitted=history_omitted,observed_unknown_goal=unknown_goal,separate_backend=physical_fence is not None)
-            job=_RootTurn(intent,turn,self.profile,epoch,stamp,previous,voice,explicit_new)
+            job=_RootTurn(intent,turn,self.profile,epoch,stamp,previous,voice,explicit_new,detached)
         except (ValueError,OSError,sqlite3.Error,TypeError):return False
-        if not self._epoch_current(job):return False
+        if not self._epoch_current(job) or detached is not None and not self._active_ordinary():return False
         self.readonly_work=None
         if voice is not None:self._last_voice=order
         self._last_reply=None
         self._root_diagnostic="model_waiting"
-        self.active=job;h._local_reply=turn
-        h._reply_source=None;h.phase="thinking";h.detail="正在理解你的话。"
+        self.active=job
+        if job.detached_backend is None:
+            h._local_reply=turn
+            h._reply_source=None;h.phase="thinking";h.detail="正在理解你的话。"
         threading.Thread(target=self._run,args=(job,),name="kw-root-intent",daemon=True).start()
         return True
 
@@ -271,6 +287,8 @@ class IndependentRootOwner:
         # A projection token is only an exact current reply notification,
         # never a task identifier or a receipt of external action.
         h=self.host;last=self._last_reply
+        if last is not None and len(last)==5 and last[4]=="detached":
+            return dict(id=last[0],status=last[1],body=last[2]) if self._owner_current() else None
         phase="error" if last is not None and last[1]=="blocked" else "done"
         if (last is None or not self._owner_current() or h.phase!=phase or state.get("phase")!=phase
                 or h.detail!=last[2] or state.get("detail")!=last[2]
@@ -279,6 +297,8 @@ class IndependentRootOwner:
 
     def _publish_blocked_locked(self,job,message):
         h=self.host
+        if job.detached_backend is not None:
+            self._last_reply=(job.turn.id,"blocked",message,"local_validation_rejection","detached");return
         h.phase="error";h.detail=message;h._reply_source="local_validation_rejection"
         self._last_reply=(job.turn.id,"blocked",message,h._reply_source)
 
@@ -349,6 +369,44 @@ class IndependentRootOwner:
             if ok and self.work is not None and not backend:self.work=None
             return ok
         finally:self._dispatch=None
+
+    def admit_active_amendment(self,dispatch):
+        # Called only from the existing original Host's exact active closure.
+        if (type(dispatch) is not RootDispatch or dispatch is not self._dispatch or self._dispatch_used
+            or dispatch.owner is not self or dispatch.fresh or dispatch.job.detached_backend is None
+            or dispatch.proposal.origin is not dispatch.job.intent or not self._current_locked(dispatch.job)
+            or dispatch.proposal.kind not in ("continue","revise") or self._physical_fence()!=dispatch.physical_fence):return False
+        self._dispatch_used=True;return True
+
+    def _amend_locked(self,job,proposal):
+        h=self.host;previous=job.previous;fence=self._physical_fence()
+        if (job.explicit_new or previous is None or job.intent.task is not previous or job.intent.task_state!="active"
+            or not self._current_locked(job) or h._local_reply is not job.detached_backend or not self._active_ordinary()
+            or fence is False or previous.backend_only is not (fence is not None)
+            or self.authorize_dsh(job.intent,proposal) is not True):return False
+        dispatch=RootDispatch(self,job,proposal,False,previous.backend_only,fence)
+        self._dispatch=dispatch;self._dispatch_used=False
+        try:return h._ordinary_amend(dispatch) is True
+        finally:self._dispatch=None
+
+    def _handle_detached_locked(self,job,proposal):
+        h=self.host
+        if type(proposal) is not RootProposal or proposal.origin is not job.intent:
+            self._publish_blocked_locked(job,self._blocked_message(job,proposal));return
+        if proposal.kind in ("reply","clarify") and self._publish_locked(job,proposal):
+            self._last_reply=(job.turn.id,proposal.kind,proposal.message,"local_chat","detached");return
+        if proposal.kind=="stop_candidate" and h._task_matches(job.previous) and h._local_reply is job.detached_backend:
+            if job.voice is not None and not job.voice.claim():
+                self._publish_blocked_locked(job,"本轮语音已变化，没有停止其他任务。");return
+            stopped=h._dsh_stop_locked(job.previous)
+            message="已撤回当前原DSH委托，已送达的请求或操作仍需核对。" if stopped else "本机已阻断继续，旧委托停止结果仍需核对。"
+            self._last_reply=(job.turn.id,"reply" if stopped else "blocked",message,"local_chat","detached");return
+        if proposal.kind in ("continue","revise") and self._amend_locked(job,proposal):
+            message="已在本机接纳同一DSH会话的"+("改口" if proposal.kind=="revise" else "继续工作")+"，正在等待官方受理；先前实际操作仍需核对。"
+            self._last_reply=(job.turn.id,"reply",message,"local_chat","detached");return
+        # A distinct requested objective is never smuggled into this same
+        # official Session. Top-level parallel dispatch has separate authority.
+        self._publish_blocked_locked(job,"当前DSH委托没有接纳另一个独立目标或修订；没有替换成旧任务，也未自动重试。")
 
     def _liveness(self,task_id,revision):
         h=self.host
@@ -595,7 +653,7 @@ class IndependentRootOwner:
                     and result["kind"]=="root-model-text" and result["status"]=="completed"):
                 proposal=job.intent.parse(result["text"])
                 if proposal is None:model_status="model_invalid_proposal"
-            if type(proposal) is RootProposal and proposal.kind=="schedule" and self.schedule is not None:
+            if job.detached_backend is None and type(proposal) is RootProposal and proposal.kind=="schedule" and self.schedule is not None:
                 schedule_approval=self.schedule.review(job,proposal)
         except Exception:
             proposal=None
@@ -609,6 +667,8 @@ class IndependentRootOwner:
                             h.phase="done";h.detail="本轮已撤回或上下文已变更。";h._reply_source="local_chat_cancelled"
                         return
                     self._root_diagnostic=model_status
+                    if job.detached_backend is not None:
+                        self._handle_detached_locked(job,proposal);return
                     if type(proposal) is RootProposal and proposal.origin is job.intent:
                         self._root_diagnostic="proposal_"+proposal.kind
                         if proposal.kind in ("reply","clarify") and self._publish_locked(job,proposal):

@@ -520,3 +520,27 @@ def capability_receipt(app,ticket):
                 (ticket.scope,ticket.epoch,t.task_id,t.revision,ticket.request_id)).fetchone()
             return {"kind":row[0],"status":row[1],"evidence":json.loads(row[2])} if row else None
     except (OSError,ValueError,sqlite3.Error):return None
+
+
+def superseded_text(app,ticket,current_task):
+    """Retire the old local observation when an active input supersedes it.
+    The original external effect and accepted Session history remain evidence;
+    withdrawal here is not an official stop receipt.
+    """
+    if (type(ticket) is not Observation or ticket.kind!="text" or ticket.team_source is not None
+            or not isinstance(current_task,delegation.Delegation)):return False
+    old=ticket.task
+    if (old.task_id!=current_task.task_id or old.backend_only is not current_task.backend_only
+        or current_task.revision not in (old.revision,old.revision+1)):return False
+    try:
+        with delegation._db(app,write=True) as (db,_,__):
+            if (not _same_profile(app,ticket) or _epoch(db,ticket.scope)!=ticket.epoch
+                    or not delegation.text_current_in(app,db,current_task)):return False
+            prior=_row(db,ticket)
+            if not prior:return False
+            if prior[0]!="observing":return prior[0] in _TERMINAL
+            db.execute("""UPDATE observed_dsh_turn SET status='withdrawn',observed_at=?
+                WHERE scope=? AND epoch=? AND task_id=? AND revision=? AND turn=? AND status='observing'""",
+                (int(time.time()),ticket.scope,ticket.epoch,old.task_id,old.revision,ticket.turn))
+        return True
+    except (OSError,ValueError,sqlite3.Error):return False

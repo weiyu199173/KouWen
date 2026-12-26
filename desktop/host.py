@@ -321,6 +321,7 @@ class Host:
         self._dsh_task = self._dsh_profile = self._dsh_speech = self._dsh_taken = None
         self._draft_dsh_witness = self._dsh_completed = None
         self._dsh_unknown_stop = None  # exact natural task; no automatic Stop replay
+        self._ordinary_amend=None
         self._dsh_paused = False
         self._continuous_voice = None  # trusted isolated continuous fixture only
         self._dsh_view = None
@@ -1908,6 +1909,7 @@ class Host:
         else:task_history.append(self.assistant,ticket,brief[3],team,official_session=receipt)
 
     def _dsh_detach_locked(self):
+        self._ordinary_amend=None
         self._dsh_scope_proposal=None
         self._native_text_brief = None
         self._native_team_brief = None
@@ -2264,13 +2266,14 @@ class Host:
                 turn.send_admitted = True
                 return True
 
-        def progress(stage):
+        def progress(stage,wire_request=None):
             # The progress list is local display evidence only, bounded and
             # ordered. No raw provider data or thought text crosses the pipe.
             rank = {"accepted": 0, "handoff": 1, "sdk_received": 2, "model_step": 3, "text_formed": 4}
             with self.lock:
                 brief = self._native_text_brief
                 if (brief is None or brief[0] is not task or brief[1] is not turn or
+                        wire_request is not None and wire_request!=turn.id or
                         not current() or not turn.send_admitted or not dsh_project.matches(*owner[1:]) or
                         natural_access is not None and not natural_access.observation_current((task.task_id,task.revision),turn.id) or
                         stage not in rank or rank[stage] <= rank.get(brief[3][-1], 99)):
@@ -2296,6 +2299,43 @@ class Host:
                 else:
                     brief[4] = observation
 
+        if type(gateway) is OfficialOrdinaryLink and root_dispatch is not None and self._dsh_text_only:
+            def active_amend(dispatch):
+                nonlocal task,turn,serial,ordinary_voice,normal_voice,voice_current
+                root=getattr(self,"_independent_root",None)
+                if (root is None or not self._task_matches(task) or self._local_reply is not turn
+                    or not current() or not gateway.amendable(task,turn.id)
+                    or not root.admit_active_amendment(dispatch)):return False
+                job=dispatch.job
+                if job.previous is not task or not dsh_project.matches(*owner[1:]):return False
+                new_turn=_LocalReply(dsh=True)
+                old_task,old_turn=task,turn
+                def transition(mode):
+                    nonlocal task,turn,serial,ordinary_voice,normal_voice,voice_current
+                    if (self._local_reply is not old_turn or old_turn.revoked or not self._task_matches(old_task)
+                        or not dispatch.epoch_current() or not current()
+                        or not delegation.text_allow_followup(profile,old_task,expected_chat_epoch=job.epoch)):
+                        raise ValueError("old ordinary owner changed")
+                    old_ticket=self._task_history_ticket
+                    if mode=="steer":
+                        new_task=delegation.revise_active_text(profile,old_task,dispatch.proposal.goal,
+                            source="voice" if job.voice is not None else "text",expected_stamp=stamp,expected_chat_epoch=job.epoch)
+                    else:
+                        if not delegation.text_current(profile,old_task):raise ValueError("old ordinary task changed")
+                        new_task=old_task
+                    if old_ticket is not None:task_history.superseded_text(profile,old_ticket,new_task)
+                    old_turn.revoked=True
+                    task=new_task;turn=new_turn;turn.send_admitted=True
+                    self._dsh_task=task;self._local_reply=turn;self._dsh_completed=None;self._dsh_paused=False
+                    ordinary_voice=job.voice;normal_voice=ordinary_voice is not None
+                    voice_current=ordinary_voice.current if normal_voice else None
+                    self._native_text_serial+=1;serial=self._native_text_serial
+                    self._native_text_brief=(task,turn,serial,["accepted"])
+                    self._task_history_ticket=task_history.begin(profile,task,serial,kind="text",receiver=self._dsh_text_receiver,official_request_id=turn.id)
+                    self.phase="thinking";self.detail="同一DSH会话接收新的继续或改口请求，等待官方回执。";self._reply_source=None
+                    return task,self._task_history_ticket
+                return gateway.prepare_amendment(old_task,old_turn.id,owner,new_turn.id,dispatch,transition)
+            self._ordinary_amend=active_amend
         def ask():
             failure = None
             diagnostic_failure="none"
@@ -2313,6 +2353,7 @@ class Host:
                         raise ValueError("Direct audio release unconfirmed")
                 options = {"on_progress":progress} if self._dsh_text_only else {}
                 if root_dispatch is not None:options["root_dispatch"]=root_dispatch
+                if type(gateway) is OfficialOrdinaryLink:options["on_wire_progress"]=progress
                 if self._dsh_team_mode:
                     options.update(team_turn=serial, on_team_progress=team_progress)
                 if natural_access is not None:
@@ -2345,6 +2386,7 @@ class Host:
                 if self._local_reply is not turn:
                     observe("discarded")
                     return
+                self._ordinary_amend=None
                 valid = current() and dsh_project.matches(*owner[1:])
                 if valid and answer and natural_access is not None:
                     valid=natural_access.observation_current((task.task_id,task.revision),turn.id,terminal=True)

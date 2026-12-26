@@ -455,7 +455,7 @@
       ['waiting','failed','text'].includes(s.dshNaturalTurn.resultKind)));
   }
   function plainCompleted(s){
-    if(rootReplyFact(s))return true;
+    if(rootReplyFact(s)&&!Object.hasOwn(s.independentRootReply,'body'))return true;
     const f=textFact(s);
     if(!plainRealText(s)||f?.status!=='reply')return false;
     if(!plainOfficialVoice(s))return true;
@@ -554,12 +554,13 @@
     return {...make('root-work',w.taskId,w.revision,w.status==='running'?'root-work-'+w.stage:'root-work-'+w.status,'',[body,w.status!=='running']),plainText:true};
   }
   function rootReplyFact(s){
-    const r=s?.independentRootReply;
-    if(s?.independentRoot!==true||!r||Object.keys(r).length!==2||!isId(r.id,ID24)||
-       !['reply','clarify','blocked'].includes(r.status)||s.phase!==(r.status==='blocked'?'error':'done')||s.taskId!==null||
-       s.receiptCurrent!==false||typeof s.detail!=='string'||
+    const r=s?.independentRootReply,detached=r&&Object.hasOwn(r,'body');
+    if(s?.independentRoot!==true||!r||Object.keys(r).length!==(detached?3:2)||!isId(r.id,ID24)||
+       !['reply','clarify','blocked'].includes(r.status)||s.taskId!==null||s.receiptCurrent!==false)return null;
+    if(detached){if(typeof r.body!=='string')return null}
+    else if(s.phase!==(r.status==='blocked'?'error':'done')||typeof s.detail!=='string'||
        s.replySource!==(r.status==='reply'?'local_chat':r.status==='blocked'?'local_validation_rejection':'local_clarification'))return null;
-    const body=boundedReplyPreview(s.detail,ordinaryPresentation(s));
+    const body=boundedReplyPreview(detached?r.body:s.detail,ordinaryPresentation(s));
     if(!body)return null;
     // Conversation request ID is display grouping only; this kind never
     // opens task details or sends stop/navigate/execute commands.
@@ -567,7 +568,11 @@
   }
   function projectFacts(snapshot){
     const visual=visualReceiptFact(snapshot);if(visual)return [visual];
-    const direct=rootReplyFact(snapshot);if(direct)return [direct];
+    const direct=rootReplyFact(snapshot);if(direct){
+      if(Object.hasOwn(snapshot.independentRootReply,'body')&&plainContentText(snapshot))
+        return [...plainRealFacts(snapshot,textFact(snapshot)),direct];
+      return [direct];
+    }
     const own=rootWorkFact(snapshot);if(own)return [own];
     if(snapshot&&Object.hasOwn(snapshot,'dshNaturalTurn')&&!declaredNaturalSource(snapshot)){
       // A contradictory natural marker is not a legacy generic text turn.

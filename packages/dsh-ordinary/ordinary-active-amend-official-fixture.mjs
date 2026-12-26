@@ -43,7 +43,8 @@ let parent=null,models=0,toolEntered=0,owners=null,stop=null,control=null,amende
 let ready
 const firstReady=new Promise(r=>ready=r),firstRelease=new Promise(r=>release=r)
 try{
-  assert.ok(['queue','steer'].includes(mode))
+  assert.ok(['queue','steer','steer-stop'].includes(mode))
+  const steering=mode.startsWith('steer')
   await mountAgentLoopTestDependencies(ctx,{workingDirectory:true,systemPrompt:{includeHarnessIdentity:false,includeRuntimeContext:false}})
   const persistence=await load('@deepseek-ai/dsh-session-persistence-jsonl')
   await ctx.plugin(persistence,{root:join(temp,'sessions')})
@@ -58,7 +59,7 @@ try{
     async *stream(r){
       assert.equal(r.sessionId,parent.id);models++
       if(models===1){
-        if(mode==='steer'){
+        if(steering){
           assert.ok(r.tools.some(t=>t.name==='fictional_held'))
           yield {type:'block-start',index:0,blockType:'tool-call'}
           yield {type:'block-end',index:0,block:{type:'tool-call',id:'fictional-held-call',name:'fictional_held',arguments:'{}'}}
@@ -66,7 +67,9 @@ try{
         }
         ready();await firstRelease;yield*textBlock(staleAnswer);return
       }
-      if(JSON.stringify(r.messages).includes(amendedGoal)){yield*textBlock(finalAnswer);return}
+      if(JSON.stringify(r.messages).includes(amendedGoal)){
+        if(mode==='steer-stop'){stop.abort();await new Promise(r=>setTimeout(r,20));return}
+        yield*textBlock(finalAnswer);return}
       yield*textBlock(staleAnswer)
     }
   }
@@ -106,8 +109,8 @@ try{
     await firstReady
     try{
       if(typeof control!=='function')return false // reproducible old original source red
-      const u={kind:'ordinary-amend',nonce:'1'.repeat(64),taskId:g.taskId,priorRevision:1,revision:mode==='steer'?2:1,
-        requestId:'2'.repeat(24),sessionId:parent.id,mode,goalHash:hash(amendedGoal),source:'text',speech:null,
+      const u={kind:'ordinary-amend',nonce:'1'.repeat(64),taskId:g.taskId,priorRevision:1,revision:steering?2:1,
+        requestId:'2'.repeat(24),sessionId:parent.id,mode:steering?'steer':'queue',goalHash:hash(amendedGoal),source:'text',speech:null,
         rootExecution:{requestId:'3'.repeat(24),inputHash:hash('fictional original complete amended input')},goal:amendedGoal}
       const wire={...u,mac:createHmac('sha256',Buffer.from(secret,'hex')).update(JSON.stringify(['kouwen-ordinary-active-amend-v1',...AMEND_FIELDS.map(k=>u[k])])).digest('hex')}
       const verified=verifyOrdinaryAmendment(wire,secret);assert.ok(verified)
@@ -119,15 +122,23 @@ try{
       onControl:f=>control=f,registerAmend:(a,u)=>owners.registerAmend(a,u),selectAgent:(a,p)=>owner=owners.open(a,p,checked,stop.signal)})
     await amendment
   }finally{clearTimeout(deadline);release()}
-  if(!result.completed||!amended)console.error(JSON.stringify({result,amended,frames:frames.map(x=>[x.kind,x.requestId,x.stage]),events:parent?.session.snapshotEvents(0).map(x=>[x.type,x.data?.source?.rpcId,x.data?.reason?.kind]),models,toolEntered,foreign:owner?.foreign,turns:[...owner?.turns??[]]}))
+  if((!result.completed&&mode!=='steer-stop')||!amended)console.error(JSON.stringify({result,amended,frames:frames.map(x=>[x.kind,x.requestId,x.stage]),events:parent?.session.snapshotEvents(0).map(x=>[x.type,x.data?.source?.rpcId,x.data?.reason?.kind]),models,toolEntered,foreign:owner?.foreign,turns:[...owner?.turns??[]]}))
   assert.equal(amended,true,'current original session did not accept active signed amendment')
+  if(mode==='steer-stop'){
+    assert.equal(result.completed,false);assert.equal(frames.filter(x=>x.kind==='ordinary-answer').length,0)
+    await parent.whenIdle();assert.equal(parent.status,'idle');assert.equal(models,2);assert.equal(outside,0)
+    assert.ok(parent.session.snapshotEvents(0).some(x=>x.type==='turn/end'&&x.data.reason.kind==='aborted'))
+    console.log(JSON.stringify({actualOfficialController:true,actualAgentLoop:true,mode,sessionCount:w.sessionIds.length,rootStreams:models,actualStop:true,finalAnswers:0,external:outside}))
+    owners.retire(owner,{known:false})
+  }else{
   assert.equal(result.completed,true)
   assert.equal(result.id,parent.id)
-  assert.equal(result.revision,mode==='steer'?2:1)
+  assert.equal(result.revision,steering?2:1)
   assert.equal(frames.filter(x=>x.kind==='ordinary-answer').length,1)
   assert.equal(frames.at(-1).text,finalAnswer);assert.equal(frames.at(-1).requestId,'2'.repeat(24))
   assert.equal(frames.filter(x=>x.kind==='ordinary-amend-accepted').length,1)
-  assert.equal(models,2);assert.equal(toolEntered,mode==='steer'?1:0);assert.equal(w.sessionIds.length,1);assert.equal(outside,0)
+  assert.equal(models,2);assert.equal(toolEntered,steering?1:0);assert.equal(w.sessionIds.length,1);assert.equal(outside,0)
   console.log(JSON.stringify({actualOfficialController:true,actualAgentLoop:true,mode,sessionCount:w.sessionIds.length,rootStreams:models,actualInertToolCalls:toolEntered,revision:result.revision,finalAnswers:1,external:outside}))
   owners.retire(owner,{known:true})
+  }
 }finally{owners?.close();await ctx.fiber.dispose();rmSync(temp,{recursive:true,force:true})}
