@@ -49,7 +49,7 @@ function advance(model,now,n=60){for(let i=0;i<n;i++){const v=model.view(now+=10
 function fixture(){
   const source=fs.readFileSync(path.join(__dirname,'test_pet_split.cjs'),'utf8')
     .split("test('idle only the existing summon;")[0];
-  assert(source.includes('function fixture()')&&!source.includes("test('idle only"));
+  assert(source.includes('function fixture(size={})')&&!source.includes("test('idle only"));
   return new Function('require','__dirname',source+'\nreturn fixture;')(require,__dirname)();
 }
 const text=el=>[el.textContent,...(el.children||[]).map(text)].join(' ');
