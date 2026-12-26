@@ -9,7 +9,15 @@ const clean=s=>typeof s==='string'&&s.length<=1600&&!/[\u0000-\u001f\u007f]/u.te
 function intent(text){
   if(!clean(text))return null
   let m,s=text.trim()
-  if((m=/^(?:请|帮我)?记住[：:]?\s*(.+)$/u.exec(s)))return {op:'remember',body:m[1].trim()}
+  if((m=/^(?:请|帮我)?记住([：:\s]*)(.*)$/u.exec(s))){
+    const explicit=/[：:]/u.test(m[1])
+    const body=(explicit?m[2]:m[2].replace(/[。！？!?]+$/u,'')).trim()
+    // Preserve the original Assistant distinction: an unlabelled question
+    // about remembering is not a command to save that question as a note.
+    if(!explicit&&(/[？?]/u.test(m[2])||['了','吗','么','了吗','了么','了没','了没有','了没有呢','没','没有','什么','了什么'].includes(body)))return null
+    if(!/[\p{L}\p{N}\p{S}]/u.test(body))return null
+    return {op:'remember',body}
+  }
   if((m=/^(?:请)?你还记得(.+?)吗[？?]?$/u.exec(s)))return {op:'find',query:m[1].trim(),reveal:true}
   if((m=/^(?:请|帮我)?查找(?:并显示)?[：:]\s*(.+)$/u.exec(s)))return {op:'find',query:m[1].trim(),reveal:true}
   if((m=/^(?:请|帮我)?把第\s*([1-9][0-9]{0,8})\s*条记忆改成[：:]\s*(.+)$/u.exec(s)))return {op:'correct',id:Number(m[1]),body:m[2].trim()}
