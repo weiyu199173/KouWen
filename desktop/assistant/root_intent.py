@@ -92,12 +92,17 @@ class RootIntent:
     history_omitted: bool = False
     observed_unknown_goal: str | None = field(default=None,repr=False)
     separate_backend: bool = field(default=False,repr=False)  # trusted local parser candidate, never wire authority
+    visual_state: str | None = None  # historical result vs current physical release, not an input grant
 
     def __post_init__(self):
         if (type(self.request_id) is not str or not _INPUT_ID.fullmatch(self.request_id)
                 or not _text(self.text) or type(self.history) is not tuple
                 or type(self.share_task) is not bool or type(self.public_web) is not bool or type(self.visual) is not bool or type(self.history_omitted) is not bool or type(self.separate_backend) is not bool):
             raise ValueError("invalid root input")
+        if self.visual_state is not None and (
+                type(self.visual_state) is not str or self.visual_state not in ("recoverable","blocked")
+                or self.visual is not (self.visual_state=="recoverable")):
+            raise ValueError("invalid historical physical capability state")
         if any(type(row) is not tuple or len(row) != 2
                or type(row[0]) is not str or row[0] not in ("user", "assistant") or not _text(row[1],limit=ROOT_PAYLOAD_BYTES)
                for row in self.history):
@@ -129,7 +134,8 @@ class RootIntent:
                         "history": [{"role": role, "text": body} for role, body in self.history],
                         **({"historyOmitted":True} if self.history_omitted else {}),
                         "task": task,
-                        **({"capabilities":{"publicWeb":self.public_web,"visual":self.visual}} if self.public_web or self.visual else {}),
+                        **({"capabilities":{"publicWeb":self.public_web,"visual":self.visual}} if self.public_web or self.visual or self.visual_state is not None else {}),
+                        **({"visualState":self.visual_state} if self.visual_state is not None else {}),
                         **({"schedule":{"nowUtc":self.schedule_clock[0],"timeZone":self.schedule_clock[1]}} if self.schedule_clock is not None else {})},
         }
 

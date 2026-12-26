@@ -70,6 +70,15 @@ class NativeDesktopCapability:
         return (not self._closed.is_set() and not self._retired and _yes(self._configured)
             and (self._release_guard.absent() if self._release_identity is None else self._release_guard.current(self._release_identity)))
 
+    def recovery_available(self):
+        # Only a fresh capability without inherited permission. The native
+        # per-login write-ahead release marker must be absent; known task
+        # release alone is not physical seat release.
+        with self._lock:
+            return (self.available() and self._release_identity is None
+                and self._worker is None and self._policy is None and not self._permission
+                and not self._inflight and self._drained.is_set() and self._release_guard.absent())
+
     def permission_active(self):
         # This is only the local grant's current state; never a model request or
         # a claim of known physical-user takeover / actual task completion.

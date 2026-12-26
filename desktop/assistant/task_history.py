@@ -13,6 +13,7 @@ import re
 import secrets
 import sqlite3
 import time
+import unicodedata
 
 from . import delegation, dsh_project
 from .team_observation import normalize_team, advances_team
@@ -254,6 +255,8 @@ def forget_in(db,project):
     db.execute("DELETE FROM observed_dsh_turn WHERE scope=?",(scope,))
     if _exists(db,"observed_capability_receipt"):
         db.execute("DELETE FROM observed_capability_receipt WHERE scope=?",(scope,))
+    if _exists(db,"observed_visual_retirement"):
+        db.execute("DELETE FROM observed_visual_retirement WHERE scope=?",(scope,))
 
 
 def forget(app,project):
@@ -406,6 +409,107 @@ def visual_fence(app,project):
     try:
         with delegation._db(app) as (db,_,__):return visual_fence_in(app,db,project)
     except (OSError,ValueError,sqlite3.Error):return False  # unknown read is not an empty slot
+
+
+
+@dataclass(frozen=True,slots=True,repr=False)
+class VisualRecovery:
+    """Exact retired native Task and immutable known-release evidence.
+    Candidate only: never a physical grant, a successful outcome, or a
+    permit to repeat the old task. Original receipt remains unknown.
+    """
+    task:delegation.Delegation
+    scope:str
+    epoch:str
+    receipts:tuple
+
+
+def _visual_goal_hash(value):
+    if type(value) is not str or not value.strip():return None
+    text=" ".join(unicodedata.normalize("NFKC",value).casefold().split()).strip(" 。！？!?.,，；;")
+    return hashlib.sha256(("kouwen-retired-visual-goal-v1:"+text).encode("utf-8")).hexdigest() if text else None
+
+
+def visual_recovery_candidate_in(app,db,path,identity,project):
+    fence=visual_fence_in(app,db,project)
+    if not fence:return None
+    row=delegation._row(db)
+    if not row or row[-1] not in (0,1,2):return None
+    task=delegation._from_row((*row[:-1],1),path,identity)
+    if (task is None or task.backend_only or (task.task_id,task.revision,task.project,task.project_stamp)!=fence
+            or delegation.host_life.valid(db,path,task.task_id)
+            or not _visual_goal_hash(task.goal) or not _visual_goal_hash(task.original_goal)):return None
+    scope=_scope(project);epoch=_epoch(db,scope)
+    if type(epoch) is not str or re.fullmatch(r"[0-9a-f]{32}",epoch) is None:return None
+    rows=tuple(db.execute("""SELECT request_id,status,evidence FROM observed_capability_receipt
+        WHERE scope=? AND epoch=? AND task_id=? AND revision=? AND kind='visual' ORDER BY request_id""",
+        (scope,epoch,task.task_id,task.revision)).fetchall())
+    if len(rows)!=1:return None  # original visual task has one evidence ticket
+    found=False
+    for request_id,status,encoded in rows:
+        if type(request_id) is not str or re.fullmatch(r"[0-9a-f]{24}",request_id) is None:return None
+        if status=="observing":return None
+        if status=="unknown":
+            found=True
+            evidence=json.loads(encoded)
+            if (type(evidence) is not dict or set(evidence)-{"cleanup_known","uncertain_input","permission_retained","readback_changed","model_done"}
+                    or any(type(v) is not bool for v in evidence.values())
+                    or evidence.get("cleanup_known") is not True
+                    or evidence.get("uncertain_input") is not False
+                    or evidence.get("permission_retained",False) is not False):return None
+        elif status not in ("completed","needs_user_verification","not_admitted","withdrawn","empty"):return None
+    return VisualRecovery(task,scope,epoch,rows) if found else None
+
+
+def visual_recovery_candidate(app,project):
+    try:
+        with delegation._db(app) as (db,path,identity):
+            return visual_recovery_candidate_in(app,db,path,identity,project)
+    except (OSError,ValueError,TypeError,sqlite3.Error):return None
+
+
+def _retired_visual_goal_in(db,project,goal,user_text):
+    goal_hashes={_visual_goal_hash(goal),_visual_goal_hash(user_text)}
+    if None in goal_hashes:return True
+    if not _exists(db,"observed_visual_retirement"):return False
+    scope=_scope(project)
+    return any(a in goal_hashes or b in goal_hashes for a,b in db.execute(
+        "SELECT goal_hash,original_hash FROM observed_visual_retirement WHERE scope=?",(scope,)))
+
+
+def retired_visual_goal(app,project,goal,user_text):
+    """Block exact normalized old goals, not a semantic retry classifier."""
+    try:
+        with delegation._db(app) as (db,_,__):return _retired_visual_goal_in(db,project,goal,user_text)
+    except (OSError,ValueError,TypeError,sqlite3.Error):return True
+
+
+def _record_visual_retirement(db,recovery,new_task):
+    # A minimal derived safety record in the same task archive; NOT raw
+    # goal text, a new authority or a new result. The old receipt is untouched.
+    db.execute("""CREATE TABLE IF NOT EXISTS observed_visual_retirement(
+        scope TEXT NOT NULL,epoch TEXT NOT NULL,task_id TEXT NOT NULL,revision INTEGER NOT NULL,
+        goal_hash TEXT NOT NULL,original_hash TEXT NOT NULL,successor_id TEXT NOT NULL,
+        PRIMARY KEY(scope,epoch,task_id,revision))""")
+    t=recovery.task
+    db.execute("INSERT INTO observed_visual_retirement VALUES(?,?,?,?,?,?,?)",
+        (recovery.scope,recovery.epoch,t.task_id,t.revision,_visual_goal_hash(t.goal),
+            _visual_goal_hash(t.original_goal),new_task.task_id))
+
+
+def recovered_visual_successor(app,task):
+    """Projection for the one real native successor authorization, not authority."""
+    if type(task) is not delegation.Delegation:return False
+    try:
+        with delegation._db(app) as (db,_,__):
+            if not delegation.current_in(app,db,task) or not _exists(db,"observed_visual_retirement"):return False
+            scope=_scope(task.project);epoch=_epoch(db,scope)
+            return db.execute("""SELECT 1 FROM observed_visual_retirement AS r
+                JOIN observed_capability_receipt AS c ON c.scope=r.scope AND c.epoch=r.epoch
+                    AND c.task_id=r.task_id AND c.revision=r.revision
+                WHERE r.scope=? AND r.epoch=? AND r.successor_id=? AND c.kind='visual' AND c.status='unknown'""",
+                (scope,epoch,task.task_id)).fetchone()==(1,)
+    except (OSError,ValueError,TypeError,sqlite3.Error):return False
 
 
 def unresolved_previous(app,project):

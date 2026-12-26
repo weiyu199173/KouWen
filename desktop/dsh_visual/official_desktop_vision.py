@@ -234,6 +234,16 @@ def _confirm_full_desktop_on_main(app,task,current):
             '原图不在本机长期保存，不使用 Files。请不要在授权桌面上显示未受遮挡的私人或密码内容。\n\n'
             '本次权限可持续使用，随时通过叩问停止或系统撤回。请随后确认桌面保护提示和系统的屏幕、键鼠授权。'))
         label.set_line_wrap(True);label.set_max_width_chars(66);label.set_xalign(0);box.pack_start(label,True,True,0)
+        # Only the exact new locally selected goal is displayed. The old
+        # result remains unknown; a single native confirmation is enough
+        # for this fresh scope, never a grant to replay that old command.
+        from desktop.assistant import task_history
+        recovery=task_history.recovered_visual_successor(app,task)
+        goal=Gtk.Label(label="本次目标："+task.goal+("\n前次操作结果仍未知；本次只授权新的目标，不会自动重放旧操作。" if recovery else ""))
+        goal.set_line_wrap(True);goal.set_max_width_chars(66);goal.set_xalign(0);goal.set_selectable(True)
+        scroll=Gtk.ScrolledWindow();scroll.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC)
+        scroll.set_min_content_height(64);scroll.set_max_content_height(170);scroll.set_propagate_natural_height(True)
+        scroll.add(goal);box.pack_start(scroll,True,True,4)
         checkbox=Gtk.CheckButton(label='我明确同意这个桌面范围、视觉收件方与本机键鼠操作');box.pack_start(checkbox,False,False,0)
         dlg.set_default_response(Gtk.ResponseType.CANCEL);dlg.set_keep_above(True)
         def update():
@@ -274,6 +284,10 @@ class OfficialNativeDesktopCapability:
         self.native=build_native_full_desktop(app,executable=executable,sha256=sha256,ask_factory=ask_factory,
             review_action=review_action,confirm_once=confirm_once,show_policy_code=show_code,configured=lambda:link.available() and self._owner_current() is True,excluded=excluded)
     def available(self):return self.native is not None and self.native.available()
+    def recovery_available(self):
+        if not self._guard.acquire(blocking=False):return False
+        try:return self._active is None and self.native is not None and self.native.recovery_available()
+        finally:self._guard.release()
     def uses_official(self):return True
     def permission_state(self):return self.native.permission_state() if self.native is not None else {'permission_active':False,'operation_active':False,'stop_pending':False}
     def close(self):

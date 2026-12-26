@@ -49,6 +49,7 @@ class _RootTurn:
     previous:object
     voice:object
     explicit_new:bool
+    visual_recovery:object|None=None
 
 
 @dataclass(frozen=True,slots=True,repr=False)
@@ -143,9 +144,25 @@ class IndependentRootOwner:
     def _physical_fence(self):
         return task_history.visual_fence(self.profile,self.project)
 
+    def _visual_selection(self,fence):
+        # A configured computer capability and an old unknown result are
+        # different facts. Only an exact released old receipt plus a fresh
+        # local native seat can be a recovery proposal candidate.
+        if self.visual is None:return False,None,None
+        try:
+            if fence is None:return self.visual.available() is True,None,None
+            release=getattr(self.visual,"recovery_available",None)
+            if type(fence) is tuple and callable(release) and release() is True:
+                candidate=task_history.visual_recovery_candidate(self.profile,self.project)
+                if candidate is not None and (candidate.task.task_id,candidate.task.revision,
+                        candidate.task.project,candidate.task.project_stamp)==fence:
+                    return True,"recoverable",candidate
+        except Exception:pass
+        return False,"blocked",None
+
     def _available_capability(self,kind):
         try:return ((self.web is not None and self.web.web_available() is True) if kind=="web" else
-                    (self._physical_fence() is None and self.visual is not None and self.visual.available() is True))
+                    self._visual_selection(self._physical_fence())[0])
         except Exception:return False
 
     def desktop_permission_state(self):
@@ -252,10 +269,11 @@ class IndependentRootOwner:
                     # A truthful historical observation, never a current
                     # Delegation object or permission to continue/redo it.
                     unknown_goal=previous.goal
+            visual,visual_state,recovery=self._visual_selection(physical_fence)
             intent=RootIntent(turn.id,text,history=rows,task=selected,task_state=state,share_task=selected is not None,
-                public_web=self._available_capability("web"),visual=self._available_capability("visual"),
+                public_web=self._available_capability("web"),visual=visual,visual_state=visual_state,
                 schedule_clock=self.schedule.clock() if self.schedule is not None else None,history_omitted=history_omitted,observed_unknown_goal=unknown_goal,separate_backend=physical_fence is not None)
-            job=_RootTurn(intent,turn,self.profile,epoch,stamp,previous,voice,explicit_new)
+            job=_RootTurn(intent,turn,self.profile,epoch,stamp,previous,voice,explicit_new,recovery)
         except (ValueError,OSError,sqlite3.Error,TypeError):return False
         if not self._epoch_current(job):return False
         self.readonly_work=None
@@ -364,13 +382,30 @@ class IndependentRootOwner:
         fence=self._physical_fence()
         if fence is False:return None
         detached=kind=="web" and (fence is not None or self._unknown_previous(job.previous))
-        if kind=="visual" and fence is not None:self._root_diagnostic="previous_effect_unknown";return None
+        recovery=None
+        if kind=="visual" and fence is not None:
+            # Never treat a newer model proposal as permission to clear an
+            # unknown old effect. Only the exact pre-model receipt and fresh
+            # physical-seat witness can be checked again in the SQLite CAS.
+            available,visual_state,candidate=self._visual_selection(fence)
+            if (not available or visual_state!="recoverable" or job.visual_recovery is None
+                    or candidate!=job.visual_recovery):
+                self._root_diagnostic="visual_recovery_changed";return None
+            recovery=candidate
+        elif kind=="visual" and job.visual_recovery is not None:
+            self._root_diagnostic="visual_recovery_changed";return None
         if not self._current_locked(job):self._root_diagnostic="current_changed";return None
-        if not self._available_capability(kind):self._root_diagnostic="capability_unavailable";return None
-        if not detached and (h._dsh_unknown_stop is not None or job.previous is not None and not self._known_previous(job.previous)):
+        if recovery is None and not self._available_capability(kind):self._root_diagnostic="capability_unavailable";return None
+        old_visual=(recovery is not None and job.previous is not None and job.previous==recovery.task and self._unknown_previous(job.previous))
+        if not detached and (h._dsh_unknown_stop is not None or job.previous is not None and not old_visual and not self._known_previous(job.previous)):
             self._root_diagnostic="previous_effect_unknown";return None
         goal=proposal.query if kind=="web" else proposal.goal
         if type(goal) is not str or not goal.strip() or len(goal)>2000:return None
+        if kind=="visual" and task_history.retired_visual_goal(self.profile,self.project,goal,job.intent.text):
+            self._root_diagnostic="visual_replay_denied";return None
+        if recovery is not None and (goal.strip() in (recovery.task.goal.strip(),recovery.task.original_goal.strip())
+                or job.intent.text.strip() in (recovery.task.goal.strip(),recovery.task.original_goal.strip())):
+            self._root_diagnostic="visual_replay_denied";return None
         if job.voice is not None and not job.voice.claim():return None
         if detached:
             # Read-only public work is independently authorized; preserve the
@@ -387,9 +422,20 @@ class IndependentRootOwner:
                 return self.readonly_work
             except (OSError,ValueError,sqlite3.Error):self._root_diagnostic="readonly_receipt_denied";return None
         try:
-            task=delegation.start(self.profile,self.project,goal,source="voice" if job.voice is not None else "text",
-                expected_stamp=job.stamp,expected_predecessor=job.previous,expected_chat_epoch=job.epoch,can_tick=self._liveness)
-        except (OSError,ValueError,sqlite3.Error):self._root_diagnostic="local_task_cas_denied";return None
+            source="voice" if job.voice is not None else "text"
+            if recovery is None:
+                task=delegation.start(self.profile,self.project,goal,source=source,
+                    expected_stamp=job.stamp,expected_predecessor=job.previous,expected_chat_epoch=job.epoch,can_tick=self._liveness)
+            else:
+                task=delegation.start_recovered_visual(self.profile,self.project,goal,source=source,
+                    expected_stamp=job.stamp,expected_chat_epoch=job.epoch,recovery=recovery,
+                    release_current=self.visual.recovery_available,can_tick=self._liveness,user_text=job.intent.text)
+                # Only the new exact transaction has retired the old selected
+                # execution slot. Its immutable historical receipt is NOT
+                # changed or claimed successful.
+                self._historical_unknown=None
+        except (OSError,ValueError,sqlite3.Error):
+            self._root_diagnostic="visual_recovery_changed" if recovery is not None else "local_task_cas_denied";return None
         ticket=task_history.begin_capability(self.profile,task,kind,job.turn.id)
         if h._dsh_task is not None:
             old=h._dsh_task
@@ -553,7 +599,9 @@ class IndependentRootOwner:
         if kind is None and unknown and job.intent.separate_backend and self._root_diagnostic=="model_invalid_proposal":
             return "先前电脑操作的结果尚待核对；本轮任务提议格式未通过核对，没有执行任何新操作。普通交流仍可继续。"
         if kind=="visual":
-            if unknown:return "前一项操作的结果尚待核对；我没有执行新的电脑操作。普通交流仍可继续。"
+            if self._root_diagnostic=="visual_replay_denied":return "这与先前结果未知的电脑操作相同。请先核对旧结果，我不会自动重放。"
+            if self._root_diagnostic=="visual_recovery_changed":return "旧操作结果仍未知；本次物理释放或新权限核对未通过，没有执行新的电脑操作。"
+            if unknown and job.intent.visual_state!="recoverable":return "前一项操作的结果尚待核对；电脑操作能力已配置，但没有执行新的电脑操作。普通交流仍可继续。"
             if not self._available_capability("visual"):return "当前电脑操作能力尚不可用，没有读取屏幕或操作电脑。"
         elif kind in ("delegate","continue","independent") and unknown:
             return "前一项工作结果仍待核对，没有重新派发；你可以继续普通交流或查询状态。"

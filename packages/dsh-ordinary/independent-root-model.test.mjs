@@ -130,3 +130,21 @@ test('actual official failure code maps to fixed no-content status; single full 
  assert.deepEqual(await y.adapter.run(y.owner,y.input,y.ac.signal),{kind:'root-model-text',status:'provider_configuration'})
  assert.equal(y.calls.length,0)
 })
+
+test('historical unknown distinguishes fresh independent desktop candidate from blocked physical release',async()=>{
+ for(const state of ['recoverable','blocked']){
+   const p=state==='recoverable'?{kind:'visual',goal:'fictional distinct desktop operation'}:
+     {kind:'clarify',message:'fictional prior release must be established'};
+   const f=fixture({chunks:async function*(){yield {type:'text-delta',index:0,text:JSON.stringify(p)};yield {type:'finish',reason:{kind:'stop'}}}})
+   f.input.payload.task={goal:'fictional old desktop operation',state:'unknown'}
+   f.input.payload.capabilities={publicWeb:true,visual:state==='recoverable'}
+   f.input.payload.visualState=state
+   const r=await f.adapter.run(f.owner,f.input,f.ac.signal);
+   assert.deepEqual(JSON.parse(r.text),p);assert.equal(f.calls.length,1);assert.deepEqual(f.calls[0].tools,[])
+   assert.match(f.calls[0].system,state==='recoverable'?/physical input\/permission was released.*fresh native scope is a candidate/:/blocked, not absent/)
+   assert.match(f.calls[0].system,/do not.*(?:reroute|repeat)/i)
+ }
+ const malformed=fixture();malformed.input.payload.capabilities={publicWeb:false,visual:true};malformed.input.payload.visualState='blocked'
+ assert.equal((await malformed.adapter.run(malformed.owner,malformed.input,malformed.ac.signal)).status,'not_admitted')
+ assert.equal(malformed.calls.length,0);
+})
