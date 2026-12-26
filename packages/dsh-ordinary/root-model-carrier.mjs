@@ -58,6 +58,12 @@ export function ordinaryExecutionCandidate(requestId,payload,p){
     kind=p.kind==='continue_parallel'?'continue':'revise'
   return kind?Object.freeze({requestId,inputHash:sha(payload.text),goalHash:sha(p.goal),kind}):null
 }
+// Both hashes are already bound to the actual matching execution
+// candidate; original native receives the actual user's literal.
+export function currentDesktopControlLiteral(payload,control){
+ return payload?.task?.state==='active'&&typeof payload.task.goal==='string'&&
+  (sha(payload.task.goal)===control.goalHash||sha(payload.task.goal)===control.inputHash)&&payload.capabilities?.visual===true
+}
 export function bindExistingDesktopControl(v,c){
   if(!v||!validControl(c)||v.lane==='selected'||v.requestId!==c.rootRequestId||
      v.inputHash!==c.inputHash||v.goalHash!==c.goalHash||
@@ -160,8 +166,7 @@ export function startIndependentRootModelCarrier(ctx,{root,secret,ownerCurrent,w
       // The model sees the original normal RootIntent user/task context,
       // not task IDs, hashes or an additional execution permission.
       const control=g.visualControl
-      const controlCurrent=!control?payload.activeVisual!==true:(a.controlBound&&payload?.task?.state==='active'&&typeof payload.task.goal==='string'&&
-        sha(payload.task.goal)===control.goalHash&&payload.capabilities?.visual===true&&
+      const controlCurrent=!control?payload.activeVisual!==true:(a.controlBound&&currentDesktopControlLiteral(payload,control)&&
         desktopExecutions.get(control.rootRequestId)===a.controlCandidate)
       const r=controlCurrent?await model.run(owner,a.input,c.signal):{status:'not_admitted'}
       if(!live(a))return

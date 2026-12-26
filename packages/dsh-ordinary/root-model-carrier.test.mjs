@@ -81,3 +81,16 @@ test('complete legacy long replies/questions stay in text and require explicit u
  assert.equal(spokenCandidate(id,{...ordinary,detailedSpeech:true},detailed).kind,'detailed_reply')
  assert.equal(spokenCandidate(id,{voiceReply:false,detailedSpeech:true},detailed),null)
 })
+
+test('original active native literal and derived routing proof remain exact, never unrelated text',async()=>{
+ const {currentDesktopControlLiteral}=await import('./root-model-carrier.mjs')
+ const {createHash}=await import('node:crypto')
+ const hash=x=>createHash('sha256').update(x).digest('hex')
+ const literal='fictional actual user words',route='fictional derived routing text'
+ const c={inputHash:hash(literal),goalHash:hash(route)}
+ const payload=goal=>({task:{goal,state:'active'},capabilities:{visual:true}})
+ assert.equal(currentDesktopControlLiteral(payload(literal),c),true)
+ assert.equal(currentDesktopControlLiteral(payload(route),c),true)
+ assert.equal(currentDesktopControlLiteral(payload('unrelated fictional words'),c),false)
+ assert.equal(currentDesktopControlLiteral({...payload(literal),capabilities:{visual:false}},c),false)
+})

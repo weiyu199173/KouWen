@@ -128,6 +128,7 @@ class RootIntent:
     history_omitted: bool = False
     observed_unknown_goal: str | None = field(default=None,repr=False)
     separate_backend: bool = field(default=False,repr=False)  # trusted local parser candidate, never wire authority
+    official_projection: bool = field(default=False,repr=False)  # actual official DSH Session readiness only
     visual_state: str | None = None  # historical result vs current physical release, not an input grant
     visual_control: tuple | None = field(default=None,repr=False)  # signed private carrier only; never model payload
     previous_visual: tuple | None = field(default=None,repr=False)  # historical goal/status only, no Task or effect grant
@@ -140,7 +141,7 @@ class RootIntent:
     def __post_init__(self):
         if (type(self.request_id) is not str or not _INPUT_ID.fullmatch(self.request_id)
                 or not _text(self.text) or type(self.history) is not tuple
-                or type(self.voice_partial) is not bool or type(self.share_task) is not bool or type(self.public_web) is not bool or type(self.visual) is not bool or type(self.app_launch_available) is not bool or type(self.observe_only_available) is not bool or self.observe_only_available and not self.visual or type(self.voice_reply) is not bool or self.app_launch_available and not self.visual or type(self.history_omitted) is not bool or type(self.separate_backend) is not bool):
+                or type(self.voice_partial) is not bool or type(self.share_task) is not bool or type(self.public_web) is not bool or type(self.visual) is not bool or type(self.app_launch_available) is not bool or type(self.observe_only_available) is not bool or self.observe_only_available and not self.visual or type(self.voice_reply) is not bool or self.app_launch_available and not self.visual or type(self.history_omitted) is not bool or type(self.separate_backend) is not bool or type(self.official_projection) is not bool):
             raise ValueError("invalid root input")
         if (type(self.parallel_tasks) is not tuple or any(type(x) is not tuple or len(x)!=3 or
               type(x[0]) is not str or re.fullmatch(r"p[1-9][0-9]*",x[0]) is None or
@@ -170,7 +171,8 @@ class RootIntent:
                     or c[0]==self.request_id or any(type(v) is not str or not re.fullmatch(r"[0-9a-f]{64}",v) for v in c[1:3])
                     or type(self.task) is not Delegation or not self.share_task or self.task_state!="active" or not self.visual
                     or self.task.backend_only or c[3]!=self.task.task_id or type(c[4]) is not int or c[4]!=self.task.revision
-                    or c[2]!=hashlib.sha256(self.task.goal.encode()).hexdigest()):
+                    or c[2]!=hashlib.sha256(self.task.goal.encode()).hexdigest() and not (
+                        getattr(self.task,"native_only",False) and c[1]==hashlib.sha256(self.task.goal.encode()).hexdigest())):
                 raise ValueError("invalid private current visual control witness")
         if any(type(row) is not tuple or len(row) != 2
                or type(row[0]) is not str or row[0] not in ("user", "assistant") or not _text(row[1],limit=ROOT_PAYLOAD_BYTES)
@@ -261,7 +263,7 @@ class RootIntent:
             # An unknown visual context never supplies old task authority.
             # Only a separate proposed independent objective may proceed to
             # Host authorization and the exact private backend fence check.
-            if not (kind=="independent" and (self.parallel_tasks or self.separate_backend and self.observed_unknown_goal is not None)):return None,"proposal_task_context"
+            if not (kind=="independent" and (self.official_projection or self.parallel_tasks or self.separate_backend and self.observed_unknown_goal is not None)):return None,"proposal_task_context"
         if kind in ("continue","revise") and self.previous_is_visual:
             # An old native visual result is never a selected DSH continuation.
             # A new visual is independently scoped by the actual Host.

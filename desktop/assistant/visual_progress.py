@@ -387,8 +387,14 @@ def _begin(app, *, dsh, task=None):
                 nonlocal until
                 from . import host_life
                 started = time.monotonic_ns()
-                if not within() or not host_life.challenge(app, task, final=True):
-                    return False
+                if not within():return False
+                # The original physical-only binding has no business Host
+                # row or dsh_host_life entry. Demand a fresh response from the
+                # exact current actual Root/Freefall native owner instead.
+                # Keep all existing final native time and profile fences.
+                confirmed=(delegation.confirm_native_session(app,task,final=True)
+                           if task.native_only is True else host_life.challenge(app,task,final=True))
+                if not confirmed:return False
                 # Scheduling or a slow last foreground sample must not turn
                 # a positive short response into a reusable dispatch window.
                 until = min(until, started + int(host_life.FINAL_SECONDS * 1e9),

@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import sqlite3
+import threading
 from pathlib import Path
 
 from . import dsh_project, host_life
@@ -32,6 +33,123 @@ class Delegation:
     original_source: str
     project_stamp: str | None = field(repr=False)
     backend_only: bool = False  # exact ordinary DSH text lane; never native authority
+    # Compatibility shape for the original worker/receipt protocol. This is
+    # ONLY an in-memory physical binding, not a foreground business task.
+    native_only: bool = False
+    _native_owner: object = field(default=None,repr=False,compare=False)
+
+
+class _NativeSessionOwner:
+    """Exact same-process native actor authority; never persisted as a task.
+
+    A fresh accepted original Root/Freefall scope supplies current and fresh
+    Host confirmation. The opaque id is solely the actual native Bind and
+    existing input receipt epoch, never the original Brain business task id.
+    """
+    def __init__(self,app,epoch,current,confirm):
+        self.app=app;self.epoch=epoch;self.current=current;self.confirm=confirm
+        self.task=None;self.revoked=threading.Event();self.closed=threading.Event()
+
+
+_native_lock=threading.RLock()
+
+
+def _own_native(app,task):
+    owner=getattr(task,"_native_owner",None)
+    return (owner if type(task) is Delegation and task.native_only is True and task.backend_only is False
+        and type(owner) is _NativeSessionOwner and owner.app is app and owner.task is task
+        and getattr(app,"_native_session_owner",None) is owner and not owner.closed.is_set() else None)
+
+
+def _native_profile_in(app,db,task,owner):
+    path,identity=_scope(app)
+    main=next((row[2] for row in db.execute("PRAGMA database_list") if row[1]=="main"),"")
+    return (main and Path(main).resolve()==path.resolve() and (path,identity)==(task.profile_path,task.profile_identity)
+        and _project_stamp(db,task.project)==task.project_stamp
+        and db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()==(owner.epoch,))
+
+
+def _native_current_in(app,db,task):
+    try:
+        owner=_own_native(app,task)
+        return bool(owner is not None and not owner.revoked.is_set() and not _marked(task)
+            and _native_profile_in(app,db,task,owner) and owner.current() is True
+            and _own_native(app,task) is owner and not owner.revoked.is_set() and not _marked(task)
+            and _scope(app)==(task.profile_path,task.profile_identity))
+    except Exception:return False
+
+
+def start_native_session(app,project,text,*,source,expected_stamp,expected_chat_epoch,owner_current,owner_confirm):
+    """Bind one actual native active segment, not an original business task.
+
+    No old foreground row is consulted, created, replaced or revoked. Root
+    still supplies the actual accepted original scope, and native worker
+    admission, Portal, source/review, effect journal and Stop remain separate.
+    """
+    if project is not None:dsh_project.validate(project)
+    if (type(text) is not str or not text.strip() or "\x00" in text or type(source) is not str or source not in _SOURCES
+            or type(expected_chat_epoch) is not int or not callable(owner_current) or not callable(owner_confirm)):
+        raise ValueError("actual native scope and owner required")
+    with _db(app) as (db,path,identity):
+        if (_project_stamp(db,project)!=expected_stamp or db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()!=(expected_chat_epoch,)
+                or owner_current() is not True):raise ValueError("native owner or profile changed")
+    owner=_NativeSessionOwner(app,expected_chat_epoch,owner_current,owner_confirm)
+    task=Delegation(secrets.token_hex(16),1,project,text,source,path,identity,text,source,expected_stamp,native_only=True,_native_owner=owner)
+    owner.task=task
+    with _native_lock:
+        if getattr(app,"_native_session_owner",None) is not None:
+            raise ValueError("previous native segment not retired")
+        app._native_session_owner=owner
+    try:
+        if not current(app,task):raise ValueError("native owner changed")
+        return task
+    except BaseException:
+        retire_native_session(app,task);raise
+
+
+def confirm_native_session(app,task,*,final=False):
+    # A fresh actual owner response after native readiness, never a cached
+    # previous grant/receipt. Caller preserves existing short write aperture.
+    if type(final) is not bool:return False
+    try:
+        owner=_own_native(app,task)
+        return bool(owner is not None and not owner.revoked.is_set() and current(app,task)
+            and owner.confirm() is True and _own_native(app,task) is owner and current(app,task))
+    except Exception:return False
+
+
+def native_revoked_in(app,db,task):
+    """Exact local Stop only: NOT a physical release or task result."""
+    try:
+        owner=_own_native(app,task)
+        return bool(owner is not None and owner.revoked.is_set() and _native_profile_in(app,db,task,owner))
+    except (OSError,ValueError,TypeError,sqlite3.Error):return False
+
+
+def retire_native_session(app,task):
+    """Actor's actual terminal path retires its in-memory binding only.
+
+    This does not clear an input hold, claim OS release or authorize any
+    subsequent input. The existing physical marker/worker closure still
+    governs whether a later real operation may use the native grant.
+    """
+    with _native_lock:
+        owner=_own_native(app,task)
+        if owner is None:return False
+        owner.revoked.set();owner.closed.set()
+        if getattr(app,"_native_session_owner",None) is owner:app._native_session_owner=None
+        return True
+
+
+def _revoke_native(app,task):
+    with _native_lock:
+        owner=_own_native(app,task)
+        if owner is None:return False
+        owner.revoked.set()  # immediate even if profile/disk unavailable
+    try:
+        _latch(app,task,"stop")
+        return True
+    except (OSError,ValueError,sqlite3.Error):return False
 
 
 def _scope(app):
@@ -60,6 +178,9 @@ def _marked(task, kind=None):
     # Treat symlinks and unknown file state as vetoes, never as authority.
     if kind is None:
         return _marked(task, "stop") or _marked(task, "pause")
+    if kind=="stop" and type(task) is Delegation and task.native_only is True:
+        owner=task._native_owner
+        if type(owner) is _NativeSessionOwner and owner.task is task and owner.revoked.is_set():return True
     try:
         _marker(task, kind).lstat()
         return True
@@ -101,7 +222,7 @@ def _validate(project, goal, source):
 
 
 @contextmanager
-def _db(app, *, write=False, projection=False):
+def _db(app, *, write=False, projection=False,create_foreground=True):
     path, identity = _scope(app)
     mode = "rw" if write else "ro"
     # Only the private status poll may wait briefly for a committing writer.
@@ -112,7 +233,8 @@ def _db(app, *, write=False, projection=False):
             # Keep the UI/local stop path bounded; failure is not a successful revoke.
             db.execute("PRAGMA secure_delete=ON")
             db.execute("BEGIN IMMEDIATE")
-            db.execute("""CREATE TABLE IF NOT EXISTS dsh_delegation(
+            if create_foreground:
+                db.execute("""CREATE TABLE IF NOT EXISTS dsh_delegation(
                 slot INTEGER PRIMARY KEY CHECK(slot=1), task_id TEXT NOT NULL,
                 revision INTEGER NOT NULL, project TEXT, goal TEXT NOT NULL,
                 source TEXT NOT NULL, original_goal TEXT NOT NULL,
@@ -228,6 +350,8 @@ def latest(app, project):
 
 def current_in(app, db, task):
     """Exact authority check in a caller-owned local read/write transaction."""
+    if type(task) is Delegation and task.native_only is True:
+        return _native_current_in(app,db,task)
     if not isinstance(task, Delegation) or task.backend_only is not False:
         return False  # a backend-only row can never grant native/visual authority
     try:
@@ -246,6 +370,7 @@ def current_in(app, db, task):
 
 def state(app, task):
     """Projection only. Paused by latch even if the SQLite writer is busy."""
+    if type(task) is Delegation and task.native_only is True:return "active" if current(app,task) else None
     if not isinstance(task, Delegation):
         return None
     try:
@@ -261,6 +386,9 @@ def state(app, task):
 
 def stop_pending(app, task):
     """Local veto exists but the exact durable row has not yet been retired."""
+    if type(task) is Delegation and task.native_only is True:
+        owner=_own_native(app,task)
+        return owner is not None and owner.revoked.is_set()
     if not isinstance(task, Delegation):
         return False
     try:
@@ -274,6 +402,8 @@ def current(app, task):
     if not isinstance(task, Delegation) or task.backend_only is not False:
         return False
     try:
+        if task.native_only is True:
+            with _db(app) as (db,_,__):return _native_current_in(app,db,task)
         return latest(app, task.project) == task
     except (OSError, ValueError, sqlite3.Error):
         return False
@@ -281,6 +411,7 @@ def current(app, task):
 
 def responsive(app, task):
     """Fresh response by the owner of this exact still-selected task version."""
+    if type(task) is Delegation and task.native_only is True:return confirm_native_session(app,task)
     return current(app, task) and host_life.challenge(app, task) and current(app, task)
 
 
@@ -292,6 +423,7 @@ def allow_followup(app, task, *, expected_chat_epoch=_UNSET):
     to change the stored visual goal or to operate the desktop.
     """
     from . import visual_progress
+    if type(task) is Delegation and task.native_only is True:return False
     try:
         with _db(app) as (db, _, __):
             return (current_in(app, db, task) and not visual_progress.claimed_in(db, task) and not _marked(task)
@@ -302,7 +434,7 @@ def allow_followup(app, task, *, expected_chat_epoch=_UNSET):
 
 def revise(app, task, text, *, source="text"):
     """Compare-and-set; a stale correction can never revive a retired task."""
-    if not isinstance(task, Delegation) or task.backend_only is not False:
+    if not isinstance(task, Delegation) or task.backend_only is not False or task.native_only is not False:
         raise ValueError("missing foreground delegation")
     _validate(task.project, text, source)
     # A valid correction is a veto even if a driver holds the write lock.
@@ -330,7 +462,7 @@ def revise(app, task, text, *, source="text"):
 
 def pause(app, task):
     """Speech onset retires execution immediately; only a confirmed correction can resume."""
-    if not isinstance(task, Delegation):
+    if not isinstance(task, Delegation) or task.native_only is True:
         return False
     try:
         _latch(app, task, "pause")  # independent of the SQLite writer / in-flight driver
@@ -345,6 +477,8 @@ def pause(app, task):
 
 def close_owned(app, task):
     """Revoke only the witness created here, never a replacement Host's generation."""
+    if type(task) is Delegation and task.native_only is True:
+        retire_native_session(app,task);return
     backend=isinstance(task,Delegation) and task.backend_only is True
     creators=getattr(app,"_dsh_backend_creators",{}) if backend else {}
     local=creators.get(task.task_id) if backend else None
@@ -358,6 +492,7 @@ def close_owned(app, task):
 
 def revoke(app, task):
     """Retire the exact delegation. No success report for a busy or replaced profile."""
+    if type(task) is Delegation and task.native_only is True:return _revoke_native(app,task)
     if not isinstance(task, Delegation):
         return False
     # A project switch, current text-reply withdrawal, explicit new goal,
@@ -395,6 +530,7 @@ def retire_physical_unknown(app,task):
     Does not establish physical release or say the previous operation stopped.
     """
     if not isinstance(task,Delegation) or task.backend_only is not False:return False
+    if task.native_only is True:return _revoke_native(app,task)
     try:
         _latch(app,task,"stop")
         close_owned(app,task)
@@ -507,7 +643,7 @@ def start_backend(app,project,text,*,source,expected_stamp,physical_fence,expect
 
 
 def text_current_in(app,db,task):
-    if not isinstance(task,Delegation):return False
+    if not isinstance(task,Delegation) or task.native_only is True:return False
     if task.backend_only is False:return current_in(app,db,task)
     if task.backend_only is not True:return False
     try:
@@ -522,7 +658,7 @@ def text_current_in(app,db,task):
 
 
 def text_current(app,task):
-    if not isinstance(task,Delegation):return False
+    if not isinstance(task,Delegation) or task.native_only is True:return False
     if task.backend_only is False:return current(app,task)
     try:
         with _db(app) as (db,_,__):return text_current_in(app,db,task)
@@ -530,13 +666,13 @@ def text_current(app,task):
 
 
 def text_state(app,task):
-    if not isinstance(task,Delegation):return None
+    if not isinstance(task,Delegation) or task.native_only is True:return None
     if task.backend_only is False:return state(app,task)
     return "active" if text_current(app,task) else None
 
 
 def text_stop_pending(app,task):
-    if not isinstance(task,Delegation):return False
+    if not isinstance(task,Delegation) or task.native_only is True:return False
     if task.backend_only is False:return stop_pending(app,task)
     try:
         with _db(app) as (db,path,identity):
@@ -545,7 +681,7 @@ def text_stop_pending(app,task):
 
 
 def text_allow_followup(app,task,*,expected_chat_epoch=_UNSET):
-    if not isinstance(task,Delegation):return False
+    if not isinstance(task,Delegation) or task.native_only is True:return False
     if task.backend_only is False:return allow_followup(app,task,expected_chat_epoch=expected_chat_epoch)
     try:
         with _db(app) as (db,_,__):
@@ -558,7 +694,7 @@ def revise_active_text(app,task,text,*,source,expected_stamp,expected_chat_epoch
     Veto the old version before SQLite; no new operation or retry if CAS fails.
     Backend-only text never gains the original physical slot's authority.
     """
-    if not isinstance(task,Delegation):raise ValueError("missing ordinary delegation")
+    if not isinstance(task,Delegation) or task.native_only is True:raise ValueError("missing ordinary delegation")
     _validate(task.project,text,source)
     if not text_current(app,task):raise ValueError("ordinary delegation retired")
     _latch(app,task,"pause")

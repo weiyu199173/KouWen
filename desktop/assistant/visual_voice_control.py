@@ -64,19 +64,24 @@ def interpret_visual_voice(host,owner,w,receipt):
                 epoch=db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()[0]
                 stamp=delegation._project_stamp(db,owner.project)
             if (epoch!=w.job.epoch or stamp!=w.job.stamp):return None
-            if w.proposal.origin is not w.job.intent or w.proposal.kind!="visual" or w.proposal.goal!=w.task.goal:return None
+            if w.proposal.origin is not w.job.intent or w.proposal.kind!="visual" or (w.job.intent.text if getattr(w.task,"native_only",False) else w.proposal.goal)!=w.task.goal:return None
             # Private local witness of the exact existing original visual
             # proposal. A new control recognition must not retire it or mint
             # a replacement execution. It never enters the model payload.
-            visual_control=(w.job.intent.request_id,hashlib.sha256(w.job.intent.text.encode()).hexdigest(),
-                hashlib.sha256(w.task.goal.encode()).hexdigest(),w.task.task_id,w.task.revision)
+            # A directly recognized actual original instant never needed
+            # a Root model execution claim. Its original lease is already
+            # independent of the Root cognition registry.
+            visual_control=(None if w.proposal.original_direct is not None else
+                (w.job.intent.request_id,hashlib.sha256(w.job.intent.text.encode()).hexdigest(),
+                 hashlib.sha256(w.proposal.goal.encode()).hexdigest(),w.task.task_id,w.task.revision))
             app_launch=False
             try:app_launch=owner.visual.app_launch_available() is True
             except Exception:pass
             intent=RootIntent(secrets.token_hex(12),receipt.text,task=w.task,task_state="active",
                 share_task=True,visual=True,visual_control=visual_control,voice_reply=True,
                 app_launch_available=app_launch,observe_only_available=owner._observation_only_supported(),
-                parallel_tasks=owner.parallel.snapshot() if owner.parallel.available() else ())
+                parallel_tasks=owner.parallel.snapshot() if owner.parallel.available() else (),
+                official_projection=owner.parallel.official_projection_available())
         except (ValueError,TypeError,OSError,sqlite3.Error):return None
     def current():
         with host.lock:return _same_locked(host,owner,w,receipt)
@@ -172,19 +177,19 @@ def publish_visual_voice_replacement_locked(host,replacement,receipt):
             or not owner._owner_current() or not receipt.current()
             or a.proposal.origin is not a.intent or a.proposal.kind!="visual"
             or old.status=="running" or not old.released or old.revoked
-            or old.terminal_dialogue_epoch!=a.epoch+1 or owner._previous() is not old.task
+            or old.terminal_dialogue_epoch!=a.epoch+1 or not getattr(old.task,"native_only",False) and owner._previous() is not old.task
             or owner._last_voice is not None and _order(receipt)<=owner._last_voice):return False
     try:
         with delegation._db(owner.profile) as (db,_,__):
             if (db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()!=(old.terminal_dialogue_epoch,)
                     or delegation._project_stamp(db,owner.project)!=a.stamp):return False
-        fence=owner._physical_fence()
+        fence=None if getattr(old.task,"native_only",False) else owner._physical_fence()
         yes,_,recovery=owner._visual_selection(fence)
         if yes is not True:return False
         from .independent_root import _RootTurn
         from desktop.host import _LocalReply
         job=_RootTurn(a.intent,_LocalReply(id=a.intent.request_id),owner.profile,old.terminal_dialogue_epoch,
-            a.stamp,old.task,receipt,True,visual_recovery=recovery,visual_replacement_of=old)
+            a.stamp,owner._previous() if getattr(old.task,"native_only",False) else old.task,receipt,True,visual_recovery=recovery,visual_replacement_of=old)
         owner.active=job;host._local_reply=job.turn;owner._stop_clarification_locked();owner._last_reply=None
         owner._last_root_input_id=job.turn.id;owner._spoken_work_facts.clear()
         work=owner._begin_work_locked(job,a.proposal)

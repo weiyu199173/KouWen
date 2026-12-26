@@ -446,7 +446,7 @@ def bind_visual_retained(app,task,lease_id):
     """
     if type(task) is not delegation.Delegation or type(lease_id) is not str or re.fullmatch(r"[0-9a-f]{32}",lease_id) is None:return None
     try:
-        with delegation._db(app,write=True) as (db,path,identity):
+        with delegation._db(app,write=True,create_foreground=not task.native_only) as (db,path,identity):
             if not delegation.current_in(app,db,task) or not _exists(db,"observed_capability_receipt"):return None
             scope=_scope(task.project);epoch=_epoch(db,scope)
             rows=db.execute("""SELECT request_id,status FROM observed_capability_receipt
@@ -473,7 +473,7 @@ def record_visual_lease_release(app,bindings,lease_id):
         or re.fullmatch(r"[0-9a-f]{32}",lease_id) is None
         or any(type(b) is not VisualLeaseBinding or b.lease_id!=lease_id or b.state!="retained" for b in bindings)):return False
     try:
-        with delegation._db(app,write=True) as (db,path,identity):
+        with delegation._db(app,write=True,create_foreground=any(not b.task.native_only for b in bindings)) as (db,path,identity):
             for b in bindings:
                 if (path,identity)!=(b.task.profile_path,b.task.profile_identity):return False
                 # Explicit forget rotates epoch and deletes both rows: never
@@ -815,9 +815,10 @@ class CapabilityObservation:
 def begin_capability(app,task,kind,request_id,*,readonly_epoch=None):
     if (type(task) is not delegation.Delegation or kind not in ("web","visual") or
         type(request_id) is not str or re.fullmatch(r"[0-9a-f]{24}",request_id) is None):return None
+    if task.native_only is True and (kind!="visual" or readonly_epoch is not None):return None
     if readonly_epoch is not None and (kind!="web" or type(readonly_epoch) is not int):return None
     try:
-        with delegation._db(app,write=True) as (db,path,identity):
+        with delegation._db(app,write=True,create_foreground=not task.native_only) as (db,path,identity):
             if readonly_epoch is not None:
                 # A public read-only query gets an independent evidence row.
                 # It never acquires the foreground delegation, device or
@@ -854,7 +855,7 @@ def finish_capability(app,ticket,status,evidence,*,withdrawn=False):
     elif any(type(v) is not bool for v in evidence.values()):return False
     try:
         t=ticket.task
-        with delegation._db(app,write=True) as (db,path,identity):
+        with delegation._db(app,write=True,create_foreground=not t.native_only) as (db,path,identity):
             if (_scope(t.project)!=ticket.scope or (path,identity)!=(t.profile_path,t.profile_identity)
                     or _epoch(db,ticket.scope)!=ticket.epoch):return False
             if ticket.readonly_epoch is not None:
@@ -863,8 +864,15 @@ def finish_capability(app,ticket,status,evidence,*,withdrawn=False):
                     or not withdrawn and db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()!=(ticket.readonly_epoch,)
                     or withdrawn and status not in ("withdrawn","unknown")):return False
             elif withdrawn:
-                row=delegation._row(db)
-                if status not in ("withdrawn","unknown") or not row or row[-1]!=0 or row[:2]!=(t.task_id,t.revision):return False
+                if t.native_only is True:
+                    # The actual native actor's veto is exact local evidence,
+                    # not physical release or success. It never retires or
+                    # rewrites a former DSH foreground business row.
+                    if (ticket.kind!="visual" or status not in ("withdrawn","unknown")
+                            or not delegation.native_revoked_in(app,db,t)):return False
+                else:
+                    row=delegation._row(db)
+                    if status not in ("withdrawn","unknown") or not row or row[-1]!=0 or row[:2]!=(t.task_id,t.revision):return False
             elif not delegation.current_in(app,db,t):return False
             if "no_input_submitted" in evidence:
                 from . import visual_progress

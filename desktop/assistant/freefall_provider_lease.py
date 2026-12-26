@@ -65,7 +65,8 @@ class OfficialFreefallProviderLink:
     def bind(self,app,task,origin,stop,current):
         if (type(task) is not delegation.Delegation or type(origin) is not tuple or len(origin)!=2
                 or type(origin[0]) is not RootIntent or type(origin[1]) is not RootProposal
-                or origin[1].origin is not origin[0] or origin[1].kind!="visual" or origin[1].goal!=task.goal
+                or origin[1].origin is not origin[0] or origin[1].kind!="visual"
+                or (origin[0].text if getattr(task,"native_only",False) else origin[1].goal)!=task.goal
                 or not origin[0].visual or not isinstance(stop,threading.Event) or not callable(current)
                 or not _yes(current) or not delegation.current(app,task) or not self.available()):
             raise PermissionError("current actual Freefall task and native scope required")
@@ -98,7 +99,7 @@ class FreefallProviderLease:
         if not self._scope():raise RuntimeError("Freefall scope retired")
         t=self.task;i,p=self.origin
         g=dict(kind=_KIND,nonce=secrets.token_hex(32),requestId=secrets.token_hex(12),taskId=t.task_id,revision=t.revision,
-               rootRequestId=i.request_id,inputHash=_digest(i.text),goalHash=_digest(t.goal))
+               rootRequestId=i.request_id,inputHash=_digest(i.text),goalHash=_digest(p.goal if getattr(t,"native_only",False) else t.goal))
         direct=p.original_direct
         if direct is not None:
             # Actual trusted local user literal recognized by the original

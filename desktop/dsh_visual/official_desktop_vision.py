@@ -458,7 +458,7 @@ class OfficialNativeDesktopCapability:
         # utterance on this very same Task, not a second model/native task.
         return (app is self.app and self.uses_original_freefall() and type(origin) is tuple and len(origin)==2
                 and type(origin[0]) is RootIntent and type(origin[1]) is RootProposal and origin[1].origin is origin[0]
-                and origin[0].voice_partial and origin[1].kind=='visual' and origin[1].goal==task.goal
+                and origin[0].voice_partial and origin[1].kind=='visual' and (origin[0].text if getattr(task,'native_only',False) else origin[1].goal)==task.goal
                 and (bound is None or bound[0] is task and bound[1]==origin)
                 and delegation.current(app,task) and self.link.correct_voice(app,task,text) is True)
     def matches_original_instant(self,app,task,text):
@@ -490,9 +490,10 @@ class OfficialNativeDesktopCapability:
     def run(self,app,task,stop,*,progress,origin=None):
         from .full_desktop import DesktopVisualResult
         if type(task) is not delegation.Delegation:raise PermissionError('actual original Task required')
-        if (app is not self.app or not self.available() or type(origin) is not tuple or len(origin)!=2
+        if (getattr(task,'native_only',False) and not self.uses_original_freefall()
+                or app is not self.app or not self.available() or type(origin) is not tuple or len(origin)!=2
                 or type(origin[0]) is not RootIntent or type(origin[1]) is not RootProposal or origin[1].origin is not origin[0]
-                or not origin[0].visual or origin[1].kind!='visual' or origin[1].goal!=task.goal or not callable(progress)
+                or not origin[0].visual or origin[1].kind!='visual' or (origin[0].text if getattr(task,'native_only',False) else origin[1].goal)!=task.goal or not callable(progress)
                 or not delegation.current(app,task)):
             return DesktopVisualResult(task.task_id,task.revision,'awaiting_permissions',True,False,False,())
         if not self._guard.acquire(blocking=False):return DesktopVisualResult(task.task_id,task.revision,'awaiting_permissions',False,False,False,())

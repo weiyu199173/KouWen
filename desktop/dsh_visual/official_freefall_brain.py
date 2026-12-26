@@ -160,7 +160,7 @@ class OfficialFreefallVisionLink:
     def bind(self,app,task,origin,*,scope=None,scope_current=None):
         if (type(task) is not delegation.Delegation or type(origin) is not tuple or len(origin)!=2
                 or type(origin[0]) is not RootIntent or type(origin[1]) is not RootProposal or origin[1].origin is not origin[0]
-                or origin[1].kind!="visual" or origin[1].goal!=task.goal or not origin[0].visual
+                or origin[1].kind!="visual" or (origin[0].text if getattr(task,"native_only",False) else origin[1].goal)!=task.goal or not origin[0].visual
                 or not delegation.current(app,task) or not self.available()):
             raise PermissionError("actual original Root desktop scope required")
         with self._lock:

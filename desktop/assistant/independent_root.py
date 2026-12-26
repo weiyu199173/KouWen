@@ -387,6 +387,12 @@ class IndependentRootOwner:
         # local native seat can be a recovery proposal candidate.
         if self.visual is None:return False,None,None
         try:
+            if self._original_native():
+                # The original actual physical grant/worker release guard is
+                # the authority. A historical business slot is not a task
+                # queue or admission gate for a fresh original Session input.
+                ready=self.visual.available() is True
+                return ready,None if ready else "blocked",None
             if fence is None:return self.visual.available() is True,None,None
             if type(fence) is tuple:
                 candidate=task_history.visual_recovery_candidate(self.profile,self.project)
@@ -398,7 +404,7 @@ class IndependentRootOwner:
 
     def _available_capability(self,kind):
         try:return ((self.web is not None and self.web.web_available() is True) if kind=="web" else
-                    self._visual_selection(self._physical_fence())[0])
+                    self._visual_selection(None if self._original_native() else self._physical_fence())[0])
         except Exception:return False
 
     def desktop_permission_state(self):
@@ -459,10 +465,18 @@ class IndependentRootOwner:
                     self._original_freefall() and intent.visual and self.visual.app_launch_available() is True)
                 and proposal.observe_only is False
                 and (proposal.existing_focus_only is False or self._existing_focus_only_supported())
-                and proposal.goal==task.goal and self._work_current_locked(w))
+                and (intent.text==task.goal if getattr(task,"native_only",False) else proposal.goal==task.goal)
+                and self._work_current_locked(w))
 
     def _original_freefall(self):
         try:return self.visual is not None and self.visual.uses_original_freefall() is True
+        except Exception:return False
+
+    def _original_native(self):
+        # Production original Linux capability only. Legacy selected-window
+        # and fictional adapters keep their original separate contracts.
+        from desktop.dsh_visual.official_desktop_vision import OfficialNativeDesktopCapability
+        try:return type(self.visual) is OfficialNativeDesktopCapability and self._original_freefall()
         except Exception:return False
 
     def stop_original_freefall_task_locked(self,reply_id):
@@ -513,6 +527,11 @@ class IndependentRootOwner:
     def _previous(self):
         if self.host._dsh_task is not None:return self.host._dsh_task
         w=self.work
+        if self._original_native():
+            # This work is only the native physical execution projection.
+            # The actual upstream original Session owns its business task
+            # queue. Never present old local evidence as the next task.
+            return None
         return w.task if w is not None and not (w.revoked and w.retire_known and w.released and w.status=="withdrawn") else self._historical_unknown
 
     def _unknown_previous(self,task):
@@ -536,8 +555,8 @@ class IndependentRootOwner:
         if self._previous() is not job.previous:return False
         old=job.visual_replacement_of
         if old is not None:
-            return (self.work is old and old.task is job.previous and job.intent.task is old.task
-                    and old.kind=="visual" and old.status!="running" and old.released and not old.revoked
+            return (self.work is old and (getattr(old.task,"native_only",False) or old.task is job.previous)
+                    and job.intent.task is old.task and old.kind=="visual" and old.status!="running" and old.released and not old.revoked
                     and job.intent.visual_control is not None and old.terminal_dialogue_epoch==job.epoch
                     and job.voice is not None)
         t=job.intent.task
@@ -587,9 +606,10 @@ class IndependentRootOwner:
             with delegation._db(self.profile) as (db,path,identity):
                 epoch=db.execute("SELECT epoch FROM chat_epoch WHERE k=1").fetchone()[0]
                 rows,history_omitted=_selected_root_history(db) if self.share_recent else ((),False)
-                physical_fence=task_history.visual_fence_in(self.profile,db,self.project)
+                original_native=self._original_native()
+                physical_fence=None if original_native else task_history.visual_fence_in(self.profile,db,self.project)
                 stale_visual=(task_history.retired_zero_submit_visual_in(self.profile,db,path,identity,self.project)
-                              if previous is None and physical_fence is None and detached is None else None)
+                              if not original_native and previous is None and physical_fence is None and detached is None else None)
                 if (self.share_task and h._dsh_unknown_stop is None and previous is not None
                         and (h._task_matches(previous) and not h._dsh_paused or
                              self.work is not None and self.work.task is previous and self.work.status!="unknown" and not self.work.revoked)
@@ -603,15 +623,21 @@ class IndependentRootOwner:
                     # A truthful historical observation, never a current
                     # Delegation object or permission to continue/redo it.
                     unknown_goal=previous.goal
+                elif self.share_task and original_native and previous is None and self._historical_unknown is not None:
+                    # Read-only historical context for routing only. It does
+                    # not become a current native Task or a repeat veto.
+                    unknown_goal=self._historical_unknown.goal
                 # Keep original predecessor and CAS locally. A completed,
                 # refused or unknown physical task is a historical fact, not
                 # an active task request on every subsequent conversation.
                 if self.share_task:
                     w=self.work
-                    if (w is not None and w.kind=="visual" and w.task is previous and
-                            (selected is previous or unknown_goal is not None) and w.status in ("completed","not_admitted","needs_user_verification","unknown","withdrawn")):
+                    if (w is not None and w.kind=="visual" and
+                            ((w.task is previous and (selected is previous or unknown_goal is not None))
+                             or original_native and getattr(w.task,"native_only",False))
+                            and w.status in ("completed","not_admitted","needs_user_verification","unknown","withdrawn")):
                         previous_visual=(w.task.goal,"observed" if w.status=="completed" else w.status)
-                        previous_is_visual=True
+                        previous_is_visual=not getattr(w.task,"native_only",False)
                     elif type(physical_fence) is tuple:
                         row=delegation._row(db)
                         if row and (row[0],row[1],row[2],row[-2])==physical_fence and type(row[3]) is str and row[3].strip():
@@ -628,18 +654,19 @@ class IndependentRootOwner:
                 public_web=self._available_capability("web"),visual=visual,app_launch_available=app_launch,
                 observe_only_available=visual and self._observation_only_supported(),voice_reply=voice is not None,visual_state=visual_state,parallel_tasks=self.parallel.snapshot() if self.share_task and self.parallel.available() else (),
                 schedule_clock=self.schedule.clock() if self.schedule is not None else None,history_omitted=history_omitted,observed_unknown_goal=unknown_goal,separate_backend=physical_fence is not None,
-                previous_visual=previous_visual,previous_is_visual=previous_is_visual,voice_partial=original_partial)
+                previous_visual=previous_visual,previous_is_visual=previous_is_visual,voice_partial=original_partial,
+                official_projection=self.parallel.official_projection_available())
             direct=None
             # Only Freefall's actual original instant recognizer selects
             # the direct first route. No new phrase classifier or model
             # approval fiction; no old unknown-task replay.
             if (visual and detached is None and not original_partial and recovery is None and self._original_freefall()
-                    and not self._unknown_previous(previous)):
+                    and (original_native or not self._unknown_previous(previous))):
                 from freefall import instant
                 from freefall.audio.utterance import clean_transcript
                 try:known=instant.match(clean_transcript(text) if voice is not None else text,platform="linux")
                 except Exception:known=None
-                if known is not None and not task_history.retired_visual_goal(self.profile,self.project,text,text):
+                if known is not None and (original_native or not task_history.retired_visual_goal(self.profile,self.project,text,text)):
                     if voice is None:direct=("text",None)
                     else:
                         ref=voice.reference
@@ -762,6 +789,10 @@ class IndependentRootOwner:
 
     def _delegate_locked(self,job,proposal):
         h=self.host
+        # Modern official DSH projection receives first and subsequent
+        # independent jobs via its real Session aliases. A rejected modern
+        # proposal cannot fall back into the duplicate foreground slot.
+        if self.parallel.official_projection_available():return False
         if (h._dsh_unknown_stop is not None or not self._current_locked(job)
                 or self.authorize_dsh(job.intent,proposal) is not True):return False
         previous=job.previous;kind=proposal.kind;fence=self._physical_fence()
@@ -818,7 +849,8 @@ class IndependentRootOwner:
         if type(proposal) is not RootProposal or proposal.origin is not job.intent:return False
         if proposal.kind in ("independent","delegate"):
             accepted=self.parallel.start(job,proposal)
-            message="已接纳另一项独立DSH任务，原任务继续；等待官方各自回执。"
+            message=("已接纳独立DSH任务，等待原官方会话的实际回执。" if self.parallel.official_projection_available()
+                     else "已接纳另一项独立DSH任务，原任务继续；等待官方各自回执。")
         elif proposal.kind in ("stop_parallel","continue_parallel","revise_parallel"):
             accepted=self.parallel.control(job,proposal)
             message=("已撤回指定独立DSH委托，已送达的操作仍需核对。" if proposal.kind=="stop_parallel" else
@@ -882,8 +914,46 @@ class IndependentRootOwner:
                 and (revision is None or w.task.revision==revision and self._work_current_locked(w)))
         finally:h.lock.release()
 
+    def _begin_original_native_locked(self,job,proposal):
+        # Exactly one authorized local user literal enters the original
+        # Freefall session. Root's derived goal is a carrier routing proof
+        # only, never the original planner's input. The native evidence
+        # owner is not registered in dsh_delegation.
+        h=self.host
+        if (type(proposal) is not RootProposal or proposal.origin is not job.intent
+                or proposal.kind!="visual" or not job.intent.visual
+                or not self._current_locked(job) or self.visual.available() is not True):
+            self._root_diagnostic="capability_unavailable";return None
+        if proposal.observe_only and not self._observation_only_supported():
+            self._root_diagnostic="capability_unavailable";return None
+        if job.voice is not None and not job.voice.claim():return None
+        def native_owner_current():
+            # No database recursion while a native receipt is written.
+            return (self.active is job and h._local_reply is job.turn
+                    and not job.turn.revoked and self._owner_current())
+        def native_owner_confirm():
+            if not h.lock.acquire(blocking=False):return False
+            try:return native_owner_current()
+            finally:h.lock.release()
+        try:
+            task=delegation.start_native_session(self.profile,self.project,job.intent.text,
+                source="voice" if job.voice is not None else "text",
+                expected_stamp=job.stamp,expected_chat_epoch=job.epoch,owner_current=native_owner_current,owner_confirm=native_owner_confirm)
+        except (OSError,ValueError,sqlite3.Error,PermissionError):
+            self._root_diagnostic="native_scope_unavailable";return None
+        ticket=task_history.begin_capability(self.profile,task,"visual",job.turn.id)
+        if ticket is None:
+            delegation.revoke(self.profile,task)
+            delegation.close_owned(self.profile,task)  # no physical actor started
+            self._root_diagnostic="capability_receipt_denied";return None
+        self.work=_RootWork(job,task,proposal,"visual",ticket,detail="等待电脑操作确认…")
+        self._root_diagnostic="visual_admitted"
+        h.phase="thinking";h.detail=self.work.detail;h._reply_source=None
+        return self.work
+
     def _begin_work_locked(self,job,proposal):
         h=self.host;kind="web" if proposal.kind=="web_lookup" else "visual"
+        if kind=="visual" and self._original_native():return self._begin_original_native_locked(job,proposal)
         fence=self._physical_fence()
         if fence is False:return None
         detached=kind=="web" and (fence is not None or self._unknown_previous(job.previous))
@@ -1064,7 +1134,7 @@ class IndependentRootOwner:
             answer="这次没有发送电脑操作。"
         t=w.task;ticket=w.ticket
         try:
-            with delegation._db(self.profile,write=True) as (db,path,identity):
+            with delegation._db(self.profile,write=True,create_foreground=not getattr(t,"native_only",False)) as (db,path,identity):
                 if (not self._owner_current() or self.active is not w.job or self.work is not w
                         or w.revoked or ticket.task is not t or ticket.kind!="visual"
                         or (path,identity)!=(t.profile_path,t.profile_identity)
@@ -1174,7 +1244,11 @@ class IndependentRootOwner:
                     else:status="unknown";detail="电脑操作或结果尚未核实，不会自动重试。"
         except Exception:pass
         with h.lock:
-            if (self.readonly_work if w.detached_read else self.work) is not w or self.active is not w.job:return
+            if (self.readonly_work if w.detached_read else self.work) is not w or self.active is not w.job:
+                # Actual native actor has returned. Even if its UI projection
+                # was superseded, retire only its exact local evidence owner.
+                if getattr(w.task,"native_only",False):delegation.close_owned(self.profile,w.task)
+                return
             try:
                 if not self._work_current_locked(w):
                     if not w.revoked:self._stop_work_locked(w)
@@ -1247,6 +1321,8 @@ class IndependentRootOwner:
                               type(exact) is dict and exact.get("status")==status and exact.get("evidence")==evidence)
                         self._read_work_receipt_locked(w.job,w.task,code,fact)
             finally:
+                if getattr(w.task,"native_only",False):
+                    delegation.close_owned(self.profile,w.task)
                 if h._local_reply is w.job.turn:h._local_reply=None
                 self.active=None
 
@@ -1256,9 +1332,10 @@ class IndependentRootOwner:
         if kind is None and self._root_diagnostic=="model_proposal_visual_unavailable" and job.intent.visual_state=="blocked":
             return "电脑操作能力已配置，但先前操作结果或输入释放尚待核对。本轮没有读取屏幕或执行新操作。普通交流仍可继续。"
         if kind=="visual":
+            if self._root_diagnostic=="native_scope_unavailable":return "当前电脑操作的真实本机授权或输入资源尚未核实，没有继续操作。"
             if self._root_diagnostic=="visual_replay_denied":return "这与先前结果未知的电脑操作相同。请先核对旧结果，我不会自动重放。"
             if self._root_diagnostic=="visual_recovery_changed":return "旧操作结果仍未知；本次物理释放或新权限核对未通过，没有执行新的电脑操作。"
-            if unknown and job.intent.visual_state not in ("recoverable","recoverable_no_submit"):return "前一项操作的结果尚待核对；电脑操作能力已配置，但没有执行新的电脑操作。普通交流仍可继续。"
+            if unknown and not self._original_native() and job.intent.visual_state not in ("recoverable","recoverable_no_submit"):return "前一项操作的结果尚待核对；电脑操作能力已配置，但没有执行新的电脑操作。普通交流仍可继续。"
             if not self._available_capability("visual"):return "当前电脑操作能力尚不可用，没有读取屏幕或操作电脑。"
         elif kind in ("delegate","continue","independent") and unknown:
             return "前一项工作结果仍待核对，没有重新派发；你可以继续普通交流或查询状态。"
