@@ -1,6 +1,6 @@
 {
   "name": "@kouwen/dsh-ordinary",
-  "version": "0.1.0-preview.13-root-format.1",
+  "version": "0.1.0-preview.13-root-fast.1",
   "type": "module",
   "license": "MIT",
   "engines": {

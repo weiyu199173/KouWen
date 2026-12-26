@@ -167,6 +167,21 @@ export function rootProposalFormat(t,payload){
 }
 const formatRepairNote=(code)=>'\nFORMAT CORRECTION ONLY: the previous complete cognitive response did not match the required JSON envelope ('+code+'). No work was dispatched. Reconsider the same authorized current input and context, and return exactly one of the listed JSON objects, with only its required fields. Do not expand the task, invent missing authority, claim an action occurred, repeat any earlier task, or treat the correction as permission. If essential meaning is unclear ask a concise clarification in the required JSON shape.'
 const configFingerprint=config=>JSON.stringify(Object.keys(config).sort().map(k=>[k,config[k]]))
+// Original alpha.2 LlmRuntime.configure is a pure selector over the exact
+// adapter generation's frozen metadata, before defaults and validation.
+// DeepSeek advertises off for simple work and low for latency-sensitive
+// work; other routes may advertise none/minimal/low. Never invent an effort,
+// switch the chosen route, or change the original DSH user's settings.
+export function fastRootControls(controls,info){
+  const advertised=info?.reasoning?.efforts
+  if(!Array.isArray(advertised))return controls
+  const current=controls.reasoningEffort??info.reasoning.defaultEffort
+  if(current!==undefined&&!advertised.some(v=>v?.id===current))return controls
+  if(current==='off'||current==='none'||current==='minimal'||current==='low')return controls
+  const fast=['off','none','minimal','low'].find(id=>advertised.some(v=>v?.id===id))
+  return fast===undefined?controls:{...controls,reasoningEffort:fast}
+}
+
 
 export function createIndependentRootModel(ctx,{owner,verifyCurrentInput,current}={}){
   if(!owner||typeof verifyCurrentInput!=='function'||typeof current!=='function'||typeof ctx?.get!=='function')return null
@@ -191,15 +206,29 @@ export function createIndependentRootModel(ctx,{owner,verifyCurrentInput,current
     try{
       const choice=selected(defaults)
       if(!choice)return result('provider_configuration')
-      const prepared=await llm.prepareCall(choice,combined)
-      const validPrepared=p=>{
+      // The official third argument selects per-call controls once, from
+      // the exact captured model information. No separate capability lookup
+      // or model call. An original narrow adapter without this callback keeps
+      // the actual configured selection rather than guessing metadata.
+      async function prepareRoot(){
+        let expected=choice.reasoningEffort
+        const prepared=await llm.prepareCall(choice,combined,(controls,info)=>{
+          if(info?.provider!==choice.provider||info?.id!==choice.model)throw Error('root model metadata mismatch')
+          const chosen=fastRootControls(controls,info)
+          expected=chosen.reasoningEffort
+          return chosen
+        })
+        return {prepared,expected}
+      }
+      const original=await prepareRoot(),prepared=original.prepared
+      const validPrepared=({prepared:p,expected})=>{
         const c=p?.config
         return live()&&same(choice,selected(defaults))&&!!c&&
           Object.keys(c).every(k=>['provider','model','reasoningEffort','maxTokens','temperature','stop'].includes(k))&&
           c.provider===choice.provider&&c.model===choice.model&&
-          (choice.reasoningEffort===undefined||c.reasoningEffort===choice.reasoningEffort)&&typeof p.stream==='function'
+          (expected===undefined||c.reasoningEffort===expected)&&typeof p.stream==='function'
       }
-      if(!validPrepared(prepared))return result('unknown')
+      if(!validPrepared(original))return result('unknown')
       const config=prepared.config
       let system=ROOT_SYSTEM
       const snapshot=JSON.parse(payload),capabilities=snapshot.capabilities
@@ -272,8 +301,8 @@ export function createIndependentRootModel(ctx,{owner,verifyCurrentInput,current
       // prepared generation (which is single-use), no tools or Session.
       if(!live()||!same(choice,selected(defaults)))return result('unknown')
       failureStage='provider_prepare_failed'
-      const next=await llm.prepareCall(choice,combined)
-      if(!validPrepared(next)||configFingerprint(next.config)!==configFingerprint(config))return result('unknown')
+      const second=await prepareRoot(),next=second.prepared
+      if(!validPrepared(second)||configFingerprint(next.config)!==configFingerprint(config))return result('unknown')
       const correction=fitRootContext(fitted.payload,system+formatRepairNote(rejected.status),next,meter)
       if(correction===null)return result('proposal_repair_context_window')
       const repaired=await read(next,correction)

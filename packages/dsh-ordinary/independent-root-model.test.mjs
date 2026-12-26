@@ -236,3 +236,39 @@ test('a route change or current owner retirement cannot turn a malformed respons
  const x=fixture({chunks:async function*(retire){yield {type:'text-delta',index:0,text:'fictional malformed'};yield {type:'finish',reason:{kind:'stop'}};retire()}})
  assert.equal((await x.adapter.run(x.owner,x.input,x.ac.signal)).status,'unknown');assert.equal(x.prepare.length,1);assert.equal(x.calls.length,1)
 })
+
+test('ordinary root selects the advertised fast effort through the same-generation official configure callback only',async()=>{
+ const owner={},input={requestId:'b'.repeat(24),payload:payload()},ac=new AbortController()
+ const chosen={provider:'fictional',model:'configured',reasoningEffort:'high'},requests=[]
+ const info=Object.freeze({provider:chosen.provider,id:chosen.model,reasoning:{efforts:[{id:'off'},{id:'low'},{id:'high'}],defaultEffort:'high'}})
+ const llm={async prepareCall(config,signal,configure){
+   const {provider,model,...controls}=config
+   const selected=configure?configure(Object.freeze(controls),info):controls
+   assert.equal(signal.aborted,false)
+   return {config:{provider,model,...selected,maxTokens:4096},async *stream(q){
+     requests.push(q);yield {type:'text-delta',index:0,text:'{"kind":"reply","message":"fictional reply"}'};yield {type:'finish',reason:{kind:'stop'}}
+   }}
+ }}
+ const defaults={currentSelection:()=>({...chosen})},ctx={get:k=>({llm,agentDefaultModel:defaults})[k]}
+ const adapter=createIndependentRootModel(ctx,{owner,verifyCurrentInput:r=>r===input,current:r=>r===input})
+ assert.equal((await adapter.run(owner,input,ac.signal)).status,'completed')
+ assert.equal(requests.length,1);assert.equal(requests[0].reasoningEffort,'off')
+ assert.equal(requests[0].provider,chosen.provider);assert.equal(requests[0].model,chosen.model);assert.equal(requests[0].maxTokens,4096)
+ assert.deepEqual(requests[0].tools,[]);assert.equal(chosen.reasoningEffort,'high')
+})
+
+test('fast root keeps an already low/disabled selection and never guesses unadvertised effort',async()=>{
+ const {fastRootControls}=await import('./independent-root-model.mjs')
+ const controls=Object.freeze({reasoningEffort:'high',maxTokens:1234,temperature:.4,stop:['fictional stop']})
+ const info=efforts=>({reasoning:{efforts:efforts.map(id=>({id})),defaultEffort:'high'}})
+ for(const [ids,expected] of [[['high','low'],'low'],[['high','minimal'],'minimal'],[['high','none'],'none'],[['high','off','low'],'off'],[['high','medium'],'high']]){
+  assert.deepEqual(fastRootControls(controls,info(ids)),{...controls,reasoningEffort:expected})
+ }
+ assert.equal(fastRootControls(controls,{}),controls)
+ assert.equal(fastRootControls(controls,info(['off','low'])),controls)
+ const existing=Object.freeze({...controls,reasoningEffort:'low'})
+ assert.equal(fastRootControls(existing,info(['off','low','high'])),existing)
+ assert.equal(controls.reasoningEffort,'high')
+ const noSelection=Object.freeze({maxTokens:555})
+ assert.deepEqual(fastRootControls(noSelection,info(['high','off'])),{maxTokens:555,reasoningEffort:'off'})
+})
