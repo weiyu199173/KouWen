@@ -1,0 +1,78 @@
+--- a/computer-provider.mjs
++++ b/computer-provider.mjs
+@@ -43,28 +43,37 @@
+ // Official service resolves credentials internally. This adapter does not read a
+ // credential store or export the header. Only the fixed official request uses it.
+ export function createComputerAuthorization(ctx){
+-  const candidate=()=>{
++  const inspect=()=>{
+     try{
+       const auth=ctx.get('deepseekAuth'),llm=ctx.get('llm')
+       if(!auth||typeof auth.routeKind!=='function'||typeof auth.candidates!=='function'||typeof auth.authorize!=='function'||
+-         !llm||typeof llm.resolveModelInfo!=='function'||auth.routeKind(ROUTE)!=='api-key')return null
++         !llm||typeof llm.resolveModelInfo!=='function')return {reason:'service_missing'}
++      if(auth.routeKind(ROUTE)!=='api-key')return {reason:'route_unavailable'}
+       const cc=auth.candidates(authRequest())
+-      return Array.isArray(cc)&&cc.length===1&&cc[0].kind==='api-key'&&cc[0].endpoint===ENDPOINT&&typeof cc[0].configured==='function'?{auth,llm,entry:cc[0]}:null
+-    }catch{return null}
++      return Array.isArray(cc)&&cc.length===1&&cc[0].kind==='api-key'&&cc[0].endpoint===ENDPOINT&&typeof cc[0].configured==='function'?{auth,llm,entry:cc[0]}:{reason:'route_unavailable'}
++    }catch{return {reason:'route_unavailable'}}
+   }
+-  async function ready(signal,{model=true}={}){
+-    const c=candidate()
+-    if(!c||signal.aborted)return false
++  const candidate=()=>{const c=inspect();return c.entry?c:null}
++  async function diagnose(signal,{model=true}={}){
++    if(signal.aborted)return 'owner_retired'
++    const c=inspect()
++    if(!c.entry)return c.reason
+     try{
+-      if(await c.entry.configured()!==true||signal.aborted)return false
+-      if(model){
++      if(await c.entry.configured()!==true)return signal.aborted?'owner_retired':'credential_not_configured'
++    }catch{return signal.aborted?'owner_retired':'credential_check_failed'}
++    if(signal.aborted)return 'owner_retired'
++    if(model){
++      try{
+         const m=await c.llm.resolveModelInfo(ROUTE,MODEL,signal)
+-        if(!m?.inputModalities?.includes('image'))return false
+-      }
+-      const now=candidate()
+-      return !signal.aborted&&now!==null&&now.entry.reference===c.entry.reference
+-    }catch{return false}
++        if(signal.aborted)return 'owner_retired'
++        if(!Array.isArray(m?.inputModalities))return 'model_metadata_unavailable'
++        if(!m.inputModalities.includes('image'))return 'model_not_visual'
++      }catch{return signal.aborted?'owner_retired':'model_metadata_unavailable'}
++    }
++    const now=candidate()
++    return signal.aborted?'owner_retired':now!==null&&now.entry.reference===c.entry.reference?'ready':'route_unavailable'
+   }
++  async function ready(signal,options){return await diagnose(signal,options)==='ready'}
+   async function stream(raw,signal){
+     if(!validateComputerBody(raw)||!await ready(signal))throw Error('provider_configuration')
+     const c=candidate()
+@@ -80,7 +89,7 @@
+     // without changing any message, image bytes, model field or stream option.
+     return fetch(ENDPOINT,{method:'POST',redirect:'error',signal,headers:{'content-type':'application/json','accept':'text/event-stream',...a.headers},body:JSON.stringify(JSON.parse(raw))})
+   }
+-  return {ready,stream}
++  return {ready,stream,diagnose}
+ }
+ 
+ function readLine(socket,signal){
+@@ -145,8 +154,12 @@
+       if(!owns())throw Error('owner_closed')
+       if(exact(v,['kind','proof'])&&v.kind==='check'){
+         if(!equal(v.proof,mac(secret,['kouwen-computer-provider-check-v1',nonce])))throw Error('unauthorized')
+-        const ready=await provider.ready(local.signal)
+-        await send(socket,{kind:'status',ready,proof:mac(secret,['kouwen-computer-provider-status-v1',nonce,ready])},local.signal)
++        const allowed=new Set(['ready','service_missing','route_unavailable','credential_not_configured','credential_check_failed','model_not_visual','model_metadata_unavailable','owner_retired'])
++        let reason=typeof provider.diagnose==='function'?await provider.diagnose(local.signal):await provider.ready(local.signal)?'ready':'model_metadata_unavailable'
++        if(!allowed.has(reason))reason='model_metadata_unavailable'
++        if(!owns())reason='owner_retired'
++        const ready=reason==='ready'
++        await send(socket,{kind:'status',ready,reason,proof:mac(secret,['kouwen-computer-provider-status-v1',nonce,ready,reason])},local.signal)
+         socket.end();return
+       }
+       if(exact(v,['kind','generation','proof'])&&v.kind==='open'){
