@@ -73,14 +73,13 @@ jobs:
         run: |
           set -euo pipefail
           python3 "$GITHUB_WORKSPACE/kouwen/engineering/dsh/final-vis-followup.py" "$GITHUB_WORKSPACE/dsh" "$GITHUB_WORKSPACE/kouwen"
-          git add -N packages/client/ui-brand-official/src/client/horizon-idle.js packages/client/ui-brand-official/src/client/horizon-idle.d.ts
+          git add -N packages/client/ui-brand-official/src/client/horizon-idle.ts
           python3 - <<'PY'
           import subprocess
           allowed = {
             'packages/client/ui-brand-official/src/client/KouWenBrand.tsx',
             'packages/client/ui-brand-official/src/client/KouWenBrand.module.css',
-            'packages/client/ui-brand-official/src/client/horizon-idle.js',
-            'packages/client/ui-brand-official/src/client/horizon-idle.d.ts',
+            'packages/client/ui-brand-official/src/client/horizon-idle.ts',
             'packages/client/ui-conversation/src/client/locales.ts',
             'packages/client/ui-conversation/tests/skeleton.client.spec.tsx',
             'apps/web/tests/expected/home-greeting/headline.expected.md',
@@ -95,7 +94,7 @@ jobs:
           }
           actual = set(subprocess.check_output(['git','diff','--name-only','HEAD'],text=True).splitlines())
           assert actual <= allowed, actual-allowed
-          assert {'packages/client/ui-brand-official/src/client/horizon-idle.js','apps/desktop/src/project-manager.ts','scripts/optional-bundles.spec.ts','packages/client/ui-conversation/src/client/locales.ts'} <= actual, actual
+          assert {'packages/client/ui-brand-official/src/client/horizon-idle.ts','apps/desktop/src/project-manager.ts','scripts/optional-bundles.spec.ts','packages/client/ui-conversation/src/client/locales.ts'} <= actual, actual
           PY
           git diff --check
           git add -A
