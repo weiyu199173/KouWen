@@ -1,0 +1,65 @@
+//! Private inherited App pipe. Only typed owner UI events, not a second brain transport.
+use serde::{Deserialize,Serialize};
+use serde_json::Value;
+use std::{io::{self,BufRead,Read,Write},sync::{Arc,atomic::{AtomicBool,Ordering},mpsc::{self,Receiver}}};
+pub const MAX_CONTROL:usize=1024*1024;
+#[derive(Debug,Deserialize)]
+#[serde(tag="type",rename_all="snake_case",deny_unknown_fields)]
+pub enum UiInput{
+ Text{text:String}, SpeechStart{id:String}, SpeechEnd{id:String},
+ Transcript{id:String,revision:u64,text:String,#[serde(rename="final")]final_:bool,correction_of:Option<String>},
+ Cancel{id:Option<String>,scope:CancelScope}, Confirmation{id:String,approved:bool},
+ ClearDrawings, DismissDrawing{id:String}, PauseDrawings{paused:bool},
+}
+#[derive(Debug,Deserialize)]#[serde(rename_all="snake_case")]
+pub enum CancelScope{Speech,Playback,Task}
+#[derive(Debug,Serialize)]#[serde(tag="type",rename_all="snake_case")]
+pub enum UiEvent{ConsentRequest{id:u64,question:String},ConfirmationRequest{id:String,summary:String,countdown_s:f64},Ready{session:String},Frame{sent:bool},Notice{message:String},Task{data:Value},Say{text:String},Label{label:String},Result{data:Value},Error{message:String},Stopped}
+#[derive(Debug,Deserialize)]#[serde(deny_unknown_fields)]
+pub struct Start{pub brain_url:String,pub mode:String,pub display:Option<u32>,pub private:Option<String>,pub drive_selected:bool}
+#[derive(Debug,Deserialize)]#[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
+pub enum Control{Open{selection:Start},Input{event:UiInput},Consent{id:u64,accepted:bool},Stop,Close}
+pub fn read_control<R:BufRead>(reader:&mut R)->io::Result<Option<Control>>{
+ let mut raw=Vec::new();let n=(&mut *reader).take((MAX_CONTROL+2)as u64).read_until(b'\n',&mut raw)?;
+ if n==0{return Ok(None)}
+ if raw.len()>MAX_CONTROL+1||raw.last()!=Some(&b'\n'){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid native control frame"))}
+ serde_json::from_slice(&raw).map(Some).map_err(|_|io::Error::new(io::ErrorKind::InvalidData,"invalid typed native control"))
+}
+pub fn write_event<W:Write>(writer:&mut W,event:&UiEvent)->io::Result<()>{
+ let raw=serde_json::to_vec(event).map_err(io::Error::other)?;
+ if raw.len()>MAX_CONTROL{return Err(io::Error::new(io::ErrorKind::InvalidData,"native event too large"))}
+ writer.write_all(&raw)?;writer.write_all(b"\n")?;writer.flush()
+}
+/// Only inherited App pipe. Reader never acts on desktop. Stop/Close/EOF are
+/// local atomic wake signals, bypass queued input. A malformed/full control
+/// channel retires; no queued event is replayed.
+pub fn spawn_reader<R:BufRead+Send+'static>(mut reader:R,stop:Arc<AtomicBool>)->io::Result<Receiver<Control>>{
+ let(tx,rx)=mpsc::sync_channel(128);
+ std::thread::Builder::new().name("kouwen-app-pipe".into()).spawn(move||{
+  loop{
+   if stop.load(Ordering::Acquire){break}
+   match read_control(&mut reader){
+    Ok(Some(Control::Stop|Control::Close))|Ok(None)|Err(_)=>break,
+    Ok(Some(value))=>if tx.try_send(value).is_err(){break},
+   }
+  }
+  stop.store(true,Ordering::Release);
+ })?;
+ Ok(rx)
+}
+#[cfg(test)]mod tests{
+ use super::*;use std::{io::Cursor,time::Duration};
+ #[test]fn exact_windows_compatible_envelope_and_no_arbitrary_commands(){
+  let mut x=Cursor::new(br#"{"kind":"input","event":{"type":"transcript","id":"u","revision":1,"text":"hi","final":true,"correction_of":"8"}}"#.iter().copied().chain([b'\n']).collect::<Vec<_>>());
+  assert!(matches!(read_control(&mut x).unwrap(),Some(Control::Input{event:UiInput::Transcript{correction_of:Some(ref id),..}}) if id=="8"));
+  let mut bad=Cursor::new(b"{\"kind\":\"computer.commands\"}\n");assert!(read_control(&mut bad).is_err());
+  let mut partial=Cursor::new(b"{\"kind\":\"stop\"}");assert!(read_control(&mut partial).is_err());
+ }
+ #[test]fn stop_signal_discards_following_input_and_eof_is_stop(){
+  let stop=Arc::new(AtomicBool::new(false));let rx=spawn_reader(Cursor::new(b"{\"kind\":\"input\",\"event\":{\"type\":\"text\",\"text\":\"one\"}}\n{\"kind\":\"stop\"}\n{\"kind\":\"input\",\"event\":{\"type\":\"text\",\"text\":\"late\"}}\n"),stop.clone()).unwrap();
+  assert!(matches!(rx.recv_timeout(Duration::from_secs(1)),Ok(Control::Input{..})));assert!(rx.recv_timeout(Duration::from_secs(1)).is_err());assert!(stop.load(Ordering::Acquire));
+  let end=Arc::new(AtomicBool::new(false));let empty=spawn_reader(Cursor::new(Vec::<u8>::new()),end.clone()).unwrap();assert!(empty.recv_timeout(Duration::from_secs(1)).is_err());assert!(end.load(Ordering::Acquire));
+ }
+ #[test]fn real_event_shape_is_framed(){let mut b=Vec::new();write_event(&mut b,&UiEvent::Ready{session:"s1".into()}).unwrap();assert_eq!(b,b"{\"type\":\"ready\",\"session\":\"s1\"}\n");}
+}
+

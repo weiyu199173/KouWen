@@ -1,0 +1,5 @@
+# Installed owner launch software smoke (2026-12-28 02:04 CST)
+
+Built the exact prepared Python stage with the upstream build metadata offline (pip wheel --no-index --no-deps --no-build-isolation), installed into an isolated fixture venv, and checked ZIP members for original Freefall CLI/server and KouWen session/voice/targeted/ingress/speech_delivery/pipeline. Actual wheel 736919 bytes SHA256 e6cf88f815ef7e4a5f8c18a20fabe352a418058eb42c1a297234c898b5dd1768. This is a private engineering wheel, not an official Freefall artifact.
+
+In empty cwd and empty HOME/clean environment, Python -I -B from that installed venv executed original CLI main -> serve -> authenticated owner ComputerSession, checked loaded module paths inside venv, actual provider fake:fixture, decider/stt fake, log_sessions=false, and owner token removed from environment. Intercepted listener before actual bind. No actual network/model, device use, account or user data. Runtime environment host-provided test dependencies are not verified production per-platform wheel lock. Source stage remains exact upstream copy plus documented refinements.

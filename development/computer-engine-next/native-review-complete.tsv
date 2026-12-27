@@ -1,0 +1,52 @@
+app/Sources/FreefallClient/ClientSession.swift	2101	唯一WS/执行器/AX/frame/语音/绘图/Stop生命周期
+app/Sources/FreefallClient/BrainConnection.swift	87	单WS与媒体事件关闭
+app/Sources/FreefallClient/BrainProcess.swift	311	Brain进程所有权/端口/退出
+app/Sources/FreefallClient/CommandBoxKeyboard.swift	20	非激活键盘Panel实际焦点
+app/Sources/FreefallClient/KeychainDraft.swift	34	表单保存失败保留
+app/Sources/FreefallClient/KeychainWrite.swift	70	原OSKeychain边界
+app/Sources/FreefallClient/Audio.swift	336	PCM24k/40ms/设备/回调generation
+app/Sources/FreefallClient/OnDeviceSpeech.swift	141	本地最终ASR fallback
+app/Sources/FreefallClient/Speech.swift	278	系统TTS与可选云/Stop
+app/Sources/FreefallClient/LiveSupport.swift	471	AX/菜单/focus/PCM flush
+clients/linux/Cargo.toml	35	依赖锁与PipeWire
+clients/linux/fixtures/gtk_fixture.py	93	隔离Fixture状态验证
+clients/linux/scripts/e2e.sh	100	私有DBus+Xvfb真实X11
+clients/linux/scripts/smoke-appimage.sh	36	容器兼容fake smoke
+clients/linux/tests/bare_launch.rs	21	空启动不弹分享
+clients/linux/tests/help.rs	24	help不连Brain
+clients/linux/tests/xvfb_e2e.rs	256	真实隔离X11/AT-SPI/输入
+clients/linux/tests/xvfb_hidden.rs	167	最小化/Space Hold清除
+clients/linux/packaging/AppRun	186	真实owned子进程/endpoint
+clients/linux/packaging/check-glibc.sh	26	22.04最老GLIBC判定
+clients/linux/packaging/pipewire-headers.sh	51	固定headers/旧runtime链接
+clients/core/tests/keyless_instant.rs	136	缺key instant vs planner
+clients/core/tests/transport_timeout.rs	47	真实loopback阻塞write timeout
+clients/core/tests/focus_report.rs	189	焦点角色及原privacy
+clients/core/tests/session_fake.rs	1720	内存Brain与fakeOS全流程输入回归
+clients/core/tests/spec.rs	292	Rust协议schema/fixtures一致
+clients/core/tests/brain_e2e.rs	443	真实Python假模型/loopback/fakeOS
+clients/core/tests/private_background.txt	4	脚本化背景输入fixture
+app/Sources/FreefallCore/CapturePlan.swift	233	捕获scope/裁剪/窗口叠放/进程绑定
+app/Sources/FreefallCore/Commands.swift	488	行解析/别名/Guide/element/绘图/copy
+app/Sources/FreefallCore/ElementContext.swift	129	菜单/对话框有界文本
+app/Sources/FreefallCore/ElementTable.swift	179	遮挡过滤/真实AX快照
+app/Sources/FreefallCore/EventPlan.swift	213	OS事件/UTF16/drag/释放顺序
+app/Sources/FreefallCore/FocusGuard.swift	132	Return/Space前确认焦点
+app/Sources/FreefallCore/JSONValue.swift	82	JSON Codable
+app/Sources/FreefallCore/Keys.swift	84	Mac ANSI/组合键
+app/Sources/FreefallCore/Mapping.swift	72	全局像素映射/Retina/负屏幕
+app/Sources/FreefallCore/MediaFrame.swift	51	13字节header/PCM
+app/Sources/FreefallCore/OpenTarget.swift	82	目录/注册app/web及草稿解析
+app/Sources/FreefallCore/PasswordManagers.swift	129	可见区裁剪/secure遮罩
+app/Sources/FreefallCore/PipeRead.swift	58	EAGAIN/EOF
+app/Sources/FreefallCore/Protocol.swift	856	原wire/typed payload/驱动/语音/图层
+app/Sources/FreefallCore/Safety.swift	251	时钟/两次Esc/接管/近目标变化
+app/Sources/FreefallCore/SeenCommands.swift	31	同session command ID 去重
+src/freefall/_win32.py	44	Win DPI坐标与event tag
+src/freefall/capture/__init__.py	15	lazy导入
+src/freefall/capture/backends.py	179	mac SCK GPU缩放/排除; MSS局限
+src/freefall/capture/capturer.py	114	4fps ring/变更/heartbeat/capture_lost
+src/freefall/capture/displays.py	97	Quartz/Win32屏幕选择，不支持Linux
+src/freefall/capture/displays_win.py	100	Win32 per-monitor DPI物理坐标
+src/freefall/capture/errors.py	10	统一错误原因
+src/freefall/capture/gate.py	139	Pillow变更检测/局部字符/heartbeat

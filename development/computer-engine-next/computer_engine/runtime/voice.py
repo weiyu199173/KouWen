@@ -26,9 +26,9 @@ class VoiceRuntime:
             if not event.final:return None
             self._pending.pop(event.id)
             self._final.append(event.id)
+            if self.is_stop(event.text):return await self._stop_task(None)
             text=self.clean_transcript(event.text)
             if not text:return None
-            if self.is_stop(text):return await self._stop_task(None)
             if self.cut_off_open(text):
                 await self.session.emit('error',code='audio',message='What would you like to open?')
                 return None
