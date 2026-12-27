@@ -23,10 +23,16 @@ def prepare(dest):
     s=once(s,'def __init__(self, cfg, owner_token=None):','def __init__(self, cfg, owner_token=None, *, session_factory=None):\n        self.session_factory = session_factory or Session')
     s=once(s,'s = Session(self.cfg, ws, task_ids=self.task_ids, defer_task_path=True)','s = self.session_factory(self.cfg, ws, task_ids=self.task_ids, defer_task_path=True)')
     s=once(s,'async def serve(host, port, cfg, on_listening=None, allow_remote=False):','async def serve(host, port, cfg, on_listening=None, allow_remote=False, *, session_factory=None):')
-    s=once(s,'hub = Hub(cfg, owner_token=take_owner_token())','hub = Hub(cfg, owner_token=take_owner_token(), session_factory=session_factory)')
+    s=once(s,'hub = Hub(cfg, owner_token=take_owner_token())','owner_token = take_owner_token()\n    if owner_token is not None and session_factory is None:\n        from computer_engine.runtime.session import ComputerSession\n        session_factory = ComputerSession\n    hub = Hub(cfg, owner_token=owner_token, session_factory=session_factory)')
     p.write_text(s)
     from .upstream_refinements import patch_tree
     patch_tree(dest/'src',once)
+    # The original native launcher uses Python -I; ship the engine modules
+    # in the same isolated package, not an ambient PYTHONPATH or config.
+    package=dest/'src'/'computer_engine';package.mkdir()
+    shutil.copy2(ROOT/'computer_engine'/'__init__.py',package/'__init__.py')
+    for part in ('runtime','speech'):
+        shutil.copytree(ROOT/'computer_engine'/part,package/part,ignore=shutil.ignore_patterns('__pycache__'))
     return dest
 if __name__=='__main__':
     import argparse

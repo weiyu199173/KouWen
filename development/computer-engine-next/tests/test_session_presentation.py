@@ -56,6 +56,7 @@ class PresentationTests(unittest.TestCase):
         self.event('error',code='unverified',message='unknown effect detail')
         self.assertEqual(self.p.snapshot().motion,'hold')
         self.assertEqual(self.p.snapshot().text,'结果待确认')
+        self.assertEqual(self.p.snapshot(False).indicator,'capsule')
         self.event('computer.label.updated',label='Thinking')
         self.assertEqual(self.p.snapshot().text,'')
 
@@ -81,6 +82,59 @@ class PresentationTests(unittest.TestCase):
         self.assertEqual(view.text,'好的')
         self.assertTrue(view.partial)
         self.assertFalse(view.model_speaking)
+
+    def test_stop_late_paused_does_not_undo_real_release(self):
+        self.event('computer.label.updated',label='Working')
+        self.assertTrue(self.p.native_stop('first','stopping','s1'))
+        self.assertEqual(self.p.snapshot(False).indicator,'capsule')
+        self.assertEqual(self.p.snapshot().motion,'stop')
+        self.event('computer.label.updated',label='Paused')
+        self.assertEqual(self.p.snapshot().text,'正在停止')
+        self.assertFalse(self.p.native_stop('old','released','s1'))
+        self.assertFalse(self.p.native_stop('first','released','old-stop'))
+        self.assertTrue(self.p.native_stop('first','released','s1'))
+        self.event('computer.label.updated',label='Paused')
+        self.assertEqual(self.p.snapshot().text,'已停止输入')
+        self.assertEqual(self.p.snapshot().motion,'idle')
+        self.assertTrue(self.p.native_stop('first','new_turn'))
+        self.event('computer.label.updated',label='Thinking')
+        self.assertEqual(self.p.snapshot().motion,'think')
+
+    def test_stop_release_does_not_fake_task_completion(self):
+        self.event('task.updated',task_id='a',state='active')
+        self.assertFalse(self.p.native_stop('first','released','s1'))
+        self.p.native_stop('first','stopping','s1')
+        self.p.native_stop('first','released','s1')
+        self.assertEqual(self.p.snapshot().active,1)
+        self.assertEqual(self.p.snapshot().motion,'hold')
+        self.assertEqual(self.p.snapshot(False).indicator,'capsule')
+        self.event('task.updated',task_id='a',state='stopped')
+        self.assertEqual(self.p.snapshot().motion,'idle')
+
+    def test_uncertain_stop_stays_uncertain_until_native_new_turn(self):
+        self.p.native_stop('first','stopping','s1')
+        self.p.native_stop('first','unverified','s1')
+        self.event('computer.label.updated',label='Listening')
+        self.assertEqual(self.p.snapshot().motion,'hold')
+        self.assertEqual(self.p.snapshot().text,'停止结果待确认')
+        self.assertFalse(self.p.native_stop('first','released','old-stop'))
+        # Actual later evidence for the exact same Stop may settle the notice.
+        self.assertTrue(self.p.native_stop('first','released','s1'))
+        self.assertEqual(self.p.snapshot().motion,'idle')
+
+    def test_live_error_distinguishes_failed_start_and_session_ended(self):
+        self.event('live.state',on=False,error='provider refused')
+        self.assertEqual(self.p.snapshot().text,'实时语音未启动')
+        self.event('live.state',on=True)
+        self.assertEqual(self.p.snapshot().motion,'idle')
+        self.p.microphone('first',open=True,speech=True)
+        self.event('live.state',on=False,error='provider closed')
+        self.assertEqual(self.p.snapshot().text,'实时语音已结束')
+        self.assertEqual(self.p.snapshot().motion,'fail')
+        # A remote provider closing is not itself evidence local capture ended.
+        self.assertTrue(self.p.snapshot().mic_listening)
+        self.p.microphone('first',open=False,speech=False)
+        self.assertFalse(self.p.snapshot().mic_listening)
 
 
 if __name__=='__main__':unittest.main()

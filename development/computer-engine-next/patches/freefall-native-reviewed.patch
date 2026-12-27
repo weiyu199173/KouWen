@@ -1,0 +1,230 @@
+--- a/clients/linux/src/pw.rs
++++ b/clients/linux/src/pw.rs
+@@ -621,14 +621,18 @@
+                             param_slot.skip(Skip::NoFormat);
+                             return;
+                         }
+-                        if n.format != next_format || n.size != next_size {
++                        let next_modifier = modifier_of(info);
++                        let next_fourcc = drm_fourcc(info.format()).unwrap_or(0);
++                        if n.format != next_format || n.size != next_size
++                            || n.modifier != next_modifier || n.fourcc != next_fourcc
++                        {
+                             param_slot.clear_frame();
+                         }
+                         n.format = next_format;
+                         n.size = next_size;
+                         n.linear = is_linear(info);
+-                        n.modifier = modifier_of(info);
+-                        n.fourcc = drm_fourcc(info.format()).unwrap_or(0);
++                        n.modifier = next_modifier;
++                        n.fourcc = next_fourcc;
+                         negotiate_buffers(stream, n.modifier.is_some());
+                     })
+                     .process(move |stream, n| {
+--- a/clients/linux/src/ax.rs
++++ b/clients/linux/src/ax.rs
+@@ -29,6 +29,8 @@
+ 
+ impl<S: Source> Accessibility for AtspiAx<S> {
+     fn tree(&mut self, target: TargetBinding, region: [f64; 4], frame: [u32; 2]) -> Result<Vec<AxNode>, String> {
++        self.listed.clear();
++        self.last_target = None;
+         let (roots, listed) = atspi::read_tree(&mut self.src, target, self.probe.as_ref(), region, frame)?;
+         self.listed = listed;
+         self.last_target = Some(target);
+--- a/clients/linux/src/atspi.rs
++++ b/clients/linux/src/atspi.rs
+@@ -399,9 +399,11 @@
+     label: Option<&String>,
+     rect: [i64; 4],
+ ) -> Option<&'a Listed> {
+-    listed
++    let mut matches = listed
+         .iter()
+-        .find(|l| l.role == role && l.title.as_ref() == title && l.label.as_ref() == label && l.rect == rect)
++        .filter(|l| l.role == role && l.title.as_ref() == title && l.label.as_ref() == label && l.rect == rect);
++    let first = matches.next()?;
++    matches.all(|l| l.obj == first.obj).then_some(first)
+ }
+ 
+ #[cfg(test)]
+@@ -940,6 +942,18 @@
+     }
+ 
+     #[test]
++    fn identical_geometry_does_not_choose_between_distinct_objects() {
++        let a = Listed { role: "button".into(), title: Some("Next".into()), label: None,
++            rect: [10, 10, 50, 20], obj: obj(":1.5", "/a") };
++        let mut b = a.clone();
++        b.obj = obj(":1.5", "/b");
++        let dup = vec![a.clone(), a.clone()];
++        assert!(find(&dup, "button", a.title.as_ref(), None, a.rect).is_some());
++        let ambiguous = vec![a.clone(), b];
++        assert!(find(&ambiguous, "button", a.title.as_ref(), None, a.rect).is_none());
++    }
++
++    #[test]
+     fn states_and_mapping() {
+         assert!(has_state(&showing(), state::SHOWING));
+         assert!(!has_state(&[0, 0], state::ENABLED));
+--- a/app/Sources/FreefallClient/InputTap.swift
++++ b/app/Sources/FreefallClient/InputTap.swift
+@@ -38,7 +38,8 @@
+ 
+     public static let mask: CGEventMask = {
+         let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown,
+-                                    .leftMouseUp, .mouseMoved, .leftMouseDragged, .rightMouseDragged, .scrollWheel]
++                                    .leftMouseUp, .rightMouseUp, .otherMouseUp, .mouseMoved,
++                                    .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel]
+         return types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
+     }()
+ 
+--- a/app/Sources/FreefallClient/UI/DrawOverlay.swift
++++ b/app/Sources/FreefallClient/UI/DrawOverlay.swift
+@@ -24,7 +24,9 @@
+     /// Add a drawing. Throws `draw_limit` (too many kept or on screen) or `draw_paused`.
+     public func add(_ item: DrawItem, element: AXNode? = nil) throws {
+         if paused { throw DrawError.limit("draw_paused: the user turned drawing off") }
++        let replaced = item.name.flatMap { n in board.items.first { $0.name == n }?.id }
+         let evicted = try board.add(item)
++        if let replaced, replaced != item.id { forget(replaced) }
+         for id in evicted { forget(id) }
+         if let element { elements[item.id] = element }
+         now = BuddyModel.now
+@@ -229,6 +231,7 @@
+     }
+ 
+     override func sendEvent(_ event: NSEvent) {
++        if InjectedInput.dropsAtOwnWindow(event.type, event.cgEvent) { return }
+         if controller?.handle(event, in: self) == true { return }
+         super.sendEvent(event)
+     }
+--- a/app/Sources/FreefallClient/UI/Overlay.swift
++++ b/app/Sources/FreefallClient/UI/Overlay.swift
+@@ -348,6 +348,10 @@
+     }
+ 
+     public func hide() {
++        if let observer {
++            NotificationCenter.default.removeObserver(observer)
++            self.observer = nil
++        }
+         idleWake = nil
+         timer?.invalidate()
+         timer = nil
+@@ -385,6 +389,7 @@
+         panels = zip(all, ids).enumerated().map { i, pair in
+             let (screen, id) = pair
+             let p = OverlayPanel(screen: screen, displayID: id)
++            p.sharingType = visibleToCapture ? .readOnly : .none
+             let b = CGDisplayBounds(id)
+             let host = NSHostingView(rootView: OverlayRootView(model: model, origin: b.origin, size: b.size, screens: screens, index: i))
+             p.contentView = host
+--- a/app/Sources/FreefallCore/Draw.swift
++++ b/app/Sources/FreefallCore/Draw.swift
+@@ -192,7 +192,8 @@
+         let verb = spec.shape.rawValue
+         for o in opts {
+             let parts = o.split(separator: "=", maxSplits: 1).map(String.init)
+-            let key = parts[0].lowercased(), eq = o.contains("="), value = parts.count > 1 ? parts[1] : ""
++            guard let first = parts.first else { throw Failure.bad("unknown \(verb) option '\(o)'") }
++            let key = first.lowercased(), eq = o.contains("="), value = parts.count > 1 ? parts[1] : ""
+             if o.hasPrefix("@") || (key == "id" && eq) {
+                 let name = o.hasPrefix("@") ? String(o.dropFirst()) : value
+                 guard name.range(of: #"^[A-Za-z0-9_-]{1,24}$"#, options: .regularExpression) != nil else {
+--- a/app/Tests/FreefallClientTests/ClientTests.swift
++++ b/app/Tests/FreefallClientTests/ClientTests.swift
+@@ -924,6 +924,12 @@
+         return ev
+     }
+ 
++    @Test func tapReceivesEveryPointerReleaseAndDrag() {
++        for type in [CGEventType.rightMouseUp, .otherMouseUp, .otherMouseDragged] {
++            #expect(UserInputTap.mask & (CGEventMask(1) << type.rawValue) != 0)
++        }
++    }
++
+     @Test func tapReducesSyntheticEvents() {
+         let k = UserInputTap.observe(.keyDown, event(.keyDown, key: 53), time: 1)
+         #expect(k?.kind == .keyDown)
+--- a/app/Tests/FreefallClientTests/DrawClientTests.swift
++++ b/app/Tests/FreefallClientTests/DrawClientTests.swift
+@@ -123,6 +123,19 @@
+         }
+     }
+ 
++    @Test func replacingNamedDrawingDropsOldHitState() throws {
++        let store = DrawingStore()
++        let place = DrawPlacement(rect: CGRect(x: 10, y: 10, width: 50, height: 20))
++        let first = DrawItem(spec: DrawSpec(shape: .box, id: "a"), place: place, start: 0)
++        try store.add(first)
++        store.cardFrames[first.id] = place.rect
++        store.hover = first.id
++        let second = DrawItem(spec: DrawSpec(shape: .box, id: "a"), place: place, start: 1)
++        try store.add(second)
++        #expect(store.items.map(\.id) == [second.id])
++        #expect(store.cardFrames[first.id] == nil && store.hover == nil)
++    }
++
+     @Test func pausedDrawingRefusesAndTellsTheBrain() async {
+         let (s, done, events) = session()
+         s.overlay?.drawing.store.setPaused(true)
+--- a/app/Tests/FreefallCoreTests/DrawTests.swift
++++ b/app/Tests/FreefallCoreTests/DrawTests.swift
+@@ -83,6 +83,7 @@
+         #expect(rejected("pen 120 10 50 0")?.contains("runs outside screenshot at 170,10") == true)
+         #expect(rejected("stroke 1 1")?.contains("2-48 points") == true)
+         #expect(rejected("stroke 1 1 200 1")?.contains("outside screenshot") == true)
++        #expect(rejected("box 1 1 5 5 =")?.contains("unknown box option") == true)
+         #expect(rejected("box 1 1 5 5 frobnicate")?.contains("unknown box option") == true)
+         #expect(rejected("box 1 1 5 5 color=chartreuse")?.contains("unknown color") == true)
+         #expect(rejected("box 1 1 5 5 @no!") != nil)
+--- a/clients/linux/src/portal.rs
++++ b/clients/linux/src/portal.rs
+@@ -21,6 +21,21 @@
+ /// RemoteDesktop device types.
+ pub const DEVICE_KEYBOARD: u32 = 1;
+ pub const DEVICE_POINTER: u32 = 2;
++pub const DRIVE_DEVICES_NOT_GRANTED: &str = "desktop shared but remote pointer/keyboard interaction was not granted";
++pub fn validate_drive_devices(devices: Option<u32>) -> Result<(), String> {
++    let wanted = DEVICE_KEYBOARD | DEVICE_POINTER;
++    if devices.is_some_and(|x| x & wanted == wanted) { Ok(()) } else { Err(DRIVE_DEVICES_NOT_GRANTED.into()) }
++}
++#[cfg(test)]
++#[test]
++fn drive_requires_actual_portal_device_receipt() {
++    for devices in [None, Some(0), Some(1), Some(2)] {
++        assert!(validate_drive_devices(devices).is_err());
++    }
++    for devices in [Some(3), Some(7)] {
++        assert!(validate_drive_devices(devices).is_ok());
++    }
++}
+ /// ScreenCast cursor mode: drawn into the frames (so the model sees it).
+ pub const CURSOR_EMBEDDED: u32 = 2;
+ /// How long a started stream may take to deliver its first frame.
+--- a/clients/linux/src/portal_dbus.rs
++++ b/clients/linux/src/portal_dbus.rs
+@@ -254,6 +254,11 @@
+         let mut o = Options::new();
+         o.insert("handle_token", Value::from(token.as_str()));
+         let results = self.request(if remote { RD } else { SC }, "Start", &token, &(&handle, "", o))?;
++        if remote {
++            portal::validate_drive_devices(results.get("devices").and_then(|v| match &**v {
++                Value::U32(bits) => Some(*bits), _ => None,
++            }))?;
++        }
+         let streams = results.get("streams").map(|v| parse_streams(v)).unwrap_or_default();
+         let stream = streams.into_iter().next().ok_or("the portal started no stream")?;
+         if private {
+--- a/clients/linux/src/restore.rs
++++ b/clients/linux/src/restore.rs
+@@ -265,6 +265,7 @@
+ /// asked again in the same run, nor is a picker nobody answered in time.
+ pub fn retry_without_token(sent_token: bool, error: &str) -> bool {
+     sent_token && !error.contains("cancelled") && !error.contains(crate::portal::PICKER_TIMED_OUT)
++        && !error.contains(crate::portal::DRIVE_DEVICES_NOT_GRANTED)
+ }
+ 
+ #[cfg(test)]

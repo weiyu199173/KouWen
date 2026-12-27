@@ -1,0 +1,130 @@
+"""Common native owner speech and explicit stop. Apply only in a separate stage."""
+from pathlib import Path
+import sys
+HERE=Path(__file__).resolve()
+ROOT=HERE.parents[3]
+PRISTINE=ROOT/'upstream'/'freefall'/'clients'/'core'
+def once(s,a,b):
+    if s.count(a)!=1:raise ValueError(f'expected exactly one anchor: {a[:100]}')
+    return s.replace(a,b,1)
+def patch_session(s):
+    s=once(s,'pub struct Client<T: Transport> {',"""#[derive(Clone, Copy)]
+pub enum SpeechScope { Speech, Playback, Task }
+impl SpeechScope {
+    fn as_str(self) -> &'static str {
+        match self { Self::Speech => "speech", Self::Playback => "playback", Self::Task => "task" }
+    }
+}
+/// Local app speech on the existing authenticated native session.
+pub enum SpeechEvent<'a> {
+    Start { id: &'a str }, End { id: &'a str },
+    Transcript { id: &'a str, revision: u64, text: &'a str, final_: bool, correction_of: Option<&'a str> },
+    Cancel { id: Option<&'a str>, scope: SpeechScope },
+}
+pub struct Client<T: Transport> {
+    owner_verified: bool,""")
+    s=once(s,'            session: None,','            session: None,\n            owner_verified: false,')
+    s=once(s,'    pub fn start(&mut self, timeout: Duration) -> Result<SessionCreated, String> {','    pub fn start(&mut self, timeout: Duration) -> Result<SessionCreated, String> {\n        self.owner_verified = false;')
+    s=once(s,'            self.handle(&BrainEvent::SessionCreated(c.clone()))?;\n            return Ok(c);','            self.handle(&BrainEvent::SessionCreated(c.clone()))?;\n            self.owner_verified = true;\n            return Ok(c);')
+    s=once(s,'''    pub fn send_text(&mut self, text: &str) -> Result<(), String> {
+        self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
+    }''','''    pub fn send_text(&mut self, text: &str) -> Result<(), String> {
+        self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
+    }
+    pub fn send_kouwen_speech(&mut self, event: SpeechEvent<'_>) -> Result<(), String> {
+        if !self.owner_verified || self.session.is_none() || self.stopped {
+            return Err("owner session unavailable".into());
+        }
+        let (kind, data) = match event {
+            SpeechEvent::Start { id } => ("kouwen.speech.start", json!({ "id": id })),
+            SpeechEvent::End { id } => ("kouwen.speech.end", json!({ "id": id })),
+            SpeechEvent::Transcript { id, revision, text, final_, correction_of } => {
+                let mut d = json!({ "id": id, "revision": revision, "text": text, "final": final_ });
+                if let Some(target) = correction_of.filter(|_| final_) { d["correction_of"] = json!(target); }
+                ("kouwen.speech.transcript", d)
+            }
+            SpeechEvent::Cancel { id, scope } => ("kouwen.speech.cancel", json!({ "id": id, "scope": scope.as_str() })),
+        };
+        self.send(kind, &data)
+    }''')
+    # Stage6 already performs the optional Windows effects stop after actual
+    # input release. Extract that shared block in-place, not a second stop.
+    a='''        };
+        let released = self.release_input();
+'''
+    b='''        };
+        self.interrupt_pending(scope)?;
+        Ok(d)
+    }
+    /// Explicit app Stop: same local release as Esc twice, no synthetic keyboard event.
+    pub fn stop_owner(&mut self) -> Result<(), String> {
+        if self.stopped { return Ok(()); }
+        self.stopped = true;
+        self.interrupt_pending(NackScope::Escape)
+    }
+    fn interrupt_pending(&mut self, scope: NackScope) -> Result<(), String> {
+        let released = self.release_input();
+'''
+    # Scope match is the preceding exact anchor, compatible with native-effects.
+    s=once(s,a,b)
+    s=once(s,'        self.send_results()?;\n        Ok(d)\n    }','        self.send_results()\n    }')
+    return s
+def patch_core(core):
+    core=Path(core).resolve()
+    if core==PRISTINE.resolve() or core.is_relative_to(PRISTINE.resolve()):raise ValueError('Never patch pristine upstream')
+    p=core/'src'/'session.rs';test=core/'tests'/'kouwen_owner_speech.rs'
+    if test.exists():raise FileExistsError(test)
+    new=patch_session(p.read_text());p.write_text(new);test.write_text(TEST)
+TEST=r'''use std::{thread,time::Duration};
+use freefall_client_core::{Client,ClientConfig,fakes,owner::{self,Role},session::{SpeechEvent,SpeechScope},transport::{mem_pair,Incoming,Transport,MemTransport}};
+use freefall_client_core::protocol::Mode;
+use serde_json::{json,Value};
+const T:Duration=Duration::from_secs(2);
+const TOKEN:&str="fixture-only-token-0123456789abcdef";
+fn recv(t:&mut MemTransport)->Value{match t.recv(T).unwrap().unwrap(){Incoming::Text(x)=>serde_json::from_str(&x).unwrap(),_=>panic!("not text")}}
+fn reply(t:&mut MemTransport,kind:&str,data:Value){t.send_text(json!({"type":kind,"id":"evt_b","session":"s_1","ts":1.0,"data":data}).to_string()).unwrap();}
+#[test]
+fn same_verified_owner_events_and_local_stop(){
+ let (a,mut b)=mem_pair();let (backends,_)=fakes::backends(None);
+ let mut cfg=ClientConfig::new("freefall-test/kouwen");cfg.owner_token=Some(TOKEN.into());let mut c=Client::new(cfg,a,backends);
+ assert!(c.send_kouwen_speech(SpeechEvent::Start{id:"early"}).is_err());
+ let brain=thread::spawn(move||{
+  let create=recv(&mut b);assert_eq!(create["type"],"session.create");let n=create["data"]["owner_nonce"].as_str().unwrap();
+  assert_eq!(create["data"]["owner_proof"],json!(owner::proof(TOKEN,Role::App,n)));
+  reply(&mut b,"session.created",json!({"session":"s_1","brain":"freefall/0.3","owner_proof":owner::proof(TOKEN,Role::Brain,n)}));
+  let start=recv(&mut b);let partial=recv(&mut b);let end=recv(&mut b);let final_=recv(&mut b);let cancel=recv(&mut b);let stop=recv(&mut b);
+  assert_eq!(start["type"],"kouwen.speech.start");assert_eq!(start["session"],"s_1");assert_eq!(start["data"],json!({"id":"u"}));
+  assert_eq!(partial["data"],json!({"id":"u","revision":1,"text":"打开","final":false}));assert_eq!(end["type"],"kouwen.speech.end");
+  assert_eq!(final_["data"],json!({"id":"u","revision":2,"text":"打开浏览器","final":true,"correction_of":"12"}));
+  assert_eq!(cancel["data"],json!({"id":"12","scope":"task"}));assert_eq!(stop["type"],"computer.input.nack");assert_eq!(stop["data"]["scope"],"escape");
+  assert!(b.recv(Duration::from_millis(20)).unwrap().is_none());
+ });
+ c.start(T).unwrap();c.send_kouwen_speech(SpeechEvent::Start{id:"u"}).unwrap();c.send_kouwen_speech(SpeechEvent::Transcript{id:"u",revision:1,text:"打开",final_:false,correction_of:Some("12")}).unwrap();c.send_kouwen_speech(SpeechEvent::End{id:"u"}).unwrap();c.send_kouwen_speech(SpeechEvent::Transcript{id:"u",revision:2,text:"打开浏览器",final_:true,correction_of:Some("12")}).unwrap();c.send_kouwen_speech(SpeechEvent::Cancel{id:Some("12"),scope:SpeechScope::Task}).unwrap();
+ c.stop_owner().unwrap();assert!(c.stopped());assert!(!c.capture_once().unwrap());assert!(c.send_kouwen_speech(SpeechEvent::Start{id:"late"}).is_err());c.stop_owner().unwrap();brain.join().unwrap();
+}
+#[test]
+fn unverified_owner_cannot_send_speech(){
+ let (a,mut b)=mem_pair();let (backends,_)=fakes::backends(None);let mut cfg=ClientConfig::new("freefall-test/kouwen");cfg.owner_token=Some(TOKEN.into());let mut c=Client::new(cfg,a,backends);
+ reply(&mut b,"session.created",json!({"session":"s_1","brain":"freefall/0.3","owner_proof":"wrong"}));assert!(c.start(T).is_err());assert_eq!(recv(&mut b)["type"],"session.create");assert!(c.send_kouwen_speech(SpeechEvent::Start{id:"forbidden"}).is_err());assert!(b.recv(Duration::from_millis(20)).unwrap().is_none());
+}
+#[test]
+fn button_releases_native_fake_hold_and_cancels_remaining_batch(){
+ let (a,mut b)=mem_pair();let (backends,h)=fakes::backends(None);
+ let mut cfg=ClientConfig::new("freefall-test/kouwen");cfg.mode=Mode::Drive;cfg.drive_consent=true;
+ let mut c=Client::new(cfg,a,backends);reply(&mut b,"session.created",json!({"session":"s_1","brain":"fixture"}));
+ c.start(T).unwrap();recv(&mut b);assert!(c.capture_once().unwrap());while b.recv(Duration::from_millis(10)).unwrap().is_some(){}
+ let cmd=|id:&str,line:&str|json!({"cmd_id":id,"line":line,"frame_seq":1,"mode":"drive"});
+ reply(&mut b,"computer.commands",json!({"cmds":[cmd("a","hold shift"),cmd("b","wait 6000"),cmd("c","press a")]}));
+ c.pump(T).unwrap();assert_eq!(recv(&mut b)["type"],"computer.command.results");
+ c.stop_owner().unwrap();let nack=recv(&mut b);assert_eq!(nack["data"],json!({"scope":"escape","cmd_ids":["b","c"],"released":["shift"]}));
+ let result=recv(&mut b);assert_eq!(result["type"],"computer.command.results");assert_eq!(result["data"]["results"][0]["ok"],false);assert_eq!(result["data"]["results"][1]["ok"],false);
+ assert!(c.stopped());assert!(!c.capture_once().unwrap());assert!(h.held.borrow().is_empty());
+ let posted:Vec<String>=h.posted.borrow().iter().map(|(_,e)|e.to_string()).collect();assert_eq!(posted,["key_down shift","key_up shift"]);
+}
+#[test]
+fn disconnected_stop_still_sets_local_stop(){
+ let (a,b)=mem_pair();let (backends,_)=fakes::backends(None);let mut c=Client::new(ClientConfig::new("test"),a,backends);
+ drop(b);assert!(c.stop_owner().is_err());assert!(c.stopped());assert!(!c.capture_once().unwrap());
+}
+'''
+if __name__=='__main__':patch_core(sys.argv[1])

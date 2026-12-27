@@ -27,6 +27,7 @@ class View:
     mic_listening: bool
     transcript: str = ''
     transcript_final: bool = False
+    stop_state: str = ''  # stopping, released, unverified; presentation only
 
 
 class SessionPresentation:
@@ -44,10 +45,13 @@ class SessionPresentation:
         self.mic = False
         self.onset = False
         self.live = False
+        self.live_ran = False
         self.connected = False
         self.notice = ''
         self.transcript = ''
         self.transcript_final = False
+        self.stop_state = ''
+        self._stop_id = None
 
     def begin(self, generation):
         self.generation = generation
@@ -80,6 +84,30 @@ class SessionPresentation:
         if not self.connected or generation != self.generation or self.pending != (kind, request_id):
             return False
         self.pending = None
+        return True
+
+    def native_stop(self, generation, phase, stop_id=None):
+        """Project existing native Stop callbacks; never request/perform Stop.
+
+        `released` means the native owner's input release was confirmed, not
+        that any requested effect succeeded or every task finished. A later
+        genuine new-turn callback resets this presentation latch.
+        """
+        if not self.connected or generation != self.generation:
+            return False
+        if phase == 'stopping' and stop_id is not None:
+            self._stop_id = stop_id
+            self.stop_state = phase
+        elif (phase in ('released', 'unverified') and stop_id == self._stop_id
+              and (self.stop_state == 'stopping' or (self.stop_state == 'unverified' and phase == 'released'))):
+            self.stop_state = phase
+        elif phase == 'new_turn':
+            self.stop_state = ''
+            self._stop_id = None
+            if self.label == 'paused':
+                self.label = 'idle'
+        else:
+            return False
         return True
 
     def event(self, generation, type_, data):
@@ -119,6 +147,17 @@ class SessionPresentation:
                            'timeout':'任务超时','stuck':'任务未完成','max_turns':'任务未完成'}.get(code,'本次未完成')
         elif type_ == 'live.state':
             self.live = data['on']
+            if self.live:
+                self.live_ran = True
+                if self.notice in ('实时语音未启动','实时语音已结束'):
+                    self.notice = ''
+                    self.label = 'idle'
+            else:
+                self.onset = False
+                if data.get('error'):
+                    self.label = 'failed'
+                    self.notice = '实时语音已结束' if self.live_ran else '实时语音未启动'
+                self.live_ran = False
         elif type_ == 'live.transcript' and self.live:
             # The typed role matters. Cumulative snapshots replace, never
             # concatenate or infer that text was played. The native session
@@ -139,10 +178,21 @@ class SessionPresentation:
     def snapshot(self, companion_visible=True):
         active = sum(s == 'active' for s in self._tasks.values())
         queued = sum(s == 'queued' for s in self._tasks.values())
-        busy = self.label in _BUSY or active > 0 or queued > 0 or self.pending is not None
-        indicator = ('pill' if companion_visible else 'capsule') if busy else 'none'
+        busy = (self.label in _BUSY and not self.stop_state) or active > 0 or queued > 0 or self.pending is not None or self.stop_state == 'stopping'
+        # Native Freefall retains error/uncertain feedback even when the
+        # companion is hidden. A visible capsule is not proof of execution.
+        terminal_notice = self.label in ('failed', 'uncertain') or self.stop_state == 'unverified'
+        indicator = ('pill' if companion_visible else 'capsule') if busy or terminal_notice else 'none'
         if not self.connected:
             motion = 'uncertain'
+        elif self.stop_state == 'stopping':
+            motion = 'stop'
+        elif self.stop_state == 'unverified':
+            motion = 'hold'
+        elif self.stop_state == 'released':
+            # A lingering task projection is not proof of ongoing input or
+            # final completion. Preserve its count; do not claim success.
+            motion = 'hold' if active or queued or self.pending else 'idle'
         elif self.pending:
             motion = 'approve'
         elif self.label == 'paused':
@@ -157,6 +207,7 @@ class SessionPresentation:
             motion = 'speak'
         else:
             motion = 'idle'
-        return View(motion, indicator, active, queued, self.pending, self.notice or self.text,
-                    self.partial and not self.notice, self.speaking, self.mic,
-                    self.transcript,self.transcript_final)
+        stop_text = {'stopping':'正在停止','released':'已停止输入','unverified':'停止结果待确认'}.get(self.stop_state, '')
+        return View(motion, indicator, active, queued, self.pending, stop_text or self.notice or self.text,
+                    self.partial and not self.notice and not stop_text, self.speaking, self.mic,
+                    self.transcript,self.transcript_final,self.stop_state)

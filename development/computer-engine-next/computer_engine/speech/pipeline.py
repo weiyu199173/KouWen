@@ -104,7 +104,9 @@ class SpeechPipeline:
     def _publish(self,t,text,final):
         if not self._running or not self._mic_on or t.generation!=self._generation:return
         text=text.strip()
-        if not text or self.text_echo.verdict(text,self.clock()) in ('echo','tail'):return
+        if not text or self.text_echo.verdict(text,self.clock()) in ('echo','tail'):
+            if final:self.emit(Cancel(t.id,'speech','empty_or_echo_final',self.clock()))
+            return
         if not final and (t.ended or text==t.last_text):return
         t.revision+=1;t.last_text=text
         self.emit(Transcript(t.id,t.revision,text,final,self.clock()))
@@ -141,7 +143,7 @@ class SpeechPipeline:
                 self._publish(job.turn,str(getattr(result,'text',result) or ''),job.final)
             except asyncio.CancelledError:raise
             except Exception:
-                if job.turn.generation==self._generation and self._mic_on:self.emit(SpeechError(job.turn.id,'asr_failed',self.clock()))
+                if job.final and job.turn.generation==self._generation and self._mic_on:self.emit(SpeechError(job.turn.id,'asr_failed',self.clock()))
     def provider_event(self,kind,id,text=''):
         if self.mode!='live' or not self._running or not self._mic_on or not id:return
         if kind=='start':

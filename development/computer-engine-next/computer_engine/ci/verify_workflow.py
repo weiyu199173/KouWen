@@ -1,0 +1,68 @@
+"""Static policy for this particular manually dispatched fixture candidate."""
+from __future__ import annotations
+import argparse
+from pathlib import Path
+import re
+import yaml
+
+PREFIX="development/computer-engine-next"
+CHECKOUT="actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+PYTHON="actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+UPSTREAM={
+    "walidboulanouar/freefall":("9c899c04a16f013cac4e5ec325580dcf4c4253e4","freefall"),
+    "MiG-NJU/MiniSkydive":("ea8252910bd03098c0fe0563aabea74e0f2f65fd","miniskydive"),
+}
+
+def verify(text: str) -> None:
+    doc=yaml.load(text, Loader=yaml.BaseLoader)
+    def need(cond: bool, msg: str) -> None:
+        if not cond: raise ValueError(msg)
+    need(isinstance(doc,dict) and list(doc.get("on",{}))==["workflow_dispatch"],"manual-only trigger required")
+    need(doc.get("permissions")=={"contents":"read"},"read-only token required")
+    need(doc.get("env",{}).get("RUST_TOOLCHAIN")=="1.98.1","wrong native toolchain")
+    jobs=doc.get("jobs",{})
+    need(set(jobs)=={"fixtures"},"only software fixture job allowed")
+    job=jobs["fixtures"]
+    need(job.get("runs-on")=="${{ matrix.os }}","hosted matrix only")
+    need(set(job.get("strategy",{}).get("matrix",{}).get("os",[]))=={"ubuntu-24.04","windows-2025","macos-15"},"three platforms required")
+    need(0<int(job.get("timeout-minutes",0))<=60,"bounded runtime required")
+    need(job.get("defaults",{}).get("run",{}).get("working-directory")==PREFIX,"incorrect project prefix")
+    need("permissions" not in job and "environment" not in job,"job must not receive write permissions or release credentials")
+    steps=job.get("steps",[])
+    used=[step for step in steps if "uses" in step]
+    need(len(used)==4 and [i["uses"] for i in used].count(CHECKOUT)==3 and [i["uses"] for i in used].count(PYTHON)==1,"exact action commit allowlist")
+    seen=set()
+    for step in used:
+        opts=step.get("with",{})
+        if step["uses"]==CHECKOUT:
+            need(opts.get("persist-credentials")=="false","checkout must not persist token")
+            repo=opts.get("repository")
+            if repo:
+                need(repo in UPSTREAM and repo not in seen,"unknown/duplicate upstream")
+                sha,name=UPSTREAM[repo]
+                need(opts.get("ref")==sha and opts.get("path")==f"{PREFIX}/upstream/{name}","upstream lock or path changed")
+                seen.add(repo)
+        else:
+            need(opts.get("python-version")=="3.12","Python fixture version changed")
+    need(seen==set(UPSTREAM),"missing exact source checkout")
+    runs="\n".join(s.get("run","") for s in steps)
+    for cmd in [
+        "computer_engine.ci.prepare verify","computer_engine.ci.verify_workflow",
+        "computer_engine.ci.prepare python","computer_engine.ci.prepare native linux",
+        "computer_engine.ci.prepare native windows","computer_engine.ci.prepare native macos",
+        "--test kouwen_owner_speech","--features owner-effects","--target x86_64-pc-windows-msvc",
+        "-p freefall-linux --features pipewire","swift build --package-path","swift test --package-path",
+        "MicStreamerStopTests","DrawClientTests",
+    ]: need(cmd in runs, f"missing fixture/build: {cmd}")
+    for marker in ["continue-on-error","secrets.","id-token:","pull_request","gh release","git push","upload-artifact","FREEFALL_LIVE_AX","FREEFALL_WINDOWS_E2E","--live","--drive"]:
+        need(marker not in text, f"forbidden trigger, credentials, publication or actual-desktop test option: {marker}")
+    for line in runs.splitlines():
+        if re.search(r"\bcargo\s+.*\b(test|build)\b",line):need("--locked" in line,"unlocked Cargo build/test")
+    need("No real screen/Portal/keyboard/mouse/mic/hosted model use" in text,"acceptance scope missing")
+
+def main() -> None:
+    p=argparse.ArgumentParser();p.add_argument("workflow",type=Path);a=p.parse_args()
+    verify(a.workflow.read_text(encoding="utf-8"))
+    print("three-platform manual software-fixture workflow static policy: PASS")
+
+if __name__=="__main__": main()

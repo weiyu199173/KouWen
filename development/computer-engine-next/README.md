@@ -11,3 +11,6 @@
 在本目录放置以上固定提交的 `upstream/freefall` 和 `upstream/miniskydive` 参考树，保持干净。按上游各自依赖锁准备隔离的开发环境。使用 `python -m computer_engine.runtime.prepare_engine <全新临时目录>` 生成独立 Freefall Python 候选，再将其 src 和 MiniSkydive src（以及当前目录）加入 PYTHONPATH，运行 `python -B -m unittest discover -s tests -q`。不要修改 pristine 原源码。Windows 另见原生目录 REVIEW.md 与 prepare_owner_stage.py。实际 Windows 和 macOS 的设备测试仍需对应系统及桌面，Linux 实机优先验证。
 
 2026-12-28 阶段：恢复前后源码锁核对 1663/1663；已实际验证共享 Python 软件候选 128 项回归通过，后续新增测试持续合入。Windows 原生候选通过 MSVC 交叉类型检查和多个原生软件夹具，尚未进行真实 Windows 桌面验收。普通语音与 DSH 本机已安装的 r2 独立验收不因这个开发分支覆盖。逐行对照台账状态明确区分语义审查、机械数据解析以及待完成，不以文件清点或模拟回归冒充所有功能完成。
+
+## 后续阶段（02:00 UTC+08）
+统一 prepared 原生启动 factory、单一语音递交与 Stop 已通过真实软件夹具；共享 Python 工程 153 项软件测试通过，Windows native extension 16 项、同原生 Client 的 4 项 MemTransport、原版 Windows 136 项及 MSVC 交叉类型检查通过。两上游锁继续保持完整；对照台账为 518 个完整语义审查、294 个实测结构解析数据文件和其余明确状态（不是全部完成）。三平台手动 CI 候选正在同步，静态验证已通过，尚未运行实际 GitHub 构建或三系统桌面。Linux 常驻原生会话与完整渲染仍在接入。

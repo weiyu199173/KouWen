@@ -72,13 +72,20 @@ pub struct Client<T: Transport> {
     replace(session,'        Err("bad_command: this client cannot open apps or folders yet".into())','''        let target=self.binding();
         if let Some(e)=self.native_effects.as_mut(){return e.open(name,target,activate);}
         Err("bad_command: this client cannot open apps or folders yet".into())''')
-    replace(session,'        let d = self.arbiter.observe(e, busy);','''        let d = self.arbiter.observe(e, busy);
-        if matches!(e.kind,safety::UserEventKind::KeyDown{escape:true})&&e.tag!=safety::EVENT_TAG{
-            if let Some(effects)=self.native_effects.as_mut(){effects.clear();}
-        }''')
-    replace(session,'                self.stopped = true;\n                NackScope::Escape','''                self.stopped = true;
-                if let Some(effects)=self.native_effects.as_mut(){effects.stop();}
-                NackScope::Escape''')
+    replace(session,'            Decision::Ignore => return Ok(d),','''            Decision::Ignore => {
+                if matches!(e.kind,safety::UserEventKind::KeyDown{escape:true})&&e.tag!=safety::EVENT_TAG{
+                    if let Some(effects)=self.native_effects.as_mut(){effects.clear();}
+                }
+                return Ok(d);
+            },''')
+    # Keep the original actual input release first. The common owner-speech
+    # patch extracts this exact block to interrupt_pending; apply its narrow
+    # NativeEffects hook after the extraction if supplied by the integrator.
+    replace(session,'        let released = self.release_input();\n        self.wake = None;','''        let released = self.release_input();
+        if let Some(effects)=self.native_effects.as_mut(){
+            if scope==NackScope::Escape{effects.stop();}else{effects.clear();}
+        }
+        self.wake = None;''')
     replace(session,'        let _ = self.release_input();\n    }\n}\n\n#[cfg(test)]','''        let _ = self.release_input();
         if let Some(effects)=self.native_effects.as_mut(){effects.stop();}
     }

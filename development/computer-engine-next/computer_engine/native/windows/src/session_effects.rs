@@ -90,6 +90,7 @@ impl<A:RegisteredApps,S:InkSurface> NativeEffects for Effects<A,S>{
         if self.overlay.frame(f){self.frame=Some(seq);self.pixels=Some(size);self.geometry=Some(geometry)}
     }
     fn open(&mut self,name:&str,binding:Option<TargetBinding>,activate:bool)->Result<Value,String>{
+        if !self.active{return Err("owner stopped".into())}
         let count=(self.user_activity)();
         let stopped=||{let now=(self.user_activity)();now==u64::MAX||now!=count};
         if stopped(){return Err("interrupted by user".into())}
@@ -183,6 +184,33 @@ impl<A:RegisteredApps,S:InkSurface> NativeEffects for Effects<A,S>{
    assert!(client.capture_once().unwrap());assert!(client.capture_once().unwrap());client.pump(Duration::from_secs(2)).unwrap();
    assert_eq!(count.get(),1);
    worker.join().unwrap();
+ }
+ #[test]fn original_owner_client_wire_open_keeps_exact_private_instance(){
+   use freefall_client_core::{Client,ClientConfig,fakes,owner,privacy::CaptureScope,protocol::{Envelope,Mode,ev,encode},transport::{Transport,Incoming,mem_pair}};
+   use std::{time::Duration,cell::Cell,rc::Rc};
+   const TOKEN:&str="fixture-owned-brain-not-a-real-key";let binding=TargetBinding{pid:7,start_time:100};
+   let (transport,mut brain)=mem_pair();
+   let worker=std::thread::spawn(move||{
+     let Some(Incoming::Text(t))=brain.recv(Duration::from_secs(2)).unwrap()else{panic!("create missing")};
+     let e:Envelope=serde_json::from_str(&t).unwrap();let nonce=e.data["owner_nonce"].as_str().unwrap();
+     assert_eq!(e.data["owner_proof"],owner::proof(TOKEN,owner::Role::App,nonce));
+     brain.send_text(encode(ev::SESSION_CREATED,Some("fixture"),0.,1,&json!({"session":"fixture","brain":"fixture","owner_proof":owner::proof(TOKEN,owner::Role::Brain,nonce)}))).unwrap();
+     brain.send_text(encode(ev::COMMANDS,Some("fixture"),0.2,2,&json!({"cmds":[
+       {"cmd_id":"off-target","line":"open other","mode":"background","activate":true},
+       {"cmd_id":"same-target","line":"open fixture","mode":"background","activate":true}]}))).unwrap();
+     let Some(Incoming::Text(t))=brain.recv(Duration::from_secs(2)).unwrap()else{panic!("results missing")};
+     let e:Envelope=serde_json::from_str(&t).unwrap();assert_eq!(e.kind,ev::COMMAND_RESULTS);
+     let results=e.data["results"].as_array().unwrap();assert_eq!(results[0]["ok"],false);assert_eq!(results[1]["ok"],true);assert_eq!(results[1]["observed"]["via"],"native-app");
+   });
+   struct Existing{count:Rc<Cell<u32>>,target:Window,foreground:bool}
+   impl RegisteredApps for Existing{type App=();fn resolve(&self,k:&str)->Option<()>{assert_eq!(k,"fixture");Some(())}fn windows(&self,_:&())->Vec<Window>{vec![self.target.clone(),Window{handle:10,pid:99,creation:100}]}
+     fn foreground(&self)->Option<Window>{self.foreground.then_some(self.target.clone())}
+     fn activate(&mut self,_:&(),target:&Window)->bool{assert_eq!(target,&self.target);self.count.set(self.count.get()+1);self.foreground=true;true}
+     fn launch(&mut self,_:&())->bool{panic!("never launch replacement private app")}}
+   let count=Rc::new(Cell::new(0));let apps=Existing{count:count.clone(),target:Window{handle:9,pid:binding.pid,creation:binding.start_time},foreground:false};
+   let mut cfg=ClientConfig::new("freefall-windows/kouwen-fixture");cfg.mode=Mode::Background;cfg.owner_token=Some(TOKEN.into());cfg.scope=CaptureScope::Private{display:1,binding,name:"fixture".into()};
+   let mut client=Client::new(cfg,transport,fakes::backends(Some(binding)).0);client.start(Duration::from_secs(2)).unwrap();
+   client.set_native_effects(Box::new(Effects::new(apps,Ink,Box::new(||0))));client.pump(Duration::from_secs(2)).unwrap();assert_eq!(count.get(),1);worker.join().unwrap();
  }
  #[test]fn mask_subtraction(){let p=CapturePlan{region:[0.,0.,100.,100.],keep:None,hide:vec![[20.,20.,10.,10.]],windows:None,target_pid:None,hide_password_managers:true};let f=frame(3,&p,[100,100]);assert_eq!(f.allowed.iter().map(|r|r.w*r.h).sum::<f64>(),9900.);}
 }

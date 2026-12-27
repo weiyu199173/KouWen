@@ -47,3 +47,7 @@ QUESTION_ZH = re.compile(
     s=once(s,'    if SHOW_TASK.search(task) or (MARK_TASK.search(task) and not MARK_ACTION.search(task)):','    if SHOW_ZH.fullmatch(task.strip()) and not SHOW_ZH_ACTION.search(task):\n        return True\n    if SHOW_TASK.search(task) or (MARK_TASK.search(task) and not MARK_ACTION.search(task)):')
     s=once(s,'return not (self._spoke and QUESTION_TASK.search(task))','return not (self._spoke and (QUESTION_TASK.search(task) or (QUESTION_ZH.fullmatch(task.strip()) and not SHOW_ZH_ACTION.search(task))))')
     p.write_text(s)
+
+    p=root/'freefall/point/dexter.py';s=p.read_text()
+    s=once(s,'if line is None or dropped:', 'if line is None or dropped or should_stop():')
+    p.write_text(s)
