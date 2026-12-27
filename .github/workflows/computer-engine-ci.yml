@@ -1,0 +1,100 @@
+# Explicit manual candidate: never a release, no user desktop/device/model.
+name: Computer engine software fixtures
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: computer-engine-fixtures-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_TOOLCHAIN: "1.98.1"
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONUTF8: "1"
+jobs:
+  fixtures:
+    name: software-${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    defaults:
+      run:
+        shell: bash
+        working-directory: development/computer-engine-next
+    steps:
+      - name: Preserve exact checkout line endings
+        working-directory: .
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: walidboulanouar/freefall
+          ref: 9c899c04a16f013cac4e5ec325580dcf4c4253e4
+          path: development/computer-engine-next/upstream/freefall
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: MiG-NJU/MiniSkydive
+          ref: ea8252910bd03098c0fe0563aabea74e0f2f65fd
+          path: development/computer-engine-next/upstream/miniskydive
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.12"
+      - name: Verify exact source locks and licenses
+        run: python -m computer_engine.ci.prepare verify
+      - name: Install pinned software-fixture Python dependencies
+        run: |
+          python -m computer_engine.ci.prepare requirements ci-fixtures-requirements.txt
+          python -m pip install --disable-pip-version-check --only-binary=:all: --no-deps -r ci-fixtures-requirements.txt
+          python -m pip check
+      - name: Branch workflow static policy and software fixtures
+        run: |
+          python -m computer_engine.ci.verify_workflow ../../.github/workflows/computer-engine-ci.yml
+          python -m computer_engine.ci.prepare python "$RUNNER_TEMP/kouwen-ci-python-stage"
+      - name: Native Rust toolchain (Linux and Windows)
+        if: runner.os != 'macOS'
+        run: rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
+      - name: PipeWire native compile prerequisites (isolated runner only)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpipewire-0.3-dev clang
+      - name: Linux build and same-owner memory-transport fixture
+        if: runner.os == 'Linux'
+        run: |
+          stage="$RUNNER_TEMP/kouwen-ci-native-stage"
+          python -m computer_engine.ci.prepare native linux "$stage"
+          cargo +"$RUST_TOOLCHAIN" test --locked --manifest-path "$stage/upstream/freefall/clients/Cargo.toml" -p freefall-client-core --test kouwen_owner_speech
+          cargo +"$RUST_TOOLCHAIN" test --locked --manifest-path "$stage/upstream/freefall/clients/Cargo.toml" -p freefall-linux --lib
+          cargo +"$RUST_TOOLCHAIN" build --locked --manifest-path "$stage/upstream/freefall/clients/Cargo.toml" -p freefall-linux --features pipewire
+      - name: Windows same-owner staged MSVC native library, binary and fixture
+        if: runner.os == 'Windows'
+        run: |
+          rustup target add x86_64-pc-windows-msvc --toolchain "$RUST_TOOLCHAIN"
+          stage="$RUNNER_TEMP/kouwen-ci-native-stage"
+          python -m computer_engine.ci.prepare native windows "$stage"
+          cargo +"$RUST_TOOLCHAIN" test --locked --target x86_64-pc-windows-msvc --manifest-path "$stage/upstream/freefall/clients/Cargo.toml" -p freefall-client-core --test kouwen_owner_speech
+          cargo +"$RUST_TOOLCHAIN" test --locked --target x86_64-pc-windows-msvc --manifest-path "$stage/computer_engine/native/windows/Cargo.toml" --features owner-effects --lib
+          cargo +"$RUST_TOOLCHAIN" build --locked --target x86_64-pc-windows-msvc --manifest-path "$stage/computer_engine/native/windows/Cargo.toml" --features owner-effects
+      - name: macOS original Swift native build and software-only suites
+        if: runner.os == 'macOS'
+        run: |
+          swift --version
+          stage="$RUNNER_TEMP/kouwen-ci-native-stage"
+          python -m computer_engine.ci.prepare native macos "$stage"
+          swift build --package-path "$stage/upstream/freefall/app"
+          set -o pipefail
+          swift test --package-path "$stage/upstream/freefall/app" --filter 'DrawParserTests|DrawBoardTests|DrawGeometryTests|CaptureOwnWindowTests|MappingAndPlanTests|MicStreamerStopTests|DrawClientTests|[./]ClientTests[./]' 2>&1 | tee swift-fixture.log
+          grep -Eq 'Test run with [1-9][0-9]* test' swift-fixture.log
+      - name: Source integrity after tests
+        run: python -m computer_engine.ci.prepare verify
+      - name: Report honest scope
+        run: |
+          echo '### Software fixtures, not real desktop acceptance' >> "$GITHUB_STEP_SUMMARY"
+          echo 'No real screen/Portal/keyboard/mouse/mic/hosted model use, no installer, signature, release, or user desktop verification.' >> "$GITHUB_STEP_SUMMARY"
