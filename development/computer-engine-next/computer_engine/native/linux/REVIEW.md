@@ -24,5 +24,14 @@ Verified 2026-12-27 UTC:
 - Task cancellation vs owner close and continuing commands must be checked against
   real same-session lifecycle on each platform. No synthetic OS input is used as proof.
 
-Stage 4 actual software fixtures: 1 persistent same-session owner, 3 registered-app/frame cases,
-1 GNOME geometry case and 3 shared app wire cases passed (8/8). No actual device used.
+Stage 4: 125/125 Linux native library software tests passed with DISPLAY and
+WAYLAND_DISPLAY unset, including the 5 new native owner/application/drawing
+cases. Separate core app-wire fixtures: 3/3. No physical capture/input.
+
+Stage 5/6: 126/126 native software library tests passed; the core same-session
+owner suite 4/4 passed including nonterminal current computer-action interrupt.
+GIO now acknowledges only the real launch submission; its independent
+fresh-frame/visual-decider check must confirm the target (or report unverified).
+No repeated launch, fake frontmost report, or actual desktop acceptance claim.
+All 14 targeted r6 Python tests passed using fictional provider and native
+process fixtures; the platform-specific user app wiring remains in progress.

@@ -1,4 +1,4 @@
-"""Static policy for this particular manually dispatched fixture candidate."""
+"""Static policy for the tightly scoped development fixture candidate."""
 from __future__ import annotations
 import argparse
 from pathlib import Path
@@ -17,7 +17,9 @@ def verify(text: str) -> None:
     doc=yaml.load(text, Loader=yaml.BaseLoader)
     def need(cond: bool, msg: str) -> None:
         if not cond: raise ValueError(msg)
-    need(isinstance(doc,dict) and list(doc.get("on",{}))==["workflow_dispatch"],"manual-only trigger required")
+    need(isinstance(doc,dict),"workflow map required")
+    triggers=doc.get("on",{})
+    need(triggers=={"workflow_dispatch":"","push":{"branches":["dev/computer-engine-rewrite-20261228"],"paths":[".github/workflows/computer-engine-ci.yml"]}},"manual plus exact development workflow-change trigger required")
     need(doc.get("permissions")=={"contents":"read"},"read-only token required")
     need(doc.get("env",{}).get("RUST_TOOLCHAIN")=="1.98.1","wrong native toolchain")
     jobs=doc.get("jobs",{})
@@ -50,8 +52,8 @@ def verify(text: str) -> None:
         "computer_engine.ci.prepare verify","computer_engine.ci.verify_workflow",
         "computer_engine.ci.prepare python","computer_engine.ci.prepare native linux",
         "computer_engine.ci.prepare native windows","computer_engine.ci.prepare native macos",
-        "--test kouwen_owner_speech","--features owner-effects","--target x86_64-pc-windows-msvc",
-        "-p freefall-linux --features pipewire","swift build --package-path","swift test --package-path",
+        "--test kouwen_owner_speech","--lib app_wire","--features owner-gui","--target x86_64-pc-windows-msvc",
+        "-p freefall-linux --features gio-apps,pipewire","--locked --release","computer_engine.ci.glibc_check","swift build --package-path","swift test --package-path",
         "MicStreamerStopTests","DrawClientTests",
     ]: need(cmd in runs, f"missing fixture/build: {cmd}")
     for marker in ["continue-on-error","secrets.","id-token:","pull_request","gh release","git push","upload-artifact","FREEFALL_LIVE_AX","FREEFALL_WINDOWS_E2E","--live","--drive"]:
@@ -63,6 +65,6 @@ def verify(text: str) -> None:
 def main() -> None:
     p=argparse.ArgumentParser();p.add_argument("workflow",type=Path);a=p.parse_args()
     verify(a.workflow.read_text(encoding="utf-8"))
-    print("three-platform manual software-fixture workflow static policy: PASS")
+    print("three-platform development software-fixture workflow static policy: PASS")
 
 if __name__=="__main__": main()

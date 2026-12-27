@@ -37,7 +37,11 @@ class NativeOwnerProcess:
         self=cls(proc,on_event=on_event)
         try:await self.owner.start(**selection)
         except BaseException:
-            await self.owner.close()
+            try:await self.owner.close()
+            except (BrokenPipeError,ConnectionError,OSError):pass
+            # The launcher retains a real child handle until it has exited.
+            # Otherwise a failed Open could abandon a prior native owner.
+            await self.wait_exit()
             raise
         return self
     async def wait_exit(self,timeout=None):

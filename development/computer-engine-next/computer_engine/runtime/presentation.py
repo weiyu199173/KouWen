@@ -79,6 +79,14 @@ class SessionPresentation:
         self.speaking = bool(speaking)
         return True
 
+    def user_transcript(self, generation, text, *, final):
+        """Local UI snapshot only; never submit a request or repeat ASR."""
+        if not self.connected or generation != self.generation:
+            return False
+        self.transcript = text
+        self.transcript_final = bool(final)
+        return True
+
     def request_resolved(self, generation, kind, request_id):
         """Native client's actual close/answer/timeout callback; does not answer."""
         if not self.connected or generation != self.generation or self.pending != (kind, request_id):

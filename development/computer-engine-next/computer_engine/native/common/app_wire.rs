@@ -9,7 +9,7 @@ pub enum UiInput{
  Text{text:String}, SpeechStart{id:String}, SpeechEnd{id:String},
  Transcript{id:String,revision:u64,text:String,#[serde(rename="final")]final_:bool,correction_of:Option<String>},
  Cancel{id:Option<String>,scope:CancelScope}, Confirmation{id:String,approved:bool},
- ClearDrawings, DismissDrawing{id:String}, PauseDrawings{paused:bool},
+ ClearDrawings, DismissDrawing{id:String}, PauseDrawings{paused:bool}, ScrollDrawing{id:String,delta:i32},
 }
 #[derive(Debug,Deserialize)]#[serde(rename_all="snake_case")]
 pub enum CancelScope{Speech,Playback,Task}

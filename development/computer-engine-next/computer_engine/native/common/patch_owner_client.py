@@ -62,6 +62,12 @@ pub struct Client<T: Transport> {
         self.stopped = true;
         self.interrupt_pending(NackScope::Escape)
     }
+    /// Interrupt the current computer actions using the original nonterminal
+    /// user-input interrupt. Keep the verified session and allow a new request.
+    pub fn interrupt_owner_actions(&mut self) -> Result<(), String> {
+        if self.stopped || !self.owner_verified { return Err("owner session unavailable".into()); }
+        self.interrupt_pending(NackScope::UserInput)
+    }
     fn interrupt_pending(&mut self, scope: NackScope) -> Result<(), String> {
         let released = self.release_input();
 '''
@@ -92,14 +98,15 @@ fn same_verified_owner_events_and_local_stop(){
   let create=recv(&mut b);assert_eq!(create["type"],"session.create");let n=create["data"]["owner_nonce"].as_str().unwrap();
   assert_eq!(create["data"]["owner_proof"],json!(owner::proof(TOKEN,Role::App,n)));
   reply(&mut b,"session.created",json!({"session":"s_1","brain":"freefall/0.3","owner_proof":owner::proof(TOKEN,Role::Brain,n)}));
-  let start=recv(&mut b);let partial=recv(&mut b);let end=recv(&mut b);let final_=recv(&mut b);let cancel=recv(&mut b);let stop=recv(&mut b);
+  let start=recv(&mut b);let partial=recv(&mut b);let end=recv(&mut b);let final_=recv(&mut b);let cancel=recv(&mut b);let interrupted=recv(&mut b);let continued=recv(&mut b);let stop=recv(&mut b);
   assert_eq!(start["type"],"kouwen.speech.start");assert_eq!(start["session"],"s_1");assert_eq!(start["data"],json!({"id":"u"}));
   assert_eq!(partial["data"],json!({"id":"u","revision":1,"text":"打开","final":false}));assert_eq!(end["type"],"kouwen.speech.end");
   assert_eq!(final_["data"],json!({"id":"u","revision":2,"text":"打开浏览器","final":true,"correction_of":"12"}));
-  assert_eq!(cancel["data"],json!({"id":"12","scope":"task"}));assert_eq!(stop["type"],"computer.input.nack");assert_eq!(stop["data"]["scope"],"escape");
+  assert_eq!(cancel["data"],json!({"id":"12","scope":"task"}));assert_eq!(interrupted["type"],"computer.input.nack");assert_eq!(interrupted["data"]["scope"],"user-input");assert_eq!(continued["type"],"input.text.append");assert_eq!(continued["session"],"s_1");assert_eq!(stop["type"],"computer.input.nack");assert_eq!(stop["data"]["scope"],"escape");
   assert!(b.recv(Duration::from_millis(20)).unwrap().is_none());
  });
  c.start(T).unwrap();c.send_kouwen_speech(SpeechEvent::Start{id:"u"}).unwrap();c.send_kouwen_speech(SpeechEvent::Transcript{id:"u",revision:1,text:"打开",final_:false,correction_of:Some("12")}).unwrap();c.send_kouwen_speech(SpeechEvent::End{id:"u"}).unwrap();c.send_kouwen_speech(SpeechEvent::Transcript{id:"u",revision:2,text:"打开浏览器",final_:true,correction_of:Some("12")}).unwrap();c.send_kouwen_speech(SpeechEvent::Cancel{id:Some("12"),scope:SpeechScope::Task}).unwrap();
+ c.interrupt_owner_actions().unwrap();assert!(!c.stopped());c.send_text("next command").unwrap();
  c.stop_owner().unwrap();assert!(c.stopped());assert!(!c.capture_once().unwrap());assert!(c.send_kouwen_speech(SpeechEvent::Start{id:"late"}).is_err());c.stop_owner().unwrap();brain.join().unwrap();
 }
 #[test]

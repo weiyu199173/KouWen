@@ -79,9 +79,10 @@ fn run_owner(rx:Receiver<Control>,events:SyncSender<UiEvent>,stop:Arc<AtomicBool
       UiInput::SpeechStart{id}=>owner.speech(SpeechEvent::Start{id:&id}),
       UiInput::SpeechEnd{id}=>owner.speech(SpeechEvent::End{id:&id}),
       UiInput::Transcript{id,revision,text,final_,correction_of}=>owner.speech(SpeechEvent::Transcript{id:&id,revision,text:&text,final_,correction_of:correction_of.as_deref()}),
+      UiInput::Cancel{id:None,scope:CancelScope::Task}=>owner.interrupt(),
       UiInput::Cancel{id,scope}=>owner.speech(SpeechEvent::Cancel{id:id.as_deref(),scope:match scope{CancelScope::Speech=>SpeechScope::Speech,CancelScope::Playback=>SpeechScope::Playback,CancelScope::Task=>SpeechScope::Task}}),
       UiInput::Confirmation{id,approved}=>owner.confirmation(&id,approved),
-      UiInput::ClearDrawings|UiInput::DismissDrawing{..}|UiInput::PauseDrawings{..}=>Err("native drawing controls not yet available on this backend".into()),
+      UiInput::ClearDrawings|UiInput::DismissDrawing{..}|UiInput::PauseDrawings{..}|UiInput::ScrollDrawing{..}=>Err("native drawing controls not yet available on this backend".into()),
      };
      if let Err(message)=result{emit(&events,&stop,UiEvent::Error{message:without_typed_text(&message)});}
     }

@@ -86,6 +86,7 @@ impl<T:Transport> LinuxOwner<T>{
  pub fn session_id(&self)->Option<&str>{self.client.session.as_deref()}
  pub fn has_confirmation(&self,id:&str)->bool{self.client.has_gui_confirmation(id)}
  pub fn confirmation(&mut self,id:&str,approved:bool)->Result<(),String>{self.client.send_gui_confirmation(id,approved)}
+ pub fn interrupt(&mut self)->Result<(),String>{self.client.interrupt_owner_actions()}
  pub fn stopped(&self)->bool{self.client.stopped()}
  pub fn stop(mut self)->Result<(),String>{self.client.stop_owner()}
 }

@@ -51,3 +51,12 @@ QUESTION_ZH = re.compile(
     p=root/'freefall/point/dexter.py';s=p.read_text()
     s=once(s,'if line is None or dropped:', 'if line is None or dropped or should_stop():')
     p.write_text(s)
+
+    p=root/'freefall/server/dispatch.py';s=p.read_text()
+    # Preserve the existing machine cause through the normal task error event.
+    # This changes only the explanation, never the original retry/Stop decision.
+    s=once(s,'                self.killswitch.trigger(timing.extra.get("stop_reason") or "command failed or denied")',
+           '                self.killswitch.trigger(timing.extra.get("stop_reason") or ("No acknowledgement received; action outcome is unknown; not repeated." if error == NO_ACKNOWLEDGEMENT else "command failed or denied"))')
+    p.write_text(s)
+    from .patch_gio_open import patch_tree as patch_gio
+    patch_gio(root,once)

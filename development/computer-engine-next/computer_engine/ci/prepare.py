@@ -66,24 +66,26 @@ def native_stage(dest: Path, target: str) -> None:
     verify_sources()
     if dest.exists():
         raise FileExistsError(dest)
-    if target == "windows":
+    if target == "linux":
+        from computer_engine.native.linux.prepare_owner_stage import prepare
+        prepare(dest)
+    elif target == "windows":
         subprocess.run([sys.executable, str(ROOT/"computer_engine/native/windows/prepare_owner_stage.py"), str(dest)], check=True)
+        subprocess.run([sys.executable, str(ROOT/"computer_engine/native/common/patch_owner_client.py"),
+                        str(dest/"upstream/freefall/clients/core")], check=True)
+        subprocess.run([sys.executable, str(ROOT/"computer_engine/native/windows/prepare_gui_stage.py"), str(dest)], check=True)
     else:
         target_src = dest/"upstream/freefall"
-        for p in (("app", "protocol") if target == "macos" else ("clients", "protocol")):
+        for p in ("app", "protocol"):
             shutil.copytree(UPSTREAM/"freefall"/p, target_src/p,
                             ignore=shutil.ignore_patterns("target", "__pycache__"))
         for p in ("LICENSE", "README.md"):
             shutil.copy2(UPSTREAM/"freefall"/p, target_src/p)
-    if target in {"linux", "macos"}:
-        selected = "clients/linux/**" if target == "linux" else "app/**"
-        cwd = dest/"upstream/freefall"
         patch = str(ROOT/"patches/freefall-native-reviewed.patch")
-        subprocess.run(["git", "apply", "--check", f"--include={selected}", patch], cwd=cwd, check=True)
-        subprocess.run(["git", "apply", f"--include={selected}", patch], cwd=cwd, check=True)
-    if target != "macos":
-        subprocess.run([sys.executable, str(ROOT/"computer_engine/native/common/patch_owner_client.py"),
-                        str(dest/"upstream/freefall/clients/core")], check=True)
+        subprocess.run(["git", "apply", "--check", "--include=app/**", patch], cwd=target_src, check=True)
+        subprocess.run(["git", "apply", "--include=app/**", patch], cwd=target_src, check=True)
+        from computer_engine.native.macos.prepare_owner_stage import prepare
+        prepare(target_src)
     verify_sources()
 
 def main() -> None:

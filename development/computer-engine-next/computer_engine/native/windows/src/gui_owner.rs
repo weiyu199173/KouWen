@@ -2,20 +2,13 @@
 //! selected scope/mode. One Client carries frames, commands and typed speech.
 //! No microphone listener, second transport or task history is created here.
 use freefall_client_core::{Client,ClientConfig,backend::Backends,consent::Gate,disclosure,privacy::CaptureScope,protocol::{BrainEvent,Mode},session::{NativeEffects,SpeechEvent,SpeechScope,UserMonitor},transport::Transport};
-use serde::{Deserialize,Serialize};
-use serde_json::{Value,json};
+#[cfg(windows)]use serde::Deserialize;
+pub use freefall_client_core::app_wire::{UiInput,CancelScope,UiEvent,Start};
+use serde_json::json;
+#[cfg(test)]use serde_json::Value;
 use std::{sync::{Arc,atomic::{AtomicBool,Ordering}},time::{Duration,Instant}};
 #[derive(Clone,Default)]pub struct StopSignal(Arc<AtomicBool>);
 impl StopSignal{pub fn request(&self){self.0.store(true,Ordering::Release)}pub fn requested(&self)->bool{self.0.load(Ordering::Acquire)} #[cfg(windows)]pub fn atomic(&self)->Arc<AtomicBool>{self.0.clone()}}
-#[derive(Debug,Deserialize)]#[serde(tag="type",rename_all="snake_case")]
-pub enum UiInput{
- Text{text:String}, SpeechStart{id:String}, SpeechEnd{id:String},
- Transcript{id:String,revision:u64,text:String,#[serde(rename="final")]final_:bool,correction_of:Option<String>},
- Cancel{id:Option<String>,scope:CancelScope},
-}
-#[derive(Debug,Deserialize)]#[serde(rename_all="snake_case")]pub enum CancelScope{Speech,Playback,Task}
-#[derive(Debug,Serialize)]#[serde(tag="type",rename_all="snake_case")]
-pub enum UiEvent{ConsentRequest{id:u64,question:String},Ready{session:String},Frame{sent:bool},Notice{message:String},Task{data:Value},Say{text:String},Label{label:String},Result{data:Value},Error{message:String},Stopped}
 /// The app has already selected the native scope. Drive selection must be
 /// the actual GUI selection, never an inferred, default or command-line grant.
 pub struct Selection{pub scope:CaptureScope,pub mode:Mode,pub drive_selected:bool}
@@ -37,7 +30,7 @@ impl<T:Transport> GuiOwner<T>{
   let mut recipients=disclosure::recipients(&created,&disclosure::env_base_url);recipients.extend(disclosure::brain_recipient(brain_url));
   gate.check(&recipients,&mut|message|emit(UiEvent::Notice{message}),&mut||client.keep_alive(Duration::from_millis(100)))?;
   if stop.requested(){let _=client.stop_owner();return Err("owner start stopped".into())}
-  client.set_native_effects(effects);
+  client.set_native_effects(effects);client.enable_gui_confirmations();
   emit(UiEvent::Ready{session:created.session});
   let mut owner=Self{client,stop,ready:true,next_frame:Instant::now(),last_frame:None};
   owner.capture(emit)?;Ok(owner)
@@ -49,6 +42,12 @@ impl<T:Transport> GuiOwner<T>{
    UiInput::SpeechStart{id}=>self.client.send_kouwen_speech(SpeechEvent::Start{id:&id}),
    UiInput::SpeechEnd{id}=>self.client.send_kouwen_speech(SpeechEvent::End{id:&id}),
    UiInput::Transcript{id,revision,text,final_,correction_of}=>self.client.send_kouwen_speech(SpeechEvent::Transcript{id:&id,revision,text:&text,final_,correction_of:correction_of.as_deref()}),
+   UiInput::ClearDrawings=>self.client.user_clear_native_drawings(),
+   UiInput::DismissDrawing{id}=>self.client.user_dismiss_native_drawing(&id),
+   UiInput::ScrollDrawing{id,delta}=>self.client.scroll_native_drawing(&id,delta),
+   UiInput::PauseDrawings{paused}=>self.client.set_native_draw_paused(paused),
+   UiInput::Confirmation{id,approved}=>self.client.send_gui_confirmation(&id,approved),
+   UiInput::Cancel{id:None,scope:CancelScope::Task}=>self.client.interrupt_owner_actions(),
    UiInput::Cancel{id,scope}=>self.client.send_kouwen_speech(SpeechEvent::Cancel{id:id.as_deref(),scope:match scope{CancelScope::Speech=>SpeechScope::Speech,CancelScope::Playback=>SpeechScope::Playback,CancelScope::Task=>SpeechScope::Task}}),
   }
  }
@@ -67,16 +66,18 @@ impl<T:Transport> GuiOwner<T>{
   let event=self.client.pump(timeout)?;
   if self.stop.requested()||self.client.stopped(){self.stop(emit)?;return Ok(false)}
   match event{
-   Some(BrainEvent::TaskUpdated(t))=>{if matches!(t.state.as_str(),"done"|"stopped"){self.client.release_input();}emit(UiEvent::Task{data:json!(t)})},
+   Some(BrainEvent::TaskUpdated(t))=>emit(UiEvent::Task{data:json!(t)}),
+   Some(BrainEvent::ConfirmRequest(r)) if self.client.has_gui_confirmation(&r.confirm_id)=>emit(UiEvent::ConfirmationRequest{id:r.confirm_id,summary:r.summary,countdown_s:r.countdown_s}),
    Some(BrainEvent::Say(s))=>emit(UiEvent::Say{text:s.text}),
    Some(BrainEvent::Label(l))=>emit(UiEvent::Label{label:l.label}),
-   Some(BrainEvent::Error(e))=>emit(UiEvent::Error{message:e.code}),
+   Some(BrainEvent::Error(e))=>emit(UiEvent::Error{message:freefall_client_core::typed::without_typed_text(&format!("{}: {}",e.code,e.message))}),
    Some(BrainEvent::Commands(_))=>{let now=Instant::now();let due=now+Duration::from_millis(250);self.next_frame=self.next_frame.min(due).max(self.last_frame.unwrap_or(now)+Duration::from_millis(250));},
    _=>{}
   }
   for r in self.client.results.drain(..){emit(UiEvent::Result{data:json!(r)})}
   // The GUI has already received task/label/say. These are upstream terminal
   // buffers, not a second product history or unbounded memory store.
+  for message in self.client.take_refusal_hints(){emit(UiEvent::Notice{message})}
   self.client.said.clear();self.client.labels.clear();self.client.log.clear();
   if Instant::now()>=self.next_frame{self.capture(emit)?;}
   Ok(true)
@@ -94,8 +95,6 @@ impl<T:Transport> Drop for GuiOwner<T>{fn drop(&mut self){if self.ready{self.rea
  use crate::{application::win::WindowsApps,session_effects::{Effects,LazyOverlay}};
  use std::sync::mpsc::{self,Receiver,SyncSender,TryRecvError};
  use std::thread::{self,JoinHandle};
- #[derive(Debug,Deserialize)]#[serde(deny_unknown_fields)]
- pub struct Start{pub brain_url:String,pub mode:String,pub display:Option<u32>,pub private:Option<String>,pub drive_selected:bool}
  #[derive(Debug,Deserialize)]#[serde(tag="kind",rename_all="snake_case")]
  pub enum Control{Input{event:UiInput},Consent{id:u64,accepted:bool}}
  pub struct Worker{pub input:SyncSender<Control>,pub output:Receiver<UiEvent>,pub stop:StopSignal,thread:Option<JoinHandle<()>>}
@@ -133,7 +132,7 @@ impl<T:Transport> Drop for GuiOwner<T>{fn drop(&mut self){if self.ready{self.rea
   let scope=match(target,s.private){(Some(binding),Some(name))=>CaptureScope::Private{display,binding,name},_=>CaptureScope::FullScreen{display}};
   let cfg=Selection{scope,mode,drive_selected:s.drive_selected}.config(token)?;
   let monitor=win::monitor::Monitor::start()?;
-  let cancel=stop.clone();let effects=Effects::new(WindowsApps,LazyOverlay::default(),Box::new(move||if cancel.requested(){u64::MAX}else{win::monitor::user_input_count()}));
+  let cancel=stop.clone();let effects=Effects::new(WindowsApps,LazyOverlay::default(),Box::new(move||if cancel.requested(){u64::MAX}else{win::monitor::user_input_count()})).with_desktop_source();
   let t=WsTransport::connect(&s.brain_url,Duration::from_secs(5))?;
   let id=1u64;let rx=std::rc::Rc::new(rx);let consent_rx=rx.clone();let consent_stop=stop.clone();
   // Gate's Ask is the established once-per-recipient decision. A positive
@@ -170,7 +169,7 @@ impl<T:Transport> Drop for GuiOwner<T>{fn drop(&mut self){if self.ready{self.rea
 }
 
 #[cfg(windows)]mod abi{
- use super::windows_owner::{Control,Start,Worker};
+ use super::{Start,windows_owner::{Control,Worker}};
  use std::{ffi::c_void,panic::{catch_unwind,AssertUnwindSafe},slice,sync::Mutex};
  struct Handle{worker:Worker,pending:Mutex<Option<Vec<u8>>>}
  unsafe fn input<'a>(p:*const u8,n:usize)->Option<&'a[u8]>{if p.is_null()||n==0||n>1024*1024{return None}Some(unsafe{slice::from_raw_parts(p,n)})}
@@ -220,5 +219,18 @@ impl<T:Transport> Drop for GuiOwner<T>{fn drop(&mut self){if self.ready{self.rea
   actor.input(UiInput::SpeechStart{id:"s".into()}).unwrap();actor.input(UiInput::Transcript{id:"s".into(),revision:1,text:"第二件事".into(),final_:true,correction_of:None}).unwrap();actor.input(UiInput::Text{text:"third".into()}).unwrap();
   stop.request();assert!(!actor.tick(&mut|e|seen.push(e)).unwrap());assert!(actor.input(UiInput::Text{text:"late".into()}).is_err());assert_eq!(clears.get(),2);assert!(seen.iter().any(|e|matches!(e,UiEvent::Stopped)));worker.join().unwrap();
  }
- #[test]fn refused_recipients_send_no_frame(){let(t,mut brain)=mem_pair();let worker=std::thread::spawn(move||{proof(&mut brain);assert!(brain.recv(Duration::from_millis(100)).unwrap().is_none()||matches!(brain.recv(Duration::ZERO),Ok(Some(Incoming::Closed))));});let cfg=Selection{scope:CaptureScope::FullScreen{display:1},mode:Mode::Guide,drive_selected:false}.config(TOKEN.into()).unwrap();let gate=Gate::new(None,false,Box::new(|_,_|Some("n".into())));let result=GuiOwner::connect(cfg,t,fakes::backends(None).0,Box::new(Vec::new),Box::new(Effects::new(NoApps,Ink(Rc::new(Cell::new(0))),Box::new(||0))),gate,"ws://127.0.0.1:8765/v1/session",StopSignal::default(),&mut|_|{});assert!(result.is_err());worker.join().unwrap();}
+ #[test]fn native_confirmation_exact_id_no_blanket_approve_and_stop(){
+  let(t,mut brain)=mem_pair();let worker=std::thread::spawn(move||{proof(&mut brain);next(&mut brain,ev::FRAME_META);reply(&mut brain,ev::CONFIRM_REQUEST,json!({"confirm_id":"r1","summary":"original upstream request","countdown_s":30.0}));
+   let result=next(&mut brain,ev::CONFIRM_REPLY);assert_eq!(result.data,json!({"confirm_id":"r1","approved":false}));
+   reply(&mut brain,ev::CONFIRM_REQUEST,json!({"confirm_id":"r2","summary":"next upstream request","countdown_s":30.0}));
+   let nack=next(&mut brain,ev::INPUT_NACK);assert_eq!(nack.data["scope"],"escape");});
+  let cfg=Selection{scope:CaptureScope::FullScreen{display:1},mode:Mode::Guide,drive_selected:false}.config(TOKEN.into()).unwrap();let stop=StopSignal::default();let effects=Effects::new(NoApps,Ink(Rc::new(Cell::new(0))),Box::new(||0));let gate=Gate::new(None,false,Box::new(|_,_|Some("yes".into())));let mut seen=vec![];
+  let mut actor=GuiOwner::connect(cfg,t,fakes::backends(None).0,Box::new(Vec::new),Box::new(effects),gate,"ws://127.0.0.1:8765/v1/session",stop.clone(),&mut|e|seen.push(e)).unwrap();
+  for _ in 0..20{actor.tick(&mut|e|seen.push(e)).unwrap();if seen.iter().any(|e|matches!(e,UiEvent::ConfirmationRequest{id,..} if id=="r1")){break}}
+  assert!(seen.iter().any(|e|matches!(e,UiEvent::ConfirmationRequest{id,summary,..} if id=="r1"&&summary=="original upstream request")));
+  assert!(actor.input(UiInput::Confirmation{id:"wrong".into(),approved:true}).is_err());actor.input(UiInput::Confirmation{id:"r1".into(),approved:false}).unwrap();assert!(actor.input(UiInput::Confirmation{id:"r1".into(),approved:true}).is_err());
+  for _ in 0..20{actor.tick(&mut|e|seen.push(e)).unwrap();if seen.iter().any(|e|matches!(e,UiEvent::ConfirmationRequest{id,..} if id=="r2")){break}}
+  assert!(seen.iter().any(|e|matches!(e,UiEvent::ConfirmationRequest{id,..} if id=="r2")));stop.request();assert!(!actor.tick(&mut|e|seen.push(e)).unwrap());assert!(actor.input(UiInput::Confirmation{id:"r2".into(),approved:true}).is_err());worker.join().unwrap();
+ }
+ #[test]fn refused_recipients_send_no_frame(){let(t,mut brain)=mem_pair();let worker=std::thread::spawn(move||{proof(&mut brain);assert!(matches!(brain.recv(Duration::from_millis(100)),Ok(None|Some(Incoming::Closed))));});let cfg=Selection{scope:CaptureScope::FullScreen{display:1},mode:Mode::Guide,drive_selected:false}.config(TOKEN.into()).unwrap();let gate=Gate::new(None,false,Box::new(|_,_|Some("n".into())));let result=GuiOwner::connect(cfg,t,fakes::backends(None).0,Box::new(Vec::new),Box::new(Effects::new(NoApps,Ink(Rc::new(Cell::new(0))),Box::new(||0))),gate,"ws://127.0.0.1:8765/v1/session",StopSignal::default(),&mut|_|{});assert!(result.is_err());worker.join().unwrap();}
 }

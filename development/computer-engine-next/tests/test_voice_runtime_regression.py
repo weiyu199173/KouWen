@@ -39,3 +39,15 @@ class VoiceRuntimeRegression(unittest.IsolatedAsyncioTestCase):
  async def test_playback_cancel_does_not_stop_task_and_task_cancel_does_not_stop_speech(self):
   self.router.speech_start(SpeechStart('a',0));await self.router.cancel(Cancel(None,'playback','interruption',1));await self.router.cancel(Cancel('8','task','user stop',2))
   await self.router.transcript(tx('a',3,'打开设置',True));self.assertIn(('stop',8),self.session.calls);self.assertIn(('start','打开设置',True),self.session.calls)
+ async def test_actual_upstream_fullwidth_stop_survives_cleaning(self):
+  from freefall.audio.utterance import is_stop,clean_transcript
+  s=SessionSpy();r=VoiceRuntime(s,clean_transcript=clean_transcript,is_stop=is_stop,cut_off_open=lambda t:False)
+  for i,phrase in enumerate(('（停止）','【停止】','停止','停下')):
+   uid=str(i);r.speech_start(SpeechStart(uid,0));await r.transcript(tx(uid,1,phrase,True))
+  self.assertEqual(s.calls.count(('stop',17)),4)
+ async def test_actual_noise_and_task_text_do_not_cancel(self):
+  from freefall.audio.utterance import is_stop,clean_transcript
+  s=SessionSpy();r=VoiceRuntime(s,clean_transcript=clean_transcript,is_stop=is_stop,cut_off_open=lambda t:False)
+  for i,phrase in enumerate(('[BLANK_AUDIO]','停止下载')):
+   uid=str(i);r.speech_start(SpeechStart(uid,0));await r.transcript(tx(uid,1,phrase,True))
+  self.assertNotIn(('stop',17),s.calls);self.assertIn(('start','停止下载',True),s.calls)

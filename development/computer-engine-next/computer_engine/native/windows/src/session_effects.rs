@@ -1,8 +1,8 @@
 //! Windows adapter instantiated INSIDE the same verified Freefall Client.
 //! No RPC listener, extra approval, or second planner. Build with the audited
 //! Windows-only staging patch, never modify pristine upstream sources.
-use crate::{application::{self,RegisteredApps,ResultState},ink::{Frame,InkSession,Rect,Shape,InkSurface}};
-use freefall_client_core::{privacy::{CapturePlan,TargetBinding},protocol::WireCommand,session::NativeEffects};
+use crate::{application::{self,RegisteredApps,ResultState,Window},ink::{Frame,InkSession,Rect,Shape,InkSurface,RichStyle}};
+use freefall_client_core::{privacy::{CapturePlan,TargetBinding},protocol::{WireCommand,AxElement,brain::{DrawEvent,DrawKind,DrawBy}},session::NativeEffects};
 use serde_json::{Value,json};
 fn rect([x,y,w,h]:[f64;4])->Rect{Rect{x,y,w,h}}
 fn subtract(r:Rect,h:Rect)->Vec<Rect>{
@@ -17,8 +17,9 @@ fn frame(seq:u32,plan:&CapturePlan,size:[u32;2])->Frame{
 /// Use the upstream Rust parser (parity with Python) for every supported
 /// drawing. Rich coordinate primitives are supported here, but do not yet
 /// advertise rich draw until IDs/keep/element-following/dismissal are complete.
-use freefall_lines::{commands::{self,Parsed,Command},draw};
-enum NativeDraw{Clear,Mark(Shape)}
+use freefall_lines::{commands::{self,Parsed,Command,Elements},draw};
+use std::time::{Duration,Instant};
+enum NativeDraw{Clear,EraseName(String),EraseArea(Rect),Mark(Shape)}
 fn parsed_draw(line:&str,pixels:Option<[u32;2]>)->Option<Result<Command,String>>{
     let (w,h)=pixels.map_or((None,None),|[w,h]|(Some(w as i64),Some(h as i64)));
     match commands::parse_line(line,w,h,0,None,true)?{
@@ -30,32 +31,31 @@ fn parsed_draw(line:&str,pixels:Option<[u32;2]>)->Option<Result<Command,String>>
 fn native_draw(c:&Command)->Result<NativeDraw,String>{
     let a=&c.args;let n=|k:&str|a.get(k).and_then(Value::as_f64).ok_or_else(||format!("missing drawing geometry {k}"));
     let get_text=|| a.get("text").and_then(Value::as_str).map(str::to_owned).ok_or("missing drawing text".to_string());
-    if a.contains_key("id")||a.get("keep").and_then(Value::as_bool)==Some(true)||a.contains_key("label")||c.verb.starts_with("el_")||c.verb=="erase"{
-        return Err("this native candidate has not yet implemented persistent/element-linked/labelled drawing".into());
-    }
+    if c.verb.starts_with("el_"){return Err("element-linked drawing is not yet supported by this native renderer".into())}
     let point=||Ok::<_,String>([n("x")?,n("y")?]);
     let shape=match c.verb.as_str(){
       "clear"=>return Ok(NativeDraw::Clear),
+      "erase"=>return Ok(if let Some(id)=a.get("id").and_then(Value::as_str){NativeDraw::EraseName(id.to_owned())}else{NativeDraw::EraseArea(Rect{x:n("x")?,y:n("y")?,w:n("w")?,h:n("h")?})}),
       "circle"=>{let r=n("r")?;Shape::Circle(Rect{x:n("x")?-r,y:n("y")?-r,w:2.*r,h:2.*r})},
-      "box"|"highlight"|"ellipse"=>{let r=Rect{x:n("x")?,y:n("y")?,w:n("w")?,h:n("h")?};if c.verb=="ellipse"{Shape::Circle(r)}else{Shape::Rect(r)}},
+      "box"|"highlight"|"ellipse"=>{let r=Rect{x:n("x")?,y:n("y")?,w:n("w")?,h:n("h")?};match c.verb.as_str(){"ellipse"=>Shape::Circle(r),"highlight"=>Shape::Highlight(r),_=>Shape::Rect(r)}},
       "line"|"arrow"=>{let p=[n("x1")?,n("y1")?];let q=[n("x2")?,n("y2")?];if c.verb=="arrow"{Shape::Arrow(p,q)}else{Shape::Pen(vec![p,q])}},
-      "stroke"=>Shape::Pen(serde_json::from_value(a["pts"].clone()).map_err(|_|"invalid stroke")?),
+      "stroke"=>Shape::Stroke(serde_json::from_value(a["pts"].clone()).map_err(|_|"invalid stroke")?),
       "pen"|"marker"=>{let mut p=point()?;let mut pts=vec![p];let moves:Vec<[f64;2]>=serde_json::from_value(a["moves"].clone()).map_err(|_|"invalid ink moves")?;for q in moves{p[0]+=q[0];p[1]+=q[1];pts.push(p)}if c.verb=="marker"{Shape::Marker(pts)}else{Shape::Pen(pts)}},
-      "label"|"text"|"card"=>Shape::Label(point()?,get_text()?),
-      "step"=>Shape::Label(point()?,format!("{}",n("n")?)),
-      "answer"=>if a.contains_key("x"){Shape::Label(point()?,get_text()?)}else{Shape::Caption(get_text()?)},
+      "label"=>Shape::Label(point()?,get_text()?),"text"=>Shape::Text(point()?,get_text()?),"card"=>Shape::Card(point()?,get_text()?),
+      "step"=>Shape::Step(point()?,format!("{}{}",n("n")?,a.get("label").and_then(Value::as_str).map(|s|format!("  {s}")).unwrap_or_default())),
+      "answer"=>Shape::Answer(if a.contains_key("x"){Some(point()?)}else{None},get_text()?),
       _=>return Err("unsupported drawing".into())
     };
     Ok(NativeDraw::Mark(shape))
 }
-fn style(c:&Command)->(Option<u32>,Option<u32>){
+fn style(c:&Command)->(Option<u32>,Option<u32>,RichStyle){
     let a=&c.args;
-    let c=a.get("color").and_then(Value::as_str).and_then(|s|match s{
-      "red"=>Some(0x5C68FF),"orange"=>Some(0x2989FF),"yellow"=>Some(0x47B5FF),"green"=>Some(0x6AB632),"mint"=>Some(0xA9D44E),
-      "teal"=>Some(0xAAC032),"cyan"=>Some(0xFFC328),"blue"=>Some(0xFF713A),"indigo"=>Some(0xD35558),"purple"=>Some(0xDD56B0),"pink"=>Some(0xB564EE),"brown"=>Some(0x326A9B),"gray"=>Some(0x909090),"white"=>Some(0xFFFFFF),"black"=>Some(0),
+    let color=a.get("color").and_then(Value::as_str).and_then(|s|match s{
+      "red"=>Some(0x303BFF),"orange"=>Some(0x0095FF),"yellow"=>Some(0x00CCFF),"green"=>Some(0x59C734),"mint"=>Some(0xBEC700),
+      "teal"=>Some(0xC7B030),"cyan"=>Some(0xE6AD32),"blue"=>Some(0xFF7A00),"indigo"=>Some(0xD65658),"purple"=>Some(0xDE52AF),"pink"=>Some(0x552DFF),"brown"=>Some(0x5E84A2),"gray"=>Some(0x938E8E),"white"=>Some(0xFFFFFF),"black"=>Some(0),
       other=>{let hex=other.strip_prefix('#')?;let rgb=u32::from_str_radix(hex.get(..6)?,16).ok()?;Some(((rgb&255)<<16)|(rgb&0xff00)|(rgb>>16))}
     });
-    (c,a.get("width").and_then(Value::as_u64).map(|w|w as u32))
+    (color,a.get("width").and_then(Value::as_u64).map(|w|w as u32),RichStyle{name:a.get("id").and_then(Value::as_str).map(str::to_owned),keep:c.verb=="answer"||a.get("keep").and_then(Value::as_bool)==Some(true),label:a.get("label").and_then(Value::as_str).map(str::to_owned),straight:a.get("straight").and_then(Value::as_bool)==Some(true),speed:a.get("speed").and_then(Value::as_u64).map(|v|v as u32),alpha:a.get("color").and_then(Value::as_str).filter(|s|s.starts_with('#')&&s.len()==9).and_then(|s|u8::from_str_radix(&s[7..],16).ok()),track:None,icon:a.get("icon").and_then(Value::as_str).map(str::to_owned)})
 }
 /// Overlay startup is lazy; a rendering failure must not prevent the original
 /// capture or keyboard/mouse session from starting.
@@ -71,24 +71,113 @@ impl InkSurface for LazyOverlay {
         })
     }
     fn clear_marks(&self)->bool {self.0.lock().ok().is_some_and(|s|s.as_ref().is_none_or(|native|native.clear_marks()))}
+ fn suspend_tracks(&self)->bool{self.0.lock().ok().is_some_and(|s|s.as_ref().is_none_or(|native|native.suspend_tracks()))}
+ fn update_track(&self,mark:crate::ink::Mark)->Option<bool>{self.0.lock().ok().and_then(|s|s.as_ref().and_then(|native|native.update_track(mark)))}
+ fn remove_track(&self,id:u64)->bool{self.0.lock().ok().is_some_and(|s|s.as_ref().is_some_and(|native|native.remove_track(id)))}
+ fn user_clear(&self)->Option<Vec<String>>{self.0.lock().ok().and_then(|s|s.as_ref().and_then(|native|native.user_clear()))}
+ fn user_dismiss(&self,name:&str)->bool{self.0.lock().ok().is_some_and(|s|s.as_ref().is_some_and(|native|native.user_dismiss(name)))}
+ fn scroll_drawing(&self,id:&str,delta:i32)->bool{self.0.lock().ok().is_some_and(|s|s.as_ref().is_some_and(|native|native.scroll_drawing(id,delta)))}
+ fn erase_name(&self,name:&str)->bool{self.0.lock().ok().is_some_and(|s|s.as_ref().is_none_or(|native|native.erase_name(name)))}
+ fn erase_area(&self,r:Rect)->Option<usize>{self.0.lock().ok().and_then(|s|match s.as_ref(){Some(n)=>n.erase_area(r),None=>Some(0)})}
 }
 
-pub struct Effects<A,S>{apps:A,overlay:InkSession<S>,frame:Option<u32>,pixels:Option<[u32;2]>,geometry:Option<(Rect,Vec<Rect>)>,active:bool,
+// Source table identity and current AX geometry are both provided by the
+// same native Client. Never reinterpret an old coordinate frame as a new one.
+#[derive(Clone)]struct Tracked{key:u64,source:AxElement,last:AxElement,command:Command,changed:Option<Instant>}
+fn element_identity(a:&AxElement,b:&AxElement)->bool{a.role==b.role&&a.id==b.id&&a.title==b.title&&a.label==b.label&&a.placeholder==b.placeholder}
+fn same_rect(a:&AxElement,b:&AxElement)->bool{[a.x,a.y,a.w,a.h]==[b.x,b.y,b.w,b.h]}
+fn live_element<'a>(track:&Tracked,elements:&'a[AxElement])->Option<&'a AxElement>{
+ let mut candidates=elements.iter().filter(|e|element_identity(&track.source,e)).collect::<Vec<_>>();
+ if track.source.id.as_deref().is_none_or(str::is_empty)||candidates.len()!=1{candidates.retain(|e|same_rect(&track.last,e));}
+ if candidates.len()==1{candidates.pop()}else{None}
+}
+fn native_element_shape(c:&Command,e:&AxElement,pixels:[u32;2],physical:Rect)->Result<Shape,String>{
+ if e.role==freefall_client_core::privacy::SECURE_ROLE{return Err("draw_secure_field: never drawn over a password field".into())}
+ let [w,h]=pixels.map(|x|x as f64);let sx=physical.w/w;let sy=physical.h/h;let r=Rect{x:e.x as f64,y:e.y as f64,w:e.w as f64,h:e.h as f64};if !r.valid()||!sx.is_finite()||!sy.is_finite()||sx<=0.||sy<=0.{return Err("no_frame_mapping".into())}
+ let clip=|r:Rect|r.intersect(Rect{x:0.,y:0.,w,h}).ok_or("offscreen element");let p=|x:f64,y:f64|[x.clamp(0.,w-1.),y.clamp(0.,h-1.)];let expand=|dx:f64,dy:f64|Rect{x:r.x-dx/sx,y:r.y-dy/sy,w:r.w+2.*dx/sx,h:r.h+2.*dy/sy};let cx=r.x+r.w/2.;let cy=r.y+r.h/2.;
+ let text=||c.args.get("text").and_then(Value::as_str).unwrap_or("").to_owned();
+ Ok(match draw::base_verb(&c.verb){
+  "box"=>Shape::Rect(clip(expand(4.,4.))?),"highlight"=>Shape::Highlight(clip(expand(4.,4.))?),"ellipse"=>Shape::Circle(expand(10.,8.)),
+  "circle"=>{let rr=(r.w*sx).hypot(r.h*sy)/2.+4.;Shape::Circle(Rect{x:cx-rr/sx,y:cy-rr/sy,w:2.*rr/sx,h:2.*rr/sy})},
+  "arrow"=>{let mut start=p(r.x-90./sx,r.y-54./sy);for(dx,dy)in [(-1.,-1.),(1.,-1.),(-1.,1.),(1.,1.)]{let x=if dx<0.{r.x}else{r.x+r.w};let y=if dy<0.{r.y}else{r.y+r.h};let candidate=[x+dx*90./sx,y+dy*54./sy];if candidate[0]>=12./sx&&candidate[0]<w-12./sx&&candidate[1]>=12./sy&&candidate[1]<h-12./sy{start=candidate;break}}
+   let d=[start[0]-cx,start[1]-cy];let rx=(r.w/2.+6./sx)/d[0].abs();let ry=(r.h/2.+6./sy)/d[1].abs();let k=rx.min(ry).min(1.);Shape::Arrow(start,p(cx+d[0]*k,cy+d[1]*k))},
+  "step"=>Shape::Step(p(r.x-4./sx,cy),format!("{}{}",c.args.get("n").and_then(Value::as_i64).unwrap_or(1),c.args.get("label").and_then(Value::as_str).map(|v|format!("  {v}")).unwrap_or_default())),
+  "label"=>Shape::Label(p(cx,r.y+r.h+6./sy),text()),"card"=>Shape::Card(p(r.x+r.w+12./sx,r.y),text()),"answer"=>Shape::Answer(Some(p(r.x+r.w+12./sx,r.y)),text()),_=>return Err("unsupported element drawing".into())
+ })
+}
+#[derive(Clone,Debug,PartialEq)]pub struct AnchorWindow{pub window:Window,pub rect:Rect}
+#[derive(Clone)]struct WindowTrack{key:u64,last:AnchorWindow,mark:crate::ink::Mark,changed:Option<Instant>}
+struct DesktopSource{windows:Box<dyn Fn()->Vec<AnchorWindow>>,secure:Box<dyn Fn(&Window)->Vec<Rect>>}
+fn contains(r:Rect,p:[f64;2])->bool{p[0]>=r.x&&p[0]<r.x+r.w&&p[1]>=r.y&&p[1]<r.y+r.h}
+pub struct Effects<A,S>{apps:A,overlay:InkSession<S>,frame:Option<u32>,pixels:Option<[u32;2]>,geometry:Option<(Rect,Vec<Rect>)>,active:bool,paused:bool,tracks:Vec<Tracked>,next_track:u64,secure:Vec<Rect>,draw_events:Vec<DrawEvent>,desktop:Option<DesktopSource>,window_tracks:Vec<WindowTrack>,target_pid:Option<u32>,
     user_activity:Box<dyn Fn()->u64>}
 impl<A:RegisteredApps,S:InkSurface> Effects<A,S>{
     pub fn new(apps:A,surface:S,user_activity:Box<dyn Fn()->u64>)->Self{
         let mut overlay=InkSession::new(surface);let active=overlay.begin(1);
-        Self{apps,overlay,frame:None,pixels:None,geometry:None,active,user_activity}
+        Self{apps,overlay,frame:None,pixels:None,geometry:None,active,paused:false,tracks:vec![],next_track:0,secure:vec![],draw_events:vec![],desktop:None,window_tracks:vec![],target_pid:None,user_activity}
+    }
+    pub fn with_window_source(mut self,windows:Box<dyn Fn()->Vec<AnchorWindow>>,secure:Box<dyn Fn(&Window)->Vec<Rect>>)->Self{self.desktop=Some(DesktopSource{windows,secure});self}
+    #[cfg(windows)]pub fn with_desktop_source(self)->Self{self.with_window_source(Box::new(crate::ink::native_window::windows),Box::new(crate::ink::native_window::secure_fields))}
+    fn window_at(&self,mark:&crate::ink::Mark)->Option<AnchorWindow>{let p=crate::ink::geometry::center(mark)?;if !mark.clips.iter().any(|r|contains(*r,p)){return None}let source=self.desktop.as_ref()?;(source.windows)().into_iter().find(|w|self.target_pid.is_none_or(|pid|w.window.pid==pid)&&contains(w.rect,p))}
+    fn secure_mark(&self,mark:&crate::ink::Mark,seq:u32)->bool{
+      let Some(area)=crate::ink::geometry::secure_bounds(mark)else{return false};
+      self.secure.iter().any(|r|self.overlay.project_rect(1,seq as u64,*r).is_some_and(|r|area.intersect(r).is_some()))
+    }
+    fn secure_window(&self,mark:&crate::ink::Mark,w:&AnchorWindow)->bool{let Some(area)=crate::ink::geometry::secure_bounds(mark)else{return false};self.desktop.as_ref().is_some_and(|source|(source.secure)(&w.window).iter().any(|r|area.intersect(*r).is_some()))}
+    fn update_window_tracks(&mut self,_seq:u32){
+      if self.window_tracks.is_empty(){return}let Some(source)=self.desktop.as_ref()else{return};let all=(source.windows)();let Some((_region,clips))=self.geometry.as_ref()else{return};let clips=clips.clone();let now=Instant::now();let mut keep=vec![];
+      for mut track in std::mem::take(&mut self.window_tracks){
+        let Some(current)=all.iter().find(|w|w.window==track.last.window)else{if self.overlay.remove_track(1,track.key){self.draw_events.push(DrawEvent{kind:DrawKind::Dismissed,ids:track.mark.rich.name.clone().map(|n|vec![n]),by:Some(DrawBy::Client)})}continue};
+        let dx=current.rect.x-track.last.rect.x;let dy=current.rect.y-track.last.rect.y;let moved=dx!=0.||dy!=0.;if moved{crate::ink::geometry::translate(&mut track.mark,dx,dy);}
+        track.mark.clips=clips.clone();if moved&&self.secure_window(&track.mark,current){if self.overlay.remove_track(1,track.key){self.draw_events.push(DrawEvent{kind:DrawKind::Dismissed,ids:track.mark.rich.name.clone().map(|n|vec![n]),by:Some(DrawBy::Client)})}continue}
+        if let Some(changed)=self.overlay.update_track(1,track.mark.clone()){
+          track.last=current.clone();if changed{track.changed=Some(now)}
+          if track.changed.is_some_and(|t|now.saturating_duration_since(t)>=Duration::from_millis(500)){self.draw_events.push(DrawEvent{kind:DrawKind::Moved,ids:track.mark.rich.name.clone().map(|n|vec![n]),by:Some(DrawBy::Client)});track.changed=None;}keep.push(track)
+        }else if self.overlay.remove_track(1,track.key){self.draw_events.push(DrawEvent{kind:DrawKind::Dismissed,ids:track.mark.rich.name.clone().map(|n|vec![n]),by:Some(DrawBy::Client)});}
+      }self.window_tracks=keep;
     }
 }
 impl<A:RegisteredApps,S:InkSurface> NativeEffects for Effects<A,S>{
     fn frame(&mut self,seq:u32,plan:&CapturePlan,size:[u32;2]){
         if !self.active{return}
-        let f=frame(seq,plan,size);
+        let f=frame(seq,plan,size);self.target_pid=plan.target_pid;
         let geometry=(f.physical,f.allowed.clone());
-        if self.geometry.as_ref().is_some_and(|old|old!=&geometry){self.overlay.invalidate_frame(1);}
-        if self.overlay.frame(f){self.frame=Some(seq);self.pixels=Some(size);self.geometry=Some(geometry)}
+        if self.geometry.as_ref().is_some_and(|old|old!=&geometry){self.overlay.suspend_tracks(1);}
+        if self.overlay.frame(f){self.frame=Some(seq);self.pixels=Some(size);self.geometry=Some(geometry);self.update_window_tracks(seq)}
     }
+    fn frame_elements(&mut self,seq:u32,elements:&[AxElement],size:[u32;2]){
+      self.secure=elements.iter().filter(|e|e.role==freefall_client_core::privacy::SECURE_ROLE).map(|e|Rect{x:e.x as f64,y:e.y as f64,w:e.w as f64,h:e.h as f64}).collect();
+      if !self.active||self.frame!=Some(seq){return}
+      let Some((physical,_))=self.geometry.as_ref()else{return};let physical=*physical;let now=Instant::now();
+      let mut keep=vec![];for mut track in std::mem::take(&mut self.tracks){
+        let current=live_element(&track,elements).cloned();let result=current.as_ref().and_then(|e|native_element_shape(&track.command,e,size,physical).ok()).and_then(|shape|{let(color,width,mut rich)=style(&track.command);rich.track=Some(track.key);self.overlay.make_mark(1,seq as u64,shape,6000,color,width,rich)}).filter(|mark|!self.secure_mark(mark,seq)).and_then(|mark|self.overlay.update_track(1,mark));
+        match result{
+          Some(changed)=>{
+            if let Some(mut current)=current{current.value=None;current.dialog=None;track.last=current;}
+            if changed{track.changed=Some(now)}
+            if track.changed.is_some_and(|t|now.saturating_duration_since(t)>=Duration::from_millis(500)){
+              self.draw_events.push(DrawEvent{kind:DrawKind::Moved,ids:track.command.args.get("id").and_then(Value::as_str).map(|n|vec![n.to_owned()]),by:Some(DrawBy::Client)});track.changed=None;
+            }keep.push(track);
+          },
+          None=>{if self.overlay.remove_track(1,track.key){self.draw_events.push(DrawEvent{kind:DrawKind::Dismissed,ids:track.command.args.get("id").and_then(Value::as_str).map(|n|vec![n.to_owned()]),by:Some(DrawBy::Client)});}}
+        }
+      }self.tracks=keep;
+    }
+    fn draw_element(&mut self,c:&WireCommand,source:&AxElement,current:&AxElement,seq:u32)->Option<Result<Value,String>>{Some((||{
+      if !self.active||self.paused||(self.user_activity)()==u64::MAX{return Err("drawing unavailable".into())}
+      if self.frame!=Some(seq){return Err("stale_target".into())}let pixels=self.pixels.ok_or("no_frame_mapping")?;let reference=c.element.as_ref().ok_or("no element table")?;
+      let element=serde_json::to_value(source).map_err(|e|e.to_string())?;
+      let table=Elements{table:json!(reference.table),items:std::collections::BTreeMap::from([(reference.n as i64,element)])};
+      let command=match commands::parse_line(&c.line,Some(pixels[0] as i64),Some(pixels[1] as i64),0,Some(&table),true){Some(Parsed::Command(cmd)) if cmd.verb.starts_with("el_")=>cmd,Some(Parsed::Rejected(r))=>return Err(r.reason),_=>return Err("bad element drawing".into())};
+      let physical=self.geometry.as_ref().ok_or("no_frame_mapping")?.0;let shape=native_element_shape(&command,current,pixels,physical)?;
+      let(color,width,mut rich)=style(&command);self.next_track=self.next_track.checked_add(1).ok_or("drawing identity overflow")?;let key=self.next_track;rich.track=Some(key);
+      let mark=self.overlay.make_mark(1,seq as u64,shape,6000,color,width,rich.clone()).ok_or("no_frame_mapping")?;
+      if self.secure_mark(&mark,seq){return Err("draw_secure_field: never drawn over a password field".into())}
+      if !self.overlay.submit_mark(mark){return Err("native drawing not submitted".into())}
+      if let Some(name)=rich.name.as_deref(){self.tracks.retain(|t|t.command.args.get("id").and_then(Value::as_str)!=Some(name));self.window_tracks.retain(|t|t.mark.rich.name.as_deref()!=Some(name));}
+      self.tracks.push(Tracked{key,source:source.clone(),last:current.clone(),command,changed:None});Ok(json!({"via":"native-ink","submitted":true}))
+    })())}
+    fn take_draw_events(&mut self)->Vec<DrawEvent>{std::mem::take(&mut self.draw_events)}
     fn open(&mut self,name:&str,binding:Option<TargetBinding>,activate:bool)->Result<Value,String>{
         if !self.active{return Err("owner stopped".into())}
         let count=(self.user_activity)();
@@ -122,21 +211,34 @@ impl<A:RegisteredApps,S:InkSurface> NativeEffects for Effects<A,S>{
         let item=parsed_draw(&c.line,self.pixels)?;
         Some((||{
           if !self.active||(self.user_activity)()==u64::MAX{return Err("drawing unavailable".into())}
-          let seq=c.frame_seq.or(c.seq).ok_or("no_frame_mapping")?;
-          if Some(seq)!=self.frame{return Err("stale_target".into())}
-          let item=item?;let (color,width)=style(&item);let ok=match native_draw(&item)?{NativeDraw::Clear=>self.overlay.clear_current(1,seq as u64),NativeDraw::Mark(s)=>self.overlay.render_styled(1,seq as u64,s,6500,color,width)};
+          let item=item?;let (color,width,rich)=style(&item);let command=native_draw(&item)?;
+          let ok=match command{
+            NativeDraw::Clear=>{self.tracks.clear();self.window_tracks.clear();self.overlay.clear_owner(1)},
+            NativeDraw::EraseName(id)=>{self.tracks.retain(|t|t.command.args.get("id").and_then(Value::as_str)!=Some(id.as_str()));self.window_tracks.retain(|t|t.mark.rich.name.as_deref()!=Some(id.as_str()));self.overlay.erase_named(1,&id)},
+            NativeDraw::EraseArea(r)=>{let seq=c.frame_seq.or(c.seq).ok_or("no_frame_mapping")?;if Some(seq)!=self.frame{return Err("stale_target".into())}self.overlay.erase_area(1,seq as u64,r).is_some()},
+            NativeDraw::Mark(s)=>{if self.paused{return Err("draw_paused: the user turned drawing off".into())}let seq=c.frame_seq.or(c.seq).or_else(||if matches!(s,Shape::Answer(None,_)){self.frame}else{None}).ok_or("no_frame_mapping")?;if Some(seq)!=self.frame{return Err("stale_target".into())}let mut mark=self.overlay.make_mark(1,seq as u64,s,6000,color,width,rich).ok_or("no_frame_mapping")?;
+               let window=self.window_at(&mark);if self.secure_mark(&mark,seq)||window.as_ref().is_some_and(|w|self.secure_window(&mark,w)){return Err("draw_secure_field: never drawn over a password field".into())}
+               if let Some(w)=window{self.next_track=self.next_track.checked_add(1).ok_or("drawing identity overflow")?;let key=self.next_track;mark.rich.track=Some(key);if self.overlay.submit_mark(mark.clone()){
+                  if let Some(name)=mark.rich.name.as_deref(){self.tracks.retain(|t|t.command.args.get("id").and_then(Value::as_str)!=Some(name));self.window_tracks.retain(|t|t.mark.rich.name.as_deref()!=Some(name));}
+                  self.window_tracks.push(WindowTrack{key,last:w,mark,changed:None});true
+               }else{false}}else{self.overlay.submit_mark(mark)}}
+          };
           if ok {Ok(json!({"via":"native-ink","submitted":true}))}else{Err("native drawing not submitted".into())}
         })())
     }
     fn supports_draw(&self,c:&WireCommand)->bool{parsed_draw(&c.line,self.pixels).is_some()}
-    fn frame_lost(&mut self){self.frame=None;self.pixels=None;self.geometry=None;self.overlay.invalidate_frame(1);}
+    fn frame_lost(&mut self){self.target_pid=None;self.frame=None;self.pixels=None;self.geometry=None;self.secure.clear();for t in self.window_tracks.drain(..){if self.overlay.remove_track(1,t.key){self.draw_events.push(DrawEvent{kind:DrawKind::Dismissed,ids:t.mark.rich.name.map(|n|vec![n]),by:Some(DrawBy::Client)})}}for t in self.tracks.drain(..){if self.overlay.remove_track(1,t.key){self.draw_events.push(DrawEvent{kind:DrawKind::Dismissed,ids:t.command.args.get("id").and_then(Value::as_str).map(|n|vec![n.to_owned()]),by:Some(DrawBy::Client)})}}self.overlay.invalidate_frame(1);}
+    fn scroll_drawing(&mut self,id:&str,delta:i32)->bool{self.overlay.scroll_drawing(1,id,delta)}
+    fn user_clear(&mut self)->Option<Vec<String>>{self.tracks.clear();self.window_tracks.clear();self.overlay.user_clear(1)}
+    fn user_dismiss(&mut self,id:&str)->bool{let removed=self.overlay.user_dismiss(1,id);if removed{self.tracks.retain(|t|t.command.args.get("id").and_then(Value::as_str)!=Some(id));self.window_tracks.retain(|t|t.mark.rich.name.as_deref()!=Some(id));}removed}
+    fn set_draw_paused(&mut self,paused:bool)->bool{if !self.active||self.paused==paused{return false}self.paused=paused;if paused{self.tracks.clear();self.window_tracks.clear();self.overlay.clear_owner(1);}true}
     fn clear(&mut self){
         if let Some(seq)=self.frame{self.overlay.clear_current(1,seq as u64);}
     }
-    fn stop(&mut self){self.active=false;self.frame=None;self.pixels=None;self.geometry=None;self.overlay.stop(1);}
+    fn stop(&mut self){self.active=false;self.frame=None;self.pixels=None;self.geometry=None;self.tracks.clear();self.window_tracks.clear();self.secure.clear();self.overlay.stop(1);}
 }
 #[cfg(test)]mod tests{
- use super::*;use crate::application::Window;use crate::ink::Mark;
+ use super::*;use crate::ink::Mark;
  struct Apps;impl RegisteredApps for Apps{type App=();fn resolve(&self,_:&str)->Option<()>{Some(())}fn windows(&self,_:&())->Vec<Window>{vec![]}fn foreground(&self)->Option<Window>{None}fn activate(&mut self,_:&(),_:&Window)->bool{panic!("wrong activation")}fn launch(&mut self,_:&())->bool{panic!("unexpected launch")}}
  struct Ink;impl InkSurface for Ink{fn render_mark(&self,_:Mark)->bool{true}fn clear_marks(&self)->bool{true}}
  fn cmd(seq:u32)->WireCommand{serde_json::from_value(json!({"cmd_id":"x","line":"circle 20 20 5","frame_seq":seq})).unwrap()}
@@ -211,6 +313,46 @@ impl<A:RegisteredApps,S:InkSurface> NativeEffects for Effects<A,S>{
    let mut cfg=ClientConfig::new("freefall-windows/kouwen-fixture");cfg.mode=Mode::Background;cfg.owner_token=Some(TOKEN.into());cfg.scope=CaptureScope::Private{display:1,binding,name:"fixture".into()};
    let mut client=Client::new(cfg,transport,fakes::backends(Some(binding)).0);client.start(Duration::from_secs(2)).unwrap();
    client.set_native_effects(Box::new(Effects::new(apps,Ink,Box::new(||0))));client.pump(Duration::from_secs(2)).unwrap();assert_eq!(count.get(),1);worker.join().unwrap();
+ }
+ #[test]fn exact_native_rich_board_and_user_feedback_same_wire(){
+   use freefall_client_core::{Client,ClientConfig,fakes,owner,protocol::{Envelope,Mode,ev,encode},transport::{Transport,Incoming,mem_pair}};
+   use std::{time::{Duration,Instant},cell::RefCell,rc::Rc};use crate::ink::board::Board;
+   const TOKEN:&str="fixture-owner-rich";
+   let (transport,mut brain)=mem_pair();let worker=std::thread::spawn(move||{
+    let Some(Incoming::Text(t))=brain.recv(Duration::from_secs(2)).unwrap()else{panic!("create missing")};let e:Envelope=serde_json::from_str(&t).unwrap();let nonce=e.data["owner_nonce"].as_str().unwrap();
+    brain.send_text(encode(ev::SESSION_CREATED,Some("fixture"),0.,1,&json!({"session":"fixture","brain":"fixture","owner_proof":owner::proof(TOKEN,owner::Role::Brain,nonce)}))).unwrap();
+    loop{if let Some(Incoming::Text(t))=brain.recv(Duration::from_secs(2)).unwrap(){let e:Envelope=serde_json::from_str(&t).unwrap();if e.kind==ev::FRAME_META{break}}}
+    brain.send_text(encode(ev::COMMANDS,Some("fixture"),0.2,2,&json!({"cmds":[{"cmd_id":"a","line":"box 10 10 20 30 \"Save\" @a keep color=#00ff0080","frame_seq":1,"mode":"guide"},{"cmd_id":"b","line":"circle 10 10 5 @b keep color=blue","frame_seq":1,"mode":"guide"}]}))).unwrap();
+    let Some(Incoming::Text(t))=brain.recv(Duration::from_secs(2)).unwrap()else{panic!("no results")};let e:Envelope=serde_json::from_str(&t).unwrap();assert_eq!(e.kind,ev::COMMAND_RESULTS);assert!(e.data["results"].as_array().unwrap().iter().all(|r|r["ok"]==true));
+    for expected in [json!({"kind":"dismissed","ids":["b"],"by":"user"}),json!({"kind":"cleared","ids":["a"],"by":"user"}),json!({"kind":"paused","by":"user"}),json!({"kind":"resumed","by":"user"})]{let Some(Incoming::Text(t))=brain.recv(Duration::from_secs(2)).unwrap()else{panic!("no native event")};let e:Envelope=serde_json::from_str(&t).unwrap();assert_eq!(e.kind,ev::DRAW_EVENT);assert_eq!(e.data,expected);}
+   });
+   struct Surface(Rc<RefCell<Board>>);impl InkSurface for Surface{fn render_mark(&self,m:Mark)->bool{self.0.borrow_mut().add(m,Instant::now()).is_ok()}fn clear_marks(&self)->bool{self.0.borrow_mut().clear();true}fn user_clear(&self)->Option<Vec<String>>{self.0.borrow_mut().clear_names()}fn user_dismiss(&self,id:&str)->bool{self.0.borrow_mut().erase_named(id)}fn erase_name(&self,id:&str)->bool{self.0.borrow_mut().erase_named(id);true}}
+   let board=Rc::new(RefCell::new(Board::default()));let mut cfg=ClientConfig::new("freefall-windows/kouwen-fixture");cfg.mode=Mode::Guide;cfg.owner_token=Some(TOKEN.into());let mut client=Client::new(cfg,transport,fakes::backends(None).0);client.start(Duration::from_secs(2)).unwrap();client.set_native_effects(Box::new(Effects::new(Apps,Surface(board.clone()),Box::new(||0))));
+   assert!(client.capture_once().unwrap());client.pump(Duration::from_secs(2)).unwrap();assert_eq!(board.borrow().kept(),2);assert_eq!(board.borrow().entries[0].mark.rich.alpha,Some(128));assert_eq!(board.borrow().entries[0].mark.rich.label.as_deref(),Some("Save"));
+   client.user_dismiss_native_drawing("b").unwrap();client.user_clear_native_drawings().unwrap();client.set_native_draw_paused(true).unwrap();client.set_native_draw_paused(false).unwrap();assert!(board.borrow().entries.is_empty());worker.join().unwrap();
+ }
+ #[test]fn actual_owner_ax_table_element_follows_and_dismisses_without_secret(){
+  use freefall_client_core::{Client,ClientConfig,fakes,owner,privacy::{CaptureScope,AxNode},protocol::{Envelope,Mode,ev,encode},transport::{Transport,Incoming,MemTransport,mem_pair}};use std::{cell::RefCell,rc::Rc};use crate::ink::board::Board;
+  const TOKEN:&str="fixture-element-same-owner";let binding=TargetBinding{pid:31,start_time:99};
+  fn next(brain:&mut MemTransport,kind:&str)->Envelope{loop{match brain.recv(Duration::from_secs(3)).unwrap().expect("owner message") {Incoming::Text(t)=>{let e:Envelope=serde_json::from_str(&t).unwrap();if e.kind==kind{return e}},Incoming::Binary(_)=>{},Incoming::Closed=>panic!("closed")}}}
+  let(t,mut brain)=mem_pair();let worker=std::thread::spawn(move||{let e=next(&mut brain,ev::SESSION_CREATE);let nonce=e.data["owner_nonce"].as_str().unwrap();brain.send_text(encode(ev::SESSION_CREATED,Some("fixture"),0.,1,&json!({"session":"fixture","brain":"fixture","owner_proof":owner::proof(TOKEN,owner::Role::Brain,nonce)}))).unwrap();
+   let table=next(&mut brain,ev::AX_ELEMENTS);let rows=table.data["elements"].as_array().unwrap();let save=rows.iter().find(|e|e["id"]=="save-id").unwrap()["n"].as_u64().unwrap();let password=rows.iter().find(|e|e["role"]=="password").unwrap()["n"].as_u64().unwrap();assert!(!table.data.to_string().contains("fixture-secret"));let id=table.data["table"].as_str().unwrap();
+   brain.send_text(encode(ev::COMMANDS,Some("fixture"),0.2,2,&json!({"cmds":[{"cmd_id":"linked","line":format!("box #{save} @save keep"),"element":{"table":id,"n":save},"frame_seq":1,"mode":"guide"},{"cmd_id":"secure","line":format!("box #{password} @pw keep"),"element":{"table":id,"n":password},"frame_seq":1,"mode":"guide"}]}))).unwrap();let results=next(&mut brain,ev::COMMAND_RESULTS);assert_eq!(results.data["results"][0]["ok"],true);assert_eq!(results.data["results"][1]["ok"],false);assert!(results.data["results"][1]["error"].as_str().unwrap().contains("draw_secure_field"));
+   let moved=next(&mut brain,ev::DRAW_EVENT);assert_eq!(moved.data,json!({"kind":"moved","ids":["save"],"by":"client"}));let gone=next(&mut brain,ev::DRAW_EVENT);assert_eq!(gone.data,json!({"kind":"dismissed","ids":["save"],"by":"client"}));});
+  struct Surface(Rc<RefCell<Board>>);impl InkSurface for Surface{fn render_mark(&self,m:Mark)->bool{self.0.borrow_mut().add(m,Instant::now()).is_ok()}fn clear_marks(&self)->bool{self.0.borrow_mut().clear();true}fn suspend_tracks(&self)->bool{self.0.borrow_mut().suspend_tracks();true}fn update_track(&self,m:Mark)->Option<bool>{self.0.borrow_mut().update_track(m)}fn remove_track(&self,id:u64)->bool{self.0.borrow_mut().remove_track(id)}}
+  let board=Rc::new(RefCell::new(Board::default()));let (backends,h)=fakes::backends(Some(binding));let node=|x:i64|AxNode{role:"button".into(),title:Some("Save".into()),id:Some("save-id".into()),enabled:true,owner:Some(binding),rect:[x,20,40,30],..Default::default()};let secret=AxNode{role:"field".into(),secure:true,value:Some("fixture-secret".into()),enabled:true,owner:Some(binding),rect:[300,10,60,30],..Default::default()};*h.tree.borrow_mut()=vec![node(20),secret.clone()];
+  let mut cfg=ClientConfig::new("freefall-windows/kouwen-fixture");cfg.mode=Mode::Guide;cfg.owner_token=Some(TOKEN.into());cfg.scope=CaptureScope::Private{display:1,binding,name:"fixture".into()};let mut client=Client::new(cfg,t,backends);client.start(Duration::from_secs(2)).unwrap();client.set_native_effects(Box::new(Effects::new(Apps,Surface(board.clone()),Box::new(||0))));
+  assert!(client.capture_once().unwrap());client.pump(Duration::from_secs(3)).unwrap();assert_eq!(board.borrow().entries.len(),1);let first=board.borrow().entries[0].mark.shape.clone();let started=board.borrow().entries[0].start;
+  *h.tree.borrow_mut()=vec![node(80),secret.clone()];assert!(client.capture_once().unwrap());assert_ne!(board.borrow().entries[0].mark.shape,first);assert_eq!(board.borrow().entries[0].start,started);
+  std::thread::sleep(Duration::from_millis(550));assert!(client.capture_once().unwrap());*h.tree.borrow_mut()=vec![secret];assert!(client.capture_once().unwrap());assert!(board.borrow().entries.is_empty());worker.join().unwrap();
+ }
+ #[test]fn real_window_anchor_contract_tracks_same_instance_and_secure_geometry(){
+  use std::{cell::RefCell,rc::Rc};use crate::ink::board::Board;
+  struct Surface(Rc<RefCell<Board>>);impl InkSurface for Surface{fn render_mark(&self,m:Mark)->bool{self.0.borrow_mut().add(m,Instant::now()).is_ok()}fn clear_marks(&self)->bool{self.0.borrow_mut().clear();true}fn suspend_tracks(&self)->bool{self.0.borrow_mut().suspend_tracks();true}fn update_track(&self,m:Mark)->Option<bool>{self.0.borrow_mut().update_track(m)}fn remove_track(&self,id:u64)->bool{self.0.borrow_mut().remove_track(id)}}
+  let board=Rc::new(RefCell::new(Board::default()));let window=AnchorWindow{window:Window{handle:9,pid:4,creation:44},rect:Rect{x:0.,y:0.,w:100.,h:100.}};let windows=Rc::new(RefCell::new(vec![window.clone()]));let fields=Rc::new(RefCell::new(vec![Rect{x:18.,y:18.,w:4.,h:4.}]));let(w,f)=(windows.clone(),fields.clone());let mut e=Effects::new(Apps,Surface(board.clone()),Box::new(||0)).with_window_source(Box::new(move||w.borrow().clone()),Box::new(move |_|f.borrow().clone()));
+  let plan=CapturePlan{region:[0.,0.,200.,200.],keep:None,hide:vec![],windows:None,target_pid:None,hide_password_managers:true};e.frame(1,&plan,[200,200]);assert!(e.draw(&cmd(1)).unwrap().unwrap_err().contains("secure_field"));fields.borrow_mut().clear();assert!(e.draw(&cmd(1)).unwrap().is_ok());let first=board.borrow().entries[0].mark.shape.clone();let age=board.borrow().entries[0].start;
+  windows.borrow_mut()[0].rect.x+=60.;e.frame(2,&plan,[200,200]);assert_ne!(board.borrow().entries[0].mark.shape,first);assert_eq!(board.borrow().entries[0].start,age);std::thread::sleep(Duration::from_millis(550));e.frame(3,&plan,[200,200]);assert_eq!(e.take_draw_events()[0].kind,DrawKind::Moved);
+  windows.borrow_mut()[0].window.creation=45;e.frame(4,&plan,[200,200]);assert!(board.borrow().entries.is_empty());assert_eq!(e.take_draw_events()[0].kind,DrawKind::Dismissed);
  }
  #[test]fn mask_subtraction(){let p=CapturePlan{region:[0.,0.,100.,100.],keep:None,hide:vec![[20.,20.,10.,10.]],windows:None,target_pid:None,hide_password_managers:true};let f=frame(3,&p,[100,100]);assert_eq!(f.allowed.iter().map(|r|r.w*r.h).sum::<f64>(),9900.);}
 }

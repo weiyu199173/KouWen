@@ -99,3 +99,102 @@ class NativeOwnerActionContract(unittest.IsolatedAsyncioTestCase):
                 await ws.incoming.put(None)
                 async with asyncio.timeout(10):await task
         self.assertFalse(hub.sessions)
+
+    async def _owner_unacknowledged_events(self):
+        """Original test_unacknowledged_never_resends.py: original pending timeout, no OS."""
+        cfg=Config(provider='fake:scripted',decider='fake',stt='fake',log_sessions=False,app_notes=False)
+        hub=server.Hub(cfg,owner_token=TOKEN,session_factory=ComputerSession)
+        class MissingAck(FakeSocket):
+            def __init__(self,first):super().__init__(first);self.observed=[]
+            async def send(self,raw):
+                e=json.loads(raw)
+                if e['type']=='computer.commands':
+                    self.observed.extend(e['data']['cmds']);self.events.append(e);self.connected.set()
+                    return  # fictional client never returned the input ACK
+                await super().send(raw)
+        ws=MissingAck(evt('session.create',modes=['dry-run'],mode='dry-run',platform='linux',app_notes=False,**proof_fields()))
+        model=RecordingModel('scripted',script=['click 10 10\nclick 20 20\ndone "unexpected"\n'])
+        with patch.object(sm,'get_provider',lambda *a:model,create=True):
+            task=asyncio.create_task(hub.websocket(ws))
+            try:
+                await until(lambda:bool(hub.sessions));s=next(iter(hub.sessions))
+                await ws.incoming.put(HEADER.pack(1,.1,1)+encode_jpeg(Image.new('RGB',(120,80),'blue')))
+                await until(lambda:s.ring.seq==1)
+                original=s.request
+                async def request(key,kind,timeout,**data):
+                    return await original(key,kind,0.03 if kind=='computer.commands' else timeout,**data)
+                async def send(k,d):await ws.incoming.put(evt(k,**d))
+                with patch.object(s,'request',request):
+                    await OwnerComputerRoute(send).submit_text('Select the fixture color panel')
+                    await until(lambda:any(e['type']=='task.updated' and e['data'].get('state')=='stopped' for e in ws.events))
+                    await until(lambda:s.job is None or s.job.done())
+                self.assertEqual([c['line'] for c in ws.observed],['click 10 10'])
+                self.assertEqual(len(model.calls),1)
+                self.assertFalse(s.pending)
+                self.assertFalse(any(e['type']=='task.updated' and e['data'].get('state')=='done' for e in ws.events))
+                # Separate public wording regression below asserts the cause.
+                self.assertTrue(any(e['type']=='error' or e['type']=='task.updated' for e in ws.events))
+            finally:
+                await ws.incoming.put(None)
+                async with asyncio.timeout(10):await task
+        self.assertFalse(hub.sessions)
+        return ws.events
+
+    async def test_unacknowledged_owner_action_is_not_reissued(self):
+        await self._owner_unacknowledged_events()
+
+    async def test_public_error_names_unknown_ack_and_no_repeat(self):
+        events=await self._owner_unacknowledged_events()
+        errors=[e['data'].get('message','').lower() for e in events if e['type']=='error']
+        self.assertTrue(any('acknowledg' in e or 'not confirmed' in e or '未确认' in e for e in errors), errors)
+        self.assertTrue(any('not repeat' in e or 'not retry' in e or '不会' in e for e in errors), errors)
+
+    async def test_owner_voice_stop_interrupts_silent_planner_then_accepts_next_voice(self):
+        """Original test_stream_stop.py:76-115 with the actual owner speech route."""
+        from types import SimpleNamespace
+        cfg=Config(provider='fake:scripted',decider='fake',stt='fake',log_sessions=False,app_notes=False)
+        hub=server.Hub(cfg,owner_token=TOKEN,session_factory=ComputerSession)
+        ws=ActionSocket(evt('session.create',modes=['dry-run'],mode='dry-run',platform='linux',app_notes=False,**proof_fields()))
+        class SilentFirst(FakeProvider):
+            def __init__(self):
+                super().__init__('scripted',script='say "fixture answer"\ndone "answered"\n')
+                self.started=asyncio.Event();self.closed=asyncio.Event();self.n=0
+            async def stream(self,*a,**kw):
+                self.n+=1
+                if self.n==1:
+                    self.started.set()
+                    try:await asyncio.Future()
+                    finally:self.closed.set()
+                    return
+                async for chunk in super().stream(*a,**kw):yield chunk
+        model=SilentFirst()
+        with patch.object(sm,'get_provider',lambda *a:model,create=True):
+            task=asyncio.create_task(hub.websocket(ws))
+            try:
+                await until(lambda:bool(hub.sessions));s=next(iter(hub.sessions))
+                await ws.incoming.put(HEADER.pack(1,.1,1)+encode_jpeg(Image.new('RGB',(120,80),'blue')))
+                await until(lambda:s.ring.seq==1)
+                async def send(k,d):await ws.incoming.put(evt(k,**d))
+                route=OwnerComputerRoute(send)
+                await route.submit_text('Select the fixture color panel')
+                await asyncio.wait_for(model.started.wait(),2)
+                first=s.current
+                async def speech(uid,text):
+                    await route.speech_start(SimpleNamespace(id=uid))
+                    await route.speech_end(SimpleNamespace(id=uid))
+                    await route.transcript(SimpleNamespace(id=uid,revision=1,text=text,final=True))
+                await speech('stop-one','停止')
+                await asyncio.wait_for(model.closed.wait(),2)
+                await until(lambda:s.current is None and (s.job is None or s.job.done()))
+                self.assertIn(first,s.stopped);self.assertFalse(s.pending);self.assertEqual(model.n,1)
+                await ws.incoming.put(HEADER.pack(1,.2,2)+encode_jpeg(Image.new('RGB',(120,80),'blue')))
+                await until(lambda:s.ring.seq==2)
+                await speech('next-one','Describe the fixture color')
+                await until(lambda:any(e['type']=='task.updated' and e['data'].get('state')=='done' for e in ws.events))
+                self.assertEqual(model.n,2)
+                self.assertTrue(any(e['type']=='say' and e['data'].get('text')=='fixture answer' for e in ws.events))
+                self.assertEqual(ws.observed,[])
+            finally:
+                await ws.incoming.put(None)
+                async with asyncio.timeout(10):await task
+        self.assertFalse(hub.sessions)

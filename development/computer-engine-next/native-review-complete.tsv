@@ -50,3 +50,36 @@ src/freefall/capture/displays.py	97	Quartz/Win32屏幕选择，不支持Linux
 src/freefall/capture/displays_win.py	100	Win32 per-monitor DPI物理坐标
 src/freefall/capture/errors.py	10	统一错误原因
 src/freefall/capture/gate.py	139	Pillow变更检测/局部字符/heartbeat
+clients/protocol/src/brain.rs	645	typed client/brain payload
+clients/protocol/src/lib.rs	609	Rust client协议subset/事件/模式/frame继承
+clients/protocol/Cargo.toml	12	协议依赖
+clients/core/Cargo.toml	20	core依赖及parity
+clients/scripts/fake_brain.py	34	fake模型/loopback/owned exit
+clients/brain/lines/Cargo.toml	16	parser依赖
+clients/brain/lines/src/lib.rs	18	grammar模块
+clients/brain/lines/src/commands.rs	957	流式解析/1000grid/element
+clients/brain/lines/src/draw.rs	831	15形状/element/ink/id/keep
+clients/brain/lines/src/elements.rs	390	真实元素表/去offscreen
+clients/brain/lines/src/events.rs	516	原输入计划/Unicode/drag/scroll
+clients/brain/lines/src/keys.rs	258	快捷键别名
+clients/brain/lines/src/links.rs	426	open scheme/path/draft解析
+clients/brain/lines/src/mapping.rs	106	坐标/负屏/像素中心
+clients/brain/gate/Cargo.toml	18	规则crate依赖
+clients/brain/gate/src/lib.rs	24	原Python parity定位
+clients/brain/gate/src/config.rs	110	风险阈值有限/类型
+clients/brain/gate/src/keys.rs	50	真实held报告
+clients/brain/gate/src/agent.rs	332	typed文本判断/有界regex
+clients/brain/gate/src/pypatterns.rs	253	Python生成regex fixture
+clients/brain/gate/src/deny.rs	2709	输入边界和全部inline regressions
+clients/brain/gate/src/rules.rs	1044	原规则和全部inline regressions
+clients/brain/pycompat/Cargo.toml	11	兼容库依赖
+clients/brain/pycompat/src/lib.rs	15	pattern/re/text接口
+clients/brain/pycompat/src/pattern.rs	321	Python regex flags和语义翻译
+clients/brain/pycompat/src/re.rs	138	有界正则编译缓存
+clients/brain/pycompat/src/text.rs	283	Python字符截断、分类、round
+clients/protocol/tests/spec.rs	254	官方schema round-trip
+clients/brain/lines/tests/act_parity.rs	398	元素表/frame/输入规划/Unicode
+clients/brain/lines/tests/parity.rs	304	parser/流式/Unicode
+clients/brain/gate/tests/backtracking.rs	499	regex复杂度及负载线性断言
+clients/brain/gate/tests/config_parity.rs	75	阈值/数字repr兼容
+clients/brain/gate/tests/parity.rs	1199	Python/Rust风险、Unicode、fuzz parity

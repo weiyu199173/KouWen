@@ -1,0 +1,50 @@
+repo	path	sha256	bytes	lines	format	status
+freefall	app/Resources/AppIcon.icns	6164b2c939fd8087f1c86c15f6ea3906b5cc5a7ed5d728db91d0b3b3810e7dc7	1396023		Mac OS X icon, 1396023 bytes, "ic12" type	binary_provenance_reviewed
+freefall	assets/freefall-app-confirm-light.png	4e668fe174435cd98335cea649c5c0468980e9aabd3b21489c81529980bd4449	380391		PNG image data, 1200 x 722, 8-bit/color RGBA, non-interlaced	binary_provenance_reviewed
+freefall	assets/freefall-app-onboarding-light.png	7af6b8ca5f893e92d44f2325813fa39b6b72204961410749fe5d846cfa02bb89	192863		PNG image data, 1080 x 1004, 8-bit/color RGBA, non-interlaced	binary_provenance_reviewed
+freefall	assets/freefall-app-popover-dark.png	90e351139e59e13d9ec2af9ec142856facaa351c05338aed459b17eb4ad36d96	88983		PNG image data, 720 x 762, 8-bit/color RGBA, non-interlaced	binary_provenance_reviewed
+freefall	assets/freefall-app-popover-light.png	b29751f7b9ff7a80319523bb175c7e41f5ed53ff9ddf72b8fc487552b42f96f8	88590		PNG image data, 720 x 762, 8-bit/color RGBA, non-interlaced	binary_provenance_reviewed
+freefall	assets/freefall-app-states-dark.png	8bcedd4db574c5c71d190c9453abd14d071ffca4bc2e830ebd1ee65b760e38d9	320084		PNG image data, 2308 x 424, 8-bit/color RGBA, non-interlaced	binary_provenance_reviewed
+freefall	assets/freefall-feature-compare.png	2670e79c6d8d53fa9b2ac2439d1be3cc728849af9dd20e77bf215c1e69fa58e9	251591		PNG image data, 1600 x 900, 8-bit/color RGB, non-interlaced	binary_provenance_reviewed
+freefall	assets/freefall-feature-how-it-works.png	b2e68680ec12742efca24d4fac60f05ef40fdaf9b929057a341bce3e0d0603a4	311002		PNG image data, 1600 x 900, 8-bit/color RGB, non-interlaced	binary_provenance_reviewed
+freefall	assets/freefall-feature-modes.png	06c45b9324aef9ea352ee1eb1a82f1c437c20660968291f416aa3dcefc67694e	313181		PNG image data, 1600 x 900, 8-bit/color RGB, non-interlaced	binary_provenance_reviewed
+freefall	assets/freefall-hook-talk-small.gif	2347e68a3de683337950ec4bae72aba10163ffa388fd33be0216cc04139878ce	991289		GIF image data, version 89a, 600 x 600	binary_provenance_reviewed
+freefall	assets/freefall-logo-dark.png	01d4d49196be45dae9dbd426e7be9d48b9ae690f77a22208db6332860efa6bc6	78811		PNG image data, 1836 x 412, 8-bit/color RGBA, non-interlaced	binary_provenance_reviewed
+freefall	assets/freefall-logo-light.png	dae07994ac4b1faea27a34ee3727a1a04d852ce63945f540b6e0dfa032b59a85	77112		PNG image data, 1836 x 412, 8-bit/color RGBA, non-interlaced	binary_provenance_reviewed
+freefall	assets/freefall-readme-hero-dark.png	44413bfff5e42305d04e9021097022f77e5faab1e7c90e88bbd56e522c61f449	769275		PNG image data, 1600 x 800, 8-bit/color RGB, non-interlaced	binary_provenance_reviewed
+freefall	assets/freefall-readme-hero-light.png	23752698407f4e80ecfebb3c073bc2c3ff832463e74118754d3aa8c544230b32	786112		PNG image data, 1600 x 800, 8-bit/color RGB, non-interlaced	binary_provenance_reviewed
+freefall	assets/sponsors/looot-banner-dark.png	28139dfb7f969258ba80a18cd60505157782ce652eea7bacbf833f9fdda8375d	288571		PNG image data, 1280 x 640, 8-bit/color RGBA, non-interlaced	binary_provenance_reviewed
+freefall	assets/sponsors/looot-banner-light.png	ab678123fc37228d88e33c6ef81e98eb91d837ddc2d8cdbb81cc6a829dac1c40	298364		PNG image data, 1280 x 640, 8-bit/color RGBA, non-interlaced	binary_provenance_reviewed
+freefall	clients/rustfmt.toml	d043c1574e1481b60c007aea384005accd0ab58c24a7a35adffff1f1efd6388d	101	2	ASCII text	semantic_complete
+freefall	tests/fixtures/voice-bench/answer.wav	84cdd883079035815d438a227aaa741da1c18d3276828fce7b86165e4ce7266d	47642		RIFF (little-endian) data, WAVE audio, Microsoft PCM, 16 bit, mono 16000 Hz	binary_provenance_reviewed
+freefall	tests/fixtures/voice-bench/click.wav	b7468f31b6eab1ad9572aa4b582e58d10be71bd48307d42c938fc58984f3f881	42300		RIFF (little-endian) data, WAVE audio, Microsoft PCM, 16 bit, mono 16000 Hz	binary_provenance_reviewed
+freefall	tests/fixtures/voice-bench/find.wav	584a9686513204fbaf147aa7d6237458b43ccd64451cfdda4909c1d0d927f9dc	40662		RIFF (little-endian) data, WAVE audio, Microsoft PCM, 16 bit, mono 16000 Hz	binary_provenance_reviewed
+freefall	tests/fixtures/voice-bench/pause.wav	69d76ea128cb7db8cb0c8ba618a8fd09ddb43810d354b20701f2850252a02ba4	73662		RIFF (little-endian) data, WAVE audio, Microsoft PCM, 16 bit, mono 16000 Hz	binary_provenance_reviewed
+freefall	tests/fixtures/voice-bench/scroll.wav	9a0e45ab7937a7326eb9671055ab45d6e1df0fa7f514b0b9183db80d056290aa	30194		RIFF (little-endian) data, WAVE audio, Microsoft PCM, 16 bit, mono 16000 Hz	binary_provenance_reviewed
+freefall	tests/fixtures/voice-bench/search.wav	496d6472dfe9611865f3dbe3628e8f15d13c0e4da31b0f87ce9a246b8285528c	32794		RIFF (little-endian) data, WAVE audio, Microsoft PCM, 16 bit, mono 16000 Hz	binary_provenance_reviewed
+freefall	tests/fixtures/voice-bench/trailing.wav	f4abdb9a31a36a90257289bebbc80eb10f01f7f9346d7085c8f63b82e6970262	66974		RIFF (little-endian) data, WAVE audio, Microsoft PCM, 16 bit, mono 16000 Hz	binary_provenance_reviewed
+freefall	tests/fixtures/voice/ar_open_type.wav	7808af49b13b0d690ee23c7bb20f72fe0b32386e411a0453d25fd60068e0bb6b	108118		RIFF (little-endian) data, WAVE audio, Microsoft PCM, 16 bit, mono 16000 Hz	binary_provenance_reviewed
+freefall	tests/fixtures/voice/ar_stop.wav	bc5d565b6f04bb5f5622dd6329a1673cd70916f72849e948042bb628478bfe98	27758		RIFF (little-endian) data, WAVE audio, Microsoft PCM, 16 bit, mono 16000 Hz	binary_provenance_reviewed
+freefall	tests/fixtures/voice/cough.wav	acbf801a7726636023971eb22bfc71d32ff085990ca1346685cb5f292757dab9	43244		RIFF (little-endian) data, WAVE audio, Microsoft PCM, 16 bit, mono 16000 Hz	binary_provenance_reviewed
+freefall	tests/fixtures/voice/en_fast.wav	cbe89fe9471c91b13380ae03853f0158eead4f2f5d96825d8c2a5387d6154a97	32128		RIFF (little-endian) data, WAVE audio, Microsoft PCM, 16 bit, mono 16000 Hz	binary_provenance_reviewed
+freefall	tests/fixtures/voice/en_open_type.wav	9d95d7073ef6e22accadcd9ab3c0eee2ade956e7904e4196257e661a0f059ea8	74098		RIFF (little-endian) data, WAVE audio, Microsoft PCM, 16 bit, mono 16000 Hz	binary_provenance_reviewed
+freefall	tests/fixtures/voice/en_stop.wav	1b4df40111a69496bb018799dc23bc681b0eea21c8d6e79e67d0846048155eab	20906		RIFF (little-endian) data, WAVE audio, Microsoft PCM, 16 bit, mono 16000 Hz	binary_provenance_reviewed
+freefall	tests/fixtures/voice/fr_open_type.wav	333f8e96f6f6d5bb5ed6540650a149ef65b0690a9fb0a91daf7aacf5331d203a	58264		RIFF (little-endian) data, WAVE audio, Microsoft PCM, 16 bit, mono 16000 Hz	binary_provenance_reviewed
+freefall	tests/fixtures/voice/fr_stop.wav	3627837cb4c9ef1c42159fb79edfdd76d6621571c40aea65c2a9178f5cc620a1	21100		RIFF (little-endian) data, WAVE audio, Microsoft PCM, 16 bit, mono 16000 Hz	binary_provenance_reviewed
+freefall	tests/fixtures/voice/silence.wav	20c51a2ccfac3b8373f678d9f14b68c2e3ffc33dac17956b738f9241e4c0725b	48044		RIFF (little-endian) data, WAVE audio, Microsoft PCM, 16 bit, mono 16000 Hz	binary_provenance_reviewed
+miniskydive	assets/banner.png	fcd5b17e42375bacf6d7d3af33a06b2850d83238c9a76f4b1839e82c5b70296f	1833535		PNG image data, 3600 x 600, 8-bit/color RGBA, non-interlaced	binary_provenance_reviewed
+miniskydive	assets/demo.gif	70c7c0fad89ac1b54c6528915b7816f6fb99204b5d996ea09f383ee2d454da71	8400146		GIF image data, version 89a, 720 x 404	binary_provenance_reviewed
+miniskydive	assets/framework.svg	864203769fccee8d540a17998e53382572cfd0c62aebff499c34f252c75d2aab	5119	96	SVG Scalable Vector Graphics image, Unicode text, UTF-8 text	semantic_complete
+miniskydive	assets/framework.zh-CN.svg	3dcfa8064b603fb7c334c7d9b1d825585b74b1662f0eaa2f5438a905f628f3ca	4983	93	SVG Scalable Vector Graphics image, Unicode text, UTF-8 text	semantic_complete
+miniskydive	assets/logo.png	c7df4bd0638a52fa6a4bc8bf722fc45f302bf33b3b074158d1a96158304fda78	85021		PNG image data, 256 x 256, 8-bit/color RGBA, non-interlaced	binary_provenance_reviewed
+miniskydive	assets/method.svg	e277d32dcdfa41b3174bf803f6acab6d07bb851d6be6695fcd80c213809ae039	10208	161	SVG Scalable Vector Graphics image, Unicode text, UTF-8 text	semantic_complete
+miniskydive	assets/method.zh-CN.svg	3c01edf2032c6ac1f0c8a114792c3cc6cb496d03f8d3094e19b7300db4cd86bc	10176	156	SVG Scalable Vector Graphics image, Unicode text, UTF-8 text	semantic_complete
+miniskydive	assets/platforms/android.svg	1c5f14b85164d5c80ec6c2f819fd564bed134b421029874858bcc7e597180f78	765	9	SVG Scalable Vector Graphics image, ASCII text	semantic_complete
+miniskydive	assets/platforms/linux.svg	c1bd7c0f8c7ac1a2bed0e09e10343d9d146b1f3929c46b13750253fe552c70ce	736	13	SVG Scalable Vector Graphics image, ASCII text	semantic_complete
+miniskydive	assets/platforms/macos.svg	9e6d755fc6d4e50e13e5e75f97981d569a459843d68b7c5a339c2f6ef73acd58	551	4	SVG Scalable Vector Graphics image, ASCII text, with very long lines (403)	semantic_complete
+miniskydive	assets/platforms/plugin.svg	a834f622e6b951bbe144ae9d3e3781ae7eb00d451e1291548173223a40a5ab4d	353	4	SVG Scalable Vector Graphics image, ASCII text	semantic_complete
+miniskydive	assets/platforms/windows.svg	cbb1d9f483c9b7f351c44a691340702c91a459db20b373a42241766c1373cbf2	431	7	SVG Scalable Vector Graphics image, ASCII text	semantic_complete
+miniskydive	assets/skydive-arena-overview.png	3020b6e66f7704cccd916b2e0d21d047a44ec0b049362af2f0af82fbd40c9585	977925		PNG image data, 3154 x 1682, 8-bit/color RGB, non-interlaced	binary_provenance_reviewed
+miniskydive	assets/wechat-assistant.png	99190cda243c0fe8b6d4026545a74dfc458a586669073d7619b05671d08dfbf3	193151		PNG image data, 760 x 900, 8-bit/color RGB, non-interlaced	binary_provenance_reviewed
+miniskydive	assets/wechat-group-4.png	d535b0b521d9cb43eda0a8fadf05640f86edab992dcaf9ccdc8c606914e96c80	330897		PNG image data, 760 x 900, 8-bit/color RGB, non-interlaced	binary_provenance_reviewed
+miniskydive	assets/wechat-group.jpg	5a4b347102eb9aecfdfb41648ab36565d30728df39889908f8506435ecfa62e4	217166		JPEG image data, JFIF standard 1.01, aspect ratio, density 1x1, segment length 16, baseline, precision 8, 966x1009, components 3	binary_provenance_reviewed

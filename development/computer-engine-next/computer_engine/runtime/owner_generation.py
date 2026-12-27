@@ -1,0 +1,128 @@
+"""One parent-owned upstream brain and native client per computer-mode generation.
+
+No credential lookup or existing port/process adoption. The App gives the
+selected provider and explicit provider environment, scoped runtime home and
+its real desktop environment. The native worker receives no provider key.
+"""
+from __future__ import annotations
+import asyncio, hashlib, secrets
+from pathlib import Path
+from .native_owner_process import NativeOwnerProcess
+from .native_control import open_control
+
+_NATIVE_ENV = frozenset({
+    'HOME','USER','LOGNAME','PATH','LANG','LC_ALL','LC_CTYPE','TZ',
+    'DISPLAY','WAYLAND_DISPLAY','XDG_RUNTIME_DIR','XDG_SESSION_TYPE',
+    'XDG_CURRENT_DESKTOP','DBUS_SESSION_BUS_ADDRESS','XAUTHORITY',
+    'SYSTEMROOT','SystemRoot','WINDIR','TEMP','TMP',
+})
+def _check_python(path, digest):
+    p=Path(path)
+    # An installed venv's python can be a symlink; resolve for integrity only.
+    # Execute its original path so Python still selects the installed venv.
+    if not p.is_absolute() or not p.is_file():raise ValueError('installed brain python required')
+    with p.open('rb') as f:actual=hashlib.file_digest(f,'sha256').hexdigest()
+    if actual!=digest:raise ValueError('brain python digest mismatch')
+    return p
+
+def _spec(value):
+    if not isinstance(value,str) or not value or any(c.isspace() for c in value) or value.startswith('-'):
+        raise ValueError('explicit upstream provider specification required')
+    return value
+
+class OwnerGeneration:
+    def __init__(self,brain,stdout_task,client):
+        self.brain=brain;self._stdout_task=stdout_task;self.client=client
+        self.owner=client.owner
+        self._reap_lock=asyncio.Lock()
+
+    @classmethod
+    async def launch(cls,*,python,python_sha256,native,native_sha256,
+                     runtime_home,desktop_env,provider,decider,provider_env,
+                     port,mode,drive_selected=False,display=None,private=None,
+                     on_event=lambda e:None,timeout=12.):
+        p=_check_python(python,python_sha256)
+        if type(port) is not int or not 1<=port<=65535:raise ValueError('explicit loopback brain port required')
+        url=f'ws://127.0.0.1:{port}/v1/session'
+        selection=dict(brain_url=url,mode=mode,drive_selected=drive_selected,display=display,private=private)
+        open_control(**selection)
+        provider,decider=_spec(provider),_spec(decider)
+        home=Path(runtime_home)
+        if not home.is_absolute() or not home.is_dir():
+            raise ValueError('dedicated installed engine runtime home required')
+        # No os.environ copy; no DSH profile, credential store, remote
+        # listening switch, custom arbitrary commands or externally supplied
+        # owner token. Provider env comes only from the selected App settings.
+        env={k:v for k,v in desktop_env.items() if k in _NATIVE_ENV and isinstance(v,str)}
+        native_env=dict(env)
+        token=secrets.token_hex(32)
+        owner={'FREEFALL_OWNER_TOKEN':token,'FREEFALL_OWNER_BRAIN':url}
+        native_env.update(owner)
+        brain_env={k:v for k,v in env.items() if k not in ('DISPLAY','WAYLAND_DISPLAY','XAUTHORITY','DBUS_SESSION_BUS_ADDRESS')}
+        for k,v in provider_env.items():
+            if not isinstance(k,str) or not isinstance(v,str) or not (k.endswith('_API_KEY') or k.endswith('_BASE_URL') or k.endswith('_API_TOKEN')) or k.startswith('FREEFALL_'):
+                raise ValueError('explicit provider key or endpoint variable required')
+            brain_env[k]=v
+        brain_env.update(HOME=str(home),XDG_CONFIG_HOME=str(home/'config'),XDG_DATA_HOME=str(home/'data'),XDG_CACHE_HOME=str(home/'cache'),**owner)
+        args=(str(p),'-I','-B','-m','freefall','serve','--host','127.0.0.1',
+              '--port',str(port),f'--provider={provider}',f'--decider={decider}',
+              '--stt=off','--only-named-hosted')
+        brain=await asyncio.create_subprocess_exec(*args,stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL,
+            env=brain_env,cwd=str(home))
+        ready=asyncio.get_running_loop().create_future()
+        prefix=f'brain listening on {url} '.encode()
+        async def consume():
+            try:
+                while True:
+                    line=await brain.stdout.readline()
+                    if not line:break
+                    # Official CLI emits this only after the real listeners
+                    # bound. Never probe/use an arbitrary existing process.
+                    if line.startswith(prefix) and not ready.done():ready.set_result(True)
+            finally:
+                if not ready.done():ready.set_exception(RuntimeError('brain exited before listening'))
+        drain=asyncio.create_task(consume())
+        try:
+            await asyncio.wait_for(asyncio.shield(ready),timeout)
+            if brain.returncode is not None:raise RuntimeError('brain exited before native launch')
+            client=await NativeOwnerProcess.launch(executable=native,expected_sha256=native_sha256,
+                owner_env=native_env,selection=selection,on_event=on_event)
+            return cls(brain,drain,client)
+        except BaseException:
+            if not ready.done():ready.cancel()
+            if await cls._terminate_owned(brain,timeout=2.) is None:
+                await brain.wait()
+            await drain
+            raise
+
+    @staticmethod
+    async def _terminate_owned(proc,timeout):
+        # Process handle belongs to the child we spawned, never name/PID/port
+        # discovery. Normal termination only; leave a delayed process visible.
+        if proc.returncode is None:
+            try:proc.terminate()
+            except ProcessLookupError:pass
+        try:return await asyncio.wait_for(proc.wait(),timeout)
+        except TimeoutError:return None
+
+    async def _retire_brain(self):
+        async with self._reap_lock:
+            # Native input release/offline local Stop precedes brain shutdown.
+            return await self._terminate_owned(self.brain,timeout=2.)
+
+    async def wait_exit(self,timeout=None):
+        code=await self.client.wait_exit(timeout)
+        if code is None:return None
+        if await self._retire_brain() is None:
+            # App may continue ordinary work but not create a second owner
+            # until this same process is really reaped.
+            if timeout is not None:return None
+            await self.brain.wait()
+        await self._stdout_task
+        return code
+
+    async def close(self,timeout=2.):
+        code=await self.client.close(timeout)
+        if code is None:return None
+        return await self.wait_exit(timeout)
