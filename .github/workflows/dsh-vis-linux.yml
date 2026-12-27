@@ -4,6 +4,8 @@ on:
     branches: [ci/dsh-vis-linux-20261227]
     paths:
       - engineering/dsh/final-vis.patch
+      - engineering/dsh/final-vis-followup.py
+      - docs/motion/model.js
       - .github/workflows/dsh-vis-linux.yml
   workflow_dispatch:
 permissions:
@@ -65,6 +67,37 @@ jobs:
           git -c user.name='KouWen engineering CI' -c user.email='engineering@example.invalid' commit -m 'Apply audited KouWen final VIS only'
           test -z "$(git status --porcelain)"
           echo "DSH_VIS_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - name: Apply scoped final hero and fresh desktop speech profile refinements
+        working-directory: dsh
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/kouwen/engineering/dsh/final-vis-followup.py" "$GITHUB_WORKSPACE/dsh" "$GITHUB_WORKSPACE/kouwen"
+          git add -N packages/client/ui-brand-official/src/client/horizon-idle.js packages/client/ui-brand-official/src/client/horizon-idle.d.ts
+          python3 - <<'PY'
+          import subprocess
+          allowed = {
+            'packages/client/ui-brand-official/src/client/KouWenBrand.tsx',
+            'packages/client/ui-brand-official/src/client/KouWenBrand.module.css',
+            'packages/client/ui-brand-official/src/client/horizon-idle.js',
+            'packages/client/ui-brand-official/src/client/horizon-idle.d.ts',
+            'packages/client/ui-conversation/src/client/locales.ts',
+            'packages/client/ui-conversation/tests/skeleton.client.spec.tsx',
+            'apps/web/tests/expected/home-greeting/headline.expected.md',
+            'snapshots/web/lifecycle-chrome/plan-active-zh.expected.md',
+            'docs/kouwen-vis/check_assets.py',
+            'apps/desktop/src/project-manager.ts',
+            'scripts/optional-bundles.spec.ts',
+          }
+          actual = set(subprocess.check_output(['git','diff','--name-only','HEAD'],text=True).splitlines())
+          assert actual <= allowed, actual-allowed
+          assert {'packages/client/ui-brand-official/src/client/horizon-idle.js','apps/desktop/src/project-manager.ts','scripts/optional-bundles.spec.ts','packages/client/ui-conversation/src/client/locales.ts'} <= actual, actual
+          PY
+          git diff --check
+          git add -A
+          git -c user.name='KouWen engineering CI' -c user.email='engineering@example.invalid' commit -m 'Refine Horizon hero and select bundled official voice in fresh profile'
+          echo "DSH_VIS_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          sha256sum "$GITHUB_WORKSPACE/kouwen/engineering/dsh/final-vis-followup.py"
       - name: Prepare official Linux compiler and image-check tools
         run: |
           sudo apt-get update
@@ -91,7 +124,7 @@ jobs:
         working-directory: dsh
         run: |
           /usr/bin/python3 docs/kouwen-vis/check_assets.py
-          pnpm exec vitest run --maxWorkers=2 packages/client/ui-brand-official/tests/browser-plugin.client.spec.tsx apps/web/tests/app-icons.spec.ts apps/desktop/tests/tray-icon.spec.ts packages/client/ui-theme/tests/
+          pnpm exec vitest run --maxWorkers=2 packages/client/ui-brand-official/tests/browser-plugin.client.spec.tsx apps/web/tests/app-icons.spec.ts apps/desktop/tests/tray-icon.spec.ts packages/client/ui-theme/tests/ packages/client/ui-conversation/tests/skeleton.client.spec.tsx scripts/optional-bundles.spec.ts
       - name: Official local unsigned AppImage preflight
         working-directory: dsh
         run: pnpm run package:desktop:linux:x64:local --check
