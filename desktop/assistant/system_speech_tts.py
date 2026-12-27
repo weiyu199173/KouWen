@@ -16,7 +16,9 @@ from .official_clarification_tts import _result,_yes,valid_work_receipt
 
 class _Retired(RuntimeError):pass
 class _WireError(RuntimeError):pass
-class _SSIPRejected(_WireError):pass
+class _SSIPRejected(_WireError):
+    def __init__(self,message,code=None):
+        super().__init__(message);self.code=code
 
 
 # Local filesystem socket only; never use SPEECHD_ADDRESS/HOST/PORT/SOCKET,
@@ -112,7 +114,7 @@ class _SSIP:
         if type(command) is not str or not command.isascii() or '\r' in command or '\n' in command:raise _WireError('invalid trusted command')
         self.send(command.encode('ascii')+b'\r\n')
         row=self.reply(time.monotonic()+seconds,current)
-        if row[0]//100!=2:raise _SSIPRejected('system speech refused setup')
+        if row[0]//100!=2:raise _SSIPRejected('system speech refused setup',row[0])
         return row
     def event(self,deadline,current):
         if self.events:return self.events.pop(0)
@@ -123,22 +125,45 @@ def _positive_id(s):
     return int(s) if type(s) is str and re.fullmatch(r'(?:0|[1-9][0-9]{0,17})',s) else None
 
 
-def _language(text,voices):
-    # Use the actual native module voice list, not an assumed downloadable
-    # language model. Prefer built-in Mandarin for Chinese; choose English
-    # for Latin. Otherwise the supported system module default remains.
+def _language(text,command):
+    # SSIP LIST SYNTHESIS_VOICES accepts a language filter. Full eSpeak NG
+    # variant catalogs can exceed the bounded reply parser (and are wasteful
+    # per short utterance). Query only the language we actually need.
     han=any('\u2e80'<=c<='\u9fff' or '\uf900'<=c<='\ufaff' for c in text)
     if han:tags=('cmn','zh-cn','zh','zh-hans','yue')
     elif any('LATIN' in unicodedata.name(c,'') for c in text):tags=('en','en-us','en-gb')
     else:return None
-    available=[]
-    for row in voices:
-        parts=row.split('\t')
-        if len(parts)>=2 and re.fullmatch(r'[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{1,8})*',parts[1]):available.append(parts[1])
-    for want in tags:
-        for got in available:
-            value=got.lower().replace('_','-')
-            if value==want or value.startswith(want+'-'):return got
+    def selected(voices):
+        available=[]
+        for row in voices:
+            parts=row.split('\t')
+            if len(parts)>=2 and re.fullmatch(r'[A-Za-z]{2,3}(?:[-_][A-Za-z0-9]{1,8})*',parts[1]):
+                available.append((parts[1].lower().replace('_','-'),parts[1]))
+        # An actual exact preferred language beats the first arbitrary dialect
+        # in a long catalog, e.g. English US before en-029.
+        for want in tags:
+            for value,actual in available:
+                if value==want:return actual
+        for want in tags:
+            for value,actual in available:
+                if value.startswith(want+'-'):return actual
+        return None
+    legacy=False
+    for tag in tags:
+        try:language=selected(command('LIST SYNTHESIS_VOICES '+tag)[1])
+        except _SSIPRejected as exc:
+            # SSIP 3xx includes CANT LIST VOICES: try the next language alias.
+            # An older parser which rejects the optional filter may only
+            # implement the unfiltered form. Try it once, still bounded.
+            group=exc.code//100 if exc.code is not None else None
+            if group==5:legacy=True;break
+            if group==4:legacy=True;continue
+            if group==3:continue
+            raise
+        if language is not None:return language
+    if legacy:
+        language=selected(command('LIST SYNTHESIS_VOICES')[1])
+        if language is not None:return language
     raise _SSIPRejected('requested system language unavailable')
 
 
@@ -232,7 +257,7 @@ class SystemSpeechDispatcher:
             if cmd('GET OUTPUT_MODULE')[1]!=('espeak-ng',):raise _SSIPRejected('local output not confirmed')
             cmd('SET SELF PRIORITY text');cmd('SET SELF SSML_MODE off')
             cmd('SET SELF RATE '+str(preferences.rate))
-            language=_language(text,cmd('LIST SYNTHESIS_VOICES')[1])
+            language=_language(text,cmd)
             if language is not None:cmd('SET SELF LANGUAGE '+language)
             if preferences.system_voice!='default':cmd('SET SELF VOICE_TYPE '+preferences.system_voice)
             for event in ('BEGIN','END','CANCEL'):cmd('SET SELF NOTIFICATION '+event+' on')
