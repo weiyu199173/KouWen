@@ -1,0 +1,78 @@
+--- a/desktop/assistant/official_ordinary_voice.py
++++ b/desktop/assistant/official_ordinary_voice.py
+@@ -151,7 +151,7 @@
+                "previewing":"正在临时转写，尚未提交任务。",
+                "transcribing":"正在转写这句话。","waiting_host":"已转写，等待叩问接收。",
+                "asr_unconfirmed":"听到声音，但未取得核实的语音转写，请重说。",
+-               "host_unaccepted":"已转写，本轮未被叩问接收，请重说或用文字。",
++               "host_unaccepted":"已转写，但任务接收结果未确认，请先核对。不会自动重复发送。",
+                "too_long":"这段连续语音超过官方普通转写的120秒范围，未提交半句。麦克风继续聆听，停顿后可重新完整表达。",
+                "short":"这次声音太短，未提交语句。",
+                "source_failed":"麦克风采集已停止，未取得完整结果。可重新点开。",
+@@ -171,6 +171,14 @@
+                 if type(d.get(k)) is int and d[k]>=0:observed[k]=d[k]
+             observed.update(gatePending=d.get("gatePending") is True,decodeActive=d.get("decodeActive") is True,
+                             readerStage=d.get("readerStage"),retireReason=d.get("retireReason"),captureFailureKind=d.get("captureFailureKind"))
++        if local_state=="asr_unconfirmed":
++            hints[local_state]={
++                "peer_unavailable":"本轮未取得语音服务连接，未发送这段音频。请重说。",
++                "audio_delivery_unknown":"语音音频送达结果未确认，本轮未派发任务，不会自动重传。",
++                "reply_unconfirmed":"未取得核实的语音转写，本轮未派发任务，不会自动重传。",
++                "preview_reply_unconfirmed":"提前转写未取得确认结果，本轮未派发任务，不会自动重传。",
++                "preview_seal_unavailable":"转写结果未能与完整语句核对，本轮未派发任务，请重说。"
++            }.get(wire,hints[local_state])
+         self._observe_diagnostic(stage,local_state,rev,observed,wire)
+         return dict(available=ready or active or stage=="releasing",active=active,stage=stage,captureRevision=rev,
+                     captureOpenAllowed=ready and stage=="off",captureOpenReason="ready" if ready else "unavailable",
+@@ -348,6 +356,9 @@
+             # A late result cannot become current again or obtain a task
+             # receipt. Remember only the current candidate's disposition.
+             still=source.ordinary_preview_current(job)
++            if still and g is not None and text is not None:
++                from desktop.voice.deliberate_stop import _stop_phrase
++                if _stop_phrase(text):source.ordinary_preview_stop_tail(job)
+             with self._lock:
+                 if self._source is source and self._lease is lease and not lease.is_set() and still:
+                     self._preview_result=result
+@@ -372,14 +383,23 @@
+             if preview.attempted:
+                 # A lost/unknown result for the same exact waveform must
+                 # not automatically spend a second cloud request.
+-                if preview.grant is None or preview.text is None or not self._write_preview_seal(preview,valid):return None
++                if preview.grant is None or preview.text is None:
++                    if valid():self._set_wire(source,"preview_reply_unconfirmed")
++                    return None
++                if not self._write_preview_seal(preview,valid):
++                    if valid():self._set_wire(source,"preview_seal_unavailable")
++                    return None
+                 g,text=preview.grant,preview.text;self._set_wire(source,"validated")
+             else:
+                 try:g,text=self._exchange(scope,job.ordinal,wav,frames,valid,observe=lambda stage:self._set_wire(source,stage) if valid() else None)
+-                except Exception:return None
++                except Exception:
++                    self._classify_wire_failure(source,valid)
++                    return None
+         else:
+             try:g,text=self._exchange(scope,job.ordinal,wav,frames,valid,observe=lambda stage:self._set_wire(source,stage) if valid() else None)
+-            except Exception:return None  # no retry or re-upload of this utterance
++            except Exception:
++                self._classify_wire_failure(source,valid)
++                return None  # no retry or re-upload of this utterance
+         if not valid():return None
+         ref=_reference(g,hashlib.sha256(text.encode()).hexdigest())
+         r=OrdinaryVoiceReceipt(self,source,source._token,lease.generation,job.epoch,job.ordinal,
+@@ -415,6 +435,14 @@
+                 if not accepted:self._speech_issue="host_unaccepted"
+         return accepted
+ 
++    def _classify_wire_failure(self,source,current):
++        # Never expose exceptions, audio, text, provider identifiers or keys.
++        if not current():return
++        with self._lock:
++            if not self._source_selected(source):return
++            self._wire_stage={"waiting_peer":"peer_unavailable","audio_attempted":"audio_delivery_unknown",
++                              "waiting_result":"reply_unconfirmed"}.get(self._wire_stage,"reply_unconfirmed")
++
+     def _exchange(self,epoch,ordinal,wav,frames,current,observe=lambda stage:None,*,early=False):
+         link=self.link;deadline=time.monotonic()+40.
+         g=dict(nonce=secrets.token_hex(32),expiresAtMs=int(time.time()*1000+40000),
