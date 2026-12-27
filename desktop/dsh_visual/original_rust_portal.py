@@ -44,7 +44,7 @@ class _OriginalActor:
     """One pinned native executable, not a generic CLI or second executor."""
     def __init__(self,executable,sha256):
         self.events=queue.Queue();self.closed=None;self.failed=False
-        self._wire=threading.Lock();self._eof=threading.Event()
+        self._wire=threading.Lock();self._eof=threading.Event();self._terminal_examined=False
         fd=os.open(executable,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
         try:
             s=os.fstat(fd)
@@ -94,10 +94,18 @@ class _OriginalActor:
         try:self.send({'kind':'close'})
         except Exception:pass
 
+    def terminal_observed(self):
+        # Exiting the process is not receipt of its last inherited-pipe
+        # message. Only the same reader reaching EOF can retire that fact.
+        return self.process.poll() is not None and self._eof.is_set() and not self.reader.is_alive()
+
     def join(self,timeout=10):
-        try:self.process.wait(timeout)
+        end=time.monotonic()+max(0,timeout)
+        try:self.process.wait(max(0,end-time.monotonic()))
         except subprocess.TimeoutExpired:return False
-        self.reader.join(1)
+        self.reader.join(max(0,end-time.monotonic()))
+        if not self.terminal_observed():return False
+        self._terminal_examined=True  # only after examining the actual complete terminal pipe
         try:self.process.stdin.close();self.process.stdout.close()
         except OSError:pass
         return (self.closed is not None and all(self.closed[k] for k in ('input_known','stream_joined','portal_closed')))
@@ -213,7 +221,7 @@ class OriginalRustPortalCapability:
         a=self.actor
         if a is not None and not a.alive() and self.active is None and self._running.acquire(blocking=False):
             try:
-                if self.actor is a:self._discard()
+                if self.actor is a:self._discard(0)
             finally:self._running.release()
         try:return (not self._closing and not self._revoking and _yes(self.owner_current) and self.provider.available()
             and (self.guard.absent() if self.identity is None else self._permission and self.actor is not None and self.actor.alive() and self.guard.current(self.identity)))
@@ -222,7 +230,12 @@ class OriginalRustPortalCapability:
         a=self.actor
         yes=bool(self._permission and a is not None and a.alive() and self.identity is not None and self.guard.current(self.identity))
         return {'permission_active':yes,'operation_active':yes and self.active is not None,'stop_pending':not yes and self.identity is not None}
-    def setup_diagnostic(self):return dict(self._setup)
+    def setup_diagnostic(self):
+        # A previous unknown physical release is temporarily unavailable,
+        # not an unconfigured original visual provider. Do not clear it.
+        if self.actor is None and self.identity is None and self._setup['stage']=='idle' and not self.guard.absent():
+            return {'stage':'idle','reason':'prior_native_release_unconfirmed','protocol':1}
+        return dict(self._setup)
     def result_diagnostic(self):return dict(self._result)
     def _note(self,stage,reason=''):self._setup={'stage':stage,'reason':reason,'protocol':1}
     def _task_current(self,task,stop):
@@ -243,18 +256,23 @@ class OriginalRustPortalCapability:
                 if e.get('kind') in ('closed','actor_failed','disconnect_refused'):break
             elif not a.alive():break
         raise RuntimeError('original client unavailable')
-    def _discard(self):
+    def _discard(self,timeout=10):
         a,h,d=self.actor,self.hub,self.data
         self._permission=False
         if a is not None:
             a.close()
-            if a.join() and self.identity is not None and self.guard.clear_owned(self.identity):self.identity=None
-        if h is not None:h.close()
-        if d is not None:d.cleanup()
-        # If native did not actually exit, retain the process reference and
-        # opaque physical unknown marker. Do not permit a new native grant.
-        self.actor=a if a is not None and a.process.poll() is None else None
+            known=a.join(timeout)
+            if known and self.identity is not None and self.guard.clear_owned(self.identity):self.identity=None
+            # Preserve the exact native reader even when the process has
+            # just exited and its close message is still in flight. A valid
+            # receipt may also survive an unsuccessful marker unlink.
+            # An actual negative or absent final receipt never clears it.
+            if a._terminal_examined and not (known and self.identity is not None):self.actor=None
         self.hub=self.data=None;self.mode=None;self.geometry=None;self.source_serial=None
+        try:
+            if h is not None:h.close()
+        finally:
+            if d is not None:d.cleanup()
 
     def _start_actor(self,task,stop,progress):
         if self.actor is not None:
@@ -328,8 +346,14 @@ class OriginalRustPortalCapability:
         threading.Thread(target=release,name='kw-original-client-revoke',daemon=True).start()
     def join(self,timeout=17):
         end=time.monotonic()+timeout
-        while self.actor is not None and time.monotonic()<end:time.sleep(.05)
-        return self.actor is None
+        while self.actor is not None and time.monotonic()<end:
+            if self._running.acquire(blocking=False):
+                try:
+                    if self.actor is not None and (self._closing or self._revoking or not self._permission or not self.actor.alive()):
+                        self._discard(min(.2,max(0,end-time.monotonic())))
+                finally:self._running.release()
+            if self.actor is not None:time.sleep(.05)
+        return self.actor is None and self.identity is None and self.guard.absent()
 
     def run(self,app,task,stop,*,progress,origin=None):
         if (app is not self.app or not delegation.is_original_portal_owner(app,task)
