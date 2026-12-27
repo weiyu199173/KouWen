@@ -1125,6 +1125,16 @@ class IndependentRootOwner:
             "reviewing":"正在核对本次操作…","reading_back":"正在重新查看操作结果…",
             "waiting_after_observation":"已经重新观察，正在核对结果…"}
         if stage not in words:return False
+        if stage=="os_consent" and w.kind=="visual":
+            import os,sys
+            if sys.platform=="linux" and "gnome" in os.environ.get("XDG_CURRENT_DESKTOP","").lower().split(":"):
+                from desktop.dsh_visual.original_rust_portal import OriginalRustPortalCapability
+                if type(self.visual) is OriginalRustPortalCapability:
+                    # Same native mode as the original Client: observe-only
+                    # is Guide; actual computer operation is Drive. This is
+                    # only the existing system-dialog hint, not an approval.
+                    words["os_consent"]=("选中屏幕，再点共享。" if w.proposal.observe_only else
+                        "选中屏幕，打开允许远程交互，再点共享。")
         if stage=="selected" and not callable(getattr(self.visual,"permission_state",None)):
             words["selected"]="请将鼠标放入已选窗口，勿自行点击。"
         if stage=="waiting_model" and not callable(getattr(self.visual,"permission_state",None)):

@@ -45,7 +45,8 @@ def main():
             with tarfile.open(fileobj=archive) as tf:
                 tf.extractall(dest, filter='data')
         patches=PATCHES+(REPO/'desktop/native/freefall/original-client-actor.patch',
-                         REPO/'desktop/native/freefall/original-client-closed-witness.patch') if args.build_original_client else PATCHES
+                         REPO/'desktop/native/freefall/original-client-closed-witness.patch',
+                         REPO/'desktop/native/freefall/original-client-preopen-release.patch') if args.build_original_client else PATCHES
         for patch in patches:
             subprocess.run(['git','apply','--check',str(patch)],cwd=dest,check=True)
             subprocess.run(['git','apply',str(patch)],cwd=dest,check=True)

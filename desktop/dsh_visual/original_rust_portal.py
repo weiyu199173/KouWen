@@ -27,6 +27,33 @@ from .full_desktop import DesktopVisualResult
 from .portal_restore_profile import PortalRestoreProfile
 
 
+# The native original Portal actor emits this content-free failure detail
+# before the separate, unchanged closed receipt. It is never release proof.
+_OPEN_FAILURES=frozenset((
+    'portal_connect_failed','picker_cancelled','picker_stopped','picker_timeout',
+    'portal_request_timeout','desktop_grant_incomplete','source_unconfirmed',
+    'portal_disconnected','portal_open_unconfirmed','portal_watch_failed',
+    'portal_owner_retired','pipewire_unavailable','pipewire_start_failed',
+    'permission_withdrawn',
+))
+_OPEN_SUMMARIES={
+    'picker_cancelled':'本次系统共享已取消，没有操作电脑。',
+    'picker_stopped':'已停止本次系统授权，没有操作电脑。',
+    'picker_timeout':'等待系统授权超时，本次没有操作电脑。',
+    'portal_request_timeout':'等待系统授权超时，本次没有操作电脑。',
+    'desktop_grant_incomplete':'系统未授予完整的屏幕和键鼠共享，本次没有操作电脑。',
+    'permission_withdrawn':'系统共享已结束，本次没有操作电脑。',
+    'portal_connect_failed':'暂时无法连接系统共享，本次没有操作电脑。',
+}
+
+
+class _OriginalOpenFailure(RuntimeError):
+    def __init__(self,reason):
+        if type(reason) is not str or reason not in _OPEN_FAILURES:raise ValueError('unknown original open failure')
+        self.reason=reason
+        super().__init__(reason)
+
+
 def _yes(f):
     try:return f() is True
     except Exception:return False
@@ -253,6 +280,11 @@ class OriginalRustPortalCapability:
             e=a.take()
             if e is not None:
                 if e.get('kind')==kind:return e
+                if kind=='opened' and set(e)=={'kind','reason'} and e['kind']=='open_failed':
+                    reason=e['reason']
+                    if type(reason) is str and reason in _OPEN_FAILURES:raise _OriginalOpenFailure(reason)
+                    # Unknown detail is not authority. Keep reading the real
+                    # closed receipt, including the prior actor protocol.
                 if e.get('kind') in ('closed','actor_failed','disconnect_refused'):break
             elif not a.alive():break
         raise RuntimeError('original client unavailable')
@@ -366,7 +398,7 @@ class OriginalRustPortalCapability:
             if self._before_run is not None and self._before_run[0] is task and self._before_run[1]==origin:
                 self._pending_correction=self._before_run[2];self._correction='unconfirmed'
             self._before_run=None
-        status='input_outcome_unknown';summary='';model_done=False;sent=False;release=False;known=False;presentation=None
+        status='input_outcome_unknown';summary='';model_done=False;sent=False;release=False;known=False;presentation=None;open_failure=None
         try:
             mode='guide' if origin[1].observe_only else 'drive'
             if self.actor is not None and self.mode is not None and self.mode!=mode:
@@ -460,6 +492,9 @@ class OriginalRustPortalCapability:
                             elif all(v.get('outcome')=='completed' for v in rows):status='observed';model_done=True
                             else:status='interrupted'
                             break
+        except _OriginalOpenFailure as exc:
+            open_failure=exc.reason
+            self._note('portal_confirmation',open_failure)
         except Exception:
             self._note('runtime_failed','original_client_unconfirmed')
         finally:
@@ -472,9 +507,16 @@ class OriginalRustPortalCapability:
                 self._discard()
                 known=self.identity is None
                 release=known
-                if not sent and known:status='awaiting_permissions'
+                if not sent and known:
+                    status='awaiting_permissions'
+                    # A reason alone cannot retire the physical marker or
+                    # report known termination; only the actual closed flags
+                    # and exact owned marker cleanup above establish it.
+                    if open_failure is not None:
+                        summary=_OPEN_SUMMARIES.get(open_failure,'系统共享未能开启，本次没有操作电脑。')
             self.active=None;self._running.release()
         retained=release and self.permission_state()['permission_active']
         self._result={'terminal':status}
+        admission='' if sent else 'consent_cancelled' if known and open_failure in ('picker_cancelled','picker_stopped') else 'portal_unconfirmed'
         return DesktopVisualResult(task.task_id,task.revision,status,release,retained,not known,(),
-            model_done=model_done,summary=summary,admission_reason='' if sent else 'portal_unconfirmed')
+            model_done=model_done,summary=summary,admission_reason=admission)

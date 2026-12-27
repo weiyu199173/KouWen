@@ -1,0 +1,234 @@
+diff --git a/clients/linux/src/portal_dbus.rs b/clients/linux/src/portal_dbus.rs
+index 8c51ceb..0f70056 100644
+--- a/clients/linux/src/portal_dbus.rs
++++ b/clients/linux/src/portal_dbus.rs
+@@ -46,6 +46,43 @@ pub struct Portal {
+     explicit: Option<(String, Arc<AtomicBool>)>,
+     explicit_persist: bool,
+     explicit_retry_safe: bool,
++    // Evidence belongs only to the current, actually created session.
++    preopen_close_ack: bool,
++    preopen_witness: Option<Arc<AtomicBool>>,
++    preopen_reason: Option<&'static str>,
++}
++
++pub(crate) struct DesktopOpenFailure {
++    message: String,
++    pub(crate) portal_closed: bool,
++    pub(crate) reason: &'static str,
++}
++
++fn preopen_reason(message: &str) -> &'static str {
++    match message {
++        "the user cancelled the portal dialog (permission denied)" => "picker_cancelled",
++        "desktop picker cancelled" => "picker_stopped",
++        "desktop request timeout (cancelled)" => "portal_request_timeout",
++        "desktop grant must contain keyboard, pointer and exactly one monitor" => "desktop_grant_incomplete",
++        "desktop portal returned unknown source or geometry" | "unexpected desktop stream response" => "source_unconfirmed",
++        "desktop portal disconnected" => "portal_disconnected",
++        "desktop permission withdrawn" => "permission_withdrawn",
++        "desktop portal owner changed" | "desktop grant no longer current" => "portal_owner_retired",
++        s if s.starts_with(portal::PICKER_TIMED_OUT) => "picker_timeout",
++        _ => "portal_open_unconfirmed",
++    }
++}
++
++fn preopen_failure(message:String, close_ack:bool, witness:Option<&AtomicBool>, reason:Option<&'static str>) -> DesktopOpenFailure {
++    DesktopOpenFailure {
++        reason:reason.unwrap_or_else(||preopen_reason(&message)),
++        message,
++        portal_closed:close_ack || witness.is_some_and(|w|w.load(Ordering::Acquire)),
++    }
++}
++
++impl From<String> for DesktopOpenFailure {
++    fn from(message:String)->Self { preopen_failure(message,false,None,None) }
+ }
+ 
+ /// A portal method call itself (not the user's answer) must not hang.
+@@ -67,6 +104,9 @@ impl Portal {
+             explicit: None,
+             explicit_persist: false,
+             explicit_retry_safe: false,
++            preopen_close_ack: false,
++            preopen_witness: None,
++            preopen_reason: None,
+         })
+     }
+ 
+@@ -86,7 +126,10 @@ impl Portal {
+     /// A remembered grant is still wholly owned by the OS. An unknown app
+     /// identity, insecure profile or unsupported portal uses the existing
+     /// nonpersistent picker; never borrow another app's restore token.
+-    pub fn start_explicit_desktop(mut self, stop: Arc<AtomicBool>, remember_dir: Option<&Path>) -> Result<(PortalSession, &'static str), String> {
++    pub fn start_explicit_desktop(self, stop: Arc<AtomicBool>, remember_dir: Option<&Path>) -> Result<(PortalSession, &'static str), String> {
++        self.start_explicit_desktop_report(stop,remember_dir).map_err(|e|e.message)
++    }
++    pub(crate) fn start_explicit_desktop_report(mut self, stop: Arc<AtomicBool>, remember_dir: Option<&Path>) -> Result<(PortalSession, &'static str), DesktopOpenFailure> {
+         let peer = portal_owner(&self.conn)?;
+         self.explicit = Some((peer, stop.clone()));
+         self.explicit_current()?;
+@@ -113,15 +156,21 @@ impl Portal {
+                 } else if remember_dir.is_some() {"unavailable"} else {"disabled"};
+                 if let Err(e)=session.watch_closed(stop) {
+                     session.forget_restore();
+-                    let _=session.close_confirmed();
+-                    return Err(e)
++                    let closed=session.close_confirmed().is_ok();
++                    return Err(preopen_failure(e,closed,None,Some("portal_watch_failed")))
++                }
++                if let Err(e)=self.explicit_current().and_then(|_|session.explicit_owner_current()) {
++                    session.forget_restore();
++                    let closed=session.close_confirmed().is_ok();
++                    return Err(preopen_failure(e,closed,None,Some("portal_owner_retired")))
+                 }
+-                self.explicit_current().inspect_err(|_|session.forget_restore())?;
+                 Ok((session,state))
+             }
+             Err(e)=>{
+                 let _=self.conn.clone().close();
+-                Err(e)
++                // Keep the actual close witness instead of losing it when the
++                // picker fails before a PortalSession/RemoteInput is built.
++                Err(preopen_failure(e,self.preopen_close_ack,self.preopen_witness.as_deref(),self.preopen_reason))
+             }
+         }
+     }
+@@ -230,8 +279,15 @@ impl Portal {
+             use std::sync::mpsc::RecvTimeoutError;
+             let deadline = Instant::now() + wait;
+             loop {
+-                if stop.load(Ordering::Acquire) || Instant::now() >= deadline {
+-                    break Err("desktop picker cancelled or expired".into());
++                if stop.load(Ordering::Acquire) {
++                    break Err("desktop picker cancelled".into());
++                }
++                if Instant::now() >= deadline {
++                    // The 120s CreateSession response is not the 60s picker.
++                    // Both are terminal, never a stale-token automatic retry.
++                    break Err(if self.picker_until.is_some() {
++                        portal::picker_timed_out(method,portal::PICKER_TIMEOUT)
++                    } else {"desktop request timeout (cancelled)".into()});
+                 }
+                 match answered.recv_timeout(Duration::from_millis(50)) {
+                     Ok(Some(msg)) => break Ok(msg),
+@@ -320,13 +376,27 @@ impl Portal {
+         restore_token: Option<&str>,
+     ) -> Result<(PortalSession, Option<String>), String> {
+         self.explicit_retry_safe=false;
++        self.preopen_close_ack=false;
++        self.preopen_witness=None;
++        self.preopen_reason=None;
+         let session = self.create_session(if remote { RD } else { SC })?;
++        // The compositor can close a real session even if its picker never
++        // starts capture. Subscribe after the exact CreateSession response,
++        // before any picker step. This observes closure only; original
++        // token retry and stop authority are not changed by this listener.
++        if self.explicit.is_some() {
++            self.preopen_witness=self.watch_preopen_closed(&session).ok();
++        }
+         self.picker_until = Some(Instant::now() + portal::PICKER_TIMEOUT);
+         let started = self.select_and_start(&session, private, remote, restore_token);
+         self.picker_until = None;
+-        if started.is_err() {
++        if let Err(message)=&started {
+             // A session left open would keep its grant (and an indicator).
+             let closed=close_session_to(&self.conn, self.destination(), &session);
++            self.preopen_close_ack=closed.is_ok();
++            self.preopen_reason=Some(preopen_reason(message));
++            // Keep the original retry gate: only successful actual Close
++            // plus current owner permits the existing stale-token retry.
+             self.explicit_retry_safe=closed.is_ok() && self.explicit_current().is_ok();
+         }
+         let (stream, fd, new_token) = started?;
+@@ -339,13 +409,26 @@ impl Portal {
+                 peer: self.explicit.as_ref().map(|(peer, _)| peer.clone()),
+                 close_attempted: false,
+                 closing: Arc::new(AtomicBool::new(false)),
+-                closed_from_peer: Arc::new(AtomicBool::new(false)),
++                closed_from_peer: self.preopen_witness.clone().unwrap_or_else(||Arc::new(AtomicBool::new(false))),
+                 restore_scope: None,
+             },
+             new_token,
+         ))
+     }
+ 
++    fn watch_preopen_closed(&self, session:&OwnedObjectPath)->Result<Arc<AtomicBool>,String> {
++        let peer=self.explicit.as_ref().ok_or("unknown desktop portal owner")?.0.as_str();
++        let proxy=zbus::blocking::Proxy::new(&self.conn,peer,session,"org.freedesktop.portal.Session").map_err(e)?;
++        let mut closed=proxy.receive_signal("Closed").map_err(e)?;
++        let witness=Arc::new(AtomicBool::new(false));
++        let seen=witness.clone();let expected_peer=peer.to_owned();let expected_handle=session.to_string();
++        std::thread::Builder::new().name("freefall-desktop-preopen-closed".into()).spawn(move||{
++            let signal=closed.next();
++            if exact_portal_closed(signal.as_ref(),&expected_peer,&expected_handle){seen.store(true,Ordering::Release);}
++        }).map_err(e)?;
++        Ok(witness)
++    }
++
+     fn select_and_start(
+         &mut self,
+         session: &OwnedObjectPath,
+@@ -1006,6 +1089,24 @@ pub fn start_shortcut_monitor(tx: Sender<monitor::Signal>) -> Result<String, Str
+ 
+ #[cfg(test)]
+ mod tests {
++    #[test]
++    fn preopen_failure_keeps_positive_close_not_unconfirmed_create_or_eof() {
++        use super::*;
++        let cancelled="the user cancelled the portal dialog (permission denied)".to_string();
++        let unknown=AtomicBool::new(false);let closed=AtomicBool::new(true);
++        let result=preopen_failure(cancelled.clone(),false,None,None);
++        assert!(!result.portal_closed);assert_eq!(result.reason,"picker_cancelled");
++        assert!(!preopen_failure(cancelled.clone(),false,Some(&unknown),None).portal_closed);
++        assert!(preopen_failure(cancelled.clone(),true,None,None).portal_closed);
++        assert!(preopen_failure(cancelled,false,Some(&closed),None).portal_closed);
++        let timeout=preopen_failure(portal::picker_timed_out("Start",portal::PICKER_TIMEOUT),false,Some(&unknown),None);
++        assert_eq!(timeout.reason,"picker_timeout");assert!(!timeout.portal_closed);
++        assert_eq!(preopen_reason("desktop request timeout (cancelled)"),"portal_request_timeout");
++        assert_eq!(preopen_reason("desktop grant must contain keyboard, pointer and exactly one monitor"),"desktop_grant_incomplete");
++        // An unknown CreateSession can never be turned into a known release
++        // by classifying its error; each physical attempt has its own flag.
++        assert!(!DesktopOpenFailure::from("unexpected desktop session path".to_string()).portal_closed);
++    }
+     #[test]
+     fn exact_closed_proves_only_its_original_session_not_eof_or_unrelated_signal() {
+         let peer=":1.42";
+diff --git a/clients/linux/src/kouwen_original_client.rs b/clients/linux/src/kouwen_original_client.rs
+index 02a6d46..8cefe83 100644
+--- a/clients/linux/src/kouwen_original_client.rs
++++ b/clients/linux/src/kouwen_original_client.rs
+@@ -125,14 +125,16 @@ struct Grant {
+     after:Rc<Cell<u64>>,
+ }
+ impl Grant {
+-    fn open(stop:Arc<AtomicBool>,remember:Option<&std::path::Path>)->Result<Self,Value>{
+-        let failure=|opened,joined,closed|json!({"kind":"closed","opened":opened,"input_known":true,"stream_joined":joined,"portal_closed":closed});
+-        let portal=Portal::connect().map_err(|_|failure(false,true,true))?;
+-        let (mut session,restore)=portal.start_explicit_desktop(stop.clone(),remember).map_err(|_|failure(false,true,false))?;
+-        let fd=match session.fd.take(){Some(fd)=>fd,None=>{let closed=session.close_confirmed().is_ok();return Err(failure(true,true,closed))}};
+-        let mut frames=match PipeWireFrames::start_desktop(fd,&session.stream){Ok(f)=>f,Err(_)=>{let closed=session.close_confirmed().is_ok();return Err(failure(true,false,closed))}};
+-        if frames.watch_stop(stop.clone()).is_err()||stop.load(Ordering::Acquire) {
+-            let joined=frames.stop_confirmed(Duration::from_secs(2));let closed=session.close_confirmed().is_ok();return Err(failure(true,joined,closed))
++    fn open(stop:Arc<AtomicBool>,remember:Option<&std::path::Path>)->Result<Self,(Value,&'static str)>{
++        let failure=|opened,joined,closed,reason|(json!({"kind":"closed","opened":opened,"input_known":true,"stream_joined":joined,"portal_closed":closed}),reason);
++        let portal=Portal::connect().map_err(|_|failure(false,true,true,"portal_connect_failed"))?;
++        let (mut session,restore)=portal.start_explicit_desktop_report(stop.clone(),remember).map_err(|e|failure(false,true,e.portal_closed,e.reason))?;
++        let fd=match session.fd.take(){Some(fd)=>fd,None=>{let closed=session.close_confirmed().is_ok();return Err(failure(true,true,closed,"pipewire_unavailable"))}};
++        let mut frames=match PipeWireFrames::start_desktop(fd,&session.stream){Ok(f)=>f,Err(_)=>{let closed=session.close_confirmed().is_ok();return Err(failure(true,false,closed,"pipewire_start_failed"))}};
++        let watched=frames.watch_stop(stop.clone());
++        if watched.is_err()||stop.load(Ordering::Acquire) {
++            let reason=if watched.is_err(){"portal_watch_failed"}else{"permission_withdrawn"};
++            let joined=frames.stop_confirmed(Duration::from_secs(2));let closed=session.close_confirmed().is_ok();return Err(failure(true,joined,closed,reason))
+         }
+         Ok(Self{session:Rc::new(session),frames:Rc::new(RefCell::new(frames)),stop,restore,
+             uncertain:Rc::new(Cell::new(false)),after:Rc::new(Cell::new(0))})
+@@ -377,7 +379,7 @@ pub fn run_stdio()->i32 {
+     };
+     let grant=match Grant::open(stop.clone(),remember.as_deref()){
+         Ok(g)=>g,
+-        Err(release)=>{let _=emit(release);return 1},
++        Err((release,reason))=>{let _=emit(json!({"kind":"open_failed","reason":reason}));let _=emit(release);return 1},
+     };
+     if emit(json!({"kind":"opened","restore":grant.restore})).is_err(){let _=grant.close();return 1}
+     let inbox=Rc::new(Inbox{rx,deferred:RefCell::new(VecDeque::new())});
