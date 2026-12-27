@@ -1,0 +1,44 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KouWen · 引力场</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2212%22%20fill%3D%22%23050506%22%2F%3E%3Cg%20transform%3D%22translate%286.4%206.4%29%20scale%28.8%29%22%3E%3Cpath%20fill%3D%22%23fff%22%20d%3D%22M7%207h8v50H7zM54%206C49%2019%2041%2027%2029%2031c12%204%2021%2013%2027%2027h-9C40%2043%2031%2036%2019%2034v-6C31%2026%2040%2018%2045%206Z%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E">
+<meta http-equiv="Content-Security-Policy" content="default-src &apos;none&apos;; script-src &apos;self&apos; &apos;unsafe-inline&apos;; style-src &apos;unsafe-inline&apos;; img-src &apos;self&apos; data:; connect-src &apos;none&apos;; font-src &apos;none&apos;; base-uri &apos;none&apos;; form-action &apos;none&apos;">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf2f2;color:#0b1014;font:16px/1.7 "Noto Sans CJK SC",system-ui,sans-serif}main{width:min(1150px,94%);margin:auto;padding-bottom:65px}header,nav,.row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header{padding:24px 0;font-size:20px;font-weight:700}header small{margin-left:auto}small,kbd{font:12px/1.6 monospace;letter-spacing:.08em}section,article{background:white;padding:clamp(20px,3vw,44px);border-radius:18px}section,.grid{margin-bottom:16px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr));gap:16px}.night{background:#0b1014;color:#effafa}.night small,a:hover{color:#fafafa}.night p{color:#b6c7ca}h1{font-size:clamp(38px,5vw,68px);line-height:1.2;margin:.45em 0;letter-spacing:-.04em}h2{margin:6px 0 20px;font-size:25px}p{color:#405259;margin:10px 0}button,a{font:inherit;text-decoration:none;display:inline-block;padding:7px 13px;background:#19262d;border:1px solid #405259;color:#effafa;border-radius:8px;cursor:pointer}button[aria-pressed=true]{background:#fafafa;color:#0b1014}button:focus-visible{outline:3px solid #aaa}#summon{background:none;border:none;width:100%;padding:0}canvas{width:100%;max-width:470px;vertical-align:middle}nav{gap:7px}nav button{font-size:14px}#sample{border-left:3px solid #fafafa;padding-left:14px;margin:26px 0 0;min-height:58px}.palette{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px}.palette div{padding:36px 14px 14px;border-radius:10px;font-weight:600}.palette kbd{display:block;margin-top:4px}strong{color:#126d65}hr{border:0;border-top:1px solid #dae5e6;margin:24px 0}article img{max-width:100%}.sheet{background:#19262d;color:#effafa;padding:20px;border:1px solid #405259;border-radius:14px}.sheet p{color:#effafa}.sheet b{display:inline-block;padding:6px 12px;border-radius:8px;background:#ffcd82;color:#0b1014;font-size:14px}.sheet b+b{background:#7b2928;color:white;margin-left:8px}
+body{background:#050505;color:#f6f6f6}section,article,.night{border-radius:0;background:#050505;border-top:1px solid #333;padding-inline:0}article{padding-right:28px}small,.night small,p,.night p{color:#b6b6bc}h1,h2,header{font-weight:450}h1{letter-spacing:.02em}strong{color:white}a,button{background:#101010;border:1px solid #454545;border-radius:30px}a:hover{color:white}button[aria-pressed=true]{background:white;color:black}#sample{border-color:#777}article img:first-child{background:white;padding:12px}.sheet{background:#161616;border-color:#383838}.palette div{border-radius:3px}hr{border-color:#303030}button:focus-visible{outline-color:white}
+</style>
+<body data-skin="echo" data-phase="idle"><main>
+<header><img src="app.svg" width="46" alt="">KouWen　虚空叩问<small>03 / VISUAL IDENTITY</small></header>
+<section class="night"><div class="grid" style="align-items:center">
+<div><small>01　/　桌宠动态样本</small><h1>引力场</h1><p>光掠过暗心，在引力下改变方向。<br>对话也能转向，任务仍有来处。</p>
+<p id="sample" aria-live="polite">待命　/　叫我时，我就在这里。</p></div>
+<button id="summon" data-visual-pose="calm" aria-label="查看光场回应"><canvas width="380" height="300" id="reference-canvas"></canvas></button></div>
+<nav aria-label="切换桌宠状态"></nav><p>待命时点黑洞看回应。所有状态均为本地演示，不采集声音或屏幕。</p></section>
+<div class="grid"><article><small>02　/　标志构造</small><h2>直线与偏转</h2>
+<div class="row"><img src="ink.svg" width="117" alt="单色标志"><img src="app.svg" width="82" alt="应用图标"><img src="icon-32.png" width="32" alt=""><img src="icon-16.png" width="16" alt=""></div>
+<p>以 K 的竖干为参照轴，右侧的两条弧线在中部收束。64 格母版，竖干宽 8 格，竖干与弧尖留 4 格空隙。弧线来自光带绕行的轨迹。</p>
+<p>组合标志四周至少空出 12 格。低于 24 像素只用符号，不附字标、光晕或轨道。</p><div class="row"><a href="ink.svg" download>墨色 SVG</a><a href="ice.svg" download>反白 SVG</a><a href="icon-1024.png" download>应用图标</a></div></article>
+<article><small>03　/　文字与空间</small><h2>指给它看。随时改口。</h2><p>中文优先使用思源黑体或系统黑体，拉丁字母用系统无衬线体。KouWen 保持 K、W 大写。编号与时间用等宽数字。</p><hr>
+<p><strong>官网</strong>　首屏字标采用常规字重，桌面 84–185 px，行高 1.02，字距 −0.075 em。手机上将光场移到字标上方。</p>
+<p><strong>桌面</strong>　正文 14–16 px，说明 12–13 px。4 px 基础间距，控件、卡片和主窗圆角分别以 8、8、14 px 为基准。保留原窗口命中区域。</p></article></div>
+<section><small>04　/　颜色</small><h2>银白由光产生</h2>
+<div class="palette"><div style="background:#000000;color:#fff">黑场<kbd>#000000</kbd></div><div style="background:#111112;color:#fff">窗口<kbd>#111112</kbd></div><div style="background:#1b1b1d;color:#fff">控件<kbd>#1B1B1D</kbd></div><div style="background:#444447;color:#fff">细线<kbd>#444447</kbd></div><div style="background:#aaaab0;color:#080808">次要文字<kbd>#AAAAB0</kbd></div><div style="background:#fafafa;color:#080808">主文字<kbd>#FAFAFA</kbd></div><div style="background:#ffcd82;color:#080808">核对<kbd>#FFCD82</kbd></div><div style="background:#7b2928;color:#fff">停止<kbd>#7B2928</kbd></div></div><p>纯黑留给主视觉，窗口以深灰分层。纯白强调当前操作。琥珀和暗红仅用于核对、拒绝或停止。状态必须同时有文字，颜色不能代表已经授权或核验通过。</p></section>
+<div class="grid"><article><small>05　/　语气范例</small><h2>改口后，先交代停在哪里</h2><div class="sheet"><small style="color:#ffcd82">范围核对　 /　 文案示例</small><p>已暂停。你指的是第二行吗？</p><p>只读取当前窗口的编号和金额，写入本地草稿。不会发送。</p><b>允许这一次</b><b>拒绝</b></div><p>闲时可以俏皮。涉及读取、发送、失败和停止，只说范围、结果和下一步。没有证据时说“还没核实”。</p></article>
+<article><small>06　/　动效</small><h2>用光带回应</h2><p>待命时盘内物质低速流动。轻触后，光纹在 0.86 秒内扩散、衰减。停止时立即冻结盘内运动，保留状态文字。</p><p>聆听时光带抬起，遇到歧义时向相反方向偏转。改口先暂停原动作，核对对象后再继续。用户选择减少动效时，保留姿态和文字。</p><hr><a href="../../site/index.html">打开官网演示 ↗</a></article></div>
+</main>
+<script src="../motion/model.js"></script>
+<script>
+const {Rig,clips,render}=KWLight,rig=new Rig(),canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d'),nav=document.querySelector('nav'),media=matchMedia('(prefers-reduced-motion: reduce)');
+const frame=ctx.createImageData(380,300);let last=0,timer;
+function draw(){
+ clearTimeout(timer);if(document.hidden)return;
+ const t=performance.now(),dt=last?Math.min(.16,(t-last)/1000):.04;last=t;
+ const p=rig.step(dt,media.matches);
+ render(380,300,p,frame.data);ctx.putImageData(frame,0,0);
+ if(!media.matches){if(clips[rig.key][7]&&rig.age>clips[rig.key][7])return;timer=setTimeout(draw,45)}
+}
+function set(key){rig.set(key);document.querySelector('#sample').textContent=clips[key][0]+'　/　'+clips[key][1]+'动作';for(const b of nav.children)b.setAttribute('aria-pressed',b.dataset.key===key);draw()}
+for(const key of ['idle','listen','speak','rethink','act','approve','stop','fail','done','rest']){
+ const b=document.createElement('button');b.dataset.key=key;b.textContent=clips[key][0];b.onclick=()=>set(key);nav.append(b)
+}
+document.querySelector('#summon').onclick=()=>set('tap');media.onchange=draw;document.onvisibilitychange=draw;set('idle')
+</script></body></html>
