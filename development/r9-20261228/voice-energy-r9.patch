@@ -1,0 +1,31 @@
+--- a/desktop/voice/ordinary_energy.py
++++ b/desktop/voice/ordinary_energy.py
+@@ -12,7 +12,15 @@
+ # Small, fixed startup quarantine after the already-cleared callback floor.
+ STARTUP_FRAMES=4
+ # Not a speech-content decision: preserve natural pauses before final seal.
+-TAIL_FRAMES=35
++TAIL_FRAMES=35  # short commands (including a short spoken Stop): 1.05 s
++LONG_TAIL_FRAMES=65  # longer natural phrases tolerate 1.95 s breathing/plan pauses
++LONG_VOICED_FRAMES=24
++LONG_SPAN_FRAMES=35
++
++def tail_frames(voiced,span):
++    # Actual retained duration/voiced evidence, no guessed words or cloud
++    # decision. A short explicit Stop keeps the original endpoint.
++    return LONG_TAIL_FRAMES if voiced>=LONG_VOICED_FRAMES or span>=LONG_SPAN_FRAMES else TAIL_FRAMES
+ 
+ def rms_dbfs(pcm):
+     if type(pcm) is not bytes or len(pcm)!=960:raise ValueError("ordered PCM frame")
+@@ -41,7 +49,10 @@
+         db=rms_dbfs(pcm)
+         # Freefall's relative noise margin. Lower absolute floor for weak
+         # laptop inputs; do not lower other original KWS/VAD modes.
+-        voiced=db>max(-54.,self.noise_db+12.)
++        # Speech in an established utterance often drops at syllable ends.
++        # Hysteresis keeps quiet-but-real syllables attached to it; idle onset
++        # retains the original stricter gate and steady-noise escape below.
++        voiced=db>max(-57. if active else -54.,self.noise_db+(8. if active else 12.))
+         if not active:
+             self._peak=-120.;self._steady_count=0
+             if not voiced:
