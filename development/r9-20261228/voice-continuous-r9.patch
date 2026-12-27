@@ -1,0 +1,55 @@
+--- a/desktop/voice/continuous.py
++++ b/desktop/voice/continuous.py
+@@ -218,6 +218,7 @@
+         self._ordinary_preview_pending=None
+         self._ordinary_preview_active=None
+         self._ordinary_preview_attempt=None
++        self._ordinary_preview_stop_key=None
+         if self._ordinary_live is not None and not self._ordinary_live.bind(self._ordinary_live_owner,self):
+             raise ValueError("ordinary microphone lease reused")
+         # Optional local recognition aggregates only. No PCM, ASR text,
+@@ -669,7 +670,7 @@
+                            trim_limit_tail=long) if long else _Utterance()
+         ordinary_energy=None
+         if self._ordinary_live is not None:
+-            from .ordinary_energy import OrdinaryEnergy,STARTUP_FRAMES,TAIL_FRAMES
++            from .ordinary_energy import OrdinaryEnergy,STARTUP_FRAMES,TAIL_FRAMES,tail_frames
+             ordinary_energy=OrdinaryEnergy()
+             segment=_Utterance(max_frames=ORDINARY_CLOUD_MAX_FRAMES,quiet_end=TAIL_FRAMES,trim_limit_tail=True)
+         epoch=-1
+@@ -832,6 +833,19 @@
+                         if lane is not None:
+                             try:lane._offer_locked(frame,ordinal)
+                             except Exception:lane._retire_locked("source_unknown")
++                if ordinary_energy is not None:
++                    # Only the ordinary microphone lane. Recalculate from
++                    # this utterance's actual evidence, excluding trailing
++                    # silence, so waiting alone never turns a short Stop
++                    # into a longer utterance. The preview seam stays at
++                    # the same 19 frames and can never submit by itself.
++                    span=len(segment.frames)-segment.quiet
++                    if loud:span=len(segment.frames)+1
++                    with self._cond:
++                        preview=self._ordinary_preview_active
++                        short_stop=(not loud and preview is not None and
++                            self._ordinary_preview_stop_key==(preview.ordinal,preview.epoch))
++                    segment.quiet_end=TAIL_FRAMES if short_stop else tail_frames(segment.voiced+int(loud),span)
+                 result=segment.feed(frame,loud)
+                 if result is None:
+                     # Ordinary early ASR is a speculative, non-executable
+@@ -958,6 +972,15 @@
+                     and type(job) is _Final and self._ordinary_preview_active is job
+                     and self._awake and self._current_locked(self._token,job.ordinal,job.epoch))
+ 
++    def ordinary_preview_stop_tail(self,job):
++        # Endpoint hint only. The existing preview must still be current;
++        # hard final remains mandatory, and resumed speech clears active
++        # preview before its hint can affect another segment.
++        with self._cond:
++            if not self.ordinary_preview_current(job):return False
++            self._ordinary_preview_stop_key=(job.ordinal,job.epoch)
++            return True
++
+     def ordinary_receipt_current(self,token,ordinal,epoch):
+         with self._cond:
+             return (self._ordinary_live is not None and self._awake and self._sealed
