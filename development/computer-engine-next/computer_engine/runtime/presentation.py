@@ -130,7 +130,9 @@ class SessionPresentation:
             if data['state'] in ('active', 'queued'):
                 self._tasks[tid] = data['state']
             else:
-                self._tasks.pop(tid, None)
+                retired=self._tasks.pop(tid, None)
+                if retired is not None and not self._tasks and data['state'] in ('done','failed','stopped','cancelled') and self.label in ('acting','thinking','waiting'):
+                    self.label='idle'
             # done means task lifecycle ended, not independently verified effect.
         elif type_ in ('drive.request', 'confirm.request'):
             key = 'request_id' if type_ == 'drive.request' else 'confirm_id'

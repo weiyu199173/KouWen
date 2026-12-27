@@ -15,6 +15,13 @@ def prepare(stage:Path):
     sys.path.insert(0,str(ROOT))
     from computer_engine.native.common.patch_gui_client import patch_gui_client
     patch_gui_client(base/"core")
+    from computer_engine.native.common.patch_legacy_guide import patch_legacy_guide
+    patch_legacy_guide(base/"core")
+    # Core's explicit activate bit is for Background. In Drive the original
+    # open contract itself brings an app forward, including bound targets.
+    replace(core,"return self.open(target,c.activate==Some(true));","return self.open(target,self.cfg.mode==Mode::Drive||c.activate==Some(true));")
+    from computer_engine.native.common.patch_draw_capability import patch_draw_capability
+    patch_draw_capability(base/"core")
     shutil.copy2(ROOT/"computer_engine/native/common/app_wire.rs",base/"core/src/app_wire.rs")
     replace(base/"core/src/lib.rs","pub mod backend;","pub mod backend;\npub mod app_wire;")
     replace(monitor,'/// The user-input count; `u64::MAX` once the active monitor\'s hooks are lost\n/// (Esc twice can no longer be seen, so typing stops).\npub fn user_input_count() -> u64 {','''thread_local! {

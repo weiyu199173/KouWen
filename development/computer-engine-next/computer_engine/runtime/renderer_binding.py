@@ -10,25 +10,33 @@ from __future__ import annotations
 import logging
 import time
 from .presentation_binding import PresentationBinding
+from .guide_projection import GuideProjection
 from computer_engine.speech.pipeline import TtsState
 
 _LOG = logging.getLogger(__name__)
 
 
 class RendererBinding:
-    def __init__(self, publish, *, clock=time.monotonic):
+    def __init__(self, publish, *, clock=time.monotonic, publish_guide=None):
         self.binding = PresentationBinding()
         self.publish = publish
         self.clock = clock
         self._last = None
+        self.guide = GuideProjection()
+        self.publish_guide = publish_guide
+        self._last_guide = None
 
     def begin(self, generation):
+        self.guide.begin(generation)
+        self._refresh_guide()
         self.binding.begin(generation, self.clock())
         self._last = None
         self.refresh()
 
     def close(self, generation):
         if not self.binding.close(generation): return False
+        self.guide.close(generation)
+        self._refresh_guide()
         self.refresh()
         return True
 
@@ -63,11 +71,19 @@ class RendererBinding:
         return emit
 
     def native_event(self, generation, kind, data):
+        if kind in ('ready','frame','guide_target','stopped'):
+            if kind=='guide_target' and self.binding.state.snapshot().stop_state in ('stopping','released','unverified'):return False
+            ok = self.guide.event(generation, kind, data)
+            if ok: self._refresh_guide()
+            return ok
         if not self.binding.native_event(generation, kind, data): return False
         self.refresh(); return True
 
     def native_stop(self, generation, phase, stop_id):
         if not self.binding.native_stop(generation, phase, stop_id, self.clock()): return False
+        if phase != 'new_turn':
+            self.guide.clear(generation)
+            self._refresh_guide()
         self.refresh(); return True
 
     def view_event(self, generation, event):
@@ -77,8 +93,18 @@ class RendererBinding:
     def frame(self):
         return self.binding.frame(self.clock())
 
+    def _refresh_guide(self):
+        if self.publish_guide is None or self.guide.latest == self._last_guide: return
+        try:
+            self.publish_guide(self.guide.latest)
+        except Exception:
+            _LOG.warning('native guide presentation sink failed')
+            return
+        self._last_guide = self.guide.latest
+
     def refresh(self):
         """Called also by the owner's existing UI tick, never schedules work."""
+        self._refresh_guide()
         if self.binding.generation is None:
             current = (None, False)
         else:

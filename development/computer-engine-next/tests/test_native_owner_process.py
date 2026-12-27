@@ -5,8 +5,9 @@ from computer_engine.runtime.ingress import Ingress,OwnerComputerRoute
 from computer_engine.speech.pipeline import SpeechStart,Transcript
 CHILD=r'''
 import json,sys
-def read():return json.loads(sys.stdin.readline())
-def write(kind,**data):print(json.dumps(dict(type=kind,**data)),flush=True)
+def read():return json.loads(sys.stdin.buffer.readline())
+def write(kind,**data):
+ sys.stdout.buffer.write(json.dumps(dict(type=kind,**data),ensure_ascii=False).encode('utf-8')+b'\n');sys.stdout.buffer.flush()
 a=read();assert a['kind']=='open' and a['selection']['mode']=='guide';write('ready',session='fixture-owner')
 a=read();assert a['event']=={'type':'speech_start','id':'u'}
 a=read();assert a['event']['type']=='transcript' and a['event']['text']=='打开浏览器'

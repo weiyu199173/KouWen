@@ -14,7 +14,7 @@ pub enum UiInput{
 #[derive(Debug,Deserialize)]#[serde(rename_all="snake_case")]
 pub enum CancelScope{Speech,Playback,Task}
 #[derive(Debug,Serialize)]#[serde(tag="type",rename_all="snake_case")]
-pub enum UiEvent{ConsentRequest{id:u64,question:String},ConfirmationRequest{id:String,summary:String,countdown_s:f64},Ready{session:String},Frame{sent:bool},Notice{message:String},Task{data:Value},Say{text:String},Label{label:String},Result{data:Value},Error{message:String},Stopped}
+pub enum UiEvent{ConsentRequest{id:u64,question:String},ConfirmationRequest{id:String,summary:String,countdown_s:f64},Ready{session:String},Frame{sent:bool,#[serde(skip_serializing_if="Option::is_none")]frame_seq:Option<u32>},GuideTarget{x:f64,y:f64,frame_seq:u32,label:Option<String>},Notice{message:String},Task{data:Value},Say{text:String},Label{label:String},Result{data:Value},Error{message:String},Stopped}
 #[derive(Debug,Deserialize)]#[serde(deny_unknown_fields)]
 pub struct Start{pub brain_url:String,pub mode:String,pub display:Option<u32>,pub private:Option<String>,pub drive_selected:bool}
 #[derive(Debug,Deserialize)]#[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]

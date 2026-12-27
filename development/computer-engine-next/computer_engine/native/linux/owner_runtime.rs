@@ -1,13 +1,14 @@
 //! Persistent native Linux client using the original Client and Portal.
 use std::{time::{Duration,Instant},sync::{Arc,atomic::{AtomicBool,Ordering}}};
-use freefall_client_core::{Client,ClientConfig,consent::Gate,disclosure,privacy::{CaptureScope,private_display},protocol::{BrainEvent,Mode,CommandResult},session::{NativeEffects,SpeechEvent},transport::{Transport,WsTransport}};
+use freefall_client_core::{Client,ClientConfig,consent::Gate,disclosure,privacy::{CaptureScope,private_display},protocol::{BrainEvent,Mode,CommandResult},session::{NativeEffects,SpeechEvent,GuideTarget},transport::{Transport,WsTransport}};
 use serde_json::Value;
 use crate::{Real,CLIENT_NAME,real_backends,require_monitor,user_monitor,with_cause};
 const TICK:Duration=Duration::from_millis(50);
 const FRAME_INTERVAL:Duration=Duration::from_millis(250);
 const IDLE_FRAME:Duration=Duration::from_secs(1);
-pub struct Update{pub event:Option<BrainEvent>,pub frame_sent:bool,pub said:Vec<String>,pub labels:Vec<String>,pub results:Vec<CommandResult>,pub log:Vec<String>}
-pub struct LinuxOwner<T:Transport>{client:Client<T>,last_frame:Instant,preparing:bool,active:Vec<Value>}
+pub struct FrameReceipt{pub sent:bool,pub frame_seq:Option<u32>}
+pub struct Update{pub event:Option<BrainEvent>,pub frame:Option<FrameReceipt>,pub guide_targets:Vec<GuideTarget>,pub said:Vec<String>,pub labels:Vec<String>,pub results:Vec<CommandResult>,pub log:Vec<String>}
+pub struct LinuxOwner<T:Transport>{client:Client<T>,last_frame:Instant,preparing:bool,active:Vec<Value>,pending_frame:Option<FrameReceipt>}
 impl LinuxOwner<WsTransport>{
  pub fn open(brain:&str,token:String,mode:Mode,private:Option<&str>,gate:Gate,effects:Option<Box<dyn NativeEffects>>,output:&mut dyn FnMut(String))->Result<Self,String>{
     Self::open_with_stop(brain,token,mode,private,gate,effects,output,Arc::new(AtomicBool::new(false)))
@@ -40,17 +41,13 @@ impl<T:Transport> LinuxOwner<T>{
   let monitor=require_monitor(mode,real.monitor).map_err(|why|with_cause(why,real.monitor_error))?;
   let mut client=Client::new(cfg,t,real.backends);client.set_user_monitor(user_monitor(monitor));
   let stop_signal=stop.clone();client.set_local_stop(Box::new(move||stop_signal.load(Ordering::Acquire)));
-  let created=client.start(Duration::from_secs(5))?;
-  let mut recipients=disclosure::recipients(&created,&disclosure::env_base_url);recipients.extend(disclosure::brain_recipient(brain));
-  gate.check(&recipients,output,&mut ||client.keep_alive(TICK))?;
-  if stop.load(Ordering::Acquire){let _=client.stop_owner();return Err("owner stopped during recipient selection".into())}
-  client.enable_gui_confirmations();
   #[cfg(all(target_os="linux",feature="gio-apps"))]
   let effects=effects.or_else(||{
    if !native_effects_allowed{return None}
    use crate::registered_app::{LinuxEffects,DesktopInk};
-   // The existing presentation-only renderer is optional, and only for the
-   // full-monitor Wayland session already granted by the real Portal.
+   // The existing presentation-only renderer is optional. The real Portal
+   // has selected the full-monitor Wayland session; this is only capability
+   // preflight, no drawing, frame or input is sent before the original Gate.
    let ink:Option<Box<dyn DesktopInk>>=if cfg!(feature="pipewire")&&private.is_none()
        &&crate::display::detect(&|k|std::env::var(k).ok())==crate::display::DisplayServer::Wayland{
       match crate::gnome_ink::GnomeInk::connect(){Ok(x)=>Some(Box::new(x)),Err(e)=>{output(e);None}}
@@ -59,16 +56,29 @@ impl<T:Transport> LinuxOwner<T>{
   });
   #[cfg(not(all(target_os="linux",feature="gio-apps")))]
   let _=native_effects_allowed;
+  if let Some(e)=effects.as_ref(){client.set_native_draw_capability(e.as_ref());}
+  if stop.load(Ordering::Acquire){let _=client.stop_owner();return Err("owner stopped during presentation initialization".into())}
+  let created=client.start(Duration::from_secs(5))?;
+  let mut recipients=disclosure::recipients(&created,&disclosure::env_base_url);recipients.extend(disclosure::brain_recipient(brain));
+  gate.check(&recipients,output,&mut ||client.keep_alive(TICK))?;
+  if stop.load(Ordering::Acquire){let _=client.stop_owner();return Err("owner stopped during recipient selection".into())}
+  client.enable_gui_confirmations();
   if stop.load(Ordering::Acquire){let _=client.stop_owner();return Err("owner stopped during presentation initialization".into())}
   if let Some(e)=effects{client.set_native_effects(e);}
-  Ok(Self{client,last_frame:Instant::now()-IDLE_FRAME,preparing:false,active:Vec::new()})
+  Ok(Self{client,last_frame:Instant::now()-IDLE_FRAME,preparing:false,active:Vec::new(),pending_frame:None})
  }
  pub fn text(&mut self,text:&str)->Result<(),String>{
   self.client.poll_user()?;if self.client.stopped(){return Err("owner stopped".into())}if text.trim().is_empty(){return Ok(())}
   self.preparing=true;
-  if self.client.capture_once()?{self.last_frame=Instant::now();}
+  self.capture_receipt()?;
   self.client.send_text(text)
  }
+ fn capture_receipt(&mut self)->Result<(),String>{
+  self.last_frame=Instant::now();let sent=self.client.capture_once()?;
+  let frame_seq=if sent{self.client.native_frame_seq()}else{None};
+  self.pending_frame=Some(FrameReceipt{sent,frame_seq});Ok(())
+ }
+ pub fn take_frame_receipt(&mut self)->Option<FrameReceipt>{self.pending_frame.take()}
  pub fn speech(&mut self,e:SpeechEvent<'_>)->Result<(),String>{
   self.client.poll_user()?;if self.client.stopped(){return Err("owner stopped".into())}
   if matches!(&e,SpeechEvent::Start{..}){self.preparing=true;}
@@ -80,8 +90,11 @@ impl<T:Transport> LinuxOwner<T>{
   if let Some(BrainEvent::TaskUpdated(t))=&event{self.preparing=false;if matches!(t.state.as_str(),"done"|"stopped"|"failed"){self.active.retain(|id|id!=&t.task_id);}else if !self.active.contains(&t.task_id){self.active.push(t.task_id.clone());}}
   if matches!(&event,Some(BrainEvent::Error(_))){self.preparing=false;}
   let period=if self.preparing||!self.active.is_empty(){FRAME_INTERVAL}else{IDLE_FRAME};
-  let frame_sent=if !self.client.stopped()&&self.last_frame.elapsed()>=period{self.last_frame=Instant::now();self.client.capture_once()?}else{false};
-  Ok(Update{event,frame_sent,said:std::mem::take(&mut self.client.said),labels:std::mem::take(&mut self.client.labels),results:std::mem::take(&mut self.client.results),log:std::mem::take(&mut self.client.log)})
+  // The target belongs to the actual frame before the next capture attempt.
+  let guide_targets=self.client.take_guide_targets();
+  if !self.client.stopped()&&self.last_frame.elapsed()>=period{self.capture_receipt()?;}
+  let frame=self.take_frame_receipt();
+  Ok(Update{event,frame,guide_targets,said:std::mem::take(&mut self.client.said),labels:std::mem::take(&mut self.client.labels),results:std::mem::take(&mut self.client.results),log:std::mem::take(&mut self.client.log)})
  }
  pub fn session_id(&self)->Option<&str>{self.client.session.as_deref()}
  pub fn has_confirmation(&self,id:&str)->bool{self.client.has_gui_confirmation(id)}

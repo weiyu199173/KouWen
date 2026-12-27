@@ -37,7 +37,10 @@ class AppComputerBinding:
                 if self.phase=='closing' and e['type']=='stopped':
                     self.on_event(g,e)
                 return
-            if e['type']=='ready' and self.phase=='opening':self.phase='ready'
+            if self.phase=='normal':return
+            if e['type']=='ready':
+                if self.phase!='opening':return
+                self.phase='ready'
             self.on_event(g,e)
         self._opening=asyncio.current_task()
         try:
@@ -77,7 +80,7 @@ class AppComputerBinding:
         return None
 
     async def exit(self):
-        if self.phase=='normal':return None
+        if self.phase in ('normal','closing'):return None
         self.generation+=1;self.phase='closing'
         # Ingress exit purges only computer utterances. Native process Stop
         # is separate from task Cancel and microphone capture.
@@ -105,7 +108,9 @@ class AppComputerBinding:
         else:return False
         return True
 
-    async def text(self,text):
+    async def text(self,text,*,generation=None,route=None):
+        if generation is not None and (generation!=self.generation or self.phase!='ready'):return False
+        if route is not None and route!=self.capture_route():return False
         if self.ingress.mode=='computer' and self.phase!='ready':return False
         await self.ingress.submit_text(text);return True
 

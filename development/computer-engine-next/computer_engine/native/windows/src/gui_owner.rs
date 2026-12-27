@@ -25,7 +25,7 @@ impl<T:Transport> GuiOwner<T>{
  pub fn connect(cfg:ClientConfig,transport:T,backends:Backends,monitor:UserMonitor,effects:Box<dyn NativeEffects>,mut gate:Gate,brain_url:&str,stop:StopSignal,emit:&mut dyn FnMut(UiEvent))->Result<Self,String>{
   if cfg.owner_token.as_ref().is_none_or(|t|t.trim().is_empty()){return Err("existing owner token required".into())}
   if stop.requested(){return Err("owner start stopped".into())}
-  let mut client=Client::new(cfg,transport,backends);client.set_user_monitor(monitor);let local=stop.clone();client.set_local_stop(Box::new(move||local.requested()));
+  let mut client=Client::new(cfg,transport,backends);client.set_native_draw_capability(effects.as_ref());client.set_user_monitor(monitor);let local=stop.clone();client.set_local_stop(Box::new(move||local.requested()));
   let created=client.start(Duration::from_secs(5))?;
   let mut recipients=disclosure::recipients(&created,&disclosure::env_base_url);recipients.extend(disclosure::brain_recipient(brain_url));
   gate.check(&recipients,&mut|message|emit(UiEvent::Notice{message}),&mut||client.keep_alive(Duration::from_millis(100)))?;
@@ -53,7 +53,7 @@ impl<T:Transport> GuiOwner<T>{
  }
  fn capture(&mut self,emit:&mut dyn FnMut(UiEvent))->Result<(),String>{
   if self.stop.requested()||self.client.stopped(){return Ok(())}
-  let now=Instant::now();let sent=self.client.capture_once()?;self.last_frame=Some(now);self.next_frame=now+Duration::from_secs(1);emit(UiEvent::Frame{sent});Ok(())
+  let now=Instant::now();let sent=self.client.capture_once()?;self.last_frame=Some(now);self.next_frame=now+Duration::from_secs(1);let frame_seq=if sent{self.client.native_frame_seq()}else{None};emit(UiEvent::Frame{sent,frame_seq});Ok(())
  }
  /// Called on exactly the native owner thread. GUI input goes through the same
  /// Client; when a task completes the session remains open. No local history.
@@ -74,42 +74,72 @@ impl<T:Transport> GuiOwner<T>{
    Some(BrainEvent::Commands(_))=>{let now=Instant::now();let due=now+Duration::from_millis(250);self.next_frame=self.next_frame.min(due).max(self.last_frame.unwrap_or(now)+Duration::from_millis(250));},
    _=>{}
   }
+  for target in self.client.take_guide_targets(){if !self.stop.requested()&&self.client.native_frame_seq()==Some(target.frame_seq){emit(UiEvent::GuideTarget{x:target.x,y:target.y,frame_seq:target.frame_seq,label:target.label});}}
   for r in self.client.results.drain(..){emit(UiEvent::Result{data:json!(r)})}
   // The GUI has already received task/label/say. These are upstream terminal
   // buffers, not a second product history or unbounded memory store.
   for message in self.client.take_refusal_hints(){emit(UiEvent::Notice{message})}
-  self.client.said.clear();self.client.labels.clear();self.client.log.clear();
+  self.release_hint(emit);self.client.said.clear();self.client.labels.clear();self.client.log.clear();
   if Instant::now()>=self.next_frame{self.capture(emit)?;}
   Ok(true)
  }
+ fn release_hint(&mut self,emit:&mut dyn FnMut(UiEvent))->bool{
+  // Upstream WinInput reports OS-blocked release in the local core log.
+  // It forgets the held list rather than blindly replaying an unknown effect.
+  // Make this observable, never turn a Stopped event into a release receipt.
+  if self.client.log.iter().any(|s|s.starts_with("release failed:")){
+   self.client.log.retain(|s|!s.starts_with("release failed:"));
+   emit(UiEvent::Error{message:"Windows could not confirm releasing all held input; no further interrupted actions will be posted.".into()});return true
+  }false
+ }
  pub fn stop(&mut self,emit:&mut dyn FnMut(UiEvent))->Result<(),String>{
-  if !self.ready{return Ok(())}self.ready=false;self.stop.request();let result=self.client.stop_owner();emit(UiEvent::Stopped);result
+  if !self.ready{return Ok(())}self.ready=false;self.stop.request();let result=self.client.stop_owner();if !self.release_hint(emit){emit(UiEvent::Stopped);}result
  }
 }
 impl<T:Transport> Drop for GuiOwner<T>{fn drop(&mut self){if self.ready{self.ready=false;let _=self.client.stop_owner();}}}
 
+/// One native worker in this process. The JoinHandle remains retained even
+/// if its GUI handle is destroyed while stopping. Only actual thread exit
+/// permits another worker; no historical task data or second permission.
+#[cfg(any(windows,test))]
+#[derive(Default)]
+struct WorkerSlot{next:u64,active:Option<(u64,std::thread::JoinHandle<()>)>}
+#[cfg(any(windows,test))]
+impl WorkerSlot{
+ fn start<F:FnOnce()+Send+'static>(&mut self,run:F)->Result<u64,String>{
+  if self.active.as_ref().is_some_and(|(_,h)|!h.is_finished()){return Err("previous native Windows owner is still ending".into())}
+  if let Some((_,h))=self.active.take(){let _=h.join();}
+  self.next=self.next.checked_add(1).ok_or("native owner generation exhausted")?;
+  let id=self.next;let thread=std::thread::Builder::new().name("kouwen-windows-owner".into()).spawn(run).map_err(|e|e.to_string())?;
+  self.active=Some((id,thread));Ok(id)
+ }
+ fn finished(&self,id:u64)->bool{self.active.as_ref().is_none_or(|(key,h)|*key!=id||h.is_finished())}
+ fn reap(&mut self,id:u64){if self.active.as_ref().is_some_and(|(key,h)|*key==id&&h.is_finished()){if let Some((_,h))=self.active.take(){let _=h.join();}}}
+}
 #[cfg(windows)]pub mod windows_owner{
  use super::*;
  use freefall_client_core::{consent,owner,privacy,transport::WsTransport};
  use freefall_windows::win;
  use crate::{application::win::WindowsApps,session_effects::{Effects,LazyOverlay}};
  use std::sync::mpsc::{self,Receiver,SyncSender,TryRecvError};
- use std::thread::{self,JoinHandle};
+ use std::sync::{Mutex,OnceLock};
+ static OWNER_SLOT:OnceLock<Mutex<WorkerSlot>>=OnceLock::new();
+ fn owner_slot()->&'static Mutex<WorkerSlot>{OWNER_SLOT.get_or_init(||Mutex::new(WorkerSlot::default()))}
  #[derive(Debug,Deserialize)]#[serde(tag="kind",rename_all="snake_case")]
  pub enum Control{Input{event:UiInput},Consent{id:u64,accepted:bool}}
- pub struct Worker{pub input:SyncSender<Control>,pub output:Receiver<UiEvent>,pub stop:StopSignal,thread:Option<JoinHandle<()>>}
+ pub struct Worker{pub input:SyncSender<Control>,pub output:Receiver<UiEvent>,pub stop:StopSignal,id:u64}
  impl Worker{
   pub fn start(s:Start)->Result<Self,String>{
    let (tx,rx)=mpsc::sync_channel(128);let (events,output)=mpsc::sync_channel(256);let stop=StopSignal::default();let signal=stop.clone();
-   let thread=thread::Builder::new().name("kouwen-windows-owner".into()).spawn(move||{
+   let id=owner_slot().lock().map_err(|_|"native owner lifecycle unavailable")?.start(move||{
     let report=|event|{if events.try_send(event).is_err(){signal.request();}};
     if let Err(message)=run(s,rx,signal.clone(),events.clone()){report(UiEvent::Error{message});}
-   }).map_err(|e|e.to_string())?;
-   Ok(Self{input:tx,output,stop,thread:Some(thread)})
+   })?;
+   Ok(Self{input:tx,output,stop,id})
   }
-  pub fn finished(&self)->bool{self.thread.as_ref().is_none_or(|h|h.is_finished())}
+  pub fn finished(&self)->bool{owner_slot().lock().ok().is_some_and(|slot|slot.finished(self.id))}
  }
- impl Drop for Worker{fn drop(&mut self){self.stop.request();if let Some(thread)=self.thread.take(){let deadline=Instant::now()+Duration::from_secs(3);while !thread.is_finished()&&Instant::now()<deadline{std::thread::sleep(Duration::from_millis(10))}if thread.is_finished(){let _=thread.join();}}}}
+ impl Drop for Worker{fn drop(&mut self){self.stop.request();let deadline=Instant::now()+Duration::from_secs(3);while !self.finished()&&Instant::now()<deadline{std::thread::sleep(Duration::from_millis(10))}if let Ok(mut slot)=owner_slot().lock(){slot.reap(self.id);}}}
  fn run(s:Start,rx:Receiver<Control>,stop:StopSignal,events:SyncSender<UiEvent>)->Result<(),String>{
   let mut emit=|event|{if events.try_send(event).is_err(){stop.request();}};
   let token=owner::from_env(&s.brain_url).ok_or("same existing owner brain required")?;
@@ -132,7 +162,7 @@ impl<T:Transport> Drop for GuiOwner<T>{fn drop(&mut self){if self.ready{self.rea
   let scope=match(target,s.private){(Some(binding),Some(name))=>CaptureScope::Private{display,binding,name},_=>CaptureScope::FullScreen{display}};
   let cfg=Selection{scope,mode,drive_selected:s.drive_selected}.config(token)?;
   let monitor=win::monitor::Monitor::start()?;
-  let cancel=stop.clone();let effects=Effects::new(WindowsApps,LazyOverlay::default(),Box::new(move||if cancel.requested(){u64::MAX}else{win::monitor::user_input_count()})).with_desktop_source();
+  let cancel=stop.clone();let effects=Effects::new(WindowsApps,LazyOverlay::with_native_renderer(),Box::new(move||if cancel.requested(){u64::MAX}else{win::monitor::user_input_count()})).with_desktop_source();
   let t=WsTransport::connect(&s.brain_url,Duration::from_secs(5))?;
   let id=1u64;let rx=std::rc::Rc::new(rx);let consent_rx=rx.clone();let consent_stop=stop.clone();
   // Gate's Ask is the established once-per-recipient decision. A positive
@@ -162,7 +192,7 @@ impl<T:Transport> Drop for GuiOwner<T>{fn drop(&mut self){if self.ready{self.rea
     Err(TryRecvError::Empty)=>break,
     Err(TryRecvError::Disconnected)=>{stop.request();break},
    }}
-   if !actor.tick(&mut emit)?{break}
+   match actor.tick(&mut emit){Ok(true)=>{},Ok(false)=>break,Err(e)=>{let _=actor.stop(&mut emit);return Err(e)}}
   }
   Ok(())
  }
@@ -184,6 +214,7 @@ impl<T:Transport> Drop for GuiOwner<T>{fn drop(&mut self){if self.ready{self.rea
   catch_unwind(AssertUnwindSafe(||{let Some(handle)= (unsafe{handle(h)})else{return -1};let Some(c)=(unsafe{input(p,n)}).and_then(|b|serde_json::from_slice::<Control>(b).ok())else{return -1};if handle.worker.stop.requested(){return 0}i32::from(handle.worker.input.try_send(c).is_ok())})).unwrap_or(-1)
  }
  #[unsafe(no_mangle)]pub unsafe extern "C" fn kw_windows_owner_stop(h:*mut c_void)->i32{unsafe{handle(h)}.map(|h|{h.worker.stop.request();1}).unwrap_or(-1)}
+ #[unsafe(no_mangle)]pub unsafe extern "C" fn kw_windows_owner_finished(h:*mut c_void)->i32{unsafe{handle(h)}.map(|h|i32::from(h.worker.finished())).unwrap_or(-1)}
  /// Positive=event bytes consumed; negative=-required size; zero=no event;
  /// isize::MIN=finished or invalid handle. The buffer is provided by GUI.
  #[unsafe(no_mangle)]pub unsafe extern "C" fn kw_windows_owner_poll(h:*mut c_void,out:*mut u8,n:usize)->isize{
@@ -209,6 +240,13 @@ impl<T:Transport> Drop for GuiOwner<T>{fn drop(&mut self){if self.ready{self.rea
  }}}
  fn reply(brain:&mut MemTransport,kind:&str,data:Value){brain.send_text(encode(kind,Some("one-session"),0.1,1,&data)).unwrap()}
  fn proof(brain:&mut MemTransport){let e=next(brain,ev::SESSION_CREATE);let n=e.data["owner_nonce"].as_str().unwrap();assert_eq!(e.data["owner_proof"],owner::proof(TOKEN,owner::Role::App,n));reply(brain,ev::SESSION_CREATED,json!({"session":"one-session","brain":"fixture","owner_proof":owner::proof(TOKEN,owner::Role::Brain,n)}))}
+ #[test]fn native_worker_slot_restarts_only_after_actual_joinhandle_exit(){
+  let mut slot=WorkerSlot::default();let(tx,rx)=std::sync::mpsc::sync_channel(1);let id=slot.start(move||{rx.recv().unwrap();}).unwrap();
+  assert!(!slot.finished(id));assert!(slot.start(||panic!("must not create overlap")).is_err());slot.reap(id);assert!(!slot.finished(id));
+  tx.send(()).unwrap();let due=Instant::now()+Duration::from_secs(2);while !slot.finished(id)&&Instant::now()<due{std::thread::sleep(Duration::from_millis(2))}
+  assert!(slot.finished(id));let next=slot.start(||{}).unwrap();assert_ne!(id,next);assert!(slot.finished(id));let due=Instant::now()+Duration::from_secs(2);while !slot.finished(next)&&Instant::now()<due{std::thread::sleep(Duration::from_millis(2))}
+  assert!(slot.finished(next));slot.reap(next);assert!(slot.active.is_none());
+ }
  #[test]fn rejects_default_drive_and_blank_owner(){let cfg=|mode,drive_selected,token:&str|Selection{scope:CaptureScope::FullScreen{display:1},mode,drive_selected}.config(token.into());assert!(cfg(Mode::Drive,false,TOKEN).is_err());assert!(cfg(Mode::Guide,false,"").is_err());assert!(cfg(Mode::Background,false,TOKEN).is_err());assert!(cfg(Mode::Drive,true,TOKEN).unwrap().drive_consent);}
  #[test]fn persistent_session_uses_same_owner_across_task_done_speech_and_stop(){
   let(t,mut brain)=mem_pair();let worker=std::thread::spawn(move||{proof(&mut brain);next(&mut brain,ev::FRAME_META);let first=next(&mut brain,ev::INPUT_TEXT_APPEND);assert_eq!(first.session.as_deref(),Some("one-session"));reply(&mut brain,ev::TASK_UPDATED,json!({"task_id":"1","state":"done","title":"first"}));
@@ -218,6 +256,74 @@ impl<T:Transport> Drop for GuiOwner<T>{fn drop(&mut self){if self.ready{self.rea
   actor.input(UiInput::Text{text:"first".into()}).unwrap();assert!(actor.tick(&mut|e|seen.push(e)).unwrap());assert!(seen.iter().any(|e|matches!(e,UiEvent::Task{data} if data["state"]=="done")));
   actor.input(UiInput::SpeechStart{id:"s".into()}).unwrap();actor.input(UiInput::Transcript{id:"s".into(),revision:1,text:"第二件事".into(),final_:true,correction_of:None}).unwrap();actor.input(UiInput::Text{text:"third".into()}).unwrap();
   stop.request();assert!(!actor.tick(&mut|e|seen.push(e)).unwrap());assert!(actor.input(UiInput::Text{text:"late".into()}).is_err());assert_eq!(clears.get(),2);assert!(seen.iter().any(|e|matches!(e,UiEvent::Stopped)));worker.join().unwrap();
+ }
+ #[test]fn gui_guide_precedes_hold_and_resumes_only_fresh_native_frame(){
+  use freefall_client_core::{backend::{Capture,Frame},privacy::{CapturePlan,TargetBinding,WindowInfo},protocol::DisplayInfo};
+  struct ToggleCapture{inner:fakes::FakeCapture,visible:Rc<Cell<bool>>}
+  impl Capture for ToggleCapture{
+   fn displays(&self)->Vec<DisplayInfo>{self.inner.displays()}
+   fn display_bounds(&self,display:u32)->Option<[f64;4]>{self.inner.display_bounds(display)}
+   fn windows(&self)->Vec<WindowInfo>{if self.visible.get(){self.inner.windows()}else{vec![]}}
+   fn grab(&mut self,display:u32,plan:&CapturePlan)->Result<Frame,String>{self.inner.grab(display,plan)}
+  }
+  let binding=TargetBinding{pid:22,start_time:99};let visible=Rc::new(Cell::new(true));
+  let(mut backs,handles)=fakes::backends(Some(binding));let mut fake=fakes::FakeCapture::new();fake.owner=Some(binding);fake.windows.push(WindowInfo{owner:binding,rect:[100.,100.,800.,500.],on_screen:true});backs.capture=Box::new(ToggleCapture{inner:fake,visible:visible.clone()});
+  let(t,mut brain)=mem_pair();let(tx,rx)=std::sync::mpsc::sync_channel(1);
+  let worker=std::thread::spawn(move||{
+   proof(&mut brain);let first=next(&mut brain,ev::FRAME_META);assert_eq!(first.data["seq"],1);
+   reply(&mut brain,ev::COMMANDS,json!({"cmds":[{"cmd_id":"point1","line":"point 25 35 \"here\"","frame_seq":1,"mode":"guide"}]}));tx.send(1).unwrap();
+   let res=next(&mut brain,ev::COMMAND_RESULTS);assert_eq!(res.data["results"][0]["observed"]["via"],"native-guide");
+   let hold=next(&mut brain,ev::CLIENT_STATE);assert!(hold.data["frames_held"].is_string());
+   reply(&mut brain,ev::COMMANDS,json!({"cmds":[{"cmd_id":"held","line":"point 25 35","frame_seq":1,"mode":"guide"}]}));tx.send(2).unwrap();
+   let res=next(&mut brain,ev::COMMAND_RESULTS);assert_eq!(res.data["results"][0]["ok"],false);
+   let second=next(&mut brain,ev::FRAME_META);assert_eq!(second.data["seq"],2);
+   reply(&mut brain,ev::COMMANDS,json!({"cmds":[{"cmd_id":"fresh","line":"point 25 35","frame_seq":2,"mode":"guide"}]}));tx.send(3).unwrap();
+   let res=next(&mut brain,ev::COMMAND_RESULTS);assert_eq!(res.data["results"][0]["observed"]["via"],"native-guide");
+   let nack=next(&mut brain,ev::INPUT_NACK);assert_eq!(nack.data["scope"],"escape");
+  });
+  let cfg=Selection{scope:CaptureScope::Private{display:1,binding,name:"fixture".into()},mode:Mode::Guide,drive_selected:false}.config(TOKEN.into()).unwrap();let stop=StopSignal::default();let effects=Effects::new(NoApps,Ink(Rc::new(Cell::new(0))),Box::new(||0));let gate=Gate::new(None,false,Box::new(|_,_|Some("yes".into())));let mut seen=vec![];
+  let mut actor=GuiOwner::connect(cfg,t,backs,Box::new(Vec::new),Box::new(effects),gate,"ws://127.0.0.1:8765/v1/session",stop.clone(),&mut|e|seen.push(e)).unwrap();
+  assert!(matches!(seen.last(),Some(UiEvent::Frame{sent:true,frame_seq:Some(1)})));
+  assert_eq!(rx.recv_timeout(D).unwrap(),1);visible.set(false);actor.last_frame=Some(Instant::now()-Duration::from_secs(1));actor.next_frame=Instant::now();
+  actor.tick(&mut|e|seen.push(e)).unwrap();
+  let guide=seen.iter().position(|e|matches!(e,UiEvent::GuideTarget{frame_seq:1,label:Some(s),..} if s=="here")).unwrap();
+  let hold=seen.iter().position(|e|matches!(e,UiEvent::Frame{sent:false,frame_seq:None})).unwrap();assert!(guide<hold);
+  assert_eq!(rx.recv_timeout(D).unwrap(),2);let old=seen.len();actor.tick(&mut|e|seen.push(e)).unwrap();assert!(!seen[old..].iter().any(|e|matches!(e,UiEvent::GuideTarget{..})));
+  visible.set(true);actor.capture(&mut|e|seen.push(e)).unwrap();assert!(matches!(seen.last(),Some(UiEvent::Frame{sent:true,frame_seq:Some(2)})));
+  assert_eq!(rx.recv_timeout(D).unwrap(),3);actor.tick(&mut|e|seen.push(e)).unwrap();assert!(seen.iter().any(|e|matches!(e,UiEvent::GuideTarget{frame_seq:2,..})));
+  assert!(handles.posted.borrow().is_empty());stop.request();assert!(!actor.tick(&mut|e|seen.push(e)).unwrap());assert!(matches!(seen.last(),Some(UiEvent::Stopped)));worker.join().unwrap();
+ }
+ #[test]fn draw_capability_requires_local_renderer_and_non_dry_mode(){
+  struct PreflightInk(bool);impl InkSurface for PreflightInk{
+   fn drawing_available(&self)->bool{self.0}
+   fn render_mark(&self,_:Mark)->bool{panic!("no draw before original Gate")}
+   fn clear_marks(&self)->bool{true}
+  }
+  for (available,mode,wanted) in [(true,Mode::Guide,true),(false,Mode::Guide,false),(true,Mode::DryRun,false)]{
+   let(t,mut brain)=mem_pair();let worker=std::thread::spawn(move||{
+    let create=next(&mut brain,ev::SESSION_CREATE);let caps=create.data["capabilities"].as_array().unwrap();
+    assert_eq!(caps.iter().any(|v|v=="draw"),wanted);assert!(!caps.iter().any(|v|v=="draw.visible"));
+    let nonce=create.data["owner_nonce"].as_str().unwrap();assert_eq!(create.data["owner_proof"],owner::proof(TOKEN,owner::Role::App,nonce));reply(&mut brain,ev::SESSION_CREATED,json!({"session":"one-session","brain":"fixture","owner_proof":owner::proof(TOKEN,owner::Role::Brain,nonce)}));
+    assert!(matches!(brain.recv(Duration::from_millis(200)),Ok(None|Some(Incoming::Closed))));
+   });
+   let cfg=Selection{scope:CaptureScope::FullScreen{display:1},mode,drive_selected:false}.config(TOKEN.into()).unwrap();let gate=Gate::new(None,false,Box::new(|_,_|Some("n".into())));
+   let result=GuiOwner::connect(cfg,t,fakes::backends(None).0,Box::new(Vec::new),Box::new(Effects::new(NoApps,PreflightInk(available),Box::new(||0))),gate,"ws://127.0.0.1:8765/v1/session",StopSignal::default(),&mut|_|{});
+   assert!(result.is_err());worker.join().unwrap();
+  }
+ }
+ #[test]fn stop_distinguishes_local_blocked_release_from_end_of_session(){
+  use freefall_client_core::{backend::Input,plan::PlannedEvent,privacy::TargetBinding};
+  struct ReleaseFails(Rc<Cell<bool>>);impl Input for ReleaseFails{
+   fn name(&self)->&'static str{"fixture-drive"}fn post(&mut self,_:&[PlannedEvent],_:Mode,_:Option<TargetBinding>)->Result<&'static str,String>{panic!("no new input needed")}
+   fn held(&self)->Vec<String>{if self.0.get(){vec!["shift".into()]}else{vec![]}}
+   fn let_go(&mut self)->Result<Vec<String>,String>{if self.0.replace(false){Err("input: Windows blocked releasing shift".into())}else{Ok(vec![])}}
+   fn release_all(&mut self)->Result<Vec<String>,String>{self.let_go()}
+  }
+  let(t,mut brain)=mem_pair();let worker=std::thread::spawn(move||{proof(&mut brain);next(&mut brain,ev::FRAME_META);let nack=next(&mut brain,ev::INPUT_NACK);assert_eq!(nack.data["scope"],"escape");assert_eq!(nack.data["released"],json!([]));});
+  let held=Rc::new(Cell::new(true));let(mut backend,_)=fakes::backends(None);backend.input=Box::new(ReleaseFails(held.clone()));
+  let cfg=Selection{scope:CaptureScope::FullScreen{display:1},mode:Mode::Drive,drive_selected:true}.config(TOKEN.into()).unwrap();let stop=StopSignal::default();let effects=Effects::new(NoApps,Ink(Rc::new(Cell::new(0))),Box::new(||0));let gate=Gate::new(None,false,Box::new(|_,_|Some("yes".into())));let mut seen=vec![];
+  let mut actor=GuiOwner::connect(cfg,t,backend,Box::new(Vec::new),Box::new(effects),gate,"ws://127.0.0.1:8765/v1/session",stop.clone(),&mut|e|seen.push(e)).unwrap();
+  stop.request();assert!(!actor.tick(&mut|e|seen.push(e)).unwrap());assert!(matches!(seen.last(),Some(UiEvent::Error{message}) if message.contains("could not confirm releasing")));assert!(!seen.iter().any(|e|matches!(e,UiEvent::Stopped)));assert!(!held.get());assert!(actor.input(UiInput::Text{text:"late".into()}).is_err());worker.join().unwrap();
  }
  #[test]fn native_confirmation_exact_id_no_blanket_approve_and_stop(){
   let(t,mut brain)=mem_pair();let worker=std::thread::spawn(move||{proof(&mut brain);next(&mut brain,ev::FRAME_META);reply(&mut brain,ev::CONFIRM_REQUEST,json!({"confirm_id":"r1","summary":"original upstream request","countdown_s":30.0}));

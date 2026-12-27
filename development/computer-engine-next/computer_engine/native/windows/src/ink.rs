@@ -6,7 +6,7 @@ impl Rect{
 }
 #[derive(Clone,Debug,PartialEq,serde::Deserialize,serde::Serialize)]#[serde(tag="kind",content="value",rename_all="snake_case")]
 pub enum Shape{Pen(Vec<[f64;2]>),Marker(Vec<[f64;2]>),Stroke(Vec<[f64;2]>),Circle(Rect),Rect(Rect),Highlight(Rect),Arrow([f64;2],[f64;2]),Label([f64;2],String),Card([f64;2],String),Answer(Option<[f64;2]>,String),Text([f64;2],String),Step([f64;2],String),Caption(String)}
-#[derive(Clone,Debug,Default)]pub struct RichStyle{pub name:Option<String>,pub keep:bool,pub label:Option<String>,pub straight:bool,pub speed:Option<u32>,pub alpha:Option<u8>,pub track:Option<u64>,pub icon:Option<String>}
+#[derive(Clone,Debug,Default)]pub struct RichStyle{pub name:Option<String>,pub keep:bool,pub label:Option<String>,pub straight:bool,pub speed:Option<u32>,pub alpha:Option<u8>,pub track:Option<u64>,pub icon:Option<String>,pub legacy:bool}
 #[derive(Clone,Debug,serde::Deserialize,serde::Serialize)]pub struct Frame{pub generation:u64,pub sequence:u64,pub pixels:[u32;2],pub physical:Rect,pub allowed:Vec<Rect>}
 #[derive(Clone,Debug)]pub struct Mark{pub shape:Shape,pub clips:Vec<Rect>,pub expires_ms:u32,pub color:Option<u32>,pub stroke:Option<u32>,pub rich:RichStyle}
 impl Frame{
@@ -34,10 +34,11 @@ pub mod geometry;
 pub mod answer;
 #[cfg(windows)]pub mod native;
 #[cfg(all(windows,feature="owner-effects"))]pub mod native_window;
-pub trait InkSurface{fn render_mark(&self,mark:Mark)->bool;fn clear_marks(&self)->bool;fn suspend_tracks(&self)->bool{self.clear_marks()}fn update_track(&self,_:Mark)->Option<bool>{None}fn remove_track(&self,_:u64)->bool{false}fn user_clear(&self)->Option<Vec<String>>{self.clear_marks();None}fn user_dismiss(&self,_:&str)->bool{false}fn scroll_drawing(&self,_:&str,_:i32)->bool{false}fn erase_name(&self,_:&str)->bool{false}fn erase_area(&self,_:Rect)->Option<usize>{None}}
+pub trait InkSurface{fn drawing_available(&self)->bool{false}fn render_mark(&self,mark:Mark)->bool;fn clear_marks(&self)->bool;fn suspend_tracks(&self)->bool{self.clear_marks()}fn update_track(&self,_:Mark)->Option<bool>{None}fn remove_track(&self,_:u64)->bool{false}fn user_clear(&self)->Option<Vec<String>>{self.clear_marks();None}fn user_dismiss(&self,_:&str)->bool{false}fn scroll_drawing(&self,_:&str,_:i32)->bool{false}fn erase_name(&self,_:&str)->bool{false}fn erase_area(&self,_:Rect)->Option<usize>{None}}
 pub struct InkSession<S>{surface:S,generation:Option<u64>,frame:Option<Frame>}
 impl<S:InkSurface> InkSession<S>{
  pub fn new(surface:S)->Self{Self{surface,generation:None,frame:None}}
+ pub fn drawing_available(&self)->bool{self.generation.is_some()&&self.surface.drawing_available()}
  pub fn begin(&mut self,generation:u64)->bool{self.generation=None;self.frame=None;if !self.surface.clear_marks(){return false}self.generation=Some(generation);true}
  pub fn frame(&mut self,frame:Frame)->bool{if Some(frame.generation)!=self.generation||self.frame.as_ref().is_some_and(|old|old.sequence>=frame.sequence){return false}self.frame=Some(frame);true}
  pub fn render(&self,g:u64,s:u64,shape:Shape,ttl:u32)->bool{self.render_styled(g,s,shape,ttl,None,None)}
@@ -48,6 +49,7 @@ impl<S:InkSurface> InkSession<S>{
  pub fn suspend_tracks(&self,g:u64)->bool{self.generation==Some(g)&&self.surface.suspend_tracks()}
  pub fn update_track(&self,g:u64,mark:Mark)->Option<bool>{if self.generation!=Some(g){return None}self.surface.update_track(mark)}
  pub fn remove_track(&self,g:u64,id:u64)->bool{self.generation==Some(g)&&self.surface.remove_track(id)}
+ pub fn project_point(&self,g:u64,s:u64,p:[f64;2])->Option<[f64;2]>{if self.generation!=Some(g){return None}let f=self.frame.as_ref().filter(|f|f.sequence==s)?;let p=f.point(p)?;f.allowed.iter().any(|r|p[0]>=r.x&&p[0]<r.x+r.w&&p[1]>=r.y&&p[1]<r.y+r.h).then_some(p)}
  pub fn project_rect(&self,g:u64,s:u64,r:Rect)->Option<Rect>{if self.generation!=Some(g){return None}self.frame.as_ref().filter(|f|f.sequence==s)?.rect(r)}
  pub fn erase_named(&self,g:u64,name:&str)->bool{self.generation==Some(g)&&self.surface.erase_name(name)}
  pub fn erase_area(&self,g:u64,s:u64,area:Rect)->Option<usize>{if self.generation!=Some(g){return None}let f=self.frame.as_ref().filter(|f|f.sequence==s)?;self.surface.erase_area(f.rect(area)?)}

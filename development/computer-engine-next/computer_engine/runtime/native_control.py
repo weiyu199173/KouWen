@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio,json,logging
 MAX_CONTROL=1024*1024
 _MODES=frozenset(('dry-run','guide','background','drive'))
-_EVENTS=frozenset(('consent_request','confirmation_request','ready','frame','notice','task','say','label','result','error','stopped'))
+_EVENTS=frozenset(('consent_request','confirmation_request','ready','frame','guide_target','notice','task','say','label','result','error','stopped'))
 def _utterance(value):
     if not isinstance(value,str) or not value or len(value)>128:raise ValueError('invalid utterance id')
     return value
@@ -107,7 +107,8 @@ class NativePipeOwner:
                     self.pending_confirmations.add(event['id'])
                 elif kind=='stopped':
                     self.stopped_observed=True;self._disconnected()
-                if self.stopping and kind in ('consent_request','confirmation_request'):return None
+                if self.stopping and kind in ('consent_request','confirmation_request','guide_target'):return None
+                if kind=='guide_target' and not self.ready:return None
             except Exception:
                 self._disconnected();self.writer.close();raise
             try:self.on_event(event)

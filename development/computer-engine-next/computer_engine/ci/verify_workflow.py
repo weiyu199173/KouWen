@@ -19,14 +19,29 @@ def verify(text: str) -> None:
         if not cond: raise ValueError(msg)
     need(isinstance(doc,dict),"workflow map required")
     triggers=doc.get("on",{})
-    need(triggers=={"workflow_dispatch":"","push":{"branches":["dev/computer-engine-rewrite-20261228"],"paths":[".github/workflows/computer-engine-ci.yml"]}},"manual plus exact development workflow-change trigger required")
+    need(triggers=={
+        "workflow_dispatch":{"inputs":{"platform":{
+            "description":"Software fixture platform (one runner or all)",
+            "required":"true","type":"choice","default":"all",
+            "options":["all","ubuntu-24.04","windows-2025","macos-15"],
+        }}},
+        "push":{"branches":["dev/computer-engine-rewrite-20261228"],
+                "paths":[".github/workflows/computer-engine-ci.yml"]},
+    },"manual bounded choice plus exact development workflow-change trigger required")
     need(doc.get("permissions")=={"contents":"read"},"read-only token required")
     need(doc.get("env",{}).get("RUST_TOOLCHAIN")=="1.98.1","wrong native toolchain")
     jobs=doc.get("jobs",{})
     need(set(jobs)=={"fixtures"},"only software fixture job allowed")
     job=jobs["fixtures"]
     need(job.get("runs-on")=="${{ matrix.os }}","hosted matrix only")
-    need(set(job.get("strategy",{}).get("matrix",{}).get("os",[]))=={"ubuntu-24.04","windows-2025","macos-15"},"three platforms required")
+    matrix=(""
+        "${{ fromJSON((github.event_name == 'push' || inputs.platform == 'windows-2025') && '[\"windows-2025\"]' || "
+        "inputs.platform == 'ubuntu-24.04' && '[\"ubuntu-24.04\"]' || "
+        "inputs.platform == 'macos-15' && '[\"macos-15\"]' || "
+        "'[\"ubuntu-24.04\",\"windows-2025\",\"macos-15\"]') }}"
+    )
+    need(job.get("strategy",{}).get("matrix",{}).get("os")==matrix,
+         "Windows-only push or explicit bounded manual platform matrix required")
     need(0<int(job.get("timeout-minutes",0))<=60,"bounded runtime required")
     need(job.get("defaults",{}).get("run",{}).get("working-directory")==PREFIX,"incorrect project prefix")
     need("permissions" not in job and "environment" not in job,"job must not receive write permissions or release credentials")

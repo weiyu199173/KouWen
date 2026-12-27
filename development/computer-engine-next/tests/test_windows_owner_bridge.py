@@ -3,11 +3,12 @@ from computer_engine.platform.windows_owner import WindowsGuiOwner,WindowsOwnerM
 from computer_engine.runtime.ingress import OwnerComputerRoute
 from types import SimpleNamespace
 class Fake:
-    def __init__(self):self.sent=[];self.events=[];self.allow=True;self.stopped=0;self.destroyed=0
+    def __init__(self):self.sent=[];self.events=[];self.allow=True;self.stopped=0;self.destroyed=0;self.done=True
     def start(self,cfg):self.cfg=cfg;return 7
     def send(self,h,event):self.sent.append(event);return True
     def poll(self,h):return self.events.pop(0) if self.events else None
     def begin_stop(self,h):self.stopped+=1;return True
+    def finished(self,h):return self.done
     def destroy(self,h):self.destroyed+=1
     def microphone_allowed(self):return self.allow
 class Pump:
@@ -40,6 +41,21 @@ class OwnerTest(unittest.IsolatedAsyncioTestCase):
         f=Fake();o=WindowsGuiOwner(f);o.start(brain_url='loopback',mode='guide');f.events.append({'type':'ready','session':'one'});o.poll()
         self.assertFalse(o.confirmation_reply('r',True));f.events.append({'type':'confirmation_request','id':'r','summary':'original','countdown_s':30});o.poll()
         self.assertFalse(o.confirmation_reply('other',True));self.assertTrue(o.confirmation_reply('r',False));self.assertFalse(o.confirmation_reply('r',True));self.assertEqual(f.sent[-1]['event'],{'type':'confirmation','id':'r','approved':False});await o.close()
+    async def test_close_reports_pending_until_actual_native_worker_exit(self):
+        f=Fake();f.done=False;seen=[];o=WindowsGuiOwner(f,on_event=seen.append)
+        o.start(brain_url='loopback',mode='guide')
+        f.events.append({'type':'ready','session':'one'});o.poll()
+        self.assertFalse(await o.close(timeout=.01));self.assertTrue(o.closed)
+        self.assertEqual(o.handle,7);self.assertEqual(f.destroyed,0)
+        f.events.append({'type':'ready','session':'late'});self.assertIsNone(o.poll());self.assertFalse(o.ready)
+        self.assertGreaterEqual(f.stopped,1)
+        with self.assertRaises(RuntimeError):o.start(brain_url='loopback',mode='guide')
+        f.events.extend([{'type':'guide_target','frame_seq':1,'x':30,'y':40,'label':None},
+                         {'type':'error','message':'Windows could not confirm releasing held input'},False])
+        f.done=True
+        self.assertTrue(await o.close(timeout=1));self.assertIsNone(o.handle);self.assertEqual(f.destroyed,1)
+        self.assertEqual([e['type'] for e in seen],['ready','error'])
+        o.start(brain_url='loopback',mode='guide');self.assertTrue(await o.close())
     async def test_no_implicit_drive(self):
         f=Fake();o=WindowsGuiOwner(f)
         with self.assertRaises(ValueError):o.start(brain_url='loopback',mode='drive')

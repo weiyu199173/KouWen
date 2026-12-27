@@ -187,8 +187,15 @@ class NativeOwnerActionContract(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(model.closed.wait(),2)
                 await until(lambda:s.current is None and (s.job is None or s.job.done()))
                 self.assertIn(first,s.stopped);self.assertFalse(s.pending);self.assertEqual(model.n,1)
+                # CPython 3.12/Windows monotonic may be coarser than the
+                # simulated capture loop. Emit the post-Stop frame only on a
+                # genuinely later server-clock tick, as the real capture would.
+                stop_at=s.fresh_after
+                self.assertIsNotNone(stop_at)
+                await until(lambda:s.clock.now()>stop_at)
                 await ws.incoming.put(HEADER.pack(1,.2,2)+encode_jpeg(Image.new('RGB',(120,80),'blue')))
                 await until(lambda:s.ring.seq==2)
+                self.assertGreater(s.ring.newest().t,stop_at)
                 await speech('next-one','Describe the fixture color')
                 await until(lambda:any(e['type']=='task.updated' and e['data'].get('state')=='done' for e in ws.events))
                 self.assertEqual(model.n,2)

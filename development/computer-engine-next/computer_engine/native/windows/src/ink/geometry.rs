@@ -12,7 +12,7 @@ pub fn shape_path(mark:&Mark)->Option<Vec<[f64;2]>>{match &mark.shape{
  Shape::Rect(r)|Shape::Highlight(r)=>Some(vec![[r.x,r.y],[r.x+r.w,r.y],[r.x+r.w,r.y+r.h],[r.x,r.y+r.h],[r.x,r.y]]),
  Shape::Circle(r)=>Some((0..=64).map(|i|{let a=i as f64*std::f64::consts::TAU/64.;[r.x+r.w*(1.+a.cos())/2.,r.y+r.h*(1.+a.sin())/2.]}).collect()),
  _=>None}}
-pub fn draw_time(mark:&Mark)->f64{match &mark.shape{Shape::Pen(p)|Shape::Marker(p)|Shape::Stroke(p)=>(length(p)/mark.rich.speed.unwrap_or(700).max(1) as f64).clamp(0.2,6.),_=>0.45}}
+pub fn draw_time(mark:&Mark)->f64{if mark.rich.legacy{return 0.}match &mark.shape{Shape::Pen(p)|Shape::Marker(p)|Shape::Stroke(p)=>(length(p)/mark.rich.speed.unwrap_or(700).max(1) as f64).clamp(0.2,6.),_=>0.45}}
 pub fn anchor(mark:&Mark)->Option<[f64;2]>{match &mark.shape{Shape::Rect(r)|Shape::Circle(r)|Shape::Highlight(r)=>Some([r.x+r.w/2.,r.y+r.h]),Shape::Arrow(a,_)=>Some(*a),Shape::Pen(p)|Shape::Marker(p)|Shape::Stroke(p)=>p.last().copied(),Shape::Label(p,_)|Shape::Card(p,_)|Shape::Text(p,_)|Shape::Step(p,_)=>Some(*p),Shape::Answer(Some(p),_)=>Some(*p),Shape::Answer(None,_)|Shape::Caption(_)=>None}}
 fn union(a:Rect,b:Rect)->Rect{let x=a.x.min(b.x);let y=a.y.min(b.y);Rect{x,y,w:(a.x+a.w).max(b.x+b.w)-x,h:(a.y+a.h).max(b.y+b.h)-y}}
 /// Conservative local raster bounding box, clipped to exact source-frame areas.

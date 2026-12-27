@@ -20,7 +20,7 @@ impl Board{
  pub fn suspend_tracks(&mut self){self.entries.retain(|e|e.mark.rich.track.is_some());for e in &mut self.entries{e.mark.clips.clear();}}
  pub fn update_track(&mut self,mark:Mark)->Option<bool>{let id=mark.rich.track?;let entry=self.entries.iter_mut().find(|e|e.mark.rich.track==Some(id))?;let changed=entry.mark.shape!=mark.shape||entry.mark.clips!=mark.clips;entry.mark=mark;Some(changed)}
  pub fn remove_track(&mut self,id:u64)->bool{let before=self.entries.len();self.entries.retain(|e|e.mark.rich.track!=Some(id));self.entries.len()!=before}
- pub fn expire(&mut self,now:Instant)->bool{let old=self.entries.len();self.entries.retain(|e|e.until.is_none_or(|end|end.checked_add(Duration::from_millis(800)).is_none_or(|gone|gone>now)));old!=self.entries.len()}
+ pub fn expire(&mut self,now:Instant)->bool{let old=self.entries.len();self.entries.retain(|e|e.until.is_none_or(|end|end.checked_add(Duration::from_millis(if e.mark.rich.legacy{0}else{800})).is_none_or(|gone|gone>now)));old!=self.entries.len()}
  pub fn scroll_card(&mut self,id:&str,delta:i32)->bool{let item=if id=="latest"{self.entries.iter_mut().rev().find(|e|super::answer::card_text(&e.mark).is_some())}else{self.entries.iter_mut().find(|e|e.mark.rich.name.as_deref()==Some(id)&&super::answer::card_text(&e.mark).is_some())};let Some(item)=item else{return false};item.scroll=item.scroll.saturating_add(delta).clamp(0,item.max_scroll);true}
  pub fn erase_named(&mut self,name:&str)->bool{let before=self.entries.len();self.entries.retain(|e|e.mark.rich.name.as_deref()!=Some(name));self.entries.len()!=before}
  pub fn erase_area(&mut self,r:Rect)->usize{let before=self.entries.len();self.entries.retain(|e|!touches(&e.mark.shape,r));before-self.entries.len()}

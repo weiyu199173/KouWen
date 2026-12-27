@@ -4,6 +4,7 @@
 use crate::{application::{self,RegisteredApps,ResultState,Window},ink::{Frame,InkSession,Rect,Shape,InkSurface,RichStyle}};
 use freefall_client_core::{privacy::{CapturePlan,TargetBinding},protocol::{WireCommand,AxElement,brain::{DrawEvent,DrawKind,DrawBy}},session::NativeEffects};
 use serde_json::{Value,json};
+#[cfg(feature="owner-gui")]use freefall_client_core::{protocol::brain::{InkDraw,InkShape},session::GuideTarget};
 fn rect([x,y,w,h]:[f64;4])->Rect{Rect{x,y,w,h}}
 fn subtract(r:Rect,h:Rect)->Vec<Rect>{
     let Some(i)=r.intersect(h)else{return vec![r]};
@@ -55,7 +56,7 @@ fn style(c:&Command)->(Option<u32>,Option<u32>,RichStyle){
       "teal"=>Some(0xC7B030),"cyan"=>Some(0xE6AD32),"blue"=>Some(0xFF7A00),"indigo"=>Some(0xD65658),"purple"=>Some(0xDE52AF),"pink"=>Some(0x552DFF),"brown"=>Some(0x5E84A2),"gray"=>Some(0x938E8E),"white"=>Some(0xFFFFFF),"black"=>Some(0),
       other=>{let hex=other.strip_prefix('#')?;let rgb=u32::from_str_radix(hex.get(..6)?,16).ok()?;Some(((rgb&255)<<16)|(rgb&0xff00)|(rgb>>16))}
     });
-    (color,a.get("width").and_then(Value::as_u64).map(|w|w as u32),RichStyle{name:a.get("id").and_then(Value::as_str).map(str::to_owned),keep:c.verb=="answer"||a.get("keep").and_then(Value::as_bool)==Some(true),label:a.get("label").and_then(Value::as_str).map(str::to_owned),straight:a.get("straight").and_then(Value::as_bool)==Some(true),speed:a.get("speed").and_then(Value::as_u64).map(|v|v as u32),alpha:a.get("color").and_then(Value::as_str).filter(|s|s.starts_with('#')&&s.len()==9).and_then(|s|u8::from_str_radix(&s[7..],16).ok()),track:None,icon:a.get("icon").and_then(Value::as_str).map(str::to_owned)})
+    (color,a.get("width").and_then(Value::as_u64).map(|w|w as u32),RichStyle{name:a.get("id").and_then(Value::as_str).map(str::to_owned),keep:c.verb=="answer"||a.get("keep").and_then(Value::as_bool)==Some(true),label:a.get("label").and_then(Value::as_str).map(str::to_owned),straight:a.get("straight").and_then(Value::as_bool)==Some(true),speed:a.get("speed").and_then(Value::as_u64).map(|v|v as u32),alpha:a.get("color").and_then(Value::as_str).filter(|s|s.starts_with('#')&&s.len()==9).and_then(|s|u8::from_str_radix(&s[7..],16).ok()),track:None,icon:a.get("icon").and_then(Value::as_str).map(str::to_owned),legacy:false})
 }
 /// Overlay startup is lazy; a rendering failure must not prevent the original
 /// capture or keyboard/mouse session from starting.
@@ -63,7 +64,14 @@ fn style(c:&Command)->(Option<u32>,Option<u32>,RichStyle){
 #[derive(Default)]
 pub struct LazyOverlay(std::sync::Mutex<Option<crate::ink::native::NativeOverlay>>);
 #[cfg(windows)]
+impl LazyOverlay{
+ /// A hidden click-through renderer is created locally without taking a
+ /// screen frame or posting input. Failure leaves original owner usable.
+ pub fn with_native_renderer()->Self{Self(std::sync::Mutex::new(crate::ink::native::NativeOverlay::new().ok()))}
+}
+#[cfg(windows)]
 impl InkSurface for LazyOverlay {
+ fn drawing_available(&self)->bool{self.0.lock().ok().is_some_and(|s|s.as_ref().is_some_and(|native|native.drawing_available()))}
     fn render_mark(&self,mark:crate::ink::Mark)->bool {
         self.0.lock().ok().is_some_and(|mut s|{
             if s.is_none(){*s=crate::ink::native::NativeOverlay::new().ok()}
@@ -108,16 +116,31 @@ fn native_element_shape(c:&Command,e:&AxElement,pixels:[u32;2],physical:Rect)->R
 #[derive(Clone,Debug,PartialEq)]pub struct AnchorWindow{pub window:Window,pub rect:Rect}
 #[derive(Clone)]struct WindowTrack{key:u64,last:AnchorWindow,mark:crate::ink::Mark,changed:Option<Instant>}
 struct DesktopSource{windows:Box<dyn Fn()->Vec<AnchorWindow>>,secure:Box<dyn Fn(&Window)->Vec<Rect>>}
+fn app_observation(display:Option<String>,foreground:bool)->Value{
+ let mut observed=json!({"via":"native-app","open":"app","foreground":foreground});
+ if let Some(name)=display.filter(|n|!n.is_empty()&&n.chars().count()<=256&&!n.chars().any(char::is_control)){observed["opened_app"]=json!(name)}
+ observed
+}
 fn contains(r:Rect,p:[f64;2])->bool{p[0]>=r.x&&p[0]<r.x+r.w&&p[1]>=r.y&&p[1]<r.y+r.h}
 pub struct Effects<A,S>{apps:A,overlay:InkSession<S>,frame:Option<u32>,pixels:Option<[u32;2]>,geometry:Option<(Rect,Vec<Rect>)>,active:bool,paused:bool,tracks:Vec<Tracked>,next_track:u64,secure:Vec<Rect>,draw_events:Vec<DrawEvent>,desktop:Option<DesktopSource>,window_tracks:Vec<WindowTrack>,target_pid:Option<u32>,
-    user_activity:Box<dyn Fn()->u64>}
+    #[cfg(feature="owner-gui")]guide_targets:Vec<GuideTarget>,user_activity:Box<dyn Fn()->u64>}
 impl<A:RegisteredApps,S:InkSurface> Effects<A,S>{
     pub fn new(apps:A,surface:S,user_activity:Box<dyn Fn()->u64>)->Self{
         let mut overlay=InkSession::new(surface);let active=overlay.begin(1);
-        Self{apps,overlay,frame:None,pixels:None,geometry:None,active,paused:false,tracks:vec![],next_track:0,secure:vec![],draw_events:vec![],desktop:None,window_tracks:vec![],target_pid:None,user_activity}
+        Self{apps,overlay,frame:None,pixels:None,geometry:None,active,paused:false,tracks:vec![],next_track:0,secure:vec![],draw_events:vec![],desktop:None,window_tracks:vec![],target_pid:None,#[cfg(feature="owner-gui")]guide_targets:vec![],user_activity}
     }
     pub fn with_window_source(mut self,windows:Box<dyn Fn()->Vec<AnchorWindow>>,secure:Box<dyn Fn(&Window)->Vec<Rect>>)->Self{self.desktop=Some(DesktopSource{windows,secure});self}
     #[cfg(windows)]pub fn with_desktop_source(self)->Self{self.with_window_source(Box::new(crate::ink::native_window::windows),Box::new(crate::ink::native_window::secure_fields))}
+    #[cfg(feature="owner-gui")]
+    fn guide_point(&mut self,seq:u32,at:[f64;2],label:Option<String>)->Result<Value,String>{
+      if !self.active||self.paused||(self.user_activity)()==u64::MAX||self.frame!=Some(seq){return Err("guide unavailable".into())}
+      let [x,y]=self.overlay.project_point(1,seq as u64,at).ok_or("guide outside current scope")?;
+      let evidence=self.overlay.make_mark(1,seq as u64,Shape::Label(at,String::new()),1200,None,None,RichStyle::default()).ok_or("no_frame_mapping")?;
+      let window=self.window_at(&evidence);if self.secure_mark(&evidence,seq)||window.as_ref().is_some_and(|w|self.secure_window(&evidence,w)){return Err("draw_secure_field".into())}
+      // Current owner only; the real App's one companion will present this.
+      self.guide_targets.clear();self.guide_targets.push(GuideTarget{x,y,frame_seq:seq,label:label.filter(|s|!s.is_empty())});
+      Ok(json!({"via":"native-guide","submitted":true}))
+    }
     fn window_at(&self,mark:&crate::ink::Mark)->Option<AnchorWindow>{let p=crate::ink::geometry::center(mark)?;if !mark.clips.iter().any(|r|contains(*r,p)){return None}let source=self.desktop.as_ref()?;(source.windows)().into_iter().find(|w|self.target_pid.is_none_or(|pid|w.window.pid==pid)&&contains(w.rect,p))}
     fn secure_mark(&self,mark:&crate::ink::Mark,seq:u32)->bool{
       let Some(area)=crate::ink::geometry::secure_bounds(mark)else{return false};
@@ -138,6 +161,28 @@ impl<A:RegisteredApps,S:InkSurface> Effects<A,S>{
     }
 }
 impl<A:RegisteredApps,S:InkSurface> NativeEffects for Effects<A,S>{
+    #[cfg(feature="owner-gui")]fn drawing_available(&self)->bool{self.active&&self.overlay.drawing_available()}
+    #[cfg(feature="owner-gui")]
+    fn legacy_ink(&mut self,event:&InkDraw)->Result<(),String>{
+      if !self.active||(self.user_activity)()==u64::MAX{return Err("drawing unavailable".into())}
+      let seq=self.frame.ok_or("no_frame_mapping")?;
+      if matches!(event.shape,InkShape::Clear){self.tracks.clear();self.window_tracks.clear();return self.overlay.clear_owner(1).then_some(()).ok_or("native clear unavailable".into())}
+      if self.paused{return Err("drawing paused".into())}
+      let n=|k:&str|event.params.get(k).and_then(Value::as_f64);
+      let x=n("x").unwrap_or(0.);let y=n("y").unwrap_or(0.);
+      let w=n("w").or_else(||event.params.get("r").map(|r|r.as_f64().unwrap_or(10.)*2.)).unwrap_or(40.);let h=n("h").unwrap_or(w);
+      let r=Rect{x,y,w,h};if !r.valid(){return Err("invalid legacy ink geometry".into())}
+      let shape=match event.shape{InkShape::Circle=>Shape::Circle(r),InkShape::Rect=>Shape::Rect(r),
+        InkShape::Arrow=>Shape::Arrow([x,y],[x+w,y+h]),InkShape::Line=>Shape::Pen(vec![[x,y],[x+w,y+h]]),
+        InkShape::Text=>Shape::Text([x,y],event.params.get("text").and_then(Value::as_str).unwrap_or("").to_owned()),InkShape::Clear=>unreachable!()};
+      // Mac's legacy event uses theme canopy, not the optional wire color.
+      let mut mark=self.overlay.make_mark(1,seq as u64,shape,1200,Some(0x003362ff),None,RichStyle::default()).ok_or("no_frame_mapping")?;
+      mark.rich.legacy=true;mark.expires_ms=event.ttl_ms.unwrap_or(1200).min(u32::MAX as u64) as u32;
+      let window=self.window_at(&mark);if self.secure_mark(&mark,seq)||window.as_ref().is_some_and(|w|self.secure_window(&mark,w)){return Err("draw_secure_field".into())}
+      self.overlay.submit_mark(mark).then_some(()).ok_or("native drawing not submitted".into())
+    }
+    #[cfg(feature="owner-gui")]
+    fn take_guide_targets(&mut self)->Vec<GuideTarget>{std::mem::take(&mut self.guide_targets)}
     fn frame(&mut self,seq:u32,plan:&CapturePlan,size:[u32;2]){
         if !self.active{return}
         let f=frame(seq,plan,size);self.target_pid=plan.target_pid;
@@ -169,6 +214,19 @@ impl<A:RegisteredApps,S:InkSurface> NativeEffects for Effects<A,S>{
       let element=serde_json::to_value(source).map_err(|e|e.to_string())?;
       let table=Elements{table:json!(reference.table),items:std::collections::BTreeMap::from([(reference.n as i64,element)])};
       let command=match commands::parse_line(&c.line,Some(pixels[0] as i64),Some(pixels[1] as i64),0,Some(&table),true){Some(Parsed::Command(cmd)) if cmd.verb.starts_with("el_")=>cmd,Some(Parsed::Rejected(r))=>return Err(r.reason),_=>return Err("bad element drawing".into())};
+      #[cfg(feature="owner-gui")]
+      if command.verb=="el_point"{
+        if current.role==freefall_client_core::privacy::SECURE_ROLE{return Err("draw_secure_field".into())}
+        let at=[current.x as f64+current.w as f64/2.,current.y as f64+current.h as f64/2.];
+        let label=command.args.get("label").and_then(Value::as_str).map(str::to_owned);
+        let result=self.guide_point(seq,at,label)?;
+        let mut outline_command=command.clone();outline_command.verb="el_box".into();
+        let physical=self.geometry.as_ref().ok_or("no_frame_mapping")?.0;
+        if let Ok(shape)=native_element_shape(&outline_command,current,pixels,physical){
+          if let Some(mark)=self.overlay.make_mark(1,seq as u64,shape,6000,None,None,RichStyle::default()).filter(|m|!self.secure_mark(m,seq)){self.overlay.submit_mark(mark);}
+        }
+        return Ok(result)
+      }
       let physical=self.geometry.as_ref().ok_or("no_frame_mapping")?.0;let shape=native_element_shape(&command,current,pixels,physical)?;
       let(color,width,mut rich)=style(&command);self.next_track=self.next_track.checked_add(1).ok_or("drawing identity overflow")?;let key=self.next_track;rich.track=Some(key);
       let mark=self.overlay.make_mark(1,seq as u64,shape,6000,color,width,rich.clone()).ok_or("no_frame_mapping")?;
@@ -186,28 +244,46 @@ impl<A:RegisteredApps,S:InkSurface> NativeEffects for Effects<A,S>{
         // Private app remains the exact process already bound, never a new instance.
         if let Some(b)=binding{
             let app=self.apps.resolve(name).ok_or("registered app unavailable")?;
-            let windows=self.apps.windows(&app);let target=windows.iter().find(|w|w.pid==b.pid&&w.creation==b.start_time).ok_or("off_target_app")?;
-            if self.apps.foreground().as_ref()==Some(target){return Ok(json!({"via":"native-app","foreground":true}))}
-            if !activate{return Err("registered app already runs in background; no activation requested".into())}
+            let display=self.apps.display_name(&app);
+            let windows=self.apps.windows(&app);let bound=windows.iter().filter(|w|w.pid==b.pid&&w.creation==b.start_time).cloned().collect::<Vec<_>>();
+            let target=bound.first().ok_or("off_target_app")?;
             if stopped(){return Err("interrupted by user".into())}
-            if !self.apps.activate(&app,target){return Err("native request refused".into())}
+            if self.apps.foreground().is_some_and(|w|bound.contains(&w)){return Ok(app_observation(display,true))}
+            if !activate{
+              // Original background open leaves the already-bound app in
+              // background. Exact live registration/window identity is the
+              // readback; no activation, launch or target rebind.
+              return Ok(app_observation(display,false))
+            }
+            if !self.apps.activate_interruptible(&app,target,&stopped){return Err(if stopped(){"interrupted before native request"}else{"native request refused"}.into())}
             // This is a foreground request; observe that exact existing window.
             let deadline=std::time::Instant::now()+std::time::Duration::from_secs(4);
             loop{
                 if stopped(){return Err("native application request submitted; result unobserved".into())}
-                if self.apps.foreground().as_ref()==Some(target)&&self.apps.windows(&app).contains(target){return Ok(json!({"via":"native-app","foreground":true}))}
+                if self.apps.foreground().as_ref()==Some(target)&&self.apps.windows(&app).contains(target){return Ok(app_observation(display,true))}
                 if std::time::Instant::now()>=deadline{return Err("native application request submitted; result unobserved".into())}
                 std::thread::sleep(std::time::Duration::from_millis(80));
             }
         }
-        match application::open_interruptible(&mut self.apps,name,std::time::Duration::from_secs(4),|| stopped()){
-          ResultState::Active(_)|ResultState::Launched(_)=>Ok(json!({"via":"native-app","foreground":true})),
+        let(state,display)=application::open_with_receipt(&mut self.apps,name,std::time::Duration::from_secs(4),|| stopped());
+        match state{
+          ResultState::Active(_)|ResultState::Launched(_)=>Ok(app_observation(display,true)),
           ResultState::Submitted=>Err("native application request submitted; result unobserved".into()),
           ResultState::Unavailable=>Err("registered app unavailable".into()),ResultState::Refused=>Err("native request refused".into()),
           ResultState::Cancelled=>Err("interrupted before native request".into()),
         }
     }
     fn draw(&mut self,c:&WireCommand)->Option<Result<Value,String>>{
+        #[cfg(feature="owner-gui")]
+        if c.line.split_whitespace().next()==Some("point"){
+          let pixels=self.pixels?;
+          if let Some(parsed)=commands::parse_line(&c.line,Some(pixels[0] as i64),Some(pixels[1] as i64),0,None,true){
+            return Some(match parsed{
+              Parsed::Command(cmd) if cmd.verb=="point_at"=>{let seq=c.frame_seq.or(c.seq);let at=[cmd.args["x"].as_f64().unwrap_or(f64::NAN),cmd.args["y"].as_f64().unwrap_or(f64::NAN)];let label=cmd.args.get("label").and_then(Value::as_str).map(str::to_owned);seq.ok_or("no_frame_mapping".into()).and_then(|seq|self.guide_point(seq,at,label))},
+              Parsed::Rejected(r)=>Err(r.reason),_=>Err("point requires bound coordinate or element".into())
+            })
+          }
+        }
         let item=parsed_draw(&c.line,self.pixels)?;
         Some((||{
           if !self.active||(self.user_activity)()==u64::MAX{return Err("drawing unavailable".into())}
@@ -226,8 +302,8 @@ impl<A:RegisteredApps,S:InkSurface> NativeEffects for Effects<A,S>{
           if ok {Ok(json!({"via":"native-ink","submitted":true}))}else{Err("native drawing not submitted".into())}
         })())
     }
-    fn supports_draw(&self,c:&WireCommand)->bool{parsed_draw(&c.line,self.pixels).is_some()}
-    fn frame_lost(&mut self){self.target_pid=None;self.frame=None;self.pixels=None;self.geometry=None;self.secure.clear();for t in self.window_tracks.drain(..){if self.overlay.remove_track(1,t.key){self.draw_events.push(DrawEvent{kind:DrawKind::Dismissed,ids:t.mark.rich.name.map(|n|vec![n]),by:Some(DrawBy::Client)})}}for t in self.tracks.drain(..){if self.overlay.remove_track(1,t.key){self.draw_events.push(DrawEvent{kind:DrawKind::Dismissed,ids:t.command.args.get("id").and_then(Value::as_str).map(|n|vec![n.to_owned()]),by:Some(DrawBy::Client)})}}self.overlay.invalidate_frame(1);}
+    fn supports_draw(&self,c:&WireCommand)->bool{#[cfg(feature="owner-gui")]if c.line.split_whitespace().next()==Some("point")&&c.line.split_whitespace().nth(1).is_some_and(|v|v.starts_with('#')||v.chars().next().is_some_and(|c|c.is_ascii_digit()||c=='-')){return true}parsed_draw(&c.line,self.pixels).is_some()}
+    fn frame_lost(&mut self){#[cfg(feature="owner-gui")]self.guide_targets.clear();self.target_pid=None;self.frame=None;self.pixels=None;self.geometry=None;self.secure.clear();for t in self.window_tracks.drain(..){if self.overlay.remove_track(1,t.key){self.draw_events.push(DrawEvent{kind:DrawKind::Dismissed,ids:t.mark.rich.name.map(|n|vec![n]),by:Some(DrawBy::Client)})}}for t in self.tracks.drain(..){if self.overlay.remove_track(1,t.key){self.draw_events.push(DrawEvent{kind:DrawKind::Dismissed,ids:t.command.args.get("id").and_then(Value::as_str).map(|n|vec![n.to_owned()]),by:Some(DrawBy::Client)})}}self.overlay.invalidate_frame(1);}
     fn scroll_drawing(&mut self,id:&str,delta:i32)->bool{self.overlay.scroll_drawing(1,id,delta)}
     fn user_clear(&mut self)->Option<Vec<String>>{self.tracks.clear();self.window_tracks.clear();self.overlay.user_clear(1)}
     fn user_dismiss(&mut self,id:&str)->bool{let removed=self.overlay.user_dismiss(1,id);if removed{self.tracks.retain(|t|t.command.args.get("id").and_then(Value::as_str)!=Some(id));self.window_tracks.retain(|t|t.mark.rich.name.as_deref()!=Some(id));}removed}
@@ -235,7 +311,7 @@ impl<A:RegisteredApps,S:InkSurface> NativeEffects for Effects<A,S>{
     fn clear(&mut self){
         if let Some(seq)=self.frame{self.overlay.clear_current(1,seq as u64);}
     }
-    fn stop(&mut self){self.active=false;self.frame=None;self.pixels=None;self.geometry=None;self.tracks.clear();self.window_tracks.clear();self.secure.clear();self.overlay.stop(1);}
+    fn stop(&mut self){#[cfg(feature="owner-gui")]self.guide_targets.clear();self.active=false;self.frame=None;self.pixels=None;self.geometry=None;self.tracks.clear();self.window_tracks.clear();self.secure.clear();self.overlay.stop(1);}
 }
 #[cfg(test)]mod tests{
  use super::*;use crate::ink::Mark;
@@ -287,6 +363,52 @@ impl<A:RegisteredApps,S:InkSurface> NativeEffects for Effects<A,S>{
    assert_eq!(count.get(),1);
    worker.join().unwrap();
  }
+ #[cfg(feature="owner-gui")]
+ #[test]fn original_ink_wire_and_guide_current_owner_no_fake_ack(){
+   use freefall_client_core::{Client,ClientConfig,fakes,owner,protocol::{Envelope,Mode,ev,encode},transport::{Transport,Incoming,mem_pair}};
+   use std::{time::Duration,cell::RefCell,rc::Rc};
+   const TOKEN:&str="fixture-owned-brain-not-real";
+   let (transport,mut brain)=mem_pair();
+   let worker=std::thread::spawn(move||{
+     let Some(Incoming::Text(t))=brain.recv(Duration::from_secs(2)).unwrap()else{panic!("create missing")};
+     let e:Envelope=serde_json::from_str(&t).unwrap();let nonce=e.data["owner_nonce"].as_str().unwrap();
+     brain.send_text(encode(ev::SESSION_CREATED,Some("fixture"),0.,1,&json!({"session":"fixture","brain":"fixture","owner_proof":owner::proof(TOKEN,owner::Role::Brain,nonce)}))).unwrap();
+     let payload=json!({"shape":"circle","params":{"x":20,"y":30,"r":10},"color":"#ff00ff","ttl_ms":1200});
+     // The first immediate event arrives without an actual frame.
+     brain.send_text(encode(ev::INK_DRAW,Some("fixture"),0.,2,&payload)).unwrap();
+     loop{let Some(msg)=brain.recv(Duration::from_secs(2)).unwrap()else{panic!("frame missing")};if let Incoming::Text(t)=msg{let e:Envelope=serde_json::from_str(&t).unwrap();assert_ne!(e.kind,ev::COMMAND_RESULTS);if e.kind==ev::FRAME_META{break}}}
+     brain.send_text(encode(ev::INK_DRAW,Some("other-session"),0.,3,&payload)).unwrap();
+     brain.send_text(encode(ev::INK_DRAW,Some("fixture"),0.,4,&payload)).unwrap();
+     brain.send_text(encode(ev::COMMANDS,Some("fixture"),0.,5,&json!({"cmds":[{"cmd_id":"p","line":"point 25 35 \"Here\"","frame_seq":1,"mode":"guide"}]}))).unwrap();
+     loop {let Some(Incoming::Text(t))=brain.recv(Duration::from_secs(2)).unwrap()else{continue};let e:Envelope=serde_json::from_str(&t).unwrap();if e.kind==ev::COMMAND_RESULTS{let results=e.data["results"].as_array().unwrap();assert_eq!(results.len(),1);assert_eq!(results[0]["cmd_id"],"p");assert_eq!(results[0]["observed"]["via"],"native-guide");break}}
+   });
+   struct Surface(Rc<RefCell<Vec<Mark>>>);impl InkSurface for Surface{fn render_mark(&self,m:Mark)->bool{self.0.borrow_mut().push(m);true}fn clear_marks(&self)->bool{true}}
+   let marks=Rc::new(RefCell::new(vec![]));
+   let mut cfg=ClientConfig::new("freefall-windows/kouwen-fixture");cfg.mode=Mode::Guide;cfg.owner_token=Some(TOKEN.into());
+   let mut client=Client::new(cfg,transport,fakes::backends(None).0);client.start(Duration::from_secs(2)).unwrap();
+   client.set_native_effects(Box::new(Effects::new(Apps,Surface(marks.clone()),Box::new(||0))));
+   client.pump(Duration::from_secs(2)).unwrap();assert!(marks.borrow().is_empty());
+   client.capture_once().unwrap();client.pump(Duration::from_secs(2)).unwrap();assert!(marks.borrow().is_empty());
+   client.pump(Duration::from_secs(2)).unwrap();assert_eq!(marks.borrow().len(),1);assert_eq!(marks.borrow()[0].expires_ms,1200);assert_eq!(marks.borrow()[0].color,Some(0x003362ff));
+   client.pump(Duration::from_secs(2)).unwrap();
+   let guide=client.take_guide_targets();assert_eq!(guide.len(),1);assert_eq!(guide[0].label.as_deref(),Some("Here"));assert_eq!(guide[0].frame_seq,1);
+   assert!(client.take_guide_targets().is_empty());assert_eq!(marks.borrow().len(),1);worker.join().unwrap();
+ }
+ #[cfg(feature="owner-gui")]
+ #[test]fn native_element_guide_uses_current_exact_geometry_and_zero_input(){
+   use std::{cell::RefCell,rc::Rc};
+   struct Surface(Rc<RefCell<Vec<Mark>>>);impl InkSurface for Surface{fn render_mark(&self,m:Mark)->bool{self.0.borrow_mut().push(m);true}fn clear_marks(&self)->bool{true}}
+   let marks=Rc::new(RefCell::new(vec![]));let mut e=Effects::new(Apps,Surface(marks.clone()),Box::new(||0));
+   let plan=CapturePlan{region:[-200.,20.,200.,100.],keep:None,hide:vec![],windows:None,target_pid:Some(14),hide_password_managers:true};
+   e.frame(8,&plan,[100,50]);
+   let source=AxElement{n:Some(2),id:Some("save-id".into()),role:"button".into(),title:Some("Save".into()),x:20,y:8,w:10,h:12,..Default::default()};
+   let mut current=source.clone();current.x=40;
+   let c:WireCommand=serde_json::from_value(json!({"cmd_id":"point","line":"point #2","element":{"table":"table8","n":2},"frame_seq":8,"mode":"guide"})).unwrap();
+   assert!(e.draw_element(&c,&source,&current,7).unwrap().is_err());assert!(e.take_guide_targets().is_empty());
+   assert!(e.draw_element(&c,&source,&current,8).unwrap().is_ok());let guide=e.take_guide_targets();assert_eq!(guide.len(),1);assert_eq!([guide[0].x,guide[0].y],[-110.,48.]);assert_eq!(guide[0].label.as_deref(),Some("Save"));assert_eq!(guide[0].frame_seq,8);assert_eq!(marks.borrow().len(),1);assert!(matches!(marks.borrow()[0].shape,Shape::Rect(_)));
+   current.role=freefall_client_core::privacy::SECURE_ROLE.into();assert!(e.draw_element(&c,&source,&current,8).unwrap().is_err());assert!(e.take_guide_targets().is_empty());
+   e.stop();assert!(e.draw_element(&c,&source,&source,8).unwrap().is_err());
+ }
  #[test]fn original_owner_client_wire_open_keeps_exact_private_instance(){
    use freefall_client_core::{Client,ClientConfig,fakes,owner,privacy::CaptureScope,protocol::{Envelope,Mode,ev,encode},transport::{Transport,Incoming,mem_pair}};
    use std::{time::Duration,cell::Cell,rc::Rc};
@@ -299,14 +421,15 @@ impl<A:RegisteredApps,S:InkSurface> NativeEffects for Effects<A,S>{
      brain.send_text(encode(ev::SESSION_CREATED,Some("fixture"),0.,1,&json!({"session":"fixture","brain":"fixture","owner_proof":owner::proof(TOKEN,owner::Role::Brain,nonce)}))).unwrap();
      brain.send_text(encode(ev::COMMANDS,Some("fixture"),0.2,2,&json!({"cmds":[
        {"cmd_id":"off-target","line":"open other","mode":"background","activate":true},
-       {"cmd_id":"same-target","line":"open fixture","mode":"background","activate":true}]}))).unwrap();
+       {"cmd_id":"already-running","line":"open fixture","mode":"background"},{"cmd_id":"same-target","line":"open fixture","mode":"background","activate":true}]}))).unwrap();
      let Some(Incoming::Text(t))=brain.recv(Duration::from_secs(2)).unwrap()else{panic!("results missing")};
      let e:Envelope=serde_json::from_str(&t).unwrap();assert_eq!(e.kind,ev::COMMAND_RESULTS);
-     let results=e.data["results"].as_array().unwrap();assert_eq!(results[0]["ok"],false);assert_eq!(results[1]["ok"],true);assert_eq!(results[1]["observed"]["via"],"native-app");
+     let results=e.data["results"].as_array().unwrap();assert_eq!(results[0]["ok"],false);assert_eq!(results[1]["ok"],true);assert_eq!(results[1]["observed"],json!({"via":"native-app","open":"app","foreground":false,"opened_app":"Fixture registered app"}));assert_eq!(results[2]["ok"],true);assert_eq!(results[2]["observed"],json!({"via":"native-app","open":"app","foreground":true,"opened_app":"Fixture registered app"}));
    });
    struct Existing{count:Rc<Cell<u32>>,target:Window,foreground:bool}
    impl RegisteredApps for Existing{type App=();fn resolve(&self,k:&str)->Option<()>{assert_eq!(k,"fixture");Some(())}fn windows(&self,_:&())->Vec<Window>{vec![self.target.clone(),Window{handle:10,pid:99,creation:100}]}
      fn foreground(&self)->Option<Window>{self.foreground.then_some(self.target.clone())}
+     fn display_name(&self,_:&())->Option<String>{Some("Fixture registered app".into())}
      fn activate(&mut self,_:&(),target:&Window)->bool{assert_eq!(target,&self.target);self.count.set(self.count.get()+1);self.foreground=true;true}
      fn launch(&mut self,_:&())->bool{panic!("never launch replacement private app")}}
    let count=Rc::new(Cell::new(0));let apps=Existing{count:count.clone(),target:Window{handle:9,pid:binding.pid,creation:binding.start_time},foreground:false};
@@ -335,16 +458,16 @@ impl<A:RegisteredApps,S:InkSurface> NativeEffects for Effects<A,S>{
   use freefall_client_core::{Client,ClientConfig,fakes,owner,privacy::{CaptureScope,AxNode},protocol::{Envelope,Mode,ev,encode},transport::{Transport,Incoming,MemTransport,mem_pair}};use std::{cell::RefCell,rc::Rc};use crate::ink::board::Board;
   const TOKEN:&str="fixture-element-same-owner";let binding=TargetBinding{pid:31,start_time:99};
   fn next(brain:&mut MemTransport,kind:&str)->Envelope{loop{match brain.recv(Duration::from_secs(3)).unwrap().expect("owner message") {Incoming::Text(t)=>{let e:Envelope=serde_json::from_str(&t).unwrap();if e.kind==kind{return e}},Incoming::Binary(_)=>{},Incoming::Closed=>panic!("closed")}}}
-  let(t,mut brain)=mem_pair();let worker=std::thread::spawn(move||{let e=next(&mut brain,ev::SESSION_CREATE);let nonce=e.data["owner_nonce"].as_str().unwrap();brain.send_text(encode(ev::SESSION_CREATED,Some("fixture"),0.,1,&json!({"session":"fixture","brain":"fixture","owner_proof":owner::proof(TOKEN,owner::Role::Brain,nonce)}))).unwrap();
+  let(t,mut brain)=mem_pair();let(done,wait_done)=std::sync::mpsc::sync_channel(1);let worker=std::thread::spawn(move||{let e=next(&mut brain,ev::SESSION_CREATE);let nonce=e.data["owner_nonce"].as_str().unwrap();brain.send_text(encode(ev::SESSION_CREATED,Some("fixture"),0.,1,&json!({"session":"fixture","brain":"fixture","owner_proof":owner::proof(TOKEN,owner::Role::Brain,nonce)}))).unwrap();
    let table=next(&mut brain,ev::AX_ELEMENTS);let rows=table.data["elements"].as_array().unwrap();let save=rows.iter().find(|e|e["id"]=="save-id").unwrap()["n"].as_u64().unwrap();let password=rows.iter().find(|e|e["role"]=="password").unwrap()["n"].as_u64().unwrap();assert!(!table.data.to_string().contains("fixture-secret"));let id=table.data["table"].as_str().unwrap();
    brain.send_text(encode(ev::COMMANDS,Some("fixture"),0.2,2,&json!({"cmds":[{"cmd_id":"linked","line":format!("box #{save} @save keep"),"element":{"table":id,"n":save},"frame_seq":1,"mode":"guide"},{"cmd_id":"secure","line":format!("box #{password} @pw keep"),"element":{"table":id,"n":password},"frame_seq":1,"mode":"guide"}]}))).unwrap();let results=next(&mut brain,ev::COMMAND_RESULTS);assert_eq!(results.data["results"][0]["ok"],true);assert_eq!(results.data["results"][1]["ok"],false);assert!(results.data["results"][1]["error"].as_str().unwrap().contains("draw_secure_field"));
-   let moved=next(&mut brain,ev::DRAW_EVENT);assert_eq!(moved.data,json!({"kind":"moved","ids":["save"],"by":"client"}));let gone=next(&mut brain,ev::DRAW_EVENT);assert_eq!(gone.data,json!({"kind":"dismissed","ids":["save"],"by":"client"}));});
+   let moved=next(&mut brain,ev::DRAW_EVENT);assert_eq!(moved.data,json!({"kind":"moved","ids":["save"],"by":"client"}));let gone=next(&mut brain,ev::DRAW_EVENT);assert_eq!(gone.data,json!({"kind":"dismissed","ids":["save"],"by":"client"}));wait_done.recv_timeout(Duration::from_secs(3)).unwrap();});
   struct Surface(Rc<RefCell<Board>>);impl InkSurface for Surface{fn render_mark(&self,m:Mark)->bool{self.0.borrow_mut().add(m,Instant::now()).is_ok()}fn clear_marks(&self)->bool{self.0.borrow_mut().clear();true}fn suspend_tracks(&self)->bool{self.0.borrow_mut().suspend_tracks();true}fn update_track(&self,m:Mark)->Option<bool>{self.0.borrow_mut().update_track(m)}fn remove_track(&self,id:u64)->bool{self.0.borrow_mut().remove_track(id)}}
   let board=Rc::new(RefCell::new(Board::default()));let (backends,h)=fakes::backends(Some(binding));let node=|x:i64|AxNode{role:"button".into(),title:Some("Save".into()),id:Some("save-id".into()),enabled:true,owner:Some(binding),rect:[x,20,40,30],..Default::default()};let secret=AxNode{role:"field".into(),secure:true,value:Some("fixture-secret".into()),enabled:true,owner:Some(binding),rect:[300,10,60,30],..Default::default()};*h.tree.borrow_mut()=vec![node(20),secret.clone()];
   let mut cfg=ClientConfig::new("freefall-windows/kouwen-fixture");cfg.mode=Mode::Guide;cfg.owner_token=Some(TOKEN.into());cfg.scope=CaptureScope::Private{display:1,binding,name:"fixture".into()};let mut client=Client::new(cfg,t,backends);client.start(Duration::from_secs(2)).unwrap();client.set_native_effects(Box::new(Effects::new(Apps,Surface(board.clone()),Box::new(||0))));
   assert!(client.capture_once().unwrap());client.pump(Duration::from_secs(3)).unwrap();assert_eq!(board.borrow().entries.len(),1);let first=board.borrow().entries[0].mark.shape.clone();let started=board.borrow().entries[0].start;
   *h.tree.borrow_mut()=vec![node(80),secret.clone()];assert!(client.capture_once().unwrap());assert_ne!(board.borrow().entries[0].mark.shape,first);assert_eq!(board.borrow().entries[0].start,started);
-  std::thread::sleep(Duration::from_millis(550));assert!(client.capture_once().unwrap());*h.tree.borrow_mut()=vec![secret];assert!(client.capture_once().unwrap());assert!(board.borrow().entries.is_empty());worker.join().unwrap();
+  std::thread::sleep(Duration::from_millis(550));assert!(client.capture_once().unwrap());*h.tree.borrow_mut()=vec![secret];assert!(client.capture_once().unwrap());assert!(board.borrow().entries.is_empty());done.send(()).unwrap();worker.join().unwrap();
  }
  #[test]fn real_window_anchor_contract_tracks_same_instance_and_secure_geometry(){
   use std::{cell::RefCell,rc::Rc};use crate::ink::board::Board;

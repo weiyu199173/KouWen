@@ -22,6 +22,14 @@ class WorkflowPolicy(unittest.TestCase):
     def test_no_unrestricted_trigger(self):
         for source in (self.source.replace("dev/computer-engine-rewrite-20261228","main"),self.source.replace('paths: [".github/workflows/computer-engine-ci.yml"]','paths: ["**"]'),self.source.replace("  workflow_dispatch:","  pull_request:\n  workflow_dispatch:")):
             with self.assertRaises(ValueError):verify(source)
+    def test_platform_selection_does_not_repeat_other_runners(self):
+        for bad in (
+            self.source.replace("github.event_name == 'push'","github.event_name == 'schedule'"),
+            self.source.replace("options: [all, ubuntu-24.04, windows-2025, macos-15]",
+                                "options: [all, ubuntu-24.04, windows-2025, macos-15, self-hosted]"),
+            self.source.replace("fromJSON((github.event_name == 'push'", "fromJSON((github.event_name == 'pull_request'"),
+        ):
+            with self.assertRaises(ValueError):verify(bad)
     def test_glibc_actual_requirements(self):
         self.assertEqual(required_glibc("Version needs section '.gnu.version_r'\n Name: GLIBC_2.2.5\n Name: GLIBC_2.39"), (2,39))
     def test_glibc_packed_relocations_require_236(self):

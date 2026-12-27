@@ -13,6 +13,10 @@ def prepare(dest):
  patch_core(stage/'clients/core')
  from computer_engine.native.common.patch_gui_client import patch_gui_client
  patch_gui_client(stage/"clients/core")
+ from computer_engine.native.common.patch_legacy_guide import patch_legacy_guide
+ patch_legacy_guide(stage/"clients/core")
+ from computer_engine.native.common.patch_draw_capability import patch_draw_capability
+ patch_draw_capability(stage/"clients/core")
  core=stage/'clients/core'
  shutil.copy2(ROOT/'computer_engine/native/common/app_wire.rs',core/'src/app_wire.rs')
  once(core/'src/lib.rs','pub mod backend;','pub mod backend;\npub mod app_wire;')

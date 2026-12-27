@@ -1,6 +1,6 @@
 use super::{RegisteredApps,Window};
 use freefall_windows::win::probe;
-use std::{ffi::{OsStr,OsString},fs,os::windows::ffi::{OsStrExt,OsStringExt},path::{Path,PathBuf}};
+use std::{ffi::{OsStr,OsString},fs,os::windows::ffi::{OsStrExt,OsStringExt},path::{Path,PathBuf},time::{Duration,Instant}};
 use windows::core::{Interface,PCWSTR,PWSTR,w};
 use windows::Win32::Foundation::{CloseHandle,HWND,HANDLE};
 use windows::Win32::System::Com::{CoCreateInstance,CoTaskMemFree,IBindCtx,IPersistFile,CLSCTX_INPROC_SERVER,STGM_READ};
@@ -35,7 +35,7 @@ fn walk_shortcuts(path:&Path,root:&Path,labels:&[String],out:&mut Vec<Applicatio
   if kind.is_dir(){walk_shortcuts(&item,root,labels,out);continue}
   if !kind.is_file()||!item.extension().is_some_and(|e|e.eq_ignore_ascii_case("lnk")){continue}
   if !item.file_stem().is_some_and(|n|labels.iter().any(|label|label==&n.to_string_lossy().trim().to_lowercase())){continue}
-  if let Some(image)=link_target(&item){out.push(Application::Shortcut{shortcut:item,image})}
+  if let Some(image)=link_target(&item){let display=item.file_stem().map(|s|s.to_string_lossy().into_owned()).unwrap_or_default();out.push(Application::Shortcut{shortcut:item,image,display})}
  }
 }
 fn shortcuts(labels:&[String])->Result<Option<Application>,()>{
@@ -49,13 +49,13 @@ fn apps_folder(labels:&[String])->Option<Application>{
  let folder:IShellItem=unsafe{SHGetKnownFolderItem(&FOLDERID_AppsFolder,KNOWN_FOLDER_FLAG(0),None)}.ok()?;
  let items:IEnumShellItems=unsafe{folder.BindToHandler(None::<&IBindCtx>,&BHID_EnumItems)}.ok()?;
  let mut key=Default::default();unsafe{PSGetPropertyKeyFromName(w!("System.AppUserModel.ID"),&mut key)}.ok()?;
- let mut ids=Vec::<String>::new();
+ let mut ids=Vec::<(String,String)>::new();
  loop{let mut row=[None];let mut n=0u32;if unsafe{items.Next(&mut row,Some(&mut n))}.is_err()||n!=1{break}
   let Some(item)=row[0].take()else{continue};let label=unsafe{item.GetDisplayName(SIGDN_NORMALDISPLAY)}.ok().and_then(shell_string).unwrap_or_default();
   let Ok(prop)=item.cast::<IShellItem2>()else{continue};let Some(id)=unsafe{prop.GetString(&key)}.ok().and_then(shell_string)else{continue};
-  if !id.is_empty()&&labels.iter().any(|v|v==&label.trim().to_lowercase()||v==&id.to_lowercase())&&!ids.contains(&id){ids.push(id)}
+  if !id.is_empty()&&labels.iter().any(|v|v==&label.trim().to_lowercase()||v==&id.to_lowercase())&&!ids.iter().any(|(known,_)|known==&id){ids.push((id,label))}
  }
- (ids.len()==1).then(||Application::Packaged{aumid:ids.remove(0)})
+ (ids.len()==1).then(||{let(aumid,display)=ids.remove(0);Application::Packaged{aumid,display}})
 }
 struct Process(HANDLE);impl Drop for Process{fn drop(&mut self){let _=unsafe{CloseHandle(self.0)};}}
 fn process_aumid(pid:u32)->Option<String>{
@@ -64,10 +64,10 @@ fn process_aumid(pid:u32)->Option<String>{
  let mut buf=vec![0u16;count as usize];let code=unsafe{GetApplicationUserModelId(process.0,&mut count,Some(PWSTR(buf.as_mut_ptr())))};if code.0!=0{return None}
  let end=buf.iter().position(|x|*x==0)?;String::from_utf16(&buf[..end]).ok()
 }
-#[derive(Debug)]pub enum Application{Executable{registered:PathBuf,image:PathBuf},Shortcut{shortcut:PathBuf,image:PathBuf},Packaged{aumid:String}}
+#[derive(Debug)]pub enum Application{Executable{registered:PathBuf,image:PathBuf,display:String},Shortcut{shortcut:PathBuf,image:PathBuf,display:String},Packaged{aumid:String,display:String}}
 impl Application{
  fn image(&self)->Option<&Path>{match self{Self::Executable{image,..}|Self::Shortcut{image,..}=>Some(image),_=>None}}
- fn matches(&self,pid:u32)->bool{match self{Self::Executable{image,..}|Self::Shortcut{image,..}=>same_image(image,pid),Self::Packaged{aumid}=>process_aumid(pid).is_some_and(|p|p.eq_ignore_ascii_case(aumid))}}
+ fn matches(&self,pid:u32)->bool{match self{Self::Executable{image,..}|Self::Shortcut{image,..}=>same_image(image,pid),Self::Packaged{aumid,..}=>process_aumid(pid).is_some_and(|p|p.eq_ignore_ascii_case(aumid))}}
 }
 pub struct WindowsApps;
 impl WindowsApps{pub fn new()->Result<Self,String>{freefall_windows::win::init()?;Ok(Self)}}
@@ -76,18 +76,36 @@ impl RegisteredApps for WindowsApps{
  fn resolve(&self,raw:&str)->Option<Application>{
   let cleaned=raw.trim().to_lowercase();if cleaned.is_empty()||cleaned.len()>512||cleaned.chars().any(char::is_control){return None}
   let(exe,alias):(Option<String>,Option<&str>)=match cleaned.as_str(){"edge"|"microsoft edge"=>(Some("msedge.exe".into()),Some("microsoft edge")),"chrome"|"google chrome"=>(Some("chrome.exe".into()),Some("google chrome")),"firefox"|"mozilla firefox"=>(Some("firefox.exe".into()),Some("mozilla firefox")),"notepad"|"记事本"=>(Some("notepad.exe".into()),Some("notepad")),"settings"|"设置"|"系统设置"=>(None,Some("settings")),other=>{let exe=(other.len()<=80&&other.bytes().all(|c|c.is_ascii_alphanumeric()||matches!(c,b'-'|b'_'|b'.'))).then(||if other.ends_with(".exe"){other.into()}else{format!("{other}.exe")});(exe,None)}};
-  if let Some(key)=exe{let path=format!("Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\{key}");if let Some(registered)=reg(HKEY_CURRENT_USER,&path).or_else(||reg(HKEY_LOCAL_MACHINE,&path)){let image=canonical_image(&registered)?;return Some(Application::Executable{registered,image})}}
+  if let Some(key)=exe{let path=format!("Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\{key}");if let Some(registered)=reg(HKEY_CURRENT_USER,&path).or_else(||reg(HKEY_LOCAL_MACHINE,&path)){let image=canonical_image(&registered)?;let display=image.file_stem().map(|s|s.to_string_lossy().into_owned()).unwrap_or_default();return Some(Application::Executable{registered,image,display})}}
   let mut labels=vec![cleaned];if let Some(a)=alias{if !labels.iter().any(|s|s==a){labels.push(a.into())}}if labels.iter().any(|s|s=="settings"){labels.push("设置".into())}
   match shortcuts(&labels){Ok(Some(a))=>Some(a),Ok(None)=>apps_folder(&labels),Err(())=>None}
  }
  fn windows(&self,app:&Application)->Vec<Window>{probe::raw_windows().into_iter().filter(|raw|raw.visible&&!raw.cloaked&&!raw.tool).filter_map(|raw|{let w=evidence(probe::hwnd(raw.hwnd))?;app.matches(w.pid).then_some(w)}).collect()}
- fn foreground(&self)->Option<Window>{evidence(unsafe{GetForegroundWindow()})}
- fn activate(&mut self,app:&Application,target:&Window)->bool{let h=probe::hwnd(target.handle);if evidence(h).as_ref()!=Some(target)||!app.matches(target.pid){return false}if unsafe{IsIconic(h)}.as_bool(){let _=unsafe{ShowWindowAsync(h,SW_RESTORE)};}unsafe{SetForegroundWindow(h)}.as_bool()}
+ fn foreground(&self)->Option<Window>{let h=unsafe{GetForegroundWindow()};let raw=probe::raw_windows().into_iter().find(|raw|raw.hwnd==h.0 as isize&&raw.visible&&!raw.cloaked&&!raw.iconic&&!raw.tool)?;evidence(probe::hwnd(raw.hwnd))}
+ fn display_name(&self,app:&Application)->Option<String>{Some(match app{Application::Executable{display,..}|Application::Shortcut{display,..}|Application::Packaged{display,..}=>display.clone()})}
+ fn activate(&mut self,app:&Application,target:&Window)->bool{self.activate_interruptible(app,target,&||false)}
+ fn activate_interruptible(&mut self,app:&Application,target:&Window,stop:&dyn Fn()->bool)->bool{
+  let h=probe::hwnd(target.handle);let same=||evidence(h).as_ref()==Some(target)&&app.matches(target.pid);
+  if stop()||!same(){return false}
+  let mut submitted=false;
+  if unsafe{IsIconic(h)}.as_bool(){
+   submitted=unsafe{ShowWindowAsync(h,SW_RESTORE)}.as_bool();
+   if submitted{
+    // Restore is asynchronous; only a matching live window may receive the
+    // single subsequent foreground request. Never relaunch on ambiguity.
+    let due=Instant::now()+Duration::from_millis(750);
+    while !stop()&&same()&&unsafe{IsIconic(h)}.as_bool()&&Instant::now()<due{std::thread::sleep(Duration::from_millis(20))}
+    if stop()||!same()||unsafe{IsIconic(h)}.as_bool(){return submitted}
+   }
+  }
+  if stop()||!same(){return submitted}
+  unsafe{SetForegroundWindow(h)}.as_bool()||submitted
+ }
  fn launch(&mut self,app:&Application)->bool{
   let path=match app{
-   Application::Executable{registered,image}=>{if canonical_image(registered).as_ref()!=Some(image){return false}registered},
-   Application::Shortcut{shortcut,image}=>{if link_target(shortcut).as_ref()!=Some(image){return false}shortcut},
-   Application::Packaged{aumid}=>{let Some(Application::Packaged{aumid:id})=apps_folder(&[aumid.to_lowercase()])else{return false};if id!=*aumid{return false}let Ok(manager):Result<IApplicationActivationManager,_>=(unsafe{CoCreateInstance(&ApplicationActivationManager,None,CLSCTX_INPROC_SERVER)})else{return false};let id=wide(OsStr::new(aumid));return unsafe{manager.ActivateApplication(PCWSTR(id.as_ptr()),PCWSTR::null(),AO_NONE)}.is_ok()}
+   Application::Executable{registered,image,..}=>{if canonical_image(registered).as_ref()!=Some(image){return false}registered},
+   Application::Shortcut{shortcut,image,..}=>{if link_target(shortcut).as_ref()!=Some(image){return false}shortcut},
+   Application::Packaged{aumid,..}=>{let Some(Application::Packaged{aumid:id,..})=apps_folder(&[aumid.to_lowercase()])else{return false};if id!=*aumid{return false}let Ok(manager):Result<IApplicationActivationManager,_>=(unsafe{CoCreateInstance(&ApplicationActivationManager,None,CLSCTX_INPROC_SERVER)})else{return false};let id=wide(OsStr::new(aumid));return unsafe{manager.ActivateApplication(PCWSTR(id.as_ptr()),PCWSTR::null(),AO_NONE)}.is_ok()}
   };let target=wide(path.as_os_str());let handle=unsafe{ShellExecuteW(None,w!("open"),PCWSTR(target.as_ptr()),PCWSTR::null(),PCWSTR::null(),SW_SHOWNORMAL)};handle.0 as isize>32
  }
 }

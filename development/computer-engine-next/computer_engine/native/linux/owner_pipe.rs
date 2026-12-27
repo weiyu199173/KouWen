@@ -84,6 +84,7 @@ fn run_owner(rx:Receiver<Control>,events:SyncSender<UiEvent>,stop:Arc<AtomicBool
       UiInput::Confirmation{id,approved}=>owner.confirmation(&id,approved),
       UiInput::ClearDrawings|UiInput::DismissDrawing{..}|UiInput::PauseDrawings{..}|UiInput::ScrollDrawing{..}=>Err("native drawing controls not yet available on this backend".into()),
      };
+     if let Some(f)=owner.take_frame_receipt(){emit(&events,&stop,UiEvent::Frame{sent:f.sent,frame_seq:f.frame_seq});}
      if let Err(message)=result{emit(&events,&stop,UiEvent::Error{message:without_typed_text(&message)});}
     }
     Ok(Control::Consent{..})=>{},
@@ -94,7 +95,8 @@ fn run_owner(rx:Receiver<Control>,events:SyncSender<UiEvent>,stop:Arc<AtomicBool
   }
   if stopped(&stop){break}
   let update=owner.tick()?;
-  if update.frame_sent{emit(&events,&stop,UiEvent::Frame{sent:true});}
+  for target in update.guide_targets {emit(&events,&stop,UiEvent::GuideTarget{x:target.x,y:target.y,frame_seq:target.frame_seq,label:target.label});}
+  if let Some(f)=update.frame{emit(&events,&stop,UiEvent::Frame{sent:f.sent,frame_seq:f.frame_seq});}
   if let Some(event)=update.event{
    match event{
     BrainEvent::TaskUpdated(t)=>{emit(&events,&stop,UiEvent::Task{data:json!(t)});}

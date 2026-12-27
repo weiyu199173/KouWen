@@ -19,7 +19,7 @@ class WindowsOwnerBindings:
         if digest!=expected_sha256:raise ValueError('Windows owner library digest mismatch')
         self._dll=ctypes.CDLL(str(p));self._lock=RLock()
         ptr,size,integer=ctypes.c_void_p,ctypes.c_size_t,ctypes.c_int32
-        apis={'owner_start':((ptr,size),ptr),'owner_send':((ptr,ptr,size),integer),'owner_stop':((ptr,),integer),'owner_poll':((ptr,ptr,size),ctypes.c_ssize_t),'owner_destroy':((ptr,),None),'microphone_allowed':((),integer)}
+        apis={'owner_start':((ptr,size),ptr),'owner_send':((ptr,ptr,size),integer),'owner_stop':((ptr,),integer),'owner_finished':((ptr,),integer),'owner_poll':((ptr,ptr,size),ctypes.c_ssize_t),'owner_destroy':((ptr,),None),'microphone_allowed':((),integer)}
         for label,(args,result) in apis.items():
             fn=getattr(self._dll,'kw_windows_'+label);fn.argtypes=list(args);fn.restype=result;setattr(self,'_'+label,fn)
     @staticmethod
@@ -33,6 +33,11 @@ class WindowsOwnerBindings:
         with self._lock:return self._owner_send(h,b,n)==1
     def begin_stop(self,h):
         with self._lock:return self._owner_stop(h)==1
+    def finished(self,h):
+        with self._lock:
+            status=self._owner_finished(h)
+            if status not in (0,1):raise RuntimeError("native owner completion unavailable")
+            return status==1
     def poll(self,h):
         with self._lock:
             n=4096;b=ctypes.create_string_buffer(n);written=self._owner_poll(h,b,n)
@@ -50,13 +55,16 @@ class WindowsOwnerBindings:
 
 class WindowsGuiOwner:
     def __init__(self,bindings,*,on_event=lambda event:None):
-        self.bindings,self.on_event=bindings,on_event;self.handle=None;self.ready=False;self.pending_consent=None;self.pending_confirmations=set();self.closed=True;self._shutdown=[]
+        self.bindings,self.on_event=bindings,on_event;self.handle=None;self.ready=False;self.pending_consent=None;self.pending_confirmations=set();self.closed=True;self._shutdown=[];self._closing_task=None
     def add_shutdown_listener(self,listener):self._shutdown.append(listener)
     def _mark_closed(self):
         changed=not self.closed;self.ready=False;self.closed=True;self.pending_consent=None;self.pending_confirmations.clear()
         if changed:
             for fn in tuple(self._shutdown):fn()
     def start(self,*,brain_url,mode,drive_selected=False,display=None,private=None):
+        if self._closing_task is not None:
+            if not self._closing_task.done():raise RuntimeError('previous native Windows owner is still ending')
+            self._closing_task.result();self._closing_task=None
         if self.handle:raise RuntimeError('stop or close existing owner first')
         if mode not in ('dry-run','guide','background','drive'):raise ValueError('unknown mode')
         if type(drive_selected) is not bool or (mode=='drive' and not drive_selected):raise ValueError('Drive requires actual GUI selection')
@@ -71,6 +79,8 @@ class WindowsGuiOwner:
         if event is False:
             self._mark_closed();return False
         if event is None:return None
+        if self.closed and event['type'] not in ('error','stopped'):return None
+        if event['type']=='guide_target' and (self.closed or not self.ready):return None
         if event['type']=='consent_request':self.pending_consent=event['id']
         elif event['type']=='confirmation_request':self.pending_confirmations.add(event['id'])
         elif event['type']=='ready':self.ready=True;self.pending_consent=None
@@ -102,12 +112,39 @@ class WindowsGuiOwner:
         from computer_engine.runtime.native_control import input_control
         if not self.bindings.send(self.handle,input_control(kind,data)):raise RuntimeError('owner event not accepted; no replay')
     def begin_stop(self):
-        self._mark_closed()
-        return bool(self.handle and self.bindings.begin_stop(self.handle))
-    async def close(self):
-        if not self.handle:return
-        self.begin_stop();h=self.handle;self.handle=None
+        try:return bool(self.handle and self.bindings.begin_stop(self.handle))
+        finally:self._mark_closed()
+    async def _reap(self,h):
+        # A timeout is not native thread completion. The old real handle stays
+        # retained until owner_finished reports that its JoinHandle exited.
+        while not await asyncio.to_thread(self.bindings.finished,h):
+            await asyncio.sleep(.03)
+        # The finished worker cannot produce more events. Deliver its actual
+        # release failure or Stopped receipt, never stale actions or Guide.
+        for _ in range(257):
+            event=self.bindings.poll(h)
+            if event is False or event is None:break
+            if event.get('type') in ('error','stopped'):
+                try:self.on_event(event)
+                except Exception:pass
+        # Clear the GUI-visible handle before destroy can free it on another
+        # thread. start remains serialized by the pending reaper task.
+        if self.handle==h:self.handle=None
         await asyncio.to_thread(self.bindings.destroy,h)
+        return True
+    async def close(self,timeout=3.0):
+        if self._closing_task is None:
+            if not self.handle:return True
+            self.begin_stop();self._closing_task=asyncio.create_task(self._reap(self.handle))
+        task=self._closing_task
+        try:
+            if timeout is None:return await asyncio.shield(task)
+            return await asyncio.wait_for(asyncio.shield(task),timeout)
+        except TimeoutError:
+            # Stop has already been requested; reaping continues automatically.
+            return False
+        finally:
+            if task.done() and self._closing_task is task:self._closing_task=None
 
 class WindowsOwnerMicrophone:
     """Reuse the single Mini native PCM ingress and its actual sounddevice

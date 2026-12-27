@@ -111,7 +111,7 @@ unsafe extern "system" fn wnd(h:H,m:u32,w:usize,l:isize)->isize{match m{0x84=>-1
 fn union(a:Rect,b:Rect)->Rect{let x=a.x.min(b.x);let y=a.y.min(b.y);Rect{x,y,w:(a.x+a.w).max(b.x+b.w)-x,h:(a.y+a.h).max(b.y+b.h)-y}}
 fn pxrect(r:Rect)->Option<(i32,i32,i32,i32)>{if !r.valid(){return None}let x=r.x.floor() as i32;let y=r.y.floor() as i32;let w=((r.x+r.w).ceil() as i32).checked_sub(x)?;let h=((r.y+r.h).ceil() as i32).checked_sub(y)?;(w>0&&h>0).then_some((x,y,w,h))}
 fn composite(target:&mut Dib,source:&Dib,dx:i32,dy:i32,key:u32,alpha:u8){if alpha==0{return}let sw=source.w as usize;let tw=target.w as usize;let th=target.h as usize;let bytes=source.pixels();let out=target.pixels_mut();let key=[(key>>16) as u8,(key>>8) as u8,key as u8];for y in 0..source.h as usize{let yy=dy as i64+y as i64;if yy<0||yy>=th as i64{continue}for x in 0..sw{let xx=dx as i64+x as i64;if xx<0||xx>=tw as i64{continue}let i=(y*sw+x)*4;if bytes[i..i+3]==key{continue}let j=(yy as usize*tw+xx as usize)*4;geometry::blend(&mut out[j..j+4],[bytes[i],bytes[i+1],bytes[i+2]],alpha)}}}
-fn timing(entry:&super::board::Entry,now:Instant,reduce:bool)->(f64,f64){let elapsed=now.saturating_duration_since(entry.start).as_secs_f64();let fadein=(elapsed/0.15).clamp(0.,1.);let fadeout=entry.until.map(|end|if now<=end{1.}else{(1.-now.duration_since(end).as_secs_f64()/0.8).clamp(0.,1.)}).unwrap_or(1.);let u=(elapsed/geometry::draw_time(&entry.mark)).clamp(0.,1.);let progress=if reduce{1.}else if matches!(entry.mark.shape,Shape::Pen(_)|Shape::Marker(_)|Shape::Stroke(_)){u}else{1.-(1.-u).powi(3)};(fadein*fadeout,progress)}
+fn timing(entry:&super::board::Entry,now:Instant,reduce:bool)->(f64,f64){if entry.mark.rich.legacy{return (1.,1.)}let elapsed=now.saturating_duration_since(entry.start).as_secs_f64();let fadein=(elapsed/0.15).clamp(0.,1.);let fadeout=entry.until.map(|end|if now<=end{1.}else{(1.-now.duration_since(end).as_secs_f64()/0.8).clamp(0.,1.)}).unwrap_or(1.);let u=(elapsed/geometry::draw_time(&entry.mark)).clamp(0.,1.);let progress=if reduce{1.}else if matches!(entry.mark.shape,Shape::Pen(_)|Shape::Marker(_)|Shape::Stroke(_)){u}else{1.-(1.-u).powi(3)};(fadein*fadeout,progress)}
 fn refresh(h:H)->bool{
  STATE.with(|slot|{let mut st=slot.borrow_mut();let reduce=st.reduce;let now=Instant::now();let items:Vec<_>=st.board.entries.iter().enumerate().filter_map(|(i,e)|geometry::raster_area(&e.mark).map(|r|(i,r))).collect();
   let Some(area)=items.iter().map(|(_,r)|*r).reduce(union)else{unsafe{ShowWindow(h,0)};return unsafe{IsWindowVisible(h)}==0};
@@ -135,6 +135,7 @@ impl NativeOverlay{
  fn ask(&self,job:impl FnOnce(Sender<bool>)->Job)->bool{let(tx,rx)=mpsc::channel();self.tx.send(job(tx)).is_ok()&&rx.recv_timeout(Duration::from_secs(2)).unwrap_or(false)}
 }
 impl InkSurface for NativeOverlay{
+ fn drawing_available(&self)->bool{self.thread.as_ref().is_some_and(|t|!t.is_finished())}
  fn render_mark(&self,mark:Mark)->bool{
   let canceled=Arc::new(AtomicBool::new(false));
   let result=self.ask(|reply|Job::Paint(mark,reply,Arc::clone(&canceled)));
