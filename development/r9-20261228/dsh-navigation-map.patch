@@ -1,0 +1,49 @@
+--- a/packages/dsh-ordinary/ordinary-navigation.mjs
++++ b/packages/dsh-ordinary/ordinary-navigation.mjs
+@@ -50,6 +50,7 @@
+ const requestKeys=['kind','nonce','taskId','revision','requestId','expiresAtMs','proof']
+ export function startOrdinaryNavigation(ctx,{root,secret,ownerCurrent}){
+   let closed=false,completion=null,pending=null,pinned=null,dispose=null,settingsPending=null
++  const completions=new Map(),completionKey=g=>JSON.stringify([g.taskId,g.revision,g.requestId]);
+   const spent=new Set(),alive=()=>!closed&&ownerCurrent()
+   const read=()=>{
+     let fd
+@@ -104,14 +105,13 @@
+   }
+   const current=(g)=>{
+     try{
+-      const c=completion
+-      return alive()&&c&&g&&g.taskId===c.taskId&&g.revision===c.revision&&g.requestId===c.requestId&&
+-        raw(ctx.get('sessions').get(c.session.id))===raw(c.session)
++      const c=g&&completions.get(completionKey(g))
++      return alive()&&c&&raw(ctx.get('sessions').get(c.session.id))===raw(c.session)
+     }catch{return false}
+   }
+   const result=(g,status)=>write('ordinary-navigation-result-'+g.nonce+'.json',{kind:'ordinary-navigation-result',nonce:g.nonce,status,
+     proof:mac(secret,['kouwen-ordinary-navigation-result-v1',g.nonce,status])})
+-  const clearOwned=()=>{completion=pending=pinned=null;for(const f of ['ordinary-navigation-ready.json','ordinary-navigation-title.json'])try{unlinkSync(join(root,f))}catch{}}
++  const clearOwned=()=>{completion=pending=pinned=null;completions.clear();for(const f of ['ordinary-navigation-ready.json','ordinary-navigation-title.json'])try{unlinkSync(join(root,f))}catch{}}
+   const handle=async(endpoint,payload,signal,peer)=>{
+     if(!alive()){clearOwned();return ok(null)}
+     if(signal.aborted||!actualDesktopPeer(ctx,peer))return ok(null)
+@@ -141,7 +141,7 @@
+     if(endpoint==='claim'&&exact(payload,['ticket'])&&pending&&!pending.claimed&&payload.ticket===pending.ticket){
+       const g=read()
+       if(!current(g)||g.nonce!==pending.g.nonce||spent.has(g.nonce))return ok(null)
+-      const id=completion.session.id
++      const id=completions.get(completionKey(g)).session.id
+       let s;try{s=await ctx.sessionController.state({sessionId:id},signal)}catch{return ok(null)}
+       if(!current(read())||read()?.nonce!==g.nonce||signal.aborted||!actualDesktopPeer(ctx,peer)||
+         s?.active!==true||typeof s.running!=='boolean'||!Array.isArray(s.queue)||!Array.isArray(s.pendingInput))return ok(null)
+@@ -160,7 +160,10 @@
+     complete(agent,g){
+       const title=officialSessionTitle(ctx,agent)
+       if(alive()&&/^session-[a-f0-9]{32}$/.test(agent.session.id)){
+-        completion={taskId:g.taskId,revision:g.revision,requestId:g.requestId,session:agent.session};pending=null;lastTitle=undefined;publishTitle()
++        completion={taskId:g.taskId,revision:g.revision,requestId:g.requestId,session:agent.session};
++        completions.set(completionKey(completion),completion);
++        while(completions.size>32)completions.delete(completions.keys().next().value);
++        lastTitle=undefined;publishTitle()
+       }
+       return title
+     },
