@@ -40,5 +40,12 @@ if start in s:
     s=s[:s.index(start)]+block+s[s.index(end)+len(end):]
 else:
     s=replace_once(s,'    function Page(props){',block+'    function Page(props){')
-    s=replace_once(s,'h("p",{style:descriptionStyle},"此页只保存外观偏好。若浮球尚未同步，它会保留原外观；保存不代表已确认窗口变化。")','h("p",{style:descriptionStyle},"此页只保存外观偏好。若浮球尚未同步，它会保留原外观；保存不代表已确认窗口变化。"),\n        h(MotionStudio)')
+    anchor=re.search(r'h\("p",\{style:descriptionStyle\},"此页只保存外观偏好。[^"\n]+"\)',s)
+    assert anchor, 'appearance paragraph not found'
+    # Some historical releases already have following groups, others end here.
+    end=anchor.end()
+    if s[end:end+1]==',':
+        s=s[:end+1]+'\n        h(MotionStudio),'+s[end+1:]
+    else:
+        s=s[:end]+',\n        h(MotionStudio)'+s[end:]
 client.write_text(s)
