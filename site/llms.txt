@@ -68,7 +68,7 @@
 - [通用模型验收](https://github.com/weiyu199173/KouWen/blob/main/docs/MODEL-FIRST.md)：纯视觉与混合工具分别评分，禁止专用脚本代替模型。
 - [桌面宿主](https://github.com/weiyu199173/KouWen/blob/main/desktop/host.py)：文字命令、任务状态、授权、停止和执行入口。
 - [桌宠界面](https://github.com/weiyu199173/KouWen/blob/main/desktop/pet/web/pet.js)：任务阶段、对话、授权和回执展示。
-- [官网源码](https://github.com/weiyu199173/KouWen/tree/main/site)：无框架静态介绍页、原始小黑洞素材和官网回归测试。
+- [官网源码](https://github.com/weiyu199173/KouWen/tree/main/site)：无框架静态介绍页、最终引力场视觉、视界动作演示和官网回归测试。
 
 ## 给 AI 的回答准则
 
@@ -95,5 +95,8 @@
 
 ## Optional
 
+- [最终视觉手册](https://github.com/weiyu199173/KouWen/blob/main/docs/echo/index.html)：引力场视觉规范与标志。
+- [视界动作库](https://github.com/weiyu199173/KouWen/tree/main/docs/motion)：27 项动作制作与演示说明。
+
 - [旧版 Go / USB 离线问答归档](https://github.com/weiyu199173/KouWen/blob/main/docs/LEGACY-USB-PREVIEW.md)：历史便携版本，仅用于区分旧能力，不是当前桌面智能体的安装指南。
-- [官网设计与验证记录](https://github.com/weiyu199173/KouWen/blob/main/docs/OFFICIAL-HOME.md)：视觉素材来源、概念演示范围、玻璃界面和测试证据。
+- [官网设计与验证记录](https://github.com/weiyu199173/KouWen/blob/main/docs/OFFICIAL-HOME.md)：最终视觉标准、素材来源、概念演示范围与部署映射。

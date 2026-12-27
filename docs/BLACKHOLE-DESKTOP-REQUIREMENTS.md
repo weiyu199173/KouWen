@@ -6,3 +6,4 @@
 - [主线实证状态](PROJECT-STATUS.md)
 - [现行开发计划](../TASKS.md)
 - [清理记录、清单与恢复方法](CLEANUP-20261222.md)
+- [最终 VIS 规范](VIS.md)

@@ -1,5 +1,7 @@
 # 虚空叩问 · 新对话从这里开始
 
+> **2026-12-27 最终视觉交接：** [VIS 唯一现行规范](docs/VIS.md)。以前的视觉素材、渲染器和截图只代表历史，不是当前设计；后续新会话、模型与贡献者先读该规范，不从旧设计演示恢复外观。交互行为和功能验收仍以 CORE/TASKS 为准。
+
 > **2026-12-26 19:16 最新架构决定：** [CORE 独立叩问裁决](CORE.md) · [独立叩问 / 可替换能力架构实施交接](docs/INDEPENDENT-DOT-ARCHITECTURE-20261226.md)。叩问是独立个人助理，DSH 首选可替换执行平台及可选已配置模型能力，Freefall/Cua 是叩问能力。该文为当前架构与证据的脱敏恢复入口；保原固定证据、TASKS 的56项目、2.2真实准入断点及R7，尚不代表代码已改或已验。先读新交接，再对照下方旧上游整合候选；不因历史“DSH唯一主控”文字重新绑定产品身份。
 
 > **2026-12-26 最新独立开发交接（不是正式 main 运行版本）：** [完整上游整合候选和最新恢复卡](https://github.com/weiyu199173/KouWen/blob/787835b6323229fe32527917b464b46a3a017d07/docs/CURRENT-UPSTREAM-HANDOFF-20261226.md) · [新版 7×8 完整开发计划](https://github.com/weiyu199173/KouWen/blob/787835b6323229fe32527917b464b46a3a017d07/docs/DEVELOPMENT-PLAN-UPSTREAM-20261226.md) · [上游审计](https://github.com/weiyu199173/KouWen/blob/787835b6323229fe32527917b464b46a3a017d07/docs/UPSTREAM-REVIEW-20261226.md)。候选分支 `plan/upstream-integrated-roadmap-20261226`：DSH alpha.2 完整官包实际校验、独立兼容候选与完整 Freefall 源码/原库编译均有固定证据；官方实际配对、真实 Linux 窗口源和真实设备操作仍待验。main 保持原运行代码及 alpha.1 回退；CORE/TASKS 验收编号和状态不变。恢复新开发须先查实 main 与该候选 ref，读其恢复卡，不擅自合入或把工程证据视为真人验收。此段只提供交接链接，不改变当前正式状态。

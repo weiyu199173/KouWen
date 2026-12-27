@@ -2,10 +2,12 @@
 
 <h1>虚空叩问 · KouWen</h1>
 
-<strong>让桌面，听懂你的下一步。</strong><br>
+<strong>指给它看。随时改口。</strong><br>
 <em>Talk to your desktop. Work with a companion that remembers.</em>
 
-<img src="docs/media/event-horizon.svg" alt="虚空叩问：暖白透明玻璃桌面与原始黑金小黑洞角色" width="100%">
+<img src="docs/media/event-horizon.svg" alt="虚空叩问：引力场与小黑洞" width="100%">
+
+<a href="https://weiyu199173.github.io/KouWen/motion.html">视界 · 27 项桌宠动作演示</a>　<a href="https://weiyu199173.github.io/KouWen/docs/echo/index.html">引力场 · 视觉手册</a>　<a href="https://github.com/weiyu199173/KouWen/blob/main/docs/VIS.md">最终视觉规范</a>　<a href="https://weiyu199173.github.io/KouWen/media/motion-reel.webm">静音动作样片</a><br>
 
 <code>ENGINEERING PREVIEW</code> · <code>MIT</code> · <code>LOCAL-FIRST</code> · <code>DSH</code>
 
@@ -23,9 +25,9 @@
 > [!IMPORTANT]
 > **当前是工程预览，不是可日用的正式旗舰版。** 第一阶段「安全底座与统一任务」已通过限定的隔离联合工程准入。已有原始桌宠、本机记忆、受邀语音确认、DSH 文字及独立视觉监督实验；07:31 已在 Linux 原生小黑球由本人明确开麦一次，取得3个真实本机完整语段的连续识别工程证据（仅本地有序音帧，不使用真实模型、屏幕或输入）；同一原 Host/锁SDK 已完成连续自然任务、同根改口、可选官方 Search／Team 及自主提出看屏或操作**范围核对请求**的受控本机回环，并验证原任务历史与共享气泡；是合成模型与声源的工程证据，不代表真实服务、真实本人授权、看屏或操作已开放。12-25 首次真人自由语音试验已实际唤醒一次、识别三段、发起真实官方模型及公开搜索请求，最终 Host 答复未完成（声源正常释放、原音/屏幕/输入0）。定向通信改口与未知 Stop 修复、原自然语音简报精简及双层显示隐私保护已通过本机软件联合回归。12-25 04:58 单次独立获准的普通云长句已实际完成真人原音→DeepSeek ASR→原DSH SDK→文字答复，本人确认答案正常（两次ASR、一轮模型、无Search/屏/输入）；这是旧原 SDK 限定真人语音文字里程碑，不是完整官桌面语音、连续视觉或真实操作验收。12-25 06:40 独立 Preview.4 在本人已配置的原正式官 DSH Desktop 中，以原小黑洞键盘入口实际完成一次新文字委托（本轮实际模型请求1、同官方会话/原 Host 完整答复1、无麦/屏/输入）；06:49 本人亲眼确认官新会话和对应工作区。此前两个独立失败不重发。此为限定的真实文字里程碑，不代表正式全部功能或UI验收。真人语音 → 真实模型 → 系统输入 → 独立核验 → 同一气泡的完整闭环仍未通过。暂无正式签名安装包。
 
-> **2026-12-25 最新交接：** 完整官方 DSH Desktop 已实际接通普通文字和单句语音，限定真实证据来自 [Preview.7](https://github.com/weiyu199173/KouWen/tree/76853d576ac4f821e927be5d6bf2e0e05c236dfe)；[同声文字正文与细快捷条](https://github.com/weiyu199173/KouWen/tree/046a4d9aab7704236167b69088def921720ba0e6) 已做软件修补。暖铜黑洞 [8dbbc2c](https://github.com/weiyu199173/KouWen/tree/8dbbc2cdeeeb21d326eeca826e9cbbf47c330a97) 获本人真实桌面视觉认可，独立只读预览并非默认渲染器验收。真人连续改口、叠窗点击失灵、实际看屏/操作与独立核验仍待完成，普通模式先行、Live下版。 [今日归档与证据](docs/experiments/ARCHIVE-20261225-DESKTOP-VOICE-AND-ORB.md)。
+> **2026-12-25 最新交接：** 完整官方 DSH Desktop 已实际接通普通文字和单句语音，限定真实证据来自 [Preview.7](https://github.com/weiyu199173/KouWen/tree/76853d576ac4f821e927be5d6bf2e0e05c236dfe)；[同声文字正文与细快捷条](https://github.com/weiyu199173/KouWen/tree/046a4d9aab7704236167b69088def921720ba0e6) 已做软件修补。历史桌宠视觉证据已被最终 VIS 替代，不代表新版渲染器验收。真人连续改口、叠窗点击失灵、实际看屏/操作与独立核验仍待完成，普通模式先行、Live下版。 [今日归档与证据](docs/experiments/ARCHIVE-20261225-DESKTOP-VOICE-AND-ORB.md)。
 
-> **12:20 视觉阶段定稿：** 本人实际观看并选定 [020ead高画质暖铜视觉](https://github.com/weiyu199173/KouWen/tree/020ead640e1082b1192a657d6bac7ab091d01244)，保8db主体与普通档回退；正式渲染器、长期负荷、拖动与真实任务状态另验，暂不反复美术迭代，继续功能。
+> **2026-12-27 最终 VIS：** [最终视觉规范](docs/VIS.md) 是唯一现行视觉标准，之前的暖铜阶段选稿只属技术历史，不再是当前外观或回退。新版桌宠、27 项动作室与官网统一；长期负荷及真人拖拽和操作仍待实测。普通模式先行，Live 下版。
 
 ## 产品愿景
 
@@ -70,23 +72,23 @@
   <table>
     <tr>
       <td align="center" width="33%">
-        <img src="site/assets/black-hole-listening.png" alt="原始角色：聆听与只读定位" width="160"><br>
+        <img src="site/assets/black-hole-listening.png" alt="最终 VIS 角色：聆听与只读定位" width="160"><br>
         <strong>01 · 聆听</strong><br>
         <sub>「把这条写进草稿。」</sub>
       </td>
       <td align="center" width="33%">
-        <img src="site/assets/black-hole-confused.png" alt="原始角色：改口后重新核对" width="160"><br>
+        <img src="site/assets/black-hole-confused.png" alt="最终 VIS 角色：改口后重新核对" width="160"><br>
         <strong>02 · 改口</strong><br>
         <sub>「等等，换下面那条。」</sub>
       </td>
       <td align="center" width="33%">
-        <img src="site/assets/black-hole-focused.png" alt="原始角色：专注待命" width="160"><br>
+        <img src="site/assets/black-hole-focused.png" alt="最终 VIS 角色：专注待命" width="160"><br>
         <strong>03 · 核对与继续</strong><br>
         <sub>「对，继续。」</sub>
       </td>
     </tr>
   </table>
-  <sub>原始角色素材 · 概念演示 · 不开麦、不读取真实屏幕、不输入 · 不是运行实录</sub>
+  <sub>最终 VIS 角色素材 · 概念演示 · 不开麦、不读取真实屏幕、不输入 · 不是运行实录</sub>
 </div>
 
 - **理解**：结合当时的画面、指针、语音及历史，识别你指的目标；歧义时先澄清。
@@ -134,7 +136,7 @@ Windows 11 与 macOS 是同等优先的正式目标，各自验收、可分别�
 
 ### 01 / 不安装，先认识它
 
-打开 [**虚空叩问官网**](https://weiyu199173.github.io/KouWen/)；可以看到原始小黑洞的弹跳反馈、语音指向和改口的概念演示。网页不使用真实录音或屏幕，不请求设备权限，也不会操作电脑。
+打开 [**虚空叩问官网**](https://weiyu199173.github.io/KouWen/)；可以看到新版引力场小黑洞的动作反馈、语音指向和改口的概念演示。网页不使用真实录音或屏幕，不请求设备权限，也不会操作电脑。
 
 ### 02 / 从源码体验桌宠
 
@@ -277,7 +279,7 @@ flowchart TD
 | [desktop/control/](desktop/control/) · [desktop/dsh_visual/](desktop/dsh_visual/) | 视觉操作、提交检查与读回 |
 | [packages/xk-agent/](packages/xk-agent/) | DSH 接入 |
 | [desktop/assistant/](desktop/assistant/) | 本地记忆、项目进度与回复 |
-| [desktop/pet/](desktop/pet/) · [site/](site/) | 原始桌宠、官网与视觉资产 |
+| [desktop/pet/](desktop/pet/) · [site/](site/) | 桌宠、官网与最终视觉资产 |
 
 ```bash
 python3 -m unittest desktop.test_host desktop.test_timeline desktop.voice.test_partials scripts.test_agent_task
@@ -296,10 +298,12 @@ KouWen 的全部原创源码、文档、角色设计、渲染器、动画与素�
 ---
 
 <div align="center">
-  <img src="docs/media/black-hole.png" alt="原始小黑洞角色" width="96"><br>
+  <img src="docs/media/black-hole.png" alt="最终 VIS 小黑洞角色" width="96"><br>
   <strong>下一次叩问，由你发起。</strong><br>
   <a href="https://weiyu199173.github.io/KouWen/">官网</a> ·
   <a href="START-HERE.md">开发交接</a> ·
   <a href="TASKS.md">路线图</a> ·
   <a href="https://github.com/weiyu199173/KouWen/issues">反馈问题</a>
 </div>
+
+> **最终 VIS 发布状态：** 官网、视觉手册和 README 已切换。实际本机 Horizon 版本已安装；公开 main 的桌面运行时迁移仍待完整发布，暂保旧运行时文件以避免破坏可运行性。旧外观不再是设计依据。

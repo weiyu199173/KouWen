@@ -16,8 +16,6 @@ LLMS = SITE / "llms.txt"
 README = ROOT / "README.md"
 BANNER = ROOT / "docs" / "media" / "event-horizon.svg"
 ORIENTATION = ROOT / "docs" / "media" / "black-hole.png"
-ORIGINAL_WEB = ROOT / "desktop" / "pet" / "web"
-PET_ASSETS = tuple([f"face-{i}.webp" for i in range(9)] + [f"disk-{i}.webp" for i in range(9)] + ["wave-10.webp"])
 POSE_ART = {"point": "listening", "change": "confused", "confirm": "focused"}
 
 
@@ -60,7 +58,7 @@ class OfficialPageTest(unittest.TestCase):
         self.assertEqual(self.parser.html_lang, "zh-CN")
         self.assertEqual(self.parser.tags["h1"], 1)
         self.assertEqual(self.parser.tags["main"], 1)
-        self.assertIn("<title>虚空叩问 · 让桌面，听懂你的下一步</title>", self.html)
+        self.assertIn("<title>虚空叩问 · 指给它看。随时改口。</title>", self.html)
         descriptions = [m.get("content", "") for m in self.parser.meta if m.get("name") == "description"]
         self.assertEqual(len(descriptions), 1)
         self.assertIn("桌面智能体", descriptions[0])
@@ -73,7 +71,10 @@ class OfficialPageTest(unittest.TestCase):
         self.assertIn("#main", self.parser.hrefs)
 
     def test_all_content_is_local_and_network_free(self):
-        self.assertIn("layered-orb.js", self.parser.sources)
+        self.assertIn("horizon.js", self.parser.sources)
+        self.assertNotIn("layered-orb.js", self.parser.sources)
+        self.assertIn("motion.html", self.parser.hrefs)
+        self.assertIn("docs/echo/index.html", self.parser.hrefs)
         self.assertGreaterEqual(self.parser.sources.count("assets/black-hole.png"), 5)
         for source in self.parser.sources:
             self.assertFalse(source.startswith(("https://", "//")), source)
@@ -91,15 +92,21 @@ class OfficialPageTest(unittest.TestCase):
         self.assertIn("form-action 'none'", policies[0])
         self.assertIn("script-src 'self' 'unsafe-inline'", policies[0])
 
-    def test_original_pet_assets_and_renderer_are_preserved(self):
-        for name in PET_ASSETS:
-            self.assertEqual((SITE / "assets" / "pet" / name).read_bytes(), (ORIGINAL_WEB / name).read_bytes(), name)
-        renderer = (SITE / "layered-orb.js").read_text(encoding="utf-8")
-        normalized = renderer.replace("family('assets/pet/face'", "family('face'").replace("family('assets/pet/disk'", "family('disk'").replace("family('assets/pet/wave'", "family('wave'")
-        self.assertEqual(normalized, (ORIGINAL_WEB / "layered-orb.js").read_text(encoding="utf-8"))
+    def test_final_visual_assets_and_renderer(self):
+        self.assertFalse((SITE / "assets/pet").exists())
+        self.assertFalse((SITE / "layered-orb.js").exists())
+        self.assertIn('data-renderer="horizon"', self.html)
+        self.assertTrue((SITE / "horizon.js").read_text().startswith((ROOT / "docs/motion/model.js").read_text().rstrip()))
+        for asset in ("core.webp", "lensing.webp", "idle.svg", "social-preview.png"):
+            self.assertTrue((SITE / "assets" / asset).is_file())
         portrait = ORIENTATION.read_bytes()
         self.assertEqual(portrait[:8], b"\x89PNG\r\n\x1a\n")
         self.assertEqual(struct.unpack(">II", portrait[16:24]), (380, 300))
+        self.assertEqual((SITE / "assets/black-hole.png").read_bytes(),
+                         (ROOT / "docs/echo/icon-256.png").read_bytes())
+        preview = (SITE / "assets/social-preview.png").read_bytes()
+        self.assertEqual(struct.unpack(">II", preview[16:24]), (1280, 640))
+        self.assertIn('https://weiyu199173.github.io/KouWen/assets/social-preview.png', self.html)
 
     def test_demo_has_explicit_scope_and_accessible_controls(self):
         buttons = [b for b in self.parser.buttons if "data-demo-step" in b]
@@ -143,7 +150,8 @@ class OfficialPageTest(unittest.TestCase):
             self.skipTest("Node.js unavailable")
         scripts = re.findall(r"<script>([\s\S]*?)</script>", self.html)
         self.assertEqual(len(scripts), 1)
-        for source in [scripts[0], (SITE / "layered-orb.js").read_text(encoding="utf-8")]:
+        motion_scripts = re.findall(r"<script>([\s\S]*?)</script>", (SITE / "motion.html").read_text(encoding="utf-8"))
+        for source in [*scripts, *motion_scripts, (SITE / "horizon.js").read_text(encoding="utf-8")]:
             result = subprocess.run(["node", "--check"], input=source, text=True, capture_output=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
 
@@ -151,7 +159,7 @@ class OfficialPageTest(unittest.TestCase):
         self.assertLess(PAGE.stat().st_size, 120 * 1024)
         self.assertLess(BANNER.stat().st_size, 300 * 1024)
         self.assertLess(ORIENTATION.stat().st_size, 150 * 1024)
-        self.assertLess(sum((SITE / "assets" / "pet" / name).stat().st_size for name in PET_ASSETS), 1_100_000)
+        self.assertLess(sum(path.stat().st_size for path in (SITE / "assets").iterdir() if path.is_file()), 1_100_000)
 
 
 class DocumentationTest(unittest.TestCase):
@@ -188,7 +196,7 @@ class DocumentationTest(unittest.TestCase):
         self.assertIn("## 快速开始", readme)
         self.assertIn("docs/media/event-horizon.svg", readme)
 
-    def test_banner_is_accessible_and_uses_original_portrait(self):
+    def test_banner_is_accessible_and_uses_final_portrait(self):
         root = ET.parse(BANNER).getroot()
         self.assertEqual(root.attrib["viewBox"], "0 0 1440 520")
         self.assertEqual(root.attrib["role"], "img")
@@ -197,7 +205,7 @@ class DocumentationTest(unittest.TestCase):
         self.assertIn('<title id="title">', text)
         self.assertIn('<desc id="desc">', text)
         self.assertIn("data:image/png;base64,", text)
-        self.assertIn("desktop/pet/web", text)
+        self.assertIn("data:image/png;base64,", text)
         self.assertNotRegex(text, r"(?:href|src)=[\"']https?://")
         self.assertNotIn("<script", text)
 
