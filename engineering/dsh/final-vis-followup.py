@@ -76,3 +76,11 @@ assert actual <= {'packages/client/ui-conversation/src/client/locales.ts','packa
 '''+s[pos:]
 f.write_text(s)
 print('DSH hero+headline follow-up generated')
+
+# The joint distribution selects the official, already bundled optional input on
+# fresh profiles only. Existing user profiles keep their own extension choices.
+f=D/'apps/desktop/src/project-manager.ts'
+s=f.read_text()
+s=once(s,'initProfile(projectDir, DESKTOP_BUNDLES)',"initProfile(projectDir, [...DESKTOP_BUNDLES, '@deepseek-ai/dsh-experimental-voice-input-bundle'])")
+f.write_text(s)
+print('Fresh joint desktop profile enables original official voice input')
