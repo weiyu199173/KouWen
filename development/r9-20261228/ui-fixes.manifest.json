@@ -1,0 +1,51 @@
+{
+  "kind": "R9 UI-only update patch",
+  "source_basis": "R8 private tested development source, not current published checkout",
+  "public_branch_basis": "70d458edbb479728e23e3118e60bbf5974fbccc1 (not directly compatible; does not include private runtime integration)",
+  "patch_sha256": "e49a3a9588c69b1d03a8838f4e39f83930f7c3eaf96ddeea0d8c4fd99b61bc70",
+  "files": [
+    {
+      "path": "desktop/pet/web/index.html",
+      "before_sha256": "0c8231d719f516bfc521da7ea24af9ba13131c499d6d900e49bb190e9b82b27c",
+      "after_sha256": "48e141f20e040f6fea356c5559398ae4887ac08dcd12bdfdee45dc6a3c6c5b1b",
+      "diff_bytes": 1713
+    },
+    {
+      "path": "desktop/pet/web/pet.js",
+      "before_sha256": "b4aee1381e4dfd925a280a23ad7b3dcf8e41d118e68a3267b1de589e91c49aa4",
+      "after_sha256": "e679275ac8ee2fa01d4c9cb423dd2a2669846a714a390cc219948c2533ecaf5f",
+      "diff_bytes": 8781
+    },
+    {
+      "path": "desktop/pet/web/pet-interaction.css",
+      "before_sha256": "0eba80d641c224db41e63ca7bfcbb6b5e6059c761155510989ab13a9f5f3e4ba",
+      "after_sha256": "d783c33bce649ed470829f0bb407b0557729cc3469f0fc133f44115590a5cba8",
+      "diff_bytes": 1742
+    },
+    {
+      "path": "desktop/pet/web/task-briefing.js",
+      "before_sha256": "e1eead5b30719c66d84b74e7e467e9fca1cbc82ffe76f9a6686a192c67deb3c8",
+      "after_sha256": "e2b9a49e65082be3804bfa626c8fd50d50f0d08fb5164b4182b53e042279b3dc",
+      "diff_bytes": 2256
+    },
+    {
+      "path": "desktop/pet/tests/test_pet_split.cjs",
+      "before_sha256": "6cb1f79c209bb1afc7f07d3055c6283dbc724748bf316cf612a5aa02712081e2",
+      "after_sha256": "6afa6651f627d275738faeff36445ab256d80e9666bc33907435c1105e0e7a8a",
+      "diff_bytes": 3039
+    },
+    {
+      "path": "desktop/native/macos_overlay.py",
+      "before_sha256": "931c8018a3c0c225d76bc97308153d7da82a151f2bab985ab2415be9f1d6d118",
+      "after_sha256": "06ea209e1941d580ddacbdd2d31ecb3586709482e603f95a2e8bbeccd388c0e6",
+      "diff_bytes": 1012
+    },
+    {
+      "path": "desktop/native/macos_overlay_test.py",
+      "before_sha256": "b3420a5b10fe33c673aa0f18ed40d2f254fe95749f5215262c8f2d1e30aa32b7",
+      "after_sha256": "7f9dead7ee9bacc351134652838ef95f7a4767c56f36f32ce6f904e35733aa0e",
+      "diff_bytes": 786
+    }
+  ],
+  "verification": "dry-run patch all seven files; final DOM 110/110 and geometry 2; synthetic only; no actual desktop input verified"
+}
