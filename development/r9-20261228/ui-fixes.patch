@@ -1,0 +1,277 @@
+--- a/desktop/pet/web/index.html
++++ b/desktop/pet/web/index.html
+@@ -38,7 +38,7 @@
+ </svg>
+ <main id="dock" aria-label="虚空叩问桌面助手">
+ <section id="task-briefs" hidden aria-label="任务简报" role="region"></section>
+-<section id="voice-card" class="pet-mini-glass" hidden role="status"><p id="voice-card-text"></p></section>
++<section id="voice-card" class="pet-mini-glass" hidden role="status"><p id="voice-card-text"></p><button id="computer-error-dismiss" type="button" hidden aria-label="关闭电脑模式错误提示" title="关闭提示">×</button></section>
+ <section id="panel" data-pet-view="detail" hidden aria-labelledby="pet-name">
+  <div id="panel-scroll">
+  <header><div><span class="eyebrow"><i></i> 桌面助手</span><h1 id="pet-name">虚空叩问</h1></div><div class="glass-header-actions"><button id="appearance-open" class="gold-edge" type="button" hidden aria-controls="appearance-settings" aria-expanded="false"><svg class="pearl-glyph" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M7.2 2.9h3.6l.3 1.9 1.2.7 1.7-.7 1.8 3.1L14.4 9l-.1 1.4 1.5 1.2-1.8 3.1-1.8-.6-1.2.7-.3 1.8H7.2l-.3-1.9-1.2-.7-1.7.7-1.8-3.1 1.4-1.2V9L2.2 7.9 4 4.8l1.7.6L7 4.7z"/><circle cx="9" cy="9.8" r="2.2"/></svg><span>设置</span></button><button type="button" id="close-panel" class="square" aria-label="收起对话"><svg class="pearl-glyph" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="m5.2 5.2 7.6 7.6m0-7.6-7.6 7.6"/></svg></button></div></header>
+--- a/desktop/pet/web/pet.js
++++ b/desktop/pet/web/pet.js
+@@ -143,6 +143,8 @@
+   let acceptedDsh=null, readyDsh=null, nativeDshTextOnly=false, nativeDshFixture=false, nativeDshTeam=false, nativeDshVoiceTeam=false;
+   let nativeTextFact=null, nativeTextSummary=null, pendingTextBrief=null, nativeTextHigh=0;
+   let officialTaskNavigation=null,taskNavigationAttempt=null;
++  let officialTaskNavigationList=[];
++  const navForCard=c=>officialTaskNavigationList.find(n=>sameTextTurn(c,n))||null;
+   const sameTextTurn=(a,b)=>sameDsh(a,b)&&Number.isSafeInteger(a.turn)&&a.turn===b.turn;
+   function localTextSummary(text){
+     // A current-window label, never task history, a model-generated title,
+@@ -526,8 +528,10 @@
+     const caption=localRecognition||naturalRecognition?muted?'':localCaption:null;
+     const enlarged=Boolean(caption&&dockVoice?.caption===true);
+     const card=$('voice-card');
+-    if(card.dataset.localCaption!==String(enlarged))card.dataset.localCaption=String(enlarged);
+-    put('voice-card-text',caption!==null?caption:[continuousCue,voiceText||$('notice').textContent].filter(Boolean).join(' '));
++    if(card.dataset.localCaption!==String(enlarged&&!computerErrorText))card.dataset.localCaption=String(enlarged&&!computerErrorText);
++    card.dataset.computerError=String(Boolean(computerErrorText));
++    $('computer-error-dismiss').hidden=!computerErrorText;
++    put('voice-card-text',computerErrorText||(caption!==null?caption:[continuousCue,voiceText||$('notice').textContent].filter(Boolean).join(' ')));
+     syncShortcuts();
+   }
+   function showMode(mode,focus=true){
+@@ -687,19 +691,18 @@
+   // visible card, and is removed synchronously. No history or receipt.
+   let nextBriefMeasure=null;
+   const cReadable=c=>c.plainText===true&&c.ordinaryReadable===true&&c.fixed===true&&!c.ordinaryDshCompletion;
+-  const canOpenOfficialTask=c=>Boolean(c?.ordinaryDshCompletion&&c.current&&c.fixed&&hostObservationCurrent&&
+-    officialTaskNavigation?.available===true&&sameTextTurn(c,officialTaskNavigation));
++  const canOpenOfficialTask=c=>Boolean(c?.ordinaryDshCompletion&&c.fixed&&hostObservationCurrent&&navForCard(c)?.available===true);
+   function openOfficialTask(key,e){
+     // A title is presentation only. Use the original task/turn receipt and
+     // let the actual independently authenticated native Host validate it.
+-    if(!e.isTrusted||document.hidden||!document.hasFocus()||taskNavigationAttempt)return;
++    if(!e.isTrusted||document.hidden||taskNavigationAttempt)return;
+     const card=briefModel?.view(performance.now()).visible.find(c=>c.key===key);
+     if(!canOpenOfficialTask(card))return;
+-    const witness=taskNavigationAttempt=officialTaskNavigation;
++    const witness=taskNavigationAttempt=navForCard(card);
+     const settled=outcome=>{
+       if(taskNavigationAttempt!==witness)return;
+       taskNavigationAttempt=null;
+-      if(!sameTextTurn(witness,officialTaskNavigation))return;
++      if(!navForCard(witness))return;
+       // This command's success is the signed official Desktop open receipt,
+       // followed by the canonical workbench's focus request, not mere dispatch.
+       if(outcome==='accepted'){briefModel.dismiss(key,performance.now());paintBriefs()}
+@@ -1005,7 +1008,8 @@
+     nativeTextFact=fact&&fact.turn>=nativeTextHigh?fact:null;
+     if(nativeTextFact)nativeTextHigh=nativeTextFact.turn;
+     const nav=window.XukongTaskBriefing.officialTaskNavigationFact(snapshot,nativeTextFact);
+-    if(!nav||!sameTextTurn(nav,officialTaskNavigation))taskNavigationAttempt=null;
++    officialTaskNavigationList=window.XukongTaskBriefing.officialTaskNavigationList(snapshot,nav);
++    if(taskNavigationAttempt&&!navForCard(taskNavigationAttempt))taskNavigationAttempt=null;
+     officialTaskNavigation=nav;
+     const plainContent=window.XukongTaskBriefing?.plainContentText?.(snapshot)===true;
+     const plainWaitingVeto=plainContent&&nativeTextFact?.status==='waiting'&&sameDsh(nativeTextFact,sdkDetailStopVeto);
+@@ -1054,6 +1058,7 @@
+   function forgetObservation(){
+     hostObservationCurrent=false;
+     officialTaskNavigation=taskNavigationAttempt=null;
++    officialTaskNavigationList=[];
+     if(officialOrdinaryInput)officialOrdinaryInput={available:false,connected:false,voiceAvailable:false};
+     if(orbMotionEnabled){orbMotionSnapshot=null;publishOrbMotion();}
+     sdkDetailSeen=sdkDetailStopVeto=null;paintSdkProgress(null);
+@@ -1492,31 +1497,24 @@
+     button.setAttribute('aria-pressed',pressed);
+     micGlyph={state,title,label,pressed};
+   }
+-  let computerProjection='',computerMotionProjection='';
++  let computerProjection='',computerMotionProjection='',computerErrorSeen='',computerErrorText='';
+   function render(s) {
+     if(!s||typeof s!=='object')return false;
+     const cm=s.computerMode;
+     const nativeMotion=cm?.motion||{clip:null,active:false};
+     const nativeMotionKey=JSON.stringify(nativeMotion);
+     if(nativeMotionKey!==computerMotionProjection&&window.KWLight?.applyNativeMotion?.(document.body,nativeMotion))computerMotionProjection=nativeMotionKey;
+-    if(cm&&typeof cm.phase==='string'){
+-      const label=cm.phase==='ready'?'电脑模式已连接':cm.phase==='opening'?'正在连接电脑模式':cm.phase==='closing'?'正在关闭电脑模式':cm.released?'电脑模式已关闭':cm.generation>0?'电脑模式已结束，释放未核实':'';
+-      const latest=cm.latest?.type==='say'||cm.latest?.type==='error'?String(cm.latest.text||''):'';
+-      const next=label+'|'+latest;
+-      if(next!==computerProjection){computerProjection=next;if(latest||label)notice(latest||label)}
+-    }
+     // Rendering before the next authenticated observation may veto old
+     // navigation, never enable it. The ordinary poll of the same actual
+     // receipt does not unnecessarily recreate the button or lose focus.
+-    if(officialTaskNavigation){
++    if(officialTaskNavigationList.length){
+       const nav=window.XukongTaskBriefing?.officialTaskNavigationFact?.(s);
+-      if(!nav||!sameTextTurn(nav,officialTaskNavigation)){
+-        officialTaskNavigation=taskNavigationAttempt=null;
+-      }else if(!nav.available){
+-        // Pending official navigation temporarily disables availability; its
+-        // exact in-flight acknowledgement remains valid for this same turn.
+-        officialTaskNavigation=nav;
+-      }
++      const incoming=window.XukongTaskBriefing.officialTaskNavigationList(s,nav);
++      officialTaskNavigationList=officialTaskNavigationList.flatMap(old=>{
++        const fresh=incoming.find(n=>sameTextTurn(old,n));return fresh?[{...old,available:old.available&&fresh.available}]:[];
++      });
++      if(taskNavigationAttempt&&!navForCard(taskNavigationAttempt))taskNavigationAttempt=null;
++      officialTaskNavigation=nav;
+     }
+     syncOfficialAppearance(s.officialAppearance);
+     jointPreview=jointFact(s);
+@@ -1779,6 +1777,23 @@
+     if(taskChanged&&focusWasInside&&((p==='stopping'&&focused===$('stop'))||
+        (p==='awaiting_approval'&&id===null&&focused!==$('message'))))focusReadout();
+     focusLocalApproval();
++    // Apply the actual computer-mode result after this render's ordinary
++    // task/voice transitions clear notices. Otherwise an opening failure
++    // could be cleared in this same frame and never reappear on later polls.
++    if(cm&&typeof cm.phase==='string'){
++      const label=cm.phase==='ready'?'电脑模式已连接':cm.phase==='opening'?'正在连接电脑模式':cm.phase==='closing'?'正在关闭电脑模式':cm.released?'电脑模式已关闭':cm.generation>0?'电脑模式已结束，释放未核实':'';
++      const latest=cm.latest?.type==='say'||cm.latest?.type==='error'?String(cm.latest.text||''):'';
++      const error=cm.latest?.type==='error'&&latest;
++      const next=label+'|'+latest;
++      if(error){
++        if(error!==computerErrorSeen){computerErrorSeen=error;computerErrorText=error;notice('');}
++        computerProjection=next;
++        if(split)paintVoiceCard();else if(computerErrorText)notice(computerErrorText);
++      }else{
++        if(computerErrorSeen){computerErrorSeen='';computerErrorText='';if(split)paintVoiceCard();}
++        if(next!==computerProjection){computerProjection=next;if(latest||label)notice(latest||label)}
++      }
++    }
+     return true;
+   }
+   function command(kind,extra={},hostAck=null) {
+@@ -1830,6 +1845,7 @@
+     syncShortcuts();drawDockVoice();
+   };
+   $('close-panel').onclick=()=>panel(false,true);
++  $('computer-error-dismiss').onclick=e=>{if(!e.isTrusted||!computerErrorText)return;computerErrorText='';notice('');if(split)paintVoiceCard();};
+   $('snooze-reminder').onclick=snooze;
+   $('snooze-reminder').addEventListener('keydown',e=>{
+     if(e.repeat&&(e.key==='Enter'||e.key===' '))e.preventDefault();
+--- a/desktop/pet/web/pet-interaction.css
++++ b/desktop/pet/web/pet-interaction.css
+@@ -54,6 +54,9 @@
+ }
+ #voice-card{max-width:min(286px,100%);padding:7px 10px;font-size:12px;line-height:1.35}
+ #voice-card-text{margin:0;overflow-wrap:anywhere}
++#voice-card[data-computer-error=true]{position:relative;padding-right:32px}
++#computer-error-dismiss{position:absolute;right:4px;top:3px;width:24px;height:24px;min-height:0;padding:0;border:0;background:transparent;box-shadow:none;color:inherit;font-size:17px;line-height:1;pointer-events:auto}
++#computer-error-dismiss:hover{background:rgba(127,127,127,.15);border-radius:8px}
+ /* Only the same-source live/local caption. It remains a noninteractive
+    status readout, never another task bubble or native hit rectangle. */
+ #voice-card[data-local-caption=true]{width:max-content;max-width:min(324px,100%);padding:9px 13px;
+@@ -148,6 +151,10 @@
+ }
+ .pet-brief[data-content-only=true] .pet-brief-main{padding:8px 28px 8px 13px;gap:0;min-height:0;min-width:0}
+ .pet-brief[data-content-only=true] .pet-brief-title{display:none}
++/* The completion body opens the session; the distinct X dismisses. */
++.pet-brief[data-content-only=true][data-official-navigation=true]{align-items:stretch}
++.pet-brief[data-content-only=true][data-official-navigation=true] .pet-brief-main{cursor:pointer;pointer-events:auto;align-self:stretch;margin-right:27px;padding-right:3px!important}
++.pet-brief[data-content-only=true][data-official-navigation=true] .pet-brief-x{z-index:1;pointer-events:auto}
+ .pet-brief[data-content-only=true] .pet-brief-summary{
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;
+  white-space:normal;overflow-wrap:anywhere;line-height:22px;font-size:15px;opacity:1}
+--- a/desktop/pet/web/task-briefing.js
++++ b/desktop/pet/web/task-briefing.js
+@@ -498,6 +498,18 @@
+        /[\r\n\t]/u.test(n.title)||!safeNaturalNoticeText(n.title))return null;
+     return Object.freeze({taskId:n.taskId,revision:n.revision,turn:n.turn,title:n.title,available:n.available});
+   }
++  function officialTaskNavigationList(s,current=officialTaskNavigationFact(s)){
++    const list=s?.officialTaskNavigationList;
++    const output=current?[current]:[];
++    if(!ordinaryPresentation(s)||!Array.isArray(list)||list.length>32)return output;
++    for(const n of list){
++      if(!n||Object.keys(n).length!==5||!isId(n.taskId,ID32)||!isRevision(n.revision)||!isRevision(n.turn)||
++         typeof n.available!=='boolean'||typeof n.title!=='string'||n.title.trim()!==n.title||Array.from(n.title).length>160||
++         /[\r\n\t]/u.test(n.title)||!safeNaturalNoticeText(n.title))continue;
++      if(!output.some(x=>x.taskId===n.taskId&&x.revision===n.revision&&x.turn===n.turn))output.push(n);
++    }
++    return output;
++  }
+   function boundedReplyPreview(raw,readable=false){
+     if(!safeNaturalNoticeText(raw)){
+       // A later reference or other private/unsafe suffix must not hide an
+@@ -985,7 +997,7 @@
+     }
+     return lines.join('\n');
+   }
+-  const api=Object.freeze({create,textFact,plainRealText,plainOfficialVoice,plainContentText,plainCompleted,plainRealReplyText,plainRealResultPreview,officialTaskNavigationFact,rootReplyFact,rootWorkFact,plainPreparation,naturalTextFact,naturalResultPreview,safeNaturalNoticeText,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
++  const api=Object.freeze({create,textFact,plainRealText,plainOfficialVoice,plainContentText,plainCompleted,plainRealReplyText,plainRealResultPreview,officialTaskNavigationFact,officialTaskNavigationList,rootReplyFact,rootWorkFact,plainPreparation,naturalTextFact,naturalResultPreview,safeNaturalNoticeText,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
+   if(typeof module==='object'&&module.exports)module.exports=api;
+   else root.XukongTaskBriefing=api;
+ })(globalThis);
+\ No newline at end of file
+--- a/desktop/pet/tests/test_pet_split.cjs
++++ b/desktop/pet/tests/test_pet_split.cjs
+@@ -2541,3 +2541,36 @@
+  const body=b.children.find(c=>c.children[0].children[1].textContent===direct.detail);
+  assert.ok(body);assert.equal(body.children[0].onclick,undefined);
+ });
++
++
++test('two completed bubble targets stay exact across newer turns; first unfocused trusted click, failure retention, accepted dismissal',()=>{
++ const f=fixture(),{$}=f,b=$('task-briefs'),ordinary={available:true,connected:true,voiceAvailable:true};
++ const stages=['accepted','handoff','sdk_received','model_step','text_formed','reply'];
++ const one={...plainOfficialState(stages,'旧会话正文',1,nativeTask),officialOrdinaryInput:ordinary};
++ const two={...plainOfficialState(stages,'新会话正文',2,{...nativeTask,taskId:'f'.repeat(32)}),officialOrdinaryInput:ordinary};
++ const meta=(s,title)=>({taskId:s.dshTextTurn.taskId,revision:s.dshTextTurn.revision,turn:s.dshTextTurn.turn,title,available:true});
++ const first=meta(one,'旧会话'),second=meta(two,'新会话');
++ f.observe({...one,officialTaskNavigation:first,officialTaskNavigationList:[first]});
++ const old=b.children[0];f.observe({...two,officialTaskNavigation:second,officialTaskNavigationList:[first,second]});
++ assert.equal(b.children.length,2);const newest=b.children.find(c=>c!==old);
++ f.doc.hasFocus=()=>false;
++ old.children[0].onclick({isTrusted:true});
++ assert.deepEqual({...f.commands[0].detail},{kind:'official_task_open',taskId:first.taskId,revision:first.revision,turn:first.turn});
++ f.commands[0].hostAck('timeout');assert.equal(b.children.length,2);
++ newest.children[0].onclick({isTrusted:true});
++ assert.deepEqual({...f.commands[1].detail},{kind:'official_task_open',taskId:second.taskId,revision:second.revision,turn:second.turn});
++ f.commands[1].hostAck('accepted');assert.equal(b.children.length,1);assert.equal(b.children[0],old);
++ old.children[0].onclick({isTrusted:true});f.commands[2].hostAck('accepted');assert.equal(b.children.length,0);
++});
++
++
++test('computer startup error dismisses locally; same snapshot does not resurrect it',()=>{
++  const f=fixture(),{$}=f;
++  const error='系统共享请求未返回确认（60 秒超时），电脑模式未连接。';
++  const snap={phase:'idle',computerMode:{phase:'normal',generation:2,released:false,latest:{type:'error',text:error}}};
++  f.observe(snap);assert.equal($('voice-card').hidden,false);assert.equal($('computer-error-dismiss').hidden,false);assert.equal($('voice-card-text').textContent,error);
++  f.click('computer-error-dismiss');assert.equal($('computer-error-dismiss').hidden,true);assert.equal($('voice-card').hidden,true);
++  f.observe(snap);assert.equal($('voice-card').hidden,true);assert.equal(f.commands.length,0);
++  f.observe({phase:'idle',computerMode:{phase:'opening',generation:3,latest:null}});
++  f.observe({...snap,computerMode:{...snap.computerMode,generation:4}});assert.equal($('computer-error-dismiss').hidden,false);assert.equal($('voice-card-text').textContent,error);
++});
+--- a/desktop/native/macos_overlay.py
++++ b/desktop/native/macos_overlay.py
+@@ -46,7 +46,7 @@
+         return None
+     w, h, scale, areas = (d[k] for k in ("w", "h", "scale", "areas"))
+     if not (number(w) and number(h) and w >= 1 and h >= 1 and number(scale)
+-            and scale == 1 and isinstance(areas, list) and len(areas) <= 10):
++            and scale == 1 and isinstance(areas, list) and len(areas) <= 11):
+         return None
+     focus=d.get("focus",[])
+     if (not isinstance(focus,list) or len(focus)>max_focus or
+@@ -171,7 +171,7 @@
+ 
+ 
+ LAYOUT_BODY = r"""
+-  const rects = ['summon','panel','reminder','pet-keyboard','voice','pet-tasks','stop'];
++  const rects = ['summon','panel','reminder','pet-keyboard','voice','pet-tasks','stop','computer-error-dismiss'];
+   // Three separate visible brief cards. No rectangle for the transparent
+   // dock or gaps between adjacent buttons/cards.
+   const briefNodes=()=>Array.from(document.querySelectorAll('#task-briefs > .pet-brief')).slice(0,3);
+--- a/desktop/native/macos_overlay_test.py
++++ b/desktop/native/macos_overlay_test.py
+@@ -37,6 +37,12 @@
+                          {"areas": [[float("nan"),0,10,10,0]]}, {"areas": [[]]*4}]:
+             self.assertIsNone(validated_layout(json.dumps(row | override)))
+ 
++    def test_extra_computer_error_close_rectangle(self):
++        row={"w":500,"h":400,"scale":1,"areas":[[i*25,5,i*25+24,29,4] for i in range(11)]}
++        self.assertEqual(len(validated_layout(json.dumps(row))[2]),11)
++        row["areas"].append([280,5,304,29,4])
++        self.assertIsNone(validated_layout(json.dumps(row)))
++
+     def test_bounded_frame(self):
+         self.assertEqual(corner_frame((0, 70, 1440, 820)), (1056, 78, 376, 494))
+         left, bottom, w, h = corner_frame((-500, -150, 290, 200))
