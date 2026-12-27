@@ -9,8 +9,7 @@ def once(s,old,new):
     return s.replace(old,new)
 raw=(K/'docs/motion/model.js').read_text()
 raw=once(raw,"})(typeof module==='object'?module.exports:window);","})(optics);")
-(B/'horizon-idle.js').write_text('const optics = {};\n'+raw+'\nexport const KWLight = optics.KWLight;\n')
-(B/'horizon-idle.d.ts').write_text('export const KWLight: { Rig: new (key: string) => { step(dt: number, still?: boolean): unknown }; render(w: number, h: number, pose: unknown, pixels: Uint8ClampedArray): void }\n')
+(B/'horizon-idle.ts').write_text('// @ts-nocheck: exact original final VIS JavaScript optics source, compiled by the official client TypeScript pipeline.\nconst optics = {};\n'+raw+'\nexport const KWLight = optics.KWLight;\n')
 f=B/'KouWenBrand.tsx'
 s=once(f.read_text(),"import type { ReactNode } from 'react'","import { useEffect, useRef, type ReactNode } from 'react'\nimport { KWLight } from './horizon-idle.js'")
 old='''export function KouWenFrame({ hero, children }: HeroFrameOwnerProps & { children: ReactNode }) {
