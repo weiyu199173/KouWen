@@ -1,0 +1,116 @@
+diff --git a/clients/linux/src/portal_dbus.rs b/clients/linux/src/portal_dbus.rs
+index 7763154..8c51ceb 100644
+--- a/clients/linux/src/portal_dbus.rs
++++ b/clients/linux/src/portal_dbus.rs
+@@ -339,6 +339,7 @@ impl Portal {
+                 peer: self.explicit.as_ref().map(|(peer, _)| peer.clone()),
+                 close_attempted: false,
+                 closing: Arc::new(AtomicBool::new(false)),
++                closed_from_peer: Arc::new(AtomicBool::new(false)),
+                 restore_scope: None,
+             },
+             new_token,
+@@ -562,20 +563,47 @@ pub struct PortalSession {
+     peer: Option<String>,
+     close_attempted: bool,
+     closing: Arc<AtomicBool>,
++    // True only after this exact Portal Session emitted its real Closed.
++    closed_from_peer: Arc<AtomicBool>,
+     restore_scope: Option<(restore::Store,restore::Key)>,
+ }
+ 
++// The signal stream is already bound to the unique portal peer and path;
++// verify its actual message as well. EOF and unrelated signals are not
++// positive evidence that the compositor retired this physical session.
++fn exact_portal_closed(message: Option<&zbus::Message>, peer: &str, handle: &str) -> bool {
++    message.is_some_and(|m| {
++        let h = m.header();
++        h.message_type() == zbus::message::Type::Signal
++            && h.sender().is_some_and(|x| x.as_str() == peer)
++            && h.path().is_some_and(|x| x.as_str() == handle)
++            && h.interface().is_some_and(|x| x.as_str() == "org.freedesktop.portal.Session")
++            && h.member().is_some_and(|x| x.as_str() == "Closed")
++    })
++}
++
++fn confirmed_portal_close(result: Result<(), String>, observed_closed: bool) -> Result<(), String> {
++    if observed_closed { Ok(()) } else { result }
++}
++
+ impl PortalSession {
+     fn watch_closed(&self, stop:Arc<AtomicBool>)->Result<(),String>{
+         let peer=self.peer.as_deref().ok_or("unknown desktop portal owner")?;
+         let proxy=zbus::blocking::Proxy::new(&self.conn, peer, &self.handle, "org.freedesktop.portal.Session").map_err(e)?;
+         let mut closed=proxy.receive_signal("Closed").map_err(e)?;
+         let closing=self.closing.clone();
++        let closed_from_peer=self.closed_from_peer.clone();
++        let expected_peer=peer.to_owned();
++        let expected_handle=self.handle.to_string();
+         let restore_scope=self.restore_scope.clone();
+         std::thread::Builder::new().name("freefall-desktop-closed".into()).spawn(move||{
+-            // Unexpected native Closed/disconnection is not an invitation to
+-            // silently reopen. Retire the local token and stop the worker.
+-            let _=closed.next();
++            // Both real Closed and bus EOF retire the grant. Only a verified
++            // Closed signal positively proves the OS session has ended; put
++            // that fact in place before waking the worker to release input.
++            let signal=closed.next();
++            if exact_portal_closed(signal.as_ref(), &expected_peer, &expected_handle) {
++                closed_from_peer.store(true,Ordering::Release);
++            }
+             if !closing.load(Ordering::Acquire) {
+                 if let Some((store,key))=restore_scope {store.forget(&key);}
+             }
+@@ -585,7 +613,8 @@ impl PortalSession {
+     }
+     pub(crate) fn explicit_owner_current(&self) -> Result<(), String> {
+         let peer = self.peer.as_ref().ok_or("not an explicit desktop grant")?;
+-        if self.close_attempted || portal_owner(&self.conn)? != *peer { return Err("desktop grant no longer current".into()); }
++        if self.close_attempted || self.closed_from_peer.load(Ordering::Acquire)
++            || portal_owner(&self.conn)? != *peer { return Err("desktop grant no longer current".into()); }
+         Ok(())
+     }
+     pub(crate) fn forget_restore(&self) {
+@@ -600,7 +629,10 @@ impl PortalSession {
+         let result = current.and_then(|_|close_session_to(&self.conn, self.peer.as_deref().unwrap(), &self.handle));
+         if result.is_err(){self.forget_restore();}
+         let _ = self.conn.clone().close();
+-        result
++        // A real Closed may precede Close (which then has no object) or
++        // arrive concurrently. Never infer closure from an error or EOF;
++        // input release and PipeWire join remain separately required.
++        confirmed_portal_close(result,self.closed_from_peer.load(Ordering::Acquire))
+     }
+     fn notify<B>(&self, method: &str, body: &B) -> Result<(), String>
+     where
+@@ -974,6 +1006,30 @@ pub fn start_shortcut_monitor(tx: Sender<monitor::Signal>) -> Result<String, Str
+ 
+ #[cfg(test)]
+ mod tests {
++    #[test]
++    fn exact_closed_proves_only_its_original_session_not_eof_or_unrelated_signal() {
++        let peer=":1.42";
++        let path="/org/freedesktop/portal/desktop/session/1_99/test";
++        let interface="org.freedesktop.portal.Session";
++        let signal=|sender:&str,object:&str,iface:&str,member:&str| {
++            zbus::Message::signal(object,iface,member).unwrap()
++                .sender(sender).unwrap().build(&()).unwrap()
++        };
++        let actual=signal(peer,path,interface,"Closed");
++        assert!(super::exact_portal_closed(Some(&actual),peer,path));
++        assert!(!super::exact_portal_closed(None,peer,path));
++        let foreign=signal(":1.43",path,interface,"Closed");
++        let other_object=signal(peer,"/org/freedesktop/portal/desktop/session/1_99/other",interface,"Closed");
++        let other_interface=signal(peer,path,"org.freedesktop.portal.Request","Closed");
++        let other_member=signal(peer,path,interface,"Other");
++        for m in [&foreign,&other_object,&other_interface,&other_member] {
++            assert!(!super::exact_portal_closed(Some(m),peer,path));
++            assert!(super::confirmed_portal_close(Err("unknown object".into()),super::exact_portal_closed(Some(m),peer,path)).is_err());
++        }
++        assert!(super::confirmed_portal_close(Err("unknown object".into()),super::exact_portal_closed(Some(&actual),peer,path)).is_ok());
++        assert!(super::confirmed_portal_close(Err("bus EOF".into()),super::exact_portal_closed(None,peer,path)).is_err());
++        assert!(super::confirmed_portal_close(Ok(()),false).is_ok());
++    }
+     use super::*;
+ 
+     fn streams(props: HashMap<&'static str, Value<'static>>) -> Vec<Stream> {
