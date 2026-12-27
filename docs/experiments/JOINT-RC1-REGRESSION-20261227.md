@@ -1,0 +1,21 @@
+# 2026-12-27 DSH rc.1 联合预览：七项整改
+
+负责人要求一次完整验收，不把诊断版当作交付版。下表区分已落地、软件证据与真人验收；最终用户确认才算完整通过。
+
+| 项目 | 根因/整改 | 当前软件证据 | 真人验收 |
+| --- | --- | --- | --- |
+| 1. 浮球主体 | Horizon 原98×96改118×115 CSS px，紧凑79×59；保持透明与比例 | [视觉源码](../../desktop/pet/web/visual-refresh.css)，[VIS](../VIS.md)；定位及输入区域回归 | 待确认大小观感 |
+| 2. 语音按钮及输入 | rc.1 自带官方 voice-input bundle 但新 profile 默认缺；本机清理旧环境后录音依赖缺失、诊断为0帧。补官方套件与锁定的 sounddevice/CFFI/pycparser；用独立系统站点 venv 保持 GTK | 官方提供者实际 ready；默认输入格式枚举成功，19项语音回归通过；全新离线 venv 安装通过。[语音安装记录](../DSH-RC1-VOICE-SETUP.md)、[安装脚本](../../scripts/prepare_linux_voice_runtime.py) | 用户真实点击说话、转写与DSH任务待验 |
+| 3. 退出与启动 | 一次退出经用户确认系主动退出，非闪退；另一次关闭工作台后旧后台实例残留，新配对不能就绪。正常退出旧 DSH 后重新启动，原新会话就绪；持续记录正常退出信号与异常，不自动重启 | 新实例配对实证；此前自退出原因未定 | 连续运行、主动退出及正常再次启动待验 |
+| 4. 设置动画室 | 将最终 docs/motion 的27项控件和原模型嵌入已有设置页，保留独立四项偏好配置 | [生成器](../../packages/dsh-appearance-settings/build_motion_studio.py)、[现行插件界面](../../packages/dsh-appearance-settings/client.js)，27动作/216边缘帧/181角度/5过渡/3旋转通过；rc.1新预览插件已构建 | 实际工作台设置页待新联合包安装 |
+| 5. DSH 首页标语与背景 | 最终标语「指给它看。随时改口。」；原 Horizon idle 透明 Canvas 动画，不再静态光带 | [GitHub Actions 构建](https://github.com/weiyu199173/KouWen/actions/runs/52132333385)，源码变化与回归/预检已通过，安装包构建中 | 新对话页实际显示待验 |
+| 6. 气泡遮住黑洞 | 昨日旧 Three 原生避让仅针对 Three，新 Horizon 没进入该分支；复用原气泡定位支架、按实际浮球外轮廓排布；同一简报生命周期和导航不改 | 本机 Horizon/历史Three、拖拽和点击区域共33项回归通过；新版运行时 public main 迁移尚未完成 | 实际语句气泡、状态与点击跳转待验 |
+| 7. 应用图标 | 叩问桌宠图标改为最终透明黑洞主体，DSH工作台品牌 K 保持独立 | 本机桌面入口已改，[VIS](../VIS.md)，直接使用最终素材 [black-hole.png](../../site/assets/black-hole.png) | 桌面菜单图标实际显示待确认 |
+
+## 安装与回归要求
+
+- 新启动必须调用同一个正常应用入口，新 DSH 会话就绪后才显示浮球。
+- 首次安装必须包含官方 DSH voice bundle 与本机原生语音运行环境，不要求重复输入 API；已经关闭某扩展的既有用户配置不自动重置。
+- Linux x64 CPython 3.12: 安装 libportaudio2、python3-venv、GTK/WebKit 原依赖；执行 `python3 scripts/prepare_linux_voice_runtime.py --runtime <installation>/voice-runtime`，使用该 venv 的 Python 启动叩问。
+- 每次视觉切换要同时跑实际边框、浮球、拖拽、气泡、设置与状态回归。不用旧 Three 的限定测试替代 Horizon 真实布局。
+- 不把输入设备元数据、模拟回归或未打开麦克风的安装检查冒充真实语音验收。不读取/保存用户 API，不在启动时录音。
