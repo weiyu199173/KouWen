@@ -1,0 +1,27 @@
+--- a/computer-provider.test.mjs
++++ b/computer-provider.test.mjs
+@@ -52,7 +52,7 @@
+  try{
+   const c=connect(p),{nonce}=await c.next()
+   c.send({kind:'check',proof:mac(secret,['kouwen-computer-provider-check-v1',nonce])})
+-  assert.deepEqual(await c.next(),{kind:'status',ready:true,proof:mac(secret,['kouwen-computer-provider-status-v1',nonce,true])})
++  assert.deepEqual(await c.next(),{kind:'status',ready:true,reason:'ready',proof:mac(secret,['kouwen-computer-provider-status-v1',nonce,true,'ready'])})
+   assert.equal(n,0)
+  }finally{p.close()}
+ })
+@@ -113,11 +113,11 @@
+  globalThis.fetch=async(url,opts)=>{fetches++;assert.equal(url,ENDPOINT);assert.equal(opts.redirect,'error');assert.equal(opts.headers.authorization,'Bearer fixture-only');assert.equal(opts.body,body());return response()}
+  try{
+   const signal=new AbortController().signal
+-  assert.equal(await p.ready(signal),true);assert.equal(authorized,0)
++  assert.equal(await p.ready(signal),true);assert.equal(await p.diagnose(signal),'ready');assert.equal(authorized,0)
+   assert.equal((await p.stream(body(),signal)).status,200);assert.equal(authorized,1);assert.equal(fetches,1)
+-  route='account';assert.equal(await p.ready(signal),false)
+-  route='api-key';configured=false;assert.equal(await p.ready(signal),false);await assert.rejects(p.stream(body(),signal),/provider_configuration/)
+-  configured=true;model=['text'];assert.equal(await p.ready(signal),false)
++  route='account';assert.equal(await p.ready(signal),false);assert.equal(await p.diagnose(signal),'route_unavailable')
++  route='api-key';configured=false;assert.equal(await p.ready(signal),false);assert.equal(await p.diagnose(signal),'credential_not_configured');await assert.rejects(p.stream(body(),signal),/provider_configuration/)
++  configured=true;model=['text'];assert.equal(await p.ready(signal),false);assert.equal(await p.diagnose(signal),'model_not_visual')
+   assert.equal(authorized,1);assert.equal(fetches,1)
+  }finally{globalThis.fetch=old}
+ })
