@@ -1,0 +1,17 @@
+{
+  "upstreams": {
+    "freefall": "9c899c04a16f013cac4e5ec325580dcf4c4253e4",
+    "miniskydive": "ea8252910bd03098c0fe0563aabea74e0f2f65fd"
+  },
+  "total": 1663,
+  "review_counts": {
+    "semantic_complete": 1289,
+    "binary_provenance_reviewed": 70,
+    "data_parsed": 299,
+    "lock_structure_reviewed": 4,
+    "document_text_reviewed": 1
+  },
+  "full_review_index_sha256": "48f682b360e358689e5c37577c6ae1858de8bae078844cde5dc8adcbb9918162",
+  "inventory_sha256": "95903a781a5e07f1e88692290acfabcf9e7e546f1aaf60968142e172c8d62e5f",
+  "scope": "Every locked file has a complete audit disposition. Semantic source review, structured data checks, binary provenance, lock metadata and document checks are distinct; no assertion of feature parity or actual desktop acceptance."
+}
