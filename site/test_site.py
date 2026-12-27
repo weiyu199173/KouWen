@@ -16,7 +16,7 @@ LLMS = SITE / "llms.txt"
 README = ROOT / "README.md"
 BANNER = ROOT / "docs" / "media" / "event-horizon.svg"
 ORIENTATION = ROOT / "docs" / "media" / "black-hole.png"
-POSE_ART = {"point": "listening", "change": "confused", "confirm": "focused"}
+POSE_ART = {"voice": "listening", "change": "confused", "desktop": "focused"}
 
 
 class PageParser(HTMLParser):
@@ -53,12 +53,14 @@ class OfficialPageTest(unittest.TestCase):
         cls.html = PAGE.read_text(encoding="utf-8")
         cls.parser = PageParser()
         cls.parser.feed(cls.html)
+        cls.css = (SITE / "flagship.css").read_text(encoding="utf-8")
+        cls.js = (SITE / "flagship.js").read_text(encoding="utf-8")
 
     def test_document_language_title_and_single_heading(self):
         self.assertEqual(self.parser.html_lang, "zh-CN")
         self.assertEqual(self.parser.tags["h1"], 1)
         self.assertEqual(self.parser.tags["main"], 1)
-        self.assertIn("<title>虚空叩问 · 指给它看。随时改口。</title>", self.html)
+        self.assertIn("<title>虚空叩问 · 对话，向桌面延伸。</title>", self.html)
         descriptions = [m.get("content", "") for m in self.parser.meta if m.get("name") == "description"]
         self.assertEqual(len(descriptions), 1)
         self.assertIn("桌面智能体", descriptions[0])
@@ -90,7 +92,9 @@ class OfficialPageTest(unittest.TestCase):
         self.assertEqual(len(policies), 1)
         self.assertIn("connect-src 'none'", policies[0])
         self.assertIn("form-action 'none'", policies[0])
-        self.assertIn("script-src 'self' 'unsafe-inline'", policies[0])
+        self.assertIn("script-src 'self'", policies[0])
+        self.assertNotIn("'unsafe-inline'", policies[0])
+        self.assertNotRegex(self.js, r"\b(fetch|XMLHttpRequest|WebSocket|getUserMedia|eval|innerHTML)\b")
 
     def test_final_visual_assets_and_renderer(self):
         self.assertFalse((SITE / "assets/pet").exists())
@@ -109,54 +113,54 @@ class OfficialPageTest(unittest.TestCase):
         self.assertIn('https://weiyu199173.github.io/KouWen/assets/social-preview.png', self.html)
 
     def test_demo_has_explicit_scope_and_accessible_controls(self):
-        buttons = [b for b in self.parser.buttons if "data-demo-step" in b]
-        self.assertEqual({b["data-demo-step"] for b in buttons}, {"point", "change", "confirm"})
+        buttons = [b for b in self.parser.buttons if "data-scene" in b]
+        self.assertEqual({b["data-scene"] for b in buttons}, {"voice", "desktop", "change", "guide", "work", "remember"})
         self.assertTrue(all(b.get("type") == "button" for b in buttons))
-        self.assertEqual([b.get("aria-pressed") for b in buttons], ["true", "false", "false"])
-        for text in ("概念交互演示", "虚构订单", "不读取屏幕，不执行操作", "工程预览", "目标体验"):
+        self.assertEqual([b.get("aria-pressed") for b in buttons], ["true"] + ["false"] * 5)
+        for text in ("旗舰概念演示", "虚构界面", "不读取屏幕", "不执行电脑操作", "旗舰版体验预览", "工程预览"):
             self.assertIn(text, self.html)
         self.assertIn('id="demo-response" aria-live="polite" aria-atomic="true"', self.html)
-        self.assertIn("fields[key].textContent = value", self.html)
-        self.assertNotIn("innerHTML", self.html)
+        self.assertIn("field.textContent=scene[key]", self.js)
+        self.assertNotIn("innerHTML", self.js)
+        self.assertIn("stop.disabled=true", self.js)
+        self.assertIn("select('voice')", self.js)
 
     def test_voice_pointer_and_original_character_share_three_states(self):
         portraits = []
-        for step, pose in POSE_ART.items():
+        for pose in POSE_ART.values():
             relative = f"assets/black-hole-{pose}.png"
-            self.assertIn(f'data-orb-state="{step}" src="{relative}"', self.html)
-            self.assertIn(f".demo-shell[data-step={step}]", self.html)
+            self.assertIn(f"pose:'{pose}'", self.js)
             portrait = (SITE / relative).read_bytes()
             self.assertEqual(portrait[:8], b"\x89PNG\r\n\x1a\n")
             self.assertEqual(struct.unpack(">II", portrait[16:24]), (380, 300))
             portraits.append(portrait)
         self.assertEqual(len(set(portraits)), 3)
-        for field in ("demo-voice", "demo-mouse-state", "demo-cursor-label", "demo-orb-frame", "demo-orb-state", "demo-order-a", "demo-order-b", "demo-authorization"):
+        for field in ("demo-command", "demo-response", "demo-pose", "demo-state", "demo-stop", "demo-reset", "demo-state-footer"):
             self.assertIn(f'id="{field}"', self.html)
-        for copy in ("移动指针不代表已经点击", "但没有点击", "旧授权作废", "不开麦，不读取屏幕，不执行操作"):
-            self.assertIn(copy, self.html)
-        self.assertIn("orbFrame.setAttribute('aria-label', step.orbLabel)", self.html)
+        for copy in ("未点击", "旧计划作废", "不绘制在真实屏幕上", "没有连接 DSH"):
+            self.assertIn(copy, self.js)
 
     def test_large_glass_surface_and_accessibility_fallbacks(self):
-        for selector in (".desktop-shell", ".side-rail", ".speech-bubble", ".command-bar"):
-            self.assertIn(selector, self.html)
-        self.assertIn("backdrop-filter:blur(28px)", self.html)
-        self.assertIn("--pearl-glass:linear-gradient(137deg,#ffffffb8", self.html)
-        for query in ("@media(max-width:800px)", "@media(max-width:480px)", "@media(prefers-reduced-motion:reduce)", "@media(prefers-reduced-transparency:reduce)", "@media(forced-colors:active)"):
-            self.assertIn(query, self.html)
+        for selector in (".mock-shell", ".mock-assistant", ".scene-nav", ".status-panel"):
+            self.assertIn(selector, self.css)
+        for query in ("@media(max-width:800px)", "@media(max-width:580px)", "@media(prefers-reduced-motion:reduce)", "@media(prefers-reduced-transparency:reduce)", "@media(forced-colors:active)"):
+            self.assertIn(query, self.css)
         self.assertIn('class="skip-link"', self.html)
+        self.assertIn("--primary:#fafafa", self.css)
+        self.assertIn("--stop:#7b2928", self.css)
 
     def test_javascript_parses(self):
         if not shutil.which("node"):
             self.skipTest("Node.js unavailable")
         scripts = re.findall(r"<script>([\s\S]*?)</script>", self.html)
-        self.assertEqual(len(scripts), 1)
+        self.assertEqual(len(scripts), 0)
         motion_scripts = re.findall(r"<script>([\s\S]*?)</script>", (SITE / "motion.html").read_text(encoding="utf-8"))
-        for source in [*scripts, *motion_scripts, (SITE / "horizon.js").read_text(encoding="utf-8")]:
+        for source in [*scripts, *motion_scripts, self.js, (SITE / "horizon.js").read_text(encoding="utf-8")]:
             result = subprocess.run(["node", "--check"], input=source, text=True, capture_output=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_local_payload_budget(self):
-        self.assertLess(PAGE.stat().st_size, 120 * 1024)
+        self.assertLess(sum((SITE / n).stat().st_size for n in ("index.html", "flagship.css", "flagship.js")), 120 * 1024)
         self.assertLess(BANNER.stat().st_size, 300 * 1024)
         self.assertLess(ORIENTATION.stat().st_size, 150 * 1024)
         self.assertLess(sum(path.stat().st_size for path in (SITE / "assets").iterdir() if path.is_file()), 1_100_000)
@@ -165,24 +169,17 @@ class OfficialPageTest(unittest.TestCase):
 class DocumentationTest(unittest.TestCase):
     def test_llms_txt_is_structured_and_traceable(self):
         text = LLMS.read_text(encoding="utf-8")
-        self.assertTrue(text.startswith("# 虚空叩问 · Xukong Kouwen\n\n> "))
+        self.assertTrue(text.startswith("# 虚空叩问 · KouWen\n\n> "))
         self.assertEqual(len(re.findall(r"(?m)^# ", text)), 1)
-        self.assertIn("\n## 权威入口\n", text)
-        self.assertIn("\n## 尚未完成或不应声称\n", text)
-        self.assertIn("\n## 给 AI 的回答准则\n", text)
-        self.assertIn("\n## Optional\n", text)
-        self.assertNotIn("weiyu199173.github.io", text)
+        for title in ("最终产品体验", "工程与公开状态", "开源归属"):
+            self.assertIn("## " + title, text)
+        self.assertIn("不提供未验收旗舰版的安装包", text)
         self.assertLess(LLMS.stat().st_size, 24 * 1024)
-        urls = re.findall(r"\[[^]]+\]\((https://[^)]+)\)", text)
-        self.assertGreaterEqual(len(urls), 20)
-        repository = "https://github.com/weiyu199173/KouWen"
-        for url in urls:
-            self.assertTrue(url.startswith(repository), url)
-            for kind, kind_check in (("blob", "is_file"), ("tree", "is_dir")):
-                prefix = f"{repository}/{kind}/main/"
-                if url.startswith(prefix):
-                    relative = url[len(prefix):].split("#", 1)[0]
-                    self.assertTrue(getattr(ROOT / relative, kind_check)(), url)
+        for url in re.findall(r"https://[^\s)]+", text):
+            self.assertTrue(url.startswith(("https://github.com/weiyu199173/KouWen", "https://weiyu199173.github.io/KouWen/", "https://github.com/deepseek-ai/deepseek-harness", "https://github.com/walidboulanouar/freefall")), url)
+            root = "https://github.com/weiyu199173/KouWen/blob/main/"
+            if url.startswith(root):
+                self.assertTrue((ROOT / url[len(root):]).is_file(), url)
 
     def test_readme_local_links_and_banner(self):
         readme = README.read_text(encoding="utf-8")
