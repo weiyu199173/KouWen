@@ -84,3 +84,27 @@ s=f.read_text()
 s=once(s,'initProfile(projectDir, DESKTOP_BUNDLES)',"initProfile(projectDir, [...DESKTOP_BUNDLES, '@deepseek-ai/dsh-experimental-voice-input-bundle'])")
 f.write_text(s)
 print('Fresh joint desktop profile enables original official voice input')
+
+f=D/'scripts/optional-bundles.spec.ts'
+s=once(f.read_text(),"globSync, mkdtempSync, readFileSync, rmSync","globSync, mkdtempSync, readFileSync, rmSync, writeFileSync")
+s+="""
+it('KouWen fresh desktop profile selects native voice once and preserves user edits', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kouwen-desktop-voice-'))
+  onTestFinished(() => rmSync(dir,{recursive:true,force:true}))
+  const voice='@deepseek-ai/dsh-experimental-voice-input-bundle'
+  createPluginProfile(dir)
+  const names=readProfileManifest('test',dir).dsh?.profile?.bundles ?? []
+  expect(names.filter(x=>x===voice)).toHaveLength(1)
+  const rows=flattenRows(composeEntries(names.map(x=>bundle(x).patches)))
+  for(const id of ['speech-to-text','speech-to-text-sensevoice','speech-to-text-deepseek','api-speech-to-text','ui-voice-input']){
+    expect(rows.filter(x=>x.id===id)).toHaveLength(1)
+  }
+  const path=join(dir,'package.json')
+  const user=JSON.parse(readFileSync(path,'utf8'))
+  user.dsh.profile.bundles=user.dsh.profile.bundles.filter((x:string)=>x!==voice)
+  writeFileSync(path,JSON.stringify(user,null,2)+'\\n')
+  createPluginProfile(dir)
+  expect(readProfileManifest('test',dir).dsh?.profile?.bundles).not.toContain(voice)
+})
+"""
+f.write_text(s)
