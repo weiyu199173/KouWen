@@ -1,0 +1,34 @@
+"""Prepare an isolated exact upstream Python source copy for KouWen.
+
+This does not launch a socket, change a provider, grant a permission or run a model.
+"""
+from pathlib import Path
+import shutil, subprocess
+ROOT=Path(__file__).resolve().parents[2]
+UP=ROOT/'upstream'/'freefall'
+COMMIT='9c899c04a16f013cac4e5ec325580dcf4c4253e4'
+def once(s,a,b):
+    if s.count(a)!=1:raise ValueError(f'expected exact unique upstream hunk: {a[:70]}')
+    return s.replace(a,b,1)
+def prepare(dest):
+    dest=Path(dest).resolve()
+    if dest.exists():raise FileExistsError(dest)
+    revision=subprocess.check_output(['git','-C',str(UP),'rev-parse','HEAD'],text=True).strip()
+    clean=subprocess.check_output(['git','-C',str(UP),'status','--porcelain','--untracked-files=no'],text=True).strip()
+    if revision!=COMMIT or clean:raise ValueError('wrong or changed upstream source')
+    shutil.copytree(UP/'src',dest/'src',ignore=shutil.ignore_patterns('__pycache__'))
+    for name in ('LICENSE','README.md','pyproject.toml'):
+        shutil.copy2(UP/name,dest/name)
+    p=dest/'src/freefall/server/__init__.py';s=p.read_text()
+    s=once(s,'def __init__(self, cfg, owner_token=None):','def __init__(self, cfg, owner_token=None, *, session_factory=None):\n        self.session_factory = session_factory or Session')
+    s=once(s,'s = Session(self.cfg, ws, task_ids=self.task_ids, defer_task_path=True)','s = self.session_factory(self.cfg, ws, task_ids=self.task_ids, defer_task_path=True)')
+    s=once(s,'async def serve(host, port, cfg, on_listening=None, allow_remote=False):','async def serve(host, port, cfg, on_listening=None, allow_remote=False, *, session_factory=None):')
+    s=once(s,'hub = Hub(cfg, owner_token=take_owner_token())','hub = Hub(cfg, owner_token=take_owner_token(), session_factory=session_factory)')
+    p.write_text(s)
+    from .upstream_refinements import patch_tree
+    patch_tree(dest/'src',once)
+    return dest
+if __name__=='__main__':
+    import argparse
+    p=argparse.ArgumentParser();p.add_argument('destination');args=p.parse_args()
+    print(prepare(args.destination))

@@ -1,0 +1,1 @@
+{"freefall":{"repository":"https://github.com/walidboulanouar/freefall","commit":"9c899c04a16f013cac4e5ec325580dcf4c4253e4","license":"MIT"},"miniskydive":{"repository":"https://github.com/MiG-NJU/MiniSkydive","commit":"ea8252910bd03098c0fe0563aabea74e0f2f65fd","license":"Apache-2.0"},"integration":{"license":"MIT","python":"3.11+","model_auto_download":false}}

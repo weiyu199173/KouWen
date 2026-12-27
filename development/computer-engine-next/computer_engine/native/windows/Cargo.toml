@@ -1,0 +1,22 @@
+[package]
+name = "kouwen-windows-native"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT"
+publish = false
+[lib]
+crate-type = ["rlib", "cdylib"]
+[dependencies]
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+freefall-client-core = { path = "../../../upstream/freefall/clients/core" }
+freefall-windows = { path = "../../../upstream/freefall/clients/windows" }
+freefall-lines = { path = "../../../upstream/freefall/clients/brain/lines", optional = true }
+[target.'cfg(windows)'.dependencies.windows]
+version = "=0.62.2"
+features = ["Win32_Foundation", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Com", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_Storage_Packaging_Appx"]
+[workspace]
+
+[features]
+owner-effects = ["dep:freefall-lines"]

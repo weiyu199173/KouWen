@@ -1,0 +1,61 @@
+"""Unified engine's original native owner lane.
+
+The caller uses the existing authenticated native Session, not a second
+screen socket, a duplicate executor, or a fabricated permission.
+"""
+import json
+from freefall.server.session import Session,cut_off_open
+from freefall.audio.utterance import clean_transcript,is_stop
+from .targeted import TargetedStopMixin
+from .voice import VoiceRuntime
+
+class ComputerSession(TargetedStopMixin,Session):
+    def __init__(self,*args,**kwargs):
+        super().__init__(*args,**kwargs)
+        self.voice_input=VoiceRuntime(self,clean_transcript=clean_transcript,is_stop=is_stop,cut_off_open=cut_off_open)
+    async def receive(self,msg):
+        if isinstance(msg,bytes):return await super().receive(msg)
+        event=json.loads(msg);kind=event['type']
+        if kind not in ('kouwen.speech.start','kouwen.speech.end','kouwen.speech.transcript','kouwen.speech.cancel'):
+            return await super().receive(msg)
+        if not self.owner:raise ValueError('owner session required')
+        d=event['data']
+        if not isinstance(d,dict):raise ValueError('invalid event data')
+        uid=d.get('id')
+        if uid is None and kind!='kouwen.speech.cancel' or uid is not None and (not isinstance(uid,str) or not uid or len(uid)>128):raise ValueError('invalid event id')
+        from computer_engine.speech.pipeline import SpeechStart,SpeechEnd,Transcript,Cancel
+        now=self.clock.now()
+        if kind=='kouwen.speech.start':return await self.voice_event(SpeechStart(uid,now))
+        if kind=='kouwen.speech.end':return await self.voice_event(SpeechEnd(uid,now))
+        if kind=='kouwen.speech.transcript':
+            rev,text,final=d.get('revision'),d.get('text'),d.get('final')
+            if type(rev) is not int or rev<0 or type(final) is not bool or not isinstance(text,str):raise ValueError('invalid transcript')
+            return await self.voice_event(Transcript(uid,rev,text,final,now),correction_of=d.get('correction_of'))
+        scope=d.get('scope')
+        if scope not in ('speech','playback','task'):raise ValueError('invalid stop scope')
+        return await self.voice_event(Cancel(uid,scope,'owner_request',now))
+    def brain(self,provider=None,decider=None,planning=False,model=None):
+        instance=super().brain(provider,decider,planning=planning,model=model)
+        if planning and model is None:
+            from freefall.providers.openai_compatible import OpenAICompatibleProvider
+            if isinstance(instance.provider,OpenAICompatibleProvider):
+                instance.provider.strict_action_stream=True
+        return instance
+    @staticmethod
+    async def serve_owner(host,port,cfg,on_listening=None):
+        from freefall.server import serve
+        return await serve(host,port,cfg,on_listening=on_listening,session_factory=ComputerSession)
+    async def voice_event(self,event,*,correction_of=None):
+        """Called by the single local microphone event router for the already active owner session."""
+        if not self.owner:
+            raise ValueError('owner session required')
+        from computer_engine.speech.pipeline import SpeechStart, SpeechEnd, Transcript, Cancel
+        if isinstance(event,SpeechStart):
+            return self.voice_input.speech_start(event)
+        if isinstance(event,SpeechEnd):
+            return self.voice_input.speech_end(event)
+        if isinstance(event,Transcript):
+            return await self.voice_input.transcript(event,correction_of=correction_of)
+        if isinstance(event,Cancel):
+            return await self.voice_input.cancel(event)
+        return None
