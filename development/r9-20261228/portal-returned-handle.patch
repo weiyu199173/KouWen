@@ -1,0 +1,209 @@
+--- a/clients/linux/src/portal_dbus.rs
++++ b/clients/linux/src/portal_dbus.rs
+@@ -94,41 +94,52 @@
+     where
+         B: serde::Serialize + zbus::zvariant::DynamicType,
+     {
+-        let unique = self
+-            .conn
+-            .unique_name()
+-            .ok_or("no unique name on the session bus")?
+-            .to_string();
+-        let path = portal::request_path(&unique, token);
+-        let proxy = zbus::blocking::proxy::Builder::<zbus::blocking::Proxy>::new(&self.conn)
+-            .destination(DESTINATION)
+-            .map_err(e)?
+-            .path(path)
+-            .map_err(e)?
+-            .interface("org.freedesktop.portal.Request")
+-            .map_err(e)?
+-            .cache_properties(CacheProperties::No)
+-            .build()
+-            .map_err(e)?;
+-        // Subscribe before the call so the Response can not be missed; wait
+-        // for it on a helper thread so a portal that never answers times out.
+-        let mut responses = proxy.receive_signal("Response").map_err(e)?;
+-        let (answer, answered) = std::sync::mpsc::channel();
+-        std::thread::Builder::new()
+-            .name("freefall-portal-response".into())
+-            .spawn(move || {
+-                let _ = answer.send(responses.next());
+-            })
+-            .map_err(|err| format!("portal thread: {err}"))?;
+-        self.conn
+-            .call_method(Some(DESTINATION), OBJECT, Some(iface), method, body)
+-            .map_err(e)?;
++        let unique = self.conn.unique_name()
++            .ok_or("no unique name on the session bus")?.to_string();
++        let predicted = portal::request_path(&unique, token);
++        // The Portal Request specification says to subscribe before calling,
++        // then use the returned handle, which need not equal the prediction.
++        // Subscribe narrowly to the portal's Request.Response, but buffer
++        // any real returned path, including a response preceding the reply.
++        let rule = zbus::MatchRule::builder()
++            .msg_type(zbus::message::Type::Signal)
++            .sender(DESTINATION).map_err(e)?
++            .interface("org.freedesktop.portal.Request").map_err(e)?
++            .member("Response").map_err(e)?
++            .build();
++        let responses = zbus::blocking::MessageIterator::for_match_rule(rule, &self.conn, Some(64)).map_err(e)?;
++        let reply = self.conn.call_method(Some(DESTINATION), OBJECT, Some(iface), method, body).map_err(e)?;
++        let handle: OwnedObjectPath = reply.body().deserialize().map_err(e)?;
++        let owner = reply.header().sender().ok_or("portal method reply has no sender")?.to_string();
++        let matched = predicted == handle.as_str();
++        if matches!(method, "CreateSession" | "SelectDevices" | "SelectSources" | "Start" | "BindShortcuts") {
++            eprintln!("freefall-portal method={method} handle_match={matched} response=pending");
++        }
++        // Only the unique sender of the actual MethodReturn and its exact
++        // returned Request handle may complete the request. A well-known
++        // sender match alone is not enough for unicast D-Bus signals.
+         let wait = portal::response_wait(self.picker_until, Instant::now(), RESPONSE_TIMEOUT);
+-        let msg = portal::wait_response(&answered, wait, method, self.picker_until.is_some()).inspect_err(|_| {
+-            // Take the dialog away: the run is ending without an answer. No
+-            // reply is awaited: a portal busy with its picker may answer
+-            // nothing until the picker closes.
+-            close_request(&self.conn, proxy.path());
++        let timed_out = if self.picker_until.is_some() {
++            portal::picker_timed_out(method, portal::PICKER_TIMEOUT)
++        } else { format!("the portal did not answer {method} within {} s", wait.as_secs()) };
++        let mut stream = responses.into_inner();
++        let outcome = async_io::block_on(async {
++            let receive = receive_request_response(&mut stream, &owner, handle.as_str());
++            let expire = async { async_io::Timer::after(wait).await; Err(timed_out.clone()) };
++            let result = futures_lite::future::race(receive, expire).await;
++            zbus::AsyncDrop::async_drop(stream).await;
++            result
++        });
++        // Fixed non-sensitive diagnostics; no D-Bus names, paths, tokens,
++        // result payload, or screen content. Stderr is the existing CLI lane.
++        if matches!(method, "CreateSession" | "SelectDevices" | "SelectSources" | "Start" | "BindShortcuts") {
++            let state = match &outcome { Ok(_) => "received", Err(err) if err == &timed_out => "timeout", Err(err) if err == "the portal went away" => "closed", Err(_) => "error" };
++            eprintln!("freefall-portal method={method} handle_match={matched} response={state}");
++        }
++        let msg = outcome.inspect_err(|_| {
++            // On timeout, close precisely the returned request on the
++            // original portal owner, never a guessed handle or new owner.
++            close_request(&self.conn, &owner, &ObjectPath::from(&handle));
+         })?;
+         let (code, results): (u32, HashMap<String, OwnedValue>) = msg.body().deserialize().map_err(e)?;
+         portal::response(code)?;
+@@ -298,10 +309,30 @@
+     }
+ }
+ 
++/// Match only the actual method reply's owner and request handle.
++fn is_request_response(msg: &zbus::Message, owner: &str, handle: &str) -> bool {
++    let h = msg.header();
++    msg.message_type() == zbus::message::Type::Signal
++        && h.sender().is_some_and(|name| name.as_str() == owner)
++        && h.path().is_some_and(|path| path.as_str() == handle)
++        && h.interface().is_some_and(|iface| iface.as_str() == "org.freedesktop.portal.Request")
++        && h.member().is_some_and(|member| member.as_str() == "Response")
++}
++
++async fn receive_request_response<S>(stream: &mut S, owner: &str, handle: &str) -> Result<zbus::Message, String>
++where S: futures_lite::Stream<Item=zbus::Result<zbus::Message>> + Unpin {
++    use futures_lite::StreamExt;
++    while let Some(msg) = stream.next().await {
++        let msg = msg.map_err(e)?;
++        if is_request_response(&msg, owner, handle) { return Ok(msg); }
++    }
++    Err("the portal went away".into())
++}
++
+ /// Request.Close on `path`, sent without waiting for a reply.
+-fn close_request(conn: &Connection, path: &ObjectPath<'_>) {
++fn close_request(conn: &Connection, owner: &str, path: &ObjectPath<'_>) {
+     let msg = zbus::message::Message::method_call(path.clone(), "Close")
+-        .and_then(|b| b.destination(DESTINATION))
++        .and_then(|b| b.destination(owner))
+         .and_then(|b| b.interface("org.freedesktop.portal.Request"))
+         .and_then(|b| b.with_flags(zbus::message::Flags::NoReplyExpected))
+         .and_then(|b| b.build(&()));
+@@ -766,3 +797,62 @@
+         assert_eq!(streams(props), vec![want]);
+     }
+ }
++
++#[cfg(test)]
++mod returned_handle_tests {
++    use super::*;
++
++    const ACTUAL: &str = "/org/freedesktop/portal/desktop/request/fixture/actual";
++    const WRONG: &str = "/org/freedesktop/portal/desktop/request/fixture/wrong";
++
++    #[test]
++    fn buffered_actual_response_ignores_wrong_path_and_sender() {
++        let response = |sender, path, code| {
++            let empty: HashMap<String, OwnedValue> = HashMap::new();
++            zbus::Message::signal(path, "org.freedesktop.portal.Request", "Response").unwrap()
++                .sender(sender).unwrap().build(&(code, empty)).unwrap()
++        };
++        // Real zbus wire messages buffered before the request method returns;
++        // the first two responses are not for this exact returned handle and
++        // sender. The same receiver used by Portal::request must ignore them.
++        let mut stream = futures_lite::stream::iter([
++            Ok(response(":1.20", WRONG, 1u32)),
++            Ok(response(":1.21", ACTUAL, 1u32)),
++            Ok(response(":1.20", ACTUAL, 0u32)),
++        ]);
++        let msg=async_io::block_on(receive_request_response(&mut stream, ":1.20", ACTUAL)).unwrap();
++        let (code,_): (u32,HashMap<String,OwnedValue>)=msg.body().deserialize().unwrap();
++        assert_eq!(code,0);
++    }
++
++    struct FakePortal;
++    #[zbus::interface(name = "org.freedesktop.portal.ScreenCast")]
++    impl FakePortal {
++        async fn start(&self, #[zbus(connection)] conn: &zbus::Connection) -> zbus::fdo::Result<OwnedObjectPath> {
++            // Respond at a wrong path first. Only the method-returned path
++            // is authoritative, even when its real response is emitted
++            // before the MethodReturn reaches the client.
++            let empty: HashMap<String, OwnedValue> = HashMap::new();
++            conn.emit_signal(None::<&str>, WRONG, "org.freedesktop.portal.Request", "Response", &(1u32, &empty))
++                .await.map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?;
++            conn.emit_signal(None::<&str>, ACTUAL, "org.freedesktop.portal.Request", "Response", &(0u32, &empty))
++                .await.map_err(|err| zbus::fdo::Error::Failed(err.to_string()))?;
++            OwnedObjectPath::try_from(ACTUAL.to_owned()).map_err(|err| zbus::fdo::Error::Failed(err.to_string()))
++        }
++    }
++    #[test]
++    fn returned_path_early_response_overrides_prediction() {
++        // No real portal, system consent, PipeWire, display or input. Run
++        // only on an explicitly created private dbus-run-session fixture.
++        if std::env::var("KOUWEN_TEST_PRIVATE_PORTAL_BUS").as_deref() != Ok("1") {
++            return;
++        }
++        let addr = std::env::var("DBUS_SESSION_BUS_ADDRESS").expect("private fixture bus");
++        assert!(addr.starts_with("unix:path=/tmp/dbus-") || addr.starts_with("unix:abstract=/tmp/dbus-"));
++        let _service = zbus::blocking::connection::Builder::session().unwrap()
++            .name(DESTINATION).unwrap().serve_at(OBJECT, FakePortal).unwrap().build().unwrap();
++        let portal = Portal::connect().unwrap();
++        let result = portal.request(SC, "Start", "predicted", &()).unwrap();
++        assert!(result.is_empty());
++    }
++}
+--- a/clients/linux/Cargo.toml
++++ b/clients/linux/Cargo.toml
+@@ -31,6 +31,8 @@
+ x11rb = { version = "=0.13.2", default-features = false, features = ["composite", "damage", "randr", "xinput", "xtest"] }
+ # AT-SPI and the xdg-desktop-portal over D-Bus, pure Rust, blocking API.
+ zbus = { version = "=5.13.2", default-features = false, features = ["blocking-api", "async-io"] }
++async-io = "=2.6.0"
++futures-lite = "=2.6.1"
+ pipewire = { version = "=0.9.2", optional = true }
+ serde.workspace = true
+ 
+--- a/clients/Cargo.lock
++++ b/clients/Cargo.lock
+@@ -512,8 +512,10 @@
+ name = "freefall-linux"
+ version = "0.3.1"
+ dependencies = [
++ "async-io",
+  "freefall-client-core",
+  "freefall-lines",
++ "futures-lite",
+  "jpeg-encoder",
+  "pipewire",
+  "serde",
