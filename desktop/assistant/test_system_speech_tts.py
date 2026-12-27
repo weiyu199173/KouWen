@@ -9,7 +9,7 @@ class SystemSpeechTest(unittest.TestCase):
         def begin():self.events.append('guard');return self.token
         def end(token,known):self.assertIs(token,self.token);self.released.append(known);return known
         self.guard=SimpleNamespace(begin_self_output=begin,self_output_current=lambda t:t is self.token,end_self_output=end)
-        self.prefs=SystemSpeechPreferences(1,'system','tide','female1',20);self.scenario='success';self.errors=[];self.threads=[]
+        self.prefs=SystemSpeechPreferences(1,'system','tide','female1',20);self.scenario='success';self.catalog='small';self.errors=[];self.threads=[]
         self.tts=SystemSpeechDispatcher(endpoint=lambda:object(),connect=self.connect)
         self.addCleanup(self.tts.close)
     def connect(self,path):
@@ -30,7 +30,28 @@ class SystemSpeechTest(unittest.TestCase):
                 if cmd=='HISTORY GET CLIENT_ID':send('200-0\r\n200 OK\r\n')
                 elif cmd=='LIST OUTPUT_MODULES':send('250-remote-cloud\r\n'+('' if self.scenario=='missing_engine' else '250-espeak-ng\r\n')+'250 OK\r\n')
                 elif cmd=='GET OUTPUT_MODULE':send('200-espeak-ng\r\n200 OK\r\n')
-                elif cmd=='LIST SYNTHESIS_VOICES':send('250-Mandarin\tcmn\t\r\n250-English\ten-us\t\r\n250 OK\r\n')
+                elif cmd.startswith('LIST SYNTHESIS_VOICES'):
+                    tag=cmd.partition('LIST SYNTHESIS_VOICES')[2].strip()
+                    if self.catalog=='legacy' and tag:send('500 INVALID COMMAND SYNTAX\r\n');continue
+                    if self.catalog=='unavailable':send('304 CANT LIST VOICES\r\n');continue
+                    if self.catalog=='alias':
+                        if tag=='cmn':send('304 CANT LIST VOICES\r\n');continue
+                        if tag=='zh-cn':send('249-Mandarin\tzh-CN\tnone\r\n249 OK VOICE LIST SENT\r\n');continue
+                    if self.catalog=='real-size':
+                        if tag=='cmn':rows=[f'249-Mandarin variant {i:04d}\tcmn\tnone\r\n' for i in range(203)]
+                        elif tag=='en':rows=[f'249-English variant {i:04d}\ten-029\tnone\r\n' for i in range(814)]+['249-English (US)\ten-us\tnone\r\n']
+                        elif not tag:
+                            rows=[f"249-Voice {i:05d} {'variant' if i<2055 else 'varian'}\ten-029\tnone\r\n" for i in range(13362)]
+                            # Reproduce the actual oversized unfiltered reply class; no real daemon/audio.
+                            full=''.join(rows)+'249 OK VOICE LIST SENT\r\n'
+                            self.assertEqual(len(full.encode()),483111)
+                            try:send(full)
+                            except (BrokenPipeError,ConnectionResetError):pass
+                            return
+                        else:send('304 CANT LIST VOICES\r\n');continue
+                        send(''.join(rows)+'249 OK VOICE LIST SENT\r\n');continue
+                    if tag and tag not in ('cmn','en'):send('304 CANT LIST VOICES\r\n');continue
+                    send('249-Mandarin\tcmn\tnone\r\n249-English\ten-us\tnone\r\n249 OK VOICE LIST SENT\r\n')
                 elif cmd=='SPEAK':
                     self.assertEqual(self.events,['guard']);send('230 OK\r\n')
                     data=[]
@@ -65,6 +86,42 @@ class SystemSpeechTest(unittest.TestCase):
         self.assertIn('SET SELF VOICE_TYPE female1',self.frames);self.assertIn('SET SELF RATE 20',self.frames)
         self.assertEqual(self.spoken[0][-1],b'..\xe4\xb8\x8b\xe4\xb8\x80\xe8\xa1\x8c\r\n')
         self.assertEqual(self.run_tts(),'not_admitted');self.assertEqual(len(self.spoken),1)
+    def test_real_size_catalog_uses_one_language_query_and_one_utterance(self):
+        self.catalog='real-size'
+        self.assertEqual(self.run_tts(),'stream_ended')
+        self.assertIn('LIST SYNTHESIS_VOICES cmn',self.frames)
+        self.assertNotIn('LIST SYNTHESIS_VOICES',self.frames)
+        self.assertEqual(self.frames.count('SPEAK'),1)
+        self.assertEqual(self.released,[True])
+    def test_real_size_english_prefers_supported_us_over_first_dialect(self):
+        self.catalog='real-size'
+        self.assertEqual(self.run_tts('A fictional question.'),'stream_ended')
+        self.assertIn('LIST SYNTHESIS_VOICES en',self.frames)
+        self.assertNotIn('LIST SYNTHESIS_VOICES',self.frames)
+        self.assertIn('SET SELF LANGUAGE en-us',self.frames)
+        self.assertEqual(self.frames.count('SPEAK'),1)
+    def test_mandarin_alias_when_filtered_language_not_listed(self):
+        self.catalog='alias'
+        self.assertEqual(self.run_tts(),'stream_ended')
+        self.assertEqual([c for c in self.frames if c.startswith('LIST SYNTHESIS_VOICES')],['LIST SYNTHESIS_VOICES cmn','LIST SYNTHESIS_VOICES zh-cn'])
+        self.assertIn('SET SELF LANGUAGE zh-CN',self.frames)
+        self.assertEqual(self.frames.count('SPEAK'),1)
+    def test_legacy_syntax_fallback_queries_catalog_once(self):
+        self.catalog='legacy'
+        self.assertEqual(self.run_tts(),'stream_ended')
+        self.assertEqual([c for c in self.frames if c.startswith('LIST SYNTHESIS_VOICES')],['LIST SYNTHESIS_VOICES cmn','LIST SYNTHESIS_VOICES'])
+        self.assertEqual(self.frames.count('SPEAK'),1)
+    def test_no_supported_language_does_not_read_full_catalog_or_speak(self):
+        self.catalog='unavailable'
+        self.assertEqual(self.run_tts(),'not_admitted')
+        self.assertEqual([c for c in self.frames if c.startswith('LIST SYNTHESIS_VOICES')],['LIST SYNTHESIS_VOICES '+tag for tag in ('cmn','zh-cn','zh','zh-hans','yue')])
+        self.assertFalse(self.events or self.spoken or self.released)
+        self.assertNotIn('SPEAK',self.frames)
+    def test_non_han_non_latin_uses_existing_local_module_default(self):
+        self.catalog='real-size'
+        self.assertEqual(self.run_tts('Привет.'),'stream_ended')
+        self.assertFalse(any(c.startswith('LIST SYNTHESIS_VOICES') for c in self.frames))
+        self.assertEqual(self.frames.count('SPEAK'),1)
     def test_stop_own_message_releases_only_actual_terminal(self):
         self.scenario='stop';self.assertEqual(self.run_tts(),'withdrawn')
         self.assertEqual(self.frames.count('CANCEL SELF'),1);self.assertNotIn('CANCEL ALL',self.frames)

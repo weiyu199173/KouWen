@@ -321,3 +321,28 @@ test('a current foreground control request can change visual direction or add in
  const {rootProposalFormat}=await import('./independent-root-model.mjs')
  assert.equal(rootProposalFormat('{"kind":"revise","goal":"wrong executor"}',{task:{goal:'fictional visual',state:'active'},activeVisual:true}).status,'proposal_task_context')
 })
+
+
+test('ordinary current assistant guidance receives the true local Node host OS',async()=>{
+ const f=fixture()
+ f.input.payload.text='How do I open a browser on this computer?'
+ const r=await f.adapter.run(f.owner,f.input,f.ac.signal)
+ assert.equal(r.status,'completed');assert.equal(f.calls.length,1);assert.deepEqual(f.calls[0].tools,[])
+ const expected={linux:'Linux',darwin:'macOS',win32:'Windows'}[process.platform]
+ assert.ok(expected,'test runs on a supported host')
+ assert.ok(f.calls[0].system.includes('The actual operating system of this local KouWen Host is '+expected+'.'))
+ assert.match(f.calls[0].system,/unless the user explicitly asks about a different target platform/)
+ assert.match(f.calls[0].system,/Do not infer the distribution, desktop environment, installed applications or permissions/)
+ assert.ok(!Object.hasOwn(JSON.parse(f.calls[0].messages[0].content[0].text),'hostPlatform'))
+})
+
+
+test('host OS labels are exact platform facts and an unknown OS is not guessed',async()=>{
+ const {rootHostPlatformContext}=await import('./independent-root-model.mjs')
+ for(const [id,label] of [['linux','Linux'],['darwin','macOS'],['win32','Windows']]){
+  assert.match(rootHostPlatformContext(id),new RegExp('^The actual operating system of this local KouWen Host is '+label+'\\.'))
+ }
+ const unknown=rootHostPlatformContext('unrecognized-host')
+ assert.match(unknown,/^The local KouWen Host operating system is not identified\./)
+ assert.ok(!unknown.includes('unrecognized-host'))
+})
