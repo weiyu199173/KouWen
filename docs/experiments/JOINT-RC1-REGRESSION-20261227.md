@@ -26,3 +26,9 @@
 - [临时工程构建产物](https://github.com/weiyu199173/KouWen/actions/runs/52132906937/artifacts/17985841609)：artifact ID `17985841609`，名称 `kouwen-dsh-final-vis-linux-x64-unsigned`，ZIP 大小 409,934,980 字节；ZIP SHA256 `b66a8a7263ef789bf47e3ee0c682d47428f68416c49e4873a0d0f26f0cf54d52`，截至 2026-12-30 15:58:02 UTC。如过期，按固定源重新构建，不混用旧文件。
 - 包内 `deepseek-harness-0.4.0-rc.1-linux-x86_64-unsigned.AppImage`、`SHA256SUMS`、`SHA512SUMS`、`BUILD-SOURCE.txt`。下载后先核对 ZIP 哈希；解包后核对源回执与两份校验清单。VIS patch SHA256 `b706c4bdf35b741cc4c1401d419ee723e2796ee18428baa9e34bd9e41500c1a6`。
 - 这是未签名、非正式发行的工程构建，并非叩问桌面宿主的全量成品；不能把构建通过、真实语音输入或真实电脑操作混同。用户实机联合测试仍需后续单独记录。
+
+## 2026-12-28 00:05 UTC+08 本机联合部署
+
+新版 CI 归档完整核验，AppImage 411,225,417 bytes / SHA256 `ff6b98b5c868127114e64a3878e6e71a5d9862ef7a90a0fde745265607f35cdd`。同一 DSH desktop profile 经正常 CLI 升级外观插件至 `0.1.0-preview.5-rc1.1`（17,844 bytes / SHA256 `f487e82d0e708d8ee665861933ccf69d1ed6e7dfd5eaef4f2a9dc007793f3c56`），保留普通插件 `0.1.0-preview.11-navigation.1.rc1.1` 及官方语音 bundle。干净独立语音 venv 由哈希锁定轮包安装，实际 PortAudio 默认输入格式可用。
+
+同一个新联合候选通过 140 项界面回归、63 项本机 Python 回归、27 动作/216 边缘帧/181 角度/5 过渡/3 旋转；310 项 DSH CI 回归与10项构建门通过。叩问启动入口指向本次新联合包，图标取 `docs/media/black-hole.png`，DSH工作台品牌仍为 K。实际联合启动返回普通服务就绪、官方语音提供者随后 `ready:true`，启动时未开启录音。七项真人联合验收尚待负责人确认。
