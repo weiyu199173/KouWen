@@ -537,6 +537,11 @@ def present_official_full_desktop(app,root_model,*,executable,sha256,review_acti
 def present_original_freefall_desktop(app,root_model,*,executable,sha256,review_action,owner_current,authorize_app_launch,
                                         decider="local",confirm=None,on_event=None,excluded=(),remember_desktop=False,original_portal_only=False):
     from .official_freefall_brain import OfficialFreefallVisionLink
+    if original_portal_only:
+        from .original_rust_portal import OriginalRustPortalCapability
+        control=OriginalRustPortalCapability(app,root_model,executable=executable,sha256=sha256,owner_current=owner_current,
+            decider=decider,confirm=confirm,on_event=on_event,remember_desktop=remember_desktop)
+        return control if control.available() else None
     link=OfficialFreefallVisionLink(root_model,decider=decider,confirm=confirm,on_event=on_event)
     if not link.available() or not callable(owner_current):return None
     control=OfficialNativeDesktopCapability(app,link,executable=executable,sha256=sha256,review_action=review_action,

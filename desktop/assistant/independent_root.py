@@ -455,7 +455,8 @@ class IndependentRootOwner:
         # the restricted observe-only wire; never trust arbitrary fixture or
         # legacy visual adapter to bypass an unresolved effect fence.
         from desktop.dsh_visual.official_desktop_vision import OfficialNativeDesktopCapability
-        try:return (type(self.visual) is OfficialNativeDesktopCapability and
+        from desktop.dsh_visual.original_rust_portal import OriginalRustPortalCapability
+        try:return (type(self.visual) in (OfficialNativeDesktopCapability,OriginalRustPortalCapability) and
                     self.visual.supports_observation_only() is True)
         except Exception:return False
 
@@ -489,7 +490,8 @@ class IndependentRootOwner:
         # Production original Linux capability only. Legacy selected-window
         # and fictional adapters keep their original separate contracts.
         from desktop.dsh_visual.official_desktop_vision import OfficialNativeDesktopCapability
-        try:return type(self.visual) is OfficialNativeDesktopCapability and self._original_freefall()
+        from desktop.dsh_visual.original_rust_portal import OriginalRustPortalCapability
+        try:return type(self.visual) in (OfficialNativeDesktopCapability,OriginalRustPortalCapability) and self._original_freefall()
         except Exception:return False
 
     def _original_portal_only(self):
@@ -1218,8 +1220,9 @@ class IndependentRootOwner:
                 from desktop.dsh_visual.gnome_live import SelectedWindowResult
                 from desktop.dsh_visual.root_visual import NativeRootVisualCapability
                 from desktop.dsh_visual.official_desktop_vision import OfficialNativeDesktopCapability
+                from desktop.dsh_visual.original_rust_portal import OriginalRustPortalCapability
                 from desktop.dsh_visual.full_desktop import DesktopVisualResult,admission_message
-                options={"origin":(w.job.intent,w.proposal)} if type(self.visual) in (NativeRootVisualCapability,OfficialNativeDesktopCapability) and self.visual.uses_official() else {}
+                options={"origin":(w.job.intent,w.proposal)} if type(self.visual) in (NativeRootVisualCapability,OfficialNativeDesktopCapability,OriginalRustPortalCapability) and self.visual.uses_official() else {}
                 r=self.visual.run(self.profile,w.task,w.stop,progress=lambda stage,value=None:self._progress(w,stage,value),**options)
                 if type(r) is DesktopVisualResult and (r.task_id,r.revision)==(w.task.task_id,w.task.revision):
                     released=r.task_released is True and r.uncertain_input is False

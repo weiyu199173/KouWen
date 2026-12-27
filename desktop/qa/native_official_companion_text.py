@@ -279,8 +279,9 @@ class CompanionHost(Host):
                     # permission-grant, device action, task/goal/code or
                     # provider readiness claim for the page.
                     from desktop.dsh_visual.official_desktop_vision import OfficialNativeDesktopCapability
+                    from desktop.dsh_visual.original_rust_portal import OriginalRustPortalCapability
                     visual=self._independent_root.visual
-                    if type(visual) is OfficialNativeDesktopCapability:
+                    if type(visual) in (OfficialNativeDesktopCapability,OriginalRustPortalCapability):
                         state["independentDesktopDiagnostic"]=visual.setup_diagnostic()
                         result=visual.result_diagnostic()
                         if type(result) is dict and set(result)=={"protocol","proposal_route","submitted_route","submitted","new_frame","changed","app_focus","model_readback","terminal","native_effect","native_refusal","provider_failure"}:

@@ -1,0 +1,671 @@
+diff --git a/clients/core/src/session.rs b/clients/core/src/session.rs
+index 35d9323..7914bfe 100644
+--- a/clients/core/src/session.rs
++++ b/clients/core/src/session.rs
+@@ -90,6 +90,11 @@ fn another_freefall(error: String) -> String {
+ /// Drains the user's input since the last call (the OS monitor).
+ pub type UserMonitor = Box<dyn FnMut() -> Vec<UserEvent>>;
+ 
++/// Native host UI for the original confirmation and platform open action.
++/// Neither hook is a planner or an additional permission decision.
++pub type ConfirmUi = Box<dyn FnMut(&ConfirmRequest) -> bool>;
++pub type OpenUi = Box<dyn FnMut(&str) -> Result<Value, String>>;
++
+ /// A key name as the planner reads it: Return or Space, under any alias.
+ fn submit_key(key: &str) -> Option<&'static str> {
+     match key {
+@@ -192,6 +197,8 @@ pub struct Client<T: Transport> {
+     /// brain messages and before every command, so takeover and Esc twice
+     /// fire while a batch runs.
+     monitor: Option<UserMonitor>,
++    confirm_ui: Option<ConfirmUi>,
++    open_ui: Option<OpenUi>,
+     /// The last pixel click this client posted, with the frame it was in:
+     /// a password field under it has focus for the `type` after it.
+     clicked: Option<((i64, i64), Mapping)>,
+@@ -236,6 +243,8 @@ impl<T: Transport> Client<T> {
+             finished: Vec::new(),
+             stopped: false,
+             monitor: None,
++            confirm_ui: None,
++            open_ui: None,
+             clicked: None,
+             secure_focus: false,
+             log: Vec::new(),
+@@ -367,7 +376,23 @@ impl<T: Transport> Client<T> {
+     }
+ 
+     pub fn send_text(&mut self, text: &str) -> Result<(), String> {
+-        self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
++        self.send_user_text(text, false)
++    }
++
++    /// The same original input.text.append; preserve the actual native
++    /// spoken-source fact for the owning host's VoicePipeline.
++    pub fn send_user_text(&mut self, text: &str, spoken: bool) -> Result<(), String> {
++        if spoken {
++            self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text, "spoken": true }))
++        } else {
++            self.send(ev::INPUT_TEXT_APPEND, &json!({ "text": text }))
++        }
++    }
++
++    /// Presentation of the actual original input backend after its release;
++    /// no external input ledger or inferred approval.
++    pub fn held_inputs(&self) -> Vec<String> {
++        self.b.input.held()
+     }
+ 
+     /// Capture and send one frame if the scope allows it, then the target's
+@@ -522,7 +547,10 @@ impl<T: Transport> Client<T> {
+                 self.run_queue()?;
+             }
+             BrainEvent::ConfirmRequest(r) => {
+-                let approved = self.cfg.confirm == ConfirmPolicy::Approve && !self.stopped;
++                let approved = !self.stopped && match self.confirm_ui.as_mut() {
++                    Some(ui) => ui(r),
++                    None => self.cfg.confirm == ConfirmPolicy::Approve,
++                };
+                 // The summary is the line asked about: a typed value prints as its length.
+                 self.log
+                     .push(without_typed_text(&format!("confirm {:?}: {}", approved, r.summary)));
+@@ -786,6 +814,21 @@ impl<T: Transport> Client<T> {
+         self.monitor = Some(monitor);
+     }
+ 
++    pub fn set_host_ui(&mut self, confirm: ConfirmUi, open: OpenUi) {
++        self.confirm_ui = Some(confirm);
++        self.open_ui = Some(open);
++    }
++
++    /// Explicit application Stop uses the same original NACK, queue drain,
++    /// and release path as on_user_event, including a currently empty queue
++    /// while the actual Brain is still planning.
++    pub fn stop_pending(&mut self, scope: NackScope) -> Result<(), String> {
++        if matches!(scope, NackScope::Escape | NackScope::Permission) {
++            self.stopped = true;
++        }
++        self.interrupt(scope)
++    }
++
+     /// Feed everything the user did since the last poll to the session.
+     /// Returns the strongest decision (KillAll over Interrupt over Ignore).
+     pub fn poll_user(&mut self) -> Result<Decision, String> {
+@@ -807,7 +850,7 @@ impl<T: Transport> Client<T> {
+     /// `open "name"`: no input events. A session with a target app opens only
+     /// that app (`Notepad` is `notepad.exe`). Dry-run plans it; the clients
+     /// have no launcher yet, so acting says so instead of acknowledging it.
+-    fn open(&self, name: &str) -> Result<Value, String> {
++    fn open(&mut self, name: &str) -> Result<Value, String> {
+         let app = |s: &str| s.trim().to_lowercase().trim_end_matches(".exe").to_string();
+         if let CaptureScope::Private { name: target, .. } = &self.cfg.scope
+             && app(name) != app(target)
+@@ -817,6 +860,9 @@ impl<T: Transport> Client<T> {
+         if self.cfg.mode == Mode::DryRun {
+             return Ok(json!({ "via": "dry-run", "planned": ["open"] }));
+         }
++        if let Some(ui) = self.open_ui.as_mut() {
++            return ui(name);
++        }
+         Err("bad_command: this client cannot open apps or folders yet".into())
+     }
+ 
+@@ -935,6 +981,11 @@ impl<T: Transport> Client<T> {
+                 NackScope::Escape
+             }
+         };
++        self.interrupt(scope)?;
++        Ok(d)
++    }
++
++    fn interrupt(&mut self, scope: NackScope) -> Result<(), String> {
+         let released = self.release_input();
+         self.wake = None;
+         let cmd_ids: Vec<String> = self.queue.drain(..).map(|c| c.cmd_id).collect();
+@@ -953,7 +1004,7 @@ impl<T: Transport> Client<T> {
+         };
+         self.send(ev::INPUT_NACK, &nack)?;
+         self.send_results()?;
+-        Ok(d)
++        Ok(())
+     }
+ 
+     /// `client.state` with the pointer and held keys. `frontmost` is the
+diff --git a/clients/core/tests/session_fake.rs b/clients/core/tests/session_fake.rs
+index 190c1f6..7d38adf 100644
+--- a/clients/core/tests/session_fake.rs
++++ b/clients/core/tests/session_fake.rs
+@@ -1576,3 +1576,35 @@ fn pointer_lines_on_an_expired_frame_fail_closed() {
+     );
+     assert_eq!(r[0]["ok"], json!(true), "{r:?}");
+ }
++
++#[test]
++fn native_app_hooks_keep_original_held_results_voice_and_stop() {
++    use std::{cell::RefCell,rc::Rc};
++    let (mut c, mut brain, _h)=session_with(Mode::Drive,false,|cfg|cfg.drive_consent=true);
++    let approvals=Rc::new(RefCell::new(Vec::new()));
++    let approved=approvals.clone();
++    let opens=Rc::new(RefCell::new(Vec::new()));
++    let opened=opens.clone();
++    c.set_host_ui(Box::new(move|r|{approved.borrow_mut().push(r.confirm_id.clone());true}),
++                  Box::new(move|name|{opened.borrow_mut().push(name.to_string());Ok(json!({"via":"native-app","open":"app"}))}));
++    c.send_user_text("fictional spoken task",true).unwrap();
++    assert_eq!(brain.expect("input.text.append"),json!({"text":"fictional spoken task","spoken":true}));
++    c.send_text("fictional typed task").unwrap();
++    assert_eq!(brain.expect("input.text.append"),json!({"text":"fictional typed task"}));
++    brain.say("confirm.request",json!({"confirm_id":"actual-k1","summary":"fictional high risk","countdown_s":10}));
++    c.pump(T).unwrap();
++    assert_eq!(brain.expect("confirm.reply"),json!({"confirm_id":"actual-k1","approved":true}));
++    assert_eq!(*approvals.borrow(),vec!["actual-k1"]);
++    c.capture_once().unwrap();brain.expect("media");brain.expect("media.frame.meta");
++    let r=command(&mut brain,&mut c,json!([{"cmd_id":"one","mode":"drive","frame_seq":1,"line":"hold shift"}]));
++    assert_eq!(r[0]["ok"],true);assert_eq!(c.held_inputs(),vec!["shift"]);
++    let r=command(&mut brain,&mut c,json!([{"cmd_id":"two","mode":"drive","frame_seq":1,"line":"release shift"}]));
++    assert_eq!(r[0]["ok"],true);assert!(c.held_inputs().is_empty());
++    let r=command(&mut brain,&mut c,json!([{"cmd_id":"open","mode":"drive","frame_seq":1,"line":"open \"FixtureApp\""}]));
++    assert_eq!(r[0]["ok"],true);assert_eq!(*opens.borrow(),vec!["FixtureApp"]);
++    let r=command(&mut brain,&mut c,json!([{"cmd_id":"three","mode":"drive","frame_seq":1,"line":"hold control"}]));
++    assert_eq!(r[0]["ok"],true);
++    c.stop_pending(NackScope::UserInput).unwrap();
++    assert_eq!(brain.expect("computer.input.nack"),json!({"scope":"user-input","cmd_ids":[],"released":["control"]}));
++    assert!(!c.stopped());assert!(c.held_inputs().is_empty());
++}
+diff --git a/clients/linux/src/portal_dbus.rs b/clients/linux/src/portal_dbus.rs
+index b493cd5..7763154 100644
+--- a/clients/linux/src/portal_dbus.rs
++++ b/clients/linux/src/portal_dbus.rs
+@@ -786,6 +786,7 @@ pub struct RemoteInput {
+     /// relative to it.
+     private: bool,
+     held: Held,
++    live: Option<Box<dyn Fn() -> bool>>,
+ }
+ 
+ impl RemoteInput {
+@@ -794,9 +795,16 @@ impl RemoteInput {
+             session,
+             private,
+             held: Held::default(),
++            live: None,
+         }
+     }
+ 
++    /// Bind the original input backend to the desktop application's existing
++    /// real Stop/Portal lifecycle without introducing another held ledger.
++    pub(crate) fn set_live(&mut self, live: Box<dyn Fn() -> bool>) {
++        self.live = Some(live);
++    }
++
+     fn release_with(&mut self, events_for: fn(&Held) -> Vec<PlannedEvent>) -> Result<Vec<String>, String> {
+         let (session, private) = (&self.session, self.private);
+         input::release_with(&mut self.held, events_for, |event| send_event(session, private, event))
+@@ -854,7 +862,22 @@ impl Input for RemoteInput {
+             return input::ElementsOnly.post(events, mode, target);
+         }
+         let (session, private) = (&self.session, self.private);
+-        input::drive_post(&mut self.held, events, |event| send_event(session, private, event))
++        let live = &self.live;
++        let mut releasing = false;
++        input::drive_post(&mut self.held, events, |event| {
++            // The original drive_post calls the same closure only for its
++            // own Held::let_go_events after the very first error. Those
++            // real releases must be attempted even after the user's Stop.
++            if !releasing && live.as_ref().is_some_and(|current| !current()) {
++                releasing = true;
++                return Err("original desktop permission stopped".into());
++            }
++            let result = send_event(session, private, event);
++            if result.is_err() {
++                releasing = true;
++            }
++            result
++        })
+     }
+ 
+     fn held(&self) -> Vec<String> {
+diff --git a/clients/linux/src/lib.rs b/clients/linux/src/lib.rs
+index 9efdf40..10740c5 100644
+--- a/clients/linux/src/lib.rs
++++ b/clients/linux/src/lib.rs
+@@ -721,3 +721,7 @@ mod tests {
+         }
+     }
+ }
++
++
++#[cfg(all(target_os = "linux", feature = "pipewire"))]
++pub mod kouwen_original_client;
+diff --git a/clients/linux/Cargo.toml b/clients/linux/Cargo.toml
+index 810089e..9067c4d 100644
+--- a/clients/linux/Cargo.toml
++++ b/clients/linux/Cargo.toml
+@@ -41,3 +41,8 @@ serde_json.workspace = true
+ name = "kouwen-freefall-drive"
+ path = "src/kouwen_drive_main.rs"
+ required-features = ["pipewire"]
++
++[[bin]]
++name = "kouwen-freefall-original-client"
++path = "src/kouwen_original_client_main.rs"
++required-features = ["pipewire"]
+diff --git a/clients/linux/src/kouwen_original_client.rs b/clients/linux/src/kouwen_original_client.rs
+new file mode 100644
+index 0000000..02a6d46
+--- /dev/null
++++ b/clients/linux/src/kouwen_original_client.rs
+@@ -0,0 +1,402 @@
++//! Original Freefall client embedded in the desktop app via one private
++//! inherited pipe. The core owns the original wire, command queue, parser,
++//! planning, risk check, Held input, result ACK and native Stop semantics.
++//! This module is platform lifecycle/presentation glue; no task DB, input
++//! ledger, screenshot file, extra user prompt or second Brain.
++use crate::{frames::RawFrame, portal_dbus::{FrameSource, Portal, PortalCapture, PortalSession, RemoteInput}, proc::ProcProbe, pw::PipeWireFrames};
++use freefall_client_core::{Client,ClientConfig,backend::{Accessibility, AxAction, Backends, Input},plan::PlannedEvent,
++    privacy::{AxNode,CaptureScope,TargetBinding},protocol::{AxElement,BrainEvent,Mode,NackScope},
++    transport::{Incoming,Transport,WsTransport}};
++use serde::Deserialize;
++use serde_json::{Value,json};
++use std::{cell::{Cell,RefCell},collections::VecDeque,io::{self,BufRead,Write},path::PathBuf,rc::Rc,
++    sync::{Arc,atomic::{AtomicBool,Ordering},mpsc::{self,Receiver,RecvTimeoutError}},
++    time::{Duration,Instant}};
++
++#[derive(Deserialize)]
++#[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
++enum Control {
++    Open { remember_dir: Option<PathBuf> },
++    Connect { url:String, owner_token:String, provider:String, decider:String, stt:String, mode:String },
++    Text { text:String, #[serde(default)] spoken:bool, #[serde(default)] partial:bool },
++    StopTask,
++    Disconnect,
++    Close,
++    ConfirmReply { id:String, approved:bool },
++    OpenReply { id:u64, state:String },
++}
++
++fn emit(value:Value)->Result<(),String>{
++    let mut out=io::stdout().lock();
++    serde_json::to_writer(&mut out,&value).map_err(|_|"private host output ended".to_string())?;
++    out.write_all(b"\n").and_then(|_|out.flush()).map_err(|_|"private host output ended".into())
++}
++
++fn monotonic_ns()->Result<u64,String>{
++    #[repr(C)] struct Timespec { sec:std::ffi::c_long,nsec:std::ffi::c_long }
++    unsafe extern "C" { fn clock_gettime(clock:std::ffi::c_int,ts:*mut Timespec)->std::ffi::c_int; }
++    let mut t=Timespec{sec:0,nsec:0};
++    if unsafe{clock_gettime(1,&mut t)}!=0 || t.sec<0 || !(0..1_000_000_000).contains(&t.nsec){return Err("native clock unavailable".into());}
++    (t.sec as u64).checked_mul(1_000_000_000).and_then(|n|n.checked_add(t.nsec as u64)).ok_or("native clock overflow".into())
++}
++
++struct NoAccessibility;
++impl Accessibility for NoAccessibility {
++    fn tree(&mut self,_:TargetBinding,_:[f64;4],_:[u32;2])->Result<Vec<AxNode>,String>{Ok(Vec::new())}
++    fn act(&mut self,_:TargetBinding,_:&AxElement,_:&AxAction)->Result<&'static str,String>{Err("no_target_app".into())}
++}
++
++// Keep the actual original PortalCapture, including native encoding,
++// scaling, and original source mapping. For post-input readback the actual
++// producer frame must be newer than the physical native submission.
++struct PortalFrames {
++    frames:Rc<RefCell<PipeWireFrames>>,
++    after:Rc<Cell<u64>>,
++    last:Cell<(u64,u64)>,
++}
++impl FrameSource for PortalFrames {
++    fn latest_size(&self)->Result<Option<[u32;2]>,String>{self.frames.borrow().latest_size()}
++    fn wait_frame(&self,timeout:Duration)->Result<RawFrame,String>{
++        let (pts,ordinal)=self.last.get();
++        let barrier=self.after.get();
++        let frames=self.frames.borrow();
++        let actual=if barrier>pts {
++            frames.wait_after(barrier,ordinal,timeout)?
++        } else {
++            // Original ordinary capture can reuse the last source frame when
++            // nothing has changed, never as an independent post-action proof.
++            match frames.latest_stamped()? {
++                Some(f)=>f,
++                None=>frames.wait_after(0,0,timeout)?,
++            }
++        };
++        self.last.set((actual.stamp.pts_ns,actual.stamp.ordinal));
++        Ok(actual.raw)
++    }
++}
++
++// The original RemoteInput is the sole held-key/button owner. An actual
++// input transport/cleanup error retires this physical session, never converts
++// possibly executed native input to a retryable negative ACK.
++struct ActualInput {
++    inner:RemoteInput,
++    session:Rc<PortalSession>,
++    stop:Arc<AtomicBool>, task_stop:Arc<AtomicBool>,
++    uncertain:Rc<Cell<bool>>, after:Rc<Cell<u64>>,
++}
++impl Input for ActualInput {
++    fn name(&self)->&'static str { self.inner.name() }
++    fn post(&mut self,events:&[PlannedEvent],mode:Mode,target:Option<TargetBinding>)->Result<&'static str,String>{
++        if self.stop.load(Ordering::Acquire)||self.task_stop.load(Ordering::Acquire)||self.session.explicit_owner_current().is_err(){
++            return Err("bad_command: original desktop stopped".into())
++        }
++        match self.inner.post(events,mode,target) {
++            Ok(v)=>match monotonic_ns(){Ok(ns)=>{self.after.set(ns);Ok(v)},Err(e)=>{self.uncertain.set(true);self.stop.store(true,Ordering::Release);Err(e)}},
++            Err(e)=>{self.uncertain.set(true);self.stop.store(true,Ordering::Release);Err(e)}
++        }
++    }
++    fn held(&self)->Vec<String>{self.inner.held()}
++    fn release_all(&mut self)->Result<Vec<String>,String>{
++        let result=self.inner.release_all();
++        self.release_witness(result)
++    }
++    fn let_go(&mut self)->Result<Vec<String>,String>{
++        let result=self.inner.let_go();
++        self.release_witness(result)
++    }
++}
++
++impl ActualInput {
++    fn release_witness(&self,result:Result<Vec<String>,String>)->Result<Vec<String>,String>{
++        match result {
++            Ok(names) if !names.is_empty()=>match monotonic_ns(){Ok(ns)=>{self.after.set(ns);Ok(names)},Err(e)=>{self.uncertain.set(true);Err(e)}},
++            Ok(names)=>Ok(names),
++            Err(e)=>{self.uncertain.set(true);Err(e)},
++        }
++    }
++}
++
++struct Grant {
++    session:Rc<PortalSession>,
++    frames:Rc<RefCell<PipeWireFrames>>,
++    stop:Arc<AtomicBool>,
++    restore:&'static str,
++    uncertain:Rc<Cell<bool>>,
++    after:Rc<Cell<u64>>,
++}
++impl Grant {
++    fn open(stop:Arc<AtomicBool>,remember:Option<&std::path::Path>)->Result<Self,Value>{
++        let failure=|opened,joined,closed|json!({"kind":"closed","opened":opened,"input_known":true,"stream_joined":joined,"portal_closed":closed});
++        let portal=Portal::connect().map_err(|_|failure(false,true,true))?;
++        let (mut session,restore)=portal.start_explicit_desktop(stop.clone(),remember).map_err(|_|failure(false,true,false))?;
++        let fd=match session.fd.take(){Some(fd)=>fd,None=>{let closed=session.close_confirmed().is_ok();return Err(failure(true,true,closed))}};
++        let mut frames=match PipeWireFrames::start_desktop(fd,&session.stream){Ok(f)=>f,Err(_)=>{let closed=session.close_confirmed().is_ok();return Err(failure(true,false,closed))}};
++        if frames.watch_stop(stop.clone()).is_err()||stop.load(Ordering::Acquire) {
++            let joined=frames.stop_confirmed(Duration::from_secs(2));let closed=session.close_confirmed().is_ok();return Err(failure(true,joined,closed))
++        }
++        Ok(Self{session:Rc::new(session),frames:Rc::new(RefCell::new(frames)),stop,restore,
++            uncertain:Rc::new(Cell::new(false)),after:Rc::new(Cell::new(0))})
++    }
++
++    fn backends(&self,task_stop:Arc<AtomicBool>)->Result<Backends,String>{
++        let capture=PortalCapture::new(self.session.clone(),Box::new(PortalFrames{frames:self.frames.clone(),after:self.after.clone(),last:Cell::new((0,0))}),None)?;
++        let mut input=RemoteInput::new(self.session.clone(),false);
++        let stop=self.stop.clone();let task=task_stop.clone();
++        input.set_live(Box::new(move||!stop.load(Ordering::Acquire)&&!task.load(Ordering::Acquire)));
++        Ok(Backends{capture:Box::new(capture),ax:Box::new(NoAccessibility),probe:Box::new(ProcProbe),
++            input:Box::new(ActualInput{inner:input,session:self.session.clone(),stop:self.stop.clone(),task_stop,
++                uncertain:self.uncertain.clone(),after:self.after.clone()})})
++    }
++
++    fn close(self)->Value{
++        self.stop.store(true,Ordering::Release);
++        let joined=self.frames.borrow_mut().stop_confirmed(Duration::from_secs(2));
++        let closed=Rc::try_unwrap(self.session).ok().is_some_and(|mut s|s.close_confirmed().is_ok());
++        json!({"kind":"closed","opened":true,"input_known":!self.uncertain.get(),"stream_joined":joined,"portal_closed":closed})
++    }
++}
++
++// Observe actual original Brain events for the existing app presentation.
++// All commands, ACKs and frames stay on the original WebSocket.
++struct OriginalTransport {
++    inner:WsTransport,
++    authorized:Rc<Cell<bool>>, unknown:Rc<Cell<bool>>,
++}
++impl Transport for OriginalTransport {
++    fn send_text(&mut self,value:String)->Result<(),String>{
++        if self.unknown.get(){return Err("native outcome unknown".into())}
++        self.inner.send_text(value)
++    }
++    fn send_binary(&mut self,value:Vec<u8>)->Result<(),String>{
++        if !self.authorized.get()||self.unknown.get(){return Err("original disclosure not authorized".into())}
++        self.inner.send_binary(value)
++    }
++    fn recv(&mut self,timeout:Duration)->Result<Option<Incoming>,String>{
++        let item=self.inner.recv(timeout)?;
++        if self.authorized.get() && let Some(Incoming::Text(ref text))=item {
++            if let Ok(event)=serde_json::from_str::<Value>(text) {
++                let kind=event.get("type").and_then(Value::as_str);
++                if matches!(kind,Some("task.updated"|"computer.label.updated"|"say"|"say.partial"|"ink.draw"|"error"))&&BrainEvent::parse(text).is_ok(){
++                    emit(json!({"kind":"original_event","event":event}))?;
++                }
++            }
++        }
++        Ok(item)
++    }
++    fn close_reason(&self)->Option<String>{None}
++}
++
++struct Inbox { rx:Receiver<Control>, deferred:RefCell<VecDeque<Control>> }
++impl Inbox {
++    fn next(&self)->Result<Control,mpsc::TryRecvError>{
++        if let Some(c)=self.deferred.borrow_mut().pop_front(){return Ok(c)}
++        self.rx.try_recv()
++    }
++    fn wait_next(&self,closed:&AtomicBool)->Option<Control>{
++        while !closed.load(Ordering::Acquire){
++            match self.next(){
++                Ok(c)=>return Some(c),
++                Err(mpsc::TryRecvError::Disconnected)=>return None,
++                Err(mpsc::TryRecvError::Empty)=>{},
++            }
++            match self.rx.recv_timeout(Duration::from_millis(50)){
++                Ok(c)=>return Some(c),Err(RecvTimeoutError::Timeout)=>continue,Err(_)=>return None,
++            }
++        }
++        None
++    }
++    fn discard_through_stop(&self,closed:&AtomicBool){
++        // Actual application Stop vetoes transport submissions received earlier
++        // than that Stop. Later text is handed only to the original Client.
++        loop {
++            match self.deferred.borrow_mut().pop_front(){
++                Some(Control::StopTask)=>return,Some(Control::Close)=>return,Some(_)=>continue,None=>break,
++            }
++        }
++        while !closed.load(Ordering::Acquire){
++            match self.rx.recv_timeout(Duration::from_millis(50)){
++                Ok(Control::StopTask|Control::Close)=>return,
++                Ok(_)|Err(RecvTimeoutError::Timeout)=>continue,
++                Err(RecvTimeoutError::Disconnected)=>return,
++            }
++        }
++    }
++}
++fn request_reply(inbox:&Inbox,stop:&AtomicBool,task_stop:&AtomicBool,mut matched:impl FnMut(Control)->Option<Value>)->Option<Value>{
++    // Only the original confirmation/platform event's matching response is
++    // consumed. New authentic user input belongs to the original Client and
++    // stays ordered on this IPC channel, never silently discarded.
++    while !stop.load(Ordering::Acquire)&&!task_stop.load(Ordering::Acquire) {
++        match inbox.rx.recv_timeout(Duration::from_millis(50)) {
++            Ok(c @ Control::Text{..})=>inbox.deferred.borrow_mut().push_back(c),
++            Ok(c @ Control::StopTask)=>{inbox.deferred.borrow_mut().push_back(c);return None},
++            Ok(Control::Close)=>return None,
++            Ok(c)=>if let Some(v)=matched(c){return Some(v)}else{return None},
++            Err(RecvTimeoutError::Timeout)=>continue,
++            Err(_)=>return None,
++        }
++    }
++    None
++}
++
++fn run_client(grant:&Grant,rx:Rc<Inbox>,task_stop:Arc<AtomicBool>,
++              url:String,token:String,provider:String,decider:String,stt:String,mode:String)->Result<Option<String>,String>{
++    let mode=match mode.as_str(){"drive"=>Mode::Drive,"guide"=>Mode::Guide,_=>return Err("invalid original mode".into())};
++    let backends=grant.backends(task_stop.clone())?;
++    let displays=backends.capture.displays();
++    let source_serial=grant.frames.borrow().object_serial.ok_or("original source unavailable")?;
++    let authorized=Rc::new(Cell::new(false));
++    let transport=OriginalTransport{inner:WsTransport::connect(&url,Duration::from_secs(5))?,authorized:authorized.clone(),unknown:grant.uncertain.clone()};
++    let mut cfg=ClientConfig::new(crate::CLIENT_NAME);
++    cfg.mode=mode;cfg.drive_consent=mode==Mode::Drive;cfg.scope=CaptureScope::FullScreen{display:1};
++    cfg.owner_token=Some(token);cfg.hide_password_managers=false; // explicitly selected actual Wayland unmasked route
++    let mut client=Client::new(cfg,transport,backends);
++    let opened=client.start(Duration::from_secs(5))?;
++    if opened.provider.as_deref()!=Some(provider.as_str())||opened.decider.as_deref()!=Some(decider.as_str())||opened.stt.as_deref()!=Some(stt.as_str())||opened.missing_key_env.is_some(){
++        return Err("original recipient not verified".into())
++    }
++    if grant.stop.load(Ordering::Acquire)||grant.session.explicit_owner_current().is_err(){return Err("original Portal permission ended".into())}
++    // Upstream Session.create emits its initial Listening immediately after
++    // session.created. The original Client.start returns on created; consume
++    // that real initial label before admitting the first application Text,
++    // otherwise it can look like the end of the new task.
++    match client.pump(Duration::from_secs(5))? {
++        Some(BrainEvent::Label(label)) if label.label=="Listening"=>{},
++        _=>return Err("original initial session state unavailable".into()),
++    }
++    if grant.stop.load(Ordering::Acquire)||grant.session.explicit_owner_current().is_err(){return Err("original Portal permission ended".into())}
++    authorized.set(true);
++    emit(json!({"kind":"connected","session":opened.session,"provider":opened.provider,"decider":opened.decider,"stt":opened.stt,"displays":displays,"source_serial":source_serial}))?;
++    let confirm_rx=rx.clone();let confirm_stop=grant.stop.clone();let confirm_task=task_stop.clone();
++    let app_rx=rx.clone();let app_stop=grant.stop.clone();let app_task=task_stop.clone();let unknown=grant.uncertain.clone();
++    let after=grant.after.clone();let app_id=Cell::new(0u64);
++    client.set_host_ui(
++        Box::new(move|r|{
++            if emit(json!({"kind":"confirm_request","id":r.confirm_id,"summary":r.summary})).is_err(){return false}
++            request_reply(&confirm_rx,&confirm_stop,&confirm_task,|c|match c {
++                Control::ConfirmReply{id,approved} if id==r.confirm_id=>Some(json!(approved)),_=>None
++            }).and_then(|v|v.as_bool()).unwrap_or(false)
++        }),
++        Box::new(move|name|{
++            let id=app_id.get().checked_add(1).ok_or("original application request ended")?;app_id.set(id);
++            emit(json!({"kind":"open_request","id":id,"name":name}))?;
++            let state=request_reply(&app_rx,&app_stop,&app_task,|c|match c{
++                Control::OpenReply{id:actual,state} if actual==id=>Some(json!(state)),_=>None
++            });
++            match state.as_ref().and_then(Value::as_str){
++                Some("submitted")=>match monotonic_ns(){
++                    Ok(ns)=>{after.set(ns);Ok(json!({"via":"native-app","open":"app"}))},
++                    Err(e)=>{unknown.set(true);app_stop.store(true,Ordering::Release);Err(e)}
++                },
++                Some("not_sent")=>Err("open_not_found".into()),
++                _=>{unknown.set(true);app_stop.store(true,Ordering::Release);Err("application outcome unknown".into())},
++            }
++        }));
++    let mut working=false;
++    let mut last_frame=Instant::now();
++    loop {
++        if grant.stop.load(Ordering::Acquire)||grant.uncertain.get(){
++            let _=client.stop_pending(NackScope::Permission);
++            break;
++        }
++        if task_stop.load(Ordering::Acquire){
++            client.stop_pending(NackScope::UserInput)?;
++            emit(json!({"kind":"settled","session":client.session,"input_known":!grant.uncertain.get()&&client.held_inputs().is_empty()}))?;
++            working=false;
++            rx.discard_through_stop(&grant.stop);
++            task_stop.store(false,Ordering::Release);
++            continue;
++        }
++        match rx.next(){
++            Ok(Control::Text{text,spoken,partial})=>{
++                if partial&&!spoken||text.trim().is_empty(){return Err("invalid original native input source".into())}
++                if !working {client.capture_once()?;last_frame=Instant::now();}
++                client.send_user_text(&text,spoken)?;working=true;
++            }
++            Ok(Control::StopTask)=>{
++                client.stop_pending(NackScope::UserInput)?;
++                emit(json!({"kind":"settled","session":client.session,"input_known":!grant.uncertain.get()&&client.held_inputs().is_empty()}))?;
++                working=false;
++            }
++            Ok(Control::Disconnect)=>{
++                if working||grant.uncertain.get()||!client.held_inputs().is_empty(){
++                    emit(json!({"kind":"disconnect_refused","session":client.session}))?;
++                    continue;
++                }
++                let session=client.session.clone().ok_or("original session unavailable")?;
++                // Actual original release and transport Drop; the independent
++                // real Portal permission is retained only with known release.
++                client.release_input();
++                if grant.uncertain.get()||!client.held_inputs().is_empty(){return Err("native release unknown".into())}
++                drop(client);
++                return Ok(Some(session))
++            }
++            Ok(Control::Close)|Err(mpsc::TryRecvError::Disconnected)=>{grant.stop.store(true,Ordering::Release);continue;},
++            Ok(_)=>return Err("unexpected private app message".into()),
++            Err(mpsc::TryRecvError::Empty)=>{},
++        }
++        client.poll_user()?;
++        if client.stopped(){break}
++        if let Some(BrainEvent::Label(label))=client.pump(Duration::from_millis(100))? {
++            if matches!(label.label.as_str(),"Paused"|"Listening"|"Idle"){
++                // Original Client.handle has already run the actual queue
++                // drain and native Held release on Paused/Listening. Idle is
++                // presentation only unless its original input is also empty.
++                if working&&matches!(label.label.as_str(),"Paused"|"Listening"){
++                    emit(json!({"kind":"settled","session":client.session,"input_known":!grant.uncertain.get()&&client.held_inputs().is_empty()}))?;
++                    working=false;
++                }
++            }
++        }
++        // The original Linux runner uses a one-second capture cadence while
++        // a task runs. No action count, artificial task deadline or new planner.
++        if working&&last_frame.elapsed()>=Duration::from_secs(1){
++            client.capture_once()?;last_frame=Instant::now();
++        }
++    }
++    client.release_input();
++    Ok(None)
++}
++
++pub fn run_stdio()->i32 {
++    let stop=Arc::new(AtomicBool::new(false));let task_stop=Arc::new(AtomicBool::new(false));
++    let input_stop=stop.clone();let input_task=task_stop.clone();let(tx,rx)=mpsc::channel();
++    std::thread::spawn(move||{
++        for line in io::stdin().lock().lines(){
++            let Ok(line)=line else{break};let Ok(c)=serde_json::from_str::<Control>(&line)else{break};
++            if matches!(c,Control::Close){input_stop.store(true,Ordering::Release);}
++            if matches!(c,Control::StopTask){input_task.store(true,Ordering::Release);}
++            if tx.send(c).is_err(){break;}
++        }
++        input_stop.store(true,Ordering::Release);
++    });
++    if emit(json!({"kind":"ready_for_open","actor":"original-freefall-client","protocol":1})).is_err(){return 2}
++    let remember=match rx.recv(){
++        Ok(Control::Open{remember_dir}) if !stop.load(Ordering::Acquire)=>remember_dir,
++        _=>{let _=emit(json!({"kind":"closed","opened":false,"input_known":true,"stream_joined":true,"portal_closed":true}));return 0},
++    };
++    let grant=match Grant::open(stop.clone(),remember.as_deref()){
++        Ok(g)=>g,
++        Err(release)=>{let _=emit(release);return 1},
++    };
++    if emit(json!({"kind":"opened","restore":grant.restore})).is_err(){let _=grant.close();return 1}
++    let inbox=Rc::new(Inbox{rx,deferred:RefCell::new(VecDeque::new())});
++    let result=loop {
++        match inbox.wait_next(&stop){
++            Some(Control::Connect{url,owner_token,provider,decider,stt,mode}) if !stop.load(Ordering::Acquire)=>{
++                match run_client(&grant,inbox.clone(),task_stop.clone(),url,owner_token,provider,decider,stt,mode){
++                    Ok(Some(session)) if !grant.uncertain.get()&&!stop.load(Ordering::Acquire)=>{
++                        if emit(json!({"kind":"disconnected","session":session,"input_known":true})).is_err(){break Err("private app ended".into())}
++                    },
++                    Ok(_)=>break Ok(()),
++                    Err(e)=>break Err(e),
++                }
++            }
++            None|Some(Control::Close)=>break Ok(()),
++            _=>break Err("invalid original private connect".into()),
++        }
++    };
++    if result.is_err(){let _=emit(json!({"kind":"actor_failed"}));}
++    let closed=grant.close();let _=emit(closed);
++    if result.is_ok(){0}else{1}
++}
+diff --git a/clients/linux/src/kouwen_original_client_main.rs b/clients/linux/src/kouwen_original_client_main.rs
+new file mode 100644
+index 0000000..2933e9f
+--- /dev/null
++++ b/clients/linux/src/kouwen_original_client_main.rs
+@@ -0,0 +1,6 @@
++fn main() {
++    if std::env::args_os().skip(1).collect::<Vec<_>>() != [std::ffi::OsString::from("--stdio")] {
++        std::process::exit(2);
++    }
++    std::process::exit(freefall_linux::kouwen_original_client::run_stdio());
++}

@@ -26,7 +26,9 @@ def main():
     cli.add_argument('source', type=Path, help='Existing materialized pinned Freefall Git source')
     cli.add_argument('destination', type=Path, help='New writable scratch path (must not exist)')
     cli.add_argument('--test', action='store_true', help='Compile and run only offline native software tests')
-    cli.add_argument('--build-worker',action='store_true',help='Build the offline native worker executable (does not start it)')
+    build=cli.add_mutually_exclusive_group()
+    build.add_argument('--build-worker',action='store_true',help='Build the offline native worker executable (does not start it)')
+    build.add_argument('--build-original-client',action='store_true',help='Build the original Freefall Client Linux host actor offline (does not start it)')
     args = cli.parse_args()
     source, dest = args.source.resolve(), args.destination.resolve()
     try:
@@ -42,7 +44,8 @@ def main():
             archive.seek(0)
             with tarfile.open(fileobj=archive) as tf:
                 tf.extractall(dest, filter='data')
-        for patch in PATCHES:
+        patches=PATCHES+(REPO/'desktop/native/freefall/original-client-actor.patch',) if args.build_original_client else PATCHES
+        for patch in patches:
             subprocess.run(['git','apply','--check',str(patch)],cwd=dest,check=True)
             subprocess.run(['git','apply',str(patch)],cwd=dest,check=True)
         actual_lock = subprocess.check_output(['git','hash-object',str(dest/'clients/Cargo.lock')],text=True).strip()
@@ -57,8 +60,9 @@ def main():
             for pattern in ('desktop_drive::tests','frames::tests','portal::tests','input::tests'):
                 subprocess.run(base+[pattern,'-q'],env=env,check=True)
             subprocess.run(base[:-1]+['--bin','kouwen-freefall-drive','-q'],env=env,check=True)
-        if args.build_worker:
-            subprocess.run(['cargo','build','--offline','--locked','--release','--manifest-path',str(dest/'clients/Cargo.toml'),'-p','freefall-linux','--features','pipewire','--bin','kouwen-freefall-drive'],check=True)
+        if args.build_worker or args.build_original_client:
+            binary='kouwen-freefall-original-client' if args.build_original_client else 'kouwen-freefall-drive'
+            subprocess.run(['cargo','build','--offline','--locked','--release','--manifest-path',str(dest/'clients/Cargo.toml'),'-p','freefall-linux','--features','pipewire','--bin',binary],check=True)
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         cli.exit(1, f'Preparation did not finish: {exc}\nNo source download or device startup was attempted.\n')
 
