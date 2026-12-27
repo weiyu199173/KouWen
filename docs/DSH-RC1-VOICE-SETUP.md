@@ -21,4 +21,4 @@ DSH 的新建 desktop profile 可能未启用官方语音套件。即使 API 已
 
 2026-12-27：从新安装的实际 profile 与本地 AppImage 的官方 bundle 清单定位到此缺项；23:34 联合预览本机补齐官方套件后重新启动，官方语音提供者状态实际转为 `ready: true`，未自动开启麦克风或重新填写 API。安装器补丁及真人语音验收仍须独立记录，不将本说明视作已交付给所有新安装的自动修复。
 
-后续官方构建候选：[GitHub Actions 52132906937](https://github.com/weiyu199173/KouWen/actions/runs/52132906937)（`8f39a75`）；将上述首次初始化规则写入官方 desktop profile 初始化入口，并对全新 profile 与主动禁用保持作自动回归。构建通过不等于真人语音操作已验收。
+后续官方构建候选：[GitHub Actions 52132906937](https://github.com/weiyu199173/KouWen/actions/runs/52132906937)（`8f39a75`）；将上述首次初始化规则写入官方 desktop profile 初始化入口，并对全新 profile 与主动禁用保持作自动回归。该候选已通过 310/310 针对性回归及官方未签名 AppImage 构建，并上传临时工程产物 [17985841609](https://github.com/weiyu199173/KouWen/actions/runs/52132906937/artifacts/17985841609)。构建通过不等于真人语音操作已验收。
