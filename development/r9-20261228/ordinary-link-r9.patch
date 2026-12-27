@@ -1,0 +1,67 @@
+--- a/desktop/assistant/official_ordinary_link.py
++++ b/desktop/assistant/official_ordinary_link.py
+@@ -29,7 +29,7 @@
+         self._owner_closed=False;self._busy=False;self._reserved=False;self._last_official=None
+         if owner_scope_current is not None and not callable(owner_scope_current):raise ValueError("Invalid selected workspace owner")
+         self._owner_scope_current=owner_scope_current or (lambda:True)
+-        self._reserved_voice=self._handed_voice=None;self._reserved_resume=None
++        self._reserved_voice=self._handed_voice=None;self._reserved_resume=None;self._reserved_followup=None
+         self._navigation_completion=None
+     def available(self):
+         from .dsh import DshGateway
+@@ -42,21 +42,31 @@
+         with self._lock:
+             r=self._accepted_session
+             return r if type(r) is _AcceptedOfficialSession and r.link is self and (r.task_id,r.revision)==(task_id,revision) else None
+-    def reserve(self,*,resume_stopped=None):
++    def followup_session(self,task_id,revision,*,completed=False):
++        with self._lock:
++            if self._last_official is not None and self._last_official[:2]==(task_id,revision):return self._last_official[2]
++            if completed:return None
++            r=self._accepted_session
++            return r.session_id if type(r) is _AcceptedOfficialSession and r.link is self and (r.task_id,r.revision)==(task_id,revision) else None
++    def reserve(self,*,resume_stopped=None,required_followup=None):
+         with self._lock:
+             if self._busy or self._reserved or not self.available():return False
+             if resume_stopped is not None and (type(resume_stopped) is not _AcceptedOfficialSession or resume_stopped.link is not self):return False
++            if required_followup is not None and (resume_stopped is not None or required_followup!=self._last_official):return False
++            self._reserved_followup=required_followup
+             self._reserved_resume=resume_stopped
+             self._cancel.clear();self._scope=None;self.used=True;self._reserved=True
+             self._history_binding=self._accepted_session=None;self.session_id=None
+             self._reserved_voice=self._handed_voice=None
+             return True
+-    def reserve_voice(self,receipt,*,resume_stopped=None):
++    def reserve_voice(self,receipt,*,resume_stopped=None,required_followup=None):
+         from .official_ordinary_voice import OrdinaryVoiceReceipt
+         if type(receipt) is not OrdinaryVoiceReceipt or receipt.link is not self or not receipt.current():return False
+         with self._lock:
+             if self._busy or self._reserved or not self.available() or not receipt.claim():return False
+             if resume_stopped is not None and (type(resume_stopped) is not _AcceptedOfficialSession or resume_stopped.link is not self):return False
++            if required_followup is not None and (resume_stopped is not None or required_followup!=self._last_official):return False
++            self._reserved_followup=required_followup
+             self._reserved_resume=resume_stopped
+             self._cancel.clear();self._scope=None;self.used=True;self._reserved=True
+             self._history_binding=self._accepted_session=None;self.session_id=None
+@@ -68,7 +78,7 @@
+         return receipt is not None and receipt is self._handed_voice
+     def reset(self):
+         super().reset()
+-        with self._lock:self._reserved=False;self._reserved_voice=None;self._reserved_resume=None
++        with self._lock:self._reserved=False;self._reserved_voice=None;self._reserved_resume=None;self._reserved_followup=None
+     def close(self):
+         with self._lock:self._owner_closed=True
+         self.reset()
+@@ -99,8 +109,11 @@
+             voice=self._reserved_voice;self._reserved_voice=None
+             if voice is not None and (voice.text!=text or not voice.current()):
+                 self._reserved=False;self._cancel.set();raise RuntimeError("Retired voice")
+-            self._busy=True;self._reserved=False;self._scope=(task_id,revision)
++            required=self._reserved_followup;self._reserved_followup=None
+             previous=self._last_official
++            if required is not None and (previous!=required or required[:2]!=(task_id,revision)):
++                self._reserved=False;self._cancel.set();raise RuntimeError("Same official Session not confirmed")
++            self._busy=True;self._reserved=False;self._scope=(task_id,revision)
+             stopped=self._reserved_resume;self._reserved_resume=None
+             resume=stopped.session_id if stopped is not None else (previous[2] if previous is not None and previous[:2]==(task_id,revision) else None)
+         def valid():return not self._owner_closed and not self._cancel.is_set() and self._owner_scope_current() is True and current() is True
