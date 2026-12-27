@@ -1,0 +1,13 @@
+# 叩问电脑操作新引擎（开发分支，非正式发行）
+
+独立工程候选：逐文件对照 Freefall（MIT）与 MiniSkydive（Apache-2.0），以一条原生执行会话为基础，并行开发 Linux / Windows / macOS。保留叩问最终 VIS、普通问答、DSH 独立委托与人格记忆；不另建第二桌面控制器。用户系统原生许可和停止机制继续有效。
+
+## 固定参考源码
+- Freefall: https://github.com/walidboulanouar/freefall @ `9c899c04a16f013cac4e5ec325580dcf4c4253e4`
+- MiniSkydive: https://github.com/MiG-NJU/MiniSkydive @ `ea8252910bd03098c0fe0563aabea74e0f2f65fd`
+两套完整参考树保持原样，将上游许可一并保留。独立代码在 `computer_engine/`，软件回归在 `tests/`。本分支不包含用户本机配置、凭据、录音、截图、任务历史或安装缓存。
+
+## 验证顺序
+在本目录放置以上固定提交的 `upstream/freefall` 和 `upstream/miniskydive` 参考树，保持干净。按上游各自依赖锁准备隔离的开发环境。使用 `python -m computer_engine.runtime.prepare_engine <全新临时目录>` 生成独立 Freefall Python 候选，再将其 src 和 MiniSkydive src（以及当前目录）加入 PYTHONPATH，运行 `python -B -m unittest discover -s tests -q`。不要修改 pristine 原源码。Windows 另见原生目录 REVIEW.md 与 prepare_owner_stage.py。实际 Windows 和 macOS 的设备测试仍需对应系统及桌面，Linux 实机优先验证。
+
+2026-12-28 阶段：恢复前后源码锁核对 1663/1663；已实际验证共享 Python 软件候选 128 项回归通过，后续新增测试持续合入。Windows 原生候选通过 MSVC 交叉类型检查和多个原生软件夹具，尚未进行真实 Windows 桌面验收。普通语音与 DSH 本机已安装的 r2 独立验收不因这个开发分支覆盖。逐行对照台账状态明确区分语义审查、机械数据解析以及待完成，不以文件清点或模拟回归冒充所有功能完成。
