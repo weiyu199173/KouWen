@@ -568,3 +568,11 @@ body[data-positioned=true] #reference-animation{visibility:hidden}
 .motion-plot polyline{stroke-width:1.65;stroke-linejoin:round;stroke-linecap:round}
 #approval button:focus-visible,#appearance-open:focus-visible,#appearance-done:focus-visible{outline-offset:3px}
 @media (forced-colors:active){.motion-plot svg{color:CanvasText}}
+
+/* Horizon companion size: 2026-12-27 visual refinement. */
+body[data-renderer=horizon]:not([data-positioned=true]) #summon{width:118px;height:115px}
+body[data-renderer=horizon]:not([data-positioned=true]) #reference-canvas{width:120px;height:auto;max-width:100%;aspect-ratio:380/300}
+@media(max-height:350px){
+ body[data-renderer=horizon]:not([data-positioned=true]) #summon{width:79px;height:59px}
+ body[data-renderer=horizon]:not([data-positioned=true]) #reference-canvas{width:73px;height:58px}
+}
