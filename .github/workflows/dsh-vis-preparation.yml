@@ -1,0 +1,98 @@
+name: DSH rc.1 VIS workbench and plugins preparation
+on:
+  push:
+    branches: [ci/dsh-preparation-linux-20261227]
+    paths:
+      - engineering/dsh/prepare_workbench.py
+      - engineering/dsh/test_prepare_workbench.py
+      - engineering/dsh/rc1-plugin-compatibility.patch
+      - .github/workflows/dsh-vis-preparation.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  prepare:
+    # Standalone, normally reviewed branch; never deploy a release.
+    if: github.ref == 'refs/heads/ci/dsh-preparation-linux-20261227'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Read reviewed packaging-only inputs
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: engineering-source
+      - name: Read exact public baseline for the two existing plugin packers
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: weiyu199173/KouWen
+          ref: 0d252630fef2bfd66b2944414df74a88f4b9571d
+          persist-credentials: false
+          path: plugin-source
+      - name: Verify and apply only the reviewed rc.1 plugin manifest and packaging patch
+        shell: bash
+        working-directory: plugin-source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 0d252630fef2bfd66b2944414df74a88f4b9571d
+          test -z "$(git status --porcelain)"
+          p="$GITHUB_WORKSPACE/engineering-source/engineering/dsh/rc1-plugin-compatibility.patch"
+          printf '%s  %s\n' dffe20bec799a5f719d315265aff43a6a1c7f7eba5e5da4dbb7c1e881d037013 "$p" | sha256sum -c -
+          export PATCH_FILE="$p"
+          python3 - <<'PY'
+          import os, subprocess
+          allowed = {
+              "packages/dsh-ordinary/package.json", "packages/dsh-ordinary/README.md",
+              "packages/dsh-appearance-settings/package.json",
+              "packages/dsh-appearance-settings/README.md",
+              "packages/dsh-appearance-settings/pack_local.py",
+          }
+          raw = subprocess.check_output(["git", "apply", "--numstat", "-z", os.environ["PATCH_FILE"]])
+          items = [part.split(b"\t", 2) for part in raw.split(b"\0") if part]
+          assert all(len(item)==3 and item[2] for item in items)
+          paths = [item[2].decode("utf-8") for item in items]
+          assert len(paths)==len(allowed) and set(paths)==allowed
+          PY
+          git apply --check "$p"
+          git apply "$p"
+          git diff --check
+          git diff --exit-code -- desktop/host.py desktop/assistant desktop/dsh_visual
+      - name: Offline packaging verifier self-tests
+        working-directory: engineering-source/engineering/dsh
+        run: python3 -B -m unittest -v test_prepare_workbench
+      - name: Fetch the exact successful CI artifact (read-only)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+            'https://api.github.com/repos/weiyu199173/KouWen/actions/artifacts/17980339282/zip' \
+            -o "$RUNNER_TEMP/dsh-vis-build.zip"
+          test "$(stat -c %s "$RUNNER_TEMP/dsh-vis-build.zip")" = 409978587
+          printf '%s  %s\n' 283bd3f012070ac360b7ec6689f77720919738d31ed05e7c32d8b7be1a6cc92b "$RUNNER_TEMP/dsh-vis-build.zip" | sha256sum -c -
+      - name: Verify provenance and exact bytes; pack existing official-compatible plugins
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B "$GITHUB_WORKSPACE/engineering-source/engineering/dsh/prepare_workbench.py" \
+            --artifact-zip "$RUNNER_TEMP/dsh-vis-build.zip" \
+            --plugin-source "$GITHUB_WORKSPACE/plugin-source" \
+            --output "$RUNNER_TEMP/kouwen-dsh-rc1-vis-preparation"
+          mkdir "$GITHUB_WORKSPACE/dist"
+          tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf \
+            "$GITHUB_WORKSPACE/dist/kouwen-dsh-rc1-vis-workbench-plugins-preparation.tar" \
+            -C "$RUNNER_TEMP/kouwen-dsh-rc1-vis-preparation" .
+          cp "$RUNNER_TEMP/kouwen-dsh-rc1-vis-preparation/candidate-manifest.json" "$GITHUB_WORKSPACE/dist/"
+          cd "$GITHUB_WORKSPACE/dist"
+          sha256sum -- *.tar candidate-manifest.json > SHA256SUMS
+      - name: Preserve candidate preparation artifact only (no release, no Host)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: kouwen-dsh-rc1-vis-workbench-and-plugins-preparation
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3

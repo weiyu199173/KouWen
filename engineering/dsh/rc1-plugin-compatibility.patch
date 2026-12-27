@@ -1,0 +1,131 @@
+diff --git a/packages/dsh-appearance-settings/README.md b/packages/dsh-appearance-settings/README.md
+index 9b579bd..c29f45c 100644
+--- a/packages/dsh-appearance-settings/README.md
++++ b/packages/dsh-appearance-settings/README.md
+@@ -1,4 +1,4 @@
+-# KouWen appearance Settings plugin (preparation)
++# KouWen appearance Settings plugin (0.4.0-rc.1 software candidate)
+ 
+ The official Desktop Settings `settings.section`, **叩问**, order 21 (after
+ Agent presets). Only the four original appearance preferences are managed,
+@@ -10,13 +10,9 @@ to the existing private four-field cache consumed by the original paired
+ Host and renderer. An unavailable/unsafe cache does not supply a new value.
+ The separate native window's physical appearance is not a setting receipt.
+ 
+-The previous preview.2 official Desktop install and initial Host cache
+-publication were observed on the owner's machine, but actual Client edits
+-and visible response were not accepted. Preview.3 is a cloud-only candidate:
+-actual published official alpha.1 Settings Host, Client ConfigForms and
+-Loader tested with a fictional document/transport and the actual original
+-paired Host's SQLite/snapshot. The published package build is not asserted
+-identical to the installed AppImage, and no native GUI, official personal
+-document persistence, microphone, model or input was used. The original
+-permissions, artwork, defaults and local fallback are unchanged. No install
+-or upgrade is implied by this package. See the repository evidence doc.
++The current package requires exactly official DSH 0.4.0-rc.1 and
++Schemastery 3.21.0. Previous alpha.1 and alpha.2 candidates belong to their
++historical source commits. The current software-only package must not be
++claimed as real installed Desktop or GUI acceptance. The original permission
++and Settings Host readback behavior remains unchanged. No install or upgrade
++is implied by this package.
+diff --git a/packages/dsh-appearance-settings/pack_local.py b/packages/dsh-appearance-settings/pack_local.py
+index c555bd7..c340d4a 100644
+--- a/packages/dsh-appearance-settings/pack_local.py
++++ b/packages/dsh-appearance-settings/pack_local.py
+@@ -5,20 +5,8 @@ import argparse,gzip,hashlib,io,json,tarfile
+ def main():
+     p=argparse.ArgumentParser()
+     p.add_argument("output",type=Path)
+-    p.add_argument("--official-alpha2-candidate",action="store_true",
+-        help="Explicit separate alpha.2 software compatibility candidate; never install or replace alpha.1 automatically")
+     a=p.parse_args();root=Path(__file__).resolve().parent
+     m=json.loads((root/"package.json").read_text())
+-    if a.official_alpha2_candidate:
+-        # The exact same appearance plugin and original CAS/readback behavior
+-        # were exercised against separately pinned official alpha.2 packages.
+-        # Change only the candidate manifest, not alpha.1 source/default bytes.
+-        if (m["version"],m["engines"]["dsh"],m["peerDependencies"]["@deepseek-ai/schemastery"]) != (
+-                "0.1.0-preview.3","0.4.0-alpha.1","3.20.2-alpha.3"):
+-            raise ValueError("unexpected alpha.1 release manifest")
+-        m["version"]="0.1.0-preview.4"
+-        m["engines"]["dsh"]="0.4.0-alpha.2"
+-        m["peerDependencies"]["@deepseek-ai/schemastery"]="3.20.2-alpha.4"
+     names=["package.json",*m["files"]]
+     a.output.mkdir(parents=True,exist_ok=True)
+     out=a.output/("kouwen-dsh-appearance-settings-"+m["version"]+".tgz")
+@@ -28,19 +16,6 @@ def main():
+             path=root/name
+             if not path.is_file() or path.is_symlink() or "/" in name:raise ValueError("Unexpected package file")
+             raw=path.read_bytes()
+-            if a.official_alpha2_candidate:
+-                if name=="package.json":
+-                    raw=(json.dumps(m,ensure_ascii=False,indent=2)+"\n").encode()
+-                elif name=="README.md":
+-                    raw=(b"# Official alpha.2 appearance compatibility candidate\n\n"
+-                         b"This local archive is preview.4; it requires exactly DSH 0.4.0-alpha.2 "
+-                         b"and Schemastery 3.20.2-alpha.4. The same four appearance settings, "
+-                         b"official Settings/ConfigForms CAS and native readback were tested "
+-                         b"against pinned published modules. Actual installed Desktop/GUI "
+-                         b"acceptance remains pending. Do not replace the existing alpha.1 "
+-                         b"installation or profile automatically. Before rollback choose the "
+-                         b"original preview.3 archive for alpha.1. The alpha.1 instructions "
+-                         b"below are historical reference, not commands for this candidate.\n\n"+raw)
+             member=tarfile.TarInfo("package/"+name)
+             member.size=len(raw);member.mode=0o644;member.uid=member.gid=0;member.mtime=0
+             t.addfile(member,io.BytesIO(raw))
+diff --git a/packages/dsh-appearance-settings/package.json b/packages/dsh-appearance-settings/package.json
+index c249ee2..24716ad 100644
+--- a/packages/dsh-appearance-settings/package.json
++++ b/packages/dsh-appearance-settings/package.json
+@@ -1,17 +1,17 @@
+ {
+   "name": "@kouwen/dsh-appearance-settings",
+-  "version": "0.1.0-preview.3",
++  "version": "0.1.0-preview.4-rc1.1",
+   "description": "KouWen appearance preferences in the official Harness Settings page",
+   "type": "module",
+   "license": "MIT",
+-  "engines": { "dsh": "0.4.0-alpha.1" },
++  "engines": { "dsh": "0.4.0-rc.1" },
+   "exports": {
+     ".": "./index.mjs",
+     "./client": "./client.js",
+     "./cordis.patch.yml": "./cordis.patch.yml"
+   },
+   "files": ["index.mjs", "appearance.mjs", "appearance-file.mjs", "client.js", "cordis.patch.yml", "README.md", "LICENSE"],
+-  "peerDependencies": { "@deepseek-ai/schemastery": "3.20.2-alpha.3" },
++  "peerDependencies": { "@deepseek-ai/schemastery": "3.21.0" },
+   "dsh": {
+     "bundle": { "patch": "./cordis.patch.yml", "platforms": ["linux"] },
+     "client": {
+diff --git a/packages/dsh-ordinary/README.md b/packages/dsh-ordinary/README.md
+index 79f16ba..1c97d22 100644
+--- a/packages/dsh-ordinary/README.md
++++ b/packages/dsh-ordinary/README.md
+@@ -1,4 +1,8 @@
+-# KouWen ordinary official Desktop bridge (alpha.2 candidate)
++# KouWen ordinary official Desktop bridge (0.4.0-rc.1 software candidate)
++
++The current package requires exactly official DSH 0.4.0-rc.1.
++The alpha.2 archive belongs to its historical acceptance commit only.
++No installation, version exemption, or real-device acceptance is implied.
+ 
+ Opt-in resident original native Host and original configured DSH Desktop.
+ The original selected official Agent preset (or its actual default), model
+diff --git a/packages/dsh-ordinary/package.json b/packages/dsh-ordinary/package.json
+index 6cc5f44..c3bb832 100644
+--- a/packages/dsh-ordinary/package.json
++++ b/packages/dsh-ordinary/package.json
+@@ -1,10 +1,10 @@
+ {
+   "name": "@kouwen/dsh-ordinary",
+-  "version": "0.1.0-preview.11-navigation.1",
++  "version": "0.1.0-preview.11-navigation.1.rc1.1",
+   "type": "module",
+   "license": "MIT",
+   "engines": {
+-    "dsh": "0.4.0-alpha.2"
++    "dsh": "0.4.0-rc.1"
+   },
+   "exports": {
+     ".": "./index.mjs",
