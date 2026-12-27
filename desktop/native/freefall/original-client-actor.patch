@@ -251,10 +251,10 @@ index 810089e..9067c4d 100644
 +required-features = ["pipewire"]
 diff --git a/clients/linux/src/kouwen_original_client.rs b/clients/linux/src/kouwen_original_client.rs
 new file mode 100644
-index 0000000..501f8fb
+index 0000000..02a6d46
 --- /dev/null
 +++ b/clients/linux/src/kouwen_original_client.rs
-@@ -0,0 +1,393 @@
+@@ -0,0 +1,402 @@
 +//! Original Freefall client embedded in the desktop app via one private
 +//! inherited pipe. The core owns the original wire, command queue, parser,
 +//! planning, risk check, Held input, result ACK and native Stop semantics.
@@ -511,6 +511,15 @@ index 0000000..501f8fb
 +    let opened=client.start(Duration::from_secs(5))?;
 +    if opened.provider.as_deref()!=Some(provider.as_str())||opened.decider.as_deref()!=Some(decider.as_str())||opened.stt.as_deref()!=Some(stt.as_str())||opened.missing_key_env.is_some(){
 +        return Err("original recipient not verified".into())
++    }
++    if grant.stop.load(Ordering::Acquire)||grant.session.explicit_owner_current().is_err(){return Err("original Portal permission ended".into())}
++    // Upstream Session.create emits its initial Listening immediately after
++    // session.created. The original Client.start returns on created; consume
++    // that real initial label before admitting the first application Text,
++    // otherwise it can look like the end of the new task.
++    match client.pump(Duration::from_secs(5))? {
++        Some(BrainEvent::Label(label)) if label.label=="Listening"=>{},
++        _=>return Err("original initial session state unavailable".into()),
 +    }
 +    if grant.stop.load(Ordering::Acquire)||grant.session.explicit_owner_current().is_err(){return Err("original Portal permission ended".into())}
 +    authorized.set(true);
