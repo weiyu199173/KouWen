@@ -16,3 +16,26 @@ Development checkpoint; not a release or a claim of desktop acceptance.
 Final R9 recorded verification: split-DOM 110/110, native geometry 2/2, original Host synthetic task navigation 1/1, independent DSH old/new Session mapping and rejection of mismatched/deleted/closed pair PASS. These are software fixtures, not proof of a real window, screen interaction or microphone. Keyboard task assignment had passed before the repairs; post-change navigation, ordinary speech/Stop and actual Drive/Guide still need acceptance on the user's desktop. The actual prior failure to start computer mode is not claimed repaired by the presentation change.
 
 The public development branch base `70d458edbb479728e23e3118e60bbf5974fbccc1` does not contain all the exact R8 private integration prerequisites. These are source-preservation patches, not a replacement executable or a promise that they apply directly to that public checkout. Other runtime/Host, speech/provider and credential-handling sources are deliberately not contained in this visual checkpoint. No user settings, logs, session contents, screen/audio recordings or credentials are included.
+
+
+## Stage 9 freeze — 2026-12-28
+
+This is a separate development acceptance milestone, not a general release. Earlier results above describe the earlier R9 baseline.
+
+- Verified the corrected DSH close path with the existing normal quit lifecycle; 10/10 caption-close regressions passed.
+- Verified the Linux native input component with 301/301 software regressions. Windows and macOS runtime acceptance remains separate.
+- The integrated engine's 67/67 regression suite, offline dependency check, package inventory and actual launch preflight passed. The current candidate preserves the original continuously updated screen/coordinate mapping and user stop behavior.
+- A real DeepSeek invocation drove an isolated, synthetic GTK entry to the requested text, with native readback.
+- The final candidate then passed an independent actual DeepSeek mouse test: the model located the calculator's 9 key from real rendered frames, the application received a real left-button event, and its display read 9. No per-action confirmation appeared during this particular test. This was not a mock model, prerecorded click, or keyboard substitution. The environment was isolated and contained only synthetic test content.
+- The first successful real Linux desktop operation was subsequently reported during interactive acceptance. Some confirmation events remain observable in that real session; this is not a claim that all operations or all platforms have been validated.
+
+Frozen candidate SHA-256 values:
+
+| Component | SHA-256 |
+| --- | --- |
+| Integrated Python wheel | `ffd5eec5d4cb6b377449ee1f86c59dfd3b08c4dda516010b915106a663f0a334` |
+| Candidate lock | `1695b42f20c9d8caae6d1bbeb3f543c74b89b99ec8728711ae0c2ea7ce297c19` |
+| Linux x64 native engine | `59a4e4911d53dc2ff085ed2bb2846961581dcda21dfe6a9aff72dfed6c118bfb` |
+| DSH caption-quit derived unsigned AppImage | `a76817f10cd50c44288742b1a30f07e059d20942def1bda196e3a56fd345006b` |
+
+The actual candidate and precise integration artifacts are retained separately from this public checkpoint; this record alone does not turn the public branch into a complete buildable release. No account configuration, credentials, actual desktop recordings, speech, user task history, or private diagnostics appear in the public record. The existing main and archive repositories are unchanged.
