@@ -77,6 +77,8 @@ pub struct Client<T: Transport> {
     return s
 def patch_first_protocol_text(s):
     s=once(s,'pub mod brain;','pub mod brain;\npub mod first_wire;\npub use first_wire::{FirstRequest,FirstReply,FirstProviderFromBrain,FirstProviderToBrain};')
+    s=once(s,"pub struct SessionCreated {\n    pub session: String,",'pub struct SessionCreated {\n    #[serde(default, skip_serializing_if = "Option::is_none")]\n    pub kouwen_direct_receiver: Option<DirectRecipient>,\n    pub session: String,')
+    s=once(s,"pub mod brain;",'/// Exact non-secret recipient attested by the authenticated direct owner.\n#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]\n#[serde(deny_unknown_fields)]\npub struct DirectRecipient {\n    pub provider: String,\n    pub provider_name: String,\n    pub endpoint: String,\n    pub configuration: String,\n    pub owner_generation: u64,\n}\nimpl DirectRecipient {\n    pub fn valid(&self) -> bool {\n        self.provider=="deepseek-direct" && self.provider_name=="deepseek:deepseek-flash"\n            && self.endpoint=="https://api.deepseek.com/chat/completions"\n            && self.configuration=="0af210d5c57c5ecff42fe5c5cc3bf9eb48040623351d58cda654de17479c44f3"\n            && self.owner_generation>0 && self.owner_generation<(1u64<<63)\n    }\n}\npub mod brain;')
     s=once(s,'    TaskUpdated(TaskUpdated),\n    Other(String),','    TaskUpdated(TaskUpdated),\n    FirstDecision(FirstReply),\n    FirstProvider(FirstProviderFromBrain),\n    Other(String),')
     s=once(s,'            ev::TASK_UPDATED => BrainEvent::TaskUpdated(data(&env)?),','''            ev::TASK_UPDATED => BrainEvent::TaskUpdated(data(&env)?),
             first_wire::KIND => {
@@ -131,7 +133,9 @@ def patch_core(core):
     new=patch_first_session(patch_session(p.read_text()))
     plib=patch_first_protocol_text(lib.read_text())
     wire=HERE.with_name('first_wire.rs').read_text()
-    p.write_text(new);lib.write_text(plib);target.write_text(wire);test.write_text(TEST)
+    disclosure=core/'src'/'disclosure.rs'
+    d=once(disclosure.read_text(),'            owner_proof: None,','            owner_proof: None,\n            kouwen_direct_receiver: None,')
+    p.write_text(new);lib.write_text(plib);target.write_text(wire);test.write_text(TEST);disclosure.write_text(d)
 TEST=r'''use std::{thread,time::Duration};
 use freefall_client_core::{Client,ClientConfig,fakes,owner::{self,Role},session::{SpeechEvent,SpeechScope},transport::{mem_pair,Incoming,Transport,MemTransport}};
 use freefall_client_core::protocol::Mode;

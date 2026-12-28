@@ -69,11 +69,15 @@ class NativeFirstInputBinding:
     prepare:object=None  # actual original owner preparation AFTER review
     retire_preparation:object=None  # cancel only unadmitted preparation
     preparation_released:object=None  # actual owned pending resource cleanup
+    revoke_owner:object=None  # exact original accepted owner, NOT microphone mute
+    owner_released:object=None  # actual owning process reaped, not just ready=false
     def __post_init__(self):
         prep=(self.preflight,self.prepare,self.retire_preparation,self.preparation_released)
+        lifecycle=(self.revoke_owner,self.owner_released)
         if (not all(callable(x) for x in (self.selected,self.ready,self.os_permission,self.admit))
                 or self.capture_hint is not None and not callable(self.capture_hint)
-                or any(x is not None for x in prep) and not all(callable(x) for x in prep)):
+                or any(x is not None for x in prep) and not all(callable(x) for x in prep)
+                or any(x is not None for x in lifecycle) and not all(callable(x) for x in lifecycle)):
             raise ValueError("trusted first-decision owner required")
 
 
@@ -86,7 +90,7 @@ class PreparedNativeFirstBinding:
     close:object
     def __post_init__(self):
         if (type(self.owner) is not object or type(self.binding) is not NativeFirstInputBinding
-                or self.binding.prepare is None or not callable(self.close)):
+                or self.binding.prepare is None or self.binding.revoke_owner is None or not callable(self.close)):
             raise ValueError("trusted lazy native first binding required")
 
 
@@ -111,7 +115,7 @@ class CompanionHost(Host):
             and isinstance(appearance_data_root,Path) and appearance_data_root.is_absolute() else None)
 
     def bind_native_interaction_consent(self,owner,*,selected,ready,os_permission,start,retire,released,
-                                        preflight=None,prepare=None):
+                                        preflight=None,prepare=None,revoke_owner=None,owner_released=None):
         # Private launcher binding only. The concrete installed adapter is
         # responsible for real provider readiness, native OS permissions,
         # device release, task authority and per-segment signed requests.
@@ -134,7 +138,8 @@ class CompanionHost(Host):
                     os_permission=lambda scope:same_owner() and os_permission(scope) is True,
                     start=start,retire=retire,released=released,
                     preflight=None if preflight is None else lambda scope:same_owner() and preflight(scope) is True,
-                    prepare=None if prepare is None else lambda a:same_owner() and prepare(a) is True)
+                    prepare=None if prepare is None else lambda a:same_owner() and prepare(a) is True,
+                    revoke_owner=revoke_owner,owner_released=owner_released)
             except (ValueError,OSError,TypeError):return False
             self._interaction_consent=c
             return True
@@ -277,10 +282,12 @@ class CompanionHost(Host):
         return self._bind_activated_listening(owner,selected=binding.selected,ready=binding.ready,
             os_permission=binding.os_permission,start_capture=Capture.start,admit=binding.admit,real=True,
             capture_hint=binding.capture_hint,preflight=binding.preflight,prepare=binding.prepare,
-            retire_preparation=binding.retire_preparation,preparation_released=binding.preparation_released)
+            retire_preparation=binding.retire_preparation,preparation_released=binding.preparation_released,
+            revoke_owner=binding.revoke_owner,owner_released=binding.owner_released)
 
     def _bind_activated_listening(self,owner,*,selected,ready,os_permission,start_capture,admit,real,capture_hint=None,
-                                 preflight=None,prepare=None,retire_preparation=None,preparation_released=None):
+                                 preflight=None,prepare=None,retire_preparation=None,preparation_released=None,
+                                 revoke_owner=None,owner_released=None):
         # One explicit private NativeInteractionConsent -> original ordered
         # Capture -> paired signed ASR -> exact original Host admission.
         from desktop.assistant.continuous_listening import ListeningFixtureController
@@ -348,9 +355,20 @@ class CompanionHost(Host):
             # source. That is not a new unknown device.
             s=c._source
             return s is None or (s.join(0) and s.release_known is True)
+        def original_owner_released(activation):
+            if owner_released(activation) is not True:return False
+            with self.lock:
+                # Clear only the exact original owner witness. Accepted C
+                # tasks cannot survive a new owner/grant; D's actual local
+                # and remote Session lifecycle remains separately controlled.
+                if self._native_first_start_activation is activation:
+                    self._native_first_application=None
+                    self._native_first_start_activation=None
+            return True
         return self.bind_native_interaction_consent(owner,selected=selected,ready=selected_ready,
             os_permission=os_permission,start=start,retire=retire,released=released,
-            preflight=None if preflight is None else selected_preflight,prepare=prepare)
+            preflight=None if preflight is None else selected_preflight,prepare=prepare,
+            revoke_owner=revoke_owner,owner_released=None if owner_released is None else original_owner_released)
 
     def bind_listening_fixture(self,approval,owner,*,start_capture,transcribe,admit):
         """Trusted test installer only. Existing official QA remains one-shot."""

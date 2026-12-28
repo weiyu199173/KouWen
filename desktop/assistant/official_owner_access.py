@@ -134,9 +134,9 @@ class OfficialOwnerAccess:
             # background read-only observation. Never retire another D,
             # first planner, ASR, or an unproved owner.
             with self._state_lock:s=self._state
-            if op not in ("d","d-stop") or s is not None and s["op"]!="d-status":
+            if op not in ("d","d-stop") or s is not None and s["op"] not in ("status","describe-d","d-status"):
                 raise RuntimeError("Native owner busy or unbound")
-            if s is not None:self.retire(s["request"],op="d-status")
+            if s is not None:self.retire(s["request"],op=s["op"])
             if not self._lane.acquire(timeout=.35):
                 raise RuntimeError("Native owner observation release unconfirmed")
         stop=threading.Event() if stop is None else stop

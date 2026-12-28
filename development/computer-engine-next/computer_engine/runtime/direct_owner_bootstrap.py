@@ -216,6 +216,14 @@ class DirectOwnerBootstrap:
             now_ns=time.monotonic_ns,channel_current=self.channel_current,prepare=self.prepare,emit=lambda _:None,
             accept_c=self.accept_c)
         return self.owner.bind_first_ipc(lane,native_wire=True)
+    def retire_executing(self,native_id=None):
+        p=self.executing
+        if p is None or p.native_ref is None:return None
+        actual=p.native_ref.native_task_id
+        if native_id is not None and native_id!=actual:return None
+        if self.owner.current!=actual:return None
+        p.retire("exact native C Stop")
+        return actual
     def stop(self):
         for p in (self.pending,self.executing):
             if p is not None:p.retire("owner Stop")

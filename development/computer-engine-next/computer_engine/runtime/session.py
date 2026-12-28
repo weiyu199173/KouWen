@@ -34,6 +34,22 @@ class ComputerSession(TargetedStopMixin,Session):
                 runtime.close()
                 raise ValueError("actual direct first owner binding unavailable")
 
+    async def emit(self,kind,**data):
+        # The actual authenticated original child attests its own verified
+        # nonsecret configured recipient, never a parent's requested label.
+        if kind=="session.created" and getattr(self,"_direct_selection",None) is not None:
+            from .direct_first_provider import describe_direct_first,NAME
+            r=describe_direct_first(self.cfg)
+            if (r is None or self.owner is not True or self.local or self.ws is None
+                    or not data.get("owner_proof") or data.get("provider")!=NAME
+                    or data.get("decider")!="local" or data.get("stt")!="off"
+                    or "kouwen_direct_receiver" in data):
+                raise ValueError("actual direct recipient attestation unavailable")
+            data["kouwen_direct_receiver"]={"provider":r.provider,"provider_name":r.provider_name,
+                "endpoint":r.endpoint,"configuration":r.configuration,
+                "owner_generation":self._direct_selection.generation}
+        return await super().emit(kind,**data)
+
     def start_warming(self):
         # No legacy memory/audio warm provider traffic before the actual
         # reviewed direct grant. The original configured provider reuses
@@ -125,9 +141,22 @@ class ComputerSession(TargetedStopMixin,Session):
             if kind=="computer.input.nack":
                 data=event.get("data",{})
                 if type(data) is dict and "kouwen_handoff" not in data and self._direct_owner_runtime is not None:
-                    self._direct_owner_runtime.stop()
+                    if data.get("scope")=="escape":
+                        self._direct_owner_runtime.stop()
+                    elif data.get("scope")=="user-input":
+                        native_id=self._direct_owner_runtime.retire_executing()
+                        if native_id is not None:return await self.stop_task(native_id)
+                        # Unrelated authorized A/D first requests are not native
+                        # input tasks. Do not route a stray user-input nack to
+                        # upstream's global Stop.
+                        return None
             if kind=="kouwen.speech.cancel" and event.get("data",{}).get("scope")=="task" and self._direct_owner_runtime is not None:
-                self._direct_owner_runtime.stop()
+                uid=event["data"].get("id")
+                if (type(uid) is not str or not uid.isascii() or not uid.isdecimal()
+                        or uid.startswith("0") or len(uid)>19):
+                    raise ValueError("exact direct native task id required")
+                native_id=self._direct_owner_runtime.retire_executing(int(uid))
+                return None if native_id is None else await self.stop_task(native_id)
         from .native_frame_factory import capability,parse_geometry,record_geometry,retire_frame_identity
         if kind=="media.frame.meta" and capability(self):
             try:

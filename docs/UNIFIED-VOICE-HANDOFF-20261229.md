@@ -653,3 +653,10 @@ keyless rc.4 text relay 已验证的工程价值保留但不再作为默认首�
 - 沿现有 authenticated bridge.sock 的单一 owner carrier 读取原 rc.4 Session message/inbox 生命周期；实际提交 proof 绑定 insertionSeq，兼容旧 proof。按 task/revision 保存真实原 Session 状态、Stop CAS 和 readback，已提交不是完成。原官方模型/effort/接收方与首脑独立。
 - 对实际排队中的原 inbox 项执行精确 Stop 并读回；处理中 Stop 未知不假宣称，也不影响邻居任务。官方状态与三槽气泡/任务列表按真实状态投影，保留视觉上限。真实官方账户接收方元数据与 effect 仍由原服务校验。
 - Host/SQLite/授权测试 43项（42通过，真实 Unix socket carrier 在云沙箱不可用的1项跳过），Node/briefing 27/27，原 rc.4 Session log 合成实际代码 fixture PASS。这里未调用外网模型、未读真实用户 Session 历史；真实任务完成和 Stop 待服务验收。
+
+### 实际安装预览启动链与一次授权（软件通过）
+
+- 原 CompanionHost 的 `PreparedNativeFirstBinding` 现有明确安装配置入口 `python -m desktop.qa.native_direct_entry`，仍调用原 `native_official_companion_text.main`。显式已验证解释器/原生可执行文件 SHA256、独立原 runtime home、同既有官方工作区/agent preset、独立首脑环境变量（不复制官方凭据）。没有启动第二 Brain 或第二只麦克风。
+- 真正点击开麦 → 原持久范围审核 → `OwnerGeneration.launch` → authenticated 原生 inherited pipe 的 typed direct consent → 实际选定 OS 范围与 child 自身接收方/代次 attest → 原 NativeFirstApplication attach → Capture。未审核不启动，旧 consent 文件不自动写，缺帧/OS权限不偷降级。语音静音不关已接受 owner；彻底撤权立即本地 veto，必须实际进程释放才能重新启动。
+- exact C Stop 软件验证：错误 native task id 不停止现任务，正确 id 停止该任务且原独立 pending A 完整答复。避免 Stop 误撤 A/D；活动中 C 挂起的旧任务映射续接后续另验。
+- 路径软件 fixture 2/2（真实原 Host/profile、NativePipeOwner typed wire、原应用与持久授权；显式模拟 subprocess/OS 与 local D meta，不读取用户凭据、音画或网络），授权、原 Host 32/32，原 Python direct fixture6/6，native control+owner generation+原 direct bootstrap17/17；Linux126/126、core owner6/6。当前是明确安装预览入口，不是已发行真机；Wayland strict frame provenance 仍阻塞 actual C，C后续与界面继续联调。

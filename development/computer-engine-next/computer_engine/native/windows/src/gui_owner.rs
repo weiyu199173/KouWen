@@ -27,6 +27,7 @@ impl<T:Transport> GuiOwner<T>{
   if stop.requested(){return Err("owner start stopped".into())}
   let mut client=Client::new(cfg,transport,backends);client.set_native_draw_capability(effects.as_ref());client.set_user_monitor(monitor);let local=stop.clone();client.set_local_stop(Box::new(move||local.requested()));
   let created=client.start(Duration::from_secs(5))?;
+  if created.kouwen_direct_receiver.is_some(){let _=client.stop_owner();return Err("typed direct receiver/OS review unavailable on this native platform".into())}
   let mut recipients=disclosure::recipients(&created,&disclosure::env_base_url);recipients.extend(disclosure::brain_recipient(brain_url));
   gate.check(&recipients,&mut|message|emit(UiEvent::Notice{message}),&mut||client.keep_alive(Duration::from_millis(100)))?;
   if stop.requested(){let _=client.stop_owner();return Err("owner start stopped".into())}

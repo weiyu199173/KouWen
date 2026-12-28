@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio,json,logging
 MAX_CONTROL=1024*1024
 _MODES=frozenset(('dry-run','guide','background','drive'))
-_EVENTS=frozenset(('consent_request','confirmation_request','ready','frame','guide_target','notice','task','say','label','result','error','stopped','first_decision','first_provider'))
+_EVENTS=frozenset(('consent_request','direct_consent_request','confirmation_request','ready','frame','guide_target','notice','task','say','label','result','error','stopped','first_decision','first_provider'))
 def _utterance(value):
     if not isinstance(value,str) or not value or len(value)>128:raise ValueError('invalid utterance id')
     return value
@@ -41,14 +41,39 @@ def input_control(kind,data):
     else:raise ValueError('unsupported upstream owner event')
     if 'text' in event and not isinstance(event['text'],str):raise ValueError('invalid request text')
     return {'kind':'input','event':event}
-def open_control(*,brain_url,mode,drive_selected=False,display=None,private=None):
+def _direct_review(value):
+    from .direct_first_provider import DirectFirstReceiver
+    r=DirectFirstReceiver()
+    if type(value) is not dict or set(value)!={"receiver","scope_revision","screen","input"}:return False
+    actual=value["receiver"]
+    return (type(actual) is dict and set(actual)=={"provider","provider_name","endpoint","configuration","owner_generation"}
+        and actual["provider"]==r.provider and actual["provider_name"]==r.provider_name
+        and actual["endpoint"]==r.endpoint and actual["configuration"]==r.configuration
+        and type(actual["owner_generation"]) is int and 0<actual["owner_generation"]<2**63
+        and type(value["scope_revision"]) is int and 0<value["scope_revision"]<2**63
+        and value["screen"]=="selected-display" and value["input"] in ("none","selected-display"))
+def _direct_evidence(value,review,display):
+    return (type(value) is dict and set(value)=={"review","session","display","source"}
+        and _direct_review(value["review"]) and value["review"]==review
+        and type(value["session"]) is str and 0<len(value["session"])<=128
+        and not any(ord(c)<32 or ord(c)==127 for c in value["session"])
+        and type(value["display"]) is int and 0<value["display"]<2**32
+        and (value["source"]=="x11" and display==value["display"]
+             or value["source"]=="wayland" and display is None))
+def open_control(*,brain_url,mode,drive_selected=False,display=None,private=None,direct_review=None):
     if not isinstance(brain_url,str) or not brain_url:raise ValueError('existing owner brain required')
     if mode not in _MODES:raise ValueError('unknown mode')
     if type(drive_selected) is not bool or (mode=='drive' and not drive_selected):raise ValueError('Drive requires actual GUI selection')
     if private is not None and not isinstance(private,str):raise ValueError('invalid selected app')
     if mode=='background' and not private:raise ValueError('background requires one selected app')
     if display is not None and (type(display) is not int or not 0<display<2**32):raise ValueError('invalid display')
-    return {'kind':'open','selection':{'brain_url':brain_url,'mode':mode,'display':display,'private':private,'drive_selected':drive_selected}}
+    selection={'brain_url':brain_url,'mode':mode,'display':display,'private':private,'drive_selected':drive_selected}
+    if direct_review is not None:
+        if (not _direct_review(direct_review) or private is not None
+                or mode!=("drive" if direct_review["input"]=="selected-display" else "guide")):
+            raise ValueError("actual reviewed direct receiver/range required")
+        selection["direct_review"]=json.loads(json.dumps(direct_review,allow_nan=False))
+    return {'kind':'open','selection':selection}
 def encode_control(control):
     raw=json.dumps(control,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode('utf-8')
     if len(raw)>MAX_CONTROL:raise ValueError('native control envelope too large')
@@ -64,6 +89,7 @@ class NativePipeOwner:
         self.reader,self.writer,self.on_event=reader,writer,on_event
         self.opened=False;self.ready=False;self.closed=True;self.stopping=False
         self.pending_consent=None;self.pending_confirmations=set()
+        self._direct_review=None;self._direct_display=None;self._direct_pending=None;self._direct_approved=None
         self.stopped_observed=False;self._poll_lock=asyncio.Lock()
     async def _write(self,control):
         # One owner event loop: a whole line is written before yielding, with
@@ -76,25 +102,49 @@ class NativePipeOwner:
             raise
     def _disconnected(self):
         self.ready=False;self.closed=True
-        self.pending_consent=None;self.pending_confirmations.clear()
+        self.pending_consent=None;self.pending_confirmations.clear();self._direct_pending=None;self._direct_approved=None
     async def start(self,**selection):
         if self.opened:raise RuntimeError('owner pipe generation already used')
         control=open_control(**selection)
+        self._direct_review=control["selection"].get("direct_review");self._direct_display=control["selection"]["display"]
         self.opened=True;self.closed=False
         await self._write(control)
     async def send(self,kind,data):
         if not self.ready or self.closed or self.stopping:raise RuntimeError('native owner not ready')
         await self._write(input_control(kind,data))
     async def consent_reply(self,request_id,accepted):
-        if self.closed or self.stopping or type(accepted) is not bool or type(request_id) is not int or request_id!=self.pending_consent:return False
+        if self._direct_review is not None or self.closed or self.stopping or type(accepted) is not bool or type(request_id) is not int or request_id!=self.pending_consent:return False
         await self._write({'kind':'consent','id':request_id,'accepted':accepted});self.pending_consent=None;return True
+    async def direct_consent_reply(self,request_id,evidence,accepted,*,current):
+        # A positive answer must consume this exact actual native/brain
+        # evidence and the private reviewed activation's current witness.
+        # A legacy naked consent response cannot authorize direct mode.
+        p=self._direct_pending
+        if (self.closed or self.stopping or p is None or type(request_id) is not int or request_id!=p[0]
+                or type(accepted) is not bool or not _direct_evidence(evidence,self._direct_review,self._direct_display)
+                or evidence!=p[1] or not callable(current)):return False
+        try:
+            if accepted and current() is not True:return False
+        except Exception:return False
+        self._direct_pending=None
+        # Reserve the exact typed receipt before yielding to drain; Ready
+        # may race that drain but cannot precede the native receipt itself.
+        self._direct_approved=p[1] if accepted else None
+        await self._write({"kind":"direct_consent","id":request_id,"accepted":accepted,"evidence":p[1]})
+        return not self.closed and not self.stopping
+    @property
+    def direct_evidence(self):
+        # Read-only copy of the actual selected native target after Ready
+        # matched the same authenticated child and accepted typed Gate.
+        e=self._direct_approved
+        return json.loads(json.dumps(e)) if e is not None and self.ready and not self.closed and not self.stopping else None
     async def confirmation_reply(self,request_id,approved):
         if not self.ready or self.closed or self.stopping or type(approved) is not bool or not isinstance(request_id,str) or request_id not in self.pending_confirmations:return False
         await self._write({'kind':'input','event':{'type':'confirmation','id':request_id,'approved':approved}})
         self.pending_confirmations.discard(request_id);return True
     async def begin_stop(self):
         if not self.opened or self.closed or self.stopping:return False
-        self.ready=False;self.stopping=True;self.pending_consent=None;self.pending_confirmations.clear()
+        self.ready=False;self.stopping=True;self.pending_consent=None;self.pending_confirmations.clear();self._direct_pending=None;self._direct_approved=None
         await self._write({'kind':'stop'});return True
     async def poll(self):
         async with self._poll_lock:
@@ -124,16 +174,26 @@ class NativePipeOwner:
                 if kind=='ready':
                     if self.stopping:return None # older ready must not reopen after user stop
                     if self.ready or not isinstance(event.get('session'),str) or not event['session']:raise ValueError('invalid ready event')
+                    if self._direct_review is not None and (self._direct_approved is None or event["session"]!=self._direct_approved["session"]):
+                        raise ValueError("direct typed recipient/target review not confirmed")
                     self.ready=True;self.pending_consent=None
                 elif kind=='consent_request' and not self.stopping:
-                    if type(event.get('id')) is not int:raise ValueError('invalid consent event')
+                    if self._direct_review is not None or type(event.get('id')) is not int:raise ValueError('invalid consent event')
                     self.pending_consent=event['id']
+                elif kind=='direct_consent_request' and not self.stopping:
+                    from .first_decision_ipc import strict_pairs
+                    event=json.loads(raw,object_pairs_hook=strict_pairs)
+                    if (self._direct_review is None or self._direct_pending is not None or self._direct_approved is not None
+                            or self.ready or set(event)!={"type","id","evidence"} or type(event["id"]) is not int
+                            or not 0<event["id"]<2**64 or not _direct_evidence(event["evidence"],self._direct_review,self._direct_display)):
+                        raise ValueError("invalid direct recipient/target review")
+                    self._direct_pending=(event["id"],json.loads(json.dumps(event["evidence"])))
                 elif kind=='confirmation_request' and not self.stopping:
                     if not isinstance(event.get('id'),str) or not event['id']:raise ValueError('invalid confirmation event')
                     self.pending_confirmations.add(event['id'])
                 elif kind=='stopped':
                     self.stopped_observed=True;self._disconnected()
-                if self.stopping and kind in ('consent_request','confirmation_request','guide_target'):return None
+                if self.stopping and kind in ('consent_request','direct_consent_request','confirmation_request','guide_target'):return None
                 if kind=='guide_target' and not self.ready:return None
             except Exception:
                 self._disconnected();self.writer.close();raise

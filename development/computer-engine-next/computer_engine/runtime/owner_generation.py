@@ -57,20 +57,22 @@ class OwnerGeneration:
                      runtime_home,desktop_env,provider,decider,provider_env,
                      port,mode,drive_selected=False,display=None,private=None,
                      on_event=lambda e:None,timeout=12.,direct_selection=None,
-                     direct_activation_current=None):
+                     direct_activation_current=None,direct_review=None):
         p=_check_python(python,python_sha256)
         if type(port) is not int or not 1<=port<=65535:raise ValueError('explicit loopback brain port required')
         url=f'ws://127.0.0.1:{port}/v1/session'
         selection=dict(brain_url=url,mode=mode,drive_selected=drive_selected,display=display,private=private)
+        if direct_review is not None:selection["direct_review"]=direct_review
         open_control(**selection)
         provider,decider=_spec(provider),_spec(decider)
         if direct_selection is not None:
             from .direct_owner_bootstrap import DirectOwnerSelection,KEY_SLOT,NAME
             if (type(direct_selection) is not DirectOwnerSelection or not callable(direct_activation_current)
                     or direct_activation_current() is not True or provider!=NAME or decider!="local"
+                    or direct_review is None or direct_review["receiver"]["owner_generation"]!=direct_selection.generation
                     or set(provider_env)!={KEY_SLOT} or not isinstance(provider_env[KEY_SLOT],str) or not provider_env[KEY_SLOT]):
                 raise ValueError("explicit reviewed direct first activation and independently configured key required")
-        elif direct_activation_current is not None:raise ValueError("missing actual direct owner selection")
+        elif direct_activation_current is not None or direct_review is not None:raise ValueError("missing actual direct owner selection")
         home=Path(runtime_home)
         if not home.is_absolute() or not home.is_dir():
             raise ValueError('dedicated installed engine runtime home required')

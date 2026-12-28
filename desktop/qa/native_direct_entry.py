@@ -1,0 +1,47 @@
+"""Explicit installed Linux/native preview entrance; same original CompanionHost.
+
+Use verified packaged artifacts and the actual user's independently selected
+official workspace. The API key belongs only in KOUWEN_FIRST_DEEPSEEK_API_KEY;
+never in arguments or in a configuration file produced by this launcher.
+Nothing is opened before the real mic gesture's reviewed scope.
+"""
+from __future__ import annotations
+import argparse
+from pathlib import Path
+import sys
+
+def main():
+    from desktop.assistant.direct_native_launcher import InstalledDirectSelection,installed_factory
+    from desktop.qa.native_official_companion_text import main as companion_main
+    p=argparse.ArgumentParser(description=__doc__,add_help=False)
+    p.add_argument("--native-brain-python",type=Path,required=True)
+    p.add_argument("--native-brain-python-sha256",required=True)
+    p.add_argument("--native-owner-executable",type=Path,required=True)
+    p.add_argument("--native-owner-executable-sha256",required=True)
+    p.add_argument("--native-engine-home",type=Path,required=True)
+    p.add_argument("--native-brain-port",type=int,required=True)
+    p.add_argument("--native-official-workspace-id",required=True)
+    p.add_argument("--native-official-workspace-path",required=True)
+    p.add_argument("--native-official-agent-preset",required=True)
+    p.add_argument("--native-display",type=int)
+    p.add_argument("--native-view-only",action="store_true")
+    p.add_argument("--native-first-max-tokens",type=int,default=600)
+    args,rest=p.parse_known_args()
+    if "--confirmed-native-continuous-preview" not in rest:
+        p.error("explicit native continuous preview required")
+    try:
+        config=InstalledDirectSelection(args.native_brain_python,args.native_brain_python_sha256,
+            args.native_owner_executable,args.native_owner_executable_sha256,args.native_engine_home,
+            args.native_brain_port,args.native_official_workspace_id,args.native_official_workspace_path,
+            args.native_official_agent_preset,input="none" if args.native_view_only else "selected-display",
+            display=args.native_display,tokens=args.native_first_max_tokens)
+    except (OSError,ValueError):
+        print("实际已安装原生首脑配置未通过校验；未启动或采集。",file=sys.stderr)
+        return 2
+    old=sys.argv
+    try:
+        sys.argv=[old[0],*rest]
+        return companion_main(native_first_owner_factory=installed_factory(config))
+    finally:sys.argv=old
+
+if __name__=="__main__":raise SystemExit(main())

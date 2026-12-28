@@ -1,0 +1,112 @@
+"""Actual CompanionHost/consent/NativePipeOwner/application launcher seam.
+
+Only installed subprocess/device and local official metadata are replaced by
+explicit software fixtures. No actual capture/remote model/credentials.
+"""
+import asyncio,hashlib,json,os,tempfile,time,unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from desktop.assistant import Assistant
+from desktop.assistant.official_desktop_link import OfficialDesktopLink
+from desktop.assistant.persistent_interaction_consent import InteractionReceiver
+from desktop.assistant.direct_native_launcher import InstalledDirectSelection,DirectNativeLauncher
+from desktop.qa.native_official_companion_text import CompanionHost
+from computer_engine.runtime.native_control import NativePipeOwner
+from computer_engine.runtime.direct_first_provider import KEY_SLOT
+
+CLOCK="linux-monotonic:"+"a"*64
+AUDIO=InteractionReceiver("deepseek-official","https://api.deepseek.com/fictional-asr","a"*64)
+DSH=dict(provider="deepseek-official",model="deepseek-flash",reasoningEffort="off",
+    endpoint="https://api.deepseek.com/anthropic/v1/messages",configuration="b"*64)
+
+class Writer:
+    def __init__(self,reader):self.reader=reader;self.sent=[]
+    def push(self,e):self.reader.feed_data(json.dumps(e).encode()+b"\n")
+    def write(self,raw):
+        m=json.loads(raw);self.sent.append(m)
+        if m["kind"]=="open":
+            self.evidence=dict(review=m["selection"]["direct_review"],session="synthetic-original",
+                display=1,source="wayland")
+            self.push(dict(type="direct_consent_request",id=1,evidence=self.evidence))
+        elif m["kind"]=="direct_consent":
+            assert m["evidence"]==self.evidence and m["accepted"] is True
+            self.push(dict(type="ready",session="synthetic-original"))
+        elif m["kind"]=="stop":self.push(dict(type="stopped"))
+    async def drain(self):pass
+    def close(self):self.reader.feed_eof()
+    async def wait_closed(self):pass
+
+class Process:
+    def __init__(self,reader,writer,owner):
+        self.reader,self.writer,self.owner=reader,writer,owner
+        self.brain=SimpleNamespace(returncode=None)
+        self.client=SimpleNamespace(process=SimpleNamespace(returncode=None));self.stopped=False
+    async def close(self):
+        await self.owner.close();self.brain.returncode=0;self.client.process.returncode=0
+        self.stopped=True;return 0
+    async def wait_exit(self):return 0 if self.stopped else None
+
+class InstalledLaunch(unittest.TestCase):
+    def eventually(self,check,timeout=3.):
+        end=time.monotonic()+timeout
+        while time.monotonic()<end:
+            if check():return
+            time.sleep(.01)
+        self.fail("fixture condition not reached")
+    def setUp(self):
+        t=Path(self.enterContext(tempfile.TemporaryDirectory()));pair=t/"pair";pair.mkdir(mode=0o700)
+        self.h=CompanionHost(Assistant(t/"profile.sqlite3"),dsh=OfficialDesktopLink(pair,"a"*64,object(),listening_native=True),dsh_text_only=True)
+        p=t/"verified-python";p.write_bytes(b"synthetic installed interpreter");n=t/"verified-owner";n.write_bytes(b"synthetic installed owner")
+        engine=t/"engine";engine.mkdir(mode=0o700)
+        self.config=InstalledDirectSelection(p,hashlib.sha256(p.read_bytes()).hexdigest(),n,hashlib.sha256(n.read_bytes()).hexdigest(),
+            engine,8765,"workspace-actual","/synthetic/workspace","agent-default")
+        self.enterContext(patch.dict(os.environ,{KEY_SLOT:"synthetic-no-real-key"}))
+        self.enterContext(patch("desktop.assistant.direct_native_launcher.local_clock_ref",return_value=CLOCK))
+        self.enterContext(patch("computer_engine.runtime.direct_owner_bootstrap.local_clock_ref",return_value=CLOCK))
+        self.enterContext(patch("desktop.assistant.direct_native_launcher.OfficialListeningAsrAccess.native_recipient",return_value=AUDIO))
+        self.enterContext(patch("desktop.assistant.direct_native_launcher.OfficialOwnerAccess.status",return_value={
+            "first":None,"dService":True,"dReceiver":DSH}))
+        self.enterContext(patch("desktop.assistant.direct_native_launcher.OfficialOwnerAccess.describe_d",side_effect=lambda args,current:{**args,
+            "endpoint":DSH["endpoint"],"configuration":DSH["configuration"]}))
+        self.launches=[];self.reviews=[]
+        async def launch(**kw):
+            self.assertTrue(kw["direct_activation_current"]())
+            self.assertEqual(kw["provider_env"],{KEY_SLOT:"synthetic-no-real-key"})
+            self.assertEqual(len(self.reviews),len(self.launches)+1)
+            reader=asyncio.StreamReader();writer=Writer(reader);pipe=NativePipeOwner(reader,writer)
+            await pipe.start(brain_url="ws://127.0.0.1:8765/v1/session",mode=kw["mode"],drive_selected=kw["drive_selected"],
+                direct_review=kw["direct_review"])
+            p=Process(reader,writer,pipe);self.launches.append(p);return p
+        self.enterContext(patch("desktop.assistant.direct_native_launcher.OwnerGeneration.launch",side_effect=launch))
+        self.factory=DirectNativeLauncher(self.h,self.h.dsh,self.config)
+        self.addCleanup(self.factory.close);self.addCleanup(self.h.begin_shutdown)
+        self.binding=self.factory.binding()
+        self.assertTrue(self.h.bind_activated_listening_native(self.binding.owner,self.binding.binding))
+        self.consent=self.h._interaction_consent
+        self.enterContext(patch("desktop.assistant.persistent_interaction_consent.present_native_interaction_scope",
+            side_effect=lambda scope:self.reviews.append(scope) or True))
+        self.enterContext(patch.object(self.consent,"_start",return_value=True)) # no real Capture
+        self.eventually(lambda:self.factory.selected() is not None)
+    def test_start_after_review_mute_resume_same_owner_and_revoke_releases(self):
+        self.assertEqual(self.launches,[]);self.assertEqual(self.reviews,[])
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        self.assertEqual(len(self.launches),1);self.assertEqual(len(self.reviews),1)
+        app=self.h._native_first_application
+        self.assertIsNotNone(app);self.assertTrue(app.pipe.direct_evidence)
+        self.assertTrue(self.consent.mute(self.binding.owner))
+        self.assertFalse(self.launches[0].stopped);self.assertTrue(self.consent.enable(self.binding.owner))
+        self.assertEqual(len(self.launches),1);self.assertEqual(len(self.reviews),1)
+        self.assertIs(self.h._native_first_application,app)
+        self.assertTrue(self.consent.revoke(self.binding.owner))
+        self.eventually(lambda:self.launches[0].stopped)
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        self.assertEqual(len(self.launches),2);self.assertEqual(len(self.reviews),2)
+        self.assertIsNot(self.h._native_first_application,app)
+    def test_denied_review_never_launches(self):
+        with patch("desktop.assistant.persistent_interaction_consent.present_native_interaction_scope",return_value=False):
+            self.assertFalse(self.consent.enable(self.binding.owner))
+        self.assertEqual(self.launches,[])
+
+if __name__=="__main__":unittest.main()

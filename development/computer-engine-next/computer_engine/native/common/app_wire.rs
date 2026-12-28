@@ -1,7 +1,7 @@
 //! Private inherited App pipe. Only typed owner UI events, not a second brain transport.
 use serde::{Deserialize,Serialize};
 use serde_json::Value;
-use crate::protocol::{FirstRequest,FirstReply,FirstProviderFromBrain,FirstProviderToBrain};
+use crate::protocol::{FirstRequest,FirstReply,FirstProviderFromBrain,FirstProviderToBrain,DirectRecipient,Mode};
 use std::{io::{self,BufRead,Read,Write},sync::{Arc,atomic::{AtomicBool,Ordering},mpsc::{self,Receiver}}};
 pub const MAX_CONTROL:usize=1024*1024;
 #[derive(Debug,Deserialize)]
@@ -30,12 +30,29 @@ impl CaptureBurst{
 }
 #[derive(Debug,Deserialize)]#[serde(rename_all="snake_case")]
 pub enum CancelScope{Speech,Playback,Task}
+/// A private parent's exact, already reviewed direct receiver/range.
+#[derive(Debug,Clone,PartialEq,Eq,Serialize,Deserialize)]#[serde(deny_unknown_fields)]
+pub struct DirectReview{pub receiver:DirectRecipient,pub scope_revision:u64,pub screen:String,pub input:String}
+impl DirectReview{
+ pub fn valid(&self)->bool{self.receiver.valid()&&self.scope_revision>0&&self.scope_revision<(1u64<<63)
+   &&self.screen=="selected-display"&&matches!(self.input.as_str(),"none"|"selected-display")}
+ pub fn matches_mode(&self,mode:Mode,private:Option<&str>)->bool{
+  self.valid()&&private.is_none()&&match self.input.as_str(){"none"=>mode==Mode::Guide,"selected-display"=>mode==Mode::Drive,_=>false}
+ }
+}
+/// Actual selected native target and actual authenticated child disclosure.
+#[derive(Debug,Clone,PartialEq,Eq,Serialize,Deserialize)]#[serde(deny_unknown_fields)]
+pub struct DirectConsentEvidence{pub review:DirectReview,pub session:String,pub display:u32,pub source:String}
+impl DirectConsentEvidence{
+ pub fn valid(&self)->bool{self.review.valid()&&!self.session.is_empty()&&self.session.len()<=128
+  &&!self.session.chars().any(char::is_control)&&self.display>0&&matches!(self.source.as_str(),"x11"|"wayland")}
+}
 #[derive(Debug,Serialize)]#[serde(tag="type",rename_all="snake_case")]
-pub enum UiEvent{ConsentRequest{id:u64,question:String},ConfirmationRequest{id:String,summary:String,countdown_s:f64},Ready{session:String},Frame{sent:bool,#[serde(skip_serializing_if="Option::is_none")]frame_seq:Option<u32>},GuideTarget{x:f64,y:f64,frame_seq:u32,label:Option<String>},Notice{message:String},Task{data:Value},Say{text:String},Label{label:String},Result{data:Value},FirstDecision{data:FirstReply},FirstProvider{data:FirstProviderFromBrain},Error{message:String},Stopped}
+pub enum UiEvent{ConsentRequest{id:u64,question:String},DirectConsentRequest{id:u64,evidence:DirectConsentEvidence},ConfirmationRequest{id:String,summary:String,countdown_s:f64},Ready{session:String},Frame{sent:bool,#[serde(skip_serializing_if="Option::is_none")]frame_seq:Option<u32>},GuideTarget{x:f64,y:f64,frame_seq:u32,label:Option<String>},Notice{message:String},Task{data:Value},Say{text:String},Label{label:String},Result{data:Value},FirstDecision{data:FirstReply},FirstProvider{data:FirstProviderFromBrain},Error{message:String},Stopped}
 #[derive(Debug,Deserialize)]#[serde(deny_unknown_fields)]
-pub struct Start{pub brain_url:String,pub mode:String,pub display:Option<u32>,pub private:Option<String>,pub drive_selected:bool}
+pub struct Start{pub brain_url:String,pub mode:String,pub display:Option<u32>,pub private:Option<String>,pub drive_selected:bool,#[serde(default)]pub direct_review:Option<DirectReview>}
 #[derive(Debug,Deserialize)]#[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
-pub enum Control{Open{selection:Start},Input{event:UiInput},Consent{id:u64,accepted:bool},Stop,Close}
+pub enum Control{Open{selection:Start},Input{event:UiInput},Consent{id:u64,accepted:bool},DirectConsent{id:u64,accepted:bool,evidence:DirectConsentEvidence},Stop,Close}
 pub fn read_control<R:BufRead>(reader:&mut R)->io::Result<Option<Control>>{
  let mut raw=Vec::new();let n=(&mut *reader).take((MAX_CONTROL+2)as u64).read_until(b'\n',&mut raw)?;
  if n==0{return Ok(None)}
@@ -50,11 +67,14 @@ pub fn read_control<R:BufRead>(reader:&mut R)->io::Result<Option<Control>>{
  if let Control::Input{event:UiInput::CaptureHint{generation,ordinal,..}}=&control{
   if *generation==0||*ordinal==0{return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid capture hint"))}
  }
+ if let Control::Open{selection}=&control{if selection.direct_review.as_ref().is_some_and(|d|!d.valid()){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid direct review"))}}
+ if let Control::DirectConsent{id,evidence,..}=&control{if *id==0||!evidence.valid(){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid direct consent receipt"))}}
  Ok(Some(control))
 }
 pub fn write_event<W:Write>(writer:&mut W,event:&UiEvent)->io::Result<()>{
  if let UiEvent::FirstDecision{data}=event{if !data.valid(){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid first owner receipt"))}}
  if let UiEvent::FirstProvider{data}=event{if !data.valid(){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid paired first provider request"))}}
+ if let UiEvent::DirectConsentRequest{id,evidence}=event{if *id==0||!evidence.valid(){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid direct consent evidence"))}}
  let raw=serde_json::to_vec(event).map_err(io::Error::other)?;
  if raw.len()>MAX_CONTROL{return Err(io::Error::new(io::ErrorKind::InvalidData,"native event too large"))}
  writer.write_all(&raw)?;writer.write_all(b"\n")?;writer.flush()

@@ -30,7 +30,7 @@ class DirectBootstrap(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.object(httpx.AsyncHTTPTransport,"handle_async_request",side_effect=AssertionError("no external HTTP allowed")))
         self.config=Config(provider=NAME,decider="local",stt="off",base_urls={"deepseek":BASE_URL},
             max_tokens=512,log_sessions=False,app_notes=False)
-        self.ws=WS();self.s=ComputerSession(self.config,self.ws);self.s.owner=True
+        self.ws=WS();self.s=ComputerSession(self.config,self.ws);self.s.owner=True;self.s.owner_proof="synthetic-original-owner-proof"
         self.addAsyncCleanup(self.s.close)
         self.posts=[];self.response='{"v":1,"route":"A","disposition":"ready"}\nsynthetic answer'
         async def http(req):
@@ -121,9 +121,10 @@ class ActualDirectC(DirectBootstrap):
         self.enterContext(patch.object(httpx.AsyncHTTPTransport,"handle_async_request",side_effect=AssertionError("no external HTTP allowed")))
         self.config=Config(provider=NAME,decider="local",stt="off",base_urls={"deepseek":BASE_URL},
             max_tokens=512,app_response_timeout_s=.15,max_turns=2,log_sessions=False,app_notes=False)
-        self.ws=WS();self.s=ComputerSession(self.config,self.ws);self.s.owner=True
+        self.ws=WS();self.s=ComputerSession(self.config,self.ws);self.s.owner=True;self.s.owner_proof="synthetic-original-owner-proof"
         self.addAsyncCleanup(self.s.close)
         self.posts=[];self.commands=[];self.seq=0;self.at=10.
+        self.effect_started=asyncio.Event();self.effect_wait=None;self.route_override=None
         async def frame(color,at):
             self.at=at;self.seq+=1;s=self.s
             await s.receive(HEADER.pack(1,at+.01,self.seq)+jpeg(color))
@@ -152,9 +153,11 @@ class ActualDirectC(DirectBootstrap):
             data=json.loads(payload)
             if "questions" not in data:
                 self.assertEqual(len(pictures),1)
-                text='{"v":1,"route":"C","relation":"new","goal":"synthetic fixture","proposal":"click 500 500"}\n'
+                text=self.route_override or '{"v":1,"route":"C","relation":"new","goal":"synthetic fixture","proposal":"click 500 500"}\n'
             else:
                 self.assertEqual(len(pictures),2)
+                self.effect_started.set()
+                if self.effect_wait is not None:await self.effect_wait.wait()
                 rows=[]
                 for q in data["questions"]:
                     row=dict(name=q["name"],type=q["type"])
@@ -185,6 +188,28 @@ class ActualDirectC(DirectBootstrap):
         clicks=[c for c in self.commands if c["line"].startswith("click")]
         self.assertEqual(len(clicks),1);self.assertEqual(clicks[0]["line"],"click 160 90 left")
         self.assertEqual(len(self.posts),2)
+
+    async def test_exact_stop_c_does_not_retire_independent_pending_a(self):
+        self.effect_wait=asyncio.Event()
+        b,h=self.header(1,{("A",None),("C","new")},scope="selected-display",input_scope="selected-display")
+        r,res=await self.submit(b,h)
+        await self.send(accept_message(h,r,res));claim=await self.event("claimed")
+        native_id=claim["native_ref"]["native_task_id"]
+        await asyncio.wait_for(self.effect_started.wait(),1.)
+        b2,h2=self.header(2,{("A",None)},scope="selected-display",input_scope="selected-display")
+        await self.send(h2);r2=await self.event("reserved")
+        runtime=self.s._direct_owner_runtime;retained=runtime.pending
+        async def stop(n):
+            await self.s.receive(json.dumps({"type":"kouwen.speech.cancel","data":{"scope":"task","id":str(n)}}))
+        await stop(native_id+1)
+        self.assertIsNotNone(runtime.executing);self.assertIs(runtime.pending,retained)
+        await stop(native_id)
+        self.assertIsNone(runtime.executing);self.assertIs(runtime.pending,retained)
+        self.route_override='{"v":1,"route":"A","disposition":"ready"}\nindependent reply'
+        await self.send(request_message(h2,r2,b2.final_text));await self.event("submitted")
+        reply=await self.event("receipt");self.assertEqual(reply["answer"],"independent reply")
+        await self.send(accept_message(h2,r2,reply));self.assertEqual((await self.event("claimed"))["route"],"A")
+        self.assertEqual(len([c for c in self.commands if c["line"].startswith("click")]),1)
 
     # Base text tests use a distinct text-only fixture; do not inherit them
     # into this explicitly visual fixture.

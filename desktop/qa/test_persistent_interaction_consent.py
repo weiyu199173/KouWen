@@ -284,3 +284,53 @@ class PreparedScope(unittest.TestCase):
         self.assertTrue(self.c.enable(self.owner));self.assertEqual(len(self.reviews),2)
 
 
+
+
+class OriginalOwnerScope(unittest.TestCase):
+    def test_mute_and_reopen_preserve_exact_owner_but_revoke_waits_actual_release(self):
+        root=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        app=Assistant(root/"owner-scope.sqlite3");owner=object();scope=scope_for()
+        reviews=[];starts=[];retired=[];notified=[];release=set();owner_release=set()
+        self.enterContext(patch("desktop.assistant.persistent_interaction_consent.present_native_interaction_scope",
+            side_effect=lambda s:reviews.append(s) or True))
+        ready=[False]
+        def prepare(a):
+            self.assertTrue(a.starting_current());ready[0]=True;return True
+        def revoke_owner(a,reason):
+            self.assertFalse(a.owner_scope_current())
+            # Explicit revoke callback is before persistent write, but old
+            # actual owner is already locally vetoed.
+            if reason=="revoked":self.assertTrue(c.store.current(a.scope,a.revision))
+            notified.append((a,reason));return True
+        c=NativeInteractionConsent(app,owner,selected=lambda:scope,preflight=lambda _:True,prepare=prepare,
+            ready=lambda _:ready[0],os_permission=lambda _:True,start=lambda a:starts.append(a) or True,
+            retire=lambda a:retired.append(a) or release.add(a) or True,released=lambda a:a in release,
+            revoke_owner=revoke_owner,owner_released=lambda a:a in owner_release)
+        self.addCleanup(c.shutdown)
+        self.assertTrue(c.enable(owner));a=starts[-1];self.assertTrue(a.owner_scope_current())
+        self.assertTrue(c.mute(owner));self.assertFalse(a.authority_current());self.assertTrue(a.owner_scope_current())
+        self.assertEqual(notified,[])
+        self.assertTrue(c.enable(owner));b=starts[-1];self.assertTrue(a.owner_scope_current())
+        self.assertFalse(b.owner_scope_current());self.assertEqual(len(reviews),1)
+        self.assertTrue(c.revoke(owner));self.assertEqual(notified,[(a,"revoked")])
+        self.assertFalse(a.owner_scope_current());self.assertFalse(c.enable(owner))
+        owner_release.add(a);ready[0]=False
+        self.assertTrue(c.enable(owner));fresh=starts[-1];self.assertTrue(fresh.owner_scope_current())
+        self.assertEqual(len(reviews),2);self.assertFalse(a.owner_lost())
+        self.assertTrue(fresh.owner_lost());self.assertEqual(notified[-1],(fresh,"native_owner_lost"))
+        self.assertFalse(c.enable(owner));owner_release.add(fresh)
+        self.assertTrue(c.enable(owner));self.assertEqual(len(reviews),2)
+    def test_scope_change_after_mute_retires_original_owner_without_new_review(self):
+        root=Path(self.enterContext(tempfile.TemporaryDirectory()));owner=object()
+        app=Assistant(root/"owner-change.sqlite3");scope=[scope_for()];events=[];starts=[];release=set()
+        self.enterContext(patch("desktop.assistant.persistent_interaction_consent.present_native_interaction_scope",return_value=True))
+        c=NativeInteractionConsent(app,owner,selected=lambda:scope[0],preflight=lambda _:True,prepare=lambda _:True,
+           ready=lambda _:True,os_permission=lambda _:True,start=lambda a:starts.append(a) or True,
+           retire=lambda a:release.add(a) or True,released=lambda a:a in release,
+           revoke_owner=lambda a,why:events.append((a,why)) or True,owner_released=lambda _:False)
+        self.addCleanup(c.shutdown)
+        self.assertTrue(c.enable(owner));a=starts[-1];self.assertTrue(c.mute(owner))
+        scope[0]=replace(scope[0],screen="selected-display",input="selected-display")
+        self.assertFalse(a.owner_scope_current());self.assertEqual(events,[(a,"scope_changed")])
+        self.assertFalse(c.status()["authorized"]);self.assertFalse(c.enable(owner))
+        self.assertEqual(starts,[a])

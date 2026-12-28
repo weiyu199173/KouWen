@@ -54,5 +54,7 @@ def prepare(dest):
  prepare_x11_selected_display(stage)
  from computer_engine.native.linux.patch_portal_pts_diagnostics import prepare_portal_pts_diagnostics
  prepare_portal_pts_diagnostics(stage)
+ from computer_engine.native.linux.patch_direct_review import prepare_direct_review
+ prepare_direct_review(stage)
  return stage/'clients/Cargo.toml'
 if __name__=='__main__':print(prepare(sys.argv[1]))
