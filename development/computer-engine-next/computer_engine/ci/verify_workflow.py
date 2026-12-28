@@ -25,7 +25,7 @@ def verify(text: str) -> None:
             "required":"true","type":"choice","default":"all",
             "options":["all","ubuntu-24.04","windows-2025","macos-15"],
         }}},
-        "push":{"branches":["dev/computer-engine-rewrite-20261228"],
+        "push":{"branches":["dev/computer-engine-rewrite-20261228","dev/stage9-windows-hosted-review"],
                 "paths":[".github/workflows/computer-engine-ci.yml"]},
     },"manual bounded choice plus exact development workflow-change trigger required")
     need(doc.get("permissions")=={"contents":"read"},"read-only token required")
@@ -71,7 +71,19 @@ def verify(text: str) -> None:
         "-p freefall-linux --features gio-apps,pipewire","--locked --release","computer_engine.ci.glibc_check","swift build --package-path","swift test --package-path",
         "MicStreamerStopTests","DrawClientTests",
     ]: need(cmd in runs, f"missing fixture/build: {cmd}")
-    for marker in ["continue-on-error","secrets.","id-token:","pull_request","gh release","git push","upload-artifact","FREEFALL_LIVE_AX","FREEFALL_WINDOWS_E2E","--live","--drive"]:
+    speech_steps=[s for s in steps if s.get("name")=="Cross-interpreter local SSIP UNIX path fixture"]
+    need(len(speech_steps)==1 and speech_steps[0].get("if")=="runner.os == 'Windows'"
+         and speech_steps[0].get("run")=="python -m unittest discover -s tests -p 'test_system_voice_modules.py' -v",
+         "Windows cross-interpreter SSIP regression is required before native fixtures")
+    windows_steps=[s for s in steps if s.get("name")=="Windows same-owner staged MSVC native library, binary and fixture"]
+    need(len(windows_steps)==1 and windows_steps[0].get("if")=="runner.os == 'Windows'",
+         "exact Windows-only linked binary software fixture required")
+    windows_run=windows_steps[0].get("run","")
+    need('cargo +"$RUST_TOOLCHAIN" build --locked --target x86_64-pc-windows-msvc --manifest-path "$stage/computer_engine/native/windows/Cargo.toml" --features owner-gui --lib --bin kouwen-native-owner-windows' in windows_run,
+         "explicit Windows native DLL and owner executable link required")
+    need('python -m computer_engine.ci.windows_owner_entry "$stage/computer_engine/native/windows/target/x86_64-pc-windows-msvc/debug/kouwen-native-owner-windows.exe"' in windows_run,
+         "missing actual Windows owner entry negative fixture")
+    for marker in ["continue-on-error","secrets.","id-token:","pull_request","gh release","git push","upload-artifact","FREEFALL_LIVE_AX","FREEFALL_WINDOWS_E2E","KOUWEN_WINDOWS_E2E_CLIPBOARD","--live","--drive"]:
         need(marker not in text, f"forbidden trigger, credentials, publication or actual-desktop test option: {marker}")
     for line in runs.splitlines():
         if re.search(r"\bcargo\s+.*\b(test|build)\b",line):need("--locked" in line,"unlocked Cargo build/test")

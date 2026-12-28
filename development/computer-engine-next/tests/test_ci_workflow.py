@@ -20,7 +20,7 @@ class WorkflowPolicy(unittest.TestCase):
     def test_publication(self):
         with self.assertRaises(ValueError):verify(self.source.replace("echo '### Software", "git push\n          echo '### Software"))
     def test_no_unrestricted_trigger(self):
-        for source in (self.source.replace("dev/computer-engine-rewrite-20261228","main"),self.source.replace('paths: [".github/workflows/computer-engine-ci.yml"]','paths: ["**"]'),self.source.replace("  workflow_dispatch:","  pull_request:\n  workflow_dispatch:")):
+        for source in (self.source.replace("dev/computer-engine-rewrite-20261228","main"),self.source.replace("dev/stage9-windows-hosted-review","dev/**"),self.source.replace('paths: [".github/workflows/computer-engine-ci.yml"]','paths: ["**"]'),self.source.replace("  workflow_dispatch:","  pull_request:\n  workflow_dispatch:")):
             with self.assertRaises(ValueError):verify(source)
     def test_platform_selection_does_not_repeat_other_runners(self):
         for bad in (
@@ -39,3 +39,13 @@ class WorkflowPolicy(unittest.TestCase):
             with self.assertRaises(ValueError):required_glibc(bad)
     def test_no_actual_desktop(self):
         with self.assertRaises(ValueError):verify(self.source.replace("test --locked","test --locked --live",1))
+
+    def test_windows_entry_is_bounded_and_not_removed(self):
+        for bad in (
+            self.source.replace("--lib --bin kouwen-native-owner-windows","--lib"),
+            self.source.replace("python -m computer_engine.ci.windows_owner_entry","echo"),
+            self.source.replace("python -m unittest discover -s tests -p 'test_system_voice_modules.py' -v","echo missing-ssip-regression"),
+            self.source.replace("if: runner.os == 'Windows'", "if: always()"),
+            self.source.replace("echo '### Software", "KOUWEN_WINDOWS_E2E_CLIPBOARD=1 echo '### Software"),
+        ):
+            with self.assertRaises(ValueError):verify(bad)
