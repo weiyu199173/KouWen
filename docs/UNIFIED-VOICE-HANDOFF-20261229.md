@@ -751,3 +751,11 @@ sample 中时延 p50/p95 单位毫秒，jpegBytes 是字节；只输出计数与
 ### 启动/退出异常与真实最终输入释放
 
 首次审核后实际启动原owner但麦克风 Capture 启动失败时仅退该新owner，保存合法持久范围；同范围恢复失败与一般mute不打断原有C/D。原 official paired process handle异常退出时不继承陈旧签名状态，attach未成功时清原 watcher/ingress，实际 release 流程可重查。显式范围撤销与偶发native/ASR失败区别处理：专业D已接任务不因屏幕断线整体宣称停止。原 Linux direct final Stop 只有实际backend release proof且无单调unknown、held空才发送确认/正常结束；异常Drive已reap但输入释放未知在本次进程阻止新owner，不伪造成功；无屏/Guide与权限前未允许输入按实际reap确认。需用户真机查 OS 释放；root Python综合84/84、Rust真正原 release fixture7/7、Linux131/131，仍为软件测试。
+
+### V2 真实统一多目标首请求与任务归属（软件）
+
+- 闭合原 HostFirstIngress/同一 configured DirectOwnerBootstrap/原严格 SSE/原 C SessionBrain/官方 DSH 的同一实际运行路径：一次首模型请求绑定不可变 fresh request + bounded authorized TargetSet（最少 alias context，与实际 TaskID/Session 证据分离）。V2 首回执/accept/claim/状态、retained final/reobserve 均实际强绑定 manifest hash、原 nonce/request/receipt 与独立 selected ExecutionRef；V1 保明确兼容，不重新构造/替换原 Binding、不把另一路 target 指令当作当前权限。
+- Native C 真实 oldTask continue/revise 使用同原 native ID+新 revision/保留实际输入及核验账本；活动中改口先 exact parent 原语段 retained→旧输入真实release/读回→同目标新图重观察→原 resume；普通 A 与专业 D 可在等待时继续。旧C 只有实际 verified 终态才同时开放独立 C/new，正确新 TaskID/nativetask；active/unknown 不把旧操作当成完成。C/D 的 Stop 只影响 exact selected request/target，不撤同一尚未分类的 A。
+- D V2 实际选择原 keyed native session/prior CAS、实际 dispatch 与同一现有原 Session 生命周期及独立回执，多个原 Session 不串归属、不重复预留/派发，A 仍不建Session。原未迁移的 legacy slot 保明确旧兼容。
+- Opt-in Host 计时同样记录 V2 actual reserved/requestWritten/terminal/claimed、A published、C scheduled/deferred、D submitted/unknown/denied；首脑HTTP实际发送与任务独立核验仍由原边界采样。重新观察不是重复执行，不声称首动作/真机速度已达标。
+- root 原 prepared V2 定向93/93、clean fresh runtime204/204、Host综合130/130（含6项原 C/D/A 跨组件 joint 与真正已核验后独立C、新旧D同原 Session），Rust原 first-wire12/12、native core6/6；均软件 fixture（原 SQLite 与 Freefall/rc.4实际代码+合成 upstream/设备/服务），非实际外网、真人/物理输入或性能验收。

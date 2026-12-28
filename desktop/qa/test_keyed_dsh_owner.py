@@ -104,7 +104,7 @@ class KeyedDshOwner(unittest.IsolatedAsyncioTestCase):
         return (task.native and delegation.native_owned(self.profile,None,task.task_id)==task
                 and (task.task_id,task.revision)==(e.task_id,e.revision))
 
-    def prepare(self,relation,goal,prior=None,*,also=()):
+    def prepare(self,relation,goal,prior=None,*,also=(),wire=False):
         self.counter+=1;n=self.counter+100
         req=id32(n);candidate=id32(n+10000);end=time.monotonic_ns()+2_000_000_000
         b=Binding(self.consent.store._bound[2],candidate,1,id32(n+20000),1,1,
@@ -119,20 +119,45 @@ class KeyedDshOwner(unittest.IsolatedAsyncioTestCase):
         selection=HostTaskSelection(envelope,b.profile_ref,None,b.task_id,1,b.authority_epoch,
                      b.provider_name,None,frozenset({("A",None),("D","new"),("D","continue"),("D","revise")}),512)
         ticket=HostFirstTicket(admission,selection,b,self.scope,self.profile,None)
-        p=Provider();turn=MultiTargetDecisionTurn(envelope)
+        tx=header=reserved=None
+        if wire:
+            from computer_engine.runtime import multi_target_wire as w,first_decision_ipc as wire_v1
+            pairs={("A",None)}|{p for t in targets for p in t.allowed}
+            direct=dict(configuration=self.scope.model_receiver.configuration,
+                dsh_configuration=self.scope.dsh_receiver.configuration,screen="none",input="none",
+                allowed=[list(x) for x in sorted(pairs)])
+            header=w.reserve_message(envelope,request_seq=n,clock_ref="test",direct=direct)
+            reserved=w.owner_reserved(header,nonce=id32(n)*2,frame_hash=None,max_tokens=512)
+            tx=w.HostTargetTransaction(envelope,header);request=tx.request(reserved)
+            owner_binding=Binding(**{k:header[k] for k in wire_v1.FIELDS},final_text=request["text"])
+            self.assertIsNot(owner_binding,b)
+            actual=w.bind_targets(header,owner_binding,request["context"])
+        else:actual=envelope
+        p=Provider();turn=MultiTargetDecisionTurn(actual)
         turn.feed(p,json.dumps(dict(v=2,route="D",target=alias,relation=relation,goal=goal),ensure_ascii=False)+"\n")
         p.finish();proposal=turn.finish(p,exhausted=True);self.assertIsNotNone(proposal)
-        target=envelope.target(alias)
-        authority=TargetAuthority(envelope,True,False,(TargetGrant(target,"D",relation,dsh_allowed=True,
+        target=actual.target(alias)
+        if wire:
+            r=w.proposal_receipt(header,reserved,proposal)
+            def current_target(original,selected,route,rel):
+                return (original is envelope and selected is envelope.target(alias) and route=="D" and rel==relation
+                        and self.host.assistant is self.profile and self.consent.store.current(self.scope,b.authority_epoch))
+            self.assertIsNotNone(tx.accept(r,now_ns=time.monotonic_ns(),current=current_target))
+        authority=TargetAuthority(actual,True,False,(TargetGrant(target,"D",relation,dsh_allowed=True,
                                       dsh_create_allowed=relation=="new"),))
         claim=turn.claim(authority,now_ns=time.monotonic_ns(),
-                   target_current=lambda actual,x,rel:actual is envelope and x is target and rel==relation)
+                   target_current=lambda e,x,rel:e is actual and x is target and rel==relation)
         self.assertIsNotNone(claim)
+        if wire:
+            reply=w.owner_claimed(header,reserved,r,claim)
+            claim=tx.claim(reply,now_ns=time.monotonic_ns(),current=current_target)
+            self.assertIsNotNone(claim);self.assertIs(claim.request_binding,b)
+            self.assertIsNone(tx.claim(reply,now_ns=time.monotonic_ns(),current=current_target))
         self.granted[req]=(ticket,claim,prior)
         return ticket,claim
 
-    async def execute(self,relation,goal,prior=None,*,also=()):
-        t,c=self.prepare(relation,goal,prior,also=also)
+    async def execute(self,relation,goal,prior=None,*,also=(),wire=False):
+        t,c=self.prepare(relation,goal,prior,also=also,wire=wire)
         result=await self.owner.run_target(t,c,lambda:self.grant_current(t))
         return t,c,result
 
@@ -181,6 +206,24 @@ class KeyedDshOwner(unittest.IsolatedAsyncioTestCase):
     def views(self):
         return {r["taskId"]:r for r in self.owner.lifecycle_views(profile=self.profile,project=None,
                    authority_epoch=self.consent._active.revision,owner_generation=1,receiver=self.scope.dsh_receiver)}
+
+    async def test_actual_keyed_D_wire_claim_preserves_two_independent_sessions(self):
+        from computer_engine.runtime.multi_target_wire import VerifiedTargetReceipt
+        t1,c1,r1=await self.execute("new","wire task one",wire=True)
+        t2,c2,r2=await self.execute("new","wire task two",wire=True)
+        self.assertIs(type(c1),VerifiedTargetReceipt);self.assertIs(type(c2),VerifiedTargetReceipt)
+        self.assertEqual((r1.status,r2.status),("submitted","submitted"))
+        self.assertNotEqual(r1.session_ref,r2.session_ref)
+        prior=self.owner.prior_task(c1.execution.task_id)
+        other=self.owner.prior_task(c2.execution.task_id)
+        self.assertIsNotNone(prior);self.assertIsNotNone(other)
+        t3,c3,r3=await self.execute("continue","continue first only",prior,also=(other,),wire=True)
+        self.assertEqual(r3.status,"submitted");self.assertEqual(r3.session_ref,r1.session_ref)
+        self.assertEqual(c3.execution.task_id,prior.task.task_id)
+        self.assertNotEqual(t3.binding.task_id,c3.execution.task_id)
+        self.assertEqual(self.owner.prior_task(other.task.task_id),other)
+        self.assertEqual((await self.owner.run_target(t3,c3,lambda:True)).status,"not_admitted")
+        self.assertEqual(len(self.calls),3)
 
     async def test_actual_per_task_observation_and_exact_stop_proof_not_submission(self):
         _,a,ra=await self.execute("new","professional A");_,b,rb=await self.execute("new","professional B",also=(self.owner.prior_task(a.execution.task_id),))

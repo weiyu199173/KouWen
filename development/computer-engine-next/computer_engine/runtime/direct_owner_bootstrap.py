@@ -166,7 +166,12 @@ class DirectOwnerBootstrap:
         return (h["profile_ref"],h["project_ref"],g["configuration"],g["dsh_configuration"],g["screen"],g["input"],g.get("target_signature"))
     def channel_current(self):return self.live()
     def prepare(self,header):
-        if (self.pending is not None or not self.live() or not valid_header(header)
+        if type(header) is not dict:return None
+        multi=header.get("v")==2
+        if multi:
+            from .multi_target_wire import valid_header as validate,bind_targets
+        else:validate=valid_header
+        if (self.pending is not None or not self.live() or not validate(header)
                 or not valid_direct_grant(header.get("direct_grant"))):return None
         g=header["direct_grant"]
         # Native session's actual no-device capability is fixed at the
@@ -205,6 +210,7 @@ class DirectOwnerBootstrap:
             if not 1<=cap<=16384:raise ValueError("invalid direct token cap")
             def make(b,context,stop,consume,on_route,on_text):
                 p.binding=b;p.minimal_context=context
+                targets=bind_targets(header,b,context) if multi else None
                 if frame is not None:
                     f=native_factory(self.owner);p.lease=f.lease(b,lambda:p.authority(b),max_age_ns=MAX_FRAME_AGE_NS)
                     if p.lease is None:raise ValueError("actual current native frame lease unavailable")
@@ -219,7 +225,7 @@ class DirectOwnerBootstrap:
                 return FirstDecisionAttempt(b,p.provider,session=self.owner,verbs=verbs,frame_lease=p.lease,
                     reserve_once=consume,authority=p.authority,owner_current=owner_current,now_ns=time.monotonic_ns,
                     stop=stop,max_tokens=cap,minimal_context=context,context_allowed=header["context_allowed"],
-                    on_route=on_route,on_text=on_text)
+                    on_route=on_route,on_text=on_text,target_set=targets)
             return OwnerReservation(p.provider,self.owner,frame,cap,header["context_allowed"],current,p.authority,make,p.finish,p.accept_authority)
         except Exception:
             p.retire("not_admitted");return None
@@ -234,7 +240,7 @@ class DirectOwnerBootstrap:
     def bind(self):
         lane=FirstOwnerIPC(session=self.owner,generation=self.selection.generation,clock_ref=self.selection.clock_ref,
             now_ns=time.monotonic_ns,channel_current=self.channel_current,prepare=self.prepare,emit=lambda _:None,
-            accept_c=self.accept_c)
+            accept_c=self.accept_c,multi_target=True)
         return self.owner.bind_first_ipc(lane,native_wire=True)
     def retire_executing(self,native_id=None):
         p=self.executing

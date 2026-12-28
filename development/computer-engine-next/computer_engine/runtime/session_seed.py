@@ -70,10 +70,11 @@ class SessionSeed:
                  observation_current, identity_for, effect_current):
         from .frame_lease import FrameLease
         from .unified_route import Binding, ClaimedDecision, Decision
-        if (type(claim) is not ClaimedDecision or type(lease) is not FrameLease
-                or type(claim.decision) is not Decision):
+        from .c_execution import c_coordinates
+        coords=c_coordinates(claim)
+        if coords is None or type(lease) is not FrameLease or type(coords[0]) is not Decision:
             raise ValueError("completed owner claim and consumed frame lease required")
-        d=claim.decision
+        d,request,self.execution=coords
         if (d.route!="C" or d.disposition!="ready" or type(d.binding) is not Binding
                 or d.binding.frame_identity is None or lease.binding!=d.binding
                 or getattr(provider,"name",None)!=d.binding.provider_name
@@ -112,7 +113,7 @@ class SessionSeed:
         from freefall.server.dispatch import SessionBrain, WireSink, WireGate
         from .c_scheduler import NativeCTaskRef
         reservation=getattr(owner,"_kouwen_c_reservation",None)
-        mapped=type(reservation) is NativeCTaskRef and reservation.matches(self.binding,native_id)
+        mapped=type(reservation) is NativeCTaskRef and reservation.matches(self.execution,native_id)
         if (self._brain is not None or self._cancelled.is_set()
                 or not isinstance(brain,SessionBrain) or not isinstance(brain.executor,WireSink)
                 or not isinstance(brain.gate,WireGate) or brain.executor.s is not owner

@@ -194,7 +194,8 @@ class DirectNativeLauncher:
         if self.state is not s or self._evidence(s) is None or self.selected()!=s.scope:return None
         return NativeFirstCapability(s.selection,s.generation,s.scope.model_receiver,NAME,s.scope.screen,s.scope.input,
             True,self.config.tokens,dsh_receiver=s.scope.dsh_receiver,
-            target_signature=s.scope.target_signature,target_label=s.scope.target_label)
+            target_signature=s.scope.target_signature,target_label=s.scope.target_label,
+            context_allowed=True,multi_target=True)
     def _current_capability(self,s,value):
         return value is not None and self._capability(s)==value and value.selection is s.selection
     def _authorize(self,s,ticket,proposal,reserved,c_prior,d_prior):

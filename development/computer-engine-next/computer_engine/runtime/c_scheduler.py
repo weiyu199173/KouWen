@@ -74,7 +74,9 @@ def relation_revision_current(owner,result,claim,prior,advance_current):
     # advance; legacy same-revision continuation keeps its prior grant.
     try:
         from .native_handoff_wire import native_required
-        b=claim.decision.binding;rel=claim.decision.relation
+        from .c_execution import exact_c_coordinates
+        d,request,b=exact_c_coordinates(result,claim)
+        rel=d.relation
         if (type(prior) is not NativeCTaskRef or prior.profile_ref!=b.profile_ref
                 or prior.task_id!=b.task_id or prior.project_ref!=b.project_ref
                 or prior.owner_generation!=b.owner_generation or rel not in ("continue","revise")):
@@ -118,17 +120,18 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
     from .session import ComputerSession
     from .active_c_handoff import handoff_admission,consume_handoff,register_active_seed,handoffs
     from .native_handoff_wire import native_required,native_channel
+    from .c_execution import exact_c_coordinates
+    coords=exact_c_coordinates(result,claim) if type(result) is FirstDecisionResult else None
     if (not isinstance(owner,ComputerSession) or type(result) is not FirstDecisionResult
-            or type(claim) is not ClaimedDecision or result.decision is None
-            or claim.decision is not result.decision or result.status!="completed"
+            or coords is None or result.decision is None or result.status!="completed"
             or result.decision.route!="C" or type(result.decision.binding) is not Binding
             or result.session is not owner or result.lease is None):
         # A/D never allocate/activate a task or create a Brain.
         return CDispatchReceipt("not_admitted","completed native C claim required")
-    b=claim.decision.binding
-    relation=claim.decision.relation
+    d,b,x=coords
+    relation=d.relation
     lease=result.lease
-    key=(b.profile_ref,b.task_id)
+    key=(x.profile_ref,x.task_id)
     if result._adoption.locked():
         # A duplicate caller must NOT retire the already running seed lease.
         old=getattr(owner,"_kouwen_c_native",{}).get(key)
@@ -155,7 +158,7 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
         lease.cancel()
         return CDispatchReceipt("blocked_active","existing execution remains; retain final and reobserve after actual handoff",
                           getattr(owner,"_kouwen_c_native",{}).get(key))
-    allowed,why=handoff_admission(owner,b,relation)
+    allowed,why=handoff_admission(owner,b,relation,execution=x)
     if not allowed:
         lease.cancel()
         return CDispatchReceipt("blocked_prior_outcome",why)
@@ -185,8 +188,8 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
                 lease.cancel()
                 return CDispatchReceipt("not_admitted","Host task already has a native execution reference",prior)
         else:
-            if (prior is None or prior.project_ref!=b.project_ref
-                    or prior.owner_generation!=b.owner_generation
+            if (prior is None or prior.project_ref!=x.project_ref
+                    or prior.owner_generation!=x.owner_generation
                     or prior.phase not in ("scheduled","retired")
                     or not relation_revision_current(owner,result,claim,prior,advance_current)
                     or owner.tasks.get(prior.native_task_id) is None
@@ -227,7 +230,7 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
         owner.user_tasks.add(t.id)
         owner.stopped.discard(t.id)
         owner.asked.discard(t.id)
-        ref=NativeCTaskRef.from_binding(b,t.id)
+        ref=NativeCTaskRef.from_binding(x,t.id)
         refs[key]=ref
         owner._kouwen_c_reservation=ref
         bind_attempted=True
@@ -235,7 +238,7 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
             raise ValueError("Host did not bind native task")
         def mapping_current():
             n=refs.get(key)
-            return (n is not None and n.matches(b,t.id)
+            return (n is not None and n.matches(x,t.id)
                     and n.phase in ("reserved","scheduled")
                     and owner.current==t.id and t.id in owner.user_tasks
                     and owner.owner is True and not owner.stopping and not owner.closing)
@@ -276,7 +279,7 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
         # The unchanged original scheduler publishes task/status and runs
         # the one original Brain; no Session.start/instant.match/raw path.
         if execution_barrier is None:
-            if not consume_handoff(owner,b,relation):raise ValueError("deferred final barrier changed")
+            if not consume_handoff(owner,b,relation,execution=x):raise ValueError("deferred final barrier changed")
             owner.job=asyncio.create_task(owner.plan(brain,t))
         else:
             # IPC acceptance is not actual provider reservation transfer.
@@ -316,7 +319,7 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
                                 try:await owner.publish_tasks(t.id)
                                 except Exception:pass
                                 return
-                        if consume_handoff(owner,b,relation):
+                        if consume_handoff(owner,b,relation,execution=x):
                             return await owner.plan(brain,t)
                         if strict_resume:
                             pending_handoff.phase="resume_unknown"

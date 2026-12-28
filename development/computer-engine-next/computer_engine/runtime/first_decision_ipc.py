@@ -9,6 +9,7 @@ provider reservation rejects; this module cannot create one.
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 import inspect
 from dataclasses import asdict, dataclass, field
 from hashlib import sha256
@@ -352,14 +353,15 @@ class FirstOwnerIPC:
     model again. A/D claims leave DSH Session creation to the original Host.
     """
 
-    def __init__(self,*,session,generation,clock_ref,now_ns,channel_current,prepare,emit,accept_c):
+    def __init__(self,*,session,generation,clock_ref,now_ns,channel_current,prepare,emit,accept_c,multi_target=False):
         if (type(generation) is not int or generation<0 or type(clock_ref) is not str
                 or not re.fullmatch("[A-Za-z0-9._:-]{1,128}",clock_ref) or
-                not all(callable(f) for f in (now_ns,channel_current,prepare,emit,accept_c))):
+                type(multi_target) is not bool or not all(callable(f) for f in (now_ns,channel_current,prepare,emit,accept_c))):
             raise ValueError("authenticated owner generation required")
         self.session,self.generation,self.clock_ref=session,generation,clock_ref
         self._now,self._channel,self._prepare=now_ns,channel_current,prepare
         self._emit,self._accept_c=emit,accept_c
+        self._multi_target=multi_target
         self._active={}
         self._seen={}
         self._observing=set()
@@ -383,7 +385,7 @@ class FirstOwnerIPC:
         e=self._active.get(request_id)
         if (e is None or e.state!="running" or not e.consumed or not self._live(e)
                 or e.binding is None or e.reservation.provider is not provider
-                or e.header["want_frame"] is not False or e.binding.frame_identity is not None
+                or e.header["v"]!=1 or e.header["want_frame"] is not False or e.binding.frame_identity is not None
                 or e.reserved["frame_hash"] is not None):
             return None
         return dict(e.header),dict(e.reserved)
@@ -423,37 +425,55 @@ class FirstOwnerIPC:
         if e.state!="running":self._retire(e)
 
     def _reply(self,e,op,**data):
+        if e.header["v"]==2:
+            from .multi_target_wire import owner_reply
+            return owner_reply(e.header,e.reserved,op,**data)
         return {"v":1,"op":op,"request_id":e.reserved["request_id"],
                 "nonce":e.reserved["nonce"],"header_hash":e.reserved["header_hash"],**data}
 
     async def receive(self,value):
-        if type(value) is not dict or type(value.get("v")) is not int or value["v"]!=1:
-            raise ValueError("invalid first IPC version")
+        if (type(value) is not dict or type(value.get("v")) is not int
+                or value["v"] not in (1,2) or value["v"]==2 and not self._multi_target):
+            raise ValueError("invalid or unnegotiated first IPC version")
+        if value["v"]==2:
+            from .multi_target_wire import valid_request_wire as validate,V2_BASE as base
+            if not validate(value):raise ValueError("invalid exact v2 request")
+        else:validate,base=valid_request_wire,BASE
         if value.get("op")=="reserve":
             return self._reserve(value)
-        if not BASE <= set(value):
+        if not base <= set(value):
             raise ValueError("missing first IPC binding")
         rid=value["request_id"]
         if type(rid) is not str:return None
         e=self._active.get(rid)
-        if e is None or value["nonce"]!=e.reserved["nonce"] or value["header_hash"]!=e.reserved["header_hash"]:
+        if (e is None or value["v"]!=e.header["v"] or value["nonce"]!=e.reserved["nonce"]
+                or value["header_hash"]!=e.reserved["header_hash"]
+                or value.get("target_set_hash")!=e.header.get("target_set_hash")):
             return None
         op=value["op"]
-        if op=="cancel" and exact(value,BASE):
+        if op=="cancel" and exact(value,base):
             self._cancel(e)
             return self._reply(e,"retired",local_only=True)
         if not self._live(e):
             self._cancel(e)
             return None
-        if op=="request" and exact(value,BASE|{"text","context"}):
+        if op=="request" and exact(value,base|{"text","context"}):
             return self._request(e,value)
-        if op=="accept" and valid_request_wire(value):
-            return await self._accept(e,value)
+        if op=="accept" and validate(value):
+            return await (self._accept_multi(e,value) if value["v"]==2 else self._accept(e,value))
         return None
 
     def _reserve(self,h):
-        if not valid_header(h):raise ValueError("invalid first reserve")
-        h=dict(h)
+        is_multi=h.get("v")==2
+        if is_multi:
+            from .multi_target_wire import valid_header as validate
+            if not self._multi_target or not validate(h):raise ValueError("unnegotiated v2 reserve")
+        elif not valid_header(h):raise ValueError("invalid first reserve")
+        h=deepcopy(h) if is_multi else dict(h)
+        def unavailable():
+            r={"v":h["v"],"op":"unavailable","request_id":h["request_id"],"header_hash":digest(h)}
+            if is_multi:r["target_set_hash"]=h["target_set_hash"]
+            return r
         rid=h["request_id"]
         now=self._now()
         if (self._closed or self._channel() is not True or h["owner_generation"]!=self.generation
@@ -468,8 +488,7 @@ class FirstOwnerIPC:
         if rid in self._seen or rid in self._active:return None
         self._highwater=h["request_seq"]
         self._seen[rid]=h["deadline_ns"]
-        if len(self._active)>=MAX_ACTIVE:
-            return {"v":1,"op":"unavailable","request_id":rid,"header_hash":digest(h)}
+        if len(self._active)>=MAX_ACTIVE:return unavailable()
         p=None
         try:
             p=self._prepare(dict(h))
@@ -485,9 +504,14 @@ class FirstOwnerIPC:
                     or p.current(dict(h),None) is not True or self._closed or self._channel() is not True):
                 raise ValueError("actual provider reservation unavailable")
             if "direct_grant" in h and not callable(p.accept_authority):raise ValueError("missing direct authority receiver")
-            r={"v":1,"op":"reserved","request_id":rid,"nonce":secrets.token_hex(32),
-               "header_hash":digest(h),"frame_hash":digest(asdict(p.frame)) if p.frame is not None else None,
-               "max_tokens":p.max_tokens}
+            if is_multi:
+                from .multi_target_wire import owner_reserved
+                r=owner_reserved(h,nonce=secrets.token_hex(32),frame_hash=digest(asdict(p.frame)) if p.frame is not None else None,
+                                 max_tokens=p.max_tokens)
+            else:
+                r={"v":1,"op":"reserved","request_id":rid,"nonce":secrets.token_hex(32),
+                   "header_hash":digest(h),"frame_hash":digest(asdict(p.frame)) if p.frame is not None else None,
+                   "max_tokens":p.max_tokens}
             e=_Entry(h,p,r,asyncio.Event())
             self._active[rid]=e
             e.timer=asyncio.get_running_loop().call_later(max(0,h["deadline_ns"]-self._now())/1e9,self._cancel,e)
@@ -497,7 +521,7 @@ class FirstOwnerIPC:
                 try:p.finish("retired")
                 except Exception:pass
             if self._channel() is True:
-                return {"v":1,"op":"unavailable","request_id":rid,"header_hash":digest(h)}
+                return unavailable()
             return None
 
     def _request(self,e,m):
@@ -510,6 +534,10 @@ class FirstOwnerIPC:
             exact_input=True
             b=Binding(**{k:h[k] for k in FIELDS},final_text=m["text"],frame_identity=p.frame)
             e.binding=b
+            targets=None
+            if h["v"]==2:
+                from .multi_target_wire import bind_targets
+                targets=bind_targets(h,b,m["context"])
             if not self._live(e):raise ValueError("retired")
             def consume_model(bound,provider):
                 if e.state!="running" or e.consumed or bound!=b or provider is not p.provider or not self._live(e):
@@ -526,7 +554,8 @@ class FirstOwnerIPC:
             if type(a) is FirstDecisionAttempt:e.attempt=a
             if (type(a) is not FirstDecisionAttempt or a.binding!=b or a.provider is not p.provider
                     or a.session is not p.session or a._stop is not e.stop or a._reserve is not consume_model
-                    or a._cap!=p.max_tokens or not self._live(e)):
+                    or a._cap!=p.max_tokens or a.target_set!=targets
+                    or targets is not None and a.target_set.request is not b or not self._live(e)):
                 raise ValueError("wrong actual attempt")
             e.state="running"
             e.task=asyncio.create_task(self._run(e,a))
@@ -560,12 +589,20 @@ class FirstOwnerIPC:
                 if (not e.consumed or d.binding!=e.binding or result.turn.binding!=e.binding
                         or e.reservation.provider.timing.full_completion_verified is not True):
                     raise ValueError("wrong actual model terminal")
-                r=self._reply(e,"receipt",status="completed",model_terminal=True,route=d.route)
-                if d.route=="A":r.update(disposition=d.disposition,answer=d.answer)
-                elif d.route=="D":r.update(relation=d.relation,goal=d.goal)
-                elif d.route=="C" and result.lease is not None:
-                    r.update(relation=d.relation,goal=d.goal,proposal_hash=text_hash(d.proposal,2048))
-                else:raise ValueError("invalid model proposal")
+                if e.header["v"]==2:
+                    from .multi_target_wire import proposal_receipt
+                    p=result.target_proposal
+                    if p is None or p.envelope is not attempt.target_set or p.decision is not d:
+                        raise ValueError("wrong actual v2 proposal")
+                    r=proposal_receipt(e.header,e.reserved,p)
+                else:
+                    if result.target_proposal is not None:raise ValueError("unexpected v2 proposal")
+                    r=self._reply(e,"receipt",status="completed",model_terminal=True,route=d.route)
+                    if d.route=="A":r.update(disposition=d.disposition,answer=d.answer)
+                    elif d.route=="D":r.update(relation=d.relation,goal=d.goal)
+                    elif d.route=="C" and result.lease is not None:
+                        r.update(relation=d.relation,goal=d.goal,proposal_hash=text_hash(d.proposal,2048))
+                    else:raise ValueError("invalid model proposal")
                 # The original model action line and frame stay with this owner.
                 e.receipt=r
                 e.state="await_claim"
@@ -643,6 +680,80 @@ class FirstOwnerIPC:
             return reply
         finally:
             self._retire(e)
+
+    async def _accept_multi(self,e,m):
+        # Same native lane, original provider and current Host authority.
+        # The separate v2 execution identity is never substituted into
+        # the original request Binding, especially for old D sessions.
+        from .multi_target_wire import accept_message,owner_claimed,valid_reply_wire as valid_v2_reply
+        from .multi_target_route import TargetAuthority,TargetGrant
+        if e.state!="await_claim" or e.receipt is None or m["receipt_hash"]!=digest(e.receipt):return None
+        e.state="claiming"
+        try:
+            r=e.result;p=r.target_proposal;env=p.envelope
+            token=m.get("direct_accept",{}).get("retained_final")
+            exact_accept=accept_message(e.header,e.reserved,e.receipt,retained_final=token)
+            if (m!=exact_accept or not callable(e.reservation.accept_authority)
+                    or e.reservation.accept_authority(deepcopy(exact_accept["direct_accept"]),r) is not True):return None
+            a=e.reservation.authority(e.binding)
+            if type(a) is not Authority or a.binding!=e.binding or not self._live(e):return None
+            grants=()
+            target=env.target(p.alias)
+            if p.route!="A":
+                if target is None or p.relation!=a.accepted_relation:return None
+                grants=(TargetGrant(target,p.route,p.relation,computer_allowed=a.computer_allowed,
+                       input_allowed=a.input_allowed,dsh_allowed=a.dsh_allowed,dsh_create_allowed=a.dsh_create_allowed),)
+            def target_current(bound,selected,relation):
+                # Actual Host already checked the exact selected target at
+                # accept. Native owns the current reservation, not D's store.
+                # D must recheck its live Session in original Host executor.
+                direct=exact_accept["direct_accept"]
+                return (bound is env and selected is target and relation==p.relation
+                        and (selected.task_id,selected.revision)==(direct["task_id"],direct["revision"])
+                        and self._live(e))
+            def frame_current(identity):
+                return r.lease is not None and e.binding.frame_identity==identity and r.lease.original_for_owner() is not None
+            claim=r.turn.claim(TargetAuthority(env,a.model_allowed,a.image_allowed,grants),
+                     now_ns=self._now(),target_current=target_current,frame_current=frame_current)
+            if claim is None or not self._live(e):return None
+            native_ref=None
+            if p.route=="C":
+                # Same real C scheduler receives exact selected ExecutionRef
+                # alongside original request Binding/frame, not rewritten b.
+                from .c_scheduler import CDispatchReceipt,CExecutionBarrier,NativeCTaskRef
+                barrier=e.execution_barrier=CExecutionBarrier()
+                if token is not None and len(self._observing)>=MAX_ACTIVE:return None
+                accepted=self._accept_c(r,claim,barrier)
+                if inspect.isawaitable(accepted):accepted=await accepted
+                if type(accepted) is not CDispatchReceipt:return None
+                if accepted.status=="deferred":
+                    if not self._live(e) or barrier.bound or not hex64(token):return None
+                    reply=owner_claimed(e.header,e.reserved,e.receipt,claim,deferred=True)
+                    base={k:v for k,v in reply.items() if k!="local_only"}
+                    base.update(op="reobserve",retained_final=token)
+                    from .direct_c_handoff import observe_deferred
+                    def emit(value):
+                        if valid_v2_reply(value):self._emit(value)
+                    job=asyncio.create_task(observe_deferred(self.session,e.header,base,emit))
+                    self._observing.add(job);job.add_done_callback(self._observing.discard)
+                    self._retire(e)
+                    return reply
+                if accepted.status!="scheduled":return None
+                ref=accepted.native_ref
+                if (type(ref) is not NativeCTaskRef or not ref.matches(claim.execution,ref.native_task_id)
+                        or ref.phase!="scheduled" or accepted.job is not self.session.job
+                        or self.session.current!=ref.native_task_id or not self._live(e)
+                        or not barrier.pending or not barrier.bound):return None
+                native_ref=asdict(ref)
+                # Validate entire actual v2 reply before release/transfer.
+                reply=owner_claimed(e.header,e.reserved,e.receipt,claim,native_ref=native_ref)
+                from .direct_c_progress import watch_c
+                if not watch_c(self,e,accepted,claim_reply=reply):return None
+                if self._retire(e,transfer=True) is not True:return None
+                return reply
+            return owner_claimed(e.header,e.reserved,e.receipt,claim)
+        except (ValueError,TypeError,AttributeError):return None
+        finally:self._retire(e)
 
     def bind_output(self,emit):
         # Trusted owner bootstrap may attach the original native event queue.

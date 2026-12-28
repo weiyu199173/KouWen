@@ -40,9 +40,10 @@ class FinalRef:
     utterance_id:str
     utterance_revision:int
     text_sha256:str
-    def matches(self,b,relation):
+    def matches(self,b,relation,*,execution=None):
+        x=b if execution is None else execution
         return (self.revision,self.relation,self.utterance_id,self.utterance_revision,self.text_sha256)==(
-            b.revision,relation,b.utterance_id,b.utterance_revision,text_digest(b.final_text))
+            x.revision,relation,b.utterance_id,b.utterance_revision,text_digest(b.final_text))
 
 @dataclass(slots=True)
 class ActiveCHandoff:
@@ -111,20 +112,21 @@ async def defer_claimed_c(owner,result,claim,*,host_current,enqueue_final,advanc
     from .c_scheduler import CDispatchReceipt,NativeCTaskRef,relation_revision_current
     from .session import ComputerSession
     from .session_seed import SessionSeed
+    from .c_execution import exact_c_coordinates
+    coords=exact_c_coordinates(result,claim) if type(result) is FirstDecisionResult else None
     if (not isinstance(owner,ComputerSession) or type(result) is not FirstDecisionResult
-            or type(claim) is not ClaimedDecision or claim.decision is not result.decision
-            or result.status!="completed" or claim.decision.route!="C"
+            or coords is None or result.status!="completed"
             or result.session is not owner or result.lease is None
             or not callable(host_current) or not callable(enqueue_final)
             or advance_current is not None and not callable(advance_current)):
         return CDispatchReceipt("not_admitted","trusted active C final required")
-    b=claim.decision.binding
-    relation=claim.decision.relation
+    d,b,x=coords
+    relation=d.relation
     if result._adoption.locked():
         # A duplicate of the running seed must not close its actual lease.
         return CDispatchReceipt("already_adopted","already adopted/retired; existing execution unchanged")
-    prior=getattr(owner,"_kouwen_c_native",{}).get(key(b))
-    old=handoffs(owner).get(key(b))
+    prior=getattr(owner,"_kouwen_c_native",{}).get(key(x))
+    old=handoffs(owner).get(key(x))
     if (owner.owner is not True or owner.local or owner.closing or owner.stopping
             or owner.mode!="drive" or owner.capture_mode!="screen" or owner.guard_tripped()
             or type(prior) is not NativeCTaskRef or prior.project_ref!=b.project_ref
@@ -137,7 +139,7 @@ async def defer_claimed_c(owner,result,claim,*,host_current,enqueue_final,advanc
         seed=getattr(owner,"_kouwen_active_c_seed",None)
         job=getattr(owner,"_kouwen_active_c_job",None)
         if (type(seed) is not SessionSeed or seed._owner is not owner
-                or not prior.matches(seed.binding,seed._native_id)
+                or not prior.matches(seed.execution,seed._native_id)
                 or owner.current!=prior.native_task_id
                 or not isinstance(job,asyncio.Task) or job is not owner.job or job.done()
                 or result.expected_brain not in (None,seed._brain)):
@@ -149,15 +151,15 @@ async def defer_claimed_c(owner,result,claim,*,host_current,enqueue_final,advanc
         if h.phase in ("cancelled","release_unknown","resume_unknown"):
             result.lease.cancel()
             return CDispatchReceipt("blocked_prior_outcome","old native handoff retired/unknown; retain final in Host",prior)
-        if not prior.matches(h.seed.binding,h.seed._native_id):
+        if not prior.matches(h.seed.execution,h.seed._native_id):
             result.lease.cancel()
             return CDispatchReceipt("not_admitted","handoff from a different old revision",prior)
     try:
         if host_current(result,claim,prior.native_task_id,None if h.job.done() else h.seed._brain) is not True:
             result.lease.cancel()
             return CDispatchReceipt("not_admitted","Host update reservation retired",prior)
-        ref=FinalRef(b.revision,relation,b.utterance_id,b.utterance_revision,text_digest(b.final_text))
-        ukey=(b.utterance_id,b.utterance_revision,b.revision)
+        ref=FinalRef(x.revision,relation,b.utterance_id,b.utterance_revision,text_digest(b.final_text))
+        ukey=(b.utterance_id,b.utterance_revision,x.revision)
         existing=h.updates.get(ukey)
         latest=h.latest_update
         if (existing is not None and existing!=ref
@@ -169,8 +171,8 @@ async def defer_claimed_c(owner,result,claim,*,host_current,enqueue_final,advanc
             return CDispatchReceipt("not_admitted","same finalized utterance changed or was superseded",prior)
         if not result._adoption.acquire(blocking=False):
             return CDispatchReceipt("already_adopted","existing execution unchanged",prior)
-        final=DeferredCFinal(b.profile_ref,b.task_id,b.project_ref,b.owner_generation,
-               prior.revision,b.revision,relation,b.utterance_id,b.utterance_revision,
+        final=DeferredCFinal(b.profile_ref,x.task_id,b.project_ref,b.owner_generation,
+               prior.revision,x.revision,relation,b.utterance_id,b.utterance_revision,
                b.source_epoch,b.authority_epoch,prior.native_task_id,b.request_id,b.final_text)
         if existing is None and enqueue_final(final) is not True:
             result.lease.cancel()
@@ -186,7 +188,7 @@ async def defer_claimed_c(owner,result,claim,*,host_current,enqueue_final,advanc
             return CDispatchReceipt("deferred","Host retained the update; existing handoff remains",prior,h.job)
         # No await between Host queue retention and exact old input veto.
         # This is the old task's real original Stop, not another Brain.
-        handoffs(owner)[key(b)]=h
+        handoffs(owner)[key(x)]=h
         h.seed.cancel()
         from .native_handoff_wire import native_required
         if native_required(owner):
@@ -275,7 +277,7 @@ def complete_c_handoff(owner,prior,frame,identity,*,release_current,
     except Exception:
         return CDispatchReceipt("awaiting_readback","old execution outcome unverified",prior)
 
-def handoff_admission(owner,binding,relation):
+def handoff_admission(owner,binding,relation,*,execution=None):
     """Additional local admission before actual C scheduler allocates or adopts.
 
     Unknown release/effect blocks native input on this owner, never A/D.
@@ -285,7 +287,8 @@ def handoff_admission(owner,binding,relation):
     hs=handoffs(owner)
     if any(h.phase!="ready" for h in hs.values()):
         return False,"old native release/effect pending; preserve final"
-    h=hs.get(key(binding))
+    x=binding if execution is None else execution
+    h=hs.get(key(x))
     from .native_handoff_wire import native_required
     if native_required(owner) and hs and h is None:
         return False,"another exact native handoff owns the input pause; preserve final"
@@ -297,18 +300,19 @@ def handoff_admission(owner,binding,relation):
     if (latest is None or binding.request_id==h.prior.request_id or binding.request_id in h.retired_requests
             or i is None or h.barrier is None or i.epoch!=h.barrier.epoch
             or i.frame_seq<h.barrier.frame_seq or i.captured_ns<h.barrier.captured_ns
-            or not latest.matches(binding,relation)):
+            or not latest.matches(binding,relation,execution=x)):
         return False,"deferred final must be newly routed on actual readback/current frame"
     return True,""
 
-def consume_handoff(owner,binding,relation):
+def consume_handoff(owner,binding,relation,*,execution=None):
     """Only after the caller has scheduled the legitimate new original job."""
-    ok,_=handoff_admission(owner,binding,relation)
+    x=binding if execution is None else execution
+    ok,_=handoff_admission(owner,binding,relation,execution=x)
     if not ok:return False
-    h=handoffs(owner).get(key(binding))
+    h=handoffs(owner).get(key(x))
     from .native_handoff_wire import native_required,native_channel
     if h is not None and native_required(owner):
         lane=native_channel(owner)
         if lane is None or lane.consumed(h) is not True:return False
-    handoffs(owner).pop(key(binding),None)
+    handoffs(owner).pop(key(x),None)
     return True

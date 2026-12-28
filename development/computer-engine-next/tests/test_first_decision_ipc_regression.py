@@ -119,6 +119,7 @@ class FirstIPCTests(unittest.IsolatedAsyncioTestCase):
             return (self.channel and self.s.owner and header==h and self.grants[rid]["active"]
                     and p is self.providers[rid] and (binding is None or binding.authority_epoch==g["epoch"]))
         def make(b,ctx,stop,consume,route_cb,text_cb):
+            from computer_engine.runtime.multi_target_wire import bind_targets
             lease=(FrameLease(b,ring=self.s.ring,mailbox=self.box,authority=lambda:self.authority(b),
                   now_ns=lambda:self.now,clock_ref=self.clock,max_age_ns=5_000_000_000,
                   target_current=lambda *_:self.grants[rid]["image"]) if identity is not None else None)
@@ -131,11 +132,15 @@ class FirstIPCTests(unittest.IsolatedAsyncioTestCase):
                       and space==NORM1000 and cap==512 and actual_verbs==verbs,
                   now_ns=lambda:self.now,stop=stop,max_tokens=512,
                   minimal_context=ctx,context_allowed=h["context_allowed"],
-                  on_route=route_cb,on_text=text_cb)
+                  on_route=route_cb,on_text=text_cb,target_set=bind_targets(h,b,ctx) if h["v"]==2 else None)
         def finish(reason):
             self.finish.append((rid,reason))
             return self.transfer_ok if reason=="transferred" else True
-        return OwnerReservation(p,self.s,identity,512,True,current,self.authority,make,finish)
+        def accept_authority(selected,result):
+            return (h["v"]==2 and self.grants[rid]["active"] and result.decision.binding.request_id==rid
+                    and (selected["relation"] is None or selected["relation"]==g["relation"]))
+        return OwnerReservation(p,self.s,identity,512,True,current,self.authority,make,finish,
+                                accept_authority if h["v"]==2 else None)
 
     async def accept_c(self,result,claim,barrier):
         b=claim.decision.binding
@@ -189,6 +194,63 @@ class FirstIPCTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(await self.send(req))  # exact nonce one use
             r=await self.receipt(b.request_id)
         return a,r
+
+    def setup_v2(self,route,alias="t2",rel="continue",image=True):
+        from computer_engine.runtime.multi_target_route import ExecutionTarget,TargetSet
+        from computer_engine.runtime import multi_target_wire as w
+        obj=dict(v=2,route=route)
+        if route=="A":obj["disposition"]="ready"
+        else:obj.update(target=alias,relation=rel,goal="actual synthetic D goal")
+        body=json.dumps(obj,separators=(",",":"))+"\n"+("same A response" if route=="A" else "")
+        b,_=self.setup_request(body,image=image,input=False,relation=rel)
+        e=TargetSet(b,(ExecutionTarget("new",b.task_id,1,frozenset({("D","new")})),
+            ExecutionTarget("t1","task-one",3,frozenset({("D","revise")}),2,dsh_session_ref="session-"+"1"*32),
+            ExecutionTarget("t2","task-two",4,frozenset({("D","continue")}),3,dsh_session_ref="session-"+"2"*32)))
+        g=dict(configuration="a"*64,dsh_configuration="b"*64,screen="selected-display" if image else "none",
+            input="none",allowed=[["A",None],["D","continue"],["D","new"],["D","revise"]])
+        h=w.reserve_message(e,request_seq=self.counter,clock_ref=self.clock,direct=g)
+        self.host_headers[b.request_id]=h
+        return b,e,h
+
+    async def test_v2_explicit_opt_in_one_actual_owner_A_D_claims(self):
+        from computer_engine.runtime.multi_target_wire import HostTargetTransaction
+        b,e,h=self.setup_v2("D")
+        with self.assertRaises(ValueError):await self.send(h)
+        self.assertEqual(self.requests,[])
+        self.ipc._multi_target=True # test the actual explicit owner capability
+        for i,(route,alias,rel) in enumerate((("D","t2","continue"),("D","new","new"),("A","t2","continue"))):
+            if i:b,e,h=self.setup_v2(route,alias,rel)
+            reserved=await self.send(h)
+            tx=HostTargetTransaction(e,h);request=tx.request(reserved)
+            self.assertIsNone(await self.send(dict(request,target_set_hash="0"*64)))
+            with patch.object(self.s,"brain",side_effect=AssertionError("no competing Brain")):
+                self.assertEqual((await self.send(request))["op"],"submitted")
+                result=await self.receipt(b.request_id)
+                self.assertEqual(result["route"],route)
+                accept=tx.accept(result,now_ns=self.now,current=lambda *_:True)
+                claimed=await self.send(accept)
+                verified=tx.claim(claimed,now_ns=self.now,current=lambda *_:True)
+            self.assertIsNotNone(verified);self.assertIs(verified.request_binding,b)
+            if route=="A":self.assertEqual(verified.answer,"same A response");self.assertIsNone(verified.execution)
+            else:
+                self.assertEqual(verified.execution.task_id,e.target(alias).task_id)
+                self.assertEqual(verified.execution.dsh_session_ref,e.target(alias).dsh_session_ref)
+            self.assertIsNone(await self.send(accept))
+            self.assertIsNone(self.frames[b.request_id].original_for_model())
+        self.assertEqual(len(self.requests),3);self.assertEqual(self.c_brains,[])
+
+    async def test_v2_wrong_target_accept_spends_exact_turn_no_D_claim(self):
+        from computer_engine.runtime.multi_target_wire import HostTargetTransaction
+        self.ipc._multi_target=True
+        b,e,h=self.setup_v2("D")
+        tx=HostTargetTransaction(e,h);r=await self.send(h)
+        await self.send(tx.request(r));receipt=await self.receipt(b.request_id)
+        accept=tx.accept(receipt,now_ns=self.now,current=lambda *_:True)
+        wrong=dict(accept,target_alias="t1")
+        self.assertIsNone(await self.send(wrong))
+        self.assertIsNone(await self.send(accept))
+        self.assertEqual(len(self.requests),1)
+        self.assertIsNone(self.frames[b.request_id].original_for_model())
 
     async def test_A_D_same_model_without_brain_or_DSH_session(self):
         for body,relation,sref in ((A,"new","existing"),(D,"continue","existing")):

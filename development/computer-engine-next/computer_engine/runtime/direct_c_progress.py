@@ -10,20 +10,33 @@ from .active_c_handoff import handoffs
 from .verified_readback import VerifiedReadback,native_clock_required
 
 
-def watch_c(lane,entry,receipt):
+def watch_c(lane,entry,receipt,*,claim_reply=None):
     o=lane.session;ref=receipt.native_ref;job=receipt.job
     seed=getattr(o,"_kouwen_active_c_seed",None)
     try:
-        b=seed.binding;rt=o._direct_owner_runtime;key=(b.profile_ref,b.task_id)
-        if (seed._owner is not o or seed._native_id!=ref.native_task_id or not ref.matches(b,ref.native_task_id)
+        b=seed.binding;x=seed.execution;rt=o._direct_owner_runtime;key=(x.profile_ref,x.task_id)
+        if (seed._owner is not o or seed._native_id!=ref.native_task_id or not ref.matches(x,ref.native_task_id)
                 or b is not entry.binding or o._kouwen_active_c_job is not job or o.job is not job
                 or not isinstance(job,asyncio.Task) or ref!=o._kouwen_c_native.get(key)
                 or getattr(seed,"_kouwen_progress",None) is not None):return False
     except (AttributeError,TypeError,ValueError):return False
     # Bind immutable shape before provider transfer; claim comes over this
     # exact original reply queue before the gated original plan can run.
-    base=lane._reply(entry,"computer_state",route="C",native_ref=asdict(ref))
-    header=entry.header;scope_key=rt.key(header,header["direct_grant"])
+    header=entry.header
+    if header.get("v")==2:
+        from .multi_target_wire import valid_reply_wire,V2_BASE
+        if (not valid_reply_wire(claim_reply) or claim_reply.get("op")!="claimed" or claim_reply.get("route")!="C"
+                or claim_reply.get("native_ref")!=asdict(ref)
+                or claim_reply.get("target_set_hash")!=header.get("target_set_hash")
+                or claim_reply.get("receipt_hash") is None
+                or any(claim_reply.get(k)!=entry.reserved.get(k) for k in V2_BASE-{"op"})):
+            return False
+        base={k:claim_reply[k] for k in V2_BASE|{"route","target_alias","execution_ref","receipt_hash","native_ref"}}
+        base["op"]="computer_state"
+    else:
+        if claim_reply is not None:return False
+        base=lane._reply(entry,"computer_state",route="C",native_ref=asdict(ref))
+    scope_key=rt.key(header,header["direct_grant"])
     transfer=entry.execution_barrier
     # Optional observation of the actual exact original task's lifetime.
     # Captured before the original retained permit transfers: never derive
@@ -37,7 +50,9 @@ def watch_c(lane,entry,receipt):
             if (not lane._closed and o._first_ipc is lane and o.owner is True and o.ws is ws
                     and not o.closing and o._direct_owner_runtime is rt and rt.scope_epoch==header["authority_epoch"]
                     and rt.scope_key==scope_key and transfer._state=="released"):
-                lane._emit(dict(base,status=status))
+                value=dict(base,status=status)
+                if header.get("v")==2 and not valid_reply_wire(value):return
+                lane._emit(value)
                 if metrics is not None and reserve_ns is not None:
                     label={"running":"taskRunning","verified":"taskVerified","stopped":"taskStopped",
                            "unknown":"taskUnknown","handoff":"taskHandoff"}.get(status)

@@ -352,11 +352,21 @@ def native_owned(app,project,task_id,*,live=True):
     except (OSError,ValueError,sqlite3.Error):return None
 
 
-def native_owned_tasks(app,project,*,live=True):
+def native_owned_tasks(app,project,*,live=True,limit=None):
     # In-memory original creator identities are the only enumeration. A
     # new Assistant object never adopts old persisted rows at startup.
-    return tuple(task for task_id in tuple(_native_creators(app))
-                 if (task:=native_owned(app,project,task_id,live=live)) is not None)
+    # A small context request may ask for recent exact live owners only.
+    # This bounds DB lookups in speech admission, not lifetime task count.
+    ids=tuple(_native_creators(app))
+    if limit is None:
+        return tuple(task for task_id in ids if (task:=native_owned(app,project,task_id,live=live)) is not None)
+    if type(limit) is not int or not 1<=limit<=64:raise ValueError("bounded context selection")
+    tasks=[]
+    for task_id in reversed(ids):
+        task=native_owned(app,project,task_id,live=live)
+        if task is not None:tasks.append(task)
+        if len(tasks)>=limit:break
+    return tuple(reversed(tasks))
 
 
 def responsive(app, task):

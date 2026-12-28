@@ -167,18 +167,18 @@ class NativeHandoffChannel:
         o=self.owner
         from .active_c_handoff import handoffs
         return (self.live() and handoffs(o).get((h.prior.profile_ref,h.prior.task_id)) is h
-                and h.seed._owner is o and h.prior.matches(h.seed.binding,h.seed._native_id)
+                and h.seed._owner is o and h.prior.matches(h.seed.execution,h.seed._native_id)
                 and h.seed._cancelled.is_set() and h.job.done()
                 and o.job is h.job and o.current is None and o.planning is None and not o.turn_busy()
                 and o.tasks.get(h.prior.native_task_id) is not None
                 and o.tasks.get(h.prior.native_task_id).status=="done")
     async def release(self,h):
         if self.ticket is not None or not self._old_frozen(h):return False
-        b=h.seed.binding;f=b.frame_identity
+        b=h.seed.binding;x=h.seed.execution;f=b.frame_identity
         if f is None:return False
         self._seq+=1
-        ticket=NativeHandoffBinding(b.owner_generation,h.prior.native_task_id,b.revision,b.authority_epoch,
-            self._seq,secrets.token_hex(32),task_hash(b),request_hash(b),scope_hash(f))
+        ticket=NativeHandoffBinding(b.owner_generation,h.prior.native_task_id,x.revision,b.authority_epoch,
+            self._seq,secrets.token_hex(32),task_hash(x),request_hash(b),scope_hash(f))
         if not ticket.valid():return False
         self.ticket=ticket;self.handoff=h
         receipt=await self._exchange("release",ticket,{"v":1,"op":"release","binding":ticket.wire()})
@@ -205,16 +205,19 @@ class NativeHandoffChannel:
         if (self._resume_attempted or self.handoff is not h or not self.live()
                 or self.ticket is None or self.evidence is None or h.phase!="ready"
                 or not callable(current)):return False
-        b=claim.decision.binding;f=b.frame_identity;p=self.ticket
+        from .c_execution import exact_c_coordinates
+        coords=exact_c_coordinates(result,claim)
+        if coords is None:return False
+        _,b,x=coords;f=b.frame_identity;p=self.ticket
         frame=result.lease.original_for_owner()
         if (current(frame) is not True or f is None or native_id!=p.native_task_id
                 or b.owner_generation!=p.owner_generation or b.authority_epoch!=p.authority_epoch
-                or b.revision not in (p.old_revision,p.old_revision+1)
-                or task_hash(b)!=p.task_ref_hash or request_hash(b)==p.old_request_hash
+                or x.revision not in (p.old_revision,p.old_revision+1)
+                or task_hash(x)!=p.task_ref_hash or request_hash(b)==p.old_request_hash
                 or scope_hash(f)!=p.scope_hash or not self.release_current(h,frame,f)):
             return False
         self._resume_attempted=True
-        payload={"v":1,"op":"resume","binding":p.wire(),"next_revision":b.revision,
+        payload={"v":1,"op":"resume","binding":p.wire(),"next_revision":x.revision,
                  "authority_epoch":b.authority_epoch,"request_hash":request_hash(b),
                  "scope_hash":scope_hash(f),"frame_seq":f.frame_seq,"frame_hash":f.content_sha256}
         try:

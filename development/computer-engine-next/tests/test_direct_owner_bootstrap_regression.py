@@ -69,6 +69,35 @@ class DirectBootstrap(unittest.IsolatedAsyncioTestCase):
         await self.send(request_message(h,r,b.final_text))
         self.assertEqual((await self.event("submitted"))["op"],"submitted")
         return r,await self.event("receipt")
+    async def test_actual_direct_v2_A_D_selected_target_no_competing_brain(self):
+        from computer_engine.runtime.multi_target_route import ExecutionTarget,TargetSet
+        from computer_engine.runtime.multi_target_wire import reserve_message as reserve_v2,HostTargetTransaction
+        for i,route in enumerate(("D","A"),1):
+            b,base=self.header(i,{("A",None),("D","new"),("D","continue")},dsh="b"*64)
+            e=TargetSet(b,(
+                ExecutionTarget("new",b.task_id,1,frozenset({("D","new")})),
+                ExecutionTarget("t1","owned-1",2,frozenset({("D","continue")}),1,dsh_session_ref="session-"+"1"*32),
+                ExecutionTarget("t2","owned-2",4,frozenset({("D","continue")}),3,dsh_session_ref="session-"+"2"*32)))
+            h=reserve_v2(e,request_seq=i,clock_ref=CLOCK,direct=base["direct_grant"])
+            tx=HostTargetTransaction(e,h)
+            obj={"v":2,"route":route}
+            if route=="A":obj["disposition"]="ready"
+            else:obj.update(target="t2",relation="continue",goal="selected actual synthetic task")
+            self.response=json.dumps(obj,separators=(",",":"))+"\n"+("ordinary reply" if route=="A" else "")
+            with patch.object(self.s,"brain",side_effect=AssertionError("no competing Brain")):
+                await self.send(h);r=await self.event("reserved")
+                await self.send(tx.request(r));await self.event("submitted")
+                proposal=await self.event("receipt")
+                self.assertEqual(proposal["route"],route)
+                a=tx.accept(proposal,now_ns=time.monotonic_ns(),current=lambda *_:True)
+                await self.send(a);claimed=await self.event("claimed")
+                fact=tx.claim(claimed,now_ns=time.monotonic_ns(),current=lambda *_:True)
+            self.assertIsNotNone(fact);self.assertIs(fact.request_binding,b)
+            if route=="A":self.assertEqual(fact.answer,"ordinary reply");self.assertIsNone(fact.execution)
+            else:self.assertEqual(fact.execution.dsh_session_ref,"session-"+"2"*32)
+        self.assertEqual(len(self.posts),2)
+        self.assertIsNone(self.s.planning);self.assertIsNone(self.s._direct_owner_runtime.pending)
+
     async def test_real_direct_A_no_brain_no_legacy_model_path(self):
         for kind,d in (("input.text.append",{"text":"legacy"}),("kouwen.speech.transcript",{"id":"x","text":"legacy"}),
                        ("live.start",{}),("task.activate",{})):
@@ -216,6 +245,26 @@ class ActualDirectC(DirectBootstrap):
             "capture":"screen","capabilities":caps,"displays":[{"id":1,"x":0,"y":0,"width":320,"height":180}]})
         self.s.state={"held":[]}
         await frame("blue",self.at)
+
+    async def test_actual_direct_v2_fresh_C_uses_original_session_and_effect(self):
+        from computer_engine.runtime.multi_target_route import ExecutionTarget,TargetSet
+        from computer_engine.runtime.multi_target_wire import reserve_message as reserve_v2,HostTargetTransaction
+        b,base=self.header(1,{("A",None),("C","new"),("D","new")},scope="selected-display",input_scope="selected-display",dsh="b"*64)
+        e=TargetSet(b,(ExecutionTarget("new",b.task_id,1,frozenset({("C","new"),("D","new")})),))
+        h=reserve_v2(e,request_seq=1,clock_ref=CLOCK,direct=base["direct_grant"])
+        tx=HostTargetTransaction(e,h)
+        self.route_override=json.dumps(dict(v=2,route="C",target="new",relation="new",goal="synthetic fixture",proposal="click 500 500"))+"\n"
+        await self.send(h);r=await self.event("reserved")
+        await self.send(tx.request(r));await self.event("submitted")
+        proposal=await self.event("receipt")
+        self.assertEqual(proposal["route"],"C");self.assertFalse(self.commands);self.assertEqual(len(self.posts),1)
+        a=tx.accept(proposal,now_ns=time.monotonic_ns(),current=lambda *_:True)
+        await self.send(a);claimed=await self.event("claimed")
+        fact=tx.claim(claimed,now_ns=time.monotonic_ns(),current=lambda *_:True)
+        self.assertIsNotNone(fact);self.assertEqual(dict(fact.native_ref)["task_id"],b.task_id)
+        await asyncio.wait_for(self.s.job,5)
+        self.assertEqual([c["line"] for c in self.commands if c["line"].startswith("click")],["click 160 90 left"])
+        self.assertEqual(len(self.posts),2)
 
     async def test_actual_direct_owner_c_first_action_one_original_plan_and_exact_effect(self):
         b,h=self.header(1,{("A",None),("C","new")},scope="selected-display",input_scope="selected-display")
@@ -465,6 +514,7 @@ class ActualDirectC(DirectBootstrap):
 
     # Base text tests use a distinct text-only fixture; do not inherit them
     # into this explicitly visual fixture.
+    test_actual_direct_v2_A_D_selected_target_no_competing_brain=None
     test_no_screen_owner_refuses_any_frame_or_audio_bytes_and_metadata=None
     test_real_direct_A_no_brain_no_legacy_model_path=None
     test_visual_not_available_never_sends_text_only=None

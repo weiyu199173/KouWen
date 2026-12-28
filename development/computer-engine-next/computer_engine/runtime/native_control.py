@@ -14,7 +14,10 @@ def _task(value):
 def input_control(kind,data):
     if not isinstance(data,dict):raise ValueError('invalid typed event data')
     if kind=='kouwen.first.v1':
-        from .first_decision_ipc import valid_request_wire
+        if type(data.get("v")) is int and data["v"]==2:
+            from .multi_target_wire import valid_request_wire
+        else:
+            from .first_decision_ipc import valid_request_wire
         if not valid_request_wire(data):raise ValueError('invalid first decision control')
         event={'type':'first_decision','request':data}
     elif kind=='kouwen.first.provider.v1':
@@ -170,9 +173,14 @@ class NativePipeOwner:
                 if not isinstance(event,dict) or event.get('type') not in _EVENTS:raise ValueError('invalid native event')
                 kind=event['type']
                 if kind=='first_decision':
-                    from .first_decision_ipc import strict_pairs,valid_reply_wire
+                    from .first_decision_ipc import strict_pairs
                     event=json.loads(raw,object_pairs_hook=strict_pairs)
-                    if set(event)!={'type','data'} or not valid_reply_wire(event['data']):
+                    data=event.get('data')
+                    if type(data) is dict and type(data.get("v")) is int and data["v"]==2:
+                        from .multi_target_wire import valid_reply_wire
+                    else:
+                        from .first_decision_ipc import valid_reply_wire
+                    if set(event)!={'type','data'} or not valid_reply_wire(data):
                         raise ValueError('invalid first decision owner receipt')
                     if not self.ready or self.stopping:return None
                 if kind=='first_provider':

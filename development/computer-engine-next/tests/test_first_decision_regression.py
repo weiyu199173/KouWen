@@ -293,4 +293,67 @@ class FirstDecisionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(lease.original_for_model())
         self.s.planning=None
 
+    async def test_v2_one_model_multi_target_D_and_A_keep_original_binding(self):
+        from computer_engine.runtime.multi_target_route import ExecutionTarget,TargetSet,TargetGrant,TargetAuthority
+        from computer_engine.runtime.multi_target_wire import model_context
+        for i,route in enumerate(("D","A")):
+            b=self.binding(request=f"v2-{i}")
+            targets=TargetSet(b,(
+                ExecutionTarget("new",b.task_id,1,frozenset({("D","new")})),
+                ExecutionTarget("t1","private-task-one",3,frozenset({("D","revise")}),2,
+                    dsh_session_ref="session-"+"1"*32,context="approved task 1",context_allowed=True),
+                ExecutionTarget("t2","private-task-two",5,frozenset({("D","continue")}),4,
+                    dsh_session_ref="session-"+"2"*32,context="approved task 2",context_allowed=True)))
+            x,lease=self.attempt(b,computer=False,target_set=targets,minimal_context=model_context(targets),context_allowed=True)
+            obj=dict(v=2,route=route)
+            if route=="A":obj.update(disposition="ready")
+            else:obj.update(target="t2",relation="continue",goal="continue selected")
+            r=await self.run_reply(x,json.dumps(obj,separators=(",",":"))+"\n"+("same answer" if route=="A" else ""))
+            self.assertEqual(r.status,"completed");self.assertIs(r.decision.binding,b)
+            self.assertIs(r.target_proposal.envelope,targets);self.assertIs(r.turn.binding,b)
+            self.assertIsNone(self.s.planning);self.assertIsNone(lease.original_for_model())
+            wire=self.requests[-1]
+            self.assertNotIn("tools",wire);self.assertIn('"v":2',wire["messages"][0]["content"])
+            parts=wire["messages"][-1]["content"];self.assertEqual([p["type"] for p in parts],["image_url","text"])
+            self.assertEqual(base64.b64decode(parts[0]["image_url"]["url"].split(",",1)[1]),self.frame.jpeg)
+            shown=json.loads(parts[1]["text"]);self.assertEqual(shown["utterance"],b.final_text)
+            self.assertEqual(json.loads(shown["authorized_context"]),targets.model_context())
+            self.assertNotIn("private-task-two",parts[1]["text"]);self.assertNotIn("session-",parts[1]["text"])
+            gs=() if route=="A" else (TargetGrant(targets.target("t2"),"D","continue",dsh_allowed=True),)
+            claim=r.turn.claim(TargetAuthority(targets,True,True,gs),now_ns=20,target_current=lambda *_:True)
+            self.assertIsNotNone(claim)
+            if route=="A":self.assertIsNone(claim.execution);self.assertEqual(r.decision.answer,"same answer")
+            else:self.assertEqual(claim.execution.dsh_session_ref,"session-"+"2"*32)
+        self.assertEqual(len(self.requests),2)
+
+    async def test_v2_C_same_original_action_grammar_one_frame_and_no_second_model(self):
+        from computer_engine.runtime.multi_target_route import ExecutionTarget,TargetSet,TargetGrant,TargetAuthority
+        from computer_engine.runtime.multi_target_wire import model_context,fresh_c_claim
+        b=self.binding(request="v2-C")
+        targets=TargetSet(b,(ExecutionTarget("new",b.task_id,1,frozenset({("C","new"),("D","new")})),))
+        x,lease=self.attempt(b,target_set=targets,minimal_context=model_context(targets),context_allowed=True)
+        body=json.dumps(dict(v=2,route="C",target="new",relation="new",goal="actual",proposal="click 500 500"))+"\n"
+        r=await self.run_reply(x,body)
+        self.assertEqual(r.status,"completed");self.assertIs(r.lease,lease);self.assertIs(r.target_proposal.decision,r.decision)
+        self.assertIn("click X Y",self.requests[0]["messages"][0]["content"])
+        self.assertIs(r.lease.original_for_owner(),self.frame)
+        c=r.turn.claim(TargetAuthority(targets,True,True,(TargetGrant(targets.target("new"),"C","new",
+                    computer_allowed=True,input_allowed=True),)),now_ns=20,target_current=lambda *_:True,
+                    frame_current=lambda f:f==self.ident and lease.original_for_owner() is self.frame)
+        legacy=fresh_c_claim(r,c);self.assertIsNotNone(legacy);self.assertIs(legacy.decision,r.decision)
+        self.assertEqual(len(self.requests),1);self.assertEqual((await x.run()).status,"not_admitted")
+        self.assertEqual(len(self.requests),1);self.assertIsNone(self.s.planning)
+
+    async def test_v2_no_unnegotiated_legacy_or_mutated_context_retry(self):
+        from computer_engine.runtime.multi_target_route import ExecutionTarget,TargetSet
+        from computer_engine.runtime.multi_target_wire import model_context
+        b=self.binding(image=False,request="v2-reject")
+        t=TargetSet(b,(ExecutionTarget("new",b.task_id,1,frozenset({("D","new")})),))
+        with self.assertRaises(ValueError):
+            self.attempt(b,computer=False,target_set=t,minimal_context="different",context_allowed=True)
+        x,_=self.attempt(b,computer=False,target_set=t,minimal_context=model_context(t),context_allowed=True)
+        r=await self.run_reply(x,A) # strict old header must not downgrade
+        self.assertEqual(r.status,"unknown");self.assertIsNone(r.target_proposal)
+        self.assertEqual(len(self.requests),1)
+
 if __name__=="__main__":unittest.main()

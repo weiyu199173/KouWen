@@ -213,6 +213,8 @@ class MultiTargetDecisionTurn:
         self._header="";self._header_seen=False;self._alias=None
         self._finished=self._attempted=False;self._failure=None;self._proposal=None
     @property
+    def binding(self):return self.envelope.request
+    @property
     def route_hint(self):
         with self._lock:return None if self._failure else self._legacy.route_hint
     @property

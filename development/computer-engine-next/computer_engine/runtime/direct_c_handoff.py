@@ -11,26 +11,29 @@ from .first_decision_ipc import digest,hex64
 from .c_scheduler import CDispatchReceipt,NativeCTaskRef
 
 async def retain_and_freeze(o,result,claim,permit,prior):
-    b=claim.decision.binding;rel=claim.decision.relation
+    from .c_execution import exact_c_coordinates
+    coords=exact_c_coordinates(result,claim)
+    if coords is None:return CDispatchReceipt("not_admitted","exact selected C claim required")
+    d,b,x=coords;rel=d.relation
     token=permit.accepted.get("retained_final")
     if not native_required(o) or not hex64(token) or type(prior) is not NativeCTaskRef:
         return CDispatchReceipt("final_not_queued","verified Host retention and native release capability required")
     def exact(r,c,old):
         return (r is result and c is claim and old==prior and permit.request_current()
-            and permit.grant["prior_c"]==asdict(prior) and prior.revision+1==b.revision
+            and permit.grant["prior_c"]==asdict(prior) and prior.revision+1==x.revision
             and permit.accepted.get("retained_final")==token)
     def current(r,c,nid,brain):
-        hs=handoffs(o).get((b.profile_ref,b.task_id))
+        hs=handoffs(o).get((x.profile_ref,x.task_id))
         active=getattr(o,"_kouwen_active_c_seed",None)
         return (exact(r,c,prior) and nid==prior.native_task_id and (
             hs is not None and hs.prior==prior and (brain is None and hs.job.done() or brain is hs.seed._brain)
-            or active is not None and o.current==nid and brain is active._brain and prior.matches(active.binding,nid)))
+            or active is not None and o.current==nid and brain is active._brain and prior.matches(active.execution,nid)))
     def retained(final):
         # This private Host accept was sent only AFTER its exact final had
         # a bounded entry on the real selected Host; not a queue or grant
         # minted from model text/receipt alone.
-        expected=DeferredCFinal(b.profile_ref,b.task_id,b.project_ref,b.owner_generation,prior.revision,
-            b.revision,rel,b.utterance_id,b.utterance_revision,b.source_epoch,b.authority_epoch,
+        expected=DeferredCFinal(x.profile_ref,x.task_id,b.project_ref,b.owner_generation,prior.revision,
+            x.revision,rel,b.utterance_id,b.utterance_revision,b.source_epoch,b.authority_epoch,
             prior.native_task_id,b.request_id,b.final_text)
         return type(final) is DeferredCFinal and final==expected and exact(result,claim,prior)
     return await o._defer_claimed_c(result,claim,host_current=current,advance_current=exact,enqueue_final=retained)
@@ -42,17 +45,32 @@ async def observe_deferred(o,header,receipt,emit):
     outcome="unverified";frame_hash=None
     try:
         rt=getattr(o,"_direct_owner_runtime",None)
-        h=handoffs(o).get((header["profile_ref"],header["task_id"]))
+        prior=header["direct_grant"].get("prior_c")
+        if not isinstance(prior,dict):return
+        if header.get("v")==2:
+            # The candidate identity in a v2 reserve is not the selected
+            # old C. Read and match the already authenticated execution ref;
+            # do not derive its identity from the latest model's alias.
+            selected=next((t for t in header["targets"] if t["alias"]==receipt.get("target_alias")),None)
+            expected=dict(profile_ref=header["profile_ref"],project_ref=header["project_ref"],
+                task_id=prior["task_id"],revision=prior["revision"]+1,owner_generation=header["owner_generation"],
+                request_id=header["request_id"],prior_revision=prior["revision"],
+                native_task_id=prior["native_task_id"],dsh_session_ref=None)
+            if (selected is None or selected["task_id"]!=prior["task_id"]
+                    or selected["revision"]!=expected["revision"] or selected["native_task_id"]!=prior["native_task_id"]
+                    or receipt.get("execution_ref")!=expected or receipt.get("target_set_hash")!=header["target_set_hash"]
+                    or not hex64(receipt.get("receipt_hash"))):return
+        h=handoffs(o).get((header["profile_ref"],prior["task_id"]))
         if (h is None or h.freeze_worker is None or rt is None or not native_required(o)
                 or header["request_id"] not in h.retired_requests
                 or asdict(h.prior)!=header["direct_grant"].get("prior_c")):return
         def live():
             return (rt.live() and rt.scope_epoch==header["authority_epoch"]
                 and rt.scope_key==rt.key(header,header["direct_grant"])
-                and handoffs(o).get((header["profile_ref"],header["task_id"])) is h
+                and handoffs(o).get((header["profile_ref"],prior["task_id"])) is h
                 and header["request_id"] in h.retired_requests and h.latest_update is not None
                 and h.latest_update.utterance_id==header["utterance_id"]
-                and h.latest_update.revision==header["revision"]
+                and h.latest_update.revision==prior["revision"]+1
                 and h.latest_update.text_sha256==header["text_hash"]
                 and h.phase not in ("cancelled","release_unknown","resume_unknown")
                 and o.consent is True and o.mode=="drive" and o.frames_held is None)

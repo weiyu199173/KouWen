@@ -22,6 +22,7 @@ from freefall.types import Frame, Message
 
 from .frame_lease import FrameLease
 from .unified_route import Authority, Binding, ClaimedDecision, Decision, DecisionTurn, ROUTE_CONTRACT
+from .multi_target_route import TargetSet,TargetProposal,MultiTargetDecisionTurn,ROUTE_CONTRACT_V2
 
 # Shared with the isolated prepared-C experiment: no second pointer model,
 # hidden tool, memory/task mutation, held input or model-declared completion.
@@ -30,10 +31,11 @@ CONTEXT_BYTES = 4096
 AUTHORITY_POLL = 0.025
 
 
-def no_frame_first_prompt():
+def no_frame_first_prompt(*,version=1):
     # Same original no-frame prompt. The transport verifies it without a
     # second first decision or any visual action grammar.
-    return ROUTE_CONTRACT + ("\n本次没有获准屏幕；A 同次直答/澄清，D 只委托真实外部工作，"
+    if type(version) is not int or version not in (1,2):raise ValueError("exact first version required")
+    return (ROUTE_CONTRACT if version==1 else ROUTE_CONTRACT_V2) + ("\n本次没有获准屏幕；A 同次直答/澄清，D 只委托真实外部工作，"
                              "电脑操作请求需要澄清授权，不准猜测或改为 D 执行电脑。")
 
 
@@ -111,7 +113,7 @@ def _proposal_valid(decision, frame, space, verbs):
 @dataclass(frozen=True, slots=True)
 class FirstDecisionResult:
     status: str
-    turn: DecisionTurn | None = field(default=None, repr=False)
+    turn: DecisionTurn | MultiTargetDecisionTurn | None = field(default=None, repr=False)
     decision: Decision | None = field(default=None, repr=False)
     space: str | None = None
     # Only C carries same-process native references; never serialize them.
@@ -124,6 +126,7 @@ class FirstDecisionResult:
     grammar: str = field(default="", repr=False)
     native_config: tuple | None = field(default=None, repr=False)
     _adoption: Lock = field(default_factory=Lock, repr=False, compare=False)
+    target_proposal: TargetProposal | None = field(default=None,repr=False)
 
     def adopt_c(self, claim: ClaimedDecision, *, owner_current, install_seed):
         """One original Brain, after actual Host C claim only.
@@ -135,8 +138,9 @@ class FirstDecisionResult:
         reviewed SessionSeed on that exact Brain through original Session.
         Return it to original Session.plan; never start() or run() here.
         """
+        from .c_execution import exact_c_coordinates
         if (self.status != "completed" or self.decision is None or self.decision.route != "C"
-                or type(claim) is not ClaimedDecision or claim.decision is not self.decision
+                or exact_c_coordinates(self,claim) is None
                 or self.lease is None or not callable(owner_current) or not callable(install_seed)
                 or not self._adoption.acquire(blocking=False)):
             return None
@@ -198,7 +202,8 @@ class FirstDecisionAttempt:
                  reserve_once, authority, owner_current, now_ns, stop: asyncio.Event,
                  max_tokens: int, minimal_context="", context_allowed=False,
                  frame_lease: FrameLease | None = None,
-                 on_route=lambda _: None, on_text=lambda _: None):
+                 on_route=lambda _: None, on_text=lambda _: None,
+                 target_set:TargetSet | None=None):
         if (type(binding) is not Binding or not isinstance(provider, OpenAICompatibleProvider)
                 or provider.name != binding.provider_name or provider.strict_action_stream is not True
                 or type(max_tokens) is not int or not 1 <= max_tokens <= 16384
@@ -209,6 +214,15 @@ class FirstDecisionAttempt:
             raise ValueError("existing strict provider and Host reservation required")
         if len(minimal_context.encode("utf-8")) > CONTEXT_BYTES or minimal_context and not context_allowed:
             raise ValueError("unbounded or unauthorized context")
+        # V2 only after exact authenticated prebinding. No legacy fallback or
+        # post-output replacement of the original request Binding.
+        if target_set is not None:
+            if (type(target_set) is not TargetSet or target_set.request is not binding or not context_allowed
+                    or minimal_context!=json.dumps(target_set.model_context(),ensure_ascii=False,separators=(",",":"),allow_nan=False)
+                    or any(route=="C" for t in target_set.targets for route,_ in t.allowed)
+                        and (binding.frame_identity is None or not verbs)):
+                raise ValueError("exact v2 target set/context and native frame required")
+        self.target_set=target_set
         self.binding, self.provider, self.brain = binding, provider, brain
         self.verbs, self.space = verbs, None
         if brain is not None:
@@ -241,7 +255,8 @@ class FirstDecisionAttempt:
                 raise ValueError("owner and brain grammar differ")
         self._grammar = grammar
         text_only = ("\n本次没有获准屏幕；" if f is None else "\n本次有获准图像但没有获准输入语法；")
-        self._prompt = ROUTE_CONTRACT + (
+        contract=ROUTE_CONTRACT if target_set is None else ROUTE_CONTRACT_V2
+        self._prompt = contract + (
             "\nA 仅依据已获准资料直答或澄清；D 为需要现实检索、工具或工作台的实际委托。"
             "不得把聊天或操作说明作为电脑动作。只使用下方支持的真实首动作语法。"
             "无获准画面或无法确定目标时 A/clarify，不能猜测、编造结果或转为 D 执行电脑动作。"
@@ -250,7 +265,7 @@ class FirstDecisionAttempt:
             text_only + "A 同次直答/澄清，D 只委托真实外部工作，"
             "电脑操作请求需要澄清授权，不准猜测或改为 D 执行电脑。"
         )
-        if f is None:self._prompt=no_frame_first_prompt()
+        if f is None:self._prompt=no_frame_first_prompt(version=1 if target_set is None else 2)
         self._reserve, self._authority, self._owner = reserve_once, authority, owner_current
         self._now, self._stop, self._cap = now_ns, stop, max_tokens
         self._context, self._lease = minimal_context, frame_lease
@@ -294,7 +309,7 @@ class FirstDecisionAttempt:
         if self._spent:
             return FirstDecisionResult("not_admitted")
         self._spent = True
-        turn = DecisionTurn(self.binding)
+        turn = DecisionTurn(self.binding) if self.target_set is None else MultiTargetDecisionTurn(self.target_set)
         started = keep = False
         iterator = pending = stop_wait = original = None
         try:
@@ -338,8 +353,11 @@ class FirstDecisionAttempt:
                     pending = None
                     if not self._live():
                         return FirstDecisionResult("unknown")
-                    d = turn.finish(self.provider,exhausted=True)
-                    if d is None or not self._live():
+                    terminal = turn.finish(self.provider,exhausted=True)
+                    proposal=terminal if type(terminal) is TargetProposal else None
+                    d=proposal.decision if proposal is not None else terminal
+                    if (type(d) is not Decision or (self.target_set is None)!=(proposal is None)
+                            or proposal is not None and proposal.envelope is not self.target_set or not self._live()):
                         return FirstDecisionResult("unknown")
                     if d.route == "C":
                         if (original is None or self._lease.original_for_owner() is not original
@@ -350,8 +368,9 @@ class FirstDecisionAttempt:
                             return FirstDecisionResult("unknown")
                         keep = True
                         return FirstDecisionResult("completed",turn,d,self.space,self._lease,
-                                                   self.provider,self.session,self.brain,self.verbs,self._cap,self._grammar,self._native_config)
-                    return FirstDecisionResult("completed",turn,d)
+                                                   self.provider,self.session,self.brain,self.verbs,self._cap,self._grammar,self._native_config,
+                                                   target_proposal=proposal)
+                    return FirstDecisionResult("completed",turn,d,target_proposal=proposal)
                 pending = None
                 if not self._live():
                     return FirstDecisionResult("unknown")

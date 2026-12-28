@@ -180,10 +180,10 @@ class OfficialFirstDshOwner:
             h=self.host;t=delegation.native_owned(h.assistant,h.dsh_project,task_id)
             return None if t is None else self._prior(t)
 
-    def native_priors(self):
+    def native_priors(self,*,limit=None):
         with self.host.lock:
             h=self.host
-            return tuple(p for t in delegation.native_owned_tasks(h.assistant,h.dsh_project)
+            return tuple(p for t in delegation.native_owned_tasks(h.assistant,h.dsh_project,limit=limit)
                          if (p:=self._prior(t)) is not None)
 
     def can_select(self,prior=None):
@@ -285,21 +285,48 @@ class OfficialFirstDshOwner:
             finally:h.lock.release()
         return ready
 
+    @staticmethod
+    def _keyed_selection(ticket,claim):
+        """Exact in-process parser claim or authenticated private wire fact.
+
+        A v2 receipt may arrive from the sole native owner in another
+        process. It still carries the original exact Host Binding object
+        and independently pre-bound execution reference. The actual Host's
+        target_current callback must authenticate that *same* claim, not
+        just a matching task ID or model alias.
+        """
+        from computer_engine.runtime.multi_target_route import TargetClaim
+        from computer_engine.runtime.multi_target_wire import VerifiedTargetReceipt,execution_ref
+        if type(ticket) is not HostFirstTicket:return None
+        b=ticket.binding
+        try:
+            if type(claim) is TargetClaim:
+                p=claim.proposal;envelope=p.envelope
+                route,relation,goal,alias=p.route,p.relation,p.decision.goal,p.alias
+                if p.decision.binding is not b:return None
+            elif type(claim) is VerifiedTargetReceipt:
+                envelope=claim.envelope
+                route,relation,goal=claim.route,claim.relation,claim.goal
+                alias=claim.target.alias if claim.target is not None else None
+                if claim.deferred or not _hex(claim.receipt_hash,_HEX64):return None
+            else:return None
+            if (route!="D" or relation not in ("new","continue","revise")
+                    or type(goal) is not str or not goal.strip() or claim.request_binding is not b
+                    or envelope.request is not b or claim.target is None
+                    or claim.target is not envelope.target(alias) or ("D",relation) not in claim.target.allowed
+                    or claim.execution is None or claim.execution!=execution_ref(envelope,alias)):
+                return None
+            return goal,relation,claim.execution
+        except (AttributeError,TypeError,ValueError):return None
+
     def _reserve(self,ticket,goal,relation,session_ref,current,claim=None):
         h=self.host
         if type(ticket) is not HostFirstTicket:return None
         b=ticket.binding;execution=None;keyed=claim is not None
         if keyed:
-            from computer_engine.runtime.multi_target_route import TargetClaim
-            if (type(claim) is not TargetClaim or claim.request_binding is not b
-                    or claim.proposal.decision.binding is not b
-                    or claim.proposal.route!="D" or claim.proposal.relation!=relation
-                    or claim.target is None or claim.target!=claim.proposal.envelope.target(claim.proposal.alias)
-                    or ("D",relation) not in claim.target.allowed
-                    or claim.proposal.decision.goal!=goal or claim.execution is None
-                    or self._target_current is None):
-                return None
-            execution=claim.execution
+            chosen=self._keyed_selection(ticket,claim)
+            if (chosen is None or chosen[:2]!=(goal,relation) or self._target_current is None):return None
+            execution=chosen[2]
         target=b if execution is None else execution
         with h.lock:
             c=self.configuration()
@@ -403,12 +430,11 @@ class OfficialFirstDshOwner:
         request, never a new Binding. Authenticated wire integration must
         attest an equivalent exact original claim and current target permit.
         """
-        from computer_engine.runtime.multi_target_route import TargetClaim
-        if (type(claim) is not TargetClaim or claim.proposal.route!="D" or claim.execution is None
-                or self._target_current is None or not callable(current)):
+        chosen=self._keyed_selection(ticket,claim)
+        if chosen is None or self._target_current is None or not callable(current):
             return DshDispatchReceipt("not_admitted")
-        return await self.run(ticket,claim.proposal.decision.goal,claim.proposal.relation,
-                              claim.execution.dsh_session_ref,current,_claim=claim)
+        goal,relation,execution=chosen
+        return await self.run(ticket,goal,relation,execution.dsh_session_ref,current,_claim=claim)
 
     def adapter(self):
         # No implicit direct use of the older one-shot gateway.ask().

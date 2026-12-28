@@ -62,6 +62,7 @@ class HostTaskSelection:
     context:str=field(default="",repr=False)
     context_allowed:bool=False
     want_frame:bool=False
+    targets:tuple|None=None  # exact optional authenticated v2 ExecutionTargets
 
 @dataclass(frozen=True,slots=True,repr=False)
 class HostFirstTicket:
@@ -141,6 +142,10 @@ class _Turn:
     accepted:bool=False
     deferred:bool=False
     stopped_c:bool=False
+    target_tx:object|None=None
+    target_claim:object|None=None
+    target_veto:set=field(default_factory=set)
+    accepted_alias:str|None=None
     c_states:list=field(default_factory=list)
     provider_started:bool=False
     provider_admitted:bool=False
@@ -169,6 +174,10 @@ class _KeptC:
     confirmed:bool=False
     observation:str|None=None
     expiry:object=None
+    execution_ref:object|None=None
+    target_alias:str|None=None
+    target_set_hash:str|None=None
+    receipt_hash:str|None=None
 
 class HostFirstIngress:
     """Trusted private launcher component, using the original Host.lock.
@@ -191,7 +200,7 @@ class HostFirstIngress:
 
     def __init__(self,host,gateway,*,pipe,loop,owner_generation,clock_ref,ttl_ns,
                  selected,provider_ready,os_permission,bind_input,current,authorize,
-                 publish_answer,report,finish_input,dsh_executor=None,now_ns=None,report_retained=None,report_c_state=None):
+                 publish_answer,report,finish_input,dsh_executor=None,now_ns=None,report_retained=None,report_c_state=None,dsh_target_executor=None):
         import time
         if (host.dsh is not gateway or type(pipe) is not NativePipeOwner
                 or type(owner_generation) is not int or owner_generation<0
@@ -200,6 +209,7 @@ class HostFirstIngress:
                 or not all(callable(f) for f in (selected,provider_ready,os_permission,
                     bind_input,current,authorize,publish_answer,report,finish_input))
                 or dsh_executor is not None and type(dsh_executor) is not OfficialDshExecutionAdapter
+                or dsh_target_executor is not None and not callable(dsh_target_executor)
                 or report_retained is not None and not callable(report_retained)
                 or report_c_state is not None and not callable(report_c_state)):
             raise ValueError("original Host, provider reservation and private native owner required")
@@ -208,6 +218,7 @@ class HostFirstIngress:
         self._selected,self._provider_ready,self._os=selected,provider_ready,os_permission
         self._bind,self._current,self._authorize=bind_input,current,authorize
         self._answer,self._report,self._finish,self._dsh=publish_answer,report,finish_input,dsh_executor
+        self._dsh_target=dsh_target_executor
         self._now=now_ns or time.monotonic_ns
         self._seq=0
         self._last_audio=None
@@ -316,9 +327,23 @@ class HostFirstIngress:
                         or self.host.dsh_project!=kept.project or scope!=kept.scope
                         or kept.prior!=getattr(sel.target,"c_prior",None)
                         or any(getattr(sel,k)!=getattr(kept.binding,k) for k in
-                            ("profile_ref","task_id","project_ref","revision","authority_epoch","provider_name"))
+                            ("profile_ref","project_ref","authority_epoch","provider_name"))
                         or ("C",kept.relation) not in sel.allowed):return False
-                sel=replace(sel,allowed=frozenset({("A",None),("C",kept.relation)}))
+                allowed=frozenset({("A",None),("C",kept.relation)})
+                if kept.execution_ref is not None:
+                    x=kept.execution_ref
+                    if sel.targets is None or sel.revision!=1 or sel.task_id!=a.request_id:return False
+                    target=next((t for t in sel.targets if (t.task_id,t.revision,t.prior_revision,t.native_task_id)==
+                        (x.task_id,x.revision,x.prior_revision,x.native_task_id) and ("C",kept.relation) in t.allowed),None)
+                    if target is None:return False
+                    # Re-observation is the same retained old target only.
+                    # New request/candidate identity and exact frame are
+                    # independent; original utterance and execution stay.
+                    target=replace(target,alias=kept.target_alias,allowed=frozenset({("C",kept.relation)}))
+                    sel=replace(sel,allowed=allowed,targets=(target,))
+                else:
+                    if sel.targets is not None or (sel.task_id,sel.revision)!=(kept.binding.task_id,kept.binding.revision):return False
+                    sel=replace(sel,allowed=allowed)
             b=Binding(sel.profile_ref,sel.task_id,sel.revision,a.utterance_id,1,a.source_epoch,
                       sel.authority_epoch,a.owner_generation,a.request_id,sel.provider_name,a.deadline_ns,
                       a.text,source=a.source,project_ref=sel.project_ref,dsh_session_ref=sel.dsh_session_ref)
@@ -333,10 +358,20 @@ class HostFirstIngress:
                     prior_c=asdict(prior) if type(prior) is NativeCTaskRef and any(
                         r=="C" and rel in ("continue","revise") for r,rel in sel.allowed) else None,
                     target_signature=getattr(scope,"target_signature",None))
-            header=reserve_message(b,sel.context,request_seq=a.request_seq,clock_ref=self.clock_ref,
-                                   context_allowed=sel.context_allowed,want_frame=sel.want_frame,direct=direct)
+            tx=None
+            if sel.targets is not None:
+                from computer_engine.runtime.multi_target_route import TargetSet
+                from computer_engine.runtime.multi_target_wire import reserve_message as reserve_v2,HostTargetTransaction
+                if direct is None or not sel.context_allowed or sel.context:return False
+                envelope=TargetSet(b,sel.targets)
+                if sel.allowed!={("A",None)}|{pair for target in envelope.targets for pair in target.allowed}:return False
+                header=reserve_v2(envelope,request_seq=a.request_seq,clock_ref=self.clock_ref,direct=direct)
+                tx=HostTargetTransaction(envelope,header)
+            else:
+                header=reserve_message(b,sel.context,request_seq=a.request_seq,clock_ref=self.clock_ref,
+                                       context_allowed=sel.context_allowed,want_frame=sel.want_frame,direct=direct)
             if not self._ticket_current_locked(ticket):return False
-            turn=_Turn(ticket,header,queued=bool(self._turns))
+            turn=_Turn(ticket,header,target_tx=tx,queued=bool(self._turns))
             self._turns[b.request_id]=turn
             try:self.loop.call_soon_threadsafe(self._start,turn)
             except RuntimeError:
@@ -435,9 +470,12 @@ class HostFirstIngress:
         if type(event) is dict and event.get("type")=="first_provider":
             return True if self._provider_relay is None else self._provider_relay.on_event(generation,event)
         if type(event) is not dict or event.get("type")!="first_decision":return False
-        if generation!=self.generation or set(event)!={"type","data"} or not valid_reply_wire(event["data"]):
-            return True
+        if generation!=self.generation or set(event)!={"type","data"} or type(event["data"]) is not dict:return True
         r=dict(event["data"])
+        if type(r.get("v")) is int and r["v"]==2:
+            from computer_engine.runtime.multi_target_wire import valid_reply_wire as validate
+        else:validate=valid_reply_wire
+        if not validate(r):return True
         if r["op"]=="computer_state":
             with self.host.lock:
                 if self._report_c_state is None:return True
@@ -448,7 +486,9 @@ class HostFirstIngress:
                 # never allow a progress receipt to create a claimed target.
                 if (t is not None and t is self._active_turn and t.accepted
                         and t.reserved is not None and r["nonce"]==t.reserved["nonce"]
-                        and r["header_hash"]==digest(t.header) and len(t.c_states)<2):
+                        and r["header_hash"]==digest(t.header) and r["v"]==t.header["v"]
+                        and r.get("target_set_hash")==t.header.get("target_set_hash")
+                        and len(t.c_states)<2):
                     t.c_states.append(r)
             return True
         if r["op"]=="reobserve":
@@ -456,12 +496,18 @@ class HostFirstIngress:
                 kept=self._kept_c.get(r["request_id"])
                 if (kept is None or r["nonce"]!=kept.nonce or r["header_hash"]!=kept.header_hash
                         or r["retained_final"]!=kept.token or kept.observation is not None):return True
+                if kept.execution_ref is None:
+                    if r.get("v")!=1:return True
+                elif (r.get("v")!=2 or (r.get("target_set_hash"),r.get("receipt_hash"),r.get("target_alias"),r.get("execution_ref"))!=
+                        (kept.target_set_hash,kept.receipt_hash,kept.target_alias,asdict(kept.execution_ref))):return True
                 kept.observation=r["status"]
                 if kept.confirmed:self.loop.call_soon_threadsafe(self._observe_kept,kept)
             return True
         with self.host.lock:
             t=self._turns.get(r["request_id"])
-            if t is None or t is not self._active_turn or r["header_hash"]!=digest(t.header) or (
+            if (t is None or t is not self._active_turn or r["v"]!=t.header["v"]
+                    or r.get("target_set_hash")!=t.header.get("target_set_hash")
+                    or r["header_hash"]!=digest(t.header) or
                     t.reserved is not None and r.get("nonce")!=t.reserved["nonce"]):
                 return True
         try:self.loop.call_soon_threadsafe(self._deliver,t,r)
@@ -496,7 +542,10 @@ class HostFirstIngress:
         with self.host.lock:
             if t.reserved is None or t.cancel_sent:return
             t.cancel_sent=True
-            message=cancel_message(t.header,t.reserved)
+            if t.target_tx is not None:
+                from computer_engine.runtime.multi_target_wire import cancel_message as cancel_v2
+                t.target_tx.retire();message=cancel_v2(t.header,t.reserved)
+            else:message=cancel_message(t.header,t.reserved)
         try:await self.pipe.send(EVENT,message)
         except Exception:pass  # local veto survives missing receipt; no retry
 
@@ -524,6 +573,22 @@ class HostFirstIngress:
         k.expiry=self.loop.call_later(max(0.,(k.deadline-self._now())/1e9),self._drop_kept,k,"computer_update_expired")
         return k
 
+    def _retain_c_multi(self,t,receipt,envelope,target):
+        from computer_engine.runtime.multi_target_wire import execution_ref
+        prior=t.ticket.selection.target.c_prior;b=t.ticket.binding;x=execution_ref(envelope,target.alias)
+        if (len(self._kept_c)>=MAX_ACTIVE or self._now()>=b.deadline_ns or t.veto.is_set()
+                or envelope is not t.target_tx.envelope or target.alias in t.target_veto
+                or prior is None or t.header["direct_grant"].get("prior_c")!=asdict(prior)
+                or (x.task_id,x.prior_revision,x.native_task_id)!=(prior.task_id,prior.revision,prior.native_task_id)
+                or x.revision!=prior.revision+1):return None
+        k=_KeptC(b.request_id,t.reserved["nonce"],digest(t.header),secrets.token_hex(32),t.ticket.profile,
+            t.ticket.project,t.ticket.scope,prior,b,t.ticket.input.source_generation,t.ticket.input.ordinal,
+            receipt["relation"],b.deadline_ns,execution_ref=x,target_alias=target.alias,
+            target_set_hash=envelope.target_set_hash,receipt_hash=digest(receipt))
+        self._kept_c[k.request_id]=k
+        k.expiry=self.loop.call_later(max(0.,(k.deadline-self._now())/1e9),self._drop_kept,k,"computer_update_expired")
+        return k
+
     def _observe_kept(self,k):
         with self.host.lock:
             if self._kept_c.get(k.request_id) is not k or not k.confirmed or k.observation is None:return
@@ -544,7 +609,7 @@ class HostFirstIngress:
         with self.host.lock:
             matches={k.prior for k in self._kept_c.values() if k.confirmed
                 and self.host.assistant is k.profile and self.host.dsh_project==k.project
-                and k.binding.task_id==task_id and k.binding.revision==revision}
+                and (k.execution_ref or k.binding).task_id==task_id and (k.execution_ref or k.binding).revision==revision}
             return next(iter(matches)) if len(matches)==1 else None
 
     def stop(self,task_id,revision,*,c_prior=None):
@@ -552,12 +617,25 @@ class HostFirstIngress:
         with self.host.lock:
             cancelled=False
             for k in tuple(self._kept_c.values()):
-                if task_id==k.binding.task_id and revision in (k.prior.revision,k.binding.revision):
+                ref=k.execution_ref or k.binding
+                if task_id==ref.task_id and revision in (k.prior.revision,ref.revision):
                     cancelled=self._drop_kept(k,"computer_update_stopped") or cancelled
             matches=[]
             for t in self._turns.values():
                 b=t.ticket.binding;p=t.ticket.selection.target
                 exact=(b.task_id,b.revision)==(task_id,revision)
+                if t.target_tx is not None:
+                    # Stopping a pre-bound *old* target must not cancel an
+                    # unclassified A or unrelated D. Veto that target now;
+                    # cancel only the exact already selected execution.
+                    selected=t.accepted_alias
+                    target=next((x for x in t.target_tx.envelope.targets if x.task_id==task_id
+                                 and revision in (x.revision,x.prior_revision)),None)
+                    if target is not None:
+                        t.target_veto.add(target.alias);cancelled=True
+                        if selected==target.alias or target.alias=="new" and exact and not t.accepted:matches.append(t)
+                    elif exact and not t.accepted:matches.append(t)
+                    continue
                 if c_prior is None:
                     if exact:matches.append(t)
                     continue
@@ -596,7 +674,7 @@ class HostFirstIngress:
             t.reserved=a
             self._mark(t,"reserved")
             if t.veto.is_set() or not self._live(t):raise RuntimeError("retired")
-            request=request_message(t.header,a,b.final_text,sel.context)
+            request=t.target_tx.request(a) if t.target_tx is not None else request_message(t.header,a,b.final_text,sel.context)
             t.request_sent=True
             self._mark(t,"requestWriteStart")
             await self._send(t,request)
@@ -630,6 +708,9 @@ class HostFirstIngress:
             self._mark(t,"terminal"+route)
             if hint is not None and hint!=route or provisional and (route!="A" or provisional!=r["answer"]):
                 raise RuntimeError("different final stream")
+            if t.target_tx is not None:
+                final=await self._complete_multi(t,a,r)
+                return
             if ((route,rel) not in sel.allowed or route=="D" and
                     (self._dsh is None or rel!="new" and b.dsh_session_ref is None)):
                 self._mark(t,"rejected")
@@ -686,6 +767,7 @@ class HostFirstIngress:
                     if not native_ref.matches(b,native_ref.native_task_id):raise RuntimeError("wrong exact native task")
                 with self.host.lock:
                     self._mark(t,"scheduledC")
+                    self._mark(t,"claimedC");self._mark(t,"scheduledC")
                     self._status(t,"computer_scheduled",native_ref,after_claim=True)
                     if self._report_c_state is not None:
                         for state in t.c_states:self._report_c_state(state)
@@ -725,6 +807,80 @@ class HostFirstIngress:
                             if not (final and t.deferred and kept.confirmed):self._drop_kept(kept)
                             elif kept.observation is not None:self.loop.call_soon(self._observe_kept,kept)
                         self._advance_locked()
+
+    async def _complete_multi(self,t,reserved,receipt):
+        """Use same first lane and real Host authority; no second brain."""
+        from computer_engine.runtime.multi_target_wire import VerifiedTargetReceipt
+        from computer_engine.runtime.c_scheduler import NativeCTaskRef
+        tx=t.target_tx;tkt=t.ticket;route=receipt["route"];rel=receipt.get("relation")
+        kept=None
+        def target_admissible(env,target,r,relation):
+            return (env is tx.envelope and r==route and relation==rel and self._task_live(t)
+                    and (target is None if r=="A" else target is not None and target is env.target(receipt.get("target_alias"))
+                         and target.alias not in t.target_veto))
+        try:
+            with self.host.lock:
+                if (not self._live(t) or (route,rel) not in tkt.selection.allowed
+                        or route=="D" and self._dsh_target is None):return False
+                def authorize(env,target,r,relation):
+                    return target_admissible(env,target,r,relation) and self._authorize(tkt,receipt,reserved) is True
+                def retain(env,target,r,relation):
+                    nonlocal kept
+                    kept=self._retain_c_multi(t,receipt,env,target)
+                    return kept.token if kept is not None else None
+                message=tx.accept(receipt,now_ns=self._now(),current=authorize,retain=retain)
+                if message is None:
+                    self._mark(t,"rejected")
+                    self._status(t,"route_not_authorized");return False
+                t.accepted=True;t.accepted_alias=receipt.get("target_alias")
+            await self._send(t,message)
+            reply=await self._next(t)
+            with self.host.lock:
+                fact=tx.claim(reply,now_ns=self._now(),current=target_admissible)
+                if type(fact) is not VerifiedTargetReceipt or fact.route!=route:
+                    raise RuntimeError("unconfirmed exact v2 claim")
+                t.target_claim=fact
+                if route=="A":
+                    self._mark(t,"claimedA")
+                    if not self._task_live(t) or self._answer(tkt,fact.answer,fact.disposition) is not True:
+                        raise RuntimeError("answer withheld")
+                    self._mark(t,"publishedA")
+                    return True
+                if fact.execution is None:raise RuntimeError("unconfirmed exact selected execution")
+                self._status(t,"target_claimed",fact,after_claim=True) # projection only; never changes Binding
+                if route=="C":
+                    if fact.deferred:
+                        if (kept is None or self._kept_c.get(kept.request_id) is not kept
+                                or fact.retained_final!=kept.token or fact.execution!=kept.execution_ref):
+                            raise RuntimeError("unconfirmed exact retained C")
+                        kept.confirmed=True;t.deferred=True
+                        self._mark(t,"deferredC")
+                        self._status(t,"computer_deferred",after_claim=True)
+                        return True
+                    native_ref=NativeCTaskRef(**dict(fact.native_ref))
+                    if not native_ref.matches(fact.execution,native_ref.native_task_id):
+                        raise RuntimeError("wrong exact native execution")
+                    self._mark(t,"claimedC");self._mark(t,"scheduledC")
+                    self._status(t,"computer_scheduled",native_ref,after_claim=True)
+                    if self._report_c_state is not None:
+                        for state in t.c_states:self._report_c_state(state)
+                    t.c_states.clear()
+                    return True
+            # Actual professional executor consumes exact selected target,
+            # with durable CAS on original delegation ledger. No v1 slot,
+            # no Session ref from base candidate, and no automatic retry.
+            self._mark(t,"claimedD")
+            result=await self._dsh_target(tkt,fact,lambda:self._task_live(t))
+            if type(result) is not DshDispatchReceipt:raise RuntimeError("unconfirmed official receipt")
+            self._mark(t,{"submitted":"submittedD","unknown":"unknownD","not_admitted":"deniedD"}[result.status])
+            self._status(t,"dsh_"+result.status,result.session_ref,
+                         allow_retired=result.status=="unknown",after_claim=True)
+            return True
+        finally:
+            if kept is not None:
+                with self.host.lock:
+                    if not t.deferred or not kept.confirmed:self._drop_kept(kept)
+                    elif kept.observation is not None:self.loop.call_soon(self._observe_kept,kept)
 
     async def close(self):
         if self._provider_relay is not None:self._provider_relay.close()
@@ -777,7 +933,12 @@ class HostFirstProjection:
         with self.host.lock:
             if not self._scope_current(ticket):return
             item=self._entry(ticket)
-            if status=="answer_delta":
+            if status=="target_claimed":
+                from computer_engine.runtime.multi_target_wire import VerifiedTargetReceipt
+                if (type(value) is not VerifiedTargetReceipt or value.request_binding is not ticket.binding
+                        or value.execution is None or value.route not in ("C","D")):return
+                item.update(taskId=value.execution.task_id,revision=value.execution.revision,route=value.route)
+            elif status=="answer_delta":
                 candidate=item["text"]+value
                 text_hash(candidate)
                 item["text"]=candidate;item["status"]="provisional"
@@ -801,6 +962,7 @@ class HostFirstProjection:
             # unrelated foreground task/reply is visible. Otherwise retain
             # the per-request view and leave that task's Stop/status intact.
             if (h.task is None and h._local_reply is None and not h._task_matches(h._dsh_task)
+                    and not bool(getattr(h.assistant,"_dsh_live_creators",{}))
                     and h.phase not in ("acting","awaiting_approval","stopping","thinking")):
                 h.phase,h.detail="done",answer
                 h._reply_source=("local_clarification" if disposition=="clarify" else "local_chat")

@@ -44,7 +44,7 @@ class NativeFirstApplicationTests(unittest.IsolatedAsyncioTestCase):
         await self.writer.items.get();self.feed({"type":"ready","session":"fixture-original-owner"});await self.pipe.poll()
         self.authorized=[];self.finished=[];self.requests=[];self.scopes={};self.model_results={}
         self.hints=[];self.dsh_calls=[];self.closed=[];self.dsh_mode="submitted"
-        self.stall=set();self.held={};self.defer_once=set();self.reobserve={}
+        self.stall=set();self.held={};self.defer_once=set();self.reobserve={};self.v2_target_ids={};self.v2_reserves={};self.v2_receipts={}
         async def close_owner():
             self.closed.append(True);return True
         self.app=NativeFirstApplication(self.host,self.link,pipe=self.pipe,loop=asyncio.get_running_loop(),
@@ -84,6 +84,7 @@ class NativeFirstApplicationTests(unittest.IsolatedAsyncioTestCase):
         # private profile and same original task/delegation row.
         self.assertTrue(current())
         t=self.host._dsh_task
+        if t is None and self.cap.multi_target:t=delegation.native_owned(self.host.assistant,self.host.dsh_project,scope["taskId"])
         self.assertTrue(delegation.current(self.host.assistant,t))
         self.assertEqual((t.task_id,t.revision),(scope["taskId"],scope["revision"]))
         with sqlite3.connect(self.host.assistant.path) as db:
@@ -116,6 +117,8 @@ class NativeFirstApplicationTests(unittest.IsolatedAsyncioTestCase):
             if e["type"]!="first_decision":
                 self.hints.append(e);continue
             d=e["request"];rid=d["request_id"];op=d["op"]
+            if d.get("v")==2:
+                self.run_v2_peer(d);continue
             if op=="reserve":
                 self.assertTrue(self.app.ingress.authoritative_reservation(d))
                 self.scopes[rid]=d
@@ -161,12 +164,121 @@ class NativeFirstApplicationTests(unittest.IsolatedAsyncioTestCase):
                 self.reply(ack)
             if op=="cancel":self.reply(dict(base,op="retired",local_only=True))
 
+    def run_v2_peer(self,d):
+        # Deliberately synthetic already-authenticated peer/proposal for
+        # actual Host/SQLite test. Actual strict provider tested separately.
+        from computer_engine.runtime import multi_target_wire as w
+        from dataclasses import asdict
+        rid=d["request_id"];op=d["op"]
+        if op=="reserve":
+            self.assertTrue(self.app.ingress.authoritative_reservation(d));self.scopes[rid]=d
+            reserved=w.owner_reserved(d,nonce="f"*64,frame_hash="e"*64 if d["want_frame"] else None,max_tokens=512)
+            self.v2_reserves[rid]=reserved;self.reply(reserved);return
+        h=self.scopes[rid];a=self.v2_reserves[rid]
+        if op=="request":
+            text=d["text"];route,rel=self.model_results[text];self.requests.append((d,h))
+            self.assertEqual(d["target_set_hash"],h["target_set_hash"])
+            self.reply(w.owner_reply(h,a,"submitted",local_only=True))
+            attrs=dict(status="completed",model_terminal=True,route=route)
+            if route=="A":
+                self.reply(w.owner_reply(h,a,"provisional",route="A"))
+                self.reply(w.owner_reply(h,a,"provisional",delta="完整虚构答复"))
+                attrs.update(disposition="ready",answer="完整虚构答复")
+            else:
+                task=self.v2_target_ids.get(text)
+                target=next((t for t in h["targets"] if t["task_id"]==task),None) if task is not None else next(
+                    (t for t in h["targets"] if t["alias"]=="new"),None)
+                self.assertIsNotNone(target)
+                attrs.update(relation=rel,goal=text,target_alias=target["alias"])
+                if route=="C":attrs["proposal_hash"]="c"*64
+            receipt=w.owner_reply(h,a,"receipt",**attrs);self.v2_receipts[rid]=receipt
+            if text in self.stall:self.held[text]=receipt
+            else:self.reply(receipt)
+            return
+        if op=="accept":
+            ticket,receipt,_,prior,_=self.authorized[-1]
+            self.assertEqual(ticket.binding.request_id,rid)
+            self.assertEqual(w.accept_message(h,a,receipt,retained_final=d["direct_accept"].get("retained_final")),d)
+            route=receipt["route"]
+            if route=="A":self.reply(w.owner_reply(h,a,"claimed",route="A",local_only=True,
+                 dsh_session_ref=None,receipt_hash=d["receipt_hash"]));return
+            selected=w.execution_ref(self.app.ingress._turns[rid].target_tx.envelope,receipt["target_alias"])
+            kwargs=dict(route=route,local_only=True,receipt_hash=d["receipt_hash"],
+                        target_alias=receipt["target_alias"],execution_ref=asdict(selected))
+            if ticket.binding.final_text in self.defer_once:
+                self.defer_once.remove(ticket.binding.final_text);k=self.app.ingress._kept_c[rid]
+                self.assertEqual(ticket.binding.final_text,k.binding.final_text)
+                self.assertEqual(k.token,d["direct_accept"]["retained_final"])
+                self.reobserve[ticket.binding.final_text]=w.owner_reply(h,a,"reobserve",route="C",
+                    target_alias=receipt["target_alias"],execution_ref=asdict(selected),receipt_hash=d["receipt_hash"],
+                    retained_final=k.token,status="ready",frame_hash="d"*64)
+                self.reply(w.owner_reply(h,a,"deferred",**kwargs));return
+            kwargs["dsh_session_ref"]=selected.dsh_session_ref
+            if route=="C":
+                kwargs["native_ref"]=asdict(NativeCTaskRef.from_binding(selected,prior.native_task_id if prior else 11))
+                kwargs["native_ref"]["phase"]="scheduled"
+            self.reply(w.owner_reply(h,a,"claimed",**kwargs));return
+        if op=="cancel":self.reply(w.owner_reply(h,a,"retired",local_only=True))
+
     async def submit(self,text,route="A",rel=None):
         n=len(self.finished);self.model_results[text]=(route,rel)
         self.assertTrue(self.host.native_first_text(self.owner,text,1))
         async with asyncio.timeout(1.5):
             while len(self.finished)==n:await asyncio.sleep(.001)
         return self.finished[-1]
+
+    async def test_v2_actual_two_independent_D_same_session_and_unclassified_A_stop(self):
+        self.cap=replace(self.cap,multi_target=True,context_allowed=True)
+        self.assertEqual((await self.submit("第一个专业任务","D","new"))[1],"claimed")
+        p1=self.app.dsh.native_priors()[0]
+        self.assertEqual((await self.submit("第二个独立专业任务","D","new"))[1],"claimed")
+        ps=self.app.dsh.native_priors();self.assertEqual(len(ps),2)
+        p2=next(p for p in ps if p.task.task_id!=p1.task.task_id)
+        self.assertNotEqual(p1.session_ref,p2.session_ref);self.assertIsNone(self.host._dsh_task)
+        self.v2_target_ids["继续第一个"]=p1.task.task_id
+        self.assertEqual((await self.submit("继续第一个","D","continue"))[1],"claimed")
+        now=self.app.dsh.prior_task(p1.task.task_id)
+        self.assertEqual((now.session_ref,now.task.revision,now.task.goal),(p1.session_ref,2,p1.task.goal))
+        self.assertEqual(self.app.dsh.prior_task(p2.task.task_id),p2)
+        self.assertEqual(len(self.dsh_calls),3)
+        # A unclassified while user Stops another previously owned D.
+        text="普通问题";self.model_results[text]=("A",None);self.stall.add(text);n=len(self.finished)
+        self.assertTrue(self.host.native_first_text(self.owner,text,1))
+        async with asyncio.timeout(1):
+            while text not in self.held:await asyncio.sleep(.001)
+        self.assertFalse(self.host.native_first_stop(self.owner,p2.task.task_id,p2.task.revision)) # local veto, remote unknown
+        self.reply(self.held[text])
+        async with asyncio.timeout(1):
+            while len(self.finished)==n:await asyncio.sleep(.001)
+        self.assertEqual(self.finished[-1][1],"claimed");self.assertTrue(any(r.get("status")=="answer" for r in self.app.view()["records"]))
+        self.assertEqual(len(self.dsh_calls),3);self.assertEqual(self.app.dsh.prior_task(p1.task.task_id),now)
+        self.assertTrue(all(h["v"]==2 for _,h in self.requests))
+
+    async def test_v2_retained_C_same_execution_and_independent_D_new_while_waiting(self):
+        self.cap=replace(self.cap,multi_target=True,context_allowed=True)
+        self.assertEqual((await self.submit("初次电脑操作","C","new"))[1],"claimed")
+        prior=self.app.native_c_prior();self.assertIsNotNone(prior)
+        change="改口继续";self.v2_target_ids[change]=prior.task_id;self.defer_once.add(change)
+        self.assertEqual((await self.submit(change,"C","revise"))[1],"deferred")
+        self.assertEqual((await self.submit("独立专业任务","D","new"))[1],"claimed")
+        self.assertEqual(len(self.app.dsh.native_priors()),1)
+        self.assertEqual((await self.submit("普通回复"))[1],"claimed")
+        rec=self.reobserve[change];n=len(self.finished)
+        self.reply(dict(rec,target_set_hash="0"*64));await asyncio.sleep(.01)
+        self.assertEqual(len(self.finished),n)
+        self.reply(rec);self.reply(rec)
+        async with asyncio.timeout(1):
+            while len(self.finished)==n:await asyncio.sleep(.001)
+        self.assertEqual(self.finished[-1][1],"claimed")
+        old,new=[t[0] for t in self.authorized if t[0].binding.final_text==change]
+        self.assertNotEqual((old.binding.request_id,old.binding.task_id),(new.binding.request_id,new.binding.task_id))
+        self.assertEqual(old.binding.utterance_id,new.binding.utterance_id)
+        self.assertEqual((new.binding.revision,new.selection.targets[0].task_id,new.selection.targets[0].revision),
+                         (1,prior.task_id,prior.revision+1))
+        self.assertEqual(self.app.native_c_prior().task_id,prior.task_id)
+        self.assertEqual(self.app.native_c_prior().native_task_id,prior.native_task_id)
+        self.assertEqual(self.app.ingress._kept_c,{})
+        self.assertEqual(len(self.dsh_calls),1)
 
     async def test_retained_revise_allows_A_while_waiting_and_reobserves_same_target_once(self):
         await self.submit("first","C","new")
