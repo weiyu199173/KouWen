@@ -6,6 +6,7 @@ on:
       - engineering/dsh/final-vis.patch
       - engineering/dsh/final-vis-followup.py
       - engineering/dsh/linux-caption-quit.patch
+      - engineering/dsh/linux-caption-quit-ci-regressions.patch
       - docs/motion/model.js
       - .github/workflows/dsh-vis-linux.yml
   workflow_dispatch:
@@ -23,6 +24,7 @@ jobs:
       DSH_UPSTREAM: a27af8b2726eccfcbdbffc1c79b5100248bb81bc
       VIS_SHA256: b706c4bdf35b741cc4c1401d419ee723e2796ee18428baa9e34bd9e41500c1a6
       CAPTION_SHA256: 6c069d9bd744db0f379ce816c2170a283c1b99961b0395c918e37e4bdb67e12f
+      CAPTION_REGRESSION_SHA256: acdf469f809660f120360bf8a0ebc2f6b0b8a7b41389a508db8f01ba31ba811c
       DSH_DESKTOP_TARGET_PLATFORM: linux
       DSH_DESKTOP_TARGET_ARCH: x64
     steps:
@@ -121,6 +123,29 @@ jobs:
           git diff --cached --check
           git -c user.name='KouWen engineering CI' -c user.email='engineering@example.invalid' commit -m 'Route Linux titlebar close through the existing native quit lifecycle'
           echo "DSH_VIS_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - name: Reconcile official regression fixtures with final brand and close lifecycle
+        working-directory: dsh
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain)"
+          patch="$GITHUB_WORKSPACE/kouwen/engineering/dsh/linux-caption-quit-ci-regressions.patch"
+          printf '%s  %s\n' "$CAPTION_REGRESSION_SHA256" "$patch" | sha256sum -c -
+          git apply --check --index "$patch"
+          git apply --index "$patch"
+          python3 - <<'PY'
+          import subprocess
+          actual = set(subprocess.check_output(['git','diff','--cached','--name-only'],text=True).splitlines())
+          assert actual == {
+              'apps/desktop/tests/main-startup.spec.ts',
+              'apps/desktop/tests/expected/about-panel.json',
+              'apps/desktop/tests/expected/application-menu-en-US.json',
+              'apps/desktop/tests/expected/application-menu-zh-CN.json',
+          }, actual
+          PY
+          git diff --cached --check
+          git -c user.name='KouWen engineering CI' -c user.email='engineering@example.invalid' commit -m 'Verify approved brand labels and actual pending-close race on official fixture'
+          echo "DSH_VIS_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       - name: Prepare official Linux compiler and image-check tools
         run: |
           sudo apt-get update
@@ -169,7 +194,7 @@ jobs:
           cd "$dest"
           sha256sum -- *.AppImage > SHA256SUMS
           sha512sum -- *.AppImage > SHA512SUMS
-          printf 'upstream=%s\nvis_patch_sha256=%s\ncaption_patch_sha256=%s\nlocal_candidate_commit=%s\nproduct=0.4.0-rc.1\nmode=unsigned-local-engineering\n' "$DSH_UPSTREAM" "$VIS_SHA256" "$CAPTION_SHA256" "$DSH_VIS_COMMIT" > BUILD-SOURCE.txt
+          printf 'upstream=%s\nvis_patch_sha256=%s\ncaption_patch_sha256=%s\ncaption_regression_patch_sha256=%s\nlocal_candidate_commit=%s\nproduct=0.4.0-rc.1\nmode=unsigned-local-engineering\n' "$DSH_UPSTREAM" "$VIS_SHA256" "$CAPTION_SHA256" "$CAPTION_REGRESSION_SHA256" "$DSH_VIS_COMMIT" > BUILD-SOURCE.txt
       - name: Upload unsigned engineering artifact (no release)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
