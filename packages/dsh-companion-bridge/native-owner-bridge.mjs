@@ -1,0 +1,230 @@
+// MIT. Native typed owner transactions over the existing paired bridge.sock.
+// The ASR activation socket and old one-shot v2 task channel remain separate.
+// Only the original explicitly paired native mode may register this lane.
+import {createHash,createHmac,timingSafeEqual} from 'node:crypto'
+import {openSync,closeSync,readSync,fstatSync,constants} from 'node:fs'
+import {createConnection} from 'node:net'
+import {once} from 'node:events'
+import {exact,PROVIDER,MODEL} from './contract.mjs'
+import {createOfficialFirstProvider,FIRST_ENDPOINT} from './first-provider.mjs'
+import {createOfficialDshExecutor,loadOfficialDshServices} from './official-dsh-executor.mjs'
+
+const FIELDS=['kind','nonce','expiresAtMs','requestId','op','payloadHash']
+const OPS=['status','describe-d','first','d']
+const MAX=131072
+const deny=()=>Error('KOUWEN_NATIVE_OWNER_DENIED')
+const sha=s=>createHash('sha256').update(s).digest('hex')
+const hex=(v,n)=>typeof v==='string'&&v.length===n&&/^[0-9a-f]+$/.test(v)
+const req=v=>typeof v==='string'&&/^[0-9a-f]{24,64}$/.test(v)
+const token=v=>typeof v==='string'&&v.length>0&&Buffer.byteLength(v)<=512&&!/[\p{Cc}\p{Cf}\p{Cs}\s]/u.test(v)
+const uint=(v,n=0)=>Number.isSafeInteger(v)&&v>=n
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
+const raw=v=>v?.[Symbol.for('cordis.original')]??v
+function mac(secret,values){
+  if(!hex(secret,64))throw deny()
+  return createHmac('sha256',Buffer.from(secret,'hex')).update(JSON.stringify(values)).digest('hex')
+}
+const equal=(a,b)=>hex(a,64)&&hex(b,64)&&timingSafeEqual(Buffer.from(a,'hex'),Buffer.from(b,'hex'))
+export function signOwnerGrant(secret,g){return mac(secret,['kouwen-owner-grant-v3',...FIELDS.map(k=>g[k])])}
+export function checkedOwnerGrant(raw,secret,now=Date.now()){
+  if(!exact(raw,[...FIELDS,'mac'])||raw.kind!=='owner-v3'||!hex(secret,64)||
+     !hex(raw.nonce,64)||!req(raw.requestId)||!OPS.includes(raw.op)||!hex(raw.payloadHash,64)||
+     !uint(raw.expiresAtMs)||!Number.isFinite(now)||raw.expiresAtMs<=now||raw.expiresAtMs-now>90000||
+     !equal(raw.mac,signOwnerGrant(secret,raw)))return null
+  return Object.freeze(Object.fromEntries(FIELDS.map(k=>[k,raw[k]])))
+}
+export function readOwnerGrant(path,secret){
+  let fd
+  try{
+    fd=openSync(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
+    const s=fstatSync(fd)
+    if(!s.isFile()||s.uid!==process.getuid()||s.nlink!==1||(s.mode&0o777)!==0o600||s.size<=0||s.size>2048)return null
+    const b=Buffer.alloc(2049),n=readSync(fd,b,0,b.length,0)
+    if(n!==s.size||n>2048)return null
+    const t=b.subarray(0,n).toString('utf8'),g=JSON.parse(t)
+    return JSON.stringify(g)===t?checkedOwnerGrant(g,secret):null
+  }catch{return null}finally{if(fd!==undefined)closeSync(fd)}
+}
+export function ownerReady(secret,g){
+  return {kind:'owner-ready',protocol:'kouwen-native-owner-v3',nonce:g.nonce,requestId:g.requestId,op:g.op,
+    proof:mac(secret,['kouwen-owner-ready-v3',g.nonce,g.requestId,g.op,g.payloadHash])}
+}
+export function ownerPayload(secret,g,value){
+  if(!exact(value,['payload','proof'])||!value.payload||typeof value.payload!=='object'||
+     Array.isArray(value.payload)||sha(JSON.stringify(value.payload))!==g.payloadHash||
+     !equal(value.proof,mac(secret,['kouwen-owner-admit-v3',g.nonce,g.requestId,g.op,g.payloadHash])))return null
+  return value.payload
+}
+export function ownerReply(secret,g,seq,kind,data){
+  return {nonce:g.nonce,requestId:g.requestId,op:g.op,seq,kind,data,
+    proof:mac(secret,['kouwen-owner-reply-v3',g.nonce,g.requestId,g.op,seq,kind,sha(JSON.stringify(data))])}
+}
+function readOne(socket,signal){
+  return new Promise((resolve,reject)=>{
+    let buffer=Buffer.alloc(0)
+    const clean=()=>{socket.off('data',onData);socket.off('close',fail);signal.removeEventListener('abort',fail)}
+    const fail=()=>{clean();reject(deny())}
+    const onData=chunk=>{
+      if(buffer.length+chunk.length>MAX)return fail()
+      buffer=Buffer.concat([buffer,chunk])
+      const i=buffer.indexOf(10)
+      if(i<0)return
+      if(i!==buffer.length-1)return fail()
+      clean()
+      try{
+        const t=buffer.subarray(0,i).toString('utf8'),x=JSON.parse(t)
+        if(JSON.stringify(x)!==t)throw deny()
+        resolve(x)
+      }catch{reject(deny())}
+    }
+    socket.on('data',onData);socket.once('close',fail);signal.addEventListener('abort',fail,{once:true})
+    if(signal.aborted)fail()
+  })
+}
+const BIND=['v','op','profile_ref','task_id','revision','utterance_id','utterance_revision',
+  'source_epoch','authority_epoch','owner_generation','request_id','provider_name','deadline_ns',
+  'source','project_ref','dsh_session_ref','text_hash','context_hash','context_allowed',
+  'want_frame','clock_ref','request_seq']
+export function firstPayload(p,g){
+  if(!exact(p,['binding','ownerProviderName','configuration','maxTokens','system','text'])||!exact(p.binding,BIND)||
+     !hex(p.configuration,64)||!uint(p.maxTokens,1)||p.maxTokens>16384||
+     typeof p.system!=='string'||typeof p.text!=='string'||
+     Buffer.byteLength(p.system)>32768||Buffer.byteLength(p.text)>16384)return false
+  const b=p.binding
+  if(b.v!==1||b.op!=='reserve'||b.request_id!==g.requestId||!token(b.provider_name)||p.ownerProviderName!==b.provider_name||
+     b.want_frame!==false||!['voice','text'].includes(b.source)||
+     ![b.profile_ref,b.task_id,b.utterance_id,b.clock_ref].every(token)||
+     ![b.project_ref,b.dsh_session_ref].every(v=>v===null||token(v))||
+     ![b.utterance_revision,b.source_epoch,b.authority_epoch,b.owner_generation].every(v=>uint(v))||
+     !uint(b.request_seq,1)||!uint(b.revision,1)||!uint(b.deadline_ns,1)||
+     typeof b.context_allowed!=='boolean'||!hex(b.text_hash,64)||!hex(b.context_hash,64))return false
+  try{
+    const v=JSON.parse(p.text)
+    if(!exact(v,['utterance'])&&!exact(v,['utterance','authorized_context']))return false
+    const context=v.authorized_context??''
+    return typeof v.utterance==='string'&&v.utterance.trim().length>0&&sha(v.utterance)===b.text_hash&&
+      typeof context==='string'&&Buffer.byteLength(context)<=4096&&sha(context)===b.context_hash&&
+      (b.context_allowed||!context)&&JSON.stringify(v)===p.text
+  }catch{return false}
+}
+const DESC=['workspaceId','workspacePath','agentPreset','provider','model','reasoningEffort']
+async function describeD(ctx,selection,signal,first){
+  if(!exact(selection,DESC)||![selection.workspaceId,selection.agentPreset,selection.model].every(token)||
+     selection.agentPreset==='kouwen-native-text'||selection.provider!==PROVIDER||
+     !(selection.reasoningEffort===null||token(selection.reasoningEffort))||
+     typeof selection.workspacePath!=='string'||!selection.workspacePath.startsWith('/')||
+     Buffer.byteLength(selection.workspacePath)>4096)return null
+  try{
+    const s=loadOfficialDshServices(ctx),selected=ctx.get('agentDefaultModel'),auth=ctx.get('deepseekAuth')
+    const receiver=await first?.describe(signal)
+    if(!receiver||receiver.provider!==selection.provider||receiver.model!==selection.model||
+       receiver.reasoningEffort!==selection.reasoningEffort)return null
+    const w=s.workspaces.get(selection.workspaceId)
+    const current=()=>{
+      const m=selected.currentSelection()
+      return !signal.aborted&&s.current()&&raw(s.workspaces.get(selection.workspaceId))===raw(w)&&
+        w?.id===selection.workspaceId&&w.path===selection.workspacePath&&
+        m?.provider===selection.provider&&m.model===selection.model&&
+        (m.reasoningEffort??null)===selection.reasoningEffort&&auth.routeKind(PROVIDER)==='api-key'
+    }
+    if(!current())return null
+    const preset=await s.presets.resolve(selection.agentPreset)
+    if(!current()||preset?.id!==selection.agentPreset||preset.broken!==undefined)return null
+    // This verifies registered scope and chosen route metadata, not a grant.
+    return {...selection,configuration:receiver.configuration}
+  }catch{return null}
+}
+
+export function createNativeOwnerLane(ctx,fence,{secret,consume,wake}){
+  let first=null,dsh=null,active=null,closed=false
+  const getFirst=()=>{try{return first??=createOfficialFirstProvider(ctx,fence)}catch{return null}}
+  const dCurrent=scope=>!!active&&active.current()&&active.scope!==null&&same(active.scope,scope)
+  const getDsh=()=>{try{return dsh??=createOfficialDshExecutor(ctx,{current:dCurrent,
+    consume:scope=>{if(!dCurrent(scope)||active.consumed)return false;active.consumed=true;return true}})}catch{return null}}
+  function retire(){
+    active?.controller.abort()
+    first?.close();dsh?.close();first=dsh=null
+  }
+  async function run(g,path,entry){
+    const c=entry.controller,signal=c.signal,deadline=performance.now()+Math.max(0,g.expiresAtMs-Date.now())
+    const current=entry.current=()=>!closed&&active===entry&&!signal.aborted&&
+      Date.now()<g.expiresAtMs&&performance.now()<deadline&&fence.intact()
+    const limit=setTimeout(()=>c.abort(),Math.max(1,g.expiresAtMs-Date.now()))
+    let socket,seq=0,attempted=false
+    async function write(value){
+      if(!current()||!socket||socket.destroyed)throw deny()
+      const bytes=Buffer.from(JSON.stringify(value)+'\n')
+      if(bytes.length>MAX)throw deny()
+      if(!socket.write(bytes))await once(socket,'drain',{signal})
+    }
+    const send=(kind,data)=>write(ownerReply(secret,g,++seq,kind,data))
+    try{
+      if(!current())throw deny()
+      socket=createConnection({path})
+      socket.on('error',()=>c.abort());socket.once('close',()=>c.abort())
+      await once(socket,'connect',{signal})
+      const payload=readOne(socket,signal)
+      // readOne rejects on close while ready write is pending.
+      payload.catch(()=>{})
+      await write(ownerReady(secret,g))
+      const p=ownerPayload(secret,g,await payload)
+      socket.on('data',()=>c.abort())
+      if(!current()||p===null)throw deny()
+      if(g.op==='status'){
+        if(!exact(p,[]))throw deny()
+        const provider=getFirst()
+        const description=provider?await provider.describe(signal):null
+        let dService=false
+        try{dService=loadOfficialDshServices(ctx).current()===true}catch{}
+        await send('status',{first:description,dService})
+      }else if(g.op==='describe-d'){
+        await send('d-description',{descriptor:await describeD(ctx,p,signal,getFirst())})
+      }else if(g.op==='first'){
+        if(!firstPayload(p,g))throw deny()
+        const provider=getFirst(),reservation=provider&&await provider.reserve({configuration:p.configuration,
+          signal,current,wantFrame:false,maxTokens:p.maxTokens})
+        if(!reservation){await send('error',{status:'not_admitted'});return}
+        attempted=true
+        try{
+          for await(const event of reservation.stream({system:p.system,text:p.text,frame:null})){
+            if(event.kind==='delta')await send('delta',{text:event.text})
+            else if(event.kind==='finish'&&event.reason==='stop')await send('finish',{reason:'stop'})
+            else throw deny()
+          }
+        }finally{reservation.cancel()}
+      }else{
+        if(!exact(p,['scope','goal','configuration'])||p.scope?.requestId!==g.requestId||p.scope?.configuration!==p.configuration||
+           !hex(p.configuration,64))throw deny()
+        const selection=Object.fromEntries(DESC.map(k=>[k,p.scope[k]]))
+        const descriptor=await describeD(ctx,selection,signal,getFirst())
+        if(!current()||descriptor?.configuration!==p.configuration){await send('receipt',{status:'not_admitted',session_ref:null,proof:null});return}
+        const executor=getDsh()
+        if(!executor){await send('receipt',{status:'not_admitted',session_ref:null,proof:null});return}
+        // Authenticated Host payload is sent only after its durable exact
+        // D reservation is consumed. Its data hash and admission proof are
+        // bound to this live request; Node consumes that local witness once.
+        entry.scope=p.scope
+        attempted=true
+        await send('receipt',await executor.dispatch(p.scope,p.goal,signal))
+      }
+    }catch{
+      try{await send('error',{status:attempted?'unknown':'not_admitted'})}catch{}
+    }finally{
+      clearTimeout(limit)
+      if(socket&&!socket.destroyed){
+        const done=once(socket,'finish',{signal:AbortSignal.timeout(1000)}).catch(()=>{})
+        socket.end();await done;socket.destroy()
+      }
+      if(active===entry)active=null
+      wake()
+    }
+  }
+  function accept(g,path){
+    if(closed||active!==null||!consume(g))return false
+    const entry={controller:new AbortController(),current:()=>false,scope:null,consumed:false}
+    active=entry
+    void run(g,path,entry)
+    return true
+  }
+  return {accept,busy:()=>active!==null,revoke:retire,close(){closed=true;retire()}}
+}

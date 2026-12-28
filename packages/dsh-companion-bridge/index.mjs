@@ -8,6 +8,7 @@ import {randomUUID} from 'node:crypto'
 import {once} from 'node:events'
 import {signedGrant,readyProof,goal,leaseFor,addLease,live,retire,settle,streamAllowed,actualText,exact,PROVIDER,MODEL,PRESET,REQUEST_GATE_CODES,STREAM_GATE_CODES} from './contract.mjs'
 import {installWireFence} from './wire-fence.mjs'
+import {createNativeOwnerLane,readOwnerGrant} from './native-owner-bridge.mjs'
 import {readSpeechGrant,publishSpeechProviderStatus,readListeningSpeechGrant,publishListeningSpeechStatus,readNativeListeningGrant,publishNativeListeningStatus} from './speech-contract.mjs'
 import {runSpeechChannel,runListeningSpeechChannel,runNativeListeningSpeechChannel,createListeningSpeechLane} from './speech-bridge.mjs'
 import {loadOfficialSpeechServices,transcribeApprovedOfficialSpeech,transcribeOwnedSpeechFixture,describeNativeListeningRecipient} from './speech-provider.mjs'
@@ -165,6 +166,7 @@ export function apply(ctx,config={}){
   const checkRoute=async()=>fence.intact()&&await route()&&fence.intact()
   let stopGrantWake=null,active=null,stopped=false,unknown=false,spent=false,speechSpent=false,speechHash=null,speechServices=null,speechReady=false
   let listeningReady=false,listeningServices=null,nativeRecipient=null,nativeReadiness=null
+  const nativeOwnerLane=nativeListening?createNativeOwnerLane(ctx,fence,{secret,consume:g=>consume(root,g),wake:()=>poll()}):null
   const listeningLane=(listeningPreview||nativeListening)?createListeningSpeechLane({
     consume:g=>consume(root,g),wake:()=>poll(),
     run:async(g,path,controller)=>{
@@ -190,7 +192,7 @@ export function apply(ctx,config={}){
     try{if(privateDir(root))nativeListening?publishNativeListeningStatus(root,secret,null):publishListeningSpeechStatus(root,secret,false)}catch{}
   }
   const revoke=()=>{
-    retireListening()
+    retireListening();nativeOwnerLane?.revoke()
     if(voicePreview&&speechSpent){speechHash=null;unknown=true}
     if(active){retire(active.lease);active.controller.abort()}
   }
@@ -200,6 +202,7 @@ export function apply(ctx,config={}){
   if(voicePreview)ctx.on('loader/partial-dispose',entry=>{
     if(speechServices&&(entry===speechServices.providerEntry||!speechServices.providerCurrent()))revoke()
   },{global:true})
+  if(nativeOwnerLane)ctx.on('loader/partial-dispose',()=>nativeOwnerLane.revoke(),{global:true})
   if(listeningPreview||nativeListening)ctx.on('loader/partial-dispose',entry=>{
     if(listeningServices&&(entry===listeningServices.providerEntry||!listeningServices.providerCurrent()))retireListening()
   },{global:true})
@@ -396,7 +399,18 @@ export function apply(ctx,config={}){
     // New native listening may not fall through the historical fixed-D
     // task grant. The actual independent root must bind a separate trusted
     // execution adapter; the official workbench's manual sessions are untouched.
-    if(nativeListening||unknown||spent||active)return
+    if(nativeListening){
+      // Reuse the original independent task socket and pair. Never route
+      // these transactions through the microphone activation connection
+      // or old one-shot DSH goal. Mute leaves admitted independent work.
+      const path=join(root,'bridge.sock')
+      if(nativeOwnerLane&&!nativeOwnerLane.busy()&&socketOwned(path)){
+        const g=readOwnerGrant(join(root,'grant.json'),secret)
+        if(g)nativeOwnerLane.accept(g,path)
+      }
+      return
+    }
+    if(unknown||spent||active)return
     if(voicePreview&&speechHash===null){
       if(!speechReady||speechSpent)return
       const path=join(root,'speech.sock')
@@ -450,5 +464,5 @@ export function apply(ctx,config={}){
     }
     stopGrantWake=watchGrantPublication(root,poll)
   })
-  ctx.effect(()=>()=>{stopped=true;stopGrantWake?.();revoke();cancelReady?.();fence.dispose()})
+  ctx.effect(()=>()=>{stopped=true;stopGrantWake?.();revoke();nativeOwnerLane?.close();cancelReady?.();fence.dispose()})
 }

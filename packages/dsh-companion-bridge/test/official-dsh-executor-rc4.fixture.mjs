@@ -59,7 +59,7 @@ const make=(n,goal,changes={})=>({relation:'new',profileRef:'fixture-profile',pr
   taskId:'fixture-task',revision:1,authorityEpoch:1,ownerGeneration:1,
   requestId:requestId(n),goalHash:sha(goal),sessionId:sessionId(1),createdAt:null,
   workspaceId:workspace.id,workspacePath:workspace.path,agentPreset:'official-workbench',
-  provider:'deepseek-official',model:'deepseek-flash',reasoningEffort:'off',prior:null,...changes})
+  provider:'deepseek-official',model:'deepseek-flash',reasoningEffort:'off',configuration:'a'.repeat(64),prior:null,...changes})
 const signal=new AbortController().signal
 let first=make(1,'first D')
 let a=await carrier.dispatch(first,'first D',signal)

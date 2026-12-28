@@ -25,13 +25,13 @@ const executors=new WeakSet()
 function checkedScope(value,goal){
   if(!exact(value,['relation','profileRef','projectRef','taskId','revision',
       'authorityEpoch','ownerGeneration','requestId','goalHash','sessionId','createdAt',
-      'workspaceId','workspacePath','agentPreset','provider','model','reasoningEffort','prior'])||
+      'workspaceId','workspacePath','agentPreset','provider','model','reasoningEffort','configuration','prior'])||
      !['new','continue','revise'].includes(value.relation)||
      ![value.profileRef,value.taskId,value.workspaceId,value.agentPreset,value.model].every(token)||
      !(value.projectRef===null||token(value.projectRef))||
      !(value.reasoningEffort===null||token(value.reasoningEffort))||
      !uint(value.revision,1)||!uint(value.authorityEpoch)||!uint(value.ownerGeneration)||
-     !requestId(value.requestId)||!digest(value.goalHash)||!text(goal)||sha(goal)!==value.goalHash||
+     !requestId(value.requestId)||!digest(value.configuration)||!digest(value.goalHash)||!text(goal)||sha(goal)!==value.goalHash||
      !ref(value.sessionId)||typeof value.workspacePath!=='string'||!value.workspacePath.startsWith('/')||
      value.workspacePath.includes('\0')||Buffer.byteLength(value.workspacePath)>4096||
      value.provider!=='deepseek-official'||value.agentPreset==='kouwen-native-text')throw deny()

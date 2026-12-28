@@ -538,3 +538,9 @@ Freefall pinned 9c899c04 和原 Linux prepare_owner_stage 实际 materialize：
 - D 新任务必须在原 delegation 同一 SQLite 事务内预留唯一 task/revision、Session candidate、request/goal/scope hash，真实 owner 消费 CAS 后才可提交原官方任务；继续/改口保留原 Session ID，continue 不改原目标归属；unknown/未消费回执不重复派发。未核实旧 session 时不自动覆盖崩溃留下的 unknown。
 - 当前公开旧 Host 依然只有原单前台 D slot、一个活跃首模型预约，未实现完整多任务 D manager 或忙时第二语段有界接纳/恢复；不能将被拒语段算自然持续对话通过。真实原 paired Node carrier 和原 C owner 的 callback 尚须接入；仍非安装默认 ready。
 - root writable 实际 Host/SQLite/synthetic paired peer 6/6，含原 durable grant、A/麦克风解耦、C next revision、D same task+Session、unknown 与 scope 不支持 inline、capture hint。与既有 Host/native ASR 组合合计27/27；原 delegation/Host 相关回归47/47。未实测外部 DSH Session 或真实设备。
+
+### 第二十七窄片：原配对 bridge.sock 的 native typed first/D 事务
+
+- 原 paired Python OfficialDesktopLink 和原 Node index.mjs native-only 分支复用原 bridge.sock/grant.json；短期 one-use HMAC、payload hash、nonce/sequence、实际 owner peer 核对，D consume 原 Host 精确 scope CAS 在确认同 peer 后才送任务。独立 ASR socket/activation 不受完成、关麦或单请求取消牵连；不引入新 socket/service、Session 伪造或第二 credential client。旧 fixed-D v2 在 native mode 仍不允许。
+- 原官方文本 provider/D Session API 接此 transport，实际首模型 Brain 的 typed provider relay 仍需接完，且 inlineImage:false 明确拒绝有帧；status metadata 并非产品 ready。真实 provider/selection 变化应在原 Host 外的已验证短期 metadata cache 刷新，不在 Host.lock 内做 socket 请求。
+- Node suite21/21，D fixture PASS；Python 原 metadata HMAC/tampered proof/actual scope consume callback 软件2/2。真实本地 Unix 域 socket integration 在云端实测 socket(AF_UNIX,SOCK_STREAM) 返回 EPERM（即使隔离权限尝试亦然），只该真实环境依赖按既有测试规则明确 skip，不降低断言。不能宣称实际跨进程 wire/外部模型/设备已验证。

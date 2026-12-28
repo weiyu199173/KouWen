@@ -109,6 +109,17 @@ class OfficialDesktopLink:
         self._voice_approval=self._voice_owner=None
         self._speech_listener=self._speech_peer=None;self._speech_used=False
         self._voice_receipt=self._voice_task_ticket=None
+        self._native_owner_access=None
+    def native_owner_access(self):
+        # Private trusted transport only. The original Host must still bind
+        # the actual authenticated first owner/provider and durable D claims.
+        # Creating this access object never starts a device/task or opens a socket.
+        from .official_owner_access import OfficialOwnerAccess
+        with self._lock:
+            if not self.listening_native or self.voice_preview or self.is_loopback_fixture or self._cancel.is_set():return None
+            if self._native_owner_access is None:self._native_owner_access=OfficialOwnerAccess(self)
+            return self._native_owner_access
+
     def bind_voice_approval(self,approval,owner):
         from .ordinary_audio_consent import OrdinaryAudioApproval
         with self._lock:
