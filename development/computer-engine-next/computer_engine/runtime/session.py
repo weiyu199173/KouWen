@@ -3,7 +3,7 @@
 The caller uses the existing authenticated native Session, not a second
 screen socket, a duplicate executor, or a fabricated permission.
 """
-import json
+import asyncio,json
 from freefall.server.session import Session,cut_off_open
 from freefall.audio.utterance import clean_transcript,is_stop
 from .targeted import TargetedStopMixin
@@ -12,10 +12,37 @@ from .voice import VoiceRuntime
 class ComputerSession(TargetedStopMixin,Session):
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
+        self._first_ipc=None
         self.voice_input=VoiceRuntime(self,clean_transcript=clean_transcript,is_stop=is_stop,cut_off_open=cut_off_open)
+    def bind_first_ipc(self,lane):
+        """Trusted owner bootstrap only; never an IPC/renderer action."""
+        from .first_decision_ipc import FirstOwnerIPC
+        if (self.owner is not True or self._first_ipc is not None or
+                type(lane) is not FirstOwnerIPC or lane.session is not self):
+            return False
+        self._first_ipc=lane
+        return True
+    async def close(self):
+        lane,self._first_ipc=self._first_ipc,None
+        if lane is None:
+            return await super().close()
+        lane.retire()  # do not wait on model before original native release
+        cleanup=asyncio.create_task(lane.close())
+        try:return await super().close()
+        finally:await cleanup
     async def receive(self,msg):
         if isinstance(msg,bytes):return await super().receive(msg)
         event=json.loads(msg);kind=event['type']
+        if kind=="kouwen.first.v1":
+            from .first_decision_ipc import strict_pairs
+            if self.owner is not True or self._first_ipc is None:
+                raise ValueError("existing authenticated first provider owner required")
+            if len(msg.encode("utf-8"))>131072:
+                raise ValueError("oversize first request")
+            event=json.loads(msg,object_pairs_hook=strict_pairs)
+            reply=await self._first_ipc.receive(event['data'])
+            if reply is not None and not self._first_ipc.publish_ack(reply):return None
+            return reply
         if kind not in ('kouwen.speech.start','kouwen.speech.end','kouwen.speech.transcript','kouwen.speech.cancel'):
             return await super().receive(msg)
         if not self.owner:raise ValueError('owner session required')

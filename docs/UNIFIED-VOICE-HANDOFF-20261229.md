@@ -361,3 +361,27 @@ ASR/LLM/合成语音模型样本/SDK-TLS 条件。包括本轮五项和原旧路
   CI .github/workflows/portable.yml 与 release-usb.yml 仍构建/下载 GGUF/Go。
   第六批待实际替代启动/发布及回退证据后分组清理；不删历史原件、许可证、
   正式视觉源、轻量 VAD 依赖或用户档案，不把 Git tracked 字节减量冒充运行时优化。
+
+## 第十二窄片：现有 authenticated ComputerSession 首决策 IPC
+
+`ComputerSession.bind_first_ipc` / `receive("kouwen.first.v1")` 是可信 existing
+owner 的私有可选接入点；默认未绑定拒绝，保留旧 text/speech/cancel。
+`FirstOwnerIPC` reserve 只送当前任务/版本/权限代次、目标 provider 和
+text/context/frame 摘要等有限元数据，owner 以真实 reservation 回调核准并回 nonce；
+request 回核 exact 内容、授权与短期窗口，同一 provider 不并发重复消费。
+首模型 provisional/terminal receipt 分离，C 只返回 proposal 摘要，
+原动作和 FrameLease 保持在同一个原 owner；accept 复核 exact receipt/current
+authority 与任务，实际 C transfer 成功后才声称本机 claimed；失败/撤销/超时
+隔离本请求，不能重发或 reset 其他任务。A/D 不创建 Brain/Session；
+D 的实际官方 Session 分配仍由唯一叩问 Host 的后续真实委托入口负责。
+不是新 socket 或另一个 runtime，现待原 typed pipe/Host caller 和实际配置的
+official keyless provider reservation 接上，当前软件合成已认证 owner 回调不代表
+生产真实权限。旧 single-shot 官方 D 不用作首决策 fallback。
+
+当前 replay ledger 的保守容量是隔离工程上限，后续正式长期运行使用真实
+Host immutable request/deadline 与过期清理，不得以固定请求次数作为永久授
+权产品限制，也不能驱逐有效防重复记录。原 system permissions 和 Stop 不改。
+
+从 clean 9c899c04 公共上游运行当前 `prepare_engine` 的 `*regression.py` 新全组
+**83/83**（包括新增 9 项 first owner IPC），MockTransport 和软件 scope/owner；
+未真实云、实际 Rust typed pipe 或设备。正式 Host/native scheduler 待接。

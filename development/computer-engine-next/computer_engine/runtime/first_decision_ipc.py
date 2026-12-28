@@ -1,0 +1,427 @@
+"""One first-decision transaction on the original authenticated owner IPC.
+
+The existing native owner/paired Host authenticates the pipe. Nonces and
+hashes below bind a request, not an alternative authentication mechanism.
+No socket, credential access, provider selection, DSH Session, Brain launch
+during routing, image transfer to Host, or input. An absent actual keyless
+provider reservation rejects; this module cannot create one.
+"""
+from __future__ import annotations
+
+import asyncio
+from dataclasses import asdict, dataclass, field
+from hashlib import sha256
+import json
+import re
+import secrets
+
+from freefall.providers.openai_compatible import OpenAICompatibleProvider
+from .first_decision import FirstDecisionAttempt, FirstDecisionResult, CONTEXT_BYTES
+from .frame_contract import FrameIdentity
+from .unified_route import Authority, Binding
+
+EVENT = "kouwen.first.v1"
+MAX_ACTIVE = 8
+MAX_SPENT = 4096
+MAX_TTL_NS = 60_000_000_000
+FIELDS = ("profile_ref","task_id","revision","utterance_id","utterance_revision",
+          "source_epoch","authority_epoch","owner_generation","request_id","provider_name",
+          "deadline_ns","source","project_ref","dsh_session_ref")
+BASE = {"v","op","request_id","nonce","header_hash"}
+
+
+def digest(value):
+    return sha256(json.dumps(value,ensure_ascii=False,allow_nan=False,sort_keys=True,
+                             separators=(",",":")).encode()).hexdigest()
+
+
+def text_hash(value, cap=16384):
+    if type(value) is not str or len(value.encode()) > cap or "\x00" in value:
+        raise ValueError("invalid bounded input")
+    return sha256(value.encode()).hexdigest()
+
+
+def exact(value, fields):
+    return type(value) is dict and set(value) == set(fields)
+
+
+def hex64(value):
+    return type(value) is str and re.fullmatch("[0-9a-f]{64}",value) is not None
+
+
+def strict_pairs(pairs):
+    result={}
+    for k,v in pairs:
+        if k in result:raise ValueError("duplicate first request field")
+        result[k]=v
+    return result
+
+
+def valid_header(value):
+    if (not exact(value,{"v","op",*FIELDS,"text_hash","context_hash","context_allowed","want_frame","clock_ref"})
+            or type(value["v"]) is not int or value["v"]!=1 or value["op"]!="reserve"
+            or type(value["request_id"]) is not str
+            or not re.fullmatch("[0-9a-f]{24,64}",value["request_id"])
+            or not hex64(value["text_hash"]) or not hex64(value["context_hash"])
+            or type(value["context_allowed"]) is not bool or type(value["want_frame"]) is not bool
+            or type(value["clock_ref"]) is not str or not re.fullmatch("[A-Za-z0-9._:-]{1,128}",value["clock_ref"])
+            or not value["context_allowed"] and value["context_hash"]!=text_hash("")):
+        return False
+    try:
+        Binding(**{k:value[k] for k in FIELDS},final_text="validation")
+        return True
+    except (ValueError,TypeError,UnicodeError):
+        return False
+
+
+def reserve_message(binding: Binding, context="", *, clock_ref, context_allowed=False, want_frame=False):
+    """Host sends only identity and digests at reserve. Frame stays owner-side."""
+    if type(binding) is not Binding:
+        raise ValueError("exact Host binding required")
+    r={"v":1,"op":"reserve",**{k:getattr(binding,k) for k in FIELDS},
+       "text_hash":text_hash(binding.final_text),"context_hash":text_hash(context,CONTEXT_BYTES),
+       "context_allowed":context_allowed,"want_frame":want_frame,"clock_ref":clock_ref}
+    if not valid_header(r):
+        raise ValueError("invalid first reserve")
+    return r
+
+
+def _base(header,reserved,op):
+    if (not valid_header(header)
+            or not exact(reserved,BASE|{"frame_hash","max_tokens"})
+            or type(reserved["v"]) is not int or reserved["v"]!=1 or reserved["op"]!="reserved"
+            or reserved["request_id"]!=header["request_id"] or not hex64(reserved["nonce"])
+            or reserved["header_hash"]!=digest(header)
+            or type(reserved["max_tokens"]) is not int or not 1<=reserved["max_tokens"]<=16384
+            or reserved["frame_hash"] is not None and
+               (not header["want_frame"] or not hex64(reserved["frame_hash"]))):
+        raise ValueError("unbound first reserve receipt")
+    return {"v":1,"op":op,"request_id":reserved["request_id"],
+            "nonce":reserved["nonce"],"header_hash":reserved["header_hash"]}
+
+
+def request_message(header,reserved,text,context=""):
+    r=_base(header,reserved,"request")
+    if text_hash(text)!=header["text_hash"] or text_hash(context,CONTEXT_BYTES)!=header["context_hash"]:
+        raise ValueError("input changed after reserve")
+    return {**r,"text":text,"context":context}
+
+
+def accept_message(header,reserved,receipt):
+    """Only a currently authoritative Host may send this acknowledgement.
+
+    Completion is a model proposal, not a DSH session or verified input.
+    """
+    base=_base(header,reserved,"accept")
+    expected={**base,"op":"receipt"}
+    if (type(receipt) is not dict or any(receipt.get(k)!=v for k,v in expected.items())
+            or receipt.get("status")!="completed" or receipt.get("model_terminal") is not True):
+        raise ValueError("unbound first result")
+    r=receipt.get("route")
+    fields=BASE|{"status","model_terminal","route"}
+    if r=="A":
+        fields|={"disposition","answer"}
+        answer=receipt.get("answer")
+        if receipt.get("disposition") not in ("ready","clarify") or type(answer) is not str or not answer.strip():
+            raise ValueError("invalid A proposal")
+        text_hash(answer)
+    elif r in ("C","D"):
+        fields|={"goal","relation"}
+        goal=receipt.get("goal")
+        if receipt.get("relation") not in ("new","continue","revise") or type(goal) is not str or not goal.strip():
+            raise ValueError("invalid task proposal")
+        text_hash(goal,4096)
+        if r=="C":
+            fields|={"proposal_hash"}
+            if reserved["frame_hash"] is None or not hex64(receipt.get("proposal_hash")):
+                raise ValueError("no bound C image")
+    else:
+        raise ValueError("invalid route")
+    if not exact(receipt,fields):
+        raise ValueError("unexpected first receipt fields")
+    return {**base,"receipt_hash":digest(receipt)}
+
+
+def cancel_message(header,reserved):
+    return _base(header,reserved,"cancel")
+
+
+@dataclass(frozen=True,slots=True)
+class OwnerReservation:
+    """Actual existing configured provider/owner objects, never made by IPC.
+
+    current(header,binding_or_none) rechecks actual pair/provider/lease/profile/
+    task scope and reservation. authority(binding) returns live Host grant.
+    make_attempt(binding,context,stop,consume_model,on_route,on_text) must
+    construct the reviewed FirstDecisionAttempt on that very provider and
+    existing owner. finish(kind) retires only this reservation, or transfers
+    it to the actual C Brain. No fallback, copied API key or broad pair reset.
+    """
+    provider: OpenAICompatibleProvider = field(repr=False)
+    session: object | None = field(repr=False)
+    frame: FrameIdentity | None = field(repr=False)
+    max_tokens: int
+    context_allowed: bool
+    current: object = field(repr=False)
+    authority: object = field(repr=False)
+    make_attempt: object = field(repr=False)
+    finish: object = field(repr=False)
+
+
+@dataclass(slots=True)
+class _Entry:
+    header: dict
+    reservation: OwnerReservation
+    reserved: dict
+    stop: asyncio.Event
+    timer: object = None
+    task: asyncio.Task | None = None
+    binding: Binding | None = None
+    attempt: FirstDecisionAttempt | None = None
+    result: FirstDecisionResult | None = None
+    receipt: dict | None = None
+    state: str = "reserved"
+    consumed: bool = False
+
+
+class FirstOwnerIPC:
+    """Serialized original owner event lane. emit queues existing IPC events.
+
+    prepare(header) is the trusted *existing* official/provider lease
+    reservation, not a new model or credential lookup. It may return None.
+    accept_c(result,claim) installs the original SessionSeed on the sole
+    native Brain through the original task lifecycle; it may not run the
+    model again. A/D claims leave DSH Session creation to the original Host.
+    """
+
+    def __init__(self,*,session,generation,clock_ref,now_ns,channel_current,prepare,emit,accept_c):
+        if (type(generation) is not int or generation<0 or type(clock_ref) is not str
+                or not re.fullmatch("[A-Za-z0-9._:-]{1,128}",clock_ref) or
+                not all(callable(f) for f in (now_ns,channel_current,prepare,emit,accept_c))):
+            raise ValueError("authenticated owner generation required")
+        self.session,self.generation,self.clock_ref=session,generation,clock_ref
+        self._now,self._channel,self._prepare=now_ns,channel_current,prepare
+        self._emit,self._accept_c=emit,accept_c
+        self._active={}
+        self._seen=set()
+        self._closed=False
+
+    def _live(self,e):
+        try:
+            now=self._now()
+            return (not self._closed and not e.stop.is_set()
+                    and self._active.get(e.header["request_id"]) is e
+                    and self._channel() is True and type(now) is int
+                    and 0<=now<e.header["deadline_ns"]
+                    and e.reservation.current(dict(e.header),e.binding) is True)
+        except Exception:
+            return False
+
+    def _retire(self,e,transfer=False):
+        rid=e.header["request_id"]
+        if self._active.get(rid) is not e:return False
+        self._active.pop(rid)
+        if e.timer is not None:e.timer.cancel()
+        # Transfer must be attested by the actual reserved provider owner.
+        # A failed/unknown transfer vetoes the installed seed locally; never
+        # report C admitted or issue a second transfer/retirement.
+        transferred=False
+        if transfer:
+            try:transferred=e.reservation.finish("transferred") is True
+            except Exception:pass
+        if not transferred:
+            e.stop.set()
+            if e.result is not None and e.result.lease is not None:e.result.lease.cancel()
+            if e.attempt is not None and e.attempt._lease is not None:e.attempt._lease.cancel()
+            if not transfer:
+                try:e.reservation.finish("retired")
+                except Exception:pass
+        return transferred
+
+    def _cancel(self,e):
+        e.stop.set()
+        # In-flight iterator observes Stop before any completion. Its actual
+        # close path retains the lease until local retirement; no broad reset.
+        if e.state!="running":self._retire(e)
+
+    def _reply(self,e,op,**data):
+        return {"v":1,"op":op,"request_id":e.reserved["request_id"],
+                "nonce":e.reserved["nonce"],"header_hash":e.reserved["header_hash"],**data}
+
+    async def receive(self,value):
+        if type(value) is not dict or type(value.get("v")) is not int or value["v"]!=1:
+            raise ValueError("invalid first IPC version")
+        if value.get("op")=="reserve":
+            return self._reserve(value)
+        if not BASE <= set(value):
+            raise ValueError("missing first IPC binding")
+        rid=value["request_id"]
+        if type(rid) is not str:return None
+        e=self._active.get(rid)
+        if e is None or value["nonce"]!=e.reserved["nonce"] or value["header_hash"]!=e.reserved["header_hash"]:
+            return None
+        op=value["op"]
+        if op=="cancel" and exact(value,BASE):
+            self._cancel(e)
+            return self._reply(e,"retired",local_only=True)
+        if not self._live(e):
+            self._cancel(e)
+            return None
+        if op=="request" and exact(value,BASE|{"text","context"}):
+            return self._request(e,value)
+        if op=="accept" and exact(value,BASE|{"receipt_hash"}):
+            return self._accept(e,value)
+        return None
+
+    def _reserve(self,h):
+        if not valid_header(h):raise ValueError("invalid first reserve")
+        h=dict(h)
+        rid=h["request_id"]
+        now=self._now()
+        if (self._closed or self._channel() is not True or h["owner_generation"]!=self.generation
+                or h["clock_ref"]!=self.clock_ref or type(now) is not int or not 0<h["deadline_ns"]-now<=MAX_TTL_NS
+                or rid in self._seen or len(self._seen)>=MAX_SPENT or len(self._active)>=MAX_ACTIVE):
+            return None
+        self._seen.add(rid)
+        p=None
+        try:
+            p=self._prepare(dict(h))
+            if (type(p) is not OwnerReservation or not isinstance(p.provider,OpenAICompatibleProvider)
+                    or p.provider.name!=h["provider_name"] or p.provider.strict_action_stream is not True
+                    or any(other.reservation.provider is p.provider for other in self._active.values())
+                    or p.session is not self.session or type(p.max_tokens) is not int or not 1<=p.max_tokens<=16384
+                    or type(p.context_allowed) is not bool or h["context_allowed"] and not p.context_allowed
+                    or not all(callable(f) for f in (p.current,p.authority,p.make_attempt,p.finish))
+                    or p.frame is not None and (not h["want_frame"] or type(p.frame) is not FrameIdentity
+                       or p.frame.owner_generation!=self.generation or p.frame.clock_ref!=self.clock_ref or self.session is None
+                       or p.provider.supports_images is not True)
+                    or p.current(dict(h),None) is not True or self._closed or self._channel() is not True):
+                raise ValueError("actual provider reservation unavailable")
+            r={"v":1,"op":"reserved","request_id":rid,"nonce":secrets.token_hex(32),
+               "header_hash":digest(h),"frame_hash":digest(asdict(p.frame)) if p.frame is not None else None,
+               "max_tokens":p.max_tokens}
+            e=_Entry(h,p,r,asyncio.Event())
+            self._active[rid]=e
+            e.timer=asyncio.get_running_loop().call_later(max(0,h["deadline_ns"]-self._now())/1e9,self._cancel,e)
+            return dict(r)
+        except Exception:
+            if type(p) is OwnerReservation and callable(p.finish):
+                try:p.finish("retired")
+                except Exception:pass
+            if self._channel() is True:
+                return {"v":1,"op":"unavailable","request_id":rid,"header_hash":digest(h)}
+            return None
+
+    def _request(self,e,m):
+        if e.state!="reserved":return None
+        try:
+            h,p=e.header,e.reservation
+            if text_hash(m["text"])!=h["text_hash"] or text_hash(m["context"],CONTEXT_BYTES)!=h["context_hash"]:
+                raise ValueError("input changed")
+            b=Binding(**{k:h[k] for k in FIELDS},final_text=m["text"],frame_identity=p.frame)
+            e.binding=b
+            if not self._live(e):raise ValueError("retired")
+            def consume_model(bound,provider):
+                if e.state!="running" or e.consumed or bound!=b or provider is not p.provider or not self._live(e):
+                    return False
+                e.consumed=True
+                return True
+            def progress(**kw):
+                if e.state!="running" or not self._live(e):
+                    e.stop.set();return
+                try:self._emit(self._reply(e,"provisional",**kw))
+                except Exception:e.stop.set()
+            a=p.make_attempt(b,m["context"],e.stop,consume_model,
+                             lambda value:progress(route=value),lambda value:progress(delta=value))
+            if type(a) is FirstDecisionAttempt:e.attempt=a
+            if (type(a) is not FirstDecisionAttempt or a.binding!=b or a.provider is not p.provider
+                    or a.session is not p.session or a._stop is not e.stop or a._reserve is not consume_model
+                    or a._cap!=p.max_tokens or not self._live(e)):
+                raise ValueError("wrong actual attempt")
+            e.state="running"
+            e.task=asyncio.create_task(self._run(e,a))
+            return self._reply(e,"submitted",local_only=True)
+        except Exception:
+            self._retire(e)
+            return None
+
+    async def _run(self,e,attempt):
+        keep=False
+        try:
+            result=await attempt.run()
+            if type(result) is not FirstDecisionResult:
+                raise ValueError("invalid actual attempt result")
+            e.result=result
+            if not self._live(e):
+                # No stale answer/proposal leaves the retired grant. A small
+                # local status may still reach the original current pair.
+                if not self._closed and self._channel() is True:
+                    self._emit(self._reply(e,"receipt",status="unknown",model_terminal=False))
+                return
+            if result.status=="completed" and result.turn is not None and result.decision is not None:
+                d=result.decision
+                if (not e.consumed or d.binding!=e.binding or result.turn.binding!=e.binding
+                        or e.reservation.provider.timing.full_completion_verified is not True):
+                    raise ValueError("wrong actual model terminal")
+                r=self._reply(e,"receipt",status="completed",model_terminal=True,route=d.route)
+                if d.route=="A":r.update(disposition=d.disposition,answer=d.answer)
+                elif d.route=="D":r.update(relation=d.relation,goal=d.goal)
+                elif d.route=="C" and result.lease is not None:
+                    r.update(relation=d.relation,goal=d.goal,proposal_hash=text_hash(d.proposal,2048))
+                else:raise ValueError("invalid model proposal")
+                # The original model action line and frame stay with this owner.
+                e.receipt=r
+                e.state="await_claim"
+                self._emit(dict(r))
+                keep=True
+            else:
+                status=result.status if result.status in ("not_admitted","unknown","blocked_visual") else "unknown"
+                self._emit(self._reply(e,"receipt",status=status,model_terminal=(status=="blocked_visual" and e.reservation.provider.timing.full_completion_verified is True)))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            if self._live(e):
+                try:self._emit(self._reply(e,"receipt",status="unknown",model_terminal=False))
+                except Exception:pass
+        finally:
+            if not keep:self._retire(e)
+
+    def _accept(self,e,m):
+        if e.state!="await_claim" or e.receipt is None or m["receipt_hash"]!=digest(e.receipt):
+            return None
+        try:
+            r=e.result
+            a=e.reservation.authority(e.binding)
+            check=lambda identity:r.lease is not None and e.binding.frame_identity==identity and r.lease.original_for_owner() is not None
+            if type(a) is not Authority or not self._live(e):return None
+            # Relation/session/input scope comes from the current actual Host
+            # Authority, never the model or an accept message.
+            claim=r.turn.claim(a,now_ns=self._now(),frame_current=check)
+            if claim is None or not self._live(e):return None
+            if claim.decision.route=="C":
+                if self._accept_c(r,claim) is not True or not self._live(e):return None
+                if self._retire(e,transfer=True) is not True:return None
+            return self._reply(e,"claimed",route=claim.decision.route,local_only=True,
+                               dsh_session_ref=claim.dsh_session_ref)
+        finally:
+            self._retire(e)
+
+    def publish_ack(self,reply):
+        # Only the original trusted owner output queue, never the UI or
+        # a new transport. If the local acknowledgement cannot be queued,
+        # retire this exact still-pending attempt; no automatic resend.
+        try:self._emit(dict(reply));return True
+        except Exception:
+            e=self._active.get(reply.get("request_id"))
+            if e is not None:self._cancel(e)
+            return False
+
+    def retire(self):
+        self._closed=True
+        for e in list(self._active.values()):self._cancel(e)
+
+    async def close(self):
+        tasks=[e.task for e in self._active.values() if e.task is not None and not e.task.done()]
+        self.retire()
+        if tasks:await asyncio.gather(*tasks,return_exceptions=True)
+        for e in list(self._active.values()):self._retire(e)
