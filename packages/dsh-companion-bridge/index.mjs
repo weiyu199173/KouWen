@@ -1,6 +1,6 @@
 // MIT. Official DSH owns the Agent, provider, credentials and workbench.
 // Loaded without side effects unless exact per-launch pairing is present.
-import {openSync,closeSync,readSync,fstatSync,lstatSync,realpathSync,readdirSync,constants} from 'node:fs'
+import {openSync,closeSync,readSync,fstatSync,lstatSync,realpathSync,readdirSync,constants,watch} from 'node:fs'
 import {join,isAbsolute} from 'node:path'
 import {createConnection} from 'node:net'
 import {networkInterfaces} from 'node:os'
@@ -38,6 +38,31 @@ export function diagnosticFacts(stage,terminal,promptInvoked,promptAccepted,leas
 }
 const privateDir=p=>{try{const s=lstatSync(p);return realpathSync(p)===p&&s.isDirectory()&&!s.isSymbolicLink()&&s.uid===process.getuid()&&(s.mode&0o777)===0o700}catch{return false}}
 const socketOwned=p=>{try{const s=lstatSync(p);return s.isSocket()&&s.uid===process.getuid()&&(s.mode&0o777)===0o600}catch{return false}}
+// Notifications are only wakeups, not grants. Existing poll() always
+// rechecks the private directory/socket, signed grant and nonce consumption.
+// Keep the old timer for dropped watch events or unsupported filesystems.
+const grantNames=new Set(['grant.json','speech-grant.json','bridge.sock','speech.sock'])
+export function watchGrantPublication(root,poll,{fallbackMs=500}={}){
+  let closed=false,queued=false,watcher=null
+  const wake=()=>{
+    if(closed||queued)return
+    queued=true
+    queueMicrotask(()=>{queued=false;if(!closed)poll()})
+  }
+  const closeWatcher=()=>{if(watcher!==null){watcher.close();watcher=null}}
+  if(privateDir(root)){
+    try{
+      watcher=watch(root,{persistent:false},(_event,file)=>{
+        if(file==null||grantNames.has(file.toString()))wake()
+      })
+      watcher.on('error',closeWatcher)
+    }catch{closeWatcher()}
+  }
+  const fallback=setInterval(wake,fallbackMs)
+  wake()
+  return ()=>{if(!closed){closed=true;clearInterval(fallback);closeWatcher()}}
+}
+
 function readArm(root,secret){
   let fd
   try{
@@ -129,7 +154,7 @@ export function apply(ctx,config={}){
   try{fence=installWireFence(ctx,fixtureOrigin?fixtureOrigin+'/v1/messages':REAL_URL)}catch{return}
   const route=routeChecker(ctx,fixtureOrigin)
   const checkRoute=async()=>fence.intact()&&await route()&&fence.intact()
-  let timer=null,active=null,stopped=false,unknown=false,spent=false,speechSpent=false,speechHash=null,speechServices=null,speechReady=false
+  let stopGrantWake=null,active=null,stopped=false,unknown=false,spent=false,speechSpent=false,speechHash=null,speechServices=null,speechReady=false
   const revoke=()=>{
     if(voicePreview&&speechSpent){speechHash=null;unknown=true}
     if(active){retire(active.lease);active.controller.abort()}
@@ -317,7 +342,7 @@ export function apply(ctx,config={}){
       speechHash=await runSpeechChannel(g,secret,path,controller,scope=>fixtureOrigin?
         transcribeOwnedSpeechFixture(services,scope,fixtureOrigin):transcribeApprovedOfficialSpeech(services,scope))
     }catch{speechHash=null;unknown=true}
-    finally{active=null}
+    finally{active=null;poll()}
   }
   function poll(){
     if(stopped||unknown||spent||active||!privateDir(root))return
@@ -339,7 +364,7 @@ export function apply(ctx,config={}){
     if(consume(root,g)){spent=true;void run(g,path)}
   }
   const cancelReady=ctx.appReady.onReady(()=>{
-    if(stopped||timer!==null)return
+    if(stopped||stopGrantWake!==null)return
     if(voicePreview){
       // Inform that the official voice module/service is already available.
       // No grant, audio, provider invocation, credential lookup or task.
@@ -349,7 +374,7 @@ export function apply(ctx,config={}){
         publishSpeechProviderStatus(root,secret,speechReady)
       }catch{speechReady=false}
     }
-    timer=setInterval(poll,500);poll()
+    stopGrantWake=watchGrantPublication(root,poll)
   })
-  ctx.effect(()=>()=>{stopped=true;if(timer!==null)clearInterval(timer);revoke();cancelReady?.();fence.dispose()})
+  ctx.effect(()=>()=>{stopped=true;stopGrantWake?.();revoke();cancelReady?.();fence.dispose()})
 }

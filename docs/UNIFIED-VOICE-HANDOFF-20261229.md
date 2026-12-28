@@ -75,3 +75,25 @@ python3 -B -m unittest -v desktop.qa.test_native_official_voice_pair.OfficialFin
 Stop 已置位。在旧代码上实际断言失败（device local Stop 为 False），新代码通过；
 没有改变原测试要求。未连真实麦克风、网络 provider 或用户设备。
 回退只需 revert 本窄片。
+
+## 第三窄片：官方配对通道文件发布唤醒
+
+公开 `packages/dsh-companion-bridge/index.mjs` 的已配对官方插件原本只每
+500 ms 轮询语音/任务私有 grant 文件；实际模型请求前存在最多一个轮询周期的
+调度等待，每次语音及后续 D 委托都可能出现。现在通过原私有目录的
+`fs.watch` 唤醒同一个 `poll()`，保留 500 ms 兜底，语音通道正常结束后
+立即再核对是否已有精确任务 grant。无第二 worker、无新增请求，watch 只是通知，
+不是授权；原私有目录、socket owner、MAC、nonce 消费、期限与任务匹配逐项保留。
+取消/dispose 时同时清理 watcher 与 timer，未配对的官方应用无新副作用。
+这是可减少已有链路本地空等的优化，并不改变一次性协议或证明总时延下降。
+
+复测（Node 24.24.0，Python 3.12）：
+
+```sh
+node --test packages/dsh-companion-bridge/test/*.test.mjs
+python3 -B -m unittest -v desktop.qa.test_native_official_companion_text desktop.qa.test_native_official_voice_pair.OfficialFinalBoundary
+```
+
+Node 15/15、Python 15/15。本地实际文件原子 rename 通知在设置的 10 秒兜底之前
+唤醒，测试也覆盖缺目录兜底与 dispose；未调用真模型、真 DSH Desktop 或设备。
+实际 Linux 操作端到端延迟及 CPU 开销需要第五批测量，不预报百分比。
