@@ -1,5 +1,7 @@
 # 旗舰版目标架构
 
+> **现行入口**：见[统一交互计划](docs/UNIFIED-PLAN.md)和[恢复范围](docs/STAGE9-RECOVERY.md)。旧唤醒、双模式、可选本地大模型和逐动作询问描述仅供历史对照。独立叩问的任务权威保持不变。
+
 [产品契约](CORE.md)定义体验，[主线实证状态](docs/PROJECT-STATUS.md)记录实际实现与缺口，[固定提交审计](docs/FLAGSHIP-AUDIT.md)为历史证据。负责人已确认设计方向。以下模块、事件名、接口和状态是目标设计，实际 API 以对应提交的代码为准。保留原有 UI、UX、VI、全部视觉效果和交互，见[视觉基准](docs/DSH.md)。
 
 **2026-12-26 19:16 架构裁决：** 叩问是独立个人助理、唯一的连续身份、任务/授权/记忆权威，不绑定 DSH 进程或 Session。DSH 是首选完整执行平台和可选已配置模型能力；Freefall/Cua 是同一助理的可插拔能力。现有本机 Host、Assistant、delegation/SQLite 与真实受信能力接口优先复用；实施、证据与回退见[独立叩问架构交接](docs/INDEPENDENT-DOT-ARCHITECTURE-20261226.md)。这里只更新目标架构，不宣称当前独立运行已实现。
