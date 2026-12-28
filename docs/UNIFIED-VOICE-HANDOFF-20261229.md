@@ -580,3 +580,20 @@ Flash 官方 Chat Completions 单次内联图文作为正式首脑，仍是唯�
 keyless rc.4 text relay 已验证的工程价值保留但不再作为默认首决策，不自动
 降级已获准视觉请求。开始真实启动、scope 迁移与原帧绑定的生产接线；不调用
 外部真实服务、不读用户真实凭据/本机，本分支所有软件测试不写成真机结果。
+
+### 第三十二窄片：原 native main frame 的真实源尺寸、时钟域与布局 sidecar
+
+- 原一次 Linux 抓取/遮罩/编码已产生的实际 source dimensions、编码尺寸/region、
+  frame seq、布局 revision、capture epoch、scope/source ref、原时钟 metadata 进入
+  原 `media.frame.meta` 私有可选 `kouwen_geometry`，仅已认证 native owner，
+  原 CLI/非新 owner 不受影响。X11 实际同步 grab 前取 Linux CLOCK_MONOTONIC
+  保守采集边界；clock_ref 由本机 boot/time namespace 真实标识求摘要（不出模型）。
+- Wayland Portal 原缓存 raw frame 保留真实 producer seq/observation，不把读取缓存
+  或 Host 收到时间冒充 fresh capture。当前尚无 compositor PTS 与 Host 单调域的
+  可信证明，`captured_mono_ns=null`，严格 C FrameIdentity 不得生成。只在真实
+  源时域证据成立后才启用 C；禁止用抵消或估计填假时间。
+- 实际 native frame geometry Rust core2/2，Linux默认 lib122/122；云端
+  `/proc/self/ns/time` 真实不可用（ENOENT），测试确认 strict clock identity
+  必须返回 None，有完整实际命名空间的环境仍核 exact hash 与 monotonic。
+  软件运行并非 X11/Wayland 真机捕获；Python 原 FrameRing 真实身份工厂、实际
+  Host factory/已授权直连模态输入仍待合入。无新增截图、编码或用户审批。

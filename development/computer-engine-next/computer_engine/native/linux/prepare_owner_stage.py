@@ -48,5 +48,7 @@ def prepare(dest):
  prepare_release_wire(stage)
  from computer_engine.native.linux.patch_owner_pixels import prepare_owner_pixels
  prepare_owner_pixels(stage)
+ from computer_engine.native.linux.patch_native_geometry import prepare_native_geometry
+ prepare_native_geometry(stage)
  return stage/'clients/Cargo.toml'
 if __name__=='__main__':print(prepare(sys.argv[1]))
