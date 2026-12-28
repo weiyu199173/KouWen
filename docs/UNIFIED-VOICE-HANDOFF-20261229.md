@@ -160,3 +160,36 @@ task Stop 不影响独立收音、静音不撤回已接受任务。完整生产�
 ## 最新负责人裁决：首次一次审核，同范围持久授权
 
 已同步 CORE / UNIFIED-PLAN / TASKS 的 2026-12-29 01:45 UTC+08 决定，正式产品不可将隔离测试 30 秒、旧一次性票据或逐动作审核当作默认。持久授权范围仍须用户主动开启、原 OS许可及当前活动代次；关麦/重启保持 OFF，撤销立即失效。此为已确认设计，尚未实现持久档案及真实重复官方 ASR。
+
+## 第六窄片：原官方 ASR 重复签名逐段 wire（仅隔离接线）
+
+在同一个已存在官方 companion listener 增 transcript-only v2 接缝。
+旧 v1 speech-before-D 一次性语义不变。新路暂时只允许已有 loopback
+fixtureOrigin 与明确 fixture 选择，实际公开默认 launcher 未开启。
+`OfficialListeningAsrAccess` 直接由前一窄片 `ListeningSegment`/源代次取得
+原有序 PCM，逐段唯一 request/nonce、短期截止时间、generation/epoch/ordinal、
+完整 WAV 摘要；原 Unix peer 校验及各段 HMAC，旧 v1 不接受 v2。
+Node 使用原已加载的官方 ASR provider、同一文件事件唤醒及独立 ASR lane；
+不复制 Key，不重启 DSH，不另建 Agent/Session，不使用旧 D 的 used/spent/hash。
+串行等待原 provider 退场后才接受下一协程；失败/未知不自动重试。
+静音只关闭对应源和该段 socket，保其他任务及已接纳输入；真实撤权仍禁止旧代次。
+实际 provider/服务不可用或权限变化时失败关闭。持久用户范围与每段短期租约分离。
+
+验证（仓库根目录）：
+
+```sh
+XK_VERIFIED_OFFICIAL_SPEECH_MODULES=/absolute/verified/node_modules node --test packages/dsh-companion-bridge/test/*.test.mjs
+XK_VERIFIED_OFFICIAL_SPEECH_MODULES=/absolute/verified/node_modules python3 -B -m unittest -q desktop.qa.test_listening_speech_wire desktop.qa.test_continuous_listening_fixture desktop.voice.test_continuous desktop.qa.test_native_official_voice_pair
+```
+
+使用 Node 24.24.0，原核定三个 provider lib SHA 和 loader 1.2.2-alpha.3
+固定摘要全部一致；Node 18/18，其中同一 Node 进程三次原官方 ASR 实现对
+隔离 loopback receiver（完成→撤回→完成），每段各一次请求；
+Python 52 项，48 通过、4 环境/样本跳过。其中 3 项实际 Capture+模拟 Unix peer
+测试分别证明旧 D task 已 spent/reset 仍可再转写、句段代次篡改不消费成功、
+静音关闭在途传输并隔离重开后的旧段。无真实服务、设备、用户音画或重放。
+上一步连续 Capture 边界另以核定 Node 模块复跑扩展桌面组合 113 项，
+101 通过、12 跳过（包含前一轮项目组合及新增连续 fixture），不与以上相加。
+
+下一项：原 app-private 用户档案的持久范围授权和真正 native 主动开启的接入，
+并验证官方真实配对服务和同一 Host 的首决策。尚非生产持续监听可用。

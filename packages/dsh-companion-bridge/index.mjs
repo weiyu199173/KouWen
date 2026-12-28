@@ -8,8 +8,8 @@ import {randomUUID} from 'node:crypto'
 import {once} from 'node:events'
 import {signedGrant,readyProof,goal,leaseFor,addLease,live,retire,settle,streamAllowed,actualText,exact,PROVIDER,MODEL,PRESET,REQUEST_GATE_CODES,STREAM_GATE_CODES} from './contract.mjs'
 import {installWireFence} from './wire-fence.mjs'
-import {readSpeechGrant,publishSpeechProviderStatus} from './speech-contract.mjs'
-import {runSpeechChannel} from './speech-bridge.mjs'
+import {readSpeechGrant,publishSpeechProviderStatus,readListeningSpeechGrant,publishListeningSpeechStatus} from './speech-contract.mjs'
+import {runSpeechChannel,runListeningSpeechChannel,createListeningSpeechLane} from './speech-bridge.mjs'
 import {loadOfficialSpeechServices,transcribeApprovedOfficialSpeech,transcribeOwnedSpeechFixture} from './speech-provider.mjs'
 
 export const name='kouwen-companion-bridge'
@@ -41,7 +41,8 @@ const socketOwned=p=>{try{const s=lstatSync(p);return s.isSocket()&&s.uid===proc
 // Notifications are only wakeups, not grants. Existing poll() always
 // rechecks the private directory/socket, signed grant and nonce consumption.
 // Keep the old timer for dropped watch events or unsupported filesystems.
-const grantNames=new Set(['grant.json','speech-grant.json','bridge.sock','speech.sock'])
+const grantNames=new Set(['grant.json','speech-grant.json','bridge.sock','speech.sock',
+  'listening-speech-grant.json','listening-speech-grant.tmp','listening-speech.sock'])
 export function watchGrantPublication(root,poll,{fallbackMs=500}={}){
   let closed=false,queued=false,watcher=null
   const wake=()=>{
@@ -149,13 +150,35 @@ export function apply(ctx,config={}){
   // Only a separately confirmed native voice preview selects the private
   // speech-before-task stage; old ordinary and unpaired apps are unchanged.
   const voicePreview=process.env.DSH_KOUWEN_VOICE_PREVIEW==='1'
+  // This separate repeatable transcript-only path is a synthetic fixture
+  // until the real continuous native scope and provider permission exist.
+  const listeningPreview=process.env.DSH_KOUWEN_LISTENING_PREVIEW==='1'
+  if(listeningPreview&&(voicePreview||fixtureOrigin===undefined))return
   const root=join(runtime,'kouwen-dsh-'+pairId),workspace=join(data,'kouwen','desktop-text-workspace')
   let fence
   try{fence=installWireFence(ctx,fixtureOrigin?fixtureOrigin+'/v1/messages':REAL_URL)}catch{return}
   const route=routeChecker(ctx,fixtureOrigin)
   const checkRoute=async()=>fence.intact()&&await route()&&fence.intact()
   let stopGrantWake=null,active=null,stopped=false,unknown=false,spent=false,speechSpent=false,speechHash=null,speechServices=null,speechReady=false
+  let listeningReady=false,listeningServices=null
+  const listeningLane=listeningPreview?createListeningSpeechLane({
+    consume:g=>consume(root,g),wake:()=>poll(),
+    run:async(g,path,controller)=>{
+      const services=loadOfficialSpeechServices(ctx);listeningServices=services
+      if(controller.signal.aborted||stopped||!listeningReady)throw Error('KOUWEN_LISTENING_DENIED')
+      // Same actual loaded official ASR implementation and owned fixture
+      // endpoint. No Agent, Session, copied Key, or alternate HTTP client.
+      await runListeningSpeechChannel(g,secret,path,controller,
+        scope=>transcribeOwnedSpeechFixture(services,scope,fixtureOrigin))
+    }
+  }):null
+  const retireListening=()=>{
+    if(!listeningLane)return
+    listeningReady=false;listeningLane.revoke()
+    try{if(privateDir(root))publishListeningSpeechStatus(root,secret,false)}catch{}
+  }
   const revoke=()=>{
+    retireListening()
     if(voicePreview&&speechSpent){speechHash=null;unknown=true}
     if(active){retire(active.lease);active.controller.abort()}
   }
@@ -164,6 +187,9 @@ export function apply(ctx,config={}){
     ctx.on(event,()=>revoke(),{global:true})
   if(voicePreview)ctx.on('loader/partial-dispose',entry=>{
     if(speechServices&&(entry===speechServices.providerEntry||!speechServices.providerCurrent()))revoke()
+  },{global:true})
+  if(listeningPreview)ctx.on('loader/partial-dispose',entry=>{
+    if(listeningServices&&(entry===listeningServices.providerEntry||!listeningServices.providerCurrent()))retireListening()
   },{global:true})
   ctx.on('llm/stream',(req,next)=>{
     const l=leaseFor(req?.sessionId)
@@ -345,7 +371,17 @@ export function apply(ctx,config={}){
     finally{active=null;poll()}
   }
   function poll(){
-    if(stopped||unknown||spent||active||!privateDir(root))return
+    if(stopped||!privateDir(root))return
+    // Speech is independent of the old text task's spent, active or
+    // unknown state. Never put a transcript hash into speechHash or arm D.
+    if(listeningReady&&listeningLane&&!listeningLane.busy()&&!listeningLane.retired()){
+      const path=join(root,'listening-speech.sock')
+      if(socketOwned(path)){
+        const g=readListeningSpeechGrant(root,secret)
+        if(g)listeningLane.accept(g,path)
+      }
+    }
+    if(unknown||spent||active)return
     if(voicePreview&&speechHash===null){
       if(!speechReady||speechSpent)return
       const path=join(root,'speech.sock')
@@ -373,6 +409,14 @@ export function apply(ctx,config={}){
         if(!privateDir(root))throw Error('KOUWEN_SPEECH_DENIED')
         publishSpeechProviderStatus(root,secret,speechReady)
       }catch{speechReady=false}
+    }
+    if(listeningLane&&!listeningLane.retired()){
+      try{
+        listeningServices=loadOfficialSpeechServices(ctx)
+        listeningReady=listeningServices.providerCurrent()
+        if(!privateDir(root))throw Error('KOUWEN_LISTENING_DENIED')
+        publishListeningSpeechStatus(root,secret,listeningReady)
+      }catch{listeningReady=false;listeningLane.revoke()}
     }
     stopGrantWake=watchGrantPublication(root,poll)
   })

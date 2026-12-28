@@ -73,6 +73,10 @@ class CompanionHost(Host):
     def bind_listening_fixture(self,approval,owner,*,start_capture,transcribe,admit):
         """Trusted test installer only. Existing official QA remains one-shot."""
         from desktop.assistant.continuous_listening import ListeningFixtureController
+        from desktop.assistant.official_desktop_speech import OfficialListeningAsrAccess
+        if type(transcribe) is OfficialListeningAsrAccess and (
+                transcribe._link is not self.dsh or transcribe._approval is not approval
+                or transcribe._owner is not owner or not transcribe.provider_ready()):return False
         with self.lock:
             if (self._closing or self._listening_fixture is not None or self._continuous_voice is not None
                     or self.voice is not None or self._dictation_panel is not None

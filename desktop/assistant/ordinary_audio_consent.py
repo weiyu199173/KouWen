@@ -460,7 +460,7 @@ class _ListeningGeneration:
     def __init__(self,approval,owner,generation):
         self.approval,self._owner,self.generation=approval,owner,generation
         self.deadline=approval.deadline
-        self._retired=Event();self._source=None
+        self._retired=Event();self._source=None;self._transport=None
 
     def current(self,owner):
         return (owner is self._owner and self.approval._lease is self
@@ -474,6 +474,27 @@ class _ListeningGeneration:
                     or source._listening is not self or source._listening_owner is not owner
                     or source._token is not None):return False
             self._source=source;return True
+
+    def register_transport(self,owner,source,attempt,cancel):
+        # Binding is local, nonblocking, and specific to the actual source.
+        with self.approval._lock:
+            if (not self.current(owner) or self._source is not source
+                    or self._transport is not None or not callable(cancel)):return False
+            self._transport=(attempt,cancel);return True
+
+    def clear_transport(self,owner,source,attempt):
+        with self.approval._lock:
+            if (owner is self._owner and source is self._source and self._transport is not None
+                    and self._transport[0] is attempt):self._transport=None
+
+    def cancel_transport(self,owner,source):
+        with self.approval._lock:
+            if (owner is not self._owner or source is not self._source
+                    or not self._retired.is_set()):return
+            transport=self._transport;self._transport=None
+        if transport is not None:
+            try:transport[1]()
+            except Exception:pass
 
     def retire_unstarted(self,owner,source):
         # The controller retains the unstarted exact source so it can

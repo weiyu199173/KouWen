@@ -51,3 +51,45 @@ export function publishSpeechProviderStatus(root,secret,ready){
   finally{closeSync(fd)}
   renameSync(temporary,join(root,'speech-provider-status.json'))
 }
+
+
+// Distinct repeatable, transcript-only protocol. Neither generation nor
+// sequence carries permission to create or continue an official task.
+export const LISTENING_FIELDS=Object.freeze(['nonce','expiresAtMs','requestId','generation','epoch','ordinal','frames','audioHash'])
+export const signListeningSpeech=(secret,g)=>sign(secret,['kouwen-listening-speech-grant-v2',...LISTENING_FIELDS.map(k=>g[k])])
+export function validateListeningSpeechGrant(raw,secret,now=Date.now()){
+  if(!exact(raw,[...LISTENING_FIELDS,'mac'])||!hex(raw.nonce,64)||!hex(raw.requestId,24)||!hex(raw.audioHash,64)||
+     !Number.isSafeInteger(raw.expiresAtMs)||raw.expiresAtMs<=now||raw.expiresAtMs-now>45000||
+     !Number.isSafeInteger(raw.generation)||raw.generation<1||
+     !Number.isSafeInteger(raw.epoch)||raw.epoch<0||!Number.isSafeInteger(raw.ordinal)||raw.ordinal<1||
+     !Number.isSafeInteger(raw.frames)||raw.frames<1||raw.frames>666||
+     !equal(raw.mac,signListeningSpeech(secret,raw)))return null
+  const {mac,...plain}=raw;return Object.freeze(plain)
+}
+export function readListeningSpeechGrant(root,secret){
+  let fd
+  try{
+    fd=openSync(join(root,'listening-speech-grant.json'),constants.O_RDONLY|constants.O_NOFOLLOW)
+    const s=fstatSync(fd)
+    if(!s.isFile()||s.uid!==process.getuid()||s.nlink!==1||(s.mode&0o777)!==0o600||s.size>2048)return null
+    const b=Buffer.alloc(2049),n=readSync(fd,b,0,b.length,0)
+    if(n!==s.size||n>2048)return null
+    const text=b.subarray(0,n).toString('utf8').trim(),raw=JSON.parse(text)
+    return JSON.stringify(raw)===text?validateListeningSpeechGrant(raw,secret):null
+  }catch{return null}finally{if(fd!==undefined)closeSync(fd)}
+}
+const listeningBinding=g=>[g.nonce,g.requestId,g.generation,g.epoch,g.ordinal,g.frames,g.audioHash]
+export const listeningSpeechReady=(secret,g)=>sign(secret,['kouwen-listening-speech-ready-v2',...listeningBinding(g)])
+export const listeningSpeechFinal=(secret,g,goalHash)=>sign(secret,['kouwen-listening-speech-final-v2',...listeningBinding(g),goalHash])
+export const listeningSpeechStatus=(secret,ready)=>{
+  if(typeof ready!=='boolean')throw Error('KOUWEN_LISTENING_DENIED')
+  const proof=sign(secret,['kouwen-listening-speech-provider-status-v2',ready])
+  if(!proof)throw Error('KOUWEN_LISTENING_DENIED')
+  return {kind:'listening-speech-provider-status',ready,proof}
+}
+export function publishListeningSpeechStatus(root,secret,ready){
+  const temporary=join(root,'listening-speech-provider-status.tmp')
+  const fd=openSync(temporary,constants.O_CREAT|constants.O_EXCL|constants.O_WRONLY|constants.O_NOFOLLOW,0o600)
+  try{writeFileSync(fd,JSON.stringify(listeningSpeechStatus(secret,ready)))}finally{closeSync(fd)}
+  renameSync(temporary,join(root,'listening-speech-provider-status.json'))
+}

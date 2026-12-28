@@ -178,7 +178,7 @@ class ContinuousSpeechSource:
         self._local_wake_preview=local_wake_preview
         self._ordinary_approval,self._ordinary_owner=approval,owner
         self._listening,self._listening_owner,self._stream_transcribe=listening,listening_owner,stream_transcribe
-        self._stream_active=self._stream_receipt=None
+        self._stream_active=self._stream_receipt=self._stream_segment=None
         self._stream_claimed=False
         self._stream_issue=None
         self._ordinary_real,self._ordinary_dsh=direct_real,direct_dsh
@@ -607,7 +607,7 @@ class ContinuousSpeechSource:
             self._cancel.set()
             if self._listening is not None:
                 self._listening.retire_unstarted(self._listening_owner,self)
-                self._stream_receipt=None
+                self._stream_receipt=self._stream_segment=None
             if token is None:
                 # A Stop/mute can race with the still-unstarted authorized
                 # source. Latch permanently; no device call or fake receipt.
@@ -632,6 +632,7 @@ class ContinuousSpeechSource:
         finally:
             # No external cleanup callback under the source condition.
             if approval is not None:approval.revoke(self._ordinary_owner)
+            if self._listening is not None:self._listening.cancel_transport(self._listening_owner,self)
         if token is None:return True
         with self._signals:
             try:self._retire(token,reason)
@@ -903,6 +904,18 @@ class ContinuousSpeechSource:
         return (self._listening is not None and self._stream_active is job
                 and not job.standby and self._current_locked(self._token,epoch=job.epoch))
 
+    def listening_segment_current(self,owner,segment):
+        from desktop.assistant.ordinary_audio_consent import ListeningSegment
+        with self._cond:
+            job=self._stream_active
+            return (self._listening is not None and owner is self._listening_owner
+                    and type(segment) is ListeningSegment and segment is self._stream_segment
+                    and job is not None and self._listening_job_current_locked(job)
+                    and segment.source is self and segment.token is self._token
+                    and segment.generation==self._listening.generation
+                    and (segment.epoch,segment.ordinal)==(job.epoch,job.ordinal)
+                    and segment.start is job.start and segment.end is job.end and segment.pcm is job.pcm)
+
     def claim_listening_final(self,owner,receipt):
         from desktop.assistant.ordinary_audio_consent import ListeningFinal
         if self._listening is None:return False
@@ -936,8 +949,10 @@ class ContinuousSpeechSource:
                 return
             segment=ListeningSegment(self,self._token,self._listening.generation,
                                       job.epoch,job.ordinal,job.start,job.end,job.pcm)
-            if self._diagnostic is not None:
-                with self._cond:
+            with self._cond:
+                if not self._listening_job_current_locked(job):return
+                self._stream_segment=segment
+                if self._diagnostic is not None:
                     self._diagnostic["decodeStarted"]+=1;self._diagnostic["decodeActive"]=True
             # Only a complete original ordered PCM job reaches this explicit
             # synthetic callback. No prefix, local model or fallback.
@@ -965,7 +980,7 @@ class ContinuousSpeechSource:
         finally:
             with self._cond:
                 if self._stream_active is job:
-                    self._stream_active=self._stream_receipt=None
+                    self._stream_active=self._stream_receipt=self._stream_segment=None
                     self._stream_claimed=False
                 if self._diagnostic is not None:self._diagnostic["decodeActive"]=False
                 self._cond.notify_all()

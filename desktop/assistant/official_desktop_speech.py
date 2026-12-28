@@ -5,12 +5,12 @@ The source receipt and actual official paired peer are exact; the private
 speech phase has no authority to submit a task. First wave only, no prefix.
 """
 from dataclasses import dataclass,field
-import hashlib,os,secrets,socket,time,wave
+import hashlib,hmac,os,secrets,socket,time,unicodedata,wave
 from io import BytesIO
-from threading import Lock
+from threading import Event,Lock
 from .ordinary_audio_consent import OrdinaryAudioApproval,OrdinaryCaptureGrant,DirectAudioSnapshot
 from .ordinary_asr_official import OrdinaryAudioTranscript
-from .official_desktop_link import OfficialDesktopLink,_Lines,_json,_mac
+from .official_desktop_link import OfficialDesktopLink,_Lines,_json,_mac,_kept_dir
 
 _SPEECH_FIELDS=("nonce","expiresAtMs","requestId","epoch","ordinal","frames","audioHash")
 
@@ -160,3 +160,201 @@ class OfficialDesktopAsrAccess:
             return dict(attempts=self._attempts,validated=self._validated,uploadFrames=self._frames,
                         roundedUploadSeconds=(self._frames*30+999)//1000,retired=self._retired,
                         failureReason=self._failure,drained=self._drained)
+
+
+# New transcript-only private wire. It is intentionally available only for
+# the new explicit ListeningFixtureApproval and the existing loopback
+# OfficialDesktopLink fixture; no production launcher enables it.
+_LISTENING_FIELDS=("nonce","expiresAtMs","requestId","generation","epoch","ordinal","frames","audioHash")
+_LISTENING_BINDING=("nonce","requestId","generation","epoch","ordinal","frames","audioHash")
+
+
+@dataclass(eq=False,slots=True,repr=False)
+class _ListeningAttempt:
+    source:object=field(repr=False)
+    generation:int
+    cancelled:object=field(default_factory=Event,repr=False)
+    listener:object=field(default=None,repr=False)
+    peer:object=field(default=None,repr=False)
+
+
+def _listening_identity(path):
+    try:
+        s=path.lstat()
+        return s.st_dev,s.st_ino,s.st_mode
+    except OSError:return None
+
+
+def _remove_listening_owned(path,identity):
+    if identity is not None and _listening_identity(path)==identity:
+        try:path.unlink()
+        except OSError:pass
+
+
+def _finish_listening_sockets(*sockets):
+    for sock in sockets:
+        if sock is None:continue
+        try:sock.shutdown(socket.SHUT_RDWR)
+        except OSError:pass
+        try:sock.close()
+        except OSError:pass
+
+
+class OfficialListeningAsrAccess:
+    """One signed complete segment at a time on the actual paired ASR service.
+
+    The fixture's audio source owns approval/identity and admission. A
+    transcript receipt here never reserves DSH or creates a task; transport
+    cancellation only closes that exact attempt's sockets. No reset_task,
+    used/spent slot, voice task ticket, provider Key or alternate runtime.
+    """
+    def __init__(self,approval,owner,link):
+        from .ordinary_audio_consent import ListeningFixtureApproval
+        if (type(approval) is not ListeningFixtureApproval or not approval.current(owner)
+                or type(link) is not OfficialDesktopLink or link.is_loopback_fixture is not True
+                or link.voice_preview or not _kept_dir(link.root)):
+            raise ValueError("exact paired listening fixture required")
+        self._approval,self._owner,self._link=approval,owner,link
+        self._lock=Lock();self._active=None;self._last=None;self._closed=False
+
+    def provider_ready(self):
+        # A distinct signed status means availability, not a mic grant.
+        import stat,json
+        from .official_desktop_link import _pairs
+        path=self._link.root/"listening-speech-provider-status.json"
+        if self._closed or not _kept_dir(self._link.root):return False
+        try:
+            fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            try:
+                s=os.fstat(fd)
+                if (not stat.S_ISREG(s.st_mode) or s.st_uid!=os.getuid() or s.st_nlink!=1
+                        or stat.S_IMODE(s.st_mode)!=0o600 or not 0<s.st_size<=512):return False
+                raw=os.read(fd,513)
+                if len(raw)!=s.st_size:return False
+                x=json.loads(raw,object_pairs_hook=_pairs)
+            finally:os.close(fd)
+            return (type(x) is dict and set(x)=={"kind","ready","proof"}
+                    and x["kind"]=="listening-speech-provider-status" and x["ready"] is True
+                    and type(x["proof"]) is str and hmac.compare_digest(x["proof"],
+                    _mac(self._link.secret,["kouwen-listening-speech-provider-status-v2",True])))
+        except (OSError,ValueError,TypeError):return False
+
+    def _cancel_attempt(self,a):
+        with self._lock:
+            if self._active is not a:return
+            a.cancelled.set()
+            sockets=a.listener,a.peer
+        # Never hold the scope or transport lock while closing sockets.
+        # This does not guarantee that a remotely delivered WAV is deleted.
+        _finish_listening_sockets(*sockets)
+
+    def retire(self):
+        with self._lock:self._closed=True;a=self._active
+        if a is not None:self._cancel_attempt(a)
+
+    def __call__(self,segment,source_current):
+        from .ordinary_audio_consent import ListeningSegment,_ListeningGeneration
+        from desktop.voice.continuous import ContinuousSpeechSource
+        if (type(segment) is not ListeningSegment or not callable(source_current)
+                or not self._approval.current(self._owner)):return None
+        s=segment.source;lease=getattr(s,"_listening",None)
+        if type(s) is not ContinuousSpeechSource or type(lease) is not _ListeningGeneration or lease._source is not s:return None
+        def source_live():
+            try:return (lease is not None and lease.approval is self._approval
+                and lease.generation==segment.generation and not self._closed
+                and s.listening_segment_current(self._owner,segment) is True and source_current() is True)
+            except Exception:return False
+        if not source_live() or not self.provider_ready():return None
+        order=(segment.generation,segment.epoch,segment.ordinal)
+        a=_ListeningAttempt(s,segment.generation)
+        with self._lock:
+            last=self._last
+            if (self._active is not None or self._closed or last is not None
+                    and (order[0]<last[0] or order[0]==last[0] and
+                         (order[1]!=last[1] or order[2]<=last[2]))):return None
+            # Spend the exact sealed source record before transport.
+            # A failed/unknown attempt cannot be sent again.
+            self._last=order;self._active=a
+        def current():
+            return not a.cancelled.is_set() and source_live()
+        try:
+            if not lease.register_transport(self._owner,s,a,lambda:self._cancel_attempt(a)):return None
+            if not current():return None
+            return self._exchange(a,segment,current)
+        except Exception:return None
+        finally:
+            lease.clear_transport(self._owner,s,a)
+            _finish_listening_sockets(a.listener,a.peer)
+            with self._lock:
+                if self._active is a:self._active=None
+
+    def _exchange(self,a,segment,current):
+        from .official_desktop_link import _kept_dir
+        link=self._link;wav=_wav(segment);frames=len(segment.pcm)//960
+        if (not current() or not _kept_dir(link.root) or not 1<=frames<=666
+                or len(segment.pcm)!=frames*960):return None
+        deadline=min(segment.source._listening.deadline,time.monotonic()+40.)
+        if deadline<=time.monotonic():return None
+        g=dict(nonce=secrets.token_hex(32),expiresAtMs=int(time.time()*1000+1000*(deadline-time.monotonic())),
+               requestId=secrets.token_hex(12),generation=segment.generation,epoch=segment.epoch,
+               ordinal=segment.ordinal,frames=frames,audioHash=hashlib.sha256(wav).hexdigest())
+        g["mac"]=_mac(link.secret,["kouwen-listening-speech-grant-v2",*(g[k] for k in _LISTENING_FIELDS)])
+        sp=link.root/"listening-speech.sock";gp=link.root/"listening-speech-grant.json"
+        tp=link.root/"listening-speech-grant.tmp"
+        listener=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);peer=None
+        si=gi=ti=None
+        try:
+            with self._lock:
+                if a.cancelled.is_set() or self._active is not a or self._closed:return None
+                a.listener=listener
+            # Never remove or replace paths that weren't created by this
+            # attempt. bind/O_EXCL/link fail closed on stale/foreign paths.
+            listener.bind(str(sp));si=_listening_identity(sp)
+            sp.chmod(0o600);si=_listening_identity(sp)
+            listener.listen(1);listener.settimeout(.2)
+            if not current():return None
+            fd=os.open(tp,os.O_CREAT|os.O_EXCL|os.O_WRONLY|os.O_NOFOLLOW,0o600)
+            try:
+                st=os.fstat(fd);ti=(st.st_dev,st.st_ino,st.st_mode)
+                with os.fdopen(fd,"wb") as stream:fd=None;stream.write(_json(g))
+            finally:
+                if fd is not None:os.close(fd)
+            if not current():return None
+            os.link(tp,gp,follow_symlinks=False);gi=_listening_identity(gp)
+            _remove_listening_owned(tp,ti)
+            while current() and time.monotonic()<deadline:
+                try:peer,_=listener.accept();break
+                except socket.timeout:continue
+            if peer is None:return None
+            with self._lock:
+                if a.cancelled.is_set() or self._active is not a:return None
+                a.peer=peer
+            listener.close();peer.settimeout(.2)
+            if not current() or not link._same_peer(peer):return None
+            binding=[g[k] for k in _LISTENING_BINDING]
+            ids={k:g[k] for k in ("generation","epoch","ordinal")}
+            expected=dict(kind="speech-ready",nonce=g["nonce"],requestId=g["requestId"],
+                          protocol="kouwen-listening-speech-v2",proof=_mac(link.secret,
+                            ["kouwen-listening-speech-ready-v2",*binding]),**ids)
+            lines=_Lines(peer,current)
+            ready=lines.take(deadline)
+            if ready!=expected or any(type(ready.get(k)) is not int for k in ids) or not link._same_peer(peer) or not current():return None
+            peer.sendall(wav) # at most one, no retry after partial/unknown write
+            r=lines.take(deadline)
+            fields={"kind","nonce","requestId","frames","audioHash","goalHash","text","proof",*ids}
+            text=r.get("text")
+            if (set(r)!=fields or r.get("kind")!="speech-final" or r.get("nonce")!=g["nonce"]
+                    or r.get("requestId")!=g["requestId"] or any(type(r.get(k)) is not int or r[k]!=v for k,v in ids.items())
+                    or type(r.get("frames")) is not int or r["frames"]!=frames or r.get("audioHash")!=g["audioHash"]
+                    or type(text) is not str or not 0<len(text)<=2000 or text.strip()!=text
+                    or any(unicodedata.category(x).startswith("C") or unicodedata.category(x) in ("Zl","Zp") for x in text)
+                    or not current() or not link._same_peer(peer)):return None
+            goal_hash=hashlib.sha256(text.encode()).hexdigest()
+            if (r["goalHash"]!=goal_hash or type(r["proof"]) is not str or not hmac.compare_digest(r["proof"],
+                    _mac(link.secret,["kouwen-listening-speech-final-v2",*binding,goal_hash]))):return None
+            return text if current() else None
+        finally:
+            _finish_listening_sockets(listener,peer)
+            _remove_listening_owned(sp,si)
+            _remove_listening_owned(gp,gi)
+            _remove_listening_owned(tp,ti)
