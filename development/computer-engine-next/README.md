@@ -14,3 +14,18 @@
 
 ## 后续阶段（02:00 UTC+08）
 统一 prepared 原生启动 factory、单一语音递交与 Stop 已通过真实软件夹具；共享 Python 工程 153 项软件测试通过，Windows native extension 16 项、同原生 Client 的 4 项 MemTransport、原版 Windows 136 项及 MSVC 交叉类型检查通过。两上游锁继续保持完整；对照台账为 518 个完整语义审查、294 个实测结构解析数据文件和其余明确状态（不是全部完成）。三平台手动 CI 候选正在同步，静态验证已通过，尚未运行实际 GitHub 构建或三系统桌面。Linux 常驻原生会话与完整渲染仍在接入。
+
+## 新路径的体积边界
+
+新 Native + 原 Host + 官方 DSH 配对不启动 Go/USB、llama-server 或本地 LLM，不下载
+GGUF。已准备的 Freefall 隔离 Brain 使用默认锁定依赖、`--stt=off --only-named-hosted`，
+直接模型由受审查的明确配置选择；`--decider=local` 是原本地决策辅助器，不是本地大模型。
+不要以 Freefall 上游通用安装器或 `.[local-stt]` 给隔离 Brain 安装旧本地转写的可选权重。
+原 Host 的麦克风工程依赖另见 [mic-requirements](../../desktop/voice/mic-requirements.txt)
+和现有平台锁，不因移除本地大模型而删除轻量 VAD、ONNXRuntime、NumPy。
+
+本目录已有 `python -m computer_engine.packaging create /path/to/stage linux-x86_64`
+与 `verify /path/to/stage /path/to/manifest.json` 同时核对完整文件集合、许可、摘要，
+并拒绝旧 Go 可执行、llama 引擎及 GGUF（包括更名的权重头）。这只检查实际 staging
+文件，原 USB 历史构建及恢复工具仍独立。它不扫描用户安装或删除私人文件，也不声称
+最终旗舰安装包已经建立或完整验收。

@@ -80,3 +80,24 @@ class BundleManifestTests(unittest.TestCase):
         (self.root / "licenses/freefall.txt").write_text("wrong license")
         with self.assertRaisesRegex(ValueError, "license text mismatch"):
             create_manifest(self.root, "linux-x86_64")
+
+    def test_native_candidate_never_contains_old_offline_runtime_or_renamed_weights(self):
+        for name,raw in (("runtime/llama-server",b"engine"),("runtime/LLAMA-SERVER.EXE",b"engine"),
+                         ("platforms/linux-x64/void",b"go"),("VOID.EXE",b"go"),
+                         ("packs/weights.GGUF",b"model"),("packs/renamed.dat",b"GGUF"+b"test"),
+                         ("runtime/libllama.so.1",b"engine")):
+            with self.subTest(path=name):
+                bad=self.root/name;bad.parent.mkdir(parents=True,exist_ok=True);bad.write_bytes(raw)
+                try:
+                    # A perfect SHA does not qualify a retired payload.
+                    self.manifest["files"]=self.files()
+                    with self.assertRaisesRegex(ValueError,"retired"):
+                        verify_bundle(self.root,self.manifest)
+                    with self.assertRaisesRegex(ValueError,"retired"):
+                        create_manifest(self.root,"linux-x86_64")
+                finally:bad.unlink()
+    def test_preserve_lightweight_vad_and_numerical_payloads(self):
+        for name in ("voice/vad.onnx","runtime/onnxruntime.so","runtime/numpy/core.dat"):
+            p=self.root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(b"synthetic VAD")
+        m=create_manifest(self.root,"linux-x86_64")
+        self.assertEqual(verify_bundle(self.root,m)["files"],6)
