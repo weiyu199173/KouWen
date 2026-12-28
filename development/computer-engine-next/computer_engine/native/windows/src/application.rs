@@ -11,6 +11,7 @@ pub trait RegisteredApps{
  fn activate(&mut self,app:&Self::App,target:&Window)->bool;
  fn activate_interruptible(&mut self,app:&Self::App,target:&Window,stop:&dyn Fn()->bool)->bool{!stop()&&self.activate(app,target)}
  fn launch(&mut self,app:&Self::App)->bool;
+ #[cfg(feature="owner-effects")]fn open_auxiliary(&mut self,_:&targets::AuxiliaryTarget,_:bool,_:&dyn Fn()->bool)->targets::AuxiliaryOutcome{targets::AuxiliaryOutcome::Unavailable}
 }
 pub fn open<B:RegisteredApps>(backend:&mut B,key:&str,timeout:Duration)->ResultState{open_interruptible(backend,key,timeout,||false)}
 pub fn open_interruptible<B:RegisteredApps>(backend:&mut B,key:&str,timeout:Duration,stop:impl Fn()->bool)->ResultState{
@@ -38,6 +39,7 @@ pub fn open_with_receipt<B:RegisteredApps>(backend:&mut B,key:&str,timeout:Durat
   std::thread::sleep(left.min(Duration::from_millis(80)));
  }
 }
+#[cfg(feature="owner-effects")]pub mod targets;
 #[cfg(windows)]pub mod win;
 #[cfg(test)]mod tests{
  use super::*;

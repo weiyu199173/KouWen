@@ -22,6 +22,33 @@ def prepare(stage:Path):
     replace(core,"return self.open(target,c.activate==Some(true));","return self.open(target,self.cfg.mode==Mode::Drive||c.activate==Some(true));")
     from computer_engine.native.common.patch_draw_capability import patch_draw_capability
     patch_draw_capability(base/"core")
+    # Original Swift WireCommand.Picture (server sends a crop from the
+    # selected frame), staged Windows only. No screen recapture/history.
+    protocol=base/"protocol/src/lib.rs"
+    replace(protocol,"#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]\npub struct WireCommand {",'''
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+pub struct Picture {
+    pub png:String,
+    #[serde(default)]pub width:Option<u32>,
+    #[serde(default)]pub height:Option<u32>,
+}
+impl std::fmt::Debug for Picture {
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {
+        f.debug_struct("Picture").field("png",&"<not logged>").field("width",&self.width).field("height",&self.height).finish()
+    }
+}
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct WireCommand {''')
+    replace(protocol,"    pub cmd_id: String,\n    pub line: String,","    pub cmd_id: String,\n    pub line: String,\n    #[serde(default,skip_serializing_if=\"Option::is_none\")]pub image:Option<Picture>,")
+    replace(core,"pub trait NativeEffects {","pub trait NativeEffects {\n    fn copy_picture(&mut self,_:&WireCommand,_:[u32;2],_:bool)->Result<Value,String>{Err(\"native clipboard unavailable\".into())}")
+    replace(core,"        if self.native_effects.as_ref().is_some_and(|e|e.supports_draw(c)){",'''        if c.line.split_whitespace().next()==Some("copy"){
+            safety::check_mode(self.cfg.mode,c.mode,self.cfg.drive_consent,self.binding().is_some())?;
+            let seq=c.frame_seq.or(c.seq).ok_or("no_frame_mapping")?;
+            let size=self.frames.iter().find(|(s,_)|*s==seq).map(|(_,mapping)|mapping.frame).ok_or("no_frame_mapping")?;
+            let effects=self.native_effects.as_mut().ok_or("native clipboard unavailable")?;
+            return effects.copy_picture(c,size,self.cfg.mode==Mode::DryRun);
+        }
+        if self.native_effects.as_ref().is_some_and(|e|e.supports_draw(c)){''')
     shutil.copy2(ROOT/"computer_engine/native/common/app_wire.rs",base/"core/src/app_wire.rs")
     replace(base/"core/src/lib.rs","pub mod backend;","pub mod backend;\npub mod app_wire;")
     replace(monitor,'/// The user-input count; `u64::MAX` once the active monitor\'s hooks are lost\n/// (Esc twice can no longer be seen, so typing stops).\npub fn user_input_count() -> u64 {','''thread_local! {

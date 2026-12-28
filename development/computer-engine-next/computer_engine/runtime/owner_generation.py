@@ -5,7 +5,7 @@ selected provider and explicit provider environment, scoped runtime home and
 its real desktop environment. The native worker receives no provider key.
 """
 from __future__ import annotations
-import asyncio, hashlib, secrets
+import asyncio, hashlib, secrets, sys
 from pathlib import Path
 from .native_owner_process import NativeOwnerProcess
 from .native_control import open_control
@@ -29,6 +29,22 @@ def _spec(value):
     if not isinstance(value,str) or not value or any(c.isspace() for c in value) or value.startswith('-'):
         raise ValueError('explicit upstream provider specification required')
     return value
+
+def _platform_profiles(native_env, brain_env, desktop_env, home, *, windows):
+    """Preserve genuine native Windows recipient consent without exposing that
+    profile to the isolated brain. No OS environment fallback or consent write."""
+    if not windows:
+        return
+    profile=desktop_env.get('USERPROFILE')
+    if not isinstance(profile,str) or not profile:
+        raise ValueError('trusted Windows desktop USERPROFILE required')
+    native_home=Path(profile)
+    if not native_home.is_absolute() or not native_home.is_dir():
+        raise ValueError('valid Windows desktop USERPROFILE required')
+    if native_home.resolve()==home.resolve():
+        raise ValueError('isolated Windows brain runtime home required')
+    native_env['USERPROFILE']=str(native_home)
+    brain_env['USERPROFILE']=str(home)
 
 class OwnerGeneration:
     def __init__(self,brain,stdout_task,client):
@@ -59,6 +75,7 @@ class OwnerGeneration:
         owner={'FREEFALL_OWNER_TOKEN':token,'FREEFALL_OWNER_BRAIN':url}
         native_env.update(owner)
         brain_env={k:v for k,v in env.items() if k not in ('DISPLAY','WAYLAND_DISPLAY','XAUTHORITY','DBUS_SESSION_BUS_ADDRESS')}
+        _platform_profiles(native_env,brain_env,desktop_env,home,windows=sys.platform=='win32')
         for k,v in provider_env.items():
             if not isinstance(k,str) or not isinstance(v,str) or not (k.endswith('_API_KEY') or k.endswith('_BASE_URL') or k.endswith('_API_TOKEN')) or k.startswith('FREEFALL_'):
                 raise ValueError('explicit provider key or endpoint variable required')

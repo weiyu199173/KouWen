@@ -4,6 +4,7 @@
 use crate::{application::{self,RegisteredApps,ResultState,Window},ink::{Frame,InkSession,Rect,Shape,InkSurface,RichStyle}};
 use freefall_client_core::{privacy::{CapturePlan,TargetBinding},protocol::{WireCommand,AxElement,brain::{DrawEvent,DrawKind,DrawBy}},session::NativeEffects};
 use serde_json::{Value,json};
+#[cfg(feature="owner-gui")]use crate::clipboard::{self,Picture,ClipboardReceipt};
 #[cfg(feature="owner-gui")]use freefall_client_core::{protocol::brain::{InkDraw,InkShape},session::GuideTarget};
 fn rect([x,y,w,h]:[f64;4])->Rect{Rect{x,y,w,h}}
 fn subtract(r:Rect,h:Rect)->Vec<Rect>{
@@ -123,14 +124,18 @@ fn app_observation(display:Option<String>,foreground:bool)->Value{
 }
 fn contains(r:Rect,p:[f64;2])->bool{p[0]>=r.x&&p[0]<r.x+r.w&&p[1]>=r.y&&p[1]<r.y+r.h}
 pub struct Effects<A,S>{apps:A,overlay:InkSession<S>,frame:Option<u32>,pixels:Option<[u32;2]>,geometry:Option<(Rect,Vec<Rect>)>,active:bool,paused:bool,tracks:Vec<Tracked>,next_track:u64,secure:Vec<Rect>,draw_events:Vec<DrawEvent>,desktop:Option<DesktopSource>,window_tracks:Vec<WindowTrack>,target_pid:Option<u32>,
-    #[cfg(feature="owner-gui")]guide_targets:Vec<GuideTarget>,user_activity:Box<dyn Fn()->u64>}
+    #[cfg(feature="owner-gui")]guide_targets:Vec<GuideTarget>,#[cfg(feature="owner-gui")]clipboard:Option<Box<dyn FnMut(&Picture,&dyn Fn()->bool)->Result<ClipboardReceipt,String>>>,user_activity:Box<dyn Fn()->u64>}
 impl<A:RegisteredApps,S:InkSurface> Effects<A,S>{
     pub fn new(apps:A,surface:S,user_activity:Box<dyn Fn()->u64>)->Self{
         let mut overlay=InkSession::new(surface);let active=overlay.begin(1);
-        Self{apps,overlay,frame:None,pixels:None,geometry:None,active,paused:false,tracks:vec![],next_track:0,secure:vec![],draw_events:vec![],desktop:None,window_tracks:vec![],target_pid:None,#[cfg(feature="owner-gui")]guide_targets:vec![],user_activity}
+        Self{apps,overlay,frame:None,pixels:None,geometry:None,active,paused:false,tracks:vec![],next_track:0,secure:vec![],draw_events:vec![],desktop:None,window_tracks:vec![],target_pid:None,#[cfg(feature="owner-gui")]guide_targets:vec![],#[cfg(feature="owner-gui")]clipboard:None,user_activity}
     }
     pub fn with_window_source(mut self,windows:Box<dyn Fn()->Vec<AnchorWindow>>,secure:Box<dyn Fn(&Window)->Vec<Rect>>)->Self{self.desktop=Some(DesktopSource{windows,secure});self}
     #[cfg(windows)]pub fn with_desktop_source(self)->Self{self.with_window_source(Box::new(crate::ink::native_window::windows),Box::new(crate::ink::native_window::secure_fields))}
+    #[cfg(feature="owner-gui")]
+    pub fn with_clipboard_writer(mut self,writer:Box<dyn FnMut(&Picture,&dyn Fn()->bool)->Result<ClipboardReceipt,String>>)->Self{self.clipboard=Some(writer);self}
+    #[cfg(all(windows,feature="owner-gui"))]
+    pub fn with_native_clipboard(self)->Self{self.with_clipboard_writer(Box::new(clipboard::win::write))}
     #[cfg(feature="owner-gui")]
     fn guide_point(&mut self,seq:u32,at:[f64;2],label:Option<String>)->Result<Value,String>{
       if !self.active||self.paused||(self.user_activity)()==u64::MAX||self.frame!=Some(seq){return Err("guide unavailable".into())}
@@ -161,6 +166,17 @@ impl<A:RegisteredApps,S:InkSurface> Effects<A,S>{
     }
 }
 impl<A:RegisteredApps,S:InkSurface> NativeEffects for Effects<A,S>{
+    #[cfg(feature="owner-gui")]
+    fn copy_picture(&mut self,c:&WireCommand,frame:[u32;2],dry_run:bool)->Result<Value,String>{
+      if !self.active{return Err("owner stopped".into())}
+      let picture=clipboard::prepare(c,frame)?;
+      if dry_run{return Ok(json!({"via":"dry-run","copied":"picture"}))}
+      let baseline=(self.user_activity)();let activity=&self.user_activity;let stopped=||{let current=activity();current==u64::MAX||current!=baseline};
+      if stopped(){return Err("interrupted before native clipboard request".into())}
+      let receipt=self.clipboard.as_mut().ok_or("native clipboard unavailable")?(&picture,&stopped)?;
+      if !receipt.png&&!receipt.dib{return Err("copy_failed".into())}
+      Ok(json!({"via":"clipboard","copied":"picture","png":receipt.png,"dib":receipt.dib}))
+    }
     #[cfg(feature="owner-gui")]fn drawing_available(&self)->bool{self.active&&self.overlay.drawing_available()}
     #[cfg(feature="owner-gui")]
     fn legacy_ink(&mut self,event:&InkDraw)->Result<(),String>{
@@ -241,6 +257,22 @@ impl<A:RegisteredApps,S:InkSurface> NativeEffects for Effects<A,S>{
         let count=(self.user_activity)();
         let stopped=||{let now=(self.user_activity)();now==u64::MAX||now!=count};
         if stopped(){return Err("interrupted by user".into())}
+        // The original allowlisted URL and actual folder route are distinct
+        // from the registered app lookup. An invalid target never falls back.
+        if let Some(target)=application::targets::classify(name)?{
+          use application::targets::{AuxiliaryTarget,AuxiliaryOutcome};
+          // Explorer or the default protocol handler may target another
+          // process. A private owner must not be silently rebound.
+          if binding.is_some(){return Err("off_target_app".into())}
+          let kind=match &target{AuxiliaryTarget::Folder(_)=>"folder",AuxiliaryTarget::Link{scheme,..} if scheme=="mailto"=>"draft",_=>"url"};
+          return match self.apps.open_auxiliary(&target,activate,&stopped){
+            AuxiliaryOutcome::Observed{foreground}=>Ok(json!({"via":"native-open","open":kind,"location_verified":true,"foreground":foreground})),
+            AuxiliaryOutcome::Submitted=>Ok(json!({"via":"native-open","open":kind,"submission_only":true})),
+            AuxiliaryOutcome::Unavailable=>Err("open_not_found".into()),
+            AuxiliaryOutcome::Refused=>Err("open_failed".into()),
+            AuxiliaryOutcome::Cancelled=>Err("interrupted before native request".into()),
+          }
+        }
         // Private app remains the exact process already bound, never a new instance.
         if let Some(b)=binding{
             let app=self.apps.resolve(name).ok_or("registered app unavailable")?;
@@ -408,6 +440,61 @@ impl<A:RegisteredApps,S:InkSurface> NativeEffects for Effects<A,S>{
    assert!(e.draw_element(&c,&source,&current,8).unwrap().is_ok());let guide=e.take_guide_targets();assert_eq!(guide.len(),1);assert_eq!([guide[0].x,guide[0].y],[-110.,48.]);assert_eq!(guide[0].label.as_deref(),Some("Save"));assert_eq!(guide[0].frame_seq,8);assert_eq!(marks.borrow().len(),1);assert!(matches!(marks.borrow()[0].shape,Shape::Rect(_)));
    current.role=freefall_client_core::privacy::SECURE_ROLE.into();assert!(e.draw_element(&c,&source,&current,8).unwrap().is_err());assert!(e.take_guide_targets().is_empty());
    e.stop();assert!(e.draw_element(&c,&source,&source,8).unwrap().is_err());
+ }
+ #[test]fn native_auxiliary_open_original_wire_keeps_submission_and_observation_distinct(){
+  use freefall_client_core::{Client,ClientConfig,fakes,owner,protocol::{Envelope,Mode,ev,encode},transport::{Transport,Incoming,mem_pair}};
+  use std::{cell::RefCell,rc::Rc};use crate::application::targets::{AuxiliaryTarget,AuxiliaryOutcome,FolderSpec,KnownFolder};
+  struct Aux(Rc<RefCell<Vec<AuxiliaryTarget>>>);impl RegisteredApps for Aux{
+   type App=();fn resolve(&self,_:&str)->Option<()>{panic!("illegal or auxiliary target never falls back to app")}
+   fn windows(&self,_:&())->Vec<Window>{vec![]}fn foreground(&self)->Option<Window>{None}
+   fn activate(&mut self,_:&(),_:&Window)->bool{panic!("no generic activation")}fn launch(&mut self,_:&())->bool{panic!("no generic launch")}
+   fn open_auxiliary(&mut self,t:&AuxiliaryTarget,activate:bool,stop:&dyn Fn()->bool)->AuxiliaryOutcome{assert!(activate);assert!(!stop());self.0.borrow_mut().push(t.clone());match t{AuxiliaryTarget::Folder(_)=>AuxiliaryOutcome::Observed{foreground:true},_=>AuxiliaryOutcome::Submitted}}
+  }
+  const TOKEN:&str="fixture-owned-brain-not-real";let(t,mut brain)=mem_pair();
+  let worker=std::thread::spawn(move||{
+    let Some(Incoming::Text(t))=brain.recv(Duration::from_secs(2)).unwrap()else{panic!("create missing")};
+    let e:Envelope=serde_json::from_str(&t).unwrap();let nonce=e.data["owner_nonce"].as_str().unwrap();
+    brain.send_text(encode(ev::SESSION_CREATED,Some("fixture"),0.,1,&json!({"session":"fixture","brain":"fixture","owner_proof":owner::proof(TOKEN,owner::Role::Brain,nonce)}))).unwrap();
+    brain.send_text(encode(ev::COMMANDS,Some("fixture"),0.2,2,&json!({"cmds":[
+      {"cmd_id":"link","line":"open \"https://example.org\"","mode":"drive"},
+      {"cmd_id":"folder","line":"open \"Desktop\"","mode":"drive"},
+      {"cmd_id":"bad","line":"open \"ms-settings:foo\"","mode":"drive"},
+      {"cmd_id":"draft","line":"open \"mailto:user@example.org\"","mode":"drive"}
+    ]}))).unwrap();
+    let Some(Incoming::Text(t))=brain.recv(Duration::from_secs(2)).unwrap()else{panic!("missing results")};let e:Envelope=serde_json::from_str(&t).unwrap();assert_eq!(e.kind,ev::COMMAND_RESULTS);let results=e.data["results"].as_array().unwrap();
+    assert_eq!(results[0]["observed"],json!({"via":"native-open","open":"url","submission_only":true}));assert_eq!(results[1]["observed"],json!({"via":"native-open","open":"folder","location_verified":true,"foreground":true}));assert_eq!(results[2]["ok"],false);assert_eq!(results[3]["observed"],json!({"via":"native-open","open":"draft","submission_only":true}));
+  });
+  let calls=Rc::new(RefCell::new(vec![]));let mut cfg=ClientConfig::new("freefall-windows/kouwen-fixture");cfg.mode=Mode::Drive;cfg.drive_consent=true;cfg.owner_token=Some(TOKEN.into());let(back,h)=fakes::backends(None);let mut client=Client::new(cfg,t,back);client.start(Duration::from_secs(2)).unwrap();
+  client.set_native_effects(Box::new(Effects::new(Aux(calls.clone()),Ink,Box::new(||0))));client.pump(Duration::from_secs(2)).unwrap();assert!(h.posted.borrow().is_empty());assert_eq!(calls.borrow().len(),3);assert_eq!(calls.borrow()[1],AuxiliaryTarget::Folder(FolderSpec::Known(KnownFolder::Desktop)));worker.join().unwrap();
+  let mut effects=Effects::new(Aux(calls.clone()),Ink,Box::new(||0));assert!(effects.open("https://example.org",Some(TargetBinding{pid:1,start_time:99}),true).is_err());assert_eq!(calls.borrow().len(),3);
+ }
+ #[cfg(feature="owner-gui")]
+ #[test]fn original_copy_wire_validates_exact_frame_crop_and_native_mode(){
+  use freefall_client_core::{Client,ClientConfig,fakes,owner,protocol::{Envelope,Mode,ev,encode},transport::{Transport,Incoming,mem_pair}};
+  use std::{cell::Cell,rc::Rc};
+  const PNG:&str="iVBORw0KGgoAAAANSUhEUgAAAAoAAAAICAIAAABPmPnhAAAAEUlEQVR4nGNQdsvEgxiGqzQAtmlBodJiK+QAAAAASUVORK5CYII=";
+  const TOKEN:&str="fixture-copy-owner";
+  for mode in [Mode::Drive,Mode::Guide,Mode::DryRun]{
+   let(t,mut brain)=mem_pair();let worker=std::thread::spawn(move||{
+    let Some(Incoming::Text(t))=brain.recv(Duration::from_secs(2)).unwrap()else{panic!("create missing")};
+    let e:Envelope=serde_json::from_str(&t).unwrap();let nonce=e.data["owner_nonce"].as_str().unwrap();
+    brain.send_text(encode(ev::SESSION_CREATED,Some("fixture"),0.,1,&json!({"session":"fixture","brain":"fixture","owner_proof":owner::proof(TOKEN,owner::Role::Brain,nonce)}))).unwrap();
+    loop{if let Some(Incoming::Text(t))=brain.recv(Duration::from_secs(2)).unwrap(){let e:Envelope=serde_json::from_str(&t).unwrap();if e.kind==ev::FRAME_META{assert_eq!(e.data["seq"],1);break}}}
+    brain.send_text(encode(ev::COMMANDS,Some("fixture"),0.2,2,&json!({"cmds":[
+      {"cmd_id":"copy","line":"copy 1270 792 20 20","frame_seq":1,"mode":mode,"image":{"png":PNG,"width":10,"height":8}},
+      {"cmd_id":"wrong-frame","line":"copy 1270 792 20 20","frame_seq":9,"mode":mode,"image":{"png":PNG,"width":10,"height":8}},
+      {"cmd_id":"wrong-size","line":"copy 1270 792 20 20","frame_seq":1,"mode":mode,"image":{"png":PNG,"width":12,"height":8}},
+      {"cmd_id":"missing","line":"copy 1270 792 20 20","frame_seq":1,"mode":mode}
+    ]}))).unwrap();
+    let Some(Incoming::Text(t))=brain.recv(Duration::from_secs(2)).unwrap()else{panic!("missing results")};let e:Envelope=serde_json::from_str(&t).unwrap();assert_eq!(e.kind,ev::COMMAND_RESULTS);let results=e.data["results"].as_array().unwrap();
+    assert_eq!(results[0]["ok"],mode!=Mode::Guide);
+    if mode!=Mode::Guide{assert_eq!(results[0]["observed"]["copied"],"picture");assert_eq!(results[0]["observed"]["via"],if mode==Mode::Drive{"clipboard"}else{"dry-run"});}
+    assert!(results[1..].iter().all(|r|r["ok"]==false));assert!(!e.data.to_string().contains(PNG));
+   });
+   let writes=Rc::new(Cell::new(0));let count=writes.clone();let effects=Effects::new(Apps,Ink,Box::new(||0)).with_clipboard_writer(Box::new(move|picture,stop|{assert!(!stop());assert_eq!(picture.size,[10,8]);assert_eq!(&picture.png[..8],b"\x89PNG\r\n\x1a\n");count.set(count.get()+1);Ok(ClipboardReceipt{png:true,dib:true})}));
+   let mut cfg=ClientConfig::new("freefall-windows/kouwen-fixture");cfg.mode=mode;cfg.drive_consent=mode==Mode::Drive;cfg.owner_token=Some(TOKEN.into());let(back,h)=fakes::backends(None);let mut client=Client::new(cfg,t,back);client.start(Duration::from_secs(2)).unwrap();client.set_native_effects(Box::new(effects));
+   client.capture_once().unwrap();client.pump(Duration::from_secs(2)).unwrap();assert_eq!(writes.get(),if mode==Mode::Drive{1}else{0});assert!(h.posted.borrow().is_empty());worker.join().unwrap();
+  }
  }
  #[test]fn original_owner_client_wire_open_keeps_exact_private_instance(){
    use freefall_client_core::{Client,ClientConfig,fakes,owner,privacy::CaptureScope,protocol::{Envelope,Mode,ev,encode},transport::{Transport,Incoming,mem_pair}};

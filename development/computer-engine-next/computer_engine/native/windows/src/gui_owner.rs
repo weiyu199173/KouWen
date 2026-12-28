@@ -8,7 +8,7 @@ use serde_json::json;
 #[cfg(test)]use serde_json::Value;
 use std::{sync::{Arc,atomic::{AtomicBool,Ordering}},time::{Duration,Instant}};
 #[derive(Clone,Default)]pub struct StopSignal(Arc<AtomicBool>);
-impl StopSignal{pub fn request(&self){self.0.store(true,Ordering::Release)}pub fn requested(&self)->bool{self.0.load(Ordering::Acquire)} #[cfg(windows)]pub fn atomic(&self)->Arc<AtomicBool>{self.0.clone()}}
+impl StopSignal{pub fn from_atomic(signal:Arc<AtomicBool>)->Self{Self(signal)}pub fn request(&self){self.0.store(true,Ordering::Release)}pub fn requested(&self)->bool{self.0.load(Ordering::Acquire)} #[cfg(windows)]pub fn atomic(&self)->Arc<AtomicBool>{self.0.clone()}}
 /// The app has already selected the native scope. Drive selection must be
 /// the actual GUI selection, never an inferred, default or command-line grant.
 pub struct Selection{pub scope:CaptureScope,pub mode:Mode,pub drive_selected:bool}
@@ -129,8 +129,9 @@ impl WorkerSlot{
  pub enum Control{Input{event:UiInput},Consent{id:u64,accepted:bool}}
  pub struct Worker{pub input:SyncSender<Control>,pub output:Receiver<UiEvent>,pub stop:StopSignal,id:u64}
  impl Worker{
-  pub fn start(s:Start)->Result<Self,String>{
-   let (tx,rx)=mpsc::sync_channel(128);let (events,output)=mpsc::sync_channel(256);let stop=StopSignal::default();let signal=stop.clone();
+  pub fn start(s:Start)->Result<Self,String>{Self::start_with_stop(s,StopSignal::default())}
+  pub fn start_with_stop(s:Start,stop:StopSignal)->Result<Self,String>{
+   let (tx,rx)=mpsc::sync_channel(128);let (events,output)=mpsc::sync_channel(256);let signal=stop.clone();
    let id=owner_slot().lock().map_err(|_|"native owner lifecycle unavailable")?.start(move||{
     let report=|event|{if events.try_send(event).is_err(){signal.request();}};
     if let Err(message)=run(s,rx,signal.clone(),events.clone()){report(UiEvent::Error{message});}
@@ -162,7 +163,7 @@ impl WorkerSlot{
   let scope=match(target,s.private){(Some(binding),Some(name))=>CaptureScope::Private{display,binding,name},_=>CaptureScope::FullScreen{display}};
   let cfg=Selection{scope,mode,drive_selected:s.drive_selected}.config(token)?;
   let monitor=win::monitor::Monitor::start()?;
-  let cancel=stop.clone();let effects=Effects::new(WindowsApps,LazyOverlay::with_native_renderer(),Box::new(move||if cancel.requested(){u64::MAX}else{win::monitor::user_input_count()})).with_desktop_source();
+  let cancel=stop.clone();let effects=Effects::new(WindowsApps,LazyOverlay::with_native_renderer(),Box::new(move||if cancel.requested(){u64::MAX}else{win::monitor::user_input_count()})).with_desktop_source().with_native_clipboard();
   let t=WsTransport::connect(&s.brain_url,Duration::from_secs(5))?;
   let id=1u64;let rx=std::rc::Rc::new(rx);let consent_rx=rx.clone();let consent_stop=stop.clone();
   // Gate's Ask is the established once-per-recipient decision. A positive

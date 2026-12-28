@@ -1,7 +1,7 @@
 import asyncio,hashlib,os,sys,unittest
 from pathlib import Path
 from unittest.mock import patch
-from computer_engine.runtime.owner_generation import OwnerGeneration
+from computer_engine.runtime.owner_generation import OwnerGeneration, _platform_profiles
 
 BRAIN=r'''
 import os,sys,time
@@ -62,3 +62,27 @@ class Test(unittest.IsolatedAsyncioTestCase):
     async def test_reject_remote_and_nonprovider_env_before_spawn(self):
         data=self.inputs();data['provider_env']={'FREEFALL_ALLOW_REMOTE_WS':'1'}
         with self.assertRaises(ValueError):await OwnerGeneration.launch(**data)
+
+class WindowsProfileFixture(unittest.TestCase):
+    def test_explicit_native_profile_brain_home_are_isolated(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            base=Path(root); profile=base/'native-user'; profile.mkdir()
+            runtime=base/'brain-runtime'; runtime.mkdir()
+            n,b={},{}
+            _platform_profiles(n,b,{'USERPROFILE':str(profile),'DSH_API_KEY':'omit'},runtime,windows=True)
+            self.assertEqual(n,{'USERPROFILE':str(profile)})
+            self.assertEqual(b,{'USERPROFILE':str(runtime)})
+            self.assertEqual(list(profile.iterdir()),[])
+            self.assertEqual(list(runtime.iterdir()),[])
+
+    def test_missing_invalid_conflicting_profile_rejected_before_spawn(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            runtime=Path(root)
+            for env in ({},{'USERPROFILE':'relative'},{'USERPROFILE':str(runtime/'missing')},{'USERPROFILE':str(runtime)}):
+                with self.subTest(env=env),self.assertRaises(ValueError):
+                    _platform_profiles({}, {}, env,runtime,windows=True)
+            n,b={},{}
+            _platform_profiles(n,b,{},runtime,windows=False)
+            self.assertEqual((n,b),({},{}))

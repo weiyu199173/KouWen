@@ -101,6 +101,7 @@ impl RegisteredApps for WindowsApps{
   if stop()||!same(){return submitted}
   unsafe{SetForegroundWindow(h)}.as_bool()||submitted
  }
+ #[cfg(feature="owner-effects")]fn open_auxiliary(&mut self,target:&super::targets::AuxiliaryTarget,activate:bool,stop:&dyn Fn()->bool)->super::targets::AuxiliaryOutcome{auxiliary::open(self,target,activate,stop)}
  fn launch(&mut self,app:&Application)->bool{
   let path=match app{
    Application::Executable{registered,image,..}=>{if canonical_image(registered).as_ref()!=Some(image){return false}registered},
@@ -113,3 +114,5 @@ impl RegisteredApps for WindowsApps{
  use super::*;use std::time::Duration;
  #[test]fn actual_registered_fixture_receives_foreground(){if std::env::var("KOUWEN_WINDOWS_E2E").as_deref()!=Ok("1"){return}let Ok(key)=std::env::var("KOUWEN_WINDOWS_REGISTERED_FIXTURE")else{return};let mut native=WindowsApps::new().unwrap();assert!(native.resolve(&key).is_some());let observed=super::super::open(&mut native,&key,Duration::from_secs(5));assert!(matches!(observed,super::super::ResultState::Active(_)|super::super::ResultState::Launched(_)),"foreground unverified: {observed:?}")}
 }
+
+#[cfg(feature="owner-effects")]#[path="auxiliary_win.rs"]mod auxiliary;
