@@ -82,7 +82,7 @@ class SpeechPipeline:
         self._generation=0; self._active=None
         self._partial=None; self._finals=deque()
         self._wake=asyncio.Event(); self._space=asyncio.Event(); self._space.set()
-        self._worker=None; self._running=False; self._mic_on=False; self._tts=False
+        self._worker=None; self._asr_job=None; self._running=False; self._mic_on=False; self._tts=False
         self._live_turns={}
     def start(self):
         if self._running: return
@@ -151,12 +151,25 @@ class SpeechPipeline:
             elif self._partial is not None:job,self._partial=self._partial,None
             else:self._wake.clear();continue
             if job.turn.generation!=self._generation or (job.turn.ended and not job.final):continue
+            # A retired microphone generation must not hold a cooperative
+            # ASR transport open while the new generation waits behind it.
+            # Keep one in-flight coroutine: an adapter that does not settle
+            # still blocks the worker. Cancellation is not remote confirmation.
+            # Never retry an old job.
+            task=None
             try:
-                result=await self.asr.transcribe(job.pcm,16000)
+                task=asyncio.ensure_future(self.asr.transcribe(job.pcm,16000))
+                self._asr_job=task
+                result=await task
                 self._publish(job.turn,str(getattr(result,'text',result) or ''),job.final)
-            except asyncio.CancelledError:raise
+            except asyncio.CancelledError:
+                if asyncio.current_task().cancelling():raise  # worker shutdown
+                if job.final and job.turn.generation==self._generation and self._mic_on:
+                    self.emit(SpeechError(job.turn.id,'asr_failed',self.clock()))
             except Exception:
                 if job.final and job.turn.generation==self._generation and self._mic_on:self.emit(SpeechError(job.turn.id,'asr_failed',self.clock()))
+            finally:
+                if self._asr_job is task:self._asr_job=None
     def provider_event(self,kind,id,text=''):
         if self.mode!='live' or not self._running or not self._mic_on or not id:return
         if kind=='start':
@@ -174,6 +187,7 @@ class SpeechPipeline:
         if self._active is not None:self._end(self._active)
         for t in self._live_turns.values():self._end(t)
         self._active=None;self._live_turns.clear();self._partial=None;self._finals.clear();self._space.set()
+        if self._asr_job is not None:self._asr_job.cancel()
         if self.vad is not None:self.vad.reset()
     def resume_mic(self):
         if not self._running:raise RuntimeError('start first')

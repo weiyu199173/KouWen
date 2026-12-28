@@ -1,0 +1,54 @@
+# 独立统一语音开发交接 · 2026-12-29
+
+## 基线、归属与验证等级
+
+- 主线 `f327a47ad3dcf3eb3a9a860a447ecf97a2bc170f`，新分支
+  `dev/dot-unified-runtime-20261229`，干净检出。不得自行合入主线。
+- 原 Dot `2adb62315ae8dabb88c34401858e7c317fde37c0` 与后续
+  `253734693d6b91a1b3d8a1eef6deb2d4e5eb164a` 均与主线共同祖先
+  `c81bff33115b0b09de2c9238c081666705a2534d`，分别独有 4、9 个提交，落后 5 个提交。
+  保留 frame/route、utterance、lease、prepared first 和 sequence 实验，逐项审查，不整分支覆盖。
+- 依 [统一计划](UNIFIED-PLAN.md)、[调用核对](HOST-CALLS.md)及[恢复记录](STAGE9-RECOVERY.md)
+  继续第二批。Stage 9 冻结证据与公开代码不同；当前 2.2/R7 状态不变。
+  这里没有添加新的 Brain、麦克风或权限入口。
+
+## 第二批第一窄片：ASR 在途撤回与任务 Stop 隔离
+
+公开引擎现有 `MiniAudioIngress.disable()` 调用
+`SpeechPipeline.cancel(scope='speech')`，已有代次和队列拦截，但旧 ASR 协程不取消，
+在它等待期间即使重开麦克风，新语段仍被旧请求阻塞。
+改动原 `speech/pipeline.py`：在原唯一 worker 留存一个在途 ASR 协程，关麦时
+请求取消，旧代次仍由原关麦及发布检查否决。协程取消不等于远端请求停止或数据删除。
+若适配器不响应取消，继续等待该协程完成，不并行启动新的协程，不重发旧语段。
+定向 task Stop 不取消其他语音转写。旧回执仅在匹配当前代次时发布；
+此补片不改变旧普通/Live 协议、ASR 提供方或设备授权。
+
+注意：异步任务取消不能证明底层阻塞线程、远端请求或设备已经释放。
+正式云端适配前验证真实 transport 的实际退出/超时语义。此代码是公开 computer-engine-next
+的原入口改动，不是官方单次语音预览的持续授权或真实 Linux 麦克风接线。
+
+## 复测
+
+在 `development/computer-engine-next` 中执行（Python 3.12.16）：
+
+```sh
+python3 -B -m unittest -v tests.test_mic_generation_regression tests.test_speech_engine tests.test_audio_continuity_regression tests.test_speech_terminal_regression tests.test_speech_delivery tests.test_runtime_ingress
+```
+
+36/36 软件用例通过，无真设备、真实网络/model、原始语音或屏幕。恢复旧 pipeline 单独执行
+`ASRRetirementRegression.test_mute_cancels_cooperative_asr_and_reopen_does_not_wait`
+实际 1 秒超时失败，证实原缺陷。保留旧回归对不响应取消的传输、过期批次和迟到结果的检查，
+等待实际 Transcript 而非仅 ASR 函数调用。新增验证合作取消、非合作取消保持顺序及其他任务
+Stop 不撤回独立转写。尚未复跑全引擎、真机、真实服务或性能基准。
+可单独 revert 本窄片提交，不变更历史 Stage 9 数据。
+
+## 下一项
+
+优先公共 Host 的 `ContinuousSpeechSource` 与 `ContinuousFixtureSession`、
+`OrdinaryAudioApproval` 和官方配对 worker：当前票据只允许单次源/终稿，
+须用一次明示范围/期限、逐语段证明、每次释放后新代次的持续授权替代，不能复用单次票据、
+也不能把 QA 主程序改名设为产品默认。先测真实调用点的静音、释放未知、重复打开、
+撤权、任务生命周期独立，再把终稿交给统一首请求。声画与真实模型按第三批，
+先验证官方已配置模型的内联图像、SSE 和独立授权，不以固定 D 或合成模型冒充真实选路。
+候选 UtteranceLane 在 ASR 忙时丢弃整段，ComputerSequence 每步独立 Brain 且等待核验后新帧，
+两者必须修正上下文/排队/帧等待后方可正式接入。

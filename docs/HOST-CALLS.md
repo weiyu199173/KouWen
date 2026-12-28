@@ -61,3 +61,5 @@ python3 -B -m unittest -v desktop.qa.test_native_ordinary_cloud_pipeline desktop
 ```bash
 python3 -B -m unittest -v desktop.qa.test_native_official_voice_pair desktop.qa.test_native_official_companion_text desktop.qa.test_native_ordinary_cloud_pipeline desktop.qa.test_native_ordinary_long_source desktop.qa.test_native_ordinary_retirement desktop.qa.test_native_ordinary_direct_official desktop.qa.test_official_speech_source_probe desktop.voice.test_continuous desktop.assistant.test_continuous_voice desktop.qa.test_native_continuous_dsh desktop.qa.test_native_continuous_local_recognition desktop.test_dsh_delegation_flow desktop.test_dsh_delegation_host
 ```
+
+独立后续窄片与复现：见[2026-12-29 独立统一语音交接](UNIFIED-VOICE-HANDOFF-20261229.md)。未提升正式验收状态。

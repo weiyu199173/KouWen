@@ -57,7 +57,13 @@ class AudioContinuity(unittest.IsolatedAsyncioTestCase):
         class Slow(Asr):
             async def transcribe(self, pcm, rate):
                 entered.set()
-                await release.wait()
+                try:
+                    await release.wait()
+                except asyncio.CancelledError:
+                    # A transport can ignore cancellation until an external
+                    # operation settles. The original late-result regression
+                    # must still exercise that case.
+                    await release.wait()
                 return await super().transcribe(pcm, rate)
 
         pair = [v("speech_start"), v("speech_end")]
@@ -77,7 +83,7 @@ class AudioContinuity(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(blocked, 1)
         self.assertEqual(len(self.events), count)
         await send(packet(1))
-        await wait(lambda: len(asr.calls) >= 2)
+        await wait(lambda: any(isinstance(e, Transcript) for e in self.events))
         self.assertEqual(len(asr.calls), 2)
         self.assertEqual(sum(isinstance(e, Transcript) for e in self.events), 1)
 
