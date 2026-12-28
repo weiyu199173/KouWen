@@ -445,3 +445,26 @@ IPC 与官方实际 keyless provider 仍要接通。
 （实际原输入 acting lock、原 provider MockTransport、无外部真实调用）。
 包括新增 C 调度、transfer barrier 成败、异步 accept 重入/撤销、长 generation
 防重/超期 4200+ 请求容量反例。软件效果≠真实物理输入/真服务，正式阶段不变。
+
+## 第十五窄片：原 NativePipeOwner 到 authenticated Brain 的真实 typed wire
+
+新 `first_wire.rs` 作为原 pinned Freefall protocol 的 typed schema，通过当前
+native prepare patch 进入原 `Client.send_kouwen_first`、`BrainEvent`、
+Linux owner_runtime/pipe 和 Windows gui_owner；Python `NativePipeOwner`、
+`ComputerSession` 仍用同一个原 authenticated WebSocket/继承私有 pipe，
+新增有限 output queue 与结构验正，不新增 socket/runtime、renderer 权限入口。
+仅原 trusted owner 绑定即可路由，default 无 first owner/provider 仍拒，C 原动作
+与画面不经 UI reply。原 Stop、输入前检查、退出和会话归属不改变。
+Host 的实际官方 keyless provider reserve、真实 first ingress、活动 C handoff 等
+仍需继续接，typed 消息不代表真实模型或设备执行。
+
+已按现有 CI 精确安装 Rust 1.98.1（官方 rustup-init SHA 校验），使用 clean
+Freefall pinned 9c899c04 和原 Linux prepare_owner_stage 实际 materialize：
+- Rust core `--test kouwen_owner_speech` 5/5（包括同原 authenticated wire）。
+- core `--lib app_wire` 3/3；protocol `--lib first_wire` 2/2。
+- Linux 原 `--lib` 默认 feature 113/113，实际编译 typed owner 及 MemTransport；
+  本云机无 PipeWire/GIO 开发先决条件，未声称完整 features 或 Linux GUI 通过。
+- Python public prepare engine `*regression.py` 102/102（含4项 typed native
+  pipe/模拟中间 Rust 转发；真实 Rust的上述测试独立）。
+无真实桌面、模型请求或系统键鼠，阶段签核不变。macOS原 Swift wire 尚未扩，
+三平台真实 device/UX 闭环留待验收。

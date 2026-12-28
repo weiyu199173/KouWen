@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio,json,logging
 MAX_CONTROL=1024*1024
 _MODES=frozenset(('dry-run','guide','background','drive'))
-_EVENTS=frozenset(('consent_request','confirmation_request','ready','frame','guide_target','notice','task','say','label','result','error','stopped'))
+_EVENTS=frozenset(('consent_request','confirmation_request','ready','frame','guide_target','notice','task','say','label','result','error','stopped','first_decision'))
 def _utterance(value):
     if not isinstance(value,str) or not value or len(value)>128:raise ValueError('invalid utterance id')
     return value
@@ -13,7 +13,11 @@ def _task(value):
     return value
 def input_control(kind,data):
     if not isinstance(data,dict):raise ValueError('invalid typed event data')
-    if kind=='input.text.append':
+    if kind=='kouwen.first.v1':
+        from .first_decision_ipc import valid_request_wire
+        if not valid_request_wire(data):raise ValueError('invalid first decision control')
+        event={'type':'first_decision','request':data}
+    elif kind=='input.text.append':
         event={'type':'text','text':data.get('text')}
     elif kind in ('kouwen.speech.start','kouwen.speech.end'):
         event={'type':'speech_start' if kind.endswith('.start') else 'speech_end','id':_utterance(data.get('id'))}
@@ -95,6 +99,12 @@ class NativePipeOwner:
                 event=json.loads(raw)
                 if not isinstance(event,dict) or event.get('type') not in _EVENTS:raise ValueError('invalid native event')
                 kind=event['type']
+                if kind=='first_decision':
+                    from .first_decision_ipc import strict_pairs,valid_reply_wire
+                    event=json.loads(raw,object_pairs_hook=strict_pairs)
+                    if set(event)!={'type','data'} or not valid_reply_wire(event['data']):
+                        raise ValueError('invalid first decision owner receipt')
+                    if not self.ready or self.stopping:return None
                 if kind=='ready':
                     if self.stopping:return None # older ready must not reopen after user stop
                     if self.ready or not isinstance(event.get('session'),str) or not event['session']:raise ValueError('invalid ready event')

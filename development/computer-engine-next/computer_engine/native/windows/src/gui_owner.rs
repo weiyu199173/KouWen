@@ -39,6 +39,7 @@ impl<T:Transport> GuiOwner<T>{
   if !self.ready||self.stop.requested()||self.client.stopped(){return Err("owner session stopped".into())}
   match event{
    UiInput::Text{text}=>if text.trim().is_empty(){Err("empty request".into())}else{self.client.send_text(&text)},
+   UiInput::FirstDecision{request}=>self.client.send_kouwen_first(&request),
    UiInput::SpeechStart{id}=>self.client.send_kouwen_speech(SpeechEvent::Start{id:&id}),
    UiInput::SpeechEnd{id}=>self.client.send_kouwen_speech(SpeechEvent::End{id:&id}),
    UiInput::Transcript{id,revision,text,final_,correction_of}=>self.client.send_kouwen_speech(SpeechEvent::Transcript{id:&id,revision,text:&text,final_,correction_of:correction_of.as_deref()}),
@@ -67,6 +68,7 @@ impl<T:Transport> GuiOwner<T>{
   if self.stop.requested()||self.client.stopped(){self.stop(emit)?;return Ok(false)}
   match event{
    Some(BrainEvent::TaskUpdated(t))=>emit(UiEvent::Task{data:json!(t)}),
+   Some(BrainEvent::FirstDecision(data))=>emit(UiEvent::FirstDecision{data}),
    Some(BrainEvent::ConfirmRequest(r)) if self.client.has_gui_confirmation(&r.confirm_id)=>emit(UiEvent::ConfirmationRequest{id:r.confirm_id,summary:r.summary,countdown_s:r.countdown_s}),
    Some(BrainEvent::Say(s))=>emit(UiEvent::Say{text:s.text}),
    Some(BrainEvent::Label(l))=>emit(UiEvent::Label{label:l.label}),

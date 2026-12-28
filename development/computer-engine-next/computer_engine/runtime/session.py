@@ -13,23 +13,47 @@ class ComputerSession(TargetedStopMixin,Session):
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs)
         self._first_ipc=None
+        self._first_ipc_sender=None
         self.voice_input=VoiceRuntime(self,clean_transcript=clean_transcript,is_stop=is_stop,cut_off_open=cut_off_open)
-    def bind_first_ipc(self,lane):
+    def bind_first_ipc(self,lane,*,native_wire=False):
         """Trusted owner bootstrap only; never an IPC/renderer action."""
         from .first_decision_ipc import FirstOwnerIPC
         if (self.owner is not True or self._first_ipc is not None or
                 type(lane) is not FirstOwnerIPC or lane.session is not self):
             return False
+        if type(native_wire) is not bool:return False
+        if native_wire:
+            # The same existing authenticated native WebSocket. One bounded
+            # output lane, no new socket/renderer listener; overflow retires
+            # just the associated first model attempt.
+            if self.ws is None:return False
+            queue=asyncio.Queue(maxsize=128)
+            if not lane.bind_output(queue.put_nowait):return False
+            self._first_ipc_sender=asyncio.create_task(self._send_first_ipc(lane,queue))
         self._first_ipc=lane
         return True
+    async def _send_first_ipc(self,lane,queue):
+        try:
+            while self.owner and not self.closing and self._first_ipc is lane:
+                message=await queue.get()
+                if not self.owner or self.closing or self._first_ipc is not lane:break
+                await self.emit("kouwen.first.v1",**message)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            lane.retire()
     async def close(self):
         lane,self._first_ipc=self._first_ipc,None
         if lane is None:
             return await super().close()
         lane.retire()  # do not wait on model before original native release
+        sender,self._first_ipc_sender=self._first_ipc_sender,None
+        if sender is not None:sender.cancel()
         cleanup=asyncio.create_task(lane.close())
         try:return await super().close()
-        finally:await cleanup
+        finally:
+            if sender is not None:await asyncio.gather(sender,return_exceptions=True)
+            await cleanup
     async def receive(self,msg):
         if isinstance(msg,bytes):return await super().receive(msg)
         event=json.loads(msg);kind=event['type']

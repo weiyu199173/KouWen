@@ -75,12 +75,51 @@ pub struct Client<T: Transport> {
     s=once(s,a,b)
     s=once(s,'        self.send_results()?;\n        Ok(d)\n    }','        self.send_results()\n    }')
     return s
+def patch_first_protocol_text(s):
+    s=once(s,'pub mod brain;','pub mod brain;\npub mod first_wire;\npub use first_wire::{FirstRequest,FirstReply};')
+    s=once(s,'    TaskUpdated(TaskUpdated),\n    Other(String),','    TaskUpdated(TaskUpdated),\n    FirstDecision(FirstReply),\n    Other(String),')
+    s=once(s,'            ev::TASK_UPDATED => BrainEvent::TaskUpdated(data(&env)?),','''            ev::TASK_UPDATED => BrainEvent::TaskUpdated(data(&env)?),
+            first_wire::KIND => {
+                let reply: FirstReply = data(&env)?;
+                if !reply.valid() { return Err("invalid first-decision receipt".into()); }
+                BrainEvent::FirstDecision(reply)
+            },''')
+    return s
+
+def patch_first_session(s):
+    s=once(s,'        self.send(kind, &data)\n    }','''        self.send(kind, &data)
+    }
+    /// One typed logical first-decision message on this original owner socket.
+    /// This neither creates an Agent/Session nor dispatches an input command.
+    pub fn send_kouwen_first(&mut self, event: &crate::protocol::FirstRequest) -> Result<(), String> {
+        self.poll_user()?;
+        if !self.owner_verified || self.session.is_none() || self.stopped || !event.valid() {
+            return Err("first owner session unavailable".into());
+        }
+        self.send(crate::protocol::first_wire::KIND, event)
+    }''')
+    s=once(s,'            BrainEvent::TaskUpdated(_) | BrainEvent::Other(_) => {}','''            BrainEvent::FirstDecision(_) => {
+                if !self.owner_verified || self.stopped {
+                    return Err("first owner receipt unavailable".into());
+                }
+            }
+            BrainEvent::TaskUpdated(_) | BrainEvent::Other(_) => {}''')
+    return s
+
 def patch_core(core):
     core=Path(core).resolve()
     if core==PRISTINE.resolve() or core.is_relative_to(PRISTINE.resolve()):raise ValueError('Never patch pristine upstream')
     p=core/'src'/'session.rs';test=core/'tests'/'kouwen_owner_speech.rs'
     if test.exists():raise FileExistsError(test)
-    new=patch_session(p.read_text());p.write_text(new);test.write_text(TEST)
+    protocol=core.parent/'protocol'/'src'
+    target=protocol/'first_wire.rs'
+    if target.exists():raise FileExistsError(target)
+    lib=protocol/'lib.rs'
+    # Exact opt-in additions, before any write to this isolated stage.
+    new=patch_first_session(patch_session(p.read_text()))
+    plib=patch_first_protocol_text(lib.read_text())
+    wire=HERE.with_name('first_wire.rs').read_text()
+    p.write_text(new);lib.write_text(plib);target.write_text(wire);test.write_text(TEST)
 TEST=r'''use std::{thread,time::Duration};
 use freefall_client_core::{Client,ClientConfig,fakes,owner::{self,Role},session::{SpeechEvent,SpeechScope},transport::{mem_pair,Incoming,Transport,MemTransport}};
 use freefall_client_core::protocol::Mode;
@@ -132,6 +171,30 @@ fn button_releases_native_fake_hold_and_cancels_remaining_batch(){
 fn disconnected_stop_still_sets_local_stop(){
  let (a,b)=mem_pair();let (backends,_)=fakes::backends(None);let mut c=Client::new(ClientConfig::new("test"),a,backends);
  drop(b);assert!(c.stop_owner().is_err());assert!(c.stopped());assert!(!c.capture_once().unwrap());
+}
+#[test]
+fn first_wire_uses_same_verified_owner_without_input(){
+ let (a,mut b)=mem_pair();let (backends,h)=fakes::backends(None);
+ let mut cfg=ClientConfig::new("freefall-test/kouwen");cfg.owner_token=Some(TOKEN.into());
+ let mut c=Client::new(cfg,a,backends);
+ let request:freefall_client_core::protocol::FirstRequest=serde_json::from_value(json!({
+   "v":1,"op":"cancel","request_id":"a".repeat(32),"nonce":"b".repeat(64),"header_hash":"c".repeat(64)
+ })).unwrap();
+ assert!(c.send_kouwen_first(&request).is_err());
+ let brain=thread::spawn(move||{
+  let create=recv(&mut b);let nonce=create["data"]["owner_nonce"].as_str().unwrap();
+  reply(&mut b,"session.created",json!({"session":"s_1","brain":"fixture","owner_proof":owner::proof(TOKEN,Role::Brain,nonce)}));
+  let first=recv(&mut b);assert_eq!(first["type"],"kouwen.first.v1");assert_eq!(first["session"],"s_1");
+  assert_eq!(first["data"],json!({"v":1,"op":"cancel","request_id":"a".repeat(32),"nonce":"b".repeat(64),"header_hash":"c".repeat(64)}));
+  reply(&mut b,"kouwen.first.v1",json!({"v":1,"op":"retired","request_id":"a".repeat(32),"nonce":"b".repeat(64),
+      "header_hash":"c".repeat(64),"local_only":true}));
+  assert_eq!(recv(&mut b)["type"],"computer.input.nack");
+  assert!(b.recv(Duration::from_millis(20)).unwrap().is_none());
+ });
+ c.start(T).unwrap();c.send_kouwen_first(&request).unwrap();
+ assert!(matches!(c.pump(T).unwrap(),Some(freefall_client_core::protocol::BrainEvent::FirstDecision(_))));
+ assert!(h.posted.borrow().is_empty());
+ c.stop_owner().unwrap();assert!(c.send_kouwen_first(&request).is_err());brain.join().unwrap();
 }
 '''
 if __name__=='__main__':patch_core(sys.argv[1])

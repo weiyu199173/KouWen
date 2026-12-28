@@ -1,0 +1,155 @@
+//! KouWen first-decision extension of the existing authenticated owner wire.
+//! No media, API credentials, executable or raw C command travels here.
+use serde::{Deserialize,Serialize};
+pub const KIND:&str="kouwen.first.v1";
+const MAX_FIRST:usize=131072;
+
+fn required_option<'de,D,T>(d:D)->Result<Option<T>,D::Error>
+where D:serde::Deserializer<'de>,T:Deserialize<'de>{Option::<T>::deserialize(d)}
+fn hex(s:&str,min:usize,max:usize)->bool{
+    (min..=max).contains(&s.len()) && s.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))
+}
+fn bounded(s:&str,cap:usize)->bool{s.len()<=cap&&!s.contains('\0')}
+fn reference(s:&str)->bool{!s.is_empty()&&bounded(s,512)&&!s.chars().any(|c|c.is_whitespace()||c.is_control())}
+fn common(v:u8,r:&str,n:&str,h:&str)->bool{v==1&&hex(r,24,64)&&hex(n,64,64)&&hex(h,64,64)}
+fn optional_ref(s:&Option<String>)->bool{s.as_ref().map_or(true,|s|reference(s))}
+fn wire_size<T:Serialize>(value:&T)->bool{serde_json::to_vec(value).map_or(false,|v|v.len()<=MAX_FIRST)}
+
+#[derive(Debug,Clone,PartialEq,Serialize,Deserialize)]
+#[serde(tag="op",rename_all="snake_case",deny_unknown_fields)]
+pub enum FirstRequest{
+    Reserve{v:u8,profile_ref:String,task_id:String,revision:u64,utterance_id:String,
+        utterance_revision:u64,source_epoch:u64,authority_epoch:u64,owner_generation:u64,
+        request_id:String,request_seq:u64,provider_name:String,deadline_ns:u64,source:String,
+        #[serde(deserialize_with="required_option")]project_ref:Option<String>,
+        #[serde(deserialize_with="required_option")]dsh_session_ref:Option<String>,
+        text_hash:String,context_hash:String,context_allowed:bool,want_frame:bool,clock_ref:String},
+    Request{v:u8,request_id:String,nonce:String,header_hash:String,text:String,context:String},
+    Accept{v:u8,request_id:String,nonce:String,header_hash:String,receipt_hash:String},
+    Cancel{v:u8,request_id:String,nonce:String,header_hash:String},
+}
+impl FirstRequest{
+    pub fn valid(&self)->bool{
+        let ok=match self{
+            Self::Reserve{v,profile_ref,task_id,revision,utterance_id,utterance_revision,
+                source_epoch,authority_epoch,owner_generation,request_id,request_seq,provider_name,
+                deadline_ns,source,project_ref,dsh_session_ref,text_hash,context_hash,clock_ref,..}=>{
+                *v==1&&hex(request_id,24,64)&&*request_seq>0&&*request_seq<=i64::MAX as u64
+                &&*revision>0&&*deadline_ns>0
+                &&[*revision,*utterance_revision,*source_epoch,*authority_epoch,*owner_generation,*deadline_ns]
+                    .into_iter().all(|x|x<=i64::MAX as u64)
+                &&[profile_ref,task_id,utterance_id,provider_name].into_iter().all(|s|reference(s))
+                &&matches!(source.as_str(),"voice"|"text")&&optional_ref(project_ref)&&optional_ref(dsh_session_ref)
+                &&hex(text_hash,64,64)&&hex(context_hash,64,64)&&!clock_ref.is_empty()&&clock_ref.len()<=128
+                &&clock_ref.bytes().all(|b|b.is_ascii_alphanumeric()||b"._:-".contains(&b))
+            },
+            Self::Request{v,request_id,nonce,header_hash,text,context}=>
+                common(*v,request_id,nonce,header_hash)&&!text.trim().is_empty()&&bounded(text,16384)&&bounded(context,4096),
+            Self::Accept{v,request_id,nonce,header_hash,receipt_hash}=>
+                common(*v,request_id,nonce,header_hash)&&hex(receipt_hash,64,64),
+            Self::Cancel{v,request_id,nonce,header_hash}=>common(*v,request_id,nonce,header_hash),
+        };
+        ok&&wire_size(self)
+    }
+}
+
+#[derive(Debug,Clone,PartialEq,Serialize,Deserialize)]
+#[serde(tag="op",rename_all="snake_case",deny_unknown_fields)]
+pub enum FirstReply{
+    Reserved{v:u8,request_id:String,nonce:String,header_hash:String,
+        #[serde(deserialize_with="required_option")]frame_hash:Option<String>,max_tokens:u32},
+    Unavailable{v:u8,request_id:String,header_hash:String},
+    Submitted{v:u8,request_id:String,nonce:String,header_hash:String,local_only:bool},
+    Retired{v:u8,request_id:String,nonce:String,header_hash:String,local_only:bool},
+    Provisional{v:u8,request_id:String,nonce:String,header_hash:String,
+        #[serde(skip_serializing_if="Option::is_none")]route:Option<String>,
+        #[serde(skip_serializing_if="Option::is_none")]delta:Option<String>},
+    Receipt{v:u8,request_id:String,nonce:String,header_hash:String,status:String,model_terminal:bool,
+        #[serde(skip_serializing_if="Option::is_none")]route:Option<String>,
+        #[serde(skip_serializing_if="Option::is_none")]disposition:Option<String>,
+        #[serde(skip_serializing_if="Option::is_none")]answer:Option<String>,
+        #[serde(skip_serializing_if="Option::is_none")]goal:Option<String>,
+        #[serde(skip_serializing_if="Option::is_none")]relation:Option<String>,
+        #[serde(skip_serializing_if="Option::is_none")]proposal_hash:Option<String>},
+    Claimed{v:u8,request_id:String,nonce:String,header_hash:String,local_only:bool,route:String,
+        #[serde(deserialize_with="required_option")]dsh_session_ref:Option<String>},
+}
+fn route(s:&str)->bool{matches!(s,"A"|"C"|"D")}
+fn relation(s:&str)->bool{matches!(s,"new"|"continue"|"revise")}
+impl FirstReply{
+    pub fn valid(&self)->bool{
+        let ok=match self{
+            Self::Reserved{v,request_id,nonce,header_hash,frame_hash,max_tokens}=>
+                common(*v,request_id,nonce,header_hash)&&*max_tokens>=1&&*max_tokens<=16384
+                &&frame_hash.as_ref().map_or(true,|s|hex(s,64,64)),
+            Self::Unavailable{v,request_id,header_hash}=>*v==1&&hex(request_id,24,64)&&hex(header_hash,64,64),
+            Self::Submitted{v,request_id,nonce,header_hash,local_only}|
+            Self::Retired{v,request_id,nonce,header_hash,local_only}=>
+                common(*v,request_id,nonce,header_hash)&&*local_only,
+            Self::Provisional{v,request_id,nonce,header_hash,route:r,delta}=>{
+                common(*v,request_id,nonce,header_hash)&&match (r,delta) {
+                    (Some(r),None)=>route(r),
+                    (None,Some(d))=>!d.is_empty()&&bounded(d,16384),
+                    _=>false,
+                }
+            },
+            Self::Receipt{v,request_id,nonce,header_hash,status,model_terminal,route:r,disposition,answer,goal,relation:rel,proposal_hash}=>{
+                if !common(*v,request_id,nonce,header_hash){false}
+                else if status=="completed"&&*model_terminal {
+                    match r.as_deref(){
+                        Some("A")=>disposition.as_deref().is_some_and(|s|matches!(s,"ready"|"clarify"))
+                          &&answer.as_ref().is_some_and(|s|!s.trim().is_empty()&&bounded(s,16384))
+                          &&goal.is_none()&&rel.is_none()&&proposal_hash.is_none(),
+                        Some("C")|Some("D")=>disposition.is_none()&&answer.is_none()
+                          &&goal.as_ref().is_some_and(|s|!s.trim().is_empty()&&bounded(s,4096))
+                          &&rel.as_ref().is_some_and(|s|relation(s))
+                          &&if r.as_deref()==Some("C"){proposal_hash.as_ref().is_some_and(|s|hex(s,64,64))}
+                            else{proposal_hash.is_none()},
+                        _=>false,
+                    }
+                }else{
+                    matches!(status.as_str(),"unknown"|"not_admitted"|"blocked_visual")
+                    &&(!*model_terminal||status=="blocked_visual")&&r.is_none()&&disposition.is_none()
+                    &&answer.is_none()&&goal.is_none()&&rel.is_none()&&proposal_hash.is_none()
+                }
+            },
+            Self::Claimed{v,request_id,nonce,header_hash,local_only,route:r,dsh_session_ref}=>
+                common(*v,request_id,nonce,header_hash)&&*local_only&&route(r)
+                &&optional_ref(dsh_session_ref)&&(r=="D"||dsh_session_ref.is_none()),
+        };
+        ok&&wire_size(self)
+    }
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    use serde_json::json;
+    fn reserve()->serde_json::Value{json!({"op":"reserve","v":1,"profile_ref":"fixture","task_id":"task",
+        "revision":1,"utterance_id":"u","utterance_revision":1,"source_epoch":2,"authority_epoch":3,
+        "owner_generation":4,"request_id":"a".repeat(32),"request_seq":5,"provider_name":"deepseek:deepseek-flash",
+        "deadline_ns":1000,"source":"voice","project_ref":null,"dsh_session_ref":null,
+        "text_hash":"b".repeat(64),"context_hash":"c".repeat(64),"context_allowed":false,"want_frame":true,"clock_ref":"host"})}
+    #[test]fn strict_request_and_sequence(){
+        let v=reserve();
+        let r:FirstRequest=serde_json::from_value(v.clone()).unwrap();
+        assert!(r.valid());assert_eq!(serde_json::to_value(&r).unwrap(),v);
+        let mut invalid=v.clone();invalid["request_seq"]=json!(0);
+        assert!(!serde_json::from_value::<FirstRequest>(invalid).unwrap().valid());
+        let mut missing=v.clone();missing.as_object_mut().unwrap().remove("request_seq");
+        assert!(serde_json::from_value::<FirstRequest>(missing).is_err());
+        let mut extra=v;extra["api_key"]=json!("fixture");
+        assert!(serde_json::from_value::<FirstRequest>(extra).is_err());
+    }
+    #[test]fn no_raw_model_C_action_or_media_in_receipt(){
+        let v=json!({"v":1,"op":"receipt","request_id":"a".repeat(32),"nonce":"b".repeat(64),
+          "header_hash":"c".repeat(64),"status":"completed","model_terminal":true,"route":"C",
+          "relation":"new","goal":"fixture","proposal_hash":"d".repeat(64)});
+        let r:FirstReply=serde_json::from_value(v.clone()).unwrap();
+        assert!(r.valid());assert_eq!(serde_json::to_value(r).unwrap(),v);
+        let mut bad=v.clone();bad["proposal"]=json!("click 500 500");
+        assert!(serde_json::from_value::<FirstReply>(bad).is_err());
+        let mut bad=v;bad["model_terminal"]=json!(false);
+        assert!(!serde_json::from_value::<FirstReply>(bad).unwrap().valid());
+    }
+}

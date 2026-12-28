@@ -75,6 +75,69 @@ def valid_header(value):
         return False
 
 
+def valid_request_wire(value):
+    """Structural check at the existing private App pipe; owner checks grant."""
+    try:
+        if type(value) is not dict or type(value.get("v")) is not int or value["v"]!=1:return False
+        op=value.get("op")
+        if op=="reserve":return valid_header(value)
+        if (not BASE <= set(value) or type(value.get("request_id")) is not str
+                or not re.fullmatch("[0-9a-f]{24,64}",value["request_id"])
+                or not hex64(value["nonce"]) or not hex64(value["header_hash"])):return False
+        if op=="request" and exact(value,BASE|{"text","context"}):
+            text_hash(value["text"]);text_hash(value["context"],CONTEXT_BYTES)
+            return bool(value["text"].strip())
+        if op=="accept":return exact(value,BASE|{"receipt_hash"}) and hex64(value["receipt_hash"])
+        return op=="cancel" and exact(value,BASE)
+    except (ValueError,TypeError,UnicodeError):return False
+
+
+def valid_reply_wire(value):
+    """Typed private reply envelope, not authority or an effect receipt."""
+    try:
+        if (type(value) is not dict or type(value.get("v")) is not int or value["v"]!=1
+                or type(value.get("request_id")) is not str
+                or not re.fullmatch("[0-9a-f]{24,64}",value["request_id"])
+                or not hex64(value.get("header_hash"))):return False
+        op=value.get("op")
+        if op=="unavailable":return exact(value,BASE-{"nonce"})
+        if not BASE<=set(value) or not hex64(value.get("nonce")):return False
+        if op=="reserved":
+            return (exact(value,BASE|{"frame_hash","max_tokens"})
+                    and (value["frame_hash"] is None or hex64(value["frame_hash"]))
+                    and type(value["max_tokens"]) is int and 1<=value["max_tokens"]<=16384)
+        if op in ("submitted","retired"):
+            return exact(value,BASE|{"local_only"}) and value["local_only"] is True
+        if op=="provisional":
+            if exact(value,BASE|{"route"}):return value["route"] in ("A","C","D")
+            if not exact(value,BASE|{"delta"}):return False
+            text_hash(value["delta"])
+            return bool(value["delta"])
+        if op=="claimed":
+            return (exact(value,BASE|{"route","dsh_session_ref","local_only"})
+                    and value["route"] in ("A","C","D") and value["local_only"] is True
+                    and (value["dsh_session_ref"] is None or value["route"]=="D"
+                         and type(value["dsh_session_ref"]) is str and 0<len(value["dsh_session_ref"])<=512
+                         and not any(c.isspace() or ord(c)<32 for c in value["dsh_session_ref"])))
+        if op!="receipt" or type(value.get("model_terminal")) is not bool:return False
+        common=BASE|{"status","model_terminal"}
+        if value.get("status")!="completed":
+            return (exact(value,common) and value["status"] in ("unknown","not_admitted","blocked_visual")
+                    and (not value["model_terminal"] or value["status"]=="blocked_visual"))
+        if value["model_terminal"] is not True:return False
+        r=value.get("route")
+        if r=="A":
+            if not exact(value,common|{"route","disposition","answer"}) or value["disposition"] not in ("ready","clarify"):return False
+            text_hash(value["answer"])
+            return bool(value["answer"].strip())
+        if r not in ("C","D"):return False
+        fields=common|{"route","relation","goal"}|({"proposal_hash"} if r=="C" else set())
+        if not exact(value,fields) or value["relation"] not in ("new","continue","revise"):return False
+        text_hash(value["goal"],4096)
+        return bool(value["goal"].strip()) and (r!="C" or hex64(value["proposal_hash"]))
+    except (ValueError,TypeError,UnicodeError):return False
+
+
 def reserve_message(binding: Binding, context="", *, request_seq, clock_ref, context_allowed=False, want_frame=False):
     """Host sends only identity and digests at reserve. Frame stays owner-side."""
     if type(binding) is not Binding:
@@ -433,6 +496,13 @@ class FirstOwnerIPC:
                                dsh_session_ref=claim.dsh_session_ref)
         finally:
             self._retire(e)
+
+    def bind_output(self,emit):
+        # Trusted owner bootstrap may attach the original native event queue.
+        # Never replace it while any reservation has existed.
+        if self._closed or self._active or self._seen or self._highwater or not callable(emit):return False
+        self._emit=emit
+        return True
 
     def publish_ack(self,reply):
         # Only the original trusted owner output queue, never the UI or
