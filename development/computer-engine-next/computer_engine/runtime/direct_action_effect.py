@@ -8,7 +8,7 @@ observation; an ACK, generic changed pixels or whole-task score is not proof.
 from __future__ import annotations
 
 from freefall.decide.base import Answer, Question
-from .verified_readback import matches_frame, finite_time
+from .verified_readback import matches_frame, finite_time,readback_after_ack,native_clock_required
 
 EFFECT_NAME = "kouwen_first_action_effect"
 VERIFIED = "visible_effect_verified"
@@ -34,10 +34,9 @@ class ActionEffectWitness:
                 or a is None or a.source!=s.binding.frame_identity or a.verb!=s.command.verb
                 or a.cleanup or a.conflict or a.cancelled or a.native_ok is not True
                 or not finite_time(a.native_at) or a.native_at!=s._ack["at"]
-                or i.epoch!=a.source.epoch or i.frame_seq<=a.source.frame_seq
-                or i.captured_ns<a.source.captured_ns or frame.meta["captured"]<a.native_at):
+                or not readback_after_ack(a.source,i,frame,s._ack,required=native_clock_required(s._owner))):
             return None
-        return a.cmd_id,i,a.native_at
+        return a.cmd_id,i,a.native_at,a.native_clock
 
     async def read(self, brain, frame, text, questions):
         # Only the original _early_done closure calls this once, against the

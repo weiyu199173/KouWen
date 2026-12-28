@@ -328,6 +328,39 @@ class NativeFrameFactory:
         i=self.latest
         now=self.now_ns()
         return i if i is not None and uint(max_age_ns,1) and 0<=now-i.captured_ns<=max_age_ns else None
+    def scope_observation(self,max_age_ns,*,allow_pending=False):
+        """Previously validated scope witness, not a new frame or input grant.
+
+        Already authorized model streams may finish reading a response while
+        the next *one* ordinary JPEG's metadata arrives on the same original
+        socket. The bounded local receipt age is only an incomplete-message
+        grace, never inferred capture time. New image leases, proposal claims
+        and final native input continue to require latest_fresh and the
+        actual completed mapping. Missing/bad meta, sequence gaps, Hold,
+        scope/epoch changes or Stop do not get grace.
+        """
+        try:
+            if type(allow_pending) is not bool or not uint(max_age_ns,1) or not self.live():return None
+            i=self.latest_fresh(max_age_ns)
+            if i is not None:return self.latest_frame,i
+            if not allow_pending or self.mailbox is None or not self._identities:return None
+            old,ident,_,_=self._identities[-1]
+            current=self.owner.ring.newest()
+            now=self.now_ns()
+            arrival=self.owner.clock.now()
+            if (current is None or current is old or self.mailbox.latest!=ident
+                    or self.identity_for(old)!=ident or current.seq!=ident.frame_seq+1
+                    or current.meta.get("meta_received") is not None
+                    or not finite_time(current.meta.get("client_ts"))
+                    or current.meta.get("display")!=self.owner.display
+                    or self.owner.frames_held is not None or self.owner.frame_hold(current) is not None
+                    or not finite_time(current.t) or not finite_time(arrival)
+                    or not 0<=arrival-current.t<=.05
+                    or not 0<=now-ident.captured_ns<=max_age_ns):
+                return None
+            return old,ident
+        except Exception:return None
+
     def receipt_for(self,frame):
         i=self.identity_for(frame)
         if i is None:return None

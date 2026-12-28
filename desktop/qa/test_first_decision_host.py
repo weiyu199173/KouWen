@@ -58,7 +58,7 @@ class HostFirstTests(unittest.IsolatedAsyncioTestCase):
         await self.pipe.poll()
         self.projection=HostFirstProjection(self.host)
         self.selections={};self.responses={};self.reserve_headers={};self.requests=[];self.accepts=[]
-        self.results={};self.dsh_calls=[];self.ended=[];self.cancelled=[]
+        self.results={};self.dsh_calls=[];self.ended=[];self.cancelled=[];self.cancel_receipts={}
         self.authorized=set();self.rejected=set();self.deferred=set();self.provider_ready=True
         self.ordinal=0;self.pending_response={}
         def selected():return self.scope
@@ -170,6 +170,7 @@ class HostFirstTests(unittest.IsolatedAsyncioTestCase):
                     self.owner_reply(dict(base,op="claimed",route=r["route"],local_only=True,dsh_session_ref=ref))
                 elif op=="cancel":
                     self.cancelled.append(rid)
+                    if rid in self.cancel_receipts:self.cancel_receipts[rid].set()
                     self.owner_reply(dict(base,op="retired",local_only=True))
 
     async def wait(self,n):
@@ -267,8 +268,12 @@ class HostFirstTests(unittest.IsolatedAsyncioTestCase):
         async with asyncio.timeout(.5):
             while not self.requests:await asyncio.sleep(.001)
         rid=self.requests[-1]["request_id"];self.rejected.add(rid)
+        self.cancel_receipts[rid]=asyncio.Event()
         self.owner_reply(self.results[rid])
         await self.wait(1)
+        # The Host retirement and the paired reader consuming the exact
+        # transmitted Cancel are independent scheduling boundaries.
+        await asyncio.wait_for(self.cancel_receipts[rid].wait(),.5)
         self.assertEqual(self.accepts,[])
         self.assertEqual(self.dsh_calls,[])
         self.assertIn(rid,self.cancelled)

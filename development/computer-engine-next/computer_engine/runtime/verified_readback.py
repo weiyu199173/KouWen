@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from hashlib import sha256
 from math import isfinite
+import re,time
 from .frame_contract import FrameIdentity
 from .unified_route import Binding
 
@@ -16,6 +17,54 @@ def finite_time(value):
         return type(value) in (int, float) and isfinite(value) and value >= 0
     except OverflowError:
         return False
+
+COMMAND_CLOCK_CAPABILITY="kouwen.command-clock.v1"
+COMMAND_CLOCK_FIELD="kouwen_command_clock"
+_CLOCK=re.compile(r"linux-monotonic:[0-9a-f]{64}\Z")
+
+@dataclass(frozen=True,slots=True)
+class NativeCommandClock:
+    clock_ref:str
+    mono_ns:int
+
+def native_clock_required(owner):
+    return getattr(owner,"owner",False) is True and COMMAND_CLOCK_CAPABILITY in getattr(owner,"capabilities",())
+
+def command_clock(reply,source,*,required=False):
+    """Validate the exact native absolute ACK sidecar, never receipt time.
+
+    None with success is accepted only for genuinely legacy (no field and no
+    advertised capability). The original authenticated owner can explicitly
+    return null for never executed/cancelled/failed clock reads, but cannot
+    turn a missing absolute success stamp into a relative-clock success.
+    """
+    try:
+        if type(required) is not bool or type(reply) is not dict or type(source) is not FrameIdentity:return False,None
+        if COMMAND_CLOCK_FIELD not in reply:return not required,None
+        raw=reply[COMMAND_CLOCK_FIELD]
+        if raw is None:return not required and reply.get("ok") is not True,None
+        if (type(raw) is not dict or set(raw)!={"clock_ref","mono_ns"}
+                or type(raw["clock_ref"]) is not str or _CLOCK.fullmatch(raw["clock_ref"]) is None
+                or raw["clock_ref"]!=source.clock_ref or type(raw["mono_ns"]) is not int
+                or not 0<raw["mono_ns"]<(1<<63) or raw["mono_ns"]<source.captured_ns
+                or raw["mono_ns"]>time.monotonic_ns()):
+            return False,None
+        return True,NativeCommandClock(raw["clock_ref"],raw["mono_ns"])
+    except Exception:return False,None
+
+def readback_after_ack(source,identity,frame,reply,*,required=False):
+    """Actual capture *lower* bound versus native command return *upper*
+    bound, both in the same identified CLOCK_MONOTONIC when available.
+    Legacy relative capture/ACK ordering remains a consistency veto.
+    """
+    try:
+        ok,stamp=command_clock(reply,source,required=required)
+        return (ok and type(identity) is FrameIdentity and identity.epoch==source.epoch
+                and identity.frame_seq>source.frame_seq and identity.captured_ns>=source.captured_ns
+                and finite_time(frame.meta.get("captured")) and finite_time(reply.get("at"))
+                and frame.meta["captured"]>=reply["at"]
+                and (stamp is None or identity.clock_ref==stamp.clock_ref and identity.captured_ns>=stamp.mono_ns))
+    except Exception:return False
 
 def matches_frame(frame, identity):
     """Same exact native frame receipt: dimensions, seq, complete meta, pixels."""
@@ -49,10 +98,11 @@ class VerifiedReadback:
     identity: FrameIdentity = field(repr=False)
     original: object = field(repr=False, compare=False)
     ring: object = field(repr=False, compare=False)
+    ack_clock: NativeCommandClock|None = field(default=None,repr=False)
 
     @classmethod
     def attest(cls, binding, *, ring, command_id, native_reply,
-               observed_frame, observed_identity, effect_current, authority_current):
+               observed_frame, observed_identity, effect_current, authority_current,require_native_clock=False):
         """Actual matching native ACK and independently verified post-input frame.
 
         effect_current(binding,command_id,frame,identity) must be the *existing*
@@ -73,17 +123,15 @@ class VerifiedReadback:
                     or not retained(ring, observed_frame)):
                 return None
             base = binding.frame_identity
-            if (observed_identity.epoch != base.epoch
-                    or observed_identity.frame_seq <= base.frame_seq
-                    or observed_identity.captured_ns < base.captured_ns
-                    or observed_frame.meta["captured"] < native_reply["at"]
+            ok,stamp=command_clock(native_reply,base,required=require_native_clock)
+            if (not ok or not readback_after_ack(base,observed_identity,observed_frame,native_reply,required=require_native_clock)
                     or authority_current(binding, observed_frame, observed_identity) is not True
                     or effect_current(binding, command_id, observed_frame, observed_identity) is not True
                     or not matches_frame(observed_frame, observed_identity)
                     or not retained(ring, observed_frame)
                     or authority_current(binding, observed_frame, observed_identity) is not True):
                 return None
-            return cls(binding, command_id, observed_identity, observed_frame, ring)
+            return cls(binding, command_id, observed_identity, observed_frame, ring,stamp)
         except Exception:
             return None
 

@@ -7,6 +7,7 @@ outside MockTransport. This is NOT a real device, service or timing result.
 """
 import asyncio
 import json
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -26,11 +27,19 @@ from computer_engine.runtime.active_c_handoff import handoffs
 
 
 class JointNativeC(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
+    async def start_original(self,*,command_clock=False):
         # Existing pinned ComputerSession.create fixture uses original task
         # and acting file lock in an isolated temporary HOME.
         from tests.test_direct_owner_bootstrap_regression import ActualDirectC,CLOCK
-        await ActualDirectC.asyncSetUp(self)
+        if command_clock:
+            from computer_engine.runtime.session import ComputerSession
+            from computer_engine.runtime.verified_readback import COMMAND_CLOCK_CAPABILITY
+            create=ComputerSession.create
+            async def advertise(owner,data):
+                return await create(owner,dict(data,capabilities=[*data.get("capabilities",[]),COMMAND_CLOCK_CAPABILITY]))
+            with patch.object(ComputerSession,"create",advertise):
+                await ActualDirectC.asyncSetUp(self)
+        else:await ActualDirectC.asyncSetUp(self)
         root=Path(self.enterContext(TemporaryDirectory()));pair=root/"pair";pair.mkdir(mode=0o700)
         self.link=OfficialDesktopLink(pair,"a"*64,object(),listening_native=True)
         self.host=CompanionHost(Assistant(root/"private.sqlite3"),dsh=self.link,dsh_text_only=True)
@@ -140,6 +149,10 @@ class JointNativeC(unittest.IsolatedAsyncioTestCase):
         await self.frame("yellow",at+.1)
 
     async def test_active_update_and_unrelated_answer_cross_both_original_endpoints(self):
+        await self.start_original()
+        await self.active_update_and_unrelated_answer()
+
+    async def active_update_and_unrelated_answer(self):
         self.assertEqual(await self.submit("first"),"claimed")
         await asyncio.wait_for(self.started.wait(),1)
         prior=self.app.native_c_prior();self.assertIsNotNone(prior)
@@ -166,6 +179,7 @@ class JointNativeC(unittest.IsolatedAsyncioTestCase):
         self.assertIn("computer_reobserved",{x["status"] for x in self.app.view()["records"]})
 
     async def test_ack_only_old_input_releases_but_both_endpoints_decline_replay(self):
+        await self.start_original()
         self.hold_when="after_input_ack"
         self.assertEqual(await self.submit("first"),"claimed")
         await asyncio.wait_for(self.started.wait(),1)
@@ -183,6 +197,7 @@ class JointNativeC(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.host.detail,"synthetic answer")
 
     async def targeted_stop_during_model(self,text):
+        await self.start_original()
         self.assertEqual(await self.submit("first"),"claimed")
         await asyncio.wait_for(self.started.wait(),1)
         prior=self.app.native_c_prior()
@@ -211,3 +226,27 @@ class JointNativeC(unittest.IsolatedAsyncioTestCase):
     async def test_targeted_stop_while_update_unclassified_blocks_its_late_C_claim(self):
         self.assertEqual(await self.targeted_stop_during_model("change"),"retired")
         self.assertFalse(any(r["op"]=="claimed" and r["route"]=="C" and r["native_ref"]["revision"]==2 for r in self.seen))
+
+    async def test_same_clock_release_active_revise_and_proven_new_effect(self):
+        await self.start_original(command_clock=True)
+        from computer_engine.runtime.verified_readback import COMMAND_CLOCK_FIELD
+        from tests.test_direct_owner_bootstrap_regression import CLOCK
+        # Simulate only the physical backend's post-return absolute clock
+        # on command results. Original owner/ledger/verifier validate it.
+        receive=self.s.receive;stamps={}
+        async def receive_stamped(msg):
+            if not isinstance(msg,bytes):
+                e=json.loads(msg)
+                if e.get("type")=="computer.command.results":
+                    for row in e["data"]["results"]:
+                        n=time.monotonic_ns();stamps[row["cmd_id"]]=n
+                        row[COMMAND_CLOCK_FIELD]=dict(clock_ref=CLOCK,mono_ns=n)
+                    msg=json.dumps(e)
+            return await receive(msg)
+        self.s.receive=receive_stamped
+        await self.active_update_and_unrelated_answer()
+        seed=self.s.last_planned[1]._kouwen_session_seed;proof=seed._proof
+        click=next(c for c in self.commands if c["line"].startswith("click"))
+        self.assertTrue(seed.action_ledger.ready)
+        self.assertEqual(proof.ack_clock.mono_ns,stamps[click["cmd_id"]])
+        self.assertGreaterEqual(proof.identity.captured_ns,proof.ack_clock.mono_ns)

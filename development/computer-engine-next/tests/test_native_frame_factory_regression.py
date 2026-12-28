@@ -126,6 +126,28 @@ class NativeFrameTests(unittest.IsolatedAsyncioTestCase):
     d["producer"]={"node_id":1,"node_serial":2,"client_id":None,"secure_same_uid":True,
                    "family":"gnome-shell","time_namespace_match":True}
     with self.assertRaises(ValueError):parse_portal_diagnostic(d)
+ async def test_incomplete_next_jpeg_scope_only_grace_never_new_identity_or_input(self):
+    f,_=await self.frame(1);factory=self.bind();b,lease=self.lease(factory);lease.take()
+    ident=factory.latest
+    await self.s.receive(HEADER.pack(1,2.26,2)+jpeg("blue"))
+    self.assertIsNone(factory.latest_fresh(2_000_000_000))
+    self.assertIsNone(factory.scope_observation(2_000_000_000))
+    self.assertEqual(factory.scope_observation(2_000_000_000,allow_pending=True),(f,ident))
+    self.assertIsNone(lease.original_for_owner())
+    self.assertIsNone(lease.original_for_model())
+    self.assertIsNone(factory.identity_for(self.s.ring.newest()))
+    await asyncio.sleep(.06)
+    self.assertIsNone(factory.scope_observation(2_000_000_000,allow_pending=True))
+ async def test_pending_scope_grace_not_on_gap_hold_or_bad_meta(self):
+    await self.frame(1);factory=self.bind()
+    await self.s.receive(HEADER.pack(1,3.26,3)+jpeg("blue"))
+    self.assertIsNone(factory.scope_observation(2_000_000_000,allow_pending=True))
+    await self.frame(4);self.assertIsNotNone(factory.latest)
+    await self.s.receive(HEADER.pack(1,5.26,5)+jpeg("blue"))
+    self.assertIsNotNone(factory.scope_observation(2_000_000_000,allow_pending=True))
+    await self.s.receive(json.dumps({"type":"client.state","id":"native-event","session":self.s.id,"ts":5.3,
+        "data":{"held":[],"pointer":{"x":0,"y":0},"frames_held":"window away"}}))
+    self.assertIsNone(factory.scope_observation(2_000_000_000,allow_pending=True))
  async def test_actual_cloud_local_clock_unavailable_is_not_accepted(self):
     self.patch.stop()
     actual=local_clock_ref()

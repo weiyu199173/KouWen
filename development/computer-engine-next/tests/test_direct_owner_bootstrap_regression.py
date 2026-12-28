@@ -126,15 +126,18 @@ class ActualDirectC(DirectBootstrap):
         self.addAsyncCleanup(self.s.close)
         self.posts=[];self.commands=[];self.seq=0;self.at=10.;self.relation="new";self.proposal="click 500 500";self.frame_color="red"
         self.effect_started=asyncio.Event();self.effect_wait=None;self.route_override=None
-        async def frame(color,at):
+        self.half_frame_model=False;self.half_frame_effect=False
+        async def frame(color,at,*,metadata=True):
             self.at=at;self.seq+=1;s=self.s
             await s.receive(HEADER.pack(1,at+.01,self.seq)+jpeg(color))
             g=dict(v=1,native_session=s.id,seq=self.seq,display=1,scope_kind="screen",scope_ref="b"*64,
                 source_ref="c"*64,source_kind="x11_sync",clock_ref=CLOCK,capture_epoch=1,layout_revision=1,
                 source_size=[320,180],frame_size=[320,180],region=[0.,0.,320.,180.],width_cap=1280,
                 captured_mono_ns=time.monotonic_ns()-100,buffer_observed_ns=None,buffer_seq=None,native_captured=at)
-            await s.receive(json.dumps(dict(type="media.frame.meta",id="fixture",session=s.id,ts=at+.02,
-                data=dict(seq=self.seq,width=320,height=180,display=1,scale=1.,captured=at,kouwen_geometry=g))))
+            meta=json.dumps(dict(type="media.frame.meta",id="fixture",session=s.id,ts=at+.02,
+                data=dict(seq=self.seq,width=320,height=180,display=1,scale=1.,captured=at,kouwen_geometry=g)))
+            if metadata:await s.receive(meta)
+            return meta
         self.frame=frame
         async def send(raw):
             m=json.loads(raw);self.ws.messages.put_nowait(m)
@@ -168,6 +171,24 @@ class ActualDirectC(DirectBootstrap):
                     else:row["probability"]=.99 if q["name"]=="step_done" else 0.
                     rows.append(row)
                 text=json.dumps({"answers":rows})
+            if (self.half_frame_effect if "questions" in data else self.half_frame_model):
+                fixture=self;effect="questions" in data
+                first,rest=sse(text).split("\n\n",1)
+                class SplitFrameStream(httpx.AsyncByteStream):
+                    async def __aiter__(stream):
+                        from computer_engine.runtime.native_frame_factory import native_factory
+                        meta=await frame("red" if effect else "blue",fixture.at+.15,metadata=False)
+                        factory=native_factory(fixture.s)
+                        fixture.assertIsNone(factory.latest)
+                        fixture.assertIsNotNone(factory.scope_observation(3_000_000_000,allow_pending=True))
+                        permit=fixture.s._direct_owner_runtime.executing if effect else fixture.s._direct_owner_runtime.pending
+                        fixture.assertTrue(permit.provider_current())
+                        yield (first+"\n\n").encode()
+                        await asyncio.sleep(.01)
+                        await fixture.s.receive(meta)
+                        yield rest.encode()
+                    async def aclose(stream):pass
+                return httpx.Response(200,headers={"content-type":"text/event-stream"},stream=SplitFrameStream())
             return httpx.Response(200,headers={"content-type":"text/event-stream"},content=sse(text))
         self.client=httpx.AsyncClient(transport=httpx.MockTransport(http))
         self.addAsyncCleanup(self.client.aclose)
@@ -354,6 +375,31 @@ class ActualDirectC(DirectBootstrap):
         self.assertEqual((status["status"],status["frame_hash"]),("unverified",None))
         self.assertEqual(len(self.posts),2)
         self.assertEqual([c["line"] for c in self.commands if c["line"].startswith("click")],["click 160 90 left"])
+
+    async def test_half_frame_during_first_and_readback_sse_preserves_single_actual_task(self):
+        self.half_frame_model=True;self.half_frame_effect=True
+        b,h=self.header(1,{("A",None),("C","new")},scope="selected-display",input_scope="selected-display")
+        r,res=await self.submit(b,h)
+        self.assertEqual(res.get("route"),"C")
+        await self.send(accept_message(h,r,res));reply=await self.event("claimed")
+        self.assertEqual(reply["route"],"C")
+        await asyncio.wait_for(self.s.job,5)
+        clicks=[c for c in self.commands if c["line"].startswith("click")]
+        self.assertEqual(len(clicks),1);self.assertEqual(len(self.posts),2)
+        self.assertIsNotNone(self.s.last_planned[1]._kouwen_session_seed._proof)
+    async def test_half_frame_at_claim_or_new_reserve_does_not_mint_input_or_image(self):
+        b,h=self.header(1,{("A",None),("C","new")},scope="selected-display",input_scope="selected-display")
+        r,res=await self.submit(b,h);self.assertEqual(res.get("route"),"C")
+        meta=await self.frame("blue",self.at+.15,metadata=False)
+        await self.send(accept_message(h,r,res))
+        self.assertFalse(self.commands)
+        self.assertIsNone(self.s._direct_owner_runtime.pending)
+        self.assertIsNone(self.s.current)
+        b2,h2=self.header(2,{("A",None)},scope="selected-display",input_scope="selected-display")
+        await self.send(h2);self.assertEqual((await self.event("unavailable"))["op"],"unavailable")
+        self.assertEqual(len(self.posts),1)
+        await self.s.receive(meta)
+        self.assertFalse(self.commands)
 
     # Base text tests use a distinct text-only fixture; do not inherit them
     # into this explicitly visual fixture.

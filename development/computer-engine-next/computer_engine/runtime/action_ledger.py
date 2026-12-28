@@ -8,7 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass,field,replace
 import hmac,hashlib,re,secrets,weakref
 from .frame_contract import FrameIdentity
-from .verified_readback import VerifiedReadback,finite_time,matches_frame,retained
+from .verified_readback import (VerifiedReadback,NativeCommandClock,command_clock,native_clock_required,
+    finite_time,matches_frame,retained)
 
 CMD_ID=re.compile(r"c_[0-9]{12,20}\Z")
 ACTING=frozenset(("click","double","drag","type","press","hold","scroll","open","copy",
@@ -23,6 +24,7 @@ class SentAction:
     cleanup:bool=False
     native_ok:bool|None=None
     native_at:float|None=None
+    native_clock:NativeCommandClock|None=None
     cancelled:bool=False
     conflict:bool=False
     effect:FrameIdentity|None=field(default=None,repr=False)
@@ -68,11 +70,14 @@ class ActionLedger:
                 or type(reply.get("ok")) is not bool or not finite_time(reply.get("at"))):
             return False
         ok=reply["ok"];at=float(reply["at"])
-        if (a.native_ok is not None and (a.native_ok is not ok or a.native_at!=at)
+        valid,stamp=command_clock(reply,a.source,required=native_clock_required(self._owner()) and ok)
+        if not valid:
+            self._entries[cmd_id]=replace(a,conflict=True,effect=None);return False
+        if (a.native_ok is not None and (a.native_ok is not ok or a.native_at!=at or a.native_clock!=stamp)
                 or a.cancelled and ok):
             self._entries[cmd_id]=replace(a,conflict=True,effect=None);return False
         if a.native_ok is None:
-            self._entries[cmd_id]=replace(a,native_ok=ok,native_at=at)
+            self._entries[cmd_id]=replace(a,native_ok=ok,native_at=at,native_clock=stamp)
         return True
     def native_cancelled(self,cmd_ids):
         """Only matched exact checked native release receipt/NACK queue IDs.
@@ -94,6 +99,10 @@ class ActionLedger:
                 and matches_frame(proof.original,proof.identity) and retained(o.ring,proof.original)
                 and proof.identity.epoch==a.source.epoch and proof.identity.frame_seq>a.source.frame_seq
                 and proof.identity.captured_ns>=a.source.captured_ns
+                and proof.ack_clock==a.native_clock
+                and (a.native_clock is not None or not native_clock_required(o))
+                and (a.native_clock is None or proof.identity.clock_ref==a.native_clock.clock_ref
+                     and proof.identity.captured_ns>=a.native_clock.mono_ns)
                 and proof.original.meta["captured"]>=a.native_at)
     def verified(self,proof):
         """First action's already-run original independent verifier, or
@@ -141,7 +150,7 @@ def receive_owner_action_results(owner,msg,event):
         if not any(type(r) is dict and type(r.get("cmd_id")) is str and r["cmd_id"] in index for r in rs):return
         from .native_handoff_wire import native_required,_pairs,exact
         if event.get("session")!=owner.id:
-            if native_required(owner):raise ValueError("tracked native action receipt wrong owner")
+            if native_required(owner) or native_clock_required(owner):raise ValueError("tracked native action receipt wrong owner")
             return
         # Strict duplicate-key rejection only for actual tracked receipt.
         import json

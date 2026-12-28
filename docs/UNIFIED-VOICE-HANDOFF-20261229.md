@@ -667,3 +667,9 @@ keyless rc.4 text relay 已验证的工程价值保留但不再作为默认首�
 - 仍在执行时的继续/改口：Host **先**保留已接纳的原语段，才在已鉴权的 `direct_accept.retained_final` 确认。原 owner 有且仅有这份确认时才冻结精确旧任务，走既有 release 及 NACK。真实效果不明不重试；若 ledger、原生释放、独立新帧与范围均有效，按同原语段/任务/修订和**新请求号**在新画面重观察，再通过原生 resume 回执恢复。被废弃的旧提议不发送/重放。只有活动任务需重新确认已变的场景，空闲且有准确结果时没有这一额外往返。
 - 待释放时首决策 FIFO 立即空出，普通 A 可直接答复；未保留不打断旧任务，Stop/过期只清理相应待更新，陈旧、重复或伪造回执不重新路由。已有气泡区分已保留、重新观察、结果不明、停止和过期。
 - 试验使用固定 Freefall 实现、临时 SQLite 与 HOME、原文件锁、合成 JPEG、MockTransport 和 typed native release/resume wire。不是云服务、真实键鼠/音画、性能或跨平台验收。未决已发送动作不能自行当成成功；当前该 case 明确维持不执行，并呈现为未核验。多目标新任务/真实平台/性能仍须分别验收。
+
+### 视觉连续流与真实 native ACK 同一时域（软件）
+
+- 原单一 JPEG 流正常先 JPEG 后 meta 的极短窗口，仅允许同 epoch 已完整验证且仍保留的 frame witness 保持已提交的 SSE；不签发新租约或新帧身份，不增长 frame age。新模型图、C claim 和最终 post 仍要求严格完整最新帧；Stop/hold、变范围、序列异常、过期立即退休。
+- 支持经当前原真实 Linux owner 发回的 `kouwen.command-clock.v1`：native 命令实际返回之后采 monotonic 上界，严格 readback 仅接受同 clock 的真实 frame capture lower bound 不早于该 ACK。缺 stamp/clock mismatch 时不伪造证据，不重放旧动作；旧客户端兼容原相对时域。Portal PTS 未证不启 strict C。
+- 原 Prepared Python visual/strict clock/joint software 33/33，进一步原 Host/C联合时钟和异步取消回归18/18，Rust 原 command clock 3/3、Linux126/126；原 C连续整批 prepared167/167、Rust protocol6/6、renderer7/7。仅合成 HTTP/设备与原实际 code，真实服务/设备/性能待验。

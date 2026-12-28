@@ -132,14 +132,16 @@ class DirectCScheduler:
 
         def scope_live():
             try:
+                observed=f.scope_observation(result.lease._age,allow_pending=True)
+                actual=observed[1] if observed is not None else None
                 return (o.owner is True and not o.local and o.ws is self._ws
                         and not o.closing and not o.stopping and o.mode=="drive" and o.consent is True
                         and "drive" in o.modes and o.capture_mode=="screen" and not o.private_capture
                         and not o.guard_tripped() and o.frames_held is None
                         and native_factory(o) is f and f.live()
                         and f.generation==b.owner_generation and f.clock_ref==i.clock_ref
-                        and f.latest_fresh(result.lease._age) is not None
-                        and f.latest.epoch==i.epoch and f.latest.mapping.display_ref==str(o.display)
+                        and actual is not None and actual.epoch==i.epoch
+                        and actual.mapping.display_ref==str(o.display)
                         and str(o.display)==i.mapping.display_ref and o.display in o.displays)
             except Exception:return False
 
@@ -250,7 +252,8 @@ class DirectCScheduler:
                 if (bound is not b or owner is not o or permit.phase!="transferred"
                         or not permit_current() or not mapping(nid) or not recipient(context_holder["brain"])):
                     return None
-                ident=f.identity_for(frame,o);latest=f.latest
+                observed=f.scope_observation(result.lease._age,allow_pending=True)
+                ident=f.identity_for(frame,o);latest=observed[1] if observed is not None else None
                 if (ident is None or latest is None or ident.epoch!=i.epoch
                         or latest.epoch!=i.epoch or ident.mapping.display_ref!=i.mapping.display_ref
                         or ident.mapping.source_geometry()!=i.mapping.source_geometry()
@@ -267,9 +270,13 @@ class DirectCScheduler:
         def scope_current(bound,cmd,frame,owner,nid):
             try:
                 ident=current_identity(bound,frame,owner,nid)
-                if (ident is None or type(cmd) is not Command
+                # Final parsed command and native post stay on the complete
+                # newest frame mapping. The scope-only half-frame grace is
+                # never accepted by this input admission.
+                latest=f.latest_fresh(result.lease._age)
+                if (ident is None or latest is None or type(cmd) is not Command
                         or not 0<=f.now_ns()-ident.captured_ns<=result.lease._age
-                        or f.exact_target_current(ident,f.latest) is not True):
+                        or f.exact_target_current(ident,latest) is not True):
                     return False
                 if cmd.verb in COORD:
                     fields=COORD[cmd.verb]

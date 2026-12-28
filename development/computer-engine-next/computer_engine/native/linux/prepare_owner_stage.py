@@ -56,5 +56,7 @@ def prepare(dest):
  prepare_portal_pts_diagnostics(stage)
  from computer_engine.native.linux.patch_direct_review import prepare_direct_review
  prepare_direct_review(stage)
+ from computer_engine.native.linux.patch_native_command_clock import prepare_native_command_clock
+ prepare_native_command_clock(stage)
  return stage/'clients/Cargo.toml'
 if __name__=='__main__':print(prepare(sys.argv[1]))

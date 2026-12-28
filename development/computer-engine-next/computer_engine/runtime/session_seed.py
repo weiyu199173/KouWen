@@ -7,6 +7,7 @@ WireSink and native command-result protocol remain in use.
 """
 from __future__ import annotations
 from threading import Event
+import asyncio
 from freefall.commands import Command, LineParser
 from freefall.types import Frame
 from math import isfinite
@@ -247,12 +248,14 @@ class SessionSeed:
         except Exception:self.action_ledger.incomplete=True
 
     def note_ack(self, cmd_id, reply):
-        self.action_ledger.native_ack(cmd_id,reply)
+        recorded=self.action_ledger.native_ack(cmd_id,reply)
         if not self._first_active or not self._sent or self._ack is not None:
             return
-        if (type(reply) is dict and reply.get("cmd_id")==cmd_id
+        if (recorded is True and type(reply) is dict and reply.get("cmd_id")==cmd_id
                 and reply.get("ok") is True and finite(reply.get("at"))):
+            from .verified_readback import COMMAND_CLOCK_FIELD
             self._ack={"cmd_id":cmd_id,"ok":True,"at":reply["at"]}
+            if COMMAND_CLOCK_FIELD in reply:self._ack[COMMAND_CLOCK_FIELD]=dict(reply[COMMAND_CLOCK_FIELD])
             self._ack_t=self._owner.clock.now()
 
     def _identity(self, f):
@@ -275,14 +278,44 @@ class SessionSeed:
         if self._ack is None or not self._task_current():
             return None
         try:
+            from .verified_readback import (command_clock,native_clock_required,readback_after_ack)
             b,s=self._brain,self._owner
-            f=await s.ring.wait_next_after(self.frame.seq,self._ack_t,
-                    min(2.0,b.cfg.app_response_timeout_s),self._ack["at"])
-            if (self._identity(f) is None or f.seq<=self.frame.seq
-                    or f.meta["captured"]<self._ack["at"]):
-                return None
-            self._verify_frame=f
-            return f
+            base=self.binding.frame_identity;required=native_clock_required(s)
+            ok,stamp=command_clock(self._ack,base,required=required)
+            if not ok:return None
+            timeout=min(2.0,b.cfg.app_response_timeout_s)
+            def proved(f):
+                i=self._identity(f)
+                return i is not None and readback_after_ack(base,i,f,self._ack,required=required)
+            if stamp is None:
+                # Genuinely legacy native transport, same original wait.
+                f=await s.ring.wait_next_after(self.frame.seq,self._ack_t,timeout,self._ack["at"])
+                if not proved(f):return None
+                self._verify_frame=f
+                return f
+            # Real absolute command-return bound. Inspect retained accepted
+            # observations first; a cached/predating frame whose relative
+            # capture time looks new is not readback. Continue using only
+            # the original Ring's bounded wait, never another grab/provider.
+            deadline=asyncio.get_running_loop().time()+timeout
+            cursor=self.frame.seq
+            while self._task_current():
+                # Never call identity_for/retained inside FrameRing.wait_for
+                # predicates: the original ring holds its own nonrecursive lock.
+                for f in reversed(s.ring.latest(16)):
+                    if f.seq<=self.frame.seq:break
+                    if proved(f):
+                        self._verify_frame=f
+                        return f
+                left=deadline-asyncio.get_running_loop().time()
+                if left<=0:return None
+                f=await s.ring.wait_next_after(cursor,self._ack_t,left,self._ack["at"])
+                if f is None:return None
+                if proved(f):
+                    self._verify_frame=f
+                    return f
+                cursor=max(cursor,f.seq)
+            return None
         except Exception:
             return None
 
@@ -291,7 +324,7 @@ class SessionSeed:
         return f if f is not None and self._identity(f) is not None else None
 
     def note_verified(self, frame, p):
-        from .verified_readback import VerifiedReadback
+        from .verified_readback import VerifiedReadback,native_clock_required
         if (frame is not self._verify_frame or self._ack is None
                 or type(p) not in (float,int) or not 0<=p<=1 or not self._task_current()):
             return False
@@ -302,7 +335,8 @@ class SessionSeed:
             command_id=self._ack["cmd_id"],native_reply=self._ack,observed_frame=frame,
             observed_identity=identity,
             effect_current=lambda b,c,f,i:self.effect_current(b,c,f,i,p),
-            authority_current=lambda b,f,i:self._identity(f)==i)
+            authority_current=lambda b,f,i:self._identity(f)==i,
+            require_native_clock=native_clock_required(self._owner))
         if proof is None or not self._task_current() or not self.action_ledger.verified(proof):
             return False
         self._proof=proof

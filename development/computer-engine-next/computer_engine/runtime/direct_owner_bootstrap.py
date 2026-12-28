@@ -144,8 +144,10 @@ class DirectOwnerBootstrap:
                 or self.scope_epoch!=h["authority_epoch"] or self.scope_key!=self.key(h,g)):
             return False
         if g["screen"]=="none":return not h["want_frame"]
-        f=native_factory(self.owner);actual=f.latest if f is not None else None
-        receipt=f.receipt_for(f.latest_frame) if actual is not None else None
+        f=native_factory(self.owner)
+        observed=f.scope_observation(MAX_FRAME_AGE_NS,allow_pending=True) if f is not None else None
+        actual=observed[1] if observed is not None else None
+        receipt=f.receipt_for(observed[0]) if observed is not None else None
         return (actual is not None and permit.frame is not None and actual.epoch==permit.frame.epoch
                 and receipt is not None and receipt.scope_kind==("screen" if g["screen"]=="selected-display" else "private")
                 and (g["input"]!="selected-display" or self.owner.mode=="drive" and self.owner.consent is True))
