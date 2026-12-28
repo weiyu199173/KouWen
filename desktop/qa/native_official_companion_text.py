@@ -107,6 +107,56 @@ class CompanionHost(Host):
         return {action:(lambda a=action:self.native_interaction_scope_control(c._owner,a))
                 for action in ("enable","mute","revoke")}
 
+    def bind_activated_listening_fixture(self,owner,*,selected,ready,os_permission,start_capture,admit):
+        # One explicit private NativeInteractionConsent -> original ordered
+        # Capture -> actual signed v2 fixture adapter -> Host admission.
+        # No production flag or real device/API is enabled by this seam.
+        from desktop.assistant.continuous_listening import ListeningFixtureController
+        from desktop.assistant.official_desktop_speech import OfficialListeningAsrAccess
+        from desktop.assistant.ordinary_audio_consent import activated_listening_fixture
+        from desktop.voice.mic import Capture
+        link=self.dsh
+        if (type(link) is not OfficialDesktopLink or link.is_loopback_fixture is not True
+                or link.voice_preview or not all(callable(x) for x in (selected,ready,os_permission,start_capture,admit))
+                or start_capture==Capture.start):return False
+        def selected_ready(scope):
+            return ready(scope) is True and OfficialListeningAsrAccess.status_ready(link)
+        def start(activation):
+            # The native owner already checked old release and scope; no
+            # dialog or task creation here. A delayed start cannot revive an
+            # activation whose Event or durable scope was withdrawn.
+            if not activation.authority_current():return False
+            approval=activated_listening_fixture(owner,activation)
+            access=OfficialListeningAsrAccess(approval,owner,link)
+            if not access.provider_ready():return False
+            with self.lock:
+                if self._closing or self._interaction_consent is not activation.controller or self.dsh is not link:return False
+                c=self._listening_fixture
+                if c is None:
+                    c=ListeningFixtureController(approval,owner,start_capture=start_capture,
+                        transcribe=access,submit=lambda r:self._accept_listening_fixture(c,owner,r,admit))
+                    self._listening_fixture=c
+                    new=True
+                else:new=False
+            if not new and not c.rebind_activation(owner,approval,access):return False
+            if not activation.local_current():c.revoke();return False
+            return c.control(owner,"start",c.view()["captureRevision"])
+        def retire(activation):
+            c=self._listening_fixture
+            if c is not None and c._approval.activation is activation:c.revoke()
+            return True
+        def released(activation):
+            c=self._listening_fixture
+            if c is None:return True
+            prior=c._approval.activation
+            if prior is not activation and (prior is None or prior.generation>=activation.generation):return False
+            # A failed start may never have rebound the previously released
+            # source. That is not a new unknown device.
+            s=c._source
+            return s is None or (s.join(0) and s.release_known is True)
+        return self.bind_native_interaction_consent(owner,selected=selected,ready=selected_ready,
+            os_permission=os_permission,start=start,retire=retire,released=released)
+
     def bind_listening_fixture(self,approval,owner,*,start_capture,transcribe,admit):
         """Trusted test installer only. Existing official QA remains one-shot."""
         from desktop.assistant.continuous_listening import ListeningFixtureController
@@ -133,6 +183,8 @@ class CompanionHost(Host):
         # input transaction. Callback may only admit synthetic local input;
         # it is not an official DSH/native control or authorization result.
         from desktop.assistant.ordinary_audio_consent import ListeningFinal
+        activation=controller._approval.activation
+        if activation is not None and not activation.authority_current():return False
         with self.lock:
             if (self._closing or self._listening_fixture is not controller
                     or type(receipt) is not ListeningFinal or receipt.source is not controller._source
@@ -151,16 +203,16 @@ class CompanionHost(Host):
         persistent=self._interaction_consent
         if persistent is not None:persistent.mute(persistent._owner)
         c=self._listening_fixture
-        if c is not None:c.revoke()
+        if c is not None and persistent is None:c.revoke()
         return super().mute_voice()
 
     def begin_shutdown(self,*,wait_for_voice=False):
         persistent=self._interaction_consent
         if persistent is not None:persistent.shutdown()
         c=self._listening_fixture
-        if c is not None:c.revoke()
+        if c is not None and persistent is None:c.revoke()
         worker=super().begin_shutdown(wait_for_voice=wait_for_voice)
-        if wait_for_voice and ((c is not None and not c.shutdown_confirmed()) or
+        if wait_for_voice and ((c is not None and persistent is None and not c.shutdown_confirmed()) or
                 (persistent is not None and not persistent.shutdown_confirmed())):
             from desktop.host import _VOICE_SHUTDOWN_UNKNOWN
             if sys.stderr is not None:

@@ -218,11 +218,15 @@ class OfficialListeningAsrAccess:
         self._lock=Lock();self._active=None;self._last=None;self._closed=False
 
     def provider_ready(self):
+        return not self._closed and self.status_ready(self._link)
+
+    @staticmethod
+    def status_ready(link):
         # A distinct signed status means availability, not a mic grant.
         import stat,json
         from .official_desktop_link import _pairs
-        path=self._link.root/"listening-speech-provider-status.json"
-        if self._closed or not _kept_dir(self._link.root):return False
+        if type(link) is not OfficialDesktopLink or not _kept_dir(link.root):return False
+        path=link.root/"listening-speech-provider-status.json"
         try:
             fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
             try:
@@ -236,7 +240,7 @@ class OfficialListeningAsrAccess:
             return (type(x) is dict and set(x)=={"kind","ready","proof"}
                     and x["kind"]=="listening-speech-provider-status" and x["ready"] is True
                     and type(x["proof"]) is str and hmac.compare_digest(x["proof"],
-                    _mac(self._link.secret,["kouwen-listening-speech-provider-status-v2",True])))
+                    _mac(link.secret,["kouwen-listening-speech-provider-status-v2",True])))
         except (OSError,ValueError,TypeError):return False
 
     def _cancel_attempt(self,a):
@@ -264,7 +268,7 @@ class OfficialListeningAsrAccess:
                 and lease.generation==segment.generation and not self._closed
                 and s.listening_segment_current(self._owner,segment) is True and source_current() is True)
             except Exception:return False
-        if not source_live() or not self.provider_ready():return None
+        if not source_live() or not self.provider_ready() or not self._approval.authority_current(self._owner):return None
         order=(segment.generation,segment.epoch,segment.ordinal)
         a=_ListeningAttempt(s,segment.generation)
         with self._lock:
@@ -339,6 +343,7 @@ class OfficialListeningAsrAccess:
             lines=_Lines(peer,current)
             ready=lines.take(deadline)
             if ready!=expected or any(type(ready.get(k)) is not int for k in ids) or not link._same_peer(peer) or not current():return None
+            if not self._approval.authority_current(self._owner) or not current():return None
             peer.sendall(wav) # at most one, no retry after partial/unknown write
             r=lines.take(deadline)
             fields={"kind","nonce","requestId","frames","audioHash","goalHash","text","proof",*ids}
@@ -352,7 +357,7 @@ class OfficialListeningAsrAccess:
             goal_hash=hashlib.sha256(text.encode()).hexdigest()
             if (r["goalHash"]!=goal_hash or type(r["proof"]) is not str or not hmac.compare_digest(r["proof"],
                     _mac(link.secret,["kouwen-listening-speech-final-v2",*binding,goal_hash]))):return None
-            return text if current() else None
+            return text if current() and self._approval.authority_current(self._owner) and current() else None
         finally:
             _finish_listening_sockets(listener,peer)
             _remove_listening_owned(sp,si)

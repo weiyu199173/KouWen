@@ -304,3 +304,37 @@ scheduler/原 Session 绑定与 provider IPC；原 Linux owner 已有 idle 1FPS�
 active 4FPS，同一 preparing bool 在取消/普通 A/D 下可能高频常驻；后续
 以真实 utterance 生命周期 typed hint 退到 idle，不能新增屏幕流，当前无
 Rust 构建证据、不声称已修或编译。
+
+## 第十一窄片：持久同意真正连接已有单源和逐段 wire（隔离软件原宿主）
+
+`CompanionHost.bind_activated_listening_fixture` 是原 trusted native action 到持久
+`NativeInteractionConsent` → 同一个 ListeningFixtureController →
+原有 ordered Capture → OfficialListeningAsrAccess v2 → Host exact final claim
+的实际软件调用链。旧 reader/ASR 都 join 且实际释放确认后才 rebind 新 activation，
+不增加第二个 controller。新已验证 activation 在原 Capture 内有类型化资格，
+不沿用旧30秒诊断时限；裸秒 None / 布尔 / 普通 Event 拒绝。短期单段 wire 时限不变。
+本机撤销 Event 即时生效，reader 以有界周期复核当前持久 scope/OS/provider，
+外发和最终接纳仍校验现态，PortAudio callback 不直接读 SQLite 或调用模型。
+自然故障/超载/帧停顿只退休当前活动代次，不删除同范围持久批准，用户仍必须
+主动重新启麦并证明上一代真实释放。没有自动启动或重开。
+
+新增五项实际软件 activation→Capture→签名终稿反例含 native 首审一次、同范围
+mute/reopen 新代次免审、OS撤回、在途原 socket 关闭、故障保持持久 scope、
+裸取消对象无无限期权限。使用真实 app-private SQLite、合成 driver、模拟 Unix peer,
+明确不是真实物理授权/服务。正式可信已安装官方应用、provider 接收配置、
+原 Host首决策 admission/IPC 与真实 OS grant 还需接入；当前仍 fixture-only，旧 QA 不变。
+
+同时新 listener 原有诊断增加最多128个成功终稿的无内容耗时窗口：
+封口至 ASR 启动排队、ASR 用时、回执至 Host 接纳、封口至接纳，
+分别记录 P50/P95 和 sampleCount/completedCount。仅同一宿主 monotonic
+相对时长，不保存绝对时间、任务文本、声音、截图、秘钥或身份，不是物理起声时刻
+或实机端到端性能；失败/撤权不计为成功样本。后续首路由/首动作/核验时钟按第五批加入。
+
+扩展回归（Python 3.12，已验证官方模块目录）：
+```sh
+XK_VERIFIED_OFFICIAL_SPEECH_MODULES=/absolute/verified/node_modules python3 -B -m unittest -v desktop.qa.test_native_official_voice_pair desktop.qa.test_native_official_companion_text desktop.qa.test_native_ordinary_cloud_pipeline desktop.qa.test_native_ordinary_long_source desktop.qa.test_native_ordinary_retirement desktop.qa.test_native_ordinary_direct_official desktop.qa.test_official_speech_source_probe desktop.voice.test_continuous desktop.assistant.test_continuous_voice desktop.qa.test_native_continuous_dsh desktop.qa.test_native_continuous_local_recognition desktop.test_dsh_delegation_flow desktop.test_dsh_delegation_host desktop.qa.test_continuous_listening_fixture desktop.qa.test_persistent_interaction_consent desktop.qa.test_listening_speech_wire desktop.qa.test_activated_listening_wire desktop.voice.test_mic desktop.voice.test_mic_clock
+```
+
+184 项，172 通过、12 跳过。跳过为环境 AF_UNIX 拒绝及可选公开本地
+ASR/LLM/合成语音模型样本/SDK-TLS 条件。包括本轮五项和原旧路径反例，
+未调用真实外部服务或设备。

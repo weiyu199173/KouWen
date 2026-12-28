@@ -71,6 +71,12 @@ class SourceFixture(unittest.TestCase):
         self.assertTrue(wait(lambda:len(self.admitted)==2))
         self.assertEqual([(r.generation,r.ordinal) for r in self.admitted],[(1,1),(1,2)])
         self.assertEqual(len(self.calls),2)
+        self.assertTrue(wait(lambda:s.diagnostic_view()["listeningLatency"]["sampleCount"]==2))
+        metrics=s.diagnostic_view()["listeningLatency"]
+        self.assertEqual(metrics["completedCount"],2)
+        for name in ("queue","asr","host","sealedToAccepted"):
+            self.assertTrue(0<=metrics[name]["p50Ms"]<=metrics[name]["p95Ms"])
+        self.assertEqual(set(metrics),{"sampleCount","completedCount","queue","asr","host","sealedToAccepted"})
     def test_mute_denies_late_and_resume_requires_both_joins(self):
         self.held=threading.Event()
         s=self.open();self.say();self.assertTrue(self.entered.wait(1))

@@ -39,6 +39,7 @@ class _Final:
     start: float | OrderedSpeechMark
     end: float | OrderedSpeechMark
     pcm: bytes = field(repr=False)
+    sealed_ns: int | None = field(default=None, repr=False)
 
 
 class _Utterance:
@@ -190,6 +191,7 @@ class ContinuousSpeechSource:
         self._stream_active=self._stream_receipt=self._stream_segment=None
         self._stream_claimed=False
         self._stream_issue=None
+        self._stream_timing=deque(maxlen=128) if listening is not None and diagnostics else None
         self._ordinary_real,self._ordinary_dsh=direct_real,direct_dsh
         self._ordinary_profile=direct_profile
         self._ordinary_capture_seconds=direct_seconds
@@ -252,6 +254,15 @@ class ContinuousSpeechSource:
         with self._cond:
             if self._diagnostic is None:return None
             result=dict(self._diagnostic)
+            if self._stream_timing is not None:
+                samples=tuple(self._stream_timing)
+                def percentile(col,q):
+                    values=sorted(row[col] for row in samples)
+                    return values[max(0,math.ceil(q*len(values))-1)] if values else None
+                result["listeningLatency"]={"sampleCount":len(samples),
+                    "completedCount":result["decodeAccepted"],
+                    **{name:{"p50Ms":percentile(i,.50),"p95Ms":percentile(i,.95)}
+                       for i,name in enumerate(("queue","asr","host","sealedToAccepted"))}}
             if self._ordinary_approval is not None:
                 proof=self._ordinary_proof
                 result["sourceElapsedMs"]=self._ordinary_elapsed_ms
@@ -281,13 +292,19 @@ class ContinuousSpeechSource:
         with self._cond:return self._reason or ("complete_released" if self._ordinary_task_closed is not None else None)
 
     def start(self, *, authorized, seconds=SESSION_LIMIT, deadline=None):
-        if (authorized is not True or type(seconds) not in (int,float)
-                or not math.isfinite(seconds) or not 0<seconds<=(self._ordinary_capture_seconds if self._ordinary_approval is not None
-                         else LOCAL_WAKE_PREVIEW_LIMIT if self._local_wake_preview else SESSION_LIMIT)
-                or deadline is not None and (type(deadline) not in (int,float) or not math.isfinite(deadline))):
-            return None
-        now=self._clock()
-        end=min(now+seconds,deadline) if deadline is not None else now+seconds
+        persistent=self._listening is not None and self._listening.approval.activation is not None
+        if persistent:
+            if (authorized is not True or seconds is not None or deadline is not None
+                    or not self._listening.approval.authority_current(self._listening_owner)):return None
+            now=self._clock();end=float("inf")
+        else:
+            if (authorized is not True or type(seconds) not in (int,float)
+                    or not math.isfinite(seconds) or not 0<seconds<=(self._ordinary_capture_seconds if self._ordinary_approval is not None
+                             else LOCAL_WAKE_PREVIEW_LIMIT if self._local_wake_preview else SESSION_LIMIT)
+                    or deadline is not None and (type(deadline) not in (int,float) or not math.isfinite(deadline))):
+                return None
+            now=self._clock()
+            end=min(now+seconds,deadline) if deadline is not None else now+seconds
         if self._ordinary_approval is not None:end=min(end,self._ordinary_approval.deadline)
         if self._listening is not None:end=min(end,self._listening.deadline)
         if end<=now:return None
@@ -700,14 +717,15 @@ class ContinuousSpeechSource:
                 return kind if type(kind) is str and kind in CAPTURE_FAILURE_KINDS else None
             except Exception:return None
         try:
-            args=dict(authorized=True,cancelled=self._cancel,seconds=seconds,request_deadline=self._deadline)
+            args=dict(authorized=True,cancelled=self._cancel,seconds=seconds,request_deadline=self._deadline if seconds is not None else None)
             if self._ordinary_approval is not None:
                 from .ordinary_direct_source import _DirectCaptureCancel
                 args["cancelled"]=_DirectCaptureCancel(self._cancel,self._ordinary_approval,self._ordinary_owner,
                     source=self,token=self._token,deadline=self._deadline)
             if self._listening is not None:
                 from desktop.assistant.ordinary_audio_consent import _ListeningCaptureCancel
-                args["cancelled"]=_ListeningCaptureCancel(self._cancel,self._listening,self._listening_owner)
+                args["cancelled"]=_ListeningCaptureCancel(self._cancel,self._listening,self._listening_owner,
+                    source=self,token=self._token)
             if self._local_wake_preview:args["local_ordered_wake"]=True
             capture=self._start_capture(**args)
             if type(capture) is not Capture:raise TypeError("audited source required")
@@ -725,13 +743,21 @@ class ContinuousSpeechSource:
                 return
             if (self._ordinary_approval is not None or self._listening is not None) and not self._awake:
                 self.stop("callback_rejected");return
-            last_frame=self._clock()
+            last_frame=self._clock();next_authority_check=last_frame
             while not self._cancel.is_set():
                 if self._ordinary_task_close is not None:break
                 if self._ordinary_approval is not None and not self._ordinary_current():
                     self.stop("withdrawn");break
                 if self._listening is not None and not self._listening.current(self._listening_owner):
                     self.stop("withdrawn");break
+                if (self._listening is not None and self._listening.approval.activation is not None
+                        and self._clock()>=next_authority_check):
+                    # No SQLite/OS/provider read inside PortAudio or source
+                    # condition. Local user revoke is Event-immediate; the
+                    # reader also catches external scoped changes.
+                    if not self._listening.approval.authority_current(self._listening_owner):
+                        self.stop("withdrawn");break
+                    next_authority_check=self._clock()+.25
                 if self._clock()>=self._deadline:
                     self.stop("expired");break
                 frame=(capture.read_sequence(scope,timeout=.05) if ordered
@@ -860,7 +886,8 @@ class ContinuousSpeechSource:
                         self._sealed=True
                         begin=(OrderedSpeechMark(scope,frames[0].support_first) if ordered else frames[0].support_start_s)
                         end=(OrderedSpeechMark(scope,frames[-1].support_last+1) if ordered else frames[-1].support_end_s)
-                        job=_Final(ordinal,epoch,not self._awake,begin,end,b"".join(f.pcm for f in frames))
+                        job=_Final(ordinal,epoch,not self._awake,begin,end,b"".join(f.pcm for f in frames),
+                            time.monotonic_ns() if self._stream_timing is not None else None)
                         if (self._ordinary_approval is not None or self._fixture_snapshot_epoch==epoch) and self._awake:
                             # Explicit fake-only route *instead of* local final
                             # decode. If it failed, no fallback/duplicate turn.
@@ -976,7 +1003,9 @@ class ContinuousSpeechSource:
                     self._diagnostic["decodeStarted"]+=1;self._diagnostic["decodeActive"]=True
             # Only a complete original ordered PCM job reaches this explicit
             # synthetic callback. No prefix, local model or fallback.
+            asr_start=time.monotonic_ns() if job.sealed_ns is not None else None
             text=self._stream_transcribe(segment,current)
+            asr_end=time.monotonic_ns() if asr_start is not None else None
             segment=None
             if (type(text) is not str or not text.strip() or len(text)>MAX_TEXT_CHARS
                     or any(unicodedata.category(c).startswith("C") for c in text)):
@@ -994,6 +1023,14 @@ class ContinuousSpeechSource:
                 if self._stream_claimed and accepted:
                     self._stream_issue=None
                     if self._diagnostic is not None:self._diagnostic["decodeAccepted"]+=1
+                    if self._stream_timing is not None and asr_end is not None:
+                        received=time.monotonic_ns()
+                        marks=(job.sealed_ns,asr_start,asr_end,received)
+                        if all(a<=b for a,b in zip(marks,marks[1:])):
+                            # Only elapsed milliseconds, no absolute timestamp,
+                            # text, identity, provider response or PCM retained.
+                            self._stream_timing.append(tuple(round((b-a)/1e6,3) for a,b in zip(marks,marks[1:]))+
+                                                       (round((received-job.sealed_ns)/1e6,3),))
                 else:self._stream_issue="host_unaccepted"
         except Exception:
             with self._cond:self._stream_issue="asr_unconfirmed"

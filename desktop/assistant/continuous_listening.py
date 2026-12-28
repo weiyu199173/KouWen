@@ -30,6 +30,27 @@ class ListeningFixtureController:
             return False
         return source.attend(token)
 
+    def _source_retired(self,source):
+        # Driver failure/backlog retires this actual activation, not the
+        # saved user scope. No lock, dialog, device or durable write here.
+        if self._source is source:
+            activation=self._approval.activation
+            if activation is not None:activation.veto.set()
+
+    def rebind_activation(self,owner,approval,transcribe):
+        # Reuse the existing controller. A new native click has a new
+        # activation and source; only after the old reader/ASR is fully
+        # joined and the driver released may the selected adapter change.
+        if (owner is not self._owner or type(approval) is not ListeningFixtureApproval
+                or approval.activation is None or not callable(transcribe)
+                or not approval.authority_current(owner)):return False
+        with self._control:
+            old=self._source;prior=self._approval.activation
+            if (prior is None or prior.local_current() or approval.activation.generation<=prior.generation
+                    or old is not None and (old.release_known is not True or not old.join(0))):return False
+            self._approval,self._transcribe,self._source=approval,transcribe,None
+            self._revision+=1;return True
+
     def control(self,owner,action,revision):
         # Called only by private native fixture seam, not /api/command.
         if owner is not self._owner or type(action) is not str or type(revision) is not int:return False
@@ -44,11 +65,14 @@ class ListeningFixtureController:
                 source=ContinuousSpeechSource(decode=None,read_mode="ordered_pcm",chat_only=True,diagnostics=True,
                     listening_fixture=(lease,owner,self._transcribe),start_capture=self._start_capture,
                     on_open=lambda token,deadline:self._open(source,token,deadline),
-                    on_onset=lambda *args:True,on_final=self._submit,on_retire=lambda *args:None)
+                    on_onset=lambda *args:True,on_final=self._submit,on_retire=lambda *args:self._source_retired(source))
                 self._source=source;self._revision+=1
-                seconds=min(source._listening.deadline-time.monotonic(),source._listening.approval.deadline-time.monotonic())
-                if seconds>0 and source.start(authorized=True,seconds=seconds,deadline=lease.deadline) is not None:
-                    return True
+                if self._approval.activation is not None:
+                    started=source.start(authorized=True,seconds=None,deadline=None)
+                else:
+                    seconds=min(source._listening.deadline-time.monotonic(),source._listening.approval.deadline-time.monotonic())
+                    started=source.start(authorized=True,seconds=seconds,deadline=lease.deadline) if seconds>0 else None
+                if started is not None:return True
                 source.stop("withdrawn");self._approval.revoke(owner);return False
             if action=="mute":
                 if old is None or old.reason is not None:return False

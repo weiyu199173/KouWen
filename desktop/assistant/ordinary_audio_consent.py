@@ -412,21 +412,36 @@ def present_native_audio_approval(owner,*,profile="short"):
 # Production must add a native consent with explicit receiver/range/expiry
 # and a repeatable verified transport. The existing one-shot grant is intact.
 _LISTENING_FIXTURE=object()
+_LISTENING_ACTIVATED_FIXTURE=object()
 LISTENING_SEGMENT_MAX_FRAMES=_LONG_SEGMENT_FRAMES
 
 
 class ListeningFixtureApproval:
-    def __init__(self,mint,owner,*,seconds):
-        if (mint is not _LISTENING_FIXTURE or type(owner) is not object
-                or type(seconds) not in (int,float) or not math.isfinite(seconds)
-                or not 0<seconds<=SESSION_LIMIT):
-            raise ValueError("bounded listening fixture required")
-        self._owner=owner;self.deadline=time.monotonic()+seconds
-        self._lock=Lock();self._veto=Event();self._generation=0
+    def __init__(self,mint,owner,*,seconds,activation=None):
+        from .persistent_interaction_consent import InteractionActivation
+        if type(owner) is not object:raise ValueError("exact listening owner required")
+        if mint is _LISTENING_ACTIVATED_FIXTURE:
+            if (seconds is not None or type(activation) is not InteractionActivation
+                    or activation.controller._owner is not owner
+                    or not activation.authority_current()):raise ValueError("exact native activation required")
+            deadline=float("inf");generation=activation.generation-1
+        elif (mint is _LISTENING_FIXTURE and activation is None
+                and type(seconds) in (int,float) and math.isfinite(seconds) and 0<seconds<=SESSION_LIMIT):
+            deadline=time.monotonic()+seconds;generation=0
+        else:raise ValueError("bounded or explicitly activated listening fixture required")
+        self._owner=owner;self.deadline=deadline;self.activation=activation
+        self._lock=Lock();self._veto=Event();self._generation=generation
         self._lease=None
 
     def current(self,owner):
-        return owner is self._owner and not self._veto.is_set() and time.monotonic()<self.deadline
+        # PortAudio callback: only local Events and monotonic deadline.
+        a=self.activation
+        return (owner is self._owner and not self._veto.is_set() and time.monotonic()<self.deadline
+                and (a is None or a.local_current()))
+
+    def authority_current(self,owner):
+        # Reader/transport/Host boundary only, never PortAudio callback.
+        return self.current(owner) and (self.activation is None or self.activation.authority_current())
 
     def next_source(self,owner):
         # The previous *actual* source must have retired and released both
@@ -434,6 +449,7 @@ class ListeningFixtureApproval:
         with self._lock:
             if not self.current(owner):return None
             old=self._lease
+            if self.activation is not None and old is not None:return None
         if old is not None:
             src=old._source
             if (not old._retired.is_set() or src is None
@@ -457,11 +473,17 @@ def fixture_listening_approval(owner,*,seconds=SESSION_LIMIT):
     return ListeningFixtureApproval(_LISTENING_FIXTURE,owner,seconds=seconds)
 
 
+def activated_listening_fixture(owner,activation):
+    # Durable approval is not an input argument; only a live private
+    # native activation selected by NativeInteractionConsent qualifies.
+    return ListeningFixtureApproval(_LISTENING_ACTIVATED_FIXTURE,owner,seconds=None,activation=activation)
+
+
 class _ListeningGeneration:
     def __init__(self,approval,owner,generation):
         self.approval,self._owner,self.generation=approval,owner,generation
         self.deadline=approval.deadline
-        self._retired=Event();self._source=None;self._transport=None
+        self._retired=Event();self._source=None;self._transport=None;self._device_claimed=False
 
     def current(self,owner):
         return (owner is self._owner and self.approval._lease is self
@@ -509,8 +531,24 @@ class _ListeningGeneration:
 
 class _ListeningCaptureCancel:
     # PortAudio callback is Event/monotonic-only. No provider/Host locks.
-    def __init__(self,event,lease,owner):
+    def __init__(self,event,lease,owner,*,source=None,token=None):
         self._event,self._lease,self._owner=event,lease,owner
+        self._source,self._token=source,token
+
+    def claim_unbounded(self):
+        # Only this original reserved reader, from a current private
+        # explicit activation, may open a stream without the old QA timer.
+        from desktop.voice.continuous import ContinuousSpeechSource
+        import threading
+        s,lease=self._source,self._lease
+        if type(s) is not ContinuousSpeechSource or lease.approval.activation is None:return False
+        with s._cond,lease.approval._lock:
+            if (s._reader is not threading.current_thread() or s._token is not self._token
+                    or s._token is None or s._cancel is not self._event or s._capture is not None
+                    or s._listening is not lease or s._listening_owner is not self._owner
+                    or lease._source is not s or lease._device_claimed
+                    or s._deadline!=float("inf") or not lease.current(self._owner) or self.is_set()):return False
+            lease._device_claimed=True;return True
 
     def is_set(self):
         return self._event.is_set() or not self._lease.current(self._owner)
