@@ -240,3 +240,27 @@ XK_VERIFIED_OFFICIAL_SPEECH_MODULES=/absolute/verified/node_modules python3 -B -
 
 61 项，57 通过、4 跳过（可选模型/平台依赖）。正式持续授权 + native activation
 仍在开发；当前未改变默认产品链路。
+
+## 第九窄片：同范围持久授权的实际档案与私有原生入口
+
+实现负责人 01:45 的产品裁决的存储/激活部分，复用原 Assistant 已有 app-private
+SQLite 档案，未增加数据库、持久密钥或活动录音状态。
+`InteractionScopeStore` 仅一条 canonical 用途/接收者/配置摘要/画面与输入范围、
+授权版本及撤销位，绑定当前真实档案路径和文件身份；同范围重新启麦免重复应用审核，
+新档案/复制/文件换位/接收方或范围改变不继承。每次主动开启仍复查 OS 和原能力就绪，
+建立只驻内存的新 `InteractionActivation`。撤销先本地 veto 再持久保存；
+SQLite writer busy 时用私有空否决标志防崩溃后恢复旧授权，并明确未确认持久写入，
+而非假报成功。持久范围/activationLive 均非硬件已收音的证据。
+
+现有 CompanionHost 新私有 native control seam 与 Linux 真 GTK 右键菜单**仅在
+显式准备该能力时**接原生首次确认；renderer/API 不可 mint。右键是临时可信接入
+供后续真正麦克风按钮迁入，未改变最终 VIS 或现有默认生产/一次性 QA。
+当前测试注入 synthetic activation/OS/provider/释放，下一步才将该真实授权
+活动代次与同一个 Capture、逐段原官方 ASR wire 完整接通。不能从保存授权推断
+已适配真实设备、服务、声画或原输入。
+
+复测：`desktop.qa.test_persistent_interaction_consent` 单独 10/10；
+与 `test_continuous_listening_fixture`、`test_listening_speech_wire`、
+`test_native_official_companion_text`、`test_native_official_voice_pair.OfficialFinalBoundary`
+组合 37/37；`desktop.native.test_linux_overlay`、`test_linux_parent_risk`、
+`test_linux_dsh_text` 16 项中 15 过、1 跳过。均软件/本地回环，未发真实外部请求或设备。

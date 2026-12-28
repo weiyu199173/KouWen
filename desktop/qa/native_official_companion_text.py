@@ -65,10 +65,47 @@ class CompanionHost(Host):
                                   and self.dsh.is_loopback_fixture is False)
         self._workbench_pending=False
         self._listening_fixture=None
+        self._interaction_consent=None
         # Only the actual paired launcher knows its official data root.
         # This is four cosmetic values, not a task or permission source.
         self._appearance_data_root=(appearance_data_root if self._canonical_workbench
             and isinstance(appearance_data_root,Path) and appearance_data_root.is_absolute() else None)
+
+    def bind_native_interaction_consent(self,owner,*,selected,ready,os_permission,start,retire,released):
+        # Private launcher binding only. The concrete installed adapter is
+        # responsible for real provider readiness, native OS permissions,
+        # device release, task authority and per-segment signed requests.
+        # Binding does not review, persist, or open anything.
+        from desktop.assistant.persistent_interaction_consent import NativeInteractionConsent
+        with self.lock:
+            if (self._closing or self._interaction_consent is not None
+                    or self._listening_fixture is not None or self._continuous_voice is not None
+                    or self.voice is not None or self._dictation_panel is not None
+                    or not self._dsh_text_only or type(self.dsh) is not OfficialDesktopLink or self.dsh.voice_preview):return False
+            try:
+                c=NativeInteractionConsent(self.assistant,owner,selected=selected,ready=ready,
+                    os_permission=os_permission,start=start,retire=retire,released=released)
+            except (ValueError,OSError,TypeError):return False
+            self._interaction_consent=c
+            return True
+
+    def native_interaction_scope_control(self,owner,action):
+        with self.lock:
+            c=self._interaction_consent
+            if self._closing or c is None or c.store.app is not self.assistant:return False
+        if action=="enable":return c.enable(owner)
+        if action=="mute":return c.mute(owner)
+        if action=="revoke":return c.revoke(owner)
+        return False
+
+    def native_interaction_actions(self):
+        # Only the trusted native runner obtains these local callbacks.
+        # No renderer message or HTTP payload contains the private owner.
+        with self.lock:
+            c=self._interaction_consent
+            if c is None or self._closing:return None
+        return {action:(lambda a=action:self.native_interaction_scope_control(c._owner,a))
+                for action in ("enable","mute","revoke")}
 
     def bind_listening_fixture(self,approval,owner,*,start_capture,transcribe,admit):
         """Trusted test installer only. Existing official QA remains one-shot."""
@@ -78,7 +115,8 @@ class CompanionHost(Host):
                 transcribe._link is not self.dsh or transcribe._approval is not approval
                 or transcribe._owner is not owner or not transcribe.provider_ready()):return False
         with self.lock:
-            if (self._closing or self._listening_fixture is not None or self._continuous_voice is not None
+            if (self._closing or self._listening_fixture is not None or self._interaction_consent is not None
+                    or self._continuous_voice is not None
                     or self.voice is not None or self._dictation_panel is not None
                     or type(self.dsh) is not OfficialDesktopLink or self.dsh.is_loopback_fixture is not True
                     or self.dsh.voice_preview or not callable(admit)
@@ -110,15 +148,20 @@ class CompanionHost(Host):
         return controller.control(owner,action,revision)
 
     def mute_voice(self):
+        persistent=self._interaction_consent
+        if persistent is not None:persistent.mute(persistent._owner)
         c=self._listening_fixture
         if c is not None:c.revoke()
         return super().mute_voice()
 
     def begin_shutdown(self,*,wait_for_voice=False):
+        persistent=self._interaction_consent
+        if persistent is not None:persistent.shutdown()
         c=self._listening_fixture
         if c is not None:c.revoke()
         worker=super().begin_shutdown(wait_for_voice=wait_for_voice)
-        if c is not None and wait_for_voice and not c.shutdown_confirmed():
+        if wait_for_voice and ((c is not None and not c.shutdown_confirmed()) or
+                (persistent is not None and not persistent.shutdown_confirmed())):
             from desktop.host import _VOICE_SHUTDOWN_UNKNOWN
             if sys.stderr is not None:
                 try:print(_VOICE_SHUTDOWN_UNKNOWN,file=sys.stderr)
@@ -141,11 +184,15 @@ class CompanionHost(Host):
             if self._plain_keyboard:
                 # Remaining local admission only, not a provider-ready claim.
                 state["officialTextPreview"]={"available":not self._closing and self.dsh.can_accept() is True}
+        if native and self._interaction_consent is not None:
+            state["interactionConsent"]=self._interaction_consent.status()
         if native and self._listening_fixture is not None:
             state["listeningFixture"]=self._listening_fixture.view()
         return state
 
     def command(self,payload):
+        if (self._interaction_consent is not None and type(payload) is dict
+                and payload.get("kind") in ("voice_capture","voice_attention")):return False
         # A selected synthetic lane must not leak to old model/voice
         # paths. Public commands may not enable this test capability.
         if self._listening_fixture is not None and type(payload) is dict and payload.get("kind") in (

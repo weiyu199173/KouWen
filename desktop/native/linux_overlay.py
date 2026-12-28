@@ -292,7 +292,8 @@ def bind_voice_lifecycle(core, window, view, load_started):
     unmap and does not silently reopen or extend listening.
     """
     continuous=getattr(core,"_continuous_voice",None)
-    if getattr(core,"voice",None) is None and continuous is None:return None
+    if (getattr(core,"voice",None) is None and continuous is None
+            and getattr(core,"_interaction_consent",None) is None):return None
     first_load=True
 
     def mute(*_):
@@ -366,7 +367,10 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     view.connect('permission-request',lambda v,request:(request.deny(),True)[1])
     view.connect('run-file-chooser',lambda v,r:(r.cancel(),True)[1])
     context.connect('download-started',lambda ctx,d:d.cancel())
-    mute_voice=bind_voice_lifecycle(getattr(server,"core",None),window,view,Web.LoadEvent.STARTED)
+    core=getattr(server,"core",None)
+    mute_voice=bind_voice_lifecycle(core,window,view,Web.LoadEvent.STARTED)
+    selected=getattr(core,"native_interaction_actions",None)
+    interaction_actions=selected() if callable(selected) else None
     if risk_qa is not None:risk_qa.bind(server,window,view,GLib)
     shape=InputShape(disp.get_name());xid=None;drag=None;layout_ready=False;regions=();focus_regions=();failure=[]
     placement=0;expected=None;orb_box=None;desired_center=None;desired_work=work_tuple(work);revealed=False
@@ -501,7 +505,22 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             item=Gtk.MenuItem(label=title);item.set_sensitive(enabled)
             item.connect('activate',lambda *_:risk_qa.present(server,window,view));menu.append(item)
         menu.append(Gtk.SeparatorMenuItem())
-        if mute_voice is not None:
+        if interaction_actions is not None and qa_menu:
+            # Real native-right-click fallback while the mic icon's private
+            # activation seam is being integrated. No WebKit/JS context
+            # menu request can expose these new authorization callbacks.
+            for title,action in (("开启麦克风","enable"),("暂停麦克风","mute"),("撤销持续交互授权","revoke")):
+                item=Gtk.MenuItem(label=title)
+                def use_native_scope(*_args,action=action):
+                    if not local_page(view.get_uri(),server.origin):return
+                    if interaction_actions[action]() is not True and action=="revoke":
+                        d=Gtk.MessageDialog(transient_for=window,modal=True,
+                            message_type=Gtk.MessageType.WARNING,buttons=Gtk.ButtonsType.CLOSE,
+                            text="当前本机授权已阻断，持久撤销尚未确认。请再次撤销。")
+                        try:d.run()
+                        finally:d.destroy()
+                item.connect("activate",use_native_scope);menu.append(item)
+        elif mute_voice is not None and interaction_actions is None:
             item=Gtk.MenuItem(label='关闭本机语音')
             item.connect('activate',mute_voice);menu.append(item)
         item=Gtk.MenuItem(label='退出虚空叩问')
@@ -509,7 +528,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         menu.attach_to_widget(window,None);menu.popup_at_pointer(event)
         return True
     view.connect('context-menu',context_menu)
-    if mute_voice is not None or risk_qa is not None:
+    if mute_voice is not None or risk_qa is not None or interaction_actions is not None:
         # Only the original own-window GTK right press can expose the QA
         # menu item; WebKit's context-menu signal always uses qa_menu=False.
         # A current native event is not proof of physical identity (XTEST).
@@ -517,7 +536,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             try:
                 current=Gtk.get_current_event()
                 target=Gtk.get_event_widget(current) if current is not None else None
-                return (risk_qa is not None and local_page(view.get_uri(),server.origin) and
+                return ((risk_qa is not None or interaction_actions is not None) and local_page(view.get_uri(),server.origin) and
                     isinstance(event,(Gdk.Event,Gdk.EventButton)) and isinstance(current,(Gdk.Event,Gdk.EventButton)) and
                     event.get_event_type()==Gdk.EventType.BUTTON_PRESS and
                     current.get_event_type()==event.get_event_type() and event.send_event==0 and
@@ -531,7 +550,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             # Gdk.Event union and Gdk.EventButton have different Python
             # representations; use the checked get_button() path for QA,
             # never the union's .button member as a numeric prerequisite.
-            if risk_qa is not None and qa_right_press(event):
+            if (risk_qa is not None or interaction_actions is not None) and qa_right_press(event):
                 return context_menu(_view,None,event,None,qa_menu=True)
             if event.button==3:
                 return context_menu(_view,None,event,None)

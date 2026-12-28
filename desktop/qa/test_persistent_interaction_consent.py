@@ -1,0 +1,174 @@
+"""Persistent scope/activation with synthetic native review, no real device/API."""
+from dataclasses import replace
+import hashlib,shutil,sqlite3,tempfile,unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from desktop.assistant import Assistant
+from desktop.assistant.persistent_interaction_consent import (
+    InteractionReceiver,InteractionScope,InteractionScopeStore,NativeInteractionConsent)
+
+
+def scope_for():
+    return InteractionScope(
+        InteractionReceiver("synthetic-asr","https://asr.example.invalid/v1/audio","1"*64),
+        InteractionReceiver("synthetic-model","https://model.example.invalid/v1/messages","2"*64))
+
+
+class CanonicalScope(unittest.TestCase):
+    def test_exact_receiver_and_policy_scope(self):
+        s=scope_for()
+        self.assertEqual(InteractionScope.parse(s.canonical()),s)
+        self.assertNotEqual(replace(s,screen="selected-window",input="selected-window").canonical(),s.canonical())
+        self.assertNotEqual(replace(s,model_receiver=replace(s.model_receiver,configuration="3"*64)).canonical(),s.canonical())
+        with self.assertRaises(ValueError):replace(s,input="selected-display")
+        for url in ("http://localhost/a","https://user:pw@example.invalid/a",
+                    "https://example.invalid/a?k=x","https://EXAMPLE.invalid/a","https://example.invalid/a#x",
+                    "https://example.invalid","https://example.invalid//a"):
+            with self.subTest(url=url),self.assertRaises(ValueError):
+                InteractionReceiver("synthetic",url,"a"*64)
+        with self.assertRaises(ValueError):InteractionReceiver("synthetic","https://example.invalid/a","not-a-digest")
+        with self.assertRaises(ValueError):InteractionScope.parse(s.canonical()+" ")
+
+
+class PersistentScope(unittest.TestCase):
+    def setUp(self):
+        root=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path=root/"profile.sqlite3";self.app=Assistant(self.path);self.owner=object()
+        self.scope=scope_for();self.ready=True;self.os=True;self.release=True
+        self.reviews=[];self.admissions=[];self.retirements=[];self.releases=set()
+        self.enterContext(patch("desktop.assistant.persistent_interaction_consent.present_native_interaction_scope",
+            side_effect=lambda s:self.reviews.append(s) or True))
+        self.c=self.make(self.app,self.owner)
+        self.addCleanup(self.c.shutdown)
+    def make(self,app,owner):
+        def start(a):
+            self.assertTrue(a.authority_current())
+            self.admissions.append(a);return True
+        def retire(a):
+            self.retirements.append(a)
+            if self.release:self.releases.add(a)
+            return True
+        c=NativeInteractionConsent(app,owner,selected=lambda:self.scope,ready=lambda _:self.ready,
+            os_permission=lambda _:self.os,start=start,retire=retire,released=lambda a:a in self.releases)
+        return c
+    def open(self):
+        self.assertTrue(self.c.enable(self.owner))
+        return self.admissions[-1]
+    def test_initial_once_then_explicit_resume_and_app_restart_off(self):
+        self.assertFalse(self.c.status()["authorized"]);self.assertEqual(self.admissions,[])
+        self.assertFalse(self.c.enable(object()));self.assertEqual(self.reviews,[])
+        a=self.open();self.assertEqual(len(self.reviews),1);self.assertTrue(a.authority_current())
+        self.assertTrue(self.c.mute(self.owner));self.assertFalse(a.local_current())
+        self.assertTrue(self.c.status()["authorized"]);self.assertFalse(self.c.status()["activationLive"])
+        self.assertTrue(self.c.enable(self.owner));b=self.admissions[-1]
+        self.assertEqual((a.generation,b.generation),(1,2))
+        self.assertEqual(a.revision,b.revision);self.assertEqual(len(self.reviews),1)
+        self.assertTrue(self.c.shutdown_confirmed(.1))
+        owner=object();other=self.make(Assistant(self.path),owner)
+        self.addCleanup(other.shutdown)
+        self.assertTrue(other.status()["authorized"]);self.assertFalse(other.status()["activationLive"])
+        self.assertEqual(len(self.admissions),2)
+        self.assertTrue(other.enable(owner));self.assertEqual(len(self.reviews),1)
+        self.assertFalse(a.authority_current());self.assertFalse(b.authority_current())
+        with sqlite3.connect(self.path) as db:
+            row=db.execute("SELECT approved,canonical_scope FROM continuous_interaction_consent").fetchone()
+            cols=[x[1] for x in db.execute("PRAGMA table_info(continuous_interaction_consent)")]
+        self.assertEqual(row,(1,self.scope.canonical()))
+        self.assertEqual(cols,["slot","profile","revision","approved","canonical_scope"])
+    def test_new_receiver_media_or_configuration_requires_fresh_review(self):
+        a=self.open()
+        self.scope=replace(self.scope,screen="selected-window",input="selected-window")
+        self.assertFalse(a.authority_current());self.assertFalse(a.local_current())
+        self.assertEqual(self.retirements,[a])
+        b=self.open();self.assertEqual(len(self.reviews),2)
+        self.scope=replace(self.scope,model_receiver=replace(self.scope.model_receiver,configuration="3"*64))
+        self.assertFalse(b.authority_current())
+        self.open();self.assertEqual(len(self.reviews),3)
+    def test_os_recheck_without_duplicate_app_review(self):
+        self.ready=False;self.assertFalse(self.c.enable(self.owner));self.assertEqual(self.reviews,[])
+        self.ready=True;self.os=False
+        self.assertFalse(self.c.enable(self.owner));self.assertEqual(len(self.reviews),1)
+        self.assertTrue(self.c.status()["authorized"])
+        self.assertFalse(self.c.enable(self.owner));self.assertEqual(len(self.reviews),1)
+        self.os=True;self.open();self.assertEqual(len(self.reviews),1)
+    def test_unknown_release_blocks_reopen_even_same_scope(self):
+        a=self.open();self.release=False
+        self.assertTrue(self.c.mute(self.owner))
+        self.assertFalse(a.local_current())
+        self.assertFalse(self.c.enable(self.owner))
+        self.assertTrue(self.c.status()["authorized"]);self.assertEqual(len(self.reviews),1)
+        self.releases.add(a);self.open()
+        self.assertEqual(len(self.reviews),1)
+    def test_durable_revocation_advances_version_and_blocks_old_generation(self):
+        a=self.open();rev=a.revision
+        self.assertTrue(self.c.revoke(self.owner));self.assertFalse(a.authority_current())
+        row=InteractionScopeStore(self.app).observe().row
+        self.assertFalse(row.approved);self.assertGreater(row.revision,rev)
+        self.assertFalse(self.c.status()["authorized"])
+        owner=object();other=self.make(Assistant(self.path),owner);self.addCleanup(other.shutdown)
+        self.assertFalse(other.status()["authorized"]);self.assertFalse(other.status()["activationLive"])
+        self.assertTrue(other.enable(owner));self.assertEqual(len(self.reviews),2)
+        self.assertGreater(self.admissions[-1].revision,row.revision)
+    def test_revoke_writer_busy_is_not_saved_but_restart_fails_closed(self):
+        a=self.open()
+        with sqlite3.connect(self.path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            self.assertFalse(self.c.revoke(self.owner))
+            self.assertFalse(a.local_current());self.assertTrue(self.c.status()["persistenceUnknown"])
+        owner=object();other=self.make(Assistant(self.path),owner);self.addCleanup(other.shutdown)
+        # DB update was refused, but the empty negative marker blocks the
+        # earlier approval across a restart. Only a new explicit review can
+        # replace it. No marker or database fact autoopens the microphone.
+        self.assertFalse(other.status()["authorized"]);self.assertFalse(other.status()["activationLive"])
+        self.assertTrue(other.enable(owner));self.assertEqual(len(self.reviews),2)
+        self.assertEqual(other.store.observe().markers,())
+    def test_profile_copy_move_or_replacement_cannot_inherit_positive_authority(self):
+        a=self.open();self.c.shutdown()
+        copied=self.path.with_name("copy.sqlite3")
+        shutil.copyfile(self.path,copied);copied.chmod(0o600)
+        owner2=object();other=self.make(Assistant(copied),owner2);self.addCleanup(other.shutdown)
+        self.assertFalse(other.status()["authorized"])
+        self.assertTrue(other.enable(owner2));self.assertEqual(len(self.reviews),2)
+        moved=self.path.with_name("moved.sqlite3");self.path.rename(moved)
+        owner3=object();moved_c=self.make(Assistant(moved),owner3);self.addCleanup(moved_c.shutdown)
+        self.assertFalse(moved_c.status()["authorized"])
+        new=Assistant(self.path);owner4=object();new_c=self.make(new,owner4);self.addCleanup(new_c.shutdown)
+        self.assertFalse(new_c.status()["authorized"]);self.assertFalse(a.authority_current())
+        self.assertFalse(self.c.enable(self.owner));self.assertEqual(len(self.reviews),2)
+    def test_no_reapproval_from_stale_native_review_after_revoke(self):
+        def withdraw(_):
+            self.assertTrue(self.c.revoke(self.owner));return True
+        with patch("desktop.assistant.persistent_interaction_consent.present_native_interaction_scope",side_effect=withdraw):
+            self.assertFalse(self.c.enable(self.owner))
+        self.assertEqual(self.admissions,[]);self.assertFalse(self.c.status()["authorized"])
+
+
+class HostNativeScope(unittest.TestCase):
+    def test_private_host_native_actions_only_and_shutdown_preserves_same_scope(self):
+        from desktop.qa.native_official_companion_text import CompanionHost
+        from desktop.assistant.official_desktop_link import OfficialDesktopLink
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);pair=root/"pair";pair.mkdir(mode=0o700)
+            app=Assistant(root/"state.sqlite3");owner=object()
+            link=OfficialDesktopLink(pair,"a"*64,object(),fixture=True)
+            h=CompanionHost(app,dsh=link,dsh_text_only=True)
+            started=[];retired=set();s=scope_for();review=[]
+            with patch("desktop.assistant.persistent_interaction_consent.present_native_interaction_scope",
+                       side_effect=lambda z:review.append(z) or True):
+                try:
+                    self.assertTrue(h.bind_native_interaction_consent(owner,selected=lambda:s,ready=lambda _:True,
+                        os_permission=lambda _:True,start=lambda a:started.append(a) or True,
+                        retire=lambda a:retired.add(a) or True,released=lambda a:a in retired))
+                    self.assertFalse(h.command({"kind":"voice_capture","enabled":True,"captureRevision":1}))
+                    self.assertFalse(h.native_interaction_scope_control(object(),"enable"))
+                    self.assertEqual(review,[]);self.assertEqual(started,[])
+                    actions=h.native_interaction_actions()
+                    self.assertTrue(actions["enable"]());self.assertEqual(len(review),1)
+                    h.mute_voice();self.assertFalse(started[0].local_current())
+                    self.assertTrue(actions["enable"]());self.assertEqual(len(review),1)
+                    self.assertTrue(h.snapshot(native=True)["interactionConsent"]["activationLive"])
+                finally:h.begin_shutdown(wait_for_voice=True)
+            self.assertFalse(started[-1].local_current())
+            store=InteractionScopeStore(Assistant(app.path))
+            self.assertTrue(store.matches(store.observe(),s))

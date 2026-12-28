@@ -1,0 +1,406 @@
+"""Persistent interaction consent in the original, private Assistant profile.
+
+Positive authority is only a native-reviewed canonical scope row. A live
+activation is always an in-process object, never reconstructed from SQLite.
+No audio/frame, key, session, task or transport identifiers are persisted.
+"""
+from dataclasses import dataclass,field
+from contextlib import closing,contextmanager
+import hashlib,json,os,re,secrets,sqlite3,stat,threading,time
+from urllib.parse import urlsplit
+
+from .session import Assistant
+from . import delegation
+
+_SCHEMA=1
+_NATIVE_REVIEW_MINT=object()
+_PURPOSE="ordinary-continuous-interaction"
+_MATCH=re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
+_HASH=re.compile(r"[a-f0-9]{64}")
+_MARKER=re.compile(r"[a-f0-9]{32}")
+_RANGES=("none","selected-window","selected-display")
+
+
+@dataclass(frozen=True,slots=True)
+class InteractionReceiver:
+    """Exact trusted provider/recipient, not a configuration or a credential."""
+    provider:str
+    endpoint:str
+    configuration:str # non-secret account/route selection digest, never derived from a Key
+    def __post_init__(self):
+        if (type(self.provider) is not str or not _MATCH.fullmatch(self.provider)
+                or type(self.configuration) is not str or not _HASH.fullmatch(self.configuration)
+                or type(self.endpoint) is not str or not 1<=len(self.endpoint)<=512
+                or not self.endpoint.isascii() or any(ord(c)<33 or ord(c)>126 for c in self.endpoint)
+                or any(c in self.endpoint for c in "\\?#")):raise ValueError("exact recipient required")
+        u=urlsplit(self.endpoint)
+        if (u.scheme!="https" or not u.netloc or u.netloc!=u.netloc.lower()
+                or not u.hostname or u.username is not None or u.password is not None
+                or u.query or u.fragment or u.port is not None and not 1<=u.port<=65535
+                or not u.path.startswith("/") or u.path.startswith("//") or u.geturl()!=self.endpoint):
+            raise ValueError("exact HTTPS recipient required")
+    def value(self):return dict(provider=self.provider,endpoint=self.endpoint,configuration=self.configuration)
+
+
+@dataclass(frozen=True,slots=True)
+class InteractionScope:
+    audio_receiver:InteractionReceiver
+    model_receiver:InteractionReceiver
+    screen:str="none"
+    input:str="none"
+    def __post_init__(self):
+        if (type(self.audio_receiver) is not InteractionReceiver or type(self.model_receiver) is not InteractionReceiver
+                or type(self.screen) is not str or self.screen not in _RANGES
+                or type(self.input) is not str or self.input not in _RANGES
+                or _RANGES.index(self.input)>_RANGES.index(self.screen)):
+            raise ValueError("exact independently constrained interaction scope required")
+    def canonical(self):
+        return json.dumps(dict(schema=_SCHEMA,purpose=_PURPOSE,microphone="complete-final-only",
+            audio_receiver=self.audio_receiver.value(),model_receiver=self.model_receiver.value(),
+            screen=self.screen,input=self.input),ensure_ascii=True,sort_keys=True,separators=(",",":"))
+    @classmethod
+    def parse(cls,text):
+        if type(text) is not str or len(text)>2048:raise ValueError("invalid saved scope")
+        v=json.loads(text)
+        if (type(v) is not dict or set(v)!={"schema","purpose","microphone","audio_receiver","model_receiver","screen","input"}
+                or type(v["schema"]) is not int or v["schema"]!=_SCHEMA
+                or v["purpose"]!=_PURPOSE or v["microphone"]!="complete-final-only"):raise ValueError("scope policy changed")
+        def receiver(x):
+            if type(x) is not dict or set(x)!={"provider","endpoint","configuration"}:raise ValueError("invalid saved recipient")
+            return InteractionReceiver(x["provider"],x["endpoint"],x["configuration"])
+        scope=cls(receiver(v["audio_receiver"]),receiver(v["model_receiver"]),v["screen"],v["input"])
+        if scope.canonical()!=text:raise ValueError("noncanonical saved scope")
+        return scope
+
+
+@dataclass(frozen=True,slots=True)
+class _StoredScope:
+    profile:str
+    revision:int
+    approved:bool
+    canonical:str|None
+
+@dataclass(frozen=True,slots=True)
+class _Observation:
+    row:_StoredScope|None
+    markers:tuple
+
+
+def _profile(app):
+    if type(app) is not Assistant:raise ValueError("actual Assistant required")
+    path,fid=delegation._scope(app)
+    if path.resolve()!=path:raise ValueError("profile must be canonical")
+    s=path.lstat();d=path.parent.lstat()
+    if not stat.S_ISREG(s.st_mode) or not stat.S_ISDIR(d.st_mode):raise ValueError("profile type changed")
+    if os.name=="posix" and (s.st_uid!=os.getuid() or s.st_mode&0o077 or d.st_uid!=os.getuid() or d.st_mode&0o077):
+        raise ValueError("private profile required")
+    # A copied/moved SQLite file (even with identical scope text) must not
+    # become positive authority for a new profile. The same path/inode
+    # survives ordinary process restarts. No plaintext path is stored.
+    digest=hashlib.sha256(json.dumps([str(path),*fid],ensure_ascii=True,separators=(",",":")).encode()).hexdigest()
+    return path,fid,digest
+
+
+class InteractionScopeStore:
+    def __init__(self,app):
+        self.app=app
+        self._bound=_profile(app)
+
+    def _current(self):
+        if _profile(self.app)!=self._bound:raise ValueError("profile moved or replaced")
+        return self._bound
+
+    @contextmanager
+    def _db(self,*,write=False):
+        path,fid,_=self._current()
+        with closing(sqlite3.connect(path.as_uri()+("?mode=rw" if write else "?mode=ro"),uri=True,timeout=0)) as db:
+            if write:
+                db.execute("PRAGMA secure_delete=ON");db.execute("BEGIN IMMEDIATE")
+                db.execute("""CREATE TABLE IF NOT EXISTS continuous_interaction_consent(
+                    slot INTEGER PRIMARY KEY CHECK(slot=1), profile TEXT NOT NULL,
+                    revision INTEGER NOT NULL, approved INTEGER NOT NULL CHECK(approved IN (0,1)),
+                    canonical_scope TEXT)""")
+            else:
+                db.execute("PRAGMA query_only=ON");db.execute("BEGIN")
+            try:
+                self._current();yield db;self._current()
+                if write:db.commit();self._current()
+            except BaseException:db.rollback();raise
+
+    @staticmethod
+    def _row(db):
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='continuous_interaction_consent'").fetchone():return None
+        r=db.execute("SELECT profile,revision,approved,canonical_scope FROM continuous_interaction_consent WHERE slot=1").fetchone()
+        if r is None:return None
+        profile,rev,approved,scope=r
+        if (type(profile) is not str or not _HASH.fullmatch(profile) or type(rev) is not int
+                or not 1<=rev<=delegation.MAX_REVISION or type(approved) is not int or approved not in (0,1)
+                or approved==1 and scope is None or scope is not None and (type(scope) is not str or len(scope)>2048)):
+            raise ValueError("invalid consent row")
+        # Positive use compares the entire current canonical value. Unknown
+        # old policy text is never interpreted as consent; only a fresh
+        # native review can replace it.
+        return _StoredScope(profile,rev,bool(approved),scope)
+
+    def _marker_prefix(self):return ".interaction-consent-veto-"+self._bound[2]+"-"
+
+    def _markers(self):
+        path,_,_=self._current();prefix=self._marker_prefix()
+        found=[]
+        for marker in path.parent.glob(prefix+"*"):
+            suffix=marker.name[len(prefix):]
+            st=marker.lstat()
+            if (not _MARKER.fullmatch(suffix) or not stat.S_ISREG(st.st_mode) or st.st_size!=0
+                    or os.name=="posix" and (st.st_uid!=os.getuid() or st.st_mode&0o077)):
+                raise ValueError("unknown consent veto state")
+            found.append((marker.name,st.st_dev,st.st_ino))
+        return tuple(sorted(found))
+
+    def _latch_revoke(self):
+        # Same fail-closed pattern as original delegation Stop. An empty
+        # negative marker survives a failed SQLite commit/crash; positive
+        # authority is never derived from a file. No key or scope in it.
+        path,_,_=self._current();marker=path.parent/(self._marker_prefix()+secrets.token_hex(16))
+        fd=os.open(marker,os.O_WRONLY|os.O_CREAT|os.O_EXCL|getattr(os,"O_NOFOLLOW",0),0o600)
+        try:
+            os.fsync(fd);st=os.fstat(fd)
+        finally:os.close(fd)
+        if os.name=="posix":
+            parentfd=os.open(path.parent,os.O_RDONLY|getattr(os,"O_DIRECTORY",0))
+            try:os.fsync(parentfd)
+            finally:os.close(parentfd)
+        self._current()
+        return (marker.name,st.st_dev,st.st_ino)
+
+    def _remove_markers(self,known):
+        path,_,_=self._current()
+        for name,dev,ino in known:
+            marker=path.parent/name
+            try:
+                st=marker.lstat()
+                if stat.S_ISREG(st.st_mode) and (st.st_dev,st.st_ino)==(dev,ino):marker.unlink()
+            except FileNotFoundError:pass
+        self._current()
+
+    def observe(self):
+        with self._db() as db:
+            row=self._row(db);markers=self._markers()
+        return _Observation(row,markers)
+
+    def matches(self,observation,scope):
+        if type(observation) is not _Observation or type(scope) is not InteractionScope:return False
+        row=observation.row
+        return (not observation.markers and row is not None and row.profile==self._bound[2]
+                and row.approved and row.canonical==scope.canonical())
+
+    def _approve(self,mint,scope,expected):
+        # Private native dialog completion only. Compare both DB revision
+        # and any intervening revoke latch. Never silently approve a new scope.
+        if mint is not _NATIVE_REVIEW_MINT or type(scope) is not InteractionScope or type(expected) is not _Observation:return None
+        with self._db(write=True) as db:
+            old=self._row(db);markers=self._markers()
+            if _Observation(old,markers)!=expected:return None
+            rev=1 if old is None else old.revision+1
+            if rev>delegation.MAX_REVISION:return None
+            db.execute("INSERT OR REPLACE INTO continuous_interaction_consent VALUES(1,?,?,1,?)",
+                       (self._bound[2],rev,scope.canonical()))
+        # Only remove negative evidence explicitly observed before a new
+        # native review. Concurrent/new marker cannot be silently cleared.
+        self._remove_markers(expected.markers)
+        now=self.observe()
+        return now.row if self.matches(now,scope) and now.row.revision==rev else None
+
+    def revoke(self):
+        marker=None
+        try:marker=self._latch_revoke()
+        except (ValueError,OSError):pass
+        try:
+            with self._db(write=True) as db:
+                old=self._row(db)
+                rev=1 if old is None else old.revision+1
+                if rev>delegation.MAX_REVISION:return False
+                body=None if old is None else old.canonical
+                db.execute("INSERT OR REPLACE INTO continuous_interaction_consent VALUES(1,?,?,0,?)",
+                            (self._bound[2],rev,body))
+            if marker is not None:self._remove_markers((marker,))
+            return True
+        except (ValueError,OSError,sqlite3.Error):return False
+
+    def current(self,scope,revision):
+        try:
+            o=self.observe()
+            return self.matches(o,scope) and o.row.revision==revision
+        except (ValueError,OSError,sqlite3.Error):return False
+
+
+def present_native_interaction_scope(scope):
+    """Trusted native review, never a renderer/HTTP/typed 'yes'."""
+    from gi.repository import Gtk
+    if type(scope) is not InteractionScope:return False
+    dialog=Gtk.Dialog(title="叩问 · 持续交互授权",flags=Gtk.DialogFlags.MODAL)
+    dialog.add_button("取消",Gtk.ResponseType.CANCEL);dialog.add_button("同意所列范围",Gtk.ResponseType.OK)
+    ranges={"none":"本次不授权","selected-window":"另行选择的窗口","selected-display":"另行选择的显示器"}
+    text=("麦克风默认关闭。你主动开启后，完整语段才送往已配置的语音服务；未封口不发。"
+          "同范围的本次明确授权将保存，重开和应用重启后主动启麦无需重复确认，不会自动录音。"
+          "\n语音接收端："+scope.audio_receiver.provider+" / "+scope.audio_receiver.endpoint+
+          "\n模型接收端："+scope.model_receiver.provider+" / "+scope.model_receiver.endpoint+
+          "\n屏幕范围："+ranges[scope.screen]+"\n输入范围："+ranges[scope.input]+
+          "\n屏幕和输入仍需当前系统许可、真实选取目标和任务授权；停止操作、暂时关麦和彻底撤权互相独立。"
+          "撤权前已送达的资料不能保证删除；服务可能计费。避免口述密码或他人私密信息。")
+    label=Gtk.Label(label=text);label.set_line_wrap(True);label.set_max_width_chars(62);label.set_xalign(0)
+    box=dialog.get_content_area();box.set_border_width(14);box.pack_start(label,True,True,0)
+    accept=Gtk.CheckButton(label="我同意上述接收方、用途、媒体与输入范围，直至我撤销。")
+    accept.set_active(False);box.pack_start(accept,False,False,0)
+    dialog.set_default_response(Gtk.ResponseType.CANCEL);dialog.show_all()
+    try:return dialog.run()==Gtk.ResponseType.OK and accept.get_active() is True
+    finally:dialog.destroy()
+
+
+@dataclass(eq=False,slots=True,repr=False)
+class InteractionActivation:
+    controller:object=field(repr=False)
+    scope:InteractionScope
+    revision:int
+    generation:int
+    veto:object=field(default_factory=threading.Event,repr=False)
+    retire_requested:bool=False
+    def local_current(self):return not self.veto.is_set()
+    def authority_current(self):
+        # Not for PortAudio callbacks. Recheck the private persisted version
+        # and current provider/OS scope before any media/execution admission.
+        return self.controller.current(self)
+
+
+class NativeInteractionConsent:
+    """Private native owner, one transient device generation at a time.
+
+    Actual selected adapter supplies start/discard/release and OS checks.
+    These seams provide no production ASR, screenshot, task or OS permission.
+    """
+    def __init__(self,app,owner,*,selected,ready,os_permission,start,retire,released):
+        if (type(owner) is not object or not all(callable(x) for x in (selected,ready,os_permission,start,retire,released))):
+            raise ValueError("exact trusted native owner required")
+        self.store=InteractionScopeStore(app);self._owner=owner
+        self._selected,self._ready,self._os=selected,ready,os_permission
+        self._start,self._retire,self._released=start,retire,released
+        self._lock=threading.RLock();self._active=None;self._busy=None;self._generation=0
+        self._serial=0;self._closed=False;self._durable_unknown=False
+
+    def _scope(self):
+        try:
+            s=self._selected()
+            return s if type(s) is InteractionScope else None
+        except Exception:return None
+
+    @staticmethod
+    def _yes(callback,*args):
+        try:return callback(*args) is True
+        except Exception:return False
+
+    def current(self,a):
+        with self._lock:
+            if self._closed or self._durable_unknown or a is not self._active or not a.local_current():return False
+        valid=(self.store.current(a.scope,a.revision) and self._scope()==a.scope
+               and self._yes(self._ready,a.scope) and self._yes(self._os,a.scope))
+        with self._lock:
+            if a is not self._active or self._closed or not a.local_current():return False
+            retire=None if valid else self._retire_locked(a)
+        if retire is not None:self._yes(self._retire,retire)
+        return valid
+
+    def enable(self,owner):
+        with self._lock:
+            if (owner is not self._owner or self._closed or self._busy is not None
+                    or self._durable_unknown or self._active is not None and self._active.local_current()):return False
+            old=self._active;serial=self._serial;busy=self._busy=object()
+        try:
+            if old is not None and not self._yes(self._released,old):return False
+            scope=self._scope()
+            if scope is None or not self._yes(self._ready,scope):return False
+            expected=self.store.observe()
+            if self.store.matches(expected,scope):row=expected.row
+            else:
+                if not self._yes(present_native_interaction_scope,scope) or self._scope()!=scope:return False
+                # Serialize the final native approval commit against this
+                # owner's immediate local revoke. SQLite does not wait.
+                with self._lock:
+                    if self._busy is not busy or self._serial!=serial or self._closed:return False
+                    row=self.store._approve(_NATIVE_REVIEW_MINT,scope,expected)
+                if row is None:return False
+            # The durable app consent may survive a denied OS permission;
+            # no capture scope opens and every later click rechecks the OS.
+            if (self._scope()!=scope or not self._yes(self._ready,scope) or not self._yes(self._os,scope)
+                    or not self.store.current(scope,row.revision)):return False
+            with self._lock:
+                if self._busy is not busy or self._serial!=serial or self._closed or self._durable_unknown:return False
+                self._generation+=1
+                a=InteractionActivation(self,scope,row.revision,self._generation);self._active=a
+            if not a.authority_current() or not self._yes(self._start,a):
+                self.mute(owner);return False
+            return a.local_current()
+        except (ValueError,OSError,sqlite3.Error):return False
+        finally:
+            with self._lock:
+                if self._busy is busy:self._busy=None
+
+    @staticmethod
+    def _retire_locked(a):
+        if a is None:return None
+        a.veto.set()
+        if a.retire_requested:return None
+        a.retire_requested=True;return a
+
+    def _veto(self,owner,*,closing=False):
+        with self._lock:
+            if owner is not self._owner:return None,False
+            self._serial+=1
+            if closing:self._closed=True
+            a=self._retire_locked(self._active)
+        return a,True
+
+    def mute(self,owner):
+        a,ok=self._veto(owner)
+        if not ok:return False
+        if a is not None:self._yes(self._retire,a)
+        return True
+
+    def shutdown(self):
+        a,ok=self._veto(self._owner,closing=True)
+        if a is not None:self._yes(self._retire,a)
+        return ok
+
+    def shutdown_confirmed(self,timeout=3.):
+        self.shutdown()
+        with self._lock:a=self._active
+        if a is None:return True
+        end=time.monotonic()+max(0.,timeout)
+        while True:
+            if self._yes(self._released,a):return True
+            if time.monotonic()>=end:return False
+            time.sleep(.02)
+
+    def revoke(self,owner):
+        # Local generation veto first; durable write is a distinct outcome.
+        with self._lock:
+            if owner is not self._owner:return False
+            self._durable_unknown=True
+            a,ok=self._veto(owner)
+        if a is not None:self._yes(self._retire,a)
+        saved=self.store.revoke()
+        with self._lock:self._durable_unknown=not saved
+        return bool(ok and saved)
+
+    def status(self):
+        scope=self._scope()
+        try:
+            observation=self.store.observe();authorized=scope is not None and self.store.matches(observation,scope)
+        except (ValueError,OSError,sqlite3.Error):observation=None;authorized=False
+        with self._lock:
+            a=self._active
+            retire=self._retire_locked(a) if a is not None and (not authorized or a.scope!=scope or observation.row.revision!=a.revision) else None
+            status=dict(authorized=bool(authorized and not self._durable_unknown),
+                        activationLive=bool(a is not None and a.local_current() and not self._closed),
+                        generation=0 if a is None else a.generation,
+                        persistenceUnknown=self._durable_unknown)
+        if retire is not None:self._yes(self._retire,retire)
+        return status
