@@ -1,0 +1,53 @@
+# 统一运行时瘦身：实际库存与清退关卡（2026-12-29）
+
+本记录是第六批的前置引用/体积核实，不是清理完成声明。保留已有冻结版本、
+历史成败证据、许可证、用户资料、最终 VIS 与原官方完整 DSH 专业任务能力。
+不删除用户电脑内容；只在独立优化分支上、替代入口验收通过后移除旧产品入口。
+
+## 1. Git 实际工作树与安装体积是两件事
+
+以 Git tracked blob 字节合计（不是 Git 历史 pack、也不是安装包大小）统计：
+
+| 版本 | 文件数 | tracked bytes |
+|---|---:|---:|
+| main f327a47 | 1317 | 25,153,189 |
+| 独立开发分支本次审计（提交 3f6a9c0） | 1390 | 26,127,519 |
+
+新增代码和回归阶段暂有增加；不能把新增责任边界的测试说成已经瘦身。
+旧根 Go/USB、旧 web、两条旧 workflow 分别为 63,962 / 34,697 /
+11,105 bytes；两版 tracked GGUF 权重均为 **0**。因此删除这些源码会减少
+重复维护/打包入口，但不会凭空减少几十 GB 的 Git 文件。旧 workflow 的
+下载模型、编译 llama-server、打包和分发行为才是主要旧路线成本。
+
+当前 Linux 云端测试安装的 `packages/xk-agent/node_modules` 约 **865 MiB
+磁盘占用**（本地测试依赖，不是 Git tracked 内容，也不等于正式安装实际体积）。
+其中 `@deepseek-ai` 约 541 MiB（libreoffice-kit-linux-x64-glibc 约244 MiB）、
+OpenAI SDK 约35 MiB、sherpa-onnx Linux 约32 MiB、TypeScript 约23 MiB、
+node-pty 约26 MiB。完整官方 DSH 自带文档、专业执行和工具能力，禁止任意
+删其包来获得好看的数字；重点避免同时启动或安装已有官方 AppImage 与旧
+SDK/CLI 的第二套完整 DSH runtime。该收益需分别测真正安装目录以及进程 RSS。
+
+site 约9.37 MiB（motion-reel.webm 8,364,064 bytes），
+engineering/dsh/final-vis.patch 1,885,104 bytes；它们是展示、最终视觉及回退
+证据候选，并不自动加载到 native 工作内存。先保持，正式分发不需要时再按
+scope 排查，不把淹没历史当优化。
+
+## 2. 逐项清退表
+
+| 路线/依赖 | 当前真实引用 | 清退条件及范围 |
+|---|---|---|
+| GGUF/llama-server、根 Go、web | main.go、chat.go、inspect_offline.go、Go 测试、web；scripts/engine-build.py、fetch_model.py、assemble_usb.py、prepare_bundle.py、qualify_*；portable.yml / release-usb.yml | 新版启动、云语音与原 owner 验收后，将旧 Go/USB 和本地模型下载/构建移出新产品发布；冻结历史保留 |
+| 旧 local/managed 参数和本地重转写 | desktop/voice/requirements-asr.txt、旧 voice 路径、历史测试 | 动态 VAD + 一次云 ASR 实测后从正式激活入口退出；不得卸载必要轻量 VAD |
+| 强制唤醒、手动普通/电脑模式、领取语音草稿 | 原 desktop/assistant/continuous_voice.py、旧 QA/preview UI 与 renderer 路由 | NativeFirstApplication 真实单次多模态 A/C/D 端到端通过后，不再暴露旧开关，历史 QA 留档 |
+| 旧 SDK/CLI 和 Hermes | packages/xk-agent 的旧 agent.ts/team-session.mjs/sdk-client、desktop/assistant/dsh.py 及原 QA/experiment | 官方原 Session 的实际专业工作、定向 Stop、独立多任务、恢复验收后停止旧 runtime 启动与重复分发；不删完整 DSH 功能 |
+| 重叠视觉控制入口/旧图形 | 原历史 dsh_visual、旧 preview 与渲染器、实验资源 | 唯一 native owner、最终 VIS/27 motions/三槽反馈真实设备验收靠前，移除正式包重复入口，保存原素材与许可证 |
+| NumPy、ONNXRuntime、sounddevice/PortAudio | 轻量 VAD/重采样/原 Capture 仍需；mic-requirements* 锁 | **不直接删除**；以实际平台的 production import/context load 和 VAD/AEC 验收判定 |
+| devDependencies/构建工具 | TypeScript、@types/node 等旧 SDK 工作区及测试 | 仅开发/CI 安装，确认正式 native 分发不打包；不降低旧回归 |
+
+## 3. 可验收的瘦身指标
+
+基于同平台干净安装的原始可回退版本和新版本分别测：正式产品下载/解包体积、
+启动实际进程列表（一个 Host/Brain、一套已授权 DSH、一条采集）、启动时间、
+空闲5分钟 CPU/RSS、语段中 CPU/RSS、屏幕编码 CPU/字节/帧龄、完整任务耗时。
+区分应用可执行/依赖/用户缓存、开发镜像与历史证据。不得删除用户配置或以
+停掉已确认专业功能来换取资源指标；首模型往返次数和连续动作等待仍优先。
