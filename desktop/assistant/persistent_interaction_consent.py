@@ -318,7 +318,8 @@ def native_interaction_review_text(scope):
           "同范围的本次明确授权将保存，重开和应用重启后主动启麦无需重复确认，不会自动录音。"
           "\n语音接收端："+scope.audio_receiver.provider+" / "+scope.audio_receiver.endpoint+
           "\n首脑模型接收端："+scope.model_receiver.provider+" / "+scope.model_receiver.endpoint+
-          "\n首脑仅接收完整语段的最终文字、必要获准上下文及获准的最新压缩屏幕画面（未授权屏幕时不发送画面）。"+dsh+
+          "\n首脑仅接收完整语段的最终文字、必要获准上下文及获准的最新压缩屏幕画面（未授权屏幕时不发送画面）。"
+          "\n获准的首脑接收方在人声起始时可能仅预热一次冷 HTTPS 连接，不发送凭据、语音、截图或正文，不请求模型或 ASR。"+dsh+
           "\n屏幕范围："+ranges[scope.screen]+"\n输入范围："+ranges[scope.input]+selected_target+
           "\n屏幕和输入仍需当前系统许可、真实选取目标和任务授权；停止操作、暂时关麦和彻底撤权互相独立。"
           "撤权前已送达的资料不能保证删除；服务可能计费。避免口述密码或他人私密信息。")

@@ -671,11 +671,11 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         entry=Gtk.Entry();entry.set_max_length(2000);entry.set_activates_default(True)
         entry.set_placeholder_text("想让我帮你做什么？");entry.set_width_chars(30)
         box.pack_start(entry,True,True,0);d.show_all();entry.grab_focus()
-        submitted=False
+        submitted=False;attempted=False
         try:
             if d.run()==Gtk.ResponseType.OK:
-                text=entry.get_text()
-                if text.strip() and local_page(view.get_uri(),server.origin):
+                text=entry.get_text();attempted=bool(text.strip())
+                if attempted and local_page(view.get_uri(),server.origin):
                     def notify(accepted):
                         if not accepted:
                             def show():
@@ -686,6 +686,8 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         finally:
             entry.set_text("");d.destroy()
             if not submitted:first_actions["cancel_text"](ticket)
+        if attempted and not submitted:
+            native_first_notice("本次文字未被接纳；未发送，也未开启麦克风。")
 
     def do_native_stop(choice):
         if not local_page(view.get_uri(),server.origin):return

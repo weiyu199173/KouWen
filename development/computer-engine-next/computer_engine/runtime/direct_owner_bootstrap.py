@@ -7,7 +7,7 @@ No default mode switch, second Brain, new network service or copied DSH key.
 """
 from __future__ import annotations
 from dataclasses import dataclass
-import json,os,time
+import asyncio,json,os,time
 from .direct_first_provider import (BASE_URL,KEY_SLOT,NAME,CONFIGURATION,
     describe_direct_first,reserve_direct_first)
 from .first_decision import FIRST_VERBS,FirstDecisionAttempt
@@ -165,6 +165,7 @@ class DirectOwnerBootstrap:
         self.owner,self.selection,self.receiver=owner,selection,receiver
         self.ws=owner.ws;self.pending=self.executing=None;self.closed=False
         self.scope_epoch=None;self.scope_key=None;self.scheduler=None
+        self._cold_warm_attempted=False;self._cold_warm_task=None;self._warm_highwater=None
         from .direct_timing import MARKER,DirectTiming
         self.metrics=DirectTiming() if os.environ.get(MARKER)=="1" else None
     def live(self):
@@ -194,6 +195,39 @@ class DirectOwnerBootstrap:
     def key(h,g):
         return (h["profile_ref"],h["project_ref"],g["configuration"],g["dsh_configuration"],g["screen"],g["input"],g.get("target_signature"))
     def channel_current(self):return self.live()
+    def cancel_connection_warm(self):
+        task=self._cold_warm_task
+        if task is not None and not task.done():task.cancel() # never block real Stop or request
+    def connection_hint(self,d):
+        # This event comes only from the actual direct reviewed native owner
+        # after its exact OS Gate accepted the same receiver and range.
+        keys={"owner_generation","scope_revision","generation","ordinal","active"}
+        if (type(d) is not dict or set(d)!=keys or type(d["active"]) is not bool
+                or any(type(d[k]) is not int or not 0<d[k]<2**63 for k in keys-{"active"})
+                or d["owner_generation"]!=self.selection.generation
+                or self.scope_epoch is not None and d["scope_revision"]!=self.scope_epoch or not self.live()):
+            return False
+        key=(d["generation"],d["ordinal"])
+        old=self._warm_highwater
+        if old is not None and (key<old or key==old and d["active"]):return False
+        self._warm_highwater=key
+        if not d["active"]:
+            self.cancel_connection_warm();return True
+        if self._cold_warm_attempted or self.pending is not None or self.executing is not None:return True
+        self._cold_warm_attempted=True  # never repeated on noise, failure or idle
+        async def warm():
+            if not self.live() or self._warm_highwater!=key or self.pending is not None or self.executing is not None:return
+            # Same original HTTP pool, fixed HTTPS origin, at most one
+            # unauthenticated root HEAD; no provider payload or ASR POST.
+            try:
+                from freefall.providers import _http
+                from .direct_first_provider import BASE_URL
+                async with asyncio.timeout(2.0):await _http.warm_if_no_direct_pool(BASE_URL)
+            except (TimeoutError,AttributeError):pass
+            except asyncio.CancelledError:raise
+            except Exception:pass
+        self._cold_warm_task=asyncio.create_task(warm())
+        return True
     def prepare(self,header):
         if type(header) is not dict:return None
         multi=header.get("v")==2
@@ -202,6 +236,8 @@ class DirectOwnerBootstrap:
         else:validate=valid_header
         if (self.pending is not None or not self.live() or not validate(header)
                 or not valid_direct_grant(header.get("direct_grant"))):return None
+        # Never let optional DNS/TLS setup delay an actual model reservation.
+        self.cancel_connection_warm()
         g=header["direct_grant"]
         # Native session's actual no-device capability is fixed at the
         # original authenticated startup. Never downgrade a selected screen
@@ -309,6 +345,7 @@ class DirectOwnerBootstrap:
         p.retire("exact native C Stop")
         return actual
     def stop(self):
+        self.cancel_connection_warm()
         for p in (self.pending,self.executing):
             if p is not None:p.retire("owner Stop")
     def close(self):

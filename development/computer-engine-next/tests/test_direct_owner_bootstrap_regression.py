@@ -132,6 +132,50 @@ class DirectBootstrap(unittest.IsolatedAsyncioTestCase):
         h["direct_grant"]["configuration"]="b"*64
         await self.send(h);self.assertEqual((await self.event("unavailable"))["op"],"unavailable")
         self.assertEqual(self.posts,[])
+    async def test_reviewed_owner_connection_hint_is_cold_once_and_cancelable(self):
+        from freefall.providers import _http
+        import asyncio
+        entered=asyncio.Event();ended=asyncio.Event();calls=[]
+        async def head(req):
+            self.assertEqual(req.method,"HEAD")
+            self.assertEqual(str(req.url),BASE_URL+"/")
+            self.assertNotIn("authorization",req.headers);self.assertEqual(await req.aread(),b"")
+            calls.append(req.method);entered.set()
+            try:await asyncio.Event().wait()
+            finally:ended.set()
+        runtime=self.s._direct_owner_runtime
+        async def hint(**changes):
+            data=dict(owner_generation=4,scope_revision=2,generation=1,ordinal=1,active=True);data.update(changes)
+            await self.s.receive(json.dumps({"type":"kouwen.connection.hint","data":data}))
+        async with httpx.AsyncClient(transport=httpx.MockTransport(head)) as cold:
+            with patch.object(_http,"client",return_value=cold),patch.dict(_http._clients,{},clear=True):
+                await hint(owner_generation=5);await hint(ordinal=0);await asyncio.sleep(0)
+                self.assertEqual(calls,[])
+                await hint();await asyncio.wait_for(entered.wait(),1.)
+                await hint();await hint(ordinal=2);await asyncio.sleep(0);self.assertEqual(calls,["HEAD"])
+                await hint(ordinal=1,active=False) # stale end cannot cancel newer hint
+                self.assertFalse(ended.is_set())
+                await hint(ordinal=2,active=False);await asyncio.wait_for(ended.wait(),1.)
+                await hint(ordinal=3);await asyncio.sleep(0)
+                self.assertEqual(calls,["HEAD"]);self.assertEqual(self.posts,[])
+                self.assertTrue(runtime._cold_warm_attempted)
+    async def test_actual_reservation_never_waits_for_optional_warm(self):
+        from freefall.providers import _http
+        entered=asyncio.Event();cancelled=asyncio.Event()
+        async def head(req):
+            self.assertEqual(req.method,"HEAD");entered.set()
+            try:await asyncio.Event().wait()
+            finally:cancelled.set()
+        async with httpx.AsyncClient(transport=httpx.MockTransport(head)) as cold:
+            with patch.object(_http,"client",return_value=cold),patch.dict(_http._clients,{},clear=True):
+                data=dict(owner_generation=4,scope_revision=2,generation=1,ordinal=1,active=True)
+                await self.s.receive(json.dumps({"type":"kouwen.connection.hint","data":data}))
+                await asyncio.wait_for(entered.wait(),1.)
+                b,h=self.header(1,{("A",None)})
+                await self.send(h);r=await self.event("reserved")
+                self.assertEqual(r["op"],"reserved")
+                await asyncio.wait_for(cancelled.wait(),1.)
+                self.assertEqual(self.posts,[])
     async def test_direct_D_claim_only_original_Host_executes(self):
         self.response='{"v":1,"route":"D","relation":"new","goal":"synthetic task"}\n'
         b,h=self.header(1,{("A",None),("D","new")},dsh="b"*64)
@@ -523,5 +567,7 @@ class ActualDirectC(DirectBootstrap):
     test_visual_not_available_never_sends_text_only=None
     test_unreviewed_or_stale_grant_never_sends=None
     test_direct_D_claim_only_original_Host_executes=None
+    test_reviewed_owner_connection_hint_is_cold_once_and_cancelable=None
+    test_actual_reservation_never_waits_for_optional_warm=None
 
 if __name__=="__main__":unittest.main()

@@ -711,9 +711,32 @@ class CompanionHost(Host):
             with c._lock:
                 text_ok=not c._closed and not c._durable_unknown and c._owner_release_unknown is None
             rows=() if projection is None else projection["records"]
-            stop_ok=any((r.get("route")=="C" and r.get("status") in ("computer_scheduled","computer_running")
+            stop_ok=any((r.get("route")=="C" and r.get("status") in ("computer_scheduled","computer_running","computer_deferred")
                          or r.get("route")=="D" and r.get("status") in ("dsh_submitted","dsh_queued","dsh_running","dsh_result_unknown"))
                         for r in rows)
+            # Original three bubbles evict older progress when ordinary A
+            # replies arrive. That is not retirement of an accepted C or
+            # its retained correction. Keep the existing Stop icon visible
+            # from the already-read local owner projection, never from a
+            # new per-snapshot DB/remote check. The native gesture rechecks
+            # the exact choice against live authority under Host.lock.
+            with self.lock:
+                if (not stop_ok and projection is not None and first is self._native_first_application
+                        and not first._closing and first._display_scope==projection["scope"]):
+                    e=first._c_observed
+                    if (e is not None and len(e)>9 and e[9] in ("scheduled","running","handoff")
+                            and first._display_key==(e[0],e[2],e[1],e[3],e[5])):
+                        stop_ok=True
+                    t=first.ingress._active_turn
+                    if t is not None and t.accepted and not t.veto.is_set():
+                        p=t.ticket.selection.target;x=getattr(p,"selected_target",None)
+                        if (getattr(p,"route",None) in ("C","D") and
+                                (t.target_tx is None or x is not None and t.accepted_alias==x.alias)):
+                            stop_ok=True
+                    if not stop_ok:
+                        stop_ok=any(k.confirmed and k.deadline>time.monotonic_ns()
+                                    and k.profile is self.assistant and k.project==self.dsh_project
+                                    for k in first.ingress._kept_c.values())
             state["nativeFirstControls"]={"text":text_ok,"stop":stop_ok}
         return state
 

@@ -470,7 +470,9 @@ class NativeFirstApplication:
             with self.host.lock:
                 c=self.host._interaction_consent
                 s=self.selected()
-                if s is None or s.screen=="none" or not self.ready(s) or not self.os_permission(s):return False
+                # No-screen scope can still warm the exact direct HTTPS
+                # recipient. Native no-screen owner remains unable to capture.
+                if s is None or not self.ready(s) or not self.os_permission(s):return False
                 if type(c) is not NativeInteractionConsent:return False
                 with c._lock:a=c._active
                 return a is not None and a.generation==generation and a.authority_current()

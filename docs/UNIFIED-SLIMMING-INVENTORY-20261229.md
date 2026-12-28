@@ -98,3 +98,21 @@ Gate ready（含真实权限许可耗时）均为不同边界。复用 owner 从
 失败不填写 Capture 成功。无额外等待/模型调用；UI已可见没有实际时间戳证据，不报
 首屏可见耗时。新代次/复用仅说明原进程是否需要新建，不代表磁盘/OS缓存是否冷暖。
 该指标未涉及实际官方程序/用户硬件，正式 Linux 同型号同场景实测仍需单独验收。
+
+### 同一个原模型连接池：起声冷连接仅一次
+
+锁定 Freefall _http.client 按同一 base URL 和 event loop 保留 HTTPX pool，
+KEEPALIVE_S=120；原 DeepSeek 首请求、连续动作、核验共用它。官方 rc.4 ASR 原服务
+实际使用 global fetch POST 和原 AbortSignal，同一官方进程的原有连接管理，无另建 ASR
+客户端或 HEAD。完整有效语段才触发原一次 ASR；拒绝/空段依原门控仍为零 ASR 请求。
+
+实际 reviewed native Gate 后，原 Host exact active VAD hint 沿现有 private owner pipe
+及同一 authenticated native WS 继续传递纯本地 generation/ordinal/review revision；
+原 burst/帧节奏不变，无屏仍绝不抓帧。仅该 direct Brain 尚无同 URL pool 时尝试一次
+上游原 warm(BASE_URL)（固定 HTTPS 根 HEAD、无 Key/音/图/正文，不是 ASR 或模型 POST）。
+既有池即跳过，不猜测现有连接已过期、不每句/每次误触发 HEAD、不造第二个 HTTP client；
+长期空闲由原真实 POST 自动处理失效连接。总墙钟上限2s，原 Stop/Close/实际首 reservation
+或 matching 结束 hint取消，不等待 warm；旧 hint 不触发。失败或取消不重试，后续真实 POST
+照常运行。HEAD仍是真实HTTP连接建立请求，接收方可能观察源IP、User-Agent及起声时间，
+不得计作零全部network请求或声称已减少模型延迟。未实际访问外网；MockTransport证明同池、
+无凭证请求、零ASR/模型POST的hint路径，跨端实际连接节省仍需测。

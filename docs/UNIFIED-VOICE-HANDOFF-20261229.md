@@ -781,3 +781,7 @@ sample 中时延 p50/p95 单位毫秒，jpegBytes 是字节；只输出计数与
 不让原 renderer HTTP mint grant：原 WebKit pet keyboard/#stop 仅投影真实 native slots，原 GTK 同窗口/设备/layout/time press+release 的实际用户手势进入本机一次性 dialog ticket 或 exact task stop。首次键盘提交使用同一范围review与原Owner prepare，`text_only` 明确不启动Capture，成功后局部麦克风veto保留已审核原owner；随后同范围实际开麦不重复review。取消/reload/serial变更撤迟到本地手势，不影响已接任务。原右键菜单备用。
 
 Stop 仅从原 exact native C observed status（不是上下文）、V2 actual selected execution target/confirmed retained ref 和原专业任务所有权获取选择，而不使用 fresh候选request代替实际任务；D unknown可本地精确撤回，未确认的 Stop不宣称远端成功，原官方工作台能力保留。视觉/GTK输入法/真实点击待真机。root actual Host/consent/native slots/installed joint113/113、renderer8/8、JS syntax；原软件fixture只替代实际Gtk dialog呈现与设备/外网，仍核真正当前手势predicate。用户控件不是模型或安全权限替身。
+
+### 实际起声冷连接与持久原Stop入口
+
+原经过实际用户review/OS typed Gate 的 current activation VAD hint 通过既有 private native pipe/原 authenticated WS 给原 DirectOwner 同一 HTTPX event-loop pool。仅固定官方 HTTPS根、尚无该pool的首次冷代次 HEAD一次，无 key/音/图/正文、2秒上限，不是ASR或模型POST；真实reserve/结束hint/Stop/revoke/close立即取消不等待，既有pool/失败/重复hint不重试。原官方ASR global fetch保持原完整语段请求，不制造预热ASR。用户review说明 HEAD 本身可能暴露连接IP、UA、时机；真实提速不由此保证。原顶部/本地Stop当前原C/retained和专业任务 actual choice，不因三槽A简报挤掉真实C而消失；即时键盘拒绝直示未提交。root warm+UI联合121/121、Linux134/134；独立完整源码 Engine428/428及Host192项189通过3环境跳过，仅软件。

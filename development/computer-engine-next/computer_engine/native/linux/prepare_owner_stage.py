@@ -70,6 +70,8 @@ def prepare(dest):
  prepare_direct_target_signature(stage)
  from computer_engine.native.linux.patch_direct_checked_stop import prepare_direct_checked_stop
  prepare_direct_checked_stop(stage)
+ from computer_engine.native.linux.patch_direct_connection_hint import prepare_direct_connection_hint
+ prepare_direct_connection_hint(stage)
  from computer_engine.native.linux.patch_portal_acceptance_report import prepare_portal_acceptance_report
  prepare_portal_acceptance_report(stage)
  return stage/'clients/Cargo.toml'

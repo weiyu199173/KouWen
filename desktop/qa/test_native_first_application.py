@@ -423,6 +423,24 @@ class NativeFirstApplicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.requests,[])
         self.assertIsNone(self.host._dsh_task)
 
+    async def test_no_screen_hint_only_current_reviewed_activation(self):
+        old=self.consent._active.generation
+        self.assertTrue(self.consent.mute(self.owner))
+        self.cap=replace(self.cap,screen="none",input="none",target_signature=None,target_label=None)
+        self.assertTrue(self.consent.enable(self.owner))
+        g=self.consent._active.generation
+        self.app.capture_hint(old,1,True);self.app.capture_hint(g,1,True)
+        async with asyncio.timeout(.5):
+            while not self.hints:await asyncio.sleep(.001)
+        self.assertEqual(self.hints,[{"type":"capture_hint","generation":g,"ordinal":1,"active":True}])
+        self.assertTrue(self.consent.mute(self.owner))
+        self.app.capture_hint(g,1,False);self.app.capture_hint(g,2,True)
+        async with asyncio.timeout(.5):
+            while len(self.hints)<2:await asyncio.sleep(.001)
+        await asyncio.sleep(.04)
+        self.assertEqual(self.hints[-1],{"type":"capture_hint","generation":g,"ordinal":1,"active":False})
+        self.assertEqual(len(self.hints),2);self.assertEqual(self.requests,[])
+
     async def test_capture_hint_existing_pipe_and_exact_activation(self):
         g=self.consent._active.generation
         self.app.capture_hint(g,1,True)

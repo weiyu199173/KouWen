@@ -65,8 +65,9 @@ class ComputerSession(TargetedStopMixin,Session):
 
     def start_warming(self):
         # No legacy memory/audio warm provider traffic before the actual
-        # reviewed direct grant. The original configured provider reuses
-        # its own HTTP connection during actual admitted requests.
+        # reviewed direct grant. The fixed direct cold hint may warm only
+        # on the actual typed Gate's authenticated owner channel; model
+        # requests otherwise continue to reuse the original pooled client.
         if self._direct_selection is None:return super().start_warming()
 
     async def call(self,op,**args):
@@ -151,6 +152,15 @@ class ComputerSession(TargetedStopMixin,Session):
                     raise ValueError("only original native screen frames in direct owner mode")
             return await super().receive(msg)
         event=json.loads(msg);kind=event['type']
+        if kind=="kouwen.connection.hint":
+            # The original owner is the only sender; never run legacy
+            # startup warm based on frames, renderer or memory sync.
+            from .first_decision_ipc import strict_pairs
+            runtime=self._direct_owner_runtime
+            if runtime is not None and self.owner is True and len(msg.encode("utf-8"))<=1024:
+                try:runtime.connection_hint(json.loads(msg,object_pairs_hook=strict_pairs).get("data"))
+                except (TypeError,ValueError):pass
+            return None
         if self._direct_selection is not None:
             if self._direct_no_screen and kind=="media.frame.meta":
                 raise ValueError("no-screen direct owner cannot receive screen metadata")
