@@ -49,3 +49,11 @@ p.prepare(p.Path(os.environ["stage"]) / "engine")')
 cp "$candidate"/src/computer_engine/runtime/*.py "$stage/engine/src/computer_engine/runtime/"
 HOME="$stage" PYTHONPATH="$stage/engine/src:$UP/tests" python3 -B -m unittest discover -s "$candidate/tests"
 ```
+
+## One-use frame lease
+
+FrameLease.take returns the existing immutable JPEG once for a host-bound
+request. Run it on the owner lane with an authoritative mailbox and the
+same monotonic clock as capture. Cancel from Stop without waiting for the
+target witness. The request owner must cancel transport and PreparedFirst
+separately. A lease cannot start a device or grant permission.
