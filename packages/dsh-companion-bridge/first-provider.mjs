@@ -87,6 +87,10 @@ export function createOfficialFirstProvider(ctx,fence){
   const services=loadOfficialFirstServices(ctx)
   if(!fence||typeof fence.firstStream!=='function'||fence.intact()!==true||carriers.has(raw(services.llm)))throw deny()
   let closed=false,active=null
+  const release=controller=>{
+    if(active===controller)active=null
+    if(closed&&active===null)carriers.delete(raw(services.llm))
+  }
   const providerCurrent=()=>!closed&&services.current()&&fence.intact()===true
   const retire=()=>{active?.abort()}
   // All nonsecret setting/credential/provider-generation changes retire the
@@ -124,7 +128,7 @@ export function createOfficialFirstProvider(ctx,fence){
     let entered=false,started=false,retired=false
     const cancel=()=>{
       retired=true;controller.abort()
-      if(!started&&active===controller)active=null
+      if(!started)release(controller)
     }
     try{
       if(await describe(live)===null||!mine())throw deny()
@@ -191,7 +195,7 @@ export function createOfficialFirstProvider(ctx,fence){
           yield Object.freeze({kind:'finish',reason:'stop'})
         }catch{throw deny()}finally{
           retired=true;live.removeEventListener('abort',abortUnused);controller.abort()
-          if(active===controller)active=null
+          release(controller)
         }
       }
       // Creating a stream consumes the reservation; returning before first
@@ -201,12 +205,16 @@ export function createOfficialFirstProvider(ctx,fence){
       return {
         [Symbol.asyncIterator](){return this},
         next(){if(!started){if(!mine()){cancel();throw deny()}started=true;live.removeEventListener('abort',abortUnused)}return iterator.next()},
-        async return(){cancel();try{return await iterator.return()}finally{if(!started&&active===controller)active=null}}
+        async return(){cancel();try{return await iterator.return()}finally{if(!started)release(controller)}}
       }
     }
     return Object.freeze({stream,cancel})
   }
-  function close(){if(closed)return;closed=true;retire();for(const off of dispose.reverse())off()}
+  function close(){
+    if(closed)return
+    closed=true;retire();for(const off of dispose.reverse())off()
+    if(active===null)carriers.delete(raw(services.llm))
+  }
   carriers.add(raw(services.llm))
   return Object.freeze({describe,reserve,close})
 }

@@ -399,10 +399,12 @@ class FirstOwnerIPC:
 
     def _request(self,e,m):
         if e.state!="reserved":return None
+        exact_input=False
         try:
             h,p=e.header,e.reservation
             if text_hash(m["text"])!=h["text_hash"] or text_hash(m["context"],CONTEXT_BYTES)!=h["context_hash"]:
                 raise ValueError("input changed")
+            exact_input=True
             b=Binding(**{k:h[k] for k in FIELDS},final_text=m["text"],frame_identity=p.frame)
             e.binding=b
             if not self._live(e):raise ValueError("retired")
@@ -428,6 +430,13 @@ class FirstOwnerIPC:
             return self._reply(e,"submitted",local_only=True)
         except Exception:
             self._retire(e)
+            # Exact authenticated final was received, but no model task
+            # was launched. Distinguish a local denial from a timeout or
+            # unknown remote execution; malformed input remains silent.
+            try:
+                if exact_input and e.task is None and self._channel() is True:
+                    return self._reply(e,"receipt",status="not_admitted",model_terminal=False)
+            except Exception:pass
             return None
 
     async def _run(self,e,attempt):

@@ -302,6 +302,21 @@ class FirstIPCTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.send(req))
         self.assertEqual(self.requests,[])
 
+    async def test_exact_input_local_attempt_failure_is_not_admitted_without_timeout(self):
+        from computer_engine.runtime.first_decision_ipc import valid_reply_wire
+        b,h=self.setup_request(A)
+        original=self.ipc._prepare
+        self.ipc._prepare=lambda h:replace(original(h),make_attempt=lambda *_:None)
+        a=await self.send(h)
+        r=await self.send(request_message(h,a,b.final_text,"fixture context"))
+        self.assertEqual(r["op"],"receipt")
+        self.assertEqual(r["status"],"not_admitted")
+        self.assertFalse(r["model_terminal"])
+        self.assertTrue(valid_reply_wire(r))
+        self.assertIsNone(await self.send(request_message(h,a,b.final_text,"fixture context")))
+        self.assertEqual(self.requests,[])
+        self.assertEqual(self.finish,[(b.request_id,"retired")])
+
     async def test_cancel_only_own_inflight_and_other_request_completes(self):
         b,h=self.setup_request(A,stall=True)
         a=await self.send(h)

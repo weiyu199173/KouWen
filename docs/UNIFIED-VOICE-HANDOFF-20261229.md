@@ -488,3 +488,5 @@ Freefall pinned 9c899c04 和原 Linux prepare_owner_stage 实际 materialize：
 - 使用现有官方 LLM 服务的 `agentDefaultModel.currentSelection`、`llm.prepareCall` 和原准备好的单次流，不建立 DSH Session、不创建第二认证客户端；原 wire fence 加独立 no-Session 作用域，严格识别原 API-key provider、模型配置、接收方、授权代次、文本与唯一发送。原有非首决策的官方调用不改变。
 - 实际公开 rc.4 DeepSeekAdapter 是 Files-first 图像流程，只有 Files 失败后 fallback inline；不能借故意上传失败、私有 cache 或重注册 provider 伪装成零 Files。当前 carrier 如实给出 `inlineImage:false`，拒绝任何请求中的图像，不静默降级。私有 R9 已安装版本和唯一实际 Host↔官方 carrier 仍待真实接线确认。
 - 原官方 LlmRuntime/DeepSeekAdapter 软件 SSE 夹具在内存受控传输下验证成功、截断、已发撤回三种路径，阻断额外 POST、Files、工具/Session、换接收方、过期权限。原 companion Node 回归 20/20，rc.4 夹具 PASS。未调用真实外部模型或读取真实凭据，未将 NativeFirstInputBinding 标为 ready。
+
+- 后续补丁：已匹配原 nonce/header/终稿哈希却在本地 attempt 准备失败时立即返回不含正文的 `not_admitted`，避免用户无谓等完整模型超时；篡改请求仍静默拒绝。关闭官方文本 carrier 时，只有真实迭代器 teardown 或未启动预约清理完毕才允许同一服务重新绑定，避免重复 carrier 或无法恢复。实际 prepared Python 回归 113/113；rc.4 SSE fixture（含重新绑定）再次通过。

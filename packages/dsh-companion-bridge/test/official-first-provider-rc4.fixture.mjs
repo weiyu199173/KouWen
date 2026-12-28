@@ -118,6 +118,11 @@ assert.equal(posts,3)
 configured=false;assert.equal(await carrier.describe(controller.signal),null)
 configured=true;selected={...selected,model:'other'};assert.equal(await carrier.describe(controller.signal),null)
 carrier.close()
+selected={...selected,model:"deepseek-flash"}
+const reopened=createOfficialFirstProvider(ctx,fence)
+assert.ok(await reopened.describe(controller.signal))
+assert.throws(()=>createOfficialFirstProvider(ctx,fence))
+reopened.close()
 assert.equal(posts,3);assert.equal(preparations,3);assert.equal(credentialCalls,3)
 // Direct negative checks of the same fence: arbitrary new extension/file URL,
 // alternate session, extra message, and two sends cannot reach transport.
