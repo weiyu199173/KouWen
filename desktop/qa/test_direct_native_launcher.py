@@ -140,6 +140,24 @@ class InstalledLaunch(unittest.TestCase):
             receiver[0]=InteractionReceiver(AUDIO.provider,AUDIO.endpoint,"b"*64)
             self.assertFalse(a.authority_current());self.assertFalse(a.local_current())
         self.eventually(lambda:self.launches[0].stopped)
+    def test_optional_host_measurement_survives_actual_owner_release(self):
+        from desktop.qa.native_official_companion_text import _local_performance_summary
+        self.h._measure_native_first=True
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        a=self.h._native_first_application
+        m=a.ingress._metrics
+        # A numeric aggregate may survive the exact owner, but never its
+        # private turn/task/frame records. The real shutdown path clears app.
+        m.begin("text")
+        active=_local_performance_summary(self.h)["first"]
+        self.assertEqual(active["sources"]["text"]["counts"]["admitted"],1)
+        self.h.begin_shutdown(wait_for_voice=True)
+        self.assertIsNone(self.h._native_first_application)
+        self.assertTrue(self.launches[0].stopped)
+        ended=_local_performance_summary(self.h)["first"]
+        self.assertEqual(ended,active)
+        self.assertIs(self.h._native_last_host_metrics,m)
+
     def test_periodic_combined_current_never_ignores_owner_evidence_loss(self):
         self.assertTrue(self.consent.enable(self.binding.owner))
         a=self.consent._active

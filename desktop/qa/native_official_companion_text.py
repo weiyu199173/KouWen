@@ -223,6 +223,18 @@ class CompanionHost(Host):
         return self._bind_activated_listening(owner,selected=selected,ready=ready,
             os_permission=os_permission,start_capture=start_capture,admit=admit,real=False)
 
+    def _remember_host_metrics(self,application):
+        # Keep only the bounded numeric aggregation object from the exact
+        # latest attached owner, not an application, trace, task or media.
+        # serve_native() already confirms release before returning; that
+        # correctly clears the application, but must not erase measurements.
+        if getattr(self,"_measure_native_first",False) is True:
+            from desktop.assistant.first_turn_metrics import FirstTurnMetrics
+            m=application.ingress._metrics
+            if type(m) is FirstTurnMetrics:
+                self._native_last_host_metrics=m
+                self._native_last_owner_timing=None
+
     def bind_native_first_application(self,application):
         # One actual original paired owner, including its release lifecycle.
         # No renderer or command-line argument can furnish this object.
@@ -234,6 +246,7 @@ class CompanionHost(Host):
             owner=object()
             if not self.bind_activated_listening_native(owner,application.native_binding()):return False
             self._native_first_application=application
+            self._remember_host_metrics(application)
             return True
 
     def attach_prepared_native_first_application(self,owner,activation,application):
@@ -256,6 +269,7 @@ class CompanionHost(Host):
                 if self._native_first_application is application:return True
                 if self._native_first_application is not None:return False
                 self._native_first_application=application
+                self._remember_host_metrics(application)
                 self._native_first_start_activation=activation
             return True
 
@@ -598,7 +612,9 @@ def _local_performance_summary(core):
             app=core._native_first_application
             controller=core._listening_fixture
             source=None if controller is None else controller._source
-        first=None if app is None else app.ingress.performance_snapshot()
+            latest=getattr(core,"_native_last_host_metrics",None)
+        first=(app.ingress.performance_snapshot() if app is not None else
+               latest.snapshot() if latest is not None else None)
         # Use the existing ASR aggregate; do not create a second voice lane
         # or export diagnostic messages, identities, transcripts or media.
         src=None if source is None else source.diagnostic_view()
