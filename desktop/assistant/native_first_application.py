@@ -605,10 +605,53 @@ class NativeFirstApplication:
                 for r in self.dsh.lifecycle_views(profile=h.assistant,project=h.dsh_project,
                         authority_epoch=g[1],owner_generation=self.generation,receiver=scope.dsh_receiver):
                     for old_id,old in tuple(records.items()):
-                        if (old.get("route")=="D" and old["taskId"]==r["taskId"]
+                        if (r["status"]!="dsh_not_admitted" and old.get("route")=="D" and old["taskId"]==r["taskId"]
                                 and old["revision"]<r["revision"]):records.pop(old_id,None)
                     records[r["requestId"]]=r
             return {"scope":self._display_scope,"records":tuple(records.values())}
+
+    def pending_d_targets(self):
+        """Exact local D accept before/while the official submission is known."""
+        from computer_engine.runtime.multi_target_wire import VerifiedTargetReceipt
+        with self.host.lock:
+            t=self.ingress._active_turn
+            if (t is None or not t.accepted or t.veto.is_set() or not self.current(t.ticket)):return ()
+            p=t.ticket.selection.target;b=t.ticket.binding
+            if type(p) is not _Permit or p.route!="D":return ()
+            if p.targets is None:return ((b.task_id,b.revision),)
+            target=p.selected_target
+            if (target is None or t.accepted_alias!=target.alias or target.alias in t.target_veto
+                    or target is not next((x for x in t.ticket.selection.targets if x.alias==target.alias),None)
+                    or ("D",p.relation) not in target.allowed):
+                return ()
+            if t.target_claim is not None:
+                fact=t.target_claim
+                if (type(fact) is not VerifiedTargetReceipt or fact.request_binding is not b
+                        or fact.target is not target or fact.route!="D" or fact.deferred or fact.execution is None
+                        or (fact.execution.task_id,fact.execution.revision)!=(target.task_id,target.revision)):
+                    return ()
+            return ((target.task_id,target.revision),)
+
+    def stoppable_d_target(self,task_id,revision):
+        with self.host.lock:
+            if self._closing or self.host._closing or self.host.dsh is not self.gateway:return False
+            return ((task_id,revision) in self.pending_d_targets()
+                    or self.dsh is not None and self.dsh.stoppable_revision(task_id,revision))
+
+    def stop_d_target(self,task_id,revision):
+        # Trusted native UI revalidates exact D independently of any A/C.
+        # This says only that local withdrawal was requested; original
+        # official Stop observation, not this return, proves remote stop.
+        with self.host.lock:
+            if self._closing or self.host._closing or self.host.dsh is not self.gateway:return False
+            own=self.dsh is not None and self.dsh.stoppable_revision(task_id,revision)
+            pending=(task_id,revision) in self.pending_d_targets()
+            if not own and not pending:return False
+            veto=self.ingress.stop(task_id,revision)
+            if own:
+                self.dsh.stop_local(task_id,revision)
+                return "local_requested"
+            return "local_requested" if veto else False
 
     def stop_task(self,task_id,revision):
         # Exact scoped Stop; not a microphone mute, blanket app reset, or
@@ -625,8 +668,10 @@ class NativeFirstApplication:
             h=self.host;t=h._dsh_task
             if self.dsh is not None:
                 native=delegation.native_owned(h.assistant,h.dsh_project,task_id,live=False)
-                if native is not None and native.revision==revision or (
-                        h._task_matches(t) and (t.task_id,t.revision)==(task_id,revision)):
+                if native is not None or h._task_matches(t) and t.task_id==task_id:
+                    # D owner revalidates exact observed revision. A newer
+                    # definitively refused attempt never hides the older
+                    # real submitted message or redirects this Stop.
                     return self.dsh.stop_local(task_id,revision)
         try:return self._stop_c(task_id,revision) is True or pending
         except Exception:return pending

@@ -161,7 +161,7 @@ class DirectNativeLauncher:
         with self.lock:
             return self._meta if self._base_current() and time.monotonic()-self._meta_at<self.METADATA_TTL else None
     def selected(self):
-        if not self._base_current() or KEY_SLOT not in os.environ or not local_clock_ref():return None
+        if not self._base_current() or not os.environ.get(KEY_SLOT) or not local_clock_ref():return None
         asr=OfficialListeningAsrAccess.native_recipient(self.gateway)
         # Scope preserves the last *actual positively verified* recipient;
         # describe_d() separately expires authorization for D submissions.

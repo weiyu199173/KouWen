@@ -300,23 +300,41 @@ class InstalledLaunch(unittest.TestCase):
             stop.assert_called_once()
 
     def test_native_professional_stop_selects_exact_real_row_not_other_or_a(self):
-        from desktop.assistant import delegation,official_dsh_observation as obs
+        from desktop.assistant import delegation
+        from desktop.qa.native_official_companion_text import NativeFirstStopChoice
         self.assertTrue(self.consent.enable(self.binding.owner))
         app=self.h._native_first_application;actions=self.h.native_first_user_actions()
-        tasks=(SimpleNamespace(task_id="synthetic-d1",revision=1,goal="第一个委托"),
-               SimpleNamespace(task_id="synthetic-d2",revision=2,goal="第二个委托"))
-        def metadata(task):
-            return {"ownerGeneration":app.generation,"profileRef":self.consent.store._current()[2],
-                    "projectRef":self.h.dsh_project}
-        with patch.object(delegation,"native_owned_tasks",return_value=tasks),patch.object(app.dsh,"_scope_for",side_effect=metadata), \
-             patch.object(obs,"observed_metadata",return_value={"observation":{"status":"running"}}), \
-             patch.object(app.dsh,"stop_local",return_value=False) as dstop,patch.object(app,"stop_task") as generic:
+        # A newer definitively unadmitted D correction may coexist with an
+        # earlier still-running execution proof. Its goal must not relabel
+        # or redirect the actual earlier Stop. The owner helper is the
+        # authority; actual durable fallback is tested at that boundary.
+        tasks=(SimpleNamespace(task_id="synthetic-d1",revision=2,goal="被拒的改口"),
+               SimpleNamespace(task_id="synthetic-d2",revision=3,goal="第二个委托"))
+        records=({"route":"D","taskId":"synthetic-d1","revision":1,"status":"dsh_running"},
+                 {"route":"D","taskId":"synthetic-d1","revision":2,"status":"dsh_not_admitted"},
+                 {"route":"D","taskId":"synthetic-d2","revision":3,"status":"dsh_result_unknown"},
+                 {"route":"A","taskId":"synthetic-a","revision":1,"status":"answered"})
+        pending=(("synthetic-d3",1),)
+        allowed={("synthetic-d1",1),("synthetic-d2",3),*pending,("synthetic-a",1)}
+        def stop(task_id,revision):
+            k=(task_id,revision)
+            if k not in allowed:return False
+            allowed.remove(k);return "local_requested"
+        with patch.object(delegation,"native_owned_tasks",return_value=tasks), \
+             patch.object(app,"view",return_value={"scope":"synthetic","records":records}), \
+             patch.object(app,"pending_d_targets",return_value=pending), \
+             patch.object(app,"stoppable_d_target",side_effect=lambda a,b:(a,b) in allowed), \
+             patch.object(app,"stop_d_target",side_effect=stop) as dstop,patch.object(app,"stop_task") as generic:
             choices=actions["stop_choices"]()
             self.assertEqual({x.route for x in choices},{"D"})
-            self.assertEqual(len(choices),2)
-            second=next(x for x in choices if x.task_id=="synthetic-d2")
-            self.assertEqual(actions["stop_choice"](second),"unconfirmed")
-            dstop.assert_called_once_with("synthetic-d2",2);generic.assert_not_called()
+            self.assertEqual({(x.task_id,x.revision) for x in choices},
+                             {("synthetic-d1",1),("synthetic-d2",3),*pending})
+            first=next(x for x in choices if x.task_id=="synthetic-d1")
+            self.assertNotIn("被拒的改口",first.label)
+            self.assertFalse(actions["stop_choice"](NativeFirstStopChoice(app,"D","synthetic-d1",2,"wrong")))
+            self.assertEqual(actions["stop_choice"](first),"dsh_requested")
+            self.assertFalse(actions["stop_choice"](first))
+            dstop.assert_called_once_with("synthetic-d1",1);generic.assert_not_called()
 
     def test_denied_review_never_launches(self):
         with patch("desktop.assistant.persistent_interaction_consent.present_native_interaction_scope",return_value=False):

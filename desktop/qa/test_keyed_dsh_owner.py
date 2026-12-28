@@ -175,6 +175,7 @@ class KeyedDshOwner(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(admit(dict(scope,taskId=id32(9))))
         self.assertTrue(admit(scope));self.assertFalse(admit(scope))
         if self.mode=="unknown":return {"status":"unknown","session_ref":scope["sessionId"],"proof":None}
+        if self.mode=="not_admitted":return {"status":"not_admitted","session_ref":None,"proof":None}
         if scope["relation"]=="new":
             self.assertNotIn(scope["sessionId"],self.sessions)
             self.sessions[scope["sessionId"]]=1000+len(self.sessions)
@@ -296,6 +297,75 @@ class KeyedDshOwner(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.owner.stop_local(a2.task.task_id,a2.task.revision))
         self.assertTrue(delegation.current(self.profile,b2.task));self.assertTrue(delegation.current(self.profile,legacy))
         self.assertFalse(self.link._cancel.is_set())
+
+    async def test_definitive_denied_revision_retains_exact_old_D_observe_stop_never_adopts(self):
+        _,a,ra=await self.execute("new","original active",wire=True)
+        _,b,rb=await self.execute("new","independent active",wire=True)
+        self.assertEqual((ra.status,rb.status),("submitted","submitted"))
+        tid=a.execution.task_id;other=b.execution.task_id
+        prior=self.owner.prior_task(tid)
+        self.events[a.request_binding.request_id]=("running",1)
+        self.assertTrue(await self.owner.observe_one());self.assertTrue(await self.owner.observe_one())
+        # rc.4 can definitively deny a revision of the already claimed
+        # original turn. The synthetic carrier consumes this local request
+        # but never calls the original inbox, just like that exact path.
+        self.mode="not_admitted"
+        ticket,failed,result=await self.execute("revise","unaccepted correction",prior,wire=True)
+        self.assertEqual(result.status,"not_admitted")
+        current=delegation.native_owned(self.profile,None,tid)
+        self.assertEqual(current.revision,2)
+        self.assertIsNone(self.owner.prior_task(tid)) # no automatic re-adoption
+        oldscope=self.owner._scope_for(current)
+        self.assertEqual((oldscope["revision"],oldscope["requestId"],oldscope["sessionId"]),
+                         (1,a.request_binding.request_id,ra.session_ref))
+        with sqlite3.connect(self.profile.path) as db:
+            rows=db.execute("SELECT revision,state,request_id,proof FROM dsh_official_first_submission WHERE task_id=? ORDER BY revision",(tid,)).fetchall()
+            self.assertEqual([(r[0],r[1]) for r in rows],[(1,"submitted"),(2,"not_admitted")])
+            self.assertIsNotNone(rows[0][3]);self.assertIsNone(rows[1][3])
+            self.assertNotEqual(rows[0][2],rows[1][2])
+        self.assertEqual((await self.owner.run_target(ticket,failed,lambda:True)).status,"not_admitted")
+        self.assertEqual(len(self.calls),3) # no duplicate/rollback/reissue
+        self.events[a.request_binding.request_id]=("running",2)
+        self.assertTrue(await self.owner.observe_one());self.assertTrue(await self.owner.observe_one())
+        records=self.owner.lifecycle_views(profile=self.profile,project=None,authority_epoch=self.consent._active.revision,
+                                           owner_generation=1,receiver=self.scope.dsh_receiver)
+        own={(r["revision"],r["requestId"]):r["status"] for r in records if r["taskId"]==tid}
+        self.assertEqual(own,{(1,a.request_binding.request_id):"dsh_running",
+                             (2,failed.request_binding.request_id):"dsh_not_admitted"})
+        self.assertTrue(self.owner.stoppable_revision(tid,1));self.assertFalse(self.owner.stoppable_revision(tid,2))
+        # Wrong denied revision cannot accidentally Stop the actual old one.
+        self.assertFalse(self.owner.stop_local(tid,2));self.assertEqual(self.stop_calls,[])
+        self.assertIsNotNone(delegation.native_owned(self.profile,None,tid))
+        # Exact old proof only; active remote stop may still be unknown.
+        self.stop_mode="unknown";self.assertFalse(self.owner.stop_local(tid,1))
+        await self.jobs[-1];self.assertEqual(len(self.stop_calls),1)
+        stopped=self.stop_calls[0][0]
+        self.assertEqual((stopped["revision"],stopped["requestId"],stopped["sessionId"]),
+                         (1,a.request_binding.request_id,ra.session_ref))
+        self.assertIsNotNone(self.owner.prior_task(other)) # no neighboring stop
+        self.assertIsNone(self.owner.prior_task(tid))
+        with sqlite3.connect(self.profile.path) as db:
+            before,after=db.execute("SELECT revision,stop_state,observation FROM dsh_official_submission_lifecycle WHERE task_id=? ORDER BY revision",(tid,)).fetchall()
+            self.assertEqual((before[0],before[1],after[0],after[1]),(1,"unknown",2,None))
+            self.assertEqual(json.loads(before[2])["status"],"running");self.assertIsNone(after[2])
+
+    async def test_ambiguous_new_D_revision_does_not_show_old_as_current_or_stop_it(self):
+        _,a,r=await self.execute("new","original actual D",wire=True)
+        tid=a.execution.task_id;prior=self.owner.prior_task(tid)
+        self.events[a.request_binding.request_id]=("running",1)
+        self.assertTrue(await self.owner.observe_one())
+        self.mode="unknown"
+        _,failed,result=await self.execute("continue","unknown correction",prior,wire=True)
+        self.assertEqual(result.status,"unknown")
+        t=delegation.native_owned(self.profile,None,tid)
+        self.assertIsNone(self.owner._scope_for(t));self.assertIsNone(self.owner.prior_task(tid))
+        records=self.owner.lifecycle_views(profile=self.profile,project=None,authority_epoch=self.consent._active.revision,
+                                           owner_generation=1,receiver=self.scope.dsh_receiver)
+        own=[(r["revision"],r["status"]) for r in records if r["taskId"]==tid]
+        self.assertEqual(own,[(2,"dsh_result_unknown")])
+        self.assertFalse(self.owner.stoppable_revision(tid,1));self.assertTrue(self.owner.stoppable_revision(tid,2))
+        self.assertFalse(self.owner.stop_local(tid,1));self.assertEqual(self.stop_calls,[])
+        self.assertIsNotNone(delegation.native_owned(self.profile,None,tid))
 
     async def test_unknown_candidate_retained_and_no_repeat_but_explicit_independent_new_allowed(self):
         self.mode="unknown"

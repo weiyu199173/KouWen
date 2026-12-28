@@ -405,7 +405,6 @@ class CompanionHost(Host):
         # not a renderer-supplied selection or a model candidate. A and
         # unclassified first decisions never become Stop targets.
         from desktop.assistant import delegation
-        from desktop.assistant import official_dsh_observation as obs
         with self.lock:
             c=self._interaction_consent;app=self._native_first_application
             if (self._closing or c is None or owner is not c._owner or app is None
@@ -436,21 +435,37 @@ class CompanionHost(Host):
                 if not any((x.task_id,x.revision)==(ref.task_id,ref.revision) for x in choices):
                     choices.append(NativeFirstStopChoice(app,"C",ref.task_id,ref.revision,"停止等待核验的改口任务"))
             if app.dsh is not None:
-                for task in delegation.native_owned_tasks(self.assistant,self.dsh_project,live=True):
+                # Original lifecycle views may contain both a still-live
+                # submitted revision and a definitively unadmitted newer
+                # correction. They are distinct execution identities. An
+                # unknown newer revision never adopts an older proof.
+                # Current delegation's text is only a label for its exact
+                # revision, never a grant or a label for another revision.
+                try:
+                    v=app.view();rows=() if v is None else v["records"]
+                    targets=dict.fromkeys((r["taskId"],r["revision"]) for r in rows if r.get("route")=="D")
+                except Exception:targets={}
+                try:
+                    pending=app.pending_d_targets()
+                    for target in pending:targets.setdefault(target,None)
+                except Exception:pending=()
+                try:
+                    goals={(t.task_id,t.revision):t.goal
+                           for t in delegation.native_owned_tasks(self.assistant,self.dsh_project,live=True)}
+                except Exception:goals={}  # optional local display labels
+                for task_id,revision in targets:
                     try:
-                        scope=app.dsh._scope_for(task)
-                        if (type(scope) is not dict or scope["ownerGeneration"]!=app.generation
-                                or scope["projectRef"]!=self.dsh_project or scope["profileRef"]!=c.store._current()[2]):continue
-                        with delegation._db(self.assistant) as (db,_,__):
-                            actual=obs.observed_metadata(db,scope)
-                        if actual is not None and actual["observation"] is not None and actual["observation"]["status"] in (obs.TERMINAL-{"unknown"}):continue
-                    except Exception:
-                        # Missing/unknown actual local metadata cannot mint
-                        # a different target. Keep other exact choices.
-                        continue
-                    label="".join(ch for ch in task.goal if ch.isprintable()).strip()[:30]
-                    choices.append(NativeFirstStopChoice(app,"D",task.task_id,task.revision,
-                        "停止专业任务："+(label or "本次委托")))
+                        # Real owner helper revalidates exact active/pending
+                        # target, original durable proof, scope and receiver.
+                        # Projection labels and unclassified A cannot mint it.
+                        if app.stoppable_d_target(task_id,revision) is not True:continue
+                    except Exception:continue
+                    goal=goals.get((task_id,revision),"")
+                    label="".join(ch for ch in goal if ch.isprintable()).strip()[:30]
+                    if not label:
+                        label=("待接纳任务" if (task_id,revision) in pending else "原执行任务")
+                    choices.append(NativeFirstStopChoice(app,"D",task_id,revision,
+                        f"停止专业任务：{label}（版本 {revision} · {task_id[-6:]}）"))
             return tuple(choices)
 
     def _native_stop_choice(self,owner,choice):
@@ -465,9 +480,9 @@ class CompanionHost(Host):
                 # of an unclassified or ordinary A first request sharing an
                 # uncommitted candidate revision. Never global Stop.
                 try:
-                    if app.dsh.stop_local(choice.task_id,choice.revision) is not True:return "unconfirmed"
+                    if app.stop_d_target(choice.task_id,choice.revision)!="local_requested":return "unconfirmed"
                 except Exception:return "unconfirmed"
-                return "dsh_requested" # local request; remote proof still pending
+                return "dsh_requested" # exact local request; remote proof still pending
             return "computer_requested" if self.native_first_stop(owner,choice.task_id,choice.revision) else "unconfirmed"
 
     def native_first_text(self,owner,text,source_epoch):

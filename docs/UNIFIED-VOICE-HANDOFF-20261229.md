@@ -785,3 +785,7 @@ Stop 仅从原 exact native C observed status（不是上下文）、V2 actual s
 ### 实际起声冷连接与持久原Stop入口
 
 原经过实际用户review/OS typed Gate 的 current activation VAD hint 通过既有 private native pipe/原 authenticated WS 给原 DirectOwner 同一 HTTPX event-loop pool。仅固定官方 HTTPS根、尚无该pool的首次冷代次 HEAD一次，无 key/音/图/正文、2秒上限，不是ASR或模型POST；真实reserve/结束hint/Stop/revoke/close立即取消不等待，既有pool/失败/重复hint不重试。原官方ASR global fetch保持原完整语段请求，不制造预热ASR。用户review说明 HEAD 本身可能暴露连接IP、UA、时机；真实提速不由此保证。原顶部/本地Stop当前原C/retained和专业任务 actual choice，不因三槽A简报挤掉真实C而消失；即时键盘拒绝直示未提交。root warm+UI联合121/121、Linux134/134；独立完整源码 Engine428/428及Host192项189通过3环境跳过，仅软件。
+
+### D 明确未接纳的修订与旧实际任务归属
+
+在当前 revision2 被官方明确 not_admitted/no proof 而上一 revision1 已实际提交且仍运行的情况下，不因本机单调 revision2 记录就遮挡旧真实 Session。仅紧邻 exact old proof，同 profile/project/owner generation/authority epoch/Session/config/descriptor/submission hash 全一致，可保持旧 revision1 原观察/精确Stop入口，与明确失败的新revision2分别显示；不回滚/复用原请求、不改变旧 proof、不自动从失败/unknown重新派发下一任务。未知或不匹配不做旧proof推断。实际 GTK 本地停止从原 app.view / pending exact helper 选择真实 revision，作用于已确认持久目标，而非未分类文本或其他任务。原当前停止仅本机请求/真实 pending readback，active官方接口限制造成 unknown保持。root真实软件SQLite/Host/installed/原V2联合112/112。空显式首脑key在scope review前即不准备，不读其他凭据/不输出值。
