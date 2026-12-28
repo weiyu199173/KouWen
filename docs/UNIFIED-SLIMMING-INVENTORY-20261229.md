@@ -68,3 +68,16 @@ CPU 百分数按一个核归一；RSS 为每个根独立的驻留内存，不相
 最后一项 **不能推断为整机或 DSH 闲置**；官方 renderer/专业工具的孙进程不在根
 抽样内，明确标 `owned-roots-only-not-total`。正式验收的同设备5分钟空闲、
 真实任务与整棵应用进程树另测。只在显式实验启用，本方案未宣称正式节省量。
+
+### 真实持续监听的重复本地元数据读取
+
+原 NativeInteractionConsent 的周期权威检查保留 SQLite scope/revision/revoke latch、
+本地 Event、原设备所有权、同一个当前授权目标与全部模型接收方。已审查原生
+DirectNativeLauncher 的 ready/preflight 一次调用本已涵盖精确当前 scope、官方 ASR
+签名和原 owner/OS evidence，故原 Host 重复读取相同的签名文件可合成一次新鲜读取；
+无任何正授权缓存，0.25s reader / 0.15s owner monitor 间隔不延长。旧绑定仍走原分项
+检查；ASR/模型正式发送和原生输入真实租约仍各自验权。X11 target_signature 不一致、
+原进程死亡、接收方改变即失效；仅 D 的暂时元数据过期沿用原独立A/C权限隔离策略。
+同一原启动工厂软件夹具对照每轮 active 4 次→1 次、owner continuity 3 次→1 次 signed
+ASR receiver 文件读；包括无屏 A/D 与明确 X11 选址。此为本地读取次数减少，不是
+真实 CPU/内存/耗时百分比；实测目标不降低。

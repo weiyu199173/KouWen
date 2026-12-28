@@ -362,10 +362,13 @@ class NativeInteractionConsent:
     These seams provide no production ASR, screenshot, task or OS permission.
     """
     def __init__(self,app,owner,*,selected,ready,os_permission,start,retire,released,
-                 preflight=None,prepare=None,revoke_owner=None,owner_released=None):
+                 preflight=None,prepare=None,revoke_owner=None,owner_released=None,
+                 current_ready_scope=None,current_preflight_scope=None):
         if (type(owner) is not object or not all(callable(x) for x in (selected,ready,os_permission,start,retire,released))
                 or (preflight is None)!=(prepare is None)
                 or preflight is not None and not all(callable(x) for x in (preflight,prepare))
+                or (current_ready_scope is not None or current_preflight_scope is not None) and (
+                    prepare is None or not callable(current_ready_scope) or not callable(current_preflight_scope))
                 or (revoke_owner is None)!=(owner_released is None)
                 or revoke_owner is not None and not all(callable(x) for x in (revoke_owner,owner_released))):
             raise ValueError("exact trusted native owner required")
@@ -374,6 +377,11 @@ class NativeInteractionConsent:
         self._start,self._retire,self._released=start,retire,released
         self._preflight=ready if preflight is None else preflight
         self._prepare=prepare
+        # Exact installed owner only: these combine the previously repeated
+        # selected+ready+OS (or selected+preflight) checks in one fresh sample.
+        # No persisted approval, timeout or positive cache comes from them.
+        self._current_ready_scope=current_ready_scope
+        self._current_preflight_scope=current_preflight_scope
         self._revoke_owner,self._owner_released=revoke_owner,owner_released
         self._owner_authority=None;self._owner_retirement=None
         self._lock=threading.RLock();self._active=None;self._busy=None;self._generation=0
@@ -390,12 +398,21 @@ class NativeInteractionConsent:
         try:return callback(*args) is True
         except Exception:return False
 
+    def _preflight_matches(self,scope):
+        if self._current_preflight_scope is not None:
+            return self._yes(self._current_preflight_scope,scope)
+        return self._scope()==scope and self._yes(self._preflight,scope)
+
+    def _ready_matches(self,scope):
+        if self._current_ready_scope is not None:
+            return self._yes(self._current_ready_scope,scope)
+        return self._scope()==scope and self._yes(self._ready,scope) and self._yes(self._os,scope)
+
     def starting_current(self,a):
         with self._lock:
             if (self._prepare is None or self._busy is None or self._closed or self._durable_unknown
                     or a is not self._active or not a.preparing or not a.local_current()):return False
-        valid=(self.store.current(a.scope,a.revision) and self._scope()==a.scope
-               and self._yes(self._preflight,a.scope))
+        valid=self.store.current(a.scope,a.revision) and self._preflight_matches(a.scope)
         with self._lock:
             return bool(valid and self._busy is not None and not self._closed
                 and not self._durable_unknown and a is self._active and a.preparing and a.local_current())
@@ -406,8 +423,7 @@ class NativeInteractionConsent:
         with self._lock:
             if (self._revoke_owner is None or a is not self._owner_authority
                     or self._owner_retirement is not None or self._closed or self._durable_unknown):return False
-        valid=(self.store.current(a.scope,a.revision) and self._scope()==a.scope
-               and self._yes(self._preflight,a.scope))
+        valid=self.store.current(a.scope,a.revision) and self._preflight_matches(a.scope)
         with self._lock:
             if (a is not self._owner_authority or self._owner_retirement is not None
                     or self._closed or self._durable_unknown):return False
@@ -451,8 +467,7 @@ class NativeInteractionConsent:
         with self._lock:
             # No raw media or actual model/input permission during startup.
             if self._closed or self._durable_unknown or a is not self._active or a.preparing or not a.local_current():return False
-        valid=(self.store.current(a.scope,a.revision) and self._scope()==a.scope
-               and self._yes(self._ready,a.scope) and self._yes(self._os,a.scope))
+        valid=self.store.current(a.scope,a.revision) and self._ready_matches(a.scope)
         with self._lock:
             if a is not self._active or self._closed or not a.local_current():return False
             retire=None if valid else self._retire_locked(a)

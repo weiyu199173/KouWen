@@ -114,7 +114,40 @@ class InstalledLaunch(unittest.TestCase):
         self.assertIsNone(self.factory.describe_d())
         self.assertEqual(self.factory.selected(),before)
         self.assertTrue(self.factory.ready(before))
+        self.assertTrue(self.consent._active.authority_current())
+        self.assertTrue(self.consent._active.owner_scope_current())
         self.assertFalse(self.launches[0].stopped)
+    def test_periodic_current_combines_only_duplicate_signed_metadata_reads(self):
+        import threading
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        a=self.consent._active
+        receiver=[AUDIO];counter=[];calling=threading.get_ident()
+        def select(*args):
+            if threading.get_ident()==calling:counter.append(1)
+            return receiver[0]
+        with patch("desktop.assistant.direct_native_launcher.OfficialListeningAsrAccess.native_recipient",side_effect=select):
+            # Original periodic reader's authority boundary: a fresh exact
+            # signed receiver sample + persisted scope + original app/OS
+            # evidence, with no duplicated reads and no positive cache.
+            self.assertTrue(a.authority_current());self.assertEqual(len(counter),1)
+            self.assertTrue(a.authority_current());self.assertEqual(len(counter),2)
+            self.assertTrue(a.owner_scope_current());self.assertEqual(len(counter),3)
+            # Same actual scope/wire/Host fixture on the preserved legacy
+            # checks establishes the repeat-count baseline, not elapsed time.
+            with patch.object(self.consent,"_current_ready_scope",None),patch.object(self.consent,"_current_preflight_scope",None):
+                before=len(counter);self.assertTrue(a.authority_current());self.assertEqual(len(counter)-before,4)
+                before=len(counter);self.assertTrue(a.owner_scope_current());self.assertEqual(len(counter)-before,3)
+            receiver[0]=InteractionReceiver(AUDIO.provider,AUDIO.endpoint,"b"*64)
+            self.assertFalse(a.authority_current());self.assertFalse(a.local_current())
+        self.eventually(lambda:self.launches[0].stopped)
+    def test_periodic_combined_current_never_ignores_owner_evidence_loss(self):
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        a=self.consent._active
+        self.assertTrue(a.authority_current())
+        self.launches[0].brain.returncode=1
+        self.assertFalse(a.authority_current());self.assertFalse(a.local_current())
+        self.eventually(lambda:self.launches[0].stopped)
+
     def test_denied_review_never_launches(self):
         with patch("desktop.assistant.persistent_interaction_consent.present_native_interaction_scope",return_value=False):
             self.assertFalse(self.consent.enable(self.binding.owner))
@@ -125,5 +158,15 @@ class ExplicitNoScreen(InstalledLaunch):
 
 class ExplicitX11Selected(InstalledLaunch):
     display=2;signature="c"*64;label="Synthetic actual selected display"
+    def test_combined_current_rejects_live_wrong_target_signature(self):
+        from unittest.mock import PropertyMock
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        a=self.consent._active;p=self.launches[0].owner
+        self.assertTrue(a.authority_current())
+        wrong=p.direct_evidence;wrong["target_signature"]="f"*64
+        with patch.object(type(p),"direct_evidence",new_callable=PropertyMock,return_value=wrong):
+            self.assertFalse(a.authority_current());self.assertFalse(a.local_current())
+        self.eventually(lambda:self.launches[0].stopped)
+
 
 if __name__=="__main__":unittest.main()

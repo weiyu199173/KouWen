@@ -352,7 +352,12 @@ class DirectNativeLauncher:
         return PreparedNativeFirstBinding(self.owner,NativeFirstInputBinding(self.selected,self.ready,self.os_permission,
             self.admit,self.capture_hint,preflight=self.preflight,prepare=self.prepare,
             retire_preparation=self._retire,preparation_released=self.released,
-            revoke_owner=lambda a,reason:self._retire(a),owner_released=self.released),self.close)
+            revoke_owner=lambda a,reason:self._retire(a),owner_released=self.released,
+            # ready() already verifies exact live OS evidence, original app
+            # and the same selected signed ASR receiver on EVERY call;
+            # preflight() independently checks exactly the same selection.
+            # Only periodic authoritative reads use these combined checks.
+            current_ready_scope=self.ready,current_preflight_scope=self.preflight),self.close)
 
 def installed_factory(config):
     if type(config) is not InstalledDirectSelection:raise ValueError("installed configuration required")
