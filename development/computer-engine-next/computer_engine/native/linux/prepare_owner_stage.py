@@ -42,5 +42,7 @@ def prepare(dest):
  patch=ROOT/'patches/freefall-native-reviewed.patch'
  subprocess.run(['git','apply','--include=clients/linux/*','--check',str(patch)],cwd=stage,check=True)
  subprocess.run(['git','apply','--include=clients/linux/*',str(patch)],cwd=stage,check=True)
+ from computer_engine.native.linux.patch_release_receipt import prepare_release_receipt
+ prepare_release_receipt(stage)
  return stage/'clients/Cargo.toml'
 if __name__=='__main__':print(prepare(sys.argv[1]))

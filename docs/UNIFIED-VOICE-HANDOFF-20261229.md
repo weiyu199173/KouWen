@@ -496,3 +496,9 @@ Freefall pinned 9c899c04 和原 Linux prepare_owner_stage 实际 materialize：
 - 新 `HostFirstIngress` 通过当前 `CompanionHost._accept_listening_fixture` 已消费的真实 ListeningFinal 契约进入原 Host lock 的精确预约；单调序号、代次、nonce、正文摘要、原 scope、task/revision、deadline 与最小上下文。原 NativePipeOwner typed lane 送首请求；A 正文原 Host 投影，独立三槽暂存不遮挡现有任务/Stop；C 仅报告原 scheduler 已收或 deferred；D 通过原 Session adapter seam 一次派发，不使用固定 D preview。
 - 云端 writable 隔离 prepared tree 实际组合 10/10（8 原 Host gate + NativePipeOwner 用脚本回执夹具；另两条走实际 prepared ComputerSession、原严格模型 provider 的内存 SSE、IPC、C 原 scheduler/Brain 与合成输入）。A 一次模型、零 Brain/零输入；C 一次模型首决策、同原调度器的合成输入一次，无额外首步 planner。没有真实云模型、麦克风、屏幕、DSH Session 或 OS 输入。
 - 官方可配置的 provider/Session adapter 与现有 Host task registry、原 launcher 和原生 frame/release proof 的真实绑定仍未齐全；现有安装默认启动仍不能宣称统一 A/C/D 上线。继续按原生产路径接线，不建立第二套运行时。
+
+### 第二十窄片：Linux 原 native Client 后端释放证据与冻结（软件验证）
+
+- 仅 Linux 独立 prepare stage 接入原 Client 的 checked handoff release/resume。保留原 user-input NACK 和 Stop 行为；真实后端结果、原 native monotonic clock、已取消 command IDs、frame floor、精确 handoff sequence/nonce 本地形成收据。真实释放错误/部分输入失败成为 sticky unknown，后续空 Held 或空成功不能洗白。XTest 原生 release 检查服务器 cookie / sync；Portal 的 native send/cleanup 失败保持 unknown。
+- 旧输入冻结，只有原 owner 同 nonce、更新且仍 retained 的实际帧才能由可信 Host 请求解冻；Host 必须先有相同任务 revision/范围、独立旧效果与帧核验。未接真实 native typed request/receipt 的调用关系前不宣称 C 活动 handoff 完成；尤其不能在单 WS reader 的 receive 中等待该 reader 自己提供回执。
+- Rust exact public prepared stage：freefall-client-core strict release 测试6/6，freefall-linux 默认 feature lib114/114（含新增 tracking）。真实 Portal/PipeWire、GIO feature 和 OS 输入释放未实测；没有添加新的审批/授权，不将 release status 当作操作结果。
