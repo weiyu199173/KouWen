@@ -183,6 +183,14 @@ class CompanionHost(Host):
             if a is None or c is None or owner is not c._owner or self._closing:return False
         return a.stop_task(task_id,revision)
 
+    def _retire_dsh_owner_locked(self):
+        # Profile/project switch invalidates all exact original local
+        # native D creator rows, not just the compatibility selected task.
+        first=getattr(self,"_native_first_application",None)
+        if first is not None and first.dsh is not None:
+            first.dsh.retire_native_owned(self.assistant,self.dsh_project)
+        return super()._retire_dsh_owner_locked()
+
     def _dsh_stop_locked(self,task):
         if self._native_first_application is not None and self._task_matches(task):
             # Native D Session is not the historical one-shot gateway. Local

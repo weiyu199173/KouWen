@@ -1,0 +1,199 @@
+"""Keyed original Host delegation -> exact paired D submission regression.
+
+Real private SQLite/Host-life/consent. Synthetic completed model timing and
+paired service receipts only, no actual DSH Session, API, device or input.
+"""
+import asyncio,json,sqlite3,time,unittest
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from desktop.assistant import Assistant,delegation
+from desktop.assistant.official_desktop_link import OfficialDesktopLink
+from desktop.assistant.official_first_dsh import OfficialFirstDshOwner,OfficialDshConfiguration,_table
+from desktop.assistant.persistent_interaction_consent import InteractionReceiver,InteractionScope
+from desktop.assistant.first_decision_host import AdmittedFirstInput,HostTaskSelection,HostFirstTicket
+from desktop.qa.native_official_companion_text import CompanionHost
+from computer_engine.runtime.unified_route import Binding
+from computer_engine.runtime.multi_target_route import ExecutionTarget,TargetSet,TargetAuthority,TargetGrant
+from computer_engine.runtime.multi_target_route import MultiTargetDecisionTurn
+from freefall.providers.base import StreamTiming
+
+def id32(n):return f"{n:032x}"
+class Provider:
+    name="deepseek:deepseek-flash";strict_action_stream=True
+    def __init__(self):self.timing=StreamTiming(request_start=1,headers_at=2,first_token_at=3)
+    def finish(self):
+        self.timing.done_at=4;self.timing.terminal_event=True
+        self.timing.complete_body=True;self.timing.full_completion_verified=True
+
+class OldSubmissionMigration(unittest.TestCase):
+    def test_preserve_previous_exact_receipt_and_multiple_revisions(self):
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.execute("""CREATE TABLE dsh_official_first_submission(
+                slot INTEGER PRIMARY KEY CHECK(slot=1),task_id TEXT NOT NULL,revision INTEGER NOT NULL,
+                session_ref TEXT NOT NULL,request_id TEXT NOT NULL,goal_hash TEXT NOT NULL,
+                configuration TEXT NOT NULL,scope_hash TEXT NOT NULL,state TEXT NOT NULL,proof TEXT)""")
+            old=(1,id32(1),1,"session-"+id32(10),id32(20),"a"*64,"b"*64,"c"*64,"unknown",None)
+            db.execute("INSERT INTO dsh_official_first_submission VALUES(?,?,?,?,?,?,?,?,?,?)",old);db.commit()
+            db.execute("BEGIN IMMEDIATE");_table(db)
+            self.assertEqual(db.execute("SELECT * FROM dsh_official_first_submission").fetchone(),old)
+            db.rollback()
+            self.assertEqual([r[1] for r in db.execute("PRAGMA table_info(dsh_official_first_submission)") if r[5]],["slot"])
+            db.execute("BEGIN IMMEDIATE");_table(db)
+            db.execute("INSERT INTO dsh_official_first_submission VALUES(?,?,?,?,?,?,?,?,?,?)",
+                       (None,id32(2),1,"session-"+id32(11),id32(21),"a"*64,"b"*64,"d"*64,"submitted","{}"))
+            db.execute("INSERT INTO dsh_official_first_submission VALUES(?,?,?,?,?,?,?,?,?,?)",
+                       (None,id32(2),2,"session-"+id32(11),id32(22),"e"*64,"b"*64,"f"*64,"reserved",None))
+            db.commit()
+            self.assertEqual(db.execute("SELECT * FROM dsh_official_first_submission WHERE slot=1").fetchone(),old)
+            self.assertEqual(db.execute("SELECT task_id,revision FROM dsh_official_first_submission ORDER BY task_id,revision").fetchall(),
+                             [(id32(1),1),(id32(2),1),(id32(2),2)])
+
+class KeyedDshOwner(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        root=Path(self.enterContext(TemporaryDirectory()));pair=root/"pair";pair.mkdir(mode=0o700)
+        self.profile=Assistant(root/"state.sqlite3")
+        self.link=OfficialDesktopLink(pair,"a"*64,object(),listening_native=True)
+        self.host=CompanionHost(self.profile,dsh=self.link,dsh_text_only=True)
+        a=InteractionReceiver("deepseek-official","https://api.deepseek.com/v1/tools/asr","a"*64)
+        m=InteractionReceiver("deepseek-direct","https://api.deepseek.com/chat/completions","b"*64)
+        d=InteractionReceiver("deepseek-official","https://api.deepseek.com/anthropic/v1/messages","c"*64)
+        self.scope=InteractionScope(a,m,dsh_receiver=d)
+        self.config=OfficialDshConfiguration("fictional-work","/selected/fictional","configured-agent",
+                         d.provider,"deepseek-flash","off",d.configuration,d.endpoint)
+        self.native_owner=object()
+        self.assertTrue(self.host.bind_native_interaction_consent(self.native_owner,selected=lambda:self.scope,
+            ready=lambda _:True,os_permission=lambda _:True,start=lambda _:True,retire=lambda _:True,released=lambda _:True))
+        self.consent=self.host._interaction_consent
+        self.enterContext(patch("desktop.assistant.persistent_interaction_consent.present_native_interaction_scope",return_value=True))
+        self.assertTrue(self.consent.enable(self.native_owner))
+        self.granted={};self.counter=0;self.calls=[];self.sessions={};self.mode="submitted"
+        self.owner=OfficialFirstDshOwner(self.host,describe=lambda:self.config,dispatch=self.dispatch,
+                         grant_current=self.grant_current,target_current=self.target_current)
+
+    async def asyncTearDown(self):
+        with self.host.lock:self.owner.retire_native_owned(self.profile,None)
+        self.host.begin_shutdown()
+        for x in getattr(self.profile,"_dsh_live_creators",{}).values():x.close()
+        x=getattr(self.profile,"_dsh_live_creator",None)
+        if x is not None:x.close()
+
+    def grant_current(self,t):
+        return (self.granted.get(t.binding.request_id,(None,))[0] is t
+                and self.host.assistant is self.profile and t.profile is self.profile
+                and self.consent.store.current(t.scope,t.binding.authority_epoch))
+
+    def target_current(self,t,claim,task):
+        value=self.granted.get(t.binding.request_id)
+        if (value is None or value[0] is not t or value[1] is not claim or not self.grant_current(t)):
+            return False
+        prior=value[2];e=claim.execution
+        if task is None:
+            if prior is None:return e.prior_revision is None and e.revision==1 and e.task_id==t.binding.task_id
+            return (self.owner.prior_task(prior.task.task_id)==prior and e.task_id==prior.task.task_id
+                    and e.prior_revision==prior.task.revision and e.revision==prior.task.revision+1
+                    and e.dsh_session_ref==prior.session_ref)
+        return (task.native and delegation.native_owned(self.profile,None,task.task_id)==task
+                and (task.task_id,task.revision)==(e.task_id,e.revision))
+
+    def prepare(self,relation,goal,prior=None,*,also=()):
+        self.counter+=1;n=self.counter+100
+        req=id32(n);candidate=id32(n+10000);end=time.monotonic_ns()+2_000_000_000
+        b=Binding(self.consent.store._bound[2],candidate,1,id32(n+20000),1,1,
+                  self.consent._active.revision,1,req,Provider.name,end,goal,source="text")
+        fresh=ExecutionTarget("new",candidate,1,frozenset({("D","new")}))
+        selected=tuple(x for x in ((prior,) if prior is not None else ()) + tuple(also))
+        targets=(fresh,)+tuple(ExecutionTarget("t"+str(i+1),p.task.task_id,p.task.revision+1,
+              frozenset({("D","continue"),("D","revise")}),p.task.revision,
+              dsh_session_ref=p.session_ref,context=p.task.goal,context_allowed=True) for i,p in enumerate(selected))
+        envelope=TargetSet(b,targets);alias="new" if prior is None else "t1"
+        admission=AdmittedFirstInput(goal,"text",0,1,n,None,b.utterance_id,b.request_id,n,1,end)
+        selection=HostTaskSelection(envelope,b.profile_ref,None,b.task_id,1,b.authority_epoch,
+                     b.provider_name,None,frozenset({("A",None),("D","new"),("D","continue"),("D","revise")}),512)
+        ticket=HostFirstTicket(admission,selection,b,self.scope,self.profile,None)
+        p=Provider();turn=MultiTargetDecisionTurn(envelope)
+        turn.feed(p,json.dumps(dict(v=2,route="D",target=alias,relation=relation,goal=goal),ensure_ascii=False)+"\n")
+        p.finish();proposal=turn.finish(p,exhausted=True);self.assertIsNotNone(proposal)
+        target=envelope.target(alias)
+        authority=TargetAuthority(envelope,True,False,(TargetGrant(target,"D",relation,dsh_allowed=True,
+                                      dsh_create_allowed=relation=="new"),))
+        claim=turn.claim(authority,now_ns=time.monotonic_ns(),
+                   target_current=lambda actual,x,rel:actual is envelope and x is target and rel==relation)
+        self.assertIsNotNone(claim)
+        self.granted[req]=(ticket,claim,prior)
+        return ticket,claim
+
+    async def execute(self,relation,goal,prior=None,*,also=()):
+        t,c=self.prepare(relation,goal,prior,also=also)
+        result=await self.owner.run_target(t,c,lambda:self.grant_current(t))
+        return t,c,result
+
+    async def dispatch(self,scope,goal,current,*,admit):
+        self.assertTrue(current())
+        actual=delegation.native_owned(self.profile,None,scope["taskId"])
+        self.assertIsNotNone(actual);self.assertEqual(actual.revision,scope["revision"])
+        self.assertEqual(scope["configuration"],self.scope.dsh_receiver.configuration)
+        self.assertNotEqual(scope["configuration"],self.scope.model_receiver.configuration)
+        with sqlite3.connect(self.profile.path) as db:
+            row=db.execute("SELECT session_ref,state,request_id FROM dsh_official_first_submission WHERE task_id=? AND revision=?",
+                           (scope["taskId"],scope["revision"])).fetchone()
+            self.assertEqual(row,(scope["sessionId"],"reserved",scope["requestId"]))
+        self.calls.append((scope,goal))
+        self.assertFalse(admit(dict(scope,taskId=id32(9))))
+        self.assertTrue(admit(scope));self.assertFalse(admit(scope))
+        if self.mode=="unknown":return {"status":"unknown","session_ref":scope["sessionId"],"proof":None}
+        if scope["relation"]=="new":
+            self.assertNotIn(scope["sessionId"],self.sessions)
+            self.sessions[scope["sessionId"]]=1000+len(self.sessions)
+        else:self.assertIn(scope["sessionId"],self.sessions)
+        return {"status":"submitted","session_ref":scope["sessionId"],
+                "proof":{**{k:scope[k] for k in ("taskId","revision","requestId","goalHash")},
+                         "createdAt":self.sessions[scope["sessionId"]],"messageId":"actual-fixture-"+scope["requestId"]}}
+
+    async def test_two_distinct_sessions_same_task_continue_and_other_revise_preserve_legacy(self):
+        legacy=delegation.start(self.profile,None,"existing foreground")
+        self.host._dsh_task,self.host._dsh_profile=legacy,self.profile
+        self.host.phase,self.host.detail="thinking","unrelated existing task"
+        t1,c1,r1=await self.execute("new","first professional task");self.assertEqual(r1.status,"submitted")
+        a=self.owner.prior_task(c1.execution.task_id);self.assertIsNotNone(a)
+        t2,c2,r2=await self.execute("new","second professional task",also=(a,));self.assertEqual(r2.status,"submitted")
+        b=self.owner.prior_task(c2.execution.task_id);self.assertIsNotNone(b)
+        self.assertNotEqual(a.session_ref,b.session_ref)
+        self.assertEqual(set(self.owner.native_priors()),{a,b})
+        _,c3,r3=await self.execute("continue","additional detail",a,also=(b,));self.assertEqual(r3.status,"submitted")
+        a2=self.owner.prior_task(a.task.task_id);self.assertEqual((a2.task.revision,a2.task.goal,a2.session_ref),
+                (2,a.task.goal,a.session_ref))
+        self.assertIs(c3.request_binding,c3.proposal.decision.binding)
+        _,c4,r4=await self.execute("revise","new second goal",b,also=(a2,));self.assertEqual(r4.status,"submitted")
+        b2=self.owner.prior_task(b.task.task_id);self.assertEqual((b2.task.revision,b2.task.goal,b2.session_ref),
+                (2,"new second goal",b.session_ref))
+        self.assertIs(self.host._dsh_task,legacy)
+        self.assertEqual((self.host.phase,self.host.detail),("thinking","unrelated existing task"))
+        self.assertTrue(delegation.current(self.profile,legacy))
+        self.assertTrue(delegation.current(self.profile,a2.task));self.assertTrue(delegation.current(self.profile,b2.task))
+        self.assertEqual(len(self.sessions),2);self.assertEqual(len(self.calls),4)
+        with sqlite3.connect(self.profile.path) as db:
+            rows=db.execute("SELECT task_id,revision,state FROM dsh_official_first_submission ORDER BY task_id,revision").fetchall()
+        self.assertEqual(len(rows),4);self.assertTrue(all(row[2]=="submitted" for row in rows))
+        self.assertFalse(self.owner.stop_local(a2.task.task_id,a2.task.revision))
+        self.assertTrue(delegation.current(self.profile,b2.task));self.assertTrue(delegation.current(self.profile,legacy))
+        self.assertFalse(self.link._cancel.is_set())
+
+    async def test_unknown_candidate_retained_and_no_repeat_but_explicit_independent_new_allowed(self):
+        self.mode="unknown"
+        t,c,r=await self.execute("new","unknown professional task")
+        self.assertEqual(r.status,"unknown")
+        self.assertIsNone(self.owner.prior_task(c.execution.task_id))
+        same=await self.owner.run_target(t,c,lambda:self.grant_current(t))
+        self.assertEqual(same.status,"not_admitted");self.assertEqual(len(self.calls),1)
+        self.mode="submitted"
+        _,other,result=await self.execute("new","explicit independent new")
+        self.assertEqual(result.status,"submitted")
+        self.assertNotEqual(other.execution.task_id,c.execution.task_id)
+        self.assertNotEqual(result.session_ref,r.session_ref)
+        with sqlite3.connect(self.profile.path) as db:
+            row=db.execute("SELECT session_ref,state FROM dsh_official_first_submission WHERE task_id=?",(c.execution.task_id,)).fetchone()
+        self.assertEqual(row,(r.session_ref,"unknown"))
+        self.assertEqual(len(self.calls),2)

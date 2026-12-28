@@ -29,15 +29,16 @@ class NativeFirstApplicationTests(unittest.IsolatedAsyncioTestCase):
         self.link=OfficialDesktopLink(pair,"a"*64,object(),listening_native=True)
         self.host=CompanionHost(Assistant(self.root/"profile.sqlite3"),dsh=self.link,dsh_text_only=True)
         audio=InteractionReceiver("deepseek-official","https://api.deepseek.com/v1/tools/asr","a"*64)
-        model=InteractionReceiver("deepseek-official","https://api.deepseek.com/v1/chat/completions","b"*64)
+        model=InteractionReceiver("deepseek-direct","https://api.deepseek.com/chat/completions","b"*64)
+        dsh=InteractionReceiver("deepseek-official","https://api.deepseek.com/anthropic/v1/messages","c"*64)
         status=pair/"native-listening-provider-status.json"
         status.write_bytes(_json(dict(kind="native-listening-provider-status",ready=True,recipient=audio.value(),
             proof=_mac(self.link.secret,["kouwen-native-listening-provider-status-v2",True,
                 audio.provider,audio.endpoint,audio.configuration]))));status.chmod(0o600)
         self.cap=NativeFirstCapability(object(),1,model,"deepseek:deepseek-flash",
-                     "selected-display","selected-display",True,512)
+                     "selected-display","selected-display",True,512,dsh_receiver=dsh)
         self.config=OfficialDshConfiguration("fictional-workspace","/owner-selected/fictional",
-                         "agent-default","deepseek-official","deepseek-flash","off",model.configuration)
+                         "agent-default","deepseek-official","deepseek-flash","off",dsh.configuration,dsh.endpoint)
         self.reader=asyncio.StreamReader();self.writer=Writer();self.pipe=NativePipeOwner(self.reader,self.writer)
         await self.pipe.start(brain_url="ws://127.0.0.1:8765/v1/session",mode="dry-run")
         await self.writer.items.get();self.feed({"type":"ready","session":"fixture-original-owner"});await self.pipe.poll()
@@ -86,7 +87,7 @@ class NativeFirstApplicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(delegation.current(self.host.assistant,t))
         self.assertEqual((t.task_id,t.revision),(scope["taskId"],scope["revision"]))
         with sqlite3.connect(self.host.assistant.path) as db:
-            row=db.execute("SELECT task_id,revision,session_ref,request_id,goal_hash,state FROM dsh_official_first_submission").fetchone()
+            row=db.execute("SELECT task_id,revision,session_ref,request_id,goal_hash,state FROM dsh_official_first_submission WHERE task_id=? AND revision=?",(t.task_id,t.revision)).fetchone()
             self.assertEqual(row,(t.task_id,t.revision,scope["sessionId"],scope["requestId"],
                                    sha256(goal.encode()).hexdigest(),"reserved"))
         self.dsh_calls.append((scope,goal))
@@ -141,7 +142,16 @@ class NativeFirstApplicationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(ticket.binding.request_id,rid)
                 self.assertEqual(d["receipt_hash"],digest(receipt))
                 ref=ticket.binding.dsh_session_ref if receipt["route"]=="D" and receipt["relation"]!="new" else None
-                self.reply(dict(base,op="claimed",route=receipt["route"],dsh_session_ref=ref,local_only=True))
+                ack=dict(base,op="claimed",route=receipt["route"],dsh_session_ref=ref,local_only=True)
+                if receipt["route"]=="C" and "direct_grant" in self.scopes[rid]:
+                    # Synthetic original native mapping witness; root direct
+                    # scheduler separately verifies actual native task/ref.
+                    from dataclasses import asdict
+                    prior=self.authorized[-1][3]
+                    native_id=prior.native_task_id if prior is not None else 11
+                    ack["native_ref"]=asdict(NativeCTaskRef.from_binding(ticket.binding,native_id))
+                    ack["native_ref"]["phase"]="scheduled"
+                self.reply(ack)
             if op=="cancel":self.reply(dict(base,op="retired",local_only=True))
 
     async def submit(self,text,route="A",rel=None):
@@ -238,6 +248,15 @@ class NativeFirstApplicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.submit("修订原原生任务","C","revise"))[1],"claimed")
         self.assertEqual(self.authorized[-1][0].binding.revision,19)
         self.assertEqual(len(self.dsh_calls),0)
+        self.assertIsNone(self.host._dsh_task)
+
+    async def test_no_explicit_d_receiver_does_not_inherit_direct_first_scope(self):
+        self.assertTrue(self.consent.mute(self.owner))
+        self.cap=replace(self.cap,dsh_receiver=None)
+        self.assertTrue(self.consent.enable(self.owner))
+        self.assertIsNone(self.consent._active.scope.dsh_receiver)
+        self.assertEqual((await self.submit("未批准D接收方","D","new"))[1],"retired")
+        self.assertEqual(self.dsh_calls,[])
         self.assertIsNone(self.host._dsh_task)
 
     async def test_no_actual_inline_image_means_selected_screen_not_ready(self):

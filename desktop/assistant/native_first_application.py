@@ -34,9 +34,12 @@ class NativeFirstCapability:
     c_prior:NativeCTaskRef|None=None
     context:str=""
     context_allowed:bool=False
+    dsh_receiver:InteractionReceiver|None=None
     def __post_init__(self):
         if (self.selection is None or type(self.owner_generation) is not int or self.owner_generation<0
-                or type(self.receiver) is not InteractionReceiver or type(self.provider_name) is not str
+                or type(self.receiver) is not InteractionReceiver
+                or self.dsh_receiver is not None and type(self.dsh_receiver) is not InteractionReceiver
+                or type(self.provider_name) is not str
                 or not self.provider_name or type(self.inline_image) is not bool
                 or type(self.context_allowed) is not bool or type(self.context) is not str
                 or len(self.context.encode())>4096 or "\x00" in self.context
@@ -46,7 +49,9 @@ class NativeFirstCapability:
             raise ValueError("actual owner capability required")
         # Validate independently bounded ranges. A selected image scope may
         # not be silently converted to text when the carrier lacks inline.
-        InteractionScope(self.receiver,self.receiver,self.screen,self.input)
+        # Separate official D recipient is an explicitly reviewed scope,
+        # never inferred from the direct first brain provider/key.
+        InteractionScope(self.receiver,self.receiver,self.screen,self.input,dsh_receiver=self.dsh_receiver)
 
 @dataclass(slots=True,repr=False)
 class _Permit:
@@ -82,14 +87,15 @@ class NativeFirstApplication:
 
     def __init__(self,host,gateway,*,pipe,loop,owner_generation,clock_ref,ttl_ns,
         capability,capability_current,os_permission,authorize_owner,claimed_c_current,
-        retire_input,stop_c,close_owner,dsh_describe=None,dsh_dispatch=None,first_provider_access=None,
+        retire_input,stop_c,close_owner,dsh_describe=None,dsh_dispatch=None,first_provider_access=None,dsh_target_current=None,
         now_ns=None):
         if (type(gateway) is not OfficialDesktopLink or gateway.is_loopback_fixture
                 or gateway.listening_native is not True or host.dsh is not gateway
                 or not host._dsh_text_only or type(pipe) is not NativePipeOwner
                 or not all(callable(x) for x in (capability,capability_current,os_permission,
                     authorize_owner,claimed_c_current,retire_input,stop_c,close_owner))
-                or (dsh_describe is None)!=(dsh_dispatch is None)):
+                or (dsh_describe is None)!=(dsh_dispatch is None)
+                or dsh_target_current is not None and (not callable(dsh_target_current) or dsh_describe is None)):
             raise ValueError("exact installed paired owner required")
         self.host,self.gateway,self.pipe,self.loop=host,gateway,pipe,loop
         self.generation=owner_generation;self._capability=capability;self._cap_current=capability_current
@@ -99,7 +105,7 @@ class NativeFirstApplication:
         self._last_selected=None
         self.projection=HostFirstProjection(host)
         self.dsh=None if dsh_describe is None else OfficialFirstDshOwner(host,describe=dsh_describe,
-                        dispatch=dsh_dispatch,grant_current=self.grant_current)
+                        dispatch=dsh_dispatch,grant_current=self.grant_current,target_current=dsh_target_current)
         self.ingress=HostFirstIngress(host,gateway,pipe=pipe,loop=loop,owner_generation=owner_generation,
            clock_ref=clock_ref,ttl_ns=ttl_ns,selected=self.selected,provider_ready=self.ready,
            os_permission=self.os_permission,bind_input=self.bind_input,current=self.current,
@@ -131,7 +137,7 @@ class NativeFirstApplication:
         if c is None:return None
         audio=OfficialListeningAsrAccess.native_recipient(self.gateway)
         if audio is None:return None
-        scope=InteractionScope(audio,c.receiver,c.screen,c.input)
+        scope=InteractionScope(audio,c.receiver,c.screen,c.input,dsh_receiver=c.dsh_receiver)
         self._last_selected=scope
         return c,scope
 
@@ -165,8 +171,7 @@ class NativeFirstApplication:
 
     def _dsh_scope(self,scope):
         c=self.dsh.configuration() if self.dsh is not None else None
-        return (c is not None and c.provider==scope.model_receiver.provider
-                and c.configuration==scope.model_receiver.configuration)
+        return c is not None and c.receiver_matches(scope)
 
     def bind_input(self,admission,scope):
         h=self.host
@@ -348,8 +353,11 @@ class NativeFirstApplication:
         pending=self.ingress.stop(task_id,revision)
         with self.host.lock:
             h=self.host;t=h._dsh_task
-            if self.dsh is not None and h._task_matches(t) and (t.task_id,t.revision)==(task_id,revision):
-                return self.dsh.stop_local(task_id,revision)
+            if self.dsh is not None:
+                native=delegation.native_owned(h.assistant,h.dsh_project,task_id,live=False)
+                if native is not None and native.revision==revision or (
+                        h._task_matches(t) and (t.task_id,t.revision)==(task_id,revision)):
+                    return self.dsh.stop_local(task_id,revision)
         try:return self._stop_c(task_id,revision) is True or pending
         except Exception:return pending
 
@@ -360,6 +368,7 @@ class NativeFirstApplication:
             if not self._closing:
                 self._closing=True
                 for t in self.ingress._turns.values():t.veto.set()
+                if self.dsh is not None:self.dsh.retire_native_owned(self.host.assistant,self.host.dsh_project)
                 async def close():
                     try:await self.ingress.close()
                     finally:
