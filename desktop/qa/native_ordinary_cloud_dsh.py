@@ -119,11 +119,16 @@ class OrdinaryAudioWorker:
         a=self._approval;owner=self._owner
         proof=grant=access=None
         try:
+            ready = self._source._ordinary_ready
             while not self._stop.is_set() and a.is_current(owner):
+                # Clear before inspecting the retained slot. Publication between
+                # the empty read and wait must wake us, even on the first frame.
+                ready.clear()
+                if self._stop.is_set():return
                 if proof is None:
                     proof=self._source.take_ordinary_audio_proof(owner)
                     if proof is None:
-                        self._stop.wait(.02);continue
+                        ready.wait(.02);continue
                     self._mark("binding_source","proof_taken")
                     grant=a.bind_capture(owner,proof)
                     if grant is None:
@@ -141,7 +146,7 @@ class OrdinaryAudioWorker:
                     self._fail("audio_scope_retired");return
                 snapshot=self._source.take_ordinary_audio_snapshot(owner,proof)
                 if snapshot is None:
-                    self._stop.wait(.02);continue
+                    ready.wait(.02);continue
                 self._mark("checking_final" if snapshot.complete else "checking_prefix",
                            "final_taken" if snapshot.complete else "prefix_taken")
                 if not a.snapshot_current(owner,grant,snapshot):
@@ -195,7 +200,9 @@ class OrdinaryAudioWorker:
             self._done.set()
 
     def stop(self,timeout=3.):
-        self._stop.set();self._approval.veto(self._owner)
+        self._stop.set()
+        self._source._ordinary_ready.set()
+        self._approval.veto(self._owner)
         self._approval.revoke(self._owner)
         with self._lock:worker=self._worker;access=self._access
         if worker is not None:worker.join(timeout)

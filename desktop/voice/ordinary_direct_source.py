@@ -125,5 +125,7 @@ class _DirectAudioLane(OrderedAudioFixture):
 
     def _publish_snapshot_locked(self,*args):
         accepted=super()._publish_snapshot_locked(*args)
-        if accepted and self._snapshot.complete:self._completed=True
+        if accepted:
+            if self._snapshot.complete:self._completed=True
+            self._source._ordinary_ready.set()
         return accepted

@@ -99,7 +99,12 @@ class OrdinaryCloudPipeline(unittest.TestCase):
         self.addCleanup(lambda:(session.withdraw(),session.join(3),source.join(3)))
         worker=OrdinaryAudioWorker(session,source,approval,owner)
         self.addCleanup(worker.stop)
+        ready = source._ordinary_ready
+        published = self.enterContext(patch.object(ready, "set", wraps=ready.set))
+        waited = self.enterContext(patch.object(ready, "wait", wraps=ready.wait))
         self.assertTrue(worker.start())
+        self.assertTrue(wait(lambda: waited.called))
+        self.assertFalse(published.called)
         self.assertEqual(driver.device.names(),[]);self.assertEqual(self.srv.calls,0);self.assertEqual(plans,[])
         self.assertTrue(h.command(dict(kind="voice_capture",enabled=True,captureRevision=1)))
         self.assertTrue(wait(lambda:session.view()["sourceOpened"]))
@@ -125,6 +130,8 @@ class OrdinaryCloudPipeline(unittest.TestCase):
         for _ in range((50 if profile=="long" else FOLLOW_SILENT_END)+5):driver.push(driver.frame(0))
         self.assertTrue(wait(lambda:session.view()["naturalReplies"]==1,5),worker.report())
         self.assertEqual(session.view()["naturalAcceptedTurns"],1)
+        # Proof, prefix and final wake the same worker. Stop has not run.
+        self.assertGreaterEqual(published.call_count, 3)
         self.assertEqual(h._dsh_task.goal,"写一个日落短剧")
         self.assertEqual(h.snapshot()["replySource"],"dsh_text_reply")
         self.assertEqual(len(self.srv.received),2)

@@ -177,6 +177,9 @@ class ContinuousSpeechSource:
         self._ordinary_attended=False
         self._ordinary_proof=self._ordinary_lane=None
         self._ordinary_proof_taken=False
+        # A notification only. The worker must still claim the exact proof
+        # and snapshot under the source condition and recheck consent.
+        self._ordinary_ready = threading.Event()
         self._ordinary_started_at=None
         self._ordinary_elapsed_ms=None
         self._cond=threading.Condition(threading.RLock())
@@ -321,6 +324,7 @@ class ContinuousSpeechSource:
                                     self._scope,self._epoch,frame.sequence,self._deadline)
         self._ordinary_proof=proof
         self._ordinary_lane=_DirectAudioLane(self,proof)
+        self._ordinary_ready.set()
         return True
 
     def _ordinary_proof_live_locked(self,proof):
