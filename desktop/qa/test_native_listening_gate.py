@@ -114,6 +114,7 @@ class NativeModeWire(unittest.TestCase):
         h=CompanionHost(Assistant(self.root.parent/"prepared.sqlite3"),dsh=self.link,dsh_text_only=True)
         from desktop.assistant.first_turn_metrics import NativeStartupMetrics
         h._native_startup_metrics=NativeStartupMetrics()
+        h._measure_native_first=True
         self.addCleanup(lambda:h.begin_shutdown(wait_for_voice=True))
         owner=object();events=[];release=set()
         def prepare(a):
@@ -146,6 +147,8 @@ class NativeModeWire(unittest.TestCase):
         for _ in range(34):self.driver.push(self.driver.frame(0))
         self.assertTrue(wait(lambda:source.diagnostic_view()["quietGatePasses"]==1))
         self.say();self.assertTrue(wait(lambda:len(self.admitted)==1))
+        self.assertTrue(wait(lambda:source.diagnostic_view()["listeningLatency"]["sampleCount"]==1))
+        self.assertEqual(source.diagnostic_view()["listeningEndpoint"]["sampleCount"],1)
         self.assertTrue(h.native_interaction_actions()["mute"]())
         self.assertTrue(source.join(2));self.assertEqual(events,["prepare"])
         self.assertEqual(len(self.sent),1);self.assertEqual(self.link.model_posts,0)
@@ -177,6 +180,13 @@ class NativeModeWire(unittest.TestCase):
         self.assertTrue(self.h._listening_fixture._approval.real)
         for n in range(2):
             self.say();self.assertTrue(wait(lambda:len(self.admitted)==n+1))
+        # Real signed lane, default OFF for detailed timing but not for
+        # its essential status/counters or actual complete-utterance ASR.
+        self.assertTrue(wait(lambda:self.s.diagnostic_view()["decodeAccepted"]==2))
+        diagnostics=self.s.diagnostic_view()
+        self.assertEqual(diagnostics["decodeAccepted"],2)
+        self.assertNotIn("listeningLatency",diagnostics);self.assertNotIn("listeningEndpoint",diagnostics)
+        self.assertIsNone(self.s._stream_timing);self.assertIsNone(self.s._endpoint_timing)
         rev=self.h._interaction_consent._active.revision
         self.assertEqual([g["scopeRevision"] for g in self.sent],[rev,rev])
         self.assertEqual([g["receiverConfiguration"] for g in self.sent],["3"*64]*2)

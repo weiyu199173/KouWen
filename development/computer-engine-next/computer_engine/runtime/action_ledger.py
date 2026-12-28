@@ -119,6 +119,7 @@ class ActionLedger:
         return (a is not None and type(proof) is VerifiedReadback
                 and a.native_ok is True and a.native_at is not None and not a.conflict and not a.cancelled
                 and proof.binding==self.seed.binding and proof.command_id==a.cmd_id
+                and (proof.source_identity or proof.binding.frame_identity)==a.source
                 and proof.ring is o.ring and (frame is None or proof.original is frame)
                 and (identity is None or proof.identity==identity)
                 and matches_frame(proof.original,proof.identity) and retained(o.ring,proof.original)

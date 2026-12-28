@@ -74,5 +74,7 @@ def prepare(dest):
  prepare_direct_connection_hint(stage)
  from computer_engine.native.linux.patch_portal_acceptance_report import prepare_portal_acceptance_report
  prepare_portal_acceptance_report(stage)
+ from computer_engine.native.linux.patch_native_inspect import prepare_native_inspect
+ prepare_native_inspect(stage)
  return stage/'clients/Cargo.toml'
 if __name__=='__main__':print(prepare(sys.argv[1]))

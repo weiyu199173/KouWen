@@ -13,10 +13,11 @@ from .ordinary_audio_consent import ListeningFixtureApproval
 
 
 class ListeningFixtureController:
-    def __init__(self,approval,owner,*,start_capture,transcribe,submit,capture_hint=None):
+    def __init__(self,approval,owner,*,start_capture,transcribe,submit,capture_hint=None,aggregate_timings=None):
         if (type(approval) is not ListeningFixtureApproval or not approval.current(owner)
                 or not all(callable(x) for x in (start_capture,transcribe,submit))
-                or capture_hint is not None and not callable(capture_hint)):
+                or capture_hint is not None and not callable(capture_hint)
+                or aggregate_timings is not None and type(aggregate_timings) is not bool):
             raise ValueError("exact listening input owner required")
         if approval.real:
             from .official_desktop_speech import OfficialListeningAsrAccess
@@ -28,6 +29,7 @@ class ListeningFixtureController:
         self._approval,self._owner=approval,owner
         self._start_capture,self._transcribe,self._submit=start_capture,transcribe,submit
         self._capture_hint=capture_hint
+        self._aggregate_timings=aggregate_timings
         self._hint_identity=None
         self._hint_lock=threading.Lock()
         self._control=threading.RLock()
@@ -113,7 +115,7 @@ class ListeningFixtureController:
                 lease=self._approval.next_source(owner)
                 if lease is None:return False
                 source=ContinuousSpeechSource(decode=None,read_mode="ordered_pcm",chat_only=True,diagnostics=True,
-                    listening_fixture=(lease,owner,self._transcribe),start_capture=self._start_capture,
+                    aggregate_timings=self._aggregate_timings,listening_fixture=(lease,owner,self._transcribe),start_capture=self._start_capture,
                     on_open=lambda token,deadline:self._open(source,token,deadline),
                     on_onset=lambda *args:self._capture_onset(source,*args),
                     on_final=lambda receipt:self._final(source,receipt),on_retire=lambda *args:self._source_retired(source))

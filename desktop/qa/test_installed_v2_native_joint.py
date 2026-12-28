@@ -63,7 +63,11 @@ class FictionalDevice:
         from computer_engine.runtime.session import ComputerSession
         create=ComputerSession.create
         async def stamped_capability(owner,data):
-            return await create(owner,dict(data,capabilities=[*data.get("capabilities",[]),COMMAND_CLOCK_CAPABILITY]))
+            caps=[*data.get("capabilities",[]),COMMAND_CLOCK_CAPABILITY]
+            if self.case.hold_reobserve:
+                from computer_engine.runtime.native_handoff_wire import KIND
+                caps.append(KIND)
+            return await create(owner,dict(data,capabilities=caps))
         with patch.object(ComputerSession,"create",stamped_capability):
             await engine_fixture.ActualDirectC.asyncSetUp(self)
         receive=self.s.receive;self.stamps={}
@@ -82,13 +86,18 @@ class FictionalDevice:
 class InstalledOwnerProcess(launcher_fixture.Process):
     def __init__(self,reader,writer,owner,device):
         super().__init__(reader,writer,owner);self.device=device
-        self.peer=asyncio.create_task(self.forward());self.error=None
+        self.peer=asyncio.create_task(self.forward());self.error=None;self.processed_cancels=[]
     async def forward(self):
         try:
             while True:
                 event=await self.writer.inputs.get()
                 if event["type"]=="first_decision":
                     await self.device.s.receive(json.dumps(dict(type=EVENT,data=event["request"])))
+                    if event["request"]["op"]=="cancel":self.processed_cancels.append(event["request"])
+                elif event["type"]=="cancel":
+                    await self.device.s.receive(json.dumps(dict(type="kouwen.speech.cancel",
+                        data={k:event[k] for k in ("scope","id")})))
+                    self.processed_cancels.append(event)
         except asyncio.CancelledError:raise
         except Exception as exc:self.error=exc;raise
     async def close(self):
@@ -102,7 +111,7 @@ class InstalledOwnerProcess(launcher_fixture.Process):
 class InstalledV2Joint(launcher_fixture.InstalledLaunch):
     display=1;signature="f"*64;label="synthetic selected X11 display"
     def setUp(self):
-        super().setUp();self.dsh_calls=[];self.hold_c_claim=False;self.hold_before_input=False
+        super().setUp();self.dsh_calls=[];self.hold_c_claim=False;self.hold_before_input=False;self.hold_reobserve=False
         async def launch(**kw):
             self.assertTrue(kw["direct_activation_current"]())
             key=kw["provider_env"][KEY_SLOT]
@@ -113,12 +122,18 @@ class InstalledV2Joint(launcher_fixture.InstalledLaunch):
             original=device.ws.send
             device.claim_waiting=threading.Event();device.at_input=threading.Event()
             device.input_release=asyncio.Event();device.held_claim=None
+            device.release_packet=None;device.held_reobserve=None
             async def native_send(raw):
                 e=json.loads(raw);data=e["data"]
                 if e["type"]==EVENT:
                     if self.hold_c_claim and data.get("op")=="claimed" and data.get("route")=="C":
                         device.held_claim=data;device.claim_waiting.set();return
+                    if self.hold_reobserve and data.get("op")=="reobserve":
+                        device.held_reobserve=data;return
                     writer.push(dict(type="first_decision",data=data))
+                elif self.hold_reobserve and e["type"]=="kouwen.handoff.v1":
+                    if data["op"]!="release":raise AssertionError("retired fixture must not resume")
+                    device.release_packet=data;return
                 else:
                     if self.hold_before_input and e["type"]=="computer.label.updated" and data.get("label")=="Thinking":
                         device.at_input.set();await device.input_release.wait()
@@ -238,6 +253,96 @@ class InstalledV2Joint(launcher_fixture.InstalledLaunch):
         self.assertEqual(len(d.posts),2)
         self.assertFalse(d.commands)
         self.assertIsNone(app.native_c_prior())
+        self.assertTrue(self.consent.revoke(self.binding.owner))
+        self.eventually(lambda:proc.stopped)
+
+
+    def test_delayed_exact_old_Stop_cannot_stop_new_revision_using_same_native_number(self):
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        proc=self.launches[0];d=proc.device;app=self.h._native_first_application
+        self.submit("computer first","computer_verified")
+        prior=app.native_c_prior();self.assertEqual(prior.revision,1)
+        original=proc.owner.send;gate=asyncio.Event();waiting=threading.Event()
+        delayed=[]
+        async def hold_old_stop(kind,data):
+            old_numeric=kind=="kouwen.speech.cancel" and data.get("scope")=="task"
+            old_typed=kind==EVENT and data.get("op")=="cancel" and data.get("request_id")==prior.request_id
+            if old_numeric or old_typed:
+                delayed.append((kind,data));waiting.set();await gate.wait()
+            return await original(kind,data)
+        with patch.object(proc.owner,"send",side_effect=hold_old_stop):
+            # The old exact Stop is initiated while rev1 is still selected.
+            # Delay the actual outgoing typed message, not a fabricated
+            # session state; the following real C revision can advance.
+            self.assertTrue(self.h.native_first_stop(self.binding.owner,prior.task_id,1))
+            self.eventually(waiting.is_set)
+            self.hold_before_input=True;d.frame_color="green"
+            self.assertTrue(self.h.native_first_text(self.binding.owner,"computer revise",1))
+            self.eventually(lambda:d.at_input.is_set() and app.native_c_prior() is not None
+                            and app.native_c_prior().revision==2)
+            latest=app.native_c_prior();job=d.s.job
+            self.assertEqual((latest.task_id,latest.native_task_id),(prior.task_id,prior.native_task_id))
+            self.assertFalse(job.done())
+            n=len(proc.processed_cancels)
+            self.factory.loop.call_soon_threadsafe(gate.set)
+            self.eventually(lambda:len(proc.processed_cancels)>n)
+            self.assertIs(d.s.job,job)
+            self.assertFalse(job.done(),"late old revision Stop cancelled current native job")
+            self.hold_before_input=False
+            self.factory.loop.call_soon_threadsafe(d.input_release.set)
+            self.eventually(lambda:any(r["requestId"]==latest.request_id and r["status"]=="computer_verified"
+                                      for r in app.view()["records"]))
+            self.assertEqual([r["line"] for r in d.commands if r["line"].startswith("click")],
+                             ["click 160 90 left","click 240 90 left"])
+            self.assertEqual(len(d.posts),4)
+            self.assertEqual(len(delayed),1)
+        self.assertTrue(self.consent.revoke(self.binding.owner))
+        self.eventually(lambda:proc.stopped)
+
+
+    def test_exact_retained_Stop_after_native_release_retires_real_old_witness(self):
+        from computer_engine.runtime.native_handoff_wire import KIND,native_channel
+        from computer_engine.runtime.active_c_handoff import handoffs
+        self.hold_reobserve=True;self.hold_before_input=True
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        proc=self.launches[0];d=proc.device;app=self.h._native_first_application
+        self.assertTrue(self.h.native_first_text(self.binding.owner,"computer first",1))
+        self.eventually(lambda:d.at_input.is_set() and app.native_c_prior() is not None)
+        prior=app.native_c_prior();old=d.s.job
+        self.assertTrue(self.h.native_first_text(self.binding.owner,"computer revise",1))
+        self.eventually(lambda:d.release_packet is not None and app.ingress._kept_c
+                        and any(k.confirmed for k in app.ingress._kept_c.values()))
+        self.assertTrue(old.done());self.assertIsNone(d.s._direct_owner_runtime.executing)
+        self.assertFalse(d.commands)
+        async def native_release():
+            rb=d.release_packet["binding"];at=d.at+.1
+            async def send(kind,data):
+                await d.s.receive(json.dumps(dict(type=kind,id="fixture",session=d.s.id,ts=at,data=data)))
+            await send("computer.input.nack",dict(scope="user-input",released=[],cmd_ids=[],kouwen_handoff=rb))
+            await send(KIND,dict(v=1,op="release_receipt",binding=rb,receipt=dict(session=d.s.id,
+                handoff_seq=rb["handoff_seq"],handoff_id=rb["handoff_id"],status="released",
+                at=at,frame_floor=d.seq,cancelled_cmd_ids=[],released=[])))
+            await d.frame("yellow",at+.1)
+        asyncio.run_coroutine_threadsafe(native_release(),self.factory.loop).result(timeout=2.)
+        self.eventually(lambda:d.held_reobserve is not None)
+        self.assertEqual(d.held_reobserve["status"],"ready")
+        active=handoffs(d.s)[(prior.profile_ref,prior.task_id)]
+        self.assertEqual(active.phase,"ready")
+        before=len(proc.processed_cancels)
+        self.assertTrue(self.h.native_first_stop(self.binding.owner,prior.task_id,prior.revision+1))
+        self.eventually(lambda:len(proc.processed_cancels)>before)
+        self.assertEqual(active.phase,"cancelled")
+        lane=native_channel(d.s)
+        self.assertTrue(lane is None or not lane.live())
+        self.assertFalse(app.ingress._kept_c)
+        self.factory.loop.call_soon_threadsafe(proc.writer.push,dict(type="first_decision",data=d.held_reobserve))
+        self.hold_before_input=False
+        self.submit("chat","answer")
+        self.submit("professional","dsh_submitted")
+        self.assertEqual(len(d.posts),4)
+        self.assertFalse(d.commands)
+        self.assertFalse(app.ingress._kept_c)
+        self.assertEqual(app.native_c_prior(),prior)
         self.assertTrue(self.consent.revoke(self.binding.owner))
         self.eventually(lambda:proc.stopped)
 

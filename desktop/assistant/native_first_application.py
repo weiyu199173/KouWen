@@ -530,6 +530,28 @@ class NativeFirstApplication:
             if g is None or g[0] is not consent or g[1:]!=(revision,ref.profile_ref):return None
             return ref
 
+    def native_c_cancel(self,task_id,revision):
+        # The actual typed claimed ref and its exact originating reserve.
+        # Never turn a reused native task number into a later revision Stop.
+        from computer_engine.runtime.first_decision_ipc import valid_request_wire
+        with self.host.lock:
+            ref=self.native_c_prior();entry=self._c_observed
+            if (ref is None or entry is None or (ref.task_id,ref.revision,ref.owner_generation)!=
+                    (task_id,revision,self.generation)):
+                return None
+            evidence=entry[10] if len(entry)>10 else None
+            data=dict(v=1,op="cancel",request_id=ref.request_id,nonce=entry[7],header_hash=entry[8])
+            if evidence is not None:
+                from computer_engine.runtime.multi_target_wire import valid_request_wire as validate
+                target_set_hash,receipt_hash,alias,x=evidence
+                if (not isinstance(x,dict) or any(x.get(k)!=getattr(ref,k) for k in
+                        ("task_id","revision","owner_generation","request_id","profile_ref","project_ref"))
+                        or x.get("native_task_id") not in (None,ref.native_task_id)):
+                    return None
+                data.update(v=2,target_set_hash=target_set_hash)
+            else:validate=valid_request_wire
+            return data if validate(data) else None
+
     def report(self,ticket,status,value=None):
         with self.host.lock:
             if self._display_ticket(ticket):

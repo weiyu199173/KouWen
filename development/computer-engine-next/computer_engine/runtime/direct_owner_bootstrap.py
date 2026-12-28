@@ -117,11 +117,16 @@ class DirectPermit:
                     or o.current!=ref.native_task_id or o.job is not job or job.done()
                     or seed is None or seed._owner is not o or seed._native_id!=ref.native_task_id
                     or seed.binding is not self.binding or not ref.matches(seed.execution,ref.native_task_id)
+                    or getattr(seed,"_kouwen_exact_cancel",None) is not None
                     or getattr(o,"_kouwen_active_c_job",None) is not job
                     or getattr(o,"_kouwen_c_native",{}).get((ref.profile_ref,ref.task_id))!=ref):
                 return False
             cancel={k:reserved[k] for k in base};cancel["op"]="cancel"
             self._transfer_stop=(cancel,ref,job,seed)
+            # The same actual seed may remain as an exact retained old
+            # handoff after its provider/plan job ends. Keep only this
+            # immutable witness on that original object, not in a registry.
+            seed._kouwen_exact_cancel=(tuple(sorted(cancel.items())),ref,job)
             return True
         except (ValueError,TypeError,KeyError,AttributeError):return False
 
@@ -308,33 +313,48 @@ class DirectOwnerBootstrap:
             accept_c=self.accept_c,multi_target=True,cancel_transferred=self.cancel_transferred)
         return self.owner.bind_first_ipc(lane,native_wire=True)
     def cancel_transferred(self,value):
-        # Original authenticated pipe may deliver its exact request cancel
-        # just after the transfer and before the Host learns native_task_id.
-        # Match the actual single running permit, immutable revision and
-        # original job/seed. Stop is allowed even if capture/grant became stale.
+        # Original claimed Stop and claim-ack-gap Stop are the same exact
+        # request. Current grant/capture may be lost; local veto still applies
+        # only to the identical actual owner, job, seed and execution ref.
         p=self.executing;o=self.owner
-        try:
-            if (p is None or p.phase!="transferred" or p._transfer_stop is None
-                    or o.owner is not True or o.ws is not self.ws):return None
-            expected,ref,job,seed=p._transfer_stop
-            if (value!=expected or p.native_ref!=ref or o.current!=ref.native_task_id
-                    or o.job is not job or job.done() or getattr(o,"_kouwen_active_c_job",None) is not job
-                    or getattr(o,"_kouwen_active_c_seed",None) is not seed
-                    or seed._owner is not o or seed._native_id!=ref.native_task_id
-                    or seed.binding is not p.binding or not ref.matches(seed.execution,ref.native_task_id)
-                    or getattr(o,"_kouwen_c_native",{}).get((ref.profile_ref,ref.task_id))!=ref):
-                return None
-            p.retire("exact transferred request Stop")
-            seed.cancel()  # synchronous parser/gate/last-post veto
-        except Exception:return None
-        async def release():
-            # Recheck at the actual original stop boundary: do not stop
-            # a later revision that reuses the same native task number.
-            if (o.current==ref.native_task_id and o.job is job and not job.done()
+        if o.owner is not True or o.ws is not self.ws:return None
+        def matches(ref,job,seed):
+            return (o.current==ref.native_task_id and o.job is job and not job.done()
+                    and getattr(o,"_kouwen_active_c_job",None) is job
                     and getattr(o,"_kouwen_active_c_seed",None) is seed
-                    and getattr(o,"_kouwen_c_native",{}).get((ref.profile_ref,ref.task_id))==ref):
-                await o.stop_task(ref.native_task_id)
-        return release()
+                    and seed._owner is o and seed._native_id==ref.native_task_id
+                    and ref.matches(seed.execution,ref.native_task_id)
+                    and getattr(o,"_kouwen_c_native",{}).get((ref.profile_ref,ref.task_id))==ref)
+        try:
+            if p is not None and p.phase=="transferred" and p._transfer_stop is not None:
+                expected,ref,job,seed=p._transfer_stop
+                if (value==expected and p.native_ref==ref and seed.binding is p.binding and matches(ref,job,seed)):
+                    p.retire("exact transferred request Stop")
+                    seed.cancel()  # synchronous parser/gate/last-post veto
+                    async def release():
+                        if matches(ref,job,seed):await o.stop_task(ref.native_task_id)
+                    return release()
+            # During actual retained handoff the old plan/provider may have
+            # ended already. Cancel only a surviving original handoff whose
+            # seed still carries the identical original claim-cancel
+            # witness and prior ref. A later reserved/scheduled revision
+            # replaces _kouwen_c_native; old packets then cannot match.
+            from .native_handoff_wire import stop_exact_handoff
+            for h in tuple(getattr(o,"_kouwen_c_handoffs",{}).values()):
+                seed=h.seed;proof=getattr(seed,"_kouwen_exact_cancel",None)
+                if (type(proof) is not tuple or len(proof)!=3 or dict(proof[0])!=value
+                        or h.prior!=proof[1] or h.job is not proof[2]
+                        or seed._owner is not o or seed._native_id!=h.prior.native_task_id
+                        or not h.prior.matches(seed.execution,seed._native_id)
+                        or getattr(o,"_kouwen_c_native",{}).get((h.prior.profile_ref,h.prior.task_id))!=h.prior):
+                    continue
+                if not stop_exact_handoff(o,h):return None
+                ref,job=h.prior,h.job
+                async def retire_retained():
+                    if matches(ref,job,seed):await o.stop_task(ref.native_task_id)
+                return retire_retained()
+        except Exception:return None
+        return None
 
     def retire_executing(self,native_id=None):
         p=self.executing

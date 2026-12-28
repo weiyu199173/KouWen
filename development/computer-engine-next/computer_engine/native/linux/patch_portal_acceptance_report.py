@@ -40,12 +40,15 @@ def core_session(s):
         if self.stopped {self.portal_probe.retire();}
         self.portal_probe.take()
     }
+    pub fn enable_portal_diagnostic_report(&mut self){
+        if self.owner_verified&&!self.stopped{self.portal_probe.enable();}
+    }
     /// Capture and send one frame''')
     s=once(s,'''                self.send(ev::FRAME_META,&data)?;
             }else{self.send(ev::FRAME_META,&meta)?;}
         }else{self.send(ev::FRAME_META,&meta)?;}''',
 '''                self.send(ev::FRAME_META,&data)?;
-                if g.source_kind=="portal_cached" {
+                if self.portal_probe.enabled()&&g.source_kind=="portal_cached" {
                     self.portal_probe.observe(crate::portal_probe::PortalObservation{
                         frame_seq:seq,display,capture_epoch:self.capture_epoch,layout_revision:self.geometry_revision,
                         scope_kind:if private{"private"}else{"screen"},scope_ref,clock_ref:g.clock_ref,
@@ -95,7 +98,11 @@ def pw(s):
                         std::fs::read_link("/proc/self/ns/time").ok()).map(|(a,b)|a==b);''',
 '''                    d.time_namespace_match=std::fs::read_link(proc.join("ns/time")).ok().zip(
                         std::fs::read_link("/proc/self/ns/time").ok()).map(|(a,b)|a==b);
-                    d.artifact_sha256=crate::portal_build::artifact_sha256(&proc,d.family);''')
+                    // Expensive ELF fingerprint is an explicit local
+                    // diagnostic only. Normal provenance/PTS stays intact.
+                    if std::env::var("KOUWEN_LOCAL_PORTAL_REPORT_V1").ok().as_deref()==Some("1"){
+                        d.artifact_sha256=crate::portal_build::artifact_sha256(&proc,d.family);
+                    }''')
     return s
 
 def prepare_portal_acceptance_report(stage):
@@ -113,6 +120,12 @@ def prepare_portal_acceptance_report(stage):
       (linux/"owner_runtime.rs",lambda s:once(s,
         " pub fn take_frame_receipt(&mut self)->Option<FrameReceipt>{self.pending_frame.take()}",
         " pub fn take_frame_receipt(&mut self)->Option<FrameReceipt>{self.pending_frame.take()}\n pub fn take_portal_diagnostic(&mut self)->Option<Value>{self.client.take_portal_diagnostic()}")),
+      (linux/"owner_runtime.rs",lambda s:once(s,
+        "  if !no_screen{client.enable_gui_confirmations();}",
+        "  if !no_screen{client.enable_gui_confirmations();}\n"
+        "  // Optional acceptance report after the actual reviewed Gate.\n"
+        "  // Existing frame metadata/geometry/producer evidence never depends on it.\n"
+        "  if !no_screen&&review.is_some()&&std::env::var(\"KOUWEN_LOCAL_PORTAL_REPORT_V1\").as_deref()==Ok(\"1\"){client.enable_portal_diagnostic_report();}")),
       (linux/"owner_pipe.rs",lambda s:once(s,"  let update=owner.tick()?;",
         "  let update=owner.tick()?;\n  if let Some(data)=owner.take_portal_diagnostic(){emit(&events,&stop,UiEvent::PortalDiagnostic{data});}")),
     ):

@@ -57,17 +57,23 @@ fn report_is_same_original_native_frame_and_real_wire_ack_with_no_extra_grab_or_
     send(&mut b,"session.created",json!({"session":"portal-report","brain":"fixture","owner_proof":owner::proof(TOKEN,Role::Brain,n)}));b
  });
  c.start(T).unwrap();let mut b=t.join().unwrap();
+ // Default capture/geometry stays intact without the optional report.
+ assert!(c.capture_once().unwrap());let ordinary=recv(&mut b);
+ assert_eq!(ordinary["type"],"media.frame.meta");
+ assert!(ordinary["data"]["kouwen_geometry"]["portal_diagnostic"].is_object());
+ assert!(c.take_portal_diagnostic().is_none());assert_eq!(*h.grabs.borrow(),1);
+ c.enable_portal_diagnostic_report();
  assert!(c.capture_once().unwrap());let meta=recv(&mut b);
  assert_eq!(meta["type"],"media.frame.meta");let g=&meta["data"]["kouwen_geometry"];
  let pre=c.take_portal_diagnostic().unwrap();assert_eq!(pre["pre"]["frame_seq"],g["seq"]);
  assert_eq!(pre["pre"]["diagnostic"],g["portal_diagnostic"]);
- assert!(g["captured_mono_ns"].is_null());assert_eq!(*h.grabs.borrow(),1);
- send(&mut b,"computer.commands",json!({"cmds":[{"cmd_id":"exact-native","line":"click 100 100 left","mode":"drive","frame_seq":1}]}));
+ assert!(g["captured_mono_ns"].is_null());assert_eq!(*h.grabs.borrow(),2);
+ send(&mut b,"computer.commands",json!({"cmds":[{"cmd_id":"exact-native","line":"click 100 100 left","mode":"drive","frame_seq":2}]}));
  c.pump(T).unwrap();
  let r=loop{let v=recv(&mut b);if v["type"]=="computer.command.results"{break v["data"]["results"][0].clone()}};
  assert_eq!(r["ok"],true);let a=c.take_portal_diagnostic().unwrap();
  assert_eq!(a["ack"]["clock"],r["kouwen_command_clock"]);assert_eq!(a["ack"]["clock"]["mono_ns"],150);
- assert!(!h.posted.borrow().is_empty());let posts=h.posted.borrow().len();assert_eq!(*h.grabs.borrow(),1);
+ assert!(!h.posted.borrow().is_empty());let posts=h.posted.borrow().len();assert_eq!(*h.grabs.borrow(),2);
  // Same cached PipeWire buffer has newer native JPEG sequence but not capture.
  assert!(c.capture_once().unwrap());let second=recv(&mut b);
  let stale=c.take_portal_diagnostic().unwrap();assert_eq!(stale["post"]["frame_seq"],second["data"]["kouwen_geometry"]["seq"]);
@@ -75,6 +81,6 @@ fn report_is_same_original_native_frame_and_real_wire_ack_with_no_extra_grab_or_
  sample.set((2,160,175));assert!(c.capture_once().unwrap());let third=recv(&mut b);
  let post=c.take_portal_diagnostic().unwrap();assert_eq!(post["post"]["diagnostic"],third["data"]["kouwen_geometry"]["portal_diagnostic"]);
  assert_eq!(post["checks"]["candidate_ordering_consistent"],true);
- assert_eq!(post["strict_readback_accepted"],false);assert_eq!(*h.grabs.borrow(),3);
+ assert_eq!(post["strict_readback_accepted"],false);assert_eq!(*h.grabs.borrow(),4);
  assert_eq!(h.posted.borrow().len(),posts);assert!(!post.to_string().contains("exact-native"));
 }

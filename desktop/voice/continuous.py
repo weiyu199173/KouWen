@@ -121,7 +121,7 @@ class ContinuousSpeechSource:
     """
     def __init__(self, *, decode, on_open, on_onset, on_final, on_retire,
                  on_incomplete=None, detect_wake=None, on_wake=None,
-                 start_capture=Capture.start, clock=time.monotonic, read_mode="timed", chat_only=False, diagnostics=False, local_wake_preview=False,ordinary_audio=None,listening_fixture=None):
+                 start_capture=Capture.start, clock=time.monotonic, read_mode="timed", chat_only=False, diagnostics=False, local_wake_preview=False,ordinary_audio=None,listening_fixture=None,aggregate_timings=None):
         approval=owner=direct_dsh=None
         listening=listening_owner=stream_transcribe=None
         if listening_fixture is not None:
@@ -180,6 +180,7 @@ class ContinuousSpeechSource:
         if (type(read_mode) is not str or read_mode not in ("timed","ordered_pcm")
                 or read_mode=="ordered_pcm" and chat_only is not True
                 or type(diagnostics) is not bool or diagnostics and read_mode!="ordered_pcm"
+                or aggregate_timings is not None and type(aggregate_timings) is not bool
                 or type(local_wake_preview) is not bool
                 or local_wake_preview and (read_mode!="ordered_pcm" or chat_only is not True
                                             or detect_wake is None or on_wake is None)
@@ -199,7 +200,12 @@ class ContinuousSpeechSource:
         self._stream_active=self._stream_receipt=self._stream_segment=None
         self._stream_claimed=False
         self._stream_issue=None
-        self._stream_timing=deque(maxlen=128) if listening is not None and diagnostics else None
+        # Detailed performance clocks are explicit for the real native
+        # lane; retain pre-existing synthetic fixture timing by default.
+        # State counters and the actual VAD/ASR admission stay independent.
+        timing=(listening is not None and diagnostics and
+                (aggregate_timings is True or aggregate_timings is None and not listening.approval.real))
+        self._stream_timing=deque(maxlen=128) if timing else None
         self._endpoint_timing=deque(maxlen=128) if self._stream_timing is not None else None
         self._ordinary_real,self._ordinary_dsh=direct_real,direct_dsh
         self._ordinary_profile=direct_profile

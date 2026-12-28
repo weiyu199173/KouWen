@@ -98,6 +98,9 @@ class OwnerGeneration:
             if local_timing_sink is not None:
                 from .direct_timing import MARKER
                 brain_env[MARKER]="1"
+                # Nonsecret, explicit measurement-only native flag. It is
+                # deliberately not inherited from desktop_env.
+                native_env["KOUWEN_LOCAL_PORTAL_REPORT_V1"]="1"
             brain_env.update({DIRECT_MARKER:"1",GENERATION_SLOT:str(direct_selection.generation),CLOCK_SLOT:direct_selection.clock_ref,CAP_SLOT:str(direct_selection.max_tokens)})
             if direct_activation_current() is not True:raise ValueError("reviewed direct activation retired")
         args=(str(p),'-I','-B','-m','freefall','serve','--host','127.0.0.1',

@@ -572,7 +572,8 @@ class CompanionHost(Host):
                 if c is None:
                     c=ListeningFixtureController(approval,owner,start_capture=start_capture,
                         transcribe=access,submit=lambda r:self._accept_listening_fixture(c,owner,r,admit),
-                        capture_hint=capture_hint)
+                        capture_hint=capture_hint,
+                        aggregate_timings=getattr(self,"_measure_native_first",False) is True if real else None)
                     self._listening_fixture=c
                     new=True
                 else:new=False

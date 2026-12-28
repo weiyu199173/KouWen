@@ -99,10 +99,12 @@ class VerifiedReadback:
     original: object = field(repr=False, compare=False)
     ring: object = field(repr=False, compare=False)
     ack_clock: NativeCommandClock|None = field(default=None,repr=False)
+    source_identity: FrameIdentity|None = field(default=None,repr=False)
 
     @classmethod
     def attest(cls, binding, *, ring, command_id, native_reply,
-               observed_frame, observed_identity, effect_current, authority_current,require_native_clock=False):
+               observed_frame, observed_identity, effect_current, authority_current,require_native_clock=False,
+               source_identity=None,source_frame=None):
         """Actual matching native ACK and independently verified post-input frame.
 
         effect_current(binding,command_id,frame,identity) must be the *existing*
@@ -123,6 +125,12 @@ class VerifiedReadback:
                     or not retained(ring, observed_frame)):
                 return None
             base = binding.frame_identity
+            if source_identity is not None or source_frame is not None:
+                if (type(source_identity) is not FrameIdentity or source_identity.epoch!=base.epoch
+                        or source_identity.frame_seq<base.frame_seq or source_identity.captured_ns<base.captured_ns
+                        or not matches_frame(source_frame,source_identity) or not retained(ring,source_frame)):
+                    return None
+                base=source_identity
             ok,stamp=command_clock(native_reply,base,required=require_native_clock)
             if (not ok or not readback_after_ack(base,observed_identity,observed_frame,native_reply,required=require_native_clock)
                     or authority_current(binding, observed_frame, observed_identity) is not True
@@ -131,7 +139,7 @@ class VerifiedReadback:
                     or not retained(ring, observed_frame)
                     or authority_current(binding, observed_frame, observed_identity) is not True):
                 return None
-            return cls(binding, command_id, observed_identity, observed_frame, ring,stamp)
+            return cls(binding, command_id, observed_identity, observed_frame, ring,stamp,base)
         except Exception:
             return None
 

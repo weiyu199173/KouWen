@@ -795,3 +795,12 @@ Stop 仅从原 exact native C observed status（不是上下文）、V2 actual s
 - V2 fresh request 的原 waiting 卡仅在真实当前同request admitted proof 才一次性绑定实际旧 C/D target+next revision；不重绑A、不复活迟到旧态、不显示双份假任务；D definitive拒真实旧任务卡与失败新修订卡独立。unknown D显式本地撤回标 stop_unknown（原DB proof仍unknown），不是远端终止。原GTK实际当前手势精确检查（window/device/event/slot/layout/time，排斥旧/合成send_event）保已有视觉和用户权限。
 - 慢机 active/readback 仅调度 gap 受实际上一张耗时和严格3秒frame age预算约束，idle原资源下限不变；若真实截图自身不够快，帧仍严格拒绝，不用刚到达的超龄capture冒充fresh或复活旧lease。
 - root 原Host/V2/gesture23/23，真实frame age+native slots16/16，Node原renderer10/10，D exact SQLite9/9，fresh Linux原生134/134。GTK实际物理点击/IME、真实屏幕更新和CPU/等待耗时需主控验收。
+
+### 本轮独立候选最终整合与复验（非发布）
+
+- 单语段多步 C 接通原 SessionBrain 后续执行：首流一次直接给首提议；后续动作使用同目标/上下文，不重复首规划。实际软件三步回归为 1 次首判、2 次后续规划、3 次独立效果请求；每一步都有原 native ACK、前后新鲜帧、独立结果，未知不继续，旧回执不复活。精确 Stop 覆盖原转移未 claim、已 claim、已保留旧任务等窗口；迟到 Stop 不停止新 revision，邻 A/D 不被误撤。
+- 同一原生流在模型确有需要时单次受限 ROI（原像素裁剪、单独请求 ID 与原范围/帧有效性约束，不添加 capture owner）；正常轻图维持默认，局部 inspect 不与同任务新动作并行，不让 ROI 改写主画面坐标。未经原 owner 真实 advertised capability 不启用。
+- 详细 ASR 与额外 Portal artifact digest 仅本机显式 opt-in；原严格权威 gate 不受诊断开关影响。新增 CI 对应原 native test targets 的静态核验，没有宣称 GitHub hosted workflow 已运行。
+- 最终 clean prepared（固定原 Freefall、MiniSkydive 及原 rc.4 软件 fixture）复验：Engine 444/444，Host 197/197，Node 76/76；native core 七组 26/26，原 first-wire 12/12（4 个其他测试未在该筛选运行），Linux gio-apps lib 141/141，Windows MSVC all-targets cargo check. 源码准备及工作流静态检查通过。各组可能覆盖相似行为，不合计为独立真机测试数。
+- 当前不在云测试环境启用实际 PipeWire feature，亦未获真实 Wayland compositor artifact review/连续生产者证明，故 strict C 仍不得在未证明的 Wayland 画面上执行。X11 实验入口仍须用户真实选屏及 OS 权限、原 GTK/Electron/native 实测。真实 DeepSeek Flash 图文/SSE、官方 ASR/DSH Session、录音/输入、跨平台安装及性能目标均待主控验收。官方 active D 的精确远端取消仍受接口能力限制；未知绝不称成功。旧路线不在新候选发行入口，未验收替代之前不清除旧恢复资产。
+- 按 [主控审查/真实验收清单](UNIFIED-OPTIMIZATION-ACCEPTANCE-20261229.md) 审阅本独立分支。无合入 main、正式 R7 或发布签核，也无真实耗时下降百分比声明。

@@ -74,6 +74,7 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
         super().__init__(MODEL,key,BASE_URL)
         self._direct_config,self._direct_owner=config,owner_current
         self._direct_effect=effect_mode
+        self._direct_first_complete=False
         if self.name!=NAME or not hasattr(self.timing,"full_completion_verified"):
             raise ValueError("actual prepared strict first SSE required")
     def _check(self):
@@ -95,17 +96,27 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
     async def stream(self,messages,*,images=(),tools=(),max_tokens=800,full_completion=False):
         if not self._check():raise ProviderError("retired direct first receiver")
         if self._direct_effect:full_completion=True
+        continuation=self._direct_first_complete or not full_completion
         if full_completion:
             # FirstDecisionAttempt must still bind the exact owner FrameLease
             # and current bytes/geometry. This check is only wire shape.
             if (tools or len(messages)!=2 or [m.role for m in messages]!=["system","user"]
-                    or len(images)>(2 if self._direct_effect else 1)
-                    or (self._direct_effect and not images)
+                    or len(images)>(2 if self._direct_effect or continuation else 1)
+                    or ((self._direct_effect or continuation) and not images)
                     or any(type(f.jpeg) is not bytes or
                         not 0<len(f.jpeg)<=3*1024*1024 for f in images)):
                 raise ProviderError("invalid direct first image scope")
+        # A second planner image remains a one-shot detail crop from the
+        # active original native slot, NEVER an arbitrary extra observation.
+        # First route's one-image guard above and the verifier's exact
+        # before/after pair are separate. Continuation may be strict too.
+        if not self._direct_effect and len(images)>1:
+            detail=getattr(self,"_kouwen_detail_images",None)
+            if (not continuation or len(images)!=2 or tools or not callable(detail)
+                    or detail(images) is not True):
+                raise ProviderError("invalid original native continuation detail scope")
         # Original Freefall DeepSeek streaming path, no extra HTTP client.
-        self._kouwen_role="verify" if self._direct_effect else "first" if full_completion else "continuation"
+        self._kouwen_role="verify" if self._direct_effect else "continuation" if continuation else "first"
         previous=self.timing
         iterator=super().stream(messages,images=images,tools=tools,max_tokens=max_tokens,
                                 full_completion=full_completion)
@@ -116,6 +127,8 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
                 yield delta
             if not self._check():raise ProviderError("retired direct first receiver")
             complete=True
+            if not self._direct_effect and full_completion and self.timing.full_completion_verified:
+                self._direct_first_complete=True
         finally:
             await iterator.aclose()
             if not complete:self.timing.full_completion_verified=False

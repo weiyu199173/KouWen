@@ -7,6 +7,7 @@ WireSink and native command-result protocol remain in use.
 """
 from __future__ import annotations
 from threading import Event
+from dataclasses import dataclass
 import asyncio
 from freefall.commands import Command, LineParser
 from freefall.types import Frame
@@ -52,6 +53,15 @@ def admissible_seed_request(owner,binding,lease,*,commit=False):
         if commit:requests[binding.request_id]=binding.deadline_ns
         return True
     except Exception:return False
+
+@dataclass(frozen=True,slots=True,repr=False)
+class PostedAction:
+    cmd_id:str
+    verb:str
+    line:str
+    frame:object
+    identity:object
+
 
 class SessionSeed:
     """Trusted owner-only object, not a JSON payload or permission grant.
@@ -102,11 +112,14 @@ class SessionSeed:
         self._cancelled=Event()
         self._entered=self._offered=self._sent=self._first_active=False
         self._ack=self._ack_t=self._verify_frame=self._proof=None
+        self._action=None
         from .action_ledger import ActionLedger
         self.action_ledger=ActionLedger(self)
 
     def cancel(self):
         self._cancelled.set()
+        detail=getattr(self,"_kouwen_native_detail_slot",None)
+        if detail is not None:detail.retire()
         self.lease.cancel()
 
     def install(self, brain, owner, native_id):
@@ -207,6 +220,15 @@ class SessionSeed:
                     and self._task_current())
         except Exception:return False
 
+    def pending_effect(self):
+        # The existing ledger is the authority; never plan again from an
+        # observation preceding an unverified physical input.
+        return not self.action_ledger.ready
+
+    def _remember_action(self,cmd,frame,item,identity):
+        self._action=PostedAction(item["cmd_id"],cmd.verb,cmd.as_written,frame,identity)
+        self._ack=self._ack_t=self._verify_frame=None
+
     def before_post(self, cmd, frame, item, owner):
         """Independent last-moment veto after the original WireSink awaits."""
         try:
@@ -226,12 +248,21 @@ class SessionSeed:
                         self.binding.frame_identity,owner=owner):
                     return False
                 self._sent=True  # before native request: never retry uncertain effects
+                self._remember_action(cmd,frame,item,self.binding.frame_identity)
                 return True
             # Continuation stays on this same task/Brain, after proved first
             # readback and original native/gate path. Never grant new scope.
             identity=self._identity(frame)
-            return (self._proof is not None and identity is not None and self._checked_next(frame,identity)
-                    and self.action_ledger.record(item.get("cmd_id"),cmd.verb,item["line"],identity,owner=owner))
+            if (self._proof is None or identity is None or not self._checked_next(frame,identity)
+                    or not self.action_ledger.ready):
+                return False
+            from .action_ledger import ACTING
+            if cmd.verb not in ACTING:
+                return True  # e.g. inspect, not a physical input
+            if not self.action_ledger.record(item.get("cmd_id"),cmd.verb,item["line"],identity,owner=owner):
+                return False
+            self._remember_action(cmd,frame,item,identity)
+            return True
         except Exception:
             return False
 
@@ -250,7 +281,7 @@ class SessionSeed:
 
     def note_ack(self, cmd_id, reply):
         recorded=self.action_ledger.native_ack(cmd_id,reply)
-        if not self._first_active or not self._sent or self._ack is not None:
+        if self._action is None or self._action.cmd_id!=cmd_id or self._ack is not None:
             return
         if (recorded is True and type(reply) is dict and reply.get("cmd_id")==cmd_id
                 and reply.get("ok") is True and finite(reply.get("at"))):
@@ -276,12 +307,12 @@ class SessionSeed:
             return None
 
     async def get_readback_frame(self):
-        if self._ack is None or not self._task_current():
+        if self._action is None or self._ack is None or not self._task_current():
             return None
         try:
             from .verified_readback import (command_clock,native_clock_required,readback_after_ack)
-            b,s=self._brain,self._owner
-            base=self.binding.frame_identity;required=native_clock_required(s)
+            b,s=self._brain,self._owner;action=self._action
+            base=action.identity;required=native_clock_required(s)
             ok,stamp=command_clock(self._ack,base,required=required)
             if not ok:return None
             timeout=min(2.0,b.cfg.app_response_timeout_s)
@@ -290,7 +321,7 @@ class SessionSeed:
                 return i is not None and readback_after_ack(base,i,f,self._ack,required=required)
             if stamp is None:
                 # Genuinely legacy native transport, same original wait.
-                f=await s.ring.wait_next_after(self.frame.seq,self._ack_t,timeout,self._ack["at"])
+                f=await s.ring.wait_next_after(action.frame.seq,self._ack_t,timeout,self._ack["at"])
                 if not proved(f):return None
                 self._verify_frame=f
                 return f
@@ -299,12 +330,12 @@ class SessionSeed:
             # capture time looks new is not readback. Continue using only
             # the original Ring's bounded wait, never another grab/provider.
             deadline=asyncio.get_running_loop().time()+timeout
-            cursor=self.frame.seq
+            cursor=action.frame.seq
             while self._task_current():
                 # Never call identity_for/retained inside FrameRing.wait_for
                 # predicates: the original ring holds its own nonrecursive lock.
                 for f in reversed(s.ring.latest(16)):
-                    if f.seq<=self.frame.seq:break
+                    if f.seq<=action.frame.seq:break
                     if proved(f):
                         self._verify_frame=f
                         return f
@@ -326,7 +357,7 @@ class SessionSeed:
 
     def note_verified(self, frame, p):
         from .verified_readback import VerifiedReadback,native_clock_required
-        if (frame is not self._verify_frame or self._ack is None
+        if (frame is not self._verify_frame or self._ack is None or self._action is None
                 or type(p) not in (float,int) or not 0<=p<=1 or not self._task_current()):
             return False
         identity=self._identity(frame)
@@ -337,7 +368,8 @@ class SessionSeed:
             observed_identity=identity,
             effect_current=lambda b,c,f,i:self.effect_current(b,c,f,i,p),
             authority_current=lambda b,f,i:self._identity(f)==i,
-            require_native_clock=native_clock_required(self._owner))
+            require_native_clock=native_clock_required(self._owner),
+            source_identity=self._action.identity,source_frame=self._action.frame)
         if proof is None or not self._task_current() or not self.action_ledger.verified(proof):
             return False
         self._proof=proof
@@ -354,8 +386,11 @@ class SessionSeed:
     def continuation_frame(self, brain):
         # No new capture barrier after verifier. Prefer already present fresh
         # owner-attested newest frame, or the exact still-valid readback.
-        if brain is not self._brain or not self._task_current() or self._proof is None:
+        if brain is not self._brain or not self._task_current() or self._proof is None or not self.action_ledger.ready:
             return None
+        detail=getattr(self,"_kouwen_native_detail_slot",None)
+        selected=detail.preferred_main() if detail is not None else None
+        if selected is not None:return selected
         f=self._owner.ring.newest()
         if self._checked_next(f):return f
         f=self._proof.original

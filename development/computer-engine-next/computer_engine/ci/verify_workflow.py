@@ -71,6 +71,15 @@ def verify(text: str) -> None:
         "-p freefall-linux --features gio-apps,pipewire","--locked --release","computer_engine.ci.glibc_check","swift build --package-path","swift test --package-path",
         "MicStreamerStopTests","DrawClientTests",
     ]: need(cmd in runs, f"missing fixture/build: {cmd}")
+    # The unified owner contract must be exercised on the same prepared
+    # Linux source, not just branch-local hand-patched or syntax-only builds.
+    linux_steps=[s for s in steps if s.get("name")=="Linux build and same-owner memory-transport fixture"]
+    need(len(linux_steps)==1 and linux_steps[0].get("if")=="runner.os == 'Linux'","native Linux scoped fixtures missing")
+    linux_run=linux_steps[0].get("run","")
+    for name in ("kouwen_frame_geometry","kouwen_selected_display","kouwen_native_command_clock",
+                 "kouwen_release_receipt","kouwen_portal_acceptance_report","kouwen_native_inspect"):
+        need("--test "+name in linux_run,f"missing unified owner software fixture: {name}")
+    need("-p freefall-protocol --lib first_wire" in linux_run,"missing exact first wire V1/V2 fixture")
     speech_steps=[s for s in steps if s.get("name")=="Cross-interpreter local SSIP UNIX path fixture"]
     need(len(speech_steps)==1 and speech_steps[0].get("if")=="runner.os == 'Windows'"
          and speech_steps[0].get("run")=="python -m unittest discover -s tests -p 'test_system_voice_modules.py' -v",

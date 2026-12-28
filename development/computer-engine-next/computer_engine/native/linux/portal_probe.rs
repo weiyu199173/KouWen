@@ -77,10 +77,13 @@ fn report(reason:&'static str,pre:Option<&PortalObservation>,ack:Option<&PortalA
 struct Pending{pre:PortalObservation,ack:PortalAck,last_tested:Option<(Option<u64>,Option<u64>)>}
 #[derive(Default)]
 pub struct PortalProbe{
- frames:VecDeque<PortalObservation>,pending:Option<Pending>,ready:Option<Value>,
+ enabled:bool,frames:VecDeque<PortalObservation>,pending:Option<Pending>,ready:Option<Value>,
 }
 impl PortalProbe{
+ pub fn enable(&mut self){self.enabled=true;}
+ pub fn enabled(&self)->bool{self.enabled}
  pub fn observe(&mut self,n:PortalObservation){
+    if !self.enabled{return}
     let changed=self.frames.back().is_some_and(|old|!same_source(old,&n)||n.frame_seq<=old.frame_seq);
     if changed{
         self.frames.clear();self.pending=None;
@@ -155,7 +158,7 @@ mod tests{
  }
  fn ack_clock(n:u64)->NativeCommandClock{NativeCommandClock{clock_ref:clock(),mono_ns:n}}
  #[test]fn actual_cached_buffer_is_not_effect_even_if_reencoded_as_new_jpeg(){
-    let mut p=PortalProbe::default();p.observe(obs(1,1,100,120));
+    let mut p=PortalProbe::default();p.enable();p.observe(obs(1,1,100,120));
     let initial=p.take().unwrap();assert_eq!(initial["reason"],"initial");
     assert_eq!(initial["pre"]["diagnostic"]["producer"]["artifact_sha256"],"2a".repeat(32));
     assert_eq!(initial["ack"],Value::Null);
@@ -177,7 +180,7 @@ mod tests{
     assert!(!later.to_string().contains("opaque"));
  }
  #[test]fn source_clock_artifact_and_flags_never_promote_unknown(){
-    let mut p=PortalProbe::default();let a=obs(1,1,130,140);p.observe(a.clone());p.take();
+    let mut p=PortalProbe::default();p.enable();let a=obs(1,1,130,140);p.observe(a.clone());p.take();
     p.note_ack("act",Some(1),true,Some(ack_clock(150)));p.take();
     let mut b=obs(2,2,170,180);b.diagnostic.as_mut().unwrap().header.as_mut().unwrap().flags=1;
     p.observe(b);assert_eq!(p.take().unwrap()["checks"]["candidate_ordering_consistent"],false);
@@ -188,7 +191,7 @@ mod tests{
     assert_eq!(p.take().unwrap()["reason"],"ack-missing-pre");
  }
  #[test]fn failed_or_unclocked_ack_and_retire_do_not_report_success(){
-    let mut p=PortalProbe::default();p.observe(obs(1,1,100,120));p.take();
+    let mut p=PortalProbe::default();p.enable();p.observe(obs(1,1,100,120));p.take();
     p.note_ack("no",Some(1),false,Some(ack_clock(150)));
     assert_eq!(p.take().unwrap()["reason"],"ack-refused");
     p.note_ack("no clock",Some(1),true,None);

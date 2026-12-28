@@ -242,6 +242,19 @@ def native_channel(owner,create=False):
         lane=owner._kouwen_native_handoff=NativeHandoffChannel(owner)
     return lane
 
+def stop_exact_handoff(owner,h):
+    """Retire only this same current retained prior, never another revision."""
+    from .active_c_handoff import ActiveCHandoff,handoffs
+    if type(h) is not ActiveCHandoff or h.phase=="cancelled":return False
+    if handoffs(owner).get((h.prior.profile_ref,h.prior.task_id)) is not h:return False
+    h.phase="cancelled";h.seed.cancel()
+    worker=h.freeze_worker
+    if (h.job.done() and worker is not None and not worker.done()
+            and worker is not asyncio.current_task()):worker.cancel()
+    lane=native_channel(owner)
+    if lane is not None and lane.handoff is h:lane.close()
+    return True
+
 def stop_handoffs(owner,tid=None):
     from .active_c_handoff import handoffs
     changed=False

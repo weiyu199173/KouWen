@@ -219,14 +219,15 @@ class DirectNativeLauncher:
                     and not t.veto.is_set() and ticket.selection.target.route=="C")
     def _stop_c(self,s,task_id,revision):
         a=s.application
-        # Exact claimed native reference belongs to the original application's
-        # receipt ledger; no synthetic native_task_id from a Host UUID.
-        prior=getattr(a,"native_c_prior",lambda:None)()
-        if (prior is None or (prior.task_id,prior.revision,prior.owner_generation)!=(task_id,revision,s.generation)
-                or self._evidence(s) is None):return False
+        # Use the actual claimed request/nonce/header/manifest, not a
+        # reusable native task number. A delayed Stop can never land on
+        # the same native task's newer revision.
+        if a is None or self.state is not s or self._evidence(s) is None:return False
+        cancel=a.native_c_cancel(task_id,revision)
+        if cancel is None:return False
         async def stop():
-            try:await s.process.owner.send("kouwen.speech.cancel",{"scope":"task","id":str(prior.native_task_id)})
-            except Exception:pass # native completion remains independently reported
+            try:await s.process.owner.send("kouwen.first.v1",cancel)
+            except Exception:pass # independently observed result, not proof of Stop
         asyncio.run_coroutine_threadsafe(stop(),self.loop)
         return True
     async def _poll(self,s):
