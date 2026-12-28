@@ -56,7 +56,7 @@ class DirectPermit:
     def __init__(self,runtime,header,frame):
         self.runtime=runtime;self.owner=runtime.owner
         self.header=json.loads(json.dumps(header,allow_nan=False));self.grant=json.loads(json.dumps(header["direct_grant"],allow_nan=False))
-        self.frame=frame;self.binding=None;self.lease=None;self.provider=None
+        self.frame=frame;self.binding=None;self.lease=None;self.provider=None;self.minimal_context=""
         self.accepted=None;self.phase="prepared";self.native_ref=None
         self._effect_provider=None;self._effect_decider=None
     def request_current(self):
@@ -184,7 +184,7 @@ class DirectOwnerBootstrap:
             cap=int(self.owner.cfg.max_tokens)
             if not 1<=cap<=16384:raise ValueError("invalid direct token cap")
             def make(b,context,stop,consume,on_route,on_text):
-                p.binding=b
+                p.binding=b;p.minimal_context=context
                 if frame is not None:
                     f=native_factory(self.owner);p.lease=f.lease(b,lambda:p.authority(b),max_age_ns=MAX_FRAME_AGE_NS)
                     if p.lease is None:raise ValueError("actual current native frame lease unavailable")

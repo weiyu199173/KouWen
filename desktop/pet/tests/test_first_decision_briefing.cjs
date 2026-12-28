@@ -69,3 +69,12 @@ test('actual independent D observations retain task list with at most three visu
  assert.equal(h.m.select(a.key).status,'first-dsh_completed');
  assert.ok(h.view().records.some(x=>x.kind==='dsh'&&x.current));
 });
+
+test('deferred C updates distinguish reobservation from unresolved old effect or local withdrawal',()=>{
+ for(const [status,fixed] of [['computer_update_unverified',true],['computer_update_expired',true],['computer_update_stopped',true],['computer_reobserved',false]]){
+  const h=harness();h.feed(snapshot([record(1,'computer_deferred','C')]));
+  h.feed(snapshot([record(1,status,'C')]));
+  const r=h.view().records.find(x=>x.status==='first-'+status);
+  assert.ok(r,status);assert.equal(r.fixed,fixed);assert.notEqual(r.status,'done');
+ }
+});

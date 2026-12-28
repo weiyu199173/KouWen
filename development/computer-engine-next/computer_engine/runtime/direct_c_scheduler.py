@@ -7,6 +7,7 @@ same-task final requires the existing Host's independently retained revision
 and release/effect handoff, never a fabricated enqueue/readback witness.
 """
 from __future__ import annotations
+import asyncio
 from dataclasses import asdict
 from freefall.commands import Command
 from freefall.server.dispatch import SessionBrain, WireGate, WireSink
@@ -88,7 +89,7 @@ class DirectCScheduler:
                     or any(h.get(k)!=getattr(b,k) for k in FIELDS)
                     or h["text_hash"]!=text_hash(b.final_text)
                     or h["clock_ref"]!=i.clock_ref
-                    or a!={"route":"C","relation":d.relation,"task_id":b.task_id,
+                    or {k:v for k,v in a.items() if k!="retained_final"}!={"route":"C","relation":d.relation,"task_id":b.task_id,
                             "revision":b.revision,"authority_epoch":b.authority_epoch,
                             "frame_hash":digest(asdict(i)),"configuration":g["configuration"],
                             "dsh_configuration":g["dsh_configuration"]}
@@ -99,10 +100,24 @@ class DirectCScheduler:
             # Drive, not a window-limited session. Never widen the latter.
             if g["screen"]!="selected-display" or g["input"]!="selected-display":
                 return reject("original selected-display input scope required")
-            if d.relation!="new" or permit.native_ref is not None:
+            refs=getattr(o,"_kouwen_c_native",{});previous=refs.get((b.profile_ref,b.task_id))
+            continuation=d.relation in ("continue","revise")
+            prior_g=g.get("prior_c")
+            if continuation:
+                if (type(previous) is not NativeCTaskRef or prior_g!=asdict(previous)
+                        or b.revision!=previous.revision+1 or b.request_id==previous.request_id
+                        or previous.owner_generation!=b.owner_generation or previous.project_ref!=b.project_ref):
+                    return reject("exact prior native execution grant unavailable","blocked_prior_outcome")
+            if (not continuation and (d.relation!="new" or prior_g is not None)) or permit.native_ref is not None:
                 return reject("same-task update requires actual Host retention and release/effect handoff","blocked_prior_outcome")
+            from .active_c_handoff import handoffs
+            pending_handoff=handoffs(o).get((b.profile_ref,b.task_id))
+            busy=(o.current is not None or o.planning is not None or o.turn_busy() or o.tasks.active() is not None)
+            if continuation and (busy or pending_handoff is not None and pending_handoff.phase!="ready"):
+                from .direct_c_handoff import retain_and_freeze
+                return await retain_and_freeze(o,result,claim,permit,previous)
             if (o.current is not None or o.planning is not None or o.turn_busy()
-                    or o.tasks.active() is not None or getattr(o,"_kouwen_c_native",{}).get((b.profile_ref,b.task_id)) is not None):
+                    or o.tasks.active() is not None or not continuation and previous is not None):
                 return reject("existing native task remains unchanged","blocked_active")
             f=native_factory(o)
             if (type(f) is not NativeFrameFactory or f.generation!=b.owner_generation or f.clock_ref!=i.clock_ref
@@ -143,6 +158,43 @@ class DirectCScheduler:
                     and r.phase in ("reserved","scheduled") and o.current==nid
                     and nid in o.user_tasks and o.tasks.get(nid) is not None)
 
+        def previous_current():
+            return (continuation and type(previous) is NativeCTaskRef and ref_for_task()==previous
+                    and permit.native_ref is None and permit.request_current() is True
+                    and o.current is None and o.planning is None and not o.turn_busy()
+                    and o.tasks.active() is None)
+        def ref_for_task():return getattr(o,"_kouwen_c_native",{}).get(key)
+        def advance(r,c,prior):
+            return (r is result and c is claim and continuation and prior==previous
+                    and asdict(prior)==g.get("prior_c") and permit.request_current() is True
+                    and prior.revision+1==b.revision and prior.request_id!=b.request_id)
+        def resume(r,c,prior,old_brain):
+            # A finished task row or a successful native ACK is not proof.
+            # Match the actual ended original plan, complete exact action
+            # ledger and verified readback; never resume a stopped/unknown job.
+            try:
+                if not (advance(r,c,prior) and previous_current()):return False
+                tid=prior.native_task_id
+                if pending_handoff is not None:
+                    from .native_handoff_wire import native_channel
+                    lane=native_channel(o);hs=pending_handoff
+                    return (hs.phase=="ready" and hs.prior==prior and hs.job.done() and o.job is hs.job
+                        and hs.seed.action_ledger.ready and hs.latest_update.matches(b,d.relation)
+                        and lane is not None and lane.release_current(hs,result.lease.original_for_owner(),i))
+                old_seed=getattr(old_brain,"_kouwen_session_seed",None)
+                proof=old_seed._proof if old_seed is not None else None
+                old_job=o.job
+                return (o.last_planned==(tid,old_brain) and old_seed._brain is old_brain
+                    and old_seed._owner is o and old_seed._native_id==tid
+                    and prior.matches(old_seed.binding,tid) and tid not in o.stopped
+                    and not o.state.get("held") and o.state.get("held")==[]
+                    and isinstance(old_job,asyncio.Task) and old_job.done()
+                    and not old_job.cancelled() and old_job.exception() is None
+                    and old_seed.action_ledger.ready and proof is not None and proof.binding==old_seed.binding
+                    and proof.identity.epoch==i.epoch and proof.identity.captured_ns<=i.captured_ns
+                    and proof.identity.frame_seq<=i.frame_seq and permit.request_current() is True)
+            except Exception:return False
+
         def recipient(brain):
             try:
                 return (context_holder["brain"] is brain and brain.executor.s is o and brain.ring is o.ring
@@ -152,7 +204,9 @@ class DirectCScheduler:
 
         def host_current(r,c,nid,brain):
             try:
-                if r is not result or c is not claim or not permit_current() or not mapping(nid):return False
+                if r is not result or c is not claim or not permit_current():return False
+                if not mapping(nid):
+                    return (brain is None and previous_current() and nid==previous.native_task_id)
                 if brain is None:return context_holder["brain"] is None
                 if (not isinstance(brain,SessionBrain) or not isinstance(brain.executor,WireSink)
                         or not isinstance(brain.gate,WireGate) or brain.executor.s is not o
@@ -173,11 +227,11 @@ class DirectCScheduler:
         def bind_native(r,c,nid,prior):
             try:
                 expected=getattr(o,"_kouwen_c_native",{}).get(key)
-                if (r is not result or c is not claim or prior is not None or not permit_current()
+                if (r is not result or c is not claim or prior!=previous or not permit_current()
                         or permit.native_ref is not None or type(expected) is not NativeCTaskRef
                         or expected.phase!="reserved" or not expected.matches(b,nid)
                         or o.current!=nid or nid not in o.user_tasks
-                        or o.tasks.get(nid) is None or o.tasks.get(nid).title!=b.final_text):
+                        or o.tasks.get(nid) is None or (not continuation and o.tasks.get(nid).title!=b.final_text)):
                     return False
                 permit.native_ref=expected
                 return mapping(nid)
@@ -255,10 +309,13 @@ class DirectCScheduler:
         # No false legacy/simulated callback path for active/previous task
         # relations. They were rejected before original native allocation.
         receipt=await o._schedule_claimed_c(result,claim,host_current=host_current,
-            bind_native=bind_native,retire_native=retire_native,resume_current=lambda *_:False,
+            bind_native=bind_native,retire_native=retire_native,resume_current=resume,
             scope_current=scope_current,observation_current=observation_current,
             identity_for=identity_for,effect_current=effect_current,configure_seed=configure_seed,
-            execution_barrier=barrier,advance_current=lambda *_:False)
+            execution_barrier=barrier,advance_current=advance,
+            approved_context=permit.minimal_context if continuation else "",
+            context_current=lambda r,c,ctx:r is result and c is claim and h["context_allowed"]
+                and ctx==permit.minimal_context and text_hash(ctx,4096)==h["context_hash"] and permit.request_current() is True)
         if receipt.status=="scheduled":
             if (type(receipt.native_ref) is not NativeCTaskRef or type(permit.native_ref) is not NativeCTaskRef
                     or not receipt.native_ref.matches(b,permit.native_ref.native_task_id)

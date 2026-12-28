@@ -62,15 +62,16 @@ DIRECT_ROUTES=frozenset({("A",None),*((r,rel) for r in ("C","D") for rel in ("ne
 GRANT_FIELDS={"configuration","dsh_configuration","screen","input","allowed"}
 ACCEPT_FIELDS={"route","relation","task_id","revision","authority_epoch","frame_hash","configuration","dsh_configuration"}
 
-def direct_grant(configuration,dsh_configuration,screen,input_scope,allowed):
+def direct_grant(configuration,dsh_configuration,screen,input_scope,allowed,*,prior_c=None):
     g=dict(configuration=configuration,dsh_configuration=dsh_configuration,screen=screen,input=input_scope,
            allowed=[[r,rel] for r,rel in sorted(allowed,key=lambda x:(x[0],x[1] or ""))])
+    if prior_c is not None:g["prior_c"]=dict(prior_c)
     if not valid_direct_grant(g):raise ValueError("exact direct scope required")
     return g
 
 def valid_direct_grant(g):
     try:
-        if (not exact(g,GRANT_FIELDS) or not hex64(g["configuration"])
+        if (not (exact(g,GRANT_FIELDS) or exact(g,GRANT_FIELDS|{"prior_c"}) and valid_native_c_ref(g["prior_c"])) or not hex64(g["configuration"])
                 or g["dsh_configuration"] is not None and not hex64(g["dsh_configuration"])
                 or g["screen"] not in DIRECT_RANGES or g["input"] not in DIRECT_RANGES
                 or DIRECT_RANGES.index(g["input"])>DIRECT_RANGES.index(g["screen"])
@@ -86,7 +87,8 @@ def valid_direct_grant(g):
 
 def valid_direct_accept(a):
     try:
-        return (exact(a,ACCEPT_FIELDS) and (a["route"],a["relation"]) in DIRECT_ROUTES
+        return ((exact(a,ACCEPT_FIELDS) or exact(a,ACCEPT_FIELDS|{"retained_final"}) and hex64(a["retained_final"])
+                    and a["route"]=="C" and a["relation"] in ("continue","revise")) and (a["route"],a["relation"]) in DIRECT_ROUTES
                 and type(a["task_id"]) is str and 0<len(a["task_id"].encode())<=512
                 and not any(c.isspace() or ord(c)<32 for c in a["task_id"])
                 and type(a["revision"]) is int and 1<=a["revision"]<2**63
@@ -96,7 +98,7 @@ def valid_direct_accept(a):
                 and (a["dsh_configuration"] is None or hex64(a["dsh_configuration"])))
     except (ValueError,TypeError,UnicodeError):return False
 
-def direct_accept_payload(header,reserved,receipt):
+def direct_accept_payload(header,reserved,receipt,*,retained_final=None):
     g=header.get("direct_grant")
     if not valid_direct_grant(g):raise ValueError("direct authority unavailable")
     route,rev=receipt["route"],receipt.get("relation")
@@ -104,6 +106,9 @@ def direct_accept_payload(header,reserved,receipt):
     a=dict(route=route,relation=rev,task_id=header["task_id"],revision=header["revision"],
         authority_epoch=header["authority_epoch"],frame_hash=reserved["frame_hash"],
         configuration=g["configuration"],dsh_configuration=g["dsh_configuration"])
+    if retained_final is not None:
+        if not valid_native_c_ref(g.get("prior_c")):raise ValueError("retained final lacks exact prior C")
+        a["retained_final"]=retained_final
     if not valid_direct_accept(a):raise ValueError("direct accept unavailable")
     return a
 
@@ -121,6 +126,9 @@ def valid_header(value):
         return False
     if "direct_grant" in value:
         g=value["direct_grant"]
+        prior=g.get("prior_c") if type(g) is dict else None
+        if prior is not None and (not valid_native_c_ref(prior) or any(prior[k]!=value[k] for k in ("profile_ref","task_id","project_ref","owner_generation"))
+                or prior["revision"]+1!=value["revision"] or prior["request_id"]==value["request_id"]):return False
         if (not valid_direct_grant(g) or value["provider_name"]!="deepseek:deepseek-flash"
                 or value["want_frame"]!=(g["screen"]!="none")):return False
     try:
@@ -166,6 +174,10 @@ def valid_reply_wire(value):
         op=value.get("op")
         if op=="unavailable":return exact(value,BASE-{"nonce"})
         if not BASE<=set(value) or not hex64(value.get("nonce")):return False
+        if op=="reobserve":
+            return (exact(value,BASE|{"route","status","retained_final","frame_hash"}) and value["route"]=="C"
+                    and hex64(value["retained_final"]) and (value["status"]=="ready" and hex64(value["frame_hash"])
+                         or value["status"]=="unverified" and value["frame_hash"] is None))
         if op=="reserved":
             return (exact(value,BASE|{"frame_hash","max_tokens"})
                     and (value["frame_hash"] is None or hex64(value["frame_hash"]))
@@ -239,7 +251,7 @@ def request_message(header,reserved,text,context=""):
     return {**r,"text":text,"context":context}
 
 
-def accept_message(header,reserved,receipt):
+def accept_message(header,reserved,receipt,*,retained_final=None):
     """Only a currently authoritative Host may send this acknowledgement.
 
     Completion is a model proposal, not a DSH session or verified input.
@@ -272,7 +284,7 @@ def accept_message(header,reserved,receipt):
     if not exact(receipt,fields):
         raise ValueError("unexpected first receipt fields")
     result={**base,"receipt_hash":digest(receipt)}
-    if "direct_grant" in header:result["direct_accept"]=direct_accept_payload(header,reserved,receipt)
+    if "direct_grant" in header:result["direct_accept"]=direct_accept_payload(header,reserved,receipt,retained_final=retained_final)
     return result
 
 
@@ -341,6 +353,7 @@ class FirstOwnerIPC:
         self._emit,self._accept_c=emit,accept_c
         self._active={}
         self._seen={}
+        self._observing=set()
         self._highwater=0  # trusted Host sequence for this owner generation
         self._closed=False
 
@@ -570,7 +583,7 @@ class FirstOwnerIPC:
         try:
             r=e.result
             if "direct_grant" in e.header:
-                expected=direct_accept_payload(e.header,e.reserved,e.receipt)
+                expected=direct_accept_payload(e.header,e.reserved,e.receipt,retained_final=m.get("direct_accept",{}).get("retained_final"))
                 if (m.get("direct_accept")!=expected or not valid_direct_accept(m.get("direct_accept"))
                         or not callable(e.reservation.accept_authority)
                         or e.reservation.accept_authority(dict(expected),r) is not True):return None
@@ -586,10 +599,18 @@ class FirstOwnerIPC:
             if claim.decision.route=="C":
                 from .c_scheduler import CDispatchReceipt,CExecutionBarrier,NativeCTaskRef
                 barrier=e.execution_barrier=CExecutionBarrier()
+                if "retained_final" in m.get("direct_accept",{}) and len(self._observing)>=MAX_ACTIVE:return None
                 accepted=self._accept_c(r,claim,barrier)
                 if inspect.isawaitable(accepted):accepted=await accepted
                 if type(accepted) is CDispatchReceipt and accepted.status=="deferred":
                     if not self._live(e) or barrier.bound:return None
+                    if "direct_grant" in e.header:
+                        token=m["direct_accept"].get("retained_final")
+                        if not hex64(token):return None
+                        from .direct_c_handoff import observe_deferred
+                        job=asyncio.create_task(observe_deferred(self.session,e.header,
+                            self._reply(e,"reobserve",route="C",retained_final=token),self._emit))
+                        self._observing.add(job);job.add_done_callback(self._observing.discard)
                     self._retire(e)  # old proposal retired; never transfer the execution reservation
                     return self._reply(e,"deferred",route="C",local_only=True)
                 if type(accepted) is CDispatchReceipt and accepted.status=="scheduled":
@@ -630,10 +651,12 @@ class FirstOwnerIPC:
 
     def retire(self):
         self._closed=True
+        for job in tuple(self._observing):job.cancel()
         for e in list(self._active.values()):self._cancel(e)
 
     async def close(self):
         tasks=[e.task for e in self._active.values() if e.task is not None and not e.task.done()]
+        tasks.extend(self._observing)
         self.retire()
         if tasks:await asyncio.gather(*tasks,return_exceptions=True)
         for e in list(self._active.values()):self._retire(e)

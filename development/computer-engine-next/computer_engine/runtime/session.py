@@ -146,6 +146,8 @@ class ComputerSession(TargetedStopMixin,Session):
                     elif data.get("scope")=="user-input":
                         native_id=self._direct_owner_runtime.retire_executing()
                         if native_id is not None:return await self.stop_task(native_id)
+                        from .native_handoff_wire import stop_handoffs
+                        stop_handoffs(self)  # only native retained C, not another A/D first turn
                         # Unrelated authorized A/D first requests are not native
                         # input tasks. Do not route a stray user-input nack to
                         # upstream's global Stop.
@@ -155,7 +157,10 @@ class ComputerSession(TargetedStopMixin,Session):
                 if (type(uid) is not str or not uid.isascii() or not uid.isdecimal()
                         or uid.startswith("0") or len(uid)>19):
                     raise ValueError("exact direct native task id required")
-                native_id=self._direct_owner_runtime.retire_executing(int(uid))
+                target=int(uid)
+                from .native_handoff_wire import stop_handoffs
+                stop_handoffs(self,target)  # retained C may have released its original job already
+                native_id=self._direct_owner_runtime.retire_executing(target)
                 return None if native_id is None else await self.stop_task(native_id)
         from .native_frame_factory import capability,parse_geometry,record_geometry,retire_frame_identity
         if kind=="media.frame.meta" and capability(self):

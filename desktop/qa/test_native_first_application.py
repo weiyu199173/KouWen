@@ -44,7 +44,7 @@ class NativeFirstApplicationTests(unittest.IsolatedAsyncioTestCase):
         await self.writer.items.get();self.feed({"type":"ready","session":"fixture-original-owner"});await self.pipe.poll()
         self.authorized=[];self.finished=[];self.requests=[];self.scopes={};self.model_results={}
         self.hints=[];self.dsh_calls=[];self.closed=[];self.dsh_mode="submitted"
-        self.stall=set();self.held={}
+        self.stall=set();self.held={};self.defer_once=set();self.reobserve={}
         async def close_owner():
             self.closed.append(True);return True
         self.app=NativeFirstApplication(self.host,self.link,pipe=self.pipe,loop=asyncio.get_running_loop(),
@@ -141,6 +141,13 @@ class NativeFirstApplicationTests(unittest.IsolatedAsyncioTestCase):
                 ticket,receipt,_,_,_=self.authorized[-1]
                 self.assertEqual(ticket.binding.request_id,rid)
                 self.assertEqual(d["receipt_hash"],digest(receipt))
+                if ticket.binding.final_text in self.defer_once:
+                    self.defer_once.remove(ticket.binding.final_text)
+                    k=self.app.ingress._kept_c[rid]
+                    self.assertEqual((k.binding.final_text,k.token),(ticket.binding.final_text,d["direct_accept"]["retained_final"]))
+                    self.reobserve[ticket.binding.final_text]=dict(base,op="reobserve",route="C",status="ready",
+                        retained_final=k.token,frame_hash="d"*64)
+                    self.reply(dict(base,op="deferred",route="C",local_only=True));continue
                 ref=ticket.binding.dsh_session_ref if receipt["route"]=="D" and receipt["relation"]!="new" else None
                 ack=dict(base,op="claimed",route=receipt["route"],dsh_session_ref=ref,local_only=True)
                 if receipt["route"]=="C" and "direct_grant" in self.scopes[rid]:
@@ -160,6 +167,44 @@ class NativeFirstApplicationTests(unittest.IsolatedAsyncioTestCase):
         async with asyncio.timeout(1.5):
             while len(self.finished)==n:await asyncio.sleep(.001)
         return self.finished[-1]
+
+    async def test_retained_revise_allows_A_while_waiting_and_reobserves_same_target_once(self):
+        await self.submit("first","C","new")
+        prior=self.app.native_c_prior()
+        self.assertIsNotNone(prior)
+        self.defer_once.add("change")
+        self.assertEqual((await self.submit("change","C","revise"))[1],"deferred")
+        self.assertEqual(len(self.app.ingress._kept_c),1)
+        self.assertEqual((await self.submit("chat"))[1],"claimed")
+        self.assertEqual(self.app.native_c_prior(),prior)
+        req=self.reobserve["change"];before=len(self.finished)
+        self.reply(dict(req,retained_final="f"*64));await asyncio.sleep(.01)
+        self.assertEqual(len(self.finished),before)
+        self.reply(req);self.reply(req)
+        async with asyncio.timeout(1):
+            while len(self.finished)==before:await asyncio.sleep(.001)
+        self.assertEqual(self.finished[-1][1],"claimed")
+        previous,last=[row[0] for row in self.authorized if row[0].binding.final_text=="change"]
+        self.assertNotEqual(previous.binding.request_id,last.binding.request_id)
+        self.assertEqual(previous.binding.utterance_id,last.binding.utterance_id)
+        self.assertEqual((last.binding.task_id,last.binding.revision),(prior.task_id,2))
+        self.assertEqual(self.app.ingress._kept_c,{})
+
+    async def test_unknown_release_or_User_Stop_never_resubmits_retained_final(self):
+        await self.submit("first","C","new")
+        for text,act in (("stop me","stop"),("unknown","unknown")):
+            self.defer_once.add(text)
+            self.assertEqual((await self.submit(text,"C","revise"))[1],"deferred")
+            req=self.reobserve[text];n=len(self.authorized);prior=self.app.native_c_prior()
+            if act=="stop":
+                self.assertTrue(self.host.native_first_stop(self.owner,prior.task_id,prior.revision+1))
+                self.reply(req)
+            else:self.reply(dict(req,status="unverified",frame_hash=None))
+            await asyncio.sleep(.02)
+            self.assertEqual(self.app.ingress._kept_c,{})
+            self.assertEqual(len(self.authorized),n)
+            expected="computer_update_stopped" if act=="stop" else "computer_update_unverified"
+            self.assertEqual(self.app.view()["records"][-1]["status"],expected)
 
     async def test_A_uses_real_durable_grant_not_activation_and_ui_scope_retires(self):
         self.assertTrue(self.consent.mute(self.owner))

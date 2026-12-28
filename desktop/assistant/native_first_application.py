@@ -104,6 +104,7 @@ class NativeFirstApplication:
         self._retire_input=retire_input;self._stop_c=stop_c;self._close_owner=close_owner
         self._closing=False;self._shutdown_future=None;self._display_key=None;self._display_scope=None
         self._last_selected=None
+        self._c_observed=None  # last typed native receipt, scoped to this selected execution owner only
         self.projection=HostFirstProjection(host)
         from .official_owner_access import OfficialOwnerAccess
         access=dsh_owner_access if dsh_owner_access is not None else getattr(dsh_dispatch,"__self__",None)
@@ -123,7 +124,7 @@ class NativeFirstApplication:
            clock_ref=clock_ref,ttl_ns=ttl_ns,selected=self.selected,provider_ready=self.ready,
            os_permission=self.os_permission,bind_input=self.bind_input,current=self.current,
            authorize=self.authorize,finish_input=self.finish_input,publish_answer=self.publish_answer,
-           report=self.report,dsh_executor=None if self.dsh is None else self.dsh.adapter(),now_ns=now_ns)
+           report=self.report,report_retained=self.report_retained,dsh_executor=None if self.dsh is None else self.dsh.adapter(),now_ns=now_ns)
         # Keep the original native process/owner's event callback. No
         # second pipe poller or competing native owner.
         if first_provider_access is not None and not self.ingress.bind_official_first_provider(first_provider_access):
@@ -198,7 +199,7 @@ class NativeFirstApplication:
         if sample is None or sample[1]!=scope or grant is None or not self.os_permission(scope):return None
         cap=sample[0];consent,grant_revision,profile_ref=grant
         d_prior=self.dsh.prior() if self.dsh is not None and h._dsh_task is not None else None
-        c_prior=cap.c_prior
+        c_prior=cap.c_prior or self.native_c_prior()
         if c_prior is not None and (c_prior.profile_ref!=profile_ref
                 or c_prior.project_ref!=h.dsh_project or c_prior.owner_generation!=self.generation
                 or c_prior.revision>=delegation.MAX_REVISION
@@ -374,9 +375,46 @@ class NativeFirstApplication:
         self._display((p.profile,p.selection,p.project,p.consent,p.consent_revision))
         return True
 
+    def report_retained(self,k,status):
+        # Update an existing same-scope display item only. Never install an
+        # execution ticket, revive an old projection, or return retained text.
+        allowed=("computer_update_unverified","computer_update_expired","computer_update_stopped","computer_reobserved")
+        with self.host.lock:
+            grant=self._consent(k.scope)
+            if (status not in allowed or self._closing or self.host.assistant is not k.profile
+                    or self.host.dsh_project!=k.project or self.selected()!=k.scope
+                    or grant is None or grant[1:]!=(k.binding.authority_epoch,k.binding.profile_ref)
+                    or self._display_key!=(k.profile,self.host._visual_selection,k.project,grant[0],grant[1])
+                    or self._display_scope is None):return
+            row=self.projection._items.get(k.request_id)
+            if (row is not None and row["status"]=="computer_deferred" and row["taskId"]==k.binding.task_id
+                    and row["revision"]==k.binding.revision):
+                row.update(status=status,text="")
+
+    def native_c_prior(self):
+        # A scheduled receipt is an identity, NOT a completion/effect witness.
+        # The native owner independently verifies the exact prior action outcome.
+        with self.host.lock:
+            entry=self._c_observed
+            if entry is None or self._closing:return None
+            profile,project,selection,consent,scope,revision,ref=entry
+            h=self.host
+            if (h._closing or h.dsh is not self.gateway or h.assistant is not profile
+                    or h.dsh_project!=project or h._visual_selection is not selection
+                    or h._interaction_consent is not consent):return None
+            g=self._consent(scope)
+            if g is None or g[0] is not consent or g[1:]!=(revision,ref.profile_ref):return None
+            return ref
+
     def report(self,ticket,status,value=None):
         with self.host.lock:
-            if self._display_ticket(ticket):self.projection.report(ticket,status,value)
+            if self._display_ticket(ticket):
+                if (status=="computer_scheduled" and type(value) is NativeCTaskRef
+                        and value.phase=="scheduled" and value.matches(ticket.binding,value.native_task_id)
+                        and ticket.selection.target.route=="C"):
+                    p=ticket.selection.target
+                    self._c_observed=(p.profile,p.project,p.selection,p.consent,p.scope,p.consent_revision,value)
+                self.projection.report(ticket,status,value)
 
     def publish_answer(self,ticket,answer,disposition):
         with self.host.lock:
@@ -411,7 +449,14 @@ class NativeFirstApplication:
     def stop_task(self,task_id,revision):
         # Exact scoped Stop; not a microphone mute, blanket app reset, or
         # assertion about a prior action whose readback is still unknown.
-        pending=self.ingress.stop(task_id,revision)
+        retained=self.ingress.retained_prior_for_stop(task_id,revision)
+        current_c=self.native_c_prior()
+        target_c=(current_c if current_c is not None and current_c.task_id==task_id
+                  and revision in (current_c.revision,current_c.revision+1) else None)
+        pending=self.ingress.stop(task_id,revision,c_prior=target_c)
+        if retained is not None and current_c==retained:
+            try:return self._stop_c(retained.task_id,retained.revision) is True or pending
+            except Exception:return pending
         with self.host.lock:
             h=self.host;t=h._dsh_task
             if self.dsh is not None:

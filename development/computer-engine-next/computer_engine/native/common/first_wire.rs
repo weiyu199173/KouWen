@@ -26,11 +26,13 @@ pub struct DirectGrant{
     pub configuration:String,
     #[serde(deserialize_with="required_option")]pub dsh_configuration:Option<String>,
     pub screen:String,pub input:String,pub allowed:Vec<(String,Option<String>)>,
+    #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]pub prior_c:Option<NativeCRef>,
 }
 impl DirectGrant{
     fn valid(&self,want_frame:bool)->bool{
         hex(&self.configuration,64,64)&&self.dsh_configuration.as_ref().is_none_or(|s|hex(s,64,64))
         && scope_rank(&self.screen).zip(scope_rank(&self.input)).is_some_and(|(a,b)|b<=a)
+        &&self.prior_c.as_ref().is_none_or(NativeCRef::valid)
         &&want_frame==(self.screen!="none")
         &&(1..=7).contains(&self.allowed.len())&&self.allowed.iter().any(|(r,rel)|r=="A"&&rel.is_none())
         &&self.allowed.iter().enumerate().all(|(i,(r,rel))|valid_route_relation(r,rel)
@@ -43,6 +45,7 @@ impl DirectGrant{
 pub struct DirectAccept{
     pub route:String,#[serde(deserialize_with="required_option")]pub relation:Option<String>,
     pub task_id:String,pub revision:u64,pub authority_epoch:u64,
+    #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]pub retained_final:Option<String>,
     #[serde(deserialize_with="required_option")]pub frame_hash:Option<String>,
     pub configuration:String,
     #[serde(deserialize_with="required_option")]pub dsh_configuration:Option<String>,
@@ -50,6 +53,7 @@ pub struct DirectAccept{
 impl DirectAccept{
     fn valid(&self)->bool{
         valid_route_relation(&self.route,&self.relation)&&reference(&self.task_id)
+        &&self.retained_final.as_ref().is_none_or(|s|hex(s,64,64)&&self.route=="C"&&matches!(self.relation.as_deref(),Some("continue"|"revise")))
         &&self.revision>0&&self.revision<=i64::MAX as u64&&self.authority_epoch<=i64::MAX as u64
         &&self.frame_hash.as_ref().is_none_or(|s|hex(s,64,64))
         &&hex(&self.configuration,64,64)&&self.dsh_configuration.as_ref().is_none_or(|s|hex(s,64,64))
@@ -85,7 +89,9 @@ impl FirstRequest{
                 &&matches!(source.as_str(),"voice"|"text")&&optional_ref(project_ref)&&optional_ref(dsh_session_ref)
                 &&hex(text_hash,64,64)&&hex(context_hash,64,64)&&!clock_ref.is_empty()&&clock_ref.len()<=128
                 &&clock_ref.bytes().all(|b|b.is_ascii_alphanumeric()||b"._:-".contains(&b))
-                &&direct_grant.as_ref().is_none_or(|g|provider_name=="deepseek:deepseek-flash"&&g.valid(*want_frame))
+                &&direct_grant.as_ref().is_none_or(|g|provider_name=="deepseek:deepseek-flash"&&g.valid(*want_frame)
+                    &&g.prior_c.as_ref().is_none_or(|p| &p.profile_ref==profile_ref && &p.task_id==task_id &&
+                        &p.project_ref==project_ref && p.owner_generation==*owner_generation && p.revision.checked_add(1)==Some(*revision) && &p.request_id!=request_id))
             },
             Self::Request{v,request_id,nonce,header_hash,text,context}=>
                 common(*v,request_id,nonce,header_hash)&&!text.trim().is_empty()&&bounded(text,16384)&&bounded(context,4096),
@@ -116,6 +122,8 @@ pub enum FirstReply{
     Submitted{v:u8,request_id:String,nonce:String,header_hash:String,local_only:bool},
     Retired{v:u8,request_id:String,nonce:String,header_hash:String,local_only:bool},
     Deferred{v:u8,request_id:String,nonce:String,header_hash:String,local_only:bool,route:String},
+    Reobserve{v:u8,request_id:String,nonce:String,header_hash:String,route:String,status:String,retained_final:String,
+        #[serde(deserialize_with="required_option")]frame_hash:Option<String>},
     Provisional{v:u8,request_id:String,nonce:String,header_hash:String,
         #[serde(skip_serializing_if="Option::is_none")]route:Option<String>,
         #[serde(skip_serializing_if="Option::is_none")]delta:Option<String>},
@@ -142,6 +150,9 @@ impl FirstReply{
             Self::Submitted{v,request_id,nonce,header_hash,local_only}|
             Self::Retired{v,request_id,nonce,header_hash,local_only}=>
                 common(*v,request_id,nonce,header_hash)&&*local_only,
+            Self::Reobserve{v,request_id,nonce,header_hash,route:r,status,retained_final,frame_hash}=>
+                common(*v,request_id,nonce,header_hash)&&r=="C"&&hex(retained_final,64,64)&&match status.as_str(){
+                    "ready"=>frame_hash.as_ref().is_some_and(|s|hex(s,64,64)),"unverified"=>frame_hash.is_none(),_=>false},
             Self::Deferred{v,request_id,nonce,header_hash,local_only,route:r}=>
                 common(*v,request_id,nonce,header_hash)&&*local_only&&r=="C",
             Self::Provisional{v,request_id,nonce,header_hash,route:r,delta}=>{
@@ -212,6 +223,16 @@ mod tests{
         assert!(serde_json::from_value::<FirstRequest>(missing).is_err());
         let mut extra=v;extra["api_key"]=json!("fixture");
         assert!(serde_json::from_value::<FirstRequest>(extra).is_err());
+    }
+    #[test]fn retained_reobserve_is_not_an_input_or_completion(){
+        let v=json!({"v":1,"op":"reobserve","request_id":"a".repeat(32),"nonce":"b".repeat(64),
+            "header_hash":"c".repeat(64),"route":"C","retained_final":"d".repeat(64),
+            "status":"ready","frame_hash":"e".repeat(64)});
+        let r:FirstReply=serde_json::from_value(v.clone()).unwrap();assert!(r.valid());
+        let mut no=v.clone();no["frame_hash"]=serde_json::Value::Null;
+        assert!(!serde_json::from_value::<FirstReply>(no.clone()).unwrap().valid());
+        no["status"]=json!("unverified");assert!(serde_json::from_value::<FirstReply>(no).unwrap().valid());
+        let mut extra=v;extra["proposal"]=json!("anything");assert!(serde_json::from_value::<FirstReply>(extra).is_err());
     }
     #[test]fn deferred_is_only_a_local_c_receipt(){
         let v=json!({"v":1,"op":"deferred","request_id":"a".repeat(32),"nonce":"b".repeat(64),

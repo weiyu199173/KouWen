@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import re
 import secrets
 import threading
@@ -140,11 +140,33 @@ class _Turn:
     request_sent:bool=False
     accepted:bool=False
     deferred:bool=False
+    stopped_c:bool=False
     provider_started:bool=False
     provider_admitted:bool=False
     queued:bool=False
     expiry:asyncio.TimerHandle | None=None
 
+
+@dataclass(slots=True,repr=False)
+class _KeptC:
+    # No original audio/frames, model proposal, provider or executable.
+    # Only a bounded live user final until the first admission expires.
+    request_id:str
+    nonce:str
+    header_hash:str
+    token:str
+    profile:object
+    project:object
+    scope:InteractionScope
+    prior:object
+    binding:Binding
+    generation:int
+    ordinal:int
+    relation:str
+    deadline:int
+    confirmed:bool=False
+    observation:str|None=None
+    expiry:object=None
 
 class HostFirstIngress:
     """Trusted private launcher component, using the original Host.lock.
@@ -167,7 +189,7 @@ class HostFirstIngress:
 
     def __init__(self,host,gateway,*,pipe,loop,owner_generation,clock_ref,ttl_ns,
                  selected,provider_ready,os_permission,bind_input,current,authorize,
-                 publish_answer,report,finish_input,dsh_executor=None,now_ns=None):
+                 publish_answer,report,finish_input,dsh_executor=None,now_ns=None,report_retained=None):
         import time
         if (host.dsh is not gateway or type(pipe) is not NativePipeOwner
                 or type(owner_generation) is not int or owner_generation<0
@@ -175,7 +197,8 @@ class HostFirstIngress:
                 or not isinstance(loop,asyncio.AbstractEventLoop)
                 or not all(callable(f) for f in (selected,provider_ready,os_permission,
                     bind_input,current,authorize,publish_answer,report,finish_input))
-                or dsh_executor is not None and type(dsh_executor) is not OfficialDshExecutionAdapter):
+                or dsh_executor is not None and type(dsh_executor) is not OfficialDshExecutionAdapter
+                or report_retained is not None and not callable(report_retained)):
             raise ValueError("original Host, provider reservation and private native owner required")
         self.host,self.gateway,self.pipe,self.loop=host,gateway,pipe,loop
         self.generation,self.clock_ref,self.ttl=owner_generation,clock_ref,ttl_ns
@@ -185,6 +208,8 @@ class HostFirstIngress:
         self._now=now_ns or time.monotonic_ns
         self._seq=0
         self._last_audio=None
+        self._report_kept=report_retained
+        self._kept_c={}  # actual retained finals, bounded separately so A/D stay runnable
         # Ordered exact already-bound input reservations, not a new task
         # registry. A single original configured first-model lane drains
         # FIFO; no queued input may reserve or send a model request early.
@@ -249,7 +274,7 @@ class HostFirstIngress:
                 return self._enqueue_locked(text,"text",0,source_epoch,self._seq+1,None)
             except Exception:return False
 
-    def _enqueue_locked(self,text,source,generation,epoch,ordinal,receipt):
+    def _enqueue_locked(self,text,source,generation,epoch,ordinal,receipt,*,kept=None):
         scope=self.selected()
         if (scope is None or not self.ready(scope) or len(self._turns)>=MAX_ACTIVE
                 or self._seq>=2**63-2):return False
@@ -257,7 +282,8 @@ class HostFirstIngress:
         now=self._now()
         if type(now) is not int or now<0:return False
         a=AdmittedFirstInput(text,source,generation,epoch,ordinal,receipt,
-              secrets.token_hex(16),secrets.token_hex(16),self._seq,self.generation,now+self.ttl)
+              kept.binding.utterance_id if kept is not None else secrets.token_hex(16),secrets.token_hex(16),self._seq,self.generation,
+              min(now+self.ttl,kept.deadline) if kept is not None else now+self.ttl)
         sel=self._bind(a,scope)
         keep=False
         try:
@@ -268,6 +294,17 @@ class HostFirstIngress:
                     or sel.want_frame and scope.screen=="none"
                     or any(r=="C" for r,_ in sel.allowed) and (not sel.want_frame or scope.input=="none")):
                 return False
+            if kept is not None:
+                # Reobserve only the same prior execution and original final.
+                # A fresh latest frame may warrant A/clarify, never another
+                # task, revision, D Session or a replayed old command line.
+                if (type(kept) is not _KeptC or now>=kept.deadline or self.host.assistant is not kept.profile
+                        or self.host.dsh_project!=kept.project or scope!=kept.scope
+                        or kept.prior!=getattr(sel.target,"c_prior",None)
+                        or any(getattr(sel,k)!=getattr(kept.binding,k) for k in
+                            ("profile_ref","task_id","project_ref","revision","authority_epoch","provider_name"))
+                        or ("C",kept.relation) not in sel.allowed):return False
+                sel=replace(sel,allowed=frozenset({("A",None),("C",kept.relation)}))
             b=Binding(sel.profile_ref,sel.task_id,sel.revision,a.utterance_id,1,a.source_epoch,
                       sel.authority_epoch,a.owner_generation,a.request_id,sel.provider_name,a.deadline_ns,
                       a.text,source=a.source,project_ref=sel.project_ref,dsh_session_ref=sel.dsh_session_ref)
@@ -275,8 +312,12 @@ class HostFirstIngress:
             direct=None
             if scope.model_receiver.provider=="deepseek-direct":
                 dsh_receiver=getattr(scope,"dsh_receiver",None)
+                prior=getattr(sel.target,"c_prior",None)
+                from computer_engine.runtime.c_scheduler import NativeCTaskRef
                 direct=direct_grant(scope.model_receiver.configuration,
-                    dsh_receiver.configuration if dsh_receiver is not None else None,scope.screen,scope.input,sel.allowed)
+                    dsh_receiver.configuration if dsh_receiver is not None else None,scope.screen,scope.input,sel.allowed,
+                    prior_c=asdict(prior) if type(prior) is NativeCTaskRef and any(
+                        r=="C" and rel in ("continue","revise") for r,rel in sel.allowed) else None)
             header=reserve_message(b,sel.context,request_seq=a.request_seq,clock_ref=self.clock_ref,
                                    context_allowed=sel.context_allowed,want_frame=sel.want_frame,direct=direct)
             if not self._ticket_current_locked(ticket):return False
@@ -374,6 +415,14 @@ class HostFirstIngress:
         if generation!=self.generation or set(event)!={"type","data"} or not valid_reply_wire(event["data"]):
             return True
         r=dict(event["data"])
+        if r["op"]=="reobserve":
+            with self.host.lock:
+                kept=self._kept_c.get(r["request_id"])
+                if (kept is None or r["nonce"]!=kept.nonce or r["header_hash"]!=kept.header_hash
+                        or r["retained_final"]!=kept.token or kept.observation is not None):return True
+                kept.observation=r["status"]
+                if kept.confirmed:self.loop.call_soon_threadsafe(self._observe_kept,kept)
+            return True
         with self.host.lock:
             t=self._turns.get(r["request_id"])
             if t is None or t is not self._active_turn or r["header_hash"]!=digest(t.header) or (
@@ -415,11 +464,78 @@ class HostFirstIngress:
         try:await self.pipe.send(EVENT,message)
         except Exception:pass  # local veto survives missing receipt; no retry
 
-    def stop(self,task_id,revision):
+    def _drop_kept(self,kept,reason=None):
+        # Caller owns original Host lock, or the timeout obtains it here.
+        with self.host.lock:
+            if self._kept_c.get(kept.request_id) is not kept:return False
+            self._kept_c.pop(kept.request_id)
+            if kept.expiry is not None:kept.expiry.cancel()
+            if reason and kept.confirmed and self._report_kept is not None:
+                try:self._report_kept(kept,reason)
+                except Exception:pass
+            return True
+
+    def _retain_c(self,t,proposal):
+        # Called under original Host lock after actual task relation
+        # authorization, *before* any C accept message goes on the pipe.
+        prior=t.ticket.selection.target.c_prior;b=t.ticket.binding
+        if (len(self._kept_c)>=MAX_ACTIVE or self._now()>=b.deadline_ns or t.veto.is_set()
+                or t.header["direct_grant"].get("prior_c")!=asdict(prior)):return None
+        k=_KeptC(b.request_id,t.reserved["nonce"],digest(t.header),secrets.token_hex(32),t.ticket.profile,
+            t.ticket.project,t.ticket.scope,prior,b,t.ticket.input.source_generation,t.ticket.input.ordinal,
+            proposal["relation"],b.deadline_ns)
+        self._kept_c[k.request_id]=k
+        k.expiry=self.loop.call_later(max(0.,(k.deadline-self._now())/1e9),self._drop_kept,k,"computer_update_expired")
+        return k
+
+    def _observe_kept(self,k):
+        with self.host.lock:
+            if self._kept_c.get(k.request_id) is not k or not k.confirmed or k.observation is None:return
+            # No automatic retry on unknown effect or deadline. The raw old
+            # proposal was never retained. Fresh input goes to the existing FIFO.
+            self._drop_kept(k)
+            accepted=False
+            if (not self._closed and k.observation=="ready" and self._now()<k.deadline
+                    and self.host.assistant is k.profile and self.host.dsh_project==k.project
+                    and self.selected()==k.scope and self.os_permission(k.scope)):
+                b=k.binding
+                accepted=self._enqueue_locked(b.final_text,b.source,k.generation,b.source_epoch,k.ordinal,None,kept=k)
+            if self._report_kept is not None:
+                try:self._report_kept(k,"computer_reobserved" if accepted else "computer_update_unverified")
+                except Exception:pass
+
+    def retained_prior_for_stop(self,task_id,revision):
+        with self.host.lock:
+            matches={k.prior for k in self._kept_c.values() if k.confirmed
+                and self.host.assistant is k.profile and self.host.dsh_project==k.project
+                and k.binding.task_id==task_id and k.binding.revision==revision}
+            return next(iter(matches)) if len(matches)==1 else None
+
+    def stop(self,task_id,revision,*,c_prior=None):
         """Host exact TaskID/revision Stop, separate from mute and other turns."""
         with self.host.lock:
-            matches=[t for t in self._turns.values() if
-                (t.ticket.binding.task_id,t.ticket.binding.revision)==(task_id,revision)]
+            cancelled=False
+            for k in tuple(self._kept_c.values()):
+                if task_id==k.binding.task_id and revision in (k.prior.revision,k.binding.revision):
+                    cancelled=self._drop_kept(k,"computer_update_stopped") or cancelled
+            matches=[]
+            for t in self._turns.values():
+                b=t.ticket.binding;p=t.ticket.selection.target
+                exact=(b.task_id,b.revision)==(task_id,revision)
+                if c_prior is None:
+                    if exact:matches.append(t)
+                    continue
+                # V1 binds a candidate revision before the model chooses
+                # the route. Holding that binding does NOT turn A into C.
+                same=(getattr(p,"c_prior",None)==c_prior and b.task_id==c_prior.task_id
+                      and b.revision==c_prior.revision+1)
+                if not (same or exact):continue
+                route=getattr(p,"route",None)
+                if route=="C":matches.append(t)
+                elif route is None and same:
+                    # For an unclassified utterance, retain its model
+                    # request, but atomically prevent any later C accept.
+                    t.stopped_c=True;cancelled=True
             for t in matches:
                 t.veto.set()
                 try:
@@ -427,10 +543,10 @@ class HostFirstIngress:
                         self.loop.call_soon_threadsafe(lambda turn=t:asyncio.create_task(self._cancel(turn)))
                     else:self.loop.call_soon_threadsafe(self._expire_queued,t)
                 except RuntimeError:pass
-            return bool(matches)
+            return bool(matches) or cancelled
 
     async def _drive(self,t):
-        final=False
+        final=False;kept=None
         try:
             b,sel=t.ticket.binding,t.ticket.selection
             await self._send(t,t.header)
@@ -475,7 +591,13 @@ class HostFirstIngress:
             # No external work in this Host transaction. Its actual task
             # owner changes relation/authority once, not the model or UI.
             with self.host.lock:
+                if route=="C" and t.stopped_c:
+                    self._status(t,"route_not_authorized");return
                 if not self._live(t) or self._authorize(t.ticket,r,a) is not True:return
+                if route=="C" and rel in ("continue","revise") and t.header.get("direct_grant",{}).get("prior_c") is not None:
+                    kept=self._retain_c(t,r)
+                    if kept is None:return
+                    m=accept_message(t.header,a,r,retained_final=kept.token)
             t.accepted=True
             await self._send(t,m)
             claimed=await self._next(t)
@@ -484,6 +606,9 @@ class HostFirstIngress:
                 # for its real observation/readback handoff. No provider
                 # transfer, second model, or scheduled/complete claim.
                 t.deferred=True
+                if "direct_grant" in t.header:
+                    if kept is None or self._kept_c.get(b.request_id) is not kept:raise RuntimeError("retained final expired")
+                    kept.confirmed=True
                 self._status(t,"computer_deferred",after_claim=True)
                 final=True
                 return
@@ -535,6 +660,9 @@ class HostFirstIngress:
                                          "accepted_unknown" if t.accepted else "retired")
                     finally:
                         if self._active_turn is t:self._active_turn=None
+                        if kept is not None:
+                            if not (final and t.deferred and kept.confirmed):self._drop_kept(kept)
+                            elif kept.observation is not None:self.loop.call_soon(self._observe_kept,kept)
                         self._advance_locked()
 
     async def close(self):
@@ -542,6 +670,7 @@ class HostFirstIngress:
         with self.host.lock:
             self._closed=True
             self._last_audio=None
+            for k in tuple(self._kept_c.values()):self._drop_kept(k)
             turns=list(self._turns.values())
             for t in turns:
                 t.veto.set()

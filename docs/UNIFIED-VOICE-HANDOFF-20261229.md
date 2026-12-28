@@ -660,3 +660,10 @@ keyless rc.4 text relay 已验证的工程价值保留但不再作为默认首�
 - 真正点击开麦 → 原持久范围审核 → `OwnerGeneration.launch` → authenticated 原生 inherited pipe 的 typed direct consent → 实际选定 OS 范围与 child 自身接收方/代次 attest → 原 NativeFirstApplication attach → Capture。未审核不启动，旧 consent 文件不自动写，缺帧/OS权限不偷降级。语音静音不关已接受 owner；彻底撤权立即本地 veto，必须实际进程释放才能重新启动。
 - exact C Stop 软件验证：错误 native task id 不停止现任务，正确 id 停止该任务且原独立 pending A 完整答复。避免 Stop 误撤 A/D；活动中 C 挂起的旧任务映射续接后续另验。
 - 路径软件 fixture 2/2（真实原 Host/profile、NativePipeOwner typed wire、原应用与持久授权；显式模拟 subprocess/OS 与 local D meta，不读取用户凭据、音画或网络），授权、原 Host 32/32，原 Python direct fixture6/6，native control+owner generation+原 direct bootstrap17/17；Linux126/126、core owner6/6。当前是明确安装预览入口，不是已发行真机；Wayland strict frame provenance 仍阻塞 actual C，C后续与界面继续联调。
+
+### 原 C 同任务连续指令与改口（实际代码，合成服务/设备回归）
+
+- 已结束且**独立核验**的原 C：Host 保存私有 `claimed.native_ref` 的实际任务身份，下一次统一图文首流的 `direct_grant.prior_c` 明确绑定旧执行和下一 revision。原 scheduler 激活同一 native task，原 plan 复用发送记录与授权上下文，当前首提议只执行一次。拒绝错误旧识别、未解决的旧输入和已停止任务。
+- 仍在执行时的继续/改口：Host **先**保留已接纳的原语段，才在已鉴权的 `direct_accept.retained_final` 确认。原 owner 有且仅有这份确认时才冻结精确旧任务，走既有 release 及 NACK。真实效果不明不重试；若 ledger、原生释放、独立新帧与范围均有效，按同原语段/任务/修订和**新请求号**在新画面重观察，再通过原生 resume 回执恢复。被废弃的旧提议不发送/重放。只有活动任务需重新确认已变的场景，空闲且有准确结果时没有这一额外往返。
+- 待释放时首决策 FIFO 立即空出，普通 A 可直接答复；未保留不打断旧任务，Stop/过期只清理相应待更新，陈旧、重复或伪造回执不重新路由。已有气泡区分已保留、重新观察、结果不明、停止和过期。
+- 试验使用固定 Freefall 实现、临时 SQLite 与 HOME、原文件锁、合成 JPEG、MockTransport 和 typed native release/resume wire。不是云服务、真实键鼠/音画、性能或跨平台验收。未决已发送动作不能自行当成成功；当前该 case 明确维持不执行，并呈现为未核验。多目标新任务/真实平台/性能仍须分别验收。

@@ -5,6 +5,7 @@ DeepSeek provider strict SSE over MockTransport. No network/real devices.
 """
 import asyncio,json,os,time,unittest,tempfile
 from unittest.mock import patch
+from dataclasses import replace
 import httpx
 from freefall.config import Config
 from freefall.providers import _http
@@ -123,7 +124,7 @@ class ActualDirectC(DirectBootstrap):
             max_tokens=512,app_response_timeout_s=.15,max_turns=2,log_sessions=False,app_notes=False)
         self.ws=WS();self.s=ComputerSession(self.config,self.ws);self.s.owner=True;self.s.owner_proof="synthetic-original-owner-proof"
         self.addAsyncCleanup(self.s.close)
-        self.posts=[];self.commands=[];self.seq=0;self.at=10.
+        self.posts=[];self.commands=[];self.seq=0;self.at=10.;self.relation="new";self.proposal="click 500 500";self.frame_color="red"
         self.effect_started=asyncio.Event();self.effect_wait=None;self.route_override=None
         async def frame(color,at):
             self.at=at;self.seq+=1;s=self.s
@@ -134,6 +135,7 @@ class ActualDirectC(DirectBootstrap):
                 captured_mono_ns=time.monotonic_ns()-100,buffer_observed_ns=None,buffer_seq=None,native_captured=at)
             await s.receive(json.dumps(dict(type="media.frame.meta",id="fixture",session=s.id,ts=at+.02,
                 data=dict(seq=self.seq,width=320,height=180,display=1,scale=1.,captured=at,kouwen_geometry=g))))
+        self.frame=frame
         async def send(raw):
             m=json.loads(raw);self.ws.messages.put_nowait(m)
             if m["type"]!="computer.commands":return
@@ -142,7 +144,7 @@ class ActualDirectC(DirectBootstrap):
                 at=self.at+.05
                 await self.s.receive(json.dumps(dict(type="computer.command.results",id="fixture",session=self.s.id,ts=at,
                     data={"results":[dict(cmd_id=cmd["cmd_id"],ok=True,at=at)]})))
-                if cmd["line"].startswith("click"):await frame("red",at+.10)
+                if cmd["line"].startswith("click"):await frame(self.frame_color,at+.10)
         self.ws.send=send
         async def http(req):
             self.assertEqual(str(req.url),BASE_URL+"/chat/completions")
@@ -153,7 +155,8 @@ class ActualDirectC(DirectBootstrap):
             data=json.loads(payload)
             if "questions" not in data:
                 self.assertEqual(len(pictures),1)
-                text=self.route_override or '{"v":1,"route":"C","relation":"new","goal":"synthetic fixture","proposal":"click 500 500"}\n'
+                text=self.route_override or (json.dumps(dict(v=1,route="C",relation=self.relation,goal="synthetic fixture",proposal=self.proposal),separators=(",",":"))+"\n")
+                if hasattr(self,"synthetic_first"):text=self.synthetic_first(data)
             else:
                 self.assertEqual(len(pictures),2)
                 self.effect_started.set()
@@ -210,6 +213,147 @@ class ActualDirectC(DirectBootstrap):
         reply=await self.event("receipt");self.assertEqual(reply["answer"],"independent reply")
         await self.send(accept_message(h2,r2,reply));self.assertEqual((await self.event("claimed"))["route"],"A")
         self.assertEqual(len([c for c in self.commands if c["line"].startswith("click")]),1)
+
+    async def _completed_first(self):
+        b,h=self.header(1,{("A",None),("C","new")},scope="selected-display",input_scope="selected-display")
+        r,result=await self.submit(b,h);await self.send(accept_message(h,r,result))
+        got=await self.event("claimed");await asyncio.wait_for(self.s.job,5);await asyncio.sleep(0)
+        self.assertEqual(len(self.posts),2)
+        return b,got["native_ref"]
+
+    async def _follow(self,b,prior,rel):
+        self.relation=rel;self.proposal="click 750 500";self.frame_color="green"
+        b=replace(b,revision=2,request_id="2"*32,utterance_id="next",final_text="synthetic next",deadline_ns=time.monotonic_ns()+3_000_000_000)
+        g=direct_grant(CONFIGURATION,None,"selected-display","selected-display",{("A",None),("C",rel)},prior_c=prior)
+        h=reserve_message(b,request_seq=2,clock_ref=CLOCK,want_frame=True,direct=g)
+        r,result=await self.submit(b,h)
+        self.assertEqual(result.get("relation"),rel)
+        await self.send(accept_message(h,r,result))
+        return b,r,result
+
+    async def test_verified_same_native_task_continues_without_repeating_prior_action(self):
+        b,prior=await self._completed_first()
+        old=self.s.last_planned
+        await self._follow(b,prior,"continue")
+        got=await self.event("claimed");new=got["native_ref"]
+        self.assertEqual((new["native_task_id"],new["task_id"],new["revision"]),(prior["native_task_id"],prior["task_id"],2))
+        await asyncio.wait_for(self.s.job,5)
+        self.assertEqual([c["line"] for c in self.commands if c["line"].startswith("click")],["click 160 90 left","click 240 90 left"])
+        self.assertEqual(len(self.posts),4)  # one first and one actual readback per user command
+        self.assertEqual(self.s.last_planned[0],old[0])
+
+    async def test_revise_does_not_adopt_a_changed_or_unknown_prior(self):
+        b,prior=await self._completed_first();first=self.s.job
+        prior=dict(prior,native_task_id=prior["native_task_id"]+1)
+        await self._follow(b,prior,"revise")
+        self.assertIs(first,self.s.job)
+        self.assertEqual(len(self.posts),3)
+        self.assertEqual(len([c for c in self.commands if c["line"].startswith("click")]),1)
+
+    async def test_active_revise_requires_retained_final_native_release_and_exact_fresh_route(self):
+        from computer_engine.runtime.native_handoff_wire import KIND
+        from computer_engine.runtime.active_c_handoff import handoffs
+        self.s.capabilities.add(KIND)
+        started=asyncio.Event();blocked=asyncio.Event();release_requests=[];resume_requests=[]
+        send=self.ws.send
+        async def native_event(kind,data,at):
+            return await self.s.receive(json.dumps(dict(type=kind,id="fixture",session=self.s.id,ts=at,data=data)))
+        async def peer(raw):
+            m=json.loads(raw)
+            if m["type"]=="computer.label.updated" and m["data"].get("label")=="Thinking" and not started.is_set():
+                started.set();await blocked.wait()
+            if m["type"]==KIND:
+                data=m["data"]
+                if data["op"]=="release":
+                    release_requests.append(data);return
+                if data["op"]=="resume":
+                    resume_requests.append(data)
+                    return await native_event(KIND,dict(data,op="resume_receipt"),self.at+.01)
+            return await send(raw)
+        self.ws.send=peer
+        b,h=self.header(1,{("A",None),("C","new")},scope="selected-display",input_scope="selected-display")
+        r,res=await self.submit(b,h);await self.send(accept_message(h,r,res))
+        prior=(await self.event("claimed"))["native_ref"];await asyncio.wait_for(started.wait(),1)
+        old=self.s.job
+        b=replace(b,revision=2,request_id="2"*32,utterance_id="changed",final_text="synthetic correction",deadline_ns=time.monotonic_ns()+5_000_000_000)
+        self.relation="revise";self.proposal="click 400 400"
+        g=direct_grant(CONFIGURATION,None,"selected-display","selected-display",{("A",None),("C","revise")},prior_c=prior)
+        h=reserve_message(b,request_seq=2,clock_ref=CLOCK,want_frame=True,direct=g);r,res=await self.submit(b,h)
+        await self.send(accept_message(h,r,res,retained_final="a"*64))
+        got=await self.event("deferred");self.assertTrue(got["local_only"]);self.assertFalse(self.commands)
+        async with asyncio.timeout(2):
+            while not release_requests:await asyncio.sleep(.001)
+        self.assertTrue(old.done());self.assertEqual(self.commands,[])
+        req=release_requests[0];rb=req["binding"];at=self.at+.1
+        await native_event("computer.input.nack",dict(scope="user-input",released=[],cmd_ids=[],kouwen_handoff=rb),at)
+        await native_event(KIND,dict(v=1,op="release_receipt",binding=rb,receipt=dict(session=self.s.id,
+            handoff_seq=rb["handoff_seq"],handoff_id=rb["handoff_id"],status="released",
+            at=at,frame_floor=self.seq,cancelled_cmd_ids=[],released=[])),at)
+        await self.frame("yellow",at+.1)
+        ready=await self.event("reobserve");self.assertEqual((ready["status"],ready["retained_final"]),("ready","a"*64))
+        self.assertEqual(len(self.posts),2);self.assertEqual(self.commands,[])
+        fresh=replace(b,request_id="3"*32);h=reserve_message(fresh,request_seq=3,clock_ref=CLOCK,want_frame=True,direct=g)
+        self.proposal="click 750 500";r,res=await self.submit(fresh,h);await self.send(accept_message(h,r,res,retained_final="b"*64))
+        done=await self.event("claimed");self.assertEqual(done["native_ref"]["revision"],2)
+        self.assertEqual(prior["native_task_id"],done["native_ref"]["native_task_id"])
+        await asyncio.wait_for(self.s.job,2)
+        self.assertEqual(len(resume_requests),1)
+        self.assertEqual([c["line"] for c in self.commands if c["line"].startswith("click")],["click 240 90 left"])
+        self.assertEqual(len(self.posts),4);self.assertFalse(handoffs(self.s))
+
+    async def test_no_Host_retention_does_not_cancel_active_C(self):
+        from computer_engine.runtime.native_handoff_wire import KIND
+        self.s.capabilities.add(KIND)
+        started=asyncio.Event();release=asyncio.Event();send=self.ws.send
+        async def peer(raw):
+            m=json.loads(raw)
+            if m["type"]=="computer.label.updated" and m["data"].get("label")=="Thinking" and not started.is_set():
+                started.set();await release.wait()
+            return await send(raw)
+        self.ws.send=peer
+        b,h=self.header(1,{("A",None),("C","new")},scope="selected-display",input_scope="selected-display")
+        r,res=await self.submit(b,h);await self.send(accept_message(h,r,res))
+        prior=(await self.event("claimed"))["native_ref"];await asyncio.wait_for(started.wait(),1)
+        old=self.s.job
+        await self._follow(b,prior,"revise") # deliberately no actual retention witness
+        self.assertIs(self.s.job,old);self.assertFalse(old.done());self.assertEqual(self.commands,[])
+        release.set();await asyncio.wait_for(old,2)
+        self.assertEqual([c["line"] for c in self.commands if c["line"].startswith("click")],["click 160 90 left"])
+
+    async def test_acknowledged_but_not_verified_click_never_restarts_after_freeze(self):
+        from computer_engine.runtime.native_handoff_wire import KIND
+        self.s.capabilities.add(KIND);old_posted=asyncio.Event();blocked=asyncio.Event()
+        release=asyncio.Queue();send=self.ws.send
+        async def native_event(kind,data,at):
+            await self.s.receive(json.dumps(dict(type=kind,id="fixture",session=self.s.id,ts=at,data=data)))
+        async def peer(raw):
+            m=json.loads(raw)
+            if m["type"]==KIND:
+                self.assertEqual(m["data"]["op"],"release");release.put_nowait(m["data"]);return
+            await send(raw)
+            if m["type"]=="computer.commands" and any(c["line"].startswith("click") for c in m["data"]["cmds"]):
+                old_posted.set();await blocked.wait()
+        self.ws.send=peer
+        b,h=self.header(1,{("A",None),("C","new")},scope="selected-display",input_scope="selected-display")
+        r,res=await self.submit(b,h);await self.send(accept_message(h,r,res))
+        prior=(await self.event("claimed"))["native_ref"];await asyncio.wait_for(old_posted.wait(),1)
+        self.assertEqual(len(self.commands),1)
+        b=replace(b,revision=2,request_id="2"*32,utterance_id="change",final_text="synthetic correction",
+            deadline_ns=time.monotonic_ns()+5_000_000_000)
+        self.relation="revise";self.proposal="click 750 500"
+        h=reserve_message(b,request_seq=2,clock_ref=CLOCK,want_frame=True,direct=direct_grant(CONFIGURATION,None,
+            "selected-display","selected-display",{("A",None),("C","revise")},prior_c=prior))
+        r,res=await self.submit(b,h);await self.send(accept_message(h,r,res,retained_final="a"*64))
+        await self.event("deferred");req=await asyncio.wait_for(release.get(),1);rb=req["binding"];at=self.at+.1
+        await native_event("computer.input.nack",dict(scope="user-input",released=[],cmd_ids=[],kouwen_handoff=rb),at)
+        await native_event(KIND,dict(v=1,op="release_receipt",binding=rb,receipt=dict(session=self.s.id,
+            handoff_seq=rb["handoff_seq"],handoff_id=rb["handoff_id"],status="released",
+            at=at,frame_floor=self.seq,cancelled_cmd_ids=[],released=[])),at)
+        await self.frame("yellow",at+.1)
+        status=await self.event("reobserve")
+        self.assertEqual((status["status"],status["frame_hash"]),("unverified",None))
+        self.assertEqual(len(self.posts),2)
+        self.assertEqual([c["line"] for c in self.commands if c["line"].startswith("click")],["click 160 90 left"])
 
     # Base text tests use a distinct text-only fixture; do not inherit them
     # into this explicitly visual fixture.
