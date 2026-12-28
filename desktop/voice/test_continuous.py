@@ -369,4 +369,61 @@ class VoiceSource(unittest.TestCase):
         self.assertIsNone(s.start(authorized=True))
 
 
+class DirectRetirementOrdering(unittest.TestCase):
+    def test_capture_veto_precedes_transport_retirement(self):
+        """Use the same actual ordered capture/consent with a held driver read."""
+        from desktop.assistant.ordinary_audio_consent import fixture_approval
+
+        driver = Driver(self, ordered=True)
+        owner = object()
+        approval = fixture_approval(owner)
+        opened, entered, release = (threading.Event() for _ in range(3))
+        observed = []
+
+        def on_open(token, deadline):
+            if source.attend(token):
+                opened.set()
+                return True
+            return False
+
+        source = ContinuousSpeechSource(
+            decode=None, on_open=on_open, on_onset=lambda *args: True,
+            on_final=lambda *args: True, on_retire=lambda *args: True,
+            chat_only=True, read_mode="ordered_pcm",
+            ordinary_audio=(approval, owner))
+        self.addCleanup(lambda: (release.set(), source.stop(), source.join(3)))
+        self.assertIsNotNone(source.start(authorized=True))
+        self.assertTrue(opened.wait(1))
+        capture = source._capture
+        self.assertIsNotNone(capture)
+        original_read = mic.Capture.read_sequence
+
+        def held_read(actual, scope, timeout=.05):
+            entered.set()
+            if not release.wait(3):
+                raise TimeoutError("held fixture read")
+            return original_read(actual, scope, timeout)
+
+        self.assertIsNotNone(approval.take_key(owner, "asr"))
+
+        def retire_transport():
+            # Revoke already vetoes ASR, but must also have stopped the
+            # device callback independently before transport cleanup starts.
+            observed.append((capture._local.is_set(),
+                             approval.is_current(owner)))
+            return True
+
+        self.assertTrue(approval.register_asr_retire(owner, retire_transport))
+        try:
+            with patch.object(mic.Capture, "read_sequence", held_read):
+                self.assertTrue(entered.wait(1))
+                self.assertTrue(source.stop("temporary_mute"))
+                self.assertEqual(observed, [(True, False)])
+        finally:
+            release.set()
+        self.assertTrue(source.join(3))
+        self.assertIs(source.release_known, True)
+        self.assertEqual(driver.device.names().count("close"), 1)
+
+
 if __name__=="__main__":unittest.main()

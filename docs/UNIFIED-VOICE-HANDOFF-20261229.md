@@ -52,3 +52,26 @@ Stop 不撤回独立转写。尚未复跑全引擎、真机、真实服务或性
 先验证官方已配置模型的内联图像、SSE 和独立授权，不以固定 D 或合成模型冒充真实选路。
 候选 UtteranceLane 在 ASR 忙时丢弃整段，ComputerSequence 每步独立 Brain 且等待核验后新帧，
 两者必须修正上下文/排队/帧等待后方可正式接入。
+
+## 第二窄片：公开桌面实际 Capture 的清退顺序
+
+沿原 `desktop/voice/continuous.py:ContinuousSpeechSource.stop()`。旧顺序先让
+`OrdinaryAudioApproval.revoke()` 运行原 ASR/companion 清理，再请求原 Capture
+停止。后者可能等在清理调用之后。现在先同步撤销本地授权、调用
+`Capture.request_stop()` 令旧 PCM 回调及队列停止；随后才执行原清理。
+仍严格保留 `release_known` 实际设备关闭证据、原单次票据、旧代次和原本的
+DSH 生命周期，未宣称已实现持续授权或把关麦转换成任务完成。
+
+复现命令（根目录，Python 3.12）：
+
+```sh
+python3 -B -m unittest -v desktop.voice.test_continuous desktop.assistant.test_ordinary_audio_consent desktop.qa.test_native_ordinary_direct_audio
+python3 -B -m unittest -v desktop.qa.test_native_official_voice_pair.OfficialFinalBoundary desktop.qa.test_native_ordinary_retirement desktop.voice.test_mic desktop.voice.test_mic_clock
+```
+
+第一组 29 项，27 通过、2 缺可选旧模型样本跳过；第二组 62/62。新增
+`DirectRetirementOrdering.test_capture_veto_precedes_transport_retirement`
+持有合成驱动读帧，在同一个真实软件授权及 Capture 上核对 ASR 清理进入时设备本地
+Stop 已置位。在旧代码上实际断言失败（device local Stop 为 False），新代码通过；
+没有改变原测试要求。未连真实麦克风、网络 provider 或用户设备。
+回退只需 revert 本窄片。

@@ -599,11 +599,17 @@ class ContinuousSpeechSource:
                 self._pending=None
                 capture=self._capture
             self._cond.notify_all()
-        # The source veto already took effect. Approval can retire its
-        # private transport, but never call that callback under this lock.
-        if self._ordinary_approval is not None:self._ordinary_approval.revoke(self._ordinary_owner)
+        # Retire both local permissions and microphone input before
+        # cleanup touches the provider/companion. A slow transport cleanup
+        # must not delay the device's wakeup or permit another PCM callback.
+        approval=self._ordinary_approval
+        if approval is not None:approval.veto(self._ordinary_owner)
+        try:
+            if capture is not None:capture.request_stop()
+        finally:
+            # No external cleanup callback under the source condition.
+            if approval is not None:approval.revoke(self._ordinary_owner)
         if token is None:return True
-        if capture is not None:capture.request_stop()
         with self._signals:
             try:self._retire(token,reason)
             except Exception:pass  # veto is already established; never reveal exception details
