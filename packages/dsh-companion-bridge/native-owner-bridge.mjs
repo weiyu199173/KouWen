@@ -10,6 +10,7 @@ import {createOfficialFirstProvider,FIRST_ENDPOINT} from './first-provider.mjs'
 import {createOfficialDshExecutor,loadOfficialDshServices} from './official-dsh-executor.mjs'
 import {createOfficialDshObserver,checkedObservationScope} from './official-dsh-observe.mjs'
 import {openOfficialDshReceiver,describeOfficialDshReceiver} from './official-dsh-receiver.mjs'
+import {workspaceWitness} from './workspace-scope.mjs'
 
 const FIELDS=['kind','nonce','expiresAtMs','requestId','op','payloadHash']
 const OPS=['status','describe-d','first','d','d-status','d-stop']
@@ -121,10 +122,9 @@ async function describeD(ctx,selection,signal){
     const receiver=witness?.descriptor
     if(!receiver||receiver.provider!==selection.provider||receiver.model!==selection.model||
        receiver.reasoningEffort!==selection.reasoningEffort)return null
-    const w=s.workspaces.get(selection.workspaceId)
+    const scopeWitness=workspaceWitness(s.workspaces,selection.workspaceId,selection.workspacePath)
     const current=()=>{
-      return !signal.aborted&&witness.current()&&s.current()&&raw(s.workspaces.get(selection.workspaceId))===raw(w)&&
-        w?.id===selection.workspaceId&&w.path===selection.workspacePath
+      return !signal.aborted&&witness.current()&&s.current()&&scopeWitness?.current()===true
     }
     if(!current())return null
     const preset=await s.presets.resolve(selection.agentPreset)

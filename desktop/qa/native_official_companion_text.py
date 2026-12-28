@@ -14,9 +14,9 @@ from desktop.assistant.official_desktop_link import OfficialDesktopLink
 from desktop.assistant.official_appearance import read_official_appearance
 from desktop.host import Host,make_server,serve_native,_prepare_native,_check_web_assets
 
-SIZE=411320769
-SHA=("08016a7678625a02b691cdc0ca8a6835b361a744697c986bdde653df98bd58f9cd8533865"
-     "b4ff2e5ccb0e28ee382f6682b3a5e688eef1ee8ec85480476f014e0")
+SIZE=411676750
+SHA=("ec1716ae3b53832ffbb05207ea472eb6b65f6e5074ff5560a75a166ad24bc8ae3d066"
+     "390c2a61ad2b63fea264235345d4afaaea4e3534ef9be76a571eec204c6")
 
 # Only the owner's already-registered canonical Desktop launcher. This
 # opens/focuses (or normally cold-starts) that single official application,

@@ -9,6 +9,7 @@ import {once} from 'node:events'
 import {signedGrant,readyProof,goal,leaseFor,addLease,live,retire,settle,streamAllowed,actualText,exact,PROVIDER,MODEL,PRESET,REQUEST_GATE_CODES,STREAM_GATE_CODES} from './contract.mjs'
 import {installWireFence} from './wire-fence.mjs'
 import {createNativeOwnerLane,readOwnerGrant} from './native-owner-bridge.mjs'
+import {workspaceWitness} from './workspace-scope.mjs'
 import {readSpeechGrant,publishSpeechProviderStatus,readListeningSpeechGrant,publishListeningSpeechStatus,readNativeListeningGrant,publishNativeListeningStatus} from './speech-contract.mjs'
 import {runSpeechChannel,runListeningSpeechChannel,runNativeListeningSpeechChannel,createListeningSpeechLane} from './speech-bridge.mjs'
 import {loadOfficialSpeechServices,transcribeApprovedOfficialSpeech,transcribeOwnedSpeechFixture,describeNativeListeningRecipient} from './speech-provider.mjs'
@@ -242,14 +243,14 @@ export function apply(ctx,config={}){
   async function run(g,path){
     const controller=new AbortController()
     const timeout=setTimeout(()=>{retire(active?.lease);controller.abort()},Math.max(1,g.expiresAtMs-Date.now()))
-    let socket=null,l=null,iterator=null,completed=false,stage="goal_decode",promptInvoked=false,promptAccepted=false
+    let socket=null,l=null,iterator=null,scopeWitness=null,completed=false,stage="goal_decode",promptInvoked=false,promptAccepted=false
     active={controller,lease:null}
     const send=fields=>{
       if(!socket||socket.destroyed)return false
       const b=Buffer.from(JSON.stringify({taskId:g.taskId,revision:g.revision,requestId:g.requestId,...fields})+'\n')
       return b.length<=24576&&socket.write(b)===true
     }
-    const guard=()=>{if(!l||!live(l)||controller.signal.aborted)throw Error('KOUWEN_RETIRED')}
+    const guard=()=>{if(!l||!live(l)||controller.signal.aborted||scopeWitness!==null&&!scopeWitness.current())throw Error('KOUWEN_RETIRED')}
     const record=(next,terminal=false)=>{
       stage=next
       return send(diagnosticFacts(stage,terminal,promptInvoked,promptAccepted,l,fence.intact()))
@@ -273,24 +274,25 @@ export function apply(ctx,config={}){
       checkpoint('workspace_validate')
       if(!privateDir(workspace)||readdirSync(workspace).length!==0)throw Error('KOUWEN_WORKSPACE_DENIED')
       const id='session-'+randomUUID().replaceAll('-','')
-      l=addLease(id,g,text,checkRoute);l.signal=controller.signal;active.lease=l
+      l=addLease(id,g,text,async()=>scopeWitness?.current()===true&&await checkRoute()&&scopeWitness.current());l.signal=controller.signal;active.lease=l
       guard()
       checkpoint('workspace_create')
       const w=await ctx.workspaceRegistry.create(workspace);guard()
       checkpoint('workspace_identity')
-      if(!w||typeof w.id!=='string'||!w.id)throw Error('KOUWEN_WORKSPACE_DENIED')
+      scopeWitness=w&&workspaceWitness(ctx.workspaceRegistry,w.id,workspace)
+      if(!scopeWitness||!scopeWitness.current())throw Error('KOUWEN_WORKSPACE_DENIED')
       checkpoint('session_create')
       const created=await ctx.sessionController.create({workspaceId:w.id,sessionId:id,agentPreset:PRESET});guard()
       checkpoint('created_session_id')
       if(created?.sessionId!==id)throw Error('KOUWEN_SESSION_DENIED')
       checkpoint('created_workspace_membership')
-      if(!Array.isArray(w.sessionIds)||!w.sessionIds.includes(id))throw Error('KOUWEN_SESSION_DENIED')
+      if(!scopeWitness.current()||!Array.isArray(w.sessionIds)||!w.sessionIds.includes(id))throw Error('KOUWEN_SESSION_DENIED')
       checkpoint('created_preset')
       if(created.agentPreset!==PRESET)throw Error('KOUWEN_SESSION_DENIED')
       // Official selectModel also saves a global default. Select through the
       // exact actual live Agent without changing unrelated user preferences.
       checkpoint('agent_resolve')
-      // Verified actual alpha1 public controller receiver (not core AgentRegistry).
+      // Verified public controller receiver (not core AgentRegistry).
       const found=await ctx.sessionController.resolveAgent(id);guard()
       checkpoint('agent_identity')
       if(!found?.agent||found.agent.session.id!==id)throw Error('KOUWEN_SESSION_DENIED')

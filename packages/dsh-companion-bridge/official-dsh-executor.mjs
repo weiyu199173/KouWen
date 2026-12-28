@@ -4,6 +4,7 @@
 // The authenticated original owner must provide a persisted exact D reservation.
 import {createHash} from 'node:crypto'
 import {exact} from './contract.mjs'
+import {workspaceWitness} from './workspace-scope.mjs'
 
 const sha=s=>createHash('sha256').update(s).digest('hex')
 const raw=v=>v?.[Symbol.for('cordis.original')]??v
@@ -153,8 +154,9 @@ export function createOfficialDshExecutor(ctx,owner){
   let closed=false
   const current=scope=>{try{
     if(closed||svc.current()!==true||owner.current(scope)!==true)return false
-    const workspace=svc.workspaces.get(scope.workspaceId)
-    return workspace?.id===scope.workspaceId&&workspace.path===scope.workspacePath&&
+    const scopeWitness=workspaceWitness(svc.workspaces,scope.workspaceId,scope.workspacePath)
+    const workspace=scopeWitness?.workspace
+    return !!scopeWitness&&scopeWitness.current()&&
       !svc.workspaces.archivedSessionIds.includes(scope.sessionId)&&
       (scope.relation==='new'||workspace.sessionIds.includes(scope.sessionId))
   }catch{return false}}
@@ -171,13 +173,13 @@ export function createOfficialDshExecutor(ctx,owner){
     active.set(scope.sessionId,marker)
     const live=()=>active.get(scope.sessionId)===marker&&!marker.signal.aborted&&!signal.aborted&&current(scope)
     let attempted=false
-    let workspace=null
-    const workspaceCurrent=member=>live()&&workspace&&raw(svc.workspaces.get(scope.workspaceId))===raw(workspace)&&
-      workspace.id===scope.workspaceId&&workspace.path===scope.workspacePath&&
+    let workspace=null,scopeWitness=null
+    const workspaceCurrent=member=>live()&&workspace&&scopeWitness?.current()===true&&
       Array.isArray(workspace.sessionIds)&&!svc.workspaces.archivedSessionIds.includes(scope.sessionId)&&
       workspace.sessionIds.includes(scope.sessionId)===member
     try{
-      workspace=svc.workspaces.get(scope.workspaceId)
+      scopeWitness=workspaceWitness(svc.workspaces,scope.workspaceId,scope.workspacePath)
+      workspace=scopeWitness?.workspace
       if(!workspaceCurrent(scope.relation!=='new'))return result('not_admitted')
       // A repeated, withdrawn, or ambiguous request never creates or asks again.
       seen.set(scope.requestId,performance.now()+REPLAY_MS)

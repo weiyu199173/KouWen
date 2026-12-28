@@ -1,4 +1,8 @@
-# 叩问 · 官方 DSH 连接（Linux，0.4.0-alpha.1）
+# 叩问 · 官方 DSH 连接（Linux，0.4.0-rc.1 稳定通道）
+
+当前候选锁定官方稳定通道 rc.1 AppImage（见 [RC.1 适配记录](../../docs/DSH-RC1-COMPAT-20261229.md)）。旧 alpha.1 真机基线保留在独立分支；下文早期预览与 peer 说明为历史，不声明新版本实机已通过。
+
+rc.1 工作区采用 default Environment 的 resources；当前叩问授权仅绑定一个明确目录，校验同一工作区、环境代次与唯一目录，附加目录拒绝、不得缩成第一目录假装原授权。真实 DSH 原生专业能力、独立任务归属及 Stop 边界不变。
 独立 MIT 官方插件预览。原版 DSH 工作台、账号凭据、会话、原官方功能及更新不变；不创建第二 Agent runtime，也不使用任何 owner Cookie。已安装 bridge 无配对即返回，不装 hook、定时器或 socket，旁路 preset 未授权不发模型。仅本人明确同意、原官方 App 已正常完全退出、使用同一已配置官方 profile 的可信原生小球启动器，才启用本次一次性连接。
 
 ## 本地测试和打包
