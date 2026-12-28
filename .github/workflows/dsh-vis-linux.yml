@@ -5,6 +5,7 @@ on:
     paths:
       - engineering/dsh/final-vis.patch
       - engineering/dsh/final-vis-followup.py
+      - engineering/dsh/linux-caption-quit.patch
       - docs/motion/model.js
       - .github/workflows/dsh-vis-linux.yml
   workflow_dispatch:
@@ -21,6 +22,7 @@ jobs:
     env:
       DSH_UPSTREAM: a27af8b2726eccfcbdbffc1c79b5100248bb81bc
       VIS_SHA256: b706c4bdf35b741cc4c1401d419ee723e2796ee18428baa9e34bd9e41500c1a6
+      CAPTION_SHA256: 6c069d9bd744db0f379ce816c2170a283c1b99961b0395c918e37e4bdb67e12f
       DSH_DESKTOP_TARGET_PLATFORM: linux
       DSH_DESKTOP_TARGET_ARCH: x64
     steps:
@@ -101,6 +103,24 @@ jobs:
           git -c user.name='KouWen engineering CI' -c user.email='engineering@example.invalid' commit -m 'Refine Horizon hero and select bundled official voice in fresh profile'
           echo "DSH_VIS_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           sha256sum "$GITHUB_WORKSPACE/kouwen/engineering/dsh/final-vis-followup.py"
+      - name: Apply independent Linux caption quit lifecycle fix
+        working-directory: dsh
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain)"
+          patch="$GITHUB_WORKSPACE/kouwen/engineering/dsh/linux-caption-quit.patch"
+          printf '%s  %s\n' "$CAPTION_SHA256" "$patch" | sha256sum -c -
+          git apply --check --index "$patch"
+          git apply --index "$patch"
+          python3 - <<'PY'
+          import subprocess
+          actual = set(subprocess.check_output(['git','diff','--cached','--name-only'],text=True).splitlines())
+          assert actual == {'apps/desktop/src/main.ts', 'apps/desktop/tests/main-startup.spec.ts'}, actual
+          PY
+          git diff --cached --check
+          git -c user.name='KouWen engineering CI' -c user.email='engineering@example.invalid' commit -m 'Route Linux titlebar close through the existing native quit lifecycle'
+          echo "DSH_VIS_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       - name: Prepare official Linux compiler and image-check tools
         run: |
           sudo apt-get update
@@ -127,7 +147,7 @@ jobs:
         working-directory: dsh
         run: |
           /usr/bin/python3 docs/kouwen-vis/check_assets.py
-          pnpm exec vitest run --maxWorkers=2 packages/client/ui-brand-official/tests/browser-plugin.client.spec.tsx apps/web/tests/app-icons.spec.ts apps/desktop/tests/tray-icon.spec.ts packages/client/ui-theme/tests/ packages/client/ui-conversation/tests/skeleton.client.spec.tsx scripts/optional-bundles.spec.ts
+          pnpm exec vitest run --maxWorkers=2 packages/client/ui-brand-official/tests/browser-plugin.client.spec.tsx apps/web/tests/app-icons.spec.ts apps/desktop/tests/tray-icon.spec.ts apps/desktop/tests/main-startup.spec.ts packages/client/ui-theme/tests/ packages/client/ui-conversation/tests/skeleton.client.spec.tsx scripts/optional-bundles.spec.ts
       - name: Official local unsigned AppImage preflight
         working-directory: dsh
         run: pnpm run package:desktop:linux:x64:local --check
@@ -149,7 +169,7 @@ jobs:
           cd "$dest"
           sha256sum -- *.AppImage > SHA256SUMS
           sha512sum -- *.AppImage > SHA512SUMS
-          printf 'upstream=%s\nvis_patch_sha256=%s\nlocal_candidate_commit=%s\nproduct=0.4.0-rc.1\nmode=unsigned-local-engineering\n' "$DSH_UPSTREAM" "$VIS_SHA256" "$DSH_VIS_COMMIT" > BUILD-SOURCE.txt
+          printf 'upstream=%s\nvis_patch_sha256=%s\ncaption_patch_sha256=%s\nlocal_candidate_commit=%s\nproduct=0.4.0-rc.1\nmode=unsigned-local-engineering\n' "$DSH_UPSTREAM" "$VIS_SHA256" "$CAPTION_SHA256" "$DSH_VIS_COMMIT" > BUILD-SOURCE.txt
       - name: Upload unsigned engineering artifact (no release)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
