@@ -140,6 +140,8 @@ class _Turn:
     request_sent:bool=False
     accepted:bool=False
     deferred:bool=False
+    provider_started:bool=False
+    provider_admitted:bool=False
     queued:bool=False
     expiry:asyncio.TimerHandle | None=None
 
@@ -188,6 +190,7 @@ class HostFirstIngress:
         # FIFO; no queued input may reserve or send a model request early.
         self._turns={}
         self._active_turn=None
+        self._provider_relay=None
         self._closed=False
 
     def selected(self):
@@ -350,8 +353,18 @@ class HostFirstIngress:
                 t.expiry=self.loop.call_later(left,self._expire_queued,t)
             self._advance_locked()
 
+    def bind_official_first_provider(self,access):
+        # Trusted actual paired launcher only. Never a renderer/IPC choice.
+        from .official_first_provider_relay import OfficialFirstProviderRelay
+        with self.host.lock:
+            if self._closed or self._turns or self._provider_relay is not None:return False
+            self._provider_relay=OfficialFirstProviderRelay(self,access)
+            return True
+
     def on_native_event(self,generation,event):
         """Trusted NativePipeOwner on_event; return False for all old events."""
+        if type(event) is dict and event.get("type")=="first_provider":
+            return True if self._provider_relay is None else self._provider_relay.on_event(generation,event)
         if type(event) is not dict or event.get("type")!="first_decision":return False
         if generation!=self.generation or set(event)!={"type","data"} or not valid_reply_wire(event["data"]):
             return True
@@ -512,6 +525,7 @@ class HostFirstIngress:
                         self._advance_locked()
 
     async def close(self):
+        if self._provider_relay is not None:self._provider_relay.close()
         with self.host.lock:
             self._closed=True
             self._last_audio=None

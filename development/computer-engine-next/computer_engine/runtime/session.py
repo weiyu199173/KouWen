@@ -14,7 +14,16 @@ class ComputerSession(TargetedStopMixin,Session):
         super().__init__(*args,**kwargs)
         self._first_ipc=None
         self._first_ipc_sender=None
+        self._first_provider_relay=None
         self.voice_input=VoiceRuntime(self,clean_transcript=clean_transcript,is_stop=is_stop,cut_off_open=cut_off_open)
+    def bind_first_provider_relay(self,relay):
+        from .keyless_first_provider import BrainFirstProviderRelay
+        if (self.owner is not True or self._first_provider_relay is not None
+                or type(relay) is not BrainFirstProviderRelay or relay.session is not self):
+            return False
+        self._first_provider_relay=relay
+        return True
+
     def bind_first_ipc(self,lane,*,native_wire=False):
         """Trusted owner bootstrap only; never an IPC/renderer action."""
         from .first_decision_ipc import FirstOwnerIPC
@@ -45,6 +54,8 @@ class ComputerSession(TargetedStopMixin,Session):
     async def close(self):
         from .native_handoff_wire import stop_handoffs
         stop_handoffs(self)
+        relay,self._first_provider_relay=self._first_provider_relay,None
+        if relay is not None:relay.retire()
         lane,self._first_ipc=self._first_ipc,None
         if lane is None:
             return await super().close()
@@ -59,6 +70,14 @@ class ComputerSession(TargetedStopMixin,Session):
     async def receive(self,msg):
         if isinstance(msg,bytes):return await super().receive(msg)
         event=json.loads(msg);kind=event['type']
+        from .keyless_provider_wire import EVENT as PROVIDER_EVENT,valid_from_host
+        if kind==PROVIDER_EVENT:
+            from .first_decision_ipc import strict_pairs
+            if self.owner is not True or self._first_provider_relay is None or len(msg.encode("utf-8"))>131072:
+                raise ValueError("actual paired first provider owner required")
+            event=json.loads(msg,object_pairs_hook=strict_pairs)
+            if not valid_from_host(event.get("data")):raise ValueError("invalid paired first provider event")
+            return self._first_provider_relay.receive(event["data"])
         from .native_handoff_wire import KIND,native_channel,native_required,stop_handoffs
         if kind==KIND:
             lane=native_channel(self)

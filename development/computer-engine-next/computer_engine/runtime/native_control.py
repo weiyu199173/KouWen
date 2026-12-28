@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio,json,logging
 MAX_CONTROL=1024*1024
 _MODES=frozenset(('dry-run','guide','background','drive'))
-_EVENTS=frozenset(('consent_request','confirmation_request','ready','frame','guide_target','notice','task','say','label','result','error','stopped','first_decision'))
+_EVENTS=frozenset(('consent_request','confirmation_request','ready','frame','guide_target','notice','task','say','label','result','error','stopped','first_decision','first_provider'))
 def _utterance(value):
     if not isinstance(value,str) or not value or len(value)>128:raise ValueError('invalid utterance id')
     return value
@@ -17,6 +17,10 @@ def input_control(kind,data):
         from .first_decision_ipc import valid_request_wire
         if not valid_request_wire(data):raise ValueError('invalid first decision control')
         event={'type':'first_decision','request':data}
+    elif kind=='kouwen.first.provider.v1':
+        from .keyless_provider_wire import valid_from_host
+        if not valid_from_host(data):raise ValueError('invalid paired first provider control')
+        event={'type':'first_provider','data':data}
     elif kind=='kouwen.capture.hint':
         if (set(data)!={'generation','ordinal','active'} or
                 any(type(data[k]) is not int or not 0<data[k]<2**64 for k in ('generation','ordinal'))
@@ -109,6 +113,13 @@ class NativePipeOwner:
                     event=json.loads(raw,object_pairs_hook=strict_pairs)
                     if set(event)!={'type','data'} or not valid_reply_wire(event['data']):
                         raise ValueError('invalid first decision owner receipt')
+                    if not self.ready or self.stopping:return None
+                if kind=='first_provider':
+                    from .first_decision_ipc import strict_pairs
+                    from .keyless_provider_wire import valid_from_brain
+                    event=json.loads(raw,object_pairs_hook=strict_pairs)
+                    if set(event)!={'type','data'} or not valid_from_brain(event['data']):
+                        raise ValueError('invalid paired first provider request')
                     if not self.ready or self.stopping:return None
                 if kind=='ready':
                     if self.stopping:return None # older ready must not reopen after user stop

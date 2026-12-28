@@ -1,7 +1,7 @@
 //! Private inherited App pipe. Only typed owner UI events, not a second brain transport.
 use serde::{Deserialize,Serialize};
 use serde_json::Value;
-use crate::protocol::{FirstRequest,FirstReply};
+use crate::protocol::{FirstRequest,FirstReply,FirstProviderFromBrain,FirstProviderToBrain};
 use std::{io::{self,BufRead,Read,Write},sync::{Arc,atomic::{AtomicBool,Ordering},mpsc::{self,Receiver}}};
 pub const MAX_CONTROL:usize=1024*1024;
 #[derive(Debug,Deserialize)]
@@ -10,7 +10,7 @@ pub enum UiInput{
  Text{text:String}, SpeechStart{id:String}, SpeechEnd{id:String},
  Transcript{id:String,revision:u64,text:String,#[serde(rename="final")]final_:bool,correction_of:Option<String>},
  Cancel{id:Option<String>,scope:CancelScope}, Confirmation{id:String,approved:bool},
- FirstDecision{request:FirstRequest}, CaptureHint{generation:u64,ordinal:u64,active:bool},
+ FirstDecision{request:FirstRequest}, FirstProvider{data:FirstProviderToBrain}, CaptureHint{generation:u64,ordinal:u64,active:bool},
  ClearDrawings, DismissDrawing{id:String}, PauseDrawings{paused:bool}, ScrollDrawing{id:String,delta:i32},
 }
 /// One local scheduler hint for the already-authorized native screen stream.
@@ -31,7 +31,7 @@ impl CaptureBurst{
 #[derive(Debug,Deserialize)]#[serde(rename_all="snake_case")]
 pub enum CancelScope{Speech,Playback,Task}
 #[derive(Debug,Serialize)]#[serde(tag="type",rename_all="snake_case")]
-pub enum UiEvent{ConsentRequest{id:u64,question:String},ConfirmationRequest{id:String,summary:String,countdown_s:f64},Ready{session:String},Frame{sent:bool,#[serde(skip_serializing_if="Option::is_none")]frame_seq:Option<u32>},GuideTarget{x:f64,y:f64,frame_seq:u32,label:Option<String>},Notice{message:String},Task{data:Value},Say{text:String},Label{label:String},Result{data:Value},FirstDecision{data:FirstReply},Error{message:String},Stopped}
+pub enum UiEvent{ConsentRequest{id:u64,question:String},ConfirmationRequest{id:String,summary:String,countdown_s:f64},Ready{session:String},Frame{sent:bool,#[serde(skip_serializing_if="Option::is_none")]frame_seq:Option<u32>},GuideTarget{x:f64,y:f64,frame_seq:u32,label:Option<String>},Notice{message:String},Task{data:Value},Say{text:String},Label{label:String},Result{data:Value},FirstDecision{data:FirstReply},FirstProvider{data:FirstProviderFromBrain},Error{message:String},Stopped}
 #[derive(Debug,Deserialize)]#[serde(deny_unknown_fields)]
 pub struct Start{pub brain_url:String,pub mode:String,pub display:Option<u32>,pub private:Option<String>,pub drive_selected:bool}
 #[derive(Debug,Deserialize)]#[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
@@ -44,6 +44,9 @@ pub fn read_control<R:BufRead>(reader:&mut R)->io::Result<Option<Control>>{
  if let Control::Input{event:UiInput::FirstDecision{request}}=&control{
   if !request.valid(){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid first owner control"))}
  }
+ if let Control::Input{event:UiInput::FirstProvider{data}}=&control{
+  if !data.valid(){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid paired first provider control"))}
+ }
  if let Control::Input{event:UiInput::CaptureHint{generation,ordinal,..}}=&control{
   if *generation==0||*ordinal==0{return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid capture hint"))}
  }
@@ -51,6 +54,7 @@ pub fn read_control<R:BufRead>(reader:&mut R)->io::Result<Option<Control>>{
 }
 pub fn write_event<W:Write>(writer:&mut W,event:&UiEvent)->io::Result<()>{
  if let UiEvent::FirstDecision{data}=event{if !data.valid(){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid first owner receipt"))}}
+ if let UiEvent::FirstProvider{data}=event{if !data.valid(){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid paired first provider request"))}}
  let raw=serde_json::to_vec(event).map_err(io::Error::other)?;
  if raw.len()>MAX_CONTROL{return Err(io::Error::new(io::ErrorKind::InvalidData,"native event too large"))}
  writer.write_all(&raw)?;writer.write_all(b"\n")?;writer.flush()

@@ -1,6 +1,6 @@
 //! Persistent native Linux client using the original Client and Portal.
 use std::{time::{Duration,Instant},sync::{Arc,atomic::{AtomicBool,Ordering}}};
-use freefall_client_core::{Client,ClientConfig,consent::Gate,disclosure,privacy::{CaptureScope,private_display},protocol::{BrainEvent,Mode,CommandResult,FirstRequest},session::{NativeEffects,SpeechEvent,GuideTarget},transport::{Transport,WsTransport}};
+use freefall_client_core::{Client,ClientConfig,consent::Gate,disclosure,privacy::{CaptureScope,private_display},protocol::{BrainEvent,Mode,CommandResult,FirstRequest,FirstProviderToBrain},session::{NativeEffects,SpeechEvent,GuideTarget},transport::{Transport,WsTransport}};
 use serde_json::Value;
 use crate::{Real,CLIENT_NAME,real_backends,require_monitor,user_monitor,with_cause};
 const TICK:Duration=Duration::from_millis(50);
@@ -92,6 +92,10 @@ impl<T:Transport> LinuxOwner<T>{
  pub fn first_decision(&mut self,request:&FirstRequest)->Result<(),String>{
   self.client.poll_user()?;if self.client.stopped(){return Err("owner stopped".into())}
   self.client.send_kouwen_first(request)
+ }
+ pub fn first_provider(&mut self,data:&FirstProviderToBrain)->Result<(),String>{
+  self.client.poll_user()?;if self.client.stopped(){return Err("owner stopped".into())}
+  self.client.send_kouwen_first_provider(data)
  }
  pub fn tick(&mut self)->Result<Update,String>{let r=self.tick_inner();if r.is_err(){let _=self.client.stop_owner();}r}
  fn tick_inner(&mut self)->Result<Update,String>{

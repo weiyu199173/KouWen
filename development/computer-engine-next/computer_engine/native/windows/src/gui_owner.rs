@@ -40,6 +40,7 @@ impl<T:Transport> GuiOwner<T>{
   match event{
    UiInput::Text{text}=>if text.trim().is_empty(){Err("empty request".into())}else{self.client.send_text(&text)},
    UiInput::FirstDecision{request}=>self.client.send_kouwen_first(&request),
+   UiInput::FirstProvider{data}=>self.client.send_kouwen_first_provider(&data),
    UiInput::CaptureHint{generation,ordinal,active}=>{
     self.client.poll_user()?;if self.client.stopped(){return Err("owner stopped".into())}
     let now=Instant::now();
@@ -77,6 +78,7 @@ impl<T:Transport> GuiOwner<T>{
   match event{
    Some(BrainEvent::TaskUpdated(t))=>emit(UiEvent::Task{data:json!(t)}),
    Some(BrainEvent::FirstDecision(data))=>emit(UiEvent::FirstDecision{data}),
+   Some(BrainEvent::FirstProvider(data))=>emit(UiEvent::FirstProvider{data}),
    Some(BrainEvent::ConfirmRequest(r)) if self.client.has_gui_confirmation(&r.confirm_id)=>emit(UiEvent::ConfirmationRequest{id:r.confirm_id,summary:r.summary,countdown_s:r.countdown_s}),
    Some(BrainEvent::Say(s))=>emit(UiEvent::Say{text:s.text}),
    Some(BrainEvent::Label(l))=>emit(UiEvent::Label{label:l.label}),

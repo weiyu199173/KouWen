@@ -76,13 +76,18 @@ pub struct Client<T: Transport> {
     s=once(s,'        self.send_results()?;\n        Ok(d)\n    }','        self.send_results()\n    }')
     return s
 def patch_first_protocol_text(s):
-    s=once(s,'pub mod brain;','pub mod brain;\npub mod first_wire;\npub use first_wire::{FirstRequest,FirstReply};')
-    s=once(s,'    TaskUpdated(TaskUpdated),\n    Other(String),','    TaskUpdated(TaskUpdated),\n    FirstDecision(FirstReply),\n    Other(String),')
+    s=once(s,'pub mod brain;','pub mod brain;\npub mod first_wire;\npub use first_wire::{FirstRequest,FirstReply,FirstProviderFromBrain,FirstProviderToBrain};')
+    s=once(s,'    TaskUpdated(TaskUpdated),\n    Other(String),','    TaskUpdated(TaskUpdated),\n    FirstDecision(FirstReply),\n    FirstProvider(FirstProviderFromBrain),\n    Other(String),')
     s=once(s,'            ev::TASK_UPDATED => BrainEvent::TaskUpdated(data(&env)?),','''            ev::TASK_UPDATED => BrainEvent::TaskUpdated(data(&env)?),
             first_wire::KIND => {
                 let reply: FirstReply = data(&env)?;
                 if !reply.valid() { return Err("invalid first-decision receipt".into()); }
                 BrainEvent::FirstDecision(reply)
+            },
+            first_wire::PROVIDER_KIND => {
+                let reply: FirstProviderFromBrain = data(&env)?;
+                if !reply.valid() { return Err("invalid paired first provider request".into()); }
+                BrainEvent::FirstProvider(reply)
             },''')
     return s
 
@@ -97,8 +102,15 @@ def patch_first_session(s):
             return Err("first owner session unavailable".into());
         }
         self.send(crate::protocol::first_wire::KIND, event)
+    }
+    pub fn send_kouwen_first_provider(&mut self, event: &crate::protocol::FirstProviderToBrain) -> Result<(), String> {
+        self.poll_user()?;
+        if !self.owner_verified || self.session.is_none() || self.stopped || !event.valid() {
+            return Err("paired first provider owner unavailable".into());
+        }
+        self.send(crate::protocol::first_wire::PROVIDER_KIND, event)
     }''')
-    s=once(s,'            BrainEvent::TaskUpdated(_) | BrainEvent::Other(_) => {}','''            BrainEvent::FirstDecision(_) => {
+    s=once(s,'            BrainEvent::TaskUpdated(_) | BrainEvent::Other(_) => {}','''            BrainEvent::FirstDecision(_) | BrainEvent::FirstProvider(_) => {
                 if !self.owner_verified || self.stopped {
                     return Err("first owner receipt unavailable".into());
                 }
@@ -195,6 +207,31 @@ fn first_wire_uses_same_verified_owner_without_input(){
  assert!(matches!(c.pump(T).unwrap(),Some(freefall_client_core::protocol::BrainEvent::FirstDecision(_))));
  assert!(h.posted.borrow().is_empty());
  c.stop_owner().unwrap();assert!(c.send_kouwen_first(&request).is_err());brain.join().unwrap();
+}
+#[test]
+fn paired_first_provider_uses_same_verified_owner_without_input(){
+ let(a,mut b)=mem_pair();let(backends,h)=fakes::backends(None);
+ let mut cfg=ClientConfig::new("freefall-test/kouwen");cfg.owner_token=Some(TOKEN.into());
+ let mut c=Client::new(cfg,a,backends);
+ let data:freefall_client_core::protocol::FirstProviderToBrain=serde_json::from_value(json!({
+  "v":1,"op":"delta","request_id":"a".repeat(32),"nonce":"b".repeat(64),"header_hash":"c".repeat(64),
+  "seq":1,"text":"fixture"
+ })).unwrap();
+ assert!(c.send_kouwen_first_provider(&data).is_err());
+ let brain=thread::spawn(move||{
+  let create=recv(&mut b);let nonce=create["data"]["owner_nonce"].as_str().unwrap();
+  reply(&mut b,"session.created",json!({"session":"s_1","brain":"fixture","owner_proof":owner::proof(TOKEN,Role::Brain,nonce)}));
+  let event=recv(&mut b);assert_eq!(event["type"],"kouwen.first.provider.v1");assert_eq!(event["session"],"s_1");
+  assert_eq!(event["data"]["op"],"delta");
+  reply(&mut b,"kouwen.first.provider.v1",json!({"v":1,"op":"request","request_id":"a".repeat(32),
+     "nonce":"b".repeat(64),"header_hash":"c".repeat(64),"configuration":"d".repeat(64),
+     "max_tokens":512,"system":"fixture","text":"fixture"}));
+  assert_eq!(recv(&mut b)["type"],"computer.input.nack");
+ });
+ c.start(T).unwrap();c.send_kouwen_first_provider(&data).unwrap();
+ assert!(matches!(c.pump(T).unwrap(),Some(freefall_client_core::protocol::BrainEvent::FirstProvider(_))));
+ assert!(h.posted.borrow().is_empty());c.stop_owner().unwrap();
+ assert!(c.send_kouwen_first_provider(&data).is_err());brain.join().unwrap();
 }
 '''
 if __name__=='__main__':patch_core(sys.argv[1])

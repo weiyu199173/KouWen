@@ -166,3 +166,54 @@ mod tests{
         assert!(!serde_json::from_value::<FirstReply>(bad).unwrap().valid());
     }
 }
+
+// Separate typed no-frame provider relay. Never parsed as a route receipt
+// or native computer command. Same authenticated owner WebSocket.
+pub const PROVIDER_KIND:&str="kouwen.first.provider.v1";
+#[derive(Debug,Clone,PartialEq,Serialize,Deserialize)]
+#[serde(tag="op",rename_all="snake_case",deny_unknown_fields)]
+pub enum FirstProviderFromBrain{
+ Request{v:u8,request_id:String,nonce:String,header_hash:String,configuration:String,max_tokens:u32,system:String,text:String},
+ Withdraw{v:u8,request_id:String,nonce:String,header_hash:String},
+}
+impl FirstProviderFromBrain{
+ pub fn valid(&self)->bool{
+  let ok=match self{
+   Self::Request{v,request_id,nonce,header_hash,configuration,max_tokens,system,text}=>common(*v,request_id,nonce,header_hash)&&hex(configuration,64,64)&&*max_tokens>=1&&*max_tokens<=16384&&!system.is_empty()&&bounded(system,32768)&&!text.is_empty()&&bounded(text,16384),
+   Self::Withdraw{v,request_id,nonce,header_hash}=>common(*v,request_id,nonce,header_hash)
+  };ok&&wire_size(self)
+ }
+}
+#[derive(Debug,Clone,PartialEq,Serialize,Deserialize)]
+#[serde(tag="op",rename_all="snake_case",deny_unknown_fields)]
+pub enum FirstProviderToBrain{
+ Delta{v:u8,request_id:String,nonce:String,header_hash:String,seq:u32,text:String},
+ Terminal{v:u8,request_id:String,nonce:String,header_hash:String,seq:u32,reason:String},
+ Error{v:u8,request_id:String,nonce:String,header_hash:String,seq:u32,status:String},
+}
+impl FirstProviderToBrain{
+ pub fn valid(&self)->bool{
+  let ok=match self{
+   Self::Delta{v,request_id,nonce,header_hash,seq,text}=>common(*v,request_id,nonce,header_hash)&&*seq>=1&&*seq<=16385&&!text.is_empty()&&bounded(text,16384),
+   Self::Terminal{v,request_id,nonce,header_hash,seq,reason}=>common(*v,request_id,nonce,header_hash)&&*seq>=1&&*seq<=16385&&reason=="stop",
+   Self::Error{v,request_id,nonce,header_hash,seq,status}=>common(*v,request_id,nonce,header_hash)&&*seq>=1&&*seq<=16385&&matches!(status.as_str(),"unknown"|"not_admitted"),
+  };ok&&wire_size(self)
+ }
+}
+#[cfg(test)]
+mod provider_relay_tests{
+ use super::*;
+ use serde_json::json;
+ #[test]fn no_key_media_or_fake_terminal(){
+  let raw=json!({"op":"request","v":1,"request_id":"a".repeat(24),"nonce":"b".repeat(64),
+   "header_hash":"c".repeat(64),"configuration":"d".repeat(64),"max_tokens":1024,"system":"fixture","text":"fixture"});
+  assert!(serde_json::from_value::<FirstProviderFromBrain>(raw.clone()).unwrap().valid());
+  let mut bad=raw;bad["api_key"]=json!("fixture");
+  assert!(serde_json::from_value::<FirstProviderFromBrain>(bad).is_err());
+  let terminal=json!({"op":"terminal","v":1,"request_id":"a".repeat(24),"nonce":"b".repeat(64),
+   "header_hash":"c".repeat(64),"seq":2,"reason":"stop"});
+  assert!(serde_json::from_value::<FirstProviderToBrain>(terminal.clone()).unwrap().valid());
+  let mut bad=terminal;bad["reason"]=json!("unknown");
+  assert!(!serde_json::from_value::<FirstProviderToBrain>(bad).unwrap().valid());
+ }
+}

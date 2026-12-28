@@ -286,6 +286,17 @@ class FirstOwnerIPC:
         except Exception:
             return False
 
+    def keyless_provider_ticket(self,provider,request_id):
+        # Only the sole exact already consumed current model attempt may
+        # ask the original authenticated provider relay. No new reservation.
+        e=self._active.get(request_id)
+        if (e is None or e.state!="running" or not e.consumed or not self._live(e)
+                or e.binding is None or e.reservation.provider is not provider
+                or e.header["want_frame"] is not False or e.binding.frame_identity is not None
+                or e.reserved["frame_hash"] is not None):
+            return None
+        return dict(e.header),dict(e.reserved)
+
     def _retire(self,e,transfer=False):
         rid=e.header["request_id"]
         if self._active.get(rid) is not e:return False

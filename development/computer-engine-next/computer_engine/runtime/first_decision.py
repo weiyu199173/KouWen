@@ -30,6 +30,13 @@ CONTEXT_BYTES = 4096
 AUTHORITY_POLL = 0.025
 
 
+def no_frame_first_prompt():
+    # Same original no-frame prompt. The transport verifies it without a
+    # second first decision or any visual action grammar.
+    return ROUTE_CONTRACT + ("\n本次没有获准屏幕；A 同次直答/澄清，D 只委托真实外部工作，"
+                             "电脑操作请求需要澄清授权，不准猜测或改为 D 执行电脑。")
+
+
 def _session_space(session, provider, cap):
     from .session import ComputerSession
     if (not isinstance(session, ComputerSession) or session.owner is not True
@@ -243,6 +250,7 @@ class FirstDecisionAttempt:
             text_only + "A 同次直答/澄清，D 只委托真实外部工作，"
             "电脑操作请求需要澄清授权，不准猜测或改为 D 执行电脑。"
         )
+        if f is None:self._prompt=no_frame_first_prompt()
         self._reserve, self._authority, self._owner = reserve_once, authority, owner_current
         self._now, self._stop, self._cap = now_ns, stop, max_tokens
         self._context, self._lease = minimal_context, frame_lease

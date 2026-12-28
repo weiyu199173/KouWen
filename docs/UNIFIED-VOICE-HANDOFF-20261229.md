@@ -563,3 +563,9 @@ Freefall pinned 9c899c04 和原 Linux prepare_owner_stage 实际 materialize：
 - 可信 local detail 仅在当前 latest full frame 上 arm 一个 ROI，下次原正常抓取从已经过原隐私遮罩的真实 RGB crop（不放大低清 JPEG），cap1920 / Q85 / 面积及字节硬上限；主帧尺寸/seq unchanged，不把 ROI 当全屏点击坐标或偷偷给模型多传图。默认零额外 ROI/编码；实际 Stop、异常、scope变化或 stale frame 退休并禁止再次取用；root 增 capture 后 take 前的 scope/privacy 双核。
 - DeepSeek 官方公开 [图像接口](https://api-docs.deepseek.com/zh-cn/guides/vision/) 与 [Anthropic Messages 兼容协议](https://api-docs.deepseek.com/guides/anthropic_api/) 确认 Flash 可以在同次模型请求中直接 base64 JPEG；目前公开锁版 SDK rc.4 Files-first 是障碍，不把 API 文档当作原实际配置已验证。局部 detail 尚无获准实际模型消费者，待合法 inline provider/Host 绑定；Wayland Portal 原密码管理器枚举限制仍存在。
 - 实际 prepared Rust core native same-source detail 4/4（含新增 capture→take 过渡 scope 变化），freefall-linux 默认 feature lib119/119（新增真实 mask/crop/JPEG像素测试和原 owner burst）。非真实设备性能、非外部服务，仍需实测。
+
+### 第三十一窄片：原 Brain 与原 Host 配对官方服务的 no-Session text relay
+
+- 原 FirstDecisionAttempt/DecisionTurn 仍是唯一首决策解析/claim；同原 authenticated Brain/native App pipe 新方向严格 typed provider 流（request/delta/terminal/withdraw，不含 key/raw命令/图像）。Host 原 active-turn authority 核对原 prompt、context/hash、scope/recipient config、唯一消费；通过已有 OfficialOwnerAccess 的 verified pair relay 实际软件 SSE 正常结束证据，不伪造 HTTP timing 或额外 Brain。first/D 精确 op 撤回，避免同 ID 误关闭其他已接纳任务。
+- 该公开 rc.4 relay **只能文字**，有帧严拒绝；不是统一图文正式路线，也没有真实 startup capability/authority 注入默认启用。官方公开 Flash 两协议本身可 direct inline；当前 SDK Files-first 无公开 per-call 禁止开关，另行明确的原 direct provider 配置可能是合适零 Files 路径（必须显式授权 scope/recipient 与实际配置，绝不读/复制 DSH 凭据或静默换路）。
+- root 最新 exact prepared Python132/132，原 Host/native/pair软件综合34项（33通过、真实AF_UNIX环境权限1跳过）；Rust 原 owner speech/first6/6、协议4/4、Linux默认lib119/119；Windows owner-gui cross-check通过。原实际外部模型、屏幕及授权本机未验，须明确区分软件候选与生产接通。

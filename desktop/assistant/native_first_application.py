@@ -82,7 +82,7 @@ class NativeFirstApplication:
 
     def __init__(self,host,gateway,*,pipe,loop,owner_generation,clock_ref,ttl_ns,
         capability,capability_current,os_permission,authorize_owner,claimed_c_current,
-        retire_input,stop_c,close_owner,dsh_describe=None,dsh_dispatch=None,
+        retire_input,stop_c,close_owner,dsh_describe=None,dsh_dispatch=None,first_provider_access=None,
         now_ns=None):
         if (type(gateway) is not OfficialDesktopLink or gateway.is_loopback_fixture
                 or gateway.listening_native is not True or host.dsh is not gateway
@@ -107,6 +107,8 @@ class NativeFirstApplication:
            report=self.report,dsh_executor=None if self.dsh is None else self.dsh.adapter(),now_ns=now_ns)
         # Keep the original native process/owner's event callback. No
         # second pipe poller or competing native owner.
+        if first_provider_access is not None and not self.ingress.bind_official_first_provider(first_provider_access):
+            raise ValueError("actual paired first provider relay unavailable")
         self._previous_event=pipe.on_event
         def event(receipt):
             if not self.ingress.on_native_event(self.generation,receipt):self._previous_event(receipt)
@@ -117,7 +119,8 @@ class NativeFirstApplication:
         try:
             c=self._capability()
             if (type(c) is not NativeFirstCapability or c.owner_generation!=self.generation
-                    or self._cap_current(c) is not True or c.screen!="none" and not c.inline_image):
+                    or self._cap_current(c) is not True or c.screen!="none" and not c.inline_image
+                    or c.provider_name=="dsh-official:deepseek-flash" and self.ingress._provider_relay is None):
                 return None
             return c
         except Exception:return None

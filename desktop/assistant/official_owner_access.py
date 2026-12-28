@@ -112,11 +112,11 @@ class OfficialOwnerAccess:
                 or link.voice_preview or link.is_loopback_fixture or not _kept_dir(link.root)):
             raise ValueError("Exact paired native official link required")
         self.link=link;self._lane=threading.Lock();self._state_lock=threading.Lock();self._state=None
-    def retire(self,request_id):
+    def retire(self,request_id,*,op):
         """Close only this transaction's bridge peer, never ASR or another D."""
         with self._state_lock:
             s=self._state
-            if s is None or s["request"]!=request_id:return False
+            if s is None or s["request"]!=request_id or s["op"]!=op:return False
             s["stop"].set();listener,peer=s["listener"],s["peer"]
         _close(listener);_close(peer)
         return True
@@ -126,7 +126,7 @@ class OfficialOwnerAccess:
                 or type(payload) is not dict or not self._lane.acquire(blocking=False)):
             raise RuntimeError("Native owner busy or unbound")
         stop=threading.Event() if stop is None else stop
-        state=dict(request=request_id,stop=stop,listener=None,peer=None)
+        state=dict(request=request_id,op=op,stop=stop,listener=None,peer=None)
         with self._state_lock:self._state=state
         listener=peer=None;socket_id=grant_id=temp_id=None
         path=link.root/"bridge.sock";grant_path=link.root/"grant.json";temp=link.root/"grant.tmp"
@@ -275,4 +275,4 @@ class OfficialOwnerAccess:
                 return dict(status="unknown" if invoked else "not_admitted",session_ref=candidate if invoked else None,proof=None)
         try:return await asyncio.to_thread(run)
         except asyncio.CancelledError:
-            stop.set();self.retire(request);raise
+            stop.set();self.retire(request,op="d");raise
