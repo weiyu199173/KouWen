@@ -27,8 +27,18 @@ class Test(unittest.IsolatedAsyncioTestCase):
     def inputs(self):
         py=Path(sys.executable);native=py.resolve()
         with native.open('rb') as f:sha=hashlib.file_digest(f,'sha256').hexdigest()
+        home=Path.cwd()
+        desktop_env={'PATH':'/usr/bin','DISPLAY':':fixture','DSH_API_KEY':'omit'}
+        if sys.platform=='win32':
+            import tempfile
+            temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup)
+            profile=Path(temp.name)/'synthetic-profile';profile.mkdir()
+            home=Path(temp.name)/'isolated-brain';home.mkdir()
+            desktop_env['USERPROFILE']=str(profile)
+            desktop_env['PATH']=os.environ.get('PATH','')
+            if 'SYSTEMROOT' in os.environ:desktop_env['SYSTEMROOT']=os.environ['SYSTEMROOT']
         return dict(python=py,python_sha256=sha,native=native,native_sha256=sha,
-            runtime_home=Path.cwd(),desktop_env={'PATH':'/usr/bin','DISPLAY':':fixture','DSH_API_KEY':'omit'},
+            runtime_home=home,desktop_env=desktop_env,
             provider='fake:fixture',decider='local',provider_env={'FIXTURE_API_KEY':'fake'},
             port=28765,mode='guide')
     async def test_actual_children_share_token_and_close_owned_only(self):

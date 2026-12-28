@@ -12,7 +12,7 @@ on:
   # This exact development workflow-change trigger is Windows-only for the
   # current hosted recheck; manual dispatch can select every platform.
   push:
-    branches: [dev/computer-engine-rewrite-20261228]
+    branches: [dev/computer-engine-rewrite-20261228, dev/stage9-windows-hosted-review]
     paths: [".github/workflows/computer-engine-ci.yml"]
 permissions:
   contents: read
@@ -100,7 +100,8 @@ jobs:
           cargo +"$RUST_TOOLCHAIN" test --locked --target x86_64-pc-windows-msvc --manifest-path "$stage/upstream/freefall/clients/Cargo.toml" -p freefall-client-core --test kouwen_owner_speech
           cargo +"$RUST_TOOLCHAIN" test --locked --target x86_64-pc-windows-msvc --manifest-path "$stage/upstream/freefall/clients/Cargo.toml" -p freefall-client-core --lib app_wire
           cargo +"$RUST_TOOLCHAIN" test --locked --target x86_64-pc-windows-msvc --manifest-path "$stage/computer_engine/native/windows/Cargo.toml" --features owner-gui --lib
-          cargo +"$RUST_TOOLCHAIN" build --locked --target x86_64-pc-windows-msvc --manifest-path "$stage/computer_engine/native/windows/Cargo.toml" --features owner-gui
+          cargo +"$RUST_TOOLCHAIN" build --locked --target x86_64-pc-windows-msvc --manifest-path "$stage/computer_engine/native/windows/Cargo.toml" --features owner-gui --lib --bin kouwen-native-owner-windows
+          python -m computer_engine.ci.windows_owner_entry "$stage/computer_engine/native/windows/target/x86_64-pc-windows-msvc/debug/kouwen-native-owner-windows.exe"
       - name: macOS original Swift native build and software-only suites
         if: runner.os == 'macOS'
         run: |
