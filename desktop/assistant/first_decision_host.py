@@ -937,7 +937,8 @@ class HostFirstProjection:
                 from computer_engine.runtime.multi_target_wire import VerifiedTargetReceipt
                 if (type(value) is not VerifiedTargetReceipt or value.request_binding is not ticket.binding
                         or value.execution is None or value.route not in ("C","D")):return
-                item.update(taskId=value.execution.task_id,revision=value.execution.revision,route=value.route)
+                item.update(taskId=value.execution.task_id,revision=value.execution.revision,route=value.route,
+                            status="dsh_admitted" if value.route=="D" else "computer_admitted")
             elif status=="answer_delta":
                 candidate=item["text"]+value
                 text_hash(candidate)

@@ -789,3 +789,9 @@ Stop 仅从原 exact native C observed status（不是上下文）、V2 actual s
 ### D 明确未接纳的修订与旧实际任务归属
 
 在当前 revision2 被官方明确 not_admitted/no proof 而上一 revision1 已实际提交且仍运行的情况下，不因本机单调 revision2 记录就遮挡旧真实 Session。仅紧邻 exact old proof，同 profile/project/owner generation/authority epoch/Session/config/descriptor/submission hash 全一致，可保持旧 revision1 原观察/精确Stop入口，与明确失败的新revision2分别显示；不回滚/复用原请求、不改变旧 proof、不自动从失败/unknown重新派发下一任务。未知或不匹配不做旧proof推断。实际 GTK 本地停止从原 app.view / pending exact helper 选择真实 revision，作用于已确认持久目标，而非未分类文本或其他任务。原当前停止仅本机请求/真实 pending readback，active官方接口限制造成 unknown保持。root真实软件SQLite/Host/installed/原V2联合112/112。空显式首脑key在scope review前即不准备，不读其他凭据/不输出值。
+
+### 可见真实目标、慢设备刷新与本地Stop反馈边界
+
+- V2 fresh request 的原 waiting 卡仅在真实当前同request admitted proof 才一次性绑定实际旧 C/D target+next revision；不重绑A、不复活迟到旧态、不显示双份假任务；D definitive拒真实旧任务卡与失败新修订卡独立。unknown D显式本地撤回标 stop_unknown（原DB proof仍unknown），不是远端终止。原GTK实际当前手势精确检查（window/device/event/slot/layout/time，排斥旧/合成send_event）保已有视觉和用户权限。
+- 慢机 active/readback 仅调度 gap 受实际上一张耗时和严格3秒frame age预算约束，idle原资源下限不变；若真实截图自身不够快，帧仍严格拒绝，不用刚到达的超龄capture冒充fresh或复活旧lease。
+- root 原Host/V2/gesture23/23，真实frame age+native slots16/16，Node原renderer10/10，D exact SQLite9/9，fresh Linux原生134/134。GTK实际物理点击/IME、真实屏幕更新和CPU/等待耗时需主控验收。

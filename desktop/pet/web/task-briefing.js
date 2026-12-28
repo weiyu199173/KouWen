@@ -603,6 +603,8 @@
     waiting:['正在理解','正在理解这次指令…',false],
     provisional:['正在答复','正在形成答复…',false],
     answer:['普通答复','答复已完成',true],
+    computer_admitted:['电脑任务已接纳','本机已接纳原电脑任务，操作结果待核验。',false],
+    dsh_admitted:['DSH 委托待提交','本机已接纳首决策，尚待原 DSH 提交回执。',false],
     computer_deferred:['等待当前操作核验','已保留新指令，等待原操作核验。',false],
     computer_update_unverified:['未恢复操作','旧操作结果未获核验，新指令没有执行。',true],
     computer_update_expired:['本次改口已过期','没有在本次有效期内取得核验，不会自动重试。',true],
@@ -658,6 +660,11 @@
       out.push({...make('first-input',r.requestId,null,'first-'+r.status,title,[summary,fixed]),
         firstInput:true,firstDetail:r.status==='dsh_completed'&&body?label+'\n'+body:body||label,
         boundTaskId:r.taskId,boundRevision:r.revision,
+        // Internal display latch only. The original Host's actual
+        // admitted/receipt record may bind a v2 request-shaped preview
+        // once. No control ID or permission originates in this renderer.
+        firstBound:(r.route==='C'&&r.status.startsWith('computer_')||
+                    r.route==='D'&&r.status.startsWith('dsh_')),
         firstTerminal:fixed});
     }
     return {scope:v.scope,facts:out};
@@ -798,7 +805,18 @@
       if(!v)return;
       for(const fact of v.facts){
         const key=keyOf(fact), r=records.get(key);
-        if(r&&(r.boundTaskId!==fact.boundTaskId||r.boundRevision!==fact.boundRevision))continue;
+        if(r&&(r.boundTaskId!==fact.boundTaskId||r.boundRevision!==fact.boundRevision)){
+          // v2 waiting/queued preview has the fresh request ID and rev1.
+          // A validated admitted/actual C/D record can bind that same
+          // request once to an older task's *next* execution revision.
+          // No rebind from an already bound/terminal/A reply, no new card.
+          const unbound=r.firstInput===true&&r.firstBound!==true&&!r.firstTerminal&&
+            r.boundTaskId===r.taskId&&r.boundRevision===1&&
+            ['first-waiting','first-queued'].includes(r.status);
+          if(!unbound||fact.firstBound!==true||fact.boundTaskId===r.taskId||fact.boundRevision<2)continue;
+        }
+        if(r?.firstBound&&fact.firstBound!==true&&['first-waiting','first-queued','first-provisional'].includes(fact.status))
+          continue; // late provisional state cannot unbind an actual task
         if(r?.firstTerminal){
           if(r.status!==fact.status||r.firstDetail!==fact.firstDetail)continue;
           firstKeys.add(key);continue; // never reopen a dismissed terminal
@@ -810,7 +828,7 @@
           const closed=r.closed&&!fact.fixed;
           // A newly observed genuine terminal stays pinned until X; a
           // repeated progress never resets its TTL or resurrects a card.
-          Object.assign(r,fact,{closed});
+          Object.assign(r,fact,{closed,firstBound:r.firstBound===true||fact.firstBound===true});
         }
       }
       for(const r of records.values())if(r.firstInput===true&&!r.firstTerminal&&!firstKeys.has(r.key))r.closed=true;

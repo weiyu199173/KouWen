@@ -166,6 +166,31 @@ class NativeFrameTests(unittest.IsolatedAsyncioTestCase):
     with self.assertRaises(ValueError):await self.frame(1)
     with self.assertRaises(ValueError):await self.frame(2,target_signature="f"*64,bad_target_source=True)
     self.assertIsNone(self.bind().latest)
+ async def test_true_slow_capture_cannot_be_refreshed_by_new_arrival_or_scheduler(self):
+    from computer_engine.runtime.direct_owner_bootstrap import MAX_FRAME_AGE_NS
+    self.assertEqual(MAX_FRAME_AGE_NS,3_000_000_000) # safety age is unchanged
+    # One genuine source capture took longer than the entire strict budget.
+    # Its JPEG and metadata have just arrived locally; never use that arrival
+    # as a replacement for the actual capture lower bound.
+    f,g=await self.frame(1,mono=time.monotonic_ns()-MAX_FRAME_AGE_NS-100_000_000)
+    factory=self.bind();i=factory.latest
+    self.assertIsNotNone(i);self.assertEqual(i.captured_ns,g["captured_mono_ns"])
+    self.assertIsNone(factory.latest_fresh(MAX_FRAME_AGE_NS))
+    self.assertIsNone(factory.scope_observation(MAX_FRAME_AGE_NS,allow_pending=True))
+    b=Binding("profile","task",1,"utt",0,1,1,9,"req-stale","deepseek:deepseek-flash",
+              time.monotonic_ns()+2_000_000_000,"synthetic",frame_identity=i)
+    a=Authority(b,model_allowed=True,image_allowed=True,computer_allowed=True,input_allowed=True,accepted_relation="new")
+    lease=factory.lease(b,lambda:a,max_age_ns=MAX_FRAME_AGE_NS)
+    self.assertIsNotNone(lease);self.assertIsNone(lease.take())
+    self.assertIsNone(lease.original_for_model());self.assertIsNone(lease.original_for_owner())
+    # An incomplete new binary does not grant stale-frame grace either.
+    await self.s.receive(HEADER.pack(1,2.26,2)+jpeg("blue"))
+    self.assertIsNone(factory.scope_observation(MAX_FRAME_AGE_NS,allow_pending=True))
+    # A later real same-source capture with its own fresh timestamp may be
+    # used by a new request, but the old consumed lease does not revive.
+    await self.frame(3)
+    self.assertIsNotNone(factory.latest_fresh(MAX_FRAME_AGE_NS))
+    self.assertIsNone(lease.take());self.assertIsNone(lease.original_for_owner())
  async def test_actual_cloud_local_clock_unavailable_is_not_accepted(self):
     self.patch.stop()
     actual=local_clock_ref()

@@ -160,6 +160,36 @@ def validated_linux_layout(message,placement):
     except (ValueError,TypeError,KeyError):return None
 
 
+def native_first_pointer_event(Gtk,Gdk,gesture,view,*,pressed):
+    """Current own-window GTK pointer witness, not proof of human identity."""
+    try:
+        event=gesture.get_last_event(gesture.get_current_sequence())
+        current=Gtk.get_current_event()
+        expected_type=Gdk.EventType.BUTTON_PRESS if pressed else Gdk.EventType.BUTTON_RELEASE
+        target=Gtk.get_event_widget(current) if current is not None else None
+        if (event is None or current is None or event.get_event_type()!=expected_type
+                or current.get_event_type()!=expected_type or event.send_event!=0 or current.send_event!=0
+                or event.get_button()!=current.get_button() or event.get_button()!=(True,1)
+                or not 0<event.get_time()<2**32 or event.get_time()!=current.get_time()
+                or event.get_window() is None or current.get_window() is not event.get_window()
+                or event.get_source_device() is None or current.get_source_device() is not event.get_source_device()
+                or not(target is view or target is not None and target.is_ancestor(view))):return None
+        return event
+    except Exception:return None
+
+
+def native_first_release_matches(press,event,*,placement,slot,position,x,y):
+    # Same exact source device/window/geometry after the captured, one-use
+    # native press. No delayed action after layout/drag/focus retirement.
+    try:
+        kind,device,gwindow,then,place,original,pos=press
+        return (kind in ("text","stop") and event is not None
+                and event.get_source_device() is device and event.get_window() is gwindow
+                and (event.get_time()-then)%(2**32)<=2000 and placement==place
+                and original==slot and tuple(position)==tuple(pos) and hits(x,y,(original,)))
+    except (AttributeError,TypeError,ValueError,RuntimeError):return False
+
+
 def validated_native_first_layout(message,placement,*,native_mic):
     # Same original bounded hit layout. The renderer only proposes the
     # existing keyboard / Stop geometry; not a task or interaction grant.
@@ -587,21 +617,6 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     # never activate on a timer, JS message, mere motion, or global key grab.
     presses=Gtk.GestureMultiPress.new(view);presses.set_button(1)
     presses.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-    def actual_first_pointer(gesture,pressed):
-        try:
-            event=gesture.get_last_event(gesture.get_current_sequence())
-            current=Gtk.get_current_event()
-            expected_type=Gdk.EventType.BUTTON_PRESS if pressed else Gdk.EventType.BUTTON_RELEASE
-            target=Gtk.get_event_widget(current) if current is not None else None
-            if (event is None or current is None or event.get_event_type()!=expected_type
-                    or current.get_event_type()!=expected_type or event.send_event!=0 or current.send_event!=0
-                    or event.get_button()!=current.get_button() or event.get_button()!=(True,1)
-                    or not 0<event.get_time()<2**32 or event.get_time()!=current.get_time()
-                    or event.get_window() is None or current.get_window() is not event.get_window()
-                    or event.get_source_device() is None or current.get_source_device() is not event.get_source_device()
-                    or not(target is view or target is not None and target.is_ancestor(view))):return None
-            return event
-        except Exception:return None
     def cancel_first_press(*_):
         nonlocal first_pending
         first_pending=None
@@ -616,7 +631,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             kind="text"
             if not slot and first_stop_area and hits(x,y,(first_stop_area,)):slot=first_stop_area;kind="stop"
             if slot:
-                event=actual_first_pointer(gesture,True)
+                event=native_first_pointer_event(Gtk,Gdk,gesture,view,pressed=True)
                 if event is not None:
                     first_pending=(kind,event.get_source_device(),event.get_window(),event.get_time(),placement,slot,window.get_position())
                     gesture.set_state(Gtk.EventSequenceState.CLAIMED)
@@ -635,12 +650,11 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         p=first_pending;first_pending=None
         if (p is None or first_actions is None or not layout_ready or not revealed or count!=1
                 or not local_page(view.get_uri(),server.origin)):return
-        kind,device,gwindow,then,place,slot,pos=p
-        event=actual_first_pointer(gesture,False)
+        kind=p[0]
+        event=native_first_pointer_event(Gtk,Gdk,gesture,view,pressed=False)
         actual=first_key_area if kind=="text" else first_stop_area
-        if (event is None or event.get_source_device() is not device or event.get_window() is not gwindow
-                or (event.get_time()-then)%(2**32)>2000 or placement!=place or slot!=actual
-                or tuple(window.get_position())!=tuple(pos) or not hits(x,y,(slot,))):return
+        if not native_first_release_matches(p,event,placement=placement,slot=actual,
+                position=window.get_position(),x=x,y=y):return
         if kind=="text":open_native_keyboard()
         else:open_native_stop_menu(event)
     presses.connect('pressed',on_press)

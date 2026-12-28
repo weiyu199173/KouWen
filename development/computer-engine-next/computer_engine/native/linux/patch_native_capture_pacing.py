@@ -48,12 +48,24 @@ def linux_owner(s):
     s=once(s,"const IDLE_FRAME:Duration=Duration::from_secs(1);",'''const IDLE_FRAME:Duration=Duration::from_secs(1);
 const MIN_READBACK_GAP:Duration=Duration::from_millis(125);
 const ACTION_READBACK_DELAY:Duration=Duration::from_millis(75);
+// DirectOwnerBootstrap.MAX_FRAME_AGE_NS is 3 s. This is only a best-effort
+// scheduling budget, never an extension of the actual FrameIdentity age.
+const ACTIVE_FRESHNESS_BUDGET:Duration=Duration::from_millis(2900);
 
 fn capture_deadline(last:Instant,cost:Duration,active:bool,readback:Option<Instant>)->Instant{
     let base=if active{FRAME_INTERVAL}else{IDLE_FRAME};
     // Wall cost of the previous real capture+encode+send, not an invented
     // CPU benchmark. A slow source never catches up a queue of frames.
-    let load_floor=cost.saturating_mul(2).min(Duration::from_secs(8));
+    // The previous frame's capture lower bound is at/before its start.
+    // While active, do not deliberately schedule its estimated replacement
+    // completion beyond the 3 s strict frame lease: interval + last_cost.
+    // Very slow actual capture may still miss that window; no catch-up
+    // queue/false freshness or parallel source is created. Idle retains
+    // its bounded low-load floor until speech/task activity resumes.
+    let max_floor=if active||readback.is_some(){
+        ACTIVE_FRESHNESS_BUDGET.saturating_sub(cost).max(MIN_READBACK_GAP)
+    }else{Duration::from_secs(8)};
+    let load_floor=cost.saturating_mul(2).min(max_floor);
     let regular=last+base.max(load_floor);
     if let Some(readback)=readback{
         let earliest=last+MIN_READBACK_GAP.max(load_floor);
@@ -124,6 +136,15 @@ mod owner_readback_pacing_tests{
     assert_eq!(capture_deadline(t,fast,true,Some(t+Duration::from_millis(280))),t+FRAME_INTERVAL);
     let slow=Duration::from_millis(180);
     assert_eq!(capture_deadline(t,slow,true,Some(t+Duration::from_millis(80))),t+Duration::from_millis(360));
+    // The prior 2× floor would postpone a 1.2 s capture until 2.4 s
+    // and make its estimated next completion 3.6 s, past the strict lease.
+    let costly=Duration::from_millis(1200);
+    assert_eq!(capture_deadline(t,costly,true,None),t+Duration::from_millis(1700));
+    assert_eq!(capture_deadline(t,costly,false,None),t+Duration::from_millis(2400));
+    // If capture itself is too slow, this only avoids extra intentional
+    // idle time; actual native time/FrameFactory still decides freshness.
+    let very_slow=Duration::from_millis(1600);
+    assert_eq!(capture_deadline(t,very_slow,true,None),t+Duration::from_millis(1300));
  }
  #[test]fn actual_original_command_success_coalesces_one_early_frame_no_release_or_failed_hint(){
     let(a,mut b)=mem_pair();let(mut backends,h)=fakes::backends(None);

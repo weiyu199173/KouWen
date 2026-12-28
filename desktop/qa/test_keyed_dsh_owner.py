@@ -255,6 +255,21 @@ class KeyedDshOwner(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.stop_calls),1);self.assertFalse(self.link._cancel.is_set())
         self.assertTrue(delegation.current(self.profile,self.owner.prior_task(ta).task))
 
+    async def test_local_stop_after_unknown_actual_observation_preserves_unknown_proof(self):
+        _,a,result=await self.execute("new","ambiguous original observed task",wire=True)
+        tid=a.execution.task_id
+        self.events[a.request_binding.request_id]=("unknown",2)
+        self.assertTrue(await self.owner.observe_one())
+        self.assertEqual(self.views()[tid]["status"],"dsh_result_unknown")
+        self.assertTrue(self.owner.stoppable_revision(tid,1))
+        self.assertFalse(self.owner.stop_local(tid,1)) # no proof of remote stop
+        self.assertEqual(self.views()[tid]["status"],"dsh_stop_unknown")
+        self.assertEqual(self.stop_calls,[])
+        self.assertIsNone(self.owner.prior_task(tid))
+        with sqlite3.connect(self.profile.path) as db:
+            row=db.execute("SELECT stop_id,observation FROM dsh_official_submission_lifecycle WHERE task_id=?",(tid,)).fetchone()
+        self.assertIsNone(row[0]);self.assertEqual(json.loads(row[1])["status"],"unknown")
+
     async def test_active_stop_unknown_keeps_local_veto_without_fake_terminal(self):
         _,a,ra=await self.execute("new","cannot prove active cancel")
         self.events[a.request_binding.request_id]=("running",1)

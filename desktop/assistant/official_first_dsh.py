@@ -733,7 +733,7 @@ class OfficialFirstDshOwner:
                     with delegation._db(h.assistant) as (db,_,__):m=observations.observed_metadata(db,scope)
                     if m is not None:actual=m["observation"]
                 except (OSError,ValueError,TypeError,sqlite3.Error):pass
-                if actual is not None and actual["status"] in observations.TERMINAL:
+                if actual is not None and actual["status"] in observations.TERMINAL and actual["status"]!="unknown":
                     old=self._views.get(scope["requestId"])
                     if old is None or old[2]!=scope:self._remember(scope,actual["status"],actual["proof"])
                 else:self._remember(scope,"stop_unknown")

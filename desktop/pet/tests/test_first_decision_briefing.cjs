@@ -96,3 +96,48 @@ test('typed C state preserves independent D and only proved terminals stay fixed
   assert.equal(h.m.select(c.key).status,'first-'+status);
  }
 });
+
+test('v2 old C/D exact admitted receipt binds request preview once, never A or later target',()=>{
+ const h=harness(), q=id(1), exec=id(40);
+ const waiting={...record(1,'waiting'),taskId:q,revision:1};
+ h.feed(snapshot([waiting,record(2,'answer','A','独立回答')]));
+ let first=h.view().records.find(x=>x.taskId===q);
+ assert.equal(first.boundTaskId,q);assert.equal(first.boundRevision,1);
+ const accepted={...record(1,'dsh_admitted','D'),taskId:exec,revision:2};
+ h.feed(snapshot([accepted,record(2,'answer','A','独立回答')]));
+ const bound=h.m.select(first.key);assert.equal(bound.status,'first-dsh_admitted');
+ assert.equal(bound.boundTaskId,exec);assert.equal(bound.boundRevision,2);assert.equal(bound.fixed,false);
+ assert.match(bound.firstDetail,/尚待原 DSH 提交回执/);
+ assert.equal(h.view().records.filter(x=>x.taskId===q).length,1);
+ h.feed(snapshot([{...accepted,status:'dsh_running'},record(2,'answer','A','独立回答')]));
+ assert.equal(h.m.select(first.key).status,'first-dsh_running');
+ // Neither a later different target nor stale request-shaped waiting
+ // can change this genuine first claim identity or ordinary A.
+ h.feed(snapshot([{...accepted,taskId:id(41),revision:3,status:'dsh_running'},record(2,'answer','A','独立回答')]));
+ assert.equal(h.m.select(first.key).boundTaskId,exec);
+ h.feed(snapshot([waiting,record(2,'answer','A','独立回答')]));
+ assert.equal(h.m.select(first.key).boundRevision,2);
+ assert.equal(h.view().records.find(x=>x.taskId===id(2)).firstDetail,'独立回答');
+ const c=harness(), cp={...record(4,'queued'),taskId:id(4),revision:1};
+ c.feed(snapshot([cp]));
+ c.feed(snapshot([{...record(4,'computer_deferred','C'),taskId:id(90),revision:2}]));
+ const cut=c.view().records.find(x=>x.taskId===id(4));
+ assert.equal(cut.boundTaskId,id(90));assert.equal(cut.boundRevision,2);assert.equal(cut.status,'first-computer_deferred');
+ const x=harness(), a={...record(3,'waiting'),taskId:id(3),revision:1};
+ x.feed(snapshot([a]));
+ x.feed(snapshot([{...record(3,'answer','A','不能更换'),taskId:id(55),revision:2}]));
+ assert.equal(x.view().records.find(x=>x.taskId===id(3)).boundTaskId,id(3));
+});
+
+test('v2 genuine following revision and refused attempt display separately without fake duplicate',()=>{
+ const h=harness(), task=id(80);
+ const old={...record(1,'dsh_running','D'),taskId:task,revision:1};
+ const candidate={...record(2,'waiting'),taskId:id(2),revision:1};
+ h.feed(snapshot([old,candidate]));
+ const failed={...record(2,'dsh_not_admitted','D'),taskId:task,revision:2};
+ h.feed(snapshot([old,failed]));
+ const v=h.view(), own=v.records.filter(r=>r.firstInput&&r.boundTaskId===task);
+ assert.equal(own.length,2);
+ assert.deepEqual(own.map(r=>[r.boundRevision,r.status]),[[1,'first-dsh_running'],[2,'first-dsh_not_admitted']]);
+ assert.ok(v.visible.length<=3);
+});
