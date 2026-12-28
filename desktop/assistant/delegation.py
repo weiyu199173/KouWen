@@ -158,11 +158,21 @@ def _project_stamp(db, project):
     return row[0] if row else None
 
 
-def start(app, project, text, *, source="text", expected_stamp=_UNSET, can_tick=None,expected_predecessor=_UNSET):
-    """Explicit new goal retires the prior foreground delegation atomically."""
+def start(app, project, text, *, source="text", expected_stamp=_UNSET, can_tick=None,expected_predecessor=_UNSET,
+          _reserved_task_id=None,_reserve_in=None):
+    """Explicit new goal retires the prior foreground delegation atomically.
+
+    Only the original trusted native Host may pass a pre-bound first-input
+    identity and same-transaction local submission reservation. This is
+    still the original single-slot delegation and Host-life owner.
+    """
     _validate(project, text, source)
+    if (_reserved_task_id is None) != (_reserve_in is None) or _reserved_task_id is not None and (
+            type(_reserved_task_id) is not str or not re.fullmatch(r"[0-9a-f]{32}",_reserved_task_id)
+            or expected_predecessor is not None or not callable(_reserve_in)):
+        raise ValueError("exact first-input reservation required")
     path, _ = _scope(app)
-    owner = host_life.Owner(path, secrets.token_hex(16), can_tick)
+    owner = host_life.Owner(path, _reserved_task_id or secrets.token_hex(16), can_tick)
     try:
         with _db(app, write=True) as (db, path, identity):
             old = _from_row(_row(db), path, identity, paused=True)
@@ -179,6 +189,8 @@ def start(app, project, text, *, source="text", expected_stamp=_UNSET, can_tick=
             db.execute("""INSERT OR REPLACE INTO dsh_delegation VALUES(1,?,?,?,?,?,?,?,?,1)""",
                        (task.task_id, task.revision, project, text, source, text, source, task.project_stamp))
             owner.bind(db)
+            if _reserve_in is not None and _reserve_in(db,task) is not True:
+                raise ValueError("official submission reservation not confirmed")
         owner.start(app)
     except BaseException:
         owner.close()
@@ -286,11 +298,20 @@ def allow_followup(app, task):
         return False
 
 
-def revise(app, task, text, *, source="text"):
-    """Compare-and-set; a stale correction can never revive a retired task."""
+def revise(app, task, text, *, source="text",_execution_revision=None,_relation=None,_reserve_in=None):
+    """Compare-and-set; a stale correction can never revive a retired task.
+
+    An authorized next first-input execution generation may continue the
+    same goal (rather than rewrite it) or revise it. The previous revision
+    and exact next revision are both pre-bound by the original Host.
+    """
     if not isinstance(task, Delegation):
         raise ValueError("missing delegation")
     _validate(task.project, text, source)
+    first=_execution_revision is not None or _relation is not None or _reserve_in is not None
+    if first and (type(_execution_revision) is not int or _execution_revision!=task.revision+1
+            or _relation not in ("continue","revise") or not callable(_reserve_in)):
+        raise ValueError("exact next execution revision required")
     # A valid correction is a veto even if a driver holds the write lock.
     # Failed CAS cannot reactivate this revision, and a stale marker cannot
     # affect its successor. The caller must report a failed durable revision.
@@ -302,9 +323,12 @@ def revise(app, task, text, *, source="text"):
                 or task.project_stamp != _project_stamp(db, task.project)):
             raise ValueError("delegation revision retired")
         revision = task.revision + 1
+        goal,new_source=(task.goal,task.source) if first and _relation=="continue" else (text,source)
         db.execute("UPDATE dsh_delegation SET revision=?,goal=?,source=?,active=1 WHERE slot=1",
-                   (revision, text, source))
+                   (revision, goal, new_source))
         revised = _from_row(_row(db), path, identity)
+        if first and _reserve_in(db,revised) is not True:
+            raise ValueError("official submission reservation not confirmed")
         if _marked(task, "stop"):
             raise ValueError("delegation stopped")
     creator = getattr(app, "_dsh_live_creator", None)

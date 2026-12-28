@@ -1,0 +1,238 @@
+"""Actual Host/private grant/SQLite delegation with synthetic paired receipts.
+
+No physical microphone/screen/input, actual provider, official AppImage or
+DSH Session. The paired fake explicitly supplies and consumes the same
+reservation contract; its receipt is never evidence of an external task.
+"""
+import asyncio,json,sqlite3,unittest
+from dataclasses import replace
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from desktop.assistant import Assistant,delegation
+from desktop.assistant.official_desktop_link import OfficialDesktopLink,_json,_mac
+from desktop.assistant.persistent_interaction_consent import InteractionReceiver
+from desktop.assistant.official_first_dsh import OfficialDshConfiguration
+from desktop.assistant.native_first_application import NativeFirstApplication,NativeFirstCapability
+from desktop.qa.native_official_companion_text import CompanionHost
+from desktop.qa.test_first_decision_host import Writer
+from computer_engine.runtime.first_decision_ipc import digest
+from computer_engine.runtime.native_control import NativePipeOwner
+from computer_engine.runtime.c_scheduler import NativeCTaskRef
+
+class NativeFirstApplicationTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp=self.enterContext(TemporaryDirectory())
+        self.root=Path(self.tmp);pair=self.root/"pair";pair.mkdir(mode=0o700)
+        self.link=OfficialDesktopLink(pair,"a"*64,object(),listening_native=True)
+        self.host=CompanionHost(Assistant(self.root/"profile.sqlite3"),dsh=self.link,dsh_text_only=True)
+        audio=InteractionReceiver("deepseek-official","https://api.deepseek.com/v1/tools/asr","a"*64)
+        model=InteractionReceiver("deepseek-official","https://api.deepseek.com/v1/chat/completions","b"*64)
+        status=pair/"native-listening-provider-status.json"
+        status.write_bytes(_json(dict(kind="native-listening-provider-status",ready=True,recipient=audio.value(),
+            proof=_mac(self.link.secret,["kouwen-native-listening-provider-status-v2",True,
+                audio.provider,audio.endpoint,audio.configuration]))));status.chmod(0o600)
+        self.cap=NativeFirstCapability(object(),1,model,"deepseek:deepseek-flash",
+                     "selected-display","selected-display",True,512)
+        self.config=OfficialDshConfiguration("fictional-workspace","/owner-selected/fictional",
+                         "agent-default","deepseek-official","deepseek-flash","off",model.configuration)
+        self.reader=asyncio.StreamReader();self.writer=Writer();self.pipe=NativePipeOwner(self.reader,self.writer)
+        await self.pipe.start(brain_url="ws://127.0.0.1:8765/v1/session",mode="dry-run")
+        await self.writer.items.get();self.feed({"type":"ready","session":"fixture-original-owner"});await self.pipe.poll()
+        self.authorized=[];self.finished=[];self.requests=[];self.scopes={};self.model_results={}
+        self.hints=[];self.dsh_calls=[];self.closed=[];self.dsh_mode="submitted"
+        async def close_owner():
+            self.closed.append(True);return True
+        self.app=NativeFirstApplication(self.host,self.link,pipe=self.pipe,loop=asyncio.get_running_loop(),
+          owner_generation=1,clock_ref="local-test",ttl_ns=2_000_000_000,
+          capability=lambda:self.cap,capability_current=lambda c:c is self.cap,
+          os_permission=lambda _:True,authorize_owner=self.authorize,
+          claimed_c_current=lambda t,prior:any(x[0] is t and x[3] is prior for x in self.authorized),
+          retire_input=lambda sel,reason:self.finished.append((sel,reason)),stop_c=lambda *_:False,
+          close_owner=close_owner,dsh_describe=lambda:self.config,dsh_dispatch=self.dsh_dispatch)
+        self.assertTrue(self.host.bind_native_first_application(self.app))
+        self.consent=self.host._interaction_consent;self.owner=self.consent._owner
+        # Original durable review/activation; substitute ONLY actual capture
+        # start with a software no-device receipt.
+        self.reviews=[]
+        self.enterContext(patch("desktop.assistant.persistent_interaction_consent.present_native_interaction_scope",
+            side_effect=lambda s:self.reviews.append(s) or True))
+        self.enterContext(patch.object(self.consent,"_start",return_value=True))
+        self.assertTrue(self.consent.enable(self.owner))
+        self.pump=asyncio.create_task(self.pump_events());self.peer=asyncio.create_task(self.run_peer())
+
+    async def asyncTearDown(self):
+        self.host.begin_shutdown()
+        if self.app._shutdown_future is not None:
+            await asyncio.wrap_future(self.app._shutdown_future)
+        self.reader.feed_eof();self.peer.cancel()
+        await asyncio.gather(self.peer,self.pump,return_exceptions=True)
+        creator=getattr(self.host.assistant,"_dsh_live_creator",None)
+        if creator is not None:creator.close()
+
+    def authorize(self,ticket,proposal,reserved,c_prior,d_prior):
+        self.assertTrue(self.host.lock._is_owned())
+        self.authorized.append((ticket,proposal,reserved,c_prior,d_prior))
+        return True
+
+    async def dsh_dispatch(self,scope,goal,current,*,admit):
+        # Before the (fictional) official enqueue, inspect the REAL original
+        # private profile and same original task/delegation row.
+        self.assertTrue(current())
+        t=self.host._dsh_task
+        self.assertTrue(delegation.current(self.host.assistant,t))
+        self.assertEqual((t.task_id,t.revision),(scope["taskId"],scope["revision"]))
+        with sqlite3.connect(self.host.assistant.path) as db:
+            row=db.execute("SELECT task_id,revision,session_ref,request_id,goal_hash,state FROM dsh_official_first_submission").fetchone()
+            self.assertEqual(row,(t.task_id,t.revision,scope["sessionId"],scope["requestId"],
+                                   sha256(goal.encode()).hexdigest(),"reserved"))
+        self.dsh_calls.append((scope,goal))
+        if self.dsh_mode=="no-consume":
+            return {"status":"submitted","session_ref":scope["sessionId"],
+                    "proof":self.proof(scope)}
+        self.assertFalse(admit(dict(scope,revision=scope["revision"]+1)))
+        self.assertTrue(admit(scope));self.assertFalse(admit(scope))
+        if self.dsh_mode=="unknown":return {"status":"unknown","session_ref":scope["sessionId"],"proof":None}
+        return {"status":"submitted","session_ref":scope["sessionId"],"proof":self.proof(scope)}
+
+    @staticmethod
+    def proof(scope):
+        return {**{k:scope[k] for k in ("taskId","revision","requestId","goalHash")},
+                "createdAt":12345,"messageId":"fictional-owned-"+scope["requestId"]}
+
+    def feed(self,e):self.reader.feed_data(json.dumps(e).encode()+b"\n")
+    def reply(self,d):self.feed({"type":"first_decision","data":d})
+    async def pump_events(self):
+        while await self.pipe.poll() is not False:pass
+    async def run_peer(self):
+        while True:
+            ctl=await self.writer.items.get()
+            if ctl["kind"]!="input":continue
+            e=ctl["event"]
+            if e["type"]!="first_decision":
+                self.hints.append(e);continue
+            d=e["request"];rid=d["request_id"];op=d["op"]
+            if op=="reserve":
+                self.assertTrue(self.app.ingress.authoritative_reservation(d))
+                self.scopes[rid]=d
+                self.reply(dict(v=1,op="reserved",request_id=rid,nonce="f"*64,header_hash=digest(d),
+                       frame_hash="e"*64 if d["want_frame"] else None,max_tokens=512))
+                continue
+            base={k:d[k] for k in ("v","request_id","nonce","header_hash")}
+            if op=="request":
+                text=d["text"];route,rel=self.model_results[text];self.requests.append((d,self.scopes[rid]))
+                self.reply(dict(base,op="submitted",local_only=True))
+                if route=="A":
+                    self.reply(dict(base,op="provisional",route="A"))
+                    self.reply(dict(base,op="provisional",delta="完整虚构答复"))
+                    self.reply(dict(base,op="receipt",status="completed",model_terminal=True,
+                         route="A",disposition="ready",answer="完整虚构答复"))
+                else:
+                    fields=dict(route=route,relation=rel,goal=text)
+                    if route=="C":fields["proposal_hash"]="c"*64
+                    self.reply(dict(base,op="receipt",status="completed",model_terminal=True,**fields))
+            if op=="accept":
+                ticket,receipt,_,_,_=self.authorized[-1]
+                self.assertEqual(ticket.binding.request_id,rid)
+                self.assertEqual(d["receipt_hash"],digest(receipt))
+                ref=ticket.binding.dsh_session_ref if receipt["route"]=="D" and receipt["relation"]!="new" else None
+                self.reply(dict(base,op="claimed",route=receipt["route"],dsh_session_ref=ref,local_only=True))
+            if op=="cancel":self.reply(dict(base,op="retired",local_only=True))
+
+    async def submit(self,text,route="A",rel=None):
+        n=len(self.finished);self.model_results[text]=(route,rel)
+        self.assertTrue(self.host.native_first_text(self.owner,text,1))
+        async with asyncio.timeout(1.5):
+            while len(self.finished)==n:await asyncio.sleep(.001)
+        return self.finished[-1]
+
+    async def test_A_uses_real_durable_grant_not_activation_and_ui_scope_retires(self):
+        self.assertTrue(self.consent.mute(self.owner))
+        self.assertFalse(self.consent._active.local_current())
+        self.assertEqual(len(self.reviews),1)
+        self.assertEqual((await self.submit("普通问题"))[1],"claimed")
+        self.assertEqual(self.host.detail,"完整虚构答复")
+        self.assertIsNone(self.host._dsh_task)
+        view=self.host.snapshot(native=True)["nativeFirstDecision"]
+        self.assertEqual(view["records"][-1]["status"],"answer")
+        self.assertTrue(self.consent.revoke(self.owner))
+        self.assertNotIn("nativeFirstDecision",self.host.snapshot(native=True))
+        self.assertFalse(self.host.native_first_text(self.owner,"撤权后",2))
+        self.assertTrue(self.consent.enable(self.owner))
+        self.assertEqual(len(self.reviews),2)
+        self.assertEqual(self.host.snapshot(native=True)["nativeFirstDecision"]["records"],())
+
+    async def test_D_new_continue_revise_same_real_delegation_and_session(self):
+        self.assertIsNone(self.host._dsh_task)
+        self.assertEqual((await self.submit("原始任务","D","new"))[1],"claimed")
+        first=self.app.dsh.prior();self.assertIsNotNone(first)
+        self.assertEqual(first.task.goal,"原始任务")
+        self.assertEqual(first.task.revision,1)
+        self.assertEqual(self.host._dsh_task.task_id,self.requests[0][1]["task_id"])
+        self.assertEqual((await self.submit("补充但不改目标","D","continue"))[1],"claimed")
+        continued=self.app.dsh.prior();self.assertIsNotNone(continued)
+        self.assertEqual((continued.task.task_id,continued.session_ref,continued.task.revision),
+                         (first.task.task_id,first.session_ref,2))
+        self.assertEqual(continued.task.goal,first.task.goal)
+        self.assertEqual((await self.submit("修订目标","D","revise"))[1],"claimed")
+        revised=self.app.dsh.prior();self.assertIsNotNone(revised)
+        self.assertEqual((revised.task.task_id,revised.session_ref,revised.task.revision,revised.task.goal),
+                         (first.task.task_id,first.session_ref,3,"修订目标"))
+        self.assertEqual(len(self.dsh_calls),3);self.assertEqual(self.link.model_posts,0)
+        self.assertEqual([s["revision"] for s,_ in self.dsh_calls],[1,2,3])
+        self.assertEqual([s["sessionId"] for s,_ in self.dsh_calls],[first.session_ref]*3)
+        self.assertEqual(self.host.snapshot(native=True)["nativeFirstDecision"]["records"][-1]["status"],"dsh_submitted")
+
+    async def test_unknown_or_unconsumed_d_submission_cannot_resubmit(self):
+        self.dsh_mode="no-consume"
+        await self.submit("未知委托","D","new")
+        self.assertIsNone(self.app.dsh.prior())
+        self.assertEqual(len(self.dsh_calls),1)
+        with sqlite3.connect(self.host.assistant.path) as db:
+            saved=db.execute("SELECT session_ref,state FROM dsh_official_first_submission").fetchone()
+        self.assertEqual(saved,(self.dsh_calls[0][0]["sessionId"],"unknown"))
+        self.assertEqual((await self.submit("不能自动复发","D","new"))[1],"retired")
+        self.assertEqual(len(self.dsh_calls),1)
+        self.assertFalse(self.host.native_first_stop(self.owner,self.host._dsh_task.task_id,1))
+        self.assertFalse(self.link._cancel.is_set()) # exact local Stop != pairing reset
+        self.assertTrue(self.host._dsh_paused)
+
+    async def test_C_continue_and_revise_use_immutable_next_from_actual_prior_receipt(self):
+        pr=self.consent.store._bound[2]
+        prior=NativeCTaskRef(pr,"native-task-x",None,17,1,3,"a"*32,"scheduled")
+        self.cap=replace(self.cap,c_prior=prior)
+        self.assertEqual((await self.submit("继续原原生任务","C","continue"))[1],"claimed")
+        t=self.authorized[-1][0]
+        self.assertEqual((t.binding.task_id,t.binding.revision),(prior.task_id,18))
+        self.assertIs(self.authorized[-1][3],prior)
+        self.assertEqual(t.selection.allowed,frozenset({("A",None),("C","continue"),("C","revise")}))
+        self.cap=replace(self.cap,c_prior=replace(prior,revision=18,request_id=t.binding.request_id))
+        self.assertEqual((await self.submit("修订原原生任务","C","revise"))[1],"claimed")
+        self.assertEqual(self.authorized[-1][0].binding.revision,19)
+        self.assertEqual(len(self.dsh_calls),0)
+        self.assertIsNone(self.host._dsh_task)
+
+    async def test_no_actual_inline_image_means_selected_screen_not_ready(self):
+        self.cap=replace(self.cap,inline_image=False)
+        self.assertIsNone(self.app.selected())
+        self.assertFalse(self.host.native_first_text(self.owner,"not routed",1))
+        self.assertEqual(self.requests,[])
+        self.assertIsNone(self.host._dsh_task)
+
+    async def test_capture_hint_existing_pipe_and_exact_activation(self):
+        g=self.consent._active.generation
+        self.app.capture_hint(g,1,True)
+        async with asyncio.timeout(.5):
+            while not self.hints:await asyncio.sleep(.001)
+        self.assertEqual(self.hints[-1],{"type":"capture_hint","generation":g,"ordinal":1,"active":True})
+        self.assertTrue(self.consent.mute(self.owner))
+        self.app.capture_hint(g,1,False)
+        self.app.capture_hint(g,2,True)
+        async with asyncio.timeout(.5):
+            while len(self.hints)<2:await asyncio.sleep(.001)
+        await asyncio.sleep(.04)
+        self.assertEqual(self.hints[-1],{"type":"capture_hint","generation":g,"ordinal":1,"active":False})
+        self.assertEqual(len(self.hints),2)
+        self.assertEqual(self.requests,[])

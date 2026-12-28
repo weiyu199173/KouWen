@@ -1,0 +1,375 @@
+"""Concrete original Host/grant binding for an installed first-decision owner.
+
+Private launcher supplies the already authenticated native owner and actual
+official configured carrier. No process discovery, new provider, key,
+screen source, task scheduler or synthetic readiness. This application
+retains only the existing HostFirstIngress input reservations and the
+original Host's DSH delegation slot; C remains the original native owner.
+"""
+from __future__ import annotations
+import asyncio
+from dataclasses import dataclass,field,replace
+import secrets,threading
+from . import delegation
+from .first_decision_host import HostFirstIngress,HostFirstProjection,HostTaskSelection
+from .official_desktop_link import OfficialDesktopLink
+from .official_desktop_speech import OfficialListeningAsrAccess
+from .persistent_interaction_consent import InteractionReceiver,InteractionScope,NativeInteractionConsent
+from .official_first_dsh import OfficialFirstDshOwner
+from computer_engine.runtime.c_scheduler import NativeCTaskRef
+from computer_engine.runtime.native_control import NativePipeOwner
+
+@dataclass(frozen=True,slots=True,repr=False)
+class NativeFirstCapability:
+    # Actual paired owner snapshot, private selection witness. A provider
+    # string/pipe connection alone does not furnish this receipt.
+    selection:object
+    owner_generation:int
+    receiver:InteractionReceiver
+    provider_name:str
+    screen:str
+    input:str
+    inline_image:bool
+    max_tokens:int
+    c_prior:NativeCTaskRef|None=None
+    context:str=""
+    context_allowed:bool=False
+    def __post_init__(self):
+        if (self.selection is None or type(self.owner_generation) is not int or self.owner_generation<0
+                or type(self.receiver) is not InteractionReceiver or type(self.provider_name) is not str
+                or not self.provider_name or type(self.inline_image) is not bool
+                or type(self.context_allowed) is not bool or type(self.context) is not str
+                or not self.context_allowed and self.context
+                or type(self.max_tokens) is not int or not 1<=self.max_tokens<=16384
+                or self.c_prior is not None and type(self.c_prior) is not NativeCTaskRef):
+            raise ValueError("actual owner capability required")
+        # Validate independently bounded ranges. A selected image scope may
+        # not be silently converted to text when the carrier lacks inline.
+        InteractionScope(self.receiver,self.receiver,self.screen,self.input)
+
+@dataclass(slots=True,repr=False)
+class _Permit:
+    admission:object
+    profile:object
+    project:object
+    selection:object
+    consent:NativeInteractionConsent
+    consent_revision:int
+    scope:InteractionScope
+    capability:NativeFirstCapability
+    c_prior:NativeCTaskRef|None
+    d_prior:object
+    allowed:frozenset
+    route:str|None=None
+    relation:str|None=None
+    retired:bool=False
+
+class NativeFirstApplication:
+    """Bind the actual private app owner to original Host, no default factory.
+
+    capability() reads the same already configured owner selection;
+    capability_current(cap) validates that exact trusted owner snapshot.
+    authorize_owner(ticket,proposal,reserved,prior_c,prior_d) installs the
+    actual owner/Host relation grant for this one immutable request;
+    claimed_c_current(ticket,prior_c) rechecks its accepted C task binding
+    across transfer/deferred handoff (not a generic bool or a model flag).
+    retire_input(ticket_or_selection,reason) retires only the local first
+    reservation. A claimed/deferred native execution stays in its actual
+    owner registry; never tear down it (or a D Session) on mute.
+    stop_c/close_owner refer only to the actual existing native owner.
+    """
+
+    def __init__(self,host,gateway,*,pipe,loop,owner_generation,clock_ref,ttl_ns,
+        capability,capability_current,os_permission,authorize_owner,claimed_c_current,
+        retire_input,stop_c,close_owner,dsh_describe=None,dsh_dispatch=None,
+        now_ns=None):
+        if (type(gateway) is not OfficialDesktopLink or gateway.is_loopback_fixture
+                or gateway.listening_native is not True or host.dsh is not gateway
+                or not host._dsh_text_only or type(pipe) is not NativePipeOwner
+                or not all(callable(x) for x in (capability,capability_current,os_permission,
+                    authorize_owner,claimed_c_current,retire_input,stop_c,close_owner))
+                or (dsh_describe is None)!=(dsh_dispatch is None)):
+            raise ValueError("exact installed paired owner required")
+        self.host,self.gateway,self.pipe,self.loop=host,gateway,pipe,loop
+        self.generation=owner_generation;self._capability=capability;self._cap_current=capability_current
+        self._os=os_permission;self._authorize_owner=authorize_owner;self._claimed_c=claimed_c_current
+        self._retire_input=retire_input;self._stop_c=stop_c;self._close_owner=close_owner
+        self._closing=False;self._shutdown_future=None;self._display_key=None;self._display_scope=None
+        self._last_selected=None
+        self.projection=HostFirstProjection(host)
+        self.dsh=None if dsh_describe is None else OfficialFirstDshOwner(host,describe=dsh_describe,
+                        dispatch=dsh_dispatch,grant_current=self.grant_current)
+        self.ingress=HostFirstIngress(host,gateway,pipe=pipe,loop=loop,owner_generation=owner_generation,
+           clock_ref=clock_ref,ttl_ns=ttl_ns,selected=self.selected,provider_ready=self.ready,
+           os_permission=self.os_permission,bind_input=self.bind_input,current=self.current,
+           authorize=self.authorize,finish_input=self.finish_input,publish_answer=self.publish_answer,
+           report=self.report,dsh_executor=None if self.dsh is None else self.dsh.adapter(),now_ns=now_ns)
+        # Keep the original native process/owner's event callback. No
+        # second pipe poller or competing native owner.
+        self._previous_event=pipe.on_event
+        def event(receipt):
+            if not self.ingress.on_native_event(self.generation,receipt):self._previous_event(receipt)
+        self._event=event
+        pipe.on_event=event
+
+    def _cap(self):
+        try:
+            c=self._capability()
+            if (type(c) is not NativeFirstCapability or c.owner_generation!=self.generation
+                    or self._cap_current(c) is not True or c.screen!="none" and not c.inline_image):
+                return None
+            return c
+        except Exception:return None
+
+    def _sample(self):
+        if self._closing or self.host._closing or self.host.dsh is not self.gateway:return None
+        c=self._cap()
+        if c is None:return None
+        audio=OfficialListeningAsrAccess.native_recipient(self.gateway)
+        if audio is None:return None
+        scope=InteractionScope(audio,c.receiver,c.screen,c.input)
+        self._last_selected=scope
+        return c,scope
+
+    def selected(self):
+        sample=self._sample()
+        return None if sample is None else sample[1]
+
+    def ready(self,scope):
+        sample=self._sample()
+        return (sample is not None and sample[1]==scope and self.pipe.ready
+                and not self.pipe.closed and not self.pipe.stopping)
+
+    def os_permission(self,scope):
+        try:return self.selected()==scope and self._os(scope) is True
+        except Exception:return False
+
+    def _consent(self,scope):
+        # Real persisted original profile grant; do not bind accepted task
+        # authority to the current microphone activation or its mute veto.
+        h=self.host;c=h._interaction_consent
+        if type(c) is not NativeInteractionConsent or c.store.app is not h.assistant:return None
+        try:
+            with c._lock:
+                if c._closed or c._durable_unknown:return None
+            o=c.store.observe()
+            if not c.store.matches(o,scope):return None
+            with c._lock:
+                if c._closed or c._durable_unknown:return None
+            return c,o.row.revision,c.store._bound[2]
+        except Exception:return None
+
+    def _dsh_scope(self,scope):
+        c=self.dsh.configuration() if self.dsh is not None else None
+        return (c is not None and c.provider==scope.model_receiver.provider
+                and c.configuration==scope.model_receiver.configuration)
+
+    def bind_input(self,admission,scope):
+        h=self.host
+        # Original Host is single foreground execution; a bounded in-flight
+        # first decision prevents two finals reserving the same next revision.
+        # Busy is temporary, not a lifetime quota or automatic resend.
+        if not h.lock._is_owned() or self.ingress._turns or h.task is not None or h._local_reply is not None:return None
+        sample=self._sample();grant=self._consent(scope)
+        if sample is None or sample[1]!=scope or grant is None or not self.os_permission(scope):return None
+        cap=sample[0];consent,grant_revision,profile_ref=grant
+        d_prior=self.dsh.prior() if self.dsh is not None and h._dsh_task is not None else None
+        c_prior=cap.c_prior
+        if c_prior is not None and (c_prior.profile_ref!=profile_ref
+                or c_prior.project_ref!=h.dsh_project or c_prior.owner_generation!=self.generation
+                or c_prior.revision>=delegation.MAX_REVISION
+                or c_prior.phase not in ("scheduled","retired")):return None
+        if d_prior is not None and (d_prior.task is not h._dsh_task or d_prior.task.revision>=delegation.MAX_REVISION):
+            return None
+        # A is always a non-execution answer within the exact model scope.
+        # Candidate new task identity is not an allocated native task/DSH
+        # Session. Already-active exact task uses the immutable next revision
+        # for both continue/revise, not a relation guess before the model.
+        allowed={("A",None)};task_id=admission.request_id;revision=1;ref=None;context=""
+        if c_prior is not None and h._dsh_task is None:
+            task_id,revision=c_prior.task_id,c_prior.revision+1
+            if scope.input!="none" and cap.inline_image:
+                allowed|={("C","continue"),("C","revise")}
+                if cap.context_allowed:context=cap.context
+        elif d_prior is not None and c_prior is None:
+            task_id,revision,ref=d_prior.task.task_id,d_prior.task.revision+1,d_prior.session_ref
+            if self._dsh_scope(scope) and self.dsh.can_select(d_prior):
+                allowed|={("D","continue"),("D","revise")}
+                if cap.context_allowed:context=d_prior.task.goal
+        elif c_prior is None and h._dsh_task is None:
+            if scope.input!="none" and cap.inline_image:allowed.add(("C","new"))
+            if self._dsh_scope(scope) and self.dsh.can_select():allowed.add(("D","new"))
+        # Unknown/legacy or inconsistent same-window task ownership is A
+        # only. Never silently select another execution owner or old Session.
+        permit=_Permit(admission,h.assistant,h.dsh_project,h._visual_selection,consent,grant_revision,
+                       scope,cap,c_prior,d_prior,frozenset(allowed))
+        return HostTaskSelection(permit,profile_ref,h.dsh_project,task_id,revision,grant_revision,
+              cap.provider_name,ref,permit.allowed,cap.max_tokens,context=context,
+              context_allowed=bool(context),want_frame=scope.screen!="none")
+
+    def grant_current(self,ticket):
+        h=self.host;p=ticket.selection.target
+        if (type(p) is not _Permit or p.retired or self._closing or h._closing
+                or h.dsh is not self.gateway or h.assistant is not p.profile or ticket.profile is not p.profile
+                or h.dsh_project!=p.project or h._visual_selection is not p.selection
+                or h._interaction_consent is not p.consent or ticket.scope!=p.scope
+                or ticket.binding.authority_epoch!=p.consent_revision):
+            return False
+        g=self._consent(p.scope)
+        return g is not None and g[0] is p.consent and g[1:]==(p.consent_revision,ticket.binding.profile_ref)
+
+    def current(self,ticket):
+        h=self.host;p=ticket.selection.target
+        if not self.grant_current(ticket):return False
+        if p.route=="A":
+            # Model receipt already claimed: unrelated physical pipe/mic
+            # retirement does not revoke the exact accepted direct reply.
+            return True
+        if p.route=="D":
+            # Actual D owner checks its own selected config and durable task;
+            # the old native pipe is not a D Session lifetime.
+            t=h._dsh_task
+            if p.d_prior is None and t is None:return True
+            if p.d_prior is not None and t is p.d_prior.task:return True
+            return h._task_matches(t) and not h._dsh_paused and (
+                t.task_id,t.revision)==(ticket.binding.task_id,ticket.binding.revision)
+        if p.route=="C":
+            return self._claimed_c(ticket,p.c_prior) is True
+        sample=self._sample()
+        if (sample is None or sample[1]!=p.scope or sample[0]!=p.capability
+                or sample[0].selection is not p.capability.selection or not self.os_permission(p.scope)):return False
+        if p.d_prior is not None:
+            return self.dsh is not None and self.dsh.prior()==p.d_prior
+        # A-only on a known legacy/unknown slot must not lose a live
+        # unrelated task just because its own first turn is received.
+        return not any(r=="D" for r,_ in p.allowed) or h._dsh_task is None
+
+    def authorize(self,ticket,proposal,reserved):
+        h=self.host;p=ticket.selection.target;r=proposal["route"];rel=proposal.get("relation")
+        if (not h.lock._is_owned() or not self.current(ticket) or p.route is not None
+                or (r,rel) not in p.allowed):return False
+        if r=="C" and (reserved["frame_hash"] is None or p.scope.input=="none"
+                or not p.capability.inline_image):return False
+        if r=="D" and (not self._dsh_scope(p.scope) or not self.dsh.can_select(p.d_prior)):return False
+        # This actual authenticated owner callback updates its original
+        # reservation authority. Neither the model relation nor a local
+        # bool from renderer creates a task or grants input.
+        if self._authorize_owner(ticket,proposal,reserved,p.c_prior,p.d_prior) is not True:return False
+        p.route,p.relation=r,rel
+        return True
+
+    def revision_current(self,result,claim,prior_ref):
+        # Original native C scheduler's next-revision admission witness.
+        # May be carried only on its existing authenticated owner channel.
+        b=claim.decision.binding
+        with self.host.lock:
+            t=self.ingress._turns.get(b.request_id)
+            if t is None:return False
+            p=t.ticket.selection.target
+            return (type(p) is _Permit and p.route=="C" and p.relation in ("continue","revise")
+                    and p.c_prior==prior_ref and type(prior_ref) is NativeCTaskRef
+                    and replace(b,frame_identity=None)==t.ticket.binding
+                    and claim.decision.relation==p.relation
+                    and b.task_id==prior_ref.task_id and b.revision==prior_ref.revision+1
+                    and b.owner_generation==prior_ref.owner_generation
+                    and self.current(t.ticket))
+
+    def finish_input(self,admission,selection,reason):
+        p=selection.target
+        if type(p) is not _Permit or p.admission is not admission or p.retired:return
+        p.retired=True
+        # Native owner remains authoritative for a successfully transferred
+        # C/deferred task. D durable original task slot also stays attached.
+        self._retire_input(selection,reason)
+
+    def capture_hint(self,generation,ordinal,active=True):
+        if (type(generation) is not int or generation<=0 or type(ordinal) is not int or ordinal<=0
+                or type(active) is not bool or self._closing):return
+        def start_current():
+            with self.host.lock:
+                c=self.host._interaction_consent
+                s=self.selected()
+                if s is None or s.screen=="none" or not self.ready(s) or not self.os_permission(s):return False
+                if type(c) is not NativeInteractionConsent:return False
+                with c._lock:a=c._active
+                return a is not None and a.generation==generation and a.authority_current()
+        async def send():
+            if (self._closing or not self.pipe.ready or self.pipe.closed or self.pipe.stopping
+                    or active and not start_current()):return
+            try:await self.pipe.send("kouwen.capture.hint",{"generation":generation,"ordinal":ordinal,"active":active})
+            except Exception:pass
+        try:self.loop.call_soon_threadsafe(lambda:asyncio.create_task(send()))
+        except RuntimeError:pass
+
+    def native_binding(self):
+        return replace(self.ingress.native_binding(),capture_hint=self.capture_hint)
+
+    def _display(self,key):
+        if key!=self._display_key:
+            self.projection._scope=None;self.projection._items.clear()
+            self._display_key=key;self._display_scope=None if key is None else secrets.token_hex(16)
+
+    def _display_ticket(self,ticket):
+        if not self.grant_current(ticket):return False
+        p=ticket.selection.target
+        self._display((p.profile,p.selection,p.project,p.consent,p.consent_revision))
+        return True
+
+    def report(self,ticket,status,value=None):
+        with self.host.lock:
+            if self._display_ticket(ticket):self.projection.report(ticket,status,value)
+
+    def publish_answer(self,ticket,answer,disposition):
+        with self.host.lock:
+            return self._display_ticket(ticket) and self.projection.publish_answer(ticket,answer,disposition)
+
+    def view(self):
+        # Display-only local scope. Rotation on profile, project, actual
+        # selection or durable revoke removes earlier private reply details.
+        h=self.host
+        with h.lock:
+            # Mere loss of a capture/provider-ready endpoint does not
+            # erase already claimed local text. A real selected-scope change
+            # or durable veto still retires the private display immediately.
+            scope=self.selected() or self._last_selected
+            g=self._consent(scope) if scope is not None else None
+            key=None if self._closing or g is None else (h.assistant,h._visual_selection,h.dsh_project,g[0],g[1])
+            self._display(key)
+            if key is None:return None
+            return {"scope":self._display_scope,"records":self.projection.view()}
+
+    def stop_task(self,task_id,revision):
+        # Exact scoped Stop; not a microphone mute, blanket app reset, or
+        # assertion about a prior action whose readback is still unknown.
+        pending=self.ingress.stop(task_id,revision)
+        with self.host.lock:
+            h=self.host;t=h._dsh_task
+            if self.dsh is not None and h._task_matches(t) and (t.task_id,t.revision)==(task_id,revision):
+                return self.dsh.stop_local(task_id,revision)
+        try:return self._stop_c(task_id,revision) is True or pending
+        except Exception:return pending
+
+    def shutdown(self,wait=False):
+        # Local veto immediately, release only the original owned generation.
+        # Do not wait while the Host or consent lock is held.
+        with self.host.lock:
+            if not self._closing:
+                self._closing=True
+                for t in self.ingress._turns.values():t.veto.set()
+                async def close():
+                    try:await self.ingress.close()
+                    finally:
+                        if self.pipe.on_event is self._event:self.pipe.on_event=self._previous_event
+                        released=await self._close_owner()
+                    return released is True
+                try:self._shutdown_future=asyncio.run_coroutine_threadsafe(close(),self.loop)
+                except RuntimeError:self._shutdown_future=None
+            f=self._shutdown_future
+        if wait and f is not None:
+            try:
+                # The owning asyncio loop may itself initiate shutdown.
+                if asyncio.get_running_loop() is self.loop:return False
+            except RuntimeError:pass
+            try:return f.result(timeout=3.) is True
+            except Exception:return False
+        return False

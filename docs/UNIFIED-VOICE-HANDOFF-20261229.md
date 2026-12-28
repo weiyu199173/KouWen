@@ -531,3 +531,10 @@ Freefall pinned 9c899c04 和原 Linux prepare_owner_stage 实际 materialize：
 
 - 原 C continue/revise 的不同 revision 条件曾要求路由前先猜模型关系。现在 Host 可在首请求前真实预留同一旧 task/native id 的唯一下一递增 execution revision，`advance_current` 回调证明原实际预约；模型二者皆可选而无需修改 Binding、hash 或重发。continue 仍同 task/Session，版本只是该新语段执行序号，gap/过期/未获 Host permit 拒绝。旧同 revision continue 保留既有精确授权兼容路径。
 - 活动 C 多次语段/改口若锁在同一下一 revision，只能依据 Host 实际 retention order 使用最新不可变终稿；旧同 rev 文本不可重播。root writable exact prepared tree 123/123（新增4条 revision gate/旧语段拒绝，保留原 acting lock）。真实 Host permit 的生产 adapter 接线尚待合入，不增加用户审批。
+
+### 第二十六窄片：原 Host 正式应用接缝、实际授权与本地 D 归属事务
+
+- 原 CompanionHost 的可信 launcher factory 可绑定一个 `NativeFirstApplication`；复用实际 NativeInteractionConsent 持久范围版本、当前 profile/project/OS/visual selection 和已有 native pipe；scope 需要图而 provider 只有文本时不 ready。A 独立答复不绑定麦克风活动代次；C 真实 prior/next revision permit 与现有 scheduler authority callback 对接，VAD capture hint 由同一 pipe loop 非阻塞发送。原三槽 snapshot 接回原 Host，关闭沿现有 owner 生命周期。
+- D 新任务必须在原 delegation 同一 SQLite 事务内预留唯一 task/revision、Session candidate、request/goal/scope hash，真实 owner 消费 CAS 后才可提交原官方任务；继续/改口保留原 Session ID，continue 不改原目标归属；unknown/未消费回执不重复派发。未核实旧 session 时不自动覆盖崩溃留下的 unknown。
+- 当前公开旧 Host 依然只有原单前台 D slot、一个活跃首模型预约，未实现完整多任务 D manager 或忙时第二语段有界接纳/恢复；不能将被拒语段算自然持续对话通过。真实原 paired Node carrier 和原 C owner 的 callback 尚须接入；仍非安装默认 ready。
+- root writable 实际 Host/SQLite/synthetic paired peer 6/6，含原 durable grant、A/麦克风解耦、C next revision、D same task+Session、unknown 与 scope 不支持 inline、capture hint。与既有 Host/native ASR 组合合计27/27；原 delegation/Host 相关回归47/47。未实测外部 DSH Session 或真实设备。

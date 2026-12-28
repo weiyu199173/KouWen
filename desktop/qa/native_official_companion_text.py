@@ -83,6 +83,7 @@ class CompanionHost(Host):
         self._listening_fixture=None
         self._interaction_consent=None
         self._native_mic_notice_until=0.
+        self._native_first_application=None
         # Only the actual paired launcher knows its official data root.
         # This is four cosmetic values, not a task or permission source.
         self._appearance_data_root=(appearance_data_root if self._canonical_workbench
@@ -154,6 +155,40 @@ class CompanionHost(Host):
     def bind_activated_listening_fixture(self,owner,*,selected,ready,os_permission,start_capture,admit):
         return self._bind_activated_listening(owner,selected=selected,ready=ready,
             os_permission=os_permission,start_capture=start_capture,admit=admit,real=False)
+
+    def bind_native_first_application(self,application):
+        # One actual original paired owner, including its release lifecycle.
+        # No renderer or command-line argument can furnish this object.
+        from desktop.assistant.native_first_application import NativeFirstApplication
+        with self.lock:
+            if (type(application) is not NativeFirstApplication or application.host is not self
+                    or application.gateway is not self.dsh or self._native_first_application is not None
+                    or self._closing):return False
+            owner=object()
+            if not self.bind_activated_listening_native(owner,application.native_binding()):return False
+            self._native_first_application=application
+            return True
+
+    def native_first_text(self,owner,text,source_epoch):
+        # Original trusted native keyboard gesture only, not an HTTP/renderer
+        # grant or the old fixed-D text preview.
+        with self.lock:
+            c=self._interaction_consent;a=self._native_first_application
+            if a is None or c is None or owner is not c._owner or self._closing:return False
+            return a.ingress.admit_text(text,source_epoch=source_epoch)
+
+    def native_first_stop(self,owner,task_id,revision):
+        with self.lock:
+            c=self._interaction_consent;a=self._native_first_application
+            if a is None or c is None or owner is not c._owner or self._closing:return False
+        return a.stop_task(task_id,revision)
+
+    def _dsh_stop_locked(self,task):
+        if self._native_first_application is not None and self._task_matches(task):
+            # Native D Session is not the historical one-shot gateway. Local
+            # revoke is exact; never reset the whole pairing for one task.
+            return self._native_first_application.stop_task(task.task_id,task.revision)
+        return super()._dsh_stop_locked(task)
 
     def bind_activated_listening_native(self,owner,binding):
         # The actual installed launcher supplies the current independent
@@ -274,6 +309,8 @@ class CompanionHost(Host):
         if persistent is not None:persistent.shutdown()
         c=self._listening_fixture
         if c is not None and persistent is None:c.revoke()
+        first=self._native_first_application
+        if first is not None:first.shutdown(wait=wait_for_voice)
         worker=super().begin_shutdown(wait_for_voice=wait_for_voice)
         if wait_for_voice and ((c is not None and persistent is None and not c.shutdown_confirmed()) or
                 (persistent is not None and not persistent.shutdown_confirmed())):
@@ -309,6 +346,10 @@ class CompanionHost(Host):
             # only. Its HTTP voice commands remain explicitly disabled.
             state["nativeMicControl"]=True
             state["voice"]=mic.voice()
+        first=self._native_first_application
+        if first is not None:
+            projection=first.view()
+            if projection is not None:state["nativeFirstDecision"]=projection
         return state
 
     def command(self,payload):
@@ -487,9 +528,11 @@ def main(*,native_first_owner_factory=None):
                 # Readiness callbacks belong to the actual selected root
                 # owner, not this historical one-shot QA. No capture opens
                 # while constructing the pair, adapter, or native window.
-                try:binding=native_first_owner_factory(core,gateway)
-                except Exception:binding=None
-                if type(binding) is not NativeFirstInputBinding or not core.bind_activated_listening_native(object(),binding):
+                from desktop.assistant.native_first_application import NativeFirstApplication
+                try:application=native_first_owner_factory(core,gateway)
+                except Exception:application=None
+                if type(application) is not NativeFirstApplication or not core.bind_native_first_application(application):
+                    if type(application) is NativeFirstApplication:application.shutdown(wait=True)
                     print("实际首决策接入未就绪；未开启麦克风或发送。",file=sys.stderr)
                     return 2
             if gateway.voice_preview:
