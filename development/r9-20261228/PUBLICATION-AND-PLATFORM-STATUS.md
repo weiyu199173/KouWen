@@ -12,7 +12,7 @@
 | Windows 原生适配 | [独立源码与范围](../computer-engine-next/WINDOWS-STAGE9-SYNC.md)；源码 17 文件已合入，正式软件 CI 也已合入 [PR #5](https://github.com/weiyu199173/KouWen/pull/5)。 |
 | macOS 原生适配 | [独立 Swift 补丁与固定上游](../stage9-macos-review/REVIEW.md)，源 [PR #2](https://github.com/weiyu199173/KouWen/pull/2)、实际 SDK 工作流 [PR #4](https://github.com/weiyu199173/KouWen/pull/4)。 |
 | DSH 官方 rc.1 VIS / Linux 标题栏正常退出 | [PR #6](https://github.com/weiyu199173/KouWen/pull/6)，固定上游 a27af8b2726eccfcbdbffc1c79b5100248bb81bc；已合入 `engineering/dsh/` 视觉及退出补丁和独立真实构建工作流。 |
-| DSH 官方 Session 接口示例 | [官方同 Session queue/steer/stop 独立接口](../dsh-official-selected-session-example/README.md)，实际固定官源码软件 fixture 9/9；只供已认证官方工作台内显式调用，不是外部桌宠完整接线或私有 Host 替代。 |
+| DSH 官方 Session 接口示例 | [官方同 Session queue/steer/stop 独立接口](../dsh-official-selected-session-example/README.md)，实际固定官源码软件 fixture 9/9。已进一步发布 [独立官方工作台扩展](../dsh-official-workbench-extension-example/REVIEW.md)：[真实官方 CI 52226230431](https://github.com/weiyu199173/KouWen/actions/runs/52226230431) 的 13/13 fixture、类型检查、官方 Host 库与 ClientBundle 编译和真实 module 注册捕获均通过。只供已认证官方工作台内显式调用，不是外部桌宠完整接线或私有 Host 替代。 |
 
 ## 三个平台真实托管软件/构建结果
 
