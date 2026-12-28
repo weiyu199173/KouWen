@@ -597,3 +597,18 @@ keyless rc.4 text relay 已验证的工程价值保留但不再作为默认首�
   必须返回 None，有完整实际命名空间的环境仍核 exact hash 与 monotonic。
   软件运行并非 X11/Wayland 真机捕获；Python 原 FrameRing 真实身份工厂、实际
   Host factory/已授权直连模态输入仍待合入。无新增截图、编码或用户审批。
+
+### 第三十三窄片：原 Python FrameRing 的实际 native 帧身份工厂
+
+- 绑定原已认证 ComputerSession、本机真实同一 monotonic clock_ref、owner generation 与
+  原 WS sidecar/capture capability；从原实际 binary-JPEG FrameRing 与 matching metadata
+  建立 FrameIdentity/FrameMailbox/原一用 FrameLease。缺 meta、scope/layout/epoch、
+  原 source dims/encoded dims、SHA、时钟/seq 错、guard 或原帧未保留时不猜；现有
+  授权前预准备的合格原帧可直接复用，无额外屏幕抓取、重编码或第二模型图。
+- 缺原图/Portal无已证明 capture PTS/云端 time namespace 缺失时保持严格 C unavailable。
+  默认 exact target 比较对所有中间 heartbeat 的目标映射与原实际图像做保守核对，
+  已证明变化后再复原不复活旧 lease；后续需要更好的同源独立目标证据避免不必要等待。
+- root exact public prepared Python139/139（新增7条真实 Session.media/FrameRing
+  软件帧工厂、伪时钟及 scope/layout 反例）；此前广泛当前桌面相关回归173项
+  168通过5环境/样本跳过。仍非实际用户 X11/Wayland 或外部 API；正式 direct 首脑
+  owner factory 与 Host 真实授权 typed claim 正在接入。

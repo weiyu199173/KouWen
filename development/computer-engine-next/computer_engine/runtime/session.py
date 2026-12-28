@@ -40,7 +40,15 @@ class ComputerSession(TargetedStopMixin,Session):
             if not lane.bind_output(queue.put_nowait):return False
             self._first_ipc_sender=asyncio.create_task(self._send_first_ipc(lane,queue))
         self._first_ipc=lane
+        # Original authenticated native owner prewarming may already have an
+        # actual JPEG/geometry receipt. No frame guess on a clock mismatch;
+        # the same first lane may still handle explicitly text-only A/D.
+        self.bind_native_frame_factory(lane.generation,lane.clock_ref)
         return True
+
+    def bind_native_frame_factory(self,owner_generation,clock_ref):
+        from .native_frame_factory import bind_factory
+        return bind_factory(self,owner_generation,clock_ref)
     async def _send_first_ipc(self,lane,queue):
         try:
             while self.owner and not self.closing and self._first_ipc is lane:
@@ -52,6 +60,10 @@ class ComputerSession(TargetedStopMixin,Session):
         except Exception:
             lane.retire()
     async def close(self):
+        from .native_frame_factory import retire_frame_identity,native_factory
+        retire_frame_identity(self)
+        geometry=native_factory(self)
+        if geometry is not None:geometry.retire()
         from .native_handoff_wire import stop_handoffs
         stop_handoffs(self)
         relay,self._first_provider_relay=self._first_provider_relay,None
@@ -70,6 +82,20 @@ class ComputerSession(TargetedStopMixin,Session):
     async def receive(self,msg):
         if isinstance(msg,bytes):return await super().receive(msg)
         event=json.loads(msg);kind=event['type']
+        from .native_frame_factory import capability,parse_geometry,record_geometry,retire_frame_identity
+        if kind=="media.frame.meta" and capability(self):
+            try:
+                parsed=parse_geometry(self,msg,event)
+                result=await super().receive(msg)
+                record_geometry(self,parsed)
+                return result
+            except Exception:
+                retire_frame_identity(self)
+                raise
+        if kind=="client.state" and capability(self):
+            result=await super().receive(msg)
+            if self.frames_held is not None or self.guard_tripped():retire_frame_identity(self)
+            return result
         from .keyless_provider_wire import EVENT as PROVIDER_EVENT,valid_from_host
         if kind==PROVIDER_EVENT:
             from .first_decision_ipc import strict_pairs

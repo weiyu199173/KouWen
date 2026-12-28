@@ -1,0 +1,317 @@
+"""Real Linux native original-FrameRing identity factory.
+
+No capture, model, authority grant, replacement Frame or renderer image.
+Only the same verified local native WebSocket's geometry sidecar can publish
+a FrameIdentity. A missing/mismatched source clock is unavailable, not a
+timestamp inferred from message arrival.
+"""
+from __future__ import annotations
+from collections import deque
+from dataclasses import dataclass,field
+from pathlib import Path
+import hashlib,json,math,os,re,sys,time
+from functools import lru_cache
+from .frame_contract import FrameEpoch,FrameMapping,FrameIdentity,FrameMailbox
+from .verified_readback import finite_time,matches_frame,retained
+
+CAPABILITY="kouwen.frame.v1"
+UINT=(1<<63)-1
+HEX=re.compile(r"[0-9a-f]{64}\Z")
+CLOCK=re.compile(r"linux-monotonic:[0-9a-f]{64}\Z")
+FIELDS=frozenset(("v","native_session","seq","display","scope_kind","scope_ref","source_ref",
+                  "source_kind","clock_ref","capture_epoch","layout_revision","source_size",
+                  "frame_size","region","width_cap","captured_mono_ns","buffer_observed_ns",
+                  "buffer_seq","native_captured"))
+
+@lru_cache(maxsize=1)
+def local_clock_ref():
+    """Same concrete Linux monotonic clock/time namespace as native owner.
+    The boot/namespace hash stays in the local trusted owner lane, never model.
+    """
+    try:
+        if sys.platform!="linux" or "CLOCK_MONOTONIC" not in time.get_clock_info("monotonic").implementation:
+            return None
+        boot=Path("/proc/sys/kernel/random/boot_id").read_text(encoding="utf-8").strip()
+        ns=os.readlink("/proc/self/ns/time")
+        if not boot or not ns.startswith("time:["):return None
+        return "linux-monotonic:"+hashlib.sha256((boot+"\n"+ns).encode("utf-8")).hexdigest()
+    except (OSError,UnicodeError,AttributeError):return None
+
+def uint(v,min_=0,max_=UINT):return type(v) is int and min_<=v<=max_
+def hex64(v):return type(v) is str and HEX.fullmatch(v) is not None
+def exact(d,k):return type(d) is dict and set(d)==set(k)
+def pair(v):return type(v) is list and len(v)==2 and all(uint(x,1,(1<<32)-1) for x in v)
+def _pairs(pairs):
+    result={}
+    for k,v in pairs:
+        if k in result:raise ValueError("duplicate native frame metadata")
+        result[k]=v
+    return result
+def capability(owner):return CAPABILITY in getattr(owner,"capabilities",())
+
+@dataclass(frozen=True,slots=True)
+class NativeFrameReceipt:
+    native_session:str
+    frame_seq:int
+    display:int
+    scope_kind:str
+    scope_ref:str
+    source_ref:str
+    source_kind:str
+    clock_ref:str|None
+    capture_epoch:int
+    layout_revision:int
+    source_size:tuple[int,int]
+    frame_size:tuple[int,int]
+    region:tuple[float,float,float,float]
+    width_cap:int
+    captured_mono_ns:int|None
+    buffer_observed_ns:int|None
+    buffer_seq:int|None
+    native_captured:float
+    received_ns:int=field(compare=False)
+    def mapping(self):
+        return FrameMapping(str(self.display),self.layout_revision,*self.source_size,*self.frame_size,self.region)
+    def epoch(self,generation):
+        return FrameEpoch(generation,self.capture_epoch,self.scope_ref,self.source_ref,self.clock_ref)
+
+def parse_geometry(owner,raw,event):
+    """Validate exact native envelope + existing JPEG before accepting metadata."""
+    if not capability(owner):return None
+    if owner.owner is not True or owner.local or owner.ws is None:return None
+    d=event.get("data")
+    if type(d) is not dict or "kouwen_geometry" not in d:return None
+    if type(raw) is not str or len(raw.encode("utf-8"))>65536:raise ValueError("native geometry envelope size")
+    e=json.loads(raw,object_pairs_hook=_pairs)
+    if (not exact(e,("type","id","session","ts","data")) or e["type"]!="media.frame.meta"
+            or e["session"]!=owner.id or type(e["id"]) is not str or not finite_time(e["ts"])):
+        raise ValueError("native frame geometry owner session mismatch")
+    d=e["data"];g=d.get("kouwen_geometry")
+    frame=owner.ring.newest()
+    if (not exact(g,FIELDS) or type(g["v"]) is not int or g["v"]!=1 or g["native_session"]!=owner.id
+            or frame is None or not uint(g["seq"],1,(1<<32)-1) or g["seq"]!=frame.seq
+            or type(d.get("seq")) is not int or d["seq"]!=g["seq"]
+            or not pair(g["source_size"]) or not pair(g["frame_size"])
+            or tuple(g["frame_size"])!=(frame.width,frame.height)
+            or type(d.get("width")) is not int or type(d.get("height")) is not int
+            or (d["width"],d["height"])!=(frame.width,frame.height)
+            or not uint(g["display"],1,(1<<32)-1) or type(d.get("display")) is not int or d["display"]!=g["display"]
+            or owner.capture_mode not in ("screen","app")
+            or owner.capture_mode=="screen" and g["display"]!=owner.display
+            or g["scope_kind"]!=("screen" if owner.capture_mode=="screen" else "private")
+            or not hex64(g["scope_ref"]) or not hex64(g["source_ref"])
+            or not uint(g["capture_epoch"],1) or not uint(g["layout_revision"],1)
+            or not type(g["width_cap"]) is int or g["width_cap"] not in (1280,1920)
+            or type(g["region"]) is not list or len(g["region"])!=4
+            or any(type(x) not in (int,float) or not math.isfinite(x) for x in g["region"])
+            or g["region"][2]<=0 or g["region"][3]<=0
+            or not finite_time(g["native_captured"]) or g["native_captured"]!=d.get("captured")
+            or not finite_time(d.get("captured"))
+            or not finite_time(frame.meta.get("client_ts")) or g["native_captured"]>frame.meta["client_ts"]):
+        raise ValueError("native frame geometry does not match accepted source JPEG")
+    # Existing private FrameMeta has region; full-screen region is explicit
+    # only in the trusted new sidecar, not guessed from encoded scale.
+    if d.get("region") is not None and d["region"]!=g["region"]:raise ValueError("native frame region mismatch")
+    expected_scale=g["frame_size"][0]/g["region"][2]
+    if not finite_time(d.get("scale")) or not math.isclose(d["scale"],expected_scale,rel_tol=1e-12,abs_tol=1e-12):
+        raise ValueError("native frame scale mismatch")
+    factor=(g["source_size"][0]+g["width_cap"]-1)//g["width_cap"]
+    if tuple(g["frame_size"])!=(g["source_size"][0]//factor,g["source_size"][1]//factor):
+        raise ValueError("native encoder receipt dimensions mismatch")
+    now=time.monotonic_ns()
+    if g["source_kind"]=="x11_sync":
+        if (type(g["clock_ref"]) is not str or CLOCK.fullmatch(g["clock_ref"]) is None
+                or not uint(g["captured_mono_ns"],1) or g["buffer_observed_ns"] is not None or g["buffer_seq"] is not None):
+            raise ValueError("invalid X11 native capture clock")
+        # An independently identified same-clock frame can never have been
+        # captured in the future. A different namespace is unavailable, not
+        # normalized using local receipt time.
+        if g["clock_ref"]==local_clock_ref() and g["captured_mono_ns"]>now:
+            raise ValueError("native capture in future")
+    elif g["source_kind"]=="portal_cached":
+        if (g["captured_mono_ns"] is not None
+                or g["clock_ref"] is not None and (type(g["clock_ref"]) is not str or CLOCK.fullmatch(g["clock_ref"]) is None)
+                or g["buffer_observed_ns"] is not None and not uint(g["buffer_observed_ns"],1)
+                or g["buffer_seq"] is not None and not uint(g["buffer_seq"],1)):
+            raise ValueError("invalid Portal diagnostic observation")
+    else:raise ValueError("unknown native frame source")
+    receipt=NativeFrameReceipt(g["native_session"],g["seq"],g["display"],g["scope_kind"],g["scope_ref"],g["source_ref"],
+        g["source_kind"],g["clock_ref"],g["capture_epoch"],g["layout_revision"],tuple(g["source_size"]),tuple(g["frame_size"]),
+        tuple(g["region"]),g["width_cap"],g["captured_mono_ns"],g["buffer_observed_ns"],g["buffer_seq"],float(g["native_captured"]),now)
+    receipt.mapping() # actual dimensions/aspect/region, independently checked
+    return frame,receipt
+
+def _inbox(owner):
+    box=getattr(owner,"_kouwen_native_receipts",None)
+    if box is None:box=owner._kouwen_native_receipts=deque(maxlen=16)
+    return box
+
+def native_factory(owner):return getattr(owner,"_kouwen_native_frame_factory",None)
+
+def retire_frame_identity(owner):
+    _inbox(owner).clear()
+    f=native_factory(owner)
+    if f is not None:f.suspend()
+
+def record_geometry(owner,parsed):
+    """Run only after the original FrameMeta has completed for the exact JPEG."""
+    if parsed is None:
+        if capability(owner):retire_frame_identity(owner)
+        return False
+    frame,r=parsed
+    if (owner.ring.newest() is not frame or not frame.meta.get("meta_received")
+            or frame.meta.get("captured")!=r.native_captured or frame.meta.get("display")!=r.display
+            or owner.guard_tripped() or owner.frame_hold(frame) is not None):
+        retire_frame_identity(owner);return False
+    box=_inbox(owner)
+    if box:
+        old,prior=box[-1]
+        if r.frame_seq<=prior.frame_seq:
+            if old is frame and r==prior:return True
+            retire_frame_identity(owner);return False
+        if (r.capture_epoch<prior.capture_epoch or r.layout_revision<prior.layout_revision
+                or r.captured_mono_ns is not None and prior.captured_mono_ns is not None
+                   and r.captured_mono_ns<prior.captured_mono_ns):
+            retire_frame_identity(owner);return False
+    if box and r.frame_seq>box[-1][1].frame_seq+1:
+        retire_frame_identity(owner) # missing/invalid old meta: never revive older lease
+        box=_inbox(owner)
+    box.append((frame,r))
+    f=native_factory(owner)
+    if f is not None:f.publish(frame,r)
+    return True
+
+class NativeFrameFactory:
+    """One trusted original Console/ComputerSession, generation and clock.
+    FrameMailbox stores references only; JPEG bytes are the original Ring.
+    """
+    def __init__(self,owner,owner_generation,clock_ref):
+        from .session import ComputerSession
+        if (not isinstance(owner,ComputerSession) or owner.owner is not True or owner.local or owner.ws is None or not capability(owner)
+                or not uint(owner_generation,1) or clock_ref is None or clock_ref!=local_clock_ref()):
+            raise ValueError("verified native frame owner and same local clock required")
+        self.owner=owner;self.ws=owner.ws;self.generation=owner_generation;self.clock_ref=clock_ref
+        self.mailbox=None;self._identities=deque(maxlen=16)
+        self._scope_source=None;self._last_epoch=-1;self._last_layout=-1;self._last_source_geometry=None
+        self._last_seq=0;self._last_capture=-1;self._digest_bytes=None;self._digest=None
+        self._retired=False
+    def now_ns(self):return time.monotonic_ns()
+    def live(self):
+        o=self.owner
+        return (not self._retired and o.ws is self.ws and o.owner is True and not o.local
+                and not o.closing and not o.stopping and not o.guard_tripped() and capability(o))
+    def suspend(self):
+        if self.mailbox is not None:self.mailbox.retire()
+        self.mailbox=None;self._identities.clear();self._digest_bytes=None;self._digest=None
+    def retire(self):
+        self._retired=True;self.suspend()
+    def publish(self,frame,r):
+        try:
+            if (not self.live() or type(r) is not NativeFrameReceipt or r.native_session!=self.owner.id
+                    or self.owner.ring.newest() is not frame or not retained(self.owner.ring,frame)
+                    or frame.meta.get("captured")!=r.native_captured or frame.meta.get("meta_received") is not True
+                    or (frame.width,frame.height)!=r.frame_size or self.owner.frame_hold(frame) is not None):
+                self.suspend();return False
+            if r.source_kind!="x11_sync" or r.clock_ref!=self.clock_ref or r.captured_mono_ns is None:
+                self.suspend();return False
+            if not 0<r.captured_mono_ns<=r.received_ns<=self.now_ns():
+                self.suspend();return False
+            source=r.scope_ref,r.source_ref
+            if self._scope_source is not None and source!=self._scope_source:
+                self.retire();return False # scope/actual source change needs a new trusted owner binding
+            if (r.capture_epoch<self._last_epoch or r.layout_revision<self._last_layout
+                    or r.frame_seq<=self._last_seq or r.captured_mono_ns<self._last_capture):
+                self.retire();return False
+            mapping=r.mapping()
+            if (self._last_source_geometry is not None and mapping.source_geometry()!=self._last_source_geometry
+                    and r.layout_revision<=self._last_layout):
+                self.retire();return False
+            epoch=r.epoch(self.generation)
+            if self.mailbox is None or self.mailbox.epoch!=epoch:
+                self.suspend();self.mailbox=FrameMailbox(epoch)
+            # Identical upstream heartbeat may reuse the bytes object; avoid
+            # recomputing SHA256 if truly same immutable bytes.
+            if self._digest_bytes is not frame.jpeg:
+                self._digest=hashlib.sha256(frame.jpeg).hexdigest()
+                self._digest_bytes=frame.jpeg
+            identity=FrameIdentity(self.generation,r.capture_epoch,r.scope_ref,r.source_ref,self.clock_ref,
+                r.frame_seq,r.captured_mono_ns,mapping,self._digest)
+            if not self.mailbox.publish(identity,received_ns=r.received_ns,now_clock_ref=self.clock_ref):
+                self.retire();return False
+            self._identities.append((frame,identity,frame.jpeg,r.native_captured))
+            self._scope_source=source;self._last_epoch=r.capture_epoch;self._last_layout=r.layout_revision
+            self._last_source_geometry=mapping.source_geometry();self._last_seq=r.frame_seq;self._last_capture=r.captured_mono_ns
+            return True
+        except Exception:self.suspend();return False
+    def identity_for(self,frame,owner=None):
+        if not self.live() or owner is not None and owner is not self.owner or self.mailbox is None:return None
+        if not retained(self.owner.ring,frame) or self.owner.frame_hold(frame) is not None:return None
+        for f,i,original_jpeg,native_captured in self._identities:
+            if (f is frame and frame.jpeg is original_jpeg and frame.seq==i.frame_seq
+                    and (frame.width,frame.height)==(i.mapping.frame_width,i.mapping.frame_height)
+                    and frame.meta.get("meta_received") is True and frame.meta.get("captured")==native_captured):
+                return i
+        return None
+    @property
+    def latest(self):
+        f=self.owner.ring.newest()
+        i=self.identity_for(f)
+        return i if i is not None and self.mailbox is not None and self.mailbox.latest==i else None
+    def latest_fresh(self,max_age_ns):
+        i=self.latest
+        now=self.now_ns()
+        return i if i is not None and uint(max_age_ns,1) and 0<=now-i.captured_ns<=max_age_ns else None
+    def receipt_for(self,frame):
+        i=self.identity_for(frame)
+        if i is None:return None
+        return next((r for f,r in _inbox(self.owner) if f is frame and r.frame_seq==i.frame_seq),None)
+    @property
+    def latest_frame(self):
+        f=self.owner.ring.newest()
+        return f if self.latest is not None else None
+    def exact_target_current(self,identity,latest):
+        """Conservative actual visual witness for unchanged content, not
+        permission. A changed image needs real independent target review;
+        never assume that a newer heartbeat or receipt means same target.
+        """
+        if (not self.live() or type(identity) is not FrameIdentity or type(latest) is not FrameIdentity
+                or self.latest!=latest or identity.epoch!=latest.epoch or identity.mapping!=latest.mapping):
+            return False
+        return (identity.content_sha256==latest.content_sha256
+                and any(i==identity and self.identity_for(f)==identity for f,i,_,_ in self._identities)
+                and all(i.epoch==identity.epoch and i.mapping==identity.mapping and i.content_sha256==identity.content_sha256
+                    for _,i,_,_ in self._identities if identity.frame_seq<=i.frame_seq<=latest.frame_seq))
+    def bound_frame_current(self,binding,frame=None):
+        i=binding.frame_identity;latest=self.latest
+        return (latest is not None and type(i) is FrameIdentity and binding.owner_generation==self.generation
+                and (frame is None or self.identity_for(frame)==i) and self.exact_target_current(i,latest))
+    def lease(self,binding,authority,*,max_age_ns,target_current=None,readback=None):
+        """Use only the actual existing FrameLease and trusted Host authority.
+        Default witness is exact unchanged current pixels; an actual original
+        owner-specific target verifier can supply a stronger proof separately.
+        """
+        from .frame_lease import FrameLease
+        if (self.latest is None or self.mailbox is None or binding.frame_identity is None
+                or binding.owner_generation!=self.generation
+                or binding.frame_identity.epoch!=self.mailbox.epoch
+                or not any(self.identity_for(f)==binding.frame_identity for f,_,_,_ in self._identities)):
+            return None
+        witness=self.exact_target_current if target_current is None else target_current
+        try:return FrameLease(binding,ring=self.owner.ring,mailbox=self.mailbox,authority=authority,
+            now_ns=self.now_ns,clock_ref=self.clock_ref,max_age_ns=max_age_ns,target_current=witness,readback=readback)
+        except (TypeError,ValueError):return None
+
+def bind_factory(owner,generation,clock_ref):
+    current=native_factory(owner)
+    if current is not None:
+        return current if current.generation==generation and current.clock_ref==clock_ref and current.live() else None
+    try:f=NativeFrameFactory(owner,generation,clock_ref)
+    except (ValueError,TypeError):return None
+    owner._kouwen_native_frame_factory=f
+    # Latest ACTUAL frame may already be present from native prewarming.
+    # Bind its original receipt, not a guessed screenshot time/geometry.
+    box=_inbox(owner)
+    if box:
+        frame,r=box[-1]
+        if owner.ring.newest() is frame:f.publish(frame,r)
+    return f
