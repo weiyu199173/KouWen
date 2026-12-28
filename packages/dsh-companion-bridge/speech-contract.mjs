@@ -93,3 +93,51 @@ export function publishListeningSpeechStatus(root,secret,ready){
   try{writeFileSync(fd,JSON.stringify(listeningSpeechStatus(secret,ready)))}finally{closeSync(fd)}
   renameSync(temporary,join(root,'listening-speech-provider-status.json'))
 }
+
+
+// Real explicit native listening is a distinct signed scope in the same
+// v2 transcript transport. The old v1 and synthetic v2 remain unchanged.
+export const NATIVE_LISTENING_FIELDS=Object.freeze([...LISTENING_FIELDS,'scopeRevision','receiverConfiguration'])
+export const signNativeListening=(secret,g)=>sign(secret,['kouwen-native-listening-speech-grant-v2',...NATIVE_LISTENING_FIELDS.map(k=>g[k])])
+export function validateNativeListeningGrant(raw,secret,now=Date.now()){
+  if(!exact(raw,[...NATIVE_LISTENING_FIELDS,'mac'])||
+     !Number.isSafeInteger(raw.scopeRevision)||raw.scopeRevision<1||!hex(raw.receiverConfiguration,64)||
+     !equal(raw.mac,signNativeListening(secret,raw)))return null
+  // Reuse the exact existing v2 segment/time/frame/nonce validation; the
+  // independent native MAC also authenticates the durable scope revision.
+  const g=Object.fromEntries(LISTENING_FIELDS.map(k=>[k,raw[k]]))
+  if(!validateListeningSpeechGrant({...g,mac:signListeningSpeech(secret,g)},secret,now))return null
+  const {mac,...plain}=raw;return Object.freeze(plain)
+}
+export function readNativeListeningGrant(root,secret){
+  let fd
+  try{
+    fd=openSync(join(root,'listening-speech-grant.json'),constants.O_RDONLY|constants.O_NOFOLLOW)
+    const s=fstatSync(fd)
+    if(!s.isFile()||s.uid!==process.getuid()||s.nlink!==1||(s.mode&0o777)!==0o600||s.size>2048)return null
+    const b=Buffer.alloc(2049),n=readSync(fd,b,0,b.length,0)
+    if(n!==s.size||n>2048)return null
+    const text=b.subarray(0,n).toString('utf8').trim(),raw=JSON.parse(text)
+    return JSON.stringify(raw)===text?validateNativeListeningGrant(raw,secret):null
+  }catch{return null}finally{if(fd!==undefined)closeSync(fd)}
+}
+const nativeListeningBinding=g=>[...listeningBinding(g),g.scopeRevision,g.receiverConfiguration]
+export const nativeListeningReady=(secret,g)=>sign(secret,['kouwen-native-listening-speech-ready-v2',...nativeListeningBinding(g)])
+export const nativeListeningFinal=(secret,g,goalHash)=>sign(secret,['kouwen-native-listening-speech-final-v2',...nativeListeningBinding(g),goalHash])
+
+export function nativeListeningStatus(secret,recipient){
+  const ready=recipient!==null
+  if(ready&&(!exact(recipient,['provider','endpoint','configuration'])||
+      recipient.provider!=='deepseek-official'||recipient.endpoint!=='https://api.deepseek.com/v1/tools/asr'||
+      !hex(recipient.configuration,64)))throw Error('KOUWEN_NATIVE_LISTENING_DENIED')
+  const proof=sign(secret,['kouwen-native-listening-provider-status-v2',ready,
+    recipient?.provider??null,recipient?.endpoint??null,recipient?.configuration??null])
+  if(!proof)throw Error('KOUWEN_NATIVE_LISTENING_DENIED')
+  return {kind:'native-listening-provider-status',ready,recipient,proof}
+}
+export function publishNativeListeningStatus(root,secret,recipient){
+  const temporary=join(root,'native-listening-provider-status.tmp')
+  const fd=openSync(temporary,constants.O_CREAT|constants.O_EXCL|constants.O_WRONLY|constants.O_NOFOLLOW,0o600)
+  try{writeFileSync(fd,JSON.stringify(nativeListeningStatus(secret,recipient)))}finally{closeSync(fd)}
+  renameSync(temporary,join(root,'native-listening-provider-status.json'))
+}

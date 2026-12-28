@@ -413,23 +413,34 @@ def present_native_audio_approval(owner,*,profile="short"):
 # and a repeatable verified transport. The existing one-shot grant is intact.
 _LISTENING_FIXTURE=object()
 _LISTENING_ACTIVATED_FIXTURE=object()
+_LISTENING_NATIVE_ACTIVATION=object()
 LISTENING_SEGMENT_MAX_FRAMES=_LONG_SEGMENT_FRAMES
 
 
 class ListeningFixtureApproval:
-    def __init__(self,mint,owner,*,seconds,activation=None):
+    def __init__(self,mint,owner,*,seconds,activation=None,native_link=None):
         from .persistent_interaction_consent import InteractionActivation
         if type(owner) is not object:raise ValueError("exact listening owner required")
-        if mint is _LISTENING_ACTIVATED_FIXTURE:
+        real=mint is _LISTENING_NATIVE_ACTIVATION
+        if mint is _LISTENING_ACTIVATED_FIXTURE or real:
             if (seconds is not None or type(activation) is not InteractionActivation
                     or activation.controller._owner is not owner
                     or not activation.authority_current()):raise ValueError("exact native activation required")
+            if real:
+                from .official_desktop_link import OfficialDesktopLink
+                from .official_desktop_speech import OfficialListeningAsrAccess
+                if (type(native_link) is not OfficialDesktopLink or native_link.is_loopback_fixture
+                        or not native_link.listening_native or native_link.voice_preview
+                        or OfficialListeningAsrAccess.native_recipient(native_link)!=activation.scope.audio_receiver):
+                    raise ValueError("exact real listening pairing and recipient required")
+            elif native_link is not None:raise ValueError("fixture cannot use native listening pairing")
             deadline=float("inf");generation=activation.generation-1
-        elif (mint is _LISTENING_FIXTURE and activation is None
+        elif (mint is _LISTENING_FIXTURE and activation is None and native_link is None
                 and type(seconds) in (int,float) and math.isfinite(seconds) and 0<seconds<=SESSION_LIMIT):
             deadline=time.monotonic()+seconds;generation=0
         else:raise ValueError("bounded or explicitly activated listening fixture required")
         self._owner=owner;self.deadline=deadline;self.activation=activation
+        self.real,self.native_link=real,native_link
         self._lock=Lock();self._veto=Event();self._generation=generation
         self._lease=None
 
@@ -477,6 +488,11 @@ def activated_listening_fixture(owner,activation):
     # Durable approval is not an input argument; only a live private
     # native activation selected by NativeInteractionConsent qualifies.
     return ListeningFixtureApproval(_LISTENING_ACTIVATED_FIXTURE,owner,seconds=None,activation=activation)
+
+
+def activated_listening_native(owner,activation,link):
+    return ListeningFixtureApproval(_LISTENING_NATIVE_ACTIVATION,owner,
+        seconds=None,activation=activation,native_link=link)
 
 
 class _ListeningGeneration:

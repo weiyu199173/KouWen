@@ -1,8 +1,9 @@
-"""A bounded synthetic continuous input lane on the original Capture.
+"""One continuous input lane on the original Capture.
 
-The original native QA remains single-shot. No production launcher, Key,
-external model or wire protocol is enabled by this class. The trusted
-fixture installer must inject both the local fake Capture factory and ASR.
+Historical fixture naming is retained for compatibility. Native mode needs
+the exact installed signed provider plus a trusted active consent owner.
+Default/legacy one-shot launchers remain unchanged; no raw Key or additional
+Brain is introduced here.
 """
 import threading,time
 
@@ -14,8 +15,14 @@ from .ordinary_audio_consent import ListeningFixtureApproval
 class ListeningFixtureController:
     def __init__(self,approval,owner,*,start_capture,transcribe,submit):
         if (type(approval) is not ListeningFixtureApproval or not approval.current(owner)
-                or not all(callable(x) for x in (start_capture,transcribe,submit))
-                or start_capture==Capture.start):
+                or not all(callable(x) for x in (start_capture,transcribe,submit))):
+            raise ValueError("exact listening input owner required")
+        if approval.real:
+            from .official_desktop_speech import OfficialListeningAsrAccess
+            if (start_capture!=Capture.start or type(transcribe) is not OfficialListeningAsrAccess
+                    or transcribe._approval is not approval or transcribe._link is not approval.native_link):
+                raise ValueError("real capture requires the exact installed signed provider")
+        elif start_capture==Capture.start:
             raise ValueError("explicit synthetic capture and provider required")
         self._approval,self._owner=approval,owner
         self._start_capture,self._transcribe,self._submit=start_capture,transcribe,submit
@@ -47,7 +54,12 @@ class ListeningFixtureController:
         with self._control:
             old=self._source;prior=self._approval.activation
             if (prior is None or prior.local_current() or approval.activation.generation<=prior.generation
+                    or approval.real is not self._approval.real
+                    or approval.native_link is not self._approval.native_link
                     or old is not None and (old.release_known is not True or not old.join(0))):return False
+            if approval.real:
+                from .official_desktop_speech import OfficialListeningAsrAccess
+                if type(transcribe) is not OfficialListeningAsrAccess or transcribe._approval is not approval:return False
             self._approval,self._transcribe,self._source=approval,transcribe,None
             self._revision+=1;return True
 
@@ -105,6 +117,6 @@ class ListeningFixtureController:
         elif released is not True:stage="release_unknown"
         elif reason=="temporary_mute" and valid:stage="muted"
         else:stage="off"
-        return dict(fixture=True,authorized=valid,captureRevision=rev,stage=stage,
+        return dict(fixture=not self._approval.real,authorized=valid,captureRevision=rev,stage=stage,
             releaseKnown=released,reason=reason,generation=source._listening.generation if source is not None else 0,
             incomplete=None if source is None else source._stream_issue)

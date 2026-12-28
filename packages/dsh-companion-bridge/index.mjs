@@ -8,9 +8,9 @@ import {randomUUID} from 'node:crypto'
 import {once} from 'node:events'
 import {signedGrant,readyProof,goal,leaseFor,addLease,live,retire,settle,streamAllowed,actualText,exact,PROVIDER,MODEL,PRESET,REQUEST_GATE_CODES,STREAM_GATE_CODES} from './contract.mjs'
 import {installWireFence} from './wire-fence.mjs'
-import {readSpeechGrant,publishSpeechProviderStatus,readListeningSpeechGrant,publishListeningSpeechStatus} from './speech-contract.mjs'
-import {runSpeechChannel,runListeningSpeechChannel,createListeningSpeechLane} from './speech-bridge.mjs'
-import {loadOfficialSpeechServices,transcribeApprovedOfficialSpeech,transcribeOwnedSpeechFixture} from './speech-provider.mjs'
+import {readSpeechGrant,publishSpeechProviderStatus,readListeningSpeechGrant,publishListeningSpeechStatus,readNativeListeningGrant,publishNativeListeningStatus} from './speech-contract.mjs'
+import {runSpeechChannel,runListeningSpeechChannel,runNativeListeningSpeechChannel,createListeningSpeechLane} from './speech-bridge.mjs'
+import {loadOfficialSpeechServices,transcribeApprovedOfficialSpeech,transcribeOwnedSpeechFixture,describeNativeListeningRecipient} from './speech-provider.mjs'
 
 export const name='kouwen-companion-bridge'
 export const inject=['appReady','sessionController','workspaceRegistry','agents','llm','tools','deepseekAuth','deepseekLlmApiExtensions']
@@ -153,29 +153,41 @@ export function apply(ctx,config={}){
   // This separate repeatable transcript-only path is a synthetic fixture
   // until the real continuous native scope and provider permission exist.
   const listeningPreview=process.env.DSH_KOUWEN_LISTENING_PREVIEW==='1'
-  if(listeningPreview&&(voicePreview||fixtureOrigin===undefined))return
+  // Explicit private installed launcher mode, never an ordinary pairing,
+  // fixture origin or old voice-before-task path.
+  const nativeListening=process.env.DSH_KOUWEN_NATIVE_LISTENING==='1'
+  if((listeningPreview&&(voicePreview||fixtureOrigin===undefined||nativeListening))||
+     (nativeListening&&(voicePreview||fixtureOrigin!==undefined)))return
   const root=join(runtime,'kouwen-dsh-'+pairId),workspace=join(data,'kouwen','desktop-text-workspace')
   let fence
   try{fence=installWireFence(ctx,fixtureOrigin?fixtureOrigin+'/v1/messages':REAL_URL)}catch{return}
   const route=routeChecker(ctx,fixtureOrigin)
   const checkRoute=async()=>fence.intact()&&await route()&&fence.intact()
   let stopGrantWake=null,active=null,stopped=false,unknown=false,spent=false,speechSpent=false,speechHash=null,speechServices=null,speechReady=false
-  let listeningReady=false,listeningServices=null
-  const listeningLane=listeningPreview?createListeningSpeechLane({
+  let listeningReady=false,listeningServices=null,nativeRecipient=null,nativeReadiness=null
+  const listeningLane=(listeningPreview||nativeListening)?createListeningSpeechLane({
     consume:g=>consume(root,g),wake:()=>poll(),
     run:async(g,path,controller)=>{
       const services=loadOfficialSpeechServices(ctx);listeningServices=services
       if(controller.signal.aborted||stopped||!listeningReady)throw Error('KOUWEN_LISTENING_DENIED')
-      // Same actual loaded official ASR implementation and owned fixture
-      // endpoint. No Agent, Session, copied Key, or alternate HTTP client.
-      await runListeningSpeechChannel(g,secret,path,controller,
-        scope=>transcribeOwnedSpeechFixture(services,scope,fixtureOrigin))
+      // Exact loaded official ASR service, no Agent, Session, copied Key
+      // or alternate HTTP client. Real and synthetic domains cannot mix.
+      if(nativeListening){
+        const recipient=await describeNativeListeningRecipient(services,controller.signal)
+        if(!nativeRecipient||recipient.configuration!==nativeRecipient.configuration||
+           g.receiverConfiguration!==recipient.configuration||controller.signal.aborted)throw Error('KOUWEN_NATIVE_LISTENING_DENIED')
+        await runNativeListeningSpeechChannel(g,secret,path,controller,
+          scope=>transcribeApprovedOfficialSpeech(services,scope))
+      }else{
+        await runListeningSpeechChannel(g,secret,path,controller,
+          scope=>transcribeOwnedSpeechFixture(services,scope,fixtureOrigin))
+      }
     }
   }):null
   const retireListening=()=>{
     if(!listeningLane)return
-    listeningReady=false;listeningLane.revoke()
-    try{if(privateDir(root))publishListeningSpeechStatus(root,secret,false)}catch{}
+    listeningReady=false;nativeRecipient=null;nativeReadiness?.abort();listeningLane.revoke()
+    try{if(privateDir(root))nativeListening?publishNativeListeningStatus(root,secret,null):publishListeningSpeechStatus(root,secret,false)}catch{}
   }
   const revoke=()=>{
     retireListening()
@@ -188,7 +200,7 @@ export function apply(ctx,config={}){
   if(voicePreview)ctx.on('loader/partial-dispose',entry=>{
     if(speechServices&&(entry===speechServices.providerEntry||!speechServices.providerCurrent()))revoke()
   },{global:true})
-  if(listeningPreview)ctx.on('loader/partial-dispose',entry=>{
+  if(listeningPreview||nativeListening)ctx.on('loader/partial-dispose',entry=>{
     if(listeningServices&&(entry===listeningServices.providerEntry||!listeningServices.providerCurrent()))retireListening()
   },{global:true})
   ctx.on('llm/stream',(req,next)=>{
@@ -377,11 +389,14 @@ export function apply(ctx,config={}){
     if(listeningReady&&listeningLane&&!listeningLane.busy()&&!listeningLane.retired()){
       const path=join(root,'listening-speech.sock')
       if(socketOwned(path)){
-        const g=readListeningSpeechGrant(root,secret)
-        if(g)listeningLane.accept(g,path)
+        const g=nativeListening?readNativeListeningGrant(root,secret):readListeningSpeechGrant(root,secret)
+        if(g&&(!nativeListening||nativeRecipient&&g.receiverConfiguration===nativeRecipient.configuration))listeningLane.accept(g,path)
       }
     }
-    if(unknown||spent||active)return
+    // New native listening may not fall through the historical fixed-D
+    // task grant. The actual independent root must bind a separate trusted
+    // execution adapter; the official workbench's manual sessions are untouched.
+    if(nativeListening||unknown||spent||active)return
     if(voicePreview&&speechHash===null){
       if(!speechReady||speechSpent)return
       const path=join(root,'speech.sock')
@@ -411,12 +426,27 @@ export function apply(ctx,config={}){
       }catch{speechReady=false}
     }
     if(listeningLane&&!listeningLane.retired()){
-      try{
-        listeningServices=loadOfficialSpeechServices(ctx)
-        listeningReady=listeningServices.providerCurrent()
-        if(!privateDir(root))throw Error('KOUWEN_LISTENING_DENIED')
-        publishListeningSpeechStatus(root,secret,listeningReady)
-      }catch{listeningReady=false;listeningLane.revoke()}
+      if(nativeListening){
+        // Availability and exact receiver configuration only. No WAV,
+        // credential resolve, task, user approval or microphone call.
+        nativeReadiness=new AbortController()
+        void (async()=>{
+          try{
+            listeningServices=loadOfficialSpeechServices(ctx)
+            const recipient=await describeNativeListeningRecipient(listeningServices,nativeReadiness.signal)
+            if(stopped||listeningLane.retired()||nativeReadiness.signal.aborted||!privateDir(root))throw Error('KOUWEN_NATIVE_LISTENING_DENIED')
+            nativeRecipient=recipient;listeningReady=true
+            publishNativeListeningStatus(root,secret,recipient);poll()
+          }catch{retireListening()}
+        })()
+      }else{
+        try{
+          listeningServices=loadOfficialSpeechServices(ctx)
+          listeningReady=listeningServices.providerCurrent()
+          if(!privateDir(root))throw Error('KOUWEN_LISTENING_DENIED')
+          publishListeningSpeechStatus(root,secret,listeningReady)
+        }catch{listeningReady=false;listeningLane.revoke()}
+      }
     }
     stopGrantWake=watchGrantPublication(root,poll)
   })

@@ -167,6 +167,8 @@ class OfficialDesktopAsrAccess:
 # OfficialDesktopLink fixture; no production launcher enables it.
 _LISTENING_FIELDS=("nonce","expiresAtMs","requestId","generation","epoch","ordinal","frames","audioHash")
 _LISTENING_BINDING=("nonce","requestId","generation","epoch","ordinal","frames","audioHash")
+_NATIVE_LISTENING_FIELDS=(*_LISTENING_FIELDS,"scopeRevision","receiverConfiguration")
+_NATIVE_LISTENING_BINDING=(*_LISTENING_BINDING,"scopeRevision","receiverConfiguration")
 
 
 @dataclass(eq=False,slots=True,repr=False)
@@ -211,21 +213,58 @@ class OfficialListeningAsrAccess:
     def __init__(self,approval,owner,link):
         from .ordinary_audio_consent import ListeningFixtureApproval
         if (type(approval) is not ListeningFixtureApproval or not approval.current(owner)
-                or type(link) is not OfficialDesktopLink or link.is_loopback_fixture is not True
-                or link.voice_preview or not _kept_dir(link.root)):
-            raise ValueError("exact paired listening fixture required")
+                or type(link) is not OfficialDesktopLink or link.voice_preview or not _kept_dir(link.root)
+                or (approval.real and (link.is_loopback_fixture or not link.listening_native
+                    or approval.native_link is not link or approval.activation is None))
+                or (not approval.real and (link.is_loopback_fixture is not True or link.listening_native))):
+            raise ValueError("exact paired listening approval required")
         self._approval,self._owner,self._link=approval,owner,link
         self._lock=Lock();self._active=None;self._last=None;self._closed=False
 
     def provider_ready(self):
-        return not self._closed and self.status_ready(self._link)
+        if self._closed:return False
+        if self._approval.real:
+            return self.native_recipient(self._link)==self._approval.activation.scope.audio_receiver
+        return self.status_ready(self._link)
+
+    @staticmethod
+    def native_recipient(link):
+        # Signed, current installed official ASR availability and exact
+        # public receiver identity, never a Key or permission by itself.
+        import stat,json
+        from .official_desktop_link import _pairs
+        from .persistent_interaction_consent import InteractionReceiver
+        if (type(link) is not OfficialDesktopLink or link.is_loopback_fixture
+                or not link.listening_native or not _kept_dir(link.root)):return None
+        path=link.root/"native-listening-provider-status.json"
+        try:
+            fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+            try:
+                s=os.fstat(fd)
+                if (not stat.S_ISREG(s.st_mode) or s.st_uid!=os.getuid() or s.st_nlink!=1
+                        or stat.S_IMODE(s.st_mode)!=0o600 or not 0<s.st_size<=1024):return None
+                raw=os.read(fd,1025)
+                if len(raw)!=s.st_size:return None
+                x=json.loads(raw,object_pairs_hook=_pairs)
+            finally:os.close(fd)
+            if (type(x) is not dict or set(x)!={"kind","ready","recipient","proof"}
+                    or x["kind"]!="native-listening-provider-status" or x["ready"] is not True
+                    or type(x["recipient"]) is not dict or set(x["recipient"])!={"provider","endpoint","configuration"}):return None
+            r=x["recipient"]
+            recipient=InteractionReceiver(r["provider"],r["endpoint"],r["configuration"])
+            if (recipient.provider!="deepseek-official" or recipient.endpoint!="https://api.deepseek.com/v1/tools/asr"
+                    or type(x["proof"]) is not str or not hmac.compare_digest(x["proof"],_mac(link.secret,
+                        ["kouwen-native-listening-provider-status-v2",True,recipient.provider,
+                         recipient.endpoint,recipient.configuration]))):return None
+            return recipient
+        except (OSError,ValueError,TypeError):return None
 
     @staticmethod
     def status_ready(link):
         # A distinct signed status means availability, not a mic grant.
         import stat,json
         from .official_desktop_link import _pairs
-        if type(link) is not OfficialDesktopLink or not _kept_dir(link.root):return False
+        if type(link) is not OfficialDesktopLink or link.listening_native or not _kept_dir(link.root):return False
         path=link.root/"listening-speech-provider-status.json"
         try:
             fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
@@ -302,7 +341,17 @@ class OfficialListeningAsrAccess:
         g=dict(nonce=secrets.token_hex(32),expiresAtMs=int(time.time()*1000+1000*(deadline-time.monotonic())),
                requestId=secrets.token_hex(12),generation=segment.generation,epoch=segment.epoch,
                ordinal=segment.ordinal,frames=frames,audioHash=hashlib.sha256(wav).hexdigest())
-        g["mac"]=_mac(link.secret,["kouwen-listening-speech-grant-v2",*(g[k] for k in _LISTENING_FIELDS)])
+        native=self._approval.real
+        domain="kouwen-native-listening-speech" if native else "kouwen-listening-speech"
+        grant_fields=_NATIVE_LISTENING_FIELDS if native else _LISTENING_FIELDS
+        binding_fields=_NATIVE_LISTENING_BINDING if native else _LISTENING_BINDING
+        id_fields=("generation","epoch","ordinal")
+        if native:
+            a0=self._approval.activation
+            if not self.provider_ready() or not a0.authority_current():return None
+            g.update(scopeRevision=a0.revision,receiverConfiguration=a0.scope.audio_receiver.configuration)
+            id_fields=(*id_fields,"scopeRevision","receiverConfiguration")
+        g["mac"]=_mac(link.secret,[domain+"-grant-v2",*(g[k] for k in grant_fields)])
         sp=link.root/"listening-speech.sock";gp=link.root/"listening-speech-grant.json"
         tp=link.root/"listening-speech-grant.tmp"
         listener=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);peer=None
@@ -335,28 +384,29 @@ class OfficialListeningAsrAccess:
                 a.peer=peer
             listener.close();peer.settimeout(.2)
             if not current() or not link._same_peer(peer):return None
-            binding=[g[k] for k in _LISTENING_BINDING]
-            ids={k:g[k] for k in ("generation","epoch","ordinal")}
+            binding=[g[k] for k in binding_fields]
+            ids={k:g[k] for k in id_fields}
             expected=dict(kind="speech-ready",nonce=g["nonce"],requestId=g["requestId"],
-                          protocol="kouwen-listening-speech-v2",proof=_mac(link.secret,
-                            ["kouwen-listening-speech-ready-v2",*binding]),**ids)
+                          protocol=domain+"-v2",proof=_mac(link.secret,
+                            [domain+"-ready-v2",*binding]),**ids)
             lines=_Lines(peer,current)
             ready=lines.take(deadline)
-            if ready!=expected or any(type(ready.get(k)) is not int for k in ids) or not link._same_peer(peer) or not current():return None
-            if not self._approval.authority_current(self._owner) or not current():return None
+            if ready!=expected or any(type(ready.get(k)) is not type(v) for k,v in ids.items()) or not link._same_peer(peer) or not current():return None
+            if (not self._approval.authority_current(self._owner) or not current()
+                    or native and not self.provider_ready()):return None
             peer.sendall(wav) # at most one, no retry after partial/unknown write
             r=lines.take(deadline)
             fields={"kind","nonce","requestId","frames","audioHash","goalHash","text","proof",*ids}
             text=r.get("text")
             if (set(r)!=fields or r.get("kind")!="speech-final" or r.get("nonce")!=g["nonce"]
-                    or r.get("requestId")!=g["requestId"] or any(type(r.get(k)) is not int or r[k]!=v for k,v in ids.items())
+                    or r.get("requestId")!=g["requestId"] or any(type(r.get(k)) is not type(v) or r[k]!=v for k,v in ids.items())
                     or type(r.get("frames")) is not int or r["frames"]!=frames or r.get("audioHash")!=g["audioHash"]
                     or type(text) is not str or not 0<len(text)<=2000 or text.strip()!=text
                     or any(unicodedata.category(x).startswith("C") or unicodedata.category(x) in ("Zl","Zp") for x in text)
                     or not current() or not link._same_peer(peer)):return None
             goal_hash=hashlib.sha256(text.encode()).hexdigest()
             if (r["goalHash"]!=goal_hash or type(r["proof"]) is not str or not hmac.compare_digest(r["proof"],
-                    _mac(link.secret,["kouwen-listening-speech-final-v2",*binding,goal_hash]))):return None
+                    _mac(link.secret,[domain+"-final-v2",*binding,goal_hash]))):return None
             return text if current() and self._approval.authority_current(self._owner) and current() else None
         finally:
             _finish_listening_sockets(listener,peer)

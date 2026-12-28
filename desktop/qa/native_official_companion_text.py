@@ -6,7 +6,8 @@ Host, real native ball, official already-installed plugin and user's official
 configured provider. It never reads a Key or owner cookie. No second DSH.
 Production use is gated behind exact package/route review and user approval.
 """
-import argparse,hashlib,json,os,secrets,stat,subprocess,sys,tempfile,threading,time
+import argparse,contextlib,hashlib,json,os,secrets,stat,subprocess,sys,tempfile,threading,time
+from dataclasses import dataclass
 from pathlib import Path
 from desktop.assistant import Assistant
 from desktop.assistant.official_desktop_link import OfficialDesktopLink
@@ -55,6 +56,19 @@ def _open_canonical_workbench():
         return False
 
 
+@dataclass(frozen=True,slots=True)
+class NativeFirstInputBinding:
+    # Only an installed, trusted launcher can furnish this concrete root
+    # adapter. Missing readiness or admission never implies a DSH task.
+    selected:object
+    ready:object
+    os_permission:object
+    admit:object
+    def __post_init__(self):
+        if not all(callable(x) for x in (self.selected,self.ready,self.os_permission,self.admit)):
+            raise ValueError("trusted first-decision owner required")
+
+
 class CompanionHost(Host):
     def __init__(self,*args,canonical_workbench=False,appearance_data_root=None,plain_keyboard=False,**kwargs):
         if type(plain_keyboard) is not bool or plain_keyboard and kwargs.get("dsh_text_only") is not True:
@@ -82,9 +96,17 @@ class CompanionHost(Host):
                     or self._listening_fixture is not None or self._continuous_voice is not None
                     or self.voice is not None or self._dictation_panel is not None
                     or not self._dsh_text_only or type(self.dsh) is not OfficialDesktopLink or self.dsh.voice_preview):return False
+            profile,link=self.assistant,self.dsh
+            # The selected active Host/profile and exact paired recipient
+            # remain part of scope, not merely the old SQLite object's path.
+            def same_owner():
+                return not self._closing and self.assistant is profile and self.dsh is link
             try:
-                c=NativeInteractionConsent(self.assistant,owner,selected=selected,ready=ready,
-                    os_permission=os_permission,start=start,retire=retire,released=released)
+                c=NativeInteractionConsent(profile,owner,
+                    selected=lambda:selected() if same_owner() else None,
+                    ready=lambda scope:same_owner() and ready(scope) is True,
+                    os_permission=lambda scope:same_owner() and os_permission(scope) is True,
+                    start=start,retire=retire,released=released)
             except (ValueError,OSError,TypeError):return False
             self._interaction_consent=c
             return True
@@ -108,25 +130,39 @@ class CompanionHost(Host):
                 for action in ("enable","mute","revoke")}
 
     def bind_activated_listening_fixture(self,owner,*,selected,ready,os_permission,start_capture,admit):
+        return self._bind_activated_listening(owner,selected=selected,ready=ready,
+            os_permission=os_permission,start_capture=start_capture,admit=admit,real=False)
+
+    def bind_activated_listening_native(self,owner,binding):
+        # The actual installed launcher supplies the current independent
+        # first-decision owner (not a renderer or a guessed D route).
+        from desktop.voice.mic import Capture
+        if type(binding) is not NativeFirstInputBinding:return False
+        return self._bind_activated_listening(owner,selected=binding.selected,ready=binding.ready,
+            os_permission=binding.os_permission,start_capture=Capture.start,admit=binding.admit,real=True)
+
+    def _bind_activated_listening(self,owner,*,selected,ready,os_permission,start_capture,admit,real):
         # One explicit private NativeInteractionConsent -> original ordered
-        # Capture -> actual signed v2 fixture adapter -> Host admission.
-        # No production flag or real device/API is enabled by this seam.
+        # Capture -> paired signed ASR -> exact original Host admission.
         from desktop.assistant.continuous_listening import ListeningFixtureController
         from desktop.assistant.official_desktop_speech import OfficialListeningAsrAccess
-        from desktop.assistant.ordinary_audio_consent import activated_listening_fixture
+        from desktop.assistant.ordinary_audio_consent import activated_listening_fixture,activated_listening_native
         from desktop.voice.mic import Capture
         link=self.dsh
-        if (type(link) is not OfficialDesktopLink or link.is_loopback_fixture is not True
-                or link.voice_preview or not all(callable(x) for x in (selected,ready,os_permission,start_capture,admit))
-                or start_capture==Capture.start):return False
+        if (type(link) is not OfficialDesktopLink or link.is_loopback_fixture is real
+                or link.voice_preview or link.listening_native is not real
+                or not all(callable(x) for x in (selected,ready,os_permission,start_capture,admit))
+                or (start_capture==Capture.start) is not real):return False
         def selected_ready(scope):
-            return ready(scope) is True and OfficialListeningAsrAccess.status_ready(link)
+            if ready(scope) is not True:return False
+            if real:return OfficialListeningAsrAccess.native_recipient(link)==scope.audio_receiver
+            return OfficialListeningAsrAccess.status_ready(link)
         def start(activation):
             # The native owner already checked old release and scope; no
             # dialog or task creation here. A delayed start cannot revive an
             # activation whose Event or durable scope was withdrawn.
             if not activation.authority_current():return False
-            approval=activated_listening_fixture(owner,activation)
+            approval=activated_listening_native(owner,activation,link) if real else activated_listening_fixture(owner,activation)
             access=OfficialListeningAsrAccess(approval,owner,link)
             if not access.provider_ready():return False
             with self.lock:
@@ -187,6 +223,8 @@ class CompanionHost(Host):
         if activation is not None and not activation.authority_current():return False
         with self.lock:
             if (self._closing or self._listening_fixture is not controller
+                    or activation is not None and (activation.controller is not self._interaction_consent
+                        or activation.controller.store.app is not self.assistant)
                     or type(receipt) is not ListeningFinal or receipt.source is not controller._source
                     or not receipt.claim(owner)):return False
             return admit(receipt) is True
@@ -196,7 +234,8 @@ class CompanionHost(Host):
         # no public renderer/HTTP payload can contain the owner identity.
         with self.lock:
             controller=self._listening_fixture
-            if controller is None or self._closing:return False
+            if (controller is None or self._closing or controller._approval.real
+                    or controller._approval.activation is not None):return False
         return controller.control(owner,action,revision)
 
     def mute_voice(self):
@@ -243,6 +282,12 @@ class CompanionHost(Host):
         return state
 
     def command(self,payload):
+        # The legacy fixed-D typed/voice paths are unavailable in the new
+        # native mode until the independent root's typed/execution ingress
+        # is bound. Never silently create a DSH session from raw input.
+        if (type(self.dsh) is OfficialDesktopLink and self.dsh.listening_native
+                and isinstance(payload,dict) and payload.get("kind") in ("text","voice_capture","voice_attention","take_voice_draft")):
+            return False
         if (self._interaction_consent is not None and type(payload) is dict
                 and payload.get("kind") in ("voice_capture","voice_attention")):return False
         # A selected synthetic lane must not leak to old model/voice
@@ -295,6 +340,7 @@ class CompanionHost(Host):
         return None
 
     def _ask_dsh_locked(self,prompt,note=None,**kw):
+        if type(self.dsh) is OfficialDesktopLink and self.dsh.listening_native:return False
         # Only the original user's plain typed, new task, once. An exhausted
         # batch does not overwrite the current receipt or create new DSH work.
         if not isinstance(prompt,str) or not prompt.strip() or len(prompt.encode())>8000 or note is not None or kw.get("revise") is not None:return False
@@ -335,7 +381,10 @@ def submit_fixed_text(core,gateway):
         sameOfficialTask=reply,sessionFrameReceived=gateway.session_id is not None,modelPosts=gateway.model_posts,localDiagnostic=getattr(gateway,"diagnostic",None),screen=0,input=0,voice=0),separators=(",",":")),flush=True)
 
 
-def main():
+def main(*,native_first_owner_factory=None):
+    # This callable is supplied only by the trusted installed launcher.
+    # Direct CLI invocation cannot acquire a first-decision adapter from
+    # flags, paths, renderer messages or a synthetic fallback.
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--appimage",required=True,type=Path)
     p.add_argument("--official-dsh-home",required=True,type=Path)
@@ -343,9 +392,22 @@ def main():
     mode.add_argument("--confirmed-one-official-text-preview",action="store_true")
     mode.add_argument("--confirmed-one-official-voice-preview",action="store_true",
         help="Experimental one complete direct utterance; separate native raw-audio consent required")
+    mode.add_argument("--confirmed-native-continuous-preview",action="store_true",
+        help="Trusted installed launcher only; currently bound first-decision owner and existing private profile required")
+    p.add_argument("--assistant-profile",type=Path,
+        help="Existing app-private Assistant database (native continuous mode only)")
     p.add_argument("--existing-official-app-normally-exited",action="store_true")
     p.add_argument("--submit-once",action="store_true",help="Send only the fixed fictional one-line event-horizon question through the original Host, once")
     args=p.parse_args()
+    native=args.confirmed_native_continuous_preview
+    native_profile=None
+    if native:
+        if (not callable(native_first_owner_factory) or args.submit_once or args.assistant_profile is None):
+            print("连续语音首决策入口未接通；没有启动本次语音、开麦或外发。",file=sys.stderr)
+            return 2
+        profile=args.assistant_profile
+        if not profile.is_absolute() or profile.is_symlink() or profile.resolve()!=profile or not profile.is_file():return 2
+    elif args.assistant_profile is not None:return 2
     if (sys.platform!="linux" or args.confirmed_one_official_voice_preview and args.submit_once or
             not args.existing_official_app_normally_exited or not _image(args.appimage)):return 2
     # This is the already-configured official Home selected by the owner,
@@ -357,8 +419,9 @@ def main():
     if not os.environ.get("WAYLAND_DISPLAY"):return 2
     data=Path(os.environ.get("XDG_DATA_HOME",str(Path.home()/".local/share")))
     workspace=data/"kouwen"/"desktop-text-workspace"
-    workspace.mkdir(parents=True,mode=0o700,exist_ok=True)
-    if workspace.resolve()!=workspace or workspace.is_symlink() or workspace.stat().st_uid!=os.getuid() or stat.S_IMODE(workspace.stat().st_mode)!=0o700 or any(workspace.iterdir()):return 2
+    if not native:
+        workspace.mkdir(parents=True,mode=0o700,exist_ok=True)
+        if workspace.resolve()!=workspace or workspace.is_symlink() or workspace.stat().st_uid!=os.getuid() or stat.S_IMODE(workspace.stat().st_mode)!=0o700 or any(workspace.iterdir()):return 2
     pair=secrets.token_hex(16);secret=secrets.token_hex(32)
     root=runtime/("kouwen-dsh-"+pair);root.mkdir(mode=0o700)
     # Existing official app settings and credential storage remain exactly
@@ -368,21 +431,37 @@ def main():
     env={k:os.environ[k] for k in allowed if k in os.environ}
     env.update(DSH_HOME=str(dsh_home),DSH_KOUWEN_PAIR_ID=pair,DSH_KOUWEN_PAIR_SECRET=secret,APPIMAGE_EXTRACT_AND_RUN="1",XDG_DATA_HOME=str(data))
     if args.confirmed_one_official_voice_preview:env["DSH_KOUWEN_VOICE_PREVIEW"]="1"
+    if native:env["DSH_KOUWEN_NATIVE_LISTENING"]="1"
     try:
         subprocess.run(["unshare","-Ur","true"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=5)
         _check_web_assets(timeline=False);runner=_prepare_native()
-    except (OSError,RuntimeError,subprocess.SubprocessError):
+        # Do not open or initialize the persistent profile before all
+        # actual launch preflights have succeeded.
+        if native:native_profile=Assistant(profile)
+    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
         root.rmdir();return 2
     # The owner explicitly confirmed the previous normal app fully exited.
     # Launch the same trusted official AppImage and same existing Home, once.
     process=subprocess.Popen([str(args.appimage),"--ozone-platform=wayland"],env=env,
                 stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
-    gateway=OfficialDesktopLink(root,secret,process,voice_preview=args.confirmed_one_official_voice_preview)
-    audio_worker=audio_session=audio_source=None
+    gateway=OfficialDesktopLink(root,secret,process,voice_preview=args.confirmed_one_official_voice_preview,listening_native=native)
+    audio_worker=audio_session=audio_source=core=None
     try:
-        with tempfile.TemporaryDirectory(prefix="kw-native-paired-voice-" if gateway.voice_preview else "kw-native-paired-text-") as local:
-            core=CompanionHost(Assistant(Path(local)/"state.sqlite3"),dsh=gateway,dsh_text_only=True,
-                               canonical_workbench=True,appearance_data_root=data,plain_keyboard=not (args.submit_once or gateway.voice_preview))
+        state_context=contextlib.nullcontext(native_profile.path.parent) if native else tempfile.TemporaryDirectory(
+            prefix="kw-native-paired-voice-" if gateway.voice_preview else "kw-native-paired-text-")
+        with state_context as local:
+            app=native_profile if native else Assistant(Path(local)/"state.sqlite3")
+            core=CompanionHost(app,dsh=gateway,dsh_text_only=True,canonical_workbench=True,
+                               appearance_data_root=data,plain_keyboard=not (native or args.submit_once or gateway.voice_preview))
+            if native:
+                # Readiness callbacks belong to the actual selected root
+                # owner, not this historical one-shot QA. No capture opens
+                # while constructing the pair, adapter, or native window.
+                try:binding=native_first_owner_factory(core,gateway)
+                except Exception:binding=None
+                if type(binding) is not NativeFirstInputBinding or not core.bind_activated_listening_native(object(),binding):
+                    print("实际首决策接入未就绪；未开启麦克风或发送。",file=sys.stderr)
+                    return 2
             if gateway.voice_preview:
                 # Same original official process, no additional window or
                 # microphone. A missing loaded row must fail before consent
@@ -407,6 +486,7 @@ def main():
                     worker.start()
                 serve_native(server,runner)
     finally:
+        if native and core is not None and not core._closing:core.begin_shutdown(wait_for_voice=True)
         if audio_worker is not None:audio_worker.stop()
         if audio_session is not None:audio_session.withdraw();audio_session.join(3)
         if audio_source is not None:audio_source.stop();audio_source.join(3)
@@ -415,7 +495,9 @@ def main():
         # official app/profile/workspace. The official app stays available
         # for the user; no whole-process kill on a companion Stop.
         for path in root.iterdir():
-            if path.name in ("bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp") or path.name.startswith("used-"):
+            if path.name in ("bridge.sock","grant.json","grant.tmp","speech.sock","speech-grant.json","speech-grant.tmp","speech-provider-status.json","speech-provider-status.tmp") or path.name.startswith("used-") or native and path.name in (
+                    "listening-speech.sock","listening-speech-grant.json","listening-speech-grant.tmp",
+                    "native-listening-provider-status.json","native-listening-provider-status.tmp"):
                 if not path.is_dir():path.unlink(missing_ok=True)
         try:root.rmdir()
         except OSError:pass

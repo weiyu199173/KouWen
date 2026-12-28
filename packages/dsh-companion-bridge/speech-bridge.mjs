@@ -3,7 +3,7 @@
 // socket identity, credential-change/Stop signal, and actual provider scope.
 import {createConnection} from 'node:net'
 import {once} from 'node:events'
-import {speechReady,speechFinalProof,speechGoalHash,validSpeechAudio,listeningSpeechReady,listeningSpeechFinal} from './speech-contract.mjs'
+import {speechReady,speechFinalProof,speechGoalHash,validSpeechAudio,listeningSpeechReady,listeningSpeechFinal,nativeListeningReady,nativeListeningFinal} from './speech-contract.mjs'
 function readAudio(socket,signal,size){
   return new Promise((resolve,reject)=>{
     let n=0,parts=[]
@@ -19,12 +19,16 @@ function readAudio(socket,signal,size){
   })
 }
 export function runSpeechChannel(g,secret,path,controller,transcribe){
-  return runSpeechWire(g,secret,path,controller,transcribe,false)
+  return runSpeechWire(g,secret,path,controller,transcribe,0)
 }
 export function runListeningSpeechChannel(g,secret,path,controller,transcribe){
-  return runSpeechWire(g,secret,path,controller,transcribe,true)
+  return runSpeechWire(g,secret,path,controller,transcribe,1)
 }
-async function runSpeechWire(g,secret,path,controller,transcribe,listening){
+export function runNativeListeningSpeechChannel(g,secret,path,controller,transcribe){
+  return runSpeechWire(g,secret,path,controller,transcribe,2)
+}
+async function runSpeechWire(g,secret,path,controller,transcribe,mode){
+  const listening=mode!==0,native=mode===2
   const signal=controller.signal
   const current=()=>!signal.aborted&&Date.now()<g.expiresAtMs
   const timeout=setTimeout(()=>controller.abort(),Math.max(1,g.expiresAtMs-Date.now()))
@@ -38,9 +42,10 @@ async function runSpeechWire(g,secret,path,controller,transcribe,listening){
     if(!current())throw Error('KOUWEN_SPEECH_DENIED')
     const read=readAudio(socket,signal,44+g.frames*960)
     const ids=listening?{generation:g.generation,epoch:g.epoch,ordinal:g.ordinal}:{}
+    if(native)Object.assign(ids,{scopeRevision:g.scopeRevision,receiverConfiguration:g.receiverConfiguration})
     const ready={kind:'speech-ready',nonce:g.nonce,requestId:g.requestId,
-      protocol:listening?'kouwen-listening-speech-v2':'kouwen-speech-v1',
-      proof:listening?listeningSpeechReady(secret,g):speechReady(secret,g),...ids}
+      protocol:native?'kouwen-native-listening-speech-v2':listening?'kouwen-listening-speech-v2':'kouwen-speech-v1',
+      proof:native?nativeListeningReady(secret,g):listening?listeningSpeechReady(secret,g):speechReady(secret,g),...ids}
     if(!socket.write(Buffer.from(JSON.stringify(ready)+'\n')))throw Error('KOUWEN_SPEECH_DENIED')
     const audio=await read
     socket.on('data',()=>controller.abort())
@@ -50,7 +55,7 @@ async function runSpeechWire(g,secret,path,controller,transcribe,listening){
        /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(text))throw Error('KOUWEN_SPEECH_DENIED')
     const goalHash=speechGoalHash(text)
     const reply={kind:'speech-final',nonce:g.nonce,requestId:g.requestId,frames:g.frames,audioHash:g.audioHash,
-      goalHash,text,proof:listening?listeningSpeechFinal(secret,g,goalHash):speechFinalProof(secret,g,goalHash),...ids}
+      goalHash,text,proof:native?nativeListeningFinal(secret,g,goalHash):listening?listeningSpeechFinal(secret,g,goalHash):speechFinalProof(secret,g,goalHash),...ids}
     if(!socket.write(Buffer.from(JSON.stringify(reply)+'\n')))throw Error('KOUWEN_SPEECH_DENIED')
     return goalHash
   }finally{
@@ -76,9 +81,10 @@ export function createListeningSpeechLane({run,consume,wake}){
        !Number.isSafeInteger(g.epoch)||g.epoch<0||!Number.isSafeInteger(g.ordinal)||g.ordinal<1||
        Date.now()>=g.expiresAtMs||
        (last!==null&&(g.generation<last[0]||
-         g.generation===last[0]&&(g.epoch!==last[1]||g.ordinal<=last[2])))||
+         g.generation===last[0]&&(g.epoch!==last[1]||g.ordinal<=last[2]||
+           (g.scopeRevision??null)!==last[3]||(g.receiverConfiguration??null)!==last[4])))||
        !consume(g))return false
-    last=[g.generation,g.epoch,g.ordinal]
+    last=[g.generation,g.epoch,g.ordinal,g.scopeRevision??null,g.receiverConfiguration??null]
     const a={controller:new AbortController()}
     active=a
     void (async()=>{

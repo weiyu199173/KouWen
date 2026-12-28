@@ -385,3 +385,31 @@ Host immutable request/deadline 与过期清理，不得以固定请求次数作
 从 clean 9c899c04 公共上游运行当前 `prepare_engine` 的 `*regression.py` 新全组
 **83/83**（包括新增 9 项 first owner IPC），MockTransport 和软件 scope/owner；
 未真实云、实际 Rust typed pipe 或设备。正式 Host/native scheduler 待接。
+
+## 第十三窄片：真实原官方 ASR 的 explicit native gate（尚未真正启麦）
+
+在原现有 official paired link/lifecycle 上增 **默认 OFF** 的 native listening mode，
+旧一次性 text/voice QA 与 fixture v2 保持独立，不通过 reset 旧 spent 或另开
+speech service 造持续。受信 installed launcher 才能调用
+`main(native_first_owner_factory=...)` 并显式选择 native continuous preview；
+无真实 first owner，直接 CLI 在 AppImage/启动/开麦前拒绝。已有正规私有用户档案
+仅在所有启动预检通过后打开。无需重复原生审核同持久范围。
+
+Node 从现有 loaded official provider 和配置的 API-key route 仅核真实接收方
+和 configured metadata，不读取/复制 Key/reference。实际 native ASR 调用原
+`transcribeApprovedOfficialSpeech` 固定官方路径，native v2 signed grant/ready/final
+带真实当前 scope revision、receiverConfiguration、generation/epoch/ordinal/nonce/
+deadline；旧 v1 和合成 v2 domain 不可互认。Host实际 profile/link 换位或
+ready/系统授权下降立即拒旧段、退休声源，原耐久批准不迁入新档案。
+原 NativeInteractionConsent/连续 controller/真正 Capture.start 代码入口只接受
+exact native link 和实际 private NativeFirstInputBinding；生产 first-owner
+reserve/admit 尚未供给时必须不上麦，不回退旧 fixed D 或原文字发送。
+公开完整默认启动器尚未切换，真实官方 App/账户/OS/设备必须另经现场验证。
+
+复测：固定官方模块摘要下 Node 20/20；native gate、activated v2 与
+listening wire 组合 Python 13/13；原扩展桌面组合含新增 native gate
+合计 **189 项，177 通过、12 环境/可选样本跳过**。
+真实 Python Capture/Host代码形态、模拟 PortAudio/Unix peer/配置、官方
+provider 到本机接收器；未启动真实 AppImage、麦克风或外部 API。
+测试真实生产 gate 分支不等于真实模型配置已接通。下一步原 Host
+first-owner IPC/实际既有 provider 与 typed owner 接线，最终原 mic icon。

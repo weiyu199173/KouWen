@@ -131,9 +131,16 @@ class ContinuousSpeechSource:
                     or not callable(listening_fixture[2]) or ordinary_audio is not None
                     or decode is not None or detect_wake is not None or on_wake is not None
                     or read_mode!="ordered_pcm" or chat_only is not True or local_wake_preview
-                    or start_capture==Capture.start or clock is not time.monotonic):
-                raise ValueError("exact synthetic continuous listening source required")
+                    or clock is not time.monotonic):
+                raise ValueError("exact continuous listening source required")
             listening,listening_owner,stream_transcribe=listening_fixture
+            if listening.approval.real:
+                from desktop.assistant.official_desktop_speech import OfficialListeningAsrAccess
+                if (start_capture!=Capture.start or type(stream_transcribe) is not OfficialListeningAsrAccess
+                        or stream_transcribe._approval is not listening.approval
+                        or stream_transcribe._link is not listening.approval.native_link):
+                    raise ValueError("exact native listening capture and signed adapter required")
+            elif start_capture==Capture.start:raise ValueError("explicit synthetic capture factory required")
         direct_real=False
         direct_profile="short"
         direct_seconds=SESSION_LIMIT
@@ -1002,7 +1009,7 @@ class ContinuousSpeechSource:
                 if self._diagnostic is not None:
                     self._diagnostic["decodeStarted"]+=1;self._diagnostic["decodeActive"]=True
             # Only a complete original ordered PCM job reaches this explicit
-            # synthetic callback. No prefix, local model or fallback.
+            # paired or synthetic callback. No prefix, local model or fallback.
             asr_start=time.monotonic_ns() if job.sealed_ns is not None else None
             text=self._stream_transcribe(segment,current)
             asr_end=time.monotonic_ns() if asr_start is not None else None

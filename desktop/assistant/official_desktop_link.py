@@ -96,12 +96,14 @@ class OfficialDesktopLink:
     is_team_fixture=False
     is_team_mode=False
     restarted=False
-    def __init__(self,root,secret,process,*,fixture=False,voice_preview=False):
+    def __init__(self,root,secret,process,*,fixture=False,voice_preview=False,listening_native=False):
         self.root=Path(root);self.secret=secret;self.process=process
         if not _kept_dir(self.root) or not _HEX64.fullmatch(secret):raise ValueError("Invalid private pairing")
-        if type(voice_preview) is not bool:raise ValueError("Invalid companion voice mode")
+        if (type(voice_preview) is not bool or type(listening_native) is not bool
+                or listening_native and (fixture is True or voice_preview)):
+            raise ValueError("Invalid companion voice mode")
         self.is_loopback_fixture=fixture is True
-        self.voice_preview=voice_preview
+        self.voice_preview=voice_preview;self.listening_native=listening_native
         self._lock=threading.Lock();self._cancel=threading.Event();self._listener=self._peer=None
         self._scope=None;self.used=False;self.session_id=None;self.model_posts=0;self.diagnostic=None
         self._voice_approval=self._voice_owner=None
@@ -159,10 +161,10 @@ class OfficialDesktopLink:
         except (OSError,RuntimeError,ValueError):return False
     def can_accept(self):
         """Local unused one-shot grant; never evidence of provider readiness."""
-        with self._lock:return not self.voice_preview and not self.used and not self._cancel.is_set()
+        with self._lock:return not self.voice_preview and not self.listening_native and not self.used and not self._cancel.is_set()
     def reserve(self):
         with self._lock:
-            if self.voice_preview or self.used or self._cancel.is_set():return False
+            if self.voice_preview or self.listening_native or self.used or self._cancel.is_set():return False
             self.used=True;return True
     def reserve_voice(self,receipt):
         from .ordinary_asr_official import OrdinaryAudioTranscript
