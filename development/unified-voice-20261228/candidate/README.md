@@ -1,0 +1,9 @@
+# Isolated first-decision / frame contract software candidate
+
+These newly written modules are staged for review in an independent development branch. They do not open an audio or screen source, call a provider, create a Session, grant permission, or post input. Only the existing trusted Stage 9 Host and original native owner may supply the real binding, actual current frame, provider completion, and authorization.
+
+Tested against the separately retained, hash-verified Stage 9 brain source with its offline dependency lock: 21 frame-contract tests and 7 route tests passed. The original 67 integration software regressions also passed on the independent full-copy candidate. These tests do not constitute device, model, model-latency or whole-product acceptance. Do not install the examples as another live brain.
+
+Integration next: carry one real authorized frame into a single first-decision stream, bind it to actual task/revision and use the original native gate and complete action parser. A never creates a DSH Session, C must not duplicate the first planner or bypass owner gates, D invokes the existing official paired Session. Reverify immediately before any effect. Do not publish or reconstruct private mixed Host files.
+
+The private, separately retained checkpoint also includes an experimental original ordinary Host endpoint change and a reference final-only speech candidate; it is **not** a second microphone path. Baseline source, original dependencies, old runtime and user data are preserved.
