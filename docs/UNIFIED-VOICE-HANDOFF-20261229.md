@@ -765,3 +765,9 @@ sample 中时延 p50/p95 单位毫秒，jpegBytes 是字节；只输出计数与
 - 新 joint fixture 通过实际 `DirectNativeLauncher` 的 scope/gate/authorize/claimed callbacks（不替换这些权限回调）、原 Host/SQLite + NativeFirstApplication + NativePipeOwner + 原 prepared ComputerSession/strict SSE/文件锁/原 action ledger。合成进程/OS、MockTransport 与原官方 D carrier fixture：A一POST且零Brain/DSH；D一POST+唯一专业提交记录；C/new 与同C/revise 各一首流+一独立效果请求，合计6 POST，唯一各一个实际软件点击、同原 nativeId rev2、fresh request Binding 不重标任务，真实原C verified卡/strict ACK 与帧 clock 一致、D仍独立。原 installed 撤权路径确认软件 release。
 - opt-in 本机启动分段：实际配置校验、原AppImage预检、实际spawn到官方D metadata/首次scope观测、持久范围审核完成到新原native进程返回/typed Gate ready、warm同owner复用、原Capture实际arm+attend；不把UI可见或新进程误作OS冷缓存，不生成无语段ASR或模型POST，纯键盘/失败没有伪造Capture成功样本。
 - root installed joint1/1、综合 startup105/105；旧完整软件与真实平台验收边界不变。
+
+### Wayland 现有 owner 的真实本机验收诊断（不授权 C）
+
+同一原 Portal/PipeWire stream 的 exact selected source/node/registry 初始绑定、MemFd 无modifier、真实 producer Header/PTS/flags、原 compositor 实际加载 ELF digest（非路径/PID/图片）、同 native ACK upper bound 及实际前后观测分开记录。当前 reviewed source contract 的候选为 GNOME Mutter 48.0 monitor/MemFd；尚无用户实际 reviewed artifact SHA 的可信预审和连续 producer binding 证明，实际 PipeWire feature/硬件未验。因此报告强制 `installed_artifact_reviewed=false`、`continuous_producer_binding_proved=false`、`strict_readback_accepted=false`，不因为 timing consistent 突破 strict input/readback gate，也不为诊断发动作/另抓屏。
+
+主控真实试验时选择原 `--local-aggregate-timings`，退出的独立 `kouwenLocalPortalDiagnostic` 本机JSON字段是该实际 private inherited pipe 最后已核形状的**诊断快照**（不是当前授权），仅本机输出、没有原图/正文/key/路径/PID，不默认采集外发；无实际报告为 null，新owner清以前快照。真实Wayland在首真实帧即可有 provenance；没有实际原授权输入时ACK为空，禁止为采报告绕过 strict C。root Python27/27与opt-in release后export1/1，实际原 native core diagnostic test1/1、Linux lib134/134；真实PipeWire feature和compositor现场证据仍待主控。

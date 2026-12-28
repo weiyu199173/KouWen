@@ -241,6 +241,7 @@ class CompanionHost(Host):
             if type(m) is FirstTurnMetrics:
                 self._native_last_host_metrics=m
                 self._native_last_owner_timing=None
+                self._native_last_portal_diagnostic=None
 
     def bind_native_first_application(self,application):
         # One actual original paired owner, including its release lifecycle.
@@ -827,6 +828,16 @@ def main(*,native_first_owner_factory=None,native_x11_selection=None,native_star
             try:print(json.dumps({"kouwenLocalNativeTiming":1,"owner":getattr(core,"_native_last_owner_timing",None)},
                                  allow_nan=False,separators=(",",":")),flush=True)
             except (OSError,ValueError):pass
+            # Separate diagnostic-only schema: never an input grant or
+            # verified captured frame. Absence remains null; no raw media.
+            try:
+                report=getattr(core,"_native_last_portal_diagnostic",None)
+                if report is not None:
+                    from computer_engine.runtime.portal_report import validate_portal_report
+                    report=validate_portal_report(report)
+                print(json.dumps({"kouwenLocalPortalDiagnostic":1,"report":report},
+                                 allow_nan=False,separators=(",",":")),flush=True)
+            except (OSError,ValueError,TypeError):pass
         if audio_worker is not None:audio_worker.stop()
         if audio_session is not None:audio_session.withdraw();audio_session.join(3)
         if audio_source is not None:audio_source.stop();audio_source.join(3)

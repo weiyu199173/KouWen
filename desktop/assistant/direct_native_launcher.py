@@ -234,6 +234,13 @@ class DirectNativeLauncher:
             while self.state is s and not s.retiring:
                 event=await s.process.owner.poll()
                 if event is False:break
+                # The original private pipe consumes/validates this metadata
+                # itself. Opt-in retain the last observed copy only for the
+                # local exit report; never feed it to the model or authority.
+                if (event is None and self.state is s and not s.retiring
+                        and getattr(self.host,"_measure_native_first",False) is True):
+                    diagnostic=s.process.owner.portal_diagnostic
+                    if diagnostic is not None:self.host._native_last_portal_diagnostic=diagnostic
         except asyncio.CancelledError:raise
         except Exception:pass
         finally:

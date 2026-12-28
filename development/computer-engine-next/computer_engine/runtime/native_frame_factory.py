@@ -58,6 +58,7 @@ class PortalProducerDiagnostic:
     secure_same_uid:bool
     family:str
     time_namespace_match:bool|None
+    artifact_sha256:str|None=None
 
 @dataclass(frozen=True,slots=True)
 class PortalHeaderDiagnostic:
@@ -90,7 +91,8 @@ def parse_portal_diagnostic(d):
             raise ValueError("invalid raw Portal Header")
         h=PortalHeaderDiagnostic(**h)
     if p is not None:
-        if (not exact(p,("node_id","node_serial","client_id","secure_same_uid","family","time_namespace_match"))
+        prior={"node_id","node_serial","client_id","secure_same_uid","family","time_namespace_match"}
+        if (not (exact(p,prior) or exact(p,prior|{"artifact_sha256"}))
                 or not u32(p["node_id"])
                 or p["node_serial"] is not None and not u64(p["node_serial"])
                 or p["client_id"] is not None and not u32(p["client_id"])
@@ -98,7 +100,9 @@ def parse_portal_diagnostic(d):
                 or p["family"] not in ("gnome-shell","kwin-wayland","other","unknown")
                 or p["time_namespace_match"] is not None and type(p["time_namespace_match"]) is not bool
                 or p["secure_same_uid"] and p["client_id"] is None
-                or not p["secure_same_uid"] and (p["family"]!="unknown" or p["time_namespace_match"] is not None)):
+                or not p["secure_same_uid"] and (p["family"]!="unknown" or p["time_namespace_match"] is not None)
+                or p.get("artifact_sha256") is not None and (not hex64(p["artifact_sha256"])
+                    or not p["secure_same_uid"] or p["family"] not in ("gnome-shell","kwin-wayland"))):
             raise ValueError("invalid Portal producer diagnostic")
         p=PortalProducerDiagnostic(**p)
     return PortalBufferDiagnostic(h,d["memory_kind"],d["format_has_modifier"],p)

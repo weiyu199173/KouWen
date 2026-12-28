@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio,json,logging
 MAX_CONTROL=1024*1024
 _MODES=frozenset(('dry-run','guide','background','drive'))
-_EVENTS=frozenset(('consent_request','direct_consent_request','confirmation_request','ready','frame','guide_target','notice','task','say','label','result','error','stopped','first_decision','first_provider'))
+_EVENTS=frozenset(('consent_request','direct_consent_request','confirmation_request','ready','frame','guide_target','notice','task','say','label','result','error','stopped','first_decision','first_provider','portal_diagnostic'))
 def _utterance(value):
     if not isinstance(value,str) or not value or len(value)>128:raise ValueError('invalid utterance id')
     return value
@@ -105,6 +105,7 @@ class NativePipeOwner:
         self.pending_consent=None;self.pending_confirmations=set()
         self._direct_review=None;self._direct_display=None;self._direct_pending=None;self._direct_approved=None
         self.stopped_observed=False;self._poll_lock=asyncio.Lock()
+        self._portal_diagnostic=None
     async def _write(self,control):
         # One owner event loop: a whole line is written before yielding, with
         # no task scheduler. Stop can write while another drain is waiting.
@@ -115,7 +116,7 @@ class NativePipeOwner:
             self.writer.close()
             raise
     def _disconnected(self):
-        self.ready=False;self.closed=True
+        self.ready=False;self.closed=True;self._portal_diagnostic=None
         self.pending_consent=None;self.pending_confirmations.clear();self._direct_pending=None;self._direct_approved=None
     async def start(self,**selection):
         if self.opened:raise RuntimeError('owner pipe generation already used')
@@ -152,13 +153,18 @@ class NativePipeOwner:
         # matched the same authenticated child and accepted typed Gate.
         e=self._direct_approved
         return json.loads(json.dumps(e)) if e is not None and self.ready and not self.closed and not self.stopping else None
+    @property
+    def portal_diagnostic(self):
+        """Read-only latest nonsecret timing report; never visual authority."""
+        if not self.ready or self.closed or self.stopping or self._portal_diagnostic is None:return None
+        return json.loads(json.dumps(self._portal_diagnostic))
     async def confirmation_reply(self,request_id,approved):
         if not self.ready or self.closed or self.stopping or type(approved) is not bool or not isinstance(request_id,str) or request_id not in self.pending_confirmations:return False
         await self._write({'kind':'input','event':{'type':'confirmation','id':request_id,'approved':approved}})
         self.pending_confirmations.discard(request_id);return True
     async def begin_stop(self):
         if not self.opened or self.closed or self.stopping:return False
-        self.ready=False;self.stopping=True;self.pending_consent=None;self.pending_confirmations.clear();self._direct_pending=None;self._direct_approved=None
+        self.ready=False;self.stopping=True;self._portal_diagnostic=None;self.pending_consent=None;self.pending_confirmations.clear();self._direct_pending=None;self._direct_approved=None
         await self._write({'kind':'stop'});return True
     async def poll(self):
         async with self._poll_lock:
@@ -172,6 +178,17 @@ class NativePipeOwner:
                 event=json.loads(raw)
                 if not isinstance(event,dict) or event.get('type') not in _EVENTS:raise ValueError('invalid native event')
                 kind=event['type']
+                if kind=='portal_diagnostic':
+                    from .first_decision_ipc import strict_pairs
+                    from .portal_report import validate_portal_report
+                    event=json.loads(raw,object_pairs_hook=strict_pairs)
+                    if set(event)!={'type','data'}:raise ValueError('invalid local Portal report envelope')
+                    if not self.ready or self.stopping:return None
+                    e=self.direct_evidence
+                    if self._direct_review is not None and (e is None or e["source"]!="wayland"):
+                        raise ValueError("Portal report does not belong to the actual selected owner")
+                    self._portal_diagnostic=validate_portal_report(event["data"])
+                    return None  # local QA only; never UI/first-model event
                 if kind=='first_decision':
                     from .first_decision_ipc import strict_pairs
                     event=json.loads(raw,object_pairs_hook=strict_pairs)

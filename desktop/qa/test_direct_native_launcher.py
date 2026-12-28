@@ -290,4 +290,18 @@ class MeasuredInstalledLaunch(InstalledLaunch):
         # reader open event occurred and Capture cannot be called ready.
         self.assertEqual(c["captureArmedNew"],0);self.assertEqual(c["captureArmedReused"],0)
 
+class PortalLocalDiagnostic(InstalledLaunch):
+    def test_optin_last_portal_metadata_retained_after_actual_owner_release(self):
+        from tests.test_portal_acceptance_report import report
+        self.h._measure_native_first=True
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        original=report()
+        self.factory.loop.call_soon_threadsafe(self.launches[0].writer.push,{"type":"portal_diagnostic","data":original})
+        self.eventually(lambda:getattr(self.h,"_native_last_portal_diagnostic",None)==original)
+        self.assertFalse(self.h._native_last_portal_diagnostic["strict_readback_accepted"])
+        self.assertTrue(self.consent.revoke(self.binding.owner))
+        self.eventually(lambda:self.launches[0].stopped)
+        self.assertIsNone(self.launches[0].owner.portal_diagnostic)
+        self.assertEqual(self.h._native_last_portal_diagnostic,original)
+
 if __name__=="__main__":unittest.main()
