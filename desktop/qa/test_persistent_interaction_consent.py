@@ -217,3 +217,70 @@ class HostNativeScope(unittest.TestCase):
             self.assertFalse(started[-1].local_current())
             store=InteractionScopeStore(Assistant(app.path))
             self.assertTrue(store.matches(store.observe(),s))
+
+
+class PreparedScope(unittest.TestCase):
+    """Actual original consent state machine with reviewed SQLite row."""
+    def setUp(self):
+        root=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.app=Assistant(root/"prepared.sqlite3");self.owner=object();self.scope=scope_for()
+        self.preflight=True;self.runtime=False;self.os=True;self.prepare_ok=True;self.release=True
+        self.events=[];self.released=set();self.prepares=[];self.starts=[];self.reviews=[];self.before_ready=None
+        self.enterContext(patch("desktop.assistant.persistent_interaction_consent.present_native_interaction_scope",
+            side_effect=lambda scope:self.reviews.append(scope) or self.events.append("review") or True))
+        self.c=NativeInteractionConsent(self.app,self.owner,selected=lambda:self.scope,
+            preflight=lambda scope:self.preflight and scope==self.scope,prepare=self.prepare,
+            ready=lambda scope:self.runtime and scope==self.scope,os_permission=lambda scope:self.os,
+            start=self.start,retire=self.retire,released=lambda a:a in self.released)
+        self.addCleanup(self.c.shutdown)
+    def prepare(self,a):
+        self.events.append("prepare");self.prepares.append(a)
+        self.assertTrue(a.starting_current())
+        self.assertFalse(a.authority_current())
+        self.assertTrue(self.c.store.current(a.scope,a.revision))
+        if self.before_ready is not None:self.before_ready(a)
+        if not self.prepare_ok:return False
+        self.runtime=True;return True
+    def start(self,a):
+        self.assertFalse(a.starting_current());self.assertTrue(a.authority_current())
+        self.events.append("start");self.starts.append(a);return True
+    def retire(self,a):
+        self.events.append("retire")
+        if self.release:self.released.add(a)
+        return True
+    def test_preflight_review_before_owner_and_actual_os_then_start(self):
+        self.preflight=False
+        self.assertFalse(self.c.enable(self.owner));self.assertEqual(self.events,[])
+        self.preflight=True;self.os=False
+        self.assertFalse(self.c.enable(self.owner))
+        self.assertEqual(self.events,["review","prepare","retire"]);self.assertEqual(self.starts,[])
+        a=self.prepares[-1];self.assertTrue(a.preparing);self.assertFalse(a.local_current())
+        self.assertFalse(a.starting_current());self.assertFalse(a.authority_current())
+        self.assertTrue(self.c.status()["authorized"])
+        self.os=True;self.runtime=False
+        self.assertTrue(self.c.enable(self.owner));self.assertEqual(len(self.reviews),1)
+        b=self.starts[-1];self.assertEqual(a.revision,b.revision);self.assertFalse(b.preparing)
+        self.assertEqual(self.events[-2:],["prepare","start"])
+        self.assertTrue(self.c.mute(self.owner));self.assertFalse(b.authority_current())
+    def test_mute_during_preparation_cannot_promote_and_unknown_release_blocks(self):
+        self.release=False
+        def cancel(a):
+            self.assertTrue(self.c.mute(self.owner));self.assertFalse(a.starting_current())
+        self.before_ready=cancel
+        self.assertFalse(self.c.enable(self.owner));self.assertEqual(self.starts,[])
+        a=self.prepares[-1];self.assertFalse(a.authority_current())
+        self.before_ready=None
+        self.assertFalse(self.c.enable(self.owner));self.assertEqual(self.prepares,[a])
+        self.released.add(a);self.release=True;self.runtime=False
+        self.assertTrue(self.c.enable(self.owner));self.assertEqual(len(self.reviews),1)
+    def test_scope_changed_during_start_and_stale_native_click(self):
+        serial=self.c._serial;self.assertTrue(self.c.mute(self.owner))
+        self.assertFalse(self.c.enable(self.owner,expected_serial=serial));self.assertEqual(self.events,[])
+        changed=replace(self.scope,screen="selected-window",input="selected-window")
+        self.before_ready=lambda a:setattr(self,"scope",changed)
+        self.assertFalse(self.c.enable(self.owner));self.assertEqual(self.starts,[])
+        self.assertFalse(self.prepares[-1].starting_current());self.assertFalse(self.c.status()["authorized"])
+        self.before_ready=None;self.runtime=False
+        self.assertTrue(self.c.enable(self.owner));self.assertEqual(len(self.reviews),2)
+
+

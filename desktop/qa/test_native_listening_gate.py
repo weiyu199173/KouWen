@@ -108,6 +108,38 @@ class NativeModeWire(unittest.TestCase):
         for _ in range(34):self.driver.push(self.driver.frame(0))
         self.assertTrue(wait(lambda:self.s.diagnostic_view()["quietGatePasses"]==1))
     def say(self):self.driver.utterance(3500,voiced=10,quiet=33)
+    def test_lazy_preflight_actual_capture_after_review_and_runtime_ready(self):
+        # Primary Host in setUp is unstarted; exercise a separate exact
+        # local profile with the same synthetic paired provider/driver.
+        h=CompanionHost(Assistant(self.root.parent/"prepared.sqlite3"),dsh=self.link,dsh_text_only=True)
+        self.addCleanup(lambda:h.begin_shutdown(wait_for_voice=True))
+        owner=object();events=[];release=set()
+        def prepare(a):
+            events.append("prepare")
+            self.assertEqual(len(self.reviews),1)
+            self.assertTrue(a.starting_current());self.assertFalse(a.authority_current())
+            self.assertEqual(self.driver.device.names(),[]);self.assertEqual(self.sent,[])
+            self.ready=True;return True
+        def retire(a):events.append("retire preparation");release.add(a);return True
+        binding=NativeFirstInputBinding(selected=lambda:self.scope,ready=lambda _:self.ready,
+            os_permission=lambda _:True,admit=lambda r:self.admitted.append(r) or True,
+            preflight=lambda _:True,prepare=prepare,retire_preparation=retire,
+            preparation_released=lambda a:a in release)
+        self.assertTrue(h.bind_activated_listening_native(owner,binding))
+        self.assertEqual(self.reviews,[]);self.assertEqual(self.driver.device.names(),[])
+        self.assertTrue(h.native_interaction_actions()["enable"]())
+        self.assertEqual(events,["prepare"])
+        a=h._interaction_consent._active
+        self.assertFalse(a.starting_current());self.assertTrue(a.authority_current())
+        source=h._listening_fixture._source
+        self.assertTrue(wait(lambda:source._scope is not None))
+        for _ in range(34):self.driver.push(self.driver.frame(0))
+        self.assertTrue(wait(lambda:source.diagnostic_view()["quietGatePasses"]==1))
+        self.say();self.assertTrue(wait(lambda:len(self.admitted)==1))
+        self.assertTrue(h.native_interaction_actions()["mute"]())
+        self.assertTrue(source.join(2));self.assertEqual(events,["prepare"])
+        self.assertEqual(len(self.sent),1);self.assertEqual(self.link.model_posts,0)
+
     def test_native_vad_hint_is_matching_bounded_capture_metadata_only(self):
         self.ready=True;self.open()
         self.assertEqual(self.hints,[])

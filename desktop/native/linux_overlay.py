@@ -396,7 +396,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     core=getattr(server,"core",None)
     mute_voice=bind_voice_lifecycle(core,window,view,Web.LoadEvent.STARTED)
     selected=getattr(core,"native_interaction_actions",None)
-    interaction_actions=selected() if callable(selected) else None
+    interaction_actions=selected(native_async=True) if callable(selected) else None
     mic_state=getattr(core,"native_interaction_mic_view",None)
     native_mic=None;mic_overlay=None;mic_area=None
     if interaction_actions is not None and callable(mic_state) and mic_state() is not None:

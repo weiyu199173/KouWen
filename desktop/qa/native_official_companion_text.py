@@ -65,10 +65,29 @@ class NativeFirstInputBinding:
     os_permission:object
     admit:object
     capture_hint:object=None  # private bounded scheduling hint, never grants access
+    preflight:object=None  # read-only exact selected receiver/OS capability, no capture
+    prepare:object=None  # actual original owner preparation AFTER review
+    retire_preparation:object=None  # cancel only unadmitted preparation
+    preparation_released:object=None  # actual owned pending resource cleanup
     def __post_init__(self):
+        prep=(self.preflight,self.prepare,self.retire_preparation,self.preparation_released)
         if (not all(callable(x) for x in (self.selected,self.ready,self.os_permission,self.admit))
-                or self.capture_hint is not None and not callable(self.capture_hint)):
+                or self.capture_hint is not None and not callable(self.capture_hint)
+                or any(x is not None for x in prep) and not all(callable(x) for x in prep)):
             raise ValueError("trusted first-decision owner required")
+
+
+@dataclass(frozen=True,slots=True,repr=False)
+class PreparedNativeFirstBinding:
+    # Private installed launch factory returns this before opening the
+    # original native computer owner. Not a renderer or task permission.
+    owner:object
+    binding:NativeFirstInputBinding
+    close:object
+    def __post_init__(self):
+        if (type(self.owner) is not object or type(self.binding) is not NativeFirstInputBinding
+                or self.binding.prepare is None or not callable(self.close)):
+            raise ValueError("trusted lazy native first binding required")
 
 
 class CompanionHost(Host):
@@ -84,12 +103,15 @@ class CompanionHost(Host):
         self._interaction_consent=None
         self._native_mic_notice_until=0.
         self._native_first_application=None
+        self._native_first_start_activation=None
+        self._native_enable_worker=None
         # Only the actual paired launcher knows its official data root.
         # This is four cosmetic values, not a task or permission source.
         self._appearance_data_root=(appearance_data_root if self._canonical_workbench
             and isinstance(appearance_data_root,Path) and appearance_data_root.is_absolute() else None)
 
-    def bind_native_interaction_consent(self,owner,*,selected,ready,os_permission,start,retire,released):
+    def bind_native_interaction_consent(self,owner,*,selected,ready,os_permission,start,retire,released,
+                                        preflight=None,prepare=None):
         # Private launcher binding only. The concrete installed adapter is
         # responsible for real provider readiness, native OS permissions,
         # device release, task authority and per-segment signed requests.
@@ -110,17 +132,19 @@ class CompanionHost(Host):
                     selected=lambda:selected() if same_owner() else None,
                     ready=lambda scope:same_owner() and ready(scope) is True,
                     os_permission=lambda scope:same_owner() and os_permission(scope) is True,
-                    start=start,retire=retire,released=released)
+                    start=start,retire=retire,released=released,
+                    preflight=None if preflight is None else lambda scope:same_owner() and preflight(scope) is True,
+                    prepare=None if prepare is None else lambda a:same_owner() and prepare(a) is True)
             except (ValueError,OSError,TypeError):return False
             self._interaction_consent=c
             return True
 
-    def native_interaction_scope_control(self,owner,action):
+    def native_interaction_scope_control(self,owner,action,*,expected_serial=None):
         with self.lock:
             c=self._interaction_consent
             if self._closing or c is None or c.store.app is not self.assistant:return False
         if action=="enable":
-            ok=c.enable(owner)
+            ok=c.enable(owner,expected_serial=expected_serial)
             with self.lock:
                 if owner is c._owner and c is self._interaction_consent:
                     self._native_mic_notice_until=0. if ok else time.monotonic()+3.
@@ -129,14 +153,36 @@ class CompanionHost(Host):
         if action=="revoke":return c.revoke(owner)
         return False
 
-    def native_interaction_actions(self):
+    def native_interaction_actions(self,*,native_async=False):
         # Only the trusted native runner obtains these local callbacks.
         # No renderer message or HTTP payload contains the private owner.
         with self.lock:
             c=self._interaction_consent
             if c is None or self._closing:return None
-        return {action:(lambda a=action:self.native_interaction_scope_control(c._owner,a))
-                for action in ("enable","mute","revoke")}
+        def enable_async():
+            # A real native GTK gesture owns only one bounded worker. Stop/
+            # reload can change the serial BEFORE the worker enters enable.
+            with self.lock:
+                if self._closing or self._interaction_consent is not c or self._native_enable_worker is not None:return False
+                with c._lock:
+                    if c._closed or c._busy is not None:return False
+                    serial=c._serial
+                token=self._native_enable_worker=object()
+            def work():
+                try:self.native_interaction_scope_control(c._owner,"enable",expected_serial=serial)
+                finally:
+                    with self.lock:
+                        if self._native_enable_worker is token:self._native_enable_worker=None
+            try:threading.Thread(target=work,daemon=True,name="kouwen-native-enable").start()
+            except RuntimeError:
+                with self.lock:
+                    if self._native_enable_worker is token:self._native_enable_worker=None
+                return False
+            return True # scheduling only; Capture projection is authoritative
+        actions={action:(lambda a=action:self.native_interaction_scope_control(c._owner,a))
+                 for action in ("enable","mute","revoke")}
+        if native_async:actions["enable"]=enable_async
+        return actions
 
     def native_interaction_mic_view(self):
         # Native actual Capture projection, not saved scope or activation
@@ -169,12 +215,37 @@ class CompanionHost(Host):
             self._native_first_application=application
             return True
 
+    def attach_prepared_native_first_application(self,owner,activation,application):
+        # The actual private launch factory calls after reviewed scope and
+        # actual authenticated original native owner are both established.
+        # Binding creates no authority and cannot replace another owner.
+        from desktop.assistant.native_first_application import NativeFirstApplication
+        from desktop.assistant.persistent_interaction_consent import InteractionActivation
+        if (type(activation) is not InteractionActivation or type(application) is not NativeFirstApplication
+                or application.host is not self or application.gateway is not self.dsh
+                or activation.controller._owner is not owner or not activation.starting_current()
+                or application.selected()!=activation.scope or not application.ready(activation.scope)):return False
+        with self.lock:
+            c=self._interaction_consent
+            if (self._closing or c is not activation.controller or c.store.app is not self.assistant
+                    or application.gateway is not self.dsh or not activation.local_current()):return False
+            with c._lock:
+                if (c._active is not activation or not activation.preparing or c._busy is None
+                        or c._closed or c._durable_unknown or not activation.local_current()):return False
+                if self._native_first_application is application:return True
+                if self._native_first_application is not None:return False
+                self._native_first_application=application
+                self._native_first_start_activation=activation
+            return True
+
     def native_first_text(self,owner,text,source_epoch):
         # Original trusted native keyboard gesture only, not an HTTP/renderer
         # grant or the old fixed-D text preview.
         with self.lock:
             c=self._interaction_consent;a=self._native_first_application
             if a is None or c is None or owner is not c._owner or self._closing:return False
+            with c._lock:
+                if c._active is not None and c._active.preparing:return False
             return a.ingress.admit_text(text,source_epoch=source_epoch)
 
     def native_first_stop(self,owner,task_id,revision):
@@ -205,9 +276,11 @@ class CompanionHost(Host):
         if type(binding) is not NativeFirstInputBinding:return False
         return self._bind_activated_listening(owner,selected=binding.selected,ready=binding.ready,
             os_permission=binding.os_permission,start_capture=Capture.start,admit=binding.admit,real=True,
-            capture_hint=binding.capture_hint)
+            capture_hint=binding.capture_hint,preflight=binding.preflight,prepare=binding.prepare,
+            retire_preparation=binding.retire_preparation,preparation_released=binding.preparation_released)
 
-    def _bind_activated_listening(self,owner,*,selected,ready,os_permission,start_capture,admit,real,capture_hint=None):
+    def _bind_activated_listening(self,owner,*,selected,ready,os_permission,start_capture,admit,real,capture_hint=None,
+                                 preflight=None,prepare=None,retire_preparation=None,preparation_released=None):
         # One explicit private NativeInteractionConsent -> original ordered
         # Capture -> paired signed ASR -> exact original Host admission.
         from desktop.assistant.continuous_listening import ListeningFixtureController
@@ -223,6 +296,12 @@ class CompanionHost(Host):
             if ready(scope) is not True:return False
             if real:return OfficialListeningAsrAccess.native_recipient(link)==scope.audio_receiver
             return OfficialListeningAsrAccess.status_ready(link)
+        def selected_preflight(scope):
+            # No provider invocation, microphone, screenshot or OS prompt.
+            # Only original signed ASR descriptor and actual configured
+            # direct-model/professional-recipient metadata are checked.
+            return (preflight(scope) is True and real
+                    and OfficialListeningAsrAccess.native_recipient(link)==scope.audio_receiver)
         def start(activation):
             # The native owner already checked old release and scope; no
             # dialog or task creation here. A delayed start cannot revive an
@@ -247,8 +326,20 @@ class CompanionHost(Host):
         def retire(activation):
             c=self._listening_fixture
             if c is not None and c._approval.activation is activation:c.revoke()
+            # Mute after readiness does not retire an accepted C/D task.
+            # Only pending startup resources belong to this activation.
+            if activation.preparing and retire_preparation is not None:
+                return retire_preparation(activation) is True
             return True
         def released(activation):
+            if activation.preparing and preparation_released is not None:
+                if preparation_released(activation) is not True:return False
+                # Clear only the exact unadmitted owner this failed start
+                # attached, AFTER the real owning callback confirmed release.
+                with self.lock:
+                    if self._native_first_start_activation is activation:
+                        self._native_first_application=None
+                        self._native_first_start_activation=None
             c=self._listening_fixture
             if c is None:return True
             prior=c._approval.activation
@@ -258,7 +349,8 @@ class CompanionHost(Host):
             s=c._source
             return s is None or (s.join(0) and s.release_known is True)
         return self.bind_native_interaction_consent(owner,selected=selected,ready=selected_ready,
-            os_permission=os_permission,start=start,retire=retire,released=released)
+            os_permission=os_permission,start=start,retire=retire,released=released,
+            preflight=None if preflight is None else selected_preflight,prepare=prepare)
 
     def bind_listening_fixture(self,approval,owner,*,start_capture,transcribe,admit):
         """Trusted test installer only. Existing official QA remains one-shot."""
@@ -510,7 +602,7 @@ def main(*,native_first_owner_factory=None):
     env={k:os.environ[k] for k in allowed if k in os.environ}
     env.update(DSH_HOME=str(dsh_home),DSH_KOUWEN_PAIR_ID=pair,DSH_KOUWEN_PAIR_SECRET=secret,APPIMAGE_EXTRACT_AND_RUN="1",XDG_DATA_HOME=str(data))
     if args.confirmed_one_official_voice_preview:env["DSH_KOUWEN_VOICE_PREVIEW"]="1"
-    if native:env["DSH_KOUWEN_NATIVE_LISTENING"]="1"
+    if native:env.update(DSH_KOUWEN_NATIVE_LISTENING="1",DSH_KOUWEN_DIRECT_FIRST="1")
     try:
         subprocess.run(["unshare","-Ur","true"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=5)
         _check_web_assets(timeline=False);runner=_prepare_native()
@@ -524,7 +616,7 @@ def main(*,native_first_owner_factory=None):
     process=subprocess.Popen([str(args.appimage),"--ozone-platform=wayland"],env=env,
                 stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
     gateway=OfficialDesktopLink(root,secret,process,voice_preview=args.confirmed_one_official_voice_preview,listening_native=native)
-    audio_worker=audio_session=audio_source=core=None
+    audio_worker=audio_session=audio_source=core=prepared=None
     try:
         state_context=contextlib.nullcontext(native_profile.path.parent) if native else tempfile.TemporaryDirectory(
             prefix="kw-native-paired-voice-" if gateway.voice_preview else "kw-native-paired-text-")
@@ -533,14 +625,13 @@ def main(*,native_first_owner_factory=None):
             core=CompanionHost(app,dsh=gateway,dsh_text_only=True,canonical_workbench=True,
                                appearance_data_root=data,plain_keyboard=not (native or args.submit_once or gateway.voice_preview))
             if native:
-                # Readiness callbacks belong to the actual selected root
-                # owner, not this historical one-shot QA. No capture opens
-                # while constructing the pair, adapter, or native window.
-                from desktop.assistant.native_first_application import NativeFirstApplication
-                try:application=native_first_owner_factory(core,gateway)
-                except Exception:application=None
-                if type(application) is not NativeFirstApplication or not core.bind_native_first_application(application):
-                    if type(application) is NativeFirstApplication:application.shutdown(wait=True)
+                # Only a lazy private actual launcher can provide metadata
+                # before the user review. No original native computer owner
+                # or capture is constructed by this main before that review.
+                try:prepared=native_first_owner_factory(core,gateway)
+                except Exception:prepared=None
+                if (type(prepared) is not PreparedNativeFirstBinding or
+                        not core.bind_activated_listening_native(prepared.owner,prepared.binding)):
                     print("实际首决策接入未就绪；未开启麦克风或发送。",file=sys.stderr)
                     return 2
             if gateway.voice_preview:
@@ -568,6 +659,10 @@ def main(*,native_first_owner_factory=None):
                 serve_native(server,runner)
     finally:
         if native and core is not None and not core._closing:core.begin_shutdown(wait_for_voice=True)
+        if type(prepared) is PreparedNativeFirstBinding:
+            # Release local factory resources only; no second process/owner.
+            try:prepared.close()
+            except Exception:pass
         if audio_worker is not None:audio_worker.stop()
         if audio_session is not None:audio_session.withdraw();audio_session.join(3)
         if audio_source is not None:audio_source.stop();audio_source.join(3)

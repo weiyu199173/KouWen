@@ -266,6 +266,23 @@ def present_native_interaction_scope(scope):
     finally:dialog.destroy()
 
 
+def _present_current_native_review(scope,current):
+    # Only the real native GTK enable worker uses this. Keep the actual
+    # review on GTK's event thread; do not move Gtk.Dialog into the worker.
+    from gi.repository import GLib
+    done=threading.Event();accepted=[False]
+    def show():
+        try:
+            if current() is True:accepted[0]=present_native_interaction_scope(scope) is True
+        except Exception:pass
+        finally:done.set()
+        return False
+    GLib.idle_add(show)
+    while not done.wait(.05):
+        if current() is not True:return False
+    return accepted[0] and current() is True
+
+
 def native_interaction_review_text(scope):
     if type(scope) is not InteractionScope:raise ValueError("actual interaction scope required")
     ranges={"none":"本次不授权","selected-window":"另行选择的窗口","selected-display":"另行选择的显示器"}
@@ -291,7 +308,13 @@ class InteractionActivation:
     generation:int
     veto:object=field(default_factory=threading.Event,repr=False)
     retire_requested:bool=False
+    preparing:bool=False
     def local_current(self):return not self.veto.is_set()
+    def starting_current(self):
+        # Only the one native user activation may prepare the original
+        # OS-gated owner, after review but before media/admission readiness.
+        # This is not a microphone, model request or input grant.
+        return self.controller.starting_current(self)
     def authority_current(self):
         # Not for PortAudio callbacks. Recheck the private persisted version
         # and current provider/OS scope before any media/execution admission.
@@ -304,12 +327,17 @@ class NativeInteractionConsent:
     Actual selected adapter supplies start/discard/release and OS checks.
     These seams provide no production ASR, screenshot, task or OS permission.
     """
-    def __init__(self,app,owner,*,selected,ready,os_permission,start,retire,released):
-        if (type(owner) is not object or not all(callable(x) for x in (selected,ready,os_permission,start,retire,released))):
+    def __init__(self,app,owner,*,selected,ready,os_permission,start,retire,released,
+                 preflight=None,prepare=None):
+        if (type(owner) is not object or not all(callable(x) for x in (selected,ready,os_permission,start,retire,released))
+                or (preflight is None)!=(prepare is None)
+                or preflight is not None and not all(callable(x) for x in (preflight,prepare))):
             raise ValueError("exact trusted native owner required")
         self.store=InteractionScopeStore(app);self._owner=owner
         self._selected,self._ready,self._os=selected,ready,os_permission
         self._start,self._retire,self._released=start,retire,released
+        self._preflight=ready if preflight is None else preflight
+        self._prepare=prepare
         self._lock=threading.RLock();self._active=None;self._busy=None;self._generation=0
         self._serial=0;self._closed=False;self._durable_unknown=False
 
@@ -324,9 +352,20 @@ class NativeInteractionConsent:
         try:return callback(*args) is True
         except Exception:return False
 
+    def starting_current(self,a):
+        with self._lock:
+            if (self._prepare is None or self._busy is None or self._closed or self._durable_unknown
+                    or a is not self._active or not a.preparing or not a.local_current()):return False
+        valid=(self.store.current(a.scope,a.revision) and self._scope()==a.scope
+               and self._yes(self._preflight,a.scope))
+        with self._lock:
+            return bool(valid and self._busy is not None and not self._closed
+                and not self._durable_unknown and a is self._active and a.preparing and a.local_current())
+
     def current(self,a):
         with self._lock:
-            if self._closed or self._durable_unknown or a is not self._active or not a.local_current():return False
+            # No raw media or actual model/input permission during startup.
+            if self._closed or self._durable_unknown or a is not self._active or a.preparing or not a.local_current():return False
         valid=(self.store.current(a.scope,a.revision) and self._scope()==a.scope
                and self._yes(self._ready,a.scope) and self._yes(self._os,a.scope))
         with self._lock:
@@ -335,38 +374,63 @@ class NativeInteractionConsent:
         if retire is not None:self._yes(self._retire,retire)
         return valid
 
-    def enable(self,owner):
+    def enable(self,owner,*,expected_serial=None):
         with self._lock:
             if (owner is not self._owner or self._closed or self._busy is not None
+                    or expected_serial is not None and expected_serial!=self._serial
                     or self._durable_unknown or self._active is not None and self._active.local_current()):return False
             old=self._active;serial=self._serial;busy=self._busy=object()
+        a=None;success=False
         try:
             if old is not None and not self._yes(self._released,old):return False
             scope=self._scope()
-            if scope is None or not self._yes(self._ready,scope):return False
+            if scope is None or not self._yes(self._preflight,scope):return False
             expected=self.store.observe()
             if self.store.matches(expected,scope):row=expected.row
             else:
-                if not self._yes(present_native_interaction_scope,scope) or self._scope()!=scope:return False
+                def current_review():
+                    with self._lock:
+                        return self._busy is busy and self._serial==serial and not self._closed and not self._durable_unknown
+                if not current_review():return False
+                reviewed=(self._yes(present_native_interaction_scope,scope) if expected_serial is None
+                          else self._yes(_present_current_native_review,scope,current_review))
+                if not reviewed or self._scope()!=scope:return False
                 # Serialize the final native approval commit against this
                 # owner's immediate local revoke. SQLite does not wait.
                 with self._lock:
                     if self._busy is not busy or self._serial!=serial or self._closed:return False
                     row=self.store._approve(_NATIVE_REVIEW_MINT,scope,expected)
                 if row is None:return False
-            # The durable app consent may survive a denied OS permission;
-            # no capture scope opens and every later click rechecks the OS.
-            if (self._scope()!=scope or not self._yes(self._ready,scope) or not self._yes(self._os,scope)
+            # The durable app consent may survive a denied OS permission.
+            # For the actual lazy owner, reviewed exact scope authorizes
+            # *preparation* only. Then actual OS/runtime readiness must
+            # be verified before Capture/start. Legacy ready-first stays.
+            if (self._scope()!=scope or not self._yes(self._preflight,scope)
                     or not self.store.current(scope,row.revision)):return False
+            if self._prepare is None and (not self._yes(self._ready,scope) or not self._yes(self._os,scope)):return False
             with self._lock:
                 if self._busy is not busy or self._serial!=serial or self._closed or self._durable_unknown:return False
                 self._generation+=1
-                a=InteractionActivation(self,scope,row.revision,self._generation);self._active=a
-            if not a.authority_current() or not self._yes(self._start,a):
-                self.mute(owner);return False
-            return a.local_current()
+                a=InteractionActivation(self,scope,row.revision,self._generation,preparing=self._prepare is not None);self._active=a
+            if self._prepare is not None:
+                if not a.starting_current() or not self._yes(self._prepare,a):return False
+                if (not a.starting_current() or not self._yes(self._ready,scope)
+                        or not self._yes(self._os,scope)):return False
+                # Serial, exact persisted revision and local cancellation
+                # are checked again by authority_current after promotion.
+                with self._lock:
+                    if (self._busy is not busy or self._serial!=serial or self._closed
+                            or self._durable_unknown or a is not self._active or not a.local_current()):return False
+                    a.preparing=False
+            if not a.authority_current() or not self._yes(self._start,a):return False
+            success=a.local_current()
+            return success
         except (ValueError,OSError,sqlite3.Error):return False
         finally:
+            # A failed/withdrawn preparation owns cleanup until the
+            # real release callback confirms it. Never leave an active
+            # generation behind on a rejected OS/ready check or exception.
+            if a is not None and not success:self.mute(owner)
             with self._lock:
                 if self._busy is busy:self._busy=None
 
