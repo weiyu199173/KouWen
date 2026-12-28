@@ -48,6 +48,7 @@ class FictionalDevice:
     def synthetic_first(self,data):
         text=data["utterance"]
         targets=json.loads(data["authorized_context"])["targets"]
+        if text=="unauthorized professional":return '{"v":2,"route":"D","target":"new","relation":"new","goal":"fictional denied"}\n'
         if text=="chat":return '{"v":2,"route":"A","disposition":"ready"}\nsynthetic answer'
         route,rel,action={
             "professional":("D","new",None),
@@ -346,5 +347,31 @@ class InstalledV2Joint(launcher_fixture.InstalledLaunch):
         self.assertTrue(self.consent.revoke(self.binding.owner))
         self.eventually(lambda:proc.stopped)
 
+
+class RestrictedInstalledV2(InstalledV2Joint):
+    dsh_enabled=False
+    input="none"
+
+    def test_restricted_owner_does_not_dispatch_or_offer_d(self):
+        self.assertIsNone(self.factory.selected().dsh_receiver)
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        app=self.h._native_first_application
+        self.assertIsNone(app.dsh)
+        proc=self.launches[0]
+        req=self.submit("chat","answer")
+        self.assertEqual(req["targets"], [])
+        self.assertIsNone(req["direct_grant"]["dsh_configuration"])
+        before=len(proc.device.posts)
+        self.assertTrue(self.h.native_first_text(self.binding.owner,"unauthorized professional",1))
+        self.eventually(lambda:len(proc.device.posts)>before)
+        self.eventually(lambda:app.ingress._active_turn is None)
+        self.assertEqual(self.dsh_calls,[])
+        self.assertFalse(delegation.native_owned_tasks(self.h.assistant,self.h.dsh_project))
+        self.assertEqual([c for c in proc.device.commands if c["line"].startswith(("click","scroll","type"))],[])
+        self.assertIsNone(proc.error)
+
 for _name in dir(launcher_fixture.InstalledLaunch):
     if _name.startswith("test_"):setattr(InstalledV2Joint,_name,None)
+
+for _name in dir(InstalledV2Joint):
+    if _name.startswith("test_"):setattr(RestrictedInstalledV2,_name,None)

@@ -36,9 +36,9 @@ def main():
     p.add_argument("--native-owner-executable-sha256",required=True)
     p.add_argument("--native-engine-home",type=Path,required=True)
     p.add_argument("--native-brain-port",type=int,required=True)
-    p.add_argument("--native-official-workspace-id",required=True)
-    p.add_argument("--native-official-workspace-path",required=True)
-    p.add_argument("--native-official-agent-preset",required=True)
+    p.add_argument("--native-official-workspace-id")
+    p.add_argument("--native-official-workspace-path")
+    p.add_argument("--native-official-agent-preset")
     p.add_argument("--native-display",type=int)
     p.add_argument("--native-display-signature")
     p.add_argument("--native-x11-preview",action="store_true",help="显式实验 X11 官方桌面预览，要求实际选屏指纹；默认仍为 Wayland")
@@ -46,6 +46,7 @@ def main():
     scope.add_argument("--native-view-only",action="store_true")
     scope.add_argument("--native-no-screen",action="store_true")
     p.add_argument("--native-first-max-tokens",type=int,default=600)
+    p.add_argument("--native-disable-d",action="store_true",help="限权联调：Host 不提供 D 路、DSH 派发或会话续接；不改变官方工作台自己的工具权限")
     args,rest=p.parse_known_args()
     if "--confirmed-native-continuous-preview" not in rest:
         p.error("explicit native continuous preview required")
@@ -71,7 +72,8 @@ def main():
             args.native_official_agent_preset,screen="none" if args.native_no_screen else "selected-display",
             input="none" if args.native_view_only or args.native_no_screen else "selected-display",
             display=args.native_display,tokens=args.native_first_max_tokens,
-            target_signature=None if choice is None else choice.target_signature,target_label=None if choice is None else choice.label)
+            target_signature=None if choice is None else choice.target_signature,target_label=None if choice is None else choice.label,
+            dsh_enabled=not args.native_disable_d)
     except (OSError,ValueError,RuntimeError,asyncio.TimeoutError):
         print("实际已安装原生首脑配置未通过校验；未启动或采集。",file=sys.stderr)
         return 2
