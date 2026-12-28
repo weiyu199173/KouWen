@@ -34,3 +34,16 @@ Status: approved product direction; independent development branch, not released
 Reference `development/computer-engine-next/computer_engine/speech/{ingress,pipeline,adapters}.py`, `runtime/{speech_delivery,ingress,app_binding,voice,session,owner_generation,native_owner_process,native_control,presentation_binding,renderer_binding}.py`, native owner/platform modules, and existing verified Freefall parser/authorization/dispatch/settle path. Preserve `desktop/assistant/{delegation,session,task_history,visual_progress}.py` ownership semantics while fixing single-slot limitations for independent tasks; maintain official DSH bridge/paired Session and R9 maintenance evidence. Retire KWS mandatory runtime, duplicate mode selectors, local STT fallback, Go/USB/GGUF/llama legacy production startup and old managed local-model flags, redundant SDK/CLI/old renderer only when replacements are validated. Existing official R9 patch files and licensing/history remain unchanged.
 
 No runtime modification or performance measurement is claimed by this document.
+
+## C route policy amendment and software progress
+
+For the new C path the owner requested removal of per-action risk inference
+and prompts. Keep initial informed scope, native input authorization, Stop,
+revocation and current-frame checks for every action. Never synthesize a user
+confirmation. A and D are unchanged. This supersedes the earlier C risk
+prompt requirement only for this candidate.
+
+The isolated computer_sequence experiment covers two scoped turns with
+host-attested readback between them. See candidate/README.md for reproduction
+and limitations. Production integration, actual paired DSH execution, private
+Stage 9 regression, device checks and performance measurements remain open.

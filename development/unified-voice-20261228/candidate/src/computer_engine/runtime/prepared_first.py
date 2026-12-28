@@ -24,6 +24,12 @@ class PreparedFirst:
         self._now = now_ns
         self._cancelled = Event()
         self._prepared = None
+        self._admitted = False
+
+    @property
+    def admitted(self):
+        """Ordered scope check only. No input or effect is implied."""
+        return self._admitted
 
     def cancel(self):
         self._cancelled.set()
@@ -120,4 +126,5 @@ class ScopedFirstGate(SafetyGate):
         if (active is None or active[0] is not cmd
                 or not self._current(cmd, active[1])):
             return Verdict("deny", "C admission expired")
+        self._source._admitted = True
         return Verdict("allow", "current C scope")

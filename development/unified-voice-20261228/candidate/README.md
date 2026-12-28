@@ -68,3 +68,26 @@ No risk model or action prompt runs on this path. A command within scope can
 have irreversible effects. No successful confirmation is synthesized.
 The original gate fixture remains as a regression control. This experiment
 does not install itself in the private Host or change A, D or later turns.
+
+## Continuing an authorized C task
+
+ComputerSequence joins one frame lease per step to one DecisionTurn and
+a scoped single-turn Brain. The host supplies the final stream, performs
+native validation and stops transport on cancellation. For the next step,
+verify_receipt must authenticate the exact request, actual input and
+independent effect readback. Unknown outcomes stay pending. The next request
+needs a different ID, the same task revision and scope, and a frame captured
+at or after the verification barrier. No repeated initial planner runs.
+Stop retires the sequence. The host must retire it on correction or revocation.
+The fixture uses separate one-turn Brains and synthetic receipts. It does
+not validate live host wiring, session persistence or latency.
+
+Run `UP=/absolute/freefall CHECKPOINT=/absolute/unpacked-checkpoint1 bash verify_offline.sh`
+here. The first run keeps public speech modules for the 41 public regression
+tests. The second uses the experimental checkpoint speech modules for the 59
+candidate tests. Without CHECKPOINT only the 48 public candidate tests follow
+the regression run. The old microphone and terminal fixtures require unsequenced
+native PCM, implicit microphone activation or partial ASR. Three tests still
+fail when directly mixing those fixtures with checkpoint speech. The new
+compatibility tests exercise explicit sequencing, activation, final-only ASR
+and empty/echo recovery. This is not the private 67-test Stage 9 suite.
