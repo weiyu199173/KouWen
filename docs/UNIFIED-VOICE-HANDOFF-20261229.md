@@ -526,3 +526,8 @@ Freefall pinned 9c899c04 和原 Linux prepare_owner_stage 实际 materialize：
 - 原 ComputerSession/Brain 通过一个受当前 Session 管理的 handoff receipt worker 先确认 Host 真保留终稿，旧 seed 即时 veto，再实际停止旧任务、等待 matching tagged NACK+ReleaseReceipt。唯一 WS reader 不等待自己处理的回执。独立旧效果/目标与 post-release FrameIdentity 核验仍必需；原 gated plan 在 provider transfer 后等待严格 ResumeReceipt 才能真实开始输入，不额外重抓图或重复首步。
 - 不支持 capability 的公共候选仍不算实际 native release；同一 nonce 未知、错误、撤权/明确 Stop 均 fail closed。明确 Stop 后旧暂停不能自动解除；未来安全的终止旧暂停与重新开始需要真实 release/独立 current 证据，不靠创建假 task 或 synthetic success。
 - 实际 exact prepared Rust 5/5 typed wire、原严格 release6/6；修正 upstream parser 对未知事件返回 Err 的真实行为后通过。prepared Python 119/119（含新5条 actual Session/Brain/FrameRing/scheduler + synthetic native wire 回执、实际 acting lock，旧测试均保留）。仍未使用真实设备、真实外部模型、真实独立视觉效果核验，不能宣称 Stage9 真机恢复。
+
+### 第二十五窄片：首模型前锁定下一执行版本，避免提前猜 continue/revise
+
+- 原 C continue/revise 的不同 revision 条件曾要求路由前先猜模型关系。现在 Host 可在首请求前真实预留同一旧 task/native id 的唯一下一递增 execution revision，`advance_current` 回调证明原实际预约；模型二者皆可选而无需修改 Binding、hash 或重发。continue 仍同 task/Session，版本只是该新语段执行序号，gap/过期/未获 Host permit 拒绝。旧同 revision continue 保留既有精确授权兼容路径。
+- 活动 C 多次语段/改口若锁在同一下一 revision，只能依据 Host 实际 retention order 使用最新不可变终稿；旧同 rev 文本不可重播。root writable exact prepared tree 123/123（新增4条 revision gate/旧语段拒绝，保留原 acting lock）。真实 Host permit 的生产 adapter 接线尚待合入，不增加用户审批。

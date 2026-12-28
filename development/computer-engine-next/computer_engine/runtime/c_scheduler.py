@@ -68,10 +68,33 @@ class CExecutionBarrier:
         return self._state=="released"
 
 
+def relation_revision_current(owner,result,claim,prior,advance_current):
+    # The next execution revision was reserved before streaming, never
+    # chosen or mutated by the model relation. Same-task continuation may
+    # advance; legacy same-revision continuation keeps its prior grant.
+    try:
+        from .native_handoff_wire import native_required
+        b=claim.decision.binding;rel=claim.decision.relation
+        if (type(prior) is not NativeCTaskRef or prior.profile_ref!=b.profile_ref
+                or prior.task_id!=b.task_id or prior.project_ref!=b.project_ref
+                or prior.owner_generation!=b.owner_generation or rel not in ("continue","revise")):
+            return False
+        if rel=="continue" and b.revision==prior.revision:
+            # Legacy callers already supplied exact trusted host_current;
+            # a caller using the new revision permit cannot silently fall
+            # back to that old compatibility path.
+            return advance_current is None
+        if b.revision!=prior.revision+1:return False
+        if callable(advance_current):return advance_current(result,claim,prior) is True
+        # Compatibility for the existing non-strict legacy revise caller,
+        # never a hidden way for a modern native caller to mint authority.
+        return advance_current is None and rel=="revise" and not native_required(owner)
+    except Exception:return False
+
 async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
                              retire_native, resume_current, scope_current,
                              observation_current, identity_for, effect_current,
-                             approved_context="", context_current=None, execution_barrier=None):
+                             approved_context="", context_current=None, execution_barrier=None, advance_current=None):
     """Run on the authenticated owner's serialized event lane.
 
     host_current(result,claim,native_id_or_none,brain_or_none): exact current
@@ -84,6 +107,9 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
     prior task/release/outcome check; required for idle continue/revise.
     Scope/observation/identity/effect callbacks are the SessionSeed contract.
     approved_context is optional Host-reviewed, bound minimal context.
+    advance_current(result,claim,old_native_ref) attests the Host's actual
+    immutable old+next execution revision reservation, before native binding.
+    It cannot derive the next revision from the model's selected relation.
     Active/revising tasks deliberately return blocked_active; the caller must
     retain the user's final, target the real existing Stop if authorized, and
     reobserve/reclaim rather than retry this now stale proposal.
@@ -113,6 +139,7 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
     if (not all(callable(f) for f in (host_current,bind_native,retire_native,
               resume_current,scope_current,observation_current,identity_for,effect_current))
             or not context_ok
+            or advance_current is not None and not callable(advance_current)
             or execution_barrier is not None and (type(execution_barrier) is not CExecutionBarrier
                  or not execution_barrier.pending or execution_barrier.bound)):
         lease.cancel()
@@ -159,8 +186,7 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
             if (prior is None or prior.project_ref!=b.project_ref
                     or prior.owner_generation!=b.owner_generation
                     or prior.phase not in ("scheduled","retired")
-                    or (relation=="continue" and prior.revision!=b.revision)
-                    or (relation=="revise" and b.revision<=prior.revision)
+                    or not relation_revision_current(owner,result,claim,prior,advance_current)
                     or owner.tasks.get(prior.native_task_id) is None
                     or owner.tasks.get(prior.native_task_id).status!="done"
                     or prior.native_task_id not in owner.user_tasks):

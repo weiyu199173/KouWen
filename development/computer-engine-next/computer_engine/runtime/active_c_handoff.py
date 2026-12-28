@@ -54,6 +54,7 @@ class ActiveCHandoff:
     phase:str="freezing"
     barrier:object|None=field(default=None,repr=False)
     freeze_worker:asyncio.Task|None=field(default=None,repr=False)
+    latest_update:FinalRef|None=field(default=None,repr=False)
 
 def key(b):return (b.profile_ref,b.task_id)
 
@@ -98,7 +99,7 @@ async def _freeze_native_owner(owner,h):
         if h.phase!="cancelled":h.phase="release_unknown"
         if lane is not None:lane.close()
 
-async def defer_claimed_c(owner,result,claim,*,host_current,enqueue_final):
+async def defer_claimed_c(owner,result,claim,*,host_current,enqueue_final,advance_current=None):
     """Trusted active-C owner seam, never calls adopt_c()/native scheduler.
 
     enqueue_final(DeferredCFinal)->True means the authoritative Host has
@@ -107,14 +108,15 @@ async def defer_claimed_c(owner,result,claim,*,host_current,enqueue_final):
     Successful defer returns status='deferred', not action admission or a
     provider transfer. finish('retired') retires the model reservation.
     """
-    from .c_scheduler import CDispatchReceipt,NativeCTaskRef
+    from .c_scheduler import CDispatchReceipt,NativeCTaskRef,relation_revision_current
     from .session import ComputerSession
     from .session_seed import SessionSeed
     if (not isinstance(owner,ComputerSession) or type(result) is not FirstDecisionResult
             or type(claim) is not ClaimedDecision or claim.decision is not result.decision
             or result.status!="completed" or claim.decision.route!="C"
             or result.session is not owner or result.lease is None
-            or not callable(host_current) or not callable(enqueue_final)):
+            or not callable(host_current) or not callable(enqueue_final)
+            or advance_current is not None and not callable(advance_current)):
         return CDispatchReceipt("not_admitted","trusted active C final required")
     b=claim.decision.binding
     relation=claim.decision.relation
@@ -128,9 +130,7 @@ async def defer_claimed_c(owner,result,claim,*,host_current,enqueue_final):
             or type(prior) is not NativeCTaskRef or prior.project_ref!=b.project_ref
             or prior.owner_generation!=b.owner_generation
             or prior.phase!="scheduled" or b.request_id==prior.request_id
-            or (relation=="continue" and b.revision!=prior.revision)
-            or (relation=="revise" and b.revision<=prior.revision)
-            or relation not in ("continue","revise")):
+            or not relation_revision_current(owner,result,claim,prior,advance_current)):
         result.lease.cancel()
         return CDispatchReceipt("not_admitted","exact old same-task revision unavailable",prior)
     if old is None:
@@ -159,9 +159,14 @@ async def defer_claimed_c(owner,result,claim,*,host_current,enqueue_final):
         ref=FinalRef(b.revision,relation,b.utterance_id,b.utterance_revision,text_digest(b.final_text))
         ukey=(b.utterance_id,b.utterance_revision,b.revision)
         existing=h.updates.get(ukey)
-        if existing is not None and existing!=ref:
+        latest=h.latest_update
+        if (existing is not None and existing!=ref
+                or existing is not None and latest is not None and existing!=latest
+                or latest is not None and (ref.revision<latest.revision
+                     or ref.revision==latest.revision and ref.utterance_id==latest.utterance_id
+                        and ref.utterance_revision<latest.utterance_revision)):
             result.lease.cancel()
-            return CDispatchReceipt("not_admitted","same finalized utterance changed",prior)
+            return CDispatchReceipt("not_admitted","same finalized utterance changed or was superseded",prior)
         if not result._adoption.acquire(blocking=False):
             return CDispatchReceipt("already_adopted","existing execution unchanged",prior)
         final=DeferredCFinal(b.profile_ref,b.task_id,b.project_ref,b.owner_generation,
@@ -171,6 +176,10 @@ async def defer_claimed_c(owner,result,claim,*,host_current,enqueue_final):
             result.lease.cancel()
             return CDispatchReceipt("final_not_queued","Host has not retained update; old task unchanged",prior)
         h.updates[ukey]=ref
+        # Actual Host queue retention order chooses the latest deferred final
+        # even when several corrections share the same NEXT execution rev.
+        # A distinct exact old duplicate can never overwrite it.
+        if existing is None:h.latest_update=ref
         h.retired_requests.add(b.request_id)
         result.lease.cancel() # only the new stale proposal; never adopt/repost
         if old is not None:
@@ -268,11 +277,11 @@ def handoff_admission(owner,binding,relation):
         return False,"another exact native handoff owns the input pause; preserve final"
     if h is None:return True,""
     i=binding.frame_identity
-    max_rev=max(r.revision for r in h.updates.values())
-    if (binding.request_id==h.prior.request_id or binding.request_id in h.retired_requests
+    latest=h.latest_update
+    if (latest is None or binding.request_id==h.prior.request_id or binding.request_id in h.retired_requests
             or i is None or h.barrier is None or i.epoch!=h.barrier.epoch
             or i.frame_seq<h.barrier.frame_seq or i.captured_ns<h.barrier.captured_ns
-            or binding.revision!=max_rev or not any(r.matches(binding,relation) for r in h.updates.values())):
+            or not latest.matches(binding,relation)):
         return False,"deferred final must be newly routed on actual readback/current frame"
     return True,""
 
