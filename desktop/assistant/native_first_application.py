@@ -88,6 +88,7 @@ class NativeFirstApplication:
     def __init__(self,host,gateway,*,pipe,loop,owner_generation,clock_ref,ttl_ns,
         capability,capability_current,os_permission,authorize_owner,claimed_c_current,
         retire_input,stop_c,close_owner,dsh_describe=None,dsh_dispatch=None,first_provider_access=None,dsh_target_current=None,
+        dsh_owner_access=None,
         now_ns=None):
         if (type(gateway) is not OfficialDesktopLink or gateway.is_loopback_fixture
                 or gateway.listening_native is not True or host.dsh is not gateway
@@ -104,8 +105,20 @@ class NativeFirstApplication:
         self._closing=False;self._shutdown_future=None;self._display_key=None;self._display_scope=None
         self._last_selected=None
         self.projection=HostFirstProjection(host)
+        from .official_owner_access import OfficialOwnerAccess
+        access=dsh_owner_access if dsh_owner_access is not None else getattr(dsh_dispatch,"__self__",None)
+        if type(access) is not OfficialOwnerAccess or access.link is not gateway:access=None
+        if dsh_owner_access is not None and access is None:raise ValueError("original paired D observation access")
+        def schedule(job):
+            asyncio.run_coroutine_threadsafe(job,self.loop)
+            return True
         self.dsh=None if dsh_describe is None else OfficialFirstDshOwner(host,describe=dsh_describe,
-                        dispatch=dsh_dispatch,grant_current=self.grant_current,target_current=dsh_target_current)
+                        dispatch=dsh_dispatch,grant_current=self.grant_current,target_current=dsh_target_current,
+                        observe=None if access is None else access.observe_d,
+                        stop=None if access is None else access.stop_d,
+                        observation_current=None if access is None else self.dsh_observation_current,
+                        schedule=None if access is None else schedule)
+        self._dsh_watch=None
         self.ingress=HostFirstIngress(host,gateway,pipe=pipe,loop=loop,owner_generation=owner_generation,
            clock_ref=clock_ref,ttl_ns=ttl_ns,selected=self.selected,provider_ready=self.ready,
            os_permission=self.os_permission,bind_input=self.bind_input,current=self.current,
@@ -120,6 +133,8 @@ class NativeFirstApplication:
             if not self.ingress.on_native_event(self.generation,receipt):self._previous_event(receipt)
         self._event=event
         pipe.on_event=event
+        if self.dsh is not None and self.dsh.lifecycle_enabled and loop.is_running():
+            self._dsh_watch=asyncio.run_coroutine_threadsafe(self._watch_dsh(),loop)
 
     def _cap(self):
         try:
@@ -215,6 +230,41 @@ class NativeFirstApplication:
         return HostTaskSelection(permit,profile_ref,h.dsh_project,task_id,revision,grant_revision,
               cap.provider_name,ref,permit.allowed,cap.max_tokens,context=context,
               context_allowed=bool(context),want_frame=scope.screen!="none")
+
+    def dsh_observation_current(self,scope,stop=False):
+        # An admitted D task is independent of capture/mic readiness. Read
+        # only actual original consent and selected D receiver/current
+        # profile/generation, never start a provider or copy a Key.
+        h=self.host
+        with h.lock:
+            c=h._interaction_consent
+            if (self._closing or h._closing or h.dsh is not self.gateway or type(c) is not NativeInteractionConsent
+                    or c.store.app is not h.assistant or scope["ownerGeneration"]!=self.generation
+                    or scope["projectRef"]!=h.dsh_project):return False
+            try:
+                if c.store._current()[2]!=scope["profileRef"]:return False
+            except Exception:return False
+            config=self.dsh.configuration() if self.dsh is not None else None
+            if (config is None or (config.provider,config.endpoint,config.configuration)!=
+                    (scope["provider"],scope["endpoint"],scope["configuration"])):return False
+            if stop is True:
+                # Exact explicit local Stop can remove the already-owned
+                # original pending input even after the microphone was
+                # muted/revoked. It gives no new model/data send capability.
+                return True
+            selected=self.selected() or self._last_selected
+            if selected is None or not config.receiver_matches(selected):return False
+            g=self._consent(selected)
+            return g is not None and g[1:]==(scope["authorityEpoch"],scope["profileRef"])
+
+    async def _watch_dsh(self):
+        # Original app loop, bounded read-only round-robin of its own actual
+        # submitted Sessions. Never poll during an active first decision;
+        # actual D/Stop takes priority over any in-flight observation.
+        while not self._closing:
+            if not self.ingress._turns and self.dsh is not None:
+                await self.dsh.observe_one()
+            await asyncio.sleep(.9)
 
     def grant_current(self,ticket):
         h=self.host;p=ticket.selection.target
@@ -345,7 +395,18 @@ class NativeFirstApplication:
             key=None if self._closing or g is None else (h.assistant,h._visual_selection,h.dsh_project,g[0],g[1])
             self._display(key)
             if key is None:return None
-            return {"scope":self._display_scope,"records":self.projection.view()}
+            # Same original briefing model (still at most three visual
+            # slots). D list/terminal observations come from actual keyed
+            # task proof rows, not a second scheduler or foreground slot.
+            records={r["requestId"]:r for r in self.projection.view()}
+            if self.dsh is not None:
+                for r in self.dsh.lifecycle_views(profile=h.assistant,project=h.dsh_project,
+                        authority_epoch=g[1],owner_generation=self.generation,receiver=scope.dsh_receiver):
+                    for old_id,old in tuple(records.items()):
+                        if (old.get("route")=="D" and old["taskId"]==r["taskId"]
+                                and old["revision"]<r["revision"]):records.pop(old_id,None)
+                    records[r["requestId"]]=r
+            return {"scope":self._display_scope,"records":tuple(records.values())}
 
     def stop_task(self,task_id,revision):
         # Exact scoped Stop; not a microphone mute, blanket app reset, or
@@ -367,6 +428,7 @@ class NativeFirstApplication:
         with self.host.lock:
             if not self._closing:
                 self._closing=True
+                if self._dsh_watch is not None:self._dsh_watch.cancel()
                 for t in self.ingress._turns.values():t.veto.set()
                 if self.dsh is not None:self.dsh.retire_native_owned(self.host.assistant,self.host.dsh_project)
                 async def close():

@@ -96,6 +96,20 @@ class NativeOwnerPair(unittest.TestCase):
                 result=asyncio.run(access.dispatch(scope,"never dispatch",lambda:True,admit=lambda _scope:admit()))
                 self.assertEqual(result,dict(status="not_admitted",session_ref=None,proof=None))
                 self.assertEqual(len(admitted),2)
+                # Same real private pairing, exact typed local observation/
+                # Stop of a fictitious absent Session. No D service here:
+                # unavailable is not a fabricated successful task/Stop.
+                observed=dict(profileRef="profile",projectRef=None,taskId="5"*32,revision=1,
+                    authorityEpoch=1,ownerGeneration=1,requestId="6"*24,goalHash=sha("fictional goal"),
+                    sessionId="session-"+"7"*32,createdAt=123,messageId="synthetic-message",insertionSeq=1,
+                    workspaceId="absent",workspacePath="/synthetic",agentPreset="absent",
+                    provider="deepseek-official",model="deepseek-flash",reasoningEffort="off",
+                    endpoint="https://api.deepseek.com/anthropic/v1/messages",configuration="8"*64)
+                self.assertEqual(asyncio.run(access.observe_d(observed,lambda:True)),
+                                 dict(status="unavailable",proof=None,answer=None))
+                stop=asyncio.run(access.stop_d(observed,"9"*24,lambda:True,admit=lambda _scope,_id:admit()))
+                self.assertEqual(stop,dict(status="unavailable",proof=None,answer=None))
+                self.assertEqual(len(admitted),3)
                 self.assertFalse(link._cancel.is_set())
                 self.assertGreaterEqual(asr_a.fileno(),0);self.assertGreaterEqual(asr_b.fileno(),0)
                 self.assertEqual(access.status(lambda:True)["first"],f)

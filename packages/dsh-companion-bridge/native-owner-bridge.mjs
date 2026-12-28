@@ -8,10 +8,11 @@ import {once} from 'node:events'
 import {exact,PROVIDER,MODEL} from './contract.mjs'
 import {createOfficialFirstProvider,FIRST_ENDPOINT} from './first-provider.mjs'
 import {createOfficialDshExecutor,loadOfficialDshServices} from './official-dsh-executor.mjs'
+import {createOfficialDshObserver,checkedObservationScope} from './official-dsh-observe.mjs'
 import {openOfficialDshReceiver,describeOfficialDshReceiver} from './official-dsh-receiver.mjs'
 
 const FIELDS=['kind','nonce','expiresAtMs','requestId','op','payloadHash']
-const OPS=['status','describe-d','first','d']
+const OPS=['status','describe-d','first','d','d-status','d-stop']
 const MAX=131072
 const deny=()=>Error('KOUWEN_NATIVE_OWNER_DENIED')
 const sha=s=>createHash('sha256').update(s).digest('hex')
@@ -135,14 +136,20 @@ async function describeD(ctx,selection,signal){
 }
 
 export function createNativeOwnerLane(ctx,fence,{secret,consume,wake,directFirst=false}){
-  let first=null,dsh=null,active=null,closed=false
+  let first=null,dsh=null,observer=null,active=null,closed=false
   const getFirst=()=>{if(directFirst)return null;try{return first??=createOfficialFirstProvider(ctx,fence)}catch{return null}}
   const dCurrent=scope=>!!active&&active.current()&&active.scope!==null&&active.dshCurrent?.()===true&&same(active.scope,scope)
   const getDsh=()=>{try{return dsh??=createOfficialDshExecutor(ctx,{current:dCurrent,
     consume:scope=>{if(!dCurrent(scope)||active.consumed)return false;active.consumed=true;return true}})}catch{return null}}
+  const observeCurrent=scope=>active?.op==='d-status'&&dCurrent(scope)
+  const stopCurrent=(scope,id)=>active?.op==='d-stop'&&active.stopId===id&&dCurrent(scope)
+  const getObserver=()=>{try{return observer??=createOfficialDshObserver(ctx,{
+    current:observeCurrent,stopCurrent,
+    consumeStop:(scope,id)=>{if(!stopCurrent(scope,id)||active.consumed)return false;active.consumed=true;return true}
+  })}catch{return null}}
   function retire(){
     active?.controller.abort()
-    first?.close();dsh?.close();first=dsh=null
+    first?.close();dsh?.close();observer?.close();first=dsh=observer=null
   }
   async function run(g,path,entry){
     const c=entry.controller,signal=c.signal,deadline=performance.now()+Math.max(0,g.expiresAtMs-Date.now())
@@ -192,6 +199,24 @@ export function createNativeOwnerLane(ctx,fence,{secret,consume,wake,directFirst
             else throw deny()
           }
         }finally{reservation.cancel()}
+      }else if(g.op==='d-status'||g.op==='d-stop'){
+        if(!exact(p,g.op==='d-status'?['scope']:['scope','stopId'])||
+           g.op==='d-stop'&&p.stopId!==g.requestId)throw deny()
+        const scope=checkedObservationScope(p.scope)
+        const selection=Object.fromEntries(DESC.map(k=>[k,scope[k]]))
+        const d=await describeD(ctx,selection,signal)
+        if(!current()||d?.current()!==true||d.descriptor.configuration!==scope.configuration||
+           d.descriptor.endpoint!==scope.endpoint){await send('d-observation',{status:'unavailable',proof:null,answer:null});return}
+        const obs=getObserver()
+        if(!obs){await send('d-observation',{status:'unavailable',proof:null,answer:null});return}
+        // Exact Host read or Stop permit has crossed the original signed
+        // pairing; no use of ASR activation, broad Session enumeration or
+        // second socket. A Stop local one-use admit occurred at ready.
+        entry.scope=scope;entry.dshCurrent=d.current
+        entry.stopId=g.op==='d-stop'?p.stopId:null
+        attempted=g.op==='d-stop'
+        const receipt=g.op==='d-status'?await obs.observe(scope,signal):await obs.stop(scope,p.stopId,signal)
+        await send('d-observation',receipt)
       }else{
         if(!exact(p,['scope','goal','configuration'])||p.scope?.requestId!==g.requestId||p.scope?.configuration!==p.configuration||
            !hex(p.configuration,64))throw deny()
@@ -221,7 +246,7 @@ export function createNativeOwnerLane(ctx,fence,{secret,consume,wake,directFirst
   }
   function accept(g,path){
     if(closed||active!==null||!consume(g))return false
-    const entry={controller:new AbortController(),current:()=>false,scope:null,consumed:false}
+    const entry={controller:new AbortController(),current:()=>false,scope:null,consumed:false,op:g.op,stopId:null}
     active=entry
     void run(g,path,entry)
     return true

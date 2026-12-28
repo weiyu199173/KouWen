@@ -9,10 +9,11 @@ from contextlib import closing
 import asyncio,hashlib,hmac,json,os,re,secrets,socket,stat,threading,time
 
 from .official_desktop_link import OfficialDesktopLink,_kept_dir,_json,_mac,_pairs
+from .official_dsh_observation import checked_scope,checked_observation,unavailable
 
 _MAX=131072
 _FIELDS=("kind","nonce","expiresAtMs","requestId","op","payloadHash")
-_OPS=("status","describe-d","first","d")
+_OPS=("status","describe-d","first","d","d-status","d-stop")
 _REQUEST=re.compile(r"[0-9a-f]{24,64}\Z")
 _HEX=re.compile(r"[0-9a-f]{64}\Z")
 _SESSION=re.compile(r"session-[0-9a-f]{32}\Z")
@@ -91,8 +92,11 @@ def _receipt(scope,data):
     if status!="submitted":
         if p is not None or status=="not_admitted" and ref is not None:raise ValueError("Invalid D proof")
         return data
-    if ref!=scope["sessionId"] or type(p) is not dict or set(p)!={"taskId","revision","requestId","goalHash","createdAt","messageId"}:
+    fields={"taskId","revision","requestId","goalHash","createdAt","messageId"}
+    if ref!=scope["sessionId"] or type(p) is not dict or set(p) not in (fields,fields|{"insertionSeq"}):
         raise ValueError("Missing D receipt proof")
+    if "insertionSeq" in p and (type(p["insertionSeq"]) is not int or not 0<=p["insertionSeq"]<2**53):
+        raise ValueError("Invalid original D inbox insertion anchor")
     if (any(p[k]!=scope[k] for k in ("taskId","revision","requestId","goalHash"))
             or type(p["createdAt"]) is not int or p["createdAt"]<0
             or scope["createdAt"] is not None and p["createdAt"]!=scope["createdAt"]
@@ -123,8 +127,18 @@ class OfficialOwnerAccess:
     def _wire(self,op,payload,request_id,current,admit,sent,terminal,stop=None):
         link=self.link
         if (op not in _OPS or not callable(current) or not callable(admit) or not callable(sent)
-                or type(payload) is not dict or not self._lane.acquire(blocking=False)):
+                or type(payload) is not dict):
             raise RuntimeError("Native owner busy or unbound")
+        if not self._lane.acquire(blocking=False):
+            # Actual D submission/explicit Stop takes priority over
+            # background read-only observation. Never retire another D,
+            # first planner, ASR, or an unproved owner.
+            with self._state_lock:s=self._state
+            if op not in ("d","d-stop") or s is not None and s["op"]!="d-status":
+                raise RuntimeError("Native owner busy or unbound")
+            if s is not None:self.retire(s["request"],op="d-status")
+            if not self._lane.acquire(timeout=.35):
+                raise RuntimeError("Native owner observation release unconfirmed")
         stop=threading.Event() if stop is None else stop
         state=dict(request=request_id,op=op,stop=stop,listener=None,peer=None)
         with self._state_lock:self._state=state
@@ -283,3 +297,43 @@ class OfficialOwnerAccess:
         try:return await asyncio.to_thread(run)
         except asyncio.CancelledError:
             stop.set();self.retire(request,op="d");raise
+
+
+    async def observe_d(self,scope,current):
+        """Read one exact already-owned Session log observation, no model."""
+        request=secrets.token_hex(16);stop=threading.Event()
+        def run():
+            try:
+                checked_scope(scope)
+                with closing(self._wire("d-status",dict(scope=dict(scope)),request,current,
+                         lambda:True,lambda:None,{"d-observation","error"},stop)) as wire:
+                    kind,data=next(wire)
+                    if kind!="d-observation":return unavailable()
+                    return checked_observation(scope,data)
+            except Exception:return unavailable()
+        try:return await asyncio.to_thread(run)
+        except asyncio.CancelledError:
+            stop.set();self.retire(request,op="d-status");raise
+
+    async def stop_d(self,scope,stop_id,current,*,admit):
+        """Only exact explicit scoped Stop; no broad Session cancel/fallback."""
+        stop=threading.Event()
+        def run():
+            sent=False
+            def sent_once():
+                nonlocal sent
+                sent=True
+            try:
+                checked_scope(scope)
+                if not _REQUEST.fullmatch(stop_id or ""):return unavailable("not_admitted")
+                with closing(self._wire("d-stop",dict(scope=dict(scope),stopId=stop_id),stop_id,
+                         current,lambda:admit(scope,stop_id),sent_once,{"d-observation","error"},stop)) as wire:
+                    kind,data=next(wire)
+                    if kind=="d-observation":return checked_observation(scope,data)
+                    if kind=="error" and data=={"status":"not_admitted"}:
+                        return unavailable("not_admitted")
+                    return unavailable("unknown" if sent else "not_admitted")
+            except Exception:return unavailable("unknown" if sent else "not_admitted")
+        try:return await asyncio.to_thread(run)
+        except asyncio.CancelledError:
+            stop.set();self.retire(stop_id,op="d-stop");raise

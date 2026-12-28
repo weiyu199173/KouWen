@@ -9,11 +9,14 @@ describe/dispatch/current/consume boundary. Missing carrier is not readiness.
 """
 from __future__ import annotations
 from dataclasses import dataclass,field
+from collections import OrderedDict
+import asyncio
 from hashlib import sha256
 import json,re,secrets,sqlite3,unicodedata,weakref
 from . import delegation,dsh_project
 from .task_table import ensure_keyed
 from .persistent_interaction_consent import InteractionReceiver
+from . import official_dsh_observation as observations
 from .first_decision_host import DshDispatchReceipt,HostFirstTicket,OfficialDshExecutionAdapter
 
 _HEX32=re.compile(r"[0-9a-f]{32}\Z")
@@ -43,7 +46,7 @@ class OfficialDshConfiguration:
     endpoint:str|None=None
     def __post_init__(self):
         if (not all(_token(x) for x in (self.workspace_id,self.agent_preset,self.provider,self.model))
-                or self.agent_preset=="kouwen-native-text" or self.provider!="deepseek-official"
+                or self.agent_preset=="kouwen-native-text" or self.provider not in ("deepseek-official","deepseek-account")
                 or self.reasoning_effort is not None and not _token(self.reasoning_effort)
                 or type(self.workspace_path) is not str or not self.workspace_path.startswith("/")
                 or "\x00" in self.workspace_path or len(self.workspace_path.encode())>4096
@@ -67,6 +70,7 @@ class OfficialDshPrior:
     goal_hash:str
     message_id:str
     configuration:str
+    insertion_seq:int|None=None
 
 def _table(db):
     # In the SAME original delegation transaction. Keep each prior exact
@@ -101,7 +105,9 @@ def _scope(ticket,goal,config,session_ref,prior,execution=None):
                                               revision=prior.task.revision))
 
 def _proof(value,scope):
-    return (type(value) is dict and set(value)=={"taskId","revision","requestId","goalHash","createdAt","messageId"}
+    fields={"taskId","revision","requestId","goalHash","createdAt","messageId"}
+    return (type(value) is dict and set(value) in (fields,fields|{"insertionSeq"})
+            and ("insertionSeq" not in value or type(value["insertionSeq"]) is int and 0<=value["insertionSeq"]<=_MAX_INT)
             and all(value[k]==scope[k] for k in ("taskId","revision","requestId","goalHash"))
             and _hex(value["taskId"],_HEX32) and _int(value["revision"])
             and _hex(value["requestId"],_HEX32) and _hex(value["goalHash"],_HEX64)
@@ -117,13 +123,20 @@ class OfficialFirstDshOwner:
     original official owner boundary; a receipt without that local one-use
     CAS remains unknown. No Session may be created before reserve commits.
     """
-    def __init__(self,host,*,describe,dispatch,grant_current,target_current=None):
+    def __init__(self,host,*,describe,dispatch,grant_current,target_current=None,
+                 observe=None,stop=None,observation_current=None,schedule=None):
         if (not all(callable(x) for x in (describe,dispatch,grant_current))
-                or target_current is not None and not callable(target_current)):
+                or target_current is not None and not callable(target_current)
+                or any(x is not None for x in (observe,stop,observation_current,schedule)) and
+                     not all(callable(x) for x in (observe,stop,observation_current,schedule))):
             raise ValueError("actual official DSH carrier required")
         self.host=host;self._describe=describe;self._dispatch=dispatch;self._grant=grant_current
         self._target_current=target_current
         self._pending=None # one in-flight paired submission, independent actual Sessions after receipt
+        self._observe=observe;self._stop=stop;self._observation_current=observation_current;self._schedule=schedule
+        # Derived bounded local display previews and exact in-flight Stop
+        # witnesses only. Actual task/receipt authority stays in profile.
+        self._views=OrderedDict();self._stop_pending={};self._observe_cursor=0
 
     def configuration(self):
         try:
@@ -151,7 +164,8 @@ class OfficialFirstDshOwner:
         if (not _proof(proof,scope) or not _hex(row[2],_SESSION)
                 or not _hex(row[3],_HEX32) or not _hex(row[4],_HEX64)
                 or not _hex(row[5],_HEX64) or not _hex(row[6],_HEX64)):return None
-        return OfficialDshPrior(t,row[2],proof["createdAt"],row[3],row[4],proof["messageId"],row[5])
+        return OfficialDshPrior(t,row[2],proof["createdAt"],row[3],row[4],proof["messageId"],row[5],
+                                proof.get("insertionSeq"))
 
     def prior(self):
         with self.host.lock:
@@ -324,7 +338,7 @@ class OfficialFirstDshOwner:
                     (?,?,?,?,?,?,?,?,'reserved',NULL)""",
                     (None if keyed else 1,task.task_id,task.revision,ref,b.request_id,scope["goalHash"],
                       c.configuration,_scope_hash(scope)))
-                return True
+                return observations.reserve_metadata(db,task,scope,c)
             try:
                 if prior is None:
                     stamp=dsh_project.revision(ticket.profile.path,ticket.project)
@@ -367,6 +381,10 @@ class OfficialFirstDshOwner:
                 if not self._finish(ticket,task,scope,"submitted",raw["proof"]):
                     return DshDispatchReceipt("unknown",ref)
                 status="submitted"
+                if self.lifecycle_enabled:
+                    with self.host.lock:
+                        observed=self._scope_for(task)
+                        if observed is not None:self._remember(observed,"submitted")
                 return DshDispatchReceipt("submitted",ref)
             if raw["proof"] is not None:return DshDispatchReceipt("unknown",ref)
             status=raw["status"]
@@ -400,28 +418,211 @@ class OfficialFirstDshOwner:
           revise=lambda t,g,s,c:self.run(t,g,"revise",s,c),
           current=self._grant)
 
-    def stop_local(self,task_id,revision):
-        # Exact local revocation only. A pending/active actual Session
-        # Stop needs its own authenticated original owner receipt.
+    @property
+    def lifecycle_enabled(self):return self._observe is not None
+
+    def _tasks(self):
+        h=self.host
+        keyed=list(delegation.native_owned_tasks(h.assistant,h.dsh_project))
+        t=h._dsh_task
+        if h._task_matches(t) and not h._dsh_paused and t.native is False and delegation.current(h.assistant,t):keyed.append(t)
+        return tuple(keyed)
+
+    def _scope_for(self,task):
+        # Read only actual exact submitted proof plus original nonsecret
+        # observation witness. Already revoked/unknown/no-proof rows are
+        # never turned into a new Session/read grant.
+        c=self.configuration()
+        if c is None:return None
+        try:
+            with delegation._db(self.host.assistant) as (db,_,__):
+                row=_row(db,task)
+                return observations.observation_scope(db,task.task_id,task.revision,row,c)
+        except (OSError,ValueError,TypeError,sqlite3.Error):return None
+
+    def _observation_live(self,task,scope):
+        h=self.host
+        try:
+            if h._closing or self._pending is not None or self._observation_current is None:return False
+            if task.native:
+                if delegation.native_owned(h.assistant,h.dsh_project,task.task_id)!=task:return False
+            elif not h._task_matches(task) or h._dsh_paused:return False
+            return (delegation.current(h.assistant,task) and self._scope_for(task)==scope
+                    and self._observation_current(scope,False) is True)
+        except Exception:return False
+
+    @staticmethod
+    def _display(scope,status,proof=None,answer=None):
+        labels={"queued":"dsh_queued","running":"dsh_running","completed":"dsh_completed",
+                "failed":"dsh_failed","stopped":"dsh_stopped","superseded":"dsh_superseded",
+                "unknown":"dsh_result_unknown","stopping":"dsh_stopping","stop_unknown":"dsh_stop_unknown",
+                "submitted":"dsh_submitted"}
+        body=""
+        if status=="completed" and proof is not None:
+            if proof.get("toolFailures") is True:body="原 DSH 回合已结束，存在工具失败，实际效果需核对。"
+            if answer:
+                if body:body+="\n"
+                body+=answer
+            if proof.get("answerTruncated") is True:body+="\n（仅为原答复的有界预览）"
+        return dict(taskId=scope["taskId"],revision=scope["revision"],requestId=scope["requestId"],
+                    route="D",status=labels[status],text=body)
+
+    def _remember(self,scope,status,proof=None,answer=None):
+        h=self.host;rid=scope["requestId"]
+        self._views[rid]=(h.assistant,h.dsh_project,dict(scope),self._display(scope,status,proof,answer))
+        self._views.move_to_end(rid)
+        while len(self._views)>64:self._views.popitem(last=False)
+
+    async def observe_one(self):
+        if not self.lifecycle_enabled:return False
         h=self.host
         with h.lock:
-            # Exact actual local keyed owner, not the selected legacy
-            # foreground pointer or another Session. No global reset.
+            if h._closing or self._pending is not None or self._stop_pending:return False
+            tasks=self._tasks()
+            if not tasks:return False
+            chosen=None
+            for offset in range(len(tasks)):
+                index=(self._observe_cursor+offset)%len(tasks);t=tasks[index]
+                scope=self._scope_for(t)
+                if scope is None or not self._observation_live(t,scope):continue
+                try:
+                    with delegation._db(h.assistant) as (db,_,__):m=observations.observed_metadata(db,scope)
+                    if m is None or m["stop_id"] is not None:continue
+                    old=m["observation"]
+                    if old is not None and old["status"] in observations.TERMINAL:continue
+                except (OSError,ValueError,TypeError,sqlite3.Error):continue
+                chosen=t,scope,h.assistant
+                self._observe_cursor=(index+1)%len(tasks);break
+        if chosen is None:return False
+        task,scope,profile=chosen
+        def current():
+            with h.lock:return h.assistant is profile and self._observation_live(task,scope)
+        try:data=await self._observe(dict(scope),current)
+        except Exception:return False
+        with h.lock:
+            if not current():return False
+            try:
+                observations.checked_observation(scope,data)
+                if data["proof"] is None:return False # unavailable is NOT a terminal
+                with delegation._db(profile,write=True) as (db,_,__):
+                    if not delegation.current_in(profile,db,task):return False
+                    if not observations.record_observation(db,scope,data):return False
+                self._remember(scope,data["status"],data["proof"],data["answer"])
+                return True
+            except (OSError,ValueError,TypeError,KeyError,sqlite3.Error):return False
+
+    def lifecycle_views(self,*,profile,project,authority_epoch,owner_generation,receiver):
+        # UI render only reads bounded previews derived from exact durable
+        # original receipts. No per-frame task DB scan, socket, model or
+        # permission check. Caller just checked actual current scope/epoch;
+        # all observation receipt updates used original authority separately.
+        if not self.lifecycle_enabled or type(receiver) is not InteractionReceiver:return ()
+        records={}
+        with self.host.lock:
+            for rid,(p,proj,scope,item) in self._views.items():
+                if (p is profile and proj==project and scope["authorityEpoch"]==authority_epoch
+                        and scope["ownerGeneration"]==owner_generation
+                        and (scope["provider"],scope["endpoint"],scope["configuration"])==
+                            (receiver.provider,receiver.endpoint,receiver.configuration)):
+                    previous=records.get(item["taskId"])
+                    if previous is None or previous["revision"]<=item["revision"]:
+                        records[item["taskId"]]=item
+            return tuple(dict(r) for r in records.values())
+
+    def _prepare_stop(self,task):
+        if not self.lifecycle_enabled:return None
+        h=self.host;scope=self._scope_for(task)
+        if scope is None or self._observation_current(scope,True) is not True:return None
+        stop_id=secrets.token_hex(16)
+        try:
+            with delegation._db(h.assistant,write=True) as (db,_,__):
+                if not observations.reserve_stop(db,scope,stop_id):return None
+        except (OSError,ValueError,TypeError,sqlite3.Error):return None
+        return stop_id,scope,h.assistant,h.dsh_project
+
+    def _stop_live(self,entry):
+        stop_id,scope,profile,project=entry;h=self.host
+        if (self._stop_pending.get(stop_id) is not entry or h.assistant is not profile
+                or h.dsh_project!=project or h._closing or self._observation_current(scope,True) is not True):return False
+        try:
+            with delegation._db(profile) as (db,_,__):
+                m=observations.observed_metadata(db,scope)
+                return m is not None and m["stop_id"]==stop_id and m["stop_state"] in ("reserved","consumed")
+        except (OSError,ValueError,TypeError,sqlite3.Error):return False
+
+    async def _send_stop(self,entry):
+        stop_id,scope,profile,project=entry;h=self.host
+        def current():
+            with h.lock:return self._stop_live(entry)
+        def admit(actual,id):
+            with h.lock:
+                if id!=stop_id or actual!=scope or not self._stop_live(entry):return False
+                try:
+                    with delegation._db(profile,write=True) as (db,_,__):
+                        return observations.consume_stop(db,scope,stop_id)
+                except (OSError,ValueError,TypeError,sqlite3.Error):return False
+        data=observations.unavailable("unknown")
+        try:data=await self._stop(dict(scope),stop_id,current,admit=admit)
+        except Exception:pass
+        finally:
+            with h.lock:
+                try:
+                    try:observations.checked_observation(scope,data)
+                    except (TypeError,ValueError,KeyError):data=observations.unavailable("unknown")
+                    with delegation._db(profile,write=True) as (db,_,__):
+                        if not observations.finish_stop(db,scope,stop_id,data):
+                            data=observations.unavailable("unknown")
+                        m=observations.observed_metadata(db,scope)
+                    if h.assistant is profile and h.dsh_project==project:
+                        status=m["stop_state"] if m is not None else "unknown"
+                        if status in observations.TERMINAL and status!="unknown" and data["proof"] is not None:
+                            self._remember(scope,status,data["proof"],data["answer"])
+                        else:self._remember(scope,"stop_unknown")
+                except (OSError,TypeError,ValueError,KeyError,sqlite3.Error):
+                    if h.assistant is profile and h.dsh_project==project:self._remember(scope,"stop_unknown")
+                finally:self._stop_pending.pop(stop_id,None)
+
+    def stop_local(self,task_id,revision):
+        # Exact local veto immediately, plus independent precise pending
+        # Stop receipt if actual official owner/transport proves it.
+        # Already active official turn may be unknown; no broad cancel.
+        h=self.host
+        with h.lock:
             native=delegation.native_owned(h.assistant,h.dsh_project,task_id,live=False)
-            if native is not None and native.revision==revision:
-                delegation.revoke(h.assistant,native)
-                return False # official active Stop still unknown
-            t=h._dsh_task
-            if not h._task_matches(t) or (t.task_id,t.revision)!=(task_id,revision):return False
-            h._dsh_paused=True
-            stopped=delegation.revoke(h.assistant,t)
-            # Do not close/reset the whole paired application and don't
-            # advertise an external Stop proved by this DB operation.
-            h.phase,h.detail="error","本机已阻断该委托；未确认原 DSH 执行停止，请核对。"
-            # Keep the exact paused/unknown foreground reference until
-            # actual reconciliation. It cannot silently create a successor
-            # while the previous official execution may still be active.
-            return False
+            t=native if native is not None else h._dsh_task
+            if (t is None or (t.task_id,t.revision)!=(task_id,revision)
+                    or native is None and not h._task_matches(t)):return False
+            stop=self._prepare_stop(t);scope=self._scope_for(t)
+            if native is None:
+                h._dsh_paused=True
+                h.phase,h.detail="error","本机已阻断该委托；未确认原 DSH 执行停止，请核对。"
+            delegation.revoke(h.assistant,t)
+            if stop is not None:
+                sid,scope,_,__=stop;self._stop_pending[sid]=stop
+                self._remember(scope,"stopping")
+                job=self._send_stop(stop)
+                try:
+                    if self._schedule(job) is not True:raise RuntimeError("stop carrier unavailable")
+                except Exception:
+                    job.close();self._stop_pending.pop(sid,None)
+                    self._remember(scope,"stop_unknown")
+                    try:
+                        with delegation._db(h.assistant,write=True) as (db,_,__):
+                            observations.finish_stop(db,scope,sid,observations.unavailable("unknown"))
+                    except (OSError,ValueError,TypeError,sqlite3.Error):pass
+            elif scope is not None:
+                # An already observed genuine terminal stays the result;
+                # clicking Stop afterwards isn't a new unknown effect.
+                actual=None
+                try:
+                    with delegation._db(h.assistant) as (db,_,__):m=observations.observed_metadata(db,scope)
+                    if m is not None:actual=m["observation"]
+                except (OSError,ValueError,TypeError,sqlite3.Error):pass
+                if actual is not None and actual["status"] in observations.TERMINAL:
+                    old=self._views.get(scope["requestId"])
+                    if old is None or old[2]!=scope:self._remember(scope,actual["status"],actual["proof"])
+                else:self._remember(scope,"stop_unknown")
+            return False # local veto is never external stopped proof
 
     def retire_native_owned(self,profile,project):
         # Original local shutdown/profile retirement only; no external

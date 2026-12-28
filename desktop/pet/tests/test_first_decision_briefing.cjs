@@ -49,3 +49,23 @@ test('queued final reports no model send and exact stale queue terminal is fixed
  h.m.dismiss(q.key,0);h.feed(snapshot([record(1,'queue_retired')],id(999),old));
  assert.ok(!h.view().visible.some(x=>x.key===q.key));
 });
+
+test('actual independent D observations retain task list with at most three visual slots',()=>{
+ const h=harness();
+ h.feed(snapshot([record(1,'dsh_submitted','D'),record(2,'dsh_running','D'),record(3,'answer','A','独立答复'),
+                  record(4,'computer_scheduled','C'),record(5,'dsh_queued','D')],id(999),old));
+ let v=h.view();assert.equal(v.visible.length,3);assert.equal(v.records.filter(x=>x.firstInput).length,5);
+ const a=v.records.find(x=>x.taskId===id(1));assert.equal(a.fixed,false);
+ assert.match(a.firstDetail,/结果待返回/);
+ h.feed(snapshot([record(1,'dsh_completed','D','实际官方正文'),record(2,'dsh_stopping','D'),
+                  record(3,'answer','A','独立答复'),record(4,'computer_scheduled','C'),record(5,'dsh_queued','D')],id(999),old));
+ v=h.view();const completed=h.m.select(a.key);
+ assert.equal(completed.status,'first-dsh_completed');assert.equal(completed.fixed,true);
+ assert.match(completed.firstDetail,/实际官方正文/);assert.match(completed.firstDetail,/实际外部效果需核对/);
+ assert.ok(!completed.summary.includes('实际官方正文'));
+ const b=v.records.find(x=>x.taskId===id(2));assert.equal(b.fixed,false);
+ h.feed(snapshot([record(1,'dsh_completed','D','实际官方正文'),record(2,'dsh_stop_unknown','D')],id(999),old));
+ assert.equal(h.m.select(b.key).fixed,true);assert.match(h.m.select(b.key).firstDetail,/未确认原 DSH 停止/);
+ assert.equal(h.m.select(a.key).status,'first-dsh_completed');
+ assert.ok(h.view().records.some(x=>x.kind==='dsh'&&x.current));
+});

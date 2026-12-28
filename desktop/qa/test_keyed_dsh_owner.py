@@ -12,6 +12,8 @@ from unittest.mock import patch
 from desktop.assistant import Assistant,delegation
 from desktop.assistant.official_desktop_link import OfficialDesktopLink
 from desktop.assistant.official_first_dsh import OfficialFirstDshOwner,OfficialDshConfiguration,_table
+from desktop.assistant import official_dsh_observation as observations
+from desktop.assistant.test_official_dsh_observation import proof as observed_proof
 from desktop.assistant.persistent_interaction_consent import InteractionReceiver,InteractionScope
 from desktop.assistant.first_decision_host import AdmittedFirstInput,HostTaskSelection,HostFirstTicket
 from desktop.qa.native_official_companion_text import CompanionHost
@@ -70,10 +72,14 @@ class KeyedDshOwner(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch("desktop.assistant.persistent_interaction_consent.present_native_interaction_scope",return_value=True))
         self.assertTrue(self.consent.enable(self.native_owner))
         self.granted={};self.counter=0;self.calls=[];self.sessions={};self.mode="submitted"
+        self.events={};self.stop_mode="stopped";self.stop_calls=[];self.jobs=[]
+        def schedule(job):self.jobs.append(asyncio.create_task(job));return True
         self.owner=OfficialFirstDshOwner(self.host,describe=lambda:self.config,dispatch=self.dispatch,
-                         grant_current=self.grant_current,target_current=self.target_current)
+                         grant_current=self.grant_current,target_current=self.target_current,
+                         observe=self.observe,stop=self.stop,observation_current=self.observation_current,schedule=schedule)
 
     async def asyncTearDown(self):
+        if self.jobs:await asyncio.gather(*self.jobs,return_exceptions=True)
         with self.host.lock:self.owner.retire_native_owned(self.profile,None)
         self.host.begin_shutdown()
         for x in getattr(self.profile,"_dsh_live_creators",{}).values():x.close()
@@ -150,7 +156,74 @@ class KeyedDshOwner(unittest.IsolatedAsyncioTestCase):
         else:self.assertIn(scope["sessionId"],self.sessions)
         return {"status":"submitted","session_ref":scope["sessionId"],
                 "proof":{**{k:scope[k] for k in ("taskId","revision","requestId","goalHash")},
-                         "createdAt":self.sessions[scope["sessionId"]],"messageId":"actual-fixture-"+scope["requestId"]}}
+                         "createdAt":self.sessions[scope["sessionId"]],"messageId":"actual-fixture-"+scope["requestId"],
+                         "insertionSeq":10*len(self.calls)}}
+
+    def observation_current(self,scope,stop):
+        return (self.host.assistant is self.profile and scope["ownerGeneration"]==1
+                and scope["configuration"]==self.scope.dsh_receiver.configuration
+                and self.consent.store.current(self.scope,scope["authorityEpoch"]))
+
+    async def observe(self,scope,current):
+        self.assertTrue(current())
+        status,offset=self.events.get(scope["requestId"],("queued",0))
+        event=scope["insertionSeq"]+offset
+        return observed_proof(scope,status,cut=event+1,event=event,body="actual synthetic D answer")
+
+    async def stop(self,scope,stop_id,current,*,admit):
+        self.assertTrue(current())
+        self.assertTrue(admit(scope,stop_id));self.assertFalse(admit(scope,stop_id))
+        self.stop_calls.append((scope,stop_id))
+        if self.stop_mode=="unknown":return observations.unavailable("unknown")
+        event=scope["insertionSeq"]+5
+        return observed_proof(scope,"stopped",cut=event+1,event=event)
+
+    def views(self):
+        return {r["taskId"]:r for r in self.owner.lifecycle_views(profile=self.profile,project=None,
+                   authority_epoch=self.consent._active.revision,owner_generation=1,receiver=self.scope.dsh_receiver)}
+
+    async def test_actual_per_task_observation_and_exact_stop_proof_not_submission(self):
+        _,a,ra=await self.execute("new","professional A");_,b,rb=await self.execute("new","professional B",also=(self.owner.prior_task(a.execution.task_id),))
+        self.assertEqual((ra.status,rb.status),("submitted","submitted"))
+        ta,tb=a.execution.task_id,b.execution.task_id
+        self.assertEqual((self.views()[ta]["status"],self.views()[tb]["status"]),("dsh_submitted","dsh_submitted"))
+        self.events[a.request_binding.request_id]=("running",1)
+        self.events[b.request_binding.request_id]=("queued",0)
+        self.assertTrue(self.consent.mute(self.native_owner)) # observation survives microphone mute
+        self.assertTrue(await self.owner.observe_one());self.assertTrue(await self.owner.observe_one())
+        self.assertEqual((self.views()[ta]["status"],self.views()[tb]["status"]),("dsh_running","dsh_queued"))
+        # Actual original D turn terminal proof produces a result only for A.
+        self.events[a.request_binding.request_id]=("completed",3)
+        self.assertTrue(await self.owner.observe_one())
+        self.assertEqual(self.views()[ta]["status"],"dsh_completed")
+        self.assertEqual(self.views()[ta]["text"],"actual synthetic D answer")
+        self.assertEqual(self.views()[tb]["status"],"dsh_queued")
+        with sqlite3.connect(self.profile.path) as db:
+            saved=db.execute("SELECT observation FROM dsh_official_submission_lifecycle WHERE task_id=?",(ta,)).fetchone()[0]
+        self.assertNotIn("actual synthetic D answer",saved)
+        self.assertEqual(json.loads(saved)["status"],"completed")
+        # B exact local stop is initially *not* a claimed external stop.
+        self.assertFalse(self.owner.stop_local(tb,1))
+        self.assertEqual(self.views()[tb]["status"],"dsh_stopping")
+        await self.jobs[-1]
+        self.assertEqual(self.views()[tb]["status"],"dsh_stopped")
+        self.assertEqual(self.views()[ta]["status"],"dsh_completed")
+        self.assertEqual(len(self.stop_calls),1);self.assertFalse(self.link._cancel.is_set())
+        self.assertTrue(delegation.current(self.profile,self.owner.prior_task(ta).task))
+
+    async def test_active_stop_unknown_keeps_local_veto_without_fake_terminal(self):
+        _,a,ra=await self.execute("new","cannot prove active cancel")
+        self.events[a.request_binding.request_id]=("running",1)
+        self.assertTrue(await self.owner.observe_one())
+        ta=a.execution.task_id;self.stop_mode="unknown"
+        self.assertFalse(self.owner.stop_local(ta,1))
+        self.assertEqual(self.views()[ta]["status"],"dsh_stopping")
+        await self.jobs[-1]
+        self.assertEqual(self.views()[ta]["status"],"dsh_stop_unknown")
+        self.assertIsNone(self.owner.prior_task(ta))
+        with sqlite3.connect(self.profile.path) as db:
+            state=db.execute("SELECT stop_state,observation FROM dsh_official_submission_lifecycle WHERE task_id=?",(ta,)).fetchone()
+        self.assertEqual(state[0],"unknown");self.assertEqual(json.loads(state[1])["status"],"running")
 
     async def test_two_distinct_sessions_same_task_continue_and_other_revise_preserve_legacy(self):
         legacy=delegation.start(self.profile,None,"existing foreground")

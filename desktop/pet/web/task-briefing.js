@@ -606,6 +606,15 @@
     computer_deferred:['等待当前操作核验','已保留新指令，等待原操作核验。',false],
     computer_scheduled:['电脑任务','已交原电脑任务，操作结果待核验。',false],
     dsh_submitted:['DSH 委托','已提交原 DSH 任务，结果待返回。',false],
+    dsh_queued:['DSH 等待执行','原任务在官方等待队列。',false],
+    dsh_running:['DSH 执行中','原 DSH 回合正在运行。',false],
+    dsh_completed:['DSH 回合已结束','原 DSH 回合已结束，实际外部效果需核对。',true],
+    dsh_failed:['DSH 回合未正常结束','原 DSH 回合失败或未完整结束。',true],
+    dsh_stopped:['DSH 已中止','原 DSH 回合中止或待发消息已取消；已发生效果仍需核对。',true],
+    dsh_superseded:['DSH 原待发已替换','原待发消息已被替换，不是外部效果停止证明。',true],
+    dsh_result_unknown:['DSH 回合结果待核','未能将原回合完整结果归属到本次任务。',true],
+    dsh_stopping:['正在核对停止','本机已撤回，等待原 DSH 精确回执。',false],
+    dsh_stop_unknown:['DSH 停止待核','本机已撤回，未确认原 DSH 停止。',true],
     dsh_unknown:['DSH 状态待核对','未确认提交结果，请核对原任务。',true],
     dsh_not_admitted:['DSH 未接纳','原 DSH 未接纳本次委托。',true],
     provider_unavailable:['模型暂不可用','本次未接通所选模型。',true],
@@ -618,7 +627,7 @@
   function firstFacts(s){
     const v=s?.nativeFirstDecision;
     if(!v||typeof v!=='object'||Object.keys(v).length!==2||!isId(v.scope,ID32)||
-       !Array.isArray(v.records)||v.records.length>3)return null;
+       !Array.isArray(v.records)||v.records.length>67)return null; // 3 first receipts + bounded actual D task views, still 3 visual slots
     const out=[],seen=new Set();
     for(const r of v.records){
       if(!r||typeof r!=='object'||!isId(r.requestId,ID32)||seen.has(r.requestId)||
@@ -633,12 +642,13 @@
          r.status.startsWith('dsh_')&&r.route!=='D')return null;
       seen.add(r.requestId);
       const [title,label,fixed]=firstLabels[r.status];
-      const body=r.status==='answer'||r.status==='provisional'?r.text:'';
-      const summary=body?boundedReplyPreview(body,false)||label:label;
+      const body=r.status==='answer'||r.status==='provisional'||r.status==='dsh_completed'?r.text:'';
+      const summary=body&&r.status!=='dsh_completed'?boundedReplyPreview(body,false)||label:label;
       // The local display id is the immutable input request, not a task
       // control ID. No action/permission or DSH Session reference is exposed.
       out.push({...make('first-input',r.requestId,null,'first-'+r.status,title,[summary,fixed]),
-        firstInput:true,firstDetail:body||label,boundTaskId:r.taskId,boundRevision:r.revision,
+        firstInput:true,firstDetail:r.status==='dsh_completed'&&body?label+'\n'+body:body||label,
+        boundTaskId:r.taskId,boundRevision:r.revision,
         firstTerminal:fixed});
     }
     return {scope:v.scope,facts:out};

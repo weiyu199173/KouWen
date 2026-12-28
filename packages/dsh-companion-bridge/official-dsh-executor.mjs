@@ -20,6 +20,10 @@ const RESOLVE='fa626b98790edee1bb29866f991e260037ab39cba23b67a24f880b6ab4bb0b37'
 const MESSAGE='2c4929c2c18e511aa0fefe216eb50e703191057bb15ba1412ddcfdcc8bfc020f'
 const matches=(fn,hash)=>typeof fn==='function'&&sha(Function.prototype.toString.call(fn))===hash
 const CAP=32768, PAGE=256, MAX_LANES=8
+// Original paired grants expire within 90s. Keep the local secondary
+// replay witness longer than that actual validity, then retire it; the
+// original Host's durable exact consume remains mandatory indefinitely.
+const REPLAY_MS=120000
 const executors=new WeakSet()
 
 function checkedScope(value,goal){
@@ -142,7 +146,7 @@ async function inspectRequests(session,scope,live){
 // authenticated Host/native↔Node transport remains a prerequisite.
 export function createOfficialDshExecutor(ctx,owner){
   if(typeof owner?.current!=='function'||typeof owner?.consume!=='function')throw deny()
-  const svc=loadOfficialDshServices(ctx),seen=new Set(),active=new Map()
+  const svc=loadOfficialDshServices(ctx),seen=new Map(),active=new Map()
   const identity=raw(svc.controller)
   if(executors.has(identity))throw deny()
   executors.add(identity)
@@ -158,8 +162,10 @@ export function createOfficialDshExecutor(ctx,owner){
   async function dispatch(value,goal,signal){
     let scope
     try{scope=checkedScope(value,goal)}catch{return result('not_admitted')}
+    const now=performance.now()
+    for(const [id,expires] of seen)if(expires<=now)seen.delete(id)
     if(!(signal instanceof AbortSignal)||signal.aborted||!current(scope)||
-       seen.has(scope.requestId)||seen.size>=CAP||active.has(scope.sessionId)||active.size>=MAX_LANES)
+       seen.has(scope.requestId)||active.has(scope.sessionId)||active.size>=MAX_LANES)
       return result('not_admitted')
     const marker=new AbortController()
     active.set(scope.sessionId,marker)
@@ -174,7 +180,7 @@ export function createOfficialDshExecutor(ctx,owner){
       workspace=svc.workspaces.get(scope.workspaceId)
       if(!workspaceCurrent(scope.relation!=='new'))return result('not_admitted')
       // A repeated, withdrawn, or ambiguous request never creates or asks again.
-      seen.add(scope.requestId)
+      seen.set(scope.requestId,performance.now()+REPLAY_MS)
       if(owner.consume(scope)!==true)return result('not_admitted')
       const preset=await svc.presets.resolve(scope.agentPreset)
       if(!live()||preset?.id!==scope.agentPreset||preset.broken!==undefined)throw deny()
@@ -252,7 +258,9 @@ export function createOfficialDshExecutor(ctx,owner){
       // its existing task ledger; no generic external receipt/fallback.
       return result('submitted',scope.sessionId,Object.freeze({
         taskId:scope.taskId,revision:scope.revision,requestId:scope.requestId,
-        goalHash:scope.goalHash,createdAt:session.header.createdAt,messageId:message.id
+        goalHash:scope.goalHash,createdAt:session.header.createdAt,messageId:message.id,
+        // Actual own pending insertion anchor for bounded later observation.
+        insertionSeq:inserted[0].seq
       }))
     }catch{
       return attempted?result('unknown',scope.sessionId):result('not_admitted')

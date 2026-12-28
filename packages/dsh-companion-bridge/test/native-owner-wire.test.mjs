@@ -27,3 +27,10 @@ assert.equal(firstPayload({...first,text:JSON.stringify({utterance:'tampered'})}
 assert.equal(firstPayload({...first,ownerProviderName:'other'},{requestId}),false)
 assert.equal(firstPayload({...first,text:JSON.stringify({utterance:'synthetic',authorized_context:'foreign'})},{requestId}),false)
 console.log('wire checks PASS')
+
+for(const op of ['d-status','d-stop']){
+  const grant={...g,op};const signed={...grant,mac:signOwnerGrant(secret,grant)}
+  assert.deepEqual(checkedOwnerGrant(signed,secret,100),grant)
+  assert.equal(checkedOwnerGrant({...signed,op:'d'},secret,100),null)
+}
+console.log('D lifecycle same authenticated wire ops PASS')

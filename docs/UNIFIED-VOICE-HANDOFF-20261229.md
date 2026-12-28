@@ -647,3 +647,9 @@ keyless rc.4 text relay 已验证的工程价值保留但不再作为默认首�
 - Linux X11 显式选定真实 RandR 显示器 ID，原 Session.create 的显示器顺序对齐实际选中项；原名字、outputs、几何冻结，热插拔/重排失效时不获取伪新帧、不提交输入，release 不受阻。
 - Wayland 只从同一原 PipeWire 0.9.2 流的可选 Header 元数据和真实生产者来源保留诊断：PTS、seq、源内存类型/时间域等；PTS 不是已证明的捕获时间，不据此签发严格 FrameIdentity。未开启第二路采集或额外截图。
 - 软件回归：原准备源码 Python NativeFrameFactory 与实际首决策 14/14；Rust core 几何 2/2、显示器选址 2/2、Linux lib 125/125。PipeWire feature 编译、真实 compositor/OS 权限与设备仍须验证；云端缺 libpipewire/spa/clang，不能宣称真实 Wayland C 已可用。
+
+### D 官方 Session 独立生命周期（软件测试）
+
+- 沿现有 authenticated bridge.sock 的单一 owner carrier 读取原 rc.4 Session message/inbox 生命周期；实际提交 proof 绑定 insertionSeq，兼容旧 proof。按 task/revision 保存真实原 Session 状态、Stop CAS 和 readback，已提交不是完成。原官方模型/effort/接收方与首脑独立。
+- 对实际排队中的原 inbox 项执行精确 Stop 并读回；处理中 Stop 未知不假宣称，也不影响邻居任务。官方状态与三槽气泡/任务列表按真实状态投影，保留视觉上限。真实官方账户接收方元数据与 effect 仍由原服务校验。
+- Host/SQLite/授权测试 43项（42通过，真实 Unix socket carrier 在云沙箱不可用的1项跳过），Node/briefing 27/27，原 rc.4 Session log 合成实际代码 fixture PASS。这里未调用外网模型、未读真实用户 Session 历史；真实任务完成和 Stop 待服务验收。
