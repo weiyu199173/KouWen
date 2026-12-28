@@ -2,6 +2,22 @@
 
 基线 `bf28a271869256a2b06810fd89e0effff4c6af06`。依据公开源码与隔离测试，冻结版差异见[恢复记录](STAGE9-RECOVERY.md)。以下命令与开关用于识别入口，不授予麦克风、真实外发或输入权限。
 
+## 2026-12-29 统一优化独立候选实际调用链
+
+本节仅描述独立 `dev/dot-unified-runtime-20261229` 候选，不是 main 已安装的 Stage 9 成功版本。后续旧表和冻结证据保留历史含义。最新可复现步骤及测试区别见 [优化交接](UNIFIED-VOICE-HANDOFF-20261229.md)。
+
+| 实际接入口 | 此候选链路 |
+|---|---|
+| 明确已安装的原生统一入口 | `python -m desktop.qa.native_direct_entry` → 原 `native_official_companion_text.main` → 原 `CompanionHost` / `OfficialDesktopLink`。验证原解释器、原生 artifact SHA、专有 runtime Home、原官方工作区与接收方。默认仍用既有 Wayland 预览，显式 X11 实验选项需真实 selected-display 元数据，真实无屏只允许用户显式选择。不是默认历史入口的静默替换。 |
+| 一次开麦及持续授权 | 原 GTK native mic gesture → `NativeInteractionConsent.enable` → 同范围持久记录/实际 review → `DirectNativeLauncher.prepare` → 原 `OwnerGeneration.launch` 与继承管道确切 typed gate/O/S → `NativeFirstApplication` attach → 原 Capture。旧 owner 已核释放才重开；mute 与 accepted task 分离。 |
+| Voice | `ListeningFixtureController`（原实际 owner binding，不是第二采集器）→ 原 `ContinuousSpeechSource` VAD/完整段 → 原官方 `OfficialListeningAsrAccess` → exact final receipt → `NativeFirstApplication.ingress.admit`，默认不暂稿云转写。 |
+| 单帧首脑 | `HostFirstIngress` 原 FIFO/Host.lock → authenticated `kouwen.first.v1` → 原 `ComputerSession.create` / `DirectOwnerBootstrap` → `NativeFrameFactory` / `FrameLease` → 原 strict direct `DeepSeek Flash` Chat Completions，一次文本+已授权压缩JPEG（显式无屏无图）。 |
+| A、C、D | A 原答复投影，不开DSH；C 原 `DirectCScheduler` / SessionSeed / 原 SessionBrain 与原生 Gate/ACK/readback 执行；continue/revise 原同task identity 与真实 retained final release/reobserve。D `OfficialFirstDshOwner` → 原 authenticated `OfficialOwnerAccess` / official Session carrier，专业接收方独立、按键归属、真实观测；active Stop 仅在确切证据允许时。 |
+| 反馈 | C `computer_state` 仅实际 plan/verified proof/ledger 确立状态；D 原实际 Session log observation；原 `HostFirstProjection` + `task-briefing.js` 三槽显示。真实顶栏/键盘、多个目标的最终接线仍须对应补片/真机验收。 |
+| 性能 | 原 opt-in `--local-aggregate-timings` 跨 ASR/Host/HTTP/真实原生 ACK 与独立效果/任务核验、owned processes 聚合。无正文、音画、密钥或请求ID。默认关闭。 |
+
+**分界：** 上述是公开源码可追踪的统一候选与隔离软件验证，不是实网模型、真实麦克风、物理鼠标、跨平台安装或耗时降低实测。Wayland strict capture lower bound 仍未证明；X11完整Shell仅明确实验启动供主控真机试验，不预先宣称官方Electron/Gtk环境兼容。
+
 ## 哪条链路实际相连
 
 | 入口 | 可追踪的调用和限制 | 接下来的接入点 |

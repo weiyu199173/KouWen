@@ -638,7 +638,27 @@ def _local_performance_summary(core):
         pass
 
 
-def main(*,native_first_owner_factory=None):
+def _verified_x11_preview_selection(selection,env):
+    # Private installer entrance only. Verify the actual current readonly
+    # native metadata again before opening the original official app/profile.
+    # Do not change normal Wayland preview or silently fallback between them.
+    import asyncio
+    from desktop.assistant.direct_native_launcher import InstalledDirectSelection
+    from computer_engine.runtime.x11_display_preflight import preflight_x11_displays
+    if (type(selection) is not InstalledDirectSelection or selection.screen!="selected-display"
+            or selection.display is None or selection.target_signature is None
+            or env.get("XDG_SESSION_TYPE","").lower()!="x11" or env.get("WAYLAND_DISPLAY")
+            or not env.get("DISPLAY")):return False
+    try:
+        actual=asyncio.run(preflight_x11_displays(executable=selection.native,
+            expected_sha256=selection.native_sha256,desktop_env=dict(env)))
+        exact=[d for d in actual if (d.id,d.target_signature,d.label)==
+               (selection.display,selection.target_signature,selection.target_label)]
+        return len(exact)==1
+    except (OSError,ValueError,RuntimeError,asyncio.TimeoutError):return False
+
+
+def main(*,native_first_owner_factory=None,native_x11_selection=None):
     # This callable is supplied only by the trusted installed launcher.
     # Direct CLI invocation cannot acquire a first-decision adapter from
     # flags, paths, renderer messages or a synthetic fallback.
@@ -660,9 +680,24 @@ def main(*,native_first_owner_factory=None):
     args=p.parse_args()
     native=args.confirmed_native_continuous_preview
     native_profile=None
+    ozone_platform="wayland"
+    if native_x11_selection is not None and not native:return 2
     if native:
         if (not callable(native_first_owner_factory) or args.submit_once or args.assistant_profile is None):
             print("连续语音首决策入口未接通；没有启动本次语音、开麦或外发。",file=sys.stderr)
+            return 2
+        if native_x11_selection is not None:
+            if not _verified_x11_preview_selection(native_x11_selection,os.environ):
+                print("X11 实验预览需要当前真实选屏指纹；未启动原工作台或采集。",file=sys.stderr)
+                return 2
+            from desktop.assistant.direct_native_launcher import installed_factory
+            # Same exact verified config; a separate injected factory cannot
+            # substitute another owner for this X11 selection.
+            native_first_owner_factory=installed_factory(native_x11_selection)
+            ozone_platform="x11"
+            print("已选 X11 实验预览；官方 AppImage 的实际桌面兼容性仍需本机验收。",file=sys.stderr)
+        elif not os.environ.get("WAYLAND_DISPLAY"):
+            print("默认官方桌面预览仍仅验证 Wayland。纯 X11 需显式实验预览和真实选屏；未启动。",file=sys.stderr)
             return 2
         profile=args.assistant_profile
         if not profile.is_absolute() or profile.is_symlink() or profile.resolve()!=profile or not profile.is_file():return 2
@@ -675,7 +710,7 @@ def main(*,native_first_owner_factory=None):
     if not dsh_home.is_absolute() or dsh_home.resolve()!=dsh_home or dsh_home.is_symlink() or not dsh_home.is_dir():return 2
     runtime=Path(os.environ.get("XDG_RUNTIME_DIR",""))
     if not runtime.is_absolute() or runtime.resolve()!=runtime or not runtime.is_dir() or runtime.stat().st_uid!=os.getuid():return 2
-    if not os.environ.get("WAYLAND_DISPLAY"):return 2
+    if ozone_platform=="wayland" and not os.environ.get("WAYLAND_DISPLAY"):return 2
     data=Path(os.environ.get("XDG_DATA_HOME",str(Path.home()/".local/share")))
     workspace=data/"kouwen"/"desktop-text-workspace"
     if not native:
@@ -701,8 +736,16 @@ def main(*,native_first_owner_factory=None):
         root.rmdir();return 2
     # The owner explicitly confirmed the previous normal app fully exited.
     # Launch the same trusted official AppImage and same existing Home, once.
-    process=subprocess.Popen([str(args.appimage),"--ozone-platform=wayland"],env=env,
-                stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+    try:
+        process=subprocess.Popen([str(args.appimage),"--ozone-platform="+ozone_platform],env=env,
+                    stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
+    except OSError:
+        # No actual process was started; remove only our new empty local
+        # pairing directory, never an official Home/profile.
+        try:root.rmdir()
+        except OSError:pass
+        print("未能启动已校验的官方工作台；未开启麦克风或采集。",file=sys.stderr)
+        return 2
     gateway=OfficialDesktopLink(root,secret,process,voice_preview=args.confirmed_one_official_voice_preview,listening_native=native)
     resources=None
     audio_worker=audio_session=audio_source=core=prepared=None

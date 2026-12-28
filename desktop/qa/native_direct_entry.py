@@ -41,6 +41,7 @@ def main():
     p.add_argument("--native-official-agent-preset",required=True)
     p.add_argument("--native-display",type=int)
     p.add_argument("--native-display-signature")
+    p.add_argument("--native-x11-preview",action="store_true",help="显式实验 X11 官方桌面预览，要求实际选屏指纹；默认仍为 Wayland")
     scope=p.add_mutually_exclusive_group()
     scope.add_argument("--native-view-only",action="store_true")
     scope.add_argument("--native-no-screen",action="store_true")
@@ -51,6 +52,10 @@ def main():
     try:
         choice=None
         if (args.native_display is None)!=(args.native_display_signature is None):raise ValueError("exact display selection required")
+        if args.native_x11_preview and (args.native_no_screen or args.native_display is None
+                or os.environ.get("XDG_SESSION_TYPE","").lower()!="x11"
+                or os.environ.get("WAYLAND_DISPLAY") or not os.environ.get("DISPLAY")):
+            raise ValueError("explicit actual X11 desktop and selected display required")
         if args.native_display is not None:
             options=asyncio.run(preflight_x11_displays(executable=args.native_owner_executable,
                          expected_sha256=args.native_owner_executable_sha256,desktop_env=dict(os.environ)))
@@ -69,7 +74,8 @@ def main():
     old=sys.argv
     try:
         sys.argv=[old[0],*rest]
-        return companion_main(native_first_owner_factory=installed_factory(config))
+        return companion_main(native_first_owner_factory=installed_factory(config),
+                              native_x11_selection=config if args.native_x11_preview else None)
     finally:sys.argv=old
 
 if __name__=="__main__":raise SystemExit(main())
