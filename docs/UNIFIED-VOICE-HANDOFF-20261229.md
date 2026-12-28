@@ -569,3 +569,14 @@ Freefall pinned 9c899c04 和原 Linux prepare_owner_stage 实际 materialize：
 - 原 FirstDecisionAttempt/DecisionTurn 仍是唯一首决策解析/claim；同原 authenticated Brain/native App pipe 新方向严格 typed provider 流（request/delta/terminal/withdraw，不含 key/raw命令/图像）。Host 原 active-turn authority 核对原 prompt、context/hash、scope/recipient config、唯一消费；通过已有 OfficialOwnerAccess 的 verified pair relay 实际软件 SSE 正常结束证据，不伪造 HTTP timing 或额外 Brain。first/D 精确 op 撤回，避免同 ID 误关闭其他已接纳任务。
 - 该公开 rc.4 relay **只能文字**，有帧严拒绝；不是统一图文正式路线，也没有真实 startup capability/authority 注入默认启用。官方公开 Flash 两协议本身可 direct inline；当前 SDK Files-first 无公开 per-call 禁止开关，另行明确的原 direct provider 配置可能是合适零 Files 路径（必须显式授权 scope/recipient 与实际配置，绝不读/复制 DSH 凭据或静默换路）。
 - root 最新 exact prepared Python132/132，原 Host/native/pair软件综合34项（33通过、真实AF_UNIX环境权限1跳过）；Rust 原 owner speech/first6/6、协议4/4、Linux默认lib119/119；Windows owner-gui cross-check通过。原实际外部模型、屏幕及授权本机未验，须明确区分软件候选与生产接通。
+
+### 2026-12-29 03:11 负责人最新正式产品裁决
+
+负责人明确选择「首脑用官方 DeepSeek 直连接口，DSH 保留专业执行」。据此更新
+本独立分支 [UNIFIED-PLAN](UNIFIED-PLAN.md)：原 Freefall provider 的 DeepSeek
+Flash 官方 Chat Completions 单次内联图文作为正式首脑，仍是唯一 Host/Brain；
+用户在叩问本机单独配置首脑 Key，ASR / 首脑模型 / 原官方 DSH 等收件范围在
+首次启麦一次明确确认、持久可撤。同范围不重复问；旧授权不能静默扩大。原
+keyless rc.4 text relay 已验证的工程价值保留但不再作为默认首决策，不自动
+降级已获准视觉请求。开始真实启动、scope 迁移与原帧绑定的生产接线；不调用
+外部真实服务、不读用户真实凭据/本机，本分支所有软件测试不写成真机结果。
