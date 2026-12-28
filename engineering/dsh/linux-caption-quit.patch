@@ -1,0 +1,112 @@
+--- a/apps/desktop/src/main.ts
++++ b/apps/desktop/src/main.ts
+@@ -1523,7 +1523,7 @@
+         return
+       }
+       if (action === 'minimize') { window.minimize(); return }
+-      if (action === 'dismiss') dismissLinuxWindow(window, businessClose)
++      if (action === 'dismiss') window.close()
+     }
+     ipcMain.on(DESKTOP_IPC.linuxCaption, caption)
+     window.once('closed', () => { ipcMain.removeListener(DESKTOP_IPC.linuxCaption, caption) })
+--- a/apps/desktop/tests/main-startup.spec.ts
++++ b/apps/desktop/tests/main-startup.spec.ts
+@@ -1937,10 +1937,16 @@
+     )
+   }
+ 
++  async function closeLinuxWorkspaceShortcut(): Promise<void> {
++    const snapshot = await Promise.resolve(invoke(DESKTOP_IPC.shortcutsGet, 'app', [
++      { id: 'page.close', defaults: { 'desktop:linux': { code: 'KeyW', modifiers: ['primary'] } } },
++    ])) as { revision: string }
++    await invoke(DESKTOP_IPC.shortcutsCloseWindow, 'app', snapshot.revision)
++  }
++
+   it.each([
+-    ['caption', true, true], ['caption', true, false], ['caption', false, false],
+-    ['Ctrl+W', true, true], ['Ctrl+W', false, false],
+-  ] as const)('dismisses via %s with Linux tray host=%s and registered item=%s', async (source, hasHost, registered) => {
++    [true, true], [true, false], [false, false],
++  ] as const)('Ctrl+W dismisses with Linux tray host=%s and registered item=%s', async (hasHost, registered) => {
+     vi.stubGlobal('process', { ...process, platform: 'linux' })
+     const linuxTray = await import('../src/linux-tray.ts')
+     const watcher = vi.spyOn(linuxTray, 'hasLinuxTrayHost').mockResolvedValue(hasHost)
+@@ -1949,13 +1955,7 @@
+       const host = await readyWorkspace()
+       const window = harness.windows[0]!
+       expect(harness.trays).toHaveLength(hasHost ? 1 : 0)
+-      if (source === 'caption') dismissLinuxWorkspace()
+-      else {
+-        const snapshot = await Promise.resolve(invoke(DESKTOP_IPC.shortcutsGet, 'app', [
+-          { id: 'page.close', defaults: { 'desktop:linux': { code: 'KeyW', modifiers: ['primary'] } } },
+-        ])) as { revision: string }
+-        await invoke(DESKTOP_IPC.shortcutsCloseWindow, 'app', snapshot.revision)
+-      }
++      await closeLinuxWorkspaceShortcut()
+       await vi.advanceTimersByTimeAsync(0)
+       if (registered) {
+         expect(window.hide).toHaveBeenCalled()
+@@ -1970,7 +1970,7 @@
+     } finally { probe.mockRestore(); watcher.mockRestore() }
+   })
+ 
+-  it.each([true, false])('cancels a pending Linux caption dismissal on activation and honors a later dismissal (registered=%s)', async (registered) => {
++  it.each([true, false])('cancels a pending Linux Ctrl+W dismissal on activation and honors a later dismissal (registered=%s)', async (registered) => {
+     vi.stubGlobal('process', { ...process, platform: 'linux' })
+     const linuxTray = await import('../src/linux-tray.ts')
+     const first = Promise.withResolvers<boolean>()
+@@ -1980,9 +1980,9 @@
+     try {
+       await readyWorkspace()
+       const window = harness.windows[0]!
+-      dismissLinuxWorkspace()
++      await closeLinuxWorkspaceShortcut()
+       harness.trays[0]!.emit('click')
+-      dismissLinuxWorkspace()
++      await closeLinuxWorkspaceShortcut()
+       first.resolve(registered)
+       await vi.advanceTimersByTimeAsync(0)
+       expect(window.hide).not.toHaveBeenCalled()
+@@ -1992,6 +1992,33 @@
+       expect(window.hide).toHaveBeenCalledTimes(registered ? 1 : 0)
+       expect(window.minimize).toHaveBeenCalledTimes(registered ? 0 : 1)
+     } finally { probe.mockRestore(); watcher.mockRestore() }
++  })
++
++  it('quits Linux from the title-bar X when the Host has no interruptible work', async () => {
++    vi.stubGlobal('process', { ...process, platform: 'linux' })
++    const host = await readyWorkspace()
++    dismissLinuxWorkspace()
++    await vi.advanceTimersByTimeAsync(0)
++    expect(host.inspectQuit).toHaveBeenCalledOnce()
++    expect(harness.dialog.showMessageBox).not.toHaveBeenCalled()
++    await host.stopping.promise
++    host.exited.resolve()
++    await harness.quitCompleted.promise
++  })
++
++  it.each(['active', 'scheduled', 'unknown'] as const)('preserves Linux native quit confirmation from the title-bar X (%s)', async (state) => {
++    vi.stubGlobal('process', { ...process, platform: 'linux' })
++    const host = await readyWorkspace()
++    const window = harness.windows[0]!
++    if (state === 'unknown') host.inspectQuit.mockRejectedValueOnce(new Error('inspection unavailable'))
++    else host.inspectQuit.mockResolvedValueOnce({ activeTasks: state === 'active', scheduledTasks: state === 'scheduled' })
++    harness.dialog.showMessageBox.mockResolvedValue({ response: 1, checkboxChecked: false })
++    dismissLinuxWorkspace()
++    await vi.advanceTimersByTimeAsync(0)
++    expect(host.inspectQuit).toHaveBeenCalledOnce()
++    expect(harness.dialog.showMessageBox).toHaveBeenCalledOnce()
++    expect(window.hide).not.toHaveBeenCalled()
++    expect(host.stop).not.toHaveBeenCalled()
+   })
+ 
+   it('routes closing through the tray confirmation and keeps the Host running', async () => {
+@@ -2033,7 +2060,7 @@
+       await harness.policyBlocked.promise
+       const window = harness.windows[0]!
+       const hides = window.hide.mock.calls.length
+-      dismissLinuxWorkspace()
++      await closeLinuxWorkspaceShortcut()
+       expect(probe).toHaveBeenCalledOnce()
+       harness.app.emit('second-instance')
+       item.resolve(true)
