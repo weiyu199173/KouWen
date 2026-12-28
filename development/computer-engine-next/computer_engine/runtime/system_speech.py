@@ -2,9 +2,18 @@
 from __future__ import annotations
 from collections import deque
 import os,threading,time
-from pathlib import Path
+from pathlib import Path,PurePosixPath
 from computer_engine.speech.pipeline import TtsState
 from computer_engine.speech.upstream_transcript_echo import TranscriptEcho
+
+def _local_unix_path(value):
+    # Speech Dispatcher's SSIP UNIX address always has POSIX path syntax,
+    # independent of the interpreter running this shared software fixture.
+    # Invalid, relative or Windows-style paths must not become addresses.
+    path=PurePosixPath(value)
+    if not path.is_absolute() or value.startswith('//') or '\\' in value or any(ord(c)<32 or ord(c)==127 for c in value):
+        raise ValueError('local Speech Dispatcher UNIX socket unavailable')
+    return path
 
 def _system_client():
     from speechd.client import SSIPClient,CallbackType
@@ -13,8 +22,12 @@ def _system_client():
     # Use the installed session's UNIX socket, not an inherited remote
     # SPEECHD_ADDRESS. An explicit local custom socket is still respected.
     hint=os.environ.get('SPEECHD_ADDRESS','')
-    runtime=os.environ.get('XDG_RUNTIME_DIR') or os.environ.get('XDG_CACHE_HOME') or str(Path.home()/'.cache')
-    address=hint if hint.startswith('unix:/') else 'unix:'+str(Path(runtime)/'speech-dispatcher/speechd.sock')
+    if hint.startswith('unix:/'):
+        socket=_local_unix_path(hint[5:])
+    else:
+        runtime=os.environ.get('XDG_RUNTIME_DIR') or os.environ.get('XDG_CACHE_HOME') or str(Path.home()/'.cache')
+        socket=_local_unix_path(runtime)/'speech-dispatcher/speechd.sock'
+    address='unix:'+str(socket)
     return SSIPClient('KouWen',component='computer',address=address),(
         CallbackType.BEGIN,CallbackType.END,CallbackType.CANCEL)
 
