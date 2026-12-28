@@ -9,6 +9,7 @@ from desktop.assistant.continuous_listening import ListeningFixtureController
 
 
 class SourceFixture(unittest.TestCase):
+    adaptive_energy=False
     def setUp(self):
         self.owner=object();self.approval=fixture_listening_approval(self.owner)
         self.driver=Driver(self,ordered=True)
@@ -23,7 +24,7 @@ class SourceFixture(unittest.TestCase):
             if not receipt.claim(self.owner):return False
             self.admitted.append(receipt);return True
         self.c=ListeningFixtureController(self.approval,self.owner,
-            start_capture=lambda **kw:Capture.start(**kw),transcribe=asr,submit=submit)
+            start_capture=lambda **kw:Capture.start(**kw),transcribe=asr,submit=submit,adaptive_energy=self.adaptive_energy)
         self.addCleanup(self.finish)
     def finish(self):
         if self.held is not None:self.held.set()
@@ -154,6 +155,15 @@ class SourceFixture(unittest.TestCase):
         # An old receipt does not disclose later timing marks or gain authority.
         self.assertIsNone(s._timing_marks_for_claimed_final(self.admitted[0]))
 
+    def test_baseline_fixed_gate_with_steady_noise(self):
+        self.assertTrue(self.control("start"))
+        s=self.c._source
+        self.assertTrue(wait(lambda:s._scope is not None))
+        for _ in range(64):self.driver.push(self.driver.frame(500))
+        self.assertTrue(wait(lambda:s.diagnostic_view()["validFrames"]>=50))
+        self.assertEqual(s.diagnostic_view()["quietGatePasses"],0)
+        self.assertEqual(self.calls,[])
+
     def test_quiet_frames_never_transcribe(self):
         s=self.open()
         for _ in range(150):self.driver.push(self.driver.frame(0))
@@ -161,6 +171,45 @@ class SourceFixture(unittest.TestCase):
         self.assertEqual(self.calls,[])
         self.assertEqual(s.diagnostic_view()["listeningEndpoint"]["sampleCount"],0)
         self.assertIsNone(s.diagnostic_view()["listeningEndpoint"]["quietAudioTail"]["p50Ms"])
+
+
+
+class AdaptiveEnergySourceFixture(SourceFixture):
+    adaptive_energy=True
+
+    def open_with_noise(self, amplitude):
+        self.assertTrue(self.control("start"))
+        s=self.c._source
+        self.assertTrue(wait(lambda:s._scope is not None))
+        for _ in range(40):self.driver.push(self.driver.frame(amplitude))
+        self.assertTrue(wait(lambda:s.diagnostic_view()["quietGatePasses"]==1))
+        return s
+
+    def test_stationary_noise_startup_no_asr_then_actual_speech(self):
+        s=self.open_with_noise(500)  # exceeds legacy absolute 320 gate
+        for _ in range(60):self.driver.push(self.driver.frame(500))
+        self.assertTrue(wait(lambda:s.diagnostic_view()["validFrames"]>=86))
+        self.assertEqual(self.calls,[])
+        for _ in range(12):self.driver.push(self.driver.frame(4500))
+        for _ in range(32):self.driver.push(self.driver.frame(500))
+        self.assertTrue(wait(lambda:len(self.admitted)==1))
+        self.assertEqual(len(self.calls),1)
+        self.assertEqual(self.driver.device.names().count("open"),1)
+
+    def test_soft_voice_below_legacy_threshold_and_mute(self):
+        s=self.open_with_noise(10)
+        for _ in range(12):self.driver.push(self.driver.frame(180))
+        for _ in range(32):self.driver.push(self.driver.frame(10))
+        self.assertTrue(wait(lambda:len(self.admitted)==1))
+        self.assertEqual(len(self.calls),1)
+        self.assertTrue(self.control("mute"))
+        self.assertTrue(s.join(2))
+        self.assertTrue(s.release_known)
+
+# Keep the explicit baseline fixture suite separate; only the new A/B cases
+# opt into the recovered classifier.
+for _name in dir(SourceFixture):
+    if _name.startswith("test_"):setattr(AdaptiveEnergySourceFixture,_name,None)
 
 
 class HostFixture(unittest.TestCase):

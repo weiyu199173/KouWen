@@ -121,7 +121,7 @@ class ContinuousSpeechSource:
     """
     def __init__(self, *, decode, on_open, on_onset, on_final, on_retire,
                  on_incomplete=None, detect_wake=None, on_wake=None,
-                 start_capture=Capture.start, clock=time.monotonic, read_mode="timed", chat_only=False, diagnostics=False, local_wake_preview=False,ordinary_audio=None,listening_fixture=None,aggregate_timings=None):
+                 start_capture=Capture.start, clock=time.monotonic, read_mode="timed", chat_only=False, diagnostics=False, local_wake_preview=False,ordinary_audio=None,listening_fixture=None,aggregate_timings=None,adaptive_energy=False):
         approval=owner=direct_dsh=None
         listening=listening_owner=stream_transcribe=None
         if listening_fixture is not None:
@@ -181,6 +181,7 @@ class ContinuousSpeechSource:
                 or read_mode=="ordered_pcm" and chat_only is not True
                 or type(diagnostics) is not bool or diagnostics and read_mode!="ordered_pcm"
                 or aggregate_timings is not None and type(aggregate_timings) is not bool
+                or type(adaptive_energy) is not bool or adaptive_energy and listening is None
                 or type(local_wake_preview) is not bool
                 or local_wake_preview and (read_mode!="ordered_pcm" or chat_only is not True
                                             or detect_wake is None or on_wake is None)
@@ -197,6 +198,7 @@ class ContinuousSpeechSource:
         self._local_wake_preview=local_wake_preview
         self._ordinary_approval,self._ordinary_owner=approval,owner
         self._listening,self._listening_owner,self._stream_transcribe=listening,listening_owner,stream_transcribe
+        self._adaptive_energy=adaptive_energy
         self._stream_active=self._stream_receipt=self._stream_segment=None
         self._stream_claimed=False
         self._stream_issue=None
@@ -739,6 +741,10 @@ class ContinuousSpeechSource:
         else:
             segment=_Utterance(max_frames=self._ordinary_max_frames,quiet_end=self._ordinary_quiet_end,
                                trim_limit_tail=long) if long else _Utterance()
+        energy=None
+        if self._adaptive_energy:
+            from .adaptive_energy import AdaptiveEnergy
+            energy=AdaptiveEnergy()
         epoch=-1
         last_loud=None
         quiet_gate=0
@@ -807,24 +813,36 @@ class ContinuousSpeechSource:
                     failure_kind="reader_frame_contract"
                     self.stop("capture_failed");break
                 last_frame=now
-                loud=voiced_pcm(frame.pcm)
+                loud=voiced_pcm(frame.pcm) if energy is None else None
                 with self._signals:
                     with self._cond:
                         if not self._current_locked(self._token):
                             failure_kind=observed_capture_failure()
                             break
+                        if epoch!=self._epoch:
+                            segment.clear()
+                            epoch=self._epoch
+                            reset=self._reset_quiet
+                            quiet_gate=0
+                            if energy is not None:energy.reset_utterance()
+                        if energy is not None:
+                            loud=energy.voiced(frame.pcm,active=segment.ordinal is not None or segment.discard,
+                                               waiting_quiet=reset)
                         d=self._diagnostic
+                        if loud is None:
+                            # Post-arm calibration samples are actual frames,
+                            # not proven silence; do not count toward the gate
+                            # or an utterance and do not issue any onset.
+                            if d is not None:
+                                d["validFrames"]+=1
+                                d["readerStage"]="waiting_quiet"
+                            continue
                         if d is not None:
                             d["validFrames"]+=1
                             d["voicedFrames"]+=int(loud)
                             d["quietFrames"]+=int(not loud)
                             d["consecutiveQuiet"]=0 if loud else d["consecutiveQuiet"]+1
                             d["maxConsecutiveQuiet"]=max(d["maxConsecutiveQuiet"],d["consecutiveQuiet"])
-                        if epoch!=self._epoch:
-                            segment.clear()
-                            epoch=self._epoch
-                            reset=self._reset_quiet
-                            quiet_gate=0
                         if reset:
                             if d is not None:d["readerStage"]="waiting_quiet"
                             quiet_gate=0 if loud else quiet_gate+1

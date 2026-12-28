@@ -573,7 +573,8 @@ class CompanionHost(Host):
                     c=ListeningFixtureController(approval,owner,start_capture=start_capture,
                         transcribe=access,submit=lambda r:self._accept_listening_fixture(c,owner,r,admit),
                         capture_hint=capture_hint,
-                        aggregate_timings=getattr(self,"_measure_native_first",False) is True if real else None)
+                        aggregate_timings=getattr(self,"_measure_native_first",False) is True if real else None,
+                        adaptive_energy=real and getattr(self,"_native_adaptive_energy",False) is True)
                     self._listening_fixture=c
                     new=True
                 else:new=False
@@ -918,6 +919,7 @@ def main(*,native_first_owner_factory=None,native_x11_selection=None,native_star
         help="Trusted installed launcher only; currently bound first-decision owner and existing private profile required")
     p.add_argument("--local-aggregate-timings",action="store_true",
         help="Print local aggregate timings at native preview exit; no media, text, keys, task identifiers or remote export")
+    p.add_argument("--native-adaptive-energy",action="store_true",help="Opt-in local VAD noise-floor experiment; keep current baseline endpoint and authority")
     p.add_argument("--assistant-profile",type=Path,
         help="Existing app-private Assistant database (native continuous mode only)")
     p.add_argument("--existing-official-app-normally-exited",action="store_true")
@@ -952,7 +954,7 @@ def main(*,native_first_owner_factory=None,native_x11_selection=None,native_star
             return 2
         profile=args.assistant_profile
         if not profile.is_absolute() or profile.is_symlink() or profile.resolve()!=profile or not profile.is_file():return 2
-    elif args.assistant_profile is not None or args.local_aggregate_timings:return 2
+    elif args.assistant_profile is not None or args.local_aggregate_timings or args.native_adaptive_energy:return 2
     if (sys.platform!="linux" or args.confirmed_one_official_voice_preview and args.submit_once or
             not args.existing_official_app_normally_exited or not _image(args.appimage)):return 2
     # This is the already-configured official Home selected by the owner,
@@ -1011,6 +1013,7 @@ def main(*,native_first_owner_factory=None,native_x11_selection=None,native_star
                                appearance_data_root=data,plain_keyboard=not (native or args.submit_once or gateway.voice_preview))
             if native:
                 core._measure_native_first=args.local_aggregate_timings
+                core._native_adaptive_energy=args.native_adaptive_energy
                 core._native_startup_metrics=startup
                 if args.local_aggregate_timings:
                     from desktop.qa.native_first_resources import RootResources

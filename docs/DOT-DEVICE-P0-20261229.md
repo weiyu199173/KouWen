@@ -47,3 +47,19 @@ python3 -m desktop.qa.native_direct_entry --native-list-owner-displays \
 本机专用测试目录留有 `open-official.sh`（独立未配对官工作台）与 `start-p0-keyboard.sh`（只看+禁D、实际指纹、已核 artifact SHA、私有档案、明确用户确认；Key 由本人终端无回显输入，仅在本进程环境，脚本不存储）。`--timings` 作为显式选择，默认关闭；原用户档案及原设计分支仍不触碰。新 profile 原官工作台已经打开供本人配置；只验证新官应用原进程尚运行，未观察用户账号内容，不声称真实配对设备链已开通。未跨越权限前置。不曾上传私有归档、截图、密钥或真实任务材料。
 
 下一个阻塞：本人在本地官方工作台配置账户/模型并正常退出，独立首脑 Key 由本人本机输入，确认 eDP-1 屏幕与接收方后才开始真实限权 A 键盘；ASR、D、C、Stop 与性能均按主控工作单独立推进。
+
+## Stage 9 私有成功材料：与当前主线对照及必要补全
+
+实际目标机归档是完整工程检查点，不是公开 Git 对象：历史清单说明 Stage 8 真模型输入、Stage 9 真模型计算器点击与真实 GTK/原生 ACK，软件源和安装 wheel 均 67/67；不是完整真人麦克风验收。保留 zip、副本与原始证据，真实设备/用户资料均不外发。旧源码 only 本机审阅。
+
+| 对照项 | 结论 |
+|---|---|
+| Python 原 Brain/runtime | 125 个共同 Freefall Python 文件中多数不变；Stage 9 独有旧 DSH provider transport、literal visual risk read 与 own confirmation 是旧架构；当前直连首脑和无额外风险评分是负责人新裁决，不回搬。十个同名 runtime/speech 模块的 Stage9 函数均在当前同名实现中有对应，现有 V2/lease/Stop 强化保留。 |
+| Stage8→9 修补 | 当无法识别实际目标/焦点时不给旧风险确认窗口，转重新观察或澄清；当前保留原生范围、输入租约、最新帧、独立核验、unknown/Stop，不恢复风险评分或逐步弹窗。不得把旧“已确认”当当前权限。 |
+| X11/Native | 比对成功版本旁保存的原 native source 与本次固定生成源码。当前 X11 捕获、显示选择、坐标/输入、native ACK 和新同源 ROI/帧时钟均延续并强化；未识别需回滚的旧独有映射函数。历史真实坐标成功不证明新二进制已执行，真实前后图核验另测。 |
+| 旧完整 DSH/独立运行时 | 历史私包是 rc1 视觉派生，非当前校验 alpha.1；旧 ordinary/provider/navigation、任务记忆与 schedule 仅供后续按 56 项验收对照，不直接换包、复用旧密钥、启动旧主脑或删除现有数据。 |
+| 音量与噪声 | 历史实现的相对噪声底与 onset/active 迟滞对当前固定 RMS 阈值确有价值。原主线固定阈值在 synthetic amplitude 500 稳态背景持续时无法过 quiet gate；新增可选 `--native-adaptive-energy` 仅应用在已存在的 ordered continuous listening lane，保留首段 pre-roll、原动态 570–780ms 尾、授权、代次、唯一 Capture/ASR 和撤权；本机少量 PCM RMS，不装模型。四个初始校准帧不作已证静音、不计入 quiet gate。默认保持原基线，以真机同一场景对照后决定是否默认开启。 |
+| 系统播报 | 历史私有 R2 hook 有原 SystemSpeech 状态、interrupt、文字 echo 识别；当前主线相应公共模块仍存在但统一原 Host 未直接看到该原 hook 的接线。不移植第二套运行时，也不把旧文字 echo filter 当声学回声消除。先验证无播报/耳机限权语音；后续如需要扬声器反馈，在同一 Host 以实际输出与输入证据验证，未测不得开放语音 C。 |
+| Unix 启动时序 | 历史有原 Unix socket 短暂权限未收紧；必须等真实0600及归属证明，不绕过。当前新官方配对尚待真人授权，本机配置阶段不能以旧证明替代。 |
+
+本轮新软件反例/正例：原固定阈值在稳态噪声 gate 不通过，零 ASR；可选能量分类器同原有序 Capture 通过背景校准（仍零 ASR），真人语段的**合成**高幅帧一次 ASR，低于旧阈值的弱声合成帧一次 ASR，静音真实软件生命周期释放。当前回归 54 项中 52 通过、2 环境可选跳过。初次未加入 bundled Node PATH 的夹具错误已按实际 Node 24 补环境复跑；保持原测试标准。未测实际声学误切、回声、延迟和真人操控。此次不调整模型往返/画面质量参数或默认断句预算，先完成实际基线。
