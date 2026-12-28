@@ -10,8 +10,23 @@ pub enum UiInput{
  Text{text:String}, SpeechStart{id:String}, SpeechEnd{id:String},
  Transcript{id:String,revision:u64,text:String,#[serde(rename="final")]final_:bool,correction_of:Option<String>},
  Cancel{id:Option<String>,scope:CancelScope}, Confirmation{id:String,approved:bool},
- FirstDecision{request:FirstRequest},
+ FirstDecision{request:FirstRequest}, CaptureHint{generation:u64,ordinal:u64,active:bool},
  ClearDrawings, DismissDrawing{id:String}, PauseDrawings{paused:bool}, ScrollDrawing{id:String,delta:i32},
+}
+/// One local scheduler hint for the already-authorized native screen stream.
+/// No speech/model command, capture source, frame upload or input authority.
+#[derive(Default)]
+pub struct CaptureBurst{last:Option<(u64,u64)>,until:Option<std::time::Instant>}
+impl CaptureBurst{
+ pub fn update(&mut self,generation:u64,ordinal:u64,active:bool,now:std::time::Instant)->bool{
+  let key=(generation,ordinal);
+  if generation==0||ordinal==0{return false}
+  if active && self.last.is_none_or(|old|key>old){
+   self.last=Some(key);self.until=Some(now+std::time::Duration::from_secs(12));true
+  }else if !active && self.last.is_none_or(|old|key>=old){self.last=Some(key);self.until=None;true}
+  else{false}
+ }
+ pub fn active(&self,now:std::time::Instant)->bool{self.until.is_some_and(|end|now<end)}
 }
 #[derive(Debug,Deserialize)]#[serde(rename_all="snake_case")]
 pub enum CancelScope{Speech,Playback,Task}
@@ -28,6 +43,9 @@ pub fn read_control<R:BufRead>(reader:&mut R)->io::Result<Option<Control>>{
  let control:Control=serde_json::from_slice(&raw).map_err(|_|io::Error::new(io::ErrorKind::InvalidData,"invalid typed native control"))?;
  if let Control::Input{event:UiInput::FirstDecision{request}}=&control{
   if !request.valid(){return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid first owner control"))}
+ }
+ if let Control::Input{event:UiInput::CaptureHint{generation,ordinal,..}}=&control{
+  if *generation==0||*ordinal==0{return Err(io::Error::new(io::ErrorKind::InvalidData,"invalid capture hint"))}
  }
  Ok(Some(control))
 }
@@ -66,6 +84,15 @@ pub fn spawn_reader<R:BufRead+Send+'static>(mut reader:R,stop:Arc<AtomicBool>)->
   let stop=Arc::new(AtomicBool::new(false));let rx=spawn_reader(Cursor::new(b"{\"kind\":\"input\",\"event\":{\"type\":\"text\",\"text\":\"one\"}}\n{\"kind\":\"stop\"}\n{\"kind\":\"input\",\"event\":{\"type\":\"text\",\"text\":\"late\"}}\n"),stop.clone()).unwrap();
   assert!(matches!(rx.recv_timeout(Duration::from_secs(1)),Ok(Control::Input{..})));assert!(rx.recv_timeout(Duration::from_secs(1)).is_err());assert!(stop.load(Ordering::Acquire));
   let end=Arc::new(AtomicBool::new(false));let empty=spawn_reader(Cursor::new(Vec::<u8>::new()),end.clone()).unwrap();assert!(empty.recv_timeout(Duration::from_secs(1)).is_err());assert!(end.load(Ordering::Acquire));
+ }
+ #[test]fn burst_is_finite_and_old_completion_cannot_retire_new_speech(){
+  let mut b=CaptureBurst::default();let now=std::time::Instant::now();
+  assert!(!b.active(now));assert!(b.update(1,1,true,now));assert!(b.active(now));
+  assert!(!b.update(1,1,true,now+Duration::from_secs(1)));assert!(b.update(1,2,true,now));
+  assert!(!b.update(1,1,false,now));assert!(b.active(now));assert!(b.update(1,2,false,now));
+  assert!(!b.active(now));assert!(!b.update(1,2,true,now));assert!(b.update(2,1,true,now));
+  assert!(!b.active(now+Duration::from_secs(12)));assert!(!b.update(1,100,true,now));
+  assert!(b.update(2,2,false,now));assert!(!b.update(2,2,true,now));
  }
  #[test]fn real_event_shape_is_framed(){let mut b=Vec::new();write_event(&mut b,&UiEvent::Ready{session:"s1".into()}).unwrap();assert_eq!(b,b"{\"type\":\"ready\",\"session\":\"s1\"}\n");}
 }

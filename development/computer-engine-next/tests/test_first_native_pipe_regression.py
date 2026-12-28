@@ -86,6 +86,12 @@ class NativeFirstPipeTests(unittest.IsolatedAsyncioTestCase):
         # Old typed speech path preserved exactly.
         self.assertEqual(input_control("kouwen.speech.start",{"id":"old-u"}),
                          {"kind":"input","event":{"type":"speech_start","id":"old-u"}})
+    async def test_capture_hint_is_exact_local_metadata_not_speech_or_model(self):
+        data={"generation":1,"ordinal":2,"active":True}
+        await self.pipe.send("kouwen.capture.hint",data)
+        self.assertEqual(json.loads(self.writer.data[-1]),{"kind":"input","event":{"type":"capture_hint",**data}})
+        for bad in (dict(data,ordinal=0),dict(data,active=1),dict(data,text="not permitted")):
+            with self.assertRaises(ValueError):await self.pipe.send("kouwen.capture.hint",bad)
     async def test_no_raw_C_command_and_missing_terminal_rejected(self):
         r={"v":1,"op":"receipt","request_id":self.b.request_id,"nonce":"b"*64,
            "header_hash":digest(self.header),"status":"completed","model_terminal":True,

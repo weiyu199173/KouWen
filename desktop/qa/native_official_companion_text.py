@@ -64,8 +64,10 @@ class NativeFirstInputBinding:
     ready:object
     os_permission:object
     admit:object
+    capture_hint:object=None  # private bounded scheduling hint, never grants access
     def __post_init__(self):
-        if not all(callable(x) for x in (self.selected,self.ready,self.os_permission,self.admit)):
+        if (not all(callable(x) for x in (self.selected,self.ready,self.os_permission,self.admit))
+                or self.capture_hint is not None and not callable(self.capture_hint)):
             raise ValueError("trusted first-decision owner required")
 
 
@@ -159,9 +161,10 @@ class CompanionHost(Host):
         from desktop.voice.mic import Capture
         if type(binding) is not NativeFirstInputBinding:return False
         return self._bind_activated_listening(owner,selected=binding.selected,ready=binding.ready,
-            os_permission=binding.os_permission,start_capture=Capture.start,admit=binding.admit,real=True)
+            os_permission=binding.os_permission,start_capture=Capture.start,admit=binding.admit,real=True,
+            capture_hint=binding.capture_hint)
 
-    def _bind_activated_listening(self,owner,*,selected,ready,os_permission,start_capture,admit,real):
+    def _bind_activated_listening(self,owner,*,selected,ready,os_permission,start_capture,admit,real,capture_hint=None):
         # One explicit private NativeInteractionConsent -> original ordered
         # Capture -> paired signed ASR -> exact original Host admission.
         from desktop.assistant.continuous_listening import ListeningFixtureController
@@ -190,7 +193,8 @@ class CompanionHost(Host):
                 c=self._listening_fixture
                 if c is None:
                     c=ListeningFixtureController(approval,owner,start_capture=start_capture,
-                        transcribe=access,submit=lambda r:self._accept_listening_fixture(c,owner,r,admit))
+                        transcribe=access,submit=lambda r:self._accept_listening_fixture(c,owner,r,admit),
+                        capture_hint=capture_hint)
                     self._listening_fixture=c
                     new=True
                 else:new=False

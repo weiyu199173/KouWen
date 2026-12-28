@@ -13,9 +13,10 @@ from .ordinary_audio_consent import ListeningFixtureApproval
 
 
 class ListeningFixtureController:
-    def __init__(self,approval,owner,*,start_capture,transcribe,submit):
+    def __init__(self,approval,owner,*,start_capture,transcribe,submit,capture_hint=None):
         if (type(approval) is not ListeningFixtureApproval or not approval.current(owner)
-                or not all(callable(x) for x in (start_capture,transcribe,submit))):
+                or not all(callable(x) for x in (start_capture,transcribe,submit))
+                or capture_hint is not None and not callable(capture_hint)):
             raise ValueError("exact listening input owner required")
         if approval.real:
             from .official_desktop_speech import OfficialListeningAsrAccess
@@ -26,6 +27,9 @@ class ListeningFixtureController:
             raise ValueError("explicit synthetic capture and provider required")
         self._approval,self._owner=approval,owner
         self._start_capture,self._transcribe,self._submit=start_capture,transcribe,submit
+        self._capture_hint=capture_hint
+        self._hint_identity=None
+        self._hint_lock=threading.Lock()
         self._control=threading.RLock()
         self._revision=1
         self._source=None
@@ -37,9 +41,37 @@ class ListeningFixtureController:
             return False
         return source.attend(token)
 
+    def _capture_onset(self,source,token,ordinal,_begin):
+        # The VAD reader must not block on screen scheduling or fail the
+        # valid local speech segment on an unavailable optional hint.
+        activation=self._approval.activation
+        if (self._capture_hint is not None and self._source is source
+                and token is source._token and activation is not None
+                and activation.local_current()):
+            identity=(activation.generation,ordinal)
+            with self._hint_lock:self._hint_identity=(source,*identity)
+            try:self._capture_hint(*identity,True)
+            except Exception:pass
+        return True
+
+    def _capture_end(self,source,ordinal=None):
+        with self._hint_lock:
+            h=self._hint_identity
+            if h is None or h[0] is not source or ordinal is not None and ordinal!=h[2]:return
+            self._hint_identity=None
+        try:self._capture_hint(h[1],h[2],False)
+        except Exception:pass
+
+    def _final(self,source,receipt):
+        # The matching end only, so an old ASR completion cannot reduce
+        # the capture frequency of a newer voice segment.
+        self._capture_end(source,receipt.ordinal)
+        return self._submit(receipt)
+
     def _source_retired(self,source):
         # Driver failure/backlog retires this actual activation, not the
         # saved user scope. No lock, dialog, device or durable write here.
+        self._capture_end(source)
         if self._source is source:
             activation=self._approval.activation
             if activation is not None:activation.veto.set()
@@ -77,7 +109,8 @@ class ListeningFixtureController:
                 source=ContinuousSpeechSource(decode=None,read_mode="ordered_pcm",chat_only=True,diagnostics=True,
                     listening_fixture=(lease,owner,self._transcribe),start_capture=self._start_capture,
                     on_open=lambda token,deadline:self._open(source,token,deadline),
-                    on_onset=lambda *args:True,on_final=self._submit,on_retire=lambda *args:self._source_retired(source))
+                    on_onset=lambda *args:self._capture_onset(source,*args),
+                    on_final=lambda receipt:self._final(source,receipt),on_retire=lambda *args:self._source_retired(source))
                 self._source=source;self._revision+=1
                 if self._approval.activation is not None:
                     started=source.start(authorized=True,seconds=None,deadline=None)

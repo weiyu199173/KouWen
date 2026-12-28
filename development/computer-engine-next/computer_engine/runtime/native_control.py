@@ -17,6 +17,11 @@ def input_control(kind,data):
         from .first_decision_ipc import valid_request_wire
         if not valid_request_wire(data):raise ValueError('invalid first decision control')
         event={'type':'first_decision','request':data}
+    elif kind=='kouwen.capture.hint':
+        if (set(data)!={'generation','ordinal','active'} or
+                any(type(data[k]) is not int or not 0<data[k]<2**64 for k in ('generation','ordinal'))
+                or type(data['active']) is not bool):raise ValueError('invalid capture hint')
+        event={'type':'capture_hint',**data}
     elif kind=='input.text.append':
         event={'type':'text','text':data.get('text')}
     elif kind in ('kouwen.speech.start','kouwen.speech.end'):

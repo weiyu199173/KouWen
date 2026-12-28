@@ -77,6 +77,7 @@ fn run_owner(rx:Receiver<Control>,events:SyncSender<UiEvent>,stop:Arc<AtomicBool
      let result=match event{
       UiInput::Text{text}=>owner.text(&text),
       UiInput::FirstDecision{request}=>owner.first_decision(&request),
+      UiInput::CaptureHint{generation,ordinal,active}=>owner.capture_hint(generation,ordinal,active),
       UiInput::SpeechStart{id}=>owner.speech(SpeechEvent::Start{id:&id}),
       UiInput::SpeechEnd{id}=>owner.speech(SpeechEvent::End{id:&id}),
       UiInput::Transcript{id,revision,text,final_,correction_of}=>owner.speech(SpeechEvent::Transcript{id:&id,revision,text:&text,final_,correction_of:correction_of.as_deref()}),

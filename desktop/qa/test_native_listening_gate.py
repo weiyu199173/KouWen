@@ -96,8 +96,10 @@ class NativeModeWire(unittest.TestCase):
         from desktop.assistant import persistent_interaction_consent as consent
         self.enterContext(patch.object(consent,"present_native_interaction_scope",side_effect=lambda s:self.reviews.append(s) or True))
         self.driver=Driver(self,ordered=True) # real Capture.start, synthetic PortAudio
+        self.hints=[]
         self.binding=NativeFirstInputBinding(selected=lambda:self.scope,ready=lambda _:self.ready,
-            os_permission=lambda _:True,admit=lambda r:self.admitted.append(r) or True)
+            os_permission=lambda _:True,admit=lambda r:self.admitted.append(r) or True,
+            capture_hint=lambda g,o,a:self.hints.append((g,o,a)))
         self.assertTrue(self.h.bind_activated_listening_native(self.owner,self.binding))
     def open(self):
         self.assertTrue(self.h.native_interaction_actions()["enable"]())
@@ -106,6 +108,19 @@ class NativeModeWire(unittest.TestCase):
         for _ in range(34):self.driver.push(self.driver.frame(0))
         self.assertTrue(wait(lambda:self.s.diagnostic_view()["quietGatePasses"]==1))
     def say(self):self.driver.utterance(3500,voiced=10,quiet=33)
+    def test_native_vad_hint_is_matching_bounded_capture_metadata_only(self):
+        self.ready=True;self.open()
+        self.assertEqual(self.hints,[])
+        generation=self.h._listening_fixture._approval.activation.generation
+        self.say();self.assertTrue(wait(lambda:len(self.admitted)==1 and len(self.hints)==2))
+        self.assertEqual(self.hints,[(generation,1,True),(generation,1,False)])
+        self.say();self.assertTrue(wait(lambda:len(self.admitted)==2 and len(self.hints)==4))
+        self.assertEqual(self.hints[-2:],[(generation,2,True),(generation,2,False)])
+        self.assertTrue(self.h.native_interaction_actions()["mute"]())
+        self.assertTrue(self.s.join(2))
+        self.assertEqual(self.link.model_posts,0)
+        self.assertEqual(len(self.hints),4)
+
     def test_no_ready_or_recipient_mismatch_means_no_review_capture_or_external_admission(self):
         self.assertFalse(self.h.native_interaction_actions()["enable"]())
         self.ready=True

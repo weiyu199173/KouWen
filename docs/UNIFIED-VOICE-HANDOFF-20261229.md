@@ -502,3 +502,9 @@ Freefall pinned 9c899c04 和原 Linux prepare_owner_stage 实际 materialize：
 - 仅 Linux 独立 prepare stage 接入原 Client 的 checked handoff release/resume。保留原 user-input NACK 和 Stop 行为；真实后端结果、原 native monotonic clock、已取消 command IDs、frame floor、精确 handoff sequence/nonce 本地形成收据。真实释放错误/部分输入失败成为 sticky unknown，后续空 Held 或空成功不能洗白。XTest 原生 release 检查服务器 cookie / sync；Portal 的 native send/cleanup 失败保持 unknown。
 - 旧输入冻结，只有原 owner 同 nonce、更新且仍 retained 的实际帧才能由可信 Host 请求解冻；Host 必须先有相同任务 revision/范围、独立旧效果与帧核验。未接真实 native typed request/receipt 的调用关系前不宣称 C 活动 handoff 完成；尤其不能在单 WS reader 的 receive 中等待该 reader 自己提供回执。
 - Rust exact public prepared stage：freefall-client-core strict release 测试6/6，freefall-linux 默认 feature lib114/114（含新增 tracking）。真实 Portal/PipeWire、GIO feature 和 OS 输入释放未实测；没有添加新的审批/授权，不将 release status 当作操作结果。
+
+### 第二十一窄片：实际单屏流的轻量 VAD 限时升频
+
+- 原 ordered VAD onset 回调生成私有 `kouwen.capture.hint`（activation generation、ordinal、active）。无 PCM、文本、截图、模型或 Stop 指令；只交既有 trusted owner 调度队列，不能由 WebKit/HTTP 伪造授权。在完整终稿或该源退休时结束 exact hint；旧 ASR 返回不能使更新语段降频，提示本身不能影响任务执行或让合法语音段失败。
+- 原 Linux/Windows owner 的现有 capture loop 保持空闲约 1fps，VAD hint 时约 4fps，12秒有限兜底；终稿/撤回恢复低频（有活动原电脑任务仍保持原任务帧率）。不会新建截图、capture source、Brain、模型请求；只有原已获准的流才能响应。原 Linux speech_end/cancel 不再遗留下无限 preparing。Mac 真机/完整 Host factory 仍待接；实际延迟和编码资源无实测指标。
+- 原 native VAD/签名 ASR/Host gate 与相关回归27/27；prepared Python 114/114；Rust App wire4/4，Linux 默认 feature lib114/114 后补实际原 owner burst 测试2/2（合成 backend 一次抓取、不产生 speech/model 事件、恢复 idle）；Windows 独立 owner-gui 交叉 cargo check 再通过。非实际硬件。
