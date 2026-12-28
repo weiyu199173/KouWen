@@ -64,6 +64,8 @@ def prepare(dest):
  prepare_native_command_clock(stage)
  from computer_engine.native.linux.patch_no_screen_owner import prepare_no_screen_owner
  prepare_no_screen_owner(stage)
+ from computer_engine.native.linux.patch_native_capture_pacing import prepare_native_capture_pacing
+ prepare_native_capture_pacing(stage)
  from computer_engine.native.linux.patch_direct_target_signature import prepare_direct_target_signature
  prepare_direct_target_signature(stage)
  return stage/'clients/Cargo.toml'

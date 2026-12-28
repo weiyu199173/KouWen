@@ -690,3 +690,7 @@ keyless rc.4 text relay 已验证的工程价值保留但不再作为默认首�
 
 - 原 plan 实际进入 b.run 才发 running，原任务完成结果必须与独立 VerifiedReadback、同任务 seed、效果证明和完整已发送 action ledger 一致才发 verified；一个原 task.updated done 或 native ACK 均不足以判成功。内部 killswitch/未获 ACK 归 unknown，不伪称用户停止；真实取消/挂起分别反馈。严格原已鉴权同 lane 绑定 request/nonce/header/NativeCTaskRef，迟到旧修订不覆盖新任务，保留独立 D 和 A。
 - Software: 原 joint/Host/direct combined48/48，原 prepared182/182，Rust wire8/8、原 renderer8/8；合成实际原执行器/HTTP/设备，无真机。C5 单独 fresh pinned Linux 构建验证发现 witness 依赖 Portal diagnostics，调整 staging 顺序以保障 clean prepare；不盲信增量工作目录编译。
+
+### 原生自适应核验等待（软件）
+
+原 Linux owner 在真正成功的 native mutation/open submission 后仅提前安排同一个现有屏幕流下一帧（ACK 后约75ms且最小125ms间隔，耗时慢的采集自动保留上张 encode/grab/transfer 代价的两倍下限）；idle 1FPS/语音 active 4FPS 不变，当前 deadline 与原 WS pump 同步而不固定多等50ms。纯释放/移动无效、失败、不确定结果及无屏不触发额外画面，不新增源/截图/模型调用，Stop 仍先观察。原 Rust Linux 131/131 包含 actual original MemTransport deadline/wire fake device 证明；真实 CPU/帧延迟改善仍未测。
