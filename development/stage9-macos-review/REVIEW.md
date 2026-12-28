@@ -51,3 +51,7 @@ Hash the patch and files with the exact values in UPSTREAM.json. Use a separate 
 **Not verified:** macOS SDK type checking/link/build, pure Swift test execution, packaging/signing/notarization/TCC on the product identity, native macOS screenshot/keyboard/mouse/Guide, real voice/DeepSeek/DSH parent pairing or lifecycle, native final VIS, actual real product end-to-end. None is represented by a Linux fixture or a syntax parser.
 
 Next: run the exact Mac SDK build and pure tests; integrate the approved existing parent service; exercise real authorized Mac display, Retina/multi-display coordinates, actual click/type/navigation and Stop/restart, protected/unknown focus and required confirmation, native drawing/Guide with no HID events. Keep any parent and brain work subject to their separate publication review.
+
+## Hosted SDK result (2026-12-28)
+
+[GitHub Actions 52224037702](https://github.com/weiyu199173/KouWen/actions/runs/52224037702) succeeded on one actual ARM64 macOS hosted runner. Swift 6.1.2, Xcode 16.4 (16F6), SDK 15.5, target arm64-apple-macosx15.0. Actual `freefall-client` native compile/link and all eight named pure Swift fixtures passed, followed by rechecking all ten exact source hashes. The corresponding independent workflow is preserved in main. This supersedes the earlier local syntax-only result **for ARM64 compilation and software fixtures only**. Intel macOS compilation, application/helper signing, real TCC/device/desktop/voice/model and complete integration/packaging remain unverified.
