@@ -31,11 +31,19 @@ class MiniAudioIngress:
         epoch=self._epoch
         async with self._lock:
             if not self.enabled or epoch!=self._epoch:return True
-            if self._last_seq is not None and self.on_gap is not None:
+            if self._last_seq is not None:
                 expect=(self._last_seq+1)&0xffffffff
-                if seq!=expect:
-                    try:self.on_gap(expect,seq)
-                    except Exception:pass
+                delta=(seq-self._last_seq)&0xffffffff
+                if delta == 0 or delta >= 0x80000000:
+                    return True  # duplicate or late packet, including across wrap
+                if seq != expect:
+                    self._tail.clear()
+                    reset = getattr(self.pipeline, "input_gap", None)
+                    if reset is not None:
+                        reset()
+                    if self.on_gap is not None:
+                        try:self.on_gap(expect,seq)
+                        except Exception:pass
             self._last_seq=seq
             await self._consume(payload,epoch)
         return True

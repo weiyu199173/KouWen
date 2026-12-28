@@ -23,6 +23,15 @@ class SpeechDelivery:
         if isinstance(event,Cancel) and event.scope=='task' and event.id is not None:
             if task_route not in ('normal','computer'):event=SpeechError(event.id,'task_target_lane_missing',event.t)
             else:route=task_route
+        if isinstance(event, Cancel) and event.scope == 'speech':
+            # Mute can race with a queued final while an earlier handler awaits.
+            # Keep lifecycle events so the inlet can retire each open turn, and
+            # leave task Stop and subsequent microphone generations untouched.
+            self._pending = deque(
+                row for row in self._pending
+                if not (isinstance(row[0], Transcript)
+                        and (event.id is None or row[0].id == event.id))
+            )
         # Replace only a not-yet-delivered same-turn partial, never a final or stop.
         if isinstance(event,Transcript) and not event.final:
             for idx in range(len(self._pending)-1,-1,-1):

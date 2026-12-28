@@ -110,6 +110,17 @@ class SpeechPipeline:
         if not final and (t.ended or text==t.last_text):return
         t.revision+=1;t.last_text=text
         self.emit(Transcript(t.id,t.revision,text,final,self.clock()))
+    def input_gap(self):
+        """Discard broken speech without cancelling already sealed ASR jobs."""
+        if self.mode != 'ordinary' or not self._running or not self._mic_on:
+            return
+        turn, self._active = self._active, None
+        self._partial = None
+        self.vad.reset()
+        if turn is not None:
+            self._end(turn)
+            self.emit(Cancel(turn.id, 'speech', 'audio_gap', self.clock()))
+
     async def feed_pcm24(self,pcm):
         if not self._running or not self._mic_on:return
         if not isinstance(pcm,bytes) or len(pcm) not in (960,1920):raise ValueError('20 or 40ms mono PCM16 at 24kHz required')
@@ -128,7 +139,9 @@ class SpeechPipeline:
                     if self._partial is not None and self._partial.turn is t:self._partial=None
                     while len(self._finals)>=self.max_pending_finals and self._mic_on and t.generation==self._generation:
                         self._space.clear();await self._space.wait()
-                    if not self._mic_on or t.generation!=self._generation:continue
+                    # A single VAD batch can contain another start/end pair.
+                    # Never reinterpret those old samples after disable + enable.
+                    if not self._mic_on or t.generation!=self._generation:return
                     self._finals.append(_Job(t,data,True))
                 self._wake.set()
     async def _run_asr(self):
