@@ -285,10 +285,13 @@ export function createOfficialDshObserver(ctx,owner){
     try{
       const {s,w,st,cut,view}=await read(scope,signal,stopId)
       if(view.proof&&['stopped','superseded','completed','failed'].includes(view.status))return view
-      // Public rc.4 exact pending message removal only. Active/claimed
-      // cancellation has no verified expected-turn/abort CAS. Do not
-      // call SessionController.cancel or broad Agent.cancel; preserve
-      // the unrelated queued/active work and report outcome unknown.
+      // Public rc.4 exact pending message removal only. SessionController
+      // cancel accepts sessionId, not expected turn/eventSeq, and returns
+      // accepted before abort settlement. KeepInbox preserves queued work
+      // for a later wake, not a guarantee that neighboring work executes.
+      // A log projection and whole-Agent whenIdle are not live signal tokens.
+      // Never spend an unsupported active stopId or call broad cancellation.
+      // A later exact turn/end(aborted) may be independently observed.
       if(view.status!=='queued'||st.position===null||w.session.seq!==cut)return unavailable('unknown')
       const pending=[...w.agent.inbox.nextTurn,...w.agent.inbox.nextStep].filter(m=>ownedMessage(m,s))
       if(pending.length!==1||typeof w.agent.inbox.remove!=='function'||!w.current()||

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
+import {readFileSync} from 'node:fs'
 import * as api from '../../xk-agent/node_modules/@deepseek-ai/dsh-api-session-controller/lib/index.js'
 import * as messages from '../../xk-agent/node_modules/@deepseek-ai/dsh-llm/lib/index.js'
 import {Session} from '../../xk-agent/node_modules/@deepseek-ai/dsh-session-store/lib/index.js'
@@ -8,6 +9,13 @@ import {checkSessionLog,buildSessionHeader} from '../../xk-agent/node_modules/@d
 import '../../xk-agent/node_modules/@deepseek-ai/dsh-agent/lib/index.js'
 import {createOfficialDshObserver} from '../official-dsh-observe.mjs'
 const sha=s=>createHash('sha256').update(s).digest('hex')
+// Exact published runtime source, not an invented active-cancel service.
+// Re-audit before transferring the rc.4 finding to another SDK revision.
+for(const [pkg,hash] of Object.entries({
+  'dsh-api-session-controller':'b01d403a8519fe3f1b18fd7f4a1733b345c0465582776f594d8d13b3b0310c28',
+  'dsh-agent':'337db845f34d05255be899166299be01c56b0d92c46dddcf2b7f07eafafd6587',
+  'dsh-agent-loop':'0fd3fdba8bc06c1b88e364495b93ee19809f6ea55eb9d00ab52268b2dc3c14d0'
+}))assert.equal(sha(readFileSync(new URL('../../xk-agent/node_modules/@deepseek-ai/'+pkg+'/lib/index.js',import.meta.url))),hash)
 const id=n=>'session-'+n.toString(16).padStart(32,'0')
 const req=n=>n.toString(16).padStart(32,'0')
 const sessions=new Map(),agentMap=new Map(),workspace={id:'approved',path:'/synthetic-selected',sessionIds:[]}
@@ -157,5 +165,28 @@ assert.equal((await observer.observe(account.scope,signal)).status,'completed')
 const otherRoute={...account.scope,provider:'deepseek-official'}
 permitted.set(otherRoute.requestId,JSON.stringify(otherRoute))
 assert.equal((await observer.observe(otherRoute,signal)).status,'unavailable')
+// Actual Session objects must leave both a same-Session queued successor
+// and another active Session untouched when exact active CAS is unavailable.
+const target=setup(13,'active exact target'),queuedNeighbor=setup(14,'owned successor',target.session)
+const otherActive=setup(15,'independent running session')
+enter(target);enter(otherActive)
+const activeId=req(513);stops.set(activeId,target.scope.requestId)
+const targetCut=target.session.seq,otherCut=otherActive.session.seq,removeCut=removes
+const unknown=await observer.stop(target.scope,activeId,signal)
+assert.deepEqual(unknown,{status:'unknown',proof:null,answer:null})
+assert.equal(spent.has(activeId),false);assert.equal(cancels,0)
+assert.equal(target.session.seq,targetCut);assert.equal(otherActive.session.seq,otherCut)
+assert.equal(removes,removeCut)
+assert.equal((await observer.observe(queuedNeighbor.scope,signal)).status,'queued')
+assert.equal((await observer.observe(otherActive.scope,signal)).status,'running')
+// Only genuine subsequently observed exact turn/end(aborted) may change
+// unknown to stopped; it is not an acknowledgement of our denied action.
+end(target,'aborted')
+x=await observer.stop(target.scope,activeId,signal)
+assert.equal(x.status,'stopped');assert.equal(x.proof.stage,'turn-end')
+assert.equal(x.proof.turn,1);assert.ok(x.proof.eventSeq>=targetCut)
+assert.equal(cancels,0);assert.equal(spent.has(activeId),false)
+assert.equal((await observer.observe(queuedNeighbor.scope,signal)).status,'queued')
+assert.equal(otherActive.session.seq,otherCut);assert.equal((await observer.observe(otherActive.scope,signal)).status,'running')
 observer.close();assert.equal((await observer.observe(a.scope,signal)).status,'unavailable')
 console.log('actual rc.4 Session log lifecycle: queued/running/completed/failed/aborted/exact pending stop/foreign/target proof PASS; synthetic events only')

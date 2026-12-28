@@ -102,3 +102,41 @@ post-insert ambiguous failures with no retry, no duplicate prompts or
 wrong Session. Actual installed Stage9/R9 provider/preset/Session and
 authenticated Host↔Node route still require validation. Do not enable
 production native first gate or D execution from this fixture alone.
+
+### Active Stop: actual public rc.4 boundary, independently re-audited
+
+Rechecked the existing lock's actual lib/index.js files, not merely API docs.
+
+| Package (0.3.0-rc.4) | SHA-256 of lib/index.js | Actual cancellation boundary |
+|---|---|---|
+| dsh-api-session-controller | b01d403a8519fe3f1b18fd7f4a1733b345c0465582776f594d8d13b3b0310c28 | L1003–1013, L3849–50; SessionCancelRequest (lib/types/types.d.ts L299) has only sessionId; commands.cancel synchronously locates ordinary live Agent, calls public cancel with keepInbox true, returns accepted, not settlement |
+| dsh-agent-loop | 0fd3fdba8bc06c1b88e364495b93ee19809f6ea55eb9d00ab52268b2dc3c14d0 | L589–622: status is idle/running, cancel aborts current loop phase's signal, no expected-turn, expected-eventSeq or requestId. L690–703, L814–847: driver writes turn/end(aborted), returns unopened claims and retires; existing queue can be preserved for a later wake, without promised immediate execution |
+| dsh-agent | 337db845f34d05255be899166299be01c56b0d92c46dddcf2b7f07eafafd6587 | L44–72: turnBoundary is durable Session projection, not a live cancellable AbortSignal identity/lease. Public Agent.whenIdle follows whole Agent activity, including replacement work, rather than one exact task |
+
+An active running/claimed input can coexist with another task's pending next-turn
+or next-step. Ordinary cancel aborts current activity and even keepInbox does not
+guarantee that those preserved requests continue waking. A matching durable log
+cut alone is not an official expected live turn/signal generation contract across
+driver attachment, between-turn activity and recovery. The existing narrow
+revision-specific Stop must never broaden to Session-level cancellation.
+
+A separately authorized whole, exclusively owned Session stop could use the
+official Session-level cancellation on that exact Agent. It would need the
+user's explicit whole-session intent, current Host task/revision fence and
+verified complete original ownership from session birth (no manual/foreign
+input or neighbor pending/claimed work), final same-stack Session/agent/cut
+checks, no new revision while Stop is in-flight, and a distinct stop-requested
+acknowledgement followed by same-owned abort terminal readback. Current d-stop
+scope and incremental observation beginning at insertionSeq do not attest all
+those facts; current Host has no such explicit grant or pending-stop readback
+state. Do not silently reinterpret its existing exact task/revision Stop.
+The user can use the original official Workbench's explicit Session Stop.
+
+No private phase mutation, broad Session or Agent cancellation, competing
+runtime, sleep-based race workaround, or synthetic stopped receipt is added.
+Active remote outcome stays unknown unless original exact Session events
+subsequently prove abort. The new locked-source fixture verifies ordinary
+official Session append/read objects, same-Session queued neighbor and separate
+active Session untouched, stopId not consumed on active unknown, and subsequently
+observed exact original aborted terminal. Synthetic driver/events only: no real
+provider, tool, account, desktop, or production active-abort claim.
