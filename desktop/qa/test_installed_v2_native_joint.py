@@ -5,7 +5,7 @@ synthetic. Use the real reviewed activation, installed DirectNativeLauncher
 factory, original NativeFirstApplication, NativePipeOwner and real prepared
 ComputerSession. No real device, service credentials or persistent user data.
 """
-import asyncio,json,sqlite3,time
+import asyncio,json,sqlite3,time,threading
 from hashlib import sha256
 from unittest.mock import patch
 from desktop.assistant import delegation
@@ -102,7 +102,7 @@ class InstalledOwnerProcess(launcher_fixture.Process):
 class InstalledV2Joint(launcher_fixture.InstalledLaunch):
     display=1;signature="f"*64;label="synthetic selected X11 display"
     def setUp(self):
-        super().setUp();self.dsh_calls=[]
+        super().setUp();self.dsh_calls=[];self.hold_c_claim=False;self.hold_before_input=False
         async def launch(**kw):
             self.assertTrue(kw["direct_activation_current"]())
             key=kw["provider_env"][KEY_SLOT]
@@ -111,10 +111,18 @@ class InstalledV2Joint(launcher_fixture.InstalledLaunch):
             await device.prepare()
             reader=asyncio.StreamReader();writer=PipeWriter(reader,device.s.id)
             original=device.ws.send
+            device.claim_waiting=threading.Event();device.at_input=threading.Event()
+            device.input_release=asyncio.Event();device.held_claim=None
             async def native_send(raw):
-                e=json.loads(raw)
-                if e["type"]==EVENT:writer.push(dict(type="first_decision",data=e["data"]))
-                else:await original(raw)
+                e=json.loads(raw);data=e["data"]
+                if e["type"]==EVENT:
+                    if self.hold_c_claim and data.get("op")=="claimed" and data.get("route")=="C":
+                        device.held_claim=data;device.claim_waiting.set();return
+                    writer.push(dict(type="first_decision",data=data))
+                else:
+                    if self.hold_before_input and e["type"]=="computer.label.updated" and data.get("label")=="Thinking":
+                        device.at_input.set();await device.input_release.wait()
+                    await original(raw)
             device.ws.send=native_send
             pipe=NativePipeOwner(reader,writer)
             await pipe.start(brain_url="ws://127.0.0.1:8765/v1/session",mode=kw["mode"],
@@ -192,6 +200,46 @@ class InstalledV2Joint(launcher_fixture.InstalledLaunch):
         self.eventually(lambda:proc.stopped)
         self.assertEqual(len(self.launches),1)
 
+
+
+    def test_real_installed_Stop_after_transfer_before_Host_receives_claim(self):
+        from computer_engine.runtime.multi_target_wire import cancel_message
+        self.hold_c_claim=True;self.hold_before_input=True
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        proc=self.launches[0];d=proc.device;app=self.h._native_first_application
+        self.assertTrue(self.h.native_first_text(self.binding.owner,"computer first",1))
+        self.eventually(lambda:d.claim_waiting.is_set() and d.at_input.is_set())
+        old=d.s.job
+        self.assertIsNotNone(d.s._direct_owner_runtime.executing)
+        self.assertIsNone(app.native_c_prior()) # Host has not seen the native task id
+        with self.h.lock:
+            turn=app.ingress._active_turn
+            self.assertTrue(turn.accepted);self.assertFalse(turn.veto.is_set())
+            req=dict(turn.header);cancel=cancel_message(req,turn.reserved)
+        # A structurally valid but different nonce/manifest must NEVER
+        # cancel the actual already-transferred native reservation.
+        for wrong in (dict(cancel,nonce="0"*64),dict(cancel,target_set_hash="1"*64),dict(cancel,header_hash="2"*64)):
+            asyncio.run_coroutine_threadsafe(d.s.receive(json.dumps(dict(type=EVENT,data=wrong))),self.factory.loop).result(timeout=2.)
+            self.assertIs(d.s.job,old);self.assertFalse(old.done())
+        self.assertFalse(d.commands)
+        # Real independent A final is already admitted behind this still
+        # unclaimed C. Stopping C must not revoke that FIFO neighbour.
+        self.assertTrue(self.h.native_first_text(self.binding.owner,"chat",1))
+        self.assertTrue(self.h.native_first_stop(self.binding.owner,req["task_id"],req["revision"]))
+        self.eventually(lambda:old.done())
+        self.assertFalse(d.commands)
+        self.assertIsNone(d.s._direct_owner_runtime.executing)
+        # The formerly delayed claim is genuinely stale and may not
+        # resurrect the exact canceled task or interfere with unrelated A.
+        self.factory.loop.call_soon_threadsafe(proc.writer.push,dict(type="first_decision",data=d.held_claim))
+        self.hold_before_input=False
+        self.eventually(lambda:any(r.get("route")=="A" and r["status"]=="answer" and r["text"]=="synthetic answer"
+                                   for r in app.view()["records"]))
+        self.assertEqual(len(d.posts),2)
+        self.assertFalse(d.commands)
+        self.assertIsNone(app.native_c_prior())
+        self.assertTrue(self.consent.revoke(self.binding.owner))
+        self.eventually(lambda:proc.stopped)
 
 for _name in dir(launcher_fixture.InstalledLaunch):
     if _name.startswith("test_"):setattr(InstalledV2Joint,_name,None)

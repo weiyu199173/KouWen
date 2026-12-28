@@ -771,3 +771,7 @@ sample 中时延 p50/p95 单位毫秒，jpegBytes 是字节；只输出计数与
 同一原 Portal/PipeWire stream 的 exact selected source/node/registry 初始绑定、MemFd 无modifier、真实 producer Header/PTS/flags、原 compositor 实际加载 ELF digest（非路径/PID/图片）、同 native ACK upper bound 及实际前后观测分开记录。当前 reviewed source contract 的候选为 GNOME Mutter 48.0 monitor/MemFd；尚无用户实际 reviewed artifact SHA 的可信预审和连续 producer binding 证明，实际 PipeWire feature/硬件未验。因此报告强制 `installed_artifact_reviewed=false`、`continuous_producer_binding_proved=false`、`strict_readback_accepted=false`，不因为 timing consistent 突破 strict input/readback gate，也不为诊断发动作/另抓屏。
 
 主控真实试验时选择原 `--local-aggregate-timings`，退出的独立 `kouwenLocalPortalDiagnostic` 本机JSON字段是该实际 private inherited pipe 最后已核形状的**诊断快照**（不是当前授权），仅本机输出、没有原图/正文/key/路径/PID，不默认采集外发；无实际报告为 null，新owner清以前快照。真实Wayland在首真实帧即可有 provenance；没有实际原授权输入时ACK为空，禁止为采报告绕过 strict C。root Python27/27与opt-in release后export1/1，实际原 native core diagnostic test1/1、Linux lib134/134；真实PipeWire feature和compositor现场证据仍待主控。
+
+### 原 C 转移到原生执行后、Host claim 到达前的 exact Stop 竞态
+
+在实际 installed native factory 软件贯穿复现原问题：首决策真正转移至原 job、Host 尚未收到 claimed，真实用户 Stop local callback accepted，原 job 却3秒未结束。修复保留唯一当前实际转移的 C permit/nonce/header/manifest/selected native ref/job/seed —— 只允许同 exact 用户 Stop 撤该原 task；其他 A/D、错误 nonce/hash、旧 revision、未知普通撤回均不能误停。原 ack queue/发送故障针对 exact transfer 而非范围外其他任务。原联合实际复测错误 nonce/targetset/header不影响job，正确用户Stop在迟到claimed前真正撤原job且邻A仍答、0 click、迟到claim不复活。root Host/installed/IPC/direct78/78，独立完整 prepared204/204+Host86/86，非真实设备。

@@ -108,6 +108,7 @@ class ComputerSession(TargetedStopMixin,Session):
         from .native_frame_factory import bind_factory
         return bind_factory(self,owner_generation,clock_ref)
     async def _send_first_ipc(self,lane,queue):
+        message=None
         try:
             while self.owner and not self.closing and self._first_ipc is lane:
                 message=await queue.get()
@@ -116,6 +117,7 @@ class ComputerSession(TargetedStopMixin,Session):
         except asyncio.CancelledError:
             raise
         except Exception:
+            if message is not None:lane.output_failed(message)
             lane.retire()
     async def close(self):
         runtime=self._direct_owner_runtime

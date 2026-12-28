@@ -11,7 +11,7 @@ import json,os,time
 from .direct_first_provider import (BASE_URL,KEY_SLOT,NAME,CONFIGURATION,
     describe_direct_first,reserve_direct_first)
 from .first_decision import FIRST_VERBS,FirstDecisionAttempt
-from .first_decision_ipc import FirstOwnerIPC,OwnerReservation,valid_header,valid_direct_grant,FIELDS
+from .first_decision_ipc import FirstOwnerIPC,OwnerReservation,valid_header,valid_direct_grant,valid_reply_wire,digest,BASE,FIELDS
 from .native_frame_factory import local_clock_ref,native_factory
 from .unified_route import Authority,Binding
 from freefall.commands import NORM1000
@@ -61,6 +61,7 @@ class DirectPermit:
             runtime.metrics.sample("native","reserveFrameAge",self.reserve_ns-frame.captured_ns)
         self.frame=frame;self.binding=None;self.lease=None;self.provider=None;self.minimal_context=""
         self.accepted=None;self.phase="prepared";self.native_ref=None
+        self._transfer_stop=None
         self._effect_provider=None;self._effect_decider=None
     def request_current(self):
         try:
@@ -96,6 +97,34 @@ class DirectPermit:
         if [accept["route"],accept["relation"]] not in self.grant["allowed"]:return False
         self.accepted=dict(accept);self.phase="accepted"
         return True
+    def bind_transfer(self,header,reserved,ref,job):
+        # The existing one C permit retains only its original exact cancel
+        # identity across the local claimed-receipt gap. Not another job,
+        # Session, grant or task registry.
+        from .c_scheduler import NativeCTaskRef
+        if header.get("v")==2:
+            from .multi_target_wire import V2_BASE as base,valid_reply_wire as validate
+        else:base,validate=BASE,valid_reply_wire
+        o=self.owner;seed=getattr(o,"_kouwen_active_c_seed",None)
+        try:
+            if (self._transfer_stop is not None or self.phase!="accepted" or not self.request_current()
+                    or self.header!=header or not validate(reserved) or reserved["op"]!="reserved"
+                    or reserved["request_id"]!=header["request_id"] or reserved["header_hash"]!=digest(header)
+                    or reserved.get("target_set_hash")!=header.get("target_set_hash")
+                    or self.accepted["route"]!="C" or reserved["frame_hash"]!=self.accepted["frame_hash"]
+                    or type(ref) is not NativeCTaskRef or ref.phase!="scheduled" or self.native_ref!=ref
+                    or (ref.task_id,ref.revision)!=(self.accepted["task_id"],self.accepted["revision"])
+                    or o.current!=ref.native_task_id or o.job is not job or job.done()
+                    or seed is None or seed._owner is not o or seed._native_id!=ref.native_task_id
+                    or seed.binding is not self.binding or not ref.matches(seed.execution,ref.native_task_id)
+                    or getattr(o,"_kouwen_active_c_job",None) is not job
+                    or getattr(o,"_kouwen_c_native",{}).get((ref.profile_ref,ref.task_id))!=ref):
+                return False
+            cancel={k:reserved[k] for k in base};cancel["op"]="cancel"
+            self._transfer_stop=(cancel,ref,job,seed)
+            return True
+        except (ValueError,TypeError,KeyError,AttributeError):return False
+
     def make_effect_decider(self,brain):
         from freefall.decide.structured import StructuredDecider
         if (not self.request_current() or self.accepted is None or self.accepted["route"]!="C"
@@ -112,7 +141,7 @@ class DirectPermit:
     def finish(self,kind):
         if kind=="transferred":
             if (self.phase!="accepted" or not self.request_current() or self.accepted["route"]!="C"
-                    or self.native_ref is None or self.owner.current!=self.native_ref.native_task_id
+                    or self.native_ref is None or self._transfer_stop is None or self.owner.current!=self.native_ref.native_task_id
                     or self.runtime.executing is not None):return False
             self.phase="transferred";self.runtime.executing=self;self.runtime.pending=None
             if self.execution_current():return True
@@ -120,7 +149,7 @@ class DirectPermit:
         self.retire(kind)
         return True
     def retire(self,reason="retired"):
-        self.phase="retired"
+        self.phase="retired";self._transfer_stop=None
         if self.lease is not None:self.lease.cancel()
         if self.runtime.pending is self:self.runtime.pending=None
         if self.runtime.executing is self:self.runtime.executing=None
@@ -226,7 +255,7 @@ class DirectOwnerBootstrap:
                     reserve_once=consume,authority=p.authority,owner_current=owner_current,now_ns=time.monotonic_ns,
                     stop=stop,max_tokens=cap,minimal_context=context,context_allowed=header["context_allowed"],
                     on_route=on_route,on_text=on_text,target_set=targets)
-            return OwnerReservation(p.provider,self.owner,frame,cap,header["context_allowed"],current,p.authority,make,p.finish,p.accept_authority)
+            return OwnerReservation(p.provider,self.owner,frame,cap,header["context_allowed"],current,p.authority,make,p.finish,p.accept_authority,p.bind_transfer)
         except Exception:
             p.retire("not_admitted");return None
     async def accept_c(self,result,claim,barrier):
@@ -240,8 +269,37 @@ class DirectOwnerBootstrap:
     def bind(self):
         lane=FirstOwnerIPC(session=self.owner,generation=self.selection.generation,clock_ref=self.selection.clock_ref,
             now_ns=time.monotonic_ns,channel_current=self.channel_current,prepare=self.prepare,emit=lambda _:None,
-            accept_c=self.accept_c,multi_target=True)
+            accept_c=self.accept_c,multi_target=True,cancel_transferred=self.cancel_transferred)
         return self.owner.bind_first_ipc(lane,native_wire=True)
+    def cancel_transferred(self,value):
+        # Original authenticated pipe may deliver its exact request cancel
+        # just after the transfer and before the Host learns native_task_id.
+        # Match the actual single running permit, immutable revision and
+        # original job/seed. Stop is allowed even if capture/grant became stale.
+        p=self.executing;o=self.owner
+        try:
+            if (p is None or p.phase!="transferred" or p._transfer_stop is None
+                    or o.owner is not True or o.ws is not self.ws):return None
+            expected,ref,job,seed=p._transfer_stop
+            if (value!=expected or p.native_ref!=ref or o.current!=ref.native_task_id
+                    or o.job is not job or job.done() or getattr(o,"_kouwen_active_c_job",None) is not job
+                    or getattr(o,"_kouwen_active_c_seed",None) is not seed
+                    or seed._owner is not o or seed._native_id!=ref.native_task_id
+                    or seed.binding is not p.binding or not ref.matches(seed.execution,ref.native_task_id)
+                    or getattr(o,"_kouwen_c_native",{}).get((ref.profile_ref,ref.task_id))!=ref):
+                return None
+            p.retire("exact transferred request Stop")
+            seed.cancel()  # synchronous parser/gate/last-post veto
+        except Exception:return None
+        async def release():
+            # Recheck at the actual original stop boundary: do not stop
+            # a later revision that reuses the same native task number.
+            if (o.current==ref.native_task_id and o.job is job and not job.done()
+                    and getattr(o,"_kouwen_active_c_seed",None) is seed
+                    and getattr(o,"_kouwen_c_native",{}).get((ref.profile_ref,ref.task_id))==ref):
+                await o.stop_task(ref.native_task_id)
+        return release()
+
     def retire_executing(self,native_id=None):
         p=self.executing
         if p is None or p.native_ref is None:return None

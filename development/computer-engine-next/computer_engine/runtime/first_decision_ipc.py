@@ -323,6 +323,7 @@ class OwnerReservation:
     make_attempt: object = field(repr=False)
     finish: object = field(repr=False)
     accept_authority: object | None = field(default=None,repr=False)
+    bind_transfer: object | None = field(default=None,repr=False)
 
 
 @dataclass(slots=True)
@@ -353,15 +354,18 @@ class FirstOwnerIPC:
     model again. A/D claims leave DSH Session creation to the original Host.
     """
 
-    def __init__(self,*,session,generation,clock_ref,now_ns,channel_current,prepare,emit,accept_c,multi_target=False):
+    def __init__(self,*,session,generation,clock_ref,now_ns,channel_current,prepare,emit,accept_c,multi_target=False,cancel_transferred=None):
         if (type(generation) is not int or generation<0 or type(clock_ref) is not str
                 or not re.fullmatch("[A-Za-z0-9._:-]{1,128}",clock_ref) or
-                type(multi_target) is not bool or not all(callable(f) for f in (now_ns,channel_current,prepare,emit,accept_c))):
+                type(multi_target) is not bool or cancel_transferred is not None and not callable(cancel_transferred)
+                or not all(callable(f) for f in (now_ns,channel_current,prepare,emit,accept_c))):
             raise ValueError("authenticated owner generation required")
         self.session,self.generation,self.clock_ref=session,generation,clock_ref
         self._now,self._channel,self._prepare=now_ns,channel_current,prepare
         self._emit,self._accept_c=emit,accept_c
         self._multi_target=multi_target
+        self._cancel_transferred=cancel_transferred
+        self._transfer_stops=set()
         self._active={}
         self._seen={}
         self._observing=set()
@@ -446,7 +450,15 @@ class FirstOwnerIPC:
         rid=value["request_id"]
         if type(rid) is not str:return None
         e=self._active.get(rid)
-        if (e is None or value["v"]!=e.header["v"] or value["nonce"]!=e.reserved["nonce"]
+        if e is None:
+            # A real C can transfer immediately before its Host claim
+            # arrives. The exact original cancel may follow that transfer.
+            # Ask only the sole existing direct permit; a stale/replayed
+            # or unrelated A/D request cannot touch another execution.
+            if value.get("op")=="cancel" and exact(value,base) and self._stop_transferred(value):
+                return {**value,"op":"retired","local_only":True}
+            return None
+        if (value["v"]!=e.header["v"] or value["nonce"]!=e.reserved["nonce"]
                 or value["header_hash"]!=e.reserved["header_hash"]
                 or value.get("target_set_hash")!=e.header.get("target_set_hash")):
             return None
@@ -669,6 +681,10 @@ class FirstOwnerIPC:
                     if "direct_grant" in e.header:
                         from .direct_c_progress import watch_c
                         if not watch_c(self,e,accepted):return None
+                        if self._cancel_transferred is not None and (
+                                not callable(e.reservation.bind_transfer)
+                                or e.reservation.bind_transfer(e.header,e.reserved,ref,accepted.job) is not True):
+                            return None
                     accepted=True
                 if ("direct_grant" in e.header and native_ref is None or accepted is not True
                         or not self._live(e) or not barrier.pending or not barrier.bound):
@@ -749,6 +765,10 @@ class FirstOwnerIPC:
                 reply=owner_claimed(e.header,e.reserved,e.receipt,claim,native_ref=native_ref)
                 from .direct_c_progress import watch_c
                 if not watch_c(self,e,accepted,claim_reply=reply):return None
+                if self._cancel_transferred is not None and (
+                        not callable(e.reservation.bind_transfer)
+                        or e.reservation.bind_transfer(e.header,e.reserved,ref,accepted.job) is not True):
+                    return None
                 if self._retire(e,transfer=True) is not True:return None
                 return reply
             return owner_claimed(e.header,e.reserved,e.receipt,claim)
@@ -762,14 +782,50 @@ class FirstOwnerIPC:
         self._emit=emit
         return True
 
+    def _stop_transferred(self,value):
+        # The original direct owner callback synchronously vetoes its
+        # exact matching current execution, then returns its actual local
+        # targeted release coroutine. Never delay the unrelated first lane.
+        if self._closed or self._cancel_transferred is None:return False
+        try:
+            if value.get("v")==2:
+                from .multi_target_wire import valid_request_wire as validate
+            else:validate=valid_request_wire
+            if value.get("op")!="cancel" or not validate(value):return False
+            stop=self._cancel_transferred(deepcopy(value))
+            if not inspect.isawaitable(stop):return False
+            async def finish():
+                try:await stop
+                except Exception:pass  # local veto survives unconfirmed release
+            task=asyncio.create_task(finish())
+            self._transfer_stops.add(task);task.add_done_callback(self._transfer_stops.discard)
+            return True
+        except Exception:return False
+
+    def output_failed(self,reply):
+        # Even after provider transfer, losing the actual owner receipt
+        # must not leave its hidden C run executing. Match only this exact
+        # packet's original request nonce/header (and v2 manifest).
+        if type(reply) is not dict:return
+        try:
+            fields=BASE
+            if reply.get("v")==2:
+                from .multi_target_wire import V2_BASE
+                fields=V2_BASE
+            if fields<=set(reply):
+                cancel={k:reply[k] for k in fields};cancel["op"]="cancel"
+                self._stop_transferred(cancel)
+        except Exception:pass
+        e=self._active.get(reply.get("request_id"))
+        if e is not None:self._cancel(e)
+
     def publish_ack(self,reply):
         # Only the original trusted owner output queue, never the UI or
         # a new transport. If the local acknowledgement cannot be queued,
-        # retire this exact still-pending attempt; no automatic resend.
+        # revoke that exact request/transfer; no automatic resend.
         try:self._emit(dict(reply));return True
         except Exception:
-            e=self._active.get(reply.get("request_id"))
-            if e is not None:self._cancel(e)
+            self.output_failed(reply)
             return False
 
     def retire(self):
@@ -780,6 +836,7 @@ class FirstOwnerIPC:
     async def close(self):
         tasks=[e.task for e in self._active.values() if e.task is not None and not e.task.done()]
         tasks.extend(self._observing)
+        tasks.extend(self._transfer_stops)
         self.retire()
         if tasks:await asyncio.gather(*tasks,return_exceptions=True)
         for e in list(self._active.values()):self._retire(e)
