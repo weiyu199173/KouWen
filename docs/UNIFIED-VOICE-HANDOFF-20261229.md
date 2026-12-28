@@ -775,3 +775,9 @@ sample 中时延 p50/p95 单位毫秒，jpegBytes 是字节；只输出计数与
 ### 原 C 转移到原生执行后、Host claim 到达前的 exact Stop 竞态
 
 在实际 installed native factory 软件贯穿复现原问题：首决策真正转移至原 job、Host 尚未收到 claimed，真实用户 Stop local callback accepted，原 job 却3秒未结束。修复保留唯一当前实际转移的 C permit/nonce/header/manifest/selected native ref/job/seed —— 只允许同 exact 用户 Stop 撤该原 task；其他 A/D、错误 nonce/hash、旧 revision、未知普通撤回均不能误停。原 ack queue/发送故障针对 exact transfer 而非范围外其他任务。原联合实际复测错误 nonce/targetset/header不影响job，正确用户Stop在迟到claimed前真正撤原job且邻A仍答、0 click、迟到claim不复活。root Host/installed/IPC/direct78/78，独立完整 prepared204/204+Host86/86，非真实设备。
+
+### 原 GTK 键盘与 Stop 实际入口（软件）
+
+不让原 renderer HTTP mint grant：原 WebKit pet keyboard/#stop 仅投影真实 native slots，原 GTK 同窗口/设备/layout/time press+release 的实际用户手势进入本机一次性 dialog ticket 或 exact task stop。首次键盘提交使用同一范围review与原Owner prepare，`text_only` 明确不启动Capture，成功后局部麦克风veto保留已审核原owner；随后同范围实际开麦不重复review。取消/reload/serial变更撤迟到本地手势，不影响已接任务。原右键菜单备用。
+
+Stop 仅从原 exact native C observed status（不是上下文）、V2 actual selected execution target/confirmed retained ref 和原专业任务所有权获取选择，而不使用 fresh候选request代替实际任务；D unknown可本地精确撤回，未确认的 Stop不宣称远端成功，原官方工作台能力保留。视觉/GTK输入法/真实点击待真机。root actual Host/consent/native slots/installed joint113/113、renderer8/8、JS syntax；原软件fixture只替代实际Gtk dialog呈现与设备/外网，仍核真正当前手势predicate。用户控件不是模型或安全权限替身。

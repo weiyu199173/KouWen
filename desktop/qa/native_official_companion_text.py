@@ -98,6 +98,26 @@ class PreparedNativeFirstBinding:
             raise ValueError("trusted lazy native first binding required")
 
 
+@dataclass(frozen=True,slots=True,eq=False,repr=False)
+class _NativeTextTicket:
+    controller:object
+    application:object
+    profile:object
+    project:object
+    scope:object
+    serial:int
+    life:int
+    source_epoch:int
+
+@dataclass(frozen=True,slots=True,repr=False)
+class NativeFirstStopChoice:
+    application:object
+    route:str
+    task_id:str
+    revision:int
+    label:str
+
+
 class CompanionHost(Host):
     def __init__(self,*args,canonical_workbench=False,appearance_data_root=None,plain_keyboard=False,**kwargs):
         if type(plain_keyboard) is not bool or plain_keyboard and kwargs.get("dsh_text_only") is not True:
@@ -113,6 +133,7 @@ class CompanionHost(Host):
         self._native_first_application=None
         self._native_first_start_activation=None
         self._native_enable_worker=None
+        self._native_text_prompt=None;self._native_text_life=0;self._native_text_epoch=0
         # Only the actual paired launcher knows its official data root.
         # This is four cosmetic values, not a task or permission source.
         self._appearance_data_root=(appearance_data_root if self._canonical_workbench
@@ -280,6 +301,174 @@ class CompanionHost(Host):
                 self._remember_host_metrics(application)
                 self._native_first_start_activation=activation
             return True
+
+    def native_first_user_actions(self):
+        # Only the original local GTK runner receives these closures. No
+        # renderer event, HTTP payload or model output contains the owner.
+        with self.lock:
+            c=self._interaction_consent
+            if self._closing or c is None:return None
+        return dict(begin_text=lambda:self._begin_native_text(c._owner),
+                    cancel_text=lambda ticket:self._cancel_native_text(c._owner,ticket),
+                    submit_text=lambda ticket,text,notify:self._submit_native_text(c._owner,ticket,text,notify),
+                    stop_choices=lambda:self._native_stop_choices(c._owner),
+                    stop_choice=lambda choice:self._native_stop_choice(c._owner,choice))
+
+    def invalidate_native_text_gesture(self):
+        # Actual native view reload/unmap/exit invalidates pending keyboard
+        # preparation locally. No effect on already admitted independent tasks.
+        with self.lock:
+            self._native_text_life+=1;self._native_text_prompt=None
+
+    def _begin_native_text(self,owner):
+        with self.lock:
+            c=self._interaction_consent;app=self._native_first_application
+            if (self._closing or c is None or owner is not c._owner or c.store.app is not self.assistant
+                    or self._native_text_prompt is not None or self._native_enable_worker is not None):return None
+            profile,project,life=self.assistant,self.dsh_project,self._native_text_life
+            with c._lock:serial=c._serial
+        scope=c._scope()
+        if scope is None:return None
+        with self.lock,c._lock:
+            if (self._closing or self._interaction_consent is not c or self.assistant is not profile
+                    or self.dsh_project!=project or self._native_first_application is not app
+                    or self._native_text_life!=life or c._serial!=serial or c._closed or c._durable_unknown
+                    or c._owner_release_unknown is not None or c._busy is not None
+                    or self._native_text_prompt is not None or self._native_enable_worker is not None
+                    or self._native_text_epoch>=2**63-2):return None
+            self._native_text_epoch+=1
+            ticket=_NativeTextTicket(c,app,profile,project,scope,serial,life,self._native_text_epoch)
+            self._native_text_prompt=ticket
+            return ticket
+
+    def _cancel_native_text(self,owner,ticket):
+        with self.lock:
+            c=self._interaction_consent
+            if c is None or owner is not c._owner or self._native_text_prompt is not ticket:return False
+            self._native_text_prompt=None;return True
+
+    def _submit_native_text(self,owner,ticket,text,notify):
+        if (type(ticket) is not _NativeTextTicket or type(text) is not str
+                or not 0<len(text.strip())<=2000 or len(text)>2000 or not callable(notify)):return False
+        with self.lock:
+            c=self._interaction_consent
+            if (self._native_text_prompt is not ticket or c is None or owner is not c._owner
+                    or c is not ticket.controller):return False
+            # Consume the actual local dialog ticket before any asynchronous
+            # preparation. No replay after denial, timeout, error or success.
+            self._native_text_prompt=None
+            if (self._closing or self.assistant is not ticket.profile or self.dsh_project!=ticket.project
+                    or self._native_text_life!=ticket.life or self._native_first_application is not ticket.application
+                    or self._native_enable_worker is not None):return False
+            with c._lock:
+                if c._serial!=ticket.serial or c._closed or c._durable_unknown or c._owner_release_unknown is not None:return False
+            token=self._native_enable_worker=object()
+        def work():
+            accepted=False;new_owner=None
+            try:
+                # Same exact scope owner may already be ready, including
+                # while its microphone is muted. If not, the user explicitly
+                # submitted local text and only prepares the owner (no mic).
+                if c._scope()!=ticket.scope:return
+                if ticket.application is None:
+                    with c._lock:previous_owner=c._owner_authority
+                    if not c.enable(owner,expected_serial=ticket.serial,text_only=True):return
+                    with c._lock:
+                        if c._owner_authority is not previous_owner:new_owner=c._owner_authority
+                with self.lock:
+                    if (self._closing or self._interaction_consent is not c or self.assistant is not ticket.profile
+                            or self.dsh_project!=ticket.project or self._native_text_life!=ticket.life
+                            or self._native_first_application is None
+                            or ticket.application is not None and self._native_first_application is not ticket.application):return
+                    if c._scope()!=ticket.scope:return
+                    accepted=self.native_first_text(owner,text,ticket.source_epoch) is True
+            finally:
+                # A cancelled/unadmitted first text must not leave a new
+                # idle screen owner running behind a lost local gesture.
+                # Existing accepted C/D owners are never withdrawn here.
+                if new_owner is not None and not accepted:c._request_owner_retirement("activation_failed",expected=new_owner)
+                with self.lock:
+                    if self._native_enable_worker is token:self._native_enable_worker=None
+                    live=not self._closing and self._native_text_life==ticket.life
+                if live:
+                    try:notify(accepted)
+                    except Exception:pass
+        try:threading.Thread(target=work,name="kouwen-native-text",daemon=True).start()
+        except RuntimeError:
+            with self.lock:
+                if self._native_enable_worker is token:self._native_enable_worker=None
+            return False
+        return True # native local preparation scheduled; not a model result
+
+    def _native_stop_choices(self,owner):
+        # Actual original C receipt and actual owned independent D tasks,
+        # not a renderer-supplied selection or a model candidate. A and
+        # unclassified first decisions never become Stop targets.
+        from desktop.assistant import delegation
+        from desktop.assistant import official_dsh_observation as obs
+        with self.lock:
+            c=self._interaction_consent;app=self._native_first_application
+            if (self._closing or c is None or owner is not c._owner or app is None
+                    or app._closing or c.store.app is not self.assistant):return ()
+            choices=[]
+            ref=app.native_c_prior()
+            observed=getattr(app,"_c_observed",None)
+            if ref is not None and observed is not None and len(observed)>9 and observed[9] in ("scheduled","running","handoff"):
+                choices.append(NativeFirstStopChoice(app,"C",ref.task_id,ref.revision,"停止电脑操作（当前任务）"))
+            turn=app.ingress._active_turn
+            if turn is not None and turn.accepted and not turn.veto.is_set():
+                permit=turn.ticket.selection.target;b=turn.ticket.binding
+                if getattr(permit,"route",None)=="C" and app.grant_current(turn.ticket):
+                    selected=getattr(permit,"selected_target",None)
+                    if turn.target_tx is None or selected is not None and turn.accepted_alias==selected.alias:
+                        ref=selected if turn.target_tx is not None else b
+                        if not any((x.task_id,x.revision)==(ref.task_id,ref.revision) for x in choices):
+                            choices.append(NativeFirstStopChoice(app,"C",ref.task_id,ref.revision,"停止已确认的电脑任务"))
+            # Retained, already accepted C corrections may wait outside the
+            # active FIFO for original release/new observation. Stop the
+            # selected execution reference, not its fresh request Binding.
+            prior=app.native_c_prior()
+            for kept in app.ingress._kept_c.values():
+                if (not kept.confirmed or prior is None or kept.prior!=prior
+                        or kept.profile is not self.assistant or kept.project!=self.dsh_project
+                        or kept.deadline<=time.monotonic_ns()):continue
+                ref=kept.execution_ref or kept.binding
+                if not any((x.task_id,x.revision)==(ref.task_id,ref.revision) for x in choices):
+                    choices.append(NativeFirstStopChoice(app,"C",ref.task_id,ref.revision,"停止等待核验的改口任务"))
+            if app.dsh is not None:
+                for task in delegation.native_owned_tasks(self.assistant,self.dsh_project,live=True):
+                    try:
+                        scope=app.dsh._scope_for(task)
+                        if (type(scope) is not dict or scope["ownerGeneration"]!=app.generation
+                                or scope["projectRef"]!=self.dsh_project or scope["profileRef"]!=c.store._current()[2]):continue
+                        with delegation._db(self.assistant) as (db,_,__):
+                            actual=obs.observed_metadata(db,scope)
+                        if actual is not None and actual["observation"] is not None and actual["observation"]["status"] in (obs.TERMINAL-{"unknown"}):continue
+                    except Exception:
+                        # Missing/unknown actual local metadata cannot mint
+                        # a different target. Keep other exact choices.
+                        continue
+                    label="".join(ch for ch in task.goal if ch.isprintable()).strip()[:30]
+                    choices.append(NativeFirstStopChoice(app,"D",task.task_id,task.revision,
+                        "停止专业任务："+(label or "本次委托")))
+            return tuple(choices)
+
+    def _native_stop_choice(self,owner,choice):
+        if type(choice) is not NativeFirstStopChoice:return False
+        with self.lock:
+            current=self._native_stop_choices(owner)
+            if not any(x.application is choice.application and
+                   (x.route,x.task_id,x.revision)==(choice.route,choice.task_id,choice.revision) for x in current):return False
+            app=choice.application
+            if choice.route=="D":
+                # D's precise original Session local veto/Stop is independent
+                # of an unclassified or ordinary A first request sharing an
+                # uncommitted candidate revision. Never global Stop.
+                try:
+                    if app.dsh.stop_local(choice.task_id,choice.revision) is not True:return "unconfirmed"
+                except Exception:return "unconfirmed"
+                return "dsh_requested" # local request; remote proof still pending
+            return "computer_requested" if self.native_first_stop(owner,choice.task_id,choice.revision) else "unconfirmed"
 
     def native_first_text(self,owner,text,source_epoch):
         # Original trusted native keyboard gesture only, not an HTTP/renderer
@@ -511,9 +700,21 @@ class CompanionHost(Host):
             state["nativeMicControl"]=True
             state["voice"]=mic.voice()
         first=self._native_first_application
+        projection=None
         if first is not None:
             projection=first.view()
             if projection is not None:state["nativeFirstDecision"]=projection
+        if mic is not None and self._interaction_consent is not None:
+            # Visibility only. The actual GTK button revalidates a private
+            # current target; no task ID or grant minted by this projection.
+            c=self._interaction_consent
+            with c._lock:
+                text_ok=not c._closed and not c._durable_unknown and c._owner_release_unknown is None
+            rows=() if projection is None else projection["records"]
+            stop_ok=any((r.get("route")=="C" and r.get("status") in ("computer_scheduled","computer_running")
+                         or r.get("route")=="D" and r.get("status") in ("dsh_submitted","dsh_queued","dsh_running","dsh_result_unknown"))
+                        for r in rows)
+            state["nativeFirstControls"]={"text":text_ok,"stop":stop_ok}
         return state
 
     def command(self,payload):

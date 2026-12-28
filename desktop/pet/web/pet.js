@@ -226,7 +226,7 @@
   // those controls keep their read-only/presentation contract.
   const split=!!document.querySelector?.('#pet-shortcuts');
   let petView='detail', shortcuts=false, stopVisible=false;
-  let plainRealMode=false, plainVoiceMode=false, plainTerminalReply=false, plainTextView=null, officialTextPreview=null, nativeMicControl=false;
+  let plainRealMode=false, plainVoiceMode=false, plainTerminalReply=false, plainTextView=null, officialTextPreview=null, nativeMicControl=false, nativeFirstControls=null;
   let appearanceReturn='detail';
   const briefModel=split?window.XukongTaskBriefing?.create({ttl:8000,manualAdmission:true}):null;
   let listSignature='', queuedBriefs=0, shownTask=null, observationSequence=0;
@@ -426,6 +426,12 @@
     $('pet-keyboard').setAttribute('aria-disabled',String(plainVoiceMode));
     $('pet-keyboard').setAttribute('aria-label',plainVoiceMode?'键盘输入（本轮仅语音）':'键盘输入');
     $('pet-keyboard').setAttribute('aria-expanded',String(petView==='keyboard'&&!$('panel').hidden));
+    if(nativeFirstControls!==null){
+      $('pet-keyboard').hidden=!shortcuts;
+      $('pet-keyboard').disabled=!nativeFirstControls.text;
+      $('pet-keyboard').setAttribute('aria-disabled',String(!nativeFirstControls.text));
+      $('pet-keyboard').setAttribute('aria-label','原生键盘输入');
+    }
     const micSafety=voiceActive||dockVoice?.canMute===true||['关麦中','关麦待核实'].includes(dockVoice?.chip);
     $('voice').hidden=plainRealMode?!shortcuts&&!micSafety:!shortcuts&&!voiceActive&&!dockVoice;
     const quickbar=$('pet-quickbar');
@@ -911,7 +917,7 @@
     if(split){$('task-history-detail').hidden=true;put('task-history-detail','');paintBriefs();}
   }
   if(split){
-    $('pet-keyboard').onclick=e=>{if(e.isTrusted&&!$('pet-keyboard').disabled){
+    $('pet-keyboard').onclick=e=>{if(nativeFirstControls!==null)return;if(e.isTrusted&&!$('pet-keyboard').disabled){
       if(petView==='keyboard'&&!$('panel').hidden)panel(false,true);
       else showMode('keyboard');
     }};
@@ -1196,6 +1202,14 @@
       // revocation may not yet have been proven. Do not hide its recovery
       // control merely because a paused state has been projected.
       stopVisible=!$('stop').hidden&&(!$('stop').disabled||waiting);
+      if(nativeFirstControls!==null){
+        // The original icon is only a visual projection. Native GTK owns
+        // the actual gesture/selected-task Stop, not this DOM event.
+        stopVisible=nativeFirstControls.stop;
+        $('stop').disabled=!stopVisible;$('stop').hidden=!stopVisible;
+        put('stop-wide','停止任务');put('stop-tight','停止');
+        $('stop').setAttribute('aria-label','原生停止任务');
+      }
       syncShortcuts();
     }
     mockElements();
@@ -1266,6 +1280,10 @@
     if(!s||typeof s!=='object')return false;
     syncOfficialAppearance(s.officialAppearance);
     nativeMicControl=s.nativeMicControl===true;
+    const firstControls=s.nativeFirstControls;
+    nativeFirstControls=(firstControls&&typeof firstControls==='object'&&Object.keys(firstControls).length===2&&
+      typeof firstControls.text==='boolean'&&typeof firstControls.stop==='boolean')?
+      {text:firstControls.text,stop:firstControls.stop}:null;
     if(nativeMicControl){
       $('voice').tabIndex=-1;$('voice').setAttribute('aria-hidden','true');
     }else{
@@ -1837,6 +1855,7 @@
     if(e.isTrusted&&!e.repeat&&['Enter',' ','Spacebar'].includes(e.key))dshStopPress=dshTask;
   });
   function stop(){
+    if(nativeFirstControls!==null)return; // native actual gesture only
     const pressed=dshStopPress;dshStopPress=null;
     if(pressed&&!sameDsh(pressed,dshTask)){
       notice('当前委托已变化，没有停止新的任务。请重新核对。');return;

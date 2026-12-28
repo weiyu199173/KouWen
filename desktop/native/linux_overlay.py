@@ -160,6 +160,39 @@ def validated_linux_layout(message,placement):
     except (ValueError,TypeError,KeyError):return None
 
 
+def validated_native_first_layout(message,placement,*,native_mic):
+    # Same original bounded hit layout. The renderer only proposes the
+    # existing keyboard / Stop geometry; not a task or interaction grant.
+    try:
+        if not isinstance(message,str) or len(message)>2480:return None
+        obj=json.loads(message)
+        if type(obj) is not dict or "nativeKeyboard" not in obj or "nativeStop" not in obj:return None
+        keyboard=obj.pop("nativeKeyboard");stop=obj.pop("nativeStop")
+        if native_mic:
+            pair=validated_native_mic_layout(json.dumps(obj),placement)
+            if pair is None:return None
+            parsed,mic=pair
+        else:
+            parsed=validated_linux_layout(json.dumps(obj),placement);mic=None
+            if parsed is None:return None
+        areas=parsed[0][2];focus=parsed[1]
+        def slot(index,kind):
+            if index==-1:return ()
+            if type(index) is not int or not 0<index<len(areas):return None
+            a=areas[index];l,t,r,b,_=a;w,h=r-l,b-t
+            if kind=="keyboard":
+                if index not in focus or not ((26<=w<=30 and 24<=h<=28) or (47<=w<=51 and 46<=h<=50)):return None
+            elif index in focus or not (22<=w<=140 and 20<=h<=52):return None
+            for i,q in enumerate(areas):
+                if i!=index and min(r,q[2])>max(l,q[0]) and min(b,q[3])>max(t,q[1]):return None
+            return a
+        k=slot(keyboard,"keyboard");z=slot(stop,"stop")
+        # Invalid proposed button slots are not authority; retain the safe
+        # original right-click menu, without inventing hit geometry.
+        return parsed,mic,k or (),z or ()
+    except (ValueError,TypeError):return None
+
+
 def validated_native_mic_layout(message,placement):
     from .native_mic_control import mic_slot
     try:
@@ -268,14 +301,26 @@ NATIVE_MIC_SCRIPT=SCRIPT.replace(_MIC_ENTRY,
 NATIVE_MIC_PLACEHOLDER="#voice{opacity:0!important;pointer-events:none!important}"
 
 
-def scoped_script(origin,*,native_mic=False):
+def _native_first_script(script):
+    entry=_MIC_ENTRY if _MIC_ENTRY in script else "return [{area:[l,t,r,end,radius],focus:['panel','pet-keyboard'].includes(node.id),mic:node.id==='voice'}];"
+    assert script.count(entry)==1
+    script=script.replace(entry,entry.replace("}];",",keyboard:node.id==='pet-keyboard',firstStop:node.id==='stop'}];"))
+    row=_MIC_ROW if _MIC_ROW in script else "orb:q?[q.left,q.top,q.right,q.bottom]:null,nativeMic:entries.findIndex(e=>e.mic)});"
+    assert script.count(row)==1
+    return script.replace(row,row.replace("});",",nativeKeyboard:entries.findIndex(e=>e.keyboard),nativeStop:entries.findIndex(e=>e.firstStop)});"))
+
+NATIVE_FIRST_PLACEHOLDER="#pet-keyboard,#stop{pointer-events:none!important}"
+
+def scoped_script(origin,*,native_mic=False,native_first=False):
     # WebKitGTK's extension-style URL patterns do not reliably match an
     # explicit ephemeral port. Use the real top document's origin (port
     # included) before attaching even an observer or a pointer listener.
     if not local_origin(origin):
         raise ValueError('not the current loopback Host')
+    script=NATIVE_MIC_SCRIPT if native_mic else SCRIPT
+    if native_first:script=_native_first_script(script)
     return ("if(window===window.top && location.origin===" + json.dumps(origin) +
-            " && location.pathname==='/' && !location.search) {\n" + (NATIVE_MIC_SCRIPT if native_mic else SCRIPT) + "\n}")
+            " && location.pathname==='/' && !location.search) {\n" + script + "\n}")
 
 
 def prepare_startup():
@@ -323,6 +368,8 @@ def bind_voice_lifecycle(core, window, view, load_started):
     first_load=True
 
     def mute(*_):
+        invalidate=getattr(core,"invalidate_native_text_gesture",None)
+        if callable(invalidate):invalidate()
         core.mute_voice()  # request only; the original controller reports release
 
     def lost(*_):
@@ -397,6 +444,8 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     mute_voice=bind_voice_lifecycle(core,window,view,Web.LoadEvent.STARTED)
     selected=getattr(core,"native_interaction_actions",None)
     interaction_actions=selected(native_async=True) if callable(selected) else None
+    native_user=getattr(core,"native_first_user_actions",None)
+    first_actions=native_user() if callable(native_user) else None
     mic_state=getattr(core,"native_interaction_mic_view",None)
     native_mic=None;mic_overlay=None;mic_area=None
     if interaction_actions is not None and callable(mic_state) and mic_state() is not None:
@@ -408,14 +457,16 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     if risk_qa is not None:risk_qa.bind(server,window,view,GLib)
     shape=InputShape(disp.get_name());xid=None;drag=None;layout_ready=False;regions=();focus_regions=();failure=[]
     placement=0;expected=None;orb_box=None;desired_center=None;desired_work=work_tuple(work);revealed=False
+    first_key_area=first_stop_area=();first_pending=None
     layout_frames=0;startup_stage='await_layout';last_probe=0.0;probes=0
     def fail(reason):
         if not failure:failure.append(reason)
         window.destroy()
         return False
     def apply_frame(frame):
-        nonlocal placement,expected,layout_ready,regions,focus_regions,mic_area
+        nonlocal placement,expected,layout_ready,regions,focus_regions,mic_area,first_key_area,first_stop_area,first_pending
         if expected==frame:return True
+        first_pending=None
         if expected is not None and (expected.width,expected.height,expected.horizontal,expected.vertical,
                 expected.margin_x,expected.margin_y,expected.rail)==(
                 frame.width,frame.height,frame.horizontal,frame.vertical,frame.margin_x,frame.margin_y,frame.rail):
@@ -424,6 +475,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             if native_mic is not None:native_mic.gesture.invalidate()
             expected=frame;window.move(frame.x,frame.y);return True
         expected=frame;placement+=1;layout_ready=False;regions=focus_regions=()
+        first_key_area=first_stop_area=()
         if native_mic is not None:mic_area=None;native_mic.hide_slot()
         shape.set(xid)  # old translated hit rectangles must never survive a reflow
         # Frame dimensions came from the real allocation, so no fictitious
@@ -436,7 +488,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         ow,oh=box[2]-box[0],box[3]-box[1]
         return allocated_orb_frame(desired_work,desired_center,(ow,oh),allocation)
     def layout(manager,result):
-        nonlocal layout_ready,regions,focus_regions,orb_box,desired_center,desired_work,layout_frames,startup_stage,mic_area
+        nonlocal layout_ready,regions,focus_regions,orb_box,desired_center,desired_work,layout_frames,startup_stage,mic_area,first_key_area,first_stop_area,first_pending
         if not xid or not local_page(view.get_uri(),server.origin):return
         message=result.get_js_value().to_string()
         layout_frames=min(999,layout_frames+1)
@@ -445,7 +497,11 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             # A late old orientation/resize is not authority over the current input shape.
             if not isinstance(raw,dict) or raw.get('placement')!=placement:return
         except (ValueError,TypeError):return
-        if native_mic is not None:
+        key_candidate=stop_candidate=()
+        if first_actions is not None:
+            values=validated_native_first_layout(message,placement,native_mic=native_mic is not None)
+            parsed,mic_candidate,key_candidate,stop_candidate=values if values is not None else (None,None,(),())
+        elif native_mic is not None:
             pair=validated_native_mic_layout(message,placement)
             parsed,mic_candidate=pair if pair is not None else (None,None)
         else:parsed=validated_linux_layout(message,placement);mic_candidate=None
@@ -453,7 +509,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         if parsed is None or abs(a.width-parsed[0][0])>1 or abs(a.height-parsed[0][1])>1:
             startup_stage='invalid_layout' if parsed is None else 'allocation_mismatch'
             if native_mic is not None:mic_area=None;native_mic.hide_slot()
-            regions=focus_regions=();layout_ready=False;shape.set(xid);return
+            regions=focus_regions=();layout_ready=False;first_key_area=first_stop_area=();first_pending=None;shape.set(xid);return
         data,focus,box=parsed;orb_box=box
         if desired_center is None:
             l,t,w,h=desired_work;desired_center=(l+w/2,t+h/2)
@@ -475,6 +531,8 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             if measured is not None and measured!=expected:apply_frame(measured)
         startup_stage='layout_current'
         regions=data[2];focus_regions=tuple(regions[i] for i in focus)
+        if (first_key_area,first_stop_area)!=(key_candidate,stop_candidate):first_pending=None
+        first_key_area,first_stop_area=key_candidate,stop_candidate
         if revealed:shape.set(xid,regions,view.get_scale_factor())
         layout_ready=True
         if native_mic is not None:
@@ -518,7 +576,10 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     if native_mic is not None:
         mgr.add_style_sheet(Web.UserStyleSheet.new(NATIVE_MIC_PLACEHOLDER,Web.UserContentInjectedFrames.TOP_FRAME,
             Web.UserStyleLevel.USER,['http://127.0.0.1/*'],None))
-    mgr.add_script(Web.UserScript.new(scoped_script(server.origin,native_mic=native_mic is not None),Web.UserContentInjectedFrames.TOP_FRAME,
+    if first_actions is not None:
+        mgr.add_style_sheet(Web.UserStyleSheet.new(NATIVE_FIRST_PLACEHOLDER,Web.UserContentInjectedFrames.TOP_FRAME,
+            Web.UserStyleLevel.USER,['http://127.0.0.1/*'],None))
+    mgr.add_script(Web.UserScript.new(scoped_script(server.origin,native_mic=native_mic is not None,native_first=first_actions is not None),Web.UserContentInjectedFrames.TOP_FRAME,
         Web.UserScriptInjectionTime.END,['http://127.0.0.1/*'],None))
     # A mapped transparent utility window must not take the user's keyboard.
     # Mutter/XWayland may also decline implicit focus on a normal click. Use
@@ -526,7 +587,40 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     # never activate on a timer, JS message, mere motion, or global key grab.
     presses=Gtk.GestureMultiPress.new(view);presses.set_button(1)
     presses.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    def actual_first_pointer(gesture,pressed):
+        try:
+            event=gesture.get_last_event(gesture.get_current_sequence())
+            current=Gtk.get_current_event()
+            expected_type=Gdk.EventType.BUTTON_PRESS if pressed else Gdk.EventType.BUTTON_RELEASE
+            target=Gtk.get_event_widget(current) if current is not None else None
+            if (event is None or current is None or event.get_event_type()!=expected_type
+                    or current.get_event_type()!=expected_type or event.send_event!=0 or current.send_event!=0
+                    or event.get_button()!=current.get_button() or event.get_button()!=(True,1)
+                    or not 0<event.get_time()<2**32 or event.get_time()!=current.get_time()
+                    or event.get_window() is None or current.get_window() is not event.get_window()
+                    or event.get_source_device() is None or current.get_source_device() is not event.get_source_device()
+                    or not(target is view or target is not None and target.is_ancestor(view))):return None
+            return event
+        except Exception:return None
+    def cancel_first_press(*_):
+        nonlocal first_pending
+        first_pending=None
+        return False
+    window.connect("focus-out-event",cancel_first_press)
+    presses.connect("stopped",cancel_first_press)
     def on_press(gesture,count,x,y):
+        nonlocal first_pending
+        first_pending=None
+        if first_actions is not None and layout_ready and revealed and count==1 and local_page(view.get_uri(),server.origin):
+            slot=first_key_area if first_key_area and hits(x,y,(first_key_area,)) else ()
+            kind="text"
+            if not slot and first_stop_area and hits(x,y,(first_stop_area,)):slot=first_stop_area;kind="stop"
+            if slot:
+                event=actual_first_pointer(gesture,True)
+                if event is not None:
+                    first_pending=(kind,event.get_source_device(),event.get_window(),event.get_time(),placement,slot,window.get_position())
+                    gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+                return
         # Only a genuine press on the explicit keyboard shortcut or a
         # visible full/compact panel requests focus. A collapsed orb,
         # transparent gaps and passive briefing bubbles never present us.
@@ -536,10 +630,82 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         if ev is not None and ev.get_time():
             window.present_with_time(ev.get_time())
             view.grab_focus()
+    def on_release(gesture,count,x,y):
+        nonlocal first_pending
+        p=first_pending;first_pending=None
+        if (p is None or first_actions is None or not layout_ready or not revealed or count!=1
+                or not local_page(view.get_uri(),server.origin)):return
+        kind,device,gwindow,then,place,slot,pos=p
+        event=actual_first_pointer(gesture,False)
+        actual=first_key_area if kind=="text" else first_stop_area
+        if (event is None or event.get_source_device() is not device or event.get_window() is not gwindow
+                or (event.get_time()-then)%(2**32)>2000 or placement!=place or slot!=actual
+                or tuple(window.get_position())!=tuple(pos) or not hits(x,y,(slot,))):return
+        if kind=="text":open_native_keyboard()
+        else:open_native_stop_menu(event)
     presses.connect('pressed',on_press)
+    presses.connect('released',on_release)
     def show_local_view(js):
         if local_page(view.get_uri(),server.origin):
             view.run_javascript(js,None,None,None)
+    def native_first_notice(message):
+        if not local_page(view.get_uri(),server.origin) or not window.get_mapped():return
+        d=Gtk.MessageDialog(transient_for=window,modal=True,destroy_with_parent=True,
+                            message_type=Gtk.MessageType.INFO,buttons=Gtk.ButtonsType.CLOSE,text=message)
+        try:d.run()
+        finally:d.destroy()
+
+    def open_native_keyboard():
+        # This is reached only from an actual own-window GTK gesture (native
+        # menu now, original keyboard shortcut can reuse this callback).
+        # The original local renderer cannot mint the private text ticket.
+        if first_actions is None or not local_page(view.get_uri(),server.origin):return
+        ticket=first_actions["begin_text"]()
+        if ticket is None:
+            native_first_notice("首决策服务或本次授权尚未就绪；没有发送，也未开启麦克风。")
+            return
+        d=Gtk.Dialog(title="叩问 · 键盘输入",transient_for=window,modal=True,destroy_with_parent=True)
+        d.add_button("取消",Gtk.ResponseType.CANCEL);d.add_button("发送",Gtk.ResponseType.OK)
+        d.set_default_response(Gtk.ResponseType.OK)
+        box=d.get_content_area();box.set_border_width(12)
+        entry=Gtk.Entry();entry.set_max_length(2000);entry.set_activates_default(True)
+        entry.set_placeholder_text("想让我帮你做什么？");entry.set_width_chars(30)
+        box.pack_start(entry,True,True,0);d.show_all();entry.grab_focus()
+        submitted=False
+        try:
+            if d.run()==Gtk.ResponseType.OK:
+                text=entry.get_text()
+                if text.strip() and local_page(view.get_uri(),server.origin):
+                    def notify(accepted):
+                        if not accepted:
+                            def show():
+                                native_first_notice("本次文字未被接纳；请核对当前服务或授权。")
+                                return False
+                            GLib.idle_add(show)
+                    submitted=first_actions["submit_text"](ticket,text,notify) is True
+        finally:
+            entry.set_text("");d.destroy()
+            if not submitted:first_actions["cancel_text"](ticket)
+
+    def do_native_stop(choice):
+        if not local_page(view.get_uri(),server.origin):return
+        result=first_actions["stop_choice"](choice)
+        if result=="dsh_requested":
+            native_first_notice("已请求阻断这条专业任务；原工作台是否停止仍以实际执行回执为准。")
+        elif result!="computer_requested":
+            native_first_notice("未确认这条任务的停止请求；没有替你停止其他任务。")
+    def open_native_stop_menu(event):
+        if first_actions is None or not local_page(view.get_uri(),server.origin):return
+        choices=first_actions["stop_choices"]()
+        if not choices:
+            native_first_notice("当前没有可核验的电脑或专业任务停止目标。")
+        elif len(choices)==1:do_native_stop(choices[0])
+        else:
+            menu=Gtk.Menu()
+            for choice in choices:
+                item=Gtk.MenuItem(label=choice.label)
+                item.connect("activate",lambda *_,c=choice:do_native_stop(c));menu.append(item)
+            menu.show_all();menu.attach_to_widget(window,None);menu.popup_at_pointer(event)
     def context_menu(_view,_menu,event,_hit,qa_menu=False):
         menu=Gtk.Menu()
         for title,js in [('任务','window.XukongPet?.openTasks?.()'),
@@ -552,6 +718,12 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             item=Gtk.MenuItem(label=title);item.set_sensitive(enabled)
             item.connect('activate',lambda *_:risk_qa.present(server,window,view));menu.append(item)
         menu.append(Gtk.SeparatorMenuItem())
+        if first_actions is not None and qa_menu:
+            item=Gtk.MenuItem(label="键盘输入")
+            item.connect("activate",lambda *_:open_native_keyboard());menu.append(item)
+            for choice in first_actions["stop_choices"]():
+                item=Gtk.MenuItem(label=choice.label)
+                item.connect("activate",lambda *_,c=choice:do_native_stop(c));menu.append(item)
         if interaction_actions is not None and qa_menu:
             # Real native-right-click fallback while the mic icon's private
             # activation seam is being integrated. No WebKit/JS context

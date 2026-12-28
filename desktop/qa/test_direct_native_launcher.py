@@ -101,6 +101,11 @@ class InstalledLaunch(unittest.TestCase):
         self.consent=self.h._interaction_consent
         self.enterContext(patch("desktop.assistant.persistent_interaction_consent.present_native_interaction_scope",
             side_effect=lambda scope:self.reviews.append(scope) or True))
+        # Actual native gesture worker schedules the real GTK dialog on its
+        # presentation thread. Only the dialog is replaced in this headless
+        # software fixture, and its exact current-gesture predicate is kept.
+        self.enterContext(patch("desktop.assistant.persistent_interaction_consent._present_current_native_review",
+            side_effect=lambda scope,current:current() and (self.reviews.append(scope) or True)))
         self.enterContext(patch.object(self.consent,"_start",return_value=True)) # no real Capture
         self.eventually(lambda:self.factory.selected() is not None)
     def test_start_after_review_mute_resume_same_owner_and_revoke_releases(self):
@@ -251,6 +256,67 @@ class InstalledLaunch(unittest.TestCase):
         self.launches[0].brain.returncode=1
         self.assertFalse(a.authority_current());self.assertFalse(a.local_current())
         self.eventually(lambda:self.launches[0].stopped)
+
+    def test_actual_native_keyboard_first_owner_prepares_without_capture_then_reuses_scope(self):
+        actions=self.h.native_first_user_actions()
+        ticket=actions["begin_text"]();self.assertIsNotNone(ticket);out=[]
+        self.assertTrue(actions["submit_text"](ticket,"synthetic native keyboard final",out.append))
+        self.assertFalse(actions["submit_text"](ticket,"replay",out.append))
+        self.eventually(lambda:out==[True])
+        self.assertEqual(len(self.reviews),1);self.assertEqual(len(self.launches),1)
+        self.assertEqual(self.consent._start.call_count,0)
+        self.assertFalse(self.consent.status()["activationLive"])
+        self.assertTrue(self.consent.status()["authorized"])
+        self.assertTrue(self.h._native_first_application.ingress._turns)
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        self.assertEqual(self.consent._start.call_count,1)
+        self.assertEqual(len(self.reviews),1);self.assertEqual(len(self.launches),1)
+
+    def test_original_native_text_gesture_cancel_or_reload_never_prepares_owner(self):
+        actions=self.h.native_first_user_actions()
+        a=actions["begin_text"]();self.assertIsNotNone(a)
+        self.assertTrue(actions["cancel_text"](a))
+        self.assertFalse(actions["submit_text"](a,"cancelled",lambda _:None))
+        b=actions["begin_text"]();self.assertIsNotNone(b)
+        self.h.invalidate_native_text_gesture()
+        self.assertFalse(actions["submit_text"](b,"stale after reload",lambda _:None))
+        self.assertEqual(self.launches,[]);self.assertEqual(self.reviews,[])
+
+    def test_original_native_stop_choice_revalidates_c_identity_and_skips_generic_a(self):
+        from desktop.qa.native_official_companion_text import NativeFirstStopChoice
+        from computer_engine.runtime.c_scheduler import NativeCTaskRef
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        app=self.h._native_first_application
+        ref=NativeCTaskRef("synthetic-profile","synthetic-c",None,4,app.generation,1,"a"*32,"scheduled")
+        actions=self.h.native_first_user_actions()
+        with patch.object(app,"native_c_prior",return_value=ref),patch.object(app,"stop_task",return_value=True) as stop:
+            app._c_observed=(None,)*9+("scheduled",None,"")
+            choices=actions["stop_choices"]();self.assertEqual(len(choices),1)
+            choice=choices[0];self.assertEqual((choice.route,choice.task_id,choice.revision),("C",ref.task_id,ref.revision))
+            self.assertFalse(actions["stop_choice"](NativeFirstStopChoice(app,"C",ref.task_id,ref.revision+1,"stale")))
+            self.assertEqual(actions["stop_choice"](choice),"computer_requested")
+            stop.assert_called_once_with(ref.task_id,ref.revision)
+            app._c_observed=(None,)*9+("verified",None,"");self.assertFalse(actions["stop_choice"](choice))
+            stop.assert_called_once()
+
+    def test_native_professional_stop_selects_exact_real_row_not_other_or_a(self):
+        from desktop.assistant import delegation,official_dsh_observation as obs
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        app=self.h._native_first_application;actions=self.h.native_first_user_actions()
+        tasks=(SimpleNamespace(task_id="synthetic-d1",revision=1,goal="第一个委托"),
+               SimpleNamespace(task_id="synthetic-d2",revision=2,goal="第二个委托"))
+        def metadata(task):
+            return {"ownerGeneration":app.generation,"profileRef":self.consent.store._current()[2],
+                    "projectRef":self.h.dsh_project}
+        with patch.object(delegation,"native_owned_tasks",return_value=tasks),patch.object(app.dsh,"_scope_for",side_effect=metadata), \
+             patch.object(obs,"observed_metadata",return_value={"observation":{"status":"running"}}), \
+             patch.object(app.dsh,"stop_local",return_value=False) as dstop,patch.object(app,"stop_task") as generic:
+            choices=actions["stop_choices"]()
+            self.assertEqual({x.route for x in choices},{"D"})
+            self.assertEqual(len(choices),2)
+            second=next(x for x in choices if x.task_id=="synthetic-d2")
+            self.assertEqual(actions["stop_choice"](second),"unconfirmed")
+            dstop.assert_called_once_with("synthetic-d2",2);generic.assert_not_called()
 
     def test_denied_review_never_launches(self):
         with patch("desktop.assistant.persistent_interaction_consent.present_native_interaction_scope",return_value=False):

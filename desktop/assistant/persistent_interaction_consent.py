@@ -491,9 +491,10 @@ class NativeInteractionConsent:
         if retire is not None:self._yes(self._retire,retire)
         return valid
 
-    def enable(self,owner,*,expected_serial=None):
+    def enable(self,owner,*,expected_serial=None,text_only=False):
         with self._lock:
             if (owner is not self._owner or self._closed or self._busy is not None
+                    or type(text_only) is not bool or text_only and (self._prepare is None or self._revoke_owner is None)
                     or expected_serial is not None and expected_serial!=self._serial
                     or self._durable_unknown or self._active is not None and self._active.local_current()):return False
             old=self._active;serial=self._serial;busy=self._busy=object()
@@ -554,6 +555,14 @@ class NativeInteractionConsent:
                         elif (self._owner_authority.scope!=a.scope or self._owner_authority.revision!=a.revision):return False
                     a.preparing=False
             if not a.authority_current():return False
+            if text_only:
+                # Trusted native keyboard preparation uses the same reviewed
+                # owner/OS scope, but MUST NOT open any microphone. The old
+                # durable owner survives this deliberate local microphone
+                # veto just as it does during an ordinary later mute.
+                started=True
+                success=self.mute(owner)
+                return success
             started=self._yes(self._start,a)
             if not started:return False
             success=a.local_current()
