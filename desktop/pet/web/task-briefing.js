@@ -103,8 +103,23 @@
        p.status!=='requested_not_authorized'||!['observe','operate'].includes(p.need))return null;
     return {need:p.need};
   }
+  const visualReceipts=Object.freeze({
+    submitted_unverified:'操作已提交，结果还需核对。',
+    unknown:'操作或清退结果不确定，请先核对，不要重复操作。',
+    not_sent:'这一步没有执行。',
+    user_verified:'你已核对本轮目标。'
+  });
+  function visualReceiptFact(s){
+    const t=s?.dshTask,p=s?.dshPreview;
+    if(!s||s.replyRefreshPending===true||s.dshTextOnly===true||s.receiptCurrent!==false||
+       s.taskId!==null||!t||t.paused!==false||!isId(t.taskId,ID32)||!isRevision(t.revision)||
+       !p||p.taskId!==t.taskId||p.revision!==t.revision||p.status!=='scoped'||!known(visualReceipts,p.actionReceipt))return null;
+    return {...make('dsh',t.taskId,t.revision,'visual-'+p.actionReceipt,'本机操作',
+      [visualReceipts[p.actionReceipt],true]),plainText:true,visualOutcome:true};
+  }
   function project(s) {
     if(!s||typeof s!=='object'||s.replyRefreshPending===true)return null;
+    const visual=visualReceiptFact(s);if(visual)return visual;
     // A local phase (including ordinary help/chat "done") cannot complete a
     // DSH delegation. Only the task's own validated public projection counts.
     const t=s.dshTask, p=s.dshPreview;
@@ -440,6 +455,7 @@
       ['waiting','failed','text'].includes(s.dshNaturalTurn.resultKind)));
   }
   function plainCompleted(s){
+    if(rootReplyFact(s))return true;
     const f=textFact(s);
     if(!plainRealText(s)||f?.status!=='reply')return false;
     if(!plainOfficialVoice(s))return true;
@@ -452,7 +468,7 @@
     const actual=textFact(s),prefix='DSH 文字建议 · ';
     if(!plainContentText(s)||!actual?.events||!f?.events||actual.status!=='reply'||
        f.taskId!==actual.taskId||f.revision!==actual.revision||f.turn!==actual.turn||f.status!=='reply'||
-       typeof s.detail!=='string'||s.detail.length>16384||
+       typeof s.detail!=='string'||(s.officialOrdinaryInput==null&&s.detail.length>16384)||
        realDirectVoice(s)&&naturalTextFact(s,f)?.resultKind!=='text')return '';
     const restart='本机 DSH 对话进程已重启，未接续之前的对话。\n';
     const body=s.detail.startsWith(restart)?s.detail.slice(restart.length):s.detail;
@@ -463,13 +479,68 @@
     return raw.trim();
   }
   function plainRealResultPreview(s,f=textFact(s)){
-    const raw=plainRealReplyText(s,f);
-    if(!safeNaturalNoticeText(raw))return '';
+    return boundedReplyPreview(plainRealReplyText(s,f),ordinaryPresentation(s));
+  }
+  function ordinaryPresentation(s){
+    const o=s?.officialOrdinaryInput;
+    return plainRealText(s)&&o&&Object.keys(o).length===3&&
+      ['available','connected','voiceAvailable'].every(k=>typeof o[k]==='boolean');
+  }
+  function officialTaskNavigationFact(s,f=textFact(s)){
+    const n=s?.officialTaskNavigation,actual=textFact(s);
+    // UI-only observation: no official Session id, URL, path or authority.
+    // Only the actual ordinary terminal receipt is an admissible title.
+    if(!ordinaryPresentation(s)||s.replyRefreshPending===true||!actual||!f||
+       actual.status!=='reply'||f.status!=='reply'||actual.taskId!==f.taskId||actual.revision!==f.revision||actual.turn!==f.turn||
+       !n||typeof n!=='object'||Object.keys(n).length!==5||
+       n.taskId!==f.taskId||n.revision!==f.revision||n.turn!==f.turn||typeof n.available!=='boolean'||
+       typeof n.title!=='string'||n.title.trim()!==n.title||Array.from(n.title).length>160||
+       /[\r\n\t]/u.test(n.title)||!safeNaturalNoticeText(n.title))return null;
+    return Object.freeze({taskId:n.taskId,revision:n.revision,turn:n.turn,title:n.title,available:n.available});
+  }
+  function officialTaskNavigationList(s,current=officialTaskNavigationFact(s)){
+    const list=s?.officialTaskNavigationList;
+    const output=current?[current]:[];
+    if(!ordinaryPresentation(s)||!Array.isArray(list)||list.length>32)return output;
+    for(const n of list){
+      if(!n||Object.keys(n).length!==5||!isId(n.taskId,ID32)||!isRevision(n.revision)||!isRevision(n.turn)||
+         typeof n.available!=='boolean'||typeof n.title!=='string'||n.title.trim()!==n.title||Array.from(n.title).length>160||
+         /[\r\n\t]/u.test(n.title)||!safeNaturalNoticeText(n.title))continue;
+      if(!output.some(x=>x.taskId===n.taskId&&x.revision===n.revision&&x.turn===n.turn))output.push(n);
+    }
+    return output;
+  }
+  function boundedReplyPreview(raw,readable=false){
+    if(!safeNaturalNoticeText(raw)){
+      // A later reference or other private/unsafe suffix must not hide an
+      // earlier complete safe literal answer. Never display a partial URL,
+      // credential or arbitrary later fragment selected out of context.
+      const boundaries=readable?[...raw.matchAll(/[。！？\r\n]|[.!?](?=\s|$)/gu)].map(m=>m.index+1):
+        [raw.search(/[。！？\r\n]|[.!?](?=\s|$)/u)+1];
+      let prefix='';
+      for(const end of boundaries){
+        if(end<=0||!safeNaturalNoticeText(raw.slice(0,end)))break;
+        prefix=raw.slice(0,end);
+        if(!readable||Array.from(prefix).length>=240)break;
+      }
+      if(!prefix)return '';
+      raw=prefix;
+    }
     // Literal, bounded current-window text only. Remove superficial bold
     // markup so this is a conversational bubble, not a rendered document.
-    const body=raw.replace(/\*\*([^*\r\n]{1,120})\*\*/gu,'$1').replace(/\s+/gu,' ').trim();
-    const chars=Array.from(body);
-    return chars.slice(0,64).join('')+(chars.length>64?'…':'');
+    const literal=raw.replace(/\*\*([^*\r\n]{1,120})\*\*/gu,'$1');
+    const body=(readable?literal.replace(/\r\n?/gu,'\n').replace(/[^\S\n]+/gu,' ')
+      .replace(/ *\n */gu,'\n').replace(/\n{3,}/gu,'\n\n'):literal.replace(/\s+/gu,' ')).trim();
+    const chars=Array.from(body),limit=readable?240:64;
+    return chars.slice(0,limit).join('')+(chars.length>limit?'…':'');
+  }
+  // One user-facing preparation milestone, only from the actual accepted
+  // native text-turn sequence. Starting a model step does NOT establish
+  // provider delivery or any external action.
+  function plainPreparation(f){
+    const e=f?.events;
+    return f?.status==='waiting'&&Array.isArray(e)&&
+      ['accepted','handoff','sdk_received','model_step'].every((stage,i)=>e[i]?.stage===stage)?e[3]:null;
   }
   function plainRealFacts(s,f){
     if(!plainContentText(s))return [];
@@ -481,21 +552,52 @@
       const n=naturalTextFact(s,f);
       if(!n||f.status==='reply'&&n.resultKind!=='text')return [];
     }
-    // One genuine accepted task hint, then only a genuinely observed
-    // terminal text result. Preserve the earlier actual lifetime if it
-    // was already displayed; do not replay six technical milestones.
+    // Only the latest observed human milestone: don't replay earlier
+    // stages on the first poll or expose pipeline/SDK diagnostic events.
+    const preparing=plainPreparation(f);
     const labels={
-      waiting:['text-wait','正在处理',['正在处理你的问题…',false]],
+      waiting:preparing?['text-preparing','正在准备答复',['正在准备答复…',false]]:
+        ['text-wait','正在处理',['正在处理你的问题…',false]],
       reply:['text-reply','答复已完成',['答复已完成。',true]],
       failed:['text-failed','未取得答复',['这次没有取得完整答复，可能已发送。',true]]
     };
     const [status,title,description]=labels[f.status];
-    const event=f.status==='waiting'?f.events[0]:f.events.at(-1);
+    const event=f.status==='waiting'?(preparing||f.events[0]):f.events.at(-1);
+    if(ordinaryPresentation(s)&&f.status==='reply'){
+      const nav=officialTaskNavigationFact(s,f);
+      return [{...make('dsh',f.taskId,f.revision,status,title,[nav?nav.title+' · 已完成':'DSH 已完成',true]),
+        turn:f.turn,eventSeq:event.sequence,plainText:true,ordinaryDshCompletion:true,...(nav?{navigationTitle:nav.title}:{})}];
+    }
     return [{...make('dsh',f.taskId,f.revision,status,title,description),
       turn:f.turn,eventSeq:event.sequence,plainText:true}];
   }
 
+  function rootWorkFact(s){
+    const w=s?.independentRootWork;
+    if(s?.independentRoot!==true||!w||Object.keys(w).length!==5||!isId(w.taskId,ID32)||!isRevision(w.revision)||
+       !['web','visual'].includes(w.kind)||!['running','completed','empty','not_admitted','unknown','needs_user_verification','withdrawn'].includes(w.status)||
+       typeof w.stage!=='string'||typeof s.detail!=='string'||s.taskId!==null||s.receiptCurrent!==false||
+       w.status==='running'&&s.phase!=='thinking'||w.status!=='running'&&!['done','error','stopping'].includes(s.phase))return null;
+    const body=boundedReplyPreview(s.detail,ordinaryPresentation(s)&&w.status!=='running');
+    if(!body)return null;
+    return {...make('root-work',w.taskId,w.revision,w.status==='running'?'root-work-'+w.stage:'root-work-'+w.status,'',[body,w.status!=='running']),plainText:true};
+  }
+  function rootReplyFact(s){
+    const r=s?.independentRootReply;
+    if(s?.independentRoot!==true||!r||Object.keys(r).length!==2||!isId(r.id,ID24)||
+       !['reply','clarify','blocked'].includes(r.status)||s.phase!==(r.status==='blocked'?'error':'done')||s.taskId!==null||
+       s.receiptCurrent!==false||typeof s.detail!=='string'||
+       s.replySource!==(r.status==='reply'?'local_chat':r.status==='blocked'?'local_validation_rejection':'local_clarification'))return null;
+    const body=boundedReplyPreview(s.detail,ordinaryPresentation(s));
+    if(!body)return null;
+    // Conversation request ID is display grouping only; this kind never
+    // opens task details or sends stop/navigate/execute commands.
+    return {...make('conversation',r.id,null,'root-'+r.status,'',[body,true]),plainText:true};
+  }
   function projectFacts(snapshot){
+    const visual=visualReceiptFact(snapshot);if(visual)return [visual];
+    const direct=rootReplyFact(snapshot);if(direct)return [direct];
+    const own=rootWorkFact(snapshot);if(own)return [own];
     if(snapshot&&Object.hasOwn(snapshot,'dshNaturalTurn')&&!declaredNaturalSource(snapshot)){
       // A contradictory natural marker is not a legacy generic text turn.
       const actual=project(snapshot);
@@ -580,8 +682,10 @@
       // eight-second budget remains the same; 1/2/3+ waiting cards produce
       // 2/3/4x pace, respectively. Fixed cards never enter this clock.
       const backlog=waiting().length;
-      if(!held&&shown.length===3&&backlog>0&&out.size)
-        out.set(out.keys().next().value,1+Math.min(3,backlog));
+      if(!held&&shown.length===3&&backlog>0&&out.size){
+        const oldest=out.keys().next().value;
+        out.set(oldest,1+Math.min(records.get(oldest).ordinaryReadable?1:3,backlog));
+      }
       return out;
     }
     function advance(now){
@@ -619,7 +723,8 @@
       advance(now);
       highest=meta.sequence;
       if(scope!==meta.scope){clear();scope=meta.scope;}
-      const facts=projectFacts(snapshot), fact=facts.at(-1);
+      const facts=projectFacts(snapshot).map(f=>ordinaryPresentation(snapshot)&&f.plainText===true?
+        {...f,ordinaryReadable:true}:f), fact=facts.at(-1);
       if(!fact){currentKey=currentGroup=null;fill();return true;}
       const lane=laneOf(fact);
       // Do not let a previously superseded task or lower revision reappear
@@ -651,7 +756,33 @@
         if(!order){order=++ordinal;taskOrdinals.set(identityOf(fact),order);}
         for(const item of facts){
           const key=keyOf(item);
-          if(!records.has(key))records.set(key,{...item,key,ordinal:order,closed:false,left:ttl});
+          if(!records.has(key)){
+            const duration=item.ordinaryReadable?Math.max(ttl,14000):ttl;
+            records.set(key,{...item,key,ordinal:order,closed:false,left:duration,duration});
+          }else if(item.ordinaryDshCompletion&&item.navigationTitle){
+            // A metadata read may settle after the actual reply. Keep the
+            // exact fixed article and any dismissal, updating only this
+            // previously observed current turn's actual safe Session title.
+            const prior=records.get(key);
+            if(prior.ordinaryDshCompletion){
+              prior.navigationTitle=item.navigationTitle;prior.summary=item.summary;
+            }
+          }
+        }
+        if(fact.ordinaryReadable&&!fact.fixed){
+          // Ordinary current progress is a single observation of this
+          // exact turn, not a queue of stale milestones. Other tasks and
+          // all fixed results stay untouched.
+          for(const r of records.values())if(r.ordinaryReadable&&!r.fixed&&groupOf(r)===group&&r.eventSeq<fact.eventSeq)
+            r.closed=true;
+        }
+        if(fact.plainText===true&&fact.fixed&&['text-reply','text-failed'].includes(fact.status)){
+          // The same exact ordinary turn has really settled. Its own
+          // superseded provisional cards no longer occupy the geometric
+          // track or present "received" instead of the result. Do not
+          // evict another task's notices or a fixed result.
+          for(const r of records.values())if(r.plainText===true&&!r.fixed&&groupOf(r)===group&&r.eventSeq<fact.eventSeq)
+            r.closed=true;
         }
         fill();return true;
       }
@@ -659,11 +790,14 @@
       // A terminal local receipt and an exact paused DSH revision cannot
       // become active merely because a stale sampled state arrives late.
       if(r&&(r.kind==='local'&&Object.hasOwn(finalLocal,r.status)&&Object.hasOwn(activeLocal,fact.status)||
-             r.kind==='dsh'&&(['paused','revoked'].includes(r.status)&&fact.status!==r.status))){
+             r.kind==='dsh'&&(['paused','revoked'].includes(r.status)&&fact.status!==r.status||
+               r.visualOutcome===true&&(!fact.visualOutcome&&!['paused','revoked'].includes(fact.status)||
+                 fact.visualOutcome===true&&r.status!==fact.status)))){
         currentKey=currentGroup=null;fill();return true;
       }
       if(!r){
-        r={...fact,key:k,ordinal:++ordinal,closed:false,left:ttl};
+        const duration=fact.ordinaryReadable?Math.max(ttl,14000):ttl;
+        r={...fact,key:k,ordinal:++ordinal,closed:false,left:duration,duration};
         records.set(k,r);
       }else if((fact.turn??0)<(r.turn??0)&&fact.turn!==undefined){
         currentKey=null;fill();return true; // delayed older turn on same revision
@@ -700,7 +834,7 @@
     function card(r,rates){
       if(!r)return null;
       const current=isCurrent(r);
-      const historical=current||r.eventSeq!==undefined||
+      const historical=current||(r.kind==='conversation'||r.kind==='root-work'&&r.fixed)||r.eventSeq!==undefined||r.visualOutcome===true||
         (r.kind==='local'&&Object.hasOwn(finalLocal,r.status)||
          r.kind==='dsh'&&['text-reply','text-failed','previewed','expired','cancelled','unavailable','paused','revoked'].includes(r.status));
       // These are observations within this page, not task ledger rows.
@@ -711,13 +845,16 @@
         ...(r.turn!==undefined?{turn:r.turn}:{}),
         ...(r.eventSeq!==undefined?{eventSeq:r.eventSeq}:{}),
         ...(r.plainText===true?{plainText:true}:{}),
+        ...(r.ordinaryReadable===true?{ordinaryReadable:true}:{}),
+        ...(r.ordinaryDshCompletion===true?{ordinaryDshCompletion:true,...(r.navigationTitle?{navigationTitle:r.navigationTitle}:{})}:{}),
+        ...(r.visualOutcome===true?{visualOutcome:true}:{}),
         ...(r.team===true?{team:true,teamSource:r.teamSource,...(r.childId?{childId:r.childId}:r.teamTaskId?
           {teamTaskId:r.teamTaskId,teamTaskRevision:r.teamTaskRevision}:{})}:{}),
         remainingMs:r.fixed?null:Math.max(0,r.left),
-        progress:r.fixed?0:Math.max(0,Math.min(1,1-r.left/ttl)),
+        progress:r.fixed?0:Math.max(0,Math.min(1,1-r.left/(r.duration||ttl))),
         rate:rates.get(r.key)||0,
         status:historical?r.status:'stale',title:historical||r.turn===undefined?r.title:'DSH 状态待核对',
-        summary:historical?(current?(r.eventSeq!==undefined&&r.key!==currentKey?'先前阶段：'+r.summary:r.summary):'曾观察：'+r.summary):'该任务已不在本页当前状态中；需重新核对，旧授权不再作为依据。',
+        summary:r.kind==='root-work'&&['root-work-select_window','root-work-desktop_policy'].includes(r.status)&&!current?'旧选窗提示已结束':r.kind==='conversation'||r.kind==='root-work'||r.ordinaryDshCompletion===true?r.summary:historical?(current?(r.eventSeq!==undefined&&r.key!==currentKey?'先前阶段：'+r.summary:r.summary):'曾观察：'+r.summary):'该任务已不在本页当前状态中；需重新核对，旧授权不再作为依据。',
         fixed:r.fixed,current
       });
     }
@@ -860,7 +997,7 @@
     }
     return lines.join('\n');
   }
-  const api=Object.freeze({create,textFact,plainRealText,plainOfficialVoice,plainContentText,plainCompleted,plainRealReplyText,plainRealResultPreview,naturalTextFact,naturalResultPreview,safeNaturalNoticeText,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
+  const api=Object.freeze({create,textFact,plainRealText,plainOfficialVoice,plainContentText,plainCompleted,plainRealReplyText,plainRealResultPreview,officialTaskNavigationFact,officialTaskNavigationList,rootReplyFact,rootWorkFact,plainPreparation,naturalTextFact,naturalResultPreview,safeNaturalNoticeText,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.XukongTaskBriefing=api;
 })(globalThis);

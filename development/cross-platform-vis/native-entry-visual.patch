@@ -1,0 +1,46 @@
+--- a/desktop/pet/web/index.html
++++ b/desktop/pet/web/index.html
+@@ -9,14 +9,13 @@
+ <script defer src="task-review.js"></script>
+ <script defer src="task-briefing.js"></script>
+ <script defer src="pet.js"></script>
+-<script defer src="black-hole.js"></script>
++<script defer src="horizon.js"></script>
+ <link rel="stylesheet" href="pearl-components.css">
+ <link rel="stylesheet" href="pet-interaction.css">
+ <link rel="stylesheet" href="window-glass.css">
+-<script defer src="layered-orb.js"></script>
+ <script defer src="bridge.js"></script>
+ </head>
+-<body data-phase="idle">
++<body data-phase="idle" data-renderer="horizon">
+ <svg class="definitions" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+ <defs>
+  <linearGradient id="dust" x1="0" x2="1" y1=".85" y2=".15" gradientUnits="objectBoundingBox"><stop stop-color="#aa4b83"/><stop offset=".24" stop-color="#f99e61"/><stop offset=".48" stop-color="#ffe6a0"/><stop offset=".7" stop-color="#ffa249"/><stop offset="1" stop-color="#774475"/></linearGradient>
+@@ -39,7 +38,7 @@
+ </svg>
+ <main id="dock" aria-label="虚空叩问桌面助手">
+ <section id="task-briefs" hidden aria-label="任务简报" role="region"></section>
+-<section id="voice-card" class="pet-mini-glass" hidden role="status"><p id="voice-card-text"></p></section>
++<section id="voice-card" class="pet-mini-glass" hidden role="status"><p id="voice-card-text"></p><button id="computer-error-dismiss" type="button" hidden aria-label="关闭电脑模式错误提示" title="关闭提示">×</button></section>
+ <section id="panel" data-pet-view="detail" hidden aria-labelledby="pet-name">
+  <div id="panel-scroll">
+  <header><div><span class="eyebrow"><i></i> 桌面助手</span><h1 id="pet-name">虚空叩问</h1></div><div class="glass-header-actions"><button id="appearance-open" class="gold-edge" type="button" hidden aria-controls="appearance-settings" aria-expanded="false"><svg class="pearl-glyph" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M7.2 2.9h3.6l.3 1.9 1.2.7 1.7-.7 1.8 3.1L14.4 9l-.1 1.4 1.5 1.2-1.8 3.1-1.8-.6-1.2.7-.3 1.8H7.2l-.3-1.9-1.2-.7-1.7.7-1.8-3.1 1.4-1.2V9L2.2 7.9 4 4.8l1.7.6L7 4.7z"/><circle cx="9" cy="9.8" r="2.2"/></svg><span>设置</span></button><button type="button" id="close-panel" class="square" aria-label="收起对话"><svg class="pearl-glyph" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="m5.2 5.2 7.6 7.6m0-7.6-7.6 7.6"/></svg></button></div></header>
+@@ -196,7 +195,7 @@
+    <button id="snooze-reminder" type="button" hidden aria-label="稍后 5 分钟" aria-describedby="reminder-snooze-status">
+      <span class="reminder-wide-label">稍后 5 分钟</span><span id="snooze-reminder-short" class="reminder-short-label" aria-hidden="true">+5 分</span>
+    </button>
+-   <button id="dismiss" type="button" aria-label="关闭提醒">×</button>
++   <button id="dismiss" type="button" aria-label="关闭提醒" aria-describedby="reminder-snooze-status">×</button>
+  </div>
+ </aside>
+ <div class="dockline"><div id="pet-shortcuts" aria-label="桌宠快捷控制"><div id="pet-quickbar" data-open="false">
+@@ -208,7 +207,7 @@
+  <canvas id="blackhole-canvas" aria-hidden="true" hidden></canvas>
+  <canvas id="reference-canvas" width="380" height="300" aria-hidden="true" hidden></canvas>
+  <img id="reference-animation" alt="" aria-hidden="true" hidden>
+- <svg class="orb-fallback" aria-hidden="true" viewBox="0 0 128 112"><use href="#blackhole"/></svg><span id="small-label" aria-hidden="true">虚空叩问</span></button></div>
++ <svg class="orb-fallback" aria-hidden="true" viewBox="0 0 64 64"><path fill="currentColor" d="M7 7h8v50H7zM54 6C49 19 41 27 29 31c12 4 21 13 27 27h-9C40 43 31 36 19 34v-6C31 26 40 18 45 6Z"/></svg><span id="small-label" aria-hidden="true">虚空叩问</span></button></div>
+ </main>
+ <svg class="definitions" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg"><defs>
+  <linearGradient id="cursor-gold" x2=".76" y2="1"><stop stop-color="#fffbdf"/><stop offset=".39" stop-color="#f0d291"/><stop offset=".71" stop-color="#ad7844"/><stop offset="1" stop-color="#ffe6b2"/></linearGradient>

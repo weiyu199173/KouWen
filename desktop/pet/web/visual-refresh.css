@@ -569,10 +569,17 @@ body[data-positioned=true] #reference-animation{visibility:hidden}
 #approval button:focus-visible,#appearance-open:focus-visible,#appearance-done:focus-visible{outline-offset:3px}
 @media (forced-colors:active){.motion-plot svg{color:CanvasText}}
 
+/* Final Horizon uses transparent pixels, not a rectangular background. */
+body[data-renderer=horizon] #reference-canvas{background:transparent;pointer-events:none!important;opacity:1!important}
+body[data-renderer=horizon] #summon[data-reference-pose] .orb-fallback{visibility:hidden!important}
+
 /* Horizon companion size: 2026-12-27 visual refinement. */
-body[data-renderer=horizon]:not([data-positioned=true]) #summon{width:118px;height:115px}
-body[data-renderer=horizon]:not([data-positioned=true]) #reference-canvas{width:120px;height:auto;max-width:100%;aspect-ratio:380/300}
+body[data-renderer=horizon]:not([data-positioned=true]) #summon{width:var(--kw-orb-w,178px);height:var(--kw-orb-h,142px)}
+body[data-renderer=horizon]:not([data-positioned=true]) #reference-canvas{width:var(--kw-orb-canvas-w,176px);height:var(--kw-orb-canvas-h,139px);max-width:100%;aspect-ratio:380/300;top:50%;transform:translate(-50%,-50%)}
 @media(max-height:350px){
- body[data-renderer=horizon]:not([data-positioned=true]) #summon{width:79px;height:59px}
- body[data-renderer=horizon]:not([data-positioned=true]) #reference-canvas{width:73px;height:58px}
+ body[data-renderer=horizon]:not([data-positioned=true]) #summon{width:var(--kw-orb-compact-w,132px);height:var(--kw-orb-compact-h,109px)}
+ body[data-renderer=horizon]:not([data-positioned=true]) #reference-canvas{width:var(--kw-orb-compact-canvas-w,132px);height:var(--kw-orb-compact-canvas-h,104px)}
 }
+
+/* Compact desktop fallback: preserve the actual centered orb, without expanding the carrier. */
+@media(max-width:260px){body[data-renderer=horizon]:not([data-positioned=true]) #summon{width:min(var(--kw-orb-compact-w,132px),calc(100vw - 100px));height:auto;min-height:0;aspect-ratio:178/142}body[data-renderer=horizon]:not([data-positioned=true]) #reference-canvas{width:100%;height:auto;aspect-ratio:380/300}}
