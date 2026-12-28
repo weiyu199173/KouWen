@@ -79,6 +79,21 @@ class SpeechTest(unittest.TestCase):
         with patch.dict(sys.modules,{'speechd':mod,'speechd.client':client}),patch.dict(os.environ,{'SPEECHD_ADDRESS':'inet:example.invalid:6560','XDG_RUNTIME_DIR':'/run/user/mock'},clear=True):
             _,events=_system_client();self.assertEqual(events,(1,2,3));self.assertEqual(calls[-1][1]['address'],'unix:/run/user/mock/speech-dispatcher/speechd.sock')
             os.environ['SPEECHD_ADDRESS']='unix:/tmp/fixture.sock';_system_client();self.assertEqual(calls[-1][1]['address'],'unix:/tmp/fixture.sock')
+    def test_unix_socket_syntax_is_posix_with_windows_path_interpreter(self):
+        calls=[];mod=types.ModuleType('speechd');client=types.ModuleType('speechd.client');client.SSIPClient=lambda *a,**kw:calls.append(kw['address']) or object();client.CallbackType=types.SimpleNamespace(BEGIN=1,END=2,CANCEL=3)
+        with patch.dict(sys.modules,{'speechd':mod,'speechd.client':client}),patch('computer_engine.runtime.system_speech.Path',pathlib.PureWindowsPath):
+            with patch.dict(os.environ,{'XDG_RUNTIME_DIR':'/run/user/mock'},clear=True):
+                _system_client();self.assertEqual(calls[-1],'unix:/run/user/mock/speech-dispatcher/speechd.sock')
+            with patch.dict(os.environ,{'XDG_CACHE_HOME':'/home/fixture/.cache'},clear=True):
+                _system_client();self.assertEqual(calls[-1],'unix:/home/fixture/.cache/speech-dispatcher/speechd.sock')
+            with patch.dict(os.environ,{'SPEECHD_ADDRESS':'unix:/tmp/fixture.sock'},clear=True):
+                _system_client();self.assertEqual(calls[-1],'unix:/tmp/fixture.sock')
+            count=len(calls)
+            for invalid in ('relative','C:\\Users\\fixture','//server/socket','/tmp/\\socket','/bad\npath'):
+                with patch.dict(os.environ,{'SPEECHD_ADDRESS':'inet:example.invalid:6560','XDG_RUNTIME_DIR':invalid},clear=True),self.assertRaisesRegex(ValueError,'local Speech Dispatcher UNIX socket unavailable'):
+                    _system_client()
+            self.assertEqual(len(calls),count)
+
 class UpstreamTextTest(unittest.TestCase):
     def test_fixed_upstream_selected_definitions_and_license(self):
         refs={REFERENCE_SRC/'freefall/audio/utterance.py':'50c26839ef8601adac9346ec96e94a1a562e6578abd0128a61c7df634f77973e',REFERENCE_SRC/'freefall/live/echo.py':'e10c21f13be96025a520dcfbd10e3f0e294a53775141e4d83f042a5fdaeb7d8a'}

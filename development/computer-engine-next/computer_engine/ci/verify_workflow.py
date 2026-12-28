@@ -71,6 +71,10 @@ def verify(text: str) -> None:
         "-p freefall-linux --features gio-apps,pipewire","--locked --release","computer_engine.ci.glibc_check","swift build --package-path","swift test --package-path",
         "MicStreamerStopTests","DrawClientTests",
     ]: need(cmd in runs, f"missing fixture/build: {cmd}")
+    speech_steps=[s for s in steps if s.get("name")=="Cross-interpreter local SSIP UNIX path fixture"]
+    need(len(speech_steps)==1 and speech_steps[0].get("if")=="runner.os == 'Windows'"
+         and speech_steps[0].get("run")=="python -m unittest discover -s tests -p 'test_system_voice_modules.py' -v",
+         "Windows cross-interpreter SSIP regression is required before native fixtures")
     windows_steps=[s for s in steps if s.get("name")=="Windows same-owner staged MSVC native library, binary and fixture"]
     need(len(windows_steps)==1 and windows_steps[0].get("if")=="runner.os == 'Windows'",
          "exact Windows-only linked binary software fixture required")

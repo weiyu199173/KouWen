@@ -69,6 +69,9 @@ jobs:
           python -m computer_engine.ci.prepare requirements ci-fixtures-requirements.txt
           python -m pip install --disable-pip-version-check --only-binary=:all: --no-deps -r ci-fixtures-requirements.txt
           python -m pip check
+      - name: Cross-interpreter local SSIP UNIX path fixture
+        if: runner.os == 'Windows'
+        run: python -m unittest discover -s tests -p 'test_system_voice_modules.py' -v
       - name: Branch workflow static policy and software fixtures
         run: |
           python -m computer_engine.ci.verify_workflow ../../.github/workflows/computer-engine-ci.yml

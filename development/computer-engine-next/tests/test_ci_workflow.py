@@ -44,6 +44,7 @@ class WorkflowPolicy(unittest.TestCase):
         for bad in (
             self.source.replace("--lib --bin kouwen-native-owner-windows","--lib"),
             self.source.replace("python -m computer_engine.ci.windows_owner_entry","echo"),
+            self.source.replace("python -m unittest discover -s tests -p 'test_system_voice_modules.py' -v","echo missing-ssip-regression"),
             self.source.replace("if: runner.os == 'Windows'", "if: always()"),
             self.source.replace("echo '### Software", "KOUWEN_WINDOWS_E2E_CLIPBOARD=1 echo '### Software"),
         ):
