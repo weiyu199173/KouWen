@@ -97,3 +97,39 @@ python3 -B -m unittest -v desktop.qa.test_native_official_companion_text desktop
 Node 15/15、Python 15/15。本地实际文件原子 rename 通知在设置的 10 秒兜底之前
 唤醒，测试也覆盖缺目录兜底与 dispose；未调用真模型、真 DSH Desktop 或设备。
 实际 Linux 操作端到端延迟及 CPU 开销需要第五批测量，不预报百分比。
+
+## 第四窄片：同一个 Capture 的连续终稿与授权代次（软件接线）
+
+从原 `ContinuousSpeechSource` 的现有 reader 和唯一 decoder worker 增一条
+**默认为关闭、仅本机合成夹具可选**的连续终稿路径；不是生产第二套麦克风或
+第二 Brain。原 `CompanionHost.bind_listening_fixture()` 私有可信接缝调用
+`ListeningFixtureController`，真实有序 Capture 与原 VAD；模拟 PortAudio
+驱动与 ASR 必须由受信测试端注入。renderer/HTTP 不能选这个入口，
+官方已安装应用原一次性 QA 行为不变。
+
+- 独立 fixture 授权不是旧 `OrdinaryAudioApproval` 单次票据的重用。
+  一个 scope 绑定当前 source generation，每段有 ordinal、scope、声源和 epoch。
+- 仅封口后提交完整语段。原一 worker + 一 pending 槽：下一次起声不取消已封口
+  的前一句；超载明确失败并撤回当前代次，不拼接或重放。此容量是隔离窄片的
+  保守限制，正式产品根据真实 ASR 延迟确定。
+- `mute` 保留 scope，切断旧 generation；真实关闭证据 + reader/worker
+  join 都成立才能开下一代。释放未知时禁重开；撤权永久拒绝此 scope。
+- 终稿 claim 与同一 scope 的撤权/代次退休在锁内线性化；一次消费不构成
+  模型、任务、电脑授权。原 task Stop 入口仍与麦克风独立。
+- 明示产品的真实持续授权期限、重复签名的官方语音 wire、真实 transport
+  释放及 DSH Session 归属仍待接通；原授权预览只允许单次源/终稿和固定 D，
+  不通过重置旧 spent/used 标志来伪造持续。此窄片的 fixture 时限仍为原 30 秒，
+  不代表最终产品限制；真实设备/服务未验。
+
+复测（仓库根目录，Python 3.12）：
+
+```sh
+python3 -B -m unittest -v desktop.qa.test_continuous_listening_fixture desktop.voice.test_continuous desktop.assistant.test_ordinary_audio_consent
+python3 -B -m unittest -q desktop.qa.test_native_official_voice_pair.OfficialFinalBoundary desktop.qa.test_native_official_companion_text desktop.qa.test_native_ordinary_direct_audio desktop.qa.test_native_ordinary_retirement desktop.voice.test_mic desktop.voice.test_mic_clock desktop.assistant.test_continuous_voice desktop.qa.test_continuous_listening_fixture
+```
+
+第一组 31 项，29 通过、2 缺可选旧模型样本；第二组 91 项，90 通过、1 跳过；
+两组有重叠，不相加为独立用例数。新增 8 项包含实际软件 Native Host 私有入口、
+连续语段、静音后的新代次、无声 0 ASR、在途/撤权拒绝、超载、未知硬件释放及
+task Stop 不影响独立收音、静音不撤回已接受任务。完整生产链路尚未开通。
+回退独立提交即可，保留前三个窄片。

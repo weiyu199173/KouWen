@@ -1,0 +1,185 @@
+"""Actual ordered Capture and Host, synthetic device and ASR only."""
+import threading,tempfile,unittest
+from pathlib import Path
+from unittest.mock import patch
+from desktop.voice.mic import Capture
+from desktop.voice.test_continuous import Driver,wait
+from desktop.assistant.ordinary_audio_consent import fixture_listening_approval
+from desktop.assistant.continuous_listening import ListeningFixtureController
+
+
+class SourceFixture(unittest.TestCase):
+    def setUp(self):
+        self.owner=object();self.approval=fixture_listening_approval(self.owner)
+        self.driver=Driver(self,ordered=True)
+        self.calls=[];self.admitted=[];self.held=None;self.entered=threading.Event()
+        self.release_expected=True
+        def asr(seg,current):
+            self.calls.append((seg.generation,seg.epoch,seg.ordinal,len(seg.pcm),current))
+            self.entered.set()
+            if self.held is not None and len(self.calls)==1:self.held.wait(5)
+            return "synthetic final "+str(len(self.calls))
+        def submit(receipt):
+            if not receipt.claim(self.owner):return False
+            self.admitted.append(receipt);return True
+        self.c=ListeningFixtureController(self.approval,self.owner,
+            start_capture=lambda **kw:Capture.start(**kw),transcribe=asr,submit=submit)
+        self.addCleanup(self.finish)
+    def finish(self):
+        if self.held is not None:self.held.set()
+        self.assertIs(self.c.shutdown_confirmed(),self.release_expected)
+    def control(self,action):
+        return self.c.control(self.owner,action,self.c.view()["captureRevision"])
+    def open(self):
+        self.assertTrue(self.control("start"))
+        s=self.c._source
+        self.assertTrue(wait(lambda:s._scope is not None))
+        for _ in range(34):self.driver.push(self.driver.frame(0))
+        self.assertTrue(wait(lambda:s.diagnostic_view()["quietGatePasses"]==1))
+        return s
+    def say(self):
+        self.driver.utterance(3500,voiced=10,quiet=32)
+    def test_two_finals_then_mute_and_new_generation(self):
+        self.assertEqual(self.driver.device.names(),[])
+        self.assertFalse(self.c.control(object(),"start",1))
+        self.assertFalse(self.c.control(self.owner,"start",0))
+        s=self.open()
+        self.say();self.assertTrue(wait(lambda:len(self.admitted)==1))
+        self.say();self.assertTrue(wait(lambda:len(self.admitted)==2))
+        self.assertEqual([(r.generation,r.ordinal) for r in self.admitted],[(1,1),(1,2)])
+        self.assertFalse(self.admitted[0].claim(self.owner))
+        self.assertEqual(self.driver.device.names().count("open"),1)
+        self.assertTrue(self.control("mute"))
+        self.assertTrue(s.join(2) and s.release_known is True)
+        self.assertEqual(self.c.view()["stage"],"muted")
+        s2=self.open();self.assertIsNot(s2,s)
+        self.say();self.assertTrue(wait(lambda:len(self.admitted)==3))
+        self.assertEqual((self.admitted[-1].generation,self.admitted[-1].ordinal),(2,1))
+        self.assertEqual(self.driver.device.names().count("open"),2)
+        self.assertEqual(len(self.calls),3)
+        self.assertTrue(self.control("revoke"))
+        self.assertTrue(s2.join(2) and s2.release_known is True)
+        self.assertEqual(self.driver.device.names().count("close"),2)
+        self.assertFalse(self.control("start"))
+    def test_busy_preserves_sealed_order(self):
+        self.held=threading.Event()
+        s=self.open();self.say()
+        self.assertTrue(self.entered.wait(1))
+        self.say();self.assertTrue(wait(lambda:s._pending is not None))
+        self.assertTrue(self.calls[0][-1]())
+        self.held.set()
+        self.assertTrue(wait(lambda:len(self.admitted)==2))
+        self.assertEqual([(r.generation,r.ordinal) for r in self.admitted],[(1,1),(1,2)])
+        self.assertEqual(len(self.calls),2)
+    def test_mute_denies_late_and_resume_requires_both_joins(self):
+        self.held=threading.Event()
+        s=self.open();self.say();self.assertTrue(self.entered.wait(1))
+        self.assertTrue(self.control("mute"))
+        self.assertTrue(wait(lambda:s.release_known is True))
+        self.assertFalse(s.join(0))
+        self.assertFalse(self.control("start"))
+        self.assertFalse(self.calls[0][-1]())
+        self.held.set();self.assertTrue(s.join(2));self.assertEqual(self.admitted,[])
+        s2=self.open();self.say()
+        self.assertTrue(wait(lambda:len(self.admitted)==1))
+        self.assertEqual((self.admitted[0].generation,self.admitted[0].ordinal),(2,1))
+        self.assertEqual(self.driver.device.names().count("open"),2)
+    def test_revoke_late_never_reopens(self):
+        self.held=threading.Event()
+        s=self.open();self.say();self.assertTrue(self.entered.wait(1))
+        self.assertTrue(self.control("revoke"))
+        self.assertFalse(self.calls[0][-1]())
+        self.held.set();self.assertTrue(s.join(2))
+        self.assertTrue(s.release_known);self.assertEqual(self.admitted,[])
+        self.assertFalse(self.control("start"))
+    def test_bounded_overload_explicit_not_later_replayed(self):
+        self.held=threading.Event()
+        s=self.open();self.say();self.assertTrue(self.entered.wait(1))
+        self.say();self.assertTrue(wait(lambda:s._pending is not None))
+        self.say();self.assertTrue(wait(lambda:s.reason=="decoder_backlog"))
+        self.assertEqual(self.c.view()["incomplete"],"decoder_backlog")
+        self.assertFalse(self.calls[0][-1]())
+        self.held.set();self.assertTrue(s.join(2))
+        self.assertEqual(self.admitted,[]);self.assertEqual(len(self.calls),1)
+        self.assertFalse(self.control("start"))
+    def test_unknown_release_never_reopens(self):
+        # The fixture replacement must not quarantine the real process-wide
+        # Capture slot used by unrelated tests after the expected failure.
+        with patch.object(Capture,"_active",threading.Lock()):
+            s=self.open()
+            self.driver.device.fail_close=True
+            self.release_expected=False
+            self.assertTrue(self.control("mute"))
+            self.assertTrue(s.join(2));self.assertIs(s.release_known,False)
+            self.assertEqual(self.c.view()["stage"],"release_unknown")
+            self.assertFalse(self.control("start"))
+            self.assertEqual(self.driver.device.names().count("open"),1)
+            self.assertEqual(self.driver.device.names().count("close"),1)
+
+    def test_quiet_frames_never_transcribe(self):
+        s=self.open()
+        for _ in range(150):self.driver.push(self.driver.frame(0))
+        self.assertTrue(wait(lambda:s.diagnostic_view()["validFrames"]>=150))
+        self.assertEqual(self.calls,[])
+
+
+class HostFixture(unittest.TestCase):
+    def test_actual_companion_private_owner_and_independent_input_acceptance(self):
+        from desktop.assistant import Assistant
+        from desktop.assistant.official_desktop_link import OfficialDesktopLink
+        from desktop.qa.native_official_companion_text import CompanionHost
+        with tempfile.TemporaryDirectory() as t:
+            path=Path(t);pair=path/"pair";pair.mkdir(mode=0o700)
+            link=OfficialDesktopLink(pair,"a"*64,object(),fixture=True)
+            h=CompanionHost(Assistant(path/"state.sqlite3"),dsh=link,dsh_text_only=True)
+            owner=object();approval=fixture_listening_approval(owner)
+            d=Driver(self,ordered=True);admitted=[]
+            try:
+                self.assertFalse(h.bind_listening_fixture(approval,owner,start_capture=Capture.start,
+                    transcribe=lambda *_:"synthetic",admit=lambda _:True))
+                self.assertTrue(h.bind_listening_fixture(approval,owner,
+                    start_capture=lambda **kw:Capture.start(**kw),
+                    transcribe=lambda seg,current:"fixture "+str(seg.ordinal) if current() else None,
+                    admit=lambda r:admitted.append(r) or True))
+                self.assertFalse(h.command(dict(kind="voice_capture",enabled=True,captureRevision=1)))
+                self.assertFalse(h.native_listening_fixture_control(object(),"start",1))
+                self.assertEqual(d.device.names(),[])
+                self.assertTrue(h.native_listening_fixture_control(owner,"start",1))
+                src=h._listening_fixture._source
+                self.assertTrue(wait(lambda:src._scope is not None))
+                for _ in range(34):d.push(d.frame(0))
+                self.assertTrue(wait(lambda:src.diagnostic_view()["quietGatePasses"]==1))
+                for i in range(2):
+                    d.utterance(3500,voiced=10,quiet=32)
+                    self.assertTrue(wait(lambda:len(admitted)==i+1))
+                self.assertFalse(admitted[0].claim(owner))
+                # Exact original Host Stop remains independent of the mic
+                # and its next accepted utterance. No model is launched.
+                from desktop.host import _LocalReply
+                pending=_LocalReply()
+                with h.lock:h._local_reply=pending;h.phase="thinking"
+                self.assertTrue(h.command(dict(kind="stop",localReplyId=pending.id)))
+                self.assertTrue(pending.revoked)
+                self.assertTrue(src.current(src._token))
+                d.utterance(3500,voiced=10,quiet=32)
+                self.assertTrue(wait(lambda:len(admitted)==3))
+                # Conversely microphone mute does not revoke the active
+                # (synthetic) independent reply.
+                pending2=_LocalReply()
+                with h.lock:h._local_reply=pending2;h.phase="thinking"
+                rev=h.snapshot(native=True)["listeningFixture"]["captureRevision"]
+                self.assertTrue(h.native_listening_fixture_control(owner,"mute",rev))
+                self.assertTrue(src.join(2) and src.release_known is True)
+                self.assertEqual(h.snapshot(native=True)["listeningFixture"]["stage"],"muted")
+                # Mic off never revokes already accepted Host input facts.
+                self.assertEqual([r.ordinal for r in admitted],[1,2,3])
+                self.assertFalse(pending2.revoked)
+                self.assertFalse(link.used)
+                self.assertFalse(h.command(dict(kind="text",text="not an official D task")))
+                rev=h.snapshot(native=True)["listeningFixture"]["captureRevision"]
+                self.assertTrue(h.native_listening_fixture_control(owner,"start",rev))
+                self.assertIsNot(src,h._listening_fixture._source)
+            finally:
+                h.begin_shutdown(wait_for_voice=True)
+            self.assertTrue(h._listening_fixture.shutdown_confirmed())
+            self.assertFalse(h._listening_fixture.view()["authorized"])

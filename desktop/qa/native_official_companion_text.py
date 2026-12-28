@@ -64,10 +64,62 @@ class CompanionHost(Host):
         self._canonical_workbench=(canonical_workbench is True and type(self.dsh) is OfficialDesktopLink
                                   and self.dsh.is_loopback_fixture is False)
         self._workbench_pending=False
+        self._listening_fixture=None
         # Only the actual paired launcher knows its official data root.
         # This is four cosmetic values, not a task or permission source.
         self._appearance_data_root=(appearance_data_root if self._canonical_workbench
             and isinstance(appearance_data_root,Path) and appearance_data_root.is_absolute() else None)
+
+    def bind_listening_fixture(self,approval,owner,*,start_capture,transcribe,admit):
+        """Trusted test installer only. Existing official QA remains one-shot."""
+        from desktop.assistant.continuous_listening import ListeningFixtureController
+        with self.lock:
+            if (self._closing or self._listening_fixture is not None or self._continuous_voice is not None
+                    or self.voice is not None or self._dictation_panel is not None
+                    or type(self.dsh) is not OfficialDesktopLink or self.dsh.is_loopback_fixture is not True
+                    or self.dsh.voice_preview or not callable(admit)
+                    or not self._dsh_text_only):return False
+            try:
+                controller=ListeningFixtureController(approval,owner,start_capture=start_capture,
+                    transcribe=transcribe,submit=lambda r:self._accept_listening_fixture(controller,owner,r,admit))
+            except (ValueError,TypeError):return False
+            self._listening_fixture=controller
+            return True
+
+    def _accept_listening_fixture(self,controller,owner,receipt,admit):
+        # The exact one-use receipt is accepted under the existing Host
+        # input transaction. Callback may only admit synthetic local input;
+        # it is not an official DSH/native control or authorization result.
+        from desktop.assistant.ordinary_audio_consent import ListeningFinal
+        with self.lock:
+            if (self._closing or self._listening_fixture is not controller
+                    or type(receipt) is not ListeningFinal or receipt.source is not controller._source
+                    or not receipt.claim(owner)):return False
+            return admit(receipt) is True
+
+    def native_listening_fixture_control(self,owner,action,revision):
+        # Private callable seam for an in-process synthetic native owner;
+        # no public renderer/HTTP payload can contain the owner identity.
+        with self.lock:
+            controller=self._listening_fixture
+            if controller is None or self._closing:return False
+        return controller.control(owner,action,revision)
+
+    def mute_voice(self):
+        c=self._listening_fixture
+        if c is not None:c.revoke()
+        return super().mute_voice()
+
+    def begin_shutdown(self,*,wait_for_voice=False):
+        c=self._listening_fixture
+        if c is not None:c.revoke()
+        worker=super().begin_shutdown(wait_for_voice=wait_for_voice)
+        if c is not None and wait_for_voice and not c.shutdown_confirmed():
+            from desktop.host import _VOICE_SHUTDOWN_UNKNOWN
+            if sys.stderr is not None:
+                try:print(_VOICE_SHUTDOWN_UNKNOWN,file=sys.stderr)
+                except OSError:pass
+        return worker
 
     def snapshot(self,*,native=False):
         state=super().snapshot(native=native)
@@ -85,9 +137,15 @@ class CompanionHost(Host):
             if self._plain_keyboard:
                 # Remaining local admission only, not a provider-ready claim.
                 state["officialTextPreview"]={"available":not self._closing and self.dsh.can_accept() is True}
+        if native and self._listening_fixture is not None:
+            state["listeningFixture"]=self._listening_fixture.view()
         return state
 
     def command(self,payload):
+        # A selected synthetic lane must not leak to old model/voice
+        # paths. Public commands may not enable this test capability.
+        if self._listening_fixture is not None and type(payload) is dict and payload.get("kind") in (
+                "voice_capture","voice_attention","text","take_voice_draft"):return False
         if type(payload) is dict and payload.get("kind")=="official_workbench_focus":
             # No arbitrary argv/session/paths accepted. This has no access to
             # the model channel or its spent task slot.
