@@ -2,6 +2,8 @@
 
 ## 当前入口 · 统一交互优化与 Stage 9 恢复
 
+**真机联调已进入第 0 轮准备阶段。** Dot 先按[首轮准入与整改顺序](docs/DOT-DEVICE-PLAN.md#首轮准入与整改顺序)核实目标机，再测限权键盘、真人语音和可逆电脑输入。无屏或只看不会限制 DSH 工具权限。各项实测结果仍待记录。
+
 **当前请先读 [Dot 真机工作单](docs/DOT-DEVICE-PLAN.md)。** main 已接入 bc8f141 的可选 Linux 统一预览与主控修复。请从 main 开新测试分支。真实服务、平台和 R7 待验，原 Stage 9 成功冻结版单独保留。
 
 1. 获取最新 origin/main，记录完整提交、工作区和候选 SHA。读 [CORE](CORE.md)、[TASKS](TASKS.md) 和 [AGENTS](AGENTS.md)。产品目标、实际进度和合入权限分别核对。
