@@ -1,0 +1,980 @@
+"""Original Host -> authenticated native first-decision IPC.
+
+The launcher supplies the actual paired owner's configured keyless provider
+readiness and original Host task reservation/authority. This adapter never
+creates a provider, Brain or DSH Session and never redirects a missing
+capability into the old one-shot D preview.
+"""
+from __future__ import annotations
+
+import asyncio
+from collections import OrderedDict
+from dataclasses import asdict, dataclass, field, replace
+import re
+import secrets
+import threading
+
+from computer_engine.runtime.first_decision_ipc import (
+    EVENT, TEXT_BYTES, MAX_ACTIVE, MAX_TTL_NS, CONTEXT_BYTES, accept_message, cancel_message,
+    digest, request_message, reserve_message, text_hash, valid_reply_wire, direct_grant,
+)
+from computer_engine.runtime.native_control import NativePipeOwner
+from computer_engine.runtime.unified_route import Binding
+from .ordinary_audio_consent import ListeningFinal
+from .persistent_interaction_consent import InteractionScope
+
+ROUTES=frozenset({("A",None),*((route,rel) for route in ("C","D") for rel in ("new","continue","revise"))})
+SESSION_ID=re.compile(r"session-[0-9a-f]{32}\Z")
+
+@dataclass(frozen=True,slots=True,repr=False)
+class AdmittedFirstInput:
+    """Local identity; source/token objects never cross IPC or the model wire."""
+    text:str
+    source:str
+    source_generation:int
+    source_epoch:int
+    ordinal:int
+    receipt:ListeningFinal | None
+    utterance_id:str
+    request_id:str
+    request_seq:int
+    owner_generation:int
+    deadline_ns:int
+
+@dataclass(frozen=True,slots=True)
+class HostTaskSelection:
+    """Original Host's actual immutable task/selection reservation.
+
+    target is the real local task/original selected execution context, not a
+    model-provided ID. allowed contains only relations the actual reserved
+    task/revision may accept. A can answer without altering another task.
+    """
+    target:object=field(repr=False)
+    profile_ref:str
+    project_ref:str | None
+    task_id:str
+    revision:int
+    authority_epoch:int
+    provider_name:str
+    dsh_session_ref:str | None
+    allowed:frozenset
+    max_tokens:int
+    context:str=field(default="",repr=False)
+    context_allowed:bool=False
+    want_frame:bool=False
+    targets:tuple|None=None  # exact optional authenticated v2 ExecutionTargets
+
+@dataclass(frozen=True,slots=True,repr=False)
+class HostFirstTicket:
+    input:AdmittedFirstInput
+    selection:HostTaskSelection
+    binding:Binding
+    scope:InteractionScope
+    profile:object
+    project:object
+
+@dataclass(frozen=True,slots=True)
+class DshDispatchReceipt:
+    # A local observation of the actual official adapter's submission, not
+    # completed work. Unknown results are not retried.
+    status:str
+    session_ref:str | None=None
+
+class OfficialDshExecutionAdapter:
+    """Trusted adapter of the *existing* official task execution service.
+
+    Only actual installed Session create/continue/revise methods go here;
+    OfficialDesktopLink.ask one-shot preview cannot implement this contract.
+    The adapter must bind the actual task/revision and recheck current at
+    its real enqueue boundary. No fixed task, Session fabrication or fallback.
+    """
+    def __init__(self,*,new,continue_,revise,current):
+        if not all(callable(x) for x in (new,continue_,revise,current)):
+            raise ValueError("actual official execution owner required")
+        self._routes={"new":new,"continue":continue_,"revise":revise}
+        self._current=current
+
+    async def dispatch(self,ticket,goal,relation,session_ref,still_current):
+        if (type(ticket) is not HostFirstTicket or relation not in self._routes
+                or not callable(still_current) or not still_current()
+                or self._current(ticket) is not True):
+            return DshDispatchReceipt("not_admitted")
+        if relation=="new":
+            if session_ref is not None:return DshDispatchReceipt("not_admitted")
+        elif (type(session_ref) is not str or SESSION_ID.fullmatch(session_ref) is None
+                  or session_ref!=ticket.binding.dsh_session_ref):
+            return DshDispatchReceipt("not_admitted")
+        def current():
+            return still_current() and self._current(ticket) is True
+        try:
+            # Invocation is the only dispatch. The function belongs to the
+            # actual official task adapter and returns its receipt; unknown
+            # must not reopen, duplicate or silently select another session.
+            if not current():return DshDispatchReceipt("not_admitted")
+            result=await self._routes[relation](ticket,goal,session_ref,current)
+            if (type(result) is not DshDispatchReceipt or result.status not in
+                    ("submitted","unknown","not_admitted")):
+                return DshDispatchReceipt("unknown")
+            ref=result.session_ref
+            if ref is not None and (type(ref) is not str or SESSION_ID.fullmatch(ref) is None):
+                return DshDispatchReceipt("unknown")
+            if ref is not None and relation!="new" and ref!=session_ref:
+                return DshDispatchReceipt("unknown")
+            if not current() or result.status=="submitted" and ref is None:
+                return DshDispatchReceipt("unknown",ref)
+            return result
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return DshDispatchReceipt("unknown")
+
+
+@dataclass(slots=True,repr=False)
+class _Turn:
+    ticket:HostFirstTicket
+    header:dict
+    veto:threading.Event=field(default_factory=threading.Event)
+    queue:asyncio.Queue | None=None
+    reserved:dict | None=None
+    task:asyncio.Task | None=None
+    cancel_sent:bool=False
+    request_sent:bool=False
+    accepted:bool=False
+    deferred:bool=False
+    stopped_c:bool=False
+    target_tx:object|None=None
+    target_claim:object|None=None
+    target_veto:set=field(default_factory=set)
+    accepted_alias:str|None=None
+    c_states:list=field(default_factory=list)
+    provider_started:bool=False
+    provider_admitted:bool=False
+    queued:bool=False
+    metrics:object=None  # only local monotonic marks, not a receipt
+    expiry:asyncio.TimerHandle | None=None
+
+
+@dataclass(slots=True,repr=False)
+class _KeptC:
+    # No original audio/frames, model proposal, provider or executable.
+    # Only a bounded live user final until the first admission expires.
+    request_id:str
+    nonce:str
+    header_hash:str
+    token:str
+    profile:object
+    project:object
+    scope:InteractionScope
+    prior:object
+    binding:Binding
+    generation:int
+    ordinal:int
+    relation:str
+    deadline:int
+    confirmed:bool=False
+    observation:str|None=None
+    expiry:object=None
+    execution_ref:object|None=None
+    target_alias:str|None=None
+    target_set_hash:str|None=None
+    receipt_hash:str|None=None
+
+class HostFirstIngress:
+    """Trusted private launcher component, using the original Host.lock.
+
+    bind_input(admission, scope) runs under that lock and returns the actual
+    HostTaskSelection. It must not create a DSH Session or grant permission.
+    current(ticket) checks profile/project/task/revision and durable scope,
+    independent of the microphone activation (mute only retires new audio).
+    authorize(ticket, receipt, reserved) atomically accepts the real task
+    relation/frame reservation in the original owner authority; no model IO.
+    provider_ready(scope) verifies the actual configured keyless provider
+    and matching original owner lease (not the mere presence of a pipe).
+    publish_answer(ticket, answer, disposition) projects the exact A reply;
+    it may not replace an unrelated task. report is a task-scoped UI/status
+    sink, not an authority or task-completion callback. finish_input releases
+    only this immutable input reservation (claimed/deferred/retired/unknown),
+    never the actual ongoing C or D task. After a real claim, A/D feedback and
+    D dispatch no longer depend on the native capture pipe staying open.
+    """
+
+    def __init__(self,host,gateway,*,pipe,loop,owner_generation,clock_ref,ttl_ns,
+                 selected,provider_ready,os_permission,bind_input,current,authorize,
+                 publish_answer,report,finish_input,dsh_executor=None,now_ns=None,report_retained=None,report_c_state=None,dsh_target_executor=None):
+        import time
+        if (host.dsh is not gateway or type(pipe) is not NativePipeOwner
+                or type(owner_generation) is not int or owner_generation<0
+                or type(ttl_ns) is not int or not 0<ttl_ns<=MAX_TTL_NS
+                or not isinstance(loop,asyncio.AbstractEventLoop)
+                or not all(callable(f) for f in (selected,provider_ready,os_permission,
+                    bind_input,current,authorize,publish_answer,report,finish_input))
+                or dsh_executor is not None and type(dsh_executor) is not OfficialDshExecutionAdapter
+                or dsh_target_executor is not None and not callable(dsh_target_executor)
+                or report_retained is not None and not callable(report_retained)
+                or report_c_state is not None and not callable(report_c_state)):
+            raise ValueError("original Host, provider reservation and private native owner required")
+        self.host,self.gateway,self.pipe,self.loop=host,gateway,pipe,loop
+        self.generation,self.clock_ref,self.ttl=owner_generation,clock_ref,ttl_ns
+        self._selected,self._provider_ready,self._os=selected,provider_ready,os_permission
+        self._bind,self._current,self._authorize=bind_input,current,authorize
+        self._answer,self._report,self._finish,self._dsh=publish_answer,report,finish_input,dsh_executor
+        self._dsh_target=dsh_target_executor
+        self._now=now_ns or time.monotonic_ns
+        self._seq=0
+        self._last_audio=None
+        self._report_c_state=report_c_state
+        self._report_kept=report_retained
+        self._kept_c={}  # actual retained finals, bounded separately so A/D stay runnable
+        # Ordered exact already-bound input reservations, not a new task
+        # registry. A single original configured first-model lane drains
+        # FIFO; no queued input may reserve or send a model request early.
+        self._turns={}
+        self._active_turn=None
+        self._provider_relay=None
+        self._closed=False
+        self._metrics=None
+        if getattr(host,"_measure_native_first",False) is True:
+            from .first_turn_metrics import FirstTurnMetrics
+            self._metrics=FirstTurnMetrics()
+
+    def _mark(self,t,stage):
+        if self._metrics is not None:self._metrics.mark(t.metrics,stage)
+
+    def performance_snapshot(self):
+        return None if self._metrics is None else self._metrics.snapshot()
+
+    def selected(self):
+        with self.host.lock:
+            if self._closed or self.host._closing or self.host.dsh is not self.gateway:return None
+            scope=self._selected()
+            return scope if type(scope) is InteractionScope else None
+
+    def ready(self,scope):
+        with self.host.lock:
+            try:
+                return (not self._closed and not self.host._closing and self.host.dsh is self.gateway
+                        and self.loop.is_running() and not self.loop.is_closed()
+                        and self.pipe.ready and not self.pipe.closed and not self.pipe.stopping
+                        and type(scope) is InteractionScope and self.selected()==scope
+                        and self._provider_ready(scope) is True)
+            except Exception:return False
+
+    def os_permission(self,scope):
+        try:return self.selected()==scope and self._os(scope) is True
+        except Exception:return False
+
+    def native_binding(self):
+        # The explicit installed launcher supplies this factory to the
+        # existing activated-listening gate; no default QA or browser route.
+        from desktop.qa.native_official_companion_text import NativeFirstInputBinding
+        return NativeFirstInputBinding(self.selected,self.ready,self.os_permission,self.admit)
+
+    def admit(self,receipt):
+        """Called by CompanionHost only after the original ListeningFinal claim."""
+        if type(receipt) is not ListeningFinal:return False
+        with self.host.lock:
+            try:
+                ids=(receipt.generation,receipt.epoch,receipt.ordinal)
+                if (any(type(x) is not int or x<0 for x in ids) or ids[2]<1
+                        or receipt.source is None or receipt.token is None):return False
+                last=self._last_audio
+                if last is not None:
+                    if ids<=last[0]:return False
+                    if ids[:2]==last[0][:2] and (
+                            receipt.source is not last[1] or receipt.token is not last[2]):return False
+                # This admission gate is one-use even if the next local
+                # preparation fails. It never claims the source a second time.
+                self._last_audio=(ids,receipt.source,receipt.token)
+                text_hash(receipt.text)
+                if not receipt.text.strip():return False
+                return self._enqueue_locked(receipt.text,"voice",ids[0],ids[1],ids[2],receipt)
+            except Exception:return False
+
+    def admit_text(self,text,*,source_epoch):
+        """Original trusted native keyboard only; not a renderer HTTP grant."""
+        with self.host.lock:
+            try:
+                if type(source_epoch) is not int or source_epoch<0 or not text.strip():return False
+                text_hash(text)
+                return self._enqueue_locked(text,"text",0,source_epoch,self._seq+1,None)
+            except Exception:return False
+
+    def _enqueue_locked(self,text,source,generation,epoch,ordinal,receipt,*,kept=None):
+        scope=self.selected()
+        if (scope is None or not self.ready(scope) or len(self._turns)>=MAX_ACTIVE
+                or self._seq>=2**63-2):return False
+        self._seq+=1
+        now=self._now()
+        if type(now) is not int or now<0:return False
+        a=AdmittedFirstInput(text,source,generation,epoch,ordinal,receipt,
+              kept.binding.utterance_id if kept is not None else secrets.token_hex(16),secrets.token_hex(16),self._seq,self.generation,
+              min(now+self.ttl,kept.deadline) if kept is not None else now+self.ttl)
+        sel=self._bind(a,scope)
+        keep=False
+        try:
+            if (type(sel) is not HostTaskSelection or sel.target is None or type(sel.allowed) is not frozenset
+                    or not sel.allowed or not sel.allowed<=ROUTES
+                    or type(sel.max_tokens) is not int or not 1<=sel.max_tokens<=16384
+                    or type(sel.context_allowed) is not bool or type(sel.want_frame) is not bool
+                    or sel.want_frame and scope.screen=="none"
+                    or any(r=="C" for r,_ in sel.allowed) and (not sel.want_frame or scope.input=="none")):
+                return False
+            if kept is not None:
+                # Reobserve only the same prior execution and original final.
+                # A fresh latest frame may warrant A/clarify, never another
+                # task, revision, D Session or a replayed old command line.
+                if (type(kept) is not _KeptC or now>=kept.deadline or self.host.assistant is not kept.profile
+                        or self.host.dsh_project!=kept.project or scope!=kept.scope
+                        or kept.prior!=getattr(sel.target,"c_prior",None)
+                        or any(getattr(sel,k)!=getattr(kept.binding,k) for k in
+                            ("profile_ref","project_ref","authority_epoch","provider_name"))
+                        or ("C",kept.relation) not in sel.allowed):return False
+                allowed=frozenset({("A",None),("C",kept.relation)})
+                if kept.execution_ref is not None:
+                    x=kept.execution_ref
+                    if sel.targets is None or sel.revision!=1 or sel.task_id!=a.request_id:return False
+                    target=next((t for t in sel.targets if (t.task_id,t.revision,t.prior_revision,t.native_task_id)==
+                        (x.task_id,x.revision,x.prior_revision,x.native_task_id) and ("C",kept.relation) in t.allowed),None)
+                    if target is None:return False
+                    # Re-observation is the same retained old target only.
+                    # New request/candidate identity and exact frame are
+                    # independent; original utterance and execution stay.
+                    target=replace(target,alias=kept.target_alias,allowed=frozenset({("C",kept.relation)}))
+                    sel=replace(sel,allowed=allowed,targets=(target,))
+                else:
+                    if sel.targets is not None or (sel.task_id,sel.revision)!=(kept.binding.task_id,kept.binding.revision):return False
+                    sel=replace(sel,allowed=allowed)
+            b=Binding(sel.profile_ref,sel.task_id,sel.revision,a.utterance_id,1,a.source_epoch,
+                      sel.authority_epoch,a.owner_generation,a.request_id,sel.provider_name,a.deadline_ns,
+                      a.text,source=a.source,project_ref=sel.project_ref,dsh_session_ref=sel.dsh_session_ref)
+            ticket=HostFirstTicket(a,sel,b,scope,self.host.assistant,self.host.dsh_project)
+            direct=None
+            if scope.model_receiver.provider=="deepseek-direct":
+                dsh_receiver=getattr(scope,"dsh_receiver",None)
+                prior=getattr(sel.target,"c_prior",None)
+                from computer_engine.runtime.c_scheduler import NativeCTaskRef
+                direct=direct_grant(scope.model_receiver.configuration,
+                    dsh_receiver.configuration if dsh_receiver is not None else None,scope.screen,scope.input,sel.allowed,
+                    prior_c=asdict(prior) if type(prior) is NativeCTaskRef and any(
+                        r=="C" and rel in ("continue","revise") for r,rel in sel.allowed) else None,
+                    target_signature=getattr(scope,"target_signature",None))
+            tx=None
+            if sel.targets is not None:
+                from computer_engine.runtime.multi_target_route import TargetSet
+                from computer_engine.runtime.multi_target_wire import reserve_message as reserve_v2,HostTargetTransaction
+                if direct is None or not sel.context_allowed or sel.context:return False
+                envelope=TargetSet(b,sel.targets)
+                if sel.allowed!={("A",None)}|{pair for target in envelope.targets for pair in target.allowed}:return False
+                header=reserve_v2(envelope,request_seq=a.request_seq,clock_ref=self.clock_ref,direct=direct)
+                tx=HostTargetTransaction(envelope,header)
+            else:
+                header=reserve_message(b,sel.context,request_seq=a.request_seq,clock_ref=self.clock_ref,
+                                       context_allowed=sel.context_allowed,want_frame=sel.want_frame,direct=direct)
+            if not self._ticket_current_locked(ticket):return False
+            turn=_Turn(ticket,header,target_tx=tx,queued=bool(self._turns))
+            self._turns[b.request_id]=turn
+            try:self.loop.call_soon_threadsafe(self._start,turn)
+            except RuntimeError:
+                self._turns.pop(b.request_id,None)
+                return False
+            if self._metrics is not None:
+                voice_marks=None
+                if source=="voice":
+                    from desktop.voice.continuous import ContinuousSpeechSource
+                    if type(receipt.source) is ContinuousSpeechSource:
+                        voice_marks=receipt.source._timing_marks_for_claimed_final(receipt)
+                turn.metrics=self._metrics.begin(source,voice_marks)
+            keep=True
+            # Establish chronological input feedback before the original model
+            # can emit progress. A local waiting card is not model submission.
+            try:self._status(turn,"queued" if turn.queued else "waiting")
+            except Exception:pass # optional local projection cannot un-admit retained input
+            return True  # local bound input admission, not a model or D receipt
+        finally:
+            if not keep and type(sel) is HostTaskSelection:
+                self._finish(a,sel,"retired")
+
+    def _ticket_current_locked(self,ticket):
+        try:return (not self._closed and not self.host._closing and self.host.dsh is self.gateway
+                    and self.host.assistant is ticket.profile and self.host.dsh_project==ticket.project
+                    and self._now()<ticket.binding.deadline_ns and self._current(ticket) is True)
+        except Exception:return False
+
+    def _task_live(self,t):
+        with self.host.lock:
+            return (self._turns.get(t.ticket.binding.request_id) is t and not t.veto.is_set()
+                    and self._ticket_current_locked(t.ticket))
+
+    def _live(self,t):
+        return self._task_live(t) and self.pipe.ready and not self.pipe.closed and not self.pipe.stopping
+
+    def authoritative_reservation(self,header):
+        """Exact Host ledger check for the private provider/owner reservation."""
+        with self.host.lock:
+            t=self._turns.get(header.get("request_id")) if type(header) is dict else None
+            return t is not None and t is self._active_turn and t.header==header and self._live(t)
+
+    def _finish_queued_locked(self,t,status="queue_retired"):
+        rid=t.ticket.binding.request_id
+        if self._turns.get(rid) is not t or t is self._active_turn:return
+        if t.expiry is not None:t.expiry.cancel();t.expiry=None
+        self._mark(t,"queuedRetired")
+        # This exact already-bound final never reached the original model.
+        # Do not reinterpret it against a later task/revision or auto-retry.
+        try:self._status(t,status,allow_retired=True)
+        finally:
+            self._turns.pop(rid,None)
+            self._finish(t.ticket.input,t.ticket.selection,"retired")
+
+    def _expire_queued(self,t):
+        with self.host.lock:
+            if t is not self._active_turn and self._turns.get(t.ticket.binding.request_id) is t:
+                if self._now()>=t.ticket.binding.deadline_ns or t.veto.is_set():
+                    try:self._finish_queued_locked(t)
+                    finally:self._advance_locked()
+
+    def _advance_locked(self):
+        if self._closed or self._active_turn is not None:return
+        for t in tuple(self._turns.values()):
+            if not self._live(t):
+                try:self._finish_queued_locked(t)
+                except Exception:pass  # failed trusted projection cannot wedge queue
+                continue
+            if t.expiry is not None:t.expiry.cancel();t.expiry=None
+            self._active_turn=t
+            t.queue=asyncio.Queue(maxsize=128)
+            if t.queued:
+                try:self._status(t,"waiting")
+                except Exception:pass
+            t.task=asyncio.create_task(self._drive(t))
+            return
+
+    def _start(self,t):
+        with self.host.lock:
+            if self._closed or self._turns.get(t.ticket.binding.request_id) is not t:return
+            if t is not self._active_turn and t.task is None and t.expiry is None:
+                left=max(0.,(t.ticket.binding.deadline_ns-self._now())/1e9)
+                t.expiry=self.loop.call_later(left,self._expire_queued,t)
+            self._advance_locked()
+
+    def bind_official_first_provider(self,access):
+        # Trusted actual paired launcher only. Never a renderer/IPC choice.
+        from .official_first_provider_relay import OfficialFirstProviderRelay
+        with self.host.lock:
+            if self._closed or self._turns or self._provider_relay is not None:return False
+            self._provider_relay=OfficialFirstProviderRelay(self,access)
+            return True
+
+    def on_native_event(self,generation,event):
+        """Trusted NativePipeOwner on_event; return False for all old events."""
+        if type(event) is dict and event.get("type")=="first_provider":
+            return True if self._provider_relay is None else self._provider_relay.on_event(generation,event)
+        if type(event) is not dict or event.get("type")!="first_decision":return False
+        if generation!=self.generation or set(event)!={"type","data"} or type(event["data"]) is not dict:return True
+        r=dict(event["data"])
+        if type(r.get("v")) is int and r["v"]==2:
+            from computer_engine.runtime.multi_target_wire import valid_reply_wire as validate
+        else:validate=valid_reply_wire
+        if not validate(r):return True
+        if r["op"]=="computer_state":
+            with self.host.lock:
+                if self._report_c_state is None:return True
+                if self._report_c_state(r):return True
+                t=self._turns.get(r["request_id"])
+                # The ordered native claim may be queued but the Host has
+                # not resumed its await yet. Keep only bounded metadata,
+                # never allow a progress receipt to create a claimed target.
+                if (t is not None and t is self._active_turn and t.accepted
+                        and t.reserved is not None and r["nonce"]==t.reserved["nonce"]
+                        and r["header_hash"]==digest(t.header) and r["v"]==t.header["v"]
+                        and r.get("target_set_hash")==t.header.get("target_set_hash")
+                        and len(t.c_states)<2):
+                    t.c_states.append(r)
+            return True
+        if r["op"]=="reobserve":
+            with self.host.lock:
+                kept=self._kept_c.get(r["request_id"])
+                if (kept is None or r["nonce"]!=kept.nonce or r["header_hash"]!=kept.header_hash
+                        or r["retained_final"]!=kept.token or kept.observation is not None):return True
+                if kept.execution_ref is None:
+                    if r.get("v")!=1:return True
+                elif (r.get("v")!=2 or (r.get("target_set_hash"),r.get("receipt_hash"),r.get("target_alias"),r.get("execution_ref"))!=
+                        (kept.target_set_hash,kept.receipt_hash,kept.target_alias,asdict(kept.execution_ref))):return True
+                kept.observation=r["status"]
+                if kept.confirmed:self.loop.call_soon_threadsafe(self._observe_kept,kept)
+            return True
+        with self.host.lock:
+            t=self._turns.get(r["request_id"])
+            if (t is None or t is not self._active_turn or r["v"]!=t.header["v"]
+                    or r.get("target_set_hash")!=t.header.get("target_set_hash")
+                    or r["header_hash"]!=digest(t.header) or
+                    t.reserved is not None and r.get("nonce")!=t.reserved["nonce"]):
+                return True
+        try:self.loop.call_soon_threadsafe(self._deliver,t,r)
+        except RuntimeError:t.veto.set()
+        return True
+
+    def _deliver(self,t,r):
+        if t.queue is None:return
+        try:t.queue.put_nowait(r)
+        except asyncio.QueueFull:t.veto.set()
+
+    async def _send(self,t,message):
+        if not self._live(t):raise RuntimeError("retired first request")
+        await self.pipe.send(EVENT,message)
+
+    async def _next(self,t):
+        while self._live(t):
+            left=(t.ticket.binding.deadline_ns-self._now())/1e9
+            if left<=0:break
+            try:return await asyncio.wait_for(t.queue.get(),min(.025,left))
+            except asyncio.TimeoutError:pass
+        raise RuntimeError("first request retired or expired")
+
+    def _status(self,t,status,value=None,*,allow_retired=False,after_claim=False):
+        with self.host.lock:
+            if (self.host._closing or self.host.assistant is not t.ticket.profile
+                    or self.host.dsh_project!=t.ticket.project):return
+            if not allow_retired and not (self._task_live(t) if after_claim else self._live(t)):return
+            self._report(t.ticket,status,value)
+
+    async def _cancel(self,t):
+        with self.host.lock:
+            if t.reserved is None or t.cancel_sent:return
+            t.cancel_sent=True
+            if t.target_tx is not None:
+                from computer_engine.runtime.multi_target_wire import cancel_message as cancel_v2
+                t.target_tx.retire();message=cancel_v2(t.header,t.reserved)
+            else:message=cancel_message(t.header,t.reserved)
+        try:await self.pipe.send(EVENT,message)
+        except Exception:pass  # local veto survives missing receipt; no retry
+
+    def _drop_kept(self,kept,reason=None):
+        # Caller owns original Host lock, or the timeout obtains it here.
+        with self.host.lock:
+            if self._kept_c.get(kept.request_id) is not kept:return False
+            self._kept_c.pop(kept.request_id)
+            if kept.expiry is not None:kept.expiry.cancel()
+            if reason and kept.confirmed and self._report_kept is not None:
+                try:self._report_kept(kept,reason)
+                except Exception:pass
+            return True
+
+    def _retain_c(self,t,proposal):
+        # Called under original Host lock after actual task relation
+        # authorization, *before* any C accept message goes on the pipe.
+        prior=t.ticket.selection.target.c_prior;b=t.ticket.binding
+        if (len(self._kept_c)>=MAX_ACTIVE or self._now()>=b.deadline_ns or t.veto.is_set()
+                or t.header["direct_grant"].get("prior_c")!=asdict(prior)):return None
+        k=_KeptC(b.request_id,t.reserved["nonce"],digest(t.header),secrets.token_hex(32),t.ticket.profile,
+            t.ticket.project,t.ticket.scope,prior,b,t.ticket.input.source_generation,t.ticket.input.ordinal,
+            proposal["relation"],b.deadline_ns)
+        self._kept_c[k.request_id]=k
+        k.expiry=self.loop.call_later(max(0.,(k.deadline-self._now())/1e9),self._drop_kept,k,"computer_update_expired")
+        return k
+
+    def _retain_c_multi(self,t,receipt,envelope,target):
+        from computer_engine.runtime.multi_target_wire import execution_ref
+        prior=t.ticket.selection.target.c_prior;b=t.ticket.binding;x=execution_ref(envelope,target.alias)
+        if (len(self._kept_c)>=MAX_ACTIVE or self._now()>=b.deadline_ns or t.veto.is_set()
+                or envelope is not t.target_tx.envelope or target.alias in t.target_veto
+                or prior is None or t.header["direct_grant"].get("prior_c")!=asdict(prior)
+                or (x.task_id,x.prior_revision,x.native_task_id)!=(prior.task_id,prior.revision,prior.native_task_id)
+                or x.revision!=prior.revision+1):return None
+        k=_KeptC(b.request_id,t.reserved["nonce"],digest(t.header),secrets.token_hex(32),t.ticket.profile,
+            t.ticket.project,t.ticket.scope,prior,b,t.ticket.input.source_generation,t.ticket.input.ordinal,
+            receipt["relation"],b.deadline_ns,execution_ref=x,target_alias=target.alias,
+            target_set_hash=envelope.target_set_hash,receipt_hash=digest(receipt))
+        self._kept_c[k.request_id]=k
+        k.expiry=self.loop.call_later(max(0.,(k.deadline-self._now())/1e9),self._drop_kept,k,"computer_update_expired")
+        return k
+
+    def _observe_kept(self,k):
+        with self.host.lock:
+            if self._kept_c.get(k.request_id) is not k or not k.confirmed or k.observation is None:return
+            # No automatic retry on unknown effect or deadline. The raw old
+            # proposal was never retained. Fresh input goes to the existing FIFO.
+            self._drop_kept(k)
+            accepted=False
+            if (not self._closed and k.observation=="ready" and self._now()<k.deadline
+                    and self.host.assistant is k.profile and self.host.dsh_project==k.project
+                    and self.selected()==k.scope and self.os_permission(k.scope)):
+                b=k.binding
+                accepted=self._enqueue_locked(b.final_text,b.source,k.generation,b.source_epoch,k.ordinal,None,kept=k)
+            if self._report_kept is not None:
+                try:self._report_kept(k,"computer_reobserved" if accepted else "computer_update_unverified")
+                except Exception:pass
+
+    def retained_prior_for_stop(self,task_id,revision):
+        with self.host.lock:
+            matches={k.prior for k in self._kept_c.values() if k.confirmed
+                and self.host.assistant is k.profile and self.host.dsh_project==k.project
+                and (k.execution_ref or k.binding).task_id==task_id and (k.execution_ref or k.binding).revision==revision}
+            return next(iter(matches)) if len(matches)==1 else None
+
+    def stop(self,task_id,revision,*,c_prior=None):
+        """Host exact TaskID/revision Stop, separate from mute and other turns."""
+        with self.host.lock:
+            cancelled=False
+            for k in tuple(self._kept_c.values()):
+                ref=k.execution_ref or k.binding
+                if task_id==ref.task_id and revision in (k.prior.revision,ref.revision):
+                    cancelled=self._drop_kept(k,"computer_update_stopped") or cancelled
+            matches=[]
+            for t in self._turns.values():
+                b=t.ticket.binding;p=t.ticket.selection.target
+                exact=(b.task_id,b.revision)==(task_id,revision)
+                if t.target_tx is not None:
+                    # Stopping a pre-bound *old* target must not cancel an
+                    # unclassified A or unrelated D. Veto that target now;
+                    # cancel only the exact already selected execution.
+                    selected=t.accepted_alias
+                    target=next((x for x in t.target_tx.envelope.targets if x.task_id==task_id
+                                 and revision in (x.revision,x.prior_revision)),None)
+                    if target is not None:
+                        t.target_veto.add(target.alias);cancelled=True
+                        if selected==target.alias or target.alias=="new" and exact and not t.accepted:matches.append(t)
+                    elif exact and not t.accepted:matches.append(t)
+                    continue
+                if c_prior is None:
+                    if exact:matches.append(t)
+                    continue
+                # V1 binds a candidate revision before the model chooses
+                # the route. Holding that binding does NOT turn A into C.
+                same=(getattr(p,"c_prior",None)==c_prior and b.task_id==c_prior.task_id
+                      and b.revision==c_prior.revision+1)
+                if not (same or exact):continue
+                route=getattr(p,"route",None)
+                if route=="C":matches.append(t)
+                elif route is None and same:
+                    # For an unclassified utterance, retain its model
+                    # request, but atomically prevent any later C accept.
+                    t.stopped_c=True;cancelled=True
+            for t in matches:
+                t.veto.set()
+                try:
+                    if t is self._active_turn:
+                        self.loop.call_soon_threadsafe(lambda turn=t:asyncio.create_task(self._cancel(turn)))
+                    else:self.loop.call_soon_threadsafe(self._expire_queued,t)
+                except RuntimeError:pass
+            return bool(matches) or cancelled
+
+    async def _drive(self,t):
+        final=False;kept=None
+        self._mark(t,"drive")
+        try:
+            b,sel=t.ticket.binding,t.ticket.selection
+            await self._send(t,t.header)
+            a=await self._next(t)
+            if a["op"]=="unavailable":
+                self._mark(t,"unavailable")
+                self._status(t,"provider_unavailable");final=True;return
+            if a["op"]!="reserved" or a["max_tokens"]!=sel.max_tokens:
+                raise RuntimeError("wrong provider reserve receipt")
+            t.reserved=a
+            self._mark(t,"reserved")
+            if t.veto.is_set() or not self._live(t):raise RuntimeError("retired")
+            request=t.target_tx.request(a) if t.target_tx is not None else request_message(t.header,a,b.final_text,sel.context)
+            t.request_sent=True
+            self._mark(t,"requestWriteStart")
+            await self._send(t,request)
+            self._mark(t,"requestWritten")
+            submitted=await self._next(t)
+            if submitted["op"]=="receipt" and submitted.get("status")=="not_admitted" and submitted.get("model_terminal") is False:
+                self._mark(t,"rejected")
+                self._status(t,"not_admitted");final=True;return
+            if submitted["op"]!="submitted":raise RuntimeError("first local submit unconfirmed")
+            self._mark(t,"submitted")
+            hint=None;provisional=[];answer_bytes=0
+            while True:
+                r=await self._next(t)
+                if r["op"]=="provisional":
+                    if "route" in r:
+                        if hint is not None:raise RuntimeError("repeated route")
+                        hint=r["route"]
+                        self._mark(t,"routeHint")
+                        self._status(t,"route_hint",hint)
+                    else:
+                        if hint!="A":raise RuntimeError("unexpected provisional text")
+                        # Each delta passed valid_reply_wire. Bound the whole
+                        # answer without hashing its growing prefix per token.
+                        answer_bytes+=len(r["delta"].encode())
+                        if answer_bytes>TEXT_BYTES:raise ValueError("oversized answer")
+                        provisional.append(r["delta"])
+                        self._status(t,"answer_delta",r["delta"])
+                    continue
+                if r["op"]!="receipt":raise RuntimeError("unexpected owner receipt")
+                break
+            if r["status"]!="completed":
+                self._mark(t,"nonterminal")
+                self._status(t,r["status"]);final=True;return
+            route=r["route"];rel=r.get("relation")
+            self._mark(t,"terminal"+route)
+            if hint is not None and hint!=route or provisional and (route!="A" or "".join(provisional)!=r["answer"]):
+                raise RuntimeError("different final stream")
+            if t.target_tx is not None:
+                final=await self._complete_multi(t,a,r)
+                return
+            if ((route,rel) not in sel.allowed or route=="D" and
+                    (self._dsh is None or rel!="new" and b.dsh_session_ref is None)):
+                self._mark(t,"rejected")
+                self._status(t,"route_not_authorized");return
+            m=accept_message(t.header,a,r)
+            # No external work in this Host transaction. Its actual task
+            # owner changes relation/authority once, not the model or UI.
+            with self.host.lock:
+                if route=="C" and t.stopped_c:
+                    self._mark(t,"rejected")
+                    self._status(t,"route_not_authorized");return
+                if not self._live(t) or self._authorize(t.ticket,r,a) is not True:
+                    self._mark(t,"rejected");return
+                if route=="C" and rel in ("continue","revise") and t.header.get("direct_grant",{}).get("prior_c") is not None:
+                    kept=self._retain_c(t,r)
+                    if kept is None:
+                        self._mark(t,"rejected");return
+                    m=accept_message(t.header,a,r,retained_final=kept.token)
+            t.accepted=True
+            await self._send(t,m)
+            claimed=await self._next(t)
+            if claimed["op"]=="deferred" and route=="C" and claimed["route"]=="C":
+                # The original active task owner retains this accepted final
+                # for its real observation/readback handoff. No provider
+                # transfer, second model, or scheduled/complete claim.
+                t.deferred=True
+                if "direct_grant" in t.header:
+                    if kept is None or self._kept_c.get(b.request_id) is not kept:raise RuntimeError("retained final expired")
+                    kept.confirmed=True
+                self._mark(t,"deferredC")
+                self._status(t,"computer_deferred",after_claim=True)
+                final=True
+                return
+            if claimed["op"]!="claimed" or claimed["route"]!=route:
+                raise RuntimeError("unconfirmed proposal claim")
+            self._mark(t,"claimed"+route)
+            ref=claimed["dsh_session_ref"]
+            if route=="A":
+                if ref is not None:raise RuntimeError("A created a Session")
+                with self.host.lock:
+                    if not self._task_live(t) or self._answer(t.ticket,r["answer"],r["disposition"]) is not True:
+                        raise RuntimeError("answer withheld")
+                self._mark(t,"publishedA")
+                final=True
+            elif route=="C":
+                if ref is not None:raise RuntimeError("C created a DSH Session")
+                native_ref=None
+                if "direct_grant" in t.header:
+                    from computer_engine.runtime.c_scheduler import NativeCTaskRef
+                    from computer_engine.runtime.first_decision_ipc import valid_native_c_ref
+                    raw=claimed.get("native_ref")
+                    if not valid_native_c_ref(raw):raise RuntimeError("unconfirmed exact native task")
+                    native_ref=NativeCTaskRef(**raw)
+                    if not native_ref.matches(b,native_ref.native_task_id):raise RuntimeError("wrong exact native task")
+                with self.host.lock:
+                    self._mark(t,"scheduledC")
+                    self._status(t,"computer_scheduled",native_ref,after_claim=True)
+                    if self._report_c_state is not None:
+                        for state in t.c_states:self._report_c_state(state)
+                    t.c_states.clear()
+                final=True  # actual input/readback arrives on original native task
+            else:
+                expected=None if rel=="new" else b.dsh_session_ref
+                if ref!=expected:raise RuntimeError("wrong official Session relation")
+                # This is a real official adapter seam, not the old preview.
+                result=await self._dsh.dispatch(t.ticket,r["goal"],rel,ref,lambda:self._task_live(t))
+                self._mark(t,{"submitted":"submittedD","unknown":"unknownD","not_admitted":"deniedD"}[result.status])
+                self._status(t,"dsh_"+result.status,result.session_ref,
+                             allow_retired=result.status=="unknown",after_claim=True)
+                final=True  # no automatic resubmission, no completed effect claim
+        except asyncio.CancelledError:
+            self._mark(t,"cancelled")
+            raise
+        except Exception:
+            self._mark(t,"unknown" if t.request_sent else "rejected")
+            self._status(t,"withdrawn_unknown" if t.veto.is_set() and t.request_sent else
+                         "unknown" if t.request_sent else "not_admitted",allow_retired=True)
+        finally:
+            try:
+                if not final:await self._cancel(t)
+            finally:
+                with self.host.lock:
+                    try:
+                        if self._turns.get(t.ticket.binding.request_id) is t:
+                            self._turns.pop(t.ticket.binding.request_id,None)
+                            self._finish(t.ticket.input,t.ticket.selection,
+                                         "deferred" if t.deferred else
+                                         "claimed" if final and t.accepted else
+                                         "accepted_unknown" if t.accepted else "retired")
+                    finally:
+                        if self._active_turn is t:self._active_turn=None
+                        if kept is not None:
+                            if not (final and t.deferred and kept.confirmed):self._drop_kept(kept)
+                            elif kept.observation is not None:self.loop.call_soon(self._observe_kept,kept)
+                        self._advance_locked()
+
+    async def _complete_multi(self,t,reserved,receipt):
+        """Use same first lane and real Host authority; no second brain."""
+        from computer_engine.runtime.multi_target_wire import VerifiedTargetReceipt
+        from computer_engine.runtime.c_scheduler import NativeCTaskRef
+        tx=t.target_tx;tkt=t.ticket;route=receipt["route"];rel=receipt.get("relation")
+        kept=None
+        def target_admissible(env,target,r,relation):
+            return (env is tx.envelope and r==route and relation==rel and self._task_live(t)
+                    and (target is None if r=="A" else target is not None and target is env.target(receipt.get("target_alias"))
+                         and target.alias not in t.target_veto))
+        try:
+            with self.host.lock:
+                if (not self._live(t) or (route,rel) not in tkt.selection.allowed
+                        or route=="D" and self._dsh_target is None):return False
+                def authorize(env,target,r,relation):
+                    return target_admissible(env,target,r,relation) and self._authorize(tkt,receipt,reserved) is True
+                def retain(env,target,r,relation):
+                    nonlocal kept
+                    kept=self._retain_c_multi(t,receipt,env,target)
+                    return kept.token if kept is not None else None
+                message=tx.accept(receipt,now_ns=self._now(),current=authorize,retain=retain)
+                if message is None:
+                    self._mark(t,"rejected")
+                    self._status(t,"route_not_authorized");return False
+                t.accepted=True;t.accepted_alias=receipt.get("target_alias")
+            await self._send(t,message)
+            reply=await self._next(t)
+            with self.host.lock:
+                fact=tx.claim(reply,now_ns=self._now(),current=target_admissible)
+                if type(fact) is not VerifiedTargetReceipt or fact.route!=route:
+                    raise RuntimeError("unconfirmed exact v2 claim")
+                t.target_claim=fact
+                if route=="A":
+                    self._mark(t,"claimedA")
+                    if not self._task_live(t) or self._answer(tkt,fact.answer,fact.disposition) is not True:
+                        raise RuntimeError("answer withheld")
+                    self._mark(t,"publishedA")
+                    return True
+                if fact.execution is None:raise RuntimeError("unconfirmed exact selected execution")
+                self._status(t,"target_claimed",fact,after_claim=True) # projection only; never changes Binding
+                if route=="C":
+                    if fact.deferred:
+                        if (kept is None or self._kept_c.get(kept.request_id) is not kept
+                                or fact.retained_final!=kept.token or fact.execution!=kept.execution_ref):
+                            raise RuntimeError("unconfirmed exact retained C")
+                        kept.confirmed=True;t.deferred=True
+                        self._mark(t,"deferredC")
+                        self._status(t,"computer_deferred",after_claim=True)
+                        return True
+                    native_ref=NativeCTaskRef(**dict(fact.native_ref))
+                    if not native_ref.matches(fact.execution,native_ref.native_task_id):
+                        raise RuntimeError("wrong exact native execution")
+                    self._mark(t,"claimedC");self._mark(t,"scheduledC")
+                    self._status(t,"computer_scheduled",native_ref,after_claim=True)
+                    if self._report_c_state is not None:
+                        for state in t.c_states:self._report_c_state(state)
+                    t.c_states.clear()
+                    return True
+            # Actual professional executor consumes exact selected target,
+            # with durable CAS on original delegation ledger. No v1 slot,
+            # no Session ref from base candidate, and no automatic retry.
+            self._mark(t,"claimedD")
+            result=await self._dsh_target(tkt,fact,lambda:self._task_live(t))
+            if type(result) is not DshDispatchReceipt:raise RuntimeError("unconfirmed official receipt")
+            self._mark(t,{"submitted":"submittedD","unknown":"unknownD","not_admitted":"deniedD"}[result.status])
+            self._status(t,"dsh_"+result.status,result.session_ref,
+                         allow_retired=result.status=="unknown",after_claim=True)
+            return True
+        finally:
+            if kept is not None:
+                with self.host.lock:
+                    if not t.deferred or not kept.confirmed:self._drop_kept(kept)
+                    elif kept.observation is not None:self.loop.call_soon(self._observe_kept,kept)
+
+    async def close(self):
+        if self._provider_relay is not None:self._provider_relay.close()
+        with self.host.lock:
+            self._closed=True
+            self._last_audio=None
+            for k in tuple(self._kept_c.values()):self._drop_kept(k)
+            turns=list(self._turns.values())
+            for t in turns:
+                t.veto.set()
+                if t is not self._active_turn:
+                    try:self._finish_queued_locked(t)
+                    except Exception:pass
+        await asyncio.gather(*(self._cancel(t) for t in turns if t.task is not None),return_exceptions=True)
+        await asyncio.gather(*(t.task for t in turns if t.task is not None),return_exceptions=True)
+
+
+class HostFirstProjection:
+    """Transient view records from actual Host receipts, not another task store.
+
+    The installed native presenter may read view() for the existing three
+    bubbles. Idle direct replies also use the original Host text projection.
+    An unrelated live C/D/local task is never hidden or stopped by this view.
+    Persistent memory/history remains the original Host's separate choice.
+    """
+    def __init__(self,host):
+        self.host=host
+        self._scope=None
+        self._items=OrderedDict()
+
+    def _scope_current(self,ticket):
+        return (self.host.assistant is ticket.profile and self.host.dsh_project==ticket.project
+                and not self.host._closing)
+
+    def _entry(self,ticket):
+        scope=(ticket.profile,ticket.project)
+        if self._scope!=scope:
+            self._items.clear()
+            self._scope=scope
+        b=ticket.binding
+        item=self._items.get(b.request_id)
+        if item is None:
+            item={"taskId":b.task_id,"revision":b.revision,"requestId":b.request_id,
+                  "status":"waiting","text":""}
+            self._items[b.request_id]=item
+            while len(self._items)>3:self._items.popitem(last=False)
+        return item
+
+    def report(self,ticket,status,value=None):
+        with self.host.lock:
+            if not self._scope_current(ticket):return
+            item=self._entry(ticket)
+            if status=="target_claimed":
+                from computer_engine.runtime.multi_target_wire import VerifiedTargetReceipt
+                if (type(value) is not VerifiedTargetReceipt or value.request_binding is not ticket.binding
+                        or value.execution is None or value.route not in ("C","D")):return
+                item.update(taskId=value.execution.task_id,revision=value.execution.revision,route=value.route,
+                            status="dsh_admitted" if value.route=="D" else "computer_admitted")
+            elif status=="answer_delta":
+                candidate=item["text"]+value
+                if len(candidate.encode())>TEXT_BYTES or "\x00" in candidate:raise ValueError("invalid answer")
+                item["text"]=candidate;item["status"]="provisional"
+            elif status=="route_hint":
+                item["route"]=value  # explicitly provisional, no task effect
+            else:
+                item["status"]=status
+                if status=="computer_scheduled":item["route"]="C"
+                if status in ("unknown","withdrawn_unknown","not_admitted","provider_unavailable",
+                              "blocked_visual","route_not_authorized","queue_retired"):item["text"]=""
+
+    def publish_answer(self,ticket,answer,disposition):
+        with self.host.lock:
+            if not self._scope_current(ticket) or disposition not in ("ready","clarify"):return False
+            text_hash(answer)
+            if not answer.strip():return False
+            item=self._entry(ticket)
+            item.update(status="answer",route="A",text=answer)
+            h=self.host
+            # Reuse the exact existing local chat projection only when no
+            # unrelated foreground task/reply is visible. Otherwise retain
+            # the per-request view and leave that task's Stop/status intact.
+            if (h.task is None and h._local_reply is None and not h._task_matches(h._dsh_task)
+                    and not bool(getattr(h.assistant,"_dsh_live_creators",{}))
+                    and h.phase not in ("acting","awaiting_approval","stopping","thinking")):
+                h.phase,h.detail="done",answer
+                h._reply_source=("local_clarification" if disposition=="clarify" else "local_chat")
+                h._receipt_current=False
+            return True
+
+    def view(self):
+        with self.host.lock:
+            if self._scope is None or self._scope!=(self.host.assistant,self.host.dsh_project) or self.host._closing:
+                return ()
+            return tuple(dict(item) for item in self._items.values())

@@ -1,0 +1,97 @@
+"""Opt-in aggregate measurements in the original native owner; no media or task store."""
+from collections import Counter,deque
+from math import ceil,isfinite
+from threading import Lock
+from time import monotonic_ns
+import json
+
+MARKER="KOUWEN_DIRECT_TIMINGS_V1"
+PREFIX=b"kouwen-native-timings-v1 "
+ROLES=("first","continuation","verify")
+WINDOW=128
+COUNTS=("postAttempt","responseHeaders","exhausted","strictVerified")
+ACTION_COUNTS=("inputIntent","ackTrue","ackFalse","independentEffect","taskRunning","taskVerified","taskStopped","taskUnknown","taskHandoff")
+SPANS=("sendToHeaders","sendToToken","sendToDone","jpegBytes")
+ACTION_SPANS=("reserveFrameAge","reserveToFirstInputIntent","inputIntentToAck","ackToNextInputIntent","ackToIndependentEffect","reserveToVerifiedTask")
+
+class DirectTiming:
+    def __init__(self):
+        self._lock=Lock();self._counts=Counter();self._samples={};self._emitted=False
+    def count(self,lane,name):
+        with self._lock:self._counts[lane,name]+=1
+    def sample(self,lane,name,value):
+        if type(value) is not int or value<0:return
+        with self._lock:
+            k=(lane,name)
+            if k not in self._samples:self._samples[k]=deque(maxlen=WINDOW)
+            self._samples[k].append(value)
+    def snapshot(self):
+        with self._lock:
+            counts=dict(self._counts); samples={k:tuple(x) for k,x in self._samples.items()}
+        out={}
+        for lane in (*ROLES,"native"):
+            cn=ACTION_COUNTS if lane=="native" else COUNTS
+            sn=ACTION_SPANS if lane=="native" else SPANS
+            durations={}
+            for name in sn:
+                nums=sorted(samples.get((lane,name),()))
+                if not nums:continue
+                scale=1 if name=="jpegBytes" else 1e6
+                def q(f):return round(nums[ceil(len(nums)*f)-1]/scale,3)
+                durations[name]={"n":len(nums),"p50":q(.5),"p95":q(.95)}
+            out[lane]={"counts":{n:counts.get((lane,n),0) for n in cn},"samples":durations}
+        return {"schema":1,"evidence":"original-owner-boundaries","window":WINDOW,"lanes":out}
+    def emit_once(self):
+        if self._emitted:return
+        self._emitted=True
+        # Called after original Session close and child cleanup. If the true
+        # process cannot flush before exit, parent reports no observation.
+        try:print(PREFIX.decode()+json.dumps(self.snapshot(),allow_nan=False,separators=(",",":")),flush=True)
+        except (OSError,ValueError):pass
+
+def checked_summary(raw):
+    # Parent's selected process, bounded public numeric vocabulary only.
+    # Never forward free-form child stdout, nested keys/strings or IDs.
+    try:
+        if not isinstance(raw,bytes) or len(raw)>8192 or not raw.startswith(PREFIX):return None
+        def pairs(items):
+            d=dict(items)
+            if len(d)!=len(items):raise ValueError("duplicate timing field")
+            return d
+        out=json.loads(raw[len(PREFIX):],object_pairs_hook=pairs)
+        if (set(out)!={"schema","evidence","window","lanes"} or type(out["schema"]) is not int or out["schema"]!=1
+                or out["evidence"]!="original-owner-boundaries" or type(out["window"]) is not int or out["window"]!=WINDOW
+                or set(out["lanes"])!=set((*ROLES,"native"))):return None
+        for lane,node in out["lanes"].items():
+            cn=ACTION_COUNTS if lane=="native" else COUNTS
+            sn=ACTION_SPANS if lane=="native" else SPANS
+            if (set(node)!={"counts","samples"} or set(node["counts"])!=set(cn) or not set(node["samples"])<=set(sn)
+                    or any(type(v) is not int or not 0<=v<2**53 for v in node["counts"].values())):return None
+            for v in node["samples"].values():
+                if (set(v)!={"n","p50","p95"} or type(v["n"]) is not int or not 1<=v["n"]<=WINDOW
+                        or any(type(v[k]) not in (float,int) or not isfinite(v[k]) for k in ("p50","p95"))
+                        or not 0<=v["p50"]<=v["p95"]<2**53):return None
+        return out
+    except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return None
+
+class DirectTransportProbe:
+    """One original provider stream; only the send boundary for its actual POST."""
+    def __init__(self,metrics,role,byte_count):
+        self.metrics=metrics;self.role=role;self.byte_count=byte_count;self.started=None;self.closed=False
+    def before_send(self):
+        # Original _http builds the request first, then reaches this point
+        # immediately before httpx.send. This counts attempted submissions,
+        # including network failure; it is not proof of a server-side inference.
+        if self.started is not None or self.closed:return
+        self.started=monotonic_ns()
+        self.metrics.count(self.role,"postAttempt");self.metrics.sample(self.role,"jpegBytes",self.byte_count)
+    def close(self,timing,exhausted):
+        if self.closed:return
+        self.closed=True
+        if self.started is None:return
+        if timing.headers_at is not None:self.metrics.count(self.role,"responseHeaders")
+        if exhausted:self.metrics.count(self.role,"exhausted")
+        if exhausted and timing.full_completion_verified is True:self.metrics.count(self.role,"strictVerified")
+        for k,v in (("sendToHeaders",timing.headers_at),("sendToToken",timing.first_token_at),("sendToDone",timing.done_at)):
+            if isinstance(v,float) and isfinite(v):
+                self.metrics.sample(self.role,k,round(v*1e9)-self.started)

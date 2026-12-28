@@ -6,7 +6,7 @@ const assert=require('node:assert/strict'),test=require('node:test'),vm=require(
  fs=require('node:fs'),path=require('node:path');
 const read=p=>fs.readFileSync(path.join(__dirname,'../web',p),'utf8');
 async function renderer(reduced=false){
-  let next=null,calls=0;const watchers=[];
+  let next=null,idle=null,calls=0;const watchers=[];
   const orb={dataset:{visualPose:'calm'},addEventListener(){}};
   function canvas(w=400,h=400){
     const ctx=new Proxy({getImageData(_x,_y,w,h){return {data:new Uint8ClampedArray(w*h*4)}},
@@ -19,8 +19,9 @@ async function renderer(reduced=false){
   const doc={body,hidden:false,querySelector(s){return s==='#reference-canvas'?target:s==='#summon'?orb:null;},
     createElement:()=>canvas(),addEventListener(){}};
   class Image{constructor(){this.naturalWidth=400;this.naturalHeight=400;}set src(s){queueMicrotask(()=>this.onload());}}
-  const ctx=vm.createContext({document:doc,Image,matchMedia:s=>({matches:s.includes('reduced-motion')&&reduced,addEventListener(){}}),
+  const ctx=vm.createContext({window:{addEventListener(){}},document:doc,Image,matchMedia:s=>({matches:s.includes('reduced-motion')&&reduced,addEventListener(){}}),
     MutationObserver:class{constructor(fn){this.fn=fn}observe(n,settings){watchers.push({n,settings,fn:this.fn})}},
+    setTimeout:(fn,ms)=>{assert.equal(ms,40);idle=fn;return 1},clearTimeout:()=>{idle=null},
     requestAnimationFrame:fn=>{next=fn;return 1},performance:{now:()=>0}});
   vm.runInContext(read('layered-orb.js'),ctx);
   await new Promise(resolve=>setImmediate(resolve));
@@ -34,11 +35,12 @@ async function renderer(reduced=false){
     return {pose:orb.dataset.referencePose,action:orb.dataset.referenceAction,
       alpha:Number(orb.dataset.orbitAlpha),width:Number(orb.dataset.orbitThickness),diameter:Number(orb.dataset.orbitDiameter)};
   }
-  return {set,frame,orb,body,queued:()=>Boolean(next)};
+  return {set,frame,orb,body,queued:()=>Boolean(next||idle)};
 }
 test('actual layered renderer produces clearly different calm/awake disk energy and cadence at same idle phase',async()=>{
   const r=await renderer();
   const a=r.frame(100),b=r.frame(2800);
+  assert.equal(r.queued(),true);
   assert.equal(a.pose,'calm');assert.equal(b.pose,'calm');assert.ok(a.alpha!==b.alpha);
   r.set('listening');
   const c=r.frame(3000),d=r.frame(3950);

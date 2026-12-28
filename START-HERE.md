@@ -2,7 +2,7 @@
 
 ## 当前入口 · 统一交互优化与 Stage 9 恢复
 
-**先分清三条线。** Linux 首次真实操作的成功版本已冻结，公开 main 保存组件与证据，统一语音开发分支保存离线候选。三者不能互相代替。当前正在核实正式入口与缺口，未签核新版本。
+**当前请先读 [Dot 真机工作单](docs/DOT-DEVICE-PLAN.md)。** main 已接入 bc8f141 的可选 Linux 统一预览与主控修复。请从 main 开新测试分支。真实服务、平台和 R7 待验，原 Stage 9 成功冻结版单独保留。
 
 1. 获取最新 origin/main，记录完整提交、工作区和候选 SHA。读 [CORE](CORE.md)、[TASKS](TASKS.md) 和 [AGENTS](AGENTS.md)。产品目标、实际进度和合入权限分别核对。
 2. 从[恢复记录](docs/STAGE9-RECOVERY.md)查分支、哈希、缺失材料和复跑命令。再对照 [R9 冻结记录](development/r9-20261228/CHANGELOG.md)、[公开范围](development/r9-20261228/PUBLICATION-AND-PLATFORM-STATUS.md)与[实证状态](docs/PROJECT-STATUS.md)。先查记录，不要求用户重述整段历史。

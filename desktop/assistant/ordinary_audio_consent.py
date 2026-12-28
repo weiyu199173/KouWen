@@ -12,7 +12,7 @@ import math
 import time
 
 from desktop.voice.controller import MAX_FRAMES
-from desktop.voice.mic import SequenceScope
+from desktop.voice.mic import SequenceScope,SESSION_LIMIT
 
 _BATCH_SECONDS=150.
 _CAPTURE_SECONDS=30.
@@ -406,3 +406,192 @@ def present_native_audio_approval(owner,*,profile="short"):
     """
     from gi.repository import Gtk
     return _present(Gtk,owner,_NATIVE_MINT,profile=profile)
+
+
+# Independent fixture mint, never a promotion of OrdinaryAudioApproval.
+# Production must add a native consent with explicit receiver/range/expiry
+# and a repeatable verified transport. The existing one-shot grant is intact.
+_LISTENING_FIXTURE=object()
+_LISTENING_ACTIVATED_FIXTURE=object()
+_LISTENING_NATIVE_ACTIVATION=object()
+LISTENING_SEGMENT_MAX_FRAMES=_LONG_SEGMENT_FRAMES
+
+
+class ListeningFixtureApproval:
+    def __init__(self,mint,owner,*,seconds,activation=None,native_link=None):
+        from .persistent_interaction_consent import InteractionActivation
+        if type(owner) is not object:raise ValueError("exact listening owner required")
+        real=mint is _LISTENING_NATIVE_ACTIVATION
+        if mint is _LISTENING_ACTIVATED_FIXTURE or real:
+            if (seconds is not None or type(activation) is not InteractionActivation
+                    or activation.controller._owner is not owner
+                    or not activation.authority_current()):raise ValueError("exact native activation required")
+            if real:
+                from .official_desktop_link import OfficialDesktopLink
+                from .official_desktop_speech import OfficialListeningAsrAccess
+                if (type(native_link) is not OfficialDesktopLink or native_link.is_loopback_fixture
+                        or not native_link.listening_native or native_link.voice_preview
+                        or OfficialListeningAsrAccess.native_recipient(native_link)!=activation.scope.audio_receiver):
+                    raise ValueError("exact real listening pairing and recipient required")
+            elif native_link is not None:raise ValueError("fixture cannot use native listening pairing")
+            deadline=float("inf");generation=activation.generation-1
+        elif (mint is _LISTENING_FIXTURE and activation is None and native_link is None
+                and type(seconds) in (int,float) and math.isfinite(seconds) and 0<seconds<=SESSION_LIMIT):
+            deadline=time.monotonic()+seconds;generation=0
+        else:raise ValueError("bounded or explicitly activated listening fixture required")
+        self._owner=owner;self.deadline=deadline;self.activation=activation
+        self.real,self.native_link=real,native_link
+        self._lock=Lock();self._veto=Event();self._generation=generation
+        self._lease=None
+
+    def current(self,owner):
+        # PortAudio callback: only local Events and monotonic deadline.
+        a=self.activation
+        return (owner is self._owner and not self._veto.is_set() and time.monotonic()<self.deadline
+                and (a is None or a.local_current()))
+
+    def authority_current(self,owner):
+        # Reader/transport/Host boundary only, never PortAudio callback.
+        return self.current(owner) and (self.activation is None or self.activation.authority_current())
+
+    def next_source(self,owner):
+        # The previous *actual* source must have retired and released both
+        # reader and worker. No source callback while holding approval lock.
+        with self._lock:
+            if not self.current(owner):return None
+            old=self._lease
+            if self.activation is not None and old is not None:return None
+        if old is not None:
+            src=old._source
+            if (not old._retired.is_set() or src is None
+                    or src.release_known is not True or not src.join(0)):return None
+        with self._lock:
+            if self._lease is not old or not self.current(owner):return None
+            self._generation+=1
+            self._lease=_ListeningGeneration(self,owner,self._generation)
+            return self._lease
+
+    def revoke(self,owner):
+        with self._lock:
+            if owner is not self._owner:return False
+            changed=not self._veto.is_set()
+            self._veto.set()
+            if self._lease is not None:self._lease._retired.set()
+            return changed
+
+
+def fixture_listening_approval(owner,*,seconds=SESSION_LIMIT):
+    return ListeningFixtureApproval(_LISTENING_FIXTURE,owner,seconds=seconds)
+
+
+def activated_listening_fixture(owner,activation):
+    # Durable approval is not an input argument; only a live private
+    # native activation selected by NativeInteractionConsent qualifies.
+    return ListeningFixtureApproval(_LISTENING_ACTIVATED_FIXTURE,owner,seconds=None,activation=activation)
+
+
+def activated_listening_native(owner,activation,link):
+    return ListeningFixtureApproval(_LISTENING_NATIVE_ACTIVATION,owner,
+        seconds=None,activation=activation,native_link=link)
+
+
+class _ListeningGeneration:
+    def __init__(self,approval,owner,generation):
+        self.approval,self._owner,self.generation=approval,owner,generation
+        self.deadline=approval.deadline
+        self._retired=Event();self._source=None;self._transport=None;self._device_claimed=False
+
+    def current(self,owner):
+        return (owner is self._owner and self.approval._lease is self
+                and not self._retired.is_set() and self.approval.current(owner))
+
+    def bind(self,owner,source):
+        from desktop.voice.continuous import ContinuousSpeechSource
+        with self.approval._lock:
+            if (not self.current(owner) or self._source is not None
+                    or type(source) is not ContinuousSpeechSource
+                    or source._listening is not self or source._listening_owner is not owner
+                    or source._token is not None):return False
+            self._source=source;return True
+
+    def register_transport(self,owner,source,attempt,cancel):
+        # Binding is local, nonblocking, and specific to the actual source.
+        with self.approval._lock:
+            if (not self.current(owner) or self._source is not source
+                    or self._transport is not None or not callable(cancel)):return False
+            self._transport=(attempt,cancel);return True
+
+    def clear_transport(self,owner,source,attempt):
+        with self.approval._lock:
+            if (owner is self._owner and source is self._source and self._transport is not None
+                    and self._transport[0] is attempt):self._transport=None
+
+    def cancel_transport(self,owner,source):
+        with self.approval._lock:
+            if (owner is not self._owner or source is not self._source
+                    or not self._retired.is_set()):return
+            transport=self._transport;self._transport=None
+        if transport is not None:
+            try:transport[1]()
+            except Exception:pass
+
+    def retire_unstarted(self,owner,source):
+        # The controller retains the unstarted exact source so it can
+        # prove the failed/withdrawn start before any new generation.
+        with self.approval._lock:
+            if owner is not self._owner or self.approval._lease is not self:return False
+            if self._source is None:self._source=source
+            if self._source is not source:return False
+            self._retired.set();return True
+
+
+class _ListeningCaptureCancel:
+    # PortAudio callback is Event/monotonic-only. No provider/Host locks.
+    def __init__(self,event,lease,owner,*,source=None,token=None):
+        self._event,self._lease,self._owner=event,lease,owner
+        self._source,self._token=source,token
+
+    def claim_unbounded(self):
+        # Only this original reserved reader, from a current private
+        # explicit activation, may open a stream without the old QA timer.
+        from desktop.voice.continuous import ContinuousSpeechSource
+        import threading
+        s,lease=self._source,self._lease
+        if type(s) is not ContinuousSpeechSource or lease.approval.activation is None:return False
+        with s._cond,lease.approval._lock:
+            if (s._reader is not threading.current_thread() or s._token is not self._token
+                    or s._token is None or s._cancel is not self._event or s._capture is not None
+                    or s._listening is not lease or s._listening_owner is not self._owner
+                    or lease._source is not s or lease._device_claimed
+                    or s._deadline!=float("inf") or not lease.current(self._owner) or self.is_set()):return False
+            lease._device_claimed=True;return True
+
+    def is_set(self):
+        return self._event.is_set() or not self._lease.current(self._owner)
+
+
+@dataclass(frozen=True,eq=False,slots=True,repr=False)
+class ListeningSegment:
+    source:object
+    token:object
+    generation:int
+    epoch:int
+    ordinal:int
+    start:object
+    end:object
+    pcm:bytes=field(repr=False)
+
+
+@dataclass(frozen=True,eq=False,slots=True,repr=False)
+class ListeningFinal:
+    # A fixture transcript, NOT a real signed ASR or execution receipt.
+    # No PCM reference survives this record.
+    source:object
+    token:object
+    generation:int
+    epoch:int
+    ordinal:int
+    text:str=field(repr=False)
+
+    def claim(self,owner):
+        return self.source.claim_listening_final(owner,self)

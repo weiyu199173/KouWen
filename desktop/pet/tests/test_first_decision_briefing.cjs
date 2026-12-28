@@ -1,0 +1,143 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {create}=require('../web/task-briefing.js');
+const id=n=>n.toString(16).padStart(32,'0');
+const record=(n,status,route,text='')=>({taskId:id(100+n),revision:1,requestId:id(n),status,text,...(route?{route}:{})});
+const snapshot=(records,scope=id(999),old={})=>({...old,nativeFirstDecision:{scope,records}});
+const old={phase:'thinking',dshTask:{taskId:id(50),revision:1,paused:false},dshPreview:{taskId:id(50),revision:1,status:'ready'}};
+function harness(){const m=create({ttl:1000});let seq=0,now=0;return {m,feed:s=>m.ingest(s,{scope:'local-page',sequence:++seq},now),view:()=>m.view(now),step:ms=>{now+=ms;return m.view(now)}}}
+test('first A/C/D receipts coexist and old lane remains genuine; no work completion implied',()=>{
+ const h=harness();h.feed(snapshot([record(1,'computer_deferred','C'),record(2,'dsh_submitted','D'),record(3,'answer','A','完整答复')],id(999),old));
+ const v=h.view();assert.equal(v.visible.length,3);assert.equal(v.queued,1);
+ assert.equal(v.records.filter(x=>x.firstInput).length,3);
+ assert.equal(v.records.find(x=>x.status==='first-computer_deferred').fixed,false);
+ assert.equal(v.records.find(x=>x.status==='first-dsh_submitted').fixed,false);
+ const a=v.records.find(x=>x.status==='first-answer');assert.equal(a.fixed,true);assert.equal(a.firstDetail,'完整答复');assert.equal(a.boundTaskId,id(103));
+ assert.ok(v.records.some(x=>x.kind==='dsh'&&x.current));
+ h.step(100000);assert.ok(h.view().visible.some(x=>x.key===a.key));
+ h.m.dismiss(a.key,100000);h.feed(snapshot([record(3,'answer','A','完整答复')],id(999),old));assert.ok(!h.view().visible.some(x=>x.key===a.key));
+});
+test('provisional cannot become work proof, genuine terminal replaces expired card, immutable terminal',()=>{
+ const h=harness();h.feed(snapshot([record(1,'provisional','A','尚未完整')]));h.step(5000);
+ assert.equal(h.view().visible.length,0);
+ h.feed(snapshot([record(1,'answer','A','真实完整版')]));const a=h.view().visible[0];assert.equal(a.firstDetail,'真实完整版');
+ h.feed(snapshot([record(1,'answer','A','冒充另一答复')]));assert.equal(h.m.select(a.key).firstDetail,'真实完整版');
+});
+test('scope change removes old first details without retiring original DSH',()=>{
+ const h=harness();h.feed(snapshot([record(1,'answer','A','档案一答复')],id(999),old));
+ let a=h.view().records.find(x=>x.firstInput);h.feed(snapshot([],id(1000),old));
+ assert.equal(h.m.select(a.key),null);assert.ok(h.view().records.some(x=>x.kind==='dsh'));
+});
+test('corruption, wrong route or oversize records deny display without fake status',()=>{
+ const h=harness();h.feed(snapshot([record(1,'computer_scheduled','A')],id(999),old));
+ assert.equal(h.view().records.some(x=>x.firstInput),false);
+ h.feed(snapshot([record(1,'answer','A','正文'),record(1,'answer','A','再次')],id(999),old));
+ assert.equal(h.view().records.some(x=>x.firstInput),false);
+ h.feed(snapshot([record(2,'answer','A','正文')],id(999),old));assert.equal(h.view().records.filter(x=>x.firstInput).length,1);
+ h.feed({...old,nativeFirstDecision:{scope:'bad',records:[]}});assert.equal(h.view().records.some(x=>x.firstInput),false);
+});
+
+test('queued final reports no model send and exact stale queue terminal is fixed',()=>{
+ const h=harness();
+ h.feed(snapshot([record(1,'queued'),record(2,'answer','A','另一个有效答复')],id(999),old));
+ const q=h.view().records.find(x=>x.status==='first-queued');
+ assert.ok(q);assert.equal(q.fixed,false);assert.match(q.firstDetail,/尚未发送模型/);
+ h.feed(snapshot([record(1,'queue_retired'),record(2,'answer','A','另一个有效答复')],id(999),old));
+ const r=h.m.select(q.key);assert.equal(r.status,'first-queue_retired');assert.equal(r.fixed,true);
+ assert.match(r.firstDetail,/没有发送模型/);assert.ok(h.view().records.some(x=>x.kind==='dsh'&&x.current));
+ h.m.dismiss(q.key,0);h.feed(snapshot([record(1,'queue_retired')],id(999),old));
+ assert.ok(!h.view().visible.some(x=>x.key===q.key));
+});
+
+test('actual independent D observations retain task list with at most three visual slots',()=>{
+ const h=harness();
+ h.feed(snapshot([record(1,'dsh_submitted','D'),record(2,'dsh_running','D'),record(3,'answer','A','独立答复'),
+                  record(4,'computer_scheduled','C'),record(5,'dsh_queued','D')],id(999),old));
+ let v=h.view();assert.equal(v.visible.length,3);assert.equal(v.records.filter(x=>x.firstInput).length,5);
+ const a=v.records.find(x=>x.taskId===id(1));assert.equal(a.fixed,false);
+ assert.match(a.firstDetail,/结果待返回/);
+ h.feed(snapshot([record(1,'dsh_completed','D','实际官方正文'),record(2,'dsh_stopping','D'),
+                  record(3,'answer','A','独立答复'),record(4,'computer_scheduled','C'),record(5,'dsh_queued','D')],id(999),old));
+ v=h.view();const completed=h.m.select(a.key);
+ assert.equal(completed.status,'first-dsh_completed');assert.equal(completed.fixed,true);
+ assert.match(completed.firstDetail,/实际官方正文/);assert.match(completed.firstDetail,/实际外部效果需核对/);
+ assert.ok(!completed.summary.includes('实际官方正文'));
+ const b=v.records.find(x=>x.taskId===id(2));assert.equal(b.fixed,false);
+ h.feed(snapshot([record(1,'dsh_completed','D','实际官方正文'),record(2,'dsh_stop_unknown','D')],id(999),old));
+ assert.equal(h.m.select(b.key).fixed,true);assert.match(h.m.select(b.key).firstDetail,/未确认原 DSH 停止/);
+ assert.equal(h.m.select(a.key).status,'first-dsh_completed');
+ assert.ok(h.view().records.some(x=>x.kind==='dsh'&&x.current));
+});
+
+test('deferred C updates distinguish reobservation from unresolved old effect or local withdrawal',()=>{
+ for(const [status,fixed] of [['computer_update_unverified',true],['computer_update_expired',true],['computer_update_stopped',true],['computer_reobserved',false]]){
+  const h=harness();h.feed(snapshot([record(1,'computer_deferred','C')]));
+  h.feed(snapshot([record(1,status,'C')]));
+  const r=h.view().records.find(x=>x.status==='first-'+status);
+  assert.ok(r,status);assert.equal(r.fixed,fixed);assert.notEqual(r.status,'done');
+ }
+});
+
+test('typed C state preserves independent D and only proved terminals stay fixed',()=>{
+ for(const status of ['computer_verified','computer_unknown','computer_stopped','computer_handoff']){
+  const h=harness();
+  const same=[record(2,'answer','A','独立回答'),record(3,'dsh_submitted','D')];
+  h.feed(snapshot([record(1,'computer_running','C'),...same],id(999),old));
+  const c=h.view().records.find(x=>x.status==='first-computer_running');
+  assert.ok(c);assert.equal(c.fixed,false);
+  h.feed(snapshot([record(1,status,'C'),...same],id(999),old));
+  const ended=h.m.select(c.key);
+  assert.equal(ended.status,'first-'+status);assert.equal(ended.fixed,true);
+  assert.equal(h.view().records.find(x=>x.status==='first-answer').firstDetail,'独立回答');
+  assert.equal(h.view().records.find(x=>x.status==='first-dsh_submitted').fixed,false);
+  assert.ok(h.view().visible.length<=3);
+  h.feed(snapshot([record(1,'computer_running','C'),...same],id(999),old));
+  assert.equal(h.m.select(c.key).status,'first-'+status);
+ }
+});
+
+test('v2 old C/D exact admitted receipt binds request preview once, never A or later target',()=>{
+ const h=harness(), q=id(1), exec=id(40);
+ const waiting={...record(1,'waiting'),taskId:q,revision:1};
+ h.feed(snapshot([waiting,record(2,'answer','A','独立回答')]));
+ let first=h.view().records.find(x=>x.taskId===q);
+ assert.equal(first.boundTaskId,q);assert.equal(first.boundRevision,1);
+ const accepted={...record(1,'dsh_admitted','D'),taskId:exec,revision:2};
+ h.feed(snapshot([accepted,record(2,'answer','A','独立回答')]));
+ const bound=h.m.select(first.key);assert.equal(bound.status,'first-dsh_admitted');
+ assert.equal(bound.boundTaskId,exec);assert.equal(bound.boundRevision,2);assert.equal(bound.fixed,false);
+ assert.match(bound.firstDetail,/尚待原 DSH 提交回执/);
+ assert.equal(h.view().records.filter(x=>x.taskId===q).length,1);
+ h.feed(snapshot([{...accepted,status:'dsh_running'},record(2,'answer','A','独立回答')]));
+ assert.equal(h.m.select(first.key).status,'first-dsh_running');
+ // Neither a later different target nor stale request-shaped waiting
+ // can change this genuine first claim identity or ordinary A.
+ h.feed(snapshot([{...accepted,taskId:id(41),revision:3,status:'dsh_running'},record(2,'answer','A','独立回答')]));
+ assert.equal(h.m.select(first.key).boundTaskId,exec);
+ h.feed(snapshot([waiting,record(2,'answer','A','独立回答')]));
+ assert.equal(h.m.select(first.key).boundRevision,2);
+ assert.equal(h.view().records.find(x=>x.taskId===id(2)).firstDetail,'独立回答');
+ const c=harness(), cp={...record(4,'queued'),taskId:id(4),revision:1};
+ c.feed(snapshot([cp]));
+ c.feed(snapshot([{...record(4,'computer_deferred','C'),taskId:id(90),revision:2}]));
+ const cut=c.view().records.find(x=>x.taskId===id(4));
+ assert.equal(cut.boundTaskId,id(90));assert.equal(cut.boundRevision,2);assert.equal(cut.status,'first-computer_deferred');
+ const x=harness(), a={...record(3,'waiting'),taskId:id(3),revision:1};
+ x.feed(snapshot([a]));
+ x.feed(snapshot([{...record(3,'answer','A','不能更换'),taskId:id(55),revision:2}]));
+ assert.equal(x.view().records.find(x=>x.taskId===id(3)).boundTaskId,id(3));
+});
+
+test('v2 genuine following revision and refused attempt display separately without fake duplicate',()=>{
+ const h=harness(), task=id(80);
+ const old={...record(1,'dsh_running','D'),taskId:task,revision:1};
+ const candidate={...record(2,'waiting'),taskId:id(2),revision:1};
+ h.feed(snapshot([old,candidate]));
+ const failed={...record(2,'dsh_not_admitted','D'),taskId:task,revision:2};
+ h.feed(snapshot([old,failed]));
+ const v=h.view(), own=v.records.filter(r=>r.firstInput&&r.boundTaskId===task);
+ assert.equal(own.length,2);
+ assert.deepEqual(own.map(r=>[r.boundRevision,r.status]),[[1,'first-dsh_running'],[2,'first-dsh_not_admitted']]);
+ assert.ok(v.visible.length<=3);
+});

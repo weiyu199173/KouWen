@@ -18,6 +18,26 @@ export function wireBody(l,body){
     exact(m.content[0],['type','text'])&&m.content[0].type==='text'&&m.content[0].text===l.goal
 }
 
+// No-Session first decision has a separate scoped lane inside the same
+// fence. No new transport, credential header, or Session identity is minted.
+function firstBody(l,body){
+  if(!exact(body,['model','stream','messages','max_tokens','thinking','system'])||
+     body.model!==MODEL||body.stream!==true||body.max_tokens!==l.maxTokens||
+     !exact(body.thinking,['type'])||body.thinking.type!=='disabled'||
+     body.system!==l.system||!Array.isArray(body.messages)||body.messages.length!==1)return false
+  const m=body.messages[0]
+  return exact(m,['role','content'])&&m.role==='user'&&Array.isArray(m.content)&&m.content.length===1&&
+    exact(m.content[0],['type','text'])&&m.content[0].type==='text'&&m.content[0].text===l.text
+}
+function firstHeaders(headers){
+  const keys=new Set(['user-agent','content-type','accept','anthropic-version',
+    'x-deepseek-harness-user-id','x-api-key'])
+  return headers!==null&&typeof headers==='object'&&!Array.isArray(headers)&&
+    Object.keys(headers).every(k=>keys.has(k))&&Object.hasOwn(headers,'x-api-key')&&
+    headers['content-type']==='application/json'&&headers.accept==='text/event-stream'&&
+    headers['anthropic-version']==='2023-06-01'
+}
+
 export function installWireFence(ctx,endpoint){
   const scope=new AsyncLocalStorage(),marker=Symbol.for('cordis.original')
   // Locked Cordis traceable service getters return shadow-method proxies
@@ -30,8 +50,19 @@ export function installWireFence(ctx,endpoint){
   if(typeof originalFetch!=='function'||typeof originalPrepare!=='function'||typeof originalHeaders!=='function')throw Error('KOUWEN_WIRE_UNAVAILABLE')
   const hostname=new URL(endpoint).hostname
   let enabled=true
+  const first=new WeakSet()
+  const firstLive=l=>enabled&&first.has(l)&&l.current()===true&&l.signal.aborted===false
   const valid=l=>enabled&&live(l)&&l.signal?.aborted===false&&l.streamed===1
   const wrappedPrepare=async function(request){
+    const own=scope.getStore()
+    if(first.has(own)){
+      if(!intact()||!firstLive(own)||own.wirePrepared!==0||
+         request?.sessionId!==undefined||request?.purpose!==undefined||
+         request?.hostname!==hostname||request?.signal?.aborted!==false||
+         !firstBody(own,request.body))throw Error('KOUWEN_FIRST_WIRE_DENIED')
+      own.wirePrepared=1
+      return {fields:{},accept:async()=>{}}
+    }
     const l=leaseFor(request?.sessionId)
     if(!l)return originalPrepare.call(this,request)
     // Do not invoke official session-log/inventory extension providers for
@@ -43,6 +74,13 @@ export function installWireFence(ctx,endpoint){
     return {fields:{},accept:async()=>{}}
   }
   const wrappedHeaders=function(request){
+    const own=scope.getStore()
+    if(first.has(own)){
+      if(!intact()||!firstLive(own)||own.wirePrepared!==1||
+         request?.sessionId!==undefined||request?.purpose!==undefined||
+         request?.signal?.aborted!==false)throw Error('KOUWEN_FIRST_WIRE_DENIED')
+      return {}
+    }
     const l=leaseFor(request?.sessionId)
     if(!l)return originalHeaders.call(this,request)
     if(scope.getStore()!==l||!valid(l)||!intact()||l.wirePrepared!==1)throw Error('KOUWEN_WIRE_DENIED')
@@ -51,6 +89,18 @@ export function installWireFence(ctx,endpoint){
   const wrappedFetch=function(input,init){
     const l=scope.getStore()
     if(!l)return originalFetch.call(this,input,init)
+    if(first.has(l)){
+      if(!intact()||!firstLive(l)||l.wirePrepared!==1||l.posts!==0||
+         typeof input!=='string'||input!==endpoint||init?.method!=='POST'||
+         init.redirect!=='error'||init.signal?.aborted!==false||
+         typeof init.body!=='string'||Buffer.byteLength(init.body)>196608||
+         !firstHeaders(init.headers))throw Error('KOUWEN_FIRST_WIRE_DENIED')
+      let body
+      try{body=JSON.parse(init.body)}catch{throw Error('KOUWEN_FIRST_WIRE_DENIED')}
+      if(JSON.stringify(body)!==init.body||!firstBody(l,body))throw Error('KOUWEN_FIRST_WIRE_DENIED')
+      l.posts=1
+      return originalFetch.call(this,input,{...init,signal:AbortSignal.any([init.signal,l.signal])})
+    }
     if(!intact()||!valid(l)||l.wirePrepared!==1||l.posts!==0||typeof input!=='string'||input!==endpoint||
       init?.method!=='POST'||init.redirect!=='error'||init.signal?.aborted!==false||
       typeof init.body!=='string'||Buffer.byteLength(init.body)>24576)throw Error('KOUWEN_WIRE_DENIED')
@@ -107,5 +157,36 @@ export function installWireFence(ctx,endpoint){
       }
     }finally{await scope.run(l,()=>iterator.return?.())}
   }
-  return {intact,dispose,dispatch}
+  // The caller is the trusted official provider adapter. The reserved
+  // identity must be live at every last send/iteration. If provider retry,
+  // attachments, session-log extension or any other fetch attempts occur,
+  // they fail inside this scope without reaching the original transport.
+  async function* firstStream(request,source){
+    if(!intact()||typeof request?.current!=='function'||request.current()!==true||
+       !(request.signal instanceof AbortSignal)||request.signal.aborted||
+       typeof request.system!=='string'||typeof request.text!=='string'||
+       !Number.isInteger(request.maxTokens)||request.maxTokens<1||request.maxTokens>16384||
+       typeof source!=='function')throw Error('KOUWEN_FIRST_WIRE_DENIED')
+    const controller=new AbortController()
+    const l={...request,signal:AbortSignal.any([request.signal,controller.signal]),wirePrepared:0,posts:0}
+    first.add(l)
+    let iterator
+    try{
+      const output=await scope.run(l,()=>source(l.signal))
+      iterator=scope.run(l,()=>output[Symbol.asyncIterator]())
+      while(true){
+        if(!intact()||!firstLive(l))throw Error('KOUWEN_FIRST_WIRE_DENIED')
+        const result=await scope.run(l,()=>iterator.next())
+        if(!intact()||!firstLive(l)||l.wirePrepared!==1||l.posts!==1)throw Error('KOUWEN_FIRST_WIRE_DENIED')
+        if(result.done)return
+        yield result.value
+      }
+    }finally{
+      controller.abort()
+      if(iterator)await scope.run(l,()=>iterator.return?.())
+      // Keep weak-set membership for detached asynchronous provider work:
+      // it must still be denied, never mistaken for an unrelated fetch.
+    }
+  }
+  return {intact,dispose,dispatch,firstStream}
 }

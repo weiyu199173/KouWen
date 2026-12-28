@@ -27,6 +27,34 @@ def prepare(dest):
     p.write_text(s)
     from .upstream_refinements import patch_tree
     patch_tree(dest/'src',once)
+    from .patch_scoped_session_seed import patch_tree as patch_seed
+    patch_seed(dest/'src',once)
+    from .action_ledger_upstream import patch_actions
+    patch_actions(dest/'src',once)
+    from .native_detail_upstream import patch_tree as patch_detail
+    patch_detail(dest/'src',once)
+    # Keep timing in the actual original provider transport, after constructing
+    # its request, not in an IPC dispatch or stand-in HTTP client.
+    p=dest/'src/freefall/providers/_http.py';s=p.read_text()
+    s=once(s,'    resp = await c.send(c.build_request("POST", url, headers=headers, json=payload), stream=True)',
+        '    request = c.build_request("POST", url, headers=headers, json=payload)\n'
+        '    probe = getattr(timing, "_kouwen_direct_probe", None)\n'
+        '    if probe is not None: probe.before_send()\n'
+        '    resp = await c.send(request, stream=True)')
+    s=once(s,'async def aclose_all() -> None:',"""
+async def warm_if_no_direct_pool(base_url: str) -> bool:
+    # Only the actual direct fixed recipient. A previously used client
+    # may already have a live pooled connection; never send periodic HEADs
+    # or create a second client just to guess connection age.
+    if base_url != "https://api.deepseek.com": return False
+    entry = _clients.get(base_url)
+    if entry is not None and entry[0] is asyncio.get_running_loop() and not entry[1].is_closed:
+        return False
+    return await warm(base_url)
+
+
+async def aclose_all() -> None:""")
+    p.write_text(s)
     # The original native launcher uses Python -I; ship the engine modules
     # in the same isolated package, not an ambient PYTHONPATH or config.
     package=dest/'src'/'computer_engine';package.mkdir()

@@ -16,7 +16,7 @@ assert(hist);assert.deepEqual(hist.records.map(r=>r.team.source),['dsh_voice_tea
 assert.equal(hist.records[1].taskId,a.taskId);assert.equal(hist.records[1].turn,a.turn);
 assert.equal(hist.records[0].taskId,b.taskId);assert.equal(hist.records[0].turn,b.turn);
 const harness=fs.readFileSync(path.join(__dirname,'test_pet_split.cjs'),'utf8').split("test('idle only the existing summon;")[0];
-assert(harness.includes('function fixture()')&&!harness.includes("test('idle only"));
+assert(harness.includes('function fixture(size={})')&&!harness.includes("test('idle only"));
 const f=new Function('require','__dirname',harness+'\nreturn fixture;')(require,__dirname)(),{$}=f;
 const text=el=>[el.textContent,...(el.children||[]).map(text)].join(' ');
 let peak=0;

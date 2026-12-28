@@ -91,6 +91,8 @@ jobs:
           python -m computer_engine.ci.prepare native linux "$stage"
           cargo +"$RUST_TOOLCHAIN" test --locked --manifest-path "$stage/upstream/freefall/clients/Cargo.toml" -p freefall-client-core --test kouwen_owner_speech
           cargo +"$RUST_TOOLCHAIN" test --locked --manifest-path "$stage/upstream/freefall/clients/Cargo.toml" -p freefall-client-core --lib app_wire
+          cargo +"$RUST_TOOLCHAIN" test --locked --manifest-path "$stage/upstream/freefall/clients/Cargo.toml" -p freefall-protocol --lib first_wire
+          cargo +"$RUST_TOOLCHAIN" test --locked --manifest-path "$stage/upstream/freefall/clients/Cargo.toml" -p freefall-client-core --test kouwen_frame_geometry --test kouwen_selected_display --test kouwen_native_command_clock --test kouwen_release_receipt --test kouwen_portal_acceptance_report --test kouwen_native_inspect
           cargo +"$RUST_TOOLCHAIN" test --locked --manifest-path "$stage/upstream/freefall/clients/Cargo.toml" -p freefall-linux --features gio-apps,pipewire --lib
           cargo +"$RUST_TOOLCHAIN" build --locked --release --manifest-path "$stage/upstream/freefall/clients/Cargo.toml" -p freefall-linux --features gio-apps,pipewire
           python -m computer_engine.ci.glibc_check "$stage/upstream/freefall/clients/target/release/freefall-linux"
@@ -102,6 +104,7 @@ jobs:
           python -m computer_engine.ci.prepare native windows "$stage"
           cargo +"$RUST_TOOLCHAIN" test --locked --target x86_64-pc-windows-msvc --manifest-path "$stage/upstream/freefall/clients/Cargo.toml" -p freefall-client-core --test kouwen_owner_speech
           cargo +"$RUST_TOOLCHAIN" test --locked --target x86_64-pc-windows-msvc --manifest-path "$stage/upstream/freefall/clients/Cargo.toml" -p freefall-client-core --lib app_wire
+          cargo +"$RUST_TOOLCHAIN" test --locked --target x86_64-pc-windows-msvc --manifest-path "$stage/upstream/freefall/clients/Cargo.toml" -p freefall-protocol --lib first_wire
           cargo +"$RUST_TOOLCHAIN" test --locked --target x86_64-pc-windows-msvc --manifest-path "$stage/computer_engine/native/windows/Cargo.toml" --features owner-gui --lib
           cargo +"$RUST_TOOLCHAIN" build --locked --target x86_64-pc-windows-msvc --manifest-path "$stage/computer_engine/native/windows/Cargo.toml" --features owner-gui --lib --bin kouwen-native-owner-windows
           python -m computer_engine.ci.windows_owner_entry "$stage/computer_engine/native/windows/target/x86_64-pc-windows-msvc/debug/kouwen-native-owner-windows.exe"

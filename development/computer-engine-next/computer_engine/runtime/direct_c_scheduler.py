@@ -1,0 +1,358 @@
+"""Actual authenticated direct C -> original ComputerSession scheduler.
+
+Private owner lane only: no renderer command, model-derived authority, new
+scheduler, additional capture, second Brain, or raw/native input call.
+First narrow live path accepts C/new on an actually selected display. A later
+same-task final requires the existing Host's independently retained revision
+and release/effect handoff, never a fabricated enqueue/readback witness.
+"""
+from __future__ import annotations
+import asyncio
+from dataclasses import asdict
+from freefall.commands import Command
+from freefall.server.dispatch import SessionBrain, WireGate, WireSink
+from freefall.decide.structured import StructuredDecider
+from .c_scheduler import CDispatchReceipt, CExecutionBarrier, NativeCTaskRef
+from .first_decision import FirstDecisionResult
+from .first_decision_ipc import FIELDS, digest, text_hash, valid_header, valid_direct_grant, valid_direct_accept
+from .native_frame_factory import NativeFrameFactory, native_factory
+from .unified_route import Binding, ClaimedDecision
+from .direct_first_provider import CONFIGURATION, DirectFirstDeepSeekProvider
+from .direct_action_effect import ActionEffectWitness
+
+COORD = {"click":("x","y"),"double":("x","y"),"move":("x","y"),
+         "drag":("x1","y1","x2","y2"),"scroll":("x","y"),
+         "inspect":("x","y")}
+SINGLE_DISPLAY = frozenset(("press","type","open","hold","release"))
+NONACTING = frozenset(("say","done","note","task","wait"))
+POINTER_FIRST = frozenset(("click","double","drag","scroll"))
+OPEN_CAPABILITY = "kouwen.native.open.v1"
+
+class DirectCScheduler:
+    def __init__(self, owner):
+        from .session import ComputerSession
+        if not isinstance(owner,ComputerSession) or owner.owner is not True or owner.local or owner.ws is None:
+            raise ValueError("actual authenticated native owner required")
+        self.owner=owner
+        self._ws=owner.ws
+
+    def first_verbs(self,permit):
+        """Original selected display grammar; capability never inferred from
+        OS/model name or merely from the existence of an open parser."""
+        from .direct_owner_bootstrap import DirectPermit
+        try:
+            o=self.owner;b=permit.binding;g=dict(permit.grant);f=native_factory(o)
+            if (type(permit) is not DirectPermit or permit.owner is not o
+                    or type(b) is not Binding or b.frame_identity is None
+                    or not valid_direct_grant(g) or g["configuration"]!=CONFIGURATION
+                    or g["screen"]!="selected-display" or g["input"]!="selected-display"
+                    or not any(route=="C" for route,_ in g["allowed"])
+                    or permit.request_current() is not True or o.ws is not self._ws
+                    or not o.owner or o.local or o.closing or o.stopping or o.guard_tripped()
+                    or o.mode!="drive" or o.consent is not True or "drive" not in o.modes
+                    or o.capture_mode!="screen" or o.frames_held is not None
+                    or type(f) is not NativeFrameFactory or f.generation!=b.owner_generation
+                    or f.latest is None or f.latest.epoch!=b.frame_identity.epoch
+                    or f.latest.mapping.display_ref!=str(o.display) or o.display not in o.displays):
+                return frozenset()
+            verbs=POINTER_FIRST
+            if set(o.displays)=={o.display}:
+                verbs|=frozenset(("press","type"))
+                if OPEN_CAPABILITY in o.capabilities:verbs|={"open"}
+            return frozenset(verbs)
+        except Exception:return frozenset()
+
+    async def accept(self,result,claim,barrier,*,permit):
+        from .direct_owner_bootstrap import DirectPermit
+        from .c_execution import exact_c_coordinates
+        from .multi_target_route import TargetClaim
+        o=self.owner
+        def reject(reason,status="not_admitted"):
+            return CDispatchReceipt(status,reason)
+        try:
+            coords=exact_c_coordinates(result,claim) if type(result) is FirstDecisionResult else None
+            if (type(permit) is not DirectPermit or permit.owner is not o
+                    or type(result) is not FirstDecisionResult or coords is None or result.decision is None
+                    or result.status!="completed" or result.session is not o
+                    or type(barrier) is not CExecutionBarrier or not barrier.pending or barrier.bound):
+                return reject("exact accepted direct C owner reservation required")
+            d,b,x=coords
+            if (type(b) is not Binding or permit.binding is not b or d.route!="C"
+                    or x.dsh_session_ref is not None or b.dsh_session_ref is not None
+                    or result.provider is not permit.provider
+                    or type(result.provider) is not DirectFirstDeepSeekProvider
+                    or result.lease is None or result.lease.binding is not b
+                    or result.lease._ring is not o.ring or result.expected_brain is not None):
+                return reject("wrong actual direct C model/frame reservation")
+            h=dict(permit.header);g=dict(permit.grant);a=dict(permit.accepted)
+            i=b.frame_identity
+            if h.get("v")==2:
+                from .multi_target_wire import valid_header as validate
+                # Explicit target claim: preserve original request/frame
+                # identity while selecting independently pre-bound task.
+                proposal=result.target_proposal
+                if proposal is None or proposal.route!="C" or proposal.decision is not d:
+                    return reject("not the original v2 C proposal")
+                if type(claim) is not TargetClaim and proposal.alias!="new":
+                    return reject("old C needs exact selected execution claim")
+            else:validate=valid_header
+            if (i is None or not validate(h) or not valid_direct_grant(g) or not valid_direct_accept(a)
+                    or h.get("direct_grant")!=g or g["configuration"]!=CONFIGURATION
+                    or any(h.get(k)!=getattr(b,k) for k in FIELDS)
+                    or h["text_hash"]!=text_hash(b.final_text)
+                    or h["clock_ref"]!=i.clock_ref
+                    or {k:v for k,v in a.items() if k!="retained_final"}!={"route":"C","relation":d.relation,"task_id":x.task_id,
+                            "revision":x.revision,"authority_epoch":b.authority_epoch,
+                            "frame_hash":digest(asdict(i)),"configuration":g["configuration"],
+                            "dsh_configuration":g["dsh_configuration"]}
+                    or ["C",d.relation] not in g["allowed"] or permit.request_current() is not True
+                    or not result.verbs or not result.verbs<=self.first_verbs(permit)):
+                return reject("exact Host C relation/grant claim unavailable")
+            # The existing C scheduler only supports full selected-display
+            # Drive, not a window-limited session. Never widen the latter.
+            if g["screen"]!="selected-display" or g["input"]!="selected-display":
+                return reject("original selected-display input scope required")
+            refs=getattr(o,"_kouwen_c_native",{});previous=refs.get((x.profile_ref,x.task_id))
+            continuation=d.relation in ("continue","revise")
+            prior_g=g.get("prior_c")
+            if continuation:
+                if (type(previous) is not NativeCTaskRef or prior_g!=asdict(previous)
+                        or x.revision!=previous.revision+1 or b.request_id==previous.request_id
+                        or type(claim) is TargetClaim and (x.prior_revision!=previous.revision or x.native_task_id!=previous.native_task_id)
+                        or previous.owner_generation!=b.owner_generation or previous.project_ref!=b.project_ref):
+                    return reject("exact prior native execution grant unavailable","blocked_prior_outcome")
+            if (not continuation and (d.relation!="new" or h["v"]==1 and prior_g is not None)) or permit.native_ref is not None:
+                return reject("same-task update requires actual Host retention and release/effect handoff","blocked_prior_outcome")
+            from .active_c_handoff import handoffs
+            pending_handoff=handoffs(o).get((x.profile_ref,x.task_id))
+            busy=(o.current is not None or o.planning is not None or o.turn_busy() or o.tasks.active() is not None)
+            if continuation and (busy or pending_handoff is not None and pending_handoff.phase!="ready"):
+                from .direct_c_handoff import retain_and_freeze
+                return await retain_and_freeze(o,result,claim,permit,previous)
+            if (o.current is not None or o.planning is not None or o.turn_busy()
+                    or o.tasks.active() is not None or not continuation and previous is not None):
+                return reject("existing native task remains unchanged","blocked_active")
+            f=native_factory(o)
+            if (type(f) is not NativeFrameFactory or f.generation!=b.owner_generation or f.clock_ref!=i.clock_ref
+                    or result.lease._mailbox is not f.mailbox or f.owner is not o
+                    or result.lease.original_for_owner() is None
+                    or f.bound_frame_current(b,result.lease.original_for_owner()) is not True
+                    or f.latest_fresh(result.lease._age) is None):
+                return reject("actual native frame, clock or current target unavailable")
+        except Exception:return reject("invalid actual direct C owner admission")
+        key=(x.profile_ref,x.task_id)
+        context_holder={"brain":None,"witness":None}
+
+        def scope_live():
+            try:
+                observed=f.scope_observation(result.lease._age,allow_pending=True)
+                actual=observed[1] if observed is not None else None
+                return (o.owner is True and not o.local and o.ws is self._ws
+                        and not o.closing and not o.stopping and o.mode=="drive" and o.consent is True
+                        and "drive" in o.modes and o.capture_mode=="screen" and not o.private_capture
+                        and not o.guard_tripped() and o.frames_held is None
+                        and native_factory(o) is f and f.live()
+                        and f.generation==b.owner_generation and f.clock_ref==i.clock_ref
+                        and actual is not None and actual.epoch==i.epoch
+                        and actual.mapping.display_ref==str(o.display)
+                        and str(o.display)==i.mapping.display_ref and o.display in o.displays)
+            except Exception:return False
+
+        def permit_current():
+            try:
+                if not scope_live():return False
+                if permit.phase=="transferred":return permit.execution_current() is True
+                return permit.request_current() is True
+            except Exception:return False
+
+        def mapping(nid):
+            if nid is None:return permit.native_ref is None
+            r=getattr(o,"_kouwen_c_native",{}).get(key)
+            return (type(r) is NativeCTaskRef and type(permit.native_ref) is NativeCTaskRef
+                    and r.matches(x,nid) and permit.native_ref.matches(x,nid)
+                    and r.phase in ("reserved","scheduled") and o.current==nid
+                    and nid in o.user_tasks and o.tasks.get(nid) is not None)
+
+        def previous_current():
+            return (continuation and type(previous) is NativeCTaskRef and ref_for_task()==previous
+                    and permit.native_ref is None and permit.request_current() is True
+                    and o.current is None and o.planning is None and not o.turn_busy()
+                    and o.tasks.active() is None)
+        def ref_for_task():return getattr(o,"_kouwen_c_native",{}).get(key)
+        def advance(r,c,prior):
+            return (r is result and c is claim and continuation and prior==previous
+                    and asdict(prior)==g.get("prior_c") and permit.request_current() is True
+                    and prior.revision+1==x.revision and prior.request_id!=b.request_id)
+        def resume(r,c,prior,old_brain):
+            # A finished task row or a successful native ACK is not proof.
+            # Match the actual ended original plan, complete exact action
+            # ledger and verified readback; never resume a stopped/unknown job.
+            try:
+                if not (advance(r,c,prior) and previous_current()):return False
+                tid=prior.native_task_id
+                if pending_handoff is not None:
+                    from .native_handoff_wire import native_channel
+                    lane=native_channel(o);hs=pending_handoff
+                    return (hs.phase=="ready" and hs.prior==prior and hs.job.done() and o.job is hs.job
+                        and hs.seed.action_ledger.ready and hs.latest_update.matches(b,d.relation,execution=x)
+                        and lane is not None and lane.release_current(hs,result.lease.original_for_owner(),i))
+                old_seed=getattr(old_brain,"_kouwen_session_seed",None)
+                proof=old_seed._proof if old_seed is not None else None
+                old_job=o.job
+                return (o.last_planned==(tid,old_brain) and old_seed._brain is old_brain
+                    and old_seed._owner is o and old_seed._native_id==tid
+                    and prior.matches(old_seed.execution,tid) and tid not in o.stopped
+                    and not o.state.get("held") and o.state.get("held")==[]
+                    and isinstance(old_job,asyncio.Task) and old_job.done()
+                    and not old_job.cancelled() and old_job.exception() is None
+                    and old_seed.action_ledger.ready and proof is not None and proof.binding==old_seed.binding
+                    and proof.identity.epoch==i.epoch and proof.identity.captured_ns<=i.captured_ns
+                    and proof.identity.frame_seq<=i.frame_seq and permit.request_current() is True)
+            except Exception:return False
+
+        def recipient(brain):
+            try:
+                return (context_holder["brain"] is brain and brain.executor.s is o and brain.ring is o.ring
+                        and brain.provider is permit.provider and type(brain.decider) is StructuredDecider
+                        and brain.gate.decider is brain.decider and permit.visual_recipient_current(brain) is True)
+            except Exception:return False
+
+        def host_current(r,c,nid,brain):
+            try:
+                if r is not result or c is not claim or not permit_current():return False
+                if not mapping(nid):
+                    return (brain is None and previous_current() and nid==previous.native_task_id)
+                if brain is None:return context_holder["brain"] is None
+                if (not isinstance(brain,SessionBrain) or not isinstance(brain.executor,WireSink)
+                        or not isinstance(brain.gate,WireGate) or brain.executor.s is not o
+                        or brain.provider is not permit.provider or brain.ring is not o.ring):
+                    return False
+                # Called on the one actual Brain constructed by adopt_c(),
+                # never on a prospective Brain or A/D. Bind an independent
+                # timing object for the original visual verifier, but exact
+                # same approved direct recipient; no default local/other model.
+                if context_holder["brain"] is None:
+                    decider=permit.make_effect_decider(brain)
+                    if type(decider) is not StructuredDecider:return False
+                    brain.decider=brain.gate.decider=decider
+                    context_holder["brain"]=brain
+                return recipient(brain) and permit_current() and mapping(nid)
+            except Exception:return False
+
+        def bind_native(r,c,nid,prior):
+            try:
+                expected=getattr(o,"_kouwen_c_native",{}).get(key)
+                if (r is not result or c is not claim or prior!=previous or not permit_current()
+                        or permit.native_ref is not None or type(expected) is not NativeCTaskRef
+                        or expected.phase!="reserved" or not expected.matches(x,nid)
+                        or o.current!=nid or nid not in o.user_tasks
+                        or o.tasks.get(nid) is None or (not continuation and o.tasks.get(nid).title!=b.final_text)):
+                    return False
+                permit.native_ref=expected
+                return mapping(nid)
+            except Exception:return False
+
+        def retire_native(r,c,nid,reason):
+            try:
+                if (r is not result or c is not claim or type(permit.native_ref) is not NativeCTaskRef
+                        or not permit.native_ref.matches(x,nid)):return False
+                permit.retire(reason)
+                return True
+            except Exception:return False
+
+        def current_identity(bound,frame,owner,nid):
+            try:
+                if (bound is not b or owner is not o or permit.phase!="transferred"
+                        or not permit_current() or not mapping(nid) or not recipient(context_holder["brain"])):
+                    return None
+                observed=f.scope_observation(result.lease._age,allow_pending=True)
+                ident=f.identity_for(frame,o);latest=observed[1] if observed is not None else None
+                if (ident is None or latest is None or ident.epoch!=i.epoch
+                        or latest.epoch!=i.epoch or ident.mapping.display_ref!=i.mapping.display_ref
+                        or ident.mapping.source_geometry()!=i.mapping.source_geometry()
+                        or latest.mapping.source_geometry()!=i.mapping.source_geometry()
+                        or o.frame_hold(frame) is not None
+                        or not 0<ident.captured_ns<=f.now_ns()):
+                    return None
+                return ident
+            except Exception:return None
+
+        def observation_current(bound,frame,owner,nid):
+            return current_identity(bound,frame,owner,nid) is not None
+
+        def scope_current(bound,cmd,frame,owner,nid):
+            try:
+                ident=current_identity(bound,frame,owner,nid)
+                # Final parsed command and native post stay on the complete
+                # newest frame mapping. The scope-only half-frame grace is
+                # never accepted by this input admission.
+                latest=f.latest_fresh(result.lease._age)
+                if (ident is None or latest is None or type(cmd) is not Command
+                        or not 0<=f.now_ns()-ident.captured_ns<=result.lease._age
+                        or f.exact_target_current(ident,latest) is not True):
+                    return False
+                if cmd.verb in COORD:
+                    fields=COORD[cmd.verb]
+                    for x,y in zip(fields[::2],fields[1::2]):
+                        ident.mapping.to_region(cmd.args[x],cmd.args[y])
+                    if cmd.verb=="inspect":
+                        w,h=cmd.args["w"],cmd.args["h"]
+                        if type(w) is not int or type(h) is not int or w<1 or h<1:return False
+                        ident.mapping.to_region(cmd.args["x"]+w-1,cmd.args["y"]+h-1)
+                elif cmd.verb in SINGLE_DISPLAY:
+                    # Native full-screen selection maps pointer commands to
+                    # the selected display. Unmapped key/open commands have
+                    # global focus: without a proved focus-on-display/native
+                    # target binding, admit only a real one-display topology.
+                    if set(o.displays)!={o.display}:return False
+                    if cmd.verb=="open" and OPEN_CAPABILITY not in o.capabilities:return False
+                elif cmd.verb not in NONACTING:return False
+                return permit.execution_current() is True and mapping(nid)
+            except Exception:return False
+
+        def identity_for(frame,owner):
+            return f.identity_for(frame,o) if owner is o and scope_live() else None
+
+        def effect_current(bound,cmdid,frame,identity,p):
+            witness=context_holder["witness"]
+            return witness is not None and witness.attests(bound,cmdid,frame,identity,p)
+
+        def configure_seed(seed,brain):
+            if (seed.binding is not b or seed.execution!=x or brain is not context_holder["brain"]
+                    or context_holder["witness"] is not None or not recipient(brain)
+                    or not permit_current()):
+                return False
+            witness=ActionEffectWitness(seed,recipient)
+            seed._direct_effect=context_holder["witness"]=witness
+            return True
+
+        # No false legacy/simulated callback path for active/previous task
+        # relations. They were rejected before original native allocation.
+        # No other v2 target's context is injected into this execution.
+        approved=(claim.target.context if type(claim) is TargetClaim else permit.minimal_context) if continuation else ""
+        def context_current(r,c,ctx):
+            if not (r is result and c is claim and h["context_allowed"] and ctx==approved and permit.request_current()):return False
+            if type(claim) is TargetClaim:
+                return claim.target.context_allowed and claim.target.manifest() in h["targets"] and ctx==claim.target.context
+            return text_hash(ctx,4096)==h["context_hash"]
+        receipt=await o._schedule_claimed_c(result,claim,host_current=host_current,
+            bind_native=bind_native,retire_native=retire_native,resume_current=resume,
+            scope_current=scope_current,observation_current=observation_current,
+            identity_for=identity_for,effect_current=effect_current,configure_seed=configure_seed,
+            execution_barrier=barrier,advance_current=advance,
+            approved_context=approved,context_current=context_current)
+        if receipt.status=="scheduled":
+            if (type(receipt.native_ref) is not NativeCTaskRef or type(permit.native_ref) is not NativeCTaskRef
+                    or not receipt.native_ref.matches(x,permit.native_ref.native_task_id)
+                    or receipt.job is not o.job or not barrier.pending or not barrier.bound):
+                barrier.cancel();return reject("exact original native C scheduling receipt unavailable")
+            permit.native_ref=receipt.native_ref
+            def done(job):
+                # Retire only this execution's short-lived provider object;
+                # neither persistent authorization nor actual task history.
+                if (job is receipt.job and type(permit.native_ref) is NativeCTaskRef
+                        and permit.native_ref.matches(x,receipt.native_ref.native_task_id)):
+                    try:permit.retire("original native C job ended")
+                    except Exception:pass
+            receipt.job.add_done_callback(done)
+        return receipt

@@ -56,7 +56,7 @@ def run_python(stage: Path) -> None:
     for key in list(env):
         if key.endswith(("_API_KEY", "_ACCESS_TOKEN")):
             env.pop(key)
-    env["PYTHONPATH"] = os.pathsep.join(map(str, (stage/"src", UPSTREAM/"freefall/src", UPSTREAM/"miniskydive/src", ROOT)))
+    env["PYTHONPATH"] = os.pathsep.join(map(str, (stage/"src", UPSTREAM/"freefall/src", UPSTREAM/"miniskydive/src", ROOT, ROOT.parents[1])))
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"],
                    cwd=ROOT, env=env, check=True)

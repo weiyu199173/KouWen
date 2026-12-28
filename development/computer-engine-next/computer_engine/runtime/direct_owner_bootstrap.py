@@ -1,0 +1,372 @@
+"""Original authenticated native ComputerSession direct-first bootstrap.
+
+The installed launcher must pass the actual reviewed activation and exact
+configured local recipient. This module trusts only the original owner
+pipe's authenticated reserve/explicit acceptance, not model proposals.
+No default mode switch, second Brain, new network service or copied DSH key.
+"""
+from __future__ import annotations
+from dataclasses import dataclass
+import asyncio,json,os,time
+from .direct_first_provider import (BASE_URL,KEY_SLOT,NAME,CONFIGURATION,
+    describe_direct_first,reserve_direct_first)
+from .first_decision import FIRST_VERBS,FirstDecisionAttempt
+from .first_decision_ipc import FirstOwnerIPC,OwnerReservation,valid_header,valid_direct_grant,valid_reply_wire,digest,BASE,FIELDS
+from .native_frame_factory import local_clock_ref,native_factory
+from .unified_route import Authority,Binding
+from freefall.commands import NORM1000
+
+DIRECT_MARKER="KOUWEN_DIRECT_FIRST_OWNER"
+GENERATION_SLOT="KOUWEN_DIRECT_OWNER_GENERATION"
+CLOCK_SLOT="KOUWEN_DIRECT_CLOCK_REF"
+CAP_SLOT="KOUWEN_DIRECT_MAX_TOKENS"
+MAX_FRAME_AGE_NS=3_000_000_000
+
+@dataclass(frozen=True,slots=True)
+class DirectOwnerSelection:
+    generation:int
+    clock_ref:str
+    max_tokens:int=600
+    def __post_init__(self):
+        if (type(self.generation) is not int or not 0<self.generation<2**63
+                or not self.clock_ref or self.clock_ref!=local_clock_ref() or type(self.max_tokens) is not int or not 1<=self.max_tokens<=16384):
+            raise ValueError("actual direct owner clock and generation required")
+
+def selection_from_environment():
+    mode=os.environ.get(DIRECT_MARKER)
+    if mode is None:return None
+    if mode!="1":raise ValueError("invalid direct owner selection")
+    try:return DirectOwnerSelection(int(os.environ[GENERATION_SLOT]),os.environ[CLOCK_SLOT],int(os.environ[CAP_SLOT]))
+    except (KeyError,ValueError,TypeError):raise ValueError("direct owner selection unavailable") from None
+
+def configure_direct_owner(cfg,selection):
+    """Before creating the actual owner Session: explicit configured Key only."""
+    if cfg.provider!=NAME or cfg.decider!="local" or cfg.stt!="off":
+        raise ValueError("direct first requires the original selected provider, no legacy voice or risk decider")
+    if cfg.base_url("deepseek")!=BASE_URL or cfg.coordinate_space not in ("auto",NORM1000):
+        raise ValueError("wrong direct recipient or coordinates")
+    cfg.key_envs=dict(cfg.key_envs,deepseek=[KEY_SLOT])
+    cfg.coordinate_space=NORM1000
+    cfg.max_tokens=selection.max_tokens
+    if describe_direct_first(cfg) is None:
+        raise ValueError("explicit direct first provider not configured")
+    return cfg
+
+class DirectPermit:
+    def __init__(self,runtime,header,frame):
+        self.runtime=runtime;self.owner=runtime.owner
+        self.header=json.loads(json.dumps(header,allow_nan=False));self.grant=json.loads(json.dumps(header["direct_grant"],allow_nan=False))
+        self.reserve_ns=time.monotonic_ns() if runtime.metrics is not None else None
+        if self.reserve_ns is not None and frame is not None:
+            runtime.metrics.sample("native","reserveFrameAge",self.reserve_ns-frame.captured_ns)
+        self.frame=frame;self.binding=None;self.lease=None;self.provider=None;self.minimal_context=""
+        self.accepted=None;self.phase="prepared";self.native_ref=None
+        self._transfer_stop=None
+        self._effect_provider=None;self._effect_decider=None
+    def request_current(self):
+        try:
+            return (self.phase in ("prepared","accepted") and self.runtime.pending is self
+                 and self.runtime.current(self) and time.monotonic_ns()<self.header["deadline_ns"])
+        except Exception:return False
+    def execution_current(self):
+        try:
+            o=self.owner;ref=self.native_ref
+            return (self.phase=="transferred" and self.runtime.executing is self
+                 and self.accepted is not None and self.accepted["route"]=="C" and ref is not None
+                 and self.runtime.current(self) and o.current==ref.native_task_id
+                 and o.tasks.get(ref.native_task_id) is not None
+                 and o.mode=="drive" and o.capture_mode=="screen" and o.consent is True)
+        except Exception:return False
+    def provider_current(self):
+        return self.request_current() if self.phase!="transferred" else self.execution_current()
+    def authority(self,binding):
+        if type(binding) is not Binding or binding!=self.binding:return Authority(binding)
+        allowed=self.provider_current()
+        image=allowed and self.frame is not None and binding.frame_identity==self.frame
+        can_c=allowed and image and self.grant["input"]=="selected-display" and self.owner.mode=="drive" and self.owner.consent is True and any(r[0]=="C" for r in self.grant["allowed"])
+        can_d=allowed and self.grant["dsh_configuration"] is not None and any(r[0]=="D" for r in self.grant["allowed"])
+        accepted=self.accepted
+        return Authority(binding,model_allowed=allowed,image_allowed=image,computer_allowed=can_c,
+            input_allowed=can_c,dsh_allowed=can_d,dsh_create_allowed=can_d and ["D","new"] in self.grant["allowed"],
+            accepted_relation=accepted["relation"] if accepted is not None else None)
+    def accept_authority(self,accept,result):
+        # Called only by FirstOwnerIPC after authenticated exact accept/hash
+        # and exact direct_accept fields have been matched to the receipt.
+        if self.phase!="prepared" or not self.request_current() or result.decision is None or result.decision.binding!=self.binding:
+            return False
+        if [accept["route"],accept["relation"]] not in self.grant["allowed"]:return False
+        self.accepted=dict(accept);self.phase="accepted"
+        return True
+    def bind_transfer(self,header,reserved,ref,job):
+        # The existing one C permit retains only its original exact cancel
+        # identity across the local claimed-receipt gap. Not another job,
+        # Session, grant or task registry.
+        from .c_scheduler import NativeCTaskRef
+        if header.get("v")==2:
+            from .multi_target_wire import V2_BASE as base,valid_reply_wire as validate
+        else:base,validate=BASE,valid_reply_wire
+        o=self.owner;seed=getattr(o,"_kouwen_active_c_seed",None)
+        try:
+            if (self._transfer_stop is not None or self.phase!="accepted" or not self.request_current()
+                    or self.header!=header or not validate(reserved) or reserved["op"]!="reserved"
+                    or reserved["request_id"]!=header["request_id"] or reserved["header_hash"]!=digest(header)
+                    or reserved.get("target_set_hash")!=header.get("target_set_hash")
+                    or self.accepted["route"]!="C" or reserved["frame_hash"]!=self.accepted["frame_hash"]
+                    or type(ref) is not NativeCTaskRef or ref.phase!="scheduled" or self.native_ref!=ref
+                    or (ref.task_id,ref.revision)!=(self.accepted["task_id"],self.accepted["revision"])
+                    or o.current!=ref.native_task_id or o.job is not job or job.done()
+                    or seed is None or seed._owner is not o or seed._native_id!=ref.native_task_id
+                    or seed.binding is not self.binding or not ref.matches(seed.execution,ref.native_task_id)
+                    or getattr(seed,"_kouwen_exact_cancel",None) is not None
+                    or getattr(o,"_kouwen_active_c_job",None) is not job
+                    or getattr(o,"_kouwen_c_native",{}).get((ref.profile_ref,ref.task_id))!=ref):
+                return False
+            cancel={k:reserved[k] for k in base};cancel["op"]="cancel"
+            self._transfer_stop=(cancel,ref,job,seed)
+            # The same actual seed may remain as an exact retained old
+            # handoff after its provider/plan job ends. Keep only this
+            # immutable witness on that original object, not in a registry.
+            seed._kouwen_exact_cancel=(tuple(sorted(cancel.items())),ref,job)
+            return True
+        except (ValueError,TypeError,KeyError,AttributeError):return False
+
+    def make_effect_decider(self,brain):
+        from freefall.decide.structured import StructuredDecider
+        if (not self.request_current() or self.accepted is None or self.accepted["route"]!="C"
+                or brain.provider is not self.provider or self._effect_decider is not None):return None
+        p=reserve_direct_first(self.owner.cfg,self.runtime.receiver,owner_current=self.provider_current,effect_mode=True)
+        if p is None:return None
+        p._kouwen_timing=self.runtime.metrics
+        self._effect_provider=p;self._effect_decider=StructuredDecider(p)
+        return self._effect_decider
+    def visual_recipient_current(self,brain):
+        return (self.provider_current() and self.accepted is not None and self.accepted["route"]=="C"
+                and brain.provider is self.provider and self._effect_decider is not None
+                and brain.decider is self._effect_decider and brain.decider.provider is self._effect_provider)
+    def finish(self,kind):
+        if kind=="transferred":
+            if (self.phase!="accepted" or not self.request_current() or self.accepted["route"]!="C"
+                    or self.native_ref is None or self._transfer_stop is None or self.owner.current!=self.native_ref.native_task_id
+                    or self.runtime.executing is not None):return False
+            self.phase="transferred";self.runtime.executing=self;self.runtime.pending=None
+            if self.execution_current():return True
+            self.retire("transfer not current");return False
+        self.retire(kind)
+        return True
+    def retire(self,reason="retired"):
+        self.phase="retired";self._transfer_stop=None
+        if self.lease is not None:self.lease.cancel()
+        if self.runtime.pending is self:self.runtime.pending=None
+        if self.runtime.executing is self:self.runtime.executing=None
+
+class DirectOwnerBootstrap:
+    """One private runtime lane on the original authenticated Session."""
+    def __init__(self,owner,selection):
+        from .session import ComputerSession
+        receiver=describe_direct_first(owner.cfg)
+        if (not isinstance(owner,ComputerSession) or owner.owner is not True or owner.local or owner.ws is None
+                or type(selection) is not DirectOwnerSelection or receiver is None):
+            raise ValueError("actual configured original native owner required")
+        self.owner,self.selection,self.receiver=owner,selection,receiver
+        self.ws=owner.ws;self.pending=self.executing=None;self.closed=False
+        self.scope_epoch=None;self.scope_key=None;self.scheduler=None
+        self._cold_warm_attempted=False;self._cold_warm_task=None;self._warm_highwater=None
+        from .direct_timing import MARKER,DirectTiming
+        self.metrics=DirectTiming() if os.environ.get(MARKER)=="1" else None
+    def live(self):
+        o=self.owner
+        return (not self.closed and o.owner is True and o.ws is self.ws and not o.local
+                and not o.closing and not o.stopping and not o.guard_tripped()
+                and describe_direct_first(o.cfg)==self.receiver and local_clock_ref()==self.selection.clock_ref)
+    def current(self,permit):
+        g=permit.grant;h=permit.header
+        if (not self.live() or h["provider_name"]!=NAME or g["configuration"]!=self.receiver.configuration
+                or h["owner_generation"]!=self.selection.generation or h["clock_ref"]!=self.selection.clock_ref
+                or self.scope_epoch!=h["authority_epoch"] or self.scope_key!=self.key(h,g)):
+            return False
+        if g["screen"]=="none":
+            return (self.owner._direct_no_screen is True and not h["want_frame"]
+                    and self.owner.mode=="dry-run" and self.owner.capture_mode=="app" and not self.owner.target_app
+                    and g["input"]=="none" and g.get("target_signature") is None and not any(row[0]=="C" for row in g["allowed"]))
+        if self.owner._direct_no_screen:return False
+        f=native_factory(self.owner)
+        observed=f.scope_observation(MAX_FRAME_AGE_NS,allow_pending=True) if f is not None else None
+        actual=observed[1] if observed is not None else None
+        receipt=f.receipt_for(observed[0]) if observed is not None else None
+        return (actual is not None and permit.frame is not None and actual.epoch==permit.frame.epoch
+                and receipt is not None and receipt.target_signature==g.get("target_signature") and receipt.scope_kind==("screen" if g["screen"]=="selected-display" else "private")
+                and (g["input"]!="selected-display" or self.owner.mode=="drive" and self.owner.consent is True))
+    @staticmethod
+    def key(h,g):
+        return (h["profile_ref"],h["project_ref"],g["configuration"],g["dsh_configuration"],g["screen"],g["input"],g.get("target_signature"))
+    def channel_current(self):return self.live()
+    def cancel_connection_warm(self):
+        task=self._cold_warm_task
+        if task is not None and not task.done():task.cancel() # never block real Stop or request
+    def connection_hint(self,d):
+        # This event comes only from the actual direct reviewed native owner
+        # after its exact OS Gate accepted the same receiver and range.
+        keys={"owner_generation","scope_revision","generation","ordinal","active"}
+        if (type(d) is not dict or set(d)!=keys or type(d["active"]) is not bool
+                or any(type(d[k]) is not int or not 0<d[k]<2**63 for k in keys-{"active"})
+                or d["owner_generation"]!=self.selection.generation
+                or self.scope_epoch is not None and d["scope_revision"]!=self.scope_epoch or not self.live()):
+            return False
+        key=(d["generation"],d["ordinal"])
+        old=self._warm_highwater
+        if old is not None and (key<old or key==old and d["active"]):return False
+        self._warm_highwater=key
+        if not d["active"]:
+            self.cancel_connection_warm();return True
+        if self._cold_warm_attempted or self.pending is not None or self.executing is not None:return True
+        self._cold_warm_attempted=True  # never repeated on noise, failure or idle
+        async def warm():
+            if not self.live() or self._warm_highwater!=key or self.pending is not None or self.executing is not None:return
+            # Same original HTTP pool, fixed HTTPS origin, at most one
+            # unauthenticated root HEAD; no provider payload or ASR POST.
+            try:
+                from freefall.providers import _http
+                from .direct_first_provider import BASE_URL
+                async with asyncio.timeout(2.0):await _http.warm_if_no_direct_pool(BASE_URL)
+            except (TimeoutError,AttributeError):pass
+            except asyncio.CancelledError:raise
+            except Exception:pass
+        self._cold_warm_task=asyncio.create_task(warm())
+        return True
+    def prepare(self,header):
+        if type(header) is not dict:return None
+        multi=header.get("v")==2
+        if multi:
+            from .multi_target_wire import valid_header as validate,bind_targets
+        else:validate=valid_header
+        if (self.pending is not None or not self.live() or not validate(header)
+                or not valid_direct_grant(header.get("direct_grant"))):return None
+        # Never let optional DNS/TLS setup delay an actual model reservation.
+        self.cancel_connection_warm()
+        g=header["direct_grant"]
+        # Native session's actual no-device capability is fixed at the
+        # original authenticated startup. Never downgrade a selected screen
+        # or use a no-screen parent request on a real capture owner.
+        if ((g["screen"]=="none")!=self.owner._direct_no_screen
+                or self.owner._direct_no_screen and (header["want_frame"] or g["input"]!="none" or any(r[0]=="C" for r in g["allowed"]))):return None
+        if (g["configuration"]!=self.receiver.configuration or header["owner_generation"]!=self.selection.generation
+                or header["clock_ref"]!=self.selection.clock_ref):return None
+        epoch=header["authority_epoch"];key=self.key(header,g)
+        if self.scope_epoch is not None and (epoch<self.scope_epoch or epoch==self.scope_epoch and key!=self.scope_key):return None
+        # This exact parent-authenticated grant replaces an older epoch only
+        # after the previous task is retired. No implicit transfer/grant.
+        if self.executing is not None and (epoch!=self.scope_epoch or key!=self.scope_key):return None
+        if any(row[0]=="C" for row in g["allowed"]):
+            try:
+                from .direct_c_scheduler import DirectCScheduler
+                if self.scheduler is None:self.scheduler=DirectCScheduler(self.owner)
+            except (ImportError,ValueError,TypeError):return None
+        frame=None
+        if header["want_frame"]:
+            f=native_factory(self.owner)
+            frame=f.latest_fresh(MAX_FRAME_AGE_NS) if f is not None else None
+            if frame is None:return None
+            receipt=f.receipt_for(f.latest_frame)
+            if receipt is None or receipt.target_signature!=g.get("target_signature"):return None
+        self.scope_epoch,self.scope_key=epoch,key
+        p=DirectPermit(self,header,frame);self.pending=p
+        try:
+            if not p.request_current():raise ValueError("direct scope not current")
+            p.provider=reserve_direct_first(self.owner.cfg,self.receiver,owner_current=p.provider_current)
+            if p.provider is None:raise ValueError("direct configured provider unavailable")
+            p.provider._kouwen_timing=self.metrics
+            def current(h,b):return h==p.header and p.request_current() and (b is None or all(getattr(b,k)==h[k] for k in FIELDS))
+            cap=int(self.owner.cfg.max_tokens)
+            if not 1<=cap<=16384:raise ValueError("invalid direct token cap")
+            def make(b,context,stop,consume,on_route,on_text):
+                p.binding=b;p.minimal_context=context
+                targets=bind_targets(header,b,context) if multi else None
+                if frame is not None:
+                    f=native_factory(self.owner);p.lease=f.lease(b,lambda:p.authority(b),max_age_ns=MAX_FRAME_AGE_NS)
+                    if p.lease is None:raise ValueError("actual current native frame lease unavailable")
+                verbs=frozenset()
+                if any(row[0]=="C" for row in g["allowed"]):
+                    if self.scheduler is None:raise ValueError("original C scheduler unavailable")
+                    verbs=self.scheduler.first_verbs(p)
+                    if type(verbs) is not frozenset or not verbs or not verbs<=FIRST_VERBS:raise ValueError("original C verbs unavailable")
+                def owner_current(bound,provider,session,brain,space,max_tokens,actual_verbs):
+                    return (bound==b and provider is p.provider and session is self.owner and brain is None
+                        and max_tokens==cap and space==NORM1000 and actual_verbs==verbs and p.request_current())
+                return FirstDecisionAttempt(b,p.provider,session=self.owner,verbs=verbs,frame_lease=p.lease,
+                    reserve_once=consume,authority=p.authority,owner_current=owner_current,now_ns=time.monotonic_ns,
+                    stop=stop,max_tokens=cap,minimal_context=context,context_allowed=header["context_allowed"],
+                    on_route=on_route,on_text=on_text,target_set=targets)
+            return OwnerReservation(p.provider,self.owner,frame,cap,header["context_allowed"],current,p.authority,make,p.finish,p.accept_authority,p.bind_transfer)
+        except Exception:
+            p.retire("not_admitted");return None
+    async def accept_c(self,result,claim,barrier):
+        p=self.pending
+        if p is None or p.provider is not result.provider or p.accepted is None or not p.request_current():return False
+        try:
+            from .direct_c_scheduler import DirectCScheduler
+            if self.scheduler is None:self.scheduler=DirectCScheduler(self.owner)
+            return await self.scheduler.accept(result,claim,barrier,permit=p)
+        except Exception:return False
+    def bind(self):
+        lane=FirstOwnerIPC(session=self.owner,generation=self.selection.generation,clock_ref=self.selection.clock_ref,
+            now_ns=time.monotonic_ns,channel_current=self.channel_current,prepare=self.prepare,emit=lambda _:None,
+            accept_c=self.accept_c,multi_target=True,cancel_transferred=self.cancel_transferred)
+        return self.owner.bind_first_ipc(lane,native_wire=True)
+    def cancel_transferred(self,value):
+        # Original claimed Stop and claim-ack-gap Stop are the same exact
+        # request. Current grant/capture may be lost; local veto still applies
+        # only to the identical actual owner, job, seed and execution ref.
+        p=self.executing;o=self.owner
+        if o.owner is not True or o.ws is not self.ws:return None
+        def matches(ref,job,seed):
+            return (o.current==ref.native_task_id and o.job is job and not job.done()
+                    and getattr(o,"_kouwen_active_c_job",None) is job
+                    and getattr(o,"_kouwen_active_c_seed",None) is seed
+                    and seed._owner is o and seed._native_id==ref.native_task_id
+                    and ref.matches(seed.execution,ref.native_task_id)
+                    and getattr(o,"_kouwen_c_native",{}).get((ref.profile_ref,ref.task_id))==ref)
+        try:
+            if p is not None and p.phase=="transferred" and p._transfer_stop is not None:
+                expected,ref,job,seed=p._transfer_stop
+                if (value==expected and p.native_ref==ref and seed.binding is p.binding and matches(ref,job,seed)):
+                    p.retire("exact transferred request Stop")
+                    seed.cancel()  # synchronous parser/gate/last-post veto
+                    async def release():
+                        if matches(ref,job,seed):await o.stop_task(ref.native_task_id)
+                    return release()
+            # During actual retained handoff the old plan/provider may have
+            # ended already. Cancel only a surviving original handoff whose
+            # seed still carries the identical original claim-cancel
+            # witness and prior ref. A later reserved/scheduled revision
+            # replaces _kouwen_c_native; old packets then cannot match.
+            from .native_handoff_wire import stop_exact_handoff
+            for h in tuple(getattr(o,"_kouwen_c_handoffs",{}).values()):
+                seed=h.seed;proof=getattr(seed,"_kouwen_exact_cancel",None)
+                if (type(proof) is not tuple or len(proof)!=3 or dict(proof[0])!=value
+                        or h.prior!=proof[1] or h.job is not proof[2]
+                        or seed._owner is not o or seed._native_id!=h.prior.native_task_id
+                        or not h.prior.matches(seed.execution,seed._native_id)
+                        or getattr(o,"_kouwen_c_native",{}).get((h.prior.profile_ref,h.prior.task_id))!=h.prior):
+                    continue
+                if not stop_exact_handoff(o,h):return None
+                ref,job=h.prior,h.job
+                async def retire_retained():
+                    if matches(ref,job,seed):await o.stop_task(ref.native_task_id)
+                return retire_retained()
+        except Exception:return None
+        return None
+
+    def retire_executing(self,native_id=None):
+        p=self.executing
+        if p is None or p.native_ref is None:return None
+        actual=p.native_ref.native_task_id
+        if native_id is not None and native_id!=actual:return None
+        if self.owner.current!=actual:return None
+        p.retire("exact native C Stop")
+        return actual
+    def stop(self):
+        self.cancel_connection_warm()
+        for p in (self.pending,self.executing):
+            if p is not None:p.retire("owner Stop")
+    def close(self):
+        self.closed=True;self.stop()

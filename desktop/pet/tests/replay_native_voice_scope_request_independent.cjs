@@ -10,7 +10,7 @@ assert.equal(f1.taskId,f0.taskId);assert.equal(f1.revision,f0.revision+1);assert
 assert.deepEqual(p,{taskId:f1.taskId,revision:f1.revision,turn:f1.turn,need:'operate',status:'requested_not_authorized'});
 assert.equal(inflight.dshScopeRequest,undefined);assert.equal(stopped.dshScopeRequest,undefined);
 const harness=fs.readFileSync(path.join(__dirname,'test_pet_split.cjs'),'utf8').split("test('idle only the existing summon;")[0];
-assert(harness.includes('function fixture()')&&!harness.includes("test('idle only"));
+assert(harness.includes('function fixture(size={})')&&!harness.includes("test('idle only"));
 const make=new Function('require','__dirname',harness+'\nreturn fixture;')(require,__dirname);
 const all=el=>[el.textContent,...(el.children||[]).map(all)].join(' ');
 const riskCaption=t=>/请求核对电脑操作范围/.test(t)&&/尚未获准/.test(t);

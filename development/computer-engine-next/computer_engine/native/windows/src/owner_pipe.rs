@@ -18,6 +18,7 @@ where R:BufRead+Send+'static,W:Write,F:FnOnce(Start,Arc<AtomicBool>)->Result<P,S
         Some(Control::Open{selection})=>selection,
         _=>return Err("expected the App's initial open selection".into()),
     };
+    if selection.direct_review.is_some(){return Err("typed direct receiver/OS review unavailable on this native platform".into())}
     let stop=Arc::new(AtomicBool::new(false));
     let incoming=app_wire::spawn_reader(input,stop.clone()).map_err(|_|"native control reader unavailable")?;
     if stop.load(Ordering::Acquire){return Ok(())}

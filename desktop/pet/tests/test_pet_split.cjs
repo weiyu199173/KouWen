@@ -1984,3 +1984,16 @@ test('Three motion listening uses current direct capture and local close veto, n
   f.observe({...s,phase:'listening',continuousVoice:{...live,localDiagnostic:{...live.localDiagnostic,gatePending:true}}});
   assert.notEqual(d.orbMotion,'listening');assert.equal(d.orbMotionCompletion,'0');
 });
+
+test('native mic ownership only changes accessibility on handover',()=>{
+  const f=fixture(),mic=f.$('voice'),removed=[];
+  mic.removeAttribute=k=>{removed.push(k);delete mic.attrs[k]};
+  const render=nativeMicControl=>f.api.render({phase:'idle',nativeMicControl});
+  render(false);render(true);render(true);
+  assert.equal(mic.attrs['aria-hidden'],'true');
+  assert.equal(mic.tabIndex,-1);
+  assert.deepEqual(removed,[]);
+  render(false);render(false);
+  assert.deepEqual(removed,['tabindex','aria-hidden']);
+  assert.equal(mic.attrs['aria-hidden'],undefined);
+});

@@ -14,6 +14,7 @@ import struct
 import threading
 import time
 import weakref
+from .task_table import ensure_keyed
 
 # The independent owner connection must not borrow a transaction of the
 # profile or a device. Readers take NO writer lock, even when the owner died.
@@ -91,12 +92,16 @@ class Owner:
             raise OSError("incomplete owner pulse")
         self.last = now
 
-    def bind(self, db):
-        db.execute("""CREATE TABLE IF NOT EXISTS dsh_host_life(
-            slot INTEGER PRIMARY KEY CHECK(slot=1), task_id TEXT NOT NULL, nonce TEXT NOT NULL,
-            profile_id TEXT NOT NULL, lock_id TEXT NOT NULL, pulse_id TEXT NOT NULL)""")
-        db.execute("INSERT OR REPLACE INTO dsh_host_life VALUES(1,?,?,?,?,?)",
-                   (self.task_id, self.nonce, self.profile_id, self.files[0][1], self.files[1][1]))
+    def bind(self, db,*,native=False):
+        ensure_keyed(db,"dsh_host_life",("slot","task_id","nonce","profile_id","lock_id","pulse_id"),
+            """CREATE TABLE dsh_host_life(slot INTEGER UNIQUE CHECK(slot IS NULL OR slot=1),
+            task_id TEXT PRIMARY KEY NOT NULL, nonce TEXT NOT NULL, profile_id TEXT NOT NULL,
+            lock_id TEXT NOT NULL,pulse_id TEXT NOT NULL)""")
+        # Legacy new closes only the original selected witness. Native
+        # independent tasks append exact per-task creator holds.
+        if not native:db.execute("DELETE FROM dsh_host_life WHERE slot=1")
+        db.execute("INSERT INTO dsh_host_life VALUES(?,?,?,?,?,?)",
+                   (None if native else 1,self.task_id,self.nonce,self.profile_id,self.files[0][1],self.files[1][1]))
 
     def start(self, app):
         self.finalizer = weakref.finalize(app, self.close)
@@ -175,7 +180,7 @@ def valid(db, profile, task_id):
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dsh_host_life'").fetchone():
             return False  # Legacy active rows are evidence, not live authority.
         row = db.execute("""SELECT nonce,profile_id,lock_id,pulse_id FROM dsh_host_life
-            WHERE slot=1 AND task_id=?""",(task_id,)).fetchone()
+            WHERE task_id=?""",(task_id,)).fetchone()
         if row is None or not _regular(profile, row[1]):
             return False
         lock, pulse = _paths(profile, row[0])
@@ -221,7 +226,7 @@ def challenge(app, task, *, final=False):
         with closing(_connect(path.as_uri()+"?mode=ro", uri=True, timeout=0)) as db:
             if not valid(db, path, task.task_id):
                 return False
-            row = db.execute("SELECT nonce,pulse_id FROM dsh_host_life WHERE slot=1 AND task_id=?",
+            row = db.execute("SELECT nonce,pulse_id FROM dsh_host_life WHERE task_id=?",
                              (task.task_id,)).fetchone()
         if row is None:
             return False

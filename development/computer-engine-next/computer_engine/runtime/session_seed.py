@@ -1,0 +1,397 @@
+"""Private prepared-first adapter for the existing authenticated SessionBrain.
+
+No new scheduler, provider, capture, grant, wire event or raw actuator.
+The owner gives an already-claimed completed C Decision and its exact,
+consumed FrameLease. The original parser, SafetyGate, acting/input lock,
+WireSink and native command-result protocol remain in use.
+"""
+from __future__ import annotations
+from threading import Event
+from dataclasses import dataclass
+import asyncio
+from freefall.commands import Command, LineParser
+from freefall.types import Frame
+from math import isfinite
+
+FIRST_VERBS = frozenset(("click","double","drag","open","scroll","press","type"))
+
+def finite(t):
+    try:
+        return type(t) in (int,float) and isfinite(t) and t >= 0
+    except OverflowError:
+        return False
+
+def admissible_seed_request(owner,binding,lease,*,commit=False):
+    """Local one-use window; prune ONLY truly expired same-clock entries.
+
+    Global Host reserve_once still owns unique request IDs: no evicting a
+    still-actionable request and never comparing incompatible clock domains.
+    Bound live entries supplement the Host ledger, not a lifetime task cap.
+    """
+    try:
+        now=lease._now()  # existing trusted owner/lease monotonic clock
+        ident=binding.frame_identity
+        if (lease.binding!=binding or ident is None or lease._clock!=ident.clock_ref
+                or type(now) is not int or not 0<=now<binding.deadline_ns
+                or lease.original_for_owner() is None):
+            return False
+        clock=ident.clock_ref
+        clock_old=getattr(owner,"_kouwen_seed_clock_ref",None)
+        if clock_old is not None and clock_old!=clock:return False
+        last=getattr(owner,"_kouwen_seed_last_now",None)
+        if last is not None and (type(last) is not int or now<last):return False
+        owner._kouwen_seed_last_now=now
+        requests=getattr(owner,"_kouwen_seed_requests",None)
+        if requests is None:
+            requests=owner._kouwen_seed_requests={}
+            owner._kouwen_seed_clock_ref=clock
+        if type(requests) is not dict:return False  # no hot-reset of old ledger
+        for req,deadline in tuple(requests.items()):
+            if type(deadline) is not int:return False
+            if deadline<=now:requests.pop(req)
+        if binding.request_id in requests or len(requests)>=4096:return False
+        if commit:requests[binding.request_id]=binding.deadline_ns
+        return True
+    except Exception:return False
+
+@dataclass(frozen=True,slots=True,repr=False)
+class PostedAction:
+    cmd_id:str
+    verb:str
+    line:str
+    frame:object
+    identity:object
+
+
+class SessionSeed:
+    """Trusted owner-only object, not a JSON payload or permission grant.
+
+    task_current(binding,owner,native_id): current Host task/rev/grants.
+    scope_current(binding,cmd,frame,owner,native_id): actual current target,
+    scope and native input lease, for the *parsed* command.
+    observation_current(binding,frame,owner,native_id): current capture/recipient
+    authorization, true native observation & clock mapping (after action).
+    identity_for(frame,owner): retained actual native FrameIdentity, never model.
+    effect_current(binding,cmd_id,frame,identity,p): independently verified effect
+    on that exact frame, in addition to the original whole-task verifier p.
+    None of these callbacks comes from a model, renderer or wire command.
+    """
+    def __init__(self, claim, lease, *, provider, space, task_current, scope_current,
+                 observation_current, identity_for, effect_current):
+        from .frame_lease import FrameLease
+        from .unified_route import Binding, ClaimedDecision, Decision
+        from .c_execution import c_coordinates
+        coords=c_coordinates(claim)
+        if coords is None or type(lease) is not FrameLease or type(coords[0]) is not Decision:
+            raise ValueError("completed owner claim and consumed frame lease required")
+        d,request,self.execution=coords
+        if (d.route!="C" or d.disposition!="ready" or type(d.binding) is not Binding
+                or d.binding.frame_identity is None or lease.binding!=d.binding
+                or getattr(provider,"name",None)!=d.binding.provider_name
+                or getattr(provider,"strict_action_stream",False) is not True
+                or type(d.proposal) is not str or not d.proposal or "\n" in d.proposal
+                or "\r" in d.proposal or any(ord(c)<32 or c in "\u2028\u2029" for c in d.proposal)
+                or d.proposal.strip()!=d.proposal or len(d.proposal.encode("utf-8"))>2048
+                or d.relation not in ("new","continue","revise")
+                or not all(callable(f) for f in (task_current,scope_current,observation_current,
+                                                 identity_for,effect_current))):
+            raise ValueError("invalid prepared C decision")
+        frame=lease.original_for_owner()
+        if type(frame) is not Frame:
+            raise ValueError("owner's original retained frame unavailable")
+        parser=LineParser(width=frame.width,height=frame.height,space=space)
+        parts=parser.feed(d.proposal+"\n")+parser.flush()
+        if (len(parts)!=1 or not isinstance(parts[0],Command) or parts[0].as_written!=d.proposal
+                or parts[0].verb not in FIRST_VERBS or "el" in parts[0].args):
+            raise ValueError("one complete original coordinate/action line required")
+        self.binding,self.lease,self.space,self.provider=d.binding,lease,space,provider
+        self.frame,self.line,self.command=frame,d.proposal,parts[0]
+        self.task_current,self.scope_current=task_current,scope_current
+        self.observation_current,self.identity_for,self.effect_current=observation_current,identity_for,effect_current
+        self._brain=self._owner=self._native_id=None
+        self._cancelled=Event()
+        self._entered=self._offered=self._sent=self._first_active=False
+        self._ack=self._ack_t=self._verify_frame=self._proof=None
+        self._action=None
+        from .action_ledger import ActionLedger
+        self.action_ledger=ActionLedger(self)
+
+    def cancel(self):
+        self._cancelled.set()
+        detail=getattr(self,"_kouwen_native_detail_slot",None)
+        if detail is not None:detail.retire()
+        self.lease.cancel()
+
+    def install(self, brain, owner, native_id):
+        from freefall.server.dispatch import SessionBrain, WireSink, WireGate
+        from .c_scheduler import NativeCTaskRef
+        reservation=getattr(owner,"_kouwen_c_reservation",None)
+        mapped=type(reservation) is NativeCTaskRef and reservation.matches(self.execution,native_id)
+        if (self._brain is not None or self._cancelled.is_set()
+                or not isinstance(brain,SessionBrain) or not isinstance(brain.executor,WireSink)
+                or not isinstance(brain.gate,WireGate) or brain.executor.s is not owner
+                or owner.owner is not True or owner.local or owner.mode!="drive"
+                or owner.capture_mode!="screen" or owner.stopping or owner.closing or owner.guard_tripped()
+                or type(native_id) is not int or owner.current!=native_id
+                or native_id not in owner.user_tasks or brain.ring is not owner.ring
+                or brain.cfg.dry_run or brain.cfg.guide or brain.executor.scripted
+                or owner.planning not in (None,brain)
+                or brain.space!=self.space or brain.provider is not self.provider
+                or brain.provider.name!=self.binding.provider_name
+                or owner.tasks.get(native_id) is None
+                or (owner.tasks.get(native_id).title!=self.binding.final_text and not mapped)
+                or getattr(brain,"_kouwen_session_seed",None) is not None):
+            raise ValueError("existing authentic native owner/Brain/task/gate required")
+        if not admissible_seed_request(owner,self.binding,self.lease,commit=True):
+            raise ValueError("prepared request expired, replayed, or active owner ledger full")
+        if self.task_current(self.binding,owner,native_id) is not True:
+            raise ValueError("owner task authority unavailable")
+        self._brain,self._owner,self._native_id=brain,owner,native_id
+        brain._kouwen_session_seed=self
+        brain.gate._kouwen_scope_admit=self.gate_scope
+
+    def plan_request(self, owner, task):
+        """Only the original Session.plan may use the verified Host final.
+
+        The native title is retained/redacted history; it is never reinterpreted
+        as a new followup instruction or authority.
+        """
+        if (owner is not self._owner or task.id!=self._native_id
+                or owner.planning is not self._brain or owner.current!=task.id
+                or self._cancelled.is_set() or owner.stopping or owner.closing
+                or self.task_current(self.binding,owner,task.id) is not True):
+            raise ValueError("prepared native task mapping retired")
+        return self.binding.final_text
+
+    def _task_current(self):
+        b,s,n=self._brain,self._owner,self._native_id
+        try:
+            return (not self._cancelled.is_set() and b is not None and s.owner is True
+                and not s.local and s.mode=="drive" and s.capture_mode=="screen"
+                and s.planning is b and s.current==n and n in s.user_tasks
+                and b.ring is s.ring and b.executor.s is s and b.task==self.binding.final_text
+                and not b._stopping() and not s.stopping and not s.closing and not s.guard_tripped()
+                and s.ring.newest() is not None and s.frame_hold(s.ring.newest()) is None
+                and self.task_current(self.binding,s,n) is True
+                and not self._cancelled.is_set()
+                and s.owner is True and s.planning is b and s.current==n
+                and n in s.user_tasks and s.mode=="drive" and not s.stopping
+                and not s.closing and not b._stopping() and not s.guard_tripped())
+        except Exception:
+            return False
+
+    def _first_frame(self):
+        if not self._task_current():
+            return None
+        f=self.lease.original_for_owner()
+        return f if f is self.frame and self._owner.frame_hold(f) is None else None
+
+    def enter(self, brain):
+        if self._entered or brain is not self._brain:
+            return None
+        self._entered=True
+        f=self._first_frame()
+        self._first_active=f is not None
+        return f
+
+    async def stream(self):
+        # A complete route line already exists. No provider/timing replacement.
+        if not self._first_active or self._offered or self._first_frame() is None:
+            return
+        self._offered=True
+        yield self.line+"\n"
+
+    def end_first_turn(self):
+        self._first_active=False
+
+    def gate_scope(self, cmd, frame):
+        """Per-instance original gate hook, never an answer or permission flag."""
+        b,s=self._brain,self._owner
+        try:
+            # Original release cleanup must not be trapped by a revoked lease.
+            if b._releasing and cmd.verb=="release":return True
+            if not self._task_current() or s.frame_hold(frame) is not None:return False
+            if self._first_active:
+                if (not self._offered or frame is not self._first_frame()
+                        or cmd.as_written!=self.command.as_written or cmd.verb!=self.command.verb
+                        or any(cmd.args.get(k)!=v for k,v in self.command.args.items())):return False
+            elif not self._checked_next(frame):return False
+            return (self.scope_current(self.binding,cmd,frame,s,self._native_id) is True
+                    and self._task_current())
+        except Exception:return False
+
+    def pending_effect(self):
+        # The existing ledger is the authority; never plan again from an
+        # observation preceding an unverified physical input.
+        return not self.action_ledger.ready
+
+    def _remember_action(self,cmd,frame,item,identity):
+        self._action=PostedAction(item["cmd_id"],cmd.verb,cmd.as_written,frame,identity)
+        self._ack=self._ack_t=self._verify_frame=None
+
+    def before_post(self, cmd, frame, item, owner):
+        """Independent last-moment veto after the original WireSink awaits."""
+        try:
+            if (owner is not self._owner or not self._task_current()
+                    or owner.frame_hold(frame) is not None
+                    or item.get("line")!=cmd.raw or item.get("seq")!=frame.seq
+                    or item.get("frame_seq")!=frame.seq or item.get("mode")!="drive"
+                    or self.scope_current(self.binding,cmd,frame,owner,self._native_id) is not True
+                    or not self._task_current()):
+                return False
+            if self._first_active:
+                if (self._sent or not self._offered or frame is not self._first_frame()
+                        or cmd.as_written!=self.command.as_written or cmd.verb!=self.command.verb
+                        or any(cmd.args.get(k)!=v for k,v in self.command.args.items())):
+                    return False
+                if not self.action_ledger.record(item.get("cmd_id"),cmd.verb,item["line"],
+                        self.binding.frame_identity,owner=owner):
+                    return False
+                self._sent=True  # before native request: never retry uncertain effects
+                self._remember_action(cmd,frame,item,self.binding.frame_identity)
+                return True
+            # Continuation stays on this same task/Brain, after proved first
+            # readback and original native/gate path. Never grant new scope.
+            identity=self._identity(frame)
+            if (self._proof is None or identity is None or not self._checked_next(frame,identity)
+                    or not self.action_ledger.ready):
+                return False
+            from .action_ledger import ACTING
+            if cmd.verb not in ACTING:
+                return True  # e.g. inspect, not a physical input
+            if not self.action_ledger.record(item.get("cmd_id"),cmd.verb,item["line"],identity,owner=owner):
+                return False
+            self._remember_action(cmd,frame,item,identity)
+            return True
+        except Exception:
+            return False
+
+    def note_cleanup_before_post(self,verb,frame,item,owner):
+        # Cleanup must never be trapped by a cancelled old input lease.
+        # Keep only its original wire identity if available; otherwise block
+        # uncertain later handoff, not the actual native release attempt.
+        try:
+            from .verified_readback import matches_frame,retained
+            i=self.identity_for(frame,owner)
+            if (owner is not self._owner or not matches_frame(frame,i) or not retained(owner.ring,frame)
+                    or frame.seq!=item.get("frame_seq")
+                    or not self.action_ledger.record(item.get("cmd_id"),verb,item["line"],i,owner=owner,cleanup=True)):
+                self.action_ledger.incomplete=True
+        except Exception:self.action_ledger.incomplete=True
+
+    def note_ack(self, cmd_id, reply):
+        recorded=self.action_ledger.native_ack(cmd_id,reply)
+        if self._action is None or self._action.cmd_id!=cmd_id or self._ack is not None:
+            return
+        if (recorded is True and type(reply) is dict and reply.get("cmd_id")==cmd_id
+                and reply.get("ok") is True and finite(reply.get("at"))):
+            from .verified_readback import COMMAND_CLOCK_FIELD
+            self._ack={"cmd_id":cmd_id,"ok":True,"at":reply["at"]}
+            if COMMAND_CLOCK_FIELD in reply:self._ack[COMMAND_CLOCK_FIELD]=dict(reply[COMMAND_CLOCK_FIELD])
+            self._ack_t=self._owner.clock.now()
+
+    def _identity(self, f):
+        from .verified_readback import matches_frame, retained
+        s=self._owner
+        try:
+            if (not self._task_current() or not retained(s.ring,f)
+                    or s.frame_hold(f) is not None
+                    or self.observation_current(self.binding,f,s,self._native_id) is not True):
+                return None
+            i=self.identity_for(f,s)
+            if (not matches_frame(f,i) or i.epoch!=self.binding.frame_identity.epoch
+                    or not retained(s.ring,f) or s.frame_hold(f) is not None or not self._task_current()):
+                return None
+            return i
+        except Exception:
+            return None
+
+    async def get_readback_frame(self):
+        if self._action is None or self._ack is None or not self._task_current():
+            return None
+        try:
+            from .verified_readback import (command_clock,native_clock_required,readback_after_ack)
+            b,s=self._brain,self._owner;action=self._action
+            base=action.identity;required=native_clock_required(s)
+            ok,stamp=command_clock(self._ack,base,required=required)
+            if not ok:return None
+            timeout=min(2.0,b.cfg.app_response_timeout_s)
+            def proved(f):
+                i=self._identity(f)
+                return i is not None and readback_after_ack(base,i,f,self._ack,required=required)
+            if stamp is None:
+                # Genuinely legacy native transport, same original wait.
+                f=await s.ring.wait_next_after(action.frame.seq,self._ack_t,timeout,self._ack["at"])
+                if not proved(f):return None
+                self._verify_frame=f
+                return f
+            # Real absolute command-return bound. Inspect retained accepted
+            # observations first; a cached/predating frame whose relative
+            # capture time looks new is not readback. Continue using only
+            # the original Ring's bounded wait, never another grab/provider.
+            deadline=asyncio.get_running_loop().time()+timeout
+            cursor=action.frame.seq
+            while self._task_current():
+                # Never call identity_for/retained inside FrameRing.wait_for
+                # predicates: the original ring holds its own nonrecursive lock.
+                for f in reversed(s.ring.latest(16)):
+                    if f.seq<=action.frame.seq:break
+                    if proved(f):
+                        self._verify_frame=f
+                        return f
+                left=deadline-asyncio.get_running_loop().time()
+                if left<=0:return None
+                f=await s.ring.wait_next_after(cursor,self._ack_t,left,self._ack["at"])
+                if f is None:return None
+                if proved(f):
+                    self._verify_frame=f
+                    return f
+                cursor=max(cursor,f.seq)
+            return None
+        except Exception:
+            return None
+
+    def verifier_frame(self):
+        f=self._verify_frame
+        return f if f is not None and self._identity(f) is not None else None
+
+    def note_verified(self, frame, p):
+        from .verified_readback import VerifiedReadback,native_clock_required
+        if (frame is not self._verify_frame or self._ack is None or self._action is None
+                or type(p) not in (float,int) or not 0<=p<=1 or not self._task_current()):
+            return False
+        identity=self._identity(frame)
+        if identity is None:
+            return False
+        proof=VerifiedReadback.attest(self.binding,ring=self._owner.ring,
+            command_id=self._ack["cmd_id"],native_reply=self._ack,observed_frame=frame,
+            observed_identity=identity,
+            effect_current=lambda b,c,f,i:self.effect_current(b,c,f,i,p),
+            authority_current=lambda b,f,i:self._identity(f)==i,
+            require_native_clock=native_clock_required(self._owner),
+            source_identity=self._action.identity,source_frame=self._action.frame)
+        if proof is None or not self._task_current() or not self.action_ledger.verified(proof):
+            return False
+        self._proof=proof
+        return True
+
+    def _checked_next(self, frame, identity=None):
+        i=self._identity(frame) if identity is None else identity
+        if i is None or self._proof is None:return False
+        old=self._proof.identity
+        return (i.epoch==old.epoch and i.frame_seq>=old.frame_seq
+                and i.captured_ns>=old.captured_ns
+                and (i.frame_seq!=old.frame_seq or (i==old and frame is self._proof.original)))
+
+    def continuation_frame(self, brain):
+        # No new capture barrier after verifier. Prefer already present fresh
+        # owner-attested newest frame, or the exact still-valid readback.
+        if brain is not self._brain or not self._task_current() or self._proof is None or not self.action_ledger.ready:
+            return None
+        detail=getattr(self,"_kouwen_native_detail_slot",None)
+        selected=detail.preferred_main() if detail is not None else None
+        if selected is not None:return selected
+        f=self._owner.ring.newest()
+        if self._checked_next(f):return f
+        f=self._proof.original
+        return f if self._checked_next(f) else None

@@ -20,6 +20,11 @@
     "speech-contract.mjs",
     "speech-bridge.mjs",
     "speech-provider.mjs",
+    "first-provider.mjs",
+    "official-dsh-executor.mjs",
+    "official-dsh-observe.mjs",
+    "official-dsh-receiver.mjs",
+    "native-owner-bridge.mjs",
     "cordis.patch.yml",
     "README.md",
     "LICENSE"

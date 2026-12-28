@@ -19,6 +19,8 @@ def patch_tree(root,once):
     s=once(s,'                if choice.get("finish_reason") == "length":\n                    self.timing.truncated = True','                reason = choice.get("finish_reason")\n                if reason is not None:\n                    self.timing.terminal_event = True\n                if reason == "length":\n                    self.timing.truncated = True\n                elif self.strict_action_stream and reason not in (None, "stop"):\n                    self.timing.truncated = True\n                    self.timing.cut_reason = f"stream ended: {reason}"')
     s=once(s,"        self.timing.mark_done()\n","        if self.strict_action_stream and not self.timing.terminal_event:\n            self.timing.truncated = True\n            self.timing.cut_reason = self.timing.cut_reason or 'stream ended before terminal event'\n        self.timing.mark_done()\n")
     p.write_text(s)
+    from .full_completion_patch import patch_tree as patch_full_completion
+    patch_full_completion(root,once)
     p=root/'freefall/brain/loop.py';s=p.read_text()
     anchor='def show_task(task: str) -> bool:\n'
     insert=r'''# Explicit Chinese screen annotations and questions, preserving the

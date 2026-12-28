@@ -1,0 +1,732 @@
+"""Concrete original Host/grant binding for an installed first-decision owner.
+
+Private launcher supplies the already authenticated native owner and actual
+official configured carrier. No process discovery, new provider, key,
+screen source, task scheduler or synthetic readiness. This application
+retains only the existing HostFirstIngress input reservations and the
+original Host's DSH delegation slot; C remains the original native owner.
+"""
+from __future__ import annotations
+import asyncio
+from dataclasses import dataclass,field,replace
+import secrets,threading
+from . import delegation
+from .first_decision_host import HostFirstIngress,HostFirstProjection,HostTaskSelection
+from .official_desktop_link import OfficialDesktopLink
+from .official_desktop_speech import OfficialListeningAsrAccess
+from .persistent_interaction_consent import InteractionReceiver,InteractionScope,NativeInteractionConsent
+from .official_first_dsh import OfficialFirstDshOwner
+from computer_engine.runtime.c_scheduler import NativeCTaskRef
+from computer_engine.runtime.native_control import NativePipeOwner
+
+@dataclass(frozen=True,slots=True,repr=False)
+class NativeFirstCapability:
+    # Actual paired owner snapshot, private selection witness. A provider
+    # string/pipe connection alone does not furnish this receipt.
+    selection:object
+    owner_generation:int
+    receiver:InteractionReceiver
+    provider_name:str
+    screen:str
+    input:str
+    inline_image:bool
+    max_tokens:int
+    c_prior:NativeCTaskRef|None=None
+    context:str=""
+    context_allowed:bool=False
+    dsh_receiver:InteractionReceiver|None=None
+    target_signature:str|None=None
+    target_label:str|None=field(default=None,compare=False,repr=False)
+    multi_target:bool=False
+    def __post_init__(self):
+        if (self.selection is None or type(self.owner_generation) is not int or self.owner_generation<0
+                or type(self.receiver) is not InteractionReceiver
+                or self.dsh_receiver is not None and type(self.dsh_receiver) is not InteractionReceiver
+                or type(self.provider_name) is not str
+                or not self.provider_name or type(self.inline_image) is not bool
+                or type(self.context_allowed) is not bool or type(self.context) is not str
+                or type(self.multi_target) is not bool or self.multi_target and self.receiver.provider!="deepseek-direct"
+                or len(self.context.encode())>4096 or "\x00" in self.context
+                or not self.context_allowed and self.context
+                or type(self.max_tokens) is not int or not 1<=self.max_tokens<=16384
+                or self.c_prior is not None and type(self.c_prior) is not NativeCTaskRef):
+            raise ValueError("actual owner capability required")
+        # Validate independently bounded ranges. A selected image scope may
+        # not be silently converted to text when the carrier lacks inline.
+        # Separate official D recipient is an explicitly reviewed scope,
+        # never inferred from the direct first brain provider/key.
+        InteractionScope(self.receiver,self.receiver,self.screen,self.input,dsh_receiver=self.dsh_receiver,
+                         target_signature=self.target_signature,target_label=self.target_label)
+
+@dataclass(slots=True,repr=False)
+class _Permit:
+    admission:object
+    profile:object
+    project:object
+    selection:object
+    consent:NativeInteractionConsent
+    consent_revision:int
+    scope:InteractionScope
+    capability:NativeFirstCapability
+    c_prior:NativeCTaskRef|None
+    d_prior:object
+    allowed:frozenset
+    targets:tuple|None=None
+    d_priors:tuple=()
+    selected_target:object|None=None
+    route:str|None=None
+    relation:str|None=None
+    retired:bool=False
+
+class NativeFirstApplication:
+    """Bind the actual private app owner to original Host, no default factory.
+
+    capability() reads the same already configured owner selection;
+    capability_current(cap) validates that exact trusted owner snapshot.
+    authorize_owner(ticket,proposal,reserved,prior_c,prior_d) installs the
+    actual owner/Host relation grant for this one immutable request;
+    claimed_c_current(ticket,prior_c) rechecks its accepted C task binding
+    across transfer/deferred handoff (not a generic bool or a model flag).
+    retire_input(ticket_or_selection,reason) retires only the local first
+    reservation. A claimed/deferred native execution stays in its actual
+    owner registry; never tear down it (or a D Session) on mute.
+    stop_c/close_owner refer only to the actual existing native owner.
+    """
+
+    def __init__(self,host,gateway,*,pipe,loop,owner_generation,clock_ref,ttl_ns,
+        capability,capability_current,os_permission,authorize_owner,claimed_c_current,
+        retire_input,stop_c,close_owner,dsh_describe=None,dsh_dispatch=None,first_provider_access=None,dsh_target_current=None,
+        dsh_owner_access=None,
+        now_ns=None):
+        if (type(gateway) is not OfficialDesktopLink or gateway.is_loopback_fixture
+                or gateway.listening_native is not True or host.dsh is not gateway
+                or not host._dsh_text_only or type(pipe) is not NativePipeOwner
+                or not all(callable(x) for x in (capability,capability_current,os_permission,
+                    authorize_owner,claimed_c_current,retire_input,stop_c,close_owner))
+                or (dsh_describe is None)!=(dsh_dispatch is None)
+                or dsh_target_current is not None and (not callable(dsh_target_current) or dsh_describe is None)):
+            raise ValueError("exact installed paired owner required")
+        self.host,self.gateway,self.pipe,self.loop=host,gateway,pipe,loop
+        self.generation=owner_generation;self._capability=capability;self._cap_current=capability_current
+        self._os=os_permission;self._authorize_owner=authorize_owner;self._claimed_c=claimed_c_current
+        self._retire_input=retire_input;self._stop_c=stop_c;self._close_owner=close_owner
+        self._closing=False;self._shutdown_future=None;self._display_key=None;self._display_scope=None
+        self._dsh_retired_on_shutdown=False
+        self._last_selected=None
+        self._c_observed=None  # last typed native receipt, scoped to this selected execution owner only
+        self.projection=HostFirstProjection(host)
+        from .official_owner_access import OfficialOwnerAccess
+        access=dsh_owner_access if dsh_owner_access is not None else getattr(dsh_dispatch,"__self__",None)
+        if type(access) is not OfficialOwnerAccess or access.link is not gateway:access=None
+        if dsh_owner_access is not None and access is None:raise ValueError("original paired D observation access")
+        def schedule(job):
+            asyncio.run_coroutine_threadsafe(job,self.loop)
+            return True
+        self.dsh=None if dsh_describe is None else OfficialFirstDshOwner(host,describe=dsh_describe,
+                        dispatch=dsh_dispatch,grant_current=self.grant_current,target_current=dsh_target_current or self.target_current,
+                        observe=None if access is None else access.observe_d,
+                        stop=None if access is None else access.stop_d,
+                        observation_current=None if access is None else self.dsh_observation_current,
+                        schedule=None if access is None else schedule)
+        self._dsh_watch=None
+        self.ingress=HostFirstIngress(host,gateway,pipe=pipe,loop=loop,owner_generation=owner_generation,
+           clock_ref=clock_ref,ttl_ns=ttl_ns,selected=self.selected,provider_ready=self.ready,
+           os_permission=self.os_permission,bind_input=self.bind_input,current=self.current,
+           authorize=self.authorize,finish_input=self.finish_input,publish_answer=self.publish_answer,
+           report=self.report,report_retained=self.report_retained,report_c_state=self.report_c_state,dsh_executor=None if self.dsh is None else self.dsh.adapter(),
+           dsh_target_executor=None if self.dsh is None else self.dsh.run_target,now_ns=now_ns)
+        # Keep the original native process/owner's event callback. No
+        # second pipe poller or competing native owner.
+        if first_provider_access is not None and not self.ingress.bind_official_first_provider(first_provider_access):
+            raise ValueError("actual paired first provider relay unavailable")
+        self._previous_event=pipe.on_event
+        def event(receipt):
+            if not self.ingress.on_native_event(self.generation,receipt):self._previous_event(receipt)
+        self._event=event
+        pipe.on_event=event
+        if self.dsh is not None and self.dsh.lifecycle_enabled and loop.is_running():
+            self._dsh_watch=asyncio.run_coroutine_threadsafe(self._watch_dsh(),loop)
+
+    def _cap(self):
+        try:
+            c=self._capability()
+            if (type(c) is not NativeFirstCapability or c.owner_generation!=self.generation
+                    or self._cap_current(c) is not True or c.screen!="none" and not c.inline_image
+                    or c.provider_name=="dsh-official:deepseek-flash" and self.ingress._provider_relay is None):
+                return None
+            # A target-bound durable scope is positive authority only if
+            # the same actual authenticated native Gate selected it. Do not
+            # accept a missing signature from an X11 owner as old schema.
+            direct=self.pipe.direct_evidence
+            if c.target_signature is not None:
+                if (type(direct) is not dict or direct.get("source")!="x11"
+                        or direct.get("target_signature")!=c.target_signature
+                        or direct.get("review",{}).get("target_signature")!=c.target_signature):return None
+            elif direct is not None and direct.get("source")=="x11":return None
+            return c
+        except Exception:return None
+
+    def _sample(self):
+        if self._closing or self.host._closing or self.host.dsh is not self.gateway:return None
+        c=self._cap()
+        if c is None:return None
+        audio=OfficialListeningAsrAccess.native_recipient(self.gateway)
+        if audio is None:return None
+        scope=InteractionScope(audio,c.receiver,c.screen,c.input,dsh_receiver=c.dsh_receiver,
+                               target_signature=c.target_signature,target_label=c.target_label)
+        self._last_selected=scope
+        return c,scope
+
+    def selected(self):
+        sample=self._sample()
+        return None if sample is None else sample[1]
+
+    def ready(self,scope):
+        sample=self._sample()
+        return (sample is not None and sample[1]==scope and self.pipe.ready
+                and not self.pipe.closed and not self.pipe.stopping)
+
+    def os_permission(self,scope):
+        try:return self.selected()==scope and self._os(scope) is True
+        except Exception:return False
+
+    def _consent(self,scope):
+        # Real persisted original profile grant; do not bind accepted task
+        # authority to the current microphone activation or its mute veto.
+        h=self.host;c=h._interaction_consent
+        if type(c) is not NativeInteractionConsent or c.store.app is not h.assistant:return None
+        try:
+            with c._lock:
+                if c._closed or c._durable_unknown:return None
+            o=c.store.observe()
+            if not c.store.matches(o,scope):return None
+            with c._lock:
+                if c._closed or c._durable_unknown:return None
+            return c,o.row.revision,c.store._bound[2]
+        except Exception:return None
+
+    def _dsh_scope(self,scope):
+        c=self.dsh.configuration() if self.dsh is not None else None
+        return c is not None and c.receiver_matches(scope)
+
+    def bind_input(self,admission,scope):
+        h=self.host
+        # Original Host remains single foreground execution. Each admitted
+        # complete final gets its own immutable task/revision/permit before
+        # joining that owner's bounded FIFO. No later target rebinding.
+        if not h.lock._is_owned() or h.task is not None or h._local_reply is not None:return None
+        sample=self._sample();grant=self._consent(scope)
+        if sample is None or sample[1]!=scope or grant is None or not self.os_permission(scope):return None
+        cap=sample[0];consent,grant_revision,profile_ref=grant
+        d_prior=self.dsh.prior() if self.dsh is not None and h._dsh_task is not None else None
+        c_prior=cap.c_prior or self.native_c_prior()
+        if c_prior is not None and (c_prior.profile_ref!=profile_ref
+                or c_prior.project_ref!=h.dsh_project or c_prior.owner_generation!=self.generation
+                or c_prior.revision>=delegation.MAX_REVISION
+                or c_prior.phase not in ("scheduled","retired")):return None
+        if d_prior is not None and (d_prior.task is not h._dsh_task or d_prior.task.revision>=delegation.MAX_REVISION):
+            return None
+        # Direct v2 prebinds independent D targets and the original C
+        # target together. Existing legacy selected D remains v1 until
+        # explicitly retired; it is never silently adopted as a new owner.
+        if cap.multi_target and h._dsh_task is None:
+            return self._bind_multi(admission,scope,cap,consent,grant_revision,profile_ref,c_prior)
+        # A is always a non-execution answer within the exact model scope.
+        # Candidate new task identity is not an allocated native task/DSH
+        # Session. Already-active exact task uses the immutable next revision
+        # for both continue/revise, not a relation guess before the model.
+        allowed={("A",None)};task_id=admission.request_id;revision=1;ref=None;context=""
+        if c_prior is not None and h._dsh_task is None:
+            task_id,revision=c_prior.task_id,c_prior.revision+1
+            if scope.input!="none" and cap.inline_image:
+                allowed|={("C","continue"),("C","revise")}
+                if cap.context_allowed:context=cap.context
+        elif d_prior is not None and c_prior is None:
+            task_id,revision,ref=d_prior.task.task_id,d_prior.task.revision+1,d_prior.session_ref
+            if self._dsh_scope(scope) and self.dsh.can_select(d_prior):
+                allowed|={("D","continue"),("D","revise")}
+                if cap.context_allowed and len(d_prior.task.goal.encode())<=4096:context=d_prior.task.goal
+        elif c_prior is None and h._dsh_task is None:
+            if scope.input!="none" and cap.inline_image:allowed.add(("C","new"))
+            if self._dsh_scope(scope) and self.dsh.can_select():allowed.add(("D","new"))
+        # Unknown/legacy or inconsistent same-window task ownership is A
+        # only. Never silently select another execution owner or old Session.
+        permit=_Permit(admission,h.assistant,h.dsh_project,h._visual_selection,consent,grant_revision,
+                       scope,cap,c_prior,d_prior,frozenset(allowed))
+        return HostTaskSelection(permit,profile_ref,h.dsh_project,task_id,revision,grant_revision,
+              cap.provider_name,ref,permit.allowed,cap.max_tokens,context=context,
+              context_allowed=bool(context),want_frame=scope.screen!="none")
+
+    def _bind_multi(self,admission,scope,cap,consent,grant_revision,profile_ref,c_prior):
+        from computer_engine.runtime.multi_target_route import ExecutionTarget,MAX_TARGETS
+        h=self.host;fresh=set();targets=[];priors=[]
+        if scope.input!="none" and cap.inline_image:
+            if self._fresh_c_permitted(c_prior):fresh.add(("C","new"))
+            if c_prior is not None and c_prior.phase=="scheduled":
+                observed=self._c_observed
+                raw=cap.context or (observed[11] if observed is not None and len(observed)>11 else "")
+                context=raw.encode()[:256].decode("utf-8","ignore") if cap.context_allowed else ""
+                targets.append(ExecutionTarget("t1",c_prior.task_id,c_prior.revision+1,
+                    frozenset({("C","continue"),("C","revise")}),prior_revision=c_prior.revision,
+                    native_task_id=c_prior.native_task_id,context=context,context_allowed=cap.context_allowed))
+        config=self.dsh.configuration() if self.dsh is not None else None
+        if config is not None and config.receiver_matches(scope):
+            fresh.add(("D","new"))
+            # Existing exact owned targets only. The list bound is per
+            # first request (context size), not a task/session lifetime cap.
+            n=MAX_TARGETS-1-len(targets)
+            old=[p for p in self.dsh.native_priors(limit=n) if p.configuration==config.configuration
+                           and p.task.revision<delegation.MAX_REVISION] if n else []
+            for i,p in enumerate(old,len(targets)+1):
+                context=p.task.goal.encode()[:256].decode("utf-8","ignore") if cap.context_allowed else ""
+                target=ExecutionTarget("t"+str(i),p.task.task_id,p.task.revision+1,
+                    frozenset({("D","continue"),("D","revise")}),prior_revision=p.task.revision,
+                    dsh_session_ref=p.session_ref,context=context,context_allowed=cap.context_allowed)
+                targets.append(target);priors.append((target.alias,p))
+        if fresh:targets.insert(0,ExecutionTarget("new",admission.request_id,1,frozenset(fresh)))
+        targets=tuple(targets);allowed=frozenset({("A",None)}|{row for t in targets for row in t.allowed})
+        p=_Permit(admission,h.assistant,h.dsh_project,h._visual_selection,consent,grant_revision,
+                   scope,cap,c_prior,None,allowed,targets=targets,d_priors=tuple(priors))
+        return HostTaskSelection(p,profile_ref,h.dsh_project,admission.request_id,1,grant_revision,
+              cap.provider_name,None,allowed,cap.max_tokens,context_allowed=True,want_frame=scope.screen!="none",
+              targets=targets)
+
+    def _fresh_c_permitted(self,prior):
+        # A bounded old-task manifest does not monopolize all later C.
+        # Only genuine verified original native terminal frees the fresh
+        # candidate alongside that old task; unknown/active stays old-only.
+        actual=self.native_c_prior()
+        if prior is None:return actual is None
+        entry=self._c_observed
+        return (actual==prior and entry is not None and entry[6]==prior and entry[9]=="verified")
+
+    def _dsh_target_live(self,ticket,target,task=None,*,before=False):
+        h=self.host;p=ticket.selection.target
+        if type(p) is not _Permit or p.targets is None or target is None or self.dsh is None or not self._dsh_scope(p.scope):
+            return False
+        prior=next((v for alias,v in p.d_priors if alias==target.alias),None)
+        actual=delegation.native_owned(h.assistant,h.dsh_project,target.task_id)
+        if task is not None:
+            return (actual==task and task.native and (task.task_id,task.revision)==(target.task_id,target.revision))
+        # After authentic consumption, the original keyed record advances.
+        if not before and actual is not None and actual.revision==target.revision:return True
+        if target.alias=="new":
+            return actual is None and target.prior_revision is None and target.revision==1 and target.dsh_session_ref is None
+        return (prior is not None and self.dsh.prior_task(target.task_id)==prior
+                and target.prior_revision==prior.task.revision and target.revision==prior.task.revision+1
+                and target.dsh_session_ref==prior.session_ref)
+
+    def target_current(self,ticket,claim,task):
+        # Real installed Host exact v2 selected claim identity, not the old
+        # in-process fixture's matching ID or a model-provided task string.
+        from computer_engine.runtime.multi_target_wire import VerifiedTargetReceipt
+        with self.host.lock:
+            t=self.ingress._turns.get(ticket.binding.request_id)
+            p=ticket.selection.target
+            return (type(claim) is VerifiedTargetReceipt and t is self.ingress._active_turn and t is not None
+                    and t.ticket is ticket and t.target_claim is claim and not t.veto.is_set()
+                    and p.route=="D" and p.relation==claim.relation and p.selected_target is claim.target
+                    and claim.request_binding is ticket.binding and claim.target.alias not in t.target_veto
+                    and self.grant_current(ticket) and self._dsh_target_live(ticket,claim.target,task,before=task is None))
+
+    def dsh_observation_current(self,scope,stop=False):
+        # An admitted D task is independent of capture/mic readiness. Read
+        # only actual original consent and selected D receiver/current
+        # profile/generation, never start a provider or copy a Key.
+        h=self.host
+        with h.lock:
+            c=h._interaction_consent
+            if (self._closing or h._closing or h.dsh is not self.gateway or type(c) is not NativeInteractionConsent
+                    or c.store.app is not h.assistant or scope["ownerGeneration"]!=self.generation
+                    or scope["projectRef"]!=h.dsh_project):return False
+            try:
+                if c.store._current()[2]!=scope["profileRef"]:return False
+            except Exception:return False
+            config=self.dsh.configuration() if self.dsh is not None else None
+            if (config is None or (config.provider,config.endpoint,config.configuration)!=
+                    (scope["provider"],scope["endpoint"],scope["configuration"])):return False
+            if stop is True:
+                # Exact explicit local Stop can remove the already-owned
+                # original pending input even after the microphone was
+                # muted/revoked. It gives no new model/data send capability.
+                return True
+            selected=self.selected() or self._last_selected
+            if selected is None or not config.receiver_matches(selected):return False
+            g=self._consent(selected)
+            return g is not None and g[1:]==(scope["authorityEpoch"],scope["profileRef"])
+
+    async def _watch_dsh(self):
+        # Original app loop, bounded read-only round-robin of its own actual
+        # submitted Sessions. Never poll during an active first decision;
+        # actual D/Stop takes priority over any in-flight observation.
+        while not self._closing:
+            if not self.ingress._turns and self.dsh is not None:
+                await self.dsh.observe_one()
+            await asyncio.sleep(.9)
+
+    def grant_current(self,ticket):
+        h=self.host;p=ticket.selection.target
+        if (type(p) is not _Permit or p.retired or self._closing or h._closing
+                or h.dsh is not self.gateway or h.assistant is not p.profile or ticket.profile is not p.profile
+                or h.dsh_project!=p.project or h._visual_selection is not p.selection
+                or h._interaction_consent is not p.consent or ticket.scope!=p.scope
+                or ticket.binding.authority_epoch!=p.consent_revision):
+            return False
+        g=self._consent(p.scope)
+        return g is not None and g[0] is p.consent and g[1:]==(p.consent_revision,ticket.binding.profile_ref)
+
+    def current(self,ticket):
+        h=self.host;p=ticket.selection.target
+        if not self.grant_current(ticket):return False
+        if p.route=="A":
+            # Model receipt already claimed: unrelated physical pipe/mic
+            # retirement does not revoke the exact accepted direct reply.
+            return True
+        if p.route=="D":
+            if p.targets is not None:return self._dsh_target_live(ticket,p.selected_target)
+            # Actual D owner checks its own selected config and durable task;
+            # the old native pipe is not a D Session lifetime.
+            t=h._dsh_task
+            if p.d_prior is None and t is None:return True
+            if p.d_prior is not None and t is p.d_prior.task:return True
+            return h._task_matches(t) and not h._dsh_paused and (
+                t.task_id,t.revision)==(ticket.binding.task_id,ticket.binding.revision)
+        if p.route=="C":
+            return self._claimed_c(ticket,p.c_prior) is True
+        sample=self._sample()
+        if (sample is None or sample[1]!=p.scope or sample[0]!=p.capability
+                or sample[0].selection is not p.capability.selection or not self.os_permission(p.scope)):return False
+        if p.targets is not None:
+            # Existing target liveness is checked only for the actual
+            # selected route, not a preclassification Stop of unrelated A.
+            return True
+        if p.d_prior is not None:
+            return self.dsh is not None and self.dsh.prior()==p.d_prior
+        # A-only on a known legacy/unknown slot must not lose a live
+        # unrelated task just because its own first turn is received.
+        return not any(r=="D" for r,_ in p.allowed) or h._dsh_task is None
+
+    def authorize(self,ticket,proposal,reserved):
+        h=self.host;p=ticket.selection.target;r=proposal["route"];rel=proposal.get("relation")
+        if (not h.lock._is_owned() or not self.current(ticket) or p.route is not None
+                or (r,rel) not in p.allowed):return False
+        if r=="C" and (reserved["frame_hash"] is None or p.scope.input=="none"
+                or not p.capability.inline_image):return False
+        selected=None;d_prior=p.d_prior
+        if p.targets is not None:
+            if r=="A":
+                if proposal.get("target_alias") is not None:return False
+            else:
+                selected=next((x for x in ticket.selection.targets if x.alias==proposal.get("target_alias")),None)
+                if selected is None or (r,rel) not in selected.allowed:return False
+                if r=="C":
+                    actual=self.native_c_prior()
+                    if selected.alias=="new":
+                        if rel!="new" or not self._fresh_c_permitted(p.c_prior):return False
+                    elif (p.c_prior is None or actual!=p.c_prior or rel not in ("continue","revise")
+                            or (selected.task_id,selected.prior_revision,selected.native_task_id)!=(
+                                p.c_prior.task_id,p.c_prior.revision,p.c_prior.native_task_id)
+                            or selected.revision!=p.c_prior.revision+1):return False
+                elif r=="D":
+                    d_prior=next((v for alias,v in p.d_priors if alias==selected.alias),None)
+                    if (not self._dsh_target_live(ticket,selected,before=True)
+                            or not self.dsh.can_select_target(d_prior)):return False
+        elif r=="D" and (not self._dsh_scope(p.scope) or not self.dsh.can_select(p.d_prior)):return False
+        # This actual authenticated owner callback updates its original
+        # reservation authority. Neither the model relation nor a local
+        # bool from renderer creates a task or grants input.
+        if self._authorize_owner(ticket,proposal,reserved,p.c_prior,d_prior) is not True:return False
+        p.route,p.relation=r,rel;p.selected_target=selected
+        return True
+
+    def revision_current(self,result,claim,prior_ref):
+        # Original native C scheduler's next-revision admission witness.
+        # May be carried only on its existing authenticated owner channel.
+        b=claim.decision.binding
+        with self.host.lock:
+            t=self.ingress._turns.get(b.request_id)
+            if t is None:return False
+            p=t.ticket.selection.target
+            return (type(p) is _Permit and p.route=="C" and p.relation in ("continue","revise")
+                    and p.c_prior==prior_ref and type(prior_ref) is NativeCTaskRef
+                    and replace(b,frame_identity=None)==t.ticket.binding
+                    and claim.decision.relation==p.relation
+                    and b.task_id==prior_ref.task_id and b.revision==prior_ref.revision+1
+                    and b.owner_generation==prior_ref.owner_generation
+                    and self.current(t.ticket))
+
+    def finish_input(self,admission,selection,reason):
+        p=selection.target
+        if type(p) is not _Permit or p.admission is not admission or p.retired:return
+        p.retired=True
+        # Native owner remains authoritative for a successfully transferred
+        # C/deferred task. D durable original task slot also stays attached.
+        self._retire_input(selection,reason)
+
+    def capture_hint(self,generation,ordinal,active=True):
+        if (type(generation) is not int or generation<=0 or type(ordinal) is not int or ordinal<=0
+                or type(active) is not bool or self._closing):return
+        def start_current():
+            with self.host.lock:
+                c=self.host._interaction_consent
+                s=self.selected()
+                # No-screen scope can still warm the exact direct HTTPS
+                # recipient. Native no-screen owner remains unable to capture.
+                if s is None or not self.ready(s) or not self.os_permission(s):return False
+                if type(c) is not NativeInteractionConsent:return False
+                with c._lock:a=c._active
+                return a is not None and a.generation==generation and a.authority_current()
+        async def send():
+            if (self._closing or not self.pipe.ready or self.pipe.closed or self.pipe.stopping
+                    or active and not start_current()):return
+            try:await self.pipe.send("kouwen.capture.hint",{"generation":generation,"ordinal":ordinal,"active":active})
+            except Exception:pass
+        try:self.loop.call_soon_threadsafe(lambda:asyncio.create_task(send()))
+        except RuntimeError:pass
+
+    def native_binding(self):
+        return replace(self.ingress.native_binding(),capture_hint=self.capture_hint)
+
+    def _display(self,key):
+        if key!=self._display_key:
+            self.projection._scope=None;self.projection._items.clear()
+            self._display_key=key;self._display_scope=None if key is None else secrets.token_hex(16)
+
+    def _display_ticket(self,ticket):
+        if not self.grant_current(ticket):return False
+        p=ticket.selection.target
+        self._display((p.profile,p.selection,p.project,p.consent,p.consent_revision))
+        return True
+
+    def report_retained(self,k,status):
+        # Update an existing same-scope display item only. Never install an
+        # execution ticket, revive an old projection, or return retained text.
+        allowed=("computer_update_unverified","computer_update_expired","computer_update_stopped","computer_reobserved")
+        with self.host.lock:
+            grant=self._consent(k.scope)
+            if (status not in allowed or self._closing or self.host.assistant is not k.profile
+                    or self.host.dsh_project!=k.project or self.selected()!=k.scope
+                    or grant is None or grant[1:]!=(k.binding.authority_epoch,k.binding.profile_ref)
+                    or self._display_key!=(k.profile,self.host._visual_selection,k.project,grant[0],grant[1])
+                    or self._display_scope is None):return
+            row=self.projection._items.get(k.request_id)
+            ref=k.execution_ref or k.binding
+            if (row is not None and row["status"]=="computer_deferred" and row["taskId"]==ref.task_id
+                    and row["revision"]==ref.revision):
+                row.update(status=status,text="")
+
+    def native_c_prior(self):
+        # A scheduled receipt is an identity, NOT a completion/effect witness.
+        # The native owner independently verifies the exact prior action outcome.
+        with self.host.lock:
+            entry=self._c_observed
+            if entry is None or self._closing:return None
+            profile,project,selection,consent,scope,revision,ref,_,_,_=entry[:10]
+            h=self.host
+            if (h._closing or h.dsh is not self.gateway or h.assistant is not profile
+                    or h.dsh_project!=project or h._visual_selection is not selection
+                    or h._interaction_consent is not consent):return None
+            g=self._consent(scope)
+            if g is None or g[0] is not consent or g[1:]!=(revision,ref.profile_ref):return None
+            return ref
+
+    def native_c_cancel(self,task_id,revision):
+        # The actual typed claimed ref and its exact originating reserve.
+        # Never turn a reused native task number into a later revision Stop.
+        from computer_engine.runtime.first_decision_ipc import valid_request_wire
+        with self.host.lock:
+            ref=self.native_c_prior();entry=self._c_observed
+            if (ref is None or entry is None or (ref.task_id,ref.revision,ref.owner_generation)!=
+                    (task_id,revision,self.generation)):
+                return None
+            evidence=entry[10] if len(entry)>10 else None
+            data=dict(v=1,op="cancel",request_id=ref.request_id,nonce=entry[7],header_hash=entry[8])
+            if evidence is not None:
+                from computer_engine.runtime.multi_target_wire import valid_request_wire as validate
+                target_set_hash,receipt_hash,alias,x=evidence
+                if (not isinstance(x,dict) or any(x.get(k)!=getattr(ref,k) for k in
+                        ("task_id","revision","owner_generation","request_id","profile_ref","project_ref"))
+                        or x.get("native_task_id") not in (None,ref.native_task_id)):
+                    return None
+                data.update(v=2,target_set_hash=target_set_hash)
+            else:validate=valid_request_wire
+            return data if validate(data) else None
+
+    def report(self,ticket,status,value=None):
+        with self.host.lock:
+            if self._display_ticket(ticket):
+                if (status=="computer_scheduled" and type(value) is NativeCTaskRef
+                        and value.phase=="scheduled" and ticket.selection.target.route=="C"):
+                    p=ticket.selection.target
+                    t=self.ingress._turns.get(value.request_id)
+                    if t is not None and t.ticket is ticket and t.reserved is not None:
+                        evidence=None;execution=ticket.binding
+                        if t.target_tx is not None:
+                            from dataclasses import asdict
+                            fact=t.target_claim
+                            if fact is None or fact.route!="C" or fact.execution is None:return
+                            execution=fact.execution
+                            evidence=(t.header["target_set_hash"],fact.receipt_hash,fact.target.alias,asdict(fact.execution))
+                        if not value.matches(execution,value.native_task_id):return
+                        context=ticket.binding.final_text.encode()[:256].decode("utf-8","ignore") if p.capability.context_allowed else ""
+                        self._c_observed=(p.profile,p.project,p.selection,p.consent,p.scope,p.consent_revision,value,
+                                          t.reserved["nonce"],t.reserved["header_hash"],"scheduled",evidence,context)
+                self.projection.report(ticket,status,value)
+
+    def report_c_state(self,receipt):
+        # Same prior/claim ledger: a native task number, ACK, task.updated,
+        # renderer event or independently supplied status string is not proof.
+        with self.host.lock:
+            entry=self._c_observed;ref=self.native_c_prior()
+            if (entry is None or ref is None or entry[7]!=receipt["nonce"] or entry[8]!=receipt["header_hash"]
+                    or NativeCTaskRef(**receipt["native_ref"])!=ref):return False
+            evidence=entry[10] if len(entry)>10 else None
+            if evidence is None:
+                if receipt.get("v")!=1:return False
+            elif (receipt.get("v")!=2 or (receipt.get("target_set_hash"),receipt.get("receipt_hash"),
+                        receipt.get("target_alias"),receipt.get("execution_ref"))!=evidence):return False
+            old,new=entry[9],receipt["status"]
+            if old not in ("scheduled","running") or new==old:return True
+            if self._display_key!=(entry[0],entry[2],entry[1],entry[3],entry[5]):return True
+            # This is the existing scoped three-record projection. A final
+            # receipt can return after an ordinary A evicted the progress
+            # item; it occupies a slot as a terminal, not a second task.
+            rows=self.projection._items;rid=ref.request_id
+            row=rows.get(rid)
+            if row is None and new!="running":
+                row=rows[rid]={"taskId":ref.task_id,"revision":ref.revision,"requestId":rid,
+                               "route":"C","status":"computer_scheduled","text":""}
+                while len(rows)>3:rows.popitem(last=False)
+            if row is not None and (row["taskId"],row["revision"],row.get("route"))==(ref.task_id,ref.revision,"C"):
+                row.update(status="computer_"+new,text="")
+            self._c_observed=(*entry[:9],new,*entry[10:])
+            return True
+
+    def publish_answer(self,ticket,answer,disposition):
+        with self.host.lock:
+            return self._display_ticket(ticket) and self.projection.publish_answer(ticket,answer,disposition)
+
+    def view(self):
+        # Display-only local scope. Rotation on profile, project, actual
+        # selection or durable revoke removes earlier private reply details.
+        h=self.host
+        with h.lock:
+            # Mere loss of a capture/provider-ready endpoint does not
+            # erase already claimed local text. A real selected-scope change
+            # or durable veto still retires the private display immediately.
+            scope=self.selected() or self._last_selected
+            g=self._consent(scope) if scope is not None else None
+            key=None if self._closing or g is None else (h.assistant,h._visual_selection,h.dsh_project,g[0],g[1])
+            self._display(key)
+            if key is None:return None
+            # Same original briefing model (still at most three visual
+            # slots). D list/terminal observations come from actual keyed
+            # task proof rows, not a second scheduler or foreground slot.
+            records={r["requestId"]:r for r in self.projection.view()}
+            if self.dsh is not None:
+                for r in self.dsh.lifecycle_views(profile=h.assistant,project=h.dsh_project,
+                        authority_epoch=g[1],owner_generation=self.generation,receiver=scope.dsh_receiver):
+                    for old_id,old in tuple(records.items()):
+                        if (r["status"]!="dsh_not_admitted" and old.get("route")=="D" and old["taskId"]==r["taskId"]
+                                and old["revision"]<r["revision"]):records.pop(old_id,None)
+                    records[r["requestId"]]=r
+            return {"scope":self._display_scope,"records":tuple(records.values())}
+
+    def pending_d_targets(self):
+        """Exact local D accept before/while the official submission is known."""
+        from computer_engine.runtime.multi_target_wire import VerifiedTargetReceipt
+        with self.host.lock:
+            t=self.ingress._active_turn
+            if (t is None or not t.accepted or t.veto.is_set() or not self.current(t.ticket)):return ()
+            p=t.ticket.selection.target;b=t.ticket.binding
+            if type(p) is not _Permit or p.route!="D":return ()
+            if p.targets is None:return ((b.task_id,b.revision),)
+            target=p.selected_target
+            if (target is None or t.accepted_alias!=target.alias or target.alias in t.target_veto
+                    or target is not next((x for x in t.ticket.selection.targets if x.alias==target.alias),None)
+                    or ("D",p.relation) not in target.allowed):
+                return ()
+            if t.target_claim is not None:
+                fact=t.target_claim
+                if (type(fact) is not VerifiedTargetReceipt or fact.request_binding is not b
+                        or fact.target is not target or fact.route!="D" or fact.deferred or fact.execution is None
+                        or (fact.execution.task_id,fact.execution.revision)!=(target.task_id,target.revision)):
+                    return ()
+            return ((target.task_id,target.revision),)
+
+    def stoppable_d_target(self,task_id,revision):
+        with self.host.lock:
+            if self._closing or self.host._closing or self.host.dsh is not self.gateway:return False
+            return ((task_id,revision) in self.pending_d_targets()
+                    or self.dsh is not None and self.dsh.stoppable_revision(task_id,revision))
+
+    def stop_d_target(self,task_id,revision):
+        # Trusted native UI revalidates exact D independently of any A/C.
+        # This says only that local withdrawal was requested; original
+        # official Stop observation, not this return, proves remote stop.
+        with self.host.lock:
+            if self._closing or self.host._closing or self.host.dsh is not self.gateway:return False
+            own=self.dsh is not None and self.dsh.stoppable_revision(task_id,revision)
+            pending=(task_id,revision) in self.pending_d_targets()
+            if not own and not pending:return False
+            veto=self.ingress.stop(task_id,revision)
+            if own:
+                self.dsh.stop_local(task_id,revision)
+                return "local_requested"
+            return "local_requested" if veto else False
+
+    def stop_task(self,task_id,revision):
+        # Exact scoped Stop; not a microphone mute, blanket app reset, or
+        # assertion about a prior action whose readback is still unknown.
+        retained=self.ingress.retained_prior_for_stop(task_id,revision)
+        current_c=self.native_c_prior()
+        target_c=(current_c if current_c is not None and current_c.task_id==task_id
+                  and revision in (current_c.revision,current_c.revision+1) else None)
+        pending=self.ingress.stop(task_id,revision,c_prior=target_c)
+        if retained is not None and current_c==retained:
+            try:return self._stop_c(retained.task_id,retained.revision) is True or pending
+            except Exception:return pending
+        with self.host.lock:
+            h=self.host;t=h._dsh_task
+            if self.dsh is not None:
+                native=delegation.native_owned(h.assistant,h.dsh_project,task_id,live=False)
+                if native is not None or h._task_matches(t) and t.task_id==task_id:
+                    # D owner revalidates exact observed revision. A newer
+                    # definitively refused attempt never hides the older
+                    # real submitted message or redirects this Stop.
+                    return self.dsh.stop_local(task_id,revision)
+        try:return self._stop_c(task_id,revision) is True or pending
+        except Exception:return pending
+
+    def shutdown(self,wait=False,*,retire_dsh=True):
+        # Local veto immediately, release only the original owned generation.
+        # Incidental native peer/capture loss is not professional D Stop.
+        # An eventual explicit app/scope closure may still retire its own
+        # local D rows; remote execution status is never fabricated here.
+        with self.host.lock:
+            first=not self._closing
+            if first:
+                self._closing=True
+                if self._dsh_watch is not None:self._dsh_watch.cancel()
+                for t in self.ingress._turns.values():t.veto.set()
+            if retire_dsh and not self._dsh_retired_on_shutdown:
+                self._dsh_retired_on_shutdown=True
+                if self.dsh is not None:self.dsh.retire_native_owned(self.host.assistant,self.host.dsh_project)
+            if first:
+                async def close():
+                    try:await self.ingress.close()
+                    finally:
+                        if self.pipe.on_event is self._event:self.pipe.on_event=self._previous_event
+                        released=await self._close_owner()
+                    return released is True
+                try:self._shutdown_future=asyncio.run_coroutine_threadsafe(close(),self.loop)
+                except RuntimeError:self._shutdown_future=None
+            f=self._shutdown_future
+        if wait and f is not None:
+            try:
+                # The owning asyncio loop may itself initiate shutdown.
+                if asyncio.get_running_loop() is self.loop:return False
+            except RuntimeError:pass
+            try:return f.result(timeout=3.) is True
+            except Exception:return False
+        return False

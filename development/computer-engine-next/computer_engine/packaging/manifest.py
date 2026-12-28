@@ -31,6 +31,22 @@ def _relative(name: str) -> PurePosixPath:
         raise ValueError(f"non-canonical artifact path: {name!r}")
     return p
 
+def _reject_retired_offline_payload(name: str, candidate: Path):
+    """The new computer-engine bundle is never a legacy Go/USB model bundle.
+
+    Keep the independent old packaging tools, manifests and frozen releases
+    unchanged. ONNX, VAD and general numerical dependencies are not GGUF.
+    """
+    leaf=PurePosixPath(name).name.casefold()
+    if (leaf.endswith(".gguf") or leaf in {"llama-server","llama-server.exe","llama-cli","llama-cli.exe","void","void.exe"}
+            or leaf=="llama.dll" or leaf.startswith(("libllama.so","libllama.dylib","libllama.dll"))):
+        raise ValueError("retired offline LLM/Go payload in native candidate")
+    # Even an accidentally renamed GGUF blob must not enter the current
+    # candidate; a cheap header read avoids hashing gigabytes first.
+    with candidate.open("rb") as f:
+        if f.read(4)==b"GGUF":raise ValueError("retired GGUF payload in native candidate")
+
+
 def verify_bundle(root: Path, manifest: Mapping) -> dict:
     """Reject a changed, extra or missing payload; inspect no running process."""
     if manifest.get("schema") != 1 or manifest.get("target") not in TARGETS:
@@ -72,6 +88,7 @@ def verify_bundle(root: Path, manifest: Mapping) -> dict:
                 raise ValueError(f"symlink in artifact path: {name}")
         if not candidate.is_file():
             raise ValueError(f"missing artifact: {name}")
+        _reject_retired_offline_payload(name,candidate)
         digest, size = row.get("sha256"), row.get("bytes")
         if not isinstance(digest, str) or not HEX.fullmatch(digest) or type(size) is not int or size < 0:
             raise ValueError(f"invalid file metadata: {name}")
@@ -117,7 +134,9 @@ def create_manifest(root: Path, target: str) -> dict:
             continue
         if not path.is_file():
             raise ValueError(f"special file in staging tree: {path.relative_to(root)}")
-        files.append({"path": path.relative_to(root).as_posix(), "sha256": sha256(path),
+        name=path.relative_to(root).as_posix()
+        _reject_retired_offline_payload(name,path)
+        files.append({"path": name, "sha256": sha256(path),
                       "bytes": path.stat().st_size})
     result = {"schema": 1, "target": target, "evidence": "artifact-only",
               "upstream": upstream, "files": files}

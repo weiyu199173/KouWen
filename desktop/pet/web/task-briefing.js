@@ -594,6 +594,81 @@
     // opens task details or sends stop/navigate/execute commands.
     return {...make('conversation',r.id,null,'root-'+r.status,'',[body,true]),plainText:true};
   }
+  // Exact local original Host first-turn snapshots are independent of the
+  // legacy single foreground DSH/native lane. A first-decision receipt never
+  // establishes computer effects or a completed DSH execution.
+  const firstLabels=Object.freeze({
+    queued:['已接收指令','等待前一轮首决策，尚未发送模型。',false],
+    queue_retired:['待发送指令未接纳','任务或授权已变化、超时或撤回。本句没有发送模型，可重新表达。',true],
+    waiting:['正在理解','正在理解这次指令…',false],
+    provisional:['正在答复','正在形成答复…',false],
+    answer:['普通答复','答复已完成',true],
+    computer_admitted:['电脑任务已接纳','本机已接纳原电脑任务，操作结果待核验。',false],
+    dsh_admitted:['DSH 委托待提交','本机已接纳首决策，尚待原 DSH 提交回执。',false],
+    computer_deferred:['等待当前操作核验','已保留新指令，等待原操作核验。',false],
+    computer_update_unverified:['未恢复操作','旧操作结果未获核验，新指令没有执行。',true],
+    computer_update_expired:['本次改口已过期','没有在本次有效期内取得核验，不会自动重试。',true],
+    computer_update_stopped:['已撤回新指令','已撤回这次改口，不会再按它执行。',true],
+    computer_reobserved:['已取得新画面','旧输入已释放，正在按新画面核对原指令。',false],
+    computer_scheduled:['电脑任务','已交原电脑任务，操作结果待核验。',false],
+    computer_running:['正在操作电脑','原电脑任务正在执行，结果仍待核验。',false],
+    computer_verified:['电脑任务已核验','原任务成功结束，且已核验实际操作结果。',true],
+    computer_unknown:['操作结果待核对','本轮操作已结束，但结果证据不足，请勿直接重试。',true],
+    computer_stopped:['电脑操作已停止','本轮执行已中止；已发出的操作可能仍需核对。',true],
+    computer_handoff:['原操作已暂停','正在改口接续；原操作的结果并未因暂停而确认。',true],
+    dsh_submitted:['DSH 委托','已提交原 DSH 任务，结果待返回。',false],
+    dsh_queued:['DSH 等待执行','原任务在官方等待队列。',false],
+    dsh_running:['DSH 执行中','原 DSH 回合正在运行。',false],
+    dsh_completed:['DSH 回合已结束','原 DSH 回合已结束，实际外部效果需核对。',true],
+    dsh_failed:['DSH 回合未正常结束','原 DSH 回合失败或未完整结束。',true],
+    dsh_stopped:['DSH 已中止','原 DSH 回合中止或待发消息已取消；已发生效果仍需核对。',true],
+    dsh_superseded:['DSH 原待发已替换','原待发消息已被替换，不是外部效果停止证明。',true],
+    dsh_result_unknown:['DSH 回合结果待核','未能将原回合完整结果归属到本次任务。',true],
+    dsh_stopping:['正在核对停止','本机已撤回，等待原 DSH 精确回执。',false],
+    dsh_stop_unknown:['DSH 停止待核','本机已撤回，未确认原 DSH 停止。',true],
+    dsh_unknown:['DSH 状态待核对','未确认提交结果，请核对原任务。',true],
+    dsh_not_admitted:['DSH 未接纳','原 DSH 未接纳本次委托。',true],
+    provider_unavailable:['模型暂不可用','本次未接通所选模型。',true],
+    not_admitted:['本次未接纳','当前没有接纳本次指令。',true],
+    blocked_visual:['画面待核对','未取得可用的当前画面，未操作。',true],
+    route_not_authorized:['范围不匹配','本次指令未获当前范围接纳。',true],
+    unknown:['结果待核对','未取得可核对的完整结果，请勿自动重试。',true],
+    withdrawn_unknown:['已撤回','本机已撤回；已送达内容仍需核对。',true]
+  });
+  function firstFacts(s){
+    const v=s?.nativeFirstDecision;
+    if(!v||typeof v!=='object'||Object.keys(v).length!==2||!isId(v.scope,ID32)||
+       !Array.isArray(v.records)||v.records.length>67)return null; // 3 first receipts + bounded actual D task views, still 3 visual slots
+    const out=[],seen=new Set();
+    for(const r of v.records){
+      if(!r||typeof r!=='object'||!isId(r.requestId,ID32)||seen.has(r.requestId)||
+         typeof r.taskId!=='string'||!r.taskId||r.taskId.length>512||/[\s\u0000-\u001f]/u.test(r.taskId)||
+         !isRevision(r.revision)||!Object.hasOwn(firstLabels,r.status)||
+         typeof r.text!=='string'||r.text.length>16384||
+         !(Object.keys(r).length===5||Object.keys(r).length===6&&['A','C','D'].includes(r.route))||
+         Object.keys(r).some(k=>!['taskId','revision','requestId','status','text','route'].includes(k)))return null;
+      if(r.status==='answer'&&(r.route!=='A'||!r.text.trim())||
+         r.status==='provisional'&&(r.route!=='A'||!r.text)||
+         r.status.startsWith('computer_')&&r.route!=='C'||
+         r.status.startsWith('dsh_')&&r.route!=='D')return null;
+      seen.add(r.requestId);
+      const [title,label,fixed]=firstLabels[r.status];
+      const body=r.status==='answer'||r.status==='provisional'||r.status==='dsh_completed'?r.text:'';
+      const summary=body&&r.status!=='dsh_completed'?boundedReplyPreview(body,false)||label:label;
+      // The local display id is the immutable input request, not a task
+      // control ID. No action/permission or DSH Session reference is exposed.
+      out.push({...make('first-input',r.requestId,null,'first-'+r.status,title,[summary,fixed]),
+        firstInput:true,firstDetail:r.status==='dsh_completed'&&body?label+'\n'+body:body||label,
+        boundTaskId:r.taskId,boundRevision:r.revision,
+        // Internal display latch only. The original Host's actual
+        // admitted/receipt record may bind a v2 request-shaped preview
+        // once. No control ID or permission originates in this renderer.
+        firstBound:(r.route==='C'&&r.status.startsWith('computer_')||
+                    r.route==='D'&&r.status.startsWith('dsh_')),
+        firstTerminal:fixed});
+    }
+    return {scope:v.scope,facts:out};
+  }
   function projectFacts(snapshot){
     const visual=visualReceiptFact(snapshot);if(visual)return [visual];
     const direct=rootReplyFact(snapshot);if(direct)return [direct];
@@ -642,18 +717,19 @@
     if(!Number.isFinite(ttl)||ttl<=0||typeof manualAdmission!=='boolean')throw new TypeError('invalid briefing options');
     const records=new Map(), retired=new Set(), revokedRevisions=new Set(), taskOrdinals=new Map();
     const streamHeads=new Map(), highestTurns=new Map();
+    const firstKeys=new Set();let firstScope=null;
     let scope=null, highest=0, currentKey=null, currentGroup=null, lineage=null, revision=null;
     let visible=[], tick=null, held=false, generation=0, ordinal=0;
     function clear(){
       generation++;ordinal=0;records.clear();retired.clear();revokedRevisions.clear();
-      taskOrdinals.clear();streamHeads.clear();highestTurns.clear();visible=[];
+      taskOrdinals.clear();streamHeads.clear();highestTurns.clear();firstKeys.clear();firstScope=null;visible=[];
       currentKey=currentGroup=lineage=revision=null;scope=null;held=false;
     }
     const laneOf=f=>JSON.stringify([f.kind,f.taskId]);
     const identityOf=f=>JSON.stringify([generation,f.kind,f.taskId,f.revision]);
     const groupOf=f=>f.eventSeq===undefined?null:JSON.stringify([identityOf(f),f.turn]);
     const keyOf=f=>f.eventSeq===undefined?identityOf(f):JSON.stringify([groupOf(f),f.eventSeq]);
-    const isCurrent=r=>r&&(r.key===currentKey||currentGroup!==null&&groupOf(r)===currentGroup);
+    const isCurrent=r=>r&&(firstKeys.has(r.key)||r.key===currentKey||currentGroup!==null&&groupOf(r)===currentGroup);
     const active=r=>r&&!r.closed;
     const waiting=()=>[...records.values()].filter(r=>active(r)&&!visible.includes(r.key));
     const nextWaiting=()=>{
@@ -717,12 +793,53 @@
         if(!r)break;visible.push(r.key);
       }
     }
+    function ingestFirst(snapshot){
+      const v=firstFacts(snapshot), scope=v?.scope??null;
+      if(scope!==firstScope){
+        // Keep legacy cards, but never project another profile's first
+        // replies. Scope rotation also retires old fixed local details.
+        for(const [key,r] of records)if(r.firstInput===true)records.delete(key);
+        firstKeys.clear();firstScope=scope;
+      }
+      firstKeys.clear();
+      if(!v)return;
+      for(const fact of v.facts){
+        const key=keyOf(fact), r=records.get(key);
+        if(r&&(r.boundTaskId!==fact.boundTaskId||r.boundRevision!==fact.boundRevision)){
+          // v2 waiting/queued preview has the fresh request ID and rev1.
+          // A validated admitted/actual C/D record can bind that same
+          // request once to an older task's *next* execution revision.
+          // No rebind from an already bound/terminal/A reply, no new card.
+          const unbound=r.firstInput===true&&r.firstBound!==true&&!r.firstTerminal&&
+            r.boundTaskId===r.taskId&&r.boundRevision===1&&
+            ['first-waiting','first-queued'].includes(r.status);
+          if(!unbound||fact.firstBound!==true||fact.boundTaskId===r.taskId||fact.boundRevision<2)continue;
+        }
+        if(r?.firstBound&&fact.firstBound!==true&&['first-waiting','first-queued','first-provisional'].includes(fact.status))
+          continue; // late provisional state cannot unbind an actual task
+        if(r?.firstTerminal){
+          if(r.status!==fact.status||r.firstDetail!==fact.firstDetail)continue;
+          firstKeys.add(key);continue; // never reopen a dismissed terminal
+        }
+        firstKeys.add(key);
+        if(!r){
+          records.set(key,{...fact,key,ordinal:++ordinal,closed:false,left:ttl,duration:ttl});
+        }else{
+          const closed=r.closed&&!fact.fixed;
+          // A newly observed genuine terminal stays pinned until X; a
+          // repeated progress never resets its TTL or resurrects a card.
+          Object.assign(r,fact,{closed,firstBound:r.firstBound===true||fact.firstBound===true});
+        }
+      }
+      for(const r of records.values())if(r.firstInput===true&&!r.firstTerminal&&!firstKeys.has(r.key))r.closed=true;
+    }
     function ingest(snapshot,meta,now=performance.now()){
       if(!meta||typeof meta.scope!=='string'||!meta.scope||meta.scope.length>128||
          !Number.isSafeInteger(meta.sequence)||meta.sequence<=highest)return false;
       advance(now);
       highest=meta.sequence;
       if(scope!==meta.scope){clear();scope=meta.scope;}
+      ingestFirst(snapshot);
       const facts=projectFacts(snapshot).map(f=>ordinaryPresentation(snapshot)&&f.plainText===true?
         {...f,ordinaryReadable:true}:f), fact=facts.at(-1);
       if(!fact){currentKey=currentGroup=null;fill();return true;}
@@ -834,7 +951,7 @@
     function card(r,rates){
       if(!r)return null;
       const current=isCurrent(r);
-      const historical=current||(r.kind==='conversation'||r.kind==='root-work'&&r.fixed)||r.eventSeq!==undefined||r.visualOutcome===true||
+      const historical=current||r.firstInput===true||(r.kind==='conversation'||r.kind==='root-work'&&r.fixed)||r.eventSeq!==undefined||r.visualOutcome===true||
         (r.kind==='local'&&Object.hasOwn(finalLocal,r.status)||
          r.kind==='dsh'&&['text-reply','text-failed','previewed','expired','cancelled','unavailable','paused','revoked'].includes(r.status));
       // These are observations within this page, not task ledger rows.
@@ -845,6 +962,7 @@
         ...(r.turn!==undefined?{turn:r.turn}:{}),
         ...(r.eventSeq!==undefined?{eventSeq:r.eventSeq}:{}),
         ...(r.plainText===true?{plainText:true}:{}),
+        ...(r.firstInput===true?{firstInput:true,firstDetail:r.firstDetail,boundTaskId:r.boundTaskId,boundRevision:r.boundRevision}:{}),
         ...(r.ordinaryReadable===true?{ordinaryReadable:true}:{}),
         ...(r.ordinaryDshCompletion===true?{ordinaryDshCompletion:true,...(r.navigationTitle?{navigationTitle:r.navigationTitle}:{})}:{}),
         ...(r.visualOutcome===true?{visualOutcome:true}:{}),
@@ -854,7 +972,7 @@
         progress:r.fixed?0:Math.max(0,Math.min(1,1-r.left/(r.duration||ttl))),
         rate:rates.get(r.key)||0,
         status:historical?r.status:'stale',title:historical||r.turn===undefined?r.title:'DSH 状态待核对',
-        summary:r.kind==='root-work'&&['root-work-select_window','root-work-desktop_policy'].includes(r.status)&&!current?'旧选窗提示已结束':r.kind==='conversation'||r.kind==='root-work'||r.ordinaryDshCompletion===true?r.summary:historical?(current?(r.eventSeq!==undefined&&r.key!==currentKey?'先前阶段：'+r.summary:r.summary):'曾观察：'+r.summary):'该任务已不在本页当前状态中；需重新核对，旧授权不再作为依据。',
+        summary:r.firstInput===true?r.summary:r.kind==='root-work'&&['root-work-select_window','root-work-desktop_policy'].includes(r.status)&&!current?'旧选窗提示已结束':r.kind==='conversation'||r.kind==='root-work'||r.ordinaryDshCompletion===true?r.summary:historical?(current?(r.eventSeq!==undefined&&r.key!==currentKey?'先前阶段：'+r.summary:r.summary):'曾观察：'+r.summary):'该任务已不在本页当前状态中；需重新核对，旧授权不再作为依据。',
         fixed:r.fixed,current
       });
     }

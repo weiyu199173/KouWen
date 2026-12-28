@@ -76,6 +76,9 @@ fn run_owner(rx:Receiver<Control>,events:SyncSender<UiEvent>,stop:Arc<AtomicBool
     Ok(Control::Input{event})=>{
      let result=match event{
       UiInput::Text{text}=>owner.text(&text),
+      UiInput::FirstDecision{request}=>owner.first_decision(&request),
+      UiInput::FirstProvider{data}=>owner.first_provider(&data),
+      UiInput::CaptureHint{generation,ordinal,active}=>owner.capture_hint(generation,ordinal,active),
       UiInput::SpeechStart{id}=>owner.speech(SpeechEvent::Start{id:&id}),
       UiInput::SpeechEnd{id}=>owner.speech(SpeechEvent::End{id:&id}),
       UiInput::Transcript{id,revision,text,final_,correction_of}=>owner.speech(SpeechEvent::Transcript{id:&id,revision,text:&text,final_,correction_of:correction_of.as_deref()}),
@@ -100,6 +103,8 @@ fn run_owner(rx:Receiver<Control>,events:SyncSender<UiEvent>,stop:Arc<AtomicBool
   if let Some(event)=update.event{
    match event{
     BrainEvent::TaskUpdated(t)=>{emit(&events,&stop,UiEvent::Task{data:json!(t)});}
+    BrainEvent::FirstDecision(data)=>{emit(&events,&stop,UiEvent::FirstDecision{data});}
+    BrainEvent::FirstProvider(data)=>{emit(&events,&stop,UiEvent::FirstProvider{data});}
     BrainEvent::ConfirmRequest(r) if owner.has_confirmation(&r.confirm_id)=>{emit(&events,&stop,UiEvent::ConfirmationRequest{id:r.confirm_id,summary:r.summary,countdown_s:r.countdown_s});}
     BrainEvent::Say(s)=>{emit(&events,&stop,UiEvent::Say{text:s.text});}
     BrainEvent::Label(l)=>{emit(&events,&stop,UiEvent::Label{label:l.label});}

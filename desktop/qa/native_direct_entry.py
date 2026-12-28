@@ -1,0 +1,87 @@
+"""Explicit installed Linux/native preview entrance; same original CompanionHost.
+
+Use verified packaged artifacts and the actual user's independently selected
+official workspace. The API key belongs only in KOUWEN_FIRST_DEEPSEEK_API_KEY;
+never in arguments or in a configuration file produced by this launcher.
+Nothing is opened before the real mic gesture's reviewed scope.
+"""
+from __future__ import annotations
+import argparse, asyncio, json, os
+from dataclasses import asdict
+from pathlib import Path
+import sys
+
+def main():
+    from desktop.assistant.direct_native_launcher import InstalledDirectSelection,installed_factory
+    from desktop.qa.native_official_companion_text import main as companion_main
+    from computer_engine.runtime.x11_display_preflight import preflight_x11_displays
+    if "--native-list-owner-displays" in sys.argv:
+        list_parser=argparse.ArgumentParser(description="Verified native metadata-only display choices")
+        list_parser.add_argument("--native-list-owner-displays",action="store_true")
+        list_parser.add_argument("--native-owner-executable",type=Path,required=True)
+        list_parser.add_argument("--native-owner-executable-sha256",required=True)
+        args=list_parser.parse_args()
+        try:
+            options=asyncio.run(preflight_x11_displays(executable=args.native_owner_executable,
+                         expected_sha256=args.native_owner_executable_sha256,desktop_env=dict(os.environ)))
+            print(json.dumps([asdict(v) for v in options],ensure_ascii=False))
+            return 0
+        except (OSError,ValueError,RuntimeError,asyncio.TimeoutError):
+            print("未能取得经校验的原生显示器元数据；未启动采集。",file=sys.stderr)
+            return 2
+    p=argparse.ArgumentParser(description=__doc__,add_help=False)
+    p.add_argument("--native-brain-python",type=Path,required=True)
+    p.add_argument("--native-brain-python-sha256",required=True)
+    p.add_argument("--native-owner-executable",type=Path,required=True)
+    p.add_argument("--native-owner-executable-sha256",required=True)
+    p.add_argument("--native-engine-home",type=Path,required=True)
+    p.add_argument("--native-brain-port",type=int,required=True)
+    p.add_argument("--native-official-workspace-id",required=True)
+    p.add_argument("--native-official-workspace-path",required=True)
+    p.add_argument("--native-official-agent-preset",required=True)
+    p.add_argument("--native-display",type=int)
+    p.add_argument("--native-display-signature")
+    p.add_argument("--native-x11-preview",action="store_true",help="显式实验 X11 官方桌面预览，要求实际选屏指纹；默认仍为 Wayland")
+    scope=p.add_mutually_exclusive_group()
+    scope.add_argument("--native-view-only",action="store_true")
+    scope.add_argument("--native-no-screen",action="store_true")
+    p.add_argument("--native-first-max-tokens",type=int,default=600)
+    args,rest=p.parse_known_args()
+    if "--confirmed-native-continuous-preview" not in rest:
+        p.error("explicit native continuous preview required")
+    startup=None
+    if "--local-aggregate-timings" in rest:
+        from desktop.assistant.first_turn_metrics import NativeStartupMetrics
+        startup=NativeStartupMetrics();startup.config_attempt()
+    try:
+        choice=None
+        if (args.native_display is None)!=(args.native_display_signature is None):raise ValueError("exact display selection required")
+        if args.native_x11_preview and (args.native_no_screen or args.native_display is None
+                or os.environ.get("XDG_SESSION_TYPE","").lower()!="x11"
+                or os.environ.get("WAYLAND_DISPLAY") or not os.environ.get("DISPLAY")):
+            raise ValueError("explicit actual X11 desktop and selected display required")
+        if args.native_display is not None:
+            options=asyncio.run(preflight_x11_displays(executable=args.native_owner_executable,
+                         expected_sha256=args.native_owner_executable_sha256,desktop_env=dict(os.environ)))
+            choice=next((v for v in options if (v.id,v.target_signature)==(args.native_display,args.native_display_signature)),None)
+            if choice is None:raise ValueError("actual display selection changed")
+        config=InstalledDirectSelection(args.native_brain_python,args.native_brain_python_sha256,
+            args.native_owner_executable,args.native_owner_executable_sha256,args.native_engine_home,
+            args.native_brain_port,args.native_official_workspace_id,args.native_official_workspace_path,
+            args.native_official_agent_preset,screen="none" if args.native_no_screen else "selected-display",
+            input="none" if args.native_view_only or args.native_no_screen else "selected-display",
+            display=args.native_display,tokens=args.native_first_max_tokens,
+            target_signature=None if choice is None else choice.target_signature,target_label=None if choice is None else choice.label)
+    except (OSError,ValueError,RuntimeError,asyncio.TimeoutError):
+        print("实际已安装原生首脑配置未通过校验；未启动或采集。",file=sys.stderr)
+        return 2
+    if startup is not None:startup.config_verified()
+    old=sys.argv
+    try:
+        sys.argv=[old[0],*rest]
+        measured={} if startup is None else {"native_startup_metrics":startup}
+        return companion_main(native_first_owner_factory=installed_factory(config),
+                              native_x11_selection=config if args.native_x11_preview else None,**measured)
+    finally:sys.argv=old
+
+if __name__=="__main__":raise SystemExit(main())

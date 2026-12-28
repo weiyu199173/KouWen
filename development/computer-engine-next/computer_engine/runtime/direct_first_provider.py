@@ -1,0 +1,152 @@
+"""Explicit configured direct DeepSeek Flash first backend.
+
+Reuses the pinned original Freefall DeepSeek/OpenAI-compatible provider,
+strict complete SSE, and original FirstDecisionAttempt/FrameLease/Brain.
+No automatic fallback, no DSH credential/file/profile access, extra
+model, alternate host, or image-upload client. Not a launcher or grant.
+"""
+from __future__ import annotations
+from dataclasses import dataclass
+from hashlib import sha256
+import json
+from freefall.config import Config
+from freefall.providers.deepseek import DeepSeekProvider
+from freefall.providers.base import ProviderError
+
+MODEL="deepseek-flash"
+NAME="deepseek:deepseek-flash"
+BASE_URL="https://api.deepseek.com"
+ENDPOINT=BASE_URL+"/chat/completions"
+PROVIDER="deepseek-direct"
+# A separately explicitly configured local environment slot. Never default
+# to the official DSH credential or its env slot, even if it exists.
+KEY_SLOT="KOUWEN_FIRST_DEEPSEEK_API_KEY"
+CONFIGURATION=sha256(json.dumps([
+    "kouwen-direct-first-inline-v1",PROVIDER,NAME,ENDPOINT,"off",KEY_SLOT,
+    "one-current-original-jpeg"],separators=(",",":")).encode()).hexdigest()
+
+@dataclass(frozen=True,slots=True)
+class DirectFirstReceiver:
+    provider:str=PROVIDER
+    endpoint:str=ENDPOINT
+    configuration:str=CONFIGURATION
+    provider_name:str=NAME
+    inline_image:bool=True
+
+def _configured(config):
+    # Read only original config's nonsecret exact selection and presence/
+    # source name, never resolve a key while describing readiness.
+    try:
+        return (type(config) is Config and config.provider==NAME and
+                config.key_envs.get("deepseek")==[KEY_SLOT] and
+                config.api_key_source("deepseek")==KEY_SLOT and
+                config.base_url("deepseek")==BASE_URL)
+    except (AttributeError,TypeError,ValueError):return False
+
+def describe_direct_first(config):
+    """Trusted original configuration metadata; no actual API/key resolution."""
+    return DirectFirstReceiver() if _configured(config) else None
+
+class DirectFirstDeepSeekProvider(DeepSeekProvider):
+    """The original single provider, including ongoing C after real transfer.
+
+    The actual owner_current() must recheck the original exact current grant
+    and configured direct receiver. A claimed C can only retain this provider
+    via the existing exact transfer; the caller's owner-state witness must
+    switch to that exact native task, never infer transfer from a model line.
+    """
+    strict_action_stream=True
+    supports_images=True
+    def __init__(self,config,receiver,owner_current,*,effect_mode=False):
+        if (type(receiver) is not DirectFirstReceiver or receiver!=DirectFirstReceiver()
+                or type(effect_mode) is not bool
+                or not callable(owner_current) or not _configured(config)
+                or owner_current() is not True):
+            raise ValueError("explicit direct first receiver and actual owner grant required")
+        # This is the only key resolution, through the original configured
+        # Freefall provider's env mechanism. No read from the official DSH
+        # profile/store, no logging/copy to other process or persistent store.
+        from freefall.redact import remember_env
+        remember_env(KEY_SLOT)
+        key=config.api_key("deepseek")
+        if not key or not _configured(config) or owner_current() is not True:
+            raise ValueError("explicit direct first credential unavailable")
+        super().__init__(MODEL,key,BASE_URL)
+        self._direct_config,self._direct_owner=config,owner_current
+        self._direct_effect=effect_mode
+        self._direct_first_complete=False
+        if self.name!=NAME or not hasattr(self.timing,"full_completion_verified"):
+            raise ValueError("actual prepared strict first SSE required")
+    def _check(self):
+        try:
+            return (self.name==NAME and self.model==MODEL and self.base_url==BASE_URL and
+                    _configured(self._direct_config) and self._direct_owner() is True)
+        except Exception:return False
+    def headers(self):
+        if not self._check():raise ProviderError("retired direct first receiver")
+        return super().headers()
+    def payload(self,messages,images,max_tokens):
+        if not self._check():raise ProviderError("retired direct first receiver")
+        body=super().payload(messages,images,max_tokens)
+        metrics=getattr(self,"_kouwen_timing",None)
+        if metrics is not None:
+            from .direct_timing import DirectTransportProbe
+            self.timing._kouwen_direct_probe=DirectTransportProbe(metrics,self._kouwen_role,sum(len(f.jpeg) for f in images))
+        return body
+    async def stream(self,messages,*,images=(),tools=(),max_tokens=800,full_completion=False):
+        if not self._check():raise ProviderError("retired direct first receiver")
+        if self._direct_effect:full_completion=True
+        continuation=self._direct_first_complete or not full_completion
+        if full_completion:
+            # FirstDecisionAttempt must still bind the exact owner FrameLease
+            # and current bytes/geometry. This check is only wire shape.
+            if (tools or len(messages)!=2 or [m.role for m in messages]!=["system","user"]
+                    or len(images)>(2 if self._direct_effect or continuation else 1)
+                    or ((self._direct_effect or continuation) and not images)
+                    or any(type(f.jpeg) is not bytes or
+                        not 0<len(f.jpeg)<=3*1024*1024 for f in images)):
+                raise ProviderError("invalid direct first image scope")
+        # A second planner image remains a one-shot detail crop from the
+        # active original native slot, NEVER an arbitrary extra observation.
+        # First route's one-image guard above and the verifier's exact
+        # before/after pair are separate. Continuation may be strict too.
+        if not self._direct_effect and len(images)>1:
+            detail=getattr(self,"_kouwen_detail_images",None)
+            if (not continuation or len(images)!=2 or tools or not callable(detail)
+                    or detail(images) is not True):
+                raise ProviderError("invalid original native continuation detail scope")
+        # Original Freefall DeepSeek streaming path, no extra HTTP client.
+        self._kouwen_role="verify" if self._direct_effect else "continuation" if continuation else "first"
+        previous=self.timing
+        iterator=super().stream(messages,images=images,tools=tools,max_tokens=max_tokens,
+                                full_completion=full_completion)
+        complete=False
+        try:
+            async for delta in iterator:
+                if not self._check():raise ProviderError("retired direct first receiver")
+                yield delta
+            if not self._check():raise ProviderError("retired direct first receiver")
+            complete=True
+            if not self._direct_effect and full_completion and self.timing.full_completion_verified:
+                self._direct_first_complete=True
+        finally:
+            await iterator.aclose()
+            if not complete:self.timing.full_completion_verified=False
+            probe=getattr(self.timing,"_kouwen_direct_probe",None) if self.timing is not previous else None
+            if probe is not None:probe.close(self.timing,complete)
+
+def reserve_direct_first(config,receiver,*,owner_current,effect_mode=False):
+    """Trusted factory for original OwnerReservation, not renderer authority.
+
+    Real caller must already possess the separate configured direct receiver
+    and explicit current durable permission. The public official DSH
+    Messages recipient has a different API path/configuration and is not
+    authorized by this descriptor.
+
+    Only the trusted original C effect verifier may select effect_mode. It
+    retains the same configured provider, current exact task/receiver grant,
+    strict completion and authorized FrameLease identities. This carrier
+    merely permits the original before/after pair on that verifier request.
+    """
+    try:return DirectFirstDeepSeekProvider(config,receiver,owner_current,effect_mode=effect_mode)
+    except (TypeError,ValueError,AttributeError):return None

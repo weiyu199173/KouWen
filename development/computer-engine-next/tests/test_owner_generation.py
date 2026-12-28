@@ -28,7 +28,7 @@ class Test(unittest.IsolatedAsyncioTestCase):
         py=Path(sys.executable);native=py.resolve()
         with native.open('rb') as f:sha=hashlib.file_digest(f,'sha256').hexdigest()
         home=Path.cwd()
-        desktop_env={'PATH':'/usr/bin','DISPLAY':':fixture','DSH_API_KEY':'omit'}
+        desktop_env={'PATH':'/usr/bin','DISPLAY':':fixture','DSH_API_KEY':'omit','KOUWEN_LOCAL_PORTAL_REPORT_V1':'1'}
         if sys.platform=='win32':
             import tempfile
             temp=tempfile.TemporaryDirectory();self.addCleanup(temp.cleanup)
@@ -55,11 +55,46 @@ class Test(unittest.IsolatedAsyncioTestCase):
         self.assertIn('--provider=fake:fixture',b[0]);self.assertIn('--stt=off',b[0])
         self.assertEqual(b[1]['FREEFALL_OWNER_TOKEN'],n[1]['FREEFALL_OWNER_TOKEN'])
         self.assertNotIn('DSH_API_KEY',b[1]);self.assertNotIn('FIXTURE_API_KEY',n[1])
+        self.assertNotIn('KOUWEN_LOCAL_PORTAL_REPORT_V1',n[1]);self.assertNotIn('KOUWEN_LOCAL_PORTAL_REPORT_V1',b[1])
         self.assertEqual((await owner.owner.poll())['type'],'ready')
         await owner.owner.send('input.text.append',{'text':'continue'})
         self.assertEqual(await owner.close(),0)
         self.assertEqual((await owner.owner.poll())['type'],'stopped')
         self.assertTrue(all(p.returncode is not None for p in children))
+    async def test_direct_explicit_local_sink_enables_only_native_portal_report(self):
+        from types import SimpleNamespace
+        from computer_engine.runtime.direct_owner_bootstrap import DirectOwnerSelection
+        from computer_engine.runtime.direct_first_provider import DirectFirstReceiver,KEY_SLOT,NAME
+        if sys.platform!="linux":self.skipTest("Linux native environment fixture")
+        config=self.inputs()
+        # Synthetic clock witness for the environment test; no real native
+        # approval, capture or model/service request is made.
+        clock="linux-monotonic:"+"a"*64
+        with patch("computer_engine.runtime.direct_owner_bootstrap.local_clock_ref",return_value=clock):
+            selection=DirectOwnerSelection(7,clock)
+        receiver=DirectFirstReceiver()
+        config.update(provider=NAME,provider_env={KEY_SLOT:"synthetic"},mode="dry-run",
+            direct_selection=selection,direct_activation_current=lambda:True,
+            direct_review={"receiver":{"provider":receiver.provider,"provider_name":receiver.provider_name,
+                    "endpoint":receiver.endpoint,"configuration":receiver.configuration,"owner_generation":7},
+                "scope_revision":1,"screen":"none","input":"none","target_signature":None})
+        actual=asyncio.create_subprocess_exec;calls=[]
+        async def spawn(*args,**kwargs):
+            calls.append(kwargs["env"].copy())
+            # Real owned subprocess, not actual model/OS. No external endpoint.
+            return await actual(sys.executable,"-I","-B","-c",BRAIN.replace("FIXTURE_API_KEY",KEY_SLOT).replace("'fake'","'synthetic'"),**kwargs)
+        from computer_engine.runtime.native_owner_process import NativeOwnerProcess
+        for enabled in (False,True):
+            with patch("asyncio.create_subprocess_exec",new=spawn),patch.object(NativeOwnerProcess,"launch",return_value=SimpleNamespace(owner=SimpleNamespace(),process=None)) as launch:
+                gen=await OwnerGeneration.launch(**config,local_timing_sink=(lambda _:None) if enabled else None)
+                try:
+                    env=launch.call_args.kwargs["owner_env"]
+                    self.assertEqual(env.get("KOUWEN_LOCAL_PORTAL_REPORT_V1"),"1" if enabled else None)
+                    self.assertNotIn("KOUWEN_LOCAL_PORTAL_REPORT_V1",calls[-1])
+                    self.assertNotIn(KEY_SLOT,env)
+                finally:
+                    await OwnerGeneration._terminate_owned(gen.brain,timeout=2.)
+                    await gen._stdout_task
     async def test_failed_bind_never_launches_native(self):
         actual=asyncio.create_subprocess_exec;children=[]
         async def spawn(*args,**kwargs):

@@ -26,14 +26,25 @@ class TargetedStopMixin:
         return super().list_status(tid)
 
     async def stop(self, *args, **kwargs):
+        from .native_handoff_wire import stop_handoffs
+        stop_handoffs(self)
         try:
             return await super().stop(*args, **kwargs)
         finally:
             self._selected_stop_id = None
 
-    async def stop_task(self, tid: int):
+    async def stop_task(self, tid: int, *, _handoff=None):
         if type(tid) is not int:
             raise ValueError('expected original native task id')
+        from .native_handoff_wire import stop_handoffs
+        if _handoff is None:
+            stop_handoffs(self,tid)
+        else:
+            from .active_c_handoff import handoffs
+            if (_handoff.prior.native_task_id!=tid
+                    or handoffs(self).get((_handoff.prior.profile_ref,_handoff.prior.task_id)) is not _handoff
+                    or _handoff.phase=="cancelled"):
+                raise ValueError("exact internal old handoff required")
         t = self.tasks.get(tid)
         if t is None:
             raise ValueError('unknown task in this session')
@@ -42,6 +53,35 @@ class TargetedStopMixin:
                 await self.receive(json.dumps({'type':'task.dismiss','data':{'task_id':tid}}))
             return self.describe_mcp(t)
         if self.list is None:
+            if self._selected_stop_id==tid and self.job is not None and self.job.done():
+                self._mark_selected_stopped(tid)
+                return self.describe_mcp(t)
+            # A claimed C has exactly one scheduled original job, including
+            # the instant before Session.plan sets self.planning. Targeted
+            # task Stop must not cancel independent microphone/ASR work.
+            seed=getattr(self,"_kouwen_active_c_seed",None)
+            job=getattr(self,"_kouwen_active_c_job",None)
+            if seed is not None and seed._owner is self and seed._native_id==tid and job is self.job:
+                if job is None or job.done():
+                    raise RuntimeError("native C is transitioning; check actual task status")
+                if self._selected_stop_id not in (None,tid):
+                    raise RuntimeError("another native task cancellation is finishing")
+                if self._selected_stop_id is None:
+                    self._selected_stop_id=tid
+                    seed.cancel()  # immediate gate/last-post veto
+                    self.fresh_after=self.clock.now()
+                    job.cancel() # original Brain.run release cleanup remains
+                try:
+                    await asyncio.gather(job,return_exceptions=True)
+                    # Session.plan normally handles its own cancelled_job.
+                    # If cancelled before entering plan, close only this id.
+                    current=self.tasks.get(tid)
+                    if self.current==tid or current is not None and current.status!="done":
+                        self._mark_selected_stopped(tid)
+                        await self.publish_tasks()
+                    return self.describe_mcp(t)
+                finally:
+                    if self._selected_stop_id==tid:self._selected_stop_id=None
             await self.stop()
             return self.describe_mcp(t)
         job = self.job

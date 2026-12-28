@@ -20,25 +20,36 @@ impl Selection{
   let mut cfg=ClientConfig::new("freefall-windows/kouwen-0.1");cfg.owner_token=Some(token);cfg.mode=self.mode;cfg.scope=self.scope;cfg.drive_consent=self.mode==Mode::Drive&&self.drive_selected;Ok(cfg)
  }
 }
-pub struct GuiOwner<T:Transport>{client:Client<T>,stop:StopSignal,ready:bool,next_frame:Instant,last_frame:Option<Instant>}
+pub struct GuiOwner<T:Transport>{client:Client<T>,stop:StopSignal,ready:bool,next_frame:Instant,last_frame:Option<Instant>,burst:freefall_client_core::app_wire::CaptureBurst}
 impl<T:Transport> GuiOwner<T>{
  pub fn connect(cfg:ClientConfig,transport:T,backends:Backends,monitor:UserMonitor,effects:Box<dyn NativeEffects>,mut gate:Gate,brain_url:&str,stop:StopSignal,emit:&mut dyn FnMut(UiEvent))->Result<Self,String>{
   if cfg.owner_token.as_ref().is_none_or(|t|t.trim().is_empty()){return Err("existing owner token required".into())}
   if stop.requested(){return Err("owner start stopped".into())}
   let mut client=Client::new(cfg,transport,backends);client.set_native_draw_capability(effects.as_ref());client.set_user_monitor(monitor);let local=stop.clone();client.set_local_stop(Box::new(move||local.requested()));
   let created=client.start(Duration::from_secs(5))?;
+  if created.kouwen_direct_receiver.is_some(){let _=client.stop_owner();return Err("typed direct receiver/OS review unavailable on this native platform".into())}
   let mut recipients=disclosure::recipients(&created,&disclosure::env_base_url);recipients.extend(disclosure::brain_recipient(brain_url));
   gate.check(&recipients,&mut|message|emit(UiEvent::Notice{message}),&mut||client.keep_alive(Duration::from_millis(100)))?;
   if stop.requested(){let _=client.stop_owner();return Err("owner start stopped".into())}
   client.set_native_effects(effects);client.enable_gui_confirmations();
   emit(UiEvent::Ready{session:created.session});
-  let mut owner=Self{client,stop,ready:true,next_frame:Instant::now(),last_frame:None};
+  let mut owner=Self{client,stop,ready:true,next_frame:Instant::now(),last_frame:None,burst:Default::default()};
   owner.capture(emit)?;Ok(owner)
  }
  pub fn input(&mut self,event:UiInput)->Result<(),String>{
   if !self.ready||self.stop.requested()||self.client.stopped(){return Err("owner session stopped".into())}
   match event{
    UiInput::Text{text}=>if text.trim().is_empty(){Err("empty request".into())}else{self.client.send_text(&text)},
+   UiInput::FirstDecision{request}=>self.client.send_kouwen_first(&request),
+   UiInput::FirstProvider{data}=>self.client.send_kouwen_first_provider(&data),
+   UiInput::CaptureHint{generation,ordinal,active}=>{
+    self.client.poll_user()?;if self.client.stopped(){return Err("owner stopped".into())}
+    let now=Instant::now();
+    if self.burst.update(generation,ordinal,active,now)&&active{
+      self.next_frame=self.next_frame.min(self.last_frame.unwrap_or(now)+Duration::from_millis(250));
+    }
+    Ok(())
+   },
    UiInput::SpeechStart{id}=>self.client.send_kouwen_speech(SpeechEvent::Start{id:&id}),
    UiInput::SpeechEnd{id}=>self.client.send_kouwen_speech(SpeechEvent::End{id:&id}),
    UiInput::Transcript{id,revision,text,final_,correction_of}=>self.client.send_kouwen_speech(SpeechEvent::Transcript{id:&id,revision,text:&text,final_,correction_of:correction_of.as_deref()}),
@@ -53,7 +64,7 @@ impl<T:Transport> GuiOwner<T>{
  }
  fn capture(&mut self,emit:&mut dyn FnMut(UiEvent))->Result<(),String>{
   if self.stop.requested()||self.client.stopped(){return Ok(())}
-  let now=Instant::now();let sent=self.client.capture_once()?;self.last_frame=Some(now);self.next_frame=now+Duration::from_secs(1);let frame_seq=if sent{self.client.native_frame_seq()}else{None};emit(UiEvent::Frame{sent,frame_seq});Ok(())
+  let now=Instant::now();let sent=self.client.capture_once()?;self.last_frame=Some(now);self.next_frame=now+if self.burst.active(now){Duration::from_millis(250)}else{Duration::from_secs(1)};let frame_seq=if sent{self.client.native_frame_seq()}else{None};emit(UiEvent::Frame{sent,frame_seq});Ok(())
  }
  /// Called on exactly the native owner thread. GUI input goes through the same
  /// Client; when a task completes the session remains open. No local history.
@@ -67,6 +78,8 @@ impl<T:Transport> GuiOwner<T>{
   if self.stop.requested()||self.client.stopped(){self.stop(emit)?;return Ok(false)}
   match event{
    Some(BrainEvent::TaskUpdated(t))=>emit(UiEvent::Task{data:json!(t)}),
+   Some(BrainEvent::FirstDecision(data))=>emit(UiEvent::FirstDecision{data}),
+   Some(BrainEvent::FirstProvider(data))=>emit(UiEvent::FirstProvider{data}),
    Some(BrainEvent::ConfirmRequest(r)) if self.client.has_gui_confirmation(&r.confirm_id)=>emit(UiEvent::ConfirmationRequest{id:r.confirm_id,summary:r.summary,countdown_s:r.countdown_s}),
    Some(BrainEvent::Say(s))=>emit(UiEvent::Say{text:s.text}),
    Some(BrainEvent::Label(l))=>emit(UiEvent::Label{label:l.label}),

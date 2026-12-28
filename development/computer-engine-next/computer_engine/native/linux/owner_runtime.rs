@@ -1,6 +1,6 @@
 //! Persistent native Linux client using the original Client and Portal.
 use std::{time::{Duration,Instant},sync::{Arc,atomic::{AtomicBool,Ordering}}};
-use freefall_client_core::{Client,ClientConfig,consent::Gate,disclosure,privacy::{CaptureScope,private_display},protocol::{BrainEvent,Mode,CommandResult},session::{NativeEffects,SpeechEvent,GuideTarget},transport::{Transport,WsTransport}};
+use freefall_client_core::{Client,ClientConfig,consent::Gate,disclosure,privacy::{CaptureScope,private_display},protocol::{BrainEvent,Mode,CommandResult,FirstRequest,FirstProviderToBrain},session::{NativeEffects,SpeechEvent,GuideTarget},transport::{Transport,WsTransport}};
 use serde_json::Value;
 use crate::{Real,CLIENT_NAME,real_backends,require_monitor,user_monitor,with_cause};
 const TICK:Duration=Duration::from_millis(50);
@@ -8,7 +8,7 @@ const FRAME_INTERVAL:Duration=Duration::from_millis(250);
 const IDLE_FRAME:Duration=Duration::from_secs(1);
 pub struct FrameReceipt{pub sent:bool,pub frame_seq:Option<u32>}
 pub struct Update{pub event:Option<BrainEvent>,pub frame:Option<FrameReceipt>,pub guide_targets:Vec<GuideTarget>,pub said:Vec<String>,pub labels:Vec<String>,pub results:Vec<CommandResult>,pub log:Vec<String>}
-pub struct LinuxOwner<T:Transport>{client:Client<T>,last_frame:Instant,preparing:bool,active:Vec<Value>,pending_frame:Option<FrameReceipt>}
+pub struct LinuxOwner<T:Transport>{client:Client<T>,last_frame:Instant,preparing:bool,active:Vec<Value>,pending_frame:Option<FrameReceipt>,burst:freefall_client_core::app_wire::CaptureBurst}
 impl LinuxOwner<WsTransport>{
  pub fn open(brain:&str,token:String,mode:Mode,private:Option<&str>,gate:Gate,effects:Option<Box<dyn NativeEffects>>,output:&mut dyn FnMut(String))->Result<Self,String>{
     Self::open_with_stop(brain,token,mode,private,gate,effects,output,Arc::new(AtomicBool::new(false)))
@@ -65,7 +65,7 @@ impl<T:Transport> LinuxOwner<T>{
   client.enable_gui_confirmations();
   if stop.load(Ordering::Acquire){let _=client.stop_owner();return Err("owner stopped during presentation initialization".into())}
   if let Some(e)=effects{client.set_native_effects(e);}
-  Ok(Self{client,last_frame:Instant::now()-IDLE_FRAME,preparing:false,active:Vec::new(),pending_frame:None})
+  Ok(Self{client,last_frame:Instant::now()-IDLE_FRAME,preparing:false,active:Vec::new(),pending_frame:None,burst:Default::default()})
  }
  pub fn text(&mut self,text:&str)->Result<(),String>{
   self.client.poll_user()?;if self.client.stopped(){return Err("owner stopped".into())}if text.trim().is_empty(){return Ok(())}
@@ -82,14 +82,27 @@ impl<T:Transport> LinuxOwner<T>{
  pub fn speech(&mut self,e:SpeechEvent<'_>)->Result<(),String>{
   self.client.poll_user()?;if self.client.stopped(){return Err("owner stopped".into())}
   if matches!(&e,SpeechEvent::Start{..}){self.preparing=true;}
+  if matches!(&e,SpeechEvent::End{..}|SpeechEvent::Cancel{..}){self.preparing=false;}
   self.client.send_kouwen_speech(e)
+ }
+ pub fn capture_hint(&mut self,generation:u64,ordinal:u64,active:bool)->Result<(),String>{
+  self.client.poll_user()?;if self.client.stopped(){return Err("owner stopped".into())}
+  self.burst.update(generation,ordinal,active,Instant::now());Ok(())
+ }
+ pub fn first_decision(&mut self,request:&FirstRequest)->Result<(),String>{
+  self.client.poll_user()?;if self.client.stopped(){return Err("owner stopped".into())}
+  self.client.send_kouwen_first(request)
+ }
+ pub fn first_provider(&mut self,data:&FirstProviderToBrain)->Result<(),String>{
+  self.client.poll_user()?;if self.client.stopped(){return Err("owner stopped".into())}
+  self.client.send_kouwen_first_provider(data)
  }
  pub fn tick(&mut self)->Result<Update,String>{let r=self.tick_inner();if r.is_err(){let _=self.client.stop_owner();}r}
  fn tick_inner(&mut self)->Result<Update,String>{
   self.client.poll_user()?;let event=if self.client.stopped(){None}else{self.client.pump(TICK)?};self.client.poll_user()?;
   if let Some(BrainEvent::TaskUpdated(t))=&event{self.preparing=false;if matches!(t.state.as_str(),"done"|"stopped"|"failed"){self.active.retain(|id|id!=&t.task_id);}else if !self.active.contains(&t.task_id){self.active.push(t.task_id.clone());}}
   if matches!(&event,Some(BrainEvent::Error(_))){self.preparing=false;}
-  let period=if self.preparing||!self.active.is_empty(){FRAME_INTERVAL}else{IDLE_FRAME};
+  let period=if self.preparing||!self.active.is_empty()||self.burst.active(Instant::now()){FRAME_INTERVAL}else{IDLE_FRAME};
   // The target belongs to the actual frame before the next capture attempt.
   let guide_targets=self.client.take_guide_targets();
   if !self.client.stopped()&&self.last_frame.elapsed()>=period{self.capture_receipt()?;}
@@ -109,6 +122,26 @@ impl<T:Transport> LinuxOwner<T>{
  use serde_json::json;
  const TOKEN:&str="fixture-owned-token-not-a-real-secret";
  fn read(t:&mut MemTransport)->Envelope{loop{match t.recv(Duration::from_secs(2)).unwrap().expect("timeout"){Incoming::Text(s)=>return serde_json::from_str(&s).unwrap(),Incoming::Binary(_)=>{},Incoming::Closed=>panic!("closed early")}}}
+ #[test]fn voice_hint_only_accelerates_the_original_capture_then_returns_idle(){
+ let(a,mut b)=mem_pair();let(backends,h)=fakes::backends(None);
+ let real=Real{backends,target:None,monitor:Some(ChannelMonitor::idle()),monitor_error:None,stops:StopMethods::default()};
+ let brain=std::thread::spawn(move||{
+  let create=read(&mut b);let nonce=create.data["owner_nonce"].as_str().unwrap();
+  b.send_text(encode(ev::SESSION_CREATED,Some("s1"),0.,1,&json!({"session":"s1","brain":"fixture","owner_proof":owner::proof(TOKEN,Role::Brain,nonce),"provider":"fake","decider":"local","stt":"off"}))).unwrap();
+  loop{let e=read(&mut b);assert!(!e.kind.starts_with("kouwen.speech.")&&e.kind!=ev::INPUT_TEXT_APPEND&&e.kind!="kouwen.first.v1");if e.kind==ev::INPUT_NACK{break}}
+ });
+ let gate=Gate::new(None,false,Box::new(|_,_|Some("yes".into())));
+ let mut c=LinuxOwner::attach("ws://127.0.0.1:8765/v1/session",TOKEN.into(),Mode::Guide,None,a,real,gate,None,&mut |_|{}).unwrap();
+ c.last_frame=Instant::now()-Duration::from_millis(300);
+ assert!(c.tick().unwrap().frame.is_none());
+ let grabs=*h.grabs.borrow();
+ c.capture_hint(1,1,true).unwrap();
+ assert!(c.tick().unwrap().frame.is_some());assert_eq!(*h.grabs.borrow(),grabs+1);
+ c.capture_hint(1,1,false).unwrap();
+ c.last_frame=Instant::now()-Duration::from_millis(300);
+ assert!(c.tick().unwrap().frame.is_none());assert_eq!(*h.grabs.borrow(),grabs+1);
+ c.stop().unwrap();brain.join().unwrap();
+ }
  #[test]fn two_requests_keep_the_same_verified_session_after_done(){
  let(a,mut b)=mem_pair();let(backends,h)=fakes::backends(None);
  let real=Real{backends,target:None,monitor:Some(ChannelMonitor::idle()),monitor_error:None,stops:StopMethods::default()};

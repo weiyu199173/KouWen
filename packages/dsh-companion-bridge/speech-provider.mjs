@@ -141,6 +141,22 @@ async function transcribe(
   readCurrent(current,signal)
   return result.text.trim()
 }
+// Verified non-secret ASR scope, before capture. No resolve()/API call or
+// credential reference/value is read. The actual provider fingerprint is
+// already independently constrained by loadOfficialSpeechServices.
+export async function describeNativeListeningRecipient(services,signal){
+  const current=()=>services.providerCurrent()===true&&services.deepseekAuth.routeKind('deepseek-official')==='api-key'
+  readCurrent(current,signal)
+  const [candidate]=scopedApiKeyCandidates(services.deepseekAuth,
+    {consumer:'speech-to-text-deepseek',accepts:['account','api-key'],billing:'api-key',destination:{path}},
+    ASR_URL,signal,current)
+  if(!candidate||await candidate.configured()!==true)throw err()
+  readCurrent(current,signal)
+  const provider='deepseek-official',endpoint=ASR_URL
+  const configuration=createHash('sha256').update(JSON.stringify([
+    'kouwen-native-speech-receiver-v2',provider,endpoint,'api-key',OFFICIAL_ROW,OFFICIAL_PACKAGE])).digest('hex')
+  return Object.freeze({provider,endpoint,configuration})
+}
 // Actual approved recipient is fixed, never configurable by renderer/model.
 export function transcribeApprovedOfficialSpeech(services,scope){
   return transcribe(services,scope,ASR_URL)

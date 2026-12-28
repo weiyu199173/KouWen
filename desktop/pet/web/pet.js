@@ -226,7 +226,7 @@
   // those controls keep their read-only/presentation contract.
   const split=!!document.querySelector?.('#pet-shortcuts');
   let petView='detail', shortcuts=false, stopVisible=false;
-  let plainRealMode=false, plainVoiceMode=false, plainTerminalReply=false, plainTextView=null, officialTextPreview=null;
+  let plainRealMode=false, plainVoiceMode=false, plainTerminalReply=false, plainTextView=null, officialTextPreview=null, nativeMicControl=false, nativeFirstControls=null;
   let appearanceReturn='detail';
   const briefModel=split?window.XukongTaskBriefing?.create({ttl:8000,manualAdmission:true}):null;
   let listSignature='', queuedBriefs=0, shownTask=null, observationSequence=0;
@@ -426,6 +426,12 @@
     $('pet-keyboard').setAttribute('aria-disabled',String(plainVoiceMode));
     $('pet-keyboard').setAttribute('aria-label',plainVoiceMode?'键盘输入（本轮仅语音）':'键盘输入');
     $('pet-keyboard').setAttribute('aria-expanded',String(petView==='keyboard'&&!$('panel').hidden));
+    if(nativeFirstControls!==null){
+      $('pet-keyboard').hidden=!shortcuts;
+      $('pet-keyboard').disabled=!nativeFirstControls.text;
+      $('pet-keyboard').setAttribute('aria-disabled',String(!nativeFirstControls.text));
+      $('pet-keyboard').setAttribute('aria-label','原生键盘输入');
+    }
     const micSafety=voiceActive||dockVoice?.canMute===true||['关麦中','关麦待核实'].includes(dockVoice?.chip);
     $('voice').hidden=plainRealMode?!shortcuts&&!micSafety:!shortcuts&&!voiceActive&&!dockVoice;
     const quickbar=$('pet-quickbar');
@@ -570,6 +576,14 @@
     const card=briefModel?.select(key);
     if(!card)return;
     if(card.plainText&&plainRealMode)return;
+    if(card.firstInput===true){
+      // Open the exact local first-input receipt, never the currently
+      // selected unrelated DSH/native task. Text remains literal.
+      showMode('tasks');
+      $('task-history-detail').hidden=false;
+      put('task-history-detail',card.title+'：'+card.firstDetail);
+      return;
+    }
     if(card.current){showMode('detail',false);detailCardKey=card.key;paintBoundDetail();focusReadout();return;}
     const persisted=shownHistory()?.records.find(r=>sameHistoryRecord(card,r));
     if(persisted){inspectHistory(persisted.key);return;}
@@ -903,7 +917,7 @@
     if(split){$('task-history-detail').hidden=true;put('task-history-detail','');paintBriefs();}
   }
   if(split){
-    $('pet-keyboard').onclick=e=>{if(e.isTrusted&&!$('pet-keyboard').disabled){
+    $('pet-keyboard').onclick=e=>{if(nativeFirstControls!==null)return;if(e.isTrusted&&!$('pet-keyboard').disabled){
       if(petView==='keyboard'&&!$('panel').hidden)panel(false,true);
       else showMode('keyboard');
     }};
@@ -1061,7 +1075,7 @@
     const step=pending?'关麦待确认':plainTerminalReply?'':attention?dockVoice?.chip:info?.chip;
     document.body.dataset.plainVoiceStatus=String(plainVoiceMode&&Boolean(step)&&!['未开麦','本次已答复','本机待命'].includes(step));
     put('small-label',attention==='listening'&&step==='正在聆听'&&!dockVoice?.direct?'我在·正在聆听':(step||taskChip));
-    const shortcut=info?.canMute&&!pending?'，聚焦浮球时可按 Esc 关麦':'';
+    const shortcut=!nativeMicControl&&info?.canMute&&!pending?'，聚焦浮球时可按 Esc 关麦':'';
     const help=step?(step+'，打开快捷控制'+shortcut):phaseLabel+'，'+(split?'展开或收起快捷控制':(show?'打开':'收起')+'对话');
     $('summon').setAttribute('aria-label','虚空叩问：'+help);
   }
@@ -1069,6 +1083,16 @@
     const v=s.voice, revision=v?.captureRevision;
     if(v?.available!==true||!Number.isSafeInteger(revision)||revision<=0)return null;
     if(dockMuteRevision!==null&&revision>dockMuteRevision)dockMuteRevision=null;
+    if(s.nativeMicControl===true){
+      // Actual native Capture state from the private Host. No local KWS,
+      // claim/authorization, fake text, or old one-shot deadline.
+      if(v.stage==='release_unknown')return {chip:'关麦待核实',revision};
+      if(v.stage==='releasing')return {chip:'关麦中',revision};
+      if(v.stage==='starting')return {chip:'开麦中',revision,canMute:true};
+      if(v.active===true&&v.stage==='instruction')return {chip:v.asrBusy===true?'正在转写·继续聆听':'正在聆听',
+        revision,canMute:true,direct:true,attention:'listening'};
+      return null;
+    }
     if(v.active===false&&v.stage==='releasing')return {chip:'关麦中',revision};
     if(v.active===true&&v.stage==='release_unknown')return {chip:'关麦待核实',revision};
     if(directOrdinaryMark(s.continuousVoice)&&(!directOrdinaryMode(s.continuousVoice)||s.dshTextOnly!==true||
@@ -1178,6 +1202,14 @@
       // revocation may not yet have been proven. Do not hide its recovery
       // control merely because a paused state has been projected.
       stopVisible=!$('stop').hidden&&(!$('stop').disabled||waiting);
+      if(nativeFirstControls!==null){
+        // The original icon is only a visual projection. Native GTK owns
+        // the actual gesture/selected-task Stop, not this DOM event.
+        stopVisible=nativeFirstControls.stop;
+        $('stop').disabled=!stopVisible;$('stop').hidden=!stopVisible;
+        put('stop-wide','停止任务');put('stop-tight','停止');
+        $('stop').setAttribute('aria-label','原生停止任务');
+      }
       syncShortcuts();
     }
     mockElements();
@@ -1247,6 +1279,17 @@
   function render(s) {
     if(!s||typeof s!=='object')return false;
     syncOfficialAppearance(s.officialAppearance);
+    const previousNativeMic=nativeMicControl;
+    nativeMicControl=s.nativeMicControl===true;
+    const firstControls=s.nativeFirstControls;
+    nativeFirstControls=(firstControls&&typeof firstControls==='object'&&Object.keys(firstControls).length===2&&
+      typeof firstControls.text==='boolean'&&typeof firstControls.stop==='boolean')?
+      {text:firstControls.text,stop:firstControls.stop}:null;
+    if(nativeMicControl&&!previousNativeMic){
+      $('voice').tabIndex=-1;$('voice').setAttribute('aria-hidden','true');
+    }else if(previousNativeMic&&!nativeMicControl){
+      $('voice').removeAttribute('tabindex');$('voice').removeAttribute('aria-hidden');
+    }
     const voiceTeam=window.XukongTaskBriefing?.expectedTeamSource?.(s)==='dsh_voice_team_fixture';
     const voiceScope=window.XukongTaskBriefing?.expectedScopeRequestSource?.(s)===true;
     const scopeFixture=Object.hasOwn(s,'dshNaturalScopeRequestFixture');
@@ -1280,7 +1323,8 @@
       const unavailable=s.voice?.available===false&&s.voice?.active===false&&stage==='off';
       if(!unavailable)showMicUnavailable=false;
       micUnavailableHint=unavailable?(hint||'本机麦克风未配置，未开启。'):'';
-      const showVoiceHint=showMicUnavailable||(s.voice?.available===true&&Boolean(hint)&&
+      const nativeNotice=nativeMicControl?short(s.voice?.notice,180):'';
+      const showVoiceHint=Boolean(nativeNotice)||showMicUnavailable||(s.voice?.available===true&&Boolean(hint)&&
         (confirmedClosed||confirmedExpired||['starting','wake','instruction','decoding','releasing','release_unknown','error'].includes(stage)));
       // The provisional text is never copied to the composer or the draft card.
       const partial=active&&stage==='instruction'&&micPending?.enabled!==false&&
@@ -1288,8 +1332,8 @@
       // Read 37 code points' worth of UTF-16 from the end, not an older prefix.
       // Any split surrogate at the start lies outside the 36 displayed points.
       const tail=Array.from(partial.slice(-74));
-      put('voice-status',partial?'临时转写（未发送）　'+
-        (tail.length>36?'…':'')+tail.slice(-36).join(''):(unavailable?(showMicUnavailable?micUnavailableHint:''):hint));
+      put('voice-status',nativeNotice||(partial?'临时转写（未发送）　'+
+        (tail.length>36?'…':'')+tail.slice(-36).join(''):(unavailable?(showMicUnavailable?micUnavailableHint:''):hint)));
       $('voice-feedback').hidden=$('voice-status').hidden=!showVoiceHint;
       if(showVoiceHint&&confirmedClosed&&$('notice').textContent==='已请求关闭麦克风。')
         notice('');
@@ -1611,14 +1655,14 @@
   let micGesture=null;
   const micRevision=()=>micChoice?micChoice.captureRevision+':'+micChoice.enabled:String(micConfigured);
   micButton.addEventListener('pointerdown',e=>{
-    if(e.isTrusted&&e.button===0&&e.isPrimary!==false&&!micButton.disabled)
+    if(!nativeMicControl&&e.isTrusted&&e.button===0&&e.isPrimary!==false&&!micButton.disabled)
       micGesture={pointerId:e.pointerId,revision:micRevision()};
   });
   micButton.addEventListener('pointercancel',e=>{
     if(e.isTrusted&&!micGesture?.key&&micGesture?.pointerId===e.pointerId)micGesture=null;
   });
   micButton.addEventListener('keydown',e=>{
-    if(!e.isTrusted||e.isComposing||!['Enter',' ','Spacebar'].includes(e.key))return;
+    if(nativeMicControl||!e.isTrusted||e.isComposing||!['Enter',' ','Spacebar'].includes(e.key))return;
     if(e.repeat){
       e.preventDefault();
       micGesture={key:e.key,spent:true}; // even if a repeat generates a trusted click
@@ -1630,7 +1674,7 @@
   });
   micButton.addEventListener('blur',()=>{if(micGesture)micGesture={...micGesture,spent:true};});
   micButton.onclick=e=>{
-    if(!e.isTrusted)return;
+    if(nativeMicControl||!e.isTrusted)return;
     const pointer=e.detail>0||Boolean(e.pointerType), gesture=micGesture;
     if(pointer&&gesture?.key)return;
     if(!pointer&&gesture&&!gesture.key){micGesture=null;return;}
@@ -1657,7 +1701,7 @@
     requestVoiceCapture();
   };
   function requestVoiceCapture() {
-    if(!micChoice||micButton.disabled)return;
+    if(nativeMicControl||!micChoice||micButton.disabled)return;
     const before=micPending, previousMute=dockMuteRevision;
     // If the Host already shows the newer capture, a fresh explicit mute
     // cannot be held hostage by a delayed acknowledgment of the old open.
@@ -1812,6 +1856,7 @@
     if(e.isTrusted&&!e.repeat&&['Enter',' ','Spacebar'].includes(e.key))dshStopPress=dshTask;
   });
   function stop(){
+    if(nativeFirstControls!==null)return; // native actual gesture only
     const pressed=dshStopPress;dshStopPress=null;
     if(pressed&&!sameDsh(pressed,dshTask)){
       notice('当前委托已变化，没有停止新的任务。请重新核对。');return;
@@ -1917,7 +1962,7 @@
     if(e.isTrusted&&e.key==='Enter'&&reviewKey?.key==='Enter')reviewKey=null;
   });
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.isComposing&&!e.repeat){if(phase==='stopping'){e.preventDefault();return}if(e.isTrusted&&(mock.active||mock.proposal)){e.preventDefault();if(mock.active)mockCommand('external_cancel',mock.active.requestId);else mockCommand('external_decline',mock.proposal.requestId);return}if(!$('stop').disabled){e.preventDefault();stop()}else if(e.isTrusted&&$('panel').hidden&&
-    !document.hidden&&document.hasFocus()&&document.activeElement===$('summon')&&dockVoice?.canMute&&
+    !nativeMicControl&&!document.hidden&&document.hasFocus()&&document.activeElement===$('summon')&&dockVoice?.canMute&&
     micChoice?.enabled===false&&micChoice.captureRevision===dockVoice.revision){
     e.preventDefault();requestVoiceCapture()
   }else if(!$('appearance-settings').hidden){e.preventDefault();setAppearanceOpen(false,true)}else if(!$('panel').hidden){e.preventDefault();panel(false,true)}else if(split&&shortcuts){e.preventDefault();shortcuts=false;syncShortcuts()}}});

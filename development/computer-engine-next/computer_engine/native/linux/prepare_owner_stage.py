@@ -42,5 +42,39 @@ def prepare(dest):
  patch=ROOT/'patches/freefall-native-reviewed.patch'
  subprocess.run(['git','apply','--include=clients/linux/*','--check',str(patch)],cwd=stage,check=True)
  subprocess.run(['git','apply','--include=clients/linux/*',str(patch)],cwd=stage,check=True)
+ from computer_engine.native.linux.patch_release_receipt import prepare_release_receipt
+ prepare_release_receipt(stage)
+ from computer_engine.native.linux.patch_release_wire import prepare_release_wire
+ prepare_release_wire(stage)
+ from computer_engine.native.linux.patch_owner_pixels import prepare_owner_pixels
+ prepare_owner_pixels(stage)
+ from computer_engine.native.linux.patch_native_geometry import prepare_native_geometry
+ prepare_native_geometry(stage)
+ from computer_engine.native.linux.patch_x11_selected_display import prepare_x11_selected_display
+ prepare_x11_selected_display(stage)
+ from computer_engine.native.linux.patch_portal_pts_diagnostics import prepare_portal_pts_diagnostics
+ prepare_portal_pts_diagnostics(stage)
+ # The selected-display witness extends the geometry/diagnostic metadata
+ # already introduced by the portal PTS diagnostic hook.
+ from computer_engine.native.linux.patch_x11_display_witness import prepare_x11_display_witness
+ prepare_x11_display_witness(stage)
+ from computer_engine.native.linux.patch_direct_review import prepare_direct_review
+ prepare_direct_review(stage)
+ from computer_engine.native.linux.patch_native_command_clock import prepare_native_command_clock
+ prepare_native_command_clock(stage)
+ from computer_engine.native.linux.patch_no_screen_owner import prepare_no_screen_owner
+ prepare_no_screen_owner(stage)
+ from computer_engine.native.linux.patch_native_capture_pacing import prepare_native_capture_pacing
+ prepare_native_capture_pacing(stage)
+ from computer_engine.native.linux.patch_direct_target_signature import prepare_direct_target_signature
+ prepare_direct_target_signature(stage)
+ from computer_engine.native.linux.patch_direct_checked_stop import prepare_direct_checked_stop
+ prepare_direct_checked_stop(stage)
+ from computer_engine.native.linux.patch_direct_connection_hint import prepare_direct_connection_hint
+ prepare_direct_connection_hint(stage)
+ from computer_engine.native.linux.patch_portal_acceptance_report import prepare_portal_acceptance_report
+ prepare_portal_acceptance_report(stage)
+ from computer_engine.native.linux.patch_native_inspect import prepare_native_inspect
+ prepare_native_inspect(stage)
  return stage/'clients/Cargo.toml'
 if __name__=='__main__':print(prepare(sys.argv[1]))

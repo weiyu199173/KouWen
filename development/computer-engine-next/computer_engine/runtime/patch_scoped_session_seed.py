@@ -1,0 +1,183 @@
+"""Exact opt-in seed/scoped-gate hooks, applied only to prepared upstream source."""
+# Inert unless the authenticated ComputerSession installs its real SessionSeed.
+EDITS = [
+  [
+    "freefall/brain/loop.py",
+    "        frames = self.ring.latest(self.cfg.frames_per_turn)\n        frame = frames[-1]\n        # Regenerate zoom labels only if the retry still sees the same frame.",
+    "        seed = getattr(self, \"_kouwen_session_seed\", None)\n        prepared = seed if turn == 1 else None\n        if seed is None:\n            frames = self.ring.latest(self.cfg.frames_per_turn)\n        else:\n            selected = seed.enter(self) if prepared is not None else seed.continuation_frame(self)\n            if selected is None:\n                return 0, True  # no fallback planner on stale/unknown/revoked seed\n            frames = [selected]  # exact actual owner observation, not a relabelled newest JPEG\n        frame = frames[-1]\n        # Regenerate zoom labels only if the retry still sees the same frame."
+  ],
+  [
+    "freefall/brain/loop.py",
+    "        prefetched = turn == 1 and self._prefetch_first_press(frame, table)",
+    "        prefetched = prepared is None and turn == 1 and self._prefetch_first_press(frame, table)"
+  ],
+  [
+    "freefall/brain/loop.py",
+    "        if replan and not self.cfg.guide:\n            replan_task = asyncio.create_task(self._replan_watch(request_t))\n        stream = self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)",
+    "        if replan and not self.cfg.guide and prepared is None:\n            replan_task = asyncio.create_task(self._replan_watch(request_t))\n        stream = (self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)\n                  if prepared is None else prepared.stream())"
+  ],
+  [
+    "freefall/brain/loop.py",
+    "            pt = getattr(self.provider, \"timing\", None)\n            headers_t = _mono_to_session",
+    "            pt = getattr(self.provider, \"timing\", None) if prepared is None else None\n            headers_t = _mono_to_session"
+  ],
+  [
+    "freefall/brain/loop.py",
+    "                elif not guard.text.strip() and not self._stopping():",
+    "                elif prepared is not None and not guard.text.strip():\n                    stopped = True  # owner retired the prepared line\n                elif not guard.text.strip() and not self._stopping():"
+  ],
+  [
+    "freefall/brain/loop.py",
+    "                elif getattr(getattr(self.provider, \"timing\", None), \"truncated\", False) and parser.buffer.strip():",
+    "                elif prepared is None and getattr(getattr(self.provider, \"timing\", None), \"truncated\", False) and parser.buffer.strip():"
+  ],
+  [
+    "freefall/brain/loop.py",
+    "                self._model_failed = not failed\n                detail = error_text",
+    "                self._model_failed = not failed and prepared is None\n                detail = error_text"
+  ],
+  [
+    "freefall/brain/loop.py",
+    "        finally:\n            if streamed_any and self.say_stream is not None:",
+    "        finally:\n            if prepared is not None:\n                prepared.end_first_turn()\n            if streamed_any and self.say_stream is not None:"
+  ],
+  [
+    "freefall/brain/loop.py",
+    "        pt = getattr(self.provider, \"timing\", None)\n        ttft = None",
+    "        pt = getattr(self.provider, \"timing\", None) if prepared is None else None\n        ttft = None"
+  ],
+  [
+    "freefall/brain/loop.py",
+    "        await self.model_called(turn=turn, timing=pt, images=len(images))\n        if skipped:",
+    "        if prepared is None:\n            await self.model_called(turn=turn, timing=pt, images=len(images))\n        else:\n            self._log(\"prepared_first_turn\", turn=turn, commands=n_cmds)\n        if skipped:"
+  ],
+  [
+    "freefall/brain/loop.py",
+    "    async def _early_done(self) -> float | None:\n        \"\"\"step_done about the whole task on the settled frame.\"\"\"",
+    "    async def _early_done(self, *, prepared=None) -> float | None:\n        \"\"\"step_done about the whole task on the settled frame.\"\"\""
+  ],
+  [
+    "freefall/brain/loop.py",
+    "        frame = self.ring.newest()\n        if frame is None:\n            return None\n        if self._app_check():\n            return 0.0\n        # The act-or-wait questions ride along",
+    "        frame = self.ring.newest() if prepared is None else prepared.verifier_frame()\n        if frame is None:\n            return None\n        if self._app_check():\n            return 0.0\n        # The act-or-wait questions ride along"
+  ],
+  [
+    "freefall/brain/loop.py",
+    "        text += await self._app_state(frame)\n        proved, answers = await table_proof.race(\n            lambda: self._decide([dq.step_done()] + settle.wait_questions(), text=text, images=[frame]),",
+    "        text += await self._app_state(frame)\n        if prepared is not None and prepared.verifier_frame() is not frame:\n            return None\n        async def read_step():\n            if prepared is not None and prepared.verifier_frame() is not frame:\n                return None\n            effect=getattr(prepared,\"_direct_effect\",None) if prepared is not None else None\n            if effect is not None:\n                return await effect.read(self,frame,text,[dq.step_done()] + settle.wait_questions())\n            return await self._decide([dq.step_done()] + settle.wait_questions(), text=text, images=[frame])\n        proved, answers = await table_proof.race(\n            read_step,"
+  ],
+  [
+    "freefall/brain/loop.py",
+    "        if proved:\n            self.print(f\"early done: the element table shows the task's effect (p={table_proof.PROOF_P:.2f})\")\n            return table_proof.PROOF_P",
+    "        if proved:\n            if prepared is not None and not prepared.note_verified(frame, table_proof.PROOF_P):\n                return None\n            self.print(f\"early done: the element table shows the task's effect (p={table_proof.PROOF_P:.2f})\")\n            return table_proof.PROOF_P"
+  ],
+  [
+    "freefall/brain/loop.py",
+    "        self.print(f\"early step_done p={answers[0].probability:.2f} ({answers[0].latency_ms:.0f} ms)\")\n        return answers[0].probability",
+    "        if prepared is not None and not prepared.note_verified(frame, answers[0].probability):\n            return None\n        self.print(f\"early step_done p={answers[0].probability:.2f} ({answers[0].latency_ms:.0f} ms)\")\n        return answers[0].probability"
+  ],
+  [
+    "freefall/brain/loop.py",
+    "        utterance = self.transcript[-1] if self.transcript else task\n        await self.ground_target(utterance, self.ring.newest() or first)",
+    "        utterance = self.transcript[-1] if self.transcript else task\n        seed = getattr(self, \"_kouwen_session_seed\", None)\n        if seed is None:\n            await self.ground_target(utterance, self.ring.newest() or first)\n        # A claimed first route already grounds the user's completed request.\n        # Do not issue another grounding request before its exact-frame seed."
+  ],
+  [
+    "freefall/brain/loop.py",
+    "            turn += 1\n            early = None\n            if (\n                self._turn_mutated",
+    "            turn += 1\n            prepared = seed if turn == 1 else None\n            if seed is not None and turn > 1 and seed.continuation_frame(self) is None:\n                result.status, result.error = \"unverified\", \"owner scope or verified observation unavailable\"\n                break\n            early = None\n            if (\n                self._turn_mutated"
+  ],
+  [
+    "freefall/brain/loop.py",
+    "            if self.cfg.guide and self._showed and (self._done_summary is not None or not self._inspected):",
+    "            if prepared is not None:\n                prepared.end_first_turn()\n            if prepared is not None or seed is not None and seed.pending_effect():\n                checked=seed\n                if stopped or prepared is not None and n!=1 or self._refused_turn or self._stopping():\n                    result.status, result.error = \"unverified\", \"scoped action was refused or unverified\"\n                    if self._stopping():\n                        result.status, result.summary = \"stopped\", self.killswitch.reason or \"interrupted\"\n                    break\n                no_change = await self._settle()\n                f = None if no_change else await checked.get_readback_frame()\n                if self._stopping():\n                    result.status, result.summary = \"stopped\", self.killswitch.reason or \"interrupted\"\n                    break\n                if (f is None or self.decider is None or self.cfg.early_done_threshold is None):\n                    result.status, result.error = \"unverified\", \"no authoritative post-input readback\"\n                    break\n                self._early_wait = None\n                p = await self._early_done(prepared=checked)\n                if self._stopping():\n                    result.status, result.summary = \"stopped\", self.killswitch.reason or \"interrupted\"\n                    break\n                if (p is None or not 0.0 <= p <= 1.0 or self._early_wait\n                        or checked._proof is None or checked.continuation_frame(self) is None):\n                    result.status, result.error = \"unverified\", \"independent action readback was inconclusive\"\n                    break\n                if p >= self.cfg.early_done_threshold:\n                    result.status, result.verified_p = \"done\", p\n                    result.summary = \"verified complete after the original scoped action\"\n                    break\n                self._turn_mutated = False  # verifier already ran; no duplicate step_done on next turn\n                if self._after_repeat(changes0, result):\n                    break\n                continue\n            if seed is not None and stopped:\n                result.status, result.error = \"unverified\", \"owner scope or continuation unavailable\"\n                if self._stopping():\n                    result.status, result.summary = \"stopped\", self.killswitch.reason or \"interrupted\"\n                break\n            if self.cfg.guide and self._showed and (self._done_summary is not None or not self._inspected):"
+  ],
+  [
+    "freefall/server/dispatch.py",
+    "        if s.local:\n            s.sent_cmd_id = s.cmd_id  # runs here, in the brain: not withdrawn",
+    "        seed = getattr(getattr(s, \"planning\", None), \"_kouwen_session_seed\", None)\n        # The original release-all cleanup must still let go after Stop.\n        seed = seed if seed is not None and not self.releasing() else None\n        if s.local:\n            if seed is not None:\n                return ExecResult(cmd,error=\"stale_target\")\n            s.sent_cmd_id = s.cmd_id  # runs here, in the brain: not withdrawn"
+  ],
+  [
+    "freefall/server/dispatch.py",
+    "        s.sent_cmd_id = s.cmd_id\n        reply = await s.request(s.cmd_id, \"computer.commands\", 30, cmds=[item])",
+    "        # The original SafetyGate/target/mode/Stop already ran. This is an\n        # extra owner-task/actual frame/scope veto, not a permission grant.\n        if seed is not None and not seed.before_post(cmd, frame, item, s):\n            return ExecResult(cmd, error=\"prepared_scope_unavailable: no input posted\")\n        s.sent_cmd_id = s.cmd_id\n        reply = await s.request(s.cmd_id, \"computer.commands\", 30, cmds=[item])\n        if seed is not None:\n            seed.note_ack(item[\"cmd_id\"],reply)"
+  ],
+  [
+    "freefall/safety/gate.py",
+    "        v = self.rule_check(cmd, held)\n        if v is not None and v.action == \"deny\":\n            return v\n        if (system := self.system_check",
+    "        v = self.rule_check(cmd, held)\n        if v is not None and v.action == \"deny\":\n            return v\n        scoped = getattr(self, \"_kouwen_scope_admit\", None)\n        if scoped is not None:\n            if scoped(cmd,frame) is not True:\n                return Verdict(\"deny\", \"current C scope or target unavailable\")\n            # The trusted live owner has independently read the precise\n            # target; absence of AX alone is not an extra risk inference.\n            # Keep following system, permission, protected-field, text and\n            # unseen-shell checks; an actual unknown target is denied above.\n            blind = \"\"\n        if (system := self.system_check"
+  ],
+  [
+    "freefall/safety/gate.py",
+    "            why = self.fast_allow(cmd, held) if allow_fast else None\n            if why is not None:\n                return Verdict(\"allow\", f\"fast path: {why}\", None, 0.0, \"fast path\", fast=True)\n            score, ms, backend = await self.risk(cmd, frame, context, under, targets)\n            floor = self.floor(cmd, under, targets)",
+    "            scoped = getattr(self, \"_kouwen_scope_admit\", None)\n            why = self.fast_allow(cmd, held) if allow_fast and scoped is None else None\n            if why is not None:\n                return Verdict(\"allow\", f\"fast path: {why}\", None, 0.0, \"fast path\", fast=True)\n            if scoped is None:\n                score, ms, backend = await self.risk(cmd, frame, context, under, targets)\n            else:\n                if scoped(cmd,frame) is not True:\n                    return Verdict(\"deny\", \"current C scope expired\")\n                score, ms, backend = None, None, \"owner-scope\"\n            floor = self.floor(cmd, under, targets)"
+  ],
+  [
+    "freefall/safety/gate.py",
+    "            if score is None:\n                # No usable score (a broken decider, see risk()): ask rather",
+    "            if scoped is not None:\n                # Do not invent a risk probability or accepted confirmation.\n                # Preserve deterministic floor verdicts; unresolved old\n                # confirmation-only constraints fail closed in finalize.\n                v = Verdict(\"confirm\",floor,None,None,backend) if floor else Verdict(\"allow\",\"current C scope\",None,None,backend)\n            elif score is None:\n                # No usable score (a broken decider, see risk()): ask rather"
+  ],
+  [
+    "freefall/safety/gate.py",
+    "        if v.action == \"confirm\" and not self.confirmations:\n            closes = self.closes(cmd)",
+    "        if v.action == \"confirm\" and not self.confirmations and getattr(self, \"_kouwen_scope_admit\", None) is None:\n            closes = self.closes(cmd)"
+  ],
+  [
+    "freefall/safety/gate.py",
+    "        if v.action == \"confirm\" and self.live:\n            ok = False",
+    "        if v.action == \"confirm\" and getattr(self, \"_kouwen_scope_admit\", None) is not None:\n            # Scope mode cannot fabricate an approval or open additional\n            # action prompts. Keep hard/protected/ordered safety floors.\n            v = Verdict(\"deny\",v.reason+\" (not covered by C scope safety)\",None,None,\"owner-scope\")\n        if v.action == \"confirm\" and self.live:\n            ok = False"
+  ],
+  [
+    "freefall/server/dispatch.py",
+    "            self.interrupt(\"command rejected\")\n            if held_back(error, s, frame):",
+    "            self.interrupt(\"command rejected\")\n            prepared = getattr(self, \"_kouwen_session_seed\", None)\n            if prepared is not None and prepared._first_active:\n                self.killswitch.trigger(\"No acknowledgement received; action outcome is unknown; not repeated.\"\n                    if error == NO_ACKNOWLEDGEMENT else \"prepared first action refused or unavailable; not repeated\")\n                return\n            if held_back(error, s, frame):"
+  ],
+  [
+    "freefall/brain/loop.py",
+    "        if getattr(self.executor, \"gio_receipt\", None) is not None and not has_visual_decider(self):\n            return None\n        if not await fresh_gio_frame(self):\n            return None\n        if self._frames_held_now():",
+    "        if getattr(self.executor, \"gio_receipt\", None) is not None and not has_visual_decider(self):\n            return None\n        if prepared is not None and (not has_visual_decider(self) or getattr(self.decider,\"text_only\",False)):\n            return None  # no text-only/local pseudo visual completion\n        if not await fresh_gio_frame(self):\n            return None\n        if self._frames_held_now():"
+  ],
+  [
+    "freefall/server/session.py",
+    "                    if routine is None:\n                        result = await b.run(t.title)\n                    else:\n                        result = await routines.replay(b, routine)",
+    "                    if routine is None:\n                        seed = getattr(b, \"_kouwen_session_seed\", None)\n                        request = t.title if seed is None else seed.plan_request(self,t)\n                        report_progress = getattr(seed, \"_kouwen_progress\", None)\n                        if report_progress is not None:report_progress()\n                        result = await b.run(request)\n                        if seed is not None:seed._kouwen_plan_outcome = (result.status, result.verified_p)\n                    else:\n                        result = await routines.replay(b, routine)"
+  ],
+  [
+    'freefall/brain/loop.py',
+    '        messages = [Message("system", prompt), Message("user", context)]\n',
+    '        if seed is not None and prepared is None:\n            prompt += "\\nScoped computer execution: plan at most ONE physical input action on this observation. After that action wait for the next independently checked screen. If you require a detail inspection, do it alone before a new physical action. Do not append done or a second input to one action; the independent verifier judges the actual complete task."\n        messages = [Message("system", prompt), Message("user", context)]\n'
+  ],
+  [
+    'freefall/brain/loop.py',
+    '        if replan and not self.cfg.guide and prepared is None:\n',
+    '        if replan and not self.cfg.guide and prepared is None and seed is None:\n'
+  ],
+  [
+    'freefall/brain/loop.py',
+    '        stream = (self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)\n                  if prepared is None else prepared.stream())',
+    '        stream = (self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens, full_completion=True)\n                  if seed is not None and prepared is None and getattr(seed, "_direct_effect", None) is not None else\n                  self.provider.stream(messages, images=images, max_tokens=self.cfg.max_tokens)\n                  if prepared is None else prepared.stream())'
+  ],
+  [
+    'freefall/brain/loop.py',
+    '        skipped: list[str] = []\n\n        def handle(parsed: list, now: float, ls: float | None) -> None:\n            nonlocal n_cmds, done_queued, rejected, unfinished, deferred',
+    '        skipped: list[str] = []\n        scoped_input_queued=False\n        if seed is not None:\n            from computer_engine.runtime.action_ledger import ACTING as scoped_acting\n        else:scoped_acting=frozenset()\n\n        def handle(parsed: list, now: float, ls: float | None) -> None:\n            nonlocal n_cmds, done_queued, rejected, unfinished, deferred, scoped_input_queued'
+  ],
+  [
+    'freefall/brain/loop.py',
+    '            for p in parsed:\n                if done_queued:\n',
+    '            for p in parsed:\n                if scoped_input_queued:\n                    # Already selected a physical action or detail inspection from this\n                    # observation; drain the original SSE without queuing\n                    # later lines on the same pre-action frame.\n                    continue\n                if done_queued:\n'
+  ],
+  [
+    'freefall/brain/loop.py',
+    '                n_cmds += 1\n                self._turn_commands = n_cmds',
+    '                if seed is not None and prepared is None and (p.verb in scoped_acting or p.verb=="inspect"):\n                    scoped_input_queued=True\n                n_cmds += 1\n                self._turn_commands = n_cmds'
+  ],
+  [
+    'freefall/brain/loop.py',
+    '        proved, answers = await table_proof.race(\n            read_step,\n            (lambda: els.wait_for(frame.seq, frame.width, frame.height)) if els is not None else None,\n            lambda after: table_proof.prove(task, lines, turn, after, frame, **ok),\n            lambda **kw: self._log("table_proof", turn=turn, **kw),\n        )',
+    '        if prepared is not None and getattr(prepared, "_direct_effect", None) is not None:\n            # A scoped direct action needs its exact independent before/after\n            # effect proof. A faster original element-table shortcut cannot\n            # cancel the same required visual verdict and create an unknown.\n            proved, answers = False, await read_step()\n        else:\n            proved, answers = await table_proof.race(\n                read_step,\n                (lambda: els.wait_for(frame.seq, frame.width, frame.height)) if els is not None else None,\n                lambda after: table_proof.prove(task, lines, turn, after, frame, **ok),\n                lambda **kw: self._log("table_proof", turn=turn, **kw),\n            )'
+  ]
+]
+def patch_tree(root,once):
+    for name,before,after in EDITS:
+        p=root/name
+        p.write_text(once(p.read_text(),before,after))
