@@ -7,3 +7,18 @@ Tested against the separately retained, hash-verified Stage 9 brain source with 
 Integration next: carry one real authorized frame into a single first-decision stream, bind it to actual task/revision and use the original native gate and complete action parser. A never creates a DSH Session, C must not duplicate the first planner or bypass owner gates, D invokes the existing official paired Session. Reverify immediately before any effect. Do not publish or reconstruct private mixed Host files.
 
 The private, separately retained checkpoint also includes an experimental original ordinary Host endpoint change and a reference final-only speech candidate; it is **not** a second microphone path. Baseline source, original dependencies, old runtime and user data are preserved.
+
+## Ordered utterance software candidate
+
+On the existing host event lane, pass echo-filtered MiniAudioIngress PCM frames
+and local VAD events to UtteranceLane. Use one fresh VoiceScope object per
+activation. Retire on mute, revocation or source loss. Cancel outstanding
+transport separately. Recheck authority before upload and transcript use.
+Only submit a returned Segment once. Call complete on terminal success or
+failure (including timeout). While ASR is busy this candidate drops overlapping
+sentences in full. Review that tradeoff before continuous conversation trials.
+There is no live VAD, ASR adapter or private Host integration in this module.
+
+From this directory run
+`PYTHONPATH=src python3 -B -m unittest tests.test_frame_contract tests.test_utterance_contract`.
+Route tests additionally require the retained Stage 9 Freefall dependency.
