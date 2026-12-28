@@ -123,6 +123,16 @@ class CompanionHost(Host):
             try:return super().command(payload)
             finally:payload["text"]=raw
 
+    def _official_final_route(self,text):
+        """This explicit one-shot preview offers D only, without a classifier.
+
+        A unified Host must supply its own authorized first decision. Never
+        derive a route from recognized words or a renderer command.
+        """
+        if type(self.dsh) is OfficialDesktopLink and self.dsh.voice_preview:
+            return "D"
+        return None
+
     def _ask_dsh_locked(self,prompt,note=None,**kw):
         # Only the original user's plain typed, new task, once. An exhausted
         # batch does not overwrite the current receipt or create new DSH work.

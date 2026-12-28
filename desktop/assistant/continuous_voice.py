@@ -39,6 +39,8 @@ class _Turn:
     successor:object=field(default=None,repr=False)
     fixture_veto:Event|None=field(default=None,repr=False)
     fixture_deadline:float|None=field(default=None,repr=False)
+    routing_started:bool=False
+    dsh_receipt:object=field(default=None,repr=False)
 
 
 @dataclass(eq=False,slots=True)
@@ -961,6 +963,40 @@ class ContinuousFixtureSession:
         with self._lock:
             if self._turn is turn and not self._retired:self._status=status
 
+    def _prepare_official_delegation(self,turn,text):
+        """Consume one sealed final. Only D may arm the existing reservation."""
+        with self._lock:
+            pending=self._ordinary_pending_final
+            if (pending is None or not self._valid_locked(turn.source,turn)
+                    or not turn.consumed or turn.routing_started or turn.final is None
+                    or turn.final[1]!=text):
+                return False
+            turn.routing_started=True
+        access,receipt,grant=pending
+        # No Host/session lock across the decision boundary. Revalidate the
+        # exact receipt after a delayed result, including expiry and Stop.
+        if not self._ordinary_receipt(access,receipt,grant,complete=True):return False
+        try:
+            route=self.host._official_final_route(text)
+        except Exception:
+            return False
+        if type(route) is not str or route!='D':
+            return False
+        if not self._ordinary_receipt(access,receipt,grant,complete=True):return False
+        h=self.host
+        with h.lock:
+            if (not self._live(turn) or h._dsh_task is not None or self._task is not None
+                    or h._local_reply is not None or h._dsh_speech is not None):
+                return False
+            turn.witness=h._bind_dsh_onset(lambda:self._local_live(turn))
+            if turn.witness is None:return False
+            with self._lock:
+                if self._ordinary_pending_final is not pending or not self._valid_locked(turn.source,turn):
+                    if h._dsh_speech is turn.witness:h._dsh_speech=None
+                    return False
+                turn.dsh_receipt=receipt
+            return True
+
     def reserve_official_voice(self,prompt,voice_current):
         # Called only by exact original CompanionHost before its existing
         # local delegation transaction. Same selected current consumed
@@ -972,7 +1008,10 @@ class ContinuousFixtureSession:
                     or pending is None or not self._valid_locked(t.source,t)):
                 return False
             access,receipt,grant=pending
-        if not access.candidate_current(self._ordinary_owner,receipt) or voice_current() is not True:return False
+            if t.dsh_receipt is not receipt:return False
+            t.dsh_receipt=None  # one attempt, including a refused/unknown outcome
+        if voice_current() is not True or access.candidate_current(self._ordinary_owner,receipt) is not True:
+            return False
         return self.host.dsh.reserve_voice(receipt)
 
     def _natural_available(self):
@@ -1068,6 +1107,11 @@ class ContinuousFixtureSession:
                 if not attention_only:self._set(turn,'stopped' if self._stop_owned() else 'stop_unconfirmed')
             if attention_only and self._standby_source(source) is not True:self.withdraw()
             return
+        if self.official_desktop_voice and not self._prepare_official_delegation(turn,text):
+            # The current preview grants only one D handoff. Other routes
+            # never fall through to chat, create a Session or post input.
+            self._set(turn,'unconfirmed')
+            return
         # No standalone classification call. In the same original DSH
         # text turn ask for a strict voice intent response. An optional
         # trusted fixture verdict remains useful only for deterministic
@@ -1150,12 +1194,12 @@ class ContinuousFixtureSession:
                             or fact is not None and not self._ordinary_current_locked()):
                         self._retire_locked('expired' if self._selected() else 'owner_changed');break
                     turn=self._turn
-                    # Even a discarded/incomplete utterance's onset pauses
-                    # the previous active delegation; no automatic resume.
+                    # Legacy correction sessions pause on onset. Official
+                    # one-shot speech defers DSH binding until after routing.
                     pause=self._awake and turn is not None and not turn.paused
                 if self._natural_standby() or self._idle_return():continue
                 if pause:
-                    if not self.local_only and not self._pause(turn):
+                    if not self.local_only and not self.official_desktop_voice and not self._pause(turn):
                         with self._lock:
                             if self._turn is turn:
                                 turn.consumed=True;turn.paused=True
@@ -1167,7 +1211,7 @@ class ContinuousFixtureSession:
                     with self._lock:
                         if self._turn is turn:
                             turn.paused=True
-                            if not turn.consumed:self._status='speech_paused'
+                            if not turn.consumed and not self.official_desktop_voice:self._status='speech_paused'
                 with self._lock:
                     turn=self._turn
                     if (turn is not None and turn.fixture_veto is not None and turn.paused
@@ -1185,7 +1229,14 @@ class ContinuousFixtureSession:
                     turn.consumed=True
                 try:self._process(turn)
                 finally:
+                    if self.official_desktop_voice and turn.witness is not None:
+                        # A rejected admission must not leave the next voice
+                        # turn permanently blocked. Never clear a newer witness.
+                        with self.host.lock:
+                            if self.host._dsh_speech is turn.witness:
+                                self.host._dsh_speech=None
                     with self._lock:
+                        turn.dsh_receipt=None
                         turn.final=None
                         if self._turn is turn:self._arm_idle_locked()
         finally:

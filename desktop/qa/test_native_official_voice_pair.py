@@ -22,9 +22,9 @@ from desktop.voice.test_continuous import Driver,wait
 class OfficialVoicePair(unittest.TestCase):
     frames=NativeDirectAudio.frames
 
-    def prepare(self,mode):
+    def prepare(self,mode,*,synthetic_text=None):
         modules=os.environ.get('XK_VERIFIED_OFFICIAL_SPEECH_MODULES')
-        if not modules or not shutil.which('node'):self.skipTest('verified public official speech modules and Node required')
+        if synthetic_text is None and (not modules or not shutil.which('node')):self.skipTest('verified public official speech modules and Node required')
         root=Path(self.enterContext(TemporaryDirectory(dir='/tmp')))
         # No synthetic process identity may be mistaken for actual Unix peer
         # verification. The cloud cannot create AF_UNIX; use explicit fixture
@@ -39,6 +39,9 @@ class OfficialVoicePair(unittest.TestCase):
             self.assertIs(access._link,self.link)
             self.assertTrue(access._snapshot_current(snapshot))
             self.assertEqual(len(wav),44+frames*960)
+            if synthetic_text is not None:
+                self.asr_reports.append({"transcript":synthetic_text})
+                return OrdinaryAudioTranscript(snapshot,synthetic_text,True)
             script=Path(__file__).with_name('official_speech_provider_probe.mjs').resolve()
             p=subprocess.run([shutil.which('node'),str(script),modules,'scoped_complete' if mode=='complete' else 'scoped_withdraw'],
                 input=wav,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=6,check=True,
@@ -210,5 +213,123 @@ class OfficialVoiceUnixPair(OfficialVoicePair):
         self.assertEqual(self.proc.wait(5),0)
         self.assertEqual(json.loads(self.proc.stdout.read()),dict(actualASR=1,actualModel=0,officialTaskSubstitute=0,withdrawn=True,real=0))
         self.assertTrue(self.session.shutdown_confirmed(3));self.assertIs(self.source.release_known,True)
+
+
+class OfficialFinalBoundary(unittest.TestCase):
+    """Real ordered-source and Host logic with a synthetic ASR receipt."""
+    prepare = OfficialVoicePair.prepare
+    frames = NativeDirectAudio.frames
+
+    def start_final(self, decide, *, refuse=False):
+        from threading import Event
+        self.started, self.release = Event(), Event()
+        self.calls = []
+        self.reserves = []
+        original = OfficialDesktopLink.reserve_voice
+
+        def reserve(link, receipt):
+            self.reserves.append(receipt is link._voice_receipt)
+            return False if refuse else original(link, receipt)
+
+        def route(host, text):
+            self.calls.append((text, host._dsh_speech is None, host.dsh.used))
+            self.started.set()
+            if not self.release.wait(5):
+                raise TimeoutError
+            return decide()
+
+        self.enterContext(patch.object(CompanionHost, "_official_final_route", route))
+        self.enterContext(patch.object(OfficialDesktopLink, "reserve_voice", reserve))
+        self.prepare("complete", synthetic_text="请用一句话形容水面上的月光。")
+        self.addCleanup(self.release.set)
+        self.assertTrue(self.started.wait(3), self.worker.report())
+        self.assertEqual(self.calls, [("请用一句话形容水面上的月光。", True, False)])
+        self.assertFalse(self.session.reserve_official_voice(self.calls[0][0], lambda: True))
+        self.assertFalse(self.reserves)
+
+    def finish_without_dsh(self):
+        self.release.set()
+        self.assertTrue(wait(lambda: self.session._turn.final is None))
+        self.assertEqual(len(self.calls), 1)
+        self.assertFalse(self.reserves)
+        self.assertFalse(self.link.used)
+        self.assertIsNone(self.link._voice_task_ticket)
+        self.assertIsNone(self.h._dsh_speech)
+        self.assertIsNone(self.h._dsh_task)
+        self.assertFalse(self.model_goals)
+
+    def test_answer_does_not_reserve(self):
+        self.start_final(lambda: "A")
+        self.finish_without_dsh()
+
+    def test_computer_does_not_reserve(self):
+        self.start_final(lambda: "C")
+        self.finish_without_dsh()
+
+    def test_invalid_route_never_falls_back(self):
+        self.start_final(lambda: "D extra")
+        self.finish_without_dsh()
+
+    def test_failed_route_never_falls_back(self):
+        def fail():
+            raise RuntimeError("fixture decision failed")
+        self.start_final(fail)
+        self.finish_without_dsh()
+
+    def test_withdraw_during_decision(self):
+        self.start_final(lambda: "D")
+        self.assertTrue(self.session.withdraw())
+        self.finish_without_dsh()
+
+    def test_only_one_exact_reservation(self):
+        self.start_final(lambda: "D")
+        self.release.set()
+        self.assertTrue(wait(lambda: self.h._dsh_completed is not None, 5))
+        self.assertEqual(self.reserves, [True])
+        self.assertEqual(self.model_goals, [self.calls[0][0]])
+        self.assertFalse(self.session.reserve_official_voice(self.calls[0][0], lambda: True))
+        self.assertEqual(self.reserves, [True])
+
+
+    def test_local_stop_precedes_routing(self):
+        route = self.enterContext(patch.object(CompanionHost, "_official_final_route"))
+        self.prepare("complete", synthetic_text="停止。")
+        self.assertTrue(wait(lambda: self.session.view()["status"] == "stopped"))
+        route.assert_not_called()
+        self.assertFalse(self.link.used)
+        self.assertIsNone(self.h._dsh_speech)
+        self.assertIsNone(self.h._dsh_task)
+
+    def test_unrelated_task_appearing_during_decision_is_untouched(self):
+        self.start_final(lambda: "D")
+        other = object()
+        with self.h.lock:
+            self.h._dsh_task = other
+        try:
+            self.release.set()
+            self.assertTrue(wait(lambda: self.session._turn.final is None))
+            self.assertIs(self.h._dsh_task, other)
+            self.assertFalse(self.h._dsh_paused)
+            self.assertIsNone(self.h._dsh_speech)
+            self.assertFalse(self.reserves)
+        finally:
+            with self.h.lock:
+                self.h._dsh_task = None
+
+    def test_rejected_reservation_releases_witness_without_retry(self):
+        self.start_final(lambda: "D", refuse=True)
+        self.release.set()
+        self.assertTrue(wait(lambda: self.session._turn.final is None))
+        self.assertEqual(self.reserves, [True])
+        self.assertIsNone(self.h._dsh_speech)
+        self.assertIsNone(self.h._dsh_task)
+        self.assertFalse(self.link.used)
+        self.assertFalse(self.model_goals)
+
+    def test_audio_veto_during_decision(self):
+        self.start_final(lambda: "D")
+        self.approval.veto(self.owner)
+        self.finish_without_dsh()
+
 
 if __name__=='__main__':unittest.main()
