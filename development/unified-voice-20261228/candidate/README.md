@@ -22,13 +22,16 @@ This iteration:
   stale age, changed mapping/target, evicted or changed bytes, Stop or revoke
   deny. A verified post-input frame may directly become the next observation
   without a second artificial post-verification frame wait.
-- The first-decision candidate uses the existing reserved provider and
-  original SessionBrain's space/grammar. Real strict SSE body proof and
+- The promoted first-decision interface uses the existing reserved provider and
+  authenticated original ComputerSession's space/grammar (idle owner does not
+  create a Brain before C is claimed). Real strict SSE body proof and
   current authority required. A/D no extra Session. No tool or input side
   effects are executed here; only an accepted C candidate may be handed back
   to the current owner with the exact original lease.
-- Actual original Session/Brain seed integration remains under review; the
-  isolated ComputerSequence is not a production per-step Brain scheduler.
+- Selected frame/route/readback/first-decision interfaces have moved, not been
+  copied, into the public runtime; the original private SessionBrain seed
+  hook is being tested. The isolated ComputerSequence is not a production
+  per-step Brain scheduler.
   The actual screen and provider authorization bridge, D session association,
   device tests and latency measurement are still separate acceptance gates.
 

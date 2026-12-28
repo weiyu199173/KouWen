@@ -1,9 +1,10 @@
 """First-decision seam on a reserved existing provider/owner.
 
 No provider selection, credential resolution, screen capture, Session creation,
-Brain construction/run, tool or input. The trusted Host must reserve its actual
+Brain construction during routing, Brain run, tool or input. Only a claimed C
+can request the original Session's one Brain. The trusted Host must reserve its actual
 configured provider, exact current task/request and (for C) its original
-native Brain and frame lease. This is not a production Host activation.
+native owner and frame lease. An idle owner does not need a Brain before C. This is not a production Host activation.
 """
 from __future__ import annotations
 
@@ -11,15 +12,16 @@ import asyncio
 from dataclasses import dataclass, field
 from hashlib import sha256
 import json
+from threading import Lock
 
 from freefall.brain.prompt import OPEN_COMMAND_LINE, system_prompt
-from freefall.commands import COORDINATE_SPACES, Command, LineParser
+from freefall.commands import COORDINATE_SPACES, Command, LineParser, coordinate_space
 from freefall.providers.openai_compatible import OpenAICompatibleProvider
 from freefall.server.dispatch import SessionBrain
 from freefall.types import Frame, Message
 
 from .frame_lease import FrameLease
-from .unified_route import Authority, Binding, Decision, DecisionTurn, ROUTE_CONTRACT
+from .unified_route import Authority, Binding, ClaimedDecision, Decision, DecisionTurn, ROUTE_CONTRACT
 
 # Shared with the isolated prepared-C experiment: no second pointer model,
 # hidden tool, memory/task mutation, held input or model-declared completion.
@@ -28,19 +30,28 @@ CONTEXT_BYTES = 4096
 AUTHORITY_POLL = 0.025
 
 
-def action_grammar(brain: SessionBrain, verbs: frozenset[str]) -> str:
-    """Use the original Freefall grammar for the owner's exact model space.
+def _session_space(session, provider, cap):
+    from .session import ComputerSession
+    if (not isinstance(session, ComputerSession) or session.owner is not True
+            or session.closing or session.stopping or type(session.cfg.max_tokens) is not int
+            or not cap <= session.cfg.max_tokens):
+        raise ValueError("original authenticated owner and approved cap required")
+    # Exactly the constructor used by the original Brain, including overrides.
+    return coordinate_space(provider, session.cfg.coordinate_space)
 
-    The owner explicitly attests verbs at every admission. In particular open
-    is not inferred from OS/model name. Never include the original conflicting
-    command-only output instructions in the JSON first-decision contract.
-    """
-    if (not isinstance(brain, SessionBrain) or brain.space not in COORDINATE_SPACES
-            or type(verbs) is not frozenset or not verbs or not verbs <= FIRST_VERBS
-            or brain.cfg.guide):
-        raise ValueError("original acting brain and scoped first verbs required")
-    prompt = system_prompt(brain.space, pointer=False, elements=False, guide=False,
-                           platform=brain.cfg.platform, app_client=brain.cfg.app_client,
+
+def _same_brain(brain, session, provider, space):
+    return (isinstance(brain, SessionBrain) and brain.executor.s is session
+            and brain.provider is provider and brain.ring is session.ring
+            and brain.space == space and not brain.cfg.guide and not brain.killswitch.stopped)
+
+
+def _grammar(space, platform, app_client, verbs):
+    if (space not in COORDINATE_SPACES or type(verbs) is not frozenset
+            or not verbs or not verbs <= FIRST_VERBS):
+        raise ValueError("original coordinate space and scoped first verbs required")
+    prompt = system_prompt(space, pointer=False, elements=False, guide=False,
+                           platform=platform, app_client=app_client,
                            draw=False, draw_visible=False)
     if prompt.count("Commands (") != 1 or prompt.count("\nHow to work:") != 1:
         raise ValueError("original command grammar changed")
@@ -58,6 +69,25 @@ def action_grammar(brain: SessionBrain, verbs: frozenset[str]) -> str:
         base.extend(entries[verb])
     return "\n".join(base)
 
+
+def owner_action_grammar(session, provider, verbs, *, max_tokens):
+    """Read the original owner config without creating a Brain or a task.
+
+    OPEN_COMMAND_LINE is included for an explicitly attested open capability
+    only, not inferred from the OS or model name. No commands-only output
+    instruction is copied into the route JSON protocol.
+    """
+    space = _session_space(session, provider, max_tokens)
+    if session.mode == "guide":
+        raise ValueError("no acting grammar in guide")
+    return _grammar(space, session.platform, not session.local, verbs)
+
+
+def action_grammar(brain: SessionBrain, verbs: frozenset[str]) -> str:
+    """Original actual Brain grammar; useful to compare at C adoption."""
+    if not isinstance(brain, SessionBrain) or brain.cfg.guide:
+        raise ValueError("original acting brain required")
+    return _grammar(brain.space, brain.cfg.platform, brain.cfg.app_client, verbs)
 
 def _proposal_valid(decision, frame, space, verbs):
     # Validate, do not transform the original model line into a new raw/user
@@ -77,9 +107,63 @@ class FirstDecisionResult:
     turn: DecisionTurn | None = field(default=None, repr=False)
     decision: Decision | None = field(default=None, repr=False)
     space: str | None = None
-    # Only the original same-process owner gets the existing C lease.
-    # Never serialize the lease or its frame to the renderer.
+    # Only C carries same-process native references; never serialize them.
     lease: FrameLease | None = field(default=None, repr=False)
+    provider: OpenAICompatibleProvider | None = field(default=None, repr=False)
+    session: object | None = field(default=None, repr=False)
+    expected_brain: SessionBrain | None = field(default=None, repr=False)
+    verbs: frozenset[str] = frozenset()
+    max_tokens: int = 0
+    grammar: str = field(default="", repr=False)
+    native_config: tuple | None = field(default=None, repr=False)
+    _adoption: Lock = field(default_factory=Lock, repr=False, compare=False)
+
+    def adopt_c(self, claim: ClaimedDecision, *, owner_current, install_seed):
+        """One original Brain, after actual Host C claim only.
+
+        owner_current(result, claim, brain_or_none) attests the original
+        native task binding, reservation, revision, grant and stop. Host
+        allocates/activates the real native task first, never another task
+        from model output. install_seed(brain, claim, lease) installs the
+        reviewed SessionSeed on that exact Brain through original Session.
+        Return it to original Session.plan; never start() or run() here.
+        """
+        if (self.status != "completed" or self.decision is None or self.decision.route != "C"
+                or type(claim) is not ClaimedDecision or claim.decision is not self.decision
+                or self.lease is None or not callable(owner_current) or not callable(install_seed)
+                or not self._adoption.acquire(blocking=False)):
+            return None
+        keep = False
+        try:
+            s, p, b = self.session, self.provider, self.expected_brain
+            if (_session_space(s,p,self.max_tokens) != self.space or s.mode == "guide"
+                    or (s.platform,s.local,s.mode) != self.native_config
+                    or self.lease._ring is not s.ring or self.lease.original_for_owner() is None
+                    or owner_current(self,claim,b) is not True
+                    or owner_action_grammar(s,p,self.verbs,max_tokens=self.max_tokens) != self.grammar):
+                return None
+            if b is None:
+                # Never create a competing Brain. An active C continuation
+                # must use the actual current Brain reserved by the Host.
+                if s.planning is not None or s.turn_busy():
+                    return None
+                b = s.brain(planning=True, model=p)
+            if (not _same_brain(b,s,p,self.space) or s.planning not in (None,b)
+                    or action_grammar(b,self.verbs) != self.grammar
+                    or self.lease.original_for_owner() is None
+                    or owner_current(self,claim,b) is not True
+                    or install_seed(b,claim,self.lease) is not True):
+                return None
+            if (not _same_brain(b,s,p,self.space) or self.lease.original_for_owner() is None
+                    or owner_current(self,claim,b) is not True):
+                return None
+            keep = True
+            return b
+        except Exception:
+            return None
+        finally:
+            if not keep:
+                self.lease.cancel()
 
 
 class FirstDecisionAttempt:
@@ -87,7 +171,7 @@ class FirstDecisionAttempt:
 
     reserve_once(binding, provider) is a trusted Host global request claim.
     authority(binding) returns the exact current task/revision/source grant.
-    owner_current(binding, provider, brain, space, max_tokens, verbs) must
+    owner_current(binding, provider, session, brain, space, max_tokens, verbs) must
     attest the existing actual provider selection/reservation, recipient,
     metadata capabilities, cap, owner generation and scope. It cannot be
     implemented as a caller string equality. A provider timing object is
@@ -103,7 +187,7 @@ class FirstDecisionAttempt:
     """
 
     def __init__(self, binding: Binding, provider: OpenAICompatibleProvider, *,
-                 brain: SessionBrain | None = None, verbs=frozenset(),
+                 session=None, brain: SessionBrain | None = None, verbs=frozenset(),
                  reserve_once, authority, owner_current, now_ns, stop: asyncio.Event,
                  max_tokens: int, minimal_context="", context_allowed=False,
                  frame_lease: FrameLease | None = None,
@@ -120,35 +204,43 @@ class FirstDecisionAttempt:
             raise ValueError("unbounded or unauthorized context")
         self.binding, self.provider, self.brain = binding, provider, brain
         self.verbs, self.space = verbs, None
-        self.session = None
         if brain is not None:
-            from .session import ComputerSession
-            session = getattr(brain.executor, "s", None) if isinstance(brain, SessionBrain) else None
-            if (not isinstance(session, ComputerSession) or session.owner is not True
-                    or brain.provider is not provider or brain.ring is not session.ring
-                    or brain.cfg.guide or brain.space not in COORDINATE_SPACES
-                    or type(brain.cfg.max_tokens) is not int or not max_tokens <= brain.cfg.max_tokens
-                    or session.planning not in (None, brain)):
-                raise ValueError("original authenticated computer owner brain required")
-            self.session, self.space = session, brain.space
+            actual = getattr(brain.executor, "s", None) if isinstance(brain, SessionBrain) else None
+            if session is not None and session is not actual:
+                raise ValueError("wrong native owner")
+            session = actual
+        self.session = session
+        self._native_config = None
+        if session is not None:
+            self.space = _session_space(session,provider,max_tokens)
+            self._native_config = (session.platform,session.local,session.mode)
+            if brain is not None and (not _same_brain(brain,session,provider,self.space)
+                    or session.planning not in (None,brain)):
+                raise ValueError("wrong original brain")
+        elif brain is not None:
+            raise ValueError("original brain owner required")
         f = binding.frame_identity
         if f is None:
             if verbs or frame_lease is not None:
                 raise ValueError("no visual command or lease without bound frame")
             grammar = ""
         else:
-            if (brain is None or not verbs or provider.supports_images is not True
+            if (session is None or provider.supports_images is not True
                     or type(frame_lease) is not FrameLease or frame_lease.binding != binding
-                    or frame_lease._ring is not brain.ring):
+                    or frame_lease._ring is not session.ring):
                 raise ValueError("bound image requires original owner and lease")
-            grammar = action_grammar(brain, verbs)
+            grammar = owner_action_grammar(session,provider,verbs,max_tokens=max_tokens) if verbs else ""
+            if brain is not None and verbs and action_grammar(brain,verbs) != grammar:
+                raise ValueError("owner and brain grammar differ")
+        self._grammar = grammar
+        text_only = ("\n本次没有获准屏幕；" if f is None else "\n本次有获准图像但没有获准输入语法；")
         self._prompt = ROUTE_CONTRACT + (
             "\nA 仅依据已获准资料直答或澄清；D 为需要现实检索、工具或工作台的实际委托。"
             "不得把聊天或操作说明作为电脑动作。只使用下方支持的真实首动作语法。"
             "无获准画面或无法确定目标时 A/clarify，不能猜测、编造结果或转为 D 执行电脑动作。"
             "C 的 proposal 是一条完整模型提议，不能调用工具、补第二条或声称实际执行。"
             "\n" + grammar if grammar else
-            "\n本次没有获准的屏幕及原生动作；A 同次直答/澄清，D 只委托真实外部工作，"
+            text_only + "A 同次直答/澄清，D 只委托真实外部工作，"
             "电脑操作请求需要澄清授权，不准猜测或改为 D 执行电脑。"
         )
         self._reserve, self._authority, self._owner = reserve_once, authority, owner_current
@@ -164,24 +256,26 @@ class FirstDecisionAttempt:
             if (self._stop.is_set() or type(now) is not int or not 0 <= now < b.deadline_ns
                     or p.name != b.provider_name or p.strict_action_stream is not True):
                 return False
-            if brain is not None and (s.owner is not True or s.closing or s.stopping
-                    or brain.provider is not p or brain.space != self.space
-                    or brain.ring is not s.ring or s.planning not in (None,brain)
-                    or brain.killswitch.stopped):
+            if s is not None and (_session_space(s,p,self._cap) != self.space
+                    or (s.platform,s.local,s.mode) != self._native_config):
                 return False
+            if brain is not None and (not _same_brain(brain,s,p,self.space)
+                    or s.planning not in (None,brain) or brain.killswitch.stopped):
+                return False
+            if brain is None and s is not None and s.planning is not None and s.planning.provider is p:
+                return False  # never share a running Brain's mutable provider timing
             a = self._authority(b)
             return (type(a) is Authority and a.binding == b and a.model_allowed
                     and (b.frame_identity is None or a.image_allowed)
-                    and self._owner(b,p,brain,self.space,self._cap,self.verbs) is True
+                    and self._owner(b,p,s,brain,self.space,self._cap,self.verbs) is True
                     and not self._stop.is_set())
         except Exception:
             return False
 
-    def _same_frame(self, frame, *, latest=False):
+    def _same_frame(self, frame):
         try:
             ident = self.binding.frame_identity
-            return (type(frame) is Frame and (not latest or self.session.ring.newest() is frame)
-                    and frame.seq == ident.frame_seq and type(frame.jpeg) is bytes
+            return (type(frame) is Frame and frame.seq == ident.frame_seq and type(frame.jpeg) is bytes
                     and bool(frame.jpeg) and (frame.width, frame.height) ==
                     (ident.mapping.frame_width, ident.mapping.frame_height)
                     and sha256(frame.jpeg).hexdigest() == ident.content_sha256)
@@ -247,7 +341,8 @@ class FirstDecisionAttempt:
                         if not self._live():
                             return FirstDecisionResult("unknown")
                         keep = True
-                        return FirstDecisionResult("completed",turn,d,self.space,self._lease)
+                        return FirstDecisionResult("completed",turn,d,self.space,self._lease,
+                                                   self.provider,self.session,self.brain,self.verbs,self._cap,self._grammar,self._native_config)
                     return FirstDecisionResult("completed",turn,d)
                 pending = None
                 if not self._live():

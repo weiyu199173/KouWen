@@ -34,6 +34,15 @@ class ComputerSession(TargetedStopMixin,Session):
         scope=d.get('scope')
         if scope not in ('speech','playback','task'):raise ValueError('invalid stop scope')
         return await self.voice_event(Cancel(uid,scope,'owner_request',now))
+    def _install_session_seed(self,brain,native_task_id,seed):
+        """Private owner scheduler seam, after Host/native task mapping.
+
+        Not exposed by receive(), call(), MCP or ordinary start(). The same
+        original Session.plan runs this Brain; no provider/Brain replacement.
+        """
+        from .session_seed import SessionSeed
+        if type(seed) is not SessionSeed:raise ValueError("trusted C seed required")
+        seed.install(brain,self,native_task_id)
     def brain(self,provider=None,decider=None,planning=False,model=None):
         instance=super().brain(provider,decider,planning=planning,model=model)
         if planning and model is None:

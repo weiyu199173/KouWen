@@ -2,7 +2,8 @@
 
 No model API, microphone, OS input, DSH Session or data from a real user.
 Requires reviewed frame/route contracts, FrameLease and full SSE patch in the
-prepared Freefall tree. Tests construct a single dry-run Brain, never run it.
+prepared Freefall tree. No Brain until claimed C; any C Brain is dry-run and
+only handed to a fictional seed installer, never run.
 """
 import asyncio
 import base64
@@ -22,7 +23,7 @@ from freefall.providers.deepseek import DeepSeekProvider
 from freefall.server import session as sm
 from freefall.types import Frame
 
-from computer_engine.runtime.first_decision import FirstDecisionAttempt, action_grammar
+from computer_engine.runtime.first_decision import FirstDecisionAttempt, action_grammar, owner_action_grammar
 from computer_engine.runtime.frame_contract import FrameIdentity, FrameMapping, FrameMailbox
 from computer_engine.runtime.frame_lease import FrameLease
 from computer_engine.runtime.session import ComputerSession
@@ -66,10 +67,10 @@ class FirstDecisionTests(unittest.IsolatedAsyncioTestCase):
         self.s.owner=True
         self.s.platform="linux"
         self.provider=DeepSeekProvider("deepseek-flash","fixture-not-a-real-key",URL)
-        with patch.object(sm,"get_provider",return_value=self.provider):
-            self.brain=self.s.planning_brain()
-        self.assertIs(self.brain.provider,self.provider)
-        self.assertTrue(self.provider.strict_action_stream)
+        # Synthetic actual provider reservation from the independent owner,
+        # not from a speculative Brain factory or credential store.
+        self.provider.strict_action_stream=True
+        self.assertIsNone(self.s.planning)
         jpg=encode_jpeg(Image.new("RGB",(320,180),"blue"))
         self.frame=self.s.ring.push(Frame(jpg,320,180,0.0,
                                      meta={"meta_received":True,"captured":10.0,"client_ts":10.01}))
@@ -92,7 +93,7 @@ class FirstDecisionTests(unittest.IsolatedAsyncioTestCase):
         return Binding("profile","task",1,"utt",1,2,3,1,request,self.provider.name,
                     200,"fixture utterance",frame_identity=self.ident if image else None,dsh_session_ref=session_ref)
 
-    def attempt(self,b,*,computer=True, image=True, **kw):
+    def attempt(self,b,*,computer=True, image=True, verbs=None, **kw):
         self.a=Authority(b,model_allowed=True,image_allowed=image,computer_allowed=computer,
                          input_allowed=computer,dsh_allowed=True,dsh_create_allowed=True,accepted_relation="new")
         lease=(FrameLease(b,ring=self.s.ring,mailbox=self.box,authority=lambda:self.a,
@@ -102,12 +103,13 @@ class FirstDecisionTests(unittest.IsolatedAsyncioTestCase):
             if bound!=b or provider is not self.provider or bound.request_id in self.seen:return False
             self.seen.add(bound.request_id)
             return True
-        def owner(bound,provider,brain,space,cap,verbs):
+        allowed=(VERBS if b.frame_identity and computer else frozenset()) if verbs is None else verbs
+        def owner(bound,provider,session,brain,space,cap,verbs):
             if not self.live or bound!=b or provider is not self.provider or cap!=512:return False
-            if b.frame_identity:return brain is self.brain and space==self.brain.space and verbs==VERBS
-            return brain is None and space is None and not verbs
-        opts=dict(brain=self.brain if b.frame_identity else None,
-            verbs=VERBS if b.frame_identity else frozenset(),frame_lease=lease,
+            if b.frame_identity:return session is self.s and brain is None and space==NORM1000 and verbs==allowed
+            return session is None and brain is None and space is None and not verbs
+        opts=dict(session=self.s if b.frame_identity else None,brain=None,
+            verbs=allowed,frame_lease=lease,
             reserve_once=consume,authority=lambda bound:self.a if bound==b else None,
             owner_current=owner,now_ns=lambda:self.now,stop=self.stop,max_tokens=512,
             on_route=self.routes.append,on_text=self.text.append)
@@ -129,8 +131,7 @@ class FirstDecisionTests(unittest.IsolatedAsyncioTestCase):
         # Any accidental additional Session/Brain/act path would fail.
         with patch.object(_http,"client",return_value=c), \
              patch.object(self.s,"brain",side_effect=AssertionError("duplicate brain")), \
-             patch.object(self.s,"start",side_effect=AssertionError("new task")), \
-             patch.object(self.brain,"run",side_effect=AssertionError("premature action")):
+             patch.object(self.s,"start",side_effect=AssertionError("new task")):
             r=await attempt.run()
         self.assertTrue(s.closed)
         return r
@@ -163,6 +164,34 @@ class FirstDecisionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.routes,["C"]); self.assertEqual(self.text,[])
         self.assertEqual((await x.run()).status,"not_admitted")
         self.assertEqual(len(self.requests),1)
+        # Native task is allocated only now, by the original authorized Host.
+        # The fixture maps it on the actual local Session task store; no DSH
+        # Session is created. Real SessionSeed is agent3's original owner hook.
+        claim=r.turn.claim(self.a,now_ns=20,frame_current=lambda f:f==self.ident and lease.original_for_owner() is self.frame)
+        self.assertIsNotNone(claim)
+        task=self.s.tasks.add(b.final_text,activate=True)
+        self.s.current=task.id
+        self.s.user_tasks.add(task.id)
+        seeds=[]
+        def current(result,actual_claim,brain):
+            return (self.live and actual_claim is claim and self.s.current==task.id
+                    and result.provider is self.provider and result.session is self.s
+                    and (brain is None or brain.provider is self.provider))
+        def install(brain,actual_claim,actual_lease):
+            seeds.append((brain,actual_claim,actual_lease))
+            return True
+        with patch.object(self.s,"brain",wraps=self.s.brain) as create, \
+             patch.object(self.s,"start",side_effect=AssertionError("duplicate task")):
+            actual=r.adopt_c(claim,owner_current=current,install_seed=install)
+            self.assertIsNotNone(actual)
+            self.assertIs(actual.provider,self.provider)
+            self.assertIs(actual.ring,self.s.ring)
+            self.assertEqual(actual.space,r.space)
+            self.assertEqual(action_grammar(actual,VERBS),r.grammar)
+            self.assertEqual(seeds,[(actual,claim,lease)])
+            self.assertIsNone(r.adopt_c(claim,owner_current=current,install_seed=install))
+            self.assertEqual(create.call_count,1)
+        self.assertEqual(len(self.requests),1)
 
     async def test_A_and_D_image_without_computer_input(self):
         for i,body in enumerate((A,D)):
@@ -171,7 +200,9 @@ class FirstDecisionTests(unittest.IsolatedAsyncioTestCase):
             r=await self.run_reply(x,body)
             self.assertEqual(r.status,"completed")
             self.assertIsNone(r.lease)
+            self.assertIsNone(r.expected_brain)
             self.assertIsNone(lease.original_for_model())
+            self.assertIsNone(self.s.planning)
             if body==A:
                 self.assertEqual(r.decision.answer,"fixture answer")
                 self.assertIsNone(r.turn.claim(self.a,now_ns=20).dsh_session_ref)
@@ -231,14 +262,35 @@ class FirstDecisionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.requests),1)
 
     async def test_authorized_grammar_and_exact_owner(self):
-        self.assertIn("open \"",action_grammar(self.brain,VERBS|{"open"}))
-        with self.assertRaises(ValueError):action_grammar(self.brain,frozenset({"point"}))
-        with self.assertRaises(ValueError):self.attempt(self.binding(),brain=None)
+        self.assertIn("open \"",owner_action_grammar(self.s,self.provider,VERBS|{"open"},max_tokens=512))
+        with self.assertRaises(ValueError):owner_action_grammar(self.s,self.provider,frozenset({"point"}),max_tokens=512)
+        with self.assertRaises(ValueError):self.attempt(self.binding(),session=None)
         with self.assertRaises(ValueError):self.attempt(self.binding(),minimal_context="unapproved")
         with self.assertRaises(ValueError):self.attempt(self.binding(),max_tokens=513)
         x,lease=self.attempt(self.binding(request="notowner"))
         self.s.owner=False
         self.assertEqual((await x.run()).status,"not_admitted")
         self.assertEqual(self.requests,[])
+
+    async def test_config_change_before_C_adoption_denies_without_brain(self):
+        x,lease=self.attempt(self.binding())
+        r=await self.run_reply(x,C)
+        claim=r.turn.claim(self.a,now_ns=20,frame_current=lambda _:True)
+        self.assertIsNotNone(claim)
+        self.s.cfg.coordinate_space="pixels"
+        with patch.object(self.s,"brain",side_effect=AssertionError("stale configuration")) as create:
+            self.assertIsNone(r.adopt_c(claim,owner_current=lambda *_:True,install_seed=lambda *_:True))
+            self.assertEqual(create.call_count,0)
+        self.assertIsNone(lease.original_for_owner())
+
+    async def test_existing_provider_busy_not_shared(self):
+        # One dry-run Brain only for this negative fixture; no run.
+        running=self.s.brain(planning=True,model=self.provider)
+        self.s.planning=running
+        x,lease=self.attempt(self.binding())
+        self.assertEqual((await x.run()).status,"not_admitted")
+        self.assertEqual(self.requests,[])
+        self.assertIsNone(lease.original_for_model())
+        self.s.planning=None
 
 if __name__=="__main__":unittest.main()

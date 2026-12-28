@@ -264,3 +264,43 @@ SQLite writer busy 时用私有空否决标志防崩溃后恢复旧授权，并�
 `test_native_official_companion_text`、`test_native_official_voice_pair.OfficialFinalBoundary`
 组合 37/37；`desktop.native.test_linux_overlay`、`test_linux_parent_risk`、
 `test_linux_dsh_text` 16 项中 15 过、1 跳过。均软件/本地回环，未发真实外部请求或设备。
+
+## 第十窄片：原公开 ComputerSession/Brain 首动作生效接缝（第三批）
+
+将已审候选 `frame_contract`、`unified_route`、`frame_lease`、
+`verified_readback`、`first_decision` **移动**到现有
+`computer-engine-next/computer_engine/runtime`，不保留候选重复实现。
+原独立测试仍使用 prepared tree；`PreparedFirst`/ `ComputerSequence`
+只是旧隔离实验的对照，未用于正式入口。保留来源提交与复测。
+
+新的 idle-owner 首决策实际读 original authenticated ComputerSession/ring 及
+原已保留 provider，原 space/grammar；没有 active Brain 的 A/D 不造 Brain。
+同一次完整 C 提议被可信 Host claim 后，使用原 native task 映射和
+原 Session.brain 工厂同 provider/space，供 `_install_session_seed`；
+`prepare_engine` 在 pinned Freefall 的实际 `_turn`、原 gate、
+WireSink、run/_early_done 接入 opt-in 私有 SessionSeed 钩子。
+原默认路没有 seed 时行为保持，绝非在 shared provider 上伪造第一次流。
+
+在这个软件切片中：
+- 首动作使用真实原 FrameRing、原坐标解析、原 native request/command result
+  软件路径；同一 provider/Brain 首动作 planner=0、额外risk=0、重复confirm=0；
+  不仿造 confirmed，原确定性 hard deny/系统权限/安全字段/未核实目标仍拒；
+  真实 Native OS/授权/末端 input lease 尚须 Host 实际证明。
+- 第一动作未知/拒绝/Stop/撤权不重试；原 ACK + 可信 post-input 实际核验图
+  被保留，后续原 Brain 直接使用已有效图，没有核验之后再等一帧。
+- 当前 private scheduler 的 install hook 要求 exact native task 归属，
+  真 Host↔owner 的 provider reservation IPC、A/D/C 实际分派、同 Task
+  新语段继续与持久 scope 还须接通；fixture 的保守限制不作为产品终态。
+
+完整固定 9c899c04 公共 Freefall clean materialization、当前
+`prepare_engine`、真实公开 `*regression.py` 测试 **74/74**（其中
+最新 first-decision idle 9 项、SessionSeed 10 项；可写 root 正常 acting
+文件锁，未替代为 nullcontext）。另补复制两个原对照 fixture 模块至同一
+隔离 prepared tree，运行 candidate/tests **59/59**。使用合成 HTTP/设备回执/
+JPEG/可核查 owner 回调，未接真实屏幕/输入/官方云模型，不签产品阶段。
+
+复现方式见 HOST-CALLS.md 以及 candidate/README.md。下一步实际私有 Host
+scheduler/原 Session 绑定与 provider IPC；原 Linux owner 已有 idle 1FPS、
+active 4FPS，同一 preparing bool 在取消/普通 A/D 下可能高频常驻；后续
+以真实 utterance 生命周期 typed hint 退到 idle，不能新增屏幕流，当前无
+Rust 构建证据、不声称已修或编译。

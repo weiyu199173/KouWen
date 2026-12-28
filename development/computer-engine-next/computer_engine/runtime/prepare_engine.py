@@ -27,6 +27,8 @@ def prepare(dest):
     p.write_text(s)
     from .upstream_refinements import patch_tree
     patch_tree(dest/'src',once)
+    from .patch_scoped_session_seed import patch_tree as patch_seed
+    patch_seed(dest/'src',once)
     # The original native launcher uses Python -I; ship the engine modules
     # in the same isolated package, not an ambient PYTHONPATH or config.
     package=dest/'src'/'computer_engine';package.mkdir()
