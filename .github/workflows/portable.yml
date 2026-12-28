@@ -1,17 +1,6 @@
 name: Portable engineering builds
 on:
-  push:
-    branches: [main]
-    paths:
-      - '*.go'
-      - go.mod
-      - 'web/**'
-      - 'scripts/engine-build.py'
-      - 'scripts/fetch_engine_source.py'
-      - 'scripts/prepare_bundle.py'
-      - 'scripts/test_native_bundle.py'
-      - 'packaging/**'
-      - '.github/workflows/portable.yml'
+  # Historical Go/llama-server bundle: explicit recovery builds only.
   workflow_dispatch:
 permissions:
   contents: read
