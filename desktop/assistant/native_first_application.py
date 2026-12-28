@@ -127,7 +127,7 @@ class NativeFirstApplication:
            clock_ref=clock_ref,ttl_ns=ttl_ns,selected=self.selected,provider_ready=self.ready,
            os_permission=self.os_permission,bind_input=self.bind_input,current=self.current,
            authorize=self.authorize,finish_input=self.finish_input,publish_answer=self.publish_answer,
-           report=self.report,report_retained=self.report_retained,dsh_executor=None if self.dsh is None else self.dsh.adapter(),now_ns=now_ns)
+           report=self.report,report_retained=self.report_retained,report_c_state=self.report_c_state,dsh_executor=None if self.dsh is None else self.dsh.adapter(),now_ns=now_ns)
         # Keep the original native process/owner's event callback. No
         # second pipe poller or competing native owner.
         if first_provider_access is not None and not self.ingress.bind_official_first_provider(first_provider_access):
@@ -410,7 +410,7 @@ class NativeFirstApplication:
         with self.host.lock:
             entry=self._c_observed
             if entry is None or self._closing:return None
-            profile,project,selection,consent,scope,revision,ref=entry
+            profile,project,selection,consent,scope,revision,ref,_,_,_=entry
             h=self.host
             if (h._closing or h.dsh is not self.gateway or h.assistant is not profile
                     or h.dsh_project!=project or h._visual_selection is not selection
@@ -426,8 +426,35 @@ class NativeFirstApplication:
                         and value.phase=="scheduled" and value.matches(ticket.binding,value.native_task_id)
                         and ticket.selection.target.route=="C"):
                     p=ticket.selection.target
-                    self._c_observed=(p.profile,p.project,p.selection,p.consent,p.scope,p.consent_revision,value)
+                    t=self.ingress._turns.get(value.request_id)
+                    if t is not None and t.ticket is ticket and t.reserved is not None:
+                        self._c_observed=(p.profile,p.project,p.selection,p.consent,p.scope,p.consent_revision,value,
+                                          t.reserved["nonce"],t.reserved["header_hash"],"scheduled")
                 self.projection.report(ticket,status,value)
+
+    def report_c_state(self,receipt):
+        # Same prior/claim ledger: a native task number, ACK, task.updated,
+        # renderer event or independently supplied status string is not proof.
+        with self.host.lock:
+            entry=self._c_observed;ref=self.native_c_prior()
+            if (entry is None or ref is None or entry[7]!=receipt["nonce"] or entry[8]!=receipt["header_hash"]
+                    or NativeCTaskRef(**receipt["native_ref"])!=ref):return False
+            old,new=entry[9],receipt["status"]
+            if old not in ("scheduled","running") or new==old:return True
+            if self._display_key!=(entry[0],entry[2],entry[1],entry[3],entry[5]):return True
+            # This is the existing scoped three-record projection. A final
+            # receipt can return after an ordinary A evicted the progress
+            # item; it occupies a slot as a terminal, not a second task.
+            rows=self.projection._items;rid=ref.request_id
+            row=rows.get(rid)
+            if row is None and new!="running":
+                row=rows[rid]={"taskId":ref.task_id,"revision":ref.revision,"requestId":rid,
+                               "route":"C","status":"computer_scheduled","text":""}
+                while len(rows)>3:rows.popitem(last=False)
+            if row is not None and (row["taskId"],row["revision"],row.get("route"))==(ref.task_id,ref.revision,"C"):
+                row.update(status="computer_"+new,text="")
+            self._c_observed=(*entry[:9],new)
+            return True
 
     def publish_answer(self,ticket,answer,disposition):
         with self.host.lock:

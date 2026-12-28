@@ -141,6 +141,7 @@ class _Turn:
     accepted:bool=False
     deferred:bool=False
     stopped_c:bool=False
+    c_states:list=field(default_factory=list)
     provider_started:bool=False
     provider_admitted:bool=False
     queued:bool=False
@@ -189,7 +190,7 @@ class HostFirstIngress:
 
     def __init__(self,host,gateway,*,pipe,loop,owner_generation,clock_ref,ttl_ns,
                  selected,provider_ready,os_permission,bind_input,current,authorize,
-                 publish_answer,report,finish_input,dsh_executor=None,now_ns=None,report_retained=None):
+                 publish_answer,report,finish_input,dsh_executor=None,now_ns=None,report_retained=None,report_c_state=None):
         import time
         if (host.dsh is not gateway or type(pipe) is not NativePipeOwner
                 or type(owner_generation) is not int or owner_generation<0
@@ -198,7 +199,8 @@ class HostFirstIngress:
                 or not all(callable(f) for f in (selected,provider_ready,os_permission,
                     bind_input,current,authorize,publish_answer,report,finish_input))
                 or dsh_executor is not None and type(dsh_executor) is not OfficialDshExecutionAdapter
-                or report_retained is not None and not callable(report_retained)):
+                or report_retained is not None and not callable(report_retained)
+                or report_c_state is not None and not callable(report_c_state)):
             raise ValueError("original Host, provider reservation and private native owner required")
         self.host,self.gateway,self.pipe,self.loop=host,gateway,pipe,loop
         self.generation,self.clock_ref,self.ttl=owner_generation,clock_ref,ttl_ns
@@ -208,6 +210,7 @@ class HostFirstIngress:
         self._now=now_ns or time.monotonic_ns
         self._seq=0
         self._last_audio=None
+        self._report_c_state=report_c_state
         self._report_kept=report_retained
         self._kept_c={}  # actual retained finals, bounded separately so A/D stay runnable
         # Ordered exact already-bound input reservations, not a new task
@@ -416,6 +419,19 @@ class HostFirstIngress:
         if generation!=self.generation or set(event)!={"type","data"} or not valid_reply_wire(event["data"]):
             return True
         r=dict(event["data"])
+        if r["op"]=="computer_state":
+            with self.host.lock:
+                if self._report_c_state is None:return True
+                if self._report_c_state(r):return True
+                t=self._turns.get(r["request_id"])
+                # The ordered native claim may be queued but the Host has
+                # not resumed its await yet. Keep only bounded metadata,
+                # never allow a progress receipt to create a claimed target.
+                if (t is not None and t is self._active_turn and t.accepted
+                        and t.reserved is not None and r["nonce"]==t.reserved["nonce"]
+                        and r["header_hash"]==digest(t.header) and len(t.c_states)<2):
+                    t.c_states.append(r)
+            return True
         if r["op"]=="reobserve":
             with self.host.lock:
                 kept=self._kept_c.get(r["request_id"])
@@ -632,7 +648,11 @@ class HostFirstIngress:
                     if not valid_native_c_ref(raw):raise RuntimeError("unconfirmed exact native task")
                     native_ref=NativeCTaskRef(**raw)
                     if not native_ref.matches(b,native_ref.native_task_id):raise RuntimeError("wrong exact native task")
-                self._status(t,"computer_scheduled",native_ref,after_claim=True)
+                with self.host.lock:
+                    self._status(t,"computer_scheduled",native_ref,after_claim=True)
+                    if self._report_c_state is not None:
+                        for state in t.c_states:self._report_c_state(state)
+                    t.c_states.clear()
                 final=True  # actual input/readback arrives on original native task
             else:
                 expected=None if rel=="new" else b.dsh_session_ref
@@ -725,6 +745,7 @@ class HostFirstProjection:
                 item["route"]=value  # explicitly provisional, no task effect
             else:
                 item["status"]=status
+                if status=="computer_scheduled":item["route"]="C"
                 if status in ("unknown","withdrawn_unknown","not_admitted","provider_unavailable",
                               "blocked_visual","route_not_authorized","queue_retired"):item["text"]=""
 

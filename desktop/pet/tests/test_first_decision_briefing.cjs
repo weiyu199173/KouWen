@@ -78,3 +78,21 @@ test('deferred C updates distinguish reobservation from unresolved old effect or
   assert.ok(r,status);assert.equal(r.fixed,fixed);assert.notEqual(r.status,'done');
  }
 });
+
+test('typed C state preserves independent D and only proved terminals stay fixed',()=>{
+ for(const status of ['computer_verified','computer_unknown','computer_stopped','computer_handoff']){
+  const h=harness();
+  const same=[record(2,'answer','A','独立回答'),record(3,'dsh_submitted','D')];
+  h.feed(snapshot([record(1,'computer_running','C'),...same],id(999),old));
+  const c=h.view().records.find(x=>x.status==='first-computer_running');
+  assert.ok(c);assert.equal(c.fixed,false);
+  h.feed(snapshot([record(1,status,'C'),...same],id(999),old));
+  const ended=h.m.select(c.key);
+  assert.equal(ended.status,'first-'+status);assert.equal(ended.fixed,true);
+  assert.equal(h.view().records.find(x=>x.status==='first-answer').firstDetail,'独立回答');
+  assert.equal(h.view().records.find(x=>x.status==='first-dsh_submitted').fixed,false);
+  assert.ok(h.view().visible.length<=3);
+  h.feed(snapshot([record(1,'computer_running','C'),...same],id(999),old));
+  assert.equal(h.m.select(c.key).status,'first-'+status);
+ }
+});

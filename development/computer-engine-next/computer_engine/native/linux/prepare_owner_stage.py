@@ -52,10 +52,12 @@ def prepare(dest):
  prepare_native_geometry(stage)
  from computer_engine.native.linux.patch_x11_selected_display import prepare_x11_selected_display
  prepare_x11_selected_display(stage)
- from computer_engine.native.linux.patch_x11_display_witness import prepare_x11_display_witness
- prepare_x11_display_witness(stage)
  from computer_engine.native.linux.patch_portal_pts_diagnostics import prepare_portal_pts_diagnostics
  prepare_portal_pts_diagnostics(stage)
+ # The selected-display witness extends the geometry/diagnostic metadata
+ # already introduced by the portal PTS diagnostic hook.
+ from computer_engine.native.linux.patch_x11_display_witness import prepare_x11_display_witness
+ prepare_x11_display_witness(stage)
  from computer_engine.native.linux.patch_direct_review import prepare_direct_review
  prepare_direct_review(stage)
  from computer_engine.native.linux.patch_native_command_clock import prepare_native_command_clock

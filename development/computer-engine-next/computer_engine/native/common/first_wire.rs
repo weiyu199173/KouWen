@@ -124,6 +124,7 @@ pub enum FirstReply{
     Submitted{v:u8,request_id:String,nonce:String,header_hash:String,local_only:bool},
     Retired{v:u8,request_id:String,nonce:String,header_hash:String,local_only:bool},
     Deferred{v:u8,request_id:String,nonce:String,header_hash:String,local_only:bool,route:String},
+    ComputerState{v:u8,request_id:String,nonce:String,header_hash:String,route:String,status:String,native_ref:NativeCRef},
     Reobserve{v:u8,request_id:String,nonce:String,header_hash:String,route:String,status:String,retained_final:String,
         #[serde(deserialize_with="required_option")]frame_hash:Option<String>},
     Provisional{v:u8,request_id:String,nonce:String,header_hash:String,
@@ -152,6 +153,9 @@ impl FirstReply{
             Self::Submitted{v,request_id,nonce,header_hash,local_only}|
             Self::Retired{v,request_id,nonce,header_hash,local_only}=>
                 common(*v,request_id,nonce,header_hash)&&*local_only,
+            Self::ComputerState{v,request_id,nonce,header_hash,route:r,status,native_ref}=>
+                common(*v,request_id,nonce,header_hash)&&r=="C"&&native_ref.valid()&&native_ref.request_id==*request_id
+                &&matches!(status.as_str(),"running"|"verified"|"unknown"|"stopped"|"handoff"),
             Self::Reobserve{v,request_id,nonce,header_hash,route:r,status,retained_final,frame_hash}=>
                 common(*v,request_id,nonce,header_hash)&&r=="C"&&hex(retained_final,64,64)&&match status.as_str(){
                     "ready"=>frame_hash.as_ref().is_some_and(|s|hex(s,64,64)),"unverified"=>frame_hash.is_none(),_=>false},
@@ -236,6 +240,20 @@ mod tests{
         assert!(serde_json::from_value::<FirstRequest>(missing).is_err());
         let mut extra=v;extra["api_key"]=json!("fixture");
         assert!(serde_json::from_value::<FirstRequest>(extra).is_err());
+    }
+    #[test]fn exact_c_state_is_display_only_metadata(){
+        let v=json!({"op":"computer_state","v":1,"request_id":"a".repeat(32),"nonce":"b".repeat(64),
+           "header_hash":"c".repeat(64),"route":"C","status":"verified",
+           "native_ref":{"profile_ref":"fixture","task_id":"task","project_ref":null,"revision":2,
+              "owner_generation":4,"native_task_id":7,"request_id":"a".repeat(32),"phase":"scheduled"}});
+        let good:FirstReply=serde_json::from_value(v.clone()).unwrap();assert!(good.valid());
+        assert_eq!(serde_json::to_value(good).unwrap(),v);
+        let mut bad=v.clone();bad["native_ref"]["request_id"]=json!("d".repeat(32));
+        assert!(!serde_json::from_value::<FirstReply>(bad).unwrap().valid());
+        let mut bad=v.clone();bad["status"]=json!("done");
+        assert!(!serde_json::from_value::<FirstReply>(bad).unwrap().valid());
+        let mut bad=v;bad["command_line"]=json!("synthetic");
+        assert!(serde_json::from_value::<FirstReply>(bad).is_err());
     }
     #[test]fn retained_reobserve_is_not_an_input_or_completion(){
         let v=json!({"v":1,"op":"reobserve","request_id":"a".repeat(32),"nonce":"b".repeat(64),

@@ -178,6 +178,11 @@ def valid_reply_wire(value):
         op=value.get("op")
         if op=="unavailable":return exact(value,BASE-{"nonce"})
         if not BASE<=set(value) or not hex64(value.get("nonce")):return False
+        if op=="computer_state":
+            return (exact(value,BASE|{"route","status","native_ref"}) and value["route"]=="C"
+                    and value["status"] in ("running","verified","unknown","stopped","handoff")
+                    and valid_native_c_ref(value["native_ref"])
+                    and value["native_ref"]["request_id"]==value["request_id"])
         if op=="reobserve":
             return (exact(value,BASE|{"route","status","retained_final","frame_hash"}) and value["route"]=="C"
                     and hex64(value["retained_final"]) and (value["status"]=="ready" and hex64(value["frame_hash"])
@@ -624,6 +629,9 @@ class FirstOwnerIPC:
                             or self.session.current!=ref.native_task_id):return None
                     native_ref=asdict(ref)
                     if not valid_native_c_ref(native_ref):return None
+                    if "direct_grant" in e.header:
+                        from .direct_c_progress import watch_c
+                        if not watch_c(self,e,accepted):return None
                     accepted=True
                 if ("direct_grant" in e.header and native_ref is None or accepted is not True
                         or not self._live(e) or not barrier.pending or not barrier.bound):

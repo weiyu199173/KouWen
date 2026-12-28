@@ -158,6 +158,7 @@ class JointNativeC(unittest.IsolatedAsyncioTestCase):
         prior=self.app.native_c_prior();self.assertIsNotNone(prior)
         self.assertEqual(await self.submit("change"),"deferred")
         req=await asyncio.wait_for(self.releases.get(),1)
+        await self.wait_c_state(prior,"computer_handoff")
         self.assertFalse(self.commands)
         self.assertEqual(await self.submit("chat"),"claimed")
         self.assertEqual(self.host.detail,"synthetic answer")
@@ -250,3 +251,74 @@ class JointNativeC(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(seed.action_ledger.ready)
         self.assertEqual(proof.ack_clock.mono_ns,stamps[click["cmd_id"]])
         self.assertGreaterEqual(proof.identity.captured_ns,proof.ack_clock.mono_ns)
+        await self.wait_c_state(self.app.native_c_prior(),"computer_verified")
+
+    async def wait_c_state(self,ref,status):
+        async with asyncio.timeout(1.5):
+            while not any(r["requestId"]==ref.request_id and r["status"]==status
+                          for r in self.app.view()["records"]):
+                await asyncio.sleep(.001)
+
+    async def test_original_running_and_unknown_are_not_success_on_unverified_ack(self):
+        await self.start_original(command_clock=True)
+        self.hold_when="after_input_ack"
+        self.assertEqual(await self.submit("first"),"claimed")
+        prior=self.app.native_c_prior()
+        await asyncio.wait_for(self.started.wait(),1)
+        await self.wait_c_state(prior,"computer_running")
+        # An original task.updated saying done is not the visual effect.
+        self.feed(dict(type="task",data=dict(task_id=prior.native_task_id,state="done",title="synthetic")))
+        await self.wait_c_state(prior,"computer_running")
+        self.never.set()
+        await asyncio.wait_for(self.s.job,2)
+        await self.wait_c_state(prior,"computer_unknown")
+        self.assertNotIn("computer_verified",{r["status"] for r in self.app.view()["records"]})
+
+    async def test_original_exact_task_stop_updates_status_without_claiming_effect(self):
+        await self.start_original()
+        self.assertEqual(await self.submit("first"),"claimed")
+        await asyncio.wait_for(self.started.wait(),1)
+        prior=self.app.native_c_prior()
+        await self.send_native("kouwen.speech.cancel",dict(scope="task",id=str(prior.native_task_id)),self.at+.05)
+        await self.wait_c_state(prior,"computer_stopped")
+        self.assertFalse(self.commands)
+        self.assertEqual(await self.submit("chat"),"claimed")
+        self.assertEqual(self.host.detail,"synthetic answer")
+
+    async def test_old_identity_wrong_nonce_and_repeated_state_cannot_overwrite_C(self):
+        await self.start_original()
+        self.hold_when="after_input_ack"
+        self.assertEqual(await self.submit("first"),"claimed")
+        prior=self.app.native_c_prior()
+        await asyncio.wait_for(self.started.wait(),1)
+        await self.wait_c_state(prior,"computer_running")
+        running=next(r for r in self.seen if r["op"]=="computer_state")
+        self.feed(dict(type="first_decision",data=dict(running,status="verified",nonce="0"*64)))
+        self.feed(dict(type="first_decision",data=dict(running,status="verified",
+             native_ref=dict(running["native_ref"],revision=prior.revision+1))))
+        await asyncio.sleep(.01)
+        await self.wait_c_state(prior,"computer_running")
+        self.never.set()
+        await asyncio.wait_for(self.s.job,2)
+        await self.wait_c_state(prior,"computer_verified")
+        self.feed(dict(type="first_decision",data=running))
+        await self.wait_c_state(prior,"computer_verified")
+
+    async def test_original_brain_stopped_after_failed_ack_is_unknown_not_user_stop(self):
+        await self.start_original()
+        self.hold_when="never"
+        receive=self.s.receive
+        async def refused(msg):
+            if not isinstance(msg,bytes):
+                e=json.loads(msg)
+                if e.get("type")=="computer.command.results":
+                    for result in e["data"]["results"]:result["ok"]=False
+                    msg=json.dumps(e)
+            return await receive(msg)
+        self.s.receive=refused
+        self.assertEqual(await self.submit("first"),"claimed")
+        prior=self.app.native_c_prior()
+        await asyncio.wait_for(self.s.job,2)
+        await self.wait_c_state(prior,"computer_unknown")
+        self.assertTrue(self.commands)
+        self.assertFalse(any(r["status"]=="computer_stopped" for r in self.app.view()["records"]))

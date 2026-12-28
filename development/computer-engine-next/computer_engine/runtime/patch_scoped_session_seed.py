@@ -139,7 +139,7 @@ EDITS = [
   [
     "freefall/server/session.py",
     "                    if routine is None:\n                        result = await b.run(t.title)\n                    else:\n                        result = await routines.replay(b, routine)",
-    "                    if routine is None:\n                        seed = getattr(b, \"_kouwen_session_seed\", None)\n                        request = t.title if seed is None else seed.plan_request(self,t)\n                        result = await b.run(request)\n                    else:\n                        result = await routines.replay(b, routine)"
+    "                    if routine is None:\n                        seed = getattr(b, \"_kouwen_session_seed\", None)\n                        request = t.title if seed is None else seed.plan_request(self,t)\n                        report_progress = getattr(seed, \"_kouwen_progress\", None)\n                        if report_progress is not None:report_progress()\n                        result = await b.run(request)\n                        if seed is not None:seed._kouwen_plan_outcome = (result.status, result.verified_p)\n                    else:\n                        result = await routines.replay(b, routine)"
   ]
 ]
 def patch_tree(root,once):

@@ -685,3 +685,8 @@ keyless rc.4 text relay 已验证的工程价值保留但不再作为默认首�
 - 原 native 只读 `--list-owner-displays` 校验真实 RandR monitor/connector、可安全校验 EDID 摘要、几何/拓扑，不打开 capture/input/Brain。实际安装预览入口仅接受真实预检列表中用户显式选取的 id + signature，拒绝数字猜测；`--native-list-owner-displays` 与 `--native-display-signature` 仅本机元数据。Wayland/无屏不用伪造签名。
 - 原 GTK 同一次范围审核显示真实选中名称（仅本地显示、非持久字段）；非秘密签名进入 scope schema3，兼容旧 schema1/2 原 canonical，实际目标变化重审核；原 child 启动前/鉴权后再次核同 signature，原 FrameMeta、authenticated first grant 和 DirectPermit scope/current 同一目标。初始错误/缺签拒绝不污染后续正确范围。
 - 软件根回归 scope/metadata/pipe/app 54/54，进一步真实原 direct first/IPC/installed fixture42/42（实际合成签名匹配才允许、错误/缺签无模型无输入），原 Linux lib 129/129、core frame geometry2/2、Linux native bin cargo check、Rust first_wire7/7。原主机已有 Wayland 预览 UI 条件和 native OS picker 不变；真实 X11/Wayland 整体 GUI、实际硬件及外网尚未验证。
+
+### C 真实状态到原三槽气泡（软件）
+
+- 原 plan 实际进入 b.run 才发 running，原任务完成结果必须与独立 VerifiedReadback、同任务 seed、效果证明和完整已发送 action ledger 一致才发 verified；一个原 task.updated done 或 native ACK 均不足以判成功。内部 killswitch/未获 ACK 归 unknown，不伪称用户停止；真实取消/挂起分别反馈。严格原已鉴权同 lane 绑定 request/nonce/header/NativeCTaskRef，迟到旧修订不覆盖新任务，保留独立 D 和 A。
+- Software: 原 joint/Host/direct combined48/48，原 prepared182/182，Rust wire8/8、原 renderer8/8；合成实际原执行器/HTTP/设备，无真机。C5 单独 fresh pinned Linux 构建验证发现 witness 依赖 Portal diagnostics，调整 staging 顺序以保障 clean prepare；不盲信增量工作目录编译。
