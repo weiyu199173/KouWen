@@ -1,0 +1,653 @@
+--- /dev/null
++++ b/app/Sources/FreefallApp/KouwenOwnerBridge.swift
+@@ -0,0 +1,41 @@
++import Foundation
++import FreefallClient
++import FreefallCore
++
++/// In-process actions: the existing AppState owns its native session.
++enum KouwenOwnerAction {
++    case text(String)
++    case talkPressed, talkReleased
++    case live(Bool)
++    case speech(KouwenSpeechEvent)
++    case stop
++}
++extension AppState {
++    @MainActor @discardableResult
++    func receiveKouwenOwner(_ action: KouwenOwnerAction) -> Bool {
++        switch action {
++        case .text(let text):
++            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
++            ask(text)
++            return true
++        case .talkPressed:
++            startListening()
++            return listening
++        case .talkReleased:
++            let was = listening
++            stopListening()
++            return was
++        case .live(let on):
++            setLive(on)
++            return live == on
++        case .speech(let event):
++            guard !listening, !live, status == .connected, disclosureAccepted,
++                  let session else { return false }
++            if case .start = event, checkReadiness(for: .typed) != nil { return false }
++            return session.sendKouwenSpeech(event)
++        case .stop:
++            stop()
++            return true
++        }
++    }
++}
+--- a/app/Sources/FreefallClient/Capture.swift
++++ b/app/Sources/FreefallClient/Capture.swift
+@@ -63,6 +63,8 @@
+     /// targets for the model to point at. The window mask still applies.
+     public var cropToTarget = true
+     public var displayID: CGDirectDisplayID = CGMainDisplayID()
++    /// Parent actually selected a display; no fallback to another desktop.
++    public var kouwenFixedDisplay = false
+     public init() {}
+ }
+ 
+@@ -172,7 +174,8 @@
+         }), let d = content.displays.first(where: { $0.frame.contains(CGPoint(x: w.frame.midX, y: w.frame.midY)) }) {
+             displayID = d.displayID
+         }
+-        guard let scDisplay = content.displays.first(where: { $0.displayID == displayID }) ?? content.displays.first else {
++        let selectedDisplay = content.displays.first(where: { $0.displayID == displayID })
++        guard let scDisplay = selectedDisplay ?? (options.kouwenFixedDisplay ? nil : content.displays.first) else {
+             throw NSError(domain: "Freefall", code: 1, userInfo: [NSLocalizedDescriptionKey: "no display to capture"])
+         }
+         fullDisplay = Displays.geometry(for: scDisplay.displayID)
+--- a/app/Sources/FreefallClient/ClientSession.swift
++++ b/app/Sources/FreefallClient/ClientSession.swift
+@@ -14,6 +14,11 @@
+     /// before anything else leaves the app. nil for any other brain: there
+     /// the brain's own settings decide and this client can only be stricter.
+     public var ownerToken: String?
++    /// Parent inherited-pipe Stop bit; default standalone behavior unchanged.
++    public var kouwenStopRequested: () -> Bool = { false }
++    /// Exact already disclosed model of the existing parent-owned brain.
++    public var kouwenExpectedProvider: String?
++    public var kouwenExpectedDecider: String?
+     public var targetApp: String?
+     /// `screen` (default): stream the whole display. `app`: Private mode.
+     public var captureMode: CaptureMode = .defaultMode
+@@ -171,7 +176,7 @@
+     private let generationLock = NSLock()
+ 
+     func backend(for command: WireCommand) -> Executor? {
+-        guard !stopped else { return nil }
++        guard !stopped, !config.kouwenStopRequested() else { return nil }
+         if command.mode == InputMode.dryRun.rawValue { return simulation }
+         guard command.mode == config.mode.rawValue,
+               config.mode != .drive || config.driveConsent else { return nil }
+@@ -469,6 +474,16 @@
+                 return false
+             }
+         }
++        // A parent-launched mode discloses the exact selected DSH route.
++        // Validate the original owner proof above, then its actual reported
++        // models, before starting capture. Never fall back to another model.
++        if config.kouwenStopRequested()
++            || (config.kouwenExpectedProvider.map { c.provider != $0 } ?? false)
++            || (config.kouwenExpectedDecider.map { c.decider != $0 } ?? false) {
++            events.disconnected("The parent's disclosed model session did not match.")
++            close()
++            return false
++        }
+         brainVerified = true
+         if config.captureEnabled {
+             startCapture()
+@@ -729,7 +744,7 @@
+         if o.targetApp == nil { o.targetApp = config.targetApp }
+         o.mode = config.captureMode
+         // Screen mode: the display the user is working on (the pointer's).
+-        if o.mode == .screen, let d = Displays.containing(Displays.pointer) { o.displayID = d.id }
++        if o.mode == .screen, !o.kouwenFixedDisplay, let d = Displays.containing(Displays.pointer) { o.displayID = d.id }
+         return o
+     }
+ 
+@@ -1683,9 +1698,19 @@
+ 
+     // MARK: - Commands
+ 
++    /// An explicit coordinate on an authenticated full-screen command is
++    /// never reinterpreted using another display or an evicted frame. The
++    /// original per-point pixel history check still runs in pump().
++    static func kouwenExactScreenMapping(seq: UInt32?, frames: [UInt32: Mapping],
++                                        latest: Mapping?, history: FrameHistory) -> Mapping? {
++        guard let seq, let original = frames[seq], let newest = latest,
++              original == newest, history.entries.contains(where: { $0.seq == seq }) else { return nil }
++        return original
++    }
++
+     /// Run queued commands one at a time; acknowledge each.
+     func pump() {
+-        guard inFlight == nil, !queue.isEmpty else { return }
++        guard !config.kouwenStopRequested(), inFlight == nil, !queue.isEmpty else { return }
+         let cmd = queue.removeFirst()
+         inFlight = cmd
+         busy = true
+@@ -1711,6 +1736,14 @@
+             var reason = "unparsed"
+             if case .rejected(let r)? = parsed?.result { reason = r }
+             finish(cmd, ExecOutcome(ok: false, error: "bad_command: \(reason)", via: "none"))
++            return
++        }
++        let exactOwnerMapping = config.ownerToken != nil && brainVerified
++            && backend.mode == .drive && config.captureMode == .screen
++            && !config.isPrivate && Self.postsToFront(command) && command.point != nil
++        if exactOwnerMapping,
++           Self.kouwenExactScreenMapping(seq: cmd.frame_seq, frames: frames, latest: latest, history: history) == nil {
++            finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
+             return
+         }
+         // Drive with no shared app: Freefall in front would take this line's
+@@ -1776,7 +1809,7 @@
+         // Never block the serial input queue (and therefore Stop) on a wait.
+         if case .wait(let ms) = command {
+             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms)) { [weak self] in
+-                guard let self, self.generation == ticket else { return }
++                guard let self, self.generation == ticket, !self.config.kouwenStopRequested() else { return }
+                 self.finish(cmd, ExecOutcome(ok: true, via: "noop", postedAt: self.clock.now()))
+             }
+             return
+@@ -1801,7 +1834,7 @@
+         let recheck = focusCheck(cmd, command, backend: backend)
+         work.async { [weak self] in
+             // Stopped while this waited on the queue: post nothing.
+-            guard let self, self.generation == ticket else { return }
++            guard let self, self.generation == ticket, !self.config.kouwenStopRequested() else { return }
+             // Return or Space: re-read focus right before posting. In a new
+             // sheet, dialog or window since the gate's read: post nothing.
+             if let check = recheck, !check.allowsNow() {
+@@ -1812,6 +1845,16 @@
+                 }
+                 return
+             }
++            // Display arrangement can change while the original executor
++            // waits on its queue. Use actual Quartz geometry; never post onto
++            // a different monitor or a moved/removed display.
++            if exactOwnerMapping, let mapping, !Displays.all().contains(mapping.display) {
++                DispatchQueue.main.async {
++                    self.finishIfCurrent(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"), ticket: ticket)
++                }
++                return
++            }
++            guard self.generation == ticket, !self.config.kouwenStopRequested() else { return }
+             let out = backend.execute(command, mapping: mapping, confirmed: cmd.confirmed == true,
+                                       activate: cmd.activate == true)
+             DispatchQueue.main.async {
+@@ -1992,7 +2035,7 @@
+         }
+         work.async { [weak self] in
+             // Stopped while this waited on the queue: post nothing.
+-            guard let self, self.generation == ticket else { return }
++            guard let self, self.generation == ticket, !self.config.kouwenStopRequested() else { return }
+             let out = backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping,
+                                              axOnly: cmd.ax_only == true, confirmed: cmd.confirmed == true)
+             DispatchQueue.main.async {
+@@ -2099,3 +2142,20 @@
+ 
+     nonisolated(unsafe) static weak var current: ClientSession?
+ }
++
++public extension ClientSession {
++    /// Locally accepted event, not execution/result receipt. The existing
++    /// authenticated owner transport and native brain decide the task.
++    @MainActor @discardableResult
++    func sendKouwenSpeech(_ e: KouwenSpeechEvent) -> Bool {
++        guard config.ownerToken != nil, expectedBrainProof != nil, brainVerified,
++              sessionID != nil, !closed, !stopped, mayTalk, live == nil,
++              !(microphoneOpen?() ?? false) else { return false }
++        let (kind, data) = e.wire()
++        // Match the existing Python owner receiver's integer and identifier bounds.
++        if case .number(let n)? = data["revision"], n >= 1e15 { return false }
++        if case .string(let id)? = data["id"], id.isEmpty || id.unicodeScalars.count > 128 { return false }
++        send(kind, data)
++        return true
++    }
++}
+--- /dev/null
++++ b/app/Sources/FreefallClient/KouwenOwnerSpeech.swift
+@@ -0,0 +1,21 @@
++import Foundation
++import FreefallCore
++
++public enum KouwenCancelScope: String { case speech, playback, task }
++public enum KouwenSpeechEvent {
++    case start(id: String)
++    case end(id: String)
++    case transcript(id: String, revision: UInt64, text: String, final: Bool, correctionOf: String?)
++    case cancel(id: String?, scope: KouwenCancelScope)
++    func wire() -> (String, [String: JSONValue]) {
++        switch self {
++        case .start(let id): return ("kouwen.speech.start", ["id": .string(id)])
++        case .end(let id): return ("kouwen.speech.end", ["id": .string(id)])
++        case .transcript(let id, let revision, let text, let final, let correction):
++            var data: [String: JSONValue] = ["id": .string(id), "revision": .number(Double(revision)), "text": .string(text), "final": .bool(final)]
++            if final, let correction { data["correction_of"] = .string(correction) }
++            return ("kouwen.speech.transcript", data)
++        case .cancel(let id, let scope): return ("kouwen.speech.cancel", ["id": id.map { .string($0) } ?? .null, "scope": .string(scope.rawValue)])
++        }
++    }
++}
+--- /dev/null
++++ b/app/Sources/FreefallCore/KouwenPipeContract.swift
+@@ -0,0 +1,45 @@
++import Foundation
++import CoreFoundation
++
++/// The parent's existing private inherited-pipe selection. No provider key or
++/// arbitrary desktop command is accepted here.
++public struct KouwenPipeSelection: Equatable {
++    public let brainURL: URL
++    public let mode: InputMode
++    public let display: UInt32?
++    public let target: String?
++    public let driveSelected: Bool
++
++    public static func decode(_ data: [String: Any], parentBrain: String) -> Self? {
++        guard Set(data.keys) == Set(["brain_url","mode","display","private","drive_selected"]),
++              let raw = data["brain_url"] as? String, raw == parentBrain,
++              let url = URL(string: raw), url.scheme == "ws", url.host == "127.0.0.1",
++              let port = url.port, (1...65535).contains(port), url.path == "/v1/session",
++              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
++              let modeName = data["mode"] as? String, let mode = InputMode(rawValue: modeName),
++              let selected = bool(data["drive_selected"]),
++              mode != .drive || selected else { return nil }
++        let display: UInt32?
++        if data["display"] is NSNull { display = nil }
++        else { guard let n = data["display"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
++                     n.doubleValue == Double(n.uint32Value), n.uint32Value > 0 else { return nil }; display = n.uint32Value }
++        let target: String?
++        if data["private"] is NSNull { target = nil }
++        else { guard let t = data["private"] as? String, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }; target = t }
++        guard mode != .background || target != nil else { return nil }
++        // A shared app's own original ScreenCaptureKit path follows its
++        // bound window. A separately fixed display is a different selection.
++        guard target == nil || display == nil else { return nil }
++        return Self(brainURL: url, mode: mode, display: display, target: target, driveSelected: selected)
++    }
++
++    public static func bool(_ value: Any?) -> Bool? {
++        guard let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
++        return n.boolValue
++    }
++    public static func ownerToken(_ value: String?) -> String? {
++        guard let token = value, token.utf8.count == 64,
++              token.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
++        return token
++    }
++}
+--- /dev/null
++++ b/app/Sources/freefall-client/KouwenPipeOwner.swift
+@@ -0,0 +1,215 @@
++import AppKit
++import Foundation
++import FreefallClient
++import FreefallCore
++import CoreFoundation
++
++/// One Mac owner session started by the original shared parent. This process
++/// never starts a brain, opens a microphone, reads a Keychain key, or owns the
++/// DSH provider lease. Parent performs its existing signed check/open first
++/// and publishes readiness only after the existing lease's signed ready.
++final class KouwenPipeOwner {
++    private let limit = 1024 * 1024
++    private let lock = NSLock()
++    private var stopped = false
++    private var outputPending = 0
++    private var inputPending = 0
++    private let writer = DispatchQueue(label: "kouwen.mac.owner.output")
++    private let parentBrain: String
++    private let token: String
++    private var selection: KouwenPipeSelection?
++    private var awaitingConsent = false
++    private var session: ClientSession?
++    private var overlay: OverlayController?
++    private var sessionID: String?
++    private var frameSeq: UInt32?
++    private var ready = false
++    private var finished = false
++
++    init?(environment: [String: String]) {
++        guard let parent = environment["FREEFALL_OWNER_BRAIN"],
++              let token = KouwenPipeSelection.ownerToken(environment["FREEFALL_OWNER_TOKEN"]) else { return nil }
++        self.parentBrain = parent; self.token = token
++    }
++
++    private var stopRequested: Bool { lock.withLock { stopped } }
++    private func stopSignal() {
++        lock.withLock { stopped = true }
++        DispatchQueue.main.async { [weak self] in self?.finish() }
++    }
++    private func emit(_ event: [String: Any], completion: (() -> Void)? = nil) {
++        guard let data = try? JSONSerialization.data(withJSONObject: event), data.count <= limit else { stopSignal(); return }
++        let queued = lock.withLock { () -> Bool in
++            guard outputPending < 128 else { return false }; outputPending += 1; return true
++        }
++        guard queued else { stopSignal(); return }
++        writer.async { [weak self] in
++            guard let self else { return }
++            defer { self.lock.withLock { self.outputPending -= 1 } }
++            do { try FileHandle.standardOutput.write(contentsOf: data + Data([10])) }
++            catch { self.stopSignal() }
++            if let completion { DispatchQueue.main.async(execute: completion) }
++        }
++    }
++    private func failure(_ message: String) {
++        emit(["type":"error","message":message]); stopSignal()
++    }
++
++    func run() {
++        NSApplication.shared.setActivationPolicy(.accessory)
++        DispatchQueue.global(qos: .userInitiated).async { [weak self] in self?.read() }
++        NSApplication.shared.run()
++    }
++
++    /// Bounded NDJSON read; EOF/stop signal before scheduling UI work.
++    private func read() {
++        var current = Data()
++        while !stopRequested {
++            let chunk = FileHandle.standardInput.readData(ofLength: 4096)
++            if chunk.isEmpty { stopSignal(); return }
++            for b in chunk {
++                if stopRequested { return }
++                if b != 10 {
++                    if current.count >= limit { stopSignal(); return }
++                    current.append(b); continue
++                }
++                guard let row = try? JSONSerialization.jsonObject(with: current) as? [String: Any],
++                      let kind = row["kind"] as? String else { stopSignal(); return }
++                current.removeAll(keepingCapacity: true)
++                if kind == "stop" || kind == "close" { stopSignal(); return }
++                let queued = lock.withLock { () -> Bool in
++                    guard inputPending < 128 else { return false }; inputPending += 1; return true
++                }
++                guard queued else { stopSignal(); return }
++                DispatchQueue.main.async { [weak self] in
++                    guard let self else { return }
++                    defer { self.lock.withLock { self.inputPending -= 1 } }
++                    guard !self.stopRequested else { return }; self.receive(row)
++                }
++            }
++        }
++    }
++
++    @MainActor private func receive(_ row: [String: Any]) {
++        guard let kind = row["kind"] as? String else { stopSignal(); return }
++        switch kind {
++        case "open":
++            guard Set(row.keys) == Set(["kind","selection"]), selection == nil,
++                  let obj = row["selection"] as? [String:Any],
++                  let selected = KouwenPipeSelection.decode(obj, parentBrain: parentBrain),
++                  selected.display.map({ id in Displays.all().contains(where: { $0.id == id }) }) ?? true else {
++                failure("macOS 无法使用所选的电脑操作范围。"); return
++            }
++            selection = selected; awaitingConsent = true
++            // The same parent already displays this original provider
++            // disclosure on Linux/Windows. No screen or input exists yet.
++            emit(["type":"consent_request","id":1,"question":
++                  "允许将所选屏幕画面、任务文字发送给当前 DSH 的 DeepSeek 视觉模型，并按所选模式操作？"])
++        case "consent":
++            guard Set(row.keys) == Set(["kind","id","accepted"]), awaitingConsent,
++                  let id = row["id"] as? NSNumber, CFGetTypeID(id) != CFBooleanGetTypeID(), id.doubleValue == 1,
++                  let accepted = KouwenPipeSelection.bool(row["accepted"]), let selected = selection else { stopSignal(); return }
++            awaitingConsent = false
++            if accepted { open(selected) } else { stopSignal() }
++        case "input":
++            guard Set(row.keys) == Set(["kind","event"]), ready, let event = row["event"] as? [String:Any] else { return }
++            input(event)
++        default: stopSignal()
++        }
++    }
++
++    private func open(_ selected: KouwenPipeSelection) {
++        guard !stopRequested, session == nil else { return }
++        var cfg = SessionConfig()
++        cfg.brainURL = selected.brainURL; cfg.ownerToken = token
++        cfg.mode = selected.mode; cfg.driveConsent = selected.driveSelected
++        cfg.targetApp = selected.target
++        cfg.captureMode = selected.target == nil ? .screen : .app
++        if let d = selected.display { cfg.capture.displayID = d; cfg.capture.kouwenFixedDisplay = true }
++        cfg.capture.includeOwnWindows = false
++        cfg.sendsMicrophone = false; cfg.speech = nil; cfg.speakLive = false
++        cfg.confirmations = true; cfg.autoConfirm = nil
++        cfg.kouwenStopRequested = { [weak self] in self?.stopRequested ?? true }
++        cfg.kouwenExpectedProvider = "deepseek:deepseek-flash"
++        cfg.kouwenExpectedDecider = "structured:deepseek:deepseek-flash"
++        // Keep the original real native drawing/confirmation/Stop capsule.
++        // The old companion body is not shown alongside KouWen's Horizon.
++        let o = OverlayController(); o.model.visible = false; o.show()
++        cfg.flyToTargets = false
++        let s = ClientSession(config: cfg, overlay: o)
++        // Original private disclosure applies only visible app text here.
++        s.coveredTextAllowed = { false }
++        // Original ScreenCaptureKit and macOS input-monitoring/post
++        // permissions are used by start(); none are silently granted.
++        s.events.connected = { [weak self] created in self?.sessionID = created.session }
++        s.events.disconnected = { [weak self] _ in self?.failure("macOS 原生电脑操作连接已结束或系统权限未就绪。") }
++        s.events.frame = { [weak self] f in
++            guard let self, !self.stopRequested, f.captured != nil, let id = self.sessionID else { return }
++            self.frameSeq = f.seq
++            if !self.ready { self.ready = true; self.emit(["type":"ready","session":id]) }
++            self.emit(["type":"frame","sent":true,"frame_seq":f.seq])
++        }
++        s.events.label = { [weak self] l in self?.emit(["type":"label","label":l.label]) }
++        s.events.say = { [weak self] t in self?.emit(["type":"say","text":t]) }
++        s.events.task = { [weak self] t in
++            guard let data = try? JSONEncoder().encode(t), let v = try? JSONSerialization.jsonObject(with: data) else { return }
++            self?.emit(["type":"task","data":v])
++        }
++        s.events.error = { [weak self] _ in self?.emit(["type":"error","message":"macOS 原生电脑操作报告错误，请查看当前任务反馈。"]) }
++        s.events.commandDone = { [weak self] command, out in
++            let codes = Set(["stale_target","secure_field","no_frame_mapping","off_target_app","no_target_app","off_target_window","no_effect","mode_unavailable","bad_command","ax_focus_failed","input_failed"])
++            let code = out.error?.components(separatedBy: ":").first ?? ""
++            var result: [String:Any] = ["cmd_id":command.cmd_id,"ok":out.ok,
++                                        "error":out.ok ? NSNull() as Any : (codes.contains(code) ? code : "native_refused")]
++            if let at = out.postedAt { result["at"] = at }
++            self?.emit(["type":"result","data":result])
++        }
++        s.events.guide = { [weak self] mark in
++            guard let self, let p = mark.point, let seq = self.frameSeq else { return }
++            self.emit(["type":"guide_target","x":Double(p.x),"y":Double(p.y),"frame_seq":seq,"label":mark.label.map { $0 as Any } ?? NSNull()])
++        }
++        session = s; overlay = o; s.start()
++    }
++
++    @MainActor private func input(_ event: [String:Any]) {
++        guard !stopRequested, let s = session, let type = event["type"] as? String else { return }
++        func id(_ key: String) -> String? {
++            guard let v = event[key] as? String, !v.isEmpty, v.unicodeScalars.count <= 128 else { return nil }; return v
++        }
++        let keys = Set(event.keys)
++        switch type {
++        case "text":
++            guard keys == Set(["type","text"]), let t = event["text"] as? String, !t.isEmpty else { return }
++            s.sendText(t)
++        case "speech_start", "speech_end":
++            guard keys == Set(["type","id"]), let u = id("id") else { return }
++            _ = s.sendKouwenSpeech(type == "speech_start" ? .start(id:u) : .end(id:u))
++        case "transcript":
++            guard keys == Set(["type","id","revision","text","final","correction_of"]),
++                  let u = id("id"), let t = event["text"] as? String,
++                  let n = event["revision"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
++                  n.doubleValue >= 0, n.doubleValue < 1e15, n.doubleValue == Double(n.uint64Value),
++                  let final = KouwenPipeSelection.bool(event["final"]) else { return }
++            let correction = event["correction_of"] as? String
++            if !(event["correction_of"] is NSNull) && correction == nil { return }
++            _ = s.sendKouwenSpeech(.transcript(id:u,revision:n.uint64Value,text:t,final:final,correctionOf:correction))
++        case "cancel":
++            guard keys == Set(["type","id","scope"]), let raw = event["scope"] as? String,
++                  let scope = KouwenCancelScope(rawValue:raw) else { return }
++            let u = id("id")
++            if !(event["id"] is NSNull) && u == nil { return }
++            _ = s.sendKouwenSpeech(.cancel(id:u,scope:scope))
++        default: break
++            // Mac confirmations are shown and answered by the original
++            // native pill, not by a second parent dialog or Linux XID.
++        }
++    }
++
++    private func finish() {
++        guard !finished else { return }; finished = true; ready = false
++        session?.userStop(); session?.close(); session = nil; overlay?.hide(); overlay = nil
++        // Only after the native close/release path, and not just a pipe read.
++        emit(["type":"stopped"]) { exit(0) }
++        DispatchQueue.main.asyncAfter(deadline:.now()+1) { exit(0) }
++    }
++}
+--- a/app/Sources/freefall-client/main.swift
++++ b/app/Sources/freefall-client/main.swift
+@@ -80,6 +80,9 @@
+ let args = Args(argv)
+ 
+ switch sub {
++case "--owner-pipe":
++    guard argv.isEmpty, let owner = KouwenPipeOwner(environment: ProcessInfo.processInfo.environment) else { exit(2) }
++    owner.run()
+ case "ax":
+     guard let app = args.app else { fail("ax needs --app") }
+     Probe.dump(app: app, depth: Int(args.options["depth"] ?? "12") ?? 12)
+--- /dev/null
++++ b/app/Tests/FreefallClientTests/KouwenOwnerSpeechTests.swift
+@@ -0,0 +1,52 @@
++import Foundation
++import Testing
++@testable import FreefallClient
++import FreefallCore
++
++@MainActor @Suite struct KouwenOwnerSpeechTests {
++    func make(owner: Bool = true) -> ClientSession {
++        var cfg = SessionConfig()
++        cfg.mode = .dryRun; cfg.captureEnabled = false; cfg.inputTap = false
++        if owner { cfg.ownerToken = "fixture-only-owner" }
++        let s = ClientSession(config: cfg)
++        if owner { s.expectedBrainProof = "fixture-proof" }
++        return s
++    }
++    func connect(_ s: ClientSession, proof: String? = "fixture-proof") {
++        var d: [String: JSONValue] = ["session": "s_fixture", "brain": "freefall/0.3", "provider": "fake:demo"]
++        if let proof { d["owner_proof"] = .string(proof) }
++        s.handle(Envelope(type: EventType.sessionCreated, ts: 0, data: .object(d)))
++    }
++    @Test func speechUsesOnlyTheAuthenticatedNativeSession() {
++        let s = make(); defer { s.close() }
++        var sent: [Envelope] = []
++        s.connection.sentTap = { sent.append($0) }
++        #expect(!s.sendKouwenSpeech(.start(id: "early")))
++        connect(s)
++        #expect(s.sendKouwenSpeech(.start(id: "u")))
++        #expect(s.sendKouwenSpeech(.transcript(id: "u", revision: 1, text: "打开", final: false, correctionOf: "old")))
++        #expect(s.sendKouwenSpeech(.end(id: "u")))
++        #expect(s.sendKouwenSpeech(.transcript(id: "u", revision: 2, text: "打开浏览器", final: true, correctionOf: "old")))
++        #expect(s.sendKouwenSpeech(.cancel(id: "old", scope: .task)))
++        #expect(sent.count == 5 && sent.allSatisfy { $0.session == "s_fixture" })
++        #expect(sent.map(\.type) == ["kouwen.speech.start", "kouwen.speech.transcript", "kouwen.speech.end", "kouwen.speech.transcript", "kouwen.speech.cancel"])
++        #expect(sent[1].data["correction_of"] == nil)
++        #expect(sent[3].data["correction_of"] == .string("old"))
++        #expect(!s.sendKouwenSpeech(.transcript(id: "u", revision: UInt64.max, text: "x", final: true, correctionOf: nil)))
++        #expect(!s.sendKouwenSpeech(.start(id: "")))
++        s.userStop()
++        #expect(sent.last?.type == EventType.inputNack)
++        #expect(!s.sendKouwenSpeech(.start(id: "late")))
++    }
++    @Test func wrongOwnerAndAlreadyCapturingNeverSendTypedSpeech() {
++        let wrong = make(); defer { wrong.close() }
++        connect(wrong, proof: "wrong")
++        #expect(!wrong.sendKouwenSpeech(.start(id: "u")))
++        let external = make(owner: false); defer { external.close() }
++        connect(external, proof: nil)
++        #expect(!external.sendKouwenSpeech(.start(id: "u")))
++        let own = make(); defer { own.close() }; connect(own)
++        own.microphoneOpen = { true }
++        #expect(!own.sendKouwenSpeech(.start(id: "u")))
++    }
++}
+--- /dev/null
++++ b/app/Tests/FreefallClientTests/KouwenScreenMappingTests.swift
+@@ -0,0 +1,39 @@
++import Foundation
++import Testing
++@testable import FreefallClient
++@testable import FreefallCore
++
++/// Pure mapping and history tests; no OS input, screen, mic, or permission.
++@Suite struct KouwenScreenMappingTests {
++    let retina = DisplayGeometry(id: 42, x: -1440, y: -120,
++                                widthPt: 1440, heightPt: 900, scale: 2)
++    @Test func exactRetinaMappingUsesQuartzPointsWithNegativeOrigin() throws {
++        let m = Mapping(shotW: 1280, shotH: 800, display: retina)
++        var h = FrameHistory(); h.record(seq: 9, ts: 1, changedRect: [])
++        let actual = try #require(ClientSession.kouwenExactScreenMapping(seq: 9, frames: [9:m], latest: m, history: h))
++        let q = actual.toGlobal(640, 400)
++        #expect(q.x == -719.4 && q.y == 330.6)
++    }
++    @Test func evictedOrMissingFrameNeverFallsBackToCurrentMapping() {
++        let m = Mapping(shotW: 1280, shotH: 800, display: retina)
++        var h = FrameHistory(capacity: 1)
++        h.record(seq: 1, ts: 1, changedRect: [])
++        h.record(seq: 2, ts: 2, changedRect: [])
++        #expect(ClientSession.kouwenExactScreenMapping(seq: 1, frames: [1:m,2:m], latest: m, history: h) == nil)
++        #expect(ClientSession.kouwenExactScreenMapping(seq: 2, frames: [1:m], latest: m, history: h) == nil)
++        #expect(ClientSession.kouwenExactScreenMapping(seq: nil, frames: [2:m], latest: m, history: h) == nil)
++    }
++    @Test func changedGeometryIsNotSameTargetEvenWhenPixelsAreSame() {
++        let m = Mapping(shotW: 1280, shotH: 800, display: retina)
++        var h = FrameHistory(); h.record(seq: 9, ts: 1, changedRect: [])
++        var moved = retina; moved.x = 0
++        var switched = retina; switched.id = 43
++        var scale = retina; scale.scale = 1
++        for changed in [Mapping(shotW: 1280, shotH: 800, display: moved),
++                        Mapping(shotW: 1280, shotH: 800, display: switched),
++                        Mapping(shotW: 1280, shotH: 800, display: scale),
++                        Mapping(shotW: 1281, shotH: 800, display: retina)] {
++            #expect(ClientSession.kouwenExactScreenMapping(seq: 9, frames: [9:m], latest: changed, history: h) == nil)
++        }
++    }
++}
+--- /dev/null
++++ b/app/Tests/FreefallCoreTests/KouwenPipeContractTests.swift
+@@ -0,0 +1,36 @@
++import Foundation
++import Testing
++@testable import FreefallCore
++
++@Suite struct KouwenPipeContractTests {
++    let url = "ws://127.0.0.1:8765/v1/session"
++    func row(mode: String = "drive", selected: Bool = true) -> [String:Any] {
++        ["brain_url":url,"mode":mode,"display":NSNull(),"private":NSNull(),"drive_selected":selected]
++    }
++    @Test func actualParentSelectionAndOwnerTokenAreExact() throws {
++        let x = try #require(KouwenPipeSelection.decode(row(),parentBrain:url))
++        #expect(x.mode == .drive && x.driveSelected && x.brainURL.absoluteString == url)
++        #expect(KouwenPipeSelection.ownerToken(String(repeating:"a",count:64)) != nil)
++        #expect(KouwenPipeSelection.ownerToken(String(repeating:"x",count:64)) == nil)
++        #expect(KouwenPipeSelection.ownerToken("short") == nil)
++    }
++    @Test func rejectsForeignEndpointAndUnselectedDrive() {
++        #expect(KouwenPipeSelection.decode(row(selected:false),parentBrain:url) == nil)
++        #expect(KouwenPipeSelection.decode(row(),parentBrain:"ws://127.0.0.1:9000/v1/session") == nil)
++        var x = row(); x["brain_url"] = "ws://localhost:8765/v1/session"
++        #expect(KouwenPipeSelection.decode(x,parentBrain:"ws://localhost:8765/v1/session") == nil)
++        x = row(); x["drive_selected"] = 1
++        #expect(KouwenPipeSelection.decode(x,parentBrain:url) == nil)
++        x = row(); x["arbitrary"] = "command"
++        #expect(KouwenPipeSelection.decode(x,parentBrain:url) == nil)
++    }
++    @Test func selectionRespectsOriginalModeAndAppScope() {
++        #expect(KouwenPipeSelection.decode(row(mode:"guide",selected:false),parentBrain:url)?.mode == .guide)
++        #expect(KouwenPipeSelection.decode(row(mode:"background",selected:false),parentBrain:url) == nil)
++        var x = row(mode:"background",selected:false); x["private"] = "Calculator"
++        #expect(KouwenPipeSelection.decode(x,parentBrain:url)?.target == "Calculator")
++        x["display"] = 42; #expect(KouwenPipeSelection.decode(x,parentBrain:url) == nil)
++        x = row(); x["display"] = 42
++        #expect(KouwenPipeSelection.decode(x,parentBrain:url)?.display == 42)
++    }
++}
