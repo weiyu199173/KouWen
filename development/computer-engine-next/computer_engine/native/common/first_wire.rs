@@ -98,6 +98,16 @@ impl FirstRequest{
 }
 
 #[derive(Debug,Clone,PartialEq,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NativeCRef{
+    profile_ref:String,task_id:String,#[serde(deserialize_with="required_option")]project_ref:Option<String>,
+    revision:u64,owner_generation:u64,native_task_id:u64,request_id:String,phase:String,
+}
+impl NativeCRef{
+    fn valid(&self)->bool{self.phase=="scheduled"&&[self.revision,self.owner_generation,self.native_task_id].into_iter().all(|n|n>0&&n<=i64::MAX as u64)
+        &&[&self.profile_ref,&self.task_id,&self.request_id].into_iter().all(|s|reference(s))&&optional_ref(&self.project_ref)}
+}
+#[derive(Debug,Clone,PartialEq,Serialize,Deserialize)]
 #[serde(tag="op",rename_all="snake_case",deny_unknown_fields)]
 pub enum FirstReply{
     Reserved{v:u8,request_id:String,nonce:String,header_hash:String,
@@ -117,7 +127,8 @@ pub enum FirstReply{
         #[serde(skip_serializing_if="Option::is_none")]relation:Option<String>,
         #[serde(skip_serializing_if="Option::is_none")]proposal_hash:Option<String>},
     Claimed{v:u8,request_id:String,nonce:String,header_hash:String,local_only:bool,route:String,
-        #[serde(deserialize_with="required_option")]dsh_session_ref:Option<String>},
+        #[serde(deserialize_with="required_option")]dsh_session_ref:Option<String>,
+        #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]native_ref:Option<NativeCRef>},
 }
 fn route(s:&str)->bool{matches!(s,"A"|"C"|"D")}
 fn relation(s:&str)->bool{matches!(s,"new"|"continue"|"revise")}
@@ -160,9 +171,10 @@ impl FirstReply{
                     &&answer.is_none()&&goal.is_none()&&rel.is_none()&&proposal_hash.is_none()
                 }
             },
-            Self::Claimed{v,request_id,nonce,header_hash,local_only,route:r,dsh_session_ref}=>
+            Self::Claimed{v,request_id,nonce,header_hash,local_only,route:r,dsh_session_ref,native_ref}=>
                 common(*v,request_id,nonce,header_hash)&&*local_only&&route(r)
-                &&optional_ref(dsh_session_ref)&&(r=="D"||dsh_session_ref.is_none()),
+                &&optional_ref(dsh_session_ref)&&(r=="D"||dsh_session_ref.is_none())
+                &&native_ref.as_ref().is_none_or(|v|r=="C"&&v.valid()),
         };
         ok&&wire_size(self)
     }

@@ -24,10 +24,10 @@ class DirectFirst(unittest.IsolatedAsyncioTestCase):
         self.calls=[]
         f=io.BytesIO();Image.new("RGB",(24,16),(30,40,50)).save(f,"JPEG",quality=70)
         self.jpeg=f.getvalue();self.frame=Frame(self.jpeg,24,16,0.)
-    def provider(self):
-        return reserve_direct_first(self.config,self.receiver,owner_current=lambda:self.current)
-    async def stream(self,*,cut=False):
-        p=self.provider();self.assertIsNotNone(p);self.assertTrue(p.strict_action_stream)
+    def provider(self,*,effect_mode=False):
+        return reserve_direct_first(self.config,self.receiver,owner_current=lambda:self.current,effect_mode=effect_mode)
+    async def stream(self,*,cut=False,effect_mode=False):
+        p=self.provider(effect_mode=effect_mode);self.assertIsNotNone(p);self.assertTrue(p.strict_action_stream)
         async def respond(req):
             self.calls.append(req.url.path)
             self.assertEqual(str(req.url),ENDPOINT)
@@ -37,10 +37,12 @@ class DirectFirst(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(facts["thinking"],{"type":"disabled"})
             self.assertEqual(facts["max_tokens"],512)
             blocks=facts["messages"][1]["content"]
-            self.assertEqual(len(blocks),2)
+            self.assertEqual(len(blocks),3 if effect_mode else 2)
             url=blocks[0]["image_url"]["url"]
             self.assertEqual(url,"data:image/jpeg;base64,"+base64.b64encode(self.jpeg).decode())
-            self.assertEqual(blocks[1],{"type":"text","text":"synthetic final"})
+            if effect_mode:
+                self.assertEqual(blocks[1]["image_url"]["url"],"data:image/jpeg;base64,"+base64.b64encode(after.jpeg).decode())
+            self.assertEqual(blocks[-1],{"type":"text","text":"synthetic final"})
             chunks=[{"object":"chat.completion.chunk","id":"fixture","model":"deepseek-flash",
                      "choices":[{"index":0,"delta":{"role":"assistant","content":"synthetic answer"},"finish_reason":None}]},
                     {"object":"chat.completion.chunk","id":"fixture","model":"deepseek-flash",
@@ -48,10 +50,12 @@ class DirectFirst(unittest.IsolatedAsyncioTestCase):
             body="".join("data: "+json.dumps(x)+"\n\n" for x in (chunks[:1] if cut else chunks))
             if not cut:body+="data: [DONE]\n\n"
             return httpx.Response(200,headers={"content-type":"text/event-stream"},content=body)
+        f=io.BytesIO();Image.new("RGB",(24,16),(50,40,30)).save(f,"JPEG",quality=70)
+        after=Frame(f.getvalue(),24,16,1.)
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
             with patch.object(_http,"client",return_value=client):
                 stream=p.stream([Message("system","contract"),Message("user","synthetic final")],
-                    images=[self.frame],max_tokens=512,full_completion=True)
+                    images=[self.frame,after] if effect_mode else [self.frame],max_tokens=512,full_completion=not effect_mode)
                 if cut:
                     with self.assertRaises(ProviderError):[v async for v in stream]
                     self.assertFalse(p.timing.full_completion_verified)
@@ -61,6 +65,22 @@ class DirectFirst(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls,["/chat/completions"])
     async def test_exact_one_inline_jpeg_and_strict_complete(self):await self.stream()
     async def test_truncated_response_unknown(self):await self.stream(cut=True)
+    async def test_verified_effect_original_pair_one_request(self):await self.stream(effect_mode=True)
+    async def test_effect_truncated_unknown(self):await self.stream(effect_mode=True,cut=True)
+    async def test_effect_wire_limits_and_revocation(self):
+        m=[Message("system","contract"),Message("user","synthetic final")]
+        p=self.provider(effect_mode=True);first=self.provider()
+        self.assertIsNotNone(p);self.assertIsNotNone(first)
+        async def rejected(provider,messages=m,**kw):
+            with self.assertRaises(ProviderError):[v async for v in provider.stream(messages,**kw)]
+        with patch.object(_http,"client",side_effect=AssertionError("unexpected outbound request")):
+            await rejected(p,images=[],full_completion=True)
+            await rejected(p,images=[self.frame]*3,full_completion=True)
+            await rejected(p,[Message("user","x")],images=[self.frame],full_completion=True)
+            await rejected(p,images=[self.frame],tools=[object()],full_completion=True)
+            await rejected(first,images=[self.frame]*2,full_completion=True)
+            self.current=False
+            await rejected(p,images=[self.frame],full_completion=True)
     async def test_explicit_slot_no_dsh_fallback_or_proxy_endpoint(self):
         self.assertIsNotNone(self.receiver)
         self.config.key_envs["deepseek"]=["DEEPSEEK_API_KEY"]

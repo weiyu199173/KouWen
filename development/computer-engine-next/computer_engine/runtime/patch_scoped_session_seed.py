@@ -64,7 +64,7 @@ EDITS = [
   [
     "freefall/brain/loop.py",
     "        text += await self._app_state(frame)\n        proved, answers = await table_proof.race(\n            lambda: self._decide([dq.step_done()] + settle.wait_questions(), text=text, images=[frame]),",
-    "        text += await self._app_state(frame)\n        if prepared is not None and prepared.verifier_frame() is not frame:\n            return None\n        async def read_step():\n            if prepared is not None and prepared.verifier_frame() is not frame:\n                return None\n            return await self._decide([dq.step_done()] + settle.wait_questions(), text=text, images=[frame])\n        proved, answers = await table_proof.race(\n            read_step,"
+    "        text += await self._app_state(frame)\n        if prepared is not None and prepared.verifier_frame() is not frame:\n            return None\n        async def read_step():\n            if prepared is not None and prepared.verifier_frame() is not frame:\n                return None\n            effect=getattr(prepared,\"_direct_effect\",None) if prepared is not None else None\n            if effect is not None:\n                return await effect.read(self,frame,text,[dq.step_done()] + settle.wait_questions())\n            return await self._decide([dq.step_done()] + settle.wait_questions(), text=text, images=[frame])\n        proved, answers = await table_proof.race(\n            read_step,"
   ],
   [
     "freefall/brain/loop.py",

@@ -15,10 +15,39 @@ class ComputerSession(TargetedStopMixin,Session):
         self._first_ipc=None
         self._first_ipc_sender=None
         self._first_provider_relay=None
+        self._direct_owner_runtime=None
+        self._direct_selection=None
         self.voice_input=VoiceRuntime(self,clean_transcript=clean_transcript,is_stop=is_stop,cut_off_open=cut_off_open)
+    async def create(self,data):
+        from .direct_owner_bootstrap import selection_from_environment,configure_direct_owner,DirectOwnerBootstrap
+        selection=selection_from_environment()
+        if selection is not None:
+            if self.owner is not True or self.local or self.ws is None:
+                raise ValueError("verified original owner required for direct first")
+            configure_direct_owner(self.cfg,selection)
+            self._direct_selection=selection
+        await super().create(data)
+        if selection is not None:
+            runtime=DirectOwnerBootstrap(self,selection)
+            self._direct_owner_runtime=runtime
+            if not runtime.bind():
+                runtime.close()
+                raise ValueError("actual direct first owner binding unavailable")
+
+    def start_warming(self):
+        # No legacy memory/audio warm provider traffic before the actual
+        # reviewed direct grant. The original configured provider reuses
+        # its own HTTP connection during actual admitted requests.
+        if self._direct_selection is None:return super().start_warming()
+
+    async def call(self,op,**args):
+        if self._direct_selection is not None and op not in ("tasks","task_status","stop"):
+            raise ValueError("direct mode requires the reviewed first-decision task lane")
+        return await super().call(op,**args)
+
     def bind_first_provider_relay(self,relay):
         from .keyless_first_provider import BrainFirstProviderRelay
-        if (self.owner is not True or self._first_provider_relay is not None
+        if (self._direct_selection is not None or self.owner is not True or self._first_provider_relay is not None
                 or type(relay) is not BrainFirstProviderRelay or relay.session is not self):
             return False
         self._first_provider_relay=relay
@@ -60,6 +89,8 @@ class ComputerSession(TargetedStopMixin,Session):
         except Exception:
             lane.retire()
     async def close(self):
+        runtime=self._direct_owner_runtime
+        if runtime is not None:runtime.close()
         from .native_frame_factory import retire_frame_identity,native_factory
         retire_frame_identity(self)
         geometry=native_factory(self)
@@ -80,8 +111,23 @@ class ComputerSession(TargetedStopMixin,Session):
             if sender is not None:await asyncio.gather(sender,return_exceptions=True)
             await cleanup
     async def receive(self,msg):
-        if isinstance(msg,bytes):return await super().receive(msg)
+        if isinstance(msg,bytes):
+            if self._direct_selection is not None:
+                from freefall.server.session import HEADER
+                if len(msg)<HEADER.size or HEADER.unpack_from(msg)[0]!=1:
+                    raise ValueError("only original native screen frames in direct owner mode")
+            return await super().receive(msg)
         event=json.loads(msg);kind=event['type']
+        if self._direct_selection is not None:
+            if kind in ("input.audio.end","input.text.append","live.start","task.activate","routines.set",
+                        "kouwen.speech.start","kouwen.speech.end","kouwen.speech.transcript"):
+                raise ValueError("legacy execution/voice input disabled in direct owner mode")
+            if kind=="computer.input.nack":
+                data=event.get("data",{})
+                if type(data) is dict and "kouwen_handoff" not in data and self._direct_owner_runtime is not None:
+                    self._direct_owner_runtime.stop()
+            if kind=="kouwen.speech.cancel" and event.get("data",{}).get("scope")=="task" and self._direct_owner_runtime is not None:
+                self._direct_owner_runtime.stop()
         from .native_frame_factory import capability,parse_geometry,record_geometry,retire_frame_identity
         if kind=="media.frame.meta" and capability(self):
             try:

@@ -498,7 +498,15 @@ class HostFirstIngress:
                 final=True
             elif route=="C":
                 if ref is not None:raise RuntimeError("C created a DSH Session")
-                self._status(t,"computer_scheduled",after_claim=True)
+                native_ref=None
+                if "direct_grant" in t.header:
+                    from computer_engine.runtime.c_scheduler import NativeCTaskRef
+                    from computer_engine.runtime.first_decision_ipc import valid_native_c_ref
+                    raw=claimed.get("native_ref")
+                    if not valid_native_c_ref(raw):raise RuntimeError("unconfirmed exact native task")
+                    native_ref=NativeCTaskRef(**raw)
+                    if not native_ref.matches(b,native_ref.native_task_id):raise RuntimeError("wrong exact native task")
+                self._status(t,"computer_scheduled",native_ref,after_claim=True)
                 final=True  # actual input/readback arrives on original native task
             else:
                 expected=None if rel=="new" else b.dsh_session_ref

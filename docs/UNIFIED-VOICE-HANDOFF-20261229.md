@@ -634,3 +634,10 @@ keyless rc.4 text relay 已验证的工程价值保留但不再作为默认首�
   组合43/43；Rust strict typed protocol5/5、原 owner speech6/6。真实 external
   direct API / 凭据和本机未验。下一步原 owner startup bootstrap、C scheduler
   真实 callback、独立 D receiver/任务队列；默认安装仍未 ready，不能先启动未获准屏幕。
+
+### 直连原生 Owner 首次 A/C/D 接线（软件回归，非发布）
+
+- 原 `ComputerSession.create` 在经实际 owner generation 选择官方直连后安装 `DirectOwnerBootstrap`，使用唯一原生 FrameRing/FrameLease 和原 provider；未选直连保留原预览入口。Host 通过原 authenticated first IPC 显式授予/确认匹配接收范围。旧消息不能在直连会话中偷偷绕过统一首决策。
+- C 的首动作使用实际原 `DirectCScheduler` / `CScopedScheduler`、原 SessionBrain、原输入租约/acting lock 及 WireGate。模型提议的同一条首动作只走一次真实原 planner seed；独立效果核验并入原结构化核验请求，不增加风险评分。C 声明回执带精确 NativeCTaskRef，不把排队视为执行或完成。
+- 实际准备源码（固定 Freefall 上游）软件回归 159/159，独立 C 回归 6/6；其中 5 项原 ComputerSession.create 集成 fixture（A/C/D、缺帧、陈旧授权），使用严格 SSE MockTransport、合成帧与原生 ACK wire，实际文件锁在临时 HOME 内验证。不是外网 API、用户授权、真实屏幕或鼠标测试。
+- 开发未完成：真实 GTK 启用/一次授权后的 OwnerGeneration 启动和实际接收方 capability、保留 native task 的继续/改口、实际 D 多任务生命周期、Wayland 来源证据。须实测：官方 ASR/DeepSeek/D 服务、Linux 实际输入与画面验证、端到端性能对照；当前无性能提升实测值。

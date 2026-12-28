@@ -56,13 +56,21 @@ class OwnerGeneration:
     async def launch(cls,*,python,python_sha256,native,native_sha256,
                      runtime_home,desktop_env,provider,decider,provider_env,
                      port,mode,drive_selected=False,display=None,private=None,
-                     on_event=lambda e:None,timeout=12.):
+                     on_event=lambda e:None,timeout=12.,direct_selection=None,
+                     direct_activation_current=None):
         p=_check_python(python,python_sha256)
         if type(port) is not int or not 1<=port<=65535:raise ValueError('explicit loopback brain port required')
         url=f'ws://127.0.0.1:{port}/v1/session'
         selection=dict(brain_url=url,mode=mode,drive_selected=drive_selected,display=display,private=private)
         open_control(**selection)
         provider,decider=_spec(provider),_spec(decider)
+        if direct_selection is not None:
+            from .direct_owner_bootstrap import DirectOwnerSelection,KEY_SLOT,NAME
+            if (type(direct_selection) is not DirectOwnerSelection or not callable(direct_activation_current)
+                    or direct_activation_current() is not True or provider!=NAME or decider!="local"
+                    or set(provider_env)!={KEY_SLOT} or not isinstance(provider_env[KEY_SLOT],str) or not provider_env[KEY_SLOT]):
+                raise ValueError("explicit reviewed direct first activation and independently configured key required")
+        elif direct_activation_current is not None:raise ValueError("missing actual direct owner selection")
         home=Path(runtime_home)
         if not home.is_absolute() or not home.is_dir():
             raise ValueError('dedicated installed engine runtime home required')
@@ -81,6 +89,10 @@ class OwnerGeneration:
                 raise ValueError('explicit provider key or endpoint variable required')
             brain_env[k]=v
         brain_env.update(HOME=str(home),XDG_CONFIG_HOME=str(home/'config'),XDG_DATA_HOME=str(home/'data'),XDG_CACHE_HOME=str(home/'cache'),**owner)
+        if direct_selection is not None:
+            from .direct_owner_bootstrap import DIRECT_MARKER,GENERATION_SLOT,CLOCK_SLOT,CAP_SLOT
+            brain_env.update({DIRECT_MARKER:"1",GENERATION_SLOT:str(direct_selection.generation),CLOCK_SLOT:direct_selection.clock_ref,CAP_SLOT:str(direct_selection.max_tokens)})
+            if direct_activation_current() is not True:raise ValueError("reviewed direct activation retired")
         args=(str(p),'-I','-B','-m','freefall','serve','--host','127.0.0.1',
               '--port',str(port),f'--provider={provider}',f'--decider={decider}',
               '--stt=off','--only-named-hosted')
@@ -103,9 +115,15 @@ class OwnerGeneration:
         try:
             await asyncio.wait_for(asyncio.shield(ready),timeout)
             if brain.returncode is not None:raise RuntimeError('brain exited before native launch')
+            if direct_selection is not None and direct_activation_current() is not True:
+                raise RuntimeError("reviewed direct activation retired before original native launch")
             client=await NativeOwnerProcess.launch(executable=native,expected_sha256=native_sha256,
                 owner_env=native_env,selection=selection,on_event=on_event)
-            return cls(brain,drain,client)
+            generation=cls(brain,drain,client)
+            if direct_selection is not None and direct_activation_current() is not True:
+                await generation.close()
+                raise RuntimeError("reviewed direct activation retired during native preparation")
+            return generation
         except BaseException:
             if not ready.done():ready.cancel()
             if await cls._terminate_owned(brain,timeout=2.) is None:

@@ -94,7 +94,8 @@ def relation_revision_current(owner,result,claim,prior,advance_current):
 async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
                              retire_native, resume_current, scope_current,
                              observation_current, identity_for, effect_current,
-                             approved_context="", context_current=None, execution_barrier=None, advance_current=None):
+                             approved_context="", context_current=None, execution_barrier=None, advance_current=None,
+                             configure_seed=None):
     """Run on the authenticated owner's serialized event lane.
 
     host_current(result,claim,native_id_or_none,brain_or_none): exact current
@@ -140,6 +141,7 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
               resume_current,scope_current,observation_current,identity_for,effect_current))
             or not context_ok
             or advance_current is not None and not callable(advance_current)
+            or configure_seed is not None and not callable(configure_seed)
             or execution_barrier is not None and (type(execution_barrier) is not CExecutionBarrier
                  or not execution_barrier.pending or execution_barrier.bound)):
         lease.cancel()
@@ -250,6 +252,7 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
                     and adopt_current(result,claim,actual_brain),
                 scope_current=scope_current,observation_current=observation_current,
                 identity_for=identity_for,effect_current=effect_current)
+            if configure_seed is not None and configure_seed(seed,actual_brain) is not True:return False
             owner._install_session_seed(actual_brain,t.id,seed)
             return True
         brain=result.adopt_c(claim,owner_current=adopt_current,install_seed=install)

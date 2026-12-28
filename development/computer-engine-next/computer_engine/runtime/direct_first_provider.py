@@ -57,8 +57,9 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
     """
     strict_action_stream=True
     supports_images=True
-    def __init__(self,config,receiver,owner_current):
+    def __init__(self,config,receiver,owner_current,*,effect_mode=False):
         if (type(receiver) is not DirectFirstReceiver or receiver!=DirectFirstReceiver()
+                or type(effect_mode) is not bool
                 or not callable(owner_current) or not _configured(config)
                 or owner_current() is not True):
             raise ValueError("explicit direct first receiver and actual owner grant required")
@@ -72,6 +73,7 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
             raise ValueError("explicit direct first credential unavailable")
         super().__init__(MODEL,key,BASE_URL)
         self._direct_config,self._direct_owner=config,owner_current
+        self._direct_effect=effect_mode
         if self.name!=NAME or not hasattr(self.timing,"full_completion_verified"):
             raise ValueError("actual prepared strict first SSE required")
     def _check(self):
@@ -87,11 +89,14 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
         return super().payload(messages,images,max_tokens)
     async def stream(self,messages,*,images=(),tools=(),max_tokens=800,full_completion=False):
         if not self._check():raise ProviderError("retired direct first receiver")
+        if self._direct_effect:full_completion=True
         if full_completion:
             # FirstDecisionAttempt must still bind the exact owner FrameLease
             # and current bytes/geometry. This check is only wire shape.
             if (tools or len(messages)!=2 or [m.role for m in messages]!=["system","user"]
-                    or len(images)>1 or any(type(f.jpeg) is not bytes or
+                    or len(images)>(2 if self._direct_effect else 1)
+                    or (self._direct_effect and not images)
+                    or any(type(f.jpeg) is not bytes or
                         not 0<len(f.jpeg)<=3*1024*1024 for f in images)):
                 raise ProviderError("invalid direct first image scope")
         # Original Freefall DeepSeek streaming path, no extra HTTP client.
@@ -108,13 +113,18 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
             await iterator.aclose()
             if not complete:self.timing.full_completion_verified=False
 
-def reserve_direct_first(config,receiver,*,owner_current):
+def reserve_direct_first(config,receiver,*,owner_current,effect_mode=False):
     """Trusted factory for original OwnerReservation, not renderer authority.
 
     Real caller must already possess the separate configured direct receiver
     and explicit current durable permission. The public official DSH
     Messages recipient has a different API path/configuration and is not
     authorized by this descriptor.
+
+    Only the trusted original C effect verifier may select effect_mode. It
+    retains the same configured provider, current exact task/receiver grant,
+    strict completion and authorized FrameLease identities. This carrier
+    merely permits the original before/after pair on that verifier request.
     """
-    try:return DirectFirstDeepSeekProvider(config,receiver,owner_current)
+    try:return DirectFirstDeepSeekProvider(config,receiver,owner_current,effect_mode=effect_mode)
     except (TypeError,ValueError,AttributeError):return None

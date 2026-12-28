@@ -150,6 +150,12 @@ def valid_request_wire(value):
     except (ValueError,TypeError,UnicodeError):return False
 
 
+NATIVE_C_REF_FIELDS={"profile_ref","task_id","project_ref","revision","owner_generation","native_task_id","request_id","phase"}
+def valid_native_c_ref(value):
+    try:
+        return exact(value,NATIVE_C_REF_FIELDS) and value["phase"]=="scheduled" and type(value["native_task_id"]) is int and 0<value["native_task_id"]<2**63 and type(value["revision"]) is int and 0<value["revision"]<2**63 and type(value["owner_generation"]) is int and 0<value["owner_generation"]<2**63 and all(type(value[k]) is str and 0<len(value[k].encode())<=512 and not any(c.isspace() or ord(c)<32 for c in value[k]) for k in ("profile_ref","task_id","request_id")) and (value["project_ref"] is None or type(value["project_ref"]) is str and 0<len(value["project_ref"].encode())<=512 and not any(c.isspace() or ord(c)<32 for c in value["project_ref"]))
+    except (TypeError,ValueError,UnicodeError):return False
+
 def valid_reply_wire(value):
     """Typed private reply envelope, not authority or an effect receipt."""
     try:
@@ -174,7 +180,8 @@ def valid_reply_wire(value):
         if op=="deferred":
             return exact(value,BASE|{"route","local_only"}) and value["route"]=="C" and value["local_only"] is True
         if op=="claimed":
-            return (exact(value,BASE|{"route","dsh_session_ref","local_only"})
+            fields=BASE|{"route","dsh_session_ref","local_only"}
+            return ((exact(value,fields) or exact(value,fields|{"native_ref"}) and value["route"]=="C" and valid_native_c_ref(value["native_ref"]))
                     and value["route"] in ("A","C","D") and value["local_only"] is True
                     and (value["dsh_session_ref"] is None or value["route"]=="D"
                          and type(value["dsh_session_ref"]) is str and 0<len(value["dsh_session_ref"])<=512
@@ -575,8 +582,9 @@ class FirstOwnerIPC:
             # Authority, never the model or an accept message.
             claim=r.turn.claim(a,now_ns=self._now(),frame_current=check)
             if claim is None or not self._live(e):return None
+            native_ref=None
             if claim.decision.route=="C":
-                from .c_scheduler import CDispatchReceipt,CExecutionBarrier
+                from .c_scheduler import CDispatchReceipt,CExecutionBarrier,NativeCTaskRef
                 barrier=e.execution_barrier=CExecutionBarrier()
                 accepted=self._accept_c(r,claim,barrier)
                 if inspect.isawaitable(accepted):accepted=await accepted
@@ -584,11 +592,22 @@ class FirstOwnerIPC:
                     if not self._live(e) or barrier.bound:return None
                     self._retire(e)  # old proposal retired; never transfer the execution reservation
                     return self._reply(e,"deferred",route="C",local_only=True)
-                if accepted is not True or not self._live(e) or not barrier.pending or not barrier.bound:
+                if type(accepted) is CDispatchReceipt and accepted.status=="scheduled":
+                    ref=accepted.native_ref
+                    if (type(ref) is not NativeCTaskRef or not ref.matches(e.binding,ref.native_task_id)
+                            or ref.phase!="scheduled" or accepted.job is not self.session.job
+                            or self.session.current!=ref.native_task_id):return None
+                    native_ref=asdict(ref)
+                    if not valid_native_c_ref(native_ref):return None
+                    accepted=True
+                if ("direct_grant" in e.header and native_ref is None or accepted is not True
+                        or not self._live(e) or not barrier.pending or not barrier.bound):
                     return None
                 if self._retire(e,transfer=True) is not True:return None
-            return self._reply(e,"claimed",route=claim.decision.route,local_only=True,
+            reply=self._reply(e,"claimed",route=claim.decision.route,local_only=True,
                                dsh_session_ref=claim.dsh_session_ref)
+            if native_ref is not None and "direct_grant" in e.header:reply["native_ref"]=native_ref
+            return reply
         finally:
             self._retire(e)
 
