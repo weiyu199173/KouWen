@@ -1,0 +1,121 @@
+# Independent software-only SDK check. No desktop acceptance or release.
+name: Stage9 macOS hosted SDK review
+on:
+  push:
+    branches: [dev/stage9-macos-hosted-review]
+    paths: [".github/workflows/stage9-macos-hosted-review.yml"]
+permissions:
+  contents: read
+concurrency:
+  group: stage9-macos-hosted-review-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  macos:
+    name: macOS native SDK build and eight pure fixtures
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: walidboulanouar/freefall
+          ref: 9c899c04a16f013cac4e5ec325580dcf4c4253e4
+          path: _stage9_upstream
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify public patch and exact upstream source before applying
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, pathlib, subprocess
+          review = pathlib.Path('development/stage9-macos-review')
+          root = pathlib.Path('_stage9_upstream')
+          h = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+          lock = review / 'UPSTREAM.json'
+          patch = review / 'freefall-macos-native.patch'
+          assert h(lock) == 'e5fd29922ea98ab4f03795975b0f79625611634be3a752b29162b48575ed1cc0'
+          assert h(patch) == '0af4787667cf60002f8d1b218161bfc6d67a41fb00e0e44cc1c39438f48a42bf'
+          spec = json.loads(lock.read_text())
+          assert spec['patch'] == {'path': patch.name, 'sha256': h(patch), 'bytes': patch.stat().st_size}
+          assert spec['freefall']['commit'] == '9c899c04a16f013cac4e5ec325580dcf4c4253e4'
+          assert spec['freefall']['tree'] == '5f848330a9fd79fd7901be8fdc162c86c894335a'
+          def git(*args):
+              return subprocess.check_output(['git','-C', str(root), *args])
+          assert git('rev-parse','HEAD').decode().strip() == spec['freefall']['commit']
+          assert git('rev-parse','HEAD^{tree}').decode().strip() == spec['freefall']['tree']
+          assert not git('status','--porcelain','--untracked-files=all')
+          expected = {
+              'app/Sources/FreefallApp/KouwenOwnerBridge.swift',
+              'app/Sources/FreefallClient/Capture.swift',
+              'app/Sources/FreefallClient/ClientSession.swift',
+              'app/Sources/FreefallClient/KouwenOwnerSpeech.swift',
+              'app/Sources/FreefallCore/KouwenPipeContract.swift',
+              'app/Sources/freefall-client/KouwenPipeOwner.swift',
+              'app/Sources/freefall-client/main.swift',
+              'app/Tests/FreefallClientTests/KouwenOwnerSpeechTests.swift',
+              'app/Tests/FreefallClientTests/KouwenScreenMappingTests.swift',
+              'app/Tests/FreefallCoreTests/KouwenPipeContractTests.swift',
+          }
+          assert set(spec['files']) == expected
+          for name, sha in spec['files'].items():
+              file = root / name
+              assert not file.is_symlink()
+              if sha['before_sha256'] is None:
+                  assert not file.exists(), name
+              else:
+                  assert file.is_file() and h(file) == sha['before_sha256'], name
+          git('apply','--check','--whitespace=error-all',str(patch.resolve()))
+          git('apply','--whitespace=error-all',str(patch.resolve()))
+          changed = {entry[3:].decode() for entry in git('status','--porcelain','-z','--untracked-files=all').split(b'\0') if entry}
+          assert changed == expected, (changed,expected)
+          for name, sha in spec['files'].items():
+              file = root / name
+              assert file.is_file() and not file.is_symlink() and h(file) == sha['after_sha256'], name
+          print('Pinned public patch, upstream tree, and all ten exact source paths verified.')
+          PY
+      - name: Actual macOS Swift SDK and native helper compile/link
+        run: |
+          set -euo pipefail
+          swift --version
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          swift build --package-path _stage9_upstream/app --product freefall-client -j 4
+      - name: Run only Kouwen pure Swift fixtures; reject zero or incomplete tests
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/stage9-macos-swift-fixtures.log"
+          swift test --package-path _stage9_upstream/app --filter Kouwen -j 4 2>&1 | tee "$log"
+          grep -Eq 'Test run with 8 tests.* passed' "$log"
+          for test in \
+            speechUsesOnlyTheAuthenticatedNativeSession \
+            wrongOwnerAndAlreadyCapturingNeverSendTypedSpeech \
+            exactRetinaMappingUsesQuartzPointsWithNegativeOrigin \
+            evictedOrMissingFrameNeverFallsBackToCurrentMapping \
+            changedGeometryIsNotSameTargetEvenWhenPixelsAreSame \
+            actualParentSelectionAndOwnerTokenAreExact \
+            rejectsForeignEndpointAndUnselectedDrive \
+            selectionRespectsOriginalModeAndAppScope ; do
+            grep -Eq "Test .*${test}.* passed" "$log"
+          done
+          echo 'All 8 named Swift software fixtures passed.'
+      - name: Recheck source bytes and state the exact verified scope
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib,json,pathlib
+          lock=json.loads(pathlib.Path('development/stage9-macos-review/UPSTREAM.json').read_text())
+          root=pathlib.Path('_stage9_upstream')
+          for name,data in lock['files'].items():
+              file=root/name
+              assert file.is_file() and not file.is_symlink()
+              assert hashlib.sha256(file.read_bytes()).hexdigest()==data['after_sha256'], name
+          PY
+          echo '### macOS SDK and software fixture verification' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Actual hosted Swift compile/link and all eight named pure fixtures. No product execution, real TCC, screen, keyboard, mouse, microphone, model, signing, package, or release.' >> "$GITHUB_STEP_SUMMARY"
