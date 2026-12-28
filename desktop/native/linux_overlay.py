@@ -160,6 +160,21 @@ def validated_linux_layout(message,placement):
     except (ValueError,TypeError,KeyError):return None
 
 
+def validated_native_mic_layout(message,placement):
+    from .native_mic_control import mic_slot
+    try:
+        if not isinstance(message,str) or len(message)>2400:return None
+        obj=json.loads(message)
+        if type(obj) is not dict or "nativeMic" not in obj:return None
+        index=obj.pop("nativeMic")
+        parsed=validated_linux_layout(json.dumps(obj),placement)
+        if parsed is None:return None
+        slot=mic_slot(parsed[0][2],index,parsed[1])
+        if slot is None:return parsed,()
+        return parsed,slot
+    except (ValueError,TypeError):return None
+
+
 # UserStyleSheet is the native host's own scoped geometry only. It does not
 # set any surface fill or broaden XShape. Existing pet artwork, controls,
 # text and the single brief trajectory remain in the original document.
@@ -242,14 +257,25 @@ SCRIPT = "(() => { 'use strict';\n let placement=0;\n" + _LINUX_LAYOUT + r"""
 })();"""
 
 
-def scoped_script(origin):
+_MIC_ENTRY="return [{area:[l,t,r,end,radius],focus:['panel','pet-keyboard'].includes(node.id)}];"
+_MIC_ROW="orb:q?[q.left,q.top,q.right,q.bottom]:null});"
+assert SCRIPT.count(_MIC_ENTRY)==1 and SCRIPT.count(_MIC_ROW)==1
+NATIVE_MIC_SCRIPT=SCRIPT.replace(_MIC_ENTRY,
+    "return [{area:[l,t,r,end,radius],focus:['panel','pet-keyboard'].includes(node.id),mic:node.id==='voice'}];").replace(
+    _MIC_ROW,"orb:q?[q.left,q.top,q.right,q.bottom]:null,nativeMic:entries.findIndex(e=>e.mic)});")
+# The renderer reserves exactly the same DOM geometry; it draws no second
+# mic and cannot receive pointer activation at that slot.
+NATIVE_MIC_PLACEHOLDER="#voice{opacity:0!important;pointer-events:none!important}"
+
+
+def scoped_script(origin,*,native_mic=False):
     # WebKitGTK's extension-style URL patterns do not reliably match an
     # explicit ephemeral port. Use the real top document's origin (port
     # included) before attaching even an observer or a pointer listener.
     if not local_origin(origin):
         raise ValueError('not the current loopback Host')
     return ("if(window===window.top && location.origin===" + json.dumps(origin) +
-            " && location.pathname==='/' && !location.search) {\n" + SCRIPT + "\n}")
+            " && location.pathname==='/' && !location.search) {\n" + (NATIVE_MIC_SCRIPT if native_mic else SCRIPT) + "\n}")
 
 
 def prepare_startup():
@@ -371,6 +397,14 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     mute_voice=bind_voice_lifecycle(core,window,view,Web.LoadEvent.STARTED)
     selected=getattr(core,"native_interaction_actions",None)
     interaction_actions=selected() if callable(selected) else None
+    mic_state=getattr(core,"native_interaction_mic_view",None)
+    native_mic=None;mic_overlay=None;mic_area=None
+    if interaction_actions is not None and callable(mic_state) and mic_state() is not None:
+        from .native_mic_control import NativeMicButton
+        mic_overlay=Gtk.Overlay()
+        mic_overlay.add(view)
+        native_mic=NativeMicButton(Gtk,Gdk,window,view,mic_overlay,interaction_actions,mic_state,
+                                   lambda:local_page(view.get_uri(),server.origin),hits)
     if risk_qa is not None:risk_qa.bind(server,window,view,GLib)
     shape=InputShape(disp.get_name());xid=None;drag=None;layout_ready=False;regions=();focus_regions=();failure=[]
     placement=0;expected=None;orb_box=None;desired_center=None;desired_work=work_tuple(work);revealed=False
@@ -380,15 +414,17 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         window.destroy()
         return False
     def apply_frame(frame):
-        nonlocal placement,expected,layout_ready,regions,focus_regions
+        nonlocal placement,expected,layout_ready,regions,focus_regions,mic_area
         if expected==frame:return True
         if expected is not None and (expected.width,expected.height,expected.horizontal,expected.vertical,
                 expected.margin_x,expected.margin_y,expected.rail)==(
                 frame.width,frame.height,frame.horizontal,frame.vertical,frame.margin_x,frame.margin_y,frame.rail):
             # Same local layout: the native input region translates with its
             # own window. No asynchronous reflow or loss of the pointer grab.
+            if native_mic is not None:native_mic.gesture.invalidate()
             expected=frame;window.move(frame.x,frame.y);return True
         expected=frame;placement+=1;layout_ready=False;regions=focus_regions=()
+        if native_mic is not None:mic_area=None;native_mic.hide_slot()
         shape.set(xid)  # old translated hit rectangles must never survive a reflow
         # Frame dimensions came from the real allocation, so no fictitious
         # acknowledgement or resize of the nonresizable GTK window.
@@ -400,7 +436,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         ow,oh=box[2]-box[0],box[3]-box[1]
         return allocated_orb_frame(desired_work,desired_center,(ow,oh),allocation)
     def layout(manager,result):
-        nonlocal layout_ready,regions,focus_regions,orb_box,desired_center,desired_work,layout_frames,startup_stage
+        nonlocal layout_ready,regions,focus_regions,orb_box,desired_center,desired_work,layout_frames,startup_stage,mic_area
         if not xid or not local_page(view.get_uri(),server.origin):return
         message=result.get_js_value().to_string()
         layout_frames=min(999,layout_frames+1)
@@ -409,9 +445,14 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             # A late old orientation/resize is not authority over the current input shape.
             if not isinstance(raw,dict) or raw.get('placement')!=placement:return
         except (ValueError,TypeError):return
-        parsed=validated_linux_layout(message,placement);a=view.get_allocation()
+        if native_mic is not None:
+            pair=validated_native_mic_layout(message,placement)
+            parsed,mic_candidate=pair if pair is not None else (None,None)
+        else:parsed=validated_linux_layout(message,placement);mic_candidate=None
+        a=view.get_allocation()
         if parsed is None or abs(a.width-parsed[0][0])>1 or abs(a.height-parsed[0][1])>1:
             startup_stage='invalid_layout' if parsed is None else 'allocation_mismatch'
+            if native_mic is not None:mic_area=None;native_mic.hide_slot()
             regions=focus_regions=();layout_ready=False;shape.set(xid);return
         data,focus,box=parsed;orb_box=box
         if desired_center is None:
@@ -436,6 +477,9 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         regions=data[2];focus_regions=tuple(regions[i] for i in focus)
         if revealed:shape.set(xid,regions,view.get_scale_factor())
         layout_ready=True
+        if native_mic is not None:
+            mic_area=mic_candidate
+            native_mic.update_layout(placement,mic_area,revealed)
     def move(manager,result):
         nonlocal drag,desired_center,desired_work
         if not xid or not local_page(view.get_uri(),server.origin):return
@@ -471,7 +515,10 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         mgr.connect('script-message-received::'+handler,callback);mgr.register_script_message_handler(handler)
     mgr.add_style_sheet(Web.UserStyleSheet.new(ANCHOR_STYLE,Web.UserContentInjectedFrames.TOP_FRAME,
         Web.UserStyleLevel.USER,['http://127.0.0.1/*'],None))
-    mgr.add_script(Web.UserScript.new(scoped_script(server.origin),Web.UserContentInjectedFrames.TOP_FRAME,
+    if native_mic is not None:
+        mgr.add_style_sheet(Web.UserStyleSheet.new(NATIVE_MIC_PLACEHOLDER,Web.UserContentInjectedFrames.TOP_FRAME,
+            Web.UserStyleLevel.USER,['http://127.0.0.1/*'],None))
+    mgr.add_script(Web.UserScript.new(scoped_script(server.origin,native_mic=native_mic is not None),Web.UserContentInjectedFrames.TOP_FRAME,
         Web.UserScriptInjectionTime.END,['http://127.0.0.1/*'],None))
     # A mapped transparent utility window must not take the user's keyboard.
     # Mutter/XWayland may also decline implicit focus on a normal click. Use
@@ -509,7 +556,9 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             # Real native-right-click fallback while the mic icon's private
             # activation seam is being integrated. No WebKit/JS context
             # menu request can expose these new authorization callbacks.
-            for title,action in (("开启麦克风","enable"),("暂停麦克风","mute"),("撤销持续交互授权","revoke")):
+            items=(("撤销持续交互授权","revoke"),) if native_mic is not None else (
+                ("开启麦克风","enable"),("暂停麦克风","mute"),("撤销持续交互授权","revoke"))
+            for title,action in items:
                 item=Gtk.MenuItem(label=title)
                 def use_native_scope(*_args,action=action):
                     if not local_page(view.get_uri(),server.origin):return
@@ -558,7 +607,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         view.connect('button-press-event',native_context)
     view.connect('web-process-terminated',lambda *_:fail('桌宠界面进程已退出，请手动重新打开。'))
     window.connect('destroy',lambda *_: Gtk.main_quit() if Gtk.main_level() else None)
-    window.add(view);window.realize();native=window.get_window()
+    window.add(mic_overlay if mic_overlay is not None else view);window.realize();native=window.get_window()
     disp.sync();xid=native.get_xid();shape.set(xid) # initially click-through, even while loading
     window.show_all();view.load_uri(server.origin+'/#'+server.token)
     since=time.monotonic()
@@ -574,7 +623,9 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                 # Initial focus is still disabled; expose only the first
                 # actual centered orb with its own confirmed shaped region.
                 if abs(x+(ol+or_)/2-(l+w/2))<=2 and abs(y+(ot+ob)/2-(t+h/2))<=2:
-                    window.set_opacity(1);shape.set(xid,regions,view.get_scale_factor());revealed=True;return False
+                    window.set_opacity(1);shape.set(xid,regions,view.get_scale_factor());revealed=True
+                    if native_mic is not None:native_mic.update_layout(placement,mic_area,True)
+                    return False
         now=time.monotonic()
         if now-since<12:
             # Bounded local startup probes: never a model, audio, screenshot or
@@ -596,15 +647,17 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         if not above:return fail('窗口管理器未确认置顶，已关闭。'+json.dumps(diagnostic,separators=(',',':')))
         return fail('原生浮球尚未核实居中或有效点击区域，已关闭。'+json.dumps(diagnostic,separators=(',',':')))
     timer=GLib.timeout_add(150,check)
+    mic_timer=GLib.timeout_add(150,native_mic.refresh) if native_mic is not None else None
     signals=[GLib.unix_signal_add(GLib.PRIORITY_DEFAULT,n,lambda:(window.destroy(),False)[1])
              for n in (signal.SIGINT,signal.SIGTERM)]
     try:Gtk.main()
     finally:
-        for source in [timer,*signals]:
+        for source in [timer,*([mic_timer] if mic_timer is not None else []),*signals]:
             if GLib.MainContext.default().find_source_by_id(source):GLib.source_remove(source)
         try:
             if risk_qa is not None:risk_qa.close()
         finally:
+            if native_mic is not None:native_mic.close()
             shape.close();Gtk.StyleContext.remove_provider_for_screen(screen,css)
             window.destroy()
     if failure:raise RuntimeError(failure[0])

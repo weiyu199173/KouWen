@@ -80,6 +80,7 @@ class CompanionHost(Host):
         self._workbench_pending=False
         self._listening_fixture=None
         self._interaction_consent=None
+        self._native_mic_notice_until=0.
         # Only the actual paired launcher knows its official data root.
         # This is four cosmetic values, not a task or permission source.
         self._appearance_data_root=(appearance_data_root if self._canonical_workbench
@@ -115,7 +116,12 @@ class CompanionHost(Host):
         with self.lock:
             c=self._interaction_consent
             if self._closing or c is None or c.store.app is not self.assistant:return False
-        if action=="enable":return c.enable(owner)
+        if action=="enable":
+            ok=c.enable(owner)
+            with self.lock:
+                if owner is c._owner and c is self._interaction_consent:
+                    self._native_mic_notice_until=0. if ok else time.monotonic()+3.
+            return ok
         if action=="mute":return c.mute(owner)
         if action=="revoke":return c.revoke(owner)
         return False
@@ -128,6 +134,20 @@ class CompanionHost(Host):
             if c is None or self._closing:return None
         return {action:(lambda a=action:self.native_interaction_scope_control(c._owner,a))
                 for action in ("enable","mute","revoke")}
+
+    def native_interaction_mic_view(self):
+        # Native actual Capture projection, not saved scope or activation
+        # liveness masquerading as a recording stream. No model/OS prompt.
+        from desktop.native.native_mic_control import project_native_mic
+        from dataclasses import replace
+        with self.lock:
+            c=self._interaction_consent
+            if (self._closing or c is None or c.store.app is not self.assistant
+                    or type(self.dsh) is not OfficialDesktopLink or not self.dsh.listening_native):return None
+            controller=self._listening_fixture
+            failed=time.monotonic()<self._native_mic_notice_until
+        v=project_native_mic(c,controller)
+        return replace(v,notice="本次未确认开启麦克风，请核对当前服务、系统权限和授权。") if failed and v.action=="enable" else v
 
     def bind_activated_listening_fixture(self,owner,*,selected,ready,os_permission,start_capture,admit):
         return self._bind_activated_listening(owner,selected=selected,ready=ready,
@@ -279,6 +299,12 @@ class CompanionHost(Host):
             state["interactionConsent"]=self._interaction_consent.status()
         if native and self._listening_fixture is not None:
             state["listeningFixture"]=self._listening_fixture.view()
+        mic=self.native_interaction_mic_view()
+        if mic is not None:
+            # Renderer gets local evidence for the original slot/animation
+            # only. Its HTTP voice commands remain explicitly disabled.
+            state["nativeMicControl"]=True
+            state["voice"]=mic.voice()
         return state
 
     def command(self,payload):
