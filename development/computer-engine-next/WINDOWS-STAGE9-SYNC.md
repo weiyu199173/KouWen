@@ -52,3 +52,7 @@ environment semantics, no actual profile reads/writes.
 No physical Windows WGC, microphone, live model, foreground application,
 clipboard, or GUI/transparent overlay device acceptance here. No package
 has been published or represented as installable on a user's Windows PC.
+
+## Hosted Windows software result (2026-12-28)
+
+[GitHub Actions 52224275403](https://github.com/weiyu199173/KouWen/actions/runs/52224275403) succeeded in an actual Windows-2025 MSVC runner: targeted shared local SSIP 12/12, full Python 242/242, Windows native Rust 51/51, same-owner speech 4/4 and app-wire 3/3; Windows DLL and owner EXE actually linked. The linked executable passed 3/3 real entry negative software fixtures (no native owner opened), and source integrity was rechecked. First run's POSIX path regression was fixed in PR #3 and reverified on Windows. The exact successful workflow is preserved in main via PR #5. This supersedes the earlier cross-check-only limitation for actual hosted MSVC compile/link and software tests, not for real physical devices, actual DSH Windows pairing, signing, packaging or complete application acceptance.
