@@ -70,6 +70,10 @@ class ComputerSession(TargetedStopMixin,Session):
         from .session_seed import SessionSeed
         if type(seed) is not SessionSeed:raise ValueError("trusted C seed required")
         seed.install(brain,self,native_task_id)
+    async def _schedule_claimed_c(self,result,claim,**trusted_owner_callbacks):
+        """Private same-owner C claim mapping -> original Session.plan only."""
+        from .c_scheduler import schedule_claimed_c
+        return await schedule_claimed_c(self,result,claim,**trusted_owner_callbacks)
     def brain(self,provider=None,decider=None,planning=False,model=None):
         instance=super().brain(provider,decider,planning=planning,model=model)
         if planning and model is None:

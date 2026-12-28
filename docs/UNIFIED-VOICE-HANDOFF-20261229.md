@@ -413,3 +413,35 @@ listening wire 组合 Python 13/13；原扩展桌面组合含新增 native gate
 provider 到本机接收器；未启动真实 AppImage、麦克风或外部 API。
 测试真实生产 gate 分支不等于真实模型配置已接通。下一步原 Host
 first-owner IPC/实际既有 provider 与 typed owner 接线，最终原 mic icon。
+
+## 第十四窄片：原 C scheduler 与实际 first IPC 转移门
+
+现有 `ComputerSession._schedule_claimed_c` 将可信已完成 C claim 原子映射同一
+native task ID，调用原 `FirstDecisionResult.adopt_c` 的一次原 Brain 工厂、
+`SessionSeed` 和原 `Session.plan` job，不再走 `Session.start` 或 instant.match。
+A/D 不分配 native task/Brain。已结束且独立核验/释放的任务允许同 TaskID
+continue/revise 映射同原 native id、新 final 与对应 revision，保真实 history title；
+活跃旧 C 任务暂时明确 blocked_active，保留新用户 final 给 Host 后续安全交接，
+不能将该状态冒充续接、再发过期提议或停止其他任务。未知 prior outcome 禁复用。
+
+将 `FirstOwnerIPC._accept` 与原 scheduler 接为 async，claiming 状态在等待前
+一次性置位，防重复 accept。新增本地 `CExecutionBarrier`：可信 C 调度建立
+原 Session.plan job，但必须 actual OwnerReservation.finish(transferred) 成功
+才能放行；失败/撤销只退休相应原 native ref 和 lease，零 input。
+真正的 Host callback 仍应核 task admission/本次 provider transfer，不能以
+fixture bool、renderer 或外部输入代替。新增集成软件测试从真实 existing
+ComputerSession.receive、strict MockTransport 一次 C 首模型、IPC claim、
+原 scheduler、原 Brain/gate/WireSink 到 synthetic native ACK+实际 ring：
+成功 1 次首模型/1 次实际软件 input，失败 transfer 时 0 input，不重试。
+
+IPC replay 由可信 Host 单调 request_seq、原 deadline 有效期内 ID ledger
+和 Host immutable reservation 共同约束；不再固定 lifetime 4096 次。原 C
+seed ledger 也按有效 deadline 清理，不驱逐有效未过期证明，旧 request 不能续命。
+已有的 deterministic/system 权限和输入 lease、独立读回及 Stop 不降。
+真实 Host 任务 context/revision、active C 新语段安全排队、原 native typed
+IPC 与官方实际 keyless provider 仍要接通。
+
+公开 pinned clean prepared engine 的 `*regression.py` 此次 **98/98**
+（实际原输入 acting lock、原 provider MockTransport、无外部真实调用）。
+包括新增 C 调度、transfer barrier 成败、异步 accept 重入/撤销、长 generation
+防重/超期 4200+ 请求容量反例。软件效果≠真实物理输入/真服务，正式阶段不变。

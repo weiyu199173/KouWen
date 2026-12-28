@@ -9,6 +9,7 @@ provider reservation rejects; this module cannot create one.
 from __future__ import annotations
 
 import asyncio
+import inspect
 from dataclasses import asdict, dataclass, field
 from hashlib import sha256
 import json
@@ -22,7 +23,6 @@ from .unified_route import Authority, Binding
 
 EVENT = "kouwen.first.v1"
 MAX_ACTIVE = 8
-MAX_SPENT = 4096
 MAX_TTL_NS = 60_000_000_000
 FIELDS = ("profile_ref","task_id","revision","utterance_id","utterance_revision",
           "source_epoch","authority_epoch","owner_generation","request_id","provider_name",
@@ -58,8 +58,9 @@ def strict_pairs(pairs):
 
 
 def valid_header(value):
-    if (not exact(value,{"v","op",*FIELDS,"text_hash","context_hash","context_allowed","want_frame","clock_ref"})
+    if (not exact(value,{"v","op",*FIELDS,"text_hash","context_hash","context_allowed","want_frame","clock_ref","request_seq"})
             or type(value["v"]) is not int or value["v"]!=1 or value["op"]!="reserve"
+            or type(value["request_seq"]) is not int or not 1<=value["request_seq"]<2**63
             or type(value["request_id"]) is not str
             or not re.fullmatch("[0-9a-f]{24,64}",value["request_id"])
             or not hex64(value["text_hash"]) or not hex64(value["context_hash"])
@@ -74,13 +75,13 @@ def valid_header(value):
         return False
 
 
-def reserve_message(binding: Binding, context="", *, clock_ref, context_allowed=False, want_frame=False):
+def reserve_message(binding: Binding, context="", *, request_seq, clock_ref, context_allowed=False, want_frame=False):
     """Host sends only identity and digests at reserve. Frame stays owner-side."""
     if type(binding) is not Binding:
         raise ValueError("exact Host binding required")
     r={"v":1,"op":"reserve",**{k:getattr(binding,k) for k in FIELDS},
        "text_hash":text_hash(binding.final_text),"context_hash":text_hash(context,CONTEXT_BYTES),
-       "context_allowed":context_allowed,"want_frame":want_frame,"clock_ref":clock_ref}
+       "context_allowed":context_allowed,"want_frame":want_frame,"clock_ref":clock_ref,"request_seq":request_seq}
     if not valid_header(r):
         raise ValueError("invalid first reserve")
     return r
@@ -182,14 +183,16 @@ class _Entry:
     receipt: dict | None = None
     state: str = "reserved"
     consumed: bool = False
+    execution_barrier: object = None
 
 
 class FirstOwnerIPC:
     """Serialized original owner event lane. emit queues existing IPC events.
 
-    prepare(header) is the trusted *existing* official/provider lease
+    prepare(header) verifies the immutable Host request_id/sequence/deadline
+    reservation (never renew an old ID); it is the trusted *existing* official/provider lease
     reservation, not a new model or credential lookup. It may return None.
-    accept_c(result,claim) installs the original SessionSeed on the sole
+    accept_c(result,claim,execution_barrier) installs the original SessionSeed on the sole
     native Brain through the original task lifecycle; it may not run the
     model again. A/D claims leave DSH Session creation to the original Host.
     """
@@ -203,7 +206,8 @@ class FirstOwnerIPC:
         self._now,self._channel,self._prepare=now_ns,channel_current,prepare
         self._emit,self._accept_c=emit,accept_c
         self._active={}
-        self._seen=set()
+        self._seen={}
+        self._highwater=0  # trusted Host sequence for this owner generation
         self._closed=False
 
     def _live(self,e):
@@ -229,10 +233,17 @@ class FirstOwnerIPC:
         if transfer:
             try:transferred=e.reservation.finish("transferred") is True
             except Exception:pass
+        if transferred:
+            # The old provider owner has really transferred its reservation.
+            # Only now may the original scheduled Brain begin its first input.
+            transferred=e.execution_barrier is not None and e.execution_barrier.release()
         if not transferred:
             e.stop.set()
             if e.result is not None and e.result.lease is not None:e.result.lease.cancel()
             if e.attempt is not None and e.attempt._lease is not None:e.attempt._lease.cancel()
+            if e.execution_barrier is not None:
+                try:e.execution_barrier.cancel()
+                except Exception:pass
             if not transfer:
                 try:e.reservation.finish("retired")
                 except Exception:pass
@@ -270,7 +281,7 @@ class FirstOwnerIPC:
         if op=="request" and exact(value,BASE|{"text","context"}):
             return self._request(e,value)
         if op=="accept" and exact(value,BASE|{"receipt_hash"}):
-            return self._accept(e,value)
+            return await self._accept(e,value)
         return None
 
     def _reserve(self,h):
@@ -280,9 +291,18 @@ class FirstOwnerIPC:
         now=self._now()
         if (self._closed or self._channel() is not True or h["owner_generation"]!=self.generation
                 or h["clock_ref"]!=self.clock_ref or type(now) is not int or not 0<h["deadline_ns"]-now<=MAX_TTL_NS
-                or rid in self._seen or len(self._seen)>=MAX_SPENT or len(self._active)>=MAX_ACTIVE):
+                or h["request_seq"]<=self._highwater):
             return None
-        self._seen.add(rid)
+        # Do not evict a still-current ID. An older sequence remains
+        # rejected after expiry; the trusted Host also rejects repackaging
+        # an old ID with a fresh sequence or deadline.
+        for old in list(self._seen):
+            if self._seen[old]<=now and old not in self._active:self._seen.pop(old)
+        if rid in self._seen or rid in self._active:return None
+        self._highwater=h["request_seq"]
+        self._seen[rid]=h["deadline_ns"]
+        if len(self._active)>=MAX_ACTIVE:
+            return {"v":1,"op":"unavailable","request_id":rid,"header_hash":digest(h)}
         p=None
         try:
             p=self._prepare(dict(h))
@@ -386,9 +406,12 @@ class FirstOwnerIPC:
         finally:
             if not keep:self._retire(e)
 
-    def _accept(self,e,m):
+    async def _accept(self,e,m):
         if e.state!="await_claim" or e.receipt is None or m["receipt_hash"]!=digest(e.receipt):
             return None
+        # Atomically spend claim before any trusted async scheduler callback.
+        # A concurrent cancel/revoke can still retire it, never re-accept it.
+        e.state="claiming"
         try:
             r=e.result
             a=e.reservation.authority(e.binding)
@@ -399,7 +422,12 @@ class FirstOwnerIPC:
             claim=r.turn.claim(a,now_ns=self._now(),frame_current=check)
             if claim is None or not self._live(e):return None
             if claim.decision.route=="C":
-                if self._accept_c(r,claim) is not True or not self._live(e):return None
+                from .c_scheduler import CExecutionBarrier
+                barrier=e.execution_barrier=CExecutionBarrier()
+                accepted=self._accept_c(r,claim,barrier)
+                if inspect.isawaitable(accepted):accepted=await accepted
+                if accepted is not True or not self._live(e) or not barrier.pending or not barrier.bound:
+                    return None
                 if self._retire(e,transfer=True) is not True:return None
             return self._reply(e,"claimed",route=claim.decision.route,local_only=True,
                                dsh_session_ref=claim.dsh_session_ref)

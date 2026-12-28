@@ -135,6 +135,11 @@ EDITS = [
     "freefall/brain/loop.py",
     "        if getattr(self.executor, \"gio_receipt\", None) is not None and not has_visual_decider(self):\n            return None\n        if not await fresh_gio_frame(self):\n            return None\n        if self._frames_held_now():",
     "        if getattr(self.executor, \"gio_receipt\", None) is not None and not has_visual_decider(self):\n            return None\n        if prepared is not None and (not has_visual_decider(self) or getattr(self.decider,\"text_only\",False)):\n            return None  # no text-only/local pseudo visual completion\n        if not await fresh_gio_frame(self):\n            return None\n        if self._frames_held_now():"
+  ],
+  [
+    "freefall/server/session.py",
+    "                    if routine is None:\n                        result = await b.run(t.title)\n                    else:\n                        result = await routines.replay(b, routine)",
+    "                    if routine is None:\n                        seed = getattr(b, \"_kouwen_session_seed\", None)\n                        request = t.title if seed is None else seed.plan_request(self,t)\n                        result = await b.run(request)\n                    else:\n                        result = await routines.replay(b, routine)"
   ]
 ]
 def patch_tree(root,once):

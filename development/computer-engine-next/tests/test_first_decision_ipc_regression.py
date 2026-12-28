@@ -71,11 +71,12 @@ class FirstIPCTests(unittest.IsolatedAsyncioTestCase):
                FrameMapping("display",1,640,360,320,180,(0,0,640,360)),sha256(jpg).hexdigest())
         self.box=FrameMailbox(self.ident.epoch)
         self.assertTrue(self.box.publish(self.ident,received_ns=self.now,now_clock_ref=self.clock))
-        self.providers={};self.grants={};self.responses={};self.streams={};self.frames={}
+        self.providers={};self.grants={};self.responses={};self.streams={};self.frames={};self.host_headers={}
         self.finish=[];self.out=[];self.requests=[];self.c_brains=[]
         self.channel=True
         self.provider_available=True
         self.transfer_ok=True
+        self.c_barriers=[]
         self.counter=0
         self.ipc=FirstOwnerIPC(session=self.s,generation=self.generation,clock_ref=self.clock,
               now_ns=lambda:self.now,channel_current=lambda:self.channel and self.s.owner,
@@ -110,6 +111,7 @@ class FirstIPCTests(unittest.IsolatedAsyncioTestCase):
     def prepare(self,h):
         if not self.provider_available:return None
         rid=h["request_id"]
+        if self.host_headers.get(rid)!=h:return None
         p=self.providers[rid];g=self.grants[rid]
         if not g["active"]:return None
         identity=self.ident if h["want_frame"] and g["image"] else None
@@ -135,7 +137,7 @@ class FirstIPCTests(unittest.IsolatedAsyncioTestCase):
             return self.transfer_ok if reason=="transferred" else True
         return OwnerReservation(p,self.s,identity,512,True,current,self.authority,make,finish)
 
-    def accept_c(self,result,claim):
+    async def accept_c(self,result,claim,barrier):
         b=claim.decision.binding
         # Synthetic trusted original Host task mapping now, not at reserve.
         native=self.s.tasks.add(b.final_text,activate=True)
@@ -143,7 +145,11 @@ class FirstIPCTests(unittest.IsolatedAsyncioTestCase):
         brain=result.adopt_c(claim,owner_current=lambda r,c,brain:
               self.grants[b.request_id]["active"] and self.s.current==native.id,
               install_seed=lambda brain,c,l: self.c_brains.append((brain,c,l)) is None)
-        return brain is not None
+        if brain is None:return False
+        self.c_barriers.append(barrier)
+        # This protocol fixture never posts input. Still bind the same
+        # barrier contract required by the actual gated scheduler.
+        return barrier.bind(lambda:result.lease.cancel())
 
     def setup_request(self,body,*,image=True,input=False,relation="new",dsh_ref=None,stall=False,terminal=True):
         self.counter+=1;rid=format(self.counter,"032x")
@@ -156,7 +162,8 @@ class FirstIPCTests(unittest.IsolatedAsyncioTestCase):
         self.responses[text]=([event(body),event(reason="stop"),DONE] if terminal else [event(body),DONE],stall)
         b=Binding("profile","task-"+rid,1,"utt-"+rid,1,2,7,self.generation,rid,provider.name,
                   self.now+10_000_000_000,text,dsh_session_ref=dsh_ref)
-        h=reserve_message(b,"fixture context",clock_ref=self.clock,context_allowed=True,want_frame=image)
+        h=reserve_message(b,"fixture context",request_seq=self.counter,clock_ref=self.clock,context_allowed=True,want_frame=image)
+        self.host_headers[rid]=dict(h)
         return b,h
 
     async def send(self,data):
@@ -225,6 +232,26 @@ class FirstIPCTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(lease.original_for_owner(),self.frame)
         self.assertEqual(self.finish,[(b.request_id,"transferred")])
         self.assertEqual(len(self.requests),1)
+
+    async def test_async_C_accept_duplicate_or_cancel_before_transfer(self):
+        b,h=self.setup_request(C,input=True);a,r=await self.submit(b,h)
+        entered,release=asyncio.Event(),asyncio.Event()
+        original=self.ipc._accept_c
+        async def held(result,claim,barrier):
+            self.assertTrue(await original(result,claim,barrier))
+            entered.set();await release.wait()
+            return True
+        self.ipc._accept_c=held
+        m=accept_message(h,a,r)
+        first=asyncio.create_task(self.send(m))
+        await asyncio.wait_for(entered.wait(),1)
+        try:
+            self.assertIsNone(await self.send(m))
+            self.assertEqual((await self.send(cancel_message(h,a)))["op"],"retired")
+        finally:release.set()
+        self.assertIsNone(await first)
+        self.assertFalse(await self.c_barriers[0].wait())
+        self.assertNotIn((b.request_id,"transferred"),self.finish)
 
     async def test_C_without_current_authority_or_frame_never_claimed(self):
         for img,inp in ((False,True),(True,False)):
@@ -315,6 +342,7 @@ class FirstIPCTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.send(cancel_message(h,ack)))["op"],"retired")
         b,h=self.setup_request(A)
         h["deadline_ns"]=self.now+5_000_000
+        self.host_headers[b.request_id]=dict(h)
         ack=await self.send(h)
         self.assertEqual(ack["op"],"reserved")
         await asyncio.sleep(.02)
@@ -328,9 +356,41 @@ class FirstIPCTests(unittest.IsolatedAsyncioTestCase):
         m=accept_message(h,a,r)
         self.assertIsNone(await self.send(m))
         self.assertEqual(len(self.c_brains),1)  # fixture installed seed, never ran it
+        self.assertEqual(len(self.c_barriers),1)
+        self.assertFalse(await self.c_barriers[0].wait())
         self.assertIsNone(self.frames[b.request_id].original_for_owner())
         self.assertEqual(self.finish,[(b.request_id,"transferred")])
         self.assertIsNone(await self.send(m))
         self.assertEqual(len(self.requests),1)
+
+    async def test_long_generation_sequence_and_expired_replay(self):
+        # A short TTL ledger, not a lifetime request quota. Denied/missing
+        # reservations still burn their sequence and never hit a model.
+        self.provider_available=False
+        first,h=self.setup_request(A)
+        self.assertEqual((await self.send(h))["op"],"unavailable")
+        for _ in range(4200):
+            self.now+=11_000_000_000
+            self.counter+=1
+            rid=format(self.counter,"032x")
+            b=replace(first,request_id=rid,deadline_ns=self.now+10_000_000_000)
+            next_h=reserve_message(b,"fixture context",request_seq=self.counter,
+                             clock_ref=self.clock,context_allowed=True,want_frame=False)
+            self.assertEqual((await self.send(next_h))["op"],"unavailable")
+        self.assertLessEqual(len(self.ipc._seen),1)
+        self.assertIsNone(await self.send(dict(h,deadline_ns=self.now+10_000_000_000)))
+        # Even if an ID is resubmitted at a new seq and deadline after TTL,
+        # original immutable owner Host reservation rejects that renewal.
+        self.provider_available=True
+        self.counter+=1
+        renewal=dict(h,request_seq=self.counter,deadline_ns=self.now+10_000_000_000)
+        self.assertEqual((await self.send(renewal))["op"],"unavailable")
+        # Legitimate new request in the same long-lived generation works.
+        b,new_h=self.setup_request(A,image=False)
+        self.assertEqual((await self.send(new_h))["op"],"reserved")
+        self.assertEqual(self.requests,[])
+        # Fresh sequence but same still-valid ID cannot be used before expiry.
+        self.counter+=1
+        self.assertIsNone(await self.send(dict(new_h,request_seq=self.counter)))
 
 if __name__=="__main__":unittest.main()

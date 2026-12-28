@@ -19,6 +19,39 @@ def finite(t):
     except OverflowError:
         return False
 
+def admissible_seed_request(owner,binding,lease,*,commit=False):
+    """Local one-use window; prune ONLY truly expired same-clock entries.
+
+    Global Host reserve_once still owns unique request IDs: no evicting a
+    still-actionable request and never comparing incompatible clock domains.
+    Bound live entries supplement the Host ledger, not a lifetime task cap.
+    """
+    try:
+        now=lease._now()  # existing trusted owner/lease monotonic clock
+        ident=binding.frame_identity
+        if (lease.binding!=binding or ident is None or lease._clock!=ident.clock_ref
+                or type(now) is not int or not 0<=now<binding.deadline_ns
+                or lease.original_for_owner() is None):
+            return False
+        clock=ident.clock_ref
+        clock_old=getattr(owner,"_kouwen_seed_clock_ref",None)
+        if clock_old is not None and clock_old!=clock:return False
+        last=getattr(owner,"_kouwen_seed_last_now",None)
+        if last is not None and (type(last) is not int or now<last):return False
+        owner._kouwen_seed_last_now=now
+        requests=getattr(owner,"_kouwen_seed_requests",None)
+        if requests is None:
+            requests=owner._kouwen_seed_requests={}
+            owner._kouwen_seed_clock_ref=clock
+        if type(requests) is not dict:return False  # no hot-reset of old ledger
+        for req,deadline in tuple(requests.items()):
+            if type(deadline) is not int:return False
+            if deadline<=now:requests.pop(req)
+        if binding.request_id in requests or len(requests)>=4096:return False
+        if commit:requests[binding.request_id]=binding.deadline_ns
+        return True
+    except Exception:return False
+
 class SessionSeed:
     """Trusted owner-only object, not a JSON payload or permission grant.
 
@@ -74,6 +107,9 @@ class SessionSeed:
 
     def install(self, brain, owner, native_id):
         from freefall.server.dispatch import SessionBrain, WireSink, WireGate
+        from .c_scheduler import NativeCTaskRef
+        reservation=getattr(owner,"_kouwen_c_reservation",None)
+        mapped=type(reservation) is NativeCTaskRef and reservation.matches(self.binding,native_id)
         if (self._brain is not None or self._cancelled.is_set()
                 or not isinstance(brain,SessionBrain) or not isinstance(brain.executor,WireSink)
                 or not isinstance(brain.gate,WireGate) or brain.executor.s is not owner
@@ -86,19 +122,29 @@ class SessionSeed:
                 or brain.space!=self.space or brain.provider is not self.provider
                 or brain.provider.name!=self.binding.provider_name
                 or owner.tasks.get(native_id) is None
-                or owner.tasks.get(native_id).title!=self.binding.final_text
+                or (owner.tasks.get(native_id).title!=self.binding.final_text and not mapped)
                 or getattr(brain,"_kouwen_session_seed",None) is not None):
             raise ValueError("existing authentic native owner/Brain/task/gate required")
-        requests=getattr(owner,"_kouwen_seed_requests",None)
-        if requests is None:requests=owner._kouwen_seed_requests=set()
-        if self.binding.request_id in requests or len(requests)>=4096:
-            raise ValueError("prepared first request already retired or ledger full")
-        requests.add(self.binding.request_id)
+        if not admissible_seed_request(owner,self.binding,self.lease,commit=True):
+            raise ValueError("prepared request expired, replayed, or active owner ledger full")
         if self.task_current(self.binding,owner,native_id) is not True:
             raise ValueError("owner task authority unavailable")
         self._brain,self._owner,self._native_id=brain,owner,native_id
         brain._kouwen_session_seed=self
         brain.gate._kouwen_scope_admit=self.gate_scope
+
+    def plan_request(self, owner, task):
+        """Only the original Session.plan may use the verified Host final.
+
+        The native title is retained/redacted history; it is never reinterpreted
+        as a new followup instruction or authority.
+        """
+        if (owner is not self._owner or task.id!=self._native_id
+                or owner.planning is not self._brain or owner.current!=task.id
+                or self._cancelled.is_set() or owner.stopping or owner.closing
+                or self.task_current(self.binding,owner,task.id) is not True):
+            raise ValueError("prepared native task mapping retired")
+        return self.binding.final_text
 
     def _task_current(self):
         b,s,n=self._brain,self._owner,self._native_id
