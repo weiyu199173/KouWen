@@ -193,3 +193,29 @@ Python 52 项，48 通过、4 环境/样本跳过。其中 3 项实际 Capture+�
 
 下一项：原 app-private 用户档案的持久范围授权和真正 native 主动开启的接入，
 并验证官方真实配对服务和同一 Host 的首决策。尚非生产持续监听可用。
+
+## 第七窄片：审查复用候选帧、完整首决策和读回证据（隔离软件）
+
+从原两条候选分支按文件保留 `frame_contract` 与 `unified_route`，
+在独立 candidate 明确更新 FrameLease、VerifiedReadback、PreparedFirst、
+ComputerSequence 和 FirstDecisionAttempt；未整分支合并旧文档。
+旧候选把最新 heartbeat 误当原图失效、核验完成时刻作为新捕获 barrier，
+且整体 Binding 相等会阻断同 Task/Revision 的后续新语段。现在保留
+原 FrameRing 中实际 bytes/映射/证据和可信 owner current check，验证
+实际 post-input ACK 与 verifier 真正所用图，同一有效读回帧直接用于下一观察，
+新语段只在同 Task/Revision/authority/project 等绑定通过时继续。
+模型图像许可与输入许可区分；无输入许可时 A/D 可合法带图，C 最后仍需输入许可。
+取消额外重复首 planner、risk score 的候选仍不得作为正式安全门替代。
+
+FirstDecisionAttempt 在原已有 reserved provider、现有 SessionBrain 原 space 和
+原 LineParser grammar 上完成有界一次模型流。DecisionTurn 对当前同一
+StreamTiming 强制完整 body/terminal proof，不接受只有旧 terminal flag 的事件；
+A 正文可暂时流式展示，未知终态撤回/标识；C/D 未完整不派发。
+这是 isolated owner 接缝；空闲无 Brain 的原 Session 入口、实际官方 provider
+reservation IPC 与真实原 Brain first-seed 仍在开发，不在生产为 A/D 建 Brain。
+
+复测见 candidate/README.md：使用 clean pinned Freefall 9c899c04、
+当前分支 prepare_engine 的独立树、真实原 FrameRing/LineParser/Brain
+与 DryRunBackend、MockTransport（外网函数不允许）；66/66 通过，
+其中规范坐标 500,500 在 320×180 通过原 parser 映射为 160,90。
+未调用真实模型/设备，未验证实际 OS 输入租约，不宣称第三批完成。
