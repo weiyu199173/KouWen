@@ -383,7 +383,7 @@ class NativeInteractionConsent:
         self._current_ready_scope=current_ready_scope
         self._current_preflight_scope=current_preflight_scope
         self._revoke_owner,self._owner_released=revoke_owner,owner_released
-        self._owner_authority=None;self._owner_retirement=None
+        self._owner_authority=None;self._owner_retirement=None;self._owner_release_unknown=None
         self._lock=threading.RLock();self._active=None;self._busy=None;self._generation=0
         self._serial=0;self._closed=False;self._durable_unknown=False
 
@@ -453,6 +453,15 @@ class NativeInteractionConsent:
         if retire is not None:self._yes(self._retire,retire)
         return notified
 
+    def note_owner_release_unknown(self,a):
+        # Actual process reaped does not prove input release. A live
+        # controller blocks a new owner and displays this distinct state.
+        # This is NOT a user revocation or a new persistent consent marker.
+        with self._lock:
+            if a is not self._owner_retirement and not (a is self._active and a.preparing):return False
+            self._owner_release_unknown=a
+            return True
+
     def _owner_release_confirmed(self):
         with self._lock:a=self._owner_retirement
         if a is None:return True
@@ -461,6 +470,7 @@ class NativeInteractionConsent:
             if self._owner_retirement is not a:return self._owner_retirement is None
             if self._owner_authority is not a:return False
             self._owner_authority=self._owner_retirement=None
+            if self._owner_release_unknown is a:self._owner_release_unknown=None
             return True
 
     def current(self,a):
@@ -481,12 +491,15 @@ class NativeInteractionConsent:
                     or expected_serial is not None and expected_serial!=self._serial
                     or self._durable_unknown or self._active is not None and self._active.local_current()):return False
             old=self._active;serial=self._serial;busy=self._busy=object()
-        a=None;success=False
+        a=None;success=False;promoted_owner=False;started=False
         try:
             with self._lock:previous_owner=self._owner_authority
             if previous_owner is not None:self.owner_scope_current(previous_owner)
             if not self._owner_release_confirmed():return False
             if old is not None and not self._yes(self._released,old):return False
+            with self._lock:
+                if self._owner_release_unknown is old:self._owner_release_unknown=None
+                if self._owner_release_unknown is not None:return False
             scope=self._scope()
             if scope is None or not self._yes(self._preflight,scope):return False
             expected=self.store.observe()
@@ -530,10 +543,13 @@ class NativeInteractionConsent:
                     # its *durable* scope and revision are still unchanged.
                     if self._revoke_owner is not None:
                         if self._owner_retirement is not None:return False
-                        if self._owner_authority is None:self._owner_authority=a
+                        if self._owner_authority is None:
+                            self._owner_authority=a;promoted_owner=True
                         elif (self._owner_authority.scope!=a.scope or self._owner_authority.revision!=a.revision):return False
                     a.preparing=False
-            if not a.authority_current() or not self._yes(self._start,a):return False
+            if not a.authority_current():return False
+            started=self._yes(self._start,a)
+            if not started:return False
             success=a.local_current()
             return success
         except (ValueError,OSError,sqlite3.Error):return False
@@ -541,7 +557,13 @@ class NativeInteractionConsent:
             # A failed/withdrawn preparation owns cleanup until the
             # real release callback confirms it. Never leave an active
             # generation behind on a rejected OS/ready check or exception.
-            if a is not None and not success:self.mute(owner)
+            if a is not None and not success:
+                # No actual Capture start on the first new owner: stop its
+                # newly opened screen/inputs, but retain durable consent.
+                # A mic reopen on an already accepted C/D owner is different.
+                # A successful Capture followed by mute is also just mute.
+                if promoted_owner and not started:self._request_owner_retirement("activation_failed",expected=a)
+                self.mute(owner)
             with self._lock:
                 if self._busy is busy:self._busy=None
 
@@ -606,7 +628,8 @@ class NativeInteractionConsent:
             status=dict(authorized=bool(authorized and not self._durable_unknown),
                         activationLive=bool(a is not None and a.local_current() and not self._closed),
                         generation=0 if a is None else a.generation,
-                        persistenceUnknown=self._durable_unknown)
+                        persistenceUnknown=self._durable_unknown,
+                        ownerReleaseUnknown=self._owner_release_unknown is not None)
         if lost_owner:self._request_owner_retirement("scope_changed")
         if retire is not None:self._yes(self._retire,retire)
         return status

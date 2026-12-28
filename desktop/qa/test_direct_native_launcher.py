@@ -45,10 +45,14 @@ class Process:
         self.reader,self.writer,self.owner=reader,writer,owner
         self.brain=SimpleNamespace(returncode=None)
         self.client=SimpleNamespace(process=SimpleNamespace(returncode=None));self.stopped=False
+        self.exit_code=0;self.fail_closes=0;self.close_attempts=0
     async def close(self):
-        await self.owner.close();self.brain.returncode=0;self.client.process.returncode=0
-        self.stopped=True;return 0
-    async def wait_exit(self):return 0 if self.stopped else None
+        self.close_attempts+=1
+        if self.fail_closes:
+            self.fail_closes-=1;raise RuntimeError("synthetic transient native close failure")
+        await self.owner.close();self.brain.returncode=0;self.client.process.returncode=self.exit_code
+        self.stopped=True;return self.exit_code
+    async def wait_exit(self):return self.exit_code if self.stopped else None
 
 class InstalledLaunch(unittest.TestCase):
     screen="selected-display";input="selected-display";display=None;signature=None;label=None
@@ -60,7 +64,9 @@ class InstalledLaunch(unittest.TestCase):
         self.fail("fixture condition not reached")
     def setUp(self):
         t=Path(self.enterContext(tempfile.TemporaryDirectory()));pair=t/"pair";pair.mkdir(mode=0o700)
-        self.h=CompanionHost(Assistant(t/"profile.sqlite3"),dsh=OfficialDesktopLink(pair,"a"*64,object(),listening_native=True),dsh_text_only=True)
+        self.official_exited=[False]
+        official=SimpleNamespace(poll=lambda:1 if self.official_exited[0] else None)
+        self.h=CompanionHost(Assistant(t/"profile.sqlite3"),dsh=OfficialDesktopLink(pair,"a"*64,official,listening_native=True),dsh_text_only=True)
         p=t/"verified-python";p.write_bytes(b"synthetic installed interpreter");n=t/"verified-owner";n.write_bytes(b"synthetic installed owner")
         engine=t/"engine";engine.mkdir(mode=0o700)
         self.config=InstalledDirectSelection(p,hashlib.sha256(p.read_bytes()).hexdigest(),n,hashlib.sha256(n.read_bytes()).hexdigest(),
@@ -77,7 +83,7 @@ class InstalledLaunch(unittest.TestCase):
         async def launch(**kw):
             self.assertTrue(kw["direct_activation_current"]())
             self.assertEqual(kw["provider_env"],{KEY_SLOT:"synthetic-no-real-key"})
-            self.assertEqual(len(self.reviews),len(self.launches)+1)
+            self.assertGreaterEqual(len(self.reviews),1)  # same durable scope may recover/relaunch
             reader=asyncio.StreamReader();writer=Writer(reader);pipe=NativePipeOwner(reader,writer)
             await pipe.start(brain_url="ws://127.0.0.1:8765/v1/session",mode=kw["mode"],drive_selected=kw["drive_selected"],
                 direct_review=kw["direct_review"],display=kw.get("display"))
@@ -107,6 +113,81 @@ class InstalledLaunch(unittest.TestCase):
         self.assertTrue(self.consent.enable(self.binding.owner))
         self.assertEqual(len(self.launches),2);self.assertEqual(len(self.reviews),2)
         self.assertIsNot(self.h._native_first_application,app)
+    def test_first_capture_failure_reaps_new_owner_keeps_same_durable_review(self):
+        self.consent._start.return_value=False
+        self.assertFalse(self.consent.enable(self.binding.owner))
+        self.assertEqual(len(self.launches),1)
+        self.eventually(lambda:self.launches[0].stopped and self.factory.state is None)
+        self.assertTrue(self.consent.status()["authorized"])
+        self.consent._start.return_value=True
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        self.assertEqual(len(self.launches),2);self.assertEqual(len(self.reviews),1)
+
+    def test_reopen_capture_failure_does_not_close_existing_exact_owner(self):
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        app=self.h._native_first_application
+        self.assertTrue(self.consent.mute(self.binding.owner))
+        self.consent._start.return_value=False
+        self.assertFalse(self.consent.enable(self.binding.owner))
+        self.assertFalse(self.launches[0].stopped)
+        self.assertIs(self.h._native_first_application,app)
+        self.consent._start.return_value=True
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        self.assertEqual(len(self.launches),1);self.assertEqual(len(self.reviews),1)
+
+    def test_attach_failure_retires_actual_application_and_its_owned_process(self):
+        failed=[]
+        with patch.object(self.h,"attach_prepared_native_first_application",
+                          side_effect=lambda owner,a,app:failed.append(app) or False):
+            self.assertFalse(self.consent.enable(self.binding.owner))
+        self.assertEqual(len(failed),1);self.assertTrue(failed[0]._closing)
+        self.eventually(lambda:self.launches[0].stopped and self.factory.state is None)
+        self.assertIsNone(self.h._native_first_application)
+        self.assertTrue(self.consent.status()["authorized"])
+        self.assertTrue(self.consent.enable(self.binding.owner));self.assertEqual(len(self.reviews),1)
+
+    def test_unexpected_native_eof_reaped_without_input_proof_and_preserved_d(self):
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        app=self.h._native_first_application;p=self.launches[0];p.exit_code=7
+        with patch.object(app.dsh,"retire_native_owned",wraps=app.dsh.retire_native_owned) as retired:
+            self.factory.loop.call_soon_threadsafe(p.reader.feed_eof)
+            self.eventually(lambda:p.stopped)
+            if self.input=="selected-display":
+                self.eventually(lambda:self.consent.status()["ownerReleaseUnknown"])
+                self.assertTrue(self.factory.state.reaped)
+                self.assertFalse(self.factory.state.released)
+                self.assertTrue(self.consent.status()["authorized"])
+                self.assertFalse(self.consent.enable(self.binding.owner))
+                v=self.h.native_interaction_mic_view()
+                self.assertEqual(v.stage,"release_unknown");self.assertIsNone(v.action)
+            else:
+                self.eventually(lambda:self.factory.state is None)
+                self.assertTrue(self.consent.enable(self.binding.owner))
+                self.assertEqual(len(self.reviews),1)
+            retired.assert_not_called()
+
+    def test_transient_close_error_keeps_old_handle_and_retries_exact_revoke(self):
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        p=self.launches[0];p.fail_closes=100
+        self.assertTrue(self.consent.revoke(self.binding.owner))
+        self.eventually(lambda:p.close_attempts>=1)
+        self.assertFalse(p.stopped);self.assertFalse(self.consent.enable(self.binding.owner))
+        p.fail_closes=0
+        self.assertTrue(self.consent.revoke(self.binding.owner))
+        self.eventually(lambda:p.stopped and self.factory.state is None)
+        self.assertTrue(self.consent.enable(self.binding.owner));self.assertEqual(len(self.launches),2)
+
+    def test_dead_original_official_pair_does_not_reuse_signed_cached_recipient(self):
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        app=self.h._native_first_application
+        with patch.object(app.dsh,"retire_native_owned",wraps=app.dsh.retire_native_owned) as retired:
+            self.official_exited[0]=True
+            self.eventually(lambda:self.factory.state is None)
+            self.assertIsNone(self.factory.selected())
+            self.assertFalse(self.consent.enable(self.binding.owner))
+            self.assertTrue(self.consent.store.observe().row.approved)
+            retired.assert_not_called()
+
     def test_stale_d_metadata_does_not_revoke_reviewed_a_c_scope(self):
         before=self.factory.selected()
         self.assertTrue(self.consent.enable(self.binding.owner))

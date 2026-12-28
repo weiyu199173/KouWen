@@ -71,6 +71,10 @@ class _Owned:
     launching:bool=True
     retiring:bool=False
     released:bool=False
+    reaped:bool=False              # actual native + brain exits
+    input_possible:bool=False      # direct Gate allowed physical input
+    release_unknown:bool=False    # reaped != actual confirmed input release
+    retire_dsh:bool=False          # explicit scope/profile/app retirement only
     closing:object=None
 
 class DirectNativeLauncher:
@@ -82,12 +86,16 @@ class DirectNativeLauncher:
                 or config.runtime_home==host.assistant.path.parent.resolve()):
             raise ValueError("installed original paired Host required")
         self.host,self.gateway,self.config=host,gateway,config
+        self.official_process=gateway.process
         self.profile=host.assistant;self.project=host.dsh_project
         self.owner=object();self.access=OfficialOwnerAccess(gateway)
         self.lock=threading.RLock();self.state=None;self.closed=False;self._loop_stop_requested=False
         self._meta=None;self._meta_at=0.
         self.loop=asyncio.new_event_loop()
-        self._thread=threading.Thread(target=self._run_loop,name="kouwen-native-owner-loop",daemon=True)
+        # Keep the actual owned-process cleanup alive on ordinary app exit.
+        # Do not abandon a still-running original native/brain child just
+        # because a GUI close timeout expired.
+        self._thread=threading.Thread(target=self._run_loop,name="kouwen-native-owner-loop",daemon=False)
         self._thread.start()
         self._metadata=asyncio.run_coroutine_threadsafe(self._metadata_loop(),self.loop)
     def _run_loop(self):
@@ -104,8 +112,13 @@ class DirectNativeLauncher:
             self.loop.close()
     def _base_current(self):
         h=self.host
-        return (not self.closed and not h._closing and h.dsh is self.gateway
-                and h.assistant is self.profile and h.dsh_project==self.project)
+        if (self.closed or h._closing or h.dsh is not self.gateway
+                or h.assistant is not self.profile or h.dsh_project!=self.project
+                or self.gateway.process is not self.official_process):return False
+        # Signed ASR status may survive an abrupt process death. A cached
+        # descriptor never proves that a dead/replaced official pair is live.
+        try:return self.official_process.poll() is None
+        except (AttributeError,OSError,RuntimeError):return False
     def _read_metadata(self):
         if not self._base_current():return None
         stat=self.access.status(self._base_current)
@@ -267,6 +280,10 @@ class DirectNativeLauncher:
                     if event is False:return False
                     if event is None:continue
                     if event["type"]=="direct_consent_request":
+                        # The pipe can deliver a positive typed Gate reply
+                        # before drain completes. Conservatively latch any
+                        # possible physical input before attempting that reply.
+                        if a.scope.input!="none":s.input_possible=True
                         if not await pipe.direct_consent_reply(event["id"],event["evidence"],True,
                                 current=lambda:a.starting_current() and self.selected()==a.scope and not s.retiring):return False
                     if event["type"]=="ready":return self._evidence(s) is not None
@@ -287,13 +304,19 @@ class DirectNativeLauncher:
         except (OSError,ValueError,RuntimeError,asyncio.TimeoutError):return False
         finally:
             s.launching=False
-            if s.poller is None:await self._release(s)
+            if s.poller is None:
+                # An application can exist before attach/ready succeeds.
+                # Retire its exact local ingress and observer too, not just
+                # the hardware process. No newly admitted D exists here.
+                if s.application is not None:s.application.shutdown(wait=False,retire_dsh=s.retire_dsh)
+                await self._release(s)
     def prepare(self,a):
         try:
             return asyncio.run_coroutine_threadsafe(self._prepare(a),self.loop).result(timeout=80.) is True
         except (RuntimeError,concurrent.futures.TimeoutError):return False
     async def _release(self,s):
         if s.released:return True
+        if s.reaped:return False # physical input release unknown; no fake success
         s.retiring=True
         if s.launching:return False # the live launch coroutine retains ownership
         if s.closing is not None and s.closing is not asyncio.current_task():
@@ -301,27 +324,59 @@ class DirectNativeLauncher:
             return s.released
         s.closing=asyncio.current_task()
         try:
+            if s.application is not None:
+                s.application.shutdown(wait=False,retire_dsh=s.retire_dsh)
+            confirmed=True
             if s.process is not None:
-                if await s.process.close() is None:
-                    # Real native owner still stopping. Do not ever mint the
-                    # next generation or report release merely from timeout.
-                    await s.process.wait_exit()
+                code=await s.process.close()
+                if code is None:code=await s.process.wait_exit()
+                native=s.process.client.process.returncode
+                if type(code) is not int or native!=code or s.process.brain.returncode is None:
+                    return False # actual process release not yet established
+                # The exact direct native artifact uses checked Stop before
+                # emitting Stopped / exiting normally. An abnormal exit
+                # after the input Gate can leave physical key/button state
+                # unverified even though OS process resources are gone.
+                confirmed=(not s.input_possible or code==0 or s.process.owner.stopped_observed is True)
             for task in (s.poller,s.monitor):
                 if task is not None and task is not asyncio.current_task() and not task.done():task.cancel()
             rest=[task for task in (s.poller,s.monitor) if task is not None and task is not asyncio.current_task()]
             if rest:await asyncio.gather(*rest,return_exceptions=True)
+            s.reaped=True
+            if not confirmed:
+                s.release_unknown=True
+                s.activation.controller.note_owner_release_unknown(s.activation)
+                return False
             s.released=True
             with self.lock:
                 if self.state is s:self.state=None
             return True
+        except Exception:
+            # Keep the exact process handle. A later explicit revoke/close
+            # can retry the same cleanup, never allocate a replacement.
+            return False
         finally:s.closing=None
-    def _retire(self,a):
+    def _retire(self,a,reason="preparation_cancelled"):
         with self.lock:s=self.state
         if s is None:return True
         if s.activation is not a:return False
         s.retiring=True
-        if s.application is not None:s.application.shutdown(wait=False)
-        else:asyncio.run_coroutine_threadsafe(self._release(s),self.loop)
+        retire_dsh=reason in ("revoked","shutdown")
+        if reason=="scope_changed":
+            # Missing ASR/native readiness is not evidence that an already
+            # accepted independent professional D task was revoked. A real
+            # changed durable/selected scope is different.
+            selected=self.selected()
+            retire_dsh=not a.controller.store.current(a.scope,a.revision) or (selected is not None and selected!=a.scope)
+        with self.lock:
+            if self.state is not s:return True
+            s.retire_dsh=s.retire_dsh or retire_dsh
+        if s.application is not None:s.application.shutdown(wait=False,retire_dsh=s.retire_dsh)
+        # Do not rely exclusively on an earlier app.shutdown future: a
+        # transient local process close failure must be explicitly retryable.
+        job=self._release(s)
+        try:asyncio.run_coroutine_threadsafe(job,self.loop)
+        except RuntimeError:job.close();return False
         return True
     def released(self,a):
         with self.lock:s=self.state
@@ -336,17 +391,20 @@ class DirectNativeLauncher:
         self.closed=True;self._metadata.cancel()
         with self.lock:s=self.state
         if s is not None:
-            self._retire(s.activation)
+            self._retire(s.activation,"shutdown")
             end=time.monotonic()+3.
-            while not self.released(s.activation) and time.monotonic()<end:time.sleep(.03)
+            if threading.current_thread() is not self._thread:
+                while not self.released(s.activation) and not s.reaped and time.monotonic()<end:time.sleep(.03)
         with self.lock:
             if not self._loop_stop_requested:
                 self._loop_stop_requested=True
                 async def stop_after_release():
-                    while self.state is not None:await asyncio.sleep(.1)
+                    while self.state is not None and not self.state.reaped:await asyncio.sleep(.1)
                     self.loop.call_soon(self.loop.stop)
-                asyncio.run_coroutine_threadsafe(stop_after_release(),self.loop)
-        if self.state is None and threading.current_thread() is not self._thread:self._thread.join(3.)
+                job=stop_after_release()
+                try:asyncio.run_coroutine_threadsafe(job,self.loop)
+                except RuntimeError:job.close()
+        if (self.state is None or self.state.reaped) and threading.current_thread() is not self._thread:self._thread.join(3.)
     def binding(self):
         from desktop.qa.native_official_companion_text import NativeFirstInputBinding,PreparedNativeFirstBinding
         return PreparedNativeFirstBinding(self.owner,NativeFirstInputBinding(self.selected,self.ready,self.os_permission,

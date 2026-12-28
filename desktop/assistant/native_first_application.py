@@ -106,6 +106,7 @@ class NativeFirstApplication:
         self._os=os_permission;self._authorize_owner=authorize_owner;self._claimed_c=claimed_c_current
         self._retire_input=retire_input;self._stop_c=stop_c;self._close_owner=close_owner
         self._closing=False;self._shutdown_future=None;self._display_key=None;self._display_scope=None
+        self._dsh_retired_on_shutdown=False
         self._last_selected=None
         self._c_observed=None  # last typed native receipt, scoped to this selected execution owner only
         self.projection=HostFirstProjection(host)
@@ -507,15 +508,21 @@ class NativeFirstApplication:
         try:return self._stop_c(task_id,revision) is True or pending
         except Exception:return pending
 
-    def shutdown(self,wait=False):
+    def shutdown(self,wait=False,*,retire_dsh=True):
         # Local veto immediately, release only the original owned generation.
-        # Do not wait while the Host or consent lock is held.
+        # Incidental native peer/capture loss is not professional D Stop.
+        # An eventual explicit app/scope closure may still retire its own
+        # local D rows; remote execution status is never fabricated here.
         with self.host.lock:
-            if not self._closing:
+            first=not self._closing
+            if first:
                 self._closing=True
                 if self._dsh_watch is not None:self._dsh_watch.cancel()
                 for t in self.ingress._turns.values():t.veto.set()
+            if retire_dsh and not self._dsh_retired_on_shutdown:
+                self._dsh_retired_on_shutdown=True
                 if self.dsh is not None:self.dsh.retire_native_owned(self.host.assistant,self.host.dsh_project)
+            if first:
                 async def close():
                     try:await self.ingress.close()
                     finally:

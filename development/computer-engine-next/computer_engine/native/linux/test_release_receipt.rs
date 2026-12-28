@@ -149,3 +149,24 @@ fn disconnected_receipt_does_not_reopen_the_lane(){
     assert!(c.resume_owner_actions_checked(1,ID,1).is_err());
     assert!(c.interrupt_owner_actions_checked(2,OTHER).is_err());
 }
+
+
+#[test]
+fn explicit_final_native_owner_stop_proves_actual_release_not_merely_eof_or_empty_held(){
+    let(mut c,mut b,h,fail,_)=fixture(true);
+    assert_eq!(run(&mut c,&mut b,json!([command("old","hold shift",1)]))[0]["ok"],true);
+    assert!(!c.native_final_release_known());
+    c.stop_owner().unwrap();assert!(c.stopped());assert!(h.held.borrow().is_empty());
+    assert!(c.native_final_release_known());drain(&mut b);
+
+    let(mut c,mut b,h,fail,_)=fixture(true);
+    assert_eq!(run(&mut c,&mut b,json!([command("old","hold shift",1)]))[0]["ok"],true);
+    fail.set(true);
+    // Legacy Stop may return OK for its NACK even though the backend
+    // failed release; the actual direct checked final discriminator cannot.
+    c.stop_owner().unwrap();assert!(c.stopped());assert!(h.held.borrow().is_empty());
+    assert!(!c.native_final_release_known());drain(&mut b);
+
+    let(mut c,mut b,_,_,_)=fixture(false);
+    c.stop_owner().unwrap();assert!(c.stopped());assert!(!c.native_final_release_known());drain(&mut b);
+}

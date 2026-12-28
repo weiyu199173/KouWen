@@ -68,5 +68,7 @@ def prepare(dest):
  prepare_native_capture_pacing(stage)
  from computer_engine.native.linux.patch_direct_target_signature import prepare_direct_target_signature
  prepare_direct_target_signature(stage)
+ from computer_engine.native.linux.patch_direct_checked_stop import prepare_direct_checked_stop
+ prepare_direct_checked_stop(stage)
  return stage/'clients/Cargo.toml'
 if __name__=='__main__':print(prepare(sys.argv[1]))

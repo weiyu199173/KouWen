@@ -747,3 +747,7 @@ sample 中时延 p50/p95 单位毫秒，jpegBytes 是字节；只输出计数与
 ### 综合性能样本采集回归
 
 实际 installed native preview opt-in `--local-aggregate-timings` 已接原 Host/Capturer/官方 ASR/原 DeepSeek HTTP send/strict terminal/native input intent/ACK/independent effect/actual verified C task boundaries，并读取拥有的 Host、官方与原 child 进程根 RSS/CPU；最近样本 P50/P95、样本数、计数，不收正文、密钥、原图、语音或设备私有资料。默认关闭，不增加模型往返。CPU/RSS 是直接进程根而非机器总量或完整子树。明确证据类型：root fresh pinned prepared183/183，Host综合80/80；独立组在原51精确基线上 fresh full engine397/397、Host153项150通过3环境跳过。测试中的时间是 MockTransport/合成软件耗时，禁止当作真机速度或20–35%达标。
+
+### 启动/退出异常与真实最终输入释放
+
+首次审核后实际启动原owner但麦克风 Capture 启动失败时仅退该新owner，保存合法持久范围；同范围恢复失败与一般mute不打断原有C/D。原 official paired process handle异常退出时不继承陈旧签名状态，attach未成功时清原 watcher/ingress，实际 release 流程可重查。显式范围撤销与偶发native/ASR失败区别处理：专业D已接任务不因屏幕断线整体宣称停止。原 Linux direct final Stop 只有实际backend release proof且无单调unknown、held空才发送确认/正常结束；异常Drive已reap但输入释放未知在本次进程阻止新owner，不伪造成功；无屏/Guide与权限前未允许输入按实际reap确认。需用户真机查 OS 释放；root Python综合84/84、Rust真正原 release fixture7/7、Linux131/131，仍为软件测试。

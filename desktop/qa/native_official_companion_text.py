@@ -217,6 +217,11 @@ class CompanionHost(Host):
             controller=self._listening_fixture
             failed=time.monotonic()<self._native_mic_notice_until
         v=project_native_mic(c,controller)
+        with c._lock:input_unknown=c._owner_release_unknown is not None
+        if input_unknown:
+            return replace(v,stage="release_unknown",active=False,action=None,
+                hint="电脑输入释放未核实，不能重新开启。请核对本机输入状态。",
+                notice="电脑输入释放未核实，不能重新开启。请核对本机输入状态。")
         return replace(v,notice="本次未确认开启麦克风，请核对当前服务、系统权限和授权。") if failed and v.action=="enable" else v
 
     def bind_activated_listening_fixture(self,owner,*,selected,ready,os_permission,start_capture,admit):
@@ -281,6 +286,11 @@ class CompanionHost(Host):
             if a is None or c is None or owner is not c._owner or self._closing:return False
             with c._lock:
                 if c._active is not None and c._active.preparing:return False
+                # No typed admission during the first new owner's short
+                # Capture promotion/start gap; a failed initial activation
+                # cannot leave an independently admitted task behind.
+                if c._busy is not None and c._owner_authority is c._active:return False
+                if c._owner_release_unknown is not None:return False
             return a.ingress.admit_text(text,source_epoch=source_epoch)
 
     def native_first_stop(self,owner,task_id,revision):
