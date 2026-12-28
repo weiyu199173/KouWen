@@ -482,3 +482,9 @@ Freefall pinned 9c899c04 和原 Linux prepare_owner_stage 实际 materialize：
 - 活动 C 的同 task/revision 继续/改口：Host 确认实际保留不可变终稿后，冻结原 job/seed；仅保留正待改口的文字与身份索引，不保留旧动作、帧租约、deadline。typed `deferred` 是本地等待读回收据，绝不转交 provider 与 execution barrier，不发旧首动作。旧任务不确认释放或效果未知时不得继续 C；同一源真实新帧、独立释放和旧效果核验通过后，重新用有效帧路由同任务的最新 revision。
 - 保留真实任务调度器与同一 native task ID；实际 OS release/error 证明仍缺，现有 native NACK 的空 released 列表和 job.done 都不是可靠硬件释放证据。生产接线继续 fail closed，不拿回调夹具当真实验证。
 - Python exact upstream prepared 回归 112/112 通过，含 9 个活动 C/终稿、deferred 不 transfer、禁止复用原帧的新断言。Rust typed protocol 3/3。Windows 独立正确 GUI stage（不是 Linux stage 混用）在 x86_64-pc-windows-msvc 上 cargo check --locked --features owner-gui --lib 通过；这仍是交叉编译检查，不是 Windows 真机输入测试。
+
+### 第十八窄片：公开版官方 rc.4 首决策 provider 核实（文本可行，原图不准入）
+
+- 使用现有官方 LLM 服务的 `agentDefaultModel.currentSelection`、`llm.prepareCall` 和原准备好的单次流，不建立 DSH Session、不创建第二认证客户端；原 wire fence 加独立 no-Session 作用域，严格识别原 API-key provider、模型配置、接收方、授权代次、文本与唯一发送。原有非首决策的官方调用不改变。
+- 实际公开 rc.4 DeepSeekAdapter 是 Files-first 图像流程，只有 Files 失败后 fallback inline；不能借故意上传失败、私有 cache 或重注册 provider 伪装成零 Files。当前 carrier 如实给出 `inlineImage:false`，拒绝任何请求中的图像，不静默降级。私有 R9 已安装版本和唯一实际 Host↔官方 carrier 仍待真实接线确认。
+- 原官方 LlmRuntime/DeepSeekAdapter 软件 SSE 夹具在内存受控传输下验证成功、截断、已发撤回三种路径，阻断额外 POST、Files、工具/Session、换接收方、过期权限。原 companion Node 回归 20/20，rc.4 夹具 PASS。未调用真实外部模型或读取真实凭据，未将 NativeFirstInputBinding 标为 ready。

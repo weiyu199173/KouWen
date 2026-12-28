@@ -20,6 +20,7 @@
     "speech-contract.mjs",
     "speech-bridge.mjs",
     "speech-provider.mjs",
+    "first-provider.mjs",
     "cordis.patch.yml",
     "README.md",
     "LICENSE"
