@@ -57,3 +57,14 @@ request. Run it on the owner lane with an authoritative mailbox and the
 same monotonic clock as capture. Cancel from Stop without waiting for the
 target witness. The request owner must cancel transport and PreparedFirst
 separately. A lease cannot start a device or grant permission.
+
+### C scope policy update
+
+For the new C first turn, assign PreparedFirst as the dedicated Brain provider
+and ScopedFirstGate(source, scope_current=owner_check) as its gate. The owner
+must match the parsed command to the initial grant and task. Assessment and
+ordered dispatch recheck the grant, Stop, deadline and witnessed frame.
+No risk model or action prompt runs on this path. A command within scope can
+have irreversible effects. No successful confirmation is synthesized.
+The original gate fixture remains as a regression control. This experiment
+does not install itself in the private Host or change A, D or later turns.

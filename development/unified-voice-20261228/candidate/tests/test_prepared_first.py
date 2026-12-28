@@ -6,7 +6,7 @@ from hashlib import sha256
 
 from test_brain import make, FakeDecider
 from test_unified_route import frame, binding, auth, finish, enc
-from computer_engine.runtime.prepared_first import PreparedFirst
+from computer_engine.runtime.prepared_first import PreparedFirst, ScopedFirstGate
 
 
 class PreparedTests(unittest.TestCase):
@@ -68,3 +68,48 @@ class PreparedTests(unittest.TestCase):
                 self.run_turn()
                 self.assertFalse(self.backend.posted)
                 self.assertEqual(seen, [self.current.binding.frame_identity])
+
+    def test_scoped_c_without_risk_or_prompt(self):
+        from unittest.mock import AsyncMock
+        self.setup_turn('type "demo"', risk=4)
+        gate = ScopedFirstGate(self.stream, scope_current=lambda b, c: b == self.current.binding)
+        gate.confirm = AsyncMock()
+        gate.risk = AsyncMock()
+        self.brain.gate = gate
+        self.brain.cfg.dry_run = False
+        result = self.run_turn()
+        self.assertEqual(result.timings[0].extra["verdict"], "allow")
+        self.assertTrue(self.backend.posted)
+        gate.confirm.assert_not_called()
+        gate.risk.assert_not_called()
+
+    def test_scope_lost_before_dispatch(self):
+        for grants in ([False], [True, False]):
+            with self.subTest(grants=grants):
+                self.setup_turn()
+                allowed = iter(grants)
+                self.brain.gate = ScopedFirstGate(
+                    self.stream, scope_current=lambda b, c: next(allowed, False))
+                self.assertEqual(self.run_turn().timings[0].extra["verdict"], "deny")
+                self.assertFalse(self.backend.posted)
+
+    def test_scoped_click_and_stop(self):
+        from unittest.mock import AsyncMock
+        for stop in (False, True):
+            with self.subTest(stop=stop):
+                self.setup_turn(risk=4)
+                calls = []
+                def scope(binding, command):
+                    calls.append(command.verb)
+                    if stop and len(calls) == 2:
+                        self.stream.cancel()
+                    return True
+                gate = ScopedFirstGate(self.stream, scope_current=scope)
+                gate.risk = AsyncMock()
+                gate.confirm = AsyncMock()
+                self.brain.gate = gate
+                self.run_turn()
+                self.assertEqual(calls, ["click", "click"])
+                self.assertEqual(bool(self.backend.posted), not stop)
+                gate.risk.assert_not_called()
+                gate.confirm.assert_not_called()
