@@ -508,3 +508,9 @@ Freefall pinned 9c899c04 和原 Linux prepare_owner_stage 实际 materialize：
 - 原 ordered VAD onset 回调生成私有 `kouwen.capture.hint`（activation generation、ordinal、active）。无 PCM、文本、截图、模型或 Stop 指令；只交既有 trusted owner 调度队列，不能由 WebKit/HTTP 伪造授权。在完整终稿或该源退休时结束 exact hint；旧 ASR 返回不能使更新语段降频，提示本身不能影响任务执行或让合法语音段失败。
 - 原 Linux/Windows owner 的现有 capture loop 保持空闲约 1fps，VAD hint 时约 4fps，12秒有限兜底；终稿/撤回恢复低频（有活动原电脑任务仍保持原任务帧率）。不会新建截图、capture source、Brain、模型请求；只有原已获准的流才能响应。原 Linux speech_end/cancel 不再遗留下无限 preparing。Mac 真机/完整 Host factory 仍待接；实际延迟和编码资源无实测指标。
 - 原 native VAD/签名 ASR/Host gate 与相关回归27/27；prepared Python 114/114；Rust App wire4/4，Linux 默认 feature lib114/114 后补实际原 owner burst 测试2/2（合成 backend 一次抓取、不产生 speech/model 事件、恢复 idle）；Windows 独立 owner-gui 交叉 cargo check 再通过。非实际硬件。
+
+### 第二十二窄片：公开 rc.4 官方 D Session 执行入口与持久归属契约
+
+- 使用原 `SessionController.create/resolveAgent`、原 Agent.followup/inbox、原 Session.readEvents；D new 由原 Host 预留唯一 Session candidate（不重复 mint），继续使用原 session + task identity/new revision；实际 pending revise 仅替换确切未领取 message，无法证明 active claimed turn 的公共 rc.4 CAS 时明确拒绝，不伪造安全改口。异常且可能已提交→unknown，不自动复送。
+- 仅核对已有合法 workspace/preset/model/会话/真实 task revision 和 goal hash，原完整 DSH 专业执行能力由实际官方 Agent 维持，不使用旧固定 D 预览 preset，不创建第二运行时。查询 bounded message log 与原 request ID 去重；当前 32768 event/ID 安全上界，未来长时需采用 Host 持久递增序列及经核验的增量日志游标，不应将永久耗尽当正常产品。
+- 实际官方原 Session+message log 夹具通过（Controller create/resolve/Agent inbox driver 为受控 synthetic）；原 Node20/20。真实官方 App、真实 DSH Session 与 tools execution 未验；仍需原配对 typed request carrier 及原 Host task ledger 的调用入口，不宣称已安装上线。

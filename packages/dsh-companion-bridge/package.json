@@ -21,6 +21,7 @@
     "speech-bridge.mjs",
     "speech-provider.mjs",
     "first-provider.mjs",
+    "official-dsh-executor.mjs",
     "cordis.patch.yml",
     "README.md",
     "LICENSE"
