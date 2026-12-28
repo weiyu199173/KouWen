@@ -190,6 +190,7 @@ class NativeHandoffChannel:
         # an AX-only/not-required receipt cannot certify this acting scope.
         if receipt.status!="released":
             self.close();return False
+        h.seed.action_ledger.native_cancelled(receipt.cancelled_cmd_ids)
         return True
     def release_current(self,h,frame,identity):
         p=self.evidence;o=self.owner

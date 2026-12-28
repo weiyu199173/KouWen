@@ -29,6 +29,8 @@ def prepare(dest):
     patch_tree(dest/'src',once)
     from .patch_scoped_session_seed import patch_tree as patch_seed
     patch_seed(dest/'src',once)
+    from .action_ledger_upstream import patch_actions
+    patch_actions(dest/'src',once)
     # The original native launcher uses Python -I; ship the engine modules
     # in the same isolated package, not an ambient PYTHONPATH or config.
     package=dest/'src'/'computer_engine';package.mkdir()

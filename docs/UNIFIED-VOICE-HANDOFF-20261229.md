@@ -544,3 +544,9 @@ Freefall pinned 9c899c04 和原 Linux prepare_owner_stage 实际 materialize：
 - 原 paired Python OfficialDesktopLink 和原 Node index.mjs native-only 分支复用原 bridge.sock/grant.json；短期 one-use HMAC、payload hash、nonce/sequence、实际 owner peer 核对，D consume 原 Host 精确 scope CAS 在确认同 peer 后才送任务。独立 ASR socket/activation 不受完成、关麦或单请求取消牵连；不引入新 socket/service、Session 伪造或第二 credential client。旧 fixed-D v2 在 native mode 仍不允许。
 - 原官方文本 provider/D Session API 接此 transport，实际首模型 Brain 的 typed provider relay 仍需接完，且 inlineImage:false 明确拒绝有帧；status metadata 并非产品 ready。真实 provider/selection 变化应在原 Host 外的已验证短期 metadata cache 刷新，不在 Host.lock 内做 socket 请求。
 - Node suite21/21，D fixture PASS；Python 原 metadata HMAC/tampered proof/actual scope consume callback 软件2/2。真实本地 Unix 域 socket integration 在云端实测 socket(AF_UNIX,SOCK_STREAM) 返回 EPERM（即使隔离权限尝试亦然），只该真实环境依赖按既有测试规则明确 skip，不降低断言。不能宣称实际跨进程 wire/外部模型/设备已验证。
+
+### 第二十八窄片：原 WireSink 最末发送和同 owner ACK 的选择性旧效果台账
+
+- 原实际 `WireSink.execute` 最后发送边界只记录 exact cmd_id、原 FrameIdentity、verb/瞬时 keyed digest；不保存命令正文、JPEG、错误文本、长期敏感输入，不另起执行器。原正常 ACK 与真实同 session 晚 ACK 更新同记录；严格 checked release 的 cancelled IDs 明确旧未运行队列，原应急清理不会被已经取消的租约拦截。
+- 原首动作已产生的真实独立 VerifiedReadback 直接复用；活动 C handoff 无 unresolved 项时无需额外 effect verifier；有不确定旧发送才在已经 retained 的真实新帧要求 exact per-action proof，不用截图变化/whole-task score/裸 bool/新规划冒充旧效果。缺ACK等真实结果核对，不盲重试；无新增风险评分或逐动作询问。
+- root exact public prepared 源与正常 acting lock 回归127/127（新增4项同 owner action ledger 软件测试）；真实视觉效果模型/接收端和原设备输入仍未验收。现有公开 provider 与正式 owner 的 proof 生产接线尚未完成。

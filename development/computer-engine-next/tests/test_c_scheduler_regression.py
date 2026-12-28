@@ -45,7 +45,7 @@ class Wire:
                 new=self.sc.publish("red" if self.sc.client_at%2==0 else "blue",self.sc.client_at+1.0)
                 self.sc.ack_frames[cmd["cmd_id"]]=new
             else:posted=self.sc.client_at
-            await self.sc.s.receive(json.dumps({"type":"computer.command.results","data":{"results":[
+            await self.sc.s.receive(json.dumps({"type":"computer.command.results","id":"native-fixture","session":self.sc.s.id,"ts":posted,"data":{"results":[
                 {"cmd_id":cmd["cmd_id"],"ok":True,"at":posted}]}}))
 
 class Fixture:

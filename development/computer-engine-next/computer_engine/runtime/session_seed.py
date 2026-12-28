@@ -100,6 +100,8 @@ class SessionSeed:
         self._cancelled=Event()
         self._entered=self._offered=self._sent=self._first_active=False
         self._ack=self._ack_t=self._verify_frame=self._proof=None
+        from .action_ledger import ActionLedger
+        self.action_ledger=ActionLedger(self)
 
     def cancel(self):
         self._cancelled.set()
@@ -218,15 +220,34 @@ class SessionSeed:
                         or cmd.as_written!=self.command.as_written or cmd.verb!=self.command.verb
                         or any(cmd.args.get(k)!=v for k,v in self.command.args.items())):
                     return False
+                if not self.action_ledger.record(item.get("cmd_id"),cmd.verb,item["line"],
+                        self.binding.frame_identity,owner=owner):
+                    return False
                 self._sent=True  # before native request: never retry uncertain effects
                 return True
             # Continuation stays on this same task/Brain, after proved first
             # readback and original native/gate path. Never grant new scope.
-            return self._proof is not None and self._checked_next(frame)
+            identity=self._identity(frame)
+            return (self._proof is not None and identity is not None and self._checked_next(frame,identity)
+                    and self.action_ledger.record(item.get("cmd_id"),cmd.verb,item["line"],identity,owner=owner))
         except Exception:
             return False
 
+    def note_cleanup_before_post(self,verb,frame,item,owner):
+        # Cleanup must never be trapped by a cancelled old input lease.
+        # Keep only its original wire identity if available; otherwise block
+        # uncertain later handoff, not the actual native release attempt.
+        try:
+            from .verified_readback import matches_frame,retained
+            i=self.identity_for(frame,owner)
+            if (owner is not self._owner or not matches_frame(frame,i) or not retained(owner.ring,frame)
+                    or frame.seq!=item.get("frame_seq")
+                    or not self.action_ledger.record(item.get("cmd_id"),verb,item["line"],i,owner=owner,cleanup=True)):
+                self.action_ledger.incomplete=True
+        except Exception:self.action_ledger.incomplete=True
+
     def note_ack(self, cmd_id, reply):
+        self.action_ledger.native_ack(cmd_id,reply)
         if not self._first_active or not self._sent or self._ack is not None:
             return
         if (type(reply) is dict and reply.get("cmd_id")==cmd_id
@@ -282,13 +303,13 @@ class SessionSeed:
             observed_identity=identity,
             effect_current=lambda b,c,f,i:self.effect_current(b,c,f,i,p),
             authority_current=lambda b,f,i:self._identity(f)==i)
-        if proof is None or not self._task_current():
+        if proof is None or not self._task_current() or not self.action_ledger.verified(proof):
             return False
         self._proof=proof
         return True
 
-    def _checked_next(self, frame):
-        i=self._identity(frame)
+    def _checked_next(self, frame, identity=None):
+        i=self._identity(frame) if identity is None else identity
         if i is None or self._proof is None:return False
         old=self._proof.identity
         return (i.epoch==old.epoch and i.frame_seq>=old.frame_seq

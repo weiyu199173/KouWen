@@ -1,0 +1,160 @@
+"""Ephemeral exact original-WireSink C action outcome ledger.
+
+No model, screen capture, risk score, user text, JPEG, command body or retry.
+A sent/acknowledged command is NOT an independently verified visual effect.
+Only the same authenticated owner may feed native receipts and exact readbacks.
+"""
+from __future__ import annotations
+from dataclasses import dataclass,field,replace
+import hmac,hashlib,re,secrets,weakref
+from .frame_contract import FrameIdentity
+from .verified_readback import VerifiedReadback,finite_time,matches_frame,retained
+
+CMD_ID=re.compile(r"c_[0-9]{12,20}\Z")
+ACTING=frozenset(("click","double","drag","type","press","hold","scroll","open","copy",
+                  "el_press","el_type","el_focus","move","release"))
+
+@dataclass(frozen=True,slots=True)
+class SentAction:
+    cmd_id:str
+    verb:str
+    line_digest:str
+    source:FrameIdentity=field(repr=False)
+    cleanup:bool=False
+    native_ok:bool|None=None
+    native_at:float|None=None
+    cancelled:bool=False
+    conflict:bool=False
+    effect:FrameIdentity|None=field(default=None,repr=False)
+
+class ActionLedger:
+    def __init__(self,seed):
+        self.seed=seed
+        # A keyed in-memory digest avoids retaining or making short typed
+        # values searchable by plain unsalted hash. Never export the key.
+        self._key=secrets.token_bytes(32)
+        self._entries={}
+        self.incomplete=False
+    def _owner(self):return self.seed._owner
+    @property
+    def actions(self):return tuple(self._entries.values())
+    @property
+    def unresolved(self):
+        return tuple(a for a in self._entries.values() if a.conflict or not a.cancelled and a.effect is None)
+    @property
+    def ready(self):return not self.incomplete and not self.unresolved
+    def record(self,cmd_id,verb,line,identity,*,owner,cleanup=False):
+        if verb not in ACTING:return True
+        try:
+            if (owner is not self._owner() or type(cmd_id) is not str or CMD_ID.fullmatch(cmd_id) is None
+                    or type(line) is not str or not line or type(identity) is not FrameIdentity
+                    or identity.epoch!=self.seed.binding.frame_identity.epoch
+                    or cmd_id in self._entries):
+                return False
+            index=getattr(owner,"_kouwen_action_ack_index",None)
+            if index is None:index=owner._kouwen_action_ack_index=weakref.WeakValueDictionary()
+            if cmd_id in index:return False
+            digest=hmac.new(self._key,line.encode("utf-8"),hashlib.sha256).hexdigest()
+            self._entries[cmd_id]=SentAction(cmd_id,verb,digest,identity,cleanup)
+            index[cmd_id]=self
+            return True
+        except Exception:return False
+    def native_ack(self,cmd_id,reply):
+        """Original correlated request result or authentic native late result.
+        Do not copy observed/error text, which may carry private values.
+        """
+        a=self._entries.get(cmd_id)
+        if (a is None or type(reply) is not dict or reply.get("cmd_id")!=cmd_id
+                or type(reply.get("ok")) is not bool or not finite_time(reply.get("at"))):
+            return False
+        ok=reply["ok"];at=float(reply["at"])
+        if (a.native_ok is not None and (a.native_ok is not ok or a.native_at!=at)
+                or a.cancelled and ok):
+            self._entries[cmd_id]=replace(a,conflict=True,effect=None);return False
+        if a.native_ok is None:
+            self._entries[cmd_id]=replace(a,native_ok=ok,native_at=at)
+        return True
+    def native_cancelled(self,cmd_ids):
+        """Only matched exact checked native release receipt/NACK queue IDs.
+        An unacknowledged item absent from the drained queue stays unknown.
+        """
+        for cmd_id in cmd_ids:
+            a=self._entries.get(cmd_id)
+            if a is None:continue
+            if a.native_ok is True or a.effect is not None:
+                self._entries[cmd_id]=replace(a,conflict=True,effect=None)
+            else:self._entries[cmd_id]=replace(a,cancelled=True)
+    def _matches(self,a,proof,frame=None,identity=None):
+        o=self._owner()
+        return (a is not None and type(proof) is VerifiedReadback
+                and a.native_ok is True and a.native_at is not None and not a.conflict and not a.cancelled
+                and proof.binding==self.seed.binding and proof.command_id==a.cmd_id
+                and proof.ring is o.ring and (frame is None or proof.original is frame)
+                and (identity is None or proof.identity==identity)
+                and matches_frame(proof.original,proof.identity) and retained(o.ring,proof.original)
+                and proof.identity.epoch==a.source.epoch and proof.identity.frame_seq>a.source.frame_seq
+                and proof.identity.captured_ns>=a.source.captured_ns
+                and proof.original.meta["captured"]>=a.native_at)
+    def verified(self,proof):
+        """First action's already-run original independent verifier, or
+        another actual exact VerifiedReadback. No extra model call here.
+        """
+        try:
+            a=self._entries.get(proof.command_id)
+            if not self._matches(a,proof):return False
+            self._entries[a.cmd_id]=replace(a,effect=proof.identity)
+            return True
+        except Exception:return False
+    def reconcile(self,frame,identity,proofs):
+        """Only unresolved entries need independently produced readbacks.
+        A whole-task probability, successful ACK, screenshot change, naked
+        bool or a new model proposal is not a per-action proof.
+        """
+        try:
+            old=self.unresolved
+            if self.incomplete:return False
+            if not old:return True
+            if type(proofs) not in (list,tuple) or len(proofs)!=len(old):return False
+            by_id={}
+            for p in proofs:
+                if type(p) is not VerifiedReadback or p.command_id in by_id:return False
+                by_id[p.command_id]=p
+            if not all(self._matches(a,by_id.get(a.cmd_id),frame,identity) for a in old):
+                return False
+            for a in old:self._entries[a.cmd_id]=replace(a,effect=identity)
+            return self.ready
+        except Exception:return False
+
+def receive_owner_action_results(owner,msg,event):
+    """Observe authentic same-owner late ACKs before existing Session.resolve.
+
+    Only record existing tracked command ids. The original Session still
+    handles the correlated request. Legacy non-strict ACK compatibility is
+    left unchanged; only the verified native capability requires exact
+    envelope for tracked actions.
+    """
+    index=getattr(owner,"_kouwen_action_ack_index",None)
+    if not index or owner.owner is not True:return
+    try:
+        d=event.get("data");rs=d.get("results") if type(d) is dict else None
+        if type(rs) is not list:return
+        if not any(type(r) is dict and type(r.get("cmd_id")) is str and r["cmd_id"] in index for r in rs):return
+        from .native_handoff_wire import native_required,_pairs,exact
+        if event.get("session")!=owner.id:
+            if native_required(owner):raise ValueError("tracked native action receipt wrong owner")
+            return
+        # Strict duplicate-key rejection only for actual tracked receipt.
+        import json
+        e=json.loads(msg,object_pairs_hook=_pairs)
+        if (not exact(e,("type","id","session","ts","data"))
+                or e["type"]!="computer.command.results" or e["session"]!=owner.id
+                or type(e["id"]) is not str or not finite_time(e["ts"])
+                or not exact(e["data"],("results",)) or type(e["data"]["results"]) is not list):
+            raise ValueError("invalid tracked native result")
+        for r in e["data"]["results"]:
+            if type(r) is not dict or type(r.get("cmd_id")) is not str:continue
+            ledger=index.get(r["cmd_id"])
+            if ledger is not None and ledger._owner() is owner:
+                ledger.native_ack(r["cmd_id"],r)
+    except ValueError:raise
+    except Exception:raise ValueError("invalid tracked native result")

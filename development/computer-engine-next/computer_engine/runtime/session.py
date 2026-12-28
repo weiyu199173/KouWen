@@ -75,6 +75,9 @@ class ComputerSession(TargetedStopMixin,Session):
             reply=await self._first_ipc.receive(event['data'])
             if reply is not None and not self._first_ipc.publish_ack(reply):return None
             return reply
+        if kind=="computer.command.results" and self.owner is True:
+            from .action_ledger import receive_owner_action_results
+            receive_owner_action_results(self,msg,event)
         if kind=="computer.input.nack" and self.owner is True:
             # The original native owner already stopped its local input.
             # A user-input nack for the sole current prepared C should stop

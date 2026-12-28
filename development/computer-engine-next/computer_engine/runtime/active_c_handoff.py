@@ -238,15 +238,29 @@ def complete_c_handoff(owner,prior,frame,identity,*,release_current,
                 or identity.captured_ns<=h.seed.binding.frame_identity.captured_ns
                 or owner.fresh_after is not None and frame.t<=owner.fresh_after
                 or owner.frame_hold(frame) is not None
-                or not all(callable(f) for f in (release_current,effect_current,observation_current))):
+                or not all(callable(f) for f in (release_current,observation_current))):
             return CDispatchReceipt("awaiting_readback","old execution release or actual observation not established",prior)
         from .native_handoff_wire import native_required,native_channel
         lane=native_channel(owner)
         if native_required(owner) and (lane is None or not lane.release_current(h,frame,identity)):
             return CDispatchReceipt("awaiting_readback","strict actual native release receipt/frame missing",prior)
         args=(prior,h.seed,h.job,frame,identity,owner)
-        if (release_current(*args) is not True or effect_current(*args) is not True
-                or observation_current(*args) is not True
+        if release_current(*args) is not True or observation_current(*args) is not True:
+            return CDispatchReceipt("awaiting_readback","native release/provider or observation unknown",prior)
+        if native_required(owner):
+            ledger=h.seed.action_ledger
+            if ledger.incomplete:
+                return CDispatchReceipt("awaiting_readback","old native command ledger incomplete",prior)
+            if ledger.unresolved:
+                # Caller supplies exact independent per-action VerifiedReadback
+                # witnesses on this already retained frame, only for ambiguous
+                # old sends; never ask a blanket score for every normal step.
+                proofs=effect_current(*args,ledger.unresolved) if callable(effect_current) else None
+                if not ledger.reconcile(frame,identity,proofs):
+                    return CDispatchReceipt("awaiting_readback","old native action effect unverified",prior)
+        elif not callable(effect_current) or effect_current(*args) is not True:
+            return CDispatchReceipt("awaiting_readback","legacy old effect unknown",prior)
+        if (observation_current(*args) is not True
                 or handoffs(owner).get(k) is not h or h.phase not in ("release_pending","ready") or not h.job.done()
                 or native_required(owner) and (lane is None or not lane.release_current(h,frame,identity))
                 or owner.current is not None or owner.planning is not None or owner.turn_busy()
@@ -276,6 +290,8 @@ def handoff_admission(owner,binding,relation):
     if native_required(owner) and hs and h is None:
         return False,"another exact native handoff owns the input pause; preserve final"
     if h is None:return True,""
+    if native_required(owner) and not h.seed.action_ledger.ready:
+        return False,"old native action ledger remains unresolved"
     i=binding.frame_identity
     latest=h.latest_update
     if (latest is None or binding.request_id==h.prior.request_id or binding.request_id in h.retired_requests
