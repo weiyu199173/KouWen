@@ -1,0 +1,97 @@
+name: DSH official workbench extension review
+
+on:
+  push:
+    branches:
+      - dev/stage9-dsh-workbench-interface-review
+    paths:
+      - 'development/dsh-official-workbench-extension-example/**'
+      - '.github/workflows/dsh-official-workbench-extension-review.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  official-interface:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '24.24.0'
+      - uses: pnpm/action-setup@v5.0.0
+        with:
+          version: '11.28.5'
+      - name: Immutable official public checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --filter=blob:none --no-checkout https://github.com/deepseek-ai/deepseek-harness.git "$RUNNER_TEMP/dsh-rc1"
+          git -C "$RUNNER_TEMP/dsh-rc1" checkout --detach a27af8b2726eccfcbdbffc1c79b5100248bb81bc
+          test "$(git -C "$RUNNER_TEMP/dsh-rc1" rev-parse HEAD)" = a27af8b2726eccfcbdbffc1c79b5100248bb81bc
+          test -z "$(git -C "$RUNNER_TEMP/dsh-rc1" status --porcelain)"
+          node --version
+          pnpm --version
+      - name: Exact published contracts and 13 software fixtures
+        shell: bash
+        working-directory: development/dsh-official-workbench-extension-example
+        run: |
+          set -euo pipefail
+          sha256sum -c SOURCE-SHA256SUMS.txt
+          ln -s "$RUNNER_TEMP/dsh-rc1" upstream
+          npm ci --ignore-scripts --no-audit --no-fund --omit=optional
+          npm run typecheck
+          npm test
+      - name: Stage only the independently reviewed extension and lock importer
+        working-directory: development/dsh-official-workbench-extension-example
+        shell: bash
+        run: |
+          set -euo pipefail
+          P="$PWD"
+          U="$RUNNER_TEMP/dsh-rc1"
+          T="$U/packages/client/kouwen-selected-session-example"
+          mkdir "$T"
+          cp -r "$P/src" "$T/"
+          cp "$P/official-build-recipe/"{package.json,tsconfig.json,tsdown.config.ts} "$T/"
+          git -C "$U" apply --check "$P/official-build-recipe/official-lock-importer.patch"
+          git -C "$U" apply "$P/official-build-recipe/official-lock-importer.patch"
+          test "$(git -C "$U" diff --numstat -- pnpm-lock.yaml)" = $'45\t0\tpnpm-lock.yaml'
+          test "$(git -C "$U" diff --name-only)" = pnpm-lock.yaml
+          test "$(git -C "$U" status --porcelain)" = $' M pnpm-lock.yaml\n?? packages/client/kouwen-selected-session-example/'
+          cd "$U"
+          pnpm install --frozen-lockfile --ignore-scripts
+          test "$(git diff --numstat -- pnpm-lock.yaml)" = $'45\t0\tpnpm-lock.yaml'
+      - name: Official host libraries and client bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/dsh-rc1"
+          pnpm run build:lib:host
+          pnpm exec tsc-compat -b tsconfig.client.json
+          pnpm exec tsc-compat -b packages/client/kouwen-selected-session-example/tsconfig.json
+          pnpm --filter @kouwen/dsh-official-selected-session-example exec tsdown --config-loader native --env.DSH_BUILD_FACE client
+      - name: Inspect actual ModuleLoader registration only
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/dsh-rc1/packages/client/kouwen-selected-session-example"
+          test -s lib/index.js
+          test -s lib/client.js
+          test -s lib/types/index.d.ts
+          test -s lib/types/client/index.d.ts
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict'
+          import { readFileSync } from 'node:fs'
+          import { runInNewContext } from 'node:vm'
+          const captured = []
+          runInNewContext(readFileSync('lib/client.js', 'utf8'), {
+            window: { __ModuleLoader__: { load(entry) { captured.push(entry) } } },
+          }, { timeout: 2000 })
+          const entry = captured.find(item => item.id === '@kouwen/dsh-official-selected-session-example' && !item.chunk)
+          assert.ok(entry, 'official entry registration absent')
+          assert.equal(typeof entry.factory, 'function')
+          console.log('Official module registration captured; factory and actual UI were not run.')
+          NODE
