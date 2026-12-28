@@ -759,3 +759,9 @@ sample 中时延 p50/p95 单位毫秒，jpegBytes 是字节；只输出计数与
 - D V2 实际选择原 keyed native session/prior CAS、实际 dispatch 与同一现有原 Session 生命周期及独立回执，多个原 Session 不串归属、不重复预留/派发，A 仍不建Session。原未迁移的 legacy slot 保明确旧兼容。
 - Opt-in Host 计时同样记录 V2 actual reserved/requestWritten/terminal/claimed、A published、C scheduled/deferred、D submitted/unknown/denied；首脑HTTP实际发送与任务独立核验仍由原边界采样。重新观察不是重复执行，不声称首动作/真机速度已达标。
 - root 原 prepared V2 定向93/93、clean fresh runtime204/204、Host综合130/130（含6项原 C/D/A 跨组件 joint 与真正已核验后独立C、新旧D同原 Session），Rust原 first-wire12/12、native core6/6；均软件 fixture（原 SQLite 与 Freefall/rc.4实际代码+合成 upstream/设备/服务），非实际外网、真人/物理输入或性能验收。
+
+### 实际 installed factory → 原 V2 端到端软件联合证据与启动分段
+
+- 新 joint fixture 通过实际 `DirectNativeLauncher` 的 scope/gate/authorize/claimed callbacks（不替换这些权限回调）、原 Host/SQLite + NativeFirstApplication + NativePipeOwner + 原 prepared ComputerSession/strict SSE/文件锁/原 action ledger。合成进程/OS、MockTransport 与原官方 D carrier fixture：A一POST且零Brain/DSH；D一POST+唯一专业提交记录；C/new 与同C/revise 各一首流+一独立效果请求，合计6 POST，唯一各一个实际软件点击、同原 nativeId rev2、fresh request Binding 不重标任务，真实原C verified卡/strict ACK 与帧 clock 一致、D仍独立。原 installed 撤权路径确认软件 release。
+- opt-in 本机启动分段：实际配置校验、原AppImage预检、实际spawn到官方D metadata/首次scope观测、持久范围审核完成到新原native进程返回/typed Gate ready、warm同owner复用、原Capture实际arm+attend；不把UI可见或新进程误作OS冷缓存，不生成无语段ASR或模型POST，纯键盘/失败没有伪造Capture成功样本。
+- root installed joint1/1、综合 startup105/105；旧完整软件与真实平台验收边界不变。

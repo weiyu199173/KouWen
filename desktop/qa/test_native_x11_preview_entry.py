@@ -70,6 +70,15 @@ class X11Preview(unittest.TestCase):
             selected=companion.call_args.kwargs["native_x11_selection"]
             self.assertEqual(selected.target_signature,self.choice.target_signature)
             self.assertEqual(selected.display,self.choice.id)
+            self.assertNotIn("native_startup_metrics",companion.call_args.kwargs)
+        with patch.object(sys,"argv",[*argv,"--local-aggregate-timings"]),patch.dict(os.environ,self.env,clear=True), \
+             patch("computer_engine.runtime.x11_display_preflight.preflight_x11_displays",new_callable=AsyncMock,return_value=(self.choice,)), \
+             patch("desktop.qa.native_official_companion_text.main",return_value=0) as companion:
+            self.assertEqual(native_direct_entry.main(),0)
+            m=companion.call_args.kwargs["native_startup_metrics"].snapshot()
+            self.assertEqual(m["counts"]["configVerified"],1)
+            self.assertEqual(m["durations"]["directConfigValidation"]["n"],1)
+            self.assertEqual(m["counts"]["officialSpawned"],0)
         argv.remove("--native-display-signature");argv.remove(cfg.target_signature)
         with patch.object(sys,"argv",argv),patch.dict(os.environ,self.env,clear=True), \
              patch("desktop.qa.native_official_companion_text.main") as companion,redirect_stderr(StringIO()):

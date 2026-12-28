@@ -61,3 +61,111 @@ class FirstTurnMetrics:
             result[source]={"counts":{e:counts.get((source,e),0) for e in sorted(self.EVENTS)},"durations":spans}
         return {"schema":1,"clock":"host.monotonic","evidence":"local-host-observation",
                 "sampleWindowPerSpan":self.CAP,"sources":result}
+
+
+class NativeStartupMetrics:
+    """Optional exact local launch/activation timings, not a UI visibility proof.
+
+    Only fixed labels and numeric durations survive a generation. A reused
+    original owner is distinct from a freshly launched owner (not an assertion
+    about cold OS caches). No authority, media, path, identity, or I/O here.
+    """
+    COUNTS=("configAttempt","configVerified","companionPreflightAttempt","companionPreflightVerified","officialSpawnAttempt","officialSpawned",
+            "pairedDMetadataObserved","pairedScopeObserved","scopeAccepted",
+            "newOwnerAttempt","reuseOwnerAttempt","generationLaunched","typedGateReady",
+            "reusedOwnerReady","captureArmedNew","captureArmedReused")
+    SPANS=("directConfigValidation","companionPreflight","officialSpawnToDMetadata","officialSpawnToFirstScopeObservation",
+           "scopeAcceptedToGenerationLaunch","scopeAcceptedToTypedGate","generationLaunchToTypedGate",
+           "scopeAcceptedToReusedOwner","scopeAcceptedToCaptureNew","scopeAcceptedToCaptureReused",
+           "gateReadyToCaptureNew","reusedOwnerReadyToCapture")
+    CAP=128
+    def __init__(self,clock=monotonic_ns):
+        self._clock=clock;self._guard=Lock();self._counts=Counter();self._samples={}
+        self._config=None;self._preflight=None;self._spawn=None;self._once=set()
+    def _count(self,name):self._counts[name]+=1
+    def _span(self,name,start,end):
+        if start is None or end<start:return
+        if name not in self._samples:self._samples[name]=deque(maxlen=self.CAP)
+        self._samples[name].append(end-start)
+    def config_attempt(self):
+        with self._guard:self._config=self._clock();self._count("configAttempt")
+    def config_verified(self):
+        with self._guard:
+            if self._config is None or "config" in self._once:return
+            self._once.add("config");self._count("configVerified")
+            self._span("directConfigValidation",self._config,self._clock())
+    def preflight_attempt(self):
+        with self._guard:self._preflight=self._clock();self._count("companionPreflightAttempt")
+    def preflight_verified(self):
+        with self._guard:
+            if self._preflight is None or "preflight" in self._once:return
+            self._once.add("preflight");self._count("companionPreflightVerified")
+            self._span("companionPreflight",self._preflight,self._clock())
+    def spawn_attempt(self):
+        with self._guard:self._spawn=self._clock();self._count("officialSpawnAttempt")
+    def spawned(self):
+        with self._guard:
+            if self._spawn is None or "spawned" in self._once:return
+            self._once.add("spawned");self._count("officialSpawned")
+    def paired_observed(self,lane):
+        count,span={"d":("pairedDMetadataObserved","officialSpawnToDMetadata"),
+           "scope":("pairedScopeObserved","officialSpawnToFirstScopeObservation")}[lane]
+        with self._guard:
+            if self._spawn is None or "spawned" not in self._once or lane in self._once:return
+            self._once.add(lane);self._count(count);self._span(span,self._spawn,self._clock())
+    def activation(self):
+        with self._guard:
+            now=self._clock();self._count("scopeAccepted")
+            return _NativeStartupAttempt(self,now)
+    def snapshot(self):
+        with self._guard:
+            counts=dict(self._counts);samples={k:tuple(v) for k,v in self._samples.items()}
+        out={}
+        for name,rows in samples.items():
+            values=sorted(rows)
+            def q(frac):return round(values[ceil(len(values)*frac)-1]/1e6,3)
+            out[name]={"n":len(values),"p50Ms":q(.5),"p95Ms":q(.95)}
+        return {"schema":1,"evidence":"observed-local-boundaries","sampleWindowPerSpan":self.CAP,
+                "counts":{n:counts.get(n,0) for n in self.COUNTS},"durations":out}
+
+
+class _NativeStartupAttempt:
+    """Only attached to the exact post-review activation; no task stored."""
+    def __init__(self,metrics,accepted):
+        self.metrics=metrics;self.accepted=accepted;self.kind=None
+        self.launched=None;self.gate=None;self.capture=False
+    def owner_attempt(self,reused):
+        m=self.metrics
+        with m._guard:
+            if self.kind is not None:return
+            self.kind="reuse" if reused else "new"
+            m._count("reuseOwnerAttempt" if reused else "newOwnerAttempt")
+    def generation_launched(self):
+        m=self.metrics
+        with m._guard:
+            if self.kind!="new" or self.launched is not None:return
+            self.launched=m._clock();m._count("generationLaunched")
+            m._span("scopeAcceptedToGenerationLaunch",self.accepted,self.launched)
+    def owner_ready(self):
+        m=self.metrics
+        with m._guard:
+            if self.kind is None or self.gate is not None or self.kind=="new" and self.launched is None:return
+            self.gate=m._clock()
+            if self.kind=="new":
+                m._count("typedGateReady")
+                m._span("scopeAcceptedToTypedGate",self.accepted,self.gate)
+                m._span("generationLaunchToTypedGate",self.launched,self.gate)
+            else:
+                m._count("reusedOwnerReady")
+                m._span("scopeAcceptedToReusedOwner",self.accepted,self.gate)
+    def capture_armed(self):
+        m=self.metrics
+        with m._guard:
+            if self.gate is None or self.capture:return
+            self.capture=True;end=m._clock()
+            if self.kind=="new":
+                m._count("captureArmedNew");m._span("scopeAcceptedToCaptureNew",self.accepted,end)
+                m._span("gateReadyToCaptureNew",self.gate,end)
+            else:
+                m._count("captureArmedReused");m._span("scopeAcceptedToCaptureReused",self.accepted,end)
+                m._span("reusedOwnerReadyToCapture",self.gate,end)

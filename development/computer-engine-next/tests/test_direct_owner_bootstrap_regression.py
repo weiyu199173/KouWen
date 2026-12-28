@@ -151,8 +151,9 @@ class ActualDirectC(DirectBootstrap):
         from tests.test_direct_c_original_scheduler import jpeg,sse
         from computer_engine.runtime.direct_action_effect import EFFECT_NAME,VERIFIED
         home=self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ,{"HOME":home,DIRECT_MARKER:"1",GENERATION_SLOT:"4",CLOCK_SLOT:CLOCK,
-            CAP_SLOT:"512",KEY_SLOT:"synthetic-test-only"},clear=True))
+        self.enterContext(patch.dict(os.environ,{"HOME":home,DIRECT_MARKER:"1",
+            GENERATION_SLOT:str(getattr(self,"fixture_owner_generation",4)),CLOCK_SLOT:CLOCK,
+            CAP_SLOT:str(getattr(self,"fixture_token_cap",512)),KEY_SLOT:getattr(self,"fixture_key","synthetic-test-only")},clear=True))
         self.enterContext(patch("computer_engine.runtime.direct_owner_bootstrap.local_clock_ref",return_value=CLOCK))
         self.enterContext(patch("computer_engine.runtime.native_frame_factory.local_clock_ref",return_value=CLOCK))
         self.enterContext(patch.object(httpx.AsyncHTTPTransport,"handle_async_request",side_effect=AssertionError("no external HTTP allowed")))
@@ -163,7 +164,9 @@ class ActualDirectC(DirectBootstrap):
         self.posts=[];self.commands=[];self.seq=0;self.at=10.;self.relation="new";self.proposal="click 500 500";self.frame_color="red"
         self.effect_started=asyncio.Event();self.effect_wait=None;self.route_override=None
         self.half_frame_model=False;self.half_frame_effect=False
-        self.witness_signature="f"*64 if self._testMethodName=="test_actual_signed_display_never_admits_missing_or_wrong_target" else None
+        self.witness_signature=getattr(self,"fixture_witness_signature",None)
+        if self.witness_signature is None and self._testMethodName=="test_actual_signed_display_never_admits_missing_or_wrong_target":
+            self.witness_signature="f"*64
         async def frame(color,at,*,metadata=True):
             self.at=at;self.seq+=1;s=self.s
             await s.receive(HEADER.pack(1,at+.01,self.seq)+jpeg(color))

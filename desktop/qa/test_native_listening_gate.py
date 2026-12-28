@@ -112,6 +112,8 @@ class NativeModeWire(unittest.TestCase):
         # Primary Host in setUp is unstarted; exercise a separate exact
         # local profile with the same synthetic paired provider/driver.
         h=CompanionHost(Assistant(self.root.parent/"prepared.sqlite3"),dsh=self.link,dsh_text_only=True)
+        from desktop.assistant.first_turn_metrics import NativeStartupMetrics
+        h._native_startup_metrics=NativeStartupMetrics()
         self.addCleanup(lambda:h.begin_shutdown(wait_for_voice=True))
         owner=object();events=[];release=set()
         def prepare(a):
@@ -119,6 +121,12 @@ class NativeModeWire(unittest.TestCase):
             self.assertEqual(len(self.reviews),1)
             self.assertTrue(a.starting_current());self.assertFalse(a.authority_current())
             self.assertEqual(self.driver.device.names(),[]);self.assertEqual(self.sent,[])
+            # This fixture substitutes only the original native owner gate.
+            # Real Capture.start/ordered arm below must still deliver its
+            # own observed callback before the capture sample exists.
+            trace=a.startup_trace
+            trace.owner_attempt(False);trace.generation_launched();trace.owner_ready()
+            self.assertEqual(h._native_startup_metrics.snapshot()["counts"]["captureArmedNew"],0)
             self.ready=True;return True
         def retire(a):events.append("retire preparation");release.add(a);return True
         binding=NativeFirstInputBinding(selected=lambda:self.scope,ready=lambda _:self.ready,
@@ -133,6 +141,8 @@ class NativeModeWire(unittest.TestCase):
         self.assertFalse(a.starting_current());self.assertTrue(a.authority_current())
         source=h._listening_fixture._source
         self.assertTrue(wait(lambda:source._scope is not None))
+        self.assertTrue(wait(lambda:h._native_startup_metrics.snapshot()["counts"]["captureArmedNew"]==1))
+        self.assertEqual(h._native_startup_metrics.snapshot()["durations"]["gateReadyToCaptureNew"]["n"],1)
         for _ in range(34):self.driver.push(self.driver.frame(0))
         self.assertTrue(wait(lambda:source.diagnostic_view()["quietGatePasses"]==1))
         self.say();self.assertTrue(wait(lambda:len(self.admitted)==1))

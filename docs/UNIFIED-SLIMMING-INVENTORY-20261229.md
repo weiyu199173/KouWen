@@ -81,3 +81,20 @@ DirectNativeLauncher 的 ready/preflight 一次调用本已涵盖精确当前 sc
 同一原启动工厂软件夹具对照每轮 active 4 次→1 次、owner continuity 3 次→1 次 signed
 ASR receiver 文件读；包括无屏 A/D 与明确 X11 选址。此为本地读取次数减少，不是
 真实 CPU/内存/耗时百分比；实测目标不降低。
+
+### 第五批：启动与恢复必须分开测量
+
+已接原已安装 native direct entry 同一 --local-aggregate-timings 本地汇总的 startup
+字段；默认关闭。每个阶段固定命名、P50/P95/n、尝试/已实际到达计数，最近128个样本。
+直接入口 config 从已识别参数后的实际摘要/显示选择校验至配置验证；companionPreflight
+另含官方 AppImage 摘要、原 GTK/WebKit/平台/档案预检（不是应用启动后耗时）。
+AppImage Popen 发起至官方配对 D 元数据首次完整成功观测单独测，首次整个已选择 scope
+实际观测也单独测（可能在用户点击时才发生，不能把等待点击冒充服务启动）。
+scopeAccepted 从原 scope 审查及持久 revision/撤权检查通过、构造精确 Activation 时开始，
+已复用原 owner 与新建原 OwnerGeneration 分列；新建返回实际进程代次、真实 typed OS
+Gate ready（含真实权限许可耗时）均为不同边界。复用 owner 从当前 exact ready 结束，不
+假造新 OS Gate。原 Capture 真正启动、arm ordered source 且原 attend 回调成功时才
+记录 captureArmed（仍非安静门、有效语段/ASR 或 UI状态证明）；键盘纯文本准备或开麦
+失败不填写 Capture 成功。无额外等待/模型调用；UI已可见没有实际时间戳证据，不报
+首屏可见耗时。新代次/复用仅说明原进程是否需要新建，不代表磁盘/OS缓存是否冷暖。
+该指标未涉及实际官方程序/用户硬件，正式 Linux 同型号同场景实测仍需单独验收。

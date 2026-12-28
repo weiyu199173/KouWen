@@ -55,7 +55,7 @@ class Process:
     async def wait_exit(self):return self.exit_code if self.stopped else None
 
 class InstalledLaunch(unittest.TestCase):
-    screen="selected-display";input="selected-display";display=None;signature=None;label=None
+    screen="selected-display";input="selected-display";display=None;signature=None;label=None;measure_startup=False
     def eventually(self,check,timeout=3.):
         end=time.monotonic()+timeout
         while time.monotonic()<end:
@@ -67,6 +67,11 @@ class InstalledLaunch(unittest.TestCase):
         self.official_exited=[False]
         official=SimpleNamespace(poll=lambda:1 if self.official_exited[0] else None)
         self.h=CompanionHost(Assistant(t/"profile.sqlite3"),dsh=OfficialDesktopLink(pair,"a"*64,official,listening_native=True),dsh_text_only=True)
+        if self.measure_startup:
+            from desktop.assistant.first_turn_metrics import NativeStartupMetrics
+            self.h._native_startup_metrics=NativeStartupMetrics()
+            self.h._native_startup_metrics.spawn_attempt()
+            self.h._native_startup_metrics.spawned()  # fixture, not actual official process
         p=t/"verified-python";p.write_bytes(b"synthetic installed interpreter");n=t/"verified-owner";n.write_bytes(b"synthetic installed owner")
         engine=t/"engine";engine.mkdir(mode=0o700)
         self.config=InstalledDirectSelection(p,hashlib.sha256(p.read_bytes()).hexdigest(),n,hashlib.sha256(n.read_bytes()).hexdigest(),
@@ -267,5 +272,22 @@ class ExplicitX11Selected(InstalledLaunch):
             self.assertFalse(a.authority_current());self.assertFalse(a.local_current())
         self.eventually(lambda:self.launches[0].stopped)
 
+
+class MeasuredInstalledLaunch(InstalledLaunch):
+    measure_startup=True
+    def test_actual_factory_observes_ready_and_warm_without_fabricated_capture(self):
+        m=self.h._native_startup_metrics
+        self.assertEqual(m.snapshot()["counts"]["pairedDMetadataObserved"],1)
+        self.assertEqual(m.snapshot()["counts"]["pairedScopeObserved"],1)
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        self.assertTrue(self.consent.mute(self.binding.owner))
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        c=m.snapshot()["counts"]
+        self.assertEqual(c["scopeAccepted"],2)
+        self.assertEqual(c["generationLaunched"],1);self.assertEqual(c["typedGateReady"],1)
+        self.assertEqual(c["reusedOwnerReady"],1)
+        # Existing fixture intercepts Capture.start; no actual ordered
+        # reader open event occurred and Capture cannot be called ready.
+        self.assertEqual(c["captureArmedNew"],0);self.assertEqual(c["captureArmedReused"],0)
 
 if __name__=="__main__":unittest.main()

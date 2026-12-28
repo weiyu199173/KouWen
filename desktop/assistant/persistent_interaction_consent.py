@@ -334,6 +334,12 @@ class InteractionActivation:
     veto:object=field(default_factory=threading.Event,repr=False)
     retire_requested:bool=False
     preparing:bool=False
+    startup_trace:object=field(default=None,repr=False)
+    def __post_init__(self):
+        # Constructed only after the exact durable scope checks in enable.
+        # The optional numeric trace never owns the activation or authorizes it.
+        m=getattr(self.controller,"_native_startup_metrics",None)
+        if m is not None:self.startup_trace=m.activation()
     def local_current(self):return not self.veto.is_set()
     def starting_current(self):
         # Only the one native user activation may prepare the original

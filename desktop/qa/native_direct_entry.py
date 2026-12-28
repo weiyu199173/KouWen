@@ -49,6 +49,10 @@ def main():
     args,rest=p.parse_known_args()
     if "--confirmed-native-continuous-preview" not in rest:
         p.error("explicit native continuous preview required")
+    startup=None
+    if "--local-aggregate-timings" in rest:
+        from desktop.assistant.first_turn_metrics import NativeStartupMetrics
+        startup=NativeStartupMetrics();startup.config_attempt()
     try:
         choice=None
         if (args.native_display is None)!=(args.native_display_signature is None):raise ValueError("exact display selection required")
@@ -71,11 +75,13 @@ def main():
     except (OSError,ValueError,RuntimeError,asyncio.TimeoutError):
         print("实际已安装原生首脑配置未通过校验；未启动或采集。",file=sys.stderr)
         return 2
+    if startup is not None:startup.config_verified()
     old=sys.argv
     try:
         sys.argv=[old[0],*rest]
+        measured={} if startup is None else {"native_startup_metrics":startup}
         return companion_main(native_first_owner_factory=installed_factory(config),
-                              native_x11_selection=config if args.native_x11_preview else None)
+                              native_x11_selection=config if args.native_x11_preview else None,**measured)
     finally:sys.argv=old
 
 if __name__=="__main__":raise SystemExit(main())

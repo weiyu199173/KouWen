@@ -152,6 +152,8 @@ class DirectNativeLauncher:
                 m=await asyncio.to_thread(self._read_metadata)
                 if m is not None and self._base_current():
                     with self.lock:self._meta=m;self._meta_at=time.monotonic()
+                    startup=getattr(self.host,"_native_startup_metrics",None)
+                    if startup is not None:startup.paired_observed("d")
             except asyncio.CancelledError:raise
             except Exception:pass # absence/expiry is not a grant
             await asyncio.sleep(15. if self._meta is not None else 2.)
@@ -166,9 +168,12 @@ class DirectNativeLauncher:
         with self.lock:selected=self._meta
         if asr is None or selected is None:return None
         r=DirectFirstReceiver()
-        return InteractionScope(asr,InteractionReceiver(r.provider,r.endpoint,r.configuration),self.config.screen,
+        scope=InteractionScope(asr,InteractionReceiver(r.provider,r.endpoint,r.configuration),self.config.screen,
             self.config.input,dsh_receiver=InteractionReceiver(selected.provider,selected.endpoint,selected.configuration),
             target_signature=self.config.target_signature,target_label=self.config.target_label)
+        startup=getattr(self.host,"_native_startup_metrics",None)
+        if startup is not None:startup.paired_observed("scope")
+        return scope
     def preflight(self,scope):
         # Exact local config, metadata and original artifact verification.
         # No permission file writes, capture, provider request or subprocess.
@@ -247,11 +252,16 @@ class DirectNativeLauncher:
             await asyncio.sleep(.15)
     async def _prepare(self,a):
         if not a.starting_current() or self.selected()!=a.scope:return False
+        metric=getattr(a,"startup_trace",None)
         with self.lock:
             old=self.state
             if old is not None:
-                return bool(not old.retiring and old.scope==a.scope and self.ready(a.scope))
+                if metric is not None:metric.owner_attempt(reused=True)
+                ok=bool(not old.retiring and old.scope==a.scope and self.ready(a.scope))
+                if ok and metric is not None:metric.owner_ready()
+                return ok
             s=self.state=_Owned(a,a.scope,secrets.randbits(62) or 1)
+            if metric is not None:metric.owner_attempt(reused=False)
         try:
             clock=local_clock_ref()
             selected=DirectOwnerSelection(s.generation,clock,self.config.tokens)
@@ -274,6 +284,7 @@ class DirectNativeLauncher:
                     local_timing_sink=self.host.record_native_timing if getattr(self.host,"_measure_native_first",False) else None)
             finally:del key
             s.process=g;s.launching=False
+            if metric is not None:metric.generation_launched()
             pipe=g.owner
             async def await_ready():
                 while a.starting_current() and not s.retiring:
@@ -291,6 +302,7 @@ class DirectNativeLauncher:
                     if event["type"] in ("error","stopped"):return False
                 return False
             if not await asyncio.wait_for(await_ready(),60.) or not a.starting_current():return False
+            if metric is not None:metric.owner_ready()
             app=NativeFirstApplication(self.host,self.gateway,pipe=pipe,loop=self.loop,owner_generation=s.generation,
                 clock_ref=clock,ttl_ns=60_000_000_000,capability=lambda:self._capability(s),
                 capability_current=lambda c:self._current_capability(s,c),os_permission=self.os_permission,

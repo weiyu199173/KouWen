@@ -39,7 +39,13 @@ class ListeningFixtureController:
         # automatic reopen, and the existing ordered quiet gate remains.
         if self._source is not source or not self._approval.current(self._owner):
             return False
-        return source.attend(token)
+        ready=source.attend(token)
+        a=self._approval.activation
+        # Called by original reader only after actual Capture starts and
+        # arms its ordered source. Quiet/valid speech/ASR are later gates.
+        if ready is True and self._approval.real and a is not None and a.startup_trace is not None:
+            a.startup_trace.capture_armed()
+        return ready
 
     def _capture_onset(self,source,token,ordinal,_begin):
         # The VAD reader must not block on screen scheduling or fail the

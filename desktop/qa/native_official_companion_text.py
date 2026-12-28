@@ -157,6 +157,8 @@ class CompanionHost(Host):
                     current_ready_scope=None if current_ready_scope is None else lambda scope:same_owner() and current_ready_scope(scope) is True and same_owner(),
                     current_preflight_scope=None if current_preflight_scope is None else lambda scope:same_owner() and current_preflight_scope(scope) is True and same_owner())
             except (ValueError,OSError,TypeError):return False
+            startup=getattr(self,"_native_startup_metrics",None)
+            if startup is not None:c._native_startup_metrics=startup
             self._interaction_consent=c
             return True
 
@@ -631,7 +633,9 @@ def _local_performance_summary(core):
         voice=None if src is None else {"jobStarted":src.get("decodeStarted"),
                "accepted":src.get("decodeAccepted"),"latency":src.get("listeningLatency"),
                "endpoint":src.get("listeningEndpoint")}
-        return {"kouwenLocalTiming":1,"first":first,"voiceLatestActivation":voice}
+        startup=getattr(core,"_native_startup_metrics",None)
+        return {"kouwenLocalTiming":1,"first":first,"voiceLatestActivation":voice,
+                "startup":None if startup is None else startup.snapshot()}
     except Exception:
         # Broken pipe, diagnostic unavailability etc must not block Stop/
         # resource reclamation or change accepted task outcomes.
@@ -658,7 +662,7 @@ def _verified_x11_preview_selection(selection,env):
     except (OSError,ValueError,RuntimeError,asyncio.TimeoutError):return False
 
 
-def main(*,native_first_owner_factory=None,native_x11_selection=None):
+def main(*,native_first_owner_factory=None,native_x11_selection=None,native_startup_metrics=None):
     # This callable is supplied only by the trusted installed launcher.
     # Direct CLI invocation cannot acquire a first-decision adapter from
     # flags, paths, renderer messages or a synthetic fallback.
@@ -679,6 +683,12 @@ def main(*,native_first_owner_factory=None,native_x11_selection=None):
     p.add_argument("--submit-once",action="store_true",help="Send only the fixed fictional one-line event-horizon question through the original Host, once")
     args=p.parse_args()
     native=args.confirmed_native_continuous_preview
+    startup=None
+    if native and args.local_aggregate_timings:
+        from desktop.assistant.first_turn_metrics import NativeStartupMetrics
+        if native_startup_metrics is not None and type(native_startup_metrics) is not NativeStartupMetrics:return 2
+        startup=NativeStartupMetrics() if native_startup_metrics is None else native_startup_metrics
+        startup.preflight_attempt()
     native_profile=None
     ozone_platform="wayland"
     if native_x11_selection is not None and not native:return 2
@@ -737,6 +747,7 @@ def main(*,native_first_owner_factory=None,native_x11_selection=None):
     # The owner explicitly confirmed the previous normal app fully exited.
     # Launch the same trusted official AppImage and same existing Home, once.
     try:
+        if startup is not None:startup.preflight_verified();startup.spawn_attempt()
         process=subprocess.Popen([str(args.appimage),"--ozone-platform="+ozone_platform],env=env,
                     stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
     except OSError:
@@ -746,6 +757,7 @@ def main(*,native_first_owner_factory=None,native_x11_selection=None):
         except OSError:pass
         print("未能启动已校验的官方工作台；未开启麦克风或采集。",file=sys.stderr)
         return 2
+    if startup is not None:startup.spawned()
     gateway=OfficialDesktopLink(root,secret,process,voice_preview=args.confirmed_one_official_voice_preview,listening_native=native)
     resources=None
     audio_worker=audio_session=audio_source=core=prepared=None
@@ -758,6 +770,7 @@ def main(*,native_first_owner_factory=None,native_x11_selection=None):
                                appearance_data_root=data,plain_keyboard=not (native or args.submit_once or gateway.voice_preview))
             if native:
                 core._measure_native_first=args.local_aggregate_timings
+                core._native_startup_metrics=startup
                 if args.local_aggregate_timings:
                     from desktop.qa.native_first_resources import RootResources
                     try:resources=RootResources(core,process).start()
