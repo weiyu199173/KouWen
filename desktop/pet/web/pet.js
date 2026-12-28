@@ -570,6 +570,14 @@
     const card=briefModel?.select(key);
     if(!card)return;
     if(card.plainText&&plainRealMode)return;
+    if(card.firstInput===true){
+      // Open the exact local first-input receipt, never the currently
+      // selected unrelated DSH/native task. Text remains literal.
+      showMode('tasks');
+      $('task-history-detail').hidden=false;
+      put('task-history-detail',card.title+'：'+card.firstDetail);
+      return;
+    }
     if(card.current){showMode('detail',false);detailCardKey=card.key;paintBoundDetail();focusReadout();return;}
     const persisted=shownHistory()?.records.find(r=>sameHistoryRecord(card,r));
     if(persisted){inspectHistory(persisted.key);return;}

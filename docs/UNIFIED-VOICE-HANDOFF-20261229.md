@@ -514,3 +514,8 @@ Freefall pinned 9c899c04 和原 Linux prepare_owner_stage 实际 materialize：
 - 使用原 `SessionController.create/resolveAgent`、原 Agent.followup/inbox、原 Session.readEvents；D new 由原 Host 预留唯一 Session candidate（不重复 mint），继续使用原 session + task identity/new revision；实际 pending revise 仅替换确切未领取 message，无法证明 active claimed turn 的公共 rc.4 CAS 时明确拒绝，不伪造安全改口。异常且可能已提交→unknown，不自动复送。
 - 仅核对已有合法 workspace/preset/model/会话/真实 task revision 和 goal hash，原完整 DSH 专业执行能力由实际官方 Agent 维持，不使用旧固定 D 预览 preset，不创建第二运行时。查询 bounded message log 与原 request ID 去重；当前 32768 event/ID 安全上界，未来长时需采用 Host 持久递增序列及经核验的增量日志游标，不应将永久耗尽当正常产品。
 - 实际官方原 Session+message log 夹具通过（Controller create/resolve/Agent inbox driver 为受控 synthetic）；原 Node20/20。真实官方 App、真实 DSH Session 与 tools execution 未验；仍需原配对 typed request carrier 及原 Host task ledger 的调用入口，不宣称已安装上线。
+
+### 第二十三窄片：原三槽气泡首决策反馈读入
+
+- 原 task-briefing/pet.js 增加独立 exact `nativeFirstDecision` snapshot lane，既有三槽、动效、固定 X 关闭及详情入口均保留；scope 轮换清除旧 projection，普通 A 答复/后续输入不覆盖其他前台 C/D task/Stop。C deferred/scheduled、D submitted 只标等待核验或等待真实结果，未知不冒充成功。
+- 点击新卡片只展示该原输入的字面详情（非其他 task 的执行/授权控制）。原 JS 回归与新用例34/34，pet.js 语法通过。实际 Host snapshot 绑定由现有 launcher/Host registry 后续接入，尚未进行真实桌面 GUI 验收。

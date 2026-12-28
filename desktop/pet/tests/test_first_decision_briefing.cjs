@@ -1,0 +1,39 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {create}=require('../web/task-briefing.js');
+const id=n=>n.toString(16).padStart(32,'0');
+const record=(n,status,route,text='')=>({taskId:id(100+n),revision:1,requestId:id(n),status,text,...(route?{route}:{})});
+const snapshot=(records,scope=id(999),old={})=>({...old,nativeFirstDecision:{scope,records}});
+const old={phase:'thinking',dshTask:{taskId:id(50),revision:1,paused:false},dshPreview:{taskId:id(50),revision:1,status:'ready'}};
+function harness(){const m=create({ttl:1000});let seq=0,now=0;return {m,feed:s=>m.ingest(s,{scope:'local-page',sequence:++seq},now),view:()=>m.view(now),step:ms=>{now+=ms;return m.view(now)}}}
+test('first A/C/D receipts coexist and old lane remains genuine; no work completion implied',()=>{
+ const h=harness();h.feed(snapshot([record(1,'computer_deferred','C'),record(2,'dsh_submitted','D'),record(3,'answer','A','完整答复')],id(999),old));
+ const v=h.view();assert.equal(v.visible.length,3);assert.equal(v.queued,1);
+ assert.equal(v.records.filter(x=>x.firstInput).length,3);
+ assert.equal(v.records.find(x=>x.status==='first-computer_deferred').fixed,false);
+ assert.equal(v.records.find(x=>x.status==='first-dsh_submitted').fixed,false);
+ const a=v.records.find(x=>x.status==='first-answer');assert.equal(a.fixed,true);assert.equal(a.firstDetail,'完整答复');assert.equal(a.boundTaskId,id(103));
+ assert.ok(v.records.some(x=>x.kind==='dsh'&&x.current));
+ h.step(100000);assert.ok(h.view().visible.some(x=>x.key===a.key));
+ h.m.dismiss(a.key,100000);h.feed(snapshot([record(3,'answer','A','完整答复')],id(999),old));assert.ok(!h.view().visible.some(x=>x.key===a.key));
+});
+test('provisional cannot become work proof, genuine terminal replaces expired card, immutable terminal',()=>{
+ const h=harness();h.feed(snapshot([record(1,'provisional','A','尚未完整')]));h.step(5000);
+ assert.equal(h.view().visible.length,0);
+ h.feed(snapshot([record(1,'answer','A','真实完整版')]));const a=h.view().visible[0];assert.equal(a.firstDetail,'真实完整版');
+ h.feed(snapshot([record(1,'answer','A','冒充另一答复')]));assert.equal(h.m.select(a.key).firstDetail,'真实完整版');
+});
+test('scope change removes old first details without retiring original DSH',()=>{
+ const h=harness();h.feed(snapshot([record(1,'answer','A','档案一答复')],id(999),old));
+ let a=h.view().records.find(x=>x.firstInput);h.feed(snapshot([],id(1000),old));
+ assert.equal(h.m.select(a.key),null);assert.ok(h.view().records.some(x=>x.kind==='dsh'));
+});
+test('corruption, wrong route or oversize records deny display without fake status',()=>{
+ const h=harness();h.feed(snapshot([record(1,'computer_scheduled','A')],id(999),old));
+ assert.equal(h.view().records.some(x=>x.firstInput),false);
+ h.feed(snapshot([record(1,'answer','A','正文'),record(1,'answer','A','再次')],id(999),old));
+ assert.equal(h.view().records.some(x=>x.firstInput),false);
+ h.feed(snapshot([record(2,'answer','A','正文')],id(999),old));assert.equal(h.view().records.filter(x=>x.firstInput).length,1);
+ h.feed({...old,nativeFirstDecision:{scope:'bad',records:[]}});assert.equal(h.view().records.some(x=>x.firstInput),false);
+});
