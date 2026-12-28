@@ -426,4 +426,31 @@ class DirectRetirementOrdering(unittest.TestCase):
         self.assertEqual(driver.device.names().count("close"), 1)
 
 
+class AdaptiveListeningEndpoint(unittest.TestCase):
+    @staticmethod
+    def feed(seg,count,loud):
+        return [seg.feed(object(),loud) for _ in range(count)]
+
+    def test_short_clean_speech_finishes_at_19_quiet_frames(self):
+        from .continuous import _Utterance
+        seg=_Utterance(max_frames=666,quiet_end=19,trim_limit_tail=True,adaptive=True)
+        self.assertEqual(self.feed(seg,40,False),[None]*40)
+        self.assertEqual(self.feed(seg,10,True),[None]*10)
+        self.assertEqual(self.feed(seg,18,False),[None]*18)
+        self.assertEqual(seg.feed(object(),False)[0],"final")
+
+    def test_internal_pause_or_long_speech_extends_tail_then_resets(self):
+        from .continuous import _Utterance
+        for loud,pause in ((10,True),(40,False)):
+            seg=_Utterance(max_frames=666,quiet_end=19,trim_limit_tail=True,adaptive=True)
+            self.feed(seg,loud,True)
+            if pause:
+                self.assertEqual(self.feed(seg,7,False),[None]*7)
+                self.feed(seg,8,True)
+            self.assertEqual(self.feed(seg,25,False),[None]*25)
+            self.assertEqual(seg.feed(object(),False)[0],"final")
+            self.feed(seg,10,True);self.assertEqual(self.feed(seg,18,False),[None]*18)
+            self.assertEqual(seg.feed(object(),False)[0],"final")
+
+
 if __name__=="__main__":unittest.main()

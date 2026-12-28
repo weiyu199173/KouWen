@@ -412,6 +412,7 @@ def present_native_audio_approval(owner,*,profile="short"):
 # Production must add a native consent with explicit receiver/range/expiry
 # and a repeatable verified transport. The existing one-shot grant is intact.
 _LISTENING_FIXTURE=object()
+LISTENING_SEGMENT_MAX_FRAMES=_LONG_SEGMENT_FRAMES
 
 
 class ListeningFixtureApproval:

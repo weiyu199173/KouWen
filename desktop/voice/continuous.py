@@ -43,9 +43,11 @@ class _Final:
 
 class _Utterance:
     """Existing followup gate and pre/terminal PCM, with original frame support."""
-    def __init__(self, *, max_frames=MAX_FRAMES, quiet_end=FOLLOW_SILENT_END, trim_limit_tail=False):
+    def __init__(self, *, max_frames=MAX_FRAMES, quiet_end=FOLLOW_SILENT_END, trim_limit_tail=False, adaptive=False):
         self.max_frames=max_frames
         self.quiet_end=quiet_end
+        self._base_quiet_end=quiet_end
+        self._adaptive=adaptive
         self.trim_limit_tail=trim_limit_tail
         self.pre = deque(maxlen=5)
         self.frames = []
@@ -59,6 +61,7 @@ class _Utterance:
         self.voiced = self.quiet = 0
         self.discard = False
         self.ordinal = None
+        self.quiet_end=self._base_quiet_end
 
     def feed(self, frame, loud):
         if not self.frames and not self.discard:
@@ -67,6 +70,12 @@ class _Utterance:
                 return None
             self.frames.extend(self.pre)
             self.pre.clear()
+        # Experimental acoustic endpoint for the new listening lane only.
+        # A substantial internal pause or longer speech extends the tail;
+        # do not infer semantic completion or ASR text from an energy flag.
+        if self._adaptive and loud and not self.discard:
+            if self.voiced>=34 or self.voiced>0 and self.quiet>=6:
+                self.quiet_end=max(self.quiet_end,26)  # 780ms at 30ms/frame
         self.quiet = 0 if loud else self.quiet + 1
         if self.discard:
             if self.quiet >= self.quiet_end:
@@ -674,8 +683,13 @@ class ContinuousSpeechSource:
         capture=None
         closed=True
         long=self._ordinary_approval is not None and self._ordinary_profile=="long"
-        segment=_Utterance(max_frames=self._ordinary_max_frames,quiet_end=self._ordinary_quiet_end,
-                           trim_limit_tail=long) if long else _Utterance()
+        if self._listening is not None:
+            from desktop.assistant.ordinary_audio_consent import LISTENING_SEGMENT_MAX_FRAMES
+            segment=_Utterance(max_frames=LISTENING_SEGMENT_MAX_FRAMES,quiet_end=SILENT_END,
+                               trim_limit_tail=True,adaptive=True)
+        else:
+            segment=_Utterance(max_frames=self._ordinary_max_frames,quiet_end=self._ordinary_quiet_end,
+                               trim_limit_tail=long) if long else _Utterance()
         epoch=-1
         quiet_gate=0
         reset=False
@@ -836,7 +850,13 @@ class ContinuousSpeechSource:
                         lane=self._selected_audio_lane()
                         if lane is not None:lane._invalidate_snapshot_locked(ordinal)
                     else:
-                        if self._diagnostic is not None:self._diagnostic["segments"]+=1
+                        if self._diagnostic is not None:
+                            self._diagnostic["segments"]+=1
+                            if self._listening is not None:
+                                q=self._diagnostic["consecutiveQuiet"]
+                                self._diagnostic["endpointQuietFrames"]=q
+                                bucket="endpointShortCount" if q<=SILENT_END else "endpointExtendedCount"
+                                self._diagnostic[bucket]=self._diagnostic.get(bucket,0)+1
                         self._sealed=True
                         begin=(OrderedSpeechMark(scope,frames[0].support_first) if ordered else frames[0].support_start_s)
                         end=(OrderedSpeechMark(scope,frames[-1].support_last+1) if ordered else frames[-1].support_end_s)
@@ -935,14 +955,14 @@ class ContinuousSpeechSource:
             return True
 
     def _run_listening_job(self,job):
-        from desktop.assistant.ordinary_audio_consent import ListeningFinal,ListeningSegment
+        from desktop.assistant.ordinary_audio_consent import ListeningFinal,ListeningSegment,LISTENING_SEGMENT_MAX_FRAMES
         def current():
             with self._cond:return self._listening_job_current_locked(job)
         try:
             if not current():return
             if (type(job.start) is not OrderedSpeechMark or type(job.end) is not OrderedSpeechMark
                     or job.start.scope is not self._scope or job.end.scope is not self._scope
-                    or type(job.pcm) is not bytes or not 0<len(job.pcm)<=MAX_FRAMES*960
+                    or type(job.pcm) is not bytes or not 0<len(job.pcm)<=LISTENING_SEGMENT_MAX_FRAMES*960
                     or len(job.pcm)%960 or job.end.sequence-job.start.sequence not in
                     (len(job.pcm)//960,len(job.pcm)//960+1)):
                 with self._cond:self._stream_issue="segment_unconfirmed"

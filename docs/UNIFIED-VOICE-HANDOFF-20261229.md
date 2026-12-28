@@ -219,3 +219,24 @@ reservation IPC 与真实原 Brain first-seed 仍在开发，不在生产为 A/D
 与 DryRunBackend、MockTransport（外网函数不允许）；66/66 通过，
 其中规范坐标 500,500 在 320×180 通过原 parser 映射为 160,90。
 未调用真实模型/设备，未验证实际 OS 输入租约，不宣称第三批完成。
+
+## 第八窄片：新持续语音路径的自适应声学句尾
+
+仅新持续 listener 的原 `_Utterance` 增带原 30ms frame 的声学 endpoint：
+短而干净的语段 19 帧安静（570ms）；较长发声或已有内部停顿时扩至
+26 帧（780ms）。真实人声再起会重置暂定安静计数，不据能量判断语义。
+原一次性长句与旧 wake/普通路径阈值不改。新路径使用原官方 ASR 666 帧
+上限（约 19.98 秒含句内停顿/支持），超限明确不提交，不将长句自动拼接
+或切成未经用户说明的多次上传。新聚合诊断按短/延长 endpoint 计数幅度，
+不含录音、转写内容或绝对时间。
+
+实际有序 Capture 合成测试验证长句超过旧 245 帧上限仍一次完整转写、
+短/长/内部停顿相应阈值与下一句重置；未针对真实用户自然语言调整 VAD
+误切率，不能声称实机断句已达到目标。复测：
+
+```sh
+XK_VERIFIED_OFFICIAL_SPEECH_MODULES=/absolute/verified/node_modules python3 -B -m unittest -q desktop.qa.test_continuous_listening_fixture desktop.qa.test_listening_speech_wire desktop.voice.test_continuous desktop.assistant.test_ordinary_audio_consent desktop.qa.test_native_official_voice_pair
+```
+
+61 项，57 通过、4 跳过（可选模型/平台依赖）。正式持续授权 + native activation
+仍在开发；当前未改变默认产品链路。

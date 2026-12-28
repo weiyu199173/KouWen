@@ -116,6 +116,16 @@ class SourceFixture(unittest.TestCase):
             self.assertEqual(self.driver.device.names().count("open"),1)
             self.assertEqual(self.driver.device.names().count("close"),1)
 
+    def test_long_utterance_complete_without_old_short_cap(self):
+        s=self.open()
+        self.driver.utterance(3500,voiced=320,quiet=26)
+        self.assertTrue(wait(lambda:len(self.admitted)==1))
+        self.assertEqual(len(self.calls),1)
+        self.assertGreater(self.calls[0][3],245*960)
+        self.assertLessEqual(self.calls[0][3],666*960)
+        self.assertEqual(s.diagnostic_view()["endpointQuietFrames"],26)
+        self.assertEqual(s.diagnostic_view()["endpointExtendedCount"],1)
+
     def test_quiet_frames_never_transcribe(self):
         s=self.open()
         for _ in range(150):self.driver.push(self.driver.frame(0))
