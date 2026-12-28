@@ -108,9 +108,20 @@ class NativeMicProjection(unittest.TestCase):
         source._reset_quiet=False;source._stream_active=object()
         v=project_native_mic(consent,controller)
         self.assertTrue(v.active);self.assertEqual(v.stage,"listening");self.assertTrue(v.asr_busy)
+        original_key=v.key
+        for issue,word in (("host_unaccepted","未被接纳"),("decoder_backlog","队列已满"),
+                           ("segment_unconfirmed","片段未确认"),("asr_unconfirmed","转写结果未确认")):
+            source._stream_issue=issue
+            notice=project_native_mic(consent,controller)
+            self.assertIn(word,notice.notice);self.assertIn("仍在聆听",notice.notice)
+            self.assertEqual(notice.key,original_key);self.assertTrue(notice.active)
+        source._stream_issue="unexpected raw private text"
+        self.assertIsNone(project_native_mic(consent,controller).notice)
+        source._stream_issue="host_unaccepted"
         stopped.set();source.reason="temporary_mute"
         v=project_native_mic(consent,controller)
         self.assertFalse(v.active);self.assertEqual(v.stage,"releasing");self.assertIsNone(v.action)
+        self.assertIsNone(v.notice)
         source.join=lambda _:True;source.release_known=False
         v=project_native_mic(consent,controller)
         self.assertEqual(v.stage,"release_unknown");self.assertIsNone(v.action)

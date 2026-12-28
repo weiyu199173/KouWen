@@ -598,6 +598,8 @@
   // legacy single foreground DSH/native lane. A first-decision receipt never
   // establishes computer effects or a completed DSH execution.
   const firstLabels=Object.freeze({
+    queued:['已接收指令','等待前一轮首决策，尚未发送模型。',false],
+    queue_retired:['待发送指令未接纳','任务或授权已变化、超时或撤回。本句没有发送模型，可重新表达。',true],
     waiting:['正在理解','正在理解这次指令…',false],
     provisional:['正在答复','正在形成答复…',false],
     answer:['普通答复','答复已完成',true],

@@ -43,6 +43,7 @@ class NativeFirstApplicationTests(unittest.IsolatedAsyncioTestCase):
         await self.writer.items.get();self.feed({"type":"ready","session":"fixture-original-owner"});await self.pipe.poll()
         self.authorized=[];self.finished=[];self.requests=[];self.scopes={};self.model_results={}
         self.hints=[];self.dsh_calls=[];self.closed=[];self.dsh_mode="submitted"
+        self.stall=set();self.held={}
         async def close_owner():
             self.closed.append(True);return True
         self.app=NativeFirstApplication(self.host,self.link,pipe=self.pipe,loop=asyncio.get_running_loop(),
@@ -127,8 +128,10 @@ class NativeFirstApplicationTests(unittest.IsolatedAsyncioTestCase):
                 if route=="A":
                     self.reply(dict(base,op="provisional",route="A"))
                     self.reply(dict(base,op="provisional",delta="完整虚构答复"))
-                    self.reply(dict(base,op="receipt",status="completed",model_terminal=True,
-                         route="A",disposition="ready",answer="完整虚构答复"))
+                    result=dict(base,op="receipt",status="completed",model_terminal=True,
+                         route="A",disposition="ready",answer="完整虚构答复")
+                    if text in self.stall:self.held[text]=result
+                    else:self.reply(result)
                 else:
                     fields=dict(route=route,relation=rel,goal=text)
                     if route=="C":fields["proposal_hash"]="c"*64
@@ -184,6 +187,29 @@ class NativeFirstApplicationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([s["revision"] for s,_ in self.dsh_calls],[1,2,3])
         self.assertEqual([s["sessionId"] for s,_ in self.dsh_calls],[first.session_ref]*3)
         self.assertEqual(self.host.snapshot(native=True)["nativeFirstDecision"]["records"][-1]["status"],"dsh_submitted")
+
+    async def test_two_A_during_real_D_submission_keep_same_original_task_and_queue(self):
+        await self.submit("持续D任务","D","new")
+        prior=self.app.dsh.prior();self.assertIsNotNone(prior)
+        self.stall.add("普通问题一")
+        self.model_results["普通问题一"]=self.model_results["普通问题二"]=("A",None)
+        self.assertTrue(self.host.native_first_text(self.owner,"普通问题一",1))
+        async with asyncio.timeout(.5):
+            while "普通问题一" not in self.held:await asyncio.sleep(.001)
+        self.assertTrue(self.host.native_first_text(self.owner,"普通问题二",1))
+        await asyncio.sleep(.03)
+        self.assertEqual(len(self.requests),2)
+        self.assertEqual(self.host.snapshot(native=True)["nativeFirstDecision"]["records"][-1]["status"],"queued")
+        self.assertTrue(self.consent.mute(self.owner)) # accepted input survives mute
+        self.reply(self.held["普通问题一"])
+        async with asyncio.timeout(1.5):
+            while len(self.finished)<3:await asyncio.sleep(.001)
+        self.assertEqual([r[0]["text"] for r in self.requests],["持续D任务","普通问题一","普通问题二"])
+        self.assertEqual(self.app.dsh.prior(),prior)
+        self.assertIs(self.host._dsh_task,prior.task)
+        self.assertEqual(len(self.dsh_calls),1)
+        self.assertEqual([s[1] for s in self.finished[-2:]],["claimed","claimed"])
+        self.assertEqual(self.host.snapshot(native=True)["nativeFirstDecision"]["records"][-1]["status"],"answer")
 
     async def test_unknown_or_unconsumed_d_submission_cannot_resubmit(self):
         self.dsh_mode="no-consume"

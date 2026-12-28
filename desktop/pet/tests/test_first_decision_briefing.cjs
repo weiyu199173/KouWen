@@ -37,3 +37,15 @@ test('corruption, wrong route or oversize records deny display without fake stat
  h.feed(snapshot([record(2,'answer','A','正文')],id(999),old));assert.equal(h.view().records.filter(x=>x.firstInput).length,1);
  h.feed({...old,nativeFirstDecision:{scope:'bad',records:[]}});assert.equal(h.view().records.some(x=>x.firstInput),false);
 });
+
+test('queued final reports no model send and exact stale queue terminal is fixed',()=>{
+ const h=harness();
+ h.feed(snapshot([record(1,'queued'),record(2,'answer','A','另一个有效答复')],id(999),old));
+ const q=h.view().records.find(x=>x.status==='first-queued');
+ assert.ok(q);assert.equal(q.fixed,false);assert.match(q.firstDetail,/尚未发送模型/);
+ h.feed(snapshot([record(1,'queue_retired'),record(2,'answer','A','另一个有效答复')],id(999),old));
+ const r=h.m.select(q.key);assert.equal(r.status,'first-queue_retired');assert.equal(r.fixed,true);
+ assert.match(r.firstDetail,/没有发送模型/);assert.ok(h.view().records.some(x=>x.kind==='dsh'&&x.current));
+ h.m.dismiss(q.key,0);h.feed(snapshot([record(1,'queue_retired')],id(999),old));
+ assert.ok(!h.view().visible.some(x=>x.key===q.key));
+});

@@ -140,6 +140,8 @@ class _Turn:
     request_sent:bool=False
     accepted:bool=False
     deferred:bool=False
+    queued:bool=False
+    expiry:asyncio.TimerHandle | None=None
 
 
 class HostFirstIngress:
@@ -181,7 +183,11 @@ class HostFirstIngress:
         self._now=now_ns or time.monotonic_ns
         self._seq=0
         self._last_audio=None
+        # Ordered exact already-bound input reservations, not a new task
+        # registry. A single original configured first-model lane drains
+        # FIFO; no queued input may reserve or send a model request early.
         self._turns={}
+        self._active_turn=None
         self._closed=False
 
     def selected(self):
@@ -266,14 +272,18 @@ class HostFirstIngress:
             header=reserve_message(b,sel.context,request_seq=a.request_seq,clock_ref=self.clock_ref,
                                    context_allowed=sel.context_allowed,want_frame=sel.want_frame)
             if not self._ticket_current_locked(ticket):return False
-            turn=_Turn(ticket,header)
+            turn=_Turn(ticket,header,queued=bool(self._turns))
             self._turns[b.request_id]=turn
             try:self.loop.call_soon_threadsafe(self._start,turn)
             except RuntimeError:
                 self._turns.pop(b.request_id,None)
                 return False
             keep=True
-            return True  # local bound task admission, not a model or D receipt
+            # Establish chronological input feedback before the original model
+            # can emit progress. A local waiting card is not model submission.
+            try:self._status(turn,"queued" if turn.queued else "waiting")
+            except Exception:pass # optional local projection cannot un-admit retained input
+            return True  # local bound input admission, not a model or D receipt
         finally:
             if not keep and type(sel) is HostTaskSelection:
                 self._finish(a,sel,"retired")
@@ -296,18 +306,49 @@ class HostFirstIngress:
         """Exact Host ledger check for the private provider/owner reservation."""
         with self.host.lock:
             t=self._turns.get(header.get("request_id")) if type(header) is dict else None
-            return t is not None and t.header==header and self._live(t)
+            return t is not None and t is self._active_turn and t.header==header and self._live(t)
+
+    def _finish_queued_locked(self,t,status="queue_retired"):
+        rid=t.ticket.binding.request_id
+        if self._turns.get(rid) is not t or t is self._active_turn:return
+        if t.expiry is not None:t.expiry.cancel();t.expiry=None
+        # This exact already-bound final never reached the original model.
+        # Do not reinterpret it against a later task/revision or auto-retry.
+        try:self._status(t,status,allow_retired=True)
+        finally:
+            self._turns.pop(rid,None)
+            self._finish(t.ticket.input,t.ticket.selection,"retired")
+
+    def _expire_queued(self,t):
+        with self.host.lock:
+            if t is not self._active_turn and self._turns.get(t.ticket.binding.request_id) is t:
+                if self._now()>=t.ticket.binding.deadline_ns or t.veto.is_set():
+                    try:self._finish_queued_locked(t)
+                    finally:self._advance_locked()
+
+    def _advance_locked(self):
+        if self._closed or self._active_turn is not None:return
+        for t in tuple(self._turns.values()):
+            if not self._live(t):
+                try:self._finish_queued_locked(t)
+                except Exception:pass  # failed trusted projection cannot wedge queue
+                continue
+            if t.expiry is not None:t.expiry.cancel();t.expiry=None
+            self._active_turn=t
+            t.queue=asyncio.Queue(maxsize=128)
+            if t.queued:
+                try:self._status(t,"waiting")
+                except Exception:pass
+            t.task=asyncio.create_task(self._drive(t))
+            return
 
     def _start(self,t):
         with self.host.lock:
-            if not self._live(t):
-                rid=t.ticket.binding.request_id
-                if self._turns.get(rid) is t:
-                    self._turns.pop(rid,None)
-                    self._finish(t.ticket.input,t.ticket.selection,"retired")
-                return
-            t.queue=asyncio.Queue(maxsize=128)
-            t.task=asyncio.create_task(self._drive(t))
+            if self._closed or self._turns.get(t.ticket.binding.request_id) is not t:return
+            if t is not self._active_turn and t.task is None and t.expiry is None:
+                left=max(0.,(t.ticket.binding.deadline_ns-self._now())/1e9)
+                t.expiry=self.loop.call_later(left,self._expire_queued,t)
+            self._advance_locked()
 
     def on_native_event(self,generation,event):
         """Trusted NativePipeOwner on_event; return False for all old events."""
@@ -317,7 +358,7 @@ class HostFirstIngress:
         r=dict(event["data"])
         with self.host.lock:
             t=self._turns.get(r["request_id"])
-            if t is None or r["header_hash"]!=digest(t.header) or (
+            if t is None or t is not self._active_turn or r["header_hash"]!=digest(t.header) or (
                     t.reserved is not None and r.get("nonce")!=t.reserved["nonce"]):
                 return True
         try:self.loop.call_soon_threadsafe(self._deliver,t,r)
@@ -363,7 +404,10 @@ class HostFirstIngress:
                 (t.ticket.binding.task_id,t.ticket.binding.revision)==(task_id,revision)]
             for t in matches:
                 t.veto.set()
-                try:self.loop.call_soon_threadsafe(lambda turn=t:asyncio.create_task(self._cancel(turn)))
+                try:
+                    if t is self._active_turn:
+                        self.loop.call_soon_threadsafe(lambda turn=t:asyncio.create_task(self._cancel(turn)))
+                    else:self.loop.call_soon_threadsafe(self._expire_queued,t)
                 except RuntimeError:pass
             return bool(matches)
 
@@ -452,22 +496,32 @@ class HostFirstIngress:
             self._status(t,"withdrawn_unknown" if t.veto.is_set() and t.request_sent else
                          "unknown" if t.request_sent else "not_admitted",allow_retired=True)
         finally:
-            if not final:await self._cancel(t)
-            with self.host.lock:
-                if self._turns.get(t.ticket.binding.request_id) is t:
-                    self._turns.pop(t.ticket.binding.request_id,None)
-                    self._finish(t.ticket.input,t.ticket.selection,
-                                 "deferred" if t.deferred else
-                                 "claimed" if final and t.accepted else
-                                 "accepted_unknown" if t.accepted else "retired")
+            try:
+                if not final:await self._cancel(t)
+            finally:
+                with self.host.lock:
+                    try:
+                        if self._turns.get(t.ticket.binding.request_id) is t:
+                            self._turns.pop(t.ticket.binding.request_id,None)
+                            self._finish(t.ticket.input,t.ticket.selection,
+                                         "deferred" if t.deferred else
+                                         "claimed" if final and t.accepted else
+                                         "accepted_unknown" if t.accepted else "retired")
+                    finally:
+                        if self._active_turn is t:self._active_turn=None
+                        self._advance_locked()
 
     async def close(self):
         with self.host.lock:
             self._closed=True
             self._last_audio=None
             turns=list(self._turns.values())
-            for t in turns:t.veto.set()
-        await asyncio.gather(*(self._cancel(t) for t in turns),return_exceptions=True)
+            for t in turns:
+                t.veto.set()
+                if t is not self._active_turn:
+                    try:self._finish_queued_locked(t)
+                    except Exception:pass
+        await asyncio.gather(*(self._cancel(t) for t in turns if t.task is not None),return_exceptions=True)
         await asyncio.gather(*(t.task for t in turns if t.task is not None),return_exceptions=True)
 
 
@@ -515,7 +569,7 @@ class HostFirstProjection:
             else:
                 item["status"]=status
                 if status in ("unknown","withdrawn_unknown","not_admitted","provider_unavailable",
-                              "blocked_visual","route_not_authorized"):item["text"]=""
+                              "blocked_visual","route_not_authorized","queue_retired"):item["text"]=""
 
     def publish_answer(self,ticket,answer,disposition):
         with self.host.lock:

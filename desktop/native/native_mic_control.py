@@ -32,6 +32,14 @@ class MicView:
                     hint=self.hint,asrBusy=self.asr_busy,notice=self.notice)
 
 
+_LISTENING_NOTICES={
+    "host_unaccepted":"本句未被接纳；仍在聆听，可重新说。",
+    "decoder_backlog":"语音转写队列已满，本句未进入队列；仍在聆听，可稍后重说。",
+    "segment_unconfirmed":"本句音频片段未确认；仍在聆听，可重新说。",
+    "asr_unconfirmed":"本句转写结果未确认；仍在聆听，可重新说。",
+}
+
+
 def project_native_mic(consent,controller):
     """Short local snapshot, no SQLite, model, OS prompt or renderer access."""
     with consent._lock:
@@ -57,10 +65,12 @@ def project_native_mic(consent,controller):
             with source._cond:
                 gate=source._reset_quiet
                 busy_asr=source._stream_active is not None
-        except Exception:actual=False;gate=True;busy_asr=False
+                issue=getattr(source,"_stream_issue",None)
+        except Exception:actual=False;gate=True;busy_asr=False;issue=None
         if actual and not gate:
             return MicView(revision,generation,"listening",True,"mute",
-                "正在转写，仍在聆听。" if busy_asr else "正在聆听。",busy_asr)
+                "正在转写，仍在聆听。" if busy_asr else "正在聆听。",busy_asr,
+                _LISTENING_NOTICES.get(issue) if type(issue) is str else None)
         if source.reason is None:
             return MicView(revision,generation,"starting",actual,"mute","正在开启或核对麦克风。")
     # An old source may still own its actual device/ASR worker; require

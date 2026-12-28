@@ -550,3 +550,9 @@ Freefall pinned 9c899c04 和原 Linux prepare_owner_stage 实际 materialize：
 - 原实际 `WireSink.execute` 最后发送边界只记录 exact cmd_id、原 FrameIdentity、verb/瞬时 keyed digest；不保存命令正文、JPEG、错误文本、长期敏感输入，不另起执行器。原正常 ACK 与真实同 session 晚 ACK 更新同记录；严格 checked release 的 cancelled IDs 明确旧未运行队列，原应急清理不会被已经取消的租约拦截。
 - 原首动作已产生的真实独立 VerifiedReadback 直接复用；活动 C handoff 无 unresolved 项时无需额外 effect verifier；有不确定旧发送才在已经 retained 的真实新帧要求 exact per-action proof，不用截图变化/whole-task score/裸 bool/新规划冒充旧效果。缺ACK等真实结果核对，不盲重试；无新增风险评分或逐动作询问。
 - root exact public prepared 源与正常 acting lock 回归127/127（新增4项同 owner action ledger 软件测试）；真实视觉效果模型/接收端和原设备输入仍未验收。现有公开 provider 与正式 owner 的 proof 生产接线尚未完成。
+
+### 第二十九窄片：ASR 忙时已有终稿的有界 FIFO，与真实未接纳提示
+
+- 原 HostFirstIngress._turns 原预约容器按 FIFO 保存至多8个已消费、不可改绑的实际 final；一个原始首模型 lane 串行处理，排队者不能提前 reserve 或发模型。原期限/Scope/task/predecessor 仍复核，旧归属改变即明确 queue_retired（未发），不暗自换任务、重试或部署新Brain。已接受终稿不因仅关麦而丢；Stop 单独撤待发记录。待理解/排队气泡在 admission 时按实际时间排序，显示失败不把实际入队回执变为失败。
+- 原麦克风界面仅在实际 capture 当前且已知 stream issue 时呈现未接纳、ASR backlog、未确认片段/转写提示，仍聆听，不重开麦、重复审核或投影原内部数据；恢复正常或退出后清除。跨新任务候选的同次模型多 target 预绑定和真正多个 D Session manager 仍未完成。
+- 云端 prepared 实际 Host/SQLite/synthetic peer、原 native input/ASR/mic 综合37/37（含两个已接纳 A 随同原持续 D、原 D task/Session 不变，用户暂停麦后已接纳 FIFO 继续；旧 task 变化/Stop 不提前发模型）。气泡 JS35/35；纯软件，不代表真实连续人声/外部服务负载下性能通过。

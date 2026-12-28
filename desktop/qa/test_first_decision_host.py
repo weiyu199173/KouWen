@@ -273,6 +273,70 @@ class HostFirstTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.dsh_calls,[])
         self.assertIn(rid,self.cancelled)
 
+    async def test_fifo_exact_final_queue_and_no_early_model_or_rebind(self):
+        self.assertTrue(self.final("first A",stall=True)[0])
+        async with asyncio.timeout(.5):
+            while not self.requests:await asyncio.sleep(.001)
+        first=self.requests[0]["request_id"]
+        self.assertTrue(self.final("second A")[0]);self.assertTrue(self.final("third A")[0])
+        await asyncio.sleep(.03)
+        self.assertEqual(len(self.requests),1)
+        queued=[t for t in self.bridge._turns.values() if t.ticket.binding.request_id!=first]
+        self.assertEqual(len(queued),2)
+        self.assertEqual([t.ticket.binding.final_text for t in queued],["second A","third A"])
+        self.assertTrue(all(t.task is None and not self.bridge.authoritative_reservation(t.header) for t in queued))
+        self.assertEqual([x["status"] for x in self.projection.view()[-2:]],["queued","queued"])
+        original=[t.header.copy() for t in queued]
+        self.owner_reply(self.results[first])
+        await self.wait(3)
+        self.assertEqual([r["text"] for r in self.requests],["first A","second A","third A"])
+        self.assertEqual([self.reserve_headers[h["request_id"]] for h in original],original)
+        self.assertEqual([h["request_seq"] for h in self.reserve_headers.values()],[1,2,3])
+        self.assertEqual(len(self.accepts),3);self.assertEqual(self.dsh_calls,[])
+
+    async def test_queued_stale_target_and_exact_stop_never_model_submit(self):
+        self.assertTrue(self.final("active A",stall=True)[0])
+        async with asyncio.timeout(.5):
+            while not self.requests:await asyncio.sleep(.001)
+        first=self.requests[0]["request_id"]
+        self.assertTrue(self.final("stale selected task")[0])
+        self.assertTrue(self.final("withdraw this exact task")[0])
+        stale,stopped=[t for t in self.bridge._turns.values() if t.ticket.binding.request_id!=first]
+        self.selections.pop(stale.ticket.binding.request_id)
+        self.assertTrue(self.bridge.stop(stopped.ticket.binding.task_id,stopped.ticket.binding.revision))
+        async with asyncio.timeout(.5):
+            while not self.ended:await asyncio.sleep(.001)
+        self.assertEqual(self.ended[0],(stopped.ticket.binding.request_id,"retired"))
+        self.assertEqual(len(self.requests),1)
+        self.owner_reply(self.results[first])
+        await self.wait(3)
+        self.assertEqual(len(self.requests),1)
+        self.assertEqual(len(self.accepts),1)
+        view=self.projection.view()
+        self.assertEqual(sum(x["status"]=="queue_retired" for x in view),2)
+        self.assertTrue(self.final("next fresh A")[0]);await self.wait(4)
+        self.assertEqual([r["text"] for r in self.requests],["active A","next fresh A"])
+
+    async def test_queue_resource_bound_not_lifetime_quota_and_close_releases_all(self):
+        self.assertTrue(self.final("first waiting",stall=True)[0])
+        async with asyncio.timeout(.5):
+            while not self.requests:await asyncio.sleep(.001)
+        for i in range(7):self.assertTrue(self.final("waiting "+str(i))[0])
+        self.assertFalse(self.final("overflow")[0])
+        self.assertEqual(len(self.bridge._turns),8)
+        first=self.requests[0]["request_id"]
+        self.owner_reply(self.results[first])
+        await self.wait(8)
+        self.assertEqual(len(self.requests),8)
+        self.assertTrue(self.final("later after eight",stall=True)[0])
+        async with asyncio.timeout(.5):
+            while len(self.requests)<9:await asyncio.sleep(.001)
+        self.assertTrue(self.final("queued at shutdown")[0])
+        await self.bridge.close()
+        self.assertEqual(len(self.bridge._turns),0)
+        self.assertEqual(len(self.requests),9)
+        self.assertEqual(len(self.ended),10)
+
     async def test_deferred_C_not_claimed_or_retried(self):
         self.assertTrue(self.final("active C correction","C","new",stall=True)[0])
         async with asyncio.timeout(.5):

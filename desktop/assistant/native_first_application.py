@@ -39,6 +39,7 @@ class NativeFirstCapability:
                 or type(self.receiver) is not InteractionReceiver or type(self.provider_name) is not str
                 or not self.provider_name or type(self.inline_image) is not bool
                 or type(self.context_allowed) is not bool or type(self.context) is not str
+                or len(self.context.encode())>4096 or "\x00" in self.context
                 or not self.context_allowed and self.context
                 or type(self.max_tokens) is not int or not 1<=self.max_tokens<=16384
                 or self.c_prior is not None and type(self.c_prior) is not NativeCTaskRef):
@@ -166,10 +167,10 @@ class NativeFirstApplication:
 
     def bind_input(self,admission,scope):
         h=self.host
-        # Original Host is single foreground execution; a bounded in-flight
-        # first decision prevents two finals reserving the same next revision.
-        # Busy is temporary, not a lifetime quota or automatic resend.
-        if not h.lock._is_owned() or self.ingress._turns or h.task is not None or h._local_reply is not None:return None
+        # Original Host remains single foreground execution. Each admitted
+        # complete final gets its own immutable task/revision/permit before
+        # joining that owner's bounded FIFO. No later target rebinding.
+        if not h.lock._is_owned() or h.task is not None or h._local_reply is not None:return None
         sample=self._sample();grant=self._consent(scope)
         if sample is None or sample[1]!=scope or grant is None or not self.os_permission(scope):return None
         cap=sample[0];consent,grant_revision,profile_ref=grant
@@ -195,7 +196,7 @@ class NativeFirstApplication:
             task_id,revision,ref=d_prior.task.task_id,d_prior.task.revision+1,d_prior.session_ref
             if self._dsh_scope(scope) and self.dsh.can_select(d_prior):
                 allowed|={("D","continue"),("D","revise")}
-                if cap.context_allowed:context=d_prior.task.goal
+                if cap.context_allowed and len(d_prior.task.goal.encode())<=4096:context=d_prior.task.goal
         elif c_prior is None and h._dsh_task is None:
             if scope.input!="none" and cap.inline_image:allowed.add(("C","new"))
             if self._dsh_scope(scope) and self.dsh.can_select():allowed.add(("D","new"))
