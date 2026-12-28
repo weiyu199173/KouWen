@@ -57,7 +57,9 @@ class OwnerGeneration:
                      runtime_home,desktop_env,provider,decider,provider_env,
                      port,mode,drive_selected=False,display=None,private=None,
                      on_event=lambda e:None,timeout=12.,direct_selection=None,
-                     direct_activation_current=None,direct_review=None):
+                     direct_activation_current=None,direct_review=None,local_timing_sink=None):
+        if local_timing_sink is not None and (not callable(local_timing_sink) or direct_selection is None):
+            raise ValueError("local aggregate timing needs the selected direct owner")
         p=_check_python(python,python_sha256)
         if type(port) is not int or not 1<=port<=65535:raise ValueError('explicit loopback brain port required')
         url=f'ws://127.0.0.1:{port}/v1/session'
@@ -93,6 +95,9 @@ class OwnerGeneration:
         brain_env.update(HOME=str(home),XDG_CONFIG_HOME=str(home/'config'),XDG_DATA_HOME=str(home/'data'),XDG_CACHE_HOME=str(home/'cache'),**owner)
         if direct_selection is not None:
             from .direct_owner_bootstrap import DIRECT_MARKER,GENERATION_SLOT,CLOCK_SLOT,CAP_SLOT
+            if local_timing_sink is not None:
+                from .direct_timing import MARKER
+                brain_env[MARKER]="1"
             brain_env.update({DIRECT_MARKER:"1",GENERATION_SLOT:str(direct_selection.generation),CLOCK_SLOT:direct_selection.clock_ref,CAP_SLOT:str(direct_selection.max_tokens)})
             if direct_activation_current() is not True:raise ValueError("reviewed direct activation retired")
         args=(str(p),'-I','-B','-m','freefall','serve','--host','127.0.0.1',
@@ -111,6 +116,12 @@ class OwnerGeneration:
                     # Official CLI emits this only after the real listeners
                     # bound. Never probe/use an arbitrary existing process.
                     if line.startswith(prefix) and not ready.done():ready.set_result(True)
+                    elif local_timing_sink is not None and ready.done():
+                        from .direct_timing import checked_summary
+                        summary=checked_summary(line)
+                        if summary is not None:
+                            try:local_timing_sink(summary)
+                            except Exception:pass  # diagnostic cannot own or block release
             finally:
                 if not ready.done():ready.set_exception(RuntimeError('brain exited before listening'))
         drain=asyncio.create_task(consume())
@@ -122,6 +133,10 @@ class OwnerGeneration:
             client=await NativeOwnerProcess.launch(executable=native,expected_sha256=native_sha256,
                 owner_env=native_env,selection=selection,on_event=on_event)
             generation=cls(brain,drain,client)
+            if local_timing_sink is not None:
+                # Explicit opt-in, original verified subprocess handles only.
+                # Not exported over native IPC; not a task or permission grant.
+                generation.owner._kouwen_timing_children=(brain,client.process)
             if direct_selection is not None and direct_activation_current() is not True:
                 await generation.close()
                 raise RuntimeError("reviewed direct activation retired during native preparation")

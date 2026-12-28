@@ -86,7 +86,12 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
         return super().headers()
     def payload(self,messages,images,max_tokens):
         if not self._check():raise ProviderError("retired direct first receiver")
-        return super().payload(messages,images,max_tokens)
+        body=super().payload(messages,images,max_tokens)
+        metrics=getattr(self,"_kouwen_timing",None)
+        if metrics is not None:
+            from .direct_timing import DirectTransportProbe
+            self.timing._kouwen_direct_probe=DirectTransportProbe(metrics,self._kouwen_role,sum(len(f.jpeg) for f in images))
+        return body
     async def stream(self,messages,*,images=(),tools=(),max_tokens=800,full_completion=False):
         if not self._check():raise ProviderError("retired direct first receiver")
         if self._direct_effect:full_completion=True
@@ -100,6 +105,8 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
                         not 0<len(f.jpeg)<=3*1024*1024 for f in images)):
                 raise ProviderError("invalid direct first image scope")
         # Original Freefall DeepSeek streaming path, no extra HTTP client.
+        self._kouwen_role="verify" if self._direct_effect else "first" if full_completion else "continuation"
+        previous=self.timing
         iterator=super().stream(messages,images=images,tools=tools,max_tokens=max_tokens,
                                 full_completion=full_completion)
         complete=False
@@ -112,6 +119,8 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
         finally:
             await iterator.aclose()
             if not complete:self.timing.full_completion_verified=False
+            probe=getattr(self.timing,"_kouwen_direct_probe",None) if self.timing is not previous else None
+            if probe is not None:probe.close(self.timing,complete)
 
 def reserve_direct_first(config,receiver,*,owner_current,effect_mode=False):
     """Trusted factory for original OwnerReservation, not renderer authority.

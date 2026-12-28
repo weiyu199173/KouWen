@@ -56,6 +56,9 @@ class DirectPermit:
     def __init__(self,runtime,header,frame):
         self.runtime=runtime;self.owner=runtime.owner
         self.header=json.loads(json.dumps(header,allow_nan=False));self.grant=json.loads(json.dumps(header["direct_grant"],allow_nan=False))
+        self.reserve_ns=time.monotonic_ns() if runtime.metrics is not None else None
+        if self.reserve_ns is not None and frame is not None:
+            runtime.metrics.sample("native","reserveFrameAge",self.reserve_ns-frame.captured_ns)
         self.frame=frame;self.binding=None;self.lease=None;self.provider=None;self.minimal_context=""
         self.accepted=None;self.phase="prepared";self.native_ref=None
         self._effect_provider=None;self._effect_decider=None
@@ -99,6 +102,7 @@ class DirectPermit:
                 or brain.provider is not self.provider or self._effect_decider is not None):return None
         p=reserve_direct_first(self.owner.cfg,self.runtime.receiver,owner_current=self.provider_current,effect_mode=True)
         if p is None:return None
+        p._kouwen_timing=self.runtime.metrics
         self._effect_provider=p;self._effect_decider=StructuredDecider(p)
         return self._effect_decider
     def visual_recipient_current(self,brain):
@@ -132,6 +136,8 @@ class DirectOwnerBootstrap:
         self.owner,self.selection,self.receiver=owner,selection,receiver
         self.ws=owner.ws;self.pending=self.executing=None;self.closed=False
         self.scope_epoch=None;self.scope_key=None;self.scheduler=None
+        from .direct_timing import MARKER,DirectTiming
+        self.metrics=DirectTiming() if os.environ.get(MARKER)=="1" else None
     def live(self):
         o=self.owner
         return (not self.closed and o.owner is True and o.ws is self.ws and not o.local
@@ -193,6 +199,7 @@ class DirectOwnerBootstrap:
             if not p.request_current():raise ValueError("direct scope not current")
             p.provider=reserve_direct_first(self.owner.cfg,self.receiver,owner_current=p.provider_current)
             if p.provider is None:raise ValueError("direct configured provider unavailable")
+            p.provider._kouwen_timing=self.metrics
             def current(h,b):return h==p.header and p.request_current() and (b is None or all(getattr(b,k)==h[k] for k in FIELDS))
             cap=int(self.owner.cfg.max_tokens)
             if not 1<=cap<=16384:raise ValueError("invalid direct token cap")

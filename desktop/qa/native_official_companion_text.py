@@ -114,6 +114,15 @@ class CompanionHost(Host):
         self._appearance_data_root=(appearance_data_root if self._canonical_workbench
             and isinstance(appearance_data_root,Path) and appearance_data_root.is_absolute() else None)
 
+    def record_native_timing(self,summary):
+        # Original trusted child stdout drain only; explicit local opt-in.
+        if getattr(self,"_measure_native_first",False) is not True:return
+        try:
+            from computer_engine.runtime.direct_timing import PREFIX,checked_summary
+            safe=checked_summary(PREFIX+json.dumps(summary,allow_nan=False).encode())
+            if safe is not None:self._native_last_owner_timing=safe
+        except (ValueError,TypeError,OSError):pass
+
     def bind_native_interaction_consent(self,owner,*,selected,ready,os_permission,start,retire,released,
                                         preflight=None,prepare=None,revoke_owner=None,owner_released=None):
         # Private launcher binding only. The concrete installed adapter is
@@ -570,6 +579,29 @@ def submit_fixed_text(core,gateway):
         sameOfficialTask=reply,sessionFrameReceived=gateway.session_id is not None,modelPosts=gateway.model_posts,localDiagnostic=getattr(gateway,"diagnostic",None),screen=0,input=0,voice=0),separators=(",",":")),flush=True)
 
 
+def _local_performance_summary(core):
+    # Only a user-selected native launcher prints. No renderer, external
+    # telemetry, private IDs or profile DB. Missing measurements are null,
+    # never fabricated zero HTTP/Files/device-action counts.
+    try:
+        with core.lock:
+            app=core._native_first_application
+            controller=core._listening_fixture
+            source=None if controller is None else controller._source
+        first=None if app is None else app.ingress.performance_snapshot()
+        # Use the existing ASR aggregate; do not create a second voice lane
+        # or export diagnostic messages, identities, transcripts or media.
+        src=None if source is None else source.diagnostic_view()
+        voice=None if src is None else {"jobStarted":src.get("decodeStarted"),
+               "accepted":src.get("decodeAccepted"),"latency":src.get("listeningLatency"),
+               "endpoint":src.get("listeningEndpoint")}
+        return {"kouwenLocalTiming":1,"first":first,"voiceLatestActivation":voice}
+    except Exception:
+        # Broken pipe, diagnostic unavailability etc must not block Stop/
+        # resource reclamation or change accepted task outcomes.
+        pass
+
+
 def main(*,native_first_owner_factory=None):
     # This callable is supplied only by the trusted installed launcher.
     # Direct CLI invocation cannot acquire a first-decision adapter from
@@ -583,6 +615,8 @@ def main(*,native_first_owner_factory=None):
         help="Experimental one complete direct utterance; separate native raw-audio consent required")
     mode.add_argument("--confirmed-native-continuous-preview",action="store_true",
         help="Trusted installed launcher only; currently bound first-decision owner and existing private profile required")
+    p.add_argument("--local-aggregate-timings",action="store_true",
+        help="Print local aggregate timings at native preview exit; no media, text, keys, task identifiers or remote export")
     p.add_argument("--assistant-profile",type=Path,
         help="Existing app-private Assistant database (native continuous mode only)")
     p.add_argument("--existing-official-app-normally-exited",action="store_true")
@@ -596,7 +630,7 @@ def main(*,native_first_owner_factory=None):
             return 2
         profile=args.assistant_profile
         if not profile.is_absolute() or profile.is_symlink() or profile.resolve()!=profile or not profile.is_file():return 2
-    elif args.assistant_profile is not None:return 2
+    elif args.assistant_profile is not None or args.local_aggregate_timings:return 2
     if (sys.platform!="linux" or args.confirmed_one_official_voice_preview and args.submit_once or
             not args.existing_official_app_normally_exited or not _image(args.appimage)):return 2
     # This is the already-configured official Home selected by the owner,
@@ -634,6 +668,7 @@ def main(*,native_first_owner_factory=None):
     process=subprocess.Popen([str(args.appimage),"--ozone-platform=wayland"],env=env,
                 stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,start_new_session=True)
     gateway=OfficialDesktopLink(root,secret,process,voice_preview=args.confirmed_one_official_voice_preview,listening_native=native)
+    resources=None
     audio_worker=audio_session=audio_source=core=prepared=None
     try:
         state_context=contextlib.nullcontext(native_profile.path.parent) if native else tempfile.TemporaryDirectory(
@@ -643,6 +678,11 @@ def main(*,native_first_owner_factory=None):
             core=CompanionHost(app,dsh=gateway,dsh_text_only=True,canonical_workbench=True,
                                appearance_data_root=data,plain_keyboard=not (native or args.submit_once or gateway.voice_preview))
             if native:
+                core._measure_native_first=args.local_aggregate_timings
+                if args.local_aggregate_timings:
+                    from desktop.qa.native_first_resources import RootResources
+                    try:resources=RootResources(core,process).start()
+                    except (OSError,ValueError,RuntimeError):pass
                 # Only a lazy private actual launcher can provide metadata
                 # before the user review. No original native computer owner
                 # or capture is constructed by this main before that review.
@@ -676,11 +716,25 @@ def main(*,native_first_owner_factory=None):
                     worker.start()
                 serve_native(server,runner)
     finally:
+        local_summary=None
+        if native and args.local_aggregate_timings and core is not None:
+            local_summary=_local_performance_summary(core)
         if native and core is not None and not core._closing:core.begin_shutdown(wait_for_voice=True)
         if type(prepared) is PreparedNativeFirstBinding:
             # Release local factory resources only; no second process/owner.
             try:prepared.close()
             except Exception:pass
+        if native and args.local_aggregate_timings and core is not None:
+            try:
+                if local_summary is not None:print(json.dumps(local_summary,allow_nan=False,separators=(",",":")),flush=True)
+                print(json.dumps({"kouwenLocalResources":1,"roots":None if resources is None else resources.finish()},
+                                 allow_nan=False,separators=(",",":")),flush=True)
+            except (OSError,ValueError):pass
+            # All original owners have had an opportunity to report actual
+            # close. Unknown/missing result (including forced exit) stays null.
+            try:print(json.dumps({"kouwenLocalNativeTiming":1,"owner":getattr(core,"_native_last_owner_timing",None)},
+                                 allow_nan=False,separators=(",",":")),flush=True)
+            except (OSError,ValueError):pass
         if audio_worker is not None:audio_worker.stop()
         if audio_session is not None:audio_session.withdraw();audio_session.join(3)
         if audio_source is not None:audio_source.stop();audio_source.join(3)

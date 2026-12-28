@@ -31,6 +31,15 @@ def prepare(dest):
     patch_seed(dest/'src',once)
     from .action_ledger_upstream import patch_actions
     patch_actions(dest/'src',once)
+    # Keep timing in the actual original provider transport, after constructing
+    # its request, not in an IPC dispatch or stand-in HTTP client.
+    p=dest/'src/freefall/providers/_http.py';s=p.read_text()
+    s=once(s,'    resp = await c.send(c.build_request("POST", url, headers=headers, json=payload), stream=True)',
+        '    request = c.build_request("POST", url, headers=headers, json=payload)\n'
+        '    probe = getattr(timing, "_kouwen_direct_probe", None)\n'
+        '    if probe is not None: probe.before_send()\n'
+        '    resp = await c.send(request, stream=True)')
+    p.write_text(s)
     # The original native launcher uses Python -I; ship the engine modules
     # in the same isolated package, not an ambient PYTHONPATH or config.
     package=dest/'src'/'computer_engine';package.mkdir()

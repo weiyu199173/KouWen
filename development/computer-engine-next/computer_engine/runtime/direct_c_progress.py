@@ -5,7 +5,7 @@ the full original task, command IDs, screenshots, notes, probabilities and
 user text never cross this display-status seam.
 """
 from dataclasses import asdict
-import asyncio,math
+import asyncio,math,time
 from .active_c_handoff import handoffs
 from .verified_readback import VerifiedReadback,native_clock_required
 
@@ -25,6 +25,12 @@ def watch_c(lane,entry,receipt):
     base=lane._reply(entry,"computer_state",route="C",native_ref=asdict(ref))
     header=entry.header;scope_key=rt.key(header,header["direct_grant"])
     transfer=entry.execution_barrier
+    # Optional observation of the actual exact original task's lifetime.
+    # Captured before the original retained permit transfers: never derive
+    # a completion from a scheduler enqueue, task.updated or raw ACK.
+    pending=rt.pending
+    metrics=getattr(rt,"metrics",None)
+    reserve_ns=getattr(pending,"reserve_ns",None) if getattr(pending,"binding",None)==b else None
     ws=o.ws;started=False
     def emit(status):
         try:
@@ -32,6 +38,11 @@ def watch_c(lane,entry,receipt):
                     and not o.closing and o._direct_owner_runtime is rt and rt.scope_epoch==header["authority_epoch"]
                     and rt.scope_key==scope_key and transfer._state=="released"):
                 lane._emit(dict(base,status=status))
+                if metrics is not None and reserve_ns is not None:
+                    label={"running":"taskRunning","verified":"taskVerified","stopped":"taskStopped",
+                           "unknown":"taskUnknown","handoff":"taskHandoff"}.get(status)
+                    if label is not None:metrics.count("native",label)
+                    if status=="verified":metrics.sample("native","reserveToVerifiedTask",time.monotonic_ns()-reserve_ns)
         except Exception:pass
     def running():
         nonlocal started

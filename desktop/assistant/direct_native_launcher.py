@@ -256,7 +256,8 @@ class DirectNativeLauncher:
                     desktop_env=os.environ,provider=NAME,decider="local",provider_env={KEY_SLOT:key},
                     port=self.config.port,mode="dry-run" if a.scope.screen=="none" else ("drive" if a.scope.input=="selected-display" else "guide"),
                     drive_selected=a.scope.input=="selected-display",display=self.config.display,
-                    direct_selection=selected,direct_review=review,direct_activation_current=a.starting_current)
+                    direct_selection=selected,direct_review=review,direct_activation_current=a.starting_current,
+                    local_timing_sink=self.host.record_native_timing if getattr(self.host,"_measure_native_first",False) else None)
             finally:del key
             s.process=g;s.launching=False
             pipe=g.owner

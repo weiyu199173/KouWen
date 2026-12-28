@@ -145,6 +145,7 @@ class _Turn:
     provider_started:bool=False
     provider_admitted:bool=False
     queued:bool=False
+    metrics:object=None  # only local monotonic marks, not a receipt
     expiry:asyncio.TimerHandle | None=None
 
 
@@ -220,6 +221,16 @@ class HostFirstIngress:
         self._active_turn=None
         self._provider_relay=None
         self._closed=False
+        self._metrics=None
+        if getattr(host,"_measure_native_first",False) is True:
+            from .first_turn_metrics import FirstTurnMetrics
+            self._metrics=FirstTurnMetrics()
+
+    def _mark(self,t,stage):
+        if self._metrics is not None:self._metrics.mark(t.metrics,stage)
+
+    def performance_snapshot(self):
+        return None if self._metrics is None else self._metrics.snapshot()
 
     def selected(self):
         with self.host.lock:
@@ -331,6 +342,13 @@ class HostFirstIngress:
             except RuntimeError:
                 self._turns.pop(b.request_id,None)
                 return False
+            if self._metrics is not None:
+                voice_marks=None
+                if source=="voice":
+                    from desktop.voice.continuous import ContinuousSpeechSource
+                    if type(receipt.source) is ContinuousSpeechSource:
+                        voice_marks=receipt.source._timing_marks_for_claimed_final(receipt)
+                turn.metrics=self._metrics.begin(source,voice_marks)
             keep=True
             # Establish chronological input feedback before the original model
             # can emit progress. A local waiting card is not model submission.
@@ -365,6 +383,7 @@ class HostFirstIngress:
         rid=t.ticket.binding.request_id
         if self._turns.get(rid) is not t or t is self._active_turn:return
         if t.expiry is not None:t.expiry.cancel();t.expiry=None
+        self._mark(t,"queuedRetired")
         # This exact already-bound final never reached the original model.
         # Do not reinterpret it against a later task/revision or auto-retry.
         try:self._status(t,status,allow_retired=True)
@@ -564,23 +583,30 @@ class HostFirstIngress:
 
     async def _drive(self,t):
         final=False;kept=None
+        self._mark(t,"drive")
         try:
             b,sel=t.ticket.binding,t.ticket.selection
             await self._send(t,t.header)
             a=await self._next(t)
             if a["op"]=="unavailable":
+                self._mark(t,"unavailable")
                 self._status(t,"provider_unavailable");final=True;return
             if a["op"]!="reserved" or a["max_tokens"]!=sel.max_tokens:
                 raise RuntimeError("wrong provider reserve receipt")
             t.reserved=a
+            self._mark(t,"reserved")
             if t.veto.is_set() or not self._live(t):raise RuntimeError("retired")
             request=request_message(t.header,a,b.final_text,sel.context)
             t.request_sent=True
+            self._mark(t,"requestWriteStart")
             await self._send(t,request)
+            self._mark(t,"requestWritten")
             submitted=await self._next(t)
             if submitted["op"]=="receipt" and submitted.get("status")=="not_admitted" and submitted.get("model_terminal") is False:
+                self._mark(t,"rejected")
                 self._status(t,"not_admitted");final=True;return
             if submitted["op"]!="submitted":raise RuntimeError("first local submit unconfirmed")
+            self._mark(t,"submitted")
             hint=None;provisional=""
             while True:
                 r=await self._next(t)
@@ -588,6 +614,7 @@ class HostFirstIngress:
                     if "route" in r:
                         if hint is not None:raise RuntimeError("repeated route")
                         hint=r["route"]
+                        self._mark(t,"routeHint")
                         self._status(t,"route_hint",hint)
                     else:
                         if hint!="A":raise RuntimeError("unexpected provisional text")
@@ -597,23 +624,29 @@ class HostFirstIngress:
                 if r["op"]!="receipt":raise RuntimeError("unexpected owner receipt")
                 break
             if r["status"]!="completed":
+                self._mark(t,"nonterminal")
                 self._status(t,r["status"]);final=True;return
             route=r["route"];rel=r.get("relation")
+            self._mark(t,"terminal"+route)
             if hint is not None and hint!=route or provisional and (route!="A" or provisional!=r["answer"]):
                 raise RuntimeError("different final stream")
             if ((route,rel) not in sel.allowed or route=="D" and
                     (self._dsh is None or rel!="new" and b.dsh_session_ref is None)):
+                self._mark(t,"rejected")
                 self._status(t,"route_not_authorized");return
             m=accept_message(t.header,a,r)
             # No external work in this Host transaction. Its actual task
             # owner changes relation/authority once, not the model or UI.
             with self.host.lock:
                 if route=="C" and t.stopped_c:
+                    self._mark(t,"rejected")
                     self._status(t,"route_not_authorized");return
-                if not self._live(t) or self._authorize(t.ticket,r,a) is not True:return
+                if not self._live(t) or self._authorize(t.ticket,r,a) is not True:
+                    self._mark(t,"rejected");return
                 if route=="C" and rel in ("continue","revise") and t.header.get("direct_grant",{}).get("prior_c") is not None:
                     kept=self._retain_c(t,r)
-                    if kept is None:return
+                    if kept is None:
+                        self._mark(t,"rejected");return
                     m=accept_message(t.header,a,r,retained_final=kept.token)
             t.accepted=True
             await self._send(t,m)
@@ -626,17 +659,20 @@ class HostFirstIngress:
                 if "direct_grant" in t.header:
                     if kept is None or self._kept_c.get(b.request_id) is not kept:raise RuntimeError("retained final expired")
                     kept.confirmed=True
+                self._mark(t,"deferredC")
                 self._status(t,"computer_deferred",after_claim=True)
                 final=True
                 return
             if claimed["op"]!="claimed" or claimed["route"]!=route:
                 raise RuntimeError("unconfirmed proposal claim")
+            self._mark(t,"claimed"+route)
             ref=claimed["dsh_session_ref"]
             if route=="A":
                 if ref is not None:raise RuntimeError("A created a Session")
                 with self.host.lock:
                     if not self._task_live(t) or self._answer(t.ticket,r["answer"],r["disposition"]) is not True:
                         raise RuntimeError("answer withheld")
+                self._mark(t,"publishedA")
                 final=True
             elif route=="C":
                 if ref is not None:raise RuntimeError("C created a DSH Session")
@@ -649,6 +685,7 @@ class HostFirstIngress:
                     native_ref=NativeCTaskRef(**raw)
                     if not native_ref.matches(b,native_ref.native_task_id):raise RuntimeError("wrong exact native task")
                 with self.host.lock:
+                    self._mark(t,"scheduledC")
                     self._status(t,"computer_scheduled",native_ref,after_claim=True)
                     if self._report_c_state is not None:
                         for state in t.c_states:self._report_c_state(state)
@@ -659,12 +696,15 @@ class HostFirstIngress:
                 if ref!=expected:raise RuntimeError("wrong official Session relation")
                 # This is a real official adapter seam, not the old preview.
                 result=await self._dsh.dispatch(t.ticket,r["goal"],rel,ref,lambda:self._task_live(t))
+                self._mark(t,{"submitted":"submittedD","unknown":"unknownD","not_admitted":"deniedD"}[result.status])
                 self._status(t,"dsh_"+result.status,result.session_ref,
                              allow_retired=result.status=="unknown",after_claim=True)
                 final=True  # no automatic resubmission, no completed effect claim
         except asyncio.CancelledError:
+            self._mark(t,"cancelled")
             raise
         except Exception:
+            self._mark(t,"unknown" if t.request_sent else "rejected")
             self._status(t,"withdrawn_unknown" if t.veto.is_set() and t.request_sent else
                          "unknown" if t.request_sent else "not_admitted",allow_retired=True)
         finally:

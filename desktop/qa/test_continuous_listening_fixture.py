@@ -61,6 +61,22 @@ class SourceFixture(unittest.TestCase):
         self.assertTrue(s2.join(2) and s2.release_known is True)
         self.assertEqual(self.driver.device.names().count("close"),2)
         self.assertFalse(self.control("start"))
+    def test_only_actual_accepted_inflight_receipt_may_join_voice_marks(self):
+        from desktop.assistant.first_turn_metrics import FirstTurnMetrics
+        m=FirstTurnMetrics();captured=[]
+        def submit(r):
+            before=r.source._timing_marks_for_claimed_final(r)
+            if not r.claim(self.owner):return False
+            after=r.source._timing_marks_for_claimed_final(r)
+            turn=m.begin("voice",after);m.mark(turn,"routeHint")
+            captured.append((r,before,after));return True
+        self.c._submit=submit;s=self.open();self.say()
+        self.assertTrue(wait(lambda:s.diagnostic_view()["decodeAccepted"]==1))
+        self.assertEqual(len(captured),1);r,before,after=captured[0]
+        self.assertIsNone(before);self.assertGreaterEqual(after[1],after[0])
+        self.assertIsNone(s._timing_marks_for_claimed_final(r))
+        self.assertEqual(m.snapshot()["sources"]["voice"]["durations"]["voiceSealToRoute"]["n"],1)
+
     def test_busy_preserves_sealed_order(self):
         self.held=threading.Event()
         s=self.open();self.say()
@@ -131,12 +147,20 @@ class SourceFixture(unittest.TestCase):
         self.assertLessEqual(self.calls[0][3],666*960)
         self.assertEqual(s.diagnostic_view()["endpointQuietFrames"],26)
         self.assertEqual(s.diagnostic_view()["endpointExtendedCount"],1)
+        endpoint=s.diagnostic_view()["listeningEndpoint"]
+        self.assertEqual(endpoint["sampleCount"],1)
+        self.assertEqual(endpoint["quietAudioTail"],{"p50Ms":780,"p95Ms":780})
+        self.assertGreaterEqual(endpoint["lastVoicedObservationToSeal"]["p50Ms"],0)
+        # An old receipt does not disclose later timing marks or gain authority.
+        self.assertIsNone(s._timing_marks_for_claimed_final(self.admitted[0]))
 
     def test_quiet_frames_never_transcribe(self):
         s=self.open()
         for _ in range(150):self.driver.push(self.driver.frame(0))
         self.assertTrue(wait(lambda:s.diagnostic_view()["validFrames"]>=150))
         self.assertEqual(self.calls,[])
+        self.assertEqual(s.diagnostic_view()["listeningEndpoint"]["sampleCount"],0)
+        self.assertIsNone(s.diagnostic_view()["listeningEndpoint"]["quietAudioTail"]["p50Ms"])
 
 
 class HostFixture(unittest.TestCase):

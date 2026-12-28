@@ -44,6 +44,7 @@ class HostFirstTests(unittest.IsolatedAsyncioTestCase):
                    ask=lambda *_:self.fail("old D preview must not be used"))
         self.profile=SimpleNamespace(local_model=None)
         self.host=CompanionHost(self.profile,dsh=self.gateway,dsh_text_only=True)
+        self.host._measure_native_first=self._testMethodName=="test_optional_aggregate_actual_host_boundary"
         self.owner=object()
         self.source=Source(self.owner)
         self.controller=SimpleNamespace(_source=self.source,_approval=SimpleNamespace(activation=None))
@@ -176,6 +177,24 @@ class HostFirstTests(unittest.IsolatedAsyncioTestCase):
     async def wait(self,n):
         async with asyncio.timeout(1):
             while len(self.ended)<n:await asyncio.sleep(.001)
+
+    async def test_optional_aggregate_actual_host_boundary(self):
+        for index,(text,route,relation) in enumerate((
+                ("private synthetic text","A",None),("private scope","C","new"),("private session","D","new"))):
+            self.assertTrue(self.final(text,route,relation)[0])
+            await self.wait(index+1)
+        report=self.bridge.performance_snapshot()
+        self.assertEqual(report["evidence"],"local-host-observation")
+        voice=report["sources"]["voice"]
+        for stage in ("admitted","drive","requestWritten","submitted"):
+            self.assertEqual(voice["counts"][stage],3,stage)
+        for stage in ("publishedA","scheduledC","submittedD"):
+            self.assertEqual(voice["counts"][stage],1,stage)
+        self.assertEqual(voice["durations"]["queue"]["n"],3)
+        self.assertEqual(report["sources"]["text"]["counts"]["submitted"],0)
+        raw=json.dumps(report)
+        for secret in ("private synthetic text","private scope","private session",
+                       "fixture.invalid",next(iter(self.reserve_headers))):self.assertNotIn(secret,raw)
 
     async def test_actual_final_gate_A_body_and_duplicate_no_second_model(self):
         ok,receipt=self.final("first")

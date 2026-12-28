@@ -26,8 +26,13 @@ class DirectFirst(unittest.IsolatedAsyncioTestCase):
         self.jpeg=f.getvalue();self.frame=Frame(self.jpeg,24,16,0.)
     def provider(self,*,effect_mode=False):
         return reserve_direct_first(self.config,self.receiver,owner_current=lambda:self.current,effect_mode=effect_mode)
+    def instrument(self,p):
+        from computer_engine.runtime.direct_timing import DirectTiming
+        p._kouwen_timing=DirectTiming()
+        return p._kouwen_timing
     async def stream(self,*,cut=False,effect_mode=False):
         p=self.provider(effect_mode=effect_mode);self.assertIsNotNone(p);self.assertTrue(p.strict_action_stream)
+        metrics=self.instrument(p)
         async def respond(req):
             self.calls.append(req.url.path)
             self.assertEqual(str(req.url),ENDPOINT)
@@ -63,6 +68,25 @@ class DirectFirst(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual([v async for v in stream],["synthetic answer"])
                     self.assertTrue(p.timing.full_completion_verified)
         self.assertEqual(self.calls,["/chat/completions"])
+        lane=metrics.snapshot()["lanes"]["verify" if effect_mode else "first"]
+        self.assertEqual(lane["counts"],{"postAttempt":1,"responseHeaders":1,
+                          "exhausted":int(not cut),"strictVerified":int(not cut)})
+        self.assertEqual(lane["samples"]["jpegBytes"]["p50"],len(self.frame.jpeg)+(len(after.jpeg) if effect_mode else 0))
+    async def test_network_failure_counts_post_not_server_acceptance(self):
+        p=self.provider();metric=self.instrument(p)
+        async def disconnect(req):
+            self.calls.append(req.url.path)
+            raise httpx.ConnectError("synthetic disconnect",request=req)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(disconnect)) as client:
+            with patch.object(_http,"client",return_value=client):
+                with self.assertRaises((ProviderError,httpx.ConnectError)):
+                    [v async for v in p.stream([Message("system","contract"),Message("user","input")],
+                                                images=[self.frame],full_completion=True)]
+        self.assertEqual(self.calls,["/chat/completions"])
+        lane=metric.snapshot()["lanes"]["first"]
+        self.assertEqual(lane["counts"],{"postAttempt":1,"responseHeaders":0,"exhausted":0,"strictVerified":0})
+        self.assertNotIn("sendToHeaders",lane["samples"])
+
     async def test_exact_one_inline_jpeg_and_strict_complete(self):await self.stream()
     async def test_truncated_response_unknown(self):await self.stream(cut=True)
     async def test_verified_effect_original_pair_one_request(self):await self.stream(effect_mode=True)
@@ -71,6 +95,7 @@ class DirectFirst(unittest.IsolatedAsyncioTestCase):
         m=[Message("system","contract"),Message("user","synthetic final")]
         p=self.provider(effect_mode=True);first=self.provider()
         self.assertIsNotNone(p);self.assertIsNotNone(first)
+        metrics=[self.instrument(x) for x in (p,first)]
         async def rejected(provider,messages=m,**kw):
             with self.assertRaises(ProviderError):[v async for v in provider.stream(messages,**kw)]
         with patch.object(_http,"client",side_effect=AssertionError("unexpected outbound request")):
@@ -81,6 +106,10 @@ class DirectFirst(unittest.IsolatedAsyncioTestCase):
             await rejected(first,images=[self.frame]*2,full_completion=True)
             self.current=False
             await rejected(p,images=[self.frame],full_completion=True)
+        for metric in metrics:
+            for lane in ("first","verify","continuation"):
+                self.assertEqual(sum(metric.snapshot()["lanes"][lane]["counts"].values()),0)
+                self.assertFalse(metric.snapshot()["lanes"][lane]["samples"])
     async def test_explicit_slot_no_dsh_fallback_or_proxy_endpoint(self):
         self.assertIsNotNone(self.receiver)
         self.config.key_envs["deepseek"]=["DEEPSEEK_API_KEY"]

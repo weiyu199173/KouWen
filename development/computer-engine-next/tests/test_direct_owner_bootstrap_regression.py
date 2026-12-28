@@ -205,6 +205,11 @@ class ActualDirectC(DirectBootstrap):
         self.client=httpx.AsyncClient(transport=httpx.MockTransport(http))
         self.addAsyncCleanup(self.client.aclose)
         self.enterContext(patch.object(_http,"client",return_value=self.client))
+        from computer_engine.runtime.direct_timing import MARKER
+        self.enterContext(patch.dict(os.environ,{MARKER:"1"}))
+        from contextlib import redirect_stdout
+        from io import StringIO
+        self.timing_stdout=self.enterContext(redirect_stdout(StringIO()))
         from computer_engine.runtime.native_frame_factory import DISPLAY_WITNESS_CAPABILITY
         caps=[CAPABILITY]+([DISPLAY_WITNESS_CAPABILITY] if self.witness_signature is not None else [])
         await self.s.create({"modes":["dry-run","drive"],"mode":"drive","drive_consent":True,"platform":"linux",
@@ -226,6 +231,28 @@ class ActualDirectC(DirectBootstrap):
         clicks=[c for c in self.commands if c["line"].startswith("click")]
         self.assertEqual(len(clicks),1);self.assertEqual(clicks[0]["line"],"click 160 90 left")
         self.assertEqual(len(self.posts),2)
+        from computer_engine.runtime.direct_timing import PREFIX,checked_summary
+        perf=self.s._direct_owner_runtime.metrics.snapshot()
+        self.assertEqual(perf["lanes"]["first"]["counts"]["postAttempt"],1)
+        self.assertEqual(perf["lanes"]["verify"]["counts"]["postAttempt"],1)
+        self.assertEqual(perf["lanes"]["continuation"]["counts"]["postAttempt"],0)
+        for role in ("first","verify"):
+            self.assertEqual(perf["lanes"][role]["counts"]["strictVerified"],1)
+            self.assertEqual(perf["lanes"][role]["samples"]["sendToHeaders"]["n"],1)
+        native=perf["lanes"]["native"]
+        self.assertEqual(native["counts"]["ackTrue"],1)
+        self.assertEqual(native["counts"]["independentEffect"],1)
+        self.assertEqual(native["counts"]["taskVerified"],1)
+        self.assertEqual(native["samples"]["reserveToVerifiedTask"]["n"],1)
+        self.assertEqual(native["samples"]["reserveToFirstInputIntent"]["n"],1)
+        self.assertEqual(native["samples"]["ackToIndependentEffect"]["n"],1)
+        await self.s.close()
+        lines=[x for x in self.timing_stdout.getvalue().encode().splitlines() if x.startswith(PREFIX)]
+        self.assertEqual(len(lines),1);self.assertEqual(checked_summary(lines[0]),perf)
+        self.assertNotIn(b"synthetic",lines[0]);self.assertNotIn(b"base64",lines[0])
+        self.assertNotIn(b"task_id",lines[0])
+        perf["lanes"]["native"]["samples"]["screenshot"]="private"
+        self.assertIsNone(checked_summary(PREFIX+json.dumps(perf).encode()))
 
     async def test_exact_stop_c_does_not_retire_independent_pending_a(self):
         self.effect_wait=asyncio.Event()

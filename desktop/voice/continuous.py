@@ -40,6 +40,7 @@ class _Final:
     end: float | OrderedSpeechMark
     pcm: bytes = field(repr=False)
     sealed_ns: int | None = field(default=None, repr=False)
+    last_voice_observed_ns: int | None = field(default=None, repr=False)
 
 
 class _Utterance:
@@ -199,6 +200,7 @@ class ContinuousSpeechSource:
         self._stream_claimed=False
         self._stream_issue=None
         self._stream_timing=deque(maxlen=128) if listening is not None and diagnostics else None
+        self._endpoint_timing=deque(maxlen=128) if self._stream_timing is not None else None
         self._ordinary_real,self._ordinary_dsh=direct_real,direct_dsh
         self._ordinary_profile=direct_profile
         self._ordinary_capture_seconds=direct_seconds
@@ -257,6 +259,16 @@ class ContinuousSpeechSource:
         except Exception:pass
         return None
 
+    def _timing_marks_for_claimed_final(self,receipt):
+        # Same private source+job only, from one monotonic host clock. No
+        # PCM/text, no re-claim, no mutation, no time derived from input ID.
+        with self._cond:
+            job=self._stream_active
+            if (self._stream_timing is None or job is None or receipt is not self._stream_receipt
+                    or not self._stream_claimed or (receipt.epoch,receipt.ordinal)!=(job.epoch,job.ordinal)
+                    or job.last_voice_observed_ns is None or job.sealed_ns is None):return None
+            return job.last_voice_observed_ns,job.sealed_ns
+
     def diagnostic_view(self):
         with self._cond:
             if self._diagnostic is None:return None
@@ -270,6 +282,13 @@ class ContinuousSpeechSource:
                     "completedCount":result["decodeAccepted"],
                     **{name:{"p50Ms":percentile(i,.50),"p95Ms":percentile(i,.95)}
                        for i,name in enumerate(("queue","asr","host","sealedToAccepted"))}}
+                endpoints=tuple(self._endpoint_timing)
+                def ep(i,q):
+                    vals=sorted(row[i] for row in endpoints)
+                    return vals[math.ceil(len(vals)*q)-1] if vals else None
+                result["listeningEndpoint"]={"sampleCount":len(endpoints),"sealedCount":result["segments"],
+                    "lastVoicedObservationToSeal":{"p50Ms":ep(0,.50),"p95Ms":ep(0,.95)},
+                    "quietAudioTail":{"p50Ms":ep(1,.50),"p95Ms":ep(1,.95)}}
             if self._ordinary_approval is not None:
                 proof=self._ordinary_proof
                 result["sourceElapsedMs"]=self._ordinary_elapsed_ms
@@ -715,6 +734,7 @@ class ContinuousSpeechSource:
             segment=_Utterance(max_frames=self._ordinary_max_frames,quiet_end=self._ordinary_quiet_end,
                                trim_limit_tail=long) if long else _Utterance()
         epoch=-1
+        last_loud=None
         quiet_gate=0
         reset=False
         failure_kind=None
@@ -836,6 +856,8 @@ class ContinuousSpeechSource:
                             if d is not None:d["onsets"]+=1
                         else:onset=None
                         ordinal=segment.ordinal
+                        if self._stream_timing is not None and loud and ordinal is not None and not segment.discard:
+                            last_loud=(epoch,ordinal,time.monotonic_ns())
                         if d is not None:
                             d["readerStage"]=("discarding" if segment.discard else
                                 "speech" if ordinal is not None and loud else
@@ -894,7 +916,13 @@ class ContinuousSpeechSource:
                         begin=(OrderedSpeechMark(scope,frames[0].support_first) if ordered else frames[0].support_start_s)
                         end=(OrderedSpeechMark(scope,frames[-1].support_last+1) if ordered else frames[-1].support_end_s)
                         job=_Final(ordinal,epoch,not self._awake,begin,end,b"".join(f.pcm for f in frames),
-                            time.monotonic_ns() if self._stream_timing is not None else None)
+                            time.monotonic_ns() if self._stream_timing is not None else None,
+                            last_loud[2] if last_loud is not None and last_loud[:2]==(epoch,ordinal) else None)
+                        if self._endpoint_timing is not None and job.last_voice_observed_ns is not None:
+                            from .mic import BLOCK_MS
+                            if job.sealed_ns>=job.last_voice_observed_ns:
+                                self._endpoint_timing.append((round((job.sealed_ns-job.last_voice_observed_ns)/1e6,3),
+                                                             self._diagnostic["consecutiveQuiet"]*BLOCK_MS))
                         if (self._ordinary_approval is not None or self._fixture_snapshot_epoch==epoch) and self._awake:
                             # Explicit fake-only route *instead of* local final
                             # decode. If it failed, no fallback/duplicate turn.

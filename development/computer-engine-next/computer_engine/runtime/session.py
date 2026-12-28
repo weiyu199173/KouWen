@@ -139,6 +139,7 @@ class ComputerSession(TargetedStopMixin,Session):
         finally:
             if sender is not None:await asyncio.gather(sender,return_exceptions=True)
             await cleanup
+            if runtime is not None and runtime.metrics is not None:runtime.metrics.emit_once()
     async def receive(self,msg):
         if isinstance(msg,bytes):
             if self._direct_no_screen:raise ValueError("no-screen direct owner cannot receive frame or audio bytes")

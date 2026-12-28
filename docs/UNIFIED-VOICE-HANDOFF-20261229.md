@@ -694,3 +694,56 @@ keyless rc.4 text relay 已验证的工程价值保留但不再作为默认首�
 ### 原生自适应核验等待（软件）
 
 原 Linux owner 在真正成功的 native mutation/open submission 后仅提前安排同一个现有屏幕流下一帧（ACK 后约75ms且最小125ms间隔，耗时慢的采集自动保留上张 encode/grab/transfer 代价的两倍下限）；idle 1FPS/语音 active 4FPS 不变，当前 deadline 与原 WS pump 同步而不固定多等50ms。纯释放/移动无效、失败、不确定结果及无屏不触发额外画面，不新增源/截图/模型调用，Stop 仍先观察。原 Rust Linux 131/131 包含 actual original MemTransport deadline/wire fake device 证明；真实 CPU/帧延迟改善仍未测。
+
+
+
+### 只读性能观测：原 Host 首请求与官方 ASR 的本机汇总
+
+在可信 native 启动器的 `--confirmed-native-continuous-preview` 增加
+`--local-aggregate-timings` 可在退出时打印一条 JSON；不加标志默认不收集首路由统计。
+此路径不新增麦克风、server、provider、HTTP endpoint 或远程遥测。固定指标名、按文字/语音
+分组，计数是各边界真正到达的累计值；每项时延保留最近128个样本（nearest-rank P50/P95，
+含样本数），没有出现的阶段不造0ms。没有原始音频/图像、文本、Session/请求/任务ID、Key。
+只在显式请求汇总时排序，不在 Stop、SSE token 或音频帧热路径做磁盘I/O。
+
+`queue` = 已完成本地接纳到原 Host 开始处理；`reserveIPC` = 开始处理到原 Owner
+保留回执；`requestToRoute` / `requestToA/C/D` = 请求写入开始到 Host 看到首标注/
+终态；`admitToAPublished` / `admitToCScheduled` / `admitToDSubmitted` 是三条
+不同终点。**C scheduled 不是原生输入生效；D submitted 不是专业任务完成；
+requestWritten/submitted 不是 HTTP POST。** 旧语音源已有 queue/asr/host/
+sealedToAccepted 的采样，直接复用最近一次激活，不把没观察到的阶段填0。
+真实 HTTP 发送、物理输入位置、动作后效果、Files 调用和整机 CPU/RSS 仍须各自原边界
+验证；软件 fixture 上的代码通过不代表外网、真机或吞吐提升。
+
+
+同一原生语音源同时计两类端点：最近128条已封口语段的最后有声本地判定至封口
+的单调实耗，以及真正连续静音帧数 × 源 BLOCK_MS 的音频尾长。两者不同：设备/
+驱动缓存和读队列会影响实耗，不能将任一冒充真人口型或语义断点。只在正在交付
+且已被原 Host 真正 claim 的同一 ListeningFinal 上，把这两个本地绝对时刻临时
+绑定到原 _Turn 计算 voiceSealToRoute、voiceObservedToAPublished/CScheduled/DSubmitted，
+不发 IPC/模型，不复制音频、不重取语音权限、不拼接不同样本的分位数。静音零样本
+保留 null，不报“0毫秒”。ASR 耗时仍是既有完整转写调用观察，非纯网络耗时。
+
+
+### 原生 C 与原始 HTTP 发送边界（同一项本机显式观测）
+可信实际启动工厂在用户选择 `--local-aggregate-timings` 时可将
+`local_timing_sink=core.record_native_timing` 交给原 `OwnerGeneration.launch`，未选不传。
+原 provider 在实际创建 HTTP 请求后、调用同一 httpx 客户端 send 前计 POST 尝试，
+区分 first/continuation/verify、响应头、流耗尽及经严格 SSE 验证的终态；网络尝试不是
+服务端接收或推理成功。复用原有 headers/token/done 单调时钟 mark，无第二次推理、HTTP
+客户端或截图。不把 first 侧观测不到的 ASR/DSH 传输或 Files 调用计为 0。
+
+源帧龄、reserve 至首输入 intent、intent 至真实原生 ACK 接收、ACK 后至下一
+intent 和 ACK 至原独立效果核验，直接位于原 FrameLease/ActionLedger 链路；不计
+清理/release。intent 是原输入写入前最后准备位置，不等于 OS 已操作。发送 JPEG
+统计原压缩帧字节合计（非base64/HTTP总字节）。窗口128/nearest-rank，
+sample 中时延 p50/p95 单位毫秒，jpegBytes 是字节；只输出计数与数字分位数，不传
+原图/文字/凭证/命令/用户身份。采样不作授权或任务完成依据。可信子进程退出时经已
+存在的 stdout 返回最多一份严格数值字段的结果；异常退出没收到则 null，不伪造 0。
+软件回归使用严格 MockTransport 与真实原命令回执代码，不宣称真机、外网或提速。
+
+51 原 computer_state 的精确 verified 终局另记 reserveToVerifiedTask；running、unknown、stopped、handoff 独立计数不作完整任务成功样本。此值从同一实际原 reservation 到已核验终局，仍不等同末次人声到任务完成。
+
+### 综合性能样本采集回归
+
+实际 installed native preview opt-in `--local-aggregate-timings` 已接原 Host/Capturer/官方 ASR/原 DeepSeek HTTP send/strict terminal/native input intent/ACK/independent effect/actual verified C task boundaries，并读取拥有的 Host、官方与原 child 进程根 RSS/CPU；最近样本 P50/P95、样本数、计数，不收正文、密钥、原图、语音或设备私有资料。默认关闭，不增加模型往返。CPU/RSS 是直接进程根而非机器总量或完整子树。明确证据类型：root fresh pinned prepared183/183，Host综合80/80；独立组在原51精确基线上 fresh full engine397/397、Host153项150通过3环境跳过。测试中的时间是 MockTransport/合成软件耗时，禁止当作真机速度或20–35%达标。

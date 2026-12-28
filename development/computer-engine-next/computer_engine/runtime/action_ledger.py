@@ -6,7 +6,7 @@ Only the same authenticated owner may feed native receipts and exact readbacks.
 """
 from __future__ import annotations
 from dataclasses import dataclass,field,replace
-import hmac,hashlib,re,secrets,weakref
+import hmac,hashlib,re,secrets,time,weakref
 from .frame_contract import FrameIdentity
 from .verified_readback import (VerifiedReadback,NativeCommandClock,command_clock,native_clock_required,
     finite_time,matches_frame,retained)
@@ -28,6 +28,10 @@ class SentAction:
     cancelled:bool=False
     conflict:bool=False
     effect:FrameIdentity|None=field(default=None,repr=False)
+    # Optional owner-local observation marks; never exported, not native ACK
+    # timestamps and not used in permission/readback decisions.
+    post_intent_ns:int|None=field(default=None,repr=False,compare=False)
+    ack_observed_ns:int|None=field(default=None,repr=False,compare=False)
 
 class ActionLedger:
     def __init__(self,seed):
@@ -37,6 +41,12 @@ class ActionLedger:
         self._key=secrets.token_bytes(32)
         self._entries={}
         self.incomplete=False
+        self._observed_input=False;self._last_ack_observation=None
+    def _metric(self):
+        r=getattr(self._owner(),"_direct_owner_runtime",None)
+        p=getattr(r,"executing",None)
+        if p is None or getattr(p,"binding",None)!=self.seed.binding:return None,None
+        return getattr(r,"metrics",None),getattr(p,"reserve_ns",None)
     def _owner(self):return self.seed._owner
     @property
     def actions(self):return tuple(self._entries.values())
@@ -57,7 +67,16 @@ class ActionLedger:
             if index is None:index=owner._kouwen_action_ack_index=weakref.WeakValueDictionary()
             if cmd_id in index:return False
             digest=hmac.new(self._key,line.encode("utf-8"),hashlib.sha256).hexdigest()
-            self._entries[cmd_id]=SentAction(cmd_id,verb,digest,identity,cleanup)
+            m,start=self._metric() if not cleanup else (None,None)
+            at=None
+            if m is not None:
+                at=time.monotonic_ns();m.count("native","inputIntent")
+                if not self._observed_input and start is not None:m.sample("native","reserveToFirstInputIntent",at-start)
+                if self._last_ack_observation is not None:
+                    m.sample("native","ackToNextInputIntent",at-self._last_ack_observation)
+                    self._last_ack_observation=None
+                self._observed_input=True
+            self._entries[cmd_id]=SentAction(cmd_id,verb,digest,identity,cleanup,post_intent_ns=at)
             index[cmd_id]=self
             return True
         except Exception:return False
@@ -77,7 +96,13 @@ class ActionLedger:
                 or a.cancelled and ok):
             self._entries[cmd_id]=replace(a,conflict=True,effect=None);return False
         if a.native_ok is None:
-            self._entries[cmd_id]=replace(a,native_ok=ok,native_at=at,native_clock=stamp)
+            m,_=self._metric() if a.post_intent_ns is not None else (None,None)
+            received=None
+            if m is not None:
+                received=time.monotonic_ns();m.count("native","ackTrue" if ok else "ackFalse")
+                m.sample("native","inputIntentToAck",received-a.post_intent_ns)
+                self._last_ack_observation=received
+            self._entries[cmd_id]=replace(a,native_ok=ok,native_at=at,native_clock=stamp,ack_observed_ns=received)
         return True
     def native_cancelled(self,cmd_ids):
         """Only matched exact checked native release receipt/NACK queue IDs.
@@ -111,6 +136,10 @@ class ActionLedger:
         try:
             a=self._entries.get(proof.command_id)
             if not self._matches(a,proof):return False
+            m,_=self._metric() if a.ack_observed_ns is not None and a.effect is None else (None,None)
+            if m is not None:
+                m.count("native","independentEffect")
+                m.sample("native","ackToIndependentEffect",time.monotonic_ns()-a.ack_observed_ns)
             self._entries[a.cmd_id]=replace(a,effect=proof.identity)
             return True
         except Exception:return False
