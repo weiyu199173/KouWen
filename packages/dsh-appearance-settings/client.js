@@ -8,25 +8,40 @@ window.__ModuleLoader__.load({
     const {Switch,Button}=require("@deepseek-ai/dsh-client-ui-primitives/client")
     const h=React.createElement
     const NS="kouwen-appearance"
-    const defaults=Object.freeze({translucency:85,intensity:100,reduce:false,follow:true})
+    const defaults=Object.freeze({translucency:85,intensity:100,reduce:false,follow:true,size:100,flow:100,range:100,rate:100})
     const fields=Object.keys(defaults)
-    const valid=v=>v!==null&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).length===4&&
-      fields.every(k=>Object.hasOwn(v,k))&&Number.isSafeInteger(v.translucency)&&v.translucency>=0&&v.translucency<=100&&
-      Number.isSafeInteger(v.intensity)&&v.intensity>=35&&v.intensity<=145&&typeof v.reduce==="boolean"&&typeof v.follow==="boolean"
+    const optional={size:[65,135],flow:[0,350],range:[0,180],rate:[50,150]}
+    const valid=v=>v!==null&&typeof v==="object"&&!Array.isArray(v)&&Object.keys(v).every(k=>fields.includes(k))&&
+      fields.every(k=>Object.hasOwn(optional,k)||Object.hasOwn(v,k))&&Number.isSafeInteger(v.translucency)&&v.translucency>=0&&v.translucency<=100&&
+      Number.isSafeInteger(v.intensity)&&v.intensity>=35&&v.intensity<=145&&typeof v.reduce==="boolean"&&typeof v.follow==="boolean"&&
+      Object.entries(optional).every(([k,[lo,hi]])=>!Object.hasOwn(v,k)||(Number.isSafeInteger(v[k])&&v[k]>=lo&&v[k]<=hi))
     const ready=s=>s?.status==="ready"&&s.writable===true&&Number.isSafeInteger(s.revision)&&s.revision>=0&&valid(s.value)
+    // Official acceptance is not necessarily the latest accepted value:
+    // another editor can change this shared namespace before the response
+    // arrives. Confirm the exact current readback, never a rejected/stale
+    // write or a claim that the separate native window already changed.
+    const same=(a,b)=>valid(a)&&valid(b)&&fields.every(k=>(a[k]??defaults[k])===(b[k]??defaults[k]))
+    const valueCopy=value=>Object.fromEntries(fields.map(k=>[k,value[k]??defaults[k]]))
+    const confirmed=(form,expected,revision)=>{
+      const s=form.getSnapshot()
+      return s?.status==="ready"&&Number.isSafeInteger(s.revision)&&s.revision>=revision&&same(s.value,expected)
+    }
     // Explicit Save / Reset with an exact revision and only our own fields.
-    // A rejected/unknown setting write is never reported as a visual effect.
     const actions=form=>Object.freeze({
       async save(value,revision){
         if(!valid(value))return false
         const s=form.getSnapshot()
         if(!ready(s)||revision!==s.revision)return false
-        try{return await form.mutate(fields.map(k=>({op:"set",path:[k],value:value[k]})),revision)===true}catch{return false}
+        const expected=valueCopy(value)
+        try{return await form.mutate(fields.map(k=>({op:"set",path:[k],value:expected[k]})),revision)===true&&
+          confirmed(form,expected,revision)}catch{return false}
       },
       async reset(revision){
         const s=form.getSnapshot()
-        if(!ready(s)||revision!==s.revision)return false
-        try{return await form.mutate(fields.map(k=>({op:"unset",path:[k]})),revision)===true}catch{return false}
+        if(!ready(s)||revision!==s.revision||!valid(s.base))return false
+        const inherited=valueCopy(s.base)
+        try{return await form.mutate(fields.map(k=>({op:"unset",path:[k]})),revision)===true&&
+          confirmed(form,inherited,revision)}catch{return false}
       }
     })
     // Reuse the official palette/card typography and native controls.
@@ -37,7 +52,7 @@ window.__ModuleLoader__.load({
     const subtitleStyle={fontSize:13,lineHeight:"22px",fontWeight:500,margin:"0 0 10px"}
     const descriptionStyle={fontSize:12,marginTop:4,color:"var(--dsw-alias-label-secondary)"}
     // BEGIN GENERATED MOTION STUDIO
-    function mountMotionStudio(host){
+    function mountMotionStudio(host,settings){
       const root=host.shadowRoot||host.attachShadow({mode:'open'}),optics={};
 /* KouWen optical rig. Units GM/c². Radiance and motion are art directed. */
 (function(root){
@@ -210,7 +225,7 @@ root.KWLight={Rig,clips,render};
 })(optics);
 
       const KWLight=optics.KWLight;
-      root.innerHTML="<style>\n*{box-sizing:border-box}:host{display:block;min-width:0;color:var(--dsw-alias-label-primary,#161719);font:inherit;font-size:14px;line-height:1.6;container-type:inline-size}main,header{width:min(1410px,93%);margin:auto}header,.line,nav,.tools,.transport,.badge{display:flex;align-items:center;justify-content:space-between;gap:10px}header{height:84px;border-bottom:1px solid #dadbdc}header svg{width:34px}header b{font-size:23px;font-weight:500;letter-spacing:-1px}header span{margin-left:15px;padding-left:18px;border-left:1px solid #ccc}small,.muted{color:#66696f;font-size:12px}main{padding:29px 0;display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:36px}button,select{font:inherit;background:none;color:inherit;border:1px solid #dadbdd;border-radius:9px;cursor:pointer;padding:9px 13px}button:hover,select:hover{border-color:#717376}button:focus-visible,select:focus-visible{outline:2px solid #365eed;outline-offset:2px}button[aria-pressed=true],.solid{background:#141517;color:white;border-color:#141517}#stage{position:relative;background:#050609;color:white;border-radius:16px;overflow:hidden;height:clamp(400px,54vh,620px);isolation:isolate}\n#stars{position:absolute;inset:0;width:100%;height:100%;z-index:-1}#stage.light{background:white;color:black;border:1px solid #ddd}#stage.light #stars{display:none}#pet{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);touch-action:none;cursor:grab;width:min(88%,550px);aspect-ratio:1.25}#pet:active{cursor:grabbing}.badge{position:absolute;inset:22px 24px auto;font-size:12px;letter-spacing:.06em;pointer-events:none}.badge i{display:inline-block;width:6px;height:6px;background:#d4a780;border-radius:50%;margin-right:8px}#caption{position:absolute;inset:auto 0 22px;text-align:center;pointer-events:none}#caption strong{font-size:23px;font-weight:450}#caption div{opacity:.65;font-size:12px}nav{justify-content:start;flex-wrap:wrap;margin:14px 0 0}nav button{border-radius:24px;padding:6px 14px;font-size:13px}nav select{margin-left:auto;padding:6px 10px}h1{margin:0;font-size:25px;font-weight:500}h2{font-size:12px;color:#64676c;font-weight:500;margin:19px 0 8px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.grid button{padding:8px 2px;background:white;font-size:13px}.grid button[aria-pressed=true]{background:#17181a}.transport{margin-top:20px;flex-wrap:wrap}.transport button{border-radius:24px}#story{flex:1;min-width:130px;background:white}.track{height:3px;margin-top:17px;background:#ddd;overflow:hidden}.track div{background:#292b2d;height:100%;width:0}#steps{margin:9px 0;font-size:12px;color:#6a6d74;line-height:2}.current{color:black;font-weight:700;border-bottom:1px solid black}.tools{border-top:1px solid #ddd;margin-top:20px;padding:15px 0;flex-wrap:wrap}.tools label{display:flex;align-items:center;gap:6px}input{accent-color:#171819}#stop{color:#942d27}#stage.light .badge i{background:#2857da}aside .line button{font-size:12px;border:0;text-decoration:underline}.info{margin:16px 0;color:#666;font-size:12px}\n@media(max-width:900px){main{grid-template-columns:1fr;gap:12px;padding-top:16px}header{height:64px}#stage{height:380px}.grid{grid-template-columns:repeat(4,1fr)}#pet{max-width:410px}header small{display:none}}\n@media(max-width:520px){#stage{height:312px}#pet{max-width:326px}.grid{grid-template-columns:repeat(3,1fr)}nav{gap:6px}nav button,nav select{font-size:12px;padding:6px 9px}#caption{bottom:11px}.badge{inset:15px 16px auto}.transport{gap:5px}.transport button{padding:8px 12px}#story{width:100%;flex-basis:100%}}\n.spin,.spin label{display:flex;gap:9px;align-items:center;justify-content:space-between;flex-wrap:wrap}.spin{margin-top:18px;border-block:1px solid #ddd;padding:13px 0;font-size:13px}.spin input{width:112px}.spin output,#angle{font:12px monospace}#angle{min-width:110px;text-align:right}#pet{max-height:88%;width:min(86%,54vh,560px);object-fit:contain}#caption{bottom:12px}.badge{top:15px}#pet:focus-visible{outline:1px solid #85858a}\n@media(max-width:640px){.spin label{width:100%}.spin input{flex:1}#angle{width:100%;text-align:center}nav button,nav select{padding:6px 8px}#pet{width:min(81%,300px)}}\n\nmain{width:100%;margin:0;padding:12px 0;grid-template-columns:1fr;gap:14px}#stage{height:clamp(220px,50vh,420px)}#pet{width:min(81%,360px)}button,select,.grid button,#story{background:var(--dsw-alias-settings-card-fill,transparent);border-color:var(--dsw-alias-border-l2,#dadbdd);color:inherit}button[aria-pressed=true],.solid,.grid button[aria-pressed=true]{background:var(--dsw-alias-label-primary,#141517);color:var(--dsw-alias-settings-card-fill,#fff);border-color:var(--dsw-alias-label-primary,#141517)}small,.muted,h2,.info,#steps{color:var(--dsw-alias-label-secondary,#66696f)}.current{color:var(--dsw-alias-label-primary,#000);border-color:currentColor}.grid{grid-template-columns:repeat(auto-fit,minmax(82px,1fr))}.tools,.spin{border-color:var(--dsw-alias-border-l2,#dadbdd)}.transport select{min-width:110px}.transport button{flex-shrink:0}#stage.light{color:#161719} @container(min-width:920px){main{grid-template-columns:minmax(0,1fr) 300px;gap:22px}}\n</style><main><section>\n<div id=\"stage\"><canvas id=\"stars\"></canvas><canvas id=\"pet\" width=\"300\" height=\"240\" aria-label=\"点击或拖动桌宠\" tabindex=\"0\"></canvas><div class=\"badge\"><span><i></i>实时绘制</span><span id=\"counter\"></span></div><div id=\"caption\" aria-live=\"polite\"><strong id=\"label\"></strong><div id=\"hint\"></div></div></div>\n<nav><button id=\"night\" aria-pressed=\"true\">深空</button><button id=\"day\">浅色桌面</button><button id=\"rotate\" aria-pressed=\"true\">拖动旋转</button><button id=\"home\">复位</button><select id=\"size\" aria-label=\"桌宠尺寸\"><option value=\"0\">放大观察</option><option>112 px</option><option>80 px</option><option>48 px</option></select></nav>\n<div class=\"spin\"><label>盘内流速 <input type=\"range\" min=\"0\" max=\"350\" step=\"10\" value=\"100\" id=\"flow\"><output id=\"flowValue\">1.0×</output></label><label>动作幅度 <input type=\"range\" min=\"0\" max=\"180\" step=\"10\" value=\"100\" id=\"range\"><output id=\"rangeValue\">1.0×</output></label><small id=\"angle\" title=\"俯仰 / 滚转\"></small></div>\n<div class=\"transport\"><select id=\"story\" aria-label=\"演示场景\"></select><button class=\"solid\" id=\"play\">播放整段</button><button id=\"pause\">暂停</button><button id=\"stop\">打断</button></div>\n<div class=\"track\"><div id=\"progress\"></div></div><div id=\"steps\"></div>\n<div class=\"tools\"><label>播放速度<select id=\"rate\"><option value=\".5\">0.5 ×</option><option value=\"1\" selected>1 ×</option><option value=\"1.5\">1.5 ×</option></select></label><label>光强<input type=\"range\" id=\"gain\" min=\"45\" max=\"140\" value=\"100\"></label><label><input type=\"checkbox\" id=\"reduce\">减少动效</label></div></section>\n<aside><div class=\"line\"><h1>动作库</h1><button id=\"all\">依次预览 27 项</button></div><div id=\"library\"></div><p class=\"info\">点选动作可随时切换。上下翻面、左右滚转。方向键微调 5°，按住 Shift 调整 45°。切换至拖动移位可移动桌宠。演示中的听说节奏使用合成信号。</p></aside></main>";
+      root.innerHTML="<style>\n*{box-sizing:border-box}:host{display:block;min-width:0;color:var(--dsw-alias-label-primary,#161719);font:inherit;font-size:14px;line-height:1.6;container-type:inline-size}main,header{width:min(1410px,93%);margin:auto}header,.line,nav,.tools,.transport,.badge{display:flex;align-items:center;justify-content:space-between;gap:10px}header{height:84px;border-bottom:1px solid #dadbdc}header svg{width:34px}header b{font-size:23px;font-weight:500;letter-spacing:-1px}header span{margin-left:15px;padding-left:18px;border-left:1px solid #ccc}small,.muted{color:#66696f;font-size:12px}main{padding:29px 0;display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:36px}button,select{font:inherit;background:none;color:inherit;border:1px solid #dadbdd;border-radius:9px;cursor:pointer;padding:9px 13px}button:hover,select:hover{border-color:#717376}button:focus-visible,select:focus-visible{outline:2px solid #365eed;outline-offset:2px}button[aria-pressed=true],.solid{background:#141517;color:white;border-color:#141517}#stage{position:relative;background:#050609;color:white;border-radius:16px;overflow:hidden;height:clamp(400px,54vh,620px);isolation:isolate}\n#stars{position:absolute;inset:0;width:100%;height:100%;z-index:-1}#stage.light{background:white;color:black;border:1px solid #ddd}#stage.light #stars{display:none}#pet{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);touch-action:none;cursor:grab;width:min(88%,550px);aspect-ratio:1.25}#pet:active{cursor:grabbing}.badge{position:absolute;inset:22px 24px auto;font-size:12px;letter-spacing:.06em;pointer-events:none}.badge i{display:inline-block;width:6px;height:6px;background:#d4a780;border-radius:50%;margin-right:8px}#caption{position:absolute;inset:auto 0 22px;text-align:center;pointer-events:none}#caption strong{font-size:23px;font-weight:450}#caption div{opacity:.65;font-size:12px}nav{justify-content:start;flex-wrap:wrap;margin:14px 0 0}nav button{border-radius:24px;padding:6px 14px;font-size:13px}nav select{margin-left:auto;padding:6px 10px}h1{margin:0;font-size:25px;font-weight:500}h2{font-size:12px;color:#64676c;font-weight:500;margin:19px 0 8px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.grid button{padding:8px 2px;background:white;font-size:13px}.grid button[aria-pressed=true]{background:#17181a}.transport{margin-top:20px;flex-wrap:wrap}.transport button{border-radius:24px}#story{flex:1;min-width:130px;background:white}.track{height:3px;margin-top:17px;background:#ddd;overflow:hidden}.track div{background:#292b2d;height:100%;width:0}#steps{margin:9px 0;font-size:12px;color:#6a6d74;line-height:2}.current{color:black;font-weight:700;border-bottom:1px solid black}.tools{border-top:1px solid #ddd;margin-top:20px;padding:15px 0;flex-wrap:wrap}.tools label{display:flex;align-items:center;gap:6px}input{accent-color:#171819}#stop{color:#942d27}#stage.light .badge i{background:#2857da}aside .line button{font-size:12px;border:0;text-decoration:underline}.info{margin:16px 0;color:#666;font-size:12px}\n@media(max-width:900px){main{grid-template-columns:1fr;gap:12px;padding-top:16px}header{height:64px}#stage{height:380px}.grid{grid-template-columns:repeat(4,1fr)}#pet{max-width:410px}header small{display:none}}\n@media(max-width:520px){#stage{height:312px}#pet{max-width:326px}.grid{grid-template-columns:repeat(3,1fr)}nav{gap:6px}nav button,nav select{font-size:12px;padding:6px 9px}#caption{bottom:11px}.badge{inset:15px 16px auto}.transport{gap:5px}.transport button{padding:8px 12px}#story{width:100%;flex-basis:100%}}\n.spin,.spin label{display:flex;gap:9px;align-items:center;justify-content:space-between;flex-wrap:wrap}.spin{margin-top:18px;border-block:1px solid #ddd;padding:13px 0;font-size:13px}.spin input{width:112px}.spin output,#angle{font:12px monospace}#angle{min-width:110px;text-align:right}#pet{max-height:88%;width:min(86%,54vh,560px);object-fit:contain}#caption{bottom:12px}.badge{top:15px}#pet:focus-visible{outline:1px solid #85858a}\n@media(max-width:640px){.spin label{width:100%}.spin input{flex:1}#angle{width:100%;text-align:center}nav button,nav select{padding:6px 8px}#pet{width:min(81%,300px)}}\n\nmain{width:100%;margin:0;padding:12px 0;grid-template-columns:1fr;gap:14px}#stage{height:clamp(220px,50vh,420px)}#pet{width:min(81%,360px)}button,select,.grid button,#story{background:var(--dsw-alias-settings-card-fill,transparent);border-color:var(--dsw-alias-border-l2,#dadbdd);color:inherit}button[aria-pressed=true],.solid,.grid button[aria-pressed=true]{background:var(--dsw-alias-label-primary,#141517);color:var(--dsw-alias-settings-card-fill,#fff);border-color:var(--dsw-alias-label-primary,#141517)}small,.muted,h2,.info,#steps{color:var(--dsw-alias-label-secondary,#66696f)}.current{color:var(--dsw-alias-label-primary,#000);border-color:currentColor}.grid{grid-template-columns:repeat(auto-fit,minmax(82px,1fr))}.tools,.spin{border-color:var(--dsw-alias-border-l2,#dadbdd)}.transport select{min-width:110px}.transport button{flex-shrink:0}#stage.light{color:#161719} @container(min-width:920px){main{grid-template-columns:minmax(0,1fr) 300px;gap:22px}}\n</style><main><section>\n<div id=\"stage\"><canvas id=\"stars\"></canvas><canvas id=\"pet\" width=\"300\" height=\"240\" aria-label=\"点击或拖动桌宠\" tabindex=\"0\"></canvas><div class=\"badge\"><span><i></i>实时绘制</span><span id=\"counter\"></span></div><div id=\"caption\" aria-live=\"polite\"><strong id=\"label\"></strong><div id=\"hint\"></div></div></div>\n<nav><button id=\"night\" aria-pressed=\"true\">深空</button><button id=\"day\">浅色桌面</button><button id=\"rotate\" aria-pressed=\"true\">拖动旋转</button><button id=\"home\">复位</button><select id=\"size\" aria-label=\"桌宠尺寸\"><option value=\"0\">放大观察</option><option>112 px</option><option>80 px</option><option>48 px</option></select></nav>\n<div class=\"spin\"><label>盘内流速 <input type=\"range\" min=\"0\" max=\"350\" step=\"10\" value=\"100\" id=\"flow\"><output id=\"flowValue\">1.0×</output></label><label>动作幅度 <input type=\"range\" min=\"0\" max=\"180\" step=\"10\" value=\"100\" id=\"range\"><output id=\"rangeValue\">1.0×</output></label><small id=\"angle\" title=\"俯仰 / 滚转\"></small></div>\n<div class=\"transport\"><select id=\"story\" aria-label=\"演示场景\"></select><button class=\"solid\" id=\"play\">播放整段</button><button id=\"pause\">暂停</button><button id=\"stop\">打断</button></div>\n<div class=\"track\"><div id=\"progress\"></div></div><div id=\"steps\"></div>\n<div class=\"tools\"><label>播放速度<select id=\"rate\"><option value=\".5\">0.5 ×</option><option value=\"1\" selected>1 ×</option><option value=\"1.5\">1.5 ×</option></select></label><label>光强<input type=\"range\" id=\"gain\" min=\"35\" max=\"145\" value=\"100\"></label><label><input type=\"checkbox\" id=\"reduce\">减少动效</label></div><div class=\"tools\"><label>主体大小 <input id=\"actualSize\" type=\"range\" min=\"65\" max=\"135\" step=\"5\" value=\"100\"><output id=\"actualSizeValue\">100%</output></label><button id=\"applyActual\">应用到桌面主体</button><span id=\"applyResult\" role=\"status\"></span></div></section>\n<aside><div class=\"line\"><h1>动作库</h1><button id=\"all\">依次预览 27 项</button></div><div id=\"library\"></div><p class=\"info\">点选动作可随时切换。上下翻面、左右滚转。方向键微调 5°，按住 Shift 调整 45°。切换至拖动移位可移动桌宠。演示中的听说节奏使用合成信号。</p></aside></main>";
 const {Rig,clips,render}=KWLight,$=id=>root.getElementById(id),rig=new Rig('arrive'),pet=$('pet'),ctx=pet.getContext('2d'),stage=$('stage');
 const hints=['翻过正面与背面，回到起始视角','沿视线转过整圈','纵翻与滚转同时进行','光盘从暗处展开','持续流动，等待指令','盘面随指针偏转','短促收束后展开','降低光强，停止流动','盘面抬起，恢复流动','根据声音强弱打开盘面','按语句节奏向外传递光纹','减速、反向，再接收新指令','偏转并停留，等待补充','光带放平，停止流动','加速流动，大幅摆动盘面','持续滚转，保持定向流动','抬高视角，沿外缘扫描','悬停，不代表已经同意','确认结果后发出单次光纹','两次轻微抬升','立即停止流动，等待回执','保持静止，尚未核实','向一侧偏转，保留错误提示','随拖动方向倾斜','缓冲一次后回到待命','缩小轮廓，让出工作区','收窄光带，进入休眠'];
 const keys=Object.keys(clips),buttons={},stories={
@@ -323,12 +338,22 @@ let raf=0;function loop(now){
 }
 prepare();play();raf=requestAnimationFrame(loop);
 
+      const initial=settings.current.value;
+      $('flow').value=initial.flow;$('range').value=initial.range;$('rate').value=initial.rate===50?'.5':initial.rate===150?'1.5':'1';
+      $('gain').value=initial.intensity;$('reduce').checked=system.matches||initial.reduce;
+      $('actualSize').value=initial.size;
+      for(const id of ['flow','range'])$(id).oninput();
+      function sizePreview(){const n=Number($('actualSize').value);$('actualSizeValue').textContent=n+'%';pet.style.width='min('+Math.round(81*n/100)+'%, '+Math.round(360*n/100)+'px)';dirty=true}
+      $('actualSize').oninput=sizePreview;sizePreview();dirty=true;
+      $('applyActual').onclick=async e=>{if(!e.isTrusted||!settings.current.enabled)return;const button=$('applyActual');button.disabled=true;$('applyResult').textContent='正在保存';
+        const value={size:Number($('actualSize').value),flow:Number($('flow').value),range:Number($('range').value),rate:Math.round(Number($('rate').value)*100),intensity:Number($('gain').value),reduce:system.matches?settings.current.value.reduce:$('reduce').checked};
+        const ok=await settings.current.apply(value);$('applyResult').textContent=ok?'已保存到桌面主体':'保存未确认';button.disabled=false};
       return ()=>{cancelAnimationFrame(raf);observer.disconnect();system.removeEventListener('change',onReduced);root.replaceChildren()}
     }
-    function MotionStudio(){
-      const host=React.useRef(null)
-      React.useEffect(()=>mountMotionStudio(host.current),[])
-      return h('section',null,h('h3',{style:subtitleStyle},'视界 · 动作室'),h('p',{style:descriptionStyle},'完整原版动作预览，演示参数不会启动真实桌面操作。'),h('div',{ref:host}))
+    function MotionStudio(props){
+      const host=React.useRef(null),settings=React.useRef(props);settings.current=props;
+      React.useEffect(()=>mountMotionStudio(host.current,settings),[])
+      return h('section',null,h('h3',{style:subtitleStyle},'视界 · 动作室'),h('p',{style:descriptionStyle},'预览并调整主体大小、光强、盘内流速、动作幅度和速度。点击应用同步至桌面；动作预览不会发出真实任务。'),h('div',{ref:host}))
     }
     // END GENERATED MOTION STUDIO
     function Page(props){
@@ -337,10 +362,13 @@ prepare();play();raf=requestAnimationFrame(loop);
       const [busy,setBusy]=React.useState(false)
       const [notice,setNotice]=React.useState("")
       const revision=snapshot?.revision
-      const accepted=valid(snapshot?.value)?snapshot.value:null
+      const accepted=valid(snapshot?.value)?valueCopy(snapshot.value):null
       const selected=draft?.value??accepted
       const enabled=ready(snapshot)&&!busy
       const stale=draft!==null&&draft.revision!==revision
+      const unavailable=snapshot?.status==="unavailable"?"当前外观设置不可用，暂不写入。":
+        !accepted||snapshot?.status!=="ready"?"正在读取正式设置。":
+        !snapshot.writable?"当前外观设置只读。":""
       const edit=(key,value)=>{
         if(!enabled||!selected||stale)return
         setDraft({revision,value:{...selected,[key]:value}});setNotice("")
@@ -350,13 +378,13 @@ prepare();play();raf=requestAnimationFrame(loop);
         setBusy(true);setNotice("")
         try{
           const result=reset?await props.resetAppearance(revision):await props.saveAppearance(draft.value,draft.revision)
-          if(result===true){setDraft(null);setNotice(reset?"已恢复继承的默认外观偏好。":"已保存外观偏好。")}
+          if(result===true){setDraft(null);setNotice(reset?"已核对恢复的默认外观偏好。":"已核对保存的外观偏好。")}
           else setNotice("保存未确认，请核对最新设置后再尝试。")
         }catch{setNotice("保存未确认，请核对最新设置后再尝试。")}finally{setBusy(false)}
       }
       const group=(id,label,children)=>h("section",{key:id},h("h3",{style:subtitleStyle},label),h("div",{style:cardStyle},children))
       const row=(id,label,detail,control,last=false)=>h("div",{key:id,style:last?{...rowStyle,borderBottom:"none"}:rowStyle},
-        h("div",{style:{minWidth:0}},["translucency","intensity"].includes(id)?h("label",{htmlFor:"kouwen-"+id},label):h("span",null,label),h("div",{id:"kouwen-"+id+"-hint",style:descriptionStyle},detail)),control)
+        h("div",{style:{minWidth:0}},["translucency","intensity","size"].includes(id)?h("label",{htmlFor:"kouwen-"+id},label):h("span",null,label),h("div",{id:"kouwen-"+id+"-hint",style:descriptionStyle},detail)),control)
       const slider=(key,min,max)=>h("div",{style:{display:"flex",gap:10,alignItems:"center"}},
         h("input",{id:"kouwen-"+key,type:"range",min,max,step:5,value:selected?.[key]??defaults[key],disabled:!enabled||stale,
           onChange:e=>{if(e.nativeEvent.isTrusted)edit(key,e.currentTarget.valueAsNumber)}}),
@@ -366,20 +394,23 @@ prepare();play();raf=requestAnimationFrame(loop);
       return h("div",{style:sectionStyle},
         h("h2",{style:titleStyle},"叩问"),
         group("appearance","浮球外观",[
-          row("translucency","珍珠玻璃透明度","调整原浮球面板的透明度。系统高对比度与减少透明度优先。",slider("translucency",0,100)),
-          row("intensity","吸积盘亮度","调整原黑洞光带与粒子的亮度。",slider("intensity",35,145)),
+          row("size","主体大小","调整桌面黑洞大小，保存后实时同步，无需重启。",slider("size",65,135)),
+          row("intensity","光场亮度","调整黑洞光带与粒子的亮度。",slider("intensity",35,145)),
           row("reduce","减少动效","减少动画和表情过渡，系统减少动效优先。",toggle("reduce","减少动效")),
-          row("follow","靠近跟随","仅原助手窗口内的轻微视觉跟随。",toggle("follow","靠近跟随"),true)
+          row("follow","靠近跟随","仅在黑洞附近响应鼠标。",toggle("follow","靠近跟随"),true)
+        ]),
+        group("interface","气泡与界面",[
+          row("translucency","界面透明度","调整气泡和界面的透明感；主体黑洞保持透底。系统高对比度优先。",slider("translucency",0,100),true)
         ]),
         h("div",{style:{display:"flex",gap:8,flexWrap:"wrap",alignItems:"center"}},
           h(Button,{variant:"primary",disabled:!enabled||stale||draft===null,onClick:e=>{if(e.nativeEvent?.isTrusted)void save(false)}},"保存"),
-          h(Button,{variant:"outline",disabled:!enabled||stale,onClick:e=>{if(e.nativeEvent?.isTrusted)void save(true)}},"恢复默认"),
+          h(Button,{variant:"outline",disabled:!enabled||stale||!valid(snapshot?.base),onClick:e=>{if(e.nativeEvent?.isTrusted)void save(true)}},"恢复默认"),
           draft!==null&&h(Button,{disabled:busy,onClick:e=>{if(e.nativeEvent?.isTrusted)setDraft(null)}},"放弃修改")),
-        h("p",{role:"status",style:descriptionStyle},stale?"设置已变化，请放弃旧修改并核对最新值。":notice||(!accepted?"正在读取正式设置。":"")),
-        h("p",{style:descriptionStyle},"此页只保存外观偏好。浮球通过本机视觉设置同步；保存不代表已确认窗口变化。"),
-        h(MotionStudio),
-        group("voice","语音交互",row("voice","语音设置","待原语音能力接入；此页不会开启麦克风。",null,true)),
-        group("takeover","电脑操控",row("takeover","操控设置","待原独立操控授权接入；此页不会授予或启动任何操控权限。",null,true))
+        h("p",{role:"status",style:descriptionStyle},stale?"设置已变化，请放弃旧修改并核对最新值。":unavailable||notice),
+        h("p",{style:descriptionStyle},"修改外观后保存，叩问将在桌面同步调整。"),
+        h(MotionStudio,{value:selected??defaults,enabled:enabled&&!stale,apply:async values=>{
+          if(!enabled||stale||!selected)return false;setBusy(true);try{const ok=await props.saveAppearance({...selected,...values},revision);if(ok){setDraft(null);setNotice("动作参数已保存。")}return ok}catch{return false}finally{setBusy(false)}
+        }})
       )
     }
     const module={exports:{}},exports=module.exports
@@ -397,4 +428,3 @@ prepare();play();raf=requestAnimationFrame(loop);
     return module.exports
   }
 })
-

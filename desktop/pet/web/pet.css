@@ -11,7 +11,7 @@
 #reminder-actions{display:flex;flex:none;align-items:center}
 #snooze-reminder{min-width:44px;padding:0 6px;border:1px solid #91718199;border-radius:10px;font-size:12px;white-space:nowrap}
 #snooze-reminder:hover:not([aria-disabled=true]){background:#ffffff0d}
-#snooze-reminder[aria-disabled=true]{color:var(--muted);cursor:default}
+#snooze-reminder[aria-disabled=true],#dismiss[aria-disabled=true]{color:var(--muted);cursor:default}
 .reminder-short-label{display:none}
 body:has(#reminder:not([hidden])) #panel{max-height:calc(100vh - 128px - max(48px,22vh))}
 body[data-phase=listening] .face{transform:translate(-1px,-2px)}body[data-phase=thinking] .face{transform:translate(2px,-1px) rotate(-5deg)}body[data-phase=awaiting_approval] .brow,body[data-phase=error] .brow,body[data-phase=acting] .brow{opacity:.85}body[data-phase=done] .face{transform:translateY(-1px) scale(1.035)}body[data-phase=paused] .orbit,body[data-phase=error] .orbit{opacity:.65}body[data-positioned=true] #summon svg{visibility:hidden}body[data-positioned=true] #summon{height:48px;width:84px}body[data-positioned=true] #small-label{bottom:9px;padding:3px 10px}body[data-phase=error]{--accent:#ffbcad}body[data-phase=listening]{--accent:#a6e6db}
