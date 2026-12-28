@@ -208,6 +208,37 @@ class FirstIPCTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.c_brains),0)
         self.assertEqual(len(self.finish),2)
 
+    async def test_direct_reservation_requires_explicit_host_accept_authority(self):
+        from computer_engine.runtime.first_decision_ipc import direct_grant,valid_request_wire
+        b,h=self.setup_request(A,image=False)
+        h=dict(h,direct_grant=direct_grant("a"*64,None,"none","none",frozenset({("A",None)})))
+        self.host_headers[b.request_id]=dict(h)
+        self.assertEqual((await self.send(h))["op"],"unavailable") # no direct receiver
+        self.assertEqual(self.requests,[])
+        called=[]
+        old=self.ipc._prepare
+        def prepare(h):
+            return replace(old(h),accept_authority=lambda grant,result: called.append((grant,result.status)) or True)
+        self.ipc._prepare=prepare
+        def fresh():
+            b,h=self.setup_request(A,image=False)
+            h=dict(h,direct_grant=direct_grant("a"*64,None,"none","none",frozenset({("A",None)})))
+            self.host_headers[b.request_id]=dict(h);return b,h
+        b,h=fresh()
+        a,r=await self.submit(b,h);m=accept_message(h,a,r)
+        self.assertTrue(valid_request_wire(m))
+        self.assertEqual(called,[]) # no model-only claim
+        m["direct_accept"]["configuration"]="b"*64
+        self.assertIsNone(await self.send(m))
+        self.assertEqual(called,[])
+        self.assertIsNone(await self.send(accept_message(h,a,r)))
+        b,h=fresh()
+        a,r=await self.submit(b,h);m=accept_message(h,a,r)
+        claim=await self.send(m)
+        self.assertEqual(claim["op"],"claimed")
+        self.assertEqual(called,[(m["direct_accept"],"completed")])
+        self.assertIsNone(await self.send(m))
+
     async def test_C_deferred_is_local_retirement_not_transfer(self):
         from computer_engine.runtime.c_scheduler import CDispatchReceipt
         from computer_engine.runtime.first_decision_ipc import valid_reply_wire

@@ -16,7 +16,7 @@ import threading
 
 from computer_engine.runtime.first_decision_ipc import (
     EVENT, MAX_ACTIVE, MAX_TTL_NS, CONTEXT_BYTES, accept_message, cancel_message,
-    digest, request_message, reserve_message, text_hash, valid_reply_wire,
+    digest, request_message, reserve_message, text_hash, valid_reply_wire, direct_grant,
 )
 from computer_engine.runtime.native_control import NativePipeOwner
 from computer_engine.runtime.unified_route import Binding
@@ -272,8 +272,13 @@ class HostFirstIngress:
                       sel.authority_epoch,a.owner_generation,a.request_id,sel.provider_name,a.deadline_ns,
                       a.text,source=a.source,project_ref=sel.project_ref,dsh_session_ref=sel.dsh_session_ref)
             ticket=HostFirstTicket(a,sel,b,scope,self.host.assistant,self.host.dsh_project)
+            direct=None
+            if scope.model_receiver.provider=="deepseek-direct":
+                dsh_receiver=getattr(scope,"dsh_receiver",None)
+                direct=direct_grant(scope.model_receiver.configuration,
+                    dsh_receiver.configuration if dsh_receiver is not None else None,scope.screen,scope.input,sel.allowed)
             header=reserve_message(b,sel.context,request_seq=a.request_seq,clock_ref=self.clock_ref,
-                                   context_allowed=sel.context_allowed,want_frame=sel.want_frame)
+                                   context_allowed=sel.context_allowed,want_frame=sel.want_frame,direct=direct)
             if not self._ticket_current_locked(ticket):return False
             turn=_Turn(ticket,header,queued=bool(self._turns))
             self._turns[b.request_id]=turn

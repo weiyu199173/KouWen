@@ -1,0 +1,120 @@
+"""Explicit configured direct DeepSeek Flash first backend.
+
+Reuses the pinned original Freefall DeepSeek/OpenAI-compatible provider,
+strict complete SSE, and original FirstDecisionAttempt/FrameLease/Brain.
+No automatic fallback, no DSH credential/file/profile access, extra
+model, alternate host, or image-upload client. Not a launcher or grant.
+"""
+from __future__ import annotations
+from dataclasses import dataclass
+from hashlib import sha256
+import json
+from freefall.config import Config
+from freefall.providers.deepseek import DeepSeekProvider
+from freefall.providers.base import ProviderError
+
+MODEL="deepseek-flash"
+NAME="deepseek:deepseek-flash"
+BASE_URL="https://api.deepseek.com"
+ENDPOINT=BASE_URL+"/chat/completions"
+PROVIDER="deepseek-direct"
+# A separately explicitly configured local environment slot. Never default
+# to the official DSH credential or its env slot, even if it exists.
+KEY_SLOT="KOUWEN_FIRST_DEEPSEEK_API_KEY"
+CONFIGURATION=sha256(json.dumps([
+    "kouwen-direct-first-inline-v1",PROVIDER,NAME,ENDPOINT,"off",KEY_SLOT,
+    "one-current-original-jpeg"],separators=(",",":")).encode()).hexdigest()
+
+@dataclass(frozen=True,slots=True)
+class DirectFirstReceiver:
+    provider:str=PROVIDER
+    endpoint:str=ENDPOINT
+    configuration:str=CONFIGURATION
+    provider_name:str=NAME
+    inline_image:bool=True
+
+def _configured(config):
+    # Read only original config's nonsecret exact selection and presence/
+    # source name, never resolve a key while describing readiness.
+    try:
+        return (type(config) is Config and config.provider==NAME and
+                config.key_envs.get("deepseek")==[KEY_SLOT] and
+                config.api_key_source("deepseek")==KEY_SLOT and
+                config.base_url("deepseek")==BASE_URL)
+    except (AttributeError,TypeError,ValueError):return False
+
+def describe_direct_first(config):
+    """Trusted original configuration metadata; no actual API/key resolution."""
+    return DirectFirstReceiver() if _configured(config) else None
+
+class DirectFirstDeepSeekProvider(DeepSeekProvider):
+    """The original single provider, including ongoing C after real transfer.
+
+    The actual owner_current() must recheck the original exact current grant
+    and configured direct receiver. A claimed C can only retain this provider
+    via the existing exact transfer; the caller's owner-state witness must
+    switch to that exact native task, never infer transfer from a model line.
+    """
+    strict_action_stream=True
+    supports_images=True
+    def __init__(self,config,receiver,owner_current):
+        if (type(receiver) is not DirectFirstReceiver or receiver!=DirectFirstReceiver()
+                or not callable(owner_current) or not _configured(config)
+                or owner_current() is not True):
+            raise ValueError("explicit direct first receiver and actual owner grant required")
+        # This is the only key resolution, through the original configured
+        # Freefall provider's env mechanism. No read from the official DSH
+        # profile/store, no logging/copy to other process or persistent store.
+        from freefall.redact import remember_env
+        remember_env(KEY_SLOT)
+        key=config.api_key("deepseek")
+        if not key or not _configured(config) or owner_current() is not True:
+            raise ValueError("explicit direct first credential unavailable")
+        super().__init__(MODEL,key,BASE_URL)
+        self._direct_config,self._direct_owner=config,owner_current
+        if self.name!=NAME or not hasattr(self.timing,"full_completion_verified"):
+            raise ValueError("actual prepared strict first SSE required")
+    def _check(self):
+        try:
+            return (self.name==NAME and self.model==MODEL and self.base_url==BASE_URL and
+                    _configured(self._direct_config) and self._direct_owner() is True)
+        except Exception:return False
+    def headers(self):
+        if not self._check():raise ProviderError("retired direct first receiver")
+        return super().headers()
+    def payload(self,messages,images,max_tokens):
+        if not self._check():raise ProviderError("retired direct first receiver")
+        return super().payload(messages,images,max_tokens)
+    async def stream(self,messages,*,images=(),tools=(),max_tokens=800,full_completion=False):
+        if not self._check():raise ProviderError("retired direct first receiver")
+        if full_completion:
+            # FirstDecisionAttempt must still bind the exact owner FrameLease
+            # and current bytes/geometry. This check is only wire shape.
+            if (tools or len(messages)!=2 or [m.role for m in messages]!=["system","user"]
+                    or len(images)>1 or any(type(f.jpeg) is not bytes or
+                        not 0<len(f.jpeg)<=3*1024*1024 for f in images)):
+                raise ProviderError("invalid direct first image scope")
+        # Original Freefall DeepSeek streaming path, no extra HTTP client.
+        iterator=super().stream(messages,images=images,tools=tools,max_tokens=max_tokens,
+                                full_completion=full_completion)
+        complete=False
+        try:
+            async for delta in iterator:
+                if not self._check():raise ProviderError("retired direct first receiver")
+                yield delta
+            if not self._check():raise ProviderError("retired direct first receiver")
+            complete=True
+        finally:
+            await iterator.aclose()
+            if not complete:self.timing.full_completion_verified=False
+
+def reserve_direct_first(config,receiver,*,owner_current):
+    """Trusted factory for original OwnerReservation, not renderer authority.
+
+    Real caller must already possess the separate configured direct receiver
+    and explicit current durable permission. The public official DSH
+    Messages recipient has a different API path/configuration and is not
+    authorized by this descriptor.
+    """
+    try:return DirectFirstDeepSeekProvider(config,receiver,owner_current)
+    except (TypeError,ValueError,AttributeError):return None

@@ -13,6 +13,7 @@ from .session import Assistant
 from . import delegation
 
 _SCHEMA=1
+_SPLIT_SCHEMA=2
 _NATIVE_REVIEW_MINT=object()
 _PURPOSE="ordinary-continuous-interaction"
 _MATCH=re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
@@ -48,27 +49,43 @@ class InteractionScope:
     model_receiver:InteractionReceiver
     screen:str="none"
     input:str="none"
+    dsh_receiver:InteractionReceiver|None=None
     def __post_init__(self):
         if (type(self.audio_receiver) is not InteractionReceiver or type(self.model_receiver) is not InteractionReceiver
+                or self.dsh_receiver is not None and type(self.dsh_receiver) is not InteractionReceiver
                 or type(self.screen) is not str or self.screen not in _RANGES
                 or type(self.input) is not str or self.input not in _RANGES
                 or _RANGES.index(self.input)>_RANGES.index(self.screen)):
             raise ValueError("exact independently constrained interaction scope required")
     def canonical(self):
-        return json.dumps(dict(schema=_SCHEMA,purpose=_PURPOSE,microphone="complete-final-only",
+        value=dict(schema=_SCHEMA,purpose=_PURPOSE,microphone="complete-final-only",
             audio_receiver=self.audio_receiver.value(),model_receiver=self.model_receiver.value(),
-            screen=self.screen,input=self.input),ensure_ascii=True,sort_keys=True,separators=(",",":"))
+            screen=self.screen,input=self.input)
+        if self.dsh_receiver is not None:
+            # Preserve the exact old scope for legacy unchanged grants.
+            # A distinct or newly explicit professional DSH recipient and
+            # its goal-only media policy are a NEW scope requiring review.
+            value.update(schema=_SPLIT_SCHEMA,dsh_receiver=self.dsh_receiver.value(),
+                         dsh_media="approved-goal-text-only")
+        body=json.dumps(value,ensure_ascii=True,sort_keys=True,separators=(",",":"))
+        if len(body)>2048:raise ValueError("oversize interaction scope")
+        return body
     @classmethod
     def parse(cls,text):
         if type(text) is not str or len(text)>2048:raise ValueError("invalid saved scope")
         v=json.loads(text)
-        if (type(v) is not dict or set(v)!={"schema","purpose","microphone","audio_receiver","model_receiver","screen","input"}
-                or type(v["schema"]) is not int or v["schema"]!=_SCHEMA
-                or v["purpose"]!=_PURPOSE or v["microphone"]!="complete-final-only"):raise ValueError("scope policy changed")
+        common={"schema","purpose","microphone","audio_receiver","model_receiver","screen","input"}
+        if (type(v) is not dict or type(v.get("schema")) is not int or
+                v["schema"] not in (_SCHEMA,_SPLIT_SCHEMA) or
+                set(v)!=(common if v["schema"]==_SCHEMA else common|{"dsh_receiver","dsh_media"}) or
+                v["purpose"]!=_PURPOSE or v["microphone"]!="complete-final-only" or
+                v["schema"]==_SPLIT_SCHEMA and v["dsh_media"]!="approved-goal-text-only"):
+            raise ValueError("scope policy changed")
         def receiver(x):
             if type(x) is not dict or set(x)!={"provider","endpoint","configuration"}:raise ValueError("invalid saved recipient")
             return InteractionReceiver(x["provider"],x["endpoint"],x["configuration"])
-        scope=cls(receiver(v["audio_receiver"]),receiver(v["model_receiver"]),v["screen"],v["input"])
+        scope=cls(receiver(v["audio_receiver"]),receiver(v["model_receiver"]),v["screen"],v["input"],
+                  receiver(v["dsh_receiver"]) if v["schema"]==_SPLIT_SCHEMA else None)
         if scope.canonical()!=text:raise ValueError("noncanonical saved scope")
         return scope
 
@@ -239,14 +256,7 @@ def present_native_interaction_scope(scope):
     if type(scope) is not InteractionScope:return False
     dialog=Gtk.Dialog(title="叩问 · 持续交互授权",flags=Gtk.DialogFlags.MODAL)
     dialog.add_button("取消",Gtk.ResponseType.CANCEL);dialog.add_button("同意所列范围",Gtk.ResponseType.OK)
-    ranges={"none":"本次不授权","selected-window":"另行选择的窗口","selected-display":"另行选择的显示器"}
-    text=("麦克风默认关闭。你主动开启后，完整语段才送往已配置的语音服务；未封口不发。"
-          "同范围的本次明确授权将保存，重开和应用重启后主动启麦无需重复确认，不会自动录音。"
-          "\n语音接收端："+scope.audio_receiver.provider+" / "+scope.audio_receiver.endpoint+
-          "\n模型接收端："+scope.model_receiver.provider+" / "+scope.model_receiver.endpoint+
-          "\n屏幕范围："+ranges[scope.screen]+"\n输入范围："+ranges[scope.input]+
-          "\n屏幕和输入仍需当前系统许可、真实选取目标和任务授权；停止操作、暂时关麦和彻底撤权互相独立。"
-          "撤权前已送达的资料不能保证删除；服务可能计费。避免口述密码或他人私密信息。")
+    text=native_interaction_review_text(scope)
     label=Gtk.Label(label=text);label.set_line_wrap(True);label.set_max_width_chars(62);label.set_xalign(0)
     box=dialog.get_content_area();box.set_border_width(14);box.pack_start(label,True,True,0)
     accept=Gtk.CheckButton(label="我同意上述接收方、用途、媒体与输入范围，直至我撤销。")
@@ -254,6 +264,23 @@ def present_native_interaction_scope(scope):
     dialog.set_default_response(Gtk.ResponseType.CANCEL);dialog.show_all()
     try:return dialog.run()==Gtk.ResponseType.OK and accept.get_active() is True
     finally:dialog.destroy()
+
+
+def native_interaction_review_text(scope):
+    if type(scope) is not InteractionScope:raise ValueError("actual interaction scope required")
+    ranges={"none":"本次不授权","selected-window":"另行选择的窗口","selected-display":"另行选择的显示器"}
+    dsh=("\n专业工作台接收端："+scope.dsh_receiver.provider+" / "+scope.dsh_receiver.endpoint+
+         "\n仅在首脑作出专业委托提议、原任务授权通过后发送已确认委托文本；本次麦克风音频和当前屏幕图像不随D委托发送。工作台工具仍受其原权限约束。"
+         if scope.dsh_receiver is not None else "")
+    return ("麦克风默认关闭。你主动开启后，完整语段才送往已配置的语音服务；未封口不发。"
+          "同范围的本次明确授权将保存，重开和应用重启后主动启麦无需重复确认，不会自动录音。"
+          "\n语音接收端："+scope.audio_receiver.provider+" / "+scope.audio_receiver.endpoint+
+          "\n首脑模型接收端："+scope.model_receiver.provider+" / "+scope.model_receiver.endpoint+
+          "\n首脑仅接收完整语段的最终文字、必要获准上下文及获准的最新压缩屏幕画面（未授权屏幕时不发送画面）。"+dsh+
+          "\n屏幕范围："+ranges[scope.screen]+"\n输入范围："+ranges[scope.input]+
+          "\n屏幕和输入仍需当前系统许可、真实选取目标和任务授权；停止操作、暂时关麦和彻底撤权互相独立。"
+          "撤权前已送达的资料不能保证删除；服务可能计费。避免口述密码或他人私密信息。")
+
 
 
 @dataclass(eq=False,slots=True,repr=False)

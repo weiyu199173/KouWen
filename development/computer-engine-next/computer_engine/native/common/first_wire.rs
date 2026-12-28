@@ -15,6 +15,47 @@ fn common(v:u8,r:&str,n:&str,h:&str)->bool{v==1&&hex(r,24,64)&&hex(n,64,64)&&hex
 fn optional_ref(s:&Option<String>)->bool{s.as_ref().map_or(true,|s|reference(s))}
 fn wire_size<T:Serialize>(value:&T)->bool{serde_json::to_vec(value).map_or(false,|v|v.len()<=MAX_FIRST)}
 
+fn present<'de,D,T>(d:D)->Result<Option<T>,D::Error> where D:serde::Deserializer<'de>,T:Deserialize<'de>{T::deserialize(d).map(Some)}
+fn scope_rank(s:&str)->Option<u8>{match s{"none"=>Some(0),"selected-window"=>Some(1),"selected-display"=>Some(2),_=>None}}
+fn valid_route_relation(r:&str,rel:&Option<String>)->bool{
+    match r{"A"=>rel.is_none(),"C"|"D"=>rel.as_deref().is_some_and(relation),_=>false}
+}
+#[derive(Debug,Clone,PartialEq,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DirectGrant{
+    pub configuration:String,
+    #[serde(deserialize_with="required_option")]pub dsh_configuration:Option<String>,
+    pub screen:String,pub input:String,pub allowed:Vec<(String,Option<String>)>,
+}
+impl DirectGrant{
+    fn valid(&self,want_frame:bool)->bool{
+        hex(&self.configuration,64,64)&&self.dsh_configuration.as_ref().is_none_or(|s|hex(s,64,64))
+        && scope_rank(&self.screen).zip(scope_rank(&self.input)).is_some_and(|(a,b)|b<=a)
+        &&want_frame==(self.screen!="none")
+        &&(1..=7).contains(&self.allowed.len())&&self.allowed.iter().any(|(r,rel)|r=="A"&&rel.is_none())
+        &&self.allowed.iter().enumerate().all(|(i,(r,rel))|valid_route_relation(r,rel)
+            &&!self.allowed[..i].contains(&(r.clone(),rel.clone()))
+            &&(r!="C"||self.input!="none")&&(r!="D"||self.dsh_configuration.is_some()))
+    }
+}
+#[derive(Debug,Clone,PartialEq,Serialize,Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DirectAccept{
+    pub route:String,#[serde(deserialize_with="required_option")]pub relation:Option<String>,
+    pub task_id:String,pub revision:u64,pub authority_epoch:u64,
+    #[serde(deserialize_with="required_option")]pub frame_hash:Option<String>,
+    pub configuration:String,
+    #[serde(deserialize_with="required_option")]pub dsh_configuration:Option<String>,
+}
+impl DirectAccept{
+    fn valid(&self)->bool{
+        valid_route_relation(&self.route,&self.relation)&&reference(&self.task_id)
+        &&self.revision>0&&self.revision<=i64::MAX as u64&&self.authority_epoch<=i64::MAX as u64
+        &&self.frame_hash.as_ref().is_none_or(|s|hex(s,64,64))
+        &&hex(&self.configuration,64,64)&&self.dsh_configuration.as_ref().is_none_or(|s|hex(s,64,64))
+    }
+}
+
 #[derive(Debug,Clone,PartialEq,Serialize,Deserialize)]
 #[serde(tag="op",rename_all="snake_case",deny_unknown_fields)]
 pub enum FirstRequest{
@@ -23,9 +64,11 @@ pub enum FirstRequest{
         request_id:String,request_seq:u64,provider_name:String,deadline_ns:u64,source:String,
         #[serde(deserialize_with="required_option")]project_ref:Option<String>,
         #[serde(deserialize_with="required_option")]dsh_session_ref:Option<String>,
-        text_hash:String,context_hash:String,context_allowed:bool,want_frame:bool,clock_ref:String},
+        text_hash:String,context_hash:String,context_allowed:bool,want_frame:bool,clock_ref:String,
+        #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]direct_grant:Option<DirectGrant>},
     Request{v:u8,request_id:String,nonce:String,header_hash:String,text:String,context:String},
-    Accept{v:u8,request_id:String,nonce:String,header_hash:String,receipt_hash:String},
+    Accept{v:u8,request_id:String,nonce:String,header_hash:String,receipt_hash:String,
+        #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]direct_accept:Option<DirectAccept>},
     Cancel{v:u8,request_id:String,nonce:String,header_hash:String},
 }
 impl FirstRequest{
@@ -33,7 +76,7 @@ impl FirstRequest{
         let ok=match self{
             Self::Reserve{v,profile_ref,task_id,revision,utterance_id,utterance_revision,
                 source_epoch,authority_epoch,owner_generation,request_id,request_seq,provider_name,
-                deadline_ns,source,project_ref,dsh_session_ref,text_hash,context_hash,clock_ref,..}=>{
+                deadline_ns,source,project_ref,dsh_session_ref,text_hash,context_hash,clock_ref,want_frame,direct_grant,..}=>{
                 *v==1&&hex(request_id,24,64)&&*request_seq>0&&*request_seq<=i64::MAX as u64
                 &&*revision>0&&*deadline_ns>0
                 &&[*revision,*utterance_revision,*source_epoch,*authority_epoch,*owner_generation,*deadline_ns]
@@ -42,11 +85,12 @@ impl FirstRequest{
                 &&matches!(source.as_str(),"voice"|"text")&&optional_ref(project_ref)&&optional_ref(dsh_session_ref)
                 &&hex(text_hash,64,64)&&hex(context_hash,64,64)&&!clock_ref.is_empty()&&clock_ref.len()<=128
                 &&clock_ref.bytes().all(|b|b.is_ascii_alphanumeric()||b"._:-".contains(&b))
+                &&direct_grant.as_ref().is_none_or(|g|provider_name=="deepseek:deepseek-flash"&&g.valid(*want_frame))
             },
             Self::Request{v,request_id,nonce,header_hash,text,context}=>
                 common(*v,request_id,nonce,header_hash)&&!text.trim().is_empty()&&bounded(text,16384)&&bounded(context,4096),
-            Self::Accept{v,request_id,nonce,header_hash,receipt_hash}=>
-                common(*v,request_id,nonce,header_hash)&&hex(receipt_hash,64,64),
+            Self::Accept{v,request_id,nonce,header_hash,receipt_hash,direct_accept}=>
+                common(*v,request_id,nonce,header_hash)&&hex(receipt_hash,64,64)&&direct_accept.as_ref().is_none_or(DirectAccept::valid),
             Self::Cancel{v,request_id,nonce,header_hash}=>common(*v,request_id,nonce,header_hash),
         };
         ok&&wire_size(self)
@@ -133,6 +177,19 @@ mod tests{
         "owner_generation":4,"request_id":"a".repeat(32),"request_seq":5,"provider_name":"deepseek:deepseek-flash",
         "deadline_ns":1000,"source":"voice","project_ref":null,"dsh_session_ref":null,
         "text_hash":"b".repeat(64),"context_hash":"c".repeat(64),"context_allowed":false,"want_frame":true,"clock_ref":"host"})}
+    #[test]fn direct_grant_requires_real_shape_and_no_unauthorized_c_or_d(){
+        let mut v=reserve();v["direct_grant"]=json!({"configuration":"e".repeat(64),"dsh_configuration":"f".repeat(64),
+            "screen":"selected-display","input":"selected-display","allowed":[["A",null],["C","new"],["D","new"]]});
+        let r:FirstRequest=serde_json::from_value(v.clone()).unwrap();assert!(r.valid());assert_eq!(serde_json::to_value(r).unwrap(),v);
+        let mut invalid=v.clone();invalid["direct_grant"]["input"]=json!("none");assert!(!serde_json::from_value::<FirstRequest>(invalid).unwrap().valid());
+        let mut invalid=v.clone();invalid["direct_grant"]["dsh_configuration"]=json!(null);assert!(!serde_json::from_value::<FirstRequest>(invalid).unwrap().valid());
+        let mut invalid=v;invalid["direct_grant"]=json!(null);assert!(serde_json::from_value::<FirstRequest>(invalid).is_err());
+        let a=json!({"v":1,"op":"accept","request_id":"a".repeat(32),"nonce":"b".repeat(64),
+           "header_hash":"c".repeat(64),"receipt_hash":"d".repeat(64),
+           "direct_accept":{"route":"C","relation":"new","task_id":"task","revision":1,"authority_epoch":1,
+             "frame_hash":"a".repeat(64),"configuration":"b".repeat(64),"dsh_configuration":null}});
+        assert!(serde_json::from_value::<FirstRequest>(a).unwrap().valid());
+    }
     #[test]fn strict_request_and_sequence(){
         let v=reserve();
         let r:FirstRequest=serde_json::from_value(v.clone()).unwrap();

@@ -612,3 +612,25 @@ keyless rc.4 text relay 已验证的工程价值保留但不再作为默认首�
   软件帧工厂、伪时钟及 scope/layout 反例）；此前广泛当前桌面相关回归173项
   168通过5环境/样本跳过。仍非实际用户 X11/Wayland 或外部 API；正式 direct 首脑
   owner factory 与 Host 真实授权 typed claim 正在接入。
+
+### 第三十四窄片：正式直接首脑 provider 与独立范围版本、typed Host 真实选择
+
+- 负责人批准的 direct DeepSeek Flash 官方 Chat Completions 使用原
+  DeepSeek/OpenAI-compatible provider，单次主 JPEG Base64 inline、thinking off、
+  严格完整 SSE；独立明确用户本机 `KOUWEN_FIRST_DEEPSEEK_API_KEY` 配置，不读取/
+  复制 DSH Key，不默默用默认 Key/任意 base URL 或改模型。不使用 Files。
+  provider 可在真正 C transfer 时由同一原 owner 生命周期保留；不新增 Brain/模型栈。
+- 原 InteractionScope 持久授权 schema2 区分 ASR/direct 模型/原官方 DSH
+  接收方；用户第一次开麦仍只做一次范围 review，明确新范围才迁移旧记录，未扩权
+  的历史 v1 保持可核历史行为，不复制旧凭据或假造新 scope。
+- 原 authenticated typed IPC 兼容 v1 历史字段：真实 Host 已审 scope 在原
+  reserve signed-header digest 中包含 `direct_grant`（配置指纹、屏幕和输入范围、
+  D recipient config、allowed route/relations），模型后同原 accept 携带 exact
+  `direct_accept`（任务/版本/授权代次/帧哈希与模型 receipt hash），由真实
+  accept_authority callback 证明选择，不从模型字段生成权限。无 callback、
+  配置/范围或 receipt 改写、未知接收方均拒绝；无额外模型请求或用户对话框。
+- root exact prepared Python143/143（direct实际原provider+synthetic inline/SSE
+  等、explicit direct grant/accept）；真实原 SQLite 持久范围与 Host/native ASR
+  组合43/43；Rust strict typed protocol5/5、原 owner speech6/6。真实 external
+  direct API / 凭据和本机未验。下一步原 owner startup bootstrap、C scheduler
+  真实 callback、独立 D receiver/任务队列；默认安装仍未 ready，不能先启动未获准屏幕。

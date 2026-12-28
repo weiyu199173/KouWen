@@ -1,12 +1,12 @@
 """Persistent scope/activation with synthetic native review, no real device/API."""
 from dataclasses import replace
-import hashlib,shutil,sqlite3,tempfile,unittest
+import hashlib,shutil,sqlite3,tempfile,unittest,json
 from pathlib import Path
 from unittest.mock import patch
 
 from desktop.assistant import Assistant
 from desktop.assistant.persistent_interaction_consent import (
-    InteractionReceiver,InteractionScope,InteractionScopeStore,NativeInteractionConsent)
+    InteractionReceiver,InteractionScope,InteractionScopeStore,NativeInteractionConsent,native_interaction_review_text)
 
 
 def scope_for():
@@ -29,6 +29,28 @@ class CanonicalScope(unittest.TestCase):
                 InteractionReceiver("synthetic",url,"a"*64)
         with self.assertRaises(ValueError):InteractionReceiver("synthetic","https://example.invalid/a","not-a-digest")
         with self.assertRaises(ValueError):InteractionScope.parse(s.canonical()+" ")
+
+
+    def test_split_receiver_schema_exact_and_review(self):
+        s=scope_for()
+        original=s.canonical()
+        direct=InteractionReceiver("deepseek-direct","https://api.deepseek.com/chat/completions","3"*64)
+        dsh=InteractionReceiver("deepseek-official","https://api.deepseek.com/anthropic/v1/messages","4"*64)
+        split=replace(s,model_receiver=direct,dsh_receiver=dsh,screen="selected-display",input="selected-display")
+        self.assertEqual(json.loads(original)["schema"],1)
+        self.assertEqual(InteractionScope.parse(original),s)
+        self.assertIsNone(InteractionScope.parse(original).dsh_receiver)
+        value=json.loads(split.canonical())
+        self.assertEqual(value["schema"],2)
+        self.assertEqual(value["dsh_media"],"approved-goal-text-only")
+        self.assertEqual(InteractionScope.parse(split.canonical()),split)
+        self.assertNotEqual(split.canonical(),original)
+        self.assertNotEqual(replace(split,dsh_receiver=None).canonical(),split.canonical())
+        for receiver in (s.audio_receiver,direct,dsh):
+            self.assertIn(receiver.endpoint,native_interaction_review_text(split))
+        self.assertIn("不随D委托发送",native_interaction_review_text(split))
+        value.pop("dsh_receiver")
+        with self.assertRaises(ValueError):InteractionScope.parse(json.dumps(value,sort_keys=True,separators=(",",":")))
 
 
 class PersistentScope(unittest.TestCase):
@@ -85,6 +107,29 @@ class PersistentScope(unittest.TestCase):
         self.scope=replace(self.scope,model_receiver=replace(self.scope.model_receiver,configuration="3"*64))
         self.assertFalse(b.authority_current())
         self.open();self.assertEqual(len(self.reviews),3)
+    def test_old_scope_cannot_consent_to_split_then_same_scope_reopen(self):
+        old=self.open()
+        direct=InteractionReceiver("deepseek-direct","https://api.deepseek.com/chat/completions","3"*64)
+        dsh=InteractionReceiver("deepseek-official","https://api.deepseek.com/anthropic/v1/messages","4"*64)
+        self.scope=replace(self.scope,model_receiver=direct,dsh_receiver=dsh,
+                           screen="selected-display",input="selected-display")
+        self.assertFalse(old.authority_current())
+        self.assertFalse(self.c.status()["authorized"])
+        new=self.open();self.assertEqual(len(self.reviews),2)
+        self.assertEqual(new.revision,old.revision+1)
+        self.assertTrue(self.c.mute(self.owner))
+        same=self.open();self.assertEqual(same.revision,new.revision)
+        self.assertEqual(len(self.reviews),2)
+        self.assertTrue(self.c.shutdown_confirmed(.1))
+        owner=object();reopened=self.make(Assistant(self.path),owner)
+        self.addCleanup(reopened.shutdown)
+        self.assertTrue(reopened.status()["authorized"])
+        self.assertFalse(reopened.status()["activationLive"])
+        self.assertTrue(reopened.enable(owner));self.assertEqual(len(self.reviews),2)
+        self.scope=replace(self.scope,dsh_receiver=replace(dsh,configuration="5"*64))
+        self.assertFalse(self.admissions[-1].authority_current())
+        self.assertFalse(reopened.status()["authorized"])
+        self.assertTrue(reopened.enable(owner));self.assertEqual(len(self.reviews),3)
     def test_os_recheck_without_duplicate_app_review(self):
         self.ready=False;self.assertFalse(self.c.enable(self.owner));self.assertEqual(self.reviews,[])
         self.ready=True;self.os=False

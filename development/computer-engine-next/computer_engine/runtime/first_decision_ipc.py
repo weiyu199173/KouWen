@@ -57,8 +57,59 @@ def strict_pairs(pairs):
     return result
 
 
+DIRECT_RANGES=("none","selected-window","selected-display")
+DIRECT_ROUTES=frozenset({("A",None),*((r,rel) for r in ("C","D") for rel in ("new","continue","revise"))})
+GRANT_FIELDS={"configuration","dsh_configuration","screen","input","allowed"}
+ACCEPT_FIELDS={"route","relation","task_id","revision","authority_epoch","frame_hash","configuration","dsh_configuration"}
+
+def direct_grant(configuration,dsh_configuration,screen,input_scope,allowed):
+    g=dict(configuration=configuration,dsh_configuration=dsh_configuration,screen=screen,input=input_scope,
+           allowed=[[r,rel] for r,rel in sorted(allowed,key=lambda x:(x[0],x[1] or ""))])
+    if not valid_direct_grant(g):raise ValueError("exact direct scope required")
+    return g
+
+def valid_direct_grant(g):
+    try:
+        if (not exact(g,GRANT_FIELDS) or not hex64(g["configuration"])
+                or g["dsh_configuration"] is not None and not hex64(g["dsh_configuration"])
+                or g["screen"] not in DIRECT_RANGES or g["input"] not in DIRECT_RANGES
+                or DIRECT_RANGES.index(g["input"])>DIRECT_RANGES.index(g["screen"])
+                or type(g["allowed"]) is not list or not 1<=len(g["allowed"])<=7):return False
+        pairs=[]
+        for row in g["allowed"]:
+            if type(row) is not list or len(row)!=2 or tuple(row) not in DIRECT_ROUTES:return False
+            pairs.append(tuple(row))
+        return (len(set(pairs))==len(pairs) and ("A",None) in pairs
+                and (g["input"]!="none" or not any(r=="C" for r,_ in pairs))
+                and (g["dsh_configuration"] is not None or not any(r=="D" for r,_ in pairs)))
+    except (ValueError,TypeError):return False
+
+def valid_direct_accept(a):
+    try:
+        return (exact(a,ACCEPT_FIELDS) and (a["route"],a["relation"]) in DIRECT_ROUTES
+                and type(a["task_id"]) is str and 0<len(a["task_id"].encode())<=512
+                and not any(c.isspace() or ord(c)<32 for c in a["task_id"])
+                and type(a["revision"]) is int and 1<=a["revision"]<2**63
+                and type(a["authority_epoch"]) is int and 0<=a["authority_epoch"]<2**63
+                and (a["frame_hash"] is None or hex64(a["frame_hash"]))
+                and hex64(a["configuration"])
+                and (a["dsh_configuration"] is None or hex64(a["dsh_configuration"])))
+    except (ValueError,TypeError,UnicodeError):return False
+
+def direct_accept_payload(header,reserved,receipt):
+    g=header.get("direct_grant")
+    if not valid_direct_grant(g):raise ValueError("direct authority unavailable")
+    route,rev=receipt["route"],receipt.get("relation")
+    if [route,rev] not in g["allowed"]:raise ValueError("unapproved route")
+    a=dict(route=route,relation=rev,task_id=header["task_id"],revision=header["revision"],
+        authority_epoch=header["authority_epoch"],frame_hash=reserved["frame_hash"],
+        configuration=g["configuration"],dsh_configuration=g["dsh_configuration"])
+    if not valid_direct_accept(a):raise ValueError("direct accept unavailable")
+    return a
+
 def valid_header(value):
-    if (not exact(value,{"v","op",*FIELDS,"text_hash","context_hash","context_allowed","want_frame","clock_ref","request_seq"})
+    base={"v","op",*FIELDS,"text_hash","context_hash","context_allowed","want_frame","clock_ref","request_seq"}
+    if (not (exact(value,base) or exact(value,base|{"direct_grant"}))
             or type(value["v"]) is not int or value["v"]!=1 or value["op"]!="reserve"
             or type(value["request_seq"]) is not int or not 1<=value["request_seq"]<2**63
             or type(value["request_id"]) is not str
@@ -68,6 +119,10 @@ def valid_header(value):
             or type(value["clock_ref"]) is not str or not re.fullmatch("[A-Za-z0-9._:-]{1,128}",value["clock_ref"])
             or not value["context_allowed"] and value["context_hash"]!=text_hash("")):
         return False
+    if "direct_grant" in value:
+        g=value["direct_grant"]
+        if (not valid_direct_grant(g) or value["provider_name"]!="deepseek:deepseek-flash"
+                or value["want_frame"]!=(g["screen"]!="none")):return False
     try:
         Binding(**{k:value[k] for k in FIELDS},final_text="validation")
         return True
@@ -87,7 +142,10 @@ def valid_request_wire(value):
         if op=="request" and exact(value,BASE|{"text","context"}):
             text_hash(value["text"]);text_hash(value["context"],CONTEXT_BYTES)
             return bool(value["text"].strip())
-        if op=="accept":return exact(value,BASE|{"receipt_hash"}) and hex64(value["receipt_hash"])
+        if op=="accept":
+            fields=BASE|{"receipt_hash"}
+            return ((exact(value,fields) or exact(value,fields|{"direct_accept"}) and valid_direct_accept(value["direct_accept"]))
+                    and hex64(value["receipt_hash"]))
         return op=="cancel" and exact(value,BASE)
     except (ValueError,TypeError,UnicodeError):return False
 
@@ -140,13 +198,14 @@ def valid_reply_wire(value):
     except (ValueError,TypeError,UnicodeError):return False
 
 
-def reserve_message(binding: Binding, context="", *, request_seq, clock_ref, context_allowed=False, want_frame=False):
+def reserve_message(binding: Binding, context="", *, request_seq, clock_ref, context_allowed=False, want_frame=False, direct=None):
     """Host sends only identity and digests at reserve. Frame stays owner-side."""
     if type(binding) is not Binding:
         raise ValueError("exact Host binding required")
     r={"v":1,"op":"reserve",**{k:getattr(binding,k) for k in FIELDS},
        "text_hash":text_hash(binding.final_text),"context_hash":text_hash(context,CONTEXT_BYTES),
        "context_allowed":context_allowed,"want_frame":want_frame,"clock_ref":clock_ref,"request_seq":request_seq}
+    if direct is not None:r["direct_grant"]=direct
     if not valid_header(r):
         raise ValueError("invalid first reserve")
     return r
@@ -205,7 +264,9 @@ def accept_message(header,reserved,receipt):
         raise ValueError("invalid route")
     if not exact(receipt,fields):
         raise ValueError("unexpected first receipt fields")
-    return {**base,"receipt_hash":digest(receipt)}
+    result={**base,"receipt_hash":digest(receipt)}
+    if "direct_grant" in header:result["direct_accept"]=direct_accept_payload(header,reserved,receipt)
+    return result
 
 
 def cancel_message(header,reserved):
@@ -232,6 +293,7 @@ class OwnerReservation:
     authority: object = field(repr=False)
     make_attempt: object = field(repr=False)
     finish: object = field(repr=False)
+    accept_authority: object | None = field(default=None,repr=False)
 
 
 @dataclass(slots=True)
@@ -356,7 +418,7 @@ class FirstOwnerIPC:
             return None
         if op=="request" and exact(value,BASE|{"text","context"}):
             return self._request(e,value)
-        if op=="accept" and exact(value,BASE|{"receipt_hash"}):
+        if op=="accept" and valid_request_wire(value):
             return await self._accept(e,value)
         return None
 
@@ -393,6 +455,7 @@ class FirstOwnerIPC:
                        or p.provider.supports_images is not True)
                     or p.current(dict(h),None) is not True or self._closed or self._channel() is not True):
                 raise ValueError("actual provider reservation unavailable")
+            if "direct_grant" in h and not callable(p.accept_authority):raise ValueError("missing direct authority receiver")
             r={"v":1,"op":"reserved","request_id":rid,"nonce":secrets.token_hex(32),
                "header_hash":digest(h),"frame_hash":digest(asdict(p.frame)) if p.frame is not None else None,
                "max_tokens":p.max_tokens}
@@ -499,6 +562,12 @@ class FirstOwnerIPC:
         e.state="claiming"
         try:
             r=e.result
+            if "direct_grant" in e.header:
+                expected=direct_accept_payload(e.header,e.reserved,e.receipt)
+                if (m.get("direct_accept")!=expected or not valid_direct_accept(m.get("direct_accept"))
+                        or not callable(e.reservation.accept_authority)
+                        or e.reservation.accept_authority(dict(expected),r) is not True):return None
+            elif "direct_accept" in m:return None
             a=e.reservation.authority(e.binding)
             check=lambda identity:r.lease is not None and e.binding.frame_identity==identity and r.lease.original_for_owner() is not None
             if type(a) is not Authority or not self._live(e):return None
