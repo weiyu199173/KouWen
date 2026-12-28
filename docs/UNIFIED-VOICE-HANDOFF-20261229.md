@@ -338,3 +338,26 @@ XK_VERIFIED_OFFICIAL_SPEECH_MODULES=/absolute/verified/node_modules python3 -B -
 184 项，172 通过、12 跳过。跳过为环境 AF_UNIX 拒绝及可选公开本地
 ASR/LLM/合成语音模型样本/SDK-TLS 条件。包括本轮五项和原旧路径反例，
 未调用真实外部服务或设备。
+
+## 后续批次准备：D 多任务和瘦身的实证断点（仅清点，未改路径）
+
+- `desktop/assistant/delegation.py:_db/_row/start/current_in/revise/pause/revoke`
+  中 `dsh_delegation` 为 CHECK(slot=1) 单行，start 替换 prior，且
+  `host_life.Owner.bind` 的 `dsh_host_life` 同样是单 slot；只改 UI 或变成
+  多个 DSH Session 仍会撤掉原任务。`Host._ask_dsh_locked` 将 task、
+  _local_reply、完成、unknown Stop、历史 ticket 同时写成单槽。
+  正式 D 须在同一档案事务按 TaskID/Revision 保存并复用准确的官方 Session/
+  turn 回执，对各 task 进行定向生命周期核查。一个唯一叩问 owner，不为每个
+  任务新增 Brain/重复完整运行时；A 必须绕开此委托写入。保留旧单槽兼容
+  直到真实迁移通过，不能见到单次 D 配对即宣称多任务闭环。
+- 原公开主线 f327a47 的 tracked 工作树实际 1317 文件、25,153,189 bytes
+  (23.99 MiB)，不含 Git 历史、node_modules、模型、安装包等。主要大文件为官网
+  motion-reel.webm（约8 MiB）与最终 DSH VIS 补丁（约1.8 MiB），不是本机
+  实时推理负担，不擅删最终 VIS。隔离复测 npm ci 后 packages/xk-agent
+  的 dev node_modules 约865 MiB（非正式发布包、未提交），实际运行内存、
+  启动、下载/构建依赖另测。旧 GGUF/llama-server 等未作为新版实时产品目标。
+- 旧引用仍在根 main.go/相关测试、packaging/model-catalog.json、
+  scripts/fetch_model.py/engine-build.py/prepare_bundle.py/assemble_usb.py，
+  CI .github/workflows/portable.yml 与 release-usb.yml 仍构建/下载 GGUF/Go。
+  第六批待实际替代启动/发布及回退证据后分组清理；不删历史原件、许可证、
+  正式视觉源、轻量 VAD 依赖或用户档案，不把 Git tracked 字节减量冒充运行时优化。
