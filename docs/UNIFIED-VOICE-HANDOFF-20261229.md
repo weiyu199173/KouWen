@@ -641,3 +641,9 @@ keyless rc.4 text relay 已验证的工程价值保留但不再作为默认首�
 - C 的首动作使用实际原 `DirectCScheduler` / `CScopedScheduler`、原 SessionBrain、原输入租约/acting lock 及 WireGate。模型提议的同一条首动作只走一次真实原 planner seed；独立效果核验并入原结构化核验请求，不增加风险评分。C 声明回执带精确 NativeCTaskRef，不把排队视为执行或完成。
 - 实际准备源码（固定 Freefall 上游）软件回归 159/159，独立 C 回归 6/6；其中 5 项原 ComputerSession.create 集成 fixture（A/C/D、缺帧、陈旧授权），使用严格 SSE MockTransport、合成帧与原生 ACK wire，实际文件锁在临时 HOME 内验证。不是外网 API、用户授权、真实屏幕或鼠标测试。
 - 开发未完成：真实 GTK 启用/一次授权后的 OwnerGeneration 启动和实际接收方 capability、保留 native task 的继续/改口、实际 D 多任务生命周期、Wayland 来源证据。须实测：官方 ASR/DeepSeek/D 服务、Linux 实际输入与画面验证、端到端性能对照；当前无性能提升实测值。
+
+### 原生屏幕流选址和 Portal 诊断（软件通过）
+
+- Linux X11 显式选定真实 RandR 显示器 ID，原 Session.create 的显示器顺序对齐实际选中项；原名字、outputs、几何冻结，热插拔/重排失效时不获取伪新帧、不提交输入，release 不受阻。
+- Wayland 只从同一原 PipeWire 0.9.2 流的可选 Header 元数据和真实生产者来源保留诊断：PTS、seq、源内存类型/时间域等；PTS 不是已证明的捕获时间，不据此签发严格 FrameIdentity。未开启第二路采集或额外截图。
+- 软件回归：原准备源码 Python NativeFrameFactory 与实际首决策 14/14；Rust core 几何 2/2、显示器选址 2/2、Linux lib 125/125。PipeWire feature 编译、真实 compositor/OS 权限与设备仍须验证；云端缺 libpipewire/spa/clang，不能宣称真实 Wayland C 已可用。

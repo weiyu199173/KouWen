@@ -50,6 +50,59 @@ def _pairs(pairs):
 def capability(owner):return CAPABILITY in getattr(owner,"capabilities",())
 
 @dataclass(frozen=True,slots=True)
+class PortalProducerDiagnostic:
+    node_id:int
+    node_serial:int|None
+    client_id:int|None
+    secure_same_uid:bool
+    family:str
+    time_namespace_match:bool|None
+
+@dataclass(frozen=True,slots=True)
+class PortalHeaderDiagnostic:
+    pts_ns:int
+    producer_seq:int
+    flags:int
+    offset:int
+    dts_offset:int
+
+@dataclass(frozen=True,slots=True)
+class PortalBufferDiagnostic:
+    header:PortalHeaderDiagnostic|None
+    memory_kind:str
+    format_has_modifier:bool
+    producer:PortalProducerDiagnostic|None
+
+def parse_portal_diagnostic(d):
+    def signed(v):return type(v) is int and -(1<<63)<=v<(1<<63)
+    def u32(v):return uint(v,0,(1<<32)-1)
+    def u64(v):return uint(v,0,(1<<64)-1)
+    if (not exact(d,("header","memory_kind","format_has_modifier","producer"))
+            or d["memory_kind"] not in ("memfd","memptr","dmabuf","other")
+            or type(d["format_has_modifier"]) is not bool):
+        raise ValueError("invalid Portal diagnostic shape")
+    h=d["header"];p=d["producer"]
+    if h is not None:
+        if (not exact(h,("pts_ns","producer_seq","flags","offset","dts_offset"))
+                or not signed(h["pts_ns"]) or not u64(h["producer_seq"])
+                or not u32(h["flags"]) or not u32(h["offset"]) or not signed(h["dts_offset"])):
+            raise ValueError("invalid raw Portal Header")
+        h=PortalHeaderDiagnostic(**h)
+    if p is not None:
+        if (not exact(p,("node_id","node_serial","client_id","secure_same_uid","family","time_namespace_match"))
+                or not u32(p["node_id"])
+                or p["node_serial"] is not None and not u64(p["node_serial"])
+                or p["client_id"] is not None and not u32(p["client_id"])
+                or type(p["secure_same_uid"]) is not bool
+                or p["family"] not in ("gnome-shell","kwin-wayland","other","unknown")
+                or p["time_namespace_match"] is not None and type(p["time_namespace_match"]) is not bool
+                or p["secure_same_uid"] and p["client_id"] is None
+                or not p["secure_same_uid"] and (p["family"]!="unknown" or p["time_namespace_match"] is not None)):
+            raise ValueError("invalid Portal producer diagnostic")
+        p=PortalProducerDiagnostic(**p)
+    return PortalBufferDiagnostic(h,d["memory_kind"],d["format_has_modifier"],p)
+
+@dataclass(frozen=True,slots=True)
 class NativeFrameReceipt:
     native_session:str
     frame_seq:int
@@ -70,6 +123,7 @@ class NativeFrameReceipt:
     buffer_seq:int|None
     native_captured:float
     received_ns:int=field(compare=False)
+    portal_diagnostic:PortalBufferDiagnostic|None=None
     def mapping(self):
         return FrameMapping(str(self.display),self.layout_revision,*self.source_size,*self.frame_size,self.region)
     def epoch(self,generation):
@@ -88,7 +142,7 @@ def parse_geometry(owner,raw,event):
         raise ValueError("native frame geometry owner session mismatch")
     d=e["data"];g=d.get("kouwen_geometry")
     frame=owner.ring.newest()
-    if (not exact(g,FIELDS) or type(g["v"]) is not int or g["v"]!=1 or g["native_session"]!=owner.id
+    if (not (exact(g,FIELDS) or exact(g,FIELDS|{"portal_diagnostic"})) or type(g["v"]) is not int or g["v"]!=1 or g["native_session"]!=owner.id
             or frame is None or not uint(g["seq"],1,(1<<32)-1) or g["seq"]!=frame.seq
             or type(d.get("seq")) is not int or d["seq"]!=g["seq"]
             or not pair(g["source_size"]) or not pair(g["frame_size"])
@@ -119,8 +173,9 @@ def parse_geometry(owner,raw,event):
     if tuple(g["frame_size"])!=(g["source_size"][0]//factor,g["source_size"][1]//factor):
         raise ValueError("native encoder receipt dimensions mismatch")
     now=time.monotonic_ns()
+    portal_diagnostic=None
     if g["source_kind"]=="x11_sync":
-        if (type(g["clock_ref"]) is not str or CLOCK.fullmatch(g["clock_ref"]) is None
+        if ("portal_diagnostic" in g or type(g["clock_ref"]) is not str or CLOCK.fullmatch(g["clock_ref"]) is None
                 or not uint(g["captured_mono_ns"],1) or g["buffer_observed_ns"] is not None or g["buffer_seq"] is not None):
             raise ValueError("invalid X11 native capture clock")
         # An independently identified same-clock frame can never have been
@@ -134,10 +189,13 @@ def parse_geometry(owner,raw,event):
                 or g["buffer_observed_ns"] is not None and not uint(g["buffer_observed_ns"],1)
                 or g["buffer_seq"] is not None and not uint(g["buffer_seq"],1)):
             raise ValueError("invalid Portal diagnostic observation")
+        if "portal_diagnostic" in g:
+            if g["buffer_seq"] is None:raise ValueError("Portal diagnostic lacks its buffer sequence")
+            portal_diagnostic=parse_portal_diagnostic(g["portal_diagnostic"])
     else:raise ValueError("unknown native frame source")
     receipt=NativeFrameReceipt(g["native_session"],g["seq"],g["display"],g["scope_kind"],g["scope_ref"],g["source_ref"],
         g["source_kind"],g["clock_ref"],g["capture_epoch"],g["layout_revision"],tuple(g["source_size"]),tuple(g["frame_size"]),
-        tuple(g["region"]),g["width_cap"],g["captured_mono_ns"],g["buffer_observed_ns"],g["buffer_seq"],float(g["native_captured"]),now)
+        tuple(g["region"]),g["width_cap"],g["captured_mono_ns"],g["buffer_observed_ns"],g["buffer_seq"],float(g["native_captured"]),now,portal_diagnostic)
     receipt.mapping() # actual dimensions/aspect/region, independently checked
     return frame,receipt
 
@@ -147,6 +205,15 @@ def _inbox(owner):
     return box
 
 def native_factory(owner):return getattr(owner,"_kouwen_native_frame_factory",None)
+
+def latest_portal_diagnostic(owner):
+    """Private local diagnostic; never a frame identity or grant."""
+    box=_inbox(owner)
+    if owner.owner is not True or owner.local or owner.closing or not capability(owner) or not box:return None
+    f,r=box[-1]
+    return (r.portal_diagnostic if r.source_kind=="portal_cached" and owner.ring.newest() is f
+            and r.native_session==owner.id and f.meta.get("meta_received") is True
+            and owner.frame_hold(f) is None else None)
 
 def retire_frame_identity(owner):
     _inbox(owner).clear()

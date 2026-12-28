@@ -25,7 +25,7 @@ class NativeFrameTests(unittest.IsolatedAsyncioTestCase):
     self.addAsyncCleanup(s.close);self.patch=patch("computer_engine.runtime.native_frame_factory.local_clock_ref",return_value=CLOCK);self.patch.start()
     self.addCleanup(self.patch.stop)
  async def frame(self,seq,color="blue",*,source=(1920,1080),layout=1,epoch=1,scope="b"*64,
-                 clock=CLOCK,kind="x11_sync",mono=None,missing=False,session=None):
+                 clock=CLOCK,kind="x11_sync",mono=None,missing=False,session=None,portal_diagnostic=None):
     s=self.s;data=jpeg(color);relative=seq+0.25
     await s.receive(HEADER.pack(1,relative+.01,seq)+data)
     f=s.ring.newest()
@@ -36,6 +36,7 @@ class NativeFrameTests(unittest.IsolatedAsyncioTestCase):
        "buffer_observed_ns":11 if kind=="portal_cached" else None,"buffer_seq":3 if kind=="portal_cached" else None,
        "native_captured":relative}
     d={"seq":seq,"width":f.width,"height":f.height,"display":1,"scale":f.width/1920,"captured":relative}
+    if portal_diagnostic is not None:g["portal_diagnostic"]=portal_diagnostic
     if not missing:d["kouwen_geometry"]=g
     e={"type":"media.frame.meta","id":"native-event","session":session or s.id,"ts":relative+.02,"data":d}
     await s.receive(json.dumps(e));return f,g
@@ -102,6 +103,29 @@ class NativeFrameTests(unittest.IsolatedAsyncioTestCase):
     self.s.capabilities.clear()
     await self.frame(3,missing=True)
     self.assertIsNone(native_factory(self.s).latest)
+ async def test_portal_header_same_buffer_provenance_never_becomes_capture_identity(self):
+    from computer_engine.runtime.native_frame_factory import latest_portal_diagnostic
+    d={"header":{"pts_ns":50,"producer_seq":0,"flags":0,"offset":0,"dts_offset":0},
+       "memory_kind":"memfd","format_has_modifier":False,
+       "producer":{"node_id":17,"node_serial":50,"client_id":3,"secure_same_uid":True,
+                   "family":"gnome-shell","time_namespace_match":True}}
+    await self.frame(1,kind="portal_cached",portal_diagnostic=d)
+    f=self.bind();self.assertIsNone(f.latest)
+    actual=latest_portal_diagnostic(self.s)
+    self.assertEqual(actual.header.pts_ns,50);self.assertEqual(actual.header.producer_seq,0)
+    self.assertTrue(actual.producer.time_namespace_match)
+    await self.frame(2,kind="portal_cached",portal_diagnostic=d)
+    self.assertEqual(latest_portal_diagnostic(self.s),actual)
+    self.assertIsNone(f.latest) # good-looking PTS still not attested capture
+    await self.frame(3,kind="portal_cached",missing=True)
+    self.assertIsNone(latest_portal_diagnostic(self.s))
+ async def test_x11_cannot_be_relabelled_by_portal_header_or_invalid_producer(self):
+    from computer_engine.runtime.native_frame_factory import parse_portal_diagnostic
+    d={"header":None,"memory_kind":"dmabuf","format_has_modifier":True,"producer":None}
+    with self.assertRaises(ValueError):await self.frame(1,portal_diagnostic=d)
+    d["producer"]={"node_id":1,"node_serial":2,"client_id":None,"secure_same_uid":True,
+                   "family":"gnome-shell","time_namespace_match":True}
+    with self.assertRaises(ValueError):parse_portal_diagnostic(d)
  async def test_actual_cloud_local_clock_unavailable_is_not_accepted(self):
     self.patch.stop()
     actual=local_clock_ref()

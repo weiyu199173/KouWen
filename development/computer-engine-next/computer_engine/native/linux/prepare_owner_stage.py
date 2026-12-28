@@ -50,5 +50,9 @@ def prepare(dest):
  prepare_owner_pixels(stage)
  from computer_engine.native.linux.patch_native_geometry import prepare_native_geometry
  prepare_native_geometry(stage)
+ from computer_engine.native.linux.patch_x11_selected_display import prepare_x11_selected_display
+ prepare_x11_selected_display(stage)
+ from computer_engine.native.linux.patch_portal_pts_diagnostics import prepare_portal_pts_diagnostics
+ prepare_portal_pts_diagnostics(stage)
  return stage/'clients/Cargo.toml'
 if __name__=='__main__':print(prepare(sys.argv[1]))
