@@ -22,3 +22,30 @@ There is no live VAD, ASR adapter or private Host integration in this module.
 From this directory run
 `PYTHONPATH=src python3 -B -m unittest tests.test_frame_contract tests.test_utterance_contract`.
 Route tests additionally require the retained Stage 9 Freefall dependency.
+
+## Prepared C first turn (isolated software experiment)
+
+Use a dedicated single-turn Brain with an already completed DecisionTurn.
+PreparedFirst supplies one line through the existing stream reader. The Brain
+still parses, assesses and dispatches it. Reuse yields no lines. The host must
+bind the same task and owner, supply a nonblocking current-frame witness,
+and enforce Stop and permissions again at native dispatch. The fixture uses
+a synthetic frame and DryRunBackend, including for the live-policy denial.
+It does not implement a screen lease, a real provider, or the private Host.
+The single-turn limit exercises only the initial action, not later replanning.
+
+From the repository root with UP pointing at a clean Freefall checkout at
+9c899c04a16f013cac4e5ec325580dcf4c4253e4 and upstream dependencies installed:
+
+```bash
+stage=$(mktemp -d)
+candidate=$PWD/development/unified-voice-20261228/candidate
+export UP stage
+(cd development/computer-engine-next && python3 -B -c '
+import os
+from computer_engine.runtime import prepare_engine as p
+p.UP = p.Path(os.environ["UP"])
+p.prepare(p.Path(os.environ["stage"]) / "engine")')
+cp "$candidate"/src/computer_engine/runtime/*.py "$stage/engine/src/computer_engine/runtime/"
+HOME="$stage" PYTHONPATH="$stage/engine/src:$UP/tests" python3 -B -m unittest discover -s "$candidate/tests"
+```
