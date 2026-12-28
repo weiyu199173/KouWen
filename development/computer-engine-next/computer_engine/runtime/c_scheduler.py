@@ -89,6 +89,7 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
     reobserve/reclaim rather than retry this now stale proposal.
     """
     from .session import ComputerSession
+    from .active_c_handoff import handoff_admission,consume_handoff,register_active_seed
     if (not isinstance(owner,ComputerSession) or type(result) is not FirstDecisionResult
             or type(claim) is not ClaimedDecision or result.decision is None
             or claim.decision is not result.decision or result.status!="completed"
@@ -124,6 +125,10 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
         lease.cancel()
         return CDispatchReceipt("blocked_active","existing execution remains; retain final and reobserve after actual handoff",
                           getattr(owner,"_kouwen_c_native",{}).get(key))
+    allowed,why=handoff_admission(owner,b,relation)
+    if not allowed:
+        lease.cancel()
+        return CDispatchReceipt("blocked_prior_outcome",why)
     refs=getattr(owner,"_kouwen_c_native",None)
     if refs is None:refs=owner._kouwen_c_native={}
     prior=refs.get(key)
@@ -236,33 +241,37 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
         # The unchanged original scheduler publishes task/status and runs
         # the one original Brain; no Session.start/instant.match/raw path.
         if execution_barrier is None:
+            if not consume_handoff(owner,b,relation):raise ValueError("deferred final barrier changed")
             owner.job=asyncio.create_task(owner.plan(brain,t))
         else:
             # IPC acceptance is not actual provider reservation transfer.
             # Keep the original plan job gated and retire this exact new
             # reservation synchronously if transfer fails or Stop races it.
-            def cancel_pending():
+            def cancel_pending(reason="provider transfer not confirmed"):
                 seed.cancel()
                 if refs.get(key) is not ref:return
                 refs[key]=replace(ref,phase="retired")
                 if owner.current==t.id:
-                    owner.tasks.note("provider transfer not confirmed; no input posted",t.id)
-                    owner.tasks.done(t.id,reason="provider transfer not confirmed")
+                    owner.tasks.note(reason+"; no input posted",t.id)
+                    owner.tasks.done(t.id,reason=reason)
                     owner.stopped.add(t.id);owner.current=None
-                try:retire_native(result,claim,t.id,"provider transfer not confirmed")
+                try:retire_native(result,claim,t.id,reason)
                 except Exception:pass
             if not execution_barrier.bind(cancel_pending):
                 raise ValueError("provider transfer barrier unavailable")
             async def gated_plan():
                 try:
                     if await execution_barrier.wait():
-                        return await owner.plan(brain,t)
+                        if consume_handoff(owner,b,relation):
+                            return await owner.plan(brain,t)
+                        cancel_pending("deferred final barrier changed; no original plan")
                     try:await owner.publish_tasks(t.id)
                     except Exception:pass
                 finally:
                     if execution_barrier.pending:execution_barrier.cancel()
             owner.job=asyncio.create_task(gated_plan())
             owner.job.add_done_callback(lambda _:execution_barrier.cancel() if execution_barrier.pending else None)
+        register_active_seed(owner,seed,owner.job)
         receipt=CDispatchReceipt("scheduled","native task accepted for original execution",ref,owner.job)
     except Exception:
         lease.cancel()

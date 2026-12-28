@@ -67,6 +67,17 @@ class ComputerSession(TargetedStopMixin,Session):
             reply=await self._first_ipc.receive(event['data'])
             if reply is not None and not self._first_ipc.publish_ack(reply):return None
             return reply
+        if kind=="computer.input.nack" and self.owner is True:
+            # The original native owner already stopped its local input.
+            # A user-input nack for the sole current prepared C should stop
+            # that task, not cancel independent ASR. Escape/full-owner stop
+            # and all legacy paths keep their original handling.
+            d=event.get("data")
+            seed=getattr(self,"_kouwen_active_c_seed",None)
+            job=getattr(self,"_kouwen_active_c_job",None)
+            if (isinstance(d,dict) and d.get("scope")=="user-input" and seed is not None
+                    and seed._owner is self and seed._native_id==self.current and job is self.job):
+                return await self.stop_task(self.current)
         if kind not in ('kouwen.speech.start','kouwen.speech.end','kouwen.speech.transcript','kouwen.speech.cancel'):
             return await super().receive(msg)
         if not self.owner:raise ValueError('owner session required')
@@ -85,6 +96,16 @@ class ComputerSession(TargetedStopMixin,Session):
         scope=d.get('scope')
         if scope not in ('speech','playback','task'):raise ValueError('invalid stop scope')
         return await self.voice_event(Cancel(uid,scope,'owner_request',now))
+    def _install_unified_voice_final(self,offer_final,source_current):
+        """Private Host queue binding, no new provider or microphone."""
+        if self.owner is not True:raise ValueError("actual owner required")
+        self.voice_input.install_unified_final(offer_final,source_current)
+    async def _defer_claimed_c(self,result,claim,**trusted_callbacks):
+        from .active_c_handoff import defer_claimed_c
+        return await defer_claimed_c(self,result,claim,**trusted_callbacks)
+    def _complete_c_handoff(self,prior,frame,identity,**trusted_callbacks):
+        from .active_c_handoff import complete_c_handoff
+        return complete_c_handoff(self,prior,frame,identity,**trusted_callbacks)
     def _install_session_seed(self,brain,native_task_id,seed):
         """Private owner scheduler seam, after Host/native task mapping.
 

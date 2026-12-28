@@ -113,6 +113,8 @@ def valid_reply_wire(value):
             if not exact(value,BASE|{"delta"}):return False
             text_hash(value["delta"])
             return bool(value["delta"])
+        if op=="deferred":
+            return exact(value,BASE|{"route","local_only"}) and value["route"]=="C" and value["local_only"] is True
         if op=="claimed":
             return (exact(value,BASE|{"route","dsh_session_ref","local_only"})
                     and value["route"] in ("A","C","D") and value["local_only"] is True
@@ -485,10 +487,14 @@ class FirstOwnerIPC:
             claim=r.turn.claim(a,now_ns=self._now(),frame_current=check)
             if claim is None or not self._live(e):return None
             if claim.decision.route=="C":
-                from .c_scheduler import CExecutionBarrier
+                from .c_scheduler import CDispatchReceipt,CExecutionBarrier
                 barrier=e.execution_barrier=CExecutionBarrier()
                 accepted=self._accept_c(r,claim,barrier)
                 if inspect.isawaitable(accepted):accepted=await accepted
+                if type(accepted) is CDispatchReceipt and accepted.status=="deferred":
+                    if not self._live(e) or barrier.bound:return None
+                    self._retire(e)  # old proposal retired; never transfer the execution reservation
+                    return self._reply(e,"deferred",route="C",local_only=True)
                 if accepted is not True or not self._live(e) or not barrier.pending or not barrier.bound:
                     return None
                 if self._retire(e,transfer=True) is not True:return None

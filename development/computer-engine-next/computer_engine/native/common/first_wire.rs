@@ -61,6 +61,7 @@ pub enum FirstReply{
     Unavailable{v:u8,request_id:String,header_hash:String},
     Submitted{v:u8,request_id:String,nonce:String,header_hash:String,local_only:bool},
     Retired{v:u8,request_id:String,nonce:String,header_hash:String,local_only:bool},
+    Deferred{v:u8,request_id:String,nonce:String,header_hash:String,local_only:bool,route:String},
     Provisional{v:u8,request_id:String,nonce:String,header_hash:String,
         #[serde(skip_serializing_if="Option::is_none")]route:Option<String>,
         #[serde(skip_serializing_if="Option::is_none")]delta:Option<String>},
@@ -86,6 +87,8 @@ impl FirstReply{
             Self::Submitted{v,request_id,nonce,header_hash,local_only}|
             Self::Retired{v,request_id,nonce,header_hash,local_only}=>
                 common(*v,request_id,nonce,header_hash)&&*local_only,
+            Self::Deferred{v,request_id,nonce,header_hash,local_only,route:r}=>
+                common(*v,request_id,nonce,header_hash)&&*local_only&&r=="C",
             Self::Provisional{v,request_id,nonce,header_hash,route:r,delta}=>{
                 common(*v,request_id,nonce,header_hash)&&match (r,delta) {
                     (Some(r),None)=>route(r),
@@ -140,6 +143,16 @@ mod tests{
         assert!(serde_json::from_value::<FirstRequest>(missing).is_err());
         let mut extra=v;extra["api_key"]=json!("fixture");
         assert!(serde_json::from_value::<FirstRequest>(extra).is_err());
+    }
+    #[test]fn deferred_is_only_a_local_c_receipt(){
+        let v=json!({"v":1,"op":"deferred","request_id":"a".repeat(32),"nonce":"b".repeat(64),
+            "header_hash":"c".repeat(64),"route":"C","local_only":true});
+        let r:FirstReply=serde_json::from_value(v.clone()).unwrap();
+        assert!(r.valid());assert_eq!(serde_json::to_value(r).unwrap(),v);
+        let mut bad=v.clone();bad["route"]=json!("A");
+        assert!(!serde_json::from_value::<FirstReply>(bad).unwrap().valid());
+        let mut bad=v;bad["local_only"]=json!(false);
+        assert!(!serde_json::from_value::<FirstReply>(bad).unwrap().valid());
     }
     #[test]fn no_raw_model_C_action_or_media_in_receipt(){
         let v=json!({"v":1,"op":"receipt","request_id":"a".repeat(32),"nonce":"b".repeat(64),

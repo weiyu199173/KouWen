@@ -110,8 +110,8 @@ class Fixture:
            retire_native=self.retire,resume_current=self.resume,scope_current=self.scope,
            observation_current=self.observation,identity_for=lambda f,s:self.identities.get(f.seq),
            effect_current=self.effect,approved_context=context,context_current=lambda *_:True)
-    async def claim(self,req,*,relation="new",text="open bookmarks",revision=1,task="task",route="C",deadline=None):
-        b=Binding("profile",task,revision,"utt-"+req,0,1,1,1,req,self.provider.name,
+    async def claim(self,req,*,relation="new",text="open bookmarks",revision=1,task="task",route="C",deadline=None,utterance_id=None):
+        b=Binding("profile",task,revision,utterance_id or "utt-"+req,0,1,1,1,req,self.provider.name,
                  deadline if deadline is not None else self.now+200,text,
                  frame_identity=self.identity,dsh_session_ref=None)
         self.authorities[req]=Authority(b,model_allowed=True,image_allowed=True,

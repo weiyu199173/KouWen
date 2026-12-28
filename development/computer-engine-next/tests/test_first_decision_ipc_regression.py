@@ -208,6 +208,26 @@ class FirstIPCTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.c_brains),0)
         self.assertEqual(len(self.finish),2)
 
+    async def test_C_deferred_is_local_retirement_not_transfer(self):
+        from computer_engine.runtime.c_scheduler import CDispatchReceipt
+        from computer_engine.runtime.first_decision_ipc import valid_reply_wire
+        b,h=self.setup_request(C,input=True)
+        a,r=await self.submit(b,h)
+        async def deferred(result,claim,barrier):
+            self.assertFalse(barrier.bound)
+            return CDispatchReceipt("deferred","fixture retained final only")
+        self.ipc._accept_c=deferred
+        ack=await self.send(accept_message(h,a,r))
+        self.assertEqual(ack["op"],"deferred")
+        self.assertEqual(ack["route"],"C")
+        self.assertTrue(valid_reply_wire(ack))
+        self.assertFalse(valid_reply_wire(dict(ack,route="A")))
+        self.assertEqual(self.finish,[(b.request_id,"retired")])
+        self.assertIsNone(self.frames[b.request_id].original_for_model())
+        self.assertIsNone(await self.send(accept_message(h,a,r)))
+        self.assertEqual(self.c_brains,[])
+        self.assertEqual(len(self.requests),1)
+
     async def test_C_proposal_stays_owner_until_accepted(self):
         b,h=self.setup_request(C,input=True)
         a,r=await self.submit(b,h)

@@ -475,3 +475,10 @@ Freefall pinned 9c899c04 和原 Linux prepare_owner_stage 实际 materialize：
 - 同范围持久授权可再次开麦；显示状态来自当前实际 Capture、代次及硬件释放结果，不将已有授权显示为录音。当前没有可核 readiness 的正式首决策 owner 时拒绝开麦，不能借 UI 声称已接通生产路线。
 - 原生槽异常只隐藏麦克风，已校验的原 orb/Stop 等区域不被误清除；完全失去有效控制或窗口退休仍关闭当前代次，不撤掉持久授权。保留原设计的控制尺寸、图形、状态、三槽气泡。
 - 软件复核 26 项（25 通过，1 缺 Gdk 环境跳过），Node `--check` 通过。包含当前控件坐标/布局、真实事件契约夹具、原 scope/native listening wire 及撤权；尚未进行真实 GTK、麦克风、模型或真机端到端验证。
+
+### 第十七窄片：活动 C 的继续/改口、原生定向 Stop 与首决策暂存回执
+
+- 原 `VoiceRuntime` 可由既有可信 Host 安装终稿入口；同步交付收据只代表 Host 持有终稿、不是模型调用或执行。A/D 与其他语段不会因 ASR correction hint 携带旧任务字符串而阻断 C；真正 Stop、关麦的生命周期分别处理。
+- 活动 C 的同 task/revision 继续/改口：Host 确认实际保留不可变终稿后，冻结原 job/seed；仅保留正待改口的文字与身份索引，不保留旧动作、帧租约、deadline。typed `deferred` 是本地等待读回收据，绝不转交 provider 与 execution barrier，不发旧首动作。旧任务不确认释放或效果未知时不得继续 C；同一源真实新帧、独立释放和旧效果核验通过后，重新用有效帧路由同任务的最新 revision。
+- 保留真实任务调度器与同一 native task ID；实际 OS release/error 证明仍缺，现有 native NACK 的空 released 列表和 job.done 都不是可靠硬件释放证据。生产接线继续 fail closed，不拿回调夹具当真实验证。
+- Python exact upstream prepared 回归 112/112 通过，含 9 个活动 C/终稿、deferred 不 transfer、禁止复用原帧的新断言。Rust typed protocol 3/3。Windows 独立正确 GUI stage（不是 Linux stage 混用）在 x86_64-pc-windows-msvc 上 cargo check --locked --features owner-gui --lib 通过；这仍是交叉编译检查，不是 Windows 真机输入测试。
