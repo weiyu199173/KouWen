@@ -89,7 +89,8 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
     reobserve/reclaim rather than retry this now stale proposal.
     """
     from .session import ComputerSession
-    from .active_c_handoff import handoff_admission,consume_handoff,register_active_seed
+    from .active_c_handoff import handoff_admission,consume_handoff,register_active_seed,handoffs
+    from .native_handoff_wire import native_required,native_channel
     if (not isinstance(owner,ComputerSession) or type(result) is not FirstDecisionResult
             or type(claim) is not ClaimedDecision or result.decision is None
             or claim.decision is not result.decision or result.status!="completed"
@@ -129,6 +130,11 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
     if not allowed:
         lease.cancel()
         return CDispatchReceipt("blocked_prior_outcome",why)
+    pending_handoff=handoffs(owner).get(key)
+    strict_resume=pending_handoff is not None and native_required(owner)
+    if strict_resume and execution_barrier is None:
+        lease.cancel()
+        return CDispatchReceipt("not_admitted","strict native resume needs original transfer barrier")
     refs=getattr(owner,"_kouwen_c_native",None)
     if refs is None:refs=owner._kouwen_c_native={}
     prior=refs.get(key)
@@ -250,7 +256,9 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
             def cancel_pending(reason="provider transfer not confirmed"):
                 seed.cancel()
                 if refs.get(key) is not ref:return
-                refs[key]=replace(ref,phase="retired")
+                # A failed resume reservation never overwrites the exact
+                # old executed reference when no original input was sent.
+                refs[key]=pending_handoff.prior if strict_resume else replace(ref,phase="retired")
                 if owner.current==t.id:
                     owner.tasks.note(reason+"; no input posted",t.id)
                     owner.tasks.done(t.id,reason=reason)
@@ -262,8 +270,29 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
             async def gated_plan():
                 try:
                     if await execution_barrier.wait():
+                        if strict_resume:
+                            lane=native_channel(owner)
+                            def resume_current_frame(frame):
+                                try:
+                                    return (frame is seed.frame and lease.original_for_owner() is frame
+                                         and not seed._cancelled.is_set() and adopt_current(result,claim,brain)
+                                         and scope_current(b,seed.command,frame,owner,t.id) is True
+                                         and observation_current(b,frame,owner,t.id) is True
+                                         and adopt_current(result,claim,brain))
+                                except Exception:return False
+                            if lane is None or not await lane.resume(pending_handoff,result,claim,t.id,resume_current_frame):
+                                if pending_handoff.phase!="cancelled":pending_handoff.phase="resume_unknown"
+                                if lane is not None:lane.close()
+                                cancel_pending("strict native resume not proved; no original input")
+                                try:await owner.publish_tasks(t.id)
+                                except Exception:pass
+                                return
                         if consume_handoff(owner,b,relation):
                             return await owner.plan(brain,t)
+                        if strict_resume:
+                            pending_handoff.phase="resume_unknown"
+                            lane=native_channel(owner)
+                            if lane is not None:lane.close()
                         cancel_pending("deferred final barrier changed; no original plan")
                     try:await owner.publish_tasks(t.id)
                     except Exception:pass

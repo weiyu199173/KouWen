@@ -44,5 +44,7 @@ def prepare(dest):
  subprocess.run(['git','apply','--include=clients/linux/*',str(patch)],cwd=stage,check=True)
  from computer_engine.native.linux.patch_release_receipt import prepare_release_receipt
  prepare_release_receipt(stage)
+ from computer_engine.native.linux.patch_release_wire import prepare_release_wire
+ prepare_release_wire(stage)
  return stage/'clients/Cargo.toml'
 if __name__=='__main__':print(prepare(sys.argv[1]))

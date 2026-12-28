@@ -519,3 +519,10 @@ Freefall pinned 9c899c04 和原 Linux prepare_owner_stage 实际 materialize：
 
 - 原 task-briefing/pet.js 增加独立 exact `nativeFirstDecision` snapshot lane，既有三槽、动效、固定 X 关闭及详情入口均保留；scope 轮换清除旧 projection，普通 A 答复/后续输入不覆盖其他前台 C/D task/Stop。C deferred/scheduled、D submitted 只标等待核验或等待真实结果，未知不冒充成功。
 - 点击新卡片只展示该原输入的字面详情（非其他 task 的执行/授权控制）。原 JS 回归与新用例34/34，pet.js 语法通过。实际 Host snapshot 绑定由现有 launcher/Host registry 后续接入，尚未进行真实桌面 GUI 验收。
+
+### 第二十四窄片：同一 Linux 原 Brain/native WebSocket 的真实释放/恢复调用
+
+- Linux 信任原 scope/Drive/授权已成立且支持严格后端释放时才宣告 capability，原 authenticated owner WS 中接 typed `kouwen.handoff.v1`。严查 session、old native task、task/revision/request/scope hash、owner generation、nonce/seq、原 scope 未改变与真实已保留新帧；仅 wire 自己的 NACK 加 exact tag，真正用户 Stop NACK 不变且撤销旧 proof。
+- 原 ComputerSession/Brain 通过一个受当前 Session 管理的 handoff receipt worker 先确认 Host 真保留终稿，旧 seed 即时 veto，再实际停止旧任务、等待 matching tagged NACK+ReleaseReceipt。唯一 WS reader 不等待自己处理的回执。独立旧效果/目标与 post-release FrameIdentity 核验仍必需；原 gated plan 在 provider transfer 后等待严格 ResumeReceipt 才能真实开始输入，不额外重抓图或重复首步。
+- 不支持 capability 的公共候选仍不算实际 native release；同一 nonce 未知、错误、撤权/明确 Stop 均 fail closed。明确 Stop 后旧暂停不能自动解除；未来安全的终止旧暂停与重新开始需要真实 release/独立 current 证据，不靠创建假 task 或 synthetic success。
+- 实际 exact prepared Rust 5/5 typed wire、原严格 release6/6；修正 upstream parser 对未知事件返回 Err 的真实行为后通过。prepared Python 119/119（含新5条 actual Session/Brain/FrameRing/scheduler + synthetic native wire 回执、实际 acting lock，旧测试均保留）。仍未使用真实设备、真实外部模型、真实独立视觉效果核验，不能宣称 Stage9 真机恢复。

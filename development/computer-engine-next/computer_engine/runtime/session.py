@@ -43,6 +43,8 @@ class ComputerSession(TargetedStopMixin,Session):
         except Exception:
             lane.retire()
     async def close(self):
+        from .native_handoff_wire import stop_handoffs
+        stop_handoffs(self)
         lane,self._first_ipc=self._first_ipc,None
         if lane is None:
             return await super().close()
@@ -57,6 +59,12 @@ class ComputerSession(TargetedStopMixin,Session):
     async def receive(self,msg):
         if isinstance(msg,bytes):return await super().receive(msg)
         event=json.loads(msg);kind=event['type']
+        from .native_handoff_wire import KIND,native_channel,native_required,stop_handoffs
+        if kind==KIND:
+            lane=native_channel(self)
+            if self.owner is not True or not native_required(self) or lane is None:
+                raise ValueError("existing strict native handoff required")
+            return lane.receive(msg)
         if kind=="kouwen.first.v1":
             from .first_decision_ipc import strict_pairs
             if self.owner is not True or self._first_ipc is None:
@@ -73,6 +81,26 @@ class ComputerSession(TargetedStopMixin,Session):
             # that task, not cancel independent ASR. Escape/full-owner stop
             # and all legacy paths keep their original handling.
             d=event.get("data")
+            if isinstance(d,dict) and "kouwen_handoff" in d:
+                # Only the actual wire-checked release's own tagged NACK
+                # follows its request; never call global stop or cancel ASR.
+                from .native_handoff_wire import _pairs,MAX_WIRE,exact,finite_time
+                if len(msg.encode("utf-8"))>MAX_WIRE:raise ValueError("oversize handoff nack")
+                event=json.loads(msg,object_pairs_hook=_pairs)
+                lane=native_channel(self)
+                if (not exact(event,("type","id","session","ts","data")) or event["session"]!=self.id
+                        or type(event["id"]) is not str or not finite_time(event["ts"])
+                        or lane is None or lane.nack(event["data"]) is not True):
+                    raise ValueError("unmatched strict native release nack")
+                return None
+            if isinstance(d,dict) and d.get("scope")=="user-input":
+                # A true native Stop during an already frozen handoff must
+                # retire that task without waiting for or stopping the mic.
+                from .active_c_handoff import handoffs
+                hs=handoffs(self)
+                if hs and self.current is None:
+                    stop_handoffs(self)
+                    return None
             seed=getattr(self,"_kouwen_active_c_seed",None)
             job=getattr(self,"_kouwen_active_c_job",None)
             if (isinstance(d,dict) and d.get("scope")=="user-input" and seed is not None

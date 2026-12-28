@@ -26,14 +26,25 @@ class TargetedStopMixin:
         return super().list_status(tid)
 
     async def stop(self, *args, **kwargs):
+        from .native_handoff_wire import stop_handoffs
+        stop_handoffs(self)
         try:
             return await super().stop(*args, **kwargs)
         finally:
             self._selected_stop_id = None
 
-    async def stop_task(self, tid: int):
+    async def stop_task(self, tid: int, *, _handoff=None):
         if type(tid) is not int:
             raise ValueError('expected original native task id')
+        from .native_handoff_wire import stop_handoffs
+        if _handoff is None:
+            stop_handoffs(self,tid)
+        else:
+            from .active_c_handoff import handoffs
+            if (_handoff.prior.native_task_id!=tid
+                    or handoffs(self).get((_handoff.prior.profile_ref,_handoff.prior.task_id)) is not _handoff
+                    or _handoff.phase=="cancelled"):
+                raise ValueError("exact internal old handoff required")
         t = self.tasks.get(tid)
         if t is None:
             raise ValueError('unknown task in this session')

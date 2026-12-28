@@ -53,6 +53,7 @@ class ActiveCHandoff:
     retired_requests:set=field(default_factory=set,repr=False)
     phase:str="freezing"
     barrier:object|None=field(default=None,repr=False)
+    freeze_worker:asyncio.Task|None=field(default=None,repr=False)
 
 def key(b):return (b.profile_ref,b.task_id)
 
@@ -75,6 +76,27 @@ def register_active_seed(owner,seed,job):
             owner._kouwen_active_c_job=None
             seed.cancel()  # retire only completed request, not persistent grant
     job.add_done_callback(done)
+
+async def _freeze_native_owner(owner,h):
+    # This is only a release/receipt worker owned by the original Session.
+    # Never await a native reply on ComputerSession.receive's WS reader.
+    from .native_handoff_wire import native_channel
+    lane=native_channel(owner,create=True)
+    try:
+        if h.phase=="cancelled":return
+        if (owner.current==h.prior.native_task_id and owner.job is h.job and not h.job.done()
+                and getattr(owner,"_kouwen_active_c_seed",None) is h.seed):
+            await owner.stop_task(h.prior.native_task_id,_handoff=h)
+        if h.phase=="cancelled":return
+        h.phase="release_pending"
+        if lane is None or not await lane.release(h):
+            if h.phase!="cancelled":h.phase="release_unknown"
+    except asyncio.CancelledError:
+        if h.phase!="cancelled":h.phase="release_unknown"
+        raise
+    except Exception:
+        if h.phase!="cancelled":h.phase="release_unknown"
+        if lane is not None:lane.close()
 
 async def defer_claimed_c(owner,result,claim,*,host_current,enqueue_final):
     """Trusted active-C owner seam, never calls adopt_c()/native scheduler.
@@ -124,6 +146,9 @@ async def defer_claimed_c(owner,result,claim,*,host_current,enqueue_final):
         h=ActiveCHandoff(prior,seed,job)
     else:
         h=old
+        if h.phase in ("cancelled","release_unknown","resume_unknown"):
+            result.lease.cancel()
+            return CDispatchReceipt("blocked_prior_outcome","old native handoff retired/unknown; retain final in Host",prior)
         if not prior.matches(h.seed.binding,h.seed._native_id):
             result.lease.cancel()
             return CDispatchReceipt("not_admitted","handoff from a different old revision",prior)
@@ -154,12 +179,19 @@ async def defer_claimed_c(owner,result,claim,*,host_current,enqueue_final):
         # This is the old task's real original Stop, not another Brain.
         handoffs(owner)[key(b)]=h
         h.seed.cancel()
+        from .native_handoff_wire import native_required
+        if native_required(owner):
+            # Return deferred at once after actual Host retention and old
+            # seed veto. The receive loop continues serving original receipts,
+            # screen and independent speech; no new planner/scheduler.
+            h.freeze_worker=asyncio.create_task(_freeze_native_owner(owner,h))
+            return CDispatchReceipt("deferred","Host retained update; strict native release pending",prior,h.job)
         if (owner.current!=prior.native_task_id or owner.job is not h.job
                 or getattr(owner,"_kouwen_active_c_seed",None) is not h.seed or h.job.done()):
             h.phase="release_pending"
             return CDispatchReceipt("deferred","Host retained update; old execution changed; observe exact old release/outcome",prior,h.job)
         try:
-            await owner.stop_task(prior.native_task_id)
+            await owner.stop_task(prior.native_task_id,_handoff=h)
         except asyncio.CancelledError:
             # Queue and veto remain. No future execution may assume release.
             raise
@@ -187,7 +219,7 @@ def complete_c_handoff(owner,prior,frame,identity,*,release_current,
     k=(prior.profile_ref,prior.task_id)
     h=handoffs(owner).get(k)
     try:
-        if (h is None or h.prior!=prior or not h.job.done()
+        if (h is None or h.prior!=prior or h.phase not in ("release_pending","ready") or not h.job.done()
                 or owner.current is not None or owner.planning is not None or owner.turn_busy()
                 or owner.owner is not True or owner.closing or owner.stopping or owner.guard_tripped()
                 or not matches_frame(frame,identity) or not retained(owner.ring,frame)
@@ -199,10 +231,15 @@ def complete_c_handoff(owner,prior,frame,identity,*,release_current,
                 or owner.frame_hold(frame) is not None
                 or not all(callable(f) for f in (release_current,effect_current,observation_current))):
             return CDispatchReceipt("awaiting_readback","old execution release or actual observation not established",prior)
+        from .native_handoff_wire import native_required,native_channel
+        lane=native_channel(owner)
+        if native_required(owner) and (lane is None or not lane.release_current(h,frame,identity)):
+            return CDispatchReceipt("awaiting_readback","strict actual native release receipt/frame missing",prior)
         args=(prior,h.seed,h.job,frame,identity,owner)
         if (release_current(*args) is not True or effect_current(*args) is not True
                 or observation_current(*args) is not True
-                or handoffs(owner).get(k) is not h or not h.job.done()
+                or handoffs(owner).get(k) is not h or h.phase not in ("release_pending","ready") or not h.job.done()
+                or native_required(owner) and (lane is None or not lane.release_current(h,frame,identity))
                 or owner.current is not None or owner.planning is not None or owner.turn_busy()
                 or owner.owner is not True or owner.stopping or owner.closing or owner.mode!="drive"
                 or not matches_frame(frame,identity) or not retained(owner.ring,frame)
@@ -226,6 +263,9 @@ def handoff_admission(owner,binding,relation):
     if any(h.phase!="ready" for h in hs.values()):
         return False,"old native release/effect pending; preserve final"
     h=hs.get(key(binding))
+    from .native_handoff_wire import native_required
+    if native_required(owner) and hs and h is None:
+        return False,"another exact native handoff owns the input pause; preserve final"
     if h is None:return True,""
     i=binding.frame_identity
     max_rev=max(r.revision for r in h.updates.values())
@@ -240,5 +280,10 @@ def consume_handoff(owner,binding,relation):
     """Only after the caller has scheduled the legitimate new original job."""
     ok,_=handoff_admission(owner,binding,relation)
     if not ok:return False
+    h=handoffs(owner).get(key(binding))
+    from .native_handoff_wire import native_required,native_channel
+    if h is not None and native_required(owner):
+        lane=native_channel(owner)
+        if lane is None or lane.consumed(h) is not True:return False
     handoffs(owner).pop(key(binding),None)
     return True

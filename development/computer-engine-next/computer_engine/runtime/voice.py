@@ -131,7 +131,10 @@ class VoiceRuntime:
     async def _stop_task(self,task_id):
         if task_id is None:
             task_id=self.session.current
-            if task_id is None:return None
+            if task_id is None:
+                from .native_handoff_wire import stop_handoffs
+                stop_handoffs(self.session)
+                return None
         if isinstance(task_id,str) and re.fullmatch(r'[1-9][0-9]*',task_id): task_id=int(task_id)
         if type(task_id) is not int:raise ValueError('expected original native task id')
         return await self.session.stop_task(task_id)
