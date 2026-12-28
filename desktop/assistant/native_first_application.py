@@ -35,6 +35,8 @@ class NativeFirstCapability:
     context:str=""
     context_allowed:bool=False
     dsh_receiver:InteractionReceiver|None=None
+    target_signature:str|None=None
+    target_label:str|None=field(default=None,compare=False,repr=False)
     def __post_init__(self):
         if (self.selection is None or type(self.owner_generation) is not int or self.owner_generation<0
                 or type(self.receiver) is not InteractionReceiver
@@ -51,7 +53,8 @@ class NativeFirstCapability:
         # not be silently converted to text when the carrier lacks inline.
         # Separate official D recipient is an explicitly reviewed scope,
         # never inferred from the direct first brain provider/key.
-        InteractionScope(self.receiver,self.receiver,self.screen,self.input,dsh_receiver=self.dsh_receiver)
+        InteractionScope(self.receiver,self.receiver,self.screen,self.input,dsh_receiver=self.dsh_receiver,
+                         target_signature=self.target_signature,target_label=self.target_label)
 
 @dataclass(slots=True,repr=False)
 class _Permit:
@@ -144,6 +147,15 @@ class NativeFirstApplication:
                     or self._cap_current(c) is not True or c.screen!="none" and not c.inline_image
                     or c.provider_name=="dsh-official:deepseek-flash" and self.ingress._provider_relay is None):
                 return None
+            # A target-bound durable scope is positive authority only if
+            # the same actual authenticated native Gate selected it. Do not
+            # accept a missing signature from an X11 owner as old schema.
+            direct=self.pipe.direct_evidence
+            if c.target_signature is not None:
+                if (type(direct) is not dict or direct.get("source")!="x11"
+                        or direct.get("target_signature")!=c.target_signature
+                        or direct.get("review",{}).get("target_signature")!=c.target_signature):return None
+            elif direct is not None and direct.get("source")=="x11":return None
             return c
         except Exception:return None
 
@@ -153,7 +165,8 @@ class NativeFirstApplication:
         if c is None:return None
         audio=OfficialListeningAsrAccess.native_recipient(self.gateway)
         if audio is None:return None
-        scope=InteractionScope(audio,c.receiver,c.screen,c.input,dsh_receiver=c.dsh_receiver)
+        scope=InteractionScope(audio,c.receiver,c.screen,c.input,dsh_receiver=c.dsh_receiver,
+                               target_signature=c.target_signature,target_label=c.target_label)
         self._last_selected=scope
         return c,scope
 

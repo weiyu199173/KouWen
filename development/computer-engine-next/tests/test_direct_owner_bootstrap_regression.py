@@ -59,10 +59,10 @@ class DirectBootstrap(unittest.IsolatedAsyncioTestCase):
             if item.get("type")==EVENT and item["data"].get("op")==op:return item["data"]
     async def send(self,data):
         return await self.s.receive(json.dumps({"type":EVENT,"data":data}))
-    def header(self,seq,allowed,scope="none",input_scope="none",dsh=None):
+    def header(self,seq,allowed,scope="none",input_scope="none",dsh=None,target_signature=None):
         b=Binding("profile","task-"+str(seq),1,"utter-"+str(seq),1,1,1,4,format(seq,"032x"),
             NAME,time.monotonic_ns()+3_000_000_000,"synthetic")
-        g=direct_grant(CONFIGURATION,dsh,scope,input_scope,allowed)
+        g=direct_grant(CONFIGURATION,dsh,scope,input_scope,allowed,target_signature=target_signature)
         return b,reserve_message(b,request_seq=seq,clock_ref=CLOCK,want_frame=scope!="none",direct=g)
     async def submit(self,b,h):
         await self.send(h);r=await self.event("reserved")
@@ -134,6 +134,7 @@ class ActualDirectC(DirectBootstrap):
         self.posts=[];self.commands=[];self.seq=0;self.at=10.;self.relation="new";self.proposal="click 500 500";self.frame_color="red"
         self.effect_started=asyncio.Event();self.effect_wait=None;self.route_override=None
         self.half_frame_model=False;self.half_frame_effect=False
+        self.witness_signature="f"*64 if self._testMethodName=="test_actual_signed_display_never_admits_missing_or_wrong_target" else None
         async def frame(color,at,*,metadata=True):
             self.at=at;self.seq+=1;s=self.s
             await s.receive(HEADER.pack(1,at+.01,self.seq)+jpeg(color))
@@ -141,6 +142,10 @@ class ActualDirectC(DirectBootstrap):
                 source_ref="c"*64,source_kind="x11_sync",clock_ref=CLOCK,capture_epoch=1,layout_revision=1,
                 source_size=[320,180],frame_size=[320,180],region=[0.,0.,320.,180.],width_cap=1280,
                 captured_mono_ns=time.monotonic_ns()-100,buffer_observed_ns=None,buffer_seq=None,native_captured=at)
+            if self.witness_signature is not None:
+                from hashlib import sha256
+                g["target_signature"]=self.witness_signature
+                g["source_ref"]=sha256(f"{s.id}:1:x11_sync:{self.witness_signature}".encode()).hexdigest()
             meta=json.dumps(dict(type="media.frame.meta",id="fixture",session=s.id,ts=at+.02,
                 data=dict(seq=self.seq,width=320,height=180,display=1,scale=1.,captured=at,kouwen_geometry=g)))
             if metadata:await s.receive(meta)
@@ -200,8 +205,10 @@ class ActualDirectC(DirectBootstrap):
         self.client=httpx.AsyncClient(transport=httpx.MockTransport(http))
         self.addAsyncCleanup(self.client.aclose)
         self.enterContext(patch.object(_http,"client",return_value=self.client))
+        from computer_engine.runtime.native_frame_factory import DISPLAY_WITNESS_CAPABILITY
+        caps=[CAPABILITY]+([DISPLAY_WITNESS_CAPABILITY] if self.witness_signature is not None else [])
         await self.s.create({"modes":["dry-run","drive"],"mode":"drive","drive_consent":True,"platform":"linux",
-            "capture":"screen","capabilities":[CAPABILITY],"displays":[{"id":1,"x":0,"y":0,"width":320,"height":180}]})
+            "capture":"screen","capabilities":caps,"displays":[{"id":1,"x":0,"y":0,"width":320,"height":180}]})
         self.s.state={"held":[]}
         await frame("blue",self.at)
 
@@ -414,6 +421,20 @@ class ActualDirectC(DirectBootstrap):
         await self.send(h)
         self.assertEqual((await self.event("unavailable"))["op"],"unavailable")
         self.assertEqual(self.posts,[])
+
+    async def test_actual_signed_display_never_admits_missing_or_wrong_target(self):
+        # This fixture starts with the signed physical source. Switching
+        # from a previous source would correctly retire the whole owner.
+        self.assertEqual(self.witness_signature,"f"*64)
+        for seq,target in [(1,None),(2,"e"*64)]:
+            b,h=self.header(seq,{("A",None),("C","new")},scope="selected-display",input_scope="selected-display",target_signature=target)
+            await self.send(h);self.assertEqual((await self.event("unavailable"))["op"],"unavailable")
+            self.assertEqual(self.posts,[]);self.assertEqual(self.commands,[])
+        b,h=self.header(3,{("A",None),("C","new")},scope="selected-display",input_scope="selected-display",target_signature=self.witness_signature)
+        r,res=await self.submit(b,h);self.assertEqual(res["route"],"C")
+        await self.send(accept_message(h,r,res));self.assertEqual((await self.event("claimed"))["route"],"C")
+        await asyncio.wait_for(self.s.job,5)
+        self.assertEqual(len([c for c in self.commands if c["line"].startswith("click")]),1)
 
     # Base text tests use a distinct text-only fixture; do not inherit them
     # into this explicitly visual fixture.

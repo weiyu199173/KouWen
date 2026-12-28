@@ -41,27 +41,33 @@ def input_control(kind,data):
     else:raise ValueError('unsupported upstream owner event')
     if 'text' in event and not isinstance(event['text'],str):raise ValueError('invalid request text')
     return {'kind':'input','event':event}
+def _target_signature(value):
+    return type(value) is str and len(value)==64 and all(c in "0123456789abcdef" for c in value)
 def _direct_review(value):
     from .direct_first_provider import DirectFirstReceiver
     r=DirectFirstReceiver()
-    if type(value) is not dict or set(value)!={"receiver","scope_revision","screen","input"}:return False
+    if (type(value) is not dict or set(value) not in ({"receiver","scope_revision","screen","input"},
+                                                    {"receiver","scope_revision","screen","input","target_signature"})):return False
     actual=value["receiver"]
     return (type(actual) is dict and set(actual)=={"provider","provider_name","endpoint","configuration","owner_generation"}
         and actual["provider"]==r.provider and actual["provider_name"]==r.provider_name
         and actual["endpoint"]==r.endpoint and actual["configuration"]==r.configuration
         and type(actual["owner_generation"]) is int and 0<actual["owner_generation"]<2**63
         and type(value["scope_revision"]) is int and 0<value["scope_revision"]<2**63
-        and (value["screen"]=="none" and value["input"]=="none"
-             or value["screen"]=="selected-display" and value["input"] in ("none","selected-display")))
+        and (value["screen"]=="none" and value["input"]=="none" and value.get("target_signature") is None
+             or value["screen"]=="selected-display" and value["input"] in ("none","selected-display")
+                and (value.get("target_signature") is None or _target_signature(value["target_signature"]))))
 def _direct_evidence(value,review,display):
-    return (type(value) is dict and set(value)=={"review","session","display","source"}
+    return (type(value) is dict and set(value)=={"review","session","display","source","target_signature"}
         and _direct_review(value["review"]) and value["review"]==review
         and type(value["session"]) is str and 0<len(value["session"])<=128
         and not any(ord(c)<32 or ord(c)==127 for c in value["session"])
+        and value["target_signature"]==review["target_signature"]
         and (review["screen"]=="none" and value["display"] is None and display is None and value["source"]=="none"
+                and value["target_signature"] is None
              or review["screen"]=="selected-display" and type(value["display"]) is int and 0<value["display"]<2**32
-                and (value["source"]=="x11" and display==value["display"]
-                     or value["source"]=="wayland" and display is None)))
+                and (value["source"]=="x11" and display==value["display"] and _target_signature(value["target_signature"])
+                     or value["source"]=="wayland" and display is None and value["target_signature"] is None)))
 def open_control(*,brain_url,mode,drive_selected=False,display=None,private=None,direct_review=None):
     if not isinstance(brain_url,str) or not brain_url:raise ValueError('existing owner brain required')
     if mode not in _MODES:raise ValueError('unknown mode')
@@ -74,9 +80,10 @@ def open_control(*,brain_url,mode,drive_selected=False,display=None,private=None
         if (not _direct_review(direct_review) or private is not None
                 or mode!=("dry-run" if direct_review["screen"]=="none" else
                           "drive" if direct_review["input"]=="selected-display" else "guide")
-                or direct_review["screen"]=="none" and (display is not None or drive_selected)):
-            raise ValueError("actual reviewed direct receiver/range required")
-        selection["direct_review"]=json.loads(json.dumps(direct_review,allow_nan=False))
+                or direct_review["screen"]=="none" and (display is not None or drive_selected)
+                or (display is None)!=(direct_review.get("target_signature") is None)):
+            raise ValueError("actual reviewed direct receiver/range and selected display witness required")
+        selection["direct_review"]=json.loads(json.dumps({**direct_review,"target_signature":direct_review.get("target_signature")},allow_nan=False))
     return {'kind':'open','selection':selection}
 def encode_control(control):
     raw=json.dumps(control,ensure_ascii=False,allow_nan=False,separators=(',',':')).encode('utf-8')

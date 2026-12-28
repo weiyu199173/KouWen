@@ -679,3 +679,9 @@ keyless rc.4 text relay 已验证的工程价值保留但不再作为默认首�
 - 仅用户明确选择 `--native-no-screen` 时启用同一原 authenticated Client 的真正 NoScreen backend：无 Capture/Input/AX、空真实显示器清单、不创建截图或模拟帧，原严格首请求只可 A/D。普通已选屏路径即使 OS/帧缺失也不自动降级。原 typed Gate 验证 child 的实际 no-screen capability 与空目标。
 - 已取得真实 D 接收方元数据的持久范围不因临时 DSH busy/metadata expired 擅自打断 A/C；D 新提交仍必须 fresh exact descriptor、原官方 Session 与真实接收方检查。若真实签名接收方变化，旧范围立即失效/需要重审。D/Stop 只抢占原 carrier 的确定只读 metadata/观察，不能抢占另一个 D/首请求。
 - 原 preview/consent/gate/首决策 Python 29/29，read-only priority 3/3（含24 subcases），原 Rust Linux127/127（包含实际 MemTransport 无屏代码软件 fixture）。仍未开启真实麦克风、外网 API、屏幕或操作设备。
+
+### X11 精确选屏、持久 scope 与原生签名一致性（软件）
+
+- 原 native 只读 `--list-owner-displays` 校验真实 RandR monitor/connector、可安全校验 EDID 摘要、几何/拓扑，不打开 capture/input/Brain。实际安装预览入口仅接受真实预检列表中用户显式选取的 id + signature，拒绝数字猜测；`--native-list-owner-displays` 与 `--native-display-signature` 仅本机元数据。Wayland/无屏不用伪造签名。
+- 原 GTK 同一次范围审核显示真实选中名称（仅本地显示、非持久字段）；非秘密签名进入 scope schema3，兼容旧 schema1/2 原 canonical，实际目标变化重审核；原 child 启动前/鉴权后再次核同 signature，原 FrameMeta、authenticated first grant 和 DirectPermit scope/current 同一目标。初始错误/缺签拒绝不污染后续正确范围。
+- 软件根回归 scope/metadata/pipe/app 54/54，进一步真实原 direct first/IPC/installed fixture42/42（实际合成签名匹配才允许、错误/缺签无模型无输入），原 Linux lib 129/129、core frame geometry2/2、Linux native bin cargo check、Rust first_wire7/7。原主机已有 Wayland 预览 UI 条件和 native OS picker 不变；真实 X11/Wayland 整体 GUI、实际硬件及外网尚未验证。

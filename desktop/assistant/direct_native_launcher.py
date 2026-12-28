@@ -6,7 +6,7 @@ One original brain/native process, its one pipe poller, and an owner scope
 independent of microphone activation. No automatic receiver/screen fallback.
 """
 from __future__ import annotations
-import asyncio, concurrent.futures, os, secrets, stat, threading, time
+import asyncio, concurrent.futures, os, re, secrets, stat, threading, time
 from dataclasses import dataclass, field
 from pathlib import Path
 from .persistent_interaction_consent import InteractionReceiver, InteractionScope
@@ -35,6 +35,8 @@ class InstalledDirectSelection:
     input:str="selected-display"
     display:int|None=None
     tokens:int=600
+    target_signature:str|None=None
+    target_label:str|None=None
     def __post_init__(self):
         # Explicit installed paths/digests and user-selected official workspace.
         # No search for a running brain, key, private DSH files or workspace.
@@ -48,7 +50,10 @@ class InstalledDirectSelection:
                 or len(self.workspace_path.encode())>4096
                 or self.screen not in ("none","selected-display") or self.input not in ("none","selected-display")
                 or self.screen=="none" and (self.input!="none" or self.display is not None)
-                or self.display is not None and (type(self.display) is not int or not 0<self.display<2**32)):
+                or self.display is not None and (type(self.display) is not int or not 0<self.display<2**32)
+                or (self.display is None)!=(self.target_signature is None)
+                or self.target_signature is not None and (type(self.target_signature) is not str or not re.fullmatch("[0-9a-f]{64}",self.target_signature)
+                    or type(self.target_label) is not str or not self.target_label or len(self.target_label.encode())>120 or not self.target_label.isprintable())):
             raise ValueError("explicit installed direct selection required")
         _check_python(self.python,self.python_sha256)
         verify_native_executable(self.native,self.native_sha256)
@@ -149,7 +154,8 @@ class DirectNativeLauncher:
         if asr is None or selected is None:return None
         r=DirectFirstReceiver()
         return InteractionScope(asr,InteractionReceiver(r.provider,r.endpoint,r.configuration),self.config.screen,
-            self.config.input,dsh_receiver=InteractionReceiver(selected.provider,selected.endpoint,selected.configuration))
+            self.config.input,dsh_receiver=InteractionReceiver(selected.provider,selected.endpoint,selected.configuration),
+            target_signature=self.config.target_signature,target_label=self.config.target_label)
     def preflight(self,scope):
         # Exact local config, metadata and original artifact verification.
         # No permission file writes, capture, provider request or subprocess.
@@ -162,7 +168,8 @@ class DirectNativeLauncher:
         r=e["review"]
         if (r["scope_revision"]!=s.activation.revision or r["receiver"]["owner_generation"]!=s.generation
                 or r["screen"]!=s.scope.screen or r["input"]!=s.scope.input
-                or r["receiver"]["configuration"]!=s.scope.model_receiver.configuration):return None
+                or r["receiver"]["configuration"]!=s.scope.model_receiver.configuration
+                or r.get("target_signature")!=self.config.target_signature or e.get("target_signature")!=self.config.target_signature):return None
         return e
     def os_permission(self,scope):
         with self.lock:s=self.state
@@ -173,7 +180,8 @@ class DirectNativeLauncher:
     def _capability(self,s):
         if self.state is not s or self._evidence(s) is None or self.selected()!=s.scope:return None
         return NativeFirstCapability(s.selection,s.generation,s.scope.model_receiver,NAME,s.scope.screen,s.scope.input,
-            True,self.config.tokens,dsh_receiver=s.scope.dsh_receiver)
+            True,self.config.tokens,dsh_receiver=s.scope.dsh_receiver,
+            target_signature=s.scope.target_signature,target_label=s.scope.target_label)
     def _current_capability(self,s,value):
         return value is not None and self._capability(s)==value and value.selection is s.selection
     def _authorize(self,s,ticket,proposal,reserved,c_prior,d_prior):
@@ -236,7 +244,7 @@ class DirectNativeLauncher:
             receiver=DirectFirstReceiver()
             review=dict(receiver=dict(provider=receiver.provider,provider_name=receiver.provider_name,
                 endpoint=receiver.endpoint,configuration=receiver.configuration,owner_generation=s.generation),
-                scope_revision=a.revision,screen=a.scope.screen,input=a.scope.input)
+                scope_revision=a.revision,screen=a.scope.screen,input=a.scope.input,target_signature=self.config.target_signature)
             # Only after reviewed current activation resolve the explicitly
             # configured independent key, never copy the official DSH key.
             if not a.starting_current() or s.retiring:return False

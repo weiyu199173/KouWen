@@ -28,8 +28,9 @@ class Writer:
         m=json.loads(raw);self.sent.append(m)
         if m["kind"]=="open":
             self.evidence=dict(review=m["selection"]["direct_review"],session="synthetic-original",
-                display=None if m["selection"]["direct_review"]["screen"]=="none" else 1,
-                source="none" if m["selection"]["direct_review"]["screen"]=="none" else "wayland")
+                display=None if m["selection"]["direct_review"]["screen"]=="none" else (m["selection"]["display"] or 1),
+                source="none" if m["selection"]["direct_review"]["screen"]=="none" else ("x11" if m["selection"]["display"] is not None else "wayland"),
+                target_signature=m["selection"]["direct_review"].get("target_signature"))
             self.push(dict(type="direct_consent_request",id=1,evidence=self.evidence))
         elif m["kind"]=="direct_consent":
             assert m["evidence"]==self.evidence and m["accepted"] is True
@@ -50,7 +51,7 @@ class Process:
     async def wait_exit(self):return 0 if self.stopped else None
 
 class InstalledLaunch(unittest.TestCase):
-    screen="selected-display";input="selected-display"
+    screen="selected-display";input="selected-display";display=None;signature=None;label=None
     def eventually(self,check,timeout=3.):
         end=time.monotonic()+timeout
         while time.monotonic()<end:
@@ -63,7 +64,7 @@ class InstalledLaunch(unittest.TestCase):
         p=t/"verified-python";p.write_bytes(b"synthetic installed interpreter");n=t/"verified-owner";n.write_bytes(b"synthetic installed owner")
         engine=t/"engine";engine.mkdir(mode=0o700)
         self.config=InstalledDirectSelection(p,hashlib.sha256(p.read_bytes()).hexdigest(),n,hashlib.sha256(n.read_bytes()).hexdigest(),
-            engine,8765,"workspace-actual","/synthetic/workspace","agent-default",screen=self.screen,input=self.input)
+            engine,8765,"workspace-actual","/synthetic/workspace","agent-default",screen=self.screen,input=self.input,display=self.display,target_signature=self.signature,target_label=self.label)
         self.enterContext(patch.dict(os.environ,{KEY_SLOT:"synthetic-no-real-key"}))
         self.enterContext(patch("desktop.assistant.direct_native_launcher.local_clock_ref",return_value=CLOCK))
         self.enterContext(patch("computer_engine.runtime.direct_owner_bootstrap.local_clock_ref",return_value=CLOCK))
@@ -79,7 +80,7 @@ class InstalledLaunch(unittest.TestCase):
             self.assertEqual(len(self.reviews),len(self.launches)+1)
             reader=asyncio.StreamReader();writer=Writer(reader);pipe=NativePipeOwner(reader,writer)
             await pipe.start(brain_url="ws://127.0.0.1:8765/v1/session",mode=kw["mode"],drive_selected=kw["drive_selected"],
-                direct_review=kw["direct_review"])
+                direct_review=kw["direct_review"],display=kw.get("display"))
             p=Process(reader,writer,pipe);self.launches.append(p);return p
         self.enterContext(patch("desktop.assistant.direct_native_launcher.OwnerGeneration.launch",side_effect=launch))
         self.factory=DirectNativeLauncher(self.h,self.h.dsh,self.config)
@@ -121,5 +122,8 @@ class InstalledLaunch(unittest.TestCase):
 
 class ExplicitNoScreen(InstalledLaunch):
     screen="none";input="none"
+
+class ExplicitX11Selected(InstalledLaunch):
+    display=2;signature="c"*64;label="Synthetic actual selected display"
 
 if __name__=="__main__":unittest.main()

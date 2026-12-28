@@ -208,6 +208,20 @@ class FirstIPCTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.c_brains),0)
         self.assertEqual(len(self.finish),2)
 
+    def test_direct_selected_display_target_signature_exact_and_header_bound(self):
+        from computer_engine.runtime.first_decision_ipc import direct_grant,valid_direct_grant,valid_header,digest
+        b,h=self.setup_request(A,image=True)
+        g=direct_grant("a"*64,None,"selected-display","none",{("A",None)},target_signature="c"*64)
+        h=dict(h,direct_grant=g)
+        self.assertTrue(valid_header(h));self.assertEqual(g["target_signature"],"c"*64)
+        self.assertNotEqual(digest(h),digest(dict(h,direct_grant=dict(g,target_signature="d"*64))))
+        self.assertNotEqual(digest(h),digest(dict(h,direct_grant={k:v for k,v in g.items() if k!="target_signature"})))
+        for bad in (None,"", "A"*64,"c"*63,True):
+            self.assertFalse(valid_direct_grant(dict(g,target_signature=bad)))
+        for screen in ("none","selected-window"):
+            self.assertFalse(valid_direct_grant(dict(g,screen=screen)))
+            with self.assertRaises(ValueError):direct_grant("a"*64,None,screen,"none",{("A",None)},target_signature="c"*64)
+
     async def test_direct_reservation_requires_explicit_host_accept_authority(self):
         from computer_engine.runtime.first_decision_ipc import direct_grant,valid_request_wire
         b,h=self.setup_request(A,image=False)

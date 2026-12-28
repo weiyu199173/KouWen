@@ -62,16 +62,20 @@ DIRECT_ROUTES=frozenset({("A",None),*((r,rel) for r in ("C","D") for rel in ("ne
 GRANT_FIELDS={"configuration","dsh_configuration","screen","input","allowed"}
 ACCEPT_FIELDS={"route","relation","task_id","revision","authority_epoch","frame_hash","configuration","dsh_configuration"}
 
-def direct_grant(configuration,dsh_configuration,screen,input_scope,allowed,*,prior_c=None):
+def direct_grant(configuration,dsh_configuration,screen,input_scope,allowed,*,prior_c=None,target_signature=None):
     g=dict(configuration=configuration,dsh_configuration=dsh_configuration,screen=screen,input=input_scope,
            allowed=[[r,rel] for r,rel in sorted(allowed,key=lambda x:(x[0],x[1] or ""))])
     if prior_c is not None:g["prior_c"]=dict(prior_c)
+    if target_signature is not None:g["target_signature"]=target_signature
     if not valid_direct_grant(g):raise ValueError("exact direct scope required")
     return g
 
 def valid_direct_grant(g):
     try:
-        if (not (exact(g,GRANT_FIELDS) or exact(g,GRANT_FIELDS|{"prior_c"}) and valid_native_c_ref(g["prior_c"])) or not hex64(g["configuration"])
+        if (type(g) is not dict or not GRANT_FIELDS<=set(g) or not set(g)<=GRANT_FIELDS|{"prior_c","target_signature"}
+                or "prior_c" in g and not valid_native_c_ref(g["prior_c"])
+                or "target_signature" in g and (g["screen"]!="selected-display" or not hex64(g["target_signature"]))
+                or not hex64(g["configuration"])
                 or g["dsh_configuration"] is not None and not hex64(g["dsh_configuration"])
                 or g["screen"] not in DIRECT_RANGES or g["input"] not in DIRECT_RANGES
                 or DIRECT_RANGES.index(g["input"])>DIRECT_RANGES.index(g["screen"])

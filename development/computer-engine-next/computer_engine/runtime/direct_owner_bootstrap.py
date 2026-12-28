@@ -146,18 +146,18 @@ class DirectOwnerBootstrap:
         if g["screen"]=="none":
             return (self.owner._direct_no_screen is True and not h["want_frame"]
                     and self.owner.mode=="dry-run" and self.owner.capture_mode=="app" and not self.owner.target_app
-                    and g["input"]=="none" and not any(row[0]=="C" for row in g["allowed"]))
+                    and g["input"]=="none" and g.get("target_signature") is None and not any(row[0]=="C" for row in g["allowed"]))
         if self.owner._direct_no_screen:return False
         f=native_factory(self.owner)
         observed=f.scope_observation(MAX_FRAME_AGE_NS,allow_pending=True) if f is not None else None
         actual=observed[1] if observed is not None else None
         receipt=f.receipt_for(observed[0]) if observed is not None else None
         return (actual is not None and permit.frame is not None and actual.epoch==permit.frame.epoch
-                and receipt is not None and receipt.scope_kind==("screen" if g["screen"]=="selected-display" else "private")
+                and receipt is not None and receipt.target_signature==g.get("target_signature") and receipt.scope_kind==("screen" if g["screen"]=="selected-display" else "private")
                 and (g["input"]!="selected-display" or self.owner.mode=="drive" and self.owner.consent is True))
     @staticmethod
     def key(h,g):
-        return (h["profile_ref"],h["project_ref"],g["configuration"],g["dsh_configuration"],g["screen"],g["input"])
+        return (h["profile_ref"],h["project_ref"],g["configuration"],g["dsh_configuration"],g["screen"],g["input"],g.get("target_signature"))
     def channel_current(self):return self.live()
     def prepare(self,header):
         if (self.pending is not None or not self.live() or not valid_header(header)
@@ -185,6 +185,8 @@ class DirectOwnerBootstrap:
             f=native_factory(self.owner)
             frame=f.latest_fresh(MAX_FRAME_AGE_NS) if f is not None else None
             if frame is None:return None
+            receipt=f.receipt_for(f.latest_frame)
+            if receipt is None or receipt.target_signature!=g.get("target_signature"):return None
         self.scope_epoch,self.scope_key=epoch,key
         p=DirectPermit(self,header,frame);self.pending=p
         try:

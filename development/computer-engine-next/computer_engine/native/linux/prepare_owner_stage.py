@@ -52,6 +52,8 @@ def prepare(dest):
  prepare_native_geometry(stage)
  from computer_engine.native.linux.patch_x11_selected_display import prepare_x11_selected_display
  prepare_x11_selected_display(stage)
+ from computer_engine.native.linux.patch_x11_display_witness import prepare_x11_display_witness
+ prepare_x11_display_witness(stage)
  from computer_engine.native.linux.patch_portal_pts_diagnostics import prepare_portal_pts_diagnostics
  prepare_portal_pts_diagnostics(stage)
  from computer_engine.native.linux.patch_direct_review import prepare_direct_review
@@ -60,5 +62,7 @@ def prepare(dest):
  prepare_native_command_clock(stage)
  from computer_engine.native.linux.patch_no_screen_owner import prepare_no_screen_owner
  prepare_no_screen_owner(stage)
+ from computer_engine.native.linux.patch_direct_target_signature import prepare_direct_target_signature
+ prepare_direct_target_signature(stage)
  return stage/'clients/Cargo.toml'
 if __name__=='__main__':print(prepare(sys.argv[1]))

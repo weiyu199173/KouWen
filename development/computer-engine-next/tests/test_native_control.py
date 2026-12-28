@@ -46,10 +46,10 @@ class Test(unittest.IsolatedAsyncioTestCase):
   a=DirectFirstReceiver()
   v={"receiver":{"provider":a.provider,"provider_name":a.provider_name,"endpoint":a.endpoint,
      "configuration":a.configuration,"owner_generation":4},"scope_revision":3,
-     "screen":"selected-display","input":"selected-display"}
+     "screen":"selected-display","input":"selected-display","target_signature":"a"*64}
   r=asyncio.StreamReader(limit=MAX_CONTROL+1);w=Writer();seen=[];o=NativePipeOwner(r,w,on_event=seen.append)
   await o.start(brain_url='ws://127.0.0.1:8765/v1/session',mode='drive',drive_selected=True,display=2,direct_review=v)
-  e={"review":v,"session":"s-direct","display":2,"source":"x11"}
+  e={"review":v,"session":"s-direct","display":2,"source":"x11","target_signature":"a"*64}
   return o,r,w,seen,e
  async def test_direct_verified_receipt_exact_parent_child_one_use(self):
   o,r,w,seen,e=await self.make_direct()
@@ -57,6 +57,7 @@ class Test(unittest.IsolatedAsyncioTestCase):
   self.event(r,'direct_consent_request',id=1,evidence=e);await o.poll()
   self.assertFalse(await o.consent_reply(1,True));self.assertFalse(await o.direct_consent_reply(1,e,True,current=lambda:False))
   self.assertFalse(await o.direct_consent_reply(1,{**e,"display":3},True,current=lambda:True))
+  self.assertFalse(await o.direct_consent_reply(1,{**e,"target_signature":"b"*64},True,current=lambda:True))
   self.assertFalse(await o.direct_consent_reply(2,e,True,current=lambda:True))
   self.assertTrue(await o.direct_consent_reply(1,e,True,current=lambda:True))
   self.assertFalse(await o.direct_consent_reply(1,e,True,current=lambda:True))
@@ -75,6 +76,10 @@ class Test(unittest.IsolatedAsyncioTestCase):
   self.event(r,'direct_consent_request',id=1,evidence={**e,"display":1})
   with self.assertRaises(ValueError):await o.poll()
   self.assertFalse(o.ready);self.assertTrue(o.closed)
+  o,r,w,seen,e=await self.make_direct()
+  self.event(r,'direct_consent_request',id=1,evidence={**e,"target_signature":"b"*64})
+  with self.assertRaises(ValueError):await o.poll()
+  self.assertFalse(o.ready);self.assertTrue(o.closed)
  async def test_direct_ready_without_same_review_or_after_stop_denied(self):
   o,r,w,seen,e=await self.make_direct();self.event(r,'ready',session=e["session"])
   with self.assertRaises(ValueError):await o.poll()
@@ -91,14 +96,22 @@ class Test(unittest.IsolatedAsyncioTestCase):
   from computer_engine.runtime.direct_first_provider import DirectFirstReceiver
   a=DirectFirstReceiver()
   v={"receiver":{"provider":a.provider,"provider_name":a.provider_name,"endpoint":a.endpoint,
-     "configuration":a.configuration,"owner_generation":4},"scope_revision":3,"screen":"none","input":"none"}
+     "configuration":a.configuration,"owner_generation":4},"scope_revision":3,"screen":"none","input":"none","target_signature":None}
   r=asyncio.StreamReader(limit=MAX_CONTROL+1);w=Writer();o=NativePipeOwner(r,w)
   with self.assertRaises(ValueError):await o.start(brain_url='ws://127.0.0.1:8765/v1/session',mode='dry-run',display=2,direct_review=v)
   with self.assertRaises(ValueError):await o.start(brain_url='ws://127.0.0.1:8765/v1/session',mode='guide',direct_review=v)
   await o.start(brain_url='ws://127.0.0.1:8765/v1/session',mode='dry-run',direct_review=v)
-  e={"review":v,"session":"s-none","display":None,"source":"none"}
+  e={"review":v,"session":"s-none","display":None,"source":"none","target_signature":None}
   self.event(r,'direct_consent_request',id=1,evidence=e);await o.poll()
   self.assertFalse(await o.direct_consent_reply(1,{**e,"display":1,"source":"x11"},True,current=lambda:True))
   self.assertTrue(await o.direct_consent_reply(1,e,True,current=lambda:True))
   self.event(r,'ready',session="s-none");await o.poll()
   self.assertEqual(o.direct_evidence,e)
+
+ async def test_direct_x11_requires_exact_actual_picker_signature_before_open(self):
+  o,r,w,seen,e=await self.make_direct();v=e["review"]
+  other=NativePipeOwner(asyncio.StreamReader(limit=MAX_CONTROL+1),Writer())
+  for bad in ({**v,"target_signature":None},{**v,"target_signature":"not-a-hash"}):
+   with self.assertRaises(ValueError):await other.start(brain_url='ws://127.0.0.1:8765/v1/session',mode="drive",drive_selected=True,display=2,direct_review=bad)
+  self.assertFalse(other.opened)
+  with self.assertRaises(ValueError):await other.start(brain_url='ws://127.0.0.1:8765/v1/session',mode="drive",drive_selected=True,direct_review=v)

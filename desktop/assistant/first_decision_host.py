@@ -317,7 +317,8 @@ class HostFirstIngress:
                 direct=direct_grant(scope.model_receiver.configuration,
                     dsh_receiver.configuration if dsh_receiver is not None else None,scope.screen,scope.input,sel.allowed,
                     prior_c=asdict(prior) if type(prior) is NativeCTaskRef and any(
-                        r=="C" and rel in ("continue","revise") for r,rel in sel.allowed) else None)
+                        r=="C" and rel in ("continue","revise") for r,rel in sel.allowed) else None,
+                    target_signature=getattr(scope,"target_signature",None))
             header=reserve_message(b,sel.context,request_seq=a.request_seq,clock_ref=self.clock_ref,
                                    context_allowed=sel.context_allowed,want_frame=sel.want_frame,direct=direct)
             if not self._ticket_current_locked(ticket):return False

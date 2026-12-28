@@ -15,6 +15,7 @@ from .frame_contract import FrameEpoch,FrameMapping,FrameIdentity,FrameMailbox
 from .verified_readback import finite_time,matches_frame,retained
 
 CAPABILITY="kouwen.frame.v1"
+DISPLAY_WITNESS_CAPABILITY="kouwen.display-witness.v1"
 UINT=(1<<63)-1
 HEX=re.compile(r"[0-9a-f]{64}\Z")
 CLOCK=re.compile(r"linux-monotonic:[0-9a-f]{64}\Z")
@@ -124,6 +125,7 @@ class NativeFrameReceipt:
     native_captured:float
     received_ns:int=field(compare=False)
     portal_diagnostic:PortalBufferDiagnostic|None=None
+    target_signature:str|None=None
     def mapping(self):
         return FrameMapping(str(self.display),self.layout_revision,*self.source_size,*self.frame_size,self.region)
     def epoch(self,generation):
@@ -142,7 +144,7 @@ def parse_geometry(owner,raw,event):
         raise ValueError("native frame geometry owner session mismatch")
     d=e["data"];g=d.get("kouwen_geometry")
     frame=owner.ring.newest()
-    if (not (exact(g,FIELDS) or exact(g,FIELDS|{"portal_diagnostic"})) or type(g["v"]) is not int or g["v"]!=1 or g["native_session"]!=owner.id
+    if (not (exact(g,FIELDS) or exact(g,FIELDS|{"portal_diagnostic"}) or exact(g,FIELDS|{"target_signature"})) or type(g["v"]) is not int or g["v"]!=1 or g["native_session"]!=owner.id
             or frame is None or not uint(g["seq"],1,(1<<32)-1) or g["seq"]!=frame.seq
             or type(d.get("seq")) is not int or d["seq"]!=g["seq"]
             or not pair(g["source_size"]) or not pair(g["frame_size"])
@@ -174,17 +176,27 @@ def parse_geometry(owner,raw,event):
         raise ValueError("native encoder receipt dimensions mismatch")
     now=time.monotonic_ns()
     portal_diagnostic=None
+    target_signature=None
+    has_witness=DISPLAY_WITNESS_CAPABILITY in getattr(owner,"capabilities",())
     if g["source_kind"]=="x11_sync":
         if ("portal_diagnostic" in g or type(g["clock_ref"]) is not str or CLOCK.fullmatch(g["clock_ref"]) is None
                 or not uint(g["captured_mono_ns"],1) or g["buffer_observed_ns"] is not None or g["buffer_seq"] is not None):
             raise ValueError("invalid X11 native capture clock")
+        if "target_signature" in g:
+            target_signature=g["target_signature"]
+            if (not has_witness or g["scope_kind"]!="screen" or not hex64(target_signature)
+                    or g["source_ref"]!=hashlib.sha256(
+                        f'{owner.id}:{g["display"]}:x11_sync:{target_signature}'.encode("utf-8")).hexdigest()):
+                raise ValueError("actual selected X11 display witness mismatch")
+        elif has_witness and g["scope_kind"]=="screen":
+            raise ValueError("advertised X11 display witness missing")
         # An independently identified same-clock frame can never have been
         # captured in the future. A different namespace is unavailable, not
         # normalized using local receipt time.
         if g["clock_ref"]==local_clock_ref() and g["captured_mono_ns"]>now:
             raise ValueError("native capture in future")
     elif g["source_kind"]=="portal_cached":
-        if (g["captured_mono_ns"] is not None
+        if ("target_signature" in g or has_witness or g["captured_mono_ns"] is not None
                 or g["clock_ref"] is not None and (type(g["clock_ref"]) is not str or CLOCK.fullmatch(g["clock_ref"]) is None)
                 or g["buffer_observed_ns"] is not None and not uint(g["buffer_observed_ns"],1)
                 or g["buffer_seq"] is not None and not uint(g["buffer_seq"],1)):
@@ -195,7 +207,7 @@ def parse_geometry(owner,raw,event):
     else:raise ValueError("unknown native frame source")
     receipt=NativeFrameReceipt(g["native_session"],g["seq"],g["display"],g["scope_kind"],g["scope_ref"],g["source_ref"],
         g["source_kind"],g["clock_ref"],g["capture_epoch"],g["layout_revision"],tuple(g["source_size"]),tuple(g["frame_size"]),
-        tuple(g["region"]),g["width_cap"],g["captured_mono_ns"],g["buffer_observed_ns"],g["buffer_seq"],float(g["native_captured"]),now,portal_diagnostic)
+        tuple(g["region"]),g["width_cap"],g["captured_mono_ns"],g["buffer_observed_ns"],g["buffer_seq"],float(g["native_captured"]),now,portal_diagnostic,target_signature)
     receipt.mapping() # actual dimensions/aspect/region, independently checked
     return frame,receipt
 

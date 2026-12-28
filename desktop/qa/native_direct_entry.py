@@ -6,13 +6,29 @@ never in arguments or in a configuration file produced by this launcher.
 Nothing is opened before the real mic gesture's reviewed scope.
 """
 from __future__ import annotations
-import argparse
+import argparse, asyncio, json, os
+from dataclasses import asdict
 from pathlib import Path
 import sys
 
 def main():
     from desktop.assistant.direct_native_launcher import InstalledDirectSelection,installed_factory
     from desktop.qa.native_official_companion_text import main as companion_main
+    from computer_engine.runtime.x11_display_preflight import preflight_x11_displays
+    if "--native-list-owner-displays" in sys.argv:
+        list_parser=argparse.ArgumentParser(description="Verified native metadata-only display choices")
+        list_parser.add_argument("--native-list-owner-displays",action="store_true")
+        list_parser.add_argument("--native-owner-executable",type=Path,required=True)
+        list_parser.add_argument("--native-owner-executable-sha256",required=True)
+        args=list_parser.parse_args()
+        try:
+            options=asyncio.run(preflight_x11_displays(executable=args.native_owner_executable,
+                         expected_sha256=args.native_owner_executable_sha256,desktop_env=dict(os.environ)))
+            print(json.dumps([asdict(v) for v in options],ensure_ascii=False))
+            return 0
+        except (OSError,ValueError,RuntimeError,asyncio.TimeoutError):
+            print("未能取得经校验的原生显示器元数据；未启动采集。",file=sys.stderr)
+            return 2
     p=argparse.ArgumentParser(description=__doc__,add_help=False)
     p.add_argument("--native-brain-python",type=Path,required=True)
     p.add_argument("--native-brain-python-sha256",required=True)
@@ -24,6 +40,7 @@ def main():
     p.add_argument("--native-official-workspace-path",required=True)
     p.add_argument("--native-official-agent-preset",required=True)
     p.add_argument("--native-display",type=int)
+    p.add_argument("--native-display-signature")
     scope=p.add_mutually_exclusive_group()
     scope.add_argument("--native-view-only",action="store_true")
     scope.add_argument("--native-no-screen",action="store_true")
@@ -32,13 +49,21 @@ def main():
     if "--confirmed-native-continuous-preview" not in rest:
         p.error("explicit native continuous preview required")
     try:
+        choice=None
+        if (args.native_display is None)!=(args.native_display_signature is None):raise ValueError("exact display selection required")
+        if args.native_display is not None:
+            options=asyncio.run(preflight_x11_displays(executable=args.native_owner_executable,
+                         expected_sha256=args.native_owner_executable_sha256,desktop_env=dict(os.environ)))
+            choice=next((v for v in options if (v.id,v.target_signature)==(args.native_display,args.native_display_signature)),None)
+            if choice is None:raise ValueError("actual display selection changed")
         config=InstalledDirectSelection(args.native_brain_python,args.native_brain_python_sha256,
             args.native_owner_executable,args.native_owner_executable_sha256,args.native_engine_home,
             args.native_brain_port,args.native_official_workspace_id,args.native_official_workspace_path,
             args.native_official_agent_preset,screen="none" if args.native_no_screen else "selected-display",
             input="none" if args.native_view_only or args.native_no_screen else "selected-display",
-            display=args.native_display,tokens=args.native_first_max_tokens)
-    except (OSError,ValueError):
+            display=args.native_display,tokens=args.native_first_max_tokens,
+            target_signature=None if choice is None else choice.target_signature,target_label=None if choice is None else choice.label)
+    except (OSError,ValueError,RuntimeError,asyncio.TimeoutError):
         print("实际已安装原生首脑配置未通过校验；未启动或采集。",file=sys.stderr)
         return 2
     old=sys.argv

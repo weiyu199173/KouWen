@@ -53,6 +53,40 @@ class CanonicalScope(unittest.TestCase):
         with self.assertRaises(ValueError):InteractionScope.parse(json.dumps(value,sort_keys=True,separators=(",",":")))
 
 
+    def test_selected_display_signature_schema_and_review_local_label_only(self):
+        legacy=replace(scope_for(),screen="selected-display",input="selected-display")
+        dsh=InteractionReceiver("deepseek-official","https://api.deepseek.com/anthropic/v1/messages","4"*64)
+        split=replace(legacy,dsh_receiver=dsh)
+        old1=legacy.canonical();old2=split.canonical()
+        self.assertEqual(json.loads(old1)["schema"],1);self.assertEqual(json.loads(old2)["schema"],2)
+        for base in (legacy,split):
+            chosen=replace(base,target_signature="a"*64,target_label="实际显示器 · 1920×1080")
+            encoded=chosen.canonical();facts=json.loads(encoded)
+            self.assertEqual(facts["schema"],3);self.assertEqual(facts["target_signature"],"a"*64)
+            self.assertNotIn("target_label",facts);self.assertNotIn("实际显示器",encoded)
+            self.assertEqual(InteractionScope.parse(encoded),chosen)
+            self.assertIsNone(InteractionScope.parse(encoded).target_label)
+            self.assertEqual(replace(chosen,target_label="另一显示名称").canonical(),encoded)
+            self.assertEqual(replace(chosen,target_label="另一显示名称"),chosen)
+            self.assertNotEqual(replace(chosen,target_signature="b"*64).canonical(),encoded)
+            self.assertIn("实际显示器 · 1920×1080",native_interaction_review_text(chosen))
+            self.assertIn("aaaaaaaaaaaa",native_interaction_review_text(chosen))
+            self.assertIn("重新确认",native_interaction_review_text(chosen))
+            with self.assertRaises(ValueError):
+                InteractionScope.parse(json.dumps(dict(facts,target_label="fake"),sort_keys=True,separators=(",",":")))
+            with self.assertRaises(ValueError):
+                InteractionScope.parse(json.dumps(dict(facts,target_signature=None),sort_keys=True,separators=(",",":")))
+        self.assertEqual(InteractionScope.parse(old1).canonical(),old1)
+        self.assertEqual(InteractionScope.parse(old2).canonical(),old2)
+        for bad in ("A"*64,"a"*63,"a"*65,"x"*64):
+            with self.assertRaises(ValueError):replace(legacy,target_signature=bad)
+        for label in ("","  ","bad\nreview","bad\u202ereview","界"*41,"\ud800"):
+            with self.assertRaises(ValueError):replace(legacy,target_signature="a"*64,target_label=label)
+        with self.assertRaises(ValueError):replace(legacy,target_label="not a chosen target")
+        for screen in ("none","selected-window"):
+            with self.assertRaises(ValueError):replace(scope_for(),screen=screen,target_signature="a"*64)
+
+
 class PersistentScope(unittest.TestCase):
     def setUp(self):
         root=Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -107,6 +141,25 @@ class PersistentScope(unittest.TestCase):
         self.scope=replace(self.scope,model_receiver=replace(self.scope.model_receiver,configuration="3"*64))
         self.assertFalse(b.authority_current())
         self.open();self.assertEqual(len(self.reviews),3)
+    def test_exact_x11_target_migration_changed_target_reapproval_same_label_optional(self):
+        self.scope=replace(self.scope,screen="selected-display",input="selected-display")
+        old=self.open()
+        self.assertTrue(self.c.mute(self.owner))
+        self.scope=replace(self.scope,target_signature="a"*64,target_label="显示器A")
+        selected=self.open()
+        self.assertEqual(len(self.reviews),2);self.assertEqual(selected.revision,old.revision+1)
+        self.assertTrue(self.c.mute(self.owner))
+        self.scope=replace(self.scope,target_label="本机显示器A已重命名")
+        same=self.open()
+        self.assertEqual(same.revision,selected.revision);self.assertEqual(len(self.reviews),2)
+        self.scope=replace(self.scope,target_signature="b"*64,target_label="显示器B")
+        self.assertFalse(same.authority_current());self.assertFalse(self.c.status()["authorized"])
+        other=self.open()
+        self.assertEqual(other.revision,same.revision+1);self.assertEqual(len(self.reviews),3)
+        with sqlite3.connect(self.path) as db:
+            raw=db.execute("SELECT canonical_scope FROM continuous_interaction_consent").fetchone()[0]
+        self.assertEqual(json.loads(raw)["target_signature"],"b"*64)
+        self.assertNotIn("显示器B",raw)
     def test_old_scope_cannot_consent_to_split_then_same_scope_reopen(self):
         old=self.open()
         direct=InteractionReceiver("deepseek-direct","https://api.deepseek.com/chat/completions","3"*64)

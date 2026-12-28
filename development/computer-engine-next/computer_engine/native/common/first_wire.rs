@@ -27,12 +27,14 @@ pub struct DirectGrant{
     #[serde(deserialize_with="required_option")]pub dsh_configuration:Option<String>,
     pub screen:String,pub input:String,pub allowed:Vec<(String,Option<String>)>,
     #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]pub prior_c:Option<NativeCRef>,
+    #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="present")]pub target_signature:Option<String>,
 }
 impl DirectGrant{
     fn valid(&self,want_frame:bool)->bool{
         hex(&self.configuration,64,64)&&self.dsh_configuration.as_ref().is_none_or(|s|hex(s,64,64))
         && scope_rank(&self.screen).zip(scope_rank(&self.input)).is_some_and(|(a,b)|b<=a)
         &&self.prior_c.as_ref().is_none_or(NativeCRef::valid)
+        &&self.target_signature.as_ref().is_none_or(|s|self.screen=="selected-display"&&hex(s,64,64))
         &&want_frame==(self.screen!="none")
         &&(1..=7).contains(&self.allowed.len())&&self.allowed.iter().any(|(r,rel)|r=="A"&&rel.is_none())
         &&self.allowed.iter().enumerate().all(|(i,(r,rel))|valid_route_relation(r,rel)
@@ -200,6 +202,17 @@ mod tests{
         "owner_generation":4,"request_id":"a".repeat(32),"request_seq":5,"provider_name":"deepseek:deepseek-flash",
         "deadline_ns":1000,"source":"voice","project_ref":null,"dsh_session_ref":null,
         "text_hash":"b".repeat(64),"context_hash":"c".repeat(64),"context_allowed":false,"want_frame":true,"clock_ref":"host"})}
+    #[test]fn direct_target_signature_only_exact_selected_display(){
+        let mut v=reserve();v["direct_grant"]=json!({"configuration":"e".repeat(64),"dsh_configuration":null,
+            "screen":"selected-display","input":"none","allowed":[["A",null]],"target_signature":"f".repeat(64)});
+        let r:FirstRequest=serde_json::from_value(v.clone()).unwrap();assert!(r.valid());assert_eq!(serde_json::to_value(r).unwrap(),v);
+        let mut invalid=v.clone();invalid["direct_grant"]["target_signature"]=json!("F".repeat(64));
+        assert!(!serde_json::from_value::<FirstRequest>(invalid).unwrap().valid());
+        let mut invalid=v.clone();invalid["direct_grant"]["screen"]=json!("selected-window");
+        assert!(!serde_json::from_value::<FirstRequest>(invalid).unwrap().valid());
+        let mut invalid=v;invalid["direct_grant"]["target_signature"]=json!(null);
+        assert!(serde_json::from_value::<FirstRequest>(invalid).is_err());
+    }
     #[test]fn direct_grant_requires_real_shape_and_no_unauthorized_c_or_d(){
         let mut v=reserve();v["direct_grant"]=json!({"configuration":"e".repeat(64),"dsh_configuration":"f".repeat(64),
             "screen":"selected-display","input":"selected-display","allowed":[["A",null],["C","new"],["D","new"]]});

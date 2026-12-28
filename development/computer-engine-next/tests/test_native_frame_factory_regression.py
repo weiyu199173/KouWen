@@ -25,7 +25,8 @@ class NativeFrameTests(unittest.IsolatedAsyncioTestCase):
     self.addAsyncCleanup(s.close);self.patch=patch("computer_engine.runtime.native_frame_factory.local_clock_ref",return_value=CLOCK);self.patch.start()
     self.addCleanup(self.patch.stop)
  async def frame(self,seq,color="blue",*,source=(1920,1080),layout=1,epoch=1,scope="b"*64,
-                 clock=CLOCK,kind="x11_sync",mono=None,missing=False,session=None,portal_diagnostic=None):
+                 clock=CLOCK,kind="x11_sync",mono=None,missing=False,session=None,portal_diagnostic=None,
+                 target_signature=None,bad_target_source=False):
     s=self.s;data=jpeg(color);relative=seq+0.25
     await s.receive(HEADER.pack(1,relative+.01,seq)+data)
     f=s.ring.newest()
@@ -37,6 +38,9 @@ class NativeFrameTests(unittest.IsolatedAsyncioTestCase):
        "native_captured":relative}
     d={"seq":seq,"width":f.width,"height":f.height,"display":1,"scale":f.width/1920,"captured":relative}
     if portal_diagnostic is not None:g["portal_diagnostic"]=portal_diagnostic
+    if target_signature is not None:
+        g["target_signature"]=target_signature
+        if not bad_target_source:g["source_ref"]=hashlib.sha256(f"{s.id}:1:x11_sync:{target_signature}".encode()).hexdigest()
     if not missing:d["kouwen_geometry"]=g
     e={"type":"media.frame.meta","id":"native-event","session":session or s.id,"ts":relative+.02,"data":d}
     await s.receive(json.dumps(e));return f,g
@@ -148,6 +152,20 @@ class NativeFrameTests(unittest.IsolatedAsyncioTestCase):
     await self.s.receive(json.dumps({"type":"client.state","id":"native-event","session":self.s.id,"ts":5.3,
         "data":{"held":[],"pointer":{"x":0,"y":0},"frames_held":"window away"}}))
     self.assertIsNone(factory.scope_observation(2_000_000_000,allow_pending=True))
+ async def test_actual_selected_x11_signature_requires_exact_source_hash_and_does_not_retarget(self):
+    from computer_engine.runtime.native_frame_factory import DISPLAY_WITNESS_CAPABILITY
+    self.s.capabilities.add(DISPLAY_WITNESS_CAPABILITY)
+    f,_=await self.frame(1,target_signature="f"*64);factory=self.bind()
+    self.assertEqual(factory.receipt_for(f).target_signature,"f"*64)
+    self.assertEqual(factory.latest.source_ref,hashlib.sha256(f"{self.s.id}:1:x11_sync:{'f'*64}".encode()).hexdigest())
+    await self.frame(2,target_signature="e"*64)
+    self.assertIsNone(factory.latest);self.assertIsNone(self.bind())
+ async def test_missing_or_mismatched_native_selected_witness_refused(self):
+    from computer_engine.runtime.native_frame_factory import DISPLAY_WITNESS_CAPABILITY
+    self.s.capabilities.add(DISPLAY_WITNESS_CAPABILITY)
+    with self.assertRaises(ValueError):await self.frame(1)
+    with self.assertRaises(ValueError):await self.frame(2,target_signature="f"*64,bad_target_source=True)
+    self.assertIsNone(self.bind().latest)
  async def test_actual_cloud_local_clock_unavailable_is_not_accepted(self):
     self.patch.stop()
     actual=local_clock_ref()
