@@ -65,7 +65,7 @@ class NativeOwnerPair(unittest.TestCase):
                 link._speech_listener=asr_a;link._speech_peer=asr_b
                 status=access.status(lambda:True)
                 self.assertIsNotNone(status)
-                f=status["first"];self.assertFalse(f["inlineImage"]);self.assertFalse(status["dService"])
+                f=status["first"];self.assertFalse(f["inlineImage"]);self.assertFalse(status["dService"]);self.assertIsNone(status["dReceiver"])
                 receipt_id="1"*24
                 b=dict(v=1,op="reserve",profile_ref="profile",task_id="task",revision=1,
                     utterance_id="u",utterance_revision=0,source_epoch=1,authority_epoch=1,owner_generation=1,

@@ -34,7 +34,7 @@ function checkedScope(value,goal){
      !requestId(value.requestId)||!digest(value.configuration)||!digest(value.goalHash)||!text(goal)||sha(goal)!==value.goalHash||
      !ref(value.sessionId)||typeof value.workspacePath!=='string'||!value.workspacePath.startsWith('/')||
      value.workspacePath.includes('\0')||Buffer.byteLength(value.workspacePath)>4096||
-     value.provider!=='deepseek-official'||value.agentPreset==='kouwen-native-text')throw deny()
+     !['deepseek-official','deepseek-account'].includes(value.provider)||value.agentPreset==='kouwen-native-text')throw deny()
   if(value.relation==='new'){
     // Candidate ID is minted/stored once by original owner before this call;
     // never allocate another ID in the plugin, even on ambiguous failure.

@@ -8,6 +8,7 @@ import {once} from 'node:events'
 import {exact,PROVIDER,MODEL} from './contract.mjs'
 import {createOfficialFirstProvider,FIRST_ENDPOINT} from './first-provider.mjs'
 import {createOfficialDshExecutor,loadOfficialDshServices} from './official-dsh-executor.mjs'
+import {openOfficialDshReceiver,describeOfficialDshReceiver} from './official-dsh-receiver.mjs'
 
 const FIELDS=['kind','nonce','expiresAtMs','requestId','op','payloadHash']
 const OPS=['status','describe-d','first','d']
@@ -108,37 +109,35 @@ export function firstPayload(p,g){
   }catch{return false}
 }
 const DESC=['workspaceId','workspacePath','agentPreset','provider','model','reasoningEffort']
-async function describeD(ctx,selection,signal,first){
+async function describeD(ctx,selection,signal){
   if(!exact(selection,DESC)||![selection.workspaceId,selection.agentPreset,selection.model].every(token)||
-     selection.agentPreset==='kouwen-native-text'||selection.provider!==PROVIDER||
+     selection.agentPreset==='kouwen-native-text'||!['deepseek-official','deepseek-account'].includes(selection.provider)||
      !(selection.reasoningEffort===null||token(selection.reasoningEffort))||
      typeof selection.workspacePath!=='string'||!selection.workspacePath.startsWith('/')||
      Buffer.byteLength(selection.workspacePath)>4096)return null
   try{
-    const s=loadOfficialDshServices(ctx),selected=ctx.get('agentDefaultModel'),auth=ctx.get('deepseekAuth')
-    const receiver=await first?.describe(signal)
+    const s=loadOfficialDshServices(ctx),witness=await openOfficialDshReceiver(ctx,signal)
+    const receiver=witness?.descriptor
     if(!receiver||receiver.provider!==selection.provider||receiver.model!==selection.model||
        receiver.reasoningEffort!==selection.reasoningEffort)return null
     const w=s.workspaces.get(selection.workspaceId)
     const current=()=>{
-      const m=selected.currentSelection()
-      return !signal.aborted&&s.current()&&raw(s.workspaces.get(selection.workspaceId))===raw(w)&&
-        w?.id===selection.workspaceId&&w.path===selection.workspacePath&&
-        m?.provider===selection.provider&&m.model===selection.model&&
-        (m.reasoningEffort??null)===selection.reasoningEffort&&auth.routeKind(PROVIDER)==='api-key'
+      return !signal.aborted&&witness.current()&&s.current()&&raw(s.workspaces.get(selection.workspaceId))===raw(w)&&
+        w?.id===selection.workspaceId&&w.path===selection.workspacePath
     }
     if(!current())return null
     const preset=await s.presets.resolve(selection.agentPreset)
     if(!current()||preset?.id!==selection.agentPreset||preset.broken!==undefined)return null
-    // This verifies registered scope and chosen route metadata, not a grant.
-    return {...selection,configuration:receiver.configuration}
+    // Original individually approved DSH role/receiver. No dependence on
+    // the direct first model, its key or its configuration fingerprint.
+    return {descriptor:{...selection,endpoint:receiver.endpoint,configuration:receiver.configuration},current}
   }catch{return null}
 }
 
-export function createNativeOwnerLane(ctx,fence,{secret,consume,wake}){
+export function createNativeOwnerLane(ctx,fence,{secret,consume,wake,directFirst=false}){
   let first=null,dsh=null,active=null,closed=false
-  const getFirst=()=>{try{return first??=createOfficialFirstProvider(ctx,fence)}catch{return null}}
-  const dCurrent=scope=>!!active&&active.current()&&active.scope!==null&&same(active.scope,scope)
+  const getFirst=()=>{if(directFirst)return null;try{return first??=createOfficialFirstProvider(ctx,fence)}catch{return null}}
+  const dCurrent=scope=>!!active&&active.current()&&active.scope!==null&&active.dshCurrent?.()===true&&same(active.scope,scope)
   const getDsh=()=>{try{return dsh??=createOfficialDshExecutor(ctx,{current:dCurrent,
     consume:scope=>{if(!dCurrent(scope)||active.consumed)return false;active.consumed=true;return true}})}catch{return null}}
   function retire(){
@@ -176,11 +175,12 @@ export function createNativeOwnerLane(ctx,fence,{secret,consume,wake}){
         const description=provider?await provider.describe(signal):null
         let dService=false
         try{dService=loadOfficialDshServices(ctx).current()===true}catch{}
-        await send('status',{first:description,dService})
+        const dReceiver=dService?await describeOfficialDshReceiver(ctx,signal):null
+        await send('status',{first:description,dService,dReceiver})
       }else if(g.op==='describe-d'){
-        await send('d-description',{descriptor:await describeD(ctx,p,signal,getFirst())})
+        await send('d-description',{descriptor:(await describeD(ctx,p,signal))?.descriptor??null})
       }else if(g.op==='first'){
-        if(!firstPayload(p,g))throw deny()
+        if(directFirst||!firstPayload(p,g))throw deny()
         const provider=getFirst(),reservation=provider&&await provider.reserve({configuration:p.configuration,
           signal,current,wantFrame:false,maxTokens:p.maxTokens})
         if(!reservation){await send('error',{status:'not_admitted'});return}
@@ -196,14 +196,14 @@ export function createNativeOwnerLane(ctx,fence,{secret,consume,wake}){
         if(!exact(p,['scope','goal','configuration'])||p.scope?.requestId!==g.requestId||p.scope?.configuration!==p.configuration||
            !hex(p.configuration,64))throw deny()
         const selection=Object.fromEntries(DESC.map(k=>[k,p.scope[k]]))
-        const descriptor=await describeD(ctx,selection,signal,getFirst())
-        if(!current()||descriptor?.configuration!==p.configuration){await send('receipt',{status:'not_admitted',session_ref:null,proof:null});return}
+        const d=await describeD(ctx,selection,signal)
+        if(!current()||d?.current()!==true||d.descriptor.configuration!==p.configuration){await send('receipt',{status:'not_admitted',session_ref:null,proof:null});return}
         const executor=getDsh()
         if(!executor){await send('receipt',{status:'not_admitted',session_ref:null,proof:null});return}
         // Authenticated Host payload is sent only after its durable exact
         // D reservation is consumed. Its data hash and admission proof are
         // bound to this live request; Node consumes that local witness once.
-        entry.scope=p.scope
+        entry.scope=p.scope;entry.dshCurrent=d.current
         attempted=true
         await send('receipt',await executor.dispatch(p.scope,p.goal,signal))
       }

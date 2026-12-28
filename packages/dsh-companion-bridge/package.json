@@ -22,6 +22,7 @@
     "speech-provider.mjs",
     "first-provider.mjs",
     "official-dsh-executor.mjs",
+    "official-dsh-receiver.mjs",
     "native-owner-bridge.mjs",
     "cordis.patch.yml",
     "README.md",

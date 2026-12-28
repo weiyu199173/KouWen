@@ -205,12 +205,18 @@ class OfficialOwnerAccess:
             with closing(self._wire("status",{},secrets.token_hex(12),current,lambda:True,
                             lambda:None,{"status","error"})) as wire:
                 kind,data=next(wire)
-                if kind!="status" or set(data)!={"first","dService"} or type(data["dService"]) is not bool:return None
+                if kind!="status" or set(data)!={"first","dService","dReceiver"} or type(data["dService"]) is not bool:return None
                 f=data["first"]
                 if f is not None and (type(f) is not dict or set(f)!={"provider","model","reasoningEffort","endpoint","configuration","text","inlineImage"}
                     or f["provider"]!="deepseek-official" or f["model"]!="deepseek-flash" or f["reasoningEffort"]!="off"
                     or f["endpoint"]!="https://api.deepseek.com/anthropic/v1/messages"
                     or not _HEX.fullmatch(f["configuration"] or "") or f["text"] is not True or f["inlineImage"] is not False):return None
+                d=data["dReceiver"]
+                if d is not None and (type(d) is not dict or set(d)!={"provider","model","reasoningEffort","endpoint","configuration"}
+                        or d["provider"] not in ("deepseek-official","deepseek-account") or type(d["model"]) is not str
+                        or d["reasoningEffort"] not in (None,"off","low","high","max")
+                        or d["endpoint"]!="https://api.deepseek.com/anthropic/v1/messages"
+                        or not _HEX.fullmatch(d["configuration"] or "")):return None
                 return data
         except Exception:return None
 
@@ -222,8 +228,9 @@ class OfficialOwnerAccess:
                 kind,data=next(wire)
                 if kind!="d-description" or set(data)!={"descriptor"}:return None
                 d=data["descriptor"]
-                if (type(d) is not dict or set(d)!=set(selection)|{"configuration"} or
-                        any(d[k]!=v for k,v in selection.items()) or not _HEX.fullmatch(d["configuration"] or "")):return None
+                if (type(d) is not dict or set(d)!=set(selection)|{"configuration","endpoint"} or
+                        any(d[k]!=v for k,v in selection.items()) or d["endpoint"]!="https://api.deepseek.com/anthropic/v1/messages"
+                        or not _HEX.fullmatch(d["configuration"] or "")):return None
                 return d
         except Exception:return None
 

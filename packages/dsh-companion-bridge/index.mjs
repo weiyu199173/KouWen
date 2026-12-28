@@ -166,7 +166,8 @@ export function apply(ctx,config={}){
   const checkRoute=async()=>fence.intact()&&await route()&&fence.intact()
   let stopGrantWake=null,active=null,stopped=false,unknown=false,spent=false,speechSpent=false,speechHash=null,speechServices=null,speechReady=false
   let listeningReady=false,listeningServices=null,nativeRecipient=null,nativeReadiness=null
-  const nativeOwnerLane=nativeListening?createNativeOwnerLane(ctx,fence,{secret,consume:g=>consume(root,g),wake:()=>poll()}):null
+  const nativeOwnerLane=nativeListening?createNativeOwnerLane(ctx,fence,{secret,consume:g=>consume(root,g),wake:()=>poll(),
+    directFirst:process.env.DSH_KOUWEN_DIRECT_FIRST==='1'}):null
   const listeningLane=(listeningPreview||nativeListening)?createListeningSpeechLane({
     consume:g=>consume(root,g),wake:()=>poll(),
     run:async(g,path,controller)=>{
@@ -202,7 +203,12 @@ export function apply(ctx,config={}){
   if(voicePreview)ctx.on('loader/partial-dispose',entry=>{
     if(speechServices&&(entry===speechServices.providerEntry||!speechServices.providerCurrent()))revoke()
   },{global:true})
-  if(nativeOwnerLane)ctx.on('loader/partial-dispose',()=>nativeOwnerLane.revoke(),{global:true})
+  if(nativeOwnerLane){
+    ctx.on('loader/partial-dispose',()=>nativeOwnerLane.revoke(),{global:true})
+    // Account sign-out is an actual provider lifecycle event. Retire the
+    // exact pending local witness, not another professional Session.
+    ctx.on('deepseek-account/signed-out',()=>nativeOwnerLane.revoke(),{global:true})
+  }
   if(listeningPreview||nativeListening)ctx.on('loader/partial-dispose',entry=>{
     if(listeningServices&&(entry===listeningServices.providerEntry||!listeningServices.providerCurrent()))retireListening()
   },{global:true})
