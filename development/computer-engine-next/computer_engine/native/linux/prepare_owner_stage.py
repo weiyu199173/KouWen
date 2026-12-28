@@ -46,5 +46,7 @@ def prepare(dest):
  prepare_release_receipt(stage)
  from computer_engine.native.linux.patch_release_wire import prepare_release_wire
  prepare_release_wire(stage)
+ from computer_engine.native.linux.patch_owner_pixels import prepare_owner_pixels
+ prepare_owner_pixels(stage)
  return stage/'clients/Cargo.toml'
 if __name__=='__main__':print(prepare(sys.argv[1]))

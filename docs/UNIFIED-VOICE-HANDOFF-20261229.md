@@ -556,3 +556,10 @@ Freefall pinned 9c899c04 和原 Linux prepare_owner_stage 实际 materialize：
 - 原 HostFirstIngress._turns 原预约容器按 FIFO 保存至多8个已消费、不可改绑的实际 final；一个原始首模型 lane 串行处理，排队者不能提前 reserve 或发模型。原期限/Scope/task/predecessor 仍复核，旧归属改变即明确 queue_retired（未发），不暗自换任务、重试或部署新Brain。已接受终稿不因仅关麦而丢；Stop 单独撤待发记录。待理解/排队气泡在 admission 时按实际时间排序，显示失败不把实际入队回执变为失败。
 - 原麦克风界面仅在实际 capture 当前且已知 stream issue 时呈现未接纳、ASR backlog、未确认片段/转写提示，仍聆听，不重开麦、重复审核或投影原内部数据；恢复正常或退出后清除。跨新任务候选的同次模型多 target 预绑定和真正多个 D Session manager 仍未完成。
 - 云端 prepared 实际 Host/SQLite/synthetic peer、原 native input/ASR/mic 综合37/37（含两个已接纳 A 随同原持续 D、原 D task/Session 不变，用户暂停麦后已接纳 FIFO 继续；旧 task 变化/Stop 不提前发模型）。气泡 JS35/35；纯软件，不代表真实连续人声/外部服务负载下性能通过。
+
+### 第三十窄片：原 Linux 同源轻量帧与可选局部真实细节
+
+- 原 LinuxOwner 使用每原 capture backend 固定 light cap1280 / 原 JPEG70，旧 CLI/global 默认1920 保留；原 integer box scaler 使 1920×1080 屏实际 960×540（四分之一像素），不声称四倍网络/时间收益，OS原屏读取仍有成本。仅一次原 RGB→原隐私 mask→主流编码，不多重编码或改变活跃租约映射。
+- 可信 local detail 仅在当前 latest full frame 上 arm 一个 ROI，下次原正常抓取从已经过原隐私遮罩的真实 RGB crop（不放大低清 JPEG），cap1920 / Q85 / 面积及字节硬上限；主帧尺寸/seq unchanged，不把 ROI 当全屏点击坐标或偷偷给模型多传图。默认零额外 ROI/编码；实际 Stop、异常、scope变化或 stale frame 退休并禁止再次取用；root 增 capture 后 take 前的 scope/privacy 双核。
+- DeepSeek 官方公开 [图像接口](https://api-docs.deepseek.com/zh-cn/guides/vision/) 与 [Anthropic Messages 兼容协议](https://api-docs.deepseek.com/guides/anthropic_api/) 确认 Flash 可以在同次模型请求中直接 base64 JPEG；目前公开锁版 SDK rc.4 Files-first 是障碍，不把 API 文档当作原实际配置已验证。局部 detail 尚无获准实际模型消费者，待合法 inline provider/Host 绑定；Wayland Portal 原密码管理器枚举限制仍存在。
+- 实际 prepared Rust core native same-source detail 4/4（含新增 capture→take 过渡 scope 变化），freefall-linux 默认 feature lib119/119（新增真实 mask/crop/JPEG像素测试和原 owner burst）。非真实设备性能、非外部服务，仍需实测。
