@@ -490,3 +490,9 @@ Freefall pinned 9c899c04 和原 Linux prepare_owner_stage 实际 materialize：
 - 原官方 LlmRuntime/DeepSeekAdapter 软件 SSE 夹具在内存受控传输下验证成功、截断、已发撤回三种路径，阻断额外 POST、Files、工具/Session、换接收方、过期权限。原 companion Node 回归 20/20，rc.4 夹具 PASS。未调用真实外部模型或读取真实凭据，未将 NativeFirstInputBinding 标为 ready。
 
 - 后续补丁：已匹配原 nonce/header/终稿哈希却在本地 attempt 准备失败时立即返回不含正文的 `not_admitted`，避免用户无谓等完整模型超时；篡改请求仍静默拒绝。关闭官方文本 carrier 时，只有真实迭代器 teardown 或未启动预约清理完毕才允许同一服务重新绑定，避免重复 carrier 或无法恢复。实际 prepared Python 回归 113/113；rc.4 SSE fixture（含重新绑定）再次通过。
+
+### 第十九窄片：原 Host 首决策入口到原 C scheduler 的组合软件回归
+
+- 新 `HostFirstIngress` 通过当前 `CompanionHost._accept_listening_fixture` 已消费的真实 ListeningFinal 契约进入原 Host lock 的精确预约；单调序号、代次、nonce、正文摘要、原 scope、task/revision、deadline 与最小上下文。原 NativePipeOwner typed lane 送首请求；A 正文原 Host 投影，独立三槽暂存不遮挡现有任务/Stop；C 仅报告原 scheduler 已收或 deferred；D 通过原 Session adapter seam 一次派发，不使用固定 D preview。
+- 云端 writable 隔离 prepared tree 实际组合 10/10（8 原 Host gate + NativePipeOwner 用脚本回执夹具；另两条走实际 prepared ComputerSession、原严格模型 provider 的内存 SSE、IPC、C 原 scheduler/Brain 与合成输入）。A 一次模型、零 Brain/零输入；C 一次模型首决策、同原调度器的合成输入一次，无额外首步 planner。没有真实云模型、麦克风、屏幕、DSH Session 或 OS 输入。
+- 官方可配置的 provider/Session adapter 与现有 Host task registry、原 launcher 和原生 frame/release proof 的真实绑定仍未齐全；现有安装默认启动仍不能宣称统一 A/C/D 上线。继续按原生产路径接线，不建立第二套运行时。
