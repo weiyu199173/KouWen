@@ -51,15 +51,17 @@ def _direct_review(value):
         and actual["endpoint"]==r.endpoint and actual["configuration"]==r.configuration
         and type(actual["owner_generation"]) is int and 0<actual["owner_generation"]<2**63
         and type(value["scope_revision"]) is int and 0<value["scope_revision"]<2**63
-        and value["screen"]=="selected-display" and value["input"] in ("none","selected-display"))
+        and (value["screen"]=="none" and value["input"]=="none"
+             or value["screen"]=="selected-display" and value["input"] in ("none","selected-display")))
 def _direct_evidence(value,review,display):
     return (type(value) is dict and set(value)=={"review","session","display","source"}
         and _direct_review(value["review"]) and value["review"]==review
         and type(value["session"]) is str and 0<len(value["session"])<=128
         and not any(ord(c)<32 or ord(c)==127 for c in value["session"])
-        and type(value["display"]) is int and 0<value["display"]<2**32
-        and (value["source"]=="x11" and display==value["display"]
-             or value["source"]=="wayland" and display is None))
+        and (review["screen"]=="none" and value["display"] is None and display is None and value["source"]=="none"
+             or review["screen"]=="selected-display" and type(value["display"]) is int and 0<value["display"]<2**32
+                and (value["source"]=="x11" and display==value["display"]
+                     or value["source"]=="wayland" and display is None)))
 def open_control(*,brain_url,mode,drive_selected=False,display=None,private=None,direct_review=None):
     if not isinstance(brain_url,str) or not brain_url:raise ValueError('existing owner brain required')
     if mode not in _MODES:raise ValueError('unknown mode')
@@ -70,7 +72,9 @@ def open_control(*,brain_url,mode,drive_selected=False,display=None,private=None
     selection={'brain_url':brain_url,'mode':mode,'display':display,'private':private,'drive_selected':drive_selected}
     if direct_review is not None:
         if (not _direct_review(direct_review) or private is not None
-                or mode!=("drive" if direct_review["input"]=="selected-display" else "guide")):
+                or mode!=("dry-run" if direct_review["screen"]=="none" else
+                          "drive" if direct_review["input"]=="selected-display" else "guide")
+                or direct_review["screen"]=="none" and (display is not None or drive_selected)):
             raise ValueError("actual reviewed direct receiver/range required")
         selection["direct_review"]=json.loads(json.dumps(direct_review,allow_nan=False))
     return {'kind':'open','selection':selection}

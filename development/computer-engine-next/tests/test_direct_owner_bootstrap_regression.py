@@ -45,8 +45,10 @@ class DirectBootstrap(unittest.IsolatedAsyncioTestCase):
         self.client=httpx.AsyncClient(transport=httpx.MockTransport(http))
         self.addAsyncCleanup(self.client.aclose)
         self.enterContext(patch.object(_http,"client",return_value=self.client))
-        await self.s.create({"modes":["dry-run","guide"],"mode":"guide","platform":"linux",
-            "capture":"screen","capabilities":[],"displays":[{"id":1}]})
+        await self.s.create({"modes":["dry-run"],"mode":"dry-run","platform":"linux","input_backend":"dry-run",
+            "capabilities":["kouwen.no-screen.v1"],"displays":[]})
+        self.assertTrue(self.s._direct_no_screen)
+        self.assertEqual(self.s.capture_mode,"app");self.assertEqual(self.s.displays,{})
         self.assertIsNotNone(self.s._direct_owner_runtime)
         self.assertEqual(self.config.key_envs["deepseek"],[KEY_SLOT])
         self.assertIsNone(self.s._first_provider_relay)
@@ -83,6 +85,11 @@ class DirectBootstrap(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(self.s._direct_owner_runtime.pending)
         self.assertEqual(len(self.posts),1)
         self.assertEqual(self.posts[0]["thinking"],{"type":"disabled"})
+        self.assertFalse(any(isinstance(m["content"],list) and any(x.get("type")=="image_url" for x in m["content"]) for m in self.posts[0]["messages"]))
+    async def test_no_screen_owner_refuses_any_frame_or_audio_bytes_and_metadata(self):
+        with self.assertRaises(ValueError):await self.s.receive(b"synthetic-unapproved-media")
+        with self.assertRaises(ValueError):await self.s.receive(json.dumps({"type":"media.frame.meta","data":{}}))
+        self.assertEqual(self.posts,[])
     async def test_visual_not_available_never_sends_text_only(self):
         b,h=self.header(1,{("A",None)},scope="selected-display")
         await self.send(h)
@@ -401,8 +408,16 @@ class ActualDirectC(DirectBootstrap):
         await self.s.receive(meta)
         self.assertFalse(self.commands)
 
+    async def test_actual_selected_screen_owner_cannot_be_downgraded_to_no_screen(self):
+        self.assertFalse(self.s._direct_no_screen)
+        b,h=self.header(1,{("A",None)})
+        await self.send(h)
+        self.assertEqual((await self.event("unavailable"))["op"],"unavailable")
+        self.assertEqual(self.posts,[])
+
     # Base text tests use a distinct text-only fixture; do not inherit them
     # into this explicitly visual fixture.
+    test_no_screen_owner_refuses_any_frame_or_audio_bytes_and_metadata=None
     test_real_direct_A_no_brain_no_legacy_model_path=None
     test_visual_not_available_never_sends_text_only=None
     test_unreviewed_or_stale_grant_never_sends=None

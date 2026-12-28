@@ -24,7 +24,9 @@ def main():
     p.add_argument("--native-official-workspace-path",required=True)
     p.add_argument("--native-official-agent-preset",required=True)
     p.add_argument("--native-display",type=int)
-    p.add_argument("--native-view-only",action="store_true")
+    scope=p.add_mutually_exclusive_group()
+    scope.add_argument("--native-view-only",action="store_true")
+    scope.add_argument("--native-no-screen",action="store_true")
     p.add_argument("--native-first-max-tokens",type=int,default=600)
     args,rest=p.parse_known_args()
     if "--confirmed-native-continuous-preview" not in rest:
@@ -33,7 +35,8 @@ def main():
         config=InstalledDirectSelection(args.native_brain_python,args.native_brain_python_sha256,
             args.native_owner_executable,args.native_owner_executable_sha256,args.native_engine_home,
             args.native_brain_port,args.native_official_workspace_id,args.native_official_workspace_path,
-            args.native_official_agent_preset,input="none" if args.native_view_only else "selected-display",
+            args.native_official_agent_preset,screen="none" if args.native_no_screen else "selected-display",
+            input="none" if args.native_view_only or args.native_no_screen else "selected-display",
             display=args.native_display,tokens=args.native_first_max_tokens)
     except (OSError,ValueError):
         print("实际已安装原生首脑配置未通过校验；未启动或采集。",file=sys.stderr)

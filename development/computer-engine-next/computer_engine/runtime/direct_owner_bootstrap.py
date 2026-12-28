@@ -143,7 +143,11 @@ class DirectOwnerBootstrap:
                 or h["owner_generation"]!=self.selection.generation or h["clock_ref"]!=self.selection.clock_ref
                 or self.scope_epoch!=h["authority_epoch"] or self.scope_key!=self.key(h,g)):
             return False
-        if g["screen"]=="none":return not h["want_frame"]
+        if g["screen"]=="none":
+            return (self.owner._direct_no_screen is True and not h["want_frame"]
+                    and self.owner.mode=="dry-run" and self.owner.capture_mode=="app" and not self.owner.target_app
+                    and g["input"]=="none" and not any(row[0]=="C" for row in g["allowed"]))
+        if self.owner._direct_no_screen:return False
         f=native_factory(self.owner)
         observed=f.scope_observation(MAX_FRAME_AGE_NS,allow_pending=True) if f is not None else None
         actual=observed[1] if observed is not None else None
@@ -159,6 +163,11 @@ class DirectOwnerBootstrap:
         if (self.pending is not None or not self.live() or not valid_header(header)
                 or not valid_direct_grant(header.get("direct_grant"))):return None
         g=header["direct_grant"]
+        # Native session's actual no-device capability is fixed at the
+        # original authenticated startup. Never downgrade a selected screen
+        # or use a no-screen parent request on a real capture owner.
+        if ((g["screen"]=="none")!=self.owner._direct_no_screen
+                or self.owner._direct_no_screen and (header["want_frame"] or g["input"]!="none" or any(r[0]=="C" for r in g["allowed"]))):return None
         if (g["configuration"]!=self.receiver.configuration or header["owner_generation"]!=self.selection.generation
                 or header["clock_ref"]!=self.selection.clock_ref):return None
         epoch=header["authority_epoch"];key=self.key(header,g)

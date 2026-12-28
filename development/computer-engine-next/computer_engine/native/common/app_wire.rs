@@ -35,17 +35,19 @@ pub enum CancelScope{Speech,Playback,Task}
 pub struct DirectReview{pub receiver:DirectRecipient,pub scope_revision:u64,pub screen:String,pub input:String}
 impl DirectReview{
  pub fn valid(&self)->bool{self.receiver.valid()&&self.scope_revision>0&&self.scope_revision<(1u64<<63)
-   &&self.screen=="selected-display"&&matches!(self.input.as_str(),"none"|"selected-display")}
+   &&(self.screen=="none"&&self.input=="none"||self.screen=="selected-display"&&matches!(self.input.as_str(),"none"|"selected-display"))}
  pub fn matches_mode(&self,mode:Mode,private:Option<&str>)->bool{
-  self.valid()&&private.is_none()&&match self.input.as_str(){"none"=>mode==Mode::Guide,"selected-display"=>mode==Mode::Drive,_=>false}
+  self.valid()&&private.is_none()&&match (self.screen.as_str(),self.input.as_str()){("none","none")=>mode==Mode::DryRun,("selected-display","none")=>mode==Mode::Guide,("selected-display","selected-display")=>mode==Mode::Drive,_=>false}
  }
 }
 /// Actual selected native target and actual authenticated child disclosure.
 #[derive(Debug,Clone,PartialEq,Eq,Serialize,Deserialize)]#[serde(deny_unknown_fields)]
-pub struct DirectConsentEvidence{pub review:DirectReview,pub session:String,pub display:u32,pub source:String}
+pub struct DirectConsentEvidence{pub review:DirectReview,pub session:String,pub display:Option<u32>,pub source:String}
 impl DirectConsentEvidence{
  pub fn valid(&self)->bool{self.review.valid()&&!self.session.is_empty()&&self.session.len()<=128
-  &&!self.session.chars().any(char::is_control)&&self.display>0&&matches!(self.source.as_str(),"x11"|"wayland")}
+  &&!self.session.chars().any(char::is_control)&&match self.review.screen.as_str(){
+  "none"=>self.display.is_none()&&self.source=="none",
+  "selected-display"=>self.display.is_some_and(|d|d>0)&&matches!(self.source.as_str(),"x11"|"wayland"),_=>false}}
 }
 #[derive(Debug,Serialize)]#[serde(tag="type",rename_all="snake_case")]
 pub enum UiEvent{ConsentRequest{id:u64,question:String},DirectConsentRequest{id:u64,evidence:DirectConsentEvidence},ConfirmationRequest{id:String,summary:String,countdown_s:f64},Ready{session:String},Frame{sent:bool,#[serde(skip_serializing_if="Option::is_none")]frame_seq:Option<u32>},GuideTarget{x:f64,y:f64,frame_seq:u32,label:Option<String>},Notice{message:String},Task{data:Value},Say{text:String},Label{label:String},Result{data:Value},FirstDecision{data:FirstReply},FirstProvider{data:FirstProviderFromBrain},Error{message:String},Stopped}

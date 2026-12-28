@@ -28,7 +28,8 @@ class Writer:
         m=json.loads(raw);self.sent.append(m)
         if m["kind"]=="open":
             self.evidence=dict(review=m["selection"]["direct_review"],session="synthetic-original",
-                display=1,source="wayland")
+                display=None if m["selection"]["direct_review"]["screen"]=="none" else 1,
+                source="none" if m["selection"]["direct_review"]["screen"]=="none" else "wayland")
             self.push(dict(type="direct_consent_request",id=1,evidence=self.evidence))
         elif m["kind"]=="direct_consent":
             assert m["evidence"]==self.evidence and m["accepted"] is True
@@ -49,6 +50,7 @@ class Process:
     async def wait_exit(self):return 0 if self.stopped else None
 
 class InstalledLaunch(unittest.TestCase):
+    screen="selected-display";input="selected-display"
     def eventually(self,check,timeout=3.):
         end=time.monotonic()+timeout
         while time.monotonic()<end:
@@ -61,7 +63,7 @@ class InstalledLaunch(unittest.TestCase):
         p=t/"verified-python";p.write_bytes(b"synthetic installed interpreter");n=t/"verified-owner";n.write_bytes(b"synthetic installed owner")
         engine=t/"engine";engine.mkdir(mode=0o700)
         self.config=InstalledDirectSelection(p,hashlib.sha256(p.read_bytes()).hexdigest(),n,hashlib.sha256(n.read_bytes()).hexdigest(),
-            engine,8765,"workspace-actual","/synthetic/workspace","agent-default")
+            engine,8765,"workspace-actual","/synthetic/workspace","agent-default",screen=self.screen,input=self.input)
         self.enterContext(patch.dict(os.environ,{KEY_SLOT:"synthetic-no-real-key"}))
         self.enterContext(patch("desktop.assistant.direct_native_launcher.local_clock_ref",return_value=CLOCK))
         self.enterContext(patch("computer_engine.runtime.direct_owner_bootstrap.local_clock_ref",return_value=CLOCK))
@@ -104,9 +106,20 @@ class InstalledLaunch(unittest.TestCase):
         self.assertTrue(self.consent.enable(self.binding.owner))
         self.assertEqual(len(self.launches),2);self.assertEqual(len(self.reviews),2)
         self.assertIsNot(self.h._native_first_application,app)
+    def test_stale_d_metadata_does_not_revoke_reviewed_a_c_scope(self):
+        before=self.factory.selected()
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        with self.factory.lock:self.factory._meta_at=0.
+        self.assertIsNone(self.factory.describe_d())
+        self.assertEqual(self.factory.selected(),before)
+        self.assertTrue(self.factory.ready(before))
+        self.assertFalse(self.launches[0].stopped)
     def test_denied_review_never_launches(self):
         with patch("desktop.assistant.persistent_interaction_consent.present_native_interaction_scope",return_value=False):
             self.assertFalse(self.consent.enable(self.binding.owner))
         self.assertEqual(self.launches,[])
+
+class ExplicitNoScreen(InstalledLaunch):
+    screen="none";input="none"
 
 if __name__=="__main__":unittest.main()

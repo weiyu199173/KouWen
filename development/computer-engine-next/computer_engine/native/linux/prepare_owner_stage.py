@@ -58,5 +58,7 @@ def prepare(dest):
  prepare_direct_review(stage)
  from computer_engine.native.linux.patch_native_command_clock import prepare_native_command_clock
  prepare_native_command_clock(stage)
+ from computer_engine.native.linux.patch_no_screen_owner import prepare_no_screen_owner
+ prepare_no_screen_owner(stage)
  return stage/'clients/Cargo.toml'
 if __name__=='__main__':print(prepare(sys.argv[1]))

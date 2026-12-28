@@ -673,3 +673,9 @@ keyless rc.4 text relay 已验证的工程价值保留但不再作为默认首�
 - 原单一 JPEG 流正常先 JPEG 后 meta 的极短窗口，仅允许同 epoch 已完整验证且仍保留的 frame witness 保持已提交的 SSE；不签发新租约或新帧身份，不增长 frame age。新模型图、C claim 和最终 post 仍要求严格完整最新帧；Stop/hold、变范围、序列异常、过期立即退休。
 - 支持经当前原真实 Linux owner 发回的 `kouwen.command-clock.v1`：native 命令实际返回之后采 monotonic 上界，严格 readback 仅接受同 clock 的真实 frame capture lower bound 不早于该 ACK。缺 stamp/clock mismatch 时不伪造证据，不重放旧动作；旧客户端兼容原相对时域。Portal PTS 未证不启 strict C。
 - 原 Prepared Python visual/strict clock/joint software 33/33，进一步原 Host/C联合时钟和异步取消回归18/18，Rust 原 command clock 3/3、Linux126/126；原 C连续整批 prepared167/167、Rust protocol6/6、renderer7/7。仅合成 HTTP/设备与原实际 code，真实服务/设备/性能待验。
+
+### 显式无屏授权与独立 D 可用性（软件）
+
+- 仅用户明确选择 `--native-no-screen` 时启用同一原 authenticated Client 的真正 NoScreen backend：无 Capture/Input/AX、空真实显示器清单、不创建截图或模拟帧，原严格首请求只可 A/D。普通已选屏路径即使 OS/帧缺失也不自动降级。原 typed Gate 验证 child 的实际 no-screen capability 与空目标。
+- 已取得真实 D 接收方元数据的持久范围不因临时 DSH busy/metadata expired 擅自打断 A/C；D 新提交仍必须 fresh exact descriptor、原官方 Session 与真实接收方检查。若真实签名接收方变化，旧范围立即失效/需要重审。D/Stop 只抢占原 carrier 的确定只读 metadata/观察，不能抢占另一个 D/首请求。
+- 原 preview/consent/gate/首决策 Python 29/29，read-only priority 3/3（含24 subcases），原 Rust Linux127/127（包含实际 MemTransport 无屏代码软件 fixture）。仍未开启真实麦克风、外网 API、屏幕或操作设备。

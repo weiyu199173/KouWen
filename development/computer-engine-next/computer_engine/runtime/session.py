@@ -17,6 +17,7 @@ class ComputerSession(TargetedStopMixin,Session):
         self._first_provider_relay=None
         self._direct_owner_runtime=None
         self._direct_selection=None
+        self._direct_no_screen=False
         self.voice_input=VoiceRuntime(self,clean_transcript=clean_transcript,is_stop=is_stop,cut_off_open=cut_off_open)
     async def create(self,data):
         from .direct_owner_bootstrap import selection_from_environment,configure_direct_owner,DirectOwnerBootstrap
@@ -26,6 +27,17 @@ class ComputerSession(TargetedStopMixin,Session):
                 raise ValueError("verified original owner required for direct first")
             configure_direct_owner(self.cfg,selection)
             self._direct_selection=selection
+            caps=data.get("capabilities")
+            if isinstance(caps,list) and "kouwen.no-screen.v1" in caps:
+                # Same authenticated native Client, actual no-device
+                # backend. No image or simulated display. The original
+                # capture="app" without a target is its no-capture mode.
+                if (caps!=["kouwen.no-screen.v1"] or data.get("displays")!=[]
+                        or data.get("modes")!=["dry-run"] or data.get("mode")!="dry-run"
+                        or data.get("input_backend")!="dry-run" or data.get("target_app") is not None
+                        or data.get("drive_consent") is not None or data.get("capture") not in (None,"app")):
+                    raise ValueError("actual native no-screen owner scope required")
+                self._direct_no_screen=True;data=dict(data,capture="app")
         await super().create(data)
         if selection is not None:
             runtime=DirectOwnerBootstrap(self,selection)
@@ -48,6 +60,7 @@ class ComputerSession(TargetedStopMixin,Session):
             data["kouwen_direct_receiver"]={"provider":r.provider,"provider_name":r.provider_name,
                 "endpoint":r.endpoint,"configuration":r.configuration,
                 "owner_generation":self._direct_selection.generation}
+            data["kouwen_direct_no_screen"]=self._direct_no_screen
         return await super().emit(kind,**data)
 
     def start_warming(self):
@@ -128,6 +141,7 @@ class ComputerSession(TargetedStopMixin,Session):
             await cleanup
     async def receive(self,msg):
         if isinstance(msg,bytes):
+            if self._direct_no_screen:raise ValueError("no-screen direct owner cannot receive frame or audio bytes")
             if self._direct_selection is not None:
                 from freefall.server.session import HEADER
                 if len(msg)<HEADER.size or HEADER.unpack_from(msg)[0]!=1:
@@ -135,6 +149,8 @@ class ComputerSession(TargetedStopMixin,Session):
             return await super().receive(msg)
         event=json.loads(msg);kind=event['type']
         if self._direct_selection is not None:
+            if self._direct_no_screen and kind=="media.frame.meta":
+                raise ValueError("no-screen direct owner cannot receive screen metadata")
             if kind in ("input.audio.end","input.text.append","live.start","task.activate","routines.set",
                         "kouwen.speech.start","kouwen.speech.end","kouwen.speech.transcript"):
                 raise ValueError("legacy execution/voice input disabled in direct owner mode")

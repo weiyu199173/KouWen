@@ -46,7 +46,8 @@ class InstalledDirectSelection:
                 or not all(type(x) is str and x and len(x.encode())<=512 for x in (self.workspace_id,self.agent_preset))
                 or not isinstance(self.workspace_path,str) or not self.workspace_path.startswith("/")
                 or len(self.workspace_path.encode())>4096
-                or self.screen!="selected-display" or self.input not in ("none","selected-display")
+                or self.screen not in ("none","selected-display") or self.input not in ("none","selected-display")
+                or self.screen=="none" and (self.input!="none" or self.display is not None)
                 or self.display is not None and (type(self.display) is not int or not 0<self.display<2**32)):
             raise ValueError("explicit installed direct selection required")
         _check_python(self.python,self.python_sha256)
@@ -105,8 +106,14 @@ class DirectNativeLauncher:
         stat=self.access.status(self._base_current)
         if type(stat) is not dict:return None # unavailable is not changed
         r=stat.get("dReceiver")
-        if stat.get("first") is not None or stat.get("dService") is not True or type(r) is not dict:
+        if stat.get("first") is not None:
             with self.lock:self._meta=None
+            return None
+        if stat.get("dService") is not True or type(r) is not dict:
+            # A temporarily unready D service cannot authorize a new D post.
+            # It also is not evidence the previously reviewed recipient
+            # changed; do not break unrelated A/C or require repeated review.
+            with self.lock:self._meta_at=0.
             return None
         # Actual signed receiver change retires the old scope immediately;
         # a busy/failed metadata read alone is not evidence of a new scope.
@@ -129,14 +136,16 @@ class DirectNativeLauncher:
                     with self.lock:self._meta=m;self._meta_at=time.monotonic()
             except asyncio.CancelledError:raise
             except Exception:pass # absence/expiry is not a grant
-            await asyncio.sleep(15. if self.describe_d() is not None else 2.)
+            await asyncio.sleep(15. if self._meta is not None else 2.)
     def describe_d(self):
         with self.lock:
             return self._meta if self._base_current() and time.monotonic()-self._meta_at<self.METADATA_TTL else None
     def selected(self):
-        if not self._base_current() or not os.environ.get(KEY_SLOT) or not local_clock_ref():return None
+        if not self._base_current() or KEY_SLOT not in os.environ or not local_clock_ref():return None
         asr=OfficialListeningAsrAccess.native_recipient(self.gateway)
-        selected=self.describe_d()
+        # Scope preserves the last *actual positively verified* recipient;
+        # describe_d() separately expires authorization for D submissions.
+        with self.lock:selected=self._meta
         if asr is None or selected is None:return None
         r=DirectFirstReceiver()
         return InteractionScope(asr,InteractionReceiver(r.provider,r.endpoint,r.configuration),self.config.screen,
@@ -237,7 +246,7 @@ class DirectNativeLauncher:
                 g=await OwnerGeneration.launch(python=self.config.python,python_sha256=self.config.python_sha256,
                     native=self.config.native,native_sha256=self.config.native_sha256,runtime_home=self.config.runtime_home,
                     desktop_env=os.environ,provider=NAME,decider="local",provider_env={KEY_SLOT:key},
-                    port=self.config.port,mode="drive" if a.scope.input=="selected-display" else "guide",
+                    port=self.config.port,mode="dry-run" if a.scope.screen=="none" else ("drive" if a.scope.input=="selected-display" else "guide"),
                     drive_selected=a.scope.input=="selected-display",display=self.config.display,
                     direct_selection=selected,direct_review=review,direct_activation_current=a.starting_current)
             finally:del key

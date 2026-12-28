@@ -13,6 +13,47 @@ sha=lambda s:hashlib.sha256(s.encode()).hexdigest()
 _NODE=Path(__file__).with_name("native_owner_pair_fixture.mjs")
 
 class NativeOwnerMetadata(unittest.TestCase):
+    def test_d_and_stop_preempt_only_exact_read_only_owner_operations(self):
+        from types import SimpleNamespace
+        from threading import Event,Lock,Thread
+        from desktop.assistant.official_owner_access import OfficialOwnerAccess
+        # No peer or filesystem access: exercise the actual lane admission
+        # and retire checks, then fail the intentionally withdrawn new grant.
+        for incoming in ("d","d-stop","first","status"):
+            for existing in ("status","describe-d","d-status","first","d","d-stop"):
+                with self.subTest(incoming=incoming,existing=existing):
+                    access=object.__new__(OfficialOwnerAccess)
+                    link=SimpleNamespace(root=Path("/potentially-unused-fixture"),_cancel=Event(),
+                        _lock=Lock(),_listener=None,_peer=None)
+                    access.link=link;access._lane=Lock();access._state_lock=Lock()
+                    stopped=Event()
+                    access._state=dict(request="1"*24,op=existing,stop=stopped,listener=None,peer=None)
+                    access._lane.acquire()
+                    allowed=incoming in ("d","d-stop") and existing in ("status","describe-d","d-status")
+                    released=Event()
+                    def old_owner():
+                        if stopped.wait(.6):
+                            with access._state_lock:access._state=None
+                            released.set();access._lane.release()
+                    worker=Thread(target=old_owner) if allowed else None
+                    if worker:worker.start()
+                    try:
+                        wire=access._wire(incoming,{},"2"*24,lambda:False,lambda:self.fail("denied"),
+                                         lambda:self.fail("denied"),{"receipt"})
+                        with patch("desktop.assistant.official_owner_access._kept_dir",return_value=False):
+                            with self.assertRaisesRegex(RuntimeError,
+                                    "Native owner unavailable" if allowed else "Native owner busy"):
+                                next(wire)
+                        self.assertEqual(stopped.is_set(),allowed)
+                        if allowed:self.assertTrue(released.is_set())
+                        else:
+                            self.assertEqual(access._state["request"],"1"*24)
+                            self.assertEqual(access._state["op"],existing)
+                    finally:
+                        if worker:worker.join(.7)
+                        if access._lane.locked():access._lane.release()
+
+
     def test_exact_hash_nonce_sequence_and_reply_mac(self):
         from desktop.assistant.official_owner_access import owner_grant,owner_payload,checked_reply,_digest
         from desktop.assistant.official_desktop_link import _mac

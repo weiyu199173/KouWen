@@ -85,3 +85,20 @@ class Test(unittest.IsolatedAsyncioTestCase):
   o,r,w,seen,e=await self.make_direct();self.event(r,'direct_consent_request',id=1,evidence=e);await o.poll()
   await o.begin_stop();self.assertFalse(await o.direct_consent_reply(1,e,True,current=lambda:True))
   self.event(r,'ready',session=e["session"]);self.assertIsNone(await o.poll());self.assertFalse(o.ready)
+
+
+ async def test_explicit_no_screen_native_receipt_not_numeric_or_visual_fallback(self):
+  from computer_engine.runtime.direct_first_provider import DirectFirstReceiver
+  a=DirectFirstReceiver()
+  v={"receiver":{"provider":a.provider,"provider_name":a.provider_name,"endpoint":a.endpoint,
+     "configuration":a.configuration,"owner_generation":4},"scope_revision":3,"screen":"none","input":"none"}
+  r=asyncio.StreamReader(limit=MAX_CONTROL+1);w=Writer();o=NativePipeOwner(r,w)
+  with self.assertRaises(ValueError):await o.start(brain_url='ws://127.0.0.1:8765/v1/session',mode='dry-run',display=2,direct_review=v)
+  with self.assertRaises(ValueError):await o.start(brain_url='ws://127.0.0.1:8765/v1/session',mode='guide',direct_review=v)
+  await o.start(brain_url='ws://127.0.0.1:8765/v1/session',mode='dry-run',direct_review=v)
+  e={"review":v,"session":"s-none","display":None,"source":"none"}
+  self.event(r,'direct_consent_request',id=1,evidence=e);await o.poll()
+  self.assertFalse(await o.direct_consent_reply(1,{**e,"display":1,"source":"x11"},True,current=lambda:True))
+  self.assertTrue(await o.direct_consent_reply(1,e,True,current=lambda:True))
+  self.event(r,'ready',session="s-none");await o.poll()
+  self.assertEqual(o.direct_evidence,e)
