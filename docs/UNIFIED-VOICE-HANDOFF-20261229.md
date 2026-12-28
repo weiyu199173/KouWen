@@ -133,3 +133,26 @@ python3 -B -m unittest -q desktop.qa.test_native_official_voice_pair.OfficialFin
 连续语段、静音后的新代次、无声 0 ASR、在途/撤权拒绝、超载、未知硬件释放及
 task Stop 不影响独立收音、静音不撤回已接受任务。完整生产链路尚未开通。
 回退独立提交即可，保留前三个窄片。
+
+## 第五窄片：统一首决策的严格完整 SSE（第三批准备）
+
+复用固定 Freefall `9c899c04a16f013cac4e5ec325580dcf4c4253e4` 的现有
+`OpenAICompatibleProvider.stream` 与原 HTTP SSE parser。公开
+`prepare_engine` → `upstream_refinements` 接入新补丁，只在调用者显式使用
+`full_completion=True` 时生效，原 legacy C action fast-stream 行为不变。
+不启新的模型、endpoint、Session 或 Brain。首决策候选将使用此契约，真实 Host
+统一 A/C/D 的调用仍待接。
+
+对于需完成完整决策才允许实际效果的 C/D，严格核唯一 index 0、明确 stop、
+[DONE]、HTTP body 正常结束、拒绝第二 choice/工具/拒答/错误结构/终止后数据，
+验证成功才置 `StreamTiming.full_completion_verified`。异常真实关闭原 SSE
+流，不重试。A 可按有效 A 标注投影正文，但完整终态仍须校验。此项不改变原
+动作执行与权限，不能仅依据 parser 成功宣称实际 provider 或 C 已接通。
+
+公开复测：从 clean pinned Freefall 指定提交生成隔离树，
+按 HOST-CALLS.md 的 prepare_engine 方法运行 `*regression.py` 全组，55/55
+通过（包括 6 项新 strict completion 测试及异常/碎片/取消子例）。
+使用实际公开上游源码的 MockTransport，外网函数在测试中被拒；
+没有真实请求、D 任务、设备或私有混合 Host 文件。老 action stream 和默认
+入口保留，后续真实首请求必须给足原 owner 的坐标空间和动作文法，
+不得用候选自造 0–1000 坐标映射冒充原 parser。
