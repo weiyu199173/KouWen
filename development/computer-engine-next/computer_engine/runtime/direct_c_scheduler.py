@@ -142,7 +142,7 @@ class DirectCScheduler:
                 issue=new_c_issue(permit.runtime,permit)
                 if issue is not None:
                     if permit.runtime.metrics is not None:permit.runtime.metrics.count("native",issue)
-                    return reject("actual prior input settlement or current owner readiness unavailable","blocked_prior_outcome")
+                    return reject("actual prior input settlement or current owner readiness unavailable","owner_input_unavailable")
             refs=getattr(o,"_kouwen_c_native",{});previous=refs.get((x.profile_ref,x.task_id))
             continuation=d.relation in ("continue","revise")
             prior_g=g.get("prior_c")

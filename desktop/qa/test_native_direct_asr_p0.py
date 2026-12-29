@@ -56,6 +56,7 @@ class AOnlyWriter(Writer):
         self.model_requests=[]
         self.pending=None
         self.hold=False
+        self.technical_c=False
 
     def _reply(self,message):
         self.push(dict(type="first_decision",data=message))
@@ -78,6 +79,10 @@ class AOnlyWriter(Writer):
         if op=="request":
             self.model_requests.append(d)
             self._reply(wire.owner_reply(h,r,"submitted",local_only=True))
+            if self.technical_c:
+                result=wire.owner_reply(h,r,"receipt",status="completed",model_terminal=True,
+                     route="C",relation="new",goal=d["text"],target_alias="new",proposal_hash="c"*64)
+                self.receipts[rid]=result;self._reply(result);return
             self._reply(wire.owner_reply(h,r,"provisional",route="A"))
             answer="合成答复："+d["text"]
             self._reply(wire.owner_reply(h,r,"provisional",delta=answer))
@@ -87,6 +92,8 @@ class AOnlyWriter(Writer):
             if self.hold:self.pending=result
             else:self._reply(result)
         elif op=="accept":
+            if self.technical_c:
+                self._reply(wire.owner_reply(h,r,"retired",local_only=True));return
             self._reply(wire.owner_reply(h,r,"claimed",route="A",local_only=True,
                          dsh_session_ref=None,receipt_hash=d["receipt_hash"]))
         elif op=="cancel":
@@ -903,6 +910,19 @@ class StandaloneVoiceC2Integration(StandaloneVoiceC1Integration):
             self.eventually(lambda:app.ingress._active_turn is None)
             self.assertTrue(self.consent.mute(self.owner));self.assertTrue(second.join(2))
             self.assertEqual(len(self.processes),1)
+
+    def test_technical_no_claim_allows_next_request_without_fake_authority_error(self):
+        self.guide_review();self.native_send("initial")
+        self.eventually(lambda:self.answered("initial"))
+        app=self.h._native_first_application;writer=self.processes[0].writer
+        writer.technical_c=True;self.native_send("synthetic blocked input")
+        self.eventually(lambda:any(r["status"]=="blocked_owner_input" for r in app.projection._items.values()))
+        self.assertIsNone(app.native_c_prior())
+        self.eventually(lambda:app.ingress._active_turn is None)
+        writer.technical_c=False;self.native_send("new explicit input")
+        self.eventually(lambda:self.answered("new explicit input"))
+        self.assertEqual([(t["alias"],t["allowed"]) for t in list(writer.headers.values())[-1]["targets"]],[("new",[["C","new"]])])
+        self.assertEqual(len(self.processes),1)
 
     def test_exact_quiescent_c2_terminal_releases_only_new_user_request(self):
         from dataclasses import asdict,replace

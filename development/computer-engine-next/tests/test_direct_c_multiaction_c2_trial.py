@@ -210,6 +210,10 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
         h,tx=self.transaction(source="voice")
         _,r=await self.submit(h,tx)
         await self.send(tx.accept(r,now_ns=0,current=lambda *_:True))
+        reply=await self.event("retired")
+        from computer_engine.runtime.multi_target_wire import valid_reply_wire
+        self.assertTrue(valid_reply_wire(reply))
+        self.assertIsNone(tx.claim(reply,now_ns=0,current=lambda *_:True))
         self.assertFalse(self.physical())
         counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["native"]["counts"]
         self.assertEqual(counts["c2QuietNoHeldReport"],1)
@@ -229,6 +233,7 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
         h,tx=self.transaction(2,source="voice",final="synthetic continuous operation")
         _,r=await self.submit(h,tx)
         await self.send(tx.accept(r,now_ns=0,current=lambda *_:True))
+        await self.event("retired")
         self.assertEqual(len(self.physical()),1)
         self.omit_native_state=False;await self.native_state()
         h,tx=self.transaction(3,source="text",final="synthetic continuous operation")
@@ -256,6 +261,37 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
             while not "verified" in self.states:await asyncio.sleep(.001)
         self.assertEqual(len(self.physical()),2)
 
+
+    async def test_late_exact_old_native_ack_cannot_claim_or_stop_new_explicit_task(self):
+        from computer_engine.runtime.verified_readback import COMMAND_CLOCK_FIELD
+        self.desired=1;self.refuse_effect_at=1
+        old_claim=await self.start_c();await self.finish()
+        self.assertEqual(self.states,["running","retired_unknown"])
+        old=self.seed();previous=old.action_ledger.actions[0]
+        self.wait_at=2;self.wait_verify=asyncio.Event();self.refuse_effect_at=None
+        h,tx=self.transaction(2,source="text",final="synthetic continuous operation")
+        _,r=await self.submit(h,tx);new_claim=await self.accept(h,tx,r)
+        self.assertNotEqual(old_claim["native_ref"]["native_task_id"],new_claim["native_ref"]["native_task_id"])
+        async with asyncio.timeout(2):
+            while self.verify_count<2:await asyncio.sleep(.001)
+        new=self.s._kouwen_active_c_seed;job=self.s.job
+        # Exact duplicate old native response reaches original authenticated
+        # ComputerSession method, not the fixture's command timestamp helper.
+        await ComputerSession.receive(self.s,json.dumps(dict(type="computer.command.results",id="fixture",
+            session=self.s.id,ts=self.at,data={"results":[{
+                "cmd_id":previous.cmd_id,"ok":True,"at":previous.native_at,
+                COMMAND_CLOCK_FIELD:{"clock_ref":previous.native_clock.clock_ref,"mono_ns":previous.native_clock.mono_ns}
+            }]})))
+        self.assertIs(self.s.job,job);self.assertIs(self.s._kouwen_active_c_seed,new)
+        self.assertFalse(job.done());self.assertEqual(old.action_ledger.actions[0],previous)
+        self.assertNotEqual(new.action_ledger.actions[0].cmd_id,previous.cmd_id)
+        self.assertEqual(len(self.physical()),2)
+        self.wait_verify.set();await self.finish()
+        async with asyncio.timeout(1):
+            while len(self.states)<4:await asyncio.sleep(.001)
+        self.assertEqual(self.states,["running","retired_unknown","running","verified"])
+        self.assertFalse(old.action_ledger.ready);self.assertTrue(new.action_ledger.ready)
+
     async def test_missing_native_clock_is_unknown_not_clean_retired(self):
         self.omit_clock=True
         await self.start_c();await self.finish()
@@ -265,6 +301,7 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
         h,tx=self.transaction(2,source="text",final="synthetic continuous operation")
         _,r=await self.submit(h,tx)
         await self.send(tx.accept(r,now_ns=0,current=lambda *_:True))
+        await self.event("retired")
         self.assertEqual(len(self.physical()),1)
         counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["native"]["counts"]
         self.assertEqual(counts["c2QuietAckUnsettled"],2)

@@ -294,3 +294,10 @@ test('successful verified C is detail-only on both live transition and initial o
   assert.equal(m.view(now,{hold:false}).queued,0);
  }
 });
+
+
+test("native owner technical unavailable is not an authorization prompt",()=>{
+ const h=harness();h.feed(snapshot([record(9,"blocked_owner_input","C")]));
+ assert.equal(h.view().visible[0].status,"first-blocked_owner_input");
+ assert.equal(h.view().visible[0].fixed,false);
+});

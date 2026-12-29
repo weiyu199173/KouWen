@@ -839,6 +839,18 @@ class FirstOwnerIPC:
                 accepted=self._accept_c(r,claim,barrier)
                 if inspect.isawaitable(accepted):accepted=await accepted
                 if type(accepted) is not CDispatchReceipt:return None
+                if accepted.status=="owner_input_unavailable":
+                    # Exact new C2 proposal never allocated a native task.
+                    # Return its original bound retirement immediately, not
+                    # a claim/effect, so Host need not wait for a timeout.
+                    from .chained_trial import is_c2_trial
+                    rt=getattr(self.session,"_direct_owner_runtime",None)
+                    if (p.alias=="new" and p.relation=="new" and token is None
+                            and is_c2_trial(getattr(getattr(rt,"selection",None),"c_trial",None))
+                            and accepted.native_ref is None and accepted.job is None
+                            and barrier.pending and not barrier.bound and self._live(e)):
+                        return self._reply(e,"retired",local_only=True)
+                    return None
                 if accepted.status=="deferred":
                     if not self._live(e) or barrier.bound or not hex64(token):return None
                     reply=owner_claimed(e.header,e.reserved,e.receipt,claim,deferred=True)

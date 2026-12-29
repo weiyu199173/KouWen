@@ -874,6 +874,18 @@ class HostFirstIngress:
             await self._send(t,message)
             reply=await self._next(t)
             with self.host.lock:
+                from .native_c_trial import C_TRIAL_VOICE_KEYBOARD_MULTIACTION
+                if (route=="C" and rel=="new" and receipt.get("target_alias")=="new"
+                        and tkt.scope.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION
+                        and reply.get("v")==2 and reply.get("op")=="retired" and reply.get("local_only") is True
+                        and reply.get("request_id")==tkt.binding.request_id and reply.get("nonce")==reserved["nonce"]
+                        and reply.get("header_hash")==reserved["header_hash"]
+                        and reply.get("target_set_hash")==reserved["target_set_hash"]):
+                    # Original native quiescence gate declined before any
+                    # new task allocation/physical input. No fake claim,
+                    # no authorization prompt, no automatic replay.
+                    self._mark(t,"nonterminal");self._status(t,"blocked_owner_input")
+                    tx.retire();return True
                 fact=tx.claim(reply,now_ns=self._now(),current=target_admissible)
                 if type(fact) is not VerifiedTargetReceipt or fact.route!=route:
                     raise RuntimeError("unconfirmed exact v2 claim")
@@ -1055,7 +1067,7 @@ class HostFirstProjection:
                 if status in ("computer_scheduled","computer_deferred","dsh_submitted","dsh_unknown","dsh_not_admitted"):
                     self._conversation_record(item)
                 if status in ("unknown","withdrawn_unknown","not_admitted","provider_unavailable",
-                              "blocked_visual","route_not_authorized","queue_retired"):item["text"]=""
+                              "blocked_visual","blocked_owner_input","route_not_authorized","queue_retired"):item["text"]=""
 
     def publish_answer(self,ticket,answer,disposition):
         with self.host.lock:

@@ -631,6 +631,7 @@
     provider_unavailable:['模型暂不可用','本次未接通所选模型。',true],
     not_admitted:['本地状态','这条指令未被接纳。这是叩问的本地状态，不是模型回复。',true],
     blocked_visual:['画面待核对','操作目标画面或坐标未通过核对，未操作。',true],
+    blocked_owner_input:['前一步待核对','当前输入状态尚未确认，本次没有投递操作。已有授权仍有效。',false],
     route_not_authorized:['范围不匹配','本次指令未获当前范围接纳。',true],
     unknown:['结果待核对','未取得可核对的完整结果，请勿自动重试。',true],
     withdrawn_unknown:['已撤回','本机已撤回；已送达内容仍需核对。',true]
