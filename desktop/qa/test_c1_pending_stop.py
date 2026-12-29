@@ -27,7 +27,7 @@ class PendingC1StopTests(unittest.TestCase):
         target=N(alias="new",task_id=name,revision=1,prior_revision=None,allowed=frozenset({("C","new")}))
         binding=N(task_id=name,revision=1,request_id=name,source=source,deadline_ns=self.now+1000000000)
         permit=N(capability=N(c_trial=trial),retired=False,route=route,selected_target=target)
-        ticket=N(binding=binding,scope=N(screen="selected-display",input="selected-display",dsh_receiver=None),
+        ticket=N(binding=binding,scope=N(screen="selected-display",input="selected-display",dsh_receiver=None,c_trial=trial),
             input=N(source=source),profile=self.host.assistant,project=self.host.dsh_project,
             selection=N(target=permit,allowed=allowed,targets=(target,)))
         turn=N(ticket=ticket,accepted=False,veto=threading.Event(),target_veto=set(),accepted_alias=None,

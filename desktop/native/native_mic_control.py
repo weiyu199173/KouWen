@@ -188,10 +188,11 @@ def mic_glyph_pixbuf(GdkPixbuf,glyph,ink,paper,pixels=18):
 
 class NativeMicButton:
     """A single actual visible GTK widget in the original mic layout slot."""
-    def __init__(self,Gtk,Gdk,window,view,overlay,actions,state,local_page,hits):
+    def __init__(self,Gtk,Gdk,window,view,overlay,actions,state,local_page,hits,*,allow_enable=lambda:True):
         self.Gtk,self.Gdk=Gtk,Gdk
         self.window,self.view=window,view
         self.actions,self.state,self.local_page,self.hits=actions,state,local_page,hits
+        self.allow_enable=allow_enable
         self.gesture=NativeMicGesture();self.slot=None;self.shown=False;self.view_state=None
         self.invalid_since=None;self.muted_missing=False;self._closed=False
         button=self.button=Gtk.Button();button.set_name("kouwen-native-mic")
@@ -249,7 +250,6 @@ class NativeMicButton:
             cs=self.button.get_style_context()
             if right-x<=32:cs.add_class("kw-compact")
             else:cs.remove_class("kw-compact")
-        self.invalid_since=None;self.muted_missing=False
         self.refresh()
 
     def hide_slot(self):
@@ -271,15 +271,19 @@ class NativeMicButton:
                     and abs(self.button.get_allocated_height()-(b-y))<=1)
         except (AttributeError,TypeError,ValueError,RuntimeError):return False
 
+    def _missing(self,s):
+        if self.invalid_since is None:self.invalid_since=time.monotonic()
+        if (s.action=="mute" and not self.muted_missing
+                and time.monotonic()-self.invalid_since>.75):
+            self.muted_missing=True;self.actions.get("mute_missing_slot",self.actions["mute"])()
+
     def refresh(self):
         if self._closed:return False
         s=self.state()
         if type(s) is not MicView or not self.local_page():
             self.hide_slot();return True
         if self.slot is None:
-            if (s.action=="mute" and self.invalid_since is not None and not self.muted_missing
-                    and time.monotonic()-self.invalid_since>.75):
-                self.muted_missing=True;self.actions.get("mute_missing_slot",self.actions["mute"])()
+            self._missing(s)
             return True
         if self.view_state!=s:
             previous=self.view_state;self.view_state=s
@@ -292,13 +296,34 @@ class NativeMicButton:
             self.button.set_tooltip_text(s.notice or title)
             accessible=self.button.get_accessible()
             if accessible is not None:accessible.set_name(title);accessible.set_description(s.hint)
-            self.button.set_sensitive(s.action is not None)
+        # A drag may move the genuine microphone target with the carrier,
+        # but can never prepare a new capture during an unconfirmed gesture.
+        self.button.set_sensitive(s.action=="mute" or s.action=="enable" and self.allow_enable())
         self._paint_icon()
         if not self.shown:
             self.icon.show();self.button.show();self.shown=True
+        if self._allocated():
+            self.invalid_since=None;self.muted_missing=False
+        else:self._missing(s)
         return True
 
-    def _current_event(self,event,kind,pressed):
+    def _actual_origin(self):
+        # Gtk.Window.get_position can expose a pending WM request, not the
+        # physical origin of the same widget/X11 input shape.
+        try:
+            native=self.window.get_window()
+            if native is None or native.is_destroyed():return None
+            result=native.get_origin()
+            if len(result)==3:
+                ok,x,y=result
+                if not ok:return None
+            elif len(result)==2:x,y=result
+            else:return None
+            if all(type(n) is int and abs(n)<=65535 for n in (x,y)):return x,y
+        except (AttributeError,TypeError,ValueError,RuntimeError):pass
+        return None
+
+    def _current_event(self,event,kind,pressed,origin):
         Gdk,Gtk=self.Gdk,self.Gtk
         current=Gtk.get_current_event()
         if current is None:return None
@@ -317,7 +342,7 @@ class NativeMicButton:
                 if xy[0] is not True:return None
                 xy=xy[1:]
             if len(xy)!=2:return None
-            x,y=self.window.get_position();inside=self.hits(xy[0]-x,xy[1]-y,(self.slot[1],))
+            x,y=origin;inside=self.hits(xy[0]-x,xy[1]-y,(self.slot[1],))
         else:
             key=event.get_keyval();ck=current.get_keyval()
             if key!=ck or not key[0] or not self.button.has_focus():return None
@@ -328,12 +353,16 @@ class NativeMicButton:
         try:
             if not self.local_page() or not self._allocated():
                 self.gesture.invalidate();return False
-            fields=self._current_event(event,kind,pressed)
+            origin=self._actual_origin()
+            if origin is None:self.gesture.invalidate();return False
+            fields=self._current_event(event,kind,pressed,origin)
             if fields is None:self.gesture.invalidate();return False
             s=self.state()
+            if type(s) is not MicView or s.action=="enable" and not self.allow_enable():
+                self.gesture.invalidate();return False
             if pressed:
-                self.gesture.press(*fields,(self.slot,self.window.get_position()),s);return False
-            action=self.gesture.release(*fields,(self.slot,self.window.get_position()),s)
+                self.gesture.press(*fields,(self.slot,origin),s);return False
+            action=self.gesture.release(*fields,(self.slot,origin),s)
             if action is None:return False
             self.actions[action]()
             # The original Host projects any explicit enable failure in

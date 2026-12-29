@@ -213,3 +213,9 @@ X11 轮廓补验：GTK 自报 shape 不足以证明服务端显示边界，进�
 - 本人明确发现真实开麦后拖动黑洞即导致 native mic 按钮消失并停止监听，切换应用不会；已正常退出。匿名新分类：enable 2/2、missingSlotMute 2/2、普通 mute 0、revoke 0、captureFailureCounts 空；两代均真实释放并 join，withdrawn 2。第一代1次启动 ASR 未接纳、第二代1/1接纳，唯一有效 A=1/1、无重复、发布及气泡1/1；本轮没有文字接纳，不冒认新一轮完整 A 通过。真实退出码 0（之前关闭清理问题已不复现）。这次实测证实是 UI 失控按钮保护，不是硬件/ASR/模型故障；修正常见拖动保持有效控制槽，不绕过真实失控保护。
 - 03:57 负责人要求下一次真人将修复后的拖动、A 回归与 C 真实输入一起验，不再单独反复启动。继续在独立分支进行有限 C 单步预览，任何新权限需实际用户选屏输入范围；保持默认 A，D 禁止，不声称 C 真人完成。
 - 精确 pending Stop 软件接缝：仅私有 C1、键盘、真实新绑定且允许独立 C/new 的排队/流中指令，真实 native UI 提供“停止本次待判别指令”的本地撤回，不冒报模型已选择 C。点击时验证原 scope/owner/ticket；仅同一 requestId/修订若正好已成为 C 可继续同一原精确 Stop。其它 A/语音/旧 route、权限丢失、过期、错误目标不候选，取消 exact 待判别输入走原 ingress.stop 而不是猜测物理停止。3/3 本机软件接缝已过；待与有限 C1 实际绑定/引擎/真机一起复验。
+
+### 04:03 真拖动失槽的修复
+
+- 旧 6abae5c 软件以真实离屏 GTK NativeMicButton、原 native `_run`/shape/refresh/watchdog 和受控 WM/时钟复现 stationary hold+DOM report、无 DOM report 的 pure carrier translate、边缘 reflow 三种慢拖场景，均实际调用 missing-slot mute（3/3 红），对应真人 2/2 失槽。
+- 修复：只在实际 same carrier 局部 shape、真实分配、当前 scale/pin、GDK 原点一致且正向核验后保留当前麦克风按钮；平移时撤销旧按压候选、拖动开始/结束 invalidate，真实当前新布局可在拖动中恢复。拖动或未确认移动时不可启麦；已开麦的真实关闭按钮仍可操作。未确认 WM 超时、未知原点、缩放/确切槽无效、真实 GTK 未分配继续退休并过 .75s 自动 mute，时限不延长。真实 reflow 不复用旧坐标。原 keyboard/Stop 手势独立审查不变，不因 A 的 UI 变化扩大 C/D 权限。
+- 独立软件 46/46（含真实 GTK >2.5s 慢拖/四角/WM ACK 超时/真失槽、8主题及独立详情）；实际工作树 41/41，含原 A cold keyboard、原保护关麦、预判令 Stop 与真实 WebKit 572/572。负责人已决定和 C1 同轮真人复测。新增无脚本、无网络/个人数据的本地测试页 `desktop/qa/fixtures/c1-scroll-page.html`，只提供可见位置标记，不含输入脚本或预设坐标；由本人明确下达真实滚动指令。

@@ -872,7 +872,9 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         mic_overlay=Gtk.Overlay()
         mic_overlay.add(view)
         native_mic=NativeMicButton(Gtk,Gdk,window,view,mic_overlay,interaction_actions,mic_state,
-                                   lambda:local_page(view.get_uri(),server.origin),hits)
+                                   lambda:local_page(view.get_uri(),server.origin),hits,
+                                   allow_enable=lambda:revealed and layout_ready and pin_verified
+                                       and not position.waiting and pending_move is None and drag is None)
     if risk_qa is not None:risk_qa.bind(server,window,view,GLib)
     shape=InputShape(disp.get_name());xid=None;drag=None;layout_ready=False;regions=();focus_regions=();failure=[]
     position=PlacementEpoch();orb_box=None;desired_center=None;desired_work=work_tuple(work);revealed=False
@@ -893,11 +895,12 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         if not failure:failure.append(reason)
         window.destroy()
         return False
-    def retire_action_slots():
+    def retire_action_slots(*,translated_mic=False):
         nonlocal first_pending,first_key_area,first_stop_area,mic_area
         first_pending=None;first_key_area=first_stop_area=()
         if native_mic is not None:
-            mic_area=None;native_mic.hide_slot()
+            if translated_mic:native_mic.gesture.invalidate()
+            else:mic_area=None;native_mic.hide_slot()
     def set_shape(areas=(),scale=1):
         if failure:return False
         shape.set(xid,areas,scale)
@@ -933,6 +936,26 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             return False
         l,t,r,b=orb_box
         return abs((l+r)/2-(frame.center_x-frame.x))<.001 and abs((t+b)/2-(frame.center_y-frame.y))<.001
+
+    def exact_mic_carrier(origin,*,allocated=False):
+        # An X11 shape and its actual GTK child translate as ONE carrier.
+        # No new DOM slot, permission or layout may be inferred from motion.
+        frame=position.frame
+        if (native_mic is None or not revealed or not layout_ready or not pin_verified
+                or position.waiting or frame is None or origin is None or not mic_area
+                or mic_area not in regions or not regions or orb_box!=regions[0][:4]
+                or not _pin_matches(orb_box,frame) or verified_scale!=current_scale()
+                or type(verified_scale) is not int or not 1<=verified_scale<=4):
+            return False
+        a=view.get_allocation()
+        if (a.width,a.height)!=(frame.width,frame.height):return False
+        # While a WM translation is outstanding, only a witnessed original
+        # or requested origin can retain the already verified local shape.
+        origins=[(frame.x,frame.y)]+([pending_move] if pending_move is not None else [])
+        if not any(all(abs(a-b)<=1 for a,b in zip(origin,p)) for p in origins):return False
+        slot=native_mic.slot
+        return bool(slot is not None and slot[0]==position.number and slot[1]==mic_area
+                    and (not allocated or native_mic._allocated()))
 
     def send_anchor(frame):
         view.run_javascript('window.__kwNativeAnchor?.('+','.join(json.dumps(v) for v in
@@ -1000,6 +1023,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             nonlocal motion_poll
             advance_motion()
             if pending_move is not None and time.monotonic()<motion_deadline:return True
+            if pending_move is not None:retire_action_slots()
             # Unknown WM completion never permits an opposite CSS correction.
             # A later configure/new own drag may observe the actual position.
             motion_poll=0;return False
@@ -1011,13 +1035,17 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         advancing=True
         try:
             origin=actual_origin()
-            if origin is None:return
+            if origin is None:
+                retire_action_slots();return
             if pending_move is not None:
+                if native_mic is not None and mic_area and not exact_mic_carrier(origin):
+                    retire_action_slots()
                 if any(abs(a-b)>1 for a,b in zip(origin,pending_move)):return
                 pending_move=None
             if position.waiting or not (settle or (drag is not None and drag[3])):return
             a=view.get_allocation();allocation=(a.width,a.height)
-            if allocation!=(position.frame.width,position.frame.height):
+            if allocation!=(position.frame.width,position.frame.height) or verified_scale!=current_scale():
+                retire_action_slots()
                 view.run_javascript('window.__kwNativeReport?.()',None,None,None);return
             if not pin_verified or not layout_ready:return
             movement=carrier_motion(desired_work,desired_center,orb_box,allocation)
@@ -1027,10 +1055,12 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             # bounds. Never write a compensating local position while the
             # WM has yet to acknowledge this move.
             if any(abs(a-b)>1 for a,b in zip(origin,destination)):
-                retire_action_slots()
+                retire_action_slots(translated_mic=exact_mic_carrier(origin,allocated=True))
                 pending_move=destination
                 window.move(*destination)
                 origin=actual_origin()
+                if native_mic is not None and mic_area and not exact_mic_carrier(origin):
+                    retire_action_slots()
                 if origin is None or any(abs(a-b)>1 for a,b in zip(origin,destination)):
                     schedule_motion_check();return
                 pending_move=None
@@ -1043,9 +1073,10 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             settling=settle
             settle=False
             apply_frame(frame)
-            if settling and not position.waiting:
-                # A pure carrier translation retired the old native press
-                # slots; restore them only from a new exact layout report.
+            if not position.waiting and (settling or native_mic is not None and not mic_area):
+                # Pure translation preserves an exact mic, not the old
+                # keyboard/Stop press. A hidden mic after uncertain motion
+                # needs a fresh proven DOM report even before drag release.
                 view.run_javascript('window.__kwNativeReport?.()',None,None,None)
         finally:advancing=False
     def layout(manager,result):
@@ -1148,7 +1179,16 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         layout_ready=True
         if pin_verified:layout_probe_attempts=0
         else:schedule_layout_recovery()
-        if native_mic is not None:native_mic.update_layout(position.number,mic_area,revealed and pin_verified and pending_move is None and not position.waiting and drag is None)
+        if native_mic is not None:
+            # A current, validated local slot remains a real control while
+            # the orb is held. Only an uncertain WM move/reflow can hide it;
+            # the native widget independently rejects enable during drag.
+            origin_known=(pending_move is None or (motion_poll and time.monotonic()<motion_deadline
+                          and origin is not None and (origin==(expected.x,expected.y)
+                          or all(abs(a-b)<=1 for a,b in zip(origin,pending_move)))))
+            native_mic.update_layout(position.number,mic_area,revealed and pin_verified
+                                     and origin_known and not position.waiting)
+            if revealed and native_mic.slot is None:mic_area=None
         if revealed:advance_motion()
     def move(manager,result):
         nonlocal drag,desired_center,desired_work,last_drag,settle
@@ -1170,9 +1210,12 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                     orb_box is None or not hits(cx,cy,regions[:1])):return
             l,t,r,b=orb_box
             last_drag=serial;drag=(serial,(l+r)/2-cx,(t+b)/2-cy,False);settle=False
+            if native_mic is not None:native_mic.gesture.invalidate();native_mic.refresh()
         elif drag is not None and serial==drag[0] and op=='end':
             moved=drag[3];drag=None
+            if native_mic is not None:native_mic.gesture.invalidate()
             if moved:settle=True;advance_motion()
+            if native_mic is not None:native_mic.refresh()
         elif op=='move' and drag is not None and serial==drag[0] and orb_box is not None:
             try:
                 ptr=disp.get_default_seat().get_pointer();ptr_screen,px,py=ptr.get_position()
@@ -1555,7 +1598,12 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         if not above:return fail('窗口管理器未确认置顶，已关闭。'+json.dumps(diagnostic,separators=(',',':')))
         return fail('原生浮球尚未核实居中或有效点击区域，已关闭。'+json.dumps(diagnostic,separators=(',',':')))
     timer=GLib.timeout_add(150,check)
-    mic_timer=GLib.timeout_add(150,native_mic.refresh) if native_mic is not None else None
+    def refresh_native_mic():
+        if (mic_area and (drag is not None or pending_move is not None)
+                and not exact_mic_carrier(actual_origin())):
+            retire_action_slots()
+        return native_mic.refresh()
+    mic_timer=GLib.timeout_add(150,refresh_native_mic) if native_mic is not None else None
     briefing_sampler=start_briefing_diagnostic(GLib,core,view,
         lambda:revealed and not failure and window.get_mapped() and local_page(view.get_uri(),server.origin))
     signals=[GLib.unix_signal_add(GLib.PRIORITY_DEFAULT,n,lambda:(window.destroy(),False)[1])

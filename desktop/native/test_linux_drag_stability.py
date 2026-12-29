@@ -58,20 +58,21 @@ class _Shape:
 
 class Runner:
     WORK=(0,28,1440,872);ORB=(176,139)
-    def __init__(self,scenario):
+    def __init__(self,scenario,*,setup=None):
         self.window=_Window();self.manager=_Manager();self.view=_View(self.manager)
         self.shape=_Shape();self.screen=_Stub();self.ptr=(720,464)
         self.monitor=NS(get_workarea=lambda:NS(x=0,y=28,width=1440,height=872))
         self.disp=NS(get_name=lambda:':synthetic',sync=lambda:None,
             get_default_seat=lambda:NS(get_pointer=lambda:NS(get_position=lambda:(self.screen,*self.ptr))),
             get_monitor_at_point=lambda *args:self.monitor,get_primary_monitor=lambda:self.monitor)
-        self.check=None
+        self.check=None;self.timers=[]
         gdk=NS(WindowTypeHint=NS(UTILITY=1),RGBA=_Stub,WindowState=NS(ABOVE=1))
         gtk=NS(Window=lambda **kw:self.window,WindowType=NS(TOPLEVEL=1),
             CssProvider=_Stub,StyleContext=_Stub(),STYLE_PROVIDER_PRIORITY_APPLICATION=600,STYLE_PROVIDER_PRIORITY_USER=800,
             GestureMultiPress=NS(new=lambda *args:_Stub()),PropagationPhase=NS(CAPTURE=1),
             main=lambda:scenario(self),main_level=lambda:0,main_quit=lambda:None)
-        def timeout_add(_ms,fn):self.check=fn;return 1
+        def timeout_add(_ms,fn):
+            self.check=fn;self.timers.append((_ms,fn));return len(self.timers)
         glib=NS(timeout_add=timeout_add,unix_signal_add=lambda *args:2,PRIORITY_DEFAULT=1,
             MainContext=NS(default=lambda:NS(find_source_by_id=lambda _id:False)))
         web=NS(UserContentManager=lambda:self.manager,WebContext=NS(new_ephemeral=lambda:_Stub()),
@@ -79,6 +80,7 @@ class Runner:
             UserContentInjectedFrames=NS(TOP_FRAME=1),UserStyleLevel=NS(USER=1),
             UserScript=NS(new=lambda *args:None),UserScriptInjectionTime=NS(END=1),LoadEvent=NS(STARTED=1))
         server=NS(origin='http://127.0.0.1:45817',token='a'*43)
+        if setup is not None:setup(self,server,gtk)
         with patch.object(overlay,'InputShape',return_value=self.shape):
             overlay._run(server,gdk,glib,gtk,web,self.disp,self.screen)
 

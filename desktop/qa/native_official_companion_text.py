@@ -440,6 +440,7 @@ class CompanionHost(Host):
                     or ticket.input.source!="text" or b.source!="text"
                     or ticket.scope.screen!="selected-display" or ticket.scope.input!="selected-display"
                     or ticket.scope.dsh_receiver is not None
+                    or getattr(ticket.scope,"c_trial",None)!="keyboard-scroll-once"
                     or getattr(p.capability,"c_trial",None)!="keyboard-scroll-once"
                     or p.retired or p.route not in (None,"C")
                     or sel.allowed!=frozenset({("A",None),("C","new")})
