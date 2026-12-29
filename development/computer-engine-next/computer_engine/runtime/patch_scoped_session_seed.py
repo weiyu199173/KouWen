@@ -177,6 +177,49 @@ EDITS = [
     '        if prepared is not None and getattr(prepared, "_direct_effect", None) is not None:\n            # A scoped direct action needs its exact independent before/after\n            # effect proof. A faster original element-table shortcut cannot\n            # cancel the same required visual verdict and create an unknown.\n            proved, answers = False, await read_step()\n        else:\n            proved, answers = await table_proof.race(\n                read_step,\n                (lambda: els.wait_for(frame.seq, frame.width, frame.height)) if els is not None else None,\n                lambda after: table_proof.prove(task, lines, turn, after, frame, **ok),\n                lambda **kw: self._log("table_proof", turn=turn, **kw),\n            )'
   ]
 ]
+# Dormant C3 prototype only. Existing C1/C2 and ordinary Freefall are unchanged.
+EDITS += [('freefall/brain/loop.py',
+  '                self._turn_mutated = False  # verifier already ran; no duplicate step_done on next turn\n'
+  '                if self._after_repeat(changes0, result):',
+  '                self._turn_mutated = False  # verifier already ran; no duplicate step_done on next turn\n'
+  '                goal_slices = getattr(checked, "_c3_goal", None)\n'
+  '                if goal_slices is not None and not goal_slices.after_verified_turn(turn):\n'
+  '                    result.status, result.summary = "goal_paused", "goal not complete; current execution slice stopped"\n'
+  '                    break\n'
+  '                if self._after_repeat(changes0, result):'),
+ ('freefall/tasks/__init__.py',
+  '    def done(self, task_id: int, *, reason: str = "") -> Task | None:',
+  '    def pause_goal(self, task_id: int) -> bool:\n'
+  '        """Dormant C3 prototype: keep the original goal queued, not completed."""\n'
+  '        with self.db:\n'
+  '            result = self.db.execute("UPDATE tasks SET status=\'queued\', updated=? WHERE id=? AND status=\'active\'",\n'
+  '                                     (time.time(), task_id))\n'
+  '            if result.rowcount != 1:\n'
+  '                return False\n'
+  '            self._write_history("task_paused", "goal not complete", task_id)\n'
+  '        return True\n'
+  '\n'
+  '    def done(self, task_id: int, *, reason: str = "") -> Task | None:'),
+ ('freefall/server/session.py',
+  '            if result.status in ("done", "asked"):\n                self.tasks.note(result.summary or result.status, t.id)',
+  '            goal_slices = getattr(getattr(b, "_kouwen_session_seed", None), "_c3_goal", None)\n'
+  '            if goal_slices is not None:\n'
+  '                if result.status == "done" and not goal_slices.completed(result):\n'
+  '                    result.status = "goal_paused"\n'
+  '                if result.status in ("goal_paused", "unverified", "max_turns", "timeout", "error", "stuck"):\n'
+  '                    if await goal_slices.pause_native_task(self, t, result.status):\n'
+  '                        return\n'
+  '            if result.status in ("done", "asked"):\n'
+  '                self.tasks.note(result.summary or result.status, t.id)'),
+ ('freefall/server/session.py',
+  '        except TimeoutError:\n'
+  '            message = with_hint("Task exceeded its time limit", slow_local_hint(self.cfg, self.platform))',
+  '        except TimeoutError:\n'
+  '            goal_slices = getattr(getattr(b, "_kouwen_session_seed", None), "_c3_goal", None)\n'
+  '            if goal_slices is not None and await goal_slices.pause_native_task(self, t, "timeout"):\n'
+  '                return\n'
+  '            message = with_hint("Task exceeded its time limit", slow_local_hint(self.cfg, self.platform))')]
+
 def patch_tree(root,once):
     for name,before,after in EDITS:
         p=root/name

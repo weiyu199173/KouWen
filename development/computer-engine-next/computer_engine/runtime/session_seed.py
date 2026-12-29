@@ -116,11 +116,13 @@ class SessionSeed:
         self._effect_pin=None # one active historical action pair, never an input frame/lease
         self._c2=False;self._c2_plan=None;self._c2_action_cmd=None;self._c2_action_key=None
         self._c2_focus=None;self._c2_candidate_focus=None
+        self._c3_goal=None # dormant explicit source-only capability; no production caller
         from .action_ledger import ActionLedger
         self.action_ledger=ActionLedger(self)
 
     def cancel(self):
         self._cancelled.set()
+        if self._c3_goal is not None:self._c3_goal.stop_local()
         self._effect_pin=None;self._c2_plan=None;self._c2_focus=None;self._c2_candidate_focus=None
         detail=getattr(self,"_kouwen_native_detail_slot",None)
         if detail is not None:detail.retire()
@@ -268,13 +270,19 @@ class SessionSeed:
 
     def c2_continuation_context(self,frame):
         focus=self._c2_focus_for(frame)
-        if focus is None:return "\nNo native editable focus attested for this observation: only pointer actions now."
+        goal=self._c3_goal.prompt_context() if self._c3_goal is not None else ""
+        if focus is None:return "\nNo native editable focus attested for this observation: only pointer actions now."+goal
         return ("\nActual native verified editable focus present; navigation Return is "
-                +("attested." if focus.navigation else "not attested."))
+                +("attested." if focus.navigation else "not attested."))+goal
 
     def _c2_count(self,lane,label):
         timing=getattr(self.provider,"_kouwen_timing",None)
         if timing is not None:timing.count(lane,label)
+
+    def scoped_action_credit(self):
+        from .chained_trial import C2_MAX_ACTIONS
+        return (self._c3_goal.permits_new_action() if self._c3_goal is not None
+                else sum(not a.cleanup for a in self.action_ledger.actions)<C2_MAX_ACTIONS)
 
     def prepare_c2_continuation(self,frame,raw):
         """One complete strict model line after its actual provider exhausted.
@@ -289,7 +297,7 @@ class SessionSeed:
             if (not self._c2 or self._first_active or self._c2_plan is not None
                     or self._effect_pin is not None or not self._task_current()
                     or not self.action_ledger.ready or self._proof is None
-                    or len([a for a in self.action_ledger.actions if not a.cleanup])>=C2_MAX_ACTIONS):
+                    or not self.scoped_action_credit()):
                 return reject("c2PlanContextRejected")
             i=self._identity(frame);f=native_factory(self._owner)
             if (i is None or f is None or not self._checked_next(frame,i)
@@ -320,7 +328,7 @@ class SessionSeed:
             from .native_frame_factory import native_factory
             if (not self._c2 or not self._task_current() or not c2_command_allowed(cmd,first=self._first_active)
                     or not self.action_ledger.ready or self._effect_pin is not None
-                    or len([a for a in self.action_ledger.actions if not a.cleanup])>=C2_MAX_ACTIONS):return False
+                    or not self.scoped_action_credit()):return False
             if self._first_active:return not self._sent and self.lease.c2_target_current(frame,cmd)
             p=self._c2_plan;f=native_factory(self._owner);i=self._identity(frame)
             if (p is None or p[0] is not frame or p[1]!=i or p[2]!=c2_command_key(cmd)

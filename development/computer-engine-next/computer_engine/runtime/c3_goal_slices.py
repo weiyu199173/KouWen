@@ -1,0 +1,124 @@
+"""Dormant owner-local C3 proof-of-concept. No launcher, UI, IPC or settings enable it.
+
+The explicit private capability is available only to trusted in-process test
+integration. It is not a new model, scheduler, provider, grant or task store.
+The already authenticated C2 native action grammar and actual scope remain
+unchanged. A finite experimental resource ceiling is a pause, NOT goal done.
+"""
+from dataclasses import dataclass
+from .chained_trial import C2_MAX_ACTIONS
+
+C3_GOAL_SLICE_CAPABILITY="kouwen.c3.goal-slices.experimental.v1"
+C3_PROTOTYPE_CAPABILITY=object()
+C3_PROTOTYPE_MAX_SLICES=4
+C3_PROTOTYPE_MAX_ACTIONS=C2_MAX_ACTIONS*C3_PROTOTYPE_MAX_SLICES
+
+@dataclass(frozen=True,slots=True)
+class GoalSliceCheckpoint:
+    slice_ordinal:int
+    independently_verified_actions:int
+    next_action_credit:int
+
+class GoalSliceLifecycle:
+    __slots__=("seed","brain","authorized_actions","state","reason","checkpoints")
+    def __init__(self,seed,brain):
+        self.seed=seed;self.brain=brain;self.authorized_actions=C2_MAX_ACTIONS
+        self.state="running";self.reason=None;self.checkpoints=[]
+    def permits_new_action(self):
+        s=self.seed
+        return (self.state=="running" and s._c3_goal is self and s._brain is self.brain
+                and self.brain.cfg.max_turns==self.authorized_actions
+                and s.action_ledger.input_count<self.authorized_actions
+                and not s.action_ledger.incomplete)
+    def permits_pin(self):
+        s=self.seed
+        return (self.state=="running" and s._c3_goal is self and s._brain is self.brain
+                and self.brain.cfg.max_turns==self.authorized_actions
+                and 0<s.action_ledger.input_count<=self.authorized_actions)
+    def stop_local(self):
+        if self.state=="running":
+            self.state="stopped";self.reason="original_execution_retired"
+    def prompt_context(self):
+        return ("\nDormant goal-lifecycle prototype: same whole user goal, not four separate tasks. "
+                f"{self.seed.action_ledger.input_count} native actions recorded, current bounded planning credit "
+                f"{self.authorized_actions}. A planning slice never means the goal is complete; "
+                "continue only on the current observation, one independently verified action at a time.")
+    def pause(self,reason):
+        self.state="paused";self.reason=reason
+        return False
+    def after_verified_turn(self,turn):
+        """Original run, after strict independent action AND goal check.
+
+        One action per original turn. Renew only an execution budget, not
+        user scope/deadline, input lease, model request or logical goal.
+        """
+        s=self.seed;b=self.brain
+        try:
+            total=s.action_ledger.input_count
+            if (self.state!="running" or type(turn) is not int or total!=turn or not self.permits_pin()
+                    or not s._task_current() or not s.action_ledger.ready or s._effect_pin is not None
+                    or s._c2_plan is not None or s._proof is None or s.continuation_frame(b) is None):
+                return self.pause("effect_or_scope_unavailable")
+            from .c2_quiescence import ledger_issue
+            if ledger_issue(s) is not None:return self.pause("input_settlement_unavailable")
+            if total<self.authorized_actions:return True
+            # At an exact verified boundary compact old receipt facts, not
+            # the active/latest proof. An unsettled entry is never archived.
+            if not s.action_ledger.checkpoint_goal_prefix(self):
+                return self.pause("checkpoint_unavailable")
+            nxt=min(C3_PROTOTYPE_MAX_ACTIONS,self.authorized_actions+C2_MAX_ACTIONS)
+            self.checkpoints.append(GoalSliceCheckpoint(len(self.checkpoints)+1,total,nxt-total))
+            if nxt<=total:return self.pause("prototype_resource_budget")
+            # No new Brain, TaskID, first route, user utterance or authority.
+            self.authorized_actions=nxt;b.cfg.max_turns=nxt
+            return s._task_current() or self.pause("scope_unavailable")
+        except Exception:return self.pause("checkpoint_unavailable")
+    def completed(self,result):
+        # Original two-frame verifier established both the last effect and
+        # the user's whole goal, not merely a slice or native ACK.
+        s=self.seed
+        if (getattr(result,"status",None)=="done" and s.action_ledger.ready and s._proof is not None
+                and type(getattr(result,"verified_p",None)) in (int,float)
+                and self.brain.cfg.early_done_threshold is not None
+                and result.verified_p>=self.brain.cfg.early_done_threshold):
+            self.state="completed";self.reason=None
+            return True
+        return False
+    async def pause_native_task(self,owner,task,reason):
+        """Use original TaskStore queued state; never manufacture task done.
+
+        Dormant prototype retains the logical task but has no automatic
+        resume launcher or UI. A later product C3 must do exact fresh
+        same-task handoff. All old action authority is retired normally.
+        """
+        s=self.seed
+        try:
+            import asyncio
+            if (s._c3_goal is not self or s._owner is not owner or s._native_id!=task.id
+                    or owner.job is not asyncio.current_task() or owner.current!=task.id
+                    or owner.planning is not None or owner.closing or owner.stopping):
+                return False
+            if self.state!="paused":self.pause(reason)
+            if not owner.tasks.pause_goal(task.id):
+                return False
+            s._kouwen_plan_outcome=("goal_paused",None)
+            owner.current=None
+            owner.stopped.discard(task.id)
+        except Exception:return False
+        # The original task row is now truthfully queued. Disconnect or
+        # presentation failure cannot turn that pause into task_done.
+        try:
+            await owner.publish_tasks()
+            await owner.label("Listening")
+        except Exception:pass
+        return True
+
+def install_goal_slice_prototype(seed,brain,capability):
+    """Deliberately uncalled by production launcher or selected C2 runtime."""
+    from .session_seed import SessionSeed
+    if (capability is not C3_PROTOTYPE_CAPABILITY or type(seed) is not SessionSeed
+            or not seed._c2 or seed._brain is not brain or seed._entered
+            or seed._c3_goal is not None or brain.cfg.max_turns!=C2_MAX_ACTIONS):
+        return False
+    seed._c3_goal=GoalSliceLifecycle(seed,brain)
+    return True

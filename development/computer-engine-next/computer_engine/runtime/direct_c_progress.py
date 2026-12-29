@@ -125,7 +125,7 @@ def watch_c(lane,entry,receipt,*,claim_reply=None):
                 # reusable coordinate, command or permission.
                 from .first_decision import trial_scroll_command
                 from .chained_trial import direct_trial_source_allowed
-                if (direct_trial_source_allowed(getattr(getattr(rt,"selection",None),"c_trial",None),b.source) and len(actions)==1
+                if (direct_trial_source_allowed(getattr(getattr(rt,"selection",None),"c_trial",None),b.source) and seed.action_ledger.input_count==1 and len(actions)==1
                         and trial_scroll_command(seed.command) and rt.scope_epoch==header["authority_epoch"]
                         and rt.scope_key==scope_key and transfer._state=="released"):
                     rt.c1_verified_scroll=(rt.scope_epoch,rt.scope_key,proof.identity.epoch,

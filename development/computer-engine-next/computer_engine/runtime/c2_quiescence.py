@@ -34,8 +34,11 @@ def ledger_issue(seed):
     try:
         o=seed._owner;b=seed.binding;ledger=seed.action_ledger;actions=ledger.actions
         if (not seed._c2 or ledger.incomplete or not native_clock_required(o)
-                or sum(not a.cleanup for a in actions)>C2_MAX_ACTIONS):
+                or sum(not a.cleanup for a in actions)>C2_MAX_ACTIONS+(1 if seed._c3_goal is not None else 0)):
             return "c2QuietLedgerIncomplete"
+        if seed._c3_goal is not None:
+            from .c3_goal_slices import C3_PROTOTYPE_MAX_ACTIONS
+            if ledger.input_count>C3_PROTOTYPE_MAX_ACTIONS:return "c2QuietLedgerIncomplete"
         if not actions:
             if seed._sent or seed._action is not None or ledger._observed_input:return "c2QuietLedgerIncomplete"
             return held_issue(o)

@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass,field,replace
 import hmac,hashlib,re,secrets,time,weakref
 from .frame_contract import FrameIdentity
-from .verified_readback import (VerifiedReadback,NativeCommandClock,command_clock,native_clock_required,
+from .verified_readback import (VerifiedReadback,NativeCommandClock,command_clock,native_clock_required,COMMAND_CLOCK_FIELD,
     finite_time,matches_frame,retained)
 
 CMD_ID=re.compile(r"c_[0-9]{12,20}\Z")
@@ -33,6 +33,13 @@ class SentAction:
     post_intent_ns:int|None=field(default=None,repr=False,compare=False)
     ack_observed_ns:int|None=field(default=None,repr=False,compare=False)
 
+@dataclass(frozen=True,slots=True,repr=False)
+class _GoalCheckpointAck:
+    """Minimal already verified native ACK tombstone, no content or frame."""
+    cmd_id:str
+    native_at:float
+    native_clock:NativeCommandClock
+
 class ActionLedger:
     def __init__(self,seed):
         self.seed=seed
@@ -40,6 +47,7 @@ class ActionLedger:
         # values searchable by plain unsalted hash. Never export the key.
         self._key=secrets.token_bytes(32)
         self._entries={}
+        self._goal_checkpointed={} # only dormant explicit goal prototype compacts
         self.incomplete=False
         self._observed_input=False;self._last_ack_observation=None
     def _metric(self):
@@ -51,6 +59,37 @@ class ActionLedger:
     @property
     def actions(self):return tuple(self._entries.values())
     @property
+    def input_count(self):
+        return len(self._goal_checkpointed)+sum(not a.cleanup for a in self._entries.values())
+    @property
+    def checkpointed_count(self):return len(self._goal_checkpointed)
+    def checkpoint_goal_prefix(self,goal):
+        """Only exact fully verified action facts; retain latest full proof.
+
+        Outstanding, contradictory, cancelled, cleanup or unknown rows
+        are never erased. Old ACK ids remain reserved in the original
+        owner index and bounded tombstones until this goal truly retires.
+        """
+        try:
+            from .c3_goal_slices import GoalSliceLifecycle,C3_PROTOTYPE_MAX_ACTIONS
+            s=self.seed;rows=self.actions
+            if (type(goal) is not GoalSliceLifecycle or goal is not s._c3_goal
+                    or goal.seed is not s or not s._task_current() or not self.ready
+                    or not rows or self.input_count> C3_PROTOTYPE_MAX_ACTIONS):
+                return False
+            if (any(a.cleanup or a.effect is None or a.native_ok is not True or a.native_clock is None
+                    or a.cancelled or a.conflict or not finite_time(a.native_at) for a in rows)
+                    or s._proof is None or rows[-1].cmd_id!=s._proof.command_id
+                    or rows[-1].effect!=s._proof.identity):return False
+            for a in rows[:-1]:
+                self._goal_checkpointed[a.cmd_id]=_GoalCheckpointAck(a.cmd_id,a.native_at,a.native_clock)
+                self._entries.pop(a.cmd_id)
+            return True
+        except Exception:
+            self.incomplete=True
+            return False
+
+    @property
     def unresolved(self):
         return tuple(a for a in self._entries.values() if a.conflict or not a.cancelled and a.effect is None)
     @property
@@ -61,7 +100,7 @@ class ActionLedger:
             if (owner is not self._owner() or type(cmd_id) is not str or CMD_ID.fullmatch(cmd_id) is None
                     or type(line) is not str or not line or type(identity) is not FrameIdentity
                     or identity.epoch!=self.seed.binding.frame_identity.epoch
-                    or cmd_id in self._entries):
+                    or cmd_id in self._entries or cmd_id in self._goal_checkpointed):
                 return False
             index=getattr(owner,"_kouwen_action_ack_index",None)
             if index is None:index=owner._kouwen_action_ack_index=weakref.WeakValueDictionary()
@@ -87,6 +126,18 @@ class ActionLedger:
         """Original correlated request result or authentic native late result.
         Do not copy observed/error text, which may carry private values.
         """
+        old=self._goal_checkpointed.get(cmd_id)
+        if old is not None:
+            # A late duplicate cannot bind to another action; a conflict
+            # invalidates the goal ledger rather than evading its old id.
+            raw=reply.get(COMMAND_CLOCK_FIELD) if type(reply) is dict else None
+            good=(type(reply) is dict and reply.get("cmd_id")==cmd_id and reply.get("ok") is True
+                  and finite_time(reply.get("at")) and float(reply["at"])==old.native_at
+                  and type(raw) is dict and set(raw)=={"clock_ref","mono_ns"}
+                  and raw["clock_ref"]==old.native_clock.clock_ref
+                  and type(raw["mono_ns"]) is int and raw["mono_ns"]==old.native_clock.mono_ns)
+            if not good:self.incomplete=True
+            return good
         a=self._entries.get(cmd_id)
         if (a is None or type(reply) is not dict or reply.get("cmd_id")!=cmd_id
                 or type(reply.get("ok")) is not bool or not finite_time(reply.get("at"))):
@@ -112,6 +163,7 @@ class ActionLedger:
         An unacknowledged item absent from the drained queue stays unknown.
         """
         for cmd_id in cmd_ids:
+            if cmd_id in self._goal_checkpointed:self.incomplete=True
             a=self._entries.get(cmd_id)
             if a is None:continue
             if a.native_ok is True or a.effect is not None:

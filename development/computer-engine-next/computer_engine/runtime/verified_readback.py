@@ -165,7 +165,7 @@ class PinnedActionEvidence:
         if not actual:return False
         if is_c2_trial(trial):
             return (direct_trial_source_allowed(trial,seed.binding.source) and seed._c2
-                    and seed._brain.cfg.max_turns==C2_MAX_ACTIONS and seed.lease.c2_target_bound
+                    and (seed._c3_goal.permits_pin() if seed._c3_goal is not None else seed._brain.cfg.max_turns==C2_MAX_ACTIONS) and seed.lease.c2_target_bound
                     and seed._c2_action_key is not None and c2_command_key(seed._c2_action_cmd)==seed._c2_action_key)
         return (scroll_trial_source_allowed(trial,seed.binding.source)
                 and seed._brain.cfg.max_turns==1 and seed.lease.scroll_target_bound
@@ -180,7 +180,8 @@ class PinnedActionEvidence:
             cmd=seed._c2_action_cmd
             if (cmd is None or c2_command_key(cmd)!=seed._c2_action_key or a.verb!=cmd.verb
                     or a.line!=cmd.as_written or a.identity.epoch!=seed.binding.frame_identity.epoch
-                    or a.identity.mapping!=seed.binding.frame_identity.mapping or len(acted)>C2_MAX_ACTIONS
+                    or a.identity.mapping!=seed.binding.frame_identity.mapping
+                    or len(acted)>C2_MAX_ACTIONS+(1 if seed._c3_goal is not None else 0)
                     or any(r.effect is None or r.native_ok is not True or r.cancelled or r.conflict
                            for r in acted[:-1])):
                 return None,None
