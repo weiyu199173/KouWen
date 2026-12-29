@@ -17,6 +17,7 @@ import sys
 import tempfile
 import threading
 from desktop.assistant import quick_appearance
+from desktop.native.input_method_env import DESKTOP_IM_ENV_KEYS
 from desktop.native.vis_theme import interface_theme,interface_geometry,gtk_priority,gtk_common,round_native_surface
 
 REPO=Path(__file__).resolve().parents[2]
@@ -78,7 +79,7 @@ class Installed:
     def child_env(self,key=None):
         allowed=("PATH","SHELL","LANG","LANGUAGE","LC_ALL","LC_CTYPE","USER","LOGNAME",
                  "XDG_RUNTIME_DIR","XDG_CURRENT_DESKTOP","XDG_SESSION_TYPE","WAYLAND_DISPLAY",
-                 "DISPLAY","XAUTHORITY","DBUS_SESSION_BUS_ADDRESS","GDK_BACKEND")
+                 "DISPLAY","XAUTHORITY","DBUS_SESSION_BUS_ADDRESS","GDK_BACKEND",*DESKTOP_IM_ENV_KEYS)
         env={k:os.environ[k] for k in allowed if k in os.environ}
         home=self.root/"cli-home"
         env.update(HOME=str(home),XDG_CONFIG_HOME=str(home/".config"),XDG_DATA_HOME=str(home/".local/share"),

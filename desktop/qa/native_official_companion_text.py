@@ -22,10 +22,12 @@ SHA=("ec1716ae3b53832ffbb05207ea472eb6b65f6e5074ff5560a75a166ad24bc8ae3d066"
 # Only the owner's already-registered canonical Desktop launcher. This
 # opens/focuses (or normally cold-starts) that single official application,
 # never a session, task, model request, URL or arbitrary command.
+from desktop.native.input_method_env import DESKTOP_IM_ENV_KEYS
+
 _WORKBENCH_ARGV=("/usr/bin/gtk-launch","deepseek-harness-kouwen")
 _WORKBENCH_ENV=("PATH","HOME","USERPROFILE","SHELL","LANG","LANGUAGE","LC_ALL",
     "XDG_RUNTIME_DIR","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","XDG_STATE_HOME",
-    "XDG_CURRENT_DESKTOP","XDG_SESSION_TYPE","WAYLAND_DISPLAY","DISPLAY","XAUTHORITY","DBUS_SESSION_BUS_ADDRESS")
+    "XDG_CURRENT_DESKTOP","XDG_SESSION_TYPE","WAYLAND_DISPLAY","DISPLAY","XAUTHORITY","DBUS_SESSION_BUS_ADDRESS",*DESKTOP_IM_ENV_KEYS)
 
 
 def _canonical_workbench_available():
@@ -983,7 +985,7 @@ def main(*,native_first_owner_factory=None,native_x11_selection=None,native_star
     # Existing official app settings and credential storage remain exactly
     # where the user configured them. No environment API key is read/copied.
     allowed=("PATH","HOME","USERPROFILE","SHELL","LANG","LANGUAGE","XDG_RUNTIME_DIR","XDG_CONFIG_HOME","XDG_DATA_HOME","XDG_CACHE_HOME","XDG_STATE_HOME",
-             "XDG_CURRENT_DESKTOP","XDG_SESSION_TYPE","WAYLAND_DISPLAY","DISPLAY","XAUTHORITY","DBUS_SESSION_BUS_ADDRESS")
+             "XDG_CURRENT_DESKTOP","XDG_SESSION_TYPE","WAYLAND_DISPLAY","DISPLAY","XAUTHORITY","DBUS_SESSION_BUS_ADDRESS",*DESKTOP_IM_ENV_KEYS)
     env={k:os.environ[k] for k in allowed if k in os.environ}
     env.update(DSH_HOME=str(dsh_home),DSH_KOUWEN_PAIR_ID=pair,DSH_KOUWEN_PAIR_SECRET=secret,APPIMAGE_EXTRACT_AND_RUN="1",XDG_DATA_HOME=str(data))
     if args.confirmed_one_official_voice_preview:env["DSH_KOUWEN_VOICE_PREVIEW"]="1"

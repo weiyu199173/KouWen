@@ -41,6 +41,20 @@ class GuideTests(unittest.TestCase):
             self.assertIn(d.signature,cmd)
             self.assertNotIn(key," ".join(cmd))
             self.assertNotIn("--submit-once",cmd)
+    def test_desktop_input_method_survives_isolated_guide_environment(self):
+        from desktop.native.input_method_env import DESKTOP_IM_ENV_KEYS
+        from desktop.qa.native_official_companion_text import _WORKBENCH_ENV
+        with TemporaryDirectory() as temp:
+            root=Path(temp);i=Installed(root,root/"native",root/"trusted.AppImage")
+            fields={"GTK_IM_MODULE":"fcitx","QT_IM_MODULE":"fcitx","XMODIFIERS":"@im=fcitx",
+                    "IBUS_ADDRESS":"unix:abstract=synthetic-ibus"}
+            with patch.dict(os.environ,{**fields,"DEEPSEEK_API_KEY":"other-key","GTK_PATH":"/untrusted/plugin","GTK_IM_MODULE_FILE":"/untrusted/modules"},clear=True):
+                env=i.child_env("sk-fixture-not-real")
+            self.assertEqual({k:env[k] for k in DESKTOP_IM_ENV_KEYS},fields)
+            self.assertTrue(set(DESKTOP_IM_ENV_KEYS)<=set(_WORKBENCH_ENV))
+            self.assertNotIn("DEEPSEEK_API_KEY",env)
+            self.assertNotIn("GTK_PATH",env);self.assertNotIn("GTK_IM_MODULE_FILE",env)
+            self.assertEqual(env["HOME"],str(root/"cli-home"))
     def test_native_guide_review_exact_scope_revision_and_revocation(self):
         from desktop.assistant.session import Assistant
         from desktop.assistant.persistent_interaction_consent import InteractionScopeStore
