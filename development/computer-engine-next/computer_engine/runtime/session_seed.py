@@ -106,6 +106,7 @@ class SessionSeed:
             raise ValueError("one complete original coordinate/action line required")
         self.binding,self.lease,self.space,self.provider=d.binding,lease,space,provider
         self.frame,self.line,self.command=frame,d.proposal,parts[0]
+        self.decision_goal=d.goal
         self.task_current,self.scope_current=task_current,scope_current
         self.observation_current,self.identity_for,self.effect_current=observation_current,identity_for,effect_current
         self._brain=self._owner=self._native_id=None
@@ -116,7 +117,8 @@ class SessionSeed:
         self._effect_pin=None # one active historical action pair, never an input frame/lease
         self._c2=False;self._c2_plan=None;self._c2_action_cmd=None;self._c2_action_key=None
         self._c2_focus=None;self._c2_candidate_focus=None
-        self._c3_goal=None # dormant explicit source-only capability; no production caller
+        self._c3_goal=None # selected C3 or dormant explicit fixture only
+        self._c3_paused_stop=None
         from .action_ledger import ActionLedger
         self.action_ledger=ActionLedger(self)
 

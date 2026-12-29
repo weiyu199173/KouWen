@@ -189,6 +189,9 @@ async def defer_claimed_c(owner,result,claim,*,host_current,enqueue_final,advanc
         # No await between Host queue retention and exact old input veto.
         # This is the old task's real original Stop, not another Brain.
         handoffs(owner)[key(x)]=h
+        goal=getattr(h.seed,"_c3_goal",None)
+        if goal is not None and goal.selection is not None and goal.state=="running":
+            goal.state="handoff";goal.reason="explicit_same_goal_revision"
         h.seed.cancel()
         from .native_handoff_wire import native_required
         if native_required(owner):

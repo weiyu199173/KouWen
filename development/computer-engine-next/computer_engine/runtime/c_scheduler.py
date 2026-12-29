@@ -97,7 +97,7 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
                              retire_native, resume_current, scope_current,
                              observation_current, identity_for, effect_current,
                              approved_context="", context_current=None, execution_barrier=None, advance_current=None,
-                             configure_seed=None):
+                             configure_seed=None, resume_preflight=None):
     """Run on the authenticated owner's serialized event lane.
 
     host_current(result,claim,native_id_or_none,brain_or_none): exact current
@@ -132,6 +132,7 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
     relation=d.relation
     lease=result.lease
     key=(x.profile_ref,x.task_id)
+    paused_goal=False
     if result._adoption.locked():
         # A duplicate caller must NOT retire the already running seed lease.
         old=getattr(owner,"_kouwen_c_native",{}).get(key)
@@ -145,6 +146,7 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
             or not context_ok
             or advance_current is not None and not callable(advance_current)
             or configure_seed is not None and not callable(configure_seed)
+            or resume_preflight is not None and not callable(resume_preflight)
             or execution_barrier is not None and (type(execution_barrier) is not CExecutionBarrier
                  or not execution_barrier.pending or execution_barrier.bound)):
         lease.cancel()
@@ -188,12 +190,20 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
                 lease.cancel()
                 return CDispatchReceipt("not_admitted","Host task already has a native execution reference",prior)
         else:
+            current_prior_task=owner.tasks.get(prior.native_task_id) if prior is not None else None
+            from .chained_trial import is_c3_trial
+            rt=getattr(owner,"_direct_owner_runtime",None)
+            old=getattr(rt,"_c2_last_transfer",None)
+            paused_goal=(is_c3_trial(getattr(getattr(rt,"selection",None),"c_trial",None))
+                         and old is not None and old[1]==prior and old[3]._c3_goal is not None
+                         and old[3]._c3_goal.state=="paused"
+                         and current_prior_task is not None and current_prior_task.status=="queued")
             if (prior is None or prior.project_ref!=x.project_ref
                     or prior.owner_generation!=x.owner_generation
                     or prior.phase not in ("scheduled","retired")
                     or not relation_revision_current(owner,result,claim,prior,advance_current)
                     or owner.tasks.get(prior.native_task_id) is None
-                    or owner.tasks.get(prior.native_task_id).status!="done"
+                    or current_prior_task.status!="done" and not paused_goal
                     or prior.native_task_id not in owner.user_tasks):
                 lease.cancel()
                 return CDispatchReceipt("not_admitted","prior same-owner task/revision unavailable",prior)
@@ -290,11 +300,12 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
                 if refs.get(key) is not ref:return
                 # A failed resume reservation never overwrites the exact
                 # old executed reference when no original input was sent.
-                refs[key]=pending_handoff.prior if strict_resume else replace(ref,phase="retired")
+                refs[key]=pending_handoff.prior if strict_resume else prior if paused_goal else replace(ref,phase="retired")
                 if owner.current==t.id:
                     owner.tasks.note(reason+"; no input posted",t.id)
-                    owner.tasks.done(t.id,reason=reason)
-                    owner.stopped.add(t.id);owner.current=None
+                    if paused_goal:owner.tasks.pause_goal(t.id)
+                    else:owner.tasks.done(t.id,reason=reason);owner.stopped.add(t.id)
+                    owner.current=None
                 try:retire_native(result,claim,t.id,reason)
                 except Exception:pass
             if not execution_barrier.bind(cancel_pending):
@@ -308,7 +319,9 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
                                 try:
                                     return (frame is seed.frame and lease.original_for_owner() is frame
                                          and not seed._cancelled.is_set() and adopt_current(result,claim,brain)
-                                         and scope_current(b,seed.command,frame,owner,t.id) is True
+                                         and (scope_current(b,seed.command,frame,owner,t.id) is True
+                                              if resume_preflight is None
+                                              else resume_preflight(seed,frame,owner,t.id) is True)
                                          and observation_current(b,frame,owner,t.id) is True
                                          and adopt_current(result,claim,brain))
                                 except Exception:return False
@@ -338,12 +351,13 @@ async def schedule_claimed_c(owner, result, claim, *, host_current, bind_native,
         lease.cancel()
         if seed is not None:seed.cancel()
         if ref is not None:
-            ref=replace(ref,phase="retired");refs[key]=ref
+            ref=replace(ref,phase="retired");refs[key]=prior if paused_goal else ref
         if t is not None:
             # Keep the actual original id and history. A failed followup
             # must not erase its earlier verified/unknown outcome.
             owner.tasks.note(reason,t.id)
-            owner.tasks.done(t.id,reason=reason)
+            if paused_goal:owner.tasks.pause_goal(t.id)
+            else:owner.tasks.done(t.id,reason=reason)
             if created or previous_stopped:owner.stopped.add(t.id)
             else:owner.stopped.discard(t.id)
             if previous_asked:owner.asked.add(t.id)

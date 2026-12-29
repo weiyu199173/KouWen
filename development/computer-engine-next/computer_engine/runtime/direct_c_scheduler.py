@@ -61,8 +61,9 @@ class DirectCScheduler:
                 from .verified_readback import native_clock_required
                 receipt=f.receipt_for(f.latest_frame)
                 if (not direct_trial_source_allowed(permit.runtime.selection.c_trial,permit.header["source"]) or permit.header["v"]!=2
-                        or {tuple(r) for r in g["allowed"]}!={("A",None),("C","new")}
-                        or "prior_c" in g or receipt is None or receipt.source_kind!="x11_sync"
+                        or not is_c3_trial(permit.runtime.selection.c_trial) and (
+                            {tuple(r) for r in g["allowed"]}!={("A",None),("C","new")} or "prior_c" in g)
+                        or receipt is None or receipt.source_kind!="x11_sync"
                         or receipt.target_signature!=g.get("target_signature") or not native_clock_required(o)):
                     return frozenset()
                 return frozenset({"click","scroll"}) if is_chain_trial(permit.runtime.selection.c_trial) else frozenset({"scroll"})
@@ -133,12 +134,14 @@ class DirectCScheduler:
             c2=is_chain_trial(permit.runtime.selection.c_trial)
             c3=is_c3_trial(permit.runtime.selection.c_trial)
             if c2 and (h["v"]!=2 or not direct_trial_source_allowed(permit.runtime.selection.c_trial,h["source"])
-                    or d.relation!="new" or result.target_proposal.alias!="new" or "prior_c" in g
+                    or not c3 and (d.relation!="new" or result.target_proposal.alias!="new" or "prior_c" in g)
+                    or c3 and (d.relation not in ("new","continue","revise")
+                              or result.target_proposal.alias!=("new" if d.relation=="new" else "t1"))
                     or result.verbs!=frozenset({"click","scroll"}) or not result.lease.c2_target_bound
                     or not _proposal_valid(d,result.lease.original_for_owner(),result.space,result.verbs,
                                            c_trial=permit.runtime.selection.c_trial)):
                 return reject("bounded C2 first pointer proposal unavailable")
-            if c2:
+            if c2 and (not c3 or d.relation=="new"):
                 from .c2_quiescence import new_c_issue
                 issue=new_c_issue(permit.runtime,permit)
                 if issue is not None:
@@ -228,11 +231,25 @@ class DirectCScheduler:
                     from .native_handoff_wire import native_channel
                     lane=native_channel(o);hs=pending_handoff
                     return (hs.phase=="ready" and hs.prior==prior and hs.job.done() and o.job is hs.job
+                        and (not c3 or (hs.seed._c3_goal is not None and hs.seed._c3_goal.state=="handoff"
+                             and hs.seed.binding.authority_epoch==b.authority_epoch))
                         and hs.seed.action_ledger.ready and hs.latest_update.matches(b,d.relation,execution=x)
                         and lane is not None and lane.release_current(hs,result.lease.original_for_owner(),i))
                 old_seed=getattr(old_brain,"_kouwen_session_seed",None)
                 proof=old_seed._proof if old_seed is not None else None
                 old_job=o.job
+                if c3:
+                    from .c2_quiescence import new_c_issue
+                    old=permit.runtime._c2_last_transfer
+                    goal=getattr(old_seed,"_c3_goal",None)
+                    floor=proof.identity if proof is not None else old_seed.binding.frame_identity
+                    return (old is not None and old[1]==prior and old[2] is old_job and old[3] is old_seed
+                            and goal is not None and goal.state=="paused" and goal.selection is permit.runtime.selection
+                            and o.last_planned==(tid,old_brain) and old_seed.action_ledger.ready
+                            and old_seed.binding.authority_epoch==b.authority_epoch
+                            and floor.epoch==i.epoch and floor.mapping==i.mapping
+                            and i.frame_seq>floor.frame_seq and i.captured_ns>floor.captured_ns
+                            and new_c_issue(permit.runtime,permit) is None)
                 return (o.last_planned==(tid,old_brain) and old_seed._brain is old_brain
                     and old_seed._owner is o and old_seed._native_id==tid
                     and prior.matches(old_seed.execution,tid) and tid not in o.stopped
@@ -360,6 +377,27 @@ class DirectCScheduler:
                 return permit.execution_current() is True and mapping(nid)
             except Exception:return False
 
+        def resume_preflight(seed,frame,owner,nid):
+            # The native release/resume receipt precedes Session.plan, so the
+            # running Brain's physical-input gate must still be closed. Check
+            # only the same exact sealed C3 first proposal and current frame
+            # here; this callback sends no physical action. The normal gate
+            # independently checks all scope, task and target again at post.
+            try:
+                if (not c3 or pending_handoff is None or pending_handoff.phase!="ready"
+                        or seed is not context_holder["seed"] or seed._owner is not o
+                        or seed._native_id!=nid or owner is not o or o.planning is not None
+                        or seed._entered or seed._first_active or seed._offered or seed._sent
+                        or seed._cancelled.is_set() or frame is not seed.frame
+                        or seed.binding is not b or seed.lease is not result.lease
+                        or not seed.action_ledger.ready or seed._effect_pin is not None
+                        or not c2_command_allowed(seed.command,first=True)
+                        or current_identity(b,frame,o,nid)!=i):return False
+                return (seed.lease.original_for_owner() is frame
+                        and seed.lease.c2_target_current(frame,seed.command) is True
+                        and permit.execution_current() is True)
+            except Exception:return False
+
         def identity_for(frame,owner):
             return f.identity_for(frame,o) if owner is o and scope_live() else None
 
@@ -378,7 +416,7 @@ class DirectCScheduler:
                 seed._c2=True;context_holder["seed"]=seed
                 if c3:
                     from .c3_goal_slices import configure_selected_goal
-                    if not configure_selected_goal(seed,brain,permit):return False
+                    if not configure_selected_goal(seed,brain,permit,prior_context=(claim.target.context if continuation and type(claim) is TargetClaim else "")):return False
                 permit.provider._kouwen_c2_continuation=seed.prepare_c2_continuation
                 permit.provider._kouwen_c2_context=seed.c2_continuation_context
             if single_scroll:
@@ -405,7 +443,8 @@ class DirectCScheduler:
             scope_current=scope_current,observation_current=observation_current,
             identity_for=identity_for,effect_current=effect_current,configure_seed=configure_seed,
             execution_barrier=barrier,advance_current=advance,
-            approved_context=approved,context_current=context_current)
+            approved_context=approved,context_current=context_current,
+            resume_preflight=resume_preflight if c3 and pending_handoff is not None else None)
         if receipt.status=="scheduled":
             if (type(receipt.native_ref) is not NativeCTaskRef or type(permit.native_ref) is not NativeCTaskRef
                     or not receipt.native_ref.matches(x,permit.native_ref.native_task_id)

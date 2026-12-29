@@ -226,7 +226,9 @@ class ComputerSession(TargetedStopMixin,Session):
                 from .native_handoff_wire import stop_handoffs
                 stop_handoffs(self,target)  # retained C may have released its original job already
                 native_id=self._direct_owner_runtime.retire_executing(target)
-                return None if native_id is None else await self.stop_task(native_id)
+                if native_id is not None:return await self.stop_task(native_id)
+                paused=self._direct_owner_runtime.stop_paused_goal(target)
+                return None if paused is None else await paused
         from .native_frame_factory import capability,parse_geometry,record_geometry,retire_frame_identity
         if kind=="media.frame.meta" and capability(self):
             try:

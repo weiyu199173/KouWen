@@ -87,6 +87,7 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
                 if data["utterance"]=="synthetic ordinary question":
                     text='{"v":2,"route":"A","disposition":"ready"}\nsynthetic answer'
                 else:text=json.dumps(dict(v=2,route="C",target="new",relation="new",goal=data["utterance"],proposal=self.proposal))
+                if self.first_wire_override is not None:text=self.first_wire_override
             elif isinstance(data,dict) and "questions" in data:
                 self.lanes.append("verify");self.assertEqual(len(pics),2)
                 self.verify_count+=1;self.verify_started.set()
@@ -96,6 +97,8 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
                 for q in data["questions"]:
                     row=dict(name=q["name"],type=q["type"])
                     if q["name"]==EFFECT_NAME:row["choice"]=UNKNOWN if self.refuse_effect_at==self.verify_count else VERIFIED
+                    elif q["name"]=="kouwen_c3_whole_goal":
+                        row["choice"]=("whole_goal_established" if self.verify_count>=self.desired and not getattr(self,"goal_unknown",False) else "whole_goal_incomplete_or_unknown")
                     else:row["probability"]=(.99 if self.verify_count>=self.desired else .05) if q["name"]=="step_done" else 0.
                     rows.append(row)
                 text=json.dumps({"answers":rows})

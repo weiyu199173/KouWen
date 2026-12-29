@@ -222,6 +222,16 @@ EDITS += [('freefall/brain/loop.py',
 
 EDITS += [('freefall/server/session.py', "            async with asyncio.timeout(self.cfg.max_seconds) as deadline:\n                self.task_deadline = deadline  # a Drive ask's wait is added to it", '            goal_slices = getattr(getattr(b, "_kouwen_session_seed", None), "_c3_goal", None)\n            # Explicit private selected C3 resource scope. Original task\n            # duration for every unselected legacy/C2 run stays byte-exact.\n            resource_seconds = goal_slices.max_seconds if goal_slices is not None and goal_slices.selection is not None else self.cfg.max_seconds\n            async with asyncio.timeout(resource_seconds) as deadline:\n                self.task_deadline = deadline  # a Drive ask\'s wait is added to it')]
 
+# Whole C3 goal evidence is distinct from an independently verified action.
+EDITS += [('freefall/brain/loop.py',
+  '                if p >= self.cfg.early_done_threshold:\n'
+  '                    result.status, result.verified_p = "done", p\n'
+  '                    result.summary = "verified complete after the original scoped action"',
+  '                goal_gate = getattr(checked, "_c3_goal", None)\n'
+  '                if p >= self.cfg.early_done_threshold and (goal_gate is None or goal_gate.goal_done(p)):\n'
+  '                    result.status, result.verified_p = "done", p\n'
+  '                    result.summary = "verified complete after the original scoped action"')]
+
 def patch_tree(root,once):
     for name,before,after in EDITS:
         p=root/name

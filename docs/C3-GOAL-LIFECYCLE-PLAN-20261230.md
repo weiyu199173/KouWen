@@ -32,3 +32,15 @@
 07:00 原首脑选择C3/new源代码里程碑：私有launch明确匹配 schema8预算 `c3_max_actions` / `c3_max_seconds`，经独立 trusted launch args 转为已选原Owner进程私有环境，不经提供方Key或用户文本/renderer，不改变C2。C3真正配置的原Brain目标续片按当前有效scope和预算、逐动作实证继续，超过早期 dormant16不终止。实际原Session合成17步/单首决策、20步已审阅预算下完成；另一8动作预算用尽真实原task queued且v2 `goal_paused`（任务仍未完成）；严格字段预算及旧C2不继承反例，3/3通过。此源代码仅C/new首发里程碑，C3/t1同任务真实handoff、paused Stop和Host实际联调仍在实现，未安装、未运行、不宣称完整。
 
 07:02 C3 Host目标事务软件里程碑：actual Host/原consent、synthetic PCM VAD/ListeningFinal、精确v2 owner IPC fixture 7/7。新C3审阅不能继承C2；原TaskID+rev1精确t1 continue/revise，原目标上下文来自实际严格claimed goal而非任意旧文字，续任务不把改口当全新TaskID。保留已一次认领的真实开麦activation/原语段身份来处理owner真实handoff后的重观察（不用重复ASR/claim），关麦仅精确撤销当前语音候选与保留指令，独立键盘和已接纳A不误停。goal_paused真实保留原逻辑任务，旧异步回执不串新revision；技术未投递不报权限错误。当前仅Host模拟原真实owner回执软件验收；实际引擎t1真实native release/ACK/新画面/续任务接线仍在实现，不安装。一个物理C同时执行，独立新C队列与多个逻辑目标registry后续完善，绝不把无关新指令误认作旧任务改口。
+
+## 07:09–07:12 双层循环与真实未达成语义
+
+负责人进一步纠正：**外层开麦控制会话一直存续，内层当前目标真正完成后只是一次反馈，返回持续监听接纳下一目标。** 例如当前显示网页、应用栏隐藏，目标“打开计算器算12×8”应由模型依据实际画面自行决定如何展开应用栏、找应用、点击、检查是否打开、输入与核对96；并非预设脚本。若用户中途换成找百度论文并整理文档，是不同新目标及新TaskID，同一个控制会话中安全冻结/释放旧物理动作后新观察新执行；同目标改口才更新原TaskID修订。无关独立新目标可排队，不能伪装成旧目标修订。完成单个目标不会关麦或撤权。已交付双层循环修订示意图。
+
+07:12 明确单步三态：预期实际效果已证实、已结算且真实证据确定预期效果未达成、效果/输入仍未知。目标“翻到页面最下面”下模型根据实际画面与滚动位置自主逐步规划、核验、再规划；未到底继续，不误将一次滚轮ACK或失败当任务终止。实际无效果且证据清楚可改变下一策略；不自动重发旧动作或伪装成功。未知需新鲜观察，仍未知保留任务并暂停物理输入。真正到底由整体目标证据决定。
+
+## 07:12 原同任务和整个目标证据软件里程碑
+
+源代码实际原owner精确暂停继续/Stop以及 active revise 原handoff：8个已核验动作后真实queued目标，明确continue在同一native TaskID rev2新画面续接，错误nonce无效，原精确Stop置queued→done/stopped；active语音改口旧动作1次、新revision1次，原native release/reobserve/resume真实合成链路，旧待续动作不重放。C3同一原独立核验请求增加明确whole-goal选择和同一动作/TaskID/revision/真实frame的GoalCompletionWitness，原全任务概率高不能代替目标证据；整包C3源代码相关合成37/37（含活跃改口1、暂停继续/停止、17步目标、generic高分但goal未知不报完成、开麦Host夹具与源/目标位置14项协议）。独立 `c3_goal_progress` 只存当前严格绑定的短观察进度，不是授权或执行证据；无实际新帧/旧回执/过期控制不接纳，待接真实C3自主action/observe/wait/goal_check JSON循环。下一步实现新目标replace/queue真实旧release与新TaskID、C3已结算无预期效果的独立类型、完整native动作扩展。仍无实际设备运行或真人验收，不合入main。
+
+D专业执行独立审计：保留实际官方RC1完整Session而非重造Brain。A/C仅用叩问自己的ASR/DeepSeek，不启动或查询DSH；D仅在精确目标签收后lazy建立受审官方配对、实际校验workspace资源/接收端/模型/preset，原Session CAS/new/continue/revise/observe/Stop；metadata-only配置不执行，独立签名D-only bridge不接ASR/first/用户叩问key。D source-only适配另行推进，后续D-enabled明确独立scope，不因D配置/故障影响A/C，旧不可认证已启动实例不强制退出或偷接私有资料。

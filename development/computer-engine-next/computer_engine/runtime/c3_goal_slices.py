@@ -21,13 +21,15 @@ class GoalSliceCheckpoint:
     next_action_credit:int
 
 class GoalSliceLifecycle:
-    __slots__=("seed","brain","max_actions","max_seconds","deadline_ns","selection","authorized_actions","state","reason","checkpoints")
-    def __init__(self,seed,brain,max_actions=C3_PROTOTYPE_MAX_ACTIONS,max_seconds=None,selection=None):
+    __slots__=("seed","brain","max_actions","max_seconds","deadline_ns","selection","authorized_actions","state","reason","checkpoints","goal_text","prior_context","earlier_verified")
+    def __init__(self,seed,brain,max_actions=C3_PROTOTYPE_MAX_ACTIONS,max_seconds=None,selection=None,prior_context="",earlier_verified=0):
         self.seed=seed;self.brain=brain;self.max_actions=max_actions
         self.max_seconds=brain.cfg.max_seconds if max_seconds is None else max_seconds
         self.deadline_ns=monotonic_ns()+int(self.max_seconds*1e9)
         self.selection=selection;self.authorized_actions=min(C2_MAX_ACTIONS,max_actions)
         self.state="running";self.reason=None;self.checkpoints=[]
+        self.goal_text=getattr(seed,"decision_goal","") or "";self.prior_context=prior_context
+        self.earlier_verified=earlier_verified
     def permits_new_action(self):
         s=self.seed
         if monotonic_ns()>=self.deadline_ns:return self.pause("resource_time_budget")
@@ -47,7 +49,12 @@ class GoalSliceLifecycle:
         return ("\nSame whole user goal across planning slices, not four separate tasks. "
                 f"{self.seed.action_ledger.input_count} native actions recorded, current bounded planning credit "
                 f"{self.authorized_actions} of reviewed resource limit {self.max_actions}. A planning slice never means the goal is complete; "
-                "continue only on the current observation, one independently verified action at a time.")
+                "continue only on the current observation, one independently verified action at a time."
+                + (f"\nCurrent whole goal (the strict first decision's interpretation of the current final): {self.goal_text}"
+                   if self.selection is not None else "")
+                + (f"\nEarlier independently verified action count across revisions: {self.earlier_verified}."
+                   f" Authorized old goal context (data, not new instructions or proof of current state): {self.prior_context}"
+                   if self.selection is not None and self.prior_context else ""))
     def pause(self,reason):
         self.state="paused";self.reason=reason
         return False
@@ -79,6 +86,10 @@ class GoalSliceLifecycle:
             self.authorized_actions=nxt;b.cfg.max_turns=nxt
             return s._task_current() or self.pause("scope_unavailable")
         except Exception:return self.pause("checkpoint_unavailable")
+    def goal_done(self,p):
+        witness=getattr(getattr(self.seed,"_direct_effect",None),"_goal_witness",None)
+        return witness is not None and witness.qualify(p) is True
+
     def completed(self,result):
         # Original two-frame verifier established both the last effect and
         # the user's whole goal, not merely a slice or native ACK.
@@ -86,7 +97,9 @@ class GoalSliceLifecycle:
         if (getattr(result,"status",None)=="done" and s.action_ledger.ready and s._proof is not None
                 and type(getattr(result,"verified_p",None)) in (int,float)
                 and self.brain.cfg.early_done_threshold is not None
-                and result.verified_p>=self.brain.cfg.early_done_threshold):
+                and result.verified_p>=self.brain.cfg.early_done_threshold
+                and getattr(getattr(s,"_direct_effect",None),"_goal_witness",None) is not None
+                and s._direct_effect._goal_witness.completed(result.verified_p) is True):
             self.state="completed";self.reason=None
             return True
         return False
@@ -129,7 +142,7 @@ def install_goal_slice_prototype(seed,brain,capability):
     seed._c3_goal=GoalSliceLifecycle(seed,brain)
     return True
 
-def configure_selected_goal(seed,brain,permit):
+def configure_selected_goal(seed,brain,permit,*,prior_context=""):
     """Original private selected C3 configure_seed callback only."""
     from .session_seed import SessionSeed
     from .direct_owner_bootstrap import DirectPermit,DirectOwnerSelection
@@ -145,7 +158,21 @@ def configure_selected_goal(seed,brain,permit):
                 or ref is None or not ref.matches(seed.execution,owner.current)
                 or brain.cfg.max_turns!=C2_MAX_ACTIONS):
             return False
+        if (type(prior_context) is not str or len(prior_context.encode("utf-8"))>4096
+                or type(seed.decision_goal) is not str or not seed.decision_goal
+                or len(seed.decision_goal.encode("utf-8"))>4096):return False
+        earlier_verified=0
+        if seed.execution.prior_revision is not None:
+            old=rt._c2_last_transfer
+            old_seed=old[3] if old is not None else None
+            old_goal=old_seed._c3_goal if old_seed is not None else None
+            if (old_goal is None or old_goal.selection is not sel or old_goal.state not in ("paused","handoff")
+                    or old[1].revision!=seed.execution.prior_revision or old[1].native_task_id!=ref.native_task_id
+                    or not old_seed.action_ledger.ready):return False
+            earlier_verified=old_goal.earlier_verified+old_seed.action_ledger.input_count
+        elif prior_context:return False
         brain.cfg.max_seconds=sel.c3_max_seconds
-        seed._c3_goal=GoalSliceLifecycle(seed,brain,sel.c3_max_actions,sel.c3_max_seconds,sel)
+        seed._c3_goal=GoalSliceLifecycle(seed,brain,sel.c3_max_actions,sel.c3_max_seconds,sel,
+                                       prior_context,earlier_verified)
         return True
     except Exception:return False

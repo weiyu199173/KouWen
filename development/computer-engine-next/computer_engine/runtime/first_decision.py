@@ -362,6 +362,8 @@ class FirstDecisionAttempt:
                     '\nA 普通问答：{"v":2,"route":"A","disposition":"ready"}，换行后流式回答；不打断其他任务。'
                     '\nC 当前明确电脑操作：{"v":2,"route":"C","target":"new","relation":"new","goal":"用户完整长期目标","proposal":"click X Y left"}'
                     ' 或明确滚动用 {"v":2,"route":"C","target":"new","relation":"new","goal":"用户完整长期目标","proposal":"scroll X Y 0 120"}。'
+                    ' 只有目标表中存在 t1 时才可继续或修改该完整目标：{"v":2,"route":"C","target":"t1","relation":"continue","goal":"完整持续目标","proposal":"click X Y left"}。'
+                    '用户明确改口才用 revise，保留同一逻辑任务。只选择真实已提供别名和关系。'
                     "只提议当前实际画面的单次左击或单次垂直滚轮（上 -120，下 120）。选择实际稳定可见目标，避开浮球、边缘、遮挡。"
                     "已有授权范围内按用户真实请求执行，不因切换应用反复索权。目标持续跨规划预算片，直到独立核验完整目标；预算到限只暂停。"
                     "不提前编造后续步骤，不固定坐标、不以脚本、工具、open、快捷键代替视觉。普通问答不自动继续。"
@@ -427,9 +429,13 @@ class FirstDecisionAttempt:
         self._spent = True
         allow_c_object_end=(direct_trial_source_allowed(self._c_trial,self.binding.source)
             and self.verbs==(frozenset({"click","scroll"}) if is_chain_trial(self._c_trial) else frozenset({"scroll"}))
-            and self.target_set is not None and len(self.target_set.targets)==1
-            and self.target_set.targets[0].alias=="new"
-            and self.target_set.targets[0].allowed==frozenset({("C","new")}))
+            and self.target_set is not None
+            and ((len(self.target_set.targets)==1 and self.target_set.targets[0].alias=="new"
+                  and self.target_set.targets[0].allowed==frozenset({("C","new")}))
+                 or (is_c3_trial(self._c_trial) and 1<=len(self.target_set.targets)<=2
+                     and all((t.alias=="new" and t.allowed==frozenset({("C","new")}))
+                         or (t.alias=="t1" and t.allowed<=frozenset({("C","continue"),("C","revise")}))
+                         for t in self.target_set.targets))))
         turn = DecisionTurn(self.binding) if self.target_set is None else MultiTargetDecisionTurn(
             self.target_set,allow_c_object_end=allow_c_object_end,
             scroll_trial=self._c_trial if allow_c_object_end else None)
@@ -501,7 +507,9 @@ class FirstDecisionAttempt:
                         from .direct_timing import VISUAL_LEASE_COUNTS
                         action_issue,command=(None,None) if original is None else _proposal_check(
                             d,original,self.space,self.verbs,c_trial=self._c_trial)
-                        if (allow_c_object_end and d.relation=="new" and proposal is not None and proposal.alias=="new"
+                        if (allow_c_object_end and proposal is not None
+                                and ((d.relation=="new" and proposal.alias=="new")
+                                     or (is_c3_trial(self._c_trial) and d.relation in ("continue","revise") and proposal.alias=="t1"))
                                 and original is not None and self._same_frame(original) and action_issue is None):
                             if is_chain_trial(self._c_trial):
                                 if self._lease.bind_c2_target(original,command):

@@ -208,16 +208,23 @@ class MultiTargetDecisionTurn:
     post-output Binding substitution, no fallback to an unbound target.
     """
     def __init__(self,envelope:TargetSet,*,allow_c_object_end=False,scroll_trial=None):
-        from .chained_trial import is_direct_trial,direct_trial_source_allowed
+        from .chained_trial import is_direct_trial,direct_trial_source_allowed,is_c3_trial
         if (type(envelope) is not TargetSet or type(allow_c_object_end) is not bool
                 or scroll_trial is not None and (not allow_c_object_end or not is_direct_trial(scroll_trial))):
             raise ValueError("authenticated v2 envelope required")
         source_allowed=(envelope.request.source=="text" if scroll_trial is None
                         else direct_trial_source_allowed(scroll_trial,envelope.request.source))
-        if allow_c_object_end and (not source_allowed or envelope.request.frame_identity is None
-                or len(envelope.targets)!=1 or envelope.targets[0].alias!="new"
-                or envelope.targets[0].allowed!=frozenset({("C","new")})):
-            raise ValueError("single exact new computer target required")
+        if allow_c_object_end:
+            if not source_allowed or envelope.request.frame_identity is None:
+                raise ValueError("current reviewed computer source and frame required")
+            exact_new=(len(envelope.targets)==1 and envelope.targets[0].alias=="new"
+                       and envelope.targets[0].allowed==frozenset({("C","new")}))
+            exact_c3=(is_c3_trial(scroll_trial) and 1<=len(envelope.targets)<=2
+                      and all((t.alias=="new" and t.allowed==frozenset({("C","new")}))
+                        or (t.alias=="t1" and t.allowed<=frozenset({("C","continue"),("C","revise")}))
+                        for t in envelope.targets))
+            if not exact_new and not exact_c3:
+                raise ValueError("exact reviewed computer target required")
         self._allow_c_object_end=allow_c_object_end
         self.c_object_without_newline=False
         self.envelope=envelope;self._legacy=DecisionTurn(envelope.request)

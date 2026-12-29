@@ -138,6 +138,28 @@ def watch_c(lane,entry,receipt,*,claim_reply=None):
                     and seed._c3_goal.state=="paused" and task is not None and task.status=="queued"
                     and type(outcome) is tuple and outcome==("goal_paused",None)
                     and ended.done() and not ended.cancelled() and o.current is None and o.planning is None):
+                def stop_paused():
+                    # Exact original queued revision only. This closes a
+                    # logical goal without claiming any old input effect.
+                    try:
+                        current=o.tasks.get(ref.native_task_id)
+                        goal=seed._c3_goal
+                        if (goal.state!="paused" or o.owner is not True or o.ws is not ws
+                                or not job.done() or o.current is not None or o.planning is not None
+                                or o._kouwen_c_native.get(key)!=ref
+                                or current is None or current.status!="queued"):return None
+                        closed=o.tasks.done(ref.native_task_id,reason="user stopped paused goal")
+                        if closed is None or closed.status!="done":return None
+                        goal.state="stopped";goal.reason="user_stopped_paused_goal"
+                        seed.cancel();o.stopped.add(ref.native_task_id);o.asked.discard(ref.native_task_id)
+                        seed._c3_paused_stop=None
+                        emit("stopped")
+                        async def publish():
+                            try:await o.publish_tasks(ref.native_task_id)
+                            except Exception:pass
+                        return publish()
+                    except Exception:return None
+                seed._c3_paused_stop=stop_paused
                 emit("goal_paused")
             elif clean_unknown_retirement(ended,task,outcome,actions):
                 emit("retired_unknown")

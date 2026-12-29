@@ -275,15 +275,41 @@ class DirectOwnerBootstrap:
         g=header["direct_grant"]
         if is_direct_trial(self.selection.c_trial):
             grants={tuple(row) for row in g["allowed"]}
+            c3=is_c3_trial(self.selection.c_trial)
             permitted={("A",None)}
-            if direct_trial_source_allowed(self.selection.c_trial,header["source"]):permitted.add(("C","new"))
+            if direct_trial_source_allowed(self.selection.c_trial,header["source"]):
+                permitted.add(("C","new"))
+                if c3:permitted.update({("C","continue"),("C","revise")})
             if (not multi or g["screen"]!="selected-display" or g["input"]!="selected-display"
                     or not g.get("target_signature") or g["dsh_configuration"] is not None
-                    or "prior_c" in g or not {("A",None)}<=grants<=permitted
-                    or is_chain_trial(self.selection.c_trial) and ("C","new") in grants and C2_FOCUS_CAPABILITY not in self.owner.capabilities
-                    or any(t["alias"]!="new" or t["allowed"]!=[["C","new"]]
-                           for t in header["targets"])):
+                    or not {("A",None)}<=grants<=permitted
+                    or is_chain_trial(self.selection.c_trial) and any(r=="C" for r,_ in grants)
+                       and C2_FOCUS_CAPABILITY not in self.owner.capabilities):
                 return None
+            if not c3:
+                if ("prior_c" in g or any(t["alias"]!="new" or t["allowed"]!=[["C","new"]] for t in header["targets"])):
+                    return None
+            else:
+                if any((t["alias"]=="new" and t["allowed"]!=[["C","new"]])
+                       or (t["alias"]!="new" and (t["alias"]!="t1" or not {tuple(a) for a in t["allowed"]}<=
+                           {("C","continue"),("C","revise")})) for t in header["targets"]):return None
+                previous=self._c2_last_transfer
+                old_goal=getattr(previous[3],"_c3_goal",None) if previous is not None else None
+                # Do not orphan an independent unfinished logical goal by
+                # publishing another new candidate in the same reviewed owner.
+                if (any(t["alias"]=="new" for t in header["targets"]) and old_goal is not None
+                        and old_goal.state not in ("completed","stopped")):
+                    return None
+                if any(t["alias"]=="t1" for t in header["targets"])!=("prior_c" in g):return None
+                if "prior_c" in g:
+                    from dataclasses import asdict
+                    if previous is None:return None
+                    old,ref,job,seed=previous;goal=getattr(seed,"_c3_goal",None)
+                    if (asdict(ref)!=g["prior_c"] or seed.binding.authority_epoch!=header["authority_epoch"]
+                            or seed._owner is not self.owner or goal is None or goal.selection is not self.selection
+                            or goal.state not in ("running","paused","handoff")
+                            or self.owner._kouwen_c_native.get((ref.profile_ref,ref.task_id))!=ref):
+                        return None
         # Native session's actual no-device capability is fixed at the
         # original authenticated startup. Never downgrade a selected screen
         # or use a no-screen parent request on a real capture owner.
@@ -333,7 +359,9 @@ class DirectOwnerBootstrap:
                         allow_scroll_target=(is_scroll_trial(self.selection.c_trial) and multi
                             and scroll_trial_source_allowed(self.selection.c_trial,header["source"]) and {tuple(row) for row in g["allowed"]}=={("A",None),("C","new")}),
                         allow_c2_target=(is_chain_trial(self.selection.c_trial) and multi
-                            and direct_trial_source_allowed(self.selection.c_trial,header["source"]) and {tuple(row) for row in g["allowed"]}=={("A",None),("C","new")}))
+                            and direct_trial_source_allowed(self.selection.c_trial,header["source"])
+                            and (is_c3_trial(self.selection.c_trial) and any(r[0]=="C" for r in g["allowed"])
+                                 or not is_c3_trial(self.selection.c_trial) and {tuple(row) for row in g["allowed"]}=={("A",None),("C","new")})))
                     if p.lease is None:raise ValueError("actual current native frame lease unavailable")
                 verbs=frozenset()
                 if any(row[0]=="C" for row in g["allowed"]):
@@ -392,6 +420,15 @@ class DirectOwnerBootstrap:
                     async def release():
                         if matches(ref,job,seed):await o.stop_task(ref.native_task_id)
                     return release()
+            # A paused C3 goal has no executing permit. The exact original
+            # transferred cancel witness still names only its queued revision.
+            if is_c3_trial(self.selection.c_trial) and self._c2_last_transfer is not None:
+                old,ref,job,seed=self._c2_last_transfer
+                proof=getattr(seed,"_kouwen_exact_cancel",None)
+                if (type(proof) is tuple and len(proof)==3 and dict(proof[0])==value
+                        and proof[1]==ref and proof[2] is job):
+                    stopped=self.stop_paused_goal(ref.native_task_id)
+                    if stopped is not None:return stopped
             # During actual retained handoff the old plan/provider may have
             # ended already. Cancel only a surviving original handoff whose
             # seed still carries the identical original claim-cancel
@@ -414,6 +451,18 @@ class DirectOwnerBootstrap:
         except Exception:return None
         return None
 
+    def stop_paused_goal(self,native_id=None):
+        try:
+            if not is_c3_trial(self.selection.c_trial) or self._c2_last_transfer is None:return None
+            old,ref,job,seed=self._c2_last_transfer;o=self.owner
+            if (native_id is not None and ref.native_task_id!=native_id
+                    or old.runtime is not self or old.phase!="retired" or old.native_ref!=ref
+                    or seed._owner is not o or seed._native_id!=ref.native_task_id
+                    or not ref.matches(seed.execution,ref.native_task_id) or not job.done()
+                    or o._kouwen_c_native.get((ref.profile_ref,ref.task_id))!=ref
+                    or not callable(seed._c3_paused_stop)):return None
+            return seed._c3_paused_stop()
+        except Exception:return None
     def retire_executing(self,native_id=None):
         p=self.executing
         if p is None or p.native_ref is None:return None
@@ -423,6 +472,12 @@ class DirectOwnerBootstrap:
         p.retire("exact native C Stop")
         return actual
     def stop(self):
+        # A real owner-wide Stop/revoke retires a queued goal as well; it
+        # cannot silently resume later when this owner closes.
+        paused=self.stop_paused_goal()
+        if paused is not None:
+            try:asyncio.create_task(paused)
+            except RuntimeError:paused.close()
         self.c1_verified_scroll=None
         self.cancel_connection_warm()
         for p in (self.pending,self.executing):
