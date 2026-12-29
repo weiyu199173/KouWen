@@ -1056,6 +1056,19 @@ def main(*,native_first_owner_factory=None,native_x11_selection=None,native_star
                 audio_worker=OrdinaryAudioWorker(audio_session,audio_source,approval,owner)
                 audio_worker.start() # source remains closed until original mic click
             with make_server(core) as server:
+                if native:
+                    # This is a private native-menu/delete-event callback,
+                    # never renderer/HTTP input. Report intent even if a
+                    # later cleanup returns an error; the exit status is
+                    # still observed and preserved separately by the guide.
+                    announced=False
+                    def user_exit():
+                        nonlocal announced
+                        if announced:return
+                        announced=True
+                        try:print('{"kouwenLocalLifecycle":1,"event":"user_exit"}',flush=True)
+                        except OSError:pass
+                    server._native_user_exit=user_exit
                 if args.submit_once:
                     # Native UI is still the original app. No synthetic
                     # keyboard/input injection or alternate model client.

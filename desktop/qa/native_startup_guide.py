@@ -148,6 +148,18 @@ def ready(port):
         with socket.socket() as s:s.bind(("127.0.0.1",port))
     except OSError as e:raise RuntimeError("已有联调运行或本地端口不可用，请先退出旧叩问。") from e
 
+def user_exit_record(line):
+    if len(line)>128:return False
+    try:v=json.loads(line)
+    except (ValueError,UnicodeError):return False
+    return (type(v) is dict and type(v.get("kouwenLocalLifecycle")) is int
+            and v=={"kouwenLocalLifecycle":1,"event":"user_exit"})
+
+def reopen_after_child_exit(code,user_exit):
+    # A genuine launch error may reopen setup, but an explicitly closed
+    # pet must not reopen it merely because cleanup returned nonzero.
+    return code!=0 and user_exit is not True
+
 def metrics_record(line):
     if len(line)>65536:return None
     try:v=json.loads(line)
@@ -602,21 +614,26 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
             Secret.password_clear_sync(schema,attrs,None);entry.set_text("");remember.set_active(False);say("已清除本安装档案保存的密钥。")
         except Exception:say("无法清除系统密钥环记录。",True)
     load.connect("clicked",use_saved);forget.connect("clicked",clear_saved)
-    def finish(code):
+    def finish(code,user_exit=False):
         state["running"]=False
-        if code==0:state["closed"]=True;Gtk.main_quit()
+        if not reopen_after_child_exit(code,user_exit):state["closed"]=True;Gtk.main_quit()
         else:win.show_all();show_step(4);say(f"运行未成功启动（退出码 {code}），请核对设置后重试。",True)
         return False
     def collect(proc):
-        records=[]
+        records=[];user_exit=False
         try:
             for line in proc.stdout:
+                if user_exit_record(line):user_exit=True;continue
                 report=metrics_record(line)
                 if report is not None and len(records)<12:records.append(report)
             code=proc.wait()
+            # Preserve actual child exit code even when the user's exit
+            # intent suppresses reopening; do not equate intent with clean
+            # release. This fixed, content-free event is not model/OS proof.
+            if user_exit:records.append({"kouwenLocalLifecycle":1,"event":"user_exit"})
             if records:save_metrics(installed.profile,records,code)
         except Exception:code=proc.wait()
-        GLib.idle_add(finish,code)
+        GLib.idle_add(finish,code,user_exit)
     def launch():
         if design_preview:state["closed"]=True;Gtk.main_quit();return
         key=entry.get_text().strip()

@@ -100,6 +100,20 @@ class GuideTests(unittest.TestCase):
         self.assertIsNone(row["first"]["unsafe"]);self.assertNotIn("key",row)
         self.assertEqual(row["first"]["clock"],"host.monotonic")
 
+    def test_explicit_native_exit_not_mistaken_for_startup_failure(self):
+        from desktop.qa.native_startup_guide import user_exit_record,reopen_after_child_exit
+        marker='{"kouwenLocalLifecycle":1,"event":"user_exit"}'
+        self.assertTrue(user_exit_record(marker))
+        for invalid in ('{"kouwenLocalLifecycle":true,"event":"user_exit"}',
+                        '{"kouwenLocalLifecycle":1,"event":"failed"}',
+                        '{"kouwenLocalLifecycle":1,"event":"user_exit","extra":1}',"raw text"):
+            self.assertFalse(user_exit_record(invalid))
+        for code in (0,1,2,-15):
+            self.assertFalse(reopen_after_child_exit(code,True))
+        self.assertFalse(reopen_after_child_exit(0,False))
+        self.assertTrue(reopen_after_child_exit(1,False))
+        self.assertTrue(reopen_after_child_exit(2,False))
+
     def test_wizard_progress_and_manual_skip_never_grant_online_authority(self):
         self.assertEqual(STEPS,("认识叩问","个性化","环境检测","安装与版本","连接认知","系统授权"))
         self.assertTrue(step_allowed(0))

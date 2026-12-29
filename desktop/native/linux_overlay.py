@@ -767,6 +767,13 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     pending_move=None;motion_poll=0;motion_deadline=0.;advancing=False
     first_key_area=first_stop_area=();first_pending=None
     layout_frames=0;startup_stage='await_layout';last_probe=0.0;probes=0
+    def user_exit(*_):
+        # Intent is separate from eventual shutdown/owner-release status.
+        # Report only the owned UI's explicit exit action, before teardown.
+        callback=getattr(server,"_native_user_exit",None)
+        if callable(callback):callback()
+        window.destroy()
+        return True
     def fail(reason):
         if not failure:failure.append(reason)
         window.destroy()
@@ -1349,7 +1356,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             item=Gtk.MenuItem(label='关闭本机语音')
             item.connect('activate',mute_voice);menu.append(item)
         item=Gtk.MenuItem(label='退出虚空叩问')
-        item.connect('activate',lambda *_:window.destroy());menu.append(item);menu.show_all()
+        item.connect('activate',user_exit);menu.append(item);menu.show_all()
         menu.attach_to_widget(window,None);menu.popup_at_pointer(event)
         return True
     view.connect('context-menu',context_menu)
@@ -1382,6 +1389,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             return False
         view.connect('button-press-event',native_context)
     view.connect('web-process-terminated',lambda *_:fail('桌宠界面进程已退出，请手动重新打开。'))
+    window.connect('delete-event',user_exit)
     window.connect('destroy',lambda *_: Gtk.main_quit() if Gtk.main_level() else None)
     window.add(mic_overlay if mic_overlay is not None else view);window.realize();native=window.get_window()
     disp.sync();xid=native.get_xid();shape.set(xid) # initially click-through, even while loading
