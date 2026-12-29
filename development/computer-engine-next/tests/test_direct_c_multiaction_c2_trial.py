@@ -4,7 +4,7 @@ from unittest.mock import patch
 import httpx
 from freefall.providers import _http
 from tests.test_direct_owner_bootstrap_regression import CLOCK
-from tests.test_direct_c_keyboard_scroll_trial import C1Trial
+from tests import test_direct_c_keyboard_scroll_trial as c1
 from tests.test_direct_c_original_scheduler import sse
 from computer_engine.runtime.chained_trial import C2_TRIAL,C2_FOCUS_CAPABILITY
 from computer_engine.runtime.direct_first_provider import BASE_URL
@@ -14,16 +14,16 @@ from computer_engine.runtime.session import ComputerSession
 class C2Trial(unittest.IsolatedAsyncioTestCase):
     fixture_witness_signature="f"*64
     fixture_trial=C2_TRIAL
-    header=C1Trial.header;event=C1Trial.event;send=C1Trial.send
-    transaction=C1Trial.transaction;submit=C1Trial.submit;accept=C1Trial.accept
-    finish=C1Trial.finish;physical=C1Trial.physical
+    header=c1.C1Trial.header;event=c1.C1Trial.event;send=c1.C1Trial.send
+    transaction=c1.C1Trial.transaction;submit=c1.C1Trial.submit;accept=c1.C1Trial.accept
+    finish=c1.C1Trial.finish;physical=c1.C1Trial.physical
 
     async def asyncSetUp(self):
         create=ComputerSession.create
         async def actual_create(owner,data):
             return await create(owner,dict(data,capabilities=[*data.get("capabilities",[]),C2_FOCUS_CAPABILITY]))
         with patch.object(ComputerSession,"create",actual_create):
-            await C1Trial.asyncSetUp(self)
+            await c1.C1Trial.asyncSetUp(self)
         self.proposal="click 500 500"
         self.plans=["scroll 750 500 0 120","click 750 500"]
         self.plan_count=0;self.verify_count=0;self.desired=3
@@ -31,6 +31,7 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
         self.focus_fixture=False;self.focus_live=False;self.focus_navigation=True
         self.focus_token="d"*64;self.focus_rows=[]
         self.continuation_started=asyncio.Event();self.release_continuation=None
+        self.before_continuation=None
         receive=self.s.receive;original_send=self.ws.send
         async def focus_capture(msg):
             if not isinstance(msg,bytes):
@@ -96,6 +97,7 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(len(self.physical()),self.plan_count+1)
                 self.continuation_started.set()
                 if self.release_continuation is not None:await self.release_continuation.wait()
+                if self.before_continuation is not None:await self.before_continuation()
                 text=self.plans[self.plan_count];self.plan_count+=1
                 complete=not self.truncated
             return httpx.Response(200,headers={"content-type":"text/event-stream"},content=sse(text,complete=complete))
@@ -180,3 +182,82 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
         h,_=self.transaction(source="voice")
         await self.send(h);await self.event("unavailable")
         self.assertFalse(self.posts);self.assertFalse(self.physical())
+
+    async def test_navigation_false_denies_return_but_accepts_short_type(self):
+        self.focus_fixture=True;self.focus_navigation=False;self.plans=["type synthetic","press return"]
+        await self.start_c();await self.finish()
+        self.assertEqual([c["line"] for c in self.physical()],["click 160 90 left","type synthetic"])
+        self.assertEqual(self.states,["running","unknown"])
+
+    async def test_changed_live_focus_token_cannot_reuse_source_receipt(self):
+        self.focus_fixture=True;self.plans=["type synthetic"]
+        async def other_focus():
+            self.focus_token="e"*64
+            await self.frame("red",self.at+.15)
+        self.before_continuation=other_focus
+        await self.start_c();await self.finish()
+        self.assertEqual(len(self.physical()),1)
+        self.assertEqual(self.states,["running","unknown"])
+
+    async def test_disappeared_live_focus_cannot_reuse_source_receipt(self):
+        self.focus_fixture=True;self.plans=["type synthetic"]
+        async def other_focus():
+            self.focus_live=False
+            await self.frame("red",self.at+.15)
+        self.before_continuation=other_focus
+        await self.start_c();await self.finish()
+        self.assertEqual(len(self.physical()),1)
+        self.assertEqual(self.states,["running","unknown"])
+
+    async def test_original_known_risky_target_not_replaced_with_navigation_semantic(self):
+        from freefall.safety.gate import SafetyGate
+        assess=SafetyGate.assess
+        async def original_target(gate,cmd,*args,**kw):
+            # Synthetic native/AX conflicting existing target. No actual
+            # check is mocked: the original assess reads it and denies.
+            if cmd.verb=="press":kw["targets"]=[{"role":"button","title":"Send"}]
+            return await assess(gate,cmd,*args,**kw)
+        self.focus_fixture=True;self.plans=["type synthetic","press return"]
+        with patch.object(SafetyGate,"assess",original_target):
+            await self.start_c();await self.finish()
+        self.assertEqual([c["line"] for c in self.physical()],["click 160 90 left","type synthetic"])
+        self.assertNotIn("verified",self.states)
+
+    async def test_first_keyboard_and_oversized_pointer_rejected_before_native(self):
+        for i,line in enumerate(("press return","type synthetic","click 500 500 right","double 500 500","scroll 750 500 0 240"),1):
+            self.proposal=line
+            h,tx=self.transaction(i,source="voice")
+            _,r=await self.submit(h,tx)
+            self.assertEqual(r["status"],"blocked_visual")
+            self.assertFalse(self.physical())
+
+    async def test_actual_max_four_with_each_independent_effect_no_fifth(self):
+        self.desired=5;self.plans=["scroll 750 500 0 120","click 750 500","scroll 750 500 0 -120","click 500 500"]
+        await self.start_c();await self.finish()
+        self.assertEqual(len(self.physical()),4)
+        self.assertEqual(self.lanes,["first","verify"]+["continue","verify"]*3)
+        self.assertEqual(self.states,["running","unknown"])
+        self.assertTrue(self.seed().action_ledger.ready)
+
+
+class FocusReceipt(unittest.TestCase):
+    def test_exact_current_native_metadata_only(self):
+        from types import SimpleNamespace
+        from computer_engine.runtime.native_frame_factory import parse_native_focus
+        owner=SimpleNamespace(capabilities={C2_FOCUS_CAPABILITY})
+        sig="f"*64
+        g=dict(captured_mono_ns=1000,seq=4,capture_epoch=2,layout_revision=3,
+            clock_ref=CLOCK,region=[0.,0.,320.,180.],source_kind="x11_sync",scope_kind="screen")
+        w=dict(v=1,frame_seq=4,capture_epoch=2,layout_revision=3,target_signature=sig,
+            clock_ref=CLOCK,observed_mono_ns=1020,token="d"*64,editable=True,navigation=True,rect=[120,70,150,70])
+        parse=lambda raw:parse_native_focus(owner,{"kouwen_focus":raw},g,sig,1100)
+        self.assertEqual(parse(w).wire(),w)
+        for changed in (dict(frame_seq=3),dict(capture_epoch=1),dict(layout_revision=5),dict(observed_mono_ns=999),
+                        dict(observed_mono_ns=1101),dict(target_signature="e"*64),dict(clock_ref="other"),
+                        dict(rect=[300,0,30,20]),dict(editable=False),dict(navigation="yes"),dict(token="bad"),
+                        dict(extra="not an original receipt")):
+            with self.subTest(changed=list(changed)):
+                with self.assertRaises(ValueError):parse(dict(w,**changed))
+        owner.capabilities.clear()
+        with self.assertRaises(ValueError):parse(w)
+        self.assertIsNone(parse_native_focus(owner,{},g,sig,1100))
