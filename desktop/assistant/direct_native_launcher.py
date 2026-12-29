@@ -17,8 +17,8 @@ from .native_first_application import NativeFirstApplication, NativeFirstCapabil
 from computer_engine.runtime.direct_first_provider import DirectFirstReceiver, KEY_SLOT, NAME
 from computer_engine.runtime.direct_owner_bootstrap import DirectOwnerSelection
 from computer_engine.runtime.native_frame_factory import local_clock_ref
-from computer_engine.runtime.owner_generation import OwnerGeneration, BrainStartupExited, _check_python
-from computer_engine.runtime.native_owner_process import verify_native_executable
+from computer_engine.runtime.owner_generation import OwnerGeneration, BrainStartupExited, OwnerLaunchStageError, _check_python
+from computer_engine.runtime.native_owner_process import verify_native_executable, NativeOwnerLaunchError
 
 def direct_keyboard_scope(screen,signature=None,label=None):
     """The exact no-audio/no-input/no-D scope used by the native guide and Host."""
@@ -385,7 +385,11 @@ class DirectNativeLauncher:
             return True
         except (OSError,ValueError,RuntimeError,asyncio.TimeoutError) as exc:
             if stage=="launch":
-                if isinstance(exc,asyncio.TimeoutError):reason="ownerLaunchTimedOut"
+                if isinstance(exc,(OwnerLaunchStageError,NativeOwnerLaunchError)):
+                    # Both types expose only a checked fixed stage, no
+                    # exception text, paths, key, screen or task identity.
+                    reason="ownerLaunch"+exc.stage[0].upper()+exc.stage[1:]
+                elif isinstance(exc,asyncio.TimeoutError):reason="ownerLaunchTimedOut"
                 elif isinstance(exc,ValueError):reason="ownerLaunchConfigRejected"
                 elif isinstance(exc,OSError):reason="ownerLaunchOSFailed"
                 else:reason="ownerLaunchOtherFailed"

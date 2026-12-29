@@ -270,11 +270,19 @@ class InteractionScopeStore:
             return True
         except (ValueError,OSError,sqlite3.Error):return False
 
-    def current(self,scope,revision):
+    def _current_state(self,scope,revision):
+        # Keep exactly the old full private scope check. Coarse classification
+        # never becomes authority and adds no extra database read or retry.
         try:
             o=self.observe()
-            return self.matches(o,scope) and o.row.revision==revision
-        except (ValueError,OSError,sqlite3.Error):return False
+            return "current" if self.matches(o,scope) and o.row.revision==revision else "mismatch"
+        except sqlite3.Error as exc:
+            code=getattr(exc,"sqlite_errorcode",None)
+            return "busy" if type(code) is int and code&0xff in (sqlite3.SQLITE_BUSY,sqlite3.SQLITE_LOCKED) else "unavailable"
+        except (ValueError,OSError):return "unavailable"
+
+    def current(self,scope,revision):
+        return self._current_state(scope,revision)=="current"
 
 
 def present_native_interaction_scope(scope):
@@ -435,14 +443,51 @@ class NativeInteractionConsent:
             return self._yes(self._current_ready_scope,scope)
         return self._scope()==scope and self._yes(self._ready,scope) and self._yes(self._os,scope)
 
+    @staticmethod
+    def _startup_fault(a,kind):
+        trace=getattr(a,"startup_trace",None)
+        if trace is not None:trace.activation_failure(kind)
+
+    def _starting_local_fault(self,a):
+        # Call under the original local lock; exactly the same gate.
+        if self._prepare is None or self._busy is None:return "ownerActivationNoPreparation"
+        if self._closed:return "ownerActivationClosed"
+        if self._durable_unknown:return "ownerActivationDurableUnknown"
+        if a is not self._active:return "ownerActivationChanged"
+        if not a.preparing:return "ownerActivationNotPreparing"
+        if not a.local_current():return "ownerActivationVetoed"
+        return None
+
     def starting_current(self,a):
         with self._lock:
-            if (self._prepare is None or self._busy is None or self._closed or self._durable_unknown
-                    or a is not self._active or not a.preparing or not a.local_current()):return False
-        valid=self.store.current(a.scope,a.revision) and self._preflight_matches(a.scope)
+            problem=self._starting_local_fault(a)
+            if problem is not None:self._startup_fault(a,problem);return False
+            # Only the first unpromoted preparation may briefly wait for
+            # transient SQLite contention. No admitted owner or capture is
+            # running under this activation. Never wait on a real mismatch.
+            initial=self._owner_authority is None
+        stored=self.store._current_state(a.scope,a.revision)
+        if stored=="busy" and initial:
+            self._startup_fault(a,"ownerActivationStoreBusy")
+            deadline=time.monotonic()+.060
+            while stored=="busy":
+                left=deadline-time.monotonic()
+                if left<=0:break
+                time.sleep(min(.010,left))
+                with self._lock:
+                    problem=self._starting_local_fault(a)
+                    if problem is not None:self._startup_fault(a,problem);return False
+                    if self._owner_authority is not None:return False
+                stored=self.store._current_state(a.scope,a.revision)
+        if stored!="current":
+            self._startup_fault(a,{"busy":"ownerActivationStoreBusy","unavailable":"ownerActivationStoreUnavailable",
+                                   "mismatch":"ownerActivationStoreMismatch"}[stored]);return False
+        if not self._preflight_matches(a.scope):
+            self._startup_fault(a,"ownerActivationScopeRejected");return False
         with self._lock:
-            return bool(valid and self._busy is not None and not self._closed
-                and not self._durable_unknown and a is self._active and a.preparing and a.local_current())
+            problem=self._starting_local_fault(a)
+            if problem is not None:self._startup_fault(a,problem);return False
+            return True
 
     def owner_scope_current(self,a):
         # One original native owner may outlive many transient microphone
@@ -615,6 +660,8 @@ class NativeInteractionConsent:
             if owner is not self._owner:return None,False
             self._serial+=1
             if closing:self._closed=True
+            if self._active is not None and self._active.preparing:
+                self._startup_fault(self._active,"ownerActivationShutdown" if closing else "ownerActivationLocalMute")
             a=self._retire_locked(self._active)
         return a,True
 
@@ -653,18 +700,34 @@ class NativeInteractionConsent:
 
     def status(self):
         scope=self._scope()
+        observed_fault="ownerActivationStatusMismatch"
         try:
             observation=self.store.observe();authorized=scope is not None and self.store.matches(observation,scope)
-        except (ValueError,OSError,sqlite3.Error):observation=None;authorized=False
+        except (ValueError,OSError,sqlite3.Error) as exc:
+            observation=None;authorized=False
+            code=getattr(exc,"sqlite_errorcode",None)
+            observed_fault=("ownerActivationStatusBusy" if type(code) is int and code&0xff in (sqlite3.SQLITE_BUSY,sqlite3.SQLITE_LOCKED)
+                            else "ownerActivationStatusUnavailable")
         with self._lock:
             a=self._active
             owner=self._owner_authority
             lost_owner=owner is not None and (not authorized or owner.scope!=scope or observation.row.revision!=owner.revision)
-            retire=self._retire_locked(a) if a is not None and (not authorized or a.scope!=scope or observation.row.revision!=a.revision) else None
+            # A display-only read of a BUSY database is not a durable
+            # revocation. Only for the first still-preparing activation,
+            # preserve the local startup while reporting no authorization.
+            # Real scope mismatch/revoke and all promoted owners keep the
+            # original retirement behavior. starting_current() still
+            # requires a positive exact durable record at every boundary.
+            pending_busy=(observed_fault=="ownerActivationStatusBusy" and owner is None
+                          and a is not None and a.preparing and a.local_current()
+                          and self._busy is not None and not self._closed and not self._durable_unknown
+                          and scope is not None and a.scope==scope)
+            retire=self._retire_locked(a) if a is not None and not pending_busy and (not authorized or a.scope!=scope or observation.row.revision!=a.revision) else None
+            if pending_busy or retire is not None and a.preparing:self._startup_fault(a,observed_fault)
             status=dict(authorized=bool(authorized and not self._durable_unknown),
                         activationLive=bool(a is not None and a.local_current() and not self._closed),
                         generation=0 if a is None else a.generation,
-                        persistenceUnknown=self._durable_unknown,
+                        persistenceUnknown=bool(self._durable_unknown or pending_busy),
                         ownerReleaseUnknown=self._owner_release_unknown is not None)
         if lost_owner:self._request_owner_retirement("scope_changed")
         if retire is not None:self._yes(self._retire,retire)

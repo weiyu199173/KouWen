@@ -19,7 +19,8 @@ from unittest.mock import patch
 from computer_engine.runtime import multi_target_wire as wire
 from computer_engine.runtime.direct_first_provider import KEY_SLOT
 from computer_engine.runtime.native_control import NativePipeOwner
-from computer_engine.runtime.owner_generation import BrainStartupExited, OwnerGeneration
+from computer_engine.runtime.owner_generation import BrainStartupExited, OwnerGeneration, OwnerLaunchStageError
+from computer_engine.runtime.native_owner_process import NativeOwnerLaunchError
 from desktop.assistant.first_turn_metrics import NativeStartupMetrics
 from desktop.native.native_editor_lifecycle import NativeEditorLifecycle
 from desktop.assistant import Assistant
@@ -218,6 +219,97 @@ class StandaloneIntegration(unittest.TestCase):
         self.eventually(lambda:self.answered("keyboard after enable"))
         self.assertEqual(len(self.processes[0].writer.model_requests),1)
 
+    def test_guide_approved_keyboard_recovers_transient_busy_status_without_authorizing_unknown(self):
+        import sqlite3,threading
+        self.guide_review()
+        def fault():
+            active=self.consent._active
+            locked=threading.Event();release=threading.Event()
+            def writer():
+                with sqlite3.connect(self.h.assistant.path,timeout=0) as db:
+                    db.execute("BEGIN EXCLUSIVE")
+                    locked.set();release.wait(2.);db.rollback()
+            th=threading.Thread(target=writer);th.start()
+            timer=None
+            try:
+                self.assertTrue(locked.wait(1.))
+                status=self.consent.status()
+                self.assertFalse(status["authorized"]);self.assertTrue(status["persistenceUnknown"])
+                self.assertTrue(active.local_current())
+                self.assertIsNone(self.h._native_first_application)
+                self.assertIsNone(self.consent._owner_authority)
+                # starting_current must wait for an actual positive DB
+                # read, never accept unknown status. Release the lock
+                # promptly from a different thread.
+                timer=threading.Timer(.018,release.set);timer.start()
+                self.assertTrue(active.starting_current())
+                self.assertFalse(self.consent.status()["persistenceUnknown"])
+            finally:
+                release.set();th.join(2.)
+                if timer is not None:timer.cancel();timer.join(1.)
+        self.launch_faults=[fault]
+        self.editor_send("keyboard during transient status contention",True)
+        self.eventually(lambda:self.answered("keyboard during transient status contention"))
+        c=self.counts()
+        self.assertEqual(c["ownerActivationStatusBusy"],1)
+        self.assertEqual(c["ownerActivationStoreBusy"],1)
+        self.assertEqual(c["ownerActivationVetoed"],0)
+        self.assertEqual(c["ownerLaunchSafeRetry"],0)
+        self.assertEqual(len(self.launch_generations),1)
+        self.assertEqual(len(self.processes[0].writer.model_requests),1)
+        self.start.assert_not_called();self.capture.assert_not_called()
+
+    def test_guide_approved_keyboard_fails_closed_on_persistent_busy_consent_then_voice_works(self):
+        # Real SQLite BUSY on the private synthetic profile, concurrent
+        # status poll and original activation predication. Reproduce the
+        # symptom without assuming it was the field failure.
+        import sqlite3
+        self.guide_review()
+        def fault():
+            active=self.consent._active
+            with sqlite3.connect(self.h.assistant.path,timeout=0) as db:
+                db.execute("BEGIN EXCLUSIVE")
+                status=self.consent.status()
+                self.assertFalse(status["authorized"]);self.assertTrue(status["persistenceUnknown"])
+                self.assertFalse(active.starting_current()) # lock persists past bound
+                db.rollback()
+            raise OwnerLaunchStageError("activationBeforeNative")
+        self.launch_faults=[fault]
+        self.editor_send("keyboard during busy status",False)
+        self.eventually(lambda:self.launcher.state is None)
+        c=self.counts()
+        self.assertEqual(c["ownerActivationStatusBusy"],1)
+        self.assertEqual(c["ownerActivationStoreBusy"],1)
+        self.assertEqual(c["ownerLaunchActivationBeforeNative"],1)
+        self.assertEqual(c["ownerLaunchOtherFailed"],0)
+        self.assertEqual(c["ownerLaunchSafeRetry"],0)
+        self.assertEqual(self.processes,[])
+        # No bypass, repeated review or hidden send. Explicit later mic
+        # gesture obtains the same genuine positive durable scope.
+        self.assertTrue(self.consent.enable(self.owner))
+        self.assertEqual(self.start.call_count,1)
+        self.assertEqual(self.reviews,[])
+        self.editor_send("keyboard after valid new activation",True)
+        self.eventually(lambda:self.answered("keyboard after valid new activation"))
+        self.assertEqual(len(self.processes[0].writer.model_requests),1)
+
+    def test_actual_durable_revoke_during_start_is_still_immediate(self):
+        self.guide_review()
+        def fault():
+            active=self.consent._active
+            # A genuine durable revoke from the private synthetic profile,
+            # not an ambiguous busy status. Immediate veto remains required.
+            self.assertTrue(self.consent.store.revoke())
+            self.assertFalse(self.consent.status()["authorized"])
+            self.assertFalse(active.local_current());self.assertFalse(active.starting_current())
+            raise OwnerLaunchStageError("activationBeforeNative")
+        self.launch_faults=[fault]
+        self.editor_send("revoked keyboard",False)
+        self.eventually(lambda:self.launcher.state is None)
+        self.assertEqual(self.processes,[])
+        self.assertEqual(self.counts()["ownerActivationStatusMismatch"],1)
+        self.assertEqual(self.counts()["ownerLaunchSafeRetry"],0)
+
     def test_proven_startup_exit_after_revoked_activation_forbids_retry(self):
         self.guide_review()
         def retire():
@@ -380,3 +472,44 @@ class StandaloneEntry(unittest.TestCase):
             self.assertEqual(len(children),1)
             self.assertIsNotNone(children[0].returncode)
         with tempfile.TemporaryDirectory() as t:asyncio.run(run(Path(t)))
+
+    def test_actual_stage_classification_reaps_inert_children(self):
+        # No real native or brain service. Owned inert children exercise
+        # process creation, exact late consent veto and Open/Stop lifecycle.
+        import sys
+        from computer_engine.runtime.direct_owner_bootstrap import DirectOwnerSelection
+        from computer_engine.runtime.direct_first_provider import DirectFirstReceiver, NAME
+        async def run(root,stage):
+            py=Path(sys.executable);digest=hashlib.sha256(py.read_bytes()).hexdigest()
+            actual=asyncio.create_subprocess_exec;children=[];checks=[]
+            def current():
+                checks.append(True)
+                return len(checks)<({"activationBeforeNative":3,"activationAfterNative":4}.get(stage,100))
+            receiver=DirectFirstReceiver()
+            with patch("computer_engine.runtime.direct_owner_bootstrap.local_clock_ref",return_value=CLOCK):
+                selected=DirectOwnerSelection(8,CLOCK)
+            review={"receiver":{"provider":receiver.provider,"provider_name":receiver.provider_name,
+                       "endpoint":receiver.endpoint,"configuration":receiver.configuration,"owner_generation":8},
+                    "scope_revision":1,"screen":"none","input":"none","target_signature":None}
+            brain='import os,time;print("brain listening on "+os.environ["FREEFALL_OWNER_BRAIN"]+" fixture",flush=True);time.sleep(30)'
+            native='import sys;sys.stdin.readline();sys.stdin.readline()'
+            async def spawn(*args,**kw):
+                if stage=="brainSpawnRuntime":raise RuntimeError("private fixture detail")
+                if children and stage=="nativeSpawnRuntime":raise RuntimeError("private fixture detail")
+                child=await actual(sys.executable,"-I","-B","-c",brain if not children else native,**kw)
+                children.append(child);return child
+            typ=NativeOwnerLaunchError if stage=="nativeSpawnRuntime" else OwnerLaunchStageError
+            with patch("asyncio.create_subprocess_exec",side_effect=spawn):
+                with self.assertRaises(typ) as raised:
+                    await OwnerGeneration.launch(python=py,python_sha256=digest,native=py.resolve(),
+                        native_sha256=digest,runtime_home=root,desktop_env={},provider=NAME,decider="local",
+                        provider_env={KEY_SLOT:"synthetic"},port=28765,mode="dry-run",
+                        direct_selection=selected,direct_activation_current=current,direct_review=review)
+            self.assertEqual(raised.exception.stage,stage)
+            self.assertNotIn("private fixture detail",str(raised.exception))
+            expected={"brainSpawnRuntime":0,"activationBeforeNative":1,"nativeSpawnRuntime":1,"activationAfterNative":2}
+            self.assertEqual(len(children),expected[stage])
+            self.assertTrue(all(child.returncode is not None for child in children))
+        with tempfile.TemporaryDirectory() as t:
+            for stage in ("brainSpawnRuntime","activationBeforeNative","nativeSpawnRuntime","activationAfterNative"):
+                with self.subTest(stage=stage):asyncio.run(run(Path(t),stage))

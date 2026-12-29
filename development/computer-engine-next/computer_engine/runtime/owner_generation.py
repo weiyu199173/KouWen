@@ -7,7 +7,7 @@ its real desktop environment. The native worker receives no provider key.
 from __future__ import annotations
 import asyncio, hashlib, secrets, sys
 from pathlib import Path
-from .native_owner_process import NativeOwnerProcess
+from .native_owner_process import NativeOwnerProcess,NativeOwnerLaunchError
 from .native_control import open_control
 
 _NATIVE_ENV = frozenset({
@@ -58,6 +58,16 @@ class BrainStartupExited(RuntimeError):
     """
 
 
+class OwnerLaunchStageError(RuntimeError):
+    """Fixed actual startup stage; unlike BrainStartupExited, not retryable."""
+    STAGES=frozenset(("activationBeforeBrain","activationBeforeNative","activationAfterNative",
+                      "brainSpawnRuntime","brainWaitRuntime","brainDrainRuntime","nativeLaunchRuntime"))
+    def __init__(self,stage):
+        if stage not in self.STAGES:raise ValueError("invalid owner launch diagnostic")
+        self.stage=stage
+        super().__init__(stage)
+
+
 class OwnerGeneration:
     def __init__(self,brain,stdout_task,client):
         self.brain=brain;self._stdout_task=stdout_task;self.client=client
@@ -82,10 +92,11 @@ class OwnerGeneration:
         if direct_selection is not None:
             from .direct_owner_bootstrap import DirectOwnerSelection,KEY_SLOT,NAME
             if (type(direct_selection) is not DirectOwnerSelection or not callable(direct_activation_current)
-                    or direct_activation_current() is not True or provider!=NAME or decider!="local"
+                    or provider!=NAME or decider!="local"
                     or direct_review is None or direct_review["receiver"]["owner_generation"]!=direct_selection.generation
                     or set(provider_env)!={KEY_SLOT} or not isinstance(provider_env[KEY_SLOT],str) or not provider_env[KEY_SLOT]):
                 raise ValueError("explicit reviewed direct first activation and independently configured key required")
+            if direct_activation_current() is not True:raise OwnerLaunchStageError("activationBeforeBrain")
         elif direct_activation_current is not None or direct_review is not None:raise ValueError("missing actual direct owner selection")
         home=Path(runtime_home)
         if not home.is_absolute() or not home.is_dir():
@@ -114,13 +125,15 @@ class OwnerGeneration:
                 # deliberately not inherited from desktop_env.
                 native_env["KOUWEN_LOCAL_PORTAL_REPORT_V1"]="1"
             brain_env.update({DIRECT_MARKER:"1",GENERATION_SLOT:str(direct_selection.generation),CLOCK_SLOT:direct_selection.clock_ref,CAP_SLOT:str(direct_selection.max_tokens)})
-            if direct_activation_current() is not True:raise ValueError("reviewed direct activation retired")
+            if direct_activation_current() is not True:raise OwnerLaunchStageError("activationBeforeBrain")
         args=(str(p),'-I','-B','-m','freefall','serve','--host','127.0.0.1',
               '--port',str(port),f'--provider={provider}',f'--decider={decider}',
               '--stt=off','--only-named-hosted')
-        brain=await asyncio.create_subprocess_exec(*args,stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL,
-            env=brain_env,cwd=str(home))
+        try:
+            brain=await asyncio.create_subprocess_exec(*args,stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.DEVNULL,
+                env=brain_env,cwd=str(home))
+        except RuntimeError:raise OwnerLaunchStageError("brainSpawnRuntime") from None
         ready=asyncio.get_running_loop().create_future()
         prefix=f'brain listening on {url} '.encode()
         async def consume():
@@ -140,11 +153,13 @@ class OwnerGeneration:
             finally:
                 if not ready.done():ready.set_exception(_BrainExitedBeforeNative('brain exited before listening'))
         drain=asyncio.create_task(consume())
+        stage="brainWaitRuntime"
         try:
             await asyncio.wait_for(asyncio.shield(ready),timeout)
             if brain.returncode is not None:raise _BrainExitedBeforeNative('brain exited before native launch')
             if direct_selection is not None and direct_activation_current() is not True:
-                raise RuntimeError("reviewed direct activation retired before original native launch")
+                raise OwnerLaunchStageError("activationBeforeNative")
+            stage="nativeLaunchRuntime"
             client=await NativeOwnerProcess.launch(executable=native,expected_sha256=native_sha256,
                 owner_env=native_env,selection=selection,on_event=on_event)
             generation=cls(brain,drain,client)
@@ -153,19 +168,28 @@ class OwnerGeneration:
                 # Not exported over native IPC; not a task or permission grant.
                 generation.owner._kouwen_timing_children=(brain,client.process)
             if direct_selection is not None and direct_activation_current() is not True:
-                await generation.close()
-                raise RuntimeError("reviewed direct activation retired during native preparation")
+                try:closed=await generation.close()
+                except (OSError,RuntimeError):closed=None
+                if closed is None:
+                    # A veto cannot abandon a still-live native child.
+                    # Keep this same owner handle through actual reaping;
+                    # launcher remains busy and no replacement is possible.
+                    await generation.wait_exit()
+                raise OwnerLaunchStageError("activationAfterNative")
             return generation
         except BaseException as exc:
             if not ready.done():ready.cancel()
             if await cls._terminate_owned(brain,timeout=2.) is None:
                 await brain.wait()
-            await drain
+            try:await drain
+            except RuntimeError:raise OwnerLaunchStageError("brainDrainRuntime") from None
             # Proven startup-only failure, never a guess from an arbitrary
             # RuntimeError message. Both raising sites above precede native
             # launch; our child is now actually reaped and its pipe drained.
             if type(exc) is _BrainExitedBeforeNative and brain.returncode is not None and drain.done():
                 raise BrainStartupExited("Brain exited before native launch") from None
+            if isinstance(exc,RuntimeError) and not isinstance(exc,(OwnerLaunchStageError,NativeOwnerLaunchError)):
+                raise OwnerLaunchStageError(stage) from None
             raise
 
     @staticmethod
