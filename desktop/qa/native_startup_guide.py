@@ -155,14 +155,14 @@ def preview_html():
     model,marker,_=source.partition("// Only the existing receipt-based visual projection drives actual status.")
     if not marker or "</script" in model.lower():raise ValueError("canonical visual")
     return """<!doctype html><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline';">
-<style>*{box-sizing:border-box}body{margin:0;background:var(--surface,#f5f1ed);color:var(--ink,#282421);font:14px system-ui,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:10px}body[data-panel=light]{background:var(--surface,#f5f1ed);color:var(--ink,#282421)}
-canvas{width:var(--orb-width,230px);max-width:100%;height:auto;margin:-8px 0}.tag{font-size:11px;letter-spacing:.24em;opacity:.8}.sample{background:#22252d;color:#f4f3f7;border:1px solid #55555e;box-shadow:0 6px 20px #0002;padding:10px 14px;border-radius:15px;max-width:92%;font-size:13px}body[data-detail=off] .sample,body[data-detail=off] #name{display:none}body[data-panel=light] .sample{background:#f8f7f5;color:#29262b;border-color:#ded7d0}.input{width:85%;display:flex;justify-content:space-between}.send{color:var(--accent,#865736)}.sub{font-size:11px;opacity:.7}</style>
-<body data-panel="light"><canvas id="orb" width="176" height="141"></canvas><div id="name" class="sub">熔金视界</div><div class="sample">你好，我是虚空叩问。</div><div class="sample input"><span>想让我帮你做什么？</span><span class="send">↑</span></div><script>"""+model+"""</script><script>
-const {Rig,render}=KWLight,rig=new Rig('idle'),canvas=document.getElementById('orb'),ctx=canvas.getContext('2d',{alpha:true}),frame=ctx.createImageData(176,141);
+<style>*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% 46%,var(--surface,#f5f1ed) 0,var(--window,#fcfbf9) 83%);color:var(--ink,#282421);font:14px system-ui,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;position:relative;overflow:hidden}body[data-panel=light]{color:var(--ink,#282421)}
+.field{position:relative;display:grid;place-items:center;width:100%;max-width:340px;min-height:170px;isolation:isolate}.field::before{content:'';position:absolute;z-index:-1;width:77%;height:66%;border:1px solid var(--line,#e5dfd8);border-radius:50%;transform:rotate(-16deg);opacity:.65}.field::after{content:'';position:absolute;z-index:-1;height:1px;width:90%;background:linear-gradient(90deg,transparent,var(--line,#e5dfd8),transparent);transform:rotate(-16deg)}canvas{width:var(--orb-width,248px);max-width:100%;height:auto;margin:0;position:relative}.stage-index{position:absolute;top:17px;left:18px;right:18px;font-size:10px;letter-spacing:.13em;opacity:.62;display:flex;align-items:center;gap:7px}.stage-index::before{content:'';display:block;width:5px;height:5px;border-radius:50%;background:var(--accent,#865736)}.stage-footer{position:absolute;bottom:17px;left:18px;right:18px;border-top:1px solid var(--line,#e5dfd8);padding-top:8px;font-size:10px;letter-spacing:.1em;opacity:.62}body[data-detail=on] .stage-footer{display:none}.sample{background:#22252d;color:#f4f3f7;border:1px solid #55555e;box-shadow:0 6px 20px #0002;padding:10px 14px;border-radius:15px;max-width:92%;font-size:13px}body[data-detail=off] .sample,body[data-detail=off] #name{display:none}body[data-panel=light] .sample{background:#f8f7f5;color:#29262b;border-color:#ded7d0}.input{width:85%;display:flex;justify-content:space-between}.send{color:var(--accent,#865736)}.sub{font-size:11px;opacity:.7}</style>
+<body data-panel="light"><div class="stage-index">THE EVENT HORIZON</div><div class="field"><canvas id="orb" width="200" height="160"></canvas></div><div class="stage-footer">虚空  /  视界</div><div id="name" class="sub">熔金视界</div><div class="sample">你好，我是虚空叩问。</div><div class="sample input"><span>想让我帮你做什么？</span><span class="send">↑</span></div><script>"""+model+"""</script><script>
+const {Rig,render}=KWLight,rig=new Rig('idle'),canvas=document.getElementById('orb'),ctx=canvas.getContext('2d',{alpha:true}),frame=ctx.createImageData(200,160);
 let mode='black',rate=1,last=0,active=true;const names={black:'熔金视界',white:'冰蓝脉冲',silver:'银蓝时痕',inferno:'永恒炼狱'};
-window.previewChoice=(palette,panel,size,speed,surface,ink,accent)=>{mode=Object.hasOwn(names,palette)?palette:'black';document.body.dataset.panel=panel==='dark'?'dark':'light';document.getElementById('name').textContent=names[mode];document.body.style.setProperty('--orb-width',(210*size/100)+'px');document.body.style.setProperty('--surface',surface);document.body.style.setProperty('--ink',ink);document.body.style.setProperty('--accent',accent);rate=speed/100};
+window.previewChoice=(palette,panel,size,speed,surface,ink,accent,base,line)=>{mode=Object.hasOwn(names,palette)?palette:'black';document.body.dataset.panel=panel==='dark'?'dark':'light';document.getElementById('name').textContent=names[mode];document.body.style.setProperty('--orb-width',(248*size/100)+'px');document.body.style.setProperty('--surface',surface);document.body.style.setProperty('--ink',ink);document.body.style.setProperty('--accent',accent);document.body.style.setProperty('--window',base);document.body.style.setProperty('--line',line);rate=speed/100};
 window.previewActive=v=>{active=v;last=0};window.previewDetail=v=>{document.body.dataset.detail=v?"on":"off"};
-function tick(){if(!active||document.hidden)return;const now=performance.now(),dt=last?Math.min(.2,(now-last)/1000):.08;last=now;render(176,141,rig.step(dt*rate),frame.data,mode);ctx.putImageData(frame,0,0)}
+function tick(){if(!active||document.hidden)return;const now=performance.now(),dt=last?Math.min(.2,(now-last)/1000):.08;last=now;render(200,160,rig.step(dt*rate),frame.data,mode);ctx.putImageData(frame,0,0)}
 setInterval(tick,85);tick();</script></body>"""
 
 STEPS=("认识叩问","个性化","环境检测","安装与版本","连接认知","系统授权")
@@ -231,40 +231,64 @@ WIZARD_THEMES={
     ("white","light"):("#fbfdff","#edf5fb","#202e39","#647581","#dbe7ee","#17638d","#236d9d","#ffffff"),
     ("silver","light"):("#fbfcfd","#eff3f6","#252e37","#65717b","#e0e5e9","#486276","#536e83","#ffffff"),
     ("inferno","light"):("#fffaf9","#f9eeeb","#322422","#7b6661","#ecdcd7","#a23c36","#a74339","#ffffff"),
-    ("black","dark"):("#17181c","#222127","#f1eeea","#b2aca5","#38363c","#e1b685","#d6a773","#231a12"),
+    ("black","dark"):("#111112","#1b1b1d","#fafafa","#aaaab0","#444447","#ffcd82","#ffcd82","#211a10"),
     ("white","dark"):("#141b23","#1c2935","#edf7ff","#a6b7c7","#314351","#8dccff","#8fcaff","#142433"),
     ("silver","dark"):("#171e24","#222c34","#f1f5f8","#aebac4","#35424b","#b6cde4","#adc5d8","#1a292f"),
     ("inferno","dark"):("#211719","#322329","#fff0ed","#ccb0aa","#533b39","#ffb0a0","#ff8e7a","#321a17"),
 }
+
+def vis_brand_asset(panel):
+    """Monochrome K marks are the exact approved visual handbook assets."""
+    return REPO/"docs/echo"/("ice.svg" if panel=="dark" else "ink.svg")
+
+def vis_geometry():
+    tokens=json.loads((REPO/"docs/echo/tokens.json").read_text())
+    if tokens.get("spacingUnit")!=4 or tokens.get("radius")!=[8,14,24]:
+        raise ValueError("VIS geometry")
+    return tokens["spacingUnit"],tuple(tokens["radius"])
 
 def wizard_theme(orb,panel):
     return WIZARD_THEMES.get((orb,panel),WIZARD_THEMES[("black","light")])
 
 def wizard_css(orb,panel):
     bg,surface,ink,muted,border,accent,button,button_ink=wizard_theme(orb,panel)
+    unit,(control_radius,window_radius,art_radius)=vis_geometry()
     ok,error=("#9dd3a4","#ffb0a0") if panel=="dark" else ("#39794e","#a83d36")
     return f"""
 #setup {{background:{bg};color:{ink}}} #setup label{{color:{ink}}}
+#kw-wizard-header{{background-image:none;background:{bg};color:{ink};border-bottom:1px solid {border};box-shadow:none;padding:0 {unit*3}px}}
+#kw-wizard-header label{{color:{ink}}}
+#kw-wizard-header .brandword{{font-size:21px;font-weight:500}}
+#kw-wizard-header .brandcn{{font-size:12px;color:{muted};font-weight:normal}}
+#kw-wizard-header button{{background-image:none;background:{bg};border:0;box-shadow:none;color:{muted}}}
+#kw-wizard-header button:hover{{color:{accent};background:{surface}}}
 #setup .secondary{{color:{muted};font-size:13px}} #setup .heading{{font-size:22px;font-weight:bold}}
-#setup .title{{font-size:27px;font-weight:bold}} #setup .section-title{{color:{accent};font-weight:bold;font-size:13px}}
-#setup .card{{background:{surface};border:1px solid {border};border-radius:16px;padding:12px}}
+#setup .title{{font-size:27px;font-weight:400}} #setup .hero-title{{font-size:34px;font-weight:400}} #setup .section-title{{color:{accent};font-weight:bold;font-size:13px}}
+#setup .card{{background:{surface};border:1px solid {border};border-radius:{window_radius}px;padding:{unit*3}px}}
+#setup .art-stage{{border:1px solid {border};border-radius:{art_radius}px;background:{surface};padding:1px}}
 #setup .list-row{{border-bottom:1px solid {border};padding:5px 2px}}
 #setup .step{{color:{muted};font-size:12px;padding:7px 4px;border-bottom:2px solid {border}}}
 #setup .step-active{{color:{accent};border-bottom:2px solid {accent};font-weight:bold}}
 #setup .step-done{{color:{accent};border-bottom:2px solid {accent}}}
 #setup .done{{color:{ok}}} #setup .error{{color:{error}}}
-#setup entry,#setup combobox button{{background-image:none;background:{surface};color:{ink};border:1px solid {border};border-radius:9px;box-shadow:none;min-height:30px}}
-#setup button{{background-image:none;background:{bg};color:{ink};border:1px solid {border};border-radius:9px;box-shadow:none;padding:8px 11px}}
+#setup entry,#setup combobox button{{background-image:none;background:{surface};color:{ink};border:1px solid {border};border-radius:{control_radius}px;box-shadow:none;min-height:32px}}
+#setup button{{background-image:none;background:{bg};color:{ink};border:1px solid {border};border-radius:{control_radius}px;box-shadow:none;padding:8px 12px}}
 #setup button.quiet{{background:transparent;border-color:transparent;color:{muted};box-shadow:none}}
-#setup button.suggested-action{{background:{button};color:{button_ink};border-color:{button};font-weight:bold;padding:10px 18px}}
+#setup button.suggested-action{{background:{ink};color:{bg};border:1px solid {accent};font-weight:500;padding:12px 20px}}
+#setup button.suggested-action:hover{{background:{button};color:{button_ink};border-color:{button}}}
+#setup entry:focus,#setup button:focus{{border-color:{accent}}}
+#setup checkbutton check:checked{{background:{accent};border-color:{accent};color:{bg}}}
+#setup scale trough{{background:{border};border:0;min-height:3px}}
+#setup scale highlight{{background:{accent}}}
+#setup scale slider{{background:{bg};border:1px solid {accent};box-shadow:none}}
 #setup button:disabled{{opacity:.43}} #setup separator{{background:{border}}}
 #setup link, #setup .link{{color:{accent}}}
 """.encode("utf-8")
 
 def run_gui(installed, *, initial_step=0, design_preview=False):
     import gi
-    for n,v in (("Gtk","3.0"),("Gdk","3.0"),("WebKit2","4.1")):gi.require_version(n,v)
-    from gi.repository import Gtk,Gdk,GLib,WebKit2 as Web
+    for n,v in (("Gtk","3.0"),("Gdk","3.0"),("GdkPixbuf","2.0"),("WebKit2","4.1")):gi.require_version(n,v)
+    from gi.repository import Gtk,Gdk,GdkPixbuf,GLib,WebKit2 as Web
     result=Gtk.init_check(None)
     if not (result[0] if isinstance(result,tuple) else result):raise RuntimeError("GTK")
     current=quick_appearance.read(installed.cosmetics) or dict(quick_appearance.DEFAULT)
@@ -277,7 +301,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     except (ImportError,ValueError,AttributeError):pass
     attrs={"profile":hashlib.sha256(str(installed.profile).encode()).hexdigest()}
     win=Gtk.Window(title="虚空叩问 · 向导预览" if design_preview else "虚空叩问 · 启动向导")
-    win.set_default_size(850,560);win.set_position(Gtk.WindowPosition.CENTER);win.set_name("setup")
+    win.set_default_size(860,580);win.set_position(Gtk.WindowPosition.CENTER);win.set_name("setup")
     css=Gtk.CssProvider();css.load_from_data(wizard_css(current["orb"],"light"))
     theme_current=[(current["orb"],"light")]
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(),css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
@@ -296,30 +320,38 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
         return w
     def text(p,title,desc):
         add(p,label(title,"section-title"));add(p,label(desc,"secondary",True))
-    outer=box(spacing=13);outer.set_border_width(24);win.add(outer)
-    top=box(Gtk.Orientation.HORIZONTAL,12);add(outer,top)
-    add(top,label("虚空叩问","heading"),True)
-    skipall=Gtk.Button(label="跳过向导");skipall.get_style_context().add_class("quiet");add(top,skipall)
+    # VIS wordmark, system window controls, and no duplicate masthead.
+    header=Gtk.HeaderBar();header.set_name("kw-wizard-header");header.set_show_close_button(True)
+    header.set_has_subtitle(False);header.set_custom_title(Gtk.Label(label=""))
+    brand=box(Gtk.Orientation.HORIZONTAL,8)
+    logo=Gtk.Image();logo.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_scale(str(vis_brand_asset("light")),28,28,True));add(brand,logo)
+    add(brand,label("KouWen.","brandword"));add(brand,label("虚空叩问","brandcn"))
+    header.pack_start(brand)
+    skipall=Gtk.Button(label="跳过向导");skipall.get_style_context().add_class("quiet");header.pack_end(skipall)
+    win.set_titlebar(header)
+    outer=box(spacing=16);outer.set_border_width(24);win.add(outer)
     progress=box(Gtk.Orientation.HORIZONTAL,5);add(outer,progress)
     step_labels=[]
     for i,name in enumerate(STEP_LABELS):
         w=label(name,"step");add(progress,w,True);step_labels.append(w)
-    body=box(Gtk.Orientation.HORIZONTAL,18);add(outer,body,True)
-    left=box(spacing=7);left.set_size_request(275,-1);left.get_style_context().add_class("card");add(body,left)
+    body=box(Gtk.Orientation.HORIZONTAL,24);add(outer,body,True)
+    left=box(spacing=4);left.set_size_request(300,-1);left.get_style_context().add_class("art-stage");add(body,left)
     preview=Web.WebView.new_with_context(Web.WebContext.new_ephemeral())
-    preview.set_size_request(250,285);preview.get_settings().set_enable_developer_extras(False)
+    preview.set_size_request(288,320);preview.get_settings().set_enable_developer_extras(False)
     preview.load_html(preview_html(),None);add(left,preview,True)
-    scroll=Gtk.ScrolledWindow();scroll.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC);add(body,scroll,True)
+    scroll=Gtk.ScrolledWindow();scroll.set_policy(Gtk.PolicyType.NEVER,Gtk.PolicyType.AUTOMATIC);scroll.set_shadow_type(Gtk.ShadowType.NONE);add(body,scroll,True)
     stack=Gtk.Stack();stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE);stack.set_transition_duration(120);scroll.add(stack)
     pages=[]
     for i,name in enumerate(STEPS):
         page=box(spacing=15);page.set_border_width(10);stack.add_named(page,str(i));pages.append(page)
     welcome,look,envpage,installpage,api,permission=pages
-    add(welcome,label("你好，我是叩问。","title"))
-    add(welcome,label("你的桌面智能体。","secondary",True))
-    text(welcome,"看见 · 听见","理解屏幕、声音与任务。")
-    text(welcome,"理解 · 执行","日常问答、电脑操作、专业协作。")
-    add(welcome,label("只在你的授权范围内工作。","secondary",True))
+    welcome.set_valign(Gtk.Align.CENTER)
+    add(welcome,label("独立桌面智能体","section-title"))
+    add(welcome,label("对话，\n向桌面延伸。","hero-title"))
+    add(welcome,label("听懂你，看懂所指，接过工作。","secondary",True))
+    add(welcome,Gtk.Separator())
+    add(welcome,label("一个身份 · 一个桌面 · 一段连续对话","secondary",True))
+    add(welcome,label("授权始终由你掌控。","secondary",True))
     add(envpage,label("检查环境","title"))
     add(envpage,label("只检查设备和软件，不采集内容。","secondary",True))
     checkrows=box(spacing=1);add(envpage,checkrows)
@@ -386,8 +418,9 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
         tone=panel.get_active_id() if state["theme_active"] else "light"
         if theme_current[0]!=(mode,tone):
             css.load_from_data(wizard_css(mode,tone));theme_current[0]=(mode,tone)
+            logo.set_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_scale(str(vis_brand_asset(tone)),28,28,True))
         colors=wizard_theme(mode,tone)
-        args=json.dumps([mode,tone,int(size.get_value()),int(rate.get_value()),colors[1],colors[2],colors[5]])
+        args=json.dumps([mode,tone,int(size.get_value()),int(rate.get_value()),colors[1],colors[2],colors[5],colors[0],colors[4]])
         preview.run_javascript("window.previewChoice?.(..."+args+");window.previewDetail?.("+("true" if i==1 else "false")+");window.previewActive?.("+("true" if i in (0,1) and not state["running"] else "false")+")",None,None,None)
     def detected(report):
         if state["closed"]:return False

@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
-from desktop.qa.native_startup_guide import (Installed,display_choices,valid_key,metrics_record,preview_html,KEY_ENV,PALETTES,STEPS,step_allowed,parse_update_feed,offline_standby,wizard_theme,wizard_css)
+from desktop.qa.native_startup_guide import (Installed,display_choices,valid_key,metrics_record,preview_html,KEY_ENV,PALETTES,STEPS,step_allowed,parse_update_feed,offline_standby,wizard_theme,wizard_css,vis_brand_asset,vis_geometry)
 
 class GuideTests(unittest.TestCase):
     def row(self):
@@ -123,5 +123,22 @@ class GuideTests(unittest.TestCase):
                 accents.add(accent)
         self.assertEqual(len(accents),8)
         self.assertEqual(wizard_theme("unknown","bad"),wizard_theme("black","light"))
+
+    def test_actual_vis_identity_and_geometry_not_a_redrawn_logo(self):
+        import xml.etree.ElementTree as ET
+        self.assertEqual(vis_geometry(),(4,(8,14,24)))
+        a,b=vis_brand_asset("light"),vis_brand_asset("dark")
+        self.assertEqual((a.name,b.name),("ink.svg","ice.svg"))
+        ns={"svg":"http://www.w3.org/2000/svg"}
+        one,two=ET.parse(a).getroot(),ET.parse(b).getroot()
+        self.assertEqual(one.find("svg:path",ns).get("d"),two.find("svg:path",ns).get("d"))
+        self.assertTrue(a.is_file() and b.is_file())
+        preview=preview_html()
+        self.assertIn("THE EVENT HORIZON",preview)
+        self.assertIn('width="200" height="160"',preview)
+        self.assertIn("function render(w,h,p,out=",preview)
+        css=wizard_css("black","light").decode()
+        self.assertIn("border-radius:8px",css);self.assertIn("border-radius:24px",css)
+        self.assertIn("#kw-wizard-header",css)
 
 if __name__=="__main__":unittest.main()
