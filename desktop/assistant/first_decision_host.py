@@ -46,6 +46,9 @@ class AdmittedFirstInput:
     # Original locally claimed mic activation, never a model/wire field.
     # Retained C3 corrections reuse this exact private identity, not audio.
     voice_activation:InteractionActivation | None=field(default=None,repr=False)
+    # Only the existing authenticated retained-final lane can supply this.
+    # The independently named new goal keeps its TaskID, not the old task's.
+    retained_new:_KeptC | None=field(default=None,repr=False)
 
 def voice_activation_current(activation,scope,controller,generation):
     """Positive same-generation local authority, not a durable review."""
@@ -197,6 +200,10 @@ class _KeptC:
     target_set_hash:str|None=None
     receipt_hash:str|None=None
     voice_activation:InteractionActivation|None=field(default=None,repr=False)
+    transition:str|None=None
+    goal:str|None=field(default=None,repr=False)
+    resume_started:bool=False
+    cancelled:bool=False
 
 class HostFirstIngress:
     """Trusted private launcher component, using the original Host.lock.
@@ -339,9 +346,18 @@ class HostFirstIngress:
                     witness=receipt.source._listening.approval.activation
                     if voice_activation_current(witness,scope,controller,generation):activation=witness
                 except (TypeError,AttributeError):pass
+        resume_new=None
+        if kept is not None and kept.transition is not None:
+            if (scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS or type(kept) is not _KeptC
+                    or self._kept_c.get(kept.request_id) is not kept or not kept.confirmed
+                    or kept.observation!="ready" or kept.resume_started or now>=kept.deadline
+                    or (text,source,generation,epoch,ordinal)!=(kept.binding.final_text,kept.binding.source,
+                        kept.generation,kept.binding.source_epoch,kept.ordinal)):return False
+            resume_new=kept
         a=AdmittedFirstInput(text,source,generation,epoch,ordinal,receipt,
               kept.binding.utterance_id if kept is not None else secrets.token_hex(16),secrets.token_hex(16),self._seq,self.generation,
-              min(now+self.ttl,kept.deadline) if kept is not None else now+self.ttl,voice_activation=activation)
+              min(now+self.ttl,kept.deadline) if kept is not None else now+self.ttl,voice_activation=activation,
+              retained_new=resume_new)
         sel=self._bind(a,scope)
         keep=False
         try:
@@ -365,7 +381,8 @@ class HostFirstIngress:
                 allowed=frozenset({("A",None),("C",kept.relation)})
                 if kept.execution_ref is not None:
                     x=kept.execution_ref
-                    if sel.targets is None or sel.revision!=1 or sel.task_id!=a.request_id:return False
+                    if (sel.targets is None or sel.revision!=1
+                            or sel.task_id!=(x.task_id if resume_new is not None else a.request_id)):return False
                     target=next((t for t in sel.targets if (t.task_id,t.revision,t.prior_revision,t.native_task_id)==
                         (x.task_id,x.revision,x.prior_revision,x.native_task_id) and ("C",kept.relation) in t.allowed),None)
                     if target is None:return False
@@ -374,6 +391,9 @@ class HostFirstIngress:
                     # independent; original utterance and execution stay.
                     target=replace(target,alias=kept.target_alias,allowed=frozenset({("C",kept.relation)}))
                     sel=replace(sel,allowed=allowed,targets=(target,))
+                    if resume_new is not None and (target.alias!="new" or kept.relation!="new"
+                            or target.prior_revision is not None or target.native_task_id is not None
+                            or sel.task_id==kept.prior.task_id):return False
                 else:
                     if sel.targets is not None or (sel.task_id,sel.revision)!=(kept.binding.task_id,kept.binding.revision):return False
                     sel=replace(sel,allowed=allowed)
@@ -386,11 +406,15 @@ class HostFirstIngress:
                 dsh_receiver=getattr(scope,"dsh_receiver",None)
                 prior=getattr(sel.target,"c_prior",None)
                 from computer_engine.runtime.c_scheduler import NativeCTaskRef
+                transition=(getattr(sel.target,"allow_new_transition",False) is True
+                            and {("C","new"),("C","continue"),("C","revise")}<=sel.allowed)
                 direct=direct_grant(scope.model_receiver.configuration,
                     dsh_receiver.configuration if dsh_receiver is not None else None,scope.screen,scope.input,sel.allowed,
-                    prior_c=asdict(prior) if type(prior) is NativeCTaskRef and any(
-                        r=="C" and rel in ("continue","revise") for r,rel in sel.allowed) else None,
-                    target_signature=getattr(scope,"target_signature",None))
+                    prior_c=asdict(prior) if type(prior) is NativeCTaskRef and (resume_new is not None or any(
+                        r=="C" and rel in ("continue","revise") for r,rel in sel.allowed)) else None,
+                    target_signature=getattr(scope,"target_signature",None),
+                    **({"c3_new_goal":True} if transition and resume_new is None else {}),
+                    **({"c3_reobserve_new":resume_new.token} if resume_new is not None else {}))
             tx=None
             if sel.targets is not None:
                 from computer_engine.runtime.multi_target_route import TargetSet
@@ -417,6 +441,7 @@ class HostFirstIngress:
                     if type(receipt.source) is ContinuousSpeechSource:
                         voice_marks=receipt.source._timing_marks_for_claimed_final(receipt)
                 turn.metrics=self._metrics.begin(source,voice_marks)
+            if resume_new is not None:resume_new.resume_started=True
             keep=True
             # Establish chronological input feedback before the original model
             # can emit progress. A local waiting card is not model submission.
@@ -450,6 +475,8 @@ class HostFirstIngress:
     def _finish_queued_locked(self,t,status="queue_retired"):
         rid=t.ticket.binding.request_id
         if self._turns.get(rid) is not t or t is self._active_turn:return
+        if t.ticket.input.retained_new is not None:
+            self._finish_resume_new(t.ticket.input.retained_new,"computer_update_unverified")
         if t.expiry is not None:t.expiry.cancel();t.expiry=None
         self._mark(t,"queuedRetired")
         # This exact already-bound final never reached the original model.
@@ -538,6 +565,8 @@ class HostFirstIngress:
                     if r.get("v")!=1:return True
                 elif (r.get("v")!=2 or (r.get("target_set_hash"),r.get("receipt_hash"),r.get("target_alias"),r.get("execution_ref"))!=
                         (kept.target_set_hash,kept.receipt_hash,kept.target_alias,asdict(kept.execution_ref))):return True
+                if (r.get("transition")!=kept.transition or
+                        r.get("retained_goal_deadline_ns")!=(kept.deadline if kept.transition is not None else None)):return True
                 kept.observation=r["status"]
                 if kept.confirmed:self.loop.call_soon_threadsafe(self._observe_kept,kept)
             return True
@@ -600,10 +629,43 @@ class HostFirstIngress:
             if self._kept_c.get(kept.request_id) is not kept:return False
             self._kept_c.pop(kept.request_id)
             if kept.expiry is not None:kept.expiry.cancel()
+            if reason and kept.transition is not None:
+                self._cancel_retained_new(kept)
             if reason and kept.confirmed and self._report_kept is not None:
                 try:self._report_kept(kept,reason)
                 except Exception:pass
             return True
+
+    def _cancel_retained_new(self,k):
+        # A retained new goal owns no physical input yet. Cancel its exact
+        # original native reservation, never a previous task's reference.
+        if k.transition not in ("replace","queue") or k.cancelled:return False
+        k.cancelled=True
+        message=dict(v=2,op="cancel",request_id=k.request_id,nonce=k.nonce,
+                     header_hash=k.header_hash,target_set_hash=k.target_set_hash)
+        from computer_engine.runtime.multi_target_wire import valid_request_wire
+        if not valid_request_wire(message):return False
+        async def send():
+            if self.pipe.ready and not self.pipe.closed and not self.pipe.stopping:
+                try:await self.pipe.send(EVENT,message)
+                except Exception:pass
+        try:self.loop.call_soon_threadsafe(lambda:asyncio.create_task(send()))
+        except RuntimeError:pass
+        return True
+
+    def _finish_resume_new(self,k,reason):
+        cancelled=self._cancel_retained_new(k)
+        if cancelled and self._report_kept is not None:
+            try:self._report_kept(k,reason)
+            except Exception:pass
+
+    def pending_c3_new(self):
+        # One bounded independent goal transition per original physical
+        # owner in this milestone. Other A and exact old corrections remain.
+        with self.host.lock:
+            rows=tuple(k for k in self._kept_c.values() if k.transition is not None)
+            if len(rows)>1:raise RuntimeError("multiple retained C3 new goals")
+            return rows[0] if rows else None
 
     def _retain_c(self,t,proposal):
         # Called under original Host lock after actual task relation
@@ -621,16 +683,30 @@ class HostFirstIngress:
     def _retain_c_multi(self,t,receipt,envelope,target):
         from computer_engine.runtime.multi_target_wire import execution_ref
         prior=t.ticket.selection.target.c_prior;b=t.ticket.binding;x=execution_ref(envelope,target.alias)
-        if (len(self._kept_c)>=MAX_ACTIVE or self._now()>=b.deadline_ns or t.veto.is_set()
+        now=self._now();transition=receipt.get("transition")
+        if (len(self._kept_c)>=MAX_ACTIVE or now>=b.deadline_ns or t.veto.is_set()
                 or envelope is not t.target_tx.envelope or target.alias in t.target_veto
-                or prior is None or t.header["direct_grant"].get("prior_c")!=asdict(prior)
-                or (x.task_id,x.prior_revision,x.native_task_id)!=(prior.task_id,prior.revision,prior.native_task_id)
-                or x.revision!=prior.revision+1):return None
+                or prior is None or t.header["direct_grant"].get("prior_c")!=asdict(prior)):return None
+        if transition is not None:
+            # The first decision has only selected a *new* logical TaskID,
+            # and explicitly requested replacement or queue. It may wait
+            # beyond that first model TTL, bounded by reviewed C3 scope.
+            if (transition not in ("replace","queue") or t.ticket.scope.c_trial!=C_TRIAL_GOAL_CONTINUOUS
+                    or receipt["relation"]!="new" or target.alias!="new" or self.pending_c3_new() is not None
+                    or t.header["direct_grant"].get("c3_new_goal") is not True
+                    or (x.task_id,x.revision,x.prior_revision,x.native_task_id)!=(b.task_id,1,None,None)
+                    or x.task_id==prior.task_id or type(receipt.get("goal")) is not str
+                    or not receipt["goal"].strip()):return None
+            deadline=now+t.ticket.scope.c3_max_seconds*1_000_000_000
+        else:
+            if (x.task_id,x.prior_revision,x.native_task_id)!=(prior.task_id,prior.revision,prior.native_task_id) or x.revision!=prior.revision+1:return None
+            deadline=b.deadline_ns
         k=_KeptC(b.request_id,t.reserved["nonce"],digest(t.header),secrets.token_hex(32),t.ticket.profile,
             t.ticket.project,t.ticket.scope,prior,b,t.ticket.input.source_generation,t.ticket.input.ordinal,
-            receipt["relation"],b.deadline_ns,execution_ref=x,target_alias=target.alias,
+            receipt["relation"],deadline,execution_ref=x,target_alias=target.alias,
             target_set_hash=envelope.target_set_hash,receipt_hash=digest(receipt),
-            voice_activation=t.ticket.input.voice_activation)
+            voice_activation=t.ticket.input.voice_activation,transition=transition,
+            goal=receipt.get("goal") if transition is not None else None)
         if (k.scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and b.source=="voice"
                 and not voice_activation_current(k.voice_activation,k.scope,self.host._interaction_consent,k.generation)):
             return None
@@ -643,7 +719,7 @@ class HostFirstIngress:
             if self._kept_c.get(k.request_id) is not k or not k.confirmed or k.observation is None:return
             # No automatic retry on unknown effect or deadline. The raw old
             # proposal was never retained. Fresh input goes to the existing FIFO.
-            self._drop_kept(k)
+            if k.transition is None:self._drop_kept(k)
             accepted=False
             if (not self._closed and k.observation=="ready" and self._now()<k.deadline
                     and self.host.assistant is k.profile and self.host.dsh_project==k.project
@@ -652,6 +728,9 @@ class HostFirstIngress:
                          or voice_activation_current(k.voice_activation,k.scope,self.host._interaction_consent,k.generation))):
                 b=k.binding
                 accepted=self._enqueue_locked(b.final_text,b.source,k.generation,b.source_epoch,k.ordinal,None,kept=k)
+            if k.transition is not None:
+                self._drop_kept(k)
+                if not accepted:self._cancel_retained_new(k)
             if self._report_kept is not None:
                 try:self._report_kept(k,"computer_reobserved" if accepted else "computer_update_unverified")
                 except Exception:pass
@@ -674,7 +753,11 @@ class HostFirstIngress:
                 aliases={x.alias for x in (t.ticket.selection.targets or ())
                          if any(r=="C" for r,_ in x.allowed)}
                 t.target_veto.update(aliases)
-                if getattr(p,"route",None)=="C":
+                if ad.retained_new is not None:
+                    # This is already a retained C goal, not an ordinary
+                    # unclassified utterance eligible for a new A answer.
+                    self._finish_resume_new(ad.retained_new,"computer_update_stopped")
+                if getattr(p,"route",None)=="C" or ad.retained_new is not None:
                     # This one already-selected C may have crossed accept.
                     # Cancel its exact nonce; no unrelated turn retirement.
                     t.veto.set()
@@ -687,7 +770,7 @@ class HostFirstIngress:
 
     def retained_prior_for_stop(self,task_id,revision):
         with self.host.lock:
-            matches={k.prior for k in self._kept_c.values() if k.confirmed
+            matches={k.prior for k in self._kept_c.values() if k.confirmed and k.transition is None
                 and self.host.assistant is k.profile and self.host.dsh_project==k.project
                 and (k.execution_ref or k.binding).task_id==task_id and (k.execution_ref or k.binding).revision==revision}
             return next(iter(matches)) if len(matches)==1 else None
@@ -698,7 +781,8 @@ class HostFirstIngress:
             cancelled=False
             for k in tuple(self._kept_c.values()):
                 ref=k.execution_ref or k.binding
-                if task_id==ref.task_id and revision in (k.prior.revision,ref.revision):
+                if (task_id==ref.task_id and
+                        (revision==ref.revision if k.transition is not None else revision in (k.prior.revision,ref.revision))):
                     cancelled=self._drop_kept(k,"computer_update_stopped") or cancelled
             matches=[]
             for t in self._turns.values():
@@ -732,6 +816,8 @@ class HostFirstIngress:
                     t.stopped_c=True;cancelled=True
             for t in matches:
                 t.veto.set()
+                if t.ticket.input.retained_new is not None:
+                    self._finish_resume_new(t.ticket.input.retained_new,"computer_update_stopped")
                 try:
                     if t is self._active_turn:
                         self.loop.call_soon_threadsafe(lambda turn=t:asyncio.create_task(self._cancel(turn)))
@@ -906,6 +992,10 @@ class HostFirstIngress:
                                          "accepted_unknown" if t.accepted else "retired")
                     finally:
                         if self._active_turn is t:self._active_turn=None
+                        resume=t.ticket.input.retained_new
+                        if resume is not None and not (final and t.target_claim is not None
+                                and t.target_claim.route=="C" and not t.target_claim.deferred):
+                            self._finish_resume_new(resume,"computer_update_unverified")
                         if kept is not None:
                             if not (final and t.deferred and kept.confirmed):self._drop_kept(kept)
                             elif kept.observation is not None:self.loop.call_soon(self._observe_kept,kept)
@@ -927,10 +1017,12 @@ class HostFirstIngress:
                         or route=="D" and self._dsh_target is None):return False
                 def authorize(env,target,r,relation):
                     return target_admissible(env,target,r,relation) and self._authorize(tkt,receipt,reserved) is True
-                def retain(env,target,r,relation):
+                def retain(env,target,r,relation,transition=None):
                     nonlocal kept
+                    if transition!=receipt.get("transition"):return None
                     kept=self._retain_c_multi(t,receipt,env,target)
-                    return kept.token if kept is not None else None
+                    if kept is None:return None
+                    return (kept.token,kept.deadline) if transition is not None else kept.token
                 message=tx.accept(receipt,now_ns=self._now(),current=authorize,retain=retain)
                 if message is None:
                     self._mark(t,"rejected")
@@ -967,12 +1059,16 @@ class HostFirstIngress:
                 if route=="C":
                     if fact.deferred:
                         if (kept is None or self._kept_c.get(kept.request_id) is not kept
-                                or fact.retained_final!=kept.token or fact.execution!=kept.execution_ref):
+                                or fact.retained_final!=kept.token or fact.execution!=kept.execution_ref
+                                or getattr(fact,"transition",None)!=kept.transition
+                                or getattr(fact,"retained_goal_deadline_ns",None)!=(kept.deadline if kept.transition is not None else None)):
                             raise RuntimeError("unconfirmed exact retained C")
                         kept.confirmed=True;t.deferred=True
                         self._mark(t,"deferredC")
-                        self._status(t,"computer_deferred",after_claim=True)
+                        status={"queue":"computer_goal_queued","replace":"computer_goal_replacing"}.get(kept.transition,"computer_deferred")
+                        self._status(t,status,after_claim=True)
                         return True
+                    if receipt.get("transition") is not None:raise RuntimeError("new goal transition cannot claim physical input")
                     native_ref=NativeCTaskRef(**dict(fact.native_ref))
                     if not native_ref.matches(fact.execution,native_ref.native_task_id):
                         raise RuntimeError("wrong exact native execution")
@@ -995,7 +1091,8 @@ class HostFirstIngress:
         finally:
             if kept is not None:
                 with self.host.lock:
-                    if not t.deferred or not kept.confirmed:self._drop_kept(kept)
+                    if not t.deferred or not kept.confirmed:
+                        self._drop_kept(kept,"computer_update_unverified" if kept.transition is not None else None)
                     elif kept.observation is not None:self.loop.call_soon(self._observe_kept,kept)
 
     async def close(self):
@@ -1058,14 +1155,15 @@ class HostFirstProjection:
         if prior is not None:
             if (prior["taskId"],prior["revision"],prior["route"])!=(row["taskId"],row["revision"],row["route"]):return
             if route=="A" and "inputText" not in row and "inputText" in prior:row["inputText"]=prior["inputText"]
-            if route=="C" and prior["status"] in ("computer_verified","computer_unknown","computer_stopped","computer_handoff","computer_goal_paused"):
+            if route=="C" and prior["status"] in ("computer_verified","computer_unknown","computer_stopped","computer_handoff","computer_goal_paused","computer_interrupted"):
                 if (prior["status"]!=status and
-                        (prior["status"],status)!=("computer_goal_paused","computer_stopped")):return
+                        (prior["status"],status)!=("computer_goal_paused","computer_stopped") and
+                        not (status=="computer_interrupted" and prior["status"] in ("computer_goal_paused","computer_unknown","computer_handoff"))):return
                 if "elapsedMs" in prior:row["elapsedMs"]=prior["elapsedMs"]
             if route=="A":return  # claimed complete answer immutable
         if route=="C" and status=="computer_scheduled" and rid not in self._c_started:
             self._c_started[rid]=time.monotonic_ns()
-        if route=="C" and status in ("computer_verified","computer_unknown","computer_stopped","computer_handoff","computer_goal_paused"):
+        if route=="C" and status in ("computer_verified","computer_unknown","computer_stopped","computer_handoff","computer_goal_paused","computer_interrupted"):
             start=self._c_started.pop(rid,None)
             now=time.monotonic_ns()
             if start is not None and now>=start:
@@ -1089,7 +1187,7 @@ class HostFirstProjection:
             row=self._conversation.get(request_id)
             if row is not None and (row["taskId"],row["revision"],row["route"])==(task_id,revision,"C"):
                 if status.startswith("computer_update_") or status=="computer_reobserved":
-                    if row["status"]!="computer_deferred":return
+                    if row["status"] not in ("computer_deferred","computer_goal_queued","computer_goal_replacing","computer_reobserved"):return
                 self._conversation_record(dict(row,status=status))
 
     def _scope_current(self,ticket):
@@ -1129,10 +1227,18 @@ class HostFirstProjection:
                 item["route"]=value  # explicitly provisional, no task effect
             else:
                 item["status"]=status
-                if status in ("computer_scheduled","computer_deferred"):item["route"]="C"
+                if status in ("computer_scheduled","computer_deferred","computer_goal_queued","computer_goal_replacing"):item["route"]="C"
                 if status in ("dsh_submitted","dsh_unknown","dsh_not_admitted"):item["route"]="D"
-                if status in ("computer_scheduled","computer_deferred","dsh_submitted","dsh_unknown","dsh_not_admitted"):
+                if status in ("computer_scheduled","computer_deferred","computer_goal_queued","computer_goal_replacing","dsh_submitted","dsh_unknown","dsh_not_admitted"):
                     self._conversation_record(item)
+                    if status=="computer_scheduled" and ticket.input.retained_new is not None:
+                        # The queued and running request have the SAME new
+                        # logical goal/revision, not two tasks in the UI.
+                        k=ticket.input.retained_new
+                        old=self._conversation.get(k.request_id)
+                        if old is not None and (old["taskId"],old["revision"],old["status"])==(
+                                item["taskId"],item["revision"],"computer_reobserved"):
+                            self._conversation.pop(k.request_id,None);self._items.pop(k.request_id,None)
                 if status in ("unknown","withdrawn_unknown","not_admitted","provider_unavailable",
                               "blocked_visual","blocked_owner_input","route_not_authorized","queue_retired"):item["text"]=""
 

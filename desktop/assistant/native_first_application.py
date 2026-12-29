@@ -91,6 +91,8 @@ class _Permit:
     route:str|None=None
     relation:str|None=None
     retired:bool=False
+    allow_new_transition:bool=False
+    transition:str|None=None
 
 class NativeFirstApplication:
     """Bind the actual private app owner to original Host, no default factory.
@@ -340,15 +342,25 @@ class NativeFirstApplication:
     def _bind_multi(self,admission,scope,cap,consent,grant_revision,profile_ref,c_prior):
         from computer_engine.runtime.multi_target_route import ExecutionTarget,MAX_TARGETS
         h=self.host;fresh=set();targets=[];priors=[]
+        candidate_id=admission.request_id;allow_new_transition=False
         if cap.c_trial==C_TRIAL_GOAL_CONTINUOUS:
-            # One current authenticated logical goal. A remains independent;
-            # unfinished goal may be selected explicitly for continue/revise,
-            # not silently replaced by a distinct new goal.
+            # Outer listening is independent. An unfinished goal permits
+            # both same-goal correction and a distinct new goal whose
+            # model declares replace/queue. Actual input waits for old
+            # native release/settlement, never parallel physical owners.
             if (c_trial_source_allowed(cap.c_trial,admission.source)
                     and self._voice_c_live(admission,scope,consent) and h._dsh_task is None):
-                if self._trial_fresh_c_permitted(c_prior,admission.request_id,c_trial=cap.c_trial):
-                    fresh.add(("C","new"))
-                if self._c3_prior_selectable(c_prior,scope):
+                resume=admission.retained_new
+                if resume is not None:
+                    if self._c3_resume_new_current(admission,scope,c_prior,starting=True):
+                        candidate_id=resume.execution_ref.task_id;fresh.add(("C","new"))
+                else:
+                    if self._trial_fresh_c_permitted(c_prior,admission.request_id,c_trial=cap.c_trial):
+                        fresh.add(("C","new"))
+                    if self._c3_prior_selectable(c_prior,scope):
+                        allow_new_transition=self._c3_new_transition_permitted(c_prior,admission.request_id)
+                        if allow_new_transition:fresh.add(("C","new"))
+                if resume is None and self._c3_prior_selectable(c_prior,scope):
                     entry=self._c_observed
                     raw=entry[11] if len(entry)>11 else ""
                     context=raw.encode()[:256].decode("utf-8","ignore") if cap.context_allowed else ""
@@ -385,11 +397,11 @@ class NativeFirstApplication:
                     frozenset({("D","continue"),("D","revise")}),prior_revision=p.task.revision,
                     dsh_session_ref=p.session_ref,context=context,context_allowed=cap.context_allowed)
                 targets.append(target);priors.append((target.alias,p))
-        if fresh:targets.insert(0,ExecutionTarget("new",admission.request_id,1,frozenset(fresh)))
+        if fresh:targets.insert(0,ExecutionTarget("new",candidate_id,1,frozenset(fresh)))
         targets=tuple(targets);allowed=frozenset({("A",None)}|{row for t in targets for row in t.allowed})
         p=_Permit(admission,h.assistant,h.dsh_project,h._visual_selection,consent,grant_revision,
-                   scope,cap,c_prior,None,allowed,targets=targets,d_priors=tuple(priors))
-        return HostTaskSelection(p,profile_ref,h.dsh_project,admission.request_id,1,grant_revision,
+                   scope,cap,c_prior,None,allowed,targets=targets,d_priors=tuple(priors),allow_new_transition=allow_new_transition)
+        return HostTaskSelection(p,profile_ref,h.dsh_project,candidate_id,1,grant_revision,
               cap.provider_name,None,allowed,cap.max_tokens,context_allowed=True,want_frame=scope.screen!="none",
               targets=targets)
 
@@ -400,12 +412,36 @@ class NativeFirstApplication:
                 and scope.c_trial==C_TRIAL_GOAL_CONTINUOUS and e[6]==prior
                 and e[9] in ("scheduled","running","goal_paused","unknown","handoff"))
 
+    def _c3_new_transition_permitted(self,prior,request_id):
+        # A candidate is not a task or input grant. This only reserves one
+        # explicit new goal alongside the exact existing logical target.
+        return (self._c_observed is not None and self._c3_prior_selectable(prior,self._c_observed[4])
+                and self.ingress.pending_c3_new() is None
+                and not any(rid!=request_id and ("C","new") in t.ticket.selection.allowed
+                            for rid,t in self.ingress._turns.items()))
+
+    def _c3_resume_new_current(self,admission,scope,prior,*,starting=False):
+        k=admission.retained_new;e=self._c_observed
+        if (k is None or k.transition not in ("replace","queue") or not k.confirmed
+                or k.cancelled or k.observation!="ready" or scope!=k.scope or k.prior!=prior or prior!=self.native_c_prior()
+                or e is None or e[6]!=prior or e[4]!=scope or not self._trial_terminal_releases(e,scope.c_trial)
+                or k.deadline<=self.ingress._now() or k.profile is not self.host.assistant
+                or k.project!=self.host.dsh_project or k.execution_ref is None
+                or k.execution_ref.task_id==prior.task_id or k.execution_ref.revision!=1
+                or k.execution_ref.prior_revision is not None or k.execution_ref.native_task_id is not None
+                or (admission.utterance_id,admission.source_generation,admission.source_epoch,admission.ordinal,admission.text)!=
+                    (k.binding.utterance_id,k.generation,k.binding.source_epoch,k.ordinal,k.binding.final_text)):
+            return False
+        if starting:return self.ingress.pending_c3_new() is k and not k.resume_started
+        return k.resume_started
+
     def _trial_fresh_c_permitted(self,prior,request_id,*,c_trial=None):
         # Actual existing Host ingress owns candidate identities. Reserve
         # at most one potentially executable C1; queued ordinary answers
         # do not consume it. A missing claim/ACK/readback is not a terminal
         # and must not silently make another input candidate executable.
         if not self._fresh_c_permitted(prior,c_trial=c_trial):return False
+        if c_trial==C_TRIAL_GOAL_CONTINUOUS and self.ingress.pending_c3_new() is not None:return False
         if self._c_trial_claim is not None and c_trial!=C_TRIAL_VOICE_KEYBOARD_MULTIACTION:
             if (prior is None or prior.request_id!=self._c_trial_claim
                     or self._c_observed is None or not self._trial_terminal_releases(self._c_observed,c_trial)):return False
@@ -419,7 +455,7 @@ class NativeFirstApplication:
         # stays unverified and is never automatically retried or resumed.
         return (entry[9]=="verified" or (entry[4].c_trial==c_trial and (
                 c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION and entry[9]=="retired_unknown"
-                or c_trial==C_TRIAL_GOAL_CONTINUOUS and entry[9]=="stopped")))
+                or c_trial==C_TRIAL_GOAL_CONTINUOUS and entry[9] in ("stopped","interrupted"))))
 
     def _fresh_c_permitted(self,prior,*,c_trial=None):
         # A bounded old-task manifest does not monopolize all later C.
@@ -531,6 +567,9 @@ class NativeFirstApplication:
         if (sample is None or sample[1]!=p.scope or sample[0]!=p.capability
                 or sample[0].selection is not p.capability.selection or not self.os_permission(p.scope)):return False
         if p.targets is not None:
+            if ticket.input.retained_new is not None:
+                k=ticket.input.retained_new
+                if not self._c3_resume_new_current(ticket.input,p.scope,p.c_prior,starting=not k.resume_started):return False
             # Existing target liveness is checked only for the actual
             # selected route, not a preclassification Stop of unrelated A.
             return True
@@ -552,10 +591,20 @@ class NativeFirstApplication:
                     or ticket.binding.source!=ticket.input.source or ticket.scope.c_trial!=trial
                     or p.targets is None or h._dsh_task is not None):return False
             if rel=="new":
-                if not self._trial_fresh_c_permitted(p.c_prior,ticket.binding.request_id,c_trial=trial):return False
+                if trial==C_TRIAL_GOAL_CONTINUOUS and ticket.input.retained_new is not None:
+                    k=ticket.input.retained_new
+                    if (proposal.get("transition") is not None or proposal.get("goal")!=k.goal
+                            or not self._c3_resume_new_current(ticket.input,p.scope,p.c_prior)):return False
+                elif trial==C_TRIAL_GOAL_CONTINUOUS and p.allow_new_transition:
+                    if (proposal.get("transition") not in ("replace","queue")
+                            or not self._c3_new_transition_permitted(p.c_prior,ticket.binding.request_id)):return False
+                elif (proposal.get("transition") is not None
+                        or not self._trial_fresh_c_permitted(p.c_prior,ticket.binding.request_id,c_trial=trial)):return False
             elif (trial!=C_TRIAL_GOAL_CONTINUOUS or rel not in ("continue","revise")
+                    or proposal.get("transition") is not None
                     or proposal.get("target_alias")!="t1" or not self._c3_prior_selectable(p.c_prior,p.scope)):
                 return False
+        if r!="C" and proposal.get("transition") is not None:return False
         selected=None;d_prior=p.d_prior
         if p.targets is not None:
             if r=="A":
@@ -566,7 +615,12 @@ class NativeFirstApplication:
                 if r=="C":
                     actual=self.native_c_prior()
                     if selected.alias=="new":
-                        if rel!="new" or not self._fresh_c_permitted(p.c_prior,c_trial=p.capability.c_trial):return False
+                        if rel!="new":return False
+                        if proposal.get("transition") is not None:
+                            if not p.allow_new_transition or actual!=p.c_prior:return False
+                        elif ticket.input.retained_new is not None:
+                            if selected.task_id!=ticket.input.retained_new.execution_ref.task_id:return False
+                        elif not self._fresh_c_permitted(p.c_prior,c_trial=p.capability.c_trial):return False
                     elif (p.c_prior is None or actual!=p.c_prior or rel not in ("continue","revise")
                             or (selected.task_id,selected.prior_revision,selected.native_task_id)!=(
                                 p.c_prior.task_id,p.c_prior.revision,p.c_prior.native_task_id)
@@ -580,8 +634,11 @@ class NativeFirstApplication:
         # reservation authority. Neither the model relation nor a local
         # bool from renderer creates a task or grants input.
         if self._authorize_owner(ticket,proposal,reserved,p.c_prior,d_prior) is not True:return False
-        p.route,p.relation=r,rel;p.selected_target=selected
-        if p.capability.c_trial is not None and r=="C":self._c_trial_claim=ticket.binding.request_id
+        p.route,p.relation=r,rel;p.selected_target=selected;p.transition=proposal.get("transition")
+        # An independent transition can only be deferred. The original
+        # physical claim latch advances on actual new admission, not on a
+        # queued goal with no native task or input authority.
+        if p.capability.c_trial is not None and r=="C" and p.transition is None:self._c_trial_claim=ticket.binding.request_id
         return True
 
     def revision_current(self,result,claim,prior_ref):
@@ -663,7 +720,7 @@ class NativeFirstApplication:
             row=self.projection._items.get(k.request_id)
             ref=k.execution_ref or k.binding
             self.projection.conversation_status(k.request_id,ref.task_id,ref.revision,status)
-            if (row is not None and row["status"]=="computer_deferred" and row["taskId"]==ref.task_id
+            if (row is not None and row["status"] in ("computer_deferred","computer_goal_queued","computer_goal_replacing","computer_reobserved") and row["taskId"]==ref.task_id
                     and row["revision"]==ref.revision):
                 row.update(status=status,text="")
 
@@ -756,9 +813,12 @@ class NativeFirstApplication:
             # An unfinished C3 paused goal is terminal for the previous
             # execution slice, not immutable success. Its exact original
             # owner may later prove Stop on this same native revision.
+            if new=="interrupted" and (receipt.get("v")!=2 or entry[4].c_trial!=C_TRIAL_GOAL_CONTINUOUS):return False
             paused_stopped=(old=="goal_paused" and new=="stopped"
                             and entry[4].c_trial==C_TRIAL_GOAL_CONTINUOUS and receipt.get("v")==2)
-            if old not in ("scheduled","running") and not paused_stopped or new==old:return True
+            interrupted=(new=="interrupted" and old in ("goal_paused","unknown","handoff")
+                         and entry[4].c_trial==C_TRIAL_GOAL_CONTINUOUS and receipt.get("v")==2)
+            if old not in ("scheduled","running") and not (paused_stopped or interrupted) or new==old:return True
             if self._display_key!=(entry[0],entry[2],entry[1],entry[3],entry[5]):return True
             # This is the existing scoped three-record projection. A final
             # receipt can return after an ordinary A evicted the progress

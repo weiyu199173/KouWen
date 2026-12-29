@@ -139,6 +139,7 @@ class TargetProposal:
     envelope:TargetSet=field(repr=False)
     decision:Decision=field(repr=False)
     alias:str|None
+    transition:str|None=None
     @property
     def route(self):return self.decision.route
     @property
@@ -207,7 +208,7 @@ class MultiTargetDecisionTurn:
     content to the original strict parser. No additional model call, no
     post-output Binding substitution, no fallback to an unbound target.
     """
-    def __init__(self,envelope:TargetSet,*,allow_c_object_end=False,scroll_trial=None):
+    def __init__(self,envelope:TargetSet,*,allow_c_object_end=False,scroll_trial=None,allow_new_transition=False):
         from .chained_trial import is_direct_trial,direct_trial_source_allowed,is_c3_trial
         if (type(envelope) is not TargetSet or type(allow_c_object_end) is not bool
                 or scroll_trial is not None and (not allow_c_object_end or not is_direct_trial(scroll_trial))):
@@ -225,6 +226,11 @@ class MultiTargetDecisionTurn:
                         for t in envelope.targets))
             if not exact_new and not exact_c3:
                 raise ValueError("exact reviewed computer target required")
+        if (type(allow_new_transition) is not bool or allow_new_transition and
+                (not is_c3_trial(scroll_trial) or not allow_c_object_end or
+                 {t.alias for t in envelope.targets}!={"new","t1"})):
+            raise ValueError("C3 exact old plus distinct new goal required")
+        self._allow_new_transition=allow_new_transition;self._transition=None
         self._allow_c_object_end=allow_c_object_end
         self.c_object_without_newline=False
         self.envelope=envelope;self._legacy=DecisionTurn(envelope.request)
@@ -265,7 +271,14 @@ class MultiTargetDecisionTurn:
             if set(obj)!={"v","route","disposition"}:raise ValueError("A has no execution target")
         elif route in ("C","D"):
             fields={"v","route","target","relation","goal"}|({"proposal"} if route=="C" else set())
+            transition=(self._allow_new_transition and route=="C" and obj.get("target")=="new"
+                        and obj.get("relation")=="new")
+            if transition:fields.add("transition")
             if set(obj)!=fields or type(obj["target"]) is not str:raise ValueError("exact target field")
+            if transition:
+                self._transition=obj.pop("transition")
+                if type(self._transition) is not str or self._transition not in ("replace","queue"):
+                    raise ValueError("exact C3 new-goal transition required")
             self.diagnostic="firstHeaderTarget"
             target=self.envelope.target(obj.pop("target"))
             if target is None or type(obj["relation"]) is not str or (route,obj["relation"]) not in target.allowed:
@@ -332,7 +345,7 @@ class MultiTargetDecisionTurn:
                 self.diagnostic="firstTerminalBodyRejected" if self._failure=="missing_answer" else "firstTerminalStreamRejected"
                 return None
             # Original request Binding remains the very same object.
-            self._proposal=TargetProposal(self.envelope,result,self._alias)
+            self._proposal=TargetProposal(self.envelope,result,self._alias,self._transition)
             return self._proposal
 
     def claim(self,authority:TargetAuthority,*,now_ns:int,target_current=None,frame_current=None):

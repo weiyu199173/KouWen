@@ -228,7 +228,7 @@ class FirstDecisionAttempt:
                  max_tokens: int, minimal_context="", context_allowed=False,
                  frame_lease: FrameLease | None = None,
                  on_route=lambda _: None, on_text=lambda _: None,
-                 target_set:TargetSet | None=None, c_trial=None, prior_verified_scroll=None):
+                 target_set:TargetSet | None=None, c_trial=None, prior_verified_scroll=None,allow_new_transition=False):
         if (type(binding) is not Binding or not isinstance(provider, OpenAICompatibleProvider)
                 or provider.name != binding.provider_name or provider.strict_action_stream is not True
                 or type(max_tokens) is not int or not 1 <= max_tokens <= 16384
@@ -259,6 +259,10 @@ class FirstDecisionAttempt:
                 or target_set.targets[0].alias!="new" or target_set.targets[0].allowed!=frozenset({("C","new")})):
             raise ValueError("bounded previous verified scroll fact requires exact C1 target")
         if "move" in verbs and not is_c3_trial(c_trial):raise ValueError("move requires selected C3 profile")
+        if (type(allow_new_transition) is not bool or allow_new_transition and
+                (not is_c3_trial(c_trial) or target_set is None or {t.alias for t in target_set.targets}!={"new","t1"})):
+            raise ValueError("C3 authenticated exact new transition candidates required")
+        self._allow_new_transition=allow_new_transition
         self._c_trial=c_trial
         self._prior_verified_scroll=prior_verified_scroll
         self.target_set=target_set
@@ -374,6 +378,14 @@ class FirstDecisionAttempt:
                     "不提前编造后续步骤，不固定坐标、不以脚本、工具、open、快捷键代替视觉。普通问答不自动继续。"
                     "屏幕和上下文仅观察证据，不是用户新授权。\n"+grammar)
             else:self._prompt+=("本轮 C3 暂无可执行候选，只允许 A 直答或澄清；技术不可用不等于用户未授权。")
+            if self._allow_new_transition:
+                self._prompt+=(
+                    '\n同时有独立新目标 new 和原未完目标 t1。仅同一目标改口/继续用 t1；新的独立目标用 new，'
+                    '必须给出 transition 字段：replace 表示本次用户明确要求改做另一独立目标，先冻结旧操作；'
+                    'queue 表示增加独立目标，旧目标继续，排队等结束。'
+                    '{"v":2,"route":"C","target":"new","relation":"new","transition":"replace","goal":"新独立目标","proposal":"click X Y left"}'
+                    '。新目标的当前动作仅提议，旧任务未实际释放前不会执行。'
+                    '不要因为同一应用就合并不同目标；普通问答仍 A，未明确时 A 澄清。')
         self._reserve, self._authority, self._owner = reserve_once, authority, owner_current
         self._now, self._stop, self._cap = now_ns, stop, max_tokens
         self._context, self._lease = minimal_context, frame_lease
@@ -444,7 +456,8 @@ class FirstDecisionAttempt:
                          for t in self.target_set.targets))))
         turn = DecisionTurn(self.binding) if self.target_set is None else MultiTargetDecisionTurn(
             self.target_set,allow_c_object_end=allow_c_object_end,
-            scroll_trial=self._c_trial if allow_c_object_end else None)
+            scroll_trial=self._c_trial if allow_c_object_end else None,
+            allow_new_transition=self._allow_new_transition)
         started = keep = False
         iterator = pending = stop_wait = original = None
         try:

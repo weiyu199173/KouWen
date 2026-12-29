@@ -18,7 +18,7 @@ from threading import Lock
 from .first_decision_ipc import (
     BASE,FIELDS,CONTEXT_BYTES,digest,exact,hex64,strict_pairs,text_hash,
     valid_header as v1_header,valid_request_wire as v1_request,
-    valid_reply_wire as v1_reply,valid_direct_accept,valid_native_c_ref,DIRECT_RANGES,
+    valid_reply_wire as v1_reply,valid_direct_accept,valid_native_c_ref,DIRECT_RANGES,valid_direct_grant,
 )
 from .multi_target_route import (
     ExecutionTarget,ExecutionRef,TargetSet,TargetClaim,TargetProposal,MAX_TARGETS,
@@ -80,9 +80,14 @@ def _legacy_header(h):
 
 
 def _legacy_message(m):
-    removed={"target_set_hash","target_alias","execution_ref"}
+    removed={"target_set_hash","target_alias","execution_ref","transition","retained_goal_deadline_ns"}
     if m.get("op") in ("claimed","deferred","computer_state","reobserve"):removed.add("receipt_hash")
-    return {**{k:v for k,v in m.items() if k not in removed},"v":1}
+    legacy={**{k:v for k,v in m.items() if k not in removed},"v":1}
+    a=legacy.get("direct_accept")
+    if type(a) is dict and "transition" in a:
+        legacy["direct_accept"]={k:v for k,v in a.items() if k not in
+                                 {"transition","retained_final","retained_goal_deadline_ns"}}
+    return legacy
 
 
 def _allowed(targets):
@@ -101,7 +106,7 @@ def valid_header(value):
         TargetSet(base,targets)  # uniqueness, exact candidate, one old C owner
         g=value["direct_grant"]
         grant_keys={"configuration","dsh_configuration","screen","input","allowed"}
-        if (not grant_keys<=set(g) or not set(g)<=grant_keys|{"prior_c","target_signature"}
+        if (not valid_direct_grant(g) or not grant_keys<=set(g) or not set(g)<=grant_keys|{"prior_c","target_signature","c3_new_goal","c3_reobserve_new"}
                 or "target_signature" in g and (g["screen"]!="selected-display" or not hex64(g["target_signature"]))
                 or not hex64(g["configuration"])
                 or g["dsh_configuration"] is not None and not hex64(g["dsh_configuration"])
@@ -119,11 +124,18 @@ def valid_header(value):
         prior=[t for t in targets if t.native_task_id is not None]
         if "prior_c" in g:
             r=g["prior_c"]
-            if len(prior)!=1 or not valid_native_c_ref(r) or r["request_id"]==base.request_id:return False
-            t=prior[0]
-            if (r["task_id"],r["revision"],r["native_task_id"],r["profile_ref"],r["project_ref"],r["owner_generation"])!=(
-                t.task_id,t.prior_revision,t.native_task_id,base.profile_ref,base.project_ref,base.owner_generation):
-                return False
+            if not valid_native_c_ref(r) or r["request_id"]==base.request_id:return False
+            if "c3_reobserve_new" in g:
+                if (prior or len(targets)!=1 or targets[0].alias!="new" or r["task_id"]==base.task_id
+                        or (r["profile_ref"],r["project_ref"],r["owner_generation"])!=(
+                            base.profile_ref,base.project_ref,base.owner_generation)):return False
+            else:
+                if len(prior)!=1:return False
+                t=prior[0]
+                if (r["task_id"],r["revision"],r["native_task_id"],r["profile_ref"],r["project_ref"],r["owner_generation"])!=(
+                    t.task_id,t.prior_revision,t.native_task_id,base.profile_ref,base.project_ref,base.owner_generation):
+                    return False
+                if "c3_new_goal" in g and {t.alias for t in targets}!={"new","t1"}:return False
         elif prior:return False  # no old native target from bare ID
         return value["target_set_hash"]==_manifest_digest(value)
     except (ValueError,TypeError,UnicodeError,KeyError,AttributeError,RecursionError):return False
@@ -174,6 +186,16 @@ def bind_targets(header,binding,context):
     return result
 
 
+def valid_v2_direct_accept(a):
+    if valid_direct_accept(a):return True
+    try:
+        fields={"transition","retained_final","retained_goal_deadline_ns"}
+        return (type(a) is dict and fields<=set(a) and a["route"]=="C" and a["relation"]=="new"
+                and type(a["transition"]) is str and a["transition"] in ("replace","queue")
+                and hex64(a["retained_final"]) and _uint(a["retained_goal_deadline_ns"],1)
+                and valid_direct_accept({k:v for k,v in a.items() if k not in fields}))
+    except (TypeError,ValueError,KeyError):return False
+
 def valid_request_wire(value):
     try:
         if type(value) is not dict or type(value.get("v")) is not int or value["v"]!=VERSION:return False
@@ -183,8 +205,10 @@ def valid_request_wire(value):
         if op=="accept":
             fields=V2_BASE|{"receipt_hash","direct_accept"}
             a=value.get("direct_accept")
-            if not valid_direct_accept(a):return False
-            if "retained_final" in a and (a["route"]!="C" or a["relation"] not in ("continue","revise")
+            if not valid_v2_direct_accept(a):return False
+            if "transition" in a:
+                if value.get("target_alias")!="new":return False
+            elif "retained_final" in a and (a["route"]!="C" or a["relation"] not in ("continue","revise")
                     or value.get("target_alias")=="new"):return False
             if a["route"]=="A":return exact(value,fields) and v1_request(_legacy_message(value))
             return (exact(value,fields|{"target_alias"}) and _alias(value["target_alias"])
@@ -223,6 +247,15 @@ def valid_reply_wire(value):
         if (type(value) is not dict or type(value.get("v")) is not int or value["v"]!=VERSION
                 or not hex64(value.get("target_set_hash"))):return False
         op=value.get("op");route=value.get("route")
+        transition=value.get("transition")
+        if "transition" in value and (type(transition) is not str or transition not in ("replace","queue")
+                or route!="C" or value.get("target_alias")!="new"
+                or op not in ("receipt","deferred","reobserve")
+                or op=="receipt" and (value.get("status")!="completed" or value.get("relation")!="new")):
+            return False
+        if ("retained_goal_deadline_ns" in value)!=(transition is not None and op in ("deferred","reobserve")):
+            return False
+        if "retained_goal_deadline_ns" in value and not _uint(value["retained_goal_deadline_ns"],1):return False
         extra={"target_alias","execution_ref"} & set(value)
         if op in ("claimed","deferred","computer_state","reobserve") and not hex64(value.get("receipt_hash")):return False
         if op not in ("claimed","deferred","computer_state","reobserve") and "receipt_hash" in value:return False
@@ -234,7 +267,8 @@ def valid_reply_wire(value):
                     or (value["target_alias"]=="new")!=(value["execution_ref"]["prior_revision"] is None)):
                 return False
             r=value["execution_ref"]
-            if op in ("deferred","reobserve") and (route!="C" or r["prior_revision"] is None):return False
+            if op in ("deferred","reobserve") and (route!="C" or
+                    (r["prior_revision"] is None)!=(transition is not None)):return False
             if op in ("claimed","computer_state"):
                 if op=="computer_state" and route!="C":return False
                 if route=="D" and value.get("dsh_session_ref")!=r["dsh_session_ref"]:return False
@@ -248,7 +282,7 @@ def valid_reply_wire(value):
         legacy=_legacy_message(value)
         # Only this v2 new C terminal wire may express clean retirement
         # without independent visual outcome. The v1 enum remains unchanged.
-        if op=="computer_state" and value.get("status")=="goal_paused":
+        if op=="computer_state" and value.get("status") in ("goal_paused","interrupted"):
             # C3 logical goal is paused, NOT visually complete or input-ready.
             # Keep all original v2 C execution/receipt bindings; Host checks
             # exact C3 selected capability. Legacy v1 enum unchanged.
@@ -311,7 +345,7 @@ def _target_row(header,receipt):
     return row
 
 
-def accept_message(header,reserved,receipt,*,retained_final=None):
+def accept_message(header,reserved,receipt,*,retained_final=None,retained_goal_deadline_ns=None):
     base=_base(header,reserved,"accept")
     if (not valid_reply_wire(receipt) or any(receipt.get(k)!=v for k,v in
             {**base,"op":"receipt"}.items()) or receipt["status"]!="completed"):
@@ -324,12 +358,21 @@ def accept_message(header,reserved,receipt,*,retained_final=None):
         "revision":header["revision"] if row is None else row["revision"],
         "authority_epoch":header["authority_epoch"],"frame_hash":reserved["frame_hash"],
         "configuration":g["configuration"],"dsh_configuration":g["dsh_configuration"]}
-    if retained_final is not None:
+    transition=receipt.get("transition")
+    marked=(g.get("c3_new_goal") is True and route=="C" and rel=="new" and row is not None and row["alias"]=="new")
+    if marked!=(transition is not None):raise ValueError("exact reviewed C3 new goal transition required")
+    if marked:
+        if (not hex64(retained_final) or not _uint(retained_goal_deadline_ns,1)
+                or not valid_native_c_ref(g.get("prior_c"))):
+            raise ValueError("C3 new goal requires actual retained final and deadline")
+        direct.update(transition=transition,retained_final=retained_final,retained_goal_deadline_ns=retained_goal_deadline_ns)
+    elif retained_goal_deadline_ns is not None:raise ValueError("unexpected C3 retention")
+    elif retained_final is not None:
         if (route!="C" or rel not in ("continue","revise") or row is None or row["native_task_id"] is None
                 or not hex64(retained_final) or not valid_native_c_ref(g.get("prior_c"))):
             raise ValueError("retention requires exact old C target")
         direct["retained_final"]=retained_final
-    if not valid_direct_accept(direct):raise ValueError("invalid exact selected grant")
+    if not valid_v2_direct_accept(direct):raise ValueError("invalid exact selected grant")
     r={**base,"receipt_hash":digest(receipt),"direct_accept":direct}
     if row is not None:r["target_alias"]=row["alias"]
     if not valid_request_wire(r):raise ValueError("invalid direct accept")
@@ -350,14 +393,24 @@ def proposal_receipt(header,reserved,proposal):
     if d.route=="A":attrs.update(disposition=d.disposition,answer=d.answer)
     elif d.route in ("C","D"):
         attrs.update(relation=d.relation,goal=d.goal,target_alias=proposal.alias)
-        if d.route=="C":attrs["proposal_hash"]=text_hash(d.proposal,2048)
+        if d.route=="C":
+            attrs["proposal_hash"]=text_hash(d.proposal,2048)
+            if proposal.transition is not None:attrs["transition"]=proposal.transition
     else:raise ValueError("unknown route")
     r=owner_reply(header,reserved,"receipt",**attrs)
-    accept_message(header,reserved,r) # reject absent actual C frame, wrong alias
+    if proposal.transition is not None:
+        # Owner receipt is not yet user retention. Check exact target/route
+        # now; actual accept must carry independently retained final+deadline.
+        row=_target_row(header,r);g=header["direct_grant"]
+        if (g.get("c3_new_goal") is not True or row is None or row["alias"]!="new"
+                or d.relation!="new" or d.route!="C" or ["C","new"] not in g["allowed"]
+                or reserved["frame_hash"] is None or not valid_reply_wire(r)):
+            raise ValueError("unbound C3 new transition proposal")
+    else:accept_message(header,reserved,r) # reject absent actual C frame, wrong alias
     return r
 
 
-def owner_claimed(header,reserved,receipt,claim,*,native_ref=None,deferred=False):
+def owner_claimed(header,reserved,receipt,claim,*,native_ref=None,deferred=False,retained_goal_deadline_ns=None):
     """Only after same native parser's real one-use TargetClaim/actual C schedule."""
     if type(claim) is not TargetClaim or claim.proposal.envelope.target_set_hash!=header["target_set_hash"]:
         raise ValueError("actual local target claim required")
@@ -373,6 +426,10 @@ def owner_claimed(header,reserved,receipt,claim,*,native_ref=None,deferred=False
     attrs.update(target_alias=claim.target.alias,execution_ref=asdict(claim.execution))
     if deferred:
         if route!="C" or native_ref is not None:raise ValueError("only actual C deferred")
+        if claim.proposal.transition is not None:
+            if not _uint(retained_goal_deadline_ns,1):raise ValueError("retained new goal deadline required")
+            attrs.update(transition=claim.proposal.transition,retained_goal_deadline_ns=retained_goal_deadline_ns)
+        elif retained_goal_deadline_ns is not None:raise ValueError("unexpected retained goal deadline")
         return owner_reply(header,reserved,"deferred",**attrs)
     attrs["dsh_session_ref"]=claim.execution.dsh_session_ref
     if route=="C":attrs["native_ref"]=native_ref
@@ -409,6 +466,8 @@ class VerifiedTargetReceipt:
     native_ref:tuple|None
     deferred:bool
     retained_final:str|None=field(repr=False)
+    retained_goal_deadline_ns:int|None=None
+    transition:str|None=None
 
 
 class HostTargetTransaction:
@@ -455,7 +514,7 @@ class HostTargetTransaction:
             self._reserved=reserved;self._frame_renewed=True
             return r
 
-    def accept(self,receipt,*,now_ns,current,retain=None,retained_final=None):
+    def accept(self,receipt,*,now_ns,current,retain=None,retained_final=None,retained_goal_deadline_ns=None):
         with self._lock:
             if self._state!="requested":return None
             self._state="checking"
@@ -463,12 +522,32 @@ class HostTargetTransaction:
             receipt=deepcopy(receipt)
             if retain is not None and retained_final is not None:
                 self.retire();return None
-            a=accept_message(self._header,self._reserved,receipt,retained_final=retained_final)
+            transition=receipt.get("transition")
+            if transition is not None:
+                # Validate authenticated receipt identity before caller is
+                # asked to retain new independent goal. No fake old native id.
+                if (not valid_reply_wire(receipt) or any(receipt.get(k)!=v
+                        for k,v in _base(self._header,self._reserved,"receipt").items())
+                        or receipt.get("status")!="completed"
+                        or self._header["direct_grant"].get("c3_new_goal") is not True):
+                    self.retire();return None
+                _target_row(self._header,receipt)
+            else:a=accept_message(self._header,self._reserved,receipt,retained_final=retained_final,
+                                  retained_goal_deadline_ns=retained_goal_deadline_ns)
             t=None if receipt["route"]=="A" else self.envelope.target(receipt["target_alias"])
             if (not _uint(now_ns) or now_ns>=self.envelope.request.deadline_ns or not callable(current)
                     or current(self.envelope,t,receipt["route"],receipt.get("relation")) is not True):
                 self.retire();return None
-            if retain is not None and receipt["route"]=="C" and t is not None and t.native_task_id is not None:
+            if transition is not None:
+                if retain is not None:
+                    kept=retain(self.envelope,t,receipt["route"],receipt["relation"],transition)
+                    if type(kept) is not tuple or len(kept)!=2:self.retire();return None
+                    retained_final,retained_goal_deadline_ns=kept
+                if (not _uint(retained_goal_deadline_ns,1) or now_ns>=retained_goal_deadline_ns):
+                    self.retire();return None
+                a=accept_message(self._header,self._reserved,receipt,retained_final=retained_final,
+                                 retained_goal_deadline_ns=retained_goal_deadline_ns)
+            elif retain is not None and receipt["route"]=="C" and t is not None and t.native_task_id is not None:
                 token=retain(self.envelope,t,receipt["route"],receipt["relation"])
                 if not hex64(token):self.retire();return None
                 a=accept_message(self._header,self._reserved,receipt,retained_final=token)
@@ -491,6 +570,9 @@ class HostTargetTransaction:
             if (op not in ("claimed","deferred") or not valid_reply_wire(reply)
                     or any(reply.get(k)!=v for k,v in _base(self._header,self._reserved,op).items())
                     or reply["route"]!=r["route"] or reply.get("target_alias")!=r.get("target_alias")
+                    or reply.get("transition")!=r.get("transition")
+                    or reply.get("retained_goal_deadline_ns")!=self._accepted["direct_accept"].get("retained_goal_deadline_ns")
+                    or r.get("transition") is not None and op!="deferred"
                     or reply.get("receipt_hash")!=self._accepted["receipt_hash"]
                     or op=="deferred" and not hex64(self._accepted["direct_accept"].get("retained_final"))
                     or not _uint(now_ns) or now_ns>=self.envelope.request.deadline_ns or not callable(current)):
@@ -506,7 +588,9 @@ class HostTargetTransaction:
                 disposition=r.get("disposition"),frame_hash=self._reserved["frame_hash"],
                 receipt_hash=self._accepted["receipt_hash"],
                 native_ref=None if n is None else tuple(sorted(n.items())),deferred=op=="deferred",
-                retained_final=self._accepted["direct_accept"].get("retained_final"))
+                retained_final=self._accepted["direct_accept"].get("retained_final"),
+                retained_goal_deadline_ns=self._accepted["direct_accept"].get("retained_goal_deadline_ns"),
+                transition=r.get("transition"))
             with self._lock:
                 if self._state!="claiming":return None
                 self._state="spent"

@@ -107,17 +107,26 @@ DIRECT_ROUTES=frozenset({("A",None),*((r,rel) for r in ("C","D") for rel in ("ne
 GRANT_FIELDS={"configuration","dsh_configuration","screen","input","allowed"}
 ACCEPT_FIELDS={"route","relation","task_id","revision","authority_epoch","frame_hash","configuration","dsh_configuration"}
 
-def direct_grant(configuration,dsh_configuration,screen,input_scope,allowed,*,prior_c=None,target_signature=None):
+def direct_grant(configuration,dsh_configuration,screen,input_scope,allowed,*,prior_c=None,target_signature=None,
+                 c3_new_goal=False,c3_reobserve_new=None):
     g=dict(configuration=configuration,dsh_configuration=dsh_configuration,screen=screen,input=input_scope,
            allowed=[[r,rel] for r,rel in sorted(allowed,key=lambda x:(x[0],x[1] or ""))])
     if prior_c is not None:g["prior_c"]=dict(prior_c)
     if target_signature is not None:g["target_signature"]=target_signature
+    if type(c3_new_goal) is not bool:raise ValueError("typed C3 new goal flag required")
+    if c3_new_goal:g["c3_new_goal"]=True
+    if c3_reobserve_new is not None:g["c3_reobserve_new"]=c3_reobserve_new
     if not valid_direct_grant(g):raise ValueError("exact direct scope required")
     return g
 
 def valid_direct_grant(g):
     try:
-        if (type(g) is not dict or not GRANT_FIELDS<=set(g) or not set(g)<=GRANT_FIELDS|{"prior_c","target_signature"}
+        if (type(g) is not dict or not GRANT_FIELDS<=set(g) or not set(g)<=GRANT_FIELDS|{"prior_c","target_signature","c3_new_goal","c3_reobserve_new"}
+                or "c3_new_goal" in g and (g["c3_new_goal"] is not True or "c3_reobserve_new" in g
+                                           or "prior_c" not in g or g["screen"]!="selected-display"
+                                           or g["input"]!="selected-display")
+                or "c3_reobserve_new" in g and (not hex64(g["c3_reobserve_new"]) or "prior_c" not in g
+                                                or g["screen"]!="selected-display" or g["input"]!="selected-display")
                 or "prior_c" in g and not valid_native_c_ref(g["prior_c"])
                 or "target_signature" in g and (g["screen"]!="selected-display" or not hex64(g["target_signature"]))
                 or not hex64(g["configuration"])
@@ -130,6 +139,9 @@ def valid_direct_grant(g):
             if type(row) is not list or len(row)!=2 or tuple(row) not in DIRECT_ROUTES:return False
             pairs.append(tuple(row))
         return (len(set(pairs))==len(pairs) and ("A",None) in pairs
+                and ("c3_new_goal" not in g or ("C","new") in pairs and ("C","continue") in pairs and ("C","revise") in pairs
+                     and not any(r=="D" for r,_ in pairs))
+                and ("c3_reobserve_new" not in g or set(pairs)=={("A",None),("C","new")})
                 and (g["input"]!="none" or not any(r=="C" for r,_ in pairs))
                 and (g["dsh_configuration"] is not None or not any(r=="D" for r,_ in pairs)))
     except (ValueError,TypeError):return False
@@ -178,7 +190,8 @@ def valid_header(value):
         prior=g.get("prior_c") if type(g) is dict else None
         if prior is not None and (not valid_native_c_ref(prior) or any(prior[k]!=value[k] for k in ("profile_ref","task_id","project_ref","owner_generation"))
                 or prior["revision"]+1!=value["revision"] or prior["request_id"]==value["request_id"]):return False
-        if (not valid_direct_grant(g) or value["provider_name"]!="deepseek:deepseek-flash"
+        if (not valid_direct_grant(g) or {"c3_new_goal","c3_reobserve_new"}&set(g)
+                or value["provider_name"]!="deepseek:deepseek-flash"
                 or value["want_frame"]!=(g["screen"]!="none")):return False
     try:
         Binding(**{k:value[k] for k in FIELDS},final_text="validation")
@@ -805,7 +818,8 @@ class FirstOwnerIPC:
         try:
             r=e.result;p=r.target_proposal;env=p.envelope
             token=m.get("direct_accept",{}).get("retained_final")
-            exact_accept=accept_message(e.header,e.reserved,e.receipt,retained_final=token)
+            exact_accept=accept_message(e.header,e.reserved,e.receipt,retained_final=token,
+                retained_goal_deadline_ns=m.get("direct_accept",{}).get("retained_goal_deadline_ns"))
             if (m!=exact_accept or not callable(e.reservation.accept_authority)
                     or e.reservation.accept_authority(deepcopy(exact_accept["direct_accept"]),r) is not True):return None
             a=e.reservation.authority(e.binding)
@@ -853,7 +867,8 @@ class FirstOwnerIPC:
                     return None
                 if accepted.status=="deferred":
                     if not self._live(e) or barrier.bound or not hex64(token):return None
-                    reply=owner_claimed(e.header,e.reserved,e.receipt,claim,deferred=True)
+                    reply=owner_claimed(e.header,e.reserved,e.receipt,claim,deferred=True,
+                        retained_goal_deadline_ns=exact_accept["direct_accept"].get("retained_goal_deadline_ns"))
                     base={k:v for k,v in reply.items() if k!="local_only"}
                     base.update(op="reobserve",retained_final=token)
                     from .direct_c_handoff import observe_deferred
