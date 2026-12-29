@@ -137,6 +137,12 @@ class DirectCScheduler:
                     or not _proposal_valid(d,result.lease.original_for_owner(),result.space,result.verbs,
                                            c_trial=permit.runtime.selection.c_trial)):
                 return reject("bounded C2 first pointer proposal unavailable")
+            if c2:
+                from .c2_quiescence import new_c_issue
+                issue=new_c_issue(permit.runtime,permit)
+                if issue is not None:
+                    if permit.runtime.metrics is not None:permit.runtime.metrics.count("native",issue)
+                    return reject("actual prior input settlement or current owner readiness unavailable","blocked_prior_outcome")
             refs=getattr(o,"_kouwen_c_native",{});previous=refs.get((x.profile_ref,x.task_id))
             continuation=d.relation in ("continue","revise")
             prior_g=g.get("prior_c")

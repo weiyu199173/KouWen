@@ -49,6 +49,11 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
                         stamp=time.monotonic_ns();self.stamps[r["cmd_id"]]=stamp
                         r[COMMAND_CLOCK_FIELD]=dict(clock_ref=fixture.CLOCK,mono_ns=stamp)
                     msg=json.dumps(e)
+                    if getattr(self,"fixture_c2_state",False) and not getattr(self,"omit_native_state",False):
+                        # Authenticated original native state AFTER its real
+                        # synthetic monotonic command stamp and BEFORE ACK.
+                        await receive(json.dumps(dict(type="client.state",id="fixture",session=self.s.id,ts=self.at,
+                            data={"held":[],"pointer":{"x":0.,"y":0.},"drive_consent":True})))
             return await receive(msg)
         self.s.receive=stamped
         async def native_send(raw):

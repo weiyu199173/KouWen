@@ -14,6 +14,7 @@ from computer_engine.runtime.session import ComputerSession
 class C2Trial(unittest.IsolatedAsyncioTestCase):
     fixture_witness_signature="f"*64
     fixture_trial=C2_TRIAL
+    fixture_c2_state=True
     header=c1.C1Trial.header;event=c1.C1Trial.event;send=c1.C1Trial.send
     transaction=c1.C1Trial.transaction;submit=c1.C1Trial.submit;accept=c1.C1Trial.accept
     physical=c1.C1Trial.physical
@@ -28,6 +29,9 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
             return await create(owner,dict(data,capabilities=[*data.get("capabilities",[]),C2_FOCUS_CAPABILITY]))
         with patch.object(ComputerSession,"create",actual_create):
             await c1.C1Trial.asyncSetUp(self)
+        self.omit_native_state=False
+        self.s.state={};self.s.state_t=0.
+        await self.native_state()
         self.proposal="click 500 500"
         self.plans=["scroll 750 500 0 120","click 750 500"]
         self.plan_count=0;self.verify_count=0;self.desired=3
@@ -107,6 +111,10 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200,headers={"content-type":"text/event-stream"},content=sse(text,complete=complete))
         client=httpx.AsyncClient(transport=httpx.MockTransport(http));self.addAsyncCleanup(client.aclose)
         self.enterContext(patch.object(_http,"client",return_value=client))
+
+    async def native_state(self):
+        await self.s.receive(json.dumps(dict(type="client.state",id="fixture",session=self.s.id,ts=self.at,
+            data={"held":[],"pointer":{"x":0.,"y":0.},"drive_consent":True})))
 
     async def start_c(self,source="voice",seq=1):
         h,tx=self.transaction(seq,source=source,final="synthetic continuous operation")
@@ -196,11 +204,70 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.states,["running","retired_unknown","running","verified"])
         self.assertEqual(len(self.physical()),1)
 
+
+    async def test_initial_missing_native_state_is_not_empty(self):
+        self.s.state={};self.s.state_t=0.
+        h,tx=self.transaction(source="voice")
+        _,r=await self.submit(h,tx)
+        await self.send(tx.accept(r,now_ns=0,current=lambda *_:True))
+        self.assertFalse(self.physical())
+        counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["native"]["counts"]
+        self.assertEqual(counts["c2QuietNoHeldReport"],1)
+        await self.native_state()
+        self.desired=1
+        await self.start_c(seq=2);await self.finish()
+        self.assertEqual(self.states,["running","verified"])
+
+    async def test_lost_or_stale_post_ack_state_is_technical_not_old_effect_authority(self):
+        self.desired=1;self.refuse_effect_at=1
+        self.omit_native_state=True
+        await self.start_c();await self.finish()
+        self.assertEqual(self.states,["running","unknown"])
+        self.assertEqual(len(self.physical()),1)
+        counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["native"]["counts"]
+        self.assertEqual(counts["c2QuietStaleHeldReport"],1)
+        h,tx=self.transaction(2,source="voice",final="synthetic continuous operation")
+        _,r=await self.submit(h,tx)
+        await self.send(tx.accept(r,now_ns=0,current=lambda *_:True))
+        self.assertEqual(len(self.physical()),1)
+        self.omit_native_state=False;await self.native_state()
+        h,tx=self.transaction(3,source="text",final="synthetic continuous operation")
+        self.refuse_effect_at=None
+        _,r=await self.submit(h,tx);self.assertEqual(r["route"],"C")
+        await self.accept(h,tx,r);await self.finish()
+        async with asyncio.timeout(1):
+            while len(self.states)<4:await asyncio.sleep(.001)
+        self.assertEqual(self.states,["running","unknown","running","verified"])
+        self.assertEqual(len(self.physical()),2)
+
+    async def test_stop_after_acked_action_allows_new_explicit_task_without_effect(self):
+        self.wait_at=1;self.wait_verify=asyncio.Event()
+        r=await self.start_c();await asyncio.wait_for(self.verify_started.wait(),2)
+        old=self.s.job
+        await self.s.receive(json.dumps(dict(type="kouwen.speech.cancel",
+            data=dict(scope="task",id=str(r["native_ref"]["native_task_id"])))))
+        self.assertTrue(old.done());self.assertEqual(len(self.physical()),1)
+        self.assertNotIn("retired_unknown",self.states)
+        self.wait_at=None;self.desired=2;await self.frame("red",self.at+.15);await self.native_state()
+        h,tx=self.transaction(2,source="voice",final="synthetic continuous operation")
+        _,r=await self.submit(h,tx);self.assertEqual(r["route"],"C")
+        await self.accept(h,tx,r);await self.finish()
+        async with asyncio.timeout(1):
+            while not "verified" in self.states:await asyncio.sleep(.001)
+        self.assertEqual(len(self.physical()),2)
+
     async def test_missing_native_clock_is_unknown_not_clean_retired(self):
         self.omit_clock=True
         await self.start_c();await self.finish()
         self.assertEqual(len(self.physical()),1)
         self.assertEqual(self.states,["running","unknown"])
+        self.omit_clock=False;await self.native_state()
+        h,tx=self.transaction(2,source="text",final="synthetic continuous operation")
+        _,r=await self.submit(h,tx)
+        await self.send(tx.accept(r,now_ns=0,current=lambda *_:True))
+        self.assertEqual(len(self.physical()),1)
+        counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["native"]["counts"]
+        self.assertEqual(counts["c2QuietAckUnsettled"],2)
 
     async def test_c2_scroll_direction_verifier_and_only_verified_singleton_context(self):
         self.proposal="scroll 750 500 0 120";self.desired=1

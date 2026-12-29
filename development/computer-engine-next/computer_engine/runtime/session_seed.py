@@ -241,8 +241,9 @@ class SessionSeed:
             from .chained_trial import C2_FOCUS_CAPABILITY
             o=self._owner;f=native_factory(o)
             if (not self._c2 or self._c2_focus is None or f is None or
-                    C2_FOCUS_CAPABILITY not in o.capabilities or not self._task_current()
-                    or o.state.get("held")!=[]):return None
+                    C2_FOCUS_CAPABILITY not in o.capabilities or not self._task_current()):return None
+            from .c2_quiescence import held_issue
+            if held_issue(o) is not None:return None
             latest=f.latest_fresh(self.lease._age)
             source=f.focus_for(frame);actual=f.focus_for(f.latest_frame)
             if (latest is None or source is None or actual is None or not source.same_field(self._c2_focus)

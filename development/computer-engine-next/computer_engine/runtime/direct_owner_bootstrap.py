@@ -158,7 +158,11 @@ class DirectPermit:
                     or self.native_ref is None or self._transfer_stop is None or self.owner.current!=self.native_ref.native_task_id
                     or self.runtime.executing is not None):return False
             self.phase="transferred";self.runtime.executing=self;self.runtime.pending=None
-            if self.execution_current():return True
+            if self.execution_current():
+                if is_c2_trial(self.runtime.selection.c_trial):
+                    _,ref,job,seed=self._transfer_stop
+                    self.runtime._c2_last_transfer=(self,ref,job,seed)
+                return True
             self.retire("transfer not current");return False
         self.retire(kind)
         return True
@@ -180,6 +184,7 @@ class DirectOwnerBootstrap:
         self.ws=owner.ws;self.pending=self.executing=None;self.closed=False
         self.scope_epoch=None;self.scope_key=None;self.scheduler=None
         self.c1_verified_scroll=None # only previous independently verified direction in exact scope
+        self._c2_last_transfer=None # one exact original transfer, independent of visual outcome
         self._cold_warm_attempted=False;self._cold_warm_task=None;self._warm_highwater=None
         from .direct_timing import MARKER,DirectTiming
         self.metrics=DirectTiming() if os.environ.get(MARKER)=="1" else None

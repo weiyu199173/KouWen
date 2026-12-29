@@ -7,7 +7,7 @@ user text never cross this display-status seam.
 from dataclasses import asdict
 import asyncio,math,time
 from .active_c_handoff import handoffs
-from .verified_readback import VerifiedReadback,native_clock_required,command_clock,COMMAND_CLOCK_FIELD,finite_time
+from .verified_readback import VerifiedReadback,native_clock_required
 
 
 def watch_c(lane,entry,receipt,*,claim_reply=None):
@@ -64,40 +64,35 @@ def watch_c(lane,entry,receipt,*,claim_reply=None):
         if not started and o.job is job and o.current==ref.native_task_id and o.planning is seed._brain:
             started=True;emit("running")
     def clean_unknown_retirement(ended,task,outcome,actions):
-        # Exact completed lifecycle, not an assertion of visual effect.
-        # Original failed planner records stopped in its task history; an
-        # actual Stop first retires the transfer/cancels the job and cannot
-        # set the normal-job retirement marker.
+        # Only actual normal-job retirement can produce this UI evidence.
+        # New explicit C admission separately rechecks the owner and ledger,
+        # never depends on this historical outcome or on display delivery.
+        def reject(label):
+            if metrics is not None:metrics.count("native",label)
+            return False
         try:
-            from .chained_trial import is_c2_trial,C2_MAX_ACTIONS
-            if (header.get("v")!=2 or base.get("target_alias")!="new" or not is_c2_trial(rt.selection.c_trial)
-                    or not seed._c2 or not started or pending is None or pending.binding is not b
-                    or pending.phase!="retired" or pending._normal_job_retired is not True
-                    or pending.native_ref!=ref or rt.executing is not None or not rt.live()
-                    or ended is not o.job or not ended.done() or ended.cancelled() or ended.exception() is not None
-                    or o.current is not None or o.planning is not None or o.turn_busy()
-                    or o.tasks.active() is not None or o.state.get("held")!=[] or o.held
-                    or seed._brain.gate.held or task is None or task.status!="done"
-                    or o.last_planned!=(task.id,seed._brain) or task.id in o.asked
-                    or type(outcome) is not tuple or len(outcome)!=2
-                    or outcome[0] not in ("unverified","max_turns","error","stopped")
-                    or seed.action_ledger.incomplete or not native_clock_required(o)
-                    or sum(not a.cleanup for a in actions)>C2_MAX_ACTIONS):
-                return False
-            # Empty original ledger is positive zero-post evidence only
-            # for the normally retired, started, exact transferred job
-            # above. Every actual C2 WireSink input records before its post.
-            if not actions:
-                return (not seed._sent and seed._action is None and not seed.action_ledger._observed_input)
-            if not any(not a.cleanup for a in actions):return False
-            for a in actions:
-                stamp=a.native_clock
-                if (a.native_ok is not True or not finite_time(a.native_at) or a.conflict or a.cancelled or stamp is None
-                        or a.source.epoch!=b.frame_identity.epoch or a.source.mapping!=b.frame_identity.mapping
-                        or not command_clock({COMMAND_CLOCK_FIELD:{"clock_ref":stamp.clock_ref,"mono_ns":stamp.mono_ns}},
-                                             a.source,required=True)[0]):return False
-            return True
-        except Exception:return False
+            from .chained_trial import is_c2_trial
+            from .c2_quiescence import idle_issue,ledger_issue
+            if not is_c2_trial(rt.selection.c_trial):return False
+            if (header.get("v")!=2 or base.get("target_alias")!="new" or not seed._c2 or not started):
+                return reject("c2QuietClaimUnavailable")
+            if (pending is None or pending.binding is not b or pending.phase!="retired"
+                    or pending._normal_job_retired is not True or pending.native_ref!=ref
+                    or rt.executing is not None or not rt.live()):
+                return reject("c2QuietPermitUnavailable")
+            if (ended is not o.job or not ended.done() or ended.cancelled() or ended.exception() is not None):
+                return reject("c2QuietPriorUnretired")
+            issue=idle_issue(o)
+            if issue:return reject(issue)
+            if (task is None or task.status!="done" or o.last_planned!=(task.id,seed._brain)
+                    or task.id in o.asked):
+                return reject("c2QuietTaskUnavailable")
+            if (type(outcome) is not tuple or len(outcome)!=2
+                    or outcome[0] not in ("unverified","max_turns","error","stopped")):
+                return reject("c2QuietOutcomeUnavailable")
+            issue=ledger_issue(seed)
+            return reject(issue) if issue else True
+        except Exception:return reject("c2QuietException")
 
     def terminal(ended):
         seed._kouwen_progress=None
@@ -111,6 +106,7 @@ def watch_c(lane,entry,receipt,*,claim_reply=None):
                 emit("handoff");return
             if ended.cancelled():emit("stopped");return
             if ended.exception() is not None or ref!=o._kouwen_c_native.get(key):
+                if getattr(seed,"_c2",False) and metrics is not None:metrics.count("native","c2QuietTerminalMismatch")
                 emit("unknown");return
             task=o.tasks.get(ref.native_task_id)
             outcome=getattr(seed,"_kouwen_plan_outcome",None)
@@ -141,7 +137,9 @@ def watch_c(lane,entry,receipt,*,claim_reply=None):
             elif clean_unknown_retirement(ended,task,outcome,actions):
                 emit("retired_unknown")
             else:emit("unknown")
-        except Exception:emit("unknown")
+        except Exception:
+            if getattr(seed,"_c2",False) and metrics is not None:metrics.count("native","c2QuietException")
+            emit("unknown")
         finally:
             # Historical evidence may attest only this active one-shot
             # verification. The immutable completed outcome/ledger remains,
