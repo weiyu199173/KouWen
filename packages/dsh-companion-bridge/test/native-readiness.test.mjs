@@ -31,3 +31,16 @@ test('never-ready provider is bounded and remains ungranted',async()=>{
  r.start();await eventual(()=>calls===2);await pause(15);assert.equal(calls,2);assert.equal(r.committed(),false)
  r.close();assert.equal(retired,1)
 })
+
+test('preflight reports only fixed reason codes and never resolves a key',async()=>{
+ const {loadOfficialSpeechServices,describeNativeListeningRecipient,speechReadinessStage}=await import('../speech-provider.mjs')
+ assert.equal(speechReadinessStage(Error('private synthetic text')),'unconfirmed')
+ assert.throws(()=>loadOfficialSpeechServices({get:()=>null}),e=>speechReadinessStage(e)==='services_missing')
+ const ctrl=new AbortController(),base={providerCurrent:()=>true,deepseekAuth:{routeKind:()=>undefined}}
+ await assert.rejects(describeNativeListeningRecipient(base,ctrl.signal),e=>speechReadinessStage(e)==='api_key_route_missing')
+ let resolved=0
+ const endpoint='https://api.deepseek.com/v1/tools/asr'
+ const auth={routeKind:()=> 'api-key',candidates:()=>[{kind:'api-key',endpoint,configured:async()=>false,resolve:async()=>{resolved++;throw Error('should never resolve')}}]}
+ await assert.rejects(describeNativeListeningRecipient({...base,deepseekAuth:auth},ctrl.signal),e=>speechReadinessStage(e)==='api_key_not_configured')
+ assert.equal(resolved,0)
+})

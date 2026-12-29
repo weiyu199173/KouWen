@@ -8,7 +8,12 @@ const ASR_URL='https://api.deepseek.com/v1/tools/asr'
 const MAX_FRAMES=666
 const MAX_PCM=MAX_FRAMES*960
 const path='/v1/tools/asr'
-const err=()=>Error('KOUWEN_SPEECH_SCOPE_DENIED')
+const readinessStages=new Set(['services_missing','official_row_missing','official_row_inactive',
+  'official_provider_identity','official_provider_changed','api_key_route_missing','api_key_candidate_missing','api_key_not_configured'])
+const err=stage=>Object.assign(Error('KOUWEN_SPEECH_SCOPE_DENIED'),readinessStages.has(stage)?{readinessStage:stage}:{})
+export function speechReadinessStage(error){
+  return readinessStages.has(error?.readinessStage)?error.readinessStage:'unconfirmed'
+}
 function exactShape(r){
   return r!==null&&typeof r==='object'&&r.consumer==='speech-to-text-deepseek'&&
     Array.isArray(r.accepts)&&r.accepts.length===2&&r.accepts[0]==='account'&&r.accepts[1]==='api-key'&&
@@ -37,16 +42,17 @@ export function loadOfficialSpeechServices(ctx){
   if(!speechToText||typeof speechToText.register!=='function'||typeof speechToText.resolve!=='function'||
      typeof speechToText.transcribe!=='function'||!deepseekAuth||typeof deepseekAuth.candidates!=='function'||
      typeof deepseekAuth.routeKind!=='function'||!loader||typeof loader.entries!=='function'||
-     typeof loader.resolve!=='function')throw err()
+     typeof loader.resolve!=='function')throw err('services_missing')
   // Read only fixed public plugin row identity, never any row config.
   // EntryTree.entries includes nested official bundle subtrees.
   const matches=[...loader.entries()].filter(e=>e.options?.id===OFFICIAL_ROW&&e.options?.name===OFFICIAL_PACKAGE)
-  if(matches.length!==1)throw err()
+  if(matches.length!==1)throw err('official_row_missing')
   const entry=matches[0],fiber=entry.fiber,moduleNamespace=entry.moduleNamespace,id=entry.id
   const providerApply=moduleNamespace?.apply
-  if(entry.disabled!==false||!fiber||typeof id!=='string'||Object.prototype.toString.call(moduleNamespace)!=='[object Module]'||
+  if(entry.disabled!==false||!fiber)throw err('official_row_inactive')
+  if(typeof id!=='string'||Object.prototype.toString.call(moduleNamespace)!=='[object Module]'||
      moduleNamespace.name!==OFFICIAL_ROW||typeof providerApply!=='function'||
-     createHash('sha256').update(Function.prototype.toString.call(providerApply)).digest('hex')!==APPLY_HASH)throw err()
+     createHash('sha256').update(Function.prototype.toString.call(providerApply)).digest('hex')!==APPLY_HASH)throw err('official_provider_identity')
   const providerCurrent=()=>{
     try{
       const e=loader.resolve(id)
@@ -56,7 +62,7 @@ export function loadOfficialSpeechServices(ctx){
         raw(ctx.get('loader'))===raw(loader)
     }catch{return false}
   }
-  if(!providerCurrent())throw err()
+  if(!providerCurrent())throw err('official_provider_changed')
   return {speechToText,deepseekAuth,providerApply,providerCurrent,providerEntry:entry}
 }
 
@@ -67,13 +73,13 @@ export function scopedApiKeyCandidates(auth,request,endpoint,signal,current){
   if(!exactShape(request))throw err()
   readCurrent(current,signal)
   if(request.billing==='account')return [] // no account lookup or fallback
-  if(auth.routeKind('deepseek-official')!=='api-key')throw err()
+  if(auth.routeKind('deepseek-official')!=='api-key')throw err('api_key_route_missing')
   const candidates=auth.candidates({consumer:request.consumer,accepts:['api-key'],
     billing:'api-key',destination:{url:endpoint}})
-  if(!Array.isArray(candidates)||candidates.length!==1)throw err()
+  if(!Array.isArray(candidates)||candidates.length!==1)throw err('api_key_candidate_missing')
   const c=candidates[0]
   if(c?.kind!=='api-key'||c.endpoint!==endpoint||'unresolved' in c||
-     typeof c.configured!=='function'||typeof c.resolve!=='function')throw err()
+     typeof c.configured!=='function'||typeof c.resolve!=='function')throw err('api_key_candidate_missing')
   return [{
     kind:'api-key',endpoint,
     async configured(){
@@ -145,12 +151,14 @@ async function transcribe(
 // credential reference/value is read. The actual provider fingerprint is
 // already independently constrained by loadOfficialSpeechServices.
 export async function describeNativeListeningRecipient(services,signal){
+  if(services.providerCurrent()!==true)throw err('official_provider_changed')
+  if(services.deepseekAuth.routeKind('deepseek-official')!=='api-key')throw err('api_key_route_missing')
   const current=()=>services.providerCurrent()===true&&services.deepseekAuth.routeKind('deepseek-official')==='api-key'
   readCurrent(current,signal)
   const [candidate]=scopedApiKeyCandidates(services.deepseekAuth,
     {consumer:'speech-to-text-deepseek',accepts:['account','api-key'],billing:'api-key',destination:{path}},
     ASR_URL,signal,current)
-  if(!candidate||await candidate.configured()!==true)throw err()
+  if(!candidate||await candidate.configured()!==true)throw err('api_key_not_configured')
   readCurrent(current,signal)
   const provider='deepseek-official',endpoint=ASR_URL
   const configuration=createHash('sha256').update(JSON.stringify([

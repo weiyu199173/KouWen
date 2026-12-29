@@ -1,6 +1,6 @@
 // MIT. Official DSH owns the Agent, provider, credentials and workbench.
 // Loaded without side effects unless exact per-launch pairing is present.
-import {openSync,closeSync,readSync,fstatSync,lstatSync,realpathSync,readdirSync,constants,watch} from 'node:fs'
+import {openSync,closeSync,readSync,fstatSync,lstatSync,realpathSync,readdirSync,constants,watch,writeFileSync,renameSync} from 'node:fs'
 import {join,isAbsolute} from 'node:path'
 import {createConnection} from 'node:net'
 import {networkInterfaces} from 'node:os'
@@ -13,7 +13,7 @@ import {workspaceWitness} from './workspace-scope.mjs'
 import {readSpeechGrant,publishSpeechProviderStatus,readListeningSpeechGrant,publishListeningSpeechStatus,readNativeListeningGrant,publishNativeListeningStatus} from './speech-contract.mjs'
 import {runSpeechChannel,runListeningSpeechChannel,runNativeListeningSpeechChannel,createListeningSpeechLane} from './speech-bridge.mjs'
 import {createNativeReadiness} from './native-readiness.mjs'
-import {loadOfficialSpeechServices,transcribeApprovedOfficialSpeech,transcribeOwnedSpeechFixture,describeNativeListeningRecipient} from './speech-provider.mjs'
+import {loadOfficialSpeechServices,transcribeApprovedOfficialSpeech,transcribeOwnedSpeechFixture,describeNativeListeningRecipient,speechReadinessStage} from './speech-provider.mjs'
 
 export const name='kouwen-companion-bridge'
 export const inject=['appReady','sessionController','workspaceRegistry','agents','llm','tools','deepseekAuth','deepseekLlmApiExtensions']
@@ -194,12 +194,30 @@ export function apply(ctx,config={}){
     listeningReady=false;nativeRecipient=null;listeningLane.revoke()
     try{if(privateDir(root))nativeListening?publishNativeListeningStatus(root,secret,null):publishListeningSpeechStatus(root,secret,false)}catch{}
   }
+  // Explicit device preflight only. A bounded fixed stage is diagnostic,
+  // never a permission or recipient witness. No raw error/config/key/text.
+  const diagnostic=process.env.DSH_KOUWEN_ASR_DIAGNOSTIC==='1'
+  function reportAsrStage(stage){
+    if(!nativeListening||!diagnostic||!privateDir(root))return
+    const tmp=join(root,'asr-readiness-diagnostic.tmp')
+    try{
+      const fd=openSync(tmp,constants.O_CREAT|constants.O_EXCL|constants.O_WRONLY|constants.O_NOFOLLOW,0o600)
+      try{writeFileSync(fd,JSON.stringify({schema:1,stage}))}finally{closeSync(fd)}
+      renameSync(tmp,join(root,'asr-readiness-diagnostic.json'))
+    }catch{}
+  }
   const nativeReadiness=nativeListening?createNativeReadiness({
     probe:async signal=>{
-      const services=loadOfficialSpeechServices(ctx)
-      const recipient=await describeNativeListeningRecipient(services,signal)
-      signal.throwIfAborted()
-      return {services,recipient}
+      try{
+        const services=loadOfficialSpeechServices(ctx)
+        const recipient=await describeNativeListeningRecipient(services,signal)
+        signal.throwIfAborted()
+        reportAsrStage('provider_verified')
+        return {services,recipient}
+      }catch(e){
+        if(!signal.aborted)reportAsrStage(speechReadinessStage(e))
+        throw e
+      }
     },
     publish:({services,recipient})=>{
       if(stopped||listeningLane.retired()||!privateDir(root)||!services.providerCurrent())throw Error('KOUWEN_NATIVE_LISTENING_DENIED')
