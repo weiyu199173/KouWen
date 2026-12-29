@@ -138,7 +138,7 @@ class GuideTests(unittest.TestCase):
         self.assertIn('width="200" height="160"',preview)
         self.assertIn("function render(w,h,p,out=",preview)
         css=wizard_css("black","light").decode()
-        self.assertIn("border-radius:8px",css);self.assertIn("border-radius:24px",css)
+        self.assertIn("border-radius:12px",css);self.assertIn("border-radius:24px",css)
         self.assertIn("#kw-wizard-header",css)
 
     def test_detection_is_not_skippable_even_in_design_review(self):

@@ -16,6 +16,7 @@ import sys
 import tempfile
 import threading
 from desktop.assistant import quick_appearance
+from desktop.native.vis_theme import interface_theme,interface_geometry,gtk_priority,gtk_common
 
 REPO=Path(__file__).resolve().parents[2]
 KEY_ENV="KOUWEN_FIRST_DEEPSEEK_API_KEY"
@@ -283,19 +284,7 @@ def detect_environment(installed):
     rows.append(("麦克风",mic,None))
     return rows,displays,runtime_ok and image_ok and bool(displays)
 
-# The final Horizon palettes drive the whole wizard, not a second artwork.
-# Each tuple is (window, surface, ink, muted, border, accent, button, button ink).
-WIZARD_THEMES={
-    ("black","light"):("#fcfbf9","#f5f1ed","#282421","#736d67","#e5dfd8","#865736","#93663d","#ffffff"),
-    ("white","light"):("#fbfdff","#edf5fb","#202e39","#647581","#dbe7ee","#17638d","#236d9d","#ffffff"),
-    ("silver","light"):("#fbfcfd","#eff3f6","#252e37","#65717b","#e0e5e9","#486276","#536e83","#ffffff"),
-    ("inferno","light"):("#fffaf9","#f9eeeb","#322422","#7b6661","#ecdcd7","#a23c36","#a74339","#ffffff"),
-    ("black","dark"):("#111112","#1b1b1d","#fafafa","#aaaab0","#444447","#ffcd82","#ffcd82","#211a10"),
-    ("white","dark"):("#141b23","#1c2935","#edf7ff","#a6b7c7","#314351","#8dccff","#8fcaff","#142433"),
-    ("silver","dark"):("#171e24","#222c34","#f1f5f8","#aebac4","#35424b","#b6cde4","#adc5d8","#1a292f"),
-    ("inferno","dark"):("#211719","#322329","#fff0ed","#ccb0aa","#533b39","#ffb0a0","#ff8e7a","#321a17"),
-}
-
+# Shared UI material is sourced from docs/echo/tokens.json by vis_theme.
 def vis_brand_asset(panel):
     """Monochrome K marks are the exact approved visual handbook assets."""
     return REPO/"docs/echo"/("ice.svg" if panel=="dark" else "ink.svg")
@@ -307,51 +296,54 @@ def vis_geometry():
     return tokens["spacingUnit"],tuple(tokens["radius"])
 
 def wizard_theme(orb,panel):
-    return WIZARD_THEMES.get((orb,panel),WIZARD_THEMES[("black","light")])
+    t=interface_theme(orb,panel)
+    return (t["window"],t["stage"],t["ink"],t["muted"],t["border"],t["accent"],t["primary"],t["primaryInk"])
 
 def wizard_css(orb,panel):
-    bg,surface,ink,muted,border,accent,button,button_ink=wizard_theme(orb,panel)
-    unit,(control_radius,window_radius,art_radius)=vis_geometry()
-    ok,error=("#9dd3a4","#ffb0a0") if panel=="dark" else ("#39794e","#a83d36")
-    return f"""
-#setup {{background:{bg};color:{ink}}} #setup label{{color:{ink}}}
-#kw-wizard-header{{background-image:none;background:{bg};color:{ink};border-bottom:1px solid {border};box-shadow:none;padding:0 {unit*3}px}}
-#kw-wizard-header label{{color:{ink}}}
+    t=interface_theme(orb,panel);g=interface_geometry();r=g["radius"];f=g["font"]
+    # Strongly scoped override, at higher priority than user GTK cosmetics.
+    # Apply actual background-color and reset background-image for every
+    # state; transparent WebKit optics are only inside the stage, not UI.
+    return (gtk_common(orb,panel,"#setup")+f"""
+window#setup.background.csd,#kw-wizard-content,#setup viewport,#setup stack{{background-color:{t['window']};background-image:none;color:{t['ink']};opacity:1;}}
+#kw-wizard-content{{border-radius:0 0 {r['window']}px {r['window']}px;}}
+#kw-wizard-header,#kw-wizard-header:backdrop{{background-image:none;background-color:{t['window']};color:{t['ink']};border:0;border-bottom:1px solid {t['border']};border-radius:{r['window']}px {r['window']}px 0 0;box-shadow:none;text-shadow:none;transition:none;padding:0 12px;opacity:1;}}
+#kw-wizard-header label,#kw-wizard-header:backdrop label{{color:{t['ink']};text-shadow:none;opacity:1;}}
 #kw-wizard-header .brandword{{font-size:21px;font-weight:500}}
-#kw-wizard-header .brandcn{{font-size:12px;color:{muted};font-weight:normal}}
-#kw-wizard-header button{{background-image:none;background:{bg};border:0;box-shadow:none;color:{muted}}}
-#kw-wizard-header button:hover{{color:{accent};background:{surface}}}
-#setup .secondary{{color:{muted};font-size:13px}} #setup .heading{{font-size:22px;font-weight:bold}}
-#setup .title{{font-size:27px;font-weight:400}} #setup .hero-title{{font-size:34px;font-weight:400}} #setup .section-title{{color:{accent};font-weight:bold;font-size:13px}}
-#setup .card{{background:{surface};border:1px solid {border};border-radius:{window_radius}px;padding:{unit*3}px}}
-#setup .art-stage{{border:1px solid {border};border-radius:{art_radius}px;background:{surface};padding:1px}}
-#setup .list-row{{border-bottom:1px solid {border};padding:5px 2px}}
-#setup .step{{color:{muted};font-size:12px;padding:7px 4px;border-bottom:2px solid {border}}}
-#setup .step-active{{color:{accent};border-bottom:2px solid {accent};font-weight:bold}}
-#setup .step-done{{color:{accent};border-bottom:2px solid {accent}}}
-#setup .done{{color:{ok}}} #setup .error{{color:{error}}}
-#setup entry,#setup combobox button{{background-image:none;background:{surface};color:{ink};border:1px solid {border};border-radius:{control_radius}px;box-shadow:none;min-height:32px}}
-#setup button{{background-image:none;background:{bg};color:{ink};border:1px solid {border};border-radius:{control_radius}px;box-shadow:none;padding:8px 12px}}
-#setup button.quiet{{background:transparent;border-color:transparent;color:{muted};box-shadow:none}}
-#setup button.suggested-action{{background:{ink};color:{bg};border:1px solid {accent};font-weight:500;padding:12px 20px}}
-#setup button.suggested-action:hover{{background:{button};color:{button_ink};border-color:{button}}}
-#setup entry:focus,#setup button:focus{{border-color:{accent}}}
-#setup checkbutton check:checked{{background:{accent};border-color:{accent};color:{bg}}}
-#setup scale trough{{background:{border};border:0;min-height:3px}}
-#setup scale highlight{{background:{accent}}}
-#setup scale slider{{background:{bg};border:1px solid {accent};box-shadow:none}}
-#setup button.choice-tile{{min-height:32px;padding:8px 10px;border-radius:{control_radius}px;border:1px solid {border};background:{bg};box-shadow:none}}
-#setup button.choice-selected{{background:{surface};border:1px solid {accent};box-shadow:inset 0 0 0 1px {accent}}}
-#setup button.choice-tile:hover{{border-color:{accent}}}
-#setup .choice-check{{color:{accent};font-weight:bold}}
-#setup .choice-swatch{{min-width:11px;min-height:11px;border-radius:8px;border:1px solid {border};padding:1px}}
-#setup .swatch-black{{background:#b37c45}} #setup .swatch-white{{background:#4a9bd8}}
-#setup .swatch-silver{{background:#a9c3d7}} #setup .swatch-inferno{{background:#cc4934}}
-#setup .tone-light{{background:#f8f7f5;border-color:#928e87;border-radius:3px}}
-#setup .tone-dark{{background:#22252d;border-color:#777b87;border-radius:3px}}
-#setup button:disabled{{opacity:.43}} #setup separator{{background:{border}}}
-#setup link, #setup .link{{color:{accent}}}
-""".encode("utf-8")
+#kw-wizard-header .brandcn{{font-size:12px;color:{t['muted']};font-weight:normal}}
+#kw-wizard-header button,#kw-wizard-header button:not(.titlebutton),#kw-wizard-header button.titlebutton{{background-image:none;background-color:{t['window']};border:1px solid transparent;border-radius:{r['control']}px;box-shadow:none;text-shadow:none;color:{t['ink']};opacity:1;}}
+#kw-wizard-header button:hover,#kw-wizard-header button.titlebutton:hover{{background-image:none;background-color:{t['hover']};color:{t['ink']};border-color:{t['border']};}}
+#kw-wizard-header button.titlebutton.close:hover{{color:{t['danger']};background-color:{t['dangerFill']};}}
+#kw-wizard-header button:disabled,#kw-wizard-header button:disabled label{{background-image:none;background-color:{t['disabledFill']};color:{t['disabledInk']};opacity:1;}}
+#setup .secondary{{color:{t['muted']};font-size:{f['secondary']}px}}
+#setup .heading{{font-size:22px;font-weight:bold}}
+#setup .title{{font-size:{f['title']}px;font-weight:400}} #setup .hero-title{{font-size:{f['hero']}px;font-weight:400}}
+#setup .section-title{{color:{t['accent']};font-weight:bold;font-size:{f['secondary']}px}}
+#setup .card{{background-image:none;background-color:{t['surface']};border:1px solid {t['border']};border-radius:{r['card']}px;padding:12px;}}
+#setup .art-stage{{background-image:none;background-color:{t['stage']};border:1px solid {t['border']};border-radius:{r['window']}px;padding:1px;}}
+#setup .list-row{{border-bottom:1px solid {t['border']};padding:5px 2px;}}
+#setup .step{{color:{t['muted']};font-size:12px;padding:7px 4px;border-bottom:2px solid {t['border']};}}
+#setup .step-active,#setup .step-done{{color:{t['accent']};border-bottom:2px solid {t['accent']};}}
+#setup .step-active{{font-weight:bold;}}
+#setup .done{{color:{t['success']};}} #setup .error{{color:{t['danger']};}}
+#setup button,#setup button:not(.titlebutton){{padding:9px 12px;}}
+#setup button.suggested-action{{padding:12px 20px;font-weight:bold;}}
+#setup button.quiet{{background-image:none;background-color:{t['window']};border-color:transparent;}}
+#setup button.quiet:hover{{background-image:none;background-color:{t['hover']};border-color:{t['border']};}}
+#setup button.quiet:disabled{{background-color:{t['disabledFill']};color:{t['disabledInk']};}}
+#setup button.choice-tile{{min-height:32px;padding:8px 10px;border-radius:{r['control']}px;border:1px solid {t['border']};background-image:none;background-color:{t['control']};color:{t['ink']};box-shadow:none;}}
+#setup button.choice-tile:hover{{background-color:{t['hover']};border-color:{t['accent']};}}
+#setup button.choice-selected,#setup button.choice-selected:checked{{background-image:none;background-color:{t['selected']};border:1px solid {t['accent']};color:{t['ink']};box-shadow:inset 0 0 0 1px {t['accent']};}}
+#setup button.choice-tile label,#setup button.choice-selected label{{color:{t['ink']};}}
+#setup .choice-check,#setup button .choice-check{{color:{t['accent']};font-weight:bold;}}
+#setup .choice-swatch{{min-width:11px;min-height:11px;border-radius:8px;border:1px solid {t['border']};padding:1px;}}
+#setup .swatch-black{{background-color:#b37c45;}} #setup .swatch-white{{background-color:#4a9bd8;}}
+#setup .swatch-silver{{background-color:#a9c3d7;}} #setup .swatch-inferno{{background-color:#cc4934;}}
+#setup .tone-light{{background-color:#f8f7f5;border-color:#928e87;border-radius:4px;}}
+#setup .tone-dark{{background-color:#22252d;border-color:#777b87;border-radius:4px;}}
+#setup separator{{background-color:{t['border']};}}
+#setup link,#setup .link{{color:{t['accent']};}}
+""").encode("utf-8")
 
 def run_gui(installed, *, initial_step=0, design_preview=False):
     import gi
@@ -369,10 +361,10 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     except (ImportError,ValueError,AttributeError):pass
     attrs={"profile":hashlib.sha256(str(installed.profile).encode()).hexdigest()}
     win=Gtk.Window(title="虚空叩问 · 向导预览" if design_preview else "虚空叩问 · 启动向导")
-    win.set_default_size(860,580);win.set_position(Gtk.WindowPosition.CENTER);win.set_name("setup")
+    win.set_default_size(860,580);win.set_position(Gtk.WindowPosition.CENTER);win.set_name("setup");win.set_opacity(1.0)
     css=Gtk.CssProvider();css.load_from_data(wizard_css(current["orb"],"light"))
     theme_current=[(current["orb"],"light")]
-    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(),css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(),css,gtk_priority(Gtk))
     def label(s,cls=None,wrap=False):
         w=Gtk.Label(label=s);w.set_xalign(0);w.set_line_wrap(wrap)
         if wrap:w.set_max_width_chars(45)
@@ -397,7 +389,7 @@ def run_gui(installed, *, initial_step=0, design_preview=False):
     header.pack_start(brand)
     skipall=Gtk.Button(label="跳过向导");skipall.get_style_context().add_class("quiet");header.pack_end(skipall)
     win.set_titlebar(header)
-    outer=box(spacing=16);outer.set_border_width(24);win.add(outer)
+    outer=box(spacing=16);outer.set_name("kw-wizard-content");outer.set_border_width(24);win.add(outer)
     progress=box(Gtk.Orientation.HORIZONTAL,5);add(outer,progress)
     step_labels=[]
     for i,name in enumerate(STEP_LABELS):
