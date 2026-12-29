@@ -55,6 +55,20 @@ class FirstReceiptWebKit(unittest.TestCase):
           const rect=n=>{let b=n.getBoundingClientRect();return [b.left+b.width/2,b.top+b.height/2]};
           __kwNativeReport();const cardLayout=window.fixtureLayout,cardPoint=rect(btn);
           const cardPos=row.getBoundingClientRect();
+          const points=[[2,'left','top',100,100],[3,'right','top',280,100],
+                        [4,'left','bottom',100,430],[5,'right','bottom',280,430],
+                        [6,'right','top',280,220],[7,'left','bottom',100,100]];
+          const clean=(q,b)=>q.left>=7.5&&q.right<=innerWidth-7.5&&q.top>=7.5&&q.bottom<=innerHeight-7.5&&
+                            (q.bottom<=b.top-7.5||q.top>=b.bottom+7.5);
+          const follows=(q,b,x)=>Math.abs((x==='left'?q.left:q.right)-
+               Math.max(x==='left'?8:q.width+8,Math.min(x==='left'?innerWidth-q.width-8:innerWidth-8,x==='left'?b.left:b.right)))<1;
+          let railFollows=true;
+          for(const [n,x,y,px,py] of points){
+             __kwNativeAnchor(n,x,y,8,8,340,px,py);__kwNativeReport();
+             const b=$('summon').getBoundingClientRect(),q=row.getBoundingClientRect();
+             railFollows=railFollows&&clean(q,b)&&follows(q,b,x);
+          }
+          __kwNativeAnchor(8,'right','bottom',8,8,340,innerWidth-100,innerHeight-105);__kwNativeReport();
           btn.onclick({isTrusted:true});
           const body=$('task-bound-summary'),scroll=$('panel-scroll'),panel=$('panel');
           let r={compact,previewGone:!row.isConnected,
@@ -70,6 +84,13 @@ class FirstReceiptWebKit(unittest.TestCase):
           __kwNativeReport();r.layout=[cardLayout,window.fixtureLayout];
           r.points=[cardPoint,rect(scroll),rect($('close-panel'))];
           scroll.scrollTop=scroll.scrollHeight;r.canReadEnd=scroll.scrollTop>0;
+          r.railFollows=railFollows;r.readerFollows=true;r.readerDirections=[];
+          for(const [i,x,y,px,py] of points){
+            __kwNativeAnchor(i+8,x,y,8,8,340,px,py);__kwNativeReport();
+            const b=$('summon').getBoundingClientRect(),q=panel.getBoundingClientRect();
+            r.readerFollows=r.readerFollows&&clean(q,b)&&follows(q,b,x);
+            r.readerDirections.push(q.top>=b.bottom?'below':'above');
+          }
           return JSON.stringify(r);
         })()"""
         result, errors = [], []
@@ -94,8 +115,8 @@ class FirstReceiptWebKit(unittest.TestCase):
             w.destroy()
         self.assertEqual(errors, [])
         self.assertEqual(len(result), 1)
-        before, after = [validated_native_first_layout(r,1,native_mic=True)
-                         for r in result[0].pop('layout')]
+        before, after = [validated_native_first_layout(r,n,native_mic=True)
+                         for r,n in zip(result[0].pop('layout'),(1,8))]
         self.assertIsNotNone(before)
         self.assertIsNotNone(after)
         card, scroll, close = result[0].pop('points')
@@ -107,4 +128,5 @@ class FirstReceiptWebKit(unittest.TestCase):
         self.assertTrue(hits(*close,panel_focus), 'close in native focus/input shape')
         self.assertEqual(result, [dict(compact=True,previewGone=True,question=True,heading=True,closeCompact=True,previewVisible=True,owner='receipt',match=True,
            onlyLiteral=True,bodyVisible=True,scrollable=True,closeVisible=True,unrelated='none',
-           commands='none',canReadEnd=True)])
+           commands='none',canReadEnd=True,railFollows=True,readerFollows=True,
+           readerDirections=['below','below','above','above','below','below'])])
