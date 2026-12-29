@@ -70,10 +70,17 @@ class NativeStartupMetrics:
     original owner is distinct from a freshly launched owner (not an assertion
     about cold OS caches). No authority, media, path, identity, or I/O here.
     """
+    # Fixed coarse startup failures only. No traceback, message, key, target,
+    # text, process identifier or model/provider payload enters telemetry.
+    OWNER_FAILURES=("ownerPreflightRejected","ownerReuseRejected","ownerSelectionFailed",
+                    "ownerActivationRetired","ownerKeyUnavailable","ownerLaunchBrainExited",
+                    "ownerLaunchTimedOut","ownerLaunchConfigRejected","ownerLaunchOSFailed",
+                    "ownerLaunchOtherFailed","ownerGateRejected","ownerAttachRejected",
+                    "ownerPrepareFailed","ownerPrepareTimedOut")
     COUNTS=("configAttempt","configVerified","companionPreflightAttempt","companionPreflightVerified","officialSpawnAttempt","officialSpawned",
             "pairedDMetadataObserved","pairedScopeObserved","scopeAccepted",
             "newOwnerAttempt","reuseOwnerAttempt","generationLaunched","typedGateReady",
-            "reusedOwnerReady","captureArmedNew","captureArmedReused")
+            "reusedOwnerReady","captureArmedNew","captureArmedReused","ownerLaunchSafeRetry")+OWNER_FAILURES
     SPANS=("directConfigValidation","companionPreflight","officialSpawnToDMetadata","officialSpawnToFirstScopeObservation",
            "scopeAcceptedToGenerationLaunch","scopeAcceptedToTypedGate","generationLaunchToTypedGate",
            "scopeAcceptedToReusedOwner","scopeAcceptedToCaptureNew","scopeAcceptedToCaptureReused",
@@ -140,6 +147,12 @@ class _NativeStartupAttempt:
             if self.kind is not None:return
             self.kind="reuse" if reused else "new"
             m._count("reuseOwnerAttempt" if reused else "newOwnerAttempt")
+    def owner_failure(self,kind):
+        m=self.metrics
+        if kind not in m.OWNER_FAILURES:return
+        with m._guard:m._count(kind)
+    def owner_launch_retry(self):
+        with self.metrics._guard:self.metrics._count("ownerLaunchSafeRetry")
     def generation_launched(self):
         m=self.metrics
         with m._guard:

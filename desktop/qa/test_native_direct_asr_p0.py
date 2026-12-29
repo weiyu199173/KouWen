@@ -19,6 +19,9 @@ from unittest.mock import patch
 from computer_engine.runtime import multi_target_wire as wire
 from computer_engine.runtime.direct_first_provider import KEY_SLOT
 from computer_engine.runtime.native_control import NativePipeOwner
+from computer_engine.runtime.owner_generation import BrainStartupExited, OwnerGeneration
+from desktop.assistant.first_turn_metrics import NativeStartupMetrics
+from desktop.native.native_editor_lifecycle import NativeEditorLifecycle
 from desktop.assistant import Assistant
 from desktop.assistant.direct_listening_asr import DirectListeningAsrAccess, direct_recipient
 from desktop.assistant.direct_native_launcher import (
@@ -111,9 +114,15 @@ class StandaloneIntegration(unittest.TestCase):
         # source through ContinuousSpeechSource.stop and its release witness.
         self.start=self.enterContext(patch("desktop.voice.continuous.ContinuousSpeechSource.start",
                                            autospec=True,return_value=object()))
-        self.processes=[];self.reviews=[]
+        self.processes=[];self.reviews=[];self.launch_faults=[];self.launch_generations=[]
+        self.h._native_startup_metrics=NativeStartupMetrics()
         async def launch(**kw):
             self.assertTrue(kw["direct_activation_current"]())
+            self.launch_generations.append(kw["direct_selection"].generation)
+            if self.launch_faults:
+                fault=self.launch_faults.pop(0)
+                if callable(fault):fault()
+                else:raise fault
             self.assertEqual(kw["provider_env"],{KEY_SLOT:"synthetic-not-a-real-key"})
             self.assertEqual(kw["mode"],"guide")
             self.assertFalse(kw["drive_selected"])
@@ -151,6 +160,76 @@ class StandaloneIntegration(unittest.TestCase):
         self.assertFalse(a["submit_text"](ticket,"forbidden replay",outcome.append))
         self.eventually(lambda:outcome)
         self.assertEqual(outcome,[True])
+
+    def guide_review(self):
+        from desktop.qa.native_startup_guide import Display,_NativeGuideReview
+        d=Display(2,"Synthetic selected display",1440,900,1.,"c"*64)
+        guide=_NativeGuideReview(SimpleNamespace(profile=self.h.assistant.path,audio_transport="direct"),d)
+        self.assertTrue(guide.commit(d,confirmed=True))
+        self.assertEqual(guide.scope,self.launcher.selected())
+        self.assertEqual(self.reviews,[])
+
+    def editor_send(self,text,expected):
+        a=self.h.native_first_user_actions();ticket=a["begin_text"]()
+        self.assertIsNotNone(ticket);out=[]
+        life=NativeEditorLifecycle(submit=lambda value:a["submit_text"](ticket,value,out.append),
+                                  cancel=lambda:a["cancel_text"](ticket),current=lambda:True)
+        life.focused()
+        lost=life.focus_lost()
+        life.focused() # focus round trip; old timer cannot dismiss
+        self.assertFalse(life.dismiss_on_blur(lost,False))
+        self.assertTrue(life.finish(True,text))
+        self.assertFalse(life.finish(False,"")) # nonmodal GTK destruction after response
+        self.eventually(lambda:out)
+        self.assertEqual(out,[expected])
+
+    def counts(self):
+        return self.h._native_startup_metrics.snapshot()["counts"]
+
+    def test_preapproved_cold_editor_recovers_only_proven_brain_early_exit(self):
+        self.guide_review()
+        self.launch_faults=[BrainStartupExited("synthetic")]
+        self.editor_send("cold keyboard",True)
+        self.eventually(lambda:self.answered("cold keyboard"))
+        self.assertEqual(len(self.launch_generations),2)
+        self.assertNotEqual(*self.launch_generations)
+        self.assertEqual(len(self.processes),1)
+        self.assertEqual(len(self.processes[0].writer.model_requests),1)
+        self.assertEqual(self.reviews,[])
+        self.assertEqual(self.counts()["ownerLaunchBrainExited"],1)
+        self.assertEqual(self.counts()["ownerLaunchSafeRetry"],1)
+        self.assertEqual(self.counts()["generationLaunched"],1)
+        self.start.assert_not_called();self.capture.assert_not_called()
+
+    def test_unknown_startup_failure_is_not_retried_later_microphone_can_succeed(self):
+        self.guide_review()
+        self.launch_faults=[RuntimeError("unknown synthetic failure")]
+        self.editor_send("refused cold keyboard",False)
+        self.eventually(lambda:self.launcher.state is None)
+        self.assertEqual(len(self.launch_generations),1)
+        self.assertEqual(self.processes,[])
+        self.assertEqual(self.counts()["ownerLaunchOtherFailed"],1)
+        self.assertEqual(self.counts()["ownerLaunchSafeRetry"],0)
+        self.assertTrue(self.consent.enable(self.owner))
+        self.assertEqual(len(self.launch_generations),2)
+        self.assertEqual(self.reviews,[])
+        self.assertEqual(self.start.call_count,1)
+        self.editor_send("keyboard after enable",True)
+        self.eventually(lambda:self.answered("keyboard after enable"))
+        self.assertEqual(len(self.processes[0].writer.model_requests),1)
+
+    def test_proven_startup_exit_after_revoked_activation_forbids_retry(self):
+        self.guide_review()
+        def retire():
+            self.assertTrue(self.consent.mute(self.owner))
+            raise BrainStartupExited("synthetic retired")
+        self.launch_faults=[retire]
+        self.editor_send("cancelled cold keyboard",False)
+        self.eventually(lambda:self.launcher.state is None)
+        self.assertEqual(len(self.launch_generations),1)
+        self.assertEqual(self.processes,[])
+        self.assertEqual(self.counts()["ownerLaunchBrainExited"],1)
+        self.assertEqual(self.counts()["ownerLaunchSafeRetry"],0)
 
     def answered(self,text):
         s=self.h.snapshot(native=True)
@@ -279,3 +358,25 @@ class StandaloneEntry(unittest.TestCase):
             no_spawn.assert_not_called();no_unshare.assert_not_called();no_pair.assert_not_called()
             self.assertEqual(len(seen),1);self.assertTrue(seen[0]._closing)
             self.assertEqual(list(runtime.iterdir()),[])
+
+    def test_typed_brain_exit_is_reaped_before_native_client(self):
+        # The ONLY real subprocess in this test is an inert Python child.
+        # Its actual exit proves the typed safe-recovery signal. No daemon,
+        # network socket, desktop app, native client or model runs here.
+        import sys
+        async def run(root):
+            py=Path(sys.executable);digest=hashlib.sha256(py.read_bytes()).hexdigest()
+            actual=asyncio.create_subprocess_exec;children=[]
+            async def spawn(*args,**kw):
+                self.assertEqual(children,[])
+                child=await actual(sys.executable,"-I","-B","-c","pass",**kw)
+                children.append(child);return child
+            with patch("asyncio.create_subprocess_exec",side_effect=spawn):
+                with self.assertRaises(BrainStartupExited):
+                    await OwnerGeneration.launch(python=py,python_sha256=digest,native=py.resolve(),
+                        native_sha256=digest,runtime_home=root,desktop_env={},
+                        provider="fake:fixture",decider="local",provider_env={"FIXTURE_API_KEY":"synthetic"},
+                        port=28765,mode="guide")
+            self.assertEqual(len(children),1)
+            self.assertIsNotNone(children[0].returncode)
+        with tempfile.TemporaryDirectory() as t:asyncio.run(run(Path(t)))

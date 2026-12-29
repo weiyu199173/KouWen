@@ -46,6 +46,18 @@ def _platform_profiles(native_env, brain_env, desktop_env, home, *, windows):
     native_env['USERPROFILE']=str(native_home)
     brain_env['USERPROFILE']=str(home)
 
+class _BrainExitedBeforeNative(RuntimeError):
+    """Internal signal; not proof until the exact owned child is reaped."""
+
+
+class BrainStartupExited(RuntimeError):
+    """The original brain exited; it was reaped/drained before any native client launch.
+
+    Only OwnerGeneration's early-listener failure path issues this signal. No
+    model request, screen permission or native input has been acquired here.
+    """
+
+
 class OwnerGeneration:
     def __init__(self,brain,stdout_task,client):
         self.brain=brain;self._stdout_task=stdout_task;self.client=client
@@ -126,11 +138,11 @@ class OwnerGeneration:
                             try:local_timing_sink(summary)
                             except Exception:pass  # diagnostic cannot own or block release
             finally:
-                if not ready.done():ready.set_exception(RuntimeError('brain exited before listening'))
+                if not ready.done():ready.set_exception(_BrainExitedBeforeNative('brain exited before listening'))
         drain=asyncio.create_task(consume())
         try:
             await asyncio.wait_for(asyncio.shield(ready),timeout)
-            if brain.returncode is not None:raise RuntimeError('brain exited before native launch')
+            if brain.returncode is not None:raise _BrainExitedBeforeNative('brain exited before native launch')
             if direct_selection is not None and direct_activation_current() is not True:
                 raise RuntimeError("reviewed direct activation retired before original native launch")
             client=await NativeOwnerProcess.launch(executable=native,expected_sha256=native_sha256,
@@ -144,11 +156,16 @@ class OwnerGeneration:
                 await generation.close()
                 raise RuntimeError("reviewed direct activation retired during native preparation")
             return generation
-        except BaseException:
+        except BaseException as exc:
             if not ready.done():ready.cancel()
             if await cls._terminate_owned(brain,timeout=2.) is None:
                 await brain.wait()
             await drain
+            # Proven startup-only failure, never a guess from an arbitrary
+            # RuntimeError message. Both raising sites above precede native
+            # launch; our child is now actually reaped and its pipe drained.
+            if type(exc) is _BrainExitedBeforeNative and brain.returncode is not None and drain.done():
+                raise BrainStartupExited("Brain exited before native launch") from None
             raise
 
     @staticmethod
