@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
-from desktop.qa.native_startup_guide import (Installed,display_choices,valid_key,metrics_record,preview_html,KEY_ENV,PALETTES)
+from desktop.qa.native_startup_guide import (Installed,display_choices,valid_key,metrics_record,preview_html,KEY_ENV,PALETTES,STEPS,step_allowed,parse_update_feed,offline_standby)
 
 class GuideTests(unittest.TestCase):
     def row(self):
@@ -61,5 +61,42 @@ class GuideTests(unittest.TestCase):
         self.assertEqual(row["first"]["counts"]["admitted"],1)
         self.assertIsNone(row["first"]["unsafe"]);self.assertNotIn("key",row)
         self.assertEqual(row["first"]["clock"],"host.monotonic")
+
+    def test_wizard_progress_and_manual_skip_never_grant_online_authority(self):
+        self.assertEqual(STEPS,("认识叩问","环境检测","安装与版本","个性化","连接认知","系统授权"))
+        self.assertTrue(step_allowed(0))
+        self.assertFalse(step_allowed(1))
+        self.assertTrue(step_allowed(1,environment_ok=True))
+        self.assertFalse(step_allowed(2,environment_ok=True))
+        self.assertTrue(step_allowed(2,environment_ok=True,install_confirmed=True))
+        self.assertTrue(step_allowed(3))
+        self.assertFalse(step_allowed(4,key=""))
+        self.assertTrue(step_allowed(4,key="sk-test-placeholder"))
+        # User may skip the separate install confirmation, but the final
+        # explicit current-environment scope, real env and key are mandatory.
+        for env,key,permission in ((False,"sk-test-placeholder",True),(True,"",True),(True,"sk-test-placeholder",False)):
+            self.assertFalse(step_allowed(5,environment_ok=env,key=key,permission=permission))
+        self.assertTrue(step_allowed(5,environment_ok=True,key="sk-test-placeholder",permission=True))
+    def test_official_feed_parses_version_and_staged_rollout_only(self):
+        self.assertEqual(parse_update_feed(b"version: 0.4.0-rc.2\nstagingPercentage: 10\n"),("0.4.0-rc.2",10))
+        self.assertEqual(parse_update_feed("version: '0.4.0-rc.1'\n"),("0.4.0-rc.1",100))
+        for raw in ("no version","version: 0.4.0-rc.1\nversion: 0.4.0-rc.2",
+                    "version: 0.4.0-rc.2\nstagingPercentage: 101","x"*32769):
+            with self.assertRaises(ValueError):parse_update_feed(raw)
+    def test_skip_all_uses_original_readonly_host_and_native_reopen(self):
+        from urllib.request import Request,urlopen
+        from urllib.error import HTTPError
+        with TemporaryDirectory() as d:
+            root=Path(d);(root/"profile").mkdir(mode=0o700)
+            i=Installed(root,root,root/"official.AppImage")
+            def owned_runner(server):
+                self.assertEqual(server._quick_appearance_path,i.cosmetics)
+                self.assertIn("离线待命",server.core.snapshot()["detail"])
+                with self.assertRaises(HTTPError) as e:
+                    urlopen(Request(server.origin+"/api/command",data=b'{"kind":"anything"}'),timeout=3)
+                self.assertEqual(e.exception.code,409)
+                server._native_startup_settings()
+            with patch("desktop.host._prepare_native",return_value=owned_runner):
+                self.assertTrue(offline_standby(i))
 
 if __name__=="__main__":unittest.main()

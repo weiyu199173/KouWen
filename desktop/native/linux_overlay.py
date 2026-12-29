@@ -1214,6 +1214,15 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             item.connect('activate',lambda *_:show_local_view('window.XukongPet?.openSettings?.()'))
             settings.append(item)
         look.set_submenu(settings);menu.append(look)
+        # Only unconfigured standby installs this local native callback.
+        # A user menu click closes the read-only pet before reopening setup.
+        startup_settings=getattr(server,"_native_startup_settings",None)
+        if callable(startup_settings):
+            item=Gtk.MenuItem(label="启动设置 · 配置 API 与权限")
+            def reopen_setup(*_):
+                if not local_page(view.get_uri(),server.origin):return
+                startup_settings();window.destroy()
+            item.connect("activate",reopen_setup);menu.append(item)
         if risk_qa is not None and qa_menu:
             title,enabled=risk_qa.menu_state(server,window,view)
             item=Gtk.MenuItem(label=title);item.set_sensitive(enabled)
