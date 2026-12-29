@@ -929,7 +929,8 @@ def _local_performance_summary(core):
         startup=getattr(core,"_native_startup_metrics",None)
         return {"kouwenLocalTiming":1,"first":first,"voiceLatestActivation":voice,
                 "startup":None if startup is None else startup.snapshot(),
-                "briefing":getattr(core,"_native_briefing_diagnostic",None),"micControls":mic_events}
+                "briefing":getattr(core,"_native_briefing_diagnostic",None),"micControls":mic_events,
+                "voiceActivations":None if controller is None else controller.activation_diagnostics()}
     except Exception:
         # Broken pipe, diagnostic unavailability etc must not block Stop/
         # resource reclamation or change accepted task outcomes.

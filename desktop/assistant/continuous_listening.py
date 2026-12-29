@@ -5,11 +5,78 @@ the exact installed signed provider plus a trusted active consent owner.
 Default/legacy one-shot launchers remain unchanged; no raw Key or additional
 Brain is introduced here.
 """
-import threading,time
+import copy,math,threading,time
+from collections import Counter,deque
 
-from desktop.voice.continuous import ContinuousSpeechSource
-from desktop.voice.mic import Capture
+from desktop.voice.continuous import ContinuousSpeechSource,_REASONS
+from desktop.voice.mic import Capture,CAPTURE_FAILURE_KINDS
 from .ordinary_audio_consent import ListeningFixtureApproval
+
+
+# Exit-only, opt-in aggregates. Keep fixed vocabulary as dictionary keys and
+# numeric values only, never arbitrary strings, source IDs or timestamps.
+ACTIVATION_WINDOW=16
+_ISSUES=frozenset(("decoder_backlog","segment_unconfirmed","asr_unconfirmed","host_unaccepted"))
+_INCOMPLETE=frozenset(("short","too_long","no_wake","invalid_text","empty","decode_failed"))
+_COUNT_LIMIT=(1<<53)-1
+
+
+def _count(value):
+    return value if type(value) is int and 0<=value<=_COUNT_LIMIT else None
+
+
+def _ms(value):
+    return value if type(value) in (int,float) and 0<=value<=_COUNT_LIMIT and math.isfinite(value) else None
+
+
+def _flag(value):
+    return int(value) if type(value) is bool else None
+
+
+def _one(value,allowed,*,unknown=False):
+    if type(value) is str and value in allowed:return {value:1}
+    return {"unknown":1} if unknown else {}
+
+
+def _distribution(raw):
+    if type(raw) is not dict:return {"p50Ms":None,"p95Ms":None}
+    lo,hi=_ms(raw.get("p50Ms")),_ms(raw.get("p95Ms"))
+    if lo is None or hi is None or hi<lo:return {"p50Ms":None,"p95Ms":None}
+    return {"p50Ms":lo,"p95Ms":hi}
+
+
+def _series(raw,counts,spans):
+    if type(raw) is not dict:return None
+    return {**{n:_count(raw.get(n)) for n in counts},
+            **{n:_distribution(raw.get(n)) for n in spans}}
+
+
+def _activation_observation(source):
+    # Source already maintains these counters. No additional device/API,
+    # no private scope/PCM/text/event ID read, no blocking join or logging.
+    with source._cond:
+        raw=source.diagnostic_view()
+        reason=source.reason
+        release=source.release_known
+        issue=source._stream_issue
+    if type(raw) is not dict:raw={}
+    retired=_one(reason,_REASONS,unknown=reason is not None)
+    failed=(_one(raw.get("captureFailureKind"),CAPTURE_FAILURE_KINDS,unknown=True)
+            if reason=="capture_failed" else {})
+    joined=source.join(0) if reason is not None else False
+    return {
+        "jobStarted":_count(raw.get("decodeStarted")),"accepted":_count(raw.get("decodeAccepted")),
+        "onsets":_count(raw.get("onsets")),"segments":_count(raw.get("segments")),
+        "incompleteCount":_count(raw.get("incompleteCount")),"quietGatePasses":_count(raw.get("quietGatePasses")),
+        "validFrames":_count(raw.get("validFrames")),"voicedFrames":_count(raw.get("voicedFrames")),
+        "releaseKnown":_flag(release),"joined":_flag(joined),
+        "retiredBy":retired,"captureFailureBy":failed,"lastIssue":_one(issue,_ISSUES),
+        "lastIncompleteBy":_one(raw.get("incompleteReason"),_INCOMPLETE),
+        "latency":_series(raw.get("listeningLatency"),("sampleCount","completedCount"),
+                          ("queue","asr","host","sealedToAccepted")),
+        "endpoint":_series(raw.get("listeningEndpoint"),("sampleCount","sealedCount"),
+                           ("lastVoicedObservationToSeal","quietAudioTail")),
+    }
 
 
 def exact_native_asr(approval,access):
@@ -41,6 +108,37 @@ class ListeningFixtureController:
         self._control=threading.RLock()
         self._revision=1
         self._source=None
+        self._activation_archive=deque(maxlen=ACTIVATION_WINDOW)
+        self._archived_count=0
+        self._retire_counts=Counter()
+        self._failure_counts=Counter()
+
+    def _archive_activation(self,source):
+        # Call once, under _control, only immediately before a verified old
+        # source is replaced. Never keep its object, generation or PCM.
+        if self._aggregate_timings is not True or source is None:return
+        try:
+            if source.reason is None or source.release_known is not True or not source.join(0):return
+            row=_activation_observation(source)
+            self._activation_archive.append(row)
+            self._archived_count+=1
+            self._retire_counts.update(row["retiredBy"])
+            self._failure_counts.update(row["captureFailureBy"])
+        except Exception:pass  # an optional read cannot affect real capture/rebind
+
+    def activation_diagnostics(self):
+        """Local exit projection only, not renderer state or authority."""
+        if self._aggregate_timings is not True:return None
+        try:
+            with self._control:
+                current=None if self._source is None else _activation_observation(self._source)
+                retire=copy.copy(self._retire_counts);fail=copy.copy(self._failure_counts)
+                if current is not None:
+                    retire.update(current["retiredBy"]);fail.update(current["captureFailureBy"])
+                return {"window":ACTIVATION_WINDOW,"archivedCount":self._archived_count,
+                        "retireCounts":dict(retire),"captureFailureCounts":dict(fail),
+                        "previous":copy.deepcopy(list(self._activation_archive)),"current":current}
+        except Exception:return None
 
     def _open(self,source,token,deadline):
         # The trusted capture click is the attention grant. No KWS, no
@@ -105,6 +203,7 @@ class ListeningFixtureController:
                     or approval.native_link is not self._approval.native_link or approval.direct_asr is not self._approval.direct_asr
                     or old is not None and (old.release_known is not True or not old.join(0))):return False
             if approval.real and not exact_native_asr(approval,transcribe):return False
+            self._archive_activation(old)
             self._approval,self._transcribe,self._source=approval,transcribe,None
             self._revision+=1;return True
 
@@ -124,6 +223,7 @@ class ListeningFixtureController:
                     on_open=lambda token,deadline:self._open(source,token,deadline),
                     on_onset=lambda *args:self._capture_onset(source,*args),
                     on_final=lambda receipt:self._final(source,receipt),on_retire=lambda *args:self._source_retired(source))
+                self._archive_activation(old)
                 self._source=source;self._revision+=1
                 if self._approval.activation is not None:
                     started=source.start(authorized=True,seconds=None,deadline=None)

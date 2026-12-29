@@ -61,6 +61,74 @@ class SourceFixture(unittest.TestCase):
         self.assertTrue(s2.join(2) and s2.release_known is True)
         self.assertEqual(self.driver.device.names().count("close"),2)
         self.assertFalse(self.control("start"))
+    def test_opt_in_activation_archive_keeps_mute_and_frame_stall_separate(self):
+        self.assertIsNone(self.c.activation_diagnostics()) # explicit opt-in only
+        self.c._aggregate_timings=True
+        first=self.open();self.say()
+        self.assertTrue(wait(lambda:first.diagnostic_view()["decodeAccepted"]==1))
+        self.assertTrue(self.control("mute"));self.assertTrue(first.join(2))
+        initial=self.c.activation_diagnostics()
+        self.assertEqual(initial["previous"],[])
+        self.assertEqual(initial["current"]["retiredBy"],{"temporary_mute":1})
+        self.assertEqual(initial["current"]["accepted"],1)
+        second=self.open()
+        before=self.c.activation_diagnostics()
+        self.assertEqual(before["archivedCount"],1)
+        self.assertEqual(before["previous"],[initial["current"]])
+        self.assertEqual(before["current"]["accepted"],0)
+        # The next activation experiences an actual ordered source stall;
+        # it is not an explicit mute or an inferred provider failure.
+        self.assertTrue(wait(lambda:second.reason=="frame_stall",2))
+        self.assertTrue(second.join(2))
+        after=self.c.activation_diagnostics()
+        self.assertEqual(after["retireCounts"],{"temporary_mute":1,"frame_stall":1})
+        self.assertEqual(after["captureFailureCounts"],{})
+        self.assertEqual(after["current"]["retiredBy"],{"frame_stall":1})
+        self.assertEqual(after["current"]["releaseKnown"],1)
+        self.assertEqual(after["current"]["joined"],1)
+        self.assertEqual(after["previous"][0]["endpoint"]["sampleCount"],1)
+        # A diagnostic caller cannot mutate the retained archive.
+        after["previous"][0]["accepted"]=999
+        self.assertEqual(self.c.activation_diagnostics()["previous"][0]["accepted"],1)
+
+    def test_archive_is_bounded_and_rejects_arbitrary_diagnostics(self):
+        from types import SimpleNamespace
+        from desktop.assistant.continuous_listening import ACTIVATION_WINDOW,_activation_observation
+        import json
+        self.c._aggregate_timings=True
+        raw=dict(decodeStarted=2,decodeAccepted=1,validFrames=True,onsets="private-onset",
+                 segments=2,incompleteCount=-2,quietGatePasses=1,retireReason="capture_failed",
+                 captureFailureKind="callback_queue_full",incompleteReason="private-incomplete",
+                 listeningLatency={"sampleCount":1,"completedCount":1,"queue":{"p50Ms":10,"p95Ms":12},
+                                   "asr":{"p50Ms":"private-asr","p95Ms":20},"host":{"p50Ms":50,"p95Ms":10},
+                                   "sealedToAccepted":{"p50Ms":13,"p95Ms":float("inf")},"private":"body"},
+                 listeningEndpoint={"sampleCount":1,"sealedCount":2,"quietAudioTail":{"p50Ms":780,"p95Ms":780}},
+                 private="no source content")
+        source=SimpleNamespace(_cond=threading.RLock(),diagnostic_view=lambda:raw,reason="capture_failed",
+                               release_known=True,join=lambda timeout:True,_stream_issue="asr_unconfirmed")
+        result=_activation_observation(source)
+        self.assertEqual(result["captureFailureBy"],{"callback_queue_full":1})
+        self.assertEqual(result["lastIssue"],{"asr_unconfirmed":1})
+        self.assertIsNone(result["validFrames"]);self.assertIsNone(result["incompleteCount"])
+        self.assertIsNone(result["onsets"])
+        self.assertEqual(result["latency"]["queue"],{"p50Ms":10,"p95Ms":12})
+        self.assertEqual(result["latency"]["asr"],{"p50Ms":None,"p95Ms":None})
+        self.assertEqual(result["latency"]["host"],{"p50Ms":None,"p95Ms":None})
+        self.assertEqual(result["latency"]["sealedToAccepted"],{"p50Ms":None,"p95Ms":None})
+        self.assertNotIn("private",json.dumps(result,allow_nan=False))
+        source.reason="foreign-private-reason";source._stream_issue="foreign-private-issue"
+        self.assertEqual(_activation_observation(source)["retiredBy"],{"unknown":1})
+        self.assertEqual(_activation_observation(source)["captureFailureBy"],{})
+        source.reason="capture_failed"
+        for _ in range(ACTIVATION_WINDOW+3):self.c._archive_activation(source)
+        snapshot=self.c.activation_diagnostics()
+        self.assertEqual(snapshot["archivedCount"],ACTIVATION_WINDOW+3)
+        self.assertEqual(len(snapshot["previous"]),ACTIVATION_WINDOW)
+        self.assertEqual(snapshot["retireCounts"],{"capture_failed":ACTIVATION_WINDOW+3})
+        self.assertEqual(snapshot["captureFailureCounts"],{"callback_queue_full":ACTIVATION_WINDOW+3})
+        self.assertIsNone(snapshot["current"])
+        self.assertNotIn("private",json.dumps(snapshot,allow_nan=False))
+
     def test_only_actual_accepted_inflight_receipt_may_join_voice_marks(self):
         from desktop.assistant.first_turn_metrics import FirstTurnMetrics
         m=FirstTurnMetrics();captured=[]
@@ -165,6 +233,7 @@ class SourceFixture(unittest.TestCase):
         self.assertTrue(s.release_known);self.assertEqual(self.admitted,[])
         self.assertFalse(self.control("start"))
     def test_bounded_overload_explicit_not_later_replayed(self):
+        self.c._aggregate_timings=True
         self.held=threading.Event()
         s=self.open();self.say();self.assertTrue(self.entered.wait(1))
         self.say();self.assertTrue(wait(lambda:s._pending is not None))
@@ -174,6 +243,11 @@ class SourceFixture(unittest.TestCase):
         self.held.set();self.assertTrue(s.join(2))
         self.assertEqual(self.admitted,[]);self.assertEqual(len(self.calls),1)
         self.assertFalse(self.control("start"))
+        observed=self.c.activation_diagnostics()
+        self.assertEqual(observed["retireCounts"],{"decoder_backlog":1})
+        self.assertEqual(observed["current"]["lastIssue"],{"decoder_backlog":1})
+        self.assertEqual(observed["current"]["jobStarted"],1)
+        self.assertEqual(observed["current"]["accepted"],0)
     def test_unknown_release_never_reopens(self):
         # The fixture replacement must not quarantine the real process-wide
         # Capture slot used by unrelated tests after the expected failure.
@@ -211,6 +285,60 @@ class SourceFixture(unittest.TestCase):
         self.assertEqual(self.calls,[])
         self.assertEqual(s.diagnostic_view()["listeningEndpoint"]["sampleCount"],0)
         self.assertIsNone(s.diagnostic_view()["listeningEndpoint"]["quietAudioTail"]["p50Ms"])
+
+
+class ActivatedSourceArchive(unittest.TestCase):
+    def test_persistent_scope_rebind_retains_prior_source_termination(self):
+        from desktop.assistant import Assistant
+        from desktop.assistant.persistent_interaction_consent import NativeInteractionConsent
+        from desktop.assistant.ordinary_audio_consent import activated_listening_fixture
+        from desktop.qa.test_persistent_interaction_consent import scope_for
+        t=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        assistant=Assistant(t/"profile.sqlite3");owner=object();scope=scope_for()
+        self.enterContext(patch("desktop.assistant.persistent_interaction_consent.present_native_interaction_scope",return_value=True))
+        driver=Driver(self,ordered=True)
+        controller=None
+        def start(a):
+            nonlocal controller
+            approval=activated_listening_fixture(owner,a)
+            asr=lambda segment,current:"synthetic" if current() else None
+            if controller is None:
+                controller=ListeningFixtureController(approval,owner,start_capture=lambda **kw:Capture.start(**kw),
+                    transcribe=asr,submit=lambda r:r.claim(owner),aggregate_timings=True)
+            else:
+                self.assertTrue(controller.rebind_activation(owner,approval,asr))
+            return controller.control(owner,"start",controller.view()["captureRevision"])
+        def retire(a):
+            if controller is not None and controller._source is not None and controller._source.reason is None:
+                controller.control(owner,"mute",controller.view()["captureRevision"])
+            return True
+        def released(a):
+            src=controller._source if controller is not None else None
+            return src is None or src.release_known is True and src.join(0)
+        consent=NativeInteractionConsent(assistant,owner,selected=lambda:scope,ready=lambda _:True,
+            os_permission=lambda _:True,start=start,retire=retire,released=released)
+        self.addCleanup(consent.shutdown)
+        def arm():
+            self.assertTrue(consent.enable(owner))
+            src=controller._source
+            self.assertTrue(wait(lambda:src._scope is not None))
+            for _ in range(34):driver.push(driver.frame(0))
+            self.assertTrue(wait(lambda:src.diagnostic_view()["quietGatePasses"]==1))
+            return src
+        first=arm()
+        driver.utterance(3500,voiced=10,quiet=32)
+        self.assertTrue(wait(lambda:first.diagnostic_view()["decodeAccepted"]==1))
+        self.assertTrue(wait(lambda:first.reason=="frame_stall",2))
+        self.assertTrue(first.join(2))
+        second=arm()
+        self.assertIsNot(first,second)
+        observed=controller.activation_diagnostics()
+        self.assertEqual(observed["archivedCount"],1)
+        self.assertEqual(observed["previous"][0]["retiredBy"],{"frame_stall":1})
+        self.assertEqual(observed["previous"][0]["accepted"],1)
+        self.assertEqual(observed["current"]["accepted"],0)
+        self.assertTrue(consent.mute(owner));self.assertTrue(second.join(2))
+        self.assertEqual(controller.activation_diagnostics()["retireCounts"],{"frame_stall":1,"temporary_mute":1})
 
 
 class HostFixture(unittest.TestCase):
