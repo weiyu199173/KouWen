@@ -16,7 +16,7 @@ from .official_desktop_link import OfficialDesktopLink
 from .official_desktop_speech import OfficialListeningAsrAccess
 from .persistent_interaction_consent import InteractionReceiver,InteractionScope,NativeInteractionConsent
 from .official_first_dsh import OfficialFirstDshOwner
-from .native_c_trial import valid_c_trial,direct_input_matches,c_trial_source_allowed
+from .native_c_trial import C_TRIAL_VOICE_KEYBOARD_MULTIACTION,valid_c_trial,direct_input_matches,c_trial_source_allowed
 from computer_engine.runtime.c_scheduler import NativeCTaskRef
 from computer_engine.runtime.native_control import NativePipeOwner
 
@@ -177,7 +177,8 @@ class NativeFirstApplication:
                         or direct.get("review",{}).get("target_signature")!=c.target_signature):return None
             elif direct is not None and direct.get("source")=="x11":return None
             if c.c_trial is not None and (direct is None or direct["review"].get("input")!=c.input
-                    or direct["review"].get("screen")!=c.screen or direct.get("source")!="x11"):return None
+                    or direct["review"].get("screen")!=c.screen or direct.get("source")!="x11"
+                    or (direct["review"].get("c2_focus") is True)!=(c.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION)):return None
             return c
         except Exception:return None
 

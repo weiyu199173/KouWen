@@ -51,6 +51,18 @@ class Test(unittest.IsolatedAsyncioTestCase):
   await o.start(brain_url='ws://127.0.0.1:8765/v1/session',mode='drive',drive_selected=True,display=2,direct_review=v)
   e={"review":v,"session":"s-direct","display":2,"source":"x11","target_signature":"a"*64}
   return o,r,w,seen,e
+ async def test_c2_review_focus_flag_exact_selected_display_only(self):
+  from computer_engine.runtime.native_control import open_control,_direct_evidence
+  _,_,_,_,e=await self.make_direct();old=e["review"]
+  c2={**old,"c2_focus":True}
+  command=open_control(brain_url="ws://127.0.0.1:8765/v1/session",mode="drive",drive_selected=True,display=2,direct_review=c2)
+  self.assertEqual(command["selection"]["direct_review"],c2)
+  self.assertTrue(_direct_evidence({**e,"review":c2},c2,2))
+  self.assertFalse(_direct_evidence(e,c2,2))
+  self.assertFalse(_direct_evidence({**e,"review":c2},old,2))
+  for bad in ({**c2,"c2_focus":False},{**c2,"c2_focus":1},{**c2,"input":"none"},{**c2,"target_signature":None}):
+   with self.assertRaises(ValueError):
+    open_control(brain_url="ws://127.0.0.1:8765/v1/session",mode="drive",drive_selected=True,display=2,direct_review=bad)
  async def test_direct_verified_receipt_exact_parent_child_one_use(self):
   o,r,w,seen,e=await self.make_direct()
   self.assertEqual(w.sent[-1]["selection"]["direct_review"],e["review"])

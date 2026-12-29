@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from .session import Assistant
 from . import delegation
-from .native_c_trial import C_TRIAL_VOICE_KEYBOARD_SCROLL,valid_c_trial
+from .native_c_trial import C_TRIAL_VOICE_KEYBOARD_SCROLL,C_TRIAL_VOICE_KEYBOARD_MULTIACTION,valid_c_trial
 
 _SCHEMA=1
 _SPLIT_SCHEMA=2
@@ -19,6 +19,7 @@ _TARGET_SCHEMA=3
 _KEYBOARD_SCHEMA=4
 _TRIAL_SCHEMA=5
 _VOICE_TRIAL_SCHEMA=6
+_MULTIACTION_TRIAL_SCHEMA=7
 _NATIVE_REVIEW_MINT=object()
 _PURPOSE="ordinary-continuous-interaction"
 _MATCH=re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}")
@@ -99,7 +100,8 @@ class InteractionScope:
         if self.c_trial is not None:
             # Preserve schema 5 byte-for-byte; voice can never inherit the
             # old keyboard-only physical input authorization.
-            schema=_VOICE_TRIAL_SCHEMA if self.c_trial==C_TRIAL_VOICE_KEYBOARD_SCROLL else _TRIAL_SCHEMA
+            schema=(_MULTIACTION_TRIAL_SCHEMA if self.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION
+                    else _VOICE_TRIAL_SCHEMA if self.c_trial==C_TRIAL_VOICE_KEYBOARD_SCROLL else _TRIAL_SCHEMA)
             value.update(schema=schema,c_trial=self.c_trial)
         body=json.dumps(value,ensure_ascii=True,sort_keys=True,separators=(",",":"))
         if len(body)>2048:raise ValueError("oversize interaction scope")
@@ -111,10 +113,10 @@ class InteractionScope:
         common={"schema","purpose","microphone","audio_receiver","model_receiver","screen","input"}
         if type(v) is not dict or type(v.get("schema")) is not int:raise ValueError("scope policy changed")
         schema=v["schema"]
-        if schema not in (_SCHEMA,_SPLIT_SCHEMA,_TARGET_SCHEMA,_KEYBOARD_SCHEMA,_TRIAL_SCHEMA,_VOICE_TRIAL_SCHEMA):raise ValueError("scope policy changed")
+        if schema not in (_SCHEMA,_SPLIT_SCHEMA,_TARGET_SCHEMA,_KEYBOARD_SCHEMA,_TRIAL_SCHEMA,_VOICE_TRIAL_SCHEMA,_MULTIACTION_TRIAL_SCHEMA):raise ValueError("scope policy changed")
         split=schema==_SPLIT_SCHEMA or schema==_TARGET_SCHEMA and "dsh_receiver" in v
         keyboard=schema==_KEYBOARD_SCHEMA
-        trial=schema in (_TRIAL_SCHEMA,_VOICE_TRIAL_SCHEMA)
+        trial=schema in (_TRIAL_SCHEMA,_VOICE_TRIAL_SCHEMA,_MULTIACTION_TRIAL_SCHEMA)
         targeted=trial or schema==_TARGET_SCHEMA or keyboard and "target_signature" in v
         expected=(common|({"dsh_receiver","dsh_media"} if split else set())|({"target_signature"} if targeted else set())
                   |({"c_trial"} if trial else set()))
@@ -357,6 +359,18 @@ def native_interaction_review_text(scope):
         return ("本轮仅授权键盘主动发送的文字、必要上下文及获准的最新压缩画面；不启用麦克风、ASR、电脑输入或 DSH 委托。"+
                 "\n首脑模型接收端："+scope.model_receiver.provider+" / "+scope.model_receiver.endpoint+
                 "\n屏幕范围："+ranges[scope.screen]+selected_target+"\n系统许可、选取目标、停止和撤权仍有效；服务可能计费。")
+    if scope.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION:
+        return ("C2 可逆网页连续操作专用新授权；此前问答或 C1 单步权限不继承。"
+                "麦克风默认关闭，主动开启后仅上传完整有效语段。"
+                "\n语音接收端："+scope.audio_receiver.provider+" / "+scope.audio_receiver.endpoint+
+                "\n首脑模型接收端："+scope.model_receiver.provider+" / "+scope.model_receiver.endpoint+
+                "\n主动文字或完整语音终稿、必要上下文与选定显示器最新压缩画面可送往首脑。"
+                "每个新任务最多四个模型选择的原生动作，包括普通左键、单刻度竖直滚轮、短文本与回车；"
+                "键入和回车只有真实同屏可见、非安全且适当的输入焦点获证后才可能执行。"
+                "不允许密码或敏感字段、系统命令、任意快捷键、后台输入、旧任务改口执行或 DSH。"
+                "每步实际独立效果核验，失败或未知不重试，停止（Stop）和撤权即时生效。"
+                "\n屏幕范围："+ranges[scope.screen]+"\n输入范围："+ranges[scope.input]+selected_target+
+                "\n本机焦点核对不向模型上传字段文字或窗口身份。系统许可与选取目标始终有效；不等于完整电脑操作授权。服务可能计费。")
     if scope.c_trial==C_TRIAL_VOICE_KEYBOARD_SCROLL:
         return ("C1 键盘与语音单步联调专用新授权；此前问答或仅键盘滚动授权不能继承。"
                 "麦克风默认关闭，主动开启后仅上传完整有效语段；键盘发送不会开麦。"

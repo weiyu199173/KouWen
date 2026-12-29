@@ -293,6 +293,45 @@ class GuideTests(unittest.TestCase):
                      patch("desktop.qa.native_official_companion_text.main") as companion,redirect_stderr(StringIO()):
                     self.assertEqual(native_direct_entry.main(),2)
                     companion.assert_not_called();metadata.assert_not_called()
+    def test_c2_scope7_is_distinct_from_both_c1_scopes(self):
+        import hashlib
+        from dataclasses import replace
+        from desktop.assistant.session import Assistant
+        from desktop.assistant.native_c_trial import (C_TRIAL_KEYBOARD_SCROLL,
+            C_TRIAL_VOICE_KEYBOARD_SCROLL,C_TRIAL_VOICE_KEYBOARD_MULTIACTION,c_trial_source_allowed)
+        from desktop.assistant.persistent_interaction_consent import (InteractionScope,InteractionScopeStore,native_interaction_review_text)
+        from desktop.qa.native_startup_guide import _NativeGuideReview
+        with TemporaryDirectory() as temp:
+            root=Path(temp);native=root/"native";(native/"venv/bin").mkdir(parents=True)
+            base=Installed(root,native,None,c_trial=C_TRIAL_KEYBOARD_SCROLL)
+            c1=replace(base,c_trial=C_TRIAL_VOICE_KEYBOARD_SCROLL)
+            c2=replace(base,c_trial=C_TRIAL_VOICE_KEYBOARD_MULTIACTION)
+            app=Assistant(base.profile);store=InteractionScopeStore(app)
+            c2.python.write_bytes(b"synthetic python")
+            c2.owner.parent.mkdir(parents=True);c2.owner.write_bytes(b"synthetic owner")
+            (native/"native-x11-verified.sha256").write_text(hashlib.sha256(c2.owner.read_bytes()).hexdigest())
+            (root/"engine-home").mkdir(mode=0o700)
+            d=display_choices(json.dumps([self.row()]))[0]
+            prior=_NativeGuideReview(c1,d);self.assertTrue(prior.commit(d,confirmed=True))
+            new=_NativeGuideReview(c2,d)
+            self.assertEqual(json.loads(prior.scope.canonical())["schema"],6)
+            self.assertEqual(json.loads(new.scope.canonical())["schema"],7)
+            self.assertFalse(store.matches(store.observe(),new.scope))
+            self.assertFalse(new.commit(d,confirmed=False))
+            self.assertTrue(store.matches(store.observe(),prior.scope))
+            for bad in (dict(schema=5),dict(schema=6),dict(c_trial=C_TRIAL_VOICE_KEYBOARD_SCROLL)):
+                row=json.loads(new.scope.canonical());row.update(bad)
+                with self.assertRaises(ValueError):InteractionScope.parse(json.dumps(row,sort_keys=True,separators=(",",":")))
+            self.assertTrue(new.commit(d,confirmed=True))
+            self.assertTrue(store.matches(store.observe(),new.scope))
+            self.assertFalse(store.matches(store.observe(),prior.scope))
+            for text in (guide_scope_text(new.scope),native_interaction_review_text(new.scope)):
+                for term in ("C2","旧","四个","非安全","回车","DSH","停止","撤权"):
+                    self.assertIn(term,text)
+            self.assertEqual(c2.command(d,consent=True,timings=False)[c2.command(d,consent=True,timings=False).index("--native-c-trial")+1],C_TRIAL_VOICE_KEYBOARD_MULTIACTION)
+        for source in ("text","voice","partial",None):
+            self.assertEqual(c_trial_source_allowed(C_TRIAL_VOICE_KEYBOARD_MULTIACTION,source),source in ("text","voice"))
+
     def test_voice_c1_distinct_exact_scope_review_and_cli(self):
         import hashlib
         from dataclasses import replace

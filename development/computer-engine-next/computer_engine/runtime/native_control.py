@@ -50,7 +50,11 @@ def _direct_review(value):
     from .direct_first_provider import DirectFirstReceiver
     r=DirectFirstReceiver()
     if (type(value) is not dict or set(value) not in ({"receiver","scope_revision","screen","input"},
-                                                    {"receiver","scope_revision","screen","input","target_signature"})):return False
+                                                    {"receiver","scope_revision","screen","input","target_signature"},
+                                                    {"receiver","scope_revision","screen","input","target_signature","c2_focus"})):return False
+    if "c2_focus" in value and (value["c2_focus"] is not True
+            or value["screen"]!="selected-display" or value["input"]!="selected-display"
+            or not _target_signature(value["target_signature"])):return False
     actual=value["receiver"]
     return (type(actual) is dict and set(actual)=={"provider","provider_name","endpoint","configuration","owner_generation"}
         and actual["provider"]==r.provider and actual["provider_name"]==r.provider_name

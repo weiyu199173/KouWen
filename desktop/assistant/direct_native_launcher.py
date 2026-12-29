@@ -14,7 +14,7 @@ from .official_desktop_speech import OfficialListeningAsrAccess
 from .official_owner_access import OfficialOwnerAccess
 from .official_first_dsh import OfficialDshConfiguration
 from .native_first_application import NativeFirstApplication, NativeFirstCapability
-from .native_c_trial import valid_c_trial,direct_input_matches
+from .native_c_trial import C_TRIAL_VOICE_KEYBOARD_MULTIACTION,valid_c_trial,direct_input_matches
 from computer_engine.runtime.direct_first_provider import DirectFirstReceiver, KEY_SLOT, NAME
 from computer_engine.runtime.direct_owner_bootstrap import DirectOwnerSelection
 from computer_engine.runtime.native_frame_factory import local_clock_ref
@@ -229,6 +229,7 @@ class DirectNativeLauncher:
         r=e["review"]
         if (r["scope_revision"]!=s.activation.revision or r["receiver"]["owner_generation"]!=s.generation
                 or r["screen"]!=s.scope.screen or r["input"]!=s.scope.input
+                or (r.get("c2_focus") is True)!=(s.scope.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION)
                 or r["receiver"]["configuration"]!=s.scope.model_receiver.configuration
                 or r.get("target_signature")!=self.config.target_signature or e.get("target_signature")!=self.config.target_signature):return None
         return e
@@ -331,6 +332,8 @@ class DirectNativeLauncher:
                 review=dict(receiver=dict(provider=receiver.provider,provider_name=receiver.provider_name,
                     endpoint=receiver.endpoint,configuration=receiver.configuration,owner_generation=s.generation),
                     scope_revision=a.revision,screen=a.scope.screen,input=a.scope.input,target_signature=self.config.target_signature)
+                if a.scope.c_trial==C_TRIAL_VOICE_KEYBOARD_MULTIACTION:
+                    review["c2_focus"]=True
                 if not a.starting_current() or s.retiring:return failed("ownerActivationRetired")
                 key=os.environ.get(KEY_SLOT)
                 if not key:return failed("ownerKeyUnavailable")
