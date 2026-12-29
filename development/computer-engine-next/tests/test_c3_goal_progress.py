@@ -15,7 +15,7 @@ from computer_engine.runtime.session_seed import SessionSeed
 from computer_engine.runtime.frame_contract import FrameIdentity, FrameMapping
 from computer_engine.runtime.unified_route import Binding
 from computer_engine.runtime.verified_readback import VerifiedReadback, SettledFrameReadback, NativeCommandClock
-from computer_engine.runtime.action_ledger import SentAction
+from computer_engine.runtime.action_ledger import SentAction,ActionLedger
 
 PROGRESS = {"source_cursor":"论文第2节段落3","destination_cursor":"文档标题2之后",
             "verified_progress":"仅第一节已显示；第二节尚未确认"}
@@ -117,7 +117,8 @@ class Memory(unittest.TestCase):
         s._brain=NS(cfg=NS(max_seconds=90))
         s._c3_goal=GoalSliceLifecycle(s,s._brain,20,90,self.selection)
         s._proof=self.proof(self.first,self.after,1)
-        self.ledger=s.action_ledger=NS(ready=True,actions=(self.row(s._proof),),input_count=1,settled_identity=lambda a:a.observed_state,verified_effect_count=0)
+        self.ledger=s.action_ledger=NS(ready=True,actions=(self.row(s._proof),),input_count=1,settled_identity=lambda a:a.observed_state,verified_effect_count=0,seed=s,
+            settled_native_result=lambda a:ActionLedger.settled_native_result(self.ledger,a))
         self.live=True;self.now=40;s.lease=NS(_now=lambda:self.now,_age=30)
         s._task_current=lambda:self.live
         s._identity=lambda frame:self.current if frame is self.frame and self.live else None
