@@ -47,7 +47,7 @@ class FirstReceiptWebKit(unittest.TestCase):
         js = """(()=>{
           const $=id=>document.getElementById(id),s='合成的两段本地文本。'.repeat(80)+'\\n尾句 <b>不是标记</b>。';
           const state={phase:'idle',taskId:null,receiptCurrent:false,nativeFirstDecision:{
-            scope:'9'.repeat(32),records:[{taskId:'a'.repeat(32),requestId:'b'.repeat(32),revision:1,status:'answer',route:'A',text:s}]}};
+            scope:'9'.repeat(32),records:[{taskId:'a'.repeat(32),requestId:'b'.repeat(32),revision:1,status:'answer',route:'A',text:s,inputText:'合成问题 <b>文字</b>'}]}};
           __kwNativeAnchor(1,'right','bottom',8,8,340,innerWidth-100,innerHeight-105);
           XukongPet.render(state);XukongPet.observeHost(state);
           const row=document.querySelector('.pet-brief'),btn=row.querySelector('.pet-brief-main'),
@@ -57,7 +57,11 @@ class FirstReceiptWebKit(unittest.TestCase):
           const cardPos=row.getBoundingClientRect();
           btn.onclick({isTrusted:true});
           const body=$('task-bound-summary'),scroll=$('panel-scroll'),panel=$('panel');
-          let r={compact,previewVisible:cardPos.width>0&&cardPos.height>0,
+          let r={compact,previewGone:!row.isConnected,
+             question:$('receipt-input').textContent==='合成问题 <b>文字</b>'&&!$('receipt-question').hidden,
+             heading:$('receipt-title').textContent==='对话详情'&&!$('receipt-title').hidden,
+             closeCompact:$('close-panel').offsetWidth<=30&&$('close-panel').offsetHeight<=30,
+             previewVisible:cardPos.width>0&&cardPos.height>0,
              owner:panel.dataset.petView,match:body.textContent===s,onlyLiteral:body.children.length===0,
              bodyVisible:body.offsetWidth>0&&body.offsetHeight>0,
              scrollable:scroll.scrollHeight>scroll.clientHeight,closeVisible:$('close-panel').offsetWidth>0,
@@ -101,6 +105,6 @@ class FirstReceiptWebKit(unittest.TestCase):
         panel_focus=tuple(after_areas[i] for i in after[0][1])
         self.assertTrue(hits(*scroll,panel_focus), 'scroll in native focus/input shape')
         self.assertTrue(hits(*close,panel_focus), 'close in native focus/input shape')
-        self.assertEqual(result, [dict(compact=True,previewVisible=True,owner='receipt',match=True,
+        self.assertEqual(result, [dict(compact=True,previewGone=True,question=True,heading=True,closeCompact=True,previewVisible=True,owner='receipt',match=True,
            onlyLiteral=True,bodyVisible=True,scrollable=True,closeVisible=True,unrelated='none',
            commands='none',canReadEnd=True)])

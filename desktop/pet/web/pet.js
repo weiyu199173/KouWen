@@ -371,7 +371,14 @@
     if(!split)return;
     const card=detailCardKey&&briefModel?.select(detailCardKey), proof=detailEvidence;
     let owner='current', text='';
-    if(petView==='receipt'){
+    const reading=petView==='receipt', matched=reading&&card?.firstInput===true;
+    $('receipt-title').hidden=!reading;
+    put('receipt-title',matched?(card.status==='first-answer'?'对话详情':card.title):'对话详情');
+    $('receipt-question').hidden=!(matched&&card.firstQuestion);
+    put('receipt-input',matched?card.firstQuestion||'':'');
+    $('receipt-output-label').hidden=!matched;
+    put('receipt-output-label',matched&&['first-answer','first-provisional'].includes(card.status)?'叩问':'状态');
+    if(reading){
       // Read only the selected in-memory receipt. A changed scope or vanished
       // key cannot switch this panel to the next user's reply or task.
       owner='stale';
@@ -601,6 +608,9 @@
       // selected unrelated DSH/native task. Text remains literal.
       showMode('receipt',false);
       detailCardKey=card.key;paintBoundDetail();
+      // Moving a brief into its reader is presentation only. The original
+      // immutable receipt stays selectable; no task is stopped/cancelled.
+      briefModel.dismiss(key,performance.now());paintBriefs();
       $('task-bound-summary').focus({preventScroll:true});
       return;
     }

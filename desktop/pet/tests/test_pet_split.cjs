@@ -2036,7 +2036,7 @@ test('final VIS quick cosmetics are independent, follow official size/rate until
 test('Horizon ordinary bubble opens exact complete literal receipt without workbench, grant or command',()=>{
  const f=fixture({horizon:true}),{$}=f;
  const id=n=>n.toString(16).padStart(32,'0');
- const rec=(n,status,text)=>({taskId:id(n+10),requestId:id(n),revision:1,status,text,...(status==='answer'?{route:'A'}:{})});
+ const rec=(n,status,text)=>({taskId:id(n+10),requestId:id(n),revision:1,status,text,inputText:'问题 '+n,...(status==='answer'?{route:'A'}:{})});
  const show=(rs,scope=id(1))=>f.observe({phase:'idle',taskId:null,receiptCurrent:false,
    officialWorkbench:{available:true},nativeFirstDecision:{scope,records:rs}});
  const full='第一段完整正文。'.repeat(45)+'\n第二段 <b>字面标记</b>。';
@@ -2048,10 +2048,12 @@ test('Horizon ordinary bubble opens exact complete literal receipt without workb
  main.onclick({isTrusted:true});assert.equal($('panel').hidden,false);
  assert.equal($('panel').dataset.petView,'receipt');assert.equal($('task-bound-summary').textContent,full);
  assert.equal($('task-bound-summary').hidden,false);assert.equal(f.commands.length,0);
+ assert.equal($('receipt-input').textContent,'问题 2');assert.equal($('receipt-title').textContent,'对话详情');
+ assert.equal($('task-briefs').children.length,1);
  // A different question arriving in this scope never replaces what was opened.
  show([rec(3,'answer','并发正文')]);assert.equal($('task-bound-summary').textContent,full);
  // Even colliding IDs under a new scope cannot be substituted or reveal old text.
- show([rec(2,'answer','不相关正文')],id(9));assert.equal($('task-bound-summary').textContent,'这条回复已不可用。');
+ show([rec(2,'answer','不相关正文')],id(9));assert.equal($('task-bound-summary').textContent,'这条回复已不可用。');assert.equal($('receipt-input').textContent,'');assert.equal($('receipt-question').hidden,true);
  f.click('close-panel');assert.equal($('panel').hidden,true);assert.equal($('task-bound-summary').textContent,'');
  cards=$('task-briefs').children;cards[0].children[1].onclick({isTrusted:true});
  assert.equal($('panel').hidden,true);assert.equal(f.commands.length,0);

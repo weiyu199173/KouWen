@@ -477,12 +477,43 @@ body[data-renderer=horizon][data-kw-panel-theme][data-kw-orb-palette] #panel[dat
 
 /* First-decision detail is private local reading, not a DSH task panel.
    Reuse the original scroll/focus/X hit area and both VIS reading themes. */
-#panel[data-pet-view=receipt] #panel-scroll > :not(header):not(#task-bound-summary),
-#panel[data-pet-view=receipt] header > :first-child,
+body[data-renderer=horizon] #panel[data-pet-view=receipt] #panel-scroll {
+ padding:0 16px 14px;scrollbar-width:thin;
+}
+#panel[data-pet-view=receipt] #panel-scroll > :not(header):not(#receipt-question):not(#receipt-output-label):not(#task-bound-summary),
+#panel[data-pet-view=receipt] header :is(.eyebrow,#pet-name),
 #panel[data-pet-view=receipt] :is(#appearance-open,#panel-controls){display:none!important}
-#panel[data-pet-view=receipt] header{justify-content:flex-end}
-#panel[data-pet-view=receipt] #task-bound-summary{
+#panel[data-detail-owner=stale][data-pet-view=receipt] #panel-scroll > :is(#receipt-question,#receipt-output-label):not([hidden]){display:block!important}
+body[data-renderer=horizon] #panel[data-pet-view=receipt] #panel-scroll > header{
+ position:sticky;top:0;z-index:2;background:var(--kw-readable-fill);
+ display:flex;align-items:center;justify-content:space-between;
+ margin:0 0 10px;padding:9px 0 7px;border:0;border-bottom:1px solid var(--kw-readable-edge);
+}
+#panel[data-pet-view=receipt] #receipt-title{
+ font:600 15px/1.4 var(--kw-vis-display-font,serif);margin:0;color:var(--kw-readable-ink);
+}
+body[data-renderer=horizon] #panel[data-pet-view=receipt] #close-panel{
+ width:28px!important;height:28px!important;min-width:28px!important;min-height:28px!important;
+ padding:5px!important;margin:0!important;border-radius:50%!important;
+ background:transparent!important;border:1px solid transparent!important;box-shadow:none!important;
+ color:var(--kw-readable-muted)!important;
+}
+body[data-renderer=horizon] #panel[data-pet-view=receipt] #close-panel:hover{
+ background:var(--kw-readable-hover)!important;color:var(--kw-readable-ink)!important;
+}
+#panel[data-pet-view=receipt] #close-panel svg{width:16px;height:16px;display:block;margin:auto}
+#panel[data-pet-view=receipt] .receipt-speaker{
+ display:block;font:600 11px/1.35 var(--kw-vis-body-font,system-ui);letter-spacing:.07em;
+ color:var(--kw-readable-accent);margin:0 0 5px;
+}
+#panel[data-pet-view=receipt] :is(.receipt-speaker,#receipt-question)[hidden]{display:none!important}
+#panel[data-pet-view=receipt] #receipt-question{
+ border-radius:var(--kw-vis-control,12px);background:var(--kw-readable-selected);
+ padding:9px 11px;margin:0 0 12px;color:var(--kw-readable-ink);
+}
+#panel[data-pet-view=receipt] :is(#receipt-input,#task-bound-summary){
  display:block;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;
- font:inherit;font-size:15px;line-height:1.55;margin:0;border:0;padding:0 4px 6px;color:inherit;
+ font:400 13px/1.65 var(--kw-vis-body-font,system-ui);margin:0;border:0;padding:0;
+ color:var(--kw-readable-ink);background:none;
 }
 #task-briefs button.pet-brief-main[title]{cursor:pointer}

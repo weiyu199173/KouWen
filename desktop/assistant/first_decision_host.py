@@ -944,7 +944,7 @@ class HostFirstProjection:
         item=self._items.get(b.request_id)
         if item is None:
             item={"taskId":b.task_id,"revision":b.revision,"requestId":b.request_id,
-                  "status":"waiting","text":""}
+                  "status":"waiting","text":"","inputText":ticket.input.text}
             self._items[b.request_id]=item
             while len(self._items)>3:self._items.popitem(last=False)
         return item

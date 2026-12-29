@@ -645,8 +645,9 @@
          typeof r.taskId!=='string'||!r.taskId||r.taskId.length>512||/[\s\u0000-\u001f]/u.test(r.taskId)||
          !isRevision(r.revision)||!Object.hasOwn(firstLabels,r.status)||
          typeof r.text!=='string'||r.text.length>16384||
-         !(Object.keys(r).length===5||Object.keys(r).length===6&&['A','C','D'].includes(r.route))||
-         Object.keys(r).some(k=>!['taskId','revision','requestId','status','text','route'].includes(k)))return null;
+         (Object.hasOwn(r,'route')&&!['A','C','D'].includes(r.route))||
+         (Object.hasOwn(r,'inputText')&&(typeof r.inputText!=='string'||!r.inputText.trim()||r.inputText.length>16384))||
+         Object.keys(r).some(k=>!['taskId','revision','requestId','status','text','route','inputText'].includes(k)))return null;
       if(r.status==='answer'&&(r.route!=='A'||!r.text.trim())||
          r.status==='provisional'&&(r.route!=='A'||!r.text)||
          r.status.startsWith('computer_')&&r.route!=='C'||
@@ -658,7 +659,7 @@
       // The local display id is the immutable input request, not a task
       // control ID. No action/permission or DSH Session reference is exposed.
       out.push({...make('first-input',r.requestId,null,'first-'+r.status,title,[summary,fixed]),
-        firstInput:true,firstDetail:r.status==='dsh_completed'&&body?label+'\n'+body:body||label,
+        firstInput:true,firstQuestion:r.inputText||'',firstDetail:r.status==='dsh_completed'&&body?label+'\n'+body:body||label,
         boundTaskId:r.taskId,boundRevision:r.revision,
         // Internal display latch only. The original Host's actual
         // admitted/receipt record may bind a v2 request-shaped preview
@@ -832,6 +833,10 @@
         }
         if(r?.firstBound&&fact.firstBound!==true&&['first-waiting','first-queued','first-provisional'].includes(fact.status))
           continue; // late provisional state cannot unbind an actual task
+        // Preserve the original input identity. A later task lifecycle
+        // observation may omit the local question, but cannot substitute one.
+        if(r?.firstQuestion&&fact.firstQuestion&&r.firstQuestion!==fact.firstQuestion)continue;
+        if(r?.firstQuestion&&!fact.firstQuestion)fact.firstQuestion=r.firstQuestion;
         if(r?.firstTerminal){
           if(r.status!==fact.status||r.firstDetail!==fact.firstDetail)continue;
           firstKeys.add(key);continue; // never reopen a dismissed terminal
@@ -977,7 +982,7 @@
         ...(r.turn!==undefined?{turn:r.turn}:{}),
         ...(r.eventSeq!==undefined?{eventSeq:r.eventSeq}:{}),
         ...(r.plainText===true?{plainText:true}:{}),
-        ...(r.firstInput===true?{firstInput:true,firstDetail:r.firstDetail,boundTaskId:r.boundTaskId,boundRevision:r.boundRevision}:{}),
+        ...(r.firstInput===true?{firstInput:true,firstQuestion:r.firstQuestion,firstDetail:r.firstDetail,boundTaskId:r.boundTaskId,boundRevision:r.boundRevision}:{}),
         ...(r.ordinaryReadable===true?{ordinaryReadable:true}:{}),
         ...(r.ordinaryDshCompletion===true?{ordinaryDshCompletion:true,...(r.navigationTitle?{navigationTitle:r.navigationTitle}:{})}:{}),
         ...(r.visualOutcome===true?{visualOutcome:true}:{}),
