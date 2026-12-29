@@ -336,6 +336,16 @@ class FirstDecisionAttempt:
         if metrics is not None:metrics.count("native","prePostFrameMiss")
         return FirstDecisionResult("not_admitted",preflight_frame_miss=True)
 
+    def _first_failure_count(self,label):
+        metrics=getattr(self.provider,"_kouwen_timing",None)
+        if metrics is not None:metrics.count("first",label)
+
+    def _first_not_live(self):
+        if self._stop.is_set():label="firstStopped"
+        elif self._now()>=self.binding.deadline_ns:label="firstDeadline"
+        else:label="firstAuthorityCut"
+        self._first_failure_count(label)
+
     async def run(self):
         if self._spent:
             return FirstDecisionResult("not_admitted")
@@ -376,6 +386,7 @@ class FirstDecisionAttempt:
                     done,_ = await asyncio.wait((pending,stop_wait),timeout=AUTHORITY_POLL,
                                                  return_when=asyncio.FIRST_COMPLETED)
                     if stop_wait in done or not self._live():
+                        self._first_not_live()
                         return FirstDecisionResult("unknown")
                     if pending in done:
                         break
@@ -384,19 +395,23 @@ class FirstDecisionAttempt:
                 except StopAsyncIteration:
                     pending = None
                     if not self._live():
+                        self._first_not_live()
                         return FirstDecisionResult("unknown")
                     terminal = turn.finish(self.provider,exhausted=True)
                     proposal=terminal if type(terminal) is TargetProposal else None
                     d=proposal.decision if proposal is not None else terminal
                     if (type(d) is not Decision or (self.target_set is None)!=(proposal is None)
                             or proposal is not None and proposal.envelope is not self.target_set or not self._live()):
+                        self._first_failure_count("firstTerminalRejected")
                         return FirstDecisionResult("unknown")
                     if d.route == "C":
                         if (original is None or self._lease.original_for_owner() is not original
                                 or not self._same_frame(original)
                                 or not _proposal_valid(d,original,self.space,self.verbs,c_trial=self._c_trial)):
+                            self._first_failure_count("firstVisualRejected")
                             return FirstDecisionResult("blocked_visual")
                         if not self._live():
+                            self._first_not_live()
                             return FirstDecisionResult("unknown")
                         keep = True
                         return FirstDecisionResult("completed",turn,d,self.space,self._lease,
@@ -405,9 +420,11 @@ class FirstDecisionAttempt:
                     return FirstDecisionResult("completed",turn,d,target_proposal=proposal)
                 pending = None
                 if not self._live():
+                    self._first_not_live()
                     return FirstDecisionResult("unknown")
                 text = turn.feed(self.provider,delta)
                 if turn.failure:
+                    self._first_failure_count("firstParserRejected")
                     return FirstDecisionResult("unknown")
                 hint = turn.route_hint
                 if hint is not None and hint != route_seen:
@@ -415,10 +432,13 @@ class FirstDecisionAttempt:
                     self._on_route(hint)  # provisional, never execute
                 if text and self._live():
                     self._on_text(text)  # provisional A; withdraw on unknown
+            if started:self._first_not_live()
             return FirstDecisionResult("unknown" if started else "not_admitted")
         except asyncio.CancelledError:
+            if started:self._first_failure_count("firstCancelled")
             raise
         except Exception:
+            if started:self._first_failure_count("firstAttemptException")
             return FirstDecisionResult("unknown" if started else "not_admitted")
         finally:
             if pending is not None:

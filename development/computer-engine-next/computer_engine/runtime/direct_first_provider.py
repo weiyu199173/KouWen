@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from hashlib import sha256
 import json
+import asyncio
 from freefall.config import Config
 from freefall.providers.deepseek import DeepSeekProvider
 from freefall.providers.base import ProviderError
@@ -120,7 +121,7 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
         previous=self.timing
         iterator=super().stream(messages,images=images,tools=tools,max_tokens=max_tokens,
                                 full_completion=full_completion)
-        complete=False
+        complete=False;failure=None
         try:
             async for delta in iterator:
                 if not self._check():raise ProviderError("retired direct first receiver")
@@ -129,11 +130,19 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
             complete=True
             if not self._direct_effect and full_completion and self.timing.full_completion_verified:
                 self._direct_first_complete=True
+        except (Exception,asyncio.CancelledError,GeneratorExit) as exc:
+            failure=exc
+            raise
         finally:
-            await iterator.aclose()
-            if not complete:self.timing.full_completion_verified=False
-            probe=getattr(self.timing,"_kouwen_direct_probe",None) if self.timing is not previous else None
-            if probe is not None:probe.close(self.timing,complete)
+            try:
+                await iterator.aclose()
+            except (Exception,asyncio.CancelledError,GeneratorExit) as exc:
+                if failure is None:failure=exc
+                raise
+            finally:
+                if not complete:self.timing.full_completion_verified=False
+                probe=getattr(self.timing,"_kouwen_direct_probe",None) if self.timing is not previous else None
+                if probe is not None:probe.close(self.timing,complete,failure)
 
 def reserve_direct_first(config,receiver,*,owner_current,effect_mode=False):
     """Trusted factory for original OwnerReservation, not renderer authority.

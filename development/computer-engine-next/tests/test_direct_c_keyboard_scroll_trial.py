@@ -30,6 +30,7 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
         self.config.max_turns=4;self.config.replan_check=True
         self.lanes=[];self.states=[];self.stamps={}
         self.proposal="scroll 750 500 0 120";self.whole_done=.99;self.effect=VERIFIED
+        self.first_http_status=200;self.first_wire_override=None
         self.omit_clock=False;self.wait_verify=None
         self.verify_started=asyncio.Event()
         receive=self.s.receive;original_send=self.ws.send
@@ -60,10 +61,14 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
             if isinstance(data,dict) and "utterance" in data:
                 self.lanes.append("first")
                 self.assertEqual(len(pics),1)
+                if self.first_http_status!=200:
+                    return httpx.Response(self.first_http_status,headers={"content-type":"application/json"},
+                                          content=json.dumps({"error":{"message":"synthetic private body"}}))
                 if data["utterance"]=="synthetic ordinary question":
                     text='{"v":2,"route":"A","disposition":"ready"}\nsynthetic answer'
                 else:
                     text=json.dumps(dict(v=2,route="C",target="new",relation="new",goal=data["utterance"],proposal=self.proposal))+"\n"
+                if self.first_wire_override is not None:text=self.first_wire_override
             elif isinstance(data,dict) and "questions" in data:
                 self.lanes.append("verify")
                 self.assertEqual(len(pics),2);self.verify_started.set()
@@ -150,6 +155,31 @@ class C1Trial(unittest.IsolatedAsyncioTestCase):
         self.s.capabilities.remove(COMMAND_CLOCK_CAPABILITY)
         h,_=self.transaction(6);await self.send(h);await self.event("unavailable")
         self.assertFalse(self.lanes);self.assertFalse(self.physical())
+
+    async def test_C1_keyboard_A_candidate_authentication_failure_distinguished_from_parser(self):
+        self.first_http_status=401
+        h,tx=self.transaction(final="synthetic ordinary question")
+        _,r=await self.submit(h,tx)
+        self.assertEqual(r["status"],"unknown");self.assertFalse(self.physical())
+        counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["first"]["counts"]
+        self.assertEqual(counts["http401"],1);self.assertEqual(counts["responseHeaders"],1)
+        self.assertEqual(counts["exhausted"],0);self.assertEqual(counts["firstAttemptException"],1)
+        self.assertNotIn("firstParserRejected",counts)
+        self.first_http_status=200;self.first_wire_override="not permitted JSON\nsynthetic private"
+        h,tx=self.transaction(2,final="synthetic ordinary question")
+        _,r=await self.submit(h,tx)
+        self.assertEqual(r["status"],"unknown");self.assertFalse(self.physical())
+        counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["first"]["counts"]
+        self.assertEqual(counts["http401"],1);self.assertEqual(counts["responseHeaders"],2)
+        self.assertEqual(counts["firstParserRejected"],1)
+        self.assertEqual(counts["exhausted"],0)
+        self.first_wire_override=None
+        h,tx=self.transaction(3,final="synthetic ordinary question")
+        _,r=await self.submit(h,tx)
+        self.assertEqual(r["route"],"A");await self.accept(h,tx,r)
+        counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["first"]["counts"]
+        self.assertEqual(counts["strictVerified"],1);self.assertEqual(counts["exhausted"],1)
+        self.assertEqual(self.lanes,["first"]*3);self.assertFalse(self.physical())
 
     async def test_voice_and_keyboard_A_share_scope_without_native_input(self):
         for seq,source in enumerate(("voice","text"),1):

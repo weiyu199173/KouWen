@@ -69,8 +69,9 @@ class DirectFirst(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(p.timing.full_completion_verified)
         self.assertEqual(self.calls,["/chat/completions"])
         lane=metrics.snapshot()["lanes"]["verify" if effect_mode else "first"]
-        self.assertEqual(lane["counts"],{"postAttempt":1,"responseHeaders":1,
-                          "exhausted":int(not cut),"strictVerified":int(not cut)})
+        expected={"postAttempt":1,"responseHeaders":1,"exhausted":int(not cut),"strictVerified":int(not cut)}
+        if cut:expected["sseMissingEnd"]=1
+        self.assertEqual(lane["counts"],expected)
         self.assertEqual(lane["samples"]["jpegBytes"]["p50"],len(self.frame.jpeg)+(len(after.jpeg) if effect_mode else 0))
     async def test_network_failure_counts_post_not_server_acceptance(self):
         p=self.provider();metric=self.instrument(p)
@@ -84,8 +85,44 @@ class DirectFirst(unittest.IsolatedAsyncioTestCase):
                                                 images=[self.frame],full_completion=True)]
         self.assertEqual(self.calls,["/chat/completions"])
         lane=metric.snapshot()["lanes"]["first"]
-        self.assertEqual(lane["counts"],{"postAttempt":1,"responseHeaders":0,"exhausted":0,"strictVerified":0})
+        self.assertEqual(lane["counts"],{"postAttempt":1,"responseHeaders":0,"exhausted":0,"strictVerified":0,"networkTransport":1})
         self.assertNotIn("sendToHeaders",lane["samples"])
+
+    async def test_numeric_http_and_sse_failure_categories_are_not_response_content(self):
+        from computer_engine.runtime.direct_timing import PREFIX,checked_summary
+        private="synthetic private message must never be emitted"
+        cases=[(status,"application/json",json.dumps({"error":{"message":private}}),count)
+               for status,count in ((401,"http401"),(402,"http402"),(403,"http403"),(404,"http404"),
+                                    (429,"http429"),(400,"httpOther4xx"),(500,"http5xx"),(503,"http5xx"))]
+        cases.extend([
+            (200,"application/json",private,"completeTransport"),
+            (200,"text/event-stream","data: not-json "+private+"\n\n","sseMalformed"),
+            (200,"text/event-stream","data: "+json.dumps({"choices":[{"index":1,"delta":{"content":private},"finish_reason":None}]})+"\n\n","sseChoiceRejected"),
+            (200,"text/event-stream","data: "+json.dumps({"error":{"message":private}})+"\n\n","sseProviderError"),
+            (200,"text/event-stream","data: "+json.dumps({"choices":[{"index":0,"delta":{"content":private},"finish_reason":None}]})+"\n\n","sseMissingEnd"),
+        ])
+        for status,mime,body,count in cases:
+            with self.subTest(status=status,count=count):
+                p=self.provider();metric=self.instrument(p);calls=[]
+                async def respond(req):
+                    calls.append(req.url.path)
+                    return httpx.Response(status,headers={"content-type":mime},content=body)
+                async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+                    with patch.object(_http,"client",return_value=client):
+                        with self.assertRaises(ProviderError):
+                            [v async for v in p.stream([Message("system","contract"),Message("user","synthetic")],
+                                                        images=[self.frame],full_completion=True)]
+                self.assertFalse(p.timing.full_completion_verified)
+                self.assertEqual(calls,["/chat/completions"])
+                summary=metric.snapshot();lane=summary["lanes"]["first"]
+                self.assertEqual(lane["counts"],{"postAttempt":1,"responseHeaders":1,
+                                  "exhausted":0,"strictVerified":0,count:1})
+                raw=PREFIX+json.dumps(summary).encode()
+                self.assertEqual(checked_summary(raw),summary)
+                self.assertNotIn(private.encode(),raw)
+                self.assertNotIn(KEY_SLOT.encode(),raw)
+                summary["lanes"]["first"]["counts"][private]=1
+                self.assertIsNone(checked_summary(PREFIX+json.dumps(summary).encode()))
 
     async def test_exact_one_inline_jpeg_and_strict_complete(self):await self.stream()
     async def test_truncated_response_unknown(self):await self.stream(cut=True)

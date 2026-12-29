@@ -10,6 +10,12 @@ PREFIX=b"kouwen-native-timings-v1 "
 ROLES=("first","continuation","verify")
 WINDOW=128
 COUNTS=("postAttempt","responseHeaders","exhausted","strictVerified")
+TRANSPORT_FAILURE_COUNTS=("http401","http402","http403","http404","http429","httpOther4xx","http5xx","httpOther",
+    "networkTimeout","networkTransport","completeTransport","sseMalformed","sseMissingEnd","sseUnexpectedEnd",
+    "sseChoiceRejected","sseProviderError","providerRetired","providerOther","consumerClosed","streamCancelled","streamOther")
+FIRST_FAILURE_COUNTS=("firstParserRejected","firstTerminalRejected","firstVisualRejected","firstAuthorityCut",
+    "firstDeadline","firstStopped","firstCancelled","firstAttemptException")
+
 ACTION_COUNTS=("inputIntent","ackTrue","ackFalse","independentEffect","taskRunning","taskVerified","taskStopped","taskUnknown","taskHandoff")
 SPANS=("sendToHeaders","sendToToken","sendToDone","jpegBytes")
 FRAME_COUNTS=("prePostFrameMiss","prePostFrameRenewed","firstTerminalQueued","firstNonterminalQueued",
@@ -41,7 +47,8 @@ class DirectTiming:
                 scale=1 if name=="jpegBytes" else 1e6
                 def q(f):return round(nums[ceil(len(nums)*f)-1]/scale,3)
                 durations[name]={"n":len(nums),"p50":q(.5),"p95":q(.95)}
-            if lane=="native":cn=(*cn,*(n for n in FRAME_COUNTS if (lane,n) in counts))
+            optional=FRAME_COUNTS if lane=="native" else TRANSPORT_FAILURE_COUNTS+(FIRST_FAILURE_COUNTS if lane=="first" else ())
+            cn=(*cn,*(n for n in optional if (lane,n) in counts))
             out[lane]={"counts":{n:counts.get((lane,n),0) for n in cn},"samples":durations}
         return {"schema":1,"evidence":"original-owner-boundaries","window":WINDOW,"lanes":out}
     def emit_once(self):
@@ -68,7 +75,8 @@ def checked_summary(raw):
         for lane,node in out["lanes"].items():
             cn=ACTION_COUNTS if lane=="native" else COUNTS
             sn=ACTION_SPANS if lane=="native" else SPANS
-            if (set(node)!={"counts","samples"} or not set(cn)<=set(node["counts"])<=set(cn+(FRAME_COUNTS if lane=="native" else ())) or not set(node["samples"])<=set(sn)
+            optional=FRAME_COUNTS if lane=="native" else TRANSPORT_FAILURE_COUNTS+(FIRST_FAILURE_COUNTS if lane=="first" else ())
+            if (set(node)!={"counts","samples"} or not set(cn)<=set(node["counts"])<=set(cn+optional) or not set(node["samples"])<=set(sn)
                     or any(type(v) is not int or not 0<=v<2**53 for v in node["counts"].values())):return None
             for v in node["samples"].values():
                 if (set(v)!={"n","p50","p95"} or type(v["n"]) is not int or not 1<=v["n"]<=WINDOW
@@ -76,6 +84,49 @@ def checked_summary(raw):
                         or not 0<=v["p50"]<=v["p95"]<2**53):return None
         return out
     except (ValueError,TypeError,KeyError,AttributeError,OverflowError):return None
+
+def transport_failure(exc):
+    """Bounded original exception categories, never persist raw body/message.
+
+    HTTP statuses come only from the typed original provider/HTTP response.
+    Static local strict-SSE exception messages are matched by equality, not
+    parsed for arbitrary status text or forwarded to the owner/renderer.
+    """
+    import asyncio
+    import httpx
+    from freefall.providers.base import ProviderError
+    if isinstance(exc,asyncio.CancelledError):return "streamCancelled"
+    if isinstance(exc,GeneratorExit):return "consumerClosed"
+    status=(exc.status if isinstance(exc,ProviderError) else
+            exc.response.status_code if isinstance(exc,httpx.HTTPStatusError) else None)
+    if type(status) is int:
+        if status in (401,402,403,404,429):return "http"+str(status)
+        if 400<=status<500:return "httpOther4xx"
+        if 500<=status<600:return "http5xx"
+        return "httpOther"
+    if isinstance(exc,httpx.TimeoutException):return "networkTimeout"
+    if isinstance(exc,(httpx.TransportError,httpx.StreamError)):return "networkTransport"
+    if isinstance(exc,ProviderError):
+        # The fixed local Freefall error labels are known at the pinned
+        # prepared version. Other text remains opaque, never emitted.
+        label=str(exc)
+        if label=="unexpected complete response transport":return "completeTransport"
+        if label in ("malformed complete SSE event","invalid complete SSE event"):return "sseMalformed"
+        if label=="complete SSE end missing" or label.startswith("api.deepseek.com sent no stream events (reply type "):
+            return "sseMissingEnd"
+        if label in ("incomplete SSE data","unexpected data after SSE end"):return "sseUnexpectedEnd"
+        if label in ("invalid complete response event type","changed complete response identity",
+                     "unsupported complete response event","invalid complete response choices",
+                     "unexpected complete response usage event","multiple or late complete response choices",
+                     "invalid complete response choice index","invalid complete response delta",
+                     "invalid complete response content","unsupported complete response content",
+                     "unexpected complete response finish","complete response unverified"):
+            return "sseChoiceRejected"
+        if label.startswith("deepseek error:"):return "sseProviderError"
+        if label=="retired direct first receiver":return "providerRetired"
+        return "providerOther"
+    return "streamOther"
+
 
 class DirectTransportProbe:
     """One original provider stream; only the send boundary for its actual POST."""
@@ -88,10 +139,11 @@ class DirectTransportProbe:
         if self.started is not None or self.closed:return
         self.started=monotonic_ns()
         self.metrics.count(self.role,"postAttempt");self.metrics.sample(self.role,"jpegBytes",self.byte_count)
-    def close(self,timing,exhausted):
+    def close(self,timing,exhausted,failure=None):
         if self.closed:return
         self.closed=True
         if self.started is None:return
+        if failure is not None:self.metrics.count(self.role,transport_failure(failure))
         if timing.headers_at is not None:self.metrics.count(self.role,"responseHeaders")
         if exhausted:self.metrics.count(self.role,"exhausted")
         if exhausted and timing.full_completion_verified is True:self.metrics.count(self.role,"strictVerified")
