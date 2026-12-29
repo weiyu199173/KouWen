@@ -45,6 +45,47 @@ def text_hash(value, cap=TEXT_BYTES):
     return sha256(value.encode()).hexdigest()
 
 
+class FirstReplyQueue(asyncio.Queue):
+    """Bounded single-loop FirstReply FIFO, lossless adjacent A deltas.
+
+    Real short token fragments may reach the local owner in a burst after
+    an otherwise fully verified SSE response. Queue capacity should bound
+    actual pending payload/control records, not token fragmentation. Merge
+    only an adjacent provisional *text* delta for the exact same envelope;
+    never reorder, replace or merge route hints, terminals, Stop/claim or
+    any request/nonce/target change. No timer, extra model call or dropped
+    character. The original full stream/body and terminal hash validators
+    remain authoritative on both ends.
+    """
+    MERGE_BYTES=4096
+
+    @staticmethod
+    def _delta(value):
+        if type(value) is not dict or value.get("op")!="provisional" or type(value.get("delta")) is not str:return False
+        # Restrict to the existing v1/v2 typed response, not arbitrary dicts.
+        version=value.get("v")
+        if type(version) is not int:return False
+        fields=BASE|{"delta"} if version==1 else BASE|{"delta","target_set_hash"} if version==2 else None
+        return fields is not None and set(value)==fields and bool(value["delta"])
+
+    def put_nowait(self,item):
+        # asyncio.Queue owns the same single-loop FIFO. Replacing an already
+        # queued last item does not create a new queue slot or wakeup; the
+        # outstanding get notification/accounting for that slot is retained.
+        if self._delta(item) and self.qsize():
+            previous=self._queue[-1]
+            if self._delta(previous) and set(previous)==set(item) and all(previous[k]==v for k,v in item.items() if k!="delta"):
+                try:
+                    left,right=previous["delta"],item["delta"]
+                    if (len(left.encode("utf-8"))+len(right.encode("utf-8"))<=self.MERGE_BYTES
+                            and "\x00" not in left and "\x00" not in right):
+                        self._queue[-1]=dict(previous,delta=left+right)
+                        return True
+                except (KeyError,UnicodeError):pass
+        super().put_nowait(item)
+        return False
+
+
 def exact(value, fields):
     return type(value) is dict and set(value) == set(fields)
 
@@ -611,6 +652,9 @@ class FirstOwnerIPC:
 
     async def _run(self,e,attempt):
         keep=False
+        metrics=getattr(e.reservation.provider,"_kouwen_timing",None)
+        def receipt_count(name):
+            if metrics is not None:metrics.count("native",name)
         try:
             result=await attempt.run()
             if type(result) is not FirstDecisionResult:
@@ -641,6 +685,8 @@ class FirstOwnerIPC:
                 # local status may still reach the original current pair.
                 if not self._closed and self._channel() is True:
                     self._emit(self._reply(e,"receipt",status="unknown",model_terminal=False))
+                    receipt_count("firstAuthorityLost")
+                    receipt_count("firstNonterminalQueued")
                 return
             if result.status=="completed" and result.turn is not None and result.decision is not None:
                 d=result.decision
@@ -665,15 +711,20 @@ class FirstOwnerIPC:
                 e.receipt=r
                 e.state="await_claim"
                 self._emit(dict(r))
+                receipt_count("firstTerminalQueued")
                 keep=True
             else:
                 status=result.status if result.status in ("not_admitted","unknown","blocked_visual") else "unknown"
                 self._emit(self._reply(e,"receipt",status=status,model_terminal=(status=="blocked_visual" and e.reservation.provider.timing.full_completion_verified is True)))
+                receipt_count("firstNonterminalQueued")
         except asyncio.CancelledError:
             raise
         except Exception:
+            receipt_count("firstReceiptError")
             if self._live(e):
-                try:self._emit(self._reply(e,"receipt",status="unknown",model_terminal=False))
+                try:
+                    self._emit(self._reply(e,"receipt",status="unknown",model_terminal=False))
+                    receipt_count("firstNonterminalQueued")
                 except Exception:pass
         finally:
             if not keep:self._retire(e)

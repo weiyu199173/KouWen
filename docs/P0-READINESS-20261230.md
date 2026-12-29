@@ -135,3 +135,7 @@ X11 轮廓补验：GTK 自报 shape 不足以证明服务端显示边界，进�
 - 统一历史和短期通知的真人体验已有正向证据，但键盘＋语音整体仍未验收；本分支待修，main 不更新至该阶段通过。
 
 冷键盘根因红转绿：原 `NativeInteractionConsent.enable(text_only=True)` 没将键盘准备和真实麦克风准备区分；`project_native_mic` 错把冷键盘投影为正在启麦，键盘打开/浮球布局使原生麦克风槽消失超过 .75s 后，既有真实录音保护调用 mute，把未创建 native 的键盘 owner 准备撤销。原 Host + 原 NativeMicButton.refresh + 实际 .82s 计时软件复现失败，增加严格 transient text_only 目的标记，键盘准备显示 off，不触发麦克风失槽静音；明确禁止用 text_only mint ASR。修后冷键盘 v2 A 回执一次 owner/一次合成模型、零录音，真实开麦启动失槽仍撤销，已开启实际软件 source 失槽仍释放且原 brain 保留，3/3 针对性测试通过。权限、撤销和真实 mute 不降级，不增加重试。
+
+键盘整改扩展：当前源码引擎优先、原实际安装 venv 及 RC1 Node 的 9 组共 164/164 通过，包含显式 mute/revoke、真实软件 source 失槽保护、text-only 无 ASR mint 及旧链。
+
+回执传递红转绿：原实际 Host + NativePipeOwner + ComputerSession + 严格 DeepSeek HTTP 离线替身，385 个合法中文 SSE 文本分片（整答 <16KiB），有序 relay 缓冲后集中交付；原 128 槽队列按分片数溢出，模型 strictVerified 仍为 1 但 Host 无 A 终稿。修复两端统一有界 FirstReplyQueue：只合并相邻、同版本/request/nonce/header/targetSet 的已验证文本 delta，单段最多 4096B；控制帧严格 FIFO、总正文 16KiB 校验和完整 stream/terminal 匹配不变，真实 Stop/撤权不等待队列。绿测同一严格 POST=1、strictVerified=1、Host routeHint/terminalA/publishedA=1/1/1、unknown=0、无损完整合成正文、queueDeltaCoalesced>0、queueFull=0。真实本机历史两次 unknown 的唯一确切根因仍待下一轮新分类指标，不宣称针对某应用的模型拒答。新增固定匿名 Host/owner 队列、wire 拒绝、终稿/发送、authority/deadline 分类，零正文。源码 92/92 加专项 24/24 通过，包括原三步 C scheduler 与 Stop、D 双独立/原 Session 归属等离线夹具。新引擎 wheel 仅四 runtime 模块 first_decision_ipc/session/native_control/direct_timing 及 RECORD 不同，SHA256 f412470e154ccc498e2804165d574d02eb28c12c8e0764f7147b3d2cf21700e8；已实际安装并与源码逐模块字节核对，上一轮 wheel 保留。

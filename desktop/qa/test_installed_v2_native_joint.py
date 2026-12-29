@@ -49,6 +49,7 @@ class FictionalDevice:
         text=data["utterance"]
         targets=json.loads(data["authorized_context"])["targets"]
         if text=="unauthorized professional":return '{"v":2,"route":"D","target":"new","relation":"new","goal":"fictional denied"}\n'
+        if text=="burst":return '{"v":2,"route":"A","disposition":"ready"}\n'+("合成流式答复。"*55)
         if text=="hi":return '{"v":2,"route":"A","disposition":"ready"}\nsynthetic greeting'
         if text=="chat":return '{"v":2,"route":"A","disposition":"ready"}\nsynthetic answer'
         route,rel,action={
@@ -114,6 +115,7 @@ class InstalledV2Joint(launcher_fixture.InstalledLaunch):
     display=1;signature="f"*64;label="synthetic selected X11 display"
     def setUp(self):
         super().setUp();self.dsh_calls=[];self.hold_c_claim=False;self.hold_before_input=False;self.hold_reobserve=False
+        self.burst_relay=False;self.burst_count=0
         async def launch(**kw):
             self.assertTrue(kw["direct_activation_current"]())
             key=kw["provider_env"][KEY_SLOT]
@@ -124,10 +126,18 @@ class InstalledV2Joint(launcher_fixture.InstalledLaunch):
             original=device.ws.send
             device.claim_waiting=threading.Event();device.at_input=threading.Event()
             device.input_release=asyncio.Event();device.held_claim=None
-            device.release_packet=None;device.held_reobserve=None
+            device.release_packet=None;device.held_reobserve=None;batch=[]
             async def native_send(raw):
                 e=json.loads(raw);data=e["data"]
                 if e["type"]==EVENT:
+                    if self.burst_relay and data.get("op")=="provisional" and "delta" in data:
+                        batch.append(dict(type="first_decision",data=data));return
+                    if self.burst_relay and data.get("op")=="receipt" and batch:
+                        self.burst_count=len(batch)
+                        # Authentic ordered native events, buffered by the
+                        # relay/read scheduling, then delivered in one burst.
+                        for event in batch:writer.push(event)
+                        batch.clear()
                     if self.hold_c_claim and data.get("op")=="claimed" and data.get("route")=="C":
                         device.held_claim=data;device.claim_waiting.set();return
                     if self.hold_reobserve and data.get("op")=="reobserve":
@@ -164,7 +174,7 @@ class InstalledV2Joint(launcher_fixture.InstalledLaunch):
         self.enterContext(patch.object(self.factory.access,"observe_d",return_value=None))
         self.enterContext(patch.object(self.factory.access,"stop_d",return_value=None))
 
-    def submit(self,text,status):
+    def submit(self,text,status,timeout=3.):
         proc=self.launches[0];rows=lambda:[m["event"]["request"] for m in proc.writer.sent
                if m["kind"]=="input" and m["event"]["type"]=="first_decision" and m["event"]["request"]["op"]=="reserve"]
         count=len(rows())
@@ -172,7 +182,7 @@ class InstalledV2Joint(launcher_fixture.InstalledLaunch):
         self.eventually(lambda:len(rows())>count)
         req=rows()[-1];rid=req["request_id"]
         self.eventually(lambda:any(r["requestId"]==rid and r["status"]==status
-                                  for r in self.h._native_first_application.view()["records"]))
+                                  for r in self.h._native_first_application.view()["records"]),timeout=timeout)
         self.assertEqual(req["v"],2)
         self.assertEqual(req["direct_grant"]["target_signature"],self.signature)
         return req
@@ -205,6 +215,42 @@ class InstalledV2Joint(launcher_fixture.InstalledLaunch):
         self.assertTrue(self.consent.revoke(self.binding.owner))
         self.assertNotIn("nativeConversation",self.h.snapshot())
         self.assertFalse(proc.device.commands)
+
+    def test_strict_complete_many_token_deltas_survive_buffered_native_relay(self):
+        self.h._measure_native_first=True
+        from tests.test_direct_c_original_scheduler import sse
+        def fragmented(content,complete=True):
+            header,sep,body=content.partition("\n")
+            self.assertTrue(sep)
+            def chunk(delta,reason=None):
+                return "data: "+json.dumps({"choices":[{"index":0,"delta":delta,"finish_reason":reason}]})+"\n\n"
+            return (chunk({"role":"assistant","content":header+"\n"})
+                    +"".join(chunk({"content":ch}) for ch in body)
+                    +(chunk({},"stop")+"data: [DONE]\n\n" if complete else ""))
+        self.enterContext(patch("tests.test_direct_c_original_scheduler.sse",side_effect=fragmented))
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        self.burst_relay=True
+        proc=self.launches[0];dev=proc.device
+        async def heartbeat():
+            # Same original authenticated native stream continues while
+            # the strict SSE response runs; no artificially stale frame.
+            while True:
+                await asyncio.sleep(.2)
+                await dev.frame("blue",dev.at+.20)
+        refresh=asyncio.run_coroutine_threadsafe(heartbeat(),self.factory.loop)
+        try:self.submit("burst","answer",timeout=12.)
+        finally:refresh.cancel()
+        self.assertGreater(self.burst_count,128)
+        self.assertEqual(len(dev.posts),1)
+        row=self.h.snapshot()["nativeConversation"]["records"][-1]
+        self.assertEqual(row["text"],"合成流式答复。"*55)
+        self.assertEqual(row["status"],"answer")
+        self.assertFalse(dev.commands);self.assertEqual(self.dsh_calls,[])
+        counts=dev.s._direct_owner_runtime.metrics.snapshot()["lanes"]["first"]["counts"]
+        self.assertEqual((counts["postAttempt"],counts["strictVerified"]),(1,1))
+        host=self.h._native_first_application.ingress.performance_snapshot()["sources"]["text"]["counts"]
+        self.assertEqual((host["routeHint"],host["unknown"],host["terminalA"],host["publishedA"]),(1,0,1,1))
+        self.assertEqual((host["replyDeltaCoalesced"],host["replyQueueFull"]),(1,0))
 
     def test_consecutive_keyboard_A_when_frame_changes_after_second_reserve(self):
         # The actual original Host, NativePipeOwner, ComputerSession, strict

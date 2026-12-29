@@ -16,7 +16,9 @@ class FirstTurnMetrics:
     EVENTS=frozenset(("admitted","drive","reserved","requestWriteStart","requestWritten","submitted","routeHint",
         "terminalA","terminalC","terminalD","claimedA","claimedC","claimedD","scheduledC",
         "deferredC","publishedA","submittedD","unknownD","deniedD","unavailable","nonterminal",
-        "cancelled","queuedRetired","unknown","rejected"))
+        "cancelled","queuedRetired","unknown","rejected","replyDeltaCoalesced","replyQueueFull",
+        "replyWaitRetired","replyWaitDeadline","replyWaitAuthorityLost","replyStreamMismatch",
+        "replyWireRejected","replyBeforeTerminalRetired"))
     SPANS=(("admitted","drive","queue"),("drive","reserved","reserveIPC"),
         ("requestWriteStart","routeHint","requestToRoute"),("requestWriteStart","terminalA","requestToA"),
         ("requestWriteStart","terminalC","requestToC"),("requestWriteStart","terminalD","requestToD"),

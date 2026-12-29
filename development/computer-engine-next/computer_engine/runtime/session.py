@@ -85,7 +85,7 @@ class ComputerSession(TargetedStopMixin,Session):
 
     def bind_first_ipc(self,lane,*,native_wire=False):
         """Trusted owner bootstrap only; never an IPC/renderer action."""
-        from .first_decision_ipc import FirstOwnerIPC
+        from .first_decision_ipc import FirstOwnerIPC,FirstReplyQueue
         if (self.owner is not True or self._first_ipc is not None or
                 type(lane) is not FirstOwnerIPC or lane.session is not self):
             return False
@@ -95,8 +95,15 @@ class ComputerSession(TargetedStopMixin,Session):
             # output lane, no new socket/renderer listener; overflow retires
             # just the associated first model attempt.
             if self.ws is None:return False
-            queue=asyncio.Queue(maxsize=128)
-            if not lane.bind_output(queue.put_nowait):return False
+            queue=FirstReplyQueue(maxsize=128)
+            def output(message):
+                metrics=getattr(getattr(self,"_direct_owner_runtime",None),"metrics",None)
+                try:
+                    if queue.put_nowait(message) and metrics is not None:metrics.count("native","firstDeltaCoalesced")
+                except asyncio.QueueFull:
+                    if metrics is not None:metrics.count("native","firstReplyQueueFull")
+                    raise
+            if not lane.bind_output(output):return False
             self._first_ipc_sender=asyncio.create_task(self._send_first_ipc(lane,queue))
         self._first_ipc=lane
         # Original authenticated native owner prewarming may already have an
@@ -115,9 +122,14 @@ class ComputerSession(TargetedStopMixin,Session):
                 message=await queue.get()
                 if not self.owner or self.closing or self._first_ipc is not lane:break
                 await self.emit("kouwen.first.v1",**message)
+                if message.get("op")=="receipt":
+                    metrics=getattr(getattr(self,"_direct_owner_runtime",None),"metrics",None)
+                    if metrics is not None:metrics.count("native","firstReplySent")
         except asyncio.CancelledError:
             raise
         except Exception:
+            metrics=getattr(getattr(self,"_direct_owner_runtime",None),"metrics",None)
+            if metrics is not None:metrics.count("native","firstReplySendError")
             if message is not None:lane.output_failed(message)
             lane.retire()
     async def close(self):

@@ -17,7 +17,7 @@ import threading
 import time
 
 from computer_engine.runtime.first_decision_ipc import (
-    EVENT, TEXT_BYTES, MAX_ACTIVE, MAX_TTL_NS, CONTEXT_BYTES, accept_message, cancel_message,
+    EVENT, TEXT_BYTES, MAX_ACTIVE, MAX_TTL_NS, CONTEXT_BYTES, FirstReplyQueue, accept_message, cancel_message,
     digest, request_message, reserve_message, text_hash, valid_reply_wire, direct_grant,
 )
 from computer_engine.runtime.native_control import NativePipeOwner
@@ -141,6 +141,7 @@ class _Turn:
     task:asyncio.Task | None=None
     cancel_sent:bool=False
     request_sent:bool=False
+    terminal_seen:bool=False
     accepted:bool=False
     deferred:bool=False
     stopped_c:bool=False
@@ -444,7 +445,7 @@ class HostFirstIngress:
                 continue
             if t.expiry is not None:t.expiry.cancel();t.expiry=None
             self._active_turn=t
-            t.queue=asyncio.Queue(maxsize=128)
+            t.queue=FirstReplyQueue(maxsize=128)
             if t.queued:
                 try:self._status(t,"waiting")
                 except Exception:pass
@@ -477,7 +478,12 @@ class HostFirstIngress:
         if type(r.get("v")) is int and r["v"]==2:
             from computer_engine.runtime.multi_target_wire import valid_reply_wire as validate
         else:validate=valid_reply_wire
-        if not validate(r):return True
+        if not validate(r):
+            with self.host.lock:
+                active=self._active_turn
+                if active is not None and r.get("request_id")==active.ticket.binding.request_id:
+                    self._mark(active,"replyWireRejected")
+            return True
         if r["op"]=="computer_state":
             with self.host.lock:
                 if self._report_c_state is None:return True
@@ -518,9 +524,12 @@ class HostFirstIngress:
         return True
 
     def _deliver(self,t,r):
-        if t.queue is None:return
-        try:t.queue.put_nowait(r)
-        except asyncio.QueueFull:t.veto.set()
+        if t.queue is None or t.veto.is_set():return
+        try:
+            if t.queue.put_nowait(r):self._mark(t,"replyDeltaCoalesced")
+        except asyncio.QueueFull:
+            self._mark(t,"replyQueueFull")
+            t.veto.set()
 
     async def _send(self,t,message):
         if not self._live(t):raise RuntimeError("retired first request")
@@ -532,6 +541,9 @@ class HostFirstIngress:
             if left<=0:break
             try:return await asyncio.wait_for(t.queue.get(),min(.025,left))
             except asyncio.TimeoutError:pass
+        if not t.terminal_seen:self._mark(t,"replyBeforeTerminalRetired")
+        self._mark(t,"replyWaitRetired" if t.veto.is_set() else
+                   "replyWaitDeadline" if self._now()>=t.ticket.binding.deadline_ns else "replyWaitAuthorityLost")
         raise RuntimeError("first request retired or expired")
 
     def _status(self,t,status,value=None,*,allow_retired=False,after_claim=False):
@@ -664,6 +676,7 @@ class HostFirstIngress:
 
     async def _drive(self,t):
         final=False;kept=None
+        wire_before=getattr(self.pipe,"first_reply_wire_rejected",0)
         self._mark(t,"drive")
         try:
             b,sel=t.ticket.binding,t.ticket.selection
@@ -723,6 +736,7 @@ class HostFirstIngress:
                         self._status(t,"answer_delta",r["delta"])
                     continue
                 if r["op"]!="receipt":raise RuntimeError("unexpected owner receipt")
+                t.terminal_seen=True
                 break
             if r["status"]!="completed":
                 self._mark(t,"nonterminal")
@@ -730,6 +744,7 @@ class HostFirstIngress:
             route=r["route"];rel=r.get("relation")
             self._mark(t,"terminal"+route)
             if hint is not None and hint!=route or provisional and (route!="A" or "".join(provisional)!=r["answer"]):
+                self._mark(t,"replyStreamMismatch")
                 raise RuntimeError("different final stream")
             if t.target_tx is not None:
                 final=await self._complete_multi(t,a,r)
@@ -808,6 +823,7 @@ class HostFirstIngress:
             self._mark(t,"cancelled")
             raise
         except Exception:
+            if getattr(self.pipe,"first_reply_wire_rejected",0)>wire_before:self._mark(t,"replyWireRejected")
             self._mark(t,"unknown" if t.request_sent else "rejected")
             self._status(t,"withdrawn_unknown" if t.veto.is_set() and t.request_sent else
                          "unknown" if t.request_sent else "not_admitted",allow_retired=True)
