@@ -139,7 +139,7 @@ def skin_dialog(Gtk,dialog):
     return dialog
 
 def gtk_common(orb,panel,scope="#setup"):
-    if scope not in ("#setup","#kw-vis-dialog","#kw-native-editor","#kw-vis-menu"):
+    if scope not in ("#setup","#kw-vis-dialog","#kw-native-editor","#kw-vis-menu","#kw-conversation-window"):
         raise ValueError("unknown VIS scope")
     t=interface_theme(orb,panel);g=interface_geometry();r=g["radius"];f=g["font"]
     # Window materials are explicitly opaque and reset image/shadow/text

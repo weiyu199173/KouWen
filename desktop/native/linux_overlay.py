@@ -801,6 +801,26 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     interaction_actions=selected(native_async=True) if callable(selected) else None
     native_user=getattr(core,"native_first_user_actions",None)
     first_actions=native_user() if callable(native_user) else None
+    conversation_reader=None
+    if first_actions is not None:
+        from gi.repository import Pango
+        from .conversation_window import NativeConversationWindow
+        conversation_reader=NativeConversationWindow(Gtk,GLib,Pango,view,
+            lambda:revealed and not failure and window.get_mapped() and not getattr(core,"_closing",False)
+                and local_page(view.get_uri(),server.origin),lambda:quick_preferences)
+        # One real top-level window, never part of the floating XShape.
+        # Local origin change, original renderer loss/unmap or application
+        # shutdown invalidates its private current-session view.
+        window.connect("destroy",lambda *_:conversation_reader.close())
+        window.connect("unmap",lambda *_:conversation_reader.close())
+        view.connect("load-changed",lambda _v,event:conversation_reader.close() if event==Web.LoadEvent.STARTED else None)
+        view.connect("load-failed",lambda *_:(conversation_reader.close(),False)[1])
+        def open_conversation_from_page(_manager,result):
+            try:
+                if result.get_js_value().to_string()=="open":conversation_reader.open()
+            except (ValueError,TypeError,RuntimeError):pass
+        mgr.connect("script-message-received::xukongConversationOpen",open_conversation_from_page)
+        mgr.register_script_message_handler("xukongConversationOpen")
     mic_state=getattr(core,"native_interaction_mic_view",None)
     native_mic=None;mic_overlay=None;mic_area=None
     if interaction_actions is not None and callable(mic_state) and mic_state() is not None:
@@ -1345,6 +1365,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                 native_first_notice("外观设置未能保存；当前偏好保留。");return
             quick_preferences.update(new)
             refresh_material()
+            if conversation_reader is not None:conversation_reader.refresh_theme()
             show_local_view('window.XukongPet?.applyQuickAppearance?.('+json.dumps(quick_preferences,separators=(',',':'))+')')
         def group(parent,label,key,options):
             head=Gtk.MenuItem(label=label);sub=vis_menu()
@@ -1369,7 +1390,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
         # notifications and task permissions. No action ticket is minted.
         if first_actions is not None:
             item=Gtk.MenuItem(label="对话详情")
-            item.connect("activate",lambda *_:show_local_view('window.XukongPet?.openConversation?.()'))
+            item.connect("activate",lambda *_:conversation_reader.open())
             menu.append(item)
         # Only unconfigured standby installs this local native callback.
         # A user menu click closes the read-only pet before reopening setup.
@@ -1401,6 +1422,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
                 item=Gtk.MenuItem(label=title)
                 def use_native_scope(*_args,action=action):
                     if not local_page(view.get_uri(),server.origin):return
+                    if action=="revoke" and conversation_reader is not None:conversation_reader.close()
                     if interaction_actions[action]() is not True and action=="revoke":
                         d=Gtk.MessageDialog(transient_for=window,modal=True,
                             message_type=Gtk.MessageType.WARNING,buttons=Gtk.ButtonsType.CLOSE,
@@ -1497,6 +1519,7 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
     try:Gtk.main()
     finally:
         if briefing_sampler is not None:briefing_sampler.close()
+        if conversation_reader is not None:conversation_reader.close()
         for source in [timer,*([mic_timer] if mic_timer is not None else []),*([layout_probe] if layout_probe else []),*([motion_poll] if motion_poll else []),*signals]:
             if GLib.MainContext.default().find_source_by_id(source):GLib.source_remove(source)
         try:

@@ -2153,3 +2153,33 @@ test('current chat history preserves prior text with real C/D status and trusted
  assert.equal($('native-conversation-list').children.length,0);
  assert.match($('native-conversation-empty').textContent,/暂不可用/);
 });
+
+test('Linux native conversation requests the single external reader, not a floating panel or task command',()=>{
+ const f=fixture({horizon:true}),{$}=f,id=n=>n.toString(16).padStart(32,'0'),opens=[];
+ f.window.webkit={messageHandlers:{xukongConversationOpen:{postMessage:v=>opens.push(v)}}};
+ const a={requestId:id(1),taskId:id(101),revision:1,status:'answer',route:'A',inputText:'问题',text:'答复'};
+ const d={requestId:id(2),taskId:id(102),revision:1,status:'dsh_completed',route:'D',text:''};
+ const scope=id(9);
+ const state={phase:'idle',taskId:null,receiptCurrent:false,nativeFirstControls:{text:true,stop:false},
+   officialWorkbench:{available:true},nativeFirstDecision:{scope,records:[a]},nativeConversation:{scope,records:[a,d]}};
+ f.observe(state);
+ assert.equal(f.api.nativeConversationView().records.length,2);
+ assert.equal(f.api.nativeConversationView().records[0].reply,'答复');
+ assert.equal(f.api.nativeConversationView().records[1].reply,'');
+ const row=$('task-briefs').children[0];
+ row.children[0].onclick({isTrusted:false});assert.equal(opens.length,0);
+ row.children[0].onclick({isTrusted:true});assert.deepEqual(opens,['open']);
+ assert.equal($('panel').hidden,true);assert.equal($('task-briefs').children.length,0);
+ f.api.openConversation();assert.deepEqual(opens,['open','open']); // native owner deduplicates
+ assert.equal(f.commands.length,0);
+ assert.equal(f.api.openConversationWorkbench(id(8),d.requestId),false);
+ assert.equal(f.api.openConversationWorkbench(scope,a.requestId),false);
+ assert.equal(f.api.openConversationWorkbench(scope,d.requestId),true);
+ assert.equal(f.commands.length,1);assert.equal(f.commands[0].detail.kind,'official_workbench_focus');
+ f.observe({...state,officialWorkbench:{available:false}});
+ assert.equal(f.api.openConversationWorkbench(scope,d.requestId),false);
+ f.observe({...state,nativeFirstDecision:{scope:id(10),records:[]},nativeConversation:{scope:id(10),records:[]}});
+ assert.equal(f.api.openConversationWorkbench(scope,d.requestId),false);
+ assert.equal(f.api.nativeConversationView().records.length,0);
+ f.api.forgetObservation();assert.equal(f.api.nativeConversationView(),null);
+});

@@ -692,8 +692,29 @@
     if(!shownHistory()?.records.some(r=>r.key===key))return;
     showMode('tasks');historySelected=key;paintHistoryDetail();
   }
+  function nativeConversationView(){
+    // Read-only projection of the already validated Host snapshot. A
+    // separate native reader never starts a new Host, poll or provider.
+    if(!nativeConversation)return null;
+    return {scope:nativeConversation.scope,records:nativeConversation.records.map(r=>({
+      requestId:r.requestId,route:r.route,status:r.status,question:r.question,reply:r.reply,label:r.label,
+      ...(r.elapsedMs===undefined?{}:{elapsedMs:r.elapsedMs})})),workbenchAvailable:finalWorkbenchAvailable};
+  }
+  function openConversationWorkbench(scope,requestId){
+    if(!nativeConversation||nativeConversation.scope!==scope||!finalWorkbenchAvailable||
+       !nativeConversation.records.some(r=>r.route==='D'&&r.requestId===requestId))return false;
+    openFinalWorkbench();return true;
+  }
   function openConversation(){
     if(!split)return false;
+    // Linux's authenticated local native shell owns the independent
+    // read-only window. Other platforms retain their existing reader
+    // until they supply their own native presentation adapter.
+    const external=window.webkit?.messageHandlers?.xukongConversationOpen;
+    if(external){
+      if(conversationReading&&!$('panel').hidden)panel(false,false);
+      external.postMessage('open');return true;
+    }
     showMode('receipt',false,true);
     conversationUnread=false;paintBoundDetail();paintNativeConversation(true);paintBriefs();
     return true;
@@ -2334,7 +2355,7 @@
     };
   }
   window.XukongPet=Object.freeze({render,notify,noteRequest,prepareOrderNumber,refreshScopeBrief,
-    observeHost:hostObservation, forgetObservation,applyQuickAppearance,briefingDiagnostic,openConversation,
+    observeHost:hostObservation, forgetObservation,applyQuickAppearance,briefingDiagnostic,openConversation,nativeConversationView,openConversationWorkbench,
     open:()=>split?showMode('detail',false):panel(true),
     openTasks:()=>showMode('tasks'),openSettings:()=>showMode('settings'),
     close:()=>panel(false)});
