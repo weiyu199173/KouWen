@@ -754,8 +754,9 @@ class CompanionHost(Host):
         first=self._native_first_application
         projection=None
         if first is not None:
-            projection=first.view()
+            projection,conversation=first.views()
             if projection is not None:state["nativeFirstDecision"]=projection
+            if conversation is not None:state["nativeConversation"]=conversation
         if mic is not None and self._interaction_consent is not None:
             # Visibility only. The actual GTK button revalidates a private
             # current target; no task ID or grant minted by this projection.

@@ -177,6 +177,35 @@ class InstalledV2Joint(launcher_fixture.InstalledLaunch):
         self.assertEqual(req["direct_grant"]["target_signature"],self.signature)
         return req
 
+    def test_current_scoped_conversation_is_not_three_slot_or_durable(self):
+        self.assertTrue(self.consent.enable(self.binding.owner))
+        proc=self.launches[0];app=self.h._native_first_application
+        request_ids=[]
+        for i in range(6):
+            text="chat" if i%2==0 else "hi"
+            request_ids.append(self.submit(text,"answer")["request_id"])
+        state=self.h.snapshot()
+        visible=state["nativeFirstDecision"];conversation=state["nativeConversation"]
+        self.assertEqual(conversation["scope"],visible["scope"])
+        self.assertEqual(len(visible["records"]),3)
+        self.assertEqual([r["requestId"] for r in conversation["records"]],request_ids)
+        self.assertEqual([r["inputText"] for r in conversation["records"]],["chat","hi"]*3)
+        self.assertEqual([r["text"] for r in conversation["records"]],["synthetic answer","synthetic greeting"]*3)
+        self.assertTrue(all(set(r)=={"taskId","requestId","revision","route","inputText","text","status"}
+                            and r["route"]=="A" and r["status"]=="answer" for r in conversation["records"]))
+        with sqlite3.connect(self.h.assistant.path) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM recent").fetchone()[0],0)
+        # A transient read contention hides both projections but does not
+        # erase the prior exact authorized view; no DB busy positive cache.
+        with sqlite3.connect(self.h.assistant.path,timeout=0) as db:
+            db.execute("BEGIN EXCLUSIVE")
+            self.assertEqual(app.views(),(None,None))
+            db.rollback()
+        self.assertEqual(self.h.snapshot()["nativeConversation"],conversation)
+        self.assertTrue(self.consent.revoke(self.binding.owner))
+        self.assertNotIn("nativeConversation",self.h.snapshot())
+        self.assertFalse(proc.device.commands)
+
     def test_consecutive_keyboard_A_when_frame_changes_after_second_reserve(self):
         # The actual original Host, NativePipeOwner, ComputerSession, strict
         # provider SSE and terminal claim; only screen and HTTP are fixtures.
@@ -295,6 +324,29 @@ class InstalledV2Joint(launcher_fixture.InstalledLaunch):
         self.assertEqual(seed._proof.ack_clock.mono_ns,d.stamps[clicks[-1]["cmd_id"]])
         self.assertGreaterEqual(seed._proof.identity.captured_ns,seed._proof.ack_clock.mono_ns)
         self.assertIn(original_d,delegation.native_owned_tasks(self.h.assistant,self.h.dsh_project))
+        # Existing original C/D owners remain authoritative; conversation is
+        # a display-only copy of attributed statuses, not a second task list.
+        conversation=self.h.snapshot()["nativeConversation"]["records"]
+        self.assertEqual([r["route"] for r in conversation],["A","D","C","C"])
+        self.assertEqual([r["status"] for r in conversation],["answer","dsh_submitted","computer_verified","computer_verified"])
+        self.assertEqual(conversation[0]["inputText"],"chat")
+        self.assertTrue(all("inputText" not in r for r in conversation[1:]))
+        self.assertTrue(all(r["text"]=="" and "officialUrl" not in r for r in conversation[1:]))
+        self.assertNotIn("elapsedMs",conversation[1])
+        self.assertTrue(all(type(r["elapsedMs"]) is int and r["elapsedMs"]>=0 for r in conversation[2:]))
+        notifications=self.h.snapshot()["nativeFirstDecision"]["records"]
+        self.assertTrue(all("inputText" not in r and r["text"]=="" for r in notifications if r["route"]!="A"))
+        # The exact lifecycle source can carry a task result for the old
+        # professional UI. Neither new conversation nor notification sends
+        # that professional body back into this display.
+        d_row=conversation[1]
+        with patch.object(app.dsh,"lifecycle_views",return_value=(
+                dict(d_row,status="dsh_completed",text="synthetic professional result body"),)):
+            state=self.h.snapshot()
+            for lane in ("nativeConversation","nativeFirstDecision"):
+                row=next(r for r in state[lane]["records"] if r["requestId"]==d_row["requestId"])
+                self.assertEqual((row["status"],row["text"]),("dsh_completed",""))
+                self.assertNotIn("inputText",row)
         self.assertIsNone(proc.error);self.assertIsNone(self.h._dsh_task)
         self.assertTrue(self.consent.revoke(self.binding.owner))
         self.eventually(lambda:proc.stopped)

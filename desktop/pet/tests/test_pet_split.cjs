@@ -2033,30 +2033,33 @@ test('final VIS quick cosmetics are independent, follow official size/rate until
   assert.equal(f.commands.length,0);
 });
 
-test('Horizon ordinary bubble opens exact complete literal receipt without workbench, grant or command',()=>{
- const f=fixture({horizon:true}),{$}=f;
- const id=n=>n.toString(16).padStart(32,'0');
- const rec=(n,status,text)=>({taskId:id(n+10),requestId:id(n),revision:1,status,text,inputText:'问题 '+n,...(status==='answer'?{route:'A'}:{})});
- const show=(rs,scope=id(1))=>f.observe({phase:'idle',taskId:null,receiptCurrent:false,
-   officialWorkbench:{available:true},nativeFirstDecision:{scope,records:rs}});
+test('latest ordinary bubble opens unified literal chat without workbench or grant',()=>{
+ const f=fixture({horizon:true}),{$}=f,id=n=>n.toString(16).padStart(32,'0');
+ const rec=(n,text)=>({taskId:id(n+10),requestId:id(n),revision:1,status:'answer',text,inputText:'问题 '+n,route:'A'});
+ const show=(records,scope=id(1))=>f.observe({phase:'idle',taskId:null,receiptCurrent:false,
+   officialWorkbench:{available:true},nativeFirstDecision:{scope,records:records.slice(-3)},nativeConversation:{scope,records}});
  const full='第一段完整正文。'.repeat(45)+'\n第二段 <b>字面标记</b>。';
- show([rec(2,'answer',full),rec(3,'not_admitted','')]);
- let cards=$('task-briefs').children;assert.equal(cards.length,2);
- for(const card of cards){assert.equal(card.dataset.contentOnly,'true');assert.equal(card.children[0].children[0].textContent,'')}
- const main=cards[0].children[0];assert.ok(main.children[1].textContent.length<full.length);
+ show([rec(1,full),rec(2,'第二次完整回答')]);
+ const cards=$('task-briefs').children;assert.equal(cards.length,1);
+ const card=cards[0];assert.equal(card.dataset.ordinaryA,'true');assert.equal(card.dataset.fixed,'false');
+ const main=card.children[0];assert.equal(main.children[1].textContent,'第二次完整回答');
  main.onclick({isTrusted:false});assert.equal($('panel').hidden,true);
  main.onclick({isTrusted:true});assert.equal($('panel').hidden,false);
- assert.equal($('panel').dataset.petView,'receipt');assert.equal($('task-bound-summary').textContent,full);
- assert.equal($('task-bound-summary').hidden,false);assert.equal(f.commands.length,0);
- assert.equal($('receipt-input').textContent,'问题 2');assert.equal($('receipt-title').textContent,'对话详情');
- assert.equal($('task-briefs').children.length,1);
- // A different question arriving in this scope never replaces what was opened.
- show([rec(3,'answer','并发正文')]);assert.equal($('task-bound-summary').textContent,full);
- // Even colliding IDs under a new scope cannot be substituted or reveal old text.
- show([rec(2,'answer','不相关正文')],id(9));assert.equal($('task-bound-summary').textContent,'这条回复已不可用。');assert.equal($('receipt-input').textContent,'');assert.equal($('receipt-question').hidden,true);
- f.click('close-panel');assert.equal($('panel').hidden,true);assert.equal($('task-bound-summary').textContent,'');
- cards=$('task-briefs').children;cards[0].children[1].onclick({isTrusted:true});
- assert.equal($('panel').hidden,true);assert.equal(f.commands.length,0);
+ assert.equal($('panel').dataset.petView,'receipt');assert.equal($('native-conversation').hidden,false);
+ const rows=$('native-conversation-list').children;
+ assert.equal(rows.length,2);assert.equal(rows[0].children[0].textContent,'问题 1');assert.equal(rows[0].children[1].textContent,full);
+ assert.equal(rows[0].children[1].children.length,0);assert.equal(rows[1].children[1].textContent,'第二次完整回答');
+ assert.equal($('task-bound-summary').hidden,true);assert.equal(f.commands.length,0);
+ assert.equal($('task-briefs').children.length,0);
+ show([rec(1,full),rec(2,'第二次完整回答'),rec(3,'新一轮')]);
+ assert.equal($('native-conversation-list').children.length,3);
+ assert.equal($('native-conversation-list').children[0],rows[0]);
+ show([rec(8,'另一个会话')],id(9));
+ assert.equal($('native-conversation-list').children.length,1);
+ assert.equal($('native-conversation-list').children[0].children[1].textContent,'另一个会话');
+ f.click('close-panel');assert.equal($('panel').hidden,true);assert.equal($('native-conversation').hidden,true);
+ assert.equal(f.api.openConversation(),true);assert.equal($('native-conversation-list').children.length,1);
+ assert.equal(f.commands.length,0);
 });
 
 test('actual direct reply Host projection finishes only its matching foreground A, never masks another task',async()=>{
@@ -2079,21 +2082,21 @@ test('actual direct reply Host projection finishes only its matching foreground 
 });
 
 
-test('Horizon nine sequential native answers keep latest bubble accessible without manual cleanup',()=>{
- const f=fixture({horizon:true}),{$}=f;
- const id=n=>n.toString(16).padStart(32,'0');
+test('Horizon nine sequential native answers show only latest and auto-expire without manual cleanup',()=>{
+ const f=fixture({horizon:true}),{$}=f,id=n=>n.toString(16).padStart(32,'0');
  const rec=n=>({taskId:id(100+n),requestId:id(n),revision:1,status:'answer',text:'答复 '+n,inputText:'问题 '+n,route:'A'});
+ const all=[],scope=id(1000),show=()=>f.observe({phase:'idle',taskId:null,receiptCurrent:false,nativeFirstDecision:{scope,records:all.slice(-3)},nativeConversation:{scope,records:all}});
  for(let n=1;n<=9;n++){
-  const records=Array.from({length:Math.min(n,3)},(_,i)=>rec(Math.max(1,n-2)+i));
-  f.observe({phase:'idle',taskId:null,receiptCurrent:false,nativeFirstDecision:{scope:id(1000),records}});
-  const nodes=$('task-briefs').children;
-  assert.equal(nodes.length,Math.min(n,3),'round '+n);
-  assert.ok(nodes.some(x=>x.children[0].children[1].textContent==='答复 '+n),'latest '+n);
+  all.push(rec(n));show();
+  const nodes=$('task-briefs').children;assert.equal(nodes.length,1,'round '+n);
+  assert.equal(nodes[0].children[0].children[1].textContent,'答复 '+n);
  }
- const card=$('task-briefs').children.find(x=>x.children[0].children[1].textContent==='答复 9');
- card.children[0].onclick({isTrusted:true});
- assert.equal($('receipt-input').textContent,'问题 9');assert.equal($('task-bound-summary').textContent,'答复 9');
- assert.equal($('task-briefs').children.length,2);assert.equal(f.commands.length,0);
+ f.step(8100);assert.equal($('task-briefs').children.length,0);
+ show();assert.equal($('task-briefs').children.length,0);
+ f.api.openConversation();
+ assert.equal($('native-conversation-list').children.length,9);
+ assert.equal($('native-conversation-list').children[8].children[1].textContent,'答复 9');
+ assert.equal(f.commands.length,0);
 });
 
 test('native mic focus and hover never freeze new ordinary A answers, including provisional updates',()=>{
@@ -2120,22 +2123,33 @@ test('native mic focus and hover never freeze new ordinary A answers, including 
  assert.equal(f.commands.length,0);
 });
 
-test('new reply indicator preserves the open reader until user explicitly selects latest',()=>{
+test('current chat history preserves prior text with real C/D status and trusted workbench focus',()=>{
  const f=fixture({horizon:true}),{$}=f,id=n=>n.toString(16).padStart(32,'0');
- const rec=n=>({requestId:id(n),taskId:id(n+100),revision:1,status:'answer',route:'A',
-   inputText:'问题 '+n,text:'响应 '+n});
- const show=(records,scope=id(999))=>f.observe({phase:'idle',taskId:null,receiptCurrent:false,nativeFirstControls:{text:true,stop:false},nativeFirstDecision:{scope,records}});
- show([rec(1)]);
- $('task-briefs').children[0].children[0].onclick({isTrusted:true});
- assert.equal($('task-bound-summary').textContent,'响应 1');
- for(let n=2;n<=5;n++){
-   show(Array.from({length:Math.min(3,n)},(_,i)=>rec(Math.max(1,n-2)+i)));
-   assert.equal($('task-bound-summary').textContent,'响应 1');
-   assert.equal($('receipt-latest').hidden,false);
- }
- $('receipt-latest').onclick({isTrusted:false});assert.equal($('task-bound-summary').textContent,'响应 1');
- $('receipt-latest').onclick({isTrusted:true});assert.equal($('task-bound-summary').textContent,'响应 5');
- assert.equal($('receipt-input').textContent,'问题 5');assert.equal($('receipt-latest').hidden,true);
- show([rec(6)],id(1000));assert.equal($('receipt-latest').hidden,true);assert.equal($('task-bound-summary').textContent,'这条回复已不可用。');
- assert.equal(f.commands.length,0);
+ const rec=n=>({requestId:id(n),taskId:id(n+100),revision:1,status:'answer',route:'A',inputText:'问题 '+n,text:'响应 '+n});
+ const scope=id(999),history=[];
+ const show=(records=history,scopeId=scope)=>f.observe({phase:'idle',taskId:null,receiptCurrent:false,nativeFirstControls:{text:true,stop:false},
+   officialWorkbench:{available:true},nativeFirstDecision:{scope:scopeId,records:records.filter(r=>r.route==='A').slice(-3)},
+   nativeConversation:{scope:scopeId,records}});
+ history.push(rec(1));show();f.api.openConversation();
+ $('panel-scroll').clientHeight=120;$('panel-scroll').scrollHeight=500;$('panel-scroll').scrollTop=0;
+ for(let n=2;n<=5;n++){history.push(rec(n));show();assert.equal($('native-conversation-list').children[0].children[1].textContent,'响应 1');}
+ assert.equal($('native-conversation-list').children.length,5);
+ assert.equal($('receipt-latest').hidden,false);
+ $('receipt-latest').onclick({isTrusted:false});assert.equal($('panel-scroll').scrollTop,0);
+ $('receipt-latest').onclick({isTrusted:true});assert.equal($('panel-scroll').scrollTop,500);assert.equal($('receipt-latest').hidden,true);
+ const c={requestId:id(21),taskId:id(121),revision:1,status:'computer_verified',route:'C',text:'',elapsedMs:1280};
+ const noMeasure={...c,requestId:id(22),taskId:id(122),status:'computer_unknown'};delete noMeasure.elapsedMs;
+ const d={requestId:id(23),taskId:id(123),revision:1,status:'dsh_completed',route:'D',text:''};
+ history.push(c,noMeasure,d);show();
+ const rows=$('native-conversation-list').children;
+ assert.match(rows[5].children[0].textContent,/用时 1.3 秒/);assert.doesNotMatch(rows[6].children[0].textContent,/用时/);
+ assert.equal(rows[7].children[1].textContent,'在 DSH 中查看');
+ rows[7].children[1].onclick({isTrusted:false});assert.equal(f.commands.length,0);
+ rows[7].children[1].onclick({isTrusted:true});assert.equal(f.commands.length,1);
+ assert.equal(f.commands[0].detail.kind,'official_workbench_focus');
+ const stale=rows[7].children[1];show([rec(9)],id(1000));stale.onclick({isTrusted:true});
+ assert.equal(f.commands.length,1);assert.equal($('native-conversation-list').children.length,1);
+ f.observe({phase:'idle',nativeFirstDecision:{scope:id(1000),records:[rec(9)]}});
+ assert.equal($('native-conversation-list').children.length,0);
+ assert.match($('native-conversation-empty').textContent,/暂不可用/);
 });

@@ -1365,6 +1365,12 @@ def _run(server,Gdk,GLib,Gtk,Web,disp,screen):
             item.connect('activate',lambda *_:show_local_view('window.XukongPet?.openSettings?.()'))
             settings.append(item)
         look.set_submenu(settings);menu.append(look)
+        # One read-only conversation surface, independent of transient
+        # notifications and task permissions. No action ticket is minted.
+        if first_actions is not None:
+            item=Gtk.MenuItem(label="对话详情")
+            item.connect("activate",lambda *_:show_local_view('window.XukongPet?.openConversation?.()'))
+            menu.append(item)
         # Only unconfigured standby installs this local native callback.
         # A user menu click closes the read-only pet before reopening setup.
         startup_settings=getattr(server,"_native_startup_settings",None)

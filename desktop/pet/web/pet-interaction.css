@@ -480,7 +480,7 @@ body[data-renderer=horizon][data-kw-panel-theme][data-kw-orb-palette] #panel[dat
 body[data-renderer=horizon] #panel[data-pet-view=receipt] #panel-scroll {
  padding:0 16px 14px;scrollbar-width:thin;
 }
-#panel[data-pet-view=receipt] #panel-scroll > :not(header):not(#receipt-question):not(#receipt-output-label):not(#task-bound-summary),
+#panel[data-pet-view=receipt] #panel-scroll > :not(header):not(#receipt-question):not(#receipt-output-label):not(#task-bound-summary):not(#native-conversation),
 #panel[data-pet-view=receipt] header :is(.eyebrow,#pet-name),
 #panel[data-pet-view=receipt] :is(#appearance-open,#panel-controls){display:none!important}
 #panel[data-detail-owner=stale][data-pet-view=receipt] #panel-scroll > :is(#receipt-question,#receipt-output-label):not([hidden]){display:block!important}
@@ -525,3 +525,22 @@ body[data-renderer=horizon] #panel[data-pet-view=receipt] #receipt-latest:not([h
  color:var(--kw-readable-ink);background:none;
 }
 #task-briefs button.pet-brief-main[title]{cursor:pointer}
+
+
+/* Unified current-session conversation: same existing reader and VIS
+   material; the latest ordinary notification is not a fixed task card. */
+#native-conversation[hidden]{display:none!important}
+#native-conversation .conversation-note,#native-conversation .conversation-empty{
+ font:400 11px/1.5 var(--kw-vis-body-font,system-ui);color:var(--kw-readable-muted);margin:0 0 10px;
+}
+#native-conversation-list{display:grid;gap:16px}
+.conversation-turn{display:flex;flex-direction:column;gap:8px;min-width:0}
+.conversation-message{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;
+ font:400 13px/1.65 var(--kw-vis-body-font,system-ui);margin:0;color:var(--kw-readable-ink)}
+.conversation-user{align-self:flex-end;background:var(--kw-readable-selected);border-radius:var(--kw-vis-card,16px);
+ padding:8px 11px;max-width:90%}
+.conversation-assistant{align-self:flex-start;padding:0 2px}
+.conversation-status{align-self:flex-start;color:var(--kw-readable-muted);font-size:12px}
+#panel .conversation-dsh{align-self:flex-start;min-height:28px;padding:4px 9px;font-size:11px;border-radius:var(--kw-vis-control,12px)}
+#task-briefs .pet-brief[data-ordinary-a=true] .pet-brief-x{display:none!important}
+#task-briefs .pet-brief[data-ordinary-a=true] .pet-brief-main{padding-right:12px!important}

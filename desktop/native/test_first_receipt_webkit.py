@@ -48,10 +48,12 @@ class FirstReceiptWebKit(unittest.TestCase):
           const $=id=>document.getElementById(id),s='合成的两段本地文本。'.repeat(80)+'\\n尾句 <b>不是标记</b>。';
           const state={phase:'idle',taskId:null,receiptCurrent:false,nativeFirstDecision:{
             scope:'9'.repeat(32),records:[{taskId:'a'.repeat(32),requestId:'b'.repeat(32),revision:1,status:'answer',route:'A',text:s,inputText:'合成问题 <b>文字</b>'}]}};
+          state.nativeConversation=state.nativeFirstDecision;
           __kwNativeAnchor(1,'right','bottom',8,8,340,innerWidth-100,innerHeight-105);
           XukongPet.render(state);XukongPet.observeHost(state);
           const row=document.querySelector('.pet-brief'),btn=row.querySelector('.pet-brief-main'),
-            compact=row.dataset.contentOnly==='true'&&row.querySelector('strong').innerText==='';
+            compact=row.dataset.contentOnly==='true'&&row.dataset.fixed==='false'&&
+              row.querySelector('strong').innerText===''&&getComputedStyle(row.querySelector('.pet-brief-x')).display==='none';
           const rect=n=>{let b=n.getBoundingClientRect();return [b.left+b.width/2,b.top+b.height/2]};
           __kwNativeReport();const cardLayout=window.fixtureLayout,cardPoint=rect(btn);
           const cardPos=row.getBoundingClientRect();
@@ -70,9 +72,10 @@ class FirstReceiptWebKit(unittest.TestCase):
           }
           __kwNativeAnchor(8,'right','bottom',8,8,340,innerWidth-100,innerHeight-105);__kwNativeReport();
           btn.onclick({isTrusted:true});
-          const body=$('task-bound-summary'),scroll=$('panel-scroll'),panel=$('panel');
+          const dialogList=$('native-conversation-list'),body=dialogList.querySelector('.conversation-assistant'),
+            scroll=$('panel-scroll'),panel=$('panel');
           let r={compact,previewGone:!row.isConnected,
-             question:$('receipt-input').textContent==='合成问题 <b>文字</b>'&&!$('receipt-question').hidden,
+             question:dialogList.querySelector('.conversation-user').textContent==='合成问题 <b>文字</b>'&&!$('native-conversation').hidden,
              heading:$('receipt-title').textContent==='对话详情'&&!$('receipt-title').hidden,
              closeCompact:$('close-panel').offsetWidth<=30&&$('close-panel').offsetHeight<=30,
              previewVisible:cardPos.width>0&&cardPos.height>0,
@@ -95,16 +98,15 @@ class FirstReceiptWebKit(unittest.TestCase):
           __kwNativeAnchor(16,'right','bottom',8,8,340,innerWidth-100,innerHeight-105);__kwNativeReport();
           const id=n=>n.toString(16).padStart(32,'0');
           r.nineAnswers=true;
+          const history=[];
           for(let n=1;n<=9;n++){
-            const records=Array.from({length:Math.min(n,3)},(_,i)=>{
-              const j=Math.max(1,n-2)+i;
-              return {taskId:id(j+100),requestId:id(j),revision:1,status:'answer',route:'A',text:'合成答复 '+j,inputText:'问题 '+j};
-            });
-            const next={...state,nativeFirstDecision:{scope:id(999),records}};
+            history.push({taskId:id(n+100),requestId:id(n),revision:1,status:'answer',route:'A',text:'合成答复 '+n,inputText:'问题 '+n});
+            const next={...state,nativeFirstDecision:{scope:id(999),records:history.slice(-3)},
+              nativeConversation:{scope:id(999),records:[...history]}};
             XukongPet.render(next);XukongPet.observeHost(next);__kwNativeReport();
             const rows=[...document.querySelectorAll('.pet-brief')],ball=$('summon').getBoundingClientRect();
             const newest=rows.find(row=>row.querySelector('.pet-brief-summary').textContent==='合成答复 '+n);
-            r.nineAnswers=r.nineAnswers&&rows.length===Math.min(n,3)&&!!newest&&
+            r.nineAnswers=r.nineAnswers&&rows.length===1&&!!newest&&
               clean(newest?newest.getBoundingClientRect():ball,ball)&&
               hitsFixtureLatest(newest);
           }
@@ -125,7 +127,7 @@ class FirstReceiptWebKit(unittest.TestCase):
             return {requestId:id(n+300),taskId:id(n+600),revision:1,inputText:'合成语音问题 '+n,
               status,text,...(status==='waiting'?{}:{route:'A'})};
           };
-          let latestText='',latestCard=null;
+          let latestText='',latestCard=null,lastSnapshot=null;
           const projectVoice=(n,status)=>{
             const row=voiceRecord(n,status),records=[...voiceRows.slice(-2),row];
             const snapshot={phase:latestText?'done':'idle',detail:latestText,taskId:null,receiptCurrent:false,
@@ -137,6 +139,7 @@ class FirstReceiptWebKit(unittest.TestCase):
               latestText=row.text;snapshot.phase='done';snapshot.detail=latestText;snapshot.replySource='local_chat';
               voiceRows.push(row);
             }
+            snapshot.nativeConversation={scope:id(1234),records:[...voiceRows]};lastSnapshot=snapshot;
             XukongPet.render(snapshot);XukongPet.observeHost(snapshot);__kwNativeReport();
             if(status!=='answer')return null;
             XukongPet.briefingDiagnostic();
@@ -161,7 +164,7 @@ class FirstReceiptWebKit(unittest.TestCase):
             }
             const q=latestCard?.getBoundingClientRect(),ball=$('summon').getBoundingClientRect(),
               layout=JSON.parse(window.fixtureLayout);
-            r.voiceChurn=r.voiceChurn&&!!q&&clean(q,ball)&&
+            r.voiceChurn=r.voiceChurn&&document.querySelectorAll('#task-briefs .pet-brief[data-ordinary-a=true]').length===1&&!!q&&clean(q,ball)&&
               hitsFixtureLatest(latestCard)&&getComputedStyle(latestCard).visibility!=='hidden'&&
               getComputedStyle(latestCard).display!=='none';
             const mic=layout.areas[layout.nativeMic];
@@ -175,13 +178,27 @@ class FirstReceiptWebKit(unittest.TestCase):
               [k,XukongPet.briefingDiagnostic()[k]-beforeDiagnostics[k]]));
           if(latestCard){
             latestCard.querySelector('.pet-brief-main').onclick({isTrusted:true});
-            const oldText=$('task-bound-summary').textContent;
+            const rows=$('native-conversation-list'),first=rows.firstElementChild;
+            scroll.scrollTop=0;
             projectVoice(10,'waiting');projectVoice(10,'provisional');projectVoice(10,'answer');
-            r.readerNewNotice=!$('receipt-latest').hidden&&$('task-bound-summary').textContent===oldText;
+            r.readerNewNotice=!$('receipt-latest').hidden&&rows.firstElementChild===first&&rows.children.length===10;
             $('receipt-latest').onclick({isTrusted:true});
-            r.readerUpdated=$('task-bound-summary').textContent===latestText;
+            r.readerUpdated=rows.lastElementChild.querySelector('.conversation-assistant').textContent===latestText&&scroll.scrollTop>0;
             $('close-panel').onclick();__kwNativeReport();
           }else r.readerNewNotice=r.readerUpdated=false;
+          // Actual WebKit DOM and the production expiry clock, advanced
+          // explicitly in the test rather than making device activity.
+          const monotonic=performance.now.bind(performance);
+          Object.defineProperty(performance,'now',{configurable:true,value:()=>monotonic()+8200});
+          XukongPet.render(lastSnapshot);XukongPet.observeHost(lastSnapshot);__kwNativeReport();
+          r.autoExpiry=document.querySelectorAll('#task-briefs .pet-brief[data-ordinary-a=true]').length===0;
+          XukongPet.openConversation();__kwNativeReport();
+          r.reopenHistory=$('native-conversation-list').children.length===10;
+          const empty={...lastSnapshot,nativeFirstDecision:{scope:id(2345),records:[]},
+              nativeConversation:{scope:id(2345),records:[]}};
+          XukongPet.render(empty);XukongPet.observeHost(empty);__kwNativeReport();
+          r.scopeCleared=$('native-conversation-list').children.length===0;
+
           return JSON.stringify(r);
         })()"""
         result, errors = [], []
@@ -224,7 +241,7 @@ class FirstReceiptWebKit(unittest.TestCase):
             self.assertTrue(parsed[1], "native mic slot remains separate during active voice")
         self.assertEqual(result[0].pop("voiceDiagnostics"),dict(hostA=9,projectedA=9,admittedA=9,paintedA=9))
         self.assertTrue(result[0].pop("voiceFocus"), "synthetic WebKit focus exercises the formerly sticky gate")
-        for key in ("voiceChurn","nativeVoiceSlot","readerNewNotice","readerUpdated"):
+        for key in ("voiceChurn","nativeVoiceSlot","readerNewNotice","readerUpdated","autoExpiry","reopenHistory","scopeCleared"):
             self.assertTrue(result[0].pop(key),key)
         self.assertEqual(result, [dict(compact=True,previewGone=True,question=True,heading=True,closeCompact=True,previewVisible=True,owner='receipt',match=True,
            onlyLiteral=True,bodyVisible=True,scrollable=True,closeVisible=True,unrelated='none',

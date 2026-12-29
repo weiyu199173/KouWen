@@ -108,13 +108,18 @@ class StandaloneIntegration(unittest.TestCase):
                                 side_effect=AssertionError("no paired ASR lookup")))
         self.enterContext(patch("desktop.assistant.direct_listening_asr.HTTPSConnection",
                                 side_effect=AssertionError("no live ASR in fixture")))
-        self.capture=self.enterContext(patch("desktop.voice.mic.Capture.start",
-                                             side_effect=AssertionError("physical capture forbidden")))
-        # Original source construction/type/lease and consent are used; only
-        # hardware-arming is replaced. Stop/mute really retire the never-open
-        # source through ContinuousSpeechSource.stop and its release witness.
-        self.start=self.enterContext(patch("desktop.voice.continuous.ContinuousSpeechSource.start",
-                                           autospec=True,return_value=object()))
+        if self._testMethodName=="test_twelve_alternating_keyboard_and_sealed_voice_share_one_conversation":
+            # Keep actual Capture.start bound throughout native owner setup;
+            # this case substitutes only the PortAudio device and PCM frames.
+            pass  # Driver is installed after the other fixture patches.
+        else:
+            self.capture=self.enterContext(patch("desktop.voice.mic.Capture.start",
+                                                 side_effect=AssertionError("physical capture forbidden")))
+            # Original source construction/type/lease and consent are used;
+            # hardware-arming alone is replaced. Stop/mute still retire the
+            # never-open source via its actual release witness.
+            self.start=self.enterContext(patch("desktop.voice.continuous.ContinuousSpeechSource.start",
+                                               autospec=True,return_value=object()))
         self.processes=[];self.reviews=[];self.launch_faults=[];self.launch_generations=[]
         self.h._native_startup_metrics=NativeStartupMetrics()
         async def launch(**kw):
@@ -335,6 +340,64 @@ class StandaloneIntegration(unittest.TestCase):
                         {"kind":"official_workbench_focus"}):
             self.assertFalse(self.h.command(payload),payload["kind"])
         self.assertFalse(self.h.native_first_text(object(),"wrong owner",7))
+
+    def test_twelve_alternating_keyboard_and_sealed_voice_share_one_conversation(self):
+        # Actual original continuous-source/VAD/ASR admission/Host/owner
+        # integration with the existing fake PortAudio device and local
+        # ASR transport result substitute. No mic/network/model is real.
+        from desktop.voice.test_continuous import Driver,wait
+        driver=Driver(self,ordered=True)
+        voices=[]
+        def asr_result(access,attempt,pcm,key,deadline,current):
+            self.assertTrue(current())
+            self.assertGreater(len(pcm),0)
+            self.assertEqual(len(pcm)%960,0)
+            text="语音 "+str(len(voices)+1)
+            voices.append(text)
+            return text
+        self.enterContext(patch.object(DirectListeningAsrAccess,"_exchange",autospec=True,side_effect=asr_result))
+        self.native_send("键盘 1")
+        self.eventually(lambda:self.answered("键盘 1"))
+        app=self.h._native_first_application
+        scope=self.h.snapshot()["nativeConversation"]["scope"]
+        self.assertTrue(self.consent.enable(self.owner))
+        source=self.h._listening_fixture._source
+        self.assertTrue(wait(lambda:source._scope is not None))
+        for _ in range(34):driver.push(driver.frame(0))
+        self.assertTrue(wait(lambda:source.diagnostic_view()["quietGatePasses"]==1))
+        expected=["键盘 1"]
+        for i in range(1,7):
+            driver.utterance(3500+i*200,voiced=10,quiet=33)
+            text="语音 "+str(i)
+            self.eventually(lambda:self.answered(text))
+            expected.append(text)
+            if i<6:
+                text="键盘 "+str(i+1)
+                self.native_send(text)
+                self.eventually(lambda:self.answered(text))
+                expected.append(text)
+        state=self.h.snapshot()
+        rows=state["nativeConversation"]["records"]
+        self.assertEqual(state["nativeConversation"]["scope"],scope)
+        self.assertEqual([r["inputText"] for r in rows],expected)
+        self.assertEqual([r["text"] for r in rows],["合成答复："+x for x in expected])
+        self.assertEqual(len({r["requestId"] for r in rows}),12)
+        self.assertEqual(len(state["nativeFirstDecision"]["records"]),3)
+        self.assertEqual(voices,expected[1::2])
+        self.assertEqual([r["text"] for r in self.processes[0].writer.model_requests],expected)
+        self.assertIs(self.h._native_first_application,app)
+        self.assertEqual(len(self.processes),1)
+        self.assertEqual(len(self.reviews),1)
+        self.assertTrue(self.consent.mute(self.owner))
+        self.assertTrue(source.join(2))
+        self.assertEqual(len(self.h.snapshot()["nativeConversation"]["records"]),12)
+        self.native_send("静音后键盘")
+        self.eventually(lambda:self.answered("静音后键盘"))
+        muted=self.h.snapshot()["nativeConversation"]
+        self.assertEqual(muted["scope"],scope)
+        self.assertEqual([r["inputText"] for r in muted["records"]],expected+["静音后键盘"])
+        self.assertTrue(self.consent.revoke(self.owner))
+        self.assertNotIn("nativeConversation",self.h.snapshot())
 
     def test_one_scope_keyboard_voice_mute_and_revoke(self):
         selected=direct_voice_scope("selected-display","c"*64,"Synthetic selected display")

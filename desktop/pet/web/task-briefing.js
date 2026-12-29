@@ -658,8 +658,9 @@
       const summary=body&&r.status!=='dsh_completed'?boundedReplyPreview(body,false)||label:label;
       // The local display id is the immutable input request, not a task
       // control ID. No action/permission or DSH Session reference is exposed.
-      out.push({...make('first-input',r.requestId,null,'first-'+r.status,title,[summary,fixed]),
-        firstInput:true,firstQuestion:r.inputText||'',firstDetail:r.status==='dsh_completed'&&body?label+'\n'+body:body||label,
+      out.push({...make('first-input',r.requestId,null,'first-'+r.status,title,[summary,fixed&&r.status!=='answer']),
+        firstInput:true,firstRoute:r.route||null,ordinaryReadable:r.status==='answer',
+        firstQuestion:r.inputText||'',firstDetail:r.status==='dsh_completed'&&body?label+'\n'+body:body||label,
         boundTaskId:r.taskId,boundRevision:r.revision,
         // Internal display latch only. The original Host's actual
         // admitted/receipt record may bind a v2 request-shaped preview
@@ -669,6 +670,33 @@
         firstTerminal:fixed});
     }
     return {scope:v.scope,facts:out};
+  }
+  // Read-only bounded current-session conversation from the exact Host.
+  // Never reconstruct history from disappearing desktop notification cards.
+  function conversationFact(s){
+    const v=s?.nativeConversation;
+    if(!v||typeof v!=='object'||Object.keys(v).length!==2||!isId(v.scope,ID32)||
+       !Array.isArray(v.records)||v.records.length>100||
+       (s.nativeFirstDecision?.scope!==undefined&&s.nativeFirstDecision.scope!==v.scope))return null;
+    const records=[],seen=new Set();
+    for(const r of v.records){
+      if(!r||typeof r!=='object'||!isId(r.requestId,ID32)||seen.has(r.requestId)||
+         typeof r.taskId!=='string'||!r.taskId||r.taskId.length>512||/[\s\u0000-\u001f]/u.test(r.taskId)||
+         !isRevision(r.revision)||!['A','C','D'].includes(r.route)||!Object.hasOwn(firstLabels,r.status)||
+         typeof r.text!=='string'||r.text.length>16384||
+         (Object.hasOwn(r,'inputText')&&(typeof r.inputText!=='string'||r.inputText.length>16384))||
+         Object.keys(r).some(k=>!['taskId','requestId','revision','route','status','text','inputText','elapsedMs'].includes(k)))return null;
+      if(r.route==='A'?(r.status!=='answer'||!r.text.trim()||!r.inputText?.trim()||Object.hasOwn(r,'elapsedMs')):
+         (r.text!==''||Boolean(r.inputText)||r.route==='C'&&!r.status.startsWith('computer_')||r.route==='D'&&!r.status.startsWith('dsh_')))return null;
+      const timed=Object.hasOwn(r,'elapsedMs');
+      if(timed&&(r.route!=='C'||!Number.isSafeInteger(r.elapsedMs)||r.elapsedMs<0||
+        !['computer_verified','computer_handoff','computer_stopped','computer_unknown'].includes(r.status)))return null;
+      seen.add(r.requestId);
+      records.push(Object.freeze({requestId:r.requestId,route:r.route,status:r.status,question:r.inputText||'',
+        reply:r.route==='A'?r.text:'',label:firstLabels[r.status][0],
+        summary:r.route==='A'?'':firstLabels[r.status][1],...(timed?{elapsedMs:r.elapsedMs}:{})}));
+    }
+    return Object.freeze({scope:v.scope,records:Object.freeze(records)});
   }
   // A completed, *foreground ordinary reply*, not the global completion of
   // whichever task happens to be visible. A newer error, waiting or active
@@ -766,7 +794,7 @@
     function displayRates(){
       const out=new Map();
       const shown=visible.filter(k=>active(records.get(k)));
-      for(const k of shown)if(!records.get(k).fixed)out.set(k,held?0:1);
+      for(const k of shown)if(!records.get(k).fixed)out.set(k,held&&records.get(k).status!=='first-answer'?0:1);
       // Pressure does not remove a card or change its elapsed progress.
       // Only the oldest displayed temporary card runs faster. The initial
       // eight-second budget remains the same; 1/2/3+ waiting cards produce
@@ -792,16 +820,20 @@
         r.left=Math.max(0,r.left-elapsed*rate);
         if(r.left===0)r.closed=true;
       }
+      // A reply is a brief notification, not a backlog of sticky tasks.
+      // Its lifetime continues off-rail (reader open/all safety slots full).
+      for(const r of records.values())if(active(r)&&r.status==='first-answer'&&!visible.includes(r.key)){
+        r.left=Math.max(0,r.left-elapsed);
+        if(r.left===0)r.closed=true;
+      }
     }
     function fill(){
-      // Ordinary completed A replies are not persistent task alerts. The
-      // original Host bounds its active reply view to three requests. Once
-      // an old A leaves that exact window, retire ONLY its visual card so a
-      // newly published answer can enter. Its immutable local detail stays
-      // selectable, and C/D terminal/approval/Stop evidence stays pinned.
-      // A reader/hover holds the visual layout until the user lets go.
-      if(!held)for(const r of records.values())if(r.firstInput===true&&r.status==='first-answer'&&
-        r.firstTerminal&&!firstKeys.has(r.key))r.closed=true;
+      // One latest ordinary answer, not a queue of fixed task alerts.
+      // Never close an independent C/D status, including Stop/approval.
+      const ordinary=r=>r.firstInput===true&&r.firstRoute==='A'&&['first-waiting','first-queued','first-provisional','first-answer'].includes(r.status);
+      const latest=[...records.values()].filter(r=>ordinary(r)&&firstKeys.has(r.key))
+        .reduce((best,r)=>!best||r.ordinal>best.ordinal?r:best,null);
+      for(const r of records.values())if(ordinary(r)&&r!==latest)r.closed=true;
       visible=visible.filter(k=>active(records.get(k)));
       // A shared visual flow may temporarily have count capacity but no
       // collision-free birthplace. It alone decides actual display admission.
@@ -853,10 +885,13 @@
         if(!r){
           records.set(key,{...fact,key,ordinal:++ordinal,closed:false,left:ttl,duration:ttl});
         }else{
-          const closed=r.closed&&!fact.fixed;
-          // A newly observed genuine terminal stays pinned until X; a
-          // repeated progress never resets its TTL or resurrects a card.
-          Object.assign(r,fact,{closed,firstBound:r.firstBound===true||fact.firstBound===true});
+          const answer=fact.status==='first-answer';
+          const closed=answer?false:r.closed&&!fact.fixed;
+          // A completed A starts its finite display budget at the real
+          // terminal, even if an earlier provisional timed out. Repeated
+          // terminal snapshots are handled above and cannot renew it.
+          Object.assign(r,fact,{closed,firstBound:r.firstBound===true||fact.firstBound===true,
+            ...(answer?{left:ttl,duration:ttl}:{})});
         }
       }
       for(const r of records.values())if(r.firstInput===true&&!r.firstTerminal&&!firstKeys.has(r.key))r.closed=true;
@@ -990,7 +1025,7 @@
         ...(r.turn!==undefined?{turn:r.turn}:{}),
         ...(r.eventSeq!==undefined?{eventSeq:r.eventSeq}:{}),
         ...(r.plainText===true?{plainText:true}:{}),
-        ...(r.firstInput===true?{firstInput:true,firstQuestion:r.firstQuestion,firstDetail:r.firstDetail,boundTaskId:r.boundTaskId,boundRevision:r.boundRevision}:{}),
+        ...(r.firstInput===true?{firstInput:true,firstRoute:r.firstRoute,firstQuestion:r.firstQuestion,firstDetail:r.firstDetail,boundTaskId:r.boundTaskId,boundRevision:r.boundRevision}:{}),
         ...(r.ordinaryReadable===true?{ordinaryReadable:true}:{}),
         ...(r.ordinaryDshCompletion===true?{ordinaryDshCompletion:true,...(r.navigationTitle?{navigationTitle:r.navigationTitle}:{})}:{}),
         ...(r.visualOutcome===true?{visualOutcome:true}:{}),
@@ -1143,7 +1178,7 @@
     }
     return lines.join('\n');
   }
-  const api=Object.freeze({create,foregroundFirstAnswer,textFact,plainRealText,plainOfficialVoice,plainContentText,plainCompleted,plainRealReplyText,plainRealResultPreview,officialTaskNavigationFact,officialTaskNavigationList,rootReplyFact,rootWorkFact,plainPreparation,naturalTextFact,naturalResultPreview,safeNaturalNoticeText,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
+  const api=Object.freeze({create,conversationFact,foregroundFirstAnswer,textFact,plainRealText,plainOfficialVoice,plainContentText,plainCompleted,plainRealReplyText,plainRealResultPreview,officialTaskNavigationFact,officialTaskNavigationList,rootReplyFact,rootWorkFact,plainPreparation,naturalTextFact,naturalResultPreview,safeNaturalNoticeText,teamFact,expectedTeamSource,expectedScopeRequestSource,scopeRequestFact,historyFact,historyTitle,historyStatus,historyDetail});
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.XukongTaskBriefing=api;
 })(globalThis);
