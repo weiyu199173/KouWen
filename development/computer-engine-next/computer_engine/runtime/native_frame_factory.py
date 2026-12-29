@@ -483,7 +483,7 @@ class NativeFrameFactory:
         This opt-in witness compares exact decoded RGB pixels of a fixed,
         bounded neighborhood around the parsed model point in every retained
         observation. It is neither a general window-recognition claim nor
-        an input grant. The caller still owns the exact single-scroll
+        an input grant. The caller still owns the exact separately admitted
         command, lease ages, authority and independent action verification.
         Private image bytes stay in the existing ring; only short-lived
         per-witness content and crop digests are memoized.

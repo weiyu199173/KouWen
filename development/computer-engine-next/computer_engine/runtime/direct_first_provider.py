@@ -119,7 +119,7 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
         # New C2 continuation only: one bounded complete line is not exposed
         # to the original dispatcher until strict SSE actually terminates.
         prepare=getattr(self,"_kouwen_c2_continuation",None) if continuation and not self._direct_effect else None
-        buffered=[]
+        buffered=[];buffered_bytes=0
         if prepare is not None:
             from freefall.types import Message
             from .chained_trial import C2_CONTINUE_PROMPT
@@ -138,9 +138,10 @@ class DirectFirstDeepSeekProvider(DeepSeekProvider):
                 if not self._check():raise ProviderError("retired direct first receiver")
                 if prepare is None:yield delta
                 else:
-                    buffered.append(delta)
-                    if sum(len(part.encode("utf-8")) for part in buffered)>2048:
+                    buffered_bytes+=len(delta.encode("utf-8"))
+                    if buffered_bytes>2048:
                         raise ProviderError("bounded C2 continuation exceeds one line")
+                    buffered.append(delta)
             if not self._check():raise ProviderError("retired direct first receiver")
             complete=True
             if prepare is not None:

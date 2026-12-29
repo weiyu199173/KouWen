@@ -109,6 +109,8 @@ def watch_c(lane,entry,receipt,*,claim_reply=None):
             # verification. The immutable completed outcome/ledger remains,
             # but the old evidence capability cannot authorize future work.
             if getattr(seed,"_effect_pin",None) is not None:seed._effect_pin=None
+            if getattr(seed,"_c2",False):
+                seed._c2_focus=None;seed._c2_candidate_focus=None;seed._c2_plan=None
     seed._kouwen_progress=running
     job.add_done_callback(terminal)
     return True

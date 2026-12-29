@@ -91,8 +91,8 @@ def same_task(a, b):
         "profile_ref", "task_id", "revision", "authority_epoch",
         "owner_generation", "project_ref"))
 
-# One original source and one original post-ACK frame for the single C1
-# adjudication, not another capture ring. The original readback wait (<=2s)
+# One original source and one original post-ACK frame for the active C1/C2
+# action adjudication, not another capture ring. The original readback wait (<=2s)
 # and independent decider deadline (8s) fit this bounded hold. It is NOT a
 # change to the 3s input freshness or any subsequent-input requirement.
 _PIN_TOKEN=object()
@@ -128,7 +128,7 @@ class _PinnedFrame:
 
 @dataclass(frozen=True,slots=True,repr=False)
 class PinnedActionEvidence:
-    """Ephemeral C1-only historical *evidence*, never input permission.
+    """Ephemeral bounded C1/C2 historical *evidence*, never input permission.
 
     Only the actual installed native seed can pin its already admitted exact
     action source before post, and its independently captured exact readback

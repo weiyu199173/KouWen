@@ -30,10 +30,14 @@ VISUAL_LEASE_COUNTS={
     "no_original":"firstVisualNoOriginal","other":"firstVisualLeaseOther",
 }
 VISUAL_FAILURE_COUNTS=(*VISUAL_LEASE_COUNTS.values(),"firstVisualActionInvalid",
-    "firstVisualActionVerb","firstVisualActionParse","firstVisualActionTrialMismatch","firstVisualScrollTargetBound","firstVisualScrollOutsideChangedVerified")
+    "firstVisualActionVerb","firstVisualActionParse","firstVisualActionTrialMismatch","firstVisualScrollTargetBound","firstVisualScrollOutsideChangedVerified","firstVisualC2TargetBound","firstVisualC2TargetUnavailable")
 FIRST_FAILURE_COUNTS=("firstParserRejected","firstTerminalRejected","firstVisualRejected","firstAuthorityCut",
     "firstDeadline","firstStopped","firstCancelled","firstAttemptException","firstCObjectNoLF")+PARSER_FAILURE_COUNTS+VISUAL_FAILURE_COUNTS
 
+C2_CONTINUATION_COUNTS=("c2PlanContextRejected","c2SourceRejected","c2LineRejected","c2FocusUnavailable",
+    "c2TargetRejected","c2PlanAdmitted")
+C2_NATIVE_COUNTS=("c2ClickVerified","c2ScrollVerified","c2TypeVerified","c2ReturnVerified",
+    "c2FocusAfterClick","c2FocusAfterClickAbsent")
 ACTION_COUNTS=("inputIntent","ackTrue","ackFalse","independentEffect","taskRunning","taskVerified","taskStopped","taskUnknown","taskHandoff")
 SPANS=("sendToHeaders","sendToToken","sendToDone","jpegBytes")
 EFFECT_COUNTS=("effectPreRejected","effectPostRejected","effectActionMissing","effectScopeLost",
@@ -71,7 +75,7 @@ class DirectTiming:
                 scale=1 if name=="jpegBytes" else 1e6
                 def q(f):return round(nums[ceil(len(nums)*f)-1]/scale,3)
                 durations[name]={"n":len(nums),"p50":q(.5),"p95":q(.95)}
-            optional=FRAME_COUNTS if lane=="native" else TRANSPORT_FAILURE_COUNTS+(FIRST_FAILURE_COUNTS if lane=="first" else EFFECT_COUNTS if lane=="verify" else ())
+            optional=FRAME_COUNTS+C2_NATIVE_COUNTS if lane=="native" else TRANSPORT_FAILURE_COUNTS+(FIRST_FAILURE_COUNTS if lane=="first" else EFFECT_COUNTS if lane=="verify" else C2_CONTINUATION_COUNTS)
             cn=(*cn,*(n for n in optional if (lane,n) in counts))
             out[lane]={"counts":{n:counts.get((lane,n),0) for n in cn},"samples":durations}
         return {"schema":1,"evidence":"original-owner-boundaries","window":WINDOW,"lanes":out}
@@ -99,7 +103,7 @@ def checked_summary(raw):
         for lane,node in out["lanes"].items():
             cn=ACTION_COUNTS if lane=="native" else COUNTS
             sn=ACTION_SPANS if lane=="native" else SPANS
-            optional=FRAME_COUNTS if lane=="native" else TRANSPORT_FAILURE_COUNTS+(FIRST_FAILURE_COUNTS if lane=="first" else EFFECT_COUNTS if lane=="verify" else ())
+            optional=FRAME_COUNTS+C2_NATIVE_COUNTS if lane=="native" else TRANSPORT_FAILURE_COUNTS+(FIRST_FAILURE_COUNTS if lane=="first" else EFFECT_COUNTS if lane=="verify" else C2_CONTINUATION_COUNTS)
             if (set(node)!={"counts","samples"} or not set(cn)<=set(node["counts"])<=set(cn+optional) or not set(node["samples"])<=set(sn)
                     or any(type(v) is not int or not 0<=v<2**53 for v in node["counts"].values())):return None
             for v in node["samples"].values():

@@ -31,7 +31,7 @@ CONTEXT_BYTES = 4096
 AUTHORITY_POLL = 0.025
 from .scroll_trial import (KEYBOARD_SCROLL_ONCE,VOICE_KEYBOARD_SCROLL_ONCE,
     is_scroll_trial,scroll_trial_source_allowed)
-from .chained_trial import C2_TRIAL,is_c2_trial,is_direct_trial,direct_trial_source_allowed,c2_command_allowed
+from .chained_trial import is_c2_trial,is_direct_trial,direct_trial_source_allowed,c2_command_allowed
 
 
 def trial_scroll_command(cmd):
@@ -482,7 +482,8 @@ class FirstDecisionAttempt:
                         if (allow_c_object_end and d.relation=="new" and proposal is not None and proposal.alias=="new"
                                 and original is not None and self._same_frame(original) and action_issue is None):
                             if is_c2_trial(self._c_trial):
-                                self._lease.bind_c2_target(original,command)
+                                if self._lease.bind_c2_target(original,command):
+                                    self._first_failure_count("firstVisualC2TargetBound")
                             elif self._lease.bind_scroll_target(original,command):
                                 self._first_failure_count("firstVisualScrollTargetBound")
                         lease_issue=None
@@ -490,6 +491,8 @@ class FirstDecisionAttempt:
                         elif self._lease.original_for_owner() is not original:
                             lease_issue=VISUAL_LEASE_COUNTS.get(self._lease.last_issue,"firstVisualLeaseOther")
                         elif not self._same_frame(original):lease_issue="firstVisualOriginalMismatch"
+                        if not lease_issue and not action_issue and is_c2_trial(self._c_trial) and not self._lease.c2_target_bound:
+                            lease_issue="firstVisualC2TargetUnavailable"
                         if not lease_issue and not action_issue and self._lease.scroll_target_bound:
                             latest=self._lease._mailbox.latest
                             if latest is not None and latest.content_sha256!=self.binding.frame_identity.content_sha256:

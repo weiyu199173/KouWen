@@ -127,6 +127,12 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
         counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]
         self.assertEqual([counts[k]["counts"]["postAttempt"] for k in ("first","continuation","verify")],[1,n-1,n])
         self.assertEqual(counts["native"]["counts"]["independentEffect"],n)
+        self.assertEqual(counts["continuation"]["counts"]["c2PlanAdmitted"],n-1)
+        labels={"click":"c2ClickVerified","scroll":"c2ScrollVerified","type":"c2TypeVerified","press":"c2ReturnVerified"}
+        for verb,label in labels.items():
+            k=sum(line.startswith(verb+" ") for line in expected)
+            self.assertEqual(counts["native"]["counts"].get(label,0),k)
+        self.assertIsNone(seed._c2_focus);self.assertIsNone(seed._c2_plan)
 
     async def test_one_voice_final_three_pointer_actions_same_real_brain(self):
         await self.start_c();await self.finish()
@@ -170,6 +176,8 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
         await self.start_c();await self.finish()
         self.assertEqual(len(self.physical()),1)
         self.assertEqual(self.states,["running","unknown"])
+        counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["continuation"]["counts"]
+        self.assertEqual(counts["c2FocusUnavailable"],1)
 
     async def test_synthetic_native_same_field_click_type_return(self):
         self.focus_fixture=True;self.plans=["type synthetic","press return"]
@@ -238,6 +246,37 @@ class C2Trial(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.lanes,["first","verify"]+["continue","verify"]*3)
         self.assertEqual(self.states,["running","unknown"])
         self.assertTrue(self.seed().action_ledger.ready)
+
+
+    async def test_each_action_pin_survives_rollover_but_next_input_uses_fresh_ring(self):
+        from computer_engine.runtime.verified_readback import retained
+        self.wait_at=2;self.wait_verify=asyncio.Event()
+        await self.start_c()
+        async with asyncio.timeout(2):
+            while self.verify_count<2:await asyncio.sleep(.001)
+        seed=self.s._kouwen_active_c_seed
+        source,readback=seed._action.frame,seed._verify_frame
+        self.assertIsNotNone(seed._effect_pin);self.assertIsNotNone(readback)
+        self.assertTrue(retained(self.s.ring,source));self.assertTrue(retained(self.s.ring,readback))
+        for _ in range(17):await self.frame("yellow",self.at+.15)
+        fresh=self.s.ring.newest()
+        self.assertFalse(retained(self.s.ring,source));self.assertFalse(retained(self.s.ring,readback))
+        self.wait_verify.set();await self.finish()
+        self.assert_verified_chain(["click 160 90 left","scroll 240 90 0 120","click 240 90 left"])
+        self.assertEqual(self.physical()[-1]["frame_seq"],fresh.seq)
+        counts=self.s._direct_owner_runtime.metrics.snapshot()["lanes"]["verify"]["counts"]
+        self.assertEqual(counts["effectHistoricalSourceUsed"],1);self.assertEqual(counts["effectHistoricalReadbackUsed"],1)
+
+    async def test_original_wire_stale_focus_echo_not_admitted(self):
+        from computer_engine.runtime.session_seed import SessionSeed
+        original=SessionSeed.before_post
+        def tamper(seed,cmd,frame,item,owner):
+            if cmd.verb=="type":item["kouwen_focus"]={"token":"e"*64}
+            return original(seed,cmd,frame,item,owner)
+        self.focus_fixture=True;self.plans=["type synthetic"]
+        with patch.object(SessionSeed,"before_post",tamper):
+            await self.start_c();await self.finish()
+        self.assertEqual(len(self.physical()),1);self.assertNotIn("verified",self.states)
 
 
 class FocusReceipt(unittest.TestCase):

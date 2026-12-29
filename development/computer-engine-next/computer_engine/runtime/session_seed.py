@@ -271,10 +271,17 @@ class SessionSeed:
         return ("\nActual native verified editable focus present; navigation Return is "
                 +("attested." if focus.navigation else "not attested."))
 
+    def _c2_count(self,lane,label):
+        timing=getattr(self.provider,"_kouwen_timing",None)
+        if timing is not None:timing.count(lane,label)
+
     def prepare_c2_continuation(self,frame,raw):
         """One complete strict model line after its actual provider exhausted.
         This local witness is not usable on a different observation or line.
         """
+        def reject(label):
+            self._c2_count("continuation",label)
+            return None
         try:
             from .chained_trial import parse_c2_line,c2_command_key,C2_MAX_ACTIONS
             from .native_frame_factory import native_factory
@@ -282,28 +289,29 @@ class SessionSeed:
                     or self._effect_pin is not None or not self._task_current()
                     or not self.action_ledger.ready or self._proof is None
                     or len([a for a in self.action_ledger.actions if not a.cleanup])>=C2_MAX_ACTIONS):
-                return None
+                return reject("c2PlanContextRejected")
             i=self._identity(frame);f=native_factory(self._owner)
             if (i is None or f is None or not self._checked_next(frame,i)
                     or i.mapping!=self.binding.frame_identity.mapping
-                    or not 0<=self.lease._now()-i.captured_ns<=self.lease._age):return None
+                    or not 0<=self.lease._now()-i.captured_ns<=self.lease._age):return reject("c2SourceRejected")
             cmd=parse_c2_line(raw,frame,self.space)
-            if cmd is None:return None
+            if cmd is None:return reject("c2LineRejected")
             if cmd.verb in ("click","scroll"):
                 witness=f.create_c2_target_witness(self.binding,frame,(cmd.args["x"],cmd.args["y"]),
                                                    identity=i,max_age_ns=self.lease._age)
-                if not callable(witness):return None
+                if not callable(witness):return reject("c2TargetRejected")
                 focus=None
             else:
                 focus=self._c2_focus_for(frame,cmd)
-                if focus is None:return None
+                if focus is None:return reject("c2FocusUnavailable")
                 witness=None
             self._c2_plan=(frame,i,c2_command_key(cmd),witness,focus)
             if not self.c2_target_current(frame,cmd):
-                self._c2_plan=None;return None
+                self._c2_plan=None;return reject("c2TargetRejected")
+            self._c2_count("continuation","c2PlanAdmitted")
             return cmd.as_written
         except Exception:
-            self._c2_plan=None;return None
+            self._c2_plan=None;return reject("c2PlanContextRejected")
 
     def c2_target_current(self,frame,cmd):
         try:
@@ -657,9 +665,16 @@ class SessionSeed:
                 x,y=self._action.identity.mapping.to_region(cmd.args["x"],cmd.args["y"])
                 l,t,w,h=after.rect
                 self._c2_focus=after if l<=x<l+w and t<=y<t+h else None
+                self._c2_count("native","c2FocusAfterClick" if self._c2_focus is not None else "c2FocusAfterClickAbsent")
+            elif cmd.verb=="click":
+                self._c2_focus=None
+                self._c2_count("native","c2FocusAfterClickAbsent")
             elif cmd.verb=="type" and valid and after.same_field(self._c2_focus):
                 self._c2_focus=after
             else:self._c2_focus=None
+            verified={"click":"c2ClickVerified","scroll":"c2ScrollVerified",
+                      "type":"c2TypeVerified","press":"c2ReturnVerified"}.get(cmd.verb)
+            if verified:self._c2_count("native",verified)
             # Historical proof establishes ONLY the completed action. The
             # next action must create its own current retained source/pin.
             self._effect_pin=None;self._c2_candidate_focus=None
