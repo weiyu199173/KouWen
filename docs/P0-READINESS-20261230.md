@@ -228,3 +228,8 @@ X11 轮廓补验：GTK 自报 shape 不足以证明服务端显示边界，进�
 - 实际安装引擎 81/81：初跑旧 scheduler synthetic permit 未声明新增 private runtime.selection.c_trial（真实 DirectPermit 有该字段）造成6个 blocked_visual，显式在旧合成夹具声明默认 `None` 后全量81/81；原 action/ACK/效果/Stop 断言未改变，未给生产 gate 加任何宽松 fallback。原 owner generation 历史测试的旧错误文案在未改基线也失败，改为精确 BrainStartupExited 类型，仍验证只启动一个真实合成子进程并回收 exit2；新增 private env 只入 Brain/非法 mode 无 spawn。尚无真实 C1 设备证据；亦不把一次合成成功宣布性能提升。
 - 安装版联合 23 模块首跑305项：299通过、6个旧默认 C synthetic permit 缺字段失败（同上，修正后在81项原引擎完整复跑中全部通过）；无其他失败或跳过。补加实际 Host C1 pending Stop 1/1，并行已排入 A 正常完成。最新全 JS 346/346；真拖动软件41/41、572/572位置组合。独立 agent 扩展211项一次旧 D Session时序用例失败后原样单独复测通过，未改变阈值；本机联合该 D 相关路径未出现额外失败。不把联合首跑错称305/305，不降低验收标准。
 - 下一版提供 `--native-c-trial keyboard-scroll-once` 的明确原生向导，仅供负责人主动选择实际显示器并确认范围；本地无脚本测试页由本人针对其实际画面提出「向下滚动一点」等自然指令。先键盘普通问答＋开启语音普通问答及拖动（不得关闭监听），再键盘单次 C，观察真实页面位移及状态；停止检查仍按实际操作/回执，不允许重复输入修补未知。退出匿名汇总分别记录首模型、原输入、ACK、独立效果、核验、continuation 及 A 回归。C1 真机未签，后续语音 C、多步、D 仍待逐档。
+
+## 04:15 C1 真实启动：A 回答阻断，云端认证待确认
+
+- 负责人要求 A 必须保留、指出一次键盘问候显示结果待核对，语音问答显示转写未确认。实际这轮未执行 C；text admitted/reserved/requestWritten/submitted=1/1/1/1，nonterminal=1，routeHint/published A=0；owner first POST=1、HTTP headers=1、完整 strict SSE/exhausted=0。绝非之前本地键盘入口或气泡队列的丢失：无 queueFull/wireRejected/mismatch，未到完整首模型终稿。voice 4 次 ASR job、0 accept、lastIssue asr_unconfirmed，封口中位764ms。实际驱动失败=0、missingSlotMute=0、主动 mute=1、exit0。无法据此认为已验收 A 在 C1 正常，绝不在该结果上继续真实输入。
+- 针对首脑和 ASR 同时未确认，按官方错误码/只读接口另做受控本地凭据状态核查：由本机应用已选择保存的凭据直接用于官方 `GET /user/balance`，只获取 HTTP 状态，返回认证失败 401；无密钥明文、余额金额、正文、截图或原音的输出/存储/上传。不能确认本轮手动填写的 Key 是否同一把；故服务认证是明确线索而非 C1 接线故障的唯一已证原因。等待本人确认有效 Key，同时补齐安全数字 HTTP 状态/错误原因分类，避免将 401/402/429/服务失败误报为通用未知或伪答。仅在本轮 A 连续真人复验通过后才继续 C1 单步滚动。
