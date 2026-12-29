@@ -91,6 +91,29 @@ class FirstReceiptWebKit(unittest.TestCase):
             r.readerFollows=r.readerFollows&&clean(q,b)&&follows(q,b,x);
             r.readerDirections.push(q.top>=b.bottom?'below':'above');
           }
+          $('close-panel').onclick();
+          __kwNativeAnchor(16,'right','bottom',8,8,340,innerWidth-100,innerHeight-105);__kwNativeReport();
+          const id=n=>n.toString(16).padStart(32,'0');
+          r.nineAnswers=true;
+          for(let n=1;n<=9;n++){
+            const records=Array.from({length:Math.min(n,3)},(_,i)=>{
+              const j=Math.max(1,n-2)+i;
+              return {taskId:id(j+100),requestId:id(j),revision:1,status:'answer',route:'A',text:'合成答复 '+j,inputText:'问题 '+j};
+            });
+            const next={...state,nativeFirstDecision:{scope:id(999),records}};
+            XukongPet.render(next);XukongPet.observeHost(next);__kwNativeReport();
+            const rows=[...document.querySelectorAll('.pet-brief')],ball=$('summon').getBoundingClientRect();
+            const newest=rows.find(row=>row.querySelector('.pet-brief-summary').textContent==='合成答复 '+n);
+            r.nineAnswers=r.nineAnswers&&rows.length===Math.min(n,3)&&!!newest&&
+              clean(newest?newest.getBoundingClientRect():ball,ball)&&
+              hitsFixtureLatest(newest);
+          }
+          function hitsFixtureLatest(row){
+            if(!row)return false;
+            const [x,y]=rect(row.querySelector('.pet-brief-main'));
+            const layout=JSON.parse(window.fixtureLayout);
+            return layout.areas.some(a=>a[0]<=x&&x<a[2]&&a[1]<=y&&y<a[3]);
+          }
           return JSON.stringify(r);
         })()"""
         result, errors = [], []
@@ -129,4 +152,4 @@ class FirstReceiptWebKit(unittest.TestCase):
         self.assertEqual(result, [dict(compact=True,previewGone=True,question=True,heading=True,closeCompact=True,previewVisible=True,owner='receipt',match=True,
            onlyLiteral=True,bodyVisible=True,scrollable=True,closeVisible=True,unrelated='none',
            commands='none',canReadEnd=True,railFollows=True,readerFollows=True,
-           readerDirections=['below','below','above','above','below','below'])])
+           readerDirections=['below','below','above','above','below','below'],nineAnswers=True)])

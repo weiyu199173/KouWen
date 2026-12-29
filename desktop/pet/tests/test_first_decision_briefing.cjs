@@ -141,3 +141,38 @@ test('v2 genuine following revision and refused attempt display separately witho
  assert.deepEqual(own.map(r=>[r.boundRevision,r.status]),[[1,'first-dsh_running'],[2,'first-dsh_not_admitted']]);
  assert.ok(v.visible.length<=3);
 });
+
+test('nine published ordinary A replies cannot be hidden behind three old fixed reply cards',()=>{
+ for(const manualAdmission of [false,true]){
+  const m=create({ttl:1000,manualAdmission});let seq=0,now=0,old;
+  const scope='local-page',idScope=id(999);
+  const feed=n=>{
+    const rs=Array.from({length:Math.min(n,3)},(_,i)=>record(Math.max(1,n-2)+i,'answer','A','答复 '+(Math.max(1,n-2)+i)));
+    m.ingest(snapshot(rs,idScope),{scope,sequence:++seq},++now);
+    let v=m.view(now);while(manualAdmission&&v.next&&v.visible.length<3){
+      assert.ok(m.admit(v.next.key,now));v=m.view(now);
+    }
+    return v;
+  }
+  for(let n=1;n<=9;n++){
+    const v=feed(n);if(n===1)old=v.visible[0].key;
+    assert.equal(v.visible.length,Math.min(n,3));assert.ok(v.visible.some(x=>x.firstDetail==='答复 '+n));
+    assert.ok(v.visible.every(x=>Number(x.firstDetail.slice(3))>=Math.max(1,n-2)));
+  }
+  assert.equal(m.select(old).firstDetail,'答复 1'); // presentation only, exact older detail readable
+ }
+});
+test('older real terminal C/D remains fixed when ordinary replies rotate; hover/read holds',()=>{
+ const h=harness(),c=record(60,'computer_verified','C'),d=record(61,'dsh_completed','D','任务终稿');
+ h.feed(snapshot([c,d,record(1,'answer','A','答复一')]));
+ const v=h.view(),old=v.visible.find(r=>r.status==='first-answer');
+ h.m.view(0,{hold:true});
+ h.feed(snapshot([c,d,record(2,'answer','A','答复二')]));
+ assert.ok(h.view().visible.some(r=>r.key===old.key));
+ h.m.view(0,{hold:false});
+ const final=h.view();assert.equal(final.visible.length,3);
+ assert.ok(final.visible.some(r=>r.status==='first-computer_verified'));
+ assert.ok(final.visible.some(r=>r.status==='first-dsh_completed'));
+ assert.ok(final.visible.some(r=>r.firstDetail==='答复二'));
+ assert.ok(!final.visible.some(r=>r.key===old.key));
+});

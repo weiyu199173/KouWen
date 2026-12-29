@@ -794,6 +794,14 @@
       }
     }
     function fill(){
+      // Ordinary completed A replies are not persistent task alerts. The
+      // original Host bounds its active reply view to three requests. Once
+      // an old A leaves that exact window, retire ONLY its visual card so a
+      // newly published answer can enter. Its immutable local detail stays
+      // selectable, and C/D terminal/approval/Stop evidence stays pinned.
+      // A reader/hover holds the visual layout until the user lets go.
+      if(!held)for(const r of records.values())if(r.firstInput===true&&r.status==='first-answer'&&
+        r.firstTerminal&&!firstKeys.has(r.key))r.closed=true;
       visible=visible.filter(k=>active(records.get(k)));
       // A shared visual flow may temporarily have count capacity but no
       // collision-free birthplace. It alone decides actual display admission.

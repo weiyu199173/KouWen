@@ -2077,3 +2077,21 @@ test('actual direct reply Host projection finishes only its matching foreground 
  g.observe(a);await Promise.resolve();await Promise.resolve();
  assert.equal(g.doc.body.dataset.orbMotionCompletion,'0','reopening old receipt does not replay a completion');
 });
+
+
+test('Horizon nine sequential native answers keep latest bubble accessible without manual cleanup',()=>{
+ const f=fixture({horizon:true}),{$}=f;
+ const id=n=>n.toString(16).padStart(32,'0');
+ const rec=n=>({taskId:id(100+n),requestId:id(n),revision:1,status:'answer',text:'答复 '+n,inputText:'问题 '+n,route:'A'});
+ for(let n=1;n<=9;n++){
+  const records=Array.from({length:Math.min(n,3)},(_,i)=>rec(Math.max(1,n-2)+i));
+  f.observe({phase:'idle',taskId:null,receiptCurrent:false,nativeFirstDecision:{scope:id(1000),records}});
+  const nodes=$('task-briefs').children;
+  assert.equal(nodes.length,Math.min(n,3),'round '+n);
+  assert.ok(nodes.some(x=>x.children[0].children[1].textContent==='答复 '+n),'latest '+n);
+ }
+ const card=$('task-briefs').children.find(x=>x.children[0].children[1].textContent==='答复 9');
+ card.children[0].onclick({isTrusted:true});
+ assert.equal($('receipt-input').textContent,'问题 9');assert.equal($('task-bound-summary').textContent,'答复 9');
+ assert.equal($('task-briefs').children.length,2);assert.equal(f.commands.length,0);
+});
