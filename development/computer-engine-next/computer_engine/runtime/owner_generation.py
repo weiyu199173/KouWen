@@ -79,7 +79,8 @@ class OwnerGeneration:
                      runtime_home,desktop_env,provider,decider,provider_env,
                      port,mode,drive_selected=False,display=None,private=None,
                      on_event=lambda e:None,timeout=12.,direct_selection=None,
-                     direct_activation_current=None,direct_review=None,local_timing_sink=None):
+                     direct_activation_current=None,direct_review=None,local_timing_sink=None,
+                     c3_max_actions=None,c3_max_seconds=None):
         if local_timing_sink is not None and (not callable(local_timing_sink) or direct_selection is None):
             raise ValueError("local aggregate timing needs the selected direct owner")
         p=_check_python(python,python_sha256)
@@ -91,7 +92,7 @@ class OwnerGeneration:
         provider,decider=_spec(provider),_spec(decider)
         if direct_selection is not None:
             from .direct_owner_bootstrap import DirectOwnerSelection,KEY_SLOT,NAME
-            from .chained_trial import is_c2_trial,is_direct_trial
+            from .chained_trial import is_chain_trial,is_c3_trial,is_direct_trial,valid_c3_budget
             if (type(direct_selection) is not DirectOwnerSelection or not callable(direct_activation_current)
                     or provider!=NAME or decider!="local"
                     or direct_review is None or direct_review["receiver"]["owner_generation"]!=direct_selection.generation
@@ -102,11 +103,17 @@ class OwnerGeneration:
                     or direct_review["screen"]!="selected-display" or direct_review["input"]!="selected-display"
                     or not direct_review.get("target_signature")):
                 raise ValueError("scroll trial requires exact reviewed display Drive")
-            if (is_c2_trial(direct_selection.c_trial) and direct_review.get("c2_focus") is not True
-                    or not is_c2_trial(direct_selection.c_trial) and "c2_focus" in direct_review):
-                raise ValueError("exact C2 native review required")
+            if (is_chain_trial(direct_selection.c_trial) and direct_review.get("c2_focus") is not True
+                    or not is_chain_trial(direct_selection.c_trial) and "c2_focus" in direct_review):
+                raise ValueError("exact C2/C3 native focus review required")
+            if is_c3_trial(direct_selection.c_trial):
+                if (not valid_c3_budget(c3_max_actions,c3_max_seconds)
+                        or (c3_max_actions,c3_max_seconds)!=(direct_selection.c3_max_actions,direct_selection.c3_max_seconds)):
+                    raise ValueError("exact reviewed C3 launcher resources required")
+            elif c3_max_actions is not None or c3_max_seconds is not None:
+                raise ValueError("C3 resources only on selected C3 owner")
             if direct_activation_current() is not True:raise OwnerLaunchStageError("activationBeforeBrain")
-        elif direct_activation_current is not None or direct_review is not None:raise ValueError("missing actual direct owner selection")
+        elif direct_activation_current is not None or direct_review is not None or c3_max_actions is not None or c3_max_seconds is not None:raise ValueError("missing actual direct owner selection")
         home=Path(runtime_home)
         if not home.is_absolute() or not home.is_dir():
             raise ValueError('dedicated installed engine runtime home required')
@@ -126,7 +133,7 @@ class OwnerGeneration:
             brain_env[k]=v
         brain_env.update(HOME=str(home),XDG_CONFIG_HOME=str(home/'config'),XDG_DATA_HOME=str(home/'data'),XDG_CACHE_HOME=str(home/'cache'),**owner)
         if direct_selection is not None:
-            from .direct_owner_bootstrap import DIRECT_MARKER,GENERATION_SLOT,CLOCK_SLOT,CAP_SLOT,TRIAL_SLOT
+            from .direct_owner_bootstrap import DIRECT_MARKER,GENERATION_SLOT,CLOCK_SLOT,CAP_SLOT,TRIAL_SLOT,C3_ACTION_SLOT,C3_SECONDS_SLOT
             if local_timing_sink is not None:
                 from .direct_timing import MARKER
                 brain_env[MARKER]="1"
@@ -135,6 +142,9 @@ class OwnerGeneration:
                 native_env["KOUWEN_LOCAL_PORTAL_REPORT_V1"]="1"
             brain_env.update({DIRECT_MARKER:"1",GENERATION_SLOT:str(direct_selection.generation),CLOCK_SLOT:direct_selection.clock_ref,CAP_SLOT:str(direct_selection.max_tokens)})
             if direct_selection.c_trial is not None:brain_env[TRIAL_SLOT]=direct_selection.c_trial
+            if is_c3_trial(direct_selection.c_trial):
+                brain_env[C3_ACTION_SLOT]=str(c3_max_actions)
+                brain_env[C3_SECONDS_SLOT]=str(c3_max_seconds)
             if direct_activation_current() is not True:raise OwnerLaunchStageError("activationBeforeBrain")
         args=(str(p),'-I','-B','-m','freefall','serve','--host','127.0.0.1',
               '--port',str(port),f'--provider={provider}',f'--decider={decider}',

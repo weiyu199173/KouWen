@@ -55,7 +55,7 @@ def watch_c(lane,entry,receipt,*,claim_reply=None):
                 lane._emit(value)
                 if metrics is not None and reserve_ns is not None:
                     label={"running":"taskRunning","verified":"taskVerified","stopped":"taskStopped",
-                           "unknown":"taskUnknown","retired_unknown":"taskRetiredUnknown","handoff":"taskHandoff"}.get(status)
+                           "unknown":"taskUnknown","retired_unknown":"taskRetiredUnknown","goal_paused":"taskGoalPaused","handoff":"taskHandoff"}.get(status)
                     if label is not None:metrics.count("native",label)
                     if status=="verified":metrics.sample("native","reserveToVerifiedTask",time.monotonic_ns()-reserve_ns)
         except Exception:pass
@@ -125,7 +125,7 @@ def watch_c(lane,entry,receipt,*,claim_reply=None):
                 # reusable coordinate, command or permission.
                 from .first_decision import trial_scroll_command
                 from .chained_trial import direct_trial_source_allowed
-                if (direct_trial_source_allowed(getattr(getattr(rt,"selection",None),"c_trial",None),b.source) and seed.action_ledger.input_count==1 and len(actions)==1
+                if (seed._c3_goal is None and direct_trial_source_allowed(getattr(getattr(rt,"selection",None),"c_trial",None),b.source) and seed.action_ledger.input_count==1 and len(actions)==1
                         and trial_scroll_command(seed.command) and rt.scope_epoch==header["authority_epoch"]
                         and rt.scope_key==scope_key and transfer._state=="released"):
                     rt.c1_verified_scroll=(rt.scope_epoch,rt.scope_key,proof.identity.epoch,
@@ -134,6 +134,11 @@ def watch_c(lane,entry,receipt,*,claim_reply=None):
             # A planner killswitch may return "stopped" for an unacknowledged
             # or refused command, not a user Stop. Without a genuinely
             # cancelled original job that is still an UNKNOWN outcome.
+            elif (getattr(seed,"_c3_goal",None) is not None and seed._c3_goal.selection is rt.selection
+                    and seed._c3_goal.state=="paused" and task is not None and task.status=="queued"
+                    and type(outcome) is tuple and outcome==("goal_paused",None)
+                    and ended.done() and not ended.cancelled() and o.current is None and o.planning is None):
+                emit("goal_paused")
             elif clean_unknown_retirement(ended,task,outcome,actions):
                 emit("retired_unknown")
             else:emit("unknown")

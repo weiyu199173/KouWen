@@ -155,7 +155,7 @@ class PinnedActionEvidence:
         from .session_seed import SessionSeed
         from .first_decision import trial_scroll_command
         from .scroll_trial import scroll_trial_source_allowed
-        from .chained_trial import is_c2_trial,direct_trial_source_allowed,c2_command_key,C2_MAX_ACTIONS
+        from .chained_trial import is_chain_trial,direct_trial_source_allowed,c2_command_key,C2_MAX_ACTIONS
         o=seed._owner
         trial=getattr(getattr(getattr(o,"_direct_owner_runtime",None),"selection",None),"c_trial",None)
         actual=(type(seed) is SessionSeed and o is not None
@@ -163,7 +163,7 @@ class PinnedActionEvidence:
                 and getattr(o,"_kouwen_active_c_job",None) is o.job and o.job is not None and not o.job.done()
                 and seed._sent and native_clock_required(o) and seed._task_current())
         if not actual:return False
-        if is_c2_trial(trial):
+        if is_chain_trial(trial):
             return (direct_trial_source_allowed(trial,seed.binding.source) and seed._c2
                     and (seed._c3_goal.permits_pin() if seed._c3_goal is not None else seed._brain.cfg.max_turns==C2_MAX_ACTIONS) and seed.lease.c2_target_bound
                     and seed._c2_action_key is not None and c2_command_key(seed._c2_action_cmd)==seed._c2_action_key)

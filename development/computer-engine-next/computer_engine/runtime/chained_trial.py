@@ -2,6 +2,9 @@
 from .scroll_trial import is_scroll_trial,scroll_trial_source_allowed
 
 C2_TRIAL="voice-keyboard-multiaction-c2"
+C3_TRIAL="voice-keyboard-goal-c3"
+C3_ACTION_BOUNDS=(4,1024)
+C3_SECONDS_BOUNDS=(30,7200)
 C2_MAX_ACTIONS=4
 C2_TEXT_MAX_CHARS=128
 C2_TEXT_MAX_UTF8=512
@@ -10,11 +13,21 @@ C2_FOCUS_CAPABILITY="kouwen.c2.focus.v1"
 def is_c2_trial(trial):
     return type(trial) is str and trial==C2_TRIAL
 
+def is_c3_trial(trial):
+    return type(trial) is str and trial==C3_TRIAL
+
+def is_chain_trial(trial):
+    return is_c2_trial(trial) or is_c3_trial(trial)
+
+def valid_c3_budget(actions,seconds):
+    return (type(actions) is int and C3_ACTION_BOUNDS[0]<=actions<=C3_ACTION_BOUNDS[1]
+            and type(seconds) is int and C3_SECONDS_BOUNDS[0]<=seconds<=C3_SECONDS_BOUNDS[1])
+
 def is_direct_trial(trial):
-    return is_scroll_trial(trial) or is_c2_trial(trial)
+    return is_scroll_trial(trial) or is_chain_trial(trial)
 
 def direct_trial_source_allowed(trial,source):
-    return scroll_trial_source_allowed(trial,source) or (is_c2_trial(trial) and type(source) is str and source in ("voice","text"))
+    return scroll_trial_source_allowed(trial,source) or (is_chain_trial(trial) and type(source) is str and source in ("voice","text"))
 
 def c2_command_allowed(cmd,*,first=False):
     from freefall.commands import Command

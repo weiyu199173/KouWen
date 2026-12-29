@@ -206,7 +206,7 @@ EDITS += [('freefall/brain/loop.py',
   '            if goal_slices is not None:\n'
   '                if result.status == "done" and not goal_slices.completed(result):\n'
   '                    result.status = "goal_paused"\n'
-  '                if result.status in ("goal_paused", "unverified", "max_turns", "timeout", "error", "stuck"):\n'
+  '                if (goal_slices.state == "paused" or result.status in ("goal_paused", "unverified", "max_turns", "timeout", "error", "stuck")):\n'
   '                    if await goal_slices.pause_native_task(self, t, result.status):\n'
   '                        return\n'
   '            if result.status in ("done", "asked"):\n'
@@ -219,6 +219,8 @@ EDITS += [('freefall/brain/loop.py',
   '            if goal_slices is not None and await goal_slices.pause_native_task(self, t, "timeout"):\n'
   '                return\n'
   '            message = with_hint("Task exceeded its time limit", slow_local_hint(self.cfg, self.platform))')]
+
+EDITS += [('freefall/server/session.py', "            async with asyncio.timeout(self.cfg.max_seconds) as deadline:\n                self.task_deadline = deadline  # a Drive ask's wait is added to it", '            goal_slices = getattr(getattr(b, "_kouwen_session_seed", None), "_c3_goal", None)\n            # Explicit private selected C3 resource scope. Original task\n            # duration for every unselected legacy/C2 run stays byte-exact.\n            resource_seconds = goal_slices.max_seconds if goal_slices is not None and goal_slices.selection is not None else self.cfg.max_seconds\n            async with asyncio.timeout(resource_seconds) as deadline:\n                self.task_deadline = deadline  # a Drive ask\'s wait is added to it')]
 
 def patch_tree(root,once):
     for name,before,after in EDITS:

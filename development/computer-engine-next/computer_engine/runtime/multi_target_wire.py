@@ -248,6 +248,12 @@ def valid_reply_wire(value):
         legacy=_legacy_message(value)
         # Only this v2 new C terminal wire may express clean retirement
         # without independent visual outcome. The v1 enum remains unchanged.
+        if op=="computer_state" and value.get("status")=="goal_paused":
+            # C3 logical goal is paused, NOT visually complete or input-ready.
+            # Keep all original v2 C execution/receipt bindings; Host checks
+            # exact C3 selected capability. Legacy v1 enum unchanged.
+            if route!="C":return False
+            legacy["status"]="unknown"
         if op=="computer_state" and value.get("status")=="retired_unknown":
             if route!="C" or value["target_alias"]!="new" or value["execution_ref"]["prior_revision"] is not None:return False
             legacy["status"]="unknown"

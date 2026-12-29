@@ -15,7 +15,7 @@ from freefall.decide.structured import StructuredDecider
 from .c_scheduler import CDispatchReceipt, CExecutionBarrier, NativeCTaskRef
 from .first_decision import FirstDecisionResult,trial_scroll_command,_proposal_valid
 from .scroll_trial import is_scroll_trial,scroll_trial_source_allowed
-from .chained_trial import is_c2_trial,is_direct_trial,direct_trial_source_allowed,c2_command_allowed,C2_MAX_ACTIONS
+from .chained_trial import is_c2_trial,is_c3_trial,is_chain_trial,is_direct_trial,direct_trial_source_allowed,c2_command_allowed,C2_MAX_ACTIONS
 from .first_decision_ipc import FIELDS, digest, text_hash, valid_header, valid_direct_grant, valid_direct_accept
 from .native_frame_factory import NativeFrameFactory, native_factory
 from .unified_route import Binding, ClaimedDecision
@@ -65,7 +65,7 @@ class DirectCScheduler:
                         or "prior_c" in g or receipt is None or receipt.source_kind!="x11_sync"
                         or receipt.target_signature!=g.get("target_signature") or not native_clock_required(o)):
                     return frozenset()
-                return frozenset({"click","scroll"}) if is_c2_trial(permit.runtime.selection.c_trial) else frozenset({"scroll"})
+                return frozenset({"click","scroll"}) if is_chain_trial(permit.runtime.selection.c_trial) else frozenset({"scroll"})
             verbs=POINTER_FIRST
             if set(o.displays)=={o.display}:
                 verbs|=frozenset(("press","type"))
@@ -130,7 +130,8 @@ class DirectCScheduler:
                     or not _proposal_valid(d,result.lease.original_for_owner(),result.space,result.verbs,
                                            c_trial=permit.runtime.selection.c_trial)):
                 return reject("bounded trial admits only one original authorized scroll")
-            c2=is_c2_trial(permit.runtime.selection.c_trial)
+            c2=is_chain_trial(permit.runtime.selection.c_trial)
+            c3=is_c3_trial(permit.runtime.selection.c_trial)
             if c2 and (h["v"]!=2 or not direct_trial_source_allowed(permit.runtime.selection.c_trial,h["source"])
                     or d.relation!="new" or result.target_proposal.alias!="new" or "prior_c" in g
                     or result.verbs!=frozenset({"click","scroll"}) or not result.lease.c2_target_bound
@@ -375,6 +376,9 @@ class DirectCScheduler:
                 if not c2_command_allowed(seed.command,first=True) or not seed.lease.c2_target_bound:return False
                 brain.cfg.max_turns=C2_MAX_ACTIONS
                 seed._c2=True;context_holder["seed"]=seed
+                if c3:
+                    from .c3_goal_slices import configure_selected_goal
+                    if not configure_selected_goal(seed,brain,permit):return False
                 permit.provider._kouwen_c2_continuation=seed.prepare_c2_continuation
                 permit.provider._kouwen_c2_context=seed.c2_continuation_context
             if single_scroll:

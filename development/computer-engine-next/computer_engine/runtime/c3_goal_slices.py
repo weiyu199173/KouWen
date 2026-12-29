@@ -1,12 +1,13 @@
-"""Dormant owner-local C3 proof-of-concept. No launcher, UI, IPC or settings enable it.
+"""Selected C3 original-owner goal slices; no competing scheduler/Brain.
 
-The explicit private capability is available only to trusted in-process test
-integration. It is not a new model, scheduler, provider, grant or task store.
-The already authenticated C2 native action grammar and actual scope remain
-unchanged. A finite experimental resource ceiling is a pause, NOT goal done.
+Production selection is private, specifically reviewed C3 resources in the
+authenticated original owner. The inert prototype hook remains test-only.
+Existing one-action native grammar, current scope and independent effects
+are unchanged. Resource exhaustion pauses the logical goal, never completes it.
 """
 from dataclasses import dataclass
-from .chained_trial import C2_MAX_ACTIONS
+from time import monotonic_ns
+from .chained_trial import C2_MAX_ACTIONS,is_c3_trial,direct_trial_source_allowed,valid_c3_budget
 
 C3_GOAL_SLICE_CAPABILITY="kouwen.c3.goal-slices.experimental.v1"
 C3_PROTOTYPE_CAPABILITY=object()
@@ -20,12 +21,16 @@ class GoalSliceCheckpoint:
     next_action_credit:int
 
 class GoalSliceLifecycle:
-    __slots__=("seed","brain","authorized_actions","state","reason","checkpoints")
-    def __init__(self,seed,brain):
-        self.seed=seed;self.brain=brain;self.authorized_actions=C2_MAX_ACTIONS
+    __slots__=("seed","brain","max_actions","max_seconds","deadline_ns","selection","authorized_actions","state","reason","checkpoints")
+    def __init__(self,seed,brain,max_actions=C3_PROTOTYPE_MAX_ACTIONS,max_seconds=None,selection=None):
+        self.seed=seed;self.brain=brain;self.max_actions=max_actions
+        self.max_seconds=brain.cfg.max_seconds if max_seconds is None else max_seconds
+        self.deadline_ns=monotonic_ns()+int(self.max_seconds*1e9)
+        self.selection=selection;self.authorized_actions=min(C2_MAX_ACTIONS,max_actions)
         self.state="running";self.reason=None;self.checkpoints=[]
     def permits_new_action(self):
         s=self.seed
+        if monotonic_ns()>=self.deadline_ns:return self.pause("resource_time_budget")
         return (self.state=="running" and s._c3_goal is self and s._brain is self.brain
                 and self.brain.cfg.max_turns==self.authorized_actions
                 and s.action_ledger.input_count<self.authorized_actions
@@ -39,9 +44,9 @@ class GoalSliceLifecycle:
         if self.state=="running":
             self.state="stopped";self.reason="original_execution_retired"
     def prompt_context(self):
-        return ("\nDormant goal-lifecycle prototype: same whole user goal, not four separate tasks. "
+        return ("\nSame whole user goal across planning slices, not four separate tasks. "
                 f"{self.seed.action_ledger.input_count} native actions recorded, current bounded planning credit "
-                f"{self.authorized_actions}. A planning slice never means the goal is complete; "
+                f"{self.authorized_actions} of reviewed resource limit {self.max_actions}. A planning slice never means the goal is complete; "
                 "continue only on the current observation, one independently verified action at a time.")
     def pause(self,reason):
         self.state="paused";self.reason=reason
@@ -61,14 +66,15 @@ class GoalSliceLifecycle:
                 return self.pause("effect_or_scope_unavailable")
             from .c2_quiescence import ledger_issue
             if ledger_issue(s) is not None:return self.pause("input_settlement_unavailable")
+            if monotonic_ns()>=self.deadline_ns:return self.pause("resource_time_budget")
             if total<self.authorized_actions:return True
             # At an exact verified boundary compact old receipt facts, not
             # the active/latest proof. An unsettled entry is never archived.
             if not s.action_ledger.checkpoint_goal_prefix(self):
                 return self.pause("checkpoint_unavailable")
-            nxt=min(C3_PROTOTYPE_MAX_ACTIONS,self.authorized_actions+C2_MAX_ACTIONS)
+            nxt=min(self.max_actions,self.authorized_actions+C2_MAX_ACTIONS)
             self.checkpoints.append(GoalSliceCheckpoint(len(self.checkpoints)+1,total,nxt-total))
-            if nxt<=total:return self.pause("prototype_resource_budget")
+            if nxt<=total:return self.pause("prototype_resource_budget" if self.selection is None else "resource_action_budget")
             # No new Brain, TaskID, first route, user utterance or authority.
             self.authorized_actions=nxt;b.cfg.max_turns=nxt
             return s._task_current() or self.pause("scope_unavailable")
@@ -122,3 +128,24 @@ def install_goal_slice_prototype(seed,brain,capability):
         return False
     seed._c3_goal=GoalSliceLifecycle(seed,brain)
     return True
+
+def configure_selected_goal(seed,brain,permit):
+    """Original private selected C3 configure_seed callback only."""
+    from .session_seed import SessionSeed
+    from .direct_owner_bootstrap import DirectPermit,DirectOwnerSelection
+    try:
+        rt=permit.runtime;sel=rt.selection;owner=rt.owner;ref=permit.native_ref
+        if (type(permit) is not DirectPermit or type(sel) is not DirectOwnerSelection
+                or not is_c3_trial(sel.c_trial) or not valid_c3_budget(sel.c3_max_actions,sel.c3_max_seconds)
+                or type(seed) is not SessionSeed or not seed._c2 or seed._c3_goal is not None or seed._brain is not None
+                or rt.pending is not permit or not permit.request_current() or permit.phase!="accepted"
+                or permit.binding is not seed.binding or brain.provider is not permit.provider
+                or permit.grant["screen"]!="selected-display" or permit.grant["input"]!="selected-display"
+                or not direct_trial_source_allowed(sel.c_trial,seed.binding.source)
+                or ref is None or not ref.matches(seed.execution,owner.current)
+                or brain.cfg.max_turns!=C2_MAX_ACTIONS):
+            return False
+        brain.cfg.max_seconds=sel.c3_max_seconds
+        seed._c3_goal=GoalSliceLifecycle(seed,brain,sel.c3_max_actions,sel.c3_max_seconds,sel)
+        return True
+    except Exception:return False

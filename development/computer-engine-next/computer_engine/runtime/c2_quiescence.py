@@ -1,7 +1,7 @@
 """Exact C2 owner-local input quiescence. Never a visual effect proof."""
 from time import monotonic_ns
 from .verified_readback import command_clock,COMMAND_CLOCK_FIELD,finite_time,native_clock_required
-from .chained_trial import is_c2_trial,C2_MAX_ACTIONS
+from .chained_trial import is_c2_trial,is_c3_trial,is_chain_trial,C2_MAX_ACTIONS
 
 def held_issue(owner,*,after_ns=0):
     """Original authenticated *positive* client.state, not absence of it."""
@@ -37,8 +37,7 @@ def ledger_issue(seed):
                 or sum(not a.cleanup for a in actions)>C2_MAX_ACTIONS+(1 if seed._c3_goal is not None else 0)):
             return "c2QuietLedgerIncomplete"
         if seed._c3_goal is not None:
-            from .c3_goal_slices import C3_PROTOTYPE_MAX_ACTIONS
-            if ledger.input_count>C3_PROTOTYPE_MAX_ACTIONS:return "c2QuietLedgerIncomplete"
+            if ledger.input_count>seed._c3_goal.max_actions:return "c2QuietLedgerIncomplete"
         if not actions:
             if seed._sent or seed._action is not None or ledger._observed_input:return "c2QuietLedgerIncomplete"
             return held_issue(o)
@@ -63,7 +62,7 @@ def new_c_issue(runtime,permit):
     """
     try:
         o=runtime.owner
-        if (not is_c2_trial(runtime.selection.c_trial) or permit.runtime is not runtime
+        if (not is_chain_trial(runtime.selection.c_trial) or permit.runtime is not runtime
                 or permit.owner is not o or permit.phase!="accepted" or not permit.request_current()
                 or runtime.executing is not None or not runtime.live()):
             return "c2QuietPermitUnavailable"
@@ -82,6 +81,9 @@ def new_c_issue(runtime,permit):
                 or getattr(o,"_kouwen_active_c_job",None) is not None):
             return "c2QuietPriorUnretired"
         task=o.tasks.get(ref.native_task_id)
-        if task is None or task.status!="done":return "c2QuietTaskUnavailable"
+        if (task is None or task.status!="done" and not (
+                is_c3_trial(runtime.selection.c_trial) and task.status=="queued"
+                and seed._c3_goal is not None and seed._c3_goal.state=="paused")):
+            return "c2QuietTaskUnavailable"
         return ledger_issue(seed)
     except Exception:return "c2QuietException"

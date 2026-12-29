@@ -71,11 +71,11 @@ class ActionLedger:
         owner index and bounded tombstones until this goal truly retires.
         """
         try:
-            from .c3_goal_slices import GoalSliceLifecycle,C3_PROTOTYPE_MAX_ACTIONS
+            from .c3_goal_slices import GoalSliceLifecycle
             s=self.seed;rows=self.actions
             if (type(goal) is not GoalSliceLifecycle or goal is not s._c3_goal
                     or goal.seed is not s or not s._task_current() or not self.ready
-                    or not rows or self.input_count> C3_PROTOTYPE_MAX_ACTIONS):
+                    or not rows or self.input_count>goal.max_actions):
                 return False
             if (any(a.cleanup or a.effect is None or a.native_ok is not True or a.native_clock is None
                     or a.cancelled or a.conflict or not finite_time(a.native_at) for a in rows)

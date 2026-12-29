@@ -12,7 +12,7 @@ from .direct_first_provider import (BASE_URL,KEY_SLOT,NAME,CONFIGURATION,
     describe_direct_first,reserve_direct_first)
 from .first_decision import FIRST_VERBS,FirstDecisionAttempt
 from .scroll_trial import (KEYBOARD_SCROLL_ONCE,VOICE_KEYBOARD_SCROLL_ONCE,is_scroll_trial,scroll_trial_source_allowed)
-from .chained_trial import C2_FOCUS_CAPABILITY,is_c2_trial,is_direct_trial,direct_trial_source_allowed
+from .chained_trial import C2_FOCUS_CAPABILITY,is_c2_trial,is_c3_trial,is_chain_trial,is_direct_trial,direct_trial_source_allowed,valid_c3_budget
 from .first_decision_ipc import FirstOwnerIPC,OwnerReservation,valid_header,valid_direct_grant,valid_reply_wire,digest,BASE,FIELDS
 from .native_frame_factory import local_clock_ref,native_factory
 from .unified_route import Authority,Binding
@@ -23,6 +23,8 @@ GENERATION_SLOT="KOUWEN_DIRECT_OWNER_GENERATION"
 CLOCK_SLOT="KOUWEN_DIRECT_CLOCK_REF"
 CAP_SLOT="KOUWEN_DIRECT_MAX_TOKENS"
 TRIAL_SLOT="KOUWEN_DIRECT_C_TRIAL"
+C3_ACTION_SLOT="KOUWEN_DIRECT_C3_MAX_ACTIONS"
+C3_SECONDS_SLOT="KOUWEN_DIRECT_C3_MAX_SECONDS"
 MAX_FRAME_AGE_NS=3_000_000_000
 
 @dataclass(frozen=True,slots=True)
@@ -31,18 +33,30 @@ class DirectOwnerSelection:
     clock_ref:str
     max_tokens:int=600
     c_trial:str|None=None
+    c3_max_actions:int|None=None
+    c3_max_seconds:int|None=None
     def __post_init__(self):
         if (type(self.generation) is not int or not 0<self.generation<2**63
                 or not self.clock_ref or self.clock_ref!=local_clock_ref() or type(self.max_tokens) is not int or not 1<=self.max_tokens<=16384):
             raise ValueError("actual direct owner clock and generation required")
         if self.c_trial is not None and not is_direct_trial(self.c_trial):
             raise ValueError("unsupported direct C trial")
+        if is_c3_trial(self.c_trial):
+            if not valid_c3_budget(self.c3_max_actions,self.c3_max_seconds):
+                raise ValueError("explicit bounded reviewed C3 goal resources required")
+        elif self.c3_max_actions is not None or self.c3_max_seconds is not None:
+            raise ValueError("C3 resources only on selected C3 owner")
 
 def selection_from_environment():
     mode=os.environ.get(DIRECT_MARKER)
     if mode is None:return None
     if mode!="1":raise ValueError("invalid direct owner selection")
-    try:return DirectOwnerSelection(int(os.environ[GENERATION_SLOT]),os.environ[CLOCK_SLOT],int(os.environ[CAP_SLOT]),os.environ.get(TRIAL_SLOT))
+    try:
+        trial=os.environ.get(TRIAL_SLOT)
+        has_budget=C3_ACTION_SLOT in os.environ or C3_SECONDS_SLOT in os.environ
+        if is_c3_trial(trial)!=has_budget:raise ValueError("C3 resource selection mismatch")
+        return DirectOwnerSelection(int(os.environ[GENERATION_SLOT]),os.environ[CLOCK_SLOT],int(os.environ[CAP_SLOT]),trial,
+            int(os.environ[C3_ACTION_SLOT]) if has_budget else None,int(os.environ[C3_SECONDS_SLOT]) if has_budget else None)
     except (KeyError,ValueError,TypeError):raise ValueError("direct owner selection unavailable") from None
 
 def configure_direct_owner(cfg,selection):
@@ -159,7 +173,7 @@ class DirectPermit:
                     or self.runtime.executing is not None):return False
             self.phase="transferred";self.runtime.executing=self;self.runtime.pending=None
             if self.execution_current():
-                if is_c2_trial(self.runtime.selection.c_trial):
+                if is_chain_trial(self.runtime.selection.c_trial):
                     _,ref,job,seed=self._transfer_stop
                     self.runtime._c2_last_transfer=(self,ref,job,seed)
                 return True
@@ -266,7 +280,7 @@ class DirectOwnerBootstrap:
             if (not multi or g["screen"]!="selected-display" or g["input"]!="selected-display"
                     or not g.get("target_signature") or g["dsh_configuration"] is not None
                     or "prior_c" in g or not {("A",None)}<=grants<=permitted
-                    or is_c2_trial(self.selection.c_trial) and ("C","new") in grants and C2_FOCUS_CAPABILITY not in self.owner.capabilities
+                    or is_chain_trial(self.selection.c_trial) and ("C","new") in grants and C2_FOCUS_CAPABILITY not in self.owner.capabilities
                     or any(t["alias"]!="new" or t["allowed"]!=[["C","new"]]
                            for t in header["targets"])):
                 return None
@@ -318,7 +332,7 @@ class DirectOwnerBootstrap:
                     p.lease=f.lease(b,lambda:p.authority(b),max_age_ns=MAX_FRAME_AGE_NS,
                         allow_scroll_target=(is_scroll_trial(self.selection.c_trial) and multi
                             and scroll_trial_source_allowed(self.selection.c_trial,header["source"]) and {tuple(row) for row in g["allowed"]}=={("A",None),("C","new")}),
-                        allow_c2_target=(is_c2_trial(self.selection.c_trial) and multi
+                        allow_c2_target=(is_chain_trial(self.selection.c_trial) and multi
                             and direct_trial_source_allowed(self.selection.c_trial,header["source"]) and {tuple(row) for row in g["allowed"]}=={("A",None),("C","new")}))
                     if p.lease is None:raise ValueError("actual current native frame lease unavailable")
                 verbs=frozenset()
@@ -331,7 +345,7 @@ class DirectOwnerBootstrap:
                         and max_tokens==cap and space==NORM1000 and actual_verbs==verbs and p.request_current())
                 prior_scroll=None
                 fact=self.c1_verified_scroll
-                if (direct_trial_source_allowed(self.selection.c_trial,header["source"]) and verbs==(frozenset({"click","scroll"}) if is_c2_trial(self.selection.c_trial) else frozenset({"scroll"}))
+                if (not is_c3_trial(self.selection.c_trial) and direct_trial_source_allowed(self.selection.c_trial,header["source"]) and verbs==(frozenset({"click","scroll"}) if is_c2_trial(self.selection.c_trial) else frozenset({"scroll"}))
                         and header["context_allowed"] is True and b.frame_identity is not None
                         and fact is not None and fact[:3]==(self.scope_epoch,self.scope_key,b.frame_identity.epoch)):
                     prior_scroll=fact[3]

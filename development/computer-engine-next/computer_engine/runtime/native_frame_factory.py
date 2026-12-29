@@ -467,9 +467,9 @@ class NativeFrameFactory:
         return r.focus if r is not None and C2_FOCUS_CAPABILITY in self.owner.capabilities else None
 
     def _c2_source_allowed(self,binding):
-        from .chained_trial import is_c2_trial,direct_trial_source_allowed
+        from .chained_trial import is_chain_trial,direct_trial_source_allowed
         trial=getattr(getattr(getattr(self.owner,"_direct_owner_runtime",None),"selection",None),"c_trial",None)
-        return type(binding) is Binding and is_c2_trial(trial) and direct_trial_source_allowed(trial,binding.source)
+        return type(binding) is Binding and is_chain_trial(trial) and direct_trial_source_allowed(trial,binding.source)
 
     def create_scroll_target_witness(self,binding,frame,point):
         return self._create_point_witness(binding,frame,point)
